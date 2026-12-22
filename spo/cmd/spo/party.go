@@ -60,7 +60,7 @@ func bindingSigning(vault ports.Vault) func(ports.Clock, func(context.Context, i
 
 // wireParty gives the Env the multi-party stack over the workspace's store
 // (nil in the probe that only inspects what a command needs).
-func wireParty(env *cli.Env, store ports.Store) {
+func wireParty(env *cli.Env, store ports.Store, workspace string) {
 	var named ports.NamedStore
 	var vault ports.NamedVault
 	if store != nil {
@@ -89,23 +89,34 @@ func wireParty(env *cli.Env, store ports.Store) {
 			NewNodeKey: tailcat.NewKey,
 			NodePublic: tailcat.PublicKey,
 			NewServer: func(c cli.TailcatServerConfig) (cli.TailcatServer, error) {
-				s, err := tailcat.NewServer(tailcat.ServerConfig{NodeKey: c.NodeKey, PSK: c.PSK, Allowed: c.Allowed, Admit: c.Admit,
-					Port: c.Port, Region: derpRegion, DERPMapURL: c.DERPMapURL})
+				release, err := exclusiveTunnel(workspace, c.NodeKey)
 				if err != nil {
 					return nil, err
 				}
-				return s, nil
+				s, err := tailcat.NewServer(tailcat.ServerConfig{NodeKey: c.NodeKey, PSK: c.PSK, Allowed: c.Allowed, Admit: c.Admit,
+					Port: c.Port, Region: derpRegion, DERPMapURL: c.DERPMapURL})
+				if err != nil {
+					release()
+					return nil, err
+				}
+				return &exclusiveServer{s, release}, nil
 			},
 			NewClient: func(c cli.TailcatClientConfig) (cli.TailcatClient, error) {
+				release, err := exclusiveTunnel(workspace, c.NodeKey)
+				if err != nil {
+					return nil, err
+				}
 				key := c.ExpectServerKey
 				cl, err := tailcat.NewClient(tailcat.ClientConfig{Address: c.Address, NodeKey: c.NodeKey, Coordinator: c.Coordinator, Hello: c.Hello,
 					ExpectServerKey: &key, Port: c.Port, DERPMapURL: c.DERPMapURL})
 				if err != nil {
+					release()
 					return nil, err
 				}
-				return cl, nil
+				return &exclusiveClient{cl, release}, nil
 			},
 		},
+		Link: wireLink(reg, vault, workspace),
 	}
 	// An offline snapshot is read from the path the operator names with
 	// --own-snapshot, after the command tree has judged the path.

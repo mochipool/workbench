@@ -17,6 +17,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/app/parties"
+	"github.com/mochipool/workbench/spo/internal/app/peerlink"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
@@ -108,7 +109,7 @@ All of it needs a sealed workspace.`,
 		a.partyRevokeCommand(), a.partyScopeCommand(), a.partyEventsCommand(), a.partyRotateCommand(), a.partyRotationCommand(),
 		a.partyRequestCommand(), a.partyInboxCommand(), a.partyOutboxCommand(),
 		a.partyRequestsCommand(), a.partyReviewCommand(), a.partyApproveCommand(), a.partyRefuseCommand(),
-		a.partyServeCommand(), a.partyConnectCommand(), a.partyBindCommand())
+		a.partyServeCommand(), a.partyConnectCommand(), a.partyBindCommand(), a.partyCardCommand())
 	return c
 }
 
@@ -430,6 +431,9 @@ the scope applies to a coordinator and is checked again at every approval.
 Enrollment is not mutual by itself: the other operator enrolls you the same
 way.
 
+FILE may be a link card made for this device (spo party card export): it holds
+the identity document, and the card is imported in the same step.
+
 --binding BFILE is the party's wallet binding, given with its document (spo party
 export FILE --binding BFILE). It is checked (signature, this party's device,
 dates, network, never a cold key) and shown as evidence: the wallet key and the
@@ -453,6 +457,11 @@ dates. It does not replace the groups you type.`,
 			raw, err := os.ReadFile(args[0])
 			if err != nil {
 				return err
+			}
+			// a link card file holds its maker's identity document
+			var card []byte
+			if doc, _, ok := peerlink.SplitCard(raw); ok {
+				raw, card = doc, raw
 			}
 			var ev *parties.BindingEvidence
 			if bindingFile != "" {
@@ -517,6 +526,11 @@ dates. It does not replace the groups you type.`,
 					fmt.Fprintln(w, "note: this party has no tailcat node key; it can exchange files only.")
 				}
 				fmt.Fprintln(w, "Enrollment is not mutual by itself: the other operator enrolls you too.")
+				if card != nil {
+					if err := r.importCard(ctx, card); err != nil {
+						return fmt.Errorf("%s is enrolled, but %w", p.Name, err)
+					}
+				}
 				return nil
 			})
 		},
@@ -641,7 +655,7 @@ our listener refuses it.`,
 				}
 				k := r.kit()
 				p, err := parties.Revoke{Store: r.s.Store, Registry: k.Registry, Clock: r.env.Clock,
-					Hooks: []func(ports.NamedWriter, party.Party) error{c.OnRevoke, func(_ ports.NamedWriter, p party.Party) error { revokeLive(p); return nil }}}.Run(ctx, args[0])
+					Hooks: []func(ports.NamedWriter, party.Party) error{c.OnRevoke, peerlink.OnRevoke, func(_ ports.NamedWriter, p party.Party) error { revokeLive(p); return nil }}}.Run(ctx, args[0])
 				if err != nil {
 					if errors.Is(err, ports.ErrNotFound) {
 						return fmt.Errorf("no party named %q: see spo party list", args[0])
