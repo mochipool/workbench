@@ -264,8 +264,8 @@ var builtInHosts = map[string]string{
 	"preview.api.handle.me":               "internal/adapters/config/presets.go",
 	"uptime.live":                         "internal/adapters/config/presets.go", // debt D7: no setting replaces it
 	"tokens.cardano.org":                  "internal/adapters/tokenregistry/tokenregistry.go",
-	"metadata.cardano-testnet.iohkdev.io": "internal/adapters/tokenregistry/tokenregistry.go",
-	"ipfs.io":                             "internal/domain/governance/anchor.go", // debt D7: in the domain, and no setting replaces it
+	"metadata.cardano-testnet.iohkdev.io": "internal/adapters/tokenregistry/tokenregistry.go", // named, never contacted: no preset uses it
+	"ipfs.io":                             "internal/domain/governance/anchor.go",             // debt D7: in the domain, and no setting replaces it
 }
 
 // hostsIn are the hosts of the string literals that are a whole http(s) URL.

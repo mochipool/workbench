@@ -80,5 +80,6 @@ Operator workflows:
 For contributors and agents, outside the four quadrants above:
 
 * [Handoff: state of the workbench](./development/handoff.md)
+* [Architecture audit](./development/architecture-audit.md): contexts, aggregates, hosts, and the refactoring plan
 * [User journey findings](./development/journey-findings.md)
 * [Roadmap: native port of the SPO scripts](./development/roadmap-native-port.md)
