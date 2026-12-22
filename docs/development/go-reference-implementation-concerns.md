@@ -314,7 +314,7 @@ Specified in [Xanchor](../../spec/extensions/Xanchor.md); built in `spo/internal
 | Id | Concern | State |
 | --- | --- | --- |
 | CIP-1 | The author signatures of an anchor document were not checked, so every anchor needed `--anchor-unverified` | **Closed (2026-12-22)**: checked in the program, with its own canonicaliser, compared with the tools that sign (`TestCorpus`, `TestCanonicalBodiesOfTheCIPVectors`, `TestW3CSuite`). A document that does not verify is refused, where upstream shows it and goes on |
-| CIP-2 | Intersect publishes versioned contexts at `intersectmbo.github.io/governance-actions/`. They are not built in, because that repository states no licence, so a document that links to one is not verified (4 of about 150 documents looked at) | open: the owner decides whether to ask for a licence, or to ship them |
+| CIP-2 | Intersect publishes versioned contexts at `intersectmbo.github.io/governance-actions/`. They are not built in, because that repository states no licence, so a document that links to one is not verified (6 of the 148 documents looked at: 4 actions on test networks and 2 examples) | open: the owner decides whether to ask for a licence, or to ship them |
 | CIP-3 | A name in a document is a claim. There is no list of known keys to compare with, so the operator compares by eye | open; the output says so each time |
 | CIP-4 | The published CIP contexts can change under the same link. A document signed after such a change does not verify until the copies are renewed (`contexts/README.md`) | accepted: it fails closed |
 
