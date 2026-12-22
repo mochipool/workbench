@@ -26,14 +26,42 @@ func TestGovernanceKeysSignElsewhere(t *testing.T) {
 		slot string
 		role custody.Role
 		cert ports.NamedRef
+		n    int // signatures
 		run  func(r *rig) error
 	}{
-		{"drep register", ports.NamedRef{Name: "d", Kind: ports.DRepSKey}, "d.drep", custody.RoleDRep, ports.NamedRef{Name: "d", Kind: ports.DRepRegCert}, func(r *rig) error {
+		{"drep register", ports.NamedRef{Name: "d", Kind: ports.DRepSKey}, "d.drep", custody.RoleDRep, ports.NamedRef{Name: "d", Kind: ports.DRepRegCert}, 2, func(r *rig) error {
 			_, err := r.registerDRep(&fakeDReps{src: "koios", l: r.l, r: chain.None[chain.DRepState]()}).Run(ctx, RegisterDRepRequest{DRep: "d", Payer: "w.payment"})
 			return err
 		}},
-		{"committee authorize", ports.NamedRef{Name: "m", Kind: ports.CCColdSKey}, "m.cc-cold", custody.RoleCommitteeCold, ports.NamedRef{Name: "h", Kind: ports.CCHotCert}, func(r *rig) error {
+		{"committee authorize", ports.NamedRef{Name: "m", Kind: ports.CCColdSKey}, "m.cc-cold", custody.RoleCommitteeCold, ports.NamedRef{Name: "h", Kind: ports.CCHotCert}, 2, func(r *rig) error {
 			_, err := r.authorize(&fakeCommittee{l: r.l, cold: chain.None[governance.CommitteeMember]()}).Run(ctx, AuthorizeRequest{Cold: "m", Hot: "h", Payer: "w.payment"})
+			return err
+		}},
+		{"drep retire", ports.NamedRef{Name: "d", Kind: ports.DRepSKey}, "d.drep", custody.RoleDRep, ports.NamedRef{Name: "d", Kind: ports.DRepRetCert}, 2, func(r *rig) error {
+			_, err := RetireDRep{Base: r.base, Certs: r.certs, DReps: &fakeDReps{src: "koios", l: r.l, r: registeredDRep(500_000_000, "")}, Sources: SingleSourceAcknowledged, OnSingle: noopHook}.
+				Run(ctx, RetireDRepRequest{DRep: "d", Payer: "w.payment"})
+			return err
+		}},
+		{"committee resign", ports.NamedRef{Name: "m", Kind: ports.CCColdSKey}, "m.cc-cold", custody.RoleCommitteeCold, ports.NamedRef{Name: "m", Kind: ports.CCColdRetCert}, 2, func(r *rig) error {
+			r.online() // it has no offline way
+			_, err := ResignCommitteeColdKey{Base: r.base, Certs: r.certs, Committee: &fakeCommittee{l: r.l, cold: member(governance.HotAuthorized, r.hot)}}.
+				Run(ctx, ResignRequest{Cold: "m", Payer: "w.payment"})
+			return err
+		}},
+		{"a DRep's vote", ports.NamedRef{Name: "d", Kind: ports.DRepSKey}, "d.drep", custody.RoleDRep, ports.NamedRef{}, 2, func(r *rig) error {
+			f := r.voteFile(t, "d_1", governance.RoleDRep, r.drep, 1, governance.Yes)
+			_, err := RegisterVote{Base: r.base, Votes: fakeVotes{}}.Run(ctx, RegisterVoteRequest{Voter: "d.drep", Payer: "w.payment", Files: []string{f}})
+			return err
+		}},
+		{"a committee member's vote", ports.NamedRef{Name: "h", Kind: ports.CCHotSKey}, "h.cc-hot", custody.RoleCommitteeHot, ports.NamedRef{}, 2, func(r *rig) error {
+			f := r.voteFile(t, "c_1", governance.RoleCommitteeHot, r.hot, 1, governance.No)
+			_, err := RegisterVote{Base: r.base, Votes: fakeVotes{}}.Run(ctx, RegisterVoteRequest{Voter: "h", Payer: "w.payment", Files: []string{f}})
+			return err
+		}},
+		{"action submit", ports.NamedRef{Name: "w.payment", Kind: ports.AddrSKey}, "w.payment", custody.RolePayment, ports.NamedRef{}, 1, func(r *rig) error {
+			r.chain.utxos[0].Lovelace = 500_000_000_000
+			f := r.actionFile("a_1", governance.InfoAction)
+			_, err := RegisterAction{Base: r.base, Actions: fakeActionFiles{}, Rewards: fakeRewards{registeredStake()}}.Run(ctx, RegisterActionRequest{Payer: "w.payment", Files: []string{f}})
 			return err
 		}},
 	} {
@@ -57,7 +85,7 @@ func TestGovernanceKeysSignElsewhere(t *testing.T) {
 			if err := c.run(r); err != nil {
 				t.Fatal(err)
 			}
-			if got == nil || len(got.Slots) != 2 {
+			if got == nil || len(got.Slots) != c.n {
 				t.Fatalf("collection %+v", got)
 			}
 			i := slices.IndexFunc(got.Slots, func(s txflow.Slot) bool { return s.Label == c.slot })

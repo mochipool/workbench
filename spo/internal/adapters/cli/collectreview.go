@@ -45,7 +45,6 @@ func (r *partyRun) collectionCoordinator() (multisig.Coordinator, error) {
 type fileReview struct {
 	alertFacts
 	parts pool.FileParts
-	own   ownScripts
 }
 
 // credOf takes a Shelley address apart. pay and stake are nil for a part that is
@@ -81,7 +80,7 @@ func (r fileReview) network() uint8 {
 
 // place says whose an address is, for this workspace.
 func (r fileReview) place(address string) string {
-	for _, w := range r.own.wallets {
+	for _, w := range r.shared.wallets {
 		if a, err := w.wallet.Address(r.network()); err == nil && string(a) == address {
 			return "your shared wallet " + safePlain(w.name)
 		}
@@ -92,7 +91,7 @@ func (r fileReview) place(address string) string {
 	case pay == nil:
 		return at
 	case pay.script:
-		for _, w := range r.own.wallets {
+		for _, w := range r.shared.wallets {
 			if w.wallet.ScriptHash() == pay.hash {
 				return at + ", which your shared wallet " + safePlain(w.name) + " can spend from but whose STAKE PART IS NOT ITS OWN: somebody else gets the rewards and the votes"
 			}
@@ -147,7 +146,7 @@ func (r fileReview) plain() bool {
 	for _, raw := range r.scripts {
 		h := nativescript.Hash(0, raw)
 		if r.minted(h) || r.stakes(h) ||
-			slices.ContainsFunc(r.own.wallets, func(w ownShared) bool { return w.wallet.Staked && w.wallet.ScriptHash() == h }) ||
+			slices.ContainsFunc(r.shared.wallets, func(w ownShared) bool { return w.wallet.Staked && w.wallet.ScriptHash() == h }) ||
 			slices.ContainsFunc(r.view.Outputs, func(o party.ViewOutput) bool {
 				p, st := credsOf(o.Address)
 				return p != nil && p.script && p.hash == h && st != nil
@@ -166,12 +165,10 @@ func (r fileReview) alerts() []alert {
 	add := func(short, format string, a ...any) { out = append(out, alert{fmt.Sprintf(format, a...), short}) }
 	r.roleAlert(add)
 	f := r.alertFacts
-	var beside []alert
-	if r.plain() {
-		beside = r.own.scriptAlerts(f)
-	} else {
-		f.scripts = nil
-		r.scriptAlerts(add)
+	if !r.plain() {
+		// said here, with what each script does; reviewAlerts would say it again
+		f.scripts, f.shared = nil, ownScripts{}
+		r.whatScriptsDo(add)
 	}
 	r.mintAlerts(add)
 	r.proposalAlerts(add)
@@ -186,8 +183,8 @@ func (r fileReview) alerts() []alert {
 			add("withdraws rewards", "it withdraws %s from %s, no reward account of yours", adaText(w.Lovelace), escapeUnsafe(w.Account))
 		}
 	}
-	out = append(append(out, beside...), reviewAlerts(f)...)
-	if len(beside) == 0 {
+	out = append(out, reviewAlerts(f)...)
+	if len(f.scriptAlerts()) == 0 {
 		// scriptAlerts ends with the outputs and the fee when it says anything
 		for _, o := range r.view.Outputs {
 			add("", "%s goes to %s", outputText(o), r.place(o.Address))
@@ -200,17 +197,9 @@ func (r fileReview) alerts() []alert {
 	return out
 }
 
-func outputText(o party.ViewOutput) string {
-	what := adaText(o.Lovelace)
-	for _, a := range o.Assets {
-		what += fmt.Sprintf(" + %d %s", a.Quantity, assetText(chain.AssetID{Policy: a.Policy, Name: a.Name}))
-	}
-	return what
-}
-
 func (r fileReview) ownName(h [28]byte) string {
 	for _, staked := range []bool{true, false} {
-		for _, w := range r.own.wallets {
+		for _, w := range r.shared.wallets {
 			if w.wallet.Staked == staked && w.wallet.ScriptHash() == h {
 				return safePlain(w.name)
 			}
@@ -232,9 +221,9 @@ func (r fileReview) roleAlert(add func(short, format string, a ...any)) {
 	}
 }
 
-// scriptAlerts says what each script is there for, when one of them is not simply the
+// whatScriptsDo says what each script is there for, when one of them is not simply the
 // script of the address that is spent from.
-func (r fileReview) scriptAlerts(add func(short, format string, a ...any)) {
+func (r fileReview) whatScriptsDo(add func(short, format string, a ...any)) {
 	carried := map[[28]byte]bool{}
 	for _, raw := range r.scripts {
 		h := nativescript.Hash(0, raw)
@@ -260,7 +249,7 @@ func (r fileReview) scriptAlerts(add func(short, format string, a ...any)) {
 		switch {
 		case name != "":
 			add("spends a shared wallet", "it spends or acts for your SHARED WALLET %s (%s; %s)", name, ruleText(s), who)
-		case r.own.read:
+		case r.shared.read:
 			add("a script that is NOT of your wallets", "it carries the script of %s or %s (%s; %s), which is NOT a shared wallet of this workspace. Whoever made the file chose the script", at, staked, ruleText(s), who)
 		default:
 			add("a script that was not compared", "it carries the script of %s or %s (%s; %s). Whether that is a shared wallet of yours was not looked up here", at, staked, ruleText(s), who)
@@ -269,7 +258,7 @@ func (r fileReview) scriptAlerts(add func(short, format string, a ...any)) {
 	if r.role != custody.RolePayment {
 		return
 	}
-	for _, w := range r.own.wallets {
+	for _, w := range r.shared.wallets {
 		if !carried[w.wallet.ScriptHash()] && isMember(w.wallet, r.key) {
 			add("may spend your shared wallet", "your key is a member of your shared wallet %s, and the file does not carry its script. If it spends from that wallet, the file hides it", safePlain(w.name))
 		}

@@ -34,6 +34,40 @@ type rotationAnnouncementWire struct {
 	Statement []byte
 }
 
+// rotationMoveWire is the announcement of an identity whose device has another
+// node key: it adds the new address. There is one encoding of each: an empty
+// address is refused here.
+type rotationMoveWire struct {
+	_         struct{} `cbor:",toarray"`
+	Statement []byte
+	Address   string
+}
+
+func encodeRotation(m party.RotationAnnouncement) ([]byte, error) {
+	if m.Address == "" {
+		return marshal(rotationAnnouncementWire{Statement: m.Statement})
+	}
+	return marshal(rotationMoveWire{Statement: m.Statement, Address: m.Address})
+}
+
+func decodeRotation(raw []byte) (party.RotationAnnouncement, error) {
+	if len(raw) > 0 && raw[0] == 0x82 { // an array of two
+		var w rotationMoveWire
+		if err := unmarshal(raw, &w); err != nil {
+			return party.RotationAnnouncement{}, err
+		}
+		if w.Address == "" {
+			return party.RotationAnnouncement{}, fmt.Errorf("%w: a rotation with an empty address", party.ErrInvalidBody)
+		}
+		return party.RotationAnnouncement{Statement: w.Statement, Address: w.Address}, nil
+	}
+	var w rotationAnnouncementWire
+	if err := unmarshal(raw, &w); err != nil {
+		return party.RotationAnnouncement{}, err
+	}
+	return party.RotationAnnouncement{Statement: w.Statement}, nil
+}
+
 // AnnouncementLifetime is how long a sealed announcement is valid.
 const AnnouncementLifetime = 7 * 24 * time.Hour
 
@@ -94,7 +128,8 @@ func ParseRotation(b []byte) (party.Rotation, error) {
 func (Kit) ParseRotation(b []byte) (party.Rotation, error) { return ParseRotation(b) }
 
 // Rotate implements ports.IdentityKit: it loads the old identity, makes the
-// new one (the same node key, a new signing and encryption key pair), signs
+// new one (a new signing and encryption key pair, and the node key of the old one
+// unless the request has another), signs
 // the statement with both and seals one announcement to each peer with the OLD
 // identity, because that is the identity the peers have enrolled. Nothing is
 // stored here: the caller commits the new keys, the new document and the
@@ -110,8 +145,8 @@ func (k Kit) Rotate(ctx context.Context, req ports.RotateRequest) (ports.Generat
 		label = old.id.Label
 	}
 	node := old.id.Node
-	if node == nil {
-		node = req.AddNode
+	if req.NewNode != nil {
+		node = req.NewNode
 	}
 	next, err := Generate(label, node, req.Now, k.rnd())
 	if err != nil {
@@ -131,8 +166,18 @@ func (k Kit) Rotate(ctx context.Context, req ports.RotateRequest) (ports.Generat
 	}
 	g := ports.GeneratedRotation{Keys: next.Keys(), Document: doc, Identity: next.Identity(), Old: old.Fingerprint(), Statement: stmt}
 	exp := req.Now.Add(AnnouncementLifetime)
+	var address string
+	if req.Address != nil {
+		if err := req.Address.Use(func(b []byte) error { address = string(b); return nil }); err != nil {
+			return fail(err)
+		}
+	}
 	for _, p := range req.Peers {
-		env, id, err := Seal(old, p.Identity, party.RotationAnnouncement{Statement: stmt}, req.Now, exp, k.rnd())
+		m := party.RotationAnnouncement{Statement: stmt}
+		if p.Link != nil {
+			m.Address = address
+		}
+		env, id, err := Seal(old, p.Identity, m, req.Now, exp, k.rnd())
 		if err != nil {
 			return fail(err)
 		}

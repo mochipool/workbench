@@ -67,9 +67,21 @@ func (k *chainMore) RoundTrip(req *http.Request) (*http.Response, error) {
 		if body, _ := io.ReadAll(req.Body); json.Unmarshal(body, &q) != nil || len(q.IDs) != 1 {
 			return k.respond(400, []byte(`"bad"`), req), nil
 		}
-		return k.respond(200, regexp.MustCompile(`drep1[a-z0-9]+`).ReplaceAll(recorded(k.t, "drep_info_unknown.json"), []byte(q.IDs[0])), req), nil
+		return k.respond(200, k.neverRegistered(q.IDs[0]), req), nil
 	}
 	return k.chainFor.RoundTrip(req)
+}
+
+// neverRegistered is the recorded answer for a DRep whose registration has ended, for
+// another id: Koios answers nothing for one it has never seen, which is unknown.
+func (k *chainMore) neverRegistered(id string) []byte {
+	_, b, err := chain.Bech32Decode(id)
+	if err != nil || len(b) < 28 {
+		k.t.Errorf("asked for the DRep %q: %v", id, err)
+		return []byte("[]")
+	}
+	row := regexp.MustCompile(`drep1[a-z0-9]+`).ReplaceAll(recorded(k.t, "drep_info_deregistered.json"), []byte(id))
+	return regexp.MustCompile(`"hex":"[0-9a-f]+"`).ReplaceAll(row, []byte(`"hex":"`+hex.EncodeToString(b[len(b)-28:])+`"`))
 }
 
 // lastView decodes the transaction that was submitted last.
@@ -90,15 +102,36 @@ func (k *chainMore) lastView(t *testing.T, n int) (party.TxView, []byte) {
 	return v, tx
 }
 
+// knows makes b a party of a, so that a slot could be given to b.
+func knows(a, b *operator) {
+	a.t.Helper()
+	a.identity()
+	id := filepath.Join(a.t.TempDir(), "b.id")
+	b.groups = first4(a.t, b.do("party", "init", "--label", b.name))
+	b.do("party", "export", id)
+	a.answer([]string{b.groups}, "party", "enroll", id, "--as", b.name, "--role", "signer")
+}
+
+// shows is mustHave for the text above a question, where long words are wrapped.
+func shows(t *testing.T, out string, wants ...string) {
+	t.Helper()
+	bare := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	for _, w := range wants {
+		if !strings.Contains(bare(out), bare(w)) {
+			t.Errorf("missing %q in:\n%s", w, out)
+		}
+	}
+}
+
 // signByFile carries one signature: out of the collection, to its signer, and back.
 func signByFile(t *testing.T, from, by *operator, name, slot, key string) (shown string) {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "x.witness")
 	from.do("tx", "witness", "export", name, slot, file)
 	shown = by.answer([]string{"y"}, by.g("tx", "witness", "sign", file, "--key", key)...)
-	mustHave(t, shown, "BEFORE YOU SIGN", "Signed.")
+	shows(t, shown, "BEFORE YOU SIGN", "Signed.")
 	mustHave(t, from.do(from.g("tx", "witness", "import", name, file)...), "Every slot is signed")
-	return strings.Join(strings.Fields(shown[strings.Index(shown, "BEFORE YOU SIGN"):]), " ")
+	return shown[max(0, strings.Index(shown, "BEFORE YOU SIGN")):]
 }
 
 func sharedByFiles(t *testing.T, a, b *operator, extra ...string) (addr string) {
@@ -135,11 +168,11 @@ func TestJourneySharedWalletSendsTokens(t *testing.T) {
 	dest, _ := alice.wallet("shop")
 
 	send := alice.g("wallet", "shared", "send", "coop", dest, "--asset", policy+"474f4c44=12", "--signer", "amember", "--signer", "bob")
-	alice.refused("--collect NAME", append(send, "--yes")...)
-	alice.refused("", append(alice.g("wallet", "shared", "send", "coop", dest, "--asset", policy+"474f4c44=51", "--signer", "amember", "--signer", "bob"), "--collect", "toomuch", "--yes")...)
+	alice.refused("--collect NAME", send...)
+	alice.refused("", append(alice.g("wallet", "shared", "send", "coop", dest, "--asset", policy+"474f4c44=51", "--signer", "amember", "--signer", "bob"), "--collect", "toomuch")...)
 	mustHave(t, alice.answer([]string{"y"}, append(send, "--collect", "gold")...), "1 of 2 signed", "spo tx witness export gold bob FILE")
 	shown := signByFile(t, alice, bob, "gold", "bob", "bmember")
-	mustHave(t, shown, "SHARED WALLET", "12 ", "goes to "+dest, "goes to your shared wallet ours", "the fee is")
+	shows(t, shown, "SHARED WALLET", "12 ", "goes out to "+dest, "goes to your shared wallet ours", "the fee is")
 	mustHave(t, alice.answer([]string{"y"}, alice.g("tx", "witness", "send", "gold")...), "Submitted transaction ")
 	v, _ := k.lastView(t, 1)
 	if len(v.Outputs) != 2 || v.Outputs[0].Address != dest || len(v.Outputs[0].Assets) != 1 || v.Outputs[0].Assets[0].Quantity != 12 ||
@@ -161,9 +194,10 @@ func TestJourneySharedStakeDelegation(t *testing.T) {
 
 	del := alice.g("wallet", "shared", "delegate", "coop", "--drep", "always-abstain", "--signer", "amember", "--signer", "bob")
 	mustHave(t, alice.answer([]string{"y"}, append(del, "--collect", "stk")...), "1 of 2 signed")
-	alice.refused("file", alice.g("tx", "witness", "assign", "stk", "bob", "bob")...)
+	knows(alice, bob)
+	alice.refused("This one signs by file", alice.g("tx", "witness", "assign", "stk", "bob", "bob")...)
 	shown := signByFile(t, alice, bob, "stk", "bob", "bmember")
-	mustHave(t, shown, "SHARED WALLET ours", "pays a deposit of 2.000000 ADA", "(your shared wallet ours)", "always-abstain", "goes to your shared wallet ours")
+	shows(t, shown, "SHARED WALLET ours", "pays a deposit of 2.000000 ADA", "(your shared wallet ours)", "always-abstain", "goes to your shared wallet ours")
 	mustHave(t, alice.answer([]string{"y"}, alice.g("tx", "witness", "send", "stk")...), "Submitted transaction ")
 	v, _ := k.lastView(t, 1)
 	if len(v.Certificates) != 2 || !strings.HasPrefix(v.Certificates[0].Credential, "script:") || v.Certificates[0].Deposit == nil ||
@@ -173,7 +207,7 @@ func TestJourneySharedStakeDelegation(t *testing.T) {
 	}
 
 	// Rewards and the end of the registration are refused while there is none.
-	alice.refused("not registered", alice.g("wallet", "shared", "claim-rewards", "coop", "--signer", "amember", "--signer", "bob", "--collect", "rew", "--yes")...)
+	alice.refused("not registered", alice.g("wallet", "shared", "claim-rewards", "coop", "--signer", "amember", "--signer", "bob", "--collect", "rew")...)
 }
 
 // A DRep whose key is on another computer is registered with a collected signature.
@@ -189,7 +223,7 @@ func TestJourneyDRepRegistrationCollected(t *testing.T) {
 	stick := t.TempDir()
 	at := func(n string) string { return filepath.Join(stick, n) }
 	bob.do("drep", "keys", "generate", "rep")
-	alice.refused("--collect", alice.g("drep", "register", "rep", "apay", "--yes")...)
+	alice.refused("drep.vkey", alice.g("drep", "register", "rep", "apay", "--yes")...)
 	idRE := regexp.MustCompile(`DRep id\s+(drep1[a-z0-9]+)`)
 	out := bob.do("drep", "export-key", "rep", at("rep.vkey"))
 	in := alice.do("drep", "import-key", "rep", at("rep.vkey"))
@@ -201,30 +235,42 @@ func TestJourneyDRepRegistrationCollected(t *testing.T) {
 	reg := alice.g("drep", "register", "rep", "apay")
 	alice.refused("--collect", append(reg, "--yes")...)
 	mustHave(t, alice.answer([]string{"y"}, append(reg, "--collect", "newrep")...), "1 of 2 signed", "rep.drep", "Nothing was sent")
-	alice.refused("file", alice.g("tx", "witness", "assign", "newrep", "rep.drep", "bob")...)
+	knows(alice, bob)
+	alice.refused("This one signs by file", alice.g("tx", "witness", "assign", "newrep", "rep.drep", "bob")...)
 	alice.do("tx", "witness", "export", "newrep", "rep.drep", at("r.witness"))
 	bob.refused("", bob.g("tx", "witness", "sign", at("r.witness"), "--key", "rep")...)
 	bob.refused("", bob.g("tx", "witness", "sign", at("r.witness"), "--key", "bpay")...)
 	shown := signByFile(t, alice, bob, "newrep", "rep.drep", "rep.drep")
-	mustHave(t, shown, "you sign with the DREP KEY", "pays a deposit of 500.000000 ADA", "the fee is")
+	shows(t, shown, "you sign with the DREP KEY", "pays a deposit of 500.000000 ADA", "the fee is")
 	mustHave(t, alice.answer([]string{"y"}, alice.g("tx", "witness", "send", "newrep")...), "Submitted transaction ")
 	v, _ := k.lastView(t, 1)
 	if len(v.Certificates) != 1 || v.Certificates[0].Kind != party.CertDRepRegistration {
 		t.Errorf("%+v", v.Certificates)
 	}
 
-	// Alice pays somebody, and hands the payment over as if it needed the DRep key.
-	mustHave(t, alice.answer([]string{"y"}, alice.g("wallet", "send", "apay", other, "5000000", "--collect", "plain")...), "signed")
-	alice.do("tx", "witness", "export", "plain", "apay", at("p.witness"))
+	// Bob signs a payment of his by file, and Alice hands it over as one for the DRep key.
+	bob.do("wallet", "export-key", "bpay", at("bpay.vkey"))
+	alice.do("wallet", "import-key", "bpay", at("bpay.vkey"), "--address", other)
+	k.funded = other
+	mustHave(t, alice.answer([]string{"y"}, alice.g("wallet", "send", "bpay", other, "5000000", "--collect", "plain")...), "0 of 1 signed")
+	alice.do("tx", "witness", "export", "plain", "bpay", at("p.witness"))
 	raw, err := os.ReadFile(at("p.witness"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	forged := strings.ReplaceAll(string(raw), `"apay"`, `"rep.drep"`)
+	keyOf := func(file string) string {
+		var e struct{ CborHex string }
+		b, err := os.ReadFile(file)
+		if err != nil || json.Unmarshal(b, &e) != nil || e.CborHex == "" {
+			t.Fatalf("%s: %v", file, err)
+		}
+		return e.CborHex
+	}
+	forged := strings.NewReplacer(`"bpay"`, `"rep.drep"`, keyOf(at("bpay.vkey")), keyOf(at("rep.vkey"))).Replace(string(raw))
 	if err := os.WriteFile(at("f.witness"), []byte(forged), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	bob.refused("", bob.g("tx", "witness", "sign", at("f.witness"), "--key", "rep.drep")...)
+	bob.refused("nothing in the transaction needs this key", bob.g("tx", "witness", "sign", at("f.witness"), "--key", "rep.drep")...)
 }
 
 // A treasury withdrawal under a constitution with a guardrails script is proposed
@@ -274,9 +320,10 @@ func TestJourneyTreasuryWithdrawalCollected(t *testing.T) {
 	submit := alice.g("action", "submit", "purse", name, "--guardrails-script", at("guard.plutus"))
 	alice.refused("--collect", append(submit, "--yes")...)
 	mustHave(t, alice.answer([]string{"y"}, append(submit, "--collect", "treasury")...), "0 of 1 signed", "Nothing was sent")
-	alice.refused("file", alice.g("tx", "witness", "assign", "treasury", "purse", "bob")...)
+	knows(alice, bob)
+	alice.refused("This one signs by file", alice.g("tx", "witness", "assign", "treasury", "purse", "bob")...)
 	shown := signByFile(t, alice, bob, "treasury", "purse", "purse")
-	mustHave(t, shown, "proposal 1 of 1 asks for: TREASURY", "Its deposit of 100000.000000 ADA returns to "+stake+" (NO account of yours)",
+	shows(t, shown, "proposal 1 of 1 asks for: TREASURY", "Its deposit of 100000.000000 ADA returns to "+stake+" (NO account of yours)",
 		"takes 77.000000 ADA from the treasury to "+stake, "if the constitution's script fails on the chain")
 	mustHave(t, alice.answer([]string{"y"}, alice.g("tx", "witness", "send", "treasury")...), "Submitted transaction ")
 	v, tx := k.lastView(t, 1)
@@ -317,7 +364,7 @@ func TestJourneyMintCollected(t *testing.T) {
 	alice.refused("--collect", append(mint, "--yes")...)
 	mustHave(t, alice.answer([]string{"y"}, append(mint, "--collect", "coins")...), "1 of 2 signed", "shop.policy")
 	shown := signByFile(t, alice, bob, "coins", "shop.policy", "shop.policy")
-	mustHave(t, shown, "POLICY KEY", "it MINTS 5", "OF YOURS")
+	shows(t, shown, "POLICY KEY", "it MINTS 5", "OF YOURS")
 	mustHave(t, alice.answer([]string{"y"}, alice.g("tx", "witness", "send", "coins")...), "Submitted transaction ")
 	if v, _ := k.lastView(t, 1); len(v.Mint) != 1 || hex.EncodeToString(v.Mint[0].Policy[:]) != a[1] || v.Mint[0].Quantity != 5 {
 		t.Errorf("%+v", v.Mint)

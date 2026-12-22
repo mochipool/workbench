@@ -365,6 +365,11 @@ stay. Every other key signs by witness file only.`,
 					slot += ".staking"
 				}
 				res, err := c.Assign(ctx, multisig.CollectionRef{Kind: multisig.KindStandalone, Name: args[0]}, slot, args[2])
+				if errors.Is(err, pool.ErrUnknownSlot) && slot != args[1] {
+					// the slot of another key has the bare name: say how that one signs
+					slot = args[1]
+					res, err = c.Assign(ctx, multisig.CollectionRef{Kind: multisig.KindStandalone, Name: args[0]}, slot, args[2])
+				}
 				if errors.Is(err, multisig.ErrNotAssignable) {
 					return fmt.Errorf("%w. This one signs by file: %s", err, collectFileHint(args[0], slot))
 				}
@@ -614,8 +619,8 @@ for the transaction (the retirement of a pool) is applied once it is confirmed.`
 					if err != nil {
 						return false, err
 					}
-					f := alertFacts{view: view, aux: aux, scripts: parts.Scripts, owned: owned}
-					printAlerts(w, fileReview{alertFacts: f, parts: parts, own: shared}.alerts(), cols)
+					f := alertFacts{view: view, aux: aux, scripts: parts.Scripts, owned: owned, shared: shared}
+					printAlerts(w, fileReview{alertFacts: f, parts: parts}.alerts(), cols)
 					printTxView(w, view)
 					printFileParts(w, view, parts)
 					printAux(w, aux)
