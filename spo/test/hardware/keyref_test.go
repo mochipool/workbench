@@ -15,6 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
@@ -204,7 +205,7 @@ func TestOneRegistrationRunsThroughTheSamePlanningForVaultDeviceAndRemote(t *tes
 	// With AllowPending a slot on a device is left for the operator's later run (as
 	// before), the remote one for its co-signer, and the vault answers the owner
 	// va in this run.
-	if res.State != pool.CollectionOpenIncomplete || len(res.Missing) != 4 {
+	if res.State != signing.OpenIncomplete || len(res.Missing) != 4 {
 		t.Fatalf("%+v", res)
 	}
 	if n := w.HW.Count("transaction", "witness"); n != 0 {

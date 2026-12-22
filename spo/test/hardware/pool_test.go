@@ -16,6 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -114,7 +115,7 @@ func TestPoolRegistrationWithLedgerColdKeyPayerAndOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Submitted || res.Type != pool.PoolRegistration || len(w.Chain.Submitted) != 1 {
+	if !res.Submitted || res.Type != signing.PoolRegistration || len(w.Chain.Submitted) != 1 {
 		t.Fatalf("%+v", res)
 	}
 	ws, err := (native.TxViewer{}).Witnesses(w.Chain.Submitted[0])

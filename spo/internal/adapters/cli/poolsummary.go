@@ -13,6 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -112,7 +113,7 @@ func holderText(r ports.NamedReader, name string, skey, hws ports.Kind) string {
 // poolSlots lists the signatures of a registration (cold key, payer, every
 // owner: SPO-05c-INV-005) or of a retirement (payer, cold key), with who
 // holds each.
-func poolSlots(r ports.NamedReader, d *pool.Descriptor, poolN, payer string, retire bool, coll *pool.Collection, labels ...partyLabeler) []slotInfo {
+func poolSlots(r ports.NamedReader, d *pool.Descriptor, poolN, payer string, retire bool, coll *signing.Session, labels ...partyLabeler) []slotInfo {
 	cold := slotInfo{name: poolN + ".node", role: string(custody.RolePoolCold), holder: holderText(r, poolN, ports.NodeSKey, ports.NodeHwsFile)}.withKey(r, custody.RolePoolCold, poolN)
 	pay := slotInfo{name: payer, role: string(custody.RolePayment), holder: holderText(r, payer, ports.AddrSKey, ports.AddrHwsFile)}.withKey(r, custody.RolePayment, payer)
 	if retire {
@@ -243,7 +244,7 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 				d = nil
 				return nil
 			}
-			var coll *pool.Collection
+			var coll *signing.Session
 			if ids != nil {
 				coll, _ = d.Collection(ids.TransactionID)
 			}

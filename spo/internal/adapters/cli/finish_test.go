@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
@@ -13,7 +13,7 @@ import (
 // spec: SPO-Xmail-OUT-889
 func TestExpiredCollectionIsNotToFinish(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
-	complete := pool.Collection{TTL: 100}
+	complete := signing.Session{TTL: 100}
 	for name, c := range map[string]struct {
 		end  time.Time
 		want bool

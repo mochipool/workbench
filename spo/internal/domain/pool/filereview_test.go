@@ -11,6 +11,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
@@ -29,8 +30,8 @@ func TestSlotsOfKeysThatSignByFileGoToNoParty(t *testing.T) {
 		}
 		// a pool's cold key may name its holder: that request travels as a file
 		may := role == custody.RoleStake || role == custody.RolePoolCold
-		open := func(fp identity.Fingerprint) (Collection, error) {
-			return OpenCollection(Collection{ID: 1700000001, Type: PoolRegistration, TTL: 1000, PayName: "pay", PayReturn: 100, Body: r.body, Slots: []Slot{
+		open := func(fp identity.Fingerprint) (signing.Session, error) {
+			return OpenCollection(signing.Session{ID: 1700000001, Type: signing.PoolRegistration, TTL: 1000, PayName: "pay", PayReturn: 100, Body: r.body, Slots: []signing.Slot{
 				{Name: "pay", Role: custody.RolePayment, KeyHash: r.pay.hash()},
 				{Name: "other" + role.SlotSuffix(), Role: role, KeyHash: r.owner.hash(), PartyFingerprint: fp}}})
 		}
@@ -38,7 +39,7 @@ func TestSlotsOfKeysThatSignByFileGoToNoParty(t *testing.T) {
 		if (err == nil) != may {
 			t.Errorf("%s: opened for a party: %v", role, err)
 		}
-		if !may && !errors.Is(err, ErrByFileOnly) {
+		if !may && !errors.Is(err, signing.ErrByFileOnly) {
 			t.Errorf("%s: %v", role, err)
 		}
 		c, err := open(identity.Fingerprint{})
@@ -50,7 +51,7 @@ func TestSlotsOfKeysThatSignByFileGoToNoParty(t *testing.T) {
 		}
 	}
 	// the stake part of a shared wallet is a stake slot of a script
-	if err := (Slot{Name: "bob", Role: custody.RoleStake, Script: true}).CheckParty(peer); !errors.Is(err, ErrByFileOnly) {
+	if err := (signing.Slot{Name: "bob", Role: custody.RoleStake, Script: true}).CheckParty(peer); !errors.Is(err, signing.ErrByFileOnly) {
 		t.Errorf("a script's slot: %v", err)
 	}
 }

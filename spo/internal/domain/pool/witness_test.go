@@ -35,7 +35,7 @@ func (s signer) witness(body txbuild.TxBody) txbuild.Witness {
 type rig struct {
 	cold, pay, owner signer
 	body             txbuild.TxBody
-	c                Collection
+	c                signing.Session
 }
 
 func newRig(t *testing.T) rig {
@@ -43,8 +43,8 @@ func newRig(t *testing.T) rig {
 	r := rig{cold: newSigner(), pay: newSigner(), owner: newSigner()}
 	cbor := []byte("a transaction body")
 	r.body = txbuild.TxBody{CBOR: cbor, ID: sha256.Sum256(cbor)}
-	c, err := OpenCollection(Collection{ID: 1700000000, Type: PoolRegistration, TTL: 1000, PayName: "pay", PayAmount: 505_000_000, PayReturn: 100,
-		Body: r.body, Slots: []Slot{
+	c, err := OpenCollection(signing.Session{ID: 1700000000, Type: signing.PoolRegistration, TTL: 1000, PayName: "pay", PayAmount: 505_000_000, PayReturn: 100,
+		Body: r.body, Slots: []signing.Slot{
 			{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: r.cold.hash()},
 			{Name: "pay", Role: custody.RolePayment, KeyHash: r.pay.hash()},
 			{Name: "alice.staking", Role: custody.RoleStake, KeyHash: r.owner.hash(), PartyFingerprint: identity.Fingerprint{9, 9}},
@@ -56,13 +56,15 @@ func newRig(t *testing.T) rig {
 	return r
 }
 
-func (r rig) fill(t *testing.T, c Collection, slot string, s signer, tip uint64) (Collection, error) {
+func (r rig) fill(t *testing.T, c signing.Session, slot string, s signer, tip uint64) (signing.Session, error) {
 	t.Helper()
-	return c.Fill(Fill{Slot: slot, Witness: s.witness(r.body), ExpectVersion: c.Version}, tip)
+	return c.Fill(signing.Fill{Slot: slot, Witness: s.witness(r.body), ExpectVersion: c.Version}, tip)
 }
 
 // OpenCollection opens a session whose body the test does not read.
-func OpenCollection(c Collection) (Collection, error) { return signing.Open(c, signing.Unchecked) }
+func OpenCollection(c signing.Session) (signing.Session, error) {
+	return signing.Open(c, signing.Unchecked)
+}
 
 // spec: SPO-05c-OUT-002, SPO-05c-INV-003, SPO-05c-INV-001, SPO-05c-SEC-003
 func TestCollectionRoundTripsThroughTheDescriptor(t *testing.T) {
@@ -96,7 +98,7 @@ func TestCollectionRoundTripsThroughTheDescriptor(t *testing.T) {
 	}
 	// A body hash that does not match the stored body is refused: it is recomputed, not trusted.
 	wrong := func([]byte) (chain.TxID, error) { return chain.TxID{1}, nil }
-	if _, err := parse(t, string(d.Render())).Collection(wrong); !errors.Is(err, ErrBadCollection) {
+	if _, err := parse(t, string(d.Render())).Collection(wrong); !errors.Is(err, signing.ErrMalformed) {
 		t.Errorf("a mismatched body hash: %v", err)
 	}
 	// No collection: absent, null, {} and id 0 all mean none (SPO-05d-IN-002).
@@ -160,7 +162,7 @@ func TestTransferFile(t *testing.T) {
 	// What does not belong to the collection.
 	mism := []func(*TransferFile){
 		func(f *TransferFile) { f.ID++ },
-		func(f *TransferFile) { f.Type = PoolReRegistration },
+		func(f *TransferFile) { f.Type = signing.PoolReRegistration },
 		func(f *TransferFile) { f.TxBody = []byte(`{"type":"Tx ConwayEra","description":"","cborHex":"00"}`) },
 		func(f *TransferFile) { f.SigningName = "ghost.staking" },
 	}
@@ -171,7 +173,7 @@ func TestTransferFile(t *testing.T) {
 			t.Errorf("mismatch %d accepted", i)
 		}
 	}
-	if _, err := NewTransferFile(r.c, "ghost", "mypool", "T", "d", vk); !errors.Is(err, ErrUnknownSlot) {
+	if _, err := NewTransferFile(r.c, "ghost", "mypool", "T", "d", vk); !errors.Is(err, signing.ErrUnknownSlot) {
 		t.Errorf("%v", err)
 	}
 	if _, err := ParseTransferFile([]byte(`{"id": 0}`)); err == nil {

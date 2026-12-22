@@ -34,7 +34,7 @@ var ErrNotComplete = errors.New("not every slot is signed")
 //
 // spec: SPO-Xparty-PRE-301
 func (c Coordinator) OpenCollecting(ctx context.Context, name string, in txflow.Collecting) (CollectionRef, error) {
-	about := pool.Collected{Needed: int(in.Needed), Kind: in.Summary.Kind, Type: in.Queued.Type, FromName: in.Queued.FromName, FromAddr: string(in.Queued.FromAddr),
+	about := signing.Collected{Needed: int(in.Needed), Kind: in.Summary.Kind, Type: in.Queued.Type, FromName: in.Queued.FromName, FromAddr: string(in.Queued.FromAddr),
 		ToName: in.Queued.ToName, ToAddr: string(in.Queued.ToAddr), Description: in.Queued.Description, Notes: in.Summary.Unchecked}
 	for _, f := range in.Queued.Extra {
 		about.Extra = append(about.Extra, [2]string{f.Key, f.Value})
@@ -42,9 +42,9 @@ func (c Coordinator) OpenCollecting(ctx context.Context, name string, in txflow.
 	for _, r := range in.Consumes {
 		about.Consumes = append(about.Consumes, [2]string{r.Name, string(r.Kind)})
 	}
-	var slots []pool.Slot
+	var slots []signing.Slot
 	for _, s := range in.Slots {
-		slots = append(slots, pool.Slot{Name: s.Label, Role: s.Key.Role, KeyHash: s.Hash, PartyFingerprint: s.Party,
+		slots = append(slots, signing.Slot{Name: s.Label, Role: s.Key.Role, KeyHash: s.Hash, PartyFingerprint: s.Party,
 			Script: s.Key.Role == custody.RoleStake && len(s.VKey) > 0, Member: in.Needed > 0 && s.Key.Role == custody.RolePayment})
 		if len(s.VKey) > 0 {
 			about.Keys = append(about.Keys, [2]string{s.Label, string(s.VKey)})
@@ -66,17 +66,17 @@ func trimNode(slot string) string {
 
 // StandaloneInfo is a standalone collection as it is stored.
 type StandaloneInfo struct {
-	Coll  pool.Collection
-	About pool.Collected
+	Coll  signing.Session
+	About signing.Collected
 }
 
-func (c Coordinator) standalone(r ports.NamedReader, name string) (loaded, pool.Collected, error) {
+func (c Coordinator) standalone(r ports.NamedReader, name string) (loaded, signing.Collected, error) {
 	l, err := c.loadCollection(r, c.TxIDs, CollectionRef{Kind: KindStandalone, Name: name})
 	if err != nil {
-		return loaded{}, pool.Collected{}, err
+		return loaded{}, signing.Collected{}, err
 	}
 	if l.about == nil {
-		return l, pool.Collected{}, nil // of a version that could not send it
+		return l, signing.Collected{}, nil // of a version that could not send it
 	}
 	return l, *l.about, nil
 }
@@ -93,7 +93,7 @@ func (c Coordinator) Standalone(ctx context.Context, name string) (StandaloneInf
 }
 
 // vkeyRefOf is where the public key of a slot is stored.
-func vkeyRefOf(about pool.Collected, s pool.Slot) ports.NamedRef {
+func vkeyRefOf(about signing.Collected, s signing.Slot) ports.NamedRef {
 	switch s.Role {
 	case custody.RolePoolCold:
 		return ports.NamedRef{Name: about.Pool, Kind: ports.NodeVKey}
@@ -115,8 +115,8 @@ func trimStaking(slot string) string {
 // pool registration's: `pool witness sign` signs it on the holder's computer.
 //
 // spec: SPO-Xparty-IF-301
-func (c Coordinator) ExportFile(ctx context.Context, name, slot string) (pool.Slot, []byte, error) {
-	var out pool.Slot
+func (c Coordinator) ExportFile(ctx context.Context, name, slot string) (signing.Slot, []byte, error) {
+	var out signing.Slot
 	var file []byte
 	err := c.Store.View(ctx, func(r ports.NamedReader) error {
 		l, about, err := c.standalone(r, name)
@@ -126,11 +126,11 @@ func (c Coordinator) ExportFile(ctx context.Context, name, slot string) (pool.Sl
 		s, ok := l.coll.Slot(slot)
 		if !ok {
 			if s, ok = l.coll.Slot(slot + ".staking"); !ok {
-				return fmt.Errorf("%w: %q", pool.ErrUnknownSlot, slot)
+				return fmt.Errorf("%w: %q", signing.ErrUnknownSlot, slot)
 			}
 		}
 		if s.Filled() {
-			return fmt.Errorf("%w: %s", pool.ErrSlotFilled, s.Name)
+			return fmt.Errorf("%w: %s", signing.ErrSlotFilled, s.Name)
 		}
 		var vk []byte
 		if i := slices.IndexFunc(about.Keys, func(k [2]string) bool { return k[0] == s.Name }); i >= 0 {
@@ -159,7 +159,7 @@ func (c Coordinator) ExportFile(ctx context.Context, name, slot string) (pool.Sl
 }
 
 // ImportFile is ImportWitness for a caller that does not ask whether anything changed.
-func (c Coordinator) ImportFile(ctx context.Context, name string, file []byte, overwrite bool) (string, pool.Collection, error) {
+func (c Coordinator) ImportFile(ctx context.Context, name string, file []byte, overwrite bool) (string, signing.Session, error) {
 	out, err := c.ImportWitness(ctx, name, file, overwrite)
 	return out.Slot, out.Coll, err
 }
@@ -263,7 +263,7 @@ type SendRequest struct {
 // Sent is what became of it.
 type Sent struct {
 	txflow.Result
-	About pool.Collected
+	About signing.Collected
 	// Pending is the record that waits for the transaction, nil when there is none.
 	Pending *assets.Pending
 }
@@ -286,14 +286,14 @@ func (c Coordinator) Send(ctx context.Context, req SendRequest) (Sent, error) {
 		return Sent{}, err
 	}
 	switch st := coll.StateAtTip(slotNow); st {
-	case pool.CollectionOpenComplete:
-	case pool.CollectionOpenIncomplete:
+	case signing.OpenComplete:
+	case signing.OpenIncomplete:
 		if coll.Needed > 0 {
 			return Sent{}, fmt.Errorf("%w: %d more of %v", ErrNotComplete, coll.StillNeeded(), coll.Missing())
 		}
 		return Sent{}, fmt.Errorf("%w: %v", ErrNotComplete, coll.Missing())
 	default:
-		return Sent{}, fmt.Errorf("%w: it is %s", pool.ErrCollectionNotOpen, st)
+		return Sent{}, fmt.Errorf("%w: it is %s", signing.ErrNotOpen, st)
 	}
 	_, view, auxRaw, err := c.bodyOf(coll)
 	if err != nil {

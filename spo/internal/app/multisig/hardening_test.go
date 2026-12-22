@@ -10,7 +10,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
@@ -317,7 +317,7 @@ func TestCoordinatorDoesNotUseTheSignersScope(t *testing.T) {
 	s.C.EnrollScoped(poolless, "otherpool", []party.Role{party.RoleSigner}, party.Scope{KeyRoles: []custody.Role{custody.RoleStake}, Pools: []string{chain.PoolID{0xee}.Bech32()}})
 	for name, partyName := range map[string]string{"a key role it is not asked for": "payonly", "a pool the body does not concern": "otherpool"} {
 		req := multisig.OpenRequest{Name: "m" + strings.ReplaceAll(name, " ", ""), Body: s.body, TTL: s.ttl,
-			Slots: []pool.Slot{{Name: "bob.staking", Role: custody.RoleStake, KeyHash: s.bobHash, PartyFingerprint: s.fp(partyName)}, s.coldSlot()}, ByFile: true}
+			Slots: []signing.Slot{{Name: "bob.staking", Role: custody.RoleStake, KeyHash: s.bobHash, PartyFingerprint: s.fp(partyName)}, s.coldSlot()}, ByFile: true}
 		if _, err := s.C.Coordinator().Open(ctx, req); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}

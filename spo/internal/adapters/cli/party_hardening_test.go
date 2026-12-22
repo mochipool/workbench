@@ -17,7 +17,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
@@ -414,7 +414,7 @@ func mustGlob(t *testing.T, pat string) []string {
 	return m
 }
 
-var _ = pool.Slot{}
+var _ = signing.Slot{}
 
 // request export hands the transport only the sender that is limited to its
 // collection (the command-level behaviour is covered end to end in cmd/spo,

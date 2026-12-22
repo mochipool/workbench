@@ -22,6 +22,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -414,7 +415,7 @@ func (r *prig) descriptor() *pool.Descriptor {
 	return d
 }
 
-func (r *prig) collection() *pool.Collection {
+func (r *prig) collection() *signing.Session {
 	r.t.Helper()
 	c, err := r.descriptor().Collection(r.led.TransactionID)
 	if err != nil {

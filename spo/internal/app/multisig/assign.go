@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -61,12 +62,12 @@ func (c Coordinator) Assign(ctx context.Context, ref CollectionRef, slotName, to
 		if err != nil {
 			return err
 		}
-		if st := l.coll.StateAtTip(slotNow); st != pool.CollectionOpenIncomplete {
+		if st := l.coll.StateAtTip(slotNow); st != signing.OpenIncomplete {
 			return notOpen(l.coll, st)
 		}
-		i := slices.IndexFunc(l.coll.Slots, func(s pool.Slot) bool { return s.Name == slotName })
+		i := slices.IndexFunc(l.coll.Slots, func(s signing.Slot) bool { return s.Name == slotName })
 		if i < 0 {
-			return fmt.Errorf("%w: %q", pool.ErrUnknownSlot, slotName)
+			return fmt.Errorf("%w: %q", signing.ErrUnknownSlot, slotName)
 		}
 		s := l.coll.Slots[i]
 		if !s.MayAssign() {

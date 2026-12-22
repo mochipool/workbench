@@ -16,6 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
@@ -54,7 +55,7 @@ func TestFirstRegistrationAllLocal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Type != pool.PoolRegistration || res.State != pool.CollectionSubmitted || !res.Submitted || res.Deposit != 500_000_000 || !res.SingleSource {
+	if res.Type != signing.PoolRegistration || res.State != signing.Submitted || !res.Submitted || res.Deposit != 500_000_000 || !res.SingleSource {
 		t.Fatalf("%+v", res)
 	}
 	// The fee is estimated for 2 + owners witnesses, not for the inputs.
@@ -244,7 +245,7 @@ func TestAFirstRegistration(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || res.Type != pool.PoolRegistration || res.Deposit != 500_000_000 {
+			if err != nil || res.Type != signing.PoolRegistration || res.Deposit != 500_000_000 {
 				t.Fatalf("%+v %v", res, err)
 			}
 			got := strings.Join(res.Unchecked, "\n")
@@ -254,7 +255,7 @@ func TestAFirstRegistration(t *testing.T) {
 		})
 	}
 	r := ready(t)
-	if _, err := r.register(false, func(uc *RegisterPool) { uc.FirstRegistration = true }).Run(context.Background(), RegisterRequest{Pool: "mypool", Payer: "pay", Type: pool.PoolReRegistration}); !errors.Is(err, ErrNotFirst) {
+	if _, err := r.register(false, func(uc *RegisterPool) { uc.FirstRegistration = true }).Run(context.Background(), RegisterRequest{Pool: "mypool", Payer: "pay", Type: signing.PoolReRegistration}); !errors.Is(err, ErrNotFirst) {
 		t.Errorf("with --type: %v", err)
 	}
 }
@@ -269,7 +270,7 @@ func TestReRegistrationPaysNoDeposit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if res.Type != pool.PoolReRegistration || res.Deposit != 0 || len(res.Sources) != 2 || res.SingleSource {
+		if res.Type != signing.PoolReRegistration || res.Deposit != 0 || len(res.Sources) != 2 || res.SingleSource {
 			t.Errorf("%s: %+v", st, res)
 		}
 		if res.Outputs[0].Lovelace != 1_500_000_000-res.Fee {
@@ -282,7 +283,7 @@ func TestReRegistrationPaysNoDeposit(t *testing.T) {
 		uc.Pools = &ppools{c: r.calls, src: "node", r: registered(chain.PoolRetired)}
 		uc.CrossCheck = &ppools{c: r.calls, src: "koios", r: registered(chain.PoolRetired)}
 	}))
-	if err != nil || res.Type != pool.PoolRegistration || res.Deposit != 500_000_000 {
+	if err != nil || res.Type != signing.PoolRegistration || res.Deposit != 500_000_000 {
 		t.Errorf("retired: %+v %v", res, err)
 	}
 }
@@ -298,7 +299,7 @@ func TestRegistrationTypeDecisionAtTheUseCase(t *testing.T) {
 	cases := []struct {
 		name string
 		do   func(r *prig) func(*RegisterPool)
-		req  pool.RegistrationType
+		req  signing.Type
 		want error
 	}{
 		{"unknown is never not registered", func(r *prig) func(*RegisterPool) {
@@ -344,8 +345,8 @@ func TestRegistrationTypeDecisionAtTheUseCase(t *testing.T) {
 		r.edit("deregSubmitted", "then")
 		res, err := r.register(false, func(uc *RegisterPool) {
 			uc.Pools = &ppools{c: r.calls, src: "koios", err: errors.New("must not be called")}
-		}).Run(ctx, RegisterRequest{Pool: "mypool", Payer: "pay", Type: pool.PoolReRegistration})
-		if err != nil || res.Type != pool.PoolReRegistration || r.calls.count("pool-state") != 0 {
+		}).Run(ctx, RegisterRequest{Pool: "mypool", Payer: "pay", Type: signing.PoolReRegistration})
+		if err != nil || res.Type != signing.PoolReRegistration || r.calls.count("pool-state") != 0 {
 			t.Errorf("%+v %v %v", res, err, r.calls.l)
 		}
 	})
@@ -356,7 +357,7 @@ func TestRegistrationTypeDecisionAtTheUseCase(t *testing.T) {
 			uc.Pools = &ppools{c: r.calls, src: "koios", r: chain.Unknown[chain.PoolState]("HTTP 500")}
 			uc.AllowUnverified = true
 		}))
-		if err != nil || res.Type != pool.PoolReRegistration || !hasPrefixAny(res.Unchecked, "the registration type comes from the descriptor") {
+		if err != nil || res.Type != signing.PoolReRegistration || !hasPrefixAny(res.Unchecked, "the registration type comes from the descriptor") {
 			t.Errorf("%+v %v", res, err)
 		}
 	})
@@ -367,9 +368,9 @@ func TestRegistrationTypeDecisionAtTheUseCase(t *testing.T) {
 				r.edit("regSubmitted", "x (only offline, no proof)")
 			}
 			res, err := r.run(r.register(true))
-			want := pool.PoolRegistration
+			want := signing.PoolRegistration
 			if queued {
-				want = pool.PoolReRegistration
+				want = signing.PoolReRegistration
 			}
 			if err != nil || res.Type != want || r.calls.count("pool-state") != 0 {
 				t.Errorf("queued=%v: %+v %v", queued, res, err)
@@ -470,7 +471,7 @@ func TestFinalConfirmationIsNeverSkipped(t *testing.T) {
 	r2 := ready(t)
 	r2.conf.answer = []bool{true, false}
 	res, err := r2.run(r2.register(false, func(uc *RegisterPool) { uc.DiscardOnDecline = true }))
-	if !errors.Is(err, txflow.ErrDeclined) || res.State != pool.CollectionDiscarded || r2.collection() != nil || !r2.exists("mypool.pool.cert") {
+	if !errors.Is(err, txflow.ErrDeclined) || res.State != signing.Discarded || r2.collection() != nil || !r2.exists("mypool.pool.cert") {
 		t.Errorf("%v %+v", err, res)
 	}
 	// Run again: a new collection is made, and approved.
@@ -501,7 +502,7 @@ func TestAnOwnerWhoSignsElsewhereLeavesAnOpenSlot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.State != pool.CollectionOpenIncomplete || res.Submitted || len(res.Missing) != 1 || res.Missing[0] != "bob.staking" ||
+	if res.State != signing.OpenIncomplete || res.Submitted || len(res.Missing) != 1 || res.Missing[0] != "bob.staking" ||
 		len(res.TransferFiles) != 1 || res.TransferFiles[0] != fmt.Sprintf("mypool_bob_%d", res.CollectionID) {
 		t.Fatalf("%+v", res)
 	}
@@ -509,7 +510,7 @@ func TestAnOwnerWhoSignsElsewhereLeavesAnOpenSlot(t *testing.T) {
 		t.Errorf("%v", r.calls.l)
 	}
 	c := r.collection()
-	if c == nil || c.State(1000) != pool.CollectionOpenIncomplete || c.ID != uint64(r.clock.t.Unix()) || c.Type != pool.PoolRegistration || c.TTL != 1000+100000 || c.PayName != "pay" {
+	if c == nil || c.State(1000) != signing.OpenIncomplete || c.ID != uint64(r.clock.t.Unix()) || c.Type != signing.PoolRegistration || c.TTL != 1000+100000 || c.PayName != "pay" {
 		t.Fatalf("%+v", c)
 	}
 	// Slots: cold, payer, owners, in that order; the local ones filled, the remote one empty and assigned.
@@ -531,14 +532,14 @@ func TestAnOwnerWhoSignsElsewhereLeavesAnOpenSlot(t *testing.T) {
 	}
 	// The transfer file is the upstream request: the whole body, the slot's verification key, no witness yet.
 	tf := r.transferFile(res.TransferFiles[0])
-	if tf.SigningName != "bob.staking" || tf.ID != c.ID || tf.TTL != c.TTL || tf.Type != pool.PoolRegistration || tf.PoolFile != "mypool" || tf.PoolMetaTicker != "MYPL" ||
+	if tf.SigningName != "bob.staking" || tf.ID != c.ID || tf.TTL != c.TTL || tf.Type != signing.PoolRegistration || tf.PoolFile != "mypool" || tf.PoolMetaTicker != "MYPL" ||
 		tf.Signed() || tf.DateCreated != "Mon, 16 Nov 2026 12:00:00 +0000" || tf.Matches(*c) != nil || !bytes.Contains(tf.SigningVKey, []byte("StakeVerificationKeyShelley_ed25519")) {
 		t.Errorf("%+v", tf)
 	}
 	// Running again resumes: no new collection, no second file, still incomplete.
 	prev := r.snapshot()
 	again, err := r.run(r.register(false, func(uc *RegisterPool) { uc.AllowPending = true }))
-	if err != nil || again.State != pool.CollectionOpenIncomplete || again.CollectionID != res.CollectionID || len(again.TransferFiles) != 0 {
+	if err != nil || again.State != signing.OpenIncomplete || again.CollectionID != res.CollectionID || len(again.TransferFiles) != 0 {
 		t.Errorf("%+v %v", again, err)
 	}
 	if strings.Count(r.snapshot(), "witness=") != strings.Count(prev, "witness=") {
@@ -568,7 +569,7 @@ func TestImportedWitnessCompletesTheCollectionAndAssemblesTheSameTransaction(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if imp.State != pool.CollectionOpenComplete || len(imp.Missing) != 0 || imp.Slot != "bob.staking" || !imp.Unauthenticated {
+	if imp.State != signing.OpenComplete || len(imp.Missing) != 0 || imp.Slot != "bob.staking" || !imp.Unauthenticated {
 		t.Errorf("%+v", imp)
 	}
 	if r.exists(file + ".witness") {
@@ -579,7 +580,7 @@ func TestImportedWitnessCompletesTheCollectionAndAssemblesTheSameTransaction(t *
 	}
 	// Re-running assembles and submits the stored body with the stored witnesses.
 	res, err := r.run(r.register(false))
-	if err != nil || !res.Submitted || res.State != pool.CollectionSubmitted {
+	if err != nil || !res.Submitted || res.State != signing.Submitted {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if !bytes.Equal(r.sub.sent[0], ref.sub.sent[0]) {
@@ -645,7 +646,7 @@ func TestImportRefusals(t *testing.T) {
 			tf = r.signWitness(tf, "bob", "StakeVerificationKeyShelley_ed25519")
 			tf.SigningName = "carol.staking"
 			return tf
-		}, pool.ErrUnknownSlot},
+		}, signing.ErrUnknownSlot},
 		{"a signature over another body", func(r *prig, tf pool.TransferFile) pool.TransferFile {
 			// The right key, a signature that is not over this body.
 			tf = r.signWitness(tf, "bob", "StakeVerificationKeyShelley_ed25519")
@@ -672,7 +673,7 @@ func TestImportRefusals(t *testing.T) {
 		tf = r.signWitness(tf, "bob", "StakeVerificationKeyShelley_ed25519")
 		r.chain.tip.Slot = 1000 + 100000 + 1
 		before := r.snapshot()
-		if _, err := r.importer().Run(ctx, ImportRequest{Pool: "mypool", File: tf.Render()}); !errors.Is(err, pool.ErrCollectionNotOpen) {
+		if _, err := r.importer().Run(ctx, ImportRequest{Pool: "mypool", File: tf.Render()}); !errors.Is(err, signing.ErrNotOpen) {
 			t.Errorf("%v", err)
 		}
 		r.nothingChanged(before, "a refused import")
@@ -682,7 +683,7 @@ func TestImportRefusals(t *testing.T) {
 		// reached it, no later block can include the transaction. Fixed: the
 		// collection is expired at the TTL slot itself.
 		r.chain.tip.Slot = 1000 + 100000
-		if _, err := r.importer().Run(ctx, ImportRequest{Pool: "mypool", File: tf.Render()}); !errors.Is(err, pool.ErrCollectionNotOpen) {
+		if _, err := r.importer().Run(ctx, ImportRequest{Pool: "mypool", File: tf.Render()}); !errors.Is(err, signing.ErrNotOpen) {
 			t.Errorf("at the TTL: %v", err)
 		}
 		// One slot earlier it is still open.
@@ -693,7 +694,7 @@ func TestImportRefusals(t *testing.T) {
 	})
 	t.Run("no collection", func(t *testing.T) {
 		r := ready(t)
-		tf := pool.TransferFile{ID: 1, TTL: 2, Type: pool.PoolRegistration, SigningName: "bob.staking", SigningVKey: []byte(`{}`), TxBody: []byte(`{}`), SignedWitness: []byte(`{"x":1}`)}
+		tf := pool.TransferFile{ID: 1, TTL: 2, Type: signing.PoolRegistration, SigningName: "bob.staking", SigningVKey: []byte(`{}`), TxBody: []byte(`{}`), SignedWitness: []byte(`{"x":1}`)}
 		if _, err := r.importer().Run(ctx, ImportRequest{Pool: "mypool", File: tf.Render()}); !errors.Is(err, ErrNoCollection) {
 			t.Errorf("%v", err)
 		}
@@ -713,7 +714,7 @@ func TestImportRefusals(t *testing.T) {
 		}
 		before := r.snapshot()
 		res, err := r.importer().Run(ctx, ImportRequest{Pool: "mypool", File: tf.Render()})
-		if err != nil || !res.Unchanged || res.State != pool.CollectionOpenComplete {
+		if err != nil || !res.Unchanged || res.State != signing.OpenComplete {
 			t.Errorf("%+v %v", res, err)
 		}
 		r.nothingChanged(before, "the same file again")
@@ -732,7 +733,7 @@ func TestImportRefusals(t *testing.T) {
 		d.SetCollection(*c)
 		r.write("mypool.pool.json", d.Render())
 		before := r.snapshot()
-		if _, err := r.importer().Run(ctx, ImportRequest{Pool: "mypool", File: tf.Render()}); !errors.Is(err, pool.ErrSlotFilled) {
+		if _, err := r.importer().Run(ctx, ImportRequest{Pool: "mypool", File: tf.Render()}); !errors.Is(err, signing.ErrSlotFilled) {
 			t.Errorf("%v", err)
 		}
 		r.nothingChanged(before, "a refused import")
@@ -755,7 +756,7 @@ func TestResumedCollection(t *testing.T) {
 	t.Run("a type or a message is refused while a collection is open", func(t *testing.T) {
 		r := setup(t)
 		before := r.snapshot()
-		for _, req := range []RegisterRequest{{Pool: "mypool", Payer: "pay", Type: pool.PoolRegistration}, {Pool: "mypool", Payer: "pay", Message: []string{"hi"}},
+		for _, req := range []RegisterRequest{{Pool: "mypool", Payer: "pay", Type: signing.PoolRegistration}, {Pool: "mypool", Payer: "pay", Message: []string{"hi"}},
 			{Pool: "mypool", Payer: "pay", Extras: &txparam.Extras{}}} {
 			if _, err := r.register(false, func(uc *RegisterPool) { uc.AllowPending = true }).Run(ctx, req); !errors.Is(err, ErrCollectionOpen) {
 				t.Errorf("%v", err)
@@ -1046,7 +1047,7 @@ func TestPayerAndColdKeySlotsCanBePendingToo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.State != pool.CollectionOpenIncomplete || len(res.Missing) != 1 || res.Missing[0] != "pay" || len(res.TransferFiles) != 1 {
+	if res.State != signing.OpenIncomplete || len(res.Missing) != 1 || res.Missing[0] != "pay" || len(res.TransferFiles) != 1 {
 		t.Fatalf("%+v", res)
 	}
 	c := r.collection()

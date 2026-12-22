@@ -19,6 +19,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
@@ -755,7 +756,7 @@ func TestHoldNeverCarriesForAColdKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := partyrig.Body(t, 1500, cert.Attachment(0))
-	ref, err := h.C.Coordinator().Open(ctx, multisig.OpenRequest{Name: "retire-other", Body: body, TTL: 1500, Slots: []pool.Slot{{Name: "otherpool.node", Role: custody.RolePoolCold,
+	ref, err := h.C.Coordinator().Open(ctx, multisig.OpenRequest{Name: "retire-other", Body: body, TTL: 1500, Slots: []signing.Slot{{Name: "otherpool.node", Role: custody.RolePoolCold,
 		KeyHash: txbuild.KeyHash(h.otherID), PartyFingerprint: h.C.FingerprintOf("bobparty")}}})
 	if err != nil {
 		t.Fatal(err)

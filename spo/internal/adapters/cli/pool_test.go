@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/poolops"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
@@ -335,7 +336,7 @@ func TestRegisterReportsTheSlotsItWaitsFor(t *testing.T) {
 	}
 	a := newApp(f.deps)
 	s := &session{Store: labels.Named(st), Anchored: st}
-	res := poolops.RegisterResult{CollectionID: 77, Type: pool.PoolRegistration, Missing: []string{"second.staking"}, TransferFiles: []string{"p_second_77"}}
+	res := poolops.RegisterResult{CollectionID: 77, Type: signing.PoolRegistration, Missing: []string{"second.staking"}, TransferFiles: []string{"p_second_77"}}
 
 	f.out.Reset()
 	if err := a.reportRegister(context.Background(), s, &Env{TxIDs: native.Ledger{}}, WireOptions{}, []string{"p", "w.payment"}, res, true); err != nil {
@@ -371,7 +372,7 @@ func TestRegisterHintsAndTypeFlag(t *testing.T) {
 	if got := g.hint(poolops.ErrSingleSource); strings.Contains(got.Error(), "pass --single-source") {
 		t.Errorf("suggested a flag that was given: %v", got)
 	}
-	for in, want := range map[string]pool.RegistrationType{"": "", "reg": pool.PoolRegistration, "REREG": pool.PoolReRegistration} {
+	for in, want := range map[string]signing.Type{"": "", "reg": signing.PoolRegistration, "REREG": signing.PoolReRegistration} {
 		if got, err := parseRegType(in); err != nil || got != want {
 			t.Errorf("%q: %v %v", in, got, err)
 		}

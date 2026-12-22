@@ -16,6 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
@@ -60,7 +61,7 @@ func (a *app) carrier(s *session, env *Env, o WireOptions) (carrier, error) {
 
 // collection finds the open collection name. standalone says that it is one of
 // --collect; found is false when there is none under the name.
-func (k carrier) collection(ctx context.Context, name string) (coll pool.Collection, standalone, found bool, err error) {
+func (k carrier) collection(ctx context.Context, name string) (coll signing.Session, standalone, found bool, err error) {
 	if k.c != nil {
 		info, err := k.c.Standalone(ctx, name)
 		if err == nil {
@@ -125,7 +126,7 @@ transaction and no secret. Adding it again changes nothing.`,
 				if err != nil {
 					return fmt.Errorf("current slot: %w", err)
 				}
-				if coll.State(tip.Slot) == pool.CollectionExpired {
+				if coll.State(tip.Slot) == signing.Expired {
 					return fmt.Errorf("%w: ttl %d, tip %d", poolops.ErrWitnessExpired, coll.TTL, tip.Slot)
 				}
 				slots := args[1:]
@@ -143,7 +144,7 @@ transaction and no secret. Adding it again changes nothing.`,
 				}
 				var keys []string
 				for _, word := range slots {
-					var slot pool.Slot
+					var slot signing.Slot
 					var file []byte
 					if standalone {
 						slot, file, err = k.c.ExportFile(ctx, name, word)
@@ -380,8 +381,8 @@ its way to sign for another computer: it never signs over a session.`,
 func (k carrier) take(ctx context.Context, c airgap.CarriedWitness, overwrite bool) (already bool, err error) {
 	claimed, standalone := c.Request.PoolFile, false
 	switch c.Request.Type {
-	case pool.PoolRegistration, pool.PoolReRegistration:
-	case pool.GenericTransaction:
+	case signing.PoolRegistration, signing.PoolReRegistration:
+	case signing.GenericTransaction:
 		claimed, standalone = c.Request.PoolMetaTicker, true
 	default:
 		return false, fmt.Errorf("%w: type %q", pool.ErrCollectionMismatch, string(c.Request.Type))
@@ -437,7 +438,7 @@ authenticated sender: what is trusted is the signature.`,
 					return err
 				}
 				nameOf := func(c airgap.CarriedWitness) string {
-					if c.Request.Type == pool.GenericTransaction {
+					if c.Request.Type == signing.GenericTransaction {
 						return c.Request.PoolMetaTicker
 					}
 					return c.Request.PoolFile
@@ -451,7 +452,7 @@ authenticated sender: what is trusted is the signature.`,
 					switch {
 					case r.Err != nil:
 						fmt.Fprintf(w, "REFUSED  %s: %s\n", safeText(r.Carried.Key), shown(r.Err.Error()))
-						if errors.Is(r.Err, pool.ErrSlotFilled) {
+						if errors.Is(r.Err, signing.ErrSlotFilled) {
 							fmt.Fprintln(w, "         pass --overwrite to replace the signature that is there")
 						}
 						continue

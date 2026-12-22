@@ -8,6 +8,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 )
 
 // ImportMarker is the text of the `---` member of a descriptor (05a).
@@ -160,7 +161,7 @@ func (d *Descriptor) MapRefs(f func(place, old string) (string, error)) (changed
 		if len(trim) > 2 && trim[0] == '{' {
 			o, perr := parseODoc(trim)
 			if perr != nil {
-				return changed, fmt.Errorf("%w: %v", ErrBadCollection, perr)
+				return changed, fmt.Errorf("%w: %v", signing.ErrMalformed, perr)
 			}
 			if pay, _ := o.text("regPayName"); pay != "" {
 				np, err := f(RefPayer, pay)

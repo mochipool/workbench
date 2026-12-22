@@ -21,6 +21,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -255,10 +256,10 @@ func (o onlyCollection) allow(ctx context.Context, _ party.Fingerprint, env []by
 
 // collectionWireID finds the open collection of a word, a pool's or a standalone one
 // (no pool and collection share a name), and the id its requests carry on the wire.
-func (r *partyRun) collectionWireID(ctx context.Context, word string) (multisig.CollectionRef, party.CollectionID, *pool.Collection, error) {
+func (r *partyRun) collectionWireID(ctx context.Context, word string) (multisig.CollectionRef, party.CollectionID, *signing.Session, error) {
 	ref := multisig.CollectionRef{Kind: multisig.KindPool, Name: word}
 	var id party.CollectionID
-	var coll *pool.Collection
+	var coll *signing.Session
 	var alone bool
 	if err := r.s.Store.View(ctx, func(rd ports.NamedReader) (err error) {
 		alone, err = rd.Exists(ports.NamedRef{Name: word, Kind: ports.MultisigCollection})

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 )
 
 // Lifecycle is where a pool registration is in its life
@@ -28,11 +29,11 @@ const (
 
 // LifecycleOf derives the state. A registration record with a new
 // certificate waiting is an update in the making (CertificateIssued again).
-func LifecycleOf(d *Descriptor, c *Collection, tipSlot uint64) Lifecycle {
+func LifecycleOf(d *Descriptor, c *signing.Session, tipSlot uint64) Lifecycle {
 	switch {
 	case d.Has(FieldDeregSubmit) && !(d.Has(FieldRegCertFile) && !d.Has(FieldRegSubmitted)):
 		return LifecycleRetirementScheduled
-	case c != nil && (c.State(tipSlot) == CollectionOpenIncomplete || c.State(tipSlot) == CollectionOpenComplete):
+	case c != nil && (c.State(tipSlot) == signing.OpenIncomplete || c.State(tipSlot) == signing.OpenComplete):
 		return LifecycleCollecting
 	case d.Has(FieldRegCertFile) && !d.Has(FieldRegSubmitted):
 		return LifecycleCertificateIssued
@@ -55,7 +56,7 @@ var (
 type TypeInput struct {
 	// Forced is the operator's `type:` choice; it wins and the chain is not
 	// consulted (SPO-05c-INV-002).
-	Forced RegistrationType
+	Forced signing.Type
 	// DeregSubmitted: the descriptor records a retirement.
 	DeregSubmitted bool
 	// DescriptorRegistered: the descriptor records a registration
@@ -71,7 +72,7 @@ type TypeInput struct {
 // Unknown reading is an error, never "not registered".
 //
 // spec: SPO-05c-INV-002, SPO-05c-PRE-004, SPO-05c-MODE-001, SPO-05c-MODE-002, SPO-05c-MODE-003
-func DecideType(in TypeInput) (RegistrationType, error) {
+func DecideType(in TypeInput) (signing.Type, error) {
 	if in.Forced != "" {
 		return in.Forced, nil
 	}
@@ -80,20 +81,20 @@ func DecideType(in TypeInput) (RegistrationType, error) {
 	}
 	if in.Chain == nil {
 		if in.DescriptorRegistered {
-			return PoolReRegistration, nil
+			return signing.PoolReRegistration, nil
 		}
-		return PoolRegistration, nil
+		return signing.PoolRegistration, nil
 	}
 	r := *in.Chain
 	switch {
 	case r.IsUnknown():
 		return "", fmt.Errorf("the pool registration state is unknown: %s", r.Why())
 	case r.IsNone():
-		return PoolRegistration, nil
+		return signing.PoolRegistration, nil
 	}
 	st, _ := r.Get()
 	if st.Status == chain.PoolRetired {
-		return PoolRegistration, nil
+		return signing.PoolRegistration, nil
 	}
-	return PoolReRegistration, nil
+	return signing.PoolReRegistration, nil
 }

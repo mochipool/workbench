@@ -10,7 +10,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -293,7 +293,7 @@ func TestOversizedAuxiliaryDataIsRefusedBothEnds(t *testing.T) {
 	body = f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{f.own}, Message: lines, Certificates: []stake.Certificate{deleg},
 		Outputs: []txbuild.Output{{Address: f.testnetAddr(other28), Lovelace: 49_800_000}}})
 	c := f.C.Coordinator()
-	_, err = c.Open(ctx, multisig.OpenRequest{Name: "big", Body: body, TTL: 1500, Slots: []pool.Slot{{Name: "bob.staking", Role: custody.RoleStake,
+	_, err = c.Open(ctx, multisig.OpenRequest{Name: "big", Body: body, TTL: 1500, Slots: []signing.Slot{{Name: "bob.staking", Role: custody.RoleStake,
 		KeyHash: f.bobHash, PartyFingerprint: f.C.FingerprintOf("bobparty")}}})
 	if err == nil || !strings.Contains(err.Error(), "maxTxSize") {
 		t.Fatalf("a collection with an oversized transaction: %v", err)

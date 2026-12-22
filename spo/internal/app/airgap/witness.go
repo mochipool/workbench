@@ -9,6 +9,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
@@ -18,7 +19,7 @@ import (
 // the request of an open slot in, the computer with the key signs it in place, and
 // the first one takes the witness out into its collection. What the file says about
 // itself (its name, its slot, its pool) is a claim: the transaction id is computed,
-// and the collection that a witness belongs to verifies it (pool.Collection.Fill).
+// and the collection that a witness belongs to verifies it (signing.Session.Fill).
 
 // Refusals of the carried witnesses.
 var (
@@ -91,7 +92,7 @@ func (uc CarriedWitnesses) Run(ctx context.Context) ([]CarriedWitness, error) {
 	}
 	// One signature is asked for once. Which of two is meant is not guessed.
 	type slot struct {
-		kind       pool.RegistrationType
+		kind       signing.Type
 		id         uint64
 		ticker, nm string
 	}

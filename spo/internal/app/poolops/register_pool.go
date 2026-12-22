@@ -1052,7 +1052,7 @@ func (uc RegisterPool) read(r ports.NamedReader, name, pn string) (regInputs, er
 // warning to acknowledge and a silent service is a check that was not made.
 //
 // spec: SPO-05c-EXT-001, SPO-05c-SEC-002, SPO-Xhosts-OUT-540, SPO-Xhosts-INV-541
-func (uc RegisterPool) checkTicker(ctx context.Context, in regInputs, typ pool.RegistrationType, res *RegisterResult) {
+func (uc RegisterPool) checkTicker(ctx context.Context, in regInputs, typ signing.Type, res *RegisterResult) {
 	const unchecked = "the ticker was not checked against a protection list: "
 	ticker := in.d.Text(pool.FieldMetaTicker)
 	if uc.Tickers == nil {
@@ -1063,7 +1063,7 @@ func (uc RegisterPool) checkTicker(ctx context.Context, in regInputs, typ pool.R
 		res.Unchecked = append(res.Unchecked, unchecked+why)
 		return
 	}
-	if p := res.registered; typ == pool.PoolReRegistration && p != nil &&
+	if p := res.registered; typ == signing.PoolReRegistration && p != nil &&
 		(p.Ticker != "" && p.Ticker == ticker || p.MetaHash != "" && strings.EqualFold(p.MetaHash, in.d.Text(pool.FieldMetaHash))) {
 		res.TickerCheck = fmt.Sprintf("ticker %s is the one the pool is registered with: the protection list was not asked", ticker)
 		return

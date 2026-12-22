@@ -135,7 +135,7 @@ func TestStandaloneCollectionByFileAndDiscard(t *testing.T) {
 	if err := openShared(t, s, "move"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := c.ExportFile(ctx, "move", "carol"); !errors.Is(err, pool.ErrUnknownSlot) {
+	if _, _, err := c.ExportFile(ctx, "move", "carol"); !errors.Is(err, signing.ErrUnknownSlot) {
 		t.Fatalf("an unknown slot: %v", err)
 	}
 	if err := s.C.Store.Update(ctx, func(w ports.NamedWriter) error {

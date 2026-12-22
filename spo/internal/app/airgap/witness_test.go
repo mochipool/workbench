@@ -18,6 +18,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/transferfile"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 )
@@ -52,7 +53,7 @@ func (r request) file(t testing.TB) (tf pool.TransferFile, tx []byte) {
 	}
 	pub := r.priv().Public().(ed25519.PublicKey)
 	vk := `{"type":"StakePoolVerificationKey_ed25519","description":"","cborHex":"5820` + hex.EncodeToString(pub) + `"}`
-	return pool.TransferFile{ID: r.id, TTL: r.fil, Type: pool.GenericTransaction, PoolFile: "quartz", PoolMetaTicker: r.ticker, SigningName: r.name,
+	return pool.TransferFile{ID: r.id, TTL: r.fil, Type: signing.GenericTransaction, PoolFile: "quartz", PoolMetaTicker: r.ticker, SigningName: r.name,
 		SigningVKey: json.RawMessage(vk), TxBody: json.RawMessage(pool.TxEnvelope(tx))}, tx
 }
 

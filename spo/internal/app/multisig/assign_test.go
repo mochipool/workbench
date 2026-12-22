@@ -7,7 +7,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
@@ -105,7 +105,7 @@ func TestAWithdrawnRequestAndWhatCannotBeAssigned(t *testing.T) {
 		want     error
 	}{
 		{"mypool.node", "xav", multisig.ErrNotAssignable},
-		{"nobody.staking", "xav", pool.ErrUnknownSlot},
+		{"nobody.staking", "xav", signing.ErrUnknownSlot},
 		{"bob.staking", "stranger", multisig.ErrNotSigner},
 	} {
 		if _, err := s.C.Coordinator().Assign(ctx, s.ref, c.slot, c.to); !errors.Is(err, c.want) {

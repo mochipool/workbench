@@ -21,6 +21,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -262,7 +263,7 @@ func (w *world) open() poolops.RegisterResult {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	if res.State != pool.CollectionOpenIncomplete || len(res.Missing) != 1 || res.Missing[0] != "bob.staking" {
+	if res.State != signing.OpenIncomplete || len(res.Missing) != 1 || res.Missing[0] != "bob.staking" {
 		w.t.Fatalf("registration = %+v", res)
 	}
 	return res
@@ -284,9 +285,9 @@ func (w *world) coordinator() multisig.Coordinator {
 	return c
 }
 
-func (w *world) collection() pool.Collection {
+func (w *world) collection() signing.Session {
 	w.t.Helper()
-	var c *pool.Collection
+	var c *signing.Session
 	err := w.C.Store.View(ctx, func(r ports.NamedReader) error {
 		raw, err := r.Get(ports.NamedRef{Name: "mypool", Kind: ports.PoolDescriptor})
 		if err != nil {
