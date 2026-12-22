@@ -120,7 +120,7 @@ func eachFile(t *testing.T, dirs []string, f func(rel string, file *ast.File, fs
 // is judged on the monotonic clock of the process), but none can be tested
 // without waiting. The numbers may only go down.
 var clockDebt = map[string]int{
-	"internal/app/airgap": 1, "internal/app/backupsink": 2, "internal/app/checkpointkey": 1, "internal/app/layoutexport": 1,
+	"internal/app/airgap": 1, "internal/app/backupsink": 2, "internal/app/layoutexport": 1,
 	"internal/app/nodekeys": 1, "internal/app/session": 13, "internal/app/workstate": 28,
 }
 
@@ -188,8 +188,7 @@ func TestUseCasesAskThePortForTheTime(t *testing.T) {
 // (debt D4). A command parses, asks, calls a use case and prints; a transaction
 // is a use case. The numbers may only go down.
 var cliTransactions = map[string]int{
-	"assetmeta.go": 1, "checkpoint.go": 2, "mail_box.go": 2, "party_link.go": 1,
-	"provider.go": 2, "rename.go": 2, "store_purge.go": 1,
+	"mail_box.go": 2, "party_link.go": 1,
 }
 
 // storeWrites counts the calls x.Update(ctx, func(...) error {...}).
