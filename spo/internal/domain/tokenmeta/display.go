@@ -5,8 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
-
-	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
+	"unicode/utf8"
 )
 
 // What a registry says of a token, made fit to print beside the raw units in a
@@ -36,9 +35,9 @@ func CleanLabel(s string, max int) Label {
 	space := false
 	for _, r := range s {
 		switch {
-		case unicode.IsSpace(r) && textsafe.Plain(string(r)):
+		case unicode.IsSpace(r) && visible(r):
 			space = len(kept) > 0
-		case !textsafe.Plain(string(r)):
+		case !visible(r):
 			l.Removed = true
 		default:
 			if space {
@@ -66,6 +65,23 @@ func CleanLabel(s string, max int) Label {
 	}
 	l.Text = b.String()
 	return l
+}
+
+// visible reports a printable rune that draws something. It is the rule of
+// platform/textsafe, which the domain does not import; a test keeps the two
+// the same. utf8.RuneError stands for bytes that are not UTF-8.
+func visible(r rune) bool {
+	switch {
+	case r == utf8.RuneError || !strconv.IsPrint(r):
+		return false
+	case r >= 0xFE00 && r <= 0xFE0F, r >= 0xE0100 && r <= 0xE01EF:
+		return false
+	}
+	switch r {
+	case 0x3164, 0x115F, 0x1160, 0xFFA0, 0x034F, 0x2800:
+		return false
+	}
+	return true
 }
 
 // lookAlikes are the characters that are drawn as a letter of "ADA" or
