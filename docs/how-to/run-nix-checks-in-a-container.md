@@ -9,7 +9,9 @@ tools/flake-check-container.sh --print-build-logs   # arguments go to nix flake 
 
 The repository is mounted read-only and copied inside the container, without `.git`, `.jj` and the `result` links, so what is checked is the working copy as it stands. `/nix` is kept in the volume `workbench-nix-store` between runs; remove it with `docker volume rm workbench-nix-store`. Expect many gigabytes there: the parity check brings in the whole Cardano toolchain.
 
-Settings, by environment variable: `CONTAINER_ENGINE`, `NIX_IMAGE` (default `docker.io/nixos/nix:2.34.6`), `NIX_STORE_VOLUME` (empty for no volume), `CONTAINER_ARGS` (more arguments for `run`, for example `--network=host` when the proxy listens on `127.0.0.1`). The proxy variables of your shell are passed on.
+Settings, by environment variable: `CONTAINER_ENGINE`, `NIX_IMAGE` (default `docker.io/nixos/nix:2.34.6`), `NIX_STORE_VOLUME` (empty for no volume), `FLAKE_CHECKS` (see below), `CONTAINER_ARGS` (more arguments for `run`, for example `--network=host` when the proxy listens on `127.0.0.1`). The proxy variables of your shell are passed on. So is a CA bundle named by `NIX_SSL_CERT_FILE` or `SSL_CERT_FILE` (an intercepting proxy): it is mounted into the container.
+
+When Docker Hub refuses the pull with `429 Too Many Requests`, the same official image is at `NIX_IMAGE=mirror.gcr.io/nixos/nix:2.34.6`.
 
 ## What the container changes
 
@@ -17,20 +19,19 @@ Settings, by environment variable: `CONTAINER_ENGINE`, `NIX_IMAGE` (default `doc
 * The pseudo-terminal tests of the TUI (`TestPTY...`) skip where there is no `/dev/ptmx`; the log says `no pseudo-terminal`.
 * The checks of another system (aarch64, darwin) are not run: `nix flake check` evaluates them and builds only the container's own.
 
-## One check only
+## Some checks only, and without `cache.iog.io`
 
 ```sh
-docker run --rm -v "$PWD":/src:ro -v workbench-nix-store:/nix docker.io/nixos/nix:2.34.6 \
-  sh -c 'cp -r /src /work && nix --extra-experimental-features "nix-command flakes" build --accept-flake-config -L path:/work#checks.x86_64-linux.spo-tests'
+FLAKE_CHECKS="version-manifest spo-compat workbench-tests spec-lint spo-spec-coverage readme-sync" \
+  tools/flake-check-container.sh -L
 ```
 
-The checks are `spo-tests`, `spo-node-keys`, `spo-cross`, `spo-parity`, `spo-tagged-no-binary`, `spo-spec-coverage`, `spec-lint` and those of the workbench; `flake.nix` lists them under `checks`.
+`FLAKE_CHECKS` builds the named checks of the container's system with `nix build`, without `--accept-flake-config`, so only `cache.nixos.org` and GitHub are needed; further arguments go to `nix build`. The six above are the lightweight ones. `spo-tests` (the whole Go suite; allow most of an hour on four cores), `spo-cross` and `spo-node-keys` need no other cache either. `spo-parity` and `spo-tagged-no-binary` need the Cardano toolchain: do not name them without `cache.iog.io`, or Nix compiles GHC and `cardano-node`. The same holds for the whole check. `flake.nix` lists the checks under `checks`.
 
-## State
+## After a change to the Go dependencies
 
-**This script has not been run end to end.** It was written where the container daemon was not running; only its argument handling was exercised, with a stand-in engine, and the image tag was not pulled. Two things also wait for a first real run:
+`vendorHash` in `tools/spo.nix` (two places) follows `spo/go.mod` and `spo/go.sum`. With the Go version of `go.mod` and Nix installed:
 
-* `flake.lock`'s `nixpkgs-go` entry was edited by hand to a revision that carries Go 1.27.4 and has never been built by Nix. A hash mismatch on that input is fixed with `nix flake update nixpkgs-go`.
-* `vendorHash` in `tools/spo.nix` was checked against `go mod vendor` and `nix hash path` of the current `go.mod` (2026-12-22, Go 1.27.5), not by a build of the derivation.
-
-After a successful run, delete this section and say so in [the handoff](../development/handoff.md).
+```sh
+cd spo && d=$(mktemp -d) && go mod vendor -o "$d/v" && nix hash path "$d/v"; rm -rf "$d"
+```
