@@ -25,11 +25,11 @@ ADR 0016 names six contexts. Three more words are needed to give every package a
 | Context | Domain | Use cases | Ports and adapters |
 | --- | --- | --- | --- |
 | Custody | `custody`, `unlock` | `hwkeys`, `keyring` | `sqlitestore`, `vaultkms`, `fido2cli`, `gpg`, `storeaudit` |
-| Pool operations | `pool`, `stake`, `governance`, `assets`, `catalyst`, `poll`, `tokenmeta`, `transfer`, `txbuild`, `txparam` | `poolops`, `poolkey`, `nodekeys`, `opcounter`, `stake`, `wallet`, `assets`, `registry`, `governance`, `catalyst`, `poll`, `query`, `airgap`, `txflow`, `txconfirm`, `txsettle` | `transferfile`, `qrcode`, `nodeage`, `nodefiles`, `native/hotkeys`, `cmd/spo-node-keys` |
+| Pool operations | `pool`, `stake`, `sharedwallet`, `governance`, `assets`, `catalyst`, `poll`, `tokenmeta`, `transfer`, `txbuild`, `txparam` | `poolops`, `poolkey`, `nodekeys`, `opcounter`, `stake`, `wallet`, `assets`, `registry`, `governance`, `catalyst`, `poll`, `query`, `airgap`, `txflow`, `txconfirm`, `txsettle` | `transferfile`, `qrcode`, `nodeage`, `nodefiles`, `native/hotkeys`, `cmd/spo-node-keys` |
 | Chain access | `handle` | `handles` | `koios`, `ogmios`, `native/n2c`, `offline`, `genesisfile`, `adahandle`, `httpfetch`, `tokenregistry` |
 | Collaboration | `party`, `walletproof`, `proofkey`, `peerproof` | `multisig`, `parties`, `proofsign`, `ownproof` | `partystore`, `envelope` |
 | Mail | `mail` | `mail`, `session` | `filebag` |
-| Peer link | `peerlink` | `peerlink` | `ports/peerport`, `ports/streamport`, `peerlink`, `tailcat` and its three parts |
+| Peer link | `peerlink`, `relay` | `peerlink`, `relayadmin` | `ports/peerport`, `ports/streamport`, `ports/relayport`, `peerlink`, `relayfile`, `tailcat` and its four parts |
 | Workspace state | `wsstate`, `layout`, `checkpoint` | `workstate`, `backupsink`, `checkpointkey`, `layoutexport`, `layoutread` | `ports/stateport`, `ports/leaseport`, `objstate`, `objlease`, `objstore/*`, `layoutdir`, `scratchdir` |
 | Workspace import | | `workspace` | `upstreamdir`, `exportdir` |
 | Shared kernel | `chain`, `identity`, `cose`, `nativescript`, `keyfile`, `sshsig` | | `ports`, `ports/labels` (shared by all, see D5) |
@@ -147,6 +147,7 @@ Handling an envelope writes the replay entry, the effect, the outbox and the eve
 | `offlineTransfer.json` | Path given | The air-gap bundle, with a queue of signed transactions | State the operator carries, in upstream's format. Not covered by the remote store |
 | Pin file of a layout directory (`.layout-*.pin`) | Workspace directory | Detects a replaced layout | Right |
 | Scratch: `spo-hw-*`, `spo-gpg-*`, `spo-snapshot-*`, `spo-layout-*` | `$TMPDIR` | Inputs of external tools | Removed at the end of the command, but not after a crash: of these only `spo-layout-open-*` is swept by a later run |
+| `relay.json` | The directory of `spo relay` ([Xrelay](../../spec/extensions/Xrelay.md)) | A private relay's address, certificate key and members | Right. It is no workspace: a relay starts with nobody there |
 | Leases (writer, session) and sealed copies | The operator's bucket | One writer, one session | Remote state in the operator's own place |
 | `SPO_STORE`, `SPO_DEVICE`, the toolchain manifest, AWS and Vault variables, `TERM` | Environment | Configuration | Read, never written |
 
@@ -166,14 +167,14 @@ Every host the binary can contact. "Chosen" means that the operator typed or con
 | `tokens.cardano.org` | Token registry | Light, mainnet, `asset meta check` | Default | `[registry] url`; test networks have none |
 | **`ipfs.io`** | An `ipfs://` anchor document | Light and online, when a governance command reads one; announced first | **No** | **Nothing.** `AnchorSource.IPFSGateway` exists and nothing sets it; the default is a literal in `domain/governance.FetchURL` |
 | Hosts named on chain | Anchor documents, pool metadata | Light and online; announced first (`announce.go`) | No, by nature; https only, size-bounded | Not fetching |
-| **`tailcat.dev`** (DERP map) and the relays it lists | Finding a relay for the peer link; the relays pass ciphertext when no direct path exists | `session`, `serve`, `party link`, and the older `party serve` and `connect` | Default, **not announced** | `[tailcat] derp_map_url` |
+| **`tailcat.dev`** (DERP map) and the relays it lists | Finding a relay for the peer link; the relays pass ciphertext when no direct path exists | The map: when a device chooses its link address (the first `party card export`, `session` or `serve`, and `--new-address`), and at each start of the older `party serve`; `party connect` only for an address that names no relay. The address then holds the relay, and later sessions fetch no map. The relay: in every session | Default, **not announced** | `[tailcat] relay` (then no map and no public relay), or `derp_map_url` |
 | A relay in a peer's link card | Reaching that peer | When dialling | By the peer; checked against the operator's map (SPO-Xpeerlink-SEC-206) | The peer's choice |
 | Ogmios, by Demeter or self-hosted | Chain reads and submission | Light; online when named | Yes, no default | `[ogmios] url` |
 | Cardano node | Everything on chain | Online | Yes | `spo provider set node` |
 | Object store, and AWS STS | Remote store, backup sink | When a location or sink is given | Yes | Endpoint variables |
 | Vault; AWS KMS and STS | Unlock factor | At unlock | Yes | `[vault]`, `[kms]` |
 
-Offline mode contacts none of the web hosts. The peer link has no server of the project, and no operator depends on another. What is left of a shared point is the DERP map: by default every operator's link starts with one third party's file. Two operators can choose their own map and relay, and the documents should say so where the link is introduced.
+Offline mode contacts none of the web hosts. The peer link has no server of the project, and no operator depends on another. What is left of a shared point is the DERP map: by default every operator's link starts with one third party's file. A group can run its own relay with this binary ([how-to](../how-to/run-a-private-relay.md)), and then uses neither; the guide to working with a peer links to it.
 
 ## 4. Dependencies between packages
 

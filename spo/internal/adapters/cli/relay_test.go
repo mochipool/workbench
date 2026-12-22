@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,27 +10,29 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/relay"
+	"github.com/mochipool/workbench/spo/internal/ports/relayport"
 )
+
+type relayInMemory struct{ s *relay.State }
+
+func (m *relayInMemory) Create(s relay.State) error {
+	m.s = &s
+	return nil
+}
+func (m *relayInMemory) Load() (relay.State, error)              { return *m.s, nil }
+func (m *relayInMemory) Update(f func(*relay.State) error) error { return f(m.s) }
 
 // The commands of the relay's own machine need no workspace and ask nothing, and
 // what a pass says is printed as text.
 //
 // spec: SPO-Xrelay-IF-003
 func TestTheRelayCommandsNeedNoWorkspace(t *testing.T) {
-	var file *relay.State
+	file := &relayInMemory{}
 	served := RelayServe{}
 	ops := RelayOps{
-		NewCertificate: func(string) (string, string, [32]byte, error) { return "C", "K", [32]byte{7}, nil },
-		Create: func(_ string, s relay.State) error {
-			if file != nil {
-				return errors.New("there is a relay")
-			}
-			file = &s
-			return nil
-		},
-		Load:   func(string) (relay.State, error) { return *file, nil },
-		Update: func(_ string, f func(*relay.State) error) error { return f(file) },
-		Serve:  func(_ context.Context, c RelayServe) error { served = c; c.Log("a\x1b[2J"); return nil },
+		Certificate: func(string) (string, string, [32]byte, error) { return "C", "K", [32]byte{7}, nil },
+		File:        func(string) relayport.File { return file },
+		Serve:       func(_ context.Context, c RelayServe) error { served = c; c.Log("a\x1b[2J"); return nil },
 	}
 	run := func(args ...string) (string, error) {
 		var out bytes.Buffer
@@ -45,11 +46,11 @@ func TestTheRelayCommandsNeedNoWorkspace(t *testing.T) {
 	if _, err := run("init"); err == nil {
 		t.Error("a relay without a host")
 	}
-	if _, err := run("init", "--host", "UP.example.org"); err == nil || file != nil {
+	if _, err := run("init", "--host", "UP.example.org"); err == nil || file.s != nil {
 		t.Error("a host that is none")
 	}
 	out, err := run("init", "--host", "relay.example.org")
-	if err != nil || !strings.Contains(out, `relay = "`+file.Address.String()+`"`) || file.Address.Port != 443 || file.Address.STUN != 3478 {
+	if err != nil || !strings.Contains(out, `relay = "`+file.s.Address.String()+`"`) || file.s.Address.Port != 443 || file.s.Address.STUN != 3478 {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	p, err := relay.NewPass("al\x1b[31mice", []party.NodeKey{{1}, {2}})
@@ -74,7 +75,7 @@ func TestTheRelayCommandsNeedNoWorkspace(t *testing.T) {
 	if out, err = run("serve", "--listen", "127.0.0.1:1"); err != nil || served.Listen != "127.0.0.1:1" || served.STUNListen != ":3478" || strings.Contains(out, "\x1b") {
 		t.Errorf("%v %+v\n%q", err, served, out)
 	}
-	if out, err = run("deny", "alice"); err != nil || len(file.Members) != 0 || !strings.Contains(out, "spo relay pass FILE") {
+	if out, err = run("deny", "alice"); err != nil || len(file.s.Members) != 0 || !strings.Contains(out, "spo relay pass FILE") {
 		t.Errorf("%v\n%s", err, out)
 	}
 	if _, err = run("deny", "alice"); err == nil {

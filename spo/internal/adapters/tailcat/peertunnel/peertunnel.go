@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/peerlink"
-	relayserver "github.com/mochipool/workbench/spo/internal/adapters/tailcat/relay"
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat/stream"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/relay"
@@ -44,6 +43,10 @@ type Config struct {
 	// DERPMapURL is where the map of relays is, the default one when empty; or the
 	// address of the group's own relay (domain/relay), and then no map is fetched.
 	DERPMapURL string
+	// AskRelay asks a relay whether it admits a private tunnel key; the relay's own
+	// adapter does it (cmd). relay.ErrNotAdmitted: it does not. Only CheckRelay
+	// needs it.
+	AskRelay func(ctx context.Context, at relay.Address, private func(use func([]byte) error) error) error
 	// Region is the test rig's DERP region; nil in the program.
 	Region *stream.Region
 	// OnStuck is told, once for each engine, that a teardown is overdue
@@ -87,7 +90,10 @@ func (t Tunnel) CheckRelay(ctx context.Context, peer *party.NodeKey) error {
 	if peer != nil {
 		k = t.dialReader(*peer, true)
 	}
-	return relayserver.Check(ctx, a, k)
+	if t.cfg.AskRelay == nil {
+		return errors.New("peer tunnel: nothing here can ask a relay")
+	}
+	return t.cfg.AskRelay(ctx, a, k)
 }
 
 // dialReader is the private key this device dials the peer under, or with

@@ -148,7 +148,7 @@ func TestOnlyMembersAreServed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := Check(ctx, at, reader(x)); !errors.Is(err, ErrNotAdmitted) {
+	if err := Check(ctx, at, reader(x)); !errors.Is(err, relay.ErrNotAdmitted) {
 		t.Fatalf("a stranger: %v", err)
 	}
 	r.said(t, "refused 1 connection(s)")
@@ -201,7 +201,7 @@ func TestOnlyMembersAreServed(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Error("a member taken away keeps its connection")
 	}
-	if err := Check(ctx, at, reader(x)); !errors.Is(err, ErrNotAdmitted) {
+	if err := Check(ctx, at, reader(x)); !errors.Is(err, relay.ErrNotAdmitted) {
 		t.Errorf("a member taken away: %v", err)
 	}
 	stop = send("two")
@@ -253,7 +253,7 @@ func TestTheCertificateIsPinned(t *testing.T) {
 	defer cancel()
 	other := r.state.Address
 	other.Cert[0]++
-	if err := Check(ctx, other, reader(a)); err == nil || errors.Is(err, ErrNotAdmitted) {
+	if err := Check(ctx, other, reader(a)); err == nil || errors.Is(err, relay.ErrNotAdmitted) {
 		t.Errorf("another certificate: %v", err)
 	}
 	s := r.state

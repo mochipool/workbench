@@ -423,11 +423,8 @@ func (c *conn) Close() error {
 	return c.Conn.Close()
 }
 
-// ErrNotAdmitted: the relay answered and does not serve this key.
-var ErrNotAdmitted = errors.New("the relay does not admit this key")
-
 // Check connects to the relay with a private tunnel key and waits until it is
-// served.
+// served. relay.ErrNotAdmitted: it answered, and is not.
 //
 // spec: SPO-Xrelay-IF-004
 func Check(ctx context.Context, a relay.Address, private func(use func([]byte) error) error) error {
@@ -454,7 +451,7 @@ func Check(ctx context.Context, a relay.Address, private func(use func([]byte) e
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
-				return ErrNotAdmitted
+				return relay.ErrNotAdmitted
 			}
 			if _, ok := m.(derp.ServerInfoMessage); ok {
 				return nil

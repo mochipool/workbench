@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat/peertunnel"
 	"github.com/mochipool/workbench/spo/internal/app/peerlink"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/relay"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
@@ -65,6 +67,7 @@ func TestLinkCardsAndTheWiredLinkEndToEnd(t *testing.T) {
 		t.Errorf("a card for a party that is not enrolled:\n%s", out)
 	}
 	mustHave(t, mustParty(t, bob, nil, nil, "party", "card", "list"), "alice", "card imported")
+	relayPasses(t, alice, bob)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -113,5 +116,48 @@ func TestLinkCardsAndTheWiredLinkEndToEnd(t *testing.T) {
 		if err := l.Close(); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+// relayPasses: the pass of a device names the key it listens under and the one its
+// peer dials it under, as the peer itself works that out, and no peer.
+//
+// spec: SPO-Xrelay-IF-002, SPO-Xrelay-IF-003
+func relayPasses(t *testing.T, alice, bob string) {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "alice.pass")
+	mustHave(t, mustParty(t, alice, nil, nil, "relay", "pass", file), "Parties that can then call this device there: 1.", "  bob")
+	if out, err := party3(t, alice, nil, nil, "relay", "pass", file); err == nil || !strings.Contains(err.Error(), "--overwrite") {
+		t.Errorf("a pass over a file: %v\n%s", err, out)
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := relay.ParsePass(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := func(dir string) (cli.LinkOps, peerport.Roster) {
+		st := storeOf(t, dir)
+		env, err := wire(st.S, cli.WireOptions{Workspace: dir, Mode: cli.ModeOffline, Config: cli.WorkspaceConfig{Network: "preview"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		k := env.Party
+		ro, err := peerlink.Service{Store: st, Parties: k.Link.Registry, Replay: k.Replay, Kit: k.Kit, Clock: env.Clock}.Roster(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k.Link, ro
+	}
+	_, a := link(alice)
+	bobs, _ := link(bob)
+	calls, err := bobs.DialKey(a.Listen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Keys) != 2 || !slices.Contains(p.Keys, a.Listen) || !slices.Contains(p.Keys, calls) || p.Label != "alice" || strings.Contains(string(b), "bob") {
+		t.Errorf("the pass is %s", b)
 	}
 }

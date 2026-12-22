@@ -17,7 +17,7 @@ var peerLinkImports = map[string][]string{
 	"/internal/ports/peerport":    {"/internal/domain/party", "/internal/domain/peerlink", "/internal/ports"},
 	"/internal/adapters/peerlink": {"/internal/domain/party", "/internal/domain/peerlink", "/internal/ports", "/internal/ports/peerport", "/internal/ports/streamport"},
 	"/internal/adapters/tailcat/peertunnel": {"/internal/domain/party", "/internal/ports", "/internal/ports/peerport", "/internal/adapters/peerlink", "/internal/adapters/tailcat/stream", "/internal/platform/secret",
-		"/internal/domain/relay", "/internal/adapters/tailcat/relay"}, // to ask the group's own relay whether it admits a key
+		"/internal/domain/relay"}, // the address of the group's own relay
 }
 
 func peerLinkViolations(pkgs []pkg) (out []string, found int) {

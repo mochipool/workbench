@@ -17,10 +17,16 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/mochipool/workbench/spo/internal/domain/relay"
+	"github.com/mochipool/workbench/spo/internal/ports/relayport"
 )
 
 // Name is the file in the directory.
 const Name = "relay.json"
+
+// Dir is the directory of one relay.
+type Dir string
+
+var _ relayport.File = Dir("")
 
 const maxBytes = 32 << 20 // more than MaxMembers passes
 
@@ -40,7 +46,8 @@ type member struct {
 // Create writes the state of a new relay. It never replaces one.
 //
 // spec: SPO-Xrelay-SEC-003
-func Create(dir string, s relay.State) error {
+func (d Dir) Create(s relay.State) error {
+	dir := string(d)
 	b, err := encode(s)
 	if err != nil {
 		return err
@@ -63,7 +70,8 @@ func Create(dir string, s relay.State) error {
 // Load reads the state.
 //
 // spec: SPO-Xrelay-SEC-003
-func Load(dir string) (relay.State, error) {
+func (d Dir) Load() (relay.State, error) {
+	dir := string(d)
 	path := filepath.Join(dir, Name)
 	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -92,16 +100,17 @@ func Load(dir string) (relay.State, error) {
 }
 
 // Update changes the state. Two that run at once do not lose a change.
-func Update(dir string, change func(*relay.State) error) error {
-	d, err := os.Open(dir)
+func (d Dir) Update(change func(*relay.State) error) error {
+	dir := string(d)
+	h, err := os.Open(dir)
 	if err != nil {
 		return err
 	}
-	defer d.Close()
-	if err := unix.Flock(int(d.Fd()), unix.LOCK_EX); err != nil {
+	defer h.Close()
+	if err := unix.Flock(int(h.Fd()), unix.LOCK_EX); err != nil {
 		return err
 	}
-	s, err := Load(dir)
+	s, err := d.Load()
 	if err != nil {
 		return err
 	}
@@ -120,7 +129,7 @@ func Update(dir string, change func(*relay.State) error) error {
 	if err := os.Rename(tmp, filepath.Join(dir, Name)); err != nil {
 		return err
 	}
-	return d.Sync()
+	return h.Sync()
 }
 
 // write puts b in a new private file of dir.

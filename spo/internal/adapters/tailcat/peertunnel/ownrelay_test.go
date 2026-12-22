@@ -43,7 +43,7 @@ func TestOwnRelay(t *testing.T) {
 	me, peer := key.NewNode(), key.NewNode()
 	raw := me.Raw32()
 	v := vault{nodeRef: raw[:], pskRef: append(make([]byte, 31), 1)}
-	tun := New(Config{Vault: v, DERPMapURL: at.String(), Logf: quiet})
+	tun := New(Config{Vault: v, DERPMapURL: at.String(), AskRelay: relayserver.Check, Logf: quiet})
 	peerKey := party.NodeKey(peer.Public().Raw32())
 	calls, err := tun.PeerDialKey(peerKey)
 	if err != nil {
@@ -76,7 +76,7 @@ func TestOwnRelay(t *testing.T) {
 	}
 	defer own.Destroy()
 	own.Use(func(b []byte) error { v[peerport.OwnAddress] = append([]byte(nil), b...); return nil })
-	if err := tun.CheckRelay(ctx, nil); !errors.Is(err, relayserver.ErrNotAdmitted) {
+	if err := tun.CheckRelay(ctx, nil); !errors.Is(err, relay.ErrNotAdmitted) {
 		t.Errorf("a key that is not admitted: %v", err)
 	}
 	if err := tun.CheckRelay(ctx, &peerKey); err != nil {

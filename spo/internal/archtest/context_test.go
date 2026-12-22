@@ -42,8 +42,10 @@ var contextOf = map[string]ctx{
 	"internal/domain/poll": poolOps, "internal/domain/pool": poolOps, "internal/domain/stake": poolOps,
 	"internal/domain/tokenmeta": poolOps, "internal/domain/transfer": poolOps, "internal/domain/txbuild": poolOps,
 	"internal/domain/txparam": poolOps,
-	"internal/domain/handle":  chainAcc,
-	"internal/domain/party":   collab, "internal/domain/peerproof": collab, "internal/domain/proofkey": collab,
+	// an address that several keys spend from: a script, and no party of a registry
+	"internal/domain/sharedwallet": poolOps,
+	"internal/domain/handle":       chainAcc,
+	"internal/domain/party":        collab, "internal/domain/peerproof": collab, "internal/domain/proofkey": collab,
 	"internal/domain/walletproof": collab, "internal/domain/walletproof/walletprooftest": collab,
 	"internal/domain/mail": mailCtx, "internal/domain/peerlink": peerLink,
 	"internal/domain/wsstate": wsState, "internal/domain/layout": wsState, "internal/domain/checkpoint": wsState,
@@ -59,7 +61,12 @@ var contextOf = map[string]ctx{
 	"internal/app/handles":  chainAcc,
 	"internal/app/multisig": collab, "internal/app/parties": collab, "internal/app/proofsign": collab, "internal/app/ownproof": collab,
 	"internal/app/mail": mailCtx, "internal/app/session": mailCtx,
-	"internal/app/peerlink":  peerLink,
+	"internal/app/peerlink": peerLink,
+	// A group's own relay passes the packets of the link and nothing else reads its
+	// words: the address is where a device is reached, the pass is made of the link's
+	// keys. It knows of Collaboration only the node key.
+	"internal/domain/relay": peerLink, "internal/app/relayadmin": peerLink, "internal/ports/relayport": peerLink,
+	"internal/adapters/relayfile": peerLink, "internal/adapters/tailcat/relay": peerLink,
 	"internal/app/workstate": wsState, "internal/app/layoutexport": wsState, "internal/app/layoutread": wsState,
 	"internal/app/backupsink": wsState, "internal/app/checkpointkey": wsState,
 	"internal/app/workspace": wsImport,

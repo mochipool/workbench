@@ -12,9 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/netip"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,31 +60,35 @@ func (a Address) Check() error {
 	return nil
 }
 
+// String is the address as it is written. A host that Check takes has no colon.
 func (a Address) String() string {
-	return Scheme + "://" + net.JoinHostPort(a.Host, strconv.Itoa(a.Port)) + "?stun=" + strconv.Itoa(a.STUN) + "&cert=" + hex.EncodeToString(a.Cert[:])
+	return Scheme + "://" + a.Host + ":" + strconv.Itoa(a.Port) + "?stun=" + strconv.Itoa(a.STUN) + "&cert=" + hex.EncodeToString(a.Cert[:])
 }
 
-// Parse takes exactly what String makes.
+// Parse takes exactly what String makes: there is one way to write an address.
 //
 // spec: SPO-Xrelay-IF-001
 func Parse(s string) (Address, error) {
 	bad := errors.New("that is not a relay address: copy the whole line that spo relay show prints (" + Scheme + "://HOST:PORT?stun=PORT&cert=HASH)")
-	u, err := url.Parse(s)
-	if err != nil || u.Scheme != Scheme {
+	rest, ok := strings.CutPrefix(s, Scheme+"://")
+	where, how, hasQuery := strings.Cut(rest, "?")
+	colon := strings.LastIndexByte(where, ':')
+	stun, hash, hasCert := strings.Cut(strings.TrimPrefix(how, "stun="), "&cert=")
+	if !ok || !hasQuery || !hasCert || colon < 0 {
 		return Address{}, bad
 	}
-	a := Address{Host: u.Hostname()}
-	cert, err := hex.DecodeString(u.Query().Get("cert"))
+	a := Address{Host: where[:colon]}
+	cert, err := hex.DecodeString(hash)
 	if err != nil || len(cert) != len(a.Cert) {
 		return Address{}, bad
 	}
 	copy(a.Cert[:], cert)
-	a.Port, _ = strconv.Atoi(u.Port())
-	a.STUN, _ = strconv.Atoi(u.Query().Get("stun"))
+	a.Port, _ = strconv.Atoi(where[colon+1:]) // 0 is no port, and Check refuses it
+	a.STUN, _ = strconv.Atoi(stun)
 	if err := a.Check(); err != nil {
 		return Address{}, err
 	}
-	if a.String() != s {
+	if a.String() != s { // whatever else can be read as the same address
 		return Address{}, bad
 	}
 	return a, nil
@@ -193,6 +195,9 @@ func ParseKeys(in []string) ([]party.NodeKey, error) {
 	}
 	return out, nil
 }
+
+// ErrNotAdmitted: a relay answered and does not serve the key it was asked about.
+var ErrNotAdmitted = errors.New("the relay does not admit this key")
 
 // Member is one member as the relay knows it.
 type Member struct {

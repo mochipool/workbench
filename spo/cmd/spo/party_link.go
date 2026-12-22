@@ -83,7 +83,7 @@ func (e elsewhere) Is(target error) bool { return target == uidesk.ErrElsewhere 
 
 func wireLink(reg partystore.Registry, vault ports.NamedVault, workspace string) cli.LinkOps {
 	tunnel := func(derp string, onFault func(error)) peertunnel.Tunnel {
-		return peertunnel.New(peertunnel.Config{Vault: vault, DERPMapURL: derp, Region: derpRegion, OnStuck: onFault})
+		return peertunnel.New(peertunnel.Config{Vault: vault, DERPMapURL: derp, AskRelay: relay.Check, Region: derpRegion, OnStuck: onFault})
 	}
 	return cli.LinkOps{
 		Registry: reg,
@@ -96,11 +96,7 @@ func wireLink(reg partystore.Registry, vault ports.NamedVault, workspace string)
 			return tunnel(derp, nil).NewAddress(ctx)
 		},
 		CheckRelay: func(ctx context.Context, address string, peer *party.NodeKey) error {
-			err := tunnel(address, nil).CheckRelay(ctx, peer)
-			if errors.Is(err, relay.ErrNotAdmitted) {
-				return cli.ErrRelayRefused
-			}
-			return err
+			return tunnel(address, nil).CheckRelay(ctx, peer)
 		},
 		Start: func(ctx context.Context, c cli.LinkConfig) (peerport.Link, error) {
 			release, err := lockTunnel(workspace)

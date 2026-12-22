@@ -21,34 +21,34 @@ func state() relay.State {
 // spec: SPO-Xrelay-SEC-003
 func TestTheFileIsPrivateAndNeverReplaced(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "new")
-	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "spo relay init") {
+	if _, err := Dir(dir).Load(); err == nil || !strings.Contains(err.Error(), "spo relay init") {
 		t.Errorf("no relay: %v", err)
 	}
-	if err := Create(dir, state()); err != nil {
+	if err := Dir(dir).Create(state()); err != nil {
 		t.Fatal(err)
 	}
-	if err := Create(dir, state()); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+	if err := Dir(dir).Create(state()); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
 		t.Errorf("a second relay: %v", err)
 	}
 	path := filepath.Join(dir, Name)
 	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v", fi.Mode())
 	}
-	if s, err := Load(dir); err != nil || s.KeyPEM != "K" || s.Address != state().Address {
+	if s, err := Dir(dir).Load(); err != nil || s.KeyPEM != "K" || s.Address != state().Address {
 		t.Errorf("%+v %v", s, err)
 	}
 	os.Chmod(path, 0o640)
-	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "chmod 600") {
+	if _, err := Dir(dir).Load(); err == nil || !strings.Contains(err.Error(), "chmod 600") {
 		t.Errorf("a file others can read: %v", err)
 	}
 	os.Remove(path)
 	os.Symlink("/dev/null", path)
-	if _, err := Load(dir); err == nil {
+	if _, err := Dir(dir).Load(); err == nil {
 		t.Error("a symbolic link is followed")
 	}
 	os.Remove(path)
 	os.WriteFile(path, []byte(`{"spo-relay":2}`), 0o600)
-	if _, err := Load(dir); err == nil {
+	if _, err := Dir(dir).Load(); err == nil {
 		t.Error("a newer version is taken")
 	}
 	if left, _ := filepath.Glob(path + ".tmp-*"); len(left) != 0 {
@@ -58,13 +58,13 @@ func TestTheFileIsPrivateAndNeverReplaced(t *testing.T) {
 
 func TestChangesAtOnceAreAllKept(t *testing.T) {
 	dir := t.TempDir()
-	if err := Create(dir, state()); err != nil {
+	if err := Dir(dir).Create(state()); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
 	for i := range 20 {
 		wg.Go(func() {
-			err := Update(dir, func(s *relay.State) error {
+			err := Dir(dir).Update(func(s *relay.State) error {
 				_, err := s.Allow(fmt.Sprint("m", i), relay.Pass{Keys: []party.NodeKey{{byte(i + 1)}}})
 				return err
 			})
@@ -74,7 +74,7 @@ func TestChangesAtOnceAreAllKept(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if s, err := Load(dir); err != nil || len(s.Members) != 20 {
+	if s, err := Dir(dir).Load(); err != nil || len(s.Members) != 20 {
 		t.Errorf("%d members, %v", len(s.Members), err)
 	}
 }

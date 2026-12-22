@@ -39,7 +39,7 @@ type LinkOps struct {
 	// device under.
 	PeerDialKey func(peer party.NodeKey) (party.NodeKey, error)
 	// CheckRelay asks the group's own relay, at that address, whether it admits this
-	// device's key (peer nil) or the one that peer dials it under. ErrRelayRefused:
+	// device's key (peer nil) or the one that peer dials it under. relay.ErrNotAdmitted:
 	// it does not.
 	CheckRelay func(ctx context.Context, address string, peer *party.NodeKey) error
 	// Start brings the link up. It refuses while another tunnel of this workspace

@@ -12,18 +12,19 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mochipool/workbench/spo/internal/app/peerlink"
+	"github.com/mochipool/workbench/spo/internal/app/relayadmin"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/relay"
+	"github.com/mochipool/workbench/spo/internal/ports/relayport"
 )
 
 // RelayOps runs a group's own relay (ADR 0016 decision 4). It works on a directory
 // that holds one file and no workspace. The composition root supplies it.
 type RelayOps struct {
-	NewCertificate func(host string) (certPEM, keyPEM string, hash [32]byte, err error)
-	Create         func(dir string, s relay.State) error
-	Load           func(dir string) (relay.State, error)
-	Update         func(dir string, change func(*relay.State) error) error
-	Serve          func(ctx context.Context, c RelayServe) error
+	Certificate relayport.Certifier
+	File        func(dir string) relayport.File
+	Serve       func(ctx context.Context, c RelayServe) error
 }
 
 // RelayServe is one run of the relay.
@@ -68,11 +69,12 @@ See docs/how-to/run-a-private-relay.md.`,
 	return c
 }
 
-func (a *app) relayOps() (RelayOps, error) {
+// relayAdmin is the relay of the directory of -C.
+func (a *app) relayAdmin() (relayadmin.Service, error) {
 	if a.d.Relay.Serve == nil {
-		return RelayOps{}, errors.New("this build has no relay")
+		return relayadmin.Service{}, errors.New("this build has no relay")
 	}
-	return a.d.Relay, nil
+	return relayadmin.Service{File: a.d.Relay.File(a.workspace), Certificate: a.d.Relay.Certificate}, nil
 }
 
 func (a *app) relayInitCommand() *cobra.Command {
@@ -96,22 +98,16 @@ you. It holds the private key of the certificate, which opens no message. Whoeve
 takes it can stand in for the relay.`,
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			ops, err := a.relayOps()
+			admin, err := a.relayAdmin()
 			if err != nil {
 				return err
 			}
-			s := relay.State{Address: relay.Address{Host: host, Port: port, STUN: stun, Cert: [32]byte{1}}}
-			if err := s.Address.Check(); err != nil { // before a key is made
-				return err
-			}
-			if s.CertPEM, s.KeyPEM, s.Address.Cert, err = ops.NewCertificate(host); err != nil {
-				return err
-			}
-			if err := ops.Create(a.workspace, s); err != nil {
+			at, err := admin.Init(host, port, stun)
+			if err != nil {
 				return err
 			}
 			fmt.Fprintf(a.d.Out, "Made a relay in %s. Its address, for every member:\n\n", a.workspace)
-			relayLines(a.d.Out, s.Address)
+			relayLines(a.d.Out, at)
 			fmt.Fprintln(a.d.Out, "\nIt admits nobody yet: spo relay allow PASS --as NAME for the pass of each member.")
 			return nil
 		},
@@ -133,11 +129,11 @@ func (a *app) relayShowCommand() *cobra.Command {
 		Short: "Print the relay's address and its members",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			ops, err := a.relayOps()
+			admin, err := a.relayAdmin()
 			if err != nil {
 				return err
 			}
-			s, err := ops.Load(a.workspace)
+			s, err := admin.File.Load()
 			if err != nil {
 				return err
 			}
@@ -166,7 +162,7 @@ card. Somebody whose pass you admit by mistake can use the relay, and nothing el
 each device still talks only to the parties that it enrolled.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			ops, err := a.relayOps()
+			admin, err := a.relayAdmin()
 			if err != nil {
 				return err
 			}
@@ -174,12 +170,8 @@ each device still talks only to the parties that it enrolled.`,
 			if err != nil {
 				return err
 			}
-			p, err := relay.ParsePass(b)
+			p, replaced, err := admin.Allow(name, b)
 			if err != nil {
-				return err
-			}
-			var replaced bool
-			if err := ops.Update(a.workspace, func(s *relay.State) (err error) { replaced, err = s.Allow(name, p); return err }); err != nil {
 				return err
 			}
 			verb := "Admitted"
@@ -221,11 +213,11 @@ gives you a new pass. Until they do, NAME can hold a connection to this relay an
 reach nobody who has revoked it.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			ops, err := a.relayOps()
+			admin, err := a.relayAdmin()
 			if err != nil {
 				return err
 			}
-			if err := ops.Update(a.workspace, func(s *relay.State) error { return s.Deny(args[0]) }); err != nil {
+			if err := admin.Deny(args[0]); err != nil {
 				return err
 			}
 			fmt.Fprintf(a.d.Out, "%s is no longer a member. The members who revoke it on their devices each give you a new pass (spo relay pass FILE): theirs still admit the keys it calls them with.\n", args[0])
@@ -252,11 +244,11 @@ Its log says when it starts, when the members change, and that unknown keys were
 refused. It never says who is connected to whom.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ops, err := a.relayOps()
+			admin, err := a.relayAdmin()
 			if err != nil {
 				return err
 			}
-			s, err := ops.Load(a.workspace)
+			s, err := admin.File.Load()
 			if err != nil {
 				return err
 			}
@@ -269,7 +261,7 @@ refused. It never says who is connected to whom.`,
 			say := func(line string) {
 				fmt.Fprintf(a.d.Out, "%s  %s\n", time.Now().UTC().Format(time.DateTime), safePlain(line))
 			}
-			err = ops.Serve(cmd.Context(), RelayServe{Dir: a.workspace, State: s, Listen: listen, STUNListen: stun, Log: say,
+			err = a.d.Relay.Serve(cmd.Context(), RelayServe{Dir: a.workspace, State: s, Listen: listen, STUNListen: stun, Log: say,
 				Ready: func(tcp, udp net.Addr) {
 					fmt.Fprintf(a.d.Out, "The relay is ready on %s (TCP) and %s (UDP) for %d member(s), %d tunnel key(s). Ctrl-C ends it.\n", tcp, udp, len(s.Members), len(s.Allowed()))
 				}})
@@ -285,37 +277,17 @@ refused. It never says who is connected to whom.`,
 	return cmd
 }
 
-// passKeys are the keys that must be admitted for this device to be reachable: its
-// own, first, and the one that each active party dials it under, with its name.
-//
-// spec: SPO-Xrelay-IF-003
-func (r *partyRun) passKeys(ctx context.Context) (label string, names []string, keys, peers []party.NodeKey, err error) {
+// relayKeys are the keys of this device's pass.
+func (r *partyRun) relayKeys(ctx context.Context) (peerlink.RelayKeys, error) {
 	svc, err := r.linkService()
 	if err != nil {
-		return "", nil, nil, nil, err
+		return peerlink.RelayKeys{}, err
 	}
-	ro, err := svc.Roster(ctx)
-	if err != nil {
-		return "", nil, nil, nil, partyIdentityErr(err)
+	k, err := svc.RelayKeys(ctx)
+	if errors.Is(err, peerlink.ErrNoNode) {
+		return k, errors.New("this identity has no tailcat node key. " + addNodeHint)
 	}
-	l, err := r.kit().Kit.Local(ctx)
-	if err != nil {
-		return "", nil, nil, nil, partyIdentityErr(err)
-	}
-	id := l.Identity()
-	l.Destroy()
-	if id.Node == nil {
-		return "", nil, nil, nil, errors.New("this identity has no tailcat node key. " + addNodeHint)
-	}
-	names, keys, peers = []string{""}, []party.NodeKey{*id.Node}, []party.NodeKey{{}}
-	for _, p := range ro.Peers {
-		k, err := r.kit().Link.PeerDialKey(p.Listen)
-		if err != nil {
-			return "", nil, nil, nil, err
-		}
-		names, keys, peers = append(names, p.Name), append(keys, k), append(peers, p.Listen)
-	}
-	return id.Label, names, keys, peers, nil
+	return k, partyIdentityErr(err)
 }
 
 func (a *app) relayPassCommand() *cobra.Command {
@@ -335,11 +307,11 @@ It is not signed, so hand it over as you do a card.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error {
-				label, names, keys, _, err := r.passKeys(ctx)
+				k, err := r.relayKeys(ctx)
 				if err != nil {
 					return err
 				}
-				p, err := relay.NewPass(label, keys)
+				p, err := k.Pass()
 				if err != nil {
 					return err
 				}
@@ -355,9 +327,9 @@ It is not signed, so hand it over as you do a card.`,
 				if err := errors.Join(err, f.Close()); err != nil {
 					return err
 				}
-				fmt.Fprintf(a.d.Out, "Wrote your relay pass to %s. Parties that can then call this device there: %d.\n", args[0], len(names)-1)
-				for _, n := range names[1:] {
-					fmt.Fprintf(a.d.Out, "  %s\n", safePlain(n))
+				fmt.Fprintf(a.d.Out, "Wrote your relay pass to %s. Parties that can then call this device there: %d.\n", args[0], len(k.Callers))
+				for _, c := range k.Callers {
+					fmt.Fprintf(a.d.Out, "  %s\n", safePlain(c.Name))
 				}
 				fmt.Fprintln(a.d.Out, "Give it to whoever runs the relay. After each enrolment or revocation, make a new one.")
 				return nil
@@ -387,22 +359,23 @@ The command fails when a key is not admitted.`,
 					return errors.New("this build has no relay")
 				}
 				_, addr := r.tailcatSettings()
-				_, names, _, peers, err := r.passKeys(ctx)
+				k, err := r.relayKeys(ctx)
 				if err != nil {
 					return err
 				}
 				missing := 0
-				for i, n := range names {
+				for i := range len(k.Callers) + 1 {
 					var peer *party.NodeKey
 					who := "this device"
 					if i > 0 {
-						peer, who = &peers[i], "the calls of "+safePlain(n)
+						c := k.Callers[i-1]
+						peer, who = &c.Listen, "the calls of "+safePlain(c.Name)
 					}
 					cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 					err := r.kit().Link.CheckRelay(cctx, addr, peer)
 					cancel()
 					switch {
-					case errors.Is(err, ErrRelayRefused):
+					case errors.Is(err, relay.ErrNotAdmitted):
 						missing++
 						fmt.Fprintf(a.d.Out, "NOT admitted  %s\n", who)
 					case err != nil:
@@ -412,13 +385,10 @@ The command fails when a key is not admitted.`,
 					}
 				}
 				if missing > 0 {
-					return fmt.Errorf("the relay does not admit %d of %d key(s): make a new pass (spo relay pass FILE) and give it to whoever runs the relay", missing, len(names))
+					return fmt.Errorf("the relay does not admit %d of %d key(s): make a new pass (spo relay pass FILE) and give it to whoever runs the relay", missing, len(k.Callers)+1)
 				}
 				return nil
 			})
 		},
 	}
 }
-
-// ErrRelayRefused: the relay answered, and does not admit the key.
-var ErrRelayRefused = errors.New("the relay does not admit this key")
