@@ -667,7 +667,7 @@ Locates each external tool in the manifest and applies the version gates. Exit s
 
 ### `version`
 
-Prints the binary version and release set.
+Prints the version, the release set, the commit, the Go version with the platform, and the build tags the binary was built with. It opens nothing and uses no network.
 
 ## Pool registration and retirement
 

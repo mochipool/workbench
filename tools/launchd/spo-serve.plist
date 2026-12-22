@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  spo serve as a LaunchAgent of the logged-in user. NOT TESTED: it has never run
+  on a Mac. See docs/how-to/run-as-a-service.md. Replace YOU with the account name
+  and save as ~/Library/LaunchAgents/org.spo.serve.plist.
+
+  At login a dialog asks for the passphrase. It travels in a pipe to spo and is
+  never in a file, an argument or the environment.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>org.spo.serve</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>-c</string>
+    <string>/usr/local/bin/spo -C "$HOME/spo" serve --check || exit; exec 3&lt; &lt;(exec /usr/bin/osascript -e 'text returned of (display dialog "Passphrase of the spo workspace:" default answer "" with hidden answer with title "spo serve")'); exec /usr/local/bin/spo -C "$HOME/spo" --passphrase-fd 3 serve</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <!-- A restart could not open the workspace by itself. -->
+  <key>KeepAlive</key>
+  <false/>
+  <key>Umask</key>
+  <integer>63</integer>
+  <key>HardResourceLimits</key>
+  <dict>
+    <key>Core</key>
+    <integer>0</integer>
+  </dict>
+  <key>SoftResourceLimits</key>
+  <dict>
+    <key>Core</key>
+    <integer>0</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/Users/YOU/Library/Logs/spo-serve.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/YOU/Library/Logs/spo-serve.log</string>
+</dict>
+</plist>
