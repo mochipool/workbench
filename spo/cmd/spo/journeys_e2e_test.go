@@ -160,13 +160,31 @@ func meet(a, b *operator, roles ...string) {
 	mustHave(a.t, b.do("party", "card", "import", forth), "Imported the link card of "+a.name)
 }
 
+// ownAddress is an address of this machine that a link card may name as a relay:
+// a loopback one is refused (stream.CheckPeerAddress).
+func ownAddress(t *testing.T) string {
+	t.Helper()
+	as, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range as {
+		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && n.IP.IsGlobalUnicast() {
+			return n.IP.String()
+		}
+	}
+	t.Skip("this machine has no address besides the loopback, and a relay at a loopback address is refused")
+	return ""
+}
+
 // privateDERP runs a relay of the operators' own and serves its map, which spo.toml
 // names: nobody's public relay is used.
 func privateDERP(t *testing.T) string {
 	t.Helper()
-	m := integration.RunDERPAndSTUN(t, func(string, ...any) {}, "127.0.0.1")
+	ip := ownAddress(t)
+	m := integration.RunDERPAndSTUN(t, func(string, ...any) {}, ip)
 	n := m.Regions[1].Nodes[0]
-	c, err := tls.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", n.DERPPort), &tls.Config{InsecureSkipVerify: true}) // only to read the certificate that the map pins
+	c, err := tls.Dial("tcp", net.JoinHostPort(ip, fmt.Sprint(n.DERPPort)), &tls.Config{InsecureSkipVerify: true}) // only to read the certificate that the map pins
 	if err != nil {
 		t.Fatal(err)
 	}
