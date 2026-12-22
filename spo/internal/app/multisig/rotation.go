@@ -71,7 +71,7 @@ func (n Node) authoriseRotation(now time.Time, sender party.Party, m party.Rotat
 	if r.Old != sender.Fingerprint {
 		return fmt.Errorf("%w: the statement replaces another identity than its sender's", party.ErrNotAuthorised)
 	}
-	if !party.SameNode(r.New.Identity.Node, sender.Identity.Node) {
+	if !party.NodeKeeps(sender.Identity.Node, r.New.Identity.Node) {
 		return party.ErrRotationNodeKey
 	}
 	return r.Verify(sender.Identity.Ed25519, now)
@@ -428,6 +428,15 @@ func (n Node) RotateIdentity(ctx context.Context, label string, hooks ...func(w 
 // spec: SPO-Xmail-IF-005
 func (n Node) RotateDelivering(ctx context.Context, label string, deliver func(context.Context, []ports.SealedAnnouncement) map[party.MessageID]bool,
 	hooks ...func(w ports.NamedWriter, old, next party.Fingerprint) error) (RotationDone, error) {
+	return n.RotateWith(ctx, ports.RotateRequest{Label: label}, deliver, hooks...)
+}
+
+// RotateWith is RotateDelivering with the request: the label, and the node key
+// to add to an identity that has none. Its peers and time are set here.
+//
+// spec: SPO-Xparty-INV-107
+func (n Node) RotateWith(ctx context.Context, req ports.RotateRequest, deliver func(context.Context, []ports.SealedAnnouncement) map[party.MessageID]bool,
+	hooks ...func(w ports.NamedWriter, old, next party.Fingerprint) error) (RotationDone, error) {
 	now := n.Clock.Now()
 	var peers []party.Party
 	if err := n.Store.View(ctx, func(r ports.NamedReader) error {
@@ -444,7 +453,8 @@ func (n Node) RotateDelivering(ctx context.Context, label string, deliver func(c
 	}); err != nil {
 		return RotationDone{}, err
 	}
-	g, err := n.Kit.Rotate(ctx, ports.RotateRequest{Label: label, Peers: peers, Now: now})
+	req.Peers, req.Now = peers, now
+	g, err := n.Kit.Rotate(ctx, req)
 	if err != nil {
 		return RotationDone{}, fmt.Errorf("%w (%v)", ErrOldKeyUnavailable, err)
 	}

@@ -100,7 +100,7 @@ queue goes out within seconds.
 
 One of spo session and spo serve can run per workspace. Both need an identity
 with a tailcat node key (spo party init makes one, except in offline mode or with
---tailcat=false). Not available in offline mode.`,
+--tailcat=false; spo party rotate --tailcat adds one later). Not available in offline mode.`,
 		Args:        cobra.NoArgs,
 		Annotations: map[string]string{uihint.Desk: uihint.DeskSession},
 		RunE:        func(cmd *cobra.Command, _ []string) error { return a.runSession(cmd, &f, false) },

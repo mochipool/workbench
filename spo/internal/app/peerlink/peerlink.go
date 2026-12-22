@@ -20,9 +20,9 @@ import (
 // Refusals.
 var (
 	// ErrNoNode: the identity was made without --tailcat.
-	ErrNoNode = errors.New("this identity has no tailcat node key (it was made without --tailcat), so it cannot be a peer of the link")
+	ErrNoNode = errors.New("this identity has no tailcat node key (it was made without --tailcat), so it cannot be a peer of the link. Add one with: spo party rotate --tailcat")
 	// ErrPeerNoNode: the party's identity publishes no node key.
-	ErrPeerNoNode = errors.New("that party's identity has no tailcat node key: it can exchange files only")
+	ErrPeerNoNode = errors.New("that party's identity has no tailcat node key: it can exchange files only. They add one with spo party rotate --tailcat, and you accept their new identity")
 	// ErrNotCard: the file is not a link card.
 	ErrNotCard = errors.New("that is not a link card file")
 	// ErrNotPeer: the party is not enrolled or is revoked.

@@ -318,6 +318,10 @@ type IdentityKit interface {
 // the old one), the time, and the parties that get an announcement.
 type RotateRequest struct {
 	Label string
+	// AddNode is the tailcat node key the new identity publishes when the old
+	// one has none. An identity that has a node key keeps it, and this is
+	// ignored (SPO-Xparty-INV-107).
+	AddNode *party.NodeKey
 	Peers []party.Party
 	Now   time.Time
 }

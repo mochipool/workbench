@@ -144,7 +144,7 @@ on each side. Then meet with spo session on both devices.
 Such an invitation keeps working with the older spo party connect.
 
 Both identities need a tailcat node key: spo party init makes one, except in
-offline mode or with --tailcat=false.`,
+offline mode or with --tailcat=false; spo party rotate --tailcat adds one later.`,
 	}
 	c.AddCommand(a.partyCardExportCommand(), a.partyCardImportCommand(), a.partyCardListCommand())
 	return c

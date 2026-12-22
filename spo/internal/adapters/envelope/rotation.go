@@ -109,7 +109,11 @@ func (k Kit) Rotate(ctx context.Context, req ports.RotateRequest) (ports.Generat
 	if label == "" {
 		label = old.id.Label
 	}
-	next, err := Generate(label, old.id.Node, req.Now, k.rnd())
+	node := old.id.Node
+	if node == nil {
+		node = req.AddNode
+	}
+	next, err := Generate(label, node, req.Now, k.rnd())
 	if err != nil {
 		return ports.GeneratedRotation{}, err
 	}

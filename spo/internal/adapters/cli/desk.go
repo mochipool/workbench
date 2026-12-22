@@ -178,7 +178,7 @@ func (r *partyRun) deskPeers(ctx context.Context, l *liveDesk, sh *Shared, route
 		rp, linkable := reach[p.Fingerprint]
 		switch {
 		case !linkable:
-			x.Reach = "no peer link: their identity was made without --tailcat"
+			x.Reach = "no peer link: their identity has no node key (they: spo party rotate --tailcat)"
 		case rp.Dial == (party.NodeKey{}) && !rp.HasAddress:
 			x.Reach = "cannot be reached: exchange link cards (party card export, party card import)"
 		case rp.Dial == (party.NodeKey{}):

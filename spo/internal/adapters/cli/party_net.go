@@ -129,7 +129,7 @@ func (r *partyRun) serve(ctx context.Context, invites []string, outboxDir string
 	id := l.Identity()
 	l.Destroy()
 	if id.Node == nil {
-		return errors.New("this identity has no tailcat node key (it was made without --tailcat), so no signer can be told to expect it: a coordinator that serves needs an identity made with: spo party init --tailcat")
+		return errors.New("this identity has no tailcat node key (it was made without --tailcat), so no signer can be told to expect it: a coordinator that serves needs an identity with one: spo party rotate --tailcat adds it")
 	}
 	pub, err := r.nodeKey(ctx, false)
 	if err != nil {
@@ -147,7 +147,7 @@ func (r *partyRun) serve(ctx context.Context, invites []string, outboxDir string
 		return err
 	}
 	if len(allowed) == 0 {
-		return errors.New("no enrolled signer has a tailcat node key, so nobody could be admitted. tailcat admits every client when its allow-list is empty, so spo refuses to start. Enroll a signer whose identity has a node key (spo party init --tailcat)")
+		return errors.New("no enrolled signer has a tailcat node key, so nobody could be admitted. tailcat admits every client when its allow-list is empty, so spo refuses to start. Enroll a signer whose identity has a node key (they add one with spo party rotate --tailcat, and you accept their new identity)")
 	}
 	nodeRef, pskRef := ports.NamedRef{Name: "local", Kind: ports.TailcatNodeKey}, ports.NamedRef{Name: "local", Kind: ports.TailcatPSK}
 	var have bool

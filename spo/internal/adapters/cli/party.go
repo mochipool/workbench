@@ -132,7 +132,8 @@ another channel.
 
 In online and light mode the identity also gets a tailcat node key, whose public
 half is in the identity document: without it your device and a peer's can never
-connect (spo session). It cannot be added later, because the document is signed.
+connect (spo session). To add one later, the identity is replaced:
+spo party rotate --tailcat, which every enrolled peer then accepts.
 In offline mode there is no network, so none is made unless you ask with --tailcat.
 --tailcat=false makes an identity that exchanges files only.
 
@@ -178,7 +179,7 @@ It cannot be changed: a new label is a new identity.`,
 				if req.Node != nil {
 					fmt.Fprintf(w, "  tailcat node key %x\n", req.Node[:])
 				} else {
-					fmt.Fprintln(w, "  no tailcat node key: this identity exchanges envelopes by FILE ONLY. It can never open a session (spo session), and no key can be added to it later.")
+					fmt.Fprintln(w, "  no tailcat node key: this identity exchanges envelopes by FILE ONLY. It cannot open a session (spo session) as it is: spo party rotate --tailcat replaces it with one that can.")
 				}
 				fmt.Fprintln(w, "\nGive the other party your identity with: spo party export FILE")
 				fmt.Fprintln(w, "and read them the FIRST FOUR groups of the fingerprint over a separate channel (a call, in person). They type those groups to enroll you; nothing else proves who you are.")
@@ -190,6 +191,9 @@ It cannot be changed: a new label is a new identity.`,
 	cmd.Flags().BoolVar(&withNode, "tailcat", false, "make the tailcat node key that connecting to peers needs (default: yes in online and light mode, no in offline mode); --tailcat=false makes an identity for files only")
 	return cmd
 }
+
+// addNodeHint is what every error about an identity that cannot connect ends with.
+const addNodeHint = "Add the node key with: spo party rotate --tailcat (every enrolled peer then accepts your new identity)"
 
 // nodeKey returns the public half of this workspace's tailcat node key,
 // making and storing the key first when make is set and there is none.
@@ -213,7 +217,7 @@ func (r *partyRun) nodeKey(ctx context.Context, make bool) (party.NodeKey, error
 	}
 	if !have {
 		if !make {
-			return party.NodeKey{}, errors.New("this identity has no tailcat node key; it can exchange files (spo outbox export, spo inbox import) but never open a session. The key is part of the signed identity and cannot be added; an identity that can connect is made with spo party init in a NEW workspace, and every peer enrolls it from scratch")
+			return party.NodeKey{}, errors.New("this identity has no tailcat node key, so it cannot open a session (it can exchange files: spo outbox export, spo inbox import). " + addNodeHint)
 		}
 		k, err := t.NewNodeKey()
 		if err != nil {
@@ -276,7 +280,7 @@ mode never looks.`,
 				if id.Node != nil {
 					fmt.Fprintf(w, "tailcat      node key %x\n", id.Node[:])
 				} else {
-					fmt.Fprintln(w, "tailcat      none (made without --tailcat)")
+					fmt.Fprintln(w, "tailcat      none (made without --tailcat): no sessions. " + addNodeHint)
 				}
 				fmt.Fprintf(w, "created      %s\n", id.Created.UTC().Format("2006-01-02 15:04:05 MST"))
 				return nil
@@ -560,7 +564,7 @@ dates. It does not replace the groups you type.`,
 					fmt.Fprintf(w, "  wallet key   %x (it vouches for this device)\n", p.Proof.WalletKey[:])
 				}
 				if slices.Contains(rs, party.RoleSigner) && p.Identity.Node == nil {
-					fmt.Fprintln(w, "note: this party has no tailcat node key; it can exchange files only.")
+					fmt.Fprintln(w, "note: this party has no tailcat node key; it can exchange files only. It adds one with: spo party rotate --tailcat")
 				}
 				fmt.Fprintln(w, "Enrollment is not mutual by itself: the other operator enrolls you too.")
 				if card != nil {

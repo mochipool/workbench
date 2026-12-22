@@ -54,13 +54,13 @@ func TestNodeKeyUniquenessIgnoresRevokedRecords(t *testing.T) {
 }
 
 // The node key is not part of what a rotation changes: a statement whose new
-// identity has another node key, or gains or loses one, is refused.
+// identity has another node key, or loses one, is refused.
 //
 // spec: SPO-Xparty-INV-030, SPO-Xparty-INV-032
 func TestApplyRotationRefusesAChangedNodeKey(t *testing.T) {
 	n, m := NodeKey{1}, NodeKey{2}
 	for name, c := range map[string]struct{ old, new *NodeKey }{
-		"another key": {&n, &m}, "gained": {nil, &m}, "lost": {&n, nil},
+		"another key": {&n, &m}, "lost": {&n, nil},
 	} {
 		o, nx := mk(1, "o"), mk(2, "n")
 		o.id.Node, nx.id.Node = c.old, c.new
@@ -73,5 +73,23 @@ func TestApplyRotationRefusesAChangedNodeKey(t *testing.T) {
 	o, nx := withNode(mk(1, "o"), n), withNode(mk(2, "n"), n)
 	if _, _, err := ApplyRotation(mkRotation(o, nx, "s"), RotationAcceptance{Confirmation: typed(nx.id.Fingerprint())}, []Party{enrolledOf(o, "bob", RoleSigner)}, t0); err != nil {
 		t.Errorf("the same node key: %v", err)
+	}
+}
+
+// An identity made without a node key gets one by a rotation, and only there:
+// the key must still be nobody else's.
+//
+// spec: SPO-Xparty-INV-107
+func TestApplyRotationAddsANodeKey(t *testing.T) {
+	m := NodeKey{2}
+	o, nx := mk(1, "o"), withNode(mk(2, "n"), m)
+	reg := []Party{enrolledOf(o, "bob", RoleSigner)}
+	_, next, err := ApplyRotation(mkRotation(o, nx, "s"), RotationAcceptance{Confirmation: typed(nx.id.Fingerprint())}, reg, t0)
+	if err != nil || next.Identity.Node == nil || *next.Identity.Node != m {
+		t.Fatalf("adding a node key: %v %+v", err, next.Identity.Node)
+	}
+	taken := append(reg, enrolledOf(withNode(mk(3, "c"), m), "carol", RoleSigner))
+	if _, _, err := ApplyRotation(mkRotation(o, nx, "s"), RotationAcceptance{Confirmation: typed(nx.id.Fingerprint())}, taken, t0); !errors.Is(err, ErrNodeKeyInUse) {
+		t.Errorf("a node key another party holds: %v", err)
 	}
 }

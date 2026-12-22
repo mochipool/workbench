@@ -327,7 +327,7 @@ func TestJourney02MeetAPeer(t *testing.T) {
 	alice.refused("already has stake records", "stake", "import-key", "bpay", at("bpay.vkey"))
 
 	carol := newOperator(t, "carol", "offline")
-	mustHave(t, carol.do("party", "init", "--label", "carol"), "FILE ONLY", "can never open a session")
+	mustHave(t, carol.do("party", "init", "--label", "carol"), "FILE ONLY", "cannot open a session", "spo party rotate --tailcat")
 }
 
 // Journey 3. Both open a session: each sees the other come and go, the inbox, and
