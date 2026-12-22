@@ -303,6 +303,12 @@ type touchReadCloser struct {
 func (r *touchReadCloser) Read(p []byte) (int, error) {
 	r.w.touch()
 	n, err := r.rc.Read(p)
+	// An end that comes after the transfer was cut is not the end of the object: a
+	// server that sees the connection close may still end a body without a stated
+	// length in good order, and that end can win the race.
+	if err == io.EOF && r.ctx.Err() != nil {
+		return n, context.Cause(r.ctx)
+	}
 	if err != nil && err != io.EOF {
 		if cause := context.Cause(r.ctx); errors.Is(cause, ErrStalled) || errors.Is(cause, ErrTooSlow) {
 			err = cause

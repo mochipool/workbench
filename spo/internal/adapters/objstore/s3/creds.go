@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/objstore/s3client"
@@ -43,6 +44,11 @@ const (
 type envCredentials struct{ getenv func(string) string }
 
 func (p envCredentials) Retrieve(context.Context) (s3client.Credentials, error) {
+	// AWS marks a long-term access key AKIA and a temporary one ASIA. The token
+	// and the expiry beside it are the operator's word, so the mark is checked.
+	if strings.HasPrefix(p.getenv("AWS_ACCESS_KEY_ID"), "AKIA") {
+		return s3client.Credentials{}, ErrStaticCredentials
+	}
 	c := s3client.Credentials{
 		AccessKeyID:  p.getenv("AWS_ACCESS_KEY_ID"),
 		Secret:       []byte(p.getenv("AWS_SECRET_ACCESS_KEY")),
