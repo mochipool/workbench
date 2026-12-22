@@ -485,3 +485,72 @@ func pinKeyLine(pinHash, restored []byte) (line string, ok bool) {
 	}
 	return "The restored workspace's checkpoint key hash is the pin's: new backups from it verify against this pin.", true
 }
+
+// storeCheckpoint signs the state of a workspace that is kept elsewhere.
+//
+// spec: SPO-Xstate-IF-006
+func (a *app) storeCheckpoint() *cobra.Command {
+	var f checkpointFlags
+	cmd := &cobra.Command{
+		Use:   "checkpoint --checkpoint-device DEV [--checkpoint-pin-fd N]",
+		Short: "Sign the workspace's current state at its location with the checkpoint key",
+		Long: `For a workspace in a bucket: sign its current state (head, slot table, hash and size
+of the sealed copy) with the workspace's checkpoint key and store the signed
+checkpoint beside the state. It takes the place of the one before.
+
+From then on every computer refuses a state at that location that does not contain
+the checkpoint, one that never saw the workspace too. A new computer that is given
+the key's long-lived pin (store attach --pin) also knows that the checkpoint is
+yours. A checkpoint covers what was there when it was signed: sign again after
+changes that matter, for example a rotation or a new certificate counter. A
+location that puts back both the state and an older checkpoint is noticed by the
+computers that saw the newer state, by a pin with a minimum sequence, and by
+comparing heads (store verify --head).
+
+The workspace itself is not changed, so this works while a session or another
+computer has it. The key is made with: spo workspace checkpoint-key enroll.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) (err error) {
+			st, ok := a.state.(CheckpointedState)
+			if !ok {
+				return errors.New("this workspace is on this computer, so there is no location to keep a checkpoint at. A backup is signed when it is made: spo store backup --sink <URL>")
+			}
+			s, info, err := a.ckSession(cmd)
+			if err != nil {
+				return err
+			}
+			defer s.closeInto(&err)
+			defer a.destroyPINs()
+			sg, err := a.signingFor(cmd.Context(), s, &f)
+			if err != nil {
+				return err
+			}
+			if sg == nil {
+				return fmt.Errorf("%w. Make one first: spo workspace checkpoint-key enroll --checkpoint-device <device>", checkpointkey.ErrNoKey)
+			}
+			head := s.Sealed.Head()
+			pin := checkpoint.LongPin{WorkspaceID: info.ID, KeyHash: sg.Record.Hash()}
+			if c := st.Checkpoint(); c != nil && c.Head.Seq == head.Seq && bytesEqual(c.KeyHash, pin.KeyHash) {
+				fmt.Fprintf(a.d.Out, "The checkpoint at %s is of this state already: %s\nLong-lived pin: %s\n", safe(a.place.String()), headLine(head), pin)
+				return nil
+			}
+			facts, err := a.fileFacts(st.File())
+			if err != nil {
+				return err
+			}
+			signed, err := sg.SignFacts(cmd.Context(), facts)
+			if err != nil {
+				return fmt.Errorf("the checkpoint was not signed, and nothing was stored: %w", err)
+			}
+			if err := st.StoreCheckpoint(cmd.Context(), signed.EncodeObject()); err != nil {
+				return safeError(err)
+			}
+			fmt.Fprintf(a.d.Out, "Signed the state at %s: %s\nLong-lived pin: %s\n", safe(a.place.String()), headLine(head), pin)
+			fmt.Fprintf(a.d.Out, "On a new computer: spo store attach %s --network <name> --pin %s\n", safe(a.place.String()), pin.WithMin(head.Seq))
+			fmt.Fprintln(a.d.Out, recordPinAdvice)
+			return nil
+		},
+	}
+	f.add(cmd, true, false)
+	return cmd
+}

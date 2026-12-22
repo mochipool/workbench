@@ -9,11 +9,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	mailsession "github.com/mochipool/workbench/spo/internal/app/session"
 	"github.com/mochipool/workbench/spo/internal/app/workstate"
+	"github.com/mochipool/workbench/spo/internal/domain/checkpoint"
 	"github.com/mochipool/workbench/spo/internal/domain/wsstate"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
 	"github.com/mochipool/workbench/spo/internal/ports/stateport"
@@ -44,6 +46,9 @@ type StateRequest struct {
 	// Known, when set, is a head the operator recorded elsewhere: the state must
 	// contain it.
 	Known *Head
+	// Pin, when set, names the key of the signed checkpoint the place must have; the
+	// state must contain that checkpoint.
+	Pin *checkpoint.LongPin
 	// Session: the command runs this identity's link to its peers, of which a
 	// workspace has one at a time, wherever it runs. SessionMayBeElsewhere asks for
 	// the workspace all the same when another computer runs it
@@ -111,6 +116,25 @@ type StateReport struct {
 	Holder    string // who holds it, "" for nobody
 	Session   string // where its session runs, "" for nowhere
 	Newest    *Head  // the newest state this computer saw, nil for none
+	// Checkpoint is the signed one at the place, nil for none.
+	Checkpoint *StateCheckpoint
+}
+
+// StateCheckpoint is what the signed checkpoint beside a state says. Its signature
+// is by the key named; whose key that is, a pin or the workspace says.
+type StateCheckpoint struct {
+	Head    Head
+	Time    time.Time
+	KeyHash []byte
+}
+
+// CheckpointedState is a StateSession whose place keeps a signed checkpoint.
+type CheckpointedState interface {
+	StateSession
+	// Checkpoint is the one the state was compared with, nil for none.
+	Checkpoint() *StateCheckpoint
+	// StoreCheckpoint replaces it with a signed one of the state of this session.
+	StoreCheckpoint(ctx context.Context, object []byte) error
 }
 
 // ErrNotStored: the change was not stored where the workspace is.
@@ -157,6 +181,7 @@ var stateAccessTable = func() map[string]string {
 		},
 		StateReads: {
 			"store slots", "store verify", "store backup", "store backups",
+			"store checkpoint", // the checkpoint is not part of the workspace
 			"workspace slot list", "workspace policy show", "workspace checkpoint-key show",
 			"address", "stake status", "pool status", "drep status", "committee status", "tx status",
 			"pool opcert counter", "pool opcert check", "pool descriptor show", "pool metadata show", "pool calidus status",
@@ -329,6 +354,14 @@ func explainState(err error) (string, bool) {
 			}
 		}
 		return ErrNotStored.Error() + " (" + why + "). If the command also did something outside the workspace (submitted a transaction, wrote a file), that is NOT recorded: check it before you run the command again", true
+	case errors.Is(err, workstate.ErrBehindCheckpoint):
+		return textsafe.Text(err.Error()) + ". Nothing was changed. The storage may be answering with an old object, or somebody put an old one there: run the command again, and compare with another computer (there: spo store verify). A versioned bucket can bring the newest object `state` back. Only if the older state is the one you want (you restored it on purpose), run the command once with --accept-rollback, which also removes that checkpoint", true
+	case errors.Is(err, workstate.ErrCheckpointDamaged):
+		return textsafe.Text(err.Error()) + ". The state was not used. A versioned bucket can bring the object `checkpoint` back; or compare the state with another computer (there: spo store verify), then run the command once with --accept-rollback, which removes the checkpoint, and sign a new one: spo store checkpoint", true
+	case errors.Is(err, workstate.ErrNotContained):
+		return textsafe.Text(err.Error()) + ". Nothing was changed. Run `spo store verify` on the computer the head is from and compare again; if that one still shows this head, the location serves the two of you different states: do not use the one it gave here", true
+	case errors.Is(err, workstate.ErrPin):
+		return textsafe.Text(err.Error()) + ". Nothing was changed. Compare the pin with `spo workspace checkpoint-key show` on a computer that has the workspace; a head it shows can be given with --head instead of --pin", true
 	case errors.Is(err, wsstate.ErrRetired):
 		return "the workspace was moved away from this location (spo store move), so it is not opened here. If the variable SPO_STORE or --store names it, drop that; otherwise point this computer at its new place: spo store attach <location>", true
 	}
@@ -382,6 +415,11 @@ spo.toml, else the workspace directory itself.`,
 			} else {
 				fmt.Fprintln(w, "Newest state this computer saw: none, so an older state served by the location would not be noticed")
 			}
+			if c := r.Checkpoint; c != nil {
+				fmt.Fprintf(w, "Signed checkpoint: %s, signed %s by key %x\n", headLine(c.Head), c.Time.UTC().Format(time.RFC3339), c.KeyHash)
+			} else {
+				fmt.Fprintln(w, "Signed checkpoint: none (spo store checkpoint makes one)")
+			}
 			fmt.Fprintf(w, "Kept on this computer: %s and the record of the newest state seen, in %s. The sealed copy a command works on is removed when it ends.\n", configFile, a.workspace)
 			return nil
 		},
@@ -407,7 +445,7 @@ func (a *app) noStoreFlag(what string) error {
 }
 
 func (a *app) storeAttach() *cobra.Command {
-	var network, mode, device, known string
+	var network, mode, device, known, pin string
 	cmd := &cobra.Command{
 		Use:   "attach <location> [--network <name>]",
 		Short: "Set this computer up for a workspace that is kept elsewhere",
@@ -423,7 +461,11 @@ location must not choose it. Without a spo.toml here, --network makes one.
 A computer that has seen a state notices when the location serves an older one. A
 computer that is attached for the first time CANNOT: it has nothing to compare
 with. Give --head with the chain head another computer shows (spo store verify,
-or "Newest state" of spo store location) and the state must contain it.`,
+or "Newest state" of spo store location) and the state must contain it; or give
+--pin with the long-lived pin of the workspace's checkpoint key (spo workspace
+checkpoint-key show) and the location must have a checkpoint signed by that key,
+which the state must contain. With :SEQUENCE at its end the pin refuses a
+checkpoint older than that. With both, both must hold.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			if err := a.mayMoveState(); err != nil {
@@ -447,6 +489,13 @@ or "Newest state" of spo store location) and the state must contain it.`,
 				if req.Known, err = parseHead(known); err != nil {
 					return err
 				}
+			}
+			if pin != "" {
+				p, err := checkpoint.ParseLongPin(pin)
+				if err != nil {
+					return err
+				}
+				req.Pin = &p
 			}
 			cfg, haveCfg, err := a.attachConfig(network, mode)
 			if err != nil {
@@ -478,7 +527,10 @@ or "Newest state" of spo store location) and the state must contain it.`,
 				return err
 			}
 			fmt.Fprintf(a.d.Out, "Attached %s to the workspace at %s.\nIts state: %s\n", a.workspace, safe(pl.String()), headLine(head))
-			if known == "" {
+			if pin != "" {
+				c := s.(CheckpointedState).Checkpoint()
+				fmt.Fprintf(a.d.Out, "It contains the checkpoint of sequence %d, signed %s by the pinned key. A change made after that checkpoint and withheld by the location would not show here: compare the state with another computer when in doubt (spo store verify).\n", c.Head.Seq, c.Time.UTC().Format(time.RFC3339))
+			} else if known == "" {
 				fmt.Fprintln(a.d.Out, "Compare this with what another computer shows (spo store verify): this computer had nothing to compare it with. From now on it notices an older state.")
 			}
 			return nil
@@ -488,6 +540,7 @@ or "Newest state" of spo store location) and the state must contain it.`,
 	cmd.Flags().StringVar(&mode, "mode", ModeOffline, "mode for a new spo.toml: offline, light or online (light needs a provider; set it afterwards)")
 	cmd.Flags().StringVar(&device, "device", "", "a name for this computer that others see while it holds the workspace (1 to 32 of A-Z a-z 0-9 . _ -); none is sent unless given")
 	cmd.Flags().StringVar(&known, "head", "", "SEQUENCE:MAC of a state you know; one that does not contain it is refused")
+	cmd.Flags().StringVar(&pin, "pin", "", "the long-lived pin <workspace id>:ck:<key hash>[:<minimum sequence>]; a state that does not contain a checkpoint signed by that key is refused")
 	return cmd
 }
 

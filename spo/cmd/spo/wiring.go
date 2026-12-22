@@ -122,6 +122,10 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 				id, h, err := sqlitestore.InspectHead(path)
 				return id, toHead(h), mapStoreErr(err)
 			},
+			Contains: func(path string, h cli.Head) (bool, error) {
+				ok, err := sqlitestore.FileContains(path, sqlitestore.Head(h))
+				return ok, mapStoreErr(err)
+			},
 			InspectFacts: func(path string) (cli.BackupFacts, error) {
 				f, err := sqlitestore.InspectBackupFacts(path)
 				return cli.BackupFacts{WorkspaceID: f.WorkspaceID, Head: toHead(f.Head), SlotTable: f.SlotTable}, mapStoreErr(err)

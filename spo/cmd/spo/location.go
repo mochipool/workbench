@@ -246,6 +246,10 @@ func (sealedFiles) Facts(path string) (stateport.Facts, error) {
 	return stateport.Facts{Workspace: hex.EncodeToString(ws), Policy: string(pol), Head: stateport.Head(h)}, nil
 }
 
+func (sealedFiles) Contains(path string, h stateport.Head) (bool, error) {
+	return sqlitestore.FileContains(path, sqlitestore.Head(h))
+}
+
 func (sealedFiles) SeedHead(path, workspace string, h stateport.Head) error {
 	ws, err := hex.DecodeString(workspace)
 	if err != nil {
@@ -282,20 +286,6 @@ func (m headMemory) Replace(workspace string, h stateport.Head) error {
 		return err
 	}
 	return sqlitestore.WriteHeadRecord(m.path, ws, sqlitestore.Head(h))
-}
-
-// knownHead is a memory that starts from a head the operator gave.
-type knownHead struct {
-	headMemory
-	h stateport.Head
-}
-
-func (k knownHead) Load() (string, stateport.Head, bool, error) {
-	ws, h, found, err := k.headMemory.Load()
-	if err != nil || found && h.Seq >= k.h.Seq {
-		return ws, h, found, err
-	}
-	return "", k.h, true, nil
 }
 
 // ---- a private directory for the length of a command ----
@@ -376,8 +366,8 @@ type localSession struct {
 }
 
 func (l *localPlace) Open(_ context.Context, r cli.StateRequest) (cli.StateSession, error) {
-	if r.Known != nil {
-		return nil, errors.New("--head is for a workspace that is not on this computer")
+	if r.Known != nil || r.Pin != nil {
+		return nil, errors.New("--head and --pin are for a workspace that is not on this computer")
 	}
 	return &localSession{l: l}, nil
 }
@@ -607,12 +597,8 @@ func (b *bucketPlace) Open(ctx context.Context, r cli.StateRequest) (_ cli.State
 	if err != nil {
 		return nil, err
 	}
-	var mem stateport.HeadMemory = memoryOf(b.home, b.loc)
-	if r.Known != nil {
-		mem = knownHead{memoryOf(b.home, b.loc), stateport.Head(*r.Known)}
-	}
-	c := workstate.Config{Place: pl, Files: sealedFiles{}, Memory: mem, Scratch: sc, Clock: systemclock.Clock{},
-		Device: b.device, AcceptRollback: r.AcceptRollback, Note: r.Note}
+	c := workstate.Config{Place: pl, Files: sealedFiles{}, Memory: memoryOf(b.home, b.loc), Scratch: sc, Clock: systemclock.Clock{},
+		Device: b.device, AcceptRollback: r.AcceptRollback, Known: (*stateport.Head)(r.Known), Pin: r.Pin, Note: r.Note}
 	out := &bucketSession{p: b.p, w: w, c: c}
 	if r.Session {
 		// before the workspace is taken and before a credential is asked
@@ -671,6 +657,20 @@ func (s *bucketSession) Close(ctx context.Context) error {
 		err = errors.Join(err, fmt.Errorf("the working copy (sealed) could not be removed: %w", rerr))
 	}
 	return err
+}
+
+func toCheckpoint(c *workstate.Checkpoint) *cli.StateCheckpoint {
+	if c == nil {
+		return nil
+	}
+	return &cli.StateCheckpoint{Head: cli.Head{Seq: c.Seq, MAC: c.HeadMAC}, Time: c.Time, KeyHash: c.KeyHash}
+}
+
+// Checkpoint and StoreCheckpoint implement cli.CheckpointedState.
+func (s *bucketSession) Checkpoint() *cli.StateCheckpoint { return toCheckpoint(s.s.Checkpoint()) }
+
+func (s *bucketSession) StoreCheckpoint(ctx context.Context, obj []byte) error {
+	return s.s.StoreCheckpoint(ctx, obj)
 }
 
 // SessionElsewhere implements cli.SharedState.
@@ -798,6 +798,11 @@ func (b *bucketPlace) Report(ctx context.Context) (cli.StateReport, error) {
 	if o, found, err := pl.PeekSession(ctx, st.Workspace); err == nil && found && o.Held {
 		r.Session = workstate.Who(o)
 	}
+	ck, err := workstate.PeekCheckpoint(ctx, pl, st.Workspace)
+	if err != nil {
+		return r, err
+	}
+	r.Checkpoint = toCheckpoint(ck)
 	ws, h, found, err := memoryOf(b.home, b.loc).Load()
 	if err != nil {
 		return r, err

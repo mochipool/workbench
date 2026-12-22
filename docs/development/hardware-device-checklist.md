@@ -70,3 +70,11 @@ Also tested end to end (`ops_test.go`, `registration_test.go`; `cmd/spo/hardware
 * pool registration (05c) with the Ledger cold key on another computer, signed by witness file (`TestPoolRegistrationWithALedgerColdKeyElsewhere`). To confirm on a real device: `pool witness sign FILE --key POOL.node` shows the registration as the pool operator, accepts a body that was made on the other computer, and refuses nothing that the stand-in accepts; and what it says when `cardano-hw-cli` was absent there, so that the body was not brought to the canonical form.
 
 No end-to-end test exists for: 05c with a hardware owner and a key-file cold key, or a remote owner; 05c/07b re-registration; 21d (DRep retirement); 11b (burn) and an asset send with a hardware policy key.
+
+## Security keys (issue #20)
+
+The FIDO2 paths (unlock slots, checkpoint key) ran against the stand-in `spo/test/hardware/fakefido` through the real adapter, never against an authenticator. Use throw-away workspaces.
+
+| # | Check | How |
+| --- | --- | --- |
+| S1 | A checkpoint key can be made and signs: `store checkpoint` on a workspace in a bucket asks for the PIN and one touch, and `ssh-keygen -Y verify` accepts the signature | [Work from any computer](../how-to/work-from-any-computer.md#sign-the-state-recommended), with the checkpoint on a second authenticator while the daily one is plugged in; repeat with both unplugged and one of them only |

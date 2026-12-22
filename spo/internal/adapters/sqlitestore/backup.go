@@ -164,6 +164,21 @@ func InspectHead(path string) (ws []byte, h Head, err error) {
 	return inspectFile(context.Background(), abs)
 }
 
+// FileContains reports whether the audit chain written in the file at path has the
+// head h. It needs no key, is read-only and verifies nothing: opening the file
+// verifies the chain.
+func FileContains(path string, h Head) (ok bool, err error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return false, err
+	}
+	err = withReadOnly(abs, func(db *sql.DB) error {
+		ok, err = chainContains(context.Background(), db, h)
+		return err
+	})
+	return ok, err
+}
+
 // RestoreOptions are the choices of RestoreWithOptions.
 type RestoreOptions struct {
 	// Overwrite lets the restore replace an existing destination.
