@@ -380,7 +380,8 @@ const PeerProofs Kind = "party.proofs"
 // the address of one relay (a secret: it holds a pre-shared key). A workspace
 // written by an earlier version may hold them, so they stay known: the store
 // opens, lists, verifies and exports their records as they are. No
-// command reads or writes one (SPO-Xparty-INV-043).
+// command reads or writes one (SPO-Xparty-INV-043); "store purge-retired"
+// lists and deletes them (SPO-Xparty-IF-103).
 const (
 	RetiredRelayList Kind = "relay.list"
 	RetiredRelayAddr Kind = "relay.addr"

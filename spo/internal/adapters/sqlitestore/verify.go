@@ -680,6 +680,11 @@ func verifyFileThen(path string, cred credential, payloads bool, then func(*Stor
 		}
 	}
 	if err == nil && !s.legacy {
+		var n int
+		if qerr := s.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM records WHERE kind IN (?, ?)`,
+			string(ports.RetiredRelayList), string(ports.RetiredRelayAddr)).Scan(&n); qerr == nil && n > 0 {
+			res.Notices = append(res.Notices, fmt.Sprintf("%d record(s) of the removed relay client are stored (a relay's address holds a pre-shared key); list them with `spo store purge-retired --dry-run`, delete them with `spo store purge-retired`", n))
+		}
 		// What the workspace key alone says about the cold records: no recovery wrap,
 		// a healed fallback, and records out of step with the policy, which fail the
 		// verification (no factor needed).

@@ -88,6 +88,14 @@ With `-C DIR` naming a sealed layout (see "Read-only layout" below), `store veri
 
 `--pin PIN` is a global flag. With `-C` naming a sealed layout (a directory with `heads/` and no `workspace.spo`) the command runs against the layout read-only (SPO-Xlayout-MODE-001 to MODE-006). The pin is required and has the forms of `store verify --layout` except `local`. The top-level `--pin` is only for a layout: with it given and `-C` naming a directory that holds `workspace.spo` (with or without `heads/`) or has no `heads/`, every command is refused first, before the pin is parsed and before anything is read, asked or written (SPO-Xlayout-MODE-010); the mode is decided once at the start of the command (MODE-009). Commands with a `--pin` of their own (`store verify --layout`, `store restore`, `store backups`) are not affected. `--locked` with `--deep` is refused through `-C` as through `--layout`. The commands that work are `store slots`, `store verify`, `workspace slot list`, `workspace policy show` and `workspace checkpoint-key show`; `version`, `toolchain check`, `help` and `completion` do not use the directory; `tui` is refused; every other command is refused with "this is a sealed layout opened read-only; convert it into a workspace to change it: spo store convert --from-layout DIR --pin PIN", before anything is asked. The layout directory is never written and nothing is audited. A cold-role record is never opened from a layout and no cold factor is asked for. The credential is presented once. The scratch store file is private, and removed on every exit. Some commands (`store verify --pin`, `store restore --pin`, `store backups --pin`) have a `--pin` of their own, which wins for them. `--pin` has no effect when `-C` names a workspace.
 
+### `store purge-retired`
+
+```
+spo store purge-retired [--dry-run]
+```
+
+The relay client was removed ([ADR 0016](../explanation/adr/0016-one-binary-peer-mail.md)); a workspace written before may still hold its list of relays (`relay.list`) and each relay's sealed address with its pre-shared key (`relay.addr`). No other command reads them, and `store verify` says when they are there. The command lists them (never an address or a key) and, after you type `delete`, removes them and writes a `purge-retired-relay` entry to the workspace audit log; no flag answers the question. `--dry-run` only lists. Backups and exports made before keep their copies: treat a pre-shared key that others may have had as known to them.
+
 ### `store backup`
 
 ```

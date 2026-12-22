@@ -2,6 +2,7 @@ package sqlitestore
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -53,6 +54,13 @@ func TestAWorkspaceWithTheRetiredRelayKindsStaysUsable(t *testing.T) {
 		t.Errorf("verify: %v", err)
 	}
 	s2.Close()
+	rep, err := VerifyFileDetailed(path, pw)
+	if err != nil {
+		t.Fatalf("verify of the file: %v", err)
+	}
+	if got := strings.Join(rep.Notices, "\n"); !strings.Contains(got, "2 record(s) of the removed relay client") || !strings.Contains(got, "spo store purge-retired") {
+		t.Errorf("verify does not mention the retired records: %q", got)
+	}
 	m, err := TakeExport(context.Background(), path, SnapshotCredential{Passphrase: pw})
 	if err != nil {
 		t.Fatalf("export: %v", err)
