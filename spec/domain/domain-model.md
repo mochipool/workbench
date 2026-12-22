@@ -4,6 +4,8 @@ The model a reimplementation is built on. It is derived from the upstream specs,
 
 The upstream scripts have no explicit model. State is implicit in which files exist, and every script re-derives it. The port should make that state explicit: one aggregate per consistency boundary, mutated only through its own operations, persisted atomically by the `Store` port.
 
+The contexts of upstream's scripts are under [Aggregates by context](#aggregates-by-context). What the port adds, peers above all, is under [Contexts of the extensions](#contexts-of-the-extensions). Where the Go implementation does not yet keep a rule inside the aggregate named here, the [architecture audit](../../docs/development/architecture-audit.md) says so.
+
 ## Design rules
 
 1. **Use cases depend on ports only.** A use case never knows whether keys live in files, SQLite, PostgreSQL or a hardware wallet, nor whether chain state comes from a node, Koios or a snapshot.
@@ -36,7 +38,7 @@ Invariants:
 
 **`PoolRegistration`**: the pool descriptor (pledge, cost, margin, owners, reward account, relays, metadata URL and hash) and its lifecycle *Draft → CertificateIssued → (Collecting witnesses) → Registered → (Updated)* → *RetirementScheduled → Retired*. The full descriptor schema is in [05a](../upstream/scripts/05a_genStakepoolCert.md). The deposit is paid only on first registration; re-registration is detected per work mode ([05c](../upstream/scripts/05c_regStakepoolCert.md), SPO-05c-MODE-001 to SPO-05c-MODE-003).
 
-**`WitnessCollection`**: the multi-party signing session for a pool registration (SPO-05c-OUT-002, SPO-05c-INV-005).
+**`WitnessCollection`**: what upstream keeps in the descriptor (`regWitness`) while a registration waits for signatures (SPO-05c-OUT-002, SPO-05c-INV-005). In the port it is the `SigningSession` of [Collaboration](#collaboration), which also serves a transaction that is about no pool; the states are the same.
 
 | State | Entered by |
 | --- | --- |
@@ -77,7 +79,7 @@ Value objects: `Lovelace` (integer, never float; upstream uses `bc`), `AssetId` 
 
 ### `native-assets`
 
-**`Policy`** (native script: key hash, optional `before` slot) and **`Asset`** (policy + name, with a local record of minted and burned amounts and registry metadata). Upstream updates the local record when an offline transaction is queued, not when it is submitted ([11a](../upstream/scripts/11a_mintAsset.md)). The port should update on confirmation of submission, through a domain event.
+**`Policy`** (native script: key hash, optional `before` slot) and **`Asset`** (policy + name, with a local record of minted and burned amounts and registry metadata). Upstream updates the local record when an offline transaction is queued, not when it is submitted ([11a](../upstream/scripts/11a_mintAsset.md)). The port updates it when the transaction is **confirmed**: the change waits as a `PendingUpdate`, identified by the transaction id, and is applied once ([Xconfirm](../extensions/Xconfirm.md)). The registration and retirement records of a pool wait in the same way.
 
 ### `air-gap-transfer`
 
@@ -85,9 +87,90 @@ Value objects: `Lovelace` (integer, never float; upstream uses `bc`), `AssetId` 
 
 ### `key-custody`
 
-**`KeyRef`**: a reference to a key that a `Signer` can use. Kinds: `VaultKey(sealed)`, `HardwareKey(derivationPath, vkey)`, `RemoteKey(party, keyHash)`. The upstream hardware marker is a vkey whose description contains `Hardware` (SPO-Pfiles-INV-001); upstream selects the signer from which key file exists (SPO-Pfiles-INV-002).
+**`KeyRef`**: a reference to a key that a `Signer` can use: a role and the identity of the object it belongs to. It does not say where the key is ([Xidentity](../extensions/Xidentity.md)). A use case states a `Demand` (role, operation, features), each signer declares a `Profile` of what it can do, and the `Plan` that matches them is made before anything is signed. A use case cannot tell a vault key from a hardware key or from the key of another party (SPO-Xidentity-INV-016). The upstream hardware marker is a vkey whose description contains `Hardware` (SPO-Pfiles-INV-001); upstream selects the signer from which key file exists (SPO-Pfiles-INV-002).
 
 Upstream protection levels, in increasing order: plaintext `.skey` at mode `0400`, a gpg-wrapped envelope (SPO-Ckey-OUT-001), hardware. The port's floor is the sealed vault: the first level does not exist as a stored state, only as an audited export.
+
+**`Workspace`** (root, identified by the workspace id): the sealed store seen as something to unlock. Its parts are the slots (passphrase, recovery key, security key, Vault or KMS) and the policy (`standard`, `hardware`, `strict`). A change of slots is checked as a whole table against the policy, and weakening the policy is never a side effect ([Xunlock](../extensions/Xunlock.md)).
+
+## Contexts of the extensions
+
+These have no upstream script, so no spec's front matter names them and they are not in the [context map](./context-map.md). [ADR 0016](../../docs/explanation/adr/0016-one-binary-peer-mail.md) decides them.
+
+They depend on each other in one direction. Collaboration queues with Mail, and Mail sends over the Peer link. Mail and the Peer link know of Collaboration only its published language: fingerprints, message types and cards. No context depends on the TUI or the commands.
+
+### Collaboration
+
+**`PartyRegistry`** (root): all enrolled parties of this device. Uniqueness is a rule of the set, so the set is the aggregate and not the single party.
+
+| Part | Kind | Notes |
+| --- | --- | --- |
+| `Party` | entity, identified by the fingerprint | identity (signing and encryption key, optional node key), local name, roles, state `active` or `revoked` |
+| `Scope` | value object | the key roles and pools a coordinator may ask for, and `unscoped` |
+| `WalletProof` | value object | the dated binding of a wallet key to the device, with its evidence |
+| `LinkIdentity` | value object | the dial key and address from the party's newest link card |
+
+Invariants:
+
+* An identity is known by the fingerprint of its two public keys (SPO-Xparty-INV-002), and enrolling is a decision of each side (SPO-Xparty-INV-004).
+* No two parties share a fingerprint or a name, and no two active ones a node key, as listener or as dialler.
+* A revoked party's envelopes are refused, also those made before (SPO-Xparty-INV-005).
+* A `Rotation` replaces one identity by one successor in a single transaction, and what was in flight is asked again (SPO-Xparty-INV-032, SPO-Xparty-INV-033).
+* A proof is a label. It gives no role, scope or authority (SPO-Xparty-INV-104).
+
+**`SigningSession`** (root, identified by the collection id): the coordinator's side of several signatures on one body.
+
+* The body is final when the session opens (SPO-Xparty-INV-012), and expiry is derived from the chain tip and never stored (SPO-Xparty-INV-015).
+* A slot is filled once, by a compare-and-set on the version (SPO-Xparty-INV-014), with a witness that was verified against the stored body.
+* Who is asked for an open slot can change; the key that must sign cannot (SPO-Xparty-INV-203).
+* When it ends, every party that was asked is told, once (SPO-Xparty-INV-035).
+
+**`SigningRequest`** (root on the signer's device, identified by the message id): `pending → signing → approved`, or `refused`. Two marks stand beside the state: *not yet checked*, while this device's chain view gave no answer (SPO-Xparty-INV-201), and *closed*, once the coordinator said that the session ended (SPO-Xparty-INV-036).
+
+* Only a pending request is claimed for an approval, and the claim is judged against the state at that moment (SPO-Xparty-INV-028, SPO-Xparty-INV-025).
+* An approved request is answered again with the stored response. It is never signed twice (SPO-Xparty-INV-017).
+* One party's undecided requests are bounded (SPO-Xparty-INV-022).
+
+**`ReplayLog`**: the ids of accepted messages until they expire, written in the transaction of the effect (SPO-Xparty-INV-007).
+
+### Mail
+
+**`Outbox`** (root), of `OutItem`s identified by the message id: a sealed envelope on its way to one peer.
+
+| State | Entered by |
+| --- | --- |
+| `Waiting` | queued; an attempt without an acknowledgement stays here with a later retry |
+| `Written` | written to a file: done, nothing more is known |
+| `Delivered` | the recipient's device acknowledged it, or its answer arrived |
+| `Declined` | the recipient's operator, or a check on their device, answered no |
+| `Expired`, `Withdrawn` | its time ran out; its session closed first |
+
+An item that a holder keeps a copy of is still `Waiting`: held is not delivered (SPO-Xmail-OUT-003).
+
+* An item is never sent after its time, and never disappears without being said (SPO-Xmail-INV-001, SPO-Xmail-INV-002).
+* No word claims more than this device knows (SPO-Xmail-OUT-001).
+* Items for one peer leave in the order they were queued (SPO-Xmail-INV-003).
+
+**`Inbox`** (root), of entries identified by the message id: one entry however often and by whatever way a message comes, committed with its effect before the acknowledgement (SPO-Xmail-INV-005), and bounded for each party (SPO-Xmail-INV-006).
+
+**`HoldBook`** (root): the grants by which one peer keeps sealed items for another. A holder is used only when the sender, the holder and the recipient each allowed it (SPO-Xmail-SEC-006). `HeldItem`s have quotas (SPO-Xmail-INV-021), and holding extends no life (SPO-Xmail-INV-020).
+
+**`PeerRoute`** (read model): when a peer was last online.
+
+A running `spo session` or `spo serve` is a process over Mail and the Peer link. It decides nothing and owns no record (SPO-Xmail-SEC-003, SPO-Xmail-SEC-004).
+
+### Peer link
+
+**`PeerSession`** (root, identified by the pair of fingerprints, in memory only): the one live connection to a peer. The lower fingerprint dials first, and of two connections that crossed both sides keep the same one (SPO-Xpeerlink-INV-201, SPO-Xpeerlink-INV-202). A connection grants nothing: each envelope is judged by itself (SPO-Xmail-SEC-002).
+
+### Workspace state
+
+**`State`** (root, identified by the workspace id): the pointer to the current sealed copy when the workspace is kept in the operator's object store ([Xstate](../extensions/Xstate.md)).
+
+* A writer claims the pointer before it reads what it builds on, and every later write is conditional on that claim (SPO-Xstate-INV-002).
+* The pointer names a copy only after the copy was stored (SPO-Xstate-INV-004).
+* There is one writer at a time (SPO-Xstate-INV-003). A process that stays open writes in turns (SPO-Xstate-INV-010), and one session runs for each workspace (SPO-Xstate-INV-012).
+* A computer refuses a state older than the newest it has seen (SPO-Xstate-SEC-001).
 
 ## Domain events
 
@@ -97,12 +180,18 @@ Events are the seam for audit, projections and multi-party coordination. Each is
 | --- | --- | --- |
 | `KesKeyGenerated(pool, n)` | `StakePool` | audit; KES expiry projection |
 | `OperationalCertificateIssued(pool, n, counter, startPeriod)` | `StakePool` | export to block producer; audit |
-| `WitnessRequested(collection, slot, party)` | `WitnessCollection` | `Transport` (file bag or secure channel) |
-| `WitnessImported(collection, slot)` / `CollectionCompleted` / `CollectionExpired` | `WitnessCollection` | coordinator UI; submission |
 | `TransactionConfirmed(body hash)` | use case | audit (the human approval record) |
-| `TransactionSubmitted(txId)` / `TransactionQueued(bundle, n)` | `Submitter`, `Transport` | asset records, history |
+| `TransactionSubmitted(txId)` / `TransactionQueued(bundle, n)` | `Submitter`, `TransferBundle` | `PendingUpdate`, history |
 | `KeyExported(keyRef, destination, reason)` | `Vault` | audit (mandatory) |
 | `SnapshotTaken(bundle, tip)` | `TransferBundle` | offline machine |
+| `PartyEnrolled`, `PartyRevoked`, `ScopeChanged`, `IdentityRotated` | `PartyRegistry` | `SigningSession` (open slots), `Outbox` (undelivered items), `HoldBook` (grants), Peer link (admission) |
+| `RequestQueued(session, slot, party)` | `SigningSession` | `Outbox`; audit |
+| `ResponseAccepted(session, slot)` / `SessionCompleted` / `SessionClosed(outcome)` | `SigningSession` | submission; notices to the parties that were asked |
+| `RequestReceived`, `RequestApproved`, `RequestRefused` | `SigningRequest` | audit; `Outbox` (the answer) |
+| `ItemDelivered`, `ItemExpired`, `ItemHeld` | `Outbox` | the running session; audit |
+| `EnvelopeRefused(reason)` | any receiver | audit; a sender is named only when its signature verified (SPO-Xparty-INV-006) |
+
+The Go implementation has no event bus: a consumer is called in the transaction of the emitter, and the audit log is the record of the event (`party-enrolled`, `request-received`, `outbox-item-delivered` and so on). It is two logs, so that refusals cannot push out decisions (SPO-Xparty-INV-023).
 
 ## Read models
 
