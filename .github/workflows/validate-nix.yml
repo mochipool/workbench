@@ -1,12 +1,15 @@
 name: Validate Nix Flake & SPO Scripts
 
 on:
+  # On a claude/** branch and by hand only the checks run: what builds or
+  # publishes a release is for a pushed tag alone (the `if:` of those jobs).
   push:
-    branches: [main, develop]
+    branches: [main, develop, "claude/**"]
     tags:
       - "v*" # Trigger workflow for version tags
   pull_request:
     branches: [main, develop]
+  workflow_dispatch:
 
 # Jobs that need more say so themselves.
 permissions:
@@ -143,7 +146,7 @@ jobs:
           nix develop --accept-flake-config .#${{ matrix.network }} --command workbench-doctor --no-device
 
   go:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     uses: ./.github/workflows/go.yml
 
   # The binaries of the release, their checksums and a build provenance
@@ -152,7 +155,7 @@ jobs:
   artifacts:
     runs-on: ubuntu-24.04
     needs: [checks, devshell, go]
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     timeout-minutes: 45
     permissions:
       contents: read
@@ -163,6 +166,10 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+          fetch-depth: 0
+      # A release is of a commit of main; a tag anywhere else publishes nothing.
+      - name: The tag is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: "1.27.5"
@@ -184,7 +191,7 @@ jobs:
   publish_release:
     runs-on: ubuntu-latest
     needs: [artifacts]
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     permissions:
       contents: write
     steps:

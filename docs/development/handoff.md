@@ -39,6 +39,10 @@ tools/flake-check-container.sh                              # nix flake check in
 
 `specctl lint` needs the pinned upstream tree (`SPO_SCRIPTS_SRC`), which the flake check `spec-lint` provides.
 
+### CI
+
+[`go.yml`](../../.github/workflows/go.yml) runs on `main`, `develop`, pull requests and `claude/**` branches: format, vet, architecture and spec; every package on linux (amd64, arm64) and, apart, on macOS arm64; a process per operator (`SPO_PROCS=1`); the [real-service tests](./real-service-tests.md); the release build twice. [`two-machines.yml`](../../.github/workflows/two-machines.yml) runs the peer link between two runners through the default relay map (issue #44). The last step of each test job lists what failed. `workflow_dispatch` works only for a workflow file that the default branch has.
+
 For the orchestrator, after a change to it:
 
 ```sh
@@ -55,7 +59,7 @@ The e2e test drives the real pinned scripts and cardano-cli in offline mode on p
 * **Locked memory.** `test/leakguard` fails a test binary that ends with a `secret.Buffer` not destroyed (`TestMain` of `cmd/spo` and `adapters/cli`). A fake that stands for an adapter which takes ownership of a key must destroy it in `Close`, as `party_wiring_test.go` does; a test that builds a secret destroys it in `t.Cleanup`.
 * **No live host.** `test/netguard` in `TestMain` fails a test that dials out; `TestEveryEndToEndTestPackageIsGuardedAgainstTheNetwork` requires it for `cmd/spo` and `test/*`. Stand-ins listen on loopback.
 * **Time.** `cmd/spo` and `adapters/sqlitestore` take many minutes, almost all Argon2id; always give `-timeout`. Test workspaces use `seal.MinKDF` through `spo/test/cheapkdf`.
-* `GOOS=darwin` builds and vets only; nothing has run on a Mac.
+* `GOOS=darwin` builds and vets only here; the macOS job of `go.yml` runs the tests. `internal/adapters/nodefiles/nodefiles_test.go` does not compile there (`nodefiles.ErrRoot` is linux only).
 * A Nix build needs `git add -N` (or a jj snapshot) for new files, and `vendorHash` in `tools/spo.nix` after any change to `go.mod` (`go mod vendor -o /tmp/v && nix hash path /tmp/v` computes it).
 * `flake.lock`'s `nixpkgs-go` entry was edited by hand to a nixpkgs revision with Go 1.27.4. **No Nix build has checked it.**
 

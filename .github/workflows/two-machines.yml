@@ -1,0 +1,91 @@
+name: spo peer link between two machines
+
+# Issue #44. Two runners, each a machine of its own behind its own NAT, run the
+# binary as two operators: they exchange link cards as artifacts of this run,
+# open a session through the default relay map and send a message each way
+# (tools/ci/two_machines.py). Apart from go.yml because it needs a public relay,
+# which must not hold up a release. A relay that cannot be reached is reported as
+# that ("infrastructure, not spo"; exit status 75), not as a failure of spo.
+# Re-run all jobs, not only the failed one: the two sides need each other.
+on:
+  push:
+    branches: ["claude/**"]
+    paths:
+      - "spo/**"
+      - "tools/ci/**"
+      - ".github/workflows/two-machines.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  side:
+    name: ${{ matrix.me }}
+    strategy:
+      # the other side says more than a cancelled job does
+      fail-fast: false
+      matrix:
+        include:
+          - me: alice
+            peer: bob
+            os: ubuntu-24.04
+          - me: bob
+            peer: alice
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      # to fetch the other side's card from this run
+      actions: read
+    env:
+      ME: ${{ matrix.me }}
+      PEER: ${{ matrix.peer }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.27.5"
+          cache-dependency-path: spo/go.sum
+      - name: Default relay reachable (infrastructure, not spo)
+        run: python3 tools/ci/two_machines.py preflight
+      - name: Build spo as the release does
+        working-directory: spo
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+        run: go build -trimpath -tags "$(cat release-tags.txt)" -o "$RUNNER_TEMP/spo" ./cmd/spo
+      - name: Workspace, identity and link card
+        run: python3 tools/ci/two_machines.py setup --spo "$RUNNER_TEMP/spo" --dir "$RUNNER_TEMP/tm" --me "$ME"
+      - name: Publish my card
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: card-${{ matrix.me }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tm/out/
+          if-no-files-found: error
+          retention-days: 1
+      - name: Fetch the other side's card
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for _ in $(seq 90); do
+            if gh run download "$GITHUB_RUN_ID" --name "card-$PEER-$GITHUB_RUN_ATTEMPT" --dir "$RUNNER_TEMP/tm/peer" 2>"$RUNNER_TEMP/gh.err"; then
+              ls -l "$RUNNER_TEMP/tm/peer"
+              exit 0
+            fi
+            sleep 10
+          done
+          cat "$RUNNER_TEMP/gh.err"
+          echo "::error title=no card from the other side::$PEER published none within 15 minutes: read that job first"
+          exit 1
+      - name: Enrol the other side
+        run: python3 tools/ci/two_machines.py meet --spo "$RUNNER_TEMP/spo" --dir "$RUNNER_TEMP/tm" --me "$ME" --peer "$PEER"
+      - name: Session, a message each way, receipts
+        run: python3 tools/ci/two_machines.py talk --spo "$RUNNER_TEMP/spo" --dir "$RUNNER_TEMP/tm" --me "$ME" --peer "$PEER"
