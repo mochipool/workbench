@@ -94,6 +94,7 @@ For contributors and agents, outside the four quadrants above:
 * [Owner decisions](./development/owner-decisions.md)
 * [Concerns register](./development/go-reference-implementation-concerns.md)
 * [Security review, December 2026](./development/security-review-2026-12.md)
+* [Tests against real services](./development/real-service-tests.md)
 * [Dependency review](./development/dependency-review.md)
 * [Unconfirmed with Ogmios](./development/ogmios-unconfirmed.md), [node socket checklist](./development/node-socket-checklist.md), [hardware device checklist](./development/hardware-device-checklist.md)
 * [Architecture audit](./development/architecture-audit.md): contexts, aggregates, hosts, and the refactoring plan
