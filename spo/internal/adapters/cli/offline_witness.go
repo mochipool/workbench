@@ -130,7 +130,7 @@ transaction and no secret. Adding it again changes nothing.`,
 				slots := args[1:]
 				if len(slots) == 0 {
 					for _, sl := range coll.Slots {
-						if !sl.Filled() && !sl.Assigned() {
+						if !sl.Filled() && !sl.Assigned() && !coll.Enough() {
 							slots = append(slots, sl.Name)
 						}
 					}
@@ -469,10 +469,14 @@ authenticated sender: what is trusted is the signature.`,
 					if cerr != nil || !found {
 						continue
 					}
-					switch m := coll.Missing(); {
-					case len(m) > 0:
-						fmt.Fprintf(w, "%s still misses: %s\n", name, safeText(strings.Join(m, ", ")))
+					switch {
+					case len(coll.Missing()) > 0:
+						fmt.Fprintf(w, "%s still misses: %s\n", name, missingText(coll))
 					case standalone:
+						if coll.Enough() && coll.Unsigned() > 0 {
+							fmt.Fprintf(w, "%s: %s Send it: spo tx witness send %s\n", name, completeText(coll), name)
+							continue
+						}
 						fmt.Fprintf(w, "Every slot of %s is signed. Send it: spo tx witness send %s\n", name, name)
 					default:
 						fmt.Fprintf(w, "Every slot of %s is signed. Send it: spo pool register %s %s\n", name, name, shown(coll.PayName))

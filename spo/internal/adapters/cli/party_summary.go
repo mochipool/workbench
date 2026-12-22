@@ -348,7 +348,7 @@ func buildSummary(rv multisig.Review, firstTime bool, o summaryOpts) summary {
 	// outputs that are not the signer's
 	var others []party.FlowOutput
 	for _, out := range fl.Outputs {
-		if !out.Own {
+		if !out.Own && !out.Back {
 			others = append(others, out)
 		}
 	}
@@ -526,6 +526,9 @@ func netShort(fl party.Flow) string {
 	}
 	if n := len(fl.NetAssets); n > 0 {
 		t += fmt.Sprintf(" + %d net %s", n, plural(n, "asset", "assets"))
+	}
+	if fl.Shared != nil {
+		t = sharedNet(*fl.Shared) + "; " + t
 	}
 	return t
 }

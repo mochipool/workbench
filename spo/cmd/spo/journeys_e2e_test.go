@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -162,7 +163,11 @@ func meet(a, b *operator, roles ...string) {
 	dir := a.t.TempDir()
 	id, back, forth := filepath.Join(dir, "a.id"), filepath.Join(dir, "b.card"), filepath.Join(dir, "a.card")
 	a.do("party", "export", id)
-	b.answer([]string{a.groups}, append([]string{"party", "enroll", id, "--as", a.name}, roles...)...)
+	lines := []string{a.groups}
+	if slices.Contains(roles, "--unscoped") {
+		lines = []string{"y", a.groups}
+	}
+	b.answer(lines, append([]string{"party", "enroll", id, "--as", a.name}, roles...)...)
 	b.do("party", "card", "export", back, "--for", a.name)
 	mustHave(a.t, a.answer([]string{b.groups}, "party", "enroll", back, "--as", b.name, "--role", "signer"), "Enrolled "+b.name, "Imported the link card of "+b.name)
 	a.do("party", "card", "export", forth, "--for", b.name)

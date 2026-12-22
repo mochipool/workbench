@@ -400,7 +400,11 @@ func (r *partyRun) signer(ctx context.Context, snapshot string, d partyDirs) (mu
 	history := func(ctx context.Context, id identity.Ref) (custody.RoleHistory, bool, error) {
 		return ports.RoleHistoryOf(ctx, idx, id)
 	}
-	sg := multisig.Signer{Node: r.node(), Signers: r.env.Signers, Keys: dir, History: history, NetworkMagic: magic, Owned: dir.Owned(), Addresses: k.Addresses,
+	shared, err := r.sharedWallets(ctx, magic)
+	if err != nil {
+		return multisig.Signer{}, "", err
+	}
+	sg := multisig.Signer{Node: r.node(), Shared: shared, Signers: r.env.Signers, Keys: dir, History: history, NetworkMagic: magic, Owned: dir.Owned(), Addresses: k.Addresses,
 		Gate: passphraseGate{a: r.a, s: r.s, note: func() string { return r.gateNote }}}
 	// Obligation 3: the resolver is the operator's own provider or a snapshot
 	// the operator named, and nothing else.

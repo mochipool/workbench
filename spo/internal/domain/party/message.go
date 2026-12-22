@@ -238,6 +238,10 @@ const (
 	// check, whatever its private checks say, so it tells nothing about what the
 	// device holds (SPO-Xparty-INV-201).
 	NoticeNotChecked
+	// RefusePaymentByFile: a payment key was asked over a network for a body that
+	// spends no shared wallet of the signer. It is recorded here and never sent, so it
+	// is no code of the wire (Valid is false for it).
+	RefusePaymentByFile
 )
 
 // Valid reports whether r is a defined code.
@@ -448,6 +452,8 @@ func (r RefusalReason) String() string {
 		return "the body has a part that cannot be displayed in full"
 	case RefuseScriptInput:
 		return "the body spends or acts for a script, whose witness set the signer cannot see"
+	case RefusePaymentByFile:
+		return "a payment key signs over a session only for a shared wallet that it is a member of and that is stored here; for anything else by file"
 	case NoticeNotChecked:
 		return "arrived, not yet checked: the device could not look at the chain"
 	}

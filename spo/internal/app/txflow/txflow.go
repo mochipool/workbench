@@ -142,6 +142,7 @@ type Prepared struct {
 	Pending []Slot
 	// all are the slots of the workflow in order, planned here or not.
 	all       []Slot
+	needed    uint // see PrepareOptions.Needed
 	slots     []Slot
 	witnesser []ports.TxWitnesser
 	// hardware is true when a planned slot is held by a hardware wallet: the
@@ -157,6 +158,10 @@ func (p Prepared) Hardware() bool { return p.hardware }
 
 // PrepareOptions are the optional parts of PrepareWith.
 type PrepareOptions struct {
+	// Needed says that the slots are members of one script that asks for this many
+	// signatures, for which the fee is counted. More slots than that can only be
+	// collected (Pipeline.Collect): the first ones to sign complete it.
+	Needed uint
 	// AllowPending leaves a slot to be answered later when no connected signer
 	// can answer it now, or when it is assigned to a co-signer (the answer
 	// comes through an envelope): see PreparePartial. Without it such a slot
@@ -217,7 +222,7 @@ func (p Pipeline) PrepareWith(draft txbuild.Draft, slots []Slot, witnesses uint,
 		slots, opt = collectSlots(slots), collectOptions(opt)
 	}
 	all := slots
-	if uint(len(slots)) != witnesses {
+	if planned := uint(len(slots)); planned != witnesses && (p.Collect == nil || opt.Needed != witnesses || planned < witnesses) {
 		return Prepared{}, fmt.Errorf("%w: %d signatures planned, the fee is estimated for %d", ErrMisconfigured, len(slots), witnesses)
 	}
 	feats, err := draft.Features()
@@ -344,7 +349,7 @@ func (p Pipeline) PrepareWith(draft txbuild.Draft, slots []Slot, witnesses uint,
 			return Prepared{}, err
 		}
 	}
-	out := Prepared{Plan: plan, all: all, slots: slots, Pending: remote, hardware: hardware, unrestricted: opt.Unrestricted && hardware}
+	out := Prepared{Plan: plan, all: all, needed: opt.Needed, slots: slots, Pending: remote, hardware: hardware, unrestricted: opt.Unrestricted && hardware}
 	for _, s := range slots {
 		signer, err := ports.SignerForOperation(dir, s.Key, custody.OpWitnessTx)
 		if err != nil {

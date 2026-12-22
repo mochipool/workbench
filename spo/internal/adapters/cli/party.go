@@ -447,7 +447,7 @@ func parseRoles(names []string) ([]party.Role, error) {
 }
 
 // unscopedWhy says what Unscoped permits, in the words a confirmation uses.
-const unscopedWhy = "UNSCOPED lets this coordinator ask for the parts of a transaction that name no pool: withdrawals of rewards, stake registration and deregistration, vote delegation (choosing a DRep), DRep and committee certificates, votes that are not a pool's, and EVERY payment-key request, whose witness can spend this machine's funds. You will still review each request before it is signed."
+const unscopedWhy = "UNSCOPED lets this coordinator ask for the parts of a transaction that name no pool: withdrawals of rewards, stake registration and deregistration, vote delegation (choosing a DRep), DRep and committee certificates, votes that are not a pool's, and EVERY payment-key request: over a session only for a shared wallet of yours, by file also for this machine's own funds. You will still review each request before it is signed."
 
 func (a *app) partyEnrollCommand() *cobra.Command {
 	var (

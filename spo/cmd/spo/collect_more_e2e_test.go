@@ -122,6 +122,8 @@ func signByFile(t *testing.T, from, by *operator, name, slot, key string) (shown
 	return shown[max(0, strings.Index(shown, "BEFORE YOU SIGN")):]
 }
 
+var sharedAddrRE = regexp.MustCompile(`address  (addr_test1[a-z0-9]+)`)
+
 func sharedByFiles(t *testing.T, a, b *operator, extra ...string) (addr string) {
 	t.Helper()
 	stick := t.TempDir()
@@ -132,10 +134,9 @@ func sharedByFiles(t *testing.T, a, b *operator, extra ...string) (addr string) 
 	a.do("wallet", "export-key", "amember", at("a.vkey"))
 	b.do("wallet", "export-key", "bmember", at("b.vkey"))
 	b.do("wallet", "export-key", "third", at("c.vkey"))
-	re := regexp.MustCompile(`address  (addr_test1[a-z0-9]+)`)
 	one := a.do(append([]string{"wallet", "shared", "new", "coop", "--required", "2", "--member", "amember", "--member", "bob=" + at("b.vkey"), "--member", "carol=" + at("c.vkey")}, extra...)...)
 	two := b.do(append([]string{"wallet", "shared", "new", "ours", "--required", "2", "--member", "alice=" + at("a.vkey"), "--member", "bmember", "--member", "third"}, extra...)...)
-	m, n := re.FindStringSubmatch(one), re.FindStringSubmatch(two)
+	m, n := sharedAddrRE.FindStringSubmatch(one), sharedAddrRE.FindStringSubmatch(two)
 	if m == nil || n == nil || m[1] != n[1] {
 		t.Fatalf("two members have two addresses:\n%s\n%s", one, two)
 	}

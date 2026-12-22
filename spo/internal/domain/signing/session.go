@@ -66,6 +66,8 @@ var (
 	ErrByFileOnly = errors.New("this key signs by witness file only")
 	// ErrMalformed: a stored or opened session is malformed.
 	ErrMalformed = errors.New("malformed witness collection")
+	// ErrEnough: the script of the shared wallet has as many signatures as it asks for.
+	ErrEnough = errors.New("the shared wallet has all the signatures that its script asks for: no other is needed")
 )
 
 // Slot is one signature the transaction needs: which key (a role and a key
@@ -98,6 +100,11 @@ type Slot struct {
 	// key), for which no peer can be asked: see CheckParty. It is read from the record
 	// beside the session (Collected.Keys, MarkScripts) and not stored with the slot.
 	Script bool
+	// Member marks the payment key of a member of the shared wallet that the
+	// transaction spends (Session.Needed). Such a key may sign over a session, because
+	// its holder's device has the wallet too and works out itself that nothing but that
+	// wallet's money moves (SPO-Xparty-SEC-604). Not stored with the slot, like Script.
+	Member bool
 }
 
 // Assigned reports a slot assigned to a co-signer.
@@ -109,8 +116,12 @@ func (s Slot) Filled() bool { return s.Witness != nil }
 // MayAssign reports a slot that may be given to an enrolled party, who is asked for it
 // over a session. Which roles sign that way is custody's rule.
 //
-// spec: SPO-Xparty-INV-203, SPO-Xparty-IF-301, SPO-Xparty-SEC-842, SPO-Xparty-SEC-600
-func (s Slot) MayAssign() bool { return !s.Script && s.Role.SignsOverSession() }
+// The one payment key among them is that of a member of the shared wallet that is spent.
+//
+// spec: SPO-Xparty-INV-203, SPO-Xparty-IF-301, SPO-Xparty-SEC-842, SPO-Xparty-SEC-600, SPO-Xparty-SEC-604
+func (s Slot) MayAssign() bool {
+	return !s.Script && s.Role.SignsOverSession() || s.Member && s.Role == custody.RolePayment
+}
 
 // CheckParty refuses to give the slot to a peer when its key signs by file only: every
 // key but one that MayAssign. A stake key that signs as a member of a script is among
@@ -153,6 +164,10 @@ type Session struct {
 	MetadataFiles          string
 	Version                uint64
 	Slots                  []Slot
+	// Needed, when set, is how many signatures complete the session: the slots are
+	// members of one shared wallet, and its script asks for that many of them. Zero
+	// asks for every slot.
+	Needed int
 
 	closed State // Submitted or Discarded, else empty
 }
@@ -189,7 +204,7 @@ func Open(s Session, need Required) (Session, error) {
 			return Session{}, err
 		}
 	}
-	if err := need.Check(s.Slots); err != nil {
+	if err := need.CheckSession(s); err != nil {
 		return Session{}, err
 	}
 	s.Slots = append([]Slot(nil), s.Slots...)
@@ -219,8 +234,38 @@ func (s Session) State(tipSlot uint64) State {
 // PRE-006).
 func (s Session) StateAtTip(tip uint64) State { return s.State(tip) }
 
-// Missing lists the names of the empty slots, in slot order.
+// Enough reports that the script of the shared wallet has its signatures.
+//
+// spec: SPO-Xparty-INV-605
+func (s Session) Enough() bool { return s.Needed > 0 && s.signed() >= s.Needed }
+
+func (s Session) signed() (n int) {
+	for _, sl := range s.Slots {
+		if sl.Filled() {
+			n++
+		}
+	}
+	return n
+}
+
+// Unsigned is how many slots are empty, wanted or not.
+func (s Session) Unsigned() int { return len(s.Slots) - s.signed() }
+
+// StillNeeded is how many signatures the session waits for: fewer than Missing names
+// when a shared wallet asks for some of its members only.
+func (s Session) StillNeeded() int {
+	if s.Needed > 0 {
+		return max(s.Needed-s.signed(), 0)
+	}
+	return s.Unsigned()
+}
+
+// Missing lists the names of the empty slots that a signature is still taken for, in
+// slot order.
 func (s Session) Missing() []string {
+	if s.Enough() {
+		return nil
+	}
 	var out []string
 	for _, sl := range s.Slots {
 		if !sl.Filled() {
@@ -261,7 +306,7 @@ func (s Session) verify(sl Slot, w txbuild.Witness) error {
 }
 
 // Witnesses returns the witnesses in slot order, each verified again: the session may
-// have been read from a store since it took them. It fails while a slot is empty.
+// have been read from a store since it took them. It fails while one is missing.
 // Assembly uses nothing but these and the stored body (SPO-Xparty-OUT-005).
 //
 // spec: SPO-Xparty-OUT-301, SPO-Xparty-SEC-843
@@ -269,6 +314,9 @@ func (s Session) Witnesses() ([]txbuild.Witness, error) {
 	var out []txbuild.Witness
 	for _, sl := range s.Slots {
 		if !sl.Filled() {
+			if s.Enough() {
+				continue
+			}
 			return nil, fmt.Errorf("slot %q is empty", sl.Name)
 		}
 		if err := s.verify(sl, *sl.Witness); err != nil {
@@ -317,6 +365,10 @@ func (s Session) Fill(f Fill, tipSlot uint64) (Session, error) {
 	}
 	if err := s.verify(s.Slots[i], f.Witness); err != nil {
 		return s, err
+	}
+	// The fee was counted for as many signatures as the script asks for.
+	if s.Enough() && !s.Slots[i].Filled() {
+		return s, fmt.Errorf("%w (%d)", ErrEnough, s.Needed)
 	}
 	out := s.changed()
 	w := f.Witness
@@ -438,11 +490,20 @@ func (s Session) Bind(name string, k Key) (Session, error) {
 
 // MarkScripts marks the stake slots whose public key is kept beside a stored session
 // (Collected.Keys): they are members of a script. It refuses a record that gives one of
-// them to a party.
+// them to a party. With Collected.Needed the slots are the members of the shared wallet
+// that is spent.
 //
-// spec: SPO-Xparty-SEC-600
+// spec: SPO-Xparty-SEC-600, SPO-Xparty-SEC-604
 func (s Session) MarkScripts(about Collected) (Session, error) {
 	s.Slots = append([]Slot(nil), s.Slots...)
+	if about.Needed != 0 {
+		if s.Needed = about.Needed; s.Needed < 0 || s.Needed > len(s.Slots) {
+			return s, fmt.Errorf("%w: %d signatures of %d", ErrMalformed, s.Needed, len(s.Slots))
+		}
+		for i := range s.Slots {
+			s.Slots[i].Member = s.Slots[i].Role == custody.RolePayment
+		}
+	}
 	for _, k := range about.Keys {
 		i := s.index(k[0])
 		if i < 0 || s.Slots[i].Role != custody.RoleStake {

@@ -33,7 +33,7 @@ var ErrNotComplete = errors.New("not every slot is signed")
 //
 // spec: SPO-Xparty-PRE-301
 func (c Coordinator) OpenCollecting(ctx context.Context, name string, in txflow.Collecting) (CollectionRef, error) {
-	about := pool.Collected{Kind: in.Summary.Kind, Type: in.Queued.Type, FromName: in.Queued.FromName, FromAddr: string(in.Queued.FromAddr),
+	about := pool.Collected{Needed: int(in.Needed), Kind: in.Summary.Kind, Type: in.Queued.Type, FromName: in.Queued.FromName, FromAddr: string(in.Queued.FromAddr),
 		ToName: in.Queued.ToName, ToAddr: string(in.Queued.ToAddr), Description: in.Queued.Description, Notes: in.Summary.Unchecked}
 	for _, f := range in.Queued.Extra {
 		about.Extra = append(about.Extra, [2]string{f.Key, f.Value})
@@ -44,7 +44,7 @@ func (c Coordinator) OpenCollecting(ctx context.Context, name string, in txflow.
 	var slots []pool.Slot
 	for _, s := range in.Slots {
 		slots = append(slots, pool.Slot{Name: s.Label, Role: s.Key.Role, KeyHash: s.Hash, PartyFingerprint: s.Party,
-			Script: s.Key.Role == custody.RoleStake && len(s.VKey) > 0})
+			Script: s.Key.Role == custody.RoleStake && len(s.VKey) > 0, Member: in.Needed > 0 && s.Key.Role == custody.RolePayment})
 		if len(s.VKey) > 0 {
 			about.Keys = append(about.Keys, [2]string{s.Label, string(s.VKey)})
 		}
@@ -287,6 +287,9 @@ func (c Coordinator) Send(ctx context.Context, req SendRequest) (Sent, error) {
 	switch st := coll.StateAtTip(slotNow); st {
 	case pool.CollectionOpenComplete:
 	case pool.CollectionOpenIncomplete:
+		if coll.Needed > 0 {
+			return Sent{}, fmt.Errorf("%w: %d more of %v", ErrNotComplete, coll.StillNeeded(), coll.Missing())
+		}
 		return Sent{}, fmt.Errorf("%w: %v", ErrNotComplete, coll.Missing())
 	default:
 		return Sent{}, fmt.Errorf("%w: it is %s", pool.ErrCollectionNotOpen, st)
