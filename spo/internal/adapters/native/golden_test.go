@@ -488,7 +488,7 @@ func goldenParam(spec governance.ParamSpec, big bool) string {
 			for i := range vals {
 				vals[i] = fmt.Sprint(int64(i*i*i*i) * 1_000_003)
 			}
-			return `{"PlutusV1":[1,2,3],"PlutusV2":[-1,-24,-25,-256,-257,-65537,-4294967297,9223372036854775807],"PlutusV3":[` + strings.Join(vals, ",") + `]}`
+			return `{"PlutusV1":[1,2,3],"PlutusV2":[-1,-24,-25,-256,-257,-65537,-4294967297,4611686018427387904],"PlutusV3":[` + strings.Join(vals, ",") + `]}`
 		}
 		return `{"PlutusV3":[1,2,-3]}`
 	}
@@ -594,6 +594,16 @@ func goldenActions(g *golden) {
 		f, err := Ledger{}.BuildActionFile(cases[n])
 		g.text("action/"+n, string(f.Envelope), err)
 	}
+	// The reader takes a cost-model value to 2^62; the builder reads back what it
+	// wrote, so a larger one is refused before a file exists.
+	a := goldenActionCases()["info"]
+	a.Kind = governance.ParameterChange
+	p, err := governance.NormalizeParam("cost-models", `{"PlutusV2":[9223372036854775807]}`)
+	if err == nil {
+		a.Params = []governance.ParamChange{p}
+		_, err = Ledger{}.BuildActionFile(a)
+	}
+	g.refused("action/cost-model-above-2^62", err)
 }
 
 func goldenBodies(t *testing.T, g *golden) {
