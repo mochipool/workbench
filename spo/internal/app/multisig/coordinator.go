@@ -269,9 +269,12 @@ type SlotStatus string
 const (
 	SlotRequested        SlotStatus = "requested"
 	SlotAlreadyRequested SlotStatus = "already-requested"
-	SlotFilled           SlotStatus = "filled"
-	SlotLocal            SlotStatus = "local" // the key is on this machine: not for a request
-	SlotRefused          SlotStatus = "refused"
+	// SlotByFile: the open slot of a cold key that no party holds: no request is made
+	// for it, by any transport, and its witness file is signed instead.
+	SlotByFile  SlotStatus = "by-file"
+	SlotFilled  SlotStatus = "filled"
+	SlotLocal   SlotStatus = "local" // the key is on this machine: not for a request
+	SlotRefused SlotStatus = "refused"
 )
 
 // SlotResult is the outcome for one slot. Err explains a refusal.
@@ -362,6 +365,9 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 			switch {
 			case s.Filled():
 				r.Status = SlotFilled
+			case s.Role == custody.RolePoolCold && !s.Assigned():
+				// Its holder has a file, not a session (SPO-Xparty-PRE-202).
+				r.Status = SlotByFile
 			default:
 				p, err := assignable(ps, s)
 				if err != nil {

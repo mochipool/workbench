@@ -771,6 +771,9 @@ func handledText(h multisig.Handled, who string) string {
 //
 // spec: SPO-Xparty-OUT-008
 func printUnassigned(w io.Writer, poolName string, s multisig.SlotResult) {
+	if s.Status == multisig.SlotByFile {
+		fmt.Fprintf(w, "    the cold key never signs over a session, and nothing was sent. %s\n", coldFileHint(poolName))
+	}
 	if errors.Is(s.Err, multisig.ErrUnassigned) {
 		fmt.Fprintf(w, "    %s\n", toPartyHint(poolName, s.Name))
 	}

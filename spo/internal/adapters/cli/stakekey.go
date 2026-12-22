@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -12,6 +13,26 @@ import (
 
 // stakeExportKeyCommand and stakeImportKeyCommand carry the public half of a stake
 // key from the owner who holds it to the operator who builds the registration.
+
+// writeNew writes a file of the operator's, which replaces one only when asked to.
+func writeNew(path string, b []byte, overwrite bool) error {
+	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
+	if overwrite {
+		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	}
+	f, err := os.OpenFile(path, flags, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("%w (use --overwrite to replace it)", err)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
 
 func (a *app) stakeExportKeyCommand() *cobra.Command {
 	var overwrite bool
@@ -32,19 +53,7 @@ the phone.`,
 				if err != nil {
 					return err
 				}
-				flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
-				if overwrite {
-					flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
-				}
-				f, err := os.OpenFile(args[1], flags, 0o600)
-				if err != nil {
-					return fmt.Errorf("%w (use --overwrite to replace it)", err)
-				}
-				if _, err = f.Write(k.Envelope); err != nil {
-					f.Close()
-					return err
-				}
-				if err := f.Close(); err != nil {
+				if err := writeNew(args[1], k.Envelope, overwrite); err != nil {
 					return err
 				}
 				fmt.Fprintf(a.d.Out, "Wrote the PUBLIC stake key of %s to %s. It holds no secret.\n  stake address  %s\nThe other operator takes it in with: spo stake import-key NAME FILE\nand reads you the stake address they see: it must be this one.\n", k.Name, args[1], k.Address)

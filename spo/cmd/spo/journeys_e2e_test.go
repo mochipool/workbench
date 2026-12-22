@@ -704,6 +704,68 @@ func TestJourney08ColdKeyByFile(t *testing.T) {
 	cold.refused("offline mode has no network transport", cold.g("party", "request", "queue", "quartz")...)
 }
 
+// Journey 8, with a co-owner: the cold key is on a computer without a network, bob's
+// stake key is on his. Alice's online computer has the public half of both, builds the
+// registration, asks bob over a session and the cold computer by file.
+//
+// spec: SPO-Xparty-PRE-202, SPO-Xparty-IF-201, SPO-Xparty-PRE-004
+func TestJourney08ColdKeyAndCoOwner(t *testing.T) {
+	k := standIns(t)
+	ps := newPeers(t, privateDERP(t), "alice", "bob")
+	alice, bob, cold := ps[0], ps[1], newOperator(t, "cold", "offline")
+	k.funded, _ = alice.wallet("apay")
+	bob.wallet("bpay")
+	alice.identity()
+	bob.identity()
+	stick := t.TempDir()
+	at := func(n string) string { return filepath.Join(stick, n) }
+
+	id := poolIDRE.FindString(cold.do("pool", "keys", "generate", "quartz"))
+	mustHave(t, cold.do("pool", "export-key", "quartz", at("quartz.vkey")), id, "It holds no secret")
+	mustHave(t, alice.do("pool", "import-key", "quartz", at("quartz.vkey")), id, "Its signing key is not here")
+	alice.do("pool", "vrf", "generate", "quartz")
+	meet(alice, bob, "--role", "coordinator", "--key-role", "stake", "--pool", id)
+	bob.do("stake", "export-key", "bpay", at("bpay.vkey"))
+	alice.do("stake", "import-key", "bpay", at("bpay.vkey"))
+	alice.do("stake", "delegation-cert", "quartz", "apay")
+	alice.do("stake", "delegation-cert", "quartz", "bpay")
+	alice.describe("apay", "bpay:bob")
+	alice.do(alice.g("pool", "cert", "generate", "quartz")...)
+	alice.publish()
+	alice.refused("Is the cold key on another computer? Pass --allow-pending", alice.g("pool", "register", "quartz", "apay", "--first-registration")...)
+	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--first-registration", "--valid-for", "5d")...),
+		"waiting for 2 signature(s)", "spo party request queue quartz", "spo pool witness export quartz quartz.node FILE")
+
+	// only bob's is queued: nothing for the cold key is in the outbox
+	out := alice.do(alice.g("party", "request", "queue", "quartz")...)
+	mustHave(t, out, "by-file", "the cold key never signs over a session, and nothing was sent", "1 request(s) sealed into the outbox")
+	if box := alice.do("outbox"); strings.Count(box, "for bob") != 1 || strings.Contains(box, "cold") {
+		t.Errorf("the outbox:\n%s", box)
+	}
+	alice.refused("the slot of an owner", alice.g("pool", "witness", "assign", "quartz", "quartz.node", "bob")...)
+
+	a, b := alice.start("session"), bob.start("session")
+	b.waitFor(t, "is pending. Read it with: spo party review")
+	bob.answer([]string{"y"}, bob.g("party", "approve", reviewIDRE.FindStringSubmatch(bob.do("inbox"))[1])...)
+	a.waitFor(t, ": filled")
+	b.stop(t)
+	a.stop(t)
+	if out, err := alice.try(nil, alice.g("pool", "register", "quartz", "apay")...); err == nil || len(k.submitted) != 0 {
+		t.Fatalf("sent without the cold key: %v\n%s", err, out)
+	}
+
+	mustHave(t, alice.do("pool", "witness", "export", "quartz", "quartz.node", at("reg.witness")), "spo pool witness sign reg.witness --key quartz.node")
+	alice.refused("--overwrite", "pool", "witness", "export", "quartz", "quartz.node", at("reg.witness"))
+	cold.refused("signs only when you name it", cold.g("pool", "witness", "sign", at("reg.witness"), "--key", "quartz")...)
+	signed := cold.answer([]string{"y"}, cold.g("pool", "witness", "sign", at("reg.witness"), "--key", "quartz.node")...)
+	mustHave(t, signed, "BEFORE YOU SIGN", "you sign with the COLD KEY of the pool", "the rewards of all owners go to", "certificate  pool-registration", "Signed.")
+	mustHave(t, alice.do(alice.g("pool", "witness", "import", "quartz", at("reg.witness"))...), "Every slot is signed")
+	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay")...), "deposit      500", "Submitted transaction ")
+	if len(k.submitted) != 1 {
+		t.Errorf("%d transactions were submitted", len(k.submitted))
+	}
+}
+
 var shownHashRE = regexp.MustCompile(`[0-9a-f]{56}`)
 
 // Journey 9. Alice asks bob's device for a fresh proof of its wallet: first a wallet

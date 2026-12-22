@@ -63,6 +63,8 @@ func (f *poolFlags) hint(err error) error {
 		h = "pass --single-source to go on with one source: a false answer from one provider decides wrongly between registration and re-registration; the summary will say so"
 	case !f.allowUnverified && (errors.Is(err, poolops.ErrNoChainReader) || errors.Is(err, poolops.ErrUnverified) || strings.Contains(err.Error(), "the pool state is unknown")):
 		h = "Was this pool never registered? Pass --first-registration: it answers this one question. Koios cannot tell a pool that does not exist from one it does not know; Ogmios and a node can, and need no flag.\nWas it registered before? Pass --allow-unverified to go on without that check: the type then comes from the descriptor, and a wrong type only makes the ledger reject the transaction; the summary lists every check that was skipped"
+	case errors.Is(err, poolops.ErrNoColdSigner):
+		h = "Is the cold key on another computer? Pass --allow-pending: its signature then comes by file. Only its public key is needed here: spo pool export-key POOL FILE there, spo pool import-key POOL FILE here"
 	case errors.Is(err, pool.ErrChooseType):
 		h = "pass --type REG (first registration, pays the deposit) or --type REREG (re-registration, an update)"
 	case errors.Is(err, poolops.ErrMetadataMismatch):
@@ -385,7 +387,7 @@ func payerWord(s string) (string, error) {
 // ---- witness ---------------------------------------------------------------------
 
 func (a *app) poolWitnessCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "witness", Short: "Witnesses of an open registration: import, status, info, sign, clear"}
+	cmd := &cobra.Command{Use: "witness", Short: "Witnesses of an open registration: export, sign, import, status, info, assign, clear"}
 
 	var (
 		overwrite bool
@@ -515,7 +517,7 @@ a witness is replaced only with --overwrite.`,
 		},
 	}
 	addChainFlags(status, &sf, false)
-	cmd.AddCommand(imp, status, a.witnessAssignCommand(), a.witnessSignCommand(), a.witnessInfoCommand(), a.witnessClearCommand())
+	cmd.AddCommand(imp, status, a.witnessExportCommand(), a.witnessAssignCommand(), a.witnessSignCommand(), a.witnessInfoCommand(), a.witnessClearCommand())
 	return cmd
 }
 

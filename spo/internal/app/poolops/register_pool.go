@@ -367,9 +367,12 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 		}
 		// SPO-05c-INV-007: the fee is estimated for 2 + owners witnesses.
 		witnesses := uint(2 + len(in.owners))
-		prep, err := uc.Pipeline.PreparePartial(draft, wslots, witnesses, uc.AllowPending)
+		prep, err := uc.Pipeline.PrepareWith(draft, wslots, witnesses, txflow.PrepareOptions{AllowPending: uc.AllowPending, DeviceElsewhere: in.hardware()})
 		if err != nil {
 			return RegisterResult{}, err
+		}
+		if in.hardware() && !prep.Hardware() {
+			res.Unchecked = append(res.Unchecked, "a signature comes from a hardware wallet on another computer, and whether the transaction has the form that a device accepts was not checked: cardano-hw-cli is not here")
 		}
 		inp := txflow.Input{Draft: draft, Params: params, TTL: ttl, Prepared: prep, Witnesses: witnesses, Queued: uc.queued(in, typ),
 			Summary: uc.summary(in, typ, "body", nil)}
@@ -591,7 +594,7 @@ func (uc RegisterPool) store(ctx context.Context, in regInputs, coll pool.Collec
 			if err != nil {
 				return fmt.Errorf("the verification key of slot %s: %w", slot, err)
 			}
-			tf, err := pool.NewTransferFile(coll, slot, in.name, d.Text(pool.FieldMetaTicker), rfc5322(time.Unix(int64(coll.ID), 0).In(now.Location())), vk)
+			tf, err := newTransferFile(coll, slot, in.name, d, now.Location(), vk)
 			if err != nil {
 				return err
 			}
@@ -603,6 +606,10 @@ func (uc RegisterPool) store(ctx context.Context, in regInputs, coll pool.Collec
 		return nil
 	})
 	return written, err
+}
+
+func newTransferFile(coll pool.Collection, slot, name string, d *pool.Descriptor, loc *time.Location, vk []byte) (pool.TransferFile, error) {
+	return pool.NewTransferFile(coll, slot, name, d.Text(pool.FieldMetaTicker), rfc5322(time.Unix(int64(coll.ID), 0).In(loc)), vk)
 }
 
 // finish reports an incomplete collection, or assembles and delivers a
@@ -880,7 +887,7 @@ func (uc RegisterPool) bind(c *pool.Collection, in regInputs) error {
 
 // read gathers what the registration needs from the store.
 //
-// spec: SPO-05c-IN-001, SPO-05c-IN-003, SPO-05c-PRE-001, SPO-05c-PRE-002, SPO-05c-PRE-005, SPO-05c-PRE-006, SPO-05c-INV-004, SPO-05c-INV-006
+// spec: SPO-Xparty-PRE-202, SPO-05c-IN-001, SPO-05c-IN-003, SPO-05c-PRE-001, SPO-05c-PRE-002, SPO-05c-PRE-005, SPO-05c-PRE-006, SPO-05c-INV-004, SPO-05c-INV-006
 func (uc RegisterPool) read(r ports.NamedReader, name, pn string) (regInputs, error) {
 	in := regInputs{name: name, vkeys: map[string]ports.NamedRef{}}
 	var err error
@@ -907,11 +914,23 @@ func (uc RegisterPool) read(r ports.NamedReader, name, pn string) (regInputs, er
 	} else {
 		in.coldHW = hws
 	}
-	if in.coldKey, err = keyring.Held(r, custody.RolePoolCold, name, ErrNoSigningKey); err != nil {
-		return in, fmt.Errorf("%w: %v", ErrNoColdSigner, err)
-	}
 	// The collection of an earlier run: it carries its own body (SPO-05c-INV-003).
 	if in.coll, err = in.d.Collection(uc.TxIDs.TransactionID); err != nil {
+		return in, err
+	}
+	in.coldKey, err = keyring.Held(r, custody.RolePoolCold, name, ErrNoSigningKey)
+	if errors.Is(err, ErrNoSigningKey) && (uc.AllowPending || in.coll != nil) {
+		// The cold key is on another computer and only its public half is here: its
+		// slot stays open and is signed by file (SPO-Xparty-PRE-202).
+		in.coldKey, err = keyring.Resolve(r, custody.RolePoolCold, name)
+		if e, perr := pool.ParseEnvelope(nodeEnv); perr == nil && strings.Contains(e.Description, "Hardware") {
+			in.coldHW = true
+		}
+	}
+	if errors.Is(err, ErrNoSigningKey) {
+		return in, fmt.Errorf("%w: %v", ErrNoColdSigner, err)
+	}
+	if err != nil {
 		return in, err
 	}
 	if in.coll != nil {

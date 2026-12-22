@@ -706,11 +706,14 @@ The registration record in the descriptor (`regEpoch`, `regSubmitted`) is writte
 
 `--allow-pending` leaves the slots whose signer is not in this workspace empty. The collection stays open, a witness transfer file `POOL_SLOT_ID.witness` is written to the workspace for each open slot, the output lists each open slot with its role and holder, and the command exits 0 saying `waiting for N signature(s)`. Without the flag a registration that cannot be assembled yet is an error. Import each signed file with `pool witness import`, then run `pool register` again: the stored collection is final, so `--type`, `--message` and `--valid-for` are refused while it is open, and one confirmation remains.
 
+When the **cold key** is on another computer, take in its public half (`pool import-key`) and register with `--allow-pending`: the cold key's slot stays open and is signed by file (`pool witness export POOL POOL.node FILE`, there `pool witness sign FILE --key POOL.node`, back here `pool witness import`), while peers answer over a session. Nothing for a cold key is ever queued for a session.
+
 `--valid-for TIME` (`36h`, `3d`, `1d12h`; 10 minutes to 7 days) is how long the signatures may be collected and the transaction sent. Without it the validity is upstream's 100 000 slots, about 27 hours. The end is shown as slot, UTC time and what is left in both summaries, in `pool witness status` and `info`, in the signer's review, and in `inbox` and `outbox` on both sides. Do not pay from `PAYER` while you wait: the transaction spends every output of that address.
 
-### `pool witness import`, `pool witness status`, `info`, `sign`, `assign`, `clear`
+### `pool witness export`, `pool witness import`, `pool witness status`, `info`, `sign`, `assign`, `clear`
 
 ```
+spo pool witness export POOL SLOT FILE [--overwrite]
 spo pool witness import POOL FILE [--overwrite] [--offline] [genesis options]
 spo pool witness status POOL [--offline] [genesis options]
 spo pool witness info POOL [--offline] [genesis options]
@@ -719,11 +722,13 @@ spo pool witness assign POOL OWNER PARTY|external
 spo pool witness clear POOL [--yes]
 ```
 
+`export` writes the witness transfer file of an open slot to `FILE`: `SLOT` is an owner (`NAME`), the payer, or `POOL.node` for the cold key. It is made from the stored collection, so it can be written again. It holds the whole unsigned transaction and no secret. Needs: `tx-id`, `clock`.
+
 `import` verifies the signed witness in `FILE` against the stored body hash and the key hash of its slot, and stores it. The file carries no authenticated sender, and the output says so. A slot that already holds a witness is replaced only with `--overwrite`. `status` prints the lifecycle (`Draft`, `CertificateIssued`, `CollectingWitnesses`, `Registered`, `RetirementScheduled`) and, for an open collection, its id, body hash, payer, TTL, the state at the current slot (`OpenIncomplete`, `OpenComplete`, `Expired`) and each slot with its holder and whether it is signed. Needs: `tx-id` (import also `tip`, `genesis`); `status` shows the current slot when it can.
 
 `info` (upstream `05d info`) reports the collection of a pool: id, type, ticker, payer, valid-until slot, the state at the current slot and each slot signed or open (with the witness file it waits for). An expired collection is reported in full and the command fails. Needs: `genesis`, `tip`, `tx-id`.
 
-`sign` (upstream `05d sign`) runs on the signer's machine with the transfer file and the signer's keys only. It checks the file (valid JSON, window open at the current slot, not signed yet, `NAME.staking` is the key the witness was requested for), **decodes the transaction body and prints it in full** (inputs, outputs, fee, validity, every certificate with its fields, withdrawals, mint, votes, required signers), and signs only after you answer yes at the terminal (default No). No flag answers that question and without a terminal the command refuses: a transaction is never signed unseen. A body with parts that cannot be shown in full (proposals, a mint, scripts, datums, collateral, reference inputs) or for another network is refused. On success the file is rewritten in place with the witness and the date; send it back and import it. A key on a hardware wallet signs through the device. Needs: `signers`, `genesis`, `tip`, `clock`, `tx-view`, `tx-id`.
+`sign` (upstream `05d sign`) runs on the signer's machine with the transfer file and the signer's keys only. It checks the file (valid JSON, window open at the current slot, not signed yet, `NAME.staking` is the key the witness was requested for), **decodes the transaction body and prints it in full** (inputs, outputs, fee, validity, every certificate with its fields, withdrawals, mint, votes, required signers), and signs only after you answer yes at the terminal (default No). No flag answers that question and without a terminal the command refuses: a transaction is never signed unseen. A body with parts that cannot be shown in full (proposals, a mint, scripts, datums, collateral, reference inputs) or for another network is refused. On success the file is rewritten in place with the witness and the date; send it back and import it. The question comes after the `!!` lines that say what the signature gives away. The **cold key** signs only a file that asks for it, and only when you name it: `--key POOL.node`; the paying key signs the payer's file with `--key PAYER`. A key on a hardware wallet signs through the device. Needs: `signers`, `genesis`, `tip`, `clock`, `tx-view`, `tx-id`.
 
 `assign` changes who is asked for the open signature of an owner: an enrolled party by the name you gave it, or `external` (the signature comes back as a witness file). The owner's key makes the signature whoever is asked, so the transaction, the collection and the signatures in place stay; no new certificate and no cold key. The descriptor's word for the owner changes too. A party that was sent the request is told that it is withdrawn (it reads `was withdrawn: somebody else is asked for that signature`), and an answer of it that is under way has no effect. Then ask: `spo party request queue POOL`. Refused for a slot that is signed, for the cold key and for the payer. Needs an identity (`spo party init`), `genesis`, `tip`, `tx-id`, `clock`.
 
@@ -758,6 +763,15 @@ From the chain, the reward address, owners, margin, cost, pledge, relays and the
 `--dry-run` plans and checks everything, prints what would be imported and the descriptor, and writes nothing (it opens the workspace to read it). `--continue` answers upstream's "the directory exists, go on?" (default No): other artefacts of the pool may exist; the descriptor itself is never replaced. Needs: `verification-key-envelope`, `vrf-verification-key`, `address-building`, `certificate-building`; for a pool id `pool-info`, `pool-updates`, `metadata-fetch`, `metadata-hash` (light mode); `protocol-parameters` when an account has a stake key. Output lists each artefact written (names, never contents), the counter, each account's role and the descriptor.
 
 `export-info` writes the public registration data of a pool (the same three reads, the metadata checked against its registered hash) to a new file, for `import` on an offline machine. The file holds public chain data only and is never written over an existing one. `--attach` would also add it to the offline transfer file, but that needs `transfer-attach`, which only offline mode has, and offline mode cannot read the chain: the refusal lists both reasons. Needs: `pool-info`, `pool-updates`, `metadata-fetch`, `metadata-hash`, `extract-sink`.
+
+### `pool export-key POOL FILE`, `pool import-key POOL FILE`
+
+```
+spo pool export-key POOL FILE [--overwrite]
+spo pool import-key POOL FILE
+```
+
+For a pool whose cold key is on a computer without a network. `export-key` writes the **public** cold key and prints the pool id. `import-key` stores it under `POOL` on the computer that builds the registration and prints the pool id, computed from the key: compare the two. That workspace can then make the certificates and collect the signatures, and can never sign for the pool. A file with a signing key is refused, and nothing that is stored is replaced. Needs: nothing.
 
 ### `pool retire-cert`, `pool retire`
 

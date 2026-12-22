@@ -15,6 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 type witnessApprover struct {
@@ -23,9 +24,9 @@ type witnessApprover struct {
 	slots  []string
 }
 
-func (a *witnessApprover) ApproveSigning(_ context.Context, slot string, v party.TxView) (bool, error) {
-	a.shown = append(a.shown, v)
-	a.slots = append(a.slots, slot)
+func (a *witnessApprover) ApproveSigning(_ context.Context, ask ports.SigningAsk) (bool, error) {
+	a.shown = append(a.shown, ask.View)
+	a.slots = append(a.slots, ask.Slot)
 	return a.answer, nil
 }
 

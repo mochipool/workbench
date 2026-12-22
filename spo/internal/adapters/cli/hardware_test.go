@@ -252,7 +252,7 @@ func TestTxViewIsShownInFull(t *testing.T) {
 	v := party.TxView{Fee: 170000, TTL: &ttl,
 		Outputs:      []party.ViewOutput{{Address: "addr_test1qexample", Lovelace: 5_000_000}},
 		Certificates: []party.ViewCert{{Kind: party.CertStakeDeregistration, Credential: "key:abcd", Deposit: &dep}}}
-	ok, err := terminalApprover{a}.ApproveSigning(context.Background(), "owner.staking", v)
+	ok, err := terminalApprover{a: a}.ApproveSigning(context.Background(), ports.SigningAsk{Slot: "owner.staking", View: v})
 	if ok || err != nil {
 		t.Fatalf("%v %v", ok, err)
 	}
@@ -263,15 +263,15 @@ func TestTxViewIsShownInFull(t *testing.T) {
 	}
 	// No terminal: never signs unseen, and an empty answer is No.
 	a2 := newApp(Deps{Terminal: &scriptTerm{t: t}, Out: &out, Err: &out})
-	if ok, err := (terminalApprover{a2}).ApproveSigning(context.Background(), "x", v); ok || err == nil {
+	if ok, err := (terminalApprover{a: a2}).ApproveSigning(context.Background(), ports.SigningAsk{Slot: "x", View: v}); ok || err == nil {
 		t.Errorf("%v %v", ok, err)
 	}
 	a3 := newApp(Deps{Terminal: &scriptTerm{t: t, lines: []string{""}}, Out: &out, Err: &out})
-	if ok, _ := (terminalApprover{a3}).ApproveSigning(context.Background(), "x", v); ok {
+	if ok, _ := (terminalApprover{a: a3}).ApproveSigning(context.Background(), ports.SigningAsk{Slot: "x", View: v}); ok {
 		t.Error("an empty answer signed")
 	}
 	a4 := newApp(Deps{Terminal: &scriptTerm{t: t, lines: []string{"Y"}}, Out: &out, Err: &out})
-	if ok, _ := (terminalApprover{a4}).ApproveSigning(context.Background(), "x", v); !ok {
+	if ok, _ := (terminalApprover{a: a4}).ApproveSigning(context.Background(), ports.SigningAsk{Slot: "x", View: v}); !ok {
 		t.Error("yes did not sign")
 	}
 }

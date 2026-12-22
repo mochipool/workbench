@@ -160,11 +160,23 @@ func printOpenSlotSteps(w io.Writer, name string, slots []slotInfo) {
 		fmt.Fprintf(w, "  Have the witness file of each %sslot signed, and import it: spo pool witness import %s <file>\n", map[bool]string{true: "other "}[len(parties) > 0], name)
 	}
 	for _, s := range files {
+		if s.role == string(custody.RolePoolCold) {
+			fmt.Fprintf(w, "    the cold key: %s\n", coldFileHint(name))
+			continue
+		}
+		fmt.Fprintf(w, "    %s: spo pool witness export %s %s FILE\n", s.name, name, s.name)
 		if s.witness != "" {
 			fmt.Fprintf(w, "    %s belongs to no enrolled party (the descriptor says %q). %s\n", s.name, s.witness, toPartyHint(name, s.name))
 		}
 	}
 	fmt.Fprintln(w, "  Then run this command again.")
+}
+
+// coldFileHint is the way of a signature by a cold key on another computer.
+//
+// spec: SPO-Xparty-PRE-202
+func coldFileHint(name string) string {
+	return fmt.Sprintf("spo pool witness export %[1]s %[1]s.node FILE, carry FILE to the computer with the cold key, there: spo pool witness sign FILE --key %[1]s.node, carry it back", name)
 }
 
 // toPartyHint says how a slot is given to an enrolled party.

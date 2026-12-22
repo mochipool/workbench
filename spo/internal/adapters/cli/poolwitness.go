@@ -15,6 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/poolops"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 // mainnetMagic is the network magic of mainnet.
@@ -35,11 +36,17 @@ func networkMagic(o WireOptions) (uint32, error) {
 
 // terminalApprover shows a signer the decoded body and asks, default No. No
 // flag answers it: a witness is never made for a body that was not shown.
-type terminalApprover struct{ a *app }
+type terminalApprover struct {
+	a     *app
+	owned party.OwnedKeys
+}
 
-func (t terminalApprover) ApproveSigning(ctx context.Context, slot string, v party.TxView) (bool, error) {
-	printTxView(t.a.d.Out, v)
-	fmt.Fprintf(t.a.d.Out, "You are asked to sign this as %q.\n", slot)
+// spec: SPO-Xparty-SEC-201
+func (t terminalApprover) ApproveSigning(ctx context.Context, ask ports.SigningAsk) (bool, error) {
+	cols, _ := geometry(t.a.term)
+	printAlerts(t.a.d.Out, reviewAlerts(alertFacts{view: ask.View, role: ask.Role, key: ask.Key, owned: t.owned}), cols)
+	printTxView(t.a.d.Out, ask.View)
+	fmt.Fprintf(t.a.d.Out, "You are asked to sign this as %q.\n", ask.Slot)
 	ans, err := t.a.term.ReadLine(ctx, "Sign this transaction? [y/N] ")
 	if errors.Is(err, ErrNoTerminal) {
 		return false, errors.New("no terminal to ask on: a transaction is never signed unseen, and no flag answers this question")
@@ -61,7 +68,7 @@ func (a *app) witnessSignCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "sign <file> --key NAME",
-		Short: "Sign a witness transfer file with a stored staking key (on the signer's machine)",
+		Short: "Sign a witness transfer file with a stored staking key or a pool cold key (on the signer's machine)",
 		Long: `Decode the transaction in the witness transfer file <file>, show it in full and
 sign it with the stored staking key NAME (".staking" is added) when you answer
 yes (default No). The file is rewritten in place with the witness and the date;
@@ -72,11 +79,14 @@ the witness was requested for, the network must be this workspace's, and a body
 with parts that cannot be shown in full (proposals, a mint, scripts, datums,
 collateral, reference inputs) is refused. Nothing but the file and your own keys
 is used, and no flag answers the question: a transaction is never signed unseen.
-A key on a hardware wallet signs through the device.`,
+A key on a hardware wallet signs through the device.
+
+The cold key of a pool signs only a file that asks for it, and only when you name
+it: --key POOL.node. A file that asks for the paying key is signed with --key PAYER.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if key == "" {
-				return errors.New("--key NAME is required: the stored staking key that signs")
+				return errors.New("--key NAME is required: the stored staking key that signs, POOL.node for the cold key of a pool, or the name of the paying key")
 			}
 			spec := envSpec{flags: &cf, config: true, needs: []Need{CapSigners, CapGenesis, CapTip, CapClock, CapTxView, CapTxID}}
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, o WireOptions) error {
@@ -103,8 +113,12 @@ A key on a hardware wallet signs through the device.`,
 				if err != nil {
 					return err
 				}
+				var owned party.OwnedKeys
+				if keys, err := loadStoreKeys(ctx, s.Store); err == nil {
+					owned = keys.Owned()
+				}
 				uc := poolops.SignWitnessFile{Store: s.Store, Tip: env.Tip, Clock: env.Clock, Viewer: env.TxViewer, TxIDs: env.TxIDs,
-					Signers: env.Signers, Approver: terminalApprover{a}, NetworkMagic: magic}
+					Signers: env.Signers, Approver: terminalApprover{a: a, owned: owned}, NetworkMagic: magic}
 				if env.Canonicalizer != nil {
 					a.noteDevice()
 				}
@@ -126,7 +140,7 @@ A key on a hardware wallet signs through the device.`,
 			})
 		},
 	}
-	cmd.Flags().StringVar(&key, "key", "", "the stored staking key that signs (NAME or NAME.staking)")
+	cmd.Flags().StringVar(&key, "key", "", "the stored staking key that signs (NAME or NAME.staking), POOL.node for the cold key of a pool, or the name of the paying key")
 	addChainFlags(cmd, &cf, false)
 	return cmd
 }
@@ -196,6 +210,42 @@ func (a *app) witnessInfoCommand() *cobra.Command {
 	return cmd
 }
 
+func (a *app) witnessExportCommand() *cobra.Command {
+	var overwrite bool
+	cmd := &cobra.Command{
+		Use:   "export <pool> <slot> <file>",
+		Short: "Write the witness transfer file of an open slot, for its signer to sign",
+		Long: `Write the witness transfer file of <slot> to <file>. <slot> is an owner (NAME or
+NAME.staking), the payer, or POOL.node: the pool's cold key on a computer without a
+network. The file holds the whole unsigned transaction and no secret.
+
+Its signer runs spo pool witness sign FILE --key NAME (POOL.node for the cold key),
+reads what is shown, answers, and gives the file back: spo pool witness import.
+Look again with spo pool witness info POOL.`,
+		Args: cobra.ExactArgs(3),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.withEnv(cmd, envSpec{config: true, needs: []Need{CapTxID, CapClock}}, func(ctx context.Context, s *session, env *Env, _ WireOptions) error {
+				name, err := poolArg(args[0])
+				if err != nil {
+					return err
+				}
+				slot, b, err := poolops.ExportWitness{Store: s.Store, TxIDs: env.TxIDs, Clock: env.Clock}.Run(ctx, name, args[1])
+				if err != nil {
+					return err
+				}
+				if err := writeNew(args[2], b, overwrite); err != nil {
+					return err
+				}
+				key := strings.TrimSuffix(slot.Name, ".staking")
+				fmt.Fprintf(a.d.Out, "Wrote what %s is to sign to %s. It holds no secret.\nThere: spo pool witness sign %s --key %s\nBack here: spo pool witness import %s FILE\n", slot.Name, args[2], filepath.Base(args[2]), key, name)
+				return nil
+			})
+		},
+	}
+	cmd.Flags().BoolVar(&overwrite, "overwrite", false, "replace the file")
+	return cmd
+}
+
 func (a *app) witnessAssignCommand() *cobra.Command {
 	var cf chainFlags
 	cmd := &cobra.Command{
@@ -221,10 +271,7 @@ cannot be given away, nor can the slot of the cold key or of the payer.`,
 				if err != nil {
 					return err
 				}
-				slot := args[1]
-				if !strings.Contains(slot, ".") {
-					slot += ".staking"
-				}
+				slot := poolops.SlotWord(args[1])
 				res, err := c.Assign(ctx, multisig.CollectionRef{Kind: multisig.KindPool, Name: name}, slot, args[2])
 				switch {
 				case errors.Is(err, multisig.ErrNotAssignable), errors.Is(err, pool.ErrUnknownSlot):

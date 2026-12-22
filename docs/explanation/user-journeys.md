@@ -71,7 +71,7 @@ The tests are in `spo/cmd/spo/journeys_e2e_test.go`.
 * An input of the transaction is spent or does not exist. Your computer refuses, and **the other side is not told**; your session says how to have it sent again.
 * An owner's stake address is not on the chain: the ledger would refuse the finished transaction. `pool register` looks before it builds anything, and names the owner and the command (`spo stake register NAME.staking PAYER`, on the computer that holds the key). When your provider gives no answer, the summary lists the owner under `NOT CHECKED`: ask on the phone.
 
-**Not yet:** a check of the owners' stake addresses; the deposit and the fee in the last summary; a change of who signs without a new certificate and a new cold-key signature.
+**The cold key** may be on a computer without a network: [journey 8](#8-the-cold-key).
 
 **Tests:** `TestJourney04AskAndAnswer`, `TestJourney04PeerDeclinesAndWrongWitness`, `TestJourney04ProviderFailsAtDelivery`
 
@@ -129,15 +129,17 @@ A pool registration waits as long as its transaction is valid: about 27 hours, o
 
 **Steps:** the online computer writes the chain's state to a file (`spo offline new`, `spo offline add NAME --address ADDR`). Carry it, build and sign on the cold one, carry it back, `spo offline execute`.
 
+**With a co-owner who is a peer:** the online computer takes in the public cold key (`spo pool export-key`, `spo pool import-key`), builds the registration with `--allow-pending`, asks the peer over a session, and gives the cold computer one file: `spo pool witness export POOL POOL.node FILE`, there `spo pool witness sign FILE --key POOL.node`, back `spo pool witness import`. Step by step: [without a connection](../how-to/collaborate-with-a-peer.md#without-a-connection).
+
 **What can go wrong**
 
 * The snapshot is old and the money was spent: `execute` compares with the chain and stops.
 * The published metadata is not what was signed, to the byte: it stops.
 * Somebody asks for a cold-key signature over a session: refused where it is sent, and again where it arrives.
 
-**Not yet:** a cold computer **and** a co-owner who is a peer, unless the cold computer collects all signatures, by file. And a real hardware wallet: `TestHardwareColdKeyAndOpCert` uses a stand-in, and the [device checklist](../development/hardware-device-checklist.md) says what to confirm.
+**Not yet:** a real hardware wallet: `TestHardwareColdKeyAndOpCert` and `TestPoolRegistrationWithALedgerColdKeyElsewhere` use a stand-in, and the [device checklist](../development/hardware-device-checklist.md) says what to confirm.
 
-**Test:** `TestJourney08ColdKeyByFile`
+**Tests:** `TestJourney08ColdKeyByFile`, `TestJourney08ColdKeyAndCoOwner`
 
 ## 9. Check a peer
 

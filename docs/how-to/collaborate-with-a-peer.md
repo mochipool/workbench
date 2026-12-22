@@ -106,7 +106,14 @@ Everything also travels as files, which is the only way for an air-gapped machin
 
 If a file was lost, `spo outbox retry ID` makes the item wait again.
 
-A pool **cold key** never signs over a network, and today no command makes a request for one either: it signs on the computer that holds it. When that computer has no network, carry the transaction in `offlineTransfer.json`:
+A pool **cold key** never signs over a network. When it is on a computer without one **and a co-owner is a peer**, the online computer builds the registration, asks the peer over a session, and asks the cold key by file:
+
+1. Cold: `spo pool export-key POOL pool.vkey`. Online: `spo pool import-key POOL pool.vkey`, and compare the pool ids.
+2. Online: descriptor, certificates and `spo pool register POOL PAYER --allow-pending --valid-for 5d`, then `spo party request queue POOL`. It says `by-file` for the cold key and queues nothing for it.
+3. Online: `spo pool witness export POOL POOL.node reg.witness`. Cold: `spo pool witness sign reg.witness --key POOL.node`; read the `!!` lines and compare the reward address with your own. Online: `spo pool witness import POOL reg.witness`.
+4. When the peer has answered too: `spo pool register POOL PAYER`.
+
+When all keys are on the cold computer, carry the transaction in `offlineTransfer.json` instead:
 
 1. Online: `spo offline new`, then `spo offline add NAME --address ADDR` with the address that pays (the keys are on the other computer, so give the address itself).
 2. Carry the file. On the cold computer: `spo pool cert generate POOL`, `spo pool register POOL PAYER`.

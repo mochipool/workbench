@@ -157,6 +157,10 @@ type PrepareOptions struct {
 	// only all-hardware or all-key-file (SPO-Ptx-PRE-006). Workflows with
 	// their own combination rules (21b and 21d, 24b, 05c, 13b) leave it off.
 	RefuseMixed bool
+	// DeviceElsewhere is true when a slot is signed later by a hardware wallet that
+	// is on another computer: the body is brought to the canonical form when a
+	// Canonicalizer is here. Without one the workflow must say that it was not.
+	DeviceElsewhere bool
 }
 
 // Prepare builds the signing plan from the draft's features, before the
@@ -293,7 +297,7 @@ func (p Pipeline) PrepareWith(draft txbuild.Draft, slots []Slot, witnesses uint,
 	// A hardware slot that is signed later (a pool owner's witness made by `pool
 	// witness`) still needs the canonical body: the body is fixed and shown now,
 	// and the device will witness exactly it.
-	hardware = hardware || deviceDeferred
+	hardware = hardware || deviceDeferred || (opt.DeviceElsewhere && p.Canonicalizer != nil)
 	if hardware && p.Canonicalizer == nil {
 		return Prepared{}, ErrNoCanonicalizer
 	}

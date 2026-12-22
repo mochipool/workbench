@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
@@ -116,22 +117,24 @@ func (uc ImportWitness) Run(ctx context.Context, req ImportRequest) (ImportResul
 	return out, err
 }
 
+// vkeyOfSlot is where the verification key of a slot is stored.
+func vkeyOfSlot(poolN, slot string) ports.NamedRef {
+	if slot == poolN+".node" {
+		return ports.NamedRef{Name: poolN, Kind: ports.NodeVKey}
+	}
+	if owner, ok := strings.CutSuffix(slot, ".staking"); ok && owner != "" {
+		return ports.NamedRef{Name: owner, Kind: ports.StakingVKey}
+	}
+	return ports.NamedRef{Name: slot, Kind: ports.AddrVKey}
+}
+
 // bindFromStore gives every slot of a collection read from a descriptor its
 // key hash from the verification key in the store, so a collection made by
 // the upstream script (which stores none) can verify. A hash that is stored
 // and differs from the store's is an error.
 func bindFromStore(r ports.NamedReader, poolN string, c *pool.Collection) error {
 	for i, s := range c.Slots {
-		var ref ports.NamedRef
-		switch {
-		case s.Name == poolN+".node":
-			ref = ports.NamedRef{Name: poolN, Kind: ports.NodeVKey}
-		case len(s.Name) > len(".staking") && s.Name[len(s.Name)-len(".staking"):] == ".staking":
-			ref = ports.NamedRef{Name: s.Name[:len(s.Name)-len(".staking")], Kind: ports.StakingVKey}
-		default:
-			ref = ports.NamedRef{Name: s.Name, Kind: ports.AddrVKey}
-		}
-		env, err := r.Get(ref)
+		env, err := r.Get(vkeyOfSlot(poolN, s.Name))
 		if err != nil {
 			if s.KeyHash != (txbuild.KeyHash{}) {
 				continue // bound already; the key file is not on this machine

@@ -196,7 +196,13 @@ func (f alertFacts) poolAlerts(add func(short, format string, a ...any), r party
 		margin.SetFrac(new(big.Int).SetUint64(r.MarginNum), new(big.Int).SetUint64(r.MarginDen))
 	}
 	percent := new(big.Rat).Mul(margin, big.NewRat(100, 1)).FloatString(2) + "%"
-	if !isKey || !f.mine(h) {
+	switch {
+	case f.role == custody.RolePoolCold:
+		add("signed by the pool's cold key", "you sign with the COLD KEY of the pool %s: what stands here becomes its registration", chain.PoolID(r.Operator).Bech32())
+		if !isKey || !f.mine(h) {
+			add("the rewards of all owners go to a key that is not on this computer", "the rewards of all owners go to %s, whose key is not on this computer: compare it with your own reward address. So do the pool's fees, %s an epoch and %s of the rest", escapeUnsafe(r.RewardAccount), adaText(r.Cost), percent)
+		}
+	case !isKey || !f.mine(h):
 		add("ALL OWNERS' REWARDS GO TO AN ADDRESS THAT IS NOT YOURS",
 			"the rewards of ALL owners, yours too, go to an address that is not yours: %s. So do the pool's fees, %s an epoch and %s of the rest", escapeUnsafe(r.RewardAccount), adaText(r.Cost), percent)
 	}
@@ -213,7 +219,11 @@ func (f alertFacts) poolAlerts(add func(short, format string, a ...any), r party
 		add("your key is no owner", "your key is NOT among the owners of this pool: this registration does not need it")
 	}
 	if len(others) > 0 {
-		add("", "%d of the %d owner(s) are not you: %s", len(others), len(r.Owners), hashList(others))
+		what := "are not you"
+		if f.role == custody.RolePoolCold {
+			what = "have their key elsewhere"
+		}
+		add("", "%d of the %d owner(s) %s: %s", len(others), len(r.Owners), what, hashList(others))
 	}
 	if owner && r.Pledge > 0 {
 		add("", "the owners promise a pledge of %s together: below it the pool pays nobody", adaText(r.Pledge))

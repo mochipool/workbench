@@ -87,7 +87,7 @@ func NewRoot(d Deps) *cobra.Command {
 	poolCmd.AddCommand(a.poolKeysCommand(), a.vrfCommand(), a.kesCommand(), a.opcertCommand(),
 		a.poolDescriptorCommand(), a.poolCertCommand(), a.poolMetadataCommand(), a.poolRegisterCommand(), a.poolWitnessCommand(),
 		a.poolBLSCommand(), a.poolStatusCommand(), a.poolRetireCertCommand(), a.poolRetireCommand(), a.poolCalidusCommand(),
-		a.poolImportCommand(), a.poolExportInfoCommand(),
+		a.poolImportCommand(), a.poolExportInfoCommand(), a.poolExportKeyCommand(), a.poolImportKeyCommand(),
 		a.renameCommand(identity.OwnerPool, "pool"), a.mergeCommand(identity.OwnerPool, "pool"))
 	root.AddCommand(poolCmd)
 	root.AddCommand(a.walletCommand(), a.stakeCommand(), a.offlineCommand(), a.addressCommand(), a.txCommand())
