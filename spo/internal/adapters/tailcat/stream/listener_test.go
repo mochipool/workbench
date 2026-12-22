@@ -190,8 +190,8 @@ func TestUnlistedKeyCannotConnect(t *testing.T) {
 	}
 }
 
-// tailcat cannot remove a key from its allow-list, so a key that SetAllowed
-// removes still forms a tunnel. Its live streams are closed at once, its new
+// The tunnel keeps a key it has admitted until the server is replaced, so a
+// key that SetAllowed removes still forms a tunnel. Its live streams are closed at once, its new
 // connections are closed at our accept before a byte is read, and it is admitted
 // again when listed again. A key added at runtime connects.
 //

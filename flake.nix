@@ -21,8 +21,8 @@
   # manifest); checks.<system>.version-manifest enforces this.
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-unstable";
-    # Go toolchain for `spo` only. Its tailcat dependency needs Go 1.27, which
-    # the release set's nixpkgs pin above predates. Locked separately so that
+    # Go toolchain for `spo` only. Its tailcat dependency needs Go 1.27.4 or
+    # later, which the release set's nixpkgs pin above predates. Locked separately so that
     # moving it never moves the Cardano toolchain (ADR 0002).
     nixpkgs-go.url = "github:nixos/nixpkgs?ref=nixos-unstable";
     cardano-node = {

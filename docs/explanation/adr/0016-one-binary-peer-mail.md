@@ -80,7 +80,7 @@ The relay's stream stack (`adapters/tailcat/stream`) was written later and more 
 
 #### Peer link design as built
 
-Built 2026-12-22 (issue #34; requirements 201 to 205 of [Xpeerlink](../../../spec/extensions/Xpeerlink.md)). It keeps the decision, symmetric peers and one connection for each pair, and **corrects its first point: there is not one engine.** tailcat v0.7.0 has no engine that both listens and dials.
+Built 2026-12-22 (issue #34; requirements 201 to 205 of [Xpeerlink](../../../spec/extensions/Xpeerlink.md)). It keeps the decision, symmetric peers and one connection for each pair, and **corrects its first point: there is not one engine.** tailcat (v0.7.0 then, and v0.8.0 now) has no engine that both listens and dials.
 
 * **What was proved first** (`adapters/tailcat/peertunnel/proof_test.go`, real engines, in-process DERP). Three devices in one process, each with one listening engine and one dialling engine for each other device, exchange data in all six directions at once, because no two engines share a node key. The control: a device that dials under its listen key silences its own listener.
 * **Keys.** The listen key is the node key of the identity document. The key for dialling a peer is derived (HKDF-SHA256) from the device's own node private key and the peer's **listen node key**. The first proposal used the peer's fingerprint; the listen key is what an engine dials and it survives a rotation of the identity, so cards stay good.

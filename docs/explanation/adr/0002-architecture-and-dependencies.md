@@ -55,7 +55,7 @@ spo/
 | `modernc.org/sqlite` | pure-Go SQLite, no CGO | `adapters/sqlitestore` |
 | `github.com/fxamacker/cbor/v2` | CBOR for envelopes and for reading transaction bodies | `platform/seal`, `adapters`, witness verification |
 | `github.com/blinklabs-io/bursa`, `github.com/blinklabs-io/gouroboros` | key generation, envelopes, signing, certificates, ledger types ([ADR 0007](./0007-native-first-with-blink-labs.md)) | `adapters/native` |
-| `github.com/tailscale/tailcat` v0.7.0 | first network transport | `adapters/tailcat` |
+| `github.com/tailscale/tailcat` v0.8.0 | first network transport | `adapters/tailcat` |
 | `github.com/utxorpc/go-sdk` | UTxO RPC client | `adapters/utxorpc` |
 | `github.com/spf13/cobra` | command tree | `adapters/cli`, `cmd/spo` |
 | `github.com/charmbracelet/bubbletea` | TUI | `adapters/tui` |

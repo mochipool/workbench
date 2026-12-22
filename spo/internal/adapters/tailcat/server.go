@@ -13,6 +13,7 @@ import (
 	"tailscale.com/types/key"
 	"tailscale.com/wgengine/filter"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/tailcat/admit"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/tunnelenv"
@@ -35,9 +36,10 @@ type Limits struct {
 // DefaultLimits are the constants of SPO-Xparty-INV-019 and INV-022.
 var DefaultLimits = Limits{MaxFramesPerConn, IdleTimeout, MaxConns, MaxConnsPerKeyPerMinute, MaxLivePerKey, MaxConnLifetime}
 
-// ErrEmptyAllowList: concern T2. tailcat admits every client until a key is
-// allowed, so a server with no enrolled node key is never started.
-var ErrEmptyAllowList = errors.New("tailcat: no enrolled node key: refusing to start (tailcat admits everyone when its allow-list is empty)")
+// ErrEmptyAllowList: concern T2. A tailcat server with no admission hook
+// admits every client. The hook here is always set and admits no one with an
+// empty list, and a server with no enrolled node key is still never started.
+var ErrEmptyAllowList = errors.New("tailcat: no enrolled node key: refusing to start")
 
 // ServerConfig configures the coordinator side (SPO-Xparty-IF-005).
 type ServerConfig struct {
@@ -116,11 +118,14 @@ type Server struct {
 
 	mu      sync.Mutex
 	allowed map[party.NodeKey]bool
-	peers   map[party.Fingerprint]*peerConn
-	conns   map[net.Conn]struct{} // every open connection, for Close
-	byKey   map[party.NodeKey][]net.Conn
-	active  int
-	recent  map[party.NodeKey][]time.Time
+	// admit is the tunnel's admission hook: the keys of allowed, and one that
+	// nobody holds. It changes with allowed, under mu.
+	admit  *admit.List
+	peers  map[party.Fingerprint]*peerConn
+	conns  map[net.Conn]struct{} // every open connection, for Close
+	byKey  map[party.NodeKey][]net.Conn
+	active int
+	recent map[party.NodeKey][]time.Time
 
 	accepted, refused, frames, panics atomic.Int64
 
@@ -174,7 +179,7 @@ func NewServer(cfg ServerConfig) (_ *Server, err error) {
 		return nil, errors.New("tailcat: Admit is required")
 	}
 	s := &Server{cfg: cfg, lim: DefaultLimits, port: cfg.Port, now: time.Now, inbox: make(chan []byte, MaxFramesPerConn),
-		done: make(chan struct{}), allowed: map[party.NodeKey]bool{}, peers: map[party.Fingerprint]*peerConn{}, conns: map[net.Conn]struct{}{}, byKey: map[party.NodeKey][]net.Conn{},
+		done: make(chan struct{}), allowed: map[party.NodeKey]bool{}, admit: admit.New(), peers: map[party.Fingerprint]*peerConn{}, conns: map[net.Conn]struct{}{}, byKey: map[party.NodeKey][]net.Conn{},
 		recent: map[party.NodeKey][]time.Time{}}
 	if s.port == 0 {
 		s.port = DefaultPort
@@ -202,6 +207,7 @@ func NewServer(cfg ServerConfig) (_ *Server, err error) {
 			return nil, errors.New("tailcat: zero node key in the allow-list")
 		}
 		s.allowed[k] = true
+		s.admit.Add(nodePublic(k))
 	}
 	if nodeK == nil {
 		if nodeK, err = NewKey(); err != nil {
@@ -253,12 +259,6 @@ func (s *Server) Start(ctx context.Context) (err error) {
 			s.mu.Unlock()
 		}
 	}()
-	allowed := make([]key.NodePublic, 0, len(s.allowed))
-	listed := make(map[party.NodeKey]bool, len(s.allowed))
-	for k := range s.allowed {
-		allowed = append(allowed, nodePublic(k))
-		listed[k] = true
-	}
 	s.mu.Unlock()
 	var priv key.NodePrivate
 	var psk tc.PresharedKey
@@ -277,11 +277,12 @@ func (s *Server) Start(ctx context.Context) (err error) {
 		return err
 	}
 	ts := &tc.Server{
-		Key:            priv,
-		PresharedKey:   psk,
-		Region:         s.cfg.Region,
-		DERPMapURL:     s.cfg.DERPMapURL,
-		AllowedClients: allowed,
+		Key:          priv,
+		PresharedKey: psk,
+		Region:       s.cfg.Region,
+		DERPMapURL:   s.cfg.DERPMapURL,
+		// never nil or empty: tailcat admits everyone without a hook (concern T2)
+		AllowClient:    s.admit.Contains,
 		ServedTCPPorts: []filter.PortRange{{First: s.port, Last: s.port}},
 	}
 	if s.cfg.Logf != nil {
@@ -308,17 +309,7 @@ func (s *Server) Start(ctx context.Context) (err error) {
 	s.ts, s.ln = ts, ln
 	s.peerKey = peerFunc(ts.PeerEnv, s.notePeerPanic)
 	s.wg.Add(1) // under mu: Close's Wait comes after closing is set
-	// keys allowed while the engine was being built
-	var missing []party.NodeKey
-	for k := range s.allowed {
-		if !listed[k] {
-			missing = append(missing, k)
-		}
-	}
 	s.mu.Unlock()
-	for _, k := range missing {
-		ts.AddAllowedClient(nodePublic(k))
-	}
 	go s.acceptLoop()
 	return nil
 }
@@ -369,30 +360,31 @@ func (s *Server) Address() (*secret.Buffer, error) {
 	return secret.TryTake([]byte(ts.TailcatAddr()))
 }
 
-// Allow adds an enrolled node key while running. tailcat cannot remove a key
-// from its allow-list: a revoked party is refused by Revoke below, at our
-// listener, until the server restarts without its key.
+// Allow adds an enrolled node key while running.
 func (s *Server) Allow(k party.NodeKey) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.allowed[k] = true
-	ts := s.ts
-	s.mu.Unlock()
-	if ts != nil {
-		ts.AddAllowedClient(nodePublic(k))
-	}
+	s.admit.Add(nodePublic(k))
 }
 
-// Revoke stops serving a node key at our listener and closes its live
-// connections. tailcat itself keeps the key in its allow-list until the
-// server restarts without it: the key can still open a tunnel, and every
-// connection it opens is closed here before a byte is read.
+// Revoke stops serving a node key: the admission hook refuses it from now on,
+// its live connections are closed and the tunnel drops it as a peer. A key
+// that the hook was admitting at that very moment can stay a peer of the
+// tunnel (tailcat asks the hook without its lock): every connection it opens is
+// still closed at our listener before a byte is read.
 func (s *Server) Revoke(k party.NodeKey) {
 	s.mu.Lock()
 	delete(s.allowed, k)
+	s.admit.Remove(nodePublic(k))
 	live := s.byKey[k]
+	ts := s.ts
 	s.mu.Unlock()
 	for _, c := range live {
 		c.Close()
+	}
+	if ts != nil {
+		ts.DisconnectClient(nodePublic(k))
 	}
 }
 
