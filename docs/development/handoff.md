@@ -70,9 +70,11 @@ Nix 2.34.6 on x86_64-linux, sandbox on (`sandbox-fallback` off), on 2026-12-22. 
 | Check | Result there | Command where it could not run |
 | --- | --- | --- |
 | `nix flake metadata`, `nix flake show` | pass | |
-| `version-manifest`, `spo-compat`, `workbench-tests`, `spec-lint`, `spo-spec-coverage`, `readme-sync` | pass, in the sandbox and in the container | |
-| `spo-tests` (build, vet, every Go package, the release and `plainlayout` steps, `installCheck`) | RESULT_TESTS | |
-| `spo-cross` | RESULT_CROSS | |
+| `version-manifest`, `spo-compat`, `workbench-tests`, `spo-spec-coverage`, `readme-sync` | pass, in the sandbox | |
+| `spec-lint` | **fails**: `SPO-Xobjstore-IF-701` is defined twice in `spec/extensions/Xobjstore.md` (it passed on an earlier tree, sandbox and container) | |
+| `tools/flake-check-container.sh` | runs: the six checks above passed in it on an earlier tree; also with `--privileged` and the sandbox on | |
+| `spo-tests` (build, vet, every Go package, the release and `plainlayout` steps, `installCheck`) | pass, 145 packages | |
+| `spo-cross` | pass (on an earlier merge of the same day) | |
 | The same checks for aarch64-linux and aarch64-darwin | evaluated only | on such a machine: `tools/flake-check-container.sh`, or `nix flake check --accept-flake-config` |
 | `spo-parity`, `spo-tagged-no-binary` | not run | `nix build --accept-flake-config --no-link -L .#checks.x86_64-linux.spo-parity .#checks.x86_64-linux.spo-tagged-no-binary` |
 | `.#spo` (its wrapper names the Cardano toolchain), the dev shells | not run | `nix build --accept-flake-config -L .#spo` and `nix develop --accept-flake-config -c true` |
