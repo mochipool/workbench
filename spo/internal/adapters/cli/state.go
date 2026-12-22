@@ -134,7 +134,7 @@ var stateAccessTable = func() map[string]string {
 			"committee authorize", "committee keys generate-cold", "committee keys generate-hot", "committee merge", "committee rename", "committee resign",
 			"drep keys generate", "drep merge", "drep register", "drep rename", "drep retire",
 			"key convert", "node export", "offline execute",
-			"party approve", "party bind", "party connect", "party enroll", "party export", "party inbox import", "party init", "party outbox export",
+			"party approve", "party bind", "party card export", "party card import", "party card list", "party challenge", "party connect", "party cosign", "party enroll", "party export", "party inbox import", "party init", "party outbox export", "party prove",
 			"party outbox retry", "party outbox status", "party refuse", "party request export", "party request queue", "party requests", "party review",
 			"party revoke", "party rotate", "party rotation accept", "party rotation list", "party rotation reject", "party scope", "party serve", "party show",
 			"policy merge", "policy new", "policy rename", "poll answer", "poll submit",
