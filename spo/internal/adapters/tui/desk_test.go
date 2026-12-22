@@ -190,7 +190,7 @@ func TestTheSessionTakesNoFocus(t *testing.T) {
 	}
 	r.press("ctrl+r")
 	r.shows("hello bob", ended)
-	r.press("esc", "5")
+	r.press("esc", "esc", "5") // the run, the search
 	r.press("pw", "enter")
 	r.shows("session ON", "Passphrase: (hidden)", "open session")
 	if strings.Contains(r.m.render(), "\x1b[2J") {

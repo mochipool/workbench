@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -277,6 +278,8 @@ func (m *model) entries() []entry {
 				out = append(out, entry{label: l.pathString(), short: l.cmd.Short, n: l, run: true})
 			}
 		}
+		// a command that is called what was typed comes before those that mention it
+		sort.SliceStable(out, func(i, j int) bool { return rank(out[i].label, q) < rank(out[j].label, q) })
 		for _, e := range m.places() {
 			if strings.Contains(strings.ToLower(e.label+" "+e.short), q) {
 				out = append(out, e)
@@ -302,6 +305,16 @@ func (m *model) entries() []entry {
 		out = append(out, entry{label: label, short: c.cmd.Short, n: c, run: len(c.children) == 0})
 	}
 	return out
+}
+
+func rank(path, q string) int {
+	switch {
+	case path == q:
+		return 0
+	case strings.HasPrefix(path, q):
+		return 1
+	}
+	return 2
 }
 
 func (m *model) cursorKey() string {

@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,6 +31,11 @@ import (
 
 func init() {
 	if os.Getenv("SPO_PTY_CHILD") == "1" {
+		if j := os.Getenv("SPO_PTY_DERP"); j != "" { // the relay a test runs, for a session in the child
+			if err := json.Unmarshal([]byte(j), &derpRegion); err != nil {
+				panic(err)
+			}
+		}
 		os.Exit(run())
 	}
 }
@@ -75,6 +81,12 @@ const maxFrameBytes = 32 << 20
 // startTUI opens a pty of the given size and starts `spo -C dir tui` on it.
 func startTUI(t *testing.T, dir string, r, c uint16, extraArgs ...string) *ptyTUI {
 	t.Helper()
+	return startSpo(t, r, c, append(append([]string{"-C", dir}, extraArgs...), "tui")...)
+}
+
+// startSpo opens a pty of the given size and starts spo with args on it.
+func startSpo(t *testing.T, r, c uint16, args ...string) *ptyTUI {
+	t.Helper()
 	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {
 		t.Skipf("no pseudo-terminal in this environment: %v", err)
@@ -96,14 +108,21 @@ func startTUI(t *testing.T, dir string, r, c uint16, extraArgs ...string) *ptyTU
 		t.Skipf("no pseudo-terminal in this environment: window size: %v", err)
 	}
 	p := &ptyTUI{t: t, master: master, exit: make(chan struct{}), scr: newVT(int(r), int(c))}
-	args := append([]string{os.Args[0], "-C", dir}, extraArgs...)
-	args = append(args, "tui")
+	args = append([]string{os.Args[0]}, args...)
+	env := append(os.Environ(), "SPO_PTY_CHILD=1", "TERM=xterm-256color", fmt.Sprintf("GOMEMLIMIT=%d", testMemoryLimit))
+	if derpRegion != nil {
+		j, err := json.Marshal(derpRegion)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env = append(env, "SPO_PTY_DERP="+string(j))
+	}
 	// the child unlocks a workspace (256 MiB of Argon2id) while this process is
 	// idle: hand the runtime's free memory back first, and give the child a heap
 	// limit as TestMain gives this process one (main_test.go, testMemoryLimit)
 	debug.FreeOSMemory()
 	proc, err := os.StartProcess(os.Args[0], args, &os.ProcAttr{
-		Env:   append(os.Environ(), "SPO_PTY_CHILD=1", "TERM=xterm-256color", fmt.Sprintf("GOMEMLIMIT=%d", testMemoryLimit)),
+		Env:   env,
 		Files: []*os.File{slave, slave, slave},
 		Sys:   &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0},
 	})

@@ -279,7 +279,7 @@ func (m *model) deskDone(msg doneMsg) bool {
 		d.last = msg.err
 		m.logLine("spo: " + msg.err.Error())
 		if d.kind == uihint.DeskSession {
-			m.logLine("The session did not run. o opens the inbox, the outbox and the peers without it.")
+			m.logLine("There is no session now. o opens the inbox, the outbox and the peers without one; the command session in the menu takes options.")
 		}
 	}
 	m.refreshStatus()

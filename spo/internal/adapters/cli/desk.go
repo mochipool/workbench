@@ -133,7 +133,7 @@ func (l *liveDesk) place() string {
 	if l.readOnly {
 		how = "read-only"
 	}
-	return "sealed " + where + ", " + how
+	return how + ", sealed " + where // the short part first: a header may be cut
 }
 
 func (r *partyRun) deskPeers(ctx context.Context, l *liveDesk, sh *Shared, routes map[party.Fingerprint]mail.Route, now time.Time) ([]uidesk.Peer, error) {

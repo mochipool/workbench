@@ -188,7 +188,7 @@ func (m *model) menuView() ([]string, string) {
 	}
 	help := "up/down move · enter open · esc back · / search · q quit"
 	if m.opts.Desk != nil {
-		help = "enter open · / search · 2 inbox · 3 outbox · 4 peers · 5 activity · s session · q quit"
+		help = "up/down move · enter open · / search · s session · 2 inbox · 3 outbox · 4 peers · 5 activity · q quit"
 	}
 	return lines, help
 }

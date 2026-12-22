@@ -48,8 +48,12 @@ questions (passphrase, confirmations) in a modal, exactly as the command
 phrases them. The TUI has no behaviour of its own: whatever a command refuses,
 confirms or records is what you get on the command line.
 
-The global flags (-C DIR, --accept-rollback) apply to the
-whole session. The workspace is not opened until a command needs it.`,
+A session with your peers (spo session) can run in the background while you work:
+s starts and stops it, and the inbox, the outbox and the peers have a screen each.
+
+The global flags (-C DIR, --accept-rollback) apply to everything you do in it.
+The workspace is not opened until a command needs it, and stays open while a
+session runs. spo without a command opens this UI at a terminal.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !isTerminal(int(os.Stdin.Fd())) || !isTerminal(int(os.Stdout.Fd())) {
