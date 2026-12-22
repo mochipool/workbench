@@ -371,6 +371,11 @@ const (
 // so a change commits atomically. Nothing secret is in it.
 const OwnProof Kind = "relay.own"
 
+// PeerProofs is the fresh wallet proofs of this workspace and its peers
+// (SPO-Xparty-INV-101): the challenges asked and received, and the answers that
+// verified. It holds no secret; a workspace of an earlier version has none.
+const PeerProofs Kind = "party.proofs"
+
 // The kinds of the relay client that ADR 0016 removed: the list of relays and
 // the address of one relay (a secret: it holds a pre-shared key). A workspace
 // written by an earlier version may hold them, so they stay known: the store
@@ -385,7 +390,7 @@ const (
 func (k Kind) Retired() bool { return k == RetiredRelayList || k == RetiredRelayAddr }
 
 func init() {
-	for _, k := range []Kind{MultisigCoordinator, MultisigSigner, MultisigOutbox, MultisigEvents, MultisigCollection, MultisigSubmitted, OwnProof, RetiredRelayList} {
+	for _, k := range []Kind{MultisigCoordinator, MultisigSigner, MultisigOutbox, MultisigEvents, MultisigCollection, MultisigSubmitted, OwnProof, PeerProofs, RetiredRelayList} {
 		kinds[k] = kindInfo{}
 	}
 	kinds[RetiredRelayAddr] = kindInfo{secret: true}

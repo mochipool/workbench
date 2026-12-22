@@ -169,3 +169,14 @@ func (w *Wallet) RevokeStatement(device party.Fingerprint, all bool, notBefore i
 	p := []byte(fmt.Sprintf("spo-relay-revoke-v1 device %s not-before %d", d, notBefore))
 	return Statements{Sign1: w.Sign1(p, false), COSEKey: w.COSEKey()}
 }
+
+// ChallengeAnswer signs the statement s with the bare key hash in the header.
+// The payload is rendered by the package under test; the golden text of
+// TestChallengeTextIsPinned holds it to the specification.
+func (w *Wallet) ChallengeAnswer(s walletproof.ChallengeStatement) Statements {
+	p, err := s.Render()
+	if err != nil {
+		panic(err)
+	}
+	return Statements{Sign1: w.Sign1(p, false), COSEKey: w.COSEKey()}
+}

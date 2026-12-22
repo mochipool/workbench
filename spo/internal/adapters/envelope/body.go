@@ -2,6 +2,7 @@ package envelope
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
@@ -71,6 +72,31 @@ type bundleWire struct {
 	Attachments  []attachmentWire
 }
 
+type proofChallengeWire struct {
+	_     struct{} `cbor:",toarray"`
+	Nonce []byte
+	From  uint64
+	Until uint64
+}
+
+type proofSignatureWire struct {
+	_         struct{} `cbor:",toarray"`
+	Statement []byte
+	Key       []byte
+}
+
+type proofAnswerWire struct {
+	_          struct{} `cbor:",toarray"`
+	Nonce      []byte
+	IsScript   bool
+	Wallet     []byte
+	Address    []byte
+	Language   uint8
+	Script     []byte
+	Claim      uint8
+	Signatures []proofSignatureWire
+}
+
 // encodeBody validates and encodes a body.
 func encodeBody(b party.Body) ([]byte, error) {
 	if err := b.Validate(); err != nil {
@@ -93,6 +119,15 @@ func encodeBody(b party.Body) ([]byte, error) {
 		return marshal(helloWire{})
 	case party.RotationAnnouncement:
 		return marshal(rotationAnnouncementWire{Statement: m.Statement})
+	case party.ProofChallenge:
+		return marshal(proofChallengeWire{Nonce: m.Nonce[:], From: uint64(m.From), Until: uint64(m.Until)})
+	case party.ProofAnswer:
+		w := proofAnswerWire{Nonce: m.Nonce[:], IsScript: m.IsScript, Wallet: m.Wallet[:], Address: m.Address,
+			Language: m.Language, Script: m.Script, Claim: uint8(m.Claim)}
+		for _, g := range m.Signatures {
+			w.Signatures = append(w.Signatures, proofSignatureWire{Statement: g.Statement, Key: g.Key})
+		}
+		return marshal(w)
 	case party.Bundle:
 		w := bundleWire{Snapshot: m.Snapshot, Transactions: m.Transactions}
 		for _, a := range m.Attachments {
@@ -174,6 +209,32 @@ func decodeBody(t party.Type, raw []byte) (party.Body, error) {
 			return nil, err
 		}
 		body = party.RotationAnnouncement{Statement: w.Statement}
+	case party.TypeProofChallenge:
+		var w proofChallengeWire
+		if err = unmarshal(raw, &w); err != nil {
+			return nil, err
+		}
+		if w.From > math.MaxInt64 || w.Until > math.MaxInt64 {
+			return nil, fmt.Errorf("%w: time out of range", ErrMalformed)
+		}
+		m := party.ProofChallenge{From: int64(w.From), Until: int64(w.Until)}
+		if err = fixed(m.Nonce[:], w.Nonce); err != nil {
+			return nil, err
+		}
+		body = m
+	case party.TypeProofAnswer:
+		var w proofAnswerWire
+		if err = unmarshal(raw, &w); err != nil {
+			return nil, err
+		}
+		m := party.ProofAnswer{IsScript: w.IsScript, Address: w.Address, Language: w.Language, Script: w.Script, Claim: party.KeyClaim(w.Claim)}
+		if err = firstErr(fixed(m.Nonce[:], w.Nonce), fixed(m.Wallet[:], w.Wallet)); err != nil {
+			return nil, err
+		}
+		for _, g := range w.Signatures {
+			m.Signatures = append(m.Signatures, party.ProofSignature{Statement: g.Statement, Key: g.Key})
+		}
+		body = m
 	case party.TypeBundle:
 		var w bundleWire
 		if err = unmarshal(raw, &w); err != nil {

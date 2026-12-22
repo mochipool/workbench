@@ -7,6 +7,7 @@ package partyrig
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"sync"
@@ -26,6 +27,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/labels"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -187,7 +189,20 @@ func NewWithNode(t *testing.T, name string, clock *Clock, ch *Chain, node *party
 // Node is the wiring both roles share.
 func (w *Workspace) Node() multisig.Node {
 	return multisig.Node{Store: w.Store, Parties: w.Registry, Replay: w.Replay, Kit: w.Kit, Viewer: native.TxViewer{}, Clock: w.Clock,
-		Chain: multisig.Chain{Tip: w.Chain, Genesis: w.Chain}}
+		Chain: multisig.Chain{Tip: w.Chain, Genesis: w.Chain}, Proofs: w.proofKit()}
+}
+
+// proofKit is the real key check over this workspace's own store, with no pool
+// known by its id alone.
+func (w *Workspace) proofKit() multisig.ProofKit {
+	idx := labels.NewIndex(w.Store.Anchor())
+	check := parties.ProofCheck{
+		History: func(ctx context.Context, id identity.Ref) (custody.RoleHistory, bool, error) {
+			return ports.RoleHistoryOf(ctx, idx, id)
+		},
+		PoolIDs: func(context.Context) (map[[28]byte]bool, error) { return nil, nil },
+	}
+	return multisig.ProofKit{CheckKey: check.CheckKey, Nonce: func() (n [32]byte, err error) { _, err = rand.Read(n[:]); return }}
 }
 
 // Rotate replaces this workspace's identity (SPO-Xparty-IF-008) and updates

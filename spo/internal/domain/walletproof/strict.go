@@ -38,7 +38,12 @@ type Statement struct {
 // ParseStatement parses b strictly. The size is checked before anything is
 // read; every length is checked against its bound before anything is taken for
 // it. Every refusal is ErrBadEncoding together with the reason of the rule.
-func ParseStatement(b []byte) (Statement, error) {
+func ParseStatement(b []byte) (Statement, error) { return parseStatement(b, MaxPayloadBytes) }
+
+// parseStatement is ParseStatement with the payload bound of the statement
+// kind: the challenge statement is longer than a binding or a revoke
+// (ParseChallengeStatement).
+func parseStatement(b []byte, maxPayload int) (Statement, error) {
 	var st Statement
 	if len(b) > MaxSign1Bytes {
 		return st, badf(ErrTooLarge, "%d bytes, at most %d", len(b), MaxSign1Bytes)
@@ -74,7 +79,7 @@ func ParseStatement(b []byte) (Statement, error) {
 	if len(r.b) > 0 && r.b[0] == 0xf6 {
 		return st, bad(ErrDetached)
 	}
-	payload, err := r.bstr(MaxPayloadBytes, ErrPayloadSize)
+	payload, err := r.bstr(maxPayload, ErrPayloadSize)
 	if err != nil {
 		return st, err
 	}

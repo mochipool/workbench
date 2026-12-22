@@ -285,7 +285,7 @@ func (s Signer) authorise(st signerState, slotTime func(uint64) (time.Time, erro
 			return ErrQuota
 		}
 		return nil
-	case party.CollectionClosed:
+	case party.CollectionClosed, party.ProofChallenge, party.ProofAnswer:
 		return nil
 	case party.RotationAnnouncement:
 		return s.authoriseRotation(s.Clock.Now(), sender, m)
@@ -364,6 +364,9 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 			return s.refusalEvent(ctx, local, err, via)
 		}
 		return Handled{}, err
+	}
+	if isProof(body) {
+		return s.handleProof(ctx, o, body, via, now, s.rejectEffect)
 	}
 	h := Handled{Type: o.Type(), Sender: o.Sender().Fingerprint, HasSender: true}
 	switch m := body.(type) {

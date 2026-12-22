@@ -86,7 +86,8 @@ var layout = map[ports.Kind]func(r ports.NamedRef) string{
 	ports.MultisigCollection:  func(r ports.NamedRef) string { return r.Name + ".multisig.collection" },
 	ports.MultisigSubmitted:   func(r ports.NamedRef) string { return r.Name + ".multisig.submitted" },
 	// spec: SPO-Xwalletproof-OUT-097
-	ports.OwnProof: func(r ports.NamedRef) string { return r.Name + ".relay.own" },
+	ports.OwnProof:   func(r ports.NamedRef) string { return r.Name + ".relay.own" },
+	ports.PeerProofs: func(r ports.NamedRef) string { return r.Name + ".party.proofs" },
 	// spec: SPO-Xparty-INV-043
 	ports.RetiredRelayList: func(r ports.NamedRef) string { return r.Name + ".relay.list" },
 	ports.RetiredRelayAddr: func(r ports.NamedRef) string { return r.Name + ".relay.addr" },

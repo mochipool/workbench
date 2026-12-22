@@ -444,6 +444,7 @@ func (c Coordinator) authorise(r ports.NamedReader, st coordState, ps []party.Pa
 		}
 	case party.RotationAnnouncement:
 		return c.authoriseRotation(c.Clock.Now(), sender, m)
+	case party.ProofChallenge, party.ProofAnswer:
 	default:
 		return fmt.Errorf("%w: a coordinator does not receive a %s", party.ErrNotAuthorised, t)
 	}
@@ -600,6 +601,9 @@ func (c Coordinator) Handle(ctx context.Context, rcv ports.Received) (Handled, e
 	}
 	if late {
 		return c.onLate(ctx, o, body, now)
+	}
+	if isProof(body) {
+		return c.handleProof(ctx, o, body, via, now, c.refuse)
 	}
 	err = c.Store.Update(ctx, func(w ports.NamedWriter) error {
 		var err error

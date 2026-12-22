@@ -265,6 +265,11 @@ func Authorise(sender Party, t Type, c Concern) error {
 		// Any enrolled, active party may announce that it changed its own
 		// identity; what the announcement causes is only a pending record
 		// (SPO-Xparty-INV-031), never a registry change.
+	case TypeProofChallenge, TypeProofAnswer:
+		// Any enrolled, active party may ask for a wallet proof and answer one: a
+		// challenge is only listed for the operator, and an answer counts only
+		// for a challenge this machine sent to that same party
+		// (SPO-Xparty-INV-101). Neither gives authority.
 	case TypeBundle:
 		if !sender.HasRole(RoleMachine) {
 			return fmt.Errorf("%w: not a machine party", ErrNotAuthorised)

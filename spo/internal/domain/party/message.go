@@ -23,12 +23,17 @@ const (
 	TypeBundle           Type = "Bundle"
 	// TypeRotation announces a new identity (SPO-Xparty-INV-031).
 	TypeRotation Type = "Rotation"
+	// TypeProofChallenge and TypeProofAnswer are the fresh wallet proof
+	// (SPO-Xparty-INV-101).
+	TypeProofChallenge Type = "ProofChallenge"
+	TypeProofAnswer    Type = "ProofAnswer"
 )
 
 // Types lists every message type.
 func Types() []Type {
 	return []Type{TypeSigningRequest, TypeSigningResponse, TypeSigningRefusal,
-		TypeCollectionClosed, TypeInvite, TypeHello, TypeBundle, TypeRotation}
+		TypeCollectionClosed, TypeInvite, TypeHello, TypeBundle, TypeRotation,
+		TypeProofChallenge, TypeProofAnswer}
 }
 
 // Valid reports whether t is a known type.

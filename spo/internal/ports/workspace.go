@@ -217,7 +217,7 @@ func IsWorkspaceKind(k Kind) bool {
 	switch k {
 	case PartyKeys, PartyIdentity, PartyRecords, PartyReplay, TailcatNodeKey, TailcatPSK, TailcatAddr,
 		MultisigCoordinator, MultisigSigner, MultisigOutbox, MultisigEvents, MultisigCollection, MultisigSubmitted, ProviderToken, CheckpointKey,
-		WorkspaceAuditLog, OwnProof, RetiredRelayList, RetiredRelayAddr:
+		WorkspaceAuditLog, OwnProof, PeerProofs, RetiredRelayList, RetiredRelayAddr:
 		return false
 	}
 	return k.Known()

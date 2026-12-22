@@ -68,15 +68,46 @@ func (v BindingView) WalletKeyHex() string { return hex.EncodeToString(v.WalletK
 func (v BindingView) FromTime() time.Time  { return time.Unix(v.From, 0).UTC() }
 func (v BindingView) UntilTime() time.Time { return time.Unix(v.Until, 0).UTC() }
 
+func (c ProofCheck) ready() error {
+	if c.History == nil {
+		return ErrNoHistory
+	}
+	if c.PoolIDs == nil {
+		return ErrNoPoolSource
+	}
+	return nil
+}
+
+// CheckKey is the cold-key rule for a key that signed a wallet proof, whatever
+// the kind of proof: it is no pool id of this workspace, and its role history
+// here, when there is one, holds only payment and stake. The pools named in a
+// party's scope are the caller's to check against the registry
+// (peerproof.IsPoolID).
+func (c ProofCheck) CheckKey(ctx context.Context, k party.WalletKey) error {
+	if err := c.ready(); err != nil {
+		return err
+	}
+	own, err := c.PoolIDs(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrNoPoolSource, err)
+	}
+	if own[[28]byte(k)] {
+		return fmt.Errorf("%w: it is the id of a pool of this workspace", peerproof.ErrColdKey)
+	}
+	id, err := identity.NewRef(identity.KindKeyHash, k[:])
+	if err != nil {
+		return err
+	}
+	h, known, herr := c.History(ctx, id)
+	return peerproof.CheckKeyHistory(k, h, known, herr)
+}
+
 // verifyNoStore runs the checks of PRE-008 that need no transaction: the binding
 // itself on the clock, for the fingerprint fp computed from the identity's keys,
 // and the role history of K.
 func (c ProofCheck) verifyNoStore(ctx context.Context, ev *BindingEvidence, fp party.Fingerprint, now time.Time) (peerproof.Evidence, error) {
-	if c.History == nil {
-		return peerproof.Evidence{}, ErrNoHistory
-	}
-	if c.PoolIDs == nil {
-		return peerproof.Evidence{}, ErrNoPoolSource
+	if err := c.ready(); err != nil {
+		return peerproof.Evidence{}, err
 	}
 	pol := c.Policy
 	if pol == (walletproof.Policy{}) {
@@ -86,20 +117,7 @@ func (c ProofCheck) verifyNoStore(ctx context.Context, ev *BindingEvidence, fp p
 	if err != nil {
 		return peerproof.Evidence{}, err
 	}
-	k := got.Proof.WalletKey
-	own, err := c.PoolIDs(ctx)
-	if err != nil {
-		return peerproof.Evidence{}, fmt.Errorf("%w: %w", ErrNoPoolSource, err)
-	}
-	if own[[28]byte(k)] {
-		return peerproof.Evidence{}, fmt.Errorf("%w: it is the id of a pool of this workspace", peerproof.ErrColdKey)
-	}
-	id, err := identity.NewRef(identity.KindKeyHash, k[:])
-	if err != nil {
-		return peerproof.Evidence{}, err
-	}
-	h, known, herr := c.History(ctx, id)
-	if err := peerproof.CheckKeyHistory(k, h, known, herr); err != nil {
+	if err := c.CheckKey(ctx, got.Proof.WalletKey); err != nil {
 		return peerproof.Evidence{}, err
 	}
 	return got, nil

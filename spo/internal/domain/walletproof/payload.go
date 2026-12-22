@@ -212,8 +212,10 @@ func notCanonical(why string) error { return fmt.Errorf("%w: %s", ErrPayloadNotC
 // fields splits a payload of at most MaxPayloadBytes on single spaces into
 // exactly n fields. An empty field (a double space, a leading or trailing
 // space) is kept, and the callers' checks and the re-render refuse it.
-func fields(p []byte, n int) ([]string, bool) {
-	if len(p) == 0 || len(p) > MaxPayloadBytes {
+func fields(p []byte, n int) ([]string, bool) { return fieldsWithin(p, n, MaxPayloadBytes) }
+
+func fieldsWithin(p []byte, n, most int) ([]string, bool) {
+	if len(p) == 0 || len(p) > most {
 		return nil, false
 	}
 	f := strings.Split(string(p), " ")

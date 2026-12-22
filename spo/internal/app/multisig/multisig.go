@@ -50,6 +50,9 @@ type Node struct {
 	// and exchanges envelopes by file only (SPO-Xparty-MODE-001). A network
 	// transport is refused on the way out and on the way in.
 	Offline bool
+	// Proofs is what the fresh wallet proof needs (SPO-Xparty-INV-101). The zero
+	// value refuses to ask, to answer and to take an answer.
+	Proofs ProofKit
 }
 
 // ErrOffline: a network transport was offered in offline mode

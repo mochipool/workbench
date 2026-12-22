@@ -164,6 +164,11 @@ func TestAllMessageTypesRoundTrip(t *testing.T) {
 		party.Invite{Address: "tcAbC", Node: party.NodeKey{3}},
 		party.Bundle{Snapshot: []byte{1}, Transactions: [][]byte{{2}}, Attachments: []party.Attachment{{Name: "x.json", Data: []byte{3}}}},
 		party.Bundle{},
+		party.ProofChallenge{Nonce: [32]byte{1}, From: 10, Until: 3610},
+		party.ProofAnswer{Nonce: [32]byte{1}, Wallet: [28]byte{2}, Claim: party.ClaimHardware, Signatures: []party.ProofSignature{{Statement: []byte{1}, Key: []byte{2}}}},
+		party.ProofAnswer{Nonce: [32]byte{1}, IsScript: true, Wallet: [28]byte{2}, Address: make([]byte, 29), Script: []byte{0x82, 0, 0},
+			Signatures: []party.ProofSignature{{Statement: []byte{1}, Key: []byte{2}}, {Statement: []byte{3}, Key: []byte{4}}}},
+		party.ProofAnswer{Nonce: [32]byte{1}, IsScript: true, Wallet: [28]byte{2}},
 	}
 	for _, in := range bodies {
 		env, _, err := Seal(a, b.Identity(), in, t0, t0.Add(time.Minute), det(1))
