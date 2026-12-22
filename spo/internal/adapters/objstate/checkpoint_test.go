@@ -37,7 +37,7 @@ func newSigner(t *testing.T) signer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return signer{t, backupsink.Signing{Source: sk, Device: "d", PIN: pin,
+	return signer{t, backupsink.Signing{Source: sk, Device: "d", Clock: realClock{}, PIN: pin,
 		Record: checkpoint.KeyRecord{Key: sshsig.Key{Q: en.PublicKey, Application: checkpoint.Application}, CredentialID: en.CredentialID}}}
 }
 

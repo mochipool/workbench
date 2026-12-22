@@ -191,6 +191,7 @@ type Env struct {
 	// Addresses builds addresses from key hashes.
 	Addresses ports.AddressBuilder
 	Clock     ports.Clock
+	Timers    ports.Timers
 	Genesis   ports.GenesisReader
 	// NetworkID is ports.NetworkMainnet or ports.NetworkTestnet.
 	NetworkID uint8

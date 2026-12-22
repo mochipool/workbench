@@ -55,7 +55,7 @@ func (a *app) ckPIN(role string, device *string, fd *int) func(context.Context) 
 }
 
 func (a *app) checkpointEnv(ctx context.Context, s *session, info WorkspaceInfo, recDevice string, recPinFD, recKeyInFD int) (checkpointkey.Env, error) {
-	env := checkpointkey.Env{WorkspaceID: info.ID, Policy: info.Policy, Records: checkpointkey.StoreRecords{Store: s.Store}, Clock: clockFunc(a.clock())}
+	env := checkpointkey.Env{WorkspaceID: info.ID, Policy: info.Policy, Records: checkpointkey.StoreRecords{Store: s.Store}, Clock: a.clock()}
 	if sf, err := a.signer(); err == nil {
 		env.Signer = sf
 	}
@@ -282,7 +282,7 @@ func (a *app) signingWith(rec *checkpoint.KeyRecord, f *checkpointFlags) (*backu
 		return nil, fmt.Errorf("this workspace has a checkpoint key but %w (use --no-checkpoint to back up without a checkpoint)", err)
 	}
 	return &backupsink.Signing{
-		Record: *rec, Source: sf, Device: f.device, PIN: a.ckPIN("checkpoint", &f.device, &f.pinFD),
+		Record: *rec, Source: sf, Device: f.device, Clock: a.clock(), PIN: a.ckPIN("checkpoint", &f.device, &f.pinFD),
 		Notify: func(m string) { fmt.Fprintln(a.d.Err, m) },
 	}, nil
 }

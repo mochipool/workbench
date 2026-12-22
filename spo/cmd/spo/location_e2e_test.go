@@ -15,6 +15,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/fido2cli"
+	"github.com/mochipool/workbench/spo/internal/adapters/location"
 	"github.com/mochipool/workbench/spo/internal/adapters/objlease"
 	"github.com/mochipool/workbench/spo/internal/app/workstate"
 	"github.com/mochipool/workbench/spo/internal/domain/wsstate"
@@ -35,7 +36,7 @@ func remoteEnv(t *testing.T) *s3stand.Server {
 		if u := srv.UnconditionalPuts(); len(u) != 0 {
 			t.Errorf("unconditional puts: %+v", u)
 		}
-		m, _ := filepath.Glob(filepath.Join(os.TempDir(), workPrefix+"*"))
+		m, _ := filepath.Glob(filepath.Join(os.TempDir(), location.WorkPrefix+"*"))
 		if len(m) != 0 {
 			t.Errorf("a working copy was left behind: %v", m)
 		}
@@ -499,33 +500,5 @@ func TestEveryCommandIsClassifiedForAWorkspaceElsewhere(t *testing.T) {
 	tree.AddCommand(unknown)
 	if cli.StateAccess(unknown) != cli.StateRefused {
 		t.Error("an unlisted command is not refused")
-	}
-}
-
-// What a killed process left is removed by the next one; a live one is not.
-//
-// spec: SPO-Xstate-IF-004
-func TestADeadWorkingCopyIsSwept(t *testing.T) {
-	isolateTmp(t)
-	live, err := newWorkDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer live.remove()
-	dead, err := newWorkDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dead.lock.Close() // the kernel does this for a process that dies
-	next, err := newWorkDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer next.remove()
-	if exists(dead.dir) || !exists(live.dir) {
-		t.Fatalf("dead there: %v, live there: %v", exists(dead.dir), exists(live.dir))
-	}
-	if fi, _ := os.Stat(live.dir); fi.Mode().Perm() != 0o700 {
-		t.Fatalf("mode %o", fi.Mode().Perm())
 	}
 }

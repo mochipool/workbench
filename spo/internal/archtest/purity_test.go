@@ -34,12 +34,6 @@ var innerStdBan = map[string][]string{
 	"app":    {"os", "os/exec", "os/signal", "os/user", "io/fs", "io/ioutil", "net", "net/http", "net/url", "syscall", "database/sql", "crypto/rand", "math/rand", "math/rand/v2", "log", "log/slog", "unsafe", "plugin"},
 }
 
-// innerStdDebt are the exceptions today.
-var innerStdDebt = map[string]string{
-	"domain/tokenmeta context":  "D8: Build hands a context to the signing function of its caller",
-	"app/workstate crypto/rand": "D8: the claim id is random and has no port",
-}
-
 func purityViolations(pkgs []pkg) (out []string) {
 	for _, p := range pkgs {
 		l := layer(p.ImportPath)
@@ -57,7 +51,7 @@ func purityViolations(pkgs []pkg) (out []string) {
 				}
 				continue
 			}
-			if _, debt := innerStdDebt[rel+" "+imp]; !debt && slices.Contains(innerStdBan[l], imp) {
+			if slices.Contains(innerStdBan[l], imp) {
 				out = append(out, rel+" imports "+imp+": reach it through a port")
 			}
 		}
@@ -74,6 +68,7 @@ func TestTheInnerLayersArePure(t *testing.T) {
 	for from, imp := range map[string]string{
 		"domain/pool": "os", "domain/party": "crypto/rand", "app/wallet": "net/http", "app/mail": "github.com/fxamacker/cbor/v2",
 		"ports": "github.com/blinklabs-io/gouroboros/ledger", "domain/mail": "golang.org/x/crypto/blake2b",
+		"domain/tokenmeta": "context", "app/workstate": "crypto/rand",
 		"app/peerlink": "google.golang.org/grpc", "ports/peerport": "google.golang.org/protobuf/proto", "domain/peerlink": "google.golang.org/grpc/status",
 	} {
 		if v := purityViolations([]pkg{{module + "/internal/" + from, []string{imp}}}); len(v) != 1 {
@@ -116,13 +111,9 @@ func eachFile(t *testing.T, dirs []string, f func(rel string, file *ast.File, fs
 }
 
 // clockDebt is how often a use case reads the wall clock or makes a timer itself
-// instead of asking ports.Clock (debt D8). Some of the timers are right (a lease
-// is judged on the monotonic clock of the process), but none can be tested
-// without waiting. The numbers may only go down.
-var clockDebt = map[string]int{
-	"internal/app/airgap": 1, "internal/app/backupsink": 2, "internal/app/layoutexport": 1,
-	"internal/app/nodekeys": 1, "internal/app/session": 13, "internal/app/workstate": 28,
-}
+// (debt D8, paid). The date comes from ports.Clock; how long something lasts, and
+// every wait, from ports.Timers, which is the monotonic clock of the process.
+var clockDebt = map[string]int{}
 
 var clockNames = []string{"Now", "Since", "Until", "NewTicker", "NewTimer", "After", "AfterFunc", "Sleep", "Tick"}
 

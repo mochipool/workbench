@@ -173,7 +173,7 @@ func wireTo(errw io.Writer, store ports.Store, o cli.WireOptions) (*cli.Env, err
 		env.Absent(cli.CapCalidusRead, noCalidusReader)
 	}
 	clock := wallClock
-	env.Clock = clock
+	env.Clock, env.Timers = clock, systemclock.Clock{}
 	led := native.Ledger{}
 	env.AddressInspector, env.MinOutputCalculator, env.FeeEstimator = led, led, led
 	env.TxBodyBuilder, env.TxAssembler = led, led

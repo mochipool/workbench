@@ -128,7 +128,8 @@ func (a *app) backupToSink(cmd *cobra.Command, url string, noCheckpoint bool, cf
 		}
 	}
 	in := backupsink.PushInput{
-		Kind: sink.Kind, Writer: sink.Writer, Reader: sink.Reader, Probe: sink.Probe, Scratch: scratch,
+		Clock: a.clock(),
+		Kind:  sink.Kind, Writer: sink.Writer, Reader: sink.Reader, Probe: sink.Probe, Scratch: scratch,
 		Policy: info.Policy, WorkspaceID: info.ID, SlotTable: a.slotTableFn(),
 		Backup: func(ctx context.Context, dest string) (backupsink.Head, error) {
 			h, err := s.Sealed.BackupWithHead(ctx, dest)
@@ -301,7 +302,7 @@ func (a *app) restoreFromSink(cmd *cobra.Command, url, pinText string, below *ui
 	}
 	name := backupsink.ObjectName(pin.WorkspaceID, pin.Seq, pin.SHA256)
 	return safeError(backupsink.Fetch(cmd.Context(), backupsink.FetchInput{
-		Reader: sink.Reader, Ranger: sink.Ranger, Scratch: scratch, Pin: pin,
+		Reader: sink.Reader, Ranger: sink.Ranger, Scratch: scratch, Clock: a.clock(), Pin: pin,
 		Inspect: a.inspectFn(),
 		Restore: func(path string, sha []byte) error {
 			err := run(path, "the sink object "+name, sha)
@@ -335,7 +336,7 @@ func (a *app) restoreLatestFromSink(cmd *cobra.Command, url, pinText string, bel
 		return errors.New("this build cannot read the slot table of a backup")
 	}
 	in := backupsink.LatestInput{
-		Reader: sink.Reader, Ranger: sink.Ranger, Lister: sink.Lister, Scratch: scratch, Pin: pin,
+		Reader: sink.Reader, Ranger: sink.Ranger, Lister: sink.Lister, Scratch: scratch, Clock: a.clock(), Pin: pin,
 		Inspect: a.inspectFn(),
 		Facts: func(path string) (backupsink.Facts, error) {
 			f, err := a.d.Sealed.InspectFacts(path)

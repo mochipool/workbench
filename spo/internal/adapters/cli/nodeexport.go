@@ -114,7 +114,7 @@ written.`,
 				}
 				idx := labels.NewIndex(s.Anchored)
 				uc := nodekeys.Export{
-					Store: s.Store, Vault: vault, Derive: a.d.HotDeriver, Sealer: a.d.HotSealer,
+					Store: s.Store, Vault: vault, Derive: a.d.HotDeriver, Sealer: a.d.HotSealer, Clock: a.clock(),
 					History: func(ctx context.Context, id identity.Ref) (custody.RoleHistory, bool, error) {
 						return ports.RoleHistoryOf(ctx, idx, id)
 					},

@@ -92,8 +92,8 @@ var contextOf = map[string]ctx{
 	"internal/adapters/koios": chainAcc, "internal/adapters/ogmios": chainAcc, "internal/adapters/native/n2c": chainAcc,
 	"internal/adapters/native/n2c/n2ctest": chainAcc, "internal/adapters/offline": chainAcc, "internal/adapters/genesisfile": chainAcc,
 	"internal/adapters/adahandle": chainAcc, "internal/adapters/httpfetch": chainAcc, "internal/adapters/tokenregistry": chainAcc,
-	"internal/adapters/tickerlist": chainAcc,
-	"internal/adapters/cip100":     poolOps, "internal/adapters/catalystapi": poolOps, "internal/adapters/transferfile": poolOps, "internal/adapters/qrcode": poolOps, "internal/adapters/nodeage": poolOps,
+	"internal/adapters/tickerlist": chainAcc, "internal/adapters/chainguard": chainAcc, // the sync gate and the freshness of ADR 0006
+	"internal/adapters/cip100": poolOps, "internal/adapters/catalystapi": poolOps, "internal/adapters/transferfile": poolOps, "internal/adapters/qrcode": poolOps, "internal/adapters/nodeage": poolOps,
 	"internal/adapters/nodefiles": poolOps, "internal/adapters/native/hotkeys": poolOps,
 	"internal/adapters/partystore": collab, "internal/adapters/envelope": collab, "internal/adapters/filebag": mailCtx, "internal/adapters/mailstore": mailCtx,
 	"internal/adapters/peerlink": peerLink, "internal/adapters/tailcat": peerLink, "internal/adapters/tailcat/admit": peerLink,
@@ -101,7 +101,7 @@ var contextOf = map[string]ctx{
 	// gRPC between two spo processes (ADR 0018), and the code generated from spo/api
 	"internal/adapters/grpcwire": peerLink, "internal/adapters/grpcwire/hellov1": peerLink, "internal/adapters/grpcwire/peerlinkv1": peerLink,
 	"internal/adapters/grpcwire/coordinatorv1": peerLink, "internal/adapters/grpcwire/relayv1": peerLink,
-	"internal/adapters/objstate": wsState, "internal/adapters/objlease": wsState, "internal/adapters/objstore/dir": wsState,
+	"internal/adapters/objstate": wsState, "internal/adapters/location": wsState, "internal/adapters/objlease": wsState, "internal/adapters/objstore/dir": wsState,
 	"internal/adapters/objstore/s3": wsState, "internal/adapters/objstore/s3client": wsState,
 	"internal/adapters/layoutdir": wsState, "internal/adapters/scratchdir": wsState,
 	"internal/adapters/upstreamdir": wsImport, "internal/adapters/exportdir": wsImport,
@@ -260,6 +260,7 @@ var adapterMay = map[string][]string{
 	"grpcwire":           {"grpcwire/hellov1"},
 	"peerlink":           {"grpcwire", "grpcwire/peerlinkv1"},
 	"layoutdir":          {"objstore/dir"},
+	"location":           {"scratchdir", "sqlitestore"}, // a directory with a sealed file in it
 	"native":             {"native/hotkeys"},
 	"nodefiles":          {"nodeage"},
 	"objlease":           {"objstore/s3client"},

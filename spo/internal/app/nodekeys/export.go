@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
@@ -49,8 +48,8 @@ type Export struct {
 	Derive  ports.HotVKeyDeriver
 	Sealer  ports.HotSealer
 	Auditor ports.WorkspaceAuditor
-	// Now gives the export time recorded in each file's header; nil is time.Now.
-	Now func() time.Time
+	// Clock gives the export time recorded in each file's header; it is required.
+	Clock ports.Clock
 }
 
 // Request is one delivery.
@@ -267,11 +266,7 @@ func (u Export) Run(ctx context.Context, req Request) (*Result, error) {
 	if perr != nil {
 		return nil, perr
 	}
-	now := time.Now
-	if u.Now != nil {
-		now = u.Now
-	}
-	hdr := pool.DeliveryHeader{PoolID: hex.EncodeToString(pid[:]), KesNumber: num, Counter: oc.Counter, ExportedAt: now().Unix()}
+	hdr := pool.DeliveryHeader{PoolID: hex.EncodeToString(pid[:]), KesNumber: num, Counter: oc.Counter, ExportedAt: u.Clock.Now().Unix()}
 	res := &Result{KESNumber: num, RecipientID: rid}
 	var names []string
 	for _, c := range []struct {

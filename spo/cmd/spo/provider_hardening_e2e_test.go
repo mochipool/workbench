@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/chainguard"
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/native/n2c"
 	"github.com/mochipool/workbench/spo/internal/adapters/native/n2c/n2ctest"
@@ -95,7 +96,7 @@ func TestNodeEnvFieldsHaveNoUngatedStateReader(t *testing.T) {
 			t.Errorf("Env.%s holds the raw node client", rv.Type().Field(i).Name)
 		}
 		for _, m := range stateMethods {
-			if _, ok := dyn.MethodByName(m); ok && dyn != reflect.TypeOf(gatedNode{}) {
+			if _, ok := dyn.MethodByName(m); ok && dyn != reflect.TypeOf(chainguard.GatedNode{}) {
 				t.Errorf("Env.%s (%s) has the state read %s outside the gate", rv.Type().Field(i).Name, dyn, m)
 			}
 		}

@@ -1,7 +1,6 @@
 package workstate
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -62,11 +61,14 @@ func From(s *Session) Source { return sessionSource{s} }
 func (x sessionSource) Retire(ctx context.Context, _ stateport.Facts) error { return x.s.Retire(ctx) }
 
 // At is a place as a Destination.
-func At(p stateport.Place, sc ports.Scratch) Destination { return &placeDest{p: p, sc: sc} }
+func At(p stateport.Place, sc ports.Scratch, ids ports.IDSource) Destination {
+	return &placeDest{p: p, sc: sc, ids: ids}
+}
 
 type placeDest struct {
 	p     stateport.Place
 	sc    ports.Scratch
+	ids   ports.IDSource
 	state wsstate.State
 	token stateport.Token
 }
@@ -97,7 +99,7 @@ func (d *placeDest) Install(ctx context.Context, name string, f stateport.Facts)
 	if err := d.p.Prepare(ctx, f.Workspace); err != nil {
 		return err
 	}
-	b, err := store(ctx, d.p, d.sc, name, f, wsstate.FirstClaim(f.Workspace))
+	b, err := store(ctx, d.p, d.sc, d.ids, name, f, wsstate.FirstClaim(f.Workspace))
 	if err != nil {
 		return err
 	}
@@ -133,9 +135,4 @@ func (d *placeDest) Undo(ctx context.Context, f stateport.Facts) error {
 	}
 	_, err = d.p.Replace(ctx, next, d.token)
 	return err
-}
-
-// SameState reports whether two files are at the same state of one workspace.
-func SameState(a, b stateport.Facts) bool {
-	return a.Workspace == b.Workspace && a.Head.Seq == b.Head.Seq && bytes.Equal(a.Head.MAC, b.Head.MAC)
 }

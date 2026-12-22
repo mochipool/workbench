@@ -66,7 +66,7 @@ func (p *SessionPlace) take(ctx context.Context, tell bool) (stateport.WriterLea
 	}
 	got := make(chan error, 1)
 	go func() { got <- l.Acquire(ctx) }()
-	look := time.NewTicker(max(leaseport.TermOf(l)/16, 20*time.Millisecond))
+	look := p.c.Timers.NewTicker(max(leaseport.TermOf(l)/16, 20*time.Millisecond))
 	defer look.Stop()
 	first, seen, _ := p.c.Place.PeekSession(ctx, p.ws)
 	id, _ := l.Writer()
@@ -78,7 +78,7 @@ func (p *SessionPlace) take(ctx context.Context, tell bool) (stateport.WriterLea
 				return l, nil
 			}
 			return nil, fmt.Errorf("the place of the session cannot be taken: %w", err)
-		case <-look.C:
+		case <-look.C():
 		}
 		h, found, err := p.c.Place.PeekSession(ctx, p.ws)
 		if err != nil || !found || !h.Held || h.ID == id {
@@ -108,7 +108,7 @@ func (p *SessionPlace) take(ctx context.Context, tell bool) (stateport.WriterLea
 func (p *SessionPlace) keep(ctx context.Context, l stateport.WriterLease) {
 	defer close(p.done)
 	for {
-		stop, done := renew(l)
+		stop, done := renew(p.c.Timers, l)
 		select {
 		case <-ctx.Done():
 			stop()
@@ -136,10 +136,12 @@ func (p *SessionPlace) keep(ctx context.Context, l stateport.WriterLease) {
 				close(p.lost)
 				return
 			}
+			again := p.c.Timers.NewTimer(max(leaseport.TermOf(l)/4, 20*time.Millisecond))
 			select {
 			case <-ctx.Done():
+				again.Stop()
 				return
-			case <-time.After(max(leaseport.TermOf(l)/4, 20*time.Millisecond)):
+			case <-again.C():
 			}
 		}
 	}

@@ -2,7 +2,6 @@ package tokenmeta
 
 import (
 	"bytes"
-	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
@@ -136,7 +135,7 @@ type Entry struct {
 }
 
 // SignFunc signs messages with the policy key: one attestation per message.
-type SignFunc func(ctx context.Context, msgs [][32]byte) ([]Attestation, error)
+type SignFunc func(msgs [][32]byte) ([]Attestation, error)
 
 // ErrSigner: the signer returned something other than one attestation per
 // message, or an attestation that does not verify.
@@ -149,7 +148,7 @@ var ErrSigner = errors.New("the signer's answer is not usable")
 // it claims is caught.
 //
 // spec: SPO-12a-EXT-001, SPO-12a-EXT-002, SPO-12a-EXT-003, SPO-12a-EXT-004
-func Build(ctx context.Context, subject string, policyScript []byte, f Fields, seq uint64, sign SignFunc) (Entry, error) {
+func Build(subject string, policyScript []byte, f Fields, seq uint64, sign SignFunc) (Entry, error) {
 	if err := CheckSubject(subject); err != nil {
 		return Entry{}, err
 	}
@@ -188,7 +187,7 @@ func Build(ctx context.Context, subject string, policyScript []byte, f Fields, s
 	for i, p := range order {
 		msgs[i] = Message(subject, p, e.Props[p].Value, seq)
 	}
-	atts, err := sign(ctx, msgs)
+	atts, err := sign(msgs)
 	if err != nil {
 		return Entry{}, err
 	}

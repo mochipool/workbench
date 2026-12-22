@@ -437,7 +437,7 @@ func (w *world) copySnapshot() (ports.Snapshot, []ports.RecordRef) {
 func (w *world) input() layoutexport.Input {
 	return layoutexport.Input{
 		Dir: layoutexport.Dir{Writer: w.dir, Reader: w.dir, Lister: w.dir, Locker: w.lock, Pins: w.pins}, WorkspaceID: w.ws,
-		Now: func() time.Time { return w.clock }, AdoptLayout: w.adopt, Notify: w.notify,
+		Clock: w.now(), AdoptLayout: w.adopt, Notify: w.notify,
 		Unlock: func(context.Context) (layoutexport.Material, error) {
 			w.unlocks++
 			snap, refs := w.copySnapshot()
@@ -472,7 +472,7 @@ func (w *world) withKey() {
 	}
 	rec := checkpoint.KeyRecord{Key: sshsig.Key{Q: en.PublicKey, Application: checkpoint.Application}, CredentialID: en.CredentialID, Enrolled: w.clock}
 	w.keyRec = &rec
-	w.signing = &backupsink.Signing{Record: rec, Source: w.sk, Device: dev,
+	w.signing = &backupsink.Signing{Record: rec, Source: w.sk, Device: dev, Clock: w.now(),
 		PIN: func(context.Context) (*ports.Secret, error) { return ports.TakeSecret([]byte(pin)) }}
 }
 
@@ -634,3 +634,5 @@ func (w *world) fork() *world {
 	x.keyRec, x.signing, x.sk, x.clock = w.keyRec, w.signing, w.sk, w.clock
 	return x
 }
+
+func (w *world) now() ports.Clock { return ports.ClockFunc(func() time.Time { return w.clock }) }

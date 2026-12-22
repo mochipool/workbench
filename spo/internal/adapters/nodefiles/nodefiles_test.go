@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 
@@ -107,7 +108,7 @@ func export(t *testing.T, id *age.X25519Identity) delivery {
 	}
 	kid, _ := ports.IdentityOfVKey(custody.RoleKES, kp.VKey)
 	vid, _ := ports.IdentityOfVKey(custody.RoleVRF, vp.VKey)
-	uc := nodekeys.Export{Store: st, Vault: st, Derive: native.HotKeyDeriver{}, Sealer: nodeage.Sealer{}, Auditor: nullAudit{},
+	uc := nodekeys.Export{Store: st, Vault: st, Derive: native.HotKeyDeriver{}, Sealer: nodeage.Sealer{}, Auditor: nullAudit{}, Clock: ports.ClockFunc(time.Now),
 		History: func(_ context.Context, i identity.Ref) (custody.RoleHistory, bool, error) {
 			role := custody.RoleKES
 			if i == vid {

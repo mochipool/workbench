@@ -2,7 +2,6 @@ package tokenmeta
 
 import (
 	"bytes"
-	"context"
 	"crypto/ed25519"
 	"encoding/hex"
 	"fmt"
@@ -116,7 +115,7 @@ func TestPolicyValueMatchesRegistry(t *testing.T) {
 
 func testSigner(seed byte) (SignFunc, ed25519.PublicKey) {
 	priv := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seed}, 32))
-	return func(_ context.Context, msgs [][32]byte) ([]Attestation, error) {
+	return func(msgs [][32]byte) ([]Attestation, error) {
 		var out []Attestation
 		for _, m := range msgs {
 			var a Attestation
@@ -149,7 +148,7 @@ func TestBuildSignsAndVerifies(t *testing.T) {
 	sign, pub := testSigner(7)
 	script, subject := policyFor(pub, 5000)
 	f := Fields{Name: "Token", Description: "A token", Ticker: "TKN", URL: "https://example.org", Decimals: "6", Logo: pngBytes}
-	e, err := Build(context.Background(), subject, script, f, 3, sign)
+	e, err := Build(subject, script, f, 3, sign)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +175,7 @@ func TestBuildSignsAndVerifies(t *testing.T) {
 	}
 	// An unlimited policy has tag 0 and optional properties may be absent.
 	script0, subject0 := policyFor(pub, 0)
-	e0, err := Build(context.Background(), subject0, script0, Fields{Name: "T", Description: "d"}, 1, sign)
+	e0, err := Build(subject0, script0, Fields{Name: "T", Description: "d"}, 1, sign)
 	if err != nil || len(e0.Props) != 2 || !strings.HasPrefix(e0.Policy, "8200") || !e0.Verify().OK {
 		t.Fatalf("minimal entry: %v %+v", err, e0.Props)
 	}
@@ -187,21 +186,21 @@ func TestBuildRefusesWrongSigner(t *testing.T) {
 	sign, pub := testSigner(7)
 	script, subject := policyFor(pub, 0)
 	f := Fields{Name: "T", Description: "d"}
-	liar := func(ctx context.Context, m [][32]byte) ([]Attestation, error) {
-		a, err := sign(ctx, m)
+	liar := func(m [][32]byte) ([]Attestation, error) {
+		a, err := sign(m)
 		a[0].Signature[0] ^= 1
 		return a, err
 	}
-	if _, err := Build(context.Background(), subject, script, f, 1, liar); err == nil {
+	if _, err := Build(subject, script, f, 1, liar); err == nil {
 		t.Error("a bad signature went into the entry")
 	}
-	short := func(ctx context.Context, m [][32]byte) ([]Attestation, error) { return nil, nil }
-	if _, err := Build(context.Background(), subject, script, f, 1, short); err == nil {
+	short := func(m [][32]byte) ([]Attestation, error) { return nil, nil }
+	if _, err := Build(subject, script, f, 1, short); err == nil {
 		t.Error("a missing attestation went into the entry")
 	}
 	// The script must be the subject's policy.
 	_, other := policyFor(ed25519.PublicKey(bytes.Repeat([]byte{9}, 32)), 0)
-	if _, err := Build(context.Background(), other, script, f, 1, sign); err == nil {
+	if _, err := Build(other, script, f, 1, sign); err == nil {
 		t.Error("a script that does not hash to the policy id was signed")
 	}
 }
@@ -210,13 +209,13 @@ func TestBuildRefusesWrongSigner(t *testing.T) {
 func TestVerifyPolicyNotSatisfied(t *testing.T) {
 	sign, pub := testSigner(7)
 	script, subject := policyFor(pub, 0)
-	e, err := Build(context.Background(), subject, script, Fields{Name: "T", Description: "d"}, 1, sign)
+	e, err := Build(subject, script, Fields{Name: "T", Description: "d"}, 1, sign)
 	if err != nil {
 		t.Fatal(err)
 	}
 	other, _ := testSigner(8)
 	msgs := [][32]byte{Message(subject, PropName, e.Props[PropName].Value, 1)}
-	at, _ := other(context.Background(), msgs)
+	at, _ := other(msgs)
 	a := e.Props[PropName]
 	a.Signatures = at
 	e.Props[PropName] = a

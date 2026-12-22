@@ -166,7 +166,7 @@ expired; 20 something is waiting; 22 no usable answer; 23 the providers disagree
 func (a *app) runTxSettle(ctx context.Context, s *session, env *Env, o WireOptions, f *chainFlags, dry, tfGiven bool) error {
 	w := a.d.Out
 	st := txsettle.Settler{Settle: appassets.Settle{Store: s.Store, Clock: env.Clock, Appliers: settleAppliers()},
-		Lister: pendingLister(s), Watchers: env.TxWatchers, Sleep: a.sleeper(), Now: a.clock(), Depth: f.waitDepth, DryRun: dry, PollBudget: waitMargin, TxIDs: env.TxIDs, Viewer: env.TxViewer}
+		Lister: pendingLister(s), Watchers: env.TxWatchers, Sleep: a.sleeper(), Clock: a.clock(), Depth: f.waitDepth, DryRun: dry, PollBudget: waitMargin, TxIDs: env.TxIDs, Viewer: env.TxViewer}
 	items, err := st.Run(ctx)
 	var errs []error
 	if err != nil && !errors.Is(err, txsettle.ErrNoLister) {

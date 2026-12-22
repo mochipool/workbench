@@ -475,7 +475,7 @@ func (w *World) Sealer() ports.ObjectSealer {
 func (w *World) ExportInput() layoutexport.Input {
 	return layoutexport.Input{
 		Dir: layoutexport.Dir{Writer: w.Dir, Reader: w.Dir, Lister: w.Dir, Locker: w.Lock, Pins: w.Pins}, WorkspaceID: w.WS,
-		Now: func() time.Time { return w.Clock },
+		Clock: w.clock(),
 		Unlock: func(context.Context) (layoutexport.Material, error) {
 			snap, refs := w.copySnapshot()
 			s := w.Sealer()
@@ -511,7 +511,7 @@ func (w *World) WithKey() {
 	}
 	rec := checkpoint.KeyRecord{Key: sshsig.Key{Q: en.PublicKey, Application: checkpoint.Application}, CredentialID: en.CredentialID, Enrolled: w.Clock}
 	w.KeyRec = &rec
-	w.Signing = &backupsink.Signing{Record: rec, Source: w.SK, Device: dev,
+	w.Signing = &backupsink.Signing{Record: rec, Source: w.SK, Device: dev, Clock: w.clock(),
 		PIN: func(context.Context) (*ports.Secret, error) { return ports.TakeSecret([]byte(pin)) }}
 }
 
@@ -819,3 +819,5 @@ func (w *World) SealRaw(cbor []byte) []byte {
 	}
 	return w.PutObject(stored)
 }
+
+func (w *World) clock() ports.Clock { return ports.ClockFunc(func() time.Time { return w.Clock }) }

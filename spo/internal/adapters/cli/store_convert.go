@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -152,9 +151,8 @@ func (a *app) convertToLayout(ctx context.Context, toLayout string, noCheckpoint
 		return err
 	}
 	defer a.destroyPINs()
-	now := time.Now
 	in := layoutexport.Input{
-		Dir: dir, WorkspaceID: info.ID, Now: now, AdoptLayout: adopt,
+		Dir: dir, WorkspaceID: info.ID, Clock: a.clock(), AdoptLayout: adopt,
 		Notify: func(m string) { fmt.Fprintln(a.d.Err, "note: "+textsafe.Text(m)) },
 		Unlock: func(ctx context.Context) (layoutexport.Material, error) {
 			var pass *secret.Buffer

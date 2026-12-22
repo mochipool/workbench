@@ -43,7 +43,7 @@ type Signing struct {
 	Device  string
 	PIN     func(ctx context.Context) (*ports.Secret, error)
 	Notify  func(msg string)
-	Now     func() time.Time
+	Clock   ports.Clock
 	MaxWait time.Duration
 }
 
@@ -104,11 +104,10 @@ func StatementFor(f Facts, keyHash []byte, now time.Time) checkpoint.Statement {
 
 // SignFacts is the signed checkpoint object of a backup file.
 func (s Signing) SignFacts(ctx context.Context, f Facts) (checkpoint.Signed, error) {
-	now := time.Now
-	if s.Now != nil {
-		now = s.Now
+	if s.Clock == nil {
+		return checkpoint.Signed{}, errNoClock
 	}
-	text := StatementFor(f, s.Record.Hash(), now()).Encode()
+	text := StatementFor(f, s.Record.Hash(), s.Clock.Now()).Encode()
 	armored, err := s.Sign(ctx, checkpoint.TagCheckpoint, text)
 	if err != nil {
 		return checkpoint.Signed{}, err
@@ -328,6 +327,7 @@ type LatestInput struct {
 	Ranger  ports.ObjectRangeReader
 	Lister  ports.ObjectLister
 	Scratch ports.Scratch
+	Clock   ports.Clock
 	Pin     checkpoint.LongPin
 
 	// Facts reads the workspace id, head and slot-table hash of the downloaded file.
@@ -460,7 +460,7 @@ func FetchLatest(ctx context.Context, in LatestInput) (LatestResult, error) {
 		}
 		var restoreErr error
 		err := Fetch(ctx, FetchInput{
-			Reader: in.Reader, Ranger: in.Ranger, Scratch: in.Scratch, Name: b.Name,
+			Reader: in.Reader, Ranger: in.Ranger, Scratch: in.Scratch, Clock: in.Clock, Name: b.Name,
 			Pin:     Pin{WorkspaceID: st.WorkspaceID, Seq: st.Seq, HeadMAC: st.HeadMAC, SHA256: st.SHA256},
 			MaxSize: int64(st.Size), ExpectedSize: int64(st.Size), HasExpectedSize: true,
 			Inspect: in.Inspect,

@@ -156,6 +156,8 @@ type PushInput struct {
 	Probe  ports.SinkProbe
 	// Scratch is private space in the workspace directory for the temporary copy.
 	Scratch ports.Scratch
+	// Clock tells how old the leftovers of a crashed run are.
+	Clock ports.Clock
 
 	Policy      string
 	WorkspaceID []byte
@@ -291,6 +293,8 @@ func readBack(ctx context.Context, r ports.ObjectReader, name string, size int64
 
 var errMismatch = errors.New("the object read back from the sink differs from the file that was uploaded")
 
+var errNoClock = errors.New("backupsink: no clock was given")
+
 // Sweep ages: only an entry of the exact own pattern, a regular file or a
 // directory of this user (never a symbolic link), older than StaleAge is removed.
 const StaleAge = time.Hour
@@ -299,13 +303,13 @@ var backupDirRE = regexp.MustCompile(`^\.spo-backup-[0-9]+$`)
 
 // sweep removes the leftovers of a crashed run. A partial download of the pin in
 // keep is not touched.
-func sweep(sc ports.Scratch, keep string) {
+func sweep(sc ports.Scratch, clock ports.Clock, keep string) {
 	ents, err := sc.Entries()
 	if err != nil {
 		return
 	}
 	for _, e := range ents {
-		if !e.Owned || time.Since(e.ModTime) < StaleAge || e.Name == keep {
+		if !e.Owned || clock.Now().Sub(e.ModTime) < StaleAge || e.Name == keep {
 			continue
 		}
 		switch {
@@ -326,12 +330,15 @@ func Push(ctx context.Context, in PushInput) (res PushResult, err error) {
 			err = stage(err, note)
 		}
 	}()
+	if in.Clock == nil {
+		return PushResult{}, errNoClock
+	}
 	if err = CheckSink(ctx, in.Kind, in.Policy, in.Probe); err != nil {
 		return PushResult{}, err
 	}
 	note = noteBefore
 	res.StandardWarning = in.Kind == ports.SinkDir && in.Policy == "standard"
-	sweep(in.Scratch, "")
+	sweep(in.Scratch, in.Clock, "")
 
 	tmp, err := in.Scratch.MakeDir(".spo-backup-")
 	if err != nil {
@@ -489,6 +496,7 @@ type FetchInput struct {
 	Reader  ports.ObjectReader
 	Ranger  ports.ObjectRangeReader
 	Scratch ports.Scratch // the workspace directory: the partial download lives there
+	Clock   ports.Clock   // how old the leftovers of a crashed run are
 	Pin     Pin
 	Name    string // optional; default: the object the pin names
 	MaxSize int64  // 0: DefaultMaxObjectSize
@@ -543,6 +551,9 @@ func Fetch(ctx context.Context, in FetchInput) (err error) {
 			err = stage(err, note)
 		}
 	}()
+	if in.Clock == nil {
+		return errNoClock
+	}
 	max := in.MaxSize
 	if max <= 0 {
 		max = DefaultMaxObjectSize
@@ -553,7 +564,7 @@ func Fetch(ctx context.Context, in FetchInput) (err error) {
 	} else if ws, _, _, ok := ParseName(name); !ok || !bytes.Equal(ws, in.Pin.WorkspaceID) {
 		return errors.New("the object name is not a backup of the pinned workspace")
 	}
-	sweep(in.Scratch, own)
+	sweep(in.Scratch, in.Clock, own)
 	// a partial file of another pin is not ours to keep (exact pattern, regular
 	// file of this user; a link or another type is left alone)
 	if ents, derr := in.Scratch.Entries(); derr == nil {
