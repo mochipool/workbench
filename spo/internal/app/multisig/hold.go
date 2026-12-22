@@ -25,9 +25,12 @@ import (
 // checked like one that came directly, and only the recipient's own signed receipt
 // makes an item delivered.
 
-// maxAnswersPerPeer bounds the answers to one party that wait in the outbox. Over
-// it none is queued, and the party asks again.
-const maxAnswersPerPeer = 64
+// maxHoldWordsPerPeer bounds the answers to one party that wait in the outbox, and
+// the receipts for one: what makes them is chosen by that party and a holder, and an
+// envelope that is refused leaves no trace in the replay log. Over it none is
+// queued. A holder's answer is asked for again; without a receipt the sender goes on
+// reading "held, no word yet", and never "delivered".
+const maxHoldWordsPerPeer = 64
 
 // ItemHolder is a holder that an outbox item was given to. HeldAt is when the
 // holder's signed answer said that it holds it, zero while none did. Ended: it may
@@ -748,20 +751,24 @@ func (n Node) onHoldCarry(ctx context.Context, local ports.LocalIdentity, o port
 
 // queueHoldWord queues an answer or a receipt, in place of one about the same thing
 // that still waits.
+//
+// spec: SPO-Xmail-INV-024
 func (n Node) queueHoldWord(w ports.NamedWriter, local ports.LocalIdentity, to party.Party, body party.Body, about string, ttl time.Duration, now time.Time) error {
 	items, err := readOutbox(w)
 	if err != nil {
 		return err
 	}
-	typ, count := string(body.Type()), 0
+	typ, others := string(body.Type()), 0
 	items = slices.DeleteFunc(items, func(it OutItem) bool {
 		if it.To != hexFP(to.Fingerprint) || it.Type != typ || !it.waiting(now) {
 			return false
 		}
-		count++
+		if it.About != about {
+			others++
+		}
 		return it.About == about
 	})
-	if body.Type() == party.TypeHoldAnswer && count >= maxAnswersPerPeer {
+	if others >= maxHoldWordsPerPeer {
 		return nil
 	}
 	if err := writeJSON(w, outboxRef, items); err != nil {
