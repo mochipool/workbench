@@ -1407,3 +1407,2077 @@ Text that a chain, a provider, a peer or a file chose (anchor URLs, pool tickers
 ## Exit status
 
 `0` on success, `1` on any error. The message is on stderr, prefixed `spo:`. `spo tx status` and `--wait` use other non-zero codes for their outcomes, listed under [`tx status`](#tx-status-and---wait-after-a-submission). A check whose verdict is not OK (`pool opcert check`: FALSE or UNKNOWN) is an error, unlike upstream `04e`, which exits `0` after a FALSE verdict.
+
+## Command index
+
+Every command and flag of the release binary, written from the command tree (`go test ./cmd/spo -run TestCLIReference -update-reference` in `spo/`; a test fails when it is out of date). The sections above say what the commands do.
+
+<!-- BEGIN generated command index: do not edit -->
+
+### Flags of every command
+
+- `--accept-rollback`: open a workspace file that is older than its recorded state (a deliberate restore of an older backup); never saved, and a warning is printed when used
+- `--cold-passphrase-fd int`: read the cold-key passphrase (the sub-key of cold-role keys under the standard policy; not the workspace passphrase) from this inherited file descriptor instead of prompting
+- `--fido2-device string`: the FIDO2 authenticator to use (a device path as fido2-token -L prints it); default: the only one connected
+- `--fido2-pin-fd int`: read the authenticator PIN from this inherited file descriptor instead of prompting
+- `--new-cold-passphrase-fd int`: read the NEW cold-key passphrase of a rotation from this inherited file descriptor instead of prompting
+- `--passphrase-fd int`: read the workspace passphrase from this inherited file descriptor (trailing newline stripped) instead of prompting; there is no passphrase flag or variable
+- `--pin string`: with -C naming a sealed layout (a directory with heads/ and no workspace file): the pin of the layout, which is opened read-only and is never trusted by its directory alone: &lt;workspace id&gt;:layout:&lt;sequence&gt;:&lt;head hash&gt; (what "store convert --to-layout" printed) or &lt;workspace id&gt;:ck:&lt;checkpoint key hash&gt;[:&lt;minimum sequence&gt;]. Some commands have a --pin of their own
+- `--store string`: where the sealed workspace is, when not in the workspace directory: s3://bucket/prefix, or a directory (default: the variable SPO_STORE, then [store] location in spo.toml); the settings stay in the workspace directory
+- `--unlock string`: how to unlock the workspace: passphrase, fido2 (a daily authenticator), backend (a composite slot of a Vault or KMS factor AND its passphrase or authenticator) or recovery-composite (the recovery key typed at a prompt AND the second authenticator) (default: the passphrase when the workspace has a passphrase slot, else fido2)
+- `-C, --workspace string`: workspace directory (holds workspace.spo and spo.toml) (default `.`)
+
+#### `spo action`
+
+Governance actions: create action files, submit them
+
+#### `spo action create <kind> <return> --anchor-url URL [--anchor-hash HEX] [--anchor-unverified] [kind flags]`
+
+Write a governance action file (no transaction)
+
+- `--add-key stringArray`: update-committee: a member to add, 56-digit key hash (repeatable)
+- `--add-script stringArray`: update-committee: a member to add, 56-digit script hash (repeatable)
+- `--allow-cost-model-length-change`: parameter-change: accept a cost model with another number of values than the current one in the provider's parameters (a new Plutus version's model does); without it the command is refused
+- `--amount uint64`: treasury-withdrawal: the amount in lovelace
+- `--anchor-hash string`: blake2b-256 hash of the anchor document, 64 hex digits; when the document is fetched its own hash replaces this one
+- `--anchor-unverified`: go on although the anchor document was not checked against CIP-100/108/119 (this build has no verifier): the hash is recorded as given. A document that does not match its hash or its schema is accepted by the chain and may make the vote or proposal unreadable to the voters. The summary says the anchor was not checked
+- `--anchor-url string`: URL of the CIP-100 anchor document of the action (CIP-108) (https:// or ipfs://, at most 128 characters); needs --anchor-hash where the document cannot be fetched
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--constitution-hash string`: new-constitution: its blake2b-256 hash, 64 hex digits (replaced by the document's own hash where it is fetched)
+- `--constitution-url string`: new-constitution: the URL of the constitution document
+- `--cost-model-file string`: parameter-change: a JSON file {"PlutusV1": [...], "PlutusV2": [...], "PlutusV3": [...]} of the cost models to set (the languages in it)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--param stringArray`: parameter-change: NAME=VALUE (repeatable); the names are listed in the help of this command
+- `--remove-key stringArray`: update-committee: a member to remove, 56-digit key hash (repeatable)
+- `--remove-script stringArray`: update-committee: a member to remove, 56-digit script hash (repeatable)
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--term-epoch uint64`: update-committee: the epoch the terms of the added members end (default: the current epoch plus committeeMaxTermLength)
+- `--threshold string`: update-committee: the new committee threshold, a fraction (2/3) or a decimal (0.67)
+- `--to string`: treasury-withdrawal: the receiving stake address (default: the deposit-return address)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--version string`: hard-fork: the target protocol version, MAJOR or MAJOR.MINOR
+
+#### `spo action submit <payer> <action-file>... [--guardrails-script FILE] [--allow-unverified] [--message TEXT]... [--yes] [--transfer-file PATH]`
+
+Put governance action files on the chain in one transaction (pays the proposal deposits)
+
+- `--allow-cost-model-length-change`: parameter-change: accept a cost model with another number of values than the current one in the provider's parameters (a new Plutus version's model does); without it the command is refused
+- `--allow-unverified`: go on when the registration of the deposit-return stake address cannot be checked (no reader in this mode, or the source does not know the answer). A wrong answer only makes the ledger reject the transaction. The summary lists the check that was skipped
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
+- `--guardrails-script string`: the constitution's guardrails script, a PlutusScriptV3 .plutus file (default ./guardrails-script.plutus); read only when a proposal needs it
+- `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
+- `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
+- `--metadata-file stringArray`: attach a metadata file, .json or .cbor, as another label of the transaction's metadata (repeatable)
+- `--metadata-record stringArray`: attach a registration record of the workspace as metadata, by the name the registration command printed (NAME.calidus-registration.json or NAME.vote-registration.cbor; repeatable); no file is written
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+- `--yes`: approve without asking (the summary is still printed)
+
+#### `spo address <name|address> [--offline] [--transfer-file PATH]`
+
+Show the UTxOs, assets and rewards of an address
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+
+#### `spo asset`
+
+Mint and burn native assets, and show their records
+
+#### `spo asset burn <policy.asset> <amount> <payer> [--yes] [--transfer-file PATH]`
+
+Burn an amount of an asset under a stored policy
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
+- `--input stringArray`: spend exactly this UTxO, TXHASH#INDEX (repeatable)
+- `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
+- `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
+- `--metadata-file stringArray`: attach a metadata file, .json or .cbor, as another label of the transaction's metadata (repeatable)
+- `--metadata-record stringArray`: attach a registration record of the workspace as metadata, by the name the registration command printed (NAME.calidus-registration.json or NAME.vote-registration.cbor; repeatable); no file is written
+- `--no-wait`: do not wait for the transaction to be confirmed: the record stays pending until spo tx settle applies it (this command waits by default in light and online mode)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+- `--yes`: approve without asking (the summary is still printed)
+
+#### `spo asset meta`
+
+Token-registry metadata of an asset: generate the signed entry, check it against the registry
+
+#### `spo asset meta check <policy.asset|subject>`
+
+Compare the asset record with what the token registry serves
+
+#### `spo asset meta generate <policy.asset> [--set FIELD=VALUE]... [--out FILE]`
+
+Create or sign the token-registry entry (CIP-26) of an asset
+
+- `--out string`: write the signed public entry to this new file (for the registry pull request)
+- `--set stringArray`: set a field of the asset record before signing: metaName, metaDescription, metaDecimals, metaTicker, metaUrl, metaLogoPNG (repeatable)
+
+#### `spo asset mint <policy.asset> <amount> <payer> [--yes] [--transfer-file PATH]`
+
+Mint an amount of an asset under a stored policy
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
+- `--input stringArray`: spend exactly this UTxO, TXHASH#INDEX (repeatable)
+- `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
+- `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
+- `--metadata-file stringArray`: attach a metadata file, .json or .cbor, as another label of the transaction's metadata (repeatable)
+- `--metadata-record stringArray`: attach a registration record of the workspace as metadata, by the name the registration command printed (NAME.calidus-registration.json or NAME.vote-registration.cbor; repeatable); no file is written
+- `--no-wait`: do not wait for the transaction to be confirmed: the record stays pending until spo tx settle applies it (this command waits by default in light and online mode)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+- `--yes`: approve without asking (the summary is still printed)
+
+#### `spo asset settle [--dry-run] [--transfer-file PATH]`
+
+Apply the confirmed results of queued transactions (mints, burns, pool registrations and retirements) from the transfer file
+
+- `--accept-submitted`: TRUSTS THE SUBMIT ALONE: also apply updates whose transaction the file records as submitted but not as confirmed in a block
+- `--discard-unmatched`: drop pending updates whose transaction this transfer file does not know (use after clearing the queue)
+- `--dry-run`: show what would be applied or discarded, change nothing
+- `--transfer-file string`: offline transfer file (default: offlineTransfer.json in the workspace directory)
+
+#### `spo asset show <policy.asset>`
+
+Show the record of an asset: what was minted and burned
+
+#### `spo capabilities`
+
+List what this workspace's configuration can do, and what it cannot and why
+
+#### `spo catalyst`
+
+Project Catalyst voting keys and CIP-36 registration
+
+#### `spo catalyst key`
+
+Catalyst voting keys
+
+#### `spo catalyst key new <name> [--mnemonic-in-fd N] [--account N] [--index N]`
+
+Generate a Catalyst voting key from a mnemonic and print its public key
+
+- `--account uint32`: account number of the derivation path
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--hardware`: make the key on a hardware wallet (Ledger, Trezor or Keystone, as the device allows); only its public key and path are stored
+- `--index uint32`: address index of the derivation path
+- `--mnemonic-in-fd int`: derive the key from a mnemonic read from this file descriptor (never from the command line or the environment); without it a fresh 24-word phrase is generated, stored sealed and not shown
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo catalyst key qrcode <name> [--pin-fd N] [--yes]`
+
+Show the PIN-protected QR code of a voting key on the terminal for the Catalyst mobile app
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--pin-fd int`: read the four-digit PIN from this file descriptor (never from the command line)
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--yes`: answer the confirmation (the code is drawn on a terminal only; this flag does not change that)
+
+#### `spo catalyst register <stake-name> <rewards-address|name> --vote-key NAME[:WEIGHT]... [--nonce N] [--purpose N]`
+
+Sign a Catalyst (CIP-36) registration with the stake key and store the metadata
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--nonce uint64`: registration nonce (default: the current slot)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--purpose uint64`: voting purpose (0 is Catalyst)
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--vote-key stringArray`: a voting key to delegate to, NAME[:WEIGHT] (repeatable; weight defaults to 1)
+
+#### `spo committee`
+
+Constitutional committee member: keys, hot-key authorisation, status, resignation
+
+#### `spo committee authorize <cold> <hot> <payer> [--message TEXT]... [--yes]`
+
+Authorise a hot key for a committee cold key on the chain
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
+- `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
+- `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
+- `--metadata-file stringArray`: attach a metadata file, .json or .cbor, as another label of the transaction's metadata (repeatable)
+- `--metadata-record stringArray`: attach a registration record of the workspace as metadata, by the name the registration command printed (NAME.calidus-registration.json or NAME.vote-registration.cbor; repeatable); no file is written
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+- `--yes`: approve without asking (the summary is still printed)
+
+#### `spo committee keys`
+
+Committee member keys
+
+#### `spo committee keys generate-cold <name> [--mnemonic | --mnemonic-in-fd N] [--account N] [--index N]`
+
+Generate a committee cold key pair and its hash
+
+- `--account uint32`: account number of the derivation path (derived keys)
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--hardware`: make the key on a hardware wallet (Ledger, Trezor or Keystone, as the device allows); only its public key and path are stored
+- `--index uint32`: address index of the derivation path (derived keys)
+- `--mnemonic`: derive the key (CIP-1852) from a freshly generated 24-word mnemonic, stored sealed in the workspace and not shown
+- `--mnemonic-in-fd int`: derive the key from a mnemonic read from this file descriptor (never from the command line or the environment)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+
+#### `spo committee keys generate-hot <name> [--replace] [--mnemonic | --mnemonic-in-fd N] [--account N] [--index N]`
+
+Generate a committee hot key pair and its hash
+
+- `--account uint32`: account number of the derivation path (derived keys)
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--hardware`: make the key on a hardware wallet (Ledger, Trezor or Keystone, as the device allows); only its public key and path are stored
+- `--index uint32`: address index of the derivation path (derived keys)
+- `--mnemonic`: derive the key (CIP-1852) from a freshly generated 24-word mnemonic, stored sealed in the workspace and not shown
+- `--mnemonic-in-fd int`: derive the key from a mnemonic read from this file descriptor (never from the command line or the environment)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--replace`: replace an existing hot key and its files (the answer to upstream's prompt, which defaults to No)
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+
+#### `spo committee merge <name> --from DIR [--as NAME]`
+
+Declare a committee member of an upstream directory the same as one of this workspace
+
+- `--as string`: the name of the other committee member in the directory (default: &lt;name&gt;)
+- `--from string`: the upstream directory that holds the other committee member
+
+#### `spo committee rename <old> <new>`
+
+Give a committee member another name
+
+#### `spo committee resign <cold> <payer> [--anchor-url URL --anchor-hash HEX] [--anchor-unverified] [--message TEXT]... [--yes]`
+
+Resign a committee cold key on the chain
+
+- `--anchor-hash string`: blake2b-256 hash of the anchor document, 64 hex digits; when the document is fetched its own hash replaces this one
+- `--anchor-unverified`: go on although the anchor document was not checked against CIP-100/108/119 (this build has no verifier): the hash is recorded as given. A document that does not match its hash or its schema is accepted by the chain and may make the vote or proposal unreadable to the voters. The summary says the anchor was not checked
+- `--anchor-url string`: URL of the CIP-100 anchor document of the resignation (CIP-100) (https:// or ipfs://, at most 128 characters); needs --anchor-hash where the document cannot be fetched
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
+- `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
+- `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
+- `--metadata-file stringArray`: attach a metadata file, .json or .cbor, as another label of the transaction's metadata (repeatable)
+- `--metadata-record stringArray`: attach a registration record of the workspace as metadata, by the name the registration command printed (NAME.calidus-registration.json or NAME.vote-registration.cbor; repeatable); no file is written
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+- `--yes`: approve without asking (the summary is still printed)
+
+#### `spo committee status <name|hash|id>`
+
+What the chain says about a committee cold or hot credential
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+
+#### `spo completion`
+
+Generate the autocompletion script for the specified shell
+
+#### `spo completion bash`
+
+Generate the autocompletion script for bash
+
+- `--no-descriptions`: disable completion descriptions
+
+#### `spo completion fish`
+
+Generate the autocompletion script for fish
+
+- `--no-descriptions`: disable completion descriptions
+
+#### `spo completion powershell`
+
+Generate the autocompletion script for powershell
+
+- `--no-descriptions`: disable completion descriptions
+
+#### `spo completion zsh`
+
+Generate the autocompletion script for zsh
+
+- `--no-descriptions`: disable completion descriptions
+
+#### `spo drep`
+
+DReps: keys, register or update, status, retire
+
+#### `spo drep keys`
+
+DRep keys
+
+#### `spo drep keys generate <name> [--mnemonic | --mnemonic-in-fd N] [--account N] [--index N]`
+
+Generate the DRep key pair and its id
+
+- `--account uint32`: account number of the derivation path (derived keys)
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--hardware`: make the key on a hardware wallet (Ledger, Trezor or Keystone, as the device allows); only its public key and path are stored
+- `--index uint32`: address index of the derivation path (derived keys)
+- `--mnemonic`: derive the key (CIP-1852) from a freshly generated 24-word mnemonic, stored sealed in the workspace and not shown
+- `--mnemonic-in-fd int`: derive the key from a mnemonic read from this file descriptor (never from the command line or the environment)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+
+#### `spo drep merge <name> --from DIR [--as NAME]`
+
+Declare a DRep of an upstream directory the same as one of this workspace
+
+- `--as string`: the name of the other DRep in the directory (default: &lt;name&gt;)
+- `--from string`: the upstream directory that holds the other DRep
+
+#### `spo drep register <name> <payer> [--anchor-url URL --anchor-hash HEX] [--anchor-unverified] [--allow-anchor-clear] [--message TEXT]... [--yes] [--transfer-file PATH]`
+
+Register a DRep, or update its anchor (pays the DRep deposit on registration)
+
+- `--allow-anchor-clear`: let an update without an anchor replace the anchor the DRep has on chain with none
+- `--allow-unrestricted`: ask to let the hardware wallet sign in unrestricted mode, in which the device cannot check what a certificate or vote does for its own keys (a hardware key paying for a DRep or vote it does not own). The flag allows nothing by itself: you are asked to confirm at the terminal (default No), and --yes does not answer that question
+- `--anchor-hash string`: blake2b-256 hash of the anchor document, 64 hex digits; when the document is fetched its own hash replaces this one
+- `--anchor-unverified`: go on although the anchor document was not checked against CIP-100/108/119 (this build has no verifier): the hash is recorded as given. A document that does not match its hash or its schema is accepted by the chain and may make the vote or proposal unreadable to the voters. The summary says the anchor was not checked
+- `--anchor-url string`: URL of the CIP-100 anchor document of the DRep (CIP-119) (https:// or ipfs://, at most 128 characters); needs --anchor-hash where the document cannot be fetched
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
+- `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
+- `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
+- `--metadata-file stringArray`: attach a metadata file, .json or .cbor, as another label of the transaction's metadata (repeatable)
+- `--metadata-record stringArray`: attach a registration record of the workspace as metadata, by the name the registration command printed (NAME.calidus-registration.json or NAME.vote-registration.cbor; repeatable); no file is written
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+- `--yes`: approve without asking (the summary is still printed)
+
+#### `spo drep rename <old> <new>`
+
+Give a DRep another name
+
+#### `spo drep retire <name> <payer> [--single-source] [--message TEXT]... [--yes] [--transfer-file PATH]`
+
+Retire a DRep and reclaim its deposit
+
+- `--allow-unrestricted`: ask to let the hardware wallet sign in unrestricted mode, in which the device cannot check what a certificate or vote does for its own keys (a hardware key paying for a DRep or vote it does not own). The flag allows nothing by itself: you are asked to confirm at the terminal (default No), and --yes does not answer that question
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
+- `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
+- `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
+- `--metadata-file stringArray`: attach a metadata file, .json or .cbor, as another label of the transaction's metadata (repeatable)
+- `--metadata-record stringArray`: attach a registration record of the workspace as metadata, by the name the registration command printed (NAME.calidus-registration.json or NAME.vote-registration.cbor; repeatable); no file is written
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--single-source`: accept a read that rests on ONE chain source: the deposit a DRep refund is computed from, or the committee state a resignation rests on, with no second independent source to corroborate it. A false answer from one provider can cost the deposit. The summary says the read rested on a single source
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+- `--yes`: approve without asking (the summary is still printed)
+
+#### `spo drep status <name|id> [--anchor-unverified]`
+
+What the chain says about a DRep: registered, expired or not registered
+
+- `--anchor-unverified`: go on although the anchor document was not checked against CIP-100/108/119 (this build has no verifier): the hash is recorded as given. A document that does not match its hash or its schema is accepted by the chain and may make the vote or proposal unreadable to the voters. The summary says the anchor was not checked
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+
+#### `spo help [command]`
+
+Help about any command
+
+#### `spo inbox`
+
+What your peers sent you, and what waits for your decision
+
+#### `spo inbox delete ID...`
+
+Remove messages from the inbox
+
+#### `spo inbox import FILE|DIR... [--as coordinator|signer]`
+
+Read envelope files: what a peer sent, carried by hand
+
+- `--as string`: read the files as this role only: coordinator or signer (default: each file as what it is)
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--inbox string`: the inbox directory (default: [party] inbox in spo.toml, else party/inbox in the workspace)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--outbox string`: the outbox directory (default: [party] outbox in spo.toml, else party/outbox in the workspace)
+- `--own-snapshot string`: an offline snapshot (a transfer file) that YOU took on this machine, used as this signer's own view of the UTxOs. Never a file a coordinator or any other party sent: refused when it is in the sealed workspace, the party directories, a link, or not yours alone. Without it, light mode uses its own provider and offline mode has none
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo inbox list [--unread]`
+
+What your peers sent you, and what waits for your decision
+
+- `--unread`: leave out what you have read
+
+#### `spo inbox read ID [--keep-unread]`
+
+Read one message of the inbox
+
+- `--keep-unread`: leave it, or make it again, unread
+
+#### `spo init --network <mainnet|preprod|preview> [--mode online|light|offline]`
+
+Create a sealed workspace in the workspace directory
+
+- `--mode string`: online (a node socket: spo provider set node), light (Koios) or offline (no network, no sessions); asked at a terminal when not given (default `offline`)
+- `--network string`: mainnet, preprod or preview
+- `--policy string`: unlock policy: standard (passphrase and recovery key), hardware (FIDO2 authenticators; needs --fido2-device and --recovery-device) or strict (one authenticator, no recovery key) (default `standard`)
+- `--recovery-device string`: the second authenticator of the recovery composite (--policy hardware)
+- `--recovery-key-fd int`: write the recovery key to this inherited pipe or socket (never a file) instead of showing it (needs --passphrase-fd)
+- `--recovery-pin-fd int`: read the PIN of the recovery authenticator from this file descriptor
+- `--remove-unfinished`: confirm the removal of the unfinished workspace an interrupted `init --policy hardware\|strict` left (see the marker workspace.spo.init-pending)
+- `--yes`: answer yes to the provider confirmation (the statement is still printed)
+- `--yes-strict`: accept that a strict workspace has no recovery key
+
+#### `spo key`
+
+Signing keys kept in upstream's encrypted form
+
+#### `spo key convert <key> [--password-fd N]`
+
+Turn a key kept in upstream's encrypted form into a sealed signing key
+
+- `--password-fd int`: read the upstream password from this inherited file descriptor (trailing newline stripped); there is no password flag or variable
+
+#### `spo list`
+
+List what this workspace holds, by name: wallets, stake accounts, pools, DReps, parties
+
+#### `spo lost [--peer NAME]`
+
+Print what to do when this computer, or a peer's, is lost or stolen
+
+- `--peer string`: the peer whose device is lost
+
+#### `spo message NAME [TEXT]... [--file FILE] [--days N]`
+
+Send a text message to an enrolled party
+
+- `--days int`: how long it may wait for the peer, 1 to 30 days (default `30`)
+- `--file string`: read the text from this file
+
+#### `spo mode`
+
+The workspace's mode of operation
+
+#### `spo mode set <online|light|offline>`
+
+Change the mode in spo.toml
+
+#### `spo node`
+
+Deliver the hot node keys to a block producer
+
+#### `spo node export <pool> --recipient FILE --out DIR [--kes N] [--no-tpm-identity] [--reason TEXT]`
+
+Seal a pool's KES key, VRF key and operational certificate to a block producer (age ciphertext only)
+
+- `--kes int`: number of the KES key (default: the newest one that has a certificate)
+- `--no-tpm-identity`: record that the producer's identity is not held in a TPM-bound credential
+- `--out string`: directory for the three ciphertext files (new or empty)
+- `--reason string`: the reason, recorded in the audit log
+- `--recipient string`: file with the block producer's age X25519 public key (age1...)
+
+#### `spo offline`
+
+The air-gap transfer file: snapshot, queue, files
+
+#### `spo offline add <name> [--address ADDR] [--transfer-file PATH]`
+
+Add the chain state of a stored address to the transfer file
+
+- `--address string`: the address itself (bech32), when its keys are on the offline machine and this workspace does not hold it
+- `--transfer-file string`: offline transfer file (default: offlineTransfer.json in the workspace directory)
+
+#### `spo offline add-drep <name> <drep-id> [--transfer-file PATH]`
+
+Add the state of a DRep to the transfer file
+
+- `--transfer-file string`: offline transfer file (default: offlineTransfer.json in the workspace directory)
+
+#### `spo offline attach <file> [--name NAME] [--transfer-file PATH]`
+
+Attach a small file to the transfer file
+
+- `--name string`: store the file under this name (default: the file's name)
+- `--transfer-file string`: offline transfer file (default: offlineTransfer.json in the workspace directory)
+
+#### `spo offline clear transactions|history|files [--yes] [--transfer-file PATH]`
+
+Remove the queue, the history or the attached files from the transfer file
+
+- `--transfer-file string`: offline transfer file (default: offlineTransfer.json in the workspace directory)
+- `--yes`: do not ask before removing queued transactions or files
+
+#### `spo offline execute [N] [--yes] [--transfer-file PATH]`
+
+Submit the Nth queued transaction (default 1) through the chain provider
+
+- `--no-wait`: do not wait for the confirmation of an entry that carries a pending record update (this command waits for it by default): spo tx settle records the confirmation later
+- `--transfer-file string`: offline transfer file (default: offlineTransfer.json in the workspace directory)
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+- `--yes`: approve without asking (the summary is still printed)
+
+#### `spo offline extract [--dir DIR] [--overwrite] [--transfer-file PATH]`
+
+Write the attached files out of the transfer file
+
+- `--dir string`: directory to write into (default: extracted in the workspace)
+- `--overwrite`: replace files that already exist in the directory
+- `--transfer-file string`: offline transfer file (default: offlineTransfer.json in the workspace directory)
+
+#### `spo offline info [--transfer-file PATH]`
+
+Show what the transfer file holds
+
+- `--transfer-file string`: offline transfer file (default: offlineTransfer.json in the workspace directory)
+
+#### `spo offline new [--transfer-file PATH] [--yes]`
+
+Start a new transfer file from the chain's protocol parameters
+
+- `--transfer-file string`: offline transfer file (default: offlineTransfer.json in the workspace directory)
+- `--yes`: replace a file that holds queued transactions or files without asking
+
+#### `spo outbox`
+
+What you sent your peers, and whether they have it
+
+#### `spo outbox export DIR [--yes] [--resend-rotation]`
+
+Write EVERY waiting envelope as a file in DIR
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--resend-rotation`: write the rotation announcements that were already written again (valid for 7 days after the rotation)
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--yes`: write the envelopes of several recipients to one directory without asking
+
+#### `spo outbox list [--waiting]`
+
+What you sent your peers, and whether they have it
+
+- `--waiting`: only what still waits
+
+#### `spo outbox retry [ID]`
+
+Send something again: a file that was lost, or what a transport refused
+
+#### `spo party`
+
+Multi-party signing: identities, enrollment and signing requests
+
+#### `spo party approve ID`
+
+Review a signing request again, answer yes or no, and sign it
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--full`: show every input, output and metadata entry, unfolded (the default folds long lists and the metadata to their first entries). The summary block is bounded per category: a category beyond its bound is refused in the block and approve then needs --full
+- `--inbox string`: the inbox directory (default: [party] inbox in spo.toml, else party/inbox in the workspace)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--outbox string`: the outbox directory (default: [party] outbox in spo.toml, else party/outbox in the workspace)
+- `--own-snapshot string`: an offline snapshot (a transfer file) that YOU took on this machine, used as this signer's own view of the UTxOs. Never a file a coordinator or any other party sent: refused when it is in the sealed workspace, the party directories, a link, or not yours alone. Without it, light mode uses its own provider and offline mode has none
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo party bind (--key NAME [--role payment|stake] | --print --wallet HEX | --import --sign1 HEX --cose-key HEX) [--lifetime-days N]`
+
+Prove your wallet in advance: a wallet key signs that this device is yours
+
+- `--cose-key string`: with --import: the COSE_Key the wallet returned, hex
+- `--import`: import the external wallet's answer to the request printed last
+- `--key string`: the name of a payment or stake key of this workspace, in the vault or on the hardware wallet
+- `--lifetime-days int`: how long the binding is valid, 1 to 180 days (default 90)
+- `--print`: print the statement for an external wallet to sign (CIP-30 signData) and keep the request for ten minutes
+- `--role string`: the role of --key: payment or stake (default `payment`)
+- `--sign1 string`: with --import: the COSE_Sign1 the wallet returned, hex
+- `--wallet string`: with --print: the external wallet's key hash (56 hex) or address (hex) to sign for
+
+#### `spo party card`
+
+Link cards: meet a peer with one file each, and let your two devices reach each other
+
+#### `spo party card export FILE [--for NAME] [--stake-key NAME]... [--no-proof] [--new-address] [--overwrite]`
+
+Write this device's link card, to meet a peer
+
+- `--for string`: seal the card to this enrolled party
+- `--new-address`: choose this device's relay region again
+- `--no-proof`: leave the standing wallet proof out
+- `--overwrite`: replace FILE
+- `--stake-key stringArray`: share the public stake key of this stake account (repeatable)
+
+#### `spo party card import FILE`
+
+Import the link card of an enrolled party
+
+#### `spo party card list`
+
+Show with which enrolled parties link cards were exchanged
+
+#### `spo party challenge NAME [--hours N]`
+
+Ask a party to prove its wallet now, over a fresh random number
+
+- `--hours int`: how long the party has to answer, 1 to 24 (default `1`)
+
+#### `spo party connect COORDINATOR [--interactive]`
+
+Deprecated, use spo session or spo serve: connect to a coordinator whose invitation you hold
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--full`: show every input, output and metadata entry, unfolded (the default folds long lists and the metadata to their first entries). The summary block is bounded per category: a category beyond its bound is refused in the block and approve then needs --full
+- `--inbox string`: the inbox directory (default: [party] inbox in spo.toml, else party/inbox in the workspace)
+- `--interactive`: review and ask for approval here, as each request arrives (the same prompts as spo party approve)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--outbox string`: the outbox directory (default: [party] outbox in spo.toml, else party/outbox in the workspace)
+- `--own-snapshot string`: an offline snapshot (a transfer file) that YOU took on this machine, used as this signer's own view of the UTxOs. Never a file a coordinator or any other party sent: refused when it is in the sealed workspace, the party directories, a link, or not yours alone. Without it, light mode uses its own provider and offline mode has none
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo party cosign PAYLOAD --script FILE --key NAME [--role payment|stake]`
+
+Sign another member's proof of a shared wallet
+
+- `--key string`: a payment or stake key of this workspace that the script names
+- `--role string`: the role of --key: payment or stake (default `payment`)
+- `--script string`: your own copy of the wallet's native script
+
+#### `spo party enroll FILE --as NAME --role ROLE... [--key-role R]... [--pool P]... [--unscoped] [--binding BFILE]`
+
+Enroll another party from its identity document
+
+- `--as string`: the local name for this party (letters, digits, - and _)
+- `--binding string`: the party's wallet binding file, given with its document
+- `--key-role stringArray`: a key role this coordinator may ask for: stake, payment, pool-cold, drep, committee-cold, committee-hot, ... (repeatable)
+- `--pool stringArray`: a pool a request may be about, pool1... or 56 hexadecimal characters (repeatable)
+- `--role stringArray`: coordinator, signer or machine (repeatable)
+- `--unscoped`: also allow the parts of a body that name no pool: withdrawals, stake and vote delegations, DRep and committee certificates, and every payment-key request
+
+#### `spo party events [--noise] [--limit N]`
+
+Show the multi-party audit log
+
+- `--limit int`: show only the last N events
+- `--noise`: show the refusals that failed before the signature step
+
+#### `spo party export FILE [--binding BFILE] [--overwrite]`
+
+Write this workspace's public identity document
+
+- `--binding string`: also write this device's wallet binding to BFILE
+- `--overwrite`: replace FILE (and BFILE) if it exists
+
+#### `spo party hold`
+
+Keeper peers: let a party keep mail for another who is away
+
+#### `spo party hold allow HOLDER --for NAME [--yes]`
+
+Allow a party to hold the mail between you and another party
+
+- `--for string`: the party at the other end of the mail
+- `--yes`: do not ask (what the holder learns is still printed)
+
+#### `spo party hold deny HOLDER --for NAME`
+
+Take back what spo party hold allow gave
+
+- `--for string`: the party at the other end of the mail
+
+#### `spo party hold list`
+
+Who may hold your mail, for whom you hold, and what you hold now
+
+#### `spo party hold offer NAME NAME`
+
+Offer to hold the mail between two parties on this device
+
+#### `spo party hold withdraw NAME NAME`
+
+Stop holding the mail between two parties
+
+#### `spo party inbox`
+
+The older path of spo inbox import
+
+#### `spo party inbox import FILE|DIR... [--as coordinator|signer]`
+
+Read envelope files: what a peer sent, carried by hand
+
+- `--as string`: read the files as this role only: coordinator or signer (default: each file as what it is)
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--inbox string`: the inbox directory (default: [party] inbox in spo.toml, else party/inbox in the workspace)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--outbox string`: the outbox directory (default: [party] outbox in spo.toml, else party/outbox in the workspace)
+- `--own-snapshot string`: an offline snapshot (a transfer file) that YOU took on this machine, used as this signer's own view of the UTxOs. Never a file a coordinator or any other party sent: refused when it is in the sealed workspace, the party directories, a link, or not yours alone. Without it, light mode uses its own provider and offline mode has none
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo party init [--label TEXT] [--tailcat=false]`
+
+Create this workspace's party identity
+
+- `--label string`: the name peers see for this identity (default: the workspace directory's name)
+- `--tailcat`: make the tailcat node key that connecting to peers needs (default: yes in online and light mode, no in offline mode); --tailcat=false makes an identity for files only
+
+#### `spo party list [--handles]`
+
+List the enrolled parties and the wallets they have proven
+
+- `--handles`: look the ADA Handle of each proven address up at the chain provider
+
+#### `spo party outbox`
+
+The older path of spo outbox: export, retry, status
+
+#### `spo party outbox export DIR [--yes] [--resend-rotation]`
+
+Write EVERY waiting envelope as a file in DIR
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--resend-rotation`: write the rotation announcements that were already written again (valid for 7 days after the rotation)
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--yes`: write the envelopes of several recipients to one directory without asking
+
+#### `spo party outbox retry [ID]`
+
+Send something again: a file that was lost, or what a transport refused
+
+#### `spo party outbox status [--waiting]`
+
+What you sent your peers, and whether they have it
+
+- `--waiting`: only what still waits
+
+#### `spo party proof`
+
+Renew and withdraw wallet proofs after enrollment: send, accept, reject, revoke
+
+#### `spo party proof accept NAME [--binding BFILE]`
+
+Record a peer's newer wallet proof, after you confirm its fingerprint
+
+- `--binding string`: a wallet binding file (spo party export FILE --binding BFILE) instead of the one that was sent
+
+#### `spo party proof reject NAME`
+
+Drop a peer's newer wallet proof; the recorded one stays
+
+#### `spo party proof revoke (--key NAME [--role payment|stake] | --print --wallet HEX | --import --sign1 HEX --cose-key HEX) [--of NAME | --all-devices] [--to NAME]... [--yes]`
+
+Withdraw your wallet's word for a device, and tell the peers
+
+- `--all-devices`: every device this wallet key vouched for
+- `--cose-key string`: with --import: the COSE_Key the wallet returned, hex
+- `--import`: import the external wallet's answer to the request printed last
+- `--key string`: the name of a payment or stake key of this workspace, in the vault or on the hardware wallet
+- `--of string`: another device of yours, by the name you enrolled it under (default: this device)
+- `--print`: print the statement for an external wallet to sign (CIP-30 signData) and keep the request for ten minutes
+- `--role string`: the role of --key: payment or stake (default `payment`)
+- `--sign1 string`: with --import: the COSE_Sign1 the wallet returned, hex
+- `--to stringArray`: tell only this enrolled party (repeatable; default: every active one)
+- `--wallet string`: with --print: the external wallet's key hash (56 hex) or address (hex) to sign for
+- `--yes`: do not ask
+
+#### `spo party proof send [NAME]...`
+
+Send this device's wallet proof to the parties that enrolled it
+
+#### `spo party prove [NAME] [--key K [--role payment|stake]]... [--script FILE] [--address ADDR] [--print --wallet HEX | --import --sign1 HEX --cose-key HEX]`
+
+Answer a party that asked for a wallet proof
+
+- `--address string`: also show the peer this address of the wallet (bech32); it is needed for an ADA Handle to be found
+- `--cose-key stringArray`: with --import: the COSE_Key of the --sign1 in the same place, hex
+- `--import`: answer with signatures made elsewhere
+- `--key stringArray`: a payment or stake key of this workspace, in the vault or on the hardware wallet (repeatable with --script)
+- `--print`: print the text to sign, for the wallet's own software (CIP-30 signData) or a co-signer
+- `--role string`: the role of each --key: payment or stake (default `payment`)
+- `--script string`: the wallet is this script: a native script (JSON) or a Plutus script file
+- `--sign1 stringArray`: with --import: a COSE_Sign1, hex (repeatable with --script)
+- `--wallet string`: with --print: the external wallet's key hash (56 hex) or address (hex)
+- `--wallet-kind string`: with --import: say that the key is in software or on hardware; the peer sees it as your word
+- `--yes`: send an answer that does not prove the wallet without asking
+
+#### `spo party refuse ID [--reason TEXT]`
+
+Decline a signing request
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--inbox string`: the inbox directory (default: [party] inbox in spo.toml, else party/inbox in the workspace)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--outbox string`: the outbox directory (default: [party] outbox in spo.toml, else party/outbox in the workspace)
+- `--own-snapshot string`: an offline snapshot (a transfer file) that YOU took on this machine, used as this signer's own view of the UTxOs. Never a file a coordinator or any other party sent: refused when it is in the sealed workspace, the party directories, a link, or not yours alone. Without it, light mode uses its own provider and offline mode has none
+- `--reason string`: why, for your own log (never sent)
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo party request`
+
+Ask enrolled signers for signatures (coordinator)
+
+#### `spo party request export POOL [--out DIR] [--purpose TEXT] [--renew]`
+
+Write the signing requests of a pool registration's open collection as files
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--out string`: directory to write the request files to (default: the party outbox)
+- `--purpose string`: what this is for, as you tell the signer (a claim; the signer decodes the body itself)
+- `--renew`: send a new request for a slot that already has one outstanding
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo party request queue POOL [--purpose TEXT] [--renew]`
+
+Seal the signing requests of a pool registration into the outbox, for a session to deliver
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--purpose string`: what this is for, as you tell the signer (a claim; the signer decodes the body itself)
+- `--renew`: send a new request for a slot that already has one outstanding
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo party requests`
+
+List the signing requests waiting for a decision
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--inbox string`: the inbox directory (default: [party] inbox in spo.toml, else party/inbox in the workspace)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--outbox string`: the outbox directory (default: [party] outbox in spo.toml, else party/outbox in the workspace)
+- `--own-snapshot string`: an offline snapshot (a transfer file) that YOU took on this machine, used as this signer's own view of the UTxOs. Never a file a coordinator or any other party sent: refused when it is in the sealed workspace, the party directories, a link, or not yours alone. Without it, light mode uses its own provider and offline mode has none
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo party review ID`
+
+Show a signing request in full: what the transaction does and whose money moves
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--full`: show every input, output and metadata entry, unfolded (the default folds long lists and the metadata to their first entries). The summary block is bounded per category: a category beyond its bound is refused in the block and approve then needs --full
+- `--inbox string`: the inbox directory (default: [party] inbox in spo.toml, else party/inbox in the workspace)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--outbox string`: the outbox directory (default: [party] outbox in spo.toml, else party/outbox in the workspace)
+- `--own-snapshot string`: an offline snapshot (a transfer file) that YOU took on this machine, used as this signer's own view of the UTxOs. Never a file a coordinator or any other party sent: refused when it is in the sealed workspace, the party directories, a link, or not yours alone. Without it, light mode uses its own provider and offline mode has none
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo party revoke NAME`
+
+Revoke an enrolled party
+
+- `--yes`: do not ask
+
+#### `spo party rotate [--label TEXT] [--tailcat] [--link] [--yes]`
+
+Replace this workspace's party identity and announce the new one to the enrolled parties
+
+- `--label string`: the label peers see for the new identity (default: the old label)
+- `--link`: first hand the announcement to the peers that are online, over the peer link
+- `--tailcat`: add the tailcat node key to an identity that has none, so that this device can open sessions
+- `--yes`: do not ask whether to replace the identity
+
+#### `spo party rotation`
+
+Announcements that an enrolled party replaced its identity: list, accept, reject
+
+#### `spo party rotation accept NAME [--binding BFILE]`
+
+Replace an enrolled party's identity by the one it announced, after you confirm the new fingerprint
+
+- `--binding string`: the new identity's wallet binding file
+
+#### `spo party rotation list`
+
+List the announcements that wait for your confirmation
+
+#### `spo party rotation reject NAME`
+
+Drop an announcement; the enrollment stays as it is
+
+#### `spo party scope NAME --key-role R... [--pool P]... [--unscoped]`
+
+Change what an enrolled coordinator may ask of this machine
+
+- `--key-role stringArray`: a key role this coordinator may ask for: stake, payment, pool-cold, drep, committee-cold, committee-hot, ... (repeatable)
+- `--pool stringArray`: a pool a request may be about, pool1... or 56 hexadecimal characters (repeatable)
+- `--unscoped`: also allow the parts of a body that name no pool: withdrawals, stake and vote delegations, DRep and committee certificates, and every payment-key request
+
+#### `spo party serve [--invite NAME]... [--outbox DIR]`
+
+Deprecated, use spo session or spo serve: serve requests to signers that hold an invitation
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--invite stringArray`: write an invitation (the sealed tailcat address) for this enrolled signer (repeatable)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--outbox string`: where invitations are written (default: [party] outbox, else party/outbox in the workspace)
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo party show [NAME] [--handles]`
+
+Show this workspace's party identity, or what is known of a party and its wallet
+
+- `--handles`: look the ADA Handle of the proven address up at the chain provider
+
+#### `spo policy`
+
+Native asset minting policies
+
+#### `spo policy merge <name> --from DIR [--as NAME]`
+
+Declare a policy of an upstream directory the same as one of this workspace
+
+- `--as string`: the name of the other policy in the directory (default: &lt;name&gt;)
+- `--from string`: the upstream directory that holds the other policy
+
+#### `spo policy new <name> [--lifetime SLOTS]`
+
+Create a minting policy: a key, the script that requires its signature, the policy id
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--hardware`: make the key on a hardware wallet (Ledger, Trezor or Keystone, as the device allows); only its public key and path are stored
+- `--lifetime uint64`: make the policy expire this many slots from now (default: never)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo policy rename <old> <new>`
+
+Give a policy another name
+
+#### `spo poll`
+
+SPO polls (CIP-94): show, answer, submit
+
+#### `spo poll answer <txhash> [--option N] [--out FILE] [--yes]`
+
+Write the answer metadata file for one option of a poll
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--option int`: the option number to answer (default: asked)
+- `--out string`: file to write (default spopoll_&lt;hash&gt;.cbor)
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--yes`: answer yes to the confirmation of the option
+
+#### `spo poll show <txhash>`
+
+Show the question and numbered options of the poll a transaction published
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo poll submit <payer> <destination> <amount> <pool> [--poll TXHASH [--option N] | --metadata-file ANSWER] [--yes]`
+
+Send a poll answer: a payment that carries it and that the pool's cold key co-signs
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
+- `--input stringArray`: spend exactly this UTxO, TXHASH#INDEX (repeatable)
+- `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
+- `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
+- `--metadata-file stringArray`: attach a metadata file, .json or .cbor, as another label of the transaction's metadata (repeatable)
+- `--metadata-record stringArray`: attach a registration record of the workspace as metadata, by the name the registration command printed (NAME.calidus-registration.json or NAME.vote-registration.cbor; repeatable); no file is written
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--only-utxo-with-asset stringArray`: spend only UTxOs that hold this asset: a policy id, or a policy id and the asset name in hex (repeatable)
+- `--option int`: the option number to answer with --poll (default: asked)
+- `--poll string`: build the answer here for the poll published by this transaction
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--skip-utxo-with-asset stringArray`: never spend UTxOs that hold this asset: a policy id, or a policy id and the asset name in hex (repeatable)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--utxo-limit string`: spend at most this many UTxOs of the source
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+- `--yes`: approve the transaction without asking (the summary is still printed)
+
+#### `spo pool`
+
+Pool keys, certificates and registration
+
+#### `spo pool bls`
+
+Pool BLS keys (testnet only)
+
+#### `spo pool bls generate <pool>`
+
+Generate the BLS key pair a pool registration needs from protocol version 12 (testnet only)
+
+#### `spo pool calidus`
+
+The Calidus pool key (CIP-151): generate it, register it, look it up
+
+#### `spo pool calidus new <name> [--mnemonic-in-fd N] [--account N] [--index N]`
+
+Generate a Calidus key from a mnemonic and print its id
+
+- `--account uint32`: account number of the derivation path
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--hardware`: make the key on a hardware wallet (Ledger, Trezor or Keystone, as the device allows); only its public key and path are stored
+- `--index uint32`: address index of the derivation path
+- `--mnemonic-in-fd int`: derive the key from a mnemonic read from this file descriptor (never from the command line or the environment); without it a fresh 24-word phrase is generated, stored sealed and not shown
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo pool calidus register-metadata <calidus-name> <pool> [--nonce N] [--yes]`
+
+Sign the Calidus registration with the pool cold key and store the metadata
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--nonce uint64`: registration nonce (default: the current slot)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--yes`: continue to the hardware wallet without asking (only when the cold key is on a device)
+
+#### `spo pool calidus sign <calidus-name> <text>`
+
+Sign a text with the Calidus key
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo pool calidus status <calidus-id|public-key|pool|name|all>`
+
+List the Calidus keys registered on chain for a pool or a key
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo pool cert`
+
+The pool registration certificate
+
+#### `spo pool cert generate <pool> [--raise-cost] [--accept-ticker] [--protection-key-fd N]`
+
+Make the pool metadata, the pool id files and the registration certificate from the descriptor
+
+- `--accept-ticker`: accept the ticker with disallowed characters replaced by _
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--protection-key-fd int`: read the registration protection key from this inherited file descriptor
+- `--raise-cost`: raise poolCost to the protocol's minimum pool cost when it is below it
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+
+#### `spo pool descriptor`
+
+The pool descriptor (&lt;pool&gt;.pool.json): new, show, set
+
+#### `spo pool descriptor new <pool>`
+
+Write a template pool descriptor into the workspace
+
+- `--cost string`: fixed cost per epoch, in lovelace
+- `--extended-meta-url string`: URL of the extended metadata (empty for none)
+- `--margin string`: margin, a decimal from 0.00 to 1.00
+- `--meta-description string`: metadata description (at most 255 characters)
+- `--meta-homepage string`: metadata homepage URL
+- `--meta-name string`: metadata name (at most 50 characters)
+- `--meta-ticker string`: metadata ticker (3 to 5 letters or digits)
+- `--meta-url string`: URL where &lt;pool&gt;.metadata.json will be published (at most 128 characters)
+- `--owner stringArray`: owner stake account NAME or NAME:WITNESS, witness "local" or "external" (repeatable)
+- `--pledge string`: pledge, in lovelace
+- `--relay stringArray`: relay TYPE:ENTRY:PORT (repeatable)
+- `--reward string`: name of the reward account
+
+#### `spo pool descriptor set <pool> KEY=VALUE...`
+
+Change operator fields of the pool descriptor
+
+#### `spo pool descriptor show <pool>`
+
+Print the pool descriptor (without the registration protection key)
+
+#### `spo pool export-info <pool-id> <file> [--attach] [--transfer-file PATH]`
+
+Write a pool's public registration data to a file, for an offline import
+
+- `--attach`: also add the file to the offline transfer file
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+
+#### `spo pool export-key <pool> <file>`
+
+Write the PUBLIC cold key of a pool, for the computer that builds its registration
+
+- `--overwrite`: replace the file
+
+#### `spo pool import <name> <pool-id|info.json> [--cold FILE] [--vrf FILE] [--account NAME:PAYMENT_SKEY:STAKE_SKEY]... [--dry-run] [--continue] [--accept-metadata-mismatch] [--transfer-file PATH]`
+
+Bring a pool that was set up elsewhere into the workspace, from the chain or an info file
+
+- `--accept-metadata-mismatch`: take published metadata that does not hash to the registered hash (default: show both hashes and ask, default No)
+- `--account stringArray`: an owner or rewards account's keys: NAME:PAYMENT_SKEY or NAME:PAYMENT_SKEY:STAKE_SKEY, files (repeatable)
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--cold string`: the pool's cold signing key file (node.skey)
+- `--continue`: go on when other artefacts of the pool already exist (adds to them; the descriptor is never replaced)
+- `--dry-run`: check everything and print what would be imported; write nothing
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--single-source`: go on when the pool's registration data rests on ONE provider (no second provider reads pools, or it does not answer); recorded in the audit log. A disagreement between two providers is never overridden
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--vrf string`: the pool's VRF signing key file (vrf.skey)
+- `--yes`: confirm the data shown (reward address, owners, margin, cost, pledge, relays) without asking
+
+#### `spo pool import-key <pool> <file>`
+
+Take in the PUBLIC cold key of a pool whose cold key is on another computer
+
+#### `spo pool kes`
+
+KES key rotation
+
+#### `spo pool kes generate <pool>`
+
+Generate the KES key pair for the next operational certificate
+
+#### `spo pool keys`
+
+Pool cold keys
+
+#### `spo pool keys generate <pool> [--hardware [--index N]]`
+
+Generate the cold key pair and the operational certificate issue counter
+
+- `--hardware`: make the key on a hardware wallet (Ledger, Trezor or Keystone, as the device allows); only its public key and path are stored
+- `--index uint32`: index of the hardware derivation path
+
+#### `spo pool merge <name> --from DIR [--as NAME]`
+
+Declare a pool of an upstream directory the same as one of this workspace
+
+- `--as string`: the name of the other pool in the directory (default: &lt;name&gt;)
+- `--from string`: the upstream directory that holds the other pool
+
+#### `spo pool metadata`
+
+The pool metadata to publish
+
+#### `spo pool metadata show <pool> [--extended]`
+
+Print &lt;pool&gt;.metadata.json (or the extended metadata) for publishing at poolMetaUrl
+
+- `--extended`: the extended metadata instead
+
+#### `spo pool opcert`
+
+Operational certificates
+
+#### `spo pool opcert check [<pool>] [--next] [--opcert-file FILE] [--number N]`
+
+Check an operational certificate against the chain
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--next`: check that the counter is the chain's plus one (a certificate about to be installed)
+- `--number int`: check the stored certificate with this number (default: the newest)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--opcert-file string`: check this certificate file instead of a stored one
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--single-source`: go on when a second provider is not configured (issue requires this) or does not answer; the counter then rests on ONE source and the acknowledgement is recorded in the audit log. A disagreement between two sources, including one that differs by one, is never overridden
+
+#### `spo pool opcert counter <pool|pool-id>`
+
+Show the operational certificate counter of a pool on the chain
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--single-source`: go on when a second provider is not configured (issue requires this) or does not answer; the counter then rests on ONE source and the acknowledgement is recorded in the audit log. A disagreement between two sources, including one that differs by one, is never overridden
+
+#### `spo pool opcert issue <pool>`
+
+Issue the operational certificate for the waiting KES key
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--counter uint64`: issue with this counter instead of the stored one (also creates a missing counter file)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--single-source`: go on when a second provider is not configured (issue requires this) or does not answer; the counter then rests on ONE source and the acknowledgement is recorded in the audit log. A disagreement between two sources, including one that differs by one, is never overridden
+
+#### `spo pool opcert new-counter <pool>`
+
+Create the issue counter of a pool that has none
+
+- `--value uint64`: the next issue number
+
+#### `spo pool register <pool> <payer> [--first-registration] [--type REG|REREG] [--allow-unverified] [--single-source] [--allow-pending] [--valid-for 3d] [--message TEXT]...`
+
+Register or update a pool: one transaction, signed by the cold key, the payer and every owner
+
+- `--allow-pending`: leave the slots of signers that are not in this workspace open, write their witness transfer files and exit 0 while waiting
+- `--allow-unverified`: go on when the chain could not say whether the pool is registered: the type then comes from the descriptor. A wrong type only makes the ledger reject the transaction. The summary lists every check that was skipped
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
+- `--first-registration`: you say that this pool was never registered. Asked for when no chain source can say it (Koios cannot); refused when one, or the descriptor, says that it was
+- `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
+- `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
+- `--metadata-file stringArray`: attach a metadata file, .json or .cbor, as another label of the transaction's metadata (repeatable)
+- `--metadata-record stringArray`: attach a registration record of the workspace as metadata, by the name the registration command printed (NAME.calidus-registration.json or NAME.vote-registration.cbor; repeatable); no file is written
+- `--no-wait`: do not wait for the transaction to be confirmed: the record stays pending until spo tx settle applies it (this command waits by default in light and online mode)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--single-source`: accept a registration state that rests on ONE chain source. A false answer decides wrongly between registration and re-registration. The summary says so
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--type string`: force the registration type: REG (first registration, pays the deposit) or REREG (re-registration)
+- `--valid-for string`: how long the transaction is valid, for example 36h or 3d, at most 7d (default: 100000 slots, about 27h)
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+- `--yes`: not accepted: this command is always asked
+
+#### `spo pool rename <old> <new>`
+
+Give a pool another name
+
+#### `spo pool retire <pool> <payer> [--message TEXT]...`
+
+Send the retirement certificate: one transaction, signed by the payer and the pool cold key
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
+- `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
+- `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
+- `--metadata-file stringArray`: attach a metadata file, .json or .cbor, as another label of the transaction's metadata (repeatable)
+- `--metadata-record stringArray`: attach a registration record of the workspace as metadata, by the name the registration command printed (NAME.calidus-registration.json or NAME.vote-registration.cbor; repeatable); no file is written
+- `--no-wait`: do not wait for the transaction to be confirmed: the record stays pending until spo tx settle applies it (this command waits by default in light and online mode)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+- `--yes`: not accepted: this command is always asked
+
+#### `spo pool retire-cert <pool> [--epoch N]`
+
+Make the retirement certificate of a pool (no transaction)
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--epoch uint64`: retire at this epoch (default: the next one)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+
+#### `spo pool status <pool|pool-id>`
+
+Is the pool registered on the chain? (the facts, with their source)
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+
+#### `spo pool vrf`
+
+Pool VRF keys
+
+#### `spo pool vrf generate <pool>`
+
+Generate the VRF key pair
+
+#### `spo pool witness`
+
+Witnesses of an open registration: export, sign, import, status, info, assign, clear
+
+#### `spo pool witness assign <pool> <owner> <party|external>`
+
+Change who is asked for the open signature of an owner
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo pool witness clear <pool> [--yes]`
+
+Discard the open witness collection of a pool
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--yes`: answer yes to the question
+
+#### `spo pool witness export <pool> <slot> <file>`
+
+Write the witness transfer file of an open slot, for its signer to sign
+
+- `--overwrite`: replace the file
+
+#### `spo pool witness import <pool> <file> [--overwrite]`
+
+Take a signed witness transfer file into the open collection
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--overwrite`: replace a witness the slot already holds
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo pool witness info <pool>`
+
+Report the witness collection of a pool: state, window and which slots are signed
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo pool witness sign <file> --key NAME`
+
+Sign a witness transfer file with a stored staking key or a pool cold key (on the signer's machine)
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--key string`: the stored staking key that signs (NAME or NAME.staking), POOL.node for the cold key of a pool, or the name of the paying key
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo pool witness status <pool>`
+
+Show the open witness collection: state, expiry and which slots are signed
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo provider`
+
+Chain provider settings
+
+#### `spo provider order <node|koios|ogmios>...`
+
+Set the order of preference among the configured providers
+
+#### `spo provider set koios [--url URL]
+  spo provider set demeter --url URL
+  spo provider set ogmios --url URL
+  spo provider set node <socket path | tcp://host:port> [--timeout-seconds N]`
+
+Name a chain provider of this workspace
+
+- `--timeout-seconds int`: node only: bound each operation against the node (default 30)
+- `--url string`: endpoint (koios: default the network's public API; demeter, ogmios: required)
+- `--yes`: answer yes to the confirmation (the statement is still printed)
+
+#### `spo provider token`
+
+API tokens of chain providers
+
+#### `spo provider token clear <koios|demeter|ogmios>`
+
+Remove a stored provider API token
+
+#### `spo provider token set <koios|demeter|ogmios> [--token-fd N]`
+
+Store a provider's API token in the sealed workspace
+
+- `--token-fd int`: read the token from this inherited file descriptor
+
+#### `spo serve`
+
+Stay reachable for your peers with nobody at the keyboard (service mode)
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--check`: check the settings and that the workspace is in reach, then exit; nothing is unlocked, changed or served
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--own-snapshot string`: an offline snapshot that YOU took on this machine, as this signer's own view of the UTxOs (as for spo party review). Without it, light mode uses its own provider; with neither, a signing request that arrives is refused, because a network peer must not make you sign blind
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo session`
+
+Meet your peers now: show who is online, deliver the outbox, receive the inbox
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--own-snapshot string`: an offline snapshot that YOU took on this machine, as this signer's own view of the UTxOs (as for spo party review). Without it, light mode uses its own provider; with neither, a signing request that arrives is refused, because a network peer must not make you sign blind
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo stake`
+
+Stake addresses: register, delegate, vote-delegate, deregister, status
+
+#### `spo stake delegate <delegator-name> <pool-id|pool-name> [--payer NAME] [--message TEXT]... [--yes] [--allow-unverified] [--single-source]
+  spo stake delegate <delegator-name> --stored-cert [--payer NAME] ...`
+
+Delegate a stake account to a pool
+
+- `--allow-unverified`: go on when a chain check cannot be made (no reader in this mode, or the source does not know the answer): the stake address registration state, the pool or DRep registration. A wrong answer only makes the ledger reject the transaction. The summary lists every check that was skipped
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
+- `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
+- `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
+- `--metadata-file stringArray`: attach a metadata file, .json or .cbor, as another label of the transaction's metadata (repeatable)
+- `--metadata-record stringArray`: attach a registration record of the workspace as metadata, by the name the registration command printed (NAME.calidus-registration.json or NAME.vote-registration.cbor; repeatable); no file is written
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--payer string`: name of the stored address that pays the fee
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--single-source`: accept a read that rests on ONE chain source: the reward balance, the deposit or the pool registration, with no second independent source to corroborate it. A false answer from one provider can cost the deposit or the rewards. The summary says the read rested on a single source
+- `--stored-cert`: use the stored &lt;delegator-name&gt;.deleg.cert (made by spo stake delegation-cert) instead of making one
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+- `--yes`: approve without asking (the summary is still printed)
+
+#### `spo stake delegation-cert <pool-id|pool-name> <delegator-name>`
+
+Make the pool delegation certificate of a stake account (no chain, no transaction)
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo stake deregister <stake-name> <payer-name> [--message TEXT]... [--yes] [--single-source] [--transfer-file PATH]`
+
+Deregister a stake address and take back the key deposit
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
+- `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
+- `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
+- `--metadata-file stringArray`: attach a metadata file, .json or .cbor, as another label of the transaction's metadata (repeatable)
+- `--metadata-record stringArray`: attach a registration record of the workspace as metadata, by the name the registration command printed (NAME.calidus-registration.json or NAME.vote-registration.cbor; repeatable); no file is written
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--single-source`: accept a read that rests on ONE chain source: the reward balance, the deposit or the pool registration, with no second independent source to corroborate it. A false answer from one provider can cost the deposit or the rewards. The summary says the read rested on a single source
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+- `--yes`: approve without asking (the summary is still printed)
+
+#### `spo stake export-key <name> <file>`
+
+Write the PUBLIC stake key of an account, to give to another operator
+
+- `--overwrite`: replace the file
+
+#### `spo stake import-key <name> <file>`
+
+Take in the PUBLIC stake key of an owner who signs on another device
+
+#### `spo stake register <stake-name> <payer-name> [--message TEXT]... [--yes] [--allow-unverified] [--transfer-file PATH]`
+
+Register a stake address on the chain (pays the key deposit)
+
+- `--allow-unverified`: go on when a chain check cannot be made (no reader in this mode, or the source does not know the answer): the stake address registration state, the pool or DRep registration. A wrong answer only makes the ledger reject the transaction. The summary lists every check that was skipped
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
+- `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
+- `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
+- `--metadata-file stringArray`: attach a metadata file, .json or .cbor, as another label of the transaction's metadata (repeatable)
+- `--metadata-record stringArray`: attach a registration record of the workspace as metadata, by the name the registration command printed (NAME.calidus-registration.json or NAME.vote-registration.cbor; repeatable); no file is written
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+- `--yes`: approve without asking (the summary is still printed)
+
+#### `spo stake status <stake-name|stake-address> [--transfer-file PATH]`
+
+Show the on-chain state of a stake address
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+
+#### `spo stake vote-delegate <delegator-name> <drep-id|always-abstain|always-no-confidence> [--payer NAME] [--message TEXT]... [--yes] [--allow-unverified]
+  spo stake vote-delegate <delegator-name> --stored-cert [--payer NAME] ...`
+
+Delegate the votes of a stake account to a DRep or a predefined choice
+
+- `--allow-unverified`: go on when a chain check cannot be made (no reader in this mode, or the source does not know the answer): the stake address registration state, the pool or DRep registration. A wrong answer only makes the ledger reject the transaction. The summary lists every check that was skipped
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
+- `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
+- `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
+- `--metadata-file stringArray`: attach a metadata file, .json or .cbor, as another label of the transaction's metadata (repeatable)
+- `--metadata-record stringArray`: attach a registration record of the workspace as metadata, by the name the registration command printed (NAME.calidus-registration.json or NAME.vote-registration.cbor; repeatable); no file is written
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--payer string`: name of the stored address that pays the fee
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--stored-cert`: use the stored &lt;delegator-name&gt;.vote-deleg.cert (made by spo stake vote-delegation-cert) instead of making one
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+- `--yes`: approve without asking (the summary is still printed)
+
+#### `spo stake vote-delegation-cert <drep-id|always-abstain|always-no-confidence> <delegator-name>`
+
+Make the vote delegation certificate of a stake account (no transaction)
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo store`
+
+Check, back up and manage the sealed workspace
+
+#### `spo store attach <location> [--network <name>]`
+
+Set this computer up for a workspace that is kept elsewhere
+
+- `--device string`: a name for this computer that others see while it holds the workspace (1 to 32 of A-Z a-z 0-9 . _ -); none is sent unless given
+- `--head string`: SEQUENCE:MAC of a state you know; one that does not contain it is refused
+- `--mode string`: mode for a new spo.toml: offline, light or online (light needs a provider; set it afterwards) (default `offline`)
+- `--network string`: network for a new spo.toml when the directory has none
+
+#### `spo store backup [<dest>] [--sink <URL>]`
+
+Write a consistent copy of the workspace, then verify the copy
+
+- `--checkpoint-device string`: the checkpoint authenticator (a device path as fido2-token -L prints it); default: the only one connected
+- `--checkpoint-pin-fd int`: read the PIN of the checkpoint authenticator from this inherited file descriptor instead of prompting
+- `--no-checkpoint`: do not sign a checkpoint although the workspace has a checkpoint key
+- `--sink string`: send the verified backup to a sink: s3://bucket/prefix or dir:/absolute/path (instead of &lt;dest&gt;)
+
+#### `spo store backups --sink <URL> [--pin PIN] [--below SEQ]`
+
+List the backups of this workspace in a sink
+
+- `--below uint64`: list only backups below this head sequence (start below the ones already looked at)
+- `--pin string`: the long-lived pin &lt;workspace id&gt;:ck:&lt;checkpoint key hash&gt;: also verify the checkpoints against it
+- `--sink string`: the sink: s3://bucket/prefix or dir:/absolute/path
+
+#### `spo store convert (--to-layout DIR | --from-layout DIR --pin PIN [--at SEQ]) [--no-checkpoint] [--checkpoint-device DEV --checkpoint-pin-fd N] [--force] [--network N]`
+
+Convert between the workspace and a sealed, padded object layout in a directory (ADR 0012 stage 3)
+
+- `--accept-lower-counters`: go on although the counters of the workspace being replaced cannot be fully read because its file is unusable (it does not parse, fails verification, or is older than its head file): the restored workspace may hold LOWER operational certificate and KES counters. Never honoured for a credential problem, and what can be read is still carried
+- `--adopt-layout`: trust an existing layout in DIR that this machine has no pin for (see the how-to); needed only when the workspace has no checkpoint key that verifies every head
+- `--allow-older`: allow a backup that is older than the workspace or has diverged from it (discards the changes made since; the operational certificate and KES counters of the workspace are carried forward, never lowered)
+- `--allow-other-workspace`: DANGEROUS: allow a backup of a different workspace to replace this one; the current workspace and everything in it is lost (needs --force)
+- `--allow-weaker-policy`: allow a backup with a weaker unlock policy than the workspace's; needs --force and the current recovery credential
+- `--at uint64`: with --from-layout: use this head instead of the newest one that verifies (it must satisfy the pin)
+- `--checkpoint-device string`: the checkpoint authenticator (a device path as fido2-token -L prints it); default: the only one connected
+- `--checkpoint-pin-fd int`: read the PIN of the checkpoint authenticator from this inherited file descriptor instead of prompting
+- `--current-recovery-device string`: the authenticator of the CURRENT recovery composite (hardware workspace, with --allow-weaker-policy)
+- `--force`: replace an existing workspace
+- `--from-layout string`: import the sealed layout in this local directory (an absolute or relative path, or dir:/absolute/path) as the workspace; needs --pin
+- `--network string`: network for a new spo.toml when the directory has none
+- `--no-checkpoint`: do not sign the head although the workspace has a checkpoint key
+- `--pin string`: with --from-layout: the pin of the layout: &lt;workspace id&gt;:layout:&lt;sequence&gt;:&lt;head hash&gt; (what --to-layout printed), &lt;workspace id&gt;:ck:&lt;checkpoint key hash&gt;[:&lt;minimum sequence&gt;], or local (the pin this machine keeps for a layout it exported)
+- `--recovery-key-in-fd int`: read the CURRENT workspace's recovery key from this inherited file descriptor instead of prompting (with --allow-weaker-policy)
+- `--recovery-pin-fd int`: read the PIN of the current recovery authenticator from this file descriptor (with --allow-weaker-policy under hardware)
+- `--to-layout string`: the local directory to write the sealed layout to (an absolute or relative path, or dir:/absolute/path)
+
+#### `spo store location`
+
+Show where the workspace's sealed state is, who holds it, and what this computer keeps
+
+#### `spo store move <location> [--device NAME] [--yes]`
+
+Move the workspace to another location, and leave one copy in use
+
+- `--device string`: a name for this computer that others see while it holds the workspace (1 to 32 of A-Z a-z 0-9 . _ -); none is sent unless given
+- `--yes`: do not ask for confirmation
+
+#### `spo store passphrase`
+
+The workspace passphrase
+
+#### `spo store passphrase change [--old-passphrase-fd N] [--new-passphrase-fd N] [--recovery-key-in-fd N]`
+
+Replace the passphrase; the recovery key stays and must be presented
+
+- `--new-passphrase-fd int`: read the new passphrase from this inherited file descriptor
+- `--old-passphrase-fd int`: read the OLD passphrase, typed again, from this inherited file descriptor instead of prompting (it is a second reading, apart from --passphrase-fd)
+- `--recovery-key-in-fd int`: read the CURRENT recovery key from this inherited file descriptor instead of prompting
+
+#### `spo store purge-retired [--dry-run]`
+
+Delete the records the removed relay client left in the workspace
+
+- `--dry-run`: list the records and change nothing
+
+#### `spo store recover [--recovery-key-in-fd N] [--new-passphrase-fd N] [--recovery-key-fd N]`
+
+Open the workspace with the recovery key when the passphrase is lost
+
+- `--leave-unreachable stringSlice`: accept leaving this cold record (KIND/LABEL, as the refusal names it) under its old cold factor when it cannot be re-established; repeat per record
+- `--new-passphrase-fd int`: read the new passphrase from this inherited file descriptor
+- `--recovery-key-fd int`: write the new recovery key to this inherited pipe or socket (never a file) instead of showing it (needs --recovery-key-in-fd and --new-passphrase-fd)
+- `--recovery-key-in-fd int`: read the recovery key from this inherited file descriptor
+
+#### `spo store recovery-key`
+
+The recovery key
+
+#### `spo store recovery-key new [--recovery-key-fd N]`
+
+Make a new recovery key; the old one stops working
+
+- `--recovery-key-fd int`: write the recovery key to this inherited pipe or socket (never a file) instead of showing it (needs --passphrase-fd)
+- `--recovery-key-in-fd int`: read the CURRENT recovery key from this inherited file descriptor instead of prompting
+
+#### `spo store restore [<backup>] [--sink <URL> --pin <PIN>] [--force] [--allow-older] [--allow-weaker-policy ...] [--network N]`
+
+Replace the workspace with a backup, after verifying it
+
+- `--accept-lower-counters`: go on although the counters of the workspace being replaced cannot be fully read because its file is unusable (it does not parse, fails verification, or is older than its head file): the restored workspace may hold LOWER operational certificate and KES counters. Never honoured for a credential problem, and what can be read is still carried
+- `--allow-older`: allow a backup that is older than the workspace or has diverged from it (discards the changes made since; the operational certificate and KES counters of the workspace are carried forward, never lowered)
+- `--allow-other-workspace`: DANGEROUS: allow a backup of a different workspace to replace this one; the current workspace and everything in it is lost (needs --force)
+- `--allow-weaker-policy`: allow a backup with a weaker unlock policy than the workspace's; needs --force and the current recovery credential
+- `--below uint64`: with a long-lived pin: start the search below this head sequence (after a refusal that names a sequence, or a limit stop); an older backup than a verified one is restored only this way
+- `--current-recovery-device string`: the authenticator of the CURRENT recovery composite (hardware workspace, with --allow-weaker-policy)
+- `--force`: replace an existing workspace
+- `--network string`: network for a new spo.toml when the directory has none
+- `--pin string`: the pin that store backup --sink printed, with --sink: the exact pin (workspace id:head sequence:head hash:file sha256), or the long-lived pin &lt;workspace id&gt;:ck:&lt;checkpoint key hash&gt;[:&lt;minimum sequence&gt;], which restores the newest backup whose checkpoint verifies
+- `--recovery-key-in-fd int`: read the CURRENT workspace's recovery key from this inherited file descriptor instead of prompting (with --allow-weaker-policy)
+- `--recovery-pin-fd int`: read the PIN of the current recovery authenticator from this file descriptor (with --allow-weaker-policy under hardware)
+- `--sink string`: restore from a sink instead of a file: s3://bucket/prefix or dir:/absolute/path (needs --pin)
+
+#### `spo store slots`
+
+List the key slots (kinds and ids; nothing secret)
+
+#### `spo store verify [--backup FILE] [--deep] [--checkpoint FILE --pin PIN] [--layout DIR --pin PIN [--at SEQ] [--locked]]`
+
+Check that the stored records match the authenticated audit chain; print the chain head
+
+- `--at uint64`: with --layout: use this head instead of the newest one that verifies (it must satisfy the pin)
+- `--backup string`: verify this backup file instead of the workspace
+- `--checkpoint string`: verify the backup given by --backup against this checkpoint file (with --pin; no passphrase is asked)
+- `--deep`: also decrypt every record under the current keys
+- `--layout string`: check the sealed object layout in this local directory (needs --pin); nothing is changed
+- `--locked`: with --layout: only the checks that need no credential (the pins, heads, signatures, slots object and manifest root)
+- `--pin string`: with --checkpoint: the long-lived pin &lt;workspace id&gt;:ck:&lt;checkpoint key hash&gt;[:&lt;minimum sequence&gt;]; with --layout: the pin of the layout (&lt;workspace id&gt;:layout:&lt;sequence&gt;:&lt;head hash&gt;, that long-lived pin, or local)
+- `--with-cold-factor`: also open every cold-role record with a fresh factor presentation (a touch, or the cold-key passphrase), read-only
+
+#### `spo toolchain`
+
+Inspect the pinned external tools
+
+#### `spo toolchain check`
+
+Locate every external tool and apply the version gates
+
+#### `spo tui`
+
+Open the terminal UI: the same commands as menus and forms
+
+#### `spo tx`
+
+Transactions already on their way
+
+#### `spo tx settle [--dry-run] [--confirmations N] [--transfer-file PATH]`
+
+Apply the pending record updates whose transactions the providers confirm
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--confirmations uint64`: confirmations that count as confirmed (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--dry-run`: decide and print what would be applied or discarded, change nothing
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file (default: offlineTransfer.json in the workspace directory)
+
+#### `spo tx status TXID`
+
+Say whether a transaction is in a block, asking every configured provider
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--confirmations uint64`: confirmations that count as confirmed (default `1`)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo version`
+
+Print the version, release set, commit, Go version and build tags
+
+#### `spo vote`
+
+Votes: create vote files, submit them, tally
+
+#### `spo vote create <voter> <action-id|all> [yes|no|abstain] [--anchor-url URL --anchor-hash HEX] [--anchor-unverified]`
+
+Write a vote file for a governance action (no transaction)
+
+- `--anchor-hash string`: blake2b-256 hash of the anchor document, 64 hex digits; when the document is fetched its own hash replaces this one
+- `--anchor-unverified`: go on although the anchor document was not checked against CIP-100/108/119 (this build has no verifier): the hash is recorded as given. A document that does not match its hash or its schema is accepted by the chain and may make the vote or proposal unreadable to the voters. The summary says the anchor was not checked
+- `--anchor-url string`: URL of the CIP-100 anchor document of the vote (CIP-100) (https:// or ipfs://, at most 128 characters); needs --anchor-hash where the document cannot be fetched
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+
+#### `spo vote submit <payer> <vote-file>... [--voter NAME] [--message TEXT]... [--yes] [--transfer-file PATH]`
+
+Put vote files on the chain in one transaction
+
+- `--allow-unrestricted`: ask to let the hardware wallet sign in unrestricted mode, in which the device cannot check what a certificate or vote does for its own keys (a hardware key paying for a DRep or vote it does not own). The flag allows nothing by itself: you are asked to confirm at the terminal (default No), and --yes does not answer that question
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
+- `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
+- `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
+- `--metadata-file stringArray`: attach a metadata file, .json or .cbor, as another label of the transaction's metadata (repeatable)
+- `--metadata-record stringArray`: attach a registration record of the workspace as metadata, by the name the registration command printed (NAME.calidus-registration.json or NAME.vote-registration.cbor; repeatable); no file is written
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--voter string`: name of the voter whose key signs (default: the stored key whose hash is the voter of the vote files, found by the file names)
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+- `--yes`: approve without asking (the summary is still printed)
+
+#### `spo vote tally [all | <action-id> | <voter> | <stake-account> | <action-kind>]...`
+
+Show the percentages and thresholds of the open governance actions
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+
+#### `spo wallet`
+
+Payment wallets
+
+#### `spo wallet claim-rewards <stake-name> <destination> [--payer NAME] [--message TEXT]... [--metadata-file FILE]... [--encrypt-messages] [--yes] [--transfer-file PATH]`
+
+Withdraw the whole reward balance of a stake account to an address
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
+- `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
+- `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
+- `--metadata-file stringArray`: attach a metadata file, .json or .cbor, as another label of the transaction's metadata (repeatable)
+- `--metadata-record stringArray`: attach a registration record of the workspace as metadata, by the name the registration command printed (NAME.calidus-registration.json or NAME.vote-registration.cbor; repeatable); no file is written
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--payer string`: name of the stored address that pays the fee
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+- `--yes`: approve without asking (the summary is still printed)
+
+#### `spo wallet merge <name> --from DIR [--as NAME]`
+
+Declare a wallet of an upstream directory the same as one of this workspace
+
+- `--as string`: the name of the other wallet in the directory (default: &lt;name&gt;)
+- `--from string`: the upstream directory that holds the other wallet
+
+#### `spo wallet new <name> [--stake] [--mnemonic | --mnemonic-in-fd N] [--account N] [--index N] [--hardware [--multisig] [--hybrid]]`
+
+Create a wallet: a payment key and address, optionally with a stake key
+
+- `--account uint32`: account number of the derivation path (mnemonic and hardware wallets)
+- `--hardware`: make the key on a hardware wallet (Ledger, Trezor or Keystone, as the device allows); only its public key and path are stored
+- `--hybrid`: hardware payment key with a stake key kept in the workspace (needs --stake)
+- `--index uint32`: address index of the derivation path (mnemonic and hardware wallets)
+- `--mnemonic`: derive the keys from a freshly generated 24-word mnemonic (implies --stake)
+- `--mnemonic-in-fd int`: derive the keys from a mnemonic read from this file descriptor (implies --stake)
+- `--multisig`: use the multi-signature purpose (1854H) for the hardware payment key
+- `--stake`: also create a stake key, the base address and the stake address
+
+#### `spo wallet rename <old> <new>`
+
+Give a wallet another name
+
+#### `spo wallet send <from> <to> <amount> [--message TEXT]... [--yes] [--transfer-file PATH]`
+
+Send lovelace (and every asset of the source) from a stored wallet
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
+- `--input stringArray`: spend exactly this UTxO, TXHASH#INDEX (repeatable)
+- `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
+- `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
+- `--metadata-file stringArray`: attach a metadata file, .json or .cbor, as another label of the transaction's metadata (repeatable)
+- `--metadata-record stringArray`: attach a registration record of the workspace as metadata, by the name the registration command printed (NAME.calidus-registration.json or NAME.vote-registration.cbor; repeatable); no file is written
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--only-utxo-with-asset stringArray`: spend only UTxOs that hold this asset: a policy id, or a policy id and the asset name in hex (repeatable)
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--skip-utxo-with-asset stringArray`: never spend UTxOs that hold this asset: a policy id, or a policy id and the asset name in hex (repeatable)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--utxo-limit string`: spend at most this many UTxOs of the source
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+- `--yes`: approve without asking (the summary is still printed)
+
+#### `spo wallet send-assets <from> <to> <asset>[=amount]... [--lovelace N] [--sum-duplicates] [--yes] [--transfer-file PATH]`
+
+Send native assets (with the lovelace they need) from a stored wallet
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
+- `--input stringArray`: spend exactly this UTxO, TXHASH#INDEX (repeatable)
+- `--keep-policy stringArray`: with ALLASSETS: keep the assets of this policy id on the source (repeatable)
+- `--lovelace string`: send this many lovelace along with the assets (raised to the destination's minimum)
+- `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
+- `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
+- `--metadata-file stringArray`: attach a metadata file, .json or .cbor, as another label of the transaction's metadata (repeatable)
+- `--metadata-record stringArray`: attach a registration record of the workspace as metadata, by the name the registration command printed (NAME.calidus-registration.json or NAME.vote-registration.cbor; repeatable); no file is written
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--only-utxo-with-asset stringArray`: spend only UTxOs that hold this asset: a policy id, or a policy id and the asset name in hex (repeatable)
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--skip-utxo-with-asset stringArray`: never spend UTxOs that hold this asset: a policy id, or a policy id and the asset name in hex (repeatable)
+- `--sum-duplicates`: add up the amounts of an asset that is named more than once (default: refuse)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--utxo-limit string`: spend at most this many UTxOs of the source
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+- `--yes`: approve without asking (the summary is still printed)
+
+#### `spo workspace`
+
+Bring an upstream-layout directory into the sealed workspace, and write one out, encrypted
+
+#### `spo workspace checkpoint-key`
+
+The checkpoint key that signs backups (ADR 0012 stage 2)
+
+#### `spo workspace checkpoint-key enroll --checkpoint-device DEV [--checkpoint-pin-fd N]`
+
+Make the checkpoint key on an authenticator and record it in the workspace
+
+- `--checkpoint-device string`: the checkpoint authenticator (a device path as fido2-token -L prints it); default: the only one connected
+- `--checkpoint-pin-fd int`: read the PIN of the checkpoint authenticator from this inherited file descriptor instead of prompting
+- `--old-checkpoint-device string`: the authenticator of the EXISTING checkpoint key, which signs the replacement statement (strict workspace)
+- `--old-checkpoint-pin-fd int`: read the PIN of the existing checkpoint authenticator from this inherited file descriptor
+- `--recovery-device string`: the authenticator of the CURRENT recovery composite (hardware workspace; needed to replace a key)
+- `--recovery-key-in-fd int`: read the CURRENT recovery key from this file descriptor instead of prompting (needed to replace a key)
+- `--recovery-pin-fd int`: read the PIN of the recovery authenticator from this file descriptor
+
+#### `spo workspace checkpoint-key remove`
+
+Remove the checkpoint key record (backups are no longer signed)
+
+- `--old-checkpoint-device string`: the authenticator of the EXISTING checkpoint key, which signs the replacement statement (strict workspace)
+- `--old-checkpoint-pin-fd int`: read the PIN of the existing checkpoint authenticator from this inherited file descriptor
+- `--recovery-device string`: the authenticator of the CURRENT recovery composite (hardware workspace)
+- `--recovery-key-in-fd int`: read the CURRENT recovery key from this file descriptor instead of prompting
+- `--recovery-pin-fd int`: read the PIN of the recovery authenticator from this file descriptor
+
+#### `spo workspace checkpoint-key show`
+
+Print the checkpoint key hash and the SSH public key
+
+#### `spo workspace export <dir> (--password-fd N | --generate-password [--password-out-fd N]) [--owner NAME]... [--overwrite] [--reason TEXT]`
+
+Write pools and wallets out of the sealed workspace in the upstream file layout, keys encrypted
+
+- `--generate-password`: encrypt with a password generated here (160 random bits, base32 groups), shown once on the terminal or written to --password-out-fd; exclusive with --password-fd
+- `--overwrite`: write into a directory that is not empty, replacing files of the same name
+- `--owner stringArray`: export only this pool or wallet (repeatable; default: all)
+- `--password-fd int`: encrypt the signing keys with the password read from this inherited file descriptor (trailing newline stripped); there is no password flag or variable
+- `--password-out-fd int`: with --generate-password: write the generated password to this inherited pipe or socket (never a file) instead of showing it
+- `--reason string`: why the keys are exported; recorded in the audit log (not secret: no key material)
+
+#### `spo workspace import [dir]... [--depth N] [--only KIND:NAME[@DIR]]... [--rename KIND:NAME[@DIR]=NEW]... [--all] [--dry-run] [--manifest FILE] [--password-fd N] [--keep-encrypted] [--overwrite]`
+
+Bring the pools and wallets of upstream-layout folders into the sealed workspace
+
+- `--all`: select every owner found
+- `--defer-encrypted`: do not import upstream-encrypted key files: list each as left in the source and do not import its owner (no password, no gpg)
+- `--depth int`: also read sub-folders of each folder to this depth (0 to 4)
+- `--dry-run`: read and check everything and print the plan; write nothing
+- `--format string`: how --dry-run prints: table or json (default `table`)
+- `--manifest string`: take folders, depth, selection and renames from this TOML file (not with those flags)
+- `--manifest-out string`: write that manifest to a new file (never replaces one) and import nothing
+- `--only stringArray`: import only this owner: KIND:NAME[@DIR], KIND pool, wallet or other (repeatable)
+- `--overwrite`: replace artefacts that already exist in the workspace (default: refuse the owner)
+- `--owner stringArray`: import only this pool or wallet, by name (repeatable; same as --only NAME)
+- `--password-fd int`: read the password of upstream's encrypted keys from this inherited file descriptor (trailing newline stripped); there is no password flag or variable
+- `--print-manifest`: print the manifest the folders and flags stand for and import nothing
+- `--rename stringArray`: store an owner under another name: KIND:NAME[@DIR]=NEW (repeatable; the owner must be selected)
+
+#### `spo workspace migrate [--quarantine POOL]...`
+
+Convert a workspace of the old format (records keyed by name) to the current one
+
+- `--quarantine stringArray`: go on for this pool although its descriptor or records are unresolved; it is left unusable (repeatable)
+- `--remove-copies`: delete the .pre-migrate copies once the migrated workspace verifies and opens (best effort on modern storage)
+
+#### `spo workspace policy`
+
+The unlock policy (standard, hardware or strict); a change is a rotation: spo workspace rotate
+
+#### `spo workspace policy set --policy standard|hardware|strict [--recovery-device PATH]`
+
+Change the unlock policy (the same operation as workspace rotate --policy)
+
+- `--current-recovery-device string`: the authenticator of the CURRENT recovery composite (hardware workspace); default --recovery-device, or the session device with --unlock recovery-composite
+- `--keep-copy string`: also write a copy of the file from before the rotation to FILE (never overwritten, mode 0600); it opens with the OLD credentials: destroy it after the new factors are confirmed
+- `--leave-unreachable stringSlice`: accept leaving this cold record (KIND/LABEL, as the refusal names it) under its old cold factor instead of re-establishing it; needs the recovery credential; repeat per record
+- `--new-fido2-device string`: the NEW daily authenticator of the table (hardware, strict); default --fido2-device, and required in a --unlock recovery-composite session, where --fido2-device is the current recovery authenticator
+- `--new-fido2-pin-fd int`: read the PIN of the NEW daily authenticator (--new-fido2-device) from this file descriptor
+- `--new-passphrase-fd int`: read the NEW workspace passphrase of a standard table from this file descriptor instead of prompting (twice)
+- `--old-recovery-pin-fd int`: read the PIN of the current recovery authenticator from this file descriptor when it is not --recovery-device
+- `--policy string`: standard, hardware or strict
+- `--recovery-device string`: the second authenticator of the recovery composite (hardware)
+- `--recovery-key-fd int`: write the new recovery key to this file descriptor instead of showing it
+- `--recovery-key-in-fd int`: read the CURRENT recovery key from this file descriptor instead of prompting
+- `--recovery-pin-fd int`: read the PIN of the recovery authenticator (--recovery-device) from this file descriptor; never the daily PIN
+- `--yes-remove stringSlice`: confirm the removal of this slot id (strict workspace: one flag per existing slot; see workspace slot list)
+- `--yes-strict`: accept that a strict workspace has no recovery key
+
+#### `spo workspace policy show`
+
+Print the unlock policy
+
+#### `spo workspace rotate --policy standard|hardware|strict [--recovery-device PATH]`
+
+Replace the workspace key and every data key, and write a new slot table under a policy
+
+- `--current-recovery-device string`: the authenticator of the CURRENT recovery composite (hardware workspace); default --recovery-device, or the session device with --unlock recovery-composite
+- `--keep-copy string`: also write a copy of the file from before the rotation to FILE (never overwritten, mode 0600); it opens with the OLD credentials: destroy it after the new factors are confirmed
+- `--leave-unreachable stringSlice`: accept leaving this cold record (KIND/LABEL, as the refusal names it) under its old cold factor instead of re-establishing it; needs the recovery credential; repeat per record
+- `--new-fido2-device string`: the NEW daily authenticator of the table (hardware, strict); default --fido2-device, and required in a --unlock recovery-composite session, where --fido2-device is the current recovery authenticator
+- `--new-fido2-pin-fd int`: read the PIN of the NEW daily authenticator (--new-fido2-device) from this file descriptor
+- `--new-passphrase-fd int`: read the NEW workspace passphrase of a standard table from this file descriptor instead of prompting (twice)
+- `--old-recovery-pin-fd int`: read the PIN of the current recovery authenticator from this file descriptor when it is not --recovery-device
+- `--policy string`: standard, hardware or strict
+- `--recovery-device string`: the second authenticator of the recovery composite (hardware)
+- `--recovery-key-fd int`: write the new recovery key to this file descriptor instead of showing it
+- `--recovery-key-in-fd int`: read the CURRENT recovery key from this file descriptor instead of prompting
+- `--recovery-pin-fd int`: read the PIN of the recovery authenticator (--recovery-device) from this file descriptor; never the daily PIN
+- `--yes-remove stringSlice`: confirm the removal of this slot id (strict workspace: one flag per existing slot; see workspace slot list)
+- `--yes-strict`: accept that a strict workspace has no recovery key
+
+#### `spo workspace slot`
+
+The unlock slots of the workspace (ADR 0011)
+
+#### `spo workspace slot add-backend --backend vault|kms --with passphrase|fido2`
+
+Add a composite slot of a Vault or KMS factor AND a passphrase or FIDO2 factor
+
+- `--backend string`: vault or kms: the backend that [vault] or [kms] in spo.toml names
+- `--new-passphrase-fd int`: read the NEW passphrase of the composite (--with passphrase) from this file descriptor instead of prompting (twice)
+- `--with string`: passphrase or fido2: the factor beside the backend, new for this slot
+
+#### `spo workspace slot add-fido2`
+
+Enrol an authenticator and add a fido2-hmac slot (--fido2-device, --fido2-pin-fd)
+
+#### `spo workspace slot list`
+
+List the policy and the slots (kinds, ids, factors; nothing secret)
+
+#### `spo workspace slot remove <slot id or its first characters>`
+
+Remove a slot (a rotation: the workspace key and every data key are replaced)
+
+- `--current-recovery-device string`: the authenticator of the CURRENT recovery composite when it is not --recovery-device
+- `--keep-copy string`: also write a copy of the file from before the removal to FILE (never overwritten, mode 0600); it opens with the OLD credentials
+- `--old-recovery-pin-fd int`: read the PIN of the current recovery authenticator from this file descriptor when it is not --recovery-device
+- `--recovery-device string`: the authenticator of the recovery composite (hardware workspace)
+- `--recovery-key-fd int`: write the new recovery key to this file descriptor instead of showing it
+- `--recovery-key-in-fd int`: read the CURRENT recovery key from this file descriptor instead of prompting
+- `--recovery-pin-fd int`: read the PIN of the recovery authenticator (--recovery-device) from this file descriptor
+<!-- END generated command index -->
