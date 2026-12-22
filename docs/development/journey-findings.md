@@ -10,7 +10,7 @@ Not fixed.
 
 | Id | Journey | Severity | What happens | Suggested fix |
 | --- | --- | --- | --- | --- |
-| J3-1 | 3, 7 | minor | Every command beside a session asks for the passphrase again, on a bucket too. Approving one request asks twice. | An agent, or doing it in the TUI. Do not weaken the second question: it is the approval. |
+| J3-1 | 3, 7 | minor | Every command beside a session asks for the passphrase again, on a bucket too. Approving one request asks twice. | **Improved, 2026-12-22.** `party approve` without an ID walks every waiting request in one opening: N approvals take N+1 prompts, not 2N (SPO-Xparty-INV-204). In the TUI the workspace is open already, so an approval asks once. **Kept:** one prompt for each command beside a session, and the second prompt of a single approval. The first opens the workspace so that the review can be read, the second confirms what was read. An agent or a socket that hands out an open workspace was rejected (ADR 0016). |
 
 ## Things that could trick an operator
 

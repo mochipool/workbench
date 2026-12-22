@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"unicode"
@@ -437,5 +438,57 @@ func TestHandledTextNamesWhatToDo(t *testing.T) {
 	got = handledText(multisig.Handled{Type: party.TypeSigningResponse, Effect: "filled", Complete: true, Pool: "quartz", Payer: "apay"}, "bob")
 	if !strings.HasSuffix(got, "finish it with spo pool register quartz apay") {
 		t.Error(got)
+	}
+}
+
+// Several requests in one run: the workspace is opened once, and each request has a
+// review, a question and a passphrase of its own.
+//
+// spec: SPO-Xparty-INV-204
+func TestApproveSeveralOpensOnceAndConfirmsEach(t *testing.T) {
+	s := newPscene(t)
+	f := s.bob
+	if out := f.must(f.term(), "party", "approve"); !strings.Contains(out, "No request is waiting") {
+		t.Error(out)
+	}
+	first := s.imported("the first")
+	s.imported("the second")
+	ids := regexp.MustCompile(`(?m)^[0-9a-f]{32}  from`).FindAllString(f.must(f.term(), "party", "requests"), -1)
+	if len(ids) != 2 {
+		t.Fatalf("%d requests wait", len(ids))
+	}
+	// no to one, yes to the other: one opening and one confirmation
+	term := f.term("n", "y")
+	out, err := f.run(term, "party", "approve")
+	if err != nil || term.secretsAsked != 2 || strings.Count(out, "Whose money moves") != 2 || strings.Count(out, "Not signed.") != 1 || strings.Count(out, "\nSigned.") != 1 {
+		t.Fatalf("%v, %d passphrases\n%s", err, term.secretsAsked, out)
+	}
+	if n := len(f.outbox()); n != 1 {
+		t.Fatalf("%d responses", n)
+	}
+	// a request that was decided is passed over, and a wrong passphrase ends the run
+	left := f.must(f.term(), "party", "requests")[:32]
+	done := first
+	if left == first {
+		done = ids[0][:32]
+		if done == first {
+			done = ids[1][:32]
+		}
+	}
+	term = f.term("y")
+	term.secrets = []string{ptPass, "not the passphrase"}
+	out, err = f.run(term, "party", "approve", done, left, left[:12])
+	if err == nil || !strings.Contains(out, "Passed over, nothing was asked") || !strings.Contains(err.Error(), "at request 2 of 2") || !strings.Contains(err.Error(), "not this workspace's passphrase") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if n := len(f.outbox()); n != 1 {
+		t.Fatalf("%d responses after a wrong passphrase", n)
+	}
+	term = f.term("y")
+	if out, err = f.run(term, "party", "approve", done, left); err == nil || !strings.Contains(err.Error(), "1 of 2 requests could not be reviewed") || strings.Count(out, "\nSigned.") != 1 || term.secretsAsked != 2 {
+		t.Fatalf("%v, %d passphrases\n%s", err, term.secretsAsked, out)
+	}
+	if _, err := f.run(f.term("y"), "party", "approve", "ffffffffff"); err == nil {
+		t.Error("an unknown id was taken")
 	}
 }
