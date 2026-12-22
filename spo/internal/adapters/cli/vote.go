@@ -227,13 +227,9 @@ PARTY informs co-owners what the pool votes, and spo tx witness send NAME sends.
 					return err
 				}
 				details := voteDetails(ctx, s, env, files)
-				uc := governance.RegisterVote{Base: a.govBase(s, env, &f, govConfirmer{a: a, details: details}), Votes: env.VoteFiles}
-				uc.Pipeline.Collect = a.collector(s, env, wo, f.collect)
+				uc := governance.RegisterVote{Base: a.govBase(s, env, &f, govConfirmer{a: a, details: details}, wo), Votes: env.VoteFiles}
 				res, err := uc.Run(ctx, governance.RegisterVoteRequest{Voter: voter, Payer: args[0], Files: files, Message: f.messages, Extras: f.extra.ex, Passphrase: f.extra.pass, Unrestricted: unrestricted})
 				if err != nil {
-					if f.collect == "" && errors.Is(err, governance.ErrNoSigningKey) {
-						return &explained{msg: err.Error() + "\n" + collectHint, err: err}
-					}
 					if voter == "" && errors.Is(err, governance.ErrNoVoterKey) {
 						return &explained{msg: err.Error() + "\npass --voter NAME to name the stored key that signs the votes", err: err}
 					}
@@ -245,7 +241,6 @@ PARTY informs co-owners what the pool votes, and spo tx witness send NAME sends.
 		},
 	}
 	cmd.Flags().StringVar(&voter, "voter", "", "name of the voter whose key signs (default: the stored key whose hash is the voter of the vote files, found by the file names)")
-	cmd.Flags().StringVar(&f.collect, "collect", "", collectHelp)
 	f.add(cmd, govOpts{tx: true, unrestricted: true})
 	return cmd
 }

@@ -85,7 +85,9 @@ func (s *Session) classify(text string, exitErr error) error {
 		base = ErrRejected
 	case strings.Contains(up, "DISCONNECT"):
 		base = ErrDisconnected
-	case strings.Contains(up, "SECURITY"):
+	case strings.Contains(up, "MISSING POOL COLD KEY SIGNING FILE"):
+		base = ErrColdKeyNeeded
+	case strings.Contains(up, "SECURITY"), strings.Contains(up, "UNRESTRICTED SIGNING MODE"):
 		base = ErrExpertModeRequired
 	case strings.Contains(up, "ERROR"):
 		base = ErrDeviceError

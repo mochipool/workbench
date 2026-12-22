@@ -187,6 +187,29 @@ func TestWrongChecksumAccepted(t *testing.T) {
 	}
 }
 
+// MinIO lists a delete marker with an empty ETag and the size 0, and adds a hint to
+// the key it gives for the next page.
+//
+// spec: SPO-Xobjstore-IF-701
+func TestTheVersionListingOfMinIO(t *testing.T) {
+	e := newEnv(t)
+	e.reg.MinIOVersions = true
+	key := prefix + "registry/marked"
+	e.srv.AdminPutVersion(regBucket, key, []byte("a"))
+	e.srv.AdminDeleteMarker(regBucket, key)
+	vs, err := e.rc.ListAllVersions(ctx5(t), key, 10)
+	if err != nil || len(vs) != 2 || !vs[0].DeleteMarker || vs[0].ETag != "" || vs[1].DeleteMarker {
+		t.Fatalf("%+v %v", vs, err)
+	}
+	p, err := e.rc.ListVersions(ctx5(t), VersionsInput{Prefix: key, MaxKeys: 1})
+	if err != nil || !p.Truncated || p.NextKeyMarker != key {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if p, err = e.rc.ListVersions(ctx5(t), VersionsInput{Prefix: key, MaxKeys: 1, KeyMarker: p.NextKeyMarker, VersionIDMarker: p.NextVersionIDMarker}); err != nil || len(p.Versions) != 1 || p.Versions[0].DeleteMarker {
+		t.Fatalf("the second page: %+v %v", p, err)
+	}
+}
+
 // A delete marker placed over a locked version by a foreign principal, a lower
 // version written on top and an older version restored as current hide or
 // lower nothing in the version listing: every locked version is still listed
@@ -604,6 +627,50 @@ func TestCredentialsAreShortLivedAndNeverShown(t *testing.T) {
 	cl3 := e.client(t, workBucket, func(cfg *Config) { cfg.Credentials = p })
 	if _, err := cl3.Get(ctx5(t), GetInput{Key: prefix + "x", MaxBytes: 1}); err == nil || !strings.Contains(err.Error(), "provider down") {
 		t.Errorf("provider error: %v", err)
+	}
+}
+
+// A server that hangs up after a refusal without saying so costs the next write
+// nothing: its connection is not used again.
+//
+// spec: SPO-Xobjstore-IF-702
+func TestARefusedPutEndsItsConnection(t *testing.T) {
+	e := newEnv(t)
+	e.work.CloseAfterRefusal = true
+	c := e.client(t, workBucket, func(cfg *Config) { cfg.MaxAttempts = 1 })
+	p, err := c.Put(ctx5(t), PutInput{Key: prefix + "a", Body: []byte("a"), IfNoneMatch: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 5 {
+		if _, err := c.Put(ctx5(t), PutInput{Key: prefix + "a", Body: []byte("b"), IfNoneMatch: true}); !errors.Is(err, ErrPreconditionFailed) || errors.Is(err, ErrOutcomeUnknown) {
+			t.Fatalf("a refused put: %v", err)
+		}
+		if p, err = c.Put(ctx5(t), PutInput{Key: prefix + "a", Body: []byte{byte(i)}, IfMatch: p.ETag}); err != nil {
+			t.Fatalf("the put after it: %v", err)
+		}
+	}
+}
+
+// Answers that are lost do not make the test of an honest store fail, and do not
+// make one that overwrites pass.
+//
+// spec: SPO-Xobjstore-IF-703
+func TestTheTestOfConditionalWritesSettlesALostAnswer(t *testing.T) {
+	for n := range 4 { // the answer of each put of the test in turn
+		for _, kind := range []s3stand.FaultKind{s3stand.FaultLoseResponse, s3stand.FaultDrop} {
+			e := newEnv(t)
+			c := e.client(t, workBucket, func(cfg *Config) { cfg.Backoff = time.Millisecond })
+			e.srv.Inject(s3stand.Fault{Kind: kind, Op: s3stand.OpPut, Skip: n, Count: 1})
+			if err := CheckConditionalWrites(ctx5(t), c, prefix); err != nil {
+				t.Errorf("put %d, fault %d: %v", n+1, kind, err)
+			}
+			e.srv.Inject(s3stand.Fault{Kind: kind, Op: s3stand.OpPut, Skip: n, Count: 1})
+			e.srv.Do(func() { e.work.IgnoreConditional = true })
+			if err := CheckConditionalWrites(ctx5(t), c, prefix); err == nil {
+				t.Errorf("put %d, fault %d: a store that ignores conditions passed", n+1, kind)
+			}
+		}
 	}
 }
 

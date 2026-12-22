@@ -93,6 +93,61 @@ func TestRegisterDRepUnknownStateRefused(t *testing.T) {
 	r.nothingWritten(t)
 }
 
+// The first registration through a source that cannot say "never registered" (Koios): a
+// second source that can settles it, or the operator's word does, which is listed as not
+// checked. A source that says "registered" refuses the word, and nothing else than a
+// definite "not registered" passes without it.
+//
+// spec: SPO-Xparty-MODE-600
+func TestAFirstDRepRegistration(t *testing.T) {
+	unknown, none, there := chain.Unknown[chain.DRepState]("does not know this DRep"), chain.None[chain.DRepState](), registeredDRep(500_000_000, "")
+	for _, c := range []struct {
+		name      string
+		one       chain.Reading[chain.DRepState]
+		two       *chain.Reading[chain.DRepState]
+		first     bool
+		want      error
+		source    chain.Source // "" for none
+		unchecked bool
+	}{
+		{"koios alone", unknown, nil, false, governance.ErrDRepUnknown, "", false},
+		{"koios alone, with the word", unknown, nil, true, nil, "", true},
+		{"a second source knows", unknown, &none, false, nil, "ogmios", false},
+		{"a second source knows, with the word", unknown, &none, true, nil, "ogmios", false},
+		{"no source knows", unknown, &unknown, false, governance.ErrDRepUnknown, "", false},
+		{"no source knows, with the word", unknown, &unknown, true, nil, "", true},
+		{"the second says registered", unknown, &there, false, governance.ErrDRepUnknown, "", false},
+		{"the second says registered, against the word", unknown, &there, true, ErrDRepNotFirst, "", false},
+		{"the first says registered, against the word", there, nil, true, ErrDRepNotFirst, "", false},
+		{"the word was not needed", none, nil, true, nil, "koios", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			uc := r.registerDRep(&fakeDReps{src: "koios", l: r.l, r: c.one})
+			if c.two != nil {
+				uc.CrossCheck = &fakeDReps{src: "ogmios", l: r.l, r: *c.two}
+			}
+			res, err := uc.Run(context.Background(), RegisterDRepRequest{DRep: "d", Payer: "w.payment", FirstRegistration: c.first})
+			if !errors.Is(err, c.want) {
+				t.Fatalf("got %v, want %v", err, c.want)
+			}
+			if c.want != nil {
+				r.nothingWritten(t)
+				return
+			}
+			if res.Certificate.Kind != stake.CertDRepRegistration || res.Deposit != 500_000_000 {
+				t.Errorf("%+v", res)
+			}
+			if said := strings.Contains(strings.Join(r.conf.got.Unchecked, "|"), "never registered, which you said"); said != c.unchecked || said != (len(res.Unchecked) == 1) {
+				t.Errorf("not checked: %q and %q", r.conf.got.Unchecked, res.Unchecked)
+			}
+			if got := res.Sources; c.source == "" && len(got) != 0 || c.source != "" && (len(got) != 1 || got[0] != c.source) {
+				t.Errorf("sources %v", got)
+			}
+		})
+	}
+}
+
 // An update without an anchor of a DRep that has one on chain is refused
 // unless clearing is allowed; the decision is recorded.
 //

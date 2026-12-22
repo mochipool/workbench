@@ -12,9 +12,12 @@ import (
 
 	"golang.org/x/crypto/blake2b"
 
+	"github.com/mochipool/workbench/spo/internal/app/idrotation"
+	appmail "github.com/mochipool/workbench/spo/internal/app/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -174,7 +177,7 @@ type signerState struct {
 	Requests []storedRequest `json:"requests"`
 	// Rotations are the identity announcements that wait for the operator
 	// (SPO-Xparty-INV-031).
-	Rotations []pendingRotation `json:"rotations,omitempty"`
+	Rotations []idrotation.Announced `json:"rotations,omitempty"`
 }
 
 func readSigner(r ports.NamedReader) (signerState, error) {
@@ -281,7 +284,7 @@ func (s *signerState) prune(now time.Time) {
 
 // ErrQuota: a sender has as many undecided requests as it may
 // (SPO-Xparty-INV-022). Only that sender is refused.
-var ErrQuota = errors.New("the sender has too many undecided requests here")
+var ErrQuota = appmail.NotNow("the sender has too many undecided requests here")
 
 func (s Signer) maxTxSize() int {
 	if s.MaxTxSize > 0 {
@@ -321,7 +324,7 @@ func (s Signer) authorise(st signerState, slotTime func(uint64) (time.Time, erro
 		party.HoldTerms, party.HoldAnswer, party.HoldReceipt:
 		return nil
 	case party.RotationAnnouncement:
-		return s.authoriseRotation(s.Clock.Now(), sender, m)
+		return s.rotation().Authorise(s.Clock.Now(), sender, m)
 	case party.Invite:
 		if sender.Identity.Node == nil || *sender.Identity.Node != m.Node {
 			return fmt.Errorf("%w: the invitation's node key is not the coordinator's enrolled one", party.ErrNotAuthorised)
@@ -441,10 +444,10 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 				}
 			}
 			if !known {
-				return &refusal{ErrNotAsked}
+				return appmail.Refused(ErrNotAsked)
 			}
 			if (m.Outcome == party.OutcomeSubmitted || m.Outcome == party.OutcomeQueued) && !named {
-				return &refusal{errors.New("the submitted transaction id is not the body hash of any request of that collection")}
+				return appmail.Refused(errors.New("the submitted transaction id is not the body hash of any request of that collection"))
 			}
 			if err := s.accept(w, o, now, "the collection ended: "+string(m.Outcome)); err != nil {
 				return err
@@ -458,7 +461,7 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 			if err := writeJSON(w, signerRef, st); err != nil {
 				return err
 			}
-			if err := settleCollection(w, coll, now); err != nil { // nothing more to send for it
+			if err := s.settle(w, func(b *mail.Outbox) { b.CloseCollection(coll, now) }); err != nil { // nothing more to send for it
 				return err
 			}
 			ev := eventOf(now, "collection-closed", coll, 0, [32]byte{})
@@ -486,9 +489,9 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 		})
 		h.Effect = "invite"
 	}
-	var rf *refusal
+	var rf *appmail.Refusal
 	if errors.As(err, &rf) {
-		return s.refuse(ctx, o, rf.err, now)
+		return s.refuse(ctx, o, rf.Err, now)
 	}
 	if errors.Is(err, ports.ErrReplay) || errors.Is(err, ports.ErrReplayFull) {
 		return s.refuse(ctx, o, err, now)
@@ -839,7 +842,7 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 		}
 		if q.Unchecked {
 			if err := st.roomUnchecked(q); err != nil {
-				return &refusal{err}
+				return appmail.Refused(err)
 			}
 		}
 		st.Requests = append(st.Requests, q)
@@ -882,9 +885,9 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 		return s.enqueue(w, now, local.Identity().Fingerprint(), OutItem{ID: q.ResponseID, To: q.From, Type: string(party.TypeSigningRefusal), Collection: q.Collection,
 			Slot: q.Slot, Expires: q.Expires, Envelope: env})
 	})
-	var rf *refusal
+	var rf *appmail.Refusal
 	if errors.As(err, &rf) {
-		return s.refuse(ctx, o, rf.err, now)
+		return s.refuse(ctx, o, rf.Err, now)
 	}
 	return h, err
 }
@@ -896,7 +899,7 @@ func uncheckedWhy(fl party.Flow) string {
 	if why == "" {
 		why = "the provider gave no answer"
 	}
-	return refusalText(errors.New(why))
+	return appmail.PlainReason(errors.New(why))
 }
 
 // ---- checking again ---------------------------------------------------------

@@ -10,10 +10,12 @@ import (
 
 // Withdrawal takes the whole reward balance of one stake address into a
 // transaction. Credential is the stake key hash of Reward: the ledger
-// requires that key's witness.
+// requires that key's witness. With Script it is the hash of a native script, whose
+// file is among the draft's SpendScripts and whose keys witness.
 type Withdrawal struct {
 	Reward     chain.StakeAddress
 	Credential stake.KeyHash
+	Script     bool
 	Amount     chain.Lovelace
 }
 
@@ -144,7 +146,8 @@ func (d Draft) Withdrawn() (chain.Lovelace, error) {
 
 // RequiredStakeKeys lists the stake key hashes whose witnesses the ledger
 // requires, once each, in the order the attachments name them
-// (certificates first, then withdrawals).
+// (certificates first, then withdrawals). The keys of a script credential are for the
+// workflow that knows the script to plan.
 //
 // spec: SPO-Ptx-INV-006
 func (d Draft) RequiredStakeKeys() []stake.KeyHash {
@@ -157,12 +160,14 @@ func (d Draft) RequiredStakeKeys() []stake.KeyHash {
 		}
 	}
 	for _, c := range d.Certificates {
-		if !c.IsPool() && !c.IsGovernance() { // a pool or governance certificate names no stake credential
+		if !c.IsPool() && !c.IsGovernance() && !c.Script { // a pool or governance certificate names no stake credential
 			add(c.Stake)
 		}
 	}
 	for _, w := range d.Withdrawals {
-		add(w.Credential)
+		if !w.Script {
+			add(w.Credential)
+		}
 	}
 	return out
 }

@@ -36,6 +36,10 @@ func (m Member) Hash() txbuild.KeyHash { return txbuild.HashKey(m.Key[:]) }
 type Wallet struct {
 	Required int
 	Members  []Member
+	// Staked gives the address a stake part, and it is the same script: what M of the
+	// members decide over the money they decide over its stake, with the same keys and
+	// the same signatures. A wallet without it earns nothing and votes for nobody.
+	Staked bool
 }
 
 // A member's name is the name of a slot, which has no suffix: `.node` and `.staking`
@@ -96,17 +100,53 @@ func (w Wallet) ScriptJSON() []byte {
 // AddressOf is the enterprise address of a native script. It has no stake part, so
 // what it holds is delegated to nobody.
 func AddressOf(s nativescript.Script, network uint8) (chain.Address, error) {
+	return encode("addr", 0x70, s, 1, network)
+}
+
+// StakedAddressOf is the base address whose payment and stake part are both the script.
+//
+// spec: SPO-Xparty-PRE-603
+func StakedAddressOf(s nativescript.Script, network uint8) (chain.Address, error) {
+	return encode("addr", 0x30, s, 2, network)
+}
+
+// StakeAddressOf is the reward account that a native script guards.
+func StakeAddressOf(s nativescript.Script, network uint8) (chain.StakeAddress, error) {
+	t, err := encode("stake", 0xf0, s, 1, network)
+	return chain.StakeAddress(t), err
+}
+
+func encode(hrp string, header byte, s nativescript.Script, times int, network uint8) (chain.Address, error) {
 	h := nativescript.Hash(0, s.Encode())
-	hrp := "addr_test"
-	if network == 1 {
-		hrp = "addr"
+	if network != 1 {
+		hrp += "_test"
 	}
-	t, err := chain.Bech32Encode(hrp, append([]byte{0x70 | network&0x0f}, h[:]...))
+	t, err := chain.Bech32Encode(hrp, append([]byte{header | network&0x0f}, bytes.Repeat(h[:], times)...))
 	return chain.Address(t), err
 }
 
+// ScriptHash is the hash of the script: the payment credential, and with Staked the
+// stake credential too.
+func (w Wallet) ScriptHash() [28]byte { return nativescript.Hash(0, w.Script().Encode()) }
+
 // Address is the address of the wallet.
-func (w Wallet) Address(network uint8) (chain.Address, error) { return AddressOf(w.Script(), network) }
+func (w Wallet) Address(network uint8) (chain.Address, error) {
+	if w.Staked {
+		return StakedAddressOf(w.Script(), network)
+	}
+	return AddressOf(w.Script(), network)
+}
+
+// ErrNoStake: the wallet was made without a stake part, and its address cannot get one.
+var ErrNoStake = errors.New("this shared wallet has no stake part, and its address cannot get one: make a second one from the same members with a stake part, and send what this one holds there")
+
+// StakeAddress is the reward account of a wallet with a stake part.
+func (w Wallet) StakeAddress(network uint8) (chain.StakeAddress, error) {
+	if !w.Staked {
+		return "", ErrNoStake
+	}
+	return StakeAddressOf(w.Script(), network)
+}
 
 // Signers picks exactly Required members by name. Without names it is every member
 // when all must sign, and otherwise a refusal: who signs is decided before the
@@ -127,13 +167,14 @@ func (w Wallet) Signers(names []string) ([]Member, error) {
 		out = append(out, w.Members[i])
 	}
 	if len(out) != w.Required {
-		return nil, fmt.Errorf("%w: name the %d members who sign this payment, there are %d named", ErrWallet, w.Required, len(out))
+		return nil, fmt.Errorf("%w: name the %d members who sign, there are %d named", ErrWallet, w.Required, len(out))
 	}
 	return out, nil
 }
 
 type doc struct {
 	Required int      `json:"required"`
+	Staked   bool     `json:"staked,omitempty"`
 	Members  []docMem `json:"members"`
 }
 
@@ -144,7 +185,7 @@ type docMem struct {
 
 // Render is the stored form.
 func (w Wallet) Render() []byte {
-	d := doc{Required: w.Required}
+	d := doc{Required: w.Required, Staked: w.Staked}
 	for _, m := range w.Members {
 		d.Members = append(d.Members, docMem{m.Name, hex.EncodeToString(m.Key[:])})
 	}
@@ -166,5 +207,7 @@ func Parse(b []byte) (Wallet, error) {
 		}
 		ms = append(ms, Member{Name: m.Name, Key: [32]byte(k)})
 	}
-	return New(d.Required, ms)
+	w, err := New(d.Required, ms)
+	w.Staked = d.Staked
+	return w, err
 }

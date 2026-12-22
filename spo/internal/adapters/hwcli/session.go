@@ -83,6 +83,11 @@ type Config struct {
 	// When it is set, the id the device prints is checked against it.
 	PolicyID func(scriptJSON []byte) ([28]byte, error)
 	Network  Network
+	// BodyKeys reads the keys a transaction names (native.TxViewer.BodyKeys), so that
+	// the signing file of every one this device holds goes into the call. Nil passes the
+	// files of the demanded keys only, which a device refuses for most transactions with
+	// a certificate, a withdrawal or a vote.
+	BodyKeys func(cbor []byte) (custody.BodyKeys, error)
 
 	// Timeout bounds the wait for the device (default 60s); Poll is the pause
 	// between attempts (default 6s, as upstream); Attempt bounds one `device

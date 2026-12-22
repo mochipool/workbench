@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
+	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
@@ -119,7 +120,21 @@ func (uc SharedWallets) Get(ctx context.Context, name string) (w sharedwallet.Wa
 	return w, addr, err
 }
 
-// SendShared pays lovelace out of a shared wallet. It is the payment workflow with
+// MemberSlots are the signatures of members: one each, with the payment key.
+func MemberSlots(signers []sharedwallet.Member) ([]txflow.Slot, error) {
+	var slots []txflow.Slot
+	for _, m := range signers {
+		env := paymentEnvelope(m.Key)
+		id, err := ports.IdentityOfVKey(custody.RolePayment, env)
+		if err != nil {
+			return nil, err
+		}
+		slots = append(slots, txflow.Slot{Label: m.Name, Name: m.Name, Key: custody.KeyRef{Role: custody.RolePayment, Identity: id}, Hash: m.Hash(), VKey: env})
+	}
+	return slots, nil
+}
+
+// SendShared pays lovelace or native assets out of a shared wallet. It is the payment workflow with
 // one signature per named member; the signatures of members whose keys are elsewhere
 // are collected (Pipeline.Collect).
 type SendShared struct {
@@ -135,9 +150,14 @@ type SendShared struct {
 
 // SharedRequest is one payment.
 type SharedRequest struct {
-	Wallet, Destination, Amount string
-	Signers                     []string
-	Message                     []string
+	Wallet, Destination string
+	// Amount is lovelace. With Assets it is the least to go along with them, and empty
+	// is what the ledger asks for.
+	Amount string
+	// Assets are the native assets to send.
+	Assets  []assets.Selection
+	Signers []string
+	Message []string
 }
 
 // Run builds the payment; every UTxO of the wallet is spent and the change, with
@@ -145,7 +165,7 @@ type SharedRequest struct {
 //
 // spec: SPO-Xparty-OUT-302
 func (uc SendShared) Run(ctx context.Context, req SharedRequest) (txflow.Result, error) {
-	amount, err := txbuild.ParseAmount(req.Amount)
+	amount, along, err := sharedAmount(req)
 	if err != nil {
 		return txflow.Result{}, err
 	}
@@ -178,14 +198,9 @@ func (uc SendShared) Run(ctx context.Context, req SharedRequest) (txflow.Result,
 	if info.NetworkID != uc.NetworkID {
 		return txflow.Result{}, fmt.Errorf("%w: the destination %s", ErrNetworkMismatch, dst.name)
 	}
-	var slots []txflow.Slot
-	for _, m := range signers {
-		env := paymentEnvelope(m.Key)
-		id, err := ports.IdentityOfVKey(custody.RolePayment, env)
-		if err != nil {
-			return txflow.Result{}, err
-		}
-		slots = append(slots, txflow.Slot{Label: m.Name, Name: m.Name, Key: custody.KeyRef{Role: custody.RolePayment, Identity: id}, Hash: m.Hash(), VKey: env})
+	slots, err := MemberSlots(signers)
+	if err != nil {
+		return txflow.Result{}, err
 	}
 	tip, err := uc.Tip.Tip(ctx)
 	if err != nil {
@@ -210,7 +225,18 @@ func (uc SendShared) Run(ctx context.Context, req SharedRequest) (txflow.Result,
 	if err != nil {
 		return txflow.Result{}, fmt.Errorf("%s: %w", name, err)
 	}
-	draft, err := txbuild.NewDraft(src, dst.addr, amount, inputs, req.Message)
+	kind, what := "shared wallet payment", amount.String()
+	var draft txbuild.Draft
+	if len(req.Assets) == 0 {
+		draft, err = txbuild.NewDraft(src, dst.addr, amount, inputs, req.Message)
+	} else {
+		var send []chain.AssetAmount
+		if send, err = uc.assetsOf(ctx, req.Assets, inputs); err != nil {
+			return txflow.Result{}, err
+		}
+		kind, what = "shared wallet asset payment", fmt.Sprintf("%d asset type(s)", len(send))
+		draft, err = txbuild.NewSendAssetsDraft(src, dst.addr, along, send, inputs, req.Message)
+	}
 	if err != nil {
 		return txflow.Result{}, err
 	}
@@ -221,8 +247,58 @@ func (uc SendShared) Run(ctx context.Context, req SharedRequest) (txflow.Result,
 		return txflow.Result{}, mapPipelineErr(err)
 	}
 	res, err := uc.Pipeline.Execute(ctx, txflow.Input{Draft: draft, Params: params, TTL: ttl, Prepared: prep, Witnesses: n,
-		Summary: ports.TxSummary{Kind: "shared wallet payment", Source: name, SourceAddr: src, Destination: dst.name, DestAddr: dst.addr, Amount: amount.String()},
+		Summary: ports.TxSummary{Kind: kind, Source: name, SourceAddr: src, Destination: dst.name, DestAddr: dst.addr, Amount: what},
 		Queued: ports.QueuedTx{Type: "Transaction", FromName: name, FromAddr: src, ToName: dst.name, ToAddr: dst.addr,
 			Description: fmt.Sprintf("signed utxo-transaction from '%s' to '%s'", name, dst.name)}})
 	return res, mapPipelineErr(err)
+}
+
+// sharedAmount reads the amount of a payment: lovelace, or what goes along with assets.
+func sharedAmount(req SharedRequest) (amount txbuild.Amount, along chain.Lovelace, err error) {
+	if len(req.Assets) == 0 {
+		amount, err = txbuild.ParseAmount(req.Amount)
+		return amount, 0, err
+	}
+	if req.Amount == "" {
+		return amount, 0, nil
+	}
+	if amount, err = txbuild.ParseAmount(req.Amount); err != nil {
+		return amount, 0, err
+	}
+	along, ok := amount.Exact()
+	if !ok {
+		return amount, 0, fmt.Errorf("%w: with assets the amount is a number of lovelace", txbuild.ErrBadAmount)
+	}
+	return amount, along, nil
+}
+
+// assetsOf resolves what the operator named to assets that the inputs hold.
+//
+// spec: SPO-Xparty-OUT-601
+func (uc SendShared) assetsOf(ctx context.Context, named []assets.Selection, inputs []chain.Utxo) ([]chain.AssetAmount, error) {
+	sels := append([]assets.Selection(nil), named...)
+	if err := uc.Store.View(ctx, func(r ports.NamedReader) (err error) {
+		for i, s := range sels {
+			if s.Kind == assets.KindFile {
+				if sels[i], err = resolveAssetFile(r, s); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	total, err := txbuild.TotalOf(inputs)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := assets.Resolve(sels, assets.HeldAssets(total.Assets), nil, false)
+	if err != nil {
+		return nil, err
+	}
+	if len(plan.Send) == 0 {
+		return nil, txbuild.ErrNothingToSend
+	}
+	return plan.Send, nil
 }

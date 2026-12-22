@@ -34,7 +34,7 @@ var (
 	// would orphan every peer that enrolled it.
 	ErrIdentityExists = errors.New("this workspace already has a party identity")
 	// ErrNoIdentity: there is no local identity to export.
-	ErrNoIdentity = errors.New("this workspace has no party identity yet")
+	ErrNoIdentity = party.ErrNoIdentity
 	// ErrOwnIdentity: a party cannot enroll itself.
 	ErrOwnIdentity = errors.New("that identity document is this workspace's own")
 	// ErrBadPool: a pool is not a pool id.

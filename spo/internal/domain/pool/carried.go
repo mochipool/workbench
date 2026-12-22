@@ -2,7 +2,6 @@ package pool
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
@@ -11,15 +10,14 @@ import (
 
 // Role is the kind of key that the file asks for, read from the name of the slot as
 // the signer reads it: POOL.node is the cold key of the file's pool, NAME.staking a
-// stake key, and any other name the paying key.
+// stake key, the other endings are those of RoleOfSlot, and any other name is the
+// paying key.
 func (t TransferFile) Role() custody.Role {
-	switch {
-	case t.SigningName == t.PoolFile+".node":
-		return custody.RolePoolCold
-	case strings.HasSuffix(t.SigningName, ".staking"):
-		return custody.RoleStake
+	r := RoleOfSlot(t.SigningName)
+	if r == custody.RolePoolCold && t.SigningName != t.PoolFile+".node" {
+		return custody.RolePayment
 	}
-	return custody.RolePayment
+	return r
 }
 
 // AskedKey is the hash of the key that the file names.

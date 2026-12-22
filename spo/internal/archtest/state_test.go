@@ -21,10 +21,11 @@ import (
 func TestOnlyTheWiringKnowsWhereTheStateIs(t *testing.T) {
 	in := func(s string) string { return module + "/internal/" + s }
 	confined := map[string][]string{
-		in("adapters/objstate"):          {module + "/cmd/spo"},
-		in("adapters/objlease"):          {module + "/cmd/spo", in("adapters/objstate")},
-		in("adapters/objstore/s3"):       {module + "/cmd/spo"},
-		in("adapters/objstore/s3client"): {in("adapters/objstore/s3"), in("adapters/objstate"), in("adapters/objlease")},
+		in("adapters/objstate"):    {module + "/cmd/spo"},
+		in("adapters/objlease"):    {module + "/cmd/spo", in("adapters/objstate")},
+		in("adapters/objstore/s3"): {module + "/cmd/spo"},
+		in("adapters/objstore/s3client"): {in("adapters/objstore/s3"), in("adapters/objstate"), in("adapters/objlease"),
+			module + "/test/s3real"}, // the opt-in tests' helper; no production package imports test/
 	}
 	exact := map[string][]string{
 		in("domain/wsstate"):  {"errors", "fmt", "math", "strconv", "strings"},

@@ -573,6 +573,9 @@ func (c *Client) ListVersions(ctx context.Context, in VersionsInput) (VersionPag
 	if err != nil {
 		return VersionPage{}, err
 	}
+	// MinIO appends a hint to its cache to the key, "[minio_cache:v2,...]", and takes
+	// the marker without it; '[' is in no key of ours
+	p.NextKeyMarker, _, _ = strings.Cut(p.NextKeyMarker, "[minio_cache:")
 	seen := map[string]bool{}
 	for i, v := range p.Versions {
 		if !ValidKey(v.Key) || !strings.HasPrefix(v.Key, in.Prefix) {

@@ -356,6 +356,15 @@ func goldenStakeCerts(g *golden) {
 	for _, d := range []stake.DRep{{Kind: stake.DRepKey, Hash: gh(1)}, {Kind: stake.DRepScript, Hash: gh(2)}, {Kind: stake.DRepAbstain}, {Kind: stake.DRepNoConfidence}} {
 		cert("vote-delegation/"+string(d.Kind), stake.Spec{Kind: stake.CertVoteDelegation, Stake: k, DRep: d})
 	}
+	// A shared wallet's stake part is a script hash.
+	for _, n := range []uint64{1, 2_000_000} {
+		cert(fmt.Sprintf("script/registration/%d", n), stake.Spec{Kind: stake.CertRegistration, Stake: k, Script: true, Deposit: chain.Lovelace(n)})
+		cert(fmt.Sprintf("script/deregistration/%d", n), stake.Spec{Kind: stake.CertDeregistration, Stake: k, Script: true, Deposit: chain.Lovelace(n)})
+	}
+	cert("script/delegation", stake.Spec{Kind: stake.CertPoolDelegation, Stake: k, Script: true, Pool: chain.PoolID(gh(0x20))})
+	for _, d := range []stake.DRep{{Kind: stake.DRepKey, Hash: gh(1)}, {Kind: stake.DRepScript, Hash: gh(2)}, {Kind: stake.DRepAbstain}, {Kind: stake.DRepNoConfidence}} {
+		cert("script/vote-delegation/"+string(d.Kind), stake.Spec{Kind: stake.CertVoteDelegation, Stake: k, Script: true, DRep: d})
+	}
 	cert("committee-authorize", stake.Spec{Kind: stake.CertCommitteeAuthorize, Stake: k, Hot: stake.KeyHash(gh(0x30))})
 	anchors := goldenAnchors()
 	for _, n := range sortedKeys(anchors) {
@@ -716,6 +725,79 @@ func goldenBodies(t *testing.T, g *golden) {
 		g.hex("script-data-hash", h[:], err)
 		s.Plutus = &p
 	})
+	put("many-of-each", func(s *txbuild.BodySpec) { // more than 23 entries: gouroboros alone writes them indefinite
+		s.Outputs[0].Assets = nil
+		for i := byte(0); i < 30; i++ {
+			s.Outputs = append(s.Outputs, txbuild.Output{Address: ent, Lovelace: 1_000_000 + chain.Lovelace(i)})
+			s.Outputs[0].Assets = append(s.Outputs[0].Assets, asset(i, "x", uint64(i)+1), asset(1, strings.Repeat("y", int(i)), 5))
+			s.Withdrawals = append(s.Withdrawals, txbuild.Withdrawal{Reward: goldenStake(0, i%2 == 1, 7*i), Credential: stake.KeyHash(gh(7 * i)), Script: i%2 == 1, Amount: chain.Lovelace(i)})
+			s.RequiredSigners = append(s.RequiredSigners, txbuild.KeyHash(gh(11*i)))
+			c, err := Ledger{}.BuildCertificate(stake.Spec{Kind: stake.CertPoolDelegation, Stake: stake.KeyHash(gh(i)), Script: i%2 == 1, Pool: chain.PoolID(gh(2))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Certificates = append(s.Certificates, c)
+			v, err := Ledger{}.BuildVoteFile(governance.Vote{Voter: goldenVoters()[0], Action: governance.ActionID{TxID: gh32(3 * i), Index: 1}, Decision: governance.No}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Votes = append(s.Votes, txbuild.VoteAttachment{Vote: v.Vote, CBOR: v.CBOR})
+			s.Message = append(s.Message, strings.Repeat("z", int(i)+1))
+		}
+	})
+	put("many-mints", func(s *txbuild.BodySpec) {
+		p, err := Ledger{}.PolicyID([]byte(goldenScriptFiles()["sig"]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.MintScripts = [][]byte{[]byte(goldenScriptFiles()["sig"])}
+		for i := 0; i < 30; i++ {
+			s.Mint = append(s.Mint, txbuild.MintEntry{Asset: chain.AssetID{Policy: p, Name: []byte(strings.Repeat("m", i))}, Quantity: int64(i-15)*2 + 1})
+		}
+	})
+	put("zeros", func(s *txbuild.BodySpec) { s.Fee, s.TTL, s.Outputs = 0, 0, nil })
+	put("votes-proposals-certificates", func(s *txbuild.BodySpec) {
+		s.Votes, s.Proposals, s.Certificates = cases["votes"].Votes, cases["proposals"].Proposals, cases["certificates"].Certificates
+		s.Withdrawals, s.RequiredSigners, s.Message = cases["withdrawals"].Withdrawals, cases["required-signers"].RequiredSigners, cases["message"].Message
+		s.Mint, s.MintScripts = cases["mint"].Mint, cases["mint"].MintScripts
+	})
+	put("plutus-with-the-rest", func(s *txbuild.BodySpec) {
+		s.Votes, s.Certificates, s.Withdrawals = cases["votes"].Votes, cases["certificates"].Certificates, cases["withdrawals"].Withdrawals
+		s.RequiredSigners, s.Message = cases["required-signers"].RequiredSigners, cases["message"].Message
+		s.Proposals, s.Plutus = cases["plutus"].Proposals, cases["plutus"].Plutus
+	})
+	refused := map[string]func(*txbuild.BodySpec){
+		"no-inputs":         func(s *txbuild.BodySpec) { s.Inputs = nil },
+		"input-twice":       func(s *txbuild.BodySpec) { s.Inputs = []chain.Utxo{in(1, 0), in(1, 0)} },
+		"input-index-65536": func(s *txbuild.BodySpec) { s.Inputs = []chain.Utxo{in(1, 65536)} },
+		"withdrawn-twice": func(s *txbuild.BodySpec) {
+			w := cases["withdrawals"].Withdrawals[0]
+			s.Withdrawals = []txbuild.Withdrawal{w, w}
+		},
+		"withdrawal-address": func(s *txbuild.BodySpec) { s.Withdrawals = []txbuild.Withdrawal{{Reward: chain.StakeAddress(addr)}} },
+		"output-address":     func(s *txbuild.BodySpec) { s.Outputs[0].Address = "addr_test1" },
+		"empty-certificate":  func(s *txbuild.BodySpec) { s.Certificates = []stake.Certificate{{}} },
+		"empty-proposal":     func(s *txbuild.BodySpec) { s.Proposals = []txbuild.ProposalAttachment{{}} },
+		"empty-vote":         func(s *txbuild.BodySpec) { s.Votes = []txbuild.VoteAttachment{{}} },
+		"vote-twice":         func(s *txbuild.BodySpec) { v := cases["votes"].Votes[0]; s.Votes = []txbuild.VoteAttachment{v, v} },
+		"mint-sums-to-zero": func(s *txbuild.BodySpec) {
+			m := cases["mint"].Mint[0]
+			m.Quantity = 5
+			n := m
+			n.Quantity = -5
+			s.Mint, s.MintScripts = []txbuild.MintEntry{m, n}, cases["mint"].MintScripts
+		},
+		"plutus-and-mint": func(s *txbuild.BodySpec) { s.Plutus, s.Mint = cases["plutus"].Plutus, cases["mint"].Mint },
+		"plutus-and-spend-script": func(s *txbuild.BodySpec) {
+			s.Plutus, s.SpendScripts = cases["plutus"].Plutus, cases["spend-script"].SpendScripts
+		},
+	}
+	for _, name := range sortedKeys(refused) {
+		s := base()
+		refused[name](&s)
+		_, err := Ledger{}.BuildBody(s)
+		g.refused("body/refused/"+name, err)
+	}
 	params := testParams()
 	seed := ed25519.NewKeyFromSeed(make([]byte, 32))
 	record := func(name string, s txbuild.BodySpec, full bool) {

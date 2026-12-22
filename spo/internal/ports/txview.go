@@ -1,6 +1,10 @@
 package ports
 
-import "github.com/mochipool/workbench/spo/internal/domain/party"
+import (
+	"github.com/mochipool/workbench/spo/internal/domain/governance"
+	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+)
 
 // TxViewer decodes a transaction body for a signer (SPO-Xparty-PR-002).
 type TxViewer interface {
@@ -23,4 +27,11 @@ type TxViewer interface {
 	// transaction. The ledger refuses a transaction with a script it does not need,
 	// so each of them authorises something in the body.
 	ScriptsOf(tx []byte) ([][]byte, error)
+	// ActionsOf decodes the governance actions of a transaction body in the order of
+	// its proposals. An action that cannot be read in full, or that is not in the
+	// canonical encoding, fails.
+	ActionsOf(body []byte) ([]governance.Action, error)
+	// PlutusOf returns the Plutus part of the witness set of a transaction, and names
+	// every other part of it that no method here returns.
+	PlutusOf(tx []byte) (txbuild.PlutusWitness, error)
 }

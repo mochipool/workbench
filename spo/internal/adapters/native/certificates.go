@@ -41,8 +41,8 @@ var ErrUnsupportedCertificate = errors.New("unsupported certificate")
 // certificate structs: the Conway registration and deregistration (types 7
 // and 8, with the deposit), the stake delegation (type 2), the vote
 // delegation (type 9), the DRep registration, retirement and update (16, 17,
-// 18) and the committee authorisation and resignation (14, 15). Only key
-// credentials are issued. The text envelope is the one cardano-cli writes:
+// 18) and the committee authorisation and resignation (14, 15). A script
+// credential is issued for the four stake certificates only. The text envelope is the one cardano-cli writes:
 // four-space indent, three fields, a trailing newline.
 //
 // spec: SPO-Pfiles-OUT-006, SPO-Pfiles-OUT-007, SPO-Pfiles-OUT-008, SPO-Pfiles-OUT-009,
@@ -62,7 +62,7 @@ func (Ledger) BuildCertificate(spec stake.Spec) (stake.Certificate, error) {
 	}
 	out := stake.Certificate{Spec: spec, CBOR: raw, Envelope: env}
 	// The encoding must read back as the spec it was made from.
-	back, err := Ledger{}.DecodeCertificate(env)
+	back, err := decodeCertificate(env, spec.Script)
 	if err != nil {
 		return stake.Certificate{}, fmt.Errorf("the encoded certificate does not read back: %w", err)
 	}
@@ -74,7 +74,7 @@ func (Ledger) BuildCertificate(spec stake.Spec) (stake.Certificate, error) {
 
 // encodeCertificate writes the ledger's form of a certificate.
 func encodeCertificate(spec stake.Spec) ([]byte, error) {
-	cred := ledgerCred(false, spec.Stake)
+	cred := ledgerCred(spec.Script, spec.Stake)
 	anchor := ledgerAnchor(spec.Anchor)
 	deposit := uint64(spec.Deposit)
 	var cert any
@@ -124,6 +124,13 @@ func encodeCertificate(spec stake.Spec) ([]byte, error) {
 //
 // spec: SPO-06-IN-002, SPO-08b-IN-002, SPO-22b-IN-002, SPO-Pfiles-OUT-025, SPO-Pfiles-OUT-028
 func (Ledger) DecodeCertificate(envelope []byte) (stake.Certificate, error) {
+	return decodeCertificate(envelope, false)
+}
+
+// decodeCertificate reads a certificate whose stake credential is a key, or, with
+// script, a script hash: a workflow that is handed a certificate file signs with a
+// stake key and takes no script.
+func decodeCertificate(envelope []byte, script bool) (stake.Certificate, error) {
 	var e struct {
 		Type    string `json:"type"`
 		CborHex string `json:"cborHex"`
@@ -143,6 +150,12 @@ func (Ledger) DecodeCertificate(envelope []byte) (stake.Certificate, error) {
 		return stake.Certificate{}, fmt.Errorf("%w: %v", ErrUnsupportedCertificate, err)
 	}
 	key := func(c common.Credential) (stake.KeyHash, error) {
+		if script {
+			if c.CredType != common.CredentialTypeScriptHash {
+				return stake.KeyHash{}, fmt.Errorf("%w: the credential is a key, not a script hash", ErrUnsupportedCertificate)
+			}
+			return stake.KeyHash(c.Credential), nil
+		}
 		if c.CredType != common.CredentialTypeAddrKeyHash {
 			return stake.KeyHash{}, fmt.Errorf("%w: the credential is a script hash, not a key", ErrUnsupportedCertificate)
 		}
@@ -228,6 +241,7 @@ func (Ledger) DecodeCertificate(envelope []byte) (stake.Certificate, error) {
 	default:
 		return stake.Certificate{}, fmt.Errorf("%w: certificate type %d", ErrUnsupportedCertificate, w.Type)
 	}
+	spec.Script = script
 	if err := spec.Validate(); err != nil {
 		return stake.Certificate{}, err
 	}

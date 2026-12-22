@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/envelope"
+	"github.com/mochipool/workbench/spo/internal/adapters/mailstore"
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/adapters/partystore"
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
@@ -188,7 +189,7 @@ func NewWithNode(t *testing.T, name string, clock *Clock, ch *Chain, node *party
 
 // Node is the wiring both roles share.
 func (w *Workspace) Node() multisig.Node {
-	return multisig.Node{Store: w.Store, Parties: w.Registry, Replay: w.Replay, Kit: w.Kit, Viewer: native.TxViewer{}, Clock: w.Clock,
+	return multisig.Node{Store: w.Store, Parties: w.Registry, Replay: w.Replay, Boxes: mailstore.Outboxes{}, Kit: w.Kit, Viewer: native.TxViewer{}, Clock: w.Clock,
 		Chain: multisig.Chain{Tip: w.Chain, Genesis: w.Chain}, Proofs: w.proofKit()}
 }
 

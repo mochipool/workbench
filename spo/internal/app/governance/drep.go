@@ -25,6 +25,9 @@ var ErrNoDRepDeposit = errors.New("the protocol parameters carry no dRepDeposit"
 // one on chain.
 var ErrAnchorWouldBeCleared = errors.New("the update has no anchor but the DRep has one on chain: the update would replace it with none; give the anchor, or allow clearing it")
 
+// ErrDRepNotFirst refuses FirstRegistration where a source says otherwise.
+var ErrDRepNotFirst = errors.New("this is not the first registration of the DRep")
+
 // drepReads reads a DRep's state. A read of the harmful class (the deposit a
 // retirement refunds) needs the second source to agree or the single source
 // to be acknowledged (ADR 0006).
@@ -118,9 +121,12 @@ type drepInputs struct {
 	name string
 	hash stake.KeyHash
 	key  custody.KeyRef
+	vkey []byte
 }
 
-func readDRep(r ports.NamedReader, nm string) (drepInputs, error) {
+// readDRep reads the key of a DRep; with elsewhere its signing key may be on another
+// computer.
+func readDRep(r ports.NamedReader, nm string, elsewhere bool) (drepInputs, error) {
 	vk, err := get(r, ports.NamedRef{Name: nm, Kind: ports.DRepVKey})
 	if err != nil {
 		return drepInputs{}, err
@@ -129,15 +135,15 @@ func readDRep(r ports.NamedReader, nm string) (drepInputs, error) {
 	if err != nil {
 		return drepInputs{}, fmt.Errorf("%s.drep.vkey: %w", nm, err)
 	}
-	key, err := keyring.Held(r, custody.RoleDRep, nm, ErrNoSigningKey)
+	key, err := keyring.HeldOrElsewhere(r, custody.RoleDRep, nm, ErrNoSigningKey, elsewhere)
 	if err != nil {
 		return drepInputs{}, err
 	}
-	return drepInputs{name: nm, hash: stake.KeyHash(h), key: key}, nil
+	return drepInputs{name: nm, hash: stake.KeyHash(h), key: key, vkey: vk}, nil
 }
 
 func (d drepInputs) slot() txflow.Slot {
-	return txflow.Slot{Label: "drep", Key: d.key, Hash: txbuild.KeyHash(d.hash)}
+	return txflow.Slot{Label: "drep", Name: d.name + custody.RoleDRep.SlotSuffix(), Key: d.key, Hash: txbuild.KeyHash(d.hash), VKey: d.vkey}
 }
 
 func (d drepInputs) chainID() chain.DRepID { return chain.DRepID{Hash: d.hash} }
@@ -164,6 +170,9 @@ type RegisterDRep struct {
 	Certs ports.CertificateBuilder
 	// DReps reads the DRep's state (required).
 	DReps ports.DRepStateReader
+	// CrossCheck is asked when DReps gives no answer; optional. Only its "not
+	// registered" counts here.
+	CrossCheck ports.DRepStateReader
 	// Anchors fetches and hashes the anchor document; a zero value has no
 	// fetcher and takes the given hash (offline composition).
 	Anchors AnchorSource
@@ -194,6 +203,42 @@ type RegisterDRepRequest struct {
 	// AllowAnchorClear lets an update without an anchor replace the anchor a
 	// registered DRep has with none (SPO-21b-INV-003; port note).
 	AllowAnchorClear bool
+	// FirstRegistration is the operator's word that this DRep was never registered,
+	// for the case that no source can say it. It answers nothing else.
+	FirstRegistration bool
+}
+
+// state reads whether the DRep is registered. Koios gives one answer for a DRep that
+// never was registered and for one it does not know, so that stays unknown: a second
+// source that reads the state of the ledger settles it, or the operator's word does.
+// Both are safe: the ledger refuses the registration of a DRep that is registered, and
+// nothing is paid. The second result says what was not checked.
+//
+// spec: SPO-Xparty-MODE-600
+func (uc RegisterDRep) state(ctx context.Context, id chain.DRepID, first bool) (drepAnswer, []string, error) {
+	ans, err := drepReads{Primary: uc.DReps}.read(ctx, id, false)
+	if errors.Is(err, governance.ErrDRepUnknown) && uc.CrossCheck != nil {
+		second, err2 := drepReads{Primary: uc.CrossCheck}.read(ctx, id, false)
+		switch {
+		case err2 == nil && second.State.IsNone():
+			ans, err = second, nil
+		case err2 == nil && first:
+			ans, err = second, nil // refused below
+		case err2 == nil:
+			return drepAnswer{}, nil, fmt.Errorf("%w; %s says %s", err, uc.CrossCheck.Source(), describeDRep(second.State))
+		case !errors.Is(err2, governance.ErrDRepUnknown):
+			return drepAnswer{}, nil, err2
+		}
+	}
+	switch {
+	case errors.Is(err, governance.ErrDRepUnknown) && first:
+		return drepAnswer{State: chain.None[chain.DRepState]()}, []string{"that this DRep was never registered, which you said: " + err.Error()}, nil
+	case err != nil:
+		return drepAnswer{}, nil, err
+	case first && !ans.State.IsNone():
+		return drepAnswer{}, nil, fmt.Errorf("%w: %s says %s", ErrDRepNotFirst, ans.Sources[0], describeDRep(ans.State))
+	}
+	return ans, nil, nil
 }
 
 // Run registers or updates the DRep.
@@ -226,7 +271,7 @@ func (uc RegisterDRep) Run(ctx context.Context, req RegisterDRepRequest) (Result
 	var pay payer
 	if err := uc.Store.View(ctx, func(r ports.NamedReader) error {
 		var err error
-		if dr, err = readDRep(r, dn); err != nil {
+		if dr, err = readDRep(r, dn, uc.Pipeline.Collect != nil); err != nil {
 			return err
 		}
 		pay, err = uc.readPayer(r, pn)
@@ -257,10 +302,11 @@ func (uc RegisterDRep) Run(ctx context.Context, req RegisterDRepRequest) (Result
 		return Result{}, err
 	}
 	decisions := anchor.Decisions
-	ans, err := drepReads{Primary: uc.DReps}.read(ctx, dr.chainID(), false)
+	ans, unchecked, err := uc.state(ctx, dr.chainID(), req.FirstRegistration)
 	if err != nil {
 		return Result{}, err
 	}
+	unchecked = append(unchecked, anchor.Unchecked...)
 	kind, err := governance.DecideDRepKind(ans.State)
 	if err != nil {
 		return Result{}, err
@@ -286,18 +332,16 @@ func (uc RegisterDRep) Run(ctx context.Context, req RegisterDRepRequest) (Result
 		kindName = "DRep update"
 	}
 	run.certs, run.params = []stake.Certificate{cert}, params
-	run.summary = ports.TxSummary{Kind: kindName, Account: dn, Sources: ans.Sources, Anchor: anchor.Lines, Unchecked: anchor.Unchecked}
+	run.summary = ports.TxSummary{Kind: kindName, Account: dn, Sources: ans.Sources, Anchor: anchor.Lines, Unchecked: unchecked}
 	run.queued = queuedDRep(typ, "registration", pay, dn)
 	res, sum, err := uc.execute(ctx, run)
 	if err != nil {
 		return Result{}, err
 	}
-	if err := uc.Store.Update(ctx, func(w ports.NamedWriter) error {
-		return w.Put(ports.NamedRef{Name: dn, Kind: ports.DRepRegCert}, cert.Envelope)
-	}); err != nil {
-		return Result{}, fmt.Errorf("the transaction was sent, but the certificate file could not be stored: %w", err)
+	if err := uc.keepSentCert(ctx, res, ports.NamedRef{Name: dn, Kind: ports.DRepRegCert}, cert.Envelope); err != nil {
+		return Result{}, err
 	}
-	return Result{Result: res, Summary: sum, Certificate: cert, Deposit: spec.Deposit, Sources: ans.Sources, Decisions: decisions, Unchecked: anchor.Unchecked}, nil
+	return Result{Result: res, Summary: sum, Certificate: cert, Deposit: spec.Deposit, Sources: ans.Sources, Decisions: decisions, Unchecked: unchecked}, nil
 }
 
 // ---- 21d --------------------------------------------------------------------------------
@@ -360,7 +404,7 @@ func (uc RetireDRep) Run(ctx context.Context, req RetireDRepRequest) (Result, er
 	var pay payer
 	if err := uc.Store.View(ctx, func(r ports.NamedReader) error {
 		var err error
-		if dr, err = readDRep(r, dn); err != nil {
+		if dr, err = readDRep(r, dn, uc.Pipeline.Collect != nil); err != nil {
 			return err
 		}
 		pay, err = uc.readPayer(r, pn)
@@ -399,10 +443,8 @@ func (uc RetireDRep) Run(ctx context.Context, req RetireDRepRequest) (Result, er
 	if err != nil {
 		return Result{}, err
 	}
-	if err := uc.Store.Update(ctx, func(w ports.NamedWriter) error {
-		return w.Put(ports.NamedRef{Name: dn, Kind: ports.DRepRetCert}, cert.Envelope)
-	}); err != nil {
-		return Result{}, fmt.Errorf("the transaction was sent, but the certificate file could not be stored: %w", err)
+	if err := uc.keepSentCert(ctx, res, ports.NamedRef{Name: dn, Kind: ports.DRepRetCert}, cert.Envelope); err != nil {
+		return Result{}, err
 	}
 	return Result{Result: res, Summary: sum, Certificate: cert, Refund: refund, Sources: ans.Sources, SingleSource: ans.Single}, nil
 }
