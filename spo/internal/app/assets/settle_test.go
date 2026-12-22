@@ -365,6 +365,7 @@ type mintViewer struct{ view party.TxView }
 
 func (mintViewer) BodyOf(tx []byte) ([]byte, error)      { return tx, nil }
 func (m mintViewer) View([]byte) (party.TxView, error)   { return m.view, nil }
+func (mintViewer) ScriptsOf([]byte) ([][]byte, error)    { return nil, nil }
 func (mintViewer) AuxOf([]byte) ([]byte, error)          { return nil, nil }
 func (mintViewer) ViewAux([]byte) (party.AuxView, error) { return party.AuxView{}, nil }
 

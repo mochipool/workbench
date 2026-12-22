@@ -92,6 +92,8 @@ type Slot struct {
 	Name string
 	Key  custody.KeyRef
 	Hash txbuild.KeyHash
+	// VKey is the public key envelope of a slot whose key is not stored under Name.
+	VKey []byte
 	// Party is the co-signer the slot is assigned to (ADR 0005), if any: a
 	// routing instruction for a slot that is answered through an envelope. The
 	// zero fingerprint is no assignment.

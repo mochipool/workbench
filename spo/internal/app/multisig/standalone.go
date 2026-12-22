@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
@@ -43,6 +44,9 @@ func (c Coordinator) OpenCollecting(ctx context.Context, name string, in txflow.
 	var slots []pool.Slot
 	for _, s := range in.Slots {
 		slots = append(slots, pool.Slot{Name: s.Label, Role: s.Key.Role, KeyHash: s.Hash, PartyFingerprint: s.Party})
+		if len(s.VKey) > 0 {
+			about.Keys = append(about.Keys, [2]string{s.Label, string(s.VKey)})
+		}
 		if s.Key.Role == custody.RolePoolCold {
 			about.Pool = trimNode(s.Label)
 		}
@@ -124,10 +128,14 @@ func (c Coordinator) ExportFile(ctx context.Context, name, slot string) (pool.Sl
 		if s.Filled() {
 			return fmt.Errorf("%w: %s", pool.ErrSlotFilled, s.Name)
 		}
-		ref := vkeyRefOf(about, s)
-		vk, err := r.Get(ref)
-		if err != nil {
-			return fmt.Errorf("%s: %w", ref, err)
+		var vk []byte
+		if i := slices.IndexFunc(about.Keys, func(k [2]string) bool { return k[0] == s.Name }); i >= 0 {
+			vk = []byte(about.Keys[i][1])
+		} else {
+			ref := vkeyRefOf(about, s)
+			if vk, err = r.Get(ref); err != nil {
+				return fmt.Errorf("%s: %w", ref, err)
+			}
 		}
 		// poolFile is what tells a cold key's file from another; without a pool it
 		// is the collection's name.

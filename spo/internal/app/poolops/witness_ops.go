@@ -156,7 +156,7 @@ func (uc SignWitnessFile) Run(ctx context.Context, req SignRequest) (SignResult,
 	if err != nil {
 		return SignResult{}, fmt.Errorf("%s: %w", vkeyRef, err)
 	}
-	if !sameJSON(vkey, tf.SigningVKey) {
+	if !sameJSON(vkey, tf.SigningVKey) && !samePaymentKey(role, keyHash, tf.SigningVKey) {
 		return SignResult{}, ErrWrongSigningKey
 	}
 	// Which signer answers is the directory's decision, taken now: a key
@@ -203,10 +203,14 @@ func (uc SignWitnessFile) Run(ctx context.Context, req SignRequest) (SignResult,
 	if err != nil {
 		return SignResult{}, fmt.Errorf("%w: %v", ErrBodyNotDisplayable, err)
 	}
+	scripts, err := uc.Viewer.ScriptsOf(cbor)
+	if err != nil {
+		return SignResult{}, fmt.Errorf("%w: %v", ErrBodyNotDisplayable, err)
+	}
 	if uc.Approver == nil {
 		return SignResult{}, ErrNoApprover
 	}
-	ok, err = uc.Approver.ApproveSigning(ctx, ports.SigningAsk{Slot: tf.SigningName, Role: role, Key: keyHash, View: view, Aux: aux})
+	ok, err = uc.Approver.ApproveSigning(ctx, ports.SigningAsk{Slot: tf.SigningName, Role: role, Key: keyHash, View: view, Aux: aux, Scripts: scripts})
 	if err != nil {
 		return SignResult{}, err
 	}
@@ -243,6 +247,13 @@ func auxViewOf(v ports.TxViewer, tx []byte, view party.TxView) (*party.AuxView, 
 	}
 	a, err := v.ViewAux(raw)
 	return &a, err
+}
+
+// samePaymentKey compares the key alone: a shared wallet keeps the key of a member and
+// not the text beside it.
+func samePaymentKey(role custody.Role, want txbuild.KeyHash, file []byte) bool {
+	_, h, err := keyOf(file)
+	return role == custody.RolePayment && err == nil && h == want
 }
 
 func sameJSON(a, b []byte) bool {

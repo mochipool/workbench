@@ -106,6 +106,7 @@ type stubTx struct{ ttl uint64 }
 func (stubTx) TransactionID(c []byte) (chain.TxID, error) { return chain.TxID{c[0]}, nil }
 func (stubTx) BodyOf(tx []byte) ([]byte, error)           { return tx, nil }
 func (s stubTx) View([]byte) (party.TxView, error)        { t := s.ttl; return party.TxView{TTL: &t}, nil }
+func (stubTx) ScriptsOf([]byte) ([][]byte, error)         { return nil, nil }
 func (stubTx) AuxOf([]byte) ([]byte, error)               { return nil, nil }
 func (stubTx) ViewAux([]byte) (party.AuxView, error)      { return party.AuxView{}, nil }
 

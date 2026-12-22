@@ -207,7 +207,12 @@ func (Ledger) BuildBody(spec txbuild.BodySpec) (txbuild.TxBody, error) {
 		if mint, err = encodeMint(spec.Mint); err != nil {
 			return txbuild.TxBody{}, err
 		}
-		if scripts, err = mintScriptSet(spec.MintScripts); err != nil {
+	}
+	if all := append(append([][]byte(nil), spec.MintScripts...), spec.SpendScripts...); len(all) > 0 {
+		if spec.Plutus != nil && len(spec.SpendScripts) > 0 {
+			return txbuild.TxBody{}, errors.New("a native script input and a Plutus script in one transaction are not supported")
+		}
+		if scripts, err = mintScriptSet(all); err != nil {
 			return txbuild.TxBody{}, err
 		}
 	}
@@ -390,7 +395,7 @@ func (Ledger) BuildBody(spec txbuild.BodySpec) (txbuild.TxBody, error) {
 		tx = append(tx, plutus.witnessSet...)
 		tx = append(tx, 0xf5)
 	} else if scripts != nil {
-		// The native scripts the mint field refers to travel in the witness
+		// The native scripts of the mint field and of spent inputs travel in the witness
 		// set (key 1), as cardano-cli writes them into the body file; the
 		// signers add key 0.
 		tx = append(tx, 0xa1, 0x01)

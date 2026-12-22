@@ -103,6 +103,9 @@ type Draft struct {
 	// (JSON) of a mint or burn; see NewMintDraft.
 	Mint        []MintEntry
 	MintScripts [][]byte
+	// SpendScripts are the native script files (JSON) of the inputs that a script
+	// address holds.
+	SpendScripts [][]byte
 	// MetadataFiles and MessageEncryption are the metadata of the extra
 	// parameters beside Message; see WithMetadata.
 	MetadataFiles     []MetadataFile

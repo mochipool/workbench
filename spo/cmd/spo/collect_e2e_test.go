@@ -46,8 +46,8 @@ func TestJourneyCollectVoteRetireDelegate(t *testing.T) {
 	}
 	putPublic(t, alice.dir, ports.NamedRef{Name: "quartz_260101000001", Kind: ports.VotePoolFile}, vf.Envelope)
 	vote := alice.g("vote", "submit", "apay", "quartz_260101000001.pool.vote")
-	if out, err := alice.try([]string{"y"}, vote...); err == nil {
-		t.Fatalf("a vote without the cold key went out:\n%s", out)
+	if out, err := alice.try([]string{"y"}, vote...); err == nil || !strings.Contains(err.Error(), "Pass --collect NAME") {
+		t.Fatalf("a vote without the cold key: %v\n%s", err, out)
 	}
 	out := alice.answer([]string{"y"}, append(vote, "--collect", "ballot")...)
 	mustHave(t, out, "Nothing was sent", "1 of 2 signed", "quartz.node", "spo tx witness export ballot quartz.node FILE")
@@ -83,6 +83,7 @@ func TestJourneyCollectVoteRetireDelegate(t *testing.T) {
 	alice.describe("apay")
 	alice.do(alice.g("pool", "retire-cert", "quartz")...)
 	retire := alice.g("pool", "retire", "quartz", "apay", "--collect", "goodbye")
+	alice.refused("Pass --collect NAME", alice.g("pool", "retire", "quartz", "apay")...)
 	mustHave(t, alice.answer([]string{"y"}, retire...), "1 of 2 signed")
 	mustHave(t, alice.do(alice.g("tx", "witness", "clear", "goodbye", "--yes")...), "Discarded goodbye")
 	mustHave(t, alice.answer([]string{"y"}, retire...), "1 of 2 signed") // the certificate stayed
@@ -107,6 +108,53 @@ func TestJourneyCollectVoteRetireDelegate(t *testing.T) {
 	a.stop(t)
 	mustHave(t, alice.answer([]string{"y"}, alice.g("tx", "witness", "send", "move")...), "Submitted transaction ")
 	if len(k.submitted) != 3 {
+		t.Errorf("%d transactions were submitted", len(k.submitted))
+	}
+}
+
+// Two of three members pay out of a shared wallet: each makes the wallet from the
+// same public keys and gets the same address, one builds the payment, and the second
+// signature comes back as a file. The third member's key is refused in its place.
+//
+// spec: SPO-Xparty-PRE-302, SPO-Xparty-OUT-302, SPO-Xparty-SEC-302
+func TestJourneySharedWalletPayment(t *testing.T) {
+	k := standIns(t)
+	ps := newPeers(t, privateDERP(t), "alice", "bob")
+	alice, bob, carol := ps[0], ps[1], newOperator(t, "carol", "offline")
+	stick := t.TempDir()
+	at := func(n string) string { return filepath.Join(stick, n) }
+	dest, _ := alice.wallet("amember")
+	bob.wallet("bmember")
+	carol.wallet("cmember")
+	alice.do("wallet", "export-key", "amember", at("a.vkey"))
+	bob.do("wallet", "export-key", "bmember", at("b.vkey"))
+	carol.do("wallet", "export-key", "cmember", at("c.vkey"))
+
+	addrRE := regexp.MustCompile(`addr_test1w[a-z0-9]+`)
+	out := alice.do("wallet", "shared", "new", "coop", "--required", "2", "--member", "amember", "--member", "bob="+at("b.vkey"), "--member", "carol="+at("c.vkey"))
+	mustHave(t, out, "2 of 3 members sign", "(key here)", "compare the whole address over the phone")
+	addr := addrRE.FindString(out)
+	out = bob.do("wallet", "shared", "new", "ours", "--required", "2", "--member", "carol="+at("c.vkey"), "--member", "alice="+at("a.vkey"), "--member", "bmember")
+	if addr == "" || addrRE.FindString(out) != addr {
+		t.Fatalf("two members have two addresses: %s and\n%s", addr, out)
+	}
+	alice.refused("already has an address", "wallet", "shared", "new", "coop", "--required", "1", "--member", "amember", "--member", "bob="+at("b.vkey"))
+	k.funded = addr
+
+	pay := alice.g("wallet", "shared", "send", "coop", dest, "5000000")
+	alice.refused("name the 2 members", pay...)
+	pay = append(pay, "--signer", "amember", "--signer", "bob")
+	if out, err := alice.try([]string{"y"}, pay...); err == nil || !strings.Contains(err.Error(), "--collect NAME") {
+		t.Fatalf("one signature: %v\n%s", err, out)
+	}
+	mustHave(t, alice.answer([]string{"y"}, append(pay, "--collect", "rent")...), "1 of 2 signed", "spo tx witness export rent bob FILE")
+	alice.do("tx", "witness", "export", "rent", "bob", at("rent.witness"))
+	carol.refused("", carol.g("tx", "witness", "sign", at("rent.witness"), "--key", "cmember")...)
+	signed := bob.answer([]string{"y"}, bob.g("tx", "witness", "sign", at("rent.witness"), "--key", "bmember")...)
+	mustHave(t, signed, "BEFORE YOU SIGN", "SHARED WALLET", "(2 of 3 keys\n   sign; your key is a member)", "5.000000 ADA goes out to", "Signed.")
+	alice.do(alice.g("tx", "witness", "import", "rent", at("rent.witness"))...)
+	mustHave(t, alice.answer([]string{"y"}, alice.g("tx", "witness", "send", "rent")...), "SHARED WALLET", "Submitted transaction ")
+	if len(k.submitted) != 1 {
 		t.Errorf("%d transactions were submitted", len(k.submitted))
 	}
 }

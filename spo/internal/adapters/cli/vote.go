@@ -214,6 +214,9 @@ PARTY informs co-owners what the pool votes, and spo tx witness send NAME sends.
 				uc.Pipeline.Collect = a.collector(s, env, wo, f.collect)
 				res, err := uc.Run(ctx, governance.RegisterVoteRequest{Voter: voter, Payer: args[0], Files: files, Message: f.messages, Extras: f.extra.ex, Passphrase: f.extra.pass, Unrestricted: unrestricted})
 				if err != nil {
+					if f.collect == "" && errors.Is(err, governance.ErrNoSigningKey) {
+						return &explained{msg: err.Error() + "\n" + collectHint, err: err}
+					}
 					if voter == "" && errors.Is(err, governance.ErrNoVoterKey) {
 						return &explained{msg: err.Error() + "\npass --voter NAME to name the stored key that signs the votes", err: err}
 					}

@@ -40,6 +40,8 @@ type BodySpec struct {
 	// (JSON) the body carries in its witness set.
 	Mint        []MintEntry
 	MintScripts [][]byte
+	// SpendScripts are the native script files (JSON) of spent script inputs.
+	SpendScripts [][]byte
 	// MetadataFiles and MessageEncryption are the metadata beside Message;
 	// the auxiliary data is the user files in order, then the message
 	// metadata (SPO-Pparam-OUT-002).
@@ -269,7 +271,7 @@ func (d Draft) spec(outs []Output, fee chain.Lovelace, ttl uint64, min MinOutput
 	}
 	return BodySpec{Inputs: d.Inputs, Outputs: outs, Fee: fee, TTL: ttl, Message: d.Message,
 		Certificates: d.Certificates, Withdrawals: d.Withdrawals, Votes: d.Votes, Proposals: d.Proposals,
-		Mint: d.Mint, MintScripts: d.MintScripts, MetadataFiles: d.MetadataFiles, MessageEncryption: d.MessageEncryption,
+		Mint: d.Mint, MintScripts: d.MintScripts, SpendScripts: d.SpendScripts, MetadataFiles: d.MetadataFiles, MessageEncryption: d.MessageEncryption,
 		RequiredSigners: d.RequiredSigners, Plutus: plutus}, nil
 }
 

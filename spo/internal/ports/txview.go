@@ -19,4 +19,8 @@ type TxViewer interface {
 	// only. Any other form (scripts alongside, a tagged map) fails: the
 	// signer is not shown what it cannot read in full.
 	ViewAux(aux []byte) (party.AuxView, error)
+	// ScriptsOf returns the native scripts (CBOR) in the witness set of a
+	// transaction. The ledger refuses a transaction with a script it does not need,
+	// so each of them authorises something in the body.
+	ScriptsOf(tx []byte) ([][]byte, error)
 }

@@ -25,6 +25,9 @@ type Collected struct {
 	Extra       [][2]string `json:"extra,omitempty"`
 	// Consumes are the artefacts (name, kind) that sending uses up.
 	Consumes [][2]string `json:"consumes,omitempty"`
+	// Keys are the public key envelopes (slot, JSON) of slots whose key is not
+	// stored under their name.
+	Keys [][2]string `json:"keys,omitempty"`
 	// Notes say what was not checked when the transaction was built.
 	Notes []string `json:"notes,omitempty"`
 }

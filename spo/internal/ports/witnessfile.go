@@ -26,4 +26,6 @@ type SigningAsk struct {
 	View party.TxView
 	// Aux is the metadata beside the body, nil when there is none.
 	Aux *party.AuxView
+	// Scripts are the native scripts (CBOR) the transaction carries.
+	Scripts [][]byte
 }

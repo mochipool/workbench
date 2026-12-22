@@ -88,6 +88,8 @@ func (f *stakeFlags) hint(err error) error {
 		h = "pass --single-source to go on with one source: a false answer from one provider can cost the deposit or the rewards; the summary will say so"
 	case f.hasAllow && !f.allowUnverified && (errors.Is(err, stake.ErrNoChainReader) || errors.Is(err, stake.ErrUnverified) || errors.Is(err, stk.ErrUnknown)):
 		h = "pass --allow-unverified to go on without that check (an unchecked answer only makes the ledger reject the transaction); the summary lists every check that was skipped"
+	case f.collect == "" && (errors.Is(err, stake.ErrNoSigningKey) || errors.Is(err, wallet.ErrNoStakeKey) || errors.Is(err, wallet.ErrNoSigningKey)):
+		h = collectHint
 	default:
 		return err
 	}

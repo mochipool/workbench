@@ -189,6 +189,7 @@ type stubViewer struct{ view party.TxView }
 
 func (stubViewer) BodyOf(tx []byte) ([]byte, error)      { return tx, nil }
 func (v stubViewer) View([]byte) (party.TxView, error)   { return v.view, nil }
+func (stubViewer) ScriptsOf([]byte) ([][]byte, error)    { return nil, nil }
 func (stubViewer) AuxOf([]byte) ([]byte, error)          { return nil, nil }
 func (stubViewer) ViewAux([]byte) (party.AuxView, error) { return party.AuxView{}, nil }
 

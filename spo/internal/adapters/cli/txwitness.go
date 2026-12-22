@@ -26,6 +26,9 @@ import (
 
 const collectHelp = "do not send: keep the transaction under NAME, sign with the keys that are here, and collect the other signatures (spo tx witness status NAME). A key of which only the public half is stored here is allowed"
 
+// collectHint is added to a refusal for a missing signing key.
+const collectHint = "Is the key on another computer? Pass --collect NAME: with its public half stored here, its signature comes later (spo tx witness)"
+
 // collectNeeds are the needs that --collect adds.
 var collectNeeds = []Need{CapParty, CapClock, CapGenesis, CapTxView, CapTxID}
 
@@ -164,7 +167,8 @@ func (a *app) txWitnessCommand() *cobra.Command {
 		Use:   "witness",
 		Short: "Signatures of a transaction that was built with --collect: list, status, export, sign, import, assign, tell, send, clear",
 		Long: `A command that takes --collect NAME (pool retire, vote submit, stake register,
-stake delegate, stake vote-delegate, stake deregister, wallet claim-rewards) builds its transaction and keeps it under NAME instead of
+stake delegate, stake vote-delegate, stake deregister, wallet claim-rewards,
+wallet shared send) builds its transaction and keeps it under NAME instead of
 sending it. The keys in this workspace sign at once. Every other signature comes
 back as a witness file, or, for a stake key, from an enrolled party over a session.
 Then spo tx witness send NAME sends exactly the transaction that was signed.
@@ -439,7 +443,11 @@ the cold key signs.`,
 				if err := view.CheckNetwork(party.NetworkIDOf(magic)); err != nil {
 					return err
 				}
-				f := alertFacts{view: view, aux: aux}
+				scripts, err := env.TxViewer.ScriptsOf(tx)
+				if err != nil {
+					return err
+				}
+				f := alertFacts{view: view, aux: aux, scripts: scripts}
 				if tf.SigningName == tf.PoolFile+".node" {
 					if e, err := pool.ParseEnvelope(tf.SigningVKey); err == nil {
 						if k, err := e.Key32(); err == nil {
@@ -576,7 +584,11 @@ for the transaction (the retirement of a pool) is applied once it is confirmed.`
 				}
 				ask := func(ctx context.Context, info multisig.StandaloneInfo, view party.TxView, aux *party.AuxView) (bool, error) {
 					cols, _ := geometry(a.term)
-					printAlerts(w, reviewAlerts(alertFacts{view: view, aux: aux, owned: owned}), cols)
+					scripts, err := env.TxViewer.ScriptsOf(info.Coll.Body.CBOR)
+					if err != nil {
+						return false, err
+					}
+					printAlerts(w, reviewAlerts(alertFacts{view: view, aux: aux, scripts: scripts, owned: owned}), cols)
 					printTxView(w, view)
 					printAux(w, aux)
 					fmt.Fprintf(w, "Collection %s (%s), all %d signatures are in.\n  tx id        %s\n  valid until  %s\n", safePlain(args[0]), safeText(info.About.Kind),

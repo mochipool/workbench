@@ -175,7 +175,7 @@ for without echo or read from --message-passphrase-fd N), --utxo-limit N,
 	send.Flags().BoolVar(&yes, "yes", false, "approve without asking (the summary is still printed)")
 	extra.add(send, &messages, extraSend)
 	addSubmitFlags(send, &flags, true)
-	w.AddCommand(a.walletNewCommand(), send, a.walletSendAssetsCommand(), a.claimRewardsCommand(), a.renameCommand(identity.OwnerWallet, "wallet"), a.mergeCommand(identity.OwnerWallet, "wallet"))
+	w.AddCommand(a.walletNewCommand(), send, a.walletSendAssetsCommand(), a.claimRewardsCommand(), a.walletExportKeyCommand(), a.walletSharedCommand(), a.renameCommand(identity.OwnerWallet, "wallet"), a.mergeCommand(identity.OwnerWallet, "wallet"))
 	return w
 }
 

@@ -650,6 +650,9 @@ spo tx witness send NAME. The certificate stays until then.`,
 				}
 				uc.Pipeline.Collect = a.collector(s, env, wo, collect)
 				res, err := uc.Run(ctx, poolops.RetireRequest{Pool: args[0], Payer: args[1], Message: f.messages, Extras: f.extra.ex, Passphrase: f.extra.pass})
+				if collect == "" && (errors.Is(err, poolops.ErrNoSigningKey) || errors.Is(err, poolops.ErrNoColdSigner)) {
+					return &explained{msg: err.Error() + "\n" + collectHint, err: err}
+				}
 				if err != nil {
 					return f.hint(err)
 				}

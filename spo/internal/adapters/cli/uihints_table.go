@@ -133,6 +133,9 @@ var argHints = map[string]map[string]string{
 	"wallet claim-rewards":           {"stake-name": hStake, "destination": hWallet},
 	"wallet merge":                   {"name": hWallet},
 	"wallet rename":                  {"old": hWallet},
+	"wallet export-key":              {"name": hWallet, "file": uihint.NewFile()},
+	"wallet shared send":             {"shared-wallet": hWallet, "to": hWallet},
+	"wallet shared show":             {"name": hWallet},
 	"wallet send":                    {"from": hWallet, "to": hWallet},
 	"wallet send-assets":             {"from": hWallet, "to": hWallet},
 	"workspace export":               {"dir": uihint.Dir()},
@@ -170,6 +173,7 @@ var flagHints = map[string]map[string]string{
 	"store verify":         {"backup": hFile, "checkpoint": hFile},
 	"vote submit":          {"voter": hDRep},
 	"wallet claim-rewards": {"payer": hWallet},
+	"wallet shared show":   {"script": uihint.NewFile(".json")},
 }
 
 // flagsEverywhere hints a flag by name on every command that has it.

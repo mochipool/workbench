@@ -95,7 +95,7 @@ var layoutRefusedCommands = []string{
 	"tx settle", "tx status", "tx witness assign", "tx witness clear", "tx witness export", "tx witness import", "tx witness list", "tx witness send", "tx witness show", "tx witness sign", "tx witness status", "tx witness tell",
 	"unlock-check", // the TUI's, and the TUI is not opened over a layout
 	"vote create", "vote submit", "vote tally",
-	"wallet claim-rewards", "wallet merge", "wallet new", "wallet rename", "wallet send", "wallet send-assets",
+	"wallet claim-rewards", "wallet export-key", "wallet merge", "wallet new", "wallet rename", "wallet send", "wallet send-assets", "wallet shared new", "wallet shared send", "wallet shared show",
 	"workspace checkpoint-key enroll", "workspace checkpoint-key remove", "workspace export", "workspace import", "workspace migrate", "workspace policy set", "workspace rotate", "workspace slot add-backend", "workspace slot add-fido2", "workspace slot remove",
 }
 
