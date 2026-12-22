@@ -16,10 +16,10 @@ The tests are in `spo/cmd/spo/journeys_e2e_test.go`.
 
 * You are in the wrong directory: `no workspace in . (workspace.spo not found); create one with: spo init --network <name>`.
 * You mistype a command: `unknown command "lst" for "spo wallet"`, and nothing ran.
-* You take the default mode. It is offline: no provider is asked anything, and sessions with peers are impossible. `init` says so.
+* You choose offline mode (`init` asks, and it is the answer without a terminal): no provider is asked anything, and sessions with peers are impossible.
 * In light mode a first registration stops with `the pool state is unknown`, because Koios cannot say that a pool does not exist. `--allow-unverified` goes on.
 
-**Not yet:** a list of what the workspace holds; a question for the mode.
+`spo list` says what the workspace holds.
 
 **Test:** `TestJourney01StartAlone`
 
@@ -27,16 +27,15 @@ The tests are in `spo/cmd/spo/journeys_e2e_test.go`.
 
 **Goal:** your computer knows the other operator's computer, for certain, and what it may ask of you.
 
-**Steps:** three files (an identity, and a link card each way) and a phone call. Each reads the first four groups of a fingerprint aloud, the other types them. The files may travel any way: they hold nothing secret, and a swapped one does not survive the phone call. A wallet proof (`spo party bind`) adds which wallet vouches for the computer.
+**Steps:** one link card each way and a phone call. Each reads the first four groups of a fingerprint aloud, the other types them. A card may travel any way: it holds no key, and a swapped one does not survive the phone call. It carries the identity, the link address, the wallet proof if one stands (`spo party bind`), and with `--stake-key` the public stake keys an owner shares.
 
 **What can go wrong**
 
 * The groups do not match: nobody is enrolled. The program shows you only the last four, so that you cannot type what is on the screen.
 * Somebody sends the groups in the same message as the file. Then they prove nothing, and the program cannot notice.
 * A card is older than 7 days, or missing: `there is no link card of alice here, so the two devices cannot connect yet`, with the command.
-* The identity was made in offline mode: `FILE ONLY`. It can never open a session.
-
-**Not yet:** one exchange that carries everything. Wallet proofs and an owner's public stake key are files of their own.
+* The identity was made in offline mode: `FILE ONLY`. `spo party rotate --tailcat` adds what a session needs; every peer then accepts the new identity.
+* A card sent without `--for` shows your link address to whoever sees it. That admits nobody.
 
 **Test:** `TestJourney02MeetAPeer`
 
@@ -167,6 +166,6 @@ The tests are in `spo/cmd/spo/journeys_e2e_test.go`.
 * You had one computer and no backup. Then nothing here helps. `spo store backup FILE`, today.
 * The two computers shared one bucket workspace. Then they are one device to everybody: rotate the unlock policy and the identity.
 
-**Not yet:** one command that lists, for your workspace, what to do and whom to phone.
+`spo lost` prints, for your workspace, what to do, in which order, and whom to phone; `spo lost --peer NAME` for a peer's loss. Run it before you need it.
 
 **Tests:** `TestJourney10LoseADevice`, `TestJourney10LostOwnDevice`

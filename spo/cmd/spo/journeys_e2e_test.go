@@ -146,8 +146,8 @@ func (o *operator) wallet(name string) (payment, stake string) {
 	return payment, stake
 }
 
-// meet is the exchange of `spo party card --help`: three files, and each reads four
-// groups to the other over the phone. roles are what b gives a.
+// meet is the exchange with sealed cards: an identity and a card each way, and each
+// reads four groups to the other over the phone. roles are what b gives a.
 func meet(a, b *operator, roles ...string) {
 	a.t.Helper()
 	dir := a.t.TempDir()

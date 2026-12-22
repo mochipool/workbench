@@ -15,14 +15,12 @@ New to this? Do [Your first collaboration](../tutorials/first-collaboration.md) 
 
 Below, Alice builds the transactions and Bob owns a stake key.
 
-1. Both make an identity: `spo party init --label "alice"` (and `"bob"`). If it says `FILE ONLY`, the workspace is in offline mode and cannot open sessions.
-2. Alice: `spo party export alice.id`, and gives Bob the file.
-3. Bob: `spo party enroll alice.id --as alice --role coordinator --key-role stake --pool POOLID`. He types the first four groups of the fingerprint, which Alice **reads to him over the phone**. This step is what makes everything after it safe.
-4. Bob: `spo party card export bob.card --for alice`, and gives Alice the file.
-5. Alice: `spo party enroll bob.card --as bob --role signer`, and types the groups that Bob reads to her.
-6. Alice: `spo party card export alice.card --for bob`. Bob: `spo party card import alice.card`.
+1. Both make an identity: `spo party init --label "alice"` (and `"bob"`). If it says `FILE ONLY`, the workspace is in offline mode and cannot open sessions; in light or online mode `spo party rotate --tailcat` adds what is missing.
+2. Alice: `spo party card export alice.card`. Bob: `spo party card export bob.card --stake-key bpay` (the flag shares the public half of a stake key; leave it out if Alice does not need it). Each gives the other the file.
+3. Bob: `spo party enroll alice.card --as alice --role coordinator --key-role stake --pool POOLID`. He types the first four groups of the fingerprint, which Alice **reads to him over the phone**. This step is what makes everything after it safe.
+4. Alice: `spo party enroll bob.card --as bob --role signer`, and types the groups that Bob reads to her.
 
-To let a peer see which wallet stands behind a device, see [Wallet proof](../reference/spo-cli.md#wallet-proof).
+A card carries your identity, the address of your device, your standing wallet proof if you made one (`spo party bind`), and the stake keys you named. With `--for NAME`, for somebody enrolled already, the address is encrypted to them. See [Wallet proof](../reference/spo-cli.md#wallet-proof).
 
 ## 2. Open a session
 
@@ -45,7 +43,7 @@ Run `spo` with no arguments. It opens the [terminal UI](../reference/spo-tui.md)
 4. Press `3` to see whether they have what you sent, and `1` to go back to the commands.
 5. Press `s` to stop the session, or `q` to quit.
 
-A session keeps the workspace open: stop it before you leave the computer.
+A session keeps the workspace open. The terminal UI [locks](../reference/spo-tui.md#screen-lock) after 15 idle minutes, or at once with `ctrl+l`, and stops the session unless you set otherwise. A session in a plain terminal does not lock: stop it before you leave the computer.
 
 ## 3. Send a message
 
@@ -61,7 +59,7 @@ A message is only text. If one asks you to do something with a key, check it ove
 
 ## 4. Ask for a signature and answer
 
-Before the first time, Alice needs the **public** half of Bob's stake key. Bob: `spo stake export-key bpay bpay.vkey`. Alice: `spo stake import-key bpay bpay.vkey`, and she reads the stake address it prints to Bob. In the pool descriptor the owner is `bpay:bob`: his account, a colon, and **the name she enrolled his device under**. With `bpay:external` there is nobody to send the request to.
+Before the first time, Alice needs the **public** half of Bob's stake key. It comes with his card (step 1): Alice runs `spo stake import-key bpay bob.card` (without a card, Bob writes it with `spo stake export-key bpay bpay.vkey`), and she reads the stake address it prints to Bob. In the pool descriptor the owner is `bpay:bob`: his account, a colon, and **the name she enrolled his device under**. With `bpay:external` there is nobody to send the request to.
 
 1. Alice: `spo pool register POOL PAYER --allow-pending` (and `--allow-unverified` for a first registration in light mode), then `spo party request queue POOL --purpose "register POOL"`.
 2. Bob sees `signing request ... from alice` in `spo inbox`. He runs `spo party review ID`, and then `spo party approve ID` or `spo party refuse ID`. In online mode he adds `--own-snapshot FILE`, his own view of the chain, to these and to `spo session`. Without any view of his own his device refuses every request that comes over the network, and Alice is **not** told. The same happens when his chain provider fails at that moment. His session says so; Alice sends it again with `spo party request queue POOL --renew`.
@@ -115,5 +113,5 @@ A pool **cold key** never signs over a network, and today no command makes a req
 
 * **You renew your wallet proof:** `spo party bind ...`, then `spo party proof send`. Each peer confirms it with `spo party proof accept NAME` and the groups you read to them.
 * **You replace your identity:** open sessions on both sides, stop yours, and run `spo party rotate --link`. Peers that are online get the announcement at once; for the others it waits for a file. Each peer confirms with `spo party rotation accept NAME`.
-* **You lose a device.** Assume that whoever has it knows the passphrase, and move what its keys control. From another device of yours, `spo party proof revoke --key NAME --of LOSTDEVICE` tells the peers that your wallet does not vouch for it any more. Then **phone them**: only `spo party revoke NAME` on their side shuts the device out.
-* **A peer loses a device:** `spo party revoke NAME`. What waits for it is dropped, and nothing is sent to it or accepted from it any more.
+* **You lose a device.** `spo lost` prints the steps for your workspace, in order, with your wallets, pools and peers by name. Run it before you need it and keep the page with your backup.
+* **A peer loses a device:** `spo party revoke NAME`. What waits for it is dropped, and nothing is sent to it or accepted from it any more. `spo lost --peer NAME` says what else to do.

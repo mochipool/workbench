@@ -39,7 +39,7 @@ func TestLinkCardsAndTheWiredLinkEndToEnd(t *testing.T) {
 	}
 	tmp := t.TempDir()
 	aID, aCard, bCard := filepath.Join(tmp, "a.id"), filepath.Join(tmp, "a.card"), filepath.Join(tmp, "b.card")
-	// the three files of `spo party card --help`
+	// the older exchange with sealed cards: three files
 	mustParty(t, alice, nil, nil, "party", "export", aID)
 	mustParty(t, bob, []string{groups[alice]}, nil, "party", "enroll", aID, "--as", "alice", "--role", "signer")
 	mustHave(t, mustParty(t, bob, nil, nil, "party", "card", "list"), "alice", "no card")
