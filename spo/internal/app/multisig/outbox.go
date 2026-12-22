@@ -73,7 +73,11 @@ func (o Outbox) sweep(ctx context.Context) error {
 	if err := o.Store.View(ctx, func(r ports.NamedReader) error {
 		items, err := readOutbox(r)
 		for _, it := range items {
-			if it.Delivered {
+			if it.Delivered || it.Expired {
+				continue
+			}
+			if it.Expires < o.Clock.Now().Unix() {
+				found = true
 				continue
 			}
 			why, berr := bad(r, it)
@@ -91,11 +95,14 @@ func (o Outbox) sweep(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		kept := items[:0]
 		now := o.Clock.Now()
+		if items, err = tidy(w, items, now); err != nil {
+			return err
+		}
+		kept := items[:0]
 		for _, it := range items {
 			why := ""
-			if !it.Delivered {
+			if !it.Delivered && !it.Expired {
 				if why, err = bad(w, it); err != nil {
 					return err
 				}
@@ -123,7 +130,7 @@ func (o Outbox) Pending(ctx context.Context) ([]OutItem, error) {
 	err := o.Store.View(ctx, func(r ports.NamedReader) error {
 		items, err := readOutbox(r)
 		for _, it := range items {
-			if !it.Delivered && it.Expires >= o.Clock.Now().Unix() {
+			if it.waiting(o.Clock.Now()) {
 				out = append(out, it)
 			}
 		}
@@ -219,6 +226,11 @@ items:
 					all[i].Sent = true
 					all[i].Delivered = delivered
 					all[i].Refused = nil
+					if tr.Kind() == ports.ViaFile {
+						all[i].WrittenAt = now.Unix()
+					} else {
+						all[i].SentAt = now.Unix()
+					}
 				}
 				if r, ok := refused[all[i].ID]; ok {
 					all[i].Refused = &r
@@ -270,7 +282,7 @@ func (o Outbox) RetryRefused(ctx context.Context) (int, error) {
 			return err
 		}
 		for i := range items {
-			if items[i].Refused != nil && !items[i].Delivered {
+			if items[i].Refused != nil && !items[i].Delivered && !items[i].Expired {
 				items[i].Refused = nil
 				n++
 			}
@@ -307,8 +319,8 @@ func (o Outbox) RearmRotations(ctx context.Context) (int, error) {
 			return err
 		}
 		for i := range items {
-			if items[i].Type == string(party.TypeRotation) && items[i].Delivered && items[i].Expires >= o.Clock.Now().Unix() {
-				items[i].Sent, items[i].Delivered = false, false
+			if items[i].Type == string(party.TypeRotation) && items[i].Delivered && items[i].Expires >= o.Clock.Now().Unix() && len(items[i].Envelope) > 0 {
+				items[i].reset()
 				n++
 			}
 		}
@@ -335,29 +347,41 @@ func rearm(w ports.NamedWriter, to *party.Fingerprint) error {
 	return writeJSON(w, outboxRef, all)
 }
 
-// settleRequest marks the envelope with that message id done: the answer it
-// asks for has arrived.
-func settleRequest(w ports.NamedWriter, id string) error {
+// settleRequest marks the envelope with that message id done: the answer it asks
+// for has arrived, so its recipient has it. declined is the reason of an answer
+// that was a refusal, "" for a signature.
+func settleRequest(w ports.NamedWriter, id, declined string, now time.Time) error {
 	all, err := readOutbox(w)
 	if err != nil {
 		return err
 	}
 	for i := range all {
-		if all[i].ID == id {
-			all[i].Delivered = true
+		if all[i].ID != id {
+			continue
+		}
+		all[i].Delivered = true
+		if all[i].AckedAt == 0 {
+			all[i].AckedAt = now.Unix()
+		}
+		if declined != "" {
+			all[i].DeclinedAt, all[i].DeclineReason = now.Unix(), declined
 		}
 	}
 	return writeJSON(w, outboxRef, all)
 }
 
 // settleCollection marks every envelope of a collection done: it was closed.
-func settleCollection(w ports.NamedWriter, collection string) error {
+// What had not been sent by then is withdrawn.
+func settleCollection(w ports.NamedWriter, collection string, now time.Time) error {
 	all, err := readOutbox(w)
 	if err != nil {
 		return err
 	}
 	for i := range all {
-		if all[i].Collection == collection && all[i].Type != string(party.TypeCollectionClosed) {
+		if all[i].Collection == collection && all[i].Type != string(party.TypeCollectionClosed) && !all[i].Expired {
+			if !all[i].Delivered && !all[i].Sent {
+				all[i].WithdrawnAt = now.Unix()
+			}
 			all[i].Delivered = true
 		}
 	}
@@ -455,7 +479,7 @@ func dropTo(w ports.NamedWriter, to party.Fingerprint) (int, error) {
 	kept := items[:0]
 	n := 0
 	for _, it := range items {
-		if it.To == hexFP(to) && !it.Delivered {
+		if it.To == hexFP(to) && !it.Delivered && !it.Expired {
 			n++
 			continue
 		}

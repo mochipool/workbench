@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
+	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -153,6 +155,139 @@ type OutItem struct {
 	// the operator asks (Outbox.RetryRefused); a transport of the other kind is
 	// offered it at once.
 	Refused *OutRefusal `json:"refused,omitempty"`
+
+	// What the operator is told of the item (SPO-Xmail-OUT-001), unix seconds,
+	// zero for never. QueuedAt: it entered the outbox. SentAt: an older transport
+	// wrote it to a connection. WrittenAt: written to a file. AckedAt: the
+	// recipient's device acknowledged it over the peer link, or its answer
+	// arrived. LastTry: the peer link sent it and no acknowledgement came, Tries
+	// times.
+	QueuedAt  int64 `json:"queuedAt,omitempty"`
+	SentAt    int64 `json:"sentAt,omitempty"`
+	WrittenAt int64 `json:"writtenAt,omitempty"`
+	AckedAt   int64 `json:"ackedAt,omitempty"`
+	LastTry   int64 `json:"lastTry,omitempty"`
+	Tries     int   `json:"tries,omitempty"`
+	// WithdrawnAt: the collection it belongs to was closed first. DeclinedAt: the
+	// answer was a refusal, with its reason. Expired: its time ran out first.
+	WithdrawnAt   int64  `json:"withdrawnAt,omitempty"`
+	DeclinedAt    int64  `json:"declinedAt,omitempty"`
+	DeclineReason string `json:"declineReason,omitempty"`
+	Expired       bool   `json:"expired,omitempty"`
+}
+
+// State is where the item stands now.
+//
+// spec: SPO-Xmail-OUT-001, SPO-Xmail-INV-002
+func (o OutItem) State(now time.Time) mail.State {
+	switch {
+	case o.DeclinedAt != 0:
+		return mail.Declined
+	case o.AckedAt != 0:
+		return mail.Delivered
+	case o.WithdrawnAt != 0:
+		return mail.Withdrawn
+	case !o.Delivered && (o.Expired || o.Expires < now.Unix()):
+		return mail.Expired
+	case o.WrittenAt != 0:
+		return mail.Written
+	case o.Sent || o.Delivered:
+		return mail.Sent
+	}
+	return mail.Waiting
+}
+
+// Mail is the item as mail.Status describes it.
+func (o OutItem) Mail(now time.Time) mail.Item {
+	at := func(sec int64) time.Time {
+		if sec == 0 {
+			return time.Time{}
+		}
+		return time.Unix(sec, 0).UTC()
+	}
+	i := mail.Item{State: o.State(now), Expires: at(o.Expires), FileOnly: o.ColdKey, Rotation: o.Rotation, LastTry: at(o.LastTry), Reason: o.DeclineReason}
+	if o.Refused != nil {
+		i.Refused = o.Refused.Reason
+	}
+	switch i.State {
+	case mail.Declined:
+		i.At = at(o.DeclinedAt)
+	case mail.Delivered:
+		i.At = at(o.AckedAt)
+	case mail.Withdrawn:
+		i.At = at(o.WithdrawnAt)
+	case mail.Written:
+		i.At = at(o.WrittenAt)
+	case mail.Sent:
+		i.At = at(o.SentAt)
+	}
+	return i
+}
+
+// endedAt is when the item reached a state in which nothing more is sent. An item
+// of an earlier version has no such time: its expiry stands for it.
+func (o OutItem) endedAt() int64 {
+	if o.Expired {
+		return o.Expires
+	}
+	if t := max(o.DeclinedAt, o.AckedAt, o.WithdrawnAt, o.WrittenAt, o.SentAt); t != 0 {
+		return t
+	}
+	return o.Expires - int64(mail.KeepDone/time.Second) // as earlier versions: until it expires
+}
+
+// waiting reports an item that a transport may still be given.
+func (o OutItem) waiting(now time.Time) bool {
+	return !o.Delivered && !o.Expired && o.Expires >= now.Unix()
+}
+
+// reset makes the item wait again.
+func (o *OutItem) reset() {
+	o.Sent, o.Delivered = false, false
+	o.SentAt, o.WrittenAt, o.AckedAt, o.WithdrawnAt, o.LastTry, o.Tries = 0, 0, 0, 0, 0, 0
+}
+
+// tidy marks what ran out as expired, with an event for each, and bounds what is
+// kept of the items that are done: 30 days after their end, mail.MaxDone in all,
+// and without the envelope, which nothing sends again. An announcement of a
+// rotation keeps its envelope until it expires (RearmRotations), and so does what
+// was only written to a file. An expired item is therefore shown, and is not
+// dropped in silence.
+//
+// spec: SPO-Xmail-INV-002
+func tidy(w ports.NamedWriter, items []OutItem, now time.Time) ([]OutItem, error) {
+	kept := items[:0]
+	done := 0
+	for _, it := range items {
+		if !it.Delivered && !it.Expired && it.Expires < now.Unix() {
+			it.Expired = true
+			ev := eventOf(now, "outbox-item-expired", it.Collection, it.Slot, [32]byte{})
+			ev.Peer, ev.Reason, ev.Detail = it.To, "it was not delivered in time", it.Type+" "+it.ID
+			if err := appendEvent(w, ev); err != nil {
+				return nil, err
+			}
+		}
+		if it.Expired || it.Delivered {
+			if it.endedAt()+int64(mail.KeepDone/time.Second) < now.Unix() {
+				continue
+			}
+			if it.Expires < now.Unix() || (it.Type != string(party.TypeRotation) && it.WrittenAt == 0) {
+				it.Envelope = nil
+			}
+			done++
+		}
+		kept = append(kept, it)
+	}
+	if done > mail.MaxDone {
+		kept = slices.DeleteFunc(kept, func(it OutItem) bool {
+			if done <= mail.MaxDone || (!it.Expired && !it.Delivered) {
+				return false
+			}
+			done--
+			return true
+		})
+	}
+	return kept, nil
 }
 
 // OutRefusal records why and when a transport refused an item.
@@ -243,23 +378,20 @@ func localFingerprintOf(kit ports.IdentityKit, r ports.NamedReader) (party.Finge
 }
 
 // enqueueItems adds or replaces by message id (a re-sent stored response is the
-// same envelope with Delivered cleared), and drops what expired.
+// same envelope, waiting again), and tidies the rest.
 func enqueueItems(w ports.NamedWriter, now time.Time, add ...OutItem) error {
 	items, err := readOutbox(w)
 	if err != nil {
 		return err
 	}
-	kept := items[:0]
-	for _, it := range items {
-		replaced := false
-		for _, a := range add {
-			if a.ID == it.ID {
-				replaced = true
-			}
-		}
-		if !replaced && it.Expires >= now.Unix() {
-			kept = append(kept, it)
-		}
+	for i := range add {
+		add[i].QueuedAt = now.Unix()
 	}
-	return writeJSON(w, outboxRef, append(kept, add...))
+	items = slices.DeleteFunc(items, func(it OutItem) bool {
+		return slices.ContainsFunc(add, func(a OutItem) bool { return a.ID == it.ID })
+	})
+	if items, err = tidy(w, items, now); err != nil {
+		return err
+	}
+	return writeJSON(w, outboxRef, append(items, add...))
 }

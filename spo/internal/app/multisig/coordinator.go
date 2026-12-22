@@ -444,7 +444,7 @@ func (c Coordinator) authorise(r ports.NamedReader, st coordState, ps []party.Pa
 		}
 	case party.RotationAnnouncement:
 		return c.authoriseRotation(c.Clock.Now(), sender, m)
-	case party.ProofChallenge, party.ProofAnswer:
+	case party.ProofChallenge, party.ProofAnswer, party.Note, party.WalletBinding, party.WalletRevoke:
 	default:
 		return fmt.Errorf("%w: a coordinator does not receive a %s", party.ErrNotAuthorised, t)
 	}
@@ -602,8 +602,8 @@ func (c Coordinator) Handle(ctx context.Context, rcv ports.Received) (Handled, e
 	if late {
 		return c.onLate(ctx, o, body, now)
 	}
-	if isProof(body) {
-		return c.handleProof(ctx, o, body, via, now, c.refuse)
+	if isCommon(body) {
+		return c.handleCommon(ctx, o, body, via, now)
 	}
 	err = c.Store.Update(ctx, func(w ports.NamedWriter) error {
 		var err error
@@ -614,8 +614,6 @@ func (c Coordinator) Handle(ctx context.Context, rcv ports.Received) (Handled, e
 			h, err = c.onRefusal(w, o, m, now)
 		case party.Hello:
 			h, err = c.onHello(w, o, now)
-		case party.RotationAnnouncement:
-			h, err = c.onRotation(w, o, m, via, now)
 		}
 		return err
 	})
@@ -636,17 +634,6 @@ func (c Coordinator) Handle(ctx context.Context, rcv ports.Received) (Handled, e
 	return h, nil
 }
 
-// refuse records the refusal of an authenticated sender's message, coalesced
-// per sender and reason (SPO-Xparty-INV-023), and returns the Handled for it.
-func (c Coordinator) refuse(ctx context.Context, o ports.OpenedEnvelope, why error, now time.Time) (Handled, error) {
-	ev := eventOf(now, "message-refused", "", 0, [32]byte{})
-	ev.Peer, ev.Reason, ev.Detail = o.Sender().Fingerprint.String(), why.Error(), string(o.Type())
-	if uerr := c.Store.Update(ctx, func(w ports.NamedWriter) error { return appendRefusal(w, ev) }); uerr != nil {
-		return Handled{}, uerr
-	}
-	return Handled{Type: o.Type(), Sender: o.Sender().Fingerprint, HasSender: true, Refused: true, Reason: why.Error()}, nil
-}
-
 // onLate takes a response or a refusal that reached a closed collection from the
 // party its request was sealed to, and whose id was not accepted before. It has
 // no effect on the collection. Its id is recorded in the replay log, so that
@@ -665,8 +652,8 @@ func (c Coordinator) onLate(ctx context.Context, o ports.OpenedEnvelope, body pa
 	}
 	h := Handled{Type: o.Type(), Sender: o.Sender().Fingerprint, HasSender: true, Effect: "late-response", Reason: "the collection was already closed"}
 	err := c.Store.Update(ctx, func(w ports.NamedWriter) error {
-		if err := c.Replay.Record(w, o.Sender().Fingerprint, o.ID(), o.Expires(), now); err != nil {
-			return &refusal{err}
+		if err := c.accept(w, o, now, "it came after the collection was closed: it has no effect"); err != nil {
+			return err
 		}
 		ev := eventOf(now, "late-response", hexColl(cid), int(slot), [32]byte{})
 		ev.Peer, ev.Reason, ev.Detail = o.Sender().Fingerprint.String(), h.Reason, string(o.Type())
@@ -716,11 +703,11 @@ func (c Coordinator) onRefusal(w ports.NamedWriter, o ports.OpenedEnvelope, m pa
 	if err := writeJSON(w, coordRef, st); err != nil {
 		return Handled{}, err
 	}
-	if err := settleRequest(w, ss.LastRequest); err != nil { // the answer arrived: stop re-sending the request
+	if err := settleRequest(w, ss.LastRequest, m.Reason.String(), now); err != nil { // the answer arrived: stop re-sending the request
 		return Handled{}, err
 	}
-	if err := c.Replay.Record(w, o.Sender().Fingerprint, o.ID(), o.Expires(), now); err != nil {
-		return Handled{}, &refusal{err}
+	if err := c.accept(w, o, now, "refused: "+m.Reason.String()); err != nil {
+		return Handled{}, err
 	}
 	ev := eventOf(now, "request-refused-by-signer", hexColl(m.Collection), int(m.Slot), [32]byte{})
 	ev.Peer, ev.Reason = o.Sender().Fingerprint.String(), m.Reason.String()
@@ -788,8 +775,8 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m p
 	case errors.Is(err, party.ErrSlotFilled):
 		// INV-014: of two valid responses one is stored; the other is
 		// acknowledged without effect.
-		if err := c.Replay.Record(w, o.Sender().Fingerprint, o.ID(), o.Expires(), now); err != nil {
-			return h, &refusal{err}
+		if err := c.accept(w, o, now, "the slot was filled already: it has no effect"); err != nil {
+			return h, err
 		}
 		ev.Kind, ev.Detail = "response-acknowledged", "slot already filled: no effect"
 		h.Effect = "acknowledged"
@@ -797,8 +784,8 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m p
 	case err != nil:
 		return h, &refusal{err}
 	}
-	if err := c.Replay.Record(w, o.Sender().Fingerprint, o.ID(), o.Expires(), now); err != nil {
-		return h, &refusal{err}
+	if err := c.accept(w, o, now, "the signature is in place"); err != nil {
+		return h, err
 	}
 	// Fill verifies the witness once more over the stored body and the
 	// slot's key hash, and is the compare-and-set on the collection version.
@@ -817,7 +804,7 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m p
 	if err := writeJSON(w, coordRef, st); err != nil {
 		return h, err
 	}
-	if err := settleRequest(w, ss.LastRequest); err != nil { // the answer arrived: stop re-sending the request
+	if err := settleRequest(w, ss.LastRequest, "", now); err != nil { // the answer arrived: stop re-sending the request
 		return h, err
 	}
 	h.Effect = "filled"
@@ -933,7 +920,7 @@ func (c Coordinator) Close(ctx context.Context, ref CollectionRef, outcome party
 			cs.Closed = string(outcome)
 			// A closed collection asks for nothing more: its requests are not
 			// sent again when the signer connects.
-			if err := settleCollection(w, cs.ID); err != nil {
+			if err := settleCollection(w, cs.ID, now); err != nil {
 				return err
 			}
 			ev := eventOf(now, "collection-"+string(outcome), cs.ID, 0, [32]byte{})

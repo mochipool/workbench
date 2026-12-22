@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/mochipool/workbench/spo/internal/app/parties"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/peerproof"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
@@ -36,6 +37,9 @@ type ProofKit struct {
 	CheckKey func(ctx context.Context, k party.WalletKey) error
 	// Network is the workspace's network id, 0 or 1.
 	Network int
+	// Binding is the whole check of a binding offered for the party with that
+	// fingerprint (parties.ProofCheck.CheckOffer). Nil refuses every offer.
+	Binding func(ctx context.Context, statement, key []byte, fp party.Fingerprint, existing []party.Party, now time.Time) (party.WalletProof, error)
 }
 
 // Errors of the wallet proof.
@@ -98,6 +102,9 @@ type proofState struct {
 	Asked    map[string]storedChallenge `json:"asked,omitempty"`
 	Received map[string]storedChallenge `json:"received,omitempty"`
 	Accepted map[string]storedProof     `json:"accepted,omitempty"`
+	// Offered is the newer binding a party offers for its device, until the
+	// operator takes or drops it (SPO-Xmail-IF-010).
+	Offered map[string]storedOffer `json:"offered,omitempty"`
 }
 
 // readProofs reads the record and drops the entries of parties that are gone or
@@ -127,6 +134,14 @@ func readProofs(r ports.NamedReader, ps []party.Party, now time.Time) (proofStat
 	for k := range st.Accepted {
 		if !live[k] {
 			delete(st.Accepted, k)
+		}
+	}
+	if st.Offered == nil {
+		st.Offered = map[string]storedOffer{}
+	}
+	for k, o := range st.Offered {
+		if !live[k] || now.Unix() > o.Until {
+			delete(st.Offered, k)
 		}
 	}
 	return st, nil
@@ -241,37 +256,6 @@ func (n Node) sendProof(w ports.NamedWriter, local ports.LocalIdentity, to party
 	return n.enqueue(w, now, local.Identity().Fingerprint(), OutItem{ID: hexMsg(id), To: hexFP(to.Fingerprint), Type: string(b.Type()), Expires: exp.Unix(), Envelope: env})
 }
 
-func isProof(b party.Body) bool {
-	switch b.(type) {
-	case party.ProofChallenge, party.ProofAnswer:
-		return true
-	}
-	return false
-}
-
-// handleProof is the effect of the two messages, in both roles. refuse is the
-// role's own way to record a refusal of an authenticated sender.
-func (n Node) handleProof(ctx context.Context, o ports.OpenedEnvelope, body party.Body, via ports.TransportKind, now time.Time,
-	refuse func(context.Context, ports.OpenedEnvelope, error, time.Time) (Handled, error)) (Handled, error) {
-	h := Handled{Type: o.Type(), Sender: o.Sender().Fingerprint, HasSender: true}
-	var err error
-	switch m := body.(type) {
-	case party.ProofChallenge:
-		h.Effect = "proof-asked"
-		err = n.onProofChallenge(ctx, o, m, via, now)
-	case party.ProofAnswer:
-		h.Effect, err = n.onProofAnswer(ctx, o, m, now)
-	}
-	var rf *refusal
-	if errors.As(err, &rf) {
-		return refuse(ctx, o, rf.err, now)
-	}
-	if err != nil {
-		return Handled{}, err
-	}
-	return h, nil
-}
-
 // onProofChallenge lists the challenge for the operator, replacing an earlier
 // one of the same party. The devices are the envelope's: the sender asks, this
 // machine is asked.
@@ -288,8 +272,8 @@ func (n Node) onProofChallenge(ctx context.Context, o ports.OpenedEnvelope, m pa
 		if err := c.OpenAt(now.Unix()); err != nil {
 			return &refusal{err}
 		}
-		if err := n.Replay.Record(w, c.Verifier, o.ID(), o.Expires(), now); err != nil {
-			return &refusal{err}
+		if err := n.accept(w, o, now, "asks for a wallet proof: nothing is signed until you answer it"); err != nil {
+			return err
 		}
 		_, ps, err := n.loadParties(w)
 		if err != nil {
@@ -378,8 +362,8 @@ func (n Node) onProofAnswer(ctx context.Context, o ports.OpenedEnvelope, m party
 				return &refusal{fmt.Errorf("%w: it is the id of a pool named in a scope", peerproof.ErrColdKey)}
 			}
 		}
-		if err := n.Replay.Record(w, from, o.ID(), o.Expires(), now); err != nil {
-			return &refusal{err}
+		if err := n.accept(w, o, now, got.Word()+": "+got.StandingText()); err != nil {
+			return err
 		}
 		p := storedProof{Challenge: storeChallenge(c), Script: m.IsScript, Wallet: hex.EncodeToString(m.Wallet[:]), Address: m.Address, Language: m.Language,
 			ScriptCBOR: m.Script, Claim: uint8(m.Claim), AcceptedAt: now.Unix(), Slot: slot.Slot, SlotKnown: slot.Known}
@@ -565,6 +549,8 @@ type PeerProof struct {
 	// Damaged says why the stored answer no longer verifies; the Assessment is then
 	// empty and proves nothing.
 	Damaged string
+	// Revoked is when the wallet key withdrew what it said, zero if it did not.
+	Revoked time.Time
 }
 
 // PeerProofs is the latest answer of each active party, by fingerprint, and the
@@ -582,13 +568,22 @@ func (n Node) PeerProofs(ctx context.Context) (map[party.Fingerprint]PeerProof, 
 		if err != nil {
 			return err
 		}
+		rv, err := parties.ReadRevokes(r)
+		if err != nil {
+			return err
+		}
 		for _, p := range ps {
 			key := hexFP(p.Fingerprint)
 			if c, ok := st.Asked[key]; ok {
 				waiting[p.Fingerprint] = time.Unix(c.Until, 0).UTC()
 			}
 			if s, ok := st.Accepted[key]; ok {
-				out[p.Fingerprint] = s.reverify(p.Fingerprint)
+				got := s.reverify(p.Fingerprint)
+				if k, single := s.walletKey(); single && got.Damaged == "" {
+					// a proof given at one moment, as a binding that starts there
+					got.Revoked, _ = rv.Revoked(party.WalletProof{WalletKey: k, Device: p.Fingerprint, From: s.AcceptedAt, Until: s.AcceptedAt})
+				}
+				out[p.Fingerprint] = got
 			}
 		}
 		return nil
