@@ -146,7 +146,8 @@ func buildRoot(deps cli.Deps) *cobra.Command {
 // the real terminal.
 func buildDeps(out, errw io.Writer, term cli.Terminal) (cli.Deps, error) {
 	deps := newDeps(out, errw, term)
-	manifest, err := toolchain.Load(os.Getenv(toolchain.EnvVar))
+	named := os.Getenv(toolchain.EnvVar)
+	manifest, err := toolchain.Load(named)
 	switch {
 	case err == nil:
 		tc := toolchain.New(manifest, execx.OS{})
@@ -157,7 +158,7 @@ func buildDeps(out, errw io.Writer, term cli.Terminal) (cli.Deps, error) {
 			return n.ShelleyGenesis, n.ByronGenesis, ok
 		}
 	case errors.Is(err, toolchain.ErrNoManifest):
-		deps.Toolchain = noToolchain{err: err}
+		deps.Toolchain, deps.NoManifest = noToolchain{err: err}, named == ""
 	default:
 		return deps, err
 	}

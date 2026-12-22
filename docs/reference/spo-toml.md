@@ -94,7 +94,7 @@ timeout_seconds = 30
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `network` | string | `mainnet`, `preprod` or `preview`. Selects the preset below and the bundled genesis files. |
+| `network` | string | `mainnet`, `preprod` or `preview`. Selects the preset below and the built-in genesis values. |
 | `mode` | string | `online` (your own node, `[node]`), `light` (Koios) or `offline` (clock; no chain check). |
 | `[store]` | section | Where the sealed workspace is, when it is not in this directory. The file itself always stays on this computer. Written by `store move` and `store attach`; see [work from any computer](../how-to/work-from-any-computer.md). |
 | `[store] location` | string | `s3://bucket[/prefix]`, or a directory (relative to this file). `--store` and `SPO_STORE` come before it. It is not used, and the command fails, when another user could change this file (a link, another owner, group or world writable), as for `[vault]` and `[kms]`. |
@@ -168,4 +168,4 @@ The address prefix is CIP-19, not part of Cconf. `[koios] parameters_url` replac
 
 ## Genesis files
 
-Not in `spo.toml`. The packaged binary reads them from its release-set manifest (`networks.<name>.shelleyGenesis` and `byronGenesis`, the files the upstream scripts use). `--shelley-genesis` and `--byron-genesis` on `pool opcert issue` override them.
+Not in `spo.toml`, and not needed: the values `spo` uses of the Shelley and Byron genesis of the three networks are built in. For a private network that answers to one of these names, `--shelley-genesis` and `--byron-genesis` replace them, and after them `networks.<name>.shelleyGenesis` and `byronGenesis` of the [tool manifest](../how-to/install-spo.md#the-external-tools) (the packaged binary names the published files there). A file whose values are not the network's own is used and reported with what differs. In online mode, without a file, the node is asked.

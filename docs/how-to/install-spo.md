@@ -47,23 +47,32 @@ spo completion fish > ~/.config/fish/completions/spo.fish
 
 ## The external tools
 
-A release binary creates and opens workspaces on its own. To build transactions it also drives `cardano-cli` and, for some commands, `cardano-node`, `bech32`, `cardano-hw-cli`, `cardano-signer`, `gpg` and the `fido2-*` tools of libfido2. It never searches `PATH` for them: it takes them from a manifest, a JSON file named by the variable `SPO_TOOLCHAIN`. The Nix package carries its own. For a release binary you write it, with the absolute paths of your tools. Its `networks` entry names the genesis files; without them, commands that need one (`spo serve` among them) ask for `--shelley-genesis FILE`:
+The binary works alone: keys, transactions, signing, certificates, peers, `spo serve` and the genesis values of mainnet, preprod and preview are in it. Only these need a program that you install yourself:
+
+| Program | For |
+| --- | --- |
+| [`cardano-hw-cli`](https://github.com/vacuumlabs/cardano-hw-cli) | a Ledger, Trezor or Keystone |
+| `fido2-token`, `fido2-cred`, `fido2-assert` (libfido2) | a security key that unlocks the workspace (`--unlock fido2`, the `hardware` and `strict` policies) or signs checkpoints |
+| `gpg` | signing keys that the upstream scripts encrypted: read by `workspace import` and `key convert`, written by `workspace export` |
+
+`spo` never searches `PATH` for them. It takes them from a manifest, a JSON file named by the variable `SPO_TOOLCHAIN`, with absolute paths. Name only those you use:
 
 ```json
 {
   "release": "my-tools",
   "tools": {
-    "cardano-cli":  { "path": "/usr/local/bin/cardano-cli",  "version": "11.2.3.0", "min": "11.0.0" },
-    "cardano-node": { "path": "/usr/local/bin/cardano-node", "version": "11.1.3",   "min": "11.0.0" },
-    "bech32":       { "path": "/usr/local/bin/bech32" }
-  },
-  "networks": {
-    "mainnet": { "shelleyGenesis": "/etc/spo/mainnet-shelley-genesis.json", "byronGenesis": "/etc/spo/mainnet-byron-genesis.json" }
+    "cardano-hw-cli": { "path": "/usr/local/bin/cardano-hw-cli", "version": "1.20.0" },
+    "fido2-token":  { "path": "/usr/bin/fido2-token" },
+    "fido2-cred":   { "path": "/usr/bin/fido2-cred" },
+    "fido2-assert": { "path": "/usr/bin/fido2-assert" },
+    "gpg":          { "path": "/usr/bin/gpg" }
   }
 }
 ```
 
-The versions to use are in [`versions.nix`](../../versions.nix) of the release you installed. A tool that reports another version than `version` is refused. `spo toolchain check` says what passes, and `spo capabilities` what this workspace can do with it. A manifest is not checked against anything: whoever can write it, or the programs it names, controls what `spo` runs. Keep them writable by root only.
+With `version` a tool that reports another one is refused; the versions a release was tested with are in its [`versions.nix`](../../versions.nix). A command that needs a program it was not told of names it and stops before it asks for anything. `spo toolchain check` says what passes (and without a manifest, what there is to name), and `spo capabilities` what this workspace can do. The Nix package carries its own manifest and tools. A manifest is not checked against anything: whoever can write it, or the programs it names, controls what `spo` runs. Keep them writable by root only.
+
+For a private network that uses the name of a public one, give its genesis files with `--shelley-genesis` and `--byron-genesis`, or in the manifest: `"networks": { "preview": { "shelleyGenesis": "/etc/spo/shelley-genesis.json", "byronGenesis": "/etc/spo/byron-genesis.json" } }`. `spo` warns when their values are not those of the public network.
 
 ## First run
 
@@ -81,8 +90,8 @@ Checked by running the release build for linux/amd64 with `HOME`, the XDG direct
 
 | Where | What |
 | --- | --- |
-| The workspace directory (`-C`, default: the current one) | `workspace.spo` (sealed), `workspace.spo.head`, `workspace.spo.head.lock`, `spo.toml` (settings, no secrets). While in use, or after some commands that only read, also SQLite's `workspace.spo-wal` and `workspace.spo-shm` |
-| After `store move`, the old directory | `spo.toml`, and **the old state, still there**: `workspace.spo.moved-N` and its `.head`. They are sealed like the workspace; delete them when you no longer want them |
+| The workspace directory (`-C`, default: the current one) | `workspace.spo` (sealed), `workspace.spo.head`, `workspace.spo.head.lock`, `spo.toml` (settings, no secrets). While a command runs, also SQLite's `workspace.spo-wal` and `workspace.spo-shm`, which hold sealed records and page numbers only. The command removes them; those of a killed one stay until the next |
+| After `store move`, the old directory | `spo.toml`, which names the new place. The old file is deleted once the new copy is verified. With `--keep-old` it stays, sealed, as `workspace.spo.moved-N` with its `.head`: no later rotation or change of the passphrase reaches it, so delete it when you no longer want it. A move that was interrupted leaves the note `workspace.spo.move` (no secrets); run the same move again |
 | The location of `--store`, `SPO_STORE` or `[store]` | the workspace itself, when it is not in the directory |
 | Where you say | backups, exports and the other files a command is told to write |
 | `TMPDIR` | private directories `spo-state-*` and the like for the length of a command; they are removed, and the next run removes what a killed one left |
@@ -93,7 +102,7 @@ Not exercised by that check: a session that reaches its peers, a bucket, hardwar
 
 1. Back up: `spo store backup FILE`.
 2. Stop `spo serve` if it runs.
-3. Verify and install the new file as above. Update the tool manifest if the release set changed.
+3. Verify and install the new file as above. Update your tool manifest, if you have one and the tool versions changed.
 4. Run `spo version` and `spo store verify`. If a command says the workspace has an older format, it names `spo workspace migrate`: see [Migrate a workspace](./migrate-a-workspace.md).
 5. Start the service again and give the passphrase.
 

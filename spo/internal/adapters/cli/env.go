@@ -798,7 +798,8 @@ type WireOptions struct {
 }
 
 // GenesisOverrides are the genesis files and the Byron epoch count in
-// effect: the flags, else the bundled files and the network's preset.
+// effect: the flags, else the bundled files and the network's preset. Without a
+// file the wiring uses the built-in values of Config.Network.
 type GenesisOverrides struct {
 	Shelley     string
 	Byron       string
