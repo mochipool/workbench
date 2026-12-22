@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -438,7 +439,11 @@ func TestHostileDocumentsAreCheap(t *testing.T) {
 //
 // spec: SPO-Xanchor-SEC-524
 func TestThreeCostModelsFitTheBound(t *testing.T) {
-	list := `["100788"` + strings.Repeat(`,"420","1","1","1000","173","0","1"`, 57) + `]`
+	list := `["100788"`
+	for i := range 57 { // small numbers that repeat, and between them one that does not
+		list += fmt.Sprintf(`,"420","1","1","1000","%d","0","1"`, 50000+i)
+	}
+	list += `]`
 	term := func(n string) string { return `"` + n + `":{"@id":"https://x.org/#` + n + `","@container":"@list"}` }
 	ctx := `{"body":{"@id":"https://x.org/#body","@context":{` + term("v1") + `,` + term("v2") + `,` + term("v3") + `}}}`
 	v, err := parse(signed(t, ctx, `{"v1":`+list+`,"v2":`+list+`,"v3":`+list+`}`))

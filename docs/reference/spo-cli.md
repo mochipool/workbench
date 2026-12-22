@@ -1541,7 +1541,7 @@ Write a governance action file (no transaction)
 - `--allow-cost-model-length-change`: parameter-change: accept a cost model with another number of values than the current one in the provider's parameters (a new Plutus version's model does); without it the command is refused
 - `--amount uint64`: treasury-withdrawal: the amount in lovelace
 - `--anchor-hash string`: blake2b-256 hash of the anchor document, 64 hex digits; when the document is fetched its own hash replaces this one
-- `--anchor-unverified`: go on although the anchor document was not checked against CIP-100/108/119 (this build has no verifier): the hash is recorded as given. A document that does not match its hash or its schema is accepted by the chain and may make the vote or proposal unreadable to the voters. The summary says the anchor was not checked
+- `--anchor-unverified`: go on although the author signatures (CIP-100) of the anchor document do not verify, do not cover all of it, or could not be checked: nothing then says who wrote the document. The output says why it is not verified
 - `--anchor-url string`: URL of the CIP-100 anchor document of the action (CIP-108) (https:// or ipfs://, at most 128 characters); needs --anchor-hash where the document cannot be fetched
 - `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
 - `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
@@ -1788,7 +1788,7 @@ Give a committee member another name
 Resign a committee cold key on the chain
 
 - `--anchor-hash string`: blake2b-256 hash of the anchor document, 64 hex digits; when the document is fetched its own hash replaces this one
-- `--anchor-unverified`: go on although the anchor document was not checked against CIP-100/108/119 (this build has no verifier): the hash is recorded as given. A document that does not match its hash or its schema is accepted by the chain and may make the vote or proposal unreadable to the voters. The summary says the anchor was not checked
+- `--anchor-unverified`: go on although the author signatures (CIP-100) of the anchor document do not verify, do not cover all of it, or could not be checked: nothing then says who wrote the document. The output says why it is not verified
 - `--anchor-url string`: URL of the CIP-100 anchor document of the resignation (CIP-100) (https:// or ipfs://, at most 128 characters); needs --anchor-hash where the document cannot be fetched
 - `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
 - `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
@@ -1880,7 +1880,7 @@ Register a DRep, or update its anchor (pays the DRep deposit on registration)
 - `--allow-anchor-clear`: let an update without an anchor replace the anchor the DRep has on chain with none
 - `--allow-unrestricted`: ask to let the hardware wallet sign in unrestricted mode, in which the device cannot check what a certificate or vote does for its own keys (a hardware key paying for a DRep or vote it does not own). The flag allows nothing by itself: you are asked to confirm at the terminal (default No), and --yes does not answer that question
 - `--anchor-hash string`: blake2b-256 hash of the anchor document, 64 hex digits; when the document is fetched its own hash replaces this one
-- `--anchor-unverified`: go on although the anchor document was not checked against CIP-100/108/119 (this build has no verifier): the hash is recorded as given. A document that does not match its hash or its schema is accepted by the chain and may make the vote or proposal unreadable to the voters. The summary says the anchor was not checked
+- `--anchor-unverified`: go on although the author signatures (CIP-100) of the anchor document do not verify, do not cover all of it, or could not be checked: nothing then says who wrote the document. The output says why it is not verified
 - `--anchor-url string`: URL of the CIP-100 anchor document of the DRep (CIP-119) (https:// or ipfs://, at most 128 characters); needs --anchor-hash where the document cannot be fetched
 - `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
 - `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
@@ -1922,11 +1922,10 @@ Retire a DRep and reclaim its deposit
 - `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
 - `--yes`: approve without asking (the summary is still printed)
 
-#### `spo drep status <name|id> [--anchor-unverified]`
+#### `spo drep status <name|id>`
 
 What the chain says about a DRep: registered, expired or not registered
 
-- `--anchor-unverified`: go on although the anchor document was not checked against CIP-100/108/119 (this build has no verifier): the hash is recorded as given. A document that does not match its hash or its schema is accepted by the chain and may make the vote or proposal unreadable to the voters. The summary says the anchor was not checked
 - `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
 - `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
 - `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
@@ -3469,7 +3468,7 @@ Votes: create vote files, submit them, tally
 Write a vote file for a governance action (no transaction)
 
 - `--anchor-hash string`: blake2b-256 hash of the anchor document, 64 hex digits; when the document is fetched its own hash replaces this one
-- `--anchor-unverified`: go on although the anchor document was not checked against CIP-100/108/119 (this build has no verifier): the hash is recorded as given. A document that does not match its hash or its schema is accepted by the chain and may make the vote or proposal unreadable to the voters. The summary says the anchor was not checked
+- `--anchor-unverified`: go on although the author signatures (CIP-100) of the anchor document do not verify, do not cover all of it, or could not be checked: nothing then says who wrote the document. The output says why it is not verified
 - `--anchor-url string`: URL of the CIP-100 anchor document of the vote (CIP-100) (https:// or ipfs://, at most 128 characters); needs --anchor-hash where the document cannot be fetched
 - `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
 - `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
