@@ -307,6 +307,17 @@ The names `relaybind`, `relaywallet`, `relaypeer`, `relaybinding` and `relayself
 | PM19 | closed | **One missing answer of the signer's provider refused a request for good, and nobody was told.** An unknown reading keeps the request, not yet checked, with limits for each coordinator (16 requests, 128 KiB), and says so on both sides; it cannot be approved until it was checked. The word back says only that the look at the chain gave no answer (SPO-Xparty-INV-201). | Closed. |
 | PM20 | minor | **A definite refusal by the signer's device is still not told to the coordinator** (SPO-Xparty-PRE-007): it reads "delivered". | Accepted: the words would tell a hostile coordinator what the device holds. The signer's session says what to do. |
 
+## Author signatures of governance documents (issue #77)
+
+Specified in [Xanchor](../../spec/extensions/Xanchor.md); built in `spo/internal/adapters/cip100`.
+
+| Id | Concern | State |
+| --- | --- | --- |
+| CIP-1 | The author signatures of an anchor document were not checked, so every anchor needed `--anchor-unverified` | **Closed (2026-12-22)**: checked in the program, with its own canonicaliser, compared with the tools that sign (`TestCorpus`, `TestCanonicalBodiesOfTheCIPVectors`, `TestW3CSuite`). A document that does not verify is refused, where upstream shows it and goes on |
+| CIP-2 | Intersect publishes versioned contexts at `intersectmbo.github.io/governance-actions/`. They are not built in, because that repository states no licence, so a document that links to one is not verified (4 of about 150 documents looked at) | open: the owner decides whether to ask for a licence, or to ship them |
+| CIP-3 | A name in a document is a claim. There is no list of known keys to compare with, so the operator compares by eye | open; the output says so each time |
+| CIP-4 | The published CIP contexts can change under the same link. A document signed after such a change does not verify until the copies are renewed (`contexts/README.md`) | accepted: it fails closed |
+
 ## Removed: stage 4 relay and mailbox (ADR 0013), history
 
 **Removed with the relay, 2026-12-22 ([ADR 0016](../explanation/adr/0016-one-binary-peer-mail.md)).** The relay, its mailbox and registry stores, its client, its login and its deployment are deleted, so every concern below that is about them is closed by removal: the client and session review findings, C-WK2, C-WK9, C-WK10, C-WK20, the routes, the revoke book and its delivery, the relay list, the TUI session and C-K8S1. What stays, and stays as it is written: C-WK1 (strict COSE, `domain/walletproof`) and C-WK3 (no cold key as a wallet key, `domain/proofkey`), because the wallet-signed binding is now the proof peers show each other; the file mode, pool id and rotation rules of work package 8 for this device's own binding; and the findings on the stream adapter (SPO-Xpeerlink) and on `adapters/tailcat/server.go`. Two gaps the removal leaves open: a peer has no command to renew the binding of a party already enrolled (`parties.SetPeerProof` is not reached), and a lost device's binding cannot be withdrawn before its end, because nothing delivers a revoke. The text below is history; `SPO-Xmailbox-*` ids in it are ids of the deleted spec.

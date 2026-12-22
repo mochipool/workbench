@@ -83,7 +83,7 @@ var contextOf = map[string]ctx{
 	"internal/adapters/koios": chainAcc, "internal/adapters/ogmios": chainAcc, "internal/adapters/native/n2c": chainAcc,
 	"internal/adapters/native/n2c/n2ctest": chainAcc, "internal/adapters/offline": chainAcc, "internal/adapters/genesisfile": chainAcc,
 	"internal/adapters/adahandle": chainAcc, "internal/adapters/httpfetch": chainAcc, "internal/adapters/tokenregistry": chainAcc,
-	"internal/adapters/transferfile": poolOps, "internal/adapters/qrcode": poolOps, "internal/adapters/nodeage": poolOps,
+	"internal/adapters/cip100": poolOps, "internal/adapters/transferfile": poolOps, "internal/adapters/qrcode": poolOps, "internal/adapters/nodeage": poolOps,
 	"internal/adapters/nodefiles": poolOps, "internal/adapters/native/hotkeys": poolOps,
 	"internal/adapters/partystore": collab, "internal/adapters/envelope": collab, "internal/adapters/filebag": mailCtx,
 	"internal/adapters/peerlink": peerLink, "internal/adapters/tailcat": peerLink, "internal/adapters/tailcat/admit": peerLink,

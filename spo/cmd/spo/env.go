@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/cip100"
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/genesisfile"
 	"github.com/mochipool/workbench/spo/internal/adapters/gpg"
@@ -222,8 +223,8 @@ func wireTo(errw io.Writer, store ports.Store, o cli.WireOptions) (*cli.Env, err
 	// URL (hazard H6). A lookup will be opt-in and will never send the key.
 	env.Hosts = append(env.Hosts, unlockHosts(o)...)
 	env.Absent(cli.CapDRepCross, noDRepCross)
-	env.Absent(cli.CapAnchorFetch, "this mode downloads no anchor documents: give the anchor hash with the URL; it is recorded as given and the document is not checked")
-	env.Absent(cli.CapAnchorVerify, "no CIP-100/108/119 verifier is built (it needs cardano-signer); a command that would verify an anchor document refuses unless given --anchor-unverified")
+	env.AnchorVerifier = cip100.Verifier{} // local, in every mode
+	env.Absent(cli.CapAnchorFetch, "this mode downloads no anchor documents: give the anchor hash with the URL; it is recorded as given, and the document is not verified")
 	env.Absent(cli.CapTickers, "ticker protection lookup is not built; it will be opt-in and will never send the protection key")
 	env.Absent(cli.CapMetaFetch, "this mode does not download the published pool metadata: the hash of poolMetaUrl is compared when the registration runs where it can")
 	env.Absent(cli.CapAttach, "this mode queues no transaction, so there is no transfer file to attach the metadata files to")
