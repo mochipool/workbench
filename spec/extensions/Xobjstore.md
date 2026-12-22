@@ -84,7 +84,7 @@ The lease of ADR 0015 decision 5 over the client, `spo/internal/adapters/objleas
 ## Not covered
 
 - Web identity (IRSA, Workload Identity) credentials: removed with the relay (ADR 0016); `platform/stsweb` and `platform/mountfile`, which the unlock backends use, stay (SEC-301, SEC-302).
-- The backup sink (`adapters/objstore/s3`) still uses the AWS SDK; moving it onto this client is deferred.
+- The backup sink (`adapters/objstore/s3`) uses this client, with its streamed put and get; its requirements are in [Xbackup](./Xbackup.md). The client's own bounded operations are unchanged by that.
 - That a real store behaves as the stand-in's honest mode says; ADR 0015, "What only real infrastructure can show".
 - What the self-test cannot prove with the client's role: that of two racing conditional writes exactly one wins; the lifecycle rules; the policy's deny of a simple delete on the marker (testing it would hide the real marker if the deny were missing) and of an unconditional put (the client has none); that a retention is compliance rather than governance beyond the mode the store reports; that a delete by version id is refused by the lock and not by a policy (it shows only that the same role deleted an unlocked self-test version by id first); that the registry bucket has no default retention that would lock the start-up test objects (a cleanup refusal then fails the self-test).
 
