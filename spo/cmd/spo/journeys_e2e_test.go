@@ -513,7 +513,8 @@ func coSign(t *testing.T, k *chainFor, alice, bob *operator) {
 	k.mu.Lock()
 	k.newcomer = false
 	k.mu.Unlock()
-	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--first-registration", "--valid-for", "5d")...),
+	// an hour under five days: at five, the first second still says "5 days left"
+	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--first-registration", "--valid-for", "119h")...),
 		"(4 days left)", "leave the paying address alone",
 		"delegation of apay.staking to pool ", "delegation of bpay.staking to pool ", "waiting for 1 signature(s)", `remote party "bob"`, "spo party request queue quartz")
 	mustHave(t, alice.do(alice.g("party", "request", "queue", "quartz", "--purpose", "register quartz")...), "1 request(s) sealed into the outbox", "The transaction is valid until slot ")
