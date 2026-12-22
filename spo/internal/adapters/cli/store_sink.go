@@ -81,7 +81,7 @@ func (a *app) workspaceInfo() (WorkspaceInfo, error) {
 		return WorkspaceInfo{}, errors.New("this build cannot read the policy of a workspace without opening it")
 	}
 	if !exists(a.workspaceFile()) {
-		return WorkspaceInfo{}, fmt.Errorf("no workspace in %s (%s not found)", a.workspace, WorkspaceFile)
+		return WorkspaceInfo{}, a.noWorkspaceFile()
 	}
 	return a.d.Sealed.Describe(a.workspaceFile())
 }

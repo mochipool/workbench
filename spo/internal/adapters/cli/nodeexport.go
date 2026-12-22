@@ -23,6 +23,26 @@ func (a *app) nodeCommand() *cobra.Command {
 	return c
 }
 
+// nodeKeysCommand says where the start-up helper is. The helper is not a command
+// of this tree, which has no way to write a key in clear: main runs it when it is
+// the first argument of the process, before this tree exists (SPO-Xcustody-INV-621).
+// So this runs only when something came before the word, or in the TUI, and refuses.
+func nodeKeysCommand() *cobra.Command {
+	return &cobra.Command{
+		Use: "node-keys", Hidden: true, DisableFlagParsing: true,
+		Short: "On a block producer: decrypt a delivery of `node export` for the node",
+		Long: `On a block producer, "spo node-keys deliver --from DIR --to DIR" decrypts the
+files that "spo node export" made into a ramfs directory for cardano-node.
+
+It is the start-up helper, apart from every other command: it opens no workspace,
+takes no global flag, and works only as the first argument, "spo node-keys ...".
+See docs/how-to/deliver-keys-to-a-block-producer.md.`,
+		RunE: func(*cobra.Command, []string) error {
+			return errors.New(`node-keys must be the first argument, with nothing before it: spo node-keys deliver --from DIR --to DIR. It opens no workspace and takes no global flag`)
+		},
+	}
+}
+
 // maxRecipientFile bounds the recipient file: one public key and some comments.
 const maxRecipientFile = 8 << 10
 
@@ -41,8 +61,8 @@ func (a *app) nodeExport() *cobra.Command {
 from the workspace and writes three age ciphertext files into --out (new or
 empty): kes.skey.age, vrf.skey.age and node.cert.age, sealed to the age X25519
 public key in --recipient FILE. No plaintext leaves this command. The block
-producer's start-up helper, spo-node-keys, decrypts them on the producer into a
-ramfs directory (see docs/how-to/slots-policy-and-rotation.md).
+producer's start-up helper, "spo node-keys deliver", decrypts them on the producer into a
+ramfs directory (see docs/how-to/deliver-keys-to-a-block-producer.md).
 
 Before anything is sealed: the role history of the KES and of the VRF key must
 contain their hot role and must not contain a cold role, and a missing history is
@@ -117,7 +137,7 @@ written.`,
 				} else {
 					fmt.Fprintln(a.d.Out, "The producer's identity should be a TPM-bound systemd credential; this command cannot check the host. Pass --no-tpm-identity to record that it is not.")
 				}
-				fmt.Fprintln(a.d.Out, "Copy the files to the producer and run spo-node-keys there. The KES key evolves with each period: rotate it and deliver again before the certificate expires.")
+				fmt.Fprintln(a.d.Out, "Copy the files to the producer and run \"spo node-keys deliver\" there. The KES key evolves with each period: rotate it and deliver again before the certificate expires.")
 				return nil
 			})
 		},

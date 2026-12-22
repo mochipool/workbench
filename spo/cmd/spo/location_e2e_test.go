@@ -98,8 +98,8 @@ func TestAWorkspaceLivesInABucket(t *testing.T) {
 	if exists(filepath.Join(desk, cli.WorkspaceFile)) {
 		t.Fatal("the workspace file is still in the directory")
 	}
-	if g, _ := filepath.Glob(filepath.Join(desk, cli.WorkspaceFile+".moved-*")); len(g) == 0 {
-		t.Fatal("the old file was not kept aside")
+	if g, _ := filepath.Glob(filepath.Join(desk, cli.WorkspaceFile+"*")); len(g) != 0 {
+		t.Fatalf("the old file was not removed: %v", g)
 	}
 	if toml, _ := os.ReadFile(filepath.Join(desk, "spo.toml")); !strings.Contains(string(toml), "[store]\nlocation = \""+homeURL+"\"\ndevice = \"desk\"") {
 		t.Fatalf("spo.toml:\n%s", toml)
@@ -136,7 +136,7 @@ func TestAWorkspaceLivesInABucket(t *testing.T) {
 	for _, d := range []string{desk, laptop} { // nothing but settings and the record of the head
 		ents, _ := os.ReadDir(d)
 		for _, e := range ents {
-			if n := e.Name(); n != "spo.toml" && !strings.HasPrefix(n, "store-") && !strings.HasPrefix(n, cli.WorkspaceFile+".moved-") && !strings.HasPrefix(n, cli.WorkspaceFile+".head.lock") {
+			if n := e.Name(); n != "spo.toml" && !strings.HasPrefix(n, "store-") {
 				t.Errorf("%s holds %s", d, n)
 			}
 		}

@@ -133,11 +133,44 @@ func (o *ordered) marshal() ([]byte, error) {
 	return out.Bytes(), nil
 }
 
+// readFile reads the file within its bound: by the size it states before it is
+// opened, and by what is really read. Only a regular file is read.
+//
+// spec: SPO-Xparty-SEC-585
+func readFile(path string) ([]byte, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	if err := transfer.CheckSize(st.Size()); err != nil {
+		return nil, err
+	}
+	in, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer in.Close()
+	raw, err := io.ReadAll(io.LimitReader(in, transfer.MaxFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	return raw, transfer.CheckSize(int64(len(raw)))
+}
+
 // load reads the file and applies SPO-Ptransfer-IN-001.
 //
 // spec: SPO-Ptransfer-IN-001
 func (f *File) load() (*ordered, error) {
-	raw, err := os.ReadFile(f.Path)
+	raw, err := readFile(f.Path)
+	if err == nil {
+		err = transfer.CheckLimits(raw)
+	}
+	if errors.Is(err, transfer.ErrOverLimit) {
+		return nil, err // not the advice of ErrInvalidFile: `new` would drop the queue
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidFile, err)
 	}
@@ -475,7 +508,7 @@ func (f *File) Enqueue(_ context.Context, q ports.QueuedTx) error {
 	}
 
 	// Read back (SPO-Ptransfer-OUT-012): an error, not upstream's exit 0.
-	back, err := os.ReadFile(f.Path)
+	back, err := readFile(f.Path)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrReadBack, err)
 	}
@@ -525,7 +558,12 @@ func sameJSON(a, b []byte) bool {
 // the same directory, give it the original's mode, rename it over the
 // original and sync the directory. A crash leaves the old file or the new
 // one, never a truncated one.
+//
+// A file that could not be read again is not written.
 func writeAtomic(path string, data []byte) error {
+	if err := transfer.CheckLimits(data); err != nil {
+		return fmt.Errorf("nothing was written, because the next read would refuse it: %w", err)
+	}
 	mode := fs.FileMode(0o600)
 	if st, err := os.Stat(path); err == nil {
 		mode = st.Mode().Perm()

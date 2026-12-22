@@ -1,0 +1,7 @@
+Genesis files of the three public networks, unchanged, from
+https://github.com/input-output-hk/cardano-playground/tree/64400304f0fc5cbc1784cfe4d9c06c17f2335e7a/static/book.play.dev.cardano.org/environments
+(shelley-genesis.json and byron-genesis.json of each network). Their SHA-256 are the ones
+tools/cardano-configs.nix pins. The Byron file of mainnet is 1 MB and not kept here: its
+values and SHA-256 are in ../embedded.go, and TestEmbeddedValuesAreThePublishedOnes compares
+them with the file when SPO_GENESIS_DIR names a directory that has it as
+mainnet-byron-genesis.json.

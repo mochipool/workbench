@@ -124,7 +124,7 @@ None is linked into `spo`.
 **Supply chain.**
 
 * `tailscale.com` and `gvisor` are pinned to pre-release pseudo-versions, as tailcat requires. They get no release notes or security advisories by version number in the usual way.
-* Any change to `go.mod`, or to which packages of a module are imported, changes `vendorHash` in `tools/spo.nix` (two places). Without a Nix build it can be computed: `go mod vendor -o /tmp/v && nix hash path /tmp/v`.
+* Any change to `go.mod`, or to which packages of a module are imported, changes `vendorHash` in `tools/spo.nix`. Without a Nix build it can be computed: `go mod vendor -o /tmp/v && nix hash path /tmp/v`.
 * CI (`.github/workflows/validate-nix.yml`) runs `govulncheck` on x86_64-linux for pushes and pull requests to `main` and `develop`, and for tags. There is no scheduled run, so a new advisory is seen only at the next push. Actions are pinned by tag, not by commit.
 
 ### Platforms

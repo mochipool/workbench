@@ -74,6 +74,9 @@ type fakeKMS struct {
 	hits                    atomic.Int32
 	hook                    func(w http.ResponseWriter, r *http.Request, body []byte) bool
 	badSig                  atomic.Int32
+	// checkClock refuses a request signed more than five minutes off, as AWS does
+	// (with the name it gives a wrong signature)
+	checkClock bool
 }
 
 func newFakeKMS() *fakeKMS {
@@ -100,6 +103,10 @@ func (f *fakeKMS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Header.Get("Authorization") != refSign(r, body, f.keyID, f.secretKey, "eu-west-1", "kms") {
 		f.badSig.Add(1)
+		kmsErr(w, 400, "InvalidSignatureException")
+		return
+	}
+	if at, err := time.Parse("20060102T150405Z", r.Header.Get("X-Amz-Date")); f.checkClock && (err != nil || time.Since(at).Abs() > 5*time.Minute) {
 		kmsErr(w, 400, "InvalidSignatureException")
 		return
 	}

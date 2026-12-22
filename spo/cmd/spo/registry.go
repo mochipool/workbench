@@ -50,7 +50,7 @@ func wireRegistry(env *cli.Env, o cli.WireOptions) {
 	}
 	env.Registry = c
 	env.Endpoints[c.Registry()] = url
-	env.Hosts = append(env.Hosts, cli.HostUse{URL: url, For: "token registry (asset meta check)", Setting: "[registry] url", Chosen: o.Config.Registry != nil && o.Config.Registry.URL != ""})
+	env.Hosts = append(env.Hosts, cli.HostUse{URL: url, For: "token registry (asset meta check, token names in confirmations)", Setting: "[registry] url", Chosen: o.Config.Registry != nil && o.Config.Registry.URL != ""})
 }
 
 // logoFiles reads the PNG a record's metaLogoPNG names. A relative path is
