@@ -649,7 +649,7 @@ func TestOpenRefusesASlotWithoutAnEnrolledSigner(t *testing.T) {
 	s := newScene(t, sceneOpt{})
 	mk := func(name, partyName string) multisig.OpenRequest {
 		return multisig.OpenRequest{Name: name, Body: s.body, TTL: s.ttl, Slots: []pool.Slot{{Name: "bob.staking", Role: custody.RoleStake, KeyHash: s.bobHash,
-			PartyFingerprint: s.fp(partyName)}}}
+			PartyFingerprint: s.fp(partyName)}, s.coldSlot()}}
 	}
 	other := partyrig.New(t, "other", s.clock, s.chain)
 	// A signer enrolled for another pool is a signer: the Scope of a party is

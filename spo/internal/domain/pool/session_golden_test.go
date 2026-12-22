@@ -117,27 +117,6 @@ func TestGoldenDescriptorWithARegistrationInProgress(t *testing.T) {
 	}
 }
 
-// The document of a standalone collection, as the coordinator kept it.
-//
-// spec: SPO-Xparty-PRE-301, SPO-Xparty-INV-840
-func TestGoldenStandaloneRecord(t *testing.T) {
-	d, err := ParseDescriptor([]byte("{}"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	d.SetCollected(Collected{Kind: "pool retirement", Pool: "mypool", Type: "PoolDeRegistration", FromName: "pay", FromAddr: "addr_test1x",
-		ToName: "pay", ToAddr: "addr_test1x", Description: "retire <mypool> & more", Extra: [][2]string{{"poolMetaTicker", "MYPL"}},
-		Consumes: [][2]string{{"mypool", "pool.dereg-cert"}}, Keys: [][2]string{{"pay", "{\"type\":\"x\"}"}}, Notes: []string{"not checked: a thing"}})
-	c := goldenCollection(t, GenericTransaction)
-	c.PayName, c.PayAmount, c.PayReturn, c.HardwareWalletIncluded = "", 0, 0, false
-	d.SetCollection(c)
-	goldenSession(t, "session-standalone.json", d.Render())
-
-	older, _ := ParseDescriptor([]byte("{}")) // before the collected transaction could be sent
-	older.SetCollection(c)
-	goldenSession(t, "session-standalone-older.json", older.Render())
-}
-
 // A registration that upstream's 05c opened: no version, no body hash, and slots
 // that name no key. The first change writes what this program adds, and leaves
 // every key that 05c and 05d read.

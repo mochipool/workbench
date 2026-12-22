@@ -10,12 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/crypto/blake2b"
-
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -1234,7 +1233,7 @@ func (s Signer) ReviewRequest(ctx context.Context, id party.MessageID) (Review, 
 	if !q.claimable(now, s.gateTimeout()) {
 		return Review{}, fmt.Errorf("%w: it is %s", ErrNotPending, q.State)
 	}
-	hash := blake2b.Sum256(q.Body)
+	hash := [32]byte(signing.BodyID(q.Body))
 	if hexHash(hash) != q.BodyHash {
 		return Review{}, errors.New("the stored body does not hash to the request's body hash")
 	}
@@ -1553,7 +1552,7 @@ func (s Signer) sign(ctx context.Context, local ports.LocalIdentity, coord party
 	}
 	// The operator authenticates again for this signature: the gate decides
 	// how (the store passphrase for pool cold, payment and owner stake keys).
-	hash := blake2b.Sum256(q.Body)
+	hash := [32]byte(signing.BodyID(q.Body))
 	if err := s.Gate.Reauthenticate(ctx, key, hash); err != nil {
 		return nil, zero, err
 	}

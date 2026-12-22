@@ -704,12 +704,33 @@ func TestImportRefusals(t *testing.T) {
 			t.Error("accepted")
 		}
 	})
+	// spec: SPO-Xparty-INV-844
+	t.Run("the same file twice changes nothing", func(t *testing.T) {
+		r, tf := setup(t)
+		tf = r.signWitness(tf, "bob", "StakeVerificationKeyShelley_ed25519")
+		if _, err := r.importer().Run(ctx, ImportRequest{Pool: "mypool", File: tf.Render()}); err != nil {
+			t.Fatal(err)
+		}
+		before := r.snapshot()
+		res, err := r.importer().Run(ctx, ImportRequest{Pool: "mypool", File: tf.Render()})
+		if err != nil || !res.Unchanged || res.State != pool.CollectionOpenComplete {
+			t.Errorf("%+v %v", res, err)
+		}
+		r.nothingChanged(before, "the same file again")
+	})
 	t.Run("a filled slot needs a confirmed overwrite", func(t *testing.T) {
 		r, tf := setup(t)
 		tf = r.signWitness(tf, "bob", "StakeVerificationKeyShelley_ed25519")
 		if _, err := r.importer().Run(ctx, ImportRequest{Pool: "mypool", File: tf.Render()}); err != nil {
 			t.Fatal(err)
 		}
+		// The slot holds another witness than the file's.
+		d, c := r.descriptor(), r.collection()
+		w := *c.Slots[3].Witness
+		w.Signature[0] ^= 1
+		c.Slots[3].Witness = &w
+		d.SetCollection(*c)
+		r.write("mypool.pool.json", d.Render())
 		before := r.snapshot()
 		if _, err := r.importer().Run(ctx, ImportRequest{Pool: "mypool", File: tf.Render()}); !errors.Is(err, pool.ErrSlotFilled) {
 			t.Errorf("%v", err)

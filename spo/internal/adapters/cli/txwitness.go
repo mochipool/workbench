@@ -312,15 +312,19 @@ authenticated sender.`,
 				if err != nil {
 					return err
 				}
-				slot, coll, err := c.ImportFile(ctx, args[0], b, overwrite)
+				in, err := c.ImportWitness(ctx, args[0], b, overwrite)
 				if errors.Is(err, pool.ErrSlotFilled) {
 					return &explained{msg: err.Error() + "\npass --overwrite to replace it", err: err}
 				}
 				if err != nil {
 					return collectionErr(err, args[0])
 				}
-				fmt.Fprintf(a.d.Out, "Imported the signature of %s: it verifies against the stored transaction and the slot's key.\n", safeText(slot))
-				if m := coll.Missing(); len(m) > 0 {
+				if in.Unchanged {
+					fmt.Fprintf(a.d.Out, "The signature of %s is here already: nothing was changed.\n", safeText(in.Slot))
+				} else {
+					fmt.Fprintf(a.d.Out, "Imported the signature of %s: it verifies against the stored transaction and the slot's key.\n", safeText(in.Slot))
+				}
+				if m := in.Coll.Missing(); len(m) > 0 {
 					fmt.Fprintf(a.d.Out, "Still missing: %s\n", safeText(strings.Join(m, ", ")))
 					return nil
 				}

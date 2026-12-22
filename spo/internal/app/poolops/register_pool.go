@@ -13,17 +13,21 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/app/keyring"
+	"github.com/mochipool/workbench/spo/internal/app/signings"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/signingport"
 )
 
 // MinValidFor and MaxValidFor bound RegisterPool.ValidFor. The upper one is what a
@@ -72,8 +76,8 @@ var (
 // one transaction with the registration certificate and the owners'
 // delegation certificates, signed by the pool cold key, the payer and every
 // owner. The body is built once and stored with one witness slot per signer
-// in a pool.Collection; every slot whose signer is local is filled through
-// the same verification a remote response takes (Collection.Fill); when the
+// in a signing.Session; every slot whose signer is local is filled through
+// the same verification a remote response takes (Session.Fill); when the
 // collection is complete the transaction is assembled and submitted or
 // queued. One workflow: which signer holds a key is the signer's business.
 // A holder that no signer in the directory serves refuses up front, unless
@@ -158,7 +162,7 @@ type RegisterPool struct {
 type RegisterRequest struct {
 	Pool    string
 	Payer   string
-	Type    pool.RegistrationType
+	Type    signing.Type
 	Message []string
 	// Extras are the parsed extra parameters (txparam.Parse with
 	// txparam.ForCertificate); Passphrase is the `pass:` of Extras. Optional.
@@ -169,8 +173,8 @@ type RegisterRequest struct {
 // RegisterResult is what happened. Nothing in it is secret.
 type RegisterResult struct {
 	txflow.Result
-	Type         pool.RegistrationType
-	State        pool.CollectionState
+	Type         signing.Type
+	State        signing.State
 	CollectionID uint64
 	// Missing lists the empty slots; TransferFiles the witness transfer
 	// files written for them (artefact names, without `.witness`).
@@ -196,7 +200,7 @@ type ownerInfo struct {
 	key  custody.KeyRef
 	// party is the co-signer the descriptor assigns the owner's witness to
 	// (ownerWitness, resolved to its fingerprint); zero when none.
-	party  party.Fingerprint
+	party  identity.Fingerprint
 	deleg  stake.Certificate
 	hwDesc bool
 }
@@ -213,7 +217,7 @@ type regInputs struct {
 	coldHW      bool
 	owners      []ownerInfo
 	payer       payer
-	coll        *pool.Collection
+	coll        *signing.Session
 	vkeys       map[string]ports.NamedRef // slot name to its verification key artefact
 	hasMeta     bool
 	hasExt      bool
@@ -291,13 +295,20 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 			return RegisterResult{}, ErrCollectionOpen
 		}
 		coll := *in.coll
-		if coll.State(tip.Slot) == pool.CollectionExpired {
+		if coll.State(tip.Slot) == signing.Expired {
 			return RegisterResult{}, fmt.Errorf("%w: ttl %d, tip %d", ErrCollectionExpired, coll.TTL, tip.Slot)
 		}
 		if coll.PayName != pn {
 			return RegisterResult{}, fmt.Errorf("%w: %s, not %s", ErrPayerDiffers, coll.PayName, pn)
 		}
-		if err := uc.bind(&coll, in); err != nil {
+		if coll, err = uc.bind(coll, in); err != nil {
+			return RegisterResult{}, err
+		}
+		need, err := signings.Required(uc.Viewer, coll.Body.CBOR)
+		if err != nil {
+			return RegisterResult{}, err
+		}
+		if err := need.Check(coll.Slots); err != nil {
 			return RegisterResult{}, err
 		}
 		inp := txflow.Input{Params: params, Queued: uc.queued(in, coll.Type), Witnesses: uint(len(coll.Slots))}
@@ -305,7 +316,7 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 		// The report runs on every invocation: a witness transfer file for
 		// every empty slot that has none (SPO-05c-OUT-003).
 		if len(coll.Missing()) > 0 {
-			if res.TransferFiles, err = uc.store(ctx, in, coll, uc.Clock.Now()); err != nil {
+			if res.TransferFiles, err = uc.store(ctx, in, coll, coll.Version, uc.Clock.Now()); err != nil {
 				return RegisterResult{}, err
 			}
 		}
@@ -318,7 +329,7 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 		}
 		res.Type = typ
 		deposit := chain.Lovelace(0)
-		if typ == pool.PoolRegistration {
+		if typ == signing.PoolRegistration {
 			if deposit = params.StakePoolDeposit; deposit == 0 {
 				return RegisterResult{}, ErrNoPoolDeposit
 			}
@@ -474,17 +485,21 @@ func (uc RegisterPool) early(in regInputs, message []string) error {
 // to assembly when it is complete.
 //
 // spec: SPO-05c-OUT-001, SPO-05c-OUT-002, SPO-05c-OUT-003, SPO-05c-PRE-010, SPO-05c-INV-001
-func (uc RegisterPool) open(ctx context.Context, in regInputs, inp txflow.Input, b txflow.Built, prep txflow.Prepared, typ pool.RegistrationType,
+func (uc RegisterPool) open(ctx context.Context, in regInputs, inp txflow.Input, b txflow.Built, prep txflow.Prepared, typ signing.Type,
 	tip chain.Tip, ttl uint64, spec *txbuild.BodySpec, res RegisterResult) (RegisterResult, error) {
 	now := uc.Clock.Now()
-	coll, err := pool.OpenCollection(pool.Collection{
-		ID: uint64(now.Unix()), Type: typ, TTL: ttl, PayName: in.payer.name, PayAmount: res.Deposit + b.Balanced.Spec.Fee,
-		PayReturn: changeOf(b.Balanced.Spec), Body: b.Balanced.Body, HardwareWalletIncluded: in.hardware(), Slots: uc.allSlots(in),
-	})
+	need, err := signings.Required(uc.Viewer, b.Balanced.Body.CBOR)
 	if err != nil {
 		return RegisterResult{}, err
 	}
-	// Every local witness goes through Collection.Fill, the path a remote
+	coll, err := signing.Open(signing.Session{
+		ID: uint64(now.Unix()), Type: typ, TTL: ttl, PayName: in.payer.name, PayAmount: res.Deposit + b.Balanced.Spec.Fee,
+		PayReturn: changeOf(b.Balanced.Spec), Body: b.Balanced.Body, HardwareWalletIncluded: in.hardware(), Slots: uc.allSlots(in),
+	}, need)
+	if err != nil {
+		return RegisterResult{}, err
+	}
+	// Every local witness goes through Session.Fill, the path a remote
 	// response takes: the signature must verify over the body hash and the
 	// key must hash to the slot's key.
 	sws, err := prep.Sign(ctx, b.Balanced.Body)
@@ -492,13 +507,13 @@ func (uc RegisterPool) open(ctx context.Context, in regInputs, inp txflow.Input,
 		return RegisterResult{}, err
 	}
 	for _, sw := range sws {
-		if coll, err = coll.Fill(pool.Fill{Slot: sw.Slot.Label, Witness: sw.Witness, ExpectVersion: coll.Version}, tip.Slot); err != nil {
+		if coll, err = coll.Fill(signing.Fill{Slot: sw.Slot.Label, Witness: sw.Witness, ExpectVersion: coll.Version}, tip.Slot); err != nil {
 			return RegisterResult{}, err
 		}
 	}
 	// Stored only now: an abort or a refusal while signing leaves the
 	// descriptor unchanged (SPO-05c-OUT-001).
-	files, err := uc.store(ctx, in, coll, now)
+	files, err := uc.store(ctx, in, coll, 0, now)
 	if err != nil {
 		return RegisterResult{}, err
 	}
@@ -511,7 +526,7 @@ func (uc RegisterPool) open(ctx context.Context, in regInputs, inp txflow.Input,
 // its fee, so an amount written in the descriptor cannot stand for another.
 //
 // spec: SPO-Xparty-OUT-202
-func (uc RegisterPool) stored(ctx context.Context, in regInputs, coll pool.Collection, sum *ports.TxSummary) error {
+func (uc RegisterPool) stored(ctx context.Context, in regInputs, coll signing.Session, sum *ports.TxSummary) error {
 	if uc.Viewer == nil {
 		sum.Leaving, sum.Recorded = coll.PayAmount, true
 		return nil
@@ -572,21 +587,18 @@ func changeOf(s txbuild.BodySpec) chain.Lovelace {
 	return s.Outputs[0].Lovelace
 }
 
-// store writes the collection into the descriptor and a transfer file for
-// every empty slot that has none yet, in one transaction.
-func (uc RegisterPool) store(ctx context.Context, in regInputs, coll pool.Collection, now time.Time) ([]string, error) {
+// store writes the session and a transfer file for every empty slot that has none
+// yet, in one transaction. from is the version that was read, 0 for a new session.
+//
+// spec: SPO-Xparty-INV-845
+func (uc RegisterPool) store(ctx context.Context, in regInputs, coll signing.Session, from uint64, now time.Time) ([]string, error) {
 	var written []string
 	err := uc.Store.Update(ctx, func(w ports.NamedWriter) error {
-		raw, err := w.Get(ports.NamedRef{Name: in.name, Kind: ports.PoolDescriptor})
-		if err != nil {
+		if err := signings.In(w, uc.TxIDs).Save(in.session(), signingport.Record{Session: coll}, from); err != nil {
 			return err
 		}
-		d, err := pool.ParseDescriptor(raw)
+		d, err := readDescriptor(w, in.name)
 		if err != nil {
-			return err
-		}
-		d.SetCollection(coll)
-		if err := w.Put(ports.NamedRef{Name: in.name, Kind: ports.PoolDescriptor}, d.Render()); err != nil {
 			return err
 		}
 		written = nil
@@ -615,7 +627,7 @@ func (uc RegisterPool) store(ctx context.Context, in regInputs, coll pool.Collec
 	return written, err
 }
 
-func newTransferFile(coll pool.Collection, slot, name string, d *pool.Descriptor, loc *time.Location, vk []byte) (pool.TransferFile, error) {
+func newTransferFile(coll signing.Session, slot, name string, d *pool.Descriptor, loc *time.Location, vk []byte) (pool.TransferFile, error) {
 	return pool.NewTransferFile(coll, slot, name, d.Text(pool.FieldMetaTicker), rfc5322(time.Unix(int64(coll.ID), 0).In(loc)), vk)
 }
 
@@ -623,17 +635,17 @@ func newTransferFile(coll pool.Collection, slot, name string, d *pool.Descriptor
 // complete one.
 //
 // spec: SPO-05c-EXT-007, SPO-05c-PRE-011, SPO-05c-PR-003, SPO-05c-PR-004, SPO-05c-OUT-005, SPO-05c-OUT-006
-func (uc RegisterPool) finish(ctx context.Context, in regInputs, inp txflow.Input, coll pool.Collection, spec *txbuild.BodySpec,
+func (uc RegisterPool) finish(ctx context.Context, in regInputs, inp txflow.Input, coll signing.Session, spec *txbuild.BodySpec,
 	res RegisterResult, tip chain.Tip) (RegisterResult, error) {
 	res.CollectionID = coll.ID
 	res.State = coll.State(tip.Slot)
 	res.Missing = coll.Missing()
 	res.TTL = coll.TTL
-	if res.State == pool.CollectionOpenIncomplete {
+	if res.State == signing.OpenIncomplete {
 		return res, nil
 	}
-	if res.State != pool.CollectionOpenComplete {
-		return res, fmt.Errorf("%w: it is %s", pool.ErrCollectionNotOpen, res.State)
+	if res.State != signing.OpenComplete {
+		return res, fmt.Errorf("%w: it is %s", signing.ErrNotOpen, res.State)
 	}
 	ws, err := coll.Witnesses()
 	if err != nil {
@@ -664,7 +676,7 @@ func (uc RegisterPool) finish(ctx context.Context, in regInputs, inp txflow.Inpu
 			if derr := uc.discard(ctx, in.name); derr != nil {
 				return res, derr
 			}
-			res.State = pool.CollectionDiscarded
+			res.State = signing.Discarded
 		}
 		return res, txflow.ErrDeclined
 	}
@@ -711,16 +723,7 @@ func (uc RegisterPool) finish(ctx context.Context, in regInputs, inp txflow.Inpu
 	// crash between the two must not leave a reusable certificate): the witness
 	// collection and the certificate, and the id of what was sent.
 	if err := uc.Store.Update(ctx, func(w ports.NamedWriter) error {
-		raw, err := w.Get(ports.NamedRef{Name: in.name, Kind: ports.PoolDescriptor})
-		if err != nil {
-			return err
-		}
-		d, err := pool.ParseDescriptor(raw)
-		if err != nil {
-			return err
-		}
-		d.ClearCollection()
-		if err := w.Put(ports.NamedRef{Name: in.name, Kind: ports.PoolDescriptor}, d.Render()); err != nil {
+		if err := signings.In(w, uc.TxIDs).Clear(in.session()); err != nil {
 			return err
 		}
 		// The id of what was submitted, so that a coordinator that asked others to
@@ -732,7 +735,7 @@ func (uc RegisterPool) finish(ctx context.Context, in regInputs, inp txflow.Inpu
 	}); err != nil {
 		return res, fmt.Errorf("the transaction was sent (%s), but the registration could not be recorded as pending in the descriptor: %w", out.TxID, err)
 	}
-	res.State = pool.CollectionSubmitted
+	res.State = signing.Submitted
 	if in.hardware() {
 		for _, o := range in.owners {
 			res.DelegateLater = append(res.DelegateLater, o.desc.Name)
@@ -774,16 +777,7 @@ func (uc RegisterPool) attach(ctx context.Context, name string) error {
 
 func (uc RegisterPool) discard(ctx context.Context, name string) error {
 	return uc.Store.Update(ctx, func(w ports.NamedWriter) error {
-		raw, err := w.Get(ports.NamedRef{Name: name, Kind: ports.PoolDescriptor})
-		if err != nil {
-			return err
-		}
-		d, err := pool.ParseDescriptor(raw)
-		if err != nil {
-			return err
-		}
-		d.ClearCollection()
-		return w.Put(ports.NamedRef{Name: name, Kind: ports.PoolDescriptor}, d.Render())
+		return signings.In(w, uc.TxIDs).Clear(signing.Ref{Kind: signing.KindPool, Name: name})
 	})
 }
 
@@ -810,16 +804,16 @@ func (in regInputs) hardware() bool {
 	return false
 }
 
-func (uc RegisterPool) summary(in regInputs, typ pool.RegistrationType, stage string, missing []string) ports.TxSummary {
+func (uc RegisterPool) summary(in regInputs, typ signing.Type, stage string, missing []string) ports.TxSummary {
 	kind := "pool registration"
-	if typ == pool.PoolReRegistration {
+	if typ == signing.PoolReRegistration {
 		kind = "pool re-registration"
 	}
 	pledge, _ := pool.ParseLovelace(in.d.Text(pool.FieldPledge))
 	return ports.TxSummary{Kind: kind, Stage: stage, Pool: in.poolID.Bech32(), Pledge: pledge, Missing: missing, Account: in.name}
 }
 
-func (uc RegisterPool) queued(in regInputs, typ pool.RegistrationType) ports.QueuedTx {
+func (uc RegisterPool) queued(in regInputs, typ signing.Type) ports.QueuedTx {
 	ticker := in.d.Text(pool.FieldMetaTicker)
 	return ports.QueuedTx{Type: string(typ), FromName: in.payer.name, FromAddr: in.payer.addr, ToName: in.payer.name, ToAddr: in.payer.addr,
 		Description: fmt.Sprintf("signed pool registration transaction for '%s', payment via '%s'", ticker, in.payer.name),
@@ -829,13 +823,13 @@ func (uc RegisterPool) queued(in regInputs, typ pool.RegistrationType) ports.Que
 
 // allSlots lists the collection's slots in SPO-05c-INV-005 order: the cold
 // key, the payer, then every owner.
-func (uc RegisterPool) allSlots(in regInputs) []pool.Slot {
-	out := []pool.Slot{
+func (uc RegisterPool) allSlots(in regInputs) []signing.Slot {
+	out := []signing.Slot{
 		{Name: in.name + ".node", Role: custody.RolePoolCold, KeyHash: txbuild.KeyHash(in.poolID)},
 		{Name: in.payer.name, Role: custody.RolePayment, KeyHash: in.payer.hash},
 	}
 	for _, o := range in.owners {
-		s := pool.Slot{Name: o.desc.Name + ".staking", Role: custody.RoleStake, KeyHash: o.hash, PartyFingerprint: o.party}
+		s := signing.Slot{Name: o.desc.Name + ".staking", Role: custody.RoleStake, KeyHash: o.hash, PartyFingerprint: o.party}
 		out = append(out, s)
 	}
 	return out
@@ -872,29 +866,30 @@ func (uc RegisterPool) slots(draft txbuild.Draft, in regInputs) ([]txflow.Slot, 
 	return out, nil
 }
 
-// bind gives a collection read from a descriptor the key hash and holder of
-// every slot, from the keys in the store; a collection made by the upstream
-// script carries neither. A hash that is stored and differs is an error.
-func (uc RegisterPool) bind(c *pool.Collection, in regInputs) error {
-	want := map[string]pool.Slot{}
+// session is where the registration's signatures are collected.
+func (in regInputs) session() signing.Ref {
+	return signing.Ref{Kind: signing.KindPool, Name: in.name}
+}
+
+// bind gives every slot of a session read from the store its key and who is asked for
+// it, from the keys here; one made by the upstream script carries neither. A key that
+// is stored and differs is an error.
+func (uc RegisterPool) bind(c signing.Session, in regInputs) (signing.Session, error) {
+	want := map[string]signing.Key{}
 	for _, s := range uc.allSlots(in) {
-		want[s.Name] = s
+		want[s.Name] = signing.Key{Role: s.Role, KeyHash: s.KeyHash, Party: s.PartyFingerprint}
 	}
-	for i, s := range c.Slots {
-		w, ok := want[s.Name]
+	for _, s := range c.Slots {
+		k, ok := want[s.Name]
 		if !ok {
-			return fmt.Errorf("%w: the collection has a slot %q that the pool does not", pool.ErrBadCollection, s.Name)
+			return c, fmt.Errorf("%w: the collection has a slot %q that the pool does not", signing.ErrMalformed, s.Name)
 		}
-		if s.KeyHash == (txbuild.KeyHash{}) {
-			c.Slots[i].KeyHash, c.Slots[i].Role = w.KeyHash, w.Role
-		} else if s.KeyHash != w.KeyHash {
-			return fmt.Errorf("%w: slot %q is bound to another key than the pool's", pool.ErrBadCollection, s.Name)
-		}
-		if !c.Slots[i].Assigned() {
-			c.Slots[i].PartyFingerprint = w.PartyFingerprint
+		var err error
+		if c, err = c.Bind(s.Name, k); err != nil {
+			return c, err
 		}
 	}
-	return nil
+	return c, nil
 }
 
 // read gathers what the registration needs from the store.
@@ -927,7 +922,10 @@ func (uc RegisterPool) read(r ports.NamedReader, name, pn string) (regInputs, er
 		in.coldHW = hws
 	}
 	// The collection of an earlier run: it carries its own body (SPO-05c-INV-003).
-	if in.coll, err = in.d.Collection(uc.TxIDs.TransactionID); err != nil {
+	switch rec, err := signings.From(r, uc.TxIDs).Load(in.session()); {
+	case err == nil:
+		in.coll = &rec.Session
+	case !errors.Is(err, signingport.ErrNone):
 		return in, err
 	}
 	in.coldKey, err = keyring.Held(r, custody.RolePoolCold, name, ErrNoSigningKey)
@@ -948,9 +946,9 @@ func (uc RegisterPool) read(r ports.NamedReader, name, pn string) (regInputs, er
 	if in.coll != nil {
 		// A collection stored by an older version names its parties; the name
 		// is resolved to a fingerprint now and never written back.
-		in.lostParties = in.coll.ResolveLegacyParties(func(n string) (party.Fingerprint, bool) {
+		in.lostParties = in.coll.ResolveLegacyParties(func(n string) (identity.Fingerprint, bool) {
 			if uc.Parties == nil {
-				return party.Fingerprint{}, false
+				return identity.Fingerprint{}, false
 			}
 			p, err := uc.Parties.ByName(r, n)
 			return p.Fingerprint, err == nil
@@ -1073,7 +1071,7 @@ func (uc RegisterPool) thirdParty(ctx context.Context, in regInputs, res *Regist
 // override, the descriptor and the chain.
 //
 // spec: SPO-05c-INV-002, SPO-05c-PRE-004, SPO-05c-MODE-001, SPO-05c-MODE-002, SPO-05c-MODE-003
-func (uc RegisterPool) decideType(ctx context.Context, in regInputs, forced pool.RegistrationType, res *RegisterResult) (pool.RegistrationType, error) {
+func (uc RegisterPool) decideType(ctx context.Context, in regInputs, forced signing.Type, res *RegisterResult) (signing.Type, error) {
 	const newPool = "that this pool was never registered"
 	if uc.FirstRegistration {
 		switch {
@@ -1095,7 +1093,7 @@ func (uc RegisterPool) decideType(ctx context.Context, in regInputs, forced pool
 	if err != nil {
 		if errors.Is(err, errUnknown) && uc.FirstRegistration {
 			res.Unchecked = append(res.Unchecked, newPool+", which you said: "+err.Error())
-			return pool.PoolRegistration, nil
+			return signing.PoolRegistration, nil
 		}
 		if errors.Is(err, errUnknown) && uc.AllowUnverified {
 			res.Unchecked = append(res.Unchecked, "the registration type comes from the descriptor: "+err.Error())
@@ -1183,7 +1181,7 @@ func describePool(r chain.Reading[chain.PoolState]) string { return chain.Descri
 
 // keyOf is the key reference a slot demands: the key identity of the cold key,
 // the payer or the owner whose slot it is.
-func (in regInputs) keyOf(s pool.Slot) custody.KeyRef {
+func (in regInputs) keyOf(s signing.Slot) custody.KeyRef {
 	switch s.Role {
 	case custody.RolePoolCold:
 		return in.coldKey
@@ -1201,7 +1199,7 @@ func (in regInputs) keyOf(s pool.Slot) custody.KeyRef {
 // external reports a stake slot whose owner the descriptor leaves to another
 // signer (ownerWitness is not local): the operator's assignment wins over any
 // signer that could answer here (SPO-05c-INV-005).
-func (in regInputs) external(s pool.Slot) bool {
+func (in regInputs) external(s signing.Slot) bool {
 	if s.Role != custody.RoleStake {
 		return false
 	}

@@ -8,7 +8,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -68,7 +67,7 @@ func (c Coordinator) Assign(ctx context.Context, ref CollectionRef, slotName, to
 			return fmt.Errorf("%w: %q", pool.ErrUnknownSlot, slotName)
 		}
 		s := l.coll.Slots[i]
-		if s.Role != custody.RoleStake {
+		if !s.MayAssign() {
 			return fmt.Errorf("%w: %s is the %s key", ErrNotAssignable, slotName, s.Role)
 		}
 		_, ps, err := c.loadParties(w)
@@ -92,7 +91,7 @@ func (c Coordinator) Assign(ctx context.Context, ref CollectionRef, slotName, to
 		}
 		wordChanged := false
 		if ref.Kind == KindPool { // only a pool's descriptor has a word for it
-			if wordChanged, err = l.desc.SetOwnerWitness(slotName, to); err != nil {
+			if wordChanged, err = setOwnerWitness(w, ref.Name, slotName, to); err != nil {
 				return err
 			}
 		}
@@ -121,6 +120,23 @@ func (c Coordinator) Assign(ctx context.Context, ref CollectionRef, slotName, to
 		return appendEvent(w, ev)
 	})
 	return out, err
+}
+
+// setOwnerWitness writes the descriptor's word for who signs for an owner.
+func setOwnerWitness(w ports.NamedWriter, poolN, slot, to string) (changed bool, err error) {
+	at := ports.NamedRef{Name: poolN, Kind: ports.PoolDescriptor}
+	raw, err := w.Get(at)
+	if err != nil {
+		return false, err
+	}
+	d, err := pool.ParseDescriptor(raw)
+	if err != nil {
+		return false, err
+	}
+	if changed, err = d.SetOwnerWitness(slot, to); err != nil || !changed {
+		return false, err
+	}
+	return true, w.Put(at, d.Render())
 }
 
 // withdrawRequest takes back the request sent for a slot: what has not left stays

@@ -9,8 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/crypto/blake2b"
-
+	"github.com/mochipool/workbench/spo/internal/app/signings"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
@@ -18,6 +17,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -89,7 +89,7 @@ func (c Coordinator) bodyOf(coll pool.Collection) ([]byte, party.TxView, []byte,
 	if err != nil {
 		return nil, party.TxView{}, nil, err
 	}
-	if h := blake2b.Sum256(body); h != [32]byte(coll.Body.ID) {
+	if signing.BodyID(body) != coll.Body.ID {
 		return nil, party.TxView{}, nil, ErrBodyHash
 	}
 	v, err := c.Viewer.View(body)
@@ -190,6 +190,10 @@ func (c Coordinator) Open(ctx context.Context, req OpenRequest) (CollectionRef, 
 	if err != nil {
 		return ref, err
 	}
+	need, err := signings.Required(c.Viewer, req.Body.CBOR)
+	if err != nil {
+		return ref, err
+	}
 	// The local witnesses are made before the transaction: a vault or a
 	// device is not touched while the store is locked.
 	sws, err := req.Local.Sign(ctx, req.Body)
@@ -209,8 +213,8 @@ func (c Coordinator) Open(ctx context.Context, req OpenRequest) (CollectionRef, 
 		} else if ok {
 			return ErrPoolOfThatName
 		}
-		coll, err := pool.OpenCollection(pool.Collection{ID: uint64(now.Unix()), Type: pool.GenericTransaction, TTL: req.TTL,
-			Body: req.Body, Slots: req.Slots})
+		coll, err := signing.Open(signing.Session{ID: uint64(now.Unix()), Type: signing.GenericTransaction, TTL: req.TTL,
+			Body: req.Body, Slots: req.Slots}, need)
 		if err != nil {
 			return err
 		}
@@ -240,12 +244,7 @@ func (c Coordinator) Open(ctx context.Context, req OpenRequest) (CollectionRef, 
 				return err
 			}
 		}
-		d, err := newStandalone()
-		if err != nil {
-			return err
-		}
-		d.SetCollected(req.About)
-		l := loaded{ref: ref, coll: coll, desc: d}
+		l := loaded{ref: ref, coll: coll, about: &req.About}
 		if err := c.saveCollection(w, l); err != nil {
 			return err
 		}
@@ -348,6 +347,13 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 		if err != nil {
 			return err
 		}
+		need, err := signings.Required(c.Viewer, l.coll.Body.CBOR)
+		if err != nil {
+			return err
+		}
+		if err := need.Check(l.coll.Slots); err != nil {
+			return err
+		}
 		ttlTime, err := c.Chain.SlotTime(ctx, l.coll.TTL)
 		if err != nil {
 			return err
@@ -379,7 +385,7 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 			switch {
 			case s.Filled():
 				r.Status = SlotFilled
-			case s.Role == custody.RolePoolCold && !s.Assigned():
+			case s.Role.IsCold() && !s.Assigned():
 				// Its holder has a file, not a session (SPO-Xparty-PRE-202).
 				r.Status = SlotByFile
 			default:
@@ -1190,22 +1196,20 @@ func (c Coordinator) coldSlots(ctx context.Context, ref CollectionRef) map[strin
 	return out
 }
 
-// coldKey is the cold-key rule for one slot: a cold role (pool cold or committee
+// coldKey is the cold-key rule for one slot (signing.Slot.NeverOverNetwork): a cold
+// role (pool cold or committee
 // cold) named by the slot, or an identity ever recorded in one. An error reading
 // the history refuses (fails closed).
-func (c Coordinator) coldKey(ctx context.Context, s pool.Slot) bool {
-	if s.Role.IsCold() {
-		return true
-	}
-	if c.History == nil {
-		return false
+func (c Coordinator) coldKey(ctx context.Context, s signing.Slot) bool {
+	if s.NeverOverNetwork(false) || c.History == nil {
+		return s.NeverOverNetwork(false)
 	}
 	id, err := identity.NewRef(identity.KindKeyHash, s.KeyHash[:])
 	if err != nil {
 		return false // not a key hash: there is no history of keys to consult
 	}
 	h, known, err := c.History(ctx, id)
-	return err != nil || (known && h.HasColdRole())
+	return s.NeverOverNetwork(err != nil || (known && h.HasColdRole()))
 }
 
 // OnRotate is the hook for Node.AcceptRotation (SPO-Xparty-INV-032): inside the
