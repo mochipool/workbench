@@ -78,6 +78,20 @@ Two of these are new as named contexts. Today **Mail** is spread over `app/multi
 
 The relay's stream stack (`adapters/tailcat/stream`) was written later and more carefully than `tailcat.Server` and `tailcat.Client`. The work package decides which to build on and deletes the other.
 
+#### Peer link design as built
+
+Built 2026-12-22 (issue #34; requirements 201 to 205 of [Xpeerlink](../../../spec/extensions/Xpeerlink.md)). It keeps the decision, symmetric peers and one connection for each pair, and **corrects its first point: there is not one engine.** tailcat v0.7.0 has no engine that both listens and dials.
+
+* **What was proved first** (`adapters/tailcat/peertunnel/proof_test.go`, real engines, in-process DERP). Three devices in one process, each with one listening engine and one dialling engine for each other device, exchange data in all six directions at once, because no two engines share a node key. The control: a device that dials under its listen key silences its own listener.
+* **Keys.** The listen key is the node key of the identity document. The key for dialling a peer is derived (HKDF-SHA256) from the device's own node private key and the peer's **listen node key**. The first proposal used the peer's fingerprint; the listen key is what an engine dials and it survives a rotation of the identity, so cards stay good.
+* **The link card** replaces the one-way invite. It carries the address, the listen key and the dial key for one recipient, sealed to that recipient. Because it is sealed and pairwise, the recipient's identity must be known first, so mutual enrolment is **three files**, not two: an identity, a card (with the maker's identity) back, a card forth. Old invitations keep working with `party connect`, and give the link an address to dial.
+* **Who dials.** Both may. The lower fingerprint dials at once and the other after 10 s, so one address in either direction is enough. Crossing connections: both sides keep the one the lower fingerprint dialled; from one dialler, the newest. "Newest wins" alone does not converge when two connections cross. The strict rule "only the lower dials" was rejected: it fails when only the other side can get through or holds an address.
+* **Admission** is the three layers above, with a Hello from **both** sides, each naming both node keys of the tunnel. All pairs that enrolled each other share the listener's one pre-shared key, as before; it admits nobody.
+* **Acknowledgement.** The recipient's link returns the envelope's hash on the authenticated connection once its handler is done. It is not itself signed (decision 3 says "signed-for"): the two signed Hellos bind the connection, and nothing consumes a proof for third parties.
+* **Stack.** Built on `adapters/tailcat/stream`: `ports/peerport` (the port), `domain/peerlink` (the session rules), `adapters/peerlink` (the protocol, over any `streamport`), `adapters/tailcat/peertunnel` (engines and keys), `app/peerlink` (cards, Hellos, roster), `test/fakelink`. `tailcat.Server` and `Client` are **not deleted yet**: `party serve` and `party connect` run on them until the mail commands (issue #35) replace both. The three exclude each other by a lock.
+* **Costs and limits.** One engine for each peer dialled (its UDP sockets and memory; not measured). Revoking a party rebuilds the listener, which briefly ends the inbound connections of the others. After an unclean restart of one side the pair can take up to 45 s to notice.
+* **Not confirmed on separate machines** (issue #44): everything above was run in one process over a loopback DERP server. In particular NAT traversal, public or private DERP servers, several engines of one host behind one NAT, sleep and address changes, and long idle periods.
+
 ### 5. Identity and proof of authenticity
 
 Two things are kept apart: who a device is, and which wallet stands behind it.
