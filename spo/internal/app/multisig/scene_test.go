@@ -203,7 +203,7 @@ func (s *scene) bobApproves() multisig.Review {
 	return rv
 }
 
-// collection reads the stored collection.
+// coldSlot is the slot of the pool's cold key.
 func (s *scene) coldSlot() signing.Slot {
 	return signing.Slot{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: txbuild.KeyHash(s.poolID)}
 }
@@ -211,6 +211,7 @@ func (s *scene) coldSlot() signing.Slot {
 // signCold signs the slot of the coordinator's own cold key.
 func (s *scene) signCold() {
 	s.t.Helper()
+	witness := s.C.SignID(custody.RolePoolCold, "mypool", s.body.ID) // reads the store: outside the transaction
 	if err := s.C.Store.Update(ctx, func(w ports.NamedWriter) error {
 		sessions := signings.In(w, native.Ledger{})
 		rec, err := sessions.Load(s.ref)
@@ -219,7 +220,7 @@ func (s *scene) signCold() {
 		}
 		from := rec.Session.Version
 		rec.Session, err = rec.Session.Fill(signing.Fill{Slot: "mypool.node", ExpectVersion: from,
-			Witness: s.C.SignID(custody.RolePoolCold, "mypool", s.body.ID)}, 0)
+			Witness: witness}, 0)
 		if err != nil {
 			return err
 		}
@@ -239,6 +240,7 @@ func (s *scene) delegation(ttl uint64) txbuild.TxBody {
 	return partyrig.Body(s.t, ttl, cert)
 }
 
+// collection reads the stored collection.
 func (s *scene) collection() pool.Collection {
 	s.t.Helper()
 	var c pool.Collection
