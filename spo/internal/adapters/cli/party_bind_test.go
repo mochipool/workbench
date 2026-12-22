@@ -170,7 +170,7 @@ func TestBindPrintAndImport(t *testing.T) {
 
 // The outbox status lists what waits and the refusals; retry clears them.
 //
-// spec: SPO-Xwalletproof-IF-021
+// spec: SPO-Xwalletproof-IF-021, SPO-Xmail-IF-024
 func TestOutboxStatusAndRetry(t *testing.T) {
 	p := newBindPair(t)
 	if out := p.fa.must(p.fa.term(), "party", "outbox", "status"); !strings.Contains(out, "The outbox is empty") {

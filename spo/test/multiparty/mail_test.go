@@ -373,7 +373,7 @@ func TestMailRevokedPeer(t *testing.T) {
 // the keyboard. Nothing is approved, signed or answered, and the operator later finds
 // it all.
 //
-// spec: SPO-Xmail-SEC-003, SPO-Xmail-IF-004, SPO-Xmail-INV-005
+// spec: SPO-Xmail-SEC-003, SPO-Xmail-IF-022, SPO-Xmail-INV-005
 func TestMailServiceModeReceivesAndDecidesNothing(t *testing.T) {
 	w := newWorld(t, nil)
 	w.open()

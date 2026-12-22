@@ -72,9 +72,10 @@ func (d plansOnly) Connected(key custody.KeyRef) ([]ports.ConnectedSigner, error
 	return out, err
 }
 
-const sessionCannot = `It never approves, answers or signs anything: what arrives waits in the inbox,
-and what it sends are envelopes that you queued. A request for a pool cold key is
-never sent this way and is refused when it arrives.`
+const sessionCannot = `It never approves or signs anything: what arrives waits in the inbox for you. It
+sends what you queued, and by itself only the refusal of a request that fails a
+check and the notice that a collection of yours has ended. A request for a pool
+cold key is never sent this way and is refused when it arrives.`
 
 func (a *app) sessionCommand() *cobra.Command {
 	var f signerFlags
@@ -225,7 +226,7 @@ func (r *partyRun) session(ctx context.Context, f *signerFlags, service bool) (e
 	close(quit)
 	<-done
 	if n, qerr := r.waitingItems(context.WithoutCancel(ctx)); qerr == nil && n > 0 {
-		fmt.Fprintf(w, "%d item(s) still wait in the outbox; they go in the next session. See: spo outbox --help, spo outbox\n", n)
+		fmt.Fprintf(w, "%d item(s) still wait in the outbox; they go in the next session. See: spo outbox\n", n)
 	}
 	if service {
 		fmt.Fprintln(w, "Stopped serving.")

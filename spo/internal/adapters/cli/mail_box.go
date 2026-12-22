@@ -314,6 +314,9 @@ A session (spo session, spo serve) delivers what waits when the peer is online.
 spo outbox export DIR writes it as files for somebody to carry. What is done
 stays listed for 30 days.`
 
+// outboxCommand is spo outbox.
+//
+// spec: SPO-Xmail-IF-024
 func (a *app) outboxCommand() *cobra.Command {
 	var waiting bool
 	c := &cobra.Command{Use: "outbox", Short: "What you sent your peers, and whether they have it", Long: outboxLong, Args: cobra.NoArgs, RunE: a.outboxList(&waiting)}
