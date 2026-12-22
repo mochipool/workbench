@@ -285,7 +285,8 @@ func (s Signer) authorise(st signerState, slotTime func(uint64) (time.Time, erro
 			return ErrQuota
 		}
 		return nil
-	case party.CollectionClosed, party.ProofChallenge, party.ProofAnswer, party.Note, party.WalletBinding, party.WalletRevoke:
+	case party.CollectionClosed, party.ProofChallenge, party.ProofAnswer, party.Note, party.WalletBinding, party.WalletRevoke,
+		party.HoldTerms, party.HoldAnswer, party.HoldReceipt:
 		return nil
 	case party.RotationAnnouncement:
 		return s.authoriseRotation(s.Clock.Now(), sender, m)

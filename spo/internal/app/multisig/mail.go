@@ -66,7 +66,8 @@ func (n Node) refuse(ctx context.Context, o ports.OpenedEnvelope, why error, now
 // and that needs no chain time.
 func isCommon(b party.Body) bool {
 	switch b.(type) {
-	case party.ProofChallenge, party.ProofAnswer, party.RotationAnnouncement, party.Note, party.WalletBinding, party.WalletRevoke:
+	case party.ProofChallenge, party.ProofAnswer, party.RotationAnnouncement, party.Note, party.WalletBinding, party.WalletRevoke,
+		party.HoldTerms, party.HoldAnswer, party.HoldReceipt:
 		return true
 	}
 	return false
@@ -95,6 +96,14 @@ func (n Node) handleCommon(ctx context.Context, o ports.OpenedEnvelope, body par
 		h.Effect, err = n.onWalletBinding(ctx, o, m, now)
 	case party.WalletRevoke:
 		h.Effect, h.Reason, err = n.onWalletRevoke(ctx, o, m, now)
+	case party.HoldTerms:
+		h.Effect = "hold-terms"
+		err = n.onHoldTerms(ctx, o, m, now)
+	case party.HoldAnswer:
+		h.Effect, err = n.onHoldAnswer(ctx, o, m, now)
+	case party.HoldReceipt:
+		h.Effect, h.Request = "hold-receipt", m.Message
+		h.Reason, err = n.onHoldReceipt(ctx, o, m, now)
 	}
 	var rf *refusal
 	if errors.As(err, &rf) {
@@ -201,6 +210,12 @@ func (d Desk) Handle(ctx context.Context, rcv ports.Received) (h Handled, err er
 			return Handled{}, fmt.Errorf("%w (a %s): %v", ErrNotNow, t, d.NoSigner)
 		}
 		return d.Signer.Handle(ctx, rcv)
+	case party.TypeHoldCarry, party.TypeHoldHandover:
+		h, err = d.handleWrapped(ctx, local, rcv, now)
+		if h.Keeper != (party.Fingerprint{}) {
+			id = h.Message // what the operator reads about is the message inside
+		}
+		return h, err
 	}
 	return n.handleOwn(ctx, local, rcv, now)
 }

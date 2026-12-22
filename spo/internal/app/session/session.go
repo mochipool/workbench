@@ -43,6 +43,11 @@ const (
 	Received
 	// NotTaken: an envelope could not be taken now (Err); its sender keeps it.
 	NotTaken
+	// GivenToHolder: Item was given to Peer, who may hold it for its recipient; that
+	// it holds it is a message of its own (Received). HandedOver: Held, which this
+	// device held for Peer, is with Peer's device.
+	GivenToHolder
+	HandedOver
 	// Fault: something here failed (Err); the session goes on.
 	Fault
 )
@@ -54,8 +59,18 @@ type Event struct {
 	// Peer is the party it is about; zero for a Fault of this device.
 	Peer    party.Fingerprint
 	Item    multisig.OutItem
+	Held    mail.HeldItem
 	Handled multisig.Handled
 	Err     error
+}
+
+// Keeper is the part of the use cases that this device needs to hold mail for
+// others and to have its own held (ADR 0017). multisig.Node is one. With no grant
+// it does nothing.
+type Keeper interface {
+	HoldJobs(ctx context.Context, online, away func(party.Fingerprint) bool) ([]multisig.HoldJob, error)
+	DoHold(ctx context.Context, j multisig.HoldJob, send func(ctx context.Context, to party.Fingerprint, envelope []byte) error) error
+	KeepHolds(ctx context.Context) error
 }
 
 // Session is one run of the link. Link, Outbox, Handle and Clock are required.
@@ -66,6 +81,8 @@ type Session struct {
 	// (multisig.Desk.Handle). An error means that nothing was committed.
 	Handle multisig.Handler
 	Clock  ports.Clock
+	// Keeper may be nil: then nothing is held or given to a holder.
+	Keeper Keeper
 	// Housekeep runs once a minute: the coordinator closes what ended. May be nil.
 	Housekeep func(ctx context.Context) error
 	// Event is told what happened, one call at a time. May be nil.
@@ -76,12 +93,16 @@ type Session struct {
 	// shorten them.
 	Poll  time.Duration
 	Retry func(n int) time.Duration
+	// HoldAfter is how long a peer is not connected before its mail is given to a
+	// holder (mail.HoldAfter).
+	HoldAfter time.Duration
 
 	mu     sync.Mutex
 	evmu   sync.Mutex
 	peers  map[party.Fingerprint]*peerState
 	kick   chan struct{}
 	begun  time.Time
+	start  time.Time       // begun, by this computer's own clock
 	told   map[string]bool // ids reported as expired
 	faults map[string]time.Time
 }
@@ -90,6 +111,7 @@ type peerState struct {
 	session uint64 // 0: offline
 	last    time.Time
 	busy    bool
+	gone    time.Time // when the connection ended, by this computer's own clock
 	fails   int
 	next    time.Time // no delivery before
 }
@@ -148,7 +170,10 @@ func (s *Session) Run(ctx context.Context) error {
 		s.Retry = mail.RetryAfter
 	}
 	s.peers, s.kick, s.told, s.faults = map[party.Fingerprint]*peerState{}, make(chan struct{}, 1), map[string]bool{}, map[string]time.Time{}
-	s.begun = s.Clock.Now()
+	s.begun, s.start = s.Clock.Now(), time.Now()
+	if s.HoldAfter == 0 {
+		s.HoldAfter = mail.HoldAfter
+	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	if err := s.startRoutes(ctx); err != nil {
@@ -209,7 +234,7 @@ func (s *Session) see(ctx context.Context, p peerport.Presence) {
 			continue
 		}
 		if st.session != 0 {
-			st.last = now
+			st.last, st.gone = now, time.Now()
 			if session == 0 {
 				evs = append(evs, Event{Kind: Offline, Peer: x.Party})
 			}
@@ -225,7 +250,7 @@ func (s *Session) see(ctx context.Context, p peerport.Presence) {
 	for fp, st := range s.peers {
 		if !seen[fp] { // revoked, or replaced by a rotation
 			if st.session != 0 {
-				st.session, st.last = 0, now
+				st.session, st.last, st.gone = 0, now, time.Now()
 				evs = append(evs, Event{Kind: Offline, Peer: fp})
 			}
 			if !st.busy {
@@ -377,13 +402,26 @@ func (s *Session) round(ctx context.Context, wg *sync.WaitGroup) error {
 		}
 		switch it.State(now) {
 		case mail.Expired:
-			if it.Expires >= s.begun.Unix() && !s.told[it.ID] { // what ran out before is the command's to list
+			if it.Expires >= s.begun.Unix() && !s.told[it.ID] && !mail.Housekeeping(party.Type(it.Type)) { // what ran out before is the command's to list
 				s.told[it.ID] = true
 				s.emit(Event{Kind: Expired, Peer: to, Item: it})
 			}
 		case mail.Waiting, mail.Sent:
 			if !it.Delivered && !it.ColdKey {
 				mine[to] = append(mine[to], it)
+			}
+		}
+	}
+	holds := map[party.Fingerprint][]multisig.HoldJob{}
+	if s.Keeper != nil {
+		jobs, err := s.Keeper.HoldJobs(ctx, s.online, s.away)
+		if err != nil {
+			return err
+		}
+		for _, j := range jobs {
+			holds[j.Send] = append(holds[j.Send], j)
+			if _, ok := mine[j.Send]; !ok {
+				mine[j.Send] = nil // a run for it, though it has no mail of its own
 			}
 		}
 	}
@@ -399,6 +437,7 @@ func (s *Session) round(ctx context.Context, wg *sync.WaitGroup) error {
 		go func(session uint64) {
 			defer wg.Done()
 			failed := s.deliver(ctx, fp, session, items)
+			failed = s.hold(ctx, fp, session, holds[fp]) || failed
 			s.mu.Lock()
 			st.busy = false
 			switch {
@@ -422,6 +461,63 @@ func recipient(it multisig.OutItem) (party.Fingerprint, bool) {
 	}
 	copy(fp[:], b)
 	return fp, true
+}
+
+// online reports a connected peer. away reports one that has not been connected for
+// HoldAfter, so that a holder is not used for a peer that is about to come.
+func (s *Session) online(fp party.Fingerprint) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.peers[fp]
+	return st != nil && st.session != 0
+}
+
+func (s *Session) away(fp party.Fingerprint) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	since := s.start
+	if st := s.peers[fp]; st != nil {
+		if st.session != 0 {
+			return false
+		}
+		if st.gone.After(since) {
+			since = st.gone
+		}
+	}
+	return time.Since(since) >= s.HoldAfter
+}
+
+// hold does what is to be done with a connected peer for a holder, one thing at a
+// time, after this device's own mail to it. When one is not acknowledged, what
+// belongs to the same other party waits, and the rest goes.
+//
+// spec: SPO-Xmail-IF-032
+func (s *Session) hold(ctx context.Context, fp party.Fingerprint, session uint64, jobs []multisig.HoldJob) (failed bool) {
+	held := map[party.Fingerprint]bool{}
+	for _, j := range jobs {
+		if held[j.Party] {
+			continue
+		}
+		if ctx.Err() != nil || !s.connected(fp, session) {
+			return failed
+		}
+		err := s.Keeper.DoHold(ctx, j, s.Link.Send)
+		switch {
+		case err == nil && j.Give:
+			s.emit(Event{Kind: GivenToHolder, Peer: fp, Item: j.Item})
+		case err == nil:
+			s.emit(Event{Kind: HandedOver, Peer: fp, Held: j.Held})
+		case errors.Is(err, multisig.ErrNotDue):
+		case errors.Is(err, ports.ErrNoRoute), errors.Is(err, ports.ErrClosed), ctx.Err() != nil:
+			return failed
+		default:
+			held[j.Party], failed = true, true
+			if !errors.Is(err, peerport.ErrNotAcknowledged) {
+				s.fault(err)
+			}
+		}
+	}
+	return failed
 }
 
 func (s *Session) connected(fp party.Fingerprint, session uint64) bool {
@@ -472,6 +568,11 @@ func (s *Session) housekeeping(ctx context.Context) error {
 	defer keep.Stop()
 	defer routes.Stop()
 	for {
+		if s.Keeper != nil {
+			if err := s.Keeper.KeepHolds(ctx); err != nil && ctx.Err() == nil {
+				s.fault(err)
+			}
+		}
 		if s.Housekeep != nil {
 			if err := s.Housekeep(ctx); err != nil && ctx.Err() == nil {
 				s.fault(err)
