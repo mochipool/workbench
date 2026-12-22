@@ -186,7 +186,7 @@ $ spo pool metadata show quartz > quartz.json
 ## 10. Alice: build, sign your part, ask Bob
 
 ```console
-$ spo pool register quartz apay --allow-pending --allow-unverified --valid-for 5d
+$ spo pool register quartz apay --allow-pending --first-registration --valid-for 5d
 Pool registration: first registration (pays the pool deposit), before the witnesses are collected
   ...
   deposit      500.000000 ADA (500000000 lovelace) (paid)
@@ -200,7 +200,7 @@ Build this transaction and collect its witnesses? Nothing is signed or sent yet.
 Witness collection 1797922347 (PoolRegistration) is open: waiting for 1 signature(s).
 ```
 
-`--allow-pending`: Bob's signature may come later. `--allow-unverified`: Koios cannot say that a pool does *not* exist, so you say that this is a first registration. `--valid-for 5d`: how long you two have, at most 7 days; without it about 27 hours. Until the transaction is sent, pay nothing else from `apay`: it spends all that `apay` holds.
+`--allow-pending`: Bob's signature may come later. `--first-registration`: Koios cannot say that a pool does *not* exist, so you say it. With Ogmios or a node you would not have to. `--valid-for 5d`: how long you two have, at most 7 days; without it about 27 hours. Until the transaction is sent, pay nothing else from `apay`: it spends all that `apay` holds.
 
 ```console
 $ spo party request queue quartz --purpose "register quartz, as we agreed"

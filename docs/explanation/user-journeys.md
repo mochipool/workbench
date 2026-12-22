@@ -17,7 +17,7 @@ The tests are in `spo/cmd/spo/journeys_e2e_test.go`.
 * You are in the wrong directory: `no workspace in . (workspace.spo not found); create one with: spo init --network <name>`.
 * You mistype a command: `unknown command "lst" for "spo wallet"`, and nothing ran.
 * You take the default mode. It is offline: no provider is asked anything, and sessions with peers are impossible. `init` says so.
-* In light mode a first registration stops with `the pool state is unknown`, because Koios cannot say that a pool does not exist. `--allow-unverified` goes on.
+* In light mode a first registration stops with `the pool state is unknown`, because Koios cannot say that a pool does not exist. `--first-registration` says it for this one question. Ogmios and a node can answer it, and need no flag.
 
 **Not yet:** a list of what the workspace holds; a question for the mode.
 

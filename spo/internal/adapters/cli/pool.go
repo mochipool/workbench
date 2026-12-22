@@ -40,6 +40,7 @@ type poolFlags struct {
 	extra           extraFlags
 	yes             bool
 	allowUnverified bool
+	first           bool
 	singleSource    bool
 	allowPending    bool
 	typ             string
@@ -61,7 +62,7 @@ func (f *poolFlags) hint(err error) error {
 	case errors.Is(err, poolops.ErrSingleSource) && !f.singleSource:
 		h = "pass --single-source to go on with one source: a false answer from one provider decides wrongly between registration and re-registration; the summary will say so"
 	case !f.allowUnverified && (errors.Is(err, poolops.ErrNoChainReader) || errors.Is(err, poolops.ErrUnverified) || strings.Contains(err.Error(), "the pool state is unknown")):
-		h = "pass --allow-unverified to go on without that check: the type then comes from the descriptor, and a wrong type only makes the ledger reject the transaction; the summary lists every check that was skipped"
+		h = "Was this pool never registered? Pass --first-registration: it answers this one question. Koios cannot tell a pool that does not exist from one it does not know; Ogmios and a node can, and need no flag.\nWas it registered before? Pass --allow-unverified to go on without that check: the type then comes from the descriptor, and a wrong type only makes the ledger reject the transaction; the summary lists every check that was skipped"
 	case errors.Is(err, pool.ErrChooseType):
 		h = "pass --type REG (first registration, pays the deposit) or --type REREG (re-registration, an update)"
 	case errors.Is(err, poolops.ErrMetadataMismatch):
@@ -225,7 +226,7 @@ func (a *app) poolMetadataCommand() *cobra.Command {
 func (a *app) poolRegisterCommand() *cobra.Command {
 	var f poolFlags
 	cmd := &cobra.Command{
-		Use:   "register <pool> <payer> [--type REG|REREG] [--allow-unverified] [--single-source] [--allow-pending] [--valid-for 3d] [--message TEXT]...",
+		Use:   "register <pool> <payer> [--first-registration] [--type REG|REREG] [--allow-unverified] [--single-source] [--allow-pending] [--valid-for 3d] [--message TEXT]...",
 		Short: "Register or update a pool: one transaction, signed by the cold key, the payer and every owner",
 		Long: `Build the registration transaction (the pool certificate and the owners'
 delegation certificates), collect one witness per signer, and send or queue it.
@@ -241,8 +242,9 @@ cost, margin, reward account, owners, relays, metadata URL and hash, the deposit
 the fee, the TTL, the registration type and who holds each signature.
 
 The type is decided from the chain when it can say, else from the descriptor
-(offline); --type forces it. A chain check that cannot be made refuses unless
---allow-unverified; a registration state that rests on one source refuses unless
+(offline); --type forces it. Koios cannot say that a pool does not exist: for the
+first registration of a pool say so, with --first-registration. Any other chain
+check that cannot be made refuses unless --allow-unverified; a registration state that rests on one source refuses unless
 --single-source.
 
 --allow-pending leaves slots whose signer is not in this workspace empty: the
@@ -290,7 +292,7 @@ pool witness status say so.`,
 				if uc.ValidFor, err = parseValidFor(f.validFor); err != nil {
 					return err
 				}
-				uc.CrossCheck = env.PoolCross
+				uc.CrossCheck, uc.FirstRegistration = env.PoolCross, f.first
 				uc.Accounts, uc.AccountCross = env.Rewards, env.CrossCheck
 				if f.singleSource {
 					uc.Sources = poolops.SingleSourceAcknowledged
@@ -311,6 +313,7 @@ pool witness status say so.`,
 	fl.StringVar(&f.validFor, "valid-for", "", "how long the transaction is valid, for example 36h or 3d, at most 7d (default: 100000 slots, about 27h)")
 	fl.BoolVar(&f.yes, "yes", false, "not accepted: this command is always asked")
 	fl.BoolVar(&f.allowUnverified, "allow-unverified", false, "go on when the chain could not say whether the pool is registered: the type then comes from the descriptor. A wrong type only makes the ledger reject the transaction. The summary lists every check that was skipped")
+	fl.BoolVar(&f.first, "first-registration", false, "you say that this pool was never registered. Asked for when no chain source can say it (Koios cannot); refused when one, or the descriptor, says that it was")
 	fl.BoolVar(&f.singleSource, "single-source", false, "accept a registration state that rests on ONE chain source. A false answer decides wrongly between registration and re-registration. The summary says so")
 	fl.BoolVar(&f.allowPending, "allow-pending", false, "leave the slots of signers that are not in this workspace open, write their witness transfer files and exit 0 while waiting")
 	addSettleFlags(cmd, &f.chain, true)

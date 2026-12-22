@@ -193,6 +193,70 @@ func TestTheLastQuestionStatesTheAmountsOfTheStoredTransaction(t *testing.T) {
 	}
 }
 
+// One question, "was this pool never registered", has its own flag, and a source that
+// can answer it needs none.
+//
+// spec: SPO-Xparty-MODE-201
+func TestAFirstRegistration(t *testing.T) {
+	type rd = chain.Reading[chain.PoolState]
+	none, some, silent := chain.None[chain.PoolState](), registered(chain.PoolRegistered), chain.Unknown[chain.PoolState]("koios does not know this pool")
+	for _, c := range []struct {
+		name          string
+		first, second *rd
+		flag, allow   bool
+		descriptor    bool
+		want          error
+		unchecked     string
+	}{
+		{name: "koios alone, no flag", first: &silent, want: errUnknown},
+		{name: "koios alone, the flag", first: &silent, flag: true, unchecked: "that this pool was never registered, which you said: the pool state is unknown: one"},
+		{name: "koios alone, the general flag still works", first: &silent, allow: true, unchecked: "the registration type comes from the descriptor"},
+		{name: "ogmios or a node alone", first: &none, unchecked: "one reads it from the state of the ledger"},
+		{name: "koios and ogmios", first: &silent, second: &none, unchecked: "two reads it from the state of the ledger"},
+		{name: "ogmios and koios", first: &none, second: &silent, unchecked: "one reads it from the state of the ledger"},
+		{name: "both", first: &none, second: &none},
+		{name: "the flag against the chain", first: &some, second: &some, flag: true, want: ErrNotFirst},
+		{name: "the flag against the second source", first: &silent, second: &some, flag: true, want: ErrSingleSource},
+		{name: "disagreement", first: &none, second: &some, flag: true, want: ErrSourcesDisagree},
+		{name: "the flag against the descriptor", first: &silent, flag: true, descriptor: true, want: ErrNotFirst},
+		{name: "offline, the flag against the descriptor", flag: true, descriptor: true, want: ErrNotFirst},
+		{name: "offline", flag: true, unchecked: "comes from the descriptor"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := ready(t)
+			if c.descriptor {
+				r.edit("regSubmitted", "then")
+			}
+			res, err := r.register(false, func(uc *RegisterPool) {
+				uc.FirstRegistration, uc.AllowUnverified, uc.Pools, uc.CrossCheck = c.flag, c.allow, nil, nil
+				if c.first != nil {
+					uc.Pools = &ppools{c: r.calls, src: "one", r: *c.first}
+				}
+				if c.second != nil {
+					uc.CrossCheck = &ppools{c: r.calls, src: "two", r: *c.second}
+				}
+			}).Run(context.Background(), RegisterRequest{Pool: "mypool", Payer: "pay"})
+			if c.want != nil {
+				if !errors.Is(err, c.want) || len(r.conf.got) != 0 {
+					t.Fatalf("%v, want %v", err, c.want)
+				}
+				return
+			}
+			if err != nil || res.Type != pool.PoolRegistration || res.Deposit != 500_000_000 {
+				t.Fatalf("%+v %v", res, err)
+			}
+			got := strings.Join(res.Unchecked, "\n")
+			if !strings.Contains(got, c.unchecked) || (c.unchecked == "" && strings.Contains(got, "never registered")) {
+				t.Errorf("not checked: %q", got)
+			}
+		})
+	}
+	r := ready(t)
+	if _, err := r.register(false, func(uc *RegisterPool) { uc.FirstRegistration = true }).Run(context.Background(), RegisterRequest{Pool: "mypool", Payer: "pay", Type: pool.PoolReRegistration}); !errors.Is(err, ErrNotFirst) {
+		t.Errorf("with --type: %v", err)
+	}
+}
+
 func TestReRegistrationPaysNoDeposit(t *testing.T) {
 	for _, st := range []chain.PoolStatus{chain.PoolRegistered, chain.PoolRetiring} {
 		r := ready(t)
@@ -241,7 +305,9 @@ func TestRegistrationTypeDecisionAtTheUseCase(t *testing.T) {
 			}
 		}, "", errUnknown},
 		{"one source without acknowledgement", func(r *prig) func(*RegisterPool) {
-			return func(uc *RegisterPool) { uc.Pools = &ppools{c: r.calls, src: "koios", r: chain.None[chain.PoolState]()} }
+			return func(uc *RegisterPool) {
+				uc.Pools = &ppools{c: r.calls, src: "koios", r: registered(chain.PoolRegistered)}
+			}
 		}, "", ErrSingleSource},
 		{"two sources that disagree", func(r *prig) func(*RegisterPool) {
 			return two(r, chain.None[chain.PoolState](), registered(chain.PoolRegistered))

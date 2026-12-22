@@ -461,16 +461,16 @@ func coSigners(t *testing.T) (alice, bob *operator, k *chainFor) {
 	alice.do(alice.g("pool", "cert", "generate", "quartz")...)
 	alice.publish()
 	// Koios cannot say "no such pool", so a first registration stops there once
-	alice.refused("--allow-unverified", alice.g("pool", "register", "quartz", "apay", "--allow-pending")...)
+	alice.refused("Pass --first-registration", alice.g("pool", "register", "quartz", "apay", "--allow-pending")...)
 	// an owner who is not on the chain is found now, not after everybody signed
 	k.mu.Lock()
 	k.newcomer = true
 	k.mu.Unlock()
-	alice.refused("spo stake register bpay.staking PAYER, on the computer that holds the key", alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--allow-unverified")...)
+	alice.refused("spo stake register bpay.staking PAYER, on the computer that holds the key", alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--first-registration")...)
 	k.mu.Lock()
 	k.newcomer = false
 	k.mu.Unlock()
-	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--allow-unverified", "--valid-for", "5d")...),
+	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--first-registration", "--valid-for", "5d")...),
 		"(4 days left)", "leave the paying address alone",
 		"waiting for 1 signature(s)", `remote party "bob"`, "spo party request queue quartz")
 	mustHave(t, alice.do(alice.g("party", "request", "queue", "quartz", "--purpose", "register quartz")...), "1 request(s) sealed into the outbox", "The transaction is valid until slot ")
@@ -533,7 +533,7 @@ func TestJourney04PeerDeclinesAndWrongWitness(t *testing.T) {
 	alice.answer([]string{"y"}, "pool", "witness", "clear", "quartz")
 	alice.do("pool", "descriptor", "set", "quartz", "poolOwner=apay,bpay:external")
 	alice.do(alice.g("pool", "cert", "generate", "quartz")...)
-	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--allow-unverified")...), "belongs to no enrolled party")
+	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--first-registration")...), "belongs to no enrolled party")
 	out, err := alice.try(nil, alice.g("party", "request", "queue", "quartz")...)
 	if err == nil {
 		t.Fatalf("a slot of no party was requested:\n%s", out)

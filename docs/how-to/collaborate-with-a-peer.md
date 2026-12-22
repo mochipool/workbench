@@ -63,7 +63,7 @@ A message is only text. If one asks you to do something with a key, check it ove
 
 Before the first time, Alice needs the **public** half of Bob's stake key. Bob: `spo stake export-key bpay bpay.vkey`. Alice: `spo stake import-key bpay bpay.vkey`, and she reads the stake address it prints to Bob. In the pool descriptor the owner is `bpay:bob`: his account, a colon, and **the name she enrolled his device under**. With `bpay:external` there is nobody to send the request to.
 
-1. Alice: `spo pool register POOL PAYER --allow-pending --valid-for 5d` (and `--allow-unverified` for a first registration in light mode), then `spo party request queue POOL --purpose "register POOL"`.
+1. Alice: `spo pool register POOL PAYER --allow-pending --valid-for 5d` (and `--first-registration` for a new pool when Koios is the only provider), then `spo party request queue POOL --purpose "register POOL"`.
 2. Bob sees `signing request ... from alice` in `spo inbox`. He runs `spo party review ID`, and then `spo party approve ID` or `spo party refuse ID`. In online mode he adds `--own-snapshot FILE`, his own view of the chain, to these and to `spo session`. Without any view of his own his device refuses every request that comes over the network, and Alice is **not** told: his session says so, and Alice sends it again with `spo party request queue POOL --renew`. When only his chain provider fails at that moment nothing is lost: the request stays as `arrived, not yet checked`, on both screens, and is checked again.
 3. The answer goes back by itself. Alice's session says that the collection is complete, and she runs `spo pool register POOL PAYER` again to finish.
 

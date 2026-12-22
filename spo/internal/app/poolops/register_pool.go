@@ -136,6 +136,10 @@ type RegisterPool struct {
 	// AllowUnverified goes on from the descriptor when the chain could not
 	// say whether the pool is registered; the result lists it.
 	AllowUnverified bool
+	// FirstRegistration is the operator's word that this pool was never registered.
+	// It answers one question only, when no source could, and is refused when a
+	// source or the descriptor says that the pool was.
+	FirstRegistration bool
 	// AllowPending lets a slot that no connected signer can answer now, or that
 	// is assigned to a co-signer, stay empty: the collection is OpenIncomplete
 	// and a transfer file is written for it.
@@ -1039,6 +1043,15 @@ func (uc RegisterPool) thirdParty(ctx context.Context, in regInputs, res *Regist
 //
 // spec: SPO-05c-INV-002, SPO-05c-PRE-004, SPO-05c-MODE-001, SPO-05c-MODE-002, SPO-05c-MODE-003
 func (uc RegisterPool) decideType(ctx context.Context, in regInputs, forced pool.RegistrationType, res *RegisterResult) (pool.RegistrationType, error) {
+	const newPool = "that this pool was never registered"
+	if uc.FirstRegistration {
+		switch {
+		case forced != "":
+			return "", fmt.Errorf("%w: say either the type or that this is the first registration", ErrNotFirst)
+		case in.d.Has(pool.FieldRegSubmitted) || in.d.Has(pool.FieldDeregSubmit):
+			return "", fmt.Errorf("%w: the descriptor records that it was registered before", ErrNotFirst)
+		}
+	}
 	ti := pool.TypeInput{Forced: forced, DeregSubmitted: in.d.Has(pool.FieldDeregSubmit), DescriptorRegistered: in.d.Has(pool.FieldRegSubmitted)}
 	if forced != "" || ti.DeregSubmitted {
 		return pool.DecideType(ti) // the chain is not consulted
@@ -1049,22 +1062,40 @@ func (uc RegisterPool) decideType(ctx context.Context, in regInputs, forced pool
 	}
 	rd, srcs, single, err := uc.readPool(ctx, in.poolID)
 	if err != nil {
+		if errors.Is(err, errUnknown) && uc.FirstRegistration {
+			res.Unchecked = append(res.Unchecked, newPool+", which you said: "+err.Error())
+			return pool.PoolRegistration, nil
+		}
 		if errors.Is(err, errUnknown) && uc.AllowUnverified {
 			res.Unchecked = append(res.Unchecked, "the registration type comes from the descriptor: "+err.Error())
 			return pool.DecideType(ti)
 		}
 		return "", err
 	}
+	if uc.FirstRegistration && !rd.IsNone() {
+		return "", fmt.Errorf("%w: %s says %s", ErrNotFirst, srcs[0], describePool(rd))
+	}
+	if rd.IsNone() && len(srcs) == 1 && !single {
+		res.Unchecked = append(res.Unchecked, newPool+", with a second source: "+string(srcs[0])+" reads it from the state of the ledger. Were it wrong, the network refuses the transaction and nothing is paid")
+	}
 	ti.Chain = &rd
 	res.Sources, res.SingleSource = srcs, single
 	return pool.DecideType(ti)
 }
 
+// ErrNotFirst refuses --first-registration where something says otherwise.
+var ErrNotFirst = errors.New("this is not the first registration of the pool")
+
 var errUnknown = errors.New("the pool state is unknown")
 
 // readPool reads the registration state of the harmful class: Unknown is an
 // error and never "not registered"; one source needs the policy's
-// acknowledgement, two must agree (ADR 0006).
+// acknowledgement, two must agree (ADR 0006). One reading needs no second source:
+// "never registered", which only a source that reads the state of the ledger gives.
+// Were it false, the ledger would count no deposit for a pool that exists, the
+// amounts of the transaction would not add up, and it would be refused at no cost.
+//
+// spec: SPO-Xparty-MODE-201
 func (uc RegisterPool) readPool(ctx context.Context, id chain.PoolID) (chain.Reading[chain.PoolState], []chain.Source, bool, error) {
 	var zero chain.Reading[chain.PoolState]
 	r, err := uc.Pools.PoolState(ctx, id)
@@ -1072,6 +1103,15 @@ func (uc RegisterPool) readPool(ctx context.Context, id chain.PoolID) (chain.Rea
 		return zero, nil, false, fmt.Errorf("the pool state from %s: %w", uc.Pools.Source(), err)
 	}
 	if r.IsUnknown() {
+		if uc.CrossCheck != nil {
+			switch r2, err := uc.CrossCheck.PoolState(ctx, id); {
+			case err != nil || r2.IsUnknown():
+			case r2.IsNone():
+				return r2, []chain.Source{uc.CrossCheck.Source()}, false, nil
+			default:
+				return zero, nil, false, fmt.Errorf("%w: %s says %s, but %s did not answer: %s", ErrSingleSource, uc.CrossCheck.Source(), describePool(r2), uc.Pools.Source(), r.Why())
+			}
+		}
 		return zero, nil, false, fmt.Errorf("%w: %s: %s", errUnknown, uc.Pools.Source(), r.Why())
 	}
 	srcs := []chain.Source{uc.Pools.Source()}
@@ -1088,10 +1128,13 @@ func (uc RegisterPool) readPool(ctx context.Context, id chain.PoolID) (chain.Rea
 			}
 			corroborated = true
 			srcs = append(srcs, uc.CrossCheck.Source())
-		} else if uc.Sources != SingleSourceAcknowledged {
+		} else if uc.Sources != SingleSourceAcknowledged && !r.IsNone() {
 			return zero, nil, false, fmt.Errorf("%w: %s says %s, but %s did not answer: %s", ErrSingleSource,
 				uc.Pools.Source(), describePool(r), uc.CrossCheck.Source(), r2.Why())
 		}
+	}
+	if !corroborated && r.IsNone() && uc.Sources != SingleSourceAcknowledged {
+		return r, srcs, false, nil
 	}
 	if !corroborated {
 		if uc.Sources != SingleSourceAcknowledged {

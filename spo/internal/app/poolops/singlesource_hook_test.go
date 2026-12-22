@@ -60,7 +60,10 @@ func TestPoolRegisterRecordsTheSingleSourceFirst(t *testing.T) {
 	}
 	// (c) without the acknowledgement: refused, no record.
 	r = ready(t)
-	if _, err := r.run(setup(r, rec(r, nil), RequireCorroboration)); !errors.Is(err, ErrSingleSource) || r.calls.count("single-source") != 0 {
+	// (a "never registered" from the ledger's state needs none: SPO-Xparty-MODE-201)
+	registeredOnly := setup(r, rec(r, nil), RequireCorroboration)
+	registeredOnly.Pools = &ppools{c: r.calls, src: "koios", r: registered(chain.PoolRegistered)}
+	if _, err := r.run(registeredOnly); !errors.Is(err, ErrSingleSource) || r.calls.count("single-source") != 0 {
 		t.Fatalf("%v %v", err, r.calls.l)
 	}
 }
