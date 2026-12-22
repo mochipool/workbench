@@ -2,11 +2,11 @@
 
 A review of the work merged for [ADR 0016](../explanation/adr/0016-one-binary-peer-mail.md): the wallet proof between peers, the ADA Handle lookup, the Ogmios adapter, the backup sink on the standard library's HTTP client, and what the removal of the relay left. It covers the changes `dfdba116..84e738f8`. The reviewer did not write the code. It was read and tested in process, against stand-ins: no real device, Ogmios, Koios, S3 or STS was used.
 
-Paths in the table are under `spo/internal/`, with the line numbers after the fixes.
+Paths in the table are under `spo/internal/`, with the line numbers after the fixes of the review itself. R4 and R7 to R13 were worked on afterwards (issues #50 to #52); their evidence names the code as it was found.
 
 ## Findings
 
-No finding is critical. The one major finding is fixed, so none is open that needs an entry of its own in the [concerns register](./go-reference-implementation-concerns.md).
+No finding is critical. The one major finding is fixed, and of the others all are fixed but R11, which is kept on purpose, so none is open that needs an entry of its own in the [concerns register](./go-reference-implementation-concerns.md).
 
 | Id | Severity | Component | What can happen | Evidence | Fix or recommendation | Status |
 | --- | --- | --- | --- | --- | --- | --- |
