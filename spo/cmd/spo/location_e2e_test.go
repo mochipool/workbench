@@ -359,9 +359,15 @@ func TestASessionIsRefusedWhereCreatesOverwrite(t *testing.T) {
 	mustOn(t, rig, desk, "store", "move", homeURL, "--device", "desk", "--yes")
 	goOnline(t, desk, derp)
 	srv.Do(func() { homeBucket.IgnoreIfNoneMatch = true })
-	out, err := onComputer(t, rig, desk, "session", "--shelley-genesis", writeGenesis(t))
-	if err == nil || !strings.Contains(err.Error(), "cannot hold a workspace") || !strings.Contains(err.Error(), "If-None-Match") {
-		t.Errorf("a session: %v\n%s", err, out)
+	at := startOnBucket(t, rig, desk, "session", "--shelley-genesis", writeGenesis(t))
+	select {
+	case err := <-at.done:
+		at.done <- err // the cleanup waits for it too
+		if err == nil || !strings.Contains(err.Error(), "cannot hold a workspace") || !strings.Contains(err.Error(), "If-None-Match") {
+			t.Errorf("a session: %v\n%s", err, at.out.String())
+		}
+	case <-time.After(30 * time.Second):
+		t.Errorf("the session was not refused:\n%s", at.out.String())
 	}
 	if _, there := srv.Current("home", "stake/pool/session"); there {
 		t.Error("a refused session took its place")

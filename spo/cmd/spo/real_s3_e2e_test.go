@@ -182,10 +182,25 @@ func TestRealS3SPO(t *testing.T) {
 	}
 	realTimes(t)
 	ownRelays.Store(ownAddress(t), true) // the relay is the parent's (privateDERP)
-	out, err := onComputer(t, &fidoRig{dir: c.Rig, cfg: c.Cfg}, c.Args[0], c.Args[1:]...)
-	fmt.Println(out)
-	if err != nil {
-		t.Fatal(err)
+	at := startOnBucket(t, &fidoRig{dir: c.Rig, cfg: c.Cfg}, c.Args[0], c.Args[1:]...)
+	sent := 0
+	flush := func() { // the parent waits for what a session says
+		s := at.out.String()
+		fmt.Print(s[sent:])
+		sent = len(s)
+	}
+	for {
+		select {
+		case err := <-at.done:
+			at.done <- err // the cleanup waits for it too
+			flush()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return
+		case <-time.After(20 * time.Millisecond):
+			flush()
+		}
 	}
 }
 
