@@ -27,6 +27,7 @@ They have no default. Without the setting, nothing of the kind is contacted.
 | --- | --- | --- |
 | `[ogmios] url` | Chain reads and submission | Light; online when named in `spo provider order` |
 | `[node] address` | Chain reads and submission | Online; light when the node is in the order |
+| `[tickers] url` | A ticker-protection service, asked about a pool's ticker before a registration. It learns the ticker and your network address ([Xhosts](../../spec/extensions/Xhosts.md)) | Light and online. `pool register`, and `offline execute` of a queued registration |
 | `[tailcat] relay` | Your group's own relay, `spo relay serve` on a machine of a member: it passes encrypted packets, and is asked by `relay check` ([Xrelay](../../spec/extensions/Xrelay.md)) | Light and online, during a link |
 | `[store] location` (`--store`, `SPO_STORE`) | The workspace in your own bucket | Any |
 | `--sink` of `store backup` and `store restore` | A backup sink | Any |
@@ -52,4 +53,4 @@ They have no default. Without the setting, nothing of the kind is contacted.
 
 ## What nobody is asked
 
-There is no update check, no telemetry, and no lookup of a ticker or a price.
+There is no update check, no telemetry and no lookup of a price. No ticker is looked up unless you name a service for it (`[tickers] url`): the upstream scripts ask a fixed one, `spo` none.

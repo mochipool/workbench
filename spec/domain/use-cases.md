@@ -14,7 +14,7 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 
 | Use case | Specs | Requirements |
 | --- | --- | --- |
-| `ListCapabilities` | [`Xhosts`](../extensions/Xhosts.md) | 9 |
+| `ListCapabilities` | [`Xhosts`](../extensions/Xhosts.md) | 14 |
 
 ## `key-custody`
 
@@ -23,7 +23,7 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | `BackupToSink` | [`Xbackup`](../extensions/Xbackup.md) | 68 |
 | `ConvertKeptKey` | [`Xcustody`](../extensions/Xcustody.md) | 111 |
 | `DiscoverSources` | [`Xmulti`](../extensions/Xmulti.md) | 56 |
-| `EnrolFactor` | [`Xunlock`](../extensions/Xunlock.md) | 121 |
+| `EnrolFactor` | [`Xunlock`](../extensions/Xunlock.md) | 122 |
 | `EnrollParty` | [`Xparty`](../extensions/Xparty.md) | 122 |
 | `ExportNodeKeys` | [`Xcustody`](../extensions/Xcustody.md) | 111 |
 | `ExportWorkspace` | [`Xcustody`](../extensions/Xcustody.md) | 111 |
@@ -38,7 +38,7 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | `SealKey` | [`Pfiles`](../upstream/patterns/Pfiles.md) | 51 |
 | `SnapshotWorkspace` | [`Xsnapshot`](../extensions/Xsnapshot.md) | 18 |
 | `StoreArtefact` | [`Pfiles`](../upstream/patterns/Pfiles.md) | 51 |
-| `UnlockWorkspace` | [`Xunlock`](../extensions/Xunlock.md) | 121 |
+| `UnlockWorkspace` | [`Xunlock`](../extensions/Xunlock.md) | 122 |
 | `UnprotectSigningKey` | [`01protectKey`](../upstream/scripts/01_protectKey.md) | 29 |
 
 ## `transaction-construction`
@@ -240,4 +240,4 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | [`25a_genAction`](../upstream/scripts/25a_genAction.md) | Generate a governance action file | governance | 75 | draft |
 | [`25b_regAction`](../upstream/scripts/25b_regAction.md) | Submit governance actions | governance, transaction-construction | 71 | draft |
 
-Totals: 84 specs, 3380 requirements, 99 use cases.
+Totals: 84 specs, 3386 requirements, 99 use cases.
