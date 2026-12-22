@@ -376,6 +376,15 @@ const OwnProof Kind = "relay.own"
 // verified. It holds no secret; a workspace of an earlier version has none.
 const PeerProofs Kind = "party.proofs"
 
+// The mail records (spec/extensions/Xmail.md). MailInbox is what arrived, with
+// the text of the notes; MailRoutes is when each peer was last connected. The
+// outbox is MultisigOutbox. Nothing secret by its kind: the sealed store keeps
+// every record encrypted.
+const (
+	MailInbox  Kind = "mail.inbox"
+	MailRoutes Kind = "mail.routes"
+)
+
 // The kinds of the relay client that ADR 0016 removed: the list of relays and
 // the address of one relay (a secret: it holds a pre-shared key). A workspace
 // written by an earlier version may hold them, so they stay known: the store
@@ -390,7 +399,7 @@ const (
 func (k Kind) Retired() bool { return k == RetiredRelayList || k == RetiredRelayAddr }
 
 func init() {
-	for _, k := range []Kind{MultisigCoordinator, MultisigSigner, MultisigOutbox, MultisigEvents, MultisigCollection, MultisigSubmitted, OwnProof, PeerProofs, RetiredRelayList} {
+	for _, k := range []Kind{MultisigCoordinator, MultisigSigner, MultisigOutbox, MultisigEvents, MultisigCollection, MultisigSubmitted, OwnProof, PeerProofs, MailInbox, MailRoutes, RetiredRelayList} {
 		kinds[k] = kindInfo{}
 	}
 	kinds[RetiredRelayAddr] = kindInfo{secret: true}
