@@ -459,7 +459,7 @@ the cold key signs.`,
 				}
 				w := a.d.Out
 				cols, _ := geometry(a.term)
-				printAlertsAs(w, "WHAT ITS SIGNER IS WARNED OF (worked out from the transaction itself)", append(ownScripts{}.scriptAlerts(f), reviewAlerts(f)...), cols)
+				printAlertsAs(w, "WHAT ITS SIGNER IS WARNED OF (worked out from the transaction itself)", reviewAlerts(f), cols)
 				printTxView(w, view)
 				printAux(w, aux)
 				state := "not signed yet"
@@ -589,8 +589,8 @@ for the transaction (the retirement of a pool) is applied once it is confirmed.`
 					if err != nil {
 						return false, err
 					}
-					f := alertFacts{view: view, aux: aux, scripts: scripts, owned: owned}
-					printAlerts(w, append(shared.scriptAlerts(f), reviewAlerts(f)...), cols)
+					f := alertFacts{view: view, aux: aux, scripts: scripts, owned: owned, shared: shared}
+					printAlerts(w, reviewAlerts(f), cols)
 					printTxView(w, view)
 					printAux(w, aux)
 					fmt.Fprintf(w, "Collection %s (%s), all %d signatures are in.\n  tx id        %s\n  valid until  %s\n", safePlain(args[0]), safeText(info.About.Kind),
