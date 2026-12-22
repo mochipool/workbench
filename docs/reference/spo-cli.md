@@ -592,7 +592,7 @@ spo tx witness clear NAME [--yes]
 | Command | What it does |
 | --- | --- |
 | `list`, `status` | What waits, what it does, which signatures are in, and the next step. |
-| `export`, `sign`, `import` | One signature by file. `export` writes the file, `sign` runs on the computer with the key and begins with `BEFORE YOU SIGN`, `import` takes the signed file. A signature that does not fit the transaction is refused. |
+| `export`, `sign`, `import` | One signature by file. `export` writes the file, `sign` runs on the computer with the key and begins with `BEFORE YOU SIGN`; with a chain provider it says whose money is spent, and offline that this was not resolved; `import` takes the signed file. A signature that does not fit the transaction is refused. |
 | `show` | What the transaction in a witness file does, without signing. |
 | `assign` | Asks an enrolled party for the signature of a **stake key**; then `spo party request queue NAME`. `external` goes back to a file. |
 | `tell` | Sends peers a message that says what the transaction does, worked out from it. It asks for no signature. |
@@ -616,7 +616,7 @@ A shared wallet is an address from which M of N payment keys must sign. Each mem
 
 Anybody pays to it as to any address. `send` pays lovelace out: name exactly M signers. If a signer's key is elsewhere, pass `--collect`; the others sign witness files, whose review says which shared wallet of theirs it is, how many must sign, what goes where and the fee. A signature does not cover the script in the file, so the review warns when the script is not of a shared wallet on that computer: **do not sign then** unless you made the wallet elsewhere and compared the address. `show --script` writes the native script, so that another tool can spend too.
 
-A shared wallet has no stake part, so what it holds is delegated to nobody. Tokens cannot be sent from it yet. SPO-Xparty-PRE-302, OUT-302, SEC-302, SEC-303.
+A shared wallet has no stake part, so what it holds is delegated to nobody. Tokens cannot be sent from it yet. SPO-Xparty-PRE-302, OUT-302, SEC-302, SEC-303, SEC-862.
 
 ### Extra parameters
 
