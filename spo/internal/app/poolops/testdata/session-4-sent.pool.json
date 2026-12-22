@@ -1,0 +1,36 @@
+{
+  "---": "--- DO NOT EDIT OR DELETE BELOW THIS LINE ---",
+  "poolCost": "340000000",
+  "poolExtendedMetaUrl": "",
+  "poolID": "a643218ea4d687541135f2f229c43ee51f05753a33356889fcf331f8",
+  "poolIDbech": "pool15epjrr4y66r4gyf47tezn3p7u50s2af6xv6k3z0u7vclscgy7n0",
+  "poolMargin": "0.10",
+  "poolMetaDescription": "A pool for tests",
+  "poolMetaHash": "0cef21e38a29cbf1a0b72c937cb321cc9716faf8792c003e53fec27e194f565b",
+  "poolMetaHomepage": "https://example.org",
+  "poolMetaName": "My Pool",
+  "poolMetaTicker": "MYPL",
+  "poolMetaUrl": "https://example.org/mypool.metadata.json",
+  "poolName": "mypool",
+  "poolOwner": [
+    {
+      "ownerName": "alice",
+      "ownerWitness": "local"
+    },
+    {
+      "ownerName": "bob",
+      "ownerWitness": "external"
+    }
+  ],
+  "poolPledge": "100000000000",
+  "poolRelays": [
+    {
+      "relayEntry": "relay.example.org",
+      "relayPort": "3001",
+      "relayType": "dns"
+    }
+  ],
+  "poolRewards": "alice",
+  "regCertCreated": "Mon, 16 Nov 2026 12:00:00 +0000",
+  "regCertFile": "mypool.pool.cert"
+}
