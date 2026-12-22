@@ -6,7 +6,7 @@ Severity: **blocker**, the journey cannot be finished or something is lost; **ma
 
 ## Open
 
-Not fixed.
+Carried forward with a reason.
 
 | Id | Journey | Severity | What happens | Suggested fix |
 | --- | --- | --- | --- | --- |
@@ -73,3 +73,16 @@ Looked at with a hostile peer or thief in mind.
 | J8-1 | 8 | minor | `offline new` asks uptime.live for the protocol parameters although Koios is configured | **Kept, and said:** the transfer file must hold the document that upstream's cardano-cli reads, and Koios has neither its form nor its governance part (spec 01_workOffline, port note). The help and the reference name the host. When it is down the refusal says what is missing and the ways out, and `--parameters FILE` takes a fetched copy, checked as the fetched one ([Xparams](../../spec/extensions/Xparams.md)). An earlier note here said Ogmios alone or a node needs no third host for this: not so for `offline new`, which neither can serve alone |
 | J8-2 | 8 | minor | A metadata file that differs by its last line end was refused with no way out | `write the exact file with: spo pool metadata show POOL > FILE, and publish that at poolMetaUrl. One byte more or less counts` |
 | J9-1 | 9 | minor | The inbox read `proven: proven: ...` | `proven: the key signed this device's challenge` |
+
+## Minor items closed in the last pass
+
+| Id | What happened | Now | Commit |
+| --- | --- | --- | --- |
+| J8-1 | See the row above | Settled by `offline new --parameters FILE` | e1d3d9d |
+| M-1 | A relay on this computer was announced as `"this\u{20}machine"` | Plain words | 03e0aec |
+| M-2 | The short-validity warning of a collection that registers no pool named pool commands | It names the commands of that collection | 03e0aec |
+| M-3 | Messages and help named upstream's `01_workOffline.sh` | They name `spo offline ...` | 03e0aec |
+| M-4 | The payment summary gave an amount without its unit and printed a typed address twice | Unit given, address once | 03e0aec |
+| M-5 | The activity said `SigningResponse from bob` | `signature from bob` | 03e0aec |
+| M-6 | An answered signing request still read `nothing is signed until you approve it` | The line is gone once answered | 03e0aec |
+
