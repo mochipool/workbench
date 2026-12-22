@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mochipool/workbench/spo/internal/app/holding"
 	appmail "github.com/mochipool/workbench/spo/internal/app/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
@@ -76,7 +77,7 @@ func (n Node) localFingerprint(r ports.NamedReader) (party.Fingerprint, error) {
 // caller's transaction (revocation), and what this device and the party did as
 // holders for others or for each other.
 func (n Node) dropTo(w ports.NamedWriter, to party.Fingerprint) (dropped int, err error) {
-	if err := dropHolds(w, to); err != nil {
+	if err := holding.DropParty(w, to); err != nil {
 		return 0, err
 	}
 	err = n.Outbox().Change(w, func(b *mail.Outbox) (changed bool, _ error) {

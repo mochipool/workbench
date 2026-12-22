@@ -59,7 +59,8 @@ var contextOf = map[string]ctx{
 	"internal/app/txconfirm": poolOps, "internal/app/txflow": poolOps, "internal/app/txsettle": poolOps,
 	"internal/app/wallet":   poolOps,
 	"internal/app/handles":  chainAcc,
-	"internal/app/multisig": collab, "internal/app/parties": collab, "internal/app/proofsign": collab, "internal/app/ownproof": collab,
+	"internal/app/multisig": collab, "internal/app/freshproof": collab, "internal/app/idrotation": collab, "internal/app/holding": mailCtx,
+	"internal/app/parties": collab, "internal/app/proofsign": collab, "internal/app/ownproof": collab,
 	"internal/app/mail": mailCtx, "internal/app/session": mailCtx,
 	"internal/app/peerlink": peerLink,
 	// A group's own relay passes the packets of the link and nothing else reads its
@@ -219,6 +220,7 @@ func TestBoundedContexts(t *testing.T) {
 		{module + "/internal/app/peerlink", []string{module + "/internal/app/mail"}},
 		{module + "/internal/app/mail", []string{module + "/internal/app/parties"}},
 		{module + "/internal/app/session", []string{module + "/internal/app/multisig"}},
+		{module + "/internal/app/holding", []string{module + "/internal/app/multisig"}},
 		{module + "/internal/app/peerlink", []string{module + "/internal/app/parties"}},
 	} {
 		if v, _ := contextViolations([]pkg{bad}); len(v) != 1 {

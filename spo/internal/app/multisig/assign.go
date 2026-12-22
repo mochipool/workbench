@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	appmail "github.com/mochipool/workbench/spo/internal/app/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
@@ -171,7 +172,7 @@ func (s Signer) withdrawn(w ports.NamedWriter, o ports.OpenedEnvelope, m party.C
 	from, coll := hexFP(o.Sender().Fingerprint), hexColl(m.Collection)
 	q := st.byID(hexMsg(m.Request))
 	if q == nil || q.From != from || q.Collection != coll {
-		return &refusal{ErrNotAsked}
+		return appmail.Refused(ErrNotAsked)
 	}
 	if err := s.accept(w, o, now, "the request was withdrawn: the coordinator does not ask you for it any more"); err != nil {
 		return err

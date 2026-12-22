@@ -82,7 +82,7 @@ func (n Node) Remove(ctx context.Context, prefix string) (Removal, error) {
 				}
 			case party.TypeProofRenewal:
 				if waits {
-					if err := n.forgetRenewal(w, it.To, now); err != nil {
+					if err := n.proofs().ForgetAsked(w, it.To, now); err != nil {
 						return false, err
 					}
 				}
@@ -151,17 +151,4 @@ func unanswer(w ports.NamedWriter, it OutItem, now time.Time) error {
 	}
 	q.State, q.Reason, q.Reviewed, q.SigningSince, q.ResponseID, q.Response = reqPending, "", "", 0, "", nil
 	return writeJSON(w, signerRef, st)
-}
-
-func (n Node) forgetRenewal(w ports.NamedWriter, to string, now time.Time) error {
-	_, ps, err := n.loadParties(w)
-	if err != nil {
-		return err
-	}
-	st, err := readProofs(w, ps, now)
-	if err != nil {
-		return err
-	}
-	delete(st.RenewalAsked, to)
-	return writeJSON(w, proofsRef, st)
 }

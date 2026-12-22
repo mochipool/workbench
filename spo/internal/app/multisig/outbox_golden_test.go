@@ -362,14 +362,17 @@ func goldenSteps() (names []string, at map[string]int64, do map[string]func(*gru
 			if i := slices.IndexFunc(goldenItems(), func(o OutItem) bool { return o.ID == id }); goldenItems()[i].To == hexFP(gfp(gCarol)) {
 				from = gCarol
 			}
-			return r.node.onHoldReceipt(ctx, gopened{from: from, id: n, at: goldenNow - 90}, party.HoldReceipt{Message: party.MessageID{n, n, n}}, r.now)
+			h, err := r.node.holding().Take(ctx, gopened{from: from, id: n, at: goldenNow - 90}, party.HoldReceipt{Message: party.MessageID{n, n, n}}, r.now)
+			return h.Reason, err
 		})
 		add("holder says yes "+id[:2], func(r *grun) (any, error) {
-			return r.node.onHoldAnswer(ctx, gopened{from: gDave, id: n, at: goldenNow - 90}, party.HoldAnswer{Hash: sha256.Sum256([]byte{'e', n}), Held: true}, r.now)
+			h, err := r.node.holding().Take(ctx, gopened{from: gDave, id: n, at: goldenNow - 90}, party.HoldAnswer{Hash: sha256.Sum256([]byte{'e', n}), Held: true}, r.now)
+			return h.Effect, err
 		})
 	}
 	add("holder says no", func(r *grun) (any, error) {
-		return r.node.onHoldAnswer(ctx, gopened{from: gCarol, id: 1, at: goldenNow - 90}, party.HoldAnswer{Hash: sha256.Sum256([]byte("padded"))}, r.now)
+		h, err := r.node.holding().Take(ctx, gopened{from: gCarol, id: 1, at: goldenNow - 90}, party.HoldAnswer{Hash: sha256.Sum256([]byte("padded"))}, r.now)
+		return h.Effect, err
 	})
 	return names, at, do
 }

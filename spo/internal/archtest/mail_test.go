@@ -21,9 +21,8 @@ var mailImports = map[string][]string{
 	"/internal/domain/mail":    {"/internal/domain/party"},
 	"/internal/app/mail":       {"/internal/domain/mail", "/internal/domain/party", "/internal/ports", "/internal/ports/mailport", "/internal/ports/partylog"},
 	"/internal/ports/mailport": {"/internal/domain/mail", "/internal/ports"},
-	// app/multisig (hold.go) is not listed: it is held to the use-case rule of
-	// arch_test.go.
-	"/internal/app/session": {"/internal/app/mail", "/internal/domain/mail", "/internal/domain/party", "/internal/ports", "/internal/ports/peerport"},
+	"/internal/app/holding":    {"/internal/app/mail", "/internal/domain/mail", "/internal/domain/party", "/internal/ports", "/internal/ports/partylog"},
+	"/internal/app/session":    {"/internal/app/mail", "/internal/domain/mail", "/internal/domain/party", "/internal/ports", "/internal/ports/peerport"},
 }
 
 func mailViolations(pkgs []pkg) (out []string, found int) {
@@ -61,15 +60,15 @@ func TestMailImports(t *testing.T) {
 
 // holdOnly are the names that move an envelope through a holder, with the files
 // that may use them. One place checks the grants, the list of types and the cold-key
-// rule (app/multisig/hold.go); nothing goes around it.
+// rule (app/holding); nothing goes around it.
 //
 // spec: SPO-Xmail-SEC-006, SPO-Xmail-SEC-007
 var holdOnly = map[string][]string{
-	"HoldCarry":    {"internal/app/multisig/hold.go", "internal/domain/party/hold.go", "internal/adapters/envelope/body.go"},
-	"HoldHandover": {"internal/app/multisig/hold.go", "internal/domain/party/hold.go", "internal/adapters/envelope/body.go"},
-	"HoldPadded":   {"internal/app/multisig/hold.go", "internal/domain/party/hold.go", "internal/adapters/envelope/body.go"},
-	"PutHeld":      {"internal/app/multisig/hold.go", "internal/app/mail/hold.go"},
-	"HeldEnvelope": {"internal/app/multisig/hold.go", "internal/app/mail/hold.go"},
+	"HoldCarry":    {"internal/app/holding/holding.go", "internal/domain/party/hold.go", "internal/adapters/envelope/body.go"},
+	"HoldHandover": {"internal/app/holding/holding.go", "internal/domain/party/hold.go", "internal/adapters/envelope/body.go"},
+	"HoldPadded":   {"internal/app/holding/holding.go", "internal/domain/party/hold.go", "internal/adapters/envelope/body.go"},
+	"PutHeld":      {"internal/app/holding/holding.go", "internal/app/mail/hold.go"},
+	"HeldEnvelope": {"internal/app/holding/holding.go", "internal/app/mail/hold.go"},
 	"MailHeldItem": {"internal/app/mail/hold.go", "internal/ports/party.go", "internal/ports/workspace.go", "internal/adapters/upstreamdir/layout.go", "internal/adapters/upstreamdir/list.go"},
 }
 
