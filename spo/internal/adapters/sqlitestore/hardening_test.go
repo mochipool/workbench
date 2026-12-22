@@ -952,7 +952,7 @@ func TestUnlockWorkIsCapped(t *testing.T) {
 	old := maxUnlockWork
 	maxUnlockWork = 300
 	defer func() { maxUnlockWork = old }()
-	p := fresh(t)
+	p := productionKDF(t)
 	s, err := Open(p, pw()) // not the recovery key: no slot is added on a recovery handle
 	if err != nil {
 		t.Fatal(err)

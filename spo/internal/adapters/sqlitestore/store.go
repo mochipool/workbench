@@ -195,8 +195,8 @@ import (
 	_ "modernc.org/sqlite" // driver name "sqlite"
 )
 
-// kdfForNewSlots is what new passphrase slots use. Tests may lower it to the
-// accepted minimum (seal.MinKDF) but never below: seal refuses weaker values.
+// kdfForNewSlots is what new passphrase slots use. Tests lower it (test/cheapkdf);
+// seal refuses what is below its floor.
 var kdfForNewSlots = seal.DefaultKDF()
 
 // busyTimeoutMS is how long a writer waits for the write lock. Tests lower it.
