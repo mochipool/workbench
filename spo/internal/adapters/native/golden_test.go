@@ -7,8 +7,10 @@ import (
 	"encoding/hex"
 	"flag"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -298,7 +300,9 @@ func goldenCose(g *golden) {
 	h := cose.Blake2b224(pub)
 	for net, hdr := range map[string]byte{"stake": 0xe0, "payment": 0x61} {
 		addr := append([]byte{hdr}, h[:]...)
-		for name, payload := range map[string][]byte{"empty": {}, "short": []byte("hi"), "long": []byte(strings.Repeat("x", 300))} {
+		payloads := map[string][]byte{"empty": {}, "short": []byte("hi"), "long": []byte(strings.Repeat("x", 300))}
+		for _, name := range slices.Sorted(maps.Keys(payloads)) {
+			payload := payloads[name]
 			for _, hashed := range []bool{false, true} {
 				p := cose.PayloadFor(payload, hashed)
 				prot := cose.ProtectedHeader(addr)

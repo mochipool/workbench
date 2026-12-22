@@ -101,3 +101,10 @@ func ScriptDataHash(p *txbuild.PlutusAttachment) ([32]byte, error) {
 }
 
 var errPlutusAndMint = fmt.Errorf("a transaction with a Plutus script and a mint field is not built")
+
+func gInt(b []byte, v int64) []byte {
+	if v >= 0 {
+		return cborUint(b, uint64(v))
+	}
+	return cborHead(b, 1, uint64(-(v + 1)))
+}

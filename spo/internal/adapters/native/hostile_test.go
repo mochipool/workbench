@@ -203,3 +203,14 @@ func voteEnv(t *testing.T, cborHex string) []byte {
 	}
 	return env
 }
+
+func TestHostileActions(t *testing.T) {
+	hostile(t, actionEnvelopeType, func(env []byte) ([]byte, bool, error) {
+		f, err := Ledger{}.DecodeActionFile(env)
+		if err != nil {
+			return nil, false, err
+		}
+		b, err := encodeAction(f.Action)
+		return b, true, err
+	})
+}
