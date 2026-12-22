@@ -173,11 +173,11 @@ func TestTUIListsOfAWorkspaceInABucket(t *testing.T) {
 	}
 }
 
-// A session that has a bucket's workspace open for writing lends it with its lease: a
-// command beside it writes after the authenticator was presented again, and what it wrote
-// is in the bucket when everything is closed.
+// A session that has a bucket's workspace open lends it to a command beside it, which
+// writes after the authenticator was presented again; what it wrote is in the bucket
+// when it ended, for another program that writes while the session goes on.
 //
-// spec: SPO-Xmail-INV-010, SPO-Xmail-SEC-011
+// spec: SPO-Xmail-INV-010, SPO-Xmail-SEC-011, SPO-Xstate-INV-010
 func TestTUICommandWritesToABucketBesideASession(t *testing.T) {
 	buildFakeFido(t) // before remoteEnv moves the temporary directory: other tests use it too
 	remoteEnv(t)
@@ -207,7 +207,7 @@ func TestTUICommandWritesToABucketBesideASession(t *testing.T) {
 	d.Press("ctrl+r")
 	see(t, d, "SESSION WAITS FOR AN ANSWER")
 	d.Answer(fidoPIN)
-	see(t, d, "session ON", "held for writing, sealed at")
+	see(t, d, "session ON", "open for writing, sealed at")
 	if err := d.Open("pool", "vrf", "generate"); err != nil {
 		t.Fatal(err)
 	}
@@ -223,11 +223,17 @@ func TestTUICommandWritesToABucketBesideASession(t *testing.T) {
 		t.Fatal(st.Err, st.ErrOut)
 	}
 	see(t, d, "session ON")
+	if out, err := newKeys(t, rig, dir, "beside"); err == nil { // it is there: a second time is refused
+		t.Errorf("the key was not stored while the session is open:\n%s", out)
+	}
+	if out, err := newKeys(t, rig, dir, "elsewhere"); err != nil {
+		t.Errorf("another program beside the session: %v\n%s", err, out)
+	}
 	d.Press("s")
 	d.Press("y")
 	see(t, d, "session off")
 	d.Close()
-	if out, err := newKeys(t, rig, dir, "beside"); err == nil { // it is there: a second time is refused
+	if out, err := newKeys(t, rig, dir, "beside"); err == nil {
 		t.Errorf("the key was not stored:\n%s", out)
 	}
 }

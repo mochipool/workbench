@@ -98,7 +98,9 @@ queue goes out within seconds.
 
 ` + sessionCannot + `
 
-One of spo session and spo serve can run per workspace. Both need an identity
+One of spo session and spo serve can run per workspace, over all computers when the
+workspace is in a bucket. There too the other commands work beside it, on every
+computer. Both need an identity
 with a tailcat node key (spo party init makes one, except in offline mode or with
 --tailcat=false). Not available in offline mode.`,
 		Args:        cobra.NoArgs,
@@ -185,6 +187,14 @@ func (r *partyRun) session(ctx context.Context, f *signerFlags, service bool) (e
 	}
 	id := l.Identity()
 	l.Destroy()
+	if sh, ok := r.a.state.(SharedState); ok && sh.SessionElsewhere() != nil {
+		return r.lookOnly(ctx, id, "The session of this workspace runs in another place ("+safePlain(sh.SessionElsewhere().Error())+").")
+	}
+	turns, stop, err := r.a.share(ctx, r.s)
+	if err != nil {
+		return err
+	}
+	defer stop()
 	handle, why, err := r.desk(ctx, f)
 	if err != nil {
 		return err
@@ -211,7 +221,7 @@ func (r *partyRun) session(ctx context.Context, f *signerFlags, service bool) (e
 	retire := func() {}
 	inside := r.a.d.Shared != nil && !service // the program goes on while this runs
 	if inside {
-		retire = r.a.d.Shared.publish(&liveDesk{r: r, link: link, self: deskSelf(id), file: r.a.workspaceFile(), flags: r.passOn})
+		retire = r.a.d.Shared.publish(&liveDesk{r: r, link: link, self: deskSelf(id), flags: r.passOn})
 		defer retire()
 	}
 	switch {
@@ -237,7 +247,7 @@ func (r *partyRun) session(ctx context.Context, f *signerFlags, service bool) (e
 			}
 		}
 	}()
-	s := mailsession.Session{Link: link, Outbox: r.node().Outbox(), Handle: handle, Clock: r.env.Clock, Keeper: r.node(),
+	s := mailsession.Session{Link: link, Outbox: r.node().Outbox(), Handle: handle, Clock: r.env.Clock, Keeper: r.node(), Turns: turns,
 		Housekeep: func(ctx context.Context) error { r.sweepNotices(ctx); return nil },
 		Event:     func(e mailsession.Event) { r.printSessionEvent(context.WithoutCancel(ctx), e, service || inside) }}
 	err = s.Run(ctx)
@@ -380,6 +390,8 @@ func (r *partyRun) printSessionEvent(ctx context.Context, e mailsession.Event, s
 		if e.Handled.Later {
 			text += "; the sender's device keeps it and sends it again"
 		}
+	case mailsession.TooMany:
+		out, text = r.a.d.Err, "note: "+who+"'s device sends more than one peer may, so what it sends now is left with it, unread; it offers it again and is let in as time passes. If you do not know why, ask "+who+"; spo party revoke ends it"
 	case mailsession.NotTaken:
 		out, text = r.a.d.Err, fmt.Sprintf("could not take an envelope of %s now, so their device keeps it and sends it again: %s", who, safePlain(e.Err.Error()))
 	default:

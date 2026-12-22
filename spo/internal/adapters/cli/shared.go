@@ -47,13 +47,16 @@ type liveDesk struct {
 	r    *partyRun
 	link peerport.Link // nil when the peer link is not run here
 	self string
-	file string
 	// readOnly: the handle was opened to look (a workspace kept elsewhere).
 	readOnly bool
 	// flags are the session's own view of the chain, as the review and the approval of
 	// a request take them.
 	flags []string
 }
+
+// file is the working file of the open workspace. It changes when the state of a
+// shared workspace is taken over from another writer.
+func (l *liveDesk) file() string { return l.r.a.workspaceFile() }
 
 // seenHandle is what an explicit lookup found at an address.
 type seenHandle struct{ address, text string }
@@ -303,7 +306,7 @@ func (s *Shared) freeFile(path string) error {
 		return nil
 	}
 	a, _ := filepath.Abs(path)
-	if b, _ := filepath.Abs(s.live.file); a != b {
+	if b, _ := filepath.Abs(s.live.file()); a != b {
 		return nil
 	}
 	return errors.New("internal error: the workspace is open already in this program; nothing was opened a second time")

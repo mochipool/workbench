@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/wsstate"
 	"github.com/mochipool/workbench/spo/internal/ports/leaseport"
@@ -22,6 +23,9 @@ var (
 	ErrSuperseded = errors.New("the workspace changed at its location meanwhile")
 	// ErrOutcomeUnknown: a change was sent and nobody knows whether it was made.
 	ErrOutcomeUnknown = errors.New("the location did not say whether the change was made")
+	// ErrUnconditional: the place made a change whose condition did not hold, so it
+	// cannot keep two writers apart.
+	ErrUnconditional = errors.New("the location made a change it had to refuse: it does not honour conditional writes, so two writers could overwrite each other. Do not use it for a workspace; move the workspace away with: spo store move")
 	// ErrBlobGone: the sealed copy does not exist (any more).
 	ErrBlobGone = errors.New("the sealed copy is not at the location")
 	// ErrBlobDamaged: the bytes are not the ones the state names.
@@ -42,6 +46,18 @@ type States interface {
 	// Replace changes the state seen with t to s. ErrSuperseded: the state is
 	// another one. ErrOutcomeUnknown: the caller looks with Load.
 	Replace(ctx context.Context, s wsstate.State, t Token) (Token, error)
+	// Refuses sends the current state s once more under the token of an earlier
+	// one. Nil is the refusal a place that keeps the promise above must give;
+	// ErrUnconditional: it was made. Any other error decides nothing. The bytes are
+	// those that are there, so it is harmless either way.
+	Refuses(ctx context.Context, s wsstate.State, stale Token) error
+}
+
+// Copy is a sealed copy that is there: its name, and when the place says it was
+// stored (zero when it does not say).
+type Copy struct {
+	Name string
+	At   time.Time
 }
 
 // Blobs keeps the sealed copies.
@@ -51,7 +67,7 @@ type Blobs interface {
 	// Fetch writes the copy to w and checks its size and hash against b.
 	Fetch(ctx context.Context, b wsstate.Blob, w io.Writer) error
 	// Names lists the copies. Remove deletes one; one that is gone is no error.
-	Names(ctx context.Context) ([]string, error)
+	Names(ctx context.Context) ([]Copy, error)
 	Remove(ctx context.Context, name string) error
 }
 
@@ -69,6 +85,8 @@ type Occupant struct {
 	ID         string
 	Device     string // "" when the operator chose no label
 	Generation uint64
+	// Beat changes with every sign of life of the holder.
+	Beat uint64
 }
 
 // Leases makes and reads the lease of the place.
@@ -79,6 +97,12 @@ type Leases interface {
 	// change is refused when the condition does not hold), then writes the first,
 	// released record when there is none.
 	Prepare(ctx context.Context, workspace string) error
+	// SessionLease and PeekSession are Lease and Peek for the place of the one
+	// session of a workspace: the process that runs this identity's link to its
+	// peers. It gives no right to change the state. SessionLease makes the first
+	// record when there is none.
+	SessionLease(ctx context.Context, workspace, device string) (WriterLease, error)
+	PeekSession(ctx context.Context, workspace string) (h Occupant, found bool, err error)
 }
 
 // Place is a place that can hold a workspace's state away from this computer.

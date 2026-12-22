@@ -84,6 +84,8 @@ type app struct {
 	state     StateSession
 	// stateClass is the class the state was opened for.
 	stateClass string
+	// sharing: the state is written in turns with other computers (share).
+	sharing bool
 	// loan is the open workspace of a session in the same program, lent to this
 	// command (shared.go); loanQuiet says that the command asks for no credential to
 	// use it.
@@ -107,7 +109,7 @@ func (a *app) workspaceFile() string {
 		return a.lay.file // the verified scratch store file of a layout opened read-only
 	}
 	if a.loan != nil {
-		return a.loan.file
+		return a.loan.file()
 	}
 	if a.state != nil {
 		return a.state.File()

@@ -20,9 +20,9 @@ import (
 	"tailscale.com/tstest/integration"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
-	"github.com/mochipool/workbench/spo/internal/adapters/fido2cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/systemclock"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/test/s3stand"
 )
 
 // The ten user journeys of ADR 0016, each from an empty directory to its outcome,
@@ -777,15 +777,16 @@ func (o *operator) publish() {
 }
 
 // Journey 7. Alice keeps her workspace in her own bucket and works from two
-// computers: the same identity, the same inbox, one writer at a time. A message that
-// arrives at the desk is read on the laptop, and the laptop opens the next session.
+// computers: the same identity, the same inbox, one writer at a time. She leaves a
+// session open at the desk and works beside it, at the desk and on the laptop; what
+// arrives there is read here, and the laptop opens the next session.
 //
 // The authenticator is a stand-in (fakefido) and so is the bucket (s3stand): a real
 // security key and a real object store must still confirm this.
 //
-// spec: SPO-Xstate-IF-002, SPO-Xstate-INV-003, SPO-Xmail-IF-021
+// spec: SPO-Xstate-IF-002, SPO-Xstate-INV-003, SPO-Xstate-INV-010, SPO-Xstate-INV-012, SPO-Xmail-IF-021, SPO-Xmail-INV-024
 func TestJourney07AnyComputer(t *testing.T) {
-	remoteEnv(t)
+	bucket := remoteEnv(t)
 	standIns(t)
 	derp := privateDERP(t)
 	bob := newPeers(t, derp, "bob")[0]
@@ -841,42 +842,16 @@ func TestJourney07AnyComputer(t *testing.T) {
 	typedAt(desk, nil, "party", "card", "export", forth, "--for", "bob")
 	bob.do("party", "card", "import", forth)
 
-	session := func(dir string) *bg {
-		t.Helper()
-		pin, fd := fdIn(t, fidoPIN+"\n")
-		o := &lockedBuf{}
-		ctx, cancel := context.WithCancel(context.Background())
-		deps := newDeps(o, o, &fakeTerm{out: &bytes.Buffer{}})
-		deps.Factors = &fido2cli.Source{Tools: fidoTools{rig.dir}, Runner: fidoRunner{rig.cfg}}
-		root := cli.NewRoot(deps)
-		root.SetArgs([]string{"-C", dir, "--fido2-device", dev0, "--fido2-pin-fd", fd, "session", "--shelley-genesis", bob.genesis})
-		s := &bg{out: o, cancel: cancel, done: make(chan error, 1)}
-		go func() { err := root.ExecuteContext(ctx); pin.Close(); s.done <- err }()
-		t.Cleanup(func() { cancel(); <-s.done })
-		return s
-	}
+	session := func(dir string) *bg { return startOnBucket(t, rig, dir, "session", "--shelley-genesis", bob.genesis) }
 	b := bob.start("serve")
 	bob.do("message", "alice", "wherever you are")
 	at := session(desk)
 	at.waitFor(t, "    | wherever you are")
 
-	// While a session is open it holds the workspace, and there is no working beside
-	// it, on this computer or another: finding J7-1 of
-	// docs/development/journey-findings.md. When this is solved, this part changes.
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	var said lockedBuf
-	pf, fd := fdIn(t, fidoPIN+"\n")
-	defer pf.Close()
-	deps := newDeps(&said, &said, &fakeTerm{out: &bytes.Buffer{}})
-	deps.Factors = &fido2cli.Source{Tools: fidoTools{rig.dir}, Runner: fidoRunner{rig.cfg}}
-	root := cli.NewRoot(deps)
-	root.SetArgs([]string{"-C", desk, "--fido2-device", dev0, "--fido2-pin-fd", fd, "message", "bob", "from beside it"})
-	if err := root.ExecuteContext(ctx); err == nil || !strings.Contains(said.String(), `in use from "desk"`) {
-		t.Fatalf("a message beside a session on a bucket: %v\n%s", err, said.String())
-	}
-	at.stop(t)
-
+	// He leaves the session open and works beside it: on this computer, and on the
+	// other one. What he queues goes out through the session that is open.
+	mustHave(t, mustOn(t, rig, desk, "message", "bob", "from beside it"), "Queued")
+	at.waitFor(t, "was delivered to bob's device")
 	laptop := filepath.Join(t.TempDir(), "laptop")
 	mustOn(t, rig, laptop, "store", "attach", homeURL, "--network", "preview", "--head", head[1], "--device", "laptop")
 	mustOn(t, rig, laptop, "provider", "set", "koios", "--url", "http://"+koiosLoopback+"/api/v1", "--yes")
@@ -884,12 +859,61 @@ func TestJourney07AnyComputer(t *testing.T) {
 	set(laptop)
 	mustHave(t, mustOn(t, rig, laptop, "inbox"), "wherever you are", "message from bob")
 	mustOn(t, rig, laptop, "message", "bob", "I am at the laptop")
+	eventually(t, "both messages reach bob through the session at the desk", func() bool {
+		in := bob.do("inbox")
+		return strings.Contains(in, "I am at the laptop") && strings.Contains(in, "from beside it")
+	})
+	mustHave(t, mustOn(t, rig, laptop, "store", "location"), `Session: runs at "desk"`)
+
+	// one session at a time, and the second computer hears where it is
+	if out, err := onComputer(t, rig, laptop, "session", "--shelley-genesis", bob.genesis); err == nil || !strings.Contains(err.Error(), `already running at "desk"`) {
+		t.Fatalf("a second session: %v\n%s", err, out)
+	}
+
+	// while a command on the laptop has the workspace (it waits for the operator),
+	// a message for alice stays with bob, and it arrives when the command is done
+	places := newStatePlaces()
+	pl, err := places.resolve("", laptop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, err := pl.Open(context.Background(), cli.StateRequest{Write: true, Note: func(string) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued := bob.do("message", "alice", "while you were busy")
+	time.Sleep(5 * time.Second)
+	mustHave(t, bob.itemOf(queued), "waiting")
+	if err := command.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	at.waitFor(t, "    | while you were busy")
+	eventually(t, "bob's outbox says delivered", func() bool { return strings.Contains(bob.itemOf(queued), "delivered") })
+
+	// the bucket stores nothing for a while: what bob sends is not lost, he is not
+	// told that it was delivered, and it is there once afterwards
+	bucket.Inject(s3stand.Fault{Kind: s3stand.FaultDrop, Op: s3stand.OpPut, Key: "stake/pool/blobs/"})
+	queued = bob.do("message", "alice", "in the storm")
+	time.Sleep(5 * time.Second)
+	if st := bob.itemOf(queued); strings.Contains(st, "delivered to") {
+		t.Fatalf("said to be delivered and stored nowhere: %s", st)
+	}
+	bucket.ClearFaults()
+	eventually(t, "the message arrives after all", func() bool { return strings.Contains(bob.itemOf(queued), "delivered") })
+	at.stop(t)
+	if n := strings.Count(mustOn(t, rig, laptop, "inbox"), "in the storm"); n != 1 {
+		t.Fatalf("the message is there %d times", n)
+	}
+
+	// and the next session is on the laptop
+	mustOn(t, rig, laptop, "message", "bob", "good night")
 	at = session(laptop)
 	at.waitFor(t, "was delivered to bob's device")
 	at.stop(t)
 	b.stop(t)
-	mustHave(t, bob.do("inbox"), "I am at the laptop")
+	mustHave(t, bob.do("inbox"), "good night")
 	mustHave(t, mustOn(t, rig, desk, "outbox"), "delivered to bob's device")
+	mustHave(t, mustOn(t, rig, desk, "inbox"), "while you were busy")
 }
 
 // Journey 10, a computer of one's own. Bob has two, each with its own identity,
@@ -926,4 +950,31 @@ func TestJourney10LostOwnDevice(t *testing.T) {
 	alice.answer([]string{"y"}, "party", "revoke", "laptop")
 	d.stop(t)
 	a.stop(t)
+}
+
+// eventually waits until f is true.
+func eventually(t *testing.T, what string, f func() bool) {
+	t.Helper()
+	for end := time.Now().Add(time.Minute); !f(); time.Sleep(200 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("not in a minute: %s", what)
+		}
+	}
+}
+
+var queuedRE = regexp.MustCompile(`Queued ([0-9a-f]{8}),`)
+
+// itemOf is what the outbox says of the item that out reports as queued.
+func (o *operator) itemOf(out string) string {
+	o.t.Helper()
+	m := queuedRE.FindStringSubmatch(out)
+	if m == nil {
+		o.t.Fatalf("nothing was queued:\n%s", out)
+	}
+	_, rest, ok := strings.Cut(o.do("outbox"), m[1])
+	if !ok {
+		o.t.Fatalf("%s is not in the outbox", m[1])
+	}
+	lines := strings.SplitN(rest, "\n", 3)
+	return strings.Join(lines[:min(2, len(lines))], "\n")
 }

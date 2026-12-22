@@ -109,19 +109,30 @@ type realClock struct{}
 func (realClock) Now() time.Time { return time.Now() }
 
 type memory struct {
+	mu    sync.Mutex
 	ws    string
 	h     stateport.Head
 	found bool
 }
 
-func (m *memory) Load() (string, stateport.Head, bool, error) { return m.ws, m.h, m.found, nil }
-func (m *memory) Advance(ws string, h stateport.Head) error {
-	if m.found && m.h.Seq >= h.Seq {
-		return nil
-	}
-	return m.Replace(ws, h)
+func (m *memory) Load() (string, stateport.Head, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.ws, m.h, m.found, nil
 }
+
+func (m *memory) Advance(ws string, h stateport.Head) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.found || m.h.Seq < h.Seq {
+		m.ws, m.h, m.found = ws, h, true
+	}
+	return nil
+}
+
 func (m *memory) Replace(ws string, h stateport.Head) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.ws, m.h, m.found = ws, h, true
 	return nil
 }
@@ -238,9 +249,16 @@ func mustRead(t *testing.T, c *computer, want string) {
 }
 
 func (w *world) blobs() []string {
-	n, err := w.computer("lister").place.Names(context.Background())
+	cs, err := w.computer("lister").place.Names(context.Background())
 	if err != nil {
 		w.t.Fatal(err)
+	}
+	var n []string
+	for _, c := range cs {
+		if c.At.IsZero() {
+			w.t.Errorf("%s has no time", c.Name)
+		}
+		n = append(n, c.Name)
 	}
 	return n
 }
@@ -387,15 +405,90 @@ func TestAnInterruptedUploadLeavesTheStateAsItWas(t *testing.T) {
 	}
 	mustRead(t, b, "one")
 	s.Close(context.Background())
-	next := b.write(t)
+	first := w.computer("new")
+	next := first.write(t)
 	if n := w.blobs(); len(n) != 2 {
 		t.Fatalf("swept before the workspace was opened and verified: %v", n)
 	}
 	if _, err := open(t, next); err != nil {
 		t.Fatal(err)
 	}
-	if n := w.blobs(); len(n) != 1 {
+	if n := w.blobs(); len(n) != 2 || !strings.Contains(first.noted(), "1 sealed copies that its pointer does not name") {
+		t.Fatalf("a computer that sees the workspace for the first time: %v, told %q", n, first.noted())
+	}
+	next.Close(context.Background())
+	again := func() []string {
+		s := b.write(t)
+		if _, err := open(t, s); err != nil {
+			t.Fatal(err)
+		}
+		s.Close(context.Background())
+		return w.blobs()
+	}
+	if n := again(); len(n) != 2 {
+		t.Fatalf("a copy of a moment ago was deleted: %v", n)
+	}
+	w.age(8 * 24 * time.Hour)
+	if n := again(); len(n) != 1 {
 		t.Fatalf("the leftover was not swept: %v", n)
+	}
+}
+
+// age makes every sealed copy that is there now look as old as d.
+func (w *world) age(d time.Duration) {
+	names := w.blobs()
+	w.srv.SetClock(func() time.Time { return time.Now().Add(-d) })
+	defer w.srv.SetClock(time.Now)
+	for _, n := range names {
+		b, _ := w.srv.Current(bucket, "stake/"+n)
+		w.srv.AdminPutVersion(bucket, "stake/"+n, b)
+	}
+}
+
+// An older pointer AND the old copy it names are put back, both of the last claim,
+// so nothing at the location says that they are old. Whoever writes next builds
+// on the old state, but the newest copy stays there to be brought back: a
+// computer that never saw the workspace deletes nothing, and one that saw an even
+// older state keeps what was made under the last claim it finds.
+//
+// spec: SPO-Xstate-INV-009
+func TestAPointerPutBackWithItsCopyCostsNoCopy(t *testing.T) {
+	w := newWorld(t)
+	a, old := w.computer("desk"), w.computer("cellar")
+	a.install(t, 1, "one")
+	mustRead(t, old, "one")
+	s := a.write(t)
+	if _, err := open(t, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := publish(s, "hardware", 2, "two"); err != nil {
+		t.Fatal(err)
+	}
+	ptr, _ := w.srv.Current(bucket, "stake/state")
+	copyKey := "stake/" + s.State().Blob.Name
+	copy2, _ := w.srv.Current(bucket, copyKey)
+	if err := publish(s, "hardware", 3, "three"); err != nil {
+		t.Fatal(err)
+	}
+	newest := "stake/" + s.State().Blob.Name
+	s.Close(context.Background())
+	w.srv.AdminPutVersion(bucket, copyKey, copy2)
+	w.srv.AdminPutVersion(bucket, "stake/state", ptr)
+	w.age(30 * 24 * time.Hour)
+	for _, c := range []*computer{w.computer("new"), old} {
+		w.srv.AdminPutVersion(bucket, "stake/state", ptr)
+		s := c.write(t)
+		if got, err := open(t, s); err != nil || got != "two" {
+			t.Fatalf("%s: %q %v", c.name, got, err)
+		}
+		s.Close(context.Background())
+		if _, ok := w.srv.Current(bucket, newest); !ok {
+			t.Fatalf("%s deleted the newest copy", c.name)
+		}
+	}
+	// the computer that saw the newest state refuses the old one
+	if _, err := a.read(t); !errors.Is(err, errRolledBack) {
+		t.Fatal(err)
 	}
 }
 

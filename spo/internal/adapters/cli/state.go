@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	mailsession "github.com/mochipool/workbench/spo/internal/app/session"
 	"github.com/mochipool/workbench/spo/internal/app/workstate"
 	"github.com/mochipool/workbench/spo/internal/domain/wsstate"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
@@ -43,6 +44,15 @@ type StateRequest struct {
 	// Known, when set, is a head the operator recorded elsewhere: the state must
 	// contain it.
 	Known *Head
+	// Session: the command runs this identity's link to its peers, of which a
+	// workspace has one at a time, wherever it runs. SessionMayBeElsewhere asks for
+	// the workspace all the same when another computer runs it
+	// (SharedState.SessionElsewhere says so).
+	Session bool
+	// Try: this computer sees the place for the first time, so whether the place
+	// keeps two writers apart is tried first.
+	Try                   bool
+	SessionMayBeElsewhere bool
 }
 
 // StatePlace is a place that holds, or can hold, a workspace.
@@ -70,11 +80,36 @@ type StateSession interface {
 	Close(ctx context.Context) error
 }
 
+// SharedState is a StateSession whose workspace other computers and commands use
+// too. A StateSession that is not one is a file of this computer, which the store
+// shares by itself.
+type SharedState interface {
+	StateSession
+	// SessionElsewhere is not nil when the session was asked for and runs in another
+	// place; it matches uidesk.ErrElsewhere.
+	SessionElsewhere() error
+	// Share gives up the exclusive right to write: from then on st, the open store of
+	// this session, writes in turns.
+	Share(ctx context.Context, st SealedStore) (Turns, error)
+}
+
+// Turns is a shared workspace while a session or the live lists hold it open.
+type Turns interface {
+	mailsession.Turns
+	// Stop publishes what is on its way and writes no more. It comes before the
+	// store is closed.
+	Stop(ctx context.Context)
+}
+
+// linkCommands run the link of this identity to its peers.
+var linkCommands = map[string]bool{"session": true, "serve": true, "party serve": true, "party connect": true}
+
 // StateReport is what can be told of a place without a credential.
 type StateReport struct {
 	Workspace string
 	Retired   bool
 	Holder    string // who holds it, "" for nobody
+	Session   string // where its session runs, "" for nowhere
 	Newest    *Head  // the newest state this computer saw, nil for none
 }
 
@@ -204,7 +239,7 @@ func (a *app) stateSetup(cmd *cobra.Command) error {
 	a.place = pl
 	class := StateAccess(cmd)
 	if class == StateRefused {
-		return fmt.Errorf("%q does not work on a workspace kept at %s; nothing was asked or changed. Run it on a workspace in a directory of this computer, and move the workspace there or back with: spo store move", commandPath(cmd), safe(pl.String()))
+		return fmt.Errorf("%q does not work on a workspace kept at %s; nothing was asked or changed. %s", commandPath(cmd), safe(pl.String()), a.elsewhereAdvice(commandPath(cmd), pl))
 	}
 	if !exists(a.configPath()) {
 		return fmt.Errorf("%s has no %s for the workspace at %s. Set this computer up for it once with: spo store attach %s --network <name>", a.workspace, configFile, safe(pl.String()), pl)
@@ -212,12 +247,50 @@ func (a *app) stateSetup(cmd *cobra.Command) error {
 	if f := cmd.Flags().Lookup("backup"); f != nil && f.Changed && commandPath(cmd) == "store verify" {
 		return nil // the backup file only
 	}
-	s, err := pl.Open(cmd.Context(), StateRequest{Write: class == StateWrites, AcceptRollback: a.acceptRollback, Note: a.note})
+	link := linkCommands[commandPath(cmd)]
+	if f := cmd.Flags().Lookup("link"); f != nil && f.Changed && commandPath(cmd) == "party rotate" {
+		link = f.Value.String() == "true"
+	}
+	s, err := pl.Open(cmd.Context(), StateRequest{Write: class == StateWrites, AcceptRollback: a.acceptRollback, Note: a.note,
+		Session: link, SessionMayBeElsewhere: a.d.Shared != nil && commandPath(cmd) == "session"})
 	if err != nil {
 		return err
 	}
 	a.state, a.stateClass = s, class
 	return nil
+}
+
+// share makes the workspace of a command that stays open one that every other
+// command and computer can write meanwhile. A nil Turns is a workspace on this
+// computer, where that is so already.
+func (a *app) share(ctx context.Context, s *session) (mailsession.Turns, func(), error) {
+	sh, ok := a.state.(SharedState)
+	if !ok || a.stateClass != StateWrites {
+		return nil, func() {}, nil
+	}
+	t, err := sh.Share(ctx, s.Sealed)
+	if err != nil {
+		return nil, nil, err
+	}
+	a.sharing = true
+	return t, func() { t.Stop(ctx) }, nil
+}
+
+// elsewhereAdvice is the next step after a command of the class StateRefused.
+func (a *app) elsewhereAdvice(path string, pl StatePlace) string {
+	at := safe(pl.String())
+	there := func(run string) string {
+		return fmt.Sprintf("It works on the workspace file itself, so bring the workspace here, run it, and move the workspace back: spo store move %s, then %s, then spo store move %s", safe(a.workspace), run, at)
+	}
+	switch path {
+	case "init":
+		return fmt.Sprintf("To use the workspace that is there on this computer: spo store attach %s --network <name>. To make a new one: run spo init with -C and another directory (and without --store or SPO_STORE), and then, there, spo store move <location>", at)
+	case "store restore":
+		return there("spo store restore <backup>") + ". Every computer then has to accept the older state once, with --accept-rollback"
+	case "store convert", "workspace migrate":
+		return there("spo " + path)
+	}
+	return there("the command")
 }
 
 func (a *app) note(s string) { fmt.Fprintln(a.d.Err, "note: "+textsafe.Text(s)) }
@@ -300,6 +373,9 @@ spo.toml, else the workspace directory itself.`,
 			default:
 				fmt.Fprintln(w, "Status: free")
 			}
+			if r.Session != "" {
+				fmt.Fprintf(w, "Session: runs at %s; other commands work beside it\n", textsafe.Text(r.Session))
+			}
 			if r.Newest != nil {
 				fmt.Fprintf(w, "Newest state this computer saw: %s\n", headLine(*r.Newest))
 			} else {
@@ -365,7 +441,7 @@ or "Newest state" of spo store location) and the state must contain it.`,
 			if exists(filepath.Join(a.workspace, WorkspaceFile)) {
 				return fmt.Errorf("%s holds a workspace of its own (%s); attach in another directory, or move this one with: spo store move %s", a.workspace, WorkspaceFile, args[0])
 			}
-			req := StateRequest{AcceptRollback: a.acceptRollback, Note: a.note}
+			req := StateRequest{AcceptRollback: a.acceptRollback, Note: a.note, Try: true}
 			if known != "" {
 				if req.Known, err = parseHead(known); err != nil {
 					return err
