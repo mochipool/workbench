@@ -33,6 +33,11 @@ Hardware wallets:
 * [Update Keystone firmware](./how-to/update-keystone-firmware.md)
 * [Update the Ledger Cardano app](./how-to/update-ledger-cardano-app.md)
 
+Working with peers:
+
+* [Collaborate with a peer](./how-to/collaborate-with-a-peer.md)
+* [Run as a service](./how-to/run-as-a-service.md)
+
 Operator workflows:
 
 * [Rotate KES keys](./how-to/rotate-kes-keys.md)

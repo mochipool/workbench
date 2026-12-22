@@ -74,6 +74,10 @@ func (d *Driver) Open(path ...string) error {
 		d.m.cursors[d.m.cursorKey()] = found
 		d.key("enter")
 	}
+	if es := d.m.entries(); d.m.screen == scMenu && len(es) > 0 && es[0].run && es[0].n == d.m.current() {
+		d.m.cursors[d.m.cursorKey()] = 0 // a group that runs by itself: its "(run ...)" line
+		d.key("enter")
+	}
 	if d.m.screen != scForm {
 		return fmt.Errorf("%v is a group, not a command", path)
 	}

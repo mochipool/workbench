@@ -112,6 +112,18 @@ type linkHelloWire struct {
 	Answers  []byte
 }
 
+type noteWire struct {
+	_    struct{} `cbor:",toarray"`
+	Text string
+}
+
+// walletStatementWire is the body of a WalletBinding and of a WalletRevoke.
+type walletStatementWire struct {
+	_         struct{} `cbor:",toarray"`
+	Statement []byte
+	Key       []byte
+}
+
 // encodeBody validates and encodes a body.
 func encodeBody(b party.Body) ([]byte, error) {
 	if err := b.Validate(); err != nil {
@@ -147,6 +159,12 @@ func encodeBody(b party.Body) ([]byte, error) {
 			w.Signatures = append(w.Signatures, proofSignatureWire{Statement: g.Statement, Key: g.Key})
 		}
 		return marshal(w)
+	case party.Note:
+		return marshal(noteWire{Text: m.Text})
+	case party.WalletBinding:
+		return marshal(walletStatementWire{Statement: m.Statement, Key: m.Key})
+	case party.WalletRevoke:
+		return marshal(walletStatementWire{Statement: m.Statement, Key: m.Key})
 	case party.Bundle:
 		w := bundleWire{Snapshot: m.Snapshot, Transactions: m.Transactions}
 		for _, a := range m.Attachments {
@@ -274,6 +292,22 @@ func decodeBody(t party.Type, raw []byte) (party.Body, error) {
 			m.Signatures = append(m.Signatures, party.ProofSignature{Statement: g.Statement, Key: g.Key})
 		}
 		body = m
+	case party.TypeNote:
+		var w noteWire
+		if err = unmarshal(raw, &w); err != nil {
+			return nil, err
+		}
+		body = party.Note{Text: w.Text}
+	case party.TypeWalletBinding, party.TypeWalletRevoke:
+		var w walletStatementWire
+		if err = unmarshal(raw, &w); err != nil {
+			return nil, err
+		}
+		if t == party.TypeWalletBinding {
+			body = party.WalletBinding{Statement: w.Statement, Key: w.Key}
+		} else {
+			body = party.WalletRevoke{Statement: w.Statement, Key: w.Key}
+		}
 	case party.TypeBundle:
 		var w bundleWire
 		if err = unmarshal(raw, &w); err != nil {

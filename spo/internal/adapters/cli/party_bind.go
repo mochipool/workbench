@@ -211,6 +211,12 @@ type walletFlags struct {
 }
 
 func (f *walletFlags) add(cmd *cobra.Command) {
+	f.addKey(cmd)
+	cmd.Flags().IntVar(&f.lifetimeDays, "lifetime-days", 0, "how long the binding is valid, 1 to 180 days (default 90)")
+}
+
+// addKey is add without what only a binding has.
+func (f *walletFlags) addKey(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.key, "key", "", "the name of a payment or stake key of this workspace, in the vault or on the hardware wallet")
 	cmd.Flags().StringVar(&f.role, "role", "payment", "the role of --key: payment or stake")
 	cmd.Flags().BoolVar(&f.print, "print", false, "print the statement for an external wallet to sign (CIP-30 signData) and keep the request for ten minutes")
@@ -218,7 +224,6 @@ func (f *walletFlags) add(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&f.imp, "import", false, "import the external wallet's answer to the request printed last")
 	cmd.Flags().StringVar(&f.sign1, "sign1", "", "with --import: the COSE_Sign1 the wallet returned, hex")
 	cmd.Flags().StringVar(&f.coseKey, "cose-key", "", "with --import: the COSE_Key the wallet returned, hex")
-	cmd.Flags().IntVar(&f.lifetimeDays, "lifetime-days", 0, "how long the binding is valid, 1 to 180 days (default 90)")
 }
 
 // mode checks that exactly one way is chosen and its flags are complete.
@@ -375,8 +380,10 @@ payload is printed for an external wallet's CIP-30 signData (not hashed), with
 the device and the dates spelled out to compare with the wallet's screen; the
 request is kept ten minutes, and --import takes the wallet's COSE_Sign1 and
 COSE_Key back and checks them strictly. A new binding replaces the old one;
-renew before it ends (spo party export warns 14 days ahead). Give it to peers with:
-spo party export FILE --binding BFILE`,
+renew before it ends (spo party export warns 14 days ahead). Give it to a party
+that will enroll you with spo party export FILE --binding BFILE, and to those
+that did already with spo party proof send. Withdraw it with: spo party proof
+revoke.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			mode, err := wf.mode()
@@ -430,7 +437,7 @@ spo party export FILE --binding BFILE`,
 						fmt.Fprintln(w, "note: this workspace has no record of the wallet key; it lives in the external wallet.")
 					}
 				}
-				fmt.Fprintf(w, "Bound this device to the wallet key %x.\n  valid  %s to %s\nGive it to the parties that enroll you: spo party export FILE --binding BFILE\n",
+				fmt.Fprintf(w, "Bound this device to the wallet key %x.\n  valid  %s to %s\nGive it to the parties that enroll you: spo party export FILE --binding BFILE\nTo the parties that enrolled you already: spo party proof send\n",
 					res.WalletKey[:], time.Unix(res.Binding.From, 0).UTC().Format(time.DateTime+" MST"), time.Unix(res.Binding.Until, 0).UTC().Format(time.DateTime+" MST"))
 				return nil
 			})

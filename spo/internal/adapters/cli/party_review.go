@@ -593,8 +593,8 @@ and only then does the key sign. If anything the review depended on changed
 since you read it (the coordinator was revoked, its scope narrowed, your own
 UTxOs changed) nothing is signed and you are told to review it again.
 
-The response is queued: carry it with spo party outbox export DIR (file) or
-it goes out by spo party connect (tailcat).`,
+The response is queued: carry it with spo outbox export DIR (file) or
+it goes out in a session (spo session, spo serve).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if yes {
@@ -689,7 +689,7 @@ func (a *app) reviewAndApprove(ctx context.Context, r *partyRun, sg multisig.Sig
 		}
 		return mapSignerErr(err)
 	}
-	fmt.Fprintf(a.d.Out, "Signed. The response to %s is queued for the coordinator: spo party outbox export DIR (file), or spo party connect (tailcat).\n", safeText(rv.Coordinator))
+	fmt.Fprintf(a.d.Out, "Signed. The response to %s is queued for the coordinator: it goes in a session (spo session, spo serve), or by file with spo outbox export DIR.\n", safeText(rv.Coordinator))
 	return nil
 }
 

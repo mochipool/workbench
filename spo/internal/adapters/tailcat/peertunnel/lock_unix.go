@@ -11,7 +11,7 @@ import (
 )
 
 // ErrInUse: another process of this workspace runs its tunnel.
-var ErrInUse = errors.New("another spo process of this workspace is using its tunnel (spo party serve, spo party connect or a running peer link): two at once would make this device unreachable. Stop the other one first")
+var ErrInUse = errors.New("another spo process of this workspace is using its tunnel (spo session, spo serve, or the older spo party serve and connect): two at once would make this device unreachable. Stop the other one first")
 
 // LockFile takes an exclusive advisory lock on the file at path, made if it is
 // not there, without waiting. The kernel drops it when the process ends. The file

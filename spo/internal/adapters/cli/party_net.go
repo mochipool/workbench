@@ -41,7 +41,7 @@ type needNetwork struct{}
 
 func (needNetwork) missing(e *Env) string {
 	if e.Mode == ModeOffline {
-		return "tailcat: offline mode has no network transport; exchange envelopes by file (spo party request export, spo party inbox import)"
+		return "tailcat: offline mode has no network transport; exchange envelopes by file (spo outbox export, spo inbox import)"
 	}
 	return ""
 }
@@ -63,6 +63,18 @@ func (r *partyRun) openSecret(ctx context.Context, ref ports.NamedRef) (*secret.
 	return v.Open(ctx, ref)
 }
 
+// serveOld says what replaces the two older commands (SPO-Xmail-IF-023).
+const serveOld = `Deprecated: use spo session, or spo serve on a machine that stays on. They carry
+everything two parties send each other, both ways, tell you whether the peer's
+device has it, and need no coordinator that is always up. This command remains only
+for a peer whose invitation, from before link cards (spo party card), is still
+in use; it carries signing requests and their answers.`
+
+// deprecated tells the operator, each time, which command is the supported one.
+func (a *app) deprecated(name string) {
+	fmt.Fprintf(a.d.Err, "NOTE: spo party %s is deprecated and stays only for invitations made before link cards. Use spo session (or spo serve) and exchange link cards: spo party card --help\n", name)
+}
+
 func (a *app) partyServeCommand() *cobra.Command {
 	var (
 		invites []string
@@ -71,8 +83,10 @@ func (a *app) partyServeCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "serve [--invite NAME]... [--outbox DIR]",
-		Short: "Coordinator: serve signing requests to signers over tailcat",
-		Long: `Listen on the tailcat port, admit only enrolled signers (an empty allow-list is
+		Short: "Deprecated, use spo session or spo serve: serve requests to signers that hold an invitation",
+		Long: serveOld + `
+
+Listen on the tailcat port, admit only enrolled signers (an empty allow-list is
 refused: tailcat would admit everyone), send each connected signer its open
 requests and take its responses in, until you stop it. A signer that connects
 says Hello; its unanswered requests are sent again with the same message id.
@@ -82,7 +96,7 @@ The server's node key and pre-shared key are sealed records, so the address is
 the same on every start. It is never printed: a signer gets it only inside an
 invitation sealed to that signer. --invite NAME writes that invitation, as a
 file, into --outbox (default: the party outbox); carry it to the signer, who
-reads it with spo party inbox import. Do that once per signer, and again if
+reads it with spo inbox import. Do that once per signer, and again if
 the port or relay settings change.
 
 A response that completes a collection does not submit anything: finish it
@@ -91,6 +105,7 @@ another process) is refused within seconds and its connections are closed.
 Needs the identity made with --tailcat. Not available in offline mode.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			a.deprecated("serve")
 			needs := append([]Need{CapTxID, needNetwork{}}, signerNeeds...)
 			return a.party(cmd, &cf, needs, func(ctx context.Context, r *partyRun) error { return r.serve(ctx, invites, outbox) })
 		},
@@ -203,7 +218,7 @@ func (r *partyRun) serve(ctx context.Context, invites []string, outboxDir string
 		if pending, err := r.node().Outbox().Pending(ctx); err != nil {
 			return stopped(err, invites)
 		} else if len(pending) > 0 {
-			return fmt.Errorf("the outbox holds %d envelope(s) that writing an invitation by file would carry away too (requests meant for tailcat would be delivered as files and never sent over it): write the invitations first, with nothing queued (spo party serve --invite NAME), then queue requests; or empty the outbox with spo party outbox export DIR", len(pending))
+			return fmt.Errorf("the outbox holds %d envelope(s) that writing an invitation by file would carry away too (requests meant for tailcat would be delivered as files and never sent over it): write the invitations first, with nothing queued (spo party serve --invite NAME), then queue requests; or empty the outbox with spo outbox export DIR", len(pending))
 		}
 		d := r.dirs("", outboxDir)
 		if err := ensureDir(d.outbox); err != nil {
@@ -311,8 +326,10 @@ func (a *app) partyConnectCommand() *cobra.Command {
 	var interactive bool
 	cmd := &cobra.Command{
 		Use:   "connect COORDINATOR [--interactive]",
-		Short: "Signer: stay connected to a coordinator over tailcat and receive its requests",
-		Long: `Dial the coordinator named COORDINATOR (an enrolled coordinator whose invitation
+		Short: "Deprecated, use spo session or spo serve: connect to a coordinator whose invitation you hold",
+		Long: serveOld + `
+
+Dial the coordinator named COORDINATOR (an enrolled coordinator whose invitation
 you imported), say Hello, send your queued responses and receive its requests
 into the same pending list spo party requests shows. The server drops an idle
 connection after 30 seconds; this reconnects with a fresh Hello and a backoff
@@ -330,6 +347,7 @@ to make a signer sign blind (SPO-Xparty-PRE-007). A request for the pool cold
 key never travels over tailcat. Not available in offline mode.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			a.deprecated("connect")
 			needs := append([]Need{needNetwork{}}, signerNeeds...)
 			return a.party(cmd, &f.chain, needs, func(ctx context.Context, r *partyRun) error { return r.connect(ctx, args[0], &f, interactive) })
 		},
@@ -374,7 +392,7 @@ func (r *partyRun) connect(ctx context.Context, coordName string, f *signerFlags
 	}
 	addr, err := r.openSecret(ctx, ports.NamedRef{Name: coord.Name, Kind: ports.TailcatAddr})
 	if errors.Is(err, ports.ErrNotFound) {
-		return fmt.Errorf("there is no invitation from %s: ask its operator for one (spo party serve --invite %s) and import the file with spo party inbox import", coordName, "NAME")
+		return fmt.Errorf("there is no invitation from %s: ask its operator for one (spo party serve --invite %s) and import the file with spo inbox import", coordName, "NAME")
 	}
 	if err != nil {
 		return err

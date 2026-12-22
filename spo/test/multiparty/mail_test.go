@@ -1,0 +1,486 @@
+package multiparty
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	appmail "github.com/mochipool/workbench/spo/internal/app/mail"
+	"github.com/mochipool/workbench/spo/internal/app/multisig"
+	"github.com/mochipool/workbench/spo/internal/app/poolops"
+	"github.com/mochipool/workbench/spo/internal/app/session"
+	"github.com/mochipool/workbench/spo/internal/domain/mail"
+	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/test/fakelink"
+	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
+)
+
+// The user journeys of the mail between two operators, over the link in memory
+// (test/fakelink) and the real stores, envelopes and replay logs.
+
+// device is one operator's running session.
+type device struct {
+	t    *testing.T
+	ws   *partyrig.Workspace
+	link *fakelink.Link
+	stop func()
+
+	mu  sync.Mutex
+	evs []session.Event
+}
+
+func deskOf(ws *partyrig.Workspace, signer multisig.Signer) multisig.Desk {
+	return multisig.Desk{Coordinator: ws.Coordinator(), Signer: &signer}
+}
+
+// join starts a session of ws, which knows the other party under name.
+func join(t *testing.T, hub *fakelink.Hub, ws, other *partyrig.Workspace, name string, handle multisig.Handler) *device {
+	t.Helper()
+	d := &device{t: t, ws: ws, link: hub.Link(ws.Identity.Fingerprint, map[string]party.Fingerprint{name: other.Identity.Fingerprint})}
+	s := &session.Session{Link: d.link, Outbox: ws.Outbox(), Handle: handle, Clock: ws.Clock, Poll: 10 * time.Millisecond,
+		Retry: func(int) time.Duration { return 20 * time.Millisecond },
+		Event: func(e session.Event) { d.mu.Lock(); d.evs = append(d.evs, e); d.mu.Unlock() }}
+	run, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- s.Run(run) }()
+	var once sync.Once
+	d.stop = func() {
+		once.Do(func() {
+			cancel()
+			if err := <-done; err != nil {
+				t.Errorf("the session of %s: %v", ws.Name, err)
+			}
+			if err := d.link.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	t.Cleanup(d.stop)
+	return d
+}
+
+func (d *device) events() []session.Event {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]session.Event(nil), d.evs...)
+}
+
+func (d *device) await(what string, ok func(session.Event) bool) session.Event {
+	d.t.Helper()
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		for _, e := range d.events() {
+			if ok(e) {
+				return e
+			}
+		}
+	}
+	d.t.Fatalf("%s: no event %q; got %+v", d.ws.Name, what, d.events())
+	return session.Event{}
+}
+
+func delivered(ty party.Type) func(session.Event) bool {
+	return func(e session.Event) bool { return e.Kind == session.Delivered && e.Item.Type == string(ty) }
+}
+
+func received(ty party.Type) func(session.Event) bool {
+	return func(e session.Event) bool {
+		return e.Kind == session.Received && e.Handled.Type == ty && !e.Handled.Refused
+	}
+}
+
+func count(evs []session.Event, ok func(session.Event) bool) int {
+	n := 0
+	for _, e := range evs {
+		if ok(e) {
+			n++
+		}
+	}
+	return n
+}
+
+func inbox(t *testing.T, ws *partyrig.Workspace) []mail.Entry {
+	t.Helper()
+	var out []mail.Entry
+	if err := ws.Store.View(ctx, func(r ports.NamedReader) error {
+		var err error
+		out, err = appmail.Entries(r)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func notes(es []mail.Entry) []string {
+	var out []string
+	for _, e := range es {
+		if e.Type == party.TypeNote {
+			out = append(out, e.Text)
+		}
+	}
+	return out
+}
+
+// status is what the operator of ws reads for the only item of that type.
+func status(t *testing.T, ws *partyrig.Workspace, to *partyrig.Workspace, name string, ty party.Type) string {
+	t.Helper()
+	items, err := ws.Outbox().All(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var routes map[party.Fingerprint]mail.Route
+	if err := ws.Store.View(ctx, func(r ports.NamedReader) error {
+		var err error
+		routes, err = appmail.Routes(r)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := ws.Clock.Now()
+	out := ""
+	for _, it := range items {
+		if it.Type == string(ty) {
+			if out != "" {
+				t.Fatalf("more than one %s", ty)
+			}
+			out = mail.Status(it.Mail(now), name, routes[to.Identity.Fingerprint], now)
+		}
+	}
+	if out == "" {
+		t.Fatalf("no %s in the outbox of %s", ty, ws.Name)
+	}
+	return out
+}
+
+func send(t *testing.T, ws *partyrig.Workspace, to, text string, ttl time.Duration) {
+	t.Helper()
+	if _, err := ws.Node().QueueMail(ctx, []string{to}, party.Note{Text: text}, ttl); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (w *world) ask() {
+	w.t.Helper()
+	if _, err := w.C.Coordinator().RequestSignatures(ctx, multisig.RequestInput{Ref: poolRef, Purpose: "register mypool"}, multisig.Transport{}); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// Journey (a): both are online. The request goes, the operator approves in
+// another command while the session runs, and the collection is assembled.
+//
+// spec: SPO-Xmail-IF-003, SPO-Xmail-INV-003, SPO-Xmail-OUT-001, SPO-Xmail-INV-005
+func TestMailBothOnlineRequestApproveAssembled(t *testing.T) {
+	w := newWorld(t, nil)
+	w.open()
+	hub := fakelink.NewHub()
+	bob := w.bobSigner()
+	c := join(t, hub, w.C, w.B, "bobparty", deskOf(w.C, w.C.Signer()).Handle)
+	b := join(t, hub, w.B, w.C, "coordinator", deskOf(w.B, bob).Handle)
+	w.ask()
+	b.await("the request", received(party.TypeSigningRequest))
+	c.await("the acknowledgement of the request", delivered(party.TypeSigningRequest))
+	if s := status(t, w.C, w.B, "bob", party.TypeSigningRequest); s != "delivered to bob's device at 2027-01-15 08:00 UTC" {
+		t.Error(s)
+	}
+	w.reviewAndApprove(bob)
+	e := c.await("the signature", received(party.TypeSigningResponse))
+	if e.Handled.Effect != "filled" || !e.Handled.Complete {
+		t.Fatalf("%+v", e.Handled)
+	}
+	b.await("the acknowledgement of the answer", delivered(party.TypeSigningResponse))
+	for _, slot := range w.collection().Slots {
+		if !slot.Filled() {
+			t.Errorf("%s is not filled", slot.Name)
+		}
+	}
+	if w.sub.count() != 0 {
+		t.Error("a session submitted a transaction")
+	}
+	res, err := w.registerPool().Run(ctx, poolops.RegisterRequest{Pool: "mypool", Payer: "pay"})
+	if err != nil || !res.Submitted {
+		t.Fatalf("the assembled registration: %+v %v", res, err)
+	}
+	if in := inbox(t, w.C); len(in) != 1 || in[0].Type != party.TypeSigningResponse || in[0].Detail != "the signature is in place" {
+		t.Errorf("%+v", in)
+	}
+}
+
+// Journey (a), the other answer: bob declines and the coordinator reads why.
+//
+// spec: SPO-Xmail-OUT-001
+func TestMailDeclinedRequestSaysSo(t *testing.T) {
+	w := newWorld(t, nil)
+	w.open()
+	hub := fakelink.NewHub()
+	bob := w.bobSigner()
+	c := join(t, hub, w.C, w.B, "bobparty", deskOf(w.C, w.C.Signer()).Handle)
+	b := join(t, hub, w.B, w.C, "coordinator", deskOf(w.B, bob).Handle)
+	w.ask()
+	e := b.await("the request", received(party.TypeSigningRequest))
+	if _, err := bob.Refuse(ctx, e.Handled.Request); err != nil {
+		t.Fatal(err)
+	}
+	c.await("the refusal", received(party.TypeSigningRefusal))
+	c.await("the acknowledgement", delivered(party.TypeSigningRequest))
+	if s := status(t, w.C, w.B, "bob", party.TypeSigningRequest); s != "declined by bob at 2027-01-15 08:00 UTC: "+party.RefuseDeclined.String() {
+		t.Error(s)
+	}
+}
+
+// Journey (b): the recipient is offline. The item waits and says since when; the
+// recipient joins, has it once, and the sender reads that it was delivered.
+//
+// spec: SPO-Xmail-INV-003, SPO-Xmail-INV-005, SPO-Xmail-OUT-001
+func TestMailWaitsForAnOfflinePeer(t *testing.T) {
+	w := newWorld(t, nil)
+	w.open()
+	w.ask()
+	if s := status(t, w.C, w.B, "bob", party.TypeSigningRequest); s != "waiting: bob has not been online yet" {
+		t.Error(s)
+	}
+	hub := fakelink.NewHub()
+	bob := w.bobSigner()
+	c := join(t, hub, w.C, w.B, "bobparty", deskOf(w.C, w.C.Signer()).Handle)
+	b := join(t, hub, w.B, w.C, "coordinator", deskOf(w.B, bob).Handle)
+	c.await("the acknowledgement", delivered(party.TypeSigningRequest))
+	b.stop()
+	c.await("bob is offline", func(e session.Event) bool { return e.Kind == session.Offline })
+
+	w.clock.Advance(3 * time.Hour)
+	send(t, w.C, "bobparty", "are you there?", mail.DefaultTTL)
+	if s := status(t, w.C, w.B, "bob", party.TypeNote); s != "waiting: bob has not been online since 2027-01-15 08:00 UTC" {
+		t.Error(s)
+	}
+	c.stop() // and the sender's program restarts too: the queue is in the store
+	c = join(t, hub, w.C, w.B, "bobparty", deskOf(w.C, w.C.Signer()).Handle)
+	b = join(t, hub, w.B, w.C, "coordinator", deskOf(w.B, bob).Handle)
+	c.await("the acknowledgement of the note", delivered(party.TypeNote))
+	if s := status(t, w.C, w.B, "bob", party.TypeNote); s != "delivered to bob's device at 2027-01-15 11:00 UTC" {
+		t.Error(s)
+	}
+	if in := inbox(t, w.B); len(in) != 2 || in[0].Type != party.TypeSigningRequest || in[1].Text != "are you there?" {
+		t.Errorf("%+v", in)
+	}
+	time.Sleep(100 * time.Millisecond) // several rounds: nothing goes twice
+	if n := count(b.events(), func(e session.Event) bool { return e.Kind == session.Received }); n != 1 {
+		t.Errorf("%d envelopes arrived in bob's second session, want 1", n)
+	}
+	if pend, err := bob.Pending(ctx); err != nil || len(pend) != 1 {
+		t.Errorf("%v %v", pend, err)
+	}
+}
+
+// Journey (c): the time to live passes. The item says that it expired, and is not
+// delivered late.
+//
+// spec: SPO-Xmail-INV-001, SPO-Xmail-INV-002, SPO-Xmail-OUT-001
+func TestMailExpiredIsShownAndNeverSent(t *testing.T) {
+	w := newWorld(t, nil)
+	hub := fakelink.NewHub()
+	c := join(t, hub, w.C, w.B, "bobparty", deskOf(w.C, w.C.Signer()).Handle)
+	send(t, w.C, "bobparty", "lunch at noon?", time.Hour)
+	w.clock.Advance(2 * time.Hour)
+	c.await("expiry", func(e session.Event) bool {
+		return e.Kind == session.Expired && e.Item.Type == string(party.TypeNote)
+	})
+	b := join(t, hub, w.B, w.C, "coordinator", deskOf(w.B, w.bobSigner()).Handle)
+	send(t, w.C, "bobparty", "dinner?", time.Hour)
+	b.await("the later note", received(party.TypeNote))
+	c.await("its acknowledgement", delivered(party.TypeNote))
+	if got := notes(inbox(t, w.B)); len(got) != 1 || got[0] != "dinner?" {
+		t.Errorf("bob has %q", got)
+	}
+	items, err := w.C.Outbox().All(ctx)
+	if err != nil || len(items) != 2 || items[0].State(w.clock.Now()) != mail.Expired || len(items[0].Envelope) != 0 {
+		t.Fatalf("%+v %v", items, err)
+	}
+	if got := mail.Status(items[0].Mail(w.clock.Now()), "bob", mail.Route{}, w.clock.Now()); got != "expired at 2027-01-15 09:00 UTC: it was not delivered to bob, and it is not sent any more" {
+		t.Error(got)
+	}
+	if !w.C.HasEvent("outbox-item-expired", "not delivered in time") {
+		t.Error("no event says that it expired")
+	}
+}
+
+// Journey (d): the connection is cut after bob's device took the note and before
+// the acknowledgement. It is sent again, and bob has it once.
+//
+// spec: SPO-Xmail-INV-004, SPO-Xmail-INV-005, SPO-Xmail-OUT-001
+func TestMailCutMidSendIsRepeatedAndTakenOnce(t *testing.T) {
+	w := newWorld(t, nil)
+	hub := fakelink.NewHub()
+	desk := deskOf(w.B, w.bobSigner())
+	first := make(chan struct{})
+	var once sync.Once
+	cut := func(ctx context.Context, rcv ports.Received) (multisig.Handled, error) {
+		h, err := desk.Handle(ctx, rcv)
+		once.Do(func() {
+			hub.Cut(w.C.Identity.Fingerprint, w.B.Identity.Fingerprint, true) // before the session answers
+			close(first)
+		})
+		return h, err
+	}
+	c := join(t, hub, w.C, w.B, "bobparty", deskOf(w.C, w.C.Signer()).Handle)
+	b := join(t, hub, w.B, w.C, "coordinator", cut)
+	send(t, w.C, "bobparty", "once", mail.DefaultTTL)
+	<-first
+	c.await("no acknowledgement", func(e session.Event) bool { return e.Kind == session.NotAcknowledged })
+	if s := status(t, w.C, w.B, "bob", party.TypeNote); !strings.HasPrefix(s, "waiting: bob's device did not acknowledge it at ") {
+		t.Error(s)
+	}
+	hub.Cut(w.C.Identity.Fingerprint, w.B.Identity.Fingerprint, false)
+	c.await("the acknowledgement", delivered(party.TypeNote))
+	b.await("the repeat", func(e session.Event) bool { return e.Kind == session.Received && e.Handled.Repeat })
+	if got := notes(inbox(t, w.B)); len(got) != 1 {
+		t.Errorf("bob has %q", got)
+	}
+}
+
+// Journey (e): a revoked party gets nothing and is not heard, over the link or
+// around it.
+//
+// spec: SPO-Xmail-SEC-002
+func TestMailRevokedPeer(t *testing.T) {
+	w := newWorld(t, nil)
+	hub := fakelink.NewHub()
+	send(t, w.C, "bobparty", "before the revocation", mail.DefaultTTL)
+	w.C.Revoke("bobparty")
+	c := join(t, hub, w.C, w.B, "bobparty", deskOf(w.C, w.C.Signer()).Handle) // a link that has not noticed yet
+	b := join(t, hub, w.B, w.C, "coordinator", deskOf(w.B, w.bobSigner()).Handle)
+	send(t, w.B, "coordinator", "let me in", mail.DefaultTTL)
+	c.await("the refusal", func(e session.Event) bool { return e.Kind == session.Received && e.Handled.Refused })
+	if in := inbox(t, w.C); len(in) != 0 {
+		t.Errorf("%+v", in)
+	}
+	if _, err := w.C.Node().QueueMail(ctx, []string{"bobparty"}, party.Note{Text: "x"}, time.Hour); err == nil {
+		t.Error("a note to a revoked party was queued")
+	}
+	time.Sleep(60 * time.Millisecond)
+	if n := count(b.events(), func(e session.Event) bool { return e.Kind == session.Received }); n != 0 || len(inbox(t, w.B)) != 0 {
+		t.Error("something was sent to a revoked party")
+	}
+	c.link.Enroll(nil) // the link reads the registry
+	c.await("the end of the connection", func(e session.Event) bool { return e.Kind == session.Offline })
+}
+
+// Journey (f): service mode. Everything a peer may send arrives while nobody is at
+// the keyboard. Nothing is approved, signed or answered, and the operator later finds
+// it all.
+//
+// spec: SPO-Xmail-SEC-003, SPO-Xmail-IF-022, SPO-Xmail-INV-005
+func TestMailServiceModeReceivesAndDecidesNothing(t *testing.T) {
+	w := newWorld(t, nil)
+	w.open()
+	w.ask()
+	send(t, w.C, "bobparty", "please look at the registration", mail.DefaultTTL)
+	if _, err := w.C.Node().AskProof(ctx, "bobparty", 0); err != nil {
+		t.Fatal(err)
+	}
+	hub := fakelink.NewHub()
+	bob := w.bobSigner()
+	c := join(t, hub, w.C, w.B, "bobparty", deskOf(w.C, w.C.Signer()).Handle)
+	b := join(t, hub, w.B, w.C, "coordinator", deskOf(w.B, bob).Handle)
+	for _, ty := range []party.Type{party.TypeSigningRequest, party.TypeNote, party.TypeProofChallenge} {
+		c.await(string(ty), delivered(ty))
+	}
+	time.Sleep(60 * time.Millisecond)
+	b.stop()
+	if n := w.B.Gate.Count(); n != 0 {
+		t.Errorf("the approval gate was asked %d times", n)
+	}
+	if items, err := w.B.Outbox().All(ctx); err != nil || len(items) != 0 {
+		t.Errorf("bob's device answered by itself: %+v %v", items, err)
+	}
+	in := inbox(t, w.B)
+	if len(in) != 3 {
+		t.Fatalf("%+v", in)
+	}
+	for _, e := range in {
+		if e.Read {
+			t.Errorf("%s is marked read and nobody read it", e.Type)
+		}
+	}
+	if pend, err := bob.Pending(ctx); err != nil || len(pend) != 1 {
+		t.Errorf("%v %v", pend, err)
+	}
+	if rq, err := w.B.Node().ProofRequests(ctx); err != nil || len(rq) != 1 {
+		t.Errorf("%v %v", rq, err)
+	}
+}
+
+// Journey (g): a text message there and back, read and unread.
+//
+// spec: SPO-Xmail-IF-001, SPO-Xmail-INV-005
+func TestMailTextRoundTrip(t *testing.T) {
+	w := newWorld(t, nil)
+	hub := fakelink.NewHub()
+	c := join(t, hub, w.C, w.B, "bobparty", deskOf(w.C, w.C.Signer()).Handle)
+	b := join(t, hub, w.B, w.C, "coordinator", deskOf(w.B, w.bobSigner()).Handle)
+	send(t, w.C, "bobparty", "Shall we retire the old relay?\nI can do it on Friday.", mail.DefaultTTL)
+	e := b.await("the note", received(party.TypeNote))
+	if e.Handled.Text != "Shall we retire the old relay?\nI can do it on Friday." {
+		t.Errorf("%q", e.Handled.Text)
+	}
+	send(t, w.B, "coordinator", "Yes, Friday.", mail.DefaultTTL)
+	c.await("the answer", received(party.TypeNote))
+	in := inbox(t, w.C)
+	if len(in) != 1 || in[0].Text != "Yes, Friday." || in[0].Read {
+		t.Fatalf("%+v", in)
+	}
+	if err := w.C.Store.Update(ctx, func(wr ports.NamedWriter) error {
+		_, err := appmail.MarkRead(wr, hex.EncodeToString(in[0].ID[:4]), true)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if in = inbox(t, w.C); !in[0].Read {
+		t.Error("still unread")
+	}
+	if len(inbox(t, w.B)) != 1 {
+		t.Error("a note had another effect")
+	}
+}
+
+// A device that cannot take something now does not acknowledge it: the sender
+// keeps it, sends the rest, and sends it again.
+//
+// spec: SPO-Xmail-INV-004
+func TestMailNotTakenIsKeptAndTheRestGoes(t *testing.T) {
+	w := newWorld(t, nil)
+	w.open()
+	w.ask()
+	send(t, w.C, "bobparty", "hello", mail.DefaultTTL)
+	hub := fakelink.NewHub()
+	bob := w.bobSigner()
+	desk := deskOf(w.B, bob)
+	var mu sync.Mutex
+	ready := false
+	c := join(t, hub, w.C, w.B, "bobparty", deskOf(w.C, w.C.Signer()).Handle)
+	b := join(t, hub, w.B, w.C, "coordinator", func(ctx context.Context, rcv ports.Received) (multisig.Handled, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		d := desk
+		if !ready {
+			d.Signer, d.NoSigner = nil, errors.New("no chain view")
+		}
+		return d.Handle(ctx, rcv)
+	})
+	c.await("the note", delivered(party.TypeNote)) // the request was queued before it
+	e := b.await("not taken", func(e session.Event) bool { return e.Kind == session.NotTaken })
+	if !errors.Is(e.Err, multisig.ErrNotNow) {
+		t.Error(e.Err)
+	}
+	if in := inbox(t, w.B); len(in) != 1 {
+		t.Errorf("%+v", in)
+	}
+	mu.Lock()
+	ready = true
+	mu.Unlock()
+	c.await("the request", delivered(party.TypeSigningRequest))
+}

@@ -195,14 +195,31 @@ func (w *Workspace) Node() multisig.Node {
 // proofKit is the real key check over this workspace's own store, with no pool
 // known by its id alone.
 func (w *Workspace) proofKit() multisig.ProofKit {
+	check := w.ProofCheck()
+	binding := func(ctx context.Context, statement, key []byte, fp party.Fingerprint, existing []party.Party, now time.Time) (party.WalletProof, error) {
+		p, _, err := check.CheckOffer(ctx, &parties.BindingEvidence{Statement: statement, Key: key}, fp, existing, now)
+		return p, err
+	}
+	return multisig.ProofKit{CheckKey: check.CheckKey, Binding: binding, Nonce: func() (n [32]byte, err error) { _, err = rand.Read(n[:]); return }}
+}
+
+// ProofCheck is the evidence check of a wallet binding.
+func (w *Workspace) ProofCheck() parties.ProofCheck {
 	idx := labels.NewIndex(w.Store.Anchor())
-	check := parties.ProofCheck{
+	return parties.ProofCheck{
 		History: func(ctx context.Context, id identity.Ref) (custody.RoleHistory, bool, error) {
 			return ports.RoleHistoryOf(ctx, idx, id)
 		},
 		PoolIDs: func(context.Context) (map[[28]byte]bool, error) { return nil, nil },
 	}
-	return multisig.ProofKit{CheckKey: check.CheckKey, Nonce: func() (n [32]byte, err error) { _, err = rand.Read(n[:]); return }}
+}
+
+// AcceptProof is the operator who confirms a wallet binding of the party with the
+// first four groups of its fingerprint.
+func (w *Workspace) AcceptProof(name string, fp party.Fingerprint, statement, key []byte) error {
+	_, err := parties.SetPeerProof{Store: w.Store, Registry: w.Registry, SetProof: w.Registry.SetProof, Clock: w.Clock, Proof: w.ProofCheck()}.
+		Run(context.Background(), name, fp.String()[:19], &parties.BindingEvidence{Statement: statement, Key: key})
+	return err
 }
 
 // Rotate replaces this workspace's identity (SPO-Xparty-IF-008) and updates

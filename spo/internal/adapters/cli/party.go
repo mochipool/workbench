@@ -110,7 +110,7 @@ All of it needs a sealed workspace.`,
 		a.partyRequestCommand(), a.partyInboxCommand(), a.partyOutboxCommand(),
 		a.partyRequestsCommand(), a.partyReviewCommand(), a.partyApproveCommand(), a.partyRefuseCommand(),
 		a.partyServeCommand(), a.partyConnectCommand(), a.partyBindCommand(),
-		a.partyChallengeCommand(), a.partyProveCommand(), a.partyCosignCommand(), a.partyCardCommand())
+		a.partyChallengeCommand(), a.partyProveCommand(), a.partyCosignCommand(), a.partyCardCommand(), a.partyProofCommand())
 	return c
 }
 
@@ -660,11 +660,10 @@ func (a *app) partyRevokeCommand() *cobra.Command {
 		Short: "Revoke an enrolled party",
 		Long: `From the moment this commits, the party's envelopes are refused, including ones
 created before. Slots of open witness collections that were assigned to it become
-unassigned; witnesses already verified are kept. A tailcat server running in
-this process stops serving its node key and closes its connections; a server in
-another process does so when it next reads the registry (within seconds).
-tailcat itself keeps the key in its allow-list until that server restarts, but
-our listener refuses it.`,
+unassigned; witnesses already verified are kept. What waits in the outbox for
+the party is dropped. A running spo session or spo serve closes its
+connections when it next reads the registry (within seconds), and takes
+nothing of it from this moment on, whatever is still connected.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.party(cmd, nil, []Need{CapClock, CapTxID, CapTxView}, func(ctx context.Context, r *partyRun) error {
@@ -688,6 +687,7 @@ our listener refuses it.`,
 					}
 					return err
 				}
+				refreshLinks(ctx)
 				fmt.Fprintf(a.d.Out, "Revoked %s (%s). Its envelopes are refused from now on.\n", p.Name, p.Fingerprint)
 				return nil
 			})

@@ -262,6 +262,13 @@ func (uc Enroll) Run(ctx context.Context, req EnrollRequest) (party.Party, error
 			if _, err := peerproof.CheckClaim(p.Proof.WalletKey, p.Fingerprint, append(existing, p)); err != nil {
 				return err
 			}
+			rv, err := ReadRevokes(w)
+			if err != nil {
+				return err
+			}
+			if err := rv.Check(*p.Proof); err != nil {
+				return err
+			}
 		}
 		if err := uc.Registry.Put(w, p); err != nil {
 			return err

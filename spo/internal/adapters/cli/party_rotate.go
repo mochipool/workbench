@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cobra"
 
@@ -30,17 +31,22 @@ first four groups of the new fingerprint that you read out to them over a separa
 
 func (a *app) partyRotateCommand() *cobra.Command {
 	var label string
-	var yes bool
+	var yes, overLink bool
 	cmd := &cobra.Command{
-		Use:   "rotate [--label TEXT] [--yes]",
+		Use:   "rotate [--label TEXT] [--link] [--yes]",
 		Short: "Replace this workspace's party identity and announce the new one to the enrolled parties",
 		Long: rotateWarning + `
 
-Carry the announcements to your peers with: spo party outbox export DIR (a file for each
-peer; over tailcat a rotated party cannot connect until the peer has accepted the rotation).
+With --link, the announcements are handed to every peer that is online within a minute, over the
+peer link, BEFORE the identity is replaced. That is the only time the link can carry them: a peer
+knows this device by its old identity until it accepts the new one, and refuses the connection
+of an identity it does not know. Agree on a time with your peers and have them in spo session or
+spo serve. Not beside a session of this workspace: stop it first.
+
+Whoever was not online needs a file: spo outbox export DIR writes one for each such peer.
 Each peer runs: spo party rotation list, then spo party rotation accept NAME.
 
-The announcements are sealed and kept for 7 days (spo party outbox export DIR --resend-rotation writes
+The announcements are sealed and kept for 7 days (spo outbox export DIR --resend-rotation writes
 them again, for a file that was lost). After 7 days they cannot be made again, because the old private key is
 gone: a peer that never got one must enroll your new identity from scratch. Do not rotate again before every
 peer has accepted the first rotation: a peer that has not would not know the second identity either.
@@ -50,7 +56,11 @@ by the old key. Make a new identity (spo party init in a workspace without one) 
 peer enroll it from scratch: spo party enroll.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error {
+			needs := []Need{CapClock}
+			if overLink {
+				needs = append(needs, needNetwork{})
+			}
+			return a.party(cmd, nil, needs, func(ctx context.Context, r *partyRun) (err error) {
 				l, err := r.kit().Kit.Local(ctx)
 				if err != nil {
 					if strings.Contains(err.Error(), "no party identity") {
@@ -75,8 +85,26 @@ peer enroll it from scratch: spo party enroll.`,
 				if err != nil {
 					return err
 				}
+				var deliver func(context.Context, []ports.SealedAnnouncement) map[party.MessageID]bool
+				if overLink {
+					link, err := r.startLink(ctx, nil)
+					if err != nil {
+						return fmt.Errorf("not rotated, the identity is unchanged: %w", err)
+					}
+					// The link speaks for the old identity: it ends with it.
+					var once sync.Once
+					var closeErr error
+					end := func() error { once.Do(func() { closeErr = link.Close() }); return closeErr }
+					defer func() { err = errors.Join(err, end()) }()
+					deliver = func(ctx context.Context, as []ports.SealedAnnouncement) map[party.MessageID]bool {
+						fmt.Fprintf(w, "Announcing it to %d peer(s) over the peer link, up to %s:\n", len(as), rotationWait)
+						got := r.deliverAnnouncements(ctx, link, as)
+						_ = end()
+						return got
+					}
+				}
 				var unbound bool
-				done, err := r.node().RotateIdentity(ctx, label, func(w ports.NamedWriter, old, _ party.Fingerprint) error {
+				done, err := r.node().RotateDelivering(ctx, label, deliver, func(w ports.NamedWriter, old, _ party.Fingerprint) error {
 					var err error
 					unbound, _, err = self.OnRotated(w, old)
 					return err
@@ -85,6 +113,9 @@ peer enroll it from scratch: spo party enroll.`,
 					return err
 				}
 				fmt.Fprintf(w, "Rotated.\n  old fingerprint  %s\n  new fingerprint  %s\n", done.Old, done.New)
+				if len(done.Delivered) > 0 {
+					fmt.Fprintf(w, "  announced to the device of: %s\n", strings.Join(quoteAll(done.Delivered), ", "))
+				}
 				fmt.Fprintf(w, "  announcements sealed for %d peer(s): %s\n", len(done.Announced), strings.Join(quoteAll(done.Announced), ", "))
 				if done.Dropped > 0 || done.ClosedRequests > 0 || done.VoidedSlots > 0 {
 					fmt.Fprintf(w, "  dropped %d queued envelope(s), closed %d request(s) waiting for you, voided %d outstanding request(s) of your collections: they must be requested again\n",
@@ -100,12 +131,16 @@ peer enroll it from scratch: spo party enroll.`,
 					fmt.Fprintf(w, "  the wallet binding named the old device and is dropped. Bind this device again (one wallet signature): spo party bind,\n"+
 						"  then give the binding to your peers with spo party export FILE --binding BFILE\n")
 				}
-				fmt.Fprintf(w, "\nRead the FIRST FOUR groups of the new fingerprint to each peer over a separate channel. They type them to accept.\nCarry the announcements with: spo party outbox export DIR\n")
+				fmt.Fprintf(w, "\nRead the FIRST FOUR groups of the new fingerprint to each peer over a separate channel. They type them to accept.\n")
+				if len(done.Announced) > 0 {
+					fmt.Fprintln(w, "Carry the announcements with: spo outbox export DIR")
+				}
 				return nil
 			})
 		},
 	}
 	cmd.Flags().StringVar(&label, "label", "", "the label peers see for the new identity (default: the old label)")
+	cmd.Flags().BoolVar(&overLink, "link", false, "first hand the announcement to the peers that are online, over the peer link")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask whether to replace the identity")
 	return cmd
 }
@@ -238,6 +273,7 @@ device.`,
 				}
 				revokeLive(res.Retired)
 				allowLive(res.Party)
+				refreshLinks(ctx)
 				fmt.Fprintf(w, "Accepted. %s is now the identity %s.\n  the old identity %s is revoked: its envelopes are refused from now on\n",
 					strconv.Quote(res.Party.Name), res.Party.Fingerprint, res.Retired.Fingerprint)
 				if carry {

@@ -169,6 +169,9 @@ func TestAllMessageTypesRoundTrip(t *testing.T) {
 		party.ProofAnswer{Nonce: [32]byte{1}, IsScript: true, Wallet: [28]byte{2}, Address: make([]byte, 29), Script: []byte{0x82, 0, 0},
 			Signatures: []party.ProofSignature{{Statement: []byte{1}, Key: []byte{2}}, {Statement: []byte{3}, Key: []byte{4}}}},
 		party.ProofAnswer{Nonce: [32]byte{1}, IsScript: true, Wallet: [28]byte{2}},
+		party.Note{Text: "two\nlines"},
+		party.WalletBinding{Statement: []byte{1}, Key: []byte{2}},
+		party.WalletRevoke{Statement: []byte{1}, Key: []byte{2}},
 	}
 	for _, in := range bodies {
 		env, _, err := Seal(a, b.Identity(), in, t0, t0.Add(time.Minute), det(1))

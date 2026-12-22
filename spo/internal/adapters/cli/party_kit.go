@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/proofkey"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
 // PartyKit is the multi-party stack as the composition root builds it
@@ -24,6 +25,9 @@ type PartyKit struct {
 	// SetScope changes the scope recorded for a party inside the Update the
 	// caller runs (partystore.Registry.SetScope).
 	SetScope func(w ports.NamedWriter, name string, scope party.Scope) (party.Party, error)
+	// SetProof replaces or clears the wallet proof recorded for a party
+	// (partystore.Registry.SetProof).
+	SetProof func(w ports.NamedWriter, name string, r *party.WalletProof) (party.Party, error)
 	Replay   ports.ReplayLog
 	// Signing is the use case that signs this device's wallet proofs, built over
 	// this workspace's vault and the attached device with the clock and the role-history source given
@@ -130,8 +134,35 @@ type TailcatClient interface {
 // live connections and stops serving its node key at once. A server started in
 // another process notices the change when it next reads the registry.
 var live struct {
-	mu sync.Mutex
-	s  map[TailcatServer]struct{}
+	mu    sync.Mutex
+	s     map[TailcatServer]struct{}
+	links map[*peerport.Link]struct{} // by address: a Link may not be comparable
+}
+
+// registerLink notes a running peer link, for refreshLinks.
+func registerLink(l peerport.Link) (unregister func()) {
+	live.mu.Lock()
+	if live.links == nil {
+		live.links = map[*peerport.Link]struct{}{}
+	}
+	live.links[&l] = struct{}{}
+	live.mu.Unlock()
+	return func() { live.mu.Lock(); delete(live.links, &l); live.mu.Unlock() }
+}
+
+// refreshLinks makes the peer links of this process read the registry now, after
+// a change of it was committed: when it returns, the connections of a revoked
+// party are closed. A link of another process reads it within seconds by itself.
+func refreshLinks(ctx context.Context) {
+	live.mu.Lock()
+	var ls []peerport.Link
+	for l := range live.links {
+		ls = append(ls, *l)
+	}
+	live.mu.Unlock()
+	for _, l := range ls {
+		_ = l.Refresh(ctx) // it reports its own faults, and tries again by itself
+	}
 }
 
 func registerLive(s TailcatServer) (unregister func()) {

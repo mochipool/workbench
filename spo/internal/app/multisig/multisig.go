@@ -159,6 +159,26 @@ type Handled struct {
 	Complete bool
 	// Request is the stored request a signer now holds, or answered again.
 	Request party.MessageID
+	// Later: the refusal is about this device (a full replay log, too many open
+	// requests of the sender, a clock that is behind), not about the envelope. A transport with
+	// an acknowledgement does not give one, so the sender's device keeps the
+	// envelope and tries again (SPO-Xmail-INV-004).
+	Later bool
+	// Repeat: the envelope was accepted before and came again, as it does when the
+	// connection ended before its sender had the acknowledgement. It had no effect
+	// and needs none.
+	Repeat bool
+	// Message is the id of the envelope, once its signature verified; the inbox
+	// lists it by this. Only Desk.Handle sets it.
+	Message party.MessageID
+	// Text is the text of a note, the peer's own words: untrusted.
+	Text string
+}
+
+// notNow reports a refusal that may be otherwise later: no room here, or a clock
+// here that is behind the sender's.
+func notNow(err error) bool {
+	return errors.Is(err, party.ErrFromFuture) || errors.Is(err, ports.ErrReplayFull) || errors.Is(err, ErrQuota) || errors.Is(err, ErrRotationQueueFull)
 }
 
 // Outward is the one response a sender gets for a refusal: nothing
@@ -217,7 +237,7 @@ func (n Node) loadParties(r ports.NamedReader) (func(party.Fingerprint) (party.P
 // cannot push a security event out (SPO-Xparty-INV-023).
 func (n Node) refusalEvent(ctx context.Context, local ports.EnvelopeOpener, err error, via ports.TransportKind) (Handled, error) {
 	reason, sender, known := local.Audit(err)
-	h := Handled{Refused: true, Reason: reason, Sender: sender, HasSender: known}
+	h := Handled{Refused: true, Reason: reason, Sender: sender, HasSender: known, Later: notNow(err), Repeat: errors.Is(err, ports.ErrReplay)}
 	ev := eventOf(n.Clock.Now(), "envelope-refused", "", 0, [32]byte{})
 	ev.Reason, ev.Detail = reason, "via "+via.String()
 	if known {

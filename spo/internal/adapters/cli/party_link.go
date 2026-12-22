@@ -135,7 +135,9 @@ The whole exchange, with three files:
 A card file holds its maker's identity document too, so enroll takes it, and
 imports the card in the same step. Parties that are enrolled already, with an
 invitation of an earlier version for one, need only the cards: export, import,
-on each side. Such an invitation keeps working with spo party connect.
+on each side. Then meet with spo session on both devices.
+
+Such an invitation keeps working with the older spo party connect.
 
 Both identities must have been made with --tailcat.`,
 	}
@@ -266,7 +268,7 @@ last is refused.`,
 				return err
 			}
 			if _, _, ok := peerlink.SplitCard(raw); !ok {
-				return fmt.Errorf("%s: %w (an identity document is enrolled with: spo party enroll; an invitation is read with: spo party inbox import)", args[0], peerlink.ErrNotCard)
+				return fmt.Errorf("%s: %w (an identity document is enrolled with: spo party enroll; an invitation is read with: spo inbox import)", args[0], peerlink.ErrNotCard)
 			}
 			return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error { return r.importCard(ctx, raw) })
 		},

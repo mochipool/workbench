@@ -40,9 +40,9 @@ type Binding struct {
 type State struct {
 	Binding  *Binding
 	Prepared *proofsign.Prepared
-	// NotBefore is the latest revoke not-before this device made, per device, of
-	// a record of an earlier version: this version makes no revoke. The entry of
-	// this device still keeps the next binding later than its revoke.
+	// NotBefore is the latest revoke not-before made here, per device (Revoke, or
+	// a record of an earlier version). The entry of this device keeps its next
+	// binding later than its revoke.
 	NotBefore map[party.Fingerprint]int64
 	// Foreign is a stored binding that verifies, but for another device than
 	// this one (a record written before a rotation cleared it): it is not this

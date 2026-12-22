@@ -282,6 +282,11 @@ func Authorise(sender Party, t Type, c Concern) error {
 		// for a challenge this machine sent to that same party
 		// (SPO-Xparty-INV-101). Neither gives authority.
 	case TypeLinkCard, TypeLinkHello:
+	case TypeNote, TypeWalletBinding, TypeWalletRevoke:
+		// Any enrolled, active party may write a note, offer a newer binding of its
+		// own device and deliver a wallet-signed revoke. A note is only shown, an
+		// offered binding waits for the operator, and a revoke only takes trust
+		// away (SPO-Xmail-SEC-003).
 	case TypeBundle:
 		if !sender.HasRole(RoleMachine) {
 			return fmt.Errorf("%w: not a machine party", ErrNotAuthorised)

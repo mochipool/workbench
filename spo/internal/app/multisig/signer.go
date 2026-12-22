@@ -285,7 +285,7 @@ func (s Signer) authorise(st signerState, slotTime func(uint64) (time.Time, erro
 			return ErrQuota
 		}
 		return nil
-	case party.CollectionClosed, party.ProofChallenge, party.ProofAnswer:
+	case party.CollectionClosed, party.ProofChallenge, party.ProofAnswer, party.Note, party.WalletBinding, party.WalletRevoke:
 		return nil
 	case party.RotationAnnouncement:
 		return s.authoriseRotation(s.Clock.Now(), sender, m)
@@ -365,8 +365,8 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 		}
 		return Handled{}, err
 	}
-	if isProof(body) {
-		return s.handleProof(ctx, o, body, via, now, s.rejectEffect)
+	if isCommon(body) {
+		return s.handleCommon(ctx, o, body, via, now)
 	}
 	h := Handled{Type: o.Type(), Sender: o.Sender().Fingerprint, HasSender: true}
 	switch m := body.(type) {
@@ -410,7 +410,7 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 			if (m.Outcome == party.OutcomeSubmitted || m.Outcome == party.OutcomeQueued) && !named {
 				return &refusal{errors.New("the submitted transaction id is not the body hash of any request of that collection")}
 			}
-			if err := s.Replay.Record(w, o.Sender().Fingerprint, o.ID(), o.Expires(), now); err != nil {
+			if err := s.accept(w, o, now, "the collection ended: "+string(m.Outcome)); err != nil {
 				return err
 			}
 			for i := range st.Requests {
@@ -422,7 +422,7 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 			if err := writeJSON(w, signerRef, st); err != nil {
 				return err
 			}
-			if err := settleCollection(w, coll); err != nil { // nothing more to send for it
+			if err := settleCollection(w, coll, now); err != nil { // nothing more to send for it
 				return err
 			}
 			ev := eventOf(now, "collection-closed", coll, 0, [32]byte{})
@@ -430,18 +430,12 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 			return appendEvent(w, ev)
 		})
 		h.Effect = "closed"
-	case party.RotationAnnouncement:
-		err = s.Store.Update(ctx, func(w ports.NamedWriter) error {
-			var err error
-			h, err = s.onRotation(w, o, m, via, now)
-			return err
-		})
 	case party.Invite:
 		if s.OnInvite == nil {
-			return s.rejectEffect(ctx, o, errors.New("this signer takes no invitations"), now)
+			return s.refuse(ctx, o, errors.New("this signer takes no invitations"), now)
 		}
 		err = s.Store.Update(ctx, func(w ports.NamedWriter) error {
-			if err := s.Replay.Record(w, o.Sender().Fingerprint, o.ID(), o.Expires(), now); err != nil {
+			if err := s.accept(w, o, now, "an invitation of the older transport: spo party connect"); err != nil {
 				return err
 			}
 			if err := s.OnInvite(w, o.Sender(), m); err != nil {
@@ -455,24 +449,12 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 	}
 	var rf *refusal
 	if errors.As(err, &rf) {
-		return s.rejectEffect(ctx, o, rf.err, now)
+		return s.refuse(ctx, o, rf.err, now)
 	}
 	if errors.Is(err, ports.ErrReplay) || errors.Is(err, ports.ErrReplayFull) {
-		return s.rejectEffect(ctx, o, err, now)
+		return s.refuse(ctx, o, err, now)
 	}
 	return h, err
-}
-
-// rejectEffect records a refusal found after the envelope was admitted
-// (a replay recorded by a concurrent Handle, a full replay log, a collection
-// that was never asked about). The sender is authenticated: a security event.
-func (s Signer) rejectEffect(ctx context.Context, o ports.OpenedEnvelope, why error, now time.Time) (Handled, error) {
-	ev := eventOf(now, "message-refused", "", 0, [32]byte{})
-	ev.Peer, ev.Reason, ev.Detail = o.Sender().Fingerprint.String(), why.Error(), string(o.Type())
-	if err := s.Store.Update(ctx, func(w ports.NamedWriter) error { return appendRefusal(w, ev) }); err != nil {
-		return Handled{}, err
-	}
-	return Handled{Type: o.Type(), Sender: o.Sender().Fingerprint, HasSender: true, Refused: true, Reason: why.Error()}, nil
 }
 
 // resend queues the stored response of an answered request again
@@ -482,9 +464,10 @@ func (s Signer) resend(ctx context.Context, sealer party.Fingerprint, o ports.Op
 	if err != nil {
 		return Handled{}, err
 	}
+	cold := s.coldAnswer(ctx, *q)
 	err = s.Store.Update(ctx, func(w ports.NamedWriter) error {
 		if err := s.enqueue(w, now, sealer, OutItem{ID: q.ResponseID, To: q.From, Type: responseType(*q), Collection: q.Collection, Slot: q.Slot,
-			Expires: q.Expires, Envelope: q.Response}); err != nil {
+			Expires: q.Expires, Envelope: q.Response, ColdKey: cold}); err != nil {
 			return err
 		}
 		ev := eventOf(now, "response-resent", q.Collection, q.Slot, [32]byte{})
@@ -492,6 +475,34 @@ func (s Signer) resend(ctx context.Context, sealer party.Fingerprint, o ports.Op
 		return appendEvent(w, ev)
 	})
 	return Handled{Type: party.TypeSigningRequest, Sender: o.Sender().Fingerprint, HasSender: true, Effect: "response-resent", Request: id}, err
+}
+
+// coldAnswer reports an answer that holds a signature of a cold key: one named
+// cold by the request, or one whose recorded roles have a cold one. No network
+// carries it, as none carries the request (SPO-Xparty-PRE-004, PRE-006). It fails
+// closed: a history that cannot be read counts as cold. A refusal holds no
+// signature and may travel.
+//
+// spec: SPO-Xmail-SEC-001
+func (s Signer) coldAnswer(ctx context.Context, q storedRequest) bool {
+	switch {
+	case q.State == reqRefused:
+		return false
+	case custody.Role(q.Role).IsCold():
+		return true
+	case s.History == nil:
+		return false
+	}
+	b, err := hex.DecodeString(q.KeyHash)
+	if err != nil {
+		return true
+	}
+	id, err := identity.NewRef(identity.KindKeyHash, b)
+	if err != nil {
+		return true
+	}
+	h, known, err := s.History(ctx, id)
+	return err != nil || (known && h.HasColdRole())
 }
 
 func responseType(q storedRequest) string {
@@ -745,7 +756,7 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 		}
 	}
 	err := s.Store.Update(ctx, func(w ports.NamedWriter) error {
-		if err := s.Replay.Record(w, o.Sender().Fingerprint, o.ID(), o.Expires(), now); err != nil {
+		if err := s.accept(w, o, now, detailOf(h)); err != nil {
 			return err
 		}
 		st, err := readSigner(w)
@@ -780,7 +791,7 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 			Slot: q.Slot, Expires: q.Expires, Envelope: env})
 	})
 	if errors.Is(err, ports.ErrReplay) || errors.Is(err, ports.ErrReplayFull) {
-		return s.rejectEffect(ctx, o, err, now)
+		return s.refuse(ctx, o, err, now)
 	}
 	return h, err
 }
@@ -1185,6 +1196,7 @@ func (s Signer) Approve(ctx context.Context, a Approval) (Handled, error) {
 	// envelope: nothing is stored or queued, an event says why
 	// (SPO-Xparty-INV-038).
 	var dropped error
+	cold := s.coldAnswer(ctx, q)
 	err = s.Store.Update(ctx, func(w ports.NamedWriter) error {
 		st, err := readSigner(w)
 		if err != nil {
@@ -1218,7 +1230,7 @@ func (s Signer) Approve(ctx context.Context, a Approval) (Handled, error) {
 			return err
 		}
 		return s.enqueue(w, now, sealedBy, OutItem{ID: hexMsg(rid), To: q.From, Type: string(party.TypeSigningResponse), Collection: q.Collection,
-			Slot: q.Slot, Expires: q.Expires, Envelope: env})
+			Slot: q.Slot, Expires: q.Expires, Envelope: env, ColdKey: cold})
 	})
 	if err != nil {
 		return Handled{}, err

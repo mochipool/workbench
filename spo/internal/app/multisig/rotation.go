@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/mochipool/workbench/spo/internal/app/parties"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/peerproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -105,8 +106,8 @@ func (n Node) onRotation(w ports.NamedWriter, o ports.OpenedEnvelope, m party.Ro
 		return h, &refusal{err}
 	}
 	st.Rotations = append(st.Rotations, pendingRotation{ID: hexMsg(o.ID()), From: from, Statement: m.Statement, ReceivedAt: now.Unix(), Via: via.String()})
-	if err := n.Replay.Record(w, o.Sender().Fingerprint, o.ID(), o.Expires(), now); err != nil {
-		return h, &refusal{err}
+	if err := n.accept(w, o, now, "a new identity: nothing changes until you confirm it"); err != nil {
+		return h, err
 	}
 	if err := writeJSON(w, signerRef, st); err != nil {
 		return h, err
@@ -256,6 +257,13 @@ func (n Node) AcceptRotation(ctx context.Context, name string, a party.RotationA
 			if _, err := peerproof.CheckClaim(next.Proof.WalletKey, next.Fingerprint, after); err != nil {
 				return err
 			}
+			rv, err := parties.ReadRevokes(w)
+			if err != nil {
+				return err
+			}
+			if err := rv.Check(*next.Proof); err != nil {
+				return err
+			}
 		}
 		if err := n.Parties.Rotate(w, old.Fingerprint, retired, next); err != nil {
 			return err
@@ -376,7 +384,8 @@ const (
 type RotationDone struct {
 	Old, New  party.Fingerprint
 	Document  []byte
-	Announced []string // local names of the peers that got an announcement
+	Announced []string // local names of the peers whose announcement waits in the outbox
+	Delivered []string // local names of the peers whose device has it already
 	// Dropped is what the outbox held and is gone; ClosedRequests the requests
 	// waiting for a decision that are closed; VoidedSlots the requests of the
 	// collections this machine coordinates that must be made again.
@@ -405,6 +414,20 @@ type RotationDone struct {
 // binding of this device follows the rotation this way (ownproof.OnRotated: it
 // names the old device, so it is dropped).
 func (n Node) RotateIdentity(ctx context.Context, label string, hooks ...func(w ports.NamedWriter, old, next party.Fingerprint) error) (RotationDone, error) {
+	return n.RotateDelivering(ctx, label, nil, hooks...)
+}
+
+// RotateDelivering is RotateIdentity with a chance to hand the announcements over
+// while this machine still has the old identity: the peer link knows this device
+// by that identity, so afterwards it cannot carry them. deliver returns the ids of
+// those that the recipient's device acknowledged; nil delivers none. It runs outside
+// the transaction. Should the rotation fail after it, a peer holds an announcement
+// of an identity that does not exist; it waits for a confirmation nobody can give,
+// and the next announcement replaces it.
+//
+// spec: SPO-Xmail-IF-005
+func (n Node) RotateDelivering(ctx context.Context, label string, deliver func(context.Context, []ports.SealedAnnouncement) map[party.MessageID]bool,
+	hooks ...func(w ports.NamedWriter, old, next party.Fingerprint) error) (RotationDone, error) {
 	now := n.Clock.Now()
 	var peers []party.Party
 	if err := n.Store.View(ctx, func(r ports.NamedReader) error {
@@ -427,6 +450,10 @@ func (n Node) RotateIdentity(ctx context.Context, label string, hooks ...func(w 
 	}
 	defer g.Keys.Destroy()
 	done := RotationDone{Old: g.Old, New: g.Identity.Fingerprint(), Document: g.Document}
+	acked := map[party.MessageID]bool{}
+	if deliver != nil {
+		acked = deliver(ctx, g.Announcements)
+	}
 	err = n.Store.Update(ctx, func(w ports.NamedWriter) error {
 		cur, err := w.Get(localDocRef)
 		if err != nil {
@@ -475,21 +502,33 @@ func (n Node) RotateIdentity(ctx context.Context, label string, hooks ...func(w 
 		if err != nil {
 			return err
 		}
+		kept := []OutItem{} // what is done stays listed; nothing of it is sent
 		for _, it := range old {
-			if !it.Delivered {
+			switch {
+			case !it.Delivered && !it.Expired:
 				done.Dropped++
+			case it.Type != string(party.TypeRotation):
+				kept = append(kept, it)
 			}
 		}
 		var items []OutItem
 		for _, a := range g.Announcements {
-			items = append(items, OutItem{ID: hexMsg(a.ID), To: hexFP(a.To), Type: string(party.TypeRotation), From: hexFP(g.Old), Expires: a.Expires.Unix(), Envelope: a.Envelope})
+			it := OutItem{ID: hexMsg(a.ID), To: hexFP(a.To), Type: string(party.TypeRotation), From: hexFP(g.Old), Expires: a.Expires.Unix(), Envelope: a.Envelope}
+			if acked[a.ID] {
+				it.Sent, it.Delivered, it.AckedAt = true, true, now.Unix()
+			}
+			items = append(items, it)
 			for _, p := range peers {
 				if p.Fingerprint == a.To {
+					if acked[a.ID] {
+						done.Delivered = append(done.Delivered, p.Name)
+						continue
+					}
 					done.Announced = append(done.Announced, p.Name)
 				}
 			}
 		}
-		if err := writeJSON(w, outboxRef, []OutItem{}); err != nil {
+		if err := writeJSON(w, outboxRef, kept); err != nil {
 			return err
 		}
 		if err := n.enqueueRotation(w, now, g.Old, items...); err != nil {
@@ -529,7 +568,7 @@ func undeliveredRotations(r ports.NamedReader, now time.Time) error {
 	if n == 0 {
 		return nil
 	}
-	return fmt.Errorf("%w: %d announcement(s) wait in the outbox. Deliver them first: spo party outbox export DIR (files), or spo party serve (tailcat). Rotating again now would replace the identity they were sealed by, and every peer that has not received them could never accept either rotation. The announcements are valid for %d days from the rotation; after that they cannot be made again (the old private key is gone) and the peers that missed them must enroll this identity from scratch",
+	return fmt.Errorf("%w: %d announcement(s) wait in the outbox. Deliver them first, by file: spo outbox export DIR. (The peer link cannot carry them after the rotation: a peer that has not accepted it still knows the replaced identity. spo party rotate --link sends them over the link before the identity changes.) Rotating again now would replace the identity they were sealed by, and every peer that has not received them could never accept either rotation. The announcements are valid for %d days from the rotation; after that they cannot be made again (the old private key is gone) and the peers that missed them must enroll this identity from scratch",
 		ErrRotationUndelivered, n, int(RotationAnnouncementLifetime/(24*time.Hour)))
 }
 

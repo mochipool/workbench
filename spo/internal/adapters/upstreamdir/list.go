@@ -52,6 +52,8 @@ var notUpstream = map[ports.Kind]bool{
 	ports.MultisigEvents: true, ports.MultisigCollection: true, ports.MultisigSubmitted: true,
 	ports.OwnProof:              true,
 	ports.PeerProofs:            true,
+	ports.MailInbox:             true,
+	ports.MailRoutes:            true,
 	ports.RetiredRelayList:      true,
 	ports.RetiredRelayAddr:      true,
 	ports.UpstreamEncryptedSKey: false,

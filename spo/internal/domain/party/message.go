@@ -31,13 +31,20 @@ const (
 	// SEC-202).
 	TypeLinkCard  Type = "LinkCard"
 	TypeLinkHello Type = "LinkHello"
+	// TypeNote is a plain-text message (SPO-Xmail-IF-001). TypeWalletBinding and
+	// TypeWalletRevoke renew and withdraw the wallet proof given at enrolment
+	// (SPO-Xmail-IF-010, IF-011).
+	TypeNote          Type = "Note"
+	TypeWalletBinding Type = "WalletBinding"
+	TypeWalletRevoke  Type = "WalletRevoke"
 )
 
 // Types lists every message type.
 func Types() []Type {
 	return []Type{TypeSigningRequest, TypeSigningResponse, TypeSigningRefusal,
 		TypeCollectionClosed, TypeInvite, TypeHello, TypeBundle, TypeRotation,
-		TypeProofChallenge, TypeProofAnswer, TypeLinkCard, TypeLinkHello}
+		TypeProofChallenge, TypeProofAnswer, TypeLinkCard, TypeLinkHello,
+		TypeNote, TypeWalletBinding, TypeWalletRevoke}
 }
 
 // Valid reports whether t is a known type.

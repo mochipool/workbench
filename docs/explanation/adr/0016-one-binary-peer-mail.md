@@ -50,7 +50,7 @@ Two of these are new as named contexts. Today **Mail** is spread over `app/multi
 
 **Delivery is direct, peer to peer.** A sealed envelope (ADR 0005, unchanged) travels straight from the sender's device to the recipient's device over a tailcat tunnel. Nothing in between can read it, and nothing in between stores it.
 
-**The sender's outbox is the queue.** An envelope stays in the outbox until the recipient acknowledges it or it expires. Expiry is the one already in the item. An expired item is dropped and the operator is told. The limits of ADR 0005 stay: 7 days for a signing request and never past the transaction's own time to live, 30 days for anything else.
+**The sender's outbox is the queue.** An envelope stays in the outbox until the recipient acknowledges it or it expires. Expiry is the one already in the item. An expired item is not sent any more; it stays listed as expired and the operator is told. (First written as "is dropped"; see the design as built.) The limits of ADR 0005 stay: 7 days for a signing request and never past the transaction's own time to live, 30 days for anything else.
 
 **Acknowledged delivery.** Today a network send is marked delivered after one successful write, except signing requests. With no relay to hold mail, every envelope type stays in the outbox until the recipient's device answers with a signed-for acknowledgement of that envelope's hash. A repeat is harmless: the replay log already refuses it or re-answers it.
 
@@ -65,6 +65,21 @@ Two of these are new as named contexts. Today **Mail** is spread over `app/multi
 **A better shape than a relay, deferred: a holder peer.** A group may want mail to move between two peers who never overlap. The answer that keeps "no centralisation" and "one binary" is that any peer in service mode may *hold* sealed envelopes addressed to another member of its own party registry, and hand them over when that member connects. It is the same binary, it is chosen by the group, it is one of them, and it can read nothing it holds. This is not built in the first stage. It is tracked as its own issue and needs its own short design (quotas, who may hold for whom, and what the holder learns).
 
 **The cold-key rule stands.** A pool cold key never signs over a network transport (ADR 0005). A carried file stays the only path. "Work entirely remotely" therefore excludes cold-key signing by design. This is a correction to the instructions, and it is deliberate.
+
+#### Mail design as built
+
+Built 2026-12-22 (issues #35 and #46; [Xmail](../../../spec/extensions/Xmail.md)).
+
+* **Where it is.** `domain/mail` holds the states, the limits and the exact words of a status. `app/mail` holds the inbox and when each peer was last online. `app/session` is the loop, over `ports/peerport` only. The outbox stays in `app/multisig`, where the requests and answers are queued in the same transaction as their effect, and `multisig.Desk` takes every envelope of either role.
+* **An expired item is kept as expired**, for 30 days, and never sent. This corrects the first text above.
+* **The acknowledgement** is the one of the link (decision 4): it means that the recipient's device committed the envelope, or refused it for good. A device that cannot take it now declines, and the sender keeps it.
+* **Order.** One item at a time for each peer, in queue order. One that is not acknowledged holds back only later items of its own type, so a request that a signer cannot take now does not hold up a message.
+* **A session cannot sign.** It gets a signer directory without signing operations and a gate that always refuses. Approval is a separate command, beside the session.
+* **Rotation** is the one message that cannot wait for a session: after it the peer does not know this device. `party rotate --link` hands it over first.
+* **Wallet revoke** is applied on arrival, because the wallet's signature is its authority and it only removes trust. A newer binding needs the typed fingerprint again.
+* **`party serve` and `party connect`** are deprecated and kept for invitations made before link cards.
+* **Not built.** The holder peer. Bundles: the envelope type exists, and no use case makes or takes one. A revoke signed by the device instead of the wallet. A TUI view of peers and mail that updates while a command runs. A command that takes an item out of the outbox.
+* **Not confirmed on separate machines** (issue #44): all of it ran in one process, over a local DERP server at most.
 
 ### 4. Peer link: one engine, symmetric peers
 
@@ -88,7 +103,7 @@ Built 2026-12-22 (issue #34; requirements 201 to 205 of [Xpeerlink](../../../spe
 * **Who dials.** Both may. The lower fingerprint dials at once and the other after 10 s, so one address in either direction is enough. Crossing connections: both sides keep the one the lower fingerprint dialled; from one dialler, the newest. "Newest wins" alone does not converge when two connections cross. The strict rule "only the lower dials" was rejected: it fails when only the other side can get through or holds an address.
 * **Admission** is the three layers above, with a Hello from **both** sides, each naming both node keys of the tunnel. All pairs that enrolled each other share the listener's one pre-shared key, as before; it admits nobody.
 * **Acknowledgement.** The recipient's link returns the envelope's hash on the authenticated connection once its handler is done. It is not itself signed (decision 3 says "signed-for"): the two signed Hellos bind the connection, and nothing consumes a proof for third parties.
-* **Stack.** Built on `adapters/tailcat/stream`: `ports/peerport` (the port), `domain/peerlink` (the session rules), `adapters/peerlink` (the protocol, over any `streamport`), `adapters/tailcat/peertunnel` (engines and keys), `app/peerlink` (cards, Hellos, roster), `test/fakelink`. `tailcat.Server` and `Client` are **not deleted yet**: `party serve` and `party connect` run on them until the mail commands (issue #35) replace both. The three exclude each other by a lock.
+* **Stack.** Built on `adapters/tailcat/stream`: `ports/peerport` (the port), `domain/peerlink` (the session rules), `adapters/peerlink` (the protocol, over any `streamport`), `adapters/tailcat/peertunnel` (engines and keys), `app/peerlink` (cards, Hellos, roster), `test/fakelink`. `tailcat.Server` and `Client` are **not deleted yet**: the deprecated `party serve` and `party connect` run on them, for old invitations. The three exclude each other by a lock.
 * **Costs and limits.** One engine for each peer dialled (its UDP sockets and memory; not measured). Revoking a party rebuilds the listener, which briefly ends the inbound connections of the others. After an unclean restart of one side the pair can take up to 45 s to notice.
 * **Not confirmed on separate machines** (issue #44): everything above was run in one process over a loopback DERP server. In particular NAT traversal, public or private DERP servers, several engines of one host behind one NAT, sleep and address changes, and long idle periods.
 

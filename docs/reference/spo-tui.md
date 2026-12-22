@@ -69,7 +69,7 @@ The passphrase, and the password of upstream-encrypted keys, are asked in the sa
 
 * It has no workflow of its own and no command the CLI lacks.
 * It does not open the workspace to draw a screen, and keeps nothing between commands.
-* It runs one command at a time, in the foreground.
+* It runs one command at a time, in the foreground. So `session` can be started from the menu and shows its lines until `esc`, but you cannot approve, read the inbox or write a message beside it in the same TUI: use a second terminal. `inbox`, `outbox` and `message` are ordinary menu entries. There is no live view of peers and mail yet.
 * It does not offer file-descriptor options as numbers, and does not read the passphrase from `--passphrase-fd`.
 * It keeps no cache beyond the session's name list (see above), and nothing of it is written anywhere.
 * It has no mouse support, no themes and no configuration file.
