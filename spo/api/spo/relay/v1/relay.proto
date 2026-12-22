@@ -1,0 +1,33 @@
+// What a member asks a group's own relay (`spo relay check`). It is served on the
+// relay's one TLS port, after an HTTP upgrade and the proof of a tunnel key.
+//
+// The packets of the tunnels are not here: they are the tunnel library's protocol.
+syntax = "proto3";
+
+package spo.relay.v1;
+
+option go_package = "github.com/mochipool/workbench/spo/internal/adapters/grpcwire/relayv1";
+
+// Challenge is the first message of a connection, from the relay.
+message Challenge {
+  bytes key = 1; // a public X25519 key that the relay made when it started
+}
+
+// Proof answers it. The relay closes the connection, without a word, when the key is
+// not admitted or the box does not open.
+message Proof {
+  bytes key = 1; // the public tunnel key asked about
+  // The secret of this TLS connection (an exporter, RFC 8446 section 7.5), in a box
+  // from that key to the relay's: only who holds the private key can make it, and
+  // only for this connection.
+  bytes box = 2;
+}
+
+service Relay {
+  // Check is answered to an admitted key only, so that an answer is the answer.
+  rpc Check(CheckRequest) returns (CheckResponse);
+}
+
+message CheckRequest {}
+
+message CheckResponse {}
