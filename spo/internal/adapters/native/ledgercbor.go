@@ -55,7 +55,10 @@ func definiteItem(out, in []byte, depth int) ([]byte, []byte, error) {
 	}
 	var err error
 	if in[0] == 0x9f || in[0] == 0xbf {
-		major, n := in[0]>>5, uint64(0)
+		major, n := byte(4), uint64(0)
+		if in[0] == 0xbf {
+			major = 5
+		}
 		var body []byte
 		for in = in[1:]; ; n++ {
 			if len(in) > 0 && in[0] == 0xff {
@@ -103,6 +106,25 @@ func definiteItem(out, in []byte, depth int) ([]byte, []byte, error) {
 	return out, in, nil
 }
 
+// cborHead writes the head of an item: for the lengths above, for orderedMap, and
+// for a key file that is written straight into guarded memory.
+func cborHead(b []byte, major byte, n uint64) []byte {
+	m := major << 5
+	switch {
+	case n < 24:
+		return append(b, m|byte(n))
+	case n < 1<<8:
+		return append(b, m|24, byte(n))
+	case n < 1<<16:
+		return append(b, m|25, byte(n>>8), byte(n))
+	case n < 1<<32:
+		return append(b, m|26, byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
+	default:
+		return append(b, m|27, byte(n>>56), byte(n>>48), byte(n>>40), byte(n>>32),
+			byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
+	}
+}
+
 // orderedMap is a map whose entries are written in the order given, which
 // gouroboros has no type for: cardano-cli does not write a transaction body by
 // ascending key, and metadata keeps the order of its file.
@@ -122,6 +144,16 @@ func (m orderedMap) MarshalCBOR() ([]byte, error) {
 		}
 	}
 	return out, nil
+}
+
+// rawSet is the ledger's set (tag 258) of items that are encoded already. Their
+// bytes are kept: a parameter change carries indefinite-length cost models.
+func rawSet(items [][]byte) cbor.Set {
+	s := make(cbor.Set, len(items))
+	for i, b := range items {
+		s[i] = cbor.RawMessage(b)
+	}
+	return s
 }
 
 var errNotCanonical = errors.New("not in the canonical encoding (a non-minimal integer, an unsorted or repeated set or map entry, or an indefinite-length item): refusing to display what may not be what it carries")

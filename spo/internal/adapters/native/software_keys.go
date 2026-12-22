@@ -93,7 +93,7 @@ func randomEd25519(vType, vDesc, sType, sDesc string) (ports.KeyPair, error) {
 // string of key, directly into guarded memory. The bytes are those envelope()
 // renders (compared in the tests).
 func secretEnvelope(typ, desc string, key []byte) (*secret.Buffer, error) {
-	head := cborBytesHead(len(key))
+	head := cborHead(nil, 2, uint64(len(key)))
 	prefix := "{\n    \"type\": \"" + typ + "\",\n    \"description\": \"" + desc + "\",\n    \"cborHex\": \""
 	const suffix = "\"\n}\n"
 	n := len(prefix) + 2*(len(head)+len(key)) + len(suffix)
@@ -104,18 +104,6 @@ func secretEnvelope(typ, desc string, key []byte) (*secret.Buffer, error) {
 		copy(b[o:], suffix)
 		return nil
 	})
-}
-
-// cborBytesHead is the CBOR head of a byte string of n bytes (n < 65536).
-func cborBytesHead(n int) []byte {
-	switch {
-	case n < 24:
-		return []byte{0x40 | byte(n)}
-	case n < 256:
-		return []byte{0x58, byte(n)}
-	default:
-		return []byte{0x59, byte(n >> 8), byte(n)}
-	}
 }
 
 // GenerateMnemonic implements ports.MnemonicGenerator: 256 bits of entropy

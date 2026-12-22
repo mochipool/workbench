@@ -326,16 +326,4 @@ func decodeAction(raw []byte) (governance.Action, error) {
 	return a, err
 }
 
-// encodeProposals writes the proposal-procedure set of body key 20: tag 258
-// over the proposals in the order given (the ledger's ordered set keeps the
-// order; the oracle compares both orders of two files).
-func encodeProposals(b []byte, props [][]byte) []byte {
-	b = cborTag(b, 258)
-	b = cborArray(b, len(props))
-	for _, p := range props {
-		b = append(b, p...)
-	}
-	return b
-}
-
 var _ ports.ActionFileBuilder = Ledger{}

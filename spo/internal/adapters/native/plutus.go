@@ -1,10 +1,10 @@
 package native
 
 import (
-	"bytes"
-	"errors"
 	"fmt"
-	"sort"
+
+	"github.com/blinklabs-io/gouroboros/cbor"
+	"github.com/blinklabs-io/gouroboros/ledger/common"
 
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 )
@@ -23,12 +23,11 @@ import (
 // different byte of the redeemers, or a cost model of another network, gives
 // another hash and the transaction is refused by the ledger.
 
-// plutusParts are the encodings BuildBody splices into the body.
+// plutusParts are what BuildBody puts into the body and the witness set.
 type plutusParts struct {
 	collateral []byte // value of key 13
 	dataHash   [32]byte
-	witnessSet []byte // the whole witness set map
-	redeemers  []byte
+	witnessSet orderedMap
 }
 
 func encodePlutus(p *txbuild.PlutusAttachment) (plutusParts, error) {
@@ -36,60 +35,29 @@ func encodePlutus(p *txbuild.PlutusAttachment) (plutusParts, error) {
 	if err := p.Validate(); err != nil {
 		return out, err
 	}
-	ins := append(p.Collateral[:0:0], p.Collateral...)
-	sort.Slice(ins, func(i, j int) bool {
-		if c := bytes.Compare(ins[i].TxID[:], ins[j].TxID[:]); c != 0 {
-			return c < 0
-		}
-		return ins[i].Index < ins[j].Index
-	})
-	for i := 1; i < len(ins); i++ {
-		if ins[i].TxID == ins[i-1].TxID && ins[i].Index == ins[i-1].Index {
-			return out, errors.New("a collateral input appears twice")
-		}
+	var err error
+	if out.collateral, err = encodeInputs(p.Collateral); err != nil {
+		return out, fmt.Errorf("the collateral: %w", err)
 	}
-	var col []byte
-	col = cborTag(col, 258)
-	col = cborArray(col, len(ins))
-	for _, in := range ins {
-		col = cborArray(col, 2)
-		col = cborBytes(col, in.TxID[:])
-		col = cborUint(col, uint64(in.Index))
-	}
-	out.collateral = col
-
-	var red []byte
-	red = cborMap(red, len(p.Redeemers))
+	red := orderedMap{}
 	for _, r := range p.Redeemers {
-		red = cborArray(red, 2)
-		red = cborUint(red, uint64(r.Tag))
-		red = cborUint(red, uint64(r.Index))
-		red = cborArray(red, 2)
-		red = append(red, r.Data...)
-		red = cborArray(red, 2)
-		red = cborUint(red, r.Units.Mem)
-		red = cborUint(red, r.Units.Steps)
+		red = append(red, mapEntry{
+			common.RedeemerKey{Tag: common.RedeemerTag(r.Tag), Index: r.Index},
+			// The data keeps its bytes: they are what the script's file says.
+			[]any{cbor.RawMessage(r.Data), []uint64{r.Units.Mem, r.Units.Steps}},
+		})
 	}
-	out.redeemers = red
-
-	var views []byte
-	views = cborMap(views, 1)
-	views = cborUint(views, uint64(p.Script.Language)-1) // PlutusV3 is language 2
-	views = cborArray(views, len(p.CostModel))
-	for _, v := range p.CostModel {
-		views = gInt(views, v)
+	redeemers, err := cbor.Encode(red)
+	if err != nil {
+		return out, err
 	}
-	out.dataHash = blake256(append(append([]byte(nil), red...), views...))
-
-	var ws []byte
-	ws = cborMap(ws, 2)
-	ws = cborUint(ws, 7)
-	ws = cborTag(ws, 258)
-	ws = cborArray(ws, 1)
-	ws = cborBytes(ws, p.Script.Bytes)
-	ws = cborUint(ws, 5)
-	ws = append(ws, red...)
-	out.witnessSet = ws
+	lang := uint(p.Script.Language) - 1 // PlutusV3 is language 2
+	views, err := common.EncodeLangViews(map[uint]struct{}{lang: {}}, map[uint][]int64{lang: p.CostModel})
+	if err != nil {
+		return out, err
+	}
+	out.dataHash = blake256(append(append([]byte(nil), redeemers...), views...))
+	out.witnessSet = orderedMap{{7, cbor.Set{p.Script.Bytes}}, {5, cbor.RawMessage(redeemers)}}
 	return out, nil
 }
 
@@ -101,10 +69,3 @@ func ScriptDataHash(p *txbuild.PlutusAttachment) ([32]byte, error) {
 }
 
 var errPlutusAndMint = fmt.Errorf("a transaction with a Plutus script and a mint field is not built")
-
-func gInt(b []byte, v int64) []byte {
-	if v >= 0 {
-		return cborUint(b, uint64(v))
-	}
-	return cborHead(b, 1, uint64(-(v + 1)))
-}

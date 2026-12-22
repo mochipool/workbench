@@ -124,28 +124,4 @@ func encodeOpCert(oc *bursa.OperationalCertificate) ([]byte, error) {
 	return cbor.Encode([]any{[]any{oc.KesVkey, oc.IssueNumber, oc.KesPeriod, oc.ColdSignature}, oc.ColdVkey})
 }
 
-// The CBOR heads below serve the transaction builder (tx.go, metadata.go,
-// plutus.go) only: ADR 0019, remaining phase.
-
-func cborUint(b []byte, n uint64) []byte { return cborHead(b, 0, n) }
-
-func cborBytes(b []byte, p []byte) []byte { return append(cborHead(b, 2, uint64(len(p))), p...) }
-
-func cborHead(b []byte, major byte, n uint64) []byte {
-	m := major << 5
-	switch {
-	case n < 24:
-		return append(b, m|byte(n))
-	case n < 1<<8:
-		return append(b, m|24, byte(n))
-	case n < 1<<16:
-		return append(b, m|25, byte(n>>8), byte(n))
-	case n < 1<<32:
-		return append(b, m|26, byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
-	default:
-		return append(b, m|27, byte(n>>56), byte(n>>48), byte(n>>40), byte(n>>32),
-			byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
-	}
-}
-
 var _ ports.OpCertIssuer = VaultSigner{}
