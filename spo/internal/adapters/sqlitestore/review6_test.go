@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/mochipool/workbench/spo/internal/platform/seal"
 )
 
 // R6-F1: a WAL that appears while Restore copies and verifies the backup must
@@ -25,11 +23,6 @@ func TestR6RestoreWindowLeavesOldWALBesideNewDB(t *testing.T) {
 	t.Cleanup(func() { beforeUnlock = old })
 	beforeUnlock = func() {
 		beforeUnlock = nil
-		ro, err := open(path, credential{kind: seal.SlotPassphrase, buf: pwT(t)}, true, OpenOptions{})
-		if err != nil {
-			t.Error(err)
-			return
-		}
 		w, err := Open(path, pwT(t))
 		if err != nil {
 			t.Error(err)
@@ -38,8 +31,18 @@ func TestR6RestoreWindowLeavesOldWALBesideNewDB(t *testing.T) {
 		for i := 0; i < 3; i++ {
 			put(t, w, counter, "later")
 		}
+		// a writer folds its log when it closes, so only a killed one leaves it: put
+		// back the files as they were before the close
+		killed := map[string][]byte{}
+		for _, x := range []string{"", "-wal", "-shm", ".head"} {
+			killed[x] = readAll(t, path+x)
+		}
 		w.Close()
-		ro.Close()
+		for x, b := range killed {
+			if err := os.WriteFile(path+x, b, 0o600); err != nil {
+				t.Error(err)
+			}
+		}
 		if !hasWAL(path) {
 			t.Error("the window did not leave a committed WAL")
 		}

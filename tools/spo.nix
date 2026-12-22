@@ -89,11 +89,11 @@ let
     src = lib.cleanSource ../spo;
     vendorHash = "sha256-jqMr5gPMn2F9dDHwauH1CsRwCT70HfK3bsE8WPUBgFw=";
     env.CGO_ENABLED = 0;
-    # `spo` opens workspaces. The block producer's start-up helper `spo-node-keys`
-    # (ADR 0011 decision 2), the only plaintext writer of a signing key, is its own
-    # package (`nodeKeys` below), so a producer host installs it without `spo`.
-    # The checks below prove from the import graphs that `spo` holds no plaintext
-    # writer and that the helper holds no way to open a workspace.
+    # One program. It holds the block producer's start-up helper too (`spo node-keys`,
+    # ADR 0011 decision 2 and its amendment "One binary"), the only plaintext writer of
+    # a signing key. The checks below prove from the import graphs that the command
+    # tree holds no plaintext writer and that the helper's package holds no way to
+    # open a workspace; internal/archtest proves that main runs the helper first.
     subPackages = [ "cmd/spo" ];
     tags = releaseTags;
     ldflags = [ "-s" "-w" "-X main.version=${version}" ];
@@ -108,7 +108,10 @@ let
     # (domain/walletproof testdata/check_vectors.py, standard
     # library only). SPO_REQUIRE_PYTHON makes a missing interpreter a failure
     # here, where the tests otherwise skip when it is absent.
-    nativeCheckInputs = [ pkgs.openssh pkgs.python3 ];
+    #
+    # strace shows what `spo node-keys` touches (cmd/spo TestNodeKeysTouchesNoWorkspace,
+    # which skips where strace does not work).
+    nativeCheckInputs = [ pkgs.openssh pkgs.python3 ] ++ lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.strace;
     checkPhase = ''
       runHook preCheck
       export HOME=$TMPDIR
@@ -138,22 +141,29 @@ let
         echo "the release build contains the test-only plain store"
         exit 1
       fi
-      # The node-delivery exception: the workspace-opening binary holds no
-      # plaintext writer, and the start-up helper holds no way to open a
-      # workspace (no sealed store, no slot or key-wrapping code, no factor
-      # source). A package that is not in the build cannot be linked.
-      go list -deps ./cmd/spo-node-keys > helper-deps.txt
-      if grep -e '/internal/adapters/nodefiles' release-deps.txt tagged-deps.txt; then
-        echo "the workspace-opening binary contains the plaintext writer of the start-up helper"
-        exit 1
-      fi
-      if grep -e '/internal/adapters/sqlitestore' -e '/internal/platform/seal' -e '/internal/adapters/fido2cli' -e '/internal/adapters/cli' -e '/internal/adapters/partystore' -e 'modernc.org/sqlite' helper-deps.txt || grep -x 'github.com/mochipool/workbench/spo/internal/adapters/native' helper-deps.txt; then
+      # The node-delivery exception: the command tree holds no plaintext writer, and
+      # the start-up helper's package holds no way to open a workspace (no sealed
+      # store, no slot or key-wrapping code, no factor source). internal/archtest
+      # checks the same and more: who imports the helper, and that main runs it first.
+      go list -deps ./cmd/spo/nodekeys > helper-deps.txt
+      for tags in "$release" plainlayout; do
+        go list -tags "$tags" -f '{{join .Imports "\n"}}' ./cmd/spo \
+          | grep '^github.com/mochipool/workbench/spo/' | grep -v '/cmd/spo/nodekeys$' \
+          | xargs go list -tags "$tags" -deps > tree-deps.txt
+        grep -q '/internal/adapters/cli$' tree-deps.txt \
+          || { echo "the dependencies of the command tree lack the command tree: the check below proves nothing"; exit 1; }
+        if grep -e '/internal/adapters/nodefiles' -e '/cmd/spo/nodekeys' tree-deps.txt; then
+          echo "the command tree contains the plaintext writer of the start-up helper"
+          exit 1
+        fi
+      done
+      if grep -e '/internal/adapters/sqlitestore' -e '/internal/platform/seal' -e '/internal/adapters/fido2cli' -e '/internal/adapters/cli' -e '/internal/adapters/partystore' -e '/internal/app/' -e 'modernc.org/sqlite' helper-deps.txt || grep -x 'github.com/mochipool/workbench/spo/internal/adapters/native' helper-deps.txt; then
         echo "the start-up helper contains code that opens a workspace"
         exit 1
       fi
       grep -q '/internal/adapters/nodefiles' helper-deps.txt \
         || { echo "the start-up helper no longer contains its writer: the checks above prove nothing"; exit 1; }
-      rm helper-deps.txt
+      rm helper-deps.txt tree-deps.txt
       grep -q '/internal/adapters/upstreamdir' release-deps.txt \
         || { echo "the release build lacks the read-only upstream reader"; exit 1; }
       grep -q '/test/plainstore' tagged-deps.txt \
@@ -193,6 +203,17 @@ let
         echo "the release binary has key protect or unprotect"
         exit 1
       fi
+      # The start-up helper answers as the first argument only.
+      usage=$("$spo" node-keys 2>&1 || true)
+      echo "$usage" | grep -q 'usage: spo node-keys deliver' || { echo "spo node-keys has no usage text"; exit 1; }
+      if "$spo" node-keys --version >/dev/null 2>&1; then
+        echo "spo node-keys accepted an unknown command"
+        exit 1
+      fi
+      if "$spo" -C "$TMPDIR" node-keys deliver >/dev/null 2>&1; then
+        echo "spo runs node-keys behind a global flag"
+        exit 1
+      fi
       if "$spo" workspace export "$TMPDIR/x" --plaintext >/dev/null 2>&1; then
         echo "the release binary has workspace export --plaintext"
         exit 1
@@ -206,40 +227,10 @@ let
     };
   };
 
-  # The start-up helper alone: no `spo`, no toolchain manifest, no external tool.
-  nodeKeys = buildGoModule {
-    pname = "spo-node-keys";
-    inherit version;
-    src = lib.cleanSource ../spo;
-    vendorHash = "sha256-jqMr5gPMn2F9dDHwauH1CsRwCT70HfK3bsE8WPUBgFw=";
-    env.CGO_ENABLED = 0;
-    subPackages = [ "cmd/spo-node-keys" ];
-    ldflags = [ "-s" "-w" ];
-    doCheck = false; # `unwrapped` runs every test of the module
-    doInstallCheck = true;
-    installCheckPhase = ''
-      runHook preInstallCheck
-      [ -x "$out/bin/spo-node-keys" ] || { echo "spo-node-keys is not installed"; exit 1; }
-      [ ! -e "$out/bin/spo" ] || { echo "the helper package holds spo"; exit 1; }
-      helper_usage=$("$out/bin/spo-node-keys" 2>&1 || true)
-      echo "$helper_usage" | grep -q 'usage: spo-node-keys deliver' || { echo "spo-node-keys has no usage text"; exit 1; }
-      if "$out/bin/spo-node-keys" --version >/dev/null 2>&1; then
-        echo "spo-node-keys accepted an unknown command"
-        exit 1
-      fi
-      runHook postInstallCheck
-    '';
-    meta = {
-      description = "Block producer start-up helper: decrypts a spo node export into a ramfs directory";
-      license = lib.licenses.gpl3Only;
-      mainProgram = "spo-node-keys";
-    };
-  };
-
   # Cross-compiles for the other platforms, which needs no machine of theirs:
   # linux and darwin must build and vet; Windows is not supported, and there the
-  # two commands must build to the stub that refuses to start
-  # (cmd/*/unsupported.go). Nothing is run, so this says nothing about how the
+  # command must build to the stub that refuses to start
+  # (cmd/spo/unsupported.go). Nothing is run, so this says nothing about how the
   # darwin binary behaves.
   cross = unwrapped.overrideAttrs (_: {
     pname = "spo-cross";
@@ -258,14 +249,12 @@ let
         # untagged: tailscale.com's test helpers do not compile under the tags
         GOOS=darwin GOARCH=$arch go vet ./...
         echo "stub windows/$arch"
-        GOOS=windows GOARCH=$arch go build -tags "$release" ./cmd/spo ./cmd/spo-node-keys
-        for cmd in spo spo-node-keys; do
-          GOOS=windows GOARCH=$arch go list -deps -tags "$release" ./cmd/$cmd > deps.txt
-          if [ "$(grep -c '^github.com/mochipool/workbench/spo/' deps.txt)" != 1 ]; then
-            echo "$cmd for windows links more than the refusal"
-            exit 1
-          fi
-        done
+        GOOS=windows GOARCH=$arch go build -tags "$release" ./cmd/spo
+        GOOS=windows GOARCH=$arch go list -deps -tags "$release" ./cmd/spo > deps.txt
+        if [ "$(grep -c '^github.com/mochipool/workbench/spo/' deps.txt)" != 1 ]; then
+          echo "spo for windows links more than the refusal"
+          exit 1
+        fi
       done
       runHook postBuild
     '';
@@ -363,7 +352,7 @@ let
   package = pkgs.runCommand "spo-${version}"
     {
       nativeBuildInputs = [ pkgs.makeWrapper ];
-      passthru = { inherit toolchain unwrapped parity taggedNoBinary nodeKeys cross; tests = unwrapped; };
+      passthru = { inherit toolchain unwrapped parity taggedNoBinary cross; tests = unwrapped; };
       meta = unwrapped.meta // {
         description = "Stake pool operations from one binary, with sealed keys and multi-party signing";
         platforms = lib.platforms.unix;

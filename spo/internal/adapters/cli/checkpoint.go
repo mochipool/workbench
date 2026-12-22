@@ -62,7 +62,7 @@ func (a *app) signer() (ports.SignatureFactor, error) {
 	if sf, ok := a.d.Factors.(ports.SignatureFactor); ok && a.d.Factors != nil {
 		return sf, nil
 	}
-	return nil, errors.New("this binary has no FIDO2 signing support (the libfido2 tools fido2-token, fido2-cred and fido2-assert must be in the toolchain manifest): nothing was asked")
+	return nil, errors.New("this binary has no FIDO2 signing support (the libfido2 tools fido2-token, fido2-cred and fido2-assert must be in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
 }
 
 // checkpointFlags are the flags that name the checkpoint authenticator.

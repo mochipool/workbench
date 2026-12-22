@@ -262,15 +262,17 @@ type builtInHost struct{ file, setting string }
 // host here is a decision: it needs a setting that replaces it and a row in
 // docs/reference/hosts.md, which this test compares with the list.
 var builtInHosts = map[string]builtInHost{
-	"api.koios.rest":        {presetsFile, "[koios] url"},
-	"preprod.koios.rest":    {presetsFile, "[koios] url"},
-	"preview.koios.rest":    {presetsFile, "[koios] url"},
-	"api.handle.me":         {presetsFile, "[handles] url"},
-	"preprod.api.handle.me": {presetsFile, "[handles] url"},
-	"preview.api.handle.me": {presetsFile, "[handles] url"},
-	"uptime.live":           {presetsFile, "[koios] parameters_url"},
-	"ipfs.io":               {"internal/adapters/config/config.go", "[ipfs] gateway"},
-	"tokens.cardano.org":    {"internal/adapters/tokenregistry/tokenregistry.go", "[registry] url"},
+	"api.koios.rest":                 {presetsFile, "[koios] url"},
+	"preprod.koios.rest":             {presetsFile, "[koios] url"},
+	"preview.koios.rest":             {presetsFile, "[koios] url"},
+	"api.projectcatalyst.io":         {presetsFile, "[catalyst] url"},
+	"api.testnet.projectcatalyst.io": {presetsFile, "[catalyst] url"},
+	"api.handle.me":                  {presetsFile, "[handles] url"},
+	"preprod.api.handle.me":          {presetsFile, "[handles] url"},
+	"preview.api.handle.me":          {presetsFile, "[handles] url"},
+	"uptime.live":                    {presetsFile, "[koios] parameters_url"},
+	"ipfs.io":                        {"internal/adapters/config/config.go", "[ipfs] gateway"},
+	"tokens.cardano.org":             {"internal/adapters/tokenregistry/tokenregistry.go", "[registry] url"},
 	// named, never contacted: no preset uses it
 	"metadata.cardano-testnet.iohkdev.io": {"internal/adapters/tokenregistry/tokenregistry.go", "[registry] url"},
 }

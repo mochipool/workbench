@@ -28,6 +28,9 @@ type Preset struct {
 	// HandleURL is the ADA Handle API root (SPO-Cconf-INV-006, the
 	// adahandleAPI column of the endpoint table).
 	HandleURL string
+	// CatalystURL is the Catalyst API root (SPO-Cconf-INV-006, the
+	// catalystAPI column); empty where upstream has none.
+	CatalystURL string
 }
 
 // spec: SPO-Cconf-INV-004, SPO-Cconf-INV-006, SPO-Cconf-INV-011
@@ -36,12 +39,14 @@ var presets = map[string]Preset{
 		Name: "mainnet", Magic: "mainnet", AddressPrefix: "addr", ByronToShelleyEpochs: 208,
 		KoiosURL:           "https://api.koios.rest/api/v1",
 		HandleURL:          "https://api.handle.me",
+		CatalystURL:        "https://api.projectcatalyst.io/api/v1",
 		LightParametersURL: "https://uptime.live/data/cardano/parms/mainnet-parameters.json",
 	},
 	"preprod": {
 		Name: "preprod", Magic: "1", AddressPrefix: "addr_test", ByronToShelleyEpochs: 4,
 		KoiosURL:           "https://preprod.koios.rest/api/v1",
 		HandleURL:          "https://preprod.api.handle.me",
+		CatalystURL:        "https://api.testnet.projectcatalyst.io/api/v1",
 		LightParametersURL: "https://uptime.live/data/cardano/parms/preprod-parameters.json",
 	},
 	"preview": {

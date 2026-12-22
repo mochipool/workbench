@@ -30,7 +30,7 @@ const (
 // contextOf maps every package of the module. A new package must be added here:
 // that is the moment to decide which context it is of.
 var contextOf = map[string]ctx{
-	"cmd/spo": driving, "cmd/spo-node-keys": poolOps,
+	"cmd/spo": driving, "cmd/spo/nodekeys": poolOps,
 	"internal/adapters/cli": driving, "internal/adapters/tui": driving,
 	"internal/archtest": platformCx,
 
@@ -84,7 +84,7 @@ var contextOf = map[string]ctx{
 	"internal/adapters/native/n2c/n2ctest": chainAcc, "internal/adapters/offline": chainAcc, "internal/adapters/genesisfile": chainAcc,
 	"internal/adapters/adahandle": chainAcc, "internal/adapters/httpfetch": chainAcc, "internal/adapters/tokenregistry": chainAcc,
 	"internal/adapters/tickerlist": chainAcc,
-	"internal/adapters/cip100":     poolOps, "internal/adapters/transferfile": poolOps, "internal/adapters/qrcode": poolOps, "internal/adapters/nodeage": poolOps,
+	"internal/adapters/cip100":     poolOps, "internal/adapters/catalystapi": poolOps, "internal/adapters/transferfile": poolOps, "internal/adapters/qrcode": poolOps, "internal/adapters/nodeage": poolOps,
 	"internal/adapters/nodefiles": poolOps, "internal/adapters/native/hotkeys": poolOps,
 	"internal/adapters/partystore": collab, "internal/adapters/envelope": collab, "internal/adapters/filebag": mailCtx,
 	"internal/adapters/peerlink": peerLink, "internal/adapters/tailcat": peerLink, "internal/adapters/tailcat/admit": peerLink,

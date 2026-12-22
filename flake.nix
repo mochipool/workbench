@@ -234,8 +234,9 @@
           doctor = wb.doctor;
           workbench = wb.workbench;
           spo = wb.spoBin;
-          # The block producer's start-up helper, installable without `spo`.
-          spo-node-keys = wb.spoBin.nodeKeys;
+          # The same program without the toolchain manifest and the Cardano tools it
+          # names: enough for a block producer, which runs `spo node-keys` only.
+          spo-unwrapped = wb.spoBin.unwrapped;
           spo-scripts-mainnet = (wb.spo.mkCommon { overrides.network = "Mainnet"; }).derivation;
           spo-scripts-testnet = (wb.spo.mkCommon { overrides.network = "PreProd"; }).derivation;
           # Re-exports for convenience (built by upstream flakes / IOG cache)
@@ -270,7 +271,6 @@
           workbench-tests = wb.workbench.tests;
           # Go reference implementation: vet and unit tests (no haskell toolchain).
           spo-tests = wb.spoBin.unwrapped;
-          spo-node-keys = wb.spoBin.nodeKeys;
           # spo cross-compiles for linux and darwin, and refuses on Windows.
           spo-cross = wb.spoBin.cross;
           # Differential tests of spo against the pinned upstream scripts.
