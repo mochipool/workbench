@@ -127,14 +127,16 @@ let
         ownRoot+=(--)
       fi
       # One test walks the module's files and takes vendor/ (which buildGoModule
-      # adds) for the module's own code: it runs below, with vendor/ moved away.
+      # adds) for the module's own code: it runs below, with vendor/ renamed to a
+      # dot directory, which that test skips. (A rename in the same directory:
+      # vendor/ is read-only, so it cannot be moved to another one.)
       "''${ownRoot[@]}" go test -timeout 60m -skip '^TestOnlyTestsUseCheapKeyDerivation$' ./...
       go test -c -o "$TMPDIR/archtest.test" ./internal/archtest/
-      mv vendor "$TMPDIR/vendor-aside"
+      mv vendor .vendor-aside
       (cd internal/archtest && GOFLAGS=-mod=mod "$TMPDIR/archtest.test" \
         -test.run '^TestOnlyTestsUseCheapKeyDerivation$' -test.v) | tee cheapkdf.log
       grep -q -e '--- PASS: TestOnlyTestsUseCheapKeyDerivation' cheapkdf.log
-      mv "$TMPDIR/vendor-aside" vendor
+      mv .vendor-aside vendor
       rm cheapkdf.log "$TMPDIR/archtest.test"
       # The release tags: tailscale.com's test helpers do not compile under
       # them, so the whole suite runs untagged (above) and the tunnel runs once
@@ -147,7 +149,10 @@ let
       # SPO-Xcustody-INV-001), so it is vetted and the architecture test checks
       # its import graph too.
       go vet -tags plainlayout ./...
-      go test -count=1 -tags plainlayout ./internal/archtest/ ./test/plainstore/
+      # (The cheap key derivation test reads every file whatever the tags: the run
+      # above covers it.)
+      go test -count=1 -tags plainlayout -skip '^TestOnlyTestsUseCheapKeyDerivation$' \
+        ./internal/archtest/ ./test/plainstore/
       go test -count=1 -tags plainlayout -run TestPlainLayoutTagWiresTheStore ./cmd/spo/
       # The release binary must be unable to write a signing key or any other
       # secret unencrypted: the writable plain store is not in its dependency
@@ -201,8 +206,10 @@ let
       refuse workspace import
       refuse node export
       refuse key
-      "$spo" key --help 2>&1 | grep -q 'convert' || { echo "spo key convert is missing"; exit 1; }
-      "$spo" node --help 2>&1 | grep -q 'export' || { echo "spo node export is missing"; exit 1; }
+      # Not `spo ... | grep -q`: grep leaves at the first match, spo then dies of
+      # SIGPIPE and pipefail fails the pipeline.
+      grep -q 'convert' <<<"$("$spo" key --help 2>&1)" || { echo "spo key convert is missing"; exit 1; }
+      grep -q 'export' <<<"$("$spo" node --help 2>&1)" || { echo "spo node export is missing"; exit 1; }
       if "$spo" --upstream-layout version >/dev/null 2>&1; then
         echo "the release binary accepts --upstream-layout"
         exit 1
