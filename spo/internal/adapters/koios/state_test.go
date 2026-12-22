@@ -168,6 +168,7 @@ func TestDRepStateTable(t *testing.T) {
 		{"registered key DRep, recorded", key, ok(reg), isValue},
 		{"registered script DRep, recorded", drepID(t, drepScript, true), ok(script), isValue},
 		{"deregistered, recorded", drepID(t, drepDereg, false), ok(dereg), isNone},
+		// not None: the same answer comes for another network (SPO-Xparty-MODE-600)
 		{"never seen, recorded []", drepID(t, "00"+strings.Repeat("00", 27), false), ok(fixture(t, "drep_info_unknown.json")), isUnknown},
 		{"empty array", key, ok("[]"), isUnknown},
 		{"HTTP 500", key, reply{status: 500}, isUnknown},

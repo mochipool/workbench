@@ -291,6 +291,9 @@ func (b Base) executeScripted(ctx context.Context, in txflow.Input, pr *plutusRu
 	if err != nil {
 		return txflow.Result{}, err
 	}
+	if b.Pipeline.Collect != nil {
+		return b.Pipeline.OpenCollection(ctx, cur, built, skipped)
+	}
 	bal := built.Balanced
 	ws, err := cur.Prepared.SignWith(ctx, bal.Body, nil)
 	if err != nil {

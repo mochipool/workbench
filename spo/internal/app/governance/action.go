@@ -543,6 +543,11 @@ func (uc RegisterAction) Run(ctx context.Context, req RegisterActionRequest) (Ac
 	if hwkeys.OnDevice(uc.Pipeline.Signers, pay.key) {
 		return out, ErrHardwarePayer
 	}
+	if uc.Pipeline.Collect != nil {
+		// The canonical form is for a device, and a device cannot pay for this one,
+		// here or where the paying key is.
+		uc.Pipeline.Canonicalizer = nil
+	}
 	run := txRun{payer: pay, props: props, message: req.Message, extras: req.Extras, pass: req.Passphrase, ttl: ProposalTTL}
 	if err := uc.early(run); err != nil {
 		return out, err

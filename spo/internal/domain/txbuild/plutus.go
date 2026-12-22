@@ -385,3 +385,19 @@ func cborByteString(b []byte) ([]byte, bool) {
 	}
 	return b[off:], true
 }
+
+// PlutusWitness is the Plutus part of a transaction's witness set as somebody else
+// built it, read for a signer.
+type PlutusWitness struct {
+	// Scripts are the hashes of the scripts carried.
+	Scripts [][28]byte
+	// Redeemers say what each script run is for; their Data is not kept.
+	Redeemers []Redeemer
+	// Unknown names the parts of the witness set that a signer is not shown.
+	Unknown []string
+}
+
+// Empty reports a transaction without a Plutus part.
+func (w PlutusWitness) Empty() bool {
+	return len(w.Scripts) == 0 && len(w.Redeemers) == 0 && len(w.Unknown) == 0
+}

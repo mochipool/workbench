@@ -108,7 +108,8 @@ func (f alertFacts) scriptAlerts() []alert {
 	if f.role == custody.RolePayment {
 		for _, w := range f.shared.wallets {
 			a, err := w.wallet.Address(network)
-			if err == nil && !carried[string(a)] && isMember(w.wallet, f.key) {
+			here := slices.ContainsFunc(f.scripts, func(raw []byte) bool { return nativescript.Hash(0, raw) == w.wallet.ScriptHash() })
+			if err == nil && !carried[string(a)] && !here && isMember(w.wallet, f.key) {
 				add("may spend your shared wallet", "your key is a member of your shared wallet %s, and the file does not carry its script. If it spends from that wallet, the file hides it", safePlain(w.name))
 			}
 		}

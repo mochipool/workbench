@@ -395,37 +395,10 @@ func (uc RegisterPoolDelegation) Run(ctx context.Context, req DelegationRegister
 		return Result{}, err
 	}
 
-	var unchecked []string
-	var sources []chain.Source
-	single := false
 	// The pool (harmful class).
-	switch {
-	case uc.Pools == nil:
-		if !uc.AllowUnverified {
-			return Result{}, fmt.Errorf("the pool registration: %w", ErrNoChainReader)
-		}
-		unchecked = append(unchecked, "the pool registration was not checked: no chain reader in this mode")
-	default:
-		rd, err := uc.Pools.PoolState(ctx, cert.Pool)
-		if err != nil {
-			return Result{}, fmt.Errorf("the pool state from %s: %w", uc.Pools.Source(), err)
-		}
-		switch {
-		case rd.IsUnknown():
-			if !uc.AllowUnverified {
-				return Result{}, fmt.Errorf("%w: the pool state from %s: %s", ErrUnverified, uc.Pools.Source(), rd.Why())
-			}
-			unchecked = append(unchecked, "the pool registration was not checked: "+rd.Why())
-		case rd.IsNone():
-			return Result{}, fmt.Errorf("%w: %s", ErrPoolNotRegistered, cert.Pool.Bech32())
-		default:
-			srcs, one, err := corroboratePool(ctx, uc.Pools, uc.PoolCross, uc.Sources, uc.OnSingle, cert.Pool, rd)
-			if err != nil {
-				return Result{}, err
-			}
-			single = one
-			sources = append(sources, srcs...)
-		}
+	sources, single, unchecked, err := poolRegistered(ctx, uc.Pools, uc.PoolCross, uc.Sources, uc.OnSingle, cert.Pool, uc.AllowUnverified)
+	if err != nil {
+		return Result{}, err
 	}
 	// The account (self-correcting).
 	ans, checked, note, err := uc.softAccount(ctx, uc.Rewards, st.addr, uc.AllowUnverified)
@@ -535,32 +508,9 @@ func (uc RegisterVoteDelegation) Run(ctx context.Context, req DelegationRegister
 		return Result{}, err
 	}
 
-	var unchecked []string
-	var sources []chain.Source
-	if id, ok := cert.DRep.ChainID(); ok {
-		switch {
-		case uc.DReps == nil:
-			if !uc.AllowUnverified {
-				return Result{}, fmt.Errorf("the DRep registration: %w", ErrNoChainReader)
-			}
-			unchecked = append(unchecked, "the DRep registration was not checked: no chain reader in this mode")
-		default:
-			rd, err := uc.DReps.DRepState(ctx, id)
-			if err != nil {
-				return Result{}, fmt.Errorf("the DRep state from %s: %w", uc.DReps.Source(), err)
-			}
-			switch {
-			case rd.IsUnknown():
-				if !uc.AllowUnverified {
-					return Result{}, fmt.Errorf("%w: the DRep state from %s: %s", ErrUnverified, uc.DReps.Source(), rd.Why())
-				}
-				unchecked = append(unchecked, "the DRep registration was not checked: "+rd.Why())
-			case rd.IsNone():
-				return Result{}, fmt.Errorf("%w: %s", ErrDRepNotRegistered, cert.DRep)
-			default:
-				sources = append(sources, uc.DReps.Source())
-			}
-		}
+	sources, unchecked, err := drepRegistered(ctx, uc.DReps, cert.DRep, uc.AllowUnverified)
+	if err != nil {
+		return Result{}, err
 	}
 	ans, checked, note, err := uc.softAccount(ctx, uc.Rewards, st.addr, uc.AllowUnverified)
 	if err != nil {

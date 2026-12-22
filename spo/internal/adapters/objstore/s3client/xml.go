@@ -300,11 +300,13 @@ func parseVersionPage(body []byte, maxKeys int) (VersionPage, error) {
 			case "IsLatest":
 				cur.IsLatest, err = parseBool(e.text)
 			case "Size":
-				if cur.DeleteMarker {
+				if cur.Size, err = parseSize(e.text); err == nil && cur.DeleteMarker && cur.Size != 0 {
 					return fmt.Errorf("%w: a delete marker with a size", ErrBadResponse)
 				}
-				cur.Size, err = parseSize(e.text)
 			case "ETag":
+				if cur.DeleteMarker && e.text == "" {
+					return nil // MinIO gives a marker an empty ETag and the size 0
+				}
 				cur.ETag, err = e.text, checkETag(e.text)
 			case "LastModified":
 				cur.LastModified, err = parseTime(e.text)

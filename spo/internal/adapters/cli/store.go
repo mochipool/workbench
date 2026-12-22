@@ -873,7 +873,7 @@ func (a *app) currentRecoveryText(ctx context.Context, fd int) (*secret.Buffer, 
 	if errors.Is(err, ErrNoTerminal) {
 		return nil, errors.New("no terminal to ask for the current recovery key on; give it on a file descriptor with --recovery-key-in-fd N")
 	}
-	return t, err
+	return typed(t, err, "current recovery key")
 }
 
 func copyOf(b *secret.Buffer) func(context.Context) (*secret.Buffer, error) {
