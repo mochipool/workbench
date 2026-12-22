@@ -1,0 +1,82 @@
+{
+  "collected": {
+    "kind": "pool retirement",
+    "pool": "mypool",
+    "type": "PoolDeRegistration",
+    "fromName": "pay",
+    "fromAddr": "addr_test1x",
+    "toName": "pay",
+    "toAddr": "addr_test1x",
+    "description": "retire <mypool> & more",
+    "extra": [
+      [
+        "poolMetaTicker",
+        "MYPL"
+      ]
+    ],
+    "consumes": [
+      [
+        "mypool",
+        "pool.dereg-cert"
+      ]
+    ],
+    "keys": [
+      [
+        "pay",
+        "{\"type\":\"x\"}"
+      ]
+    ],
+    "notes": [
+      "not checked: a thing"
+    ]
+  },
+  "regWitness": {
+    "id": 1700000000,
+    "type": "Transaction",
+    "ttl": 1000,
+    "regPayName": "",
+    "txBody": {
+      "type": "Tx ConwayEra",
+      "description": "Ledger Cddl Format",
+      "cborHex": "746865206279746573206f662061207472616e73616374696f6e"
+    },
+    "witnesses": {
+      "mypool.node": {
+        "witness": {},
+        "role": "pool-cold",
+        "keyHash": "f768b52f720b74a1c17ee62b4adae4863b12b388bf4a90fa81987605"
+      },
+      "pay": {
+        "witness": {
+          "type": "TxWitness ConwayEra",
+          "description": "Key Witness ShelleyEra",
+          "cborHex": "8258202829c90c9d69bb73bc877e5589fd424afd3550880319e8b782dcc1b37c5d94fc58405f34b769e5b16abcb101ef4e78718f4ad015016c71f0555a78af19224ffef0f059e337a562a6e07a0db522d7f62206881111cf517200673a612c42a78ed36308"
+        },
+        "role": "payment",
+        "keyHash": "191d8ac90f4dd145bd454395814a5a780f0e425765567c491ad367f7"
+      },
+      "alice.staking": {
+        "witness": {},
+        "role": "stake",
+        "keyHash": "8b4908a5a2d6421f0b2c88adac2488bc566d2b78b63de050006763ed",
+        "partyFingerprint": "0908070000000000000000000000000000000000"
+      },
+      "bob.staking": {
+        "witness": {
+          "type": "TxWitness ConwayEra",
+          "description": "Key Witness ShelleyEra",
+          "cborHex": "825820eff2432343ad76cd991dddb47207827f22a55976751c54ae20851b7a52d5f16658402cb37de40c1db08416acfac81507c87d621ed8a4106cec3d15506c37f173f22d64ce9a10d713c4150b61751f379f13cf2de9ac93f209fb9d61e53fcac552450e"
+        },
+        "role": "stake",
+        "keyHash": "ce6f8a0e31cf4e332c2e83f0d801ad6e32af3237f49d7cddd457e57c",
+        "unauthenticated": true
+      }
+    },
+    "regPayAmount": 0,
+    "regPayReturn": 0,
+    "hardwareWalletIncluded": "no",
+    "metadataFilesList": "",
+    "version": 3,
+    "bodyHash": "581225d8ca41a8e73612d80484f1c782a86267955077c228cd7173d9f1ca07cb"
+  }
+}

@@ -37,7 +37,7 @@ const RotationAnnouncementLifetime = idrotation.RotationAnnouncementLifetime
 const ClosedRotated = "rotated"
 
 func (n Node) rotation() idrotation.Service {
-	return idrotation.Service{Intake: n.intake(), Registry: n.Parties, Signings: signings{n}, Link: n.Link}
+	return idrotation.Service{Intake: n.intake(), Registry: n.Parties, Signings: rotatedRecords{n}, Link: n.Link}
 }
 
 // PendingRotations is idrotation.Service.PendingRotations.
@@ -77,17 +77,17 @@ func (n Node) RotateWith(ctx context.Context, req ports.RotateRequest, deliver f
 	return n.rotation().RotateWith(ctx, req, deliver, hooks...)
 }
 
-// signings is idrotation.Signings over the records of the coordinator and the signer.
-type signings struct{ n Node }
+// rotatedRecords is idrotation.Signings over the records of the coordinator and the signer.
+type rotatedRecords struct{ n Node }
 
 // Announced are the rotations in the signer's record.
-func (s signings) Announced(r ports.NamedReader) ([]idrotation.Announced, error) {
+func (s rotatedRecords) Announced(r ports.NamedReader) ([]idrotation.Announced, error) {
 	st, err := readSigner(r)
 	return st.Rotations, err
 }
 
 // SaveAnnounced replaces them.
-func (s signings) SaveAnnounced(w ports.NamedWriter, all []idrotation.Announced) error {
+func (s rotatedRecords) SaveAnnounced(w ports.NamedWriter, all []idrotation.Announced) error {
 	st, err := readSigner(w)
 	if err != nil {
 		return err
@@ -97,13 +97,13 @@ func (s signings) SaveAnnounced(w ports.NamedWriter, all []idrotation.Announced)
 }
 
 // DropTo is Node.dropTo.
-func (s signings) DropTo(w ports.NamedWriter, to party.Fingerprint) (int, error) {
+func (s rotatedRecords) DropTo(w ports.NamedWriter, to party.Fingerprint) (int, error) {
 	return s.n.dropTo(w, to)
 }
 
 // CloseRequests marks the requests that wait for a decision, of a sender or, for nil, of
 // all, as closed because an identity was rotated.
-func (s signings) CloseRequests(w ports.NamedWriter, from *party.Fingerprint) (int, error) {
+func (s rotatedRecords) CloseRequests(w ports.NamedWriter, from *party.Fingerprint) (int, error) {
 	st, err := readSigner(w)
 	if err != nil {
 		return 0, err
@@ -123,7 +123,7 @@ func (s signings) CloseRequests(w ports.NamedWriter, from *party.Fingerprint) (i
 // party with that fingerprint, so a response to it is refused (SPO-Xparty-PRE-005) and
 // a new request goes to the new identity (SPO-Xparty-INV-033). For nil it
 // removes every outstanding request: this machine's old identity sealed them.
-func (s signings) VoidSlots(w ports.NamedWriter, to *party.Fingerprint, now time.Time) (int, error) {
+func (s rotatedRecords) VoidSlots(w ports.NamedWriter, to *party.Fingerprint, now time.Time) (int, error) {
 	st, err := readCoord(w)
 	if err != nil {
 		return 0, err

@@ -23,8 +23,7 @@ import (
 // this list is also the rule that no such type is in one.
 var innerThirdParty = map[string][]string{
 	"golang.org/x/crypto/blake2b": {"domain/catalyst", "domain/chain", "domain/cose", "domain/governance", "domain/identity", "domain/layout",
-		"domain/nativescript", "domain/party", "domain/poll", "domain/pool", "domain/tokenmeta", "domain/txbuild", "domain/walletproof/walletprooftest",
-		"app/multisig"}, // app/multisig is debt D9: the hash is a rule of the domain
+		"domain/nativescript", "domain/party", "domain/poll", "domain/pool", "domain/signing", "domain/tokenmeta", "domain/txbuild", "domain/walletproof/walletprooftest"},
 	"golang.org/x/crypto/chacha20poly1305": {"domain/catalyst"},
 }
 

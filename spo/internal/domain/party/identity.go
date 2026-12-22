@@ -10,16 +10,15 @@ package party
 
 import (
 	"crypto/ed25519"
-	"crypto/subtle"
-	"encoding/base32"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/blake2b"
+
+	"github.com/mochipool/workbench/spo/internal/domain/identity"
 )
 
 // Domain strings keep a signature or hash made for one purpose from being
@@ -43,8 +42,9 @@ type (
 	NodeKey [32]byte
 )
 
-// Fingerprint identifies an identity (SPO-Xparty-INV-002).
-type Fingerprint [20]byte
+// Fingerprint identifies an identity (SPO-Xparty-INV-002). The type is of the shared
+// kernel: a slot of a signing session names the party that is asked by it.
+type Fingerprint = identity.Fingerprint
 
 // FingerprintOf is the first 20 bytes of BLAKE2b-256 over FingerprintDomain,
 // the Ed25519 public key and the X25519 public key, in that order.
@@ -58,82 +58,22 @@ func FingerprintOf(ed Ed25519Public, x X25519Public) Fingerprint {
 	return fp
 }
 
-var fpEnc = base32.StdEncoding.WithPadding(base32.NoPadding)
-
+// The text form of a fingerprint (identity.Fingerprint).
 const (
-	// GroupLen is the characters per displayed group.
-	GroupLen = 4
-	// Groups is the groups per displayed fingerprint.
-	Groups = 8
-	// ConfirmGroups is the groups the operator types (SPO-Xparty-PR-001).
-	ConfirmGroups = 4
+	GroupLen      = identity.FingerprintGroupLen
+	Groups        = identity.FingerprintGroups
+	ConfirmGroups = identity.FingerprintConfirmGroups
 )
 
-// compact is the 32 lower-case base32 characters of the fingerprint.
-func (f Fingerprint) compact() string { return strings.ToLower(fpEnc.EncodeToString(f[:])) }
-
-// String shows the fingerprint as 8 groups of 4 lower-case base32
-// characters separated by '-': 20 bytes are 160 bits, 32 characters
-// (SPO-Xparty-INV-002).
-func (f Fingerprint) String() string {
-	c := f.compact()
-	parts := make([]string, 0, Groups)
-	for i := 0; i < len(c); i += GroupLen {
-		parts = append(parts, c[i:i+GroupLen])
-	}
-	return strings.Join(parts, "-")
-}
-
 // ErrFingerprint is returned for text that is not a fingerprint.
-var ErrFingerprint = errors.New("party: not a fingerprint")
-
-// normalise drops the separators a person types and folds case.
-func normalise(s string) string {
-	return strings.ToLower(strings.NewReplacer("-", "", " ", "").Replace(s))
-}
+var ErrFingerprint = identity.ErrFingerprint
 
 // ParseFingerprint reads the text form back. Separators and case are free.
-func ParseFingerprint(s string) (Fingerprint, error) {
-	var fp Fingerprint
-	n := normalise(s)
-	if len(n) != 32 {
-		return fp, fmt.Errorf("%w: want 32 base32 characters", ErrFingerprint)
-	}
-	b, err := fpEnc.DecodeString(strings.ToUpper(n))
-	if err != nil || len(b) != len(fp) {
-		return fp, fmt.Errorf("%w: bad base32", ErrFingerprint)
-	}
-	copy(fp[:], b)
-	if fp.compact() != n { // reject non-canonical trailing bits
-		return Fingerprint{}, fmt.Errorf("%w: bad base32", ErrFingerprint)
-	}
-	return fp, nil
-}
+func ParseFingerprint(s string) (Fingerprint, error) { return identity.ParseFingerprint(s) }
 
-// Tail is the last Groups-ConfirmGroups groups: the only part of a fingerprint
-// the enrollment display shows (SPO-Xparty-PR-001). The first ConfirmGroups
-// groups are typed by the operator, read out by the other party, and never
-// shown here.
-func (f Fingerprint) Tail() string {
-	c := f.compact()[ConfirmGroups*GroupLen:]
-	parts := make([]string, 0, Groups-ConfirmGroups)
-	for i := 0; i < len(c); i += GroupLen {
-		parts = append(parts, c[i:i+GroupLen])
-	}
-	return strings.Join(parts, "-")
-}
-
-// ConfirmPrefix reports whether typed is the first ConfirmGroups groups of
-// the fingerprint (SPO-Xparty-PR-001). Anything but exactly those characters
-// is a mismatch; the comparison takes the same time wherever they differ.
-func ConfirmPrefix(fp Fingerprint, typed string) bool {
-	want := fp.compact()[:ConfirmGroups*GroupLen]
-	got := normalise(typed)
-	if len(got) != len(want) {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
-}
+// ConfirmPrefix reports whether typed is the first ConfirmGroups groups of the
+// fingerprint (SPO-Xparty-PR-001).
+func ConfirmPrefix(fp Fingerprint, typed string) bool { return fp.ConfirmPrefix(typed) }
 
 // MaxLabelBytes bounds a label.
 const MaxLabelBytes = 64

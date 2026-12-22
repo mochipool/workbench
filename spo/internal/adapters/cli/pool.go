@@ -437,7 +437,11 @@ a witness is replaced only with --overwrite.`,
 					return err
 				}
 				w := a.d.Out
-				fmt.Fprintf(w, "Imported the witness of slot %s: it verifies against the stored body and the slot's key.\n", res.Slot)
+				if res.Unchanged {
+					fmt.Fprintf(w, "Slot %s holds this witness already: nothing was changed.\n", res.Slot)
+				} else {
+					fmt.Fprintf(w, "Imported the witness of slot %s: it verifies against the stored body and the slot's key.\n", res.Slot)
+				}
 				if res.Unauthenticated {
 					fmt.Fprintln(w, "The file came with no authenticated sender; only the signature and the key hash were checked.")
 				}

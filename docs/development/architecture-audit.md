@@ -14,7 +14,7 @@ The hexagon holds: no inner layer imports an adapter, a library type or I/O, and
 | F2 | The party registry has no root. Its rules exist in the domain and again, weaker, in `adapters/partystore`; a change of scope skips the domain's checks. | [2](#2-aggregates-and-invariants) |
 | F3 | The CLI (31,019 lines) runs 18 store transactions of its own, among them authority (scope) and key creation. | [2](#rules-that-live-in-the-cli) |
 | F4 | Two hosts cannot be replaced by the operator: `uptime.live` (light mode with Koios) and `ipfs.io`. A third, tailcat's DERP map, is a default all peers share. | [3](#no-central-point-the-hosts) |
-| F5 | The signing session is stored inside a pool descriptor, so Pool operations and Collaboration depend on each other, and a transaction that has no pool is kept in an empty fake descriptor. | [1](#1-bounded-contexts) |
+| F5 | The signing session is stored inside a pool descriptor, so Pool operations and Collaboration depend on each other, and a transaction that has no pool is kept in an empty fake descriptor. **Done** (issue 68): `domain/signing`. | [1](#1-bounded-contexts) |
 
 ## 1. Bounded contexts
 
@@ -49,7 +49,7 @@ Judgements on the open questions:
 | Mail's aggregate is in Collaboration | `multisig.OutItem`, `Outbox`, `Pump` (`app/multisig/state.go`, `outbox.go`); record kinds `multisig.outbox`, `multisig.events` | *Closed.* The aggregate is `mail.Outbox`, its repository `mailport.Outboxes`, its use cases `app/mail.Outbox`; the names of the record kinds stay, since they are stored. It was the largest divergence. ADR 0016 noted the outbox stayed for the sake of one transaction; that reason does not hold, since every record is written through the same `ports.NamedWriter` whichever package has the rule. |
 | Mail knows what envelopes mean | `mail.OutItem.Collection`, `Slot`, `TTL`, `ColdKey`, `DeclineReason`, `UncheckedAt`, `Rotation`, `Notice`; `mail.MaxTTL`, `CanCarry` and `Housekeeping` switch on `party.Type` | Contradicts the ADR's "knows nothing about what an envelope means". `CanCarry` is a security list and may stay as a policy; the rest should be facts Collaboration hands over when it queues. *Open*: they moved with the item as they are, because their JSON is the stored form. |
 | Mail's loop uses Collaboration's types | `app/session` takes `multisig.Outbox`, `OutItem`, `Handled`, `HoldJob`, `ErrNotDue` | *Closed* (debt D2): all are Mail's own. |
-| Pool operations and Collaboration depend on each other | `domain/pool/witness.go` (`Collection`, `Slot`, `Fill`, `Assign`, `Reassign`) imports `domain/party`; `app/multisig` imports `domain/pool` | Debt D1. A collection is about a transaction, not a pool: `multisig.newStandalone` parses the text `{}` as a descriptor to have somewhere to keep one. |
+| Pool operations and Collaboration depend on each other | `domain/pool/witness.go` (`Collection`, `Slot`, `Fill`, `Assign`, `Reassign`) imports `domain/party`; `app/multisig` imports `domain/pool` | Debt D1. A collection is about a transaction, not a pool: `multisig.newStandalone` parsed the text `{}` as a descriptor to have somewhere to keep one. **Done**: the session is `domain/signing`, stored through `ports/signingport`. |
 | Peer link calls the registry's use cases | `app/peerlink` imports `app/parties` | *Closed* (debt D3): it was only the event log and one error. |
 | The audit log is one context's and all use it | `parties.Event`, `AppendEvent`, `peerKinds`; `multisig.Events` | The kinds are strings written in `multisig`, `parties`, `peerlink` and the CLI. *Closed*: the kinds, the shares and the bounds are `party.EventLog`'s, the record `ports/partylog`'s. A kind is still a string where it is written; `TestEveryKindOfEventIsClassified` finds each. |
 | `domain/party` is a published language grown large | 2,931 lines: identity, registry, every message body (`Note`, `HoldTerms`, `LinkCard`, `ProofChallenge`) and the decoded view of a transaction (`TxView`, `Flow`) | Imported by 35 packages. Splitting the transaction review (`txview`, `flow`, `scope parts`) from the identity is worth it; the message bodies are the language and may stay together. |
@@ -89,7 +89,7 @@ Judgements on the open questions:
 | Pool operations | Transaction plan (`txbuild`) | What was confirmed is what is signed; change returns every asset | D and U | None; a value |
 | Pool operations | Pending update (`assets.Pending`, transaction id) | A record changes when its transaction is confirmed, once | D and U (`txsettle`) | Pending and target in one; good |
 | Collaboration | Party registry (`party.Registry`) | Fingerprint, name and node key are unique; one successor for a rotated identity | D | One; whole list, good |
-| Collaboration | Signing session (`pool.Collection` + `multisig.collState`) | One witness for a slot, verified; body final; answer belongs to its request | D for `Fill`, U for the rest | Two records in one transaction; good |
+| Collaboration | Signing session (`signing.Session` + `multisig.collState`) | One witness for a slot, verified; body final; answer belongs to its request | D for the session, U for the requests | Two records in one transaction; good |
 | Collaboration | Signer's request (`multisig.storedRequest`, message id) | Approved from *pending* only; never signs twice | U, on strings (`reqPending`, ...) | Good |
 | Mail | Outbox (`mail.Outbox` of `mail.OutItem`, message id) | Delivered only by the word of the recipient's device, once; nothing lost silently; retry wait; a cold-key request never over a network or through a holder; only the current identity seals | D | Whole list in one record |
 | Mail | Inbox (`mail.Entry`, message id) | Once for each id; bounded for each party | U (`app/mail.Add`) | With the replay entry; good |
@@ -228,7 +228,7 @@ A counted list fails when it grows and only logs when it shrinks, so that a work
 
 | Id | What | Counted | Removed by |
 | --- | --- | --- | --- |
-| D1 | Pool operations imports `domain/party` | 3 edges | step 3 |
+| D1 | Pool operations imports `domain/party` | 2 edges (was 3) | `app/poolops` and `domain/pool/filereview.go` read the decoded transaction `party.TxView`, which belongs in the shared kernel |
 | D2 | `app/session` imports `app/multisig` | 1 edge, now none | done |
 | D3 | `app/peerlink` imports `app/parties` | 1 edge, now none | done |
 | D4 | Store transactions in commands | 18, in 11 files; 11, in 7, after steps 2, 4 and 5; now none | done |
@@ -236,7 +236,7 @@ A counted list fails when it grows and only logs when it shrinks, so that a work
 | D6 | Registry and replay rules in `partystore` | registry: done (`party.Registry`, and no caller applies a rotation outside it); the replay quota remains | step 2 |
 | D7 | Hosts with no setting | 2, now none | done |
 | D8 | Direct clock uses, one random source, one `context` in the domain | 47, then 46 (`checkpointkey` asks the port), 1, 1 | step 10 |
-| D9 | `app/multisig` hashes with `blake2b` itself | 1 import | step 3 |
+| D9 | `app/multisig` hashes with `blake2b` itself | gone | step 3 |
 
 ## 6. Refactoring plan
 
@@ -259,6 +259,8 @@ In order. Each step is for one worker and leaves stored records and envelopes by
    * Move `Collection`, `Slot` and `Fill` to `domain/signing`, with the coordinator's `collState` and `slotState` and the signer's request states as methods in place of strings. `domain/pool` keeps only the reading and writing of `regWitness` as raw JSON, handed a value by the use case. `newStandalone` goes: a session without a pool is a session.
    * Risk: medium to high; `regWitness` must stay readable by upstream's scripts.
    * Proof: the witness tests of `domain/pool` moved unchanged; golden files of `regWitness`; `registration_e2e_test.go`, `witness_e2e_test.go`; `test/parity`. D1 and D9 go.
+   * **Done** (issue 68, SPO-Xparty-INV-840 to 845): `domain/signing` holds the session with all its rules, among them that the slots are the credentials the body names; `ports/signingport` and `app/signings` store it, a registration in `regWitness` and any other as a record of its own; `app/poolops` and `app/multisig` use that one implementation, and a stored session is written only over the version that was read. Golden files made by the older code hold the stored form. `newStandalone` and D9 are gone, D1 is one edge.
+   * **Remaining**: `collState`, `slotState` and the signer's request states are still records of `app/multisig` with strings; the names in `domain/pool/collection.go` are aliases for callers that are not moved yet, and go with the last of them.
 
 **4. Key and address creation out of the CLI.** *Done for the keys; the command still stores the chosen address.* Packages: `app/peerlink`, `adapters/cli` (`party.go`, `party_link.go`, `party_net.go`), `ports`.
    * One use case, `EnsureLinkKeys`, that looks and writes inside one transaction, behind a port that makes keys. Risk: low.

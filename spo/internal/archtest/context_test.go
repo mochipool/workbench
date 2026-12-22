@@ -44,8 +44,10 @@ var contextOf = map[string]ctx{
 	"internal/domain/txparam": poolOps,
 	// an address that several keys spend from: a script, and no party of a registry
 	"internal/domain/sharedwallet": poolOps,
-	"internal/domain/handle":       chainAcc,
-	"internal/domain/party":        collab, "internal/domain/peerproof": collab, "internal/domain/proofkey": collab,
+	// the witnesses of one transaction: Collaboration asks for them, and depends on this
+	"internal/domain/signing": poolOps, "internal/app/signings": poolOps,
+	"internal/domain/handle": chainAcc,
+	"internal/domain/party":  collab, "internal/domain/peerproof": collab, "internal/domain/proofkey": collab,
 	"internal/domain/walletproof": collab, "internal/domain/walletproof/walletprooftest": collab,
 	"internal/domain/mail": mailCtx, "internal/domain/peerlink": peerLink,
 	"internal/domain/wsstate": wsState, "internal/domain/layout": wsState, "internal/domain/checkpoint": wsState,
@@ -81,7 +83,8 @@ var contextOf = map[string]ctx{
 	"internal/ports/mailport": mailCtx,
 	"internal/ports/peerport": peerLink, "internal/ports/peerport/peerporttest": peerLink,
 	"internal/ports/streamport": peerLink, "internal/ports/streamport/streamporttest": peerLink,
-	"internal/ports/stateport": wsState, "internal/ports/leaseport": wsState, "internal/ports/leaseport/leaseporttest": wsState,
+	"internal/ports/signingport": poolOps,
+	"internal/ports/stateport":   wsState, "internal/ports/leaseport": wsState, "internal/ports/leaseport/leaseporttest": wsState,
 
 	// driven adapters
 	"internal/adapters/sqlitestore": custody, "internal/adapters/vaultkms": custody, "internal/adapters/fido2cli": custody,
@@ -138,9 +141,8 @@ var publishedOnly = []ctx{mailCtx, peerLink}
 // may only shrink; docs/development/architecture-audit.md names the step that
 // removes each.
 var contextDebt = map[string]string{
-	"internal/domain/pool -> internal/domain/party": "D1: the witness collection is in the pool descriptor",
-	"internal/app/poolops -> internal/domain/party": "D1",
-	"internal/app/txflow -> internal/domain/party":  "D1",
+	"internal/app/poolops -> internal/domain/party": "D1: the decoded transaction that a signer is shown (TxView) is in domain/party",
+	"internal/domain/pool -> internal/domain/party": "D1: what the holder of a witness file can be shown (FileParts) reads TxView too",
 }
 
 // sharedPortsImport is what the one package internal/ports takes from the
