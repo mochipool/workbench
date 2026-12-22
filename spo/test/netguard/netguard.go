@@ -38,14 +38,26 @@ var LiveVariables = []string{"SPO_PARITY_NETWORK", "SPO_PARITY_RECORD_AIRGAP"}
 
 // EndpointVariables name the variables in which an operator gives the address of
 // one real service for an opt-in test. The host of that address, and no other,
-// is let through the guard; everything else stays refused.
-var EndpointVariables = []string{"SPO_TEST_VAULT_ADDR", "SPO_TEST_KMS_ENDPOINT", "SPO_TEST_STS_ENDPOINT", "SPO_TEST_OGMIOS_URL"}
+// is let through the guard; everything else stays refused. For SPO_TEST_S3_ENDPOINT
+// the names under the host are let through too: a bucket may be one.
+var EndpointVariables = []string{"SPO_TEST_VAULT_ADDR", "SPO_TEST_KMS_ENDPOINT", "SPO_TEST_STS_ENDPOINT", "SPO_TEST_OGMIOS_URL", s3Endpoint}
+
+const s3Endpoint = "SPO_TEST_S3_ENDPOINT"
+
+func hostIn(variable string) string {
+	u, err := url.Parse(os.Getenv(variable))
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
+}
 
 // configured reports that host is the host of an address in EndpointVariables.
 func configured(host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	for _, v := range EndpointVariables {
-		if u, err := url.Parse(os.Getenv(v)); err == nil && u.Hostname() != "" && strings.ToLower(u.Hostname()) == host {
+		h := hostIn(v)
+		if h != "" && (h == host || v == s3Endpoint && net.ParseIP(h) == nil && strings.HasSuffix(host, "."+h)) {
 			return true
 		}
 	}
@@ -156,8 +168,12 @@ func proxy() error {
 	for _, v := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
 		os.Setenv(v, self)
 	}
+	direct := "localhost,127.0.0.1,::1"
+	if h := hostIn(s3Endpoint); h != "" { // the S3 client honours the proxy variables
+		direct += "," + h
+	}
 	for _, v := range []string{"NO_PROXY", "no_proxy"} {
-		os.Setenv(v, "localhost,127.0.0.1,::1")
+		os.Setenv(v, direct)
 	}
 	return nil
 }

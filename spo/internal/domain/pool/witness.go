@@ -57,6 +57,9 @@ var (
 	ErrCollectionMismatch = errors.New("the witness transfer file does not belong to this collection")
 	// ErrBadCollection: a stored or opened collection is malformed.
 	ErrBadCollection = errors.New("malformed witness collection")
+	// ErrByFileOnly: the key of the slot signs by witness file, never at the
+	// request of a peer.
+	ErrByFileOnly = errors.New("this key signs by witness file only")
 )
 
 // Slot is one signature the transaction needs: which key (a role and a key
@@ -86,10 +89,31 @@ type Slot struct {
 	// transfer file, with no party identity behind it (SPO-Xparty-IF-007).
 	// It is verified all the same.
 	Unauthenticated bool
+	// Script marks the key of a member of a native script (a shared wallet's stake
+	// key). A peer cannot be asked for it: see CheckParty. It is read from the
+	// collection's record (Collected.Keys) and not stored with the slot.
+	Script bool
 }
 
 // Assigned reports a slot assigned to a co-signer.
 func (s Slot) Assigned() bool { return s.PartyFingerprint != (party.Fingerprint{}) }
+
+// CheckParty refuses to give the slot to a peer when its key signs by file only. The
+// rule is custody's; the one addition is a stake key that signs as a member of a
+// script, because the request a peer reads cannot tell it which script. A pool's cold
+// key may name its holder: that request travels as a file (SPO-Xparty-PRE-202) and
+// the queue refuses it a session.
+//
+// spec: SPO-Xparty-SEC-600
+func (s Slot) CheckParty(to party.Fingerprint) error {
+	if to == (party.Fingerprint{}) || s.Role == custody.RolePoolCold || s.Role == "" {
+		return nil
+	}
+	if s.Script || !s.Role.SignsOverSession() {
+		return fmt.Errorf("%w: %s is the %s key", ErrByFileOnly, s.Name, s.Role)
+	}
+	return nil
+}
 
 // ResolveLegacyParties resolves the party names that an older descriptor
 // stored (slotJSON `party`) to fingerprints through byName, and clears them.
@@ -167,6 +191,9 @@ func OpenCollection(c Collection) (Collection, error) {
 		seen[s.Name] = true
 		if s.Witness != nil {
 			return Collection{}, fmt.Errorf("%w: slot %q is filled at open", ErrBadCollection, s.Name)
+		}
+		if err := s.CheckParty(s.PartyFingerprint); err != nil {
+			return Collection{}, err
 		}
 	}
 	c.Slots = append([]Slot(nil), c.Slots...)
@@ -313,7 +340,14 @@ func (c Collection) Unassign(name string) (Collection, error) {
 
 // Assign says which party is asked for an empty slot; the zero fingerprint is
 // nobody. The slot keeps its key, so nothing that was signed changes.
+//
+// spec: SPO-Xparty-SEC-600
 func (c Collection) Assign(name string, to party.Fingerprint) (Collection, error) {
+	if s, ok := c.Slot(name); ok {
+		if err := s.CheckParty(to); err != nil {
+			return c, err
+		}
+	}
 	out, err := c.Unassign(name)
 	if err != nil {
 		return c, err
@@ -529,6 +563,14 @@ func (d *Descriptor) Collection(idOf func(cbor []byte) (chain.TxID, error)) (*Co
 	if err != nil {
 		return nil, fmt.Errorf("%w: witnesses", ErrBadCollection)
 	}
+	about, err := d.Collected()
+	if err != nil {
+		return nil, err
+	}
+	scripted := map[string]bool{}
+	for _, k := range about.Keys {
+		scripted[k[0]] = true
+	}
 	for _, name := range ws.keys {
 		var sj slotJSON
 		if err := json.Unmarshal(ws.vals[name], &sj); err != nil {
@@ -553,6 +595,10 @@ func (d *Descriptor) Collection(idOf func(cbor []byte) (chain.TxID, error)) (*Co
 				return nil, fmt.Errorf("%w: slot %q: %v", ErrBadCollection, name, err)
 			}
 			s.Witness = &wit
+		}
+		s.Script = scripted[name] && s.Role == custody.RoleStake
+		if err := s.CheckParty(s.PartyFingerprint); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrBadCollection, err)
 		}
 		c.Slots = append(c.Slots, s)
 	}

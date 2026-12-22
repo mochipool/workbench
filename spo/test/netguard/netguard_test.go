@@ -105,3 +105,19 @@ func TestTheGuardLetsAConfiguredEndpointThrough(t *testing.T) {
 		t.Errorf("recorded %v", got)
 	}
 }
+
+// A bucket may be a name under the S3 endpoint.
+func TestTheGuardLetsABucketThrough(t *testing.T) {
+	t.Setenv("SPO_TEST_S3_ENDPOINT", "https://s3.guard-test.org:9000")
+	for host, want := range map[string]bool{"s3.guard-test.org": true, "S3.guard-test.ORG.": true, "bucket.s3.guard-test.org": true,
+		"guard-test.org": false, "xs3.guard-test.org": false, "s3.guard-test.org.other.org": false, "": false} {
+		if configured(host) != want {
+			t.Errorf("%s: %v", host, !want)
+		}
+	}
+	t.Setenv("SPO_TEST_S3_ENDPOINT", "")
+	t.Setenv("SPO_TEST_VAULT_ADDR", "https://vault.guard-test.org:8200")
+	if configured("x.vault.guard-test.org") {
+		t.Error("a name under another service's host")
+	}
+}

@@ -35,7 +35,7 @@ No decision helps with these. Each needs somebody with the thing.
 | `flake.lock`'s `nixpkgs-go` entry was **edited by hand** to a revision with Go 1.27.4; no Nix build has checked it | `nix flake update nixpkgs-go` once, then `nix flake check` ([in a container](../how-to/run-nix-checks-in-a-container.md)) | dependency review |
 | Ledger and Keystone signing and wallet proofs | The [device checklist](./hardware-device-checklist.md) | E23, WP2 |
 | A real FIDO2 authenticator (unlock, recovery, cold keys, checkpoint key, layout) | The check list in the [handoff](./handoff.md#real-device-checks-fido2-tpm-systemd) | E23, S7, S9, S19 |
-| A real bucket (backup sink, workspace at a location) | Issues #13 and #17 | S6, S22, S-ST1, S-ST5 |
+| A bucket at AWS, R2 or GCS (backup sink, workspace at a location) | One command with your credentials: [real-service tests](./real-service-tests.md#s3-workspace-in-a-bucket-lease-backup-sink) (issues #13 and #17) | S6, S22, S-ST1, S-ST5 |
 | AWS KMS as an unlock factor (Vault and OpenBao are tested) | One command with your own credentials: [Tests against real services](./real-service-tests.md#aws-kms-unlock-factor-emulators-only) | E25 |
 | A live Demeter endpoint over Ogmios, and whether it offers a WebSocket | [ogmios-unconfirmed](./ogmios-unconfirmed.md) (issue #42) | N1, #55 |
 | A node socket of a real `cardano-node`, confirmation depth included | [Node socket checklist](./node-socket-checklist.md) | N6 |

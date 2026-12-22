@@ -190,7 +190,7 @@ jobs:
         run: ../tools/ci/summary.sh
 
   # The opt-in tests against servers that are not ours: Vault (a dev server in a
-  # service container, and binaries the tests start themselves), MinIO and a
+  # service container, and binaries the tests start themselves), S3 (SeaweedFS and LocalStack) and a
   # KMS/STS emulator. Variables: docs/development/real-service-tests.md.
   services:
     name: real S3, Vault and KMS stand-ins
@@ -209,11 +209,17 @@ jobs:
           --health-cmd "VAULT_ADDR=http://127.0.0.1:8200 vault status"
           --health-interval 5s
           --health-retries 20
+      localstack:
+        image: localstack/localstack@sha256:3ebc37595918b8accb852f8048fef2aff047d465167edd655528065b07bc364a # 4.14.0
+        env:
+          SERVICES: s3,sts
+        ports:
+          - 127.0.0.1:4566:4566
     env:
       SPO_TEST_VAULT_ADDR: http://127.0.0.1:8200
       # the root token of the throwaway server above, which only this job reaches
       SPO_TEST_VAULT_TOKEN: spo-ci-root
-      SPO_TEST_S3_ENDPOINT: http://127.0.0.1:9000
+      SPO_TEST_S3_ENDPOINT: http://127.0.0.1:8333
       SPO_TEST_S3_ACCESS_KEY: spotest
       SPO_TEST_S3_SECRET_KEY: spotest-secret
       SPO_TEST_S3_BUCKET: spo-test
@@ -230,29 +236,28 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: spo/go.sum
-      # MinIO publishes no binaries or images any more: built from its tag.
-      - name: Build MinIO from source
-        env:
-          MINIO_TAG: RELEASE.2025-10-15T17-29-55Z
-          MINIO_COMMIT: 9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a
+      # The project's own release binary, for a second and unrelated server that
+      # checks signatures (LocalStack does not).
+      - name: Start SeaweedFS
         run: |
-          git clone --quiet --depth 1 --branch "$MINIO_TAG" https://github.com/minio/minio "$RUNNER_TEMP/minio-src"
-          test "$(git -C "$RUNNER_TEMP/minio-src" rev-parse HEAD)" = "$MINIO_COMMIT"
-          cd "$RUNNER_TEMP/minio-src"
-          go build -trimpath -o "$RUNNER_TEMP/bin/minio" .
-      - name: Start MinIO
-        env:
-          MINIO_ROOT_USER: ${{ env.SPO_TEST_S3_ACCESS_KEY }}
-          MINIO_ROOT_PASSWORD: ${{ env.SPO_TEST_S3_SECRET_KEY }}
-        run: |
-          nohup "$RUNNER_TEMP/bin/minio" server "$RUNNER_TEMP/minio-data" --address 127.0.0.1:9000 >"$RUNNER_TEMP/minio.log" 2>&1 &
+          curl -fsSLo "$RUNNER_TEMP/weed.tgz" "https://github.com/seaweedfs/seaweedfs/releases/download/$WEED_VERSION/linux_amd64.tar.gz"
+          mkdir -p "$RUNNER_TEMP/weed/data"
+          tar -xzf "$RUNNER_TEMP/weed.tgz" -C "$RUNNER_TEMP/weed" weed
+          echo "$WEED_SHA256  $RUNNER_TEMP/weed/weed" | sha256sum -c -
+          printf '{"identities":[{"name":"t","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}' \
+            "$SPO_TEST_S3_ACCESS_KEY" "$SPO_TEST_S3_SECRET_KEY" >"$RUNNER_TEMP/weed/s3.json"
+          nohup "$RUNNER_TEMP/weed/weed" server -dir="$RUNNER_TEMP/weed/data" -ip=127.0.0.1 -ip.bind=127.0.0.1 -filer -s3 -s3.port=8333 \
+            -s3.config="$RUNNER_TEMP/weed/s3.json" -master.volumeSizeLimitMB=1024 -volume.max=100 >"$RUNNER_TEMP/weed.log" 2>&1 &
           for _ in $(seq 60); do
-            if curl -fsS "$SPO_TEST_S3_ENDPOINT/minio/health/live"; then exit 0; fi
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' "$SPO_TEST_S3_ENDPOINT/")" = 403 ]; then exit 0; fi
             sleep 1
           done
-          cat "$RUNNER_TEMP/minio.log"
-          echo "::error title=MinIO did not start::see the log above"
+          tail -n 100 "$RUNNER_TEMP/weed.log"
+          echo "::error title=SeaweedFS did not start::see the log above"
           exit 1
+        env:
+          WEED_VERSION: "4.59"
+          WEED_SHA256: 9ba1eab118374fed1fd39ba864c4bad315f8496c9ff562b359248d35f004b662 # of the program, not of the archive
       # One Vault of the service container's release, and one from before 1.13,
       # which spo has to refuse.
       - name: Vault binaries, checked against their sums
@@ -283,9 +288,16 @@ jobs:
           cat "$RUNNER_TEMP/kms.log"
           echo "::error title=the KMS emulator did not start::see the log above"
           exit 1
-      - name: The S3 tests against MinIO
+      - name: The S3 tests against SeaweedFS
         run: |
           ../tools/ci/real-tests.sh s3real '^--- PASS: TestRealS3'
+      # not its long races: it is slow, and SeaweedFS had them
+      - name: The S3 tests against LocalStack
+        if: ${{ !cancelled() }}
+        env:
+          SPO_TEST_S3_ENDPOINT: http://127.0.0.1:4566
+        run: |
+          go test -v -p 1 -count=1 -timeout 15m -run 'TestRealS3(Client|VersionsAndRetention|Sink|Workspace|Backup)$' ./internal/adapters/objstore/... ./cmd/spo
       - name: The Vault and KMS tests
         if: ${{ !cancelled() }}
         run: |
@@ -293,7 +305,7 @@ jobs:
           ../tools/ci/real-tests.sh realsvc '^--- PASS: TestRealVault'
       - name: Server logs
         if: failure()
-        run: tail -n 100 "$RUNNER_TEMP/minio.log" "$RUNNER_TEMP/kms.log" || true
+        run: tail -n 100 "$RUNNER_TEMP/weed.log" "$RUNNER_TEMP/kms.log" || true
       - name: Summary
         if: always()
         run: ../tools/ci/summary.sh

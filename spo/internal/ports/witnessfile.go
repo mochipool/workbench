@@ -5,6 +5,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/pool"
 )
 
 // SigningApprover shows a signer what a body does and asks for approval
@@ -28,4 +29,7 @@ type SigningAsk struct {
 	Aux *party.AuxView
 	// Scripts are the native scripts (CBOR) the transaction carries.
 	Scripts [][]byte
+	// Parts explain the body: the scripts again, the governance actions decoded, and
+	// the Plutus part of a guardrails check.
+	Parts pool.FileParts
 }

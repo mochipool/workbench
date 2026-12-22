@@ -48,6 +48,8 @@ type SendAssets struct {
 	Canonicalizer ports.HardwareCanonicalizer
 	// Handles resolves an ADA Handle destination; nil refuses handles.
 	Handles HandleResolver
+	// Collect opens a witness collection in place of the delivery (txflow.Pipeline).
+	Collect txflow.Collector
 }
 
 // SendAssetsRequest is one send. Selections come from assets.ParseSelections;
@@ -87,7 +89,7 @@ type SendAssetsResult struct {
 func (uc SendAssets) Run(ctx context.Context, req SendAssetsRequest) (SendAssetsResult, error) {
 	pipe := txflow.Pipeline{Signers: uc.Signers, Min: uc.Min, Fees: uc.Fees, Bodies: uc.Bodies, Assembler: uc.Assembler,
 		Confirmer: uc.Confirmer, Submitter: uc.Submitter, Queue: uc.Queue, Approval: txflow.ApprovalPolicy(uc.Approval),
-		Canonicalizer: uc.Canonicalizer}
+		Canonicalizer: uc.Canonicalizer, Collect: uc.Collect}
 	if err := pipe.Check(); err != nil {
 		return SendAssetsResult{}, err
 	}
@@ -125,12 +127,8 @@ func (uc SendAssets) Run(ctx context.Context, req SendAssetsRequest) (SendAssets
 			return fmt.Errorf("%w: %s.addr", ErrNoSourceAddress, srcName)
 		}
 		src = resolved{name: srcName, addr: addr}
-		var held bool
-		if payKey, held, err = keyring.ResolveHeld(r, custody.RolePayment, srcName); err != nil {
+		if payKey, err = payingKey(r, srcName, uc.Collect != nil); err != nil {
 			return err
-		}
-		if !held {
-			return fmt.Errorf("%w: %s", ErrNoSigningKey, srcName)
 		}
 		if dst, err = (SendLovelaces{Addresses: uc.Addresses, Handles: uc.Handles}).resolveDestination(r, req.Destination); err != nil {
 			return err
@@ -226,7 +224,7 @@ func (uc SendAssets) Run(ctx context.Context, req SendAssetsRequest) (SendAssets
 		return SendAssetsResult{}, err
 	}
 
-	prep, err := pipe.Prepare(draft, []txflow.Slot{{Label: "payment",
+	prep, err := pipe.Prepare(draft, []txflow.Slot{{Label: "payment", Name: src.name,
 		Key:  payKey,
 		Hash: *srcInfo.PaymentKeyHash}}, txbuild.SendWitnesses)
 	if err != nil {
@@ -242,12 +240,22 @@ func (uc SendAssets) Run(ctx context.Context, req SendAssetsRequest) (SendAssets
 		return SendAssetsResult{}, wrapPipeline(err)
 	}
 	out := SendAssetsResult{SendResult: SendResult{TxID: res.TxID, Fee: res.Fee, TTL: res.TTL, Outputs: res.Outputs, Inputs: res.Inputs,
-		Size: res.Size, SignedTx: res.SignedTx, Submitted: res.Submitted, Queued: res.Queued, ApprovalSkipped: res.ApprovalSkipped,
+		Size: res.Size, SignedTx: res.SignedTx, Submitted: res.Submitted, Queued: res.Queued, Collecting: res.Collecting, ApprovalSkipped: res.ApprovalSkipped,
 		Destination: dst.name, Handle: dst.handle, Encrypted: meta.Encryption != ""}, Sent: plan.Send, Warnings: plan.Warnings}
 	for _, f := range meta.Files {
 		out.MetadataFiles = append(out.MetadataFiles, f.Name)
 	}
 	return out, nil
+}
+
+// payingKey is the key of the paying address; with elsewhere its signing key may be on
+// another computer.
+func payingKey(r ports.NamedReader, name string, elsewhere bool) (custody.KeyRef, error) {
+	key, err := keyring.HeldOrElsewhere(r, custody.RolePayment, name, ErrNoSigningKey, elsewhere)
+	if errors.Is(err, ErrNoSigningKey) {
+		return key, fmt.Errorf("%w: %s", ErrNoSigningKey, name)
+	}
+	return key, err
 }
 
 func hasForceAda(sels []assets.Selection) bool {

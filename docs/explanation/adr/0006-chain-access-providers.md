@@ -133,6 +133,8 @@ A provider is a third party, and transport security only proves which third part
 
 Amended 2026-12-22 (SPO-Xparty-MODE-201): of the pool registration state, the reading "never registered" before a first registration is **self-correcting**. If it is false the ledger counts no deposit for the pool, the transaction does not balance, and it is refused at no cost. One source that reads the ledger's state is therefore enough for it, and two that differ still refuse. Every other reading of the pool state stays in the harmful class.
 
+Amended 2026-12-22 (SPO-Xparty-MODE-600): the reading "never registered" of a DRep before its first registration is self-correcting in the same way, because the ledger refuses to register a DRep twice. One source that reads the state of the ledger is enough for it, and where none can say it the operator does, with `--first-registration`. The state of a DRep that is retired stays in the harmful class.
+
 Every read returns one of three results: a value, "none", or "unknown". A failed or empty response is "unknown", never "none" (this closes hazard H1).
 
 ### Privacy and credentials (N4, N3)
