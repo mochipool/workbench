@@ -29,12 +29,20 @@ func isGRPC(imp string) bool {
 // spec: SPO-Xpeerlink-SEC-901
 var grpcImporters = map[string][]string{
 	"/internal/adapters/grpcwire": {
-		"google.golang.org/grpc", "google.golang.org/grpc/credentials", "google.golang.org/grpc/encoding", "google.golang.org/grpc/grpclog",
-		"google.golang.org/grpc/keepalive", "google.golang.org/grpc/mem", "google.golang.org/protobuf/encoding/protowire", "google.golang.org/protobuf/proto",
+		"google.golang.org/grpc", "google.golang.org/grpc/codes", "google.golang.org/grpc/credentials", "google.golang.org/grpc/encoding", "google.golang.org/grpc/grpclog",
+		"google.golang.org/grpc/keepalive", "google.golang.org/grpc/mem", "google.golang.org/grpc/status", "google.golang.org/protobuf/encoding/protowire", "google.golang.org/protobuf/proto",
 	},
 	"/internal/adapters/peerlink": {
 		"google.golang.org/grpc", "google.golang.org/grpc/codes", "google.golang.org/grpc/credentials", "google.golang.org/grpc/peer",
 		"google.golang.org/grpc/status", "google.golang.org/grpc/tap",
+	},
+	"/internal/adapters/tailcat": {
+		"google.golang.org/grpc", "google.golang.org/grpc/codes", "google.golang.org/grpc/credentials", "google.golang.org/grpc/peer",
+		"google.golang.org/grpc/status", "google.golang.org/grpc/tap",
+	},
+	"/internal/adapters/tailcat/relay": {
+		"google.golang.org/grpc", "google.golang.org/grpc/codes", "google.golang.org/grpc/credentials", "google.golang.org/grpc/peer",
+		"google.golang.org/grpc/status", "google.golang.org/grpc/tap", "google.golang.org/protobuf/proto",
 	},
 }
 

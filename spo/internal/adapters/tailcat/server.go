@@ -9,10 +9,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"google.golang.org/grpc"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 	"tailscale.com/wgengine/filter"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/grpcwire"
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat/admit"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
@@ -54,7 +56,7 @@ type ServerConfig struct {
 	// It must not be empty (T2) and is set on the tailcat server before it
 	// starts.
 	Allowed []party.NodeKey
-	// Admit is called with the first frame of every connection and the node
+	// Admit is called with the hello of every connection and the node
 	// key tailcat authenticated for it, and must return the sender's
 	// fingerprint only if the frame is a valid envelope from an active
 	// enrolled party whose enrolled node key is that peer, of a type a first
@@ -68,6 +70,9 @@ type ServerConfig struct {
 	// is used.
 	Region     *tailcfg.DERPRegion
 	DERPMapURL string
+	// Fault is told once for each key what the operator should know of a peer that
+	// cannot connect: its program is of another version. It must not block.
+	Fault func(error)
 	// Limits overrides DefaultLimits (tests, or tightening). Zero fields
 	// keep the default.
 	Limits Limits
@@ -84,11 +89,6 @@ type Stats struct {
 	PeerPanics int64
 }
 
-type peerConn struct {
-	c  net.Conn
-	mu sync.Mutex // serialises writes
-}
-
 // Server is the coordinator side. It implements ports.EnvelopeSender (to a
 // peer that is connected) and ports.EnvelopeReceiver (from every peer).
 type Server struct {
@@ -102,6 +102,9 @@ type Server struct {
 	done   chan struct{}
 	closed sync.Once
 	wg     sync.WaitGroup
+	rpc    *grpc.Server // serves what serve hands it through queue
+	queue  chan net.Conn
+	serves sync.Once
 
 	// peerKey names the node key behind a connection; tailcat's PeerEnv
 	// once started, replaceable in tests.
@@ -126,6 +129,7 @@ type Server struct {
 	byKey  map[party.NodeKey][]net.Conn
 	active int
 	recent map[party.NodeKey][]time.Time
+	told   map[party.NodeKey]bool // that it runs another version
 
 	accepted, refused, frames, panics atomic.Int64
 
@@ -180,7 +184,7 @@ func NewServer(cfg ServerConfig) (_ *Server, err error) {
 	}
 	s := &Server{cfg: cfg, lim: DefaultLimits, port: cfg.Port, now: time.Now, inbox: make(chan []byte, MaxFramesPerConn),
 		done: make(chan struct{}), allowed: map[party.NodeKey]bool{}, admit: admit.New(), peers: map[party.Fingerprint]*peerConn{}, conns: map[net.Conn]struct{}{}, byKey: map[party.NodeKey][]net.Conn{},
-		recent: map[party.NodeKey][]time.Time{}}
+		recent: map[party.NodeKey][]time.Time{}, told: map[party.NodeKey]bool{}, queue: make(chan net.Conn)}
 	if s.port == 0 {
 		s.port = DefaultPort
 	}
@@ -223,6 +227,7 @@ func NewServer(cfg ServerConfig) (_ *Server, err error) {
 	if s.pskK.Len() != KeyLen || s.nodeK.Len() != KeyLen {
 		return nil, errors.New("tailcat: node key and pre-shared key are 32 bytes")
 	}
+	s.rpc = newGRPC(s)
 	return s, nil
 }
 
@@ -461,35 +466,27 @@ func (s *Server) release(peer party.NodeKey, c net.Conn) {
 	s.mu.Unlock()
 }
 
-func (s *Server) register(fp party.Fingerprint, c net.Conn) *peerConn {
-	pc := &peerConn{c: c}
+func (s *Server) register(fp party.Fingerprint, pc *peerConn) {
 	s.mu.Lock()
 	old := s.peers[fp]
 	s.peers[fp] = pc
+	pc.fp = fp
 	s.mu.Unlock()
 	if old != nil {
-		old.c.Close() // one live connection per party: the newest wins
+		old.end(errors.New("tailcat: replaced by a newer connection")) // one live connection per party
 	}
-	return pc
 }
 
-func (s *Server) unregister(fp party.Fingerprint, pc *peerConn) {
-	s.mu.Lock()
-	if s.peers[fp] == pc {
-		delete(s.peers, fp)
-	}
-	s.mu.Unlock()
-}
-
-// serve runs one connection. It writes nothing: replies go out only through
-// Send, to a connection whose first frame Admit accepted (INV-018).
+// serve runs one connection until it has ended. Nothing is written before Admit
+// accepted its hello (INV-018); after that gRPC speaks, and envelopes go out only
+// through Send.
 //
 //	peer, known: the node key behind the connection, when tailcat names one.
 //
 // A connection from an unknown or no-longer-allowed key, over the rate, over
-// the cap or the key's live connections, with a bad length, a bad first
-// frame, an idle gap, more than MaxFrames frames, or older than Lifetime, is
-// closed.
+// the cap or the key's live connections, with a bad hello, a message or a call that
+// the contract does not have, an idle gap, more than MaxFrames frames, or older than
+// Lifetime, is closed.
 func (s *Server) serve(c net.Conn, peer party.NodeKey, known bool) {
 	s.mu.Lock()
 	s.conns[c] = struct{}{}
@@ -506,43 +503,92 @@ func (s *Server) serve(c net.Conn, peer party.NodeKey, known bool) {
 		return
 	}
 	defer s.release(peer, c)
+	pc := &peerConn{peer: peer, max: s.lim.MaxFrames, collect: make(chan struct{})}
+	pc.w = grpcwire.NewConn(c, 0, s.lim.Idle, nil)
 	// A connection lives at most Lifetime, however busy: a peer cannot hold a
 	// slot for ever by sending a frame now and then.
-	defer time.AfterFunc(s.lim.Lifetime, func() { c.Close() }).Stop()
-	var (
-		fp party.Fingerprint
-		pc *peerConn
-	)
-	defer func() {
-		if pc != nil {
-			s.unregister(fp, pc)
-		}
-	}()
-	for n := 0; n < s.lim.MaxFrames; n++ {
-		c.SetReadDeadline(s.now().Add(s.lim.Idle))
-		env, err := ReadFrame(c)
-		if err != nil {
-			if n == 0 {
-				s.refused.Add(1)
+	defer time.AfterFunc(s.lim.Lifetime, func() { pc.end(errAge) }).Stop()
+	// And at most the idle time without a frame, whatever else it sends.
+	pc.idle = time.AfterFunc(s.lim.Idle, func() { pc.end(errIdle) })
+	defer pc.idle.Stop()
+	s.serves.Do(func() {
+		go s.rpc.Serve(grpcwire.Listener{Stop: func() {}, Next: func() (net.Conn, error) { // Stop waits for it
+			select {
+			case c := <-s.queue:
+				return c, nil
+			case <-s.done:
+				return nil, net.ErrClosed
 			}
-			return
-		}
-		if n == 0 {
-			var aerr error
-			if fp, aerr = s.cfg.Admit(env, peer); aerr != nil {
-				s.refused.Add(1)
-				return
-			}
-			pc = s.register(fp, c)
-		}
-		select {
-		case s.inbox <- env:
-			s.frames.Add(1)
-		case <-s.done:
-			return
-		case <-time.After(s.lim.Idle):
-			return
-		}
+		}})
+	})
+	select {
+	case s.queue <- wireConn{pc.w, pc}:
+	case <-s.done:
+		return
+	}
+	<-pc.w.Closed()
+	s.mu.Lock()
+	if pc.fp != (party.Fingerprint{}) && s.peers[pc.fp] == pc {
+		delete(s.peers, pc.fp)
+	}
+	s.mu.Unlock()
+}
+
+// greet reads the hello and asks Admit about it. It is the first frame of the
+// connection: it reaches Receive before anything else of it.
+//
+// spec: SPO-Xparty-INV-018
+func (s *Server) greet(pc *peerConn) error {
+	env, err := grpcwire.ReadHello(pc.w, serviceName)
+	if err != nil {
+		s.refused.Add(1)
+		s.otherVersion(pc.peer, err)
+		return err
+	}
+	fp, err := s.cfg.Admit(env, pc.peer)
+	if err != nil {
+		s.refused.Add(1)
+		return err
+	}
+	s.register(fp, pc)
+	if !s.take(env, pc) {
+		return errIdle
+	}
+	return nil
+}
+
+// take passes an envelope to Receive. It reports false when the program does not
+// take it within the idle time, or the connection has ended.
+func (s *Server) take(env []byte, pc *peerConn) bool {
+	pc.idle.Reset(2 * s.lim.Idle)
+	defer pc.idle.Reset(s.lim.Idle)
+	late := time.NewTimer(s.lim.Idle)
+	defer late.Stop()
+	select {
+	case s.inbox <- env:
+		s.frames.Add(1)
+		return true
+	case <-pc.w.Closed():
+	case <-s.done:
+	case <-late.C:
+	}
+	return false
+}
+
+// otherVersion tells the operator, once for each key, that the program behind it
+// speaks another protocol: neither side can say it to the other.
+//
+// spec: SPO-Xpeerlink-IF-901
+func (s *Server) otherVersion(peer party.NodeKey, err error) {
+	if s.cfg.Fault == nil || (!errors.Is(err, grpcwire.ErrOldPeer) && !errors.Is(err, grpcwire.ErrOtherService)) {
+		return
+	}
+	s.mu.Lock()
+	told := s.told[peer]
+	s.told[peer] = true
+	s.mu.Unlock()
+	if !told {
+		s.cfg.Fault(fmt.Errorf("the device with the node key %x… cannot connect: %w", peer[:4], err))
 	}
 }
 
@@ -562,25 +608,7 @@ func (s *Server) Send(ctx context.Context, to party.Fingerprint, envelope []byte
 	if pc == nil {
 		return ports.ErrNoRoute
 	}
-	return writeWithContext(ctx, pc, s.lim.Idle, envelope)
-}
-
-// writeWithContext writes a frame bounded by idle and by ctx.
-func writeWithContext(ctx context.Context, pc *peerConn, idle time.Duration, envelope []byte) error {
-	pc.mu.Lock()
-	defer pc.mu.Unlock()
-	deadline := time.Now().Add(idle)
-	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
-		deadline = d
-	}
-	pc.c.SetWriteDeadline(deadline)
-	stop := context.AfterFunc(ctx, func() { pc.c.SetWriteDeadline(time.Unix(1, 0)) })
-	defer stop()
-	err := WriteFrame(pc.c, envelope)
-	if err != nil && ctx.Err() != nil {
-		return ctx.Err()
-	}
-	return err
+	return pc.push(ctx, s.lim.Idle, envelope)
 }
 
 // Receive returns the next frame from any peer, as a network delivery.
@@ -631,6 +659,7 @@ func (s *Server) Close() error {
 			ln.Close()
 		}
 		s.wg.Wait()
+		s.rpc.Stop()
 		// a Start under way reads the buffers only before its engine exists,
 		// and a Start that has not begun refuses: Destroy waits for neither
 		s.keyMu.Lock()

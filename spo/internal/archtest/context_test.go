@@ -255,7 +255,8 @@ var adapterMay = map[string][]string{
 	"objlease":           {"objstore/s3client"},
 	"objstate":           {"objlease", "objstore/s3client"},
 	"objstore/s3":        {"objstore/s3client"},
-	"tailcat":            {"tailcat/admit"},
+	"tailcat":            {"tailcat/admit", "grpcwire", "grpcwire/coordinatorv1"},
+	"tailcat/relay":      {"grpcwire", "grpcwire/relayv1"},
 	"tailcat/stream":     {"tailcat/admit"},
 	"tailcat/peertunnel": {"tailcat/stream", "peerlink"},
 }

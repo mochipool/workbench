@@ -10,9 +10,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-
 	"github.com/mochipool/workbench/spo/internal/adapters/grpcwire"
 	pb "github.com/mochipool/workbench/spo/internal/adapters/grpcwire/peerlinkv1"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
@@ -216,25 +213,12 @@ func (c *conn) closeSends() {
 	c.imu.Unlock()
 }
 
-// reason is why a call failed. The text of a status may be the peer's, so it is not
-// repeated: the operator reads what this side saw, or the code.
-//
-// spec: SPO-Xpeerlink-SEC-908
+// reason is why a call failed, in this side's words.
 func (c *conn) reason(err error) error {
 	if errors.Is(err, errProtocol) {
 		return err
 	}
-	if cause := c.w.Cause(); cause != nil {
-		return cause
-	}
-	switch code := status.Code(err); code {
-	case codes.DeadlineExceeded:
-		return errors.New("the connection reached its age")
-	case codes.Unimplemented:
-		return grpcwire.ErrOtherService
-	default:
-		return fmt.Errorf("the call ended (%s)", code)
-	}
+	return grpcwire.Reason(c.w, err)
 }
 
 // read takes what the peer sends on one call until it ends. It never waits for the

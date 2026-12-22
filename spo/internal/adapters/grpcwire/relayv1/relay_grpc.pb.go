@@ -1,5 +1,7 @@
 // What a member asks a group's own relay (`spo relay check`). It is served on the
-// relay's one TLS port, after an HTTP upgrade and the proof of a tunnel key.
+// relay's one TLS port to a client that asks for the application protocol
+// "spo.relay.v1" (ALPN, RFC 7301), after the proof of a tunnel key. The three messages
+// before the service go with their length as a varint before them.
 //
 // The packets of the tunnels are not here: they are the tunnel library's protocol.
 

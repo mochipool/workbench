@@ -180,8 +180,15 @@ func (r *partyRun) serve(ctx context.Context, invites []string, outboxDir string
 		return err
 	}
 	port, derp := r.tailcatSettings()
+	faults := make(chan error, 8)
 	srv, err := tc.NewServer(TailcatServerConfig{NodeKey: nodeKey, PSK: psk, Allowed: allowed, Port: port, DERPMapURL: derp,
-		Admit: func(env []byte, peer party.NodeKey) (party.Fingerprint, error) { return co.Admit(ctx, env, peer) }})
+		Admit: func(env []byte, peer party.NodeKey) (party.Fingerprint, error) { return co.Admit(ctx, env, peer) },
+		Fault: func(err error) {
+			select {
+			case faults <- err:
+			default:
+			}
+		}})
 	if err != nil {
 		nodeKey.Destroy()
 		psk.Destroy()
@@ -258,6 +265,11 @@ func (r *partyRun) serve(ctx context.Context, invites []string, outboxDir string
 	for ctx.Err() == nil {
 		if _, err := ob.Flush(ctx, tr); err != nil && ctx.Err() == nil {
 			fmt.Fprintf(a.d.Err, "sending: %v\n", err)
+		}
+		select {
+		case err := <-faults:
+			fmt.Fprintf(a.d.Err, "%v\n", err)
+		default:
 		}
 		rctx, cancelR := context.WithTimeout(ctx, 700*time.Millisecond)
 		rcv, err := srv.Receive(rctx)

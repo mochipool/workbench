@@ -1,5 +1,7 @@
 // What a member asks a group's own relay (`spo relay check`). It is served on the
-// relay's one TLS port, after an HTTP upgrade and the proof of a tunnel key.
+// relay's one TLS port to a client that asks for the application protocol
+// "spo.relay.v1" (ALPN, RFC 7301), after the proof of a tunnel key. The three messages
+// before the service go with their length as a varint before them.
 //
 // The packets of the tunnels are not here: they are the tunnel library's protocol.
 
@@ -128,6 +130,52 @@ func (x *Proof) GetBox() []byte {
 	return nil
 }
 
+// Admitted follows, and HTTP/2 after it. Its one field tells it from a connection that
+// ended.
+type Admitted struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Served        bool                   `protobuf:"varint,1,opt,name=served,proto3" json:"served,omitempty"` // always true
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Admitted) Reset() {
+	*x = Admitted{}
+	mi := &file_spo_relay_v1_relay_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Admitted) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Admitted) ProtoMessage() {}
+
+func (x *Admitted) ProtoReflect() protoreflect.Message {
+	mi := &file_spo_relay_v1_relay_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Admitted.ProtoReflect.Descriptor instead.
+func (*Admitted) Descriptor() ([]byte, []int) {
+	return file_spo_relay_v1_relay_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *Admitted) GetServed() bool {
+	if x != nil {
+		return x.Served
+	}
+	return false
+}
+
 type CheckRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -136,7 +184,7 @@ type CheckRequest struct {
 
 func (x *CheckRequest) Reset() {
 	*x = CheckRequest{}
-	mi := &file_spo_relay_v1_relay_proto_msgTypes[2]
+	mi := &file_spo_relay_v1_relay_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -148,7 +196,7 @@ func (x *CheckRequest) String() string {
 func (*CheckRequest) ProtoMessage() {}
 
 func (x *CheckRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_spo_relay_v1_relay_proto_msgTypes[2]
+	mi := &file_spo_relay_v1_relay_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -161,7 +209,7 @@ func (x *CheckRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckRequest.ProtoReflect.Descriptor instead.
 func (*CheckRequest) Descriptor() ([]byte, []int) {
-	return file_spo_relay_v1_relay_proto_rawDescGZIP(), []int{2}
+	return file_spo_relay_v1_relay_proto_rawDescGZIP(), []int{3}
 }
 
 type CheckResponse struct {
@@ -172,7 +220,7 @@ type CheckResponse struct {
 
 func (x *CheckResponse) Reset() {
 	*x = CheckResponse{}
-	mi := &file_spo_relay_v1_relay_proto_msgTypes[3]
+	mi := &file_spo_relay_v1_relay_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -184,7 +232,7 @@ func (x *CheckResponse) String() string {
 func (*CheckResponse) ProtoMessage() {}
 
 func (x *CheckResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_spo_relay_v1_relay_proto_msgTypes[3]
+	mi := &file_spo_relay_v1_relay_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -197,7 +245,7 @@ func (x *CheckResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckResponse.ProtoReflect.Descriptor instead.
 func (*CheckResponse) Descriptor() ([]byte, []int) {
-	return file_spo_relay_v1_relay_proto_rawDescGZIP(), []int{3}
+	return file_spo_relay_v1_relay_proto_rawDescGZIP(), []int{4}
 }
 
 var File_spo_relay_v1_relay_proto protoreflect.FileDescriptor
@@ -209,7 +257,9 @@ const file_spo_relay_v1_relay_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\fR\x03key\"+\n" +
 	"\x05Proof\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\fR\x03key\x12\x10\n" +
-	"\x03box\x18\x02 \x01(\fR\x03box\"\x0e\n" +
+	"\x03box\x18\x02 \x01(\fR\x03box\"\"\n" +
+	"\bAdmitted\x12\x16\n" +
+	"\x06served\x18\x01 \x01(\bR\x06served\"\x0e\n" +
 	"\fCheckRequest\"\x0f\n" +
 	"\rCheckResponse2I\n" +
 	"\x05Relay\x12@\n" +
@@ -227,16 +277,17 @@ func file_spo_relay_v1_relay_proto_rawDescGZIP() []byte {
 	return file_spo_relay_v1_relay_proto_rawDescData
 }
 
-var file_spo_relay_v1_relay_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_spo_relay_v1_relay_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_spo_relay_v1_relay_proto_goTypes = []any{
 	(*Challenge)(nil),     // 0: spo.relay.v1.Challenge
 	(*Proof)(nil),         // 1: spo.relay.v1.Proof
-	(*CheckRequest)(nil),  // 2: spo.relay.v1.CheckRequest
-	(*CheckResponse)(nil), // 3: spo.relay.v1.CheckResponse
+	(*Admitted)(nil),      // 2: spo.relay.v1.Admitted
+	(*CheckRequest)(nil),  // 3: spo.relay.v1.CheckRequest
+	(*CheckResponse)(nil), // 4: spo.relay.v1.CheckResponse
 }
 var file_spo_relay_v1_relay_proto_depIdxs = []int32{
-	2, // 0: spo.relay.v1.Relay.Check:input_type -> spo.relay.v1.CheckRequest
-	3, // 1: spo.relay.v1.Relay.Check:output_type -> spo.relay.v1.CheckResponse
+	3, // 0: spo.relay.v1.Relay.Check:input_type -> spo.relay.v1.CheckRequest
+	4, // 1: spo.relay.v1.Relay.Check:output_type -> spo.relay.v1.CheckResponse
 	1, // [1:2] is the sub-list for method output_type
 	0, // [0:1] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
@@ -255,7 +306,7 @@ func file_spo_relay_v1_relay_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_spo_relay_v1_relay_proto_rawDesc), len(file_spo_relay_v1_relay_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

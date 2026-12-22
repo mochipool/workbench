@@ -15,11 +15,13 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/encoding"
 	"google.golang.org/grpc/grpclog"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/mem"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -42,7 +44,11 @@ const (
 // ErrMessage is the error of a message that is not of the contract.
 var ErrMessage = errors.New("a message that the contract does not allow")
 
-// Limits of one kind of connection. All of them are needed.
+// ErrDeadline: a call took longer than it may.
+var ErrDeadline = errors.New("the call reached its deadline")
+
+// Limits of one kind of connection. Without a Ping and an Age the caller ends the
+// connection itself.
 type Limits struct {
 	// Message is the longest field of bytes of a message.
 	Message int
@@ -144,4 +150,22 @@ func Decode(b []byte, m proto.Message) error {
 		return ErrMessage
 	}
 	return nil
+}
+
+// Reason is why a call over c failed. The text of a status may be the peer's, so it is
+// not repeated: the operator reads what this side saw, or the code.
+//
+// spec: SPO-Xpeerlink-SEC-908
+func Reason(c *Conn, err error) error {
+	if cause := c.Cause(); cause != nil {
+		return cause
+	}
+	switch code := status.Code(err); code {
+	case codes.DeadlineExceeded:
+		return ErrDeadline
+	case codes.Unimplemented:
+		return ErrOtherService
+	default:
+		return fmt.Errorf("the call ended (%s)", code)
+	}
 }
