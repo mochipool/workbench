@@ -218,7 +218,7 @@ func (p *statePlaces) openOptions(path string, o cli.OpenOptions) sqlitestore.Op
 func (p *statePlaces) opened(path string, st *sqlitestore.Store) (cli.SealedStore, error) {
 	if s := p.session(path); s != nil {
 		seq, mac := st.Head()
-		if err := s.Opened(stateport.Head{Seq: seq, MAC: mac}); err != nil {
+		if err := s.Opened(context.Background(), stateport.Head{Seq: seq, MAC: mac}); err != nil {
 			st.Close()
 			return nil, fmt.Errorf("this computer could not record the state it saw, so it would not notice an older one later: %w", err)
 		}

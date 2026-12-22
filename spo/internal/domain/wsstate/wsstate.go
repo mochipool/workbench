@@ -50,6 +50,8 @@ var (
 	ErrRetired = errors.New("the workspace was moved away from this location: it is not opened here any more")
 	// ErrInUse: a workspace arrives where one is already in use.
 	ErrInUse = errors.New("the location already holds this workspace, in use")
+	// ErrOutdated: the state was put back to an older one.
+	ErrOutdated = errors.New("the location names an older state than the newest sealed copy it holds: the storage answered with an old object, or somebody put one back")
 	// ErrMalformed: the pointer is not one this version reads.
 	ErrMalformed = errors.New("the workspace pointer is not one this version can read")
 	// ErrForeign: the pointer is of another workspace than the one expected.
@@ -81,6 +83,20 @@ func ValidBlobName(name string) bool {
 	gen, id, ok2 := strings.Cut(rest, "-")
 	_, err := decimal(gen)
 	return ok && ok2 && err == nil && lowerHex(id, 32)
+}
+
+// Outdated reports whether the copies that are there show that the state was put
+// back to an older one: a writer names its copies after its claim, and the state
+// keeps the last claim, so a copy of a later generation than the state's was
+// made under a claim this state does not know.
+func (s State) Outdated(names []string) bool {
+	for _, n := range names {
+		gen, _, _ := strings.Cut(strings.TrimPrefix(n, BlobPrefix), "-")
+		if g, err := decimal(gen); err == nil && ValidBlobName(n) && g > s.Generation {
+			return true
+		}
+	}
+	return false
 }
 
 func (b Blob) check() error {

@@ -82,6 +82,7 @@ type Session struct {
 	state   wsstate.State
 	token   stateport.Token
 	claim   wsstate.Claim
+	swept   bool
 	unknown bool // a change was sent whose outcome is not known
 	copies  int
 }
@@ -184,7 +185,6 @@ func Write(ctx context.Context, c Config) (_ *Session, err error) {
 	if err := s.fetch(ctx); err != nil {
 		return nil, err
 	}
-	s.sweep(ctx)
 	return s, nil
 }
 
@@ -199,6 +199,16 @@ func (s *Session) take(ctx context.Context, ws string) error {
 		}
 		if st.Workspace != ws {
 			return wsstate.ErrForeign
+		}
+		if !s.c.AcceptRollback {
+			// before the claim, which would hide it from the next writer
+			names, err := s.c.Place.Names(ctx)
+			if err != nil {
+				return fmt.Errorf("the sealed copies cannot be listed: %w", err)
+			}
+			if st.Outdated(names) {
+				return fmt.Errorf("%w. Nothing was changed, and no copy was deleted. Run the command again; if it stays so, bring the newest state back (a versioned bucket can restore the object `state`); only if the older state is the one you want, run the command once with --accept-rollback, which also gives the newer copies up", wsstate.ErrOutdated)
+			}
 		}
 		next, claim, err := st.Claim(id, gen)
 		if err != nil {
@@ -332,11 +342,21 @@ func (s *Session) State() wsstate.State {
 // Opened records the head of the working copy once it has been unlocked and
 // verified; never before, or a forged copy could make this computer refuse the
 // true one.
-func (s *Session) Opened(h stateport.Head) error {
+//
+// Only then does a writer remove leftovers: before, the state could still turn out
+// to be an older one, and a copy it does not name the newest.
+func (s *Session) Opened(ctx context.Context, h stateport.Head) error {
 	if s.c.AcceptRollback {
 		return s.c.Memory.Replace(s.State().Workspace, h)
 	}
-	return s.c.Memory.Advance(s.State().Workspace, h)
+	if err := s.c.Memory.Advance(s.State().Workspace, h); err != nil {
+		return err
+	}
+	if s.writer && !s.swept {
+		s.swept = true
+		s.sweep(ctx)
+	}
+	return nil
 }
 
 // Publish makes the working copy, which ends at head, the workspace's state.
@@ -437,16 +457,16 @@ func store(ctx context.Context, p stateport.Blobs, sc ports.Scratch, name string
 	return b, p.Put(ctx, b, f)
 }
 
-// sweep removes the copies the claimed state does not name: what a crashed or
-// fenced writer left. It is safe only after the claim, when no writer can
-// still make one of them current.
+// sweep removes the leftovers of crashed and fenced writers. It is safe only
+// after the claim, when no writer can still make one of them current.
 func (s *Session) sweep(ctx context.Context) {
 	names, err := s.c.Place.Names(ctx)
 	if err != nil {
 		return
 	}
+	current := s.State().Blob.Name
 	for _, n := range names {
-		if n != s.state.Blob.Name && ctx.Err() == nil {
+		if n != current && ctx.Err() == nil {
 			_ = s.c.Place.Remove(ctx, n)
 		}
 	}

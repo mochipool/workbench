@@ -171,7 +171,7 @@ func open(t *testing.T, s *workstate.Session) (string, error) {
 	if f.Head.Seq < seed {
 		return "", errRolledBack
 	}
-	if err := s.Opened(f.Head); err != nil {
+	if err := s.Opened(context.Background(), f.Head); err != nil {
 		t.Fatal(err)
 	}
 	return string(b[bytes.LastIndexByte(b, ' ')+1:]), nil
@@ -387,7 +387,13 @@ func TestAnInterruptedUploadLeavesTheStateAsItWas(t *testing.T) {
 	}
 	mustRead(t, b, "one")
 	s.Close(context.Background())
-	b.write(t)
+	next := b.write(t)
+	if n := w.blobs(); len(n) != 2 {
+		t.Fatalf("swept before the workspace was opened and verified: %v", n)
+	}
+	if _, err := open(t, next); err != nil {
+		t.Fatal(err)
+	}
 	if n := w.blobs(); len(n) != 1 {
 		t.Fatalf("the leftover was not swept: %v", n)
 	}
@@ -449,8 +455,13 @@ func TestAnOldStateIsRefusedWhereANewerWasSeen(t *testing.T) {
 	if _, err := a.read(t); !errors.Is(err, errRolledBack) {
 		t.Fatalf("the computer that saw the newer state: %v", err)
 	}
-	if _, err := workstate.Write(ctxT(t), a.config(nil)); !errors.Is(err, stateport.ErrSuperseded) {
+	if _, err := workstate.Write(ctxT(t), a.config(nil)); !errors.Is(err, wsstate.ErrOutdated) {
 		t.Fatalf("a writer on the old state: %v", err)
+	}
+	// even when every answer is old: the claim is conditional
+	w.srv.Inject(s3stand.Fault{Kind: s3stand.FaultStaleList, Op: s3stand.OpList})
+	if _, err := workstate.Write(ctxT(t), a.config(nil)); !errors.Is(err, stateport.ErrSuperseded) {
+		t.Fatalf("a writer on the old state and listing: %v", err)
 	}
 	b := w.computer("new")
 	mustRead(t, b, "one")
@@ -469,6 +480,59 @@ func TestAnOldStateIsRefusedWhereANewerWasSeen(t *testing.T) {
 	}
 	if got, err := open(t, r); err != nil || got != "one" || a.mem.h.Seq != 1 {
 		t.Fatalf("%q %v, the record is at %d", got, err, a.mem.h.Seq)
+	}
+}
+
+// The pointer and its old copy are put back for good (not only served stale), so a
+// writer could claim them. It refuses before the claim, on every computer and
+// every time, and the newest copy stays; a reader with a record refuses too.
+// --accept-rollback goes on with the older state.
+//
+// spec: SPO-Xstate-SEC-001, SPO-Xstate-INV-004
+func TestTheNewestCopySurvivesAPointerPutBack(t *testing.T) {
+	w := newWorld(t)
+	a := w.computer("desk")
+	a.install(t, 1, "one")
+	oldPtr, _ := w.srv.Current(bucket, "stake/state")
+	st, _ := wsstate.Decode(oldPtr)
+	oldBlob, _ := w.srv.Current(bucket, "stake/"+st.Blob.Name)
+	s := a.write(t)
+	if _, err := open(t, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := publish(s, "hardware", 2, "two"); err != nil {
+		t.Fatal(err)
+	}
+	newest := s.State().Blob.Name
+	s.Close(context.Background())
+	w.srv.AdminPutVersion(bucket, "stake/"+st.Blob.Name, oldBlob)
+	w.srv.AdminPutVersion(bucket, "stake/state", oldPtr)
+	fresh := w.computer("new")
+	for _, c := range []*computer{fresh, a, fresh} {
+		if _, err := workstate.Write(ctxT(t), c.config(nil)); !errors.Is(err, wsstate.ErrOutdated) {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if p, _ := w.srv.Current(bucket, "stake/state"); !bytes.Equal(p, oldPtr) {
+			t.Fatalf("%s changed the pointer", c.name)
+		}
+		if _, ok := w.srv.Current(bucket, "stake/"+newest); !ok {
+			t.Fatalf("%s deleted the newest copy", c.name)
+		}
+	}
+	if _, err := a.read(t); !errors.Is(err, errRolledBack) {
+		t.Fatalf("a reader that saw the newest: %v", err)
+	}
+	cfg := a.config(nil)
+	cfg.AcceptRollback = true
+	s, err := workstate.Write(ctxT(t), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := open(t, s); err != nil || got != "one" {
+		t.Fatalf("%q %v", got, err)
+	}
+	if err := s.Close(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -53,6 +53,7 @@ One computer writes at a time. A command that changes the workspace holds it whi
 | the change was NOT stored | The workspace is as it was. If the command also submitted a transaction or wrote a file, that did happen and is not recorded: check it, then run `spo tx settle` or repeat the step. |
 | the write may or may not have been stored | The bucket did not answer. Run `spo store verify` and look before you repeat anything. |
 | the location gave an older state | The bucket served something older than this computer saw, or a different history. Run the command again; compare with another computer. Use `--accept-rollback` only if you put the older state there on purpose. |
+| the location names an older state than the newest sealed copy it holds | The pointer in the bucket was put back, or an old one was served. Nothing was changed or deleted. Run again; if it stays so, restore the newest version of the object `state` (versioned bucket), or restore a backup. |
 | the workspace was moved away | Somebody ran `store move`. Attach to the new place. |
 
 ## What stays on the computer

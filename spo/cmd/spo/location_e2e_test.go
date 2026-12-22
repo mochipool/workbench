@@ -199,6 +199,13 @@ func TestAWorkspaceLivesInABucket(t *testing.T) {
 	}
 	mustOn(t, rig, laptop, "store", "verify")
 
+	// a key with a cold role: made in the bucket's workspace, opened with a fresh
+	// touch by a command that only reads
+	mustOn(t, rig, desk, "pool", "keys", "generate", "coldpool")
+	if out := mustOn(t, rig, laptop, "store", "verify", "--with-cold-factor"); !strings.Contains(out, "1 cold-role record(s) were opened") {
+		t.Fatalf("%s", out)
+	}
+
 	// everything the bucket was ever sent
 	st, ok := srv.Current("home", "stake/pool/state")
 	if !ok {
