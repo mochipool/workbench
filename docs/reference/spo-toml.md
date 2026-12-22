@@ -43,11 +43,10 @@ url = "https://tokens.cardano.org/metadata"  # token-registry server root
 [party]                 # optional; multi-party signing, file transport
 inbox = "party/inbox"   # default; relative to the workspace directory
 outbox = "party/outbox" # default
-relay_login_max = "12h" # default; the longest relay login (spo party relay login, the TUI's session)
 
 [tailcat]               # optional; multi-party signing, tailcat transport
 port = 7345             # the one TCP port a coordinator serves and a signer dials
-derp_map_url = "https://controlplane.tailscale.com/derpmap/default"   # relay map override
+derp_map_url = "https://controlplane.tailscale.com/derpmap/default"   # DERP map override
 
 [vault]                 # optional; a Vault Transit unlock factor (workspace slot add-backend)
 address = "https://vault.example:8200"
@@ -98,10 +97,9 @@ timeout_seconds = 30
 | `[party]` | section | Where the file transport keeps its directories. |
 | `[party] inbox` | string | The inbox directory, relative to the workspace directory unless absolute. Default `party/inbox`. It must be a local directory only the operator can write to (not a link, not group- or other-writable, not a network or FUSE file system) and **never a synced folder**. `spo party inbox import` refuses it otherwise. |
 | `[party] outbox` | string | Where `party request export` and the invitations of `party serve` write by default. Default `party/outbox`. |
-| `[party] relay_login_max` | string | How long a relay login lasts at most (`spo party relay login`, and the relay session of `spo tui`): a duration such as `"12h"` or `"90m"`, from `1m` to `168h`. Default 12 hours, counted from the login on the monotonic clock and on the wall clock, whichever reaches it first (time the machine was suspended counts). At the limit the login logs out by itself, even while a foreground command of the TUI waits at a prompt; there is no idle logout. Anything else refuses the file. |
 | `[tailcat]` | section | The tailcat transport. |
 | `[tailcat] port` | integer | The TCP port a coordinator serves and a signer dials, 1 to 65535. Default 7345. |
-| `[tailcat] derp_map_url` | string | Where tailcat fetches its relay (DERP) map from. Default: tailcat's own. |
+| `[tailcat] derp_map_url` | string | Where tailcat fetches its DERP map from (the servers that pass packets between two machines with no direct path; they see no plaintext). Default: tailcat's own. |
 | `[vault]` | section | A Vault Transit key used as an unlock factor ([how-to](../how-to/unlock-with-vault-or-kms.md)). `address`, `namespace`, `mount` and `key` are read by `workspace slot add-backend --backend vault`, which stores them in the slot. They stay the authority: the slot's copy is a claim, and every unlock, verify and restore refuses a slot whose backend differs from these before any credential is read or any call is made (SPO-Xunlock-PRE-045). |
 | `[vault] address` | string | `https://host[:port]`. No path, query or credentials. |
 | `[vault] allow_loopback_http`, `[kms] allow_loopback_http` | boolean | `true` allows plain `http` to a loopback IP address (`127.0.0.1`, `[::1]`) for that section's endpoints: a local agent or a test server. Default `false`: TLS always. A slot cannot turn it on. |
@@ -115,6 +113,8 @@ timeout_seconds = 30
 | `[kms] private_sts_endpoint`, `private_sts_ca_file` | string | For a private (VPC) STS endpoint only: where the web identity token is sent instead of the public STS endpoint, and its CA (for this endpoint only). `private_sts_ca_file` without `private_sts_endpoint` is refused. |
 | `[kms] role_arn`, `web_identity_token_file`, `role_session_name` | string | A web identity exchanged at STS `AssumeRoleWithWebIdentity` for 15-minute credentials. Default: `AWS_ROLE_ARN`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_ROLE_SESSION_NAME` (default `spo-unlock`). The token file may be a regular file or kubelet's projected token (the link `token -> ..data/token`, mode 0644 or 0640, owned by root); it must be owned by you or root, not writable by group or others, at most 16 KiB, and every directory on its path must be closed to other users (or root's with the sticky bit, as `/tmp`). Read bits for group and others are allowed: the token is short-lived, and nobody else can replace it. Without a web identity, the environment must hold temporary credentials: an `ASIA` key id with `AWS_SESSION_TOKEN`; any other key id is refused. |
 | `[kms] timeout_seconds` | integer | As for `[vault]`. |
+
+The key `relay_login_max` in `[party]`, of a file written before [ADR 0016](../explanation/adr/0016-one-binary-peer-mail.md), is accepted and ignored, and is left out when `spo` next writes the file (SPO-Xparty-INV-043).
 
 No Vault token, JWT, AWS access key, secret key or session token is ever a setting: `[vault]` and `[kms]` have no key for one, and such a key is an unknown key and an error.
 

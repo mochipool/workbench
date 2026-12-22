@@ -1,6 +1,6 @@
 # ADR 0016: One binary, peer-to-peer mail, no relay service
 
-Status: accepted by the owner's direction, 2026-12-22. It supersedes [ADR 0013](./0013-tailnet-relay-and-mailbox.md) and [ADR 0015](./0015-stateless-relay.md), replaces the relay parts of [ADR 0014](./0014-wallet-key-identity-for-the-relay.md) while keeping its wallet-signed statement, and amends [ADR 0006](./0006-chain-access-providers.md) (Blockfrost) and [ADR 0012](./0012-server-backup-and-deployment.md) (decisions 1, 8, 11 and 13). Nothing in this record is built yet; each work package names the issue that tracks it.
+Status: accepted by the owner's direction, 2026-12-22. It supersedes [ADR 0013](./0013-tailnet-relay-and-mailbox.md) and [ADR 0015](./0015-stateless-relay.md), replaces the relay parts of [ADR 0014](./0014-wallet-key-identity-for-the-relay.md) while keeping its wallet-signed statement, and amends [ADR 0006](./0006-chain-access-providers.md) (Blockfrost) and [ADR 0012](./0012-server-backup-and-deployment.md) (decisions 1, 8, 11 and 13). Work package 1 (the removal of the relay) and work package 7 (Ogmios in place of Blockfrost) are built; the rest is not. Each work package names the issue that tracks it.
 
 ## Context
 
@@ -18,7 +18,7 @@ The owner's direction, in short:
 What exists today (commit 1278acc):
 
 * `spo`, the operator's binary, with a sealed local store, a command tree and a TUI generated from it.
-* `spo-relay`, a second binary: a store-and-forward mailbox that every device dials. About 22 000 lines of production code and 31 000 lines of tests exist only for it, plus a wallet-key identity scheme (ADR 0014) whose only purpose is admission and routing at the relay, plus an object-store back end and Kubernetes manifests (ADR 0015).
+* `spo-relay`, a second binary: a store-and-forward mailbox that every device dials. About 22 000 lines of production code and 31 000 lines of tests exist only for it, plus a wallet-key identity scheme (ADR 0014) used there for admission and routing at the relay, plus an object-store back end and Kubernetes manifests (ADR 0015).
 * A direct tailcat path (`party serve`, `party connect`) where a coordinator listens and a signer dials. Both must be online together. Addresses flow one way, from coordinator to signer.
 * An outbox in the workspace store. Every item already has an expiry (`OutItem.Expires`): 7 days at most for a signing request, 30 days for anything.
 * Chain providers: a local node, Koios, and Blockfrost as the second, independent provider that the cross-check rule of ADR 0006 needs.
@@ -116,6 +116,8 @@ An ada handle is looked up in both directions where the directory allows: the ha
 
 **What is removed from ADR 0014.** The relay registry, the tombstones and the revocation table that a relay kept, relay login, routing by wallet key, and quotas by wallet key. Removing the table removes its exhaustion problem.
 
+*Amended 2026-12-22, during work package 1.* The owner requires that peers prove who they are to each other by a message signed with a wallet key. The client half of ADR 0014 is therefore kept as that proof: a payment or stake key signs a binding of the device, and a peer verifies it at enrolment and at a rotation (`domain/relaybind`, `relaywallet`, `relaypeer`, `app/relaybinding`, `relayself`, `party bind`, the `--binding` flags, the specification extension `Xrelaybind`). What is removed is the registry, the routes, the login and the delivery of revokes. This also replaces the second item of "What is removed" where it lists those packages.
+
 ### 6. Stateless binary, state behind adapters
 
 "Stateless" is taken to mean: the binary holds no state of its own, and every piece of state is reached through a port whose adapter is chosen by configuration.
@@ -153,7 +155,7 @@ Rule: the standard library first. A module is justified only where writing the c
 
 | # | Package | Depends on |
 | --- | --- | --- |
-| 1 | Remove the relay service and the wallet-key identity; keep the build and tests green | none |
+| 1 | Remove the relay service; keep the wallet-signed statement as the peer proof; keep the build and tests green | none |
 | 2 | Replace Blockfrost with the Ogmios adapter and a Demeter preset | none |
 | 3 | Dependency and security review; standard-library replacements; upgrades | none |
 | 4 | Peer link: one engine, symmetric listen and dial, mutual address exchange | 1 |
