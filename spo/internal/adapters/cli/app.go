@@ -325,11 +325,8 @@ func (a *app) open(ctx context.Context) (*session, error) {
 		}
 		return &session{Store: labels.Named(st), Anchored: st}, nil
 	}
-	if a.place != nil && !exists(a.workspaceFile()) {
-		return nil, fmt.Errorf("no workspace at %s; move one there with: spo store move", safe(a.place.String()))
-	}
-	if !exists(a.workspaceFile()) {
-		return nil, fmt.Errorf("no workspace in %s (%s not found); create one with: spo init --network <name>. To bring in a directory in the upstream file layout, run: spo workspace import <dir>", a.workspace, WorkspaceFile)
+	if err := a.requireWorkspace(); err != nil {
+		return nil, err
 	}
 	o := OpenOptions{AcceptRollback: a.acceptRollback}
 	factors, err := a.useFactors()
@@ -376,6 +373,20 @@ func (a *app) open(ctx context.Context) (*session, error) {
 	s := &session{Store: labels.Named(st), Anchored: st, Sealed: st, Pass: pass, factorSession: factors, log: noticeLog{a: a, st: st}}
 	s.log.flush()
 	return s, nil
+}
+
+// requireWorkspace says what to do when there is no workspace here. A command asks
+// it before it says what else it needs: a first user must hear this first.
+//
+// spec: SPO-Xcustody-IF-010
+func (a *app) requireWorkspace() error {
+	switch {
+	case a.lay != nil || a.layMode == modeLayout || a.upstream || exists(a.workspaceFile()):
+		return nil
+	case a.place != nil:
+		return fmt.Errorf("no workspace at %s; move one there with: spo store move", safe(a.place.String()))
+	}
+	return fmt.Errorf("no workspace in %s (%s not found); create one with: spo init --network <name>. To bring in a directory in the upstream file layout, run: spo workspace import <dir>", a.workspace, WorkspaceFile)
 }
 
 // openSealed is open for commands that only make sense on a sealed workspace.

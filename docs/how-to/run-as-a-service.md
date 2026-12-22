@@ -67,6 +67,6 @@ Run it in a terminal that stays: `tmux new -s spo spo -C DIR serve`, type the pa
 
 ## Read what arrived
 
-On the same machine, while the service runs: `spo inbox`, `spo party review ID`, `spo party approve ID`, `spo message NAME TEXT`. Each asks for the passphrase itself, and what it queues goes out within seconds.
+On the same machine, while the service runs: `spo inbox`, `spo party review ID`, `spo party approve ID`, `spo message NAME TEXT`. Each asks for the passphrase itself, and what it queues goes out within seconds. This needs a workspace in a file: one in a [bucket](./work-from-any-computer.md) is held by the service for as long as it runs.
 
 `spo serve`, `spo session`, and the older `spo party serve` and `spo party connect` exclude each other: one of them runs per workspace.

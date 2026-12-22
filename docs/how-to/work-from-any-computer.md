@@ -44,7 +44,7 @@ One computer writes at a time. A command that changes the workspace holds it whi
 * A second one that wants to write waits up to 2 minutes and names the first. If it is still held, the command stops and nothing is changed.
 * Commands that only read (`pool status`, `store verify`, `store slots`, ...) work meanwhile and say that they show the last stored state.
 * A computer that crashed or lost its connection is passed over after about a minute. If it comes back, it cannot store anything any more.
-* `party serve` holds the workspace for as long as it runs.
+* `spo session` and `spo serve` hold the workspace **for as long as they run**. Nothing that writes works meanwhile, on this computer or another: no `spo message`, no `spo party approve`. Read what came, end the session with Ctrl-C, answer, and open it again. If you work with peers every day, keep that workspace in a file.
 
 ## When something goes wrong
 

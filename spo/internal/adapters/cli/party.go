@@ -122,7 +122,7 @@ func (a *app) partyInitCommand() *cobra.Command {
 	var label string
 	var withNode bool
 	cmd := &cobra.Command{
-		Use:   "init [--label TEXT] [--tailcat]",
+		Use:   "init [--label TEXT] [--tailcat=false]",
 		Short: "Create this workspace's party identity",
 		Long: `Create the identity this workspace uses to exchange envelopes: an Ed25519 key
 that signs and an X25519 key that decrypts, both kept in the sealed store, and
@@ -130,10 +130,11 @@ a signed public identity document. Print its fingerprint (eight groups of four
 characters). Whoever enrolls you reads the first four groups from you over
 another channel.
 
---tailcat also makes the tailcat node key and publishes its public half in the
-identity document, which a coordinator and a signer need to reach each other
-over tailcat. The key is a sealed record; it cannot be added later without a
-new identity, because the document that carries it is signed.
+In online and light mode the identity also gets a tailcat node key, whose public
+half is in the identity document: without it your device and a peer's can never
+connect (spo session). It cannot be added later, because the document is signed.
+In offline mode there is no network, so none is made unless you ask with --tailcat.
+--tailcat=false makes an identity that exchanges files only.
 
 The label is shown to the parties that enroll you and is not trusted by them.
 It cannot be changed: a new label is a new identity.`,
@@ -158,6 +159,9 @@ It cannot be changed: a new label is a new identity.`,
 				if have {
 					return parties.ErrIdentityExists
 				}
+				if !cmd.Flags().Changed("tailcat") {
+					withNode = r.o.Mode != ModeOffline && r.kit().Tailcat.NodePublic != nil
+				}
 				if withNode {
 					pub, err := r.nodeKey(ctx, true)
 					if err != nil {
@@ -173,6 +177,8 @@ It cannot be changed: a new label is a new identity.`,
 				fmt.Fprintf(w, "Created the party identity of this workspace.\n  label        %s\n  fingerprint  %s\n", strconv.Quote(label), res.Fingerprint)
 				if req.Node != nil {
 					fmt.Fprintf(w, "  tailcat node key %x\n", req.Node[:])
+				} else {
+					fmt.Fprintln(w, "  no tailcat node key: this identity exchanges envelopes by FILE ONLY. It can never open a session (spo session), and no key can be added to it later.")
 				}
 				fmt.Fprintln(w, "\nGive the other party your identity with: spo party export FILE")
 				fmt.Fprintln(w, "and read them the FIRST FOUR groups of the fingerprint over a separate channel (a call, in person). They type those groups to enroll you; nothing else proves who you are.")
@@ -181,7 +187,7 @@ It cannot be changed: a new label is a new identity.`,
 		},
 	}
 	cmd.Flags().StringVar(&label, "label", "", "the name peers see for this identity (default: the workspace directory's name)")
-	cmd.Flags().BoolVar(&withNode, "tailcat", false, "also make the tailcat node key and publish its public half in the identity, for the tailcat transport")
+	cmd.Flags().BoolVar(&withNode, "tailcat", false, "make the tailcat node key that connecting to peers needs (default: yes in online and light mode, no in offline mode); --tailcat=false makes an identity for files only")
 	return cmd
 }
 
@@ -207,7 +213,7 @@ func (r *partyRun) nodeKey(ctx context.Context, make bool) (party.NodeKey, error
 	}
 	if !have {
 		if !make {
-			return party.NodeKey{}, errors.New("this identity has no tailcat node key; it was made without --tailcat and the identity document that carries the key is signed, so it needs a new identity")
+			return party.NodeKey{}, errors.New("this identity has no tailcat node key; it can exchange files (spo outbox export, spo inbox import) but never open a session. The key is part of the signed identity and cannot be added; an identity that can connect is made with spo party init in a NEW workspace, and every peer enrolls it from scratch")
 		}
 		k, err := t.NewNodeKey()
 		if err != nil {

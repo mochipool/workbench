@@ -58,6 +58,11 @@ func treeFingerprint(t *testing.T, root string) string {
 	return strings.Join(lines, "\n")
 }
 
+// sharedTmp is where the tools that all tests share are built: the temporary directory
+// of the process, not the one of the test that happens to need a tool first, which
+// goes away with it (isolateTmp).
+var sharedTmp = os.TempDir()
+
 // isolateTmp points TMPDIR at a directory of this test, so that the count of scratch
 // directories is not disturbed by a leftover of an earlier or a concurrent run. The
 // shared template workspace is made first, outside it.

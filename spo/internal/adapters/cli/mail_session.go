@@ -99,7 +99,8 @@ queue goes out within seconds.
 ` + sessionCannot + `
 
 One of spo session and spo serve can run per workspace. Both need an identity
-made with spo party init --tailcat. Not available in offline mode.`,
+with a tailcat node key (spo party init makes one, except in offline mode or with
+--tailcat=false). Not available in offline mode.`,
 		Args:        cobra.NoArgs,
 		Annotations: map[string]string{uihint.Desk: uihint.DeskSession},
 		RunE:        func(cmd *cobra.Command, _ []string) error { return a.runSession(cmd, &f, false) },
@@ -257,7 +258,24 @@ func (r *partyRun) session(ctx context.Context, f *signerFlags, service bool) (e
 	if cerr != nil {
 		cerr = fmt.Errorf("closing the peer link: %w", cerr)
 	}
+	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+		err = nil // Ctrl-C while the link was still being made is an ordinary end
+	}
 	return errors.Join(err, cerr)
+}
+
+// latelyExpired counts what ran out while no session was open to say so.
+//
+// spec: SPO-Xmail-INV-002
+func (r *partyRun) latelyExpired(ctx context.Context) (n int) {
+	items, _ := r.node().Outbox().All(ctx) // the count is a courtesy: spo outbox reports the error
+	now := r.env.Clock.Now()
+	for _, it := range items {
+		if it.State(now) == mail.Expired && it.Expires > now.AddDate(0, 0, -7).Unix() {
+			n++
+		}
+	}
+	return n
 }
 
 func (r *partyRun) waitingItems(ctx context.Context) (int, error) {
@@ -279,7 +297,7 @@ func (r *partyRun) printPeersAndBacklog(ctx context.Context) {
 		if ro, err := svc.Roster(ctx); err == nil {
 			routes, _ := r.routes(ctx)
 			if len(ro.Peers) == 0 {
-				fmt.Fprintln(w, "No enrolled party can be reached over the link: enroll one whose identity was made with spo party init --tailcat, and exchange link cards (spo party card --help).")
+				fmt.Fprintln(w, "No enrolled party can be reached over the link: enroll one whose identity has a tailcat node key, and exchange link cards (spo party card --help).")
 			}
 			for _, p := range ro.Peers {
 				seen := "has not been online yet"
@@ -310,7 +328,11 @@ func (r *partyRun) printPeersAndBacklog(ctx context.Context) {
 	if todo, err := r.waitingForYou(ctx); err == nil {
 		fmt.Fprintf(w, " Inbox: %d unread, %d for your decision (spo inbox).", unread, len(todo))
 	}
-	fmt.Fprintln(w, "\nTimes are UTC.")
+	fmt.Fprintln(w)
+	if n := r.latelyExpired(ctx); n > 0 {
+		fmt.Fprintf(w, "%d item(s) you sent ran out of time in the last 7 days and were never delivered: spo outbox\n", n)
+	}
+	fmt.Fprintln(w, "Times are UTC.")
 }
 
 // printSessionEvent is one line for what happened. A note's own text is shown in a

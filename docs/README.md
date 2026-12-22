@@ -15,6 +15,7 @@ The pages are organised using the Diataxis framework, which separates documentat
 
 * [Set up the workbench](./tutorials/set-up-the-workbench.md)
 * [Rotate KES keys on preview](./tutorials/rotate-kes-on-preview.md)
+* [Your first collaboration: register a pool with two owners](./tutorials/first-collaboration.md)
 
 ## How-to guides
 
@@ -72,10 +73,12 @@ Operator workflows:
 * [Orchestrator design](./explanation/orchestrator-design.md)
 * [Architecture decision records](./explanation/adr/README.md) for the Go reference implementation
 * [Security model](./explanation/security-model.md)
+* [User journeys](./explanation/user-journeys.md): what you can do, what can go wrong, what is not there yet
 
 ## Development
 
 For contributors and agents, outside the four quadrants above:
 
 * [Handoff: state of the workbench](./development/handoff.md)
+* [User journey findings](./development/journey-findings.md)
 * [Roadmap: native port of the SPO scripts](./development/roadmap-native-port.md)

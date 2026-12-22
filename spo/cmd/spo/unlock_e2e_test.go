@@ -36,7 +36,7 @@ func buildFakeFido(t *testing.T) string {
 			fidoErr = err
 			return
 		}
-		dir, err := os.MkdirTemp("", "fakefido-e2e-")
+		dir, err := os.MkdirTemp(sharedTmp, "fakefido-e2e-")
 		if err != nil {
 			fidoErr = err
 			return

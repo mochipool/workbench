@@ -1,0 +1,172 @@
+# User journeys
+
+`spo` is one program on your own computer. You can work alone with it, and whenever you like meet another operator and work together, without a service between you. [ADR 0016](./adr/README.md) names ten journeys that this has to support. This page says for each what it is for, how it goes, what can go wrong, and what is **not there yet**.
+
+Every journey has a test that types the real commands, from an empty directory to the outcome. In those tests a stand-in answers for the chain, the bucket and the security key, and all peers run on one computer with a private relay. **Nobody has yet confirmed that two machines behind two routers find each other, or any of this with a real device.** What the runs turned up, in the bluntest form, is in the [findings](../development/journey-findings.md).
+
+The tests are in `spo/cmd/spo/journeys_e2e_test.go`.
+
+## 1. Start alone
+
+**Goal:** one program, an empty directory, and a pool, with no peer and no account anywhere.
+
+**Steps:** `spo` says what to type. `spo init` makes the sealed workspace and shows the recovery key once. Then a wallet, the pool's keys, its description, its certificate, `spo pool register`.
+
+**What can go wrong**
+
+* You are in the wrong directory: `no workspace in . (workspace.spo not found); create one with: spo init --network <name>`.
+* You mistype a command: `unknown command "lst" for "spo wallet"`, and nothing ran.
+* You take the default mode. It is offline: no provider is asked anything, and sessions with peers are impossible. `init` says so.
+* In light mode a first registration stops with `the pool state is unknown`, because Koios cannot say that a pool does not exist. `--allow-unverified` goes on.
+
+**Not yet:** a list of what the workspace holds; a question for the mode.
+
+**Test:** `TestJourney01StartAlone`
+
+## 2. Meet a peer
+
+**Goal:** your computer knows the other operator's computer, for certain, and what it may ask of you.
+
+**Steps:** three files (an identity, and a link card each way) and a phone call. Each reads the first four groups of a fingerprint aloud, the other types them. The files may travel any way: they hold nothing secret, and a swapped one does not survive the phone call. A wallet proof (`spo party bind`) adds which wallet vouches for the computer.
+
+**What can go wrong**
+
+* The groups do not match: nobody is enrolled. The program shows you only the last four, so that you cannot type what is on the screen.
+* Somebody sends the groups in the same message as the file. Then they prove nothing, and the program cannot notice.
+* A card is older than 7 days, or missing: `there is no link card of alice here, so the two devices cannot connect yet`, with the command.
+* The identity was made in offline mode: `FILE ONLY`. It can never open a session.
+
+**Not yet:** one exchange that carries everything. Wallet proofs and an owner's public stake key are files of their own.
+
+**Test:** `TestJourney02MeetAPeer`
+
+## 3. Open a session
+
+**Goal:** both are there; what waits goes over.
+
+**Steps:** `spo session` on both sides, in a second terminal. It shows who comes and goes, what arrives and what was delivered. Everything else you do in the first terminal.
+
+**What can go wrong**
+
+* The other one is not there: `bob has not been online yet`. What you send waits.
+* A peer writes something meant to confuse your terminal: control characters are refused when written and when received.
+* Your workspace is in a bucket: the session holds it, and nothing that writes works beside it (journey 7).
+
+**Not yet:** one unlock for the session and the commands beside it.
+
+**Test:** `TestJourney03OpenASession`
+
+## 4. Ask and answer
+
+**Goal:** a transaction that needs two operators, such as a pool with two owners. Nobody's key moves.
+
+**Steps:** the co-owner gives the public half of the stake key (`spo stake export-key`). The coordinator builds, signs its part, and asks: `spo party request queue`. The other reads `spo party review`, and approves or refuses. The answer comes back by itself, and the coordinator runs `spo pool register` again to send it. The [tutorial](../tutorials/first-collaboration.md) does it step by step.
+
+**What can go wrong**
+
+* The transaction is not what was agreed. The review is worked out from the bytes and from your own view of the chain. What the coordinator wrote is labelled `its claim only`. Look at the pool id, what leaves you, and who gets the rewards.
+* You refuse: the coordinator reads `declined by bob`. Your reason stays with you.
+* The owner was entered as `external`: there is nobody to ask, and the program says how to name the party.
+* Your chain provider fails at the moment the request comes. Your computer cannot tell whose money moves, so it refuses. **The other side is not told**; your session says how to have it sent again.
+* An owner's stake address is not on the chain: the ledger refuses the finished transaction. The summary lists it as `NOT CHECKED`.
+
+**Not yet:** a check of the owners' stake addresses; the deposit and the fee in the last summary; a change of who signs without a new certificate and a new cold-key signature.
+
+**Tests:** `TestJourney04AskAndAnswer`, `TestJourney04PeerDeclinesAndWrongWitness`, `TestJourney04ProviderFailsAtDelivery`
+
+## 5. The peer is offline
+
+**Goal:** you do your part now, the other does theirs when they come.
+
+**Steps:** nothing special. What you send waits in the outbox, sealed for the other, and `spo outbox` shows the time that is left. When you are both in a session it goes, once.
+
+**What can go wrong**
+
+* They never come: `expired at T: it was not delivered to bob, and it is not sent any more`. A session that is open says it, and the next one you open counts it.
+* The line broke halfway: `did not acknowledge it`. It is sent again, and a repeat does nothing.
+
+**Not yet:** a pool registration that waits longer than about 27 hours. That is how long its transaction is valid, and nothing changes it.
+
+**Test:** `TestJourney05PeerOffline`
+
+## 6. Always reachable
+
+**Goal:** a computer that stays on takes in what peers send while you are away.
+
+**Steps:** `spo serve`, under systemd or in a terminal that stays. Later, `spo inbox` on the same computer.
+
+**What can go wrong**
+
+* It restarted in the night: it waits for a passphrase. There is no unattended unlock, on purpose.
+* Somebody reads the log: it names who came and what kind of thing arrived, never the text.
+* Somebody controls the computer: the open workspace is in its memory. Do not keep pool or wallet keys there.
+* It cannot sign. A request waits for you.
+
+**Not yet:** a run on a real host with systemd.
+
+**Test:** `TestJourney06AlwaysReachable`
+
+## 7. Any computer
+
+**Goal:** your workspace is in your own bucket, and you work from whichever computer you are at.
+
+**Steps:** `spo store move s3://...` on the first; it prints the `spo store attach ... --head ...` for the next. Identity, inbox and outbox come along, so a message read on one computer is read on the other.
+
+**What can go wrong**
+
+* Two computers write at once: the second waits, and names the first (`in use from "desk"`).
+* The bucket's owner puts an old state back: the head from the first computer reveals it, if you give it.
+* A session is open: it is the one writer, and `spo message` or `spo party approve` beside it waits 2 minutes and stops. End the session, answer, open it again.
+
+**Not yet:** journeys 3 to 6 in comfort on a bucket workspace. This is the largest gap on this page. Also a run against a real bucket with a real security key.
+
+**Test:** `TestJourney07AnyComputer`
+
+## 8. The cold key
+
+**Goal:** the pool's cold key stays on a computer without a network.
+
+**Steps:** the online computer writes the chain's state to a file (`spo offline new`, `spo offline add NAME --address ADDR`). Carry it, build and sign on the cold one, carry it back, `spo offline execute`.
+
+**What can go wrong**
+
+* The snapshot is old and the money was spent: `execute` compares with the chain and stops.
+* The published metadata is not what was signed, to the byte: it stops.
+* Somebody asks for a cold-key signature over a session: refused where it is sent, and again where it arrives.
+
+**Not yet:** a cold computer **and** a co-owner who is a peer, unless the cold computer collects all signatures, by file. And a real hardware wallet: `TestHardwareColdKeyAndOpCert` uses a stand-in, and the [device checklist](../development/hardware-device-checklist.md) says what to confirm.
+
+**Test:** `TestJourney08ColdKeyByFile`
+
+## 9. Check a peer
+
+**Goal:** ask the other computer, now, to show that it controls the wallet it claims.
+
+**Steps:** `spo party challenge bob`. Bob reads the question and answers with `spo party prove alice --key WALLET`. A wallet with several keys needs enough of them; `spo party cosign` adds one from another computer.
+
+**What can go wrong**
+
+* Too few keys signed: `partly proven, 1 of 2`. That is not proof.
+* The proof is good now and says nothing about tomorrow. `party show` says when it was checked.
+* `a software key, by the peer's own word`: the kind of key is a claim, and is shown as one.
+
+**Not yet:** a proof of what kind of device holds the key.
+
+**Test:** `TestJourney09CheckAPeer`
+
+## 10. Lose a device
+
+**Goal:** a lost or stolen computer is shut out.
+
+**Steps:** a peer's: `spo party revoke NAME`. Your own: from another computer of yours, `spo party proof revoke --key NAME --of LOSTDEVICE` tells the peers that your wallet does not vouch for it. **Then phone them**, because only their own `party revoke` shuts it out. To replace an identity you still have: `spo party rotate --link`, and each peer accepts the new one with the phone and four groups.
+
+**What can go wrong**
+
+* The thief was faster. Until the revoke, their messages are your peer's messages, as far as any program can tell.
+* The thief knows the passphrase. Then the keys are theirs too: move the funds, and register the pool anew.
+* You had one computer and no backup. Then nothing here helps. `spo store backup FILE`, today.
+* The two computers shared one bucket workspace. Then they are one device to everybody: rotate the unlock policy and the identity.
+
+**Not yet:** one command that lists, for your workspace, what to do and whom to phone.
+
+**Tests:** `TestJourney10LoseADevice`, `TestJourney10LostOwnDevice`

@@ -272,7 +272,7 @@ func printStakeSummary(w io.Writer, s ports.TxSummary) {
 
 func (a *app) stakeCommand() *cobra.Command {
 	st := &cobra.Command{Use: "stake", Short: "Stake addresses: register, delegate, vote-delegate, deregister, status"}
-	st.AddCommand(a.stakeRegisterCommand(), a.stakeDelegationCertCommand(), a.stakeDelegateCommand(),
+	st.AddCommand(a.stakeRegisterCommand(), a.stakeExportKeyCommand(), a.stakeImportKeyCommand(), a.stakeDelegationCertCommand(), a.stakeDelegateCommand(),
 		a.stakeVoteCertCommand(), a.stakeVoteDelegateCommand(), a.stakeDeregisterCommand(), a.stakeStatusCommand())
 	return st
 }

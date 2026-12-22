@@ -356,9 +356,13 @@ from the flags. A field you do not give keeps a CHANGE-ME placeholder (owner, re
 account, relay, metadata) or the template default (pledge, cost, margin); the output
 lists both. Certificate generation refuses a descriptor that still holds a placeholder.
 
---owner is NAME or NAME:WITNESS (repeatable). The witness is "local" (this machine
-signs) unless another word is given, conventionally "external": the owner's stake key
-then signs elsewhere and its slot stays open until its witness is imported.
+--owner is NAME or NAME:WITNESS (repeatable). WITNESS says who signs for the owner:
+  local     this workspace (the default)
+  PARTY     the enrolled party of that name (spo party enroll): the request goes to
+            their device with spo party request queue or export
+  external  anybody else: the signature comes back as a witness file
+The public stake key of an owner who signs elsewhere is taken in with
+spo stake import-key NAME FILE.
 --relay is TYPE:ENTRY:PORT (repeatable); TYPE is IP, IP6, DNS or SRV (SRV has no port).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -490,7 +494,8 @@ then signs elsewhere and its slot stays open until its witness is imported.
 		Short: "Change operator fields of the pool descriptor",
 		Long: `Change operator fields: ` + strings.Join(editableFields, ", ") + `.
 Each value is validated as certificate generation would. poolOwner takes
-NAME[:WITNESS],... and poolRelays takes TYPE:ENTRY:PORT,... (comma separated).
+NAME[:WITNESS],... (WITNESS: local, the name of an enrolled party, or external;
+see spo pool descriptor new --help) and poolRelays takes TYPE:ENTRY:PORT,... (comma separated).
 Fields the scripts write (ids, hashes, certificate and registration records) are
 refused, and so is any change while a witness collection is open.`,
 		Args: cobra.MinimumNArgs(2),

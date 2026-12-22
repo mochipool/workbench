@@ -141,7 +141,16 @@ type AddAddress struct {
 	Sync     ports.SyncChecker
 	Clock    ports.Clock
 	Versions Versions
+	// Given is an address that this workspace does not hold, as typed: the keys
+	// are on the offline machine, and only the address came from there. Empty
+	// means the stored address of the name.
+	Given string
+	// NetworkID is the network a Given address must be on.
+	NetworkID uint8
 }
+
+// ErrGivenAddress means the typed address does not fit.
+var ErrGivenAddress = errors.New("the address does not fit")
 
 // AddResult says what was stored.
 type AddResult struct {
@@ -195,8 +204,19 @@ func (uc AddAddress) Run(ctx context.Context, name string) (AddResult, error) {
 	if b, ok := strings.CutSuffix(addrName, ".staking"); ok && b != "" {
 		kind, base = ports.StakingAddr, b
 	}
-	var addrText string
-	if err := uc.Store.View(ctx, func(r ports.NamedReader) error {
+	addrText := strings.TrimSpace(uc.Given)
+	if addrText != "" {
+		// spec: SPO-Xcustody-IF-011
+		in, err := uc.Addresses.InspectAddress(chain.Address(addrText))
+		switch {
+		case err != nil:
+			return AddResult{}, fmt.Errorf("%w: %v", ErrGivenAddress, err)
+		case in.NetworkID != uc.NetworkID:
+			return AddResult{}, fmt.Errorf("%w: it is on another network than this workspace", ErrGivenAddress)
+		case in.Kind.IsPayment() != (kind == ports.AddrFile):
+			return AddResult{}, fmt.Errorf("%w: a stake address needs a name that ends in .staking, and a payment address one that does not", ErrGivenAddress)
+		}
+	} else if err := uc.Store.View(ctx, func(r ports.NamedReader) error {
 		b, err := r.Get(ports.NamedRef{Name: base, Kind: kind})
 		if errors.Is(err, ports.ErrNotFound) || errors.Is(err, ports.ErrInvalidRef) {
 			return fmt.Errorf("%w: %s", ErrNoAddressFile, addrName)

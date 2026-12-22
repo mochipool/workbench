@@ -1,0 +1,74 @@
+# User journey findings
+
+What an operator runs into when they do the ten journeys of [ADR 0016](../explanation/adr/README.md) with the real `spo` binary, from an empty directory. Each row was seen, not guessed, unless it says so. The runs used stand-ins for the chain, the bucket, the authenticator and the relay, on one computer.
+
+Severity: **blocker**, the journey cannot be finished or something is lost; **major**, a detour nobody would guess, or a false impression about money, keys or time; **minor**, everything else. The tests named `TestJourney..` in `spo/cmd/spo/journeys_e2e_test.go` hold what is fixed. [User journeys](../explanation/user-journeys.md) is the reader's side of this page.
+
+## Open
+
+Majors first. None of these is fixed; the first five deserve a decision before a release.
+
+| Id | Journey | Severity | What happens | Suggested fix |
+| --- | --- | --- | --- | --- |
+| J7-1 | 7 with 3, 6 | major | On a bucket workspace a `spo session` or `spo serve` holds the lease for as long as it runs. Every command that writes is then blocked, on every computer **and beside the session itself**: `message`, `party approve`, `party request queue`, `pool register`. It waits 2 minutes and stops with `in use from "desk"`. "Leave the session open and work beside it" is true for a local file only. Journeys 3 to 6 and journey 7 exclude each other. This contradicts ADR 0016, where one binary does both. | Let the session take the lease only for each store commit (the mail store already commits per item), and keep a separate, small "one session at a time" claim in the bucket. Until then `session` and `serve` should say it when they start on a bucket. |
+| J4-1 | 4 | major | One failed answer of the signer's chain provider while a request arrives refuses that request for good. The refusal is silent by design (SPO-Xparty-PRE-007), so the coordinator reads `delivered to bob's device` and waits. The signer cannot review it later: its body was dropped. The way out (`party request queue POOL --renew`) is now on both screens, but the two still have to find out by phone. | Tell apart "my provider failed" from "this input is unknown". For the first, keep the body, bounded as pending requests are, mark it `not judged yet`, and look again at each review. Needs a change of PRE-007 and INV-022. |
+| J4-2 | 4, 5 | major | A registration body is valid for about 100 000 slots, some 27 hours, and no command changes that. A request therefore dies in about a day, although the documents promised up to 7. Two operators in different time zones, or a weekend, and everything is signed again, the cold key included. | A `--valid-for` of up to 7 days on `pool register`, shown in the summary. |
+| J4-3 | 4, 8 | major | A pool whose cold key is on an air-gapped computer **and** whose co-owner is a peer has no short path. No command makes a request for a cold key: `pool register` wants the cold key in the workspace that collects the signatures. The cold computer must be the coordinator, and every request to an owner goes out by file. | Let the online coordinator open the collection with the cold slot unfilled, and `party request export` write that one slot's request, by file only. The receiving side (refuse a cold key over a network) exists. |
+| J10-1 | 10 | major | Nothing says what to do, in which order, when **your own** computer is lost: rotate the workspace policy, revoke the wallet proof, tell each peer, rotate the identity, move the funds if the passphrase was weak. The parts exist in five commands. With one computer and no backup, no command helps at all, and only `init` mentioned a backup once. | A `spo lost` page in the program that prints the ordered list for this workspace, with the peers' names. |
+| J1-1 | 1 | major | Offline is the default mode of `init`, and it is the one mode without sessions. An operator who takes the defaults cannot do journeys 2 to 6. `init` now says so. | Ask for the mode when there is a terminal and `--mode` was not given. |
+| J2-1 | 2 | major | An identity made without a tailcat node key cannot get one, and a workspace cannot start a new identity except by `party rotate`, which announces it to every peer. The default is now right for light and online mode, but a workspace that was offline first ends here. | Let `party rotate --tailcat` add the key, and name it in the error. |
+| J2-2 | 2 | major | ADR 0016 promises "one exchange carries identity, address and wallet proof in both directions". It takes three files for identity and address, a fourth and fifth (`party bind`, `party export --binding`) for the wallet proofs, and a sixth (`stake export-key`) for an owner's public key. | Put the binding into the card by default, and offer the public stake key inside it. |
+| J4-4 | 4 | major | The registration is not checked for something that makes the ledger refuse it: an owner whose stake address is not registered on the chain. It is found after everybody signed. The summary now lists it under `NOT CHECKED`. | Read the reward account of every owner before the body is built, in the modes that can. |
+| J4-5 | 4 | major | The last summary, the one that is confirmed before the money moves, does not show the amount of the deposit or the fee: `the amount was shown when it was built`. That may have been yesterday. | Decode the fee from the stored body and keep the deposit in the collection. |
+| J4-6 | 4 | major | In light mode every first registration stops with `the pool state is unknown` until `--allow-unverified` is given, because Koios does not answer "no such pool". Operators learn to pass that flag always, also when it matters. | Ask `y/N` for this one question, or a flag that says what it means (`--first-registration`). |
+| J4-7 | 4 | major | Changing who signs for an owner (`external` to a party, or another party) needs a new certificate, a new collection and the cold key again. | Let an unfilled slot be reassigned: the witness word is not part of the transaction. |
+| J3-1 | 3 | minor | Every command beside a session asks for the passphrase again. Approving one request asks twice. | An agent, or doing it in the TUI. Do not weaken the second question: it is the approval. |
+| J1-2 | 1 | minor | No command lists what the workspace holds: wallets, pools, keys. After a week nobody knows whether it was `apay` or `apay.payment`. | `spo list`, names and kinds only. |
+| J1-3 | 1 | minor | Names are given in three ways: `stake delegation-cert POOL apay`, `stake register apay.staking apay`, `offline add apay.payment`. | Accept the short name everywhere and add the suffix. |
+| J2-3 | 2 | minor | Which `--role` to give a peer with whom one only wants to talk is not clear. `signer` works and gives no right by itself; `coordinator` lets the peer ask for signatures within its scope. | Say it in the help of `party enroll`. |
+| J3-2 | 3 | minor | `spo outbox` says `bob has not been online yet` also when no link card of bob is here and he never can be. The hint appears when something is queued, not in the list. | Use the text of `message` in the list too. |
+| J4-8 | 4 | minor | The session says `finish it with spo pool register POOL PAYER` and does not name the pool. | Name both; the collection knows them. |
+| J4-9 | 4 | minor | `attaches delegation to pool pool1...` appears once per owner with no owner's name. | Name the account. |
+| J4-10 | 4 | minor | A signer who never got a request reads `refused CollectionClosed from alice: "no request of that coordinator is for that collection"`. Nothing is wrong. | Say "alice closed a collection you were not asked about", or nothing. |
+| J8-1 | 8 | minor | `offline new` asks a third host (uptime.live) for the protocol parameters although Koios is configured. When that host is down there is no snapshot. The operator agreed to Koios only. | Take the parameters from the configured provider. |
+| J8-2 | 8 | minor | `offline execute` fetches the pool metadata from the host the descriptor names, and refuses when it differs by one byte. Good, but a file saved from an editor differs by its last line end, and the message does not suggest that. | Mention `spo pool metadata show POOL > FILE`. |
+| J9-1 | 9 | minor | The inbox reads `proven: proven: the key signed ...`. | Drop one. |
+| J10-2 | 10 | minor | After alice rotated, a peer that has not accepted the announcement reads `alice has not been online`. | Point at `spo party rotation accept` when an announcement is pending. |
+| J10-3 | 10 | minor | `party rotate --link` finds out that a session is running only after the `y`. `announcements sealed for 0 peer(s)` after all were delivered over the link reads like a failure. | Check first; leave the line out. |
+
+## Things that could trick an operator
+
+Looked at with a hostile peer or thief in mind.
+
+| What was tried | Result |
+| --- | --- |
+| A peer writes control characters into a message | Refused when it is written, and again on receipt; nothing reaches the terminal |
+| A swapped identity file | Enrolment asks for four groups **typed from the phone call**; the wrong groups enroll nobody. The program shows only the last four, so they cannot be copied from the screen |
+| A coordinator's purpose text says one thing, the body does another | The review is made from the body, and labels the purpose `its claim only` |
+| A co-owner is sent somebody else's public stake key | `stake import-key` cannot know. It prints the address and says to read it over the phone. It does **not** make the operator type groups as `party enroll` does: open, minor (S-1) |
+| A co-owner sends the signing key by mistake | Refused, and called no longer secret (fixed, F-7) |
+| The co-owner signs away the rewards | The review shows the reward address with `(not yours)`, once, in a long text. The rewards of all owners go there. It deserves a `!!` line of its own: open, **major** (S-2) |
+| A deposit is denied | The last summary said `deposit none` while 500 ADA left (fixed, F-5) |
+| A stolen computer goes on after a revoke | It sees only `waiting`. It is not told that it was found out |
+| A stolen computer writes before the revoke | It is the peer, as far as anybody can tell. `message` text can ask for anything. Only the phone helps; the how-to says so |
+| A stale backup or an old bucket state is put back | `store attach` asks for the head printed on the first computer; `--head` is not remembered by people, see the how-to |
+
+## Fixed in this pass
+
+| Id | Journey | Severity | What happened | Now |
+| --- | --- | --- | --- | --- |
+| F-1 | 1 | major | `spo` with no arguments printed 40 commands. `session` in an empty directory complained about a genesis file. | `spo` says whether there is a workspace and what to type. A missing workspace is said first |
+| F-2 | 1 | major | `spo wallet lst` printed help and **succeeded**, so a script went on | An error, exit status 1, and the nearest name |
+| F-3 | 1 | minor | Help ended in two screens of global flags; a missing argument said `accepts 2 arg(s), received 1` | One line points at `spo --help`; the usage line follows the error. `init` ends with next steps |
+| F-4 | 2 | major | `party init` without `--tailcat` made an identity that can never connect, with no warning | The node key is the default in light and online mode; otherwise it says `FILE ONLY` |
+| F-5 | 4 | major | The last summary of a first registration said `deposit none` | `PAID by this transaction` (the amount: J4-5) |
+| F-6 | 4 | blocker | There was no way to give a co-owner's **public** stake key to the coordinator. The one command that wrote it, `workspace export`, wrote every private key beside it | `stake export-key`, `stake import-key` |
+| F-7 | 4 | major | Nothing refused a signing key handed over by mistake | `stake import-key` refuses it and says that it is no longer secret |
+| F-8 | 4 | blocker | With an owner entered as `external`, the documented word, `party request queue` had nobody to ask, and nothing said that the word must be the name of the enrolled party | Help, the summary and the refusal say how (`poolOwner=...,bpay:PARTY`) |
+| F-9 | 3 | major | A message to a party without a link card was `waiting`, for ever | It says that there is no card and how to exchange them |
+| F-10 | 4, 9 | minor | Hints named incomplete commands (`party prove NAME`) or the wrong next step | Complete commands |
+| F-11 | 8 | blocker | A wallet made on the offline computer could not be put into the snapshot: `offline add` knew stored names only, and nothing carries an address over | `offline add NAME --address ADDR` |
+| F-12 | 4 | minor | `0 request(s) sealed into the outbox. They go when ...` | `Nothing new to send`, and `--renew` |
+| F-13 | 3 | minor | Ctrl-C while the link was still being made ended with `context canceled` and exit status 1 | An ordinary end |
+| F-14 | 8 | minor | A summary shown when a check stopped `offline execute` had a transaction id of 64 zeros, `computed from the signed transaction` | No id is shown |
+| F-15 | 4, 8 | minor | The how-to called the file outbox the way for a pool cold key. No command makes such a request (J4-3) | Corrected |

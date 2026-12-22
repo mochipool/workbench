@@ -99,6 +99,7 @@ func NewRoot(d Deps) *cobra.Command {
 	if d.Shared != nil {
 		root.AddCommand(a.deskCommand())
 	}
+	root.SetUsageTemplate(shortUsage(root.UsageTemplate()))
 	explainAll(root, d.MapError)
 	a.cleanupAfterEveryCommand(root)
 	return root

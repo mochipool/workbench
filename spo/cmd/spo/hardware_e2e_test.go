@@ -35,7 +35,7 @@ var (
 func buildFakeHW(t *testing.T) string {
 	t.Helper()
 	fakeHWOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "fakehw-e2e-")
+		dir, err := os.MkdirTemp(sharedTmp, "fakehw-e2e-")
 		if err != nil {
 			fakeHWErr = err
 			return

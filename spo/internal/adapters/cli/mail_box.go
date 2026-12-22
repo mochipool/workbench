@@ -234,7 +234,7 @@ func (r *partyRun) waitingForYou(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	for _, q := range asks {
-		out = append(out, fmt.Sprintf("%s asks you to prove your wallet, until %s: spo party prove %s", q.Name, mail.Clock(time.Unix(q.Challenge.Until, 0)), q.Name))
+		out = append(out, fmt.Sprintf("%s asks you to prove your wallet, until %s: spo party prove %s --key WALLET", q.Name, mail.Clock(time.Unix(q.Challenge.Until, 0)), q.Name))
 	}
 	offers, err := node.ProofOffers(ctx)
 	if err != nil {
@@ -533,10 +533,43 @@ func (r *partyRun) printQueued(ctx context.Context, items []multisig.OutItem) er
 		fmt.Fprintf(r.a.d.Out, "Queued %.8s, a %s for %s, until %s.\n    %s\n", it.ID, typeText(party.Type(it.Type)), peerName(names, fpHex(it.To)),
 			mail.Clock(time.Unix(it.Expires, 0)), itemStatus(it, names, routes, now))
 	}
+	noCard := r.withoutCard(ctx)
+	for _, it := range items {
+		if name, ok := noCard[fpHex(it.To)]; ok {
+			fmt.Fprintf(r.a.d.Out, "%s\n", noCardText(name))
+			return nil
+		}
+	}
 	if !slices.ContainsFunc(items, func(it multisig.OutItem) bool { return routes[fpHex(it.To)].OnlineNow(now) }) {
 		fmt.Fprintln(r.a.d.Out, "It goes when both devices are in a session (spo session, spo serve), or by file: spo outbox export DIR.")
 	}
 	return nil
+}
+
+// withoutCard names the active parties whose device this one cannot connect to,
+// because no link card (or older invitation) of theirs is here.
+//
+// spec: SPO-Xmail-IF-025
+func (r *partyRun) withoutCard(ctx context.Context) map[party.Fingerprint]string {
+	m := map[party.Fingerprint]string{}
+	svc, err := r.linkService()
+	if err != nil {
+		return m // a build without the link: files only
+	}
+	ro, err := svc.Roster(ctx)
+	if err != nil {
+		return m // this identity has no key to connect with: spo session says what to do
+	}
+	for _, p := range ro.Peers {
+		if p.Dial == (party.NodeKey{}) && !p.HasAddress {
+			m[p.Party] = p.Name
+		}
+	}
+	return m
+}
+
+func noCardText(name string) string {
+	return fmt.Sprintf("Your devices cannot connect yet: there is no link card of %[1]s here. Give them one of yours (spo party card export FILE --for %[1]s) and import theirs (spo party card import FILE), or carry this as a file: spo outbox export DIR.", name)
 }
 
 // readBounded reads a file of at most max bytes.

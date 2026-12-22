@@ -66,8 +66,7 @@ func run() int {
 	if isTerminal(int(os.Stdin.Fd())) && isTerminal(int(os.Stdout.Fd())) {
 		args = homeArgs(buildRoot(deps), args, os.Getenv("TERM"))
 	}
-	root.SetArgs(args)
-	if err := root.ExecuteContext(ctx); err != nil {
+	if err := cli.Execute(ctx, root, args, os.Stdout); err != nil {
 		if errors.Is(err, secret.ErrMemoryLimit) {
 			err = errors.New(cli.MemlockAdvice)
 		}
