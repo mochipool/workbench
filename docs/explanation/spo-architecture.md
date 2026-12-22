@@ -31,7 +31,7 @@ Imports point inward: `domain` imports only `domain`; `ports` imports `domain` a
 | **Chain access**: an anti-corruption layer with no aggregate | none; values are three-valued readings (a value, none, unknown) | `domain/chain`; `app/query`, `app/txconfirm`, `app/airgap` | `ProtocolParametersReader`, `UtxoReader`, `TipReader`, `PoolStateReader`, `TxSubmitter`, `TxStatusReader` | `koios`, `ogmios` (Demeter is a preset of it), `native/n2c` (the node socket), `offline`, `transferfile`, `genesisfile` |
 | **Collaboration**: who the peers are, what each may ask, where each request stands | PartyRegistry (Party, Scope), the signing collection (request, response), Rotation, wallet proof | `domain/party`, `domain/walletproof`, `domain/peerproof`, `domain/nativescript`; `app/parties`, `app/multisig`, `app/proofsign`, `app/ownproof`, `app/handles` | `PartyRegistry`, `EnvelopeSealer`/`EnvelopeOpener`, `ApprovalGate`, `ReplayLog`, `ProofSigner`, `HandleDirectory` | `partystore`, `envelope`, `filebag`, `adahandle` |
 | **Mail**: getting a sealed envelope to a peer; knows nothing of what it means | Outbox item, Inbox entry, HoldGrant and HeldItem | `domain/mail`; `app/mail`, `app/session`, `app/multisig/hold.go` | `EnvelopeSender`, `EnvelopeReceiver`, `EnvelopeAcker`, `peerport` | the outbox and records live in the workspace store |
-| **Peer link**: one live connection to a peer | Session | `domain/peerlink`; `app/peerlink` | `peerport`, `streamport` | `peerlink` (the protocol), `tailcat/peertunnel` and `tailcat/stream` (the only code that sees the tunnel library) |
+| **Peer link**: one live connection to a peer | Session | `domain/peerlink`; `app/peerlink` | `peerport`, `streamport` | `peerlink` (the protocol) over `grpcwire` (gRPC and its generated code), `tailcat/peertunnel` and `tailcat/stream` (the only code that sees the tunnel library) |
 
 Contexts talk through ports. The path of a message:
 
@@ -61,6 +61,7 @@ The rules are tests on the import graph and the source, so a change that breaks 
 | The layers above | `TestLayering`, `TestUseCasesDoNotImportOS` |
 | A library has one home: `os/exec` in `platform/execx`, SQLite in `sqlitestore`, Blink Labs in `native`, guarded memory in `platform/secret`, the TUI library in `tui` | `TestConfinedImports` |
 | Only the tunnel adapter reaches tailcat, tailscale.com, gVisor and WireGuard | `TestTunnelLibrariesHaveTwoImporters`, `TestTunnelAdapterDirectImportsAreAllowListed` |
+| Only the wire speaks gRPC, and its generated code is the contract's | `TestOnlyTheWireSpeaksGRPC`, `TestTheProgramLinksNoOtherServiceOfGRPC`, `TestTheGeneratedCodeIsCurrent` |
 | What carries envelopes cannot open them | `TestTransportPackagesReachNothingThatCouldOpenAnEnvelope` |
 | Mail and the peer link import a listed set of packages; held mail passes one place | `TestMailImports`, `TestPeerLinkImports`, `TestHeldMailGoesThroughOnePlace` |
 | The TUI reaches the workspace by commands only | `TestTUIIsDrivenThroughTheCommandTreeOnly`, `TestTheTUIReachesTheWorkspaceByCommandsOnly` |

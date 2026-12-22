@@ -20,6 +20,8 @@ Date: 2026-12-22. Scope: the Go module in `spo/`. Rule applied ([ADR 0016](../ex
 | `tailscale.com` | what tailcat is built on (keys, DERP, netstack); its DERP and STUN server for `spo relay serve` (no new module, 1.0 MiB of the binary) | `adapters/tailcat`, `tailcat/stream`, `tailcat/admit`, `tailcat/relay`, one type in `cmd/spo` | v1.105.0-pre (2026-11-18) | v1.106.7 (2026-12-16) | keep; follows tailcat | version is dictated by tailcat; a pre-release pseudo-version |
 | `gvisor.dev/gvisor` | TCP abort on streams | `adapters/tailcat/stream/stream.go` | 2026-11-17 | 2026-12-22 | keep; follows tailcat | part of the tunnel's netstack |
 | `go4.org/mem` | read-only byte view that tailscale's key constructors take | `adapters/tailcat/keys.go`, `stream/keys.go` | 2024-05-01 | same | keep | `tailscale.com` links it anyway. Avoiding it means passing a private key through a hex encoding |
+| `google.golang.org/grpc` | every link between two `spo` processes ([ADR 0018](../explanation/adr/0018-grpc-between-spo-processes.md)) | `adapters/{grpcwire,peerlink,tailcat}`, `tailcat/relay` | v1.86.0 (2026-12-11) | same | keep; new | deadlines, flow control and HTTP/2 are easy to get wrong. Pulls in `genproto/googleapis/rpc` (generated messages; 2026-10-26) |
+| `google.golang.org/protobuf` | the messages of those links | `adapters/grpcwire`, `tailcat/relay` | v1.36.12 (2026-08-10) | same | keep; was indirect | the ledger libraries link it anyway |
 | `golang.org/x/crypto` | Argon2id, XChaCha20-Poly1305, BLAKE2b | `platform/seal`, `domain/*`, `app/multisig`, `adapters/native` | v0.62.0 (2026-12-15) | same | keep; upgraded from v0.59.0 | none of the three is in the standard library |
 | `golang.org/x/sys` | `openat`, locks, `mlock`, terminal ioctls, process hardening | `platform/{secret,secretfd,tty}`, `adapters/{layoutdir,filebag,config,cli,tui}` and others | v0.51.0 (2026-12-02) | same | keep; upgraded from v0.50.0 | `syscall` is frozen and incomplete |
 | `modernc.org/sqlite` | the sealed store | `adapters/sqlitestore` | v1.64.0 (2026-12-01) | same | keep; upgraded from v1.62.0 | an embedded database, without cgo |
@@ -104,7 +106,8 @@ None is linked into `spo`.
 | Input | Parsed by | Bounds |
 | --- | --- | --- |
 | Envelopes from peers and files | age, then `fxamacker/cbor` | strict mode: no duplicate keys, indefinite lengths or tags; nesting, array and map limits |
-| Tunnel frames | our own framing | 1 MiB at most, checked before allocation; connection, rate, idle and lifetime limits |
+| Hello of a tunnel connection | `adapters/grpcwire`, strict protobuf | 8 KiB, checked before allocation; two of a peer and 16 in all at once, 15 s |
+| Calls and messages from an enrolled peer, or from an admitted key at a relay | gRPC's HTTP/2 framer and HPACK decoder (`golang.org/x/net`), then strict protobuf | only after the hello, or the proof; 1 MiB for a message, 8 KiB of headers, fixed windows, counted calls; connection, rate, idle and lifetime limits; no compression |
 | Tunnel packets before admission | WireGuard, magicsock, tailcat's registration ping | tailcat's; the ping is read before any proof of the pre-shared key (upstream report U3) |
 | Provider replies (JSON) | `encoding/json`, `platform/strictjson` | read through size limits |
 | Node replies and transaction files (CBOR) | gouroboros | the library's own decoder; the largest parser we do not configure |
