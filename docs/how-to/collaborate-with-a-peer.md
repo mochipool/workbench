@@ -4,7 +4,7 @@ Work with another operator, each on your own computer: send messages, ask for a 
 
 New to this? Do [Your first collaboration](../tutorials/first-collaboration.md) once.
 
-> **Not confirmed between separate machines.** This is tested on one computer, with each operator in a process of its own and a relay beside them (issue #44). If two devices do not find each other, use the files of [the last section](#without-a-connection).
+> **Not confirmed between separate machines.** This is tested on one computer, with each operator in a process of its own, also behind simulated NAT routers ([what that covers](../development/real-service-tests.md#networks), issue #44). If two devices do not find each other, use the files of [the last section](#without-a-connection).
 
 ## Before you begin
 

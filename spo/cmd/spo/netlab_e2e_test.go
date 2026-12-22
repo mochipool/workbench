@@ -474,7 +474,7 @@ func TestNetlabHolder(t *testing.T) {
 	c.stop(t)
 	a = alice.session("session")
 	a.count(t, "    | I am", 1, 2*time.Minute)
-	a.count(t, "was delivered to carol's device", 1, 2*time.Minute)
+	a.count(t, "a receipt from carol: their device has the message ", 1, 2*time.Minute) // by dave
 	a.stop(t)
 	s.stop(t)
 	r.stop(t)
