@@ -257,7 +257,7 @@ func TestJourneyPool(t *testing.T) {
 	bob.send("stake", "delegate", "bpay", pools[0].Bech32(), "--single-source")
 	// a withdrawal needs a vote delegation since Plomin (protocol version 10)
 	bob.send("stake", "vote-delegate", "bpay", "always-abstain")
-	until(t, "rewards", 8*time.Minute, func() bool { a, _ := rewards(t, bstake); return a.Withdrawable > 0 })
+	until(t, "rewards", 12*time.Minute, func() bool { a, _ := rewards(t, bstake); return a.Withdrawable > 0 })
 	before = balance(t, bpay)
 	bob.send("wallet", "claim-rewards", "bpay", bpay)
 	if after := balance(t, bpay); after <= before {

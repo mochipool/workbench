@@ -285,7 +285,12 @@ func TestTheNodeStatesADepthFromTheBlocks(t *testing.T) {
 	n := 5
 	r.node.SetChain(chainOf(n)...)
 	clk := newClock()
-	clk.hook = func(int) bool { n++; r.node.SetChain(chainOf(n)...); return false }
+	clk.hook = func(int) bool {
+		n++
+		r.node.SetChain(chainOf(n)...)
+		r.included.Store(n > 6) // its outputs are there with its block, not before
+		return false
+	}
 	r.node.OnSubmit(func(m n2ctest.SubmitMessage) error {
 		var parts []cbor.RawMessage
 		if err := cbor.Unmarshal(m.Raw.Content.([]byte), &parts); err != nil {
@@ -294,7 +299,6 @@ func TestTheNodeStatesADepthFromTheBlocks(t *testing.T) {
 		mu.Lock()
 		bodies = [][]byte{parts[0]}
 		mu.Unlock()
-		r.included.Store(true)
 		return nil
 	})
 	out, err := r.send(clk, "--wait-confirmations", "3")
@@ -329,7 +333,7 @@ func TestReviewADepthThatCanNeverBeMetIsRefused(t *testing.T) {
 	r.koios.set(func(k *statusKoios) { k.conf = 5 })
 	// Ogmios on one look has nothing to start from; Koios is named as what can
 	// answer (issue 48).
-	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"light\"\n"+koiosSection+"[ogmios]\nurl = \"http://"+ogmiosLoopback+"\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"light\"\n"+koiosSection+"[ogmios]\nurl = \"http://"+ogmiosLoopback+"\"\n[provider]\nsame_host_ok = true\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out, err := r.runWith(context.Background(), newClock(), "tx", "status", someTx, "--confirmations", "2")
