@@ -1,6 +1,6 @@
 # ADR 0016: One binary, peer-to-peer mail, no relay service
 
-Status: accepted by the owner's direction, 2026-12-22. It supersedes [ADR 0013](./0013-tailnet-relay-and-mailbox.md), [ADR 0014](./0014-wallet-key-identity-for-the-relay.md) and [ADR 0015](./0015-stateless-relay.md), and amends [ADR 0006](./0006-chain-access-providers.md) (Blockfrost) and [ADR 0012](./0012-server-backup-and-deployment.md) (decisions 1, 8, 11 and 13). Nothing in this record is built yet; each work package names the issue that tracks it.
+Status: accepted by the owner's direction, 2026-12-22. It supersedes [ADR 0013](./0013-tailnet-relay-and-mailbox.md) and [ADR 0015](./0015-stateless-relay.md), replaces the relay parts of [ADR 0014](./0014-wallet-key-identity-for-the-relay.md) while keeping its wallet-signed statement, and amends [ADR 0006](./0006-chain-access-providers.md) (Blockfrost) and [ADR 0012](./0012-server-backup-and-deployment.md) (decisions 1, 8, 11 and 13). Nothing in this record is built yet; each work package names the issue that tracks it.
 
 ## Context
 
@@ -78,11 +78,43 @@ Two of these are new as named contexts. Today **Mail** is spread over `app/multi
 
 The relay's stream stack (`adapters/tailcat/stream`) was written later and more carefully than `tailcat.Server` and `tailcat.Client`. The work package decides which to build on and deletes the other.
 
-### 5. Identity
+### 5. Identity and proof of authenticity
 
-One identity scheme remains: the party identity of ADR 0005 (an Ed25519 signing key and an X25519 encryption key, one for each device, enrolled by comparing fingerprints out of band).
+Two things are kept apart: who a device is, and which wallet stands behind it.
 
-The wallet-key identity and device binding of ADR 0014 are removed. They existed so that a relay could admit, address and bill a device it could not otherwise know. With no relay there is nobody to prove a wallet key to. Removing them also removes the device-revocation table and its exhaustion problem.
+**Device identity.** The party identity of ADR 0005 is unchanged: an Ed25519 signing key and an X25519 encryption key for each device, enrolled by comparing fingerprints out of band. It seals and signs every envelope.
+
+**Wallet proof.** A peer proves which Cardano wallet they are by signing a statement with that wallet's private key, and the other peer verifies it. This is the wallet-signed binding of ADR 0014, kept and given a new purpose. In ADR 0014 it admitted a device to a relay; here it is shown to a human and checked by their device, and no third party is involved.
+
+* The statement is a CIP-8 message signed by the wallet key. It names the device fingerprint and a validity window, so a proof made for one device cannot be replayed for another, and an old proof runs out.
+* A fresh proof may be asked for at any time: the verifier sends a random challenge inside a sealed envelope and the peer returns a signature over it together with both fingerprints. This shows the peer holds the key now, not only when the card was made.
+* A proof never grants authority. What a peer may ask stays decided by the scope the operator gave that party (ADR 0005). A proof answers "is this the wallet I think it is", nothing more.
+* A hardware wallet signs the statement on the device. Until a real device is available this runs against the stand-in.
+* Pool cold keys never sign a proof.
+
+**What is shown for a peer.** For each enrolled party, in the command output and the TUI:
+
+| Shown | Source | Trust |
+| --- | --- | --- |
+| Device fingerprint | The identity document | Compared out of band by the operator |
+| Wallet address and key hash | The verified proof | Proven by signature |
+| Wallet type | Derived from the address and, for scripts, from the chain | See below |
+| Ada handle | The handle directory (`adapters/adahandle`) | A lookup, not a proof: shown only when the handle resolves to the proven address, and marked as "from the directory" |
+
+**Wallet types.** The type is worked out, never taken from the peer's word:
+
+| Type | How it is recognised | Can it be proven by signature |
+| --- | --- | --- |
+| Key wallet, software | Payment or stake credential is a key hash; signed by a software key | Yes |
+| Key wallet, hardware | As above, and the proof says it was made on a device. This part is the peer's claim and is labelled as such | Yes |
+| Native script: multi-signature | Credential is a script hash; the script, read from the chain or supplied by the peer and checked against the hash, is a native script with `all`, `any` or `at least` | Yes, when enough of its keys sign to satisfy the script. Fewer signatures are shown as "partly proven, n of m" |
+| Native script: time-locked | Native script with a time bound | As multi-signature; the time bound is shown |
+| Smart contract (Plutus) | Credential is a script hash and the script is Plutus | No. Nobody holds a key for it. It is shown as a contract and never as proven |
+| Unknown script | Script hash whose script cannot be obtained | No. Shown as "script, not identified" |
+
+An ada handle is looked up in both directions where the directory allows: the handles held at the proven address, and, when the operator types a handle to find a peer, the address it resolves to. A handle that does not match the proven address is shown as a mismatch, not hidden.
+
+**What is removed from ADR 0014.** The relay registry, the tombstones and the revocation table that a relay kept, relay login, routing by wallet key, and quotas by wallet key. Removing the table removes its exhaustion problem.
 
 ### 6. Stateless binary, state behind adapters
 
@@ -107,8 +139,8 @@ Rule: the standard library first. A module is justified only where writing the c
 ## What is removed
 
 * `cmd/spo-relay`; `app/relay`, `app/relayhost`; adapters `bindingstore`, `mailboxstore`, `objmailbox`, `objregistry`, `relayconfig`, `relaydir`, `relaystore`, `webidentity`, `mailbox`, `relaylock`.
-* The wallet-key identity: `domain/relaybind`, `relaywallet`, `relaypeer`, `relayregistry`, `relayconf`; `app/relaybinding`, `relayself`, `relayroutes`, `relayloop`; `ports/relayport`; the `party relay` commands; the TUI relay session.
-* `deploy/kubernetes/relay`, the relay how-to and reference pages, the specification extensions `Xmailbox`, `Xrelaybind`, and the relay parts of `Xobjstore`.
+* The relay side of the wallet-key identity: `domain/relaypeer`, `relayregistry`, `relayconf`; `app/relayself`, `relayroutes`, `relayloop`; `ports/relayport`; the `party relay` commands for login, routes and relay revocation; the TUI relay session. The wallet-signed statement itself (`domain/relaybind`, `relaywallet`, `app/relaybinding`) is kept as the wallet proof of decision 5 and renamed in work package 10.
+* `deploy/kubernetes/relay`, the relay how-to and reference pages, the specification extensions `Xmailbox`, the relay parts of `Xrelaybind` (the statement and its verification stay) and the relay parts of `Xobjstore`.
 * `adapters/blockfrost` and everything that names it.
 
 ## What is kept from the relay work
@@ -129,19 +161,21 @@ Rule: the standard library first. A module is justified only where writing the c
 | 6 | Store location and the single-writer object-store adapter | 1 |
 | 7 | User journeys: documented end to end and each one run as a test with two or more in-process peers | 5 |
 | 8 | Holder peer (design first) | 5 |
-| 9 | Independent security review of packages 4 to 6 | 4, 5, 6 |
+| 9 | Independent security review of packages 4 to 6 and 10 | 4, 5, 6, 10 |
+| 10 | Wallet proof between peers, fresh challenge, wallet types and ada handles; shown in the commands and the TUI | 1, 5 |
 
 ## User journeys this must serve
 
 1. **Start alone.** Install one binary, `spo init`, unlock, do pool work with no peer and no service.
-2. **Meet a peer.** Each side exports an identity card; they compare fingerprints out of band; each enrols the other. One exchange carries identity and address in both directions.
+2. **Meet a peer.** Each side exports an identity card; they compare fingerprints out of band; each enrols the other. One exchange carries identity, address and wallet proof in both directions. Each side sees the other's proven wallet, its type and its ada handle if it has one.
 3. **Open a session.** `spo session` or the TUI: see who is online, see the inbox and the outbox with each item's remaining time.
 4. **Ask and answer.** Queue a signing request; the peer reviews and approves or refuses; the answer comes back; the transaction is completed and submitted.
 5. **Peer offline.** The request waits in the outbox with a visible time to live, leaves when the peer comes online, and the operator is told if it expires.
 6. **Always reachable.** Run `spo serve` on a machine that stays on.
 7. **Any computer.** Point `spo` at the operator's own object store and work from there, one writer at a time.
 8. **Cold key.** Carry a file, as today.
-9. **Lose a device.** Revoke the party in each registry; rotate the identity.
+9. **Check a peer.** Ask a peer for a fresh proof at any time and see the result.
+10. **Lose a device.** Revoke the party in each registry; rotate the identity.
 
 ## What is not confirmed
 
