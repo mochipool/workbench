@@ -12,6 +12,7 @@
 package peertunnel
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -97,6 +98,30 @@ func (t Tunnel) DialKey(peer party.NodeKey) (party.NodeKey, error) {
 // spec: SPO-Xpeerlink-INV-206
 func (t Tunnel) PeerDialKey(peer party.NodeKey) (party.NodeKey, error) {
 	return stream.PublicKey(t.dialReader(peer, true))
+}
+
+// WithNode is the tunnel of this device as it will be with that node key in place of
+// the stored one: for the address and the dial keys of a key that is not stored yet.
+// k stays the caller's.
+//
+// spec: SPO-Xpeerlink-INV-208
+func (t Tunnel) WithNode(k *secret.Buffer) Tunnel {
+	t.cfg.Vault = withNode{t.cfg.Vault, k}
+	return t
+}
+
+type withNode struct {
+	ports.NamedVault
+	node *secret.Buffer
+}
+
+func (v withNode) Open(ctx context.Context, ref ports.NamedRef) (*secret.Buffer, error) {
+	if ref != nodeRef {
+		return v.NamedVault.Open(ctx, ref)
+	}
+	var out *secret.Buffer
+	err := v.node.Use(func(b []byte) (err error) { out, err = secret.TryTake(bytes.Clone(b)); return err })
+	return out, err
 }
 
 func (t Tunnel) listener() stream.ListenerConfig {

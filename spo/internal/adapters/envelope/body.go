@@ -205,7 +205,7 @@ func encodeBody(b party.Body) ([]byte, error) {
 	case party.LinkHello:
 		return marshal(linkHelloWire{Listener: m.Listener, Dial: m.Dial[:], Listen: m.Listen[:], Answers: m.Answers[:]})
 	case party.RotationAnnouncement:
-		return marshal(rotationAnnouncementWire{Statement: m.Statement})
+		return encodeRotation(m)
 	case party.ProofChallenge:
 		return marshal(proofChallengeWire{Nonce: m.Nonce[:], From: uint64(m.From), Until: uint64(m.Until)})
 	case party.ProofAnswer:
@@ -337,11 +337,9 @@ func decodeBody(t party.Type, raw []byte) (party.Body, error) {
 		}
 		body = m
 	case party.TypeRotation:
-		var w rotationAnnouncementWire
-		if err = unmarshal(raw, &w); err != nil {
+		if body, err = decodeRotation(raw); err != nil {
 			return nil, err
 		}
-		body = party.RotationAnnouncement{Statement: w.Statement}
 	case party.TypeProofChallenge:
 		var w proofChallengeWire
 		if err = unmarshal(raw, &w); err != nil {

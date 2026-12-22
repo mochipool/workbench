@@ -91,8 +91,22 @@ func wireLink(reg partystore.Registry, vault ports.NamedVault, workspace string)
 		},
 		DialKey:     tunnel("", nil).DialKey,
 		PeerDialKey: tunnel("", nil).PeerDialKey,
-		NewAddress: func(ctx context.Context, derp string, psk *secret.Buffer) (*secret.Buffer, error) {
-			return tunnel(derp, nil).NewAddress(ctx, psk)
+		NewAddress: func(ctx context.Context, derp string, node, psk *secret.Buffer) (*secret.Buffer, error) {
+			t := tunnel(derp, nil)
+			if node != nil {
+				t = t.WithNode(node)
+			}
+			return t.NewAddress(ctx, psk)
+		},
+		PeerDialKeyWith: func(node *secret.Buffer, peer party.NodeKey) (party.NodeKey, error) {
+			return tunnel("", nil).WithNode(node).PeerDialKey(peer)
+		},
+		Hold: func() (func(), error) {
+			release, err := lockTunnel(workspace)
+			if errors.Is(err, peertunnel.ErrInUse) {
+				return nil, elsewhere{err}
+			}
+			return release, err
 		},
 		Start: func(ctx context.Context, c cli.LinkConfig) (peerport.Link, error) {
 			release, err := lockTunnel(workspace)

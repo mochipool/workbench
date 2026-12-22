@@ -490,3 +490,250 @@ func TestLinkCardsOutliveARotationAndNotARevocation(t *testing.T) {
 		t.Errorf("%+v %v", r, err)
 	}
 }
+
+// newKeys is what `spo party rotate --tailcat` makes: another node key, shared key
+// and address, and the keys the linked peers will dial this device under.
+func (p *peer) newKeys() peerlink.NewKeys {
+	p.t.Helper()
+	must := func(b *secret.Buffer, err error) *secret.Buffer {
+		p.t.Helper()
+		if err != nil {
+			p.t.Fatal(err)
+		}
+		p.t.Cleanup(b.Destroy)
+		return b
+	}
+	k := peerlink.NewKeys{NodeKey: must(tailcat.NewKey()), PSK: must(tailcat.NewKey()), PeerDials: map[party.Fingerprint]party.NodeKey{}}
+	pub, err := tailcat.PublicKey(k.NodeKey)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	k.Node = pub
+	fresh := p.tun.WithNode(k.NodeKey)
+	k.Address = must(fresh.NewAddress(ctx, k.PSK))
+	r, err := p.app.Roster(ctx)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	for _, q := range r.Peers {
+		if k.PeerDials[q.Party], err = fresh.PeerDialKey(q.Listen); err != nil {
+			p.t.Fatal(err)
+		}
+	}
+	return k
+}
+
+func (p *peer) linkKeys() multisig.LinkKeys {
+	return multisig.LinkKeys{Dial: p.tun.PeerDialKey, Check: peertunnel.CheckAddress, Guard: secret.TryTake, Open: p.Store.Open}
+}
+
+// copied is a stolen copy of some records of a workspace.
+type copied map[ports.NamedRef][]byte
+
+func (c copied) Open(_ context.Context, ref ports.NamedRef) (*secret.Buffer, error) {
+	b, ok := c[ref]
+	if !ok {
+		return nil, ports.ErrNotFound
+	}
+	return secret.TryTake(append([]byte(nil), b...))
+}
+
+func (p *peer) steal(refs ...ports.NamedRef) copied {
+	p.t.Helper()
+	c := copied{}
+	for _, ref := range refs {
+		b, err := p.Store.Open(ctx, ref)
+		if err != nil {
+			p.t.Fatal(err)
+		}
+		b.Use(func(x []byte) error { c[ref] = append([]byte(nil), x...); return nil })
+		b.Destroy()
+	}
+	return c
+}
+
+// alice's node key was stolen. She rotates with a new one while her link runs: her
+// own listener is restarted under it at once, and whoever dials with the old address
+// does not get in. The thief still passes bob's tunnel until bob accepts the
+// rotation. From then on he does not, and the two devices meet without new cards.
+//
+// spec: SPO-Xpeerlink-INV-208, SPO-Xparty-INV-107
+func TestANewNodeKeyEndsTheOldOne(t *testing.T) {
+	reg, c := relay(t), newClock()
+	a, b := newPeer(t, "alice", c, reg), newPeer(t, "bob", c, reg)
+	meet(t, a, b)
+	local := ports.NamedRef{Name: "local", Kind: ports.TailcatNodeKey}
+	thief := peertunnel.New(peertunnel.Config{Vault: a.steal(local, peerport.PeerAddress("bob")), Region: reg, Logf: quiet})
+	stale := peertunnel.New(peertunnel.Config{Vault: b.steal(local, peerport.PeerAddress("alice")), Region: reg, Logf: quiet})
+	oldNode := a.node
+	dial := func(tun peertunnel.Tunnel, to peerport.RosterPeer, limit time.Duration) error {
+		t.Helper()
+		d, err := tun.Dialer(ctx, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.CloseWithin(30 * time.Second)
+		short, cancel := context.WithTimeout(ctx, limit)
+		defer cancel()
+		s, _, err := d.Dial(short)
+		if err == nil {
+			s.Close()
+		}
+		return err
+	}
+	long := minutes(t, 5)
+	la, lb := a.start(), b.start()
+	defer la.Close()
+	bClosed := false
+	defer func() {
+		if !bClosed {
+			lb.Close()
+		}
+	}()
+	connect := func(l *engine.Link, to party.Fingerprint) {
+		t.Helper()
+		for l.Connect(long, to) != nil {
+			if long.Err() != nil {
+				t.Fatal("they do not meet")
+			}
+		}
+	}
+	connect(la, b.Identity.Fingerprint)
+
+	keys := a.newKeys()
+	done, err := a.Node().RotateWith(ctx, ports.RotateRequest{NewNode: &keys.Node, Address: keys.Address}, nil, func(w ports.NamedWriter, _, _ party.Fingerprint) error {
+		return keys.Store(w, a.Registry)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := la.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// bob's own link would answer for his node key: it is off while a copy of it dials
+	if err := lb.Close(); err != nil {
+		t.Fatal(err)
+	}
+	bClosed = true
+	if err := dial(stale, peerport.RosterPeer{Name: "alice", Listen: oldNode}, 10*time.Second); err == nil {
+		t.Error("alice's old address still opens a tunnel of her device")
+	}
+	lb, bClosed = b.start(), false
+	bob := peerport.RosterPeer{Name: "bob", Listen: b.node}
+	if err := dial(thief, bob, time.Minute); err != nil {
+		t.Fatalf("the control: before bob accepts, the old key passes his tunnel: %v", err)
+	}
+
+	pipe := partyrig.NewPipe(ports.ViaFile)
+	if _, err := a.Outbox().Flush(ctx, pipe.Transport()); err != nil {
+		t.Fatal(err)
+	}
+	co := b.Coordinator()
+	co.Link = b.linkKeys()
+	for _, env := range pipe.Take() {
+		if h, err := co.Handle(ctx, partyrig.Received(env, ports.ViaFile)); err != nil || h.Refused {
+			t.Fatalf("%+v %v", h, err)
+		}
+	}
+	res, err := co.AcceptRotation(ctx, "alice", party.RotationAcceptance{Confirmation: done.New.String()[:19]})
+	if err != nil || !res.NewNode || !res.Reachable || res.AddressErr != nil {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if err := lb.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := dial(thief, bob, 10*time.Second); err == nil {
+		t.Error("the replaced node key still passes bob's tunnel")
+	}
+	connect(la, b.Identity.Fingerprint)
+	connect(lb, done.New)
+	if ok, err := exists(b, peerport.AnnouncedAddress(done.Old)); err != nil || ok {
+		t.Errorf("the announced address is kept: %v %v", ok, err)
+	}
+}
+
+func exists(p *peer, ref ports.NamedRef) (ok bool, err error) {
+	err = p.Store.View(ctx, func(r ports.NamedReader) error { ok, err = r.Exists(ref); return err })
+	return ok, err
+}
+
+// What becomes of an announced address: an address that leads to another key is not
+// used and the rotation is accepted without it; a rejection, a revocation and a
+// newer announcement drop it; and the node key of the recipient itself is refused.
+//
+// spec: SPO-Xpeerlink-INV-208
+func TestAnnouncedAddresses(t *testing.T) {
+	reg, c := relay(t), newClock()
+	scene := func(t *testing.T, change func(a, b *peer, k *peerlink.NewKeys)) (a, b *peer, co multisig.Coordinator, done multisig.RotationDone) {
+		a, b = newPeer(t, "alice", c, reg), newPeer(t, "bob", c, reg)
+		meet(t, a, b)
+		keys := a.newKeys()
+		if change != nil {
+			change(a, b, &keys)
+		}
+		var err error
+		if done, err = a.Node().RotateWith(ctx, ports.RotateRequest{NewNode: &keys.Node, Address: keys.Address}, nil); err != nil {
+			t.Fatal(err)
+		}
+		pipe := partyrig.NewPipe(ports.ViaFile)
+		if _, err := a.Outbox().Flush(ctx, pipe.Transport()); err != nil {
+			t.Fatal(err)
+		}
+		co = b.Coordinator()
+		co.Link = b.linkKeys()
+		for _, env := range pipe.Take() {
+			if h, err := co.Handle(ctx, partyrig.Received(env, ports.ViaFile)); err != nil || h.Refused {
+				t.Fatalf("%+v %v", h, err)
+			}
+		}
+		if ok, _ := exists(b, peerport.AnnouncedAddress(done.Old)); !ok {
+			t.Fatal("the address does not wait")
+		}
+		return a, b, co, done
+	}
+	accept := func(co multisig.Coordinator, d multisig.RotationDone) (multisig.RotationAccepted, error) {
+		return co.AcceptRotation(ctx, "alice", party.RotationAcceptance{Confirmation: d.New.String()[:19]})
+	}
+	t.Run("another key", func(t *testing.T) {
+		_, b, co, done := scene(t, func(a, _ *peer, k *peerlink.NewKeys) { k.Address = a.address() })
+		res, err := accept(co, done)
+		if err != nil || !res.NewNode || res.Reachable || res.AddressErr == nil || res.Party.Link != nil {
+			t.Fatalf("%+v %v", res, err)
+		}
+		for _, ref := range []ports.NamedRef{peerport.PeerAddress("alice"), peerport.AnnouncedAddress(done.Old)} {
+			if ok, _ := exists(b, ref); ok {
+				t.Errorf("%s is kept", ref.Name)
+			}
+		}
+	})
+	t.Run("the recipient's own node key", func(t *testing.T) {
+		_, b, co, done := scene(t, func(_, b *peer, k *peerlink.NewKeys) { k.Node = b.node })
+		if _, err := accept(co, done); !errors.Is(err, party.ErrNodeKeyInUse) {
+			t.Errorf("%v", err)
+		}
+		if p, err := b.app.Peer(ctx, "alice"); err != nil || p.Fingerprint != done.Old {
+			t.Errorf("the registry changed: %v", err)
+		}
+	})
+	t.Run("rejected", func(t *testing.T) {
+		_, b, co, done := scene(t, nil)
+		if err := co.RejectRotation(ctx, "alice"); err != nil {
+			t.Fatal(err)
+		}
+		if ok, _ := exists(b, peerport.AnnouncedAddress(done.Old)); ok {
+			t.Error("the address is kept")
+		}
+		if ok, _ := exists(b, peerport.PeerAddress("alice")); !ok {
+			t.Error("the address in use is gone")
+		}
+	})
+	t.Run("revoked", func(t *testing.T) {
+		_, b, _, done := scene(t, nil)
+		if _, err := (parties.Revoke{Store: b.Store, Registry: b.Registry, Clock: c, Hooks: []func(ports.NamedWriter, party.Party) error{peerlink.OnRevoke}}).Run(ctx, "alice"); err != nil {
+			t.Fatal(err)
+		}
+		if ok, _ := exists(b, peerport.AnnouncedAddress(done.Old)); ok {
+			t.Error("the address is kept")
+		}
+	})
+}

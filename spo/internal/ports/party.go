@@ -323,10 +323,13 @@ type IdentityKit interface {
 // the old one), the time, and the parties that get an announcement.
 type RotateRequest struct {
 	Label string
-	// AddNode is the tailcat node key the new identity publishes when the old
-	// one has none. An identity that has a node key keeps it, and this is
-	// ignored (SPO-Xparty-INV-107).
-	AddNode *party.NodeKey
+	// NewNode is the tailcat node key the new identity publishes; nil keeps what
+	// the old one has (SPO-Xparty-INV-107). The caller stores its private half in
+	// the rotation's transaction.
+	NewNode *party.NodeKey
+	// Address is where the device listens under NewNode. The announcement carries
+	// it to the peers whose link card is here, sealed to each; nil tells nobody.
+	Address *Secret
 	Peers   []party.Party
 	Now     time.Time
 }

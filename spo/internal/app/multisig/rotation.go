@@ -11,6 +11,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/peerproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
 // Identity rotation (SPO-Xparty-IF-008, INV-030 to INV-033, PR-006). Two
@@ -97,6 +98,13 @@ func (n Node) onRotation(w ports.NamedWriter, o ports.OpenedEnvelope, m party.Ro
 	for _, p := range n.pendingOf(st, ps, now) {
 		live[hexFP(p.Old)] = true
 	}
+	for _, p := range st.Rotations {
+		if p.From == from || !live[p.From] {
+			if err := forget(w, announcedAddress(p.From)); err != nil {
+				return h, err
+			}
+		}
+	}
 	st.Rotations = slices.DeleteFunc(st.Rotations, func(p pendingRotation) bool { return p.From == from || !live[p.From] })
 	if len(st.Rotations) >= party.MaxPendingRotations {
 		return h, &refusal{ErrRotationQueueFull}
@@ -108,6 +116,16 @@ func (n Node) onRotation(w ports.NamedWriter, o ports.OpenedEnvelope, m party.Ro
 	st.Rotations = append(st.Rotations, pendingRotation{ID: hexMsg(o.ID()), From: from, Statement: m.Statement, ReceivedAt: now.Unix(), Via: via.String()})
 	if err := n.accept(w, o, now, "a new identity: nothing changes until you confirm it"); err != nil {
 		return h, err
+	}
+	if m.Address != "" && n.Link.Guard != nil {
+		a, err := n.Link.Guard([]byte(m.Address))
+		if err != nil {
+			return h, err
+		}
+		defer a.Destroy()
+		if err := w.PutSecret(announcedAddress(from), a); err != nil {
+			return h, err
+		}
 	}
 	if err := writeJSON(w, signerRef, st); err != nil {
 		return h, err
@@ -132,6 +150,8 @@ type PendingRotation struct {
 	// scope would give the new one.
 	Roles []party.Role
 	Scope party.Scope
+	// NewNode: the new identity replaces the node key that the old one has.
+	NewNode bool
 }
 
 func (n Node) pendingOf(st signerState, ps []party.Party, now time.Time) []PendingRotation {
@@ -150,7 +170,8 @@ func (n Node) pendingOf(st signerState, ps []party.Party, now time.Time) []Pendi
 			continue
 		}
 		out = append(out, PendingRotation{Name: ps[i].Name, Old: fp, New: r.New.Identity, Created: r.Created, Expires: r.Expires,
-			ReceivedAt: time.Unix(p.ReceivedAt, 0).UTC(), Via: p.Via, Roles: ps[i].Roles, Scope: ps[i].Scope})
+			ReceivedAt: time.Unix(p.ReceivedAt, 0).UTC(), Via: p.Via, Roles: ps[i].Roles, Scope: ps[i].Scope,
+			NewNode: ps[i].Identity.Node != nil && !party.SameNode(ps[i].Identity.Node, r.New.Identity.Node)})
 	}
 	slices.SortFunc(out, func(a, b PendingRotation) int { return compareStrings(a.Name, b.Name) })
 	return out
@@ -200,10 +221,109 @@ func (n Node) RotationOf(ctx context.Context, name string) (PendingRotation, err
 	return PendingRotation{}, ErrNoRotation
 }
 
+// LinkKeys is what a new node key of a peer needs of this device's own keys.
+type LinkKeys struct {
+	// Dial is the key the peer with that listen key dials this device under.
+	Dial func(peer party.NodeKey) (party.NodeKey, error)
+	// Check refuses an address that does not lead to the node key, or that names a
+	// relay this device should not contact.
+	Check func(address []byte, node party.NodeKey) error
+	// Guard puts bytes in guarded memory, wiping the source; Open reads a secret.
+	Guard func([]byte) (*ports.Secret, error)
+	Open  func(context.Context, ports.NamedRef) (*ports.Secret, error)
+}
+
+// announcedAddress is where the address of an announcement waits for the
+// operator's decision, sealed like every address.
+func announcedAddress(from string) ports.NamedRef {
+	fp, _ := fpOfHex(from) // written by hexFP
+	return peerport.AnnouncedAddress(fp)
+}
+
+func forget(w ports.NamedWriter, refs ...ports.NamedRef) error {
+	for _, ref := range refs {
+		ok, err := w.Exists(ref)
+		if err != nil {
+			return err
+		}
+		if ok {
+			if err := w.Delete(ref); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// moved is how a party with another node key is reached from now on.
+type moved struct {
+	node    party.NodeKey
+	dial    party.NodeKey
+	address *ports.Secret // nil: a link card is needed
+	why     error
+}
+
+// movedTo prepares, before the transaction, what the acceptance of a new node key
+// stores: the address that came with the announcement, checked, and the key the
+// peer will dial this device under.
+func (n Node) movedTo(ctx context.Context, name string) (*moved, error) {
+	pr, err := n.RotationOf(ctx, name)
+	if err != nil || pr.New.Node == nil || !pr.NewNode {
+		return nil, nil // the transaction says what is wrong
+	}
+	m := &moved{node: *pr.New.Node}
+	if n.Link.Dial == nil || n.Link.Check == nil || n.Link.Open == nil {
+		return m, nil
+	}
+	a, err := n.Link.Open(ctx, announcedAddress(hexFP(pr.Old)))
+	if errors.Is(err, ports.ErrNotFound) {
+		return m, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if m.dial, m.why = n.Link.Dial(m.node); m.why == nil {
+		m.why = a.Use(func(b []byte) error { return n.Link.Check(b, m.node) })
+	}
+	if m.why != nil {
+		a.Destroy()
+		return m, nil
+	}
+	m.address = a
+	return m, nil
+}
+
+// move replaces, in the acceptance's transaction, how the party was reached. Every
+// address of the replaced node key is dropped. next gets the new dial key.
+//
+// spec: SPO-Xpeerlink-INV-208
+func (m *moved) move(w ports.NamedWriter, own *party.NodeKey, next *party.Party, ps []party.Party, created time.Time) error {
+	if own != nil && *own == m.node {
+		return fmt.Errorf("%w: this device", party.ErrNodeKeyInUse)
+	}
+	at := peerport.PeerAddress(next.Name)
+	if err := forget(w, at, ports.NamedRef{Name: next.Name, Kind: ports.TailcatAddr}); err != nil {
+		return err
+	}
+	if m.address == nil {
+		return nil
+	}
+	if err := party.CheckDialKey(m.dial, next.Fingerprint, own, ps); err != nil {
+		return err
+	}
+	next.Link = &party.LinkIdentity{Dial: m.dial, Carded: created.UTC().Truncate(time.Second)}
+	return w.PutSecret(at, m.address)
+}
+
 // RotationAccepted is what AcceptRotation changed.
 type RotationAccepted struct {
-	Retired party.Party // the old identity, revoked and renamed
-	Party   party.Party // the new identity, active under the old local name
+	// NewNode: the party has another node key than before. Reachable says that its
+	// new address came with the announcement; without it a link card is needed, and
+	// AddressErr is why an address that came was not used.
+	NewNode, Reachable bool
+	AddressErr         error
+	Retired            party.Party // the old identity, revoked and renamed
+	Party              party.Party // the new identity, active under the old local name
 	// Voided is the number of slot requests and queued envelopes that were
 	// addressed to the old identity and are dropped (SPO-Xparty-INV-033).
 	VoidedSlots, DroppedEnvelopes, ClosedRequests int
@@ -224,7 +344,15 @@ type RotationAccepted struct {
 func (n Node) AcceptRotation(ctx context.Context, name string, a party.RotationAcceptance, hooks ...func(w ports.NamedWriter, retired, next party.Party) error) (RotationAccepted, error) {
 	var res RotationAccepted
 	now := n.Clock.Now()
-	err := n.Store.Update(ctx, func(w ports.NamedWriter) error {
+	mv, err := n.movedTo(ctx, name)
+	if err != nil {
+		return res, err
+	}
+	if mv != nil && mv.address != nil {
+		defer mv.address.Destroy()
+	}
+	err = n.Store.Update(ctx, func(w ports.NamedWriter) error {
+		res = RotationAccepted{}
 		st, err := readSigner(w)
 		if err != nil {
 			return err
@@ -268,6 +396,26 @@ func (n Node) AcceptRotation(ctx context.Context, name string, a party.RotationA
 				return err
 			}
 		}
+		if old.Identity.Node != nil && !party.SameNode(old.Identity.Node, next.Identity.Node) {
+			if mv == nil || mv.node != *next.Identity.Node {
+				return ports.ErrConflict // another announcement came in meanwhile
+			}
+			raw, err := w.Get(localDocRef)
+			if err != nil {
+				return err
+			}
+			d, err := n.Kit.ParseDocument(raw)
+			if err != nil {
+				return err
+			}
+			if err := mv.move(w, d.Identity.Node, &next, ps, r.Created); err != nil {
+				return err
+			}
+			res.NewNode, res.Reachable, res.AddressErr = true, mv.address != nil, mv.why
+		}
+		if err := forget(w, announcedAddress(hexFP(old.Fingerprint))); err != nil {
+			return err
+		}
 		if err := n.Parties.Rotate(w, old.Fingerprint, retired, next); err != nil {
 			return err
 		}
@@ -295,8 +443,11 @@ func (n Node) AcceptRotation(ctx context.Context, name string, a party.RotationA
 		}
 		ev := eventOf(now, "party-rotated", "", 0, [32]byte{})
 		ev.Peer = old.Fingerprint.String()
-		ev.Detail = fmt.Sprintf("%s: new identity %s; scope carried over: %v; slot requests voided %d, envelopes dropped %d, requests closed %d",
-			name, next.Fingerprint, a.CarryScope, res.VoidedSlots, res.DroppedEnvelopes, res.ClosedRequests)
+		if res.NewNode {
+			ev.Detail = "; new node key, its address " + map[bool]string{true: "came with it", false: "is not known"}[res.Reachable]
+		}
+		ev.Detail = fmt.Sprintf("%s: new identity %s; scope carried over: %v; slot requests voided %d, envelopes dropped %d, requests closed %d%s",
+			name, next.Fingerprint, a.CarryScope, res.VoidedSlots, res.DroppedEnvelopes, res.ClosedRequests, ev.Detail)
 		return appendEvent(w, ev)
 	})
 	return res, err
@@ -322,6 +473,9 @@ func (n Node) RejectRotation(ctx context.Context, name string) error {
 		st.Rotations = slices.DeleteFunc(st.Rotations, func(p pendingRotation) bool { return p.From == hexFP(ps[i].Fingerprint) })
 		if len(st.Rotations) == before {
 			return ErrNoRotation
+		}
+		if err := forget(w, announcedAddress(hexFP(ps[i].Fingerprint))); err != nil {
+			return err
 		}
 		if err := writeJSON(w, signerRef, st); err != nil {
 			return err
@@ -408,7 +562,7 @@ type RotationDone struct {
 }
 
 // RotateIdentity replaces this workspace's own identity (SPO-Xparty-IF-008): a
-// new one with the same tailcat node key, a statement signed by the old key and
+// new one, a statement signed by the old key and
 // the new key, and one announcement for each active enrolled party, sealed by
 // the old identity. In one store transaction the new keys replace the old ones
 // (the old private keys are gone with the commit), the outbox is emptied of
@@ -440,8 +594,9 @@ func (n Node) RotateDelivering(ctx context.Context, label string, deliver func(c
 	return n.RotateWith(ctx, ports.RotateRequest{Label: label}, deliver, hooks...)
 }
 
-// RotateWith is RotateDelivering with the request: the label, and the node key
-// to add to an identity that has none. Its peers and time are set here.
+// RotateWith is RotateDelivering with the request: the label, and another node key
+// with its address. A hook stores their private halves
+// (peerlink.Service.ReplaceKeys). Its peers and time are set here.
 //
 // spec: SPO-Xparty-INV-107
 func (n Node) RotateWith(ctx context.Context, req ports.RotateRequest, deliver func(context.Context, []ports.SealedAnnouncement) map[party.MessageID]bool,
@@ -559,6 +714,9 @@ func (n Node) RotateWith(ctx context.Context, req ports.RotateRequest, deliver f
 		ev := eventOf(now, "identity-rotated", "", 0, [32]byte{})
 		ev.Detail = fmt.Sprintf("%s to %s; %d announcement(s) sealed; %d queued envelope(s) dropped; %d request(s) closed; %d outstanding slot request(s) voided",
 			g.Old, g.Identity.Fingerprint(), len(items), done.Dropped, done.ClosedRequests, done.VoidedSlots)
+		if req.NewNode != nil {
+			ev.Detail += "; new node key"
+		}
 		return appendEvent(w, ev)
 	})
 	if err == nil {

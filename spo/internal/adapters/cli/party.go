@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"io"
 	"os"
 	"path/filepath"
@@ -60,7 +61,12 @@ func (r *partyRun) vault() (ports.NamedVault, error) {
 func (r *partyRun) node() multisig.Node {
 	k := r.kit()
 	mail := r.o.Config.Mail
-	return multisig.Node{HoldUnpadded: mail != nil && mail.HoldPadding != nil && !*mail.HoldPadding, Store: r.s.Store, Parties: k.Registry, Replay: k.Replay, Kit: k.Kit, Viewer: r.env.TxViewer, Clock: r.env.Clock,
+	link := multisig.LinkKeys{Dial: k.Link.PeerDialKey, Guard: secret.TryTake, Open: r.openSecret}
+	if k.Link.CheckAddress != nil {
+		_, derp := r.tailcatSettings()
+		link.Check = func(address []byte, node party.NodeKey) error { return k.Link.CheckAddress(derp, address, node) }
+	}
+	return multisig.Node{Link: link, HoldUnpadded: mail != nil && mail.HoldPadding != nil && !*mail.HoldPadding, Store: r.s.Store, Parties: k.Registry, Replay: k.Replay, Kit: k.Kit, Viewer: r.env.TxViewer, Clock: r.env.Clock,
 		Chain: multisig.Chain{Tip: r.env.Tip, Genesis: r.env.Genesis}, Offline: r.o.Mode == ModeOffline, Proofs: r.proofKit()}
 }
 

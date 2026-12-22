@@ -41,7 +41,7 @@ func TestStartLinkChoosesTheAddressOnce(t *testing.T) {
 	kit := &PartyKit{Kit: envelope.Kit{Store: st, Vault: st}, Registry: partystore.Registry{}, Replay: partystore.Replay{},
 		Tailcat: TailcatOps{NewNodeKey: tailcat.NewKey, NodePublic: tailcat.PublicKey},
 		Link: LinkOps{Registry: partystore.Registry{},
-			NewAddress: func(context.Context, string, *secret.Buffer) (*secret.Buffer, error) {
+			NewAddress: func(context.Context, string, *secret.Buffer, *secret.Buffer) (*secret.Buffer, error) {
 				chosen++
 				return secret.TryTake([]byte("an address"))
 			},
@@ -82,16 +82,16 @@ func TestStartLinkChoosesTheAddressOnce(t *testing.T) {
 	psk := ports.NamedRef{Name: "local", Kind: ports.TailcatPSK}
 	before := stored(psk)
 	works := kit.Link.NewAddress
-	kit.Link.NewAddress = func(context.Context, string, *secret.Buffer) (*secret.Buffer, error) {
+	kit.Link.NewAddress = func(context.Context, string, *secret.Buffer, *secret.Buffer) (*secret.Buffer, error) {
 		return nil, errors.New("no region")
 	}
 	if _, _, err := r.ownLinkAddress(ctx, true); err == nil || stored(psk) != before {
 		t.Errorf("a failed renewal changed the key: %v", err)
 	}
 	given := ""
-	kit.Link.NewAddress = func(c context.Context, d string, k *secret.Buffer) (*secret.Buffer, error) {
+	kit.Link.NewAddress = func(c context.Context, d string, n, k *secret.Buffer) (*secret.Buffer, error) {
 		given = use(t, k)
-		return works(c, d, k)
+		return works(c, d, n, k)
 	}
 	a, isNew, err := r.ownLinkAddress(ctx, true)
 	if err != nil || !isNew {

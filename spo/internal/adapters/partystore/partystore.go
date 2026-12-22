@@ -383,6 +383,32 @@ func (Registry) SetLink(w ports.NamedWriter, name string, l party.LinkIdentity, 
 	return party.Party{}, ports.ErrNotFound
 }
 
+// Relink gives every active party that has a dial key the one of dials, and takes it
+// from a party that dials does not name: this device has another listen key, own,
+// and the old dial keys were derived from the one before (SPO-Xpeerlink-INV-208).
+func (Registry) Relink(w ports.NamedWriter, dials map[party.Fingerprint]party.NodeKey, own party.NodeKey) error {
+	ps, err := load(w)
+	if err != nil {
+		return err
+	}
+	for i := range ps {
+		ps[i].Link = ps[i].Link.Clone()
+		if k, ok := dials[ps[i].Fingerprint]; ok && ps[i].Link != nil && ps[i].Active() {
+			ps[i].Link.Dial = k
+		} else {
+			ps[i].Link = nil
+		}
+	}
+	for _, p := range ps {
+		if p.Link != nil {
+			if err := party.CheckDialKey(p.Link.Dial, p.Fingerprint, &own, ps); err != nil {
+				return err
+			}
+		}
+	}
+	return store(w, ps)
+}
+
 // Revoke sets the named party to revoked and returns it.
 func (Registry) Revoke(w ports.NamedWriter, name string) (party.Party, error) {
 	ps, err := load(w)

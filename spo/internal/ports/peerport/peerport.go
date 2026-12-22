@@ -28,6 +28,7 @@ package peerport
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
@@ -174,6 +175,12 @@ type Directory interface {
 // OwnAddress is the record of this device's own tailcat address for the link.
 // The dot keeps it apart from every party: a party's name has none.
 var OwnAddress = ports.NamedRef{Name: "local.link", Kind: ports.TailcatAddr}
+
+// AnnouncedAddress is where the address in the announcement of a new identity waits
+// until the operator accepts it. from is the identity that is replaced.
+func AnnouncedAddress(from party.Fingerprint) ports.NamedRef {
+	return ports.NamedRef{Name: "rotation." + hex.EncodeToString(from[:]), Kind: ports.TailcatAddr}
+}
 
 // PeerAddress is the record of the address in a party's link card. The address
 // of an invitation (`spo party connect`) is the record {name, TailcatAddr}, and

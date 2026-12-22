@@ -16,13 +16,13 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | --- | --- | --- |
 | `BackupToSink` | [`Xbackup`](../extensions/Xbackup.md) | 68 |
 | `ConvertKeptKey` | [`Xcustody`](../extensions/Xcustody.md) | 109 |
-| `DiscoverSources` | [`Xmulti`](../extensions/Xmulti.md) | 55 |
+| `DiscoverSources` | [`Xmulti`](../extensions/Xmulti.md) | 56 |
 | `EnrolFactor` | [`Xunlock`](../extensions/Xunlock.md) | 115 |
 | `EnrollParty` | [`Xparty`](../extensions/Xparty.md) | 109 |
 | `ExportNodeKeys` | [`Xcustody`](../extensions/Xcustody.md) | 109 |
 | `ExportWorkspace` | [`Xcustody`](../extensions/Xcustody.md) | 109 |
 | `ImportSigningResponse` | [`Xparty`](../extensions/Xparty.md) | 109 |
-| `ImportWorkspace` | [`Pfiles`](../upstream/patterns/Pfiles.md), [`Xmulti`](../extensions/Xmulti.md) | 106 |
+| `ImportWorkspace` | [`Pfiles`](../upstream/patterns/Pfiles.md), [`Xmulti`](../extensions/Xmulti.md) | 107 |
 | `ProtectSigningKey` | [`01protectKey`](../upstream/scripts/01_protectKey.md) | 29 |
 | `RequestSignatures` | [`Xparty`](../extensions/Xparty.md) | 109 |
 | `RestoreFromSink` | [`Xbackup`](../extensions/Xbackup.md) | 68 |
@@ -232,4 +232,4 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | [`25a_genAction`](../upstream/scripts/25a_genAction.md) | Generate a governance action file | governance | 75 | draft |
 | [`25b_regAction`](../upstream/scripts/25b_regAction.md) | Submit governance actions | governance, transaction-construction | 71 | draft |
 
-Totals: 81 specs, 3307 requirements, 96 use cases.
+Totals: 81 specs, 3309 requirements, 96 use cases.

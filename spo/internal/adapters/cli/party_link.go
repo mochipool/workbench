@@ -26,9 +26,9 @@ type LinkOps struct {
 	// Registry is the party registry with the change a link card makes.
 	Registry peerlink.Linker
 	// NewAddress chooses this device's address (the nearest relay region of the
-	// map) from its sealed node key and psk, the tunnel's pre-shared key. It starts
-	// no tunnel and stores nothing.
-	NewAddress func(ctx context.Context, derpMapURL string, psk *secret.Buffer) (*secret.Buffer, error)
+	// map) for node, nil for its sealed node key, and psk, the tunnel's pre-shared
+	// key. It starts no tunnel and stores nothing.
+	NewAddress func(ctx context.Context, derpMapURL string, node, psk *secret.Buffer) (*secret.Buffer, error)
 	// DialKey is the public key this device dials the peer with that listen key
 	// under.
 	DialKey func(peer party.NodeKey) (party.NodeKey, error)
@@ -39,6 +39,12 @@ type LinkOps struct {
 	// PeerDialKey is the public key the peer with that listen key dials this
 	// device under.
 	PeerDialKey func(peer party.NodeKey) (party.NodeKey, error)
+	// PeerDialKeyWith is PeerDialKey for a node key of this device that is not
+	// stored yet.
+	PeerDialKeyWith func(node *secret.Buffer, peer party.NodeKey) (party.NodeKey, error)
+	// Hold keeps every tunnel of this workspace from starting until release is
+	// called, and refuses while one runs, in this process or another.
+	Hold func() (release func(), err error)
 	// Start brings the link up. It refuses while another tunnel of this workspace
 	// runs, in this process or another.
 	Start func(ctx context.Context, c LinkConfig) (peerport.Link, error)
@@ -95,7 +101,7 @@ func (r *partyRun) ownLinkAddress(ctx context.Context, renew bool) (addr *secret
 	_, derp := r.tailcatSettings()
 	nctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	if addr, err = r.kit().Link.NewAddress(nctx, derp, psk); err != nil {
+	if addr, err = r.kit().Link.NewAddress(nctx, derp, nil, psk); err != nil {
 		return nil, false, fmt.Errorf("choosing this device's relay region: %w", err)
 	}
 	if err := r.s.Store.Update(ctx, func(w ports.NamedWriter) error {

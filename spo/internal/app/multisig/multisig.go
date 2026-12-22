@@ -57,6 +57,10 @@ type Node struct {
 	// Proofs is what the fresh wallet proof needs (SPO-Xparty-INV-101). The zero
 	// value refuses to ask, to answer and to take an answer.
 	Proofs ProofKit
+	// Link says how a peer whose identity has another node key is reached and
+	// admitted. The zero value takes no address from an announcement: that peer's
+	// link card is needed again.
+	Link LinkKeys
 	// broughtBy is the holder that handed over the envelope in hand, zero when its
 	// sender did. Only Desk.onHoldHandover sets it, on a copy.
 	broughtBy party.Fingerprint

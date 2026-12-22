@@ -251,6 +251,7 @@ func (l *Link) Refresh(ctx context.Context) error {
 		delete(l.peers, fp)
 		changed = true
 	}
+	rekeyed := l.listen != r.Listen
 	l.self, l.listen = r.Self, r.Listen
 	for fp, n := range next {
 		p := &peer{fp: fp, info: n, sess: domain.New(r.Self, fp, n.HasAddress, l.cfg.Timing, now), wake: make(chan struct{}, 1), tokens: helloBurst, filled: now}
@@ -268,10 +269,12 @@ func (l *Link) Refresh(ctx context.Context) error {
 	for _, c := range drop {
 		c.end("the party was revoked or its keys changed", false)
 	}
-	if slices.Equal(before, allowed) {
+	if slices.Equal(before, allowed) && !rekeyed {
 		return nil
 	}
-	if ln != nil {
+	if ln != nil && rekeyed {
+		stop() // it listens under a node key that this device no longer has
+	} else if ln != nil {
 		// Never an engine with an empty list; and one whose list could not be
 		// changed must not go on with the old one.
 		if len(allowed) == 0 {
@@ -334,7 +337,9 @@ func (l *Link) stop(what string, e interface{ CloseWithin(time.Duration) error }
 func (l *Link) listenLoop() {
 	wait := l.cfg.Timing.BackoffBase
 	for l.ctx.Err() == nil {
-		allowed := l.allowed()
+		l.mu.Lock()
+		allowed, own := l.allowedLocked(), l.listen
+		l.mu.Unlock()
 		if len(allowed) == 0 {
 			select {
 			case <-l.relisten:
@@ -361,9 +366,11 @@ func (l *Link) listenLoop() {
 		l.refreshing.Lock()
 		l.mu.Lock()
 		l.ln, l.lnStop = ln, cancel
-		now := l.allowedLocked()
+		now, rekeyed := l.allowedLocked(), l.listen != own
 		l.mu.Unlock()
-		if !slices.Equal(now, allowed) { // changed while the engine started
+		if rekeyed {
+			cancel()
+		} else if !slices.Equal(now, allowed) { // changed while the engine started
 			if len(now) == 0 || ln.SetAllowed(now) != nil {
 				cancel()
 			}
