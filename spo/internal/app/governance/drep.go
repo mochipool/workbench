@@ -170,9 +170,10 @@ type RegisterDRep struct {
 	// Anchors fetches and hashes the anchor document; a zero value has no
 	// fetcher and takes the given hash (offline composition).
 	Anchors AnchorSource
-	// Verifier checks the CIP-119 document. Optional by policy: with an anchor
-	// and no verifier the run is refused unless AnchorUnverifiedAcknowledged,
-	// and the decision is recorded in the result.
+	// Verifier checks the author signatures of the CIP-119 document. With an
+	// anchor that does not verify, or that nothing can check, the run is refused
+	// unless AnchorUnverifiedAcknowledged, and the decision is recorded in the
+	// result. A document without authors is accepted (CIP-119 needs none).
 	Verifier                     ports.AnchorVerifier
 	AnchorUnverifiedAcknowledged bool
 }
@@ -212,7 +213,8 @@ func (uc RegisterDRep) Run(ctx context.Context, req RegisterDRepRequest) (Result
 	if err := txbuild.ValidateMessage(req.Message); err != nil {
 		return Result{}, err
 	}
-	if err := gateAnchor(uc.Verifier, uc.AnchorUnverifiedAcknowledged, req.URL); err != nil {
+	rule := anchorRule{Anchors: uc.Anchors, Verifier: uc.Verifier, Ack: uc.AnchorUnverifiedAcknowledged, UnsignedOK: true}
+	if err := rule.gate(req.URL, req.Hash); err != nil {
 		return Result{}, err
 	}
 	dn, err := drepName(req.DRep)
@@ -253,14 +255,11 @@ func (uc RegisterDRep) Run(ctx context.Context, req RegisterDRepRequest) (Result
 	if params.DRepDeposit == 0 {
 		return Result{}, ErrNoDRepDeposit
 	}
-	anchor, err := uc.Anchors.Resolve(ctx, req.URL, req.Hash)
+	anchor, err := rule.resolve(ctx, req.URL, req.Hash)
 	if err != nil {
 		return Result{}, err
 	}
-	decisions, err := anchorDecisions(ctx, uc.Verifier, ports.AnchorCIP119, anchor)
-	if err != nil {
-		return Result{}, err
-	}
+	decisions := anchor.Decisions
 	ans, err := drepReads{Primary: uc.DReps}.read(ctx, dr.chainID(), false)
 	if err != nil {
 		return Result{}, err
@@ -281,9 +280,6 @@ func (uc RegisterDRep) Run(ctx context.Context, req RegisterDRepRequest) (Result
 			decisions = append(decisions, "the update clears the anchor "+st.AnchorURL+" (allowed)")
 		}
 	}
-	if anchor.GivenHashDiffered {
-		decisions = append(decisions, "the given anchor hash differed from the document's and was replaced")
-	}
 	cert, err := uc.Certs.BuildCertificate(spec)
 	if err != nil {
 		return Result{}, err
@@ -293,7 +289,7 @@ func (uc RegisterDRep) Run(ctx context.Context, req RegisterDRepRequest) (Result
 		kindName = "DRep update"
 	}
 	run.certs, run.params = []stake.Certificate{cert}, params
-	run.summary = ports.TxSummary{Kind: kindName, Account: dn, Sources: ans.Sources}
+	run.summary = ports.TxSummary{Kind: kindName, Account: dn, Sources: ans.Sources, Anchor: anchor.Lines, Unchecked: anchor.Unchecked}
 	run.queued = queuedDRep(typ, "registration", pay, dn)
 	res, sum, err := uc.execute(ctx, run)
 	if err != nil {
@@ -302,7 +298,7 @@ func (uc RegisterDRep) Run(ctx context.Context, req RegisterDRepRequest) (Result
 	if err := uc.keepSentCert(ctx, res, ports.NamedRef{Name: dn, Kind: ports.DRepRegCert}, cert.Envelope); err != nil {
 		return Result{}, err
 	}
-	return Result{Result: res, Summary: sum, Certificate: cert, Deposit: spec.Deposit, Sources: ans.Sources, Decisions: decisions}, nil
+	return Result{Result: res, Summary: sum, Certificate: cert, Deposit: spec.Deposit, Sources: ans.Sources, Decisions: decisions, Unchecked: anchor.Unchecked}, nil
 }
 
 // ---- 21d --------------------------------------------------------------------------------
@@ -457,16 +453,6 @@ type DRepReport struct {
 	AnchorCheck AnchorCheck
 }
 
-// AnchorCheck is the outcome of the display-only anchor check.
-type AnchorCheck struct {
-	Checked   bool
-	Reason    string // why it was not checked, or what failed
-	HashMatch bool
-	Verdict   *ports.AnchorVerdict
-	// Unverified records the decision to go on without a verifier.
-	Unverified string
-}
-
 // Run resolves the word to a DRep credential and reads its state.
 //
 // spec: SPO-21c-IF-001, SPO-21c-IF-002, SPO-21c-IN-001, SPO-21c-IN-002, SPO-21c-INV-001, SPO-21c-INV-002, SPO-21c-EXT-001, SPO-21c-EXT-002,
@@ -524,38 +510,14 @@ func (uc CheckDRep) Run(ctx context.Context, word string) (DRepReport, error) {
 		} else {
 			rep.Anchor = a
 		}
-		rep.AnchorCheck, err = uc.checkAnchor(ctx, st)
+		rep.AnchorCheck, err = uc.Anchors.check(ctx, uc.Verifier, uc.AnchorUnverifiedAcknowledged, st.AnchorURL, func(h [32]byte) bool {
+			return strings.EqualFold(fmt.Sprintf("%x", h), st.AnchorHash)
+		})
 		if err != nil {
 			return DRepReport{}, err
 		}
 	}
 	return rep, nil
-}
-
-func (uc CheckDRep) checkAnchor(ctx context.Context, st chain.DRepState) (AnchorCheck, error) {
-	if uc.Anchors.Fetcher == nil {
-		return AnchorCheck{Reason: "not checked: no fetcher in this mode"}, nil
-	}
-	if uc.Verifier == nil && !uc.AnchorUnverifiedAcknowledged {
-		return AnchorCheck{}, ErrAnchorVerifierMissing
-	}
-	doc, err := uc.Anchors.Fetcher.Fetch(ctx, st.AnchorURL)
-	if err != nil {
-		return AnchorCheck{Checked: true, Reason: "the document could not be fetched: " + err.Error()}, nil
-	}
-	h := governance.HashDocument(doc)
-	out := AnchorCheck{Checked: true, HashMatch: strings.EqualFold(fmt.Sprintf("%x", h), st.AnchorHash)}
-	if !out.HashMatch {
-		out.Reason = "the document does not hash to the registered anchor hash"
-		return out, nil
-	}
-	// The author signatures are checked only when the content hash matches.
-	vd, dec, err := verifyAnchor(ctx, uc.Verifier, uc.AnchorUnverifiedAcknowledged, ports.AnchorCIP119, doc)
-	if err != nil {
-		return AnchorCheck{}, err
-	}
-	out.Verdict, out.Unverified = vd, dec
-	return out, nil
 }
 
 // resolve follows SPO-21c-IN-001: a `<name>.drep.id` file, 56 hex digits, a

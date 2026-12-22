@@ -32,9 +32,6 @@ var (
 	// ErrChecksUnavailable: the pool registration checks need ports the
 	// composition did not wire, and are not silently skipped.
 	ErrChecksUnavailable = errors.New("a pool registration needs the metadata download and hash check, and they are not wired")
-	// ErrTickerProtected: the ticker service refused the ticker
-	// (SPO-01workOffline-EXT-009).
-	ErrTickerProtected = errors.New("the ticker is protected by the ticker-protection service")
 	// ErrMetadataMismatch: the published metadata does not hash to the hash
 	// the registration used (SPO-01workOffline-EXT-010).
 	ErrMetadataMismatch = errors.New("the published pool metadata does not match the registered metadata hash")
@@ -107,6 +104,10 @@ type ExecuteResult struct {
 	// the audited replacement of an environment switch that upstream ignores.
 	ApprovalSkipped bool
 	Warnings        []string
+	// acknowledge: a warning must be answered, whatever the approval policy.
+	// Asked: the operator was asked, and saw the summary.
+	acknowledge bool
+	Asked       bool
 	// Notices are advice after a successful submit (SPO-01workOffline-OUT-017).
 	Notices []string
 	// Checked and Unchecked say which live checks were made.
@@ -225,13 +226,18 @@ func (uc ExecuteTx) Run(ctx context.Context, position int) (ExecuteResult, error
 			summary.TxID = id.String()
 		}
 	}
-	switch uc.Approval {
+	approval := uc.Approval
+	if res.acknowledge {
+		approval = ApprovalAsk
+	}
+	switch approval {
 	case ApprovalSkip:
 		res.ApprovalSkipped = true
 	default:
 		if uc.Confirmer == nil {
 			return res, ErrNoConfirmer
 		}
+		res.Asked = true
 		ok, err := uc.Confirmer.ConfirmExecute(ctx, summary)
 		if err != nil {
 			return res, fmt.Errorf("confirmation: %w", err)
@@ -278,25 +284,39 @@ func (uc ExecuteTx) Run(ctx context.Context, position int) (ExecuteResult, error
 	return res, nil
 }
 
+// checkTicker asks the ticker list the operator chose. A reservation is a
+// warning, and the entry is then asked about even with --yes; the chain does not
+// enforce tickers, and a silent service never stops the submit.
+//
+// spec: SPO-01workOffline-EXT-009, SPO-Xhosts-INV-541
+func (uc ExecuteTx) checkTicker(ctx context.Context, e transfer.QueuedEntry, res *ExecuteResult) {
+	unchecked := "the ticker " + e.PoolTicker + " was not checked against a protection list: "
+	if uc.Tickers == nil {
+		res.Unchecked = append(res.Unchecked, unchecked+"none is configured ([tickers] url in spo.toml)")
+		return
+	}
+	host := uc.Tickers.Service()
+	a, err := uc.Tickers.CheckTicker(ctx, e.PoolTicker)
+	switch {
+	case err != nil:
+		res.Unchecked = append(res.Unchecked, unchecked+fmt.Sprintf("the service did not answer: %v", err))
+		return
+	case !a.Reserved:
+		res.Checked = append(res.Checked, "the ticker "+e.PoolTicker+" is free (the list at "+host+")")
+		return
+	case a.Pool != "":
+		res.Warnings = append(res.Warnings, fmt.Sprintf("the ticker %s is registered to pool %s (the list at %s); if that is not your pool, answer no", e.PoolTicker, a.Pool, host))
+	default:
+		res.Warnings = append(res.Warnings, fmt.Sprintf("the ticker %s is not confirmed free: the list at %s answers %q", e.PoolTicker, host, a.Said))
+	}
+	res.acknowledge = true
+}
+
 func (uc ExecuteTx) poolChecks(ctx context.Context, e transfer.QueuedEntry, res *ExecuteResult) error {
 	if uc.Metadata == nil || uc.Hasher == nil {
 		return ErrChecksUnavailable
 	}
-	if uc.Tickers != nil {
-		v, err := uc.Tickers.CheckTicker(ctx, e.PoolTicker)
-		switch {
-		case err != nil || v == ports.TickerUnchecked:
-			// An unreachable service lets the registration go on, as upstream
-			// does (SPO-01workOffline-EXT-009); the result says it was not checked.
-			res.Unchecked = append(res.Unchecked, "the ticker "+e.PoolTicker+" was not checked: the service did not answer")
-		case v == ports.TickerProtected:
-			return fmt.Errorf("%w: %s", ErrTickerProtected, e.PoolTicker)
-		default:
-			res.Checked = append(res.Checked, "the ticker "+e.PoolTicker+" is allowed")
-		}
-	} else {
-		res.Unchecked = append(res.Unchecked, "the ticker "+e.PoolTicker+" was not checked: no ticker service is wired")
-	}
+	uc.checkTicker(ctx, e, res)
 	doc, err := uc.Metadata.Fetch(ctx, e.PoolMetaURL)
 	if err != nil {
 		return fmt.Errorf("download %s: %w", e.PoolMetaURL, err)

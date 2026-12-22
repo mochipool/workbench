@@ -71,9 +71,9 @@ type GenerateAction struct {
 	LastEnacted  ports.LastEnactedReader
 	Clock        ports.Clock
 	Anchors      AnchorSource
-	// Verifier checks the CIP-100/108 anchor document. Optional by policy: when
-	// the anchor document was fetched and no verifier is wired, the run is
-	// refused unless AnchorUnverifiedAcknowledged (SPO-25a-EXT-003).
+	// Verifier checks the author signatures of the CIP-100/108 anchor document.
+	// When it does not verify, or nothing can check it, the run is refused unless
+	// AnchorUnverifiedAcknowledged (SPO-25a-EXT-003).
 	Verifier                     ports.AnchorVerifier
 	AnchorUnverifiedAcknowledged bool
 	// NetworkID: the network the stake addresses must belong to.
@@ -115,6 +115,8 @@ type lovelace = chain.Lovelace
 type ActionGenerated struct {
 	Ref    ports.NamedRef
 	Action governance.Action
+	// Anchor says who signed the anchor document (VerdictLines).
+	Anchor []string
 	// Decisions records what shaped the file: a replaced hash, an unverified anchor.
 	Decisions []string
 	// NeedsGuardrails: the kind needs the guardrails script when it is proposed.
@@ -193,20 +195,15 @@ func (uc GenerateAction) Run(ctx context.Context, req GenerateActionRequest) (Ac
 	if req.URL == "" {
 		return res, fmt.Errorf("an action needs an anchor: %w", governance.ErrAnchorPair)
 	}
-	anchor, err := uc.Anchors.Resolve(ctx, req.URL, req.Hash)
+	rule := anchorRule{Anchors: uc.Anchors, Verifier: uc.Verifier, Ack: uc.AnchorUnverifiedAcknowledged}
+	if err := rule.gate(req.URL, req.Hash); err != nil {
+		return res, err
+	}
+	anchor, err := rule.resolve(ctx, req.URL, req.Hash)
 	if err != nil {
 		return res, err
 	}
-	if anchor.GivenHashDiffered {
-		res.Decisions = append(res.Decisions, "the given anchor hash differed from the document's and was replaced")
-	}
-	if anchor.Fetched {
-		if _, dec, err := verifyAnchor(ctx, uc.Verifier, uc.AnchorUnverifiedAcknowledged, ports.AnchorCIP108, anchor.Doc); err != nil {
-			return res, err
-		} else if dec != "" {
-			res.Decisions = append(res.Decisions, dec)
-		}
-	}
+	res.Anchor, res.Decisions = anchor.Lines, append(res.Decisions, anchor.Decisions...)
 
 	a := governance.Action{Kind: req.Kind, Deposit: params.GovActionDeposit, Return: chain.StakeAddress(addr), ReturnKey: retKey, Anchor: anchor.Anchor}
 	if err := uc.kindFields(ctx, &a, req, params, &res); err != nil {

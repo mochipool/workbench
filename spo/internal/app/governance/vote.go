@@ -147,9 +147,11 @@ type GenerateVote struct {
 	// Anchors fetches the anchor of the vote and the on-chain anchors of the
 	// actions; a zero value has no fetcher.
 	Anchors AnchorSource
-	// Verifier checks the CIP-100/108 documents. It is optional by policy: with
-	// an anchor to process and no verifier the run is refused unless
-	// AnchorUnverifiedAcknowledged (SPO-24a-IN-002), and the decision is recorded.
+	// Verifier checks the author signatures of the CIP-100/108 documents. Without
+	// AnchorUnverifiedAcknowledged the run is refused when there is no verifier
+	// (SPO-24a-IN-002), when the vote's own document does not verify, and when the
+	// document of the one action named does not. With `all` the operator is shown
+	// the result and asked. The decision is recorded.
 	Verifier                     ports.AnchorVerifier
 	AnchorUnverifiedAcknowledged bool
 	// Offline composes the use case with a snapshot that cannot answer.
@@ -172,6 +174,8 @@ type VoteWritten struct {
 
 // VotesGenerated is the result.
 type VotesGenerated struct {
+	// Anchor says who signed the vote's own anchor document (VerdictLines).
+	Anchor    []string
 	Files     []VoteWritten
 	Skipped   int
 	Cancelled bool
@@ -221,20 +225,15 @@ func (uc GenerateVote) Run(ctx context.Context, req GenerateVoteRequest) (VotesG
 	if processesAnchors && uc.Verifier == nil && !uc.AnchorUnverifiedAcknowledged {
 		return res, ErrAnchorVerifierMissing
 	}
-	anchor, err := uc.Anchors.Resolve(ctx, req.URL, req.Hash)
+	rule := anchorRule{Anchors: uc.Anchors, Verifier: uc.Verifier, Ack: uc.AnchorUnverifiedAcknowledged}
+	if err := rule.gate(req.URL, req.Hash); err != nil {
+		return res, err
+	}
+	anchor, err := rule.resolve(ctx, req.URL, req.Hash)
 	if err != nil {
 		return res, err
 	}
-	if anchor.GivenHashDiffered {
-		res.Decisions = append(res.Decisions, "the given anchor hash differed from the document's and was replaced")
-	}
-	if anchor.Fetched && uc.Verifier != nil {
-		if _, _, err := verifyAnchor(ctx, uc.Verifier, false, ports.AnchorCIP100, anchor.Doc); err != nil {
-			return res, err
-		}
-	} else if anchor.Fetched {
-		res.Decisions = append(res.Decisions, "the vote's anchor document was not verified (no verifier wired, acknowledged)")
-	}
+	res.Anchor, res.Decisions = anchor.Lines, append(res.Decisions, anchor.Decisions...)
 
 	params, err := uc.Params.ProtocolParameters(ctx)
 	if err != nil {
@@ -273,13 +272,17 @@ func (uc GenerateVote) Run(ctx context.Context, req GenerateVoteRequest) (VotesG
 			return res, fmt.Errorf("%s: %w", a.ID.Hex(), err)
 		}
 		view := ActionView{State: a, Voter: voter, Earlier: a.Votes[voter]}
-		if !a.Anchor.IsZero() && uc.Anchors.Fetcher != nil {
-			view.Anchor, view.Title, err = uc.checkActionAnchor(ctx, a)
+		if !a.Anchor.IsZero() {
+			view.Anchor, err = uc.Anchors.check(ctx, uc.Verifier, uc.AnchorUnverifiedAcknowledged, a.Anchor.URL, func(h [32]byte) bool { return h == a.Anchor.Hash })
 			if err != nil {
 				return res, err
 			}
-			if view.Anchor.Unverified != "" {
-				res.Decisions = append(res.Decisions, view.Anchor.Unverified)
+			if view.Anchor.Verified() {
+				view.Title = view.Anchor.Verdict.Title
+			} else if want != nil && !uc.AnchorUnverifiedAcknowledged {
+				// The decision for one named action was given before anybody
+				// could see this; with `all` the operator is asked below.
+				return res, fmt.Errorf("the action %s: %w", a.ID.Hex(), notVerified(view.Anchor.Why(), view.Anchor.Lines()))
 			}
 		}
 		ch, err := uc.Chooser.Choose(ctx, view)
@@ -297,6 +300,9 @@ func (uc GenerateVote) Run(ctx context.Context, req GenerateVoteRequest) (VotesG
 		vote := governance.Vote{Voter: voter, Action: a.ID, Decision: ch.Decision, Anchor: anchor.Anchor}
 		if err := vote.Validate(); err != nil {
 			return res, err
+		}
+		if !a.Anchor.IsZero() && !view.Anchor.Verified() {
+			res.Decisions = append(res.Decisions, "the vote on "+a.ID.Hex()+" was given although its anchor document is not verified: "+view.Anchor.Why())
 		}
 		desc := describe(view)
 		vf, err := uc.Votes.BuildVoteFile(vote, desc)
@@ -316,35 +322,13 @@ func (uc GenerateVote) Run(ctx context.Context, req GenerateVoteRequest) (VotesG
 // outside the fixed set removed; empty with no verified title; `-` for a
 // verified document without a title.
 func describe(v ActionView) string {
-	if v.Anchor.Verdict == nil {
+	if !v.Anchor.Verified() {
 		return ""
 	}
 	if v.Title == "" {
 		return "-"
 	}
 	return governance.SanitizeDescription(v.Title)
-}
-
-func (uc GenerateVote) checkActionAnchor(ctx context.Context, a governance.ActionState) (AnchorCheck, string, error) {
-	doc, err := uc.Anchors.Fetcher.Fetch(ctx, a.Anchor.URL)
-	if err != nil {
-		return AnchorCheck{Checked: true, Reason: "the document could not be fetched: " + err.Error()}, "", nil
-	}
-	out := AnchorCheck{Checked: true, HashMatch: governance.HashDocument(doc) == a.Anchor.Hash}
-	if !out.HashMatch {
-		out.Reason = "the document does not hash to the registered anchor hash"
-		return out, "", nil
-	}
-	vd, dec, err := verifyAnchor(ctx, uc.Verifier, uc.AnchorUnverifiedAcknowledged, ports.AnchorCIP108, doc)
-	if err != nil {
-		return AnchorCheck{}, "", err
-	}
-	out.Verdict, out.Unverified = vd, dec
-	if vd != nil && vd.StructureOK {
-		return out, vd.Title, nil
-	}
-	out.Verdict = nil // the title counts only when the check succeeded
-	return out, "", nil
 }
 
 // write stores the vote file under the first free `<name>_<stamp>` of the local time.

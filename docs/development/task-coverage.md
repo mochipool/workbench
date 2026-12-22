@@ -2,7 +2,7 @@
 
 Every task of the upstream scripts, from the [specification](../../spec/README.md): which `spo` command does it, what is missing, and whether several people can do it together. Checked on 2026-12-22. "Test" names one test that runs it; most have more. Every chain, peer link and device in these tests is a stand-in.
 
-**58 tasks: 46 done, 9 partly, 1 not built, 2 out of scope.** The 52 upstream scripts are all in the table; some are more than one task.
+**58 tasks: 52 done, 3 partly, 1 not built, 2 out of scope.** The 52 upstream scripts are all in the table; some are more than one task.
 
 "Together" means that the signatures come from keys on different computers. *By link* is a request to an enrolled peer over a session, *by file* a witness file. Two rules hold everywhere:
 
@@ -62,7 +62,7 @@ The shared machinery is `spo pool witness` for a registration and `spo tx witnes
 | Upstream | Task | `spo` | State | What is missing or different | Together with peers | Test |
 | --- | --- | --- | --- | --- | --- | --- |
 | `05a` | Certificate and metadata | `pool descriptor new`, `set`, `pool cert generate`, `pool metadata show` | partly | No ITN witness for the ticker; no BLS part of protocol 12 | - | `TestPoolRegistrationAndRetirementOffline` |
-| `05c` | Register the pool | `pool register` | partly | The ticker-protection service is not asked, and the summary says so | link or file | `TestJourney04AskAndAnswer`<br>`TestJourney08ColdKeyAndCoOwner` |
+| `05c` | Register the pool | `pool register` | done | No ticker-protection service is asked unless you name one (`[tickers] url`); it is not sent the protection key | link or file | `TestJourney04AskAndAnswer`<br>`TestJourney08ColdKeyAndCoOwner`<br>`TestPoolRegistrationAsksTheTickerList` |
 | `05c` | Update the pool (re-registration) | `pool descriptor set`, `pool cert generate`, `pool register` | done | - | link or file | `TestJourneyPoolUpdateWithACoOwner` |
 | `05d` | Witnesses of a registration | `pool witness export`, `sign`, `import`, `status`, `info`, `assign`, `clear` | partly | Witness files cannot travel inside the offline transfer file; carry them beside it | link (stake keys) or file | `TestPoolWitnessSignInfoAndClear` |
 | `05e` | Pool state on the chain | `pool status` | done | - | - | `TestPoolImportFromTheChainThenIssueAnOpcert` |
@@ -76,18 +76,18 @@ The shared machinery is `spo pool witness` for a registration and `spo tx witnes
 | Upstream | Task | `spo` | State | What is missing or different | Together with peers | Test |
 | --- | --- | --- | --- | --- | --- | --- |
 | `21a` | DRep keys | `drep keys generate` | done | - | - | `TestGovernanceOffline` |
-| `21b` | Register or update a DRep | `drep register` | partly | The anchor document's author signatures are not verified (`--anchor-unverified`) | by file, with `--collect` | `TestGovernanceOffline`<br>`TestJourneyDRepRegistrationCollected` |
-| `21c` | DRep on the chain | `drep status` | partly | As above | - | `TestGovernanceLightModeAgainstALoopbackKoios` |
+| `21b` | Register or update a DRep | `drep register` | done | A document whose author signatures do not verify is refused (upstream shows it and goes on); `--anchor-unverified` goes on | by file, with `--collect` | `TestGovernanceOffline`<br>`TestJourneyDRepRegistrationCollected` |
+| `21c` | DRep on the chain | `drep status` | done | - | - | `TestGovernanceLightModeAgainstALoopbackKoios` |
 | `21d` | Retire a DRep | `drep retire` | done | - | by file, with `--collect` | `TestGovernanceOffline` |
 | `23a` | Committee cold key | `committee keys generate-cold` | done | - | - | `TestGovernanceOffline` |
 | `23b` | Committee hot key | `committee keys generate-hot` | done | - | - | `TestGovernanceOffline` |
 | `23c` | Authorize the hot key | `committee authorize` | done | Not offline, as upstream | by file, with `--collect` | `TestCommitteeAuthorizeAndResign` |
 | `23d` | Committee key on the chain | `committee status` | done | - | - | `TestGovernanceLightModeAgainstALoopbackKoios` |
-| `23e` | Resign | `committee resign` | partly | Not offline; anchor as above | by file, with `--collect` | `TestCommitteeAuthorizeAndResign` |
-| `24a` | Make a vote (pool, DRep, committee) | `vote create` | partly | Anchor as above | - | `TestGovernanceLightModeAgainstALoopbackKoios` |
+| `23e` | Resign | `committee resign` | done | Not offline, as upstream; anchor as above | by file, with `--collect` | `TestCommitteeAuthorizeAndResign` |
+| `24a` | Make a vote (pool, DRep, committee) | `vote create` | done | Anchor as above, for the action's document too | - | `TestGovernanceLightModeAgainstALoopbackKoios` |
 | `24b` | Submit votes | `vote submit` | done | - | pool, DRep and committee keys by file, with `--collect`; co-owners of a pool are told (`tx witness tell`) | `TestGovernanceOffline`<br>`TestJourneyCollectVoteRetireDelegate` |
 | `24c` | Votes so far | `vote tally` | done | - | - | `TestVoteTallyFromTheProvidersSummary` |
-| `25a` | Make an action (all seven kinds, treasury and constitution too) | `action create` | partly | Anchor as above | - | `TestGovernanceOffline` |
+| `25a` | Make an action (all seven kinds, treasury and constitution too) | `action create` | done | Anchor as above | - | `TestGovernanceOffline` |
 | `25b` | Submit actions | `action submit` | done | Actions under the guardrails script need a software payer | by file, with `--collect` | `TestJourneyTreasuryWithdrawalCollected`<br>`TestGuardrailsParameterChangeAgainstALoopbackKoios` |
 
 ### Tokens
@@ -120,10 +120,8 @@ The shared machinery is `spo pool witness` for a registration and `spo tx witnes
 
 1. **Tickers and decimals of tokens** are not shown where money is confirmed. The registry reader exists and serves only `asset meta check`.
 2. **Shared wallet over the link.** A peer's computer refuses inputs that a script guards (SPO-Xparty-PR-004), so members sign by file. COL-4 in the [register](./go-reference-implementation-concerns.md) says what it needs.
-3. **Author signatures of governance documents** (CIP-100) are not verified; the operator passes `--anchor-unverified`.
-4. **Ticker protection**: the lookup service is not asked before a registration.
-5. **Witness files inside the offline transfer file** (three requirements around SPO-05d-MODE-002): two files to carry instead of one.
-6. **Catalyst voting power query.**
+3. **Witness files inside the offline transfer file** (three requirements around SPO-05d-MODE-002): two files to carry instead of one.
+4. **Catalyst voting power query.**
 
 ## What a real device must still confirm
 

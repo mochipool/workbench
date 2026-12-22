@@ -207,9 +207,9 @@ type ResignCommitteeColdKey struct {
 	Certs     ports.CertificateBuilder
 	Committee ports.CommitteeStateReader
 	Anchors   AnchorSource
-	// Verifier checks the CIP-100 document. Optional by policy: with an anchor
-	// and no verifier the run is refused unless AnchorUnverifiedAcknowledged,
-	// and the decision is recorded in the result.
+	// Verifier checks the author signatures of the CIP-100 document. With an
+	// anchor that does not verify, or that nothing can check, the run is refused
+	// unless AnchorUnverifiedAcknowledged, and the decision is recorded.
 	Verifier                     ports.AnchorVerifier
 	AnchorUnverifiedAcknowledged bool
 }
@@ -241,7 +241,8 @@ func (uc ResignCommitteeColdKey) Run(ctx context.Context, req ResignRequest) (Re
 	if err := txbuild.ValidateMessage(req.Message); err != nil {
 		return Result{}, err
 	}
-	if err := gateAnchor(uc.Verifier, uc.AnchorUnverifiedAcknowledged, req.URL); err != nil {
+	rule := anchorRule{Anchors: uc.Anchors, Verifier: uc.Verifier, Ack: uc.AnchorUnverifiedAcknowledged}
+	if err := rule.gate(req.URL, req.Hash); err != nil {
 		return Result{}, err
 	}
 	cn, err := coldName(req.Cold)
@@ -280,17 +281,11 @@ func (uc ResignCommitteeColdKey) Run(ctx context.Context, req ResignRequest) (Re
 	if err := governance.CheckResign(state); err != nil {
 		return Result{}, err
 	}
-	anchor, err := uc.Anchors.Resolve(ctx, req.URL, req.Hash)
+	anchor, err := rule.resolve(ctx, req.URL, req.Hash)
 	if err != nil {
 		return Result{}, err
 	}
-	decisions, err := anchorDecisions(ctx, uc.Verifier, ports.AnchorCIP100, anchor)
-	if err != nil {
-		return Result{}, err
-	}
-	if anchor.GivenHashDiffered {
-		decisions = append(decisions, "the given anchor hash differed from the document's and was replaced")
-	}
+	decisions := anchor.Decisions
 	if m, ok := state.Get(); ok && m.Auth == governance.HotResigned {
 		decisions = append(decisions, "the key had already resigned: a second resignation is submitted, as upstream does")
 	}
@@ -299,7 +294,7 @@ func (uc ResignCommitteeColdKey) Run(ctx context.Context, req ResignRequest) (Re
 		return Result{}, err
 	}
 	run.certs, run.params = []stake.Certificate{cert}, params
-	run.summary = ports.TxSummary{Kind: "committee cold key resignation", Account: cn, Sources: []chain.Source{uc.Committee.Source()}}
+	run.summary = ports.TxSummary{Kind: "committee cold key resignation", Account: cn, Sources: []chain.Source{uc.Committee.Source()}, Anchor: anchor.Lines, Unchecked: anchor.Unchecked}
 	run.queued = queuedCommittee(run.summary.Kind, pay, cn)
 	res, sum, err := uc.execute(ctx, run)
 	if err != nil {
@@ -308,7 +303,7 @@ func (uc ResignCommitteeColdKey) Run(ctx context.Context, req ResignRequest) (Re
 	if err := uc.keepSentCert(ctx, res, ports.NamedRef{Name: cn, Kind: ports.CCColdRetCert}, cert.Envelope); err != nil {
 		return Result{}, err
 	}
-	return Result{Result: res, Summary: sum, Certificate: cert, Sources: run.summary.Sources, Decisions: decisions}, nil
+	return Result{Result: res, Summary: sum, Certificate: cert, Sources: run.summary.Sources, Decisions: decisions, Unchecked: anchor.Unchecked}, nil
 }
 
 // ---- 23d --------------------------------------------------------------------------------

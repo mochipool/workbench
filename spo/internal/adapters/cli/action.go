@@ -153,9 +153,9 @@ parameter-change), the constitution's guardrails script for treasury withdrawals
 and parameter changes, the current epoch for the terms of update-committee. An
 info action needs no chain reader, so it also runs offline.
 
-The anchor document would be checked against CIP-108; this build has no
-verifier, so a fetched document is refused unless you pass --anchor-unverified,
-which accepts that it was not checked (the hash is recorded as given). Treasury
+The author signatures in the anchor document (CIP-100, CIP-108) are checked and
+shown. A document that is not verified, or that this mode does not download, is
+refused unless you pass --anchor-unverified. Treasury
 withdrawals and parameter changes carry the constitution's guardrails script hash
 and need the script itself when they are submitted ("action submit").`,
 		Args: cobra.ExactArgs(2),
@@ -223,11 +223,9 @@ and need the script itself when they are submitted ("action submit").`,
 					return f.hint(err)
 				}
 				w := a.d.Out
+				printAnchor(w, "anchor doc  ", res.Anchor)
 				for _, d := range res.Decisions {
-					fmt.Fprintf(w, "Decision: %s.\n", shown(fmt.Sprint(d)))
-				}
-				if f.anchorUnverified && (f.anchorURL != "") {
-					fmt.Fprintf(w, "NOT CHECKED %s.\n", anchorUnverifiedNote)
+					fmt.Fprintf(w, "Decision: %s.\n", shown(d))
 				}
 				for _, l := range actionLines(res.Action, res.ParamDiffs) {
 					fmt.Fprintf(w, "  %s\n", shown(l))
