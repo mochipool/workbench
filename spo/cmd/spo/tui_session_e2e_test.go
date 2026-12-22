@@ -91,12 +91,11 @@ func TestTUIListsAndCommandsOverOneSealedStore(t *testing.T) {
 	d.Press("4")
 	see(t, d, "bob")
 	d.Press("m")
-	see(t, d, "spo message")
+	see(t, d, "Conversation with bob")
 	d.Type("over one handle")
-	d.Press("ctrl+r")
-	if st := finish(t, d); st.Err != nil { // no passphrase was asked
-		t.Fatal(st.Err)
-	}
+	d.Press("enter")
+	see(t, d, "| over one handle", "[waiting]") // no passphrase was asked
+	d.Press("esc")
 	d.Press("3")
 	see(t, d, "waiting: no link card of bob yet", "1 waiting to go")
 

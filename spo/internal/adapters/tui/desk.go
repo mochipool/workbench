@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -27,6 +28,8 @@ import (
 // run on the screen is about.
 //
 // spec: SPO-Xmail-IF-030, SPO-Xmail-SEC-012
+
+var anyDigits = regexp.MustCompile(`[0-9]+`)
 
 const (
 	deskEvery  = 5 * time.Second // how often the lists are read again with no event
@@ -64,6 +67,16 @@ type deskState struct {
 	part   string // an unfinished line of output
 	scroll int    // lines back from the end of the log
 
+	thread *thread
+	// swallow: the session or the lists failed while they started; what is still
+	// typed for their question must not act as keys.
+	swallow bool
+	had     bool // the one that ended had shown its lists
+	// deaf: the session says it cannot listen (the relay is not reached).
+	deaf      bool
+	complaint string // the last line, digits aside
+	repeats   int
+
 	sel map[screen]string // the selected line, by its id
 	idx map[screen]int    // where it was, for when it is gone
 }
@@ -96,7 +109,7 @@ func (d *deskState) wipe() {
 		}
 		d.run.cancel()
 	}
-	d.view, d.have, d.next = uidesk.View{}, false, ""
+	d.view, d.have, d.next, d.thread = uidesk.View{}, false, "", nil
 }
 
 func (p *promptState) insert(s string) {
@@ -149,13 +162,14 @@ func (m *model) startDesk(kind string, args []string, fds []int) {
 	}
 	m.runSeq++
 	ctx, cancel := context.WithCancel(context.Background())
+	d.had = false
 	d.run, d.kind, d.last, d.problem, d.part = &runState{id: m.runSeq, node: n, cancel: cancel, fds: fds}, kind, nil, "", ""
 	if kind == uihint.DeskSession {
 		m.logLine("Starting the session.")
 	} else {
 		m.logLine("Opening the lists.")
 	}
-	m.screen, d.scroll = scActivity, 0
+	m.screen, d.scroll, d.swallow, d.deaf = scActivity, 0, false, false
 	m.running.Add(1)
 	go m.execute(ctx, d.run.id, args)
 	m.nextTick()
@@ -214,7 +228,20 @@ func (m *model) logLine(s string) {
 		r = append(r[:maxLogLine], '…')
 	}
 	d := &m.desk
-	d.log = append(d.log, string(r))
+	line := string(r)
+	// the same complaint every few seconds is kept once, with a count
+	if strings.HasPrefix(line, "note: ") && d.complaint == anyDigits.ReplaceAllString(line, "#") && len(d.log) > 0 {
+		d.repeats++
+		d.log[len(d.log)-1] = fmt.Sprintf("(%d times) %s", d.repeats+1, line)
+		return
+	}
+	d.complaint, d.repeats = anyDigits.ReplaceAllString(line, "#"), 0
+	if strings.HasPrefix(line, "note: listening for peers") {
+		d.deaf = true
+	} else if strings.HasSuffix(line, " is online") {
+		d.deaf = false
+	}
+	d.log = append(d.log, line)
 	if len(d.log) > maxLog {
 		d.log = append([]string(nil), d.log[len(d.log)-maxLog:]...)
 	}
@@ -267,6 +294,7 @@ func (m *model) deskDone(msg doneMsg) bool {
 	m.closeFDs(d.run)
 	d.run.cancel()
 	cancelled := d.run.cancelling
+	d.had = d.have
 	next := d.next
 	d.run, d.next, d.view, d.have, d.problem = nil, "", uidesk.View{}, false, ""
 	m.names.reset()
@@ -277,6 +305,7 @@ func (m *model) deskDone(msg doneMsg) bool {
 		m.logLine("Quit and start spo again before you start another session.")
 	case msg.err != nil && !(cancelled && errors.Is(msg.err, context.Canceled)):
 		d.last = msg.err
+		d.swallow = !d.had
 		m.logLine("spo: " + msg.err.Error())
 		if d.kind == uihint.DeskSession {
 			m.logLine("There is no session now. o opens the inbox, the outbox and the peers without one; the command session in the menu takes options.")
@@ -371,10 +400,15 @@ func (m *model) askView() ([]string, string) {
 
 // askQuit quits, after a question when that ends a session.
 func (m *model) askQuit() (tea.Model, tea.Cmd) {
-	if !m.desk.linked() {
+	running := m.run != nil && !m.run.done && m.screen != scRun
+	if !m.desk.linked() && !running {
 		return m.quit()
 	}
-	m.ask = &question{text: "Quit? The session ends with it: your peers can no longer reach this device.", yes: func(m *model) tea.Cmd {
+	text := "Quit? The session ends with it: your peers can no longer reach this device."
+	if running {
+		text = "Quit? The command that is still running is cancelled."
+	}
+	m.ask = &question{text: text, yes: func(m *model) tea.Cmd {
 		_, cmd := m.quit()
 		return cmd
 	}}
@@ -388,7 +422,13 @@ func (m *model) deskKey(k keyInput) bool {
 	if m.opts.Desk == nil {
 		return false
 	}
+	m.desk.swallow = false
 	switch k.text {
+	case "6":
+		if m.run == nil {
+			return false
+		}
+		m.screen, m.notice = scRun, ""
 	case "1":
 		m.show(scMenu)
 	case "2":
@@ -431,11 +471,15 @@ func (m *model) places() []entry {
 		}
 	}
 	to := func(s screen) func(*model) { return func(m *model) { m.show(s) } }
-	return []entry{start,
+	first := []entry{start}
+	if m.run != nil {
+		first = []entry{{label: "Running command (6)", short: m.run.cmdline, act: func(m *model) { m.screen = scRun }}, start}
+	}
+	return append(first, []entry{
 		{label: "Inbox (2)", short: "What arrived and what waits for your decision", act: to(scInbox)},
 		{label: "Outbox (3)", short: "What you sent, and whether they have it", act: to(scOutbox)},
 		{label: "Peers (4)", short: "Who is online, and what is known of their wallets", act: to(scPeers)},
-		{label: "Activity (5)", short: "What the session did", act: to(scActivity)}}
+		{label: "Activity (5)", short: "What the session did", act: to(scActivity)}}...)
 }
 
 // welcome are the ways to a workspace, where there is none.
@@ -509,9 +553,9 @@ func (m *model) listKey(k keyInput) (tea.Model, tea.Cmd) {
 	case "down":
 		move(cur + 1)
 	case "pgup":
-		move(cur - 10)
+		move(cur - max(m.bodyHeight()/2, 1))
 	case "pgdown":
-		move(cur + 10)
+		move(cur + max(m.bodyHeight()/2, 1))
 	case "home":
 		move(0)
 	case "end":
@@ -526,6 +570,19 @@ func (m *model) listKey(k keyInput) (tea.Model, tea.Cmd) {
 	switch k.text {
 	case "q":
 		return m.askQuit()
+	case "?":
+		m.help = true
+	case "a", "e":
+		if m.screen == scPeers {
+			path := []string{"party", "enroll"}
+			if k.text == "e" {
+				path = []string{"party", "card", "export"}
+			}
+			m.openCommand(uidesk.Command{Path: path})
+			return m, nil
+		}
+		move(cur)
+		m.lineKey(cur, k.text)
 	case "j":
 		move(cur + 1)
 	case "k":
@@ -558,11 +615,17 @@ func (m *model) openLine(i int) {
 			m.openCommand(it.Open)
 			return
 		}
+		if it.Kind == uidesk.Note && it.Reply != nil && len(it.Reply.Args) == 1 {
+			if p, ok := m.peerNamed(it.Reply.Args[0]); ok {
+				m.openThread(p)
+				return
+			}
+		}
 		if m.runCommand(it.Open) && it.Kind == uidesk.Request {
 			m.run.item = &it
 		}
 	case scPeers:
-		m.runOf(m.desk.view.Peers[i].Show)
+		m.openThread(m.desk.view.Peers[i])
 	case scOutbox:
 		m.notice = "the line below says all that is known of it; t sends it again"
 	}
@@ -582,6 +645,12 @@ func (m *model) lineKey(i int, key string) {
 				m.notice = "only a message can be answered with a message"
 				return
 			}
+			if len(it.Reply.Args) == 1 {
+				if p, ok := m.peerNamed(it.Reply.Args[0]); ok {
+					m.openThread(p)
+					return
+				}
+			}
 			m.openCommand(*it.Reply)
 		case "d":
 			if it.Delete == nil {
@@ -598,8 +667,16 @@ func (m *model) lineKey(i int, key string) {
 		p := m.desk.view.Peers[i]
 		switch key {
 		case "m":
-			if p.Write != nil {
-				m.openCommand(*p.Write)
+			m.openThread(p)
+		case "i":
+			m.runOf(p.Show)
+		case "c":
+			if p.Challenge != nil {
+				m.openCommand(*p.Challenge)
+			}
+		case "x":
+			if p.Revoke != nil {
+				m.openCommand(*p.Revoke)
 			}
 		case "h":
 			if p.Lookup == nil {
@@ -758,6 +835,17 @@ func (m *model) activityKey(k keyInput) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if d.swallow {
+		switch {
+		case k.name == "esc" || k.name == "enter":
+			d.swallow = false
+			m.notice = ""
+			return m, nil
+		case k.text != "" || k.name == "space" || k.name == "backspace":
+			m.notice = "it did not start, and nothing typed was taken: press enter to go on"
+			return m, nil
+		}
+	}
 	if d.on() && !d.have && !d.run.cancelling {
 		// It starts, and will ask for the passphrase. What is typed before the
 		// question is there must not act as a key.
@@ -792,8 +880,13 @@ func (m *model) activityKey(k keyInput) (tea.Model, tea.Cmd) {
 	if m.deskKey(k) {
 		return m, nil
 	}
-	if k.text == "q" {
+	switch k.text {
+	case "q":
 		return m.askQuit()
+	case "n":
+		m.offerNext(strings.Join(d.log, "\n"))
+	case "?":
+		m.help = true
 	}
 	return m, nil
 }
@@ -832,12 +925,26 @@ func (m *model) statusLine() string {
 	default:
 		parts = append(parts, "session off, lists open")
 	}
+	if d.deaf && d.on() {
+		parts = append(parts, "RELAY NOT REACHED (5)")
+	}
+	if r := m.run; r != nil && m.screen != scRun {
+		switch {
+		case r.prompt != nil:
+			parts = append(parts, "COMMAND WAITS FOR AN ANSWER: 6")
+		case r.done:
+			parts = append(parts, "command finished: 6")
+		default:
+			parts = append(parts, "command running: 6")
+		}
+	}
 	if d.have {
 		online, unread, decide, waiting := d.view.Counts()
-		parts = append(parts, fmt.Sprintf("%d/%d peers online", online, len(d.view.Peers)), fmt.Sprintf("%d unread", unread))
+		// what waits for the operator first: the end of the line is cut first
 		if decide > 0 {
 			parts = append(parts, fmt.Sprintf("%d TO DECIDE", decide))
 		}
+		parts = append(parts, fmt.Sprintf("%d unread", unread), fmt.Sprintf("%d/%d peers online", online, len(d.view.Peers)))
 		if waiting > 0 {
 			parts = append(parts, fmt.Sprintf("%d waiting to go", waiting))
 		}
@@ -896,7 +1003,7 @@ func (m *model) listView() ([]string, string) {
 	switch m.screen {
 	case scInbox:
 		title, empty = "Inbox", "Nothing has arrived, and nothing waits for a decision of yours."
-		help = "enter open · r reply · d delete · 1 commands · 3 outbox · 4 peers · 5 activity · s session"
+		help = "enter open · ? help · r reply · d delete · 1,3-5 screens · s session"
 		for _, it := range v.Inbox {
 			mark, t := " ", when(it.At)
 			switch {
@@ -907,6 +1014,10 @@ func (m *model) listView() ([]string, string) {
 				}
 			case it.Unread:
 				mark = "*"
+			}
+			if m.w < 70 { // the title is what is read
+				rows = append(rows, mark+" "+pad(it.Peer, 8)+" "+CleanLine(it.Title))
+				continue
 			}
 			rows = append(rows, mark+" "+pad(t, 16)+"  "+pad(it.Peer, 14)+"  "+CleanLine(it.Title))
 		}
@@ -925,13 +1036,17 @@ func (m *model) listView() ([]string, string) {
 		}
 	case scOutbox:
 		title, empty = "Outbox", "The outbox is empty."
-		help = "t send again · 1 commands · 2 inbox · 4 peers · 5 activity · s session"
+		help = "t send again · ? help · 1,2,4,5 screens · s session"
 		for _, o := range v.Outbox {
 			t := ""
 			if o.Waiting {
 				t = left(o.Until, v.At)
 			}
-			rows = append(rows, "  "+pad(o.Peer, 14)+"  "+pad(o.What, 18)+"  "+pad(t, 13)+"  "+CleanLine(o.Status))
+			if m.w < 70 {
+				rows = append(rows, pad(o.Peer, 8)+" "+CleanLine(o.Status))
+				continue
+			}
+			rows = append(rows, pad(o.Peer, 14)+"  "+pad(o.What, 18)+"  "+pad(t, 13)+"  "+CleanLine(o.Status))
 		}
 		if cur >= 0 {
 			o := v.Outbox[cur]
@@ -944,8 +1059,8 @@ func (m *model) listView() ([]string, string) {
 			}
 		}
 	case scPeers:
-		title, empty = "Peers", "No party is enrolled: enroll one with party enroll."
-		help = "enter details · m message · h look up the handle · 1 commands · 2 inbox · 3 outbox · s session"
+		title, empty = "Peers", "No peer yet. e writes your link card for them; a enrolls them from theirs. (party init first, once.)"
+		help = "enter talk · ? help · i details · c proof · e my card · a add · x revoke"
 		for _, p := range v.Peers {
 			state, seen := "offline", "never online"
 			if p.Online {
@@ -953,7 +1068,7 @@ func (m *model) listView() ([]string, string) {
 			} else if !p.LastSeen.IsZero() {
 				seen = "seen " + when(p.LastSeen)
 			}
-			rows = append(rows, "  "+pad(p.Name, 14)+"  "+pad(state, 7)+"  "+pad(seen, 21)+"  "+CleanLine(p.Proof))
+			rows = append(rows, pad(p.Name, 14)+"  "+pad(state, 7)+"  "+pad(seen, 21)+"  "+CleanLine(p.Proof))
 		}
 		if cur >= 0 {
 			p := v.Peers[cur]
@@ -961,12 +1076,28 @@ func (m *model) listView() ([]string, string) {
 			if p.Handle != "" {
 				add("ADA Handle: ", p.Handle)
 			}
+			if p.Reach == "" {
+				add("Link: ", "ready: you can reach each other when both are in a session")
+			}
 			add("Link: ", p.Reach)
 			add("Fingerprint ", p.Fingerprint)
 		}
 	}
 	if m.w < 70 { // the keys that matter most on a narrow screen
-		help = "enter open · 1 commands · 5 activity · s session · q quit"
+		help = "enter open · ? help · 1-5 screens · q quit"
+	}
+	more := 0
+	switch m.screen {
+	case scInbox:
+		more = v.InboxMore
+	case scOutbox:
+		more = v.OutboxMore
+	}
+	if n, _ := m.rows(); n > 0 {
+		title += fmt.Sprintf("  %d of %d", cur+1, n)
+		if more > 0 {
+			title += fmt.Sprintf(" (%d more not listed: the command %s shows all)", more, strings.ToLower(strings.Fields(title)[0]))
+		}
 	}
 	lines := []string{titleStyle.Render(fit(title, m.w-1))}
 	switch {
@@ -990,11 +1121,7 @@ func (m *model) listView() ([]string, string) {
 	h = max(h-len(detail)-1, 1)
 	start := max(cur-h+1, 0)
 	for i := start; i < len(rows) && i < start+h; i++ {
-		line := fit(rows[i], m.w-1)
-		if i == cur {
-			line = selStyle.Render(line)
-		}
-		lines = append(lines, line)
+		lines = append(lines, row(rows[i], i == cur, m.w-1))
 	}
 	for len(lines) < m.bodyHeight()-len(detail) {
 		lines = append(lines, "")
@@ -1005,7 +1132,7 @@ func (m *model) listView() ([]string, string) {
 func (m *model) activityView() ([]string, string) {
 	d := &m.desk
 	lines := []string{titleStyle.Render("Activity (times are UTC)")}
-	help := "up/down scroll · 1 commands · 2 inbox · 3 outbox · 4 peers · s start or stop the session · q quit"
+	help := "up/down scroll · n next step · 1-4 screens · s session · ? help · q quit"
 	var modal []string
 	if p := d.prompt(); p != nil {
 		for _, l := range wrap(CleanLine(p.text), m.w-1) {

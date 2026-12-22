@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -35,6 +36,9 @@ func init() {
 			if err := json.Unmarshal([]byte(j), &derpRegion); err != nil {
 				panic(err)
 			}
+		}
+		if a := os.Getenv("SPO_PTY_CHAIN"); a != "" { // the chain stand-in, holding one output at this address
+			http.DefaultTransport = &chainFor{koiosStandIn: &koiosStandIn{t: new(testing.T)}, others: http.DefaultTransport, funded: a}
 		}
 		os.Exit(run())
 	}

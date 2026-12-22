@@ -81,6 +81,7 @@ const (
 	scOutbox
 	scPeers
 	scActivity
+	scThread
 )
 
 type segKind int
@@ -133,6 +134,12 @@ type runState struct {
 	// item is the signing request this run reviews. It is fixed when the run starts:
 	// what arrives later cannot change what the run's keys approve or refuse.
 	item *uidesk.Item
+	// review: the run shows a signing request (review.go). seen and total are
+	// rows of its output, at width; page is how many fit.
+	review             bool
+	ahead              bool // keys are typed for a question that is not there
+	seen, total, width int
+	page               int
 }
 
 type (
@@ -174,6 +181,9 @@ type model struct {
 
 	run    *runState
 	runSeq int
+	quiet  map[int]*quietRun
+	next   *nextList // the next steps a text names, when listed
+	help   bool
 
 	// from is the screen a form was opened from, and where its run goes back to.
 	from screen
@@ -268,6 +278,8 @@ func (m *model) paste(s string) {
 		m.run.prompt.insert(s)
 	case m.screen == scActivity && m.desk.prompt() != nil:
 		m.desk.prompt().insert(s)
+	case m.screen == scThread && m.desk.thread != nil:
+		m.desk.thread.line.insert(strings.ReplaceAll(s, "\n", " "))
 	case m.screen == scMenu && m.filtering:
 		m.filter.insert(s)
 	}
@@ -357,7 +369,7 @@ func (m *model) cursor() int {
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if m.lockMsg(msg) {
+	if m.lockMsg(msg) || m.quietMsg(msg) {
 		return m, nil
 	}
 	switch msg := msg.(type) {
@@ -379,7 +391,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if r := m.run; r != nil && r.id == msg.run {
 			r.segs = append(r.segs, seg{msg.kind, msg.data})
-			r.follow = true
+			r.follow = !r.review // a review stays at its warnings
 		} else {
 			wipe(msg.data)
 		}
@@ -390,7 +402,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if r := m.run; r != nil && r.id == msg.run && !r.cancelling {
 			r.prompt = msg.state
 			r.segs = append(r.segs, seg{segPrompt, []byte(msg.state.text)})
-			r.follow = true
+			r.follow = r.follow || !r.review || msg.state.secret
 		}
 	case doneMsg:
 		if m.deskDone(msg) {
@@ -399,7 +411,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if r := m.run; r != nil && r.id == msg.run {
 			r.done, r.err, r.prompt = true, msg.err, nil
 			r.cancel()
-			r.follow = true
+			r.follow = !r.review || r.seen >= r.total
 			m.closeFDs(r)
 			if r.onDone != nil {
 				r.onDone(m, r)
@@ -450,7 +462,10 @@ func (m *model) Wipe() {
 		m.unlock.mask.clear()
 		m.unlock = nil
 	}
-	m.ask = nil
+	m.ask, m.next, m.help = nil, nil, false
+	for _, q := range m.quiet {
+		q.cancel()
+	}
 	m.desk.wipe()
 	m.names.reset()
 	m.picker = nil
@@ -485,6 +500,14 @@ func (m *model) key(k keyInput) (tea.Model, tea.Cmd) {
 	case m.picker != nil:
 		m.pickerKey(k)
 		return m, nil
+	case m.next != nil:
+		return m.nextKey(k)
+	case m.help:
+		if k.name == "ctrl+c" {
+			return m.askQuit()
+		}
+		m.help = false
+		return m, nil
 	}
 	switch m.screen {
 	case scForm:
@@ -497,6 +520,8 @@ func (m *model) key(k keyInput) (tea.Model, tea.Cmd) {
 		return m.listKey(k)
 	case scActivity:
 		return m.activityKey(k)
+	case scThread:
+		return m.threadKey(k)
 	}
 	return m.menuKey(k)
 }
@@ -574,6 +599,8 @@ func (m *model) menuKey(k keyInput) (tea.Model, tea.Cmd) {
 	switch k.text {
 	case "q":
 		return m.askQuit()
+	case "?":
+		m.help = true
 	case "j":
 		set(cur + 1)
 	case "k":
@@ -617,6 +644,8 @@ func (m *model) open(e entry) tea.Cmd {
 	}
 	m.form = newForm(e.n)
 	m.screen = scForm
+	m.filtering = false // what is typed next must not land in the search
+	m.filter.reset()
 	m.loadNames()
 	return nil
 }
@@ -646,7 +675,7 @@ func (m *model) formKey(k keyInput) (tea.Model, tea.Cmd) {
 	case "ctrl+o":
 		if fm.cursor < last {
 			if f := fm.fields[fm.cursor]; f.hint != nil && f.hint.Kind != uihint.KindName && fm.blockedBy(f) == "" {
-				m.picker = newPicker(f, m.opts.StartDir)
+				m.picker = newPicker(f, typedDir(f.text.String(), m.opts.StartDir))
 			}
 		}
 		return m, nil
@@ -690,6 +719,10 @@ func (m *model) startRun() (tea.Model, tea.Cmd) {
 	fm := m.form
 	if p := fm.problem(); p != "" {
 		m.notice = p
+		return m, nil
+	}
+	if r := m.run; r != nil && !r.done && fm.node.cmd.Annotations[uihint.Desk] == "" {
+		m.notice = "another command is still running: 6 goes back to it"
 		return m, nil
 	}
 	m.names.reset() // the command may change the workspace's names
@@ -736,15 +769,16 @@ func (m *model) startRun() (tea.Model, tea.Cmd) {
 
 // launch runs a command of the tree in its own goroutine and shows the run.
 func (m *model) launch(n *node, cmdline string, args []string, fds []int) *runState {
+	m.dropRun() // a finished one that was never gone back to
 	m.runSeq++
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &runState{id: m.runSeq, node: n, cmdline: cmdline, cancel: cancel, follow: true, fds: fds,
+	r := &runState{review: reviewRun(n), id: m.runSeq, node: n, cmdline: cmdline, cancel: cancel, follow: !reviewRun(n), fds: fds,
 		sensitive: n.cmd.Annotations[uihint.SensitiveOutput] == "true"}
 	m.run = r
 	m.screen = scRun
 	m.notice = ""
 	m.running.Add(1)
-	go m.execute(ctx, r.id, args)
+	go m.execute(ctx, r.id, args, r.review)
 	return r
 }
 
@@ -797,7 +831,7 @@ func (m *model) closeFDs(r *runState) {
 
 // execute runs the command in its own goroutine. Everything it shows the
 // operator goes back to the program as a message.
-func (m *model) execute(ctx context.Context, id int, args []string) {
+func (m *model) execute(ctx context.Context, id int, args []string, pages ...bool) {
 	var err error
 	defer m.running.Done()
 	defer func() {
@@ -809,7 +843,7 @@ func (m *model) execute(ctx context.Context, id int, args []string) {
 		}
 		m.send(doneMsg{run: id, err: err})
 	}()
-	g := &guiTerminal{send: m.send, run: id, size: m.outputArea}
+	g := &guiTerminal{send: m.send, run: id, size: m.outputArea, pages: len(pages) > 0 && pages[0]}
 	root, ferr := m.opts.Factory(g, writer{m.send, id, segOut}, writer{m.send, id, segErr})
 	if ferr != nil {
 		err = ferr
@@ -833,9 +867,10 @@ func (w writer) Write(p []byte) (int, error) {
 // guiTerminal turns a command's prompts into modals. Every prompt carries
 // the command's own text, verbatim.
 type guiTerminal struct {
-	send func(tea.Msg)
-	run  int
-	size func() (cols, rows int, ok bool)
+	pages bool // see Pages
+	send  func(tea.Msg)
+	run   int
+	size  func() (cols, rows int, ok bool)
 }
 
 // Size is the area a command's output and its question are drawn in, which
@@ -913,6 +948,10 @@ func (m *model) runKey(k keyInput) (tea.Model, tea.Cmd) {
 			r.cancel()
 			return m, nil
 		}
+		if m.opts.Desk != nil && len(k.text) == 1 && strings.Contains("12345", k.text) {
+			m.deskKey(k) // the lists stay in reach; the command goes on
+			return m, nil
+		}
 		m.scrollKey(k)
 		return m, nil
 	}
@@ -920,7 +959,15 @@ func (m *model) runKey(k keyInput) (tea.Model, tea.Cmd) {
 	case "ctrl+c":
 		return m.askQuit()
 	case "esc", "enter", "backspace", "left":
+		m.notice = ""
 		m.leaveRun(false)
+		return m, nil
+	}
+	// A command that failed may have been about to ask: what is typed for that
+	// question must act as nothing. The first key that means nothing here shows
+	// that somebody is typing, and from then on only enter and esc are keys.
+	if r.err != nil && k.text != "" && (r.ahead || !strings.Contains("qnehor?12345", k.text)) {
+		r.ahead, m.notice = true, "the command failed, and nothing typed was taken: press enter to go on"
 		return m, nil
 	}
 	if m.decideKey(k) {
@@ -929,6 +976,18 @@ func (m *model) runKey(k keyInput) (tea.Model, tea.Cmd) {
 	switch k.text {
 	case "q":
 		return m.askQuit()
+	case "?":
+		m.help = true
+		return m, nil
+	case "n":
+		m.offerNext(m.run.text())
+		return m, nil
+	case "1", "2", "3", "4", "5", "o": // not s: it would end the session
+		if m.opts.Desk != nil {
+			m.leaveRun(false)
+			m.deskKey(k)
+		}
+		return m, nil
 	case "e":
 		m.leaveRun(true)
 		return m, nil
@@ -982,13 +1041,13 @@ func (m *model) scrollKey(k keyInput) {
 	case "down":
 		r.scroll++
 	case "pgup":
-		r.scroll -= m.bodyHeight() - 1
+		r.scroll -= max(r.page-1, 1)
 	case "pgdown", "space":
-		r.scroll += m.bodyHeight() - 1
+		r.scroll += max(r.page-1, 1)
 	case "home":
 		r.scroll = 0
 	case "end":
-		r.follow = true
+		r.follow = !r.review || r.unread() == 0
 	default:
 		switch k.text {
 		case "k":
@@ -998,7 +1057,7 @@ func (m *model) scrollKey(k keyInput) {
 		case "g":
 			r.scroll = 0
 		case "G":
-			r.follow = true
+			r.follow = !r.review || r.unread() == 0
 		}
 	}
 }
@@ -1023,6 +1082,15 @@ func (m *model) promptKey(k keyInput) (tea.Model, tea.Cmd) {
 		p.reply <- promptReply{err: context.Canceled}
 		return m, nil
 	case "enter":
+		if why, no := r.refusesYes(p); no {
+			m.notice = why
+			return m, nil
+		}
+		m.notice = ""
+		if r.review && !p.secret {
+			// the question is answered: from here the end is what matters
+			r.follow, r.review = true, false
+		}
 		r.prompt = nil
 		ans, shown := p.answer()
 		p.reply <- ans
@@ -1044,6 +1112,18 @@ func (r *runState) outText() string {
 		if s.kind == segOut {
 			b.Write(s.data)
 		}
+	}
+	return b.String()
+}
+
+// text is all the run printed, its errors included.
+func (r *runState) text() string {
+	var b strings.Builder
+	for _, s := range r.segs {
+		b.Write(s.data)
+	}
+	if r.err != nil {
+		b.WriteString("\n" + r.err.Error())
 	}
 	return b.String()
 }

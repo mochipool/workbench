@@ -133,15 +133,15 @@ func TestASessionLivesInTheTUI(t *testing.T) {
 	d.Press("2")
 	see(t, d, "* ", `"shall we retire relay 2?"`)
 	d.Press("enter")
-	see(t, d, "| shall we retire relay 2?", "edit and run again")
-	d.Back()
+	see(t, d, "Conversation with bob", "| shall we retire relay 2?")
+	d.Press("esc")
 	see(t, d, "Inbox", "0 unread")
 	d.Press("r")
-	see(t, d, "spo message", "> TEXT")
+	see(t, d, "Conversation with bob")
 	d.Type("yes, tonight")
-	d.Press("ctrl+r")
-	see(t, d, "Queued ", "edit and run again")
-	d.Back()
+	d.Press("enter")
+	see(t, d, "| yes, tonight")
+	d.Press("esc")
 	awaitText(t, bs, "    | yes, tonight")
 	d.Press("3")
 	see(t, d, "delivered to bob's device at ")
@@ -162,11 +162,19 @@ func TestASessionLivesInTheTUI(t *testing.T) {
 	}
 }
 
+// pageDown pages through the output, as the operator does before saying yes.
+func pageDown(d *tui.Driver) {
+	for range 40 {
+		d.Press("pgdown")
+		d.Screen() // what is drawn is what was seen
+	}
+}
+
 // A request is read and approved from the inbox. The review and the question are the
 // command's own; what arrives in the meantime changes neither, and the passphrase is
 // asked before anything is signed.
 //
-// spec: SPO-Xmail-IF-030, SPO-Xmail-SEC-011, SPO-Xmail-SEC-012
+// spec: SPO-Xmail-IF-030, SPO-Xmail-SEC-011, SPO-Xmail-SEC-012, SPO-Xmail-SEC-015
 func TestARequestIsApprovedFromTheInbox(t *testing.T) {
 	s := newPscene(t)
 	hub := fakelink.NewHub()
@@ -192,19 +200,23 @@ func TestARequestIsApprovedFromTheInbox(t *testing.T) {
 		t.Errorf("the question changed: %q", st.Prompt)
 	}
 	d.Answer("y")
+	see(t, d, "Read it all first") // not before the whole review was on the screen
+	pageDown(d)
+	d.Press("enter")
 	see(t, d, "Type the workspace passphrase again to sign")
 	d.Answer("not the passphrase")
-	see(t, d, "nothing was signed", "edit and run again")
+	see(t, d, "nothing was signed", "e run again")
 	d.Back()
 	see(t, d, "1 TO DECIDE")
 	d.Press("enter")
 	see(t, d, "a approve")
 	d.Press("a")
 	see(t, d, "[y/N]")
+	pageDown(d)
 	d.Answer("y")
 	see(t, d, "Type the workspace passphrase again to sign")
 	d.Answer(ptPass)
-	see(t, d, "Signed.", "edit and run again")
+	see(t, d, "Signed.", "e run again")
 	d.Back()
 	see(t, d, "Inbox")
 	if err := d.Until(30*time.Second, func(s string) bool { return !strings.Contains(s, "TO DECIDE") }); err != nil {
