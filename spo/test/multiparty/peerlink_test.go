@@ -144,6 +144,10 @@ func newClock() *partyrig.Clock { return partyrig.NewClock(time.Unix(1_800_000_0
 //
 // spec: SPO-Xpeerlink-IF-201, SPO-Xpeerlink-OUT-202, SPO-Xpeerlink-OUT-203
 func TestPeerLinkContractOverTailcat(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("long: builds two tunnels for every case of the contract")
+	}
 	reg := relay(t)
 	peerporttest.Run(t, func(t *testing.T) peerporttest.Pair {
 		c := newClock()
@@ -160,6 +164,10 @@ func TestPeerLinkContractOverTailcat(t *testing.T) {
 //
 // spec: SPO-Xpeerlink-INV-205, SPO-Xpeerlink-INV-203, SPO-Xpeerlink-SEC-203, SPO-Xpeerlink-SEC-204
 func TestPeerLinkThreePeersAStrangerAndARevocation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: two dials that must run into their time limit")
+	}
+	t.Parallel()
 	reg, c := relay(t), newClock()
 	ps := []*peer{newPeer(t, "alice", c, reg), newPeer(t, "bob", c, reg), newPeer(t, "carol", c, reg)}
 	meet(t, ps[0], ps[1])
@@ -322,6 +330,10 @@ func TestReviewADialKeyAloneAdmitsNobody(t *testing.T) {
 //
 // spec: SPO-Xpeerlink-IF-204, SPO-Xpeerlink-IF-203, SPO-Xpeerlink-INV-201
 func TestPeerLinkFromAnOldInvitationAndAfterARestart(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("long: a device restarts, and a dial into it can be lost until the next try")
+	}
 	reg, c := relay(t), newClock()
 	coord, bob := newPeer(t, "coord", c, reg), newPeer(t, "bob", c, reg)
 	coord.enrol(bob)
@@ -645,6 +657,10 @@ func (p *peer) steal(refs ...ports.NamedRef) copied {
 //
 // spec: SPO-Xpeerlink-INV-208, SPO-Xparty-INV-107
 func TestANewNodeKeyEndsTheOldOne(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: two dials that must run into their time limit")
+	}
+	t.Parallel()
 	reg, c := relay(t), newClock()
 	a, b := newPeer(t, "alice", c, reg), newPeer(t, "bob", c, reg)
 	meet(t, a, b)

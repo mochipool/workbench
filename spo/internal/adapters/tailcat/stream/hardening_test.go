@@ -210,6 +210,9 @@ func settledInt(d time.Duration, limit int, get func() int) int {
 //
 // spec: SPO-Xpeerlink-INV-025
 func TestCloseRacingTheFirstDialStartsNothing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: waits until every goroutine of the engines is gone")
+	}
 	t.Run("BeforeTheCancelCheck", func(t *testing.T) { raceCloseAgainstDial(t, false) })
 	// Close lands after the dial passed its check: the engine is built by the
 	// library's first use of the client, and only the teardown waiting for the
@@ -323,6 +326,9 @@ func TestCloseCancelsAStalledDial(t *testing.T) {
 //
 // spec: SPO-Xpeerlink-INV-025
 func TestDialerTeardownLeavesNothing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: waits until every goroutine of the dialers is gone")
+	}
 	dr := startDERP(t)
 	warm := newNode(t)
 	lw := listenFresh(t, dr.reg, nil, warm.pub)
@@ -622,6 +628,7 @@ func TestTeardownCompletesWithManyOpenConnections(t *testing.T) {
 //
 // spec: SPO-Xpeerlink-INV-027
 func TestDialerStreamCap(t *testing.T) {
+	t.Parallel()
 	reg := relayRegion(t)
 	n := newNode(t)
 	l := startListener(t, reg, n.pub)
@@ -916,6 +923,10 @@ func TestRemovedKeyFloodLeavesNoEndpoints(t *testing.T) {
 //
 // spec: SPO-Xpeerlink-SEC-035
 func TestRemovalRebuildsTheTunnel(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a rebuilt tunnel, and a dial that must run into its time limit")
+	}
+	t.Parallel()
 	reg := relayRegion(t)
 	a, b := newNode(t), newNode(t)
 	nk, psk := randKeys(t)
@@ -1281,6 +1292,10 @@ func TestStreamFromARetiredTunnelIsNotHandedOut(t *testing.T) {
 //
 // spec: SPO-Xpeerlink-INV-026
 func TestDialOnATunnelRetiredMidDialIsRetried(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("long: waits for a retired tunnel to give up")
+	}
 	reg := relayRegion(t)
 	n := newNode(t)
 	l := startListener(t, reg, n.pub)

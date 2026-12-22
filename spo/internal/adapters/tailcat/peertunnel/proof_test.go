@@ -144,6 +144,10 @@ func echo(s streamport.Stream, want party.NodeKey, msg []byte) error {
 //
 // spec: SPO-Xpeerlink-INV-205
 func TestProofListenersAndPerPairDialersServeEveryDirectionAtOnce(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: nine engines, and a dial that must run into its time limit")
+	}
+	t.Parallel()
 	reg := relayRegion(t)
 	ps := []*rawPeer{newRawPeer(t), newRawPeer(t), newRawPeer(t)}
 	keys := map[party.NodeKey]bool{}
@@ -232,9 +236,31 @@ func echoOnce(s streamport.Stream, want party.NodeKey, msg []byte) error {
 // listen key takes its own listener off the DERP server, so a peer that has no
 // other path to it cannot start a tunnel.
 //
+// Of two clients with one key the server serves the one that wrote last. On a busy
+// machine a late write of the listener can win its place back before the peer
+// dials, so the control sets the shape up anew, four times at most: what it has to
+// show is that the listener falls silent, not that it loses every race.
+//
 // spec: SPO-Xpeerlink-INV-205
 func TestProofDiallingUnderTheListenKeySilencesTheListener(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a dial that must run into its time limit")
+	}
+	t.Parallel()
 	reg := relayRegion(t)
+	for range 4 {
+		if listenKeyDialSilences(t, reg) {
+			return
+		}
+		t.Log("the listener was the last to write: once more")
+	}
+	t.Fatal("the listener was still reachable: the rule against a node key in two engines would be needless")
+}
+
+// listenKeyDialSilences says whether a peer fails to reach a device that has
+// dialled out under its listen key.
+func listenKeyDialSilences(t *testing.T, reg *tailcfg.DERPRegion) bool {
+	t.Helper()
 	a, b, c := newRawPeer(t), newRawPeer(t), newRawPeer(t)
 	ck, cpub := c.dialKey(t, a)
 	a.listen(t, reg, cpub)
@@ -248,7 +274,9 @@ func TestProofDiallingUnderTheListenKeySilencesTheListener(t *testing.T) {
 	if err := echo(s, a.pub, []byte("x")); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := a.dialer(t, ck, 10*time.Second).Dial(context.Background()); err == nil {
-		t.Fatal("the listener was still reachable: the rule against a node key in two engines would be needless")
+	if s, _, err := a.dialer(t, ck, 10*time.Second).Dial(context.Background()); err == nil {
+		s.Close()
+		return false
 	}
+	return true
 }

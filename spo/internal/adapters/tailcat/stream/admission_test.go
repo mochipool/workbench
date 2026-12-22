@@ -35,6 +35,10 @@ func checkGate(t *testing.T, l *Listener) {
 //
 // spec: SPO-Xpeerlink-SEC-203
 func TestNoListeningEngineRunsWithAnEmptyOrNilAllowList(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: two dials that must run into their time limit")
+	}
+	t.Parallel()
 	dr := startDERP(t)
 	refused := func(l *Listener, n node) {
 		t.Helper()

@@ -36,6 +36,10 @@ func roundTripWithin(c, s streamport.Stream, d time.Duration) error {
 //
 // spec: SPO-Xpeerlink-INV-024
 func TestIdleStreamSurvives(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a stream is idle for four seconds")
+	}
+	t.Parallel()
 	reg := relayRegion(t)
 	n := newNode(t)
 	l := startListener(t, reg, n.pub)
@@ -79,6 +83,7 @@ func TestDialerCloseClosesItsStreams(t *testing.T) {
 //
 // spec: SPO-Xpeerlink-SEC-034
 func TestOtherPortsAreDropped(t *testing.T) {
+	t.Parallel()
 	reg := relayRegion(t)
 	n := newNode(t)
 	l := startListener(t, reg, n.pub)
@@ -113,6 +118,10 @@ func TestOtherPortsAreDropped(t *testing.T) {
 //
 // spec: SPO-Xpeerlink-INV-024
 func TestTwoDialersWithOneNodeKey(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: two endpoints displace each other, sometimes by a dial that meets its deadline")
+	}
+	t.Parallel()
 	reg := relayRegion(t)
 	n := newNode(t)
 	l := startListener(t, reg, n.pub)
@@ -169,6 +178,9 @@ func TestTwoDialersWithOneNodeKey(t *testing.T) {
 //
 // spec: SPO-Xpeerlink-INV-024
 func TestRelayRestartSameKeys(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a relay restarts and is found again")
+	}
 	reg := relayRegion(t)
 	n := newNode(t)
 	nkey, _ := RandomKey()
