@@ -1084,9 +1084,8 @@ func TestRestoreNeedsTheWorkspaceClosed(t *testing.T) {
 		t.Errorf("restore while a handle holds the file: %v", err)
 	}
 	l.Close()
-	// The counter rule reads the destination read-only, which can leave an empty
-	// -wal and -shm (a read-only connection cannot delete them); the swap and the
-	// next open remove them. Nothing of the workspace may be in them.
+	// The counter rule reads the destination read-only; nothing of the workspace may
+	// be left in a log.
 	if st, err := os.Stat(pa + "-wal"); err == nil && st.Size() != 0 {
 		t.Errorf("a -wal file with %d bytes was left behind", st.Size())
 	}

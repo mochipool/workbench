@@ -29,8 +29,11 @@ type Deps struct {
 	Release           string
 	Toolchain         ports.Toolchain
 	Tools             []ports.ToolName
-	Out               io.Writer
-	Err               io.Writer
+	// NoManifest: the operator named no tool manifest, so the external tools are
+	// absent on purpose and nothing is wrong with the ones named.
+	NoManifest bool
+	Out        io.Writer
+	Err        io.Writer
 
 	// Terminal prompts the operator. Nil means stdin (fd 0), prompting on Err.
 	Terminal Terminal
@@ -115,7 +118,8 @@ type Deps struct {
 	MapError func(error) error
 
 	// Genesis returns the genesis files the release set bundles for a
-	// network, or ok=false when the binary has no manifest or no entry.
+	// network, or ok=false when the binary has no manifest or no entry: the
+	// wiring then uses the values that are built in.
 	Genesis func(network string) (shelley, byron string, ok bool)
 
 	// Sleep and Now drive the pauses and the timeout of --wait; nil is the

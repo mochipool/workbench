@@ -39,8 +39,8 @@ type Network struct {
 type Manifest struct {
 	Release string                   `json:"release"`
 	Tools   map[ports.ToolName]Entry `json:"tools"`
-	// Networks maps a network name (mainnet, preprod, preview) to its
-	// bundled genesis files, so the binary needs no genesis flags.
+	// Networks maps a network name (mainnet, preprod, preview) to genesis
+	// files to use in place of the values built into the binary.
 	Networks map[string]Network `json:"networks,omitempty"`
 }
 
@@ -65,7 +65,7 @@ var (
 // Load reads and validates a manifest file.
 func Load(path string) (Manifest, error) {
 	if path == "" {
-		return Manifest{}, fmt.Errorf("%w: %s is not set; run the packaged binary (nix run .#spo)", ErrNoManifest, EnvVar)
+		return Manifest{}, fmt.Errorf("%w: %s is not set; it names the file that says where the external tools are (docs/how-to/install-spo.md), and the packaged binary (nix run .#spo) sets it", ErrNoManifest, EnvVar)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {

@@ -4,7 +4,7 @@ This page lists every `spo` command and option that is wired. `spo` is the Go re
 
 The same commands are available as menus and forms in the terminal UI: see [spo TUI](./spo-tui.md).
 
-Run it with `nix run --accept-flake-config .#spo -- <args>`. The packaged binary carries the release-set manifest; a binary built without it (`go build`) has no bundled genesis files and no toolchain checks.
+Run it with `nix run --accept-flake-config .#spo -- <args>`. A binary without the package (a release file, `go build`) works alone too: the genesis values of the three networks are built in, and only a hardware wallet, a security key and upstream's gpg-encrypted keys need [programs of their own](../how-to/install-spo.md#the-external-tools), which the package brings.
 
 ## Synopsis
 
@@ -210,7 +210,7 @@ The sealed workspace can be somewhere else than in `-C`: in a bucket of yours, o
 
 * `spo store location` prints where the workspace is. For a bucket it also prints the workspace id, whether a computer holds it and which, where a session runs, the newest state this computer saw, the signed checkpoint and what this computer keeps. It asks no credential and changes nothing.
 * `spo store attach LOCATION [--network NAME] [--mode offline|online] [--device NAME] [--head SEQ:MAC] [--pin WS:ck:KEYHASH[:MINSEQ]]` sets `-C` up for a workspace kept elsewhere: it opens it once, read-only, with your credential, then writes `[store]` and records the state. `--network` is needed when there is no `spo.toml`. With `--head` a state that does not contain that head is refused; with `--pin` the location must have a checkpoint signed by that key (not older than the minimum sequence) that the state contains; with neither a first attach cannot notice an old state. Refused when `-C` holds a workspace file, and when the bucket does not honour conditional writes.
-* `spo store move LOCATION [--device NAME] [--yes]` moves the workspace and leaves one copy in use: open and verify, store a sealed copy, read it back, retire the old place, change `[store]`. A local file becomes `workspace.spo.moved-SEQUENCE`. A bucket needs the `hardware` or `strict` policy and must honour conditional writes; both are checked, the first before a credential is asked. It never replaces a workspace in use or another workspace. An interrupted move can be run again.
+* `spo store move LOCATION [--device NAME] [--keep-old] [--yes]` moves the workspace and leaves one copy in use: open and verify, store a sealed copy, read it back, retire the old place, change `[store]`, and delete the old file, which no later rotation would reach (`--keep-old` keeps it as `workspace.spo.moved-SEQUENCE`; a bucket keeps its last sealed copy). A bucket needs the `hardware` or `strict` policy and must honour conditional writes; both are checked, the first before a credential is asked. It never replaces a workspace in use or another workspace. An interrupted move leaves the workspace in one place and a note, `workspace.spo.move`; other commands and `store location` say so, and the same command finishes it.
 * `spo store checkpoint [--checkpoint-device PATH] [--checkpoint-pin-fd N]` signs the current state of a workspace in a bucket with its checkpoint key (PIN and touch) and stores the signature beside it, in place of the one before. Every computer then refuses a state there that does not contain it. Works while another computer or a session has the workspace. Asks nothing when the state is signed already. Needs `workspace checkpoint-key enroll` first.
 
 On a bucket, a command works on a sealed copy in a private directory under `$TMPDIR`, removed when it ends. Every change is stored in the bucket before the command reports it.
@@ -418,8 +418,8 @@ Issues the operational certificate for the waiting KES key. Needs: signers, cloc
 | `--counter N` | Issue with `N` instead of the stored counter. |
 | `--single-source` | Needed with one provider (the certificate would rest on one unchecked counter); with two providers (the node and Koios, see [Online mode](#online-mode-and-the-node-provider)) it goes on when the second does not answer. A disagreement, including readings one apart, is never overridden. The acknowledgement is recorded in the audit log and the summary warns. Also on `check` and `counter`, where it applies only to a configured second provider that does not answer. |
 | `--offline` | Override the mode for this invocation: no chain check. Required when the directory has no `spo.toml`. |
-| `--shelley-genesis FILE` | Override the bundled Shelley genesis. Required with a binary that has no manifest. |
-| `--byron-genesis FILE` | Override the bundled Byron genesis. Needed for the offline slot on a network with Byron epochs when none is bundled. |
+| `--shelley-genesis FILE` | A genesis file to use in place of the built-in values of the network, for a private network. Values that differ from the network's own are reported. |
+| `--byron-genesis FILE` | The same for the Byron genesis. Needed beside a `--shelley-genesis` of a private network that has Byron epochs. |
 | `--byron-to-shelley-epochs N` | Override the network preset (mainnet 208, preprod 4, preview 0). |
 
 ### `pool opcert check [POOL] [--next] [--opcert-file FILE] [--number N]`
@@ -715,7 +715,7 @@ Prints the state of a stake address (upstream `03c`): registered, deposit, rewar
 
 ### `toolchain check`
 
-Locates each external tool in the manifest and applies the version gates. Exit status is non-zero if any fails.
+Locates each external tool in the manifest and applies the version gates. Exit status is non-zero if any fails. Without a manifest (`SPO_TOOLCHAIN` is not set) it lists the programs that `spo` can use and what for, and succeeds.
 
 ### `version`
 

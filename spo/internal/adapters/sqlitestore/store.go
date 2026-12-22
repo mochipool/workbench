@@ -312,6 +312,7 @@ func (s *Store) Close() error {
 	s.mu.Unlock()
 	if !s.ro && !lost {
 		s.retryCleanup(context.Background())
+		foldWAL(s.db, s.path) // another handle may keep the log open past this one
 	}
 	s.keys.Destroy()
 	s.master.Destroy()
@@ -321,6 +322,9 @@ func (s *Store) Close() error {
 	}
 	err := s.db.Close()
 	if s.lock != nil {
+		if !lost {
+			dropSides(s.path, s.lock)
+		}
 		s.lock.Close()
 	}
 	return err
@@ -751,9 +755,9 @@ func lockShared(ctx context.Context, path string) (*os.File, error) {
 // connection. When nobody holds the file and, with the exclusive lock held, no
 // -wal waits to be replayed, the lock stays exclusive and the connection is
 // immutable, so the file cannot change between the checks and the reopening;
-// otherwise the lock is shared (waited for). The store never removes -wal or
-// -shm itself.
+// otherwise the lock is shared (waited for).
 type stage struct {
+	path      string
 	lock      *os.File
 	db        *sql.DB
 	exclusive bool
@@ -762,7 +766,7 @@ type stage struct {
 }
 
 func openStage(ctx context.Context, abs string) (*stage, error) {
-	g := &stage{}
+	g := &stage{path: abs}
 	if l, err := lockFile(abs, true); err == nil {
 		if hasWAL(abs) {
 			if err := downgradeLock(l); err != nil {
@@ -797,6 +801,7 @@ func openStage(ctx context.Context, abs string) (*stage, error) {
 // close ends the stage.
 func (g *stage) close() {
 	g.db.Close()
+	dropSides(g.path, g.lock)
 	g.lock.Close()
 }
 

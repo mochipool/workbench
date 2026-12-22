@@ -140,7 +140,7 @@ How a command gets what it needs, and how to add one:
 | Sealed single-file store, its audit chain, backup and restore; the read-only upstream-layout reader and the export destination | `spo/internal/adapters/{sqlitestore,storeaudit,upstreamdir,exportdir}` |
 | `spo.toml` with a strict schema, and the network presets | `spo/internal/adapters/config` |
 | Chain and web readers: Koios (recorded responses) and the light-mode parameters, ADA Handle API, token-registry server, metadata fetch | `spo/internal/adapters/{koios,adahandle,tokenregistry,httpfetch}` |
-| Offline: tip from the clock, genesis file reader, the transfer file as snapshot, queue and bundle | `spo/internal/adapters/{offline,genesisfile,systemclock,transferfile}` |
+| Offline: tip from the clock, genesis values (built in for the public networks in `genesisfile/embedded.go`, or read from files), the transfer file as snapshot, queue and bundle | `spo/internal/adapters/{offline,genesisfile,systemclock,transferfile}` |
 | Hardware wallets over `cardano-hw-cli` (untested on devices) | `spo/internal/adapters/hwcli` |
 | Multi-party: party registry, envelopes, file and tailcat transports | `spo/internal/adapters/{partystore,envelope,filebag,tailcat}` |
 | gpg envelope for upstream's encrypted keys | `spo/internal/adapters/gpg` |
