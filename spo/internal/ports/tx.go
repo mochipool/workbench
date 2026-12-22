@@ -53,6 +53,10 @@ type TxSummary struct {
 	SingleSource bool
 	// Unchecked lists the chain checks that were not made, with the reason.
 	Unchecked []string
+	// Anchor says who signed the anchor document of the transaction: the result,
+	// each author's key and claimed name, and the parts no signature covers. The
+	// names are the document's own words.
+	Anchor []string
 	// Notes are statements the command makes about what the summary rests on
 	// (two sources that share a host and were declared independent).
 	Notes []string
@@ -67,6 +71,12 @@ type TxSummary struct {
 	Pool    string // bech32 pool id
 	Pledge  chain.Lovelace
 	Missing []string
+
+	// TickerCheck is what the ticker-protection list said, in one line, or empty
+	// (a check that was not made is in Unchecked). TickerReserved asks the
+	// operator to acknowledge it before the transaction's own question.
+	TickerCheck    string
+	TickerReserved bool
 }
 
 // Confirmer asks the operator to approve a transaction. The default answer

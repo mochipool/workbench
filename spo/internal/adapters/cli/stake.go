@@ -234,6 +234,7 @@ func printStakeSummary(w io.Writer, s ports.TxSummary) {
 	for _, at := range s.Attachments {
 		fmt.Fprintf(w, "  attaches     %s\n", shown(at))
 	}
+	printAnchor(w, "anchor doc   ", s.Anchor)
 	if s.Withdrawal > 0 {
 		fmt.Fprintf(w, "  withdrawal   %s\n", lovelaceText(s.Withdrawal))
 	}

@@ -206,7 +206,7 @@ func TestActionCreateCostModelLengthFailsClosedWhenTheCurrentModelIsNotAnArray(t
 	if err := os.WriteFile(filepath.Join(f.dir, "cm.json"), []byte(`{"PlutusV3":[100,2,-300]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"action", "create", "parameter-change", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash, "--cost-model-file", filepath.Join(f.dir, "cm.json")}
+	args := []string{"action", "create", "parameter-change", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash, "--anchor-unverified", "--cost-model-file", filepath.Join(f.dir, "cm.json")}
 	out, err := f.cmd(t, nil, args...)
 	if !errors.Is(err, dgov.ErrCostModelUnchecked) || !strings.Contains(err.Error(), "--allow-cost-model-length-change") {
 		t.Fatalf("%v\n%s", err, out)
