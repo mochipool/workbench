@@ -40,10 +40,22 @@ func (c poolConfirmer) Confirm(ctx context.Context, sum ports.TxSummary) (bool, 
 		return terminalConfirmer{c.a}.Confirm(ctx, sum)
 	}
 	printPoolSummary(ctx, c.a.d.Out, c.store, c.ids, sum, c.labels)
+	// spec: SPO-Xhosts-OUT-540
+	if sum.TickerReserved {
+		ok, err := c.ask(ctx, "The ticker protection list does not clear this ticker (see above). The chain does not enforce tickers. Go on with it all the same? [y/N] ")
+		if err != nil || !ok {
+			return false, err
+		}
+	}
 	q := "Sign and " + routeVerb(sum.Route) + " this transaction? [y/N] "
 	if sum.Stage == "body" {
 		q = "Build this transaction and collect its witnesses? Nothing is signed or sent yet. [y/N] "
 	}
+	return c.ask(ctx, q)
+}
+
+// ask is one question of a pool command; the default answer is No.
+func (c poolConfirmer) ask(ctx context.Context, q string) (bool, error) {
 	ans, err := c.a.term.ReadLine(ctx, q)
 	if errors.Is(err, ErrNoTerminal) {
 		return false, errors.New("no terminal to ask on; this command is always asked and has no --yes")
@@ -357,6 +369,13 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 	}
 	if s.Kind != "pool retirement" {
 		fmt.Fprintf(w, "  WARNING      the pledge must stay in the owners' delegated stake while the pool is registered, and the deposit comes back only when the pool retires\n")
+	}
+	if s.TickerCheck != "" {
+		label := "ticker list"
+		if s.TickerReserved {
+			label = "WARNING"
+		}
+		fmt.Fprintf(w, "  %-12s %s\n", label, shown(s.TickerCheck))
 	}
 	for _, u := range s.Unchecked {
 		fmt.Fprintf(w, "  NOT CHECKED  %s\n", shown(u))

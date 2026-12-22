@@ -70,6 +70,12 @@ type TxSummary struct {
 	Pool    string // bech32 pool id
 	Pledge  chain.Lovelace
 	Missing []string
+
+	// TickerCheck is what the ticker-protection list said, in one line, or empty
+	// (a check that was not made is in Unchecked). TickerReserved asks the
+	// operator to acknowledge it before the transaction's own question.
+	TickerCheck    string
+	TickerReserved bool
 }
 
 // Confirmer asks the operator to approve a transaction. The default answer

@@ -802,11 +802,13 @@ type hasher struct{ h [32]byte }
 func (h hasher) MetadataHash([]byte) ([32]byte, error) { return h.h, nil }
 
 type ticker struct {
-	v   ports.TickerVerdict
+	a   ports.TickerAnswer
 	err error
 }
 
-func (t ticker) CheckTicker(context.Context, string) (ports.TickerVerdict, error) { return t.v, t.err }
+func (ticker) Service() string { return "tickers.example" }
+
+func (t ticker) CheckTicker(context.Context, string) (ports.TickerAnswer, error) { return t.a, t.err }
 
 // spec: SPO-01workOffline-PRE-012, SPO-01workOffline-EXT-009, SPO-01workOffline-EXT-010, SPO-01workOffline-SEC-003, SPO-Ptransfer-PRE-006,
 // spec: SPO-01workOffline-OUT-017, SPO-01workOffline-INV-007
@@ -823,7 +825,7 @@ func TestExecutePoolRegistrationChecks(t *testing.T) {
 			t.Fatal(err)
 		}
 		uc, sub, _ := r.executor()
-		uc.Metadata, uc.Hasher, uc.Tickers = fetcher{doc: []byte(`{"name":"x"}`)}, hasher{h}, ticker{v: ports.TickerAllowed}
+		uc.Metadata, uc.Hasher, uc.Tickers = fetcher{doc: []byte(`{"name":"x"}`)}, hasher{h}, ticker{}
 		return r, uc, sub
 	}
 	// Without the ports the checks are not skipped.
@@ -841,12 +843,16 @@ func TestExecutePoolRegistrationChecks(t *testing.T) {
 	if in, _ := (InspectBundle{r.file}).Run(bg); !strings.Contains(in.LastAction, "PoolRegistration for Pool 'TICK', payment via 'w'") {
 		t.Errorf("history %q", in.LastAction)
 	}
-	// A protected ticker and a mismatching file refuse before the confirmation.
+	// A reserved ticker is a warning that is asked about, even where the
+	// approval is skipped; declined, nothing is sent.
 	_, uc, sub = mk()
-	uc.Tickers = ticker{v: ports.TickerProtected}
-	if _, err := uc.Run(bg, 1); !errors.Is(err, ErrTickerProtected) || len(sub.sent) != 0 {
-		t.Errorf("protected: %v", err)
+	uc.Tickers, uc.Approval = ticker{a: ports.TickerAnswer{Reserved: true, Said: "no"}}, ApprovalSkip
+	asked := uc.Confirmer.(*confirmer)
+	res, err = uc.Run(bg, 1)
+	if len(asked.asked) != 1 || !res.Asked || !strings.Contains(strings.Join(asked.asked[0].Warnings, " "), "not confirmed free") {
+		t.Errorf("reserved: asked %d, %+v %v", len(asked.asked), res, err)
 	}
+	// A mismatching file refuses before the confirmation.
 	_, uc, sub = mk()
 	uc.Hasher = hasher{[32]byte{9}}
 	conf := uc.Confirmer.(*confirmer)

@@ -2,6 +2,7 @@ package storeaudit
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
+	_ "github.com/mochipool/workbench/spo/test/cheapkdf" // keeps the package's run time down
 )
 
 type memStore struct {
@@ -103,10 +105,27 @@ func TestRecordFailsClosedWhenTheWriteFails(t *testing.T) {
 func TestEvictsOldestBeyondLimit(t *testing.T) {
 	s := newMem()
 	i := 0
-	a := &Auditor{Store: s, Now: func() time.Time { i++; return time.Unix(int64(1000+i), 0) }}
-	for n := 0; n < MaxEvents+5; n++ {
+	now := func() time.Time { i++; return time.Unix(int64(1000+i), 0) }
+	a := &Auditor{Store: s, Now: now}
+	// The log is written as a whole at each event, so the first events are put
+	// there at once, as Record leaves them; the limit is then reached and passed
+	// by Record itself.
+	const already = MaxEvents - 5
+	lf := logFile{Version: 1}
+	for n := 0; n < already; n++ {
+		lf.Events = append(lf.Events, Event{Time: now().UTC(), Operation: "export-workspace", PlaintextKeys: n})
+	}
+	b, err := json.Marshal(lf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.m[Ref] = b
+	for n := already; n < MaxEvents+5; n++ {
 		if err := a.Record(ctx, ports.AuditEvent{Operation: "export-workspace", PlaintextKeys: n}); err != nil {
 			t.Fatal(err)
+		}
+		if evs, err := Events(ctx, s); err != nil || len(evs) != min(n+1, MaxEvents) {
+			t.Fatalf("after event %d: %d events, %v", n, len(evs), err)
 		}
 	}
 	evs, err := Events(ctx, s)

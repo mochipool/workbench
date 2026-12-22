@@ -52,3 +52,29 @@ func TestHostSettings(t *testing.T) {
 		}
 	}
 }
+
+// There is no ticker service unless one is named; the file keeps the setting.
+//
+// spec: SPO-Xhosts-IF-540
+func TestTickerServiceSetting(t *testing.T) {
+	const head = "network = \"preview\"\nmode = \"light\"\n[koios]\n"
+	for _, c := range []string{"", "[tickers]\n", "[tickers]\nurl = \"off\"\n", "[tickers]\nurl = \"https://t.example/check?list=1\"\n"} {
+		cfg, err := Parse([]byte(head + c))
+		if err != nil {
+			t.Fatalf("%q: %v", c, err)
+		}
+		b, err := Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		again, err := Parse(b)
+		if err != nil || (again.Tickers == nil) != (c == "") || cfg.Tickers != nil && *again.Tickers != *cfg.Tickers {
+			t.Errorf("%q: written as %s: %v", c, b, err)
+		}
+	}
+	for _, c := range []string{"url = \"http://t.example/\"", "url = \"https://t.example/#a\"", "url = \"https://u:p@t.example/\"", "host = \"x\""} {
+		if _, err := Parse([]byte(head + "[tickers]\n" + c + "\n")); err == nil {
+			t.Errorf("%q accepted", c)
+		}
+	}
+}
