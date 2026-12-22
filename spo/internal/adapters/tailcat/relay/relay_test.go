@@ -382,7 +382,7 @@ func raw(t *testing.T, a relay.Address, protos ...string) (*tls.Conn, error) {
 // A proof is good for one connection and one purpose, and before it there is nothing:
 // no HTTP/2, and no byte that says why.
 //
-// spec: SPO-Xrelay-SEC-006
+// spec: SPO-Xrelay-SEC-900
 func TestAProofIsOfOneConnection(t *testing.T) {
 	a := key.NewNode()
 	pub := a.Public().Raw32()

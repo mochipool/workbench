@@ -74,7 +74,7 @@ func proofText(c *tls.Conn) ([]byte, error) {
 // proofCreds proves a tunnel key before HTTP/2, on a TLS connection that is there
 // already. gRPC reads no byte of a client that has not passed it.
 //
-// spec: SPO-Xrelay-SEC-006
+// spec: SPO-Xrelay-SEC-900
 type proofCreds struct{ handshake func(*tls.Conn) error }
 
 // proved is a connection whose client holds an admitted key.
@@ -135,7 +135,7 @@ func (service) Check(context.Context, *pb.CheckRequest) (*pb.CheckResponse, erro
 // oneQuestion lets a connection ask what the contract has, once, and ends it for
 // anything else.
 //
-// spec: SPO-Xrelay-SEC-006
+// spec: SPO-Xrelay-SEC-900
 func oneQuestion(ctx context.Context, i *tap.Info) (context.Context, error) {
 	p, _ := peer.FromContext(ctx)
 	if p == nil {
@@ -194,7 +194,7 @@ func (a *asked) Close() error { defer a.closed(); return a.Conn.Close() }
 // admit is the relay's side of the proof. A key that is not admitted gets no byte
 // after the challenge.
 //
-// spec: SPO-Xrelay-SEC-001, SPO-Xrelay-SEC-006
+// spec: SPO-Xrelay-SEC-001, SPO-Xrelay-SEC-900
 func (a *ask) admit(c *tls.Conn) error {
 	pub := a.own.Public().Raw32()
 	if err := grpcwire.WriteDelimited(c, "", &pb.Challenge{Key: pub[:]}); err != nil {
