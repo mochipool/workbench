@@ -232,77 +232,32 @@ func (c *Client) committeeMember(ctx context.Context, cold, hot *governance.Cred
 	} else {
 		hotF = []lcommon.Credential{toCred(*hot)}
 	}
-	var res *localstatequery.CommitteeMembersStateResult
-	err := c.do(ctx, "committee state", func(q *localstatequery.Client) error {
-		var err error
-		res, err = q.GetCommitteeMembersState(coldF, hotF, nil)
-		return err
-	})
+	cc, err := c.committee(ctx, coldF, hotF)
 	if err != nil {
 		return unknown[governance.CommitteeMember](ctx, err)
 	}
-	if len(res.Members) == 0 {
+	switch len(cc.members) {
+	case 0:
 		return chain.None[governance.CommitteeMember](), nil
-	}
-	if len(res.Members) > 1 {
-		return chain.Unknown[governance.CommitteeMember](fmt.Sprintf("the node returned %d members for one credential", len(res.Members))), nil
-	}
-	for sc, ms := range res.Members {
-		m, err := toMember(sc, ms)
-		if err != nil {
-			return chain.Unknown[governance.CommitteeMember](err.Error()), nil
+	case 1:
+		m := cc.members[0]
+		if (cold != nil && m.Cold != *cold) || (hot != nil && m.Hot != *hot) {
+			return chain.Unknown[governance.CommitteeMember]("the node answered about another member"), nil
 		}
 		return chain.Value(m), nil
 	}
-	return chain.None[governance.CommitteeMember](), nil
+	return chain.Unknown[governance.CommitteeMember](fmt.Sprintf("the node returned %d members for one credential", len(cc.members))), nil
 }
 
-func toMember(sc localstatequery.StakeCredential, ms localstatequery.CommitteeMemberState) (governance.CommitteeMember, error) {
-	m := governance.CommitteeMember{Cold: credOf(sc)}
-	switch ms.HotCredStatus.Status {
-	case localstatequery.HotCredNotAuthorized:
-		m.Auth = governance.HotNotAuthorized
-	case localstatequery.HotCredAuthorized:
-		m.Auth = governance.HotAuthorized
-		if ms.HotCredStatus.Credential == nil {
-			return m, errors.New("an authorised member without a hot credential")
-		}
-		m.Hot = governance.Credential{Script: ms.HotCredStatus.Credential.CredType == 1, Hash: [28]byte(ms.HotCredStatus.Credential.Credential)}
-	case localstatequery.HotCredResigned:
-		m.Auth = governance.HotResigned
-	default:
-		return m, fmt.Errorf("unknown hot credential status %d", ms.HotCredStatus.Status)
+func (c *Client) committee(ctx context.Context, cold, hot []lcommon.Credential) (committee, error) {
+	raw, err := c.rawReply(ctx, "committee state", func(q *localstatequery.Client) error {
+		_, err := q.GetCommitteeMembersState(cold, hot, nil)
+		return err
+	})
+	if err != nil {
+		return committee{}, err
 	}
-	switch ms.Status {
-	case localstatequery.MemberStatusActive:
-		m.Status = "Active"
-	case localstatequery.MemberStatusExpired:
-		m.Status = "Expired"
-	case localstatequery.MemberStatusUnrecognized:
-		m.Status = "Unrecognized"
-	default:
-		return m, fmt.Errorf("unknown member status %d", ms.Status)
-	}
-	if ms.Expiry != nil {
-		m.Expiry = chain.Value(*ms.Expiry)
-	} else {
-		m.Expiry = chain.Unknown[uint64]("the node did not state the member's term")
-	}
-	switch ms.NextEpochChange.Change {
-	case localstatequery.NextEpochNoChange:
-		m.NextChange = "NoChange"
-	case localstatequery.NextEpochToBeEnacted:
-		m.NextChange = "ToBeEnacted"
-	case localstatequery.NextEpochToBeRemoved:
-		m.NextChange = "ToBeRemoved"
-	case localstatequery.NextEpochToBeExpired:
-		m.NextChange = "ToBeExpired"
-	case localstatequery.NextEpochTermAdjusted:
-		m.NextChange = "TermAdjusted"
-	default:
-		return m, fmt.Errorf("unknown next-epoch change %d", ms.NextEpochChange.Change)
-	}
-	return m, nil
+	return decodeCommittee(raw)
 }
 
 // CommitteeMember finds the member whose cold credential is cold
@@ -317,27 +272,20 @@ func (c *Client) CommitteeMemberByHot(ctx context.Context, hot governance.Creden
 }
 
 // Constitution reads the constitution's anchor and guardrails script hash
-// (GetConstitution, decoded as the library does: a bare two-element array). A
+// (GetConstitution). A
 // reply that does not decode, or whose script hash is not 28 bytes, is Unknown.
 // There is no None: every Conway chain has a constitution.
 func (c *Client) Constitution(ctx context.Context) (chain.Reading[governance.Constitution], error) {
-	var res *localstatequery.ConstitutionResult
-	err := c.do(ctx, "constitution", func(q *localstatequery.Client) error {
-		var err error
-		res, err = q.GetConstitution()
+	raw, err := c.rawReply(ctx, "constitution", func(q *localstatequery.Client) error {
+		_, err := q.GetConstitution()
 		return err
 	})
 	if err != nil {
 		return unknown[governance.Constitution](ctx, err)
 	}
-	out := governance.Constitution{Anchor: governance.Anchor{URL: res.Anchor.Url, Hash: res.Anchor.DataHash}}
-	switch len(res.ScriptHash) {
-	case 0:
-	case 28:
-		h := [28]byte(res.ScriptHash)
-		out.Script = &h
-	default:
-		return chain.Unknown[governance.Constitution](fmt.Sprintf("the guardrails script hash has %d bytes", len(res.ScriptHash))), nil
+	out, err := decodeConstitution(raw)
+	if err != nil {
+		return chain.Unknown[governance.Constitution](err.Error()), nil
 	}
 	return chain.Value(out), nil
 }
@@ -352,16 +300,17 @@ func (c *Client) LastEnacted(ctx context.Context, p governance.Purpose) (chain.R
 	if !ok {
 		return chain.Reading[governance.ActionID]{}, fmt.Errorf("n2c: %q is not a governance purpose", p)
 	}
-	var res *localstatequery.RatifyStateResult
-	err := c.do(ctx, "last enacted actions", func(q *localstatequery.Client) error {
-		var err error
-		res, err = q.GetRatifyState()
+	raw, err := c.rawReply(ctx, "last enacted actions", func(q *localstatequery.Client) error {
+		_, err := q.GetRatifyState()
 		return err
 	})
+	if err == nil {
+		raw, err = prevActionIDs(raw)
+	}
 	if err != nil {
 		return unknown[governance.ActionID](ctx, err)
 	}
-	return decodePrevActionIDs(res.EnactState.PrevActionIds, i)
+	return decodePrevActionIDs(raw, i)
 }
 
 func decodePrevActionIDs(raw []byte, i int) (chain.Reading[governance.ActionID], error) {
@@ -468,31 +417,17 @@ func (c *Client) PoolDistribution(ctx context.Context) (chain.Reading[[]governan
 // that are authorised and active, and the threshold. A reply without a
 // threshold is the state without a committee.
 func (c *Client) CommitteeComposition(ctx context.Context) (chain.Reading[governance.CommitteeComposition], error) {
-	var res *localstatequery.CommitteeMembersStateResult
-	err := c.do(ctx, "committee composition", func(q *localstatequery.Client) error {
-		var err error
-		res, err = q.GetCommitteeMembersState(nil, nil, nil)
-		return err
-	})
+	cc, err := c.committee(ctx, nil, nil)
 	if err != nil {
 		return unknown[governance.CommitteeComposition](ctx, err)
 	}
 	out := governance.CommitteeComposition{ActiveHot: map[governance.Credential]bool{}}
-	if res.Threshold == nil || res.Threshold.Rat == nil {
+	if cc.threshold == nil {
 		out.NoConfidence = true
 		return chain.Value(out), nil
 	}
-	n, d := res.Threshold.Num(), res.Threshold.Denom()
-	if !n.IsUint64() || !d.IsUint64() || d.Sign() == 0 {
-		return chain.Unknown[governance.CommitteeComposition]("the committee threshold is not a fraction of 64-bit numbers"), nil
-	}
-	out.Exists = true
-	out.Threshold = chain.Rational{Num: n.Uint64(), Den: d.Uint64()}
-	for sc, ms := range res.Members {
-		m, err := toMember(sc, ms)
-		if err != nil {
-			return chain.Unknown[governance.CommitteeComposition](err.Error()), nil
-		}
+	out.Exists, out.Threshold = true, *cc.threshold
+	for _, m := range cc.members {
 		if m.Auth == governance.HotAuthorized && m.Status == "Active" {
 			out.ActiveHot[m.Hot] = true
 		}

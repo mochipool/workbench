@@ -1,7 +1,7 @@
 // Package ogmios is an in-process client of Ogmios v6 (https://ogmios.dev):
-// JSON-RPC 2.0, one request per HTTPS POST, with the standard library only. It
-// implements the chain reader ports Ogmios can answer truthfully. The endpoint
-// is the operator's: an Ogmios hosted by Demeter, or a self-hosted one. The
+// JSON-RPC 2.0, one request per HTTPS POST (and a WebSocket to follow the chain),
+// with the standard library only. It implements the chain reader ports Ogmios can
+// answer truthfully. The endpoint is the operator's: an Ogmios hosted by Demeter, or a self-hosted one. The
 // adapter is named for the protocol; Demeter is a preset of the command that
 // configures it (ADR 0016 decision 7).
 //
@@ -22,9 +22,9 @@
 //     PoolState answers PoolStatusUnstated and there is no PoolInfoReader;
 //   - the last enacted governance action of a purpose, asset holders,
 //     transaction metadata, the time of a pool's last update, the era's name;
-//   - a transaction by its id, or its depth: TxStatus rests on unspent outputs
-//     (see there); the mempool queries need a stateful connection, which a
-//     request over HTTP is not;
+//   - a transaction by its id: TxStatus rests on unspent outputs (see there), and
+//     its depth on the blocks a wait reads as they arrive, over a WebSocket at the
+//     same address (follow.go);
 //   - the tally inputs (default vote of each pool): not one query.
 //
 // # Not confirmed against a live service
@@ -56,6 +56,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -127,6 +128,9 @@ type Client struct {
 	checked  bool
 	checkErr error
 	start    time.Time // the system start the genesis states
+
+	followM sync.Mutex          // guards recent, and makes one conversation at a time
+	recent  *chain.RecentBlocks // the blocks a wait has read (follow.go)
 }
 
 // New validates the configuration and returns a Client. It makes no request.
@@ -276,20 +280,59 @@ var (
 	errNotSent = errors.New("the request was not sent")
 )
 
+// request is the text of one JSON-RPC request, and its id.
+func (c *Client) request(method string, params any) (id string, payload []byte, err error) {
+	id = "spo-" + strconv.FormatUint(c.lastID.Add(1), 10)
+	rq := map[string]any{"jsonrpc": "2.0", "method": method, "id": id}
+	if params != nil {
+		rq["params"] = params
+	}
+	if payload, err = json.Marshal(rq); err != nil {
+		return "", nil, fmt.Errorf("ogmios %s: %w: %v", method, errNotSent, err)
+	}
+	return id, payload, nil
+}
+
+// authorize puts the API key in a request's headers.
+func (c *Client) authorize(h http.Header) error {
+	if c.token == nil {
+		return nil
+	}
+	if err := c.token.Use(func(b []byte) error {
+		v, err := apiKey(b)
+		if err == nil {
+			h.Set(keyHeader, v)
+		}
+		return err
+	}); err != nil {
+		return fmt.Errorf("%w: the API key is unusable", errNotSent)
+	}
+	return nil
+}
+
+// redact takes the API key out of what a server sent: a hostile or buggy one could
+// echo the header, and bodies reach error text.
+func (c *Client) redact(data []byte) []byte {
+	if c.token != nil {
+		_ = c.token.Use(func(tok []byte) error {
+			if t := bytes.Trim(tok, " \t\r\n"); len(t) > 0 {
+				data = bytes.ReplaceAll(data, t, []byte("[redacted]"))
+			}
+			return nil
+		})
+	}
+	return data
+}
+
 type callOpts struct{ long, retry bool }
 
 // call makes one JSON-RPC call and returns the raw result. The error never
 // contains the API key. A JSON-RPC error is an *rpcError, another HTTP answer a
 // *statusError.
 func (c *Client) call(ctx context.Context, method string, params any, o callOpts) (json.RawMessage, error) {
-	id := "spo-" + strconv.FormatUint(c.lastID.Add(1), 10)
-	rq := map[string]any{"jsonrpc": "2.0", "method": method, "id": id}
-	if params != nil {
-		rq["params"] = params
-	}
-	payload, err := json.Marshal(rq)
+	id, payload, err := c.request(method, params)
 	if err != nil {
-		return nil, fmt.Errorf("ogmios %s: %w: %v", method, errNotSent, err)
+		return nil, err
 	}
 	timeout, attempts := c.timeout, 1
 	if o.long {
@@ -331,16 +374,8 @@ func (c *Client) post(ctx context.Context, payload []byte) (int, []byte, error) 
 	req.Header.Set("Content-Type", "application/json")
 	// A cached answer is stale evidence (SPO-Xconfirm-IF-003).
 	req.Header.Set("Cache-Control", "no-cache")
-	if c.token != nil {
-		if err := c.token.Use(func(b []byte) error {
-			v, err := apiKey(b)
-			if err == nil {
-				req.Header.Set(keyHeader, v)
-			}
-			return err
-		}); err != nil {
-			return 0, nil, fmt.Errorf("%w: the API key is unusable", errNotSent)
-		}
+	if err := c.authorize(req.Header); err != nil {
+		return 0, nil, err
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
@@ -358,17 +393,7 @@ func (c *Client) post(ctx context.Context, payload []byte) (int, []byte, error) 
 	if int64(len(data)) > c.maxBody {
 		return 0, nil, fmt.Errorf("%w (%d bytes)", errTooLarge, c.maxBody)
 	}
-	if c.token != nil {
-		// A hostile or buggy server could echo the header into its body, and
-		// bodies reach error text.
-		_ = c.token.Use(func(tok []byte) error {
-			if t := bytes.Trim(tok, " \t\r\n"); len(t) > 0 {
-				data = bytes.ReplaceAll(data, t, []byte("[redacted]"))
-			}
-			return nil
-		})
-	}
-	return resp.StatusCode, data, nil
+	return resp.StatusCode, c.redact(data), nil
 }
 
 // decodeResponse reads the JSON-RPC envelope. A response must say which request

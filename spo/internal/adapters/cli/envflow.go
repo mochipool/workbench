@@ -255,7 +255,7 @@ func (a *app) withEnv(cmd *cobra.Command, spec envSpec, fn func(ctx context.Cont
 	}
 	// Before anything is built: --wait-confirmations (and tx settle's
 	// --confirmations, which sets the same depth) must be reachable.
-	// A settle looks at most twice and cannot count blocks by watching.
+	// A settle looks at most twice and follows no chain.
 	depthFlag, watching := "--wait-confirmations", true
 	if cmd.Flags().Lookup("wait-confirmations") == nil {
 		depthFlag, watching = "--confirmations", false
@@ -306,6 +306,11 @@ func (a *app) withEnv(cmd *cobra.Command, spec envSpec, fn func(ctx context.Cont
 	env.Absent(CapGenesis, genesisWhy)
 	if err := env.Require(spec.needs...); err != nil {
 		return err
+	}
+	if watching && flags.waitDepth > 1 {
+		if err := startFollowing(ctx, depthFlag, flags.waitDepth, env.TxWatchers); err != nil {
+			return err
+		}
 	}
 	if spec.extras != nil && len(spec.extras.records) > 0 {
 		mf, err := newRecordFiles(s.Store, spec.extras.records, env.MetadataFiles)
