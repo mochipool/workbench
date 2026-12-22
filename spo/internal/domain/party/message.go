@@ -37,6 +37,12 @@ const (
 	TypeNote          Type = "Note"
 	TypeWalletBinding Type = "WalletBinding"
 	TypeWalletRevoke  Type = "WalletRevoke"
+	// The five messages of a holder peer (SPO-Xmail-IF-031).
+	TypeHoldTerms    Type = "HoldTerms"
+	TypeHoldCarry    Type = "HoldCarry"
+	TypeHoldAnswer   Type = "HoldAnswer"
+	TypeHoldHandover Type = "HoldHandover"
+	TypeHoldReceipt  Type = "HoldReceipt"
 )
 
 // Types lists every message type.
@@ -44,7 +50,8 @@ func Types() []Type {
 	return []Type{TypeSigningRequest, TypeSigningResponse, TypeSigningRefusal,
 		TypeCollectionClosed, TypeInvite, TypeHello, TypeBundle, TypeRotation,
 		TypeProofChallenge, TypeProofAnswer, TypeLinkCard, TypeLinkHello,
-		TypeNote, TypeWalletBinding, TypeWalletRevoke}
+		TypeNote, TypeWalletBinding, TypeWalletRevoke,
+		TypeHoldTerms, TypeHoldCarry, TypeHoldAnswer, TypeHoldHandover, TypeHoldReceipt}
 }
 
 // Valid reports whether t is a known type.

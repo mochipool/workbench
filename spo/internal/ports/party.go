@@ -383,6 +383,12 @@ const PeerProofs Kind = "party.proofs"
 const (
 	MailInbox  Kind = "mail.inbox"
 	MailRoutes Kind = "mail.routes"
+	// The records of a holder peer (ADR 0017). MailHolds is who may hold whose
+	// mail and what the peers last said of it; MailHeld lists what this device
+	// holds for others, and MailHeldItem is one sealed envelope of that list.
+	MailHolds    Kind = "mail.holds"
+	MailHeld     Kind = "mail.held"
+	MailHeldItem Kind = "mail.held.item"
 )
 
 // The kinds of the relay client that ADR 0016 removed: the list of relays and
@@ -400,7 +406,7 @@ const (
 func (k Kind) Retired() bool { return k == RetiredRelayList || k == RetiredRelayAddr }
 
 func init() {
-	for _, k := range []Kind{MultisigCoordinator, MultisigSigner, MultisigOutbox, MultisigEvents, MultisigCollection, MultisigSubmitted, OwnProof, PeerProofs, MailInbox, MailRoutes, RetiredRelayList} {
+	for _, k := range []Kind{MultisigCoordinator, MultisigSigner, MultisigOutbox, MultisigEvents, MultisigCollection, MultisigSubmitted, OwnProof, PeerProofs, MailInbox, MailRoutes, MailHolds, MailHeld, MailHeldItem, RetiredRelayList} {
 		kinds[k] = kindInfo{}
 	}
 	kinds[RetiredRelayAddr] = kindInfo{secret: true}

@@ -89,8 +89,11 @@ var layout = map[ports.Kind]func(r ports.NamedRef) string{
 	ports.OwnProof:   func(r ports.NamedRef) string { return r.Name + ".relay.own" },
 	ports.PeerProofs: func(r ports.NamedRef) string { return r.Name + ".party.proofs" },
 	// spec: SPO-Xmail-INV-003, SPO-Xmail-INV-005
-	ports.MailInbox:  func(r ports.NamedRef) string { return r.Name + ".mail.inbox" },
-	ports.MailRoutes: func(r ports.NamedRef) string { return r.Name + ".mail.routes" },
+	ports.MailInbox:    func(r ports.NamedRef) string { return r.Name + ".mail.inbox" },
+	ports.MailRoutes:   func(r ports.NamedRef) string { return r.Name + ".mail.routes" },
+	ports.MailHolds:    func(r ports.NamedRef) string { return r.Name + ".mail.holds" },
+	ports.MailHeld:     func(r ports.NamedRef) string { return r.Name + ".mail.held" },
+	ports.MailHeldItem: func(r ports.NamedRef) string { return r.Name + ".mail.held.item" },
 	// spec: SPO-Xparty-INV-043
 	ports.RetiredRelayList: func(r ports.NamedRef) string { return r.Name + ".relay.list" },
 	ports.RetiredRelayAddr: func(r ports.NamedRef) string { return r.Name + ".relay.addr" },
