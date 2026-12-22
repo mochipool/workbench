@@ -22,9 +22,6 @@ import (
 type PartyKit struct {
 	Kit      ports.IdentityKit
 	Registry ports.PartyRegistry
-	// SetScope changes the scope recorded for a party inside the Update the
-	// caller runs (partystore.Registry.SetScope).
-	SetScope func(w ports.NamedWriter, name string, scope party.Scope) (party.Party, error)
 	// SetProof replaces or clears the wallet proof recorded for a party
 	// (partystore.Registry.SetProof).
 	SetProof func(w ports.NamedWriter, name string, r *party.WalletProof) (party.Party, error)

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -19,7 +18,6 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/ownproof"
 	"github.com/mochipool/workbench/spo/internal/app/parties"
 	"github.com/mochipool/workbench/spo/internal/app/peerlink"
-	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
@@ -715,16 +713,7 @@ func warnUnverified(w io.Writer, name, why string) {
 		strconv.Quote(name), why)
 }
 
-func scopeText(s party.Scope) string {
-	if s.Empty() {
-		return "nothing (no key role, or neither a pool nor unscoped)"
-	}
-	t := fmt.Sprintf("key roles %v, pools %v", s.KeyRoles, s.Pools)
-	if s.Unscoped {
-		t += ", UNSCOPED"
-	}
-	return t
-}
+func scopeText(s party.Scope) string { return parties.ScopeText(s) }
 
 func (a *app) partyRevokeCommand() *cobra.Command {
 	var yes bool
@@ -786,24 +775,26 @@ that permits. To stop a party entirely use: spo party revoke.`,
 			if err != nil {
 				return err
 			}
-			if len(krs) == 0 || (len(sf.pools) == 0 && !sf.unscoped) {
+			next, err := party.NewScope(krs, sf.pools, sf.unscoped)
+			if err != nil {
+				return err
+			}
+			if next.Empty() {
 				return errors.New("give --key-role (at least one) and --pool and/or --unscoped: a scope that allows nothing is a revocation; use spo party revoke")
 			}
 			return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error {
-				k := r.kit()
-				cur, err := r.byName(ctx, args[0])
+				if _, err := r.byName(ctx, args[0]); err != nil {
+					return err
+				}
+				uc := parties.ChangeScope{Store: r.s.Store, Registry: r.kit().Registry, Clock: r.env.Clock}
+				change, err := uc.Propose(ctx, args[0], next)
 				if err != nil {
 					return err
 				}
-				pools, err := canonicalPools(sf.pools)
-				if err != nil {
-					return err
-				}
-				next := party.Scope{KeyRoles: krs, Pools: pools, Unscoped: sf.unscoped}
-				w := a.d.Out
-				fmt.Fprintf(w, "scope of %s\n  now   %s\n  new   %s\n", cur.Name, scopeText(cur.Scope), scopeText(next))
-				if scopeWidens(cur.Scope, next) {
-					if next.Unscoped && !cur.Scope.Unscoped {
+				cur, w := change.Party, a.d.Out
+				fmt.Fprintf(w, "scope of %s\n  now   %s\n  new   %s\n", cur.Name, scopeText(cur.Scope), scopeText(change.Next))
+				if change.Widens {
+					if change.Next.Unscoped && !cur.Scope.Unscoped {
 						fmt.Fprintln(w, unscopedWhy)
 					}
 					ok, err := a.askYes(ctx, "Widen this coordinator's scope?")
@@ -814,15 +805,7 @@ that permits. To stop a party entirely use: spo party revoke.`,
 						return errors.New("the scope was not changed")
 					}
 				}
-				var out party.Party
-				err = r.s.Store.Update(ctx, func(wr ports.NamedWriter) error {
-					var err error
-					if out, err = k.SetScope(wr, args[0], next); err != nil {
-						return err
-					}
-					return parties.AppendEvent(wr, parties.Event{At: r.env.Clock.Now(), Kind: "party-scope-changed", Peer: out.Fingerprint.String(),
-						Detail: out.Name + ": " + scopeText(next)})
-				})
+				out, err := uc.Run(ctx, change)
 				if err != nil {
 					return err
 				}
@@ -833,21 +816,6 @@ that permits. To stop a party entirely use: spo party revoke.`,
 	}
 	sf.add(cmd)
 	return cmd
-}
-
-// scopeWidens reports that next allows something old does not.
-func scopeWidens(old, next party.Scope) bool {
-	for _, r := range next.KeyRoles {
-		if !slices.Contains(old.KeyRoles, r) {
-			return true
-		}
-	}
-	for _, p := range next.Pools {
-		if !slices.Contains(old.Pools, p) {
-			return true
-		}
-	}
-	return next.Unscoped && !old.Unscoped
 }
 
 func (r *partyRun) byName(ctx context.Context, name string) (party.Party, error) {
@@ -932,24 +900,4 @@ func printEvent(w io.Writer, e parties.Event) {
 		fmt.Fprintf(w, " (x%d)", e.Count)
 	}
 	fmt.Fprintln(w)
-}
-
-// canonicalPools turns pool ids, pool1... or 56 hexadecimal characters, into
-// the bech32 form a body's pool is compared in (the same rule as enrollment).
-func canonicalPools(in []string) ([]string, error) {
-	var out []string
-	for _, p := range in {
-		if id, err := chain.ParsePoolBech32(p); err == nil {
-			out = append(out, id.Bech32())
-			continue
-		}
-		if raw, err := hex.DecodeString(strings.ToLower(p)); err == nil && len(p) == 56 {
-			var id chain.PoolID
-			copy(id[:], raw)
-			out = append(out, id.Bech32())
-			continue
-		}
-		return nil, fmt.Errorf("%w: %q", parties.ErrBadPool, p)
-	}
-	return out, nil
 }

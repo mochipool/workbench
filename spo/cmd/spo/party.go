@@ -95,7 +95,6 @@ func wireParty(env *cli.Env, store ports.Store, o cli.WireOptions, errw io.Write
 	env.Party = &cli.PartyKit{
 		Kit:            envelope.Kit{Store: named, Vault: vault},
 		Registry:       reg,
-		SetScope:       reg.SetScope,
 		SetProof:       reg.SetProof,
 		Signing:        proofSigning(signers),
 		KeyOnDevice:    signers.IsHardware,

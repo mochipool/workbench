@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -54,7 +55,7 @@ func TestUnverifiableRelayIdentityLoadsMarked(t *testing.T) {
 		}
 		// another write keeps alice's stored bytes exactly
 		if err := s.Update(ctx, func(w ports.NamedWriter) error {
-			_, err := Registry{}.SetScope(w, "bob", party.Scope{Unscoped: true})
+			_, err := Registry{}.SetScope(w, "bob", party.Scope{KeyRoles: []custody.Role{custody.RoleStake}, Unscoped: true})
 			return err
 		}); err != nil {
 			t.Fatal(err)

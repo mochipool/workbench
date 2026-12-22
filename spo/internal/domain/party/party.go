@@ -177,12 +177,9 @@ func Enroll(e Enrollment, existing []Party, now time.Time) (Party, error) {
 			return Party{}, fmt.Errorf("%w: role %q", ErrInvalidEnrollment, r)
 		}
 	}
-	scope, err := e.Scope.normalised()
+	scope, err := scopeFor(roles, e.Scope)
 	if err != nil {
 		return Party{}, err
-	}
-	if slices.Contains(roles, RoleCoordinator) && scope.Empty() {
-		return Party{}, fmt.Errorf("%w: a coordinator needs a scope: key roles, and pools or unscoped", ErrInvalidEnrollment)
 	}
 	fp := id.Fingerprint()
 	if !ConfirmPrefix(fp, e.Confirmation) {
@@ -191,19 +188,12 @@ func Enroll(e Enrollment, existing []Party, now time.Time) (Party, error) {
 	if err := CheckWalletProof(e.Proof, fp); err != nil {
 		return Party{}, err
 	}
-	for _, q := range existing {
-		if q.Fingerprint == fp {
-			return Party{}, ErrAlreadyEnrolled
-		}
-		if q.Name == e.Name {
-			return Party{}, ErrNameTaken
-		}
-		if q.Active() && id.Node != nil && q.holdsNodeKey(*id.Node) {
-			return Party{}, fmt.Errorf("%w: %s", ErrNodeKeyInUse, q.Name)
-		}
+	p := Party{Identity: id, Fingerprint: fp, Name: e.Name, Roles: roles, Scope: scope,
+		State: StateActive, EnrolledAt: now.UTC().Truncate(time.Second), Proof: e.Proof.Clone()}
+	if err := fits(p, existing); err != nil {
+		return Party{}, err
 	}
-	return Party{Identity: id, Fingerprint: fp, Name: e.Name, Roles: roles, Scope: scope,
-		State: StateActive, EnrolledAt: now.UTC().Truncate(time.Second), Proof: e.Proof.Clone()}, nil
+	return p, nil
 }
 
 // holdsNodeKey reports whether k is p's listen key or its dial key.

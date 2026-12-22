@@ -165,12 +165,12 @@ func ApplyRotation(r Rotation, a RotationAcceptance, existing []Party, now time.
 	}
 	id := r.New.Identity
 	fp := id.Fingerprint()
-	for _, q := range existing {
-		if q.Fingerprint == fp {
-			return Party{}, Party{}, ErrAlreadyEnrolled
-		}
-		if q.Fingerprint != old.Fingerprint && q.Active() && id.Node != nil && q.holdsNodeKey(*id.Node) {
-			return Party{}, Party{}, fmt.Errorf("%w: %s", ErrNodeKeyInUse, q.Name)
+	if slices.ContainsFunc(existing, func(q Party) bool { return q.Fingerprint == fp }) {
+		return Party{}, Party{}, ErrAlreadyEnrolled
+	}
+	if id.Node != nil {
+		if err := keyFree(*id.Node, old.Fingerprint, existing); err != nil {
+			return Party{}, Party{}, err
 		}
 	}
 	if !NodeKeeps(old.Identity.Node, id.Node) {

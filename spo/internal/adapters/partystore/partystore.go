@@ -8,6 +8,8 @@
 // "log"), because the Store port has no listing and one blob commits
 // atomically. The registry is read whole, which is fine for the tens of
 // parties an operator enrols; the replay log is capped (MaxReplayEntries).
+// What the registry may hold is decided by its root, party.Registry; this
+// package only reads and writes it.
 package partystore
 
 import (
@@ -296,145 +298,68 @@ func (Registry) ByName(r ports.NamedReader, name string) (party.Party, error) {
 	return party.Party{}, ports.ErrNotFound
 }
 
-// Put adds p. It refuses a name or fingerprint already present, so enrolling
-// the same identity twice or reusing a name changes nothing.
-func (Registry) Put(w ports.NamedWriter, p party.Party) error {
-	ps, err := load(w)
+// Load implements ports.PartyWriter.
+func (Registry) Load(r ports.NamedReader) (*party.Registry, error) {
+	ps, err := load(r)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, q := range ps {
-		if q.Fingerprint == p.Fingerprint {
-			return party.ErrAlreadyEnrolled
-		}
-		if q.Name == p.Name {
-			return party.ErrNameTaken
-		}
-		if q.Active() && p.Identity.Node != nil && q.Identity.Node != nil && *p.Identity.Node == *q.Identity.Node {
-			return party.ErrNodeKeyInUse
-		}
-	}
-	return store(w, append(ps, p))
+	return party.NewRegistry(ps), nil
 }
 
-// SetScope changes what the named party may ask of us as a coordinator
-// (SPO-Xparty-INV-010) and returns the party. A request already received is
-// checked against the scope as it is when the operator approves it, not as it
-// was when the request arrived (SPO-Xparty-INV-016).
-func (Registry) SetScope(w ports.NamedWriter, name string, scope party.Scope) (party.Party, error) {
-	ps, err := load(w)
+// Save implements ports.PartyWriter.
+func (Registry) Save(w ports.NamedWriter, g *party.Registry) error { return store(w, g.Parties()) }
+
+// change is one change of the root between a Load and a Save. A refused change
+// writes nothing.
+func (reg Registry) change(w ports.NamedWriter, f func(*party.Registry) (party.Party, error)) (party.Party, error) {
+	g, err := reg.Load(w)
 	if err != nil {
 		return party.Party{}, err
 	}
-	for i, p := range ps {
-		if p.Name != name {
-			continue
-		}
-		ps[i].Scope = scope
-		return ps[i], store(w, ps)
+	p, err := f(g)
+	if errors.Is(err, party.ErrUnknownParty) {
+		return p, ports.ErrNotFound
 	}
-	return party.Party{}, ports.ErrNotFound
+	if err != nil {
+		return p, err
+	}
+	return p, reg.Save(w, g)
 }
 
-// SetProof replaces the wallet proof of the named party (nil clears it) and
-// returns the party. The caller checked the evidence (domain/peerproof); a relay
-// identity that names another device than the party is refused here too
-// (SPO-Xparty-OUT-007).
-func (Registry) SetProof(w ports.NamedWriter, name string, r *party.WalletProof) (party.Party, error) {
-	ps, err := load(w)
-	if err != nil {
-		return party.Party{}, err
-	}
-	for i, p := range ps {
-		if p.Name != name {
-			continue
-		}
-		if err := party.CheckWalletProof(r, p.Fingerprint); err != nil {
-			return p, err
-		}
-		ps[i].Proof = r.Clone()
-		return ps[i], store(w, ps)
-	}
-	return party.Party{}, ports.ErrNotFound
+// The methods below are the root's, each with its own Load and Save, for callers
+// that make one change and have no other use for the registry.
+
+// Put is party.Registry.Add.
+func (reg Registry) Put(w ports.NamedWriter, p party.Party) error {
+	_, err := reg.change(w, func(g *party.Registry) (party.Party, error) { return p, g.Add(p) })
+	return err
 }
 
-// SetLink records what a party's link card said (SPO-Xpeerlink-OUT-201) and
-// returns the party. own is this device's listen key. It refuses a dial key that
-// names anyone else and a card that is not newer than the recorded one.
-func (Registry) SetLink(w ports.NamedWriter, name string, l party.LinkIdentity, own *party.NodeKey) (party.Party, error) {
-	ps, err := load(w)
-	if err != nil {
-		return party.Party{}, err
-	}
-	for i, p := range ps {
-		if p.Name != name {
-			continue
-		}
-		if err := party.CheckDialKey(l.Dial, p.Fingerprint, own, ps); err != nil {
-			return p, err
-		}
-		l.Carded = l.Carded.UTC().Truncate(time.Second)
-		if p.Link != nil && !l.Carded.After(p.Link.Carded) {
-			return p, party.ErrOldCard
-		}
-		ps[i].Link = &l
-		return ps[i], store(w, ps)
-	}
-	return party.Party{}, ports.ErrNotFound
+// SetScope is party.Registry.ChangeScope.
+func (reg Registry) SetScope(w ports.NamedWriter, name string, scope party.Scope) (party.Party, error) {
+	return reg.change(w, func(g *party.Registry) (party.Party, error) { return g.ChangeScope(name, scope) })
 }
 
-// Revoke sets the named party to revoked and returns it.
-func (Registry) Revoke(w ports.NamedWriter, name string) (party.Party, error) {
-	ps, err := load(w)
-	if err != nil {
-		return party.Party{}, err
-	}
-	for i, p := range ps {
-		if p.Name != name {
-			continue
-		}
-		r, err := party.Revoke(p)
-		if err != nil {
-			return p, err
-		}
-		ps[i] = r
-		return r, store(w, ps)
-	}
-	return party.Party{}, ports.ErrNotFound
+// SetProof is party.Registry.RecordProof.
+func (reg Registry) SetProof(w ports.NamedWriter, name string, r *party.WalletProof) (party.Party, error) {
+	return reg.change(w, func(g *party.Registry) (party.Party, error) { return g.RecordProof(name, r) })
 }
 
-// Rotate replaces the record of old by retired and adds next, in one write: no
-// state of the store has both active, and none has neither (SPO-Xparty-INV-032).
-func (Registry) Rotate(w ports.NamedWriter, old party.Fingerprint, retired, next party.Party) error {
-	ps, err := load(w)
-	if err != nil {
-		return err
-	}
-	at := slices.IndexFunc(ps, func(p party.Party) bool { return p.Fingerprint == old })
-	if at < 0 {
-		return ports.ErrNotFound
-	}
-	if retired.Fingerprint != old || retired.Active() {
-		return fmt.Errorf("partystore: the retired record must be the old identity, revoked")
-	}
-	if !next.Active() {
-		return fmt.Errorf("partystore: the new record must be active")
-	}
-	ps[at] = retired
-	for i, q := range ps {
-		if i == at {
-			continue
-		}
-		switch {
-		case q.Fingerprint == next.Fingerprint:
-			return party.ErrAlreadyEnrolled
-		case q.Name == next.Name || q.Name == retired.Name:
-			return party.ErrNameTaken
-		case q.Active() && next.Identity.Node != nil && q.Identity.Node != nil && *next.Identity.Node == *q.Identity.Node:
-			return party.ErrNodeKeyInUse
-		}
-	}
-	return store(w, append(ps, next))
+// SetLink is party.Registry.RecordLink.
+func (reg Registry) SetLink(w ports.NamedWriter, name string, l party.LinkIdentity, own *party.NodeKey) (party.Party, error) {
+	return reg.change(w, func(g *party.Registry) (party.Party, error) { return g.RecordLink(name, l, own) })
+}
+
+// Revoke is party.Registry.Revoke.
+func (reg Registry) Revoke(w ports.NamedWriter, name string) (party.Party, error) {
+	return reg.change(w, func(g *party.Registry) (party.Party, error) { return g.Revoke(name) })
+}
+
+// Rotate is party.Registry.Replace.
+func (reg Registry) Rotate(w ports.NamedWriter, old party.Fingerprint, retired, next party.Party) error {
+	_, err := reg.change(w, func(g *party.Registry) (party.Party, error) { return next, g.Replace(old, retired, next) })
+	return err
 }
 
 // MaxReplayEntries caps the whole replay log (44 bytes each, about 1.4 MB). A

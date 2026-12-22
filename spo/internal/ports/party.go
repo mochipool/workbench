@@ -195,16 +195,16 @@ type PartyReader interface {
 	List(r NamedReader) ([]party.Party, error)
 }
 
-// PartyWriter changes the registry inside a Store Update.
+// PartyWriter changes the registry inside a Store Update. The rules are the
+// root's, party.Registry: a use case loads it, changes it and saves it, in one
+// transaction.
 type PartyWriter interface {
-	// Put stores a new party. It refuses a name or fingerprint in use.
-	Put(w NamedWriter, p party.Party) error
-	// Revoke sets a party to revoked (SPO-Xparty-IF-003).
-	Revoke(w NamedWriter, name string) (party.Party, error)
-	// Rotate replaces the record of the party with fingerprint old by retired
-	// (the same party, revoked and renamed) and adds next, in one write
-	// (SPO-Xparty-INV-032). It refuses a next whose fingerprint, name or node
-	// key is already held by another record, and an old that is not there.
+	// Load returns the whole registry; an empty one when nobody was enrolled.
+	Load(r NamedReader) (*party.Registry, error)
+	// Save writes it.
+	Save(w NamedWriter, g *party.Registry) error
+	// Rotate is party.Registry.Replace between a Load and a Save, for the
+	// acceptance of a rotation (SPO-Xparty-INV-032), which has built both records.
 	Rotate(w NamedWriter, old party.Fingerprint, retired, next party.Party) error
 }
 

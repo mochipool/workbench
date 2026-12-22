@@ -54,6 +54,54 @@ func (s Scope) normalised() (Scope, error) {
 	return out, nil
 }
 
+// ErrBadPool: a pool is not a pool id.
+var ErrBadPool = errors.New("a pool is given as its pool id: pool1... or 56 hexadecimal characters")
+
+// NewScope is the scope an operator names. A pool is its id, pool1... or 56
+// hexadecimal characters, and is kept in bech32, the form a body's pool is
+// compared in.
+func NewScope(keyRoles []custody.Role, pools []string, unscoped bool) (Scope, error) {
+	s := Scope{KeyRoles: keyRoles, Unscoped: unscoped}
+	for _, p := range pools {
+		id, err := chain.ParsePoolBech32(p)
+		if err != nil {
+			raw, err := hex.DecodeString(strings.ToLower(p))
+			if err != nil || len(raw) != len(id) {
+				return Scope{}, fmt.Errorf("%w: %q", ErrBadPool, p)
+			}
+			id = chain.PoolID(raw)
+		}
+		s.Pools = append(s.Pools, id.Bech32())
+	}
+	return s.normalised()
+}
+
+// scopeFor is s as recorded for a party with those roles: normalised, and for a
+// coordinator one that allows something. A scope that allows nothing is a
+// revocation, which has its own command.
+func scopeFor(roles []Role, s Scope) (Scope, error) {
+	s, err := s.normalised()
+	if err != nil {
+		return Scope{}, err
+	}
+	if slices.Contains(roles, RoleCoordinator) && s.Empty() {
+		return Scope{}, fmt.Errorf("%w: a coordinator needs a scope: key roles, and pools or unscoped", ErrInvalidEnrollment)
+	}
+	return s, nil
+}
+
+// WidenedBy reports that next allows something s does not.
+func (s Scope) WidenedBy(next Scope) bool {
+	return next.Unscoped && !s.Unscoped ||
+		slices.ContainsFunc(next.KeyRoles, func(r custody.Role) bool { return !slices.Contains(s.KeyRoles, r) }) ||
+		slices.ContainsFunc(next.Pools, func(p string) bool { return !slices.Contains(s.Pools, p) })
+}
+
+// Equal reports that the two are recorded alike.
+func (s Scope) Equal(o Scope) bool {
+	return s.Unscoped == o.Unscoped && slices.Equal(s.KeyRoles, o.KeyRoles) && slices.Equal(s.Pools, o.Pools)
+}
+
 // ErrOutOfScope: a request asks for more than the sender's scope allows.
 var ErrOutOfScope = errors.New("party: the request is outside the sender's scope")
 
