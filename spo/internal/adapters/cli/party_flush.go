@@ -1,6 +1,6 @@
 package cli
 
-import "golang.org/x/sys/unix"
+import "github.com/mochipool/workbench/spo/internal/platform/tty"
 
 // inputFlusher is a terminal that can throw away what was typed before a
 // prompt was shown. It is optional: a Terminal that does not implement it is
@@ -22,5 +22,5 @@ func (t ttyTerminal) FlushInput() {
 	if _, ok := t.isTTY(); !ok {
 		return
 	}
-	_ = unix.IoctlSetInt(t.fd, unix.TCFLSH, unix.TCIFLUSH)
+	_ = tty.FlushInput(t.fd)
 }

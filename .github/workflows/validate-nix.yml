@@ -55,6 +55,12 @@ jobs:
             .#checks.${{ matrix.system }}.workbench-tests \
             .#checks.${{ matrix.system }}.spo-tests
 
+      # The result does not depend on the host, so one runner does it.
+      - name: spo cross-compile (linux, darwin, windows refusal)
+        if: matrix.system == 'x86_64-linux'
+        run: |
+          nix build --accept-flake-config --no-link -L .#checks.${{ matrix.system }}.spo-cross
+
       # Needs the vulnerability database, so it cannot be a sandboxed check.
       - name: govulncheck (spo)
         if: matrix.system == 'x86_64-linux'

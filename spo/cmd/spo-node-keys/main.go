@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 // Command spo-node-keys is the block producer's start-up helper (ADR 0011
 // decision 2): it decrypts the three files that `spo node export` delivered
 // (age ciphertext) into a ramfs directory for cardano-node, mode 0400, and does

@@ -236,6 +236,46 @@ let
     };
   };
 
+  # Cross-compiles for the other platforms, which needs no machine of theirs:
+  # linux and darwin must build and vet; Windows is not supported, and there the
+  # two commands must build to the stub that refuses to start
+  # (cmd/*/unsupported.go). Nothing is run, so this says nothing about how the
+  # darwin binary behaves.
+  cross = unwrapped.overrideAttrs (_: {
+    pname = "spo-cross";
+    doCheck = false;
+    doInstallCheck = false;
+    buildPhase = ''
+      runHook preBuild
+      export HOME=$TMPDIR
+      release="${lib.concatStringsSep "," releaseTags}"
+      for target in linux/arm64 linux/amd64 darwin/arm64 darwin/amd64; do
+        echo "build $target"
+        GOOS=''${target%/*} GOARCH=''${target#*/} go build -tags "$release" ./...
+      done
+      for arch in arm64 amd64; do
+        echo "vet darwin/$arch"
+        # untagged: tailscale.com's test helpers do not compile under the tags
+        GOOS=darwin GOARCH=$arch go vet ./...
+        echo "stub windows/$arch"
+        GOOS=windows GOARCH=$arch go build -tags "$release" ./cmd/spo ./cmd/spo-node-keys
+        for cmd in spo spo-node-keys; do
+          GOOS=windows GOARCH=$arch go list -deps -tags "$release" ./cmd/$cmd > deps.txt
+          if [ "$(grep -c '^github.com/mochipool/workbench/spo/' deps.txt)" != 1 ]; then
+            echo "$cmd for windows links more than the refusal"
+            exit 1
+          fi
+        done
+      done
+      runHook postBuild
+    '';
+    installPhase = ''
+      runHook preInstall
+      echo ok > $out
+      runHook postInstall
+    '';
+  });
+
   # Differential tests against the pinned upstream scripts (concern C4). They
   # need the whole Cardano toolchain, so they are a separate check from the
   # unit tests.
@@ -323,7 +363,7 @@ let
   package = pkgs.runCommand "spo-${version}"
     {
       nativeBuildInputs = [ pkgs.makeWrapper ];
-      passthru = { inherit toolchain unwrapped parity taggedNoBinary nodeKeys; tests = unwrapped; };
+      passthru = { inherit toolchain unwrapped parity taggedNoBinary nodeKeys cross; tests = unwrapped; };
       meta = unwrapped.meta // {
         description = "Stake pool operations from one binary, with sealed keys and multi-party signing";
         platforms = lib.platforms.unix;

@@ -271,6 +271,8 @@
           # Go reference implementation: vet and unit tests (no haskell toolchain).
           spo-tests = wb.spoBin.unwrapped;
           spo-node-keys = wb.spoBin.nodeKeys;
+          # spo cross-compiles for linux and darwin, and refuses on Windows.
+          spo-cross = wb.spoBin.cross;
           # Differential tests of spo against the pinned upstream scripts.
           # Needs the Cardano toolchain, so CI runs it only where the IOG
           # cache has native builds.

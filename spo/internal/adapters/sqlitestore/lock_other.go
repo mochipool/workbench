@@ -2,19 +2,24 @@
 
 package sqlitestore
 
-import "os"
+import (
+	"errors"
+	"os"
+)
+
+var errNoLock = errors.New("a sealed store cannot be locked or its owner checked on this platform, so it is not opened")
 
 const openHeadFlags = 0
 
 var currentUID = os.Getuid
 
-func checkOwner(string, os.FileInfo) error { return nil }
+func checkOwner(string, os.FileInfo) error { return errNoLock }
 
-// lockFile has no locking on this platform: it only opens the file.
-func lockFile(path string, _ bool) (*os.File, error) { return os.Open(path) }
+// lockFile refuses: there is no lock here.
+func lockFile(string, bool) (*os.File, error) { return nil, errNoLock }
 
-func upgradeLock(*os.File) error   { return nil }
-func downgradeLock(*os.File) error { return nil }
+func upgradeLock(*os.File) error   { return errNoLock }
+func downgradeLock(*os.File) error { return errNoLock }
 
-// withHeadLock has no locking on this platform.
-func withHeadLock(_ string, fn func() error) error { return fn() }
+// withHeadLock refuses: there is no lock here.
+func withHeadLock(string, func() error) error { return errNoLock }
