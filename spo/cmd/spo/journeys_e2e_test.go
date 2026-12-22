@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -389,6 +390,8 @@ type chainFor struct {
 	others http.RoundTripper
 	funded string // the address that holds the one output
 	down   bool   // the provider does not answer about outputs
+	// newcomer: no stake address was ever registered
+	newcomer bool
 }
 
 func (c *chainFor) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -405,6 +408,22 @@ func (c *chainFor) RoundTrip(req *http.Request) (*http.Response, error) {
 			return c.respond(400, []byte(`"down"`), req), nil
 		}
 		return c.respond(200, []byte(`[{"tx_hash":"`+strings.Repeat("6b", 32)+`","tx_index":0,"address":"`+c.funded+`","value":"1000000000","asset_list":[],"is_spent":false}]`), req), nil
+	}
+	if req.URL.Host == koiosLoopback && req.URL.Path == "/api/v1/account_info" {
+		var q struct {
+			A []string `json:"_stake_addresses"`
+		}
+		if body, _ := io.ReadAll(req.Body); json.Unmarshal(body, &q) != nil || len(q.A) != 1 {
+			return c.respond(400, []byte(`"bad"`), req), nil
+		}
+		status := "registered"
+		if c.newcomer {
+			status = "not registered"
+		}
+		return c.respond(200, []byte(`[{"stake_address":"`+q.A[0]+`","status":"`+status+`","delegated_pool":null,"delegated_drep":null,"rewards_available":"0","deposit":"2000000"}]`), req), nil
+	}
+	if req.URL.Host == koiosLoopback && req.URL.Path == "/api/v1/proposal_list" {
+		return c.respond(200, []byte(`[]`), req), nil
 	}
 	return c.koiosStandIn.RoundTrip(req)
 }
@@ -443,8 +462,16 @@ func coSigners(t *testing.T) (alice, bob *operator, k *chainFor) {
 	alice.publish()
 	// Koios cannot say "no such pool", so a first registration stops there once
 	alice.refused("--allow-unverified", alice.g("pool", "register", "quartz", "apay", "--allow-pending")...)
+	// an owner who is not on the chain is found now, not after everybody signed
+	k.mu.Lock()
+	k.newcomer = true
+	k.mu.Unlock()
+	alice.refused("spo stake register bpay.staking PAYER, on the computer that holds the key", alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--allow-unverified")...)
+	k.mu.Lock()
+	k.newcomer = false
+	k.mu.Unlock()
 	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--allow-unverified", "--valid-for", "5d")...),
-		"(4 days left)", "leave the paying address alone", "NOT CHECKED  whether the stake address of every owner is registered",
+		"(4 days left)", "leave the paying address alone",
 		"waiting for 1 signature(s)", `remote party "bob"`, "spo party request queue quartz")
 	mustHave(t, alice.do(alice.g("party", "request", "queue", "quartz", "--purpose", "register quartz")...), "1 request(s) sealed into the outbox", "The transaction is valid until slot ")
 	mustHave(t, alice.do("outbox"), "(4 days left); its transaction is valid until slot ")

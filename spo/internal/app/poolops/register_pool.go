@@ -103,6 +103,10 @@ type RegisterPool struct {
 	// is signed, queued or submitted; required when Sources is
 	// SingleSourceAcknowledged.
 	OnSingle ports.SingleSourceHook
+	// Accounts and AccountCross read the owners' stake addresses; nil lists them as
+	// not checked.
+	Accounts     ports.RewardAccountReader
+	AccountCross ports.RewardAccountReader
 	// Metadata downloads poolMetaUrl for the hash check; nil skips the check
 	// (offline: it runs at execute, SPO-05c-MODE-004).
 	Metadata ports.MetadataFetcher
@@ -318,8 +322,9 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 			for _, o := range in.owners {
 				certs = append(certs, o.deleg)
 			}
-			// spec: SPO-Xparty-OUT-008
-			res.Unchecked = append(res.Unchecked, "whether the stake address of every owner is registered on the chain: the ledger refuses the whole transaction when one is not (each owner: spo stake status NAME, then spo stake register NAME.staking PAYER)")
+			if err := uc.ownerAccounts(ctx, in, &res); err != nil {
+				return RegisterResult{}, err
+			}
 		}
 		slots := uc.DefTTL
 		if uc.ValidFor != 0 {

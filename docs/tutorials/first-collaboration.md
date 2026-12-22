@@ -62,7 +62,7 @@ A pool can only have owners whose stake address the chain knows. Alice:
 $ spo stake register apay.staking apay
 ```
 
-Bob: `spo stake register bpay.staking bpay`. Read the summary, answer `y`, and wait for `confirmed`. If you skip this, everything below works until the very last command, and then the network refuses the transaction.
+Bob: `spo stake register bpay.staking bpay`. Read the summary, answer `y`, and wait for `confirmed`. If you skip this, `spo pool register` in step 10 stops and names the address that is not on the chain.
 
 ## 4. Both: an identity for this computer
 

@@ -291,6 +291,7 @@ pool witness status say so.`,
 					return err
 				}
 				uc.CrossCheck = env.PoolCross
+				uc.Accounts, uc.AccountCross = env.Rewards, env.CrossCheck
 				if f.singleSource {
 					uc.Sources = poolops.SingleSourceAcknowledged
 				}
