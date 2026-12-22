@@ -1,6 +1,6 @@
 # Security review, December 2026
 
-This page holds three reviews. [Round two](#round-two-the-peer-link-the-mail-and-the-workspace-state) covers the peer link, the mail and the workspace state in a bucket. [Round three](#round-three-holder-peers-and-the-session-in-the-tui) covers holder peers and the session inside the TUI.
+This page holds four reviews. [Round two](#round-two-the-peer-link-the-mail-and-the-workspace-state) covers the peer link, the mail and the workspace state in a bucket. [Round three](#round-three-holder-peers-and-the-session-in-the-tui) covers holder peers and the session inside the TUI. [Round four](#round-four-one-card-meeting-turns-on-a-bucket-and-the-co-owner-registration) covers the cards and the new dial key, sessions on a bucket, and the registration with a co-owner.
 
 A review of the work merged for [ADR 0016](../explanation/adr/0016-one-binary-peer-mail.md): the wallet proof between peers, the ADA Handle lookup, the Ogmios adapter, the backup sink on the standard library's HTTP client, and what the removal of the relay left. It covers the changes `dfdba116..84e738f8`. The reviewer did not write the code. It was read and tested in process, against stand-ins: no real device, Ogmios, Koios, S3 or STS was used.
 
@@ -177,3 +177,67 @@ From the view of security it can move from "proposed" to "accepted", with U2 tak
 * The areas that others changed at the same time: the workspace in a bucket and the shares of the audit log, the pool registration and its review output, `spo init`, the cards, `spo lost` and the idle lock of the TUI.
 * The older `party connect`, which does not check the relay of an address (T12).
 * Output of commands other than the messages, in a narrow TUI: a long line of theirs is still broken at the edge without a mark.
+
+# Round four: one-card meeting, turns on a bucket, and the co-owner registration
+
+A fourth review, of three pieces of work that were merged after round three: the open card and the dial key that both ends compute (A), a session that takes turns on a workspace in a bucket (B), and the registration of a pool with a co-owner (C). It covers the tree at `4e5f9409`. The reviewer did not write the code. It was read, and tested in process with the S3 stand-in and an in-process DERP server. Nothing ran between two machines or against a real bucket.
+
+## Findings of round four
+
+No finding is critical or major. In none of them can a peer connect, sign, or make this device sign.
+
+| Id | Severity | Area | What can happen | State | Test |
+| --- | --- | --- | --- | --- | --- |
+| V1 | minor | B, audit log | S4 again, for one kind. An answer for a slot that is filled already was recorded as `response-acknowledged`, an entry of the operator's own, a new one each time and not counted as idle mail. An assigned co-signer could push the operator's 8,192 entries out with fresh valid answers. The test that classifies every kind did not see how the code writes this one. | **fixed**: it counts to the peer, repeats are one entry with a count, and such answers (and a request that was answered already) use up the small share of SPO-Xmail-SEC-020. The test reads that form too (SPO-Xparty-INV-023) | `TestEveryKindOfEventIsClassified`, `TestAPeerHasAShare`, and "a second valid response is acknowledged without effect" in `TestPRE005RefusalsAndTheRest` |
+| V2 | minor | B, acknowledgement | A turn that only read (an envelope that came again) waited for its batch only when a change was noted in it. Between the commit in the working copy and that note there is a gap, in which the repeat was acknowledged on the strength of a first one that was not in the bucket. If the upload then failed, the sender had "delivered" for something that was lost. | **fixed**: it waits as long as anybody else is in the batch (SPO-Xstate-INV-011) | `TestATurnThatReadAnUnreportedWriteWaitsForIt` |
+| V3 | minor | B, what is sent | After a batch whose upload failed, `Settled` said yes until the next look. An outbox item read from the failed batch a moment before could leave for a peer, although the workspace never held it. | **fixed**: nothing is settled until the stored state was taken over. Residual: an item read before the failure and sent after the takeover, which needs the sender to stall between its read and its send for as long as a fetch from the bucket takes | `TestNothingIsSettledAfterAFailedBatch` |
+| V4 | minor | A, sealed card | The sealed envelope in a card file did not have to be of the party whose identity the file shows. An enrolled party could wrap another party's genuine card in its own file: the operator who enrolls "Alice" links Carol, and the command names Carol. The address was Carol's own, so nobody was impersonated. | **fixed**: refused (SPO-Xpeerlink-INV-207) | `TestLinkCardRefusals` |
+| V5 | minor | C, witness file | `pool witness sign`, the one question a cold key is asked, printed its warnings only above the whole transaction. A coordinator who adds a few hundred outputs moves them out of sight. A relay name or URL with many spaces could wrap into what looks like a row of its own. The anchor of a vote was left out, and the metadata was a hash that nobody compared with the metadata in the file. | **fixed**: the warnings are named again right above the question, such text is quoted, the anchor and the metadata are shown, and metadata that the body does not name is refused (SPO-Xparty-SEC-201) | `TestWitnessFileKeepsTheWarningsAtTheQuestion`, `TestTheMetadataOfAWitnessFileIsShown` |
+| V6 | note | A, tests | Since the signed card, the cases of `TestLinkCardRefusals` for a dishonest card (a dial key of another party, an address of another) were refused for the hash of the envelope and no longer reached the checks they are for. The checks were in order. | **fixed**: the test uses the first form of the file and fails when the file is the reason | `TestLinkCardRefusals` |
+| V7 | note | A, theft of a node key | Who has the node key of a device can compute the key under which each peer dials it, and the keys it dials under. Before, only the second. He passes the tunnel in either name and is stopped at the Hello, which the identity signs, but he uses up handshakes of that name and can displace the real dialler. `party rotate` keeps the node key, so this outlives a new identity. | **open**, T13. Rotating the node key is not built (T4). | `TestReviewADialKeyAloneAdmitsNobody` (the thief is refused and nobody appears online) |
+| V8 | note | A, open card | Who holds an open card, and is not enrolled, learns the relay region and the node key, and so can ask the relay whether the device is connected and follow it over time. The pre-shared key is no longer a second secret against somebody who records the traffic and later breaks X25519. He cannot finish a handshake, and takes none of the 16 slots. | **open by design**, T4. Said in SPO-Xpeerlink-OUT-205; `--for` avoids it. | `TestPeerLinkThreePeersAStrangerAndARevocation` (a stranger with the address) |
+| V9 | note | A, upgrade | A card taken in before the change holds the old dial key. After the update the pair does not connect until both have new cards. It fails closed. | **open**: a line for the release notes | none |
+| V10 | note | A, stake keys | `workspace import` takes a public stake key without the typed groups. It is right for the operator's own directory. A directory that a co-owner gave is not that, and the command cannot tell. `pool import` is no exception in practice: it stores a stake key only together with its secret key. | **open**: the help of `workspace import` should say that a co-owner's key comes by `stake import-key` | none; read only |
+| V11 | note | B, how long a turn is | Checking a request reads the chain inside the turn, so a slow provider keeps the lease for up to 90 s, and a Hello, which must be recorded, waits for a turn but has 15 s. While another command has the workspace no peer can connect. Hellos are outside the shares of SPO-Xmail-SEC-020 (6 at once, one more every 5 s for each peer). Nothing is lost. | **open**, S-ST6 | none; read only |
+
+## Checked and found sound in round four
+
+By reading, with the existing tests, unless a test is named.
+
+**A. The dial key.**
+
+* **The derivation.** X25519 of the two node keys, through HKDF-SHA256 with a domain word and both public keys, the dialler's first. A key of low order is refused by the library and tested. The two directions and any two pairs have different keys. Using the node key for this and for the tunnel is safe: only a hash of the shared secret leaves the function, under a word the tunnel does not use. A second spelling of a public key (the unused top bit) gives another derived key.
+* **What the listener gains.** It can compute the key its peer dials it under. That key opens the listener's own door and no other, so it can neither reach a third party with it nor send a connection back to the peer.
+* **Admission.** A dial key only selects which party has to prove itself. The Hello must be sealed and signed by exactly that party, name both tunnel keys, be at most 5 minutes old and be new; the answer names the question. A party that is not enrolled is refused at that step even with the right key (`TestReviewADialKeyAloneAdmitsNobody`).
+* **The card.** Bounded, parsed strictly, and the signature covers the bytes that are parsed. An older card does not replace a newer one, a revoked or rotated identity is no peer, and the old form of the file has no unsealed address to forge. A stake key in a card is only listed; it enters with `stake import-key` and the typed groups. A wallet proof is checked for the device in the card. The four groups that `party card export --stake-key` prints are 80 bits beside the full address, on the screen of the key's owner; the importer is not shown them.
+* **`party rotate --tailcat`** adds a node key where there was none and cannot change one, here or at the peer.
+
+**B. Turns.**
+
+* **Fencing.** A writer claims the pointer before it reads, and every change of it is conditional on the version it read. A writer that was displaced fails there, whatever its clock says. A crash at any step leaves the old state or the new one. An upload of unknown outcome is reported as failed and nothing is built on it.
+* **Taking over a state.** The copy is opened and verified as at any open, for the same workspace and keys, and must contain the head this computer saw last. Whoever controls the bucket can withhold a state, not give back an older one, except to a computer that never saw the workspace (S-ST2) or whose own head record was deleted.
+* **Once.** The replay log is in the same sealed copy as the effects, so the two cannot come apart.
+* **Quotas in memory.** A restart gives a peer its burst again. No way was found for a peer to force one.
+* **Fairness.** A batch ends after 1 s or 64 changes, and after 15 s others have 6 s, longer than a waiting writer needs to notice. A flooding peer delays the operator's command; it cannot starve it.
+
+**C. The registration.**
+
+* **The body.** Decoded whole or refused: an unknown key or certificate, a repeated key, an indefinite length, a trailing byte. The hash that is signed is of the bytes that were decoded. A mint, a proposal, a script, a datum, collateral and reference inputs are refused before a question, over the network and by file, so none can be missing from the warnings.
+* **Not yet checked.** Such a request can be neither reviewed nor approved. The limits are applied where it is stored, so one coordinator cannot crowd out another. The later check reads everything again, the end of the validity included.
+* **The time of a slot.** Slots of the Byron era have their own length, taken from the Byron genesis or the node. Without them there is no time, not a wrong one.
+* **`pool witness assign`.** Only an open slot of an owner, never of the cold key or the payer. The transaction stays the same, so it cannot change what was agreed. The answer of the party that was asked before fills nothing. The log names both.
+* **The cold key.** A slot that nobody holds is `by-file` for every transport. A request for one is refused when it is made, when it leaves, by a holder and on arrival. By file it needs the operator to name `POOL.node`.
+* **`--first-registration`** answers only "no source could say". A source that says "registered", or a descriptor that does, refuses it, and `--allow-unverified` does not stand in for it.
+
+**The exemption for test relays** is in `_test.go` files and in `test/netguard`, which no production package imports. It lets a test reach relays of its own process and refuses everything else.
+
+## Verdict on the dial key and the open card
+
+Both are safe to release as they are; the fixes of this round change neither. The change of the key adds no way to connect: it always took the signed Hello as well, and it still does. The open card gives up some privacy (V8), not access; two operators who are enrolled with each other already can use `--for`. V9 belongs in the release notes.
+
+## Not reviewed in round four
+
+* Real networks, a real bucket, two computers with different clocks.
+* The library's own handshake code, beyond how it is called.
+* The construction of the registration certificate and its fee, and the wording of the guides.
+* A party that its operator names `local` or `external`: these words mean something else to `pool witness assign`.
