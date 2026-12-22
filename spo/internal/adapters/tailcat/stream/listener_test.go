@@ -11,15 +11,15 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
+	"github.com/mochipool/workbench/spo/internal/ports/streamport"
 )
 
 // connect dials d and accepts on l, and returns both ends and the keys each
 // side reported.
-func connect(t *testing.T, l *Listener, d *Dialer) (client, server relayport.Stream, clientSees, serverSees party.NodeKey) {
+func connect(t *testing.T, l *Listener, d *Dialer) (client, server streamport.Stream, clientSees, serverSees party.NodeKey) {
 	t.Helper()
 	type res struct {
-		s relayport.Stream
+		s streamport.Stream
 		k party.NodeKey
 		e error
 	}
@@ -47,7 +47,7 @@ func connect(t *testing.T, l *Listener, d *Dialer) (client, server relayport.Str
 // This is what the handshake binding of ADR 0013 decision 3 relies on
 // (PeerEnv, "What is not confirmed" item 3).
 //
-// spec: SPO-Xmailbox-IF-010
+// spec: SPO-Xpeerlink-IF-010
 func TestPeerKeyIsTheDialersNodeKeyForEveryConnection(t *testing.T) {
 	reg := relayRegion(t)
 	nodes := []node{newNode(t), newNode(t), newNode(t)}
@@ -111,7 +111,7 @@ func TestPeerKeyIsTheDialersNodeKeyForEveryConnection(t *testing.T) {
 // A dialer is built for one relay key and refuses an address that leads to
 // another, before any packet is sent.
 //
-// spec: SPO-Xmailbox-IF-011
+// spec: SPO-Xpeerlink-IF-011
 func TestDialerExpectingAnotherServerKeyFails(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)
@@ -148,7 +148,7 @@ func TestDialerExpectingAnotherServerKeyFails(t *testing.T) {
 
 // Dial returns the pinned key, and a stream that works, for the right relay.
 //
-// spec: SPO-Xmailbox-IF-011
+// spec: SPO-Xpeerlink-IF-011
 func TestDialReturnsThePinnedKeyAndTheStreamWorks(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)
@@ -169,7 +169,7 @@ func TestDialReturnsThePinnedKeyAndTheStreamWorks(t *testing.T) {
 // A node key that the access list does not name never forms a tunnel: the
 // listener never sees a connection from it, and a listed key still connects.
 //
-// spec: SPO-Xmailbox-SEC-032
+// spec: SPO-Xpeerlink-SEC-032
 func TestUnlistedKeyCannotConnect(t *testing.T) {
 	reg := relayRegion(t)
 	good := newNode(t)
@@ -195,7 +195,7 @@ func TestUnlistedKeyCannotConnect(t *testing.T) {
 // connections are closed at our accept before a byte is read, and it is admitted
 // again when listed again. A key added at runtime connects.
 //
-// spec: SPO-Xmailbox-SEC-033
+// spec: SPO-Xpeerlink-SEC-033
 func TestSetAllowedRemovedKeyIsRefusedAndItsStreamsClosed(t *testing.T) {
 	reg := relayRegion(t)
 	a, b := newNode(t), newNode(t)
@@ -270,7 +270,7 @@ func TestSetAllowedRemovedKeyIsRefusedAndItsStreamsClosed(t *testing.T) {
 
 // A key added by SetAllowed can connect, and could not before.
 //
-// spec: SPO-Xmailbox-SEC-033
+// spec: SPO-Xpeerlink-SEC-033
 func TestSetAllowedAddsAKeyAtRuntime(t *testing.T) {
 	reg := relayRegion(t)
 	first, late := newNode(t), newNode(t)
@@ -296,7 +296,7 @@ func TestSetAllowedAddsAKeyAtRuntime(t *testing.T) {
 // Accept never waits on a peer: a peer that connects and says nothing does not
 // hold the accept, and a later peer is accepted at once.
 //
-// spec: SPO-Xmailbox-INV-021
+// spec: SPO-Xpeerlink-INV-021
 func TestAcceptDoesNotWaitOnASilentPeer(t *testing.T) {
 	reg := relayRegion(t)
 	a, b := newNode(t), newNode(t)
@@ -330,7 +330,7 @@ func TestAcceptDoesNotWaitOnASilentPeer(t *testing.T) {
 // Close during Accept, Read and Write ends each of them at once, and Close
 // itself returns at once.
 //
-// spec: SPO-Xmailbox-INV-022
+// spec: SPO-Xpeerlink-INV-022
 func TestCloseDuringAcceptReadAndWrite(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)
@@ -352,13 +352,13 @@ func TestCloseDuringAcceptReadAndWrite(t *testing.T) {
 	}
 	select {
 	case err := <-acc:
-		if !errors.Is(err, relayport.ErrListenerClosed) {
+		if !errors.Is(err, streamport.ErrListenerClosed) {
 			t.Fatalf("Accept after Close = %v, want ErrListenerClosed", err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close did not unblock Accept")
 	}
-	if res := within(t, 0, "Accept on a closed listener", func() accRes { s, k, err := l.Accept(context.Background()); return accRes{s, k, err} }); !errors.Is(res.err, relayport.ErrListenerClosed) {
+	if res := within(t, 0, "Accept on a closed listener", func() accRes { s, k, err := l.Accept(context.Background()); return accRes{s, k, err} }); !errors.Is(res.err, streamport.ErrListenerClosed) {
 		t.Fatalf("Accept on a closed listener = %v", res.err)
 	}
 	l.Close() // twice
@@ -367,7 +367,7 @@ func TestCloseDuringAcceptReadAndWrite(t *testing.T) {
 // Close of a stream during a pending Read and during a Write blocked against a
 // peer that reads nothing: both end with net.ErrClosed, and Close never blocks.
 //
-// spec: SPO-Xmailbox-INV-022
+// spec: SPO-Xpeerlink-INV-022
 func TestStreamCloseUnblocksReadAndWrite(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)
@@ -420,7 +420,7 @@ func TestStreamCloseUnblocksReadAndWrite(t *testing.T) {
 
 // Closing the listener closes every stream: handed out, and waiting.
 //
-// spec: SPO-Xmailbox-INV-022
+// spec: SPO-Xpeerlink-INV-022
 func TestListenerCloseClosesTheStreams(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)
@@ -440,7 +440,7 @@ func TestListenerCloseClosesTheStreams(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	l.Close()
-	for name, st := range map[string]relayport.Stream{"accepted, server side": s, "accepted, client side": c, "waiting, client side": waiting} {
+	for name, st := range map[string]streamport.Stream{"accepted, server side": s, "accepted, client side": c, "waiting, client side": waiting} {
 		if err := readErr(t, st, 5*time.Second); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Errorf("%s: the stream is still open after the listener closed: %v", name, err)
 		}
@@ -451,7 +451,7 @@ func TestListenerCloseClosesTheStreams(t *testing.T) {
 // os.ErrDeadlineExceeded (gVisor's own error is not that), and the stream goes
 // on.
 //
-// spec: SPO-Xmailbox-IF-012
+// spec: SPO-Xpeerlink-IF-012
 func TestDeadlinesAreErrDeadlineExceeded(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)
@@ -475,9 +475,9 @@ func TestDeadlinesAreErrDeadlineExceeded(t *testing.T) {
 
 // The first small write of a fresh stream ends at its deadline when the peer
 // reads nothing, and Close never blocks on that peer
-// (relayport.StreamListener, "a fresh stream's first small write").
+// (streamport.StreamListener, "a fresh stream's first small write").
 //
-// spec: SPO-Xmailbox-IF-012
+// spec: SPO-Xpeerlink-IF-012
 func TestFirstWriteAndCloseAgainstASilentPeer(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)

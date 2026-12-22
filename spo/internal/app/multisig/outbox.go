@@ -193,7 +193,7 @@ items:
 		case errors.Is(err, ports.ErrIdentityRefused):
 			// this device's identity is refused (the mailbox client says so inside
 			// a no route): every other item would get the same answer, so the run
-			// stops here and the caller names the remedy (SPO-Xmailbox-OUT-099)
+			// stops here and the caller names the remedy (SPO-Xpeerlink-OUT-099)
 			first = err
 			break items
 		case errors.Is(err, ports.ErrNoRoute):
@@ -428,7 +428,7 @@ func (p Pump) receiveOne(ctx context.Context) (bool, error) {
 	}
 	// Handled: a transport that keeps what it delivered until now may let go
 	// (the file bag marks the file read). A receiver that can bound the
-	// acknowledgement by a context gets the run's own (SPO-Xmailbox-OUT-047).
+	// acknowledgement by a context gets the run's own (SPO-Xpeerlink-OUT-047).
 	switch a := p.Receive.(type) {
 	case ports.EnvelopeContextAcker:
 		if err := a.AckContext(ctx); err != nil {

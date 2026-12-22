@@ -738,7 +738,7 @@ func TestOfflineModeHasNoNetworkTransport(t *testing.T) {
 // that history it is. The request sealed for a file that was down carries the
 // cold-key flag of the same rule, and a network flush sends nothing of it.
 //
-// spec: SPO-Xidentity-PRE-004, SPO-Xmailbox-SEC-084
+// spec: SPO-Xidentity-PRE-004, SPO-Xpeerlink-SEC-084
 func TestARequestForAKeyWithAColdHistoryIsNotCreatedForANetwork(t *testing.T) {
 	s := newScene(t, sceneOpt{kind: ports.ViaNetwork})
 	c := s.C.Coordinator()

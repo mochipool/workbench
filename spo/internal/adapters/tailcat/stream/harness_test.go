@@ -16,8 +16,8 @@ import (
 	"tailscale.com/tstest/integration"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport/relayporttest"
+	"github.com/mochipool/workbench/spo/internal/ports/streamport"
+	"github.com/mochipool/workbench/spo/internal/ports/streamport/streamporttest"
 )
 
 func quietLogf(string, ...any) {}
@@ -114,30 +114,30 @@ func dialerFor(t *testing.T, l *Listener, n node) *Dialer {
 
 // ---- the contract rig over real tailcat ----
 
-func realRig(reg *tailcfg.DERPRegion) func(t *testing.T) relayporttest.StreamRig {
-	var mk func(t *testing.T) relayporttest.StreamRig
-	mk = func(t *testing.T) relayporttest.StreamRig {
+func realRig(reg *tailcfg.DERPRegion) func(t *testing.T) streamporttest.StreamRig {
+	var mk func(t *testing.T) streamporttest.StreamRig
+	mk = func(t *testing.T) streamporttest.StreamRig {
 		d := newNode(t)
 		l := startListener(t, reg, d.pub)
-		return relayporttest.StreamRig{
+		return streamporttest.StreamRig{
 			Listener:    l,
 			Dialer:      dialerFor(t, l, d),
 			DialerKey:   d.pub,
 			ListenerKey: l.NodeKey(),
 			Stranger:    dialerFor(t, l, newNode(t)),
-			Empty: func(t *testing.T) (relayport.StreamListener, relayport.StreamDialer) {
+			Empty: func(t *testing.T) (streamport.StreamListener, streamport.StreamDialer) {
 				l2 := startListener(t, reg) // an empty allow-list
 				return l2, dialerFor(t, l2, newNode(t))
 			},
 			// Real tailcat's buffers cannot be limited from here (a megabyte in
 			// each direction, more as the window grows): the same suite case runs
 			// with one write larger than everything that can be buffered.
-			Bounded: func(t *testing.T, buffer int) relayporttest.StreamRig {
+			Bounded: func(t *testing.T, buffer int) streamporttest.StreamRig {
 				r := mk(t)
 				r.StallBytes = 12 << 20
 				return r
 			},
-			Cut: func(t *testing.T, after int64) relayporttest.StreamRig {
+			Cut: func(t *testing.T, after int64) streamporttest.StreamRig {
 				r := mk(t)
 				cs := &cutState{after: after, cut: make(chan struct{})}
 				r.Dialer = &cutDialer{StreamDialer: r.Dialer, cs: cs}
@@ -163,7 +163,7 @@ type cutState struct {
 	once    sync.Once
 	cut     chan struct{}
 	mu      sync.Mutex
-	streams []relayport.Stream
+	streams []streamport.Stream
 }
 
 func (c *cutState) isCut() bool {
@@ -186,18 +186,18 @@ func (c *cutState) trigger() {
 	})
 }
 
-func (c *cutState) add(s relayport.Stream) {
+func (c *cutState) add(s streamport.Stream) {
 	c.mu.Lock()
 	c.streams = append(c.streams, s)
 	c.mu.Unlock()
 }
 
 type cutDialer struct {
-	relayport.StreamDialer
+	streamport.StreamDialer
 	cs *cutState
 }
 
-func (d *cutDialer) Dial(ctx context.Context) (relayport.Stream, party.NodeKey, error) {
+func (d *cutDialer) Dial(ctx context.Context) (streamport.Stream, party.NodeKey, error) {
 	s, k, err := d.StreamDialer.Dial(ctx)
 	if err != nil {
 		return nil, k, err
@@ -207,7 +207,7 @@ func (d *cutDialer) Dial(ctx context.Context) (relayport.Stream, party.NodeKey, 
 }
 
 type cutClient struct {
-	relayport.Stream
+	streamport.Stream
 	cs *cutState
 }
 
@@ -242,11 +242,11 @@ func (c *cutClient) Read(p []byte) (int, error) {
 }
 
 type cutListener struct {
-	relayport.StreamListener
+	streamport.StreamListener
 	cs *cutState
 }
 
-func (l *cutListener) Accept(ctx context.Context) (relayport.Stream, party.NodeKey, error) {
+func (l *cutListener) Accept(ctx context.Context) (streamport.Stream, party.NodeKey, error) {
 	s, k, err := l.StreamListener.Accept(ctx)
 	if err != nil {
 		return nil, k, err
@@ -256,7 +256,7 @@ func (l *cutListener) Accept(ctx context.Context) (relayport.Stream, party.NodeK
 }
 
 type cutServer struct {
-	relayport.Stream
+	streamport.Stream
 	cs *cutState
 }
 

@@ -75,7 +75,7 @@ var (
 // NewClient checks the configuration and builds the tailcat client. It does
 // not dial.
 func NewClient(cfg ClientConfig) (*Client, error) {
-	// no tunnel library debug knob, and its global log goes nowhere (SPO-Xmailbox-SEC-085)
+	// no tunnel library debug knob, and its global log goes nowhere (SPO-Xpeerlink-SEC-085)
 	if err := tunnelenv.Prepare(); err != nil {
 		return nil, fmt.Errorf("tailcat: %w", err)
 	}

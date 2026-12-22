@@ -12,9 +12,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/relaybind"
+	"github.com/mochipool/workbench/spo/internal/domain/relaybind/relaybindtest"
 	"github.com/mochipool/workbench/spo/internal/domain/relaypeer"
 	"github.com/mochipool/workbench/spo/internal/ports"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport/relayporttest"
 )
 
 // histories is a role-history source: a key hash maps to its recorded roles.
@@ -49,7 +49,7 @@ func TestEnrollRefusesAnOwnPoolID(t *testing.T) {
 	a.init("alpha")
 	rb := b.init("beta")
 	now := a.clk.t.Unix()
-	wal := relayporttest.NewWallet(4)
+	wal := relaybindtest.NewWallet(4)
 	uc := a.enroll()
 	uc.Relay = a.relayCheck(nil)
 	uc.Relay.PoolIDs = func(context.Context) (map[[28]byte]bool, error) { return map[[28]byte]bool{wal.Key: true}, nil }
@@ -67,7 +67,7 @@ func TestEnrollRefusesAnOwnPoolID(t *testing.T) {
 	}
 }
 
-func (w *ws) bindingOf(wallet *relayporttest.Wallet, fp party.Fingerprint, from, until int64) *parties.BindingEvidence {
+func (w *ws) bindingOf(wallet *relaybindtest.Wallet, fp party.Fingerprint, from, until int64) *parties.BindingEvidence {
 	st := wallet.BindingStatement(fp, from, until, false)
 	return &parties.BindingEvidence{Statement: st.Sign1, Key: st.COSEKey}
 }
@@ -96,7 +96,7 @@ func TestEnrollWithBindingEvidence(t *testing.T) {
 	a.init("alpha")
 	rb := b.init("beta")
 	now := a.clk.t.Unix()
-	wal := relayporttest.NewWallet(4)
+	wal := relaybindtest.NewWallet(4)
 	ev := a.bindingOf(wal, rb.Fingerprint, now-60, now+30*24*3600)
 	uc := a.enroll()
 	uc.Relay = a.relayCheck(nil)
@@ -139,9 +139,9 @@ func TestEnrollRefusesBadEvidence(t *testing.T) {
 	rb := b.init("beta")
 	rc := c.init("gamma")
 	now := a.clk.t.Unix()
-	wal := relayporttest.NewWallet(4)
-	cold := relayporttest.NewWallet(5)
-	drep := relayporttest.NewWallet(6)
+	wal := relaybindtest.NewWallet(4)
+	cold := relaybindtest.NewWallet(5)
+	drep := relaybindtest.NewWallet(6)
 	hist := histories{cold.Key: {custody.RolePayment, custody.RolePoolCold}, drep.Key: {custody.RoleDRep}}
 	main := wal.BindingStatementAt(wal.EnterpriseAddress(1), rb.Fingerprint, now-60, now+3600)
 	forged := a.bindingOf(wal, rb.Fingerprint, now-60, now+3600)
@@ -206,7 +206,7 @@ func TestSetPeerRelay(t *testing.T) {
 	a.init("alpha")
 	rb := b.init("beta")
 	now := a.clk.t.Unix()
-	wal := relayporttest.NewWallet(4)
+	wal := relaybindtest.NewWallet(4)
 	uc := a.enroll()
 	uc.Relay = a.relayCheck(nil)
 	if _, err := uc.Run(ctx, parties.EnrollRequest{Document: rb.Document, Name: "beta", Roles: []party.Role{party.RoleSigner}, Confirmation: typed(rb.Fingerprint),
@@ -228,7 +228,7 @@ func TestSetPeerRelay(t *testing.T) {
 	if _, err := set.Run(ctx, "beta", typed(rb.Fingerprint), older); !errors.Is(err, relaypeer.ErrOlder) {
 		t.Fatalf("a replayed older binding: %v", err)
 	}
-	moved := a.bindingOf(relayporttest.NewWallet(7), rb.Fingerprint, now-60, now+3600)
+	moved := a.bindingOf(relaybindtest.NewWallet(7), rb.Fingerprint, now-60, now+3600)
 	if _, err := set.Run(ctx, "beta", typed(rb.Fingerprint), moved); err != nil {
 		t.Fatalf("another wallet key: %v", err)
 	}
@@ -253,7 +253,7 @@ func TestSetPeerRelayRepairsAnUnverifiedIdentity(t *testing.T) {
 	a.init("alpha")
 	rb := b.init("beta")
 	now := a.clk.t.Unix()
-	wal := relayporttest.NewWallet(4)
+	wal := relaybindtest.NewWallet(4)
 	uc := a.enroll()
 	uc.Relay = a.relayCheck(nil)
 	if _, err := uc.Run(ctx, parties.EnrollRequest{Document: rb.Document, Name: "beta", Roles: []party.Role{party.RoleSigner}, Confirmation: typed(rb.Fingerprint),
@@ -298,7 +298,7 @@ func TestSharedWalletKeyIsShownAndCapped(t *testing.T) {
 	a := newWS(t)
 	a.init("alpha")
 	now := a.clk.t.Unix()
-	wal := relayporttest.NewWallet(4)
+	wal := relaybindtest.NewWallet(4)
 	uc := a.enroll()
 	uc.Relay = a.relayCheck(nil)
 	for i := range relaypeer.MaxDevicesPerWalletKey + 1 {

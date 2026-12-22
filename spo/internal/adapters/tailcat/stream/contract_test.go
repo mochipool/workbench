@@ -3,7 +3,7 @@ package stream
 import (
 	"testing"
 
-	"github.com/mochipool/workbench/spo/internal/ports/relayport/relayporttest"
+	"github.com/mochipool/workbench/spo/internal/ports/streamport/streamporttest"
 )
 
 // The port contract suite of the relay's stream ports, against the real
@@ -11,9 +11,9 @@ import (
 // tunnel fault the suite needs, a cut, is injected by a test wrapper (see
 // cutState); everything else is the real tunnel.
 //
-// spec: SPO-Xmailbox-IF-003
-// spec: SPO-Xmailbox-IF-004
+// spec: SPO-Xpeerlink-IF-003
+// spec: SPO-Xpeerlink-IF-004
 func TestStreamContractOverTailcat(t *testing.T) {
 	reg := relayRegion(t)
-	relayporttest.RunStream(t, realRig(reg))
+	streamporttest.RunStream(t, realRig(reg))
 }

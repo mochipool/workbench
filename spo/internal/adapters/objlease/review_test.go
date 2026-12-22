@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/objstore/s3client"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
+	"github.com/mochipool/workbench/spo/internal/ports/leaseport"
 	"github.com/mochipool/workbench/spo/test/s3stand"
 )
 
@@ -69,7 +69,7 @@ func TestARemovedLeaseIsLapsed(t *testing.T) {
 				e.clock.Advance(step)
 				if renews && i%5 == 0 && held(a) {
 					err := a.Renew(ctxT(t, 5*time.Second))
-					if err != nil && !errors.Is(err, relayport.ErrAuthorityLost) {
+					if err != nil && !errors.Is(err, leaseport.ErrAuthorityLost) {
 						t.Fatalf("the holder's renewal: %v", err)
 					}
 				}
@@ -190,7 +190,7 @@ func TestA429DuringTheDrainIsSurvived(t *testing.T) {
 
 // M1. The lease reports its term.
 //
-// spec: SPO-Xobjstore-IF-102, SPO-Xmailbox-IF-031
+// spec: SPO-Xobjstore-IF-102, SPO-Xobjstore-IF-031
 func TestTheLeaseReportsItsTerm(t *testing.T) {
 	e := newEnv(t, false)
 	a, _ := e.lease(nil)
@@ -259,7 +259,7 @@ func TestAClockWithoutAMonotonicReadingNeedsAWall(t *testing.T) {
 // L4. Lose ends the lease: Until is not held, Lost is closed, a renewal is a
 // loss and sends nothing.
 //
-// spec: SPO-Xmailbox-IF-031, SPO-Xobjstore-IF-104
+// spec: SPO-Xobjstore-IF-031, SPO-Xobjstore-IF-104
 func TestLoseEndsTheLease(t *testing.T) {
 	e := newEnv(t, false)
 	initLease(t, e)
@@ -275,15 +275,15 @@ func TestLoseEndsTheLease(t *testing.T) {
 	if len(e.requests(aid)) != n {
 		t.Fatal("a renewal after Lose was sent")
 	}
-	if _, _, err := relayport.RequestContext(t.Context(), a, e.clock.Now(), time.Second); !errors.Is(err, relayport.ErrAuthorityLost) {
+	if _, _, err := leaseport.RequestContext(t.Context(), a, e.clock.Now(), time.Second); !errors.Is(err, leaseport.ErrAuthorityLost) {
 		t.Fatalf("a request after Lose: %v", err)
 	}
 }
 
-// L4. A renewal in flight when the relay declares the loss (Lose) cannot
+// L4. A renewal in flight when the holder declares the loss (Lose) cannot
 // extend the lease, even when the store confirms it afterwards.
 //
-// spec: SPO-Xmailbox-IF-031, SPO-Xobjstore-IF-104
+// spec: SPO-Xobjstore-IF-031, SPO-Xobjstore-IF-104
 func TestARenewalAbandonedByLoseDoesNotExtendTheLease(t *testing.T) {
 	e := newInitEnv(t, false)
 	a, _ := e.lease(nil)
@@ -307,7 +307,7 @@ func TestARenewalAbandonedByLoseDoesNotExtendTheLease(t *testing.T) {
 // L4. A lease lost (Lose) while its Acquire still waits never holds: its take
 // is not confirmed, and Acquire returns the loss.
 //
-// spec: SPO-Xmailbox-IF-031, SPO-Xobjstore-IF-103
+// spec: SPO-Xobjstore-IF-031, SPO-Xobjstore-IF-103
 func TestALeaseLostWhileWaitingNeverHolds(t *testing.T) {
 	e := newInitEnv(t, false)
 	a, _ := e.lease(nil)
@@ -447,7 +447,7 @@ func TestInit(t *testing.T) {
 }
 
 // PRE-102. The refusal of an unreadable object tells the operator to
-// overwrite it with a released record with the store tool, never to remove
+// overwrite it with a released record, never to remove
 // it (a removed object is lapsed, and the wait would be spent for nothing).
 //
 // spec: SPO-Xobjstore-PRE-102
@@ -456,7 +456,7 @@ func TestTheRefusalSaysOverwriteNotRemove(t *testing.T) {
 	e.srv.AdminPutVersion(workBucket, leaseKey, []byte("hello\n"))
 	l, _ := e.lease(nil)
 	err := l.Acquire(ctxT(t, 5*time.Second))
-	if !errors.Is(err, ErrUnreadable) || !strings.Contains(err.Error(), "overwrite "+leaseKey+" with a released record with the store tool") || strings.Contains(err.Error(), "before removing") {
+	if !errors.Is(err, ErrUnreadable) || !strings.Contains(err.Error(), "overwrite "+leaseKey+" with a released record") || strings.Contains(err.Error(), "before removing") {
 		t.Fatalf("the refusal: %v", err)
 	}
 }

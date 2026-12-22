@@ -13,7 +13,7 @@ import (
 // print the address, with the pre-shared key, to the standard error), before
 // any key is read or the network is touched; the error names the variable.
 //
-// spec: SPO-Xmailbox-SEC-085
+// spec: SPO-Xpeerlink-SEC-085
 func TestATunnelDebugVariableRefusesTheRelayAndTheDialer(t *testing.T) {
 	for _, name := range []string{"TS_DEBUG_ADDR", "TS_DEBUG_USE_DERP_HTTP", "TS_DEBUG_SOMETHING_NEW"} {
 		t.Run(name, func(t *testing.T) {
@@ -50,7 +50,7 @@ func TestAZeroNodeKeyIsRefusedNotAPanic(t *testing.T) {
 // A start discards the global log: the tunnel library's own log.Printf lines
 // never reach the standard error.
 //
-// spec: SPO-Xmailbox-SEC-085
+// spec: SPO-Xpeerlink-SEC-085
 func TestATunnelStartDiscardsTheGlobalLog(t *testing.T) {
 	saved := log.Writer()
 	t.Cleanup(func() { log.SetOutput(saved) })

@@ -173,14 +173,14 @@ func (c RelayCheck) CheckRotationBinding(ctx context.Context, store ports.NamedS
 	return &got.Relay, viewOf(got, shared), nil
 }
 
-// SetPeerRelay replaces or clears the relay identity of an enrolled party
-// (`party relay peer NAME --binding FILE | --clear`). Run compares the
+// SetPeerRelay replaces or clears the wallet binding of an enrolled party. No
+// command reaches it since ADR 0016 removed `party relay peer`; it is the use
+// case a command that renews a peer's wallet proof needs. Run compares the
 // confirmation it is given with the party's fingerprint. To record a binding
 // the command passes the first four groups the operator typed, as enrollment
 // does: the binding never replaces them (SPO-Xparty-PR-007). To clear, the
 // command asks a yes or no question and passes the groups itself: clearing
-// grants nothing and only stops delivery over a relay, so no typed groups are
-// asked for it.
+// grants nothing, so no typed groups are asked for it.
 type SetPeerRelay struct {
 	Store    ports.NamedStore
 	Registry ports.PartyReader

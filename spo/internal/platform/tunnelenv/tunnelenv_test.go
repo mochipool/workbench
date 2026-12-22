@@ -11,7 +11,7 @@ import (
 // Any variable of the debug prefix refuses the start and is named; its value is
 // never shown. Other variables, and one that only resembles the prefix, pass.
 //
-// spec: SPO-Xmailbox-SEC-085
+// spec: SPO-Xpeerlink-SEC-085
 func TestADebugVariableOfTheTunnelLibraryRefusesTheStart(t *testing.T) {
 	saved := environ
 	t.Cleanup(func() { environ = saved })
@@ -45,7 +45,7 @@ func TestADebugVariableOfTheTunnelLibraryRefusesTheStart(t *testing.T) {
 // library prints with log.Printf (as it does for TS_DEBUG_ADDR) never reaches
 // the standard error.
 //
-// spec: SPO-Xmailbox-SEC-085
+// spec: SPO-Xpeerlink-SEC-085
 func TestAStartDiscardsTheGlobalLog(t *testing.T) {
 	saved, savedW := environ, log.Writer()
 	t.Cleanup(func() { environ = saved; log.SetOutput(savedW) })

@@ -10,14 +10,14 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/relaybind"
+	"github.com/mochipool/workbench/spo/internal/domain/relaybind/relaybindtest"
 	"github.com/mochipool/workbench/spo/internal/domain/relaypeer"
 	"github.com/mochipool/workbench/spo/internal/ports"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport/relayporttest"
 )
 
 func withRelay(t testing.TB, p party.Party, w byte) party.Party {
 	t.Helper()
-	st := relayporttest.NewWallet(w).BindingStatement(p.Fingerprint, t0.Unix()-60, t0.Unix()+30*24*3600, false)
+	st := relaybindtest.NewWallet(w).BindingStatement(p.Fingerprint, t0.Unix()-60, t0.Unix()+30*24*3600, false)
 	ev, err := relaypeer.Verify(st.Sign1, st.COSEKey, p.Fingerprint, t0.Unix(), relaybind.DefaultPolicy(), relaypeer.NetworkAny)
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +111,7 @@ func TestSetRelay(t *testing.T) {
 // another than the record's fingerprint, a field the evidence does not say,
 // hex that is not canonical, a key the decoder does not know, refuses the whole
 // registry as corrupt. (Evidence that is intact as a record but no longer
-// verifies is TestUnverifiableRelayIdentityLoadsWithoutARoute.)
+// verifies is TestUnverifiableRelayIdentityLoadsMarked.)
 //
 // spec: SPO-Xparty-OUT-007
 func TestTamperedRelayIdentityIsCorrupt(t *testing.T) {
@@ -222,11 +222,7 @@ func FuzzLoad(f *testing.F) {
 			if p.Identity.Fingerprint() != p.Fingerprint {
 				t.Fatal("a fingerprint that does not match the keys loaded")
 			}
-			if p.Relay != nil && p.Relay.Unverified != "" {
-				if _, _, ok := relaypeer.Route(p); ok {
-					t.Fatal("an unverifiable relay identity routes")
-				}
-			} else if p.Relay != nil {
+			if p.Relay != nil && p.Relay.Unverified == "" {
 				if err := relaypeer.Reverify(*p.Relay, p.Fingerprint); err != nil {
 					t.Fatalf("a relay identity that does not verify loaded: %v", err)
 				}

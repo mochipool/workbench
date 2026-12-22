@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/objstore/s3client"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
+	"github.com/mochipool/workbench/spo/internal/ports/leaseport"
 	"github.com/mochipool/workbench/spo/test/s3stand"
 )
 
@@ -133,7 +133,7 @@ func slowDown(op string) s3stand.Fault {
 
 func wantPending(t *testing.T, l *Lease, err error, what string) {
 	t.Helper()
-	if err == nil || errors.Is(err, relayport.ErrAuthorityLost) || !held(l) || isClosed(l.Lost()) {
+	if err == nil || errors.Is(err, leaseport.ErrAuthorityLost) || !held(l) || isClosed(l.Lost()) {
 		t.Fatalf("%s: %v, held %v; want a failed renewal that leaves the lease held", what, err, held(l))
 	}
 }

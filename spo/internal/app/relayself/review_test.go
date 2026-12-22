@@ -1,105 +1,68 @@
 package relayself_test
 
 import (
+	"bytes"
+	"strconv"
 	"testing"
-	"time"
 
-	"github.com/mochipool/workbench/spo/internal/app/relaybinding"
-	"github.com/mochipool/workbench/spo/internal/app/relayself"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/relaybind"
+	"github.com/mochipool/workbench/spo/internal/domain/relaybind/relaybindtest"
 	"github.com/mochipool/workbench/spo/internal/ports"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport/relayporttest"
 )
 
-func putRecord(t *testing.T, r *rig, st relayself.State) {
-	t.Helper()
-	b, err := relayself.Encode(st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := r.store.Update(ctx, func(w ports.NamedWriter) error {
-		return w.Put(ports.NamedRef{Name: "self", Kind: ports.RelayOwn}, b)
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
+var own = ports.NamedRef{Name: "self", Kind: ports.RelayOwn}
 
-// A revoke of every device of the key is owed for the longest a binding signed
-// by its not-before can live, not only until this device's binding ends: the
-// key's other devices may hold bindings that end later.
+// A record of an earlier version: the revokes it kept for its relays are accepted
+// unread, whatever they hold, and the next write drops them; the latest revoke
+// not-before of this device is kept, and the next binding is later than it.
 //
-// spec: SPO-Xmailbox-OUT-098
-func TestRevokeAllIsOwedForTheMaximumLifetime(t *testing.T) {
+// spec: SPO-Xparty-INV-043, SPO-Xrelaybind-PRE-059
+func TestRecordOfTheRelayVersionLoads(t *testing.T) {
 	r := newRig(t)
-	if _, err := r.svc.Bind(ctx, r.key, 2*24*time.Hour); err != nil {
-		t.Fatal(err)
-	}
+	self := relaybindtest.Device(r.dev)
 	nb := r.clk.Now().Unix()
-	got, err := r.svc.RevokeWallet(ctx, r.key, relaybinding.RevokeTarget{All: true})
-	if err != nil {
+	old := []byte(`{"v":1,"revokes":[{"kind":"wallet","until":1800000100,"statement":"00","cose_key":"00","recorded_at":["home"]},{"kind":"device","until":5}],` +
+		`"not_before":[{"device":"` + hexFP(self) + `","at":` + strconv.FormatInt(nb, 10) + `}]}`)
+	if err := r.store.Update(ctx, func(w ports.NamedWriter) error { return w.Put(own, old) }); err != nil {
 		t.Fatal(err)
 	}
-	if want := nb + relaybind.MaxLifetimeSeconds; got.Until != want {
-		t.Fatalf("a --all revoke is owed until %d, want %d (not-before plus the maximum lifetime)", got.Until, want)
+	if st := r.state(); st.NotBefore[self] != nb {
+		t.Fatalf("the not-before of this device: %+v", st)
 	}
-}
-
-// This device's own not-before is never evicted nor lowered when the table of
-// not-befores is full: otherwise the next binding would be signed before its own
-// tombstone.
-//
-// spec: SPO-Xmailbox-OUT-098
-func TestOwnNotBeforeIsNeverEvicted(t *testing.T) {
-	r := newRig(t)
-	self := relayporttest.Device(r.dev)
-	nb := map[party.Fingerprint]int64{self: 1000} // the oldest of all
-	for i := range relayself.MaxNotBefores - 1 {
-		nb[relayporttest.Device(byte(100+i))] = 2000 + int64(i)
-	}
-	putRecord(t, r, relayself.State{NotBefore: nb})
-	if _, err := r.svc.RevokeWallet(ctx, r.key, relaybinding.RevokeTarget{Device: relayporttest.Device(250)}); err != nil {
-		t.Fatal(err)
-	}
-	st := r.state()
-	if got, ok := st.NotBefore[self]; !ok || got != 1000 {
-		t.Fatalf("this device's not-before is %d (kept %v) after a revoke of another device at the bound", got, ok)
-	}
-	if len(st.NotBefore) > relayself.MaxNotBefores {
-		t.Fatalf("%d not-befores", len(st.NotBefore))
-	}
-	// the next binding is later than the tombstone this device keeps
 	res, err := r.svc.Bind(ctx, r.key, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Binding.From <= 1000 {
-		t.Fatalf("a binding from %d not after the own not-before", res.Binding.From)
+	if res.Binding.From <= nb {
+		t.Fatalf("a binding from %d not after the not-before %d", res.Binding.From, nb)
+	}
+	var raw []byte
+	if err := r.store.View(ctx, func(rd ports.NamedReader) error { var err error; raw, err = rd.Get(own); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte("revokes")) || !bytes.Contains(raw, []byte("not_before")) {
+		t.Fatalf("the record after a write: %s", raw)
 	}
 }
 
-// A record whose binding is another device's (the device rotated before this
-// version cleared it) does not make the revokes unreadable: the binding is
-// dropped with a notice, the revokes stay. A binding that does not verify for
-// the device it names is still a corrupt record.
+// A record whose binding is another device's (from before a rotation) is not
+// this device's binding: it is reported and dropped at the next write.
 //
-// spec: SPO-Xmailbox-OUT-097
+// spec: SPO-Xrelaybind-OUT-097
 func TestForeignBindingIsDroppedWithANotice(t *testing.T) {
 	r := newRig(t)
 	if _, err := r.svc.Bind(ctx, r.key, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.svc.RevokeWallet(ctx, r.key, relaybinding.RevokeTarget{Device: relayporttest.Device(4)}); err != nil {
+	other := r.service(r.store)
+	other.Device = relaybindtest.Device(2)
+	s, err := other.Status(ctx)
+	if err != nil || s.Binding != nil || s.Foreign == nil || s.Foreign.Device != relaybindtest.Device(r.dev) {
+		t.Fatalf("status %+v %v", s, err)
+	}
+	if _, err := other.Bind(ctx, r.key, 0); err != nil {
 		t.Fatal(err)
 	}
-	other := r.service(r.store)
-	other.Device = relayporttest.Device(2)
-	st, err := other.Load(ctx)
-	if err != nil {
-		t.Fatalf("a record holding another device's binding: %v", err)
+	if s, err := other.Status(ctx); err != nil || s.Binding == nil || s.Foreign != nil {
+		t.Fatalf("status after a bind %+v %v", s, err)
 	}
-	if st.Binding != nil || len(st.Revokes) != 1 {
-		t.Fatalf("binding %+v, %d revokes", st.Binding, len(st.Revokes))
-	}
-	foreignStatus(t, other, relayporttest.Device(r.dev))
 }

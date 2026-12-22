@@ -9,7 +9,7 @@ import (
 )
 
 // AWS Signature Version 4. The algorithm lives in platform/sigv4, which the
-// narrow S3 client of the relay shares (ADR 0015 work package 2); this file
+// narrow S3 client shares (ADR 0015 work package 2); this file
 // only lends it the secret from its guarded buffer for the one HMAC that
 // needs it.
 

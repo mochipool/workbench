@@ -1,19 +1,15 @@
 // Package relaybinding is the use case that signs the statements of ADR 0014
-// with a wallet key or with the device key: the relay binding, the
-// wallet-signed revoke and the device-signed revoke (work package 3, software
-// keys; the hardware path is work package 4 and answers
-// ports.ErrRelayStatementUnsupported).
+// with a wallet key: the binding of a device and the wallet-signed revoke
+// (software keys; a hardware signer answers ports.ErrRelayStatementUnsupported).
 //
 // Nothing here stores anything and nothing sleeps. A caller that goes on to use
-// the results must persist, per relay and device, the binding it holds (the
-// statement bytes and the COSE key), its pending revokes (kept until the revoked
-// binding's `until`, ADR 0014 decision 8) and the latest tombstone not-before it
-// holds for the device (the `lastNotBefore` of SignBinding).
+// the results must persist, per device, the binding it holds (the statement bytes
+// and the COSE key) and the latest tombstone not-before it holds for the device
+// (the `lastNotBefore` of SignBinding).
 //
 // What a signer returns is never trusted. Every result is parsed with
 // relaybind.ParseStatement and verified with relaybind.VerifyBinding or
-// VerifyRevoke (the device-signed revoke with VerifyDeviceRevoke), and then
-// compared with the statement that was asked for; a signer that returns
+// VerifyRevoke, and then compared with the statement that was asked for; a signer that returns
 // anything else is an error and nothing is returned (SPO-Xrelaybind-SEC-014 and
 // SEC-015).
 package relaybinding
@@ -33,7 +29,6 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/relaybind"
 	"github.com/mochipool/workbench/spo/internal/domain/relaywallet"
 	"github.com/mochipool/workbench/spo/internal/ports"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
 )
 
 // The refusals of the use case. A key whose role is refused is
@@ -118,7 +113,7 @@ type Service struct {
 
 // AllowingUnknownHistory is s with the pass-through for a key of no known role
 // history. Reserved for device-only hardware keys (work package 4); no
-// production code calls it (SPO-Xmailbox-SEC-074).
+// production code calls it (SPO-Xrelaybind-SEC-074).
 func (s Service) AllowingUnknownHistory() Service {
 	s.allowUnknownHistory = true
 	return s
@@ -153,16 +148,6 @@ type RevokeResult struct {
 	Revoke      relaybind.Revoke
 	StatementID [32]byte
 	FullHash    [32]byte
-}
-
-// DeviceRevokeResult is a device-signed revoke that verified: what the Revoke
-// frame carries (ADR 0014 decision 7).
-type DeviceRevokeResult struct {
-	Device    party.Fingerprint
-	NotBefore int64
-	Ed25519   party.Ed25519Public
-	X25519    party.X25519Public
-	Signature [64]byte
 }
 
 func (s Service) policy() (relaybind.Policy, error) {
@@ -380,47 +365,6 @@ func (s Service) SignWalletRevoke(ctx context.Context, key relaywallet.WalletKey
 		StatementID: vr.StatementID(),
 		FullHash:    vr.FullHash(),
 	}, nil
-}
-
-// SignDeviceRevoke has the local identity sign its own revoke through the typed
-// method (it signs only the labelled array of its own fingerprint and the
-// not-before) and verifies the signature as the relay does. The not-before
-// follows the rules of a wallet-signed one.
-//
-// spec: SPO-Xrelaybind-IF-003, SPO-Xrelaybind-SEC-015
-func (s Service) SignDeviceRevoke(_ context.Context, dev relayport.DeviceRevokeSigner, notBefore int64) (DeviceRevokeResult, error) {
-	pol, err := s.policy()
-	if err != nil {
-		return DeviceRevokeResult{}, err
-	}
-	if dev == nil {
-		return DeviceRevokeResult{}, errors.New("relaybinding: no device identity")
-	}
-	now, err := s.now()
-	if err != nil {
-		return DeviceRevokeResult{}, err
-	}
-	if notBefore < 0 || notBefore > relaybind.MaxTime {
-		return DeviceRevokeResult{}, fmt.Errorf("%w: %w: not-before %d is not 0 to %d", ErrPolicy, relaybind.ErrRange, notBefore, relaybind.MaxTime)
-	}
-	if notBefore-pol.Skew > now {
-		return DeviceRevokeResult{}, fmt.Errorf("%w: %w: not-before %d, the clock says %d", ErrPolicy, relaybind.ErrRevokeFuture, notBefore, now)
-	}
-	id := dev.Identity()
-	// the signer has no clock: the bound is the one this use case just checked
-	sig, err := dev.SignRelayDeviceRevoke(notBefore, now+pol.Skew)
-	if err != nil {
-		return DeviceRevokeResult{}, fmt.Errorf("%w: %w", ErrSigner, err)
-	}
-	verified, err := relaybind.VerifyDeviceRevoke(id.Ed25519, id.X25519, notBefore, sig, now, pol)
-	if err != nil {
-		return DeviceRevokeResult{}, selfVerifyf("%w", err)
-	}
-	got := verified.Device()
-	if got != id.Fingerprint() {
-		return DeviceRevokeResult{}, selfVerifyf("the revoked device is not this identity")
-	}
-	return DeviceRevokeResult{Device: got, NotBefore: notBefore, Ed25519: id.Ed25519, X25519: id.X25519, Signature: sig}, nil
 }
 
 // parse reads what a signer returned with the strict parsers.

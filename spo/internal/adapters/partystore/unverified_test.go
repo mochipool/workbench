@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/relaypeer"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -21,13 +20,13 @@ func flipLastHex(s string) string {
 
 // A relay identity whose evidence no longer verifies (a signature that fails, a
 // statement the parser of this version refuses) does not lock the registry: the
-// party loads without a route and with the reason, the other parties load, and
+// party loads with the reason, the other parties load, and
 // the stored bytes are kept as they are through other writes, so nothing strips
 // a binding without the operator. A record that says something its evidence
 // does not (structure) is still refused.
 //
 // spec: SPO-Xparty-OUT-007
-func TestUnverifiableRelayIdentityLoadsWithoutARoute(t *testing.T) {
+func TestUnverifiableRelayIdentityLoadsMarked(t *testing.T) {
 	ctx := context.Background()
 	a := withRelay(t, mkParty(1, "alice"), 1)
 	b := mkParty(3, "bob")
@@ -52,9 +51,6 @@ func TestUnverifiableRelayIdentityLoadsWithoutARoute(t *testing.T) {
 		}
 		if ps[0].Relay == nil || ps[0].Relay.Unverified == "" {
 			t.Fatalf("%s: alice's relay identity is not marked: %+v", name, ps[0].Relay)
-		}
-		if _, _, ok := relaypeer.Route(ps[0]); ok {
-			t.Fatalf("%s: an unverifiable relay identity routes", name)
 		}
 		// another write keeps alice's stored bytes exactly
 		if err := s.Update(ctx, func(w ports.NamedWriter) error {

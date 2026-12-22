@@ -133,26 +133,20 @@ var (
 	// return it (SPO-Xparty-INV-040).
 	ErrRefusedByTransport = errors.New("the transport refused the envelope")
 	// ErrIdentityRefused: the transport refuses THIS device's identity, whatever
-	// the envelope: the relay answered `binding` (the binding is invalid, expired
-	// or revoked: a new one must be signed) or `not_allowed` (the relay's
-	// operator does not allow the wallet key), or the binding the client holds
-	// has ended by its own clock. Every other item would get the same answer, so
+	// the envelope. Every other item would get the same answer, so
 	// Outbox.Flush tries no further item in that run and returns it, and the
-	// caller tells the operator the remedy (SPO-Xmailbox-OUT-099). The mailbox
-	// client backs off on its own until it is given a new binding.
+	// caller tells the operator the remedy (SPO-Xpeerlink-OUT-099). No
+	// transport of the module answers it today.
 	ErrIdentityRefused = errors.New("the transport refuses this device's identity")
 )
 
 // EnvelopeSender sends one sealed envelope to a party. It sees ciphertext
 // only and holds no application state (SPO-Xparty-SEC-003). A nil error means
 // the transport took the envelope, not that the party accepted it, and not that
-// the party has it. For a store-and-forward transport (the mailbox client) it
-// means the relay stored it (stored or duplicate). A reply that the relay later
-// loses is recovered only while the coordinator keeps running its pump and the
+// the party has it. A reply that is lost on the way is recovered only while the coordinator keeps running its pump and the
 // request has not expired: the pump puts the unanswered request again and the
-// signer answers it again from its stored response (SPO-Xparty-INV-017). That
-// is the same as the direct tailcat transport's "the write succeeded and the
-// peer lost it": no transport reports delivery.
+// signer answers it again from its stored response (SPO-Xparty-INV-017). No
+// transport reports delivery.
 type EnvelopeSender interface {
 	Send(ctx context.Context, to party.Fingerprint, envelope []byte) error
 }
@@ -161,8 +155,7 @@ type EnvelopeSender interface {
 // available or ctx ends, and returns ctx's error then. Delivery order is not
 // specified. Delivery is at least once for a receiver that keeps what it
 // delivered until it is acknowledged (EnvelopeAcker): an envelope that was
-// delivered and not acked may be delivered again, in the same session by the
-// mailbox client (a later fetch lists it again), and after a restart by the file
+// delivered and not acked may be delivered again, after a restart by the file
 // bag (which does not repeat it within one Bag's lifetime). A receiver that is
 // not an acker (the tailcat server and client) delivers each frame it read once;
 // the same bytes arrive again only when the peer sends them again. The caller
@@ -177,21 +170,18 @@ type EnvelopeReceiver interface {
 // EnvelopeAcker is an EnvelopeReceiver that keeps what it delivered until the
 // caller has handled it: the file bag marks a file read only after Ack, so a
 // crash between delivery and handling delivers it again (the replay log makes
-// that harmless), and the mailbox client's relay deletes an entry only after
-// Ack, so an envelope that is not acked comes again by a later fetch in the same
-// session. Delivery is therefore at least once, never exactly once. Ack marks
+// that harmless). Delivery is therefore at least once, never exactly once. Ack marks
 // the envelope returned by the last Receive. A failed Ack leaves the envelope
-// waiting: the next Ack of the mailbox client names it again together with the
-// next envelope (SPO-Xmailbox-OUT-037).
+// waiting.
 type EnvelopeAcker interface {
 	EnvelopeReceiver
 	Ack() error
 }
 
 // EnvelopeContextAcker is an EnvelopeAcker whose acknowledgement can be bounded
-// by the caller's context: Ack() has none, and a relay that does not answer would
-// cost the client's own timeout. Pump uses AckContext when the receiver has it
-// (SPO-Xmailbox-OUT-047).
+// by the caller's context: Ack() has none, and a peer that does not answer would
+// cost the transport's own timeout. Pump uses AckContext when the receiver has it
+// (SPO-Xpeerlink-OUT-047).
 type EnvelopeContextAcker interface {
 	EnvelopeAcker
 	AckContext(ctx context.Context) error
@@ -376,26 +366,29 @@ const (
 	MultisigCollection Kind = "multisig.collection"
 )
 
-// RelayOwn is this device's relay state (ADR 0014 work package 8,
-// SPO-Xmailbox-OUT-097): its binding, a prepared request of an external wallet,
-// its pending revokes and the latest revoke not-before per device. One JSON
-// record, so a change commits atomically. Nothing secret is in it.
+// RelayOwn is this device's own wallet proof (ADR 0014 decision 3): its binding
+// to a wallet key and a prepared request of an external wallet. One JSON record,
+// so a change commits atomically. Nothing secret is in it.
 const RelayOwn Kind = "relay.own"
 
-// RelayList is the relays this device uses (ADR 0014 work package 10,
-// SPO-Xmailbox-IF-025): the name, the pinned relay node key and the port of
-// each, in one strict JSON record. RelayAddr is the address of one relay (it
-// holds the relay's pre-shared key), a secret record named after the relay.
+// The kinds of the relay client that ADR 0016 removed: the list of relays and
+// the address of one relay (a secret: it holds a pre-shared key). A workspace
+// written by an earlier version may hold them, so they stay known: the store
+// opens, lists, verifies and exports their records as they are. No
+// command reads or writes one (SPO-Xparty-INV-043).
 const (
-	RelayList Kind = "relay.list"
-	RelayAddr Kind = "relay.addr"
+	RetiredRelayList Kind = "relay.list"
+	RetiredRelayAddr Kind = "relay.addr"
 )
 
+// Retired reports whether k is a kind of a removed feature.
+func (k Kind) Retired() bool { return k == RetiredRelayList || k == RetiredRelayAddr }
+
 func init() {
-	for _, k := range []Kind{MultisigCoordinator, MultisigSigner, MultisigOutbox, MultisigEvents, MultisigCollection, MultisigSubmitted, RelayOwn, RelayList} {
+	for _, k := range []Kind{MultisigCoordinator, MultisigSigner, MultisigOutbox, MultisigEvents, MultisigCollection, MultisigSubmitted, RelayOwn, RetiredRelayList} {
 		kinds[k] = kindInfo{}
 	}
-	kinds[RelayAddr] = kindInfo{secret: true}
+	kinds[RetiredRelayAddr] = kindInfo{secret: true}
 }
 
 // ApprovalGate asks the operator to authenticate again before a key signs

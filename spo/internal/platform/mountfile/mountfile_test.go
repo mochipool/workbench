@@ -295,7 +295,7 @@ func TestAnAncestorOthersCanWriteIsRefused(t *testing.T) {
 // the group read bit counts only for the process's effective group, not for a
 // supplementary one.
 //
-// spec: SPO-Xmailbox-SEC-077, SPO-Xobjstore-SEC-302
+// spec: SPO-Xobjstore-SEC-302
 func TestARootKeyMustBeASecretVolume(t *testing.T) {
 	asRoot(t, true)
 	dir := t.TempDir()

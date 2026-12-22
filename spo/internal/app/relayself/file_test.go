@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/app/relayself"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport/relayporttest"
+	"github.com/mochipool/workbench/spo/internal/domain/relaybind/relaybindtest"
 )
 
 // The binding file round-trips and is read strictly: oversize, duplicate or
@@ -16,7 +16,7 @@ import (
 //
 // spec: SPO-Xparty-IF-009
 func TestBindingFile(t *testing.T) {
-	st := relayporttest.NewWallet(1).BindingStatement(relayporttest.Device(1), 1, 3601, false)
+	st := relaybindtest.NewWallet(1).BindingStatement(relaybindtest.Device(1), 1, 3601, false)
 	b, err := relayself.EncodeBindingFile(st.Sign1, st.COSEKey)
 	if err != nil {
 		t.Fatal(err)
@@ -51,9 +51,9 @@ func TestBindingFile(t *testing.T) {
 // reviewer's inputs, a key repeated in other cases (the last would win) and a
 // key in upper case, are refused.
 //
-// spec: SPO-Xparty-IF-009, SPO-Xmailbox-OUT-097
+// spec: SPO-Xparty-IF-009, SPO-Xrelaybind-OUT-097
 func TestStrictReadersCompareKeysExactly(t *testing.T) {
-	st := relayporttest.NewWallet(1).BindingStatement(relayporttest.Device(1), 1, 3601, false)
+	st := relaybindtest.NewWallet(1).BindingStatement(relaybindtest.Device(1), 1, 3601, false)
 	b, _ := relayself.EncodeBindingFile(st.Sign1, st.COSEKey)
 	for name, in := range map[string]string{
 		"three spellings": strings.Replace(string(b), `"statement":`, `"statement":"aa","Statement":"bb","ſtatement":`, 1),
@@ -69,14 +69,14 @@ func TestStrictReadersCompareKeysExactly(t *testing.T) {
 		"long s":         `{"v":1,"not_before":[{"device":"` + strings.Repeat("00", 20) + `","at":1,"At":2}]}`,
 		"capital nested": `{"v":1,"not_before":[{"Device":"` + strings.Repeat("00", 20) + `","at":1}]}`,
 	} {
-		if _, err := relayself.Decode([]byte(in), relayporttest.Device(1)); !errors.Is(err, relayself.ErrCorrupt) {
+		if _, err := relayself.Decode([]byte(in), relaybindtest.Device(1)); !errors.Is(err, relayself.ErrCorrupt) {
 			t.Errorf("own record, %s: %v", name, err)
 		}
 	}
 }
 
 func FuzzDecodeBindingFile(f *testing.F) {
-	st := relayporttest.NewWallet(1).BindingStatement(relayporttest.Device(1), 1, 3601, false)
+	st := relaybindtest.NewWallet(1).BindingStatement(relaybindtest.Device(1), 1, 3601, false)
 	b, _ := relayself.EncodeBindingFile(st.Sign1, st.COSEKey)
 	f.Add(b)
 	f.Add([]byte(`{"v":1,"statement":"00","cose_key":"00"}`))

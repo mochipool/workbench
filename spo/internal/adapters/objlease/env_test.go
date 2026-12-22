@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/objstore/s3client"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport/relayporttest"
+	"github.com/mochipool/workbench/spo/internal/ports/leaseport/leaseporttest"
 	"github.com/mochipool/workbench/spo/test/s3stand"
 )
 
@@ -39,14 +39,14 @@ type env struct {
 	t      *testing.T
 	srv    *s3stand.Server
 	bucket *s3stand.Bucket
-	clock  *relayporttest.ManualClock
+	clock  *leaseporttest.ManualClock
 	n      int
 	onRead atomic.Pointer[func()] // run when response bytes arrive (the late answers)
 }
 
 func newEnv(t *testing.T, opaque bool) *env {
 	t.Helper()
-	e := &env{t: t, srv: s3stand.NewPlain(), clock: relayporttest.NewManualClock(relayporttest.RegT0)}
+	e := &env{t: t, srv: s3stand.NewPlain(), clock: leaseporttest.NewManualClock(leaseporttest.RegT0)}
 	t.Cleanup(e.srv.Close)
 	e.bucket = e.srv.AddBucket(&s3stand.Bucket{Name: workBucket, RequireConditionalPut: true, OpaqueETag: opaque})
 	t.Cleanup(func() {

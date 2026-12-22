@@ -19,8 +19,8 @@ const KeyLen = 32
 
 // SecretReader hands the bytes of a secret to use, which must not keep them. A
 // platform/secret Buffer's Use method is one, so the wiring passes `buf.Use`
-// and this package never imports the secret buffers: the relay binary must not
-// link them (ADR 0013 decision 1, SPO-Xmailbox-SEC-009). tailcat itself keeps
+// and this package never imports the secret buffers: a transport must not
+// link them (ADR 0013 decision 1, SPO-Xpeerlink-SEC-009). tailcat itself keeps
 // ordinary heap copies of the node key and the pre-shared key that cannot be
 // wiped; this is only about how the keys reach it.
 type SecretReader func(use func(raw []byte) error) error

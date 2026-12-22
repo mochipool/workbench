@@ -202,7 +202,7 @@ func readSmallFile(path string, limit int64, secretFile bool) ([]byte, error) {
 }
 
 // readToken reads a web identity token file by platform/mountfile's Token rule,
-// the rule the relay reads its own token by: as kubelet projects it (a link
+// the rule of platform/mountfile: as kubelet projects it (a link
 // "token -> ..data/token" into the timestamped directory, mode 0644 or 0640,
 // owned by root), or a plain file; owned by root or this process's user, not
 // writable by group or others, every directory on its path (and those links

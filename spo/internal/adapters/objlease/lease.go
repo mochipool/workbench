@@ -1,5 +1,5 @@
-// Package objlease is the relay's lease in the object store (ADR 0015 decision
-// 5, work package 6): relayport.Lease over the narrow S3 client, on one object,
+// Package objlease is the single-writer lease in an object store (ADR 0015 decision
+// 5, work package 6): leaseport.Lease over the narrow S3 client, on one object,
 // relays/<node key>/lease, in the working bucket (decision 3).
 //
 // # The object
@@ -38,7 +38,7 @@
 //     starts, the process holds nothing. A release whose outcome is unknown is
 //     read back once; unless the read-back shows the released record, the
 //     lease lapses.
-//   - Lose ends the lease on this side without a request (the relay declared
+//   - Lose ends the lease on this side without a request (the holder declared
 //     the loss itself).
 //   - Outcomes, by the client's rule (SPO-Xobjstore-PRE-003): success; an
 //     outcome that is unknown is read back, and only equal bytes are success
@@ -121,7 +121,7 @@
 //     store, if at all, within the drain period after the take (the drain does
 //     not fence; ADR 0015 "What is not confirmed").
 //
-// "Hold" here is the lease's own view (Until); the relay host stops serving a
+// "Hold" here is the lease's own view (Until); a holder stops writing a
 // little earlier (its guard), which only widens the margin.
 package objlease
 
@@ -139,7 +139,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/objstore/s3client"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
+	"github.com/mochipool/workbench/spo/internal/ports/leaseport"
 )
 
 // Store is what the lease needs of the working bucket's client;
@@ -183,7 +183,7 @@ func (t Times) Term() time.Duration { return t.Duration - t.Margin }
 func (t Times) TakeAfter() time.Duration { return t.Duration + t.Margin }
 
 // RenewEvery is the interval of the renewals during the drain, a quarter of
-// the term; the relay host renews at the same interval.
+// the term; the holder renews at the same interval.
 func (t Times) RenewEvery() time.Duration { return t.Term() / 4 }
 
 func (t Times) check() error {
@@ -213,21 +213,21 @@ const MaxResends = 2
 var (
 	// ErrInvalidConfig is a configuration New refuses.
 	ErrInvalidConfig = errors.New("invalid lease configuration")
-	// ErrForeignLease is a lease object that names another relay's node key:
+	// ErrForeignLease is a lease object that names another identity's node key:
 	// the store or the prefix is not this identity's, and the start is refused.
-	ErrForeignLease = errors.New("the lease object names another relay's node key")
+	ErrForeignLease = errors.New("the lease object names another identity's node key")
 )
 
-// Config is a lease of one relay identity.
+// Config is a lease of one identity.
 type Config struct {
 	// Store is the client of the working bucket.
 	Store Store
-	// NodeKey is the relay's node public key, 64 lower-case hex; the object is
+	// NodeKey is the node public key of the identity, 64 lower-case hex; the object is
 	// Key(NodeKey).
 	NodeKey string
 	// Clock is the lease clock: time.Now's monotonic reading in production
 	// (systemclock), a manual clock in tests.
-	Clock relayport.Clock
+	Clock leaseport.Clock
 	// Wall is the wall clock the holder also checks its lease against (a
 	// paused process whose monotonic clock stopped). Nil is Clock's reading
 	// without its monotonic part, and then Clock must carry a monotonic reading
@@ -239,21 +239,21 @@ type Config struct {
 	// Tick is DefaultTick when zero; at most a second.
 	Tick time.Duration
 	// Logf, when set, takes the lease's notes for the operator log: a record
-	// whose duration or margin exceed this relay's own, an absent object.
+	// whose duration or margin exceed this process's own, an absent object.
 	Logf func(format string, args ...any)
 }
 
 // Key is the lease object's key for a node key.
 func Key(nodeKey string) string { return "relays/" + nodeKey + "/lease" }
 
-// Lease is relayport.Lease in the object store. It is safe for concurrent use;
+// Lease is leaseport.Lease in the object store. It is safe for concurrent use;
 // its store writes are made one at a time.
 type Lease struct {
 	store  Store
 	key    string
 	node   string
 	holder string
-	clock  relayport.Clock
+	clock  leaseport.Clock
 	wall   func() time.Time
 	times  Times
 	tick   time.Duration
@@ -303,9 +303,9 @@ func (l *Lease) put(ctx context.Context, p *pending, d time.Duration) (s3client.
 }
 
 var (
-	_ relayport.Lease      = (*Lease)(nil)
-	_ relayport.LeaseTerm  = (*Lease)(nil)
-	_ relayport.LeaseLoser = (*Lease)(nil)
+	_ leaseport.Lease      = (*Lease)(nil)
+	_ leaseport.LeaseTerm  = (*Lease)(nil)
+	_ leaseport.LeaseLoser = (*Lease)(nil)
 )
 
 // New checks cfg and makes a lease with a new random holder id. It makes no
@@ -352,7 +352,7 @@ func New(cfg Config) (*Lease, error) {
 }
 
 func lostErr(format string, a ...any) error {
-	return fmt.Errorf("%w: "+format, append([]any{relayport.ErrAuthorityLost}, a...)...)
+	return fmt.Errorf("%w: "+format, append([]any{leaseport.ErrAuthorityLost}, a...)...)
 }
 
 // loseLocked ends the authority for good; l.mu is held.
@@ -376,14 +376,14 @@ func isClosed(c <-chan struct{}) bool {
 	}
 }
 
-// Lose implements relayport.LeaseLoser: the lease is lost from now on, and a
+// Lose implements leaseport.LeaseLoser: the lease is lost from now on, and a
 // renewal in flight cannot extend it. It sends nothing.
 func (l *Lease) Lose() { l.lose() }
 
-// Term implements relayport.LeaseTerm.
+// Term implements leaseport.LeaseTerm.
 func (l *Lease) Term() time.Duration { return l.times.Term() }
 
-// Until implements relayport.Lease. A lease whose end has passed on either
+// Until implements leaseport.Lease. A lease whose end has passed on either
 // clock is lost here.
 func (l *Lease) Until() (time.Time, bool) {
 	l.mu.Lock()
@@ -398,7 +398,7 @@ func (l *Lease) Until() (time.Time, bool) {
 	return l.until, true
 }
 
-// Lost implements relayport.Lease.
+// Lost implements leaseport.Lease.
 func (l *Lease) Lost() <-chan struct{} { return l.lost }
 
 // observation is one read of the lease object.
@@ -427,7 +427,7 @@ type watch struct {
 	after time.Duration // the duration plus the margin, the larger of ours and the record's
 }
 
-// Acquire implements relayport.Lease.
+// Acquire implements leaseport.Lease.
 func (l *Lease) Acquire(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("the lease was not taken: %w", err)
@@ -510,7 +510,7 @@ func (l *Lease) Acquire(ctx context.Context) error {
 				if pt != nil {
 					l.lose()
 				}
-				return fmt.Errorf("the lease was not taken, and is not taken over blindly: %w; check that no relay of this identity runs, then overwrite %s with a released record with the store tool (spo-relay store); never remove it", err, l.key)
+				return fmt.Errorf("the lease was not taken, and is not taken over blindly: %w; check that no process of this identity runs, then overwrite %s with a released record; never remove it", err, l.key)
 			case err != nil:
 				last = err
 				continue
@@ -526,7 +526,7 @@ func (l *Lease) Acquire(ctx context.Context) error {
 					l.logf("objlease: the lease object %s is absent; it is treated as lapsed and created only after %v", l.key, after)
 				} else {
 					if obs.rec.Duration > l.times.Duration || obs.rec.Margin > l.times.Margin {
-						l.logf("objlease: the lease record's duration %v and margin %v exceed this relay's %v and %v; the record's are honoured", obs.rec.Duration, obs.rec.Margin, l.times.Duration, l.times.Margin)
+						l.logf("objlease: the lease record's duration %v and margin %v exceed this process's %v and %v; the record's are honoured", obs.rec.Duration, obs.rec.Margin, l.times.Duration, l.times.Margin)
 					}
 					seenD, seenM = max(seenD, obs.rec.Duration), max(seenM, obs.rec.Margin)
 					after = max(l.times.Duration, obs.rec.Duration) + max(l.times.Margin, obs.rec.Margin)
@@ -663,7 +663,7 @@ func (l *Lease) drain(ctx context.Context) error {
 			l.lose()
 			return fmt.Errorf("the lease was not taken: the drain did not end: %w", err)
 		}
-		if err := l.renew(ctx); errors.Is(err, relayport.ErrAuthorityLost) {
+		if err := l.renew(ctx); errors.Is(err, leaseport.ErrAuthorityLost) {
 			return err
 		}
 		if _, ok := l.Until(); !ok {
@@ -777,7 +777,7 @@ func (l *Lease) readBack(ctx context.Context, body, prev []byte, prevETag string
 	return shownOther, "", errors.New("the read-back shows another record")
 }
 
-// Renew implements relayport.Lease.
+// Renew implements leaseport.Lease.
 func (l *Lease) Renew(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -904,7 +904,7 @@ func (l *Lease) settled() {
 	l.mu.Unlock()
 }
 
-// Release implements relayport.Lease. It returns nil when the lease is
+// Release implements leaseport.Lease. It returns nil when the lease is
 // released, was lost already, or ended; an error when the release was not
 // made or its outcome is unknown, in which case the lease lapses.
 func (l *Lease) Release(ctx context.Context) error {

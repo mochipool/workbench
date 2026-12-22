@@ -7,14 +7,14 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/relaybind"
+	"github.com/mochipool/workbench/spo/internal/domain/relaybind/relaybindtest"
 	"github.com/mochipool/workbench/spo/internal/domain/relaypeer"
 	"github.com/mochipool/workbench/spo/internal/ports"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport/relayporttest"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
 // relayOf is the relay identity a binding of wallet gives the device fp.
-func relayOf(t *testing.T, w *partyrig.Workspace, wallet *relayporttest.Wallet, fp party.Fingerprint) *party.RelayIdentity {
+func relayOf(t *testing.T, w *partyrig.Workspace, wallet *relaybindtest.Wallet, fp party.Fingerprint) *party.RelayIdentity {
 	t.Helper()
 	now := w.Clock.Now().Unix()
 	st := wallet.BindingStatement(fp, now-60, now+3600, false)
@@ -34,9 +34,9 @@ func putParty(t *testing.T, w *partyrig.Workspace, p party.Party) {
 	}
 }
 
-func sharer(t *testing.T, w *partyrig.Workspace, n byte, wallet *relayporttest.Wallet) party.Party {
-	k := relayporttest.DeviceKeysOf(n)
-	id := party.Identity{Label: "o", Ed25519: k.Ed25519, X25519: k.X25519, Created: w.Clock.Now().UTC().Truncate(1e9)}
+func sharer(t *testing.T, w *partyrig.Workspace, n byte, wallet *relaybindtest.Wallet) party.Party {
+	ed, x := relaybindtest.DeviceKeysOf(n)
+	id := party.Identity{Label: "o", Ed25519: ed, X25519: x, Created: w.Clock.Now().UTC().Truncate(1e9)}
 	p := party.Party{Identity: id, Fingerprint: id.Fingerprint(), Name: "share" + string(rune('a'+n)), Roles: []party.Role{party.RoleSigner},
 		State: party.StateActive, EnrolledAt: w.Clock.Now().UTC().Truncate(1e9)}
 	p.Relay = relayOf(t, w, wallet, p.Fingerprint)
@@ -51,7 +51,7 @@ func sharer(t *testing.T, w *partyrig.Workspace, n byte, wallet *relayporttest.W
 //
 // spec: SPO-Xparty-INV-042, SPO-Xparty-PRE-008
 func TestRotationAcceptanceChecksTheClaimInItsTransaction(t *testing.T) {
-	wallet := relayporttest.NewWallet(9)
+	wallet := relaybindtest.NewWallet(9)
 	t.Run("eight others", func(t *testing.T) {
 		s := newScene(t, sceneOpt{})
 		done, env := s.bobRotates()
@@ -80,7 +80,7 @@ func TestRotationAcceptanceChecksTheClaimInItsTransaction(t *testing.T) {
 		a.Relay = relayOf(t, s.C, wallet, done.New)
 		var pool chain.PoolID
 		copy(pool[:], wallet.Key[:])
-		other := sharer(t, s.C, 60, relayporttest.NewWallet(10))
+		other := sharer(t, s.C, 60, relaybindtest.NewWallet(10))
 		other.Scope = party.Scope{Pools: []string{pool.Bech32()}}
 		putParty(t, s.C, other)
 		if _, err := s.C.Node().AcceptRotation(ctx, "bob", a); !errors.Is(err, relaypeer.ErrColdKey) {

@@ -116,12 +116,8 @@ type pfix struct {
 	// snapshotData is what the file of each snapshot reader held when it was built.
 	snapshotData [][]byte
 	absent       map[Cap]string
-	// wrapSealed, when set, wraps the store every command opens; storeGone is
-	// Deps.StoreGone.
+	// wrapSealed, when set, wraps the store every command opens.
 	wrapSealed func(SealedStore) SealedStore
-	storeGone  func(error) bool
-	// relayLock is Deps.RelayLock (nil: no lock).
-	relayLock func(path string) (func() error, error)
 }
 
 func newPfixDir(t *testing.T, dir string, st *plainstore.Store, clock *partyrig.Clock, ch *partyrig.Chain) *pfix {
@@ -177,7 +173,7 @@ func realKit(st ports.NamedStore) *PartyKit {
 		v, _ = st.(ports.NamedVault)
 	}
 	reg := partystore.Registry{}
-	return &PartyKit{Kit: envelope.Kit{Store: st, Vault: v}, Registry: reg, SetScope: reg.SetScope, SetRelay: reg.SetRelay, Replay: partystore.Replay{}, Addresses: native.Ledger{},
+	return &PartyKit{Kit: envelope.Kit{Store: st, Vault: v}, Registry: reg, SetScope: reg.SetScope, Replay: partystore.Replay{}, Addresses: native.Ledger{},
 		CheckAncestors: filebag.CheckAncestors, OpenInbox: bagOpener(filebag.Open), OpenOutput: bagOpener(filebag.OpenOutput),
 		Tailcat: TailcatOps{NewNodeKey: tailcat.NewKey, NodePublic: tailcat.PublicKey}}
 }
@@ -188,7 +184,7 @@ func (f *pfix) deps(term Terminal) Deps {
 		cfgs[f.dir] = WorkspaceConfig{Network: "preview", Mode: f.mode}
 	}
 	return Deps{
-		Out: &f.out, Err: &f.err, Terminal: term, Config: memConfig(cfgs), StoreGone: f.storeGone, RelayLock: f.relayLock,
+		Out: &f.out, Err: &f.err, Terminal: term, Config: memConfig(cfgs),
 		Sealed: SealedOps{Open: func(string, *secret.Buffer, OpenOptions) (SealedStore, error) {
 			var st SealedStore = fakeSealed{Anchored: f.st.Anchor(), tokens: map[ports.Ref][]byte{}}
 			if f.wrapSealed != nil {
@@ -213,7 +209,7 @@ func (f *pfix) deps(term Terminal) Deps {
 			}
 			env.Signers = native.Signers{Vault: v}
 			env.Party = realKit(labels.Named(st))
-			env.Party.Relay = testRelayOps(v)
+			env.Party.Signing = testSigning(v)
 			if f.edit != nil {
 				f.edit(env, env.Party)
 			}

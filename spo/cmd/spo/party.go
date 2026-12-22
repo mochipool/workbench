@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 
 	"tailscale.com/tailcfg"
 
@@ -18,12 +17,11 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
 )
 
-// derpRegion is a self-hosted relay region for the tailcat server. It is nil in
-// the program, where tailcat finds its relay from the DERP map URL ([tailcat]
-// derp_map_url, else tailcat's default); a test sets it to an in-process relay.
+// derpRegion is a self-hosted DERP region for the tailcat server. It is nil in
+// the program, where tailcat finds its server from the DERP map URL ([tailcat]
+// derp_map_url, else tailcat's default); a test sets it to an in-process one.
 var derpRegion *tailcfg.DERPRegion
 
 // bagAdapter is a filebag.Bag as the command tree's FileBag.
@@ -51,28 +49,12 @@ func openBag(open func(string) (*filebag.Bag, error)) func(string) (cli.FileBag,
 // always (ADR 0005, obligation 1). It is not read from the environment.
 func partyAddresses() ports.AddressInspector { return native.Ledger{} }
 
-// relayOps is the relay-identity stack (ADR 0014 work packages 8 and 10): the
-// vault's relay statement signer (the only implementation of
-// ports.RelayStatementSigner) inside relaybinding, the device-signed revoke
-// through the typed method of the local identity, and the relay transport
-// (relaynet.go): the clients of every listed relay, the revoke-only senders and
-// the address check.
-func relayOps(vault ports.Vault) cli.RelayOps {
+// bindingSigning is the use case that signs this device's wallet binding, over
+// the vault's signer: the only implementation of ports.RelayStatementSigner.
+func bindingSigning(vault ports.Vault) func(ports.Clock, func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) relaybinding.Service {
 	var signer ports.RelayStatementSigner = native.VaultSignatures{VaultSigner: native.VaultSigner{Vault: vault}}
-	return cli.RelayOps{
-		Signing: func(clock ports.Clock, history func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) relaybinding.Service {
-			return relaybinding.Service{Signer: signer, Clock: clock, History: history}
-		},
-		SignDeviceRevoke: func(ctx context.Context, svc relaybinding.Service, local ports.LocalIdentity, nb int64) (relaybinding.DeviceRevokeResult, error) {
-			dev, ok := local.(relayport.DeviceRevokeSigner)
-			if !ok {
-				return relaybinding.DeviceRevokeResult{}, errors.New("the local identity cannot sign a device revoke")
-			}
-			return svc.SignDeviceRevoke(ctx, dev, nb)
-		},
-		SendRevokes:  relaySendRevokes,
-		Connect:      relayConnect,
-		CheckAddress: relayCheckAddress,
+	return func(clock ports.Clock, history func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) relaybinding.Service {
+		return relaybinding.Service{Signer: signer, Clock: clock, History: history}
 	}
 }
 
@@ -97,8 +79,7 @@ func wireParty(env *cli.Env, store ports.Store) {
 		Kit:            envelope.Kit{Store: named, Vault: vault},
 		Registry:       reg,
 		SetScope:       reg.SetScope,
-		SetRelay:       reg.SetRelay,
-		Relay:          relayOps(keys),
+		Signing:        bindingSigning(keys),
 		Replay:         partystore.Replay{},
 		Addresses:      partyAddresses(),
 		CheckAncestors: filebag.CheckAncestors,

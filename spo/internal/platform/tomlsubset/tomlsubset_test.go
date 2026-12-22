@@ -8,7 +8,7 @@ import (
 
 var full = Options{ArrayTables: true, Lists: true, Unsigned: true, MaxLineBytes: 1000, MaxArrayTables: 3, MaxListItems: 3}
 
-// spec: SPO-Xmailbox-OUT-024
+// spec: SPO-Xpeerlink-OUT-024
 func TestParsesTheSubset(t *testing.T) {
 	doc, err := Parse([]byte("# c\n[relay] # c\na = 5 # c\n[[party]]\nlabel = \"x\\\"y\\\\z\" # t\nsend_to = [\"a\", \"b\"]\n[[party]]\nlabel = \"#no comment\"\nsend_to = []\n"), full)
 	if err != nil {
@@ -33,7 +33,7 @@ func TestParsesTheSubset(t *testing.T) {
 
 // The dialects differ in what they switch on, and what is off is an error.
 //
-// spec: SPO-Xmailbox-OUT-024
+// spec: SPO-Xpeerlink-OUT-024
 func TestDialectsRefuseWhatIsSwitchedOff(t *testing.T) {
 	plain := Options{Escapes: "nt"}
 	for name, c := range map[string]struct {
@@ -84,7 +84,7 @@ func TestDialectsRefuseWhatIsSwitchedOff(t *testing.T) {
 // Every control character but tab is refused anywhere in a line, and a CR only
 // ends a CRLF line.
 //
-// spec: SPO-Xmailbox-SEC-019
+// spec: SPO-Xpeerlink-SEC-019
 func TestControlCharacters(t *testing.T) {
 	bad := map[string]string{
 		"bare CR in a comment":       "# old\rretention = 60\n",
@@ -127,7 +127,7 @@ func TestControlCharacters(t *testing.T) {
 
 // Bounds are checked as the file is read, not after it is built.
 //
-// spec: SPO-Xmailbox-SEC-019
+// spec: SPO-Xpeerlink-SEC-019
 func TestBounds(t *testing.T) {
 	if _, err := Parse([]byte("a = \""+strings.Repeat("x", 1000)+"\"\n"), full); err == nil || !strings.Contains(err.Error(), "line limit") {
 		t.Errorf("a line over the bound: %v", err)
@@ -179,7 +179,7 @@ func TestQuoteRoundTrips(t *testing.T) {
 // as the control characters are: a comment that reads one way on a terminal and
 // parses another is the same attack.
 //
-// spec: SPO-Xmailbox-SEC-019
+// spec: SPO-Xpeerlink-SEC-019
 func TestBidirectionalAndSeparatorCharactersAreRefused(t *testing.T) {
 	var runes []rune
 	runes = append(runes, 0x061c, 0x200e, 0x200f, 0x2028, 0x2029)
@@ -212,7 +212,7 @@ func TestBidirectionalAndSeparatorCharactersAreRefused(t *testing.T) {
 // The writer refuses what the reader refuses inside a string, so that a file it
 // helped write is one Parse reads back to the same value.
 //
-// spec: SPO-Xmailbox-SEC-019
+// spec: SPO-Xpeerlink-SEC-019
 func TestQuoteRefusesWhatParseRefuses(t *testing.T) {
 	alphabet := []rune{'a', ' ', '"', '\\', '#', '\n', '\t', '\r', 0, 0x1b, 0x7f, 0x80, 0x85, 0x9f, 0xe9,
 		0x061c, 0x200e, 0x200f, 0x202a, 0x202d, 0x202e, 0x2066, 0x2069, 0x2028, 0x2029, 0x1f600, 0xfffd}

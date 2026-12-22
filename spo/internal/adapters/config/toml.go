@@ -7,13 +7,13 @@ import (
 )
 
 // The workspace file is the subset of TOML that internal/platform/tomlsubset
-// parses, shared with the relay's configuration file. This dialect has:
+// parses. This dialect has:
 // [section] headers (one level, bare names), key = value with bare keys, and
 // values that are basic strings with the escapes \" \\ \n \t, decimal integers
 // and the booleans true and false. Arrays, arrays of tables, inline tables,
 // dotted keys, literal or multi-line strings, floats, dates and hexadecimal
 // integers are errors, not silent misreadings, and so is every control
-// character but tab (SPO-Xmailbox-SEC-019). A key that occurs twice in a
+// character but tab (SPO-Xpeerlink-SEC-019). A key that occurs twice in a
 // section is an error.
 
 type valueKind int

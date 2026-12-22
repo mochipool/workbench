@@ -274,7 +274,7 @@ type ctxKey struct{}
 // The pump acknowledges through the context-honouring form when the receiver
 // has one, with the caller's own context.
 //
-// spec: SPO-Xmailbox-OUT-047
+// spec: SPO-Xpeerlink-OUT-047
 func TestThePumpAcksWithTheCallersContext(t *testing.T) {
 	s := newScene(t, sceneOpt{})
 	rcv := &ackContextReceiver{in: partyrig.NewPipe(ports.ViaNetwork)}

@@ -9,8 +9,8 @@ import (
 // standard library, as the provider adapters are: it imports the port, the
 // guarded buffers and an allow-list of standard packages, and nothing that
 // starts a process, logs, or comes from outside the module (no Vault or AWS SDK).
-// Only the composition root reaches it; the relay binary does not (its closure
-// is checked in relay_closure_test.go).
+// Only the composition root reaches it; a store client does not (its closure
+// is checked against storeClientBans in transport_closure_test.go).
 //
 // spec: SPO-Xunlock-SEC-013
 var vaultkmsAllowed = map[string]bool{
@@ -26,7 +26,7 @@ var vaultkmsAllowed = map[string]bool{
 	module + "/internal/platform/sigv4": true,
 	// the shared reading of an STS web-identity answer (ADR 0015 work package 10)
 	module + "/internal/platform/stsweb": true,
-	// the web identity token file as kubelet projects it, by the relay's own
+	// the web identity token file as kubelet projects it, by that package's own
 	// rule (a link into the timestamped directory, mode 0644); the package
 	// imports only the standard library
 	module + "/internal/platform/mountfile": true,

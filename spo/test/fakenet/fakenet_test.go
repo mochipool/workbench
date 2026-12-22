@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport/relayporttest"
+	"github.com/mochipool/workbench/spo/internal/ports/streamport"
+	"github.com/mochipool/workbench/spo/internal/ports/streamport/streamporttest"
 	"github.com/mochipool/workbench/spo/test/fakenet"
 )
 
@@ -37,7 +37,7 @@ func newRig(t *testing.T) *rig {
 }
 
 // connect dials and accepts one stream.
-func (r *rig) connect(t *testing.T) (client, server relayport.Stream) {
+func (r *rig) connect(t *testing.T) (client, server streamport.Stream) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -53,7 +53,7 @@ func (r *rig) connect(t *testing.T) (client, server relayport.Stream) {
 	return c, s
 }
 
-func readAll(t *testing.T, s relayport.Stream, n int) ([]byte, error) {
+func readAll(t *testing.T, s streamport.Stream, n int) ([]byte, error) {
 	t.Helper()
 	s.SetReadDeadline(time.Now().Add(3 * time.Second))
 	defer s.SetReadDeadline(time.Time{})
@@ -62,15 +62,15 @@ func readAll(t *testing.T, s relayport.Stream, n int) ([]byte, error) {
 	return b[:got], err
 }
 
-// spec: SPO-Xmailbox-IF-003, SPO-Xmailbox-IF-004
+// spec: SPO-Xpeerlink-IF-003, SPO-Xpeerlink-IF-004
 func TestFakenetPassesTheStreamContract(t *testing.T) {
-	var mk func(t *testing.T) relayporttest.StreamRig
-	mk = func(t *testing.T) relayporttest.StreamRig {
+	var mk func(t *testing.T) streamporttest.StreamRig
+	mk = func(t *testing.T) streamporttest.StreamRig {
 		r := newRig(t)
-		return relayporttest.StreamRig{
+		return streamporttest.StreamRig{
 			Listener: r.listener, Dialer: r.dialer, DialerKey: r.client.Key, ListenerKey: r.server.Key,
 			Stranger: r.net.Dialer(r.net.Node("mallory"), r.server),
-			Empty: func(t *testing.T) (relayport.StreamListener, relayport.StreamDialer) {
+			Empty: func(t *testing.T) (streamport.StreamListener, streamport.StreamDialer) {
 				e := r.net.Node("closed-relay")
 				l, err := r.net.Listen(e, nil)
 				if err != nil {
@@ -79,22 +79,22 @@ func TestFakenetPassesTheStreamContract(t *testing.T) {
 				t.Cleanup(func() { l.Close() })
 				return l, r.net.Dialer(r.client, e)
 			},
-			Bounded: func(t *testing.T, buffer int) relayporttest.StreamRig {
+			Bounded: func(t *testing.T, buffer int) streamporttest.StreamRig {
 				b := newRig(t)
 				b.net.SetBuffer(buffer)
-				return relayporttest.StreamRig{Listener: b.listener, Dialer: b.dialer, DialerKey: b.client.Key, ListenerKey: b.server.Key}
+				return streamporttest.StreamRig{Listener: b.listener, Dialer: b.dialer, DialerKey: b.client.Key, ListenerKey: b.server.Key}
 			},
-			Cut: func(t *testing.T, after int64) relayporttest.StreamRig {
+			Cut: func(t *testing.T, after int64) streamporttest.StreamRig {
 				c := newRig(t)
 				c.dialer.Plan(fakenet.Fault{CutClientToServer: fakenet.Int64(after)})
-				return relayporttest.StreamRig{Listener: c.listener, Dialer: c.dialer, DialerKey: c.client.Key, ListenerKey: c.server.Key}
+				return streamporttest.StreamRig{Listener: c.listener, Dialer: c.dialer, DialerKey: c.client.Key, ListenerKey: c.server.Key}
 			},
 		}
 	}
-	relayporttest.RunStream(t, mk)
+	streamporttest.RunStream(t, mk)
 }
 
-// spec: SPO-Xmailbox-OUT-017
+// spec: SPO-Xpeerlink-OUT-017
 func TestNodeKeysAreDeterministicAndDistinct(t *testing.T) {
 	a, b := fakenet.New().Node("x"), fakenet.New().Node("x")
 	if a.Key != b.Key || a.Key == (party.NodeKey{}) {
@@ -109,7 +109,7 @@ func TestNodeKeysAreDeterministicAndDistinct(t *testing.T) {
 	}
 }
 
-// spec: SPO-Xmailbox-SEC-011
+// spec: SPO-Xpeerlink-SEC-011
 func TestAllowListFailsClosed(t *testing.T) {
 	r := newRig(t)
 	stranger := r.net.Node("mallory")
@@ -143,7 +143,7 @@ func TestDialToANodeWithNoListener(t *testing.T) {
 	}
 }
 
-// spec: SPO-Xmailbox-OUT-017
+// spec: SPO-Xpeerlink-OUT-017
 func TestRefuseFault(t *testing.T) {
 	r := newRig(t)
 	r.dialer.Plan(fakenet.Fault{Refuse: true})
@@ -159,7 +159,7 @@ func TestRefuseFault(t *testing.T) {
 	}
 }
 
-// spec: SPO-Xmailbox-OUT-017
+// spec: SPO-Xpeerlink-OUT-017
 func TestCutAfterNBytes(t *testing.T) {
 	for _, dir := range []string{"client to server", "server to client"} {
 		t.Run(dir, func(t *testing.T) {
@@ -246,7 +246,7 @@ func TestCutAfterNBytes(t *testing.T) {
 	})
 }
 
-// spec: SPO-Xmailbox-OUT-017
+// spec: SPO-Xpeerlink-OUT-017
 func TestStallAfterNBytes(t *testing.T) {
 	r := newRig(t)
 	r.dialer.Plan(fakenet.Fault{StallClientToServer: fakenet.Int64(5)})
@@ -276,7 +276,7 @@ func TestStallAfterNBytes(t *testing.T) {
 	s.Write([]byte("ok"))
 }
 
-// spec: SPO-Xmailbox-INV-006
+// spec: SPO-Xpeerlink-INV-006
 func TestBufferIsBounded(t *testing.T) {
 	r := newRig(t)
 	r.net.SetBuffer(16)
@@ -310,7 +310,7 @@ func TestBufferIsBounded(t *testing.T) {
 	}
 }
 
-// spec: SPO-Xmailbox-OUT-017
+// spec: SPO-Xpeerlink-OUT-017
 func TestOneByteAtATime(t *testing.T) {
 	r := newRig(t)
 	r.dialer.Plan(fakenet.Fault{OneByte: true})
@@ -329,7 +329,7 @@ func TestOneByteAtATime(t *testing.T) {
 	}
 }
 
-// spec: SPO-Xmailbox-INV-006
+// spec: SPO-Xpeerlink-INV-006
 func TestDeadlinesAreHonoured(t *testing.T) {
 	t.Run("a pending read ends at its deadline", func(t *testing.T) {
 		r := newRig(t)
@@ -395,7 +395,7 @@ func TestDeadlinesAreHonoured(t *testing.T) {
 	})
 }
 
-// spec: SPO-Xmailbox-OUT-017
+// spec: SPO-Xpeerlink-OUT-017
 func TestPeerKeyMismatchFault(t *testing.T) {
 	r := newRig(t)
 	fake := party.NodeKey{0xEE}
@@ -446,10 +446,10 @@ func TestListenerCloseClosesWaitingDials(t *testing.T) {
 	r.listener.Close() // twice is fine
 }
 
-// spec: SPO-Xmailbox-INV-006
+// spec: SPO-Xpeerlink-INV-006
 func TestBacklogIsBounded(t *testing.T) {
 	r := newRig(t)
-	var open []relayport.Stream
+	var open []streamport.Stream
 	for range fakenet.Backlog {
 		s, _, err := r.dialer.Dial(context.Background())
 		if err != nil {
@@ -489,7 +489,7 @@ func TestWriteAfterCloseAndDoubleClose(t *testing.T) {
 	}
 }
 
-// spec: SPO-Xmailbox-INV-006
+// spec: SPO-Xpeerlink-INV-006
 func TestManyStreamsLeaveNoGoroutines(t *testing.T) {
 	r := newRig(t) // CheckLeaks is on
 	r.net.SetBuffer(8)
@@ -680,18 +680,18 @@ func TestRingWrapsWithoutLosingBytes(t *testing.T) {
 	}
 }
 
-// Abort is the optional abortive end (relayport.Aborter): the peer reads what
+// Abort is the optional abortive end (streamport.Aborter): the peer reads what
 // was delivered and then a connection error, not io.EOF, and the aborted end's
-// own operations fail. relayport.Abort uses it, and falls back to Close.
+// own operations fail. streamport.Abort uses it, and falls back to Close.
 //
-// spec: SPO-Xmailbox-IF-003
+// spec: SPO-Xpeerlink-IF-003
 func TestAbortIsAResetNotAnEnd(t *testing.T) {
 	r := newRig(t)
 	c, s := r.connect(t)
 	if _, err := s.Write([]byte("tail")); err != nil {
 		t.Fatal(err)
 	}
-	if err := relayport.Abort(s); err != nil {
+	if err := streamport.Abort(s); err != nil {
 		t.Fatal(err)
 	}
 	got, err := readAll(t, c, 8)
@@ -705,29 +705,29 @@ func TestAbortIsAResetNotAnEnd(t *testing.T) {
 		t.Fatal("Write on an aborted stream succeeded")
 	}
 	// a stream that is not an Aborter is closed
-	if err := relayport.Abort(plainStream{c}); err != nil {
+	if err := streamport.Abort(plainStream{c}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // plainStream hides Abort.
-type plainStream struct{ relayport.Stream }
+type plainStream struct{ streamport.Stream }
 
 // FailAccept makes the next Accepts fail, in order, and then the listener
-// accepts again; a temporary failure satisfies relayport.ErrAcceptRetry and a
-// closed listener relayport.ErrListenerClosed.
+// accepts again; a temporary failure satisfies streamport.ErrAcceptRetry and a
+// closed listener streamport.ErrListenerClosed.
 //
-// spec: SPO-Xmailbox-OUT-017, SPO-Xmailbox-IF-007
+// spec: SPO-Xpeerlink-OUT-017, SPO-Xpeerlink-IF-007
 func TestFailAcceptInjectsAcceptErrors(t *testing.T) {
 	r := newRig(t)
 	perm := errors.New("boom")
 	r.listener.FailAccept(fakenet.ErrTemporary, perm)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, _, err := r.listener.Accept(ctx); !errors.Is(err, relayport.ErrAcceptRetry) {
+	if _, _, err := r.listener.Accept(ctx); !errors.Is(err, streamport.ErrAcceptRetry) {
 		t.Fatalf("first Accept = %v, want a retryable error", err)
 	}
-	if _, _, err := r.listener.Accept(ctx); !errors.Is(err, perm) || errors.Is(err, relayport.ErrAcceptRetry) {
+	if _, _, err := r.listener.Accept(ctx); !errors.Is(err, perm) || errors.Is(err, streamport.ErrAcceptRetry) {
 		t.Fatalf("second Accept = %v, want the permanent error", err)
 	}
 	c, s := r.connect(t) // the queue is spent: the next dial is accepted
@@ -738,7 +738,7 @@ func TestFailAcceptInjectsAcceptErrors(t *testing.T) {
 		t.Fatalf("read %q, %v", got, err)
 	}
 	r.listener.Close()
-	if _, _, err := r.listener.Accept(ctx); !errors.Is(err, relayport.ErrListenerClosed) {
-		t.Fatalf("Accept after Close = %v, want relayport.ErrListenerClosed", err)
+	if _, _, err := r.listener.Accept(ctx); !errors.Is(err, streamport.ErrListenerClosed) {
+		t.Fatalf("Accept after Close = %v, want streamport.ErrListenerClosed", err)
 	}
 }

@@ -11,21 +11,21 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/relaybind"
+	"github.com/mochipool/workbench/spo/internal/domain/relaybind/relaybindtest"
 	"github.com/mochipool/workbench/spo/internal/domain/relaypeer"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport/relayporttest"
 )
 
 const now = int64(1_800_000_000)
 
 var (
-	dev    = relayporttest.Device(1)
-	wallet = relayporttest.NewWallet(1)
+	dev    = relaybindtest.Device(1)
+	wallet = relaybindtest.NewWallet(1)
 	pol    = relaybind.DefaultPolicy()
 )
 
 func hexOf(fp party.Fingerprint) string { return hex.EncodeToString(fp[:]) }
 
-func good() relayporttest.Statements {
+func good() relaybindtest.Statements {
 	return wallet.BindingStatement(dev, now-60, now+30*24*3600, false)
 }
 
@@ -62,8 +62,8 @@ func TestVerifyGivesTheRelayIdentity(t *testing.T) {
 // spec: SPO-Xparty-PRE-008
 func TestVerifyRefusesHostileBindings(t *testing.T) {
 	g := good()
-	other := relayporttest.NewWallet(2)
-	forged := relayporttest.Statements{Sign1: other.BindingStatement(dev, now-60, now+3600, false).Sign1, COSEKey: wallet.COSEKey()}
+	other := relaybindtest.NewWallet(2)
+	forged := relaybindtest.Statements{Sign1: other.BindingStatement(dev, now-60, now+3600, false).Sign1, COSEKey: wallet.COSEKey()}
 	sig := bytes.Clone(g.Sign1)
 	sig[len(sig)-1] ^= 1
 	tight := relaybind.Policy{Skew: relaybind.SkewSeconds, MaxLifetime: 7 * 24 * 3600}
@@ -79,7 +79,7 @@ func TestVerifyRefusesHostileBindings(t *testing.T) {
 		"truncated":                                    {g.Sign1[:len(g.Sign1)-3], g.COSEKey, dev, pol, relaybind.ErrBadEncoding},
 		"expired":                                      {wallet.BindingStatement(dev, now-7200, now-1, false).Sign1, g.COSEKey, dev, pol, relaybind.ErrExpired},
 		"not yet valid":                                {wallet.BindingStatement(dev, now+301, now+7200, false).Sign1, g.COSEKey, dev, pol, relaybind.ErrNotYetValid},
-		"wrong device":                                 {g.Sign1, g.COSEKey, relayporttest.Device(2), pol, relaybind.ErrDeviceMismatch},
+		"wrong device":                                 {g.Sign1, g.COSEKey, relaybindtest.Device(2), pol, relaybind.ErrDeviceMismatch},
 		"oversize statement":                           {make([]byte, relaybind.MaxSign1Bytes+1), g.COSEKey, dev, pol, relaypeer.ErrTooLarge},
 		"oversize key":                                 {g.Sign1, make([]byte, relaybind.MaxKeyBytes+1), dev, pol, relaypeer.ErrTooLarge},
 		"empty":                                        {nil, nil, dev, pol, relaypeer.ErrTooLarge},
@@ -146,7 +146,7 @@ func history(t *testing.T, k party.WalletKey, roles ...custody.Role) custody.Rol
 // A peer's wallet key that this store knows is held to the cold-key rule; one it
 // has no record of lives in the peer's wallet and passes.
 //
-// spec: SPO-Xparty-PRE-008, SPO-Xmailbox-IF-020
+// spec: SPO-Xparty-PRE-008
 func TestCheckKeyHistory(t *testing.T) {
 	k := party.WalletKey(wallet.Key)
 	if err := relaypeer.CheckKeyHistory(k, custody.RoleHistory{}, false, nil); err != nil {
@@ -188,10 +188,10 @@ func active(name string, fp party.Fingerprint, k *party.WalletKey) party.Party {
 // spec: SPO-Xparty-PRE-008, SPO-Xparty-PR-007
 func TestCheckClaim(t *testing.T) {
 	k := party.WalletKey(wallet.Key)
-	self := relayporttest.Device(50)
+	self := relaybindtest.Device(50)
 	var ps []party.Party
 	for i := range relaypeer.MaxDevicesPerWalletKey - 1 {
-		ps = append(ps, active("p"+string(rune('a'+i)), relayporttest.Device(byte(10+i)), &k))
+		ps = append(ps, active("p"+string(rune('a'+i)), relaybindtest.Device(byte(10+i)), &k))
 	}
 	shared, err := relaypeer.CheckClaim(k, self, ps)
 	if err != nil || len(shared) != relaypeer.MaxDevicesPerWalletKey-1 || shared[0] != "pa" {
@@ -202,18 +202,18 @@ func TestCheckClaim(t *testing.T) {
 	if _, err := relaypeer.CheckClaim(k, self, withSelf); err != nil {
 		t.Fatalf("the party itself: %v", err)
 	}
-	full := append(ps, active("eighth", relayporttest.Device(40), &k))
+	full := append(ps, active("eighth", relaybindtest.Device(40), &k))
 	if _, err := relaypeer.CheckClaim(k, self, full); !errors.Is(err, relaypeer.ErrTooManyDevices) {
 		t.Fatalf("eight others: %v", err)
 	}
-	revoked := active("gone", relayporttest.Device(41), &k)
+	revoked := active("gone", relaybindtest.Device(41), &k)
 	revoked.State = party.StateRevoked
 	if _, err := relaypeer.CheckClaim(k, self, append(ps, revoked)); err != nil {
 		t.Fatalf("a revoked party counted: %v", err)
 	}
 	var pool chain.PoolID
 	copy(pool[:], k[:])
-	coord := active("coord", relayporttest.Device(42), nil)
+	coord := active("coord", relaybindtest.Device(42), nil)
 	coord.Scope = party.Scope{Pools: []string{pool.Bech32()}}
 	if _, err := relaypeer.CheckClaim(k, self, []party.Party{coord}); !errors.Is(err, relaypeer.ErrColdKey) {
 		t.Fatalf("a pool id: %v", err)
@@ -281,27 +281,7 @@ func TestReverify(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if err := relaypeer.Reverify(ev.Relay, relayporttest.Device(2)); err == nil {
+	if err := relaypeer.Reverify(ev.Relay, relaybindtest.Device(2)); err == nil {
 		t.Error("the evidence of another party's device was accepted")
-	}
-}
-
-// The route of a party is its wallet key and its own fingerprint as the device;
-// a party with none, or not active, has no route.
-//
-// spec: SPO-Xmailbox-IF-020
-func TestRoute(t *testing.T) {
-	k := party.WalletKey(wallet.Key)
-	p := active("bob", dev, &k)
-	gk, gd, ok := relaypeer.Route(p)
-	if !ok || gk != k || gd != dev {
-		t.Fatalf("route %x %v %v", gk, gd, ok)
-	}
-	if _, _, ok := relaypeer.Route(active("nokey", dev, nil)); ok {
-		t.Fatal("a party without a wallet key routes")
-	}
-	p.State = party.StateRevoked
-	if _, _, ok := relaypeer.Route(p); ok {
-		t.Fatal("a revoked party routes")
 	}
 }

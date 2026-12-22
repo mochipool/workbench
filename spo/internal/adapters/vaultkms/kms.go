@@ -273,7 +273,7 @@ func (k *KMS) assumeRole(ctx context.Context, file, role string) (*awsCreds, err
 // parseSTS reads the credentials of an AssumeRoleWithWebIdentity answer. They
 // must be temporary (an ASIA key id, a session token) and not expired.
 //
-// The reading is platform/stsweb's (shared with the relay's provider): the
+// The reading is platform/stsweb's: the
 // secret key and the session token are spans of the answer's own bytes, each
 // one element of plain text, the structure checked on a blanked copy. They are
 // copied from the answer into guarded memory here.

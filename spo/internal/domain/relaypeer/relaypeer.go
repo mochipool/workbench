@@ -1,14 +1,13 @@
 // Package relaypeer holds the rules about the relay identity of another party
-// (ADR 0014 decision 2, work package 8; spec Xparty "Relay identity of a party"
-// and Xmailbox "Wallet-key identity on the client side"): whether a binding a
-// party gave is evidence for its record, whether its wallet key may be used for
-// mail, and where a put to it goes. It is pure: no I/O, no clock of its own and
+// (ADR 0014 decision 2; spec Xparty "Relay identity of a party"): whether a
+// binding a party gave is evidence for its record, and whether its wallet key may
+// be recorded. It is pure: no I/O, no clock of its own and
 // no private key.
 //
 // The evidence never grants authority. A party is enrolled by the typed
-// fingerprint check (SPO-Xparty-PR-001); the relay identity is only the address
-// of a put at a relay. The envelope is sealed to the party's device, and a
-// witness is checked against the slot's own key hash, which is never a route.
+// fingerprint check (SPO-Xparty-PR-001); the binding shows that the holder of a
+// wallet key vouches for that device. The envelope is sealed to the party's
+// device, and a witness is checked against the slot's own key hash.
 package relaypeer
 
 import (
@@ -25,7 +24,7 @@ import (
 )
 
 // MaxDevicesPerWalletKey is how many active enrolled parties may share one wallet
-// key: the relay's cap of devices per wallet key (ADR 0014 decision 5).
+// key (ADR 0014 decision 5).
 const MaxDevicesPerWalletKey = 8
 
 // NetworkAny is the network argument of Verify that checks no network.
@@ -45,7 +44,7 @@ var (
 	// ErrColdKey: the wallet key is, or may be, a cold key: its role history in
 	// this store is cold, holds another role than payment and stake, or cannot be
 	// read, or it is a pool id named in a scope.
-	ErrColdKey = errors.New("relaypeer: the wallet key is or may be a cold key and is never used for mail")
+	ErrColdKey = errors.New("relaypeer: the wallet key is or may be a cold key and is never a wallet key of a party")
 	// ErrTooManyDevices: the wallet key is the relay identity of
 	// MaxDevicesPerWalletKey other active parties already.
 	ErrTooManyDevices = errors.New("relaypeer: the wallet key is already the relay identity of 8 other active parties")
@@ -193,7 +192,7 @@ func Reverify(r party.RelayIdentity, device party.Fingerprint) error {
 // cannot be this party's or says something its evidence does not (a damaged or
 // altered record, refused); unverified is why evidence that is intact as a
 // record no longer verifies under the current policy (its signature, its
-// parse, its lifetime), and such a relay identity is kept without a route.
+// parse, its lifetime), and such a relay identity is kept as unverified.
 func Recheck(r party.RelayIdentity, device party.Fingerprint) (unverified string, err error) {
 	if err := party.CheckRelay(&r, device); err != nil {
 		return "", err
@@ -209,16 +208,4 @@ func Recheck(r party.RelayIdentity, device party.Fingerprint) (unverified string
 		return "", fmt.Errorf("%w: the record does not say what its evidence says", ErrEvidence)
 	}
 	return "", nil
-}
-
-// Route is where a put to p goes: its wallet key and its own fingerprint as the
-// device. A party that is not active, has no relay identity, or whose relay
-// identity no longer verifies (RelayIdentity.Unverified) has no route.
-// The binding's end is not looked at: the party renews at the relay without a
-// new enrollment, and the relay answers unbound when it holds none.
-func Route(p party.Party) (party.WalletKey, party.Fingerprint, bool) {
-	if !p.Active() || p.Relay == nil || p.Relay.Unverified != "" {
-		return party.WalletKey{}, party.Fingerprint{}, false
-	}
-	return p.Relay.WalletKey, p.Fingerprint, true
 }

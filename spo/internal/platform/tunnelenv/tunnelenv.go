@@ -1,9 +1,9 @@
 // Package tunnelenv guards a process that starts a tailcat tunnel against the
-// tunnel library's debug knobs (SPO-Xmailbox-SEC-085). The library reads
+// tunnel library's debug knobs (SPO-Xpeerlink-SEC-085). The library reads
 // environment variables of the form TS_DEBUG_* at its start: TS_DEBUG_ADDR makes
 // it print the tunnel address, which holds the pre-shared key, to the standard
 // error through the global log package, and TS_DEBUG_USE_DERP_HTTP turns TLS to
-// the DERP server off. Neither has a place in spo or spo-relay, so a start with
+// the DERP server off. Neither has a place in spo, so a start with
 // any variable of that prefix is refused, and the global log output, which the
 // library writes to past every filtered logger, is discarded.
 //

@@ -17,7 +17,7 @@ import (
 )
 
 // Print and import for an external wallet (ADR 0014 decision 3, "Any other
-// wallet"; use-case half of `spo party relay bind --print` and `--import`, whose
+// wallet"; use-case half of `spo party bind --print` and `--import`, whose
 // command flags are work package 8). The use case prints what a CIP-30 or CIP-8
 // wallet must be given, and later verifies what it returns, against the prepared
 // request, with the same relaybind verifiers the relay uses. It signs nothing and

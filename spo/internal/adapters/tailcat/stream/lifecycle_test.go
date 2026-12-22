@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
+	"github.com/mochipool/workbench/spo/internal/ports/streamport"
 )
 
 // roundTrip writes a byte from c and reads it at s, and back.
-func roundTrip(c, s relayport.Stream) error { return roundTripWithin(c, s, 8*time.Second) }
+func roundTrip(c, s streamport.Stream) error { return roundTripWithin(c, s, 8*time.Second) }
 
-func roundTripWithin(c, s relayport.Stream, d time.Duration) error {
+func roundTripWithin(c, s streamport.Stream, d time.Duration) error {
 	c.SetDeadline(time.Now().Add(d))
 	s.SetDeadline(time.Now().Add(d))
 	if _, err := c.Write([]byte("q")); err != nil {
@@ -32,7 +32,7 @@ func roundTripWithin(c, s relayport.Stream, d time.Duration) error {
 // seconds in process over a local DERP server: it says nothing about idle
 // behaviour across a real DERP relay or NAT.)
 //
-// spec: SPO-Xmailbox-INV-024
+// spec: SPO-Xpeerlink-INV-024
 func TestIdleStreamSurvives(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)
@@ -49,7 +49,7 @@ func TestIdleStreamSurvives(t *testing.T) {
 
 // Closing a dialer closes the streams it opened, at once.
 //
-// spec: SPO-Xmailbox-INV-022
+// spec: SPO-Xpeerlink-INV-022
 func TestDialerCloseClosesItsStreams(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)
@@ -75,7 +75,7 @@ func TestDialerCloseClosesItsStreams(t *testing.T) {
 // at all (the packet filter drops it, so a dial times out instead of being
 // reset).
 //
-// spec: SPO-Xmailbox-SEC-034
+// spec: SPO-Xpeerlink-SEC-034
 func TestOtherPortsAreDropped(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)
@@ -109,7 +109,7 @@ func TestOtherPortsAreDropped(t *testing.T) {
 // what happens and asserts the part that must hold: the listener reports the
 // shared key for both, and at least the newer one works.
 //
-// spec: SPO-Xmailbox-INV-024
+// spec: SPO-Xpeerlink-INV-024
 func TestTwoDialersWithOneNodeKey(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)
@@ -134,7 +134,7 @@ func TestTwoDialersWithOneNodeKey(t *testing.T) {
 // A relay that restarts with the same keys has the same address, and the same
 // Dialer that talked to the old process connects to the new one.
 //
-// spec: SPO-Xmailbox-INV-024
+// spec: SPO-Xpeerlink-INV-024
 func TestRelayRestartSameKeys(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)
@@ -163,7 +163,7 @@ func TestRelayRestartSameKeys(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	acc := make(chan error, 1)
-	var s2 relayport.Stream
+	var s2 streamport.Stream
 	go func() { var err error; s2, _, err = l2.Accept(ctx); acc <- err }()
 	start := time.Now()
 	c2, _, err := d.Dial(ctx)

@@ -21,7 +21,7 @@ import (
 // variable of the tunnel library, before any key is read; the error names it.
 // The coordinator's buffers are destroyed as on every refusal of NewServer.
 //
-// spec: SPO-Xmailbox-SEC-085, SPO-Xparty-SEC-005
+// spec: SPO-Xpeerlink-SEC-085, SPO-Xparty-SEC-005
 func TestATunnelDebugVariableRefusesTheCoordinatorAndTheSigner(t *testing.T) {
 	t.Setenv("TS_DEBUG_ADDR", "1")
 	base := secret.Budget().Live
@@ -48,7 +48,7 @@ func TestATunnelDebugVariableRefusesTheCoordinatorAndTheSigner(t *testing.T) {
 // A coordinator's start discards the global log, which the tunnel library
 // writes to past the logger it is given.
 //
-// spec: SPO-Xmailbox-SEC-085
+// spec: SPO-Xpeerlink-SEC-085
 func TestACoordinatorStartDiscardsTheGlobalLog(t *testing.T) {
 	saved := log.Writer()
 	t.Cleanup(func() { log.SetOutput(saved) })

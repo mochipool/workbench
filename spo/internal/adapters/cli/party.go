@@ -37,9 +37,6 @@ type partyRun struct {
 	// gateNote is what the passphrase prompt says about the request being
 	// approved: its id prefix and its net.
 	gateNote string
-	// relayHeld counts the uses of the relay-login lock this command holds
-	// (holdRelays).
-	relayHeld int
 }
 
 func (r *partyRun) kit() *PartyKit { return r.env.Party }
@@ -111,7 +108,7 @@ All of it needs a sealed workspace.`,
 		a.partyRevokeCommand(), a.partyScopeCommand(), a.partyEventsCommand(), a.partyRotateCommand(), a.partyRotationCommand(),
 		a.partyRequestCommand(), a.partyInboxCommand(), a.partyOutboxCommand(),
 		a.partyRequestsCommand(), a.partyReviewCommand(), a.partyApproveCommand(), a.partyRefuseCommand(),
-		a.partyServeCommand(), a.partyConnectCommand(), a.partyRelayCommand())
+		a.partyServeCommand(), a.partyConnectCommand(), a.partyBindCommand())
 	return c
 }
 
@@ -272,8 +269,8 @@ func (a *app) partyExportCommand() *cobra.Command {
 another operator to enroll with: spo party enroll FILE. Then read them the
 first four groups of the fingerprint over another channel.
 
---binding also writes this device's relay binding to BFILE (spo party relay
-bind makes it), the companion they enroll with: spo party enroll FILE --binding
+--binding also writes this device's wallet binding to BFILE (spo party bind
+makes it), the companion they enroll with: spo party enroll FILE --binding
 BFILE. The identity document is the same with or without it.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -303,7 +300,7 @@ BFILE. The identity document is the same with or without it.`,
 					// refuses it on its clock (SPO-Xparty-PRE-008), so the file
 					// could only fail there.
 					if s.Binding != nil && s.Expired {
-						return fmt.Errorf("this device's binding ended on %s: a peer cannot enroll with it. Renew it with spo party relay bind, then export again",
+						return fmt.Errorf("this device's binding ended on %s: a peer cannot enroll with it. Renew it with spo party bind, then export again",
 							time.Unix(s.Binding.Until, 0).UTC().Format(time.DateTime+" MST"))
 					}
 					st, err := svc.Load(ctx)
@@ -311,10 +308,10 @@ BFILE. The identity document is the same with or without it.`,
 						return err
 					}
 					if bfile, err = st.BindingFile(); err != nil {
-						return fmt.Errorf("%w: bind it first with spo party relay bind", err)
+						return fmt.Errorf("%w: bind it first with spo party bind", err)
 					}
 					if s.RenewDue {
-						fmt.Fprintf(a.d.Err, "WARNING: this device's binding ends in %d day(s); a peer that enrolls with it after that is refused. Renew with spo party relay bind.\n", s.DaysLeft)
+						fmt.Fprintf(a.d.Err, "WARNING: this device's binding ends in %d day(s); a peer that enrolls with it after that is refused. Renew with spo party bind.\n", s.DaysLeft)
 					}
 				}
 				write := func(path string, b []byte) error {
@@ -340,7 +337,7 @@ BFILE. The identity document is the same with or without it.`,
 					if err := write(binding, bfile); err != nil {
 						return err
 					}
-					fmt.Fprintf(a.d.Out, "Wrote this device's relay binding to %s; give it with the identity.\n", binding)
+					fmt.Fprintf(a.d.Out, "Wrote this device's wallet binding to %s; give it with the identity.\n", binding)
 				}
 				fmt.Fprintln(a.d.Out, "Read the first four groups to the other operator over a separate channel.")
 				return nil
@@ -348,7 +345,7 @@ BFILE. The identity document is the same with or without it.`,
 		},
 	}
 	cmd.Flags().BoolVar(&overwrite, "overwrite", false, "replace FILE (and BFILE) if it exists")
-	cmd.Flags().StringVar(&binding, "binding", "", "also write this device's relay binding to BFILE")
+	cmd.Flags().StringVar(&binding, "binding", "", "also write this device's wallet binding to BFILE")
 	return cmd
 }
 
@@ -433,11 +430,10 @@ the scope applies to a coordinator and is checked again at every approval.
 Enrollment is not mutual by itself: the other operator enrolls you the same
 way.
 
---binding BFILE is the party's relay binding, given with its document (spo party
+--binding BFILE is the party's wallet binding, given with its document (spo party
 export FILE --binding BFILE). It is checked (signature, this party's device,
 dates, network, never a cold key) and shown as evidence: the wallet key and the
-dates. It does not replace the groups you type. Mail to the party then goes
-through a relay under that wallet key.`,
+dates. It does not replace the groups you type.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if name == "" {
@@ -515,9 +511,9 @@ through a relay under that wallet key.`,
 				allowLive(p)
 				fmt.Fprintf(w, "Enrolled %s.\n  fingerprint  %s\n", p.Name, p.Fingerprint)
 				if p.Relay != nil {
-					fmt.Fprintf(w, "  wallet key   %x (mail to it goes through a relay under this key)\n", p.Relay.WalletKey[:])
+					fmt.Fprintf(w, "  wallet key   %x (it vouches for this device)\n", p.Relay.WalletKey[:])
 				}
-				if slices.Contains(rs, party.RoleSigner) && p.Identity.Node == nil && p.Relay == nil {
+				if slices.Contains(rs, party.RoleSigner) && p.Identity.Node == nil {
 					fmt.Fprintln(w, "note: this party has no tailcat node key; it can exchange files only.")
 				}
 				fmt.Fprintln(w, "Enrollment is not mutual by itself: the other operator enrolls you too.")
@@ -527,7 +523,7 @@ through a relay under that wallet key.`,
 	}
 	cmd.Flags().StringVar(&name, "as", "", "the local name for this party (letters, digits, - and _)")
 	cmd.Flags().StringArrayVar(&roles, "role", nil, "coordinator, signer or machine (repeatable)")
-	cmd.Flags().StringVar(&bindingFile, "binding", "", "the party's relay binding file, given with its document")
+	cmd.Flags().StringVar(&bindingFile, "binding", "", "the party's wallet binding file, given with its document")
 	sf.add(cmd)
 	return cmd
 }
@@ -573,7 +569,7 @@ func (a *app) partyListCommand() *cobra.Command {
 						fmt.Fprintf(w, "  tailcat node key %x\n", p.Identity.Node[:])
 					}
 					if rl := p.Relay; rl != nil {
-						fmt.Fprintf(w, "  relay wallet key %x  binding until %s\n", rl.WalletKey[:], time.Unix(rl.Until, 0).UTC().Format(time.DateTime+" MST"))
+						fmt.Fprintf(w, "  wallet key %x  binding until %s\n", rl.WalletKey[:], time.Unix(rl.Until, 0).UTC().Format(time.DateTime+" MST"))
 						if rl.Unverified != "" {
 							warnUnverified(a.d.Err, p.Name, rl.Unverified)
 						}
@@ -598,13 +594,12 @@ func samePath(a, b string) bool {
 	return ea == nil && eb == nil && os.SameFile(sa, sb)
 }
 
-// warnUnverified tells the operator that a party's stored relay identity no
-// longer verifies: it is kept, bytes and all, and is no route until replaced or
-// cleared (SPO-Xparty-OUT-007).
+// warnUnverified tells the operator that a party's stored wallet binding no
+// longer verifies: it is kept, bytes and all, and proves nothing
+// (SPO-Xparty-OUT-007).
 func warnUnverified(w io.Writer, name, why string) {
-	fmt.Fprintf(w, "WARNING: the relay identity of %s no longer verifies (%s): nothing is sent to it through a relay.\n"+
-		"  It is kept as it is. Record a new binding with: spo party relay peer %s --binding BFILE, or remove it with --clear\n",
-		strconv.Quote(name), why, name)
+	fmt.Fprintf(w, "WARNING: the wallet binding of %s no longer verifies (%s): it proves nothing. The enrollment itself is unchanged.\n",
+		strconv.Quote(name), why)
 }
 
 func scopeText(s party.Scope) string {

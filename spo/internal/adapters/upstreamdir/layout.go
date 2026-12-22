@@ -85,11 +85,11 @@ var layout = map[ports.Kind]func(r ports.NamedRef) string{
 	ports.MultisigEvents:      func(r ports.NamedRef) string { return r.Name + ".multisig.events" },
 	ports.MultisigCollection:  func(r ports.NamedRef) string { return r.Name + ".multisig.collection" },
 	ports.MultisigSubmitted:   func(r ports.NamedRef) string { return r.Name + ".multisig.submitted" },
-	// spec: SPO-Xmailbox-OUT-097
+	// spec: SPO-Xrelaybind-OUT-097
 	ports.RelayOwn: func(r ports.NamedRef) string { return r.Name + ".relay.own" },
-	// spec: SPO-Xmailbox-IF-025
-	ports.RelayList: func(r ports.NamedRef) string { return r.Name + ".relay.list" },
-	ports.RelayAddr: func(r ports.NamedRef) string { return r.Name + ".relay.addr" },
+	// spec: SPO-Xparty-INV-043
+	ports.RetiredRelayList: func(r ports.NamedRef) string { return r.Name + ".relay.list" },
+	ports.RetiredRelayAddr: func(r ports.NamedRef) string { return r.Name + ".relay.addr" },
 }
 
 // modes of the kinds that are not locked at 0400: the published metadata is

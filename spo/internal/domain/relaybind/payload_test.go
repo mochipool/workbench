@@ -8,21 +8,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mochipool/workbench/spo/internal/domain/mailbox"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/relaybind"
 )
 
-// The package's MaxTime is the mailbox domain's. A pure package cannot import
-// it, so the test pins the two together.
+// The largest time a statement carries and the clock skew are constants of the
+// protocol: another value on one side refuses the other side's statements.
 //
 // spec: SPO-Xrelaybind-PRE-016
-func TestMaxTimeIsTheMailboxMaxTime(t *testing.T) {
-	if relaybind.MaxTime != mailbox.MaxTime {
-		t.Fatalf("MaxTime %d, mailbox.MaxTime %d", relaybind.MaxTime, int64(mailbox.MaxTime))
-	}
-	if relaybind.SkewSeconds != mailbox.ClockSkewWarningSeconds {
-		t.Fatalf("skew %d, want %d", relaybind.SkewSeconds, mailbox.ClockSkewWarningSeconds)
+func TestMaxTimeAndSkewArePinned(t *testing.T) {
+	if relaybind.MaxTime != 253402300799 || relaybind.SkewSeconds != 300 {
+		t.Fatalf("MaxTime %d, skew %d", int64(relaybind.MaxTime), int64(relaybind.SkewSeconds))
 	}
 }
 
@@ -369,7 +365,7 @@ func TestVerifyDeviceRevoke(t *testing.T) {
 	}
 	// VerifyDeviceRevoke returns the verified type: the device and the not-before
 	// signed; a refusal returns the zero value, which says it was not verified
-	// (SPO-Xmailbox-SEC-062)
+	// (SPO-Xrelaybind-SEC-062)
 	v, err := relaybind.VerifyDeviceRevoke(ed, x, nb, sig, nowT, relaybind.DefaultPolicy())
 	if err != nil || v.IsZero() || v.Device() != dev || v.NotBefore() != nb {
 		t.Fatalf("verified device revoke: %+v, %v", v, err)

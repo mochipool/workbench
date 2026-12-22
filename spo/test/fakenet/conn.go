@@ -229,10 +229,10 @@ func newPair(size int, f Fault) (client, server *Conn) {
 	return &Conn{rd: s2c, wr: c2s}, &Conn{rd: c2s, wr: s2c}
 }
 
-// Read implements relayport.Stream.
+// Read implements streamport.Stream.
 func (c *Conn) Read(b []byte) (int, error) { return c.rd.read(b) }
 
-// Write implements relayport.Stream.
+// Write implements streamport.Stream.
 func (c *Conn) Write(b []byte) (int, error) { return c.wr.write(b) }
 
 // Close ends both directions at this end. It is safe to call twice.
@@ -240,7 +240,7 @@ func (c *Conn) Close() error { c.wr.closeWriter(); c.rd.closeReader(); return ni
 
 // Abort ends both directions at this end like a reset: the peer's pending and
 // later reads and writes fail with ErrCut after the bytes already delivered
-// (relayport.Aborter). Close is the orderly end.
+// (streamport.Aborter). Close is the orderly end.
 func (c *Conn) Abort() error {
 	c.wr.markCut()
 	c.rd.markCut()

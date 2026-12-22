@@ -31,7 +31,7 @@ func (s *identityRefused) Send(context.Context, party.Fingerprint, []byte) error
 // returned (so the command can say the remedy), nothing is marked refused, and
 // the items are offered again once the identity is fixed.
 //
-// spec: SPO-Xmailbox-OUT-099
+// spec: SPO-Xpeerlink-OUT-099
 func TestFlushStopsAtARefusedIdentity(t *testing.T) {
 	s, _, _, _ := outboxOfThree(t)
 	snd := &identityRefused{}

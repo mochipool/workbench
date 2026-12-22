@@ -401,9 +401,9 @@ type RotationDone struct {
 // spec: SPO-Xparty-IF-008, SPO-Xparty-INV-030, SPO-Xparty-INV-033
 //
 // The hooks run in the same transaction, after the check that the workspace's
-// identity is still the old one: a hook's error rotates nothing. The relay
-// state of this device follows the rotation this way (relayself.OnRotated: the
-// revoke of the old device is stored, its binding dropped).
+// identity is still the old one: a hook's error rotates nothing. The wallet
+// binding of this device follows the rotation this way (relayself.OnRotated: it
+// names the old device, so it is dropped).
 func (n Node) RotateIdentity(ctx context.Context, label string, hooks ...func(w ports.NamedWriter, old, next party.Fingerprint) error) (RotationDone, error) {
 	now := n.Clock.Now()
 	var peers []party.Party

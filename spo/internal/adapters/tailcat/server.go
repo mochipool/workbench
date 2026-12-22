@@ -163,7 +163,7 @@ func NewServer(cfg ServerConfig) (_ *Server, err error) {
 			pskK.Destroy()
 		}
 	}()
-	// no tunnel library debug knob, and its global log goes nowhere (SPO-Xmailbox-SEC-085)
+	// no tunnel library debug knob, and its global log goes nowhere (SPO-Xpeerlink-SEC-085)
 	if err := tunnelenv.Prepare(); err != nil {
 		return nil, fmt.Errorf("tailcat: %w", err)
 	}

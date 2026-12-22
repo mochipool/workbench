@@ -5,7 +5,7 @@ import (
 	"sync"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
+	"github.com/mochipool/workbench/spo/internal/ports/streamport"
 )
 
 // Fault is what goes wrong with one stream. The zero Fault is a healthy
@@ -70,9 +70,9 @@ func (d *Dialer) next() Fault {
 	return d.always
 }
 
-// Dial implements relayport.StreamDialer. The key it returns is the listener's, as
+// Dial implements streamport.StreamDialer. The key it returns is the listener's, as
 // the fake tunnel reports it.
-func (d *Dialer) Dial(ctx context.Context) (relayport.Stream, party.NodeKey, error) {
+func (d *Dialer) Dial(ctx context.Context) (streamport.Stream, party.NodeKey, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, party.NodeKey{}, err
 	}

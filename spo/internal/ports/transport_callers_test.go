@@ -11,15 +11,13 @@ import (
 
 // The constructors that set a transport kind are called only by the transport
 // adapters (and tests, and the test rig's pipes): wiring cannot label a
-// network as a file (SPO-Xparty-INV-024). The adapters are the file bag, the
-// tailcat adapter and the mailbox client. Each entry is one package directory,
-// matched exactly: a subdirectory (tailcat/stream, a package under the mailbox
-// client) is another package and must be added by name if it ever needs to call.
+// network as a file (SPO-Xparty-INV-024). The adapters are the file bag and
+// the tailcat adapter. Each entry is one package directory,
+// matched exactly: a subdirectory (tailcat/stream) is another package and must be added by name if it ever needs to call.
 var transportCallerAllowList = []string{
 	"internal/ports/",
 	"internal/adapters/filebag/",
 	"internal/adapters/tailcat/",
-	"internal/adapters/mailbox/",
 	"test/multiparty/partyrig/",
 }
 
@@ -67,8 +65,8 @@ func TestTransportKindConstructorsAreOnlyCalledByAdapters(t *testing.T) {
 	}
 }
 
-// The allow-list names the mailbox client and still fails for a call from any
-// other package, the mailbox's neighbours included.
+// The allow-list still fails for a call from any other package, neighbours and
+// lookalikes included.
 //
 // spec: SPO-Xparty-INV-024
 func TestTransportCallerAllowListStillBites(t *testing.T) {
@@ -83,22 +81,22 @@ func TestTransportCallerAllowListStillBites(t *testing.T) {
 		}
 	}
 	call := "package x\nvar _ = ports.NetworkTransport(nil)\n"
-	write("internal/adapters/mailbox/client.go", call)                                       // allowed
-	write("internal/adapters/mailboxstore/store.go", call)                                   // a neighbour: not allowed
-	write("internal/adapters/mailboxx/x.go", call)                                           // a prefix lookalike: not allowed
-	write("internal/adapters/mailbox/sub/x.go", call)                                        // a subpackage of an allowed package: not allowed
+	write("internal/adapters/tailcat/client.go", call)                                       // allowed
+	write("internal/adapters/tailcatstore/store.go", call)                                   // a neighbour: not allowed
+	write("internal/adapters/tailcatx/x.go", call)                                           // a prefix lookalike: not allowed
+	write("internal/adapters/tailcat/sub/x.go", call)                                        // a subpackage of an allowed package: not allowed
 	write("internal/adapters/filebag/sub/x.go", call)                                        // likewise
 	write("internal/adapters/tailcat/stream/x.go", call)                                     // likewise
 	write("test/multiparty/partyrig/deeper/x.go", call)                                      // likewise
-	write("internal/app/relay/session.go", call)                                             // not allowed
+	write("internal/app/multisig/session.go", call)                                          // not allowed
 	write("internal/adapters/cli/wiring.go", "package x\nvar _ = ports.FileReceived(nil)\n") // not allowed
 	write("internal/adapters/other/x_test.go", call)                                         // tests are skipped
 	got := offenders(t, root, transportCallerAllowList)
 	want := map[string]bool{
-		"internal/adapters/mailboxstore/store.go calls ports.NetworkTransport(": true,
-		"internal/adapters/mailboxx/x.go calls ports.NetworkTransport(":         true,
-		"internal/app/relay/session.go calls ports.NetworkTransport(":           true,
-		"internal/adapters/mailbox/sub/x.go calls ports.NetworkTransport(":      true,
+		"internal/adapters/tailcatstore/store.go calls ports.NetworkTransport(": true,
+		"internal/adapters/tailcatx/x.go calls ports.NetworkTransport(":         true,
+		"internal/app/multisig/session.go calls ports.NetworkTransport(":        true,
+		"internal/adapters/tailcat/sub/x.go calls ports.NetworkTransport(":      true,
 		"internal/adapters/filebag/sub/x.go calls ports.NetworkTransport(":      true,
 		"internal/adapters/tailcat/stream/x.go calls ports.NetworkTransport(":   true,
 		"test/multiparty/partyrig/deeper/x.go calls ports.NetworkTransport(":    true,

@@ -5,6 +5,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mochipool/workbench/spo/internal/app/relaybinding"
+	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -20,13 +23,11 @@ type PartyKit struct {
 	// SetScope changes the scope recorded for a party inside the Update the
 	// caller runs (partystore.Registry.SetScope).
 	SetScope func(w ports.NamedWriter, name string, scope party.Scope) (party.Party, error)
-	// SetRelay changes the relay identity recorded for a party inside the
-	// caller's Update (partystore.Registry.SetRelay). Nil refuses `party relay
-	// peer`.
-	SetRelay func(w ports.NamedWriter, name string, r *party.RelayIdentity) (party.Party, error)
-	// Relay is this device's relay-identity stack (ADR 0014 work package 8).
-	Relay  RelayOps
-	Replay ports.ReplayLog
+	Replay   ports.ReplayLog
+	// Signing is the use case that signs this device's wallet binding, built over
+	// this workspace's vault with the clock and the role-history source given
+	// (ADR 0014 decision 3). Nil refuses to sign with a vault key.
+	Signing func(clock ports.Clock, history func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) relaybinding.Service
 	// Addresses is the ledger's address inspector, always: a signer's
 	// classification of inputs and outputs by credential depends on it. It is
 	// NOT taken from Env.AddressInspector, so a build that leaves the

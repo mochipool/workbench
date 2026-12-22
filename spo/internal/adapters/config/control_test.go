@@ -12,7 +12,7 @@ import (
 // return in a comment would hide the next key from a person reading the file
 // while the parser read it as a line of its own.
 //
-// spec: SPO-Xmailbox-SEC-019
+// spec: SPO-Xpeerlink-SEC-019
 func TestControlCharactersAreRefused(t *testing.T) {
 	ok := "network = \"preview\"\nmode = \"offline\"\n"
 	for name, text := range map[string]string{
@@ -41,7 +41,7 @@ func TestControlCharactersAreRefused(t *testing.T) {
 // the value and says which field. A file the tool saved is always one it can
 // load.
 //
-// spec: SPO-Xmailbox-SEC-019
+// spec: SPO-Xpeerlink-SEC-019
 func TestMarshalNeverWritesWhatParseRefuses(t *testing.T) {
 	alphabet := []rune{'a', 'Z', '0', ' ', '"', '\\', '#', '=', '[', '\n', '\t', '\r', 0, 0x1b, 0x7f, 0x80, 0x85, 0x9f,
 		0xa0, 0xe9, 0x061c, 0x200b, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202e, 0x2066, 0x2069, 0xfeff, 0x1f600, utf8.RuneError}
@@ -96,7 +96,7 @@ func TestMarshalNeverWritesWhatParseRefuses(t *testing.T) {
 // A value that cannot be written is refused with a message that names the
 // field, for every class of character the reader refuses.
 //
-// spec: SPO-Xmailbox-SEC-019
+// spec: SPO-Xpeerlink-SEC-019
 func TestMarshalNamesTheFieldItRefuses(t *testing.T) {
 	for _, r := range []rune{'\r', 0, 0x7f, 0x85, 0x061c, 0x200e, 0x200f, 0x202a, 0x202e, 0x2066, 0x2069, 0x2028, 0x2029} {
 		c := Config{Network: "preview", Mode: ModeOffline, Party: &Party{Inbox: "a" + string(r) + "b"}}

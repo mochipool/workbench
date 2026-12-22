@@ -31,8 +31,7 @@ const (
 // (Policy), never raise it.
 const (
 	// MaxTime is the largest unix time (the end of year 9999) a statement may
-	// carry. It equals mailbox.MaxTime; a test pins the two together because a
-	// pure package here may not import the mailbox domain.
+	// carry. A test pins it.
 	MaxTime int64 = 253402300799
 
 	// MaxPayloadBytes bounds the payload of any statement: a binding is 101

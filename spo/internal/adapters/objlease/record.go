@@ -12,7 +12,7 @@ import (
 // eight lines, each "name value\n", in this order and no other:
 //
 //	spo-lease 1
-//	node <64 lower-case hex: the relay's node public key>
+//	node <64 lower-case hex: the node public key of the identity>
 //	holder <32 lower-case hex: the random id of the holding process>
 //	generation <decimal, at least 1: raised at each take>
 //	counter <decimal, at least 1: raised at every write, renewals included>
@@ -46,7 +46,7 @@ const (
 // ErrUnreadable matches a lease object that is not a record this package can
 // read: too large, malformed, or of another version. Acquire refuses to start
 // on one (SPO-Xobjstore-PRE-102): it cannot tell who holds it or for how long.
-var ErrUnreadable = errors.New("the lease object is not a lease record this relay can read")
+var ErrUnreadable = errors.New("the lease object is not a lease record this version can read")
 
 // Record is the decoded lease object.
 type Record struct {
@@ -109,7 +109,7 @@ func Decode(b []byte) (Record, error) {
 		return Record{}, fmt.Errorf("%w: bytes after the last line", ErrUnreadable)
 	}
 	if vals[0] != strconv.Itoa(RecordVersion) {
-		return Record{}, fmt.Errorf("%w: version %q, this relay reads version %d", ErrUnreadable, vals[0], RecordVersion)
+		return Record{}, fmt.Errorf("%w: version %q, this version reads version %d", ErrUnreadable, vals[0], RecordVersion)
 	}
 	var r Record
 	var err error
@@ -148,7 +148,7 @@ func (r Record) check() error {
 	case r.Margin < 0 || r.Margin >= r.Duration || r.Margin%time.Millisecond != 0 || 3*r.Margin < r.Duration:
 		// a margin under a third of the duration would let a waiter take the
 		// lease while its holder still holds it at a clock-rate ratio under 2
-		// (SPO-Xobjstore-INV-102): the record is not one this relay can read
+		// (SPO-Xobjstore-INV-102): the record is not one this version can read
 		return fmt.Errorf("%w: the margin %v is not whole milliseconds, at least a third of the duration %v and below it", ErrUnreadable, r.Margin, r.Duration)
 	case r.State != StateHeld && r.State != StateReleased:
 		return fmt.Errorf("%w: the state %q is neither %q nor %q", ErrUnreadable, r.State, StateHeld, StateReleased)

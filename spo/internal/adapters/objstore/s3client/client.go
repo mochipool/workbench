@@ -1,10 +1,10 @@
 // Package s3client is a narrow S3 client on the standard library and the
-// shared Signature Version 4 (platform/sigv4), for the relay's object store
+// shared Signature Version 4 (platform/sigv4), for an object store
 // (ADR 0015 work package 2). It imports neither internal/ports nor
-// platform/secret nor the AWS SDK, so the relay binary may link it
-// (SPO-Xmailbox-SEC-078, SPO-Xobjstore-INV-001).
+// platform/secret nor the AWS SDK, so a program that must not hold them may link it
+// (SPO-Xpeerlink-SEC-078, SPO-Xobjstore-INV-001).
 //
-// It makes only the requests the lease, the mailbox and the registry need
+// It makes only the requests a lease and a mailbox store need
 // (ADR 0015 decisions 2, 3 and 5): a put that is create-only (If-None-Match: *)
 // or an overwrite of one ETag (If-Match), never an unconditional put; a get
 // with a size bound; a head; a delete by name and by version id; a listing

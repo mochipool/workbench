@@ -5,11 +5,11 @@ import (
 	"testing"
 )
 
-// ADR 0015 work package 6: the object-store lease is linkable by the relay
-// under the S3 client's rules (s3clientViolations: the relay binary's bans,
+// ADR 0015 work package 6: the object-store lease keeps the S3 client's
+// rules (s3clientViolations: the store-client bans,
 // internal/ports among them, platform/secret, the AWS SDK, the backup sink and
 // any package under spo/test/; the hard bans; the primitive bans outside the
-// TLS stack). Of the ports it imports relayport only, and its direct imports
+// TLS stack). Of the ports it imports leaseport only, and its direct imports
 // are an exact allow-list.
 //
 // spec: SPO-Xobjstore-INV-104
@@ -18,10 +18,10 @@ var objleasePkg = module + "/internal/adapters/objlease"
 var objleaseDirectImports = []string{
 	"bytes", "context", "crypto/rand", "encoding/hex", "errors", "fmt", "math", "net/http", "strconv", "sync",
 	"sync/atomic", "time",
-	s3clientPkg, module + "/internal/ports/relayport",
+	s3clientPkg, module + "/internal/ports/leaseport",
 }
 
-func TestObjectLeaseIsLinkableByTheRelay(t *testing.T) {
+func TestObjectLeaseLinksOnlyAStoreClient(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("the go tool is absent")
 	}

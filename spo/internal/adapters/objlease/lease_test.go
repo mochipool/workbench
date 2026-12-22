@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/objstore/s3client"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
+	"github.com/mochipool/workbench/spo/internal/ports/leaseport"
 	"github.com/mochipool/workbench/spo/test/s3stand"
 )
 
@@ -54,7 +54,7 @@ func held(l *Lease) bool { _, ok := l.Until(); return ok }
 
 func wantLost(t *testing.T, l *Lease, err error, what string) {
 	t.Helper()
-	if !errors.Is(err, relayport.ErrAuthorityLost) {
+	if !errors.Is(err, leaseport.ErrAuthorityLost) {
 		t.Fatalf("%s: %v, want ErrAuthorityLost", what, err)
 	}
 	if !isClosed(l.Lost()) || held(l) {
@@ -250,7 +250,7 @@ func TestRenewalUnderFaults(t *testing.T) {
 						t.Fatalf("%s: %v, held %v; want held", what, err, held(a))
 					}
 				case "error":
-					if err == nil || errors.Is(err, relayport.ErrAuthorityLost) || !held(a) {
+					if err == nil || errors.Is(err, leaseport.ErrAuthorityLost) || !held(a) {
 						t.Fatalf("%s: %v, held %v; want a failed renewal that leaves the lease held", what, err, held(a))
 					}
 				case "lost":
@@ -408,7 +408,7 @@ func pausedHolder(t *testing.T, renewFirst bool) {
 	if held(a) {
 		t.Fatal("the paused holder still holds by its wall clock")
 	}
-	if _, _, err := relayport.RequestContext(t.Context(), a, frozen.Now(), time.Second); !errors.Is(err, relayport.ErrAuthorityLost) {
+	if _, _, err := leaseport.RequestContext(t.Context(), a, frozen.Now(), time.Second); !errors.Is(err, leaseport.ErrAuthorityLost) {
 		t.Fatalf("a request of the paused holder: %v", err)
 	}
 	wantLost(t, a, a.Renew(t.Context()), "the paused holder's renewal")
@@ -646,7 +646,7 @@ func TestAHolderThatCannotRenewStopsAtItsEnd(t *testing.T) {
 	term := DefaultTimes().Term()
 	for range 3 {
 		e.clock.Advance(term / 4)
-		if err := a.Renew(ctxT(t, 5*time.Second)); err == nil || errors.Is(err, relayport.ErrAuthorityLost) {
+		if err := a.Renew(ctxT(t, 5*time.Second)); err == nil || errors.Is(err, leaseport.ErrAuthorityLost) {
 			t.Fatalf("a refused renewal: %v", err)
 		}
 		if !held(a) {
@@ -679,7 +679,7 @@ func TestARenewalEndsAtTheLeaseEnd(t *testing.T) {
 	if took := time.Since(start); took > 2*time.Second {
 		t.Fatalf("the renewal took %v, past the lease end", took)
 	}
-	if err == nil || errors.Is(err, relayport.ErrAuthorityLost) || !held(a) {
+	if err == nil || errors.Is(err, leaseport.ErrAuthorityLost) || !held(a) {
 		t.Fatalf("a renewal that stalled: %v, held %v; want pending", err, held(a))
 	}
 	e.clock.Advance(200 * time.Millisecond)
@@ -735,7 +735,7 @@ func TestStaleReadsNeverTakeALiveLease(t *testing.T) {
 	}
 }
 
-// A lease object that is not a record this relay reads refuses the start: it
+// A lease object that is not a record this version reads refuses the start: it
 // is not taken over blindly, nothing is written, the object stays.
 //
 // spec: SPO-Xobjstore-PRE-102
@@ -914,7 +914,7 @@ func TestAWaiterHonoursALongerRecordedDuration(t *testing.T) {
 	arrives(t, done, "the taker")
 	logMu.Lock()
 	defer logMu.Unlock()
-	if len(logged) != 1 || !strings.Contains(logged[0], "duration 1m0s and margin 20s exceed this relay's 30s and 10s") {
+	if len(logged) != 1 || !strings.Contains(logged[0], "duration 1m0s and margin 20s exceed this process's 30s and 10s") {
 		t.Fatalf("the log: %q", logged)
 	}
 }

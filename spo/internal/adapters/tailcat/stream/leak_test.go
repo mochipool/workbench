@@ -36,7 +36,7 @@ func settled(d time.Duration, limit int, get func() int) int {
 // Many sequential connections, closed on both sides, leave no goroutine, no
 // descriptor and no record behind.
 //
-// spec: SPO-Xmailbox-INV-023
+// spec: SPO-Xpeerlink-INV-023
 func TestManySequentialConnectionsLeakNothing(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)
@@ -91,7 +91,7 @@ func TestManySequentialConnectionsLeakNothing(t *testing.T) {
 // A listener and a dialer that are closed leave no goroutine and no descriptor of
 // their own behind.
 //
-// spec: SPO-Xmailbox-INV-023
+// spec: SPO-Xpeerlink-INV-023
 func TestTeardownLeavesNothing(t *testing.T) {
 	reg := relayRegion(t)
 	// one round to let the shared test infrastructure and the runtime settle
@@ -243,7 +243,7 @@ func onlyOwn(all []osSocket, own map[string]bool) []osSocket {
 // WireGuard engine, magicsock, ListenPort 0): this test records what it is and
 // that nothing else is.
 //
-// spec: SPO-Xmailbox-SEC-034
+// spec: SPO-Xpeerlink-SEC-034
 func TestOSSockets(t *testing.T) {
 	reg := relayRegion(t) // the in-process DERP and STUN servers open their own sockets first
 	tcp0, udp0 := allSockets(t)

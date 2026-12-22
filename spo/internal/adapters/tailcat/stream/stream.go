@@ -1,12 +1,12 @@
-// Package stream implements the relay's stream ports (relayport.Stream,
-// relayport.StreamListener, relayport.StreamDialer) over tailcat: a WireGuard
+// Package stream implements the stream ports (streamport.Stream,
+// streamport.StreamListener, streamport.StreamDialer) over tailcat: a WireGuard
 // tunnel with a pre-shared key in its address, relayed through DERP (ADR 0013
 // work package 5).
 //
 // It is its own package, not a change to adapters/tailcat. That adapter frames
 // whole envelopes, "may only tighten" its limits and links the secret buffers;
-// the mailbox needs raw byte streams with limits of its own, and the relay
-// binary must not link platform/secret (SPO-Xmailbox-SEC-009). The two share
+// a store-and-forward peer needs raw byte streams with limits of its own, and it
+// must not link platform/secret (SPO-Xpeerlink-SEC-009). The two share
 // no code and no state. tailcat is confined to adapters/tailcat and its
 // subpackages (archtest TestConfinedImports).
 //
@@ -22,7 +22,7 @@
 //     when its list is empty).
 //   - The peer's node key comes from the tunnel (Server.PeerEnv), by the
 //     address the WireGuard handshake bound to that key.
-//   - The dialer is built for one relay key and checks it against the address
+//   - The dialer is built for one server key and checks it against the address
 //     before any packet is sent; the tunnel then fails unless the peer holds
 //     that key.
 //
@@ -43,7 +43,7 @@
 // cannot rule the case out, so Done may never close. Use CloseWithin: it
 // reports a teardown that did not finish as ErrTeardownStuck, and the
 // OnTeardownStuck callback of the configuration is called once when a
-// teardown exceeds TeardownTimeout. The relay process must exit on either
+// teardown exceeds TeardownTimeout. The listening process must exit on either
 // (a stuck engine cannot be recovered in process); a client that is logging
 // out must say "tunnel did not stop", not claim success.
 //
@@ -70,7 +70,7 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
+	"github.com/mochipool/workbench/spo/internal/ports/streamport"
 )
 
 // Defaults of the limits this package sets itself (the stream caps are well
@@ -148,11 +148,11 @@ type closeWriter interface{ CloseWrite() error }
 // it. The number of streams that linger is bounded; beyond it a stream is
 // closed abortively. Abort is the other end: a reset at once, for a peer that
 // is refused, shed or revoked. There is no half-close: the port has none, and
-// the relay protocol ends a connection by closing it. A Read or Write after
+// a protocol ends a connection by closing it. A Read or Write after
 // Close fails with an error for which errors.Is(err, net.ErrClosed) holds, and
 // so does a deadline set after Close (which is not applied).
 //
-// Deadlines are as relayport.Stream states: a passed deadline fails with an
+// Deadlines are as streamport.Stream states: a passed deadline fails with an
 // error for which errors.Is(err, os.ErrDeadlineExceeded) holds and the stream
 // stays usable once the deadline is cleared.
 type Stream struct {
@@ -167,8 +167,8 @@ type Stream struct {
 	ling    *lingerer
 }
 
-var _ relayport.Stream = (*Stream)(nil)
-var _ relayport.Aborter = (*Stream)(nil)
+var _ streamport.Stream = (*Stream)(nil)
+var _ streamport.Aborter = (*Stream)(nil)
 
 func newStream(c net.Conn, onClose func()) *Stream {
 	return &Stream{c: c, onClose: onClose, ling: defaultLinger}
@@ -267,7 +267,7 @@ func (s *Stream) finish() {
 	})
 }
 
-// SetDeadline implements relayport.Stream.
+// SetDeadline implements streamport.Stream.
 func (s *Stream) SetDeadline(t time.Time) error {
 	if s.closed.Load() {
 		return s.closedErr()
@@ -275,7 +275,7 @@ func (s *Stream) SetDeadline(t time.Time) error {
 	return s.c.SetDeadline(t)
 }
 
-// SetReadDeadline implements relayport.Stream.
+// SetReadDeadline implements streamport.Stream.
 func (s *Stream) SetReadDeadline(t time.Time) error {
 	if s.closed.Load() {
 		return s.closedErr()
@@ -283,7 +283,7 @@ func (s *Stream) SetReadDeadline(t time.Time) error {
 	return s.c.SetReadDeadline(t)
 }
 
-// SetWriteDeadline implements relayport.Stream.
+// SetWriteDeadline implements streamport.Stream.
 func (s *Stream) SetWriteDeadline(t time.Time) error {
 	if s.closed.Load() {
 		return s.closedErr()

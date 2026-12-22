@@ -9,7 +9,7 @@
 // callback on the first frame of a connection.
 //
 // What the layers give (ADR 0005): tailcat's WireGuard tunnel with the
-// pre-shared key hides traffic from the relay and admits only allow-listed
+// pre-shared key hides traffic from the DERP server and admits only allow-listed
 // node keys; the stream protocol below bounds what a peer can make us do;
 // the envelope inside gives authenticity, confidentiality and authorisation
 // regardless of both (SPO-Xparty-SEC-002).

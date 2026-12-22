@@ -65,9 +65,9 @@ func setsAllowUnknownHistory(f *ast.File, fset *token.FileSet) []string {
 // role history holds only payment and stake (ADR 0014 decision 4; the option is
 // reserved for device-only keys in work package 4). So nothing that can reach a
 // cold key, or a key of unknown history, is passed to the relay statement signer
-// by the relay commands of work package 8.
+// by `party bind`.
 //
-// spec: SPO-Xmailbox-SEC-074
+// spec: SPO-Xrelaybind-SEC-074
 func TestNoProductionCodeLetsAKeyOfUnknownHistoryBind(t *testing.T) {
 	root, err := filepath.Abs("../..")
 	if err != nil {
@@ -110,7 +110,7 @@ func TestNoProductionCodeLetsAKeyOfUnknownHistoryBind(t *testing.T) {
 // positional, and no assignment outside relaybinding can set it. The only way
 // is the method AllowingUnknownHistory, which the scan above looks for.
 //
-// spec: SPO-Xmailbox-SEC-074
+// spec: SPO-Xrelaybind-SEC-074
 func TestUnknownHistoryIsNoExportedField(t *testing.T) {
 	ty := reflect.TypeOf(relaybinding.Service{})
 	for i := range ty.NumField() {
@@ -125,7 +125,7 @@ func TestUnknownHistoryIsNoExportedField(t *testing.T) {
 
 // The checker bites on both ways of setting the option and not on reading it.
 //
-// spec: SPO-Xmailbox-SEC-074
+// spec: SPO-Xrelaybind-SEC-074
 func TestUnknownHistoryCheckerBites(t *testing.T) {
 	src := `package x
 func f(s relaybinding.Service) bool {
