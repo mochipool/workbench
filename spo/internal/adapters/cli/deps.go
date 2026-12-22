@@ -135,12 +135,15 @@ type WorkspaceConfig struct {
 	Network string
 	Mode    string
 	Koios   *KoiosConfig // nil: no Koios provider configured
-	// Blockfrost is the optional [blockfrost] section: a second provider kind.
-	Blockfrost *BlockfrostConfig
+	// Ogmios is the optional [ogmios] section: a second provider kind.
+	Ogmios *OgmiosConfig
+	// RemovedProvider: LoadMigrating dropped the settings of a provider this
+	// program no longer has.
+	RemovedProvider bool
 	// Node is the optional [node] section: a node socket (node-to-client).
 	Node *NodeConfig
 	// Order is [provider] order, the operator's order of preference among the
-	// configured providers (empty: the default order koios, blockfrost).
+	// configured providers (empty: the default order node, koios, ogmios).
 	Order []string
 	// SameHostOK is [provider] same_host_ok (see Env.SameHostOK).
 	SameHostOK bool
@@ -235,10 +238,9 @@ type HardwareConfig struct {
 // root of the network.
 type HandlesConfig struct{ URL string }
 
-// BlockfrostConfig is the [blockfrost] section. URL empty means the network's
-// public endpoint; TokenRecord names the Secret record of the project id (empty:
-// "blockfrost").
-type BlockfrostConfig struct{ URL, TokenRecord string }
+// OgmiosConfig is the [ogmios] section. URL is required; TokenRecord names the
+// Secret record of the API key (empty: "ogmios").
+type OgmiosConfig struct{ URL, TokenRecord string }
 
 // KoiosConfig is the [koios] section. URL empty means the network's public
 // endpoint.
@@ -266,11 +268,14 @@ type NetworkPreset struct {
 // ConfigOps reads and writes spo.toml. Load's error satisfies
 // errors.Is(err, os.ErrNotExist) when the file is absent.
 type ConfigOps struct {
-	Load     func(dir string) (WorkspaceConfig, error)
-	Create   func(dir string, c WorkspaceConfig) error
-	Save     func(dir string, c WorkspaceConfig) error
-	Preset   func(network string) (NetworkPreset, bool)
-	Networks func() []string
+	Load func(dir string) (WorkspaceConfig, error)
+	// LoadMigrating is Load for "provider set": it accepts a file that still
+	// names a removed provider and leaves that out. Nil: Load.
+	LoadMigrating func(dir string) (WorkspaceConfig, error)
+	Create        func(dir string, c WorkspaceConfig) error
+	Save          func(dir string, c WorkspaceConfig) error
+	Preset        func(network string) (NetworkPreset, bool)
+	Networks      func() []string
 }
 
 // Sentinel errors the composition root maps the sealed store's errors to.

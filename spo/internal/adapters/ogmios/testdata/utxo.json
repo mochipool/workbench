@@ -1,0 +1,53 @@
+{
+ "jsonrpc": "2.0",
+ "method": "queryLedgerState/utxo",
+ "result": [
+  {
+   "transaction": {
+    "id": "6b028c5a3457dae4b2f0985af724de07ed05f4721bb20f2389fa87e89792e08c"
+   },
+   "index": 1,
+   "address": "addr_test1qp8cprhse9pnnv7f4l3n6pj0afq2hjm6f7r2205dz0583efnj93j3w4g83pdhhx7sfgj9n8syn9rtxwpnjn0k95hmjfsrdt8ln",
+   "value": {
+    "ada": {
+     "lovelace": 1500000
+    },
+    "11111111111111111111111111111111111111111111111111111111": {
+     "74657374": 18446744073709551615,
+     "": 7
+    }
+   },
+   "datumHash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+  },
+  {
+   "transaction": {
+    "id": "6b028c5a3457dae4b2f0985af724de07ed05f4721bb20f2389fa87e89792e08c"
+   },
+   "index": 0,
+   "address": "addr_test1qp8cprhse9pnnv7f4l3n6pj0afq2hjm6f7r2205dz0583efnj93j3w4g83pdhhx7sfgj9n8syn9rtxwpnjn0k95hmjfsrdt8ln",
+   "value": {
+    "ada": {
+     "lovelace": 1000000000000
+    }
+   }
+  },
+  {
+   "transaction": {
+    "id": "6b028c5a3457dae4b2f0985af724de07ed05f4721bb20f2389fa87e89792e08c"
+   },
+   "index": 2,
+   "address": "addr_test1qp8cprhse9pnnv7f4l3n6pj0afq2hjm6f7r2205dz0583efnj93j3w4g83pdhhx7sfgj9n8syn9rtxwpnjn0k95hmjfsrdt8ln",
+   "value": {
+    "ada": {
+     "lovelace": 2000000
+    }
+   },
+   "datum": "d87980",
+   "script": {
+    "language": "plutus:v3",
+    "cbor": "46450101002499"
+   }
+  }
+ ],
+ "id": null
+}

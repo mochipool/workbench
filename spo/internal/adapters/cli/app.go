@@ -350,8 +350,10 @@ func (a *app) openSealed(ctx context.Context) (*session, error) {
 }
 
 // loadConfig reads spo.toml; absent is reported with a hint.
-func (a *app) loadConfig() (WorkspaceConfig, error) {
-	c, err := a.d.Config.Load(a.workspace)
+func (a *app) loadConfig() (WorkspaceConfig, error) { return a.loadConfigWith(a.d.Config.Load) }
+
+func (a *app) loadConfigWith(load func(string) (WorkspaceConfig, error)) (WorkspaceConfig, error) {
+	c, err := load(a.workspace)
 	if errors.Is(err, os.ErrNotExist) {
 		return WorkspaceConfig{}, fmt.Errorf("%s has no %s; create the workspace with: spo init --network <name>", a.workspace, configFile)
 	}

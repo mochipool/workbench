@@ -1,0 +1,29 @@
+{
+ "jsonrpc": "2.0",
+ "method": "queryLedgerState/rewardAccountSummaries",
+ "result": [
+  {
+   "from": "verificationKey",
+   "credential": "33916328baa83c42dbdcde825122ccf024ca3599c19ca6fb1697dc93",
+   "stakePool": {
+    "id": "pool1a7h89sr6ymj9g2a9tm6e6dddghl64tp39pj78f6cah5ewgd4px0"
+   },
+   "delegateRepresentative": {
+    "type": "registered",
+    "id": "000e058ed523b3c64865089580f1604e13178f5df2bee538e1b96203",
+    "from": "verificationKey"
+   },
+   "rewards": {
+    "ada": {
+     "lovelace": 130730114327
+    }
+   },
+   "deposit": {
+    "ada": {
+     "lovelace": 2000000
+    }
+   }
+  }
+ ],
+ "id": null
+}

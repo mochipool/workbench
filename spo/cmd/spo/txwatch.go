@@ -102,13 +102,13 @@ func wireTxWatchers(env *cli.Env, o cli.WireOptions, errw io.Writer) error {
 			}
 			g := webGuard(k, time.Now)
 			ws = append(ws, ports.TxWatcher{Status: guardedStatus{k, g}, Tip: guardedTip{k, g}})
-		case config.KindBlockfrost:
-			bf, err := newBlockfrost(o, cfg)
+		case config.KindOgmios:
+			og, err := newOgmios(o, cfg)
 			if err != nil {
 				return err
 			}
-			g := webGuard(bf, time.Now)
-			ws = append(ws, ports.TxWatcher{Status: guardedStatus{bf, g}, Tip: guardedTip{bf, g}})
+			g := webGuard(og, time.Now)
+			ws = append(ws, ports.TxWatcher{Status: guardedStatus{og, g}, Tip: guardedTip{og, g}})
 		case config.KindNode:
 			if o.Config.Node == nil {
 				continue

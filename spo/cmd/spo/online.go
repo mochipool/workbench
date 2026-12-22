@@ -34,7 +34,7 @@ func networkMagicOf(o cli.WireOptions) (uint32, error) {
 	}
 	n, err := strconv.ParseUint(o.Preset.Magic, 10, 32)
 	if err != nil || n == 0 {
-		return 0, fmt.Errorf("the node provider needs the network magic of %q, which this network has none of", o.Config.Network)
+		return 0, fmt.Errorf("the chain provider needs the network magic of %q, which this network has none of", o.Config.Network)
 	}
 	return uint32(n), nil
 }
@@ -295,7 +295,7 @@ func absentAll(env *cli.Env, why string) {
 // the configured providers (ADR 0006). The node is the answering provider in
 // online mode, and in light mode when the operator's order puts it first;
 // otherwise it is, when the order puts it second, the second source of the reads
-// that need corroboration. A web provider (Koios, Blockfrost) never answers or
+// that need corroboration. A web provider (Koios, Ogmios) never answers or
 // corroborates in online mode unless the operator named it in [provider] order,
 // so an addresses-bearing request goes to a third party only by an explicit
 // setting.
@@ -313,7 +313,7 @@ func wireChain(env *cli.Env, o cli.WireOptions, errw io.Writer) error {
 
 func wireChainProviders(env *cli.Env, o cli.WireOptions, errw io.Writer) error {
 	cfg := toConfig(o.Config)
-	haveWeb := o.Config.Koios != nil || o.Config.Blockfrost != nil
+	haveWeb := o.Config.Koios != nil || o.Config.Ogmios != nil
 	nodeFirst := o.Mode == cli.ModeOnline || (cfg.Node != nil && cfg.Providers()[0] == config.KindNode)
 	switch {
 	case nodeFirst:
@@ -396,8 +396,8 @@ func wireNodeFirst(env *cli.Env, o cli.WireOptions, cfg config.Config, errw io.W
 		if !contains(allowed, config.KindKoios) {
 			o2.Config.Koios = nil
 		}
-		if !contains(allowed, config.KindBlockfrost) {
-			o2.Config.Blockfrost = nil
+		if !contains(allowed, config.KindOgmios) {
+			o2.Config.Ogmios = nil
 		}
 		if err := wireLightProviders(web, o2); err != nil {
 			return err

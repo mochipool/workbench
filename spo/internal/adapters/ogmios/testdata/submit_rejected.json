@@ -1,0 +1,18 @@
+{
+ "jsonrpc": "2.0",
+ "error": {
+  "code": 3117,
+  "message": "The transaction contains unknown UTxO references as inputs.",
+  "data": {
+   "unknownOutputReferences": [
+    {
+     "transaction": {
+      "id": "6b028c5a3457dae4b2f0985af724de07ed05f4721bb20f2389fa87e89792e08c"
+     },
+     "index": 9
+    }
+   ]
+  }
+ },
+ "id": null
+}

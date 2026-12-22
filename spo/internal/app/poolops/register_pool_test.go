@@ -944,17 +944,17 @@ func TestRegistrationTypeSecondSourceDownOrDisagreeing(t *testing.T) {
 	r := ready(t)
 	_, err := r.run(r.register(false, func(uc *RegisterPool) {
 		uc.Pools = &ppools{c: r.calls, src: "koios", r: registered(chain.PoolRegistered)}
-		uc.CrossCheck = &ppools{c: r.calls, src: "blockfrost", r: chain.Unknown[chain.PoolState]("HTTP 503")}
+		uc.CrossCheck = &ppools{c: r.calls, src: "ogmios", r: chain.Unknown[chain.PoolState]("HTTP 503")}
 	}))
-	if !errors.Is(err, ErrSingleSource) || !strings.Contains(err.Error(), "koios says registered, but blockfrost did not answer: HTTP 503") {
+	if !errors.Is(err, ErrSingleSource) || !strings.Contains(err.Error(), "koios says registered, but ogmios did not answer: HTTP 503") {
 		t.Fatalf("%v", err)
 	}
 	r = ready(t)
 	_, err = r.run(r.register(false, func(uc *RegisterPool) {
 		uc.Pools = &ppools{c: r.calls, src: "koios", r: registered(chain.PoolRegistered)}
-		uc.CrossCheck = &ppools{c: r.calls, src: "blockfrost", r: chain.None[chain.PoolState]()}
+		uc.CrossCheck = &ppools{c: r.calls, src: "ogmios", r: chain.None[chain.PoolState]()}
 	}))
-	if !errors.Is(err, ErrSourcesDisagree) || !strings.Contains(err.Error(), "koios says registered, blockfrost says not registered") {
+	if !errors.Is(err, ErrSourcesDisagree) || !strings.Contains(err.Error(), "koios says registered, ogmios says not registered") {
 		t.Fatalf("%v", err)
 	}
 }

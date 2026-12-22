@@ -101,7 +101,7 @@ func TestStrictSchema(t *testing.T) {
 	cases := []struct{ name, text, want string }{
 		{"unknown key", "network = \"preview\"\nmode = \"offline\"\ncolour = \"red\"\n", `unknown key "colour"`},
 		{"unknown key in section", "network = \"preview\"\nmode = \"light\"\n[koios]\ntoken = \"abc\"\n", `unknown key "token" in [koios]`},
-		{"unknown section", "network = \"preview\"\nmode = \"offline\"\n[ogmios]\n", "unknown section [ogmios]"},
+		{"unknown section", "network = \"preview\"\nmode = \"offline\"\n[dolos]\n", "unknown section [dolos]"},
 		{"missing network", "mode = \"offline\"\n", `missing key "network"`},
 		{"missing mode", "network = \"preview\"\n", `missing key "mode"`},
 		{"bad network", "network = \"sancho\"\nmode = \"offline\"\n", `network "sancho"`},

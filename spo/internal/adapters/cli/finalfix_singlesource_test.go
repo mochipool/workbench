@@ -181,7 +181,7 @@ func TestPoolImportReadsTheChainOnce(t *testing.T) {
 }
 
 // byNameParams serves protocol parameters whose cost models are keyed by name,
-// the shape a Blockfrost-style provider gives.
+// the shape another provider gives.
 type byNameParams struct{ govParams }
 
 func (byNameParams) ProtocolParameters(ctx context.Context) (chain.ProtocolParameters, error) {

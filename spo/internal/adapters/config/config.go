@@ -13,9 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/mochipool/workbench/spo/internal/platform/endpoint"
 	"github.com/mochipool/workbench/spo/internal/platform/tomlsubset"
 )
 
@@ -36,13 +38,13 @@ type Koios struct {
 	URL string
 }
 
-// Blockfrost configures a Blockfrost-compatible chain provider (ADR 0006): the
-// service itself or a self-hosted Dingo. The section's presence is the
-// operator's choice. URL is an optional override of the public endpoint of the
-// network. TokenRecord names the Secret record that holds the project id (the
-// project id itself is never in spo.toml); empty means the record named after
-// the provider, "blockfrost".
-type Blockfrost struct {
+// Ogmios configures an Ogmios endpoint as chain provider (ADR 0006, ADR 0016
+// decision 7): one hosted by Demeter, or a self-hosted one. The section's
+// presence is the operator's choice. URL is required: there is no public
+// endpoint. TokenRecord names the Secret record that holds the API key (the key
+// itself is never in spo.toml); empty means the record named after the provider,
+// "ogmios".
+type Ogmios struct {
 	URL         string
 	TokenRecord string
 }
@@ -64,18 +66,24 @@ const MaxNodeTimeoutSeconds = 600
 // Provider kinds. Each has a section of the same name (the node's kind, "node",
 // is the section [node] and the adapter n2c).
 const (
-	KindNode       = "node"
-	KindKoios      = "koios"
-	KindBlockfrost = "blockfrost"
+	KindNode   = "node"
+	KindKoios  = "koios"
+	KindOgmios = "ogmios"
 )
 
 // kinds are the provider kinds in their default order of preference. A node
 // the operator configured is asked first: it is the operator's own.
-var kinds = []string{KindNode, KindKoios, KindBlockfrost}
+var kinds = []string{KindNode, KindKoios, KindOgmios}
+
+// kindRemoved is the provider kind this program no longer has (ADR 0016).
+const kindRemoved = "blockfrost"
+
+// errRemoved is the answer to a spo.toml that still names it.
+var errRemoved = errors.New("Blockfrost support was removed from spo: the service has shut down (ADR 0016). Name its replacement with: spo provider set demeter --url <your Demeter Ogmios endpoint> (or spo provider set ogmios --url URL for your own); that also removes the [blockfrost] section and its place in the order")
 
 // IsWebKind reports whether the kind is a third-party HTTP provider, which
 // learns the addresses it is asked about (the node does not).
-func IsWebKind(kind string) bool { return kind == KindKoios || kind == KindBlockfrost }
+func IsWebKind(kind string) bool { return kind == KindKoios || kind == KindOgmios }
 
 // Hardware tunes the hardware wallet signer ([hardware]). Every zero value
 // keeps the adapter's default.
@@ -263,8 +271,11 @@ type Config struct {
 	Mode    string
 	// Koios is nil when no Koios provider is configured.
 	Koios *Koios
-	// Blockfrost is nil when no Blockfrost provider is configured.
-	Blockfrost *Blockfrost
+	// Ogmios is nil when no Ogmios provider is configured.
+	Ogmios *Ogmios
+	// RemovedProvider: LoadMigrating dropped the settings of a provider this
+	// program no longer has.
+	RemovedProvider bool
 	// Node is nil when no node provider is configured.
 	Node *Node
 	// Order is the operator's order of preference among the configured
@@ -372,8 +383,8 @@ func (c Config) Configured(kind string) bool {
 	switch kind {
 	case KindKoios:
 		return c.Koios != nil
-	case KindBlockfrost:
-		return c.Blockfrost != nil
+	case KindOgmios:
+		return c.Ogmios != nil
 	case KindNode:
 		return c.Node != nil
 	}
@@ -397,26 +408,18 @@ func (c Config) Providers() []string {
 // TokenRecord is the name of the Secret record that holds the provider's
 // token: the configured name, else the provider kind.
 func (c Config) TokenRecord(kind string) string {
-	if kind == KindBlockfrost && c.Blockfrost != nil && c.Blockfrost.TokenRecord != "" {
-		return c.Blockfrost.TokenRecord
+	if kind == KindOgmios && c.Ogmios != nil && c.Ogmios.TokenRecord != "" {
+		return c.Ogmios.TokenRecord
 	}
 	return kind
 }
 
-// BlockfrostURL is the Blockfrost endpoint in effect: the override, else the
-// public one of the network ("" where there is none or no section).
-func (c Config) BlockfrostURL() string {
-	if c.Blockfrost == nil {
+// OgmiosURL is the Ogmios endpoint ("" without the section).
+func (c Config) OgmiosURL() string {
+	if c.Ogmios == nil {
 		return ""
 	}
-	if c.Blockfrost.URL != "" {
-		return c.Blockfrost.URL
-	}
-	switch c.Network {
-	case "mainnet", "preprod", "preview":
-		return "https://cardano-" + c.Network + ".blockfrost.io/api/v0"
-	}
-	return ""
+	return c.Ogmios.URL
 }
 
 var recordName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -425,9 +428,11 @@ func (c Config) validateProviders() error {
 	seen := map[string]bool{}
 	for _, k := range c.Order {
 		switch {
-		case !c.Configured(k) && (k == KindKoios || k == KindBlockfrost || k == KindNode):
+		case k == kindRemoved:
+			return fmt.Errorf("[provider] order names %s: %w", k, errRemoved)
+		case !c.Configured(k) && (k == KindKoios || k == KindOgmios || k == KindNode):
 			return fmt.Errorf("[provider] order names %s, which has no [%s] section", k, k)
-		case k != KindKoios && k != KindBlockfrost && k != KindNode:
+		case k != KindKoios && k != KindOgmios && k != KindNode:
 			return fmt.Errorf("[provider] order names %q, which is not one of %s", k, strings.Join(kinds, ", "))
 		case seen[k]:
 			return fmt.Errorf("[provider] order names %s twice: a second source must be a different provider", k)
@@ -435,14 +440,22 @@ func (c Config) validateProviders() error {
 		seen[k] = true
 	}
 	for _, u := range []struct{ name, v string }{
-		{"[koios] url", c.koiosOverride()}, {"[blockfrost] url", c.blockfrostOverride()},
+		{"[koios] url", c.koiosOverride()}, {"[ogmios] url", c.OgmiosURL()},
 	} {
 		if hasActiveChar(u.v) {
 			return fmt.Errorf("%s has a control or bidirectional character", u.name)
 		}
 	}
-	if b := c.Blockfrost; b != nil && b.TokenRecord != "" && !recordName.MatchString(b.TokenRecord) {
-		return fmt.Errorf("[blockfrost] token_record %q is not a record name (lower-case letters, digits, '-' and '_')", b.TokenRecord)
+	if o := c.Ogmios; o != nil {
+		if o.URL == "" {
+			return errors.New("[ogmios] needs a url: there is no public Ogmios endpoint (run: spo provider set demeter --url URL, or spo provider set ogmios --url URL)")
+		}
+		if endpoint.HasDemeterKey(o.URL) {
+			return errors.New("[ogmios] url has a Demeter API key in its host name: no secret belongs in spo.toml. Use the endpoint without the key and store the key with: spo provider token set demeter")
+		}
+		if o.TokenRecord != "" && !recordName.MatchString(o.TokenRecord) {
+			return fmt.Errorf("[ogmios] token_record %q is not a record name (lower-case letters, digits, '-' and '_')", o.TokenRecord)
+		}
 	}
 	if n := c.Node; n != nil {
 		if strings.TrimSpace(n.Address) == "" {
@@ -468,8 +481,8 @@ func (c Config) Validate() error {
 	default:
 		return fmt.Errorf("mode %q is not one of online, light, offline", c.Mode)
 	}
-	if c.Mode == ModeLight && c.Koios == nil && c.Blockfrost == nil && c.Node == nil {
-		return errors.New("mode light needs a [koios] or [blockfrost] section: light mode asks a third-party provider, and the workspace must name it (run: spo provider set koios)")
+	if c.Mode == ModeLight && c.Koios == nil && c.Ogmios == nil && c.Node == nil {
+		return errors.New("mode light needs a [koios], [ogmios] or [node] section: light mode asks a third-party provider, and the workspace must name it (run: spo provider set koios)")
 	}
 	if err := c.validateProviders(); err != nil {
 		return err
@@ -511,7 +524,12 @@ func (c Config) Validate() error {
 }
 
 // Parse reads configuration text.
-func Parse(data []byte) (Config, error) {
+func Parse(data []byte) (Config, error) { return parse(data, false) }
+
+// parse is Parse; with migrating, what is left of the removed provider is
+// dropped and RemovedProvider says so. What remains can then be invalid (light
+// mode without a provider), so it is checked when it is saved, not here.
+func parse(data []byte, migrating bool) (Config, error) {
 	doc, err := parseDocument(data)
 	if err != nil {
 		return Config{}, err
@@ -549,22 +567,27 @@ func Parse(data []byte) (Config, error) {
 					return Config{}, fmt.Errorf("line %d: unknown key %q in [koios]", e.val.line, e.key)
 				}
 			}
-		case "blockfrost":
-			c.Blockfrost = &Blockfrost{}
+		case "ogmios":
+			c.Ogmios = &Ogmios{}
 			for _, e := range sec.entries {
 				switch e.key {
 				case "url":
-					if c.Blockfrost.URL, err = e.val.str("blockfrost.url"); err != nil {
+					if c.Ogmios.URL, err = e.val.str("ogmios.url"); err != nil {
 						return Config{}, err
 					}
 				case "token_record":
-					if c.Blockfrost.TokenRecord, err = e.val.str("blockfrost.token_record"); err != nil {
+					if c.Ogmios.TokenRecord, err = e.val.str("ogmios.token_record"); err != nil {
 						return Config{}, err
 					}
 				default:
-					return Config{}, fmt.Errorf("line %d: unknown key %q in [blockfrost]", e.val.line, e.key)
+					return Config{}, fmt.Errorf("line %d: unknown key %q in [ogmios]", e.val.line, e.key)
 				}
 			}
+		case kindRemoved:
+			if !migrating {
+				return Config{}, fmt.Errorf("[%s]: %w", kindRemoved, errRemoved)
+			}
+			c.RemovedProvider = true
 		case "node":
 			c.Node = &Node{}
 			for _, e := range sec.entries {
@@ -721,6 +744,14 @@ func Parse(data []byte) (Config, error) {
 	if !haveMode {
 		return Config{}, errors.New("missing key \"mode\"")
 	}
+	if migrating {
+		kept := slices.DeleteFunc(c.Order, func(k string) bool { return k == kindRemoved })
+		c.RemovedProvider = c.RemovedProvider || len(kept) < len(c.Order)
+		c.Order = kept
+	}
+	if c.RemovedProvider {
+		return c, nil
+	}
 	if err := c.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -749,13 +780,13 @@ func Marshal(c Config) ([]byte, error) {
 			fmt.Fprintf(&b, "url = %s\n", q.quote("[koios] url", c.Koios.URL))
 		}
 	}
-	if c.Blockfrost != nil {
-		b.WriteString("\n[blockfrost]\n")
-		if c.Blockfrost.URL != "" {
-			fmt.Fprintf(&b, "url = %s\n", q.quote("[blockfrost] url", c.Blockfrost.URL))
+	if c.Ogmios != nil {
+		b.WriteString("\n[ogmios]\n")
+		if c.Ogmios.URL != "" {
+			fmt.Fprintf(&b, "url = %s\n", q.quote("[ogmios] url", c.Ogmios.URL))
 		}
-		if c.Blockfrost.TokenRecord != "" {
-			fmt.Fprintf(&b, "token_record = %s\n", q.quote("[blockfrost] token_record", c.Blockfrost.TokenRecord))
+		if c.Ogmios.TokenRecord != "" {
+			fmt.Fprintf(&b, "token_record = %s\n", q.quote("[ogmios] token_record", c.Ogmios.TokenRecord))
 		}
 	}
 	if n := c.Node; n != nil {
@@ -834,12 +865,19 @@ func Marshal(c Config) ([]byte, error) {
 // returns an error satisfying errors.Is(err, os.ErrNotExist). Errors name the
 // file. The file is read through one checked descriptor, and Untrusted says
 // whether it may name a Vault or KMS backend (SPO-Xunlock-PRE-050).
-func Load(dir string) (Config, error) {
+func Load(dir string) (Config, error) { return load(dir, false) }
+
+// LoadMigrating is Load for the command that names a provider: it accepts a file
+// that still configures the removed provider and leaves that out
+// (Config.RemovedProvider). Every other command gets the error of Load.
+func LoadMigrating(dir string) (Config, error) { return load(dir, true) }
+
+func load(dir string, migrating bool) (Config, error) {
 	data, untrusted, err := readFile(dir)
 	if err != nil {
 		return Config{}, err
 	}
-	c, err := Parse(data)
+	c, err := parse(data, migrating)
 	if err != nil {
 		return Config{}, fmt.Errorf("%s: %w", Path(dir), err)
 	}
@@ -908,13 +946,6 @@ func (c Config) koiosOverride() string {
 		return ""
 	}
 	return c.Koios.URL
-}
-
-func (c Config) blockfrostOverride() string {
-	if c.Blockfrost == nil {
-		return ""
-	}
-	return c.Blockfrost.URL
 }
 
 // hasActiveChar is true for a string with a character a terminal acts on or

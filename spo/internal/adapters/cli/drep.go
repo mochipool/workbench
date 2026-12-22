@@ -147,7 +147,7 @@ registered" or an unknown answer is an error.
 
 A wrong refund can cost the deposit, so a second independent source must agree
 when the workspace has one (capability drep-state-crosscheck: a second
-provider, spo provider set blockfrost). Without one the command is refused
+provider, spo provider set demeter or ogmios). Without one the command is refused
 unless you pass --single-source, which accepts the one source; the summary then
 says the refund rests on one source. Providers that disagree are refused
 whatever the flag.

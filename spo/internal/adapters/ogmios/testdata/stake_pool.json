@@ -1,0 +1,31 @@
+{
+ "jsonrpc": "2.0",
+ "method": "queryLedgerState/stakePools",
+ "result": {
+  "pool1a7h89sr6ymj9g2a9tm6e6dddghl64tp39pj78f6cah5ewgd4px0": {
+   "id": "pool1a7h89sr6ymj9g2a9tm6e6dddghl64tp39pj78f6cah5ewgd4px0",
+   "vrfVerificationKeyHash": "1d8199fd0a82c29b242d62f6aca7d166200e47c0596fab5b1d4cf56399b6eded",
+   "owners": [
+    "33916328baa83c42dbdcde825122ccf024ca3599c19ca6fb1697dc93"
+   ],
+   "cost": {
+    "ada": {
+     "lovelace": 340000000
+    }
+   },
+   "margin": "1/10",
+   "pledge": {
+    "ada": {
+     "lovelace": 9000000000
+    }
+   },
+   "rewardAccount": "stake_test1uql3k3v9d63vzefax89fsprzqe2lexlyn6ssffv66nyx8scrth5g8",
+   "metadata": {
+    "hash": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+    "url": "https://pool.example/m.json"
+   },
+   "relays": []
+  }
+ },
+ "id": null
+}

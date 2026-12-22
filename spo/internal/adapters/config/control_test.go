@@ -56,7 +56,7 @@ func TestMarshalNeverWritesWhatParseRefuses(t *testing.T) {
 		{"registry url", func(c *Config, v string) { c.Registry = &Registry{URL: v} }, func(c Config) string { return c.Registry.URL }},
 		{"handles url", func(c *Config, v string) { c.Handles = &Handles{URL: v} }, func(c Config) string { return c.Handles.URL }},
 		{"koios url", func(c *Config, v string) { c.Koios = &Koios{URL: v} }, func(c Config) string { return c.Koios.URL }},
-		{"blockfrost url", func(c *Config, v string) { c.Blockfrost = &Blockfrost{URL: v} }, func(c Config) string { return c.Blockfrost.URL }},
+		{"ogmios url", func(c *Config, v string) { c.Ogmios = &Ogmios{URL: v} }, func(c Config) string { return c.Ogmios.URL }},
 		{"node address", func(c *Config, v string) { c.Node = &Node{Address: v} }, func(c Config) string { return c.Node.Address }},
 	}
 	rng := rand.New(rand.NewPCG(1, 2))

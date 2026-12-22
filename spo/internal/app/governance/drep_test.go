@@ -452,7 +452,7 @@ func TestRegisterDRepAnchorPolicy(t *testing.T) {
 	}
 }
 
-// A second source that does not state the deposit (Blockfrost) corroborates the
+// A second source that does not state the deposit corroborates the
 // registration; a refund is never computed from it, and a second source that
 // does not answer is refused naming both sources unless acknowledged.
 //
@@ -460,7 +460,7 @@ func TestRegisterDRepAnchorPolicy(t *testing.T) {
 func TestRetireDRepCrossCheckWithASourceThatStatesNoDeposit(t *testing.T) {
 	r := newRig(t)
 	uc := RetireDRep{Base: r.base, Certs: r.certs, DReps: &fakeDReps{src: "koios", l: r.l, r: registeredDRep(500_000_000, "")}}
-	uc.CrossCheck = &fakeDReps{src: "blockfrost", l: r.l, r: chain.Value(chain.DRepState{DepositUnstated: true})}
+	uc.CrossCheck = &fakeDReps{src: "ogmios", l: r.l, r: chain.Value(chain.DRepState{DepositUnstated: true})}
 	res, err := uc.Run(context.Background(), RetireDRepRequest{DRep: "d", Payer: "w.payment"})
 	if err != nil || res.SingleSource || len(res.Sources) != 2 || res.Refund != 500_000_000 {
 		t.Fatalf("%+v %v", res, err)
@@ -468,15 +468,15 @@ func TestRetireDRepCrossCheckWithASourceThatStatesNoDeposit(t *testing.T) {
 	// It says "not registered" while the primary says registered.
 	r = newRig(t)
 	uc = RetireDRep{Base: r.base, Certs: r.certs, DReps: &fakeDReps{src: "koios", l: r.l, r: registeredDRep(500_000_000, "")},
-		CrossCheck: &fakeDReps{src: "blockfrost", l: r.l, r: chain.None[chain.DRepState]()}}
+		CrossCheck: &fakeDReps{src: "ogmios", l: r.l, r: chain.None[chain.DRepState]()}}
 	_, err = uc.Run(context.Background(), RetireDRepRequest{DRep: "d", Payer: "w.payment"})
-	if !errors.Is(err, ErrSourcesDisagree) || !strings.Contains(err.Error(), "koios says registered, deposit 500000000 lovelace") || !strings.Contains(err.Error(), "blockfrost says not registered") {
+	if !errors.Is(err, ErrSourcesDisagree) || !strings.Contains(err.Error(), "koios says registered, deposit 500000000 lovelace") || !strings.Contains(err.Error(), "ogmios says not registered") {
 		t.Fatalf("%v", err)
 	}
 	// It is down.
-	uc.CrossCheck = &fakeDReps{src: "blockfrost", l: r.l, r: chain.Unknown[chain.DRepState]("HTTP 503")}
+	uc.CrossCheck = &fakeDReps{src: "ogmios", l: r.l, r: chain.Unknown[chain.DRepState]("HTTP 503")}
 	_, err = uc.Run(context.Background(), RetireDRepRequest{DRep: "d", Payer: "w.payment"})
-	if !errors.Is(err, ErrSingleSource) || !strings.Contains(err.Error(), "blockfrost did not answer: HTTP 503") {
+	if !errors.Is(err, ErrSingleSource) || !strings.Contains(err.Error(), "ogmios did not answer: HTTP 503") {
 		t.Fatalf("%v", err)
 	}
 	uc.Sources = SingleSourceAcknowledged
@@ -487,7 +487,7 @@ func TestRetireDRepCrossCheckWithASourceThatStatesNoDeposit(t *testing.T) {
 	// A source that states no deposit is never the one a refund rests on.
 	r = newRig(t)
 	only := RetireDRep{Base: r.base, Certs: r.certs, Sources: SingleSourceAcknowledged, OnSingle: noopHook,
-		DReps: &fakeDReps{src: "blockfrost", l: r.l, r: chain.Value(chain.DRepState{DepositUnstated: true})}}
+		DReps: &fakeDReps{src: "ogmios", l: r.l, r: chain.Value(chain.DRepState{DepositUnstated: true})}}
 	if _, err := only.Run(context.Background(), RetireDRepRequest{DRep: "d", Payer: "w.payment"}); !errors.Is(err, governance.ErrDRepDeposit) {
 		t.Fatalf("%v", err)
 	}

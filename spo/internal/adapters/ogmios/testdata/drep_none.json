@@ -1,0 +1,25 @@
+{
+ "jsonrpc": "2.0",
+ "method": "queryLedgerState/delegateRepresentatives",
+ "result": [
+  {
+   "type": "noConfidence",
+   "stake": {
+    "ada": {
+     "lovelace": 1
+    }
+   },
+   "delegators": []
+  },
+  {
+   "type": "abstain",
+   "stake": {
+    "ada": {
+     "lovelace": 2
+    }
+   },
+   "delegators": []
+  }
+ ],
+ "id": null
+}

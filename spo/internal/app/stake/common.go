@@ -263,7 +263,7 @@ type accountAnswer struct {
 	Sources []chain.Source
 	Single  bool
 	// Notes say what the answer rests on one source for although two agreed:
-	// a figure the second source does not state (the deposit of a Blockfrost
+	// a figure the second source does not state (such as the deposit of the
 	// account), which the summary must show.
 	Notes []string
 }

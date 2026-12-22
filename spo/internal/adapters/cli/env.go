@@ -768,7 +768,7 @@ type WireOptions struct {
 	// does not own it.
 	Token *secret.Buffer
 	// Tokens are the stored tokens of the other configured providers, by
-	// provider kind ("blockfrost": the project id). Nil entries are absent.
+	// provider kind ("ogmios": the API key). Nil entries are absent.
 	Tokens map[string]*secret.Buffer
 	// TransferFile is the offline transfer file to read and queue to.
 	// Whether it exists is for the wiring to find out.

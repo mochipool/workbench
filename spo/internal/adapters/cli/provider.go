@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mochipool/workbench/spo/internal/platform/endpoint"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -17,16 +18,15 @@ func (a *app) providerCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "provider", Short: "Chain provider settings"}
 
 	var (
-		endpoint string
-		yes      bool
-		timeout  int
+		ep      string
+		yes     bool
+		timeout int
 	)
 	set := &cobra.Command{
-		Use:   "set <koios|blockfrost> [--url URL]\n  spo provider set node <socket path | tcp://host:port> [--timeout-seconds N]",
+		Use:   "set koios [--url URL]\n  spo provider set demeter --url URL\n  spo provider set ogmios --url URL\n  spo provider set node <socket path | tcp://host:port> [--timeout-seconds N]",
 		Short: "Name a chain provider of this workspace",
 		Long: `Name the node's socket ("node": a cardano-node's UNIX socket, or that socket
-forwarded over TCP), Koios, or a Blockfrost-compatible service (Blockfrost
-itself, or a self-hosted Dingo) as a chain provider.
+forwarded over TCP), Koios, or an Ogmios endpoint as a chain provider.
 
 The node is your own: nothing is sent to a third party and there is no
 confirmation to give. Node-to-client has no authentication and no encryption,
@@ -37,29 +37,43 @@ configured, a web provider is asked in online mode only when you name it in
 "spo provider order". This mode has never been run against a real node; see
 docs/development/node-socket-checklist.md.
 
-The default endpoint of Koios is the
-network's public API; --url overrides it. Blockfrost's default is the public
-service of the network, and its project id is stored with
-"spo provider token set blockfrost". The privacy statement is printed and you
-must confirm before anything is written.
+The default endpoint of Koios is the network's public API; --url overrides it.
 
-With both configured, the first in the order of preference
+"demeter" and "ogmios" both configure the one Ogmios provider ([ogmios] in
+spo.toml): an Ogmios v6 hosted by Demeter (https://demeter.run), or your own.
+Neither has a default endpoint: --url is required, https, or http on this
+machine only. For Demeter, copy the endpoint of your Ogmios port from its
+console, in the form without the API key in the host name, and store the key
+with "spo provider token set demeter"; it is sent as the dmtr-api-key header.
+The Ogmios provider has not been run against a live service; see
+docs/development/ogmios-unconfirmed.md.
+
+For a web provider the privacy statement is printed and you must confirm before
+anything is written.
+
+With two configured, the first in the order of preference
 ("spo provider order") answers reads and the other is the second source that
 the reads of the harmful class (reward balance, pool registration, DRep
-deposit) are checked against: without --single-source, those commands need it
-to agree. The two must be different providers.`,
+deposit, operational certificate counter) are checked against: without
+--single-source, those commands need it to agree. The two must be different
+providers.`,
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] != "koios" && args[0] != "blockfrost" && args[0] != "node" {
-				return fmt.Errorf("unknown provider %q; the chain providers are node, koios and blockfrost", args[0])
-			}
-			if args[0] == "node" {
+			kind := providerKind(args[0])
+			switch kind {
+			case "node":
 				return a.setNodeProvider(cmd, args[1:], timeout)
+			case "koios", "ogmios":
+			default:
+				return unknownProvider(args[0])
 			}
 			if len(args) != 1 {
-				return fmt.Errorf("%s takes no address; use --url to override its endpoint", args[0])
+				return fmt.Errorf("%s takes no address; give its endpoint with --url", args[0])
 			}
-			cfg, err := a.loadConfig()
+			if err := checkProviderURL(args[0], kind, ep); err != nil {
+				return err
+			}
+			cfg, err := a.loadConfigToSetProvider()
 			if err != nil {
 				return err
 			}
@@ -68,15 +82,8 @@ to agree. The two must be different providers.`,
 				return err
 			}
 			target := preset.KoiosURL
-			if args[0] == "blockfrost" {
-				target = "https://cardano-" + cfg.Network + ".blockfrost.io/api/v0"
-			}
-			if endpoint != "" {
-				u, err := url.Parse(endpoint)
-				if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-					return errors.New("--url must be an absolute http(s) URL")
-				}
-				target = strings.TrimSuffix(endpoint, "/")
+			if ep != "" {
+				target = strings.TrimSuffix(ep, "/")
 			}
 			ok, err := a.confirmProvider(cmd, args[0], target, yes)
 			if err != nil {
@@ -85,15 +92,12 @@ to agree. The two must be different providers.`,
 			if !ok {
 				return errors.New("not confirmed; nothing was changed")
 			}
-			if args[0] == "blockfrost" {
-				bf := &BlockfrostConfig{}
-				if cfg.Blockfrost != nil {
-					bf.TokenRecord = cfg.Blockfrost.TokenRecord
+			if kind == "ogmios" {
+				og := &OgmiosConfig{URL: target}
+				if cfg.Ogmios != nil {
+					og.TokenRecord = cfg.Ogmios.TokenRecord
 				}
-				if endpoint != "" {
-					bf.URL = target
-				}
-				cfg.Blockfrost = bf
+				cfg.Ogmios = og
 			} else {
 				cfg.Koios = &KoiosConfig{URL: target}
 			}
@@ -101,24 +105,28 @@ to agree. The two must be different providers.`,
 				return err
 			}
 			fmt.Fprintf(a.d.Out, "%s (%s) is a chain provider of this workspace.\n", args[0], target)
+			if kind == "ogmios" {
+				fmt.Fprintf(a.d.Out, "An API key stored for it is sent to this endpoint. Store one with: spo provider token set %s\n", args[0])
+			}
+			a.noteRemovedProvider(cfg)
 			return nil
 		},
 	}
-	set.Flags().StringVar(&endpoint, "url", "", "API root (default: the network's public endpoint)")
+	set.Flags().StringVar(&ep, "url", "", "endpoint (koios: default the network's public API; demeter, ogmios: required)")
 	set.Flags().BoolVar(&yes, "yes", false, "answer yes to the confirmation (the statement is still printed)")
 	set.Flags().IntVar(&timeout, "timeout-seconds", 0, "node only: bound each operation against the node (default 30)")
 	cmd.AddCommand(set)
 
 	order := &cobra.Command{
-		Use:   "order <node|koios|blockfrost>...",
+		Use:   "order <node|koios|ogmios>...",
 		Short: "Set the order of preference among the configured providers",
 		Long: `Name the providers in the order they are asked. The first answers reads; the
 next one is the second source of the reads that need corroboration. Every name
 must be a provider that is configured, and none may be named twice: a second
-source must be a different provider.
+source must be a different provider. "demeter" is another word for ogmios.
 
 In online mode the node answers every read it can, and a web provider (koios,
-blockfrost) is asked only if it is named here: it then supplies what the node
+ogmios) is asked only if it is named here: it then supplies what the node
 cannot (asset holders, metadata) and is the second source of the reads that
 need corroboration. Without the name, no address leaves the machine.`,
 		Args: cobra.MinimumNArgs(1),
@@ -127,11 +135,14 @@ need corroboration. Without the name, no address leaves the machine.`,
 			if err != nil {
 				return err
 			}
-			cfg.Order = args
+			cfg.Order = make([]string, len(args))
+			for i, k := range args {
+				cfg.Order[i] = providerKind(k)
+			}
 			if err := a.saveConfig(cfg); err != nil {
 				return err
 			}
-			fmt.Fprintf(a.d.Out, "Order of preference: %s.\n", strings.Join(args, ", "))
+			fmt.Fprintf(a.d.Out, "Order of preference: %s.\n", strings.Join(cfg.Order, ", "))
 			return nil
 		},
 	}
@@ -140,14 +151,15 @@ need corroboration. Without the name, no address leaves the machine.`,
 	token := &cobra.Command{Use: "token", Short: "API tokens of chain providers"}
 	var tokenFD int
 	tset := &cobra.Command{
-		Use:   "set <koios|blockfrost> [--token-fd N]",
-		Short: "Store a provider's API token (Blockfrost: the project id) in the sealed workspace",
+		Use:   "set <koios|demeter|ogmios> [--token-fd N]",
+		Short: "Store a provider's API token in the sealed workspace",
 		Long: `Read the provider's API token without echo, or from --token-fd, and store it as a
 secret record in the sealed workspace. It is not written to spo.toml and is
-never printed.`,
+never printed. "demeter" and "ogmios" name the same key: it is sent, as the
+dmtr-api-key header, to the endpoint of the [ogmios] section and nowhere else.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := a.checkTokenCommand(args[0]); err != nil {
+			if err := a.checkTokenCommand(args[0], false); err != nil {
 				return err
 			}
 			rec, err := a.tokenRecord(args[0])
@@ -184,11 +196,13 @@ never printed.`,
 	}
 	tset.Flags().IntVar(&tokenFD, "token-fd", -1, "read the token from this inherited file descriptor")
 	tclear := &cobra.Command{
-		Use:   "clear <koios|blockfrost>",
+		Use:   "clear <koios|demeter|ogmios>",
 		Short: "Remove a stored provider API token",
-		Args:  cobra.ExactArgs(1),
+		Long: `Remove a stored provider API token. "blockfrost" is accepted here only, to remove
+the token of that provider, which spo no longer supports.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := a.checkTokenCommand(args[0]); err != nil {
+			if err := a.checkTokenCommand(args[0], true); err != nil {
 				return err
 			}
 			rec, err := a.tokenRecord(args[0])
@@ -229,7 +243,7 @@ func (a *app) setNodeProvider(cmd *cobra.Command, args []string, timeout int) er
 	if timeout < 0 || timeout > 600 {
 		return errors.New("--timeout-seconds is 1 to 600")
 	}
-	cfg, err := a.loadConfig()
+	cfg, err := a.loadConfigToSetProvider()
 	if err != nil {
 		return err
 	}
@@ -238,6 +252,7 @@ func (a *app) setNodeProvider(cmd *cobra.Command, args []string, timeout int) er
 		return err
 	}
 	fmt.Fprintf(a.d.Out, "The node at %s is a chain provider of this workspace. It is not contacted until a command reads the chain.\n", addr)
+	a.noteRemovedProvider(cfg)
 	if a.d.NodeAddressWarning != nil {
 		if w := a.d.NodeAddressWarning(addr); w != "" {
 			fmt.Fprintln(a.d.Err, w)
@@ -271,35 +286,105 @@ func checkNodeAddress(addr string) error {
 	return nil
 }
 
+// removedProvider is a provider kind this program no longer has. Its name is
+// accepted by "provider token clear" alone, so that a stored key can be removed.
+const removedProvider = "blockfrost"
+
+// providerKind is the kind a provider word names: "demeter" is a hosted Ogmios.
+func providerKind(word string) string {
+	if word == "demeter" {
+		return "ogmios"
+	}
+	return word
+}
+
+func unknownProvider(word string) error {
+	if word == removedProvider {
+		return errors.New("Blockfrost support was removed from spo: the service has shut down; use: spo provider set demeter --url URL")
+	}
+	return fmt.Errorf("unknown provider %q; the chain providers are node, koios and ogmios (demeter: an Ogmios hosted by Demeter)", word)
+}
+
 func providerTitle(provider string) string {
-	if provider == "blockfrost" {
+	switch provider {
+	case "demeter":
+		return "Demeter"
+	case "ogmios":
+		return "Ogmios"
+	case removedProvider:
 		return "Blockfrost"
 	}
 	return "Koios"
 }
 
+// checkProviderURL checks --url before it is printed or stored.
+func checkProviderURL(word, kind, raw string) error {
+	if raw == "" {
+		if kind == "ogmios" {
+			return fmt.Errorf("%s has no default endpoint: give yours with: spo provider set %s --url URL", word, word)
+		}
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return errors.New("--url must be an absolute http(s) URL")
+	}
+	if kind != "ogmios" {
+		return nil
+	}
+	if endpoint.HasDemeterKey(raw) {
+		return errors.New("this endpoint has the API key in its host name, which would put the key in spo.toml and in name lookups: give the endpoint without the key, and store the key with: spo provider token set demeter")
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("--url must not carry credentials, a query or a fragment; store an API key with: spo provider token set " + word)
+	}
+	if _, loopback := endpoint.Host(raw); u.Scheme != "https" && !loopback {
+		return errors.New("--url must be https: the API key and your queries would cross the network in the clear (http is accepted for this machine only)")
+	}
+	return nil
+}
+
+// loadConfigToSetProvider is loadConfig for the command that names a provider:
+// a file that still names the removed provider is accepted, and loses it when
+// the command writes.
+func (a *app) loadConfigToSetProvider() (WorkspaceConfig, error) {
+	load := a.d.Config.LoadMigrating
+	if load == nil {
+		load = a.d.Config.Load
+	}
+	return a.loadConfigWith(load)
+}
+
+func (a *app) noteRemovedProvider(cfg WorkspaceConfig) {
+	if cfg.RemovedProvider {
+		fmt.Fprintf(a.d.Out, "The settings of Blockfrost, which spo no longer supports, were removed from %s. If its token is stored in the workspace, remove it with: spo provider token clear %s\n", configFile, removedProvider)
+	}
+}
+
 // tokenRecord is the name of the Secret record that holds a provider's token:
-// the provider's own name, or for Blockfrost the one spo.toml gives.
+// the provider's own name, or for Ogmios the one spo.toml gives.
 func (a *app) tokenRecord(provider string) (string, error) {
-	if provider != "blockfrost" {
-		return provider, nil
+	kind := providerKind(provider)
+	if kind != "ogmios" {
+		return kind, nil
 	}
 	cfg, err := a.loadConfig()
 	if err != nil {
 		return "", err
 	}
-	if cfg.Blockfrost != nil && cfg.Blockfrost.TokenRecord != "" {
-		return cfg.Blockfrost.TokenRecord, nil
+	if cfg.Ogmios != nil && cfg.Ogmios.TokenRecord != "" {
+		return cfg.Ogmios.TokenRecord, nil
 	}
-	return provider, nil
+	return kind, nil
 }
 
-func (a *app) checkTokenCommand(provider string) error {
-	if provider == "node" {
+func (a *app) checkTokenCommand(provider string, clear bool) error {
+	switch kind := providerKind(provider); {
+	case kind == "node":
 		return errors.New("the node socket has no API token")
-	}
-	if provider != "koios" && provider != "blockfrost" {
-		return fmt.Errorf("unknown provider %q; the chain providers are koios and blockfrost", provider)
+	case kind == "koios", kind == "ogmios", clear && kind == removedProvider:
+	default:
+		return unknownProvider(provider)
 	}
 	if !providerTokenKind.Known() {
 		return errors.New("storing provider tokens needs an artefact kind (provider.token, secret) that ports does not define yet; nothing was read")

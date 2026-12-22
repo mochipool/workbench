@@ -1,0 +1,9 @@
+{
+ "jsonrpc": "2.0",
+ "method": "queryLedgerState/tip",
+ "result": {
+  "slot": 128163362,
+  "id": "abababababababababababababababababababababababababababababababab"
+ },
+ "id": null
+}

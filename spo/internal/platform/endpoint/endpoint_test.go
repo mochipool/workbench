@@ -8,7 +8,7 @@ func TestSame(t *testing.T) {
 		want bool
 	}{
 		{"https://api.koios.rest/api/v1", "https://API.Koios.rest:443/api/v0", true},
-		{"https://preview.koios.rest/api/v1", "https://cardano-preview.blockfrost.io/api/v0", false},
+		{"https://preview.koios.rest/api/v1", "https://ogmios.example/", false},
 		{"/run/node.socket", "http://127.0.0.1:8080/api/v1", true},
 		{"unix:/run/node.socket", "https://localhost/api", true},
 		{"tcp://[::1]:3001", "http://127.0.0.1:9/x", true},

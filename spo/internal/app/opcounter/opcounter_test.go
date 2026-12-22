@@ -86,7 +86,7 @@ func TestTwoProvidersAgreeOrDisagree(t *testing.T) {
 		t.Fatalf("the node behind the indexer: %+v", got.Reading)
 	}
 	// Two providers that both report the last block's counter must be equal.
-	other := &reader{src: "blockfrost preview", reading: val(6)}
+	other := &reader{src: "ogmios preview", reading: val(6)}
 	if got = Corroborate(ctx, koios, other, pool, val(5), false); !got.Reading.IsUnknown() {
 		t.Fatalf("two indexers one apart: %+v", got.Reading)
 	}

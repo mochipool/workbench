@@ -20,7 +20,7 @@ func (f *namedPools) PoolState(context.Context, chain.PoolID) (chain.Reading[cha
 }
 
 // A second source that does not state the deposit or the governance-action
-// deposits (Blockfrost) corroborates what it does state; the primary's
+// deposits corroborates what it does state; the primary's
 // deposit stands. Registration, balance and delegation are still compared.
 //
 // spec: SPO-08b-EXT-001, SPO-08a-EXT-001
@@ -37,7 +37,7 @@ func TestCrossCheckDoesNotCompareWhatTheSecondSourceDoesNotState(t *testing.T) {
 	r := newRig(t)
 	uc := r.dereg(2_000_000)
 	uc.Sources = RequireCorroboration
-	uc.CrossCheck = &fakeRewards{l: r.l, src: "blockfrost", r: second(nil)}
+	uc.CrossCheck = &fakeRewards{l: r.l, src: "ogmios", r: second(nil)}
 	res, err := uc.Run(bg, deregReq)
 	if err != nil || res.SingleSource || len(res.Sources) != 2 {
 		t.Fatalf("%+v %v", res, err)
@@ -45,25 +45,25 @@ func TestCrossCheckDoesNotCompareWhatTheSecondSourceDoesNotState(t *testing.T) {
 	// The balance still decides, and both answers are shown.
 	r = newRig(t)
 	uc = r.dereg(2_000_000)
-	uc.CrossCheck = &fakeRewards{l: r.l, src: "blockfrost", r: second(func(a *chain.RewardAccount) { a.Withdrawable = 77 })}
+	uc.CrossCheck = &fakeRewards{l: r.l, src: "ogmios", r: second(func(a *chain.RewardAccount) { a.Withdrawable = 77 })}
 	_, err = uc.Run(bg, deregReq)
 	if !errors.Is(err, ErrSourcesDisagree) {
 		t.Fatalf("%v", err)
 	}
-	if !strings.Contains(err.Error(), "blockfrost says registered, rewards 77 lovelace") {
+	if !strings.Contains(err.Error(), "ogmios says registered, rewards 77 lovelace") {
 		t.Fatalf("both answers must be named: %v", err)
 	}
 	// One says registered, the other not: a disagreement, not "unknown".
 	r = newRig(t)
 	uc = r.dereg(2_000_000)
-	uc.CrossCheck = &fakeRewards{l: r.l, src: "blockfrost", r: chain.None[chain.RewardAccount]()}
-	if _, err := uc.Run(bg, deregReq); !errors.Is(err, ErrSourcesDisagree) || !strings.Contains(err.Error(), "blockfrost says not registered") {
+	uc.CrossCheck = &fakeRewards{l: r.l, src: "ogmios", r: chain.None[chain.RewardAccount]()}
+	if _, err := uc.Run(bg, deregReq); !errors.Is(err, ErrSourcesDisagree) || !strings.Contains(err.Error(), "ogmios says not registered") {
 		t.Fatalf("%v", err)
 	}
 	// Both state the deposit and it differs.
 	r = newRig(t)
 	uc = r.dereg(2_000_000)
-	uc.CrossCheck = &fakeRewards{l: r.l, src: "blockfrost", r: registered(func(a *chain.RewardAccount) { a.Deposit = chain.Value(chain.Lovelace(1)) })}
+	uc.CrossCheck = &fakeRewards{l: r.l, src: "ogmios", r: registered(func(a *chain.RewardAccount) { a.Deposit = chain.Value(chain.Lovelace(1)) })}
 	if _, err := uc.Run(bg, deregReq); !errors.Is(err, ErrSourcesDisagree) || !strings.Contains(err.Error(), "deposit") {
 		t.Fatalf("%v", err)
 	}
@@ -77,12 +77,12 @@ func TestSecondSourceDownIsRefusedNamingBoth(t *testing.T) {
 	r := newRig(t)
 	uc := r.dereg(2_000_000)
 	uc.Sources = RequireCorroboration
-	uc.CrossCheck = &fakeRewards{l: r.l, src: "blockfrost", r: chain.Unknown[chain.RewardAccount]("HTTP 503")}
+	uc.CrossCheck = &fakeRewards{l: r.l, src: "ogmios", r: chain.Unknown[chain.RewardAccount]("HTTP 503")}
 	_, err := uc.Run(bg, deregReq)
 	if !errors.Is(err, ErrSingleSource) {
 		t.Fatalf("%v", err)
 	}
-	for _, want := range []string{"koios", "blockfrost did not answer", "HTTP 503", "registered, rewards"} {
+	for _, want := range []string{"koios", "ogmios did not answer", "HTTP 503", "registered, rewards"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("%q missing from: %v", want, err)
 		}
@@ -109,20 +109,20 @@ func TestDelegationPoolRegistrationCrossCheck(t *testing.T) {
 		}
 		return uc.Run(bg, delegReq)
 	}
-	res, err := run(&namedPools{src: "blockfrost", r: st}, RequireCorroboration)
+	res, err := run(&namedPools{src: "ogmios", r: st}, RequireCorroboration)
 	if err != nil || res.SingleSource || len(res.Sources) < 2 {
 		t.Fatalf("agreement: %+v %v", res, err)
 	}
-	_, err = run(&namedPools{src: "blockfrost", r: chain.None[chain.PoolState]()}, RequireCorroboration)
-	if !errors.Is(err, ErrSourcesDisagree) || !strings.Contains(err.Error(), "blockfrost says not registered") || !strings.Contains(err.Error(), "pools says registered") {
+	_, err = run(&namedPools{src: "ogmios", r: chain.None[chain.PoolState]()}, RequireCorroboration)
+	if !errors.Is(err, ErrSourcesDisagree) || !strings.Contains(err.Error(), "ogmios says not registered") || !strings.Contains(err.Error(), "pools says registered") {
 		t.Fatalf("disagreement: %v", err)
 	}
 	// A disagreement is refused even when the single source is acknowledged.
-	if _, err = run(&namedPools{src: "blockfrost", r: chain.None[chain.PoolState]()}, SingleSourceAcknowledged); !errors.Is(err, ErrSourcesDisagree) {
+	if _, err = run(&namedPools{src: "ogmios", r: chain.None[chain.PoolState]()}, SingleSourceAcknowledged); !errors.Is(err, ErrSourcesDisagree) {
 		t.Fatalf("%v", err)
 	}
-	down := &namedPools{src: "blockfrost", r: chain.Unknown[chain.PoolState]("HTTP 503")}
-	if _, err = run(down, RequireCorroboration); !errors.Is(err, ErrSingleSource) || !strings.Contains(err.Error(), "blockfrost did not answer") {
+	down := &namedPools{src: "ogmios", r: chain.Unknown[chain.PoolState]("HTTP 503")}
+	if _, err = run(down, RequireCorroboration); !errors.Is(err, ErrSingleSource) || !strings.Contains(err.Error(), "ogmios did not answer") {
 		t.Fatalf("down: %v", err)
 	}
 	if res, err = run(down, SingleSourceAcknowledged); err != nil || !res.SingleSource {
@@ -165,14 +165,14 @@ func TestCorroboratePoolStatus(t *testing.T) {
 func TestDeregisterSaysTheDepositRestsOnTheFirstSourceOnly(t *testing.T) {
 	r := newRig(t)
 	uc := r.dereg(2_000_000)
-	uc.CrossCheck = &fakeRewards{l: r.l, src: "blockfrost", r: registered(func(a *chain.RewardAccount) {
+	uc.CrossCheck = &fakeRewards{l: r.l, src: "ogmios", r: registered(func(a *chain.RewardAccount) {
 		a.Deposit = chain.Unknown[chain.Lovelace]("not stated")
 	})}
 	res, err := uc.Run(bg, deregReq)
 	if err != nil || res.SingleSource {
 		t.Fatalf("%+v %v", res, err)
 	}
-	want := "deposit 2000000 lovelace from koios only; blockfrost does not state deposits; the ledger refuses a wrong amount"
+	want := "deposit 2000000 lovelace from koios only; ogmios does not state deposits; the ledger refuses a wrong amount"
 	found := false
 	for _, u := range res.Unchecked {
 		found = found || u == want

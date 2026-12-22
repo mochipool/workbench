@@ -509,8 +509,8 @@ deposit open.
 
 The reward balance and the refund rest on one read of the account, where a
 false answer can cost the deposit or the rewards. It needs a second
-independent provider to agree (spo provider set blockfrost), or --single-source
-to go on with one. Providers that disagree are refused whatever the flag. The
+independent provider to agree (spo provider set demeter or ogmios), or
+--single-source to go on with one. Providers that disagree are refused whatever the flag. The
 summary names the sources and says when it was one.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {

@@ -1,0 +1,27 @@
+{
+ "jsonrpc": "2.0",
+ "method": "evaluateTransaction",
+ "result": [
+  {
+   "validator": {
+    "index": 0,
+    "purpose": "propose"
+   },
+   "budget": {
+    "memory": 2000,
+    "cpu": 3000
+   }
+  },
+  {
+   "validator": {
+    "index": 1,
+    "purpose": "spend"
+   },
+   "budget": {
+    "memory": 4,
+    "cpu": 5
+   }
+  }
+ ],
+ "id": null
+}

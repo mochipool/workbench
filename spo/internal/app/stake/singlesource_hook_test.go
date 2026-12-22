@@ -122,7 +122,7 @@ func TestGenerateDeregistrationRecordsBeforeWriting(t *testing.T) {
 // The delegation's pool read records before anything is signed or queued, and a
 // failing hook stops it.
 func TestDelegationRecordsThePoolSingleSourceFirst(t *testing.T) {
-	down := &namedPools{src: "blockfrost", r: chain.Unknown[chain.PoolState]("HTTP 503")}
+	down := &namedPools{src: "ogmios", r: chain.Unknown[chain.PoolState]("HTTP 503")}
 	run := func(hookErr error) *rig {
 		r := newRig(t)
 		r.rewards.r = registered(nil)

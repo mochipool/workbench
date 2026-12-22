@@ -343,14 +343,14 @@ func (a *app) txStatusCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status TXID",
 		Short: "Say whether a transaction is in a block, asking every configured provider",
-		Long: `Asks every configured provider (Koios, Blockfrost, the node socket) once where
+		Long: `Asks every configured provider (Koios, Ogmios, the node socket) once where
 the transaction is and prints each answer, then a verdict. "confirmed" is said
 only when every provider has it in a block at the depth asked (--confirmations,
 default 1); when providers disagree both answers are printed. A provider that
 fails, is stale (a web provider whose tip is older than ten minutes) or is not
-synced (a node) is "unknown", never "not seen". The node can only prove that a
-transaction is present, never that it is absent, so on its own it never says
-"not seen".
+synced (a node) is "unknown", never "not seen". The node and Ogmios can only
+prove that a transaction is present, never that it is absent, so on their own
+they never say "not seen".
 
 A confirmation is not final: a rollback is possible while the block is shallow.
 

@@ -1,23 +1,19 @@
 package main
 
 import (
-	"errors"
-
-	"github.com/mochipool/workbench/spo/internal/adapters/blockfrost"
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/config"
 	"github.com/mochipool/workbench/spo/internal/adapters/httpfetch"
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
+	"github.com/mochipool/workbench/spo/internal/adapters/ogmios"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 )
 
-// Provider kinds are wired here, one per section of spo.toml. A third kind (a
-// node socket, "n2c") is added by giving it a case in providerKinds and a
-// layer below; the schema, the order and the cross-check rule do not change.
+// The web provider kinds are wired here, one per section of spo.toml.
 
 // wireLightProviders wires light mode from the configured providers
-// (ADR 0006). Koios, when configured, is wired as before; Blockfrost is then
+// (ADR 0006). Koios, when configured, is wired as before; Ogmios is then
 // either the only provider (it answers what it can and the rest is absent with
 // the reason) or the second source of the reads of the harmful class, or, when
 // the operator's order puts it first, the provider that answers while Koios is
@@ -30,83 +26,75 @@ func wireLightProviders(env *cli.Env, o cli.WireOptions) error {
 			return err
 		}
 	}
-	if o.Config.Blockfrost == nil {
+	if o.Config.Ogmios == nil {
 		env.Absent(cli.CapPoolCross, noCrossCheck("the provider"))
 		return nil
 	}
-	bf, err := newBlockfrost(o, cfg)
+	og, err := newOgmios(o, cfg)
 	if err != nil {
 		return err
 	}
-	env.Endpoints[string(bf.Source())] = cfg.BlockfrostURL()
+	env.Endpoints[string(og.Source())] = cfg.OgmiosURL()
 	if !haveKoios {
-		wireBlockfrostOnly(env, o, bf)
+		wireOgmiosOnly(env, o, og)
 		return nil
 	}
 	// Both are configured: the operator's order says which answers first. The
 	// readers wireLight set are Koios's; each pair is (answering, second).
-	rewards, pools, dreps := env.Rewards, env.Pools, env.DReps
-	if cfg.Providers()[0] == config.KindBlockfrost {
-		env.Tip, env.Utxos, env.Submitter = bf, bf, bf
-		env.OwnUtxos = bf
-		env.Rewards, env.Pools, env.DReps = bf, bf, bf
-		env.CrossCheck, env.PoolCross, env.DRepCross = rewards, pools, dreps
+	if cfg.Providers()[0] == config.KindOgmios {
+		env.CrossCheck, env.PoolCross, env.DRepCross, env.OpCertCross = env.Rewards, env.Pools, env.DReps, env.OpCertCounters
+		env.Rewards, env.Pools, env.DReps, env.OpCertCounters = og, og, og, og
+		env.Tip, env.Sync, env.Epochs = og, og, og
+		env.Utxos, env.OwnUtxos, env.Submitter = og, og, og
+		env.Committee, env.GovActions, env.TxEvaluator = og, og, og
 		if o.Preset.LightParametersURL == "" { // else the hosted document answers, as upstream's light mode does
-			env.Params = bf
+			env.Params = og
 		}
 	} else {
-		env.CrossCheck, env.PoolCross, env.DRepCross = bf, bf, bf
+		env.CrossCheck, env.PoolCross, env.DRepCross, env.OpCertCross = og, og, og, og
+	}
+	if env.Constitution == nil { // Koios has none, and the network no hosted document
+		env.Constitution = og
 	}
 	return env.CheckIndependentSources()
 }
 
-func newBlockfrost(o cli.WireOptions, cfg config.Config) (*blockfrost.Client, error) {
-	url := cfg.BlockfrostURL()
-	if url == "" {
-		return nil, errors.New("the Blockfrost provider needs an endpoint: the network has no public one; set url in the [blockfrost] section of spo.toml")
-	}
+func newOgmios(o cli.WireOptions, cfg config.Config) (*ogmios.Client, error) {
 	var tok *secret.Buffer
 	if o.Tokens != nil {
-		tok = o.Tokens[config.KindBlockfrost]
+		tok = o.Tokens[config.KindOgmios]
 	}
-	bf, err := blockfrost.New(blockfrost.Config{BaseURL: url, Network: o.Config.Network, Token: tok})
+	magic, err := networkMagicOf(o)
 	if err != nil {
 		return nil, err
 	}
-	return bf, nil
+	return ogmios.New(ogmios.Config{URL: cfg.OgmiosURL(), Network: cfg.Network, NetworkMagic: magic, Token: tok})
 }
 
-// noOpCertSource is why the opcert counter is absent when no configured
-// provider reads it.
-const noOpCertSource = "no configured provider reads the operational certificate counter (the Blockfrost API has none); add Koios with: spo provider set koios"
+const addKoios = "; add Koios with: spo provider set koios"
 
-// wireBlockfrostOnly wires the readers a Blockfrost-compatible provider
-// answers and records why each other chain capability is absent. Nothing is
-// wired that the adapter cannot answer, so a command that needs the opcert
-// counter or the constitution is refused when it starts, naming the provider.
-func wireBlockfrostOnly(env *cli.Env, o cli.WireOptions, bf *blockfrost.Client) {
-	env.Tip, env.Params = bf, bf
-	env.Utxos, env.Rewards, env.Submitter = bf, bf, bf
-	env.OwnUtxos = bf
-	env.Pools, env.DReps = bf, bf
+// wireOgmiosOnly wires the readers Ogmios answers and records why each other
+// chain capability is absent. Nothing is wired that the adapter cannot answer,
+// so a command that needs it is refused when it starts, naming the reason.
+func wireOgmiosOnly(env *cli.Env, o cli.WireOptions, og *ogmios.Client) {
+	env.Tip, env.Sync, env.Params = og, og, og
+	env.Utxos, env.OwnUtxos, env.Submitter = og, og, og
+	env.Rewards, env.Pools, env.DReps, env.OpCertCounters = og, og, og, og
 	env.AnchorFetcher = httpfetch.Fetcher{Limit: anchorLimit}
 	env.Metadata = httpfetch.Fetcher{Limit: pool.MaxMetadataBytes}
-	src := string(bf.Source())
-	const second = "only one provider is configured, so reads that need corroboration are refused unless the command is given --single-source; add Koios with: spo provider set koios"
+	const second = "only one provider is configured, so reads that need corroboration are refused unless the command is given --single-source" + addKoios
 	env.Absent(cli.CapCrossCheck, second)
 	env.Absent(cli.CapPoolCross, second)
-	env.Absent(cli.CapSync, src+" has no sync check")
-	env.Absent(cli.CapOpCertCount, noOpCertSource)
-	env.Absent(cli.CapCalidusRead, "the Calidus registrations are read through Koios; add it with: spo provider set koios")
-	env.Absent(cli.CapPollQuestion, "SPO polls are read through Koios; add it with: spo provider set koios")
-	env.Absent(cli.CapPoolInfo, "the pool import reads Koios; add it with: spo provider set koios")
-	env.Absent(cli.CapPoolUpdates, "the pool import reads Koios; add it with: spo provider set koios")
-	env.Absent(cli.CapConstitution, "the Blockfrost API has no constitution endpoint")
-	env.Absent(cli.CapLastEnacted, "the Blockfrost adapter does not read the last enacted governance action")
-	env.Absent(cli.CapStakeDist, "light mode computes no tally from stake distributions")
+	env.Absent(cli.CapOpCertCross, second)
+	const noMetadata = "transaction metadata, which Ogmios cannot be asked for" + addKoios
+	env.Absent(cli.CapCalidusRead, "the Calidus registrations are "+noMetadata)
+	env.Absent(cli.CapPollQuestion, "SPO polls are "+noMetadata)
+	env.Absent(cli.CapPoolInfo, "Ogmios does not say whether a pool is retiring, which the pool import needs"+addKoios)
+	env.Absent(cli.CapPoolUpdates, "Ogmios does not say when a pool's registration was last updated"+addKoios)
+	env.Absent(cli.CapEras, "Ogmios has no query for the era's name"+addKoios)
 	wireRegistry(env, o)
-	wireHandles(env, o, bf, native.Ledger{})
-	governanceReaders(env, nil, "the Blockfrost adapter reads no governance state yet (committee, actions, last enacted action, stake distribution, epoch); add Koios with: spo provider set koios")
+	wireHandles(env, o, og, native.Ledger{})
+	governanceReaders(env, og, "the Ogmios adapter does not read this (last enacted action, stake distributions, voting summary)"+addKoios)
 	env.Absent(cli.CapQueue, "light mode submits through the provider; there is no queue")
 	env.Absent(cli.CapAttach, "light mode submits through the provider; there is no transfer file to attach to")
 }

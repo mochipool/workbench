@@ -1,0 +1,48 @@
+{
+ "jsonrpc": "2.0",
+ "method": "queryLedgerState/constitutionalCommittee",
+ "result": {
+  "members": [
+   {
+    "id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "from": "script",
+    "status": "active",
+    "delegate": {
+     "status": "authorized",
+     "id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+     "from": "verificationKey"
+    },
+    "mandate": {
+     "epoch": 1600
+    }
+   },
+   {
+    "id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+    "from": "verificationKey",
+    "status": "expired",
+    "delegate": {
+     "status": "resigned"
+    },
+    "mandate": {
+     "epoch": 1400
+    },
+    "next": {
+     "change": "toBeRemoved"
+    }
+   },
+   {
+    "id": "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3",
+    "from": "verificationKey",
+    "status": "unrecognized",
+    "delegate": {
+     "status": "none"
+    },
+    "next": {
+     "change": "toBeEnacted"
+    }
+   }
+  ],
+  "quorum": "2/3"
+ },
+ "id": null
+}

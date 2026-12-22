@@ -66,10 +66,10 @@ func TestProductionDepsRecordSingleSource(t *testing.T) {
 	}
 }
 
-// F5: Koios and Blockfrost URLs on one host (here the loopback) are not two
+// F5: Koios and Ogmios URLs on one host (here the loopback) are not two
 // independent sources; the Env is refused unless same_host_ok is set.
 func TestSameHostProvidersAreRefusedAtEnvBuild(t *testing.T) {
-	plain := "network = \"preview\"\nmode = \"light\"\n[koios]\nurl = \"http://" + koiosLoopback + "/api/v1\"\n[blockfrost]\nurl = \"http://" + blockfrostLoopback + "/api/v0\"\n"
+	plain := "network = \"preview\"\nmode = \"light\"\n[koios]\nurl = \"http://" + koiosLoopback + "/api/v1\"\n[ogmios]\nurl = \"http://" + ogmiosLoopback + "\"\n"
 	r := newCrossRig(t, plain)
 	out, err := r.dereg()
 	if err == nil || !strings.Contains(err.Error(), "both are on the host") || !strings.Contains(err.Error(), "same_host_ok") {

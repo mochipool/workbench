@@ -39,7 +39,7 @@ func (c *chainPool) LatestPoolUpdate(context.Context, chain.PoolID) (chain.Readi
 // their own.
 type secondChain struct{ c *chainPool }
 
-func (secondChain) Source() chain.Source { return "fake blockfrost" }
+func (secondChain) Source() chain.Source { return "fake ogmios" }
 func (s secondChain) PoolInfo(context.Context, chain.PoolID) (chain.Reading[chain.PoolInfo], error) {
 	return s.c.info, nil
 }

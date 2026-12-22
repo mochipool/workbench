@@ -36,11 +36,12 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 		RelayLock: relayLock,
 		KeyWrap:   keyWrap,
 		Config: cli.ConfigOps{
-			Load:     loadConfig,
-			Create:   func(dir string, c cli.WorkspaceConfig) error { return config.Create(dir, toConfig(c)) },
-			Save:     func(dir string, c cli.WorkspaceConfig) error { return config.Save(dir, toConfig(c)) },
-			Preset:   presetFor,
-			Networks: config.Networks,
+			Load:          loadConfig,
+			LoadMigrating: func(dir string) (cli.WorkspaceConfig, error) { return loadWith(config.LoadMigrating, dir) },
+			Create:        func(dir string, c cli.WorkspaceConfig) error { return config.Create(dir, toConfig(c)) },
+			Save:          func(dir string, c cli.WorkspaceConfig) error { return config.Save(dir, toConfig(c)) },
+			Preset:        presetFor,
+			Networks:      config.Networks,
 		},
 		NodeAddressWarning: func(addr string) string {
 			if n2c.IsPlainTCP(addr) {
@@ -244,17 +245,19 @@ func storeGone(err error) bool {
 	return errors.Is(err, sqlitestore.ErrStaleHandle) || errors.Is(err, sqlitestore.ErrLockLost)
 }
 
-func loadConfig(dir string) (cli.WorkspaceConfig, error) {
-	c, err := config.Load(dir)
+func loadConfig(dir string) (cli.WorkspaceConfig, error) { return loadWith(config.Load, dir) }
+
+func loadWith(load func(string) (config.Config, error), dir string) (cli.WorkspaceConfig, error) {
+	c, err := load(dir)
 	if err != nil {
 		return cli.WorkspaceConfig{}, err
 	}
-	out := cli.WorkspaceConfig{Network: c.Network, Mode: c.Mode, BackendRefusal: c.Untrusted, RewriteRefusal: c.RewriteRefusal()}
+	out := cli.WorkspaceConfig{Network: c.Network, Mode: c.Mode, BackendRefusal: c.Untrusted, RewriteRefusal: c.RewriteRefusal(), RemovedProvider: c.RemovedProvider}
 	if c.Koios != nil {
 		out.Koios = &cli.KoiosConfig{URL: c.Koios.URL}
 	}
-	if c.Blockfrost != nil {
-		out.Blockfrost = &cli.BlockfrostConfig{URL: c.Blockfrost.URL, TokenRecord: c.Blockfrost.TokenRecord}
+	if c.Ogmios != nil {
+		out.Ogmios = &cli.OgmiosConfig{URL: c.Ogmios.URL, TokenRecord: c.Ogmios.TokenRecord}
 	}
 	if c.Node != nil {
 		out.Node = &cli.NodeConfig{Address: c.Node.Address, TimeoutSeconds: c.Node.TimeoutSeconds}
@@ -299,8 +302,8 @@ func toConfig(c cli.WorkspaceConfig) config.Config {
 	if c.Koios != nil {
 		out.Koios = &config.Koios{URL: c.Koios.URL}
 	}
-	if c.Blockfrost != nil {
-		out.Blockfrost = &config.Blockfrost{URL: c.Blockfrost.URL, TokenRecord: c.Blockfrost.TokenRecord}
+	if c.Ogmios != nil {
+		out.Ogmios = &config.Ogmios{URL: c.Ogmios.URL, TokenRecord: c.Ogmios.TokenRecord}
 	}
 	if c.Node != nil {
 		out.Node = &config.Node{Address: c.Node.Address, TimeoutSeconds: c.Node.TimeoutSeconds}

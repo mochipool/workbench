@@ -266,18 +266,18 @@ func (a *app) withEnv(cmd *cobra.Command, spec envSpec, fn func(ctx context.Cont
 			defer tok.Destroy()
 			o.Token = tok
 		}
-		if o.Config.Blockfrost != nil {
-			rec := o.Config.Blockfrost.TokenRecord
+		if o.Config.Ogmios != nil {
+			rec := o.Config.Ogmios.TokenRecord
 			if rec == "" {
-				rec = "blockfrost"
+				rec = "ogmios"
 			}
-			btok, err := a.loadToken(cmd, s, rec)
+			otok, err := a.loadToken(cmd, s, rec)
 			if err != nil {
 				return err
 			}
-			if btok != nil {
-				defer btok.Destroy()
-				o.Tokens = map[string]*secret.Buffer{"blockfrost": btok}
+			if otok != nil {
+				defer otok.Destroy()
+				o.Tokens = map[string]*secret.Buffer{"ogmios": otok}
 			}
 		}
 	}

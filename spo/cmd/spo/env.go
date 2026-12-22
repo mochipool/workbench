@@ -79,16 +79,16 @@ func governanceReaders(env *cli.Env, src any, why string) {
 // noEvaluator is why a transaction that carries a Plutus script (a treasury
 // withdrawal or a parameter change under a constitution with a guardrails
 // script) cannot be built: this build runs no Plutus script itself, upstream's
-// offline calculator is cardano-cli, and only Koios' Ogmios-compatible endpoint
-// is wired to evaluate one. Upstream takes the execution units from no input of
+// offline calculator is cardano-cli, and only Koios (its
+// Ogmios-compatible endpoint) and Ogmios are wired to evaluate one. Upstream takes the execution units from no input of
 // the operator (SPO-25b-EXT-002, SPO-25b-EXT-003), so there is none to give.
-const noEvaluator = "no provider evaluates Plutus scripts here: the execution units of the guardrails script come from Koios' Ogmios-compatible endpoint (light mode with Koios); offline mode and a Blockfrost-only light mode cannot evaluate, and this build runs no Plutus itself"
+const noEvaluator = "no provider evaluates Plutus scripts here: the execution units of the guardrails script come from Koios or an Ogmios endpoint (light mode, or online mode with one named in the order); offline mode cannot evaluate, and this build runs no Plutus itself"
 
 // noDRepCross is why there is no second DRep-state source: no adapter pair
 // gives two independent answers about a DRep today, so a read of the "harmful
 // if false" class (the deposit a DRep refund rests on) rests on the one
 // source, and the operator acknowledges that with --single-source (ADR 0006).
-const noDRepCross = "there is no second independent DRep-state source besides the provider, so a DRep retirement is refused unless the command is given --single-source; name a second provider with: spo provider set blockfrost"
+const noDRepCross = "there is no second independent DRep-state source besides the provider, so a DRep retirement is refused unless the command is given --single-source; name a second provider with: spo provider set demeter --url URL"
 
 // wire builds the Env of a command: the local capabilities every mode has,
 // then the chain capabilities the mode and provider can supply. What a mode
@@ -315,7 +315,7 @@ const noGovernanceReader = "no configured chain provider reads this governance s
 // if false" class rests on the one source, and the operator acknowledges that
 // with --single-source (ADR 0006).
 func noCrossCheck(primary string) string {
-	return "there is no second independent reward-account source besides " + primary + ", so reads that need corroboration are refused unless the command is given --single-source; name a second provider with: spo provider set blockfrost"
+	return "there is no second independent reward-account source besides " + primary + ", so reads that need corroboration are refused unless the command is given --single-source; name a second provider with: spo provider set demeter --url URL"
 }
 
 func wireLight(env *cli.Env, o cli.WireOptions) error {

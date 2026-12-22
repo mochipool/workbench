@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
+	"github.com/mochipool/workbench/spo/internal/app/opcounter"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -102,6 +103,11 @@ func (r freshCounters) OpCertCounter(ctx context.Context, p chain.PoolID) (chain
 		return chain.Unknown[uint64](why), nil
 	}
 	return r.OpCertCounterReader.OpCertCounter(ctx, p)
+}
+
+// OpCertCounterEnforced passes on what the wrapped reader's number means.
+func (r freshCounters) OpCertCounterEnforced() bool {
+	return opcounter.Kind(r.OpCertCounterReader) == chain.EnforcedCounter
 }
 
 type freshInfos struct {

@@ -1,0 +1,21 @@
+{
+ "jsonrpc": "2.0",
+ "method": "queryNetwork/genesisConfiguration",
+ "result": {
+  "era": "shelley",
+  "startTime": "2022-10-25T00:00:00Z",
+  "networkMagic": 2,
+  "network": "testnet",
+  "activeSlotsCoefficient": "1/20",
+  "securityParameter": 432,
+  "epochLength": 86400,
+  "slotsPerKesPeriod": 129600,
+  "maxKesEvolutions": 62,
+  "slotLength": {
+   "milliseconds": 1000
+  },
+  "updateQuorum": 5,
+  "maxLovelaceSupply": 45000000000000000
+ },
+ "id": null
+}

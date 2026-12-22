@@ -25,6 +25,9 @@ mode = "light"          # required: online, light or offline
 [koios]                 # optional; present = Koios is the chosen chain provider
 url = "https://preview.koios.rest/api/v1"   # optional endpoint override
 
+[ogmios]                # optional; a second provider (Demeter or self-hosted)
+url = "https://ogmios.example/"             # required in the section
+
 [hardware]              # optional; every key optional
 wait_seconds = 60       # wait for a hardware wallet to answer, 1 to 3600
 min_ledger = "8.0.8"    # minimum Cardano app version per vendor
@@ -78,8 +81,12 @@ timeout_seconds = 30
 | --- | --- | --- |
 | `network` | string | `mainnet`, `preprod` or `preview`. Selects the preset below and the bundled genesis files. |
 | `mode` | string | `online` (node socket; not built yet), `light` (Koios) or `offline` (clock; no chain check). |
-| `[koios]` | section | The operator's choice of Koios as chain provider. Required when `mode = "light"`. Ignored in `offline` mode. |
+| `[koios]` | section | The operator's choice of Koios as chain provider. `mode = "light"` needs `[koios]`, `[ogmios]` or `[node]`. Ignored in `offline` mode. |
 | `[koios] url` | string | Koios API root. When absent, the network's public endpoint. `https` is required except for a loopback host. |
+| `[ogmios]` | section | The operator's choice of an Ogmios endpoint as chain provider: hosted by Demeter or self-hosted. Written by `provider set demeter` or `provider set ogmios`. |
+| `[ogmios] url` | string | The endpoint, required: there is no public one. `https` is required except for a loopback host. A host name that starts with `dmtr_` carries a Demeter API key and is refused. |
+| `[ogmios] token_record` | string | Name of the Secret record that holds the API key (default `ogmios`). |
+| `[blockfrost]` | section | Removed ([ADR 0016](../explanation/adr/0016-one-binary-peer-mail.md)). Refused with a message that names the replacement; `spo provider set demeter --url URL` leaves the section out when it writes. |
 
 | `[hardware]` | section | Tuning of the hardware wallet signer. A bare section keeps every default. Not read when the binary has no `cardano-hw-cli`. |
 | `[hardware] wait_seconds` | integer | How long a command waits for the device to answer before failing with "no hardware wallet answered" (1 to 3600; default 60). |
@@ -113,7 +120,7 @@ No Vault token, JWT, AWS access key, secret key or session token is ever a setti
 
 The tailcat node key, the pre-shared key and the coordinator's address are **sealed records**, never settings: a key such as `psk`, `node_key`, `address` or `auth_key` is an unknown key and an error. There is no tailcat auth key anywhere: the pre-shared key is part of the address, which a coordinator gives only inside an invitation sealed to one signer.
 
-There is no default provider. `[koios]` is written only after the operator confirms the privacy statement, at `init --mode light` or `provider set koios`.
+There is no default provider. `[koios]` is written only after the operator confirms the privacy statement, at `init --mode light` or `provider set koios`; `[ogmios]` likewise at `provider set demeter` or `provider set ogmios`.
 
 ## Network presets
 

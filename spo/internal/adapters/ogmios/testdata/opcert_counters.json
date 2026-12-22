@@ -1,0 +1,9 @@
+{
+ "jsonrpc": "2.0",
+ "method": "queryLedgerState/operationalCertificates",
+ "result": {
+  "pool1a7h89sr6ymj9g2a9tm6e6dddghl64tp39pj78f6cah5ewgd4px0": 17,
+  "pool16hphjcfga9jhk5j3rsgmys83kza983utn3zv9jwhjgpe2ah4j8x": 0
+ },
+ "id": null
+}

@@ -76,7 +76,7 @@ Apollo v2.2.1 is a complete builder on the same `gouroboros` and `bursa` types, 
 
 ## Chain access
 
-Summarised in [ADR 0006](../explanation/adr/0006-chain-access-providers.md), which has the provider table. In short: `gouroboros` over the node's client protocol answers nearly everything but needs the node's socket; Koios by plain HTTP is the socket-less source that includes the opcert counter; `blockfrost-go` covers governance and also works against Dingo; UTxO RPC covers parameters, UTxOs and submission only.
+Summarised in [ADR 0006](../explanation/adr/0006-chain-access-providers.md), which has the provider table. In short: `gouroboros` over the node's client protocol answers nearly everything but needs the node's socket; Koios by plain HTTP is the socket-less source that includes the opcert counter; `blockfrost-go` covered governance (Blockfrost has since shut down, [ADR 0016](../explanation/adr/0016-one-binary-peer-mail.md)); UTxO RPC covers parameters, UTxOs and submission only.
 
 ## Hardware wallets
 

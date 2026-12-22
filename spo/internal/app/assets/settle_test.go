@@ -66,7 +66,7 @@ func complete(t *testing.T, f *transferfile.File, id chain.TxID) {
 func confirm(t *testing.T, f *transferfile.File, id chain.TxID) {
 	t.Helper()
 	err := f.MutateBundle(context.Background(), func(nb *transfer.Bundle) error {
-		_, err := nb.RecordOutcome(transfer.Outcome{TxID: id.String(), Depth: 3, Sources: []string{"koios", "blockfrost"}}, "date", "confirmed")
+		_, err := nb.RecordOutcome(transfer.Outcome{TxID: id.String(), Depth: 3, Sources: []string{"koios", "ogmios"}}, "date", "confirmed")
 		return err
 	})
 	if err != nil {

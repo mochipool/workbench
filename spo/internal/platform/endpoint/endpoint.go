@@ -124,3 +124,11 @@ func Same(a, b string) bool {
 	hb, _ := Host(b)
 	return ha != "" && ha == hb
 }
+
+// HasDemeterKey reports a URL in Demeter's form with the API key as the first
+// label of the host name (https://dmtr_....host). Such a URL is a secret, and a
+// host name is seen by every resolver on the way; the key belongs in a header.
+func HasDemeterKey(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	return err == nil && strings.HasPrefix(strings.ToLower(u.Hostname()), "dmtr_")
+}
