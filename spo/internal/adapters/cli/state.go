@@ -125,6 +125,7 @@ var stateAccessTable = func() map[string]string {
 			"address", "stake status", "pool status", "drep status", "committee status", "tx status",
 			"pool opcert counter", "pool opcert check", "pool descriptor show", "pool metadata show", "pool calidus status",
 			"asset show", "poll show", "vote tally", "party list", "party events", "inbox", "inbox list",
+			"desk",
 		},
 		StateRefused: {"init", "store restore", "store convert", "workspace migrate"},
 		StateWrites: {
@@ -185,6 +186,10 @@ func (a *app) stateSetup(cmd *cobra.Command) error {
 	if a.d.State.Resolve == nil || StateAccess(cmd) == StateNone {
 		return nil
 	}
+	if a.loan != nil { // the session found it and holds it
+		a.place = a.loan.r.a.place
+		return nil
+	}
 	if a.upstream || a.inLayout() {
 		if a.storeFlag != "" {
 			return errors.New("--store does not go with a sealed layout or a plain directory: -C names what is opened")
@@ -210,7 +215,7 @@ func (a *app) stateSetup(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	a.state = s
+	a.state, a.stateClass = s, class
 	return nil
 }
 

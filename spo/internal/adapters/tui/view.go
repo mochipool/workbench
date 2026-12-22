@@ -87,6 +87,8 @@ func (m *model) render() string {
 	var body []string
 	var help string
 	switch {
+	case m.ask != nil:
+		body, help = m.askView()
 	case m.unlock != nil:
 		body, help = m.unlockView()
 	case m.picker != nil:
@@ -97,6 +99,10 @@ func (m *model) render() string {
 		body, help = m.formView()
 	case m.screen == scRun:
 		body, help = m.runView()
+	case m.screen == scInbox || m.screen == scOutbox || m.screen == scPeers:
+		body, help = m.listView()
+	case m.screen == scActivity:
+		body, help = m.activityView()
 	default:
 		body, help = m.menuView()
 	}
@@ -108,7 +114,7 @@ func (m *model) render() string {
 	var b strings.Builder
 	b.WriteString(m.header() + "\n\n")
 	b.WriteString(strings.Join(body, "\n"))
-	b.WriteString("\n\n" + dimStyle.Render(fit(help, m.w-1)))
+	b.WriteString("\n" + m.statusLine() + "\n" + dimStyle.Render(fit(help, m.w-1)))
 	return b.String()
 }
 
@@ -124,7 +130,10 @@ func (m *model) header() string {
 	if s.Mode != "" {
 		parts = append(parts, "mode "+s.Mode)
 	}
-	if s.State != "" {
+	switch {
+	case m.desk.have && m.desk.view.State != "":
+		parts = append(parts, m.desk.view.State)
+	case s.State != "":
 		parts = append(parts, s.State)
 	}
 	return titleStyle.Render(fit(CleanLine(strings.Join(parts, "  ·  ")), m.w-1))
@@ -144,6 +153,12 @@ func (m *model) menuView() ([]string, string) {
 	}
 	lines = append(lines, titleStyle.Render(fit(CleanLine(title), m.w-1)))
 	h := m.bodyHeight() - 1
+	if len(m.group) == 0 && !m.filtering && m.status.Empty {
+		for _, l := range wrapWords("Welcome. There is no workspace in this directory yet. A workspace is one sealed file with your pool's keys and records; start with one of these.", m.w-1) {
+			lines = append(lines, l)
+			h--
+		}
+	}
 	if m.notice != "" {
 		lines = append(lines, errStyle.Render(fit(CleanLine(m.notice), m.w-1)))
 		h--
@@ -171,7 +186,11 @@ func (m *model) menuView() ([]string, string) {
 	if len(es) == 0 {
 		lines = append(lines, dimStyle.Render("  nothing matches"))
 	}
-	return lines, "up/down move · enter open · esc back · / search · q quit"
+	help := "up/down move · enter open · esc back · / search · q quit"
+	if m.opts.Desk != nil {
+		help = "enter open · / search · 2 inbox · 3 outbox · 4 peers · 5 activity · s session · q quit"
+	}
+	return lines, help
 }
 
 func (m *model) formView() ([]string, string) {
@@ -356,6 +375,9 @@ func (m *model) runView() ([]string, string) {
 			lines = append(lines, dimStyle.Render("done"))
 		}
 		help = "esc back · e edit and run again · up/down scroll · q quit"
+		if h := r.decideHelp(); h != "" {
+			help = h + help
+		}
 		if r.sensitive {
 			help = "this output is cleared when you leave · " + help
 		}

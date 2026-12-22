@@ -14,6 +14,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
+	"github.com/mochipool/workbench/spo/internal/platform/uihint"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
@@ -98,8 +100,9 @@ queue goes out within seconds.
 
 One of spo session and spo serve can run per workspace. Both need an identity
 made with spo party init --tailcat. Not available in offline mode.`,
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return a.runSession(cmd, &f, false) },
+		Args:        cobra.NoArgs,
+		Annotations: map[string]string{uihint.Desk: uihint.DeskSession},
+		RunE:        func(cmd *cobra.Command, _ []string) error { return a.runSession(cmd, &f, false) },
 	}
 	f.addSession(cmd)
 	return cmd
@@ -139,7 +142,10 @@ func (f *signerFlags) addSession(cmd *cobra.Command) {
 
 func (a *app) runSession(cmd *cobra.Command, f *signerFlags, service bool) error {
 	needs := append([]Need{CapTxID, needNetwork{}}, signerNeeds...)
-	return a.party(cmd, &f.chain, needs, func(ctx context.Context, r *partyRun) error { return r.session(ctx, f, service) })
+	return a.party(cmd, &f.chain, needs, func(ctx context.Context, r *partyRun) error {
+		r.passOn = passOnFlags(cmd)
+		return r.session(ctx, f, service)
+	})
 }
 
 // desk takes every envelope of a session. The keys this device holds are read
@@ -194,13 +200,25 @@ func (r *partyRun) session(ctx context.Context, f *signerFlags, service bool) (e
 		if ctx.Err() != nil {
 			return nil
 		}
+		if r.a.d.Shared != nil && !service && errors.Is(err, uidesk.ErrElsewhere) {
+			return r.lookOnly(ctx, id, "The session of this workspace runs in another program ("+safePlain(err.Error())+").")
+		}
 		return err
 	}
 	defer registerLink(link)()
 	w, errw := r.a.d.Out, r.a.d.Err
-	if service {
+	retire := func() {}
+	inside := r.a.d.Shared != nil && !service // the program goes on while this runs
+	if inside {
+		retire = r.a.d.Shared.publish(&liveDesk{r: r, link: link, self: deskSelf(id), file: r.a.workspaceFile(), flags: r.passOn})
+		defer retire()
+	}
+	switch {
+	case inside:
+		fmt.Fprintf(w, "Session of %s (%s).\n", safeText(id.Label), id.Fingerprint())
+	case service:
 		fmt.Fprintf(w, "Serving as %s (%s).\n", safeText(id.Label), id.Fingerprint())
-	} else {
+	default:
 		fmt.Fprintf(w, "Session of %s (%s). Ctrl-C ends it.\n", safeText(id.Label), id.Fingerprint())
 	}
 	fmt.Fprintf(w, "This device's own chain view, for signing requests: %s.\n", why)
@@ -220,7 +238,7 @@ func (r *partyRun) session(ctx context.Context, f *signerFlags, service bool) (e
 	}()
 	s := mailsession.Session{Link: link, Outbox: r.node().Outbox(), Handle: handle, Clock: r.env.Clock,
 		Housekeep: func(ctx context.Context) error { r.sweepNotices(ctx); return nil },
-		Event:     func(e mailsession.Event) { r.printSessionEvent(context.WithoutCancel(ctx), e, service) }}
+		Event:     func(e mailsession.Event) { r.printSessionEvent(context.WithoutCancel(ctx), e, service || inside) }}
 	err = s.Run(ctx)
 	cerr := link.Close()
 	close(quit)
@@ -232,6 +250,9 @@ func (r *partyRun) session(ctx context.Context, f *signerFlags, service bool) (e
 		fmt.Fprintln(w, "Stopped serving.")
 	} else {
 		fmt.Fprintln(w, "Session ended.")
+	}
+	if errors.Is(cerr, peerport.ErrTunnelStuck) {
+		cerr = errors.Join(cerr, uidesk.ErrStuck)
 	}
 	if cerr != nil {
 		cerr = fmt.Errorf("closing the peer link: %w", cerr)

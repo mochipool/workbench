@@ -63,6 +63,9 @@ type Deps struct {
 	// is plain TCP to a non-loopback host, "" otherwise. Nil: no warning.
 	NodeAddressWarning func(address string) string
 	Sealed             SealedOps
+	// Shared is the workspace that is open in this program, for a driver that runs
+	// several commands over it (shared.go). Nil on the command line.
+	Shared *Shared
 	// OpenUpstream opens a directory in the upstream scripts' file layout as
 	// a WORKSPACE, with signing keys unsealed (--upstream-layout). The release
 	// binary leaves it nil and has no such flag: it must be unable to write a

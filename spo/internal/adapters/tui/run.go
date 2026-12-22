@@ -10,12 +10,26 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
 
 // ErrNoFactory is returned when Run has no way to build the command tree.
 var ErrNoFactory = errors.New("tui: no command tree factory")
+
+// wait gives the commands that were cancelled the time to close what they hold: the
+// session its link, and whoever has the workspace the workspace.
+func (m *model) wait(d time.Duration) bool {
+	done := make(chan struct{})
+	go func() { m.running.Wait(); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
 
 // Run shows the TUI until the operator quits. It uses the alternate screen,
 // enables neither mouse reporting nor a debug log, and restores the terminal
@@ -52,6 +66,13 @@ func Run(ctx context.Context, o Options) (err error) {
 		}
 	}()
 	_, perr := prog.Run()
+	m.Wipe()
+	if !m.wait(closeWait) {
+		return errors.New("a command did not stop in time: the workspace, or the session, may not have been closed in order. The program ends now")
+	}
+	if e := m.stuck.Load(); e != nil {
+		return *e
+	}
 	if perr != nil && !errors.Is(perr, tea.ErrProgramKilled) && !errors.Is(perr, context.Canceled) {
 		return perr
 	}
