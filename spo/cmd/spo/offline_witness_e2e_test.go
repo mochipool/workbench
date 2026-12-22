@@ -182,9 +182,9 @@ func TestJourneyWitnessesInTheTransferFile(t *testing.T) {
 		t.Errorf("device calls %v", dev.calls())
 	}
 	// a witness for the transaction that was there before is not taken for this one: it
-	// is built again some slots later, so its end is another one
+	// is built again with a message, so the body is another one in the same slot too
 	alice.do(alice.g("tx", "witness", "clear", "move", "--yes")...)
-	alice.answer([]string{"y"}, move...)
+	alice.answer([]string{"y"}, append(move, "--message", "again")...)
 	carry(t, hw, alice)
 	if out, err := alice.try(nil, alice.g("offline", "witness", "import")...); err == nil || !strings.Contains(out, "it signs transaction") {
 		t.Errorf("a witness for another body: %v\n%s", err, out)
