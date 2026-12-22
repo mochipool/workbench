@@ -2,7 +2,7 @@
 
 Reference: [`spo-cli.md`](../reference/spo-cli.md#store-backup). Background: [ADR 0012](../explanation/adr/0012-server-backup-and-deployment.md), decisions 4, 9 and 13, stages 1 and 2. Spec: [Xbackup](../../spec/extensions/Xbackup.md).
 
-**Nothing here has been run against a real bucket, a real STS or a real authenticator** (issues #13 and #17). The S3 adapter, its hand-written signing and its web identity exchange were tested only against in-process stand-ins on 127.0.0.1, and the checkpoint key only against a stand-in for the libfido2 tools. Treat the first real upload, and the first real checkpoint signature, as a test: do it with a throw-away workspace, then restore it.
+**Nothing here has been run against AWS or a real authenticator** (issues #13 and #17). The S3 adapter and its hand-written signing passed on other S3 servers ([results](../development/real-service-tests.md)); the web identity exchange was tested only against an in-process stand-in, and the checkpoint key only against a stand-in for the libfido2 tools. Treat the first real upload, and the first real checkpoint signature, as a test: do it with a throw-away workspace, then restore it.
 
 The file that goes to the sink is the sealed backup `spo store backup` already makes. The tool adds no encryption. A sink holder sees the workspace id, the file size, the object name and the time, and can try to open the file only with what unlocks the workspace.
 

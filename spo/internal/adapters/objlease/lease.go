@@ -1005,7 +1005,11 @@ func InitRecord(workspace string) Record {
 // reads is ErrUnreadable, one of another workspace ErrForeignLease. A ctx
 // without a deadline gets the default request timeout.
 //
-// spec: SPO-Xobjstore-IF-106
+// It looks before it writes: a store that ignores If-None-Match would answer a
+// create with success and put this released record over the one of a holder, and
+// whoever came next would take the lease beside it.
+//
+// spec: SPO-Xobjstore-IF-106, SPO-Xobjstore-INV-700
 func Init(ctx context.Context, store Store, key, workspace string) error {
 	if store == nil || key == "" || !lowerHex(workspace, 32) {
 		return fmt.Errorf("%w: a store and a node key of 64 lower-case hex are needed", ErrInvalidConfig)
@@ -1014,6 +1018,9 @@ func Init(ctx context.Context, store Store, key, workspace string) error {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, DefaultTimes().RequestTimeout)
 		defer cancel()
+	}
+	if err := initialised(ctx, store, key, workspace); !errors.Is(err, s3client.ErrNotFound) {
+		return err
 	}
 	body, err := Encode(InitRecord(workspace))
 	if err != nil {
@@ -1031,16 +1038,24 @@ func Init(ctx context.Context, store Store, key, workspace string) error {
 	default:
 		return fmt.Errorf("the lease record was not written: %w", err)
 	}
-	o, gerr := store.Get(ctx, s3client.GetInput{Key: key, MaxBytes: MaxRecordBytes})
-	switch {
-	case errors.Is(gerr, s3client.ErrTooLarge):
-		return fmt.Errorf("%w: the object is larger than %d bytes", ErrUnreadable, MaxRecordBytes)
-	case gerr != nil:
-		return fmt.Errorf("the lease record was not written (%v), and the object cannot be read: %w", err, gerr)
+	if gerr := initialised(ctx, store, key, workspace); gerr != nil {
+		return fmt.Errorf("the lease record was not written (%v): %w", err, gerr)
 	}
-	rec, derr := Decode(o.Body)
-	if derr != nil {
-		return derr
+	return nil
+}
+
+// initialised is nil when the object at key is a lease record of workspace.
+func initialised(ctx context.Context, store Store, key, workspace string) error {
+	o, err := store.Get(ctx, s3client.GetInput{Key: key, MaxBytes: MaxRecordBytes})
+	switch {
+	case errors.Is(err, s3client.ErrTooLarge):
+		return fmt.Errorf("%w: the object is larger than %d bytes", ErrUnreadable, MaxRecordBytes)
+	case err != nil:
+		return fmt.Errorf("the lease record cannot be read: %w", err)
+	}
+	rec, err := Decode(o.Body)
+	if err != nil {
+		return err
 	}
 	if rec.Workspace != workspace {
 		return fmt.Errorf("%w: %s, not %s", ErrForeignLease, rec.Workspace, workspace)

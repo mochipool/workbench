@@ -577,8 +577,9 @@ func (b *bucketPlace) Open(ctx context.Context, r cli.StateRequest) (_ cli.State
 	if err != nil {
 		return nil, err
 	}
-	if r.Try {
-		if err := pl.CheckConditionalWrites(ctx); errors.Is(err, objstate.ErrMayNotWrite) {
+	if r.Try || r.Session {
+		// a session takes its place by conditions alone, and before any claim tries them
+		if err := pl.CheckConditionalWrites(ctx); errors.Is(err, objstate.ErrMayNotWrite) && !r.Session {
 			r.Note("this computer's credential may not write there, so it could not be tried whether the location keeps two writers apart, and commands that change the workspace will not work from here")
 		} else if err != nil {
 			return nil, err
