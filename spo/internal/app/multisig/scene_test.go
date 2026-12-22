@@ -117,11 +117,11 @@ func newScene(t *testing.T, o sceneOpt) *scene {
 	}
 	s.ttl = 1000 + o.ttl
 	s.body = partyrig.Body(t, s.ttl, cert.Attachment(500_000_000))
-	slots := []pool.Slot{{Name: "bob.staking", Role: custody.RoleStake, KeyHash: s.bobHash, PartyFingerprint: s.fp("bob")}}
+	slots := []signing.Slot{{Name: "bob.staking", Role: custody.RoleStake, KeyHash: s.bobHash, PartyFingerprint: s.fp("bob")}}
 	if !o.cold {
 		slots = append(slots, s.coldSlot())
 	} else {
-		slots = append(slots, pool.Slot{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: txbuild.KeyHash(s.poolID), PartyFingerprint: s.fp("bob")})
+		slots = append(slots, signing.Slot{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: txbuild.KeyHash(s.poolID), PartyFingerprint: s.fp("bob")})
 	}
 	s.ref, err = s.C.Coordinator().Open(ctx, multisig.OpenRequest{Name: "reg1", Body: s.body, TTL: s.ttl, Slots: slots, Local: txflow.Prepared{}, ByFile: true})
 	if err != nil {
@@ -247,9 +247,9 @@ func (s *scene) delegation(ttl uint64) txbuild.TxBody {
 }
 
 // collection reads the stored collection.
-func (s *scene) collection() pool.Collection {
+func (s *scene) collection() signing.Session {
 	s.t.Helper()
-	var c pool.Collection
+	var c signing.Session
 	err := s.C.Store.View(ctx, func(r ports.NamedReader) error {
 		raw, err := r.Get(ports.NamedRef{Name: s.ref.Name, Kind: ports.MultisigCollection})
 		if err != nil {

@@ -7,9 +7,9 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/sharedwallet"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
 // Bob asks Alice to sign for their wallet "rent". The transaction moves everything to
@@ -37,16 +37,16 @@ func TestAWitnessFileCannotPassOffAnotherScript(t *testing.T) {
 	const outside = "addr_test1qoutside"
 	token := strings.Repeat("09", 28) + ".aabb"
 	tokens := "7 " + token + ", 7 " + token
-	assets := func(n int) (out []party.ViewAsset) {
+	assets := func(n int) (out []txview.ViewAsset) {
 		for range n {
-			out = append(out, party.ViewAsset{Policy: [28]byte(bytes.Repeat([]byte{9}, 28)), Name: []byte{0xaa, 0xbb}, Quantity: 7})
+			out = append(out, txview.ViewAsset{Policy: [28]byte(bytes.Repeat([]byte{9}, 28)), Name: []byte{0xaa, 0xbb}, Quantity: 7})
 		}
 		return out
 	}
 	sign := func(to string, n int, scripts ...sharedwallet.Wallet) string {
-		v := party.TxView{Fee: 90_000_000, Outputs: []party.ViewOutput{
+		v := txview.TxView{Fee: 90_000_000, Outputs: []txview.ViewOutput{
 			{Address: outside, Lovelace: 5_000_000, Assets: assets(n)}, {Address: to, Lovelace: 900_000_000, Assets: assets(2)}}}
-		ask := ports.SigningAsk{Slot: "alice", Role: custody.RolePayment, Key: alice.Hash(), View: v}
+		ask := reviewport.SigningAsk{Slot: "alice", Role: custody.RolePayment, Key: alice.Hash(), View: v}
 		for _, s := range scripts {
 			ask.Scripts = append(ask.Scripts, s.Script().Encode())
 		}

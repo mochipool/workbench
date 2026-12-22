@@ -10,13 +10,13 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
-type askRecorder struct{ asks []ports.SigningAsk }
+type askRecorder struct{ asks []reviewport.SigningAsk }
 
-func (a *askRecorder) ApproveSigning(_ context.Context, ask ports.SigningAsk) (bool, error) {
+func (a *askRecorder) ApproveSigning(_ context.Context, ask reviewport.SigningAsk) (bool, error) {
 	a.asks = append(a.asks, ask)
 	return true, nil
 }
@@ -64,10 +64,10 @@ func TestColdKeyOnAnotherComputerSignsByFile(t *testing.T) {
 	if stored := hot.transferFile(res.TransferFiles[0]); !bytes.Equal(stored.Render(), file) {
 		t.Error("the exported file is not the stored one")
 	}
-	if _, _, err := ex.Run(ctx, "mypool", "bob"); !errors.Is(err, pool.ErrSlotFilled) {
+	if _, _, err := ex.Run(ctx, "mypool", "bob"); !errors.Is(err, signing.ErrSlotFilled) {
 		t.Errorf("a signed slot: %v", err)
 	}
-	if _, _, err := ex.Run(ctx, "mypool", "nobody"); !errors.Is(err, pool.ErrUnknownSlot) {
+	if _, _, err := ex.Run(ctx, "mypool", "nobody"); !errors.Is(err, signing.ErrUnknownSlot) {
 		t.Errorf("no such slot: %v", err)
 	}
 

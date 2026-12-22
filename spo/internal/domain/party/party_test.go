@@ -11,6 +11,7 @@ import (
 	"golang.org/x/crypto/blake2b"
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 var testScope = Scope{KeyRoles: []custody.Role{custody.RoleStake}, Pools: []string{"pool1"}}
@@ -226,7 +227,7 @@ func TestAuthorise(t *testing.T) {
 // scope whatever the pools (the per-part rule is in TestCheckScopePerPart).
 // spec: SPO-Xparty-INV-010
 func TestCheckScopeZero(t *testing.T) {
-	v := TxView{Certificates: []ViewCert{{Kind: CertStakeDelegation, Pool: [28]byte{1}, HasPool: true}}}
+	v := txview.TxView{Certificates: []txview.ViewCert{{Kind: txview.CertStakeDelegation, Pool: [28]byte{1}, HasPool: true}}}
 	if err := CheckScope(Scope{}, custody.RoleStake, v); !errors.Is(err, ErrOutOfScope) {
 		t.Errorf("the zero scope: %v", err)
 	}

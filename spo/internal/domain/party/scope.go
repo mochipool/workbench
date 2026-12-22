@@ -10,6 +10,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 // Scope is what a signing request from one enrolled coordinator may be about
@@ -133,7 +134,7 @@ type ScopeParts struct {
 // every withdrawal, every other vote, and the request of a payment key
 // (whose witness can spend any UTxO of the key) name none. A body with no part
 // that names a pool counts as one that names none.
-func ScopePartsOf(role custody.Role, v TxView) ScopeParts {
+func ScopePartsOf(role custody.Role, v txview.TxView) ScopeParts {
 	var sp ScopeParts
 	add := func(id [28]byte) {
 		if p := chain.PoolID(id).Bech32(); !slices.Contains(sp.Pools, p) {
@@ -152,10 +153,10 @@ func ScopePartsOf(role custody.Role, v TxView) ScopeParts {
 			// A combined certificate has parts that name no pool: its
 			// registration (a deposit paid) and its vote delegation (a DRep).
 			// Each is checked on its own (SPO-Xparty-INV-010).
-			if c.Kind == CertStakeRegDelegation || c.Kind == CertStakeVoteRegDeleg || c.Tag == 11 || c.Tag == 13 {
+			if c.Kind == txview.CertStakeRegDelegation || c.Kind == txview.CertStakeVoteRegDeleg || c.Tag == 11 || c.Tag == 13 {
 				sp.Unscoped = append(sp.Unscoped, "the registration part of a "+c.Kind+" certificate")
 			}
-			if c.DRep != "" || c.Kind == CertStakeVoteDelegation || c.Kind == CertStakeVoteRegDeleg || c.Tag == 10 || c.Tag == 13 {
+			if c.DRep != "" || c.Kind == txview.CertStakeVoteDelegation || c.Kind == txview.CertStakeVoteRegDeleg || c.Tag == 10 || c.Tag == 13 {
 				sp.Unscoped = append(sp.Unscoped, "the vote delegation part of a "+c.Kind+" certificate")
 			}
 		default:
@@ -188,7 +189,7 @@ func ScopePartsOf(role custody.Role, v TxView) ScopeParts {
 // pool that a part of the body names must be one of s.Pools; and every part
 // that names no pool needs s.Unscoped. A body that mixes an in-scope pool
 // certificate with a withdrawal needs both the pool and Unscoped.
-func CheckScope(s Scope, role custody.Role, v TxView) error {
+func CheckScope(s Scope, role custody.Role, v txview.TxView) error {
 	if !slices.Contains(s.KeyRoles, role) {
 		return fmt.Errorf("%w: key role %s", ErrOutOfScope, role)
 	}
@@ -212,7 +213,7 @@ func CheckScope(s Scope, role custody.Role, v TxView) error {
 // none at all is refused, and the rest is checked when they are.
 //
 // spec: SPO-Xparty-INV-010, SPO-Xparty-SEC-866
-func (s Scope) CheckRequest(role custody.Role, v TxView, fl Flow, overNetwork bool) error {
+func (s Scope) CheckRequest(role custody.Role, v txview.TxView, fl Flow, overNetwork bool) error {
 	if role != custody.RolePayment || (fl.Shared == nil && !overNetwork) {
 		return CheckScope(s, role, v)
 	}

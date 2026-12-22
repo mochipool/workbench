@@ -1,11 +1,13 @@
-package party
+// Package txview is a transaction body as a person is shown it before a key signs:
+// plain data, decoded from the bytes, with what cannot be shown and what belongs to
+// another network. It is of the shared kernel, because the holder of a pool's key reads
+// the same body as a peer who is asked for a signature.
+package txview
 
 import (
 	"errors"
 	"fmt"
 	"slices"
-
-	"github.com/mochipool/workbench/spo/internal/domain/custody"
 )
 
 // TxView is a transaction body decoded locally, from the bytes a signer
@@ -268,99 +270,6 @@ func (v TxView) TotalOutput() uint64 {
 		n += o.Lovelace
 	}
 	return n
-}
-
-// Features is every feature of the body that a signer has to understand to
-// witness it.
-func (v TxView) Features() custody.Features {
-	fs := custody.NewFeatures()
-	for _, o := range v.Outputs {
-		if len(o.Assets) > 0 {
-			fs[custody.FeatMultiAssetOutput] = struct{}{}
-		}
-	}
-	if v.AuxDataHash != nil {
-		fs[custody.FeatMetadata] = struct{}{}
-	}
-	if len(v.Withdrawals) > 0 {
-		fs[custody.FeatWithdrawal] = struct{}{}
-	}
-	if len(v.Mint) > 0 {
-		fs[custody.FeatMint] = struct{}{}
-	}
-	if v.ScriptDataHash != nil {
-		fs[custody.FeatPlutusScript] = struct{}{}
-	}
-	if len(v.Votes) > 0 {
-		fs[custody.FeatVote] = struct{}{}
-	}
-	if len(v.Proposals) > 0 {
-		fs[custody.FeatGovernanceAction] = struct{}{}
-	}
-	for _, c := range v.Certificates {
-		switch c.Kind {
-		case CertStakeRegistration:
-			fs[custody.FeatStakeRegistration] = struct{}{}
-		case CertStakeDeregistration:
-			fs[custody.FeatStakeDeregistration] = struct{}{}
-		case CertStakeDelegation:
-			fs[custody.FeatStakeDelegation] = struct{}{}
-		case CertPoolRegistration:
-			fs[custody.FeatPoolRegistrationOper] = struct{}{}
-			fs[custody.FeatPoolRegistrationOwner] = struct{}{}
-		case CertPoolRetirement:
-			fs[custody.FeatPoolRetirement] = struct{}{}
-		case CertVoteDelegation:
-			fs[custody.FeatVoteDelegation] = struct{}{}
-		case CertStakeVoteDelegation:
-			fs[custody.FeatStakeDelegation] = struct{}{}
-			fs[custody.FeatVoteDelegation] = struct{}{}
-		case CertStakeRegDelegation:
-			fs[custody.FeatStakeRegistration] = struct{}{}
-			fs[custody.FeatStakeDelegation] = struct{}{}
-		case CertVoteRegDelegation:
-			fs[custody.FeatStakeRegistration] = struct{}{}
-			fs[custody.FeatVoteDelegation] = struct{}{}
-		case CertStakeVoteRegDeleg:
-			fs[custody.FeatStakeRegistration] = struct{}{}
-			fs[custody.FeatStakeDelegation] = struct{}{}
-			fs[custody.FeatVoteDelegation] = struct{}{}
-		case CertCommitteeAuthorize:
-			fs[custody.FeatCommitteeAuthorize] = struct{}{}
-		case CertCommitteeResign:
-			fs[custody.FeatCommitteeResign] = struct{}{}
-		case CertDRepRegistration:
-			fs[custody.FeatDRepRegistration] = struct{}{}
-		case CertDRepUpdate:
-			fs[custody.FeatDRepUpdate] = struct{}{}
-		case CertDRepDeregistration:
-			fs[custody.FeatDRepRetirement] = struct{}{}
-		}
-	}
-	return fs
-}
-
-// FeaturesFor is the demand a signer of one role has to meet. A pool
-// registration is witnessed by the operator's cold key and by every owner's
-// stake key in different modes (ADR 0008), as the coordinator's plan has it:
-// the cold key is not asked for the owner mode, nor a stake key for the
-// operator mode.
-func (v TxView) FeaturesFor(role custody.Role) custody.Features {
-	all := v.Features()
-	drop := custody.Feature("")
-	switch role {
-	case custody.RolePoolCold:
-		drop = custody.FeatPoolRegistrationOwner
-	case custody.RoleStake:
-		drop = custody.FeatPoolRegistrationOper
-	}
-	out := custody.Features{}
-	for f := range all {
-		if f != drop {
-			out[f] = struct{}{}
-		}
-	}
-	return out
 }
 
 // String is a short summary for a log line.

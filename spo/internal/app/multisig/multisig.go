@@ -37,6 +37,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/mailport"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
 // Node is what both roles need.
@@ -47,7 +48,7 @@ type Node struct {
 	Boxes  mailport.Outboxes
 	Replay ports.ReplayLog
 	Kit    ports.IdentityKit
-	Viewer ports.TxViewer
+	Viewer reviewport.TxViewer
 	Clock  ports.Clock
 	Chain  Chain
 	// Offline is a coordinator in offline mode: it has no network transport

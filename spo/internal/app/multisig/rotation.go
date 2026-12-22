@@ -108,14 +108,7 @@ func (s rotatedRecords) CloseRequests(w ports.NamedWriter, from *party.Fingerpri
 	if err != nil {
 		return 0, err
 	}
-	closed := 0
-	for i := range st.Requests {
-		q := &st.Requests[i]
-		if (from == nil || q.From == hexFP(*from)) && q.Closed == "" && (q.State == reqPending || q.State == reqSigning) {
-			q.Closed = ClosedRotated
-			closed++
-		}
-	}
+	closed := st.CloseUndecided(hexOf(from), ClosedRotated)
 	return closed, writeJSON(w, signerRef, st)
 }
 
@@ -129,22 +122,12 @@ func (s rotatedRecords) VoidSlots(w ports.NamedWriter, to *party.Fingerprint, no
 		return 0, err
 	}
 	why := "this machine's identity was rotated: request it again"
-	hit := func(ss slotState) bool { return ss.To != "" || ss.LastRequest != "" }
 	if to != nil {
 		why = "the party's identity was rotated: request it again"
-		hit = func(ss slotState) bool { return ss.To == hexFP(*to) }
 	}
 	voided := 0
-	for i := range st.Collections {
-		cs := &st.Collections[i]
-		if cs.Closed != "" {
-			continue
-		}
-		for slot, ss := range cs.Slots {
-			if !hit(ss) {
-				continue
-			}
-			cs.Slots[slot] = slotState{}
+	for cs := range st.Open() {
+		for _, slot := range cs.Void(hexOf(to)) {
 			voided++
 			ev := eventOf(now, "request-voided", cs.ID, slot, [32]byte{})
 			ev.Detail = why
@@ -157,4 +140,13 @@ func (s rotatedRecords) VoidSlots(w ports.NamedWriter, to *party.Fingerprint, no
 		return 0, nil
 	}
 	return voided, writeJSON(w, coordRef, st)
+}
+
+// hexOf is hexFP, nil for nil.
+func hexOf(f *party.Fingerprint) *string {
+	if f == nil {
+		return nil
+	}
+	h := hexFP(*f)
+	return &h
 }

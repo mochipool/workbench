@@ -35,7 +35,7 @@ var contextOf = map[string]ctx{
 	"internal/archtest": platformCx,
 
 	// domain
-	"internal/domain/chain": kernel, "internal/domain/identity": kernel, "internal/domain/cose": kernel,
+	"internal/domain/chain": kernel, "internal/domain/txview": kernel, "internal/domain/identity": kernel, "internal/domain/cose": kernel,
 	"internal/domain/nativescript": kernel, "internal/domain/keyfile": kernel, "internal/domain/sshsig": kernel,
 	"internal/domain/custody": custody, "internal/domain/unlock": custody,
 	"internal/domain/assets": poolOps, "internal/domain/catalyst": poolOps, "internal/domain/governance": poolOps,
@@ -83,8 +83,8 @@ var contextOf = map[string]ctx{
 	"internal/ports/mailport": mailCtx, "internal/ports/custodyport": custody,
 	"internal/ports/peerport": peerLink, "internal/ports/peerport/peerporttest": peerLink,
 	"internal/ports/streamport": peerLink, "internal/ports/streamport/streamporttest": peerLink,
-	"internal/ports/signingport": poolOps,
-	"internal/ports/stateport":   wsState, "internal/ports/leaseport": wsState, "internal/ports/leaseport/leaseporttest": wsState,
+	"internal/ports/reviewport": poolOps, "internal/ports/signingport": poolOps,
+	"internal/ports/stateport": wsState, "internal/ports/leaseport": wsState, "internal/ports/leaseport/leaseporttest": wsState,
 
 	// driven adapters
 	"internal/adapters/sqlitestore": custody, "internal/adapters/vaultkms": custody, "internal/adapters/fido2cli": custody,
@@ -143,10 +143,7 @@ var publishedOnly = []ctx{mailCtx, peerLink}
 // contextDebt are the imports that cross contexts the wrong way today. The list
 // may only shrink; docs/development/architecture-audit.md names the step that
 // removes each.
-var contextDebt = map[string]string{
-	"internal/app/poolops -> internal/domain/party": "D1: the decoded transaction that a signer is shown (TxView) is in domain/party",
-	"internal/domain/pool -> internal/domain/party": "D1: what the holder of a witness file can be shown (FileParts) reads TxView too",
-}
+var contextDebt = map[string]string{}
 
 // sharedPortsImport is what the one package internal/ports takes from the
 // domain. Every use case that imports ports is compiled against all of it.

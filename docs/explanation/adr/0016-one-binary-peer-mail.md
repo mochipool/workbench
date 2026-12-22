@@ -55,7 +55,7 @@ Two of these are new as named contexts. When this was decided **Mail** was sprea
 * **The PartyRegistry is the root for changes** (`party.Registry`): the enrollment, the scope, the wallet proof and the link card of a party are one record, and each is changed by its own method against the whole set.
 * **Mail has its aggregate.** The outbox is `domain/mail.Outbox`, the only thing that changes an item; `app/mail` has its use cases and `ports/mailport` its repository. Collaboration queues an envelope through them with the writer of its own transaction, so the envelope commits with what caused it. The items still hold facts about what an envelope means (its collection, its slot), as the stored form has them. Holder peers are `app/holding`.
 * **Collaboration is three use-case packages beside the registry's**: `app/multisig` (the coordinator and the signer), `app/freshproof` and `app/idrotation`. The audit log between parties is `domain/party`'s, over `ports/partylog`.
-* **The signing session is still in the pool descriptor**, so Pool operations and Collaboration depend on each other: debt D1 of the audit, the only one left between contexts.
+* **The signing session was in the pool descriptor**, so Pool operations and Collaboration depended on each other: debt D1 of the audit, the last one between contexts. It is an aggregate of its own since (`domain/signing`), and the decoded transaction that both show a person is `domain/txview`.
 * **`app/session` is a process manager of Mail**, not a context: it joins presence to the queue and owns no record. The wallet proof is a part of Collaboration.
 * **Chain access** has the hosts of the operator's choice behind it ([Hosts](../../reference/hosts.md)).
 

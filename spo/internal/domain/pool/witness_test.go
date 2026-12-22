@@ -9,7 +9,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 )
@@ -35,7 +35,7 @@ func (s signer) witness(body txbuild.TxBody) txbuild.Witness {
 type rig struct {
 	cold, pay, owner signer
 	body             txbuild.TxBody
-	c                Collection
+	c                signing.Session
 }
 
 func newRig(t *testing.T) rig {
@@ -43,11 +43,11 @@ func newRig(t *testing.T) rig {
 	r := rig{cold: newSigner(), pay: newSigner(), owner: newSigner()}
 	cbor := []byte("a transaction body")
 	r.body = txbuild.TxBody{CBOR: cbor, ID: sha256.Sum256(cbor)}
-	c, err := OpenCollection(Collection{ID: 1700000000, Type: PoolRegistration, TTL: 1000, PayName: "pay", PayAmount: 505_000_000, PayReturn: 100,
-		Body: r.body, Slots: []Slot{
+	c, err := OpenCollection(signing.Session{ID: 1700000000, Type: signing.PoolRegistration, TTL: 1000, PayName: "pay", PayAmount: 505_000_000, PayReturn: 100,
+		Body: r.body, Slots: []signing.Slot{
 			{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: r.cold.hash()},
 			{Name: "pay", Role: custody.RolePayment, KeyHash: r.pay.hash()},
-			{Name: "alice.staking", Role: custody.RoleStake, KeyHash: r.owner.hash(), PartyFingerprint: party.Fingerprint{9, 9}},
+			{Name: "alice.staking", Role: custody.RoleStake, KeyHash: r.owner.hash(), PartyFingerprint: identity.Fingerprint{9, 9}},
 		}})
 	if err != nil {
 		t.Fatal(err)
@@ -56,13 +56,15 @@ func newRig(t *testing.T) rig {
 	return r
 }
 
-func (r rig) fill(t *testing.T, c Collection, slot string, s signer, tip uint64) (Collection, error) {
+func (r rig) fill(t *testing.T, c signing.Session, slot string, s signer, tip uint64) (signing.Session, error) {
 	t.Helper()
-	return c.Fill(Fill{Slot: slot, Witness: s.witness(r.body), ExpectVersion: c.Version}, tip)
+	return c.Fill(signing.Fill{Slot: slot, Witness: s.witness(r.body), ExpectVersion: c.Version}, tip)
 }
 
 // OpenCollection opens a session whose body the test does not read.
-func OpenCollection(c Collection) (Collection, error) { return signing.Open(c, signing.Unchecked) }
+func OpenCollection(c signing.Session) (signing.Session, error) {
+	return signing.Open(c, signing.Unchecked)
+}
 
 // spec: SPO-05c-OUT-002, SPO-05c-INV-003, SPO-05c-INV-001, SPO-05c-SEC-003
 func TestCollectionRoundTripsThroughTheDescriptor(t *testing.T) {
@@ -81,7 +83,7 @@ func TestCollectionRoundTripsThroughTheDescriptor(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 	if len(got.Slots) != 3 || got.Slots[0].Name != "mypool.node" || got.Slots[1].Witness == nil || *got.Slots[1].Witness != *c.Slots[1].Witness ||
-		got.Slots[2].Witness != nil || got.Slots[2].PartyFingerprint != (party.Fingerprint{9, 9}) || got.Slots[2].KeyHash != r.owner.hash() || got.Slots[2].Role != custody.RoleStake {
+		got.Slots[2].Witness != nil || got.Slots[2].PartyFingerprint != (identity.Fingerprint{9, 9}) || got.Slots[2].KeyHash != r.owner.hash() || got.Slots[2].Role != custody.RoleStake {
 		t.Errorf("%+v", got.Slots)
 	}
 	// The keys of upstream's collection come first, in the order its updates leave them.
@@ -96,7 +98,7 @@ func TestCollectionRoundTripsThroughTheDescriptor(t *testing.T) {
 	}
 	// A body hash that does not match the stored body is refused: it is recomputed, not trusted.
 	wrong := func([]byte) (chain.TxID, error) { return chain.TxID{1}, nil }
-	if _, err := parse(t, string(d.Render())).Collection(wrong); !errors.Is(err, ErrBadCollection) {
+	if _, err := parse(t, string(d.Render())).Collection(wrong); !errors.Is(err, signing.ErrMalformed) {
 		t.Errorf("a mismatched body hash: %v", err)
 	}
 	// No collection: absent, null, {} and id 0 all mean none (SPO-05d-IN-002).
@@ -160,7 +162,7 @@ func TestTransferFile(t *testing.T) {
 	// What does not belong to the collection.
 	mism := []func(*TransferFile){
 		func(f *TransferFile) { f.ID++ },
-		func(f *TransferFile) { f.Type = PoolReRegistration },
+		func(f *TransferFile) { f.Type = signing.PoolReRegistration },
 		func(f *TransferFile) { f.TxBody = []byte(`{"type":"Tx ConwayEra","description":"","cborHex":"00"}`) },
 		func(f *TransferFile) { f.SigningName = "ghost.staking" },
 	}
@@ -171,7 +173,7 @@ func TestTransferFile(t *testing.T) {
 			t.Errorf("mismatch %d accepted", i)
 		}
 	}
-	if _, err := NewTransferFile(r.c, "ghost", "mypool", "T", "d", vk); !errors.Is(err, ErrUnknownSlot) {
+	if _, err := NewTransferFile(r.c, "ghost", "mypool", "T", "d", vk); !errors.Is(err, signing.ErrUnknownSlot) {
 		t.Errorf("%v", err)
 	}
 	if _, err := ParseTransferFile([]byte(`{"id": 0}`)); err == nil {
@@ -217,8 +219,8 @@ func TestSlotWritesFingerprintAndReadsLegacyKeys(t *testing.T) {
 	if got.Slots[2].LegacyParty != "external" || got.Slots[2].Assigned() {
 		t.Fatalf("legacy read: %+v", got.Slots[2])
 	}
-	lost := got.ResolveLegacyParties(func(n string) (party.Fingerprint, bool) { return party.Fingerprint{7}, n == "external" })
-	if len(lost) != 0 || got.Slots[2].PartyFingerprint != (party.Fingerprint{7}) || got.Slots[2].LegacyParty != "" {
+	lost := got.ResolveLegacyParties(func(n string) (identity.Fingerprint, bool) { return identity.Fingerprint{7}, n == "external" })
+	if len(lost) != 0 || got.Slots[2].PartyFingerprint != (identity.Fingerprint{7}) || got.Slots[2].LegacyParty != "" {
 		t.Fatalf("resolved: %v %+v", lost, got.Slots[2])
 	}
 	back := string(func() []byte { d2 := parse(t, goodDescriptor); d2.SetCollection(*got); return d2.Render() }())
@@ -226,7 +228,7 @@ func TestSlotWritesFingerprintAndReadsLegacyKeys(t *testing.T) {
 		t.Fatalf("a legacy key was written back:\n%s", back)
 	}
 	got2, _ := parse(t, legacy).Collection(idOf)
-	if lost := got2.ResolveLegacyParties(func(string) (party.Fingerprint, bool) { return party.Fingerprint{}, false }); len(lost) != 1 || lost[0] != "external" || got2.Slots[2].Assigned() {
+	if lost := got2.ResolveLegacyParties(func(string) (identity.Fingerprint, bool) { return identity.Fingerprint{}, false }); len(lost) != 1 || lost[0] != "external" || got2.Slots[2].Assigned() {
 		t.Fatalf("an unresolvable name leaves the slot unassigned and is reported: %v", lost)
 	}
 }

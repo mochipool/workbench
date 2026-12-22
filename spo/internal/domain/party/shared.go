@@ -6,6 +6,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 // SharedWallet is a shared wallet that this signer has stored: the hash of its script,
@@ -79,7 +80,7 @@ func (f FlowFacts) isSharedAddress(a string) bool {
 // action, Plutus script or gift to the treasury.
 //
 // spec: SPO-Xparty-SEC-604
-func onlyAPayment(v TxView, foreign, own int) []string {
+func onlyAPayment(v txview.TxView, foreign, own int) []string {
 	var out []string
 	add := func(n int, what string) {
 		if n > 0 {

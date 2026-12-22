@@ -1,11 +1,11 @@
-package ports
+package reviewport
 
 import (
 	"context"
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 // SigningApprover shows a signer what a body does and asks for approval
@@ -24,9 +24,9 @@ type SigningAsk struct {
 	Slot string
 	Role custody.Role
 	Key  [28]byte
-	View party.TxView
+	View txview.TxView
 	// Aux is the metadata beside the body, nil when there is none.
-	Aux *party.AuxView
+	Aux *txview.AuxView
 	// Scripts are the native scripts (CBOR) the transaction carries.
 	Scripts [][]byte
 	// Parts explain the body: the scripts again, the governance actions decoded, and

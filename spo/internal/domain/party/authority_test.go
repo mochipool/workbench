@@ -1,6 +1,7 @@
 package party
 
 import (
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"reflect"
 	"slices"
 	"testing"
@@ -15,15 +16,15 @@ func TestEveryFieldOfABodyIsJudgedByTheReview(t *testing.T) {
 	mayFold := []string{"Inputs", "Outputs", "Fee", "TTL", "ValidFrom", "AuxDataHash", "NetworkID"}
 	parts := AuthorityParts()
 	owners := map[string]int{}
-	ty := reflect.TypeFor[TxView]()
+	ty := reflect.TypeFor[txview.TxView]()
 	for i := range ty.NumField() {
 		f := ty.Field(i)
-		var v TxView
+		var v txview.TxView
 		fill(reflect.ValueOf(&v).Elem().Field(i))
 		judged := len(v.Undisplayable()) > 0
 		for _, p := range parts {
 			only := p.Only(v)
-			if !reflect.DeepEqual(only, TxView{}) {
+			if !reflect.DeepEqual(only, txview.TxView{}) {
 				judged = true
 				owners[p.Name]++
 				if !reflect.DeepEqual(only, v) {

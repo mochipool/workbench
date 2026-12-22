@@ -13,9 +13,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/governance"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
 var errDevice = errors.New("fake device went away")
@@ -249,10 +250,10 @@ func TestTxViewIsShownInFull(t *testing.T) {
 	a := newApp(Deps{Terminal: &scriptTerm{t: t, lines: []string{"n"}}, Out: &out, Err: &out})
 	ttl := uint64(99)
 	dep := uint64(2_000_000)
-	v := party.TxView{Fee: 170000, TTL: &ttl,
-		Outputs:      []party.ViewOutput{{Address: "addr_test1qexample", Lovelace: 5_000_000}},
-		Certificates: []party.ViewCert{{Kind: party.CertStakeDeregistration, Credential: "key:abcd", Deposit: &dep}}}
-	ok, err := terminalApprover{a: a}.ApproveSigning(context.Background(), ports.SigningAsk{Slot: "owner.staking", View: v})
+	v := txview.TxView{Fee: 170000, TTL: &ttl,
+		Outputs:      []txview.ViewOutput{{Address: "addr_test1qexample", Lovelace: 5_000_000}},
+		Certificates: []txview.ViewCert{{Kind: txview.CertStakeDeregistration, Credential: "key:abcd", Deposit: &dep}}}
+	ok, err := terminalApprover{a: a}.ApproveSigning(context.Background(), reviewport.SigningAsk{Slot: "owner.staking", View: v})
 	if ok || err != nil {
 		t.Fatalf("%v %v", ok, err)
 	}
@@ -263,15 +264,15 @@ func TestTxViewIsShownInFull(t *testing.T) {
 	}
 	// No terminal: never signs unseen, and an empty answer is No.
 	a2 := newApp(Deps{Terminal: &scriptTerm{t: t}, Out: &out, Err: &out})
-	if ok, err := (terminalApprover{a: a2}).ApproveSigning(context.Background(), ports.SigningAsk{Slot: "x", View: v}); ok || err == nil {
+	if ok, err := (terminalApprover{a: a2}).ApproveSigning(context.Background(), reviewport.SigningAsk{Slot: "x", View: v}); ok || err == nil {
 		t.Errorf("%v %v", ok, err)
 	}
 	a3 := newApp(Deps{Terminal: &scriptTerm{t: t, lines: []string{""}}, Out: &out, Err: &out})
-	if ok, _ := (terminalApprover{a: a3}).ApproveSigning(context.Background(), ports.SigningAsk{Slot: "x", View: v}); ok {
+	if ok, _ := (terminalApprover{a: a3}).ApproveSigning(context.Background(), reviewport.SigningAsk{Slot: "x", View: v}); ok {
 		t.Error("an empty answer signed")
 	}
 	a4 := newApp(Deps{Terminal: &scriptTerm{t: t, lines: []string{"Y"}}, Out: &out, Err: &out})
-	if ok, _ := (terminalApprover{a: a4}).ApproveSigning(context.Background(), ports.SigningAsk{Slot: "x", View: v}); !ok {
+	if ok, _ := (terminalApprover{a: a4}).ApproveSigning(context.Background(), reviewport.SigningAsk{Slot: "x", View: v}); !ok {
 		t.Error("yes did not sign")
 	}
 }
@@ -337,15 +338,15 @@ func TestWitnessFileKeepsTheWarningsAtTheQuestion(t *testing.T) {
 	a := newApp(Deps{Terminal: &scriptTerm{t: t, lines: []string{"n"}}, Out: &out, Err: &out})
 	ttl, epoch := uint64(99), uint64(500)
 	host := "relay.example" + strings.Repeat(" ", 60) + "rewards to   stake1yours"
-	v := party.TxView{TTL: &ttl, Certificates: []party.ViewCert{
-		{Kind: party.CertPoolRetirement, HasPool: true, Epoch: &epoch},
-		{Kind: party.CertPoolRegistration, HasPool: true, PoolReg: &party.ViewPoolRegistration{Relays: []party.ViewRelay{{Kind: "dns", Host: host}}}}},
-		Votes: []party.ViewVote{{Voter: "drep-key:ab", Vote: "yes", Anchor: &party.ViewAnchor{URL: "https://why.example"}}}}
+	v := txview.TxView{TTL: &ttl, Certificates: []txview.ViewCert{
+		{Kind: txview.CertPoolRetirement, HasPool: true, Epoch: &epoch},
+		{Kind: txview.CertPoolRegistration, HasPool: true, PoolReg: &txview.ViewPoolRegistration{Relays: []txview.ViewRelay{{Kind: "dns", Host: host}}}}},
+		Votes: []txview.ViewVote{{Voter: "drep-key:ab", Vote: "yes", Anchor: &txview.ViewAnchor{URL: "https://why.example"}}}}
 	for range 200 {
-		v.Outputs = append(v.Outputs, party.ViewOutput{Address: "addr_test1qexample", Lovelace: 5_000_000})
+		v.Outputs = append(v.Outputs, txview.ViewOutput{Address: "addr_test1qexample", Lovelace: 5_000_000})
 	}
-	aux := &party.AuxView{Labels: []party.AuxLabel{{Label: 61284, Value: `{1: "x"}`}}}
-	if ok, err := (terminalApprover{a: a}).ApproveSigning(context.Background(), ports.SigningAsk{Slot: "p.node", Role: custody.RolePoolCold, View: v, Aux: aux}); ok || err != nil {
+	aux := &txview.AuxView{Labels: []txview.AuxLabel{{Label: 61284, Value: `{1: "x"}`}}}
+	if ok, err := (terminalApprover{a: a}).ApproveSigning(context.Background(), reviewport.SigningAsk{Slot: "p.node", Role: custody.RolePoolCold, View: v, Aux: aux}); ok || err != nil {
 		t.Fatalf("%v %v", ok, err)
 	}
 	all := out.String()

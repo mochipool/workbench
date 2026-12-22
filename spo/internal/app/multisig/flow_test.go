@@ -17,7 +17,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
@@ -64,7 +64,7 @@ func TestRequestReviewApproveCompleteOverFile(t *testing.T) {
 		t.Fatalf("coordinator = %+v", hs)
 	}
 	c := s.collection()
-	if got := c.State(1000); got != pool.CollectionOpenComplete {
+	if got := c.State(1000); got != signing.OpenComplete {
 		t.Fatalf("state %s", got)
 	}
 	slot := c.Slots[0]
@@ -154,7 +154,7 @@ func (s *scene) readyResponse() []byte {
 	return envs[0]
 }
 
-func (s *scene) unchanged(before pool.Collection) {
+func (s *scene) unchanged(before signing.Session) {
 	s.t.Helper()
 	after := s.collection()
 	if after.Version != before.Version || len(after.Missing()) != len(before.Missing()) {
@@ -648,7 +648,7 @@ func TestColdKeyRequestIsNeverSentOverNetwork(t *testing.T) {
 func TestOpenRefusesASlotWithoutAnEnrolledSigner(t *testing.T) {
 	s := newScene(t, sceneOpt{})
 	mk := func(name, partyName string) multisig.OpenRequest {
-		return multisig.OpenRequest{Name: name, Body: s.body, TTL: s.ttl, Slots: []pool.Slot{{Name: "bob.staking", Role: custody.RoleStake, KeyHash: s.bobHash,
+		return multisig.OpenRequest{Name: name, Body: s.body, TTL: s.ttl, Slots: []signing.Slot{{Name: "bob.staking", Role: custody.RoleStake, KeyHash: s.bobHash,
 			PartyFingerprint: s.fp(partyName)}, s.coldSlot()}}
 	}
 	other := partyrig.New(t, "other", s.clock, s.chain)
@@ -702,7 +702,7 @@ func TestOpenRefusesABodyThatDoesNotHashToItsId(t *testing.T) {
 	s := newScene(t, sceneOpt{})
 	bad := s.body
 	bad.ID[0] ^= 1
-	_, err := s.C.Coordinator().Open(ctx, multisig.OpenRequest{Name: "bad", Body: bad, TTL: s.ttl, Slots: []pool.Slot{{Name: "bob.staking", Role: custody.RoleStake,
+	_, err := s.C.Coordinator().Open(ctx, multisig.OpenRequest{Name: "bad", Body: bad, TTL: s.ttl, Slots: []signing.Slot{{Name: "bob.staking", Role: custody.RoleStake,
 		KeyHash: s.bobHash, PartyFingerprint: s.fp("bob")}}})
 	if !errors.Is(err, multisig.ErrBodyHash) {
 		t.Errorf("err = %v", err)

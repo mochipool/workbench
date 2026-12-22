@@ -13,9 +13,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	dgov "github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/sharedwallet"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 // What the signer of a witness file is told besides reviewAlerts: a file can carry a
@@ -37,7 +37,7 @@ func (r *partyRun) collectionCoordinator() (multisig.Coordinator, error) {
 	if err != nil {
 		return c, err
 	}
-	c.Viewer = &poolops.CollectionViewer{TxViewer: r.env.TxViewer, NetworkID: party.NetworkIDOf(c.NetworkMagic)}
+	c.Viewer = &poolops.CollectionViewer{TxViewer: r.env.TxViewer, NetworkID: txview.NetworkIDOf(c.NetworkMagic)}
 	return c, nil
 }
 
@@ -127,14 +127,14 @@ func (r fileReview) hasKey(s nativescript.Script) bool {
 }
 
 func (r fileReview) minted(policy [28]byte) bool {
-	return slices.ContainsFunc(r.view.Mint, func(a party.ViewAsset) bool { return a.Policy == policy })
+	return slices.ContainsFunc(r.view.Mint, func(a txview.ViewAsset) bool { return a.Policy == policy })
 }
 
 // stakes reports whether the stake credential of a script does something here.
 func (r fileReview) stakes(h [28]byte) bool {
 	text := "script:" + hex.EncodeToString(h[:])
-	return slices.ContainsFunc(r.view.Certificates, func(c party.ViewCert) bool { return c.Credential == text }) ||
-		slices.ContainsFunc(r.view.Withdrawals, func(w party.ViewWithdrawal) bool {
+	return slices.ContainsFunc(r.view.Certificates, func(c txview.ViewCert) bool { return c.Credential == text }) ||
+		slices.ContainsFunc(r.view.Withdrawals, func(w txview.ViewWithdrawal) bool {
 			_, st := credsOf(w.Account)
 			return st != nil && st.script && st.hash == h
 		})
@@ -147,7 +147,7 @@ func (r fileReview) plain() bool {
 		h := nativescript.Hash(0, raw)
 		if r.minted(h) || r.stakes(h) ||
 			slices.ContainsFunc(r.shared.wallets, func(w ownShared) bool { return w.wallet.Staked && w.wallet.ScriptHash() == h }) ||
-			slices.ContainsFunc(r.view.Outputs, func(o party.ViewOutput) bool {
+			slices.ContainsFunc(r.view.Outputs, func(o txview.ViewOutput) bool {
 				p, st := credsOf(o.Address)
 				return p != nil && p.script && p.hash == h && st != nil
 			}) {
@@ -321,7 +321,7 @@ func (r fileReview) proposalAlerts(add func(short, format string, a ...any)) {
 // about a credential that is not a key of the signer.
 func (r fileReview) certAlerts(add func(short, format string, a ...any)) {
 	for _, c := range r.view.Certificates {
-		if c.Kind == party.CertPoolRegistration || c.Kind == party.CertPoolRetirement {
+		if c.Kind == txview.CertPoolRegistration || c.Kind == txview.CertPoolRetirement {
 			continue // reviewAlerts goes through them
 		}
 		whose, shared := "NOT yours", false
@@ -338,7 +338,7 @@ func (r fileReview) certAlerts(add func(short, format string, a ...any)) {
 		of := escapeUnsafe(c.Credential) + " (" + whose + ")"
 		if c.Deposit != nil {
 			switch c.Kind {
-			case party.CertStakeDeregistration, party.CertDRepDeregistration:
+			case txview.CertStakeDeregistration, txview.CertDRepDeregistration:
 				add("", "it takes back the deposit of %s for %s: it goes where the outputs go", adaText(*c.Deposit), of)
 			default:
 				add("pays a deposit", "it pays a deposit of %s to register %s", adaText(*c.Deposit), of)
@@ -348,10 +348,10 @@ func (r fileReview) certAlerts(add func(short, format string, a ...any)) {
 			continue
 		}
 		short := map[bool]string{true: "of a shared wallet", false: "of somebody else"}[shared]
-		if c.Kind == party.CertStakeDeregistration {
+		if c.Kind == txview.CertStakeDeregistration {
 			add("ends a stake registration "+short, "it ENDS the stake registration of %s", of)
 		}
-		if c.Kind == party.CertStakeRegistration && c.Deposit == nil {
+		if c.Kind == txview.CertStakeRegistration && c.Deposit == nil {
 			add("registers a stake address "+short, "it registers the stake of %s, and pays a deposit that the certificate does not state", of)
 		}
 		if c.HasPool {
@@ -360,14 +360,14 @@ func (r fileReview) certAlerts(add func(short, format string, a ...any)) {
 		if c.DRep != "" {
 			add("gives the vote "+short, "it gives the voting power of %s to %s", of, escapeUnsafe(c.DRep))
 		}
-		if c.Kind == party.CertDRepRegistration || c.Kind == party.CertDRepUpdate {
+		if c.Kind == txview.CertDRepRegistration || c.Kind == txview.CertDRepUpdate {
 			add("a DRep that is not yours", "it registers or changes the DRep %s", of)
 		}
 	}
 }
 
 // printFileParts writes what printTxView has no section for.
-func printFileParts(w io.Writer, v party.TxView, p pool.FileParts) {
+func printFileParts(w io.Writer, v txview.TxView, p pool.FileParts) {
 	n := 0
 	line := func(format string, a ...any) { n++; fmt.Fprintf(w, "  "+format+"\n", a...) }
 	for i, a := range p.Actions {

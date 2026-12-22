@@ -9,6 +9,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/handles"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
 // Cap names one capability of an Env. The names are what `spo capabilities`
@@ -256,7 +257,7 @@ type Env struct {
 	// Sinks opens the directory `offline extract` writes into.
 	Sinks FileSinkFactory
 	// TxViewer decodes a queued transaction for display.
-	TxViewer ports.TxViewer
+	TxViewer reviewport.TxViewer
 
 	// MetadataFiles reads the user metadata files (.json, .cbor) of the extra
 	// parameters; MsgEncrypter does the CIP-83 `basic` encryption of the

@@ -7,25 +7,25 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 // certRoles is the role of the key that a certificate's credential names. The cold key of
 // a pool is not a credential: it is added from the certificate's own field.
 var certRoles = map[string]custody.Role{
-	party.CertStakeRegistration:   custody.RoleStake,
-	party.CertStakeDeregistration: custody.RoleStake,
-	party.CertStakeDelegation:     custody.RoleStake,
-	party.CertVoteDelegation:      custody.RoleStake,
-	party.CertStakeVoteDelegation: custody.RoleStake,
-	party.CertStakeRegDelegation:  custody.RoleStake,
-	party.CertVoteRegDelegation:   custody.RoleStake,
-	party.CertStakeVoteRegDeleg:   custody.RoleStake,
-	party.CertCommitteeAuthorize:  custody.RoleCommitteeCold,
-	party.CertCommitteeResign:     custody.RoleCommitteeCold,
-	party.CertDRepRegistration:    custody.RoleDRep,
-	party.CertDRepDeregistration:  custody.RoleDRep,
-	party.CertDRepUpdate:          custody.RoleDRep,
+	txview.CertStakeRegistration:   custody.RoleStake,
+	txview.CertStakeDeregistration: custody.RoleStake,
+	txview.CertStakeDelegation:     custody.RoleStake,
+	txview.CertVoteDelegation:      custody.RoleStake,
+	txview.CertStakeVoteDelegation: custody.RoleStake,
+	txview.CertStakeRegDelegation:  custody.RoleStake,
+	txview.CertVoteRegDelegation:   custody.RoleStake,
+	txview.CertStakeVoteRegDeleg:   custody.RoleStake,
+	txview.CertCommitteeAuthorize:  custody.RoleCommitteeCold,
+	txview.CertCommitteeResign:     custody.RoleCommitteeCold,
+	txview.CertDRepRegistration:    custody.RoleDRep,
+	txview.CertDRepDeregistration:  custody.RoleDRep,
+	txview.CertDRepUpdate:          custody.RoleDRep,
 }
 
 var voterRoles = map[string]custody.Role{
@@ -69,7 +69,7 @@ func (v TxViewer) BodyKeys(tx []byte) (custody.BodyKeys, error) {
 				return custody.BodyKeys{}, err
 			}
 			continue
-		case c.Kind == party.CertPoolRetirement && c.HasPool:
+		case c.Kind == txview.CertPoolRetirement && c.HasPool:
 			if err := add(custody.RolePoolCold, c.Pool[:]); err != nil {
 				return custody.BodyKeys{}, err
 			}

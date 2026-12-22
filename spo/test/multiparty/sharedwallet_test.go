@@ -11,6 +11,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
@@ -176,23 +177,23 @@ func TestAttackMoreThanAPaymentOfTheSharedWallet(t *testing.T) {
 //
 // spec: SPO-Xparty-SEC-604
 func TestAPaymentOfASharedWalletMintsNothing(t *testing.T) {
-	in := party.ViewInput{TxID: [32]byte{1}}
+	in := txview.ViewInput{TxID: [32]byte{1}}
 	h := [28]byte{0x51}
 	facts := party.FlowFacts{Role: custody.RolePayment, Key: [28]byte{9}, Checked: true,
 		Shared: []party.SharedWallet{{Name: "ours", Address: "a", Script: h, Required: 1, Members: [][28]byte{{9}}}},
-		Inputs: map[party.ViewInput]party.ResolvedInput{in: {Script: true, Address: "a", Lovelace: 5}}}
+		Inputs: map[txview.ViewInput]party.ResolvedInput{in: {Script: true, Address: "a", Lovelace: 5}}}
 	one, hash := uint64(1), [32]byte{1}
-	for name, v := range map[string]party.TxView{
+	for name, v := range map[string]txview.TxView{
 		"nothing":     {},
-		"mint":        {Mint: []party.ViewAsset{{Quantity: 1}}},
-		"vote":        {Votes: []party.ViewVote{{}}},
-		"proposal":    {Proposals: []party.ViewProposal{{}}},
+		"mint":        {Mint: []txview.ViewAsset{{Quantity: 1}}},
+		"vote":        {Votes: []txview.ViewVote{{}}},
+		"proposal":    {Proposals: []txview.ViewProposal{{}}},
 		"donation":    {Donation: &one},
 		"plutus":      {ScriptDataHash: &hash},
-		"collateral":  {CollateralInputs: []party.ViewInput{in}},
-		"a reference": {ReferenceInputs: []party.ViewInput{in}},
+		"collateral":  {CollateralInputs: []txview.ViewInput{in}},
+		"a reference": {ReferenceInputs: []txview.ViewInput{in}},
 	} {
-		v.Inputs = []party.ViewInput{in}
+		v.Inputs = []txview.ViewInput{in}
 		fl, err := party.BuildFlow(v, facts)
 		if err != nil {
 			t.Fatal(err)
@@ -203,7 +204,7 @@ func TestAPaymentOfASharedWalletMintsNothing(t *testing.T) {
 	}
 	// A stake key is no member's signature of the wallet, whatever the list says.
 	facts.Role = custody.RoleStake
-	if fl, _ := party.BuildFlow(party.TxView{Inputs: []party.ViewInput{in}}, facts); fl.Shared != nil || fl.ScriptInputs != 1 {
+	if fl, _ := party.BuildFlow(txview.TxView{Inputs: []txview.ViewInput{in}}, facts); fl.Shared != nil || fl.ScriptInputs != 1 {
 		t.Errorf("%+v", fl)
 	}
 }

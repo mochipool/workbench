@@ -18,8 +18,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
 // Transactions other than a pool registration whose signatures come from several
@@ -97,7 +99,7 @@ func (r *partyRun) printCollection(ctx context.Context, name string) error {
 	fmt.Fprintf(w, "  paid by      %s\n", safeText(info.About.FromName))
 	now := r.env.Clock.Now()
 	fmt.Fprintf(w, "  valid until  %s\n", validText(coll.TTL, r.env.slotTime(ctx, coll.TTL), now))
-	state := pool.CollectionState("")
+	state := signing.State("")
 	if slot, err := (multisig.Chain{Tip: r.env.Tip, Genesis: r.env.Genesis}).Slot(ctx, now); err != nil {
 		fmt.Fprintf(w, "  state        not known: %s\n", safeText(err.Error()))
 	} else {
@@ -121,7 +123,7 @@ func (r *partyRun) printCollection(ctx context.Context, name string) error {
 		fmt.Fprintf(w, "    %-28s %-10s %s\n", safeText(s.Name), s.Role, who)
 	}
 	switch {
-	case state == pool.CollectionExpired:
+	case state == signing.Expired:
 		fmt.Fprintf(w, "Its time is over: spo tx witness clear %s, and build it again.\n", name)
 		return nil
 	case open == 0:
@@ -148,14 +150,14 @@ func (r *partyRun) printCollection(ctx context.Context, name string) error {
 
 // signedText says how many signatures are in. Of a shared wallet only some of the
 // members who are asked have to sign.
-func signedText(c pool.Collection) string {
+func signedText(c signing.Session) string {
 	if c.Needed > 0 && c.Needed < len(c.Slots) {
 		return fmt.Sprintf("%d of %d signed (any %d of the %d members asked)", c.Needed-c.StillNeeded(), c.Needed, c.Needed, len(c.Slots))
 	}
 	return fmt.Sprintf("%d of %d signed", len(c.Slots)-len(c.Missing()), len(c.Slots))
 }
 
-func completeText(c pool.Collection) string {
+func completeText(c signing.Session) string {
 	if c.Enough() && c.Needed < len(c.Slots) {
 		return fmt.Sprintf("The shared wallet has the %d signatures that it asks for.", c.Needed)
 	}
@@ -163,7 +165,7 @@ func completeText(c pool.Collection) string {
 }
 
 // missingText names the open slots, and how many of them are wanted when not all are.
-func missingText(c pool.Collection) string {
+func missingText(c signing.Session) string {
 	m := c.Missing()
 	t := safeText(strings.Join(m, ", "))
 	if n := c.StillNeeded(); n < len(m) {
@@ -179,7 +181,7 @@ func collectionErr(err error, name string) error {
 	return err
 }
 
-func printAux(w io.Writer, aux *party.AuxView) {
+func printAux(w io.Writer, aux *txview.AuxView) {
 	if aux == nil {
 		return
 	}
@@ -283,9 +285,9 @@ func (a *app) txwStatusCommand() *cobra.Command {
 }
 
 // viewOfTx decodes a transaction for display, also one that nobody may sign.
-func viewOfTx(v ports.TxViewer, tx []byte) (party.TxView, *party.AuxView, pool.FileParts, error) {
-	fail := func(err error) (party.TxView, *party.AuxView, pool.FileParts, error) {
-		return party.TxView{}, nil, pool.FileParts{}, err
+func viewOfTx(v reviewport.TxViewer, tx []byte) (txview.TxView, *txview.AuxView, pool.FileParts, error) {
+	fail := func(err error) (txview.TxView, *txview.AuxView, pool.FileParts, error) {
+		return txview.TxView{}, nil, pool.FileParts{}, err
 	}
 	body, err := v.BodyOf(tx)
 	if err != nil {
@@ -358,7 +360,7 @@ authenticated sender.`,
 					return err
 				}
 				in, err := c.ImportWitness(ctx, args[0], b, overwrite)
-				if errors.Is(err, pool.ErrSlotFilled) {
+				if errors.Is(err, signing.ErrSlotFilled) {
 					return &explained{msg: err.Error() + "\npass --overwrite to replace it", err: err}
 				}
 				if err != nil {
@@ -404,7 +406,7 @@ spo party scope YOU --key-role payment --shared-wallet THEIR-NAME-OF-IT.`,
 					slot += ".staking"
 				}
 				res, err := c.Assign(ctx, multisig.CollectionRef{Kind: multisig.KindStandalone, Name: args[0]}, slot, args[2])
-				if errors.Is(err, pool.ErrUnknownSlot) && slot != args[1] {
+				if errors.Is(err, signing.ErrUnknownSlot) && slot != args[1] {
 					// the slot of another key has the bare name: say how that one signs
 					slot = args[1]
 					res, err = c.Assign(ctx, multisig.CollectionRef{Kind: multisig.KindStandalone, Name: args[0]}, slot, args[2])
@@ -499,10 +501,10 @@ the cold key signs.`,
 				if err != nil {
 					return err
 				}
-				if err := view.CheckNetwork(party.NetworkIDOf(magic)); err != nil {
+				if err := view.CheckNetwork(txview.NetworkIDOf(magic)); err != nil {
 					return err
 				}
-				hidden, err := parts.CheckFile(view, party.NetworkIDOf(magic))
+				hidden, err := parts.CheckFile(view, txview.NetworkIDOf(magic))
 				if err != nil {
 					return err
 				}
@@ -536,7 +538,7 @@ the cold key signs.`,
 }
 
 // tellText says what a transaction does in the words of a message to a peer.
-func tellText(kind string, id chain.TxID, end string, view party.TxView, parts pool.FileParts) string {
+func tellText(kind string, id chain.TxID, end string, view txview.TxView, parts pool.FileParts) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Planned: %s.\n", kind)
 	for _, v := range view.Votes {
@@ -544,7 +546,7 @@ func tellText(kind string, id chain.TxID, end string, view party.TxView, parts p
 	}
 	for _, c := range view.Certificates {
 		switch {
-		case c.Kind == party.CertPoolRetirement && c.Epoch != nil:
+		case c.Kind == txview.CertPoolRetirement && c.Epoch != nil:
 			fmt.Fprintf(&b, "- RETIRES the pool %s at epoch %d\n", chain.PoolID(c.Pool).Bech32(), *c.Epoch)
 		case c.HasPool:
 			fmt.Fprintf(&b, "- %s, pool %s\n", c.Kind, chain.PoolID(c.Pool).Bech32())
@@ -651,10 +653,10 @@ for the transaction (the retirement of a pool) is applied once it is confirmed.`
 					owned = keys.Owned()
 				}
 				shared := loadOwnScripts(ctx, s.Store)
-				ask := func(ctx context.Context, info multisig.StandaloneInfo, _ party.TxView, aux *party.AuxView) (bool, error) {
+				ask := func(ctx context.Context, info multisig.StandaloneInfo, _ txview.TxView, aux *txview.AuxView) (bool, error) {
 					cols, _ := geometry(a.term)
 					// what the collection was checked with leaves out what is explained
-					view, _, parts, err := poolops.ReadFileTx(env.TxViewer, info.Coll.Body.CBOR, party.NetworkIDOf(c.NetworkMagic))
+					view, _, parts, err := poolops.ReadFileTx(env.TxViewer, info.Coll.Body.CBOR, txview.NetworkIDOf(c.NetworkMagic))
 					if err != nil {
 						return false, err
 					}

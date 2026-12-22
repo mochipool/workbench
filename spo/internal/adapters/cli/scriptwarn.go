@@ -13,6 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/sharedwallet"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -76,7 +77,7 @@ func (r *partyRun) sharedWallets(ctx context.Context, magic uint32) ([]party.Sha
 	}
 	var out []party.SharedWallet
 	for _, w := range own.wallets {
-		addr, err := w.wallet.Address(party.NetworkIDOf(magic))
+		addr, err := w.wallet.Address(txview.NetworkIDOf(magic))
 		if err != nil {
 			return nil, err
 		}
@@ -233,7 +234,7 @@ func (f alertFacts) ruleText(s nativescript.Script) string {
 const alertAssets = 3
 
 // outputText is what an output carries.
-func outputText(o party.ViewOutput) string {
+func outputText(o txview.ViewOutput) string {
 	n := len(o.Assets)
 	if n == 0 {
 		return adaText(o.Lovelace)

@@ -14,8 +14,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/app/poolops"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
 // mainnetMagic is the network magic of mainnet.
@@ -45,7 +46,7 @@ type terminalApprover struct {
 }
 
 // spec: SPO-Xparty-SEC-201, SPO-Xparty-SEC-303, SPO-Xparty-SEC-862
-func (t terminalApprover) ApproveSigning(ctx context.Context, ask ports.SigningAsk) (bool, error) {
+func (t terminalApprover) ApproveSigning(ctx context.Context, ask reviewport.SigningAsk) (bool, error) {
 	cols, _ := geometry(t.a.term)
 	w := t.a.d.Out
 	spent := readSpent(ctx, t.inputs, ask.View.Inputs)
@@ -305,7 +306,7 @@ cannot be given away, nor can the slot of the cold key or of the payer.`,
 				slot := poolops.SlotWord(args[1])
 				res, err := c.Assign(ctx, multisig.CollectionRef{Kind: multisig.KindPool, Name: name}, slot, args[2])
 				switch {
-				case errors.Is(err, multisig.ErrNotAssignable), errors.Is(err, pool.ErrUnknownSlot):
+				case errors.Is(err, multisig.ErrNotAssignable), errors.Is(err, signing.ErrUnknownSlot):
 					return &explained{msg: err.Error() + "\nThe open slots: spo pool witness status " + name, err: err}
 				case err != nil:
 					return err

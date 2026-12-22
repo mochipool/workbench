@@ -10,7 +10,8 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 )
 
@@ -47,19 +48,19 @@ func goldenBody() txbuild.TxBody {
 	return txbuild.TxBody{CBOR: cbor, ID: sha256.Sum256(cbor)}
 }
 
-func goldenCollection(t *testing.T, typ RegistrationType) Collection {
+func goldenCollection(t *testing.T, typ signing.Type) signing.Session {
 	t.Helper()
-	c, err := OpenCollection(Collection{ID: 1700000000, Type: typ, TTL: 1000, PayName: "pay", PayAmount: 505_000_000, PayReturn: 100,
-		Body: goldenBody(), HardwareWalletIncluded: true, Slots: []Slot{
+	c, err := OpenCollection(signing.Session{ID: 1700000000, Type: typ, TTL: 1000, PayName: "pay", PayAmount: 505_000_000, PayReturn: 100,
+		Body: goldenBody(), HardwareWalletIncluded: true, Slots: []signing.Slot{
 			{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: fixedSigner("cold").hash()},
 			{Name: "pay", Role: custody.RolePayment, KeyHash: fixedSigner("pay").hash()},
-			{Name: "alice.staking", Role: custody.RoleStake, KeyHash: fixedSigner("alice").hash(), PartyFingerprint: party.Fingerprint{9, 8, 7}},
+			{Name: "alice.staking", Role: custody.RoleStake, KeyHash: fixedSigner("alice").hash(), PartyFingerprint: identity.Fingerprint{9, 8, 7}},
 			{Name: "bob.staking", Role: custody.RoleStake, KeyHash: fixedSigner("bob").hash()},
 		}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []Fill{{Slot: "pay", Witness: fixedSigner("pay").witness(goldenBody())},
+	for _, f := range []signing.Fill{{Slot: "pay", Witness: fixedSigner("pay").witness(goldenBody())},
 		{Slot: "bob.staking", Witness: fixedSigner("bob").witness(goldenBody()), Unauthenticated: true}} {
 		f.ExpectVersion = c.Version
 		if c, err = c.Fill(f, 10); err != nil {
@@ -86,7 +87,7 @@ func goldenDescriptor(t *testing.T) *Descriptor {
 func TestGoldenDescriptorWithARegistrationInProgress(t *testing.T) {
 	d := goldenDescriptor(t)
 	before := d.Render()
-	c := goldenCollection(t, PoolRegistration)
+	c := goldenCollection(t, signing.PoolRegistration)
 	d.SetCollection(c)
 	goldenSession(t, "session-descriptor.json", d.Render())
 
@@ -103,7 +104,7 @@ func TestGoldenDescriptorWithARegistrationInProgress(t *testing.T) {
 	goldenSession(t, "session-descriptor.json", back.Render())
 
 	// One more change of the session.
-	next, err := got.Fill(Fill{Slot: "alice.staking", Witness: fixedSigner("alice").witness(goldenBody()), ExpectVersion: got.Version}, 10)
+	next, err := got.Fill(signing.Fill{Slot: "alice.staking", Witness: fixedSigner("alice").witness(goldenBody()), ExpectVersion: got.Version}, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +147,7 @@ func TestGoldenUpstreamRegistration(t *testing.T) {
 	for i, k := range []string{"cold", "pay", "bob"} {
 		c.Slots[i].KeyHash = fixedSigner(k).hash()
 	}
-	next, err := c.Fill(Fill{Slot: "bob.staking", Witness: fixedSigner("bob").witness(goldenBody()), ExpectVersion: c.Version, Unauthenticated: true}, 10)
+	next, err := c.Fill(signing.Fill{Slot: "bob.staking", Witness: fixedSigner("bob").witness(goldenBody()), ExpectVersion: c.Version, Unauthenticated: true}, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

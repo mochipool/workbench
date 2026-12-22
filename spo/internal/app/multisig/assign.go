@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -61,12 +62,12 @@ func (c Coordinator) Assign(ctx context.Context, ref CollectionRef, slotName, to
 		if err != nil {
 			return err
 		}
-		if st := l.coll.StateAtTip(slotNow); st != pool.CollectionOpenIncomplete {
+		if st := l.coll.StateAtTip(slotNow); st != signing.OpenIncomplete {
 			return notOpen(l.coll, st)
 		}
-		i := slices.IndexFunc(l.coll.Slots, func(s pool.Slot) bool { return s.Name == slotName })
+		i := slices.IndexFunc(l.coll.Slots, func(s signing.Slot) bool { return s.Name == slotName })
 		if i < 0 {
-			return fmt.Errorf("%w: %q", pool.ErrUnknownSlot, slotName)
+			return fmt.Errorf("%w: %q", signing.ErrUnknownSlot, slotName)
 		}
 		s := l.coll.Slots[i]
 		if !s.MayAssign() {
@@ -148,16 +149,11 @@ func (c Coordinator) withdrawRequest(w ports.NamedWriter, local ports.LocalIdent
 	if err != nil {
 		return false, err
 	}
-	cs := st.find(id)
+	cs := st.Find(hexColl(id))
 	if cs == nil {
 		return false, nil // nothing was ever requested
 	}
-	ss := cs.Slots[slot]
-	past := slices.DeleteFunc(slices.Clone(ss.WithdrawnFrom), func(to string) bool { return to == hexFP(next) })
-	if ss.To != "" && !slices.Contains(past, ss.To) {
-		past = append(past, ss.To)
-	}
-	cs.Slots[slot] = slotState{WithdrawnFrom: past}
+	ss := cs.TakeBack(slot, hexFP(next))
 	if err := writeJSON(w, coordRef, st); err != nil {
 		return false, err
 	}
@@ -186,16 +182,14 @@ func (s Signer) withdrawn(w ports.NamedWriter, o ports.OpenedEnvelope, m party.C
 		return err
 	}
 	from, coll := hexFP(o.Sender().Fingerprint), hexColl(m.Collection)
-	q := st.byID(hexMsg(m.Request))
+	q := st.ByID(hexMsg(m.Request))
 	if q == nil || q.From != from || q.Collection != coll {
 		return appmail.Refused(ErrNotAsked)
 	}
 	if err := s.accept(w, o, now, "the request was withdrawn: the coordinator does not ask you for it any more"); err != nil {
 		return err
 	}
-	if q.Closed == "" {
-		q.Closed = string(party.OutcomeWithdrawn)
-	}
+	q.Close(string(party.OutcomeWithdrawn))
 	if err := writeJSON(w, signerRef, st); err != nil {
 		return err
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
@@ -482,12 +483,12 @@ func TestPoolRegistrationMatchesUpstream(t *testing.T) {
 	cases := []struct {
 		name string
 		desc string
-		typ  pool.RegistrationType
+		typ  signing.Type
 	}{
-		{"a first registration, one owner", poolDescriptor([]string{"own1"}, nil, ""), pool.PoolRegistration},
+		{"a first registration, one owner", poolDescriptor([]string{"own1"}, nil, ""), signing.PoolRegistration},
 		{"a re-registration: the descriptor records an earlier one", strings.Replace(poolDescriptor([]string{"own1"}, nil, ""),
-			`"---"`, `"regSubmitted": "Mon, 16 Nov 2026 09:00:00 +0000 (only offline, no proof)", "---"`, 1), pool.PoolReRegistration},
-		{"two owners that both sign locally", poolDescriptor([]string{"own1", "own2"}, nil, ""), pool.PoolRegistration},
+			`"---"`, `"regSubmitted": "Mon, 16 Nov 2026 09:00:00 +0000 (only offline, no proof)", "---"`, 1), signing.PoolReRegistration},
+		{"two owners that both sign locally", poolDescriptor([]string{"own1", "own2"}, nil, ""), signing.PoolRegistration},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -582,7 +583,7 @@ func TestPoolWitnessTransferMatchesUpstream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.State != pool.CollectionOpenIncomplete || len(res.Missing) != 1 || res.Missing[0] != "own2.staking" || len(res.TransferFiles) != 1 || res.TransferFiles[0]+".witness" != name {
+	if res.State != signing.OpenIncomplete || len(res.Missing) != 1 || res.Missing[0] != "own2.staking" || len(res.TransferFiles) != 1 || res.TransferFiles[0]+".witness" != name {
 		t.Fatalf("%+v (upstream file %s)", res, name)
 	}
 	upFile, portFile := readFile(t, r.up, name), readFile(t, r.port, name)
@@ -653,7 +654,7 @@ func TestPoolWitnessTransferMatchesUpstream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if imported.State != pool.CollectionOpenComplete || len(imported.Missing) != 0 {
+	if imported.State != signing.OpenComplete || len(imported.Missing) != 0 {
 		t.Fatalf("%+v", imported)
 	}
 	if _, err := os.Stat(filepath.Join(r.port, name)); err == nil {
@@ -671,7 +672,7 @@ func TestPoolWitnessTransferMatchesUpstream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !fin.Queued || fin.State != pool.CollectionSubmitted {
+	if !fin.Queued || fin.State != signing.Submitted {
 		t.Fatalf("%+v", fin)
 	}
 	queuedEntryEqual(t, r.up, r.port)

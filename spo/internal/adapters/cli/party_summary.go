@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
 )
 
@@ -440,20 +441,20 @@ func buildSummary(rv multisig.Review, firstTime bool, o summaryOpts) summary {
 
 // addAnchor is a certificate's or a vote's anchor: its URL quoted whole and
 // its hash whole.
-func addAnchor(add func(prefix, cont, text string), a *party.ViewAnchor) {
+func addAnchor(add func(prefix, cont, text string), a *txview.ViewAnchor) {
 	if a != nil {
 		add("  anchor ", "  ", fmt.Sprintf("%s hash %x", quoted(a.URL), a.Hash[:]))
 	}
 }
 
-func addCert(add func(prefix, cont, text string), bounded func(string, int, int, func(int)), me owner, n int, c party.ViewCert) {
+func addCert(add func(prefix, cont, text string), bounded func(string, int, int, func(int)), me owner, n int, c txview.ViewCert) {
 	var p []string
 	if c.Credential != "" {
 		p = append(p, "on "+me.credential(c.Credential))
 	}
 	if c.HasPool && c.PoolReg == nil { // a registration names its pool as the operator, below
 		t := "pool " + chain.PoolID(c.Pool).Bech32()
-		if c.Kind == party.CertPoolRetirement || c.Kind == party.CertPoolRegistration {
+		if c.Kind == txview.CertPoolRetirement || c.Kind == txview.CertPoolRegistration {
 			t += me.thisKey(c.Pool[:])
 		}
 		p = append(p, t)
@@ -474,7 +475,7 @@ func addCert(add func(prefix, cont, text string), bounded func(string, int, int,
 	switch {
 	case c.Deposit != nil:
 		verb := "deposit"
-		if c.Kind == party.CertStakeDeregistration || c.Kind == party.CertDRepDeregistration {
+		if c.Kind == txview.CertStakeDeregistration || c.Kind == txview.CertDRepDeregistration {
 			verb = "refund"
 		}
 		p = append(p, verb+" "+adaText(*c.Deposit))

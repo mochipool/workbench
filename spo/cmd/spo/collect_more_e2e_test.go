@@ -15,8 +15,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	dgov "github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -73,7 +73,7 @@ func (k *chainMore) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // lastView decodes the transaction that was submitted last.
-func (k *chainMore) lastView(t *testing.T, n int) (party.TxView, []byte) {
+func (k *chainMore) lastView(t *testing.T, n int) (txview.TxView, []byte) {
 	t.Helper()
 	if len(k.submitted) != n {
 		t.Fatalf("%d transactions were submitted, want %d", len(k.submitted), n)
@@ -235,7 +235,7 @@ func TestJourneyDRepRegistrationCollected(t *testing.T) {
 	shows(t, shown, "you sign with the DREP KEY", "pays a deposit of 500.000000 ADA", "the fee is")
 	mustHave(t, alice.answer([]string{"y"}, alice.g("tx", "witness", "send", "newrep")...), "Submitted transaction ")
 	v, _ := k.lastView(t, 1)
-	if len(v.Certificates) != 1 || v.Certificates[0].Kind != party.CertDRepRegistration {
+	if len(v.Certificates) != 1 || v.Certificates[0].Kind != txview.CertDRepRegistration {
 		t.Errorf("%+v", v.Certificates)
 	}
 

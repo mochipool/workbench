@@ -4,18 +4,18 @@ import (
 	"fmt"
 
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
 // explained is a viewer that leaves out of a view what the file beside it explains (a
 // mint, a proposal). Who signs is read from the whole body.
-type explained interface{ Unexplained() ports.TxViewer }
+type explained interface{ Unexplained() reviewport.TxViewer }
 
 // Required reads who has to sign the transaction tx from its own bytes. Without a
 // viewer (a composition that does not decode transactions) nothing is checked.
 //
 // spec: SPO-Xparty-SEC-841
-func Required(v ports.TxViewer, tx []byte) (signing.Required, error) {
+func Required(v reviewport.TxViewer, tx []byte) (signing.Required, error) {
 	if v == nil {
 		return signing.Unchecked, nil
 	}
@@ -33,7 +33,7 @@ func Required(v ports.TxViewer, tx []byte) (signing.Required, error) {
 	if err != nil {
 		return wrap(err)
 	}
-	keys, err := view.RequiredKeys()
+	keys, err := signing.KeysOf(view)
 	if err != nil {
 		return wrap(err)
 	}

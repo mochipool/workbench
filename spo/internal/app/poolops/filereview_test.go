@@ -11,9 +11,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 func accountOf(t *testing.T, hrp string, head, fill byte) chain.StakeAddress {
@@ -62,7 +62,7 @@ func TestAddedPartsAreShownOrRefused(t *testing.T) {
 		return txbuild.BodySpec{Inputs: []chain.Utxo{{TxID: chain.TxID{1}, Lovelace: 100_000_000}},
 			Outputs: []txbuild.Output{{Address: addr, Lovelace: 99_000_000}}, Fee: 1_000_000, TTL: 1000}
 	}
-	read := func(spec txbuild.BodySpec) (party.TxView, *party.AuxView, []governance.Action, error) {
+	read := func(spec txbuild.BodySpec) (txview.TxView, *txview.AuxView, []governance.Action, error) {
 		t.Helper()
 		b, err := native.Ledger{}.BuildBody(spec)
 		if err != nil {
@@ -100,7 +100,7 @@ func TestAddedPartsAreShownOrRefused(t *testing.T) {
 	}
 	s = base()
 	s.Outputs[0].Address = mainnet
-	if _, _, _, err := read(s); !errors.Is(err, party.ErrNetwork) {
+	if _, _, _, err := read(s); !errors.Is(err, txview.ErrNetwork) {
 		t.Errorf("an output on another network: %v", err)
 	}
 

@@ -14,9 +14,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/app/poolops"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -119,7 +120,7 @@ func TestFileTransportTwoOwnerPoolRegistration(t *testing.T) {
 		t.Fatalf("certificates %+v", v.Certificates)
 	}
 	for _, c := range v.Certificates[1:] {
-		if c.Kind != party.CertStakeDelegation || !c.HasPool || c.Pool != [28]byte(w.poolID) {
+		if c.Kind != txview.CertStakeDelegation || !c.HasPool || c.Pool != [28]byte(w.poolID) {
 			t.Errorf("delegation %+v", c)
 		}
 	}
@@ -178,7 +179,7 @@ func TestFileTransportTwoOwnerPoolRegistration(t *testing.T) {
 	}
 	// The collection is complete; bob's witness came in an envelope, so it is not marked.
 	c := w.collection()
-	if c.State(1000) != pool.CollectionOpenComplete || w.sub.count() != 0 {
+	if c.State(1000) != signing.OpenComplete || w.sub.count() != 0 {
 		t.Fatalf("state %s, %d submitted before completion", c.State(1000), w.sub.count())
 	}
 	bobSlot, _ := c.Slot("bob.staking")
@@ -281,7 +282,7 @@ func TestUpstreamWitnessFileIsMarkedUnauthenticated(t *testing.T) {
 	copy(wit.Signature[:], ed25519.Sign(k, id[:]))
 	tf.SignedWitness, tf.DateSigned = pool.WitnessEnvelope(wit), "signed"
 	out, err := poolops.ImportWitness{Store: w.C.Store, Tip: w.chain, TxIDs: w.led}.Run(ctx, poolops.ImportRequest{Pool: "mypool", File: tf.Render()})
-	if err != nil || !out.Unauthenticated || out.State != pool.CollectionOpenComplete {
+	if err != nil || !out.Unauthenticated || out.State != signing.OpenComplete {
 		t.Fatalf("import = %+v, %v", out, err)
 	}
 	if s, _ := w.collection().Slot("bob.staking"); !s.Unauthenticated || s.Witness == nil {

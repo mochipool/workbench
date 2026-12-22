@@ -10,7 +10,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/cose"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 // What the real tool refuses before it signs, as READ in the source of cardano-hw-cli
@@ -160,12 +160,12 @@ func signable(tx []byte, files []string, unrestricted bool) {
 	retires := false
 	for _, c := range view.Certificates {
 		switch c.Kind {
-		case party.CertPoolRetirement:
+		case txview.CertPoolRetirement:
 			items["pool cold"], retires = true, true
 			continue
-		case party.CertDRepRegistration, party.CertDRepDeregistration, party.CertDRepUpdate:
+		case txview.CertDRepRegistration, txview.CertDRepDeregistration, txview.CertDRepUpdate:
 			items["DRep"] = true
-		case party.CertCommitteeAuthorize, party.CertCommitteeResign:
+		case txview.CertCommitteeAuthorize, txview.CertCommitteeResign:
 			items["committee cold"] = true
 		}
 		h, isKey := strings.CutPrefix(c.Credential, "key:")
@@ -231,18 +231,18 @@ func signable(tx []byte, files []string, unrestricted bool) {
 	}
 	for _, c := range view.Certificates {
 		switch c.Kind {
-		case party.CertStakeVoteDelegation, party.CertStakeRegDelegation, party.CertVoteRegDelegation, party.CertStakeVoteRegDeleg:
+		case txview.CertStakeVoteDelegation, txview.CertStakeRegDelegation, txview.CertVoteRegDelegation, txview.CertStakeVoteRegDeleg:
 			if cfg.Vendor != "Keystone" {
 				fail(errCertificate)
 			}
-		case party.CertPoolRetirement:
+		case txview.CertPoolRetirement:
 			if cfg.Vendor == "Trezor" {
 				fail(errCertificate)
 			}
 			if cfg.Vendor == "Ledger" && !s.mine[hex.EncodeToString(c.Pool[:])] {
 				fail(errNoFile)
 			}
-		case party.CertDRepRegistration, party.CertDRepDeregistration, party.CertDRepUpdate, party.CertCommitteeAuthorize, party.CertCommitteeResign:
+		case txview.CertDRepRegistration, txview.CertDRepDeregistration, txview.CertDRepUpdate, txview.CertCommitteeAuthorize, txview.CertCommitteeResign:
 			if cfg.Vendor == "Trezor" {
 				fail(errCertificate)
 			}
@@ -256,7 +256,7 @@ func signable(tx []byte, files []string, unrestricted bool) {
 // poolRegistration: the operator signs with the cold key and may pay with a payment key; an
 // owner signs with one stake key and nothing else. A payment file with no cold key file is
 // taken for the operator's and refused.
-func poolRegistration(s signingFiles, reg *party.ViewPoolRegistration) {
+func poolRegistration(s signingFiles, reg *txview.ViewPoolRegistration) {
 	if s.mine[hex.EncodeToString(reg.Operator[:])] || s.count["payment"] > 0 {
 		s.refuse("stake", "DRep", "committee cold", "committee hot")
 		if s.count["pool cold"] == 0 {

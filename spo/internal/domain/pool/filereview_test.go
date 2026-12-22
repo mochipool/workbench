@@ -9,9 +9,11 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
+	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 // A slot of a key that signs by file cannot be given to a party, whichever command
@@ -21,15 +23,15 @@ import (
 // spec: SPO-Xparty-SEC-600
 func TestSlotsOfKeysThatSignByFileGoToNoParty(t *testing.T) {
 	r := newRig(t)
-	peer := party.Fingerprint{7}
+	peer := identity.Fingerprint{7}
 	for _, role := range custody.Roles() {
 		if !role.SignsElsewhere() {
 			continue
 		}
 		// a pool's cold key may name its holder: that request travels as a file
 		may := role == custody.RoleStake || role == custody.RolePoolCold
-		open := func(fp party.Fingerprint) (Collection, error) {
-			return OpenCollection(Collection{ID: 1700000001, Type: PoolRegistration, TTL: 1000, PayName: "pay", PayReturn: 100, Body: r.body, Slots: []Slot{
+		open := func(fp identity.Fingerprint) (signing.Session, error) {
+			return OpenCollection(signing.Session{ID: 1700000001, Type: signing.PoolRegistration, TTL: 1000, PayName: "pay", PayReturn: 100, Body: r.body, Slots: []signing.Slot{
 				{Name: "pay", Role: custody.RolePayment, KeyHash: r.pay.hash()},
 				{Name: "other" + role.SlotSuffix(), Role: role, KeyHash: r.owner.hash(), PartyFingerprint: fp}}})
 		}
@@ -37,10 +39,10 @@ func TestSlotsOfKeysThatSignByFileGoToNoParty(t *testing.T) {
 		if (err == nil) != may {
 			t.Errorf("%s: opened for a party: %v", role, err)
 		}
-		if !may && !errors.Is(err, ErrByFileOnly) {
+		if !may && !errors.Is(err, signing.ErrByFileOnly) {
 			t.Errorf("%s: %v", role, err)
 		}
-		c, err := open(party.Fingerprint{})
+		c, err := open(identity.Fingerprint{})
 		if err != nil {
 			t.Fatal(role, err)
 		}
@@ -49,7 +51,7 @@ func TestSlotsOfKeysThatSignByFileGoToNoParty(t *testing.T) {
 		}
 	}
 	// the stake part of a shared wallet is a stake slot of a script
-	if err := (Slot{Name: "bob", Role: custody.RoleStake, Script: true}).CheckParty(peer); !errors.Is(err, ErrByFileOnly) {
+	if err := (signing.Slot{Name: "bob", Role: custody.RoleStake, Script: true}).CheckParty(peer); !errors.Is(err, signing.ErrByFileOnly) {
 		t.Errorf("a script's slot: %v", err)
 	}
 }
@@ -61,8 +63,8 @@ func polScript(k [28]byte) []byte {
 // spec: SPO-Xparty-PRE-601
 func TestExplainedLeavesWhatNobodyCanBeShown(t *testing.T) {
 	mine, theirs := polScript([28]byte{1}), polScript([28]byte{2})
-	mint := party.TxView{Mint: []party.ViewAsset{{Policy: nativescript.Hash(0, mine), Quantity: 5}}}
-	left := func(v party.TxView, p FileParts) []string {
+	mint := txview.TxView{Mint: []txview.ViewAsset{{Policy: nativescript.Hash(0, mine), Quantity: 5}}}
+	left := func(v txview.TxView, p FileParts) []string {
 		out, err := p.CheckFile(v, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -76,32 +78,32 @@ func TestExplainedLeavesWhatNobodyCanBeShown(t *testing.T) {
 		t.Errorf("a mint under a script that is not there: %v", got)
 	}
 	two := mint
-	two.Mint = append(slices.Clone(mint.Mint), party.ViewAsset{Policy: nativescript.Hash(0, theirs), Quantity: 1})
+	two.Mint = append(slices.Clone(mint.Mint), txview.ViewAsset{Policy: nativescript.Hash(0, theirs), Quantity: 1})
 	if got := left(two, FileParts{Scripts: [][]byte{mine}}); !slices.Contains(got, "a mint") {
 		t.Errorf("a second mint without its script: %v", got)
 	}
 
 	g, hash, total := [28]byte{9}, [32]byte{1}, uint64(5)
-	v := party.TxView{Proposals: make([]party.ViewProposal, 1), ScriptDataHash: &hash, CollateralInputs: make([]party.ViewInput, 1),
-		CollateralReturn: &party.ViewOutput{Lovelace: 1}, TotalCollateral: &total}
+	v := txview.TxView{Proposals: make([]txview.ViewProposal, 1), ScriptDataHash: &hash, CollateralInputs: make([]txview.ViewInput, 1),
+		CollateralReturn: &txview.ViewOutput{Lovelace: 1}, TotalCollateral: &total}
 	good := FileParts{Actions: []governance.Action{{Kind: governance.TreasuryWithdrawals, Guardrails: &g}},
 		Plutus: txbuild.PlutusWitness{Scripts: [][28]byte{g}, Redeemers: []txbuild.Redeemer{{Tag: txbuild.RedeemProposing}}}}
 	if got := left(v, good); len(got) != 0 {
 		t.Errorf("a proposal with its guardrails: %v", got)
 	}
-	for name, change := range map[string]func(*party.TxView, *FileParts){
-		"another Plutus script": func(_ *party.TxView, p *FileParts) { p.Plutus.Scripts = append(p.Plutus.Scripts, [28]byte{8}) },
-		"a script that spends":  func(_ *party.TxView, p *FileParts) { p.Plutus.Redeemers[0].Tag = txbuild.RedeemSpending },
-		"a second run": func(_ *party.TxView, p *FileParts) {
+	for name, change := range map[string]func(*txview.TxView, *FileParts){
+		"another Plutus script": func(_ *txview.TxView, p *FileParts) { p.Plutus.Scripts = append(p.Plutus.Scripts, [28]byte{8}) },
+		"a script that spends":  func(_ *txview.TxView, p *FileParts) { p.Plutus.Redeemers[0].Tag = txbuild.RedeemSpending },
+		"a second run": func(_ *txview.TxView, p *FileParts) {
 			p.Plutus.Redeemers = append(p.Plutus.Redeemers, txbuild.Redeemer{Tag: txbuild.RedeemProposing, Index: 1})
 		},
-		"no run":                 func(_ *party.TxView, p *FileParts) { p.Plutus.Redeemers = nil },
-		"datums":                 func(_ *party.TxView, p *FileParts) { p.Plutus.Unknown = []string{"datums"} },
-		"no stated collateral":   func(v *party.TxView, _ *FileParts) { v.TotalCollateral = nil },
-		"no return":              func(v *party.TxView, _ *FileParts) { v.CollateralReturn = nil },
-		"a proposal not decoded": func(v *party.TxView, _ *FileParts) { v.Proposals = make([]party.ViewProposal, 2) },
-		"a reference input":      func(v *party.TxView, _ *FileParts) { v.ReferenceInputs = make([]party.ViewInput, 1) },
-		"plutus without a hash":  func(v *party.TxView, _ *FileParts) { v.ScriptDataHash = nil },
+		"no run":                 func(_ *txview.TxView, p *FileParts) { p.Plutus.Redeemers = nil },
+		"datums":                 func(_ *txview.TxView, p *FileParts) { p.Plutus.Unknown = []string{"datums"} },
+		"no stated collateral":   func(v *txview.TxView, _ *FileParts) { v.TotalCollateral = nil },
+		"no return":              func(v *txview.TxView, _ *FileParts) { v.CollateralReturn = nil },
+		"a proposal not decoded": func(v *txview.TxView, _ *FileParts) { v.Proposals = make([]txview.ViewProposal, 2) },
+		"a reference input":      func(v *txview.TxView, _ *FileParts) { v.ReferenceInputs = make([]txview.ViewInput, 1) },
+		"plutus without a hash":  func(v *txview.TxView, _ *FileParts) { v.ScriptDataHash = nil },
 	} {
 		vv, p := v, good
 		p.Plutus.Scripts, p.Plutus.Redeemers = slices.Clone(good.Plutus.Scripts), slices.Clone(good.Plutus.Redeemers)
@@ -126,7 +128,7 @@ func TestTreasuryMoneyForAnotherNetworkIsRefused(t *testing.T) {
 		ok bool
 	}{{to("stake_test", 0xe0), true}, {to("stake", 0xe1), false}, {"stake_test1junk", false}} {
 		p := FileParts{Actions: []governance.Action{{Kind: governance.TreasuryWithdrawals, Withdrawals: []governance.Withdrawal{{Account: c.a, Amount: 1}}}}}
-		if _, err := p.CheckFile(party.TxView{}, 0); (err == nil) != c.ok {
+		if _, err := p.CheckFile(txview.TxView{}, 0); (err == nil) != c.ok {
 			t.Errorf("%s: %v", c.a, err)
 		}
 	}
@@ -138,37 +140,37 @@ func TestTreasuryMoneyForAnotherNetworkIsRefused(t *testing.T) {
 func TestAuthorityKeysSignOnlyWhatNeedsThem(t *testing.T) {
 	key, other := [28]byte{1}, [28]byte{2}
 	k := func(h [28]byte) string { return hex.EncodeToString(h[:]) }
-	cert := func(kind string, h [28]byte) party.TxView {
-		return party.TxView{Certificates: []party.ViewCert{{Kind: kind, Credential: "key:" + k(h)}}}
+	cert := func(kind string, h [28]byte) txview.TxView {
+		return txview.TxView{Certificates: []txview.ViewCert{{Kind: kind, Credential: "key:" + k(h)}}}
 	}
-	vote := func(voter string, h [28]byte) party.TxView {
-		return party.TxView{Votes: []party.ViewVote{{Voter: voter + ":" + k(h)}}}
+	vote := func(voter string, h [28]byte) txview.TxView {
+		return txview.TxView{Votes: []txview.ViewVote{{Voter: voter + ":" + k(h)}}}
 	}
 	scripts := FileParts{Scripts: [][]byte{polScript(key), polScript(other)}}
-	mint := func(h [28]byte) party.TxView {
-		return party.TxView{Mint: []party.ViewAsset{{Policy: nativescript.Hash(0, polScript(h)), Quantity: 1}}}
+	mint := func(h [28]byte) txview.TxView {
+		return txview.TxView{Mint: []txview.ViewAsset{{Policy: nativescript.Hash(0, polScript(h)), Quantity: 1}}}
 	}
 	for _, c := range []struct {
 		name string
 		role custody.Role
-		v    party.TxView
+		v    txview.TxView
 		ok   bool
 	}{
-		{"its registration", custody.RoleDRep, cert(party.CertDRepRegistration, key), true},
-		{"its retirement", custody.RoleDRep, cert(party.CertDRepDeregistration, key), true},
-		{"another DRep's", custody.RoleDRep, cert(party.CertDRepRegistration, other), false},
+		{"its registration", custody.RoleDRep, cert(txview.CertDRepRegistration, key), true},
+		{"its retirement", custody.RoleDRep, cert(txview.CertDRepDeregistration, key), true},
+		{"another DRep's", custody.RoleDRep, cert(txview.CertDRepRegistration, other), false},
 		{"its vote", custody.RoleDRep, vote("drep-key", key), true},
 		{"the vote of a committee key with the same hash", custody.RoleDRep, vote("committee-key", key), false},
-		{"a payment", custody.RoleDRep, party.TxView{}, false},
-		{"its authorization", custody.RoleCommitteeCold, cert(party.CertCommitteeAuthorize, key), true},
-		{"its resignation", custody.RoleCommitteeCold, cert(party.CertCommitteeResign, key), true},
+		{"a payment", custody.RoleDRep, txview.TxView{}, false},
+		{"its authorization", custody.RoleCommitteeCold, cert(txview.CertCommitteeAuthorize, key), true},
+		{"its resignation", custody.RoleCommitteeCold, cert(txview.CertCommitteeResign, key), true},
 		{"a vote", custody.RoleCommitteeCold, vote("committee-key", key), false},
 		{"its vote", custody.RoleCommitteeHot, vote("committee-key", key), true},
 		{"another member's", custody.RoleCommitteeHot, vote("committee-key", other), false},
 		{"its mint", custody.RolePolicy, mint(key), true},
 		{"a mint of another policy", custody.RolePolicy, mint(other), false},
-		{"a payment", custody.RolePolicy, party.TxView{}, false},
-		{"anything", custody.RolePayment, party.TxView{}, true},
+		{"a payment", custody.RolePolicy, txview.TxView{}, false},
+		{"anything", custody.RolePayment, txview.TxView{}, true},
 	} {
 		if err := scripts.CheckNeeded(c.v, c.role, key); (err == nil) != c.ok || err != nil && !errors.Is(err, ErrKeyNotNeeded) {
 			t.Errorf("%s with the %s key: %v", c.name, c.role, err)

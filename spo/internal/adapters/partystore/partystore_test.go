@@ -13,6 +13,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -320,7 +321,7 @@ func TestOldRecordReadsAsEmptyScope(t *testing.T) {
 	if len(got.Scope.KeyRoles) != 0 || len(got.Scope.Pools) != 0 || got.Scope.Unscoped {
 		t.Fatalf("scope = %+v", got.Scope)
 	}
-	if party.CheckScope(got.Scope, custody.RoleStake, party.TxView{Certificates: []party.ViewCert{{Kind: party.CertStakeDelegation, HasPool: true}}}) == nil {
+	if party.CheckScope(got.Scope, custody.RoleStake, txview.TxView{Certificates: []txview.ViewCert{{Kind: txview.CertStakeDelegation, HasPool: true}}}) == nil {
 		t.Fatal("an old record's coordinator may ask for something")
 	}
 }

@@ -9,7 +9,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 )
 
-// ActionsOf implements ports.TxViewer. Each proposal goes through the reader of the
+// ActionsOf implements reviewport.TxViewer. Each proposal goes through the reader of the
 // action files, which refuses whatever is not exactly what the builder would write for
 // the action it was read as.
 //
@@ -49,7 +49,7 @@ func (TxViewer) ActionsOf(body []byte) ([]governance.Action, error) {
 	return out, nil
 }
 
-// PlutusOf implements ports.TxViewer: keys 3, 6 and 7 of the witness set (the scripts
+// PlutusOf implements reviewport.TxViewer: keys 3, 6 and 7 of the witness set (the scripts
 // of Plutus 1 to 3) and key 5 (the redeemers). Keys 0 and 1 are the signatures and the
 // native scripts, which Witnesses and ScriptsOf return; every other key is named.
 //

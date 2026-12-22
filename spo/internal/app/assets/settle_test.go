@@ -15,9 +15,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
@@ -327,7 +327,7 @@ func TestUpdateHook(t *testing.T) {
 	copy(polID[:], pol)
 	nm, _ := hex.DecodeString(carried.NameHex)
 	mintOf := func(q int64) mintViewer {
-		return mintViewer{view: party.TxView{Mint: []party.ViewAsset{{Policy: polID, Name: nm, Quantity: q}}}}
+		return mintViewer{view: txview.TxView{Mint: []txview.ViewAsset{{Policy: polID, Name: nm, Quantity: q}}}}
 	}
 	hook := func(v mintViewer) UpdateHook {
 		return UpdateHook{Store: w.store, Clock: w.clock, Tx: tx, TxIDs: idCalc{}, Viewer: v}
@@ -340,7 +340,7 @@ func TestUpdateHook(t *testing.T) {
 		"the amount differs from the mint field": {hook(mintOf(101)), update},
 		"another transaction id":                 {hook(mintOf(100)), strings.Replace(update, r.TxID.String(), strings.Repeat("0", 64), 1)},
 		"no way to check":                        {UpdateHook{Store: w.store, Clock: w.clock}, update},
-		"another asset name":                     {hook(mintViewer{view: party.TxView{Mint: []party.ViewAsset{{Policy: polID, Name: []byte("other"), Quantity: 100}}}}), update},
+		"another asset name":                     {hook(mintViewer{view: txview.TxView{Mint: []txview.ViewAsset{{Policy: polID, Name: []byte("other"), Quantity: 100}}}}), update},
 	} {
 		if err := c.hook.OnConfirmedUpdate(ctx, r.TxID, c.update); !errors.Is(err, ErrCarriedUpdateRefused) {
 			t.Errorf("%s: %v", name, err)
@@ -362,17 +362,17 @@ type idCalc struct{}
 func (idCalc) TransactionID(tx []byte) (chain.TxID, error) { return txIDOf(tx), nil }
 
 // mintViewer is a TxViewer whose decoded body is fixed.
-type mintViewer struct{ view party.TxView }
+type mintViewer struct{ view txview.TxView }
 
 func (mintViewer) BodyOf(tx []byte) ([]byte, error)              { return tx, nil }
-func (m mintViewer) View([]byte) (party.TxView, error)           { return m.view, nil }
+func (m mintViewer) View([]byte) (txview.TxView, error)          { return m.view, nil }
 func (mintViewer) ScriptsOf([]byte) ([][]byte, error)            { return nil, nil }
 func (mintViewer) ActionsOf([]byte) ([]governance.Action, error) { return nil, nil }
 func (mintViewer) PlutusOf([]byte) (txbuild.PlutusWitness, error) {
 	return txbuild.PlutusWitness{}, nil
 }
-func (mintViewer) AuxOf([]byte) ([]byte, error)          { return nil, nil }
-func (mintViewer) ViewAux([]byte) (party.AuxView, error) { return party.AuxView{}, nil }
+func (mintViewer) AuxOf([]byte) ([]byte, error)           { return nil, nil }
+func (mintViewer) ViewAux([]byte) (txview.AuxView, error) { return txview.AuxView{}, nil }
 
 func listNames(es []os.DirEntry) string {
 	var b strings.Builder

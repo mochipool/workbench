@@ -14,6 +14,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 // The classifiers below read the kind of a credential from the bytes the view
@@ -203,9 +204,9 @@ type Flow struct {
 
 // FlowInput is an input of the body that the signer owns.
 type FlowInput struct {
-	Input    ViewInput
+	Input    txview.ViewInput
 	Lovelace uint64
-	Assets   []ViewAsset
+	Assets   []txview.ViewAsset
 }
 
 // FlowOutput is an output with the signer's ownership mark. Note says why an
@@ -213,7 +214,7 @@ type FlowInput struct {
 type FlowOutput struct {
 	Address  string
 	Lovelace uint64
-	Assets   []ViewAsset
+	Assets   []txview.ViewAsset
 	Own      bool
 	Note     string
 	// Back: it returns to the shared wallet that is spent (Flow.Shared).
@@ -236,7 +237,7 @@ type ResolvedInput struct {
 	// Address is where the output is.
 	Address  string
 	Lovelace uint64
-	Assets   []ViewAsset
+	Assets   []txview.ViewAsset
 }
 
 // FlowFacts is what the signer knows on its own side.
@@ -250,7 +251,7 @@ type FlowFacts struct {
 	Checked    bool
 	NotChecked string
 	// Inputs has an entry for every input of the body when Checked.
-	Inputs map[ViewInput]ResolvedInput
+	Inputs map[txview.ViewInput]ResolvedInput
 	// OutputOwnership says whether an output address is the signer's, and
 	// why not when it is its payment key with someone else's stake
 	// credential. IsOwnReward and IsOwnCredential decide a reward account
@@ -343,7 +344,7 @@ func (fl *Flow) spendShared(r ResolvedInput, bump func(assetKey, int64) error) e
 	return bumpAll(r.Assets, 1, bump)
 }
 
-func (fl *Flow) returnShared(o ViewOutput, bump func(assetKey, int64) error) error {
+func (fl *Flow) returnShared(o txview.ViewOutput, bump func(assetKey, int64) error) error {
 	s := fl.Shared
 	x, err := amount(o.Lovelace)
 	if err != nil {
@@ -358,7 +359,7 @@ func (fl *Flow) returnShared(o ViewOutput, bump func(assetKey, int64) error) err
 	return bumpAll(o.Assets, -1, bump)
 }
 
-func bumpAll(as []ViewAsset, sign int64, bump func(assetKey, int64) error) error {
+func bumpAll(as []txview.ViewAsset, sign int64, bump func(assetKey, int64) error) error {
 	for _, a := range as {
 		if a.Quantity < 0 || a.Quantity > maxAmount {
 			return ErrAmount
@@ -372,7 +373,7 @@ func bumpAll(as []ViewAsset, sign int64, bump func(assetKey, int64) error) error
 
 // BuildFlow works out the flow of v for a signer with the given facts. Every
 // sum is checked: an overflow returns ErrAmount.
-func BuildFlow(v TxView, f FlowFacts) (Flow, error) {
+func BuildFlow(v txview.TxView, f FlowFacts) (Flow, error) {
 	fl := Flow{Checked: f.Checked, NotChecked: f.NotChecked, NotCheckedDetail: f.NotCheckedDetail, Unknown: !f.Checked && f.Unknown, NetExcludesInputs: !f.Checked, Fee: v.Fee}
 	own, shared := assetNet{}, assetNet{}
 	bump, bumpShared := own.add, shared.add
@@ -517,11 +518,11 @@ func BuildFlow(v TxView, f FlowFacts) (Flow, error) {
 		}
 		own := f.IsOwnCredential != nil && f.IsOwnCredential(c.Credential)
 		switch c.Kind {
-		case CertStakeRegistration, CertStakeRegDelegation, CertVoteRegDelegation, CertStakeVoteRegDeleg, CertDRepRegistration:
-			err = fl.addDeposit(&fl.Deposits, &fl.DepositsOwn, own && c.Kind != CertDRepRegistration, c, debit)
-		case CertStakeDeregistration, CertDRepDeregistration:
-			err = fl.addDeposit(&fl.Refunds, &fl.RefundsOwn, own && c.Kind != CertDRepDeregistration, c, credit)
-		case CertPoolRegistration:
+		case txview.CertStakeRegistration, txview.CertStakeRegDelegation, txview.CertVoteRegDelegation, txview.CertStakeVoteRegDeleg, txview.CertDRepRegistration:
+			err = fl.addDeposit(&fl.Deposits, &fl.DepositsOwn, own && c.Kind != txview.CertDRepRegistration, c, debit)
+		case txview.CertStakeDeregistration, txview.CertDRepDeregistration:
+			err = fl.addDeposit(&fl.Refunds, &fl.RefundsOwn, own && c.Kind != txview.CertDRepDeregistration, c, credit)
+		case txview.CertPoolRegistration:
 			fl.UnstatedDeposits++
 		}
 		if err != nil {
@@ -534,7 +535,7 @@ func BuildFlow(v TxView, f FlowFacts) (Flow, error) {
 // addDeposit counts a stated deposit or refund in the total and, when the
 // credential is the signer's own, in its own sum and in the net (apply: a
 // deposit is not an outflow of the signer's money, a refund is an inflow).
-func (fl *Flow) addDeposit(total, ownSum *uint64, own bool, c ViewCert, apply func(uint64) error) error {
+func (fl *Flow) addDeposit(total, ownSum *uint64, own bool, c txview.ViewCert, apply func(uint64) error) error {
 	if c.Deposit == nil {
 		fl.UnstatedDeposits++
 		return nil

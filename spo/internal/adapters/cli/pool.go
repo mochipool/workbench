@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/poolops"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -78,14 +79,14 @@ func (f *poolFlags) hint(err error) error {
 // metadataHint is the way out when the published file is not the one that was hashed.
 const metadataHint = "write the exact file with: spo pool metadata show POOL > FILE, and publish that at poolMetaUrl. One byte more or less counts: a file saved from an editor often differs by its last line end. If the content changed on purpose, generate the certificate again"
 
-func parseRegType(s string) (pool.RegistrationType, error) {
+func parseRegType(s string) (signing.Type, error) {
 	switch strings.ToUpper(s) {
 	case "":
 		return "", nil
 	case "REG", "POOLREGISTRATION":
-		return pool.PoolRegistration, nil
+		return signing.PoolRegistration, nil
 	case "REREG", "POOLREREGISTRATION":
-		return pool.PoolReRegistration, nil
+		return signing.PoolReRegistration, nil
 	}
 	return "", fmt.Errorf("--type %q is not REG or REREG", s)
 }
@@ -431,7 +432,7 @@ a witness is replaced only with --overwrite.`,
 				}
 				res, err := poolops.ImportWitness{Store: s.Store, Tip: env.Tip, TxIDs: env.TxIDs}.Run(ctx, poolops.ImportRequest{Pool: args[0], File: b, Overwrite: overwrite})
 				if err != nil {
-					if errors.Is(err, pool.ErrSlotFilled) {
+					if errors.Is(err, signing.ErrSlotFilled) {
 						return &explained{msg: err.Error() + "\npass --overwrite to replace it", err: err}
 					}
 					return err
@@ -509,7 +510,7 @@ a witness is replaced only with --overwrite.`,
 				} else {
 					st := coll.State(slot)
 					fmt.Fprintf(w, "  state        %s at slot %d", st, slot)
-					if st == pool.CollectionExpired {
+					if st == signing.Expired {
 						fmt.Fprintf(w, " (expired %d slots ago: discard it and register again)", slot-coll.TTL)
 					} else if coll.TTL >= slot {
 						fmt.Fprintf(w, " (%d slots left)", coll.TTL-slot)

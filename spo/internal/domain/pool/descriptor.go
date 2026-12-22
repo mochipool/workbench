@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 )
 
 // The pool descriptor `<pool>.pool.json` (SPO-Pfiles-OUT-017, the schema
@@ -395,7 +396,7 @@ func (d *Descriptor) SetOwnerWitness(slot, word string) (bool, error) {
 	name, ok := strings.CutSuffix(slot, ".staking")
 	i := slices.IndexFunc(owners, func(o DescriptorOwner) bool { return o.Name == name })
 	if !ok || i < 0 {
-		return false, fmt.Errorf("%w: %q is not the slot of an owner", ErrUnknownSlot, slot)
+		return false, fmt.Errorf("%w: %q is not the slot of an owner", signing.ErrUnknownSlot, slot)
 	}
 	if owners[i].Witness == word {
 		return false, nil

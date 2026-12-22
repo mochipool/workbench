@@ -14,7 +14,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
@@ -483,7 +483,7 @@ func TestPumpRunsTheWorkflowUntilIdle(t *testing.T) {
 	if len(seen) != 1 || seen[0].Effect != "filled" || !seen[0].Complete {
 		t.Fatalf("pump saw %+v", seen)
 	}
-	if got := s.collection().State(1000); got != pool.CollectionOpenComplete {
+	if got := s.collection().State(1000); got != signing.OpenComplete {
 		t.Errorf("state %s", got)
 	}
 }
@@ -531,7 +531,7 @@ func TestUnauthenticatedWitnessCannotBeConfusedWithAnEnvelopedOne(t *testing.T) 
 	s := newScene(t, sceneOpt{})
 	c := s.collection()
 	w := s.witnessOver(s.body.ID)
-	filled, err := c.Fill(pool.Fill{Slot: "bob.staking", Witness: w, ExpectVersion: c.Version, Unauthenticated: true}, 1000)
+	filled, err := c.Fill(signing.Fill{Slot: "bob.staking", Witness: w, ExpectVersion: c.Version, Unauthenticated: true}, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -539,7 +539,7 @@ func TestUnauthenticatedWitnessCannotBeConfusedWithAnEnvelopedOne(t *testing.T) 
 		t.Fatal("an imported witness is not marked")
 	}
 	// A late response for the slot is acknowledged without effect and does not clear the mark.
-	if _, err := filled.Fill(pool.Fill{Slot: "bob.staking", Witness: w, ExpectVersion: filled.Version}, 1000); err == nil {
+	if _, err := filled.Fill(signing.Fill{Slot: "bob.staking", Witness: w, ExpectVersion: filled.Version}, 1000); err == nil {
 		t.Error("the collection overwrote a filled slot")
 	}
 }

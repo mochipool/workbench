@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"maps"
 	"os"
 	"slices"
@@ -222,11 +223,11 @@ func goldenRun(t *testing.T, record []byte, at int64) *grun {
 	if _, err := g.Revoke("gone"); err != nil {
 		t.Fatal(err)
 	}
-	coord := coordState{Collections: []collState{{ID: gcoll[0], Slots: map[int]slotState{
+	coord := signing.Asked{Collections: []signing.AskedSession{{ID: gcoll[0], Slots: map[int]signing.SlotRequest{
 		1: {LastRequest: gitem(1), To: hexFP(gfp(gBob))}, 2: {LastRequest: gitem(2), To: hexFP(gfp(gBob))}, 3: {LastRequest: gitem(3), To: hexFP(gfp(gCarol)), Answered: gitem(77)},
 		0: {LastRequest: gitem(4), To: hexFP(gfp(gBob))}, 5: {LastRequest: gitem(88), To: hexFP(gfp(gCarol))}}}}}
-	signer := signerState{Requests: []storedRequest{
-		{ID: gitem(60), From: hexFP(gfp(gBob)), Collection: gcoll[1], Slot: 1, Body: []byte("body"), Expires: goldenNow + 90000, State: reqApproved, ResponseID: gitem(9), Response: []byte("r")}}}
+	signer := signerState{Inbox: signing.Inbox{Requests: []signing.Request{
+		{ID: gitem(60), From: hexFP(gfp(gBob)), Collection: gcoll[1], Slot: 1, Body: []byte("body"), Expires: goldenNow + 90000, State: signing.RequestApproved, ResponseID: gitem(9), Response: []byte("r")}}}}
 	book := mail.HoldBook{Self: gfp(gMe), Heard: map[party.Fingerprint]party.HoldTerms{gfp(gDave): {Serial: 1, Holds: []party.Fingerprint{gfp(gBob), gfp(gCarol)}}, gfp(gCarol): {Serial: 1, Holds: []party.Fingerprint{gfp(gBob)}}}}
 	for _, p := range [][2]byte{{gDave, gBob}, {gDave, gCarol}, {gCarol, gBob}} {
 		x, err := mail.NewHoldGrant(gfp(p[0]), gfp(gMe), gfp(p[1]))

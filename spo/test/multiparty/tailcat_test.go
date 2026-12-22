@@ -23,6 +23,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -449,7 +450,7 @@ func TestTailcatColdKeyRequestIsRefusedByBothEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := partyrig.Body(t, 1000+500, cert.Attachment(0))
-	ref, err := coord.Open(ctx, multisig.OpenRequest{Name: "retire-other", Body: body, TTL: 1500, Slots: []pool.Slot{{Name: "otherpool.node", Role: custody.RolePoolCold,
+	ref, err := coord.Open(ctx, multisig.OpenRequest{Name: "retire-other", Body: body, TTL: 1500, Slots: []signing.Slot{{Name: "otherpool.node", Role: custody.RolePoolCold,
 		KeyHash: txbuild.KeyHash(w.otherID), PartyFingerprint: w.C.FingerprintOf("bobparty")}}})
 	if err != nil {
 		t.Fatal(err)

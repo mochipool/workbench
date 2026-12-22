@@ -26,6 +26,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/peerproof"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/partylog"
@@ -466,7 +467,7 @@ func (a assessed) effect() string {
 
 // assess is peerproof.Assess and the cold-key rule for every key that signed.
 func (n Service) assess(ctx context.Context, c walletproof.Challenge, a party.ProofAnswer, now time.Time, slot peerproof.SlotReading) (assessed, error) {
-	got, err := peerproof.Assess(c, a, now.Unix(), slot, int(party.NetworkIDOf(n.Proofs.Magic)))
+	got, err := peerproof.Assess(c, a, now.Unix(), slot, int(txview.NetworkIDOf(n.Proofs.Magic)))
 	if err != nil {
 		return assessed{}, err
 	}

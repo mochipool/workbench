@@ -12,19 +12,20 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
 type witnessApprover struct {
 	answer bool
-	shown  []party.TxView
+	shown  []txview.TxView
 	slots  []string
 }
 
-func (a *witnessApprover) ApproveSigning(_ context.Context, ask ports.SigningAsk) (bool, error) {
+func (a *witnessApprover) ApproveSigning(_ context.Context, ask reviewport.SigningAsk) (bool, error) {
 	a.shown = append(a.shown, ask.View)
 	a.slots = append(a.slots, ask.Slot)
 	return a.answer, nil
@@ -209,7 +210,7 @@ func TestWitnessInfo(t *testing.T) {
 	r, tf := pendingWitness(t)
 	info := WitnessInfo{Store: r.store, Tip: r.chain, TxIDs: r.led}
 	got, err := info.Run(ctx, "mypool.pool.json")
-	if err != nil || !got.Present || got.State != pool.CollectionOpenIncomplete || got.TTL != tf.TTL || got.Tip != 1000 || got.Ticker == "" || got.Type != tf.Type {
+	if err != nil || !got.Present || got.State != signing.OpenIncomplete || got.TTL != tf.TTL || got.Tip != 1000 || got.Ticker == "" || got.Type != tf.Type {
 		t.Fatalf("%+v %v", got, err)
 	}
 	var missing []string
@@ -231,7 +232,7 @@ func TestWitnessInfo(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err = info.Run(ctx, "mypool")
-	if err != nil || got.State != pool.CollectionOpenComplete || len(imp.Missing) != 0 {
+	if err != nil || got.State != signing.OpenComplete || len(imp.Missing) != 0 {
 		t.Fatalf("%+v %v", got, err)
 	}
 	for _, s := range got.Slots {
@@ -242,7 +243,7 @@ func TestWitnessInfo(t *testing.T) {
 
 	r.chain.tip.Slot = got.TTL + 1
 	got, err = info.Run(ctx, "mypool")
-	if !errors.Is(err, ErrWitnessExpired) || !got.Present || got.State != pool.CollectionExpired || len(got.Slots) != 4 {
+	if !errors.Is(err, ErrWitnessExpired) || !got.Present || got.State != signing.Expired || len(got.Slots) != 4 {
 		t.Errorf("expired: %+v %v", got, err)
 	}
 

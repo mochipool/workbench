@@ -3,7 +3,6 @@ package multisig
 import (
 	"context"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
@@ -114,21 +113,16 @@ func (n Node) forgetRequest(w ports.NamedWriter, it OutItem, now time.Time) (ope
 	if err != nil {
 		return false, err
 	}
-	cs := st.find(id)
+	cs := st.Find(hexColl(id))
 	if cs == nil || cs.Closed != "" {
 		return it.Open(now), nil
 	}
-	ss := cs.Slots[it.Slot]
-	if ss.LastRequest != it.ID { // a later one asks: this one has no effect any more
+	if cs.Slots[it.Slot].LastRequest != it.ID { // a later one asks: this one has no effect any more
 		return true, nil
 	}
-	if ss.Answered != "" {
+	if !cs.Forget(it.Slot, it.To) { // it has its answer
 		return false, nil
 	}
-	if !slices.Contains(ss.WithdrawnFrom, it.To) {
-		ss.WithdrawnFrom = append(slices.Clone(ss.WithdrawnFrom), it.To)
-	}
-	cs.Slots[it.Slot] = slotState{WithdrawnFrom: ss.WithdrawnFrom}
 	return true, writeJSON(w, coordRef, st)
 }
 
@@ -141,14 +135,8 @@ func unanswer(w ports.NamedWriter, it OutItem, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(st.Requests, func(q storedRequest) bool { return q.ResponseID == it.ID })
-	if i < 0 {
+	if q := st.ByResponse(it.ID); q == nil || !q.Reopen(now) {
 		return ErrAnswerKept
 	}
-	q := &st.Requests[i]
-	if q.Closed != "" || len(q.Body) == 0 || q.Expires < now.Unix() {
-		return ErrAnswerKept
-	}
-	q.State, q.Reason, q.Reviewed, q.SigningSince, q.ResponseID, q.Response = reqPending, "", "", 0, "", nil
 	return writeJSON(w, signerRef, st)
 }
