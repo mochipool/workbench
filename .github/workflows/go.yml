@@ -3,13 +3,22 @@ name: spo (Go)
 # The checks of spo/ with the plain Go toolchain. The Nix workflow runs the same
 # tests in the sandbox with the release set; this one needs no Nix, checks both
 # builds of the architecture tests and cross-compiles the four release targets.
-# validate-nix.yml calls it before it publishes a release.
+# validate-nix.yml calls it before it publishes a release. What it covers that a
+# developer's machine may not: macOS, operators in processes of their own, and
+# real S3, Vault and KMS stand-ins (docs/development/real-service-tests.md). The
+# peer link between two machines is two-machines.yml, apart from here because it
+# needs a public relay, which must not hold up a release.
+# Runner time is scarce: this runs for a pull request to main and nowhere else.
+# validate-nix.yml calls it before a release (workflow_call).
 on:
-  push:
-    branches: [main, develop]
   pull_request:
-    branches: [main, develop]
+    branches: [main]
   workflow_call:
+
+# One run for each pull request: a newer push stops the older run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -61,9 +70,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    env:
+      # a missing tool is a failure here, not a skip
+      SPO_REQUIRE_SSH_KEYGEN: "1"
+      SPO_REQUIRE_PYTHON: "1"
+    defaults:
+      run:
+        shell: bash
+        working-directory: spo
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -72,13 +89,214 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: spo/go.sum
-      - name: go test
+      - name: ssh-keygen and python3 are there
+        run: |
+          command -v ssh-keygen || { sudo apt-get update && sudo apt-get install -y openssh-client; }
+          command -v ssh-keygen
+          python3 --version
+      - name: go test, every package
+        run: ../tools/ci/go-test.sh -count=1 -timeout 60m ./...
+      - name: Summary
+        if: always()
+        run: ../tools/ci/summary.sh
+
+  # macOS on arm64 (issue #73). The pseudo-terminal tests of the TUI and the
+  # tests with a process per operator are built for Linux only, so they are not
+  # here. Each step runs although an earlier one failed, so that one run shows
+  # everything that differs.
+  macos:
+    name: macOS arm64 (journeys, cmd/spo, adapters, the rest)
+    runs-on: macos-latest
+    timeout-minutes: 180
+    env:
+      # a missing tool is a failure here, not a skip
+      SPO_REQUIRE_SSH_KEYGEN: "1"
+      SPO_REQUIRE_PYTHON: "1"
+    defaults:
+      run:
+        shell: bash
         working-directory: spo
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: spo/go.sum
+      - name: What this machine is
+        run: |
+          uname -mrs
+          sw_vers
+          echo "locked memory limit (KiB): $(ulimit -l)"
+          echo "open files: $(ulimit -n)"
+          echo "TMPDIR (${#TMPDIR} characters): $TMPDIR"
+          command -v ssh-keygen
+          python3 --version
+      - name: go build
+        id: build
+        run: go build ./...
+      - name: go vet, which also compiles every test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: go vet ./...
+      - name: The journeys
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: ../tools/ci/go-test.sh -v -count=1 -timeout 60m -run '^TestJourney' ./cmd/spo
+      - name: The rest of cmd/spo
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: ../tools/ci/go-test.sh -count=1 -timeout 60m -skip '^TestJourney' ./cmd/spo
+      - name: The adapters, the TUI among them
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: ../tools/ci/go-test.sh -count=1 -timeout 30m ./internal/adapters/...
+      - name: Every other package
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          go list ./... | grep -v -e '/spo/cmd/spo$' -e '/spo/internal/adapters/' |
+            xargs ../tools/ci/go-test.sh -count=1 -timeout 30m
+      - name: Summary
+        if: always()
+        run: ../tools/ci/summary.sh
+
+  processes:
+    name: each operator in a process of its own
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # a missing tool is a failure here, not a skip
+      SPO_REQUIRE_SSH_KEYGEN: "1"
+      SPO_REQUIRE_PYTHON: "1"
+      SPO_PROCS: "1"
+    defaults:
+      run:
+        shell: bash
+        working-directory: spo
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: spo/go.sum
+      - name: ssh-keygen and python3 are there
+        run: |
+          command -v ssh-keygen || { sudo apt-get update && sudo apt-get install -y openssh-client; }
+          command -v ssh-keygen
+          python3 --version
+      - name: go test -run TestProcs ./cmd/spo
+        run: ../tools/ci/go-test.sh -v -p 1 -count=1 -timeout 30m -run '^TestProcs' ./cmd/spo
+      - name: Summary
+        if: always()
+        run: ../tools/ci/summary.sh
+
+  # The opt-in tests against servers that are not ours: Vault (a dev server in a
+  # service container, and binaries the tests start themselves), MinIO and a
+  # KMS/STS emulator. Variables: docs/development/real-service-tests.md.
+  services:
+    name: real S3, Vault and KMS stand-ins
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      vault:
+        image: hashicorp/vault@sha256:df86384e9c87a4b5fdabfd7440a2f00ca5689cbc78742278d53900dec781bf0f # 2.2.3
         env:
-          # a missing tool is a failure here, not a skip
-          SPO_REQUIRE_SSH_KEYGEN: "1"
-          SPO_REQUIRE_PYTHON: "1"
-        run: go test -count=1 -timeout 60m ./...
+          VAULT_DEV_ROOT_TOKEN_ID: spo-ci-root
+          VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+        ports:
+          - 127.0.0.1:8200:8200
+        options: >-
+          --cap-add IPC_LOCK
+          --health-cmd "VAULT_ADDR=http://127.0.0.1:8200 vault status"
+          --health-interval 5s
+          --health-retries 20
+    env:
+      SPO_TEST_VAULT_ADDR: http://127.0.0.1:8200
+      # the root token of the throwaway server above, which only this job reaches
+      SPO_TEST_VAULT_TOKEN: spo-ci-root
+      SPO_TEST_S3_ENDPOINT: http://127.0.0.1:9000
+      SPO_TEST_S3_ACCESS_KEY: spotest
+      SPO_TEST_S3_SECRET_KEY: spotest-secret
+      SPO_TEST_S3_BUCKET: spo-test
+      SPO_TEST_S3_REGION: us-east-1
+    defaults:
+      run:
+        shell: bash
+        working-directory: spo
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: spo/go.sum
+      # MinIO publishes no binaries or images any more: built from its tag.
+      - name: Build MinIO from source
+        env:
+          MINIO_TAG: RELEASE.2025-10-15T17-29-55Z
+          MINIO_COMMIT: 9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a
+        run: |
+          git clone --quiet --depth 1 --branch "$MINIO_TAG" https://github.com/minio/minio "$RUNNER_TEMP/minio-src"
+          test "$(git -C "$RUNNER_TEMP/minio-src" rev-parse HEAD)" = "$MINIO_COMMIT"
+          cd "$RUNNER_TEMP/minio-src"
+          go build -trimpath -o "$RUNNER_TEMP/bin/minio" .
+      - name: Start MinIO
+        env:
+          MINIO_ROOT_USER: ${{ env.SPO_TEST_S3_ACCESS_KEY }}
+          MINIO_ROOT_PASSWORD: ${{ env.SPO_TEST_S3_SECRET_KEY }}
+        run: |
+          nohup "$RUNNER_TEMP/bin/minio" server "$RUNNER_TEMP/minio-data" --address 127.0.0.1:9000 >"$RUNNER_TEMP/minio.log" 2>&1 &
+          for _ in $(seq 60); do
+            if curl -fsS "$SPO_TEST_S3_ENDPOINT/minio/health/live"; then exit 0; fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/minio.log"
+          echo "::error title=MinIO did not start::see the log above"
+          exit 1
+      # One Vault of the service container's release, and one from before 1.13,
+      # which spo has to refuse.
+      - name: Vault binaries, checked against their sums
+        run: |
+          fetch() { # fetch VERSION SHA256 DIR
+            curl -fsSLo "$RUNNER_TEMP/vault.zip" "https://releases.hashicorp.com/vault/$1/vault_${1}_linux_amd64.zip"
+            echo "$2  $RUNNER_TEMP/vault.zip" | sha256sum -c -
+            unzip -o -q "$RUNNER_TEMP/vault.zip" vault -d "$RUNNER_TEMP/$3"
+            "$RUNNER_TEMP/$3/vault" version
+          }
+          fetch 2.2.3 20510e55f84c231b78d216539fa0fc8e0116ce1e67ddd6b0f6d57eb730fc3216 vault
+          fetch 1.12.11 028f67c23d0f69a7df2f3571c440ed1006037500782ad56856a36b39a1620408 vault-old
+          echo "SPO_TEST_VAULT_BIN=$RUNNER_TEMP/vault/vault" >>"$GITHUB_ENV"
+          echo "SPO_TEST_VAULT_OLD_BIN=$RUNNER_TEMP/vault-old/vault" >>"$GITHUB_ENV"
+      - name: Start the KMS and STS emulator
+        run: |
+          if [ ! -f test/realsvc/moto_kms.py ]; then
+            echo "::warning title=no KMS emulator::spo/test/realsvc/moto_kms.py is not in this commit"
+            exit 0
+          fi
+          python3 -m venv "$RUNNER_TEMP/moto"
+          "$RUNNER_TEMP/moto/bin/pip" install --quiet 'moto[server,kms,sts,iam]==5.2.7' 'boto3==1.45.6'
+          nohup "$RUNNER_TEMP/moto/bin/python" test/realsvc/moto_kms.py >"$RUNNER_TEMP/kms.env" 2>"$RUNNER_TEMP/kms.log" &
+          for _ in $(seq 60); do
+            if grep -q '^export AWS_SESSION_TOKEN=' "$RUNNER_TEMP/kms.env"; then exit 0; fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/kms.log"
+          echo "::error title=the KMS emulator did not start::see the log above"
+          exit 1
+      - name: The S3 tests against MinIO
+        run: |
+          ../tools/ci/real-tests.sh s3real '^--- PASS: TestRealS3'
+      - name: The Vault and KMS tests
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -f "$RUNNER_TEMP/kms.env" ]; then . "$RUNNER_TEMP/kms.env"; fi
+          ../tools/ci/real-tests.sh realsvc '^--- PASS: TestRealVault'
+      - name: Server logs
+        if: failure()
+        run: tail -n 100 "$RUNNER_TEMP/minio.log" "$RUNNER_TEMP/kms.log" || true
+      - name: Summary
+        if: always()
+        run: ../tools/ci/summary.sh
 
   build:
     name: release build, twice

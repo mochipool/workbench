@@ -1,12 +1,12 @@
 // Package cheapkdf makes the test binary that imports it create passphrase
-// slots at the weakest Argon2id parameters the release binary accepts
-// (seal.MinKDF, a quarter of the memory of the default). A package of tests
+// slots at next to no cost (floor.Cheap), and accept them. A package of tests
 // that drives whole commands unlocks a workspace hundreds of times, and key
-// derivation is then nearly all of its running time.
+// derivation at the production cost is then nearly all of its running time.
 //
-// It reaches sqlitestore's variable through go:linkname, so the production code
-// carries no switch for it. Only _test.go files may import it
-// (internal/archtest, TestOnlyTestsUseCheapKeyDerivation).
+// It reaches a variable of sqlitestore and one of seal through go:linkname, so
+// the production code carries no switch for it. Only _test.go files may import
+// it (internal/archtest, TestOnlyTestsUseCheapKeyDerivation), and the released
+// program refuses a workspace made with it.
 package cheapkdf
 
 import (
@@ -14,9 +14,22 @@ import (
 
 	_ "github.com/mochipool/workbench/spo/internal/adapters/sqlitestore" // defines the variable
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
+	"github.com/mochipool/workbench/spo/test/cheapkdf/floor"
 )
 
 //go:linkname newSlotKDF github.com/mochipool/workbench/spo/internal/adapters/sqlitestore.kdfForNewSlots
 var newSlotKDF seal.KDFParams
 
-func init() { newSlotKDF = seal.MinKDF() }
+func init() { newSlotKDF = floor.Cheap() }
+
+// Production puts the floor of the released program back for one test and makes
+// new slots at that floor (seal.MinKDF): for a test that is about the cost, or
+// that hands its workspace to the real program. A workspace made at the cheap
+// cost does not open while it holds. The test must not run in parallel with
+// others.
+func Production(t interface{ Cleanup(func()) }) {
+	floor.Production(t)
+	old := newSlotKDF
+	newSlotKDF = seal.MinKDF()
+	t.Cleanup(func() { newSlotKDF = old })
+}
