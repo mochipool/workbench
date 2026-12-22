@@ -189,7 +189,7 @@ func TestUseCasesAskThePortForTheTime(t *testing.T) {
 // is a use case. The numbers may only go down.
 var cliTransactions = map[string]int{
 	"assetmeta.go": 1, "checkpoint.go": 2, "mail_box.go": 2, "party_link.go": 1,
-	"pooldescriptor.go": 2, "provider.go": 2, "rename.go": 2, "store_purge.go": 1,
+	"provider.go": 2, "rename.go": 2, "store_purge.go": 1,
 }
 
 // storeWrites counts the calls x.Update(ctx, func(...) error {...}).

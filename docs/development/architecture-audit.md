@@ -229,7 +229,7 @@ A counted list fails when it grows and only logs when it shrinks, so that a work
 | D1 | Pool operations imports `domain/party` | 3 edges | step 3 |
 | D2 | `app/session` imports `app/multisig` | 1 edge | step 1 |
 | D3 | `app/peerlink` imports `app/parties` | 1 edge | step 6 |
-| D4 | Store transactions in commands | 18, in 11 files; 13, in 8, since steps 2 and 4 | steps 2, 4, 5, 7 |
+| D4 | Store transactions in commands | 18, in 11 files; 11, in 7, since steps 2, 4 and 5 | steps 2, 4, 5, 7 |
 | D5 | Domain packages in the shared `ports` | 14 | step 9 |
 | D6 | Registry and replay rules in `partystore` | registry: done (`party.Registry`); the replay quota remains | step 2 |
 | D7 | Hosts with no setting | 2, now none | done |
@@ -247,7 +247,7 @@ In order. Each step is for one worker and leaves stored records and envelopes by
    * Risk: high, since it touches delivery. Do it in those three commits.
    * Proof: `app/multisig` and `app/session` suites unchanged but for names; `mail_e2e_test.go`; a table test of every (state, transition) pair; the record round-trip test. D2 goes.
 
-**2. ★ A root for the party registry.** Packages: `domain/party`, `adapters/partystore`, `app/parties`, `ports` (`PartyWriter`), `adapters/cli/party.go`.
+**2. ★ A root for the party registry.** *Done, but for the replay quota and `app/multisig`, which still applies a rotation itself and saves it with `Rotate`.* Packages: `domain/party`, `adapters/partystore`, `app/parties`, `ports` (`PartyWriter`), `adapters/cli/party.go`.
    * `party.Registry` with `Enroll`, `Revoke`, `Rotate`, `ChangeScope`, `RecordProof`, `RecordLink`; every method checks the whole set, with `holdsNodeKey`. `ChangeScope` normalises, refuses an empty scope and a revoked party, and returns whether authority widened. `partystore` keeps `load` and `store`. Move the replay quota to the domain likewise.
    * `parties.ChangeScope` runs the transaction and the event; the command parses, asks and prints. Delete `canonicalPools` and `scopeWidens`.
    * Risk: medium. A stored scope that the stricter rule would refuse must still load: check on change, not on read.
@@ -258,11 +258,11 @@ In order. Each step is for one worker and leaves stored records and envelopes by
    * Risk: medium to high; `regWitness` must stay readable by upstream's scripts.
    * Proof: the witness tests of `domain/pool` moved unchanged; golden files of `regWitness`; `registration_e2e_test.go`, `witness_e2e_test.go`; `test/parity`. D1 and D9 go.
 
-**4. Key and address creation out of the CLI.** Packages: `app/peerlink`, `adapters/cli` (`party.go`, `party_link.go`, `party_net.go`), `ports`.
+**4. Key and address creation out of the CLI.** *Done for the keys; the command still stores the chosen address.* Packages: `app/peerlink`, `adapters/cli` (`party.go`, `party_link.go`, `party_net.go`), `ports`.
    * One use case, `EnsureLinkKeys`, that looks and writes inside one transaction, behind a port that makes keys. Risk: low.
    * Proof: a test where the key appears between the read and the write; `party_link_e2e_test.go`.
 
-**5. Editing a pool in the domain.** Packages: `domain/pool`, `app/poolops`, `adapters/cli/pooldescriptor.go`.
+**5. Editing a pool in the domain.** *Done.* Packages: `domain/pool`, `app/poolops`, `adapters/cli/pooldescriptor.go`.
    * `pool.NewDescriptor` and `Descriptor.Edit(field, value)`, which refuses while a session is open; use cases for `new` and `set`. Risk: low; the order of fields in the file must not change.
    * Proof: `pool_e2e_test.go`; a golden descriptor before and after an edit.
 
@@ -274,7 +274,7 @@ In order. Each step is for one worker and leaves stored records and envelopes by
    * Move `SealedOps`, `SlotAdmin` and `RecoveryAdmin` to a port of the application, then one use case at a time. The review rules (`authorityCategories`) go to `domain/party`. Risk: medium: secrets change hands, so each move keeps who destroys the buffer.
    * Proof: `unlock_e2e_test.go`, `cold_e2e_test.go`, `restore_*_e2e_test.go`; the counter of D4 falls with each.
 
-**8. Every host is the operator's.** Packages: `adapters/config`, `cmd/spo`, `domain/governance`, `docs/reference`.
+**8. Every host is the operator's.** *Done.* Packages: `adapters/config`, `cmd/spo`, `domain/governance`, `docs/reference`.
    * Settings `[koios] parameters_url` (with the value `provider` to read them from the provider itself) and `[ipfs] gateway`; the literal leaves the domain; `off` for `[handles]`; the DERP map's host is said when the link starts, as `announce.go` does for others. Risk: low.
    * Proof: config tests; a test that a light workspace with every setting given contacts only those hosts (`test/netguard`).
 

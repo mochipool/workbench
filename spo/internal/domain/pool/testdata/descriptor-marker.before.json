@@ -1,0 +1,30 @@
+{
+  "poolName": "p",
+  "poolOwner": [
+    {
+      "ownerName": "w",
+      "ownerWitness": "local"
+    }
+  ],
+  "poolRewards": "w",
+  "poolPledge": "100000000",
+  "poolCost": "300000000",
+  "poolMargin": "0.03",
+  "poolRelays": [
+    {
+      "relayType": "DNS",
+      "relayEntry": "relay.example.org",
+      "relayPort": "3001"
+    }
+  ],
+  "poolMetaName": "Quartz",
+  "poolMetaDescription": "Test",
+  "poolMetaTicker": "QRTZ",
+  "poolMetaHomepage": "https://example.org",
+  "poolMetaUrl": "https://example.org/p.json",
+  "---": "DO NOT EDIT OR DELETE BELOW THIS LINE",
+  "poolID": "00ff",
+  "myNote": {"b": [1, 2.50], "a": "<x>"},
+  "regEpoch": 512,
+  "regProtectionKey": "k"
+}
