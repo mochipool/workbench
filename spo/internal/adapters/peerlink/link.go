@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	pb "github.com/mochipool/workbench/spo/internal/adapters/grpcwire/peerlinkv1"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	domain "github.com/mochipool/workbench/spo/internal/domain/peerlink"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -68,9 +69,10 @@ type Config struct {
 	DialTimeout      time.Duration // one dial, the tunnel's start included
 	ListenTimeout    time.Duration // the start of the listening engine
 	HandshakeTimeout time.Duration
-	PingEvery        time.Duration
+	PingEvery        time.Duration // a side that heard nothing this long asks
 	Silence          time.Duration // a connection this long silent is dead
 	WriteTimeout     time.Duration // for one chunk
+	MaxAge           time.Duration // a connection is made anew after it
 	AckTimeout       time.Duration
 	RefreshEvery     time.Duration
 	StopTimeout      time.Duration // for one engine to stop
@@ -95,6 +97,7 @@ func (c *Config) defaults() {
 	def(&c.Silence, 45*time.Second)
 	def(&c.WriteTimeout, 30*time.Second)
 	def(&c.AckTimeout, 2*time.Minute)
+	def(&c.MaxAge, 24*time.Hour)
 	def(&c.RefreshEvery, 5*time.Second)
 	def(&c.StopTimeout, 30*time.Second)
 }
@@ -122,7 +125,8 @@ type peer struct {
 	cancel context.CancelFunc
 	ctx    context.Context
 	tokens float64
-	hands  int // inbound handshakes that run now
+	hands  int  // inbound handshakes that run now
+	told   bool // that it runs another version
 	filled time.Time
 }
 
@@ -267,7 +271,7 @@ func (l *Link) Refresh(ctx context.Context) error {
 	allowed, ln, stop := l.allowedLocked(), l.ln, l.lnStop
 	l.mu.Unlock()
 	for _, c := range drop {
-		c.end("the party was revoked or its keys changed", false)
+		c.end(errors.New("the party was revoked or its keys changed"))
 	}
 	if slices.Equal(before, allowed) && !rekeyed {
 		return nil
@@ -381,7 +385,7 @@ func (l *Link) listenLoop() {
 			}
 		}
 		l.refreshing.Unlock()
-		err = l.accept(ctx, ln)
+		err = l.serve(ctx, ln)
 		l.mu.Lock()
 		l.ln, l.lnStop = nil, nil
 		l.mu.Unlock()
@@ -406,47 +410,6 @@ func sleep(ctx context.Context, d time.Duration) {
 	select {
 	case <-ctx.Done():
 	case <-t.C:
-	}
-}
-
-// accept serves the listener until ctx ends (nil) or it fails for good.
-func (l *Link) accept(ctx context.Context, ln Listener) error {
-	sem := make(chan struct{}, maxHandshakes)
-	retry := 10 * time.Millisecond
-	for {
-		s, key, err := ln.Accept(ctx)
-		switch {
-		case ctx.Err() != nil:
-			if err == nil {
-				streamport.Abort(s)
-			}
-			return nil
-		case errors.Is(err, streamport.ErrAcceptRetry):
-			sleep(ctx, retry)
-			retry = min(2*retry, time.Second)
-			continue
-		case err != nil:
-			return err
-		}
-		retry = 10 * time.Millisecond
-		p := l.admit(key)
-		if p == nil {
-			streamport.Abort(s)
-			continue
-		}
-		select {
-		case sem <- struct{}{}:
-		default:
-			l.handshakeEnded(p)
-			streamport.Abort(s)
-			continue
-		}
-		l.wg.Add(1)
-		go func() {
-			defer l.wg.Done()
-			defer func() { <-sem; l.handshakeEnded(p) }()
-			l.inbound(p, key, s)
-		}()
 	}
 }
 
@@ -481,51 +444,6 @@ func (l *Link) admit(key party.NodeKey) *peer {
 		return p
 	}
 	return nil
-}
-
-// inbound runs the listener's side of the handshake (SPO-Xpeerlink-SEC-202): the
-// dialler's Hello is checked before a byte is sent, and a refused one gets no
-// answer.
-func (l *Link) inbound(p *peer, key party.NodeKey, s streamport.Stream) {
-	ctx, cancel := context.WithTimeout(p.ctx, l.cfg.HandshakeTimeout)
-	defer cancel()
-	defer context.AfterFunc(ctx, func() { streamport.Abort(s) })()
-	l.mu.Lock()
-	own := l.listen
-	l.mu.Unlock()
-	s.SetDeadline(time.Now().Add(l.cfg.HandshakeTimeout))
-	_, env, err := readFrame(s, onlyHello)
-	if err != nil {
-		streamport.Abort(s)
-		return
-	}
-	id, err := l.cfg.Directory.VerifyHello(ctx, env, p.fp, party.LinkHello{Dial: key, Listen: own})
-	if err != nil {
-		streamport.Abort(s)
-		return
-	}
-	answer, _, err := l.cfg.Directory.Hello(ctx, p.fp, party.LinkHello{Listener: true, Dial: key, Listen: own, Answers: id})
-	if err != nil {
-		streamport.Abort(s)
-		return
-	}
-	// The connection is offered before the answer goes out, so that a dialler never
-	// takes for live a connection this side turned down; the write lock keeps any
-	// other frame behind the answer.
-	c := l.newConn(p, p.fp, s)
-	c.wmu.Lock()
-	taken := l.offer(c)
-	if taken {
-		err = c.writeLocked(frameHello, answer)
-	}
-	c.wmu.Unlock()
-	if !taken {
-		streamport.Abort(s)
-		return
-	}
-	if err == nil {
-		l.run(c)
-	}
 }
 
 // ---- dialling -------------------------------------------------------------------
@@ -585,55 +503,14 @@ func (l *Link) dial(p *peer) bool {
 		fail(err)
 		return true
 	}
-	c, err := l.outbound(ctx, p, info, self, d)
+	c, end, err := l.outbound(ctx, p, info, self, d)
 	if err != nil {
 		fail(err)
 	} else {
-		l.wg.Add(1)
-		go func() { defer l.wg.Done(); c.ping() }()
-		<-c.done
+		<-c.w.Closed()
+		end()
 	}
 	return l.stop("the tunnel to "+info.Name, d)
-}
-
-// outbound dials and runs the dialler's side of the handshake.
-func (l *Link) outbound(ctx context.Context, p *peer, info peerport.RosterPeer, self party.Fingerprint, d Dialer) (*conn, error) {
-	s, key, err := d.Dial(ctx)
-	if err != nil {
-		return nil, err
-	}
-	bad := func(err error) (*conn, error) { streamport.Abort(s); return nil, err }
-	if key != info.Listen {
-		return bad(errors.New("the tunnel leads to another node key"))
-	}
-	hctx, cancel := context.WithTimeout(p.ctx, l.cfg.HandshakeTimeout)
-	defer cancel()
-	stop := context.AfterFunc(hctx, func() { streamport.Abort(s) })
-	defer stop()
-	h := party.LinkHello{Dial: d.NodeKey(), Listen: info.Listen}
-	env, id, err := l.cfg.Directory.Hello(hctx, info.Party, h)
-	if err != nil {
-		return bad(err)
-	}
-	s.SetDeadline(time.Now().Add(l.cfg.HandshakeTimeout))
-	if err := writeFrame(s, frameHello, env, l.cfg.HandshakeTimeout, l.cfg.HandshakeTimeout); err != nil {
-		return bad(fmt.Errorf("saying hello: %w", err))
-	}
-	_, answer, err := readFrame(s, onlyHello)
-	if err != nil {
-		return bad(fmt.Errorf("no answer to the hello (does the peer have this device's card, and is this device still enrolled there?): %w", err))
-	}
-	h.Listener, h.Answers = true, id
-	if _, err := l.cfg.Directory.VerifyHello(hctx, answer, info.Party, h); err != nil {
-		return bad(err)
-	}
-	c := l.newConn(p, self, s)
-	if !l.offer(c) {
-		return bad(errors.New("the peer's own connection was kept"))
-	}
-	l.wg.Add(1)
-	go func() { defer l.wg.Done(); c.read() }()
-	return c, nil
 }
 
 // ---- connections ----------------------------------------------------------------
@@ -641,7 +518,6 @@ func (l *Link) outbound(ctx context.Context, p *peer, info peerport.RosterPeer, 
 // offer presents an authenticated connection to the peer's session, and closes
 // the one it replaces.
 func (l *Link) offer(c *conn) bool {
-	c.s.SetDeadline(time.Time{})
 	l.mu.Lock()
 	if l.closed || l.peers[c.p.fp] != c.p {
 		l.mu.Unlock()
@@ -658,17 +534,9 @@ func (l *Link) offer(c *conn) bool {
 	l.changedLocked()
 	l.mu.Unlock()
 	if old != nil {
-		old.end("replaced by a newer connection", false)
+		old.end(errors.New("replaced by a newer connection"))
 	}
 	return true
-}
-
-// run serves an inbound connection until it ends.
-func (l *Link) run(c *conn) {
-	l.wg.Add(1)
-	go func() { defer l.wg.Done(); c.read() }()
-	l.wg.Add(1)
-	go func() { defer l.wg.Done(); c.ping() }()
 }
 
 func (l *Link) connEnded(c *conn, why string) {
@@ -822,7 +690,7 @@ func (l *Link) Receive(ctx context.Context) (peerport.Delivery, error) {
 			l.queue = l.queue[1:]
 			l.mu.Unlock()
 			return peerport.NewDelivery(q.c.p.fp, ports.NetworkReceived(q.env),
-				func() error { return q.c.answer(frameAck, q.h) }, func() error { return q.c.answer(frameDecline, q.h) }), nil
+				func() error { return q.c.answer(pb.Receipt_OUTCOME_HANDLED, q.h) }, func() error { return q.c.answer(pb.Receipt_OUTCOME_DECLINED, q.h) }), nil
 		}
 		mail := l.mail
 		l.mu.Unlock()
@@ -847,9 +715,11 @@ func (l *Link) Close() error {
 		}
 	}
 	l.mu.Unlock()
+	var bye sync.WaitGroup
 	for _, c := range conns { // in order: an acknowledgement just written still arrives
-		c.end("this device stopped", true)
+		bye.Go(func() { c.leave("this device stopped") })
 	}
+	bye.Wait()
 	l.cancel()
 	l.wg.Wait()
 	l.mu.Lock()

@@ -1423,6 +1423,8 @@ A request that arrived by file is answered again only by file: a duplicate of th
 | `party card import FILE` | Imports a card made for this device by an enrolled party. `party enroll FILE` takes a card file too and imports the card in the same step. A card not newer than the last one is refused. A card is untrusted input: it is at most 64 KiB, its signature is checked before anything in it is used, and what it says is cleaned before it is shown. |
 | `party card list` | Which enrolled parties' cards are here, and which have an old invitation only. |
 
+Two devices connect only when both run a version of `spo` that speaks the same protocol (gRPC since [ADR 0018](../explanation/adr/0018-grpc-between-spo-processes.md)). When the peer's is another, the command says that both need the same version; mail waits in the outbox until then.
+
 Link cards are the mutual form of the invitation: with one card each way, either device can open the connection (SPO-Xpeerlink-IF-202). Meeting is one card each way and a phone call: each runs `party card export`, each runs `party enroll` on the other's card and types the four groups read to them. Cards of the earlier format still import. `spo session` and `spo serve` run the link. The older `party serve` and `party connect` use invitations, which keep working. Only one of the four runs at a time for a workspace.
 
 `serve`, `connect` and `card export` are not available in offline mode. [spo.toml](./spo-toml.md) has `[tailcat] port` and `derp_map_url`; the node key, the pre-shared key and the coordinator's address are sealed records, never settings, and there is no tailcat auth key in any argument, variable or file.
@@ -1459,7 +1461,7 @@ In a member's workspace, with `[tailcat] relay` in [`spo.toml`](./spo-toml.md):
 | Command | What it does |
 | --- | --- |
 | `relay pass FILE [--overwrite]` | Writes the pass: the public tunnel keys under which this device listens and its peers call it. Make a new one after each enrolment or revocation. |
-| `relay check` | Asks the relay for each of these keys whether it is admitted. Exit status 1 when one is not. |
+| `relay check` | Asks the relay for each of these keys whether it is admitted. Exit status 1 when one is not. The relay must run this version of `spo` or a newer one: an older one is named as such. It connects straight to the relay, also where the environment names an HTTP proxy. |
 
 Limits: 128 members, 512 keys in a pass, 1024 connections, of which 128 from one network address. A device uses one connection for itself and one for each peer it calls.
 

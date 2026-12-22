@@ -17,6 +17,7 @@ import (
 	tc "github.com/tailscale/tailcat"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/envelope"
+	"github.com/mochipool/workbench/spo/internal/adapters/grpcwire"
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat"
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
@@ -565,7 +566,7 @@ func TestTailcatUnenrolledNodeKeyAndUnenrolledIdentity(t *testing.T) {
 }
 
 // rawFirstFrame dials the coordinator with the library's own client and the
-// node key given, and writes env as the very first frame: no Hello of its own,
+// node key given, and says env as the hello of the connection: not one of its own,
 // as an enrolled but hostile peer would. tailcat.Client cannot do this: it
 // always opens with a fresh Hello.
 // It returns the function that closes the connection and the client: one node
@@ -603,7 +604,7 @@ func (n *netWorld) rawFirstFrame(t *testing.T, node *secret.Buffer, env []byte) 
 	if err2 != nil {
 		t.Fatal(err2)
 	}
-	if err := tailcat.WriteFrame(conn, env); err != nil {
+	if err := grpcwire.WriteHello(conn, "spo.coordinator.v1", env); err != nil {
 		t.Fatal(err)
 	}
 	return closeIt

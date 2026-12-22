@@ -291,11 +291,10 @@ var tunnelImporters = map[string][]string{
 	module + "/internal/adapters/tailcat/stream": {"*"},
 	// The allow-list of a listening engine, shared by the two above.
 	module + "/internal/adapters/tailcat/admit": {"github.com/tailscale/tailcat", "tailscale.com/types/key"},
-	// The group's own DERP server: the server code and the client that checks it. It
+	// The group's own DERP server: the server code. It
 	// never sees a tunnel engine.
 	module + "/internal/adapters/tailcat/relay": {
-		"tailscale.com/derp", "tailscale.com/derp/derphttp", "tailscale.com/derp/derpserver", "tailscale.com/net/netmon", "tailscale.com/net/netns",
-		"tailscale.com/net/stunserver", "tailscale.com/tailcfg", "tailscale.com/types/key",
+		"tailscale.com/derp/derpserver", "tailscale.com/net/stunserver", "tailscale.com/tailcfg", "tailscale.com/types/key",
 	},
 	// Existing gap, not moved yet: cmd/spo/party.go imports tailscale.com/tailcfg
 	// to type its test hook `var derpRegion *tailcfg.DERPRegion` (the DERP region
