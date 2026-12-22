@@ -15,49 +15,66 @@ import (
 
 const chargeChild = "SPO_TEST_CHARGE_CHILD"
 
-// chargePages is the locked-memory limit of the child, in pages.
-const chargePages = 64
+// chargePages is the locked-memory limit of the child, in pages, and
+// chargeWide the larger one it measures under first.
+const (
+	chargePages = 64
+	chargeWide  = 512
+)
 
 // The budget counts, for each buffer, the pages memguard locks: the inner
 // pages, not the two guard pages around them, and nothing once a buffer is
 // gone. That is right only if the system charges a process the same. A child
-// with a limit of 64 pages measures it: how many single pages it can lock, how
-// many pages inside a mapping of three with the outer two closed (the shape of
-// a guarded buffer), the same again after everything was released, and whether
-// half the limit can be locked in one piece.
+// measures it under a limit of 512 pages and then of 64: how many single pages
+// it can lock, how many pages inside a mapping of three with the outer two
+// closed (the shape of a guarded buffer), the same again after everything was
+// released, whether half the limit can be locked in one piece, and what
+// measuredLimit finds. Linux charges the locked pages and nothing else. macOS
+// takes some pages off the limit first (systemSharePages says how many are
+// allowed for), which is why the budget there starts from the measured limit.
 func TestTheSystemChargesTheLockedPagesOnly(t *testing.T) {
 	ps := os.Getpagesize()
 	if os.Getenv(chargeChild) != "" {
-		measureCharge(ps)
-		return
+		measureCharge(ps, chargeWide)
+		measureCharge(ps, chargePages)
+		os.Exit(0)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestTheSystemChargesTheLockedPagesOnly$", "-test.count=1")
 	cmd.Env = append(os.Environ(), chargeChild+"=1")
 	out, err := cmd.CombinedOutput()
-	m := regexp.MustCompile(`charge: single=(\d+) shaped=(\d+) again=(\d+) big=(\d)`).FindSubmatch(out)
-	if err != nil || m == nil {
+	ms := regexp.MustCompile(`charge: limit=(\d+) single=(\d+) shaped=(\d+) again=(\d+) big=(\d) measured=(\d+)`).FindAllSubmatch(out, -1)
+	if err != nil || len(ms) != 2 {
 		t.Fatalf("the measuring child: %v\n%s", err, out)
 	}
-	n := func(i int) int { v, _ := strconv.Atoi(string(m[i])); return v }
-	single, shaped, again, big := n(1), n(2), n(3), n(4) == 1
-	t.Logf("with a limit of %d pages of %d bytes: %d single pages, %d guarded shapes, %d single pages after release, half the limit at once: %v%s",
-		chargePages, ps, single, shaped, again, big, systemLimits())
-	if single >= 4*chargePages {
-		t.Skip("this user is not held to the limit (root may lock past it), so there is nothing to measure")
-	}
-	if single != chargePages || shaped != chargePages || again != chargePages || !big {
-		t.Errorf("the system does not charge what the budget counts: want %d, %d, %d and true", chargePages, chargePages, chargePages)
+	for _, m := range ms {
+		n := func(i int) int { v, _ := strconv.Atoi(string(m[i])); return v }
+		limit, single, shaped, again, big, measured := n(1), n(2), n(3), n(4), n(5) == 1, n(6)
+		t.Logf("with a limit of %d pages of %d bytes: %d single pages, %d guarded shapes, %d single pages after release, half the limit at once: %v, measured limit: %d pages%s",
+			limit, ps, single, shaped, again, big, measured, systemLimits())
+		if single >= 4*limit {
+			t.Skip("this user is not held to the limit (root may lock past it), so there is nothing to measure")
+		}
+		if shaped != single || again != single || !big {
+			t.Errorf("limit %d: the system does not charge what the budget counts: %d single pages, so want %d, %d and true", limit, single, single, single)
+		}
+		if taken := limit - single; taken < 0 || taken > systemSharePages {
+			t.Errorf("limit %d: the system takes %d pages of the limit for itself, and MinimumBudget allows for %d", limit, taken, systemSharePages)
+		}
+		if measured != single {
+			t.Errorf("limit %d: measuredLimit says %d pages, and %d single pages could be locked", limit, measured, single)
+		}
 	}
 }
 
-// measureCharge is the child: it lowers its limit, measures and prints.
-func measureCharge(ps int) {
-	lim := uint64(chargePages * ps)
+// measureCharge is the child: it lowers its limit to pages pages, measures and
+// prints.
+func measureCharge(ps, pages int) {
+	lim := uint64(pages * ps)
 	if err := unix.Setrlimit(unix.RLIMIT_MEMLOCK, &unix.Rlimit{Cur: lim, Max: lim}); err != nil {
 		fmt.Println("setrlimit:", err)
 		os.Exit(1)
 	}
-	const most = 4 * chargePages
+	most := 4 * pages
 	type held struct{ whole, locked []byte }
 	release := func(hs []held) {
 		for _, h := range hs {
@@ -92,13 +109,13 @@ func measureCharge(ps int) {
 	shaped := fill(1)
 	again := fill(0)
 	big := 0
-	if mem, err := unix.Mmap(-1, 0, chargePages/2*ps, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANON); err == nil {
+	if mem, err := unix.Mmap(-1, 0, pages/2*ps, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANON); err == nil {
 		if unix.Mlock(mem) == nil {
 			big = 1
 			unix.Munlock(mem)
 		}
 		unix.Munmap(mem)
 	}
-	fmt.Printf("charge: single=%d shaped=%d again=%d big=%d\n", single, shaped, again, big)
-	os.Exit(0)
+	measured := measuredLimit(lim, uint64(ps), lockableBySystem) / uint64(ps)
+	fmt.Printf("charge: limit=%d single=%d shaped=%d again=%d big=%d measured=%d\n", pages, single, shaped, again, big, measured)
 }

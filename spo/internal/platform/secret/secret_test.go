@@ -299,12 +299,54 @@ func TestTryReadNeverLocksBeyondTheBudget(t *testing.T) {
 func TestMinimumBudget(t *testing.T) {
 	ps := uint64(os.Getpagesize())
 	got := MinimumBudget(1 << 20)
-	want := (14)*ps + 3<<20
+	want := (14+systemSharePages)*ps + 3<<20
 	if got != want {
 		t.Errorf("MinimumBudget(1 MiB) = %d, want %d", got, want)
 	}
-	if ps == 4096 && got != 3203072 {
+	if ps == 4096 && systemSharePages == 0 && got != 3203072 {
 		t.Errorf("the documented figure for 4 KiB pages is 3,203,072; got %d", got)
+	}
+}
+
+// The limit that is measured is the largest piece the system accepts, looked
+// for from the limit downwards, with one acceptance at most.
+func TestTheLimitIsMeasuredFromTheTopDown(t *testing.T) {
+	const ps = 16384
+	systemTakes := func(pages uint64) (func(int) error, *[]int) {
+		var accepted []int
+		return func(n int) error {
+			if uint64(n)+pages*ps > 206*ps {
+				return errors.New("refused")
+			}
+			accepted = append(accepted, n)
+			return nil
+		}, &accepted
+	}
+	for _, takes := range []uint64{0, 1, 9, measurePages - 1} {
+		ask, accepted := systemTakes(takes)
+		if got, want := measuredLimit(206*ps+5, ps, ask), (206-takes)*ps; got != want {
+			t.Errorf("the system takes %d pages: measured %d, want %d", takes, got, want)
+		}
+		if len(*accepted) != 1 {
+			t.Errorf("the system takes %d pages: %d pieces were locked, want 1", takes, len(*accepted))
+		}
+	}
+	// A system that refuses everything: the limit less the pages looked at.
+	never := func(int) error { return errors.New("refused") }
+	if got, want := measuredLimit(206*ps, ps, never), uint64((206-measurePages)*ps); got != want {
+		t.Errorf("everything refused: %d, want %d", got, want)
+	}
+	if got := measuredLimit(4*ps, ps, never); got != 0 {
+		t.Errorf("everything refused under a limit of four pages: %d, want 0", got)
+	}
+	// A limit too large to lock for a measurement is not asked about.
+	asked := 0
+	count := func(int) error { asked++; return nil }
+	if got, want := measuredLimit(measureUpTo+ps, ps, count), uint64(measureUpTo+ps-measurePages*ps); got != want || asked != 0 {
+		t.Errorf("a limit above %d: %d with %d questions, want %d with none", measureUpTo, got, asked, want)
+	}
+	if got := measuredLimit(0, ps, count); got != 0 {
+		t.Errorf("no limit at all: %d", got)
 	}
 }
 

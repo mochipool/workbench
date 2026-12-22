@@ -73,10 +73,13 @@ var acct struct {
 //   - the padded plaintext, which the seal framing rounds up to the next power
 //     of two of maxSecret+4 bytes, and the payload copied out of it (for 1 MiB
 //     that is 2 MiB and 1 MiB);
-//   - the reserve for pages memguard locks for itself (reservePages).
+//   - the reserve for pages memguard locks for itself (reservePages);
+//   - on macOS, the pages the system counts against the limit that this
+//     process did not lock (systemSharePages).
 //
 // With 4 KiB pages and maxSecret = 1 MiB that is 14 pages plus 3 MiB:
-// 3,203,072 bytes. With 64 KiB pages it is 4,063,232. The limit most systems
+// 3,203,072 bytes. With 64 KiB pages it is 4,063,232. On macOS, with 16 KiB
+// pages, it is 30 pages plus 3 MiB: 3,637,248. The limit most systems
 // grant an ordinary user is far above this (typically 8 MiB or more), but
 // containers and some service managers set it to 64 KiB, which is too little:
 // raise it (LimitMEMLOCK=, ulimit -l) or the store reports ErrMemoryLimit.
@@ -88,7 +91,40 @@ func MinimumBudget(maxSecret int) uint64 {
 	for framed < maxSecret+4 {
 		framed <<= 1
 	}
-	return (6+reservePages)*ps + pagesFor(framed) + pagesFor(maxSecret)
+	return (6+reservePages+systemSharePages)*ps + pagesFor(framed) + pagesFor(maxSecret)
+}
+
+// The share of the system is measured for limits up to measureUpTo, and looked
+// for within measurePages pages below the limit.
+const (
+	measureUpTo  = 64 << 20
+	measurePages = 64
+)
+
+// measuredLimit is how much of a limit of limit bytes the system will really
+// lock for this process: the largest whole number of pages, at most
+// measurePages below the limit, that ask accepts in one piece. A refusal costs
+// nothing, because a system checks its limit before it locks a page, and the
+// one acceptance locks that many bytes for a moment. So a limit above
+// measureUpTo is not measured: measurePages pages are taken off it, which is
+// little of that much. The same when every question is refused, since then
+// something other than this limit refuses, and each buffer's own question
+// (reserve) will say so.
+func measuredLimit(limit, ps uint64, ask func(int) error) uint64 {
+	limit -= limit % ps
+	unmeasured := uint64(0)
+	if limit > measurePages*ps {
+		unmeasured = limit - measurePages*ps
+	}
+	if limit > measureUpTo {
+		return unmeasured
+	}
+	for n := limit; n > unmeasured; n -= ps {
+		if ask(int(n)) == nil {
+			return n
+		}
+	}
+	return unmeasured
 }
 
 // Init reads RLIMIT_MEMLOCK, raises the soft limit to the hard limit, and
@@ -109,6 +145,7 @@ func initLocked() error {
 	acct.done = true
 	limit, unlimited, err := raiseMemlock()
 	if !unlimited {
+		limit = lockableLimit(limit)
 		reserve := uint64(reservePages * os.Getpagesize())
 		if limit > reserve {
 			limit -= reserve
