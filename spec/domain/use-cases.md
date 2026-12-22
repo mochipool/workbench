@@ -73,6 +73,7 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 
 | Use case | Specs | Requirements |
 | --- | --- | --- |
+| `AddToSnapshot` | [`Xparams`](../extensions/Xparams.md) | 5 |
 | `BuildCalidusRegistration` | [`15`](../upstream/scripts/15_calidusPoolKey.md) | 42 |
 | `CheckOperationalCertificate` | [`04e`](../upstream/scripts/04e_checkNodeOpCert.md) | 27 |
 | `CheckPoolOnChain` | [`05e`](../upstream/scripts/05e_checkPoolOnChain.md) | 9 |
@@ -87,15 +88,16 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | `ImportPoolWitness` | [`05d`](../upstream/scripts/05d_poolWitness.md) | 47 |
 | `InspectPoolWitnessCollection` | [`05d`](../upstream/scripts/05d_poolWitness.md) | 47 |
 | `IssueOperationalCertificate` | [`04d`](../upstream/scripts/04d_genNodeOpCert.md) | 44 |
+| `NewSnapshot` | [`Xparams`](../extensions/Xparams.md) | 5 |
 | `QueryCalidusKeys` | [`15`](../upstream/scripts/15_calidusPoolKey.md) | 42 |
 | `QueryOpCertCounter` | [`04e`](../upstream/scripts/04e_checkNodeOpCert.md) | 27 |
-| `QueryTxStatus` | [`Xconfirm`](../extensions/Xconfirm.md) | 47 |
+| `QueryTxStatus` | [`Xconfirm`](../extensions/Xconfirm.md) | 48 |
 | `RegisterPool` | [`05c`](../upstream/scripts/05c_regStakepoolCert.md) | 78 |
 | `RetirePool` | [`07b`](../upstream/scripts/07b_deregStakepoolCert.md) | 37 |
-| `SettlePendingRecords` | [`Xconfirm`](../extensions/Xconfirm.md) | 47 |
+| `SettlePendingRecords` | [`Xconfirm`](../extensions/Xconfirm.md) | 48 |
 | `SignPoolWitness` | [`05d`](../upstream/scripts/05d_poolWitness.md) | 47 |
 | `SignWithCalidusKey` | [`15`](../upstream/scripts/15_calidusPoolKey.md) | 42 |
-| `WaitForConfirmation` | [`Xconfirm`](../extensions/Xconfirm.md) | 47 |
+| `WaitForConfirmation` | [`Xconfirm`](../extensions/Xconfirm.md) | 48 |
 
 ## `governance`
 
@@ -232,4 +234,4 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | [`25a_genAction`](../upstream/scripts/25a_genAction.md) | Generate a governance action file | governance | 75 | draft |
 | [`25b_regAction`](../upstream/scripts/25b_regAction.md) | Submit governance actions | governance, transaction-construction | 71 | draft |
 
-Totals: 81 specs, 3294 requirements, 96 use cases.
+Totals: 82 specs, 3300 requirements, 98 use cases.

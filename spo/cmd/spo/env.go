@@ -365,7 +365,7 @@ func wireLight(env *cli.Env, o cli.WireOptions) error {
 		if err != nil {
 			return err
 		}
-		env.Params = lp
+		env.Params = hostedParameters{ProtocolParametersReader: lp, url: o.Preset.LightParametersURL}
 		env.Constitution, _ = any(lp).(ports.ConstitutionReader)
 		env.LastEnacted, _ = any(lp).(ports.LastEnactedReader)
 		env.Endpoints[string(lp.Source())] = o.Preset.LightParametersURL

@@ -35,8 +35,9 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 	return cli.Deps{
 		State:   places.ops(),
 		Version: version, Release: "none", Out: out, Err: errw, Terminal: term,
-		Toolchain: noToolchain{},
-		KeyWrap:   keyWrap,
+		Toolchain:      noToolchain{},
+		KeyWrap:        keyWrap,
+		ParametersFile: parametersFile,
 		Config: cli.ConfigOps{
 			Load:          loadConfig,
 			LoadMigrating: func(dir string) (cli.WorkspaceConfig, error) { return loadWith(config.LoadMigrating, dir) },

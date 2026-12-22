@@ -237,3 +237,17 @@ func EraFromLightDocument(raw json.RawMessage) (string, bool) {
 	}
 	return strings.ToLower(d.Meta.LastTip.Era), true
 }
+
+// MissingParameters names what shows that raw is not a protocol-parameters
+// document in cardano-cli's names, which the offline machine reads
+// (SPO-Ptransfer-OUT-002): the fee per byte, the name every such document has
+// and no other form (Ogmios') does. A transfer file holding another form
+// cannot be used.
+func MissingParameters(raw json.RawMessage) []string {
+	var d map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &d)
+	if v, ok := d["txFeePerByte"]; !ok || string(v) == "null" {
+		return []string{"txFeePerByte"}
+	}
+	return nil
+}
