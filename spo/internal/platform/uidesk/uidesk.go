@@ -53,7 +53,43 @@ type Peer struct {
 	// Show asks nobody. Lookup is Show with the handle, which asks the chain provider
 	// about the peer's address: a driver runs it only when the operator asks for it.
 	Show, Lookup, Write *Command
+	// Challenge asks the peer to prove its wallet; Revoke shuts the peer out. Both
+	// are opened as forms.
+	Challenge, Revoke *Command
 }
+
+// Msg is one line of the conversation with a peer: a text message either way, or
+// another thing that went or came, in words.
+type Msg struct {
+	ID   string // of the envelope
+	Peer string // Peer.ID
+	Mine bool   // this device sent it
+	At   time.Time
+	// Text is the text of a message, "" for another kind of thing and for a sent
+	// message whose text was not kept. Lines are separated by "\n".
+	Text string
+	// Title says what it is when there is no Text.
+	Title string
+	// State is one of the State words, for what this device sent; Status is the
+	// whole sentence of `spo outbox`.
+	State, Status string
+	Unread        bool
+	// Read marks a received message read. It is run only because the operator
+	// opened the conversation.
+	Read, Retry *Command
+}
+
+// The short states of a thing this device sent.
+const (
+	StateWaiting   = "waiting"
+	StateHeld      = "held"
+	StateDelivered = "delivered"
+	StateExpired   = "expired"
+	StateDeclined  = "declined"
+	StateWithdrawn = "withdrawn"
+	StateFile      = "in a file"
+	StateSent      = "sent, not acknowledged"
+)
 
 // Kinds of an inbox item.
 const (
@@ -112,7 +148,11 @@ type View struct {
 	Peers  []Peer
 	Inbox  []Item // what needs a decision first, then the unread, then the rest
 	Outbox []Out  // what waits first
-	At     time.Time
+	// Msgs are the conversations, oldest first.
+	Msgs []Msg
+	// InboxMore and OutboxMore count the lines that a list leaves out.
+	InboxMore, OutboxMore int
+	At                    time.Time
 }
 
 // Counts are the numbers of a status line.

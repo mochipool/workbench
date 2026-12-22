@@ -60,14 +60,27 @@ func (t ttyTerminal) Size() (int, int, bool) {
 	return int(ws.Col), int(ws.Row), true
 }
 
+// pager is a terminal that keeps everything printed and does not take a yes
+// until the operator had all of it on the screen: the review in the TUI. No
+// block can scroll away unread there, so the rows do not limit it.
+//
+// spec: SPO-Xmail-SEC-015
+type pager interface{ Pages() bool }
+
+const pagedRows = 1 << 20
+
 // geometry is the size the block is laid out for.
 func geometry(t Terminal) (cols, rows int) {
+	cols, rows = defaultCols, defaultRows
 	if s, ok := t.(sizer); ok {
 		if c, r, ok := s.Size(); ok && c > 0 && r > 0 {
-			return c, r
+			cols, rows = c, r
 		}
 	}
-	return defaultCols, defaultRows
+	if p, ok := t.(pager); ok && p.Pages() {
+		rows = pagedRows
+	}
+	return cols, rows
 }
 
 // summary is a laid-out block: every line fits the width it was built for, so

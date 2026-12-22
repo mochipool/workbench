@@ -149,6 +149,9 @@ type OutItem struct {
 	// TTL is the slot a signing request's transaction is valid until.
 	TTL      uint64 `json:"ttl,omitempty"`
 	Envelope []byte `json:"envelope"`
+	// Text is the text of a note this device wrote, so that the conversation can
+	// show it: the envelope is sealed for the recipient alone.
+	Text string `json:"text,omitempty"`
 	// Sent: handed to a transport. Delivered: done, nothing more to send.
 	// Over a file the two go together; over a network an item is Sent and
 	// not Delivered until the answer it asks for arrives (SPO-Xparty-INV-017).
