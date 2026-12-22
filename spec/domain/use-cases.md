@@ -15,20 +15,20 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | Use case | Specs | Requirements |
 | --- | --- | --- |
 | `BackupToSink` | [`Xbackup`](../extensions/Xbackup.md) | 68 |
-| `ConvertKeptKey` | [`Xcustody`](../extensions/Xcustody.md) | 105 |
+| `ConvertKeptKey` | [`Xcustody`](../extensions/Xcustody.md) | 109 |
 | `DiscoverSources` | [`Xmulti`](../extensions/Xmulti.md) | 55 |
 | `EnrolFactor` | [`Xunlock`](../extensions/Xunlock.md) | 115 |
-| `EnrollParty` | [`Xparty`](../extensions/Xparty.md) | 96 |
-| `ExportNodeKeys` | [`Xcustody`](../extensions/Xcustody.md) | 105 |
-| `ExportWorkspace` | [`Xcustody`](../extensions/Xcustody.md) | 105 |
-| `ImportSigningResponse` | [`Xparty`](../extensions/Xparty.md) | 96 |
+| `EnrollParty` | [`Xparty`](../extensions/Xparty.md) | 97 |
+| `ExportNodeKeys` | [`Xcustody`](../extensions/Xcustody.md) | 109 |
+| `ExportWorkspace` | [`Xcustody`](../extensions/Xcustody.md) | 109 |
+| `ImportSigningResponse` | [`Xparty`](../extensions/Xparty.md) | 97 |
 | `ImportWorkspace` | [`Pfiles`](../upstream/patterns/Pfiles.md), [`Xmulti`](../extensions/Xmulti.md) | 106 |
 | `ProtectSigningKey` | [`01protectKey`](../upstream/scripts/01_protectKey.md) | 29 |
-| `RequestSignatures` | [`Xparty`](../extensions/Xparty.md) | 96 |
+| `RequestSignatures` | [`Xparty`](../extensions/Xparty.md) | 97 |
 | `RestoreFromSink` | [`Xbackup`](../extensions/Xbackup.md) | 68 |
-| `ReviewSigningRequest` | [`Xparty`](../extensions/Xparty.md) | 96 |
-| `RevokeParty` | [`Xparty`](../extensions/Xparty.md) | 96 |
-| `RotateParty` | [`Xparty`](../extensions/Xparty.md) | 96 |
+| `ReviewSigningRequest` | [`Xparty`](../extensions/Xparty.md) | 97 |
+| `RevokeParty` | [`Xparty`](../extensions/Xparty.md) | 97 |
+| `RotateParty` | [`Xparty`](../extensions/Xparty.md) | 97 |
 | `SealKey` | [`Pfiles`](../upstream/patterns/Pfiles.md) | 51 |
 | `SnapshotWorkspace` | [`Xsnapshot`](../extensions/Xsnapshot.md) | 18 |
 | `StoreArtefact` | [`Pfiles`](../upstream/patterns/Pfiles.md) | 51 |
@@ -150,7 +150,7 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | --- | --- | --- |
 | `BuildCatalystRegistration` | [`09a`](../upstream/scripts/09a_catalystVote.md) | 48 |
 | `BuildPollAnswer` | [`13a`](../upstream/scripts/13a_spoPoll.md) | 17 |
-| `ExportVotingKeyQr` | [`09a`](../upstream/scripts/09a_catalystVote.md), [`Xcustody`](../extensions/Xcustody.md) | 153 |
+| `ExportVotingKeyQr` | [`09a`](../upstream/scripts/09a_catalystVote.md), [`Xcustody`](../extensions/Xcustody.md) | 157 |
 | `GenerateVotingKey` | [`09a`](../upstream/scripts/09a_catalystVote.md) | 48 |
 | `QueryCatalystVotingPower` | [`09a`](../upstream/scripts/09a_catalystVote.md) | 48 |
 | `SubmitPollAnswer` | [`13b`](../upstream/scripts/13b_sendSpoPoll.md) | 29 |
@@ -232,4 +232,4 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | [`25a_genAction`](../upstream/scripts/25a_genAction.md) | Generate a governance action file | governance | 75 | draft |
 | [`25b_regAction`](../upstream/scripts/25b_regAction.md) | Submit governance actions | governance, transaction-construction | 71 | draft |
 
-Totals: 81 specs, 3262 requirements, 96 use cases.
+Totals: 81 specs, 3270 requirements, 96 use cases.

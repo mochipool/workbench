@@ -201,3 +201,65 @@ func changedCard(t *testing.T, from, to string) string {
 	}
 	return to
 }
+
+// J1-2 and J1-3: one command lists the names, and a name is taken with or
+// without the suffix of an account. Two accounts cannot be told apart only by a
+// suffix: the second is refused when it is made.
+//
+// spec: SPO-Xcustody-IF-013, SPO-Xcustody-IF-014
+func TestJourney01ListAndShortNames(t *testing.T) {
+	standIns(t)
+	o := newOperator(t, "alice", "offline")
+	mustHave(t, o.do("list"), "wallets          -", "pools            -", "parties          -")
+	pay, stake := o.wallet("apay")
+	o.identity()
+	o.do("wallet", "new", "bare")
+	out := o.do("list")
+	mustHave(t, out, "wallets          apay, bare", "stake accounts   apay")
+	for _, secret := range []string{pay, stake, "addr_test", "stake_test", "ed25519", "PaymentSigningKey"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("list prints %q:\n%s", secret, out)
+		}
+	}
+	for _, key := range []string{"apay", "apay.payment", "apay.staking", "bare", "bare.payment"} {
+		o.do("party", "bind", "--key", key)
+	}
+	mustHave(t, o.do("party", "bind", "--key", "apay.staking"), "Bound this device")
+	dir := t.TempDir()
+	for i, key := range []string{"apay", "apay.staking"} {
+		mustHave(t, o.do("stake", "export-key", key, filepath.Join(dir, string(rune('a'+i)))), stake)
+	}
+	// the names that could mean two things do not come to exist
+	for _, args := range [][]string{{"wallet", "new", "apay"}, {"wallet", "new", "apay.payment"}, {"wallet", "new", "bare", "--stake"}} {
+		o.refused("already exist", args...)
+	}
+	mustHave(t, o.do("wallet", "rename", "apay.payment", "apay2.staking"), "now named")
+	mustHave(t, o.do("list"), "wallets          apay2, bare")
+}
+
+// J10-1: `spo lost` prints the steps for this workspace with its names, and
+// changes nothing.
+//
+// spec: SPO-Xcustody-IF-015
+func TestJourney10LostPrintsTheSteps(t *testing.T) {
+	standIns(t)
+	ps := newPeers(t, privateDERP(t), "alice", "bob")
+	alice, bob := ps[0], ps[1]
+	alice.wallet("apay")
+	alice.identity()
+	bob.identity()
+	alice.do("party", "bind", "--key", "apay")
+	mustHave(t, alice.do("lost"), "changes nothing", "spo workspace rotate --policy standard", "spo party proof revoke --key apay", "spo wallet send apay NEWWALLET ALLFUNDS", "NOTHING can be recovered")
+	meet(alice, bob, "--role", "signer")
+	before := alice.do("store", "verify")
+	out := alice.do("lost")
+	mustHave(t, out, "Phone your peers first: bob.", "spo party revoke NAME", "spo party rotate --link", "store restore BACKUPFILE")
+	mustHave(t, alice.do("lost", "--peer", "bob"), "spo party revoke bob", "spo party enroll THEIR.card --as NEWNAME --role signer", "THEIR keys were on that device")
+	alice.refused(`no party named "carol"; enrolled: bob`, "lost", "--peer", "carol")
+	if after := alice.do("store", "verify"); after != before {
+		t.Errorf("lost changed the workspace:\n%s\n%s", before, after)
+	}
+	mustHave(t, alice.do("party", "list"), "bob  active")
+	alice.answer([]string{"y"}, "party", "revoke", "bob")
+	alice.refused("bob is revoked already", "lost", "--peer", "bob")
+}

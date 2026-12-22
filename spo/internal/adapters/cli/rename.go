@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -33,7 +34,7 @@ func (a *app) renameCommand(kind identity.OwnerKind, noun string) *cobra.Command
 			}
 			defer s.closeInto(&err)
 			if err = s.Anchored.Update(ctx, func(w ports.Writer) error {
-				return labels.Rename(w, kind, args[0], args[1])
+				return labels.Rename(w, kind, ownerWord(kind, args[0]), ownerWord(kind, args[1]))
 			}); err != nil {
 				return fmt.Errorf("rename %s %s: %w", noun, args[0], err)
 			}
@@ -70,7 +71,7 @@ func (a *app) mergeCommand(kind identity.OwnerKind, noun string) *cobra.Command 
 				return fmt.Errorf("merge is not available in this build")
 			}
 			if as == "" {
-				as = args[0]
+				as = ownerWord(kind, args[0])
 			}
 			ctx := cmd.Context()
 			src, err := a.d.OpenUpstreamSource(from)
@@ -98,7 +99,7 @@ func (a *app) mergeCommand(kind identity.OwnerKind, noun string) *cobra.Command 
 				return err
 			}
 			defer s.closeInto(&err)
-			if err = s.Anchored.Update(ctx, func(w ports.Writer) error { return labels.Merge(w, kind, args[0], other) }); err != nil {
+			if err = s.Anchored.Update(ctx, func(w ports.Writer) error { return labels.Merge(w, kind, ownerWord(kind, args[0]), other) }); err != nil {
 				return fmt.Errorf("merge %s %s: %w", noun, args[0], err)
 			}
 			fmt.Fprintf(a.d.Out, "The %s %s now also stands for the anchor %s of %q in %s.\n", noun, args[0], other.Anchor, as, from)
@@ -108,4 +109,19 @@ func (a *app) mergeCommand(kind identity.OwnerKind, noun string) *cobra.Command 
 	cmd.Flags().StringVar(&from, "from", "", "the upstream directory that holds the other "+noun)
 	cmd.Flags().StringVar(&as, "as", "", "the name of the other "+noun+" in the directory (default: <name>)")
 	return cmd
+}
+
+// ownerWord takes the name of a wallet with or without the suffix of one of its
+// accounts: `apay`, `apay.payment` and `apay.staking` name one wallet.
+//
+// spec: SPO-Xcustody-IF-014
+func ownerWord(kind identity.OwnerKind, name string) string {
+	if kind == identity.OwnerWallet {
+		for _, suffix := range []string{".payment", ".staking"} {
+			if stem, ok := strings.CutSuffix(name, suffix); ok && stem != "" {
+				return stem
+			}
+		}
+	}
+	return name
 }

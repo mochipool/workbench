@@ -76,6 +76,8 @@ var layoutRefusedCommands = []string{
 	"inbox", "inbox delete", "inbox import", "inbox list", "inbox read",
 	"init",
 	"key convert",
+	"list",
+	"lost",
 	"message",
 	"mode set",
 	"node export",

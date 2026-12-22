@@ -124,7 +124,7 @@ var stateAccessTable = func() map[string]string {
 			"workspace slot list", "workspace policy show", "workspace checkpoint-key show",
 			"address", "stake status", "pool status", "drep status", "committee status", "tx status",
 			"pool opcert counter", "pool opcert check", "pool descriptor show", "pool metadata show", "pool calidus status",
-			"asset show", "stake export-key", "poll show", "vote tally", "party list", "party events", "party hold list", "inbox", "inbox list",
+			"asset show", "stake export-key", "poll show", "vote tally", "party list", "party events", "party hold list", "inbox", "inbox list", "list", "lost",
 			"desk",
 		},
 		StateRefused: {"init", "store restore", "store convert", "workspace migrate"},
