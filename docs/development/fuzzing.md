@@ -50,8 +50,8 @@ Packages are under `spo/internal/`.
 | `FuzzParse` (platform/tomlsubset) | `Parse` | a document or an error | 31s | 247k | none |
 | `FuzzParseConfig` (adapters/config) | `config.Parse` | returns | 30s | 209k | none |
 | `FuzzParseBundle` (domain/transfer) | offline transfer file `Parse` | the written form reads back to itself | 30s | 156k | none |
-| `FuzzCheckLimits` (domain/transfer) | the bounds of the transfer file | agrees with a JSON decoder on depth and entries | FZ1 | FZ2 | none |
-| `FuzzCarriedWitness` (app/airgap) | a witness file attached to the transfer file | "signed" only with a signature that verifies over the transaction shown | FZ3 | FZ4 | none |
+| `FuzzCheckLimits` (domain/transfer) | the bounds of the transfer file | agrees with a JSON decoder on depth and entries | 46s | 188k | none |
+| `FuzzCarriedWitness` (app/airgap) | a witness file attached to the transfer file | "signed" only with a signature that verifies over the transaction shown | 46s | 279k | none |
 | `FuzzNothingActiveSurvives` (platform/textsafe) | `Text`, `Quote` | only visible runes; `Quote` is one word | 31s | 86k | none |
 | `FuzzCleanAndWrap` (adapters/tui) | `Clean`, `CleanLine`, `wrap`, `wrapUnder`, `wrapWords` | no control or format runes; rows fit; continuation rows are set in | 30s | 60k | none |
 | `FuzzPeerText` (adapters/cli) | `printNote`, `preview`, `shown`, `safeText`, `SafeMessage`, `layout` | every note row has the bar; no active runes | 31s | 18k | none |

@@ -2099,6 +2099,52 @@ Start a new transfer file from the chain's protocol parameters
 - `--transfer-file string`: offline transfer file (default: offlineTransfer.json in the workspace directory)
 - `--yes`: replace a file that holds queued transactions or files without asking
 
+#### `spo offline witness`
+
+Signing requests inside the transfer file: add, list, sign, import
+
+#### `spo offline witness add <name> [slot...] [--transfer-file PATH]`
+
+Put the open signatures of a transaction into the transfer file
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file (default: offlineTransfer.json in the workspace directory)
+
+#### `spo offline witness import [name...] [--overwrite] [--transfer-file PATH]`
+
+Take the signed requests of the transfer file into their transactions
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--overwrite`: replace a signature that a slot already holds
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file (default: offlineTransfer.json in the workspace directory)
+
+#### `spo offline witness list [--transfer-file PATH]`
+
+List the signing requests in the transfer file and which are signed
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file (default: offlineTransfer.json in the workspace directory)
+
+#### `spo offline witness sign [request] --key NAME [--transfer-file PATH]`
+
+Sign a request in the transfer file, after reading what it does
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--key string`: the stored staking key that signs (NAME or NAME.staking), POOL.node for the cold key of a pool, or the name of the paying key
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file (default: offlineTransfer.json in the workspace directory)
+
 #### `spo outbox`
 
 What you sent your peers, and whether they have it
