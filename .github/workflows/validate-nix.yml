@@ -82,14 +82,6 @@ jobs:
         run: |
           nix build --accept-flake-config --no-link -L .#checks.${{ matrix.system }}.spo-cross
 
-      # Needs the vulnerability database, so it cannot be a sandboxed check.
-      - name: govulncheck (spo)
-        if: matrix.system == 'x86_64-linux'
-        working-directory: spo
-        run: |
-          nix shell --accept-flake-config --inputs-from .. nixpkgs-go#go nixpkgs-go#govulncheck \
-            --command govulncheck ./...
-
       - name: Build binary tools and scripts
         run: |
           nix build --accept-flake-config --no-link -L \
@@ -106,6 +98,17 @@ jobs:
             .#packages.${{ matrix.system }}.cardano-signer \
             .#packages.${{ matrix.system }}.trezorctl \
             --command sh -c 'cardano-hw-cli version && cardano-signer version && trezorctl --version'
+
+      # Needs the vulnerability database, so it cannot be a sandboxed check. It is
+      # the last step: an advisory against the Go release that nixpkgs-go pins
+      # fails it until nixpkgs has the next release, and the steps above should
+      # still say what they find meanwhile.
+      - name: govulncheck (spo)
+        if: matrix.system == 'x86_64-linux'
+        working-directory: spo
+        run: |
+          nix shell --accept-flake-config --inputs-from .. nixpkgs-go#go nixpkgs-go#govulncheck \
+            --command govulncheck ./...
 
   # Full devShell validation. Runs only on systems where the IOG binary
   # cache carries native cardano-node/cardano-cli builds; aarch64-linux is

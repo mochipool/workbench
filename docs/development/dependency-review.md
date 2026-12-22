@@ -80,7 +80,7 @@ Taken, with `tailscale.com` v1.105.0-pre. What changes for security:
 * **DERP over a websocket.** When the DERP upgrade is refused (an HTTP proxy that intercepts TLS), the client retries inside a websocket. This links `coder/websocket`.
 * NAT traversal is a feature of its own now; the release tags keep it.
 
-It needs Go 1.27.4. **The flake's `nixpkgs-go` lock still has Go 1.27.3** and could not be updated from the environment the work was done in (GitHub access to `NixOS/nixpkgs` is refused there), so a Nix build of `spo` fails until someone runs `nix flake update nixpkgs-go` and checks that the new revision has Go 1.27.4 or later.
+It needs Go 1.27.4, which is what the flake's `nixpkgs-go` lock has. *2026-12-22:* Go 1.27.5 fixes six standard-library advisories that `govulncheck` reports for `spo`, and no nixpkgs branch has it yet; [owner-decisions.md](./owner-decisions.md) has the row.
 
 ## gouroboros and bursa
 
