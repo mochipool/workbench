@@ -1,6 +1,6 @@
 # n2c: the node-to-client chain adapter
 
-Upstream's "online" mode without cardano-cli. The package talks the Ouroboros node-to-client mini-protocols (local-state-query, local-tx-submission, local-tx-monitor) through `gouroboros` v0.219.0 to a cardano-node UNIX socket, or to that socket forwarded over TCP. It is the third adapter of [ADR 0006](../../../../../docs/explanation/adr/0006-chain-access-providers.md) and follows [ADR 0008](../../../../../docs/explanation/adr/0008-capability-typed-ports.md): it implements the narrow reader ports below and nothing else.
+Upstream's "online" mode without cardano-cli. The package talks the Ouroboros node-to-client mini-protocols (local-state-query, local-tx-submission, local-tx-monitor) through `gouroboros` v0.227.3 to a cardano-node UNIX socket, or to that socket forwarded over TCP. It is the third adapter of [ADR 0006](../../../../../docs/explanation/adr/0006-chain-access-providers.md) and follows [ADR 0008](../../../../../docs/explanation/adr/0008-capability-typed-ports.md): it implements the narrow reader ports below and nothing else.
 
 ## Use
 

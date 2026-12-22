@@ -34,6 +34,7 @@ func randHash(rng *rand.Rand) (h [28]byte) {
 	return h
 }
 
+// spec: SPO-Xledger-INV-940
 func TestBech32AgainstGouroboros(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	refused := 0
@@ -92,6 +93,7 @@ func TestBech32AgainstGouroboros(t *testing.T) {
 	}
 }
 
+// spec: SPO-Xledger-INV-940
 func TestIDsAgainstGouroboros(t *testing.T) {
 	rng := rand.New(rand.NewPCG(3, 4))
 	for i := range 300 {
@@ -150,6 +152,7 @@ func randScript(rng *rand.Rand, depth int) nativescript.Script {
 	return s
 }
 
+// spec: SPO-Xledger-INV-940
 func TestNativeScriptsAgainstGouroboros(t *testing.T) {
 	rng := rand.New(rand.NewPCG(5, 6))
 	both, stricter := 0, 0
@@ -202,6 +205,7 @@ func TestNativeScriptsAgainstGouroboros(t *testing.T) {
 	t.Logf("%d scripts read by both alike, %d by gouroboros only", both, stricter)
 }
 
+// spec: SPO-Xledger-INV-940
 func TestCOSEAgainstBursa(t *testing.T) {
 	rng := rand.New(rand.NewPCG(7, 8))
 	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32))
@@ -254,6 +258,7 @@ func TestCOSEAgainstBursa(t *testing.T) {
 	}
 }
 
+// spec: SPO-Xledger-INV-940
 func TestOpCertAgainstBursa(t *testing.T) {
 	rng := rand.New(rand.NewPCG(9, 10))
 	both, stricter := 0, 0

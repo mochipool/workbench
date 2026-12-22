@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mochipool/workbench/spo/internal/domain/governance"
 )
 
 // goldenEnvelopes are the text envelopes of the golden record with this type.
@@ -138,6 +140,7 @@ func hostile(t *testing.T, typ string, again func(envelope []byte) (cbor []byte,
 	t.Logf("%d files, %d of %d mutations accepted, each written back byte for byte", files, accepted, tried)
 }
 
+// spec: SPO-Xledger-PRE-940
 func TestHostileCertificates(t *testing.T) {
 	hostile(t, certEnvelopeType, func(env []byte) ([]byte, bool, error) {
 		c, err := Ledger{}.DecodeCertificate(env)
@@ -149,6 +152,7 @@ func TestHostileCertificates(t *testing.T) {
 	})
 }
 
+// spec: SPO-Xledger-PRE-940
 func TestHostilePoolCertificates(t *testing.T) {
 	hostile(t, certEnvelopeType, func(env []byte) ([]byte, bool, error) {
 		c, err := Ledger{}.DecodePoolCertificate(env)
@@ -164,6 +168,7 @@ func TestHostilePoolCertificates(t *testing.T) {
 	})
 }
 
+// spec: SPO-Xledger-PRE-940
 func TestHostileVotes(t *testing.T) {
 	hostile(t, voteEnvelopeType, func(env []byte) ([]byte, bool, error) {
 		f, err := Ledger{}.DecodeVoteFile(env)
@@ -177,6 +182,8 @@ func TestHostileVotes(t *testing.T) {
 
 // The index of an action was cut to 32 bits: 2^32+5 was shown as 5. The ledger
 // holds 16 bits.
+//
+// spec: SPO-Xledger-PRE-941
 func TestVoteOnAnActionIndexTheLedgerDoesNotHold(t *testing.T) {
 	head := "a1" + "8202" + "581c" + strings.Repeat("11", 28) + "a1" + "825820" + strings.Repeat("22", 32)
 	for index, ok := range map[string]bool{"05": true, "19ffff": true, "1a00010000": false, "1b0000000100000005": false} {
@@ -204,6 +211,7 @@ func voteEnv(t *testing.T, cborHex string) []byte {
 	return env
 }
 
+// spec: SPO-Xledger-PRE-940
 func TestHostileActions(t *testing.T) {
 	hostile(t, actionEnvelopeType, func(env []byte) ([]byte, bool, error) {
 		f, err := Ledger{}.DecodeActionFile(env)
@@ -213,4 +221,39 @@ func TestHostileActions(t *testing.T) {
 		b, err := encodeAction(f.Action)
 		return b, true, err
 	})
+}
+
+// The Conway ledger reads major versions up to 12. A file that names 13 is the
+// one for 12 with that byte changed.
+//
+// spec: SPO-Xledger-PRE-942
+func TestHardForkAboveWhatTheLedgerReads(t *testing.T) {
+	a := goldenActionCases()["hard-fork-first"]
+	a.Version = governance.Version{Major: 12}
+	raw, err := encodeAction(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := func(b []byte) error {
+		env, err := textEnvelope(actionEnvelopeType, "", hex.EncodeToString(b), "    ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = Ledger{}.DecodeActionFile(env)
+		return err
+	}
+	if err := file(raw); err != nil {
+		t.Fatal(err)
+	}
+	version := []byte{0x82, 12, 0}
+	if bytes.Count(raw, version) != 1 {
+		t.Fatalf("%x", raw)
+	}
+	if err := file(bytes.Replace(raw, version, []byte{0x82, 13, 0}, 1)); err == nil {
+		t.Error("a file for major version 13 was read")
+	}
+	a.Version.Major = 13
+	if _, err := encodeAction(a); err == nil {
+		t.Error("an action for major version 13 was built")
+	}
 }

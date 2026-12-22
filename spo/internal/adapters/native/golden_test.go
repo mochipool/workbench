@@ -108,6 +108,7 @@ func goldenAddr(t *testing.T, network uint8, pay byte, stk *byte) chain.Address 
 // integers at every width of a CBOR head and at the ends of the ledger's types.
 var goldenInts = []uint64{0, 1, 23, 24, 255, 256, 65535, 65536, 1<<32 - 1, 1 << 32, 45_000_000_000_000_000, 1<<63 - 1, 1 << 63, 1<<64 - 1}
 
+// spec: SPO-Xledger-INV-941
 func TestGoldenEncodings(t *testing.T) {
 	g := &golden{t: t, seen: map[string]bool{}}
 	goldenAddresses(t, g)

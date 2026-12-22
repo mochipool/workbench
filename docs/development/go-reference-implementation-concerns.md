@@ -312,6 +312,10 @@ The names `relaybind`, `relaywallet`, `relaypeer`, `relaybinding` and `relayself
 | Id | Severity | Concern | Done when |
 | --- | --- | --- | --- |
 | BLK1 | major | **An IPv4 pool relay was published reversed.** `spo` copied the byte order of the pinned cardano-cli 11.2.3.0, whose own release is built on cardano-ledger-binary 1.9.0.0; that version (and 1.10.0.0) swaps the four bytes, and nodes do not. A pool registered with an IPv4 relay by an earlier `spo`, or by the Bash workbench with that cardano-cli, announces 7.113.0.203 for 203.0.113.7. | **Writer and readers corrected (2026-12-22)**, and confirmed on a local cardano-node 11.1.3: it stores 203.0.113.7 from our certificate. Open: the cardano-cli pinned in `flake.nix` still writes the reversed form (take the one of the cardano-node 11.1.3 release), and an operator who registered an IPv4 relay must check it and register again. |
+| BLK2 | closed | **A vote file could show another action than it carries.** The index of the action was cut to 32 bits (4294967301 was shown as 5), and longer forms of an integer passed. | Closed: an index above 65535 and any file that is not in canonical form are refused (SPO-Xledger-PRE-940, PRE-941; `TestVoteOnAnActionIndexTheLedgerDoesNotHold`, `TestHostileVotes`). |
+| BLK3 | minor | **The transaction body is still encoded by hand**, with metadata, the script data hash and the votes and proposals inside a body. | The remaining phase of ADR 0019. |
+| BLK4 | minor | **A cost-model value between 2^62 and 2^63 is accepted when a parameter file is read, and refused later when the action is built.** Nothing wrong is written; the message comes late. | The reader refuses it. |
+| BLK5 | minor | **A certificate file with more than 23 pool owners written by cardano-cli is refused**, because cardano-cli gives that set an indefinite length. | Accepted: no such pool is known, and `spo` can write the certificate itself. |
 
 ## Removed: stage 4 relay and mailbox (ADR 0013), history
 

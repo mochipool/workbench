@@ -60,6 +60,7 @@ The rules are tests on the import graph and the source, so a change that breaks 
 | --- | --- |
 | The layers above | `TestLayering`, `TestUseCasesDoNotImportOS` |
 | A library has one home: `os/exec` in `platform/execx`, SQLite in `sqlitestore`, Blink Labs in `native`, guarded memory in `platform/secret`, the TUI library in `tui` | `TestConfinedImports` |
+| Cardano encodings written by hand are a counted list that only shrinks ([ADR 0019](./adr/0019-cardano-primitives-from-blink-labs.md)) | `TestCardanoEncodingsAreNotWrittenByHand` |
 | Only the tunnel adapter reaches tailcat, tailscale.com, gVisor and WireGuard | `TestTunnelLibrariesHaveTwoImporters`, `TestTunnelAdapterDirectImportsAreAllowListed` |
 | What carries envelopes cannot open them | `TestTransportPackagesReachNothingThatCouldOpenAnEnvelope` |
 | Mail and the peer link import a listed set of packages; held mail passes one place | `TestMailImports`, `TestPeerLinkImports`, `TestHeldMailGoesThroughOnePlace` |
