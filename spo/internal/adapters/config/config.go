@@ -415,8 +415,8 @@ type Config struct {
 var ErrUntrustedFile = errors.New("spo.toml cannot name a Vault or KMS backend")
 
 // ErrPlatformUnchecked is the reason of an untrusted file that this platform
-// cannot check at all (no Unix owner, or an access control list the standard
-// library cannot read). Such a file names no backend, but its rewrite is not
+// cannot check at all (no Unix owner, or, on the BSDs, an access control list
+// nothing here reads). Such a file names no backend, but its rewrite is not
 // refused: the new file is just as unchecked here, so a save trusts nothing.
 var ErrPlatformUnchecked = errors.New("this platform cannot check who can change the file")
 

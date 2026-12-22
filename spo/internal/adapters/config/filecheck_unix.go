@@ -17,13 +17,18 @@ import (
 // processUID is the owner spo.toml must have to name a backend (a test's seam).
 var processUID = os.Getuid
 
-// modeBitsBoundAccess is true where the mode bits bound who can write a file.
-// On Linux a POSIX access control list cannot grant more than the group bits
-// show (they are its mask), so the mode check is sound. On macOS and the BSDs
-// an extended (NFSv4-style) access list can let another user write a file
-// whose mode says 0600, and the standard library cannot read it: there every
-// file is untrusted for a backend (SPO-Xunlock-PRE-050). A test's seam.
-var modeBitsBoundAccess = runtime.GOOS == "linux"
+// beyondModeBits checks what the mode bits do not show of the open file and its
+// open directory: an access control list that lets another user write
+// (SPO-Xunlock-PRE-050). Linux has nothing of the kind, macOS reads the lists,
+// and on the BSDs, where nothing here reads them, every file is refused. A
+// test's seam.
+var beyondModeBits = beyondModeBitsOfThisSystem
+
+// unreadAccessLists is the refusal of a platform whose access control lists
+// are not read.
+func unreadAccessLists() error {
+	return fmt.Errorf("cannot be trusted here: %w. Vault and KMS unlock and [store] location are not supported on the BSDs (this is %s): an access control list can let another user write a file whatever its mode says, and this tool does not read it there", ErrPlatformUnchecked, runtime.GOOS)
+}
 
 // readFile reads spo.toml of dir and decides whether it may name a Vault or KMS
 // backend on what was read (SPO-Xunlock-PRE-050). The workspace directory is
@@ -84,8 +89,8 @@ func readFile(dir string) (data []byte, untrusted error, err error) {
 	if untrusted == nil {
 		untrusted = directoryCheck(d, dir)
 	}
-	if untrusted == nil && !modeBitsBoundAccess {
-		untrusted = fmt.Errorf("cannot be trusted here: %w. Vault and KMS unlock are not supported on macOS and the BSDs (this is %s): an access control list can let another user write a file whatever its mode says, and this tool cannot read it", ErrPlatformUnchecked, runtime.GOOS)
+	if untrusted == nil {
+		untrusted = beyondModeBits(f, d, dir)
 	}
 	data, err = readAll(f, p)
 	if err != nil {
@@ -100,7 +105,7 @@ func readFile(dir string) (data []byte, untrusted error, err error) {
 // untrustedErr is the refusal: the file, the reason and the remedy.
 func untrustedErr(p string, why error) error {
 	if errors.Is(why, ErrPlatformUnchecked) {
-		return fmt.Errorf("%w: %s %w; use --unlock passphrase or fido2 on this machine, or the backend from a Linux machine", ErrUntrustedFile, p, why)
+		return fmt.Errorf("%w: %s %w; use --unlock passphrase or fido2 on this machine, or the backend from a Linux or macOS machine, and name a location with --store or SPO_STORE", ErrUntrustedFile, p, why)
 	}
 	return fmt.Errorf("%w: %s %w. Inspect it (above all [vault] and [kms]: they decide where a Vault token or an AWS identity goes), then recreate it: write a new file in the workspace directory, owned by you and writable by you only (mode 0600), and rename it over %s; keep the workspace directory yours and closed to group and others (chmod 700 or 755). chmod 600 alone does not undo a link, a second name or another owner", ErrUntrustedFile, p, why, p)
 }
