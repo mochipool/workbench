@@ -85,10 +85,7 @@ func (c Chain) Slot(ctx context.Context, now time.Time) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if g.SlotLength <= 0 || now.Before(g.SystemStart) {
-		return 0, nil
-	}
-	return uint64(now.Sub(g.SystemStart) / g.SlotLength), nil
+	return g.SlotAt(now)
 }
 
 // slotTimer fetches the genesis once and returns the function that turns a
@@ -101,20 +98,14 @@ func (c Chain) slotTimer(ctx context.Context) func(uint64) (time.Time, error) {
 	}
 	g, err := c.Genesis.Genesis(ctx)
 	return func(slot uint64) (time.Time, error) {
-		switch {
-		case err != nil:
+		if err != nil {
 			return time.Time{}, err
-		case g.SlotLength <= 0:
-			return time.Time{}, errors.New("the genesis has no slot length")
-		case slot > uint64((1<<62)/g.SlotLength):
-			return time.Time{}, errors.New("the slot is beyond any time")
 		}
-		return g.SystemStart.Add(time.Duration(slot) * g.SlotLength), nil
+		return g.SlotTime(slot)
 	}
 }
 
-// SlotTime is the wall-clock time at the start of a slot, measured from the
-// genesis' system start at its slot length.
+// SlotTime is the wall-clock time at the start of a slot (chain.Genesis.SlotTime).
 func (c Chain) SlotTime(ctx context.Context, slot uint64) (time.Time, error) {
 	if c.Genesis == nil {
 		return time.Time{}, ErrNoChainTime
@@ -123,13 +114,7 @@ func (c Chain) SlotTime(ctx context.Context, slot uint64) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	if g.SlotLength <= 0 {
-		return time.Time{}, errors.New("the genesis has no slot length")
-	}
-	if slot > uint64((1<<62)/g.SlotLength) {
-		return time.Time{}, errors.New("the slot is beyond any time")
-	}
-	return g.SystemStart.Add(time.Duration(slot) * g.SlotLength), nil
+	return g.SlotTime(slot)
 }
 
 // Transport says how envelopes leave: the sender and what it is. The cold-key
