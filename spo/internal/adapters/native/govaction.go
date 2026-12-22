@@ -253,7 +253,7 @@ func sameAction(a, b governance.Action) bool {
 	return e1 == nil && e2 == nil && bytes.Equal(ra, rb)
 }
 
-func stakeAddressOf(raw []byte) (chain.StakeAddress, governance.Credential, error) {
+func oldStakeAddressOf(raw []byte) (chain.StakeAddress, governance.Credential, error) {
 	if len(raw) != 29 {
 		return "", governance.Credential{}, errors.New("a reward account is 29 bytes")
 	}
@@ -313,7 +313,7 @@ func (Ledger) DecodeActionFile(envelope []byte) (ports.ActionFile, error) {
 	}
 	var a governance.Action
 	a.Deposit = chain.Lovelace(it.arr[0].u)
-	if a.Return, a.ReturnKey, err = stakeAddressOf(it.arr[1].b); err != nil {
+	if a.Return, a.ReturnKey, err = oldStakeAddressOf(it.arr[1].b); err != nil {
 		return bad(err.Error())
 	}
 	anc := it.arr[3]
@@ -397,7 +397,7 @@ func (Ledger) DecodeActionFile(envelope []byte) (ports.ActionFile, error) {
 		if ok {
 			seenAcct := map[string]bool{}
 			for i, k := range g[1].keys {
-				addr, key, err := stakeAddressOf(k.b)
+				addr, key, err := oldStakeAddressOf(k.b)
 				if k.major != 2 || err != nil || g[1].vals[i].major != 0 {
 					ok = false
 					break

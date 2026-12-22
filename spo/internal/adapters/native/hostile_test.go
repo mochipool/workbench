@@ -1,0 +1,150 @@
+package native
+
+import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"maps"
+	"math/rand/v2"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// goldenEnvelopes are the text envelopes of the golden record with this type.
+func goldenEnvelopes(t *testing.T, typ string) map[string][]byte {
+	t.Helper()
+	b, err := os.ReadFile("testdata/golden/encodings.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]byte{}
+	for _, l := range strings.Split(string(b), "\n") {
+		at := strings.Index(l, "{")
+		if at < 0 {
+			continue
+		}
+		var e struct{ Type, CborHex string }
+		env := []byte(strings.ReplaceAll(l[at:], `\n`, " "))
+		if json.Unmarshal(env, &e) != nil || e.Type != typ || e.CborHex == "" {
+			continue
+		}
+		raw, err := hex.DecodeString(e.CborHex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[strings.TrimSpace(l[:at])] = raw
+	}
+	if len(out) == 0 {
+		t.Fatalf("no golden record of the type %q", typ)
+	}
+	return out
+}
+
+// mutations are the encodings a careless or hostile tool could write for raw:
+// trailing bytes, every head in a longer form, every array and map with an
+// indefinite length, every truncation, and random changes of one to three bytes.
+func mutations(raw []byte, rng *rand.Rand) [][]byte {
+	out := [][]byte{append(bytes.Clone(raw), 0), append(bytes.Clone(raw), raw...)}
+	var heads func(at int) int
+	heads = func(at int) int {
+		if raw[at] == 0x9f { // a cost model
+			for at++; raw[at] != 0xff; {
+				at = heads(at)
+			}
+			return at + 1
+		}
+		major, arg, n, err := ghead(raw[at:])
+		if err != nil {
+			panic(err)
+		}
+		long := append([]byte{major<<5 | 27}, 0, 0, 0, 0, byte(arg>>24), byte(arg>>16), byte(arg>>8), byte(arg))
+		if major != 7 && arg < 1<<32 && n < 9 {
+			out = append(out, bytes.Join([][]byte{raw[:at], long, raw[at+n:]}, nil))
+		}
+		end, items := at+n, uint64(0)
+		switch major {
+		case 2, 3:
+			return end + int(arg)
+		case 4:
+			items = arg
+		case 5:
+			items = 2 * arg
+		case 6:
+			items = 1
+		}
+		for ; items > 0; items-- {
+			end = heads(end)
+		}
+		if major == 4 || major == 5 {
+			out = append(out, bytes.Join([][]byte{raw[:at], {major<<5 | 31}, raw[at+n : end], {0xff}, raw[end:]}, nil))
+		}
+		return end
+	}
+	heads(0)
+	for i := 0; i < len(raw); i += 1 + len(raw)/64 {
+		out = append(out, raw[:i])
+	}
+	for range 200 {
+		m := bytes.Clone(raw)
+		for range 1 + rng.IntN(3) {
+			m[rng.IntN(len(m))] = byte(rng.Uint32())
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// hostile feeds a decoder every mutation of the golden files of one type. What
+// it accepts must be written again as the very bytes it was given: then what is
+// shown is what is carried. A decoder must not panic on any of them.
+func hostile(t *testing.T, typ string, again func(envelope []byte) (cbor []byte, ours bool, err error)) {
+	t.Helper()
+	rng := rand.New(rand.NewPCG(940, 979))
+	tried, accepted, files := 0, 0, 0
+	golden := goldenEnvelopes(t, typ)
+	for _, name := range slices.Sorted(maps.Keys(golden)) {
+		raw := golden[name]
+		env := func(b []byte) []byte {
+			e, err := textEnvelope(typ, "", hex.EncodeToString(b), "    ")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return e
+		}
+		if _, ours, _ := again(env(raw)); !ours {
+			continue // another decoder's certificate
+		}
+		files++
+		if back, _, err := again(env(raw)); err != nil || !bytes.Equal(back, raw) {
+			t.Fatalf("%s: the golden file does not pass: %x, %v", name, back, err)
+		}
+		for _, m := range mutations(raw, rng) {
+			tried++
+			back, _, err := again(env(m))
+			if err != nil {
+				continue
+			}
+			accepted++
+			if !bytes.Equal(back, m) {
+				t.Fatalf("%s: accepted %x but it is written as %x", name, m, back)
+			}
+		}
+	}
+	if files == 0 || accepted == 0 || accepted == tried {
+		t.Fatalf("%d files, %d of %d mutations accepted: the test proves nothing", files, accepted, tried)
+	}
+	t.Logf("%d files, %d of %d mutations accepted, each written back byte for byte", files, accepted, tried)
+}
+
+func TestHostileCertificates(t *testing.T) {
+	hostile(t, certEnvelopeType, func(env []byte) ([]byte, bool, error) {
+		c, err := Ledger{}.DecodeCertificate(env)
+		if err != nil {
+			return nil, false, err
+		}
+		b, err := encodeCertificate(c.Spec)
+		return b, true, err
+	})
+}
