@@ -13,7 +13,8 @@ func fpr(b byte) (f party.Fingerprint) { f[0] = b; return f }
 // spec: SPO-Xmail-SEC-007
 func TestCanCarryIsAList(t *testing.T) {
 	may := map[party.Type]bool{party.TypeSigningRequest: true, party.TypeSigningResponse: true, party.TypeSigningRefusal: true, party.TypeCollectionClosed: true,
-		party.TypeNote: true, party.TypeProofChallenge: true, party.TypeProofAnswer: true, party.TypeWalletBinding: true, party.TypeWalletRevoke: true, party.TypeHoldReceipt: true}
+		party.TypeNote: true, party.TypeProofChallenge: true, party.TypeProofAnswer: true, party.TypeWalletBinding: true, party.TypeWalletRevoke: true,
+		party.TypeDeviceRevoke: true, party.TypeProofRenewal: true, party.TypeHoldReceipt: true}
 	for _, ty := range party.Types() {
 		if CanCarry(ty) != may[ty] {
 			t.Errorf("%s: %v", ty, CanCarry(ty))
@@ -112,7 +113,7 @@ func TestHoldBookKeep(t *testing.T) {
 	}
 }
 
-// spec: SPO-Xmail-INV-020, SPO-Xmail-INV-021
+// spec: SPO-Xmail-INV-020, SPO-Xmail-INV-021, SPO-Xmail-INV-026
 func TestHoldLimits(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	item := func(from, to byte, size int) HeldItem {
@@ -125,29 +126,37 @@ func TestHoldLimits(t *testing.T) {
 		return l
 	}
 	for name, c := range map[string]struct {
-		held []HeldItem
-		n    HeldItem
-		ok   bool
+		held       []HeldItem
+		n          HeldItem
+		ok         bool
+		recipients int
 	}{
-		"the last of a sender": {many(MaxHeldPerSender-1, func(int) HeldItem { return item(1, 2, 1) }), item(1, 2, 1), true},
-		"over for a sender":    {many(MaxHeldPerSender, func(int) HeldItem { return item(1, 2, 1) }), item(1, 3, 1), false},
-		"bytes of a sender":    {[]HeldItem{item(1, 2, MaxHeldBytesPerSender)}, item(1, 2, 1), false},
-		"over for a recipient": {many(MaxHeldPerRecipient, func(i int) HeldItem { return item(byte(10+i), 2, 1) }), item(1, 2, 1), false},
-		"over in all":          {many(MaxHeld, func(i int) HeldItem { return item(byte(10+i%100), byte(120+i%100), 1) }), item(1, 2, 1), false},
-		"bytes in all":         {many(4, func(i int) HeldItem { return item(byte(10+i), 3, 1<<20) }), item(1, 2, 1), false},
+		"the last of a sender": {many(MaxHeldPerSender-1, func(int) HeldItem { return item(1, 2, 1) }), item(1, 2, 1), true, 1},
+		"over for a sender":    {many(MaxHeldPerSender, func(int) HeldItem { return item(1, 2, 1) }), item(1, 3, 1), false, 1},
+		"bytes of a sender":    {[]HeldItem{item(1, 2, MaxHeldBytesPerSender)}, item(1, 2, 1), false, 1},
+		"over for a recipient": {many(MaxHeldPerRecipient, func(i int) HeldItem { return item(byte(10+i), 2, 1) }), item(1, 2, 1), false, 1},
+		"over in all":          {many(MaxHeld, func(i int) HeldItem { return item(byte(10+i%100), byte(120+i%100), 1) }), item(1, 2, 1), false, 1},
+		"the last of a share":  {many(MaxHeldPerSender/4-1, func(int) HeldItem { return item(1, 2, 1) }), item(1, 2, 1), true, 4},
+		"over a share":         {many(MaxHeldPerSender/4, func(int) HeldItem { return item(1, 2, 1) }), item(1, 2, 1), false, 4},
+		"another's share":      {many(MaxHeldPerSender/4, func(int) HeldItem { return item(1, 2, 1) }), item(1, 3, 1), true, 4},
+		"bytes of a share":     {[]HeldItem{item(1, 2, MaxHeldBytesPerSender/4)}, item(1, 2, 1), false, 4},
+		"bytes of another's":   {[]HeldItem{item(1, 2, MaxHeldBytesPerSender/4)}, item(1, 3, 1), true, 4},
+		"a large first one":    {nil, item(1, 2, party.MaxHeldEnvelopeBytes), true, 64},
+		"one each at least":    {nil, item(1, 2, 1), true, 64},
+		"bytes in all":         {many(4, func(i int) HeldItem { return item(byte(10+i), 3, 1<<20) }), item(1, 2, 1), false, 1},
 	} {
-		if got, err := Hold(c.held, c.n, now); (err == nil) != c.ok || (!c.ok && !errors.Is(err, ErrHoldFull)) || (c.ok && got.Since != now) {
+		if got, err := Hold(c.held, c.n, max(c.recipients, 1), now); (err == nil) != c.ok || (!c.ok && !errors.Is(err, ErrHoldFull)) || (c.ok && got.Since != now) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	late := item(1, 2, 1)
 	late.Until = now
-	if _, err := Hold(nil, late, now); !errors.Is(err, ErrHoldTime) {
+	if _, err := Hold(nil, late, 1, now); !errors.Is(err, ErrHoldTime) {
 		t.Error(err)
 	}
 	long := item(1, 2, 1)
 	long.Until = now.Add(10 * party.MaxLifetime)
-	if got, err := Hold(nil, long, now); err != nil || !got.Until.Equal(now.Add(party.MaxLifetime)) {
+	if got, err := Hold(nil, long, 1, now); err != nil || !got.Until.Equal(now.Add(party.MaxLifetime)) {
 		t.Error(got.Until, err)
 	}
 }

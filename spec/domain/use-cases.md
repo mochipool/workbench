@@ -22,19 +22,19 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | --- | --- | --- |
 | `BackupToSink` | [`Xbackup`](../extensions/Xbackup.md) | 68 |
 | `ConvertKeptKey` | [`Xcustody`](../extensions/Xcustody.md) | 110 |
-| `DiscoverSources` | [`Xmulti`](../extensions/Xmulti.md) | 55 |
+| `DiscoverSources` | [`Xmulti`](../extensions/Xmulti.md) | 56 |
 | `EnrolFactor` | [`Xunlock`](../extensions/Xunlock.md) | 121 |
-| `EnrollParty` | [`Xparty`](../extensions/Xparty.md) | 120 |
+| `EnrollParty` | [`Xparty`](../extensions/Xparty.md) | 121 |
 | `ExportNodeKeys` | [`Xcustody`](../extensions/Xcustody.md) | 110 |
 | `ExportWorkspace` | [`Xcustody`](../extensions/Xcustody.md) | 110 |
-| `ImportSigningResponse` | [`Xparty`](../extensions/Xparty.md) | 120 |
-| `ImportWorkspace` | [`Pfiles`](../upstream/patterns/Pfiles.md), [`Xmulti`](../extensions/Xmulti.md) | 106 |
+| `ImportSigningResponse` | [`Xparty`](../extensions/Xparty.md) | 121 |
+| `ImportWorkspace` | [`Pfiles`](../upstream/patterns/Pfiles.md), [`Xmulti`](../extensions/Xmulti.md) | 107 |
 | `ProtectSigningKey` | [`01protectKey`](../upstream/scripts/01_protectKey.md) | 29 |
-| `RequestSignatures` | [`Xparty`](../extensions/Xparty.md) | 120 |
+| `RequestSignatures` | [`Xparty`](../extensions/Xparty.md) | 121 |
 | `RestoreFromSink` | [`Xbackup`](../extensions/Xbackup.md) | 68 |
-| `ReviewSigningRequest` | [`Xparty`](../extensions/Xparty.md) | 120 |
-| `RevokeParty` | [`Xparty`](../extensions/Xparty.md) | 120 |
-| `RotateParty` | [`Xparty`](../extensions/Xparty.md) | 120 |
+| `ReviewSigningRequest` | [`Xparty`](../extensions/Xparty.md) | 121 |
+| `RevokeParty` | [`Xparty`](../extensions/Xparty.md) | 121 |
+| `RotateParty` | [`Xparty`](../extensions/Xparty.md) | 121 |
 | `SealKey` | [`Pfiles`](../upstream/patterns/Pfiles.md) | 51 |
 | `SnapshotWorkspace` | [`Xsnapshot`](../extensions/Xsnapshot.md) | 18 |
 | `StoreArtefact` | [`Pfiles`](../upstream/patterns/Pfiles.md) | 51 |
@@ -84,6 +84,7 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | `CheckOperationalCertificate` | [`04e`](../upstream/scripts/04e_checkNodeOpCert.md) | 27 |
 | `CheckPoolOnChain` | [`05e`](../upstream/scripts/05e_checkPoolOnChain.md) | 9 |
 | `ClearPoolWitnessCollection` | [`05d`](../upstream/scripts/05d_poolWitness.md) | 47 |
+| `DescribeTokens` | [`Xtokens`](../extensions/Xtokens.md) | 5 |
 | `GenerateBlsKey` | [`04f`](../upstream/scripts/04f_genBLSKeys.md) | 16 |
 | `GenerateCalidusKey` | [`15`](../upstream/scripts/15_calidusPoolKey.md) | 42 |
 | `GenerateColdKey` | [`04a`](../upstream/scripts/04a_genNodeKeys.md) | 25 |
@@ -240,4 +241,4 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | [`25a_genAction`](../upstream/scripts/25a_genAction.md) | Generate a governance action file | governance | 75 | draft |
 | [`25b_regAction`](../upstream/scripts/25b_regAction.md) | Submit governance actions | governance, transaction-construction | 71 | draft |
 
-Totals: 84 specs, 3355 requirements, 99 use cases.
+Totals: 85 specs, 3376 requirements, 100 use cases.

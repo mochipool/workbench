@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/envelope"
@@ -40,7 +41,7 @@ func TestStartLinkChoosesTheAddressOnce(t *testing.T) {
 	kit := &PartyKit{Kit: envelope.Kit{Store: st, Vault: st}, Registry: partystore.Registry{}, Replay: partystore.Replay{},
 		Tailcat: TailcatOps{NewNodeKey: tailcat.NewKey, NodePublic: tailcat.PublicKey},
 		Link: LinkOps{Registry: partystore.Registry{},
-			NewAddress: func(context.Context, string) (*secret.Buffer, error) {
+			NewAddress: func(context.Context, string, *secret.Buffer, *secret.Buffer) (*secret.Buffer, error) {
 				chosen++
 				return secret.TryTake([]byte("an address"))
 			},
@@ -69,8 +70,47 @@ func TestStartLinkChoosesTheAddressOnce(t *testing.T) {
 		}
 		b.Destroy()
 	}
+	// another address has another shared key; one that cannot be chosen changes nothing
+	stored := func(ref ports.NamedRef) string {
+		b, err := st.Open(ctx, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer b.Destroy()
+		return use(t, b)
+	}
+	psk := ports.NamedRef{Name: "local", Kind: ports.TailcatPSK}
+	before := stored(psk)
+	works := kit.Link.NewAddress
+	kit.Link.NewAddress = func(context.Context, string, *secret.Buffer, *secret.Buffer) (*secret.Buffer, error) {
+		return nil, errors.New("no region")
+	}
+	if _, _, err := r.ownLinkAddress(ctx, true); err == nil || stored(psk) != before {
+		t.Errorf("a failed renewal changed the key: %v", err)
+	}
+	given := ""
+	kit.Link.NewAddress = func(c context.Context, d string, n, k *secret.Buffer) (*secret.Buffer, error) {
+		given = use(t, k)
+		return works(c, d, n, k)
+	}
+	a, isNew, err := r.ownLinkAddress(ctx, true)
+	if err != nil || !isNew {
+		t.Fatal(isNew, err)
+	}
+	a.Destroy()
+	if after := stored(psk); after == before || after != given {
+		t.Error("the shared key was not replaced by the one of the address")
+	}
 	r.env.Mode = ModeOffline
 	if _, err := r.startLink(ctx, nil); err == nil || started != 2 {
 		t.Error("the link was started in offline mode")
 	}
+}
+
+func use(t *testing.T, b *secret.Buffer) (s string) {
+	t.Helper()
+	if err := b.Use(func(b []byte) error { s = string(b); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	return s
 }
