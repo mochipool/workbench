@@ -162,6 +162,7 @@ peer enroll it from scratch: spo party enroll.`,
 						"  then give the binding to your peers with spo party export FILE --binding BFILE\n")
 				}
 				fmt.Fprintf(w, "\nRead the FIRST FOUR groups of the new fingerprint to each peer over a separate channel. They type them to accept.\n")
+				printEndedHolds(w, done.EndedHolds, "Each needs the new identity accepted at both others, who then allow or offer it again too.")
 				if len(done.Announced) > 0 {
 					fmt.Fprintln(w, "Carry the announcements with: spo outbox export DIR")
 				}
@@ -321,6 +322,7 @@ device.`,
 					fmt.Fprintf(w, "  %d request(s) sent to the old identity are void and must be requested again; %d queued envelope(s) dropped; %d request(s) from it closed\n",
 						res.VoidedSlots, res.DroppedEnvelopes, res.ClosedRequests)
 				}
+				printEndedHolds(w, res.EndedHolds, "The other two of each do the same on their devices.")
 				if res.Party.Proof != nil {
 					fmt.Fprintf(w, "  wallet key %x\n", res.Party.Proof.WalletKey[:])
 				}

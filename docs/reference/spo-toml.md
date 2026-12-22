@@ -108,6 +108,8 @@ timeout_seconds = 30
 | `[party]` | section | Where the file transport keeps its directories. |
 | `[party] inbox` | string | The inbox directory, relative to the workspace directory unless absolute. Default `party/inbox`. It must be a local directory only the operator can write to (not a link, not group- or other-writable, not a network or FUSE file system) and **never a synced folder**. `spo party inbox import` refuses it otherwise. |
 | `[party] outbox` | string | Where `party request export` and the invitations of `party serve` write by default. Default `party/outbox`. |
+| `[mail]` | section | Peer mail. |
+| `[mail] hold_padding` | boolean | `true` (default): what this device gives to a [holder peer](./spo-cli.md#holder-peers) is filled up to one of four sizes, so that the holder cannot tell a message from a signing request by its length. `false`: it has its own size and takes less of the room at the holder. |
 | `[tailcat]` | section | The tailcat transport. |
 | `[tailcat] port` | integer | The TCP port a coordinator serves and a signer dials, 1 to 65535. Default 7345. |
 | `[tailcat] derp_map_url` | string | Where tailcat fetches its DERP map from (the servers that pass packets between two machines with no direct path; they see no plaintext). Default: tailcat's own. |

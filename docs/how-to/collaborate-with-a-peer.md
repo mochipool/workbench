@@ -93,7 +93,7 @@ The order does not matter. The devices tell each other in the next sessions; `sp
 
 Before you agree, know what Hank's device sees: who of you writes to whom, when, and how large each envelope is. It cannot read them. If your identity key ever leaks, a holder that kept copies could.
 
-`spo party hold deny hank --for bob` ends it for you, and `spo party hold withdraw alice bob` for Hank.
+To let Hank hold for everybody you have enrolled, use `--for-all` in place of `--for bob`: it lists the pairs first. `spo party hold deny hank --for bob` ends it for you, and `spo party hold withdraw alice bob` for Hank.
 
 ## Without a connection
 

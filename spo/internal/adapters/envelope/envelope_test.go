@@ -180,6 +180,8 @@ func TestAllMessageTypesRoundTrip(t *testing.T) {
 		party.HoldAnswer{Hash: [32]byte{1}},
 		party.HoldHandover{From: party.Fingerprint{1}, Envelope: []byte{1}},
 		party.HoldReceipt{Message: party.MessageID{1}},
+		party.HoldPadded{Envelope: []byte{1, 2}},
+		party.HoldPadded{Envelope: bytes.Repeat([]byte{9}, party.MaxPaddedEnvelopeBytes)},
 	}
 	for _, in := range bodies {
 		env, _, err := Seal(a, b.Identity(), in, t0, t0.Add(time.Minute), det(1))
@@ -556,4 +558,25 @@ func newPrivateFromBytes(raw []byte, id party.Identity) (*Private, error) {
 		return nil, err
 	}
 	return NewPrivate(keys, id)
+}
+
+// Envelopes of one size class have one length, whatever they hold, and the largest
+// is within what a holder takes.
+//
+// spec: SPO-Xmail-SEC-021
+func TestPaddedEnvelopesOfAClassAreEquallyLong(t *testing.T) {
+	a, b := newID(t, 1, "a"), newID(t, 2, "b")
+	size := func(n int, now time.Time) int {
+		env, _, err := Seal(a, b.Identity(), party.HoldPadded{Envelope: bytes.Repeat([]byte{9}, n)}, now, now.Add(30*24*time.Hour), det(byte(n)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(env)
+	}
+	if x, y := size(1, t0), size(8000, t0.Add(1000*time.Hour)); x != y || x > 9<<10 {
+		t.Errorf("%d and %d bytes", x, y)
+	}
+	if n := size(party.MaxPaddedEnvelopeBytes, t0); n > party.MaxHeldEnvelopeBytes {
+		t.Errorf("the largest is %d bytes", n)
+	}
 }

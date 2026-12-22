@@ -59,7 +59,8 @@ func (r *partyRun) vault() (ports.NamedVault, error) {
 // (SPO-Xparty-MODE-001).
 func (r *partyRun) node() multisig.Node {
 	k := r.kit()
-	return multisig.Node{Store: r.s.Store, Parties: k.Registry, Replay: k.Replay, Kit: k.Kit, Viewer: r.env.TxViewer, Clock: r.env.Clock,
+	mail := r.o.Config.Mail
+	return multisig.Node{HoldUnpadded: mail != nil && mail.HoldPadding != nil && !*mail.HoldPadding, Store: r.s.Store, Parties: k.Registry, Replay: k.Replay, Kit: k.Kit, Viewer: r.env.TxViewer, Clock: r.env.Clock,
 		Chain: multisig.Chain{Tip: r.env.Tip, Genesis: r.env.Genesis}, Offline: r.o.Mode == ModeOffline, Proofs: r.proofKit()}
 }
 

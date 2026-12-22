@@ -153,6 +153,7 @@ type WorkspaceConfig struct {
 	Handles *HandlesConfig
 	// Party and Tailcat are the optional [party] and [tailcat] sections.
 	Party   *PartyConfig
+	Mail    *MailConfig
 	Tailcat *TailcatConfig
 	// Registry is the optional [registry] section: the token-registry server.
 	Registry *RegistryConfig
@@ -223,6 +224,11 @@ type RegistryConfig struct{ URL string }
 // PartyConfig is the [party] section: the file transport's directories.
 type PartyConfig struct {
 	Inbox, Outbox string
+}
+
+// MailConfig is the [mail] section. HoldPadding unset is true.
+type MailConfig struct {
+	HoldPadding *bool
 }
 
 // TailcatConfig is the [tailcat] section. Zero values keep the defaults.

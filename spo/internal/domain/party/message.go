@@ -45,6 +45,8 @@ const (
 	TypeHoldAnswer   Type = "HoldAnswer"
 	TypeHoldHandover Type = "HoldHandover"
 	TypeHoldReceipt  Type = "HoldReceipt"
+	// TypeHoldPadded hides the length of what a holder carries (SPO-Xmail-SEC-021).
+	TypeHoldPadded Type = "HoldPadded"
 )
 
 // Types lists every message type.
@@ -53,7 +55,7 @@ func Types() []Type {
 		TypeCollectionClosed, TypeInvite, TypeHello, TypeRotation,
 		TypeProofChallenge, TypeProofAnswer, TypeLinkCard, TypeLinkHello,
 		TypeNote, TypeWalletBinding, TypeWalletRevoke, TypeDeviceRevoke, TypeProofRenewal,
-		TypeHoldTerms, TypeHoldCarry, TypeHoldAnswer, TypeHoldHandover, TypeHoldReceipt}
+		TypeHoldTerms, TypeHoldCarry, TypeHoldAnswer, TypeHoldHandover, TypeHoldReceipt, TypeHoldPadded}
 }
 
 // Valid reports whether t is a known type.

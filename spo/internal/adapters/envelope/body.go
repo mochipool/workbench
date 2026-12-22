@@ -149,6 +149,11 @@ type holdHandoverWire struct {
 	Envelope []byte
 }
 
+type holdPaddedWire struct {
+	_       struct{} `cbor:",toarray"`
+	Content []byte
+}
+
 type holdReceiptWire struct {
 	_       struct{} `cbor:",toarray"`
 	Message []byte
@@ -230,6 +235,12 @@ func encodeBody(b party.Body) ([]byte, error) {
 		return marshal(holdHandoverWire{From: m.From[:], Envelope: m.Envelope})
 	case party.HoldReceipt:
 		return marshal(holdReceiptWire{Message: m.Message[:]})
+	case party.HoldPadded:
+		c, err := m.Content()
+		if err != nil {
+			return nil, err
+		}
+		return marshal(holdPaddedWire{Content: c})
 	}
 	return nil, fmt.Errorf("%w: unsupported body type %T", ErrMalformed, b)
 }
@@ -441,6 +452,14 @@ func decodeBody(t party.Type, raw []byte) (party.Body, error) {
 			return nil, err
 		}
 		body = m
+	case party.TypeHoldPadded:
+		var w holdPaddedWire
+		if err = unmarshal(raw, &w); err != nil {
+			return nil, err
+		}
+		if body, err = party.UnpadHeld(w.Content); err != nil {
+			return nil, err
+		}
 	case party.TypeHoldReceipt:
 		var w holdReceiptWire
 		if err = unmarshal(raw, &w); err != nil {

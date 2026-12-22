@@ -149,6 +149,9 @@ type OutItem struct {
 	// TTL is the slot a signing request's transaction is valid until.
 	TTL      uint64 `json:"ttl,omitempty"`
 	Envelope []byte `json:"envelope"`
+	// Padded is Envelope as holders are given it (party.HoldPadded), made once so
+	// that every holder, and one asked again, has the same bytes.
+	Padded []byte `json:"padded,omitempty"`
 	// Sent: handed to a transport. Delivered: done, nothing more to send.
 	// Over a file the two go together; over a network an item is Sent and
 	// not Delivered until the answer it asks for arrives (SPO-Xparty-INV-017).
@@ -295,6 +298,7 @@ func tidy(w ports.NamedWriter, items []OutItem, now time.Time) ([]OutItem, error
 			}
 		}
 		if it.Expired || it.Delivered {
+			it.Padded = nil // it is given to no holder any more
 			if it.endedAt()+int64(mail.KeepDone/time.Second) < now.Unix() {
 				continue
 			}

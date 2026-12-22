@@ -281,6 +281,10 @@ func loadWith(load func(string) (config.Config, error), dir string) (cli.Workspa
 	if c.Party != nil {
 		out.Party = &cli.PartyConfig{Inbox: c.Party.Inbox, Outbox: c.Party.Outbox}
 	}
+	if m := c.Mail; m != nil {
+		x := cli.MailConfig(*m)
+		out.Mail = &x
+	}
 	if c.Tailcat != nil {
 		out.Tailcat = &cli.TailcatConfig{Port: c.Tailcat.Port, DERPMapURL: c.Tailcat.DERPMapURL}
 	}
@@ -327,6 +331,10 @@ func toConfig(c cli.WorkspaceConfig) config.Config {
 	}
 	if c.Party != nil {
 		out.Party = &config.Party{Inbox: c.Party.Inbox, Outbox: c.Party.Outbox}
+	}
+	if m := c.Mail; m != nil {
+		x := config.Mail(*m)
+		out.Mail = &x
 	}
 	if c.Tailcat != nil {
 		out.Tailcat = &config.Tailcat{Port: c.Tailcat.Port, DERPMapURL: c.Tailcat.DERPMapURL}

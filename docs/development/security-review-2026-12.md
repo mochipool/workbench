@@ -171,6 +171,8 @@ By reading, with the existing tests, unless a test is named.
 
 From the view of security it can move from "proposed" to "accepted", with U2 taken as a known limit or closed first. The holder is safe to leave in a release, off by default. Neither says that it works in the field: it has not run between three machines (PM14), and that should happen before it is recommended to operators.
 
+*2026-12-22: accepted; U2 is closed.*
+
 ## Not reviewed in round three
 
 * Real networks and three machines.

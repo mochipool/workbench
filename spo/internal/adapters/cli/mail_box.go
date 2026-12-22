@@ -65,6 +65,8 @@ func typeText(t party.Type) string {
 		return "held envelope"
 	case party.TypeHoldReceipt:
 		return "receipt for held mail"
+	case party.TypeHoldPadded:
+		return "padded envelope"
 	}
 	return string(t)
 }

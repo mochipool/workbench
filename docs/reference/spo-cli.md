@@ -1144,19 +1144,20 @@ Two devices that enrolled each other and exchanged link cards talk directly, wit
 
 ### Holder peers
 
-A third party of the group can keep the sealed mail between two others and hand it over when the one who was away comes online. It is off until all three operators agree, each on their own device and in any order. The design is [ADR 0017](../explanation/adr/0017-holder-peers.md), the requirements SPO-Xmail-IF-040 to IF-034.
+A third party of the group can keep the sealed mail between two others and hand it over when the one who was away comes online. It is off until all three operators agree, each on their own device and in any order. The design is [ADR 0017](../explanation/adr/0017-holder-peers.md), the requirements SPO-Xmail-IF-040 to IF-044 and IF-051.
 
 | Command | What it does |
 | --- | --- |
 | `party hold allow HOLDER --for NAME [--yes]` | One of the two: `HOLDER` may keep the mail between you and `NAME`, in both directions. Says what `HOLDER` learns, then asks. |
-| `party hold deny HOLDER --for NAME` | Takes that back. Your device gives `HOLDER` nothing and takes nothing from it for that pair any more. Its device is asked to delete what it has; that it does cannot be checked. |
+| `party hold allow HOLDER --for-all [--yes]` | The same for every party enrolled now. Lists each pair that `HOLDER` will learn of, then asks. A party enrolled later is not included. |
+| `party hold deny HOLDER --for NAME` or `--for-all` | Takes that back. Your device gives `HOLDER` nothing and takes nothing from it for that pair any more. Its device is asked to delete what it has; that it does cannot be checked. |
 | `party hold offer NAME NAME` | The holder: this device keeps the mail between the two. |
 | `party hold withdraw NAME NAME` | Ends that, and deletes what is held between them. |
 | `party hold list` | The holders you allowed and whether each has said that it holds; the pairs you hold for and who has not allowed it yet; each envelope held now. |
 
-The work is done by `session` and `serve`. An item goes to a holder once its recipient has not been connected for 15 seconds. It stays in the sender's outbox too, and still goes directly when the two meet; the recipient has it once in any case. A holder keeps at most 32 envelopes (1 MiB) of one sender, shared out equally among the parties it holds that sender's mail for, 64 for one recipient and 128 (4 MiB) in all, each up to 256 KiB, until the item expires.
+The work is done by `session` and `serve`. An item goes to a holder once its recipient has not been connected for 15 seconds. It stays in the sender's outbox too, and still goes directly when the two meet; the recipient has it once in any case. A holder keeps at most 32 envelopes (1 MiB) of one sender, shared out equally among the parties it holds that sender's mail for, 64 for one recipient and 128 (4 MiB) in all, each up to 256 KiB, until the item expires. The padded sizes count: 8, 32, 128 or 255 KiB and a little. A new identity of any of the three ends the grants that name it; `party rotation accept` and `party rotate` print the commands that give them again.
 
-**What a holder learns:** who of the two writes to whom, when, the size of each envelope, how long it may wait, and that it was taken. It cannot read, change or invent anything. It can lose or delay what it holds. It has the encrypted envelope: if the recipient's identity key ever leaks, a holder that kept copies can read them.
+**What a holder learns:** who of the two writes to whom, when, which of four sizes each envelope was filled up to (its own size with `[mail] hold_padding = false`), how long it may wait, and that it was taken. It cannot read, change or invent anything. It can lose or delay what it holds. It has the encrypted envelope: if the recipient's identity key ever leaks, a holder that kept copies can read them.
 
 **Never held:** anything for a pool cold key, a new identity, a link card, an invitation.
 

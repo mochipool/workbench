@@ -815,3 +815,149 @@ func mustHex(t *testing.T, s string) []byte {
 	}
 	return b
 }
+
+// A holder sees one length for a text message and for a signing request, everybody
+// who holds the item has the same bytes, and the recipient judges only what was
+// inside. Without padding the lengths differ, which is what it is for.
+//
+// spec: SPO-Xmail-SEC-021
+func TestHoldPaddingHidesWhatIsCarried(t *testing.T) {
+	for _, plain := range []bool{false, true} {
+		h := newHoldWorld(t)
+		h.agree()
+		n := h.C.Node()
+		n.HoldUnpadded = plain
+		send(t, h.C, "bobparty", "short", mail.DefaultTTL)
+		h.open()
+		h.ask()
+		bob, hank := h.B.Identity.Fingerprint, h.H.Identity.Fingerprint
+		var given [][]byte
+		for range 2 { // asked again, for want of an answer, it gives the same bytes
+			jobs, err := n.HoldJobs(ctx, func(fp party.Fingerprint) bool { return fp == hank }, func(fp party.Fingerprint) bool { return fp == bob })
+			if err != nil || len(jobs) != 2 {
+				t.Fatalf("%d jobs, %v", len(jobs), err)
+			}
+			for _, j := range jobs {
+				if err := n.DoHold(ctx, j, func(_ context.Context, _ party.Fingerprint, env []byte) error {
+					given = append(given, env)
+					x, err := deskOf(h.H, h.H.Signer()).Handle(ctx, ports.NetworkReceived(env))
+					if err != nil || x.Effect != "holding" {
+						t.Errorf("%+v %v", x, err)
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h.clock.Advance(mail.HoldAskAgain)
+		}
+		held := heldRecords(t, h.H)
+		if len(held) != 2 {
+			t.Fatalf("%d held", len(held))
+		}
+		if same := held[0].Size == held[1].Size; same == plain {
+			t.Errorf("unpadded %v: %d and %d bytes", plain, held[0].Size, held[1].Size)
+		}
+		if !plain && held[0].Size < 8<<10 {
+			t.Errorf("the limits count %d bytes", held[0].Size)
+		}
+		if same := len(given[0]) == len(given[1]); same == plain {
+			t.Errorf("unpadded %v: on the way %d and %d bytes", plain, len(given[0]), len(given[1]))
+		}
+		b := h.bob()
+		k := h.hank()
+		b.await("the note", received(party.TypeNote))
+		if e := b.await("the request", received(party.TypeSigningRequest)); e.Handled.Refused || e.Handled.Sender != h.C.Identity.Fingerprint {
+			t.Errorf("%+v", e.Handled)
+		}
+		b.stop()
+		k.stop()
+		if got := notes(inbox(t, h.B)); len(got) != 1 || got[0] != "short" {
+			t.Errorf("%q", got)
+		}
+	}
+}
+
+// The filling is no way around a check: what is inside is judged as if it had come
+// without, and a padded envelope is taken from a holder only.
+//
+// spec: SPO-Xmail-SEC-021
+func TestHoldPaddingIsNoWayAround(t *testing.T) {
+	h := newHoldWorld(t)
+	h.agree()
+	carl := h.C.Identity.Fingerprint
+	pad := func(from *partyrig.Workspace, env []byte) []byte {
+		return from.SealTo(t, h.B, party.HoldPadded{Envelope: env})
+	}
+	over := func(env []byte) multisig.Handled {
+		return handle(t, h.B, h.H, party.HoldHandover{From: carl, Envelope: env})
+	}
+	note := h.C.SealTo(t, h.B, party.Note{Text: "once"})
+	if x := over(pad(h.C, note)); x.Refused || x.Type != party.TypeNote {
+		t.Fatalf("%+v", x)
+	}
+	if x := over(pad(h.C, note)); !x.Refused || !x.Repeat {
+		t.Errorf("a repeat in another filling: %+v", x)
+	}
+	holdRefused(t, over(pad(h.C, h.H.SealTo(t, h.B, party.Note{Text: "as carl"}))), "from another party than it says")
+	holdRefused(t, over(pad(h.H, note)), "from another party than it says")
+	holdRefused(t, over(pad(h.C, pad(h.C, note))), "is not taken from a holder")
+	holdRefused(t, over(pad(h.C, h.C.SealTo(t, h.B, party.HoldTerms{Serial: 9}))), "is not taken from a holder")
+	holdRefused(t, over(pad(h.C, []byte("no envelope"))), "what it held is refused")
+	for _, rcv := range []ports.Received{ports.NetworkReceived(pad(h.C, h.C.SealTo(t, h.B, party.Note{Text: "direct"}))), ports.FileReceived(pad(h.C, note))} {
+		if x, err := deskOf(h.B, h.bobSigner()).Handle(ctx, rcv); err != nil || !x.Refused {
+			t.Errorf("a padded envelope that no holder brought: %+v %v", x, err)
+		}
+	}
+	if got := notes(inbox(t, h.B)); len(got) != 1 {
+		t.Errorf("%q", got)
+	}
+}
+
+// A new identity ends the grants that named the old one, on every device; each says
+// which, by the names its operator knows.
+//
+// spec: SPO-Xmail-INV-028
+func TestHoldGrantsAreNotCarriedOverARotation(t *testing.T) {
+	h := newHoldWorld(t)
+	h.agree()
+	done, err := h.C.Node().RotateIdentity(ctx, "carl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(done.EndedHolds) != 1 || done.EndedHolds[0] != atCarl {
+		t.Errorf("at the one that rotated: %+v", done.EndedHolds)
+	}
+	items, err := h.C.Outbox().All(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		ws   *partyrig.Workspace
+		desk multisig.Desk
+		name string
+		want multisig.HoldRequest
+	}{{h.B, deskOf(h.B, h.bobSigner()), "coordinator", atBob}, {h.H, deskOf(h.H, h.H.Signer()), "carl", atHank}} {
+		for _, it := range items {
+			if it.Type == string(party.TypeRotation) && it.To == hex.EncodeToString(x.ws.Identity.Fingerprint[:]) {
+				if r, err := x.desk.Handle(ctx, ports.NetworkReceived(it.Envelope)); err != nil || r.Refused {
+					t.Fatalf("%+v %v", r, err)
+				}
+			}
+		}
+		res, err := x.ws.Node().AcceptRotation(ctx, x.name, party.RotationAcceptance{Confirmation: done.New.String()[:19], CarryScope: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := res.EndedHolds
+		if len(got) == 1 && got[0].Keeper == "" && got[0].One == x.want.Other {
+			got[0].One, got[0].Other = got[0].Other, got[0].One // the pair has no order
+		}
+		if len(got) != 1 || got[0] != x.want {
+			t.Errorf("at %s: %+v, want %+v", x.ws.Name, res.EndedHolds, x.want)
+		}
+		if v := holds(t, x.ws); len(v.Allowed)+len(v.Offered) != 0 {
+			t.Errorf("a grant survived at %s: %+v", x.ws.Name, v)
+		}
+	}
+}

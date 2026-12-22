@@ -48,7 +48,7 @@ func TestHoldThroughTheCommands(t *testing.T) {
 		t.Errorf("%v %s", err, out)
 	}
 	wantText(t, "still none", a.must(a.term(), "party", "hold", "list"), "Nobody holds mail for you, and you hold none.")
-	wantText(t, "allow", a.must(a.term(), "party", "hold", "allow", "hank", "--for", "bob", "--yes"), "It learns who of you writes to whom, when, how large", "a holder that kept copies", "hank may hold the mail between you and bob.")
+	wantText(t, "allow", a.must(a.term(), "party", "hold", "allow", "hank", "--for", "bob", "--yes"), "It learns who of you writes to whom, when, roughly how large", "a holder that kept copies", "hank may hold the mail between you and bob.")
 	wantText(t, "waits", a.must(a.term(), "party", "hold", "list"), "hank may hold the mail between you and bob: not active: hank has not said that it holds")
 	wantText(t, "offer", h.must(h.term(), "party", "hold", "offer", "alice", "bob"), "This device holds the mail between alice and bob, once both allow it.")
 	b.must(b.term("y"), "party", "hold", "allow", "hank", "--for", "alice")
@@ -110,5 +110,39 @@ func TestHoldThroughTheCommands(t *testing.T) {
 	}
 	if err := stopH(); err != nil {
 		t.Error(err)
+	}
+}
+
+// --for-all lists every pair before it asks, gives exactly those, and is taken back
+// in one step.
+//
+// spec: SPO-Xmail-IF-051
+func TestPartyHoldForAll(t *testing.T) {
+	p := newProofPair(t)
+	w := p.wa
+	both := []party.Role{party.RoleCoordinator, party.RoleSigner}
+	scope := party.Scope{KeyRoles: []custody.Role{custody.RoleStake}, Unscoped: true}
+	for _, n := range []string{"hank", "carol", "gone"} {
+		w.EnrollScoped(partyrig.New(t, n, w.Clock, w.Chain), n, both, scope)
+	}
+	a := p.fa
+	a.must(a.term(), "party", "revoke", "gone", "--yes")
+	for _, args := range [][]string{{}, {"--for", "bob", "--for-all"}} {
+		if _, err := a.run(a.term("y"), append([]string{"party", "hold", "allow", "hank"}, args...)...); err == nil || !strings.Contains(err.Error(), "--for NAME, or --for-all") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	out, err := a.run(a.term("n"), "party", "hold", "allow", "hank", "--for-all")
+	if err == nil || !strings.Contains(out, "hank learns of these 2 pairs") || !strings.Contains(out, "  you and bob\n") || !strings.Contains(out, "  you and carol\n") || strings.Contains(out, "gone") || strings.Contains(out, "you and hank\n") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	wantText(t, "nothing yet", a.must(a.term(), "party", "hold", "list"), "Nobody holds mail for you")
+	a.must(a.term(), "party", "hold", "allow", "hank", "--for", "carol", "--yes")
+	wantText(t, "the rest", a.must(a.term("y"), "party", "hold", "allow", "hank", "--for-all"), "hank learns of these 1 pairs", "Allowed already: carol", "hank may hold the mail between you and bob.")
+	wantText(t, "none left", a.must(a.term(), "party", "hold", "allow", "hank", "--for-all"), "There is no pair to add: hank may hold for 2 already.")
+	wantText(t, "deny", a.must(a.term(), "party", "hold", "deny", "hank", "--for-all"), "hank may no longer hold the mail between you and ")
+	wantText(t, "empty", a.must(a.term(), "party", "hold", "list"), "Nobody holds mail for you")
+	if _, err := a.run(a.term(), "party", "hold", "deny", "hank", "--for-all"); err == nil {
+		t.Error("nothing to deny was denied")
 	}
 }

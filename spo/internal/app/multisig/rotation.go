@@ -207,6 +207,9 @@ type RotationAccepted struct {
 	// Voided is the number of slot requests and queued envelopes that were
 	// addressed to the old identity and are dropped (SPO-Xparty-INV-033).
 	VoidedSlots, DroppedEnvelopes, ClosedRequests int
+	// EndedHolds are the hold grants that named the old identity. None is carried
+	// over (SPO-Xmail-INV-028).
+	EndedHolds []HoldRequest
 }
 
 // AcceptRotation is SPO-Xparty-INV-032 as one store transaction: it re-checks
@@ -282,6 +285,9 @@ func (n Node) AcceptRotation(ctx context.Context, name string, a party.RotationA
 			return err
 		}
 		if res.VoidedSlots, err = voidSlotRequests(w, hexFP(old.Fingerprint), now); err != nil {
+			return err
+		}
+		if res.EndedHolds, err = grantsWith(w, ps, old.Fingerprint); err != nil { // ps: from before the change
 			return err
 		}
 		if res.DroppedEnvelopes, err = dropTo(w, old.Fingerprint); err != nil {
@@ -390,6 +396,9 @@ type RotationDone struct {
 	// waiting for a decision that are closed; VoidedSlots the requests of the
 	// collections this machine coordinates that must be made again.
 	Dropped, ClosedRequests, VoidedSlots int
+	// EndedHolds are the hold grants of this device. They named its old identity and
+	// are not carried over (SPO-Xmail-INV-028).
+	EndedHolds []HoldRequest
 	// Checkpointed: the store folded its write-ahead log after the rotation, so
 	// the replaced old keys do not linger in it. CheckpointErr is why it did not
 	// (the rotation itself was committed). Both are false and nil for a store
@@ -483,6 +492,9 @@ func (n Node) RotateWith(ctx context.Context, req ports.RotateRequest, deliver f
 			if err := h(w, g.Old, g.Identity.Fingerprint()); err != nil {
 				return err
 			}
+		}
+		if done.EndedHolds, err = grantsWith(w, peers, party.Fingerprint{}); err != nil {
+			return err
 		}
 		if err := w.PutSecret(localKeysRef, g.Keys); err != nil {
 			return err
