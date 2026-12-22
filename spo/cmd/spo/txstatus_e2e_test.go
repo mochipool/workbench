@@ -8,11 +8,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/fxamacker/cbor/v2"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/native/n2c/n2ctest"
@@ -256,57 +259,105 @@ func TestTxStatusPendingUntilTheDepthIsReached(t *testing.T) {
 	}
 }
 
-// The node alone reaches a depth above 1 by watching: the block number advances
-// while the wait polls, and the depth it counts is a lower bound.
+// The node alone reaches a depth above 1: the wait reads the blocks as they come
+// and names the one that holds the transaction. A single look then states the same.
 //
-// spec: SPO-Xconfirm-INV-102, SPO-Xconfirm-INV-003, SPO-Xconfirm-PRE-101
-func TestTheNodeReachesADepthByWatching(t *testing.T) {
+// spec: SPO-Xconfirm-INV-740, SPO-Xconfirm-INV-744, SPO-Xconfirm-INV-003, SPO-Xconfirm-PRE-101
+func TestTheNodeStatesADepthFromTheBlocks(t *testing.T) {
 	r := newStatusRig(t)
 	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"online\"\n[node]\naddress = \""+r.node.Path()+"\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var block atomic.Uint64
-	block.Store(100)
-	// CBOR [1, n], a block number.
-	r.node.SetFn("chain-block-no", func(any) any { return fmt.Sprintf("820118%02x", block.Load()) })
+	var mu sync.Mutex
+	var bodies [][]byte
+	chainOf := func(n int) (bs []n2ctest.Block) {
+		mu.Lock()
+		defer mu.Unlock()
+		for i := range n {
+			b := n2ctest.Block{Height: uint64(100 + i), Slot: uint64(2000 + 20*i)}
+			if i == 6 {
+				b.Txs = bodies
+			}
+			bs = append(bs, b)
+		}
+		return bs
+	}
+	n := 5
+	r.node.SetChain(chainOf(n)...)
 	clk := newClock()
-	clk.hook = func(int) bool { block.Add(1); return false }
-	r.node.OnSubmit(func(n2ctest.SubmitMessage) error { r.included.Store(true); return nil })
+	clk.hook = func(int) bool {
+		n++
+		r.node.SetChain(chainOf(n)...)
+		r.included.Store(n > 6) // its outputs are there with its block, not before
+		return false
+	}
+	r.node.OnSubmit(func(m n2ctest.SubmitMessage) error {
+		var parts []cbor.RawMessage
+		if err := cbor.Unmarshal(m.Raw.Content.([]byte), &parts); err != nil {
+			return err
+		}
+		mu.Lock()
+		bodies = [][]byte{parts[0]}
+		mu.Unlock()
+		return nil
+	})
 	out, err := r.send(clk, "--wait-confirmations", "3")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	mustHave(t, out, "at least 3 confirmation(s)", "node socket preview")
-	if clk.sleeps < 2 {
+	mustHave(t, out, "in a block (block 106, slot 2120), 3 confirmation(s)", "node socket preview")
+	if clk.sleeps != 4 {
 		t.Errorf("confirmed after %d pauses", clk.sleeps)
+	}
+	id := regexp.MustCompile(`Transaction ([0-9a-f]{64}) is in a block`).FindStringSubmatch(out)
+	if id == nil {
+		t.Fatal(out)
+	}
+	out, err = r.runWith(context.Background(), newClock(), "tx", "status", id[1], "--confirmations", "3")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	mustHave(t, out, "block 106", "3 confirmation(s)", "Confirmed")
+	if _, err = r.runWith(context.Background(), newClock(), "tx", "status", id[1], "--confirmations", "4"); cli.ExitCode(err) != cli.ExitTxPending {
+		t.Errorf("a depth of 3 where 4 was asked: exit %d, %v", cli.ExitCode(err), err)
 	}
 }
 
 // A depth above 1 is refused where a configured provider states none, before
 // anything is asked or submitted, naming which provider can answer.
 //
-// spec: SPO-Xconfirm-PRE-101
+// spec: SPO-Xconfirm-PRE-101, SPO-Xconfirm-PRE-740
 func TestReviewADepthThatCanNeverBeMetIsRefused(t *testing.T) {
 	r := newStatusRig(t)
 	r.included.Store(true)
 	r.koios.set(func(k *statusKoios) { k.conf = 5 })
-	// One look at the node states no depth; a wait can count one.
+	// Ogmios on one look has nothing to start from; Koios is named as what can
+	// answer (issue 48).
+	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"light\"\n"+koiosSection+"[ogmios]\nurl = \"http://"+ogmiosLoopback+"\"\n[provider]\nsame_host_ok = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	out, err := r.runWith(context.Background(), newClock(), "tx", "status", someTx, "--confirmations", "2")
-	if err == nil || !strings.Contains(err.Error(), "--confirmations 2 can never be met: node socket preview cannot say") ||
+	if err == nil || !strings.Contains(err.Error(), "--confirmations 2 can never be met: ogmios preview cannot say") ||
 		!strings.Contains(err.Error(), "only koios preview can") || !strings.Contains(err.Error(), "--wait --wait-confirmations") {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if r.koios.asked != 0 || len(r.sent()) != 0 {
 		t.Errorf("%d status requests, %d submissions", r.koios.asked, len(r.sent()))
 	}
-	// Ogmios alone among the remote providers is the same, and Koios is named as
-	// what could answer (issue 48).
 	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"light\"\n[ogmios]\nurl = \"http://"+ogmiosLoopback+"\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_, err = r.runWith(context.Background(), newClock(), "tx", "status", someTx, "--confirmations", "2")
-	if err == nil || !strings.Contains(err.Error(), "ogmios preview cannot say") || !strings.Contains(err.Error(), "Koios can") {
+	if err == nil || !strings.Contains(err.Error(), "ogmios preview cannot say") || !strings.Contains(err.Error(), "Koios and the node socket can") {
 		t.Fatalf("ogmios alone: %v", err)
+	}
+	// A wait can follow the chain, unless the endpoint cannot be followed: then it
+	// is refused before anything is built.
+	r.web.handlers[ogmiosLoopback] = func(*http.Request) (int, string) { return 404, "nothing here" }
+	args := []string{"wallet", "send", walletName, destAddress, "15000000", "--yes", "--shelley-genesis", r.genesis, "--wait", "--wait-confirmations", "2"}
+	out, err = r.runWith(context.Background(), newClock(), args...)
+	if err == nil || !strings.Contains(err.Error(), "--wait-confirmations 2 can never be met: ogmios preview cannot be followed") || !strings.Contains(err.Error(), "Nothing was built") {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }
 

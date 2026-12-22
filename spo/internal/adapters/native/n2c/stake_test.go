@@ -92,6 +92,29 @@ func TestRewardAccountRegistered(t *testing.T) {
 	}
 }
 
+// The deposits that return to an account are read from the live state: the deposit
+// of an action of this epoch would be lost with the account. When only the list of
+// the epoch's start can be had, the reading says so.
+//
+// spec: SPO-Xchain-INV-746, SPO-Xchain-OUT-752
+func TestTheDepositOfAnActionOfThisEpochIsSeen(t *testing.T) {
+	n := registeredNode(t)
+	n.setRaw("proposals", "81"+"80") // the snapshot has none
+	n.setRaw("gov-state", "81"+"87"+"82"+"84"+"80808080"+"81"+govActionState(0x55, 0x09, "81"+"06")+"80"+"82"+"82"+"60"+"5820"+hx(0, 32)+"f6"+"00000000")
+	sa := stakeAddr(t, false, false, fill(9, 28))
+	r, err := n.dial(t).RewardAccount(context.Background(), sa)
+	a, _ := r.Get()
+	if deps, ok := a.GovActionDeposits.Get(); err != nil || !ok || len(deps) != 1 || a.GovActionDeposits.Limits() != "" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	n.setRaw("gov-state", "8100")
+	r, err = n.dial(t).RewardAccount(context.Background(), sa)
+	a, _ = r.Get()
+	if deps, ok := a.GovActionDeposits.Get(); err != nil || !ok || len(deps) != 0 || !strings.Contains(a.GovActionDeposits.Limits(), "start of the epoch") {
+		t.Fatalf("%+v %v", r, err)
+	}
+}
+
 func contains(xs []string, s string) bool {
 	for _, x := range xs {
 		if x == s {

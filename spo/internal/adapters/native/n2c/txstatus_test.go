@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	pcommon "github.com/blinklabs-io/gouroboros/protocol/common"
 	lsq "github.com/blinklabs-io/gouroboros/protocol/localstatequery"
 	ltm "github.com/blinklabs-io/gouroboros/protocol/localtxmonitor"
 	"golang.org/x/crypto/blake2b"
@@ -91,6 +92,7 @@ func TestTxStatusProbesOnlyTheOutputsOfTheTransaction(t *testing.T) {
 		asked = countTxIns(q)
 		return "81a0"
 	})
+	n.set("chain-point", pcommon.NewPoint(1, fill(1, 32)))
 	n.SetMempool(nil)
 	c := n.dial(t)
 	if _, err := c.TxStatus(context.Background(), ports.TxStatusQuery{ID: chain.TxID(fill(0x14, 32)), Outputs: 3}); err != nil {

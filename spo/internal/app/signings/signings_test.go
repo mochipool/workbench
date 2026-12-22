@@ -217,6 +217,38 @@ func TestAChangeOfAnotherIsNotWrittenOver(t *testing.T) {
 	}
 }
 
+// A session that was discarded and opened again has the same first version: what was
+// read of the old one is not written over it.
+//
+// spec: SPO-Xparty-INV-845
+func TestASessionIsNotWrittenOverItsSuccessor(t *testing.T) {
+	for file, ref := range map[string]signing.Ref{"session-descriptor.json": inPool, "session-standalone.json": alone} {
+		r := newRig(t)
+		r.put(ref, golden(t, file))
+		old, err := r.load(ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		from := old.Session.Version
+		next := old
+		next.Session.ID++
+		if err := r.update(func(_ ports.NamedWriter, s signingport.Repository) error {
+			if err := s.Clear(ref); err != nil {
+				return err
+			}
+			return s.Save(ref, next, 0)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.update(func(_ ports.NamedWriter, s signingport.Repository) error { return s.Save(ref, old, from) }); !errors.Is(err, signing.ErrVersionConflict) {
+			t.Errorf("%s: %v", file, err)
+		}
+		if now, err := r.load(ref); err != nil || now.Session.ID != next.Session.ID {
+			t.Errorf("%s: session %d is there, %v", file, now.Session.ID, err)
+		}
+	}
+}
+
 // Clearing a registration leaves the rest of the descriptor.
 //
 // spec: SPO-Xparty-INV-840

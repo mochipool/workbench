@@ -1,6 +1,6 @@
 # Ogmios provider: not confirmed against a live service
 
-The Ogmios adapter (`spo/internal/adapters/ogmios`; [ADR 0016](../explanation/adr/0016-one-binary-peer-mail.md) decision 7) has never spoken to an Ogmios, hosted by Demeter or not. The shapes it relies on are those of the published TypeScript schema, `@cardano-ogmios/schema` 6.14.0, and the fixtures in its `testdata` are hand-written from it. Issue #42 tracks the live run. For each item below, record the real answer as a fixture, then delete the item.
+The Ogmios adapter (`spo/internal/adapters/ogmios`; [ADR 0016](../explanation/adr/0016-one-binary-peer-mail.md) decision 7) was run against a real Ogmios 7.0.0 on a private network on 2026-12-22 ([Chain](./real-service-tests.md#chain)): every read, submission, script evaluation and following the chain. **It has never spoken to a hosted one**, Demeter's or another. The shapes are those of the published schema, `@cardano-ogmios/schema` 6.14.0. Issue #42 tracks the hosted run. For each item below, record the real answer as a fixture, then delete the item.
 
 ## Demeter
 
@@ -17,18 +17,16 @@ The Ogmios adapter (`spo/internal/adapters/ogmios`; [ADR 0016](../explanation/ad
 
 ## Confirmation depth (issue #55)
 
-The adapter states no depth, so `--wait-confirmations` above 1 is refused while Ogmios is configured. This rests on the published interface, which the live run must confirm on Demeter:
+A wait for more than one confirmation follows the chain over a WebSocket at the configured address, with the same key header (SPO-Xconfirm-INV-745). To confirm on Demeter:
 
-* A `utxo` answer carries no slot, block height or block id for an output (if the real service adds one, the reader can state a true depth from `queryNetwork/blockHeight`).
-* Over HTTP `POST` there is no chain synchronisation (`findIntersection`, `nextBlock`) and no `acquireLedgerState`, so an earlier point cannot be checked to be still on the chain.
-* Whether the endpoint also offers a WebSocket (`wss://`) with the `dmtr-api-key` header. If it does, a depth could be built as the node's is (SPO-Xconfirm-INV-102): keep the point a transaction was first seen at and ask for it again with `acquireLedgerState` before counting. That needs a WebSocket client, which the adapter does not have.
-* Whether all requests of one URL reach one Ogmios and node. A count across requests to different back ends would not mean anything.
+* That the endpoint takes a WebSocket, with the key in the header or in the host name. If it does not, the wait is refused before anything is built.
+* Whether all requests of one URL reach one Ogmios and node. Each look is one conversation with one server, so the depth is true of that server; the reads over HTTP may be of another.
 
 ## Shapes and meanings
 
 * A response carries the `id` of the request, or at least its `method`.
 * An HTTP error status with a JSON-RPC error object for a refused request.
-* `rewardAccountSummaries`: an account that is not registered is left out of the list. Read as "not registered".
+* `rewardAccountSummaries`: an account that is not registered is left out of the list, and so is one that is registered and delegates to nobody (seen on 7.0.0). Read as unknown.
 * `stakePools`: a pool that is not registered is left out of the object. Read as "not registered". A pool with a pending retirement is still listed, and nothing in the answer says it is retiring.
 * `delegateRepresentatives`: a DRep that is not registered is left out; an expired one is listed. The predefined options may be listed whatever the filter.
 * `utxo` by output reference: an output that is spent or never existed is left out. Read as "not in the UTxO set". A transaction that failed phase 2 leaves only its collateral return.
@@ -47,5 +45,5 @@ On preview, with Koios also configured:
 1. `spo provider set demeter --url URL`, then `spo provider token set demeter`.
 2. `spo capabilities`, then `spo pool opcert counter`, `spo pool opcert check` and a `spo stake deregister` that is declined at the prompt. Both providers must agree.
 3. `spo provider order demeter koios`, and the same again.
-4. A small payment with `--wait`, then `--wait --wait-confirmations 2`, which must be refused before anything is built while Ogmios is in the order.
+4. A small payment with `--wait`, then `--wait --wait-confirmations 2`, which must state the block and the depth, or be refused before anything is built when the endpoint takes no WebSocket.
 5. The same reads with a mainnet endpoint. Every one must be refused as another network.

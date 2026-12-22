@@ -32,6 +32,9 @@ func printAction(w io.Writer, v governance.ActionView) {
 	if v.Earlier != "" {
 		fmt.Fprintf(w, "  your earlier vote on it: %s\n", shownAny(v.Earlier))
 	}
+	if v.Limits != "" {
+		fmt.Fprintf(w, "  WARNING       %s. A vote of yours since then is not shown, and an action submitted since is not listed.\n", shown(v.Limits))
+	}
 }
 
 // fixedChooser answers every action with the decision the operator typed on
@@ -311,6 +314,9 @@ printed. It is refused offline.`,
 				fmt.Fprintf(w, "Sources: governance state %s; %s %s; protocol parameters %s; epoch %s.\n",
 					nameOf(env.Source(CapGovActions)), how, nameOf(string(rep.TallySource)), nameOf(env.Source(CapParams)), nameOf(env.Source(CapEpoch)))
 				fmt.Fprintln(w, "This is a projection of the chain state: nothing is decided or gated by it.")
+				if rep.Limits != "" {
+					fmt.Fprintf(w, "WARNING: %s. Actions and votes since then are missing below.\n", shown(rep.Limits))
+				}
 				if len(rep.Tallies) == 0 {
 					fmt.Fprintln(w, "No open governance action matches.")
 				}

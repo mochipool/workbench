@@ -15,6 +15,8 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | Use case | Specs | Requirements |
 | --- | --- | --- |
 | `ListCapabilities` | [`Xhosts`](../extensions/Xhosts.md) | 14 |
+| `QueryVote` | [`Xchain`](../extensions/Xchain.md) | 8 |
+| `StakeStatus` | [`Xchain`](../extensions/Xchain.md) | 8 |
 
 ## `key-custody`
 
@@ -72,7 +74,7 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | `GenerateStakeDeregistrationCertificate` | [`08a`](../upstream/scripts/08a_genStakingAddrRetireCert.md) | 12 |
 | `GenerateVoteDelegationCertificate` | [`22a`](../upstream/scripts/22a_genVoteDelegCert.md) | 12 |
 | `RegisterPoolDelegation` | [`06`](../upstream/scripts/06_regDelegationCert.md) | 30 |
-| `RegisterStakeAddress` | [`03b`](../upstream/scripts/03b_regStakingAddrCert.md) | 33 |
+| `RegisterStakeAddress` | [`03b`](../upstream/scripts/03b_regStakingAddrCert.md), [`Xchain`](../extensions/Xchain.md) | 41 |
 | `RegisterVoteDelegation` | [`22b`](../upstream/scripts/22b_regVoteDelegCert.md) | 28 |
 
 ## `pool-operations`
@@ -93,7 +95,7 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | `GenerateKesKey` | [`04c`](../upstream/scripts/04c_genKESKeys.md) | 20 |
 | `GeneratePoolRegistrationCertificate` | [`05a`](../upstream/scripts/05a_genStakepoolCert.md) | 49 |
 | `GeneratePoolRetirementCertificate` | [`07a`](../upstream/scripts/07a_genStakepoolRetireCert.md) | 16 |
-| `GenerateVote` | [`Xanchor`](../extensions/Xanchor.md) | 10 |
+| `GenerateVote` | [`Xanchor`](../extensions/Xanchor.md), [`Xchain`](../extensions/Xchain.md) | 18 |
 | `GenerateVrfKey` | [`04b`](../upstream/scripts/04b_genVRFKeys.md) | 16 |
 | `ImportPoolWitness` | [`05d`](../upstream/scripts/05d_poolWitness.md) | 47 |
 | `InspectPoolWitnessCollection` | [`05d`](../upstream/scripts/05d_poolWitness.md) | 47 |
@@ -101,14 +103,14 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | `NewSnapshot` | [`Xparams`](../extensions/Xparams.md) | 5 |
 | `QueryCalidusKeys` | [`15`](../upstream/scripts/15_calidusPoolKey.md) | 42 |
 | `QueryOpCertCounter` | [`04e`](../upstream/scripts/04e_checkNodeOpCert.md) | 27 |
-| `QueryTxStatus` | [`Xconfirm`](../extensions/Xconfirm.md) | 50 |
+| `QueryTxStatus` | [`Xconfirm`](../extensions/Xconfirm.md) | 57 |
 | `RegisterDRep` | [`Xanchor`](../extensions/Xanchor.md) | 10 |
 | `RegisterPool` | [`05c`](../upstream/scripts/05c_regStakepoolCert.md) | 78 |
 | `RetirePool` | [`07b`](../upstream/scripts/07b_deregStakepoolCert.md) | 37 |
-| `SettlePendingRecords` | [`Xconfirm`](../extensions/Xconfirm.md) | 50 |
+| `SettlePendingRecords` | [`Xconfirm`](../extensions/Xconfirm.md) | 57 |
 | `SignPoolWitness` | [`05d`](../upstream/scripts/05d_poolWitness.md) | 47 |
 | `SignWithCalidusKey` | [`15`](../upstream/scripts/15_calidusPoolKey.md) | 42 |
-| `WaitForConfirmation` | [`Xconfirm`](../extensions/Xconfirm.md) | 50 |
+| `WaitForConfirmation` | [`Xconfirm`](../extensions/Xconfirm.md) | 57 |
 
 ## `governance`
 
@@ -245,4 +247,4 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | [`25a_genAction`](../upstream/scripts/25a_genAction.md) | Generate a governance action file | governance | 75 | draft |
 | [`25b_regAction`](../upstream/scripts/25b_regAction.md) | Submit governance actions | governance, transaction-construction | 71 | draft |
 
-Totals: 89 specs, 3495 requirements, 104 use cases.
+Totals: 90 specs, 3511 requirements, 106 use cases.

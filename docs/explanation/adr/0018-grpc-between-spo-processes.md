@@ -1,6 +1,6 @@
 # ADR 0018: gRPC for every link between spo processes
 
-Status: accepted, 2026-12-22 (GitHub issue #79; the owner decided that every link from one `spo` to another speaks gRPC). Built. It has been tested in one process, between two processes on one machine and over an in-process DERP server, and **not yet between real machines** (GRPC-1 of the [concerns register](../../development/go-reference-implementation-concerns.md)); the independent security review that the issue asks for is **still owed** (GRPC-2). It changes how bytes travel. The envelope of [ADR 0005](./0005-party-envelope-and-signing-policy.md), the cards, and the admission of [ADR 0016](./0016-one-binary-peer-mail.md) are what they were.
+Status: accepted, 2026-12-22 (GitHub issue #79; the owner decided that every link from one `spo` to another speaks gRPC). Built. It has been tested in one process, between two processes on one machine and over an in-process DERP server, and **not yet between real machines** (GRPC-1 of the [concerns register](../../development/go-reference-implementation-concerns.md)); the independent security review that the issue asks for is done (GRPC-2, area O of [round seven](../../development/security-review-2026-12.md)). It changes how bytes travel. The envelope of [ADR 0005](./0005-party-envelope-and-signing-policy.md), the cards, and the admission of [ADR 0016](./0016-one-binary-peer-mail.md) are what they were.
 
 ## Context
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"io"
 	"runtime"
@@ -533,3 +534,50 @@ func FuzzPeerMessages(f *testing.F) {
 }
 
 func (c *conn) gotHas(h hash) bool { _, ok := c.got[h]; return ok }
+
+// Calls that gRPC refuses by itself never reach tapCall. It keeps each answer until it
+// is written, so a peer that sends them and does not read would make this side hold
+// 16 KiB for each 10 bytes: the connection ends instead.
+//
+// spec: SPO-Xpeerlink-SEC-865
+func TestCallsThatGRPCRefusesAreCounted(t *testing.T) {
+	// a content type of 3900 bytes, which later headers name with one byte
+	const n = 3900
+	first := append([]byte{0x40, 12}, "content-type"...)
+	first = append(binary.AppendUvarint(append(first, 127), n-127), bytes.Repeat([]byte{0x80}, n)...)
+	flood := h2raw.Frame(h2raw.Headers, h2raw.EndHeaders, 1, first)
+	for i := range uint32(5000) {
+		flood = append(flood, h2raw.Frame(h2raw.Headers, h2raw.EndHeaders, 2*i+3, []byte{0xbe})...)
+	}
+	w := newWorld(t)
+	w.net.SetBuffer(64)
+	a, b := w.two()
+	b.noAddr["alice"] = true
+	lb := b.start(func(c *Config) { c.HandshakeTimeout = time.Minute })
+	b.listening(t)
+	s := a.raw(t, b)
+	s.Write(h2raw.Preface())
+	for { // up to the answer to the settings, so that the server does not wait to write its own
+		typ, flags, _, _, err := h2raw.Read(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if typ == h2raw.Settings && flags == 1 {
+			break
+		}
+	}
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	s.Write(bytes.Repeat(h2raw.Frame(h2raw.Settings, 0, 0, nil), 20)) // whose answers fill the way back
+	if sent, err := s.Write(flood); err == nil {
+		t.Errorf("all %d bytes were taken", sent)
+	}
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	if grew := int64(after.HeapAlloc) - int64(before.HeapAlloc); grew > 16<<20 {
+		t.Errorf("the heap grew by %d MiB", grew>>20)
+	}
+	s.Close()
+	closeAll(t, lb)
+}

@@ -47,7 +47,9 @@ func compareAccounts(a, b chain.Reading[chain.RewardAccount]) string {
 	}
 	xg, xo := x.GovActionDeposits.Get()
 	yg, yo := y.GovActionDeposits.Get()
-	if xo && yo {
+	// A live list is not contradicted by one of the start of the epoch. The other
+	// way round it is: what the second source knows more of must not be lost.
+	if xo && yo && (x.GovActionDeposits.Limits() != "" || y.GovActionDeposits.Limits() == "") {
 		same := len(xg) == len(yg)
 		for i := 0; same && i < len(xg); i++ {
 			same = xg[i] == yg[i]

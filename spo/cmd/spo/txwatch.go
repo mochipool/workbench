@@ -110,7 +110,7 @@ func wireTxWatchers(env *cli.Env, o cli.WireOptions, errw io.Writer) error {
 				return err
 			}
 			g := webGuard(og, time.Now)
-			ws = append(ws, ports.TxWatcher{Status: guardedStatus{og, g}, Tip: guardedTip{og, g}, NoDepth: true})
+			ws = append(ws, ports.TxWatcher{Status: guardedStatus{og, g}, Tip: guardedTip{og, g}, DepthByWatching: true, Follow: og.Follow})
 		case config.KindNode:
 			if o.Config.Node == nil {
 				continue
@@ -120,7 +120,7 @@ func wireTxWatchers(env *cli.Env, o cli.WireOptions, errw io.Writer) error {
 				return err
 			}
 			g := nodeGuard(n)
-			ws = append(ws, ports.TxWatcher{Status: guardedStatus{n, g}, Tip: guardedTip{nodeTip{n}, g}, DepthByWatching: true})
+			ws = append(ws, ports.TxWatcher{Status: guardedStatus{n, g}, Tip: guardedTip{nodeTip{n}, g}})
 		}
 	}
 	if len(ws) == 0 {

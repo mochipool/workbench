@@ -2,7 +2,10 @@ package n2c
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
+	"os"
+	"strings"
 	"testing"
 
 	lsq "github.com/blinklabs-io/gouroboros/protocol/localstatequery"
@@ -11,24 +14,76 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 )
 
-// Replies are written by hand from the shapes the ledger and the consensus layer
-// document; no real node produced them. Every era query is answered as the
-// consensus layer's encodeEitherMismatch writes it: a one-element array around
-// the result (two elements are an era mismatch). The committee members follow
-// the ledger's golden queryCommitteeMembersState: hot credential [0, credential],
-// [1] or [2, maybe anchor], and a list of one or none for a StrictMaybe.
+// The files testdata/node-11.0.1-*.hex are what a real cardano-node 11.0.1
+// answered on a private Conway network (tools/devnet.sh). The replies written by
+// hand here vary them: the committee, constitution and ratify-state replies are in
+// the one-element array of an era's results, as the node sends them.
+
+func captured(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/node-11.0.1-" + name + ".hex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// spec: SPO-Xchain-INV-747
+func TestTheGovernanceRepliesOfARealNode(t *testing.T) {
+	n := startFakeNode(t)
+	n.set("current-era", 6)
+	n.setRaw("constitution", captured(t, "constitution"))
+	n.setRaw("committee-members", captured(t, "committee"))
+	n.setRaw("ratify-state", captured(t, "ratify-state"))
+	c := n.dial(t)
+	ctx := context.Background()
+	for range 2 { // the second of each on a connection that knows the era
+		r, err := c.Constitution(ctx)
+		if con, ok := r.Get(); err != nil || !ok || con.Anchor.URL != "ipfs://devnet" || con.Script == nil || con.Script[0] != 0x18 {
+			t.Fatalf("constitution %+v %v", r, err)
+		}
+		cr, err := c.CommitteeComposition(ctx)
+		if cc, ok := cr.Get(); err != nil || !ok || !cc.Exists || cc.NoConfidence || cc.Threshold != (chain.Rational{Num: 0, Den: 1}) || len(cc.ActiveHot) != 0 {
+			t.Fatalf("committee %+v %v", cr, err)
+		}
+		for _, p := range []governance.Purpose{governance.PurposePParamUpdate, governance.PurposeHardFork, governance.PurposeCommittee, governance.PurposeConstitution} {
+			if r, err := c.LastEnacted(ctx, p); err != nil || !r.IsNone() {
+				t.Fatalf("last enacted %v: %+v %v", p, r, err)
+			}
+		}
+	}
+	cold := governance.Credential{Hash: [28]byte(unhex(t, "df2510e0b4ad2dd14bd753589b96a81b4239cfef46404be4094cb078"))}
+	r, err := c.CommitteeMember(ctx, cold)
+	m, ok := r.Get()
+	if err != nil || !ok || m.Cold != cold || m.Auth != governance.HotNotAuthorized || m.Status != "Active" || m.NextChange != "NoChange" || !m.Expiry.IsUnknown() {
+		t.Fatalf("member %+v %v", r, err)
+	}
+	// A reply about someone else is not an answer.
+	if r, err := c.CommitteeMember(ctx, governance.Credential{Hash: [28]byte(fill(1, 28))}); err != nil || !r.IsUnknown() {
+		t.Fatalf("another member %+v %v", r, err)
+	}
+}
+
+func unhex(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
 
 func committeeReply(statusHex string, threshold string) string {
 	return "81" + "83" + "a1" + scred(0xc0) + statusHex + threshold + "182d"
 }
 
 const (
-	thresholdTwoThirds = "81" + "d81e" + "82" + "02" + "03" // a StrictMaybe is a list of one or none
+	thresholdTwoThirds = "81" + "d81e" + "82" + "02" + "03"
 	thresholdNull      = "80"
 )
 
 func memberAuthorised() string {
-	return "84" + "82" + "00" + "82" + "00" + "581c" + hx(0xb0, 28) + "00" + "811864" + "8102"
+	return "84" + "82" + "00" + "82" + "00" + "581c" + hx(0xb0, 28) + "00" + "81" + "1864" + "81" + "02"
 }
 
 func TestCommitteeMember(t *testing.T) {
@@ -88,8 +143,8 @@ func TestCommitteeMemberResignedNotAuthorisedAndAbsent(t *testing.T) {
 		status string
 		want   governance.HotAuth
 	}{
-		"resigned":       {"84" + "82" + "02" + "80" + "00" + "811864" + "8102", governance.HotResigned},
-		"not authorised": {"84" + "81" + "01" + "00" + "811864" + "8102", governance.HotNotAuthorized},
+		"resigned":       {"84" + "82" + "02" + "80" + "00" + "81" + "1864" + "81" + "02", governance.HotResigned},
+		"not authorised": {"84" + "81" + "01" + "00" + "81" + "1864" + "82" + "04" + "1865", governance.HotNotAuthorized},
 	} {
 		n := startFakeNode(t)
 		n.set("current-era", 6)
@@ -158,6 +213,43 @@ func TestConstitution(t *testing.T) {
 	r, _ = n3.dial(t).Constitution(context.Background())
 	if !r.IsUnknown() {
 		t.Fatalf("a script hash of 27 bytes must be refused: %+v", r)
+	}
+}
+
+// The two replies of a real node at one moment: the live state has the action of
+// this epoch, the list of GetProposals (the snapshot of the epoch's start) does
+// not. An action that was submitted a minute ago is there to be voted on.
+// spec: SPO-Xchain-INV-746
+func TestAnActionOfThisEpochIsListed(t *testing.T) {
+	n := startFakeNode(t)
+	n.set("current-era", 6)
+	n.setRaw("gov-state", captured(t, "gov-state"))
+	n.setRaw("proposals", captured(t, "proposals"))
+	c := n.dial(t)
+	ctx := context.Background()
+	r, err := c.GovActions(ctx, nil)
+	as, ok := r.Get()
+	if err != nil || !ok || len(as) != 2 || r.Limits() != "" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	fresh := as[0]
+	if as[1].ProposedIn > fresh.ProposedIn {
+		fresh = as[1]
+	}
+	r, err = c.GovActions(ctx, &fresh.ID)
+	if one, ok := r.Get(); err != nil || !ok || len(one) != 1 || one[0].ID != fresh.ID || one[0].Kind != governance.InfoAction {
+		t.Fatalf("%+v %v", r, err)
+	}
+
+	// A node whose live state cannot be read still lists what it can, and an
+	// action that is not in that list is unknown, not absent.
+	n.setRaw("gov-state", "8100")
+	r, err = c.GovActions(ctx, nil)
+	if as, ok := r.Get(); err != nil || !ok || len(as) != 1 || as[0].ID == fresh.ID || !strings.Contains(r.Limits(), "start of the epoch") {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if r, err = c.GovActions(ctx, &fresh.ID); err != nil || !r.IsUnknown() || !strings.Contains(r.Why(), "start of the epoch") {
+		t.Fatalf("%+v %v", r, err)
 	}
 }
 
@@ -320,15 +412,42 @@ func TestPoolDistribution(t *testing.T) {
 	}
 }
 
-// A reply without the wrapper is not what a node sends: it is unknown, never
-// "there is no constitution".
-func TestUnwrappedConstitutionReplyIsUnknownNotNone(t *testing.T) {
+// Whatever is not the shape a node sends is unknown, never "none" and never a
+// panic.
+// spec: SPO-Xchain-INV-747
+func TestGovernanceRepliesOfAnotherShapeAreUnknown(t *testing.T) {
 	anchor := "82" + "6c" + "68747470733a2f2f782e696f" + "5820" + hx(0x66, 32)
-	n := startFakeNode(t)
-	n.set("current-era", 6)
-	n.setRaw("constitution", "82"+anchor+"f6")
-	r, err := n.dial(t).Constitution(context.Background())
-	if err != nil || !r.IsUnknown() || r.IsNone() {
-		t.Fatalf("%+v %v", r, err)
+	member := func(s string) string { return "81" + "83" + "a1" + scred(0xc0) + s + thresholdTwoThirds + "182d" }
+	for name, reply := range map[string]string{
+		"bare":               "82" + anchor + "f6",
+		"two results":        "82" + "82" + anchor + "f6" + "00",
+		"not an array":       "00",
+		"four of a member":   member("83" + "81" + "01" + "00" + "80"),
+		"hot status 3":       member("84" + "81" + "03" + "00" + "80" + "81" + "02"),
+		"member status 3":    member("84" + "81" + "01" + "03" + "80" + "81" + "02"),
+		"term of two":        member("84" + "81" + "01" + "00" + "82" + "01" + "01" + "81" + "02"),
+		"change 5":           member("84" + "81" + "01" + "00" + "80" + "81" + "05"),
+		"change without one": member("84" + "81" + "01" + "00" + "80" + "81" + "04"),
+		"negative threshold": "81" + "83" + "a0" + "81" + "d81e" + "82" + "20" + "03" + "182d",
+		"short ratify state": "81" + "83" + "87" + "80" + "80" + "80" + "80" + "00" + "a0" + "80" + "80" + "80",
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := startFakeNode(t)
+			n.set("current-era", 6)
+			for _, q := range []string{"constitution", "committee-members", "ratify-state"} {
+				n.setRaw(q, reply)
+			}
+			c := n.dial(t)
+			ctx := context.Background()
+			if r, err := c.Constitution(ctx); err != nil || !r.IsUnknown() {
+				t.Errorf("constitution %+v %v", r, err)
+			}
+			if r, err := c.CommitteeComposition(ctx); err != nil || !r.IsUnknown() {
+				t.Errorf("committee %+v %v", r, err)
+			}
+			if r, err := c.LastEnacted(ctx, governance.PurposeHardFork); err != nil || !r.IsUnknown() {
+				t.Errorf("last enacted %+v %v", r, err)
+			}
+		})
 	}
 }

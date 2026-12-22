@@ -166,8 +166,8 @@ const (
 	// VerdictConfirmed: every provider says it is in a block, at the depth
 	// asked.
 	VerdictConfirmed
-	// VerdictDisagree: one provider has it in a block or a mempool and another
-	// says it has not seen it.
+	// VerdictDisagree: one provider has it in a block and another says it has
+	// not seen it.
 	VerdictDisagree
 	// VerdictPartial: at least one provider has seen it and the others gave no
 	// usable answer. Never reported as confirmed.
@@ -206,6 +206,8 @@ func Assess(answers []ProviderAnswer, want uint64) Verdict {
 			return VerdictUnknown // a silent provider keeps "not seen" from being said
 		}
 		return VerdictNotSeen
+	case none > 0 && mempool == seen:
+		return VerdictPending // in a mempool here and in no block there: no contradiction
 	case none > 0:
 		return VerdictDisagree
 	case unknown > 0:

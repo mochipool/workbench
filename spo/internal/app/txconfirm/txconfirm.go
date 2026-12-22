@@ -253,13 +253,16 @@ type tipRead struct {
 	ok   bool
 }
 
+// want is the depth to ask a provider for: 0 in a request means 1.
+func want(depth uint64) uint64 { return max(depth, 1) }
+
 // poll asks every watcher once. When the request has a validity bound it reads
 // each provider's tip first and then that same provider's status, so a status
 // is never paired with a tip read after it or by another provider. parent is
 // the wait's context and ctx the poll's, bounded by the remaining time; only a
 // cancelled parent is an error.
 func (w Waiter) poll(parent, ctx context.Context, r Request) ([]chain.ProviderAnswer, []tipRead, error) {
-	q := ports.TxStatusQuery{ID: r.ID, Outputs: r.Outputs, Inputs: r.Inputs}
+	q := ports.TxStatusQuery{ID: r.ID, Outputs: r.Outputs, Inputs: r.Inputs, Depth: want(r.Depth)}
 	answers := make([]chain.ProviderAnswer, 0, len(w.Watchers))
 	tips := make([]tipRead, len(w.Watchers))
 	for i, wt := range w.Watchers {

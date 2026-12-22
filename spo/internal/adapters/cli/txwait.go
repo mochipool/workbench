@@ -298,10 +298,8 @@ func leastDepth(answers []chain.ProviderAnswer) (least uint64, all bool) {
 }
 
 // checkDepth refuses a confirmation count that can never be met: every
-// configured provider must state the depth asked. Ogmios states none (it
-// answers from the unspent outputs, which carry no block, and over HTTP it
-// cannot be asked whether an earlier point is still on its chain). The node
-// socket counts only while it watches (watching: a wait that polls).
+// configured provider must state the depth asked. Ogmios reads the blocks only as
+// they arrive (watching: a wait that polls), so a single look states none.
 //
 // spec: SPO-Xconfirm-PRE-101
 func checkDepth(flag string, depth uint64, watching bool, watchers []ports.TxWatcher) error {
@@ -309,29 +307,42 @@ func checkDepth(flag string, depth uint64, watching bool, watchers []ports.TxWat
 		return nil
 	}
 	var cannot, can []string
+	hint := ""
 	for _, w := range watchers {
 		if w.NoDepth || (w.DepthByWatching && !watching) {
 			cannot = append(cannot, string(w.Status.Source()))
 		} else {
 			can = append(can, string(w.Status.Source()))
 		}
+		if w.DepthByWatching && !watching {
+			hint = fmt.Sprintf("; %s counts confirmations only while a command waits (--wait --wait-confirmations N)", shown(string(w.Status.Source())))
+		}
 	}
 	if len(cannot) == 0 {
 		return nil
 	}
-	answers := "none is configured here; Koios can (spo provider set koios), and so can the node socket while a command waits"
+	answers := "none is configured here; Koios and the node socket can (spo provider set koios, spo provider set node)"
 	if len(can) > 0 {
 		answers = "here only " + strings.Join(can, " and ") + " can"
 	}
-	hint := ""
-	if !watching {
-		for _, w := range watchers {
-			if w.DepthByWatching {
-				hint = "; the node socket counts confirmations only while a command watches the transaction (--wait --wait-confirmations N)"
-			}
+	return fmt.Errorf("%s %d can never be met: %s cannot say how deep a transaction is, and every configured provider must. Providers that can: %s. Use %s 1, or a workspace whose providers all state a depth%s", flag, depth, shown(strings.Join(cannot, " and ")), shown(answers), flag, hint)
+}
+
+// startFollowing makes the providers that count confirmations only from where they
+// began to look begin now, before anything is built; one that cannot be followed
+// makes the count unreachable.
+//
+// spec: SPO-Xconfirm-PRE-740
+func startFollowing(ctx context.Context, flag string, depth uint64, watchers []ports.TxWatcher) error {
+	for _, w := range watchers {
+		if w.Follow == nil {
+			continue
+		}
+		if err := w.Follow(ctx); err != nil {
+			return fmt.Errorf("%s %d can never be met: %s cannot be followed, so it cannot say how deep a transaction is (%s). Nothing was built. Use %s 1, or a provider that states a depth", flag, depth, shown(string(w.Status.Source())), shown(err.Error()), flag)
 		}
 	}
-	return fmt.Errorf("%s %d can never be met: %s cannot say how deep a transaction is, and every configured provider must. Providers that can: %s. Use %s 1, or a workspace whose providers all state a depth%s", flag, depth, shown(strings.Join(cannot, " and ")), shown(answers), flag, hint)
+	return nil
 }
 
 func exitErr(code int, format string, args ...any) error {
@@ -391,14 +402,16 @@ only when every provider has it in a block at the depth asked (--confirmations,
 default 1); when providers disagree both answers are printed. A provider that
 fails, is stale (a web provider whose tip is older than ten minutes) or is not
 synced (a node) is "unknown", never "not seen". The node and Ogmios can only
-prove that a transaction is present, never that it is absent, so on their own
+prove that a transaction is present, never that it is absent, so for an id alone
 they never say "not seen".
 
 A confirmation is not final: a rollback is possible while the block is shallow.
 
-Only Koios states a depth on one look. The node socket counts confirmations
-only while --wait watches the transaction, and Ogmios cannot state a depth at
-all, so --confirmations above 1 is refused when either of them would be asked.
+Koios states a depth, and so does the node socket: it reads the blocks since the
+newest one no rollback can remove (2160 blocks on mainnet), and says which holds
+the transaction, or that none of them does. Ogmios counts confirmations only
+while --wait follows the chain, so --confirmations above 1 is refused when it
+would be asked.
 
 Exit status: 0 confirmed; 10 seen but pending (in a mempool, or not yet that
 deep); 11 not seen by any provider; 12 unknown, or seen by one provider and the
