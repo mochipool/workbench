@@ -137,7 +137,7 @@ type Link struct {
 	wg     sync.WaitGroup
 	ids    atomic.Uint64
 
-	refreshing sync.Mutex // one Refresh at a time
+	refreshing sync.Mutex // one change of the access list at a time
 
 	mu       sync.Mutex
 	closed   bool
@@ -352,6 +352,9 @@ func (l *Link) listenLoop() {
 		}
 		started := time.Now()
 		ctx, cancel := context.WithCancel(l.ctx)
+		// Not beside a Refresh: its newer list must not be followed by the one
+		// read here, which could still name a party revoked since.
+		l.refreshing.Lock()
 		l.mu.Lock()
 		l.ln, l.lnStop = ln, cancel
 		now := l.allowedLocked()
@@ -361,6 +364,7 @@ func (l *Link) listenLoop() {
 				cancel()
 			}
 		}
+		l.refreshing.Unlock()
 		err = l.accept(ctx, ln)
 		l.mu.Lock()
 		l.ln, l.lnStop = nil, nil

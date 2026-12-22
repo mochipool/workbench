@@ -8,8 +8,8 @@
 // Cf, U+2028/2029), every other rune Go does not call printable, and bytes that
 // are not UTF-8; also the printable-looking runes that draw nothing or change
 // how a neighbour is drawn: variation selectors (U+FE00 to U+FE0F, U+E0100 to
-// U+E01EF), the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0) and the
-// combining grapheme joiner (U+034F). Nothing but visible printable runes is
+// U+E01EF), the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0), the
+// blank braille pattern (U+2800) and the combining grapheme joiner (U+034F). Nothing but visible printable runes is
 // left raw.
 package textsafe
 
@@ -79,7 +79,7 @@ func invisible(r rune) bool {
 		return true
 	}
 	switch r {
-	case 0x3164, 0x115F, 0x1160, 0xFFA0, 0x034F:
+	case 0x3164, 0x115F, 0x1160, 0xFFA0, 0x034F, 0x2800:
 		return true
 	}
 	return false

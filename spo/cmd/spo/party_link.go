@@ -75,7 +75,7 @@ func wireLink(reg partystore.Registry, vault ports.NamedVault, workspace string)
 	}
 	return cli.LinkOps{
 		Registry:     reg,
-		CheckAddress: peertunnel.CheckAddress,
+		CheckAddress: tunnel("", nil).CheckAddress,
 		DialKey:      tunnel("", nil).DialKey,
 		NewAddress: func(ctx context.Context, derp string) (*secret.Buffer, error) {
 			return tunnel(derp, nil).NewAddress(ctx)

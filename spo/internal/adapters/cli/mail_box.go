@@ -80,20 +80,38 @@ func peerName(names map[party.Fingerprint]string, fp party.Fingerprint) string {
 // acts on.
 func safePlain(s string) string { return textsafe.Text(s) }
 
-// printNote writes the text of a note. Every line starts with a bar, so that
+// noteWidth is where a line of a note is broken, so that a terminal of 80 columns
+// does not break it itself and start a row without the bar.
+const noteWidth = 72
+
+// printNote writes the text of a note. Every row starts with a bar, so that
 // nothing a peer writes can look like a line of this program, and what could act
 // on the terminal is shown as an escape.
 //
 // spec: SPO-Xmail-SEC-005
 func printNote(w io.Writer, text string) {
 	for _, line := range strings.Split(text, "\n") {
-		fmt.Fprintf(w, "    | %s\n", textsafe.Text(strings.ReplaceAll(line, "\t", "    ")))
+		row, used := 0, 0
+		line = textsafe.Text(strings.ReplaceAll(line, "\t", "    "))
+		for i, r := range line {
+			cells := 1
+			if r >= 0x1100 { // may be drawn two columns wide
+				cells = 2
+			}
+			if used+cells > noteWidth {
+				fmt.Fprintf(w, "    | %s\n", line[row:i])
+				row, used = i, 0
+			}
+			used += cells
+		}
+		fmt.Fprintf(w, "    | %s\n", line[row:])
 	}
 }
 
 // preview is the start of a note, on one line.
 func preview(text string) string {
 	line, rest, more := strings.Cut(strings.TrimSpace(text), "\n")
+	line = strings.Join(strings.Fields(line), " ") // no padding that pushes text to the next row
 	const width = 60
 	if utf8.RuneCountInString(line) > width {
 		line, more = string([]rune(line)[:width]), true

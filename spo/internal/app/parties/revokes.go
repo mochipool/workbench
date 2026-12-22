@@ -107,9 +107,14 @@ func VerifyWalletRevoke(statement, key []byte, now time.Time) (walletproof.Verif
 // RecordRevoke records a verified revoke inside the caller's transaction and
 // returns the local names of the parties whose recorded wallet proof it ends.
 // offered reports a wallet key that this device holds an offer of; a revoke of a
-// key that vouches for no enrolled party and has no offer is ErrRevokeUnknown, so
-// what a peer sends cannot make the record grow. A repeat, or one that is older
-// than the recorded one, changes nothing.
+// key that vouches for no enrolled party and has no offer is ErrRevokeUnknown. A
+// repeat, or one that is older than the recorded one, changes nothing.
+//
+// A peer can offer proofs of ever new keys and revoke them for ever new devices.
+// So that this cannot make the record grow, of the revokes by keys that no
+// recorded wallet proof names only the newest maxLooseRevokes are kept: without
+// one, an older binding can be offered again, and the operator still decides. A
+// revoke by a key of a recorded proof is never dropped for room.
 //
 // spec: SPO-Xmail-IF-011, SPO-Xmail-SEC-003
 func RecordRevoke(w ports.NamedWriter, ps []party.Party, vr walletproof.VerifiedRevoke, offered func(party.WalletKey) bool, now time.Time) ([]string, error) {
@@ -134,6 +139,7 @@ func RecordRevoke(w ports.NamedWriter, ps []party.Party, vr walletproof.Verified
 	} else {
 		all.list = append(all.list, add)
 	}
+	all.dropLoose(ps)
 	b, err := json.Marshal(all.list)
 	if err != nil {
 		return nil, err
@@ -150,6 +156,31 @@ func RecordRevoke(w ports.NamedWriter, ps []party.Party, vr walletproof.Verified
 		}
 	}
 	return names, nil
+}
+
+// maxLooseRevokes bounds the revokes by keys that no recorded wallet proof names.
+const maxLooseRevokes = 256
+
+// dropLoose removes the oldest revokes above maxLooseRevokes.
+func (v *WalletRevokes) dropLoose(ps []party.Party) {
+	loose := func(x storedRevoke) bool {
+		return !slices.ContainsFunc(ps, func(p party.Party) bool {
+			return p.Proof != nil && hex.EncodeToString(p.Proof.WalletKey[:]) == x.Wallet
+		})
+	}
+	n := -maxLooseRevokes
+	for _, x := range v.list {
+		if loose(x) {
+			n++
+		}
+	}
+	v.list = slices.DeleteFunc(v.list, func(x storedRevoke) bool {
+		if n <= 0 || !loose(x) {
+			return false
+		}
+		n--
+		return true
+	})
 }
 
 // CheckOffer is the whole check of a binding that a party offered for its own
