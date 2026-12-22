@@ -48,7 +48,7 @@ SPO_TEST_VAULT_ADDR=http://127.0.0.1:8200 SPO_TEST_VAULT_TOKEN=root go test -cou
 | --- | --- | --- | --- |
 | HashiCorp Vault, own server (raft, TLS) | 2.2.3 | The adapter tests and the command-layer tests | Namespaces: Enterprise only, skipped |
 | HashiCorp Vault, dev server in a container | 2.2.3 | The adapter tests that need no server of their own, and the command-layer tests | Seal, standby, audit log: skipped |
-| HashiCorp Vault, own server | 1.13.0 | The adapter tests (the command layer was not run on it) | `associated_data` works from this version |
+| HashiCorp Vault, own server | 1.13.0 | The adapter tests and the command-layer tests | `associated_data` works from this version |
 | HashiCorp Vault, own server | 1.12.11 | Refused, as it must be | Ignores `associated_data` with a warning |
 | OpenBao, own server (raft, TLS) | 2.7.4 | The adapter tests, namespaces included, and the command-layer tests | |
 
