@@ -118,6 +118,21 @@ func assetsOf(o ledger.BabbageTransactionOutput) ([]chain.AssetAmount, error) {
 	return out, nil
 }
 
+// txInputs is a list of transaction inputs as the library's queries take it.
+type txInputs = []ledger.TransactionInput
+
+func txIns(refs []chain.OutRef) (txInputs, error) {
+	var ins txInputs
+	for _, r := range refs {
+		in, err := shelley.NewShelleyTransactionInput(r.TxID.String(), int(r.Index))
+		if err != nil {
+			return nil, err
+		}
+		ins = append(ins, in)
+	}
+	return ins, nil
+}
+
 // ResolveUtxos resolves outputs by reference (GetUTxOByTxIn). A reference the
 // node does not return is None: the node answers for the whole set it holds,
 // so an absent output is spent or never existed. A failed query makes every
@@ -127,18 +142,17 @@ func (c *Client) ResolveUtxos(ctx context.Context, refs []chain.OutRef) (map[cha
 	if len(refs) == 0 {
 		return out, nil
 	}
-	var ins []ledger.TransactionInput
 	seen := map[chain.OutRef]bool{}
+	var distinct []chain.OutRef
 	for _, r := range refs {
-		if seen[r] {
-			continue
+		if !seen[r] {
+			seen[r] = true
+			distinct = append(distinct, r)
 		}
-		seen[r] = true
-		in, err := shelley.NewShelleyTransactionInput(r.TxID.String(), int(r.Index))
-		if err != nil {
-			return nil, fmt.Errorf("n2c resolve: %w", err)
-		}
-		ins = append(ins, in)
+	}
+	ins, err := txIns(distinct)
+	if err != nil {
+		return nil, fmt.Errorf("n2c resolve: %w", err)
 	}
 	allUnknown := func(why string) map[chain.OutRef]chain.Reading[chain.ResolvedUtxo] {
 		for r := range seen {
@@ -147,7 +161,7 @@ func (c *Client) ResolveUtxos(ctx context.Context, refs []chain.OutRef) (map[cha
 		return out
 	}
 	found := map[chain.OutRef]chain.ResolvedUtxo{}
-	err := c.do(ctx, "utxos by reference", func(q *localstatequery.Client) error {
+	err = c.do(ctx, "utxos by reference", func(q *localstatequery.Client) error {
 		res, err := q.GetUTxOByTxIn(ins)
 		if err != nil {
 			return err

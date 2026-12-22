@@ -95,6 +95,10 @@ type TxStatus struct {
 	// them leaves HaveConfirmations false.
 	Confirmations     uint64
 	HaveConfirmations bool
+	// AtLeast: Confirmations is a lower bound. The provider cannot name the
+	// block that holds the transaction and counts from a block that is at or
+	// after it (SPO-Xconfirm-INV-101 to the node's reader).
+	AtLeast bool
 }
 
 // Depth is the number of confirmations of a transaction in a block, and
@@ -129,7 +133,9 @@ func (s TxStatus) Text() string {
 		if len(parts) > 0 {
 			out += " (" + strings.Join(parts, ", ") + ")"
 		}
-		if s.HaveConfirmations {
+		if s.HaveConfirmations && s.AtLeast {
+			out += fmt.Sprintf(", at least %d confirmation(s)", s.Confirmations)
+		} else if s.HaveConfirmations {
 			out += fmt.Sprintf(", %d confirmation(s)", s.Confirmations)
 		} else {
 			out += ", depth not stated"

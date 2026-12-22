@@ -50,6 +50,7 @@ type Node struct {
 	mempool  []ltm.TxAndEraId
 	conns    []*ouroboros.Connection
 	accepted int
+	acquire  func(target lsq.AcquireTarget) error
 	errs     []string // errors the fake's side of the protocol reported
 }
 
@@ -169,7 +170,15 @@ func (n *Node) serve(raw net.Conn) {
 		ouroboros.WithServer(true),
 		ouroboros.WithNodeToNode(false),
 		ouroboros.WithLocalStateQueryConfig(lsq.NewConfig(
-			lsq.WithAcquireFunc(func(lsq.CallbackContext, lsq.AcquireTarget, bool) error { return nil }),
+			lsq.WithAcquireFunc(func(_ lsq.CallbackContext, target lsq.AcquireTarget, _ bool) error {
+				n.mu.Lock()
+				f := n.acquire
+				n.mu.Unlock()
+				if f == nil {
+					return nil
+				}
+				return f(target)
+			}),
 			lsq.WithQueryFunc(n.query),
 			lsq.WithReleaseFunc(func(lsq.CallbackContext) error {
 				n.mu.Lock()
@@ -203,6 +212,14 @@ func (n *Node) serve(raw net.Conn) {
 	}
 	n.mu.Lock()
 	n.conns = append(n.conns, conn)
+	n.mu.Unlock()
+}
+
+// OnAcquire sets what the node answers the acquisition of a ledger state: nil
+// accepts. A test refuses a specific point to stand for a rollback.
+func (n *Node) OnAcquire(f func(target lsq.AcquireTarget) error) {
+	n.mu.Lock()
+	n.acquire = f
 	n.mu.Unlock()
 }
 
@@ -332,7 +349,11 @@ func (n *Node) query(_ lsq.CallbackContext, w lsq.QueryWrapper) (any, error) {
 		return nil, r.err
 	}
 	if r.fn != nil {
-		if b, ok := r.fn(w.Query.(*lsq.BlockQuery).Query.(*lsq.ShelleyQuery).Query).(string); ok {
+		arg := w.Query
+		if b, ok := arg.(*lsq.BlockQuery); ok {
+			arg = b.Query.(*lsq.ShelleyQuery).Query
+		}
+		if b, ok := r.fn(arg).(string); ok {
 			raw, err := hex.DecodeString(b)
 			if err != nil {
 				return nil, err
@@ -345,7 +366,7 @@ func (n *Node) query(_ lsq.CallbackContext, w lsq.QueryWrapper) (any, error) {
 		return r.value, nil
 	}
 	switch name {
-	case "system-start", "chain-point", "current-era", "era-history":
+	case "system-start", "chain-point", "chain-block-no", "current-era", "era-history":
 		return r.value, nil
 	}
 	return []any{r.value}, nil

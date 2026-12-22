@@ -15,6 +15,15 @@ The Ogmios adapter (`spo/internal/adapters/ogmios`; [ADR 0016](../explanation/ad
 | `delegateRepresentatives` and `stakePools` filtered as asked | DRep, pool | 6.11 |
 | `governanceProposals` | governance actions; the deposits that return to an account | 6.8 |
 
+## Confirmation depth (issue #55)
+
+The adapter states no depth, so `--wait-confirmations` above 1 is refused while Ogmios is configured. This rests on the published interface, which the live run must confirm on Demeter:
+
+* A `utxo` answer carries no slot, block height or block id for an output (if the real service adds one, the reader can state a true depth from `queryNetwork/blockHeight`).
+* Over HTTP `POST` there is no chain synchronisation (`findIntersection`, `nextBlock`) and no `acquireLedgerState`, so an earlier point cannot be checked to be still on the chain.
+* Whether the endpoint also offers a WebSocket (`wss://`) with the `dmtr-api-key` header. If it does, a depth could be built as the node's is (SPO-Xconfirm-INV-102): keep the point a transaction was first seen at and ask for it again with `acquireLedgerState` before counting. That needs a WebSocket client, which the adapter does not have.
+* Whether all requests of one URL reach one Ogmios and node. A count across requests to different back ends would not mean anything.
+
 ## Shapes and meanings
 
 * A response carries the `id` of the request, or at least its `method`.
@@ -38,5 +47,5 @@ On preview, with Koios also configured:
 1. `spo provider set demeter --url URL`, then `spo provider token set demeter`.
 2. `spo capabilities`, then `spo pool opcert counter`, `spo pool opcert check` and a `spo stake deregister` that is declined at the prompt. Both providers must agree.
 3. `spo provider order demeter koios`, and the same again.
-4. A small payment with `--wait`.
+4. A small payment with `--wait`, then `--wait --wait-confirmations 2`, which must be refused before anything is built while Ogmios is in the order.
 5. The same reads with a mainnet endpoint. Every one must be refused as another network.

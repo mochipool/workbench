@@ -41,4 +41,9 @@ type TxWatcher struct {
 	// so a confirmation count above 1 can never be met with it
 	// (SPO-Xconfirm-INV-003).
 	NoDepth bool
+	// DepthByWatching: the provider counts confirmations only across looks at
+	// the same transaction through the same connection (the node socket), so a
+	// wait can reach a count above 1 and a single look never can
+	// (SPO-Xconfirm-INV-102).
+	DepthByWatching bool
 }
