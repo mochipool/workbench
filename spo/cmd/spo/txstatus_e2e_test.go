@@ -373,8 +373,9 @@ func TestWaitExpiredWhenTheBoundHasPassedAndNobodyHasSeenIt(t *testing.T) {
 	clk.hook = func(n int) bool {
 		if n == 1 { // the chain moves on, 40 hours (the default validity is 100000 slots): far past the validity bound
 			r.node.SetTipAt(time.Now().Add(40 * time.Hour))
-			// Every provider's own tip is past the mark, not only the node's.
-			r.koios.set(func(k *statusKoios) { k.slot = 129_000_000 })
+			// Every provider's own tip is past the mark, not only the node's. The
+			// bound follows the wall clock, so the tip has to follow it too.
+			r.koios.set(func(k *statusKoios) { k.slot = n2ctest.SlotAt(time.Now().Add(40 * time.Hour)) })
 		}
 		return false
 	}
