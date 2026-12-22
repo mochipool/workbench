@@ -863,6 +863,10 @@ func TestJourney09CheckAPeer(t *testing.T) {
 		again(b, "a question for a wallet proof", func() { alice.do("party", "challenge", "bob") })
 	}
 	ask()
+	// bob has bound bpay by now: it is the key offered, and no other
+	// spec: SPO-Xwalletproof-OUT-881
+	mustHave(t, bob.do("inbox"), "spo party prove alice --key bpay")
+	mustHave(t, bob.do("party", "prove"), "answer with: spo party prove alice --key bpay")
 	bob.answer([]string{"y", "y"}, "party", "prove", "alice", "--script", script, "--key", "bpay")
 	a.waitFor(t, "only partly proven")
 	mustHave(t, alice.do("party", "show", "bob"), "partly proven, 1 of 2")
@@ -878,7 +882,7 @@ func TestJourney09CheckAPeer(t *testing.T) {
 	if len(hexes) != 2 {
 		t.Fatalf("%d values from cosign:\n%s", len(hexes), signed)
 	}
-	again(a, "a wallet proof from bob: proven. See: spo party show NAME", func() {
+	again(a, "a wallet proof from bob: proven. See: spo party show bob", func() {
 		bob.answer([]string{"y"}, "party", "prove", "alice", "--script", script, "--key", "bpay", "--import", "--sign1", hexes[0], "--cose-key", hexes[1])
 	})
 	mustHave(t, alice.do("party", "show", "bob"), "native script: multi-signature, 2 keys", "proven: 2 of its 2 keys")

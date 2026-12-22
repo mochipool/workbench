@@ -196,3 +196,35 @@ func TestPTYFirstRunInTheTUI(t *testing.T) {
 	p.checkRestored()
 	p.noSecretAnywhere(testPass)
 }
+
+// Journey 10 in the TUI: the steps of `spo lost` are longer than the screen, and
+// the finished command shows their first line (T-23). An empty passphrase is
+// refused in words (T-22).
+//
+// spec: SPO-Xmail-OUT-882, SPO-Xcustody-OUT-884
+func TestPTYLostStartsAtTheTop(t *testing.T) {
+	alice := newOperator(t, "alice", "offline")
+	p := startSpo(t, small, narrow, "-C", alice.dir)
+	open := func() {
+		p.send("/")
+		p.typeText("lost")
+		p.send(keyEnter)
+		p.wait("[ Run ]")
+		p.send(keyCtrlR)
+		p.wait("Passphrase:")
+	}
+	open()
+	p.send(keyEnter)
+	p.wait("the passphrase is empty")
+	p.send(keyEsc)
+	p.wait("Start the session")
+	open()
+	p.typeText(testPass)
+	p.send(keyEnter)
+	p.wait("n next step")
+	p.wait("[rows 1-")
+	p.send("q")
+	p.exited()
+	p.checkRestored()
+	p.noSecretAnywhere(testPass)
+}

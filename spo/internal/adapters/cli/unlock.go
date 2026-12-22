@@ -307,7 +307,7 @@ func (a *app) compositePassphraseFor(fresh bool) func(context.Context) (*secret.
 			}
 			return nil, errors.New("no terminal to ask for the passphrase on; give it on a file descriptor with --passphrase-fd N")
 		}
-		return p, err
+		return typed(p, err, "passphrase of the composite slot")
 	}
 }
 
@@ -960,7 +960,7 @@ func (a *app) recoveryOpens(curPolicy, recDevice, curRecDevice string, recPinFD,
 			if errors.Is(err, ErrNoTerminal) {
 				return nil, errors.New("no terminal to ask for the current recovery key on; give it on a file descriptor with --recovery-key-in-fd N")
 			}
-			return t, err
+			return typed(t, err, "current recovery key")
 		}}
 	if curRecDevice == recDevice {
 		cur.PIN = recPin
@@ -1145,6 +1145,7 @@ func (a *app) factorRecovery() func(context.Context) (*secret.Buffer, error) {
 			if errors.Is(err, ErrNoTerminal) {
 				err = errors.New("no terminal to ask for the recovery key on; give it on a file descriptor with --recovery-key-in-fd N")
 			}
+			t, err = typed(t, err, "recovery key")
 		}
 		if err != nil {
 			return nil, err

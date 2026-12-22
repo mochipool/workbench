@@ -229,7 +229,7 @@ func printStakeSummary(w io.Writer, s ports.TxSummary) {
 		}
 	}
 	if s.Amount != "" {
-		fmt.Fprintf(w, "  amount       %s\n", shownAny(s.Amount))
+		fmt.Fprintf(w, "  amount       %s\n", amountText(shownAny(s.Amount)))
 	}
 	for _, at := range s.Attachments {
 		fmt.Fprintf(w, "  attaches     %s\n", shown(at))
@@ -661,7 +661,7 @@ sign. The balance is the one read at the start of the run; a stale balance
 only makes the ledger reject the transaction, so one source is enough.
 
 Offline, the balance comes from the transfer file, which must hold the stake
-address (01_workOffline add).`,
+address (spo offline add).`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			spec := envSpec{flags: &f.chain, config: true, needs: stakeTxNeeds(CapRewards), extras: &f.extra}

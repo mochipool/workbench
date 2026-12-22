@@ -301,7 +301,7 @@ func wireOffline(env *cli.Env, o cli.WireOptions, f *transferfile.File, clock po
 		governanceReaders(env, f, offlineGovernance)
 		return
 	}
-	why := fmt.Sprintf("offline mode reads this from an offline transfer file and %s does not exist; create it on the online machine (01_workOffline.sh new), copy it here, or pass --transfer-file PATH", o.TransferFile)
+	why := fmt.Sprintf("offline mode reads this from an offline transfer file and %s does not exist; create it on the online machine (spo offline new), copy it here, or pass --transfer-file PATH", o.TransferFile)
 	env.Absent(cli.CapUtxos, why)
 	env.Absent(cli.CapParams, why)
 	env.Absent(cli.CapQueue, why)

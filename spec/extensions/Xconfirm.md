@@ -43,6 +43,7 @@ Terms: a **provider** is a configured chain source (Koios, Ogmios, the node sock
 - **SPO-Xconfirm-OUT-001** `spo tx status` exits 0 when confirmed at the depth asked, 10 when seen but pending (in a mempool, or in a block not yet that deep), 11 when not seen by every provider, 12 when unknown or partial, 13 when the providers disagree, and 1 for any other failure (a bad id, no provider configured).
 - **SPO-Xconfirm-OUT-002** A wait exits 0 when confirmed, 20 when the time ran out, 21 when the transaction expired, 22 when no provider answered for the whole wait, 23 when the providers disagreed at the end, and 130 when cancelled. The submission itself had succeeded in every case, and the output says so.
 - **SPO-Xconfirm-OUT-003** A command that submitted several transactions waits for each in turn and prints every outcome. Its exit status is the worst, from mildest to worst: 0 confirmed, 21 expired, 20 timed out, 22 unknown, 23 disagree, 1 an id that could not be tied to the transaction, 130 cancelled. A cancellation ends the wait; the transactions not yet waited for are named with `spo tx status` as the way to check them.
+- **SPO-Xconfirm-OUT-887** A summary that states the typed amount of a payment gives a bare number its unit (`X.XXXXXX ADA (N lovelace)`); words and asset amounts stay as typed. A recipient that was typed as an address is printed once.
 
 ## Pending records (hazard H9)
 

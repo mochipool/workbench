@@ -43,3 +43,26 @@ func TestQueueWarnsWhenTheTimeIsShort(t *testing.T) {
 		t.Errorf("%s", b.String())
 	}
 }
+
+// A transaction that waits under a name is not a pool registration: its warning
+// names the commands that exist for it.
+//
+// spec: SPO-Xparty-OUT-886
+func TestShortTimeOfAWaitingTransactionNamesItsOwnCommands(t *testing.T) {
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	var b strings.Builder
+	warnWaiting(&b, "ballot", 77, now.Add(27*time.Hour), now)
+	s := b.String()
+	if !strings.Contains(s, "spo tx witness clear ballot") || strings.Contains(s, "pool witness") || strings.Contains(s, "pool register ballot") {
+		t.Errorf("%s", s)
+	}
+}
+
+// spec: SPO-Xconfirm-OUT-887
+func TestAmountSaysItsUnit(t *testing.T) {
+	for in, want := range map[string]string{"5000000": "5.000000 ADA (5000000 lovelace)", "all": "all", "100 p.tok": "100 p.tok"} {
+		if got := amountText(in); got != want {
+			t.Errorf("%q: %q", in, got)
+		}
+	}
+}

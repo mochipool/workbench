@@ -103,7 +103,7 @@ unless --allow-anchor-clear.
 
 The certificate is stored as <name>.drep-reg.cert only after the transaction
 was sent or queued. Offline, the DRep must be in the transfer file
-(01_workOffline add-drep).`,
+(spo offline add-drep).`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			spec := envSpec{flags: &f.chain, config: true, needs: govTxNeeds(CapCerts, CapDReps), extras: &f.extra}
