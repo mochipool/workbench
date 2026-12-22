@@ -524,3 +524,67 @@ func TestATurnThatOnlyReadWaitsForWhatItRead(t *testing.T) {
 	}
 	w.srv.ClearFaults()
 }
+
+// A write that is in the copy of this process already, and that its writer has not
+// reported yet, counts as well: who read it meanwhile waits for the batch.
+//
+// spec: SPO-Xstate-INV-010, SPO-Xmail-INV-025
+func TestATurnThatReadAnUnreportedWriteWaitsForIt(t *testing.T) {
+	w := newWorld(t)
+	a := w.computer("desk")
+	a.install(t, 1, "one")
+	x := a.share(t, fastTurns())
+	w.srv.Inject(s3stand.Fault{Kind: s3stand.FaultDrop, Op: s3stand.OpPut, Key: "stake/blobs/"})
+	defer w.srv.ClearFaults()
+	first, err := x.turns.Begin(ctxT(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, end, err := x.turns.Hold(ctxT(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.mu.Lock() // the commit of the first; its end comes later
+	x.seq++
+	x.words += ",mail"
+	x.body = sealed(wsID, "hardware", x.seq, x.words)
+	x.mu.Unlock()
+	out := make(chan error, 1)
+	go func() { out <- end() }()
+	select {
+	case err := <-out:
+		t.Errorf("the turn ended (%v) before what it read was stored", err)
+		out <- errors.New("ended")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := first(true, nil); err == nil {
+		t.Error("a write succeeded that was not stored")
+	}
+	if err := <-out; err == nil {
+		t.Error("a turn succeeded on a change that was not stored")
+	}
+}
+
+// After a batch that failed, nothing is settled until this process works on the
+// stored state again: what was read from the failed batch must not leave.
+//
+// spec: SPO-Xstate-INV-011, SPO-Xmail-INV-025
+func TestNothingIsSettledAfterAFailedBatch(t *testing.T) {
+	w := newWorld(t)
+	a := w.computer("desk")
+	a.install(t, 1, "one")
+	x := a.share(t, fastTurns())
+	w.srv.Inject(s3stand.Fault{Kind: s3stand.FaultDrop, Op: s3stand.OpPut, Key: "stake/blobs/"})
+	w.srv.Inject(s3stand.Fault{Kind: s3stand.FaultStatus, Op: s3stand.OpGet, Key: "stake/blobs/", Status: 503, Code: "ServiceUnavailable"})
+	if err := x.write(ctxT(t), "lost"); err == nil {
+		t.Fatal("a write succeeded that was not stored")
+	}
+	if err := x.turns.Settled(ctxT(t)); !errors.Is(err, workstate.ErrStale) {
+		t.Errorf("settled on a batch that failed: %v", err)
+	}
+	w.srv.ClearFaults()
+	eventually(t, "the state is current", func() bool { return x.turns.Settled(ctxT(t)) == nil })
+	if got, err := x.read(); err != nil || got != "one" {
+		t.Errorf("%q %v", got, err)
+	}
+}
