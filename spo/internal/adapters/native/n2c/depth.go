@@ -61,6 +61,9 @@ func (c *Client) watchedDepth(ctx context.Context, id chain.TxID, refs []chain.O
 	// and a release then is a protocol error.
 	err = c.run(ctx, "confirmation depth", func() (err error) {
 		q := c.conn.LocalStateQuery().Client
+		if err := q.AcquireVolatileTip(); err != nil {
+			return err
+		}
 		now, err := observe(q, ins)
 		if rerr := q.Release(); rerr != nil && err == nil {
 			err = rerr

@@ -11,23 +11,24 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 )
 
-// Replies are written by hand from the shapes the library's decoders document;
-// no real node produced them. The committee, constitution and ratify-state
-// replies are bare structures, which is what the library decodes: a node that
-// wraps them in the one-element era array, as it does the other Shelley-era
-// results, makes the decoder fail, and the read is then Unknown.
+// Replies are written by hand from the shapes the ledger and the consensus layer
+// document; no real node produced them. Every era query is answered as the
+// consensus layer's encodeEitherMismatch writes it: a one-element array around
+// the result (two elements are an era mismatch). The committee members follow
+// the ledger's golden queryCommitteeMembersState: hot credential [0, credential],
+// [1] or [2, maybe anchor], and a list of one or none for a StrictMaybe.
 
 func committeeReply(statusHex string, threshold string) string {
-	return "83" + "a1" + scred(0xc0) + statusHex + threshold + "182d"
+	return "81" + "83" + "a1" + scred(0xc0) + statusHex + threshold + "182d"
 }
 
 const (
-	thresholdTwoThirds = "d81e" + "82" + "02" + "03"
-	thresholdNull      = "f6"
+	thresholdTwoThirds = "81" + "d81e" + "82" + "02" + "03" // a StrictMaybe is a list of one or none
+	thresholdNull      = "80"
 )
 
 func memberAuthorised() string {
-	return "84" + "82" + "01" + "82" + "00" + "581c" + hx(0xb0, 28) + "00" + "1864" + "00"
+	return "84" + "82" + "00" + "82" + "00" + "581c" + hx(0xb0, 28) + "00" + "811864" + "8102"
 }
 
 func TestCommitteeMember(t *testing.T) {
@@ -52,14 +53,43 @@ func TestCommitteeMember(t *testing.T) {
 	}
 }
 
+// ledgerGoldenMembers is the second result of cardano-ledger's golden file
+// libs/cardano-ledger-api/golden/conway/cbor/queryCommitteeMembersState.cbor:
+// five members with every hot credential status.
+const ledgerGoldenMembers = "83a58201581cb16b56f5ec064be6ac3cab6035efae86b366cc3dc4a0d571603d" +
+	"70e584820281827368747470733a2f2f6578616d706c652e636f6d582003170a" +
+	"2e7597b7b7e3d84c05391d139a62b157e78786d8c082f29dcf4c111314028081" +
+	"008200581c58e1b65718531b42494610c506cef10ff031fa817a8ff75c0ab180" +
+	"e78482008201581c4bb4efce5b9566c44aafce0437573d28d6b226cbb15cf8ff" +
+	"3601293c008118fa81038200581c65fc709a5e019b8aba76f6977c1c8770e4b3" +
+	"6fa76f434efc588747b784820280008119012c820419015e8200581ca646474b" +
+	"8f5431261506b6c273d307c7569a4eb6c96b42dd4a29520a8481010181186481" +
+	"018200581ce0a714319812c3f773ba04ec5d6b3ffcd5aad85006805b047b0825" +
+	"418482008200581c92bf8969a49623af689a49861adf7639b25fd663c95733f1" +
+	"47f44e71008118c8810281d81e8202031896"
+
+func TestCommitteeStateReadsTheLedgersGoldenReply(t *testing.T) {
+	n := startFakeNode(t)
+	n.set("current-era", 6)
+	n.setRaw("committee-members", "81"+ledgerGoldenMembers)
+	r, err := n.dial(t).CommitteeComposition(context.Background())
+	cc, ok := r.Get()
+	if err != nil || !ok || !cc.Exists || cc.Threshold != (chain.Rational{Num: 2, Den: 3}) {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if len(cc.ActiveHot) == 0 {
+		t.Errorf("no active hot credential: %+v", cc)
+	}
+}
+
 func TestCommitteeMemberResignedNotAuthorisedAndAbsent(t *testing.T) {
 	cold := governance.Credential{Hash: [28]byte(fill(0xc0, 28))}
 	for name, tc := range map[string]struct {
 		status string
 		want   governance.HotAuth
 	}{
-		"resigned":       {"84" + "82" + "02" + "f6" + "00" + "1864" + "00", governance.HotResigned},
-		"not authorised": {"84" + "81" + "00" + "00" + "1864" + "00", governance.HotNotAuthorized},
+		"resigned":       {"84" + "82" + "02" + "80" + "00" + "811864" + "8102", governance.HotResigned},
+		"not authorised": {"84" + "81" + "01" + "00" + "811864" + "8102", governance.HotNotAuthorized},
 	} {
 		n := startFakeNode(t)
 		n.set("current-era", 6)
@@ -71,7 +101,7 @@ func TestCommitteeMemberResignedNotAuthorisedAndAbsent(t *testing.T) {
 	}
 	n := startFakeNode(t)
 	n.set("current-era", 6)
-	n.setRaw("committee-members", "83"+"a0"+thresholdTwoThirds+"182d")
+	n.setRaw("committee-members", "81"+"83"+"a0"+thresholdTwoThirds+"182d")
 	if r, err := n.dial(t).CommitteeMember(context.Background(), cold); err != nil || !r.IsNone() {
 		t.Fatalf("absent member: %+v %v", r, err)
 	}
@@ -98,7 +128,7 @@ func TestCommitteeComposition(t *testing.T) {
 	}
 	n2 := startFakeNode(t)
 	n2.set("current-era", 6)
-	n2.setRaw("committee-members", "83"+"a0"+thresholdNull+"182d")
+	n2.setRaw("committee-members", "81"+"83"+"a0"+thresholdNull+"182d")
 	r, err = n2.dial(t).CommitteeComposition(context.Background())
 	if cc, ok := r.Get(); err != nil || !ok || !cc.NoConfidence || cc.Exists {
 		t.Fatalf("no committee: %+v %v", r, err)
@@ -109,7 +139,7 @@ func TestConstitution(t *testing.T) {
 	anchor := "82" + "6c" + "68747470733a2f2f782e696f" + "5820" + hx(0x66, 32)
 	n := startFakeNode(t)
 	n.set("current-era", 6)
-	n.setRaw("constitution", "82"+anchor+"581c"+hx(0x99, 28))
+	n.setRaw("constitution", "81"+"82"+anchor+"581c"+hx(0x99, 28))
 	r, err := n.dial(t).Constitution(context.Background())
 	c, ok := r.Get()
 	if err != nil || !ok || c.Anchor.URL != "https://x.io" || c.Anchor.Hash != [32]byte(fill(0x66, 32)) || c.Script == nil || c.Script[0] != 0x99 {
@@ -117,14 +147,14 @@ func TestConstitution(t *testing.T) {
 	}
 	n2 := startFakeNode(t)
 	n2.set("current-era", 6)
-	n2.setRaw("constitution", "82"+anchor+"f6")
+	n2.setRaw("constitution", "81"+"82"+anchor+"f6")
 	r, _ = n2.dial(t).Constitution(context.Background())
 	if c, ok := r.Get(); !ok || c.Script != nil {
 		t.Fatalf("a constitution without guardrails has no script: %+v", r)
 	}
 	n3 := startFakeNode(t)
 	n3.set("current-era", 6)
-	n3.setRaw("constitution", "82"+anchor+"581b"+hx(0x99, 27))
+	n3.setRaw("constitution", "81"+"82"+anchor+"581b"+hx(0x99, 27))
 	r, _ = n3.dial(t).Constitution(context.Background())
 	if !r.IsUnknown() {
 		t.Fatalf("a script hash of 27 bytes must be refused: %+v", r)
@@ -210,7 +240,7 @@ func TestGovActionsMalformedProposalIsUnknown(t *testing.T) {
 func ratifyReply(prev string) string {
 	anchor := "82" + "6c" + "68747470733a2f2f782e696f" + "5820" + hx(0x66, 32)
 	enact := "87" + "f6" + "82" + anchor + "f6" + "a0" + "a0" + "00" + "a0" + prev
-	return "84" + enact + "80" + "80" + "f4"
+	return "81" + "84" + enact + "80" + "80" + "f4"
 }
 
 func TestLastEnacted(t *testing.T) {
@@ -290,11 +320,13 @@ func TestPoolDistribution(t *testing.T) {
 	}
 }
 
-func TestWrappedConstitutionReplyIsUnknownNotNone(t *testing.T) {
+// A reply without the wrapper is not what a node sends: it is unknown, never
+// "there is no constitution".
+func TestUnwrappedConstitutionReplyIsUnknownNotNone(t *testing.T) {
 	anchor := "82" + "6c" + "68747470733a2f2f782e696f" + "5820" + hx(0x66, 32)
 	n := startFakeNode(t)
 	n.set("current-era", 6)
-	n.setRaw("constitution", "81"+"82"+anchor+"f6") // wrapped like other era results
+	n.setRaw("constitution", "82"+anchor+"f6")
 	r, err := n.dial(t).Constitution(context.Background())
 	if err != nil || !r.IsUnknown() || r.IsNone() {
 		t.Fatalf("%+v %v", r, err)

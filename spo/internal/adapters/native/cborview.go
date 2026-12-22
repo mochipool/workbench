@@ -31,7 +31,8 @@ var errCBOR = errors.New("the transaction is not well-formed definite-length CBO
 
 type cborReader struct{ items int }
 
-func (r *cborReader) head(b []byte) (major byte, arg uint64, n int, err error) {
+// ghead reads the head of an item of definite length.
+func ghead(b []byte) (major byte, arg uint64, n int, err error) {
 	if len(b) == 0 {
 		return 0, 0, 0, errCBOR
 	}
@@ -60,7 +61,7 @@ func (r *cborReader) parse(b []byte, depth int) (cborItem, []byte, error) {
 	if r.items++; r.items > cborMaxItems {
 		return cborItem{}, nil, fmt.Errorf("%w: too many items", errCBOR)
 	}
-	major, arg, n, err := r.head(b)
+	major, arg, n, err := ghead(b)
 	if err != nil {
 		return cborItem{}, nil, err
 	}

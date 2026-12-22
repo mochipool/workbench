@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/blinklabs-io/bursa"
+	"github.com/blinklabs-io/gouroboros/cbor"
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
@@ -109,42 +110,18 @@ func (v VaultSigner) IssueOpCert(ctx context.Context, cold custody.Key[custody.P
 	if err := checkIdentity(cold.Ref(), oc.ColdVkey); err != nil {
 		return nil, err
 	}
-	return envelope(bursa.KeyFile{
-		Type:    pool.TypeOpCert,
-		CborHex: hex.EncodeToString(opCertCBOR(oc)),
-	})
-}
-
-// opCertCBOR encodes [[kes_vkey, counter, period, cold_signature], cold_vkey],
-// the shape cardano-cli writes.
-func opCertCBOR(oc *bursa.OperationalCertificate) []byte {
-	b := []byte{0x82, 0x84}
-	b = cborBytes(b, oc.KesVkey)
-	b = cborUint(b, oc.IssueNumber)
-	b = cborUint(b, oc.KesPeriod)
-	b = cborBytes(b, oc.ColdSignature)
-	return cborBytes(b, oc.ColdVkey)
-}
-
-func cborUint(b []byte, n uint64) []byte { return cborHead(b, 0, n) }
-
-func cborBytes(b []byte, p []byte) []byte { return append(cborHead(b, 2, uint64(len(p))), p...) }
-
-func cborHead(b []byte, major byte, n uint64) []byte {
-	m := major << 5
-	switch {
-	case n < 24:
-		return append(b, m|byte(n))
-	case n < 1<<8:
-		return append(b, m|24, byte(n))
-	case n < 1<<16:
-		return append(b, m|25, byte(n>>8), byte(n))
-	case n < 1<<32:
-		return append(b, m|26, byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
-	default:
-		return append(b, m|27, byte(n>>56), byte(n>>48), byte(n>>40), byte(n>>32),
-			byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
+	raw, err := encodeOpCert(oc)
+	if err != nil {
+		return nil, err
 	}
+	return envelope(bursa.KeyFile{Type: pool.TypeOpCert, CborHex: hex.EncodeToString(raw)})
+}
+
+// encodeOpCert encodes [[kes_vkey, counter, period, cold_signature], cold_vkey],
+// the shape cardano-cli writes. bursa decodes this form (DecodeOpCert) but has no
+// encoder for it.
+func encodeOpCert(oc *bursa.OperationalCertificate) ([]byte, error) {
+	return cbor.Encode([]any{[]any{oc.KesVkey, oc.IssueNumber, oc.KesPeriod, oc.ColdSignature}, oc.ColdVkey})
 }
 
 var _ ports.OpCertIssuer = VaultSigner{}

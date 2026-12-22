@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"sort"
 
+	"github.com/blinklabs-io/gouroboros/cbor"
+
 	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -38,7 +40,7 @@ func (Ledger) PolicyID(scriptJSON []byte) ([28]byte, error) {
 // mintScriptSet converts the script files of a mint to the witness set entry:
 // the scripts as a tag-258 set in ascending order of their hash, which is how
 // the ledger orders a script map. A script given twice is one script.
-func mintScriptSet(files [][]byte) ([]byte, error) {
+func mintScriptSet(files [][]byte) (cbor.Set, error) {
 	type sc struct {
 		h [28]byte
 		c []byte
@@ -58,13 +60,11 @@ func mintScriptSet(files [][]byte) ([]byte, error) {
 		list = append(list, sc{h, c})
 	}
 	sort.Slice(list, func(i, j int) bool { return bytes.Compare(list[i].h[:], list[j].h[:]) < 0 })
-	var b []byte
-	b = cborTag(b, 258)
-	b = cborArray(b, len(list))
-	for _, s := range list {
-		b = append(b, s.c...)
+	raw := make([][]byte, len(list))
+	for i, s := range list {
+		raw[i] = s.c
 	}
-	return b, nil
+	return rawSet(raw), nil
 }
 
 var _ ports.PolicyIDCalculator = Ledger{}

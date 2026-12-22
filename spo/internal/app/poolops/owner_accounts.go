@@ -7,21 +7,11 @@ import (
 	"strings"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 )
 
 // ErrOwnerNotRegistered refuses a registration that the ledger would refuse, before
 // anybody signs it.
 var ErrOwnerNotRegistered = errors.New("the stake address of an owner is not registered on the chain, and the ledger refuses the whole transaction then")
-
-func stakeAddressOf(network uint8, h txbuild.KeyHash) (chain.StakeAddress, error) {
-	hrp := "stake"
-	if network == 0 {
-		hrp = "stake_test"
-	}
-	a, err := chain.Bech32Encode(hrp, append([]byte{0xe0 | network}, h[:]...))
-	return chain.StakeAddress(a), err
-}
 
 // ownerAccounts reads whether the stake address of every owner is registered: the
 // transaction delegates each of them. A definite no of any source refuses; two
@@ -39,7 +29,7 @@ func (uc RegisterPool) ownerAccounts(ctx context.Context, in regInputs, res *Reg
 	var missing []string
 	for _, o := range in.owners {
 		name := o.desc.Name
-		addr, err := stakeAddressOf(uc.NetworkID, o.hash)
+		addr, err := chain.KeyStakeAddress(uc.NetworkID, o.hash)
 		if err != nil {
 			return err
 		}

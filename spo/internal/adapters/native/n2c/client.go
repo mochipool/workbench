@@ -292,7 +292,15 @@ func (c *Client) Close() error {
 	if conn == nil {
 		return nil
 	}
-	return conn.Close()
+	return closeConn(conn, c.timeout)
+}
+
+// closeConn closes the connection and waits for its goroutines, at most for
+// the given time: shutdown goes on after it, and a peer cannot hold a caller.
+func closeConn(conn *ouroboros.Connection, wait time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	return conn.Close(ctx)
 }
 
 func (c *Client) fail(err error) {
@@ -313,13 +321,18 @@ func (c *Client) usable() error {
 }
 
 // do runs one operation against the state-query client, with the per-operation
-// timeout. The ledger state is acquired by the first query and released when
-// the operation ends, so every operation sees one consistent state and the next
-// one sees a fresh one. A timeout closes the connection: the protocol is then
+// timeout. The volatile tip is acquired before the first query and released
+// when the operation ends, so every operation sees one consistent state and the
+// next one sees a fresh one. The acquisition is explicit: since gouroboros v0.227
+// a state a query acquires by itself is released after that one query, and two
+// queries of an operation could then answer for two points of the chain. A timeout closes the connection: the protocol is then
 // in an unknown state.
 func (c *Client) do(ctx context.Context, op string, fn func(q *localstatequery.Client) error) error {
 	return c.run(ctx, op, func() error {
 		q := c.conn.LocalStateQuery().Client
+		if err := q.AcquireVolatileTip(); err != nil {
+			return err
+		}
 		err := fn(q)
 		if rerr := q.Release(); rerr != nil && err == nil {
 			err = rerr
@@ -376,7 +389,7 @@ func (c *Client) run(ctx context.Context, op string, fn func() error) error {
 		return nil
 	case <-octx.Done():
 		c.fail(ErrTimeout)
-		go func() { _ = c.conn.Close() }()
+		go func() { _ = closeConn(c.conn, c.timeout) }()
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
