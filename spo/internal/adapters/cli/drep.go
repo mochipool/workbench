@@ -105,7 +105,7 @@ unless --allow-anchor-clear.
 
 The certificate is stored as <name>.drep-reg.cert only after the transaction
 was sent or queued. Offline, the DRep must be in the transfer file
-(01_workOffline add-drep).
+(spo offline add-drep).
 
 --collect NAME keeps the transaction instead of sending it, for a DRep key
 on another computer whose public half is stored here: that computer signs a witness
