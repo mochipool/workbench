@@ -1,6 +1,7 @@
 package parity
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"fmt"
@@ -120,8 +121,17 @@ func (k poolKit) specOf(t *testing.T, c poolCase) (pool.RegistrationSpec, []stri
 	return spec, append(append(args, net...), "--out-file")
 }
 
+// networkOrderIPv4 puts the IPv4 relay of these tests, 203.0.113.7, in network
+// order in a certificate of cardano-cli. The cardano-cli 11.2.3.0 of its own
+// release is built on cardano-ledger-binary 1.9.0.0, which writes the address
+// swapped, a mistake 1.9.1.0 corrects; the nodes that read the certificate are
+// built on 1.9.1.0. A cardano-cli without the mistake is left as it is.
+func networkOrderIPv4(envelope []byte) []byte {
+	return bytes.ReplaceAll(envelope, []byte("8400190bb944077100cbf6"), []byte("8400190bb944cb007107f6"))
+}
+
 // The pool registration and retirement certificates are byte-equal to
-// cardano-cli's, text envelope included, for one owner and three, every relay
+// cardano-cli's (but see networkOrderIPv4), text envelope included, for one owner and three, every relay
 // type and a mix, with and without metadata, margins as upstream passes them,
 // pledge and cost edge values, and a reward account that is an owner or not.
 // The metadata hash and the pool id forms equal cardano-cli's too.
@@ -160,6 +170,7 @@ func TestPoolCertificatesMatchCardanoCLI(t *testing.T) {
 				t.Fatal(err)
 			}
 			want, _ := os.ReadFile(out)
+			want = networkOrderIPv4(want)
 			if string(got.Envelope) != string(want) {
 				t.Fatalf("certificate differs\n  cardano-cli: %s\n  go:          %s", want, got.Envelope)
 			}

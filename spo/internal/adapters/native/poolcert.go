@@ -50,9 +50,13 @@ func normalizeOwners(in []stake.KeyHash) []stake.KeyHash {
 	return out[:w]
 }
 
-// swapWords reverses the bytes of every 4-byte word, the order cardano-cli
-// 11.2.3.0 writes relay addresses in (oracle: 203.0.113.7 is 077100cb, and
-// 2001:db8::1 is b80d0120 00000000 00000000 01000000).
+// swapWords reverses the bytes of every 4-byte word: the order the ledger
+// writes an IPv6 relay address in, four little-endian words (2001:db8::1 is
+// b80d0120 00000000 00000000 01000000). An IPv4 relay is not swapped: it is in
+// network order, 203.0.113.7 is cb007107 (cardano-ledger-binary, encodeIPv4 and
+// decodeIPv4: putWord32be and getWord32be). Its releases 1.9.0.0 and 1.10.0.0
+// swapped it by mistake, and the cardano-cli 11.2.3.0 of its own release is
+// built on 1.9.0.0; cardano-node 11.1.3 is built on 1.9.1.0, which is right.
 func swapWords(b []byte) []byte {
 	out := make([]byte, len(b))
 	for i := 0; i+4 <= len(b); i += 4 {
@@ -75,12 +79,11 @@ func encodeRelay(b []byte, r pool.Relay) ([]byte, error) {
 		if err != nil || !a.Is4() {
 			return nil, fmt.Errorf("relay %q is not an IPv4 address", r.Host)
 		}
-		// The ledger keeps the address as a little-endian 32-bit word.
 		ip := a.As4()
 		b = cborArray(b, 4)
 		b = cborUint(b, 0)
 		b = appendNullOrUint(b, uint64(r.Port), r.HasPort)
-		b = cborBytes(b, swapWords(ip[:]))
+		b = cborBytes(b, ip[:]) // network order, see swapWords
 		return append(b, 0xf6), nil
 	case pool.RelayIPv6:
 		a, err := netip.ParseAddr(r.Host)
@@ -378,7 +381,7 @@ func decodeRelay(rl cv) (pool.Relay, error) {
 		}
 		switch {
 		case it[2].kind == 2 && len(it[2].b) == 4 && it[3].kind == 7:
-			out.Kind, out.Host = pool.RelayIPv4, netip.AddrFrom4([4]byte(swapWords(it[2].b))).String()
+			out.Kind, out.Host = pool.RelayIPv4, netip.AddrFrom4([4]byte(it[2].b)).String()
 		case it[3].kind == 2 && len(it[3].b) == 16 && it[2].kind == 7:
 			out.Kind, out.Host = pool.RelayIPv6, netip.AddrFrom16([16]byte(swapWords(it[3].b))).String()
 		default:
