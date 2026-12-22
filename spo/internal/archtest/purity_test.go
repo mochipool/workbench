@@ -189,6 +189,53 @@ func TestUseCasesAskThePortForTheTime(t *testing.T) {
 // is a use case. The numbers may only go down.
 var cliTransactions = map[string]int{}
 
+// slotPorts are the ports that change how a workspace opens. Only the use cases of
+// Custody ask a store for one: a command that did would leave out the order in which the
+// credentials are presented.
+var slotPorts = []string{"SlotAdmin", "BackendSlotAdmin", "RecoveryAdmin", "ColdRecoverer", "RecoveryDiscarder"}
+
+// slotPortUses are the type assertions to one of them, and the calls of a rekey.
+func slotPortUses(file *ast.File) (out []string) {
+	name := func(e ast.Expr) string {
+		switch e := e.(type) {
+		case *ast.Ident:
+			return e.Name
+		case *ast.SelectorExpr:
+			return e.Sel.Name
+		}
+		return ""
+	}
+	ast.Inspect(file, func(x ast.Node) bool {
+		switch x := x.(type) {
+		case *ast.TypeAssertExpr:
+			if slices.Contains(slotPorts, name(x.Type)) {
+				out = append(out, name(x.Type))
+			}
+		case *ast.CallExpr:
+			if n := name(x.Fun); n == "ChangePassphraseRekey" || n == "RekeyKeepPassphrase" {
+				out = append(out, n)
+			}
+		}
+		return true
+	})
+	return out
+}
+
+func TestTheCLIChangesSlotsThroughCustody(t *testing.T) {
+	eachFile(t, []string{"internal/adapters/cli"}, func(rel string, f *ast.File, _ *token.FileSet) {
+		for _, n := range slotPortUses(f) {
+			t.Errorf("%s uses %s: call a use case of internal/app/custody", rel, n)
+		}
+	})
+	f, err := parser.ParseFile(token.NewFileSet(), "x.go", "package x\nfunc f() { _, _ = s.(SlotAdmin); _ = s.(p.RecoveryAdmin); s.RekeyKeepPassphrase(c, b); _ = s.(ColdFactors) }\n", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := slotPortUses(f); len(n) != 3 {
+		t.Errorf("the check does not bite: %v", n)
+	}
+}
+
 // storeWrites counts the calls x.Update(ctx, func(...) error {...}).
 func storeWrites(file *ast.File) (n int) {
 	ast.Inspect(file, func(x ast.Node) bool {

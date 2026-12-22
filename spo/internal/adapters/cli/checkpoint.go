@@ -14,6 +14,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/backupsink"
 	"github.com/mochipool/workbench/spo/internal/app/checkpointkey"
+	appcustody "github.com/mochipool/workbench/spo/internal/app/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/checkpoint"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -64,7 +65,7 @@ func (a *app) checkpointEnv(ctx context.Context, s *session, info WorkspaceInfo,
 		return env, errors.New("this workspace handle cannot list its daily credentials")
 	}
 	if info.Policy != "strict" {
-		ra, ok := s.Sealed.(RecoveryAdmin)
+		prove, ok := appcustody.RecoveryProof(s.Sealed)
 		if !ok {
 			return env, errors.New("this workspace handle cannot check the recovery credential")
 		}
@@ -73,10 +74,7 @@ func (a *app) checkpointEnv(ctx context.Context, s *session, info WorkspaceInfo,
 				return errors.New("this workspace is under hardware: give --recovery-device, the authenticator of its recovery composite (nothing was changed)")
 			}
 			_, cur := a.recoveryOpens(info.Policy, recDevice, recDevice, recPinFD, -1, recKeyInFD)
-			if err := ra.PresentRecovery(ctx, cur); err != nil {
-				return err
-			}
-			return nil
+			return prove(ctx, cur)
 		}
 	}
 	return env, nil
@@ -147,7 +145,7 @@ long-lived pin names; keep it somewhere other than the sink.`,
 			if err != nil {
 				return err
 			}
-			defer discardRecovery(s.Sealed)
+			defer appcustody.DiscardRecovery(s.Sealed)
 			in := checkpointkey.EnrolInput{
 				Device: f.device, PIN: a.ckPIN("checkpoint", &f.device, &f.pinFD),
 				Notify: func(m string) { fmt.Fprintln(a.d.Err, m) }, SessionDevice: a.fido2Device, FactorSession: s.factorSession,
@@ -246,7 +244,7 @@ already signed keep verifying under their pin.`,
 			if err != nil {
 				return err
 			}
-			defer discardRecovery(s.Sealed)
+			defer appcustody.DiscardRecovery(s.Sealed)
 			var old *checkpointkey.OldKey
 			if info.Policy == "strict" && f.oldDevice != "" {
 				old = &checkpointkey.OldKey{Device: f.oldDevice, PIN: a.ckPIN("old-checkpoint", &f.oldDevice, &f.oldPinFD), Notify: func(m string) { fmt.Fprintln(a.d.Err, m) }}

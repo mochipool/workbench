@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mochipool/workbench/spo/internal/app/backupsink"
+	appcustody "github.com/mochipool/workbench/spo/internal/app/custody"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
 )
@@ -371,10 +372,8 @@ lost or broken: keep the copy somewhere else (spo lost says what to do then).
 				return fmt.Errorf("the backup %s was written but FAILED verification (%w); do not rely on it", args[0], err)
 			}
 			fmt.Fprintf(a.d.Out, "Backup written to %s and verified.\n", args[0])
-			if adm, ok := s.Sealed.(SlotAdmin); ok {
-				if pol, perr := adm.Policy(cmd.Context()); perr == nil && pol == "standard" {
-					fmt.Fprintln(a.d.Err, standardBackupWarning)
-				}
+			if pol, ok := appcustody.Policy(cmd.Context(), s.Sealed); ok && pol == "standard" {
+				fmt.Fprintln(a.d.Err, standardBackupWarning)
 			}
 			fmt.Fprintf(a.d.Out, "Backup head: %s\n", headLine(head))
 			fmt.Fprintln(a.d.Out, headAdvice)
@@ -752,14 +751,8 @@ func (a *app) storeSlots() *cobra.Command {
 					}
 				}
 			}
-			if cc, ok := s.Sealed.(ColdWrapCounter); ok {
-				pol, perr := "", error(nil)
-				if adm, ok := s.Sealed.(SlotAdmin); ok {
-					pol, perr = adm.Policy(cmd.Context())
-				}
-				if _, without, cerr := cc.ColdWithoutWrap(cmd.Context()); cerr == nil && without > 0 && perr == nil && pol != "strict" {
-					fmt.Fprintln(a.d.Out, coldNoWrapLine(without))
-				}
+			if n := appcustody.OutOfRecoverysReach(cmd.Context(), s.Sealed); n > 0 {
+				fmt.Fprintln(a.d.Out, coldNoWrapLine(n))
 			}
 			return nil
 		},
@@ -798,28 +791,14 @@ key. Make a new backup after changing.`,
 			if s.factorSession {
 				return errors.New("a passphrase change needs the passphrase session of the workspace and its recovery key; this session was unlocked through FIDO2 factors. Use --unlock passphrase")
 			}
-			ra, ok := s.Sealed.(RecoveryAdmin)
-			if !ok {
-				return errors.New("this workspace handle cannot check the recovery key")
-			}
-			if err := a.retypeOldPassphrase(cmd.Context(), s, oldFD); err != nil {
-				return err
-			}
-			text, err := a.currentRecoveryText(cmd.Context(), recInFD)
-			if err != nil {
-				return err
-			}
-			defer text.Destroy()
-			if err := ra.PresentRecovery(cmd.Context(), FactorOpen{Recovery: copyOf(text)}); err != nil {
-				return err
-			}
-			defer discardRecovery(s.Sealed) // an abort before the guarded operation leaves no presentation
-			np, err := a.newPassphrase(cmd.Context(), newFD, "--new-passphrase-fd")
-			if err != nil {
-				return err
-			}
-			defer np.Destroy()
-			if err := ra.ChangePassphraseKeepRecovery(cmd.Context(), np, text); err != nil {
+			if err := (appcustody.ChangePassphrase{
+				Store:    s.Sealed,
+				Old:      func(ctx context.Context) error { return a.retypeOldPassphrase(ctx, s, oldFD) },
+				Recovery: func(ctx context.Context) (*secret.Buffer, error) { return a.currentRecoveryText(ctx, recInFD) },
+				New: func(ctx context.Context) (*secret.Buffer, error) {
+					return a.newPassphrase(ctx, newFD, "--new-passphrase-fd")
+				},
+			}).Run(cmd.Context()); err != nil {
 				return err
 			}
 			fmt.Fprintln(a.d.Out, "The passphrase was changed. The old passphrase no longer opens the workspace. The recovery key is unchanged.")
@@ -910,20 +889,9 @@ recovery key of their time.`,
 			if s.factorSession || s.Pass == nil {
 				return errors.New("a new recovery key keeps the passphrase of the workspace, and this session was unlocked through FIDO2 factors, which have none. Under hardware or strict the recovery path is replaced by a rotation: spo workspace rotate --policy ...; on a standard workspace use --unlock passphrase")
 			}
-			ra, ok := s.Sealed.(RecoveryAdmin)
-			if !ok {
-				return errors.New("this workspace handle cannot check the recovery key")
-			}
-			text, err := a.currentRecoveryText(cmd.Context(), recInFD)
-			if err != nil {
-				return err
-			}
-			defer text.Destroy()
-			if err := ra.PresentRecovery(cmd.Context(), FactorOpen{Recovery: copyOf(text)}); err != nil {
-				return err
-			}
-			defer discardRecovery(s.Sealed) // an abort before the guarded operation leaves no presentation
-			key, err := s.Sealed.RekeyKeepPassphrase(cmd.Context(), s.Pass)
+			key, err := appcustody.NewRecoveryKey{Store: s.Sealed, Recovery: func(ctx context.Context) (*secret.Buffer, error) {
+				return a.currentRecoveryText(ctx, recInFD)
+			}}.Run(cmd.Context(), s.Pass)
 			if err != nil {
 				if key != nil && errors.Is(err, ErrOutcomeUnknown) {
 					return a.deliverUnknownRekey(cmd.Context(), key, rkFD, "recovery key", err)
@@ -976,11 +944,10 @@ apply here.`,
 			if a.d.Sealed.Describe != nil {
 				// a hardware or strict workspace has no passphrase and its recovery credential
 				// is a composite: this command would fail with a message about the key
-				if info, derr := a.d.Sealed.Describe(a.workspaceFile()); derr == nil && info.Policy != "standard" {
-					if info.Policy == "strict" {
-						return errors.New("this workspace is under the strict policy: it has no recovery path, so `store recover` does not apply (a lost authenticator loses the workspace)")
+				if info, derr := a.d.Sealed.Describe(a.workspaceFile()); derr == nil {
+					if err := appcustody.CheckRecoverable(info.Policy); err != nil {
+						return err
 					}
-					return fmt.Errorf("this workspace is under the %s policy: it has no passphrase to replace, so `store recover` does not apply. To recover after a lost daily authenticator, open a session with the recovery composite and rotate: spo --unlock recovery-composite --fido2-device RECOVERY-DEVICE workspace rotate --policy %s --new-fido2-device NEW-DAILY --recovery-device NEW-RECOVERY (docs/how-to/slots-policy-and-rotation.md)", info.Policy, info.Policy)
 				}
 			}
 			var rec *secret.Buffer
@@ -1012,19 +979,12 @@ apply here.`,
 			log := noticeLog{a: a, st: st}
 			defer log.close(&err)
 			log.flush()
-			np, err := a.newPassphrase(ctx, newFD, "--new-passphrase-fd")
-			if err != nil {
-				return err
-			}
-			defer np.Destroy()
-			var key *secret.Buffer
-			if rc, ok := st.(ColdRecoverer); ok {
-				// the cold records are re-established under a NEW cold factor (the new
-				// cold passphrase, asked only if some record needs it)
-				key, err = rc.ChangePassphraseRekeyCold(ctx, np, ColdOpen{Passphrase: a.newColdPassphrase, LeaveUnreachable: leave})
-			} else {
-				key, err = st.ChangePassphraseRekey(ctx, np)
-			}
+			// the cold records are re-established under a NEW cold factor (the new cold
+			// passphrase, asked only if some record needs it)
+			key, err := appcustody.Recover{Store: st, Cold: ColdOpen{Passphrase: a.newColdPassphrase, LeaveUnreachable: leave},
+				New: func(ctx context.Context) (*secret.Buffer, error) {
+					return a.newPassphrase(ctx, newFD, "--new-passphrase-fd")
+				}}.Run(ctx)
 			if err != nil {
 				if key != nil && errors.Is(err, ErrOutcomeUnknown) {
 					return a.deliverUnknownRekey(ctx, key, rkFD, "recover", err)
@@ -1033,10 +993,8 @@ apply here.`,
 			}
 			defer key.Destroy()
 			fmt.Fprintln(a.d.Out, "The workspace was opened with the recovery key and given the new passphrase. The old passphrase no longer works.")
-			if cc, ok := st.(ColdWrapCounter); ok {
-				if _, without, cerr := cc.ColdWithoutWrap(ctx); cerr == nil && without > 0 {
-					fmt.Fprintln(a.d.Out, coldNoWrapLine(without))
-				}
+			if n := appcustody.OutOfRecoverysReach(ctx, st); n > 0 {
+				fmt.Fprintln(a.d.Out, coldNoWrapLine(n))
 			}
 			return a.deliverRekeyed(ctx, st, &log, key, rkFD)
 		},
