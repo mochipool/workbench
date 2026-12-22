@@ -1,38 +1,33 @@
 status: final
-commit: e22dc80acfd23e3af789cc4978317489df05b265
+commit: fd75328401223777dac1b732f166338d03eb9027
 
-collect: done
+collect, follow-up: the first DRep registration through Koios. Done.
+(The report on the main task is in this file at 23d2549, describing e22dc80.)
 
-Branch `claude/w-collect`. Merged onto feature tip e2b34f7. HANDOVER.md deleted. go.mod/go.sum untouched by this work.
+Branch `claude/w-collect`, merged onto feature tip 84bafd0. The merge and the fix are one commit, because both touch the same files. No go.mod change from this work.
 
-**Done**
-- Item 4: `--collect` on wallet send, send-assets, asset mint/burn, action submit, drep register/retire, committee authorize/resign, vote submit for every voter. The BEFORE YOU SIGN block is worked out from the transaction (SEC-601 to 603), with a test per attack.
-- Item 2: DRep, committee cold/hot and policy keys sign in a collection, BY FILE ONLY; over a session only stake keys, not a script's. Rule and reasons in SPO-Xparty-SEC-600, enforced in domain/custody and domain/pool. Public halves cross with export-key/import-key.
-- Item 3, file part: `wallet shared new --stake`, `send --asset`, `delegate`, `claim-rewards`, `deregister`.
-- Journeys in cmd/spo: 2-of-3 tokens by files, shared stake delegation, DRep registration, treasury withdrawal, mint. New use-case tests: send, send-assets, mint, burn, drep retire, committee resign, DRep and committee votes, action submit; a mint whose collection does not open leaves no pending record.
-- Spec, register COL-1..5, reference, how-to, task-coverage (52 done, 3 partly, 1 not built, 2 out of scope).
+**The rule (SPO-Xparty-MODE-600, ADR 0006 amended)**
+- Koios answers `[]` both for a DRep never registered and for one it does not know (another network, a database that is behind). It cannot tell them apart, so its reading stays Unknown and the adapter is unchanged.
+- `drep register` now asks the second source when the first gives no answer. A definite "not registered" (Ogmios, a node) settles it with no flag.
+- With no source that can say, `--first-registration` is the operator's word, as in `pool register`. It is listed under NOT CHECKED and refused when a source says "registered". A wrong word costs nothing: the ledger refuses to register a DRep twice. That is the ledger rule as I know it, not tried on a chain.
+- A "registered" from the second source alone does not start an update: refused, naming both.
+- `drep retire` and `drep status` are unchanged.
 
-**Tests, on e22dc80**
-- Full suite: 161 packages: 138 passed, 23 without tests, 0 failed. Run as three parallel parts (cmd/spo in two halves by test name, the rest with -p 2), not as one `./...`.
-- cmd/spo: 346 tests, 338 passed, 8 skipped: 7 TestProcs* (opt-in) and TestEncryptedKeysThroughGPG (needs SPO_TOOLCHAIN; not run).
-- The 7 TestProcs* passed with SPO_PROCS=1 one merge EARLIER (a639505), not repeated on e22dc80.
+**Tests**
+- Use case: TestAFirstDRepRegistration, 10 cases. Adapter: the existing recorded `[]` case in TestDRepStateTable already required Unknown; I only added a comment with the reason, no new adapter test.
+- Journey: the stand-in now answers the recorded Koios `[]`. The command is refused once, naming the flag, and then goes through.
+
+**Also needed by the merge**
+- `offline witness` (new on the tip) named every key it did not know "a payment key". It now names DRep, committee and policy keys, its short summary mentions mints and proposals, and it opens collections with the file reader, so a mint can be exported and imported. TestJourneyMintCollected now carries its request that way.
+- task-coverage counted again from the table: 53 done, 3 partly, 0 not built, 2 out of scope.
+
+**Results on this commit**
+- Full suite: 163 packages: 139 passed, 24 without tests, 0 failed. Run as three parallel parts, not one `./...`.
+- cmd/spo: 362 tests, 351 passed, 11 skipped: 7 TestProcs*, TestMoveIsKilled, 2 TestRealVault*, TestEncryptedKeysThroughGPG. None of the 11 was run on this commit.
 - gofmt, build, darwin/arm64 build, vet, archtest with plainlayout, releasetags: pass. Coverage 0 errors, linkcheck 0 broken.
-- TestPeerLinkThreePeersAStrangerAndARevocation failed once on a639505 with the machine fully loaded, then passed 4 of 4 alone and in each later run. It waits a fixed 12 s; I take it for a timing flake but did not prove it. This branch does not touch that code.
 
-**Changed while merging**
-- fileReview uses `alertFacts.shared` and your new scriptAlerts/outputText; the duplicate outputText is gone.
-- test/multiparty TestOversizedAuxiliaryData...: its slot is now a stake key. It gave a payment slot to a party, which SEC-600 forbids. The size assertion is unchanged.
-- `tx witness assign NAME SLOT PARTY`: a slot with a bare name now gets "signs by file" instead of "no such slot X.staking".
-
-**Not done**
-- The wip commit was not split into coherent ones (4dc4da1 keeps its wip title).
-- Shared wallet over a session (COL-4). It needs: the scripts in the signing request, compared with the signer's own wallets; PR-004 accepting a script input only of such a wallet; the flow for script addresses; member key lookup; a scope for payment keys.
-- Limits: script data hash not recomputed (COL-1); collateral set aside not known (COL-2); one script for payment and stake, not CIP-1854's two (COL-3); inputs of a file not resolved (WP7).
-
-**Found outside the scope, not changed**
-- First DRep registration through Koios looks impossible: internal/adapters/koios/state.go (DRepState, "koios does not know this DRep") returns Unknown for a DRep never seen, and app/governance/drep.go refuses Unknown. `pool register` has --first-registration for the same case; `drep register` has nothing. The journey's stand-in answers "deregistered" to get past it.
-
-**Only a real device or network can confirm**
-- A Ledger/Trezor in the new roles (COL-5), and any of these transactions accepted by a real chain: all ran against stand-ins.
-
-**Issue #77:** items 2 and 4 settled; item 3 settled for files, open over a session.
+**Limits**
+- Not tried against a live Koios, Ogmios or node.
+- `offline add-drep` for a DRep never seen was not examined; offline, `--first-registration` is accepted when the transfer file has no state for the DRep.
+- COL-4 not started, as you asked.
+- The feature tip moved again to 0ae65ae while the suite ran. It is NOT merged here; conflicts a trial merge shows: spec/domain/use-cases.md.
