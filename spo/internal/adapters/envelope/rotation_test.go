@@ -78,12 +78,12 @@ func TestRotationAnnouncementCarriesTheAddress(t *testing.T) {
 	if err != nil || !bytes.Equal(plain, []byte{0x81, 0x41, 1}) {
 		t.Fatalf("%x %v", plain, err)
 	}
-	m := party.RotationAnnouncement{Statement: []byte{1}, Address: "tc-secret"}
+	m := party.RotationAnnouncement{Statement: []byte{1}, Address: "tc-secret", AddressSig: [64]byte{7}}
 	raw, err := encodeBody(m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := decodeRotation(raw); err != nil || got.Address != m.Address || !bytes.Equal(got.Statement, m.Statement) {
+	if got, err := decodeRotation(raw); err != nil || got.Address != m.Address || got.AddressSig != m.AddressSig || !bytes.Equal(got.Statement, m.Statement) {
 		t.Errorf("%v", err)
 	}
 	for _, s := range []string{fmt.Sprint(m), fmt.Sprintf("%#v", m), fmt.Sprintf("%+v", m)} {
@@ -91,12 +91,15 @@ func TestRotationAnnouncementCarriesTheAddress(t *testing.T) {
 			t.Error("the address is printed: " + s)
 		}
 	}
-	for name, b := range map[string][]byte{"an empty address": {0x82, 0x41, 1, 0x60}, "three fields": {0x83, 0x41, 1, 0x61, 'a', 0x61, 'a'}, "a rest": append(bytes.Clone(raw), 0)} {
+	for name, b := range map[string][]byte{"an empty address": append([]byte{0x83, 0x41, 1, 0x60, 0x58, 64}, make([]byte, 64)...), "no signature": {0x82, 0x41, 1, 0x61, 'a'}, "a short signature": {0x83, 0x41, 1, 0x61, 'a', 0x41, 1}, "a rest": append(bytes.Clone(raw), 0)} {
 		if _, err := decodeRotation(b); err == nil {
 			t.Errorf("%s was accepted", name)
 		}
 	}
-	if _, err := encodeBody(party.RotationAnnouncement{Statement: []byte{1}, Address: strings.Repeat("a", party.MaxAddressBytes+1)}); err == nil {
+	if _, err := encodeBody(party.RotationAnnouncement{Statement: []byte{1}, Address: "tc"}); err == nil {
+		t.Error("an address that nobody signed was encoded")
+	}
+	if _, err := encodeBody(party.RotationAnnouncement{Statement: []byte{1}, Address: strings.Repeat("a", party.MaxAddressBytes+1), AddressSig: [64]byte{7}}); err == nil {
 		t.Error("an address over the limit was accepted")
 	}
 }

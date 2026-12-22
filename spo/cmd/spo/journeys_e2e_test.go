@@ -216,7 +216,9 @@ func privateDERP(t *testing.T) string {
 	})}
 	go srv.Serve(l)
 	t.Cleanup(func() { srv.Close() })
-	return "http://" + l.Addr().String() + "/derpmap"
+	// The library keeps a map for an hour by its URL, for the whole process, and a later
+	// test can be given the port of an earlier one: the path makes each URL its own.
+	return "http://" + l.Addr().String() + "/" + n.CertName[len(n.CertName)-16:] + "/derpmap"
 }
 
 // moveClock lets d pass for every command; nothing may be running.

@@ -168,6 +168,12 @@ func addRevoke(w ports.NamedWriter, ps []party.Party, add storedRevoke, concerns
 	if err != nil {
 		return nil, err
 	}
+	before := map[party.Fingerprint]bool{}
+	for _, p := range ps {
+		if concerns(p) {
+			_, before[p.Fingerprint] = all.Revoked(*p.Proof)
+		}
+	}
 	all.list = slices.DeleteFunc(all.list, func(x storedRevoke) bool { return walletproof.TombstoneExpired(x.Before, now.Unix()) })
 	if i := slices.IndexFunc(all.list, func(x storedRevoke) bool { return x.Wallet == add.Wallet && x.Device == add.Device }); i >= 0 {
 		all.list[i].Before = walletproof.MergeTombstone(all.list[i].Before, add.Before)
@@ -184,7 +190,7 @@ func addRevoke(w ports.NamedWriter, ps []party.Party, add storedRevoke, concerns
 	}
 	var names []string
 	for _, p := range ps {
-		if concerns(p) {
+		if concerns(p) && !before[p.Fingerprint] { // what was withdrawn already ends once
 			if _, gone := all.Revoked(*p.Proof); gone {
 				names = append(names, p.Name)
 			}
