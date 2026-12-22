@@ -69,6 +69,12 @@ source and its owner is not imported (decrypt it with the default, or keep
 using the upstream scripts for that owner). An existing artefact
 is kept and its owner refused unless --overwrite.
 
+The folders are your own. The public stake key of a co-owner does not belong in them:
+an import does not ask whose key it is, and a wrong one makes somebody else an owner of
+your pool. Take it in with spo stake import-key NAME FILE, which asks for four groups
+that the co-owner reads to you. A NAME.staking.vkey with no signing key beside it is
+imported with a warning that names the file.
+
 The result is a table of owner, artefact, status and reason; it never shows key
 material. The exit status is not zero when any owner failed or, with --dry-run,
 would fail.`,

@@ -72,7 +72,7 @@ Tags are `vMAJOR.MINOR.PATCH`.
    git push origin vX.Y.Z
    ```
 
-CI re-runs the consistency checks on every supported system. For tags it also runs the plain Go checks (`.github/workflows/go.yml`), builds the `spo` binaries, attests their build provenance and publishes a GitHub release with the binaries and `SHA256SUMS`; its notes contain a release-set table (tool and version) generated from `versions.nix`.
+CI re-runs the consistency checks on every supported system. For tags, which must be on `main`, it also runs the plain Go checks (`.github/workflows/go.yml`), builds the `spo` binaries, attests their build provenance and publishes a GitHub release with the binaries and `SHA256SUMS`; its notes contain a release-set table (tool and version) generated from `versions.nix`.
 
 ## Build the binaries yourself
 

@@ -42,6 +42,20 @@ func carry(t *testing.T, from, to *pfix) string {
 	return to.must(to.term(), "party", "inbox", "import", files[0], "--as", "coordinator")
 }
 
+// carryAll is carry for several items.
+func carryAll(t *testing.T, from, to *pfix) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "carry")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	from.must(from.term(), "party", "outbox", "export", dir, "--yes")
+	files, _ := filepath.Glob(filepath.Join(dir, "*.spo"))
+	for _, f := range files {
+		to.must(to.term(), "party", "inbox", "import", f, "--as", "coordinator")
+	}
+}
+
 func wantText(t *testing.T, what, out string, want ...string) {
 	t.Helper()
 	for _, w := range want {

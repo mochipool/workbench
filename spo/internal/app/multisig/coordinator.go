@@ -413,7 +413,8 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 					r.Status, r.Err = SlotRefused, err
 					break
 				}
-				cs.Slots[i] = slotState{LastRequest: hexMsg(mid), RequestedAt: now.Unix(), Expires: expires.Unix(), To: hexFP(p.Fingerprint), WithdrawnFrom: ss.WithdrawnFrom}
+				cs.Slots[i] = slotState{LastRequest: hexMsg(mid), RequestedAt: now.Unix(), Expires: expires.Unix(), To: hexFP(p.Fingerprint),
+					WithdrawnFrom: slices.DeleteFunc(slices.Clone(ss.WithdrawnFrom), func(to string) bool { return to == hexFP(p.Fingerprint) })} // asked again
 				items = append(items, OutItem{ID: hexMsg(mid), To: hexFP(p.Fingerprint), Type: string(party.TypeSigningRequest),
 					Collection: hexColl(id), Slot: i, Expires: expires.Unix(), TTL: l.coll.TTL, Envelope: env, ColdKey: coldSlots[s.Name]})
 				ev := eventOf(now, "request-sealed", hexColl(id), i, l.coll.Body.ID)
@@ -466,6 +467,7 @@ func (c Coordinator) authorise(r ports.NamedReader, st coordState, ps []party.Pa
 	case party.RotationAnnouncement:
 		return c.authoriseRotation(c.Clock.Now(), sender, m)
 	case party.ProofChallenge, party.ProofAnswer, party.Note, party.WalletBinding, party.WalletRevoke,
+		party.DeviceRevoke, party.ProofRenewal,
 		party.HoldTerms, party.HoldAnswer, party.HoldReceipt:
 	default:
 		return fmt.Errorf("%w: a coordinator does not receive a %s", party.ErrNotAuthorised, t)
