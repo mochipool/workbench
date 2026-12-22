@@ -547,13 +547,17 @@ spo party approve then needs --full.`,
 				if err != nil {
 					return reviewErr(err, args[0])
 				}
+				facts := factsOf(rv, sg.Owned)
+				r.readPools(ctx, &facts)
+				alerts := reviewAlerts(facts)
+				cols, _ := geometry(a.term)
+				printAlerts(a.d.Out, alerts, cols)
 				_, folded := printReviewSections(a.d.Out, rv, f.full)
 				n, err := r.reviewCount(ctx, rv.BodyHash)
 				if err != nil {
 					return err
 				}
-				cols, _ := geometry(a.term)
-				printSummary(a.d.Out, rv, n <= 1, summaryOpts{cols: cols, full: f.full, label: fmt.Sprintf("%.8x", rv.RequestID[:]), owned: sg.Owned})
+				printSummary(a.d.Out, rv, n <= 1, summaryOpts{cols: cols, full: f.full, label: fmt.Sprintf("%.8x", rv.RequestID[:]), owned: sg.Owned, alerts: alerts})
 				// Last, where it cannot scroll away above the summary: what the
 				// fold hid, and that approve will not ask until it was read.
 				if len(folded) > 0 {
@@ -647,7 +651,10 @@ func (a *app) reviewAndApprove(ctx context.Context, r *partyRun, sg multisig.Sig
 	// cannot list in full sends the operator through --full.
 	cols, rows := geometry(a.term)
 	short := fmt.Sprintf("%.8x", rv.RequestID[:])
-	sum := buildSummary(rv, n <= 1, summaryOpts{cols: cols, full: full, label: short, owned: sg.Owned,
+	facts := factsOf(rv, sg.Owned)
+	r.readPools(ctx, &facts)
+	alerts := reviewAlerts(facts)
+	sum := buildSummary(rv, n <= 1, summaryOpts{cols: cols, full: full, label: short, owned: sg.Owned, alerts: alerts,
 		promptRows: promptRowsFor(approvePrompt(rv)+" [y/N] ", cols)})
 	if err := sum.budgetError(cols, rows, full, short); err != nil {
 		return err
@@ -657,6 +664,7 @@ func (a *app) reviewAndApprove(ctx context.Context, r *partyRun, sg multisig.Sig
 	// signers, treasury or donation, the operator is not asked on a review that
 	// did not show them whole.
 	var shown strings.Builder
+	printAlerts(&shown, alerts, cols)
 	if folded := printReview(&shown, rv, full); folded > 0 {
 		return foldedError(folded, short)
 	}

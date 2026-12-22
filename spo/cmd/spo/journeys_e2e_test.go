@@ -457,7 +457,7 @@ var reviewIDRE = regexp.MustCompile(`spo party review ([0-9a-f]+)`)
 // key would sign in his own words, signs, and alice submits it. The cold key signs
 // on alice's computer and is in no request.
 //
-// spec: SPO-Xparty-IF-010, SPO-Xparty-OUT-008, SPO-Xmail-IF-021
+// spec: SPO-Xparty-IF-010, SPO-Xparty-OUT-008, SPO-Xmail-IF-021, SPO-Xparty-SEC-201
 func TestJourney04AskAndAnswer(t *testing.T) {
 	alice, bob, k := coSigners(t)
 	a, b := alice.start("session"), bob.start("session")
@@ -468,7 +468,10 @@ func TestJourney04AskAndAnswer(t *testing.T) {
 	}
 	review := bob.do(bob.g("party", "review", m[1])...)
 	mustHave(t, bob.do("inbox"), "stake key, valid until slot ", "(4 days left)")
-	mustHave(t, review, "valid until   slot ", "(4 days left)", "Whose money moves", "certificate  pool-registration", "NET", "(this key)", `"register quartz"`)
+	if !strings.Contains(review[:strings.Index(review, "Whose money moves")], "!! the rewards of ALL owners, yours too, go to an address that is not yours:") {
+		t.Errorf("the review does not begin with who gets the rewards:\n%s", review)
+	}
+	mustHave(t, review, "BEFORE YOU SIGN (worked out from the transaction itself)", "1 of the 2 owner(s) are not you:", "delegates all the stake of your key", "valid until   slot ", "(4 days left)", "Whose money moves", "certificate  pool-registration", "NET", "(this key)", `"register quartz"`)
 	if out, err := bob.try([]string{""}, bob.g("party", "approve", m[1])...); err != nil || !strings.Contains(out, "Not signed") {
 		t.Fatalf("the default answer: %v\n%s", err, out)
 	}

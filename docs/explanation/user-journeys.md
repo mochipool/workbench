@@ -64,7 +64,7 @@ The tests are in `spo/cmd/spo/journeys_e2e_test.go`.
 
 **What can go wrong**
 
-* The transaction is not what was agreed. The review is worked out from the bytes and from your own view of the chain. What the coordinator wrote is labelled `its claim only`. Look at the pool id, what leaves you, and who gets the rewards.
+* The transaction is not what was agreed. The review is worked out from the bytes and from your own view of the chain. What the coordinator wrote is labelled `its claim only`. It begins with `!!` lines, one for each thing that your signature gives away: rewards that go to somebody else, stake that is delegated, a field of a pool that changes. Read each of them, and look at the pool id and at what leaves you.
 * You refuse: the coordinator reads `declined by bob`. Your reason stays with you.
 * The owner was entered as `external`: there is nobody to ask, and the program says how to name the party.
 * Your chain provider fails at the moment the request comes. Your computer cannot tell whose money moves yet, so it keeps the request as `arrived, not yet checked` and looks again. Nothing can be approved until it could look. The other side reads the same words.

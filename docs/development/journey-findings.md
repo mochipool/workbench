@@ -45,7 +45,7 @@ Looked at with a hostile peer or thief in mind.
 | A coordinator's purpose text says one thing, the body does another | The review is made from the body, and labels the purpose `its claim only` |
 | A co-owner is sent somebody else's public stake key | `stake import-key` cannot know. It prints the address and says to read it over the phone. It does **not** make the operator type groups as `party enroll` does: open, minor (S-1) |
 | A co-owner sends the signing key by mistake | Refused, and called no longer secret (fixed, F-7) |
-| The co-owner signs away the rewards | The review shows the reward address with `(not yours)`, once, in a long text. The rewards of all owners go there. It deserves a `!!` line of its own: open, **major** (S-2) |
+| The co-owner signs away the rewards | The first line of the review: `!! the rewards of ALL owners, yours too, go to an address that is not yours: ADDR`. The block above the request holds everything that leaves or redirects funds or control, worked out from the transaction and the co-owner's own view of the chain, and an update of a pool shows each field that changes (S-2, fixed: SPO-Xparty-SEC-201) |
 | A deposit is denied | The last summary said `deposit none` while 500 ADA left (fixed, F-5) |
 | A stolen computer goes on after a revoke | It sees only `waiting`. It is not told that it was found out |
 | A stolen computer writes before the revoke | It is the peer, as far as anybody can tell. `message` text can ask for anything. Only the phone helps; the how-to says so |

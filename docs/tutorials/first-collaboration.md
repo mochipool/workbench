@@ -219,6 +219,13 @@ $ spo inbox
 Waiting for your decision (1):
   signing request 35160899 from alice, stake key, valid until slot 105577941, 2026-12-27 10:05 UTC (4 days left): spo party review 35160899
 $ spo party review 35160899
+BEFORE YOU SIGN (worked out from the transaction itself)
+!! the rewards of ALL owners, yours too, go to an address that is not yours:
+   stake_test1uqxr.... So do the pool's fees, 340.000000 ADA an epoch and 5.00% of the rest
+!! 1 of the 2 owner(s) are not you: 0c31...
+!! the owners promise a pledge of 100.000000 ADA together: below it the pool pays nobody
+!! it delegates all the stake of your key to the pool pool1rnnhtj...
+...
 Whose money moves (worked out here, from your own keys and your own view of the chain)
   ...
   NET              0.000000 ADA (0 lovelace) leaves you
@@ -230,7 +237,7 @@ cert 1  pool-registration
   owner d15d7655... (this key)
 ```
 
-This is your computer's reading of the transaction, not Alice's description of it. Check four things: nothing leaves you, the pool id is the one she told you, `this key` is an owner, and the pledge, margin and reward address are what you agreed. **The rewards of the owners go to the reward address, here Alice's.**
+This is your computer's reading of the transaction, not Alice's description of it. The `!!` lines come first: each is something that your signature gives away, and here each is what you agreed to. Check four things: nothing leaves you, the pool id is the one she told you, `this key` is an owner, and the pledge, margin and reward address are what you agreed. **The rewards of the owners go to the reward address, here Alice's.**
 
 ```console
 $ spo party approve 35160899

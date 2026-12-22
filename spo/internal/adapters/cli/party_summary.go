@@ -88,6 +88,8 @@ type summaryOpts struct {
 	// owned is every payment and stake key of this workspace, so a credential
 	// is marked against all of them and not only against the key asked for.
 	owned party.OwnedKeys
+	// alerts are the warnings printed at the top of the review.
+	alerts []alert
 	// promptRows is how many rows the question takes in this terminal; 0 means
 	// the usual two.
 	promptRows int
@@ -316,6 +318,9 @@ func buildSummary(rv multisig.Review, firstTime bool, o summaryOpts) summary {
 	}
 	add("from ", "     ", fmt.Sprintf("%s via %s%s", safeText(rv.Coordinator), rv.Via, first))
 	add("key  ", "     ", fmt.Sprintf("%s %s", rv.Role, key))
+	if l := alertLine(o.alerts); l != "" {
+		add("!! ", "   ", l)
+	}
 	add("NET  ", "     ", netShort(fl))
 
 	bounded("net assets", len(fl.NetAssets), sumMaxNetAssets, func(i int) {
