@@ -74,14 +74,23 @@ func (r relayMap) open(setting string) error {
 		h, _ := endpoint.Host(mapURL(setting))
 		switch {
 		case relay.IsAddress(setting):
-			fmt.Fprintf(r.w, "The peer link uses your group's own relay at %s, which [tailcat] relay names, and no relay map.\n", textsafe.Quote(h))
+			fmt.Fprintf(r.w, "The peer link uses your group's own relay at %s, which [tailcat] relay names, and no relay map.\n", hostName(h))
 		case setting != "":
-			fmt.Fprintf(r.w, "The peer link takes its relay map from %s, which [tailcat] derp_map_url names.\n", textsafe.Quote(h))
+			fmt.Fprintf(r.w, "The peer link takes its relay map from %s, which [tailcat] derp_map_url names.\n", hostName(h))
 		default:
-			fmt.Fprintf(r.w, "The peer link takes its relay map from %s, the default of the tunnel (not a host you configured; [tailcat] derp_map_url names another).\n", textsafe.Quote(h))
+			fmt.Fprintf(r.w, "The peer link takes its relay map from %s, the default of the tunnel (not a host you configured; [tailcat] derp_map_url names another).\n", hostName(h))
 		}
 	})
 	return nil
+}
+
+// hostName is a host as an announcement names it. The loopback is not a host
+// name but words of this program, which are not quoted or escaped.
+func hostName(h string) string {
+	if h == endpoint.Loopback {
+		return h
+	}
+	return textsafe.Quote(h)
 }
 
 func mapURL(setting string) string {
@@ -104,7 +113,7 @@ This device has no address for its peers yet, and the map lists the relays it co
 Ways out:
   - try again later;
   - use a relay of your own group, for which no map is read: relay = "spo-relay://..." in the section [tailcat] of spo.toml (spo relay --help says how to run one);
-  - read the map from another host: derp_map_url = "https://..." in the same section`, textsafe.Quote(h), err))
+  - read the map from another host: derp_map_url = "https://..." in the same section`, hostName(h), err))
 }
 
 // relayHost is what gives the peer link its relay, as a host of the configuration.

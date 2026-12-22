@@ -282,7 +282,7 @@ jobs:
           "$RUNNER_TEMP/moto/bin/pip" install --quiet 'moto[server,kms,sts,iam]==5.2.7' 'boto3==1.45.6'
           nohup "$RUNNER_TEMP/moto/bin/python" test/realsvc/moto_kms.py >"$RUNNER_TEMP/kms.env" 2>"$RUNNER_TEMP/kms.log" &
           for _ in $(seq 60); do
-            if grep -q '^export AWS_SESSION_TOKEN=' "$RUNNER_TEMP/kms.env"; then exit 0; fi
+            if grep -q '^export SPO_TEST_KMS_SESSION_TOKEN=' "$RUNNER_TEMP/kms.env"; then exit 0; fi
             sleep 1
           done
           cat "$RUNNER_TEMP/kms.log"

@@ -115,7 +115,7 @@ already has one outstanding; the old request's answer is then refused as stale.`
 				}
 				fmt.Fprintf(w, "%d request(s) written to %s.\n", requested, d.outbox)
 				if requested > 0 {
-					warnValidity(w, registerAgain(name), coll.TTL, r.env.slotTime(ctx, coll.TTL), r.env.Clock.Now())
+					r.warnEnd(ctx, w, ref, coll.TTL)
 					fmt.Fprintln(w, "Carry them to the signers (a stick, not a synced folder); each imports its file with: spo inbox import FILE")
 				}
 				if refused > 0 {
@@ -188,7 +188,7 @@ mode.`,
 				}
 				fmt.Fprintf(a.d.Out, "%d request(s) sealed into the outbox. They go when the signer and this device are both in a session: spo session (or spo serve). See them with: spo outbox\n", queued)
 				if queued > 0 {
-					warnValidity(a.d.Out, registerAgain(name), coll.TTL, r.env.slotTime(ctx, coll.TTL), r.env.Clock.Now())
+					r.warnEnd(ctx, a.d.Out, ref, coll.TTL)
 				}
 				if refused > 0 {
 					return fmt.Errorf("%d slot(s) were not requested", refused)
@@ -602,7 +602,7 @@ copied into it, and the files you name are read as regular files only.`,
 					return err
 				}
 				fmt.Fprintf(a.d.Out, "%d file(s) copied into %s.\n", n, d.inbox)
-				return a.drainInbox(ctx, bag, h, role)
+				return a.drainInbox(ctx, r, bag, h, role)
 			})
 		},
 	}
@@ -651,9 +651,13 @@ func (a *app) stageFiles(bag FileBag, args []string) (int, error) {
 
 // drainInbox hands every envelope in the inbox to the handler, through the
 // bag's own Receive (ADR 0005, obligation 4), acknowledging each once handled.
-func (a *app) drainInbox(ctx context.Context, bag FileBag, h multisig.Handler, role string) error {
+func (a *app) drainInbox(ctx context.Context, r *partyRun, bag FileBag, h multisig.Handler, role string) error {
 	w := a.d.Out
 	var stored, refused int
+	names, err := r.peerNames(ctx)
+	if err != nil {
+		return err
+	}
 	for {
 		rctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 		rcv, err := bag.Receive(rctx)
@@ -671,7 +675,7 @@ func (a *app) drainInbox(ctx context.Context, bag FileBag, h multisig.Handler, r
 		if err := bag.Ack(); err != nil {
 			return err
 		}
-		printHandled(w, got)
+		printHandledBy(w, got, names)
 		if got.Refused {
 			refused++
 		} else if got.Effect == "stored" {
@@ -691,10 +695,14 @@ func (a *app) drainInbox(ctx context.Context, bag FileBag, h multisig.Handler, r
 }
 
 // printHandled writes what one envelope did.
-func printHandled(w io.Writer, h multisig.Handled) {
+func printHandled(w io.Writer, h multisig.Handled) { printHandledBy(w, h, nil) }
+
+// printHandledBy is printHandled that names the sender as the operator enrolled
+// them, and by fingerprint when names does not hold them.
+func printHandledBy(w io.Writer, h multisig.Handled, names map[party.Fingerprint]string) {
 	who := ""
 	if h.HasSender {
-		who = h.Sender.String()
+		who = peerName(names, h.Sender)
 	}
 	fmt.Fprintln(w, handledText(h, who))
 }
@@ -704,8 +712,9 @@ func printHandled(w io.Writer, h multisig.Handled) {
 // words, but a refusal's reason can carry a peer's text, so it is quoted; the text
 // of a note is not part of it.
 func handledText(h multisig.Handled, who string) string {
+	name := "NAME" // of the sender, in the commands below
 	if who != "" {
-		who = " from " + who
+		name, who = who, " from "+who
 	}
 	switch {
 	case h.Repeat:
@@ -715,7 +724,7 @@ func handledText(h multisig.Handled, who string) string {
 	case h.Refused && h.Type == "":
 		return fmt.Sprintf("refused an envelope%s: %s", who, safeText(h.Reason))
 	case h.Refused:
-		return fmt.Sprintf("refused %s%s: %s", h.Type, who, safeText(h.Reason))
+		return fmt.Sprintf("refused a %s%s: %s", typeText(h.Type), who, safeText(h.Reason))
 	}
 	switch h.Effect {
 	case "stored":
@@ -737,17 +746,17 @@ func handledText(h multisig.Handled, who string) string {
 	case "withdrawn":
 		return fmt.Sprintf("request %x%s was withdrawn: somebody else is asked for that signature. There is nothing for you to do", h.Request[:], who)
 	case "closed":
-		return fmt.Sprintf("collection closed by its coordinator%s: its requests here are closed and no longer wait for you (spo party requests)", who)
+		return fmt.Sprintf("collection closed by its coordinator%s: its requests here no longer wait for you (spo party requests)", strings.Replace(who, " from ", ", ", 1))
 	case "proof-asked":
-		return fmt.Sprintf("a question for a wallet proof%s: nothing is signed until you answer it with spo party prove NAME --key WALLET", who)
+		return fmt.Sprintf("a question for a wallet proof%s: nothing is signed until you answer it with spo party prove %s --key WALLET", who, name)
 	case "proof-accepted":
-		return fmt.Sprintf("a wallet proof%s: proven. See: spo party show NAME", who)
+		return fmt.Sprintf("a wallet proof%s: proven. See: spo party show %s", who, name)
 	case "proof-partial":
-		return fmt.Sprintf("a wallet proof%s: only partly proven. See: spo party show NAME", who)
+		return fmt.Sprintf("a wallet proof%s: only partly proven. See: spo party show %s", who, name)
 	case "proof-unproven":
-		return fmt.Sprintf("a wallet proof%s: the wallet is NOT proven. See: spo party show NAME", who)
+		return fmt.Sprintf("a wallet proof%s: the wallet is NOT proven. See: spo party show %s", who, name)
 	case "proof-offered":
-		return fmt.Sprintf("a newer wallet proof%s: nothing changes until you accept it. See: spo party proof accept NAME", who)
+		return fmt.Sprintf("a newer wallet proof%s: nothing changes until you accept it. See: spo party proof accept %s", who, name)
 	case "proof-known":
 		return fmt.Sprintf("a wallet proof%s: the one recorded already", who)
 	case "proof-revoked", "proof-revoke-noted":
@@ -777,17 +786,21 @@ func handledText(h multisig.Handled, who string) string {
 		}
 		return fmt.Sprintf("a message%s. Read it with: spo inbox read %.4x", who, h.Message[:])
 	}
+	what, effect := typeText(h.Type), h.Effect
+	if effect == "refusal-recorded" {
+		effect = "recorded; spo outbox shows what became of the request"
+	}
 	if h.Complete {
 		if h.Collection != "" {
-			return fmt.Sprintf("%s%s: %s. The collection is complete: send it with spo tx witness send %s", h.Type, who, h.Effect, safePlain(h.Collection))
+			return fmt.Sprintf("%s%s: %s. The collection is complete: send it with spo tx witness send %s", what, who, effect, safePlain(h.Collection))
 		}
 		if h.Pool == "" {
-			return fmt.Sprintf("%s%s: %s. The collection is complete", h.Type, who, h.Effect)
+			return fmt.Sprintf("%s%s: %s. The collection is complete", what, who, effect)
 		}
 		// spec: SPO-Xparty-OUT-005
-		return fmt.Sprintf("%s%s: %s. The collection is complete: finish it with spo pool register %s %s", h.Type, who, h.Effect, safePlain(h.Pool), safePlain(h.Payer))
+		return fmt.Sprintf("%s%s: %s. The collection is complete: finish it with spo pool register %s %s", what, who, effect, safePlain(h.Pool), safePlain(h.Payer))
 	}
-	return fmt.Sprintf("%s%s: %s", h.Type, who, h.Effect)
+	return fmt.Sprintf("%s%s: %s", what, who, effect)
 }
 
 // printUnassigned is the way out for a slot that no party was asked about.
@@ -828,4 +841,14 @@ func (r *partyRun) partyLabel(ctx context.Context, fp party.Fingerprint) string 
 		})
 	}
 	return out
+}
+
+// warnEnd says until when the collection's transaction is valid, with the way to
+// have the time again that fits its kind.
+func (r *partyRun) warnEnd(ctx context.Context, w io.Writer, ref multisig.CollectionRef, ttl uint64) {
+	warn := warnValidity
+	if ref.Kind == multisig.KindStandalone {
+		warn = warnWaiting
+	}
+	warn(w, ref.Name, ttl, r.env.slotTime(ctx, ttl), r.env.Clock.Now())
 }

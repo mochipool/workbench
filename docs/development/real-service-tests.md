@@ -279,7 +279,7 @@ All are fixed, and each has a test that runs without a node, most on the bytes t
 * **A committee term without an end** read as a very large epoch (INV-749).
 * **The node's parameters lacked cost models and execution prices**, so an action with a script could not be built from them (INV-750).
 * **Two providers "disagreed" about a transaction that one had only in its mempool.** It is pending.
-* **A ballot that waited for signatures advised `spo pool register`.**
+* **A ballot that waited for signatures advised `spo pool register`.** (SPO-Xparty-OUT-886)
 
 What to know, and no fault of `spo`:
 

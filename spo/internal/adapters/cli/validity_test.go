@@ -25,7 +25,7 @@ func TestQueueWarnsWhenTheTimeIsShort(t *testing.T) {
 	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
 	say := func(left time.Duration) string {
 		var b strings.Builder
-		warnValidity(&b, registerAgain("quartz"), 77, now.Add(left), now)
+		warnValidity(&b, "quartz", 77, now.Add(left), now)
 		return b.String()
 	}
 	if s := say(5 * 24 * time.Hour); !strings.Contains(s, "slot 77, 2026-12-27 10:00 UTC (5 days left)") || strings.Contains(s, "short") {
@@ -37,15 +37,32 @@ func TestQueueWarnsWhenTheTimeIsShort(t *testing.T) {
 	if s := say(3 * time.Hour); !strings.Contains(s, "!! that is short") {
 		t.Errorf("%s", s)
 	}
-	// A vote collected under a name is not made again by registering a pool.
-	var c strings.Builder
-	warnValidity(&c, collectAgain("ballot"), 77, now.Add(27*time.Hour), now)
-	if !strings.Contains(c.String(), "spo tx witness clear ballot") || strings.Contains(c.String(), "register") {
-		t.Errorf("%s", c.String())
-	}
 	var b strings.Builder
-	warnValidity(&b, registerAgain("quartz"), 77, time.Time{}, now)
+	warnValidity(&b, "quartz", 77, time.Time{}, now)
 	if !strings.Contains(b.String(), "its time is not known here") {
 		t.Errorf("%s", b.String())
+	}
+}
+
+// A transaction that waits under a name is not a pool registration: its warning
+// names the commands that exist for it.
+//
+// spec: SPO-Xparty-OUT-886
+func TestShortTimeOfAWaitingTransactionNamesItsOwnCommands(t *testing.T) {
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	var b strings.Builder
+	warnWaiting(&b, "ballot", 77, now.Add(27*time.Hour), now)
+	s := b.String()
+	if !strings.Contains(s, "spo tx witness clear ballot") || strings.Contains(s, "pool witness") || strings.Contains(s, "pool register ballot") {
+		t.Errorf("%s", s)
+	}
+}
+
+// spec: SPO-Xconfirm-OUT-887
+func TestAmountSaysItsUnit(t *testing.T) {
+	for in, want := range map[string]string{"5000000": "5.000000 ADA (5000000 lovelace)", "all": "all", "100 p.tok": "100 p.tok"} {
+		if got := amountText(in); got != want {
+			t.Errorf("%q: %q", in, got)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -60,6 +61,17 @@ func lovelaceText(l chain.Lovelace) string {
 	return fmt.Sprintf("%d.%06d ADA (%d lovelace)", uint64(l)/1_000_000, uint64(l)%1_000_000, uint64(l))
 }
 
+// amountText gives a bare number of an amount its unit: it is lovelace. Words
+// (all, min) and asset amounts stay as they were typed.
+//
+// spec: SPO-Xconfirm-OUT-887
+func amountText(s string) string {
+	if n, err := strconv.ParseUint(s, 10, 64); err == nil {
+		return lovelaceText(chain.Lovelace(n))
+	}
+	return s
+}
+
 // printTxSummary writes what a payment does. It holds names, addresses,
 // amounts and the transaction id, and no key material.
 func printTxSummary(w io.Writer, s ports.TxSummary, claims ...*tokenClaims) {
@@ -70,12 +82,12 @@ func printTxSummary(w io.Writer, s ports.TxSummary, claims ...*tokenClaims) {
 	} else {
 		fmt.Fprintf(w, "  from         %s\n", shownAny(s.Source))
 	}
-	if s.DestAddr != "" {
+	if s.DestAddr != "" && shownAny(s.DestAddr) != shownAny(s.Destination) {
 		fmt.Fprintf(w, "  to           %s (%s)\n", shownAny(s.Destination), shownAny(s.DestAddr))
 	} else {
 		fmt.Fprintf(w, "  to           %s\n", shownAny(s.Destination))
 	}
-	fmt.Fprintf(w, "  amount       %s\n", shownAny(s.Amount))
+	fmt.Fprintf(w, "  amount       %s\n", amountText(shownAny(s.Amount)))
 	fmt.Fprintf(w, "  inputs       %d\n", s.Inputs)
 	for i, o := range s.Outputs {
 		var label string

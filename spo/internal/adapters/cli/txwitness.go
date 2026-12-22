@@ -68,7 +68,7 @@ func (a *app) collector(s *session, env *Env, o WireOptions, name string) txflow
 		if env.Canonicalizer == nil {
 			fmt.Fprintln(w, "NOT CHECKED: whether a hardware wallet accepts its form (the converter is not here). A key in a file signs it as it is.")
 		}
-		warnValidity(w, collectAgain(name), in.TTL, env.slotTime(ctx, in.TTL), env.Clock.Now())
+		warnWaiting(w, name, in.TTL, env.slotTime(ctx, in.TTL), env.Clock.Now())
 		return r.printCollection(ctx, name)
 	}
 }

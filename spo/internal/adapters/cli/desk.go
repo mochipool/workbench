@@ -144,7 +144,7 @@ func (r *partyRun) deskView(ctx context.Context, l *liveDesk, sh *Shared) (uides
 		return v, err
 	}
 	v.Outbox = r.deskOutbox(ctx, items, names, routes, now)
-	v.Msgs = deskMsgs(es, items, v.Outbox, now)
+	v.Msgs = deskMsgs(es, items, v.Outbox, now, r.waitingRequests(ctx))
 	if n := len(v.Inbox) - maxDeskLines; n > 0 {
 		v.Inbox, v.InboxMore = v.Inbox[:maxDeskLines], n
 	}
@@ -158,7 +158,7 @@ func (r *partyRun) deskView(ctx context.Context, l *liveDesk, sh *Shared) (uides
 // for one, in the order it happened.
 //
 // spec: SPO-Xmail-OUT-012
-func deskMsgs(es []mail.Entry, items []multisig.OutItem, out []uidesk.Out, now time.Time) []uidesk.Msg {
+func deskMsgs(es []mail.Entry, items []multisig.OutItem, out []uidesk.Out, now time.Time, waiting map[party.MessageID]bool) []uidesk.Msg {
 	var all []uidesk.Msg
 	for _, e := range es {
 		id := hex.EncodeToString(e.ID[:])
@@ -166,7 +166,7 @@ func deskMsgs(es []mail.Entry, items []multisig.OutItem, out []uidesk.Out, now t
 		if e.Type == party.TypeNote {
 			m.Text = cleanLines(e.Text)
 		} else {
-			m.Title = typeText(e.Type) + ": " + cut(safePlain(e.Detail), 200)
+			m.Title = typeText(e.Type) + ": " + cut(arrived(e, waiting), 200)
 		}
 		if !e.Read {
 			m.Read = command([]string{"inbox", "read"}, id)
@@ -380,9 +380,15 @@ func (r *partyRun) deskInbox(ctx context.Context, l *liveDesk, names map[party.F
 	if err != nil {
 		return nil, err
 	}
+	var prove []string
+	if len(asks) > 0 {
+		prove = r.proveArgs(ctx)
+	}
 	for _, q := range asks {
+		open := command([]string{"party", "prove"}, q.Name)
+		open.Flags = prove // the form opens with the bound wallet; nothing runs by itself
 		out = append(out, uidesk.Item{ID: "question " + q.Name, Kind: uidesk.Decide, Peer: safePlain(q.Name), Until: time.Unix(q.Challenge.Until, 0), Unread: true, Form: true,
-			Title: "asks you to prove your wallet", Open: *command([]string{"party", "prove"}, q.Name)})
+			Title: "asks you to prove your wallet", Open: *open})
 	}
 	offers, err := node.ProofOffers(ctx)
 	if err != nil {
@@ -411,13 +417,17 @@ func (r *partyRun) deskInbox(ctx context.Context, l *liveDesk, names map[party.F
 		}
 		return 1
 	})
+	finish := r.finishSteps(ctx)
 	for _, e := range es {
 		if listed[e.ID] { // the request itself is above
 			continue
 		}
 		id := hex.EncodeToString(e.ID[:])
 		x := uidesk.Item{ID: id, Kind: uidesk.Other, Peer: peerName(names, e.From), At: e.ReceivedAt, Unread: !e.Read,
-			Title: typeText(e.Type) + ": " + cut(safePlain(e.Detail), 200), Open: *command([]string{"inbox", "read"}, id), Delete: command([]string{"inbox", "delete"}, id)}
+			Title: typeText(e.Type) + ": " + cut(arrived(e, listed), 200), Open: *command([]string{"inbox", "read"}, id), Delete: command([]string{"inbox", "delete"}, id)}
+		if step := finish[e.From]; step != "" && e.Type == party.TypeSigningResponse {
+			x.Title += "; " + step
+		}
 		if e.Type == party.TypeNote {
 			x.Kind, x.Title = uidesk.Note, preview(e.Text)
 			if n := names[e.From]; n != "" {
