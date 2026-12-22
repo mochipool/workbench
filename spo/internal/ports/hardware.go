@@ -96,8 +96,10 @@ type HardwareCip36Signer interface {
 // HardwareMultiWitnesser witnesses one body with several hardware keys in ONE
 // device call (`transaction witness` with several `--hw-signing-file`
 // arguments), as the combined node and payment witness of 05c does
-// (SPO-05c-EXT-004). The witnesses come back in the order of the keys. Whether
-// a real device accepts several files in one call is device checklist item 3.
+// (SPO-05c-EXT-004). The witnesses come back in the order of the keys. A device
+// signs a certificate, a withdrawal or a vote only when it is shown the key they
+// name, so a use case hands over all the keys of a body at once
+// (SPO-Xcustody-INV-760). Not confirmed on a device: checklist item 19.
 type HardwareMultiWitnesser interface {
 	HardwareWitnesser
 	WitnessMany(ctx context.Context, keys []custody.KeyRef, body txbuild.TxBody, opt HardwareTxOptions) ([]txbuild.Witness, error)
