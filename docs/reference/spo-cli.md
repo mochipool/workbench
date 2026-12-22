@@ -273,7 +273,15 @@ spo provider token set {koios,demeter,ogmios} [--token-fd N]
 spo provider token clear {koios,demeter,ogmios}
 ```
 
-Store or remove the provider's API token as a secret record in the sealed workspace. `set` reads the token without echo or from `--token-fd`; with neither a terminal nor `--token-fd` it fails with "no terminal to ask for the token on". The token is not written to `spo.toml` and is never printed. In light mode it is loaded from the store when a command starts and given to the client. `demeter` and `ogmios` name the same record: `ogmios`, or the `token_record` of `[ogmios]`. That key is sent as the `dmtr-api-key` header to the endpoint of `[ogmios]`, whichever it is, and nowhere else; no redirect is followed.
+Store or remove the provider's API token as a secret record in the sealed workspace. `set` reads the token without echo or from `--token-fd`; with neither a terminal nor `--token-fd` it fails with "no terminal to ask for the token on". The token is not written to `spo.toml` and is never printed. In light mode it is loaded from the store when a command starts and given to the client. `demeter` and `ogmios` name the same record: `ogmios`, or the `token_record` of `[ogmios]`. That key is sent as the `dmtr-api-key` header; no redirect is followed.
+
+**A key belongs to one endpoint.** `set` stores, beside the key and inside the sealed store, the scheme, host and port of the endpoint `spo.toml` names at that moment (for Koios without a `url`, the network's public API), prints it, and the key is sent there and nowhere else. A command runs without the key, and says on standard error `The stored <provider> API key is NOT sent: ...`, when:
+
+* the endpoint's scheme, host or port changed;
+* the key was stored by an earlier version, which recorded no endpoint: run `provider token set` again (nothing is bound on first use);
+* `spo.toml` is a symbolic link, another user's file, writable by group or others, or in an open directory (`set` is refused then too). On a system where the tool cannot check access lists (not Linux) the file is not refused for that reason alone; the endpoint binding holds there.
+
+`set` needs the endpoint to be named first (`provider set ogmios --url URL`). A change of the path only keeps the key.
 
 **Blockfrost was removed** (the service has shut down, [ADR 0016](../explanation/adr/0016-one-binary-peer-mail.md)). A `spo.toml` that still has a `[blockfrost]` section, or names it in the order, is refused with that message by every command that reads it, except `provider set`, which leaves both out when it writes the provider you name. A stored Blockfrost token does no harm and is never sent: `spo provider token clear blockfrost` removes the record named `blockfrost`. For a record of another name, set `token_record` of `[ogmios]` to it, run `spo provider token clear ogmios` and take the line out again.
 

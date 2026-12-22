@@ -258,20 +258,22 @@ func (a *app) withEnv(cmd *cobra.Command, spec envSpec, fn func(ctx context.Cont
 	}
 	defer s.Close()
 	if (o.Mode == ModeLight || o.Mode == ModeOnline) && s.Sealed != nil {
-		tok, err := a.loadToken(cmd, s, "koios")
-		if err != nil {
-			return err
-		}
-		if tok != nil {
-			defer tok.Destroy()
-			o.Token = tok
+		if o.Config.Koios != nil {
+			tok, err := a.keyFor(cmd, s, o, "koios", "koios")
+			if err != nil {
+				return err
+			}
+			if tok != nil {
+				defer tok.Destroy()
+				o.Token = tok
+			}
 		}
 		if o.Config.Ogmios != nil {
 			rec := o.Config.Ogmios.TokenRecord
 			if rec == "" {
 				rec = "ogmios"
 			}
-			otok, err := a.loadToken(cmd, s, rec)
+			otok, err := a.keyFor(cmd, s, o, "ogmios", rec)
 			if err != nil {
 				return err
 			}

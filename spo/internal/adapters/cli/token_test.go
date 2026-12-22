@@ -130,6 +130,43 @@ func tokenFile(t *testing.T, content string) string {
 	return strconv.Itoa(int(f.Fd()))
 }
 
+// A key of an earlier version names no endpoint, and a key is bound to an
+// origin: neither is guessed at.
+//
+// spec: SPO-Xcustody-SEC-101, SPO-Xcustody-SEC-103
+func TestReviewATokenRecordNamesItsEndpoint(t *testing.T) {
+	old := secret.Take([]byte("eyJ.an-old-key"))
+	defer old.Destroy()
+	if origin, key, err := unbindToken(old); err != nil || key != nil || origin != "" {
+		t.Fatalf("an old record was read as bound: %q %v %v", origin, key != nil, err)
+	}
+	origin, err := endpointOrigin("HTTPS://Api.Koios.Example:443/api/v1")
+	if err != nil || origin != "https://api.koios.example" {
+		t.Fatalf("%q %v", origin, err)
+	}
+	for _, other := range []string{"http://api.koios.example/api/v1", "https://api.koios.example:8443", "https://api.koios.example.evil.example"} {
+		if o, _ := endpointOrigin(other); o == origin {
+			t.Errorf("%s has the origin of %s", other, origin)
+		}
+	}
+	bound, err := bindToken(origin, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bound.Destroy()
+	got, key, err := unbindToken(bound)
+	if err != nil || key == nil || got != origin {
+		t.Fatalf("%q %v", got, err)
+	}
+	defer key.Destroy()
+	key.Use(func(b []byte) error {
+		if string(b) != "eyJ.an-old-key" {
+			t.Errorf("key %q", b)
+		}
+		return nil
+	})
+}
+
 // The token commands and the light-mode loading. The token reaches the wiring
 // and never the output.
 func TestProviderTokenStoreAndUse(t *testing.T) {
@@ -189,6 +226,19 @@ func TestProviderTokenStoreAndUse(t *testing.T) {
 	}
 	if strings.Contains(out.String(), tok) {
 		t.Errorf("token printed:\n%s", out.String())
+	}
+
+	// A record of an earlier version is not sent, and the operator is told.
+	for ref := range tokens {
+		tokens[ref] = []byte(tok)
+	}
+	// The command may fail later (the KES key is used); it was wired first.
+	seen = ""
+	errOut := &bytes.Buffer{}
+	d.Err = errOut
+	_ = run("-C", dir, "pool", "opcert", "issue", "p", "--single-source")
+	if seen != "" || !strings.Contains(errOut.String(), "stored by an earlier version") || !strings.Contains(errOut.String(), "spo provider token set koios") {
+		t.Errorf("an unbound key: wiring saw %q, stderr %q", seen, errOut)
 	}
 
 	if err := run("-C", dir, "provider", "token", "clear", "koios"); err != nil {
