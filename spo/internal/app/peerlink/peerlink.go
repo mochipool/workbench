@@ -9,9 +9,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mochipool/workbench/spo/internal/app/parties"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/partylog"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
@@ -108,7 +108,7 @@ var localDoc = ports.NamedRef{Name: "local", Kind: ports.PartyIdentity}
 func (s Service) own(r ports.NamedReader) ([]byte, party.Identity, error) {
 	raw, err := r.Get(localDoc)
 	if errors.Is(err, ports.ErrNotFound) {
-		return nil, party.Identity{}, parties.ErrNoIdentity
+		return nil, party.Identity{}, party.ErrNoIdentity
 	}
 	if err != nil {
 		return nil, party.Identity{}, err
@@ -273,13 +273,13 @@ func (s Service) refused(ctx context.Context, local ports.EnvelopeOpener, kind s
 	if !ok && known {
 		fp, ok, reason = sender, true, err.Error()
 	}
-	ev := parties.Event{At: s.Clock.Now(), Kind: kind, Reason: reason}
+	ev := party.Event{At: s.Clock.Now(), Kind: kind, Reason: reason}
 	return s.Store.Update(ctx, func(w ports.NamedWriter) error {
 		if !ok {
-			return parties.AppendNoise(w, ev)
+			return partylog.AppendNoise(w, ev)
 		}
 		ev.Peer = fp.String()
-		return parties.AppendRefusal(w, ev)
+		return partylog.AppendRefusal(w, ev)
 	})
 }
 
@@ -389,7 +389,7 @@ func (s Service) ImportCard(ctx context.Context, file []byte) (party.Party, erro
 		if err := s.Replay.Record(w, out.Fingerprint, o.ID(), o.Expires(), now); err != nil {
 			return err
 		}
-		return parties.AppendEvent(w, parties.Event{At: now, Kind: "link-card-imported", Peer: out.Fingerprint.String(), Detail: out.Name})
+		return partylog.Append(w, party.Event{At: now, Kind: "link-card-imported", Peer: out.Fingerprint.String(), Detail: out.Name})
 	})
 	if err != nil && local.IsRefusal(err) {
 		if rerr := s.refused(ctx, local, "link-card-refused", err, party.Fingerprint{}, false); rerr != nil {

@@ -111,9 +111,6 @@ func (fakeParties) SetScope(ports.NamedWriter, string, party.Scope) (party.Party
 	return party.Party{}, nil
 }
 func (fakeParties) Revoke(ports.NamedWriter, string) (party.Party, error) { return party.Party{}, nil }
-func (fakeParties) Rotate(ports.NamedWriter, party.Fingerprint, party.Party, party.Party) error {
-	return nil
-}
 
 const mixedDescriptor = `{
   "poolName": "mypool",

@@ -2,13 +2,11 @@ package cli
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mochipool/workbench/spo/internal/app/owners"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
-	"github.com/mochipool/workbench/spo/internal/ports"
-	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
 
 // renameCommand is `<kind> rename <old> <new>`: it gives an owner another name.
@@ -33,9 +31,7 @@ func (a *app) renameCommand(kind identity.OwnerKind, noun string) *cobra.Command
 				return err
 			}
 			defer s.closeInto(&err)
-			if err = s.Anchored.Update(ctx, func(w ports.Writer) error {
-				return labels.Rename(w, kind, ownerWord(kind, args[0]), ownerWord(kind, args[1]))
-			}); err != nil {
+			if err = (owners.Rename{Store: s.Anchored}).Run(ctx, kind, args[0], args[1]); err != nil {
 				return fmt.Errorf("rename %s %s: %w", noun, args[0], err)
 			}
 			fmt.Fprintf(a.d.Out, "The %s %s is now named %s.\n", noun, args[0], args[1])
@@ -71,26 +67,17 @@ func (a *app) mergeCommand(kind identity.OwnerKind, noun string) *cobra.Command 
 				return fmt.Errorf("merge is not available in this build")
 			}
 			if as == "" {
-				as = ownerWord(kind, args[0])
+				as = owners.Stem(kind, args[0])
 			}
 			ctx := cmd.Context()
 			src, err := a.d.OpenUpstreamSource(from)
 			if err != nil {
 				return err
 			}
-			listing, err := src.List(ctx)
+			other, ok, err := owners.FindIn{Source: src}.Run(ctx, kind, as)
 			if err != nil {
 				return err
 			}
-			var derived *labels.Derived
-			if err := src.View(ctx, func(r ports.NamedReader) error {
-				var e error
-				derived, e = labels.Derive(r, listing.Entries)
-				return e
-			}); err != nil {
-				return err
-			}
-			other, ok := derived.Owner(kind, as)
 			if !ok {
 				return fmt.Errorf("%s holds no %s %q with a key that anchors it", from, noun, as)
 			}
@@ -99,7 +86,7 @@ func (a *app) mergeCommand(kind identity.OwnerKind, noun string) *cobra.Command 
 				return err
 			}
 			defer s.closeInto(&err)
-			if err = s.Anchored.Update(ctx, func(w ports.Writer) error { return labels.Merge(w, kind, ownerWord(kind, args[0]), other) }); err != nil {
+			if err = (owners.Merge{Store: s.Anchored}).Run(ctx, kind, args[0], other); err != nil {
 				return fmt.Errorf("merge %s %s: %w", noun, args[0], err)
 			}
 			fmt.Fprintf(a.d.Out, "The %s %s now also stands for the anchor %s of %q in %s.\n", noun, args[0], other.Anchor, as, from)
@@ -109,19 +96,4 @@ func (a *app) mergeCommand(kind identity.OwnerKind, noun string) *cobra.Command 
 	cmd.Flags().StringVar(&from, "from", "", "the upstream directory that holds the other "+noun)
 	cmd.Flags().StringVar(&as, "as", "", "the name of the other "+noun+" in the directory (default: <name>)")
 	return cmd
-}
-
-// ownerWord takes the name of a wallet with or without the suffix of one of its
-// accounts: `apay`, `apay.payment` and `apay.staking` name one wallet.
-//
-// spec: SPO-Xcustody-IF-014
-func ownerWord(kind identity.OwnerKind, name string) string {
-	if kind == identity.OwnerWallet {
-		for _, suffix := range []string{".payment", ".staking"} {
-			if stem, ok := strings.CutSuffix(name, suffix); ok && stem != "" {
-				return stem
-			}
-		}
-	}
-	return name
 }

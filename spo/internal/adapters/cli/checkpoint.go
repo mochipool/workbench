@@ -21,39 +21,6 @@ import (
 // The checkpoint key of a workspace (ADR 0012 stage 2): enrolled, shown and
 // removed here, used by `store backup`, `store restore` and `store verify`.
 
-var checkpointRef = ports.NamedRef{Name: "checkpoint", Kind: ports.CheckpointKey}
-
-// ckRecords keeps the one record in the sealed store.
-type ckRecords struct{ st ports.NamedStore }
-
-func (r ckRecords) Load(ctx context.Context) (*checkpoint.KeyRecord, error) {
-	var rec *checkpoint.KeyRecord
-	err := r.st.View(ctx, func(rd ports.NamedReader) error {
-		b, err := rd.Get(checkpointRef)
-		if errors.Is(err, ports.ErrNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		k, perr := checkpoint.ParseKeyRecord(b)
-		if perr != nil {
-			return fmt.Errorf("the checkpoint key record of this workspace is damaged: %w", perr)
-		}
-		rec = &k
-		return nil
-	})
-	return rec, err
-}
-
-func (r ckRecords) Save(ctx context.Context, k checkpoint.KeyRecord) error {
-	return r.st.Update(ctx, func(w ports.NamedWriter) error { return w.Put(checkpointRef, k.Encode()) })
-}
-
-func (r ckRecords) Delete(ctx context.Context) error {
-	return r.st.Update(ctx, func(w ports.NamedWriter) error { return w.Delete(checkpointRef) })
-}
-
 // signer is the signing capability, or an error that says why there is none.
 func (a *app) signer() (ports.SignatureFactor, error) {
 	if a.d.Signer != nil {
@@ -62,7 +29,7 @@ func (a *app) signer() (ports.SignatureFactor, error) {
 	if sf, ok := a.d.Factors.(ports.SignatureFactor); ok && a.d.Factors != nil {
 		return sf, nil
 	}
-	return nil, errors.New("this binary has no FIDO2 signing support (the libfido2 tools fido2-token, fido2-cred and fido2-assert must be in the toolchain manifest): nothing was asked")
+	return nil, errors.New("this binary has no FIDO2 signing support (the libfido2 tools fido2-token, fido2-cred and fido2-assert must be in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
 }
 
 // checkpointFlags are the flags that name the checkpoint authenticator.
@@ -87,7 +54,7 @@ func (a *app) ckPIN(role string, device *string, fd *int) func(context.Context) 
 }
 
 func (a *app) checkpointEnv(ctx context.Context, s *session, info WorkspaceInfo, recDevice string, recPinFD, recKeyInFD int) (checkpointkey.Env, error) {
-	env := checkpointkey.Env{WorkspaceID: info.ID, Policy: info.Policy, Records: ckRecords{s.Store}}
+	env := checkpointkey.Env{WorkspaceID: info.ID, Policy: info.Policy, Records: checkpointkey.StoreRecords{Store: s.Store}, Clock: clockFunc(a.clock())}
 	if sf, err := a.signer(); err == nil {
 		env.Signer = sf
 	}
@@ -246,14 +213,11 @@ checks a checkpoint's signature (see the how-to).`,
 				return err
 			}
 			defer s.closeInto(&err)
-			rec, err := ckRecords{s.Store}.Load(cmd.Context())
+			rec, err := checkpointkey.Show(cmd.Context(), checkpointkey.Env{Records: checkpointkey.StoreRecords{Store: s.Store}})
 			if err != nil {
 				return err
 			}
-			if rec == nil {
-				return checkpointkey.ErrNoKey
-			}
-			a.printCheckpointKey(*rec, info.ID)
+			a.printCheckpointKey(rec, info.ID)
 			return nil
 		},
 	}
@@ -306,7 +270,7 @@ already signed keep verifying under their pin.`,
 // signingFor builds the signing of this command's backups from the key record, or
 // nil when no key is enrolled.
 func (a *app) signingFor(ctx context.Context, s *session, f *checkpointFlags) (*backupsink.Signing, error) {
-	rec, err := ckRecords{s.Store}.Load(ctx)
+	rec, err := checkpointkey.StoreRecords{Store: s.Store}.Load(ctx)
 	if err != nil || rec == nil {
 		return nil, err
 	}

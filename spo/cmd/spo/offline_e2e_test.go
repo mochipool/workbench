@@ -138,6 +138,8 @@ type koiosStandIn struct {
 	statusAsked int
 	// lightDown makes the hosted parameters host answer 503.
 	lightDown bool
+	// assets is the asset_list of the wallet's one UTxO, "" for none.
+	assets string
 }
 
 func (k *koiosStandIn) respond(status int, body []byte, req *http.Request) *http.Response {
@@ -170,7 +172,7 @@ func (k *koiosStandIn) RoundTrip(req *http.Request) (*http.Response, error) {
 			slot := uint64(time.Since(start).Seconds())
 			return k.respond(200, []byte(fmt.Sprintf(`[{"hash":"%s","epoch_no":%d,"era":"Conway","abs_slot":%d,"block_time":%d}]`, strings.Repeat("ab", 32), slot/86400, slot, time.Now().Unix())), req), nil
 		case "POST /api/v1/address_utxos":
-			return k.respond(200, []byte(`[{"tx_hash":"`+strings.Repeat("6b", 32)+`","tx_index":0,"value":"40000000","asset_list":[],"datum_hash":null,"inline_datum":null,"reference_script":null}]`), req), nil
+			return k.respond(200, []byte(`[{"tx_hash":"`+strings.Repeat("6b", 32)+`","tx_index":0,"value":"40000000","asset_list":[`+k.assets+`],"datum_hash":null,"inline_datum":null,"reference_script":null}]`), req), nil
 		case "POST /api/v1/pool_info": // a pool Koios does not know
 			b, err := os.ReadFile("../../internal/adapters/koios/testdata/pool_info_unknown.json")
 			if err != nil {

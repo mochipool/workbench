@@ -419,7 +419,9 @@ type chainFor struct {
 	mu     sync.Mutex
 	others http.RoundTripper
 	funded string // the address that holds the one output
-	down   bool   // the provider does not answer about outputs
+	// registry is the host of a token-registry stand-in on the loopback
+	registry string
+	down     bool // the provider does not answer about outputs
 	// newcomer: no stake address was ever registered
 	newcomer bool
 	// pool is the pool_info row of quartz once it is on the chain
@@ -427,19 +429,19 @@ type chainFor struct {
 }
 
 func (c *chainFor) RoundTrip(req *http.Request) (*http.Response, error) {
-	if strings.HasSuffix(req.URL.Path, "/derpmap") {
+	if strings.HasSuffix(req.URL.Path, "/derpmap") || req.URL.Host == c.registry && c.registry != "" {
 		return c.others.RoundTrip(req)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if req.URL.Host == koiosLoopback && req.URL.Path == "/api/v1/address_utxos" {
-		return c.respond(200, []byte(`[{"tx_hash":"`+strings.Repeat("6b", 32)+`","tx_index":0,"value":"1000000000","asset_list":[],"datum_hash":null,"inline_datum":null,"reference_script":null}]`), req), nil
+		return c.respond(200, []byte(`[{"tx_hash":"`+strings.Repeat("6b", 32)+`","tx_index":0,"value":"1000000000","asset_list":[`+c.assets+`],"datum_hash":null,"inline_datum":null,"reference_script":null}]`), req), nil
 	}
 	if req.URL.Host == koiosLoopback && req.URL.Path == "/api/v1/utxo_info" {
 		if c.down {
 			return c.respond(400, []byte(`"down"`), req), nil
 		}
-		return c.respond(200, []byte(`[{"tx_hash":"`+strings.Repeat("6b", 32)+`","tx_index":0,"address":"`+c.funded+`","value":"1000000000","asset_list":[],"is_spent":false}]`), req), nil
+		return c.respond(200, []byte(`[{"tx_hash":"`+strings.Repeat("6b", 32)+`","tx_index":0,"address":"`+c.funded+`","value":"1000000000","asset_list":[`+c.assets+`],"is_spent":false}]`), req), nil
 	}
 	if req.URL.Host == koiosLoopback && req.URL.Path == "/api/v1/account_info" {
 		var q struct {

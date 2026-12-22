@@ -3,11 +3,14 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/cip100"
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/genesisfile"
 	"github.com/mochipool/workbench/spo/internal/adapters/gpg"
@@ -22,6 +25,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/handles"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
+	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
@@ -194,9 +198,17 @@ func wireTo(errw io.Writer, store ports.Store, o cli.WireOptions) (*cli.Env, err
 	if o.Config.Network == "mainnet" {
 		env.NetworkID = ports.NetworkMainnet
 	}
-	var genesis genesisfile.Shelley
-	if o.Genesis.Shelley != "" {
-		genesis = genesisfile.Shelley{Path: o.Genesis.Shelley, Byron: o.Genesis.Byron, ByronEpochs: o.Genesis.ByronEpochs}
+	genesis := genesisfile.Shelley{Path: o.Genesis.Shelley, Network: o.Config.Network, Byron: o.Genesis.Byron, ByronEpochs: o.Genesis.ByronEpochs}
+	_, builtin := genesisfile.Embedded(o.Config.Network)
+	if builtin && store == nil { // once a command: it is wired without the store first
+		for _, m := range genesis.Mismatches() {
+			fmt.Fprintf(errw, "warning: the genesis file %s is not the one of %s: %s. It is used as given, which is right for a private network only; for %s itself leave the file out, its values are built in\n",
+				textsafe.Text(m.Path), m.Network, strings.Join(m.Differs, "; "), m.Network)
+		}
+	}
+	// In online mode the node says its own genesis when no file is given
+	// (wireNodeFirst), so there the built-in values are what is left without a node.
+	if o.Genesis.Shelley != "" || builtin && o.Mode != cli.ModeOnline {
 		env.Genesis = genesis
 	}
 
@@ -217,14 +229,15 @@ func wireTo(errw io.Writer, store ports.Store, o cli.WireOptions) (*cli.Env, err
 	default:
 		none(fmt.Sprintf("mode %q is not one of online, light, offline", o.Mode))
 	}
-	// The ticker-protection lookup is built in no mode: upstream posts the
-	// ticker and the registration protection key to a hard-coded third-party
-	// URL (hazard H6). A lookup will be opt-in and will never send the key.
+	if env.Genesis == nil && builtin {
+		env.Genesis = genesis
+	}
+	wireCatalyst(env, o, errw)
+	wireTickers(env, o)
 	env.Hosts = append(env.Hosts, unlockHosts(o)...)
 	env.Absent(cli.CapDRepCross, noDRepCross)
-	env.Absent(cli.CapAnchorFetch, "this mode downloads no anchor documents: give the anchor hash with the URL; it is recorded as given and the document is not checked")
-	env.Absent(cli.CapAnchorVerify, "no CIP-100/108/119 verifier is built (it needs cardano-signer); a command that would verify an anchor document refuses unless given --anchor-unverified")
-	env.Absent(cli.CapTickers, "ticker protection lookup is not built; it will be opt-in and will never send the protection key")
+	env.AnchorVerifier = cip100.Verifier{} // local, in every mode
+	env.Absent(cli.CapAnchorFetch, "this mode downloads no anchor documents: give the anchor hash with the URL; it is recorded as given, and the document is not verified")
 	env.Absent(cli.CapMetaFetch, "this mode does not download the published pool metadata: the hash of poolMetaUrl is compared when the registration runs where it can")
 	env.Absent(cli.CapAttach, "this mode queues no transaction, so there is no transfer file to attach the metadata files to")
 	return env, nil
@@ -236,7 +249,7 @@ func wireTo(errw io.Writer, store ports.Store, o cli.WireOptions) (*cli.Env, err
 func wireKeyCrypto(env *cli.Env, o cli.WireOptions) {
 	const only = "gpg is needed only to read or write upstream's encrypted signing keys; nothing else here uses it"
 	if len(o.Tools) == 0 || o.Toolchain == nil {
-		env.Absent(cli.CapKeyCrypto, "this binary runs without a toolchain manifest, so it cannot locate gpg: run the packaged binary (nix run .#spo). "+only)
+		env.Absent(cli.CapKeyCrypto, noManifestFor(ports.GPG)+". "+only)
 		return
 	}
 	for _, t := range o.Tools {
@@ -259,21 +272,12 @@ func wireOffline(env *cli.Env, o cli.WireOptions, f *transferfile.File, clock po
 	case env.Genesis == nil:
 		env.Absent(cli.CapTip, "offline mode computes the slot from the clock and the Shelley genesis, which is not available (see genesis)")
 	default:
-		tip := offline.Tip{Clock: clock, Genesis: genesis}
-		switch {
-		case o.Genesis.ByronEpochs > 0 && o.Genesis.Byron == "":
-			env.Absent(cli.CapTip, fmt.Sprintf("the network has %d Byron epochs, so the offline slot needs a Byron genesis: none is bundled with this binary; pass --byron-genesis FILE", o.Genesis.ByronEpochs))
-		case o.Genesis.ByronEpochs > 0:
-			byron, err := genesisfile.ReadByron(o.Genesis.Byron, o.Genesis.ByronEpochs)
-			if err != nil {
-				env.Absent(cli.CapTip, err.Error())
-				break
-			}
-			tip.Byron = &byron
-			env.Tip = tip
-		default:
-			env.Tip = tip
+		byron, err := genesis.ByronEra(context.Background())
+		if err != nil {
+			env.Absent(cli.CapTip, err.Error())
+			break
 		}
+		env.Tip = offline.Tip{Clock: clock, Genesis: genesis, Byron: byron}
 	}
 	env.OpCertCounters = offline.Counters{}
 	env.AllowUnverified = true

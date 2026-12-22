@@ -34,23 +34,21 @@ func TestServeCheckNeedsNoUnlock(t *testing.T) {
 	}
 	pf.Close()
 	contents(rf)
-	if _, err := check(dir); err == nil || !strings.Contains(err.Error(), "genesis") {
-		t.Errorf("a binary without a genesis: %v", err)
-	}
-	genesis := []string{"--shelley-genesis", writeGenesis(t)}
-	out, err := check(dir, genesis...)
+	// no tool manifest and no genesis file: the values of preview are built in
+	t.Setenv("SPO_TOOLCHAIN", "")
+	out, err := check(dir)
 	if err != nil || !strings.Contains(out, "can be opened for writing") || !strings.Contains(out, "Not checked") {
 		t.Fatalf("a good workspace: %v\n%s", err, out)
 	}
 
 	// somewhere else, where there is nothing
-	if _, err := check(dir, append(genesis, "--store", t.TempDir())...); err == nil {
+	if _, err := check(dir, "--store", t.TempDir()); err == nil {
 		t.Error("a location without a workspace passed")
 	}
 	if os.Geteuid() != 0 {
 		file := filepath.Join(dir, "workspace.spo")
 		os.Chmod(file, 0o400)
-		if _, err := check(dir, genesis...); err == nil {
+		if _, err := check(dir); err == nil {
 			t.Error("a workspace that cannot be written passed")
 		}
 		os.Chmod(file, 0o600)

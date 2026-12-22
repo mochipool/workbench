@@ -90,7 +90,7 @@ lost or broken: make one with spo store backup, and keep it somewhere else.`,
 				policy = "standard"
 			case "hardware", "strict":
 				if a.d.Factors == nil {
-					return errors.New("this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest): nothing was asked")
+					return errors.New("this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
 				}
 				if policy == "hardware" && (recDev == "" || recDev == a.fido2Device) {
 					return errors.New("--policy hardware needs two different authenticators: --fido2-device for the daily one and --recovery-device for the recovery composite")

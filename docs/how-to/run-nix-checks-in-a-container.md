@@ -26,11 +26,11 @@ FLAKE_CHECKS="version-manifest spo-compat workbench-tests spec-lint spo-spec-cov
   tools/flake-check-container.sh -L
 ```
 
-`FLAKE_CHECKS` builds the named checks of the container's system with `nix build`, without `--accept-flake-config`, so only `cache.nixos.org` and GitHub are needed; further arguments go to `nix build`. The six above are the lightweight ones. `spo-tests` (the whole Go suite; allow most of an hour on four cores), `spo-cross` and `spo-node-keys` need no other cache either. `spo-parity` and `spo-tagged-no-binary` need the Cardano toolchain: do not name them without `cache.iog.io`, or Nix compiles GHC and `cardano-node`. The same holds for the whole check. `flake.nix` lists the checks under `checks`.
+`FLAKE_CHECKS` builds the named checks of the container's system with `nix build`, without `--accept-flake-config`, so only `cache.nixos.org` and GitHub are needed; further arguments go to `nix build`. The six above are the lightweight ones. `spo-tests` (the whole Go suite) and `spo-cross` need no other cache either. `spo-parity` and `spo-tagged-no-binary` need the Cardano toolchain: do not name them without `cache.iog.io`, or Nix compiles GHC and `cardano-node`. The same holds for the whole check. `flake.nix` lists the checks under `checks`.
 
 ## After a change to the Go dependencies
 
-`vendorHash` in `tools/spo.nix` (two places) follows `spo/go.mod` and `spo/go.sum`. With the Go version of `go.mod` and Nix installed:
+`vendorHash` in `tools/spo.nix` follows `spo/go.mod` and `spo/go.sum`. With the Go version of `go.mod` and Nix installed:
 
 ```sh
 cd spo && d=$(mktemp -d) && go mod vendor -o "$d/v" && nix hash path "$d/v"; rm -rf "$d"

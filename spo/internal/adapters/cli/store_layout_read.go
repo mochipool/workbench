@@ -89,7 +89,7 @@ func layoutCredKind(unlockFlag, vouched, used string, haveFactors bool) (byFacto
 	case !byFactors && unlockFlag == "fido2":
 		return false, fmt.Errorf("the layout's workspace has the policy %s: it is opened with its passphrase, not an authenticator (nothing was asked)", used)
 	case byFactors && !haveFactors:
-		return false, errors.New("this layout's workspace unlocks through a FIDO2 authenticator, and this binary has no FIDO2 factor source (the libfido2 tools fido2-token, fido2-cred and fido2-assert must be in the toolchain manifest): nothing was asked")
+		return false, errors.New("this layout's workspace unlocks through a FIDO2 authenticator, and this binary has no FIDO2 factor source (the libfido2 tools fido2-token, fido2-cred and fido2-assert must be in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
 	}
 	return byFactors, nil
 }

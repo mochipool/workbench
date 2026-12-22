@@ -382,13 +382,13 @@ func TestRegistryRotateIsOneWrite(t *testing.T) {
 	// a refusal (the new identity's name is bob's) writes nothing
 	clash := next
 	clash.Name = "bob"
-	if err := s.Update(ctx, func(w ports.NamedWriter) error { return reg.Rotate(w, a.Fingerprint, retired, clash) }); !errors.Is(err, party.ErrNameTaken) {
+	if err := s.Update(ctx, func(w ports.NamedWriter) error { return replace(w, reg, a.Fingerprint, retired, clash) }); !errors.Is(err, party.ErrNameTaken) {
 		t.Fatalf("a name in use: %v", err)
 	}
-	if err := s.Update(ctx, func(w ports.NamedWriter) error { return reg.Rotate(w, party.Fingerprint{9}, retired, next) }); !errors.Is(err, ports.ErrNotFound) {
+	if err := s.Update(ctx, func(w ports.NamedWriter) error { return replace(w, reg, party.Fingerprint{9}, retired, next) }); !errors.Is(err, party.ErrUnknownParty) {
 		t.Fatalf("an old identity that is not there: %v", err)
 	}
-	if err := s.Update(ctx, func(w ports.NamedWriter) error { return reg.Rotate(w, a.Fingerprint, a, next) }); err == nil {
+	if err := s.Update(ctx, func(w ports.NamedWriter) error { return replace(w, reg, a.Fingerprint, a, next) }); err == nil {
 		t.Fatal("an old record that is still active was accepted as retired")
 	}
 	s.View(ctx, func(r ports.NamedReader) error {
@@ -398,7 +398,7 @@ func TestRegistryRotateIsOneWrite(t *testing.T) {
 		}
 		return nil
 	})
-	if err := s.Update(ctx, func(w ports.NamedWriter) error { return reg.Rotate(w, a.Fingerprint, retired, next) }); err != nil {
+	if err := s.Update(ctx, func(w ports.NamedWriter) error { return replace(w, reg, a.Fingerprint, retired, next) }); err != nil {
 		t.Fatal(err)
 	}
 	s.View(ctx, func(r ports.NamedReader) error {
@@ -437,7 +437,7 @@ func TestRegistryNodeKeyIsHeldByActiveRecordsOnly(t *testing.T) {
 	rotate := func(from, to party.Party) error {
 		retired := from
 		retired.State, retired.Name = party.StateRevoked, party.RetiredName("alice", from.Fingerprint)
-		return s.Update(ctx, func(w ports.NamedWriter) error { return reg.Rotate(w, from.Fingerprint, retired, to) })
+		return s.Update(ctx, func(w ports.NamedWriter) error { return replace(w, reg, from.Fingerprint, retired, to) })
 	}
 	if err := rotate(a, b); err != nil {
 		t.Fatalf("A to B: %v", err)
@@ -463,4 +463,17 @@ func TestRegistryNodeKeyIsHeldByActiveRecordsOnly(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// replace is what an accepted rotation does to the registry: the root's Replace between
+// Load and Save (party.Registry.Rotate calls it after the check of the statement).
+func replace(w ports.NamedWriter, reg Registry, old party.Fingerprint, retired, next party.Party) error {
+	g, err := reg.Load(w)
+	if err != nil {
+		return err
+	}
+	if err := g.Replace(old, retired, next); err != nil {
+		return err
+	}
+	return reg.Save(w, g)
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mochipool/workbench/spo/internal/app/backupsink"
+	"github.com/mochipool/workbench/spo/internal/app/checkpointkey"
 	"github.com/mochipool/workbench/spo/internal/domain/checkpoint"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -81,7 +82,7 @@ func (a *app) workspaceInfo() (WorkspaceInfo, error) {
 		return WorkspaceInfo{}, errors.New("this build cannot read the policy of a workspace without opening it")
 	}
 	if !exists(a.workspaceFile()) {
-		return WorkspaceInfo{}, fmt.Errorf("no workspace in %s (%s not found)", a.workspace, WorkspaceFile)
+		return WorkspaceInfo{}, a.noWorkspaceFile()
 	}
 	return a.d.Sealed.Describe(a.workspaceFile())
 }
@@ -171,7 +172,7 @@ func (a *app) backupToSink(cmd *cobra.Command, url string, noCheckpoint bool, cf
 	case res.Checkpoint != nil:
 		fmt.Fprintf(a.d.Out, "Checkpoint signed and put: %s\n", safe(res.Checkpoint.Name))
 	case noCheckpoint && sg == nil:
-		if rec, lerr := (ckRecords{s.Store}).Load(ctx); lerr == nil && rec != nil {
+		if rec, lerr := (checkpointkey.StoreRecords{Store: s.Store}).Load(ctx); lerr == nil && rec != nil {
 			fmt.Fprintln(a.d.Out, "No checkpoint was made (--no-checkpoint).")
 		}
 	}

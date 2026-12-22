@@ -4,7 +4,7 @@ Work with another operator, each on your own computer: send messages, ask for a 
 
 New to this? Do [Your first collaboration](../tutorials/first-collaboration.md) once.
 
-> **Not confirmed between separate machines.** This is tested on one computer, with each operator in a process of its own and a relay beside them (issue #44). If two devices do not find each other, use the files of [the last section](#without-a-connection).
+> **Not confirmed between separate machines.** This is tested on one computer, with each operator in a process of its own, also behind simulated NAT routers ([what that covers](../development/real-service-tests.md#networks), issue #44). If two devices do not find each other, use the files of [the last section](#without-a-connection).
 
 ## Before you begin
 
@@ -65,6 +65,17 @@ Before the first time, Alice needs the **public** half of Bob's stake key. It co
 2. Bob sees `signing request ... from alice` in `spo inbox`. He runs `spo party review ID`, and then `spo party approve ID` or `spo party refuse ID`. When several wait, `spo party approve` without an ID shows them one after the other and opens the workspace once; each still takes its own yes and passphrase. In online mode he adds `--own-snapshot FILE`, his own view of the chain, to these and to `spo session`. Without any view of his own his device refuses every request that comes over the network, and Alice is **not** told: his session says so, and Alice sends it again with `spo party request queue POOL --renew`. When only his chain provider fails at that moment nothing is lost: the request stays as `arrived, not yet checked`, on both screens, and is checked again.
 3. The answer goes back by itself. Alice's session says that the collection is complete, and she runs `spo pool register POOL PAYER` again to finish.
 
+### Check the ticker before anyone signs
+
+`spo` asks no ticker-protection service unless you name one: the review of `spo pool register` then says that the ticker was not checked. To have it checked, add to `spo.toml` a service you trust (the answers it must give are in the [spo.toml reference](../reference/spo-toml.md)):
+
+```toml
+[tickers]
+url = "https://tickers.example.org/check"
+```
+
+It is sent the ticker and nothing else. If it reports the ticker as another pool's, you are asked whether to go on all the same: the chain does not enforce tickers. If it does not answer, the review says so and the registration goes on.
+
 ## 5. See what became of what you sent
 
 `spo outbox` says for each item what your device knows:
@@ -110,6 +121,8 @@ A pool **cold key** never signs over a network. When it is on a computer without
 2. Online: descriptor, certificates and `spo pool register POOL PAYER --allow-pending --valid-for 5d`, then `spo party request queue POOL`. It says `by-file` for the cold key and queues nothing for it.
 3. Online: `spo pool witness export POOL POOL.node reg.witness`. Cold: `spo pool witness sign reg.witness --key POOL.node`; read the `!!` lines and compare the reward address with your own. Online: `spo pool witness import POOL reg.witness`.
 4. When the peer has answered too: `spo pool register POOL PAYER`.
+
+Or carry the request in `offlineTransfer.json` in step 3, with everything else that goes to the cold computer. Online: `spo offline new`, then `spo offline witness add POOL`. Cold: `spo offline witness list`, then `spo offline witness sign --key POOL.node`. Online again: `spo offline witness import`. The same commands carry the signatures of a transaction built with `--collect NAME`, for example a retirement or a vote.
 
 When all keys are on the cold computer, carry the transaction in `offlineTransfer.json` instead:
 

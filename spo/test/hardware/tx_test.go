@@ -151,7 +151,7 @@ func TestStakeRegistrationAndDelegationOnLedger(t *testing.T) {
 	if err != nil || len(ws) != 2 {
 		t.Fatalf("witnesses %d %v", len(ws), err)
 	}
-	if w.HW.Count("transaction", "transform") < 1 || w.HW.Count("transaction", "witness") < 2 {
+	if w.HW.Count("transaction", "transform") < 1 || w.HW.Count("transaction", "witness") != 1 {
 		t.Errorf("device calls: %v", w.HW.Calls())
 	}
 	_ = res

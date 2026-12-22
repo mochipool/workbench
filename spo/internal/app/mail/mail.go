@@ -1,8 +1,8 @@
-// Package mail keeps the records of the Mail context that are not the outbox:
-// the inbox, and when each peer was last connected (ADR 0016 decision 3;
-// spec/extensions/Xmail.md). The outbox is app/multisig's, because an envelope
-// enters it in the transaction that caused it; for the same reason app/multisig
-// calls Add here, in the transaction that accepts an envelope.
+// Package mail is the use cases of the Mail context: the outbox (Outbox), the inbox,
+// when each peer was last connected and the records of a holder peer (ADR 0016
+// decision 3; spec/extensions/Xmail.md). An envelope enters the outbox in the
+// transaction that caused it, and the inbox in the one that accepted it, so what does
+// that takes the writer of its caller.
 package mail
 
 import (
@@ -28,7 +28,7 @@ var (
 	// envelope was not taken, so its sender's device keeps it.
 	ErrInboxFull = fmt.Errorf("the inbox holds %d unread notes of that party: read some first (spo inbox)", mail.MaxNotesPerPeer)
 	// ErrAmbiguous: the id prefix names more than one entry.
-	ErrAmbiguous = errors.New("more than one message starts with that id: type more of it")
+	ErrAmbiguous = mail.ErrAmbiguous
 	// ErrNoEntry: no entry has that id.
 	ErrNoEntry = errors.New("no message in the inbox has that id")
 )

@@ -104,8 +104,12 @@ type Bundle struct{ root *Object }
 func Empty() *Bundle { return &Bundle{root: NewObject()} }
 
 // Parse reads a transfer file. Blank content is an empty bundle; anything
-// that is not a JSON object is ErrNotJSON.
+// that is not a JSON object is ErrNotJSON, and a file over the bounds of
+// CheckLimits is ErrOverLimit.
 func Parse(raw []byte) (*Bundle, error) {
+	if err := CheckLimits(raw); err != nil {
+		return nil, err
+	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return Empty(), nil
 	}
