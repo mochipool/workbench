@@ -135,7 +135,9 @@ func startSpo(t *testing.T, r, c uint16, args ...string) *ptyTUI {
 	}
 	p.proc = proc
 	t.Cleanup(func() { proc.Kill() })
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		buf := make([]byte, 4096)
 		for {
 			n, err := master.Read(buf)
@@ -159,6 +161,12 @@ func startSpo(t *testing.T, r, c uint16, args ...string) *ptyTUI {
 		p.mu.Lock()
 		p.st = st
 		p.mu.Unlock()
+		// Its last output is still in the terminal: the reader gets it, and then an
+		// error, since nobody holds the other side any more.
+		select {
+		case <-drained:
+		case <-time.After(ptyWait / 2):
+		}
 		close(p.exit)
 	}()
 	return p

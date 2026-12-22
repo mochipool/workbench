@@ -266,6 +266,9 @@ func readerOf(w *ws) ports.NamedReader {
 // security event out; security events are evicted only by security events.
 // spec: SPO-Xparty-INV-023
 func TestEventLogsAreSeparate(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: fills the noise log three times over")
+	}
 	a := newWS(t)
 	// A full security log, written directly: appending MaxSecurityEvents
 	// events one by one rewrites the record each time.

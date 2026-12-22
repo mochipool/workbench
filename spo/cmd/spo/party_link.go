@@ -86,7 +86,8 @@ func wireLink(reg partystore.Registry, vault ports.NamedVault, workspace string,
 		return peertunnel.New(peertunnel.Config{Vault: vault, DERPMapURL: derp, AskRelay: relay.Check, Region: derpRegion, OnStuck: onFault})
 	}
 	return cli.LinkOps{
-		Registry: reg,
+		Registry:   reg,
+		OutboxPoll: outboxPoll,
 		CheckAddress: func(derp string, address []byte, node party.NodeKey) error {
 			return tunnel(derp, nil).CheckAddress(address, node)
 		},

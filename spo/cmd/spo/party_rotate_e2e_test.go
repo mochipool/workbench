@@ -19,6 +19,9 @@ var newFPRE = regexp.MustCompile(`new fingerprint\s+((?:[a-z2-7]{4}-){7}[a-z2-7]
 //
 // spec: SPO-Xparty-IF-008, SPO-Xparty-INV-031, SPO-Xparty-INV-032, SPO-Xparty-INV-033, SPO-Xparty-PR-006, SPO-Xparty-INV-035
 func TestRotationEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a whole journey of two operators, from their first command to the last")
+	}
 	w := newPartyWorld(t, false)
 	w.register()
 	carry1 := filepath.Join(t.TempDir(), "old-request")

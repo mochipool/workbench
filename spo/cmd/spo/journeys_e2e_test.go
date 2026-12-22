@@ -518,7 +518,8 @@ func coSign(t *testing.T, k *chainFor, alice, bob *operator) {
 	k.mu.Lock()
 	k.newcomer = false
 	k.mu.Unlock()
-	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--first-registration", "--valid-for", "5d")...),
+	// an hour under five days: at five, the first second still says "5 days left"
+	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--first-registration", "--valid-for", "119h")...),
 		"(4 days left)", "leave the paying address alone",
 		"delegation of apay.staking to pool ", "delegation of bpay.staking to pool ", "waiting for 1 signature(s)", `remote party "bob"`, "spo party request queue quartz")
 	mustHave(t, alice.do(alice.g("party", "request", "queue", "quartz", "--purpose", "register quartz")...), "1 request(s) sealed into the outbox", "The transaction is valid until slot ")
@@ -566,6 +567,9 @@ func TestJourney04AskAndAnswer(t *testing.T) {
 //
 // spec: SPO-Xparty-OUT-008, SPO-Xparty-INV-203
 func TestJourney04PeerDeclinesAndWrongWitness(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a whole journey of two operators, from their first command to the last")
+	}
 	alice, bob, _ := coSigners(t)
 	a, b := alice.start("session"), bob.start("session")
 	b.waitFor(t, "is pending. Read it with: spo party review")
@@ -614,6 +618,9 @@ func TestJourney04PeerDeclinesAndWrongWitness(t *testing.T) {
 //
 // spec: SPO-Xparty-PRE-007, SPO-Xparty-INV-201
 func TestJourney04ProviderFailsAtDelivery(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a whole journey of two operators, from their first command to the last")
+	}
 	alice, bob, k := coSigners(t)
 	k.mu.Lock()
 	k.down = true
@@ -646,6 +653,9 @@ func TestJourney04ProviderFailsAtDelivery(t *testing.T) {
 //
 // spec: SPO-Xmail-INV-001, SPO-Xmail-INV-002, SPO-Xmail-INV-003, SPO-Xmail-INV-005, SPO-Xmail-OUT-001
 func TestJourney05PeerOffline(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: two devices over a relay, one of them away for a time")
+	}
 	alice, bob, _ := coSigners(t)
 	a := alice.start("session")
 	a.waitFor(t, "bob has not been online yet")
@@ -689,6 +699,9 @@ func TestJourney05PeerOffline(t *testing.T) {
 //
 // spec: SPO-Xmail-IF-022, SPO-Xmail-SEC-003
 func TestJourney06AlwaysReachable(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: three devices over a relay")
+	}
 	alice, bob, _ := coSigners(t)
 	b := bob.start("serve")
 	b.waitFor(t, "Serving as")
@@ -762,6 +775,9 @@ func TestJourney08ColdKeyByFile(t *testing.T) {
 //
 // spec: SPO-Xparty-PRE-202, SPO-Xparty-IF-201, SPO-Xparty-PRE-004
 func TestJourney08ColdKeyAndCoOwner(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a whole journey of two operators, from their first command to the last")
+	}
 	k := standIns(t)
 	ps := newPeers(t, privateDERP(t), "alice", "bob")
 	alice, bob, cold := ps[0], ps[1], newOperator(t, "cold", "offline")
@@ -824,6 +840,9 @@ var shownHashRE = regexp.MustCompile(`[0-9a-f]{56}`)
 //
 // spec: SPO-Xparty-INV-101, SPO-Xparty-INV-104
 func TestJourney09CheckAPeer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a whole journey of two operators, from their first command to the last")
+	}
 	standIns(t)
 	ps := newPeers(t, privateDERP(t), "alice", "bob", "carol")
 	alice, bob, carol := ps[0], ps[1], ps[2]
@@ -906,6 +925,9 @@ func TestJourney09CheckAPeer(t *testing.T) {
 //
 // spec: SPO-Xparty-IF-008, SPO-Xparty-IF-003, SPO-Xmail-IF-005, SPO-Xmail-SEC-002
 func TestJourney10LoseADevice(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: two devices over a relay, and three seconds in which nothing may arrive")
+	}
 	standIns(t)
 	ps := newPeers(t, privateDERP(t), "alice", "bob")
 	alice, bob := ps[0], ps[1]
@@ -979,6 +1001,9 @@ func (o *operator) publish() {
 //
 // spec: SPO-Xstate-IF-002, SPO-Xstate-INV-003, SPO-Xstate-INV-010, SPO-Xstate-INV-012, SPO-Xmail-IF-021, SPO-Xmail-INV-025
 func TestJourney07AnyComputer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: leases and turns on a shared workspace run their real times")
+	}
 	bucket := remoteEnv(t)
 	standIns(t)
 	derp := privateDERP(t)
@@ -1115,6 +1140,9 @@ func TestJourney07AnyComputer(t *testing.T) {
 //
 // spec: SPO-Xparty-INV-201, SPO-Xstate-INV-010
 func TestJourney07UncheckedRequestInABucket(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a whole journey of two operators, from their first command to the last")
+	}
 	remoteEnv(t)
 	alice, bob, k := coSigners(t)
 	rig := newFidoRig(t, "journey7u", "")
@@ -1147,6 +1175,9 @@ func TestJourney07UncheckedRequestInABucket(t *testing.T) {
 //
 // spec: SPO-Xmail-IF-011, SPO-Xmail-OUT-002
 func TestJourney10LostOwnDevice(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a whole journey of two operators, from their first command to the last")
+	}
 	standIns(t)
 	ps := newPeers(t, privateDERP(t), "alice", "desk", "laptop")
 	alice, desk, laptop := ps[0], ps[1], ps[2]

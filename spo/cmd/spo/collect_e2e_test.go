@@ -22,6 +22,9 @@ import (
 //
 // spec: SPO-Xparty-PRE-301, SPO-Xparty-IF-301, SPO-Xparty-OUT-301, SPO-Xparty-INV-301, SPO-Xparty-SEC-301
 func TestJourneyCollectVoteRetireDelegate(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a whole journey of two operators, from their first command to the last")
+	}
 	k := standIns(t)
 	ps := newPeers(t, privateDERP(t), "alice", "bob")
 	alice, bob, cold := ps[0], ps[1], newOperator(t, "cold", "offline")
@@ -239,6 +242,9 @@ func TestAWitnessFileWithAnotherScriptIsNotTheSharedWallet(t *testing.T) {
 //
 // spec: SPO-05c-INV-001, SPO-Xparty-IF-010, SPO-Xparty-SEC-201
 func TestJourneyPoolUpdateWithACoOwner(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a pool registration and its update by two devices over a relay")
+	}
 	alice, bob, k := coSigners(t)
 	sign := func() (review string) {
 		t.Helper()

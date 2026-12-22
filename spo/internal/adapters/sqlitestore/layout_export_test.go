@@ -88,6 +88,9 @@ func classRule(kind string) (string, bool) {
 //
 // spec: SPO-Xlayout-INV-010, SPO-Xlayout-INV-011, SPO-Xlayout-INV-007, SPO-Xlayout-INV-008, SPO-Xlayout-INV-009, SPO-Xlayout-SEC-007, SPO-Xlayout-SEC-006, SPO-Xlayout-OUT-014, SPO-Xlayout-OUT-015, SPO-Xlayout-IF-001
 func TestExportOfEveryFixtureFamilyWithTheRealStore(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: opens the committed fixtures, whose slots carry the real key-derivation cost")
+	}
 	for _, b := range snapBuilders() {
 		t.Run(b.name, func(t *testing.T) {
 			f := b.build(t)

@@ -45,6 +45,9 @@ func (p *ptyTUI) session(genesis string) {
 //
 // spec: SPO-Xmail-SEC-015, SPO-Xmail-IF-048, SPO-Xmail-IF-049, SPO-Xmail-OUT-012
 func TestPTYAskAndAnswerInTheTUI(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: two processes on pseudo-terminals over a relay")
+	}
 	alice, bob, k := coSigners(t)
 	t.Setenv("SPO_PTY_CHAIN", k.funded)
 	ip := ownAddress(t) // the relay: not by way of a proxy of the environment

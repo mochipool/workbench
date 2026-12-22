@@ -171,6 +171,7 @@ func TestDialReturnsThePinnedKeyAndTheStreamWorks(t *testing.T) {
 //
 // spec: SPO-Xpeerlink-SEC-032
 func TestUnlistedKeyCannotConnect(t *testing.T) {
+	t.Parallel()
 	reg := relayRegion(t)
 	good := newNode(t)
 	l := startListener(t, reg, good.pub)
@@ -272,6 +273,7 @@ func TestSetAllowedRemovedKeyIsRefusedAndItsStreamsClosed(t *testing.T) {
 //
 // spec: SPO-Xpeerlink-SEC-033
 func TestSetAllowedAddsAKeyAtRuntime(t *testing.T) {
+	t.Parallel()
 	reg := relayRegion(t)
 	first, late := newNode(t), newNode(t)
 	l := startListener(t, reg, first.pub)

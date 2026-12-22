@@ -18,6 +18,9 @@ import (
 //
 // spec: SPO-Xmail-IF-030, SPO-Xmail-IF-032, SPO-Xmail-INV-012
 func TestPTYSessionInsideTheTUI(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a whole session on a pseudo-terminal")
+	}
 	derpRegion = integration.RunDERPAndSTUN(t, func(string, ...any) {}, "127.0.0.1").Regions[1]
 	if derpRegion == nil {
 		t.Fatal("no DERP region")

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/filebag"
 	"github.com/mochipool/workbench/spo/internal/adapters/partystore"
@@ -383,7 +384,7 @@ func TestRotateReplacesTheNodeKey(t *testing.T) {
 				t.Fatal(err)
 			}
 			tun := peertunnel.New(peertunnel.Config{Vault: w.Store})
-			ops := &LinkOps{Registry: partystore.Registry{}, PeerDialKey: tun.PeerDialKey,
+			ops := &LinkOps{Registry: partystore.Registry{}, OutboxPoll: 50 * time.Millisecond, PeerDialKey: tun.PeerDialKey,
 				PeerDialKeyWith: func(n *secret.Buffer, p party.NodeKey) (party.NodeKey, error) { return tun.WithNode(n).PeerDialKey(p) },
 				CheckAddress: func(_ string, a []byte, n party.NodeKey) error {
 					if string(a) != "tc"+hex.EncodeToString(n[:4]) {

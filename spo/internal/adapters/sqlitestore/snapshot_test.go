@@ -326,6 +326,9 @@ func withoutTransient(s ports.Snapshot) ports.Snapshot {
 
 // spec: SPO-Xsnapshot-OUT-001, SPO-Xsnapshot-OUT-002, SPO-Xsnapshot-OUT-003, SPO-Xsnapshot-PRE-001, SPO-Xsnapshot-PRE-003, SPO-Xsnapshot-IF-001, SPO-Xsnapshot-IF-002, SPO-Xsnapshot-IF-003
 func TestSnapshotRoundTripOfEveryFixtureFamily(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: opens the committed fixtures, whose slots carry the real key-derivation cost")
+	}
 	for _, b := range snapBuilders() {
 		t.Run(b.name, func(t *testing.T) {
 			fx := b.build(t)
