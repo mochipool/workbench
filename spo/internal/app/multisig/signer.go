@@ -139,7 +139,8 @@ type signerState struct {
 
 func readSigner(r ports.NamedReader) (signerState, error) {
 	var s signerState
-	return s, readJSON(r, signerRef, &s)
+	err := readJSON(r, signerRef, &s) // before s is read: Go leaves the order of the two results open
+	return s, err
 }
 
 // roomUnchecked refuses, with ErrQuota, one more unchecked request of a sender

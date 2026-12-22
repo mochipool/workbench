@@ -40,5 +40,6 @@ func writeJSON(w ports.NamedWriter, ref ports.NamedRef, v any) error {
 
 func readCoord(r ports.NamedReader) (signing.Asked, error) {
 	var s signing.Asked
-	return s, readJSON(r, coordRef, &s)
+	err := readJSON(r, coordRef, &s) // before s is read: Go leaves the order of the two results open
+	return s, err
 }

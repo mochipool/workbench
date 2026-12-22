@@ -428,3 +428,11 @@ None.
 
 * The 700 files that the division only moved or renamed in: the compiler, the full suite and the architecture tests hold them, no person read them.
 * What rounds one to seven list as not reviewed.
+
+### A second reader
+
+A reviewer that had not seen the comparison above read both refactors again, with scripts of its own that set aside package names, imports and comments. It found no change of behaviour, of stored bytes or of a rule. Three remarks, none a regression:
+
+* SPO-Xcustody-INV-007 still named `internal/ports` itself, `strictjson` and `textsafe` as allowed in the start-up helper, where the test now allows `ports/nodeport` alone. **Fixed**: the requirement says what the test holds.
+* `readCoord` and `readSigner` returned the record and the result of reading it in one statement, and Go leaves open which of the two is read first. No compiler was seen to read the record first. **Fixed**: the read is a statement of its own.
+* The closing notices and the events of voided requests follow the slot number, where they followed Go's map order. No effect.
