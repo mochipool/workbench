@@ -70,7 +70,7 @@ func TestOwnRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	own, err := tun.NewAddress(ctx)
+	own, err := tun.NewAddress(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestOwnRelay(t *testing.T) {
 	if _, err := New(Config{Vault: v, DERPMapURL: other.String(), Logf: quiet}).Listen(ctx, []party.NodeKey{calls}); !errors.Is(err, ErrOtherRelay) {
 		t.Errorf("an address at another relay: %v", err)
 	}
-	if _, err := New(Config{Vault: v, DERPMapURL: other.String(), Logf: quiet}).NewAddress(ctx); err == nil {
+	if _, err := New(Config{Vault: v, DERPMapURL: other.String(), Logf: quiet}).NewAddress(ctx, nil); err == nil {
 		t.Error("an address was made at a relay with another certificate")
 	}
 }

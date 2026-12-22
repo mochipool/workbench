@@ -70,6 +70,7 @@ var argHints = map[string]map[string]string{
 	"party proof accept":             {"NAME": hParty},
 	"party proof reject":             {"NAME": hParty},
 	"party proof send":               {"NAME": hParty},
+	"party proof ask":                {"NAME": hParty},
 	"inbox import":                   {"FILE|DIR": hFile},
 	"outbox export":                  {"DIR": uihint.Dir()},
 	"message":                        {"NAME": hParty},

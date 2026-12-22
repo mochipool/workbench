@@ -54,10 +54,10 @@ var (
 	// ErrRotationRevoked: the identity it replaces is already revoked, as it is
 	// after the rotation was accepted: a replayed statement lands here.
 	ErrRotationRevoked = errors.New("party: the identity the rotation replaces is already revoked")
-	// ErrRotationNodeKey: the new identity has another tailcat node key than
-	// the one it replaces, or has lost it. A rotation keeps a node key, and may
-	// add one to an identity that has none (SPO-Xparty-INV-030, INV-107).
-	ErrRotationNodeKey = errors.New("party: the rotation changes the tailcat node key, which a rotation keeps")
+	// ErrRotationNodeKey: the new identity has lost the tailcat node key of the one
+	// it replaces. A rotation keeps a node key, replaces it, or adds one to an
+	// identity that has none (SPO-Xparty-INV-030, INV-107).
+	ErrRotationNodeKey = errors.New("party: the rotation takes the tailcat node key away, which a rotation cannot do")
 	// ErrRotationSame: old and new are one identity.
 	ErrRotationSame = errors.New("party: a rotation to the same identity")
 )
@@ -117,9 +117,9 @@ func SameNode(a, b *NodeKey) bool {
 }
 
 // NodeKeeps reports whether an identity with the node key old may be replaced
-// by one with next: the same key, or a key where there was none. It is never
-// changed or removed (SPO-Xparty-INV-107).
-func NodeKeeps(old, next *NodeKey) bool { return old == nil || SameNode(old, next) }
+// by one with next: the same key, another one, or a key where there was none. It
+// is never removed (SPO-Xparty-INV-107).
+func NodeKeeps(old, next *NodeKey) bool { return old == nil || next != nil }
 
 // RetiredName is the local name under which a replaced identity is kept. It
 // contains a character no enrollment name may (a local name is letters,
@@ -188,10 +188,12 @@ func ApplyRotation(r Rotation, a RotationAcceptance, existing []Party, now time.
 	}
 	retired.Name = RetiredName(old.Name, old.Fingerprint)
 	next = Party{Identity: id, Fingerprint: fp, Name: old.Name, Roles: slices.Clone(old.Roles), State: StateActive,
-		EnrolledAt: now.UTC().Truncate(time.Second), Proof: a.Proof.Clone(),
-		// both node keys outlive an identity: the listen key is not rotated, and
-		// dial keys are derived from it (SPO-Xpeerlink-INV-204)
-		Link: old.Link.Clone()}
+		EnrolledAt: now.UTC().Truncate(time.Second), Proof: a.Proof.Clone()}
+	if SameNode(old.Identity.Node, id.Node) {
+		// Dial keys are derived from the node keys and outlive an identity
+		// (SPO-Xpeerlink-INV-204). Those of a replaced node key end with it.
+		next.Link = old.Link.Clone()
+	}
 	if a.CarryScope {
 		next.Scope = old.Scope
 	}
@@ -203,13 +205,23 @@ func ApplyRotation(r Rotation, a RotationAcceptance, existing []Party, now time.
 // causes is only a pending record (SPO-Xparty-INV-031).
 type RotationAnnouncement struct {
 	Statement []byte
+	// Address is where the device of the new identity listens, for a peer that
+	// could reach the old one: empty when the node key stays. It is a Secret
+	// (SPO-Xparty-SEC-001) and is redacted in every format verb.
+	Address string
 }
+
+func (RotationAnnouncement) String() string     { return "RotationAnnouncement{[redacted]}" }
+func (m RotationAnnouncement) GoString() string { return m.String() }
 
 func (RotationAnnouncement) Type() Type { return TypeRotation }
 
 func (m RotationAnnouncement) Validate() error {
 	if len(m.Statement) == 0 || len(m.Statement) > MaxRotationBytes {
 		return bad("rotation statement size %d", len(m.Statement))
+	}
+	if len(m.Address) > MaxAddressBytes || !cleanText(m.Address) {
+		return bad("tailcat address")
 	}
 	return nil
 }
