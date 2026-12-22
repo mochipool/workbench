@@ -378,46 +378,13 @@ func (a *app) verifyCheckpointPair(backupFile, checkpointFile, pinText string) e
 	if err != nil {
 		return err
 	}
-	st, err := os.Stat(checkpointFile)
+	stmt, res, err := backupsink.VerifyPair{Backup: backupFile, Checkpoint: checkpointFile, Files: backupsink.PairFiles{
+		Checkpoint: func() ([]byte, error) { return readCheckpointFile(checkpointFile) },
+		Hash:       func() ([]byte, uint64, error) { return hashLocalFile(backupFile) },
+		Facts:      func() (backupsink.Facts, error) { return a.factsWithHash(backupFile, nil, 0) },
+	}}.Run(pin)
 	if err != nil {
 		return err
-	}
-	if !st.Mode().IsRegular() || st.Size() > checkpoint.MaxObjectSize {
-		return fmt.Errorf("%s is not a regular file of at most %d bytes", checkpointFile, checkpoint.MaxObjectSize)
-	}
-	obj, err := os.ReadFile(checkpointFile)
-	if err != nil {
-		return err
-	}
-	sg, err := checkpoint.ParseObject(obj)
-	if err != nil {
-		return fmt.Errorf("%s is not a checkpoint: %w", checkpointFile, err)
-	}
-	stmt, res, err := sg.Verify(pin.KeyHash)
-	if err != nil {
-		return fmt.Errorf("the checkpoint does not verify against the pinned key: %w", err)
-	}
-	if !bytesEqual(stmt.WorkspaceID, pin.WorkspaceID) {
-		return errors.New("the checkpoint names another workspace than the pin")
-	}
-	if pin.HasMin && stmt.Seq < pin.MinSeq {
-		return fmt.Errorf("the checkpoint's sequence %d is below the pin's minimum %d", stmt.Seq, pin.MinSeq)
-	}
-	// the signature and the file's hash and size come first: nothing of the file is
-	// parsed until both match what the key signed
-	sum, size, err := hashLocalFile(backupFile)
-	if err != nil {
-		return err
-	}
-	if !bytesEqual(sum, stmt.SHA256) || size != stmt.Size {
-		return fmt.Errorf("%s does not match its checkpoint: the file's SHA-256 is not the one in the checkpoint, or its size is not", backupFile)
-	}
-	facts, err := a.factsWithHash(backupFile, sum, size)
-	if err != nil {
-		return err
-	}
-	if err := backupsink.VerifyFile(stmt, facts); err != nil {
-		return fmt.Errorf("%s does not match its checkpoint: %w", backupFile, err)
 	}
 	fmt.Fprintf(a.d.Out, "%s matches the checkpoint %s.\n", backupFile, checkpointFile)
 	fmt.Fprintf(a.d.Out, "Signed %s by key %s (user presence and verification set, counter %d): workspace %s, head sequence %d, %d bytes.\n",
@@ -426,6 +393,18 @@ func (a *app) verifyCheckpointPair(backupFile, checkpointFile, pinText string) e
 		fmt.Fprintln(a.d.Out, "The pin has no sequence: this proves the pair is authentic, not that it is the newest backup.")
 	}
 	return nil
+}
+
+// readCheckpointFile reads a checkpoint object, bounded.
+func readCheckpointFile(path string) ([]byte, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() || st.Size() > checkpoint.MaxObjectSize {
+		return nil, fmt.Errorf("%s is not a regular file of at most %d bytes", path, checkpoint.MaxObjectSize)
+	}
+	return os.ReadFile(path)
 }
 
 // noCheckpointKeyNotice is the line init and migrate print for a workspace of a
@@ -494,20 +473,18 @@ computer has it. The key is made with: spo workspace checkpoint-key enroll.`,
 			}
 			head := s.Sealed.Head()
 			pin := checkpoint.LongPin{WorkspaceID: info.ID, KeyHash: sg.Record.Hash()}
-			if c := st.Checkpoint(); c != nil && c.Head.Seq == head.Seq && bytesEqual(c.KeyHash, pin.KeyHash) {
-				fmt.Fprintf(a.d.Out, "The checkpoint at %s is of this state already: %s\nLong-lived pin: %s\n", safe(a.place.String()), headLine(head), pin)
-				return nil
+			uc := backupsink.SignState{Signing: *sg, Facts: func() (backupsink.Facts, error) { return a.fileFacts(st.File()) },
+				Store: func(ctx context.Context, object []byte) error { return safeError(st.StoreCheckpoint(ctx, object)) }}
+			if c := st.Checkpoint(); c != nil {
+				uc.Last = &backupsink.SignedState{Head: backupsink.Head(c.Head), KeyHash: c.KeyHash}
 			}
-			facts, err := a.fileFacts(st.File())
+			already, err := uc.Run(cmd.Context(), backupsink.Head(head))
 			if err != nil {
 				return err
 			}
-			signed, err := sg.SignFacts(cmd.Context(), facts)
-			if err != nil {
-				return fmt.Errorf("the checkpoint was not signed, and nothing was stored: %w", err)
-			}
-			if err := st.StoreCheckpoint(cmd.Context(), signed.EncodeObject()); err != nil {
-				return safeError(err)
+			if already {
+				fmt.Fprintf(a.d.Out, "The checkpoint at %s is of this state already: %s\nLong-lived pin: %s\n", safe(a.place.String()), headLine(head), pin)
+				return nil
 			}
 			fmt.Fprintf(a.d.Out, "Signed the state at %s: %s\nLong-lived pin: %s\n", safe(a.place.String()), headLine(head), pin)
 			fmt.Fprintf(a.d.Out, "On a new computer: spo store attach %s --network <name> --pin %s\n", safe(a.place.String()), pin.WithMin(head.Seq))
