@@ -242,6 +242,9 @@ func TestChangesAreStoredInBatches(t *testing.T) {
 //
 // spec: SPO-Xstate-INV-011
 func TestAFailedBatchLeavesNothing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: waits for real leases to run out")
+	}
 	w := newWorld(t)
 	a, b := w.computer("desk"), w.computer("laptop")
 	a.install(t, 1, "one")
@@ -305,6 +308,9 @@ func TestAFailedBatchLeavesNothing(t *testing.T) {
 //
 // spec: SPO-Xstate-INV-002, SPO-Xstate-INV-011
 func TestATurnThatLostItsLeaseStoresNothing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: waits for real leases to run out")
+	}
 	w := newWorld(t)
 	a, b := w.computer("desk"), w.computer("laptop")
 	a.install(t, 1, "one")
@@ -419,6 +425,9 @@ func TestAMovedWorkspaceEndsTheSession(t *testing.T) {
 //
 // spec: SPO-Xstate-INV-012
 func TestOneSessionPerWorkspace(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: waits for real leases to run out")
+	}
 	w := newWorld(t)
 	a, b := w.computer("desk"), w.computer("laptop")
 	a.install(t, 1, "one")

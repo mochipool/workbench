@@ -63,6 +63,9 @@ func TestJourney01InitAsksForTheMode(t *testing.T) {
 //
 // spec: SPO-Xparty-INV-107, SPO-Xparty-IF-008, SPO-Xpeerlink-INV-208
 func TestJourney02OfflineIdentityGetsANodeKey(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a whole journey of two operators, from their first command to the last")
+	}
 	standIns(t)
 	derp := privateDERP(t)
 	bob := newPeers(t, derp, "bob")[0]

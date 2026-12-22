@@ -57,6 +57,9 @@ func TestCheckLayoutSlotTableAcceptsTheFixturesAndRefusesABrokenOne(t *testing.T
 
 // spec: SPO-Xlayout-INV-016, SPO-Xlayout-INV-010, SPO-Xlayout-INV-017, SPO-Xlayout-SEC-003
 func TestOpenLayoutKeysOpensObjectsOfEveryFixtureFamily(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: opens the committed fixtures, whose slots carry the real key-derivation cost")
+	}
 	for _, b := range snapBuilders() {
 		t.Run(b.name, func(t *testing.T) {
 			f := b.build(t)
@@ -201,6 +204,9 @@ func readBack(t *testing.T, f snapFix) (un *layoutread.Unlocked, lr *layoutread.
 
 // spec: SPO-Xlayout-INV-026, SPO-Xlayout-INV-015, SPO-Xlayout-INV-016, SPO-Xlayout-OUT-021, SPO-Xlayout-OUT-022, SPO-Xlayout-SEC-008
 func TestALayoutReadBackEqualsTheWorkspaceRowForRowForEveryFixtureFamily(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: opens the committed fixtures, whose slots carry the real key-derivation cost")
+	}
 	for _, b := range snapBuilders() {
 		t.Run(b.name, func(t *testing.T) {
 			f := b.build(t)

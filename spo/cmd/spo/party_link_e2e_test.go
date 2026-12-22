@@ -28,6 +28,9 @@ import (
 //
 // spec: SPO-Xpeerlink-IF-202, SPO-Xpeerlink-OUT-201, SPO-Xpeerlink-INV-203
 func TestLinkCardsAndTheWiredLinkEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a whole journey of two operators, from their first command to the last")
+	}
 	derpRegion = integration.RunDERPAndSTUN(t, func(string, ...any) {}, "127.0.0.1").Regions[1]
 	if derpRegion == nil {
 		t.Fatal("no DERP region")

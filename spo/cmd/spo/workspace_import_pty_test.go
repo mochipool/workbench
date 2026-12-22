@@ -15,6 +15,9 @@ import (
 //
 // spec: SPO-Xmulti-IF-003, SPO-Xmulti-OUT-009
 func TestPTYGuidedImport(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a whole session on a pseudo-terminal")
+	}
 	_, pools, wallets := nestedUpstream(t)
 	dir := copyWorkspace(t)
 	p := startTUI(t, dir, rows, cols)

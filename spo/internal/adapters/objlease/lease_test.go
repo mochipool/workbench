@@ -142,6 +142,9 @@ func TestRaceForTheInitialRecord(t *testing.T) {
 //
 // spec: SPO-Xobjstore-IF-103, SPO-Xobjstore-PRE-101, SPO-Xobjstore-INV-102
 func TestRaceForALapsedLease(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: six rounds of a race between three holders")
+	}
 	times := DefaultTimes()
 	for round := range 6 {
 		e := newInitEnv(t, round%2 == 1)
