@@ -71,6 +71,21 @@ type bundleWire struct {
 	Attachments  []attachmentWire
 }
 
+type linkCardWire struct {
+	_       struct{} `cbor:",toarray"`
+	Address string
+	Node    []byte
+	Dial    []byte
+}
+
+type linkHelloWire struct {
+	_        struct{} `cbor:",toarray"`
+	Listener bool
+	Dial     []byte
+	Listen   []byte
+	Answers  []byte
+}
+
 // encodeBody validates and encodes a body.
 func encodeBody(b party.Body) ([]byte, error) {
 	if err := b.Validate(); err != nil {
@@ -91,6 +106,10 @@ func encodeBody(b party.Body) ([]byte, error) {
 		return marshal(inviteWire{Address: m.Address, Node: m.Node[:]})
 	case party.Hello:
 		return marshal(helloWire{})
+	case party.LinkCard:
+		return marshal(linkCardWire{Address: m.Address, Node: m.Node[:], Dial: m.Dial[:]})
+	case party.LinkHello:
+		return marshal(linkHelloWire{Listener: m.Listener, Dial: m.Dial[:], Listen: m.Listen[:], Answers: m.Answers[:]})
 	case party.RotationAnnouncement:
 		return marshal(rotationAnnouncementWire{Statement: m.Statement})
 	case party.Bundle:
@@ -168,6 +187,26 @@ func decodeBody(t party.Type, raw []byte) (party.Body, error) {
 			return nil, err
 		}
 		body = party.Hello{}
+	case party.TypeLinkCard:
+		var w linkCardWire
+		if err = unmarshal(raw, &w); err != nil {
+			return nil, err
+		}
+		m := party.LinkCard{Address: w.Address}
+		if err = firstErr(fixed(m.Node[:], w.Node), fixed(m.Dial[:], w.Dial)); err != nil {
+			return nil, err
+		}
+		body = m
+	case party.TypeLinkHello:
+		var w linkHelloWire
+		if err = unmarshal(raw, &w); err != nil {
+			return nil, err
+		}
+		m := party.LinkHello{Listener: w.Listener}
+		if err = firstErr(fixed(m.Dial[:], w.Dial), fixed(m.Listen[:], w.Listen), fixed(m.Answers[:], w.Answers)); err != nil {
+			return nil, err
+		}
+		body = m
 	case party.TypeRotation:
 		var w rotationAnnouncementWire
 		if err = unmarshal(raw, &w); err != nil {

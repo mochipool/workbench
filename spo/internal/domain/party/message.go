@@ -23,12 +23,16 @@ const (
 	TypeBundle           Type = "Bundle"
 	// TypeRotation announces a new identity (SPO-Xparty-INV-031).
 	TypeRotation Type = "Rotation"
+	// TypeLinkCard and TypeLinkHello are the peer link's (SPO-Xpeerlink-OUT-201,
+	// SEC-202).
+	TypeLinkCard  Type = "LinkCard"
+	TypeLinkHello Type = "LinkHello"
 )
 
 // Types lists every message type.
 func Types() []Type {
 	return []Type{TypeSigningRequest, TypeSigningResponse, TypeSigningRefusal,
-		TypeCollectionClosed, TypeInvite, TypeHello, TypeBundle, TypeRotation}
+		TypeCollectionClosed, TypeInvite, TypeHello, TypeBundle, TypeRotation, TypeLinkCard, TypeLinkHello}
 }
 
 // Valid reports whether t is a known type.

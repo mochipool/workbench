@@ -60,6 +60,9 @@ type partyJSON struct {
 	// Relay is the party's relay identity (SPO-Xparty-OUT-007); absent for none,
 	// and in every record written before relay identities existed.
 	Relay *relayJSON `json:"relay,omitempty"`
+	// Link is what the party's link card said (SPO-Xpeerlink-OUT-201); absent for
+	// none, and in every record written before the link existed.
+	Link *linkJSON `json:"link,omitempty"`
 	// Pools is the list of the records before scopes. It is known so that such a
 	// record is not refused as unknown, and it is never read or written.
 	Pools json.RawMessage `json:"pools,omitempty"`
@@ -74,6 +77,11 @@ type relayJSON struct {
 	Until     int64  `json:"until"`
 	Statement string `json:"statement"`
 	COSEKey   string `json:"cose_key"`
+}
+
+type linkJSON struct {
+	Dial   string `json:"dial"`
+	Carded int64  `json:"carded"`
 }
 
 type scopeJSON struct {
@@ -100,6 +108,9 @@ func toJSON(p party.Party) partyJSON {
 	if r := p.Relay; r != nil {
 		j.Relay = &relayJSON{WalletKey: hex.EncodeToString(r.WalletKey[:]), Device: hex.EncodeToString(r.Device[:]), From: r.From, Until: r.Until,
 			Statement: hex.EncodeToString(r.Statement), COSEKey: hex.EncodeToString(r.Key)}
+	}
+	if l := p.Link; l != nil {
+		j.Link = &linkJSON{Dial: hex.EncodeToString(l.Dial[:]), Carded: l.Carded.Unix()}
 	}
 	return j
 }
@@ -201,6 +212,12 @@ func fromJSON(j partyJSON) (party.Party, error) {
 			return party.Party{}, err
 		}
 		p.Relay = r
+	}
+	if j.Link != nil {
+		p.Link = &party.LinkIdentity{Carded: time.Unix(j.Link.Carded, 0).UTC()}
+		if err := unhexCanon(p.Link.Dial[:], j.Link.Dial); err != nil || p.Link.Dial == (party.NodeKey{}) {
+			return party.Party{}, fmt.Errorf("%w: link identity", ErrCorrupt)
+		}
 	}
 	return p, nil
 }
@@ -336,6 +353,31 @@ func (Registry) SetRelay(w ports.NamedWriter, name string, r *party.RelayIdentit
 			return p, err
 		}
 		ps[i].Relay = r.Clone()
+		return ps[i], store(w, ps)
+	}
+	return party.Party{}, ports.ErrNotFound
+}
+
+// SetLink records what a party's link card said (SPO-Xpeerlink-OUT-201) and
+// returns the party. own is this device's listen key. It refuses a dial key that
+// names anyone else and a card that is not newer than the recorded one.
+func (Registry) SetLink(w ports.NamedWriter, name string, l party.LinkIdentity, own *party.NodeKey) (party.Party, error) {
+	ps, err := load(w)
+	if err != nil {
+		return party.Party{}, err
+	}
+	for i, p := range ps {
+		if p.Name != name {
+			continue
+		}
+		if err := party.CheckDialKey(l.Dial, p.Fingerprint, own, ps); err != nil {
+			return p, err
+		}
+		l.Carded = l.Carded.UTC().Truncate(time.Second)
+		if p.Link != nil && !l.Carded.After(p.Link.Carded) {
+			return p, party.ErrOldCard
+		}
+		ps[i].Link = &l
 		return ps[i], store(w, ps)
 	}
 	return party.Party{}, ports.ErrNotFound

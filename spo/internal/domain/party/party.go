@@ -46,6 +46,9 @@ type Party struct {
 	// decision 2), nil when it has none: it is then reachable by file or a direct
 	// connection only. It is the address of a put at a relay and grants nothing.
 	Relay *RelayIdentity
+	// Link is what the party's link card said (SPO-Xpeerlink-OUT-201), nil when
+	// it gave none: it is then no peer of the link that could dial this device.
+	Link *LinkIdentity
 }
 
 // WalletKeySize is the size of a wallet key hash (Blake2b-224).
@@ -196,12 +199,17 @@ func Enroll(e Enrollment, existing []Party, now time.Time) (Party, error) {
 		if q.Name == e.Name {
 			return Party{}, ErrNameTaken
 		}
-		if q.Active() && id.Node != nil && q.Identity.Node != nil && *id.Node == *q.Identity.Node {
+		if q.Active() && id.Node != nil && q.holdsNodeKey(*id.Node) {
 			return Party{}, fmt.Errorf("%w: %s", ErrNodeKeyInUse, q.Name)
 		}
 	}
 	return Party{Identity: id, Fingerprint: fp, Name: e.Name, Roles: roles, Scope: scope,
 		State: StateActive, EnrolledAt: now.UTC().Truncate(time.Second), Relay: e.Relay.Clone()}, nil
+}
+
+// holdsNodeKey reports whether k is p's listen key or its dial key.
+func (p Party) holdsNodeKey(k NodeKey) bool {
+	return (p.Identity.Node != nil && *p.Identity.Node == k) || (p.Link != nil && p.Link.Dial == k)
 }
 
 // Revoke returns p revoked (SPO-Xparty-IF-003). From the moment the revoked
@@ -240,6 +248,9 @@ type Concern struct {
 //   - Hello needs the signer role (SPO-Xparty-INV-021).
 //   - Bundle needs the machine role.
 //   - Rotation needs only that the sender is active (SPO-Xparty-INV-031).
+//   - LinkCard and LinkHello need only that the sender is active: every enrolled
+//     party may be a peer of the link, and neither grants more than a connection
+//     (SPO-Xpeerlink-SEC-202).
 //
 // An inactive sender is never authorised.
 func Authorise(sender Party, t Type, c Concern) error {
@@ -266,6 +277,7 @@ func Authorise(sender Party, t Type, c Concern) error {
 		// Any enrolled, active party may announce that it changed its own
 		// identity; what the announcement causes is only a pending record
 		// (SPO-Xparty-INV-031), never a registry change.
+	case TypeLinkCard, TypeLinkHello:
 	case TypeBundle:
 		if !sender.HasRole(RoleMachine) {
 			return fmt.Errorf("%w: not a machine party", ErrNotAuthorised)
