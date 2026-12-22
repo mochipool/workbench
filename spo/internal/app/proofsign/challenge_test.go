@@ -14,7 +14,7 @@ import (
 
 func freshStatement(w walletproof.Credential) walletproof.ChallengeStatement {
 	return walletproof.ChallengeStatement{
-		Challenge: walletproof.Challenge{Nonce: [32]byte{1, 2, 3}, Verifier: devFP(9), Device: devFP(5), From: now0, Until: now0 + 600},
+		Challenge: walletproof.Challenge{Network: 2, Nonce: [32]byte{1, 2, 3}, Verifier: devFP(9), Device: devFP(5), From: now0, Until: now0 + 600},
 		Wallet:    w,
 	}
 }

@@ -33,7 +33,8 @@ import (
 
 // proofKit is what the wallet proofs need beside the party ports.
 func (r *partyRun) proofKit() multisig.ProofKit {
-	return multisig.ProofKit{Network: r.networkID(), CheckKey: r.proofCheck().CheckKey,
+	magic, _ := networkMagic(r.o) // 0 makes a challenge refused
+	return multisig.ProofKit{Magic: magic, CheckKey: r.proofCheck().CheckKey,
 		Nonce: func() (n [walletproof.NonceSize]byte, err error) { _, err = rand.Read(n[:]); return n, err }}
 }
 
@@ -402,7 +403,7 @@ func (a *app) printChallenge(ctx context.Context, r *partyRun, q multisig.ProofR
 }
 
 func printStatementParts(w io.Writer, s walletproof.ChallengeStatement) {
-	fmt.Fprintf(w, "  for device   %s\n  asked by     %s\n  valid        %s to %s\n", s.Challenge.Device, s.Challenge.Verifier, utcText(s.Challenge.From), utcText(s.Challenge.Until))
+	fmt.Fprintf(w, "  network      magic %d\n  for device   %s\n  asked by     %s\n  valid        %s to %s\n", s.Challenge.Network, s.Challenge.Device, s.Challenge.Verifier, utcText(s.Challenge.From), utcText(s.Challenge.Until))
 }
 
 func credentialText(c walletproof.Credential) string {
@@ -457,6 +458,13 @@ member who asked.`,
 				return err
 			}
 			return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error {
+				magic, err := networkMagic(r.o)
+				if err != nil {
+					return err
+				}
+				if s.Challenge.Network != magic {
+					return fmt.Errorf("the text is for the network with magic %d, and this workspace is on the one with magic %d: nothing was signed", s.Challenge.Network, magic)
+				}
 				svc, err := r.signing()
 				if err != nil {
 					return err

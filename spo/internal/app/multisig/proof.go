@@ -34,8 +34,8 @@ type ProofKit struct {
 	Nonce func() ([walletproof.NonceSize]byte, error)
 	// CheckKey is the cold-key rule for a signing key (parties.ProofCheck.CheckKey).
 	CheckKey func(ctx context.Context, k party.WalletKey) error
-	// Network is the workspace's network id, 0 or 1.
-	Network int
+	// Magic is the workspace's network magic; every challenge names it.
+	Magic uint32
 }
 
 // Errors of the wallet proof.
@@ -52,7 +52,7 @@ var (
 )
 
 func (k ProofKit) ready() error {
-	if k.Nonce == nil || k.CheckKey == nil || (k.Network != 0 && k.Network != 1) {
+	if k.Nonce == nil || k.CheckKey == nil || k.Magic == 0 {
 		return ErrNoProofKit
 	}
 	return nil
@@ -61,6 +61,7 @@ func (k ProofKit) ready() error {
 // storedChallenge is a challenge as kept, with both devices: one made for an
 // identity that a rotation replaced is not that of the current one.
 type storedChallenge struct {
+	Network    uint32 `json:"network"`
 	Nonce      string `json:"nonce"`
 	Verifier   string `json:"verifier"`
 	Device     string `json:"device"`
@@ -133,11 +134,11 @@ func readProofs(r ports.NamedReader, ps []party.Party, now time.Time) (proofStat
 }
 
 func storeChallenge(c walletproof.Challenge) storedChallenge {
-	return storedChallenge{Nonce: hex.EncodeToString(c.Nonce[:]), Verifier: hexFP(c.Verifier), Device: hexFP(c.Device), From: c.From, Until: c.Until}
+	return storedChallenge{Network: c.Network, Nonce: hex.EncodeToString(c.Nonce[:]), Verifier: hexFP(c.Verifier), Device: hexFP(c.Device), From: c.From, Until: c.Until}
 }
 
 func (s storedChallenge) challenge() (walletproof.Challenge, error) {
-	c := walletproof.Challenge{From: s.From, Until: s.Until}
+	c := walletproof.Challenge{Network: s.Network, From: s.From, Until: s.Until}
 	n, err := hex.DecodeString(s.Nonce)
 	if err != nil || len(n) != len(c.Nonce) {
 		return c, errors.New("the stored challenge is damaged")
@@ -196,7 +197,7 @@ func (n Node) AskProof(ctx context.Context, name string, lifetime time.Duration)
 	defer local.Destroy()
 	now := n.Clock.Now()
 	self := local.Identity().Fingerprint()
-	c := walletproof.Challenge{Verifier: self, From: now.Unix(), Until: now.Add(lifetime).Unix()}
+	c := walletproof.Challenge{Network: n.Proofs.Magic, Verifier: self, From: now.Unix(), Until: now.Add(lifetime).Unix()}
 	if c.Nonce, err = n.Proofs.Nonce(); err != nil {
 		return walletproof.Challenge{}, err
 	}
@@ -281,7 +282,7 @@ func (n Node) onProofChallenge(ctx context.Context, o ports.OpenedEnvelope, m pa
 		if err != nil {
 			return err
 		}
-		c := walletproof.Challenge{Nonce: m.Nonce, Verifier: o.Sender().Fingerprint, Device: self, From: m.From, Until: m.Until}
+		c := walletproof.Challenge{Network: n.Proofs.Magic, Nonce: m.Nonce, Verifier: o.Sender().Fingerprint, Device: self, From: m.From, Until: m.Until}
 		if err := c.Validate(); err != nil {
 			return &refusal{err}
 		}
@@ -426,7 +427,7 @@ func (a assessed) effect() string {
 
 // assess is peerproof.Assess and the cold-key rule for every key that signed.
 func (n Node) assess(ctx context.Context, c walletproof.Challenge, a party.ProofAnswer, now time.Time, slot peerproof.SlotReading) (assessed, error) {
-	got, err := peerproof.Assess(c, a, now.Unix(), slot, n.Proofs.Network)
+	got, err := peerproof.Assess(c, a, now.Unix(), slot, int(party.NetworkIDOf(n.Proofs.Magic)))
 	if err != nil {
 		return assessed{}, err
 	}

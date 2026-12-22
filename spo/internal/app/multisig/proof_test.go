@@ -146,7 +146,7 @@ func TestFreshProofBothWays(t *testing.T) {
 // spec: SPO-Xparty-INV-101, SPO-Xwalletproof-SEC-101
 func TestProofCannotBeReplayed(t *testing.T) {
 	s := newScene(t, sceneOpt{})
-	mustRefuse(t, s.gives(keyProof(walletproof.Challenge{Nonce: [32]byte{1}, Verifier: s.C.Identity.Fingerprint, Device: s.fp("bob"),
+	mustRefuse(t, s.gives(keyProof(walletproof.Challenge{Network: partyrig.Magic, Nonce: [32]byte{1}, Verifier: s.C.Identity.Fingerprint, Device: s.fp("bob"),
 		From: s.clock.Now().Unix(), Until: s.clock.Now().Unix() + 3600}, 1)), "no open challenge")
 
 	old, _ := s.asks()

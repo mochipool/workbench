@@ -156,7 +156,7 @@ func TestProveASharedWallet(t *testing.T) {
 	wantText(t, "partial", out, "native script: multi-signature, 3 keys", "partly proven, 1 of 2: at least 1 more of its keys must sign")
 
 	printed := p.fa.must(p.fa.term(), "party", "prove", "bob", "--script", script, "--print")
-	payload := regexp.MustCompile(`spo-wallet-proof-v2 nonce [0-9a-z ]+`).FindString(printed)
+	payload := regexp.MustCompile(`spo-wallet-proof-v3 network [0-9a-z ]+`).FindString(printed)
 	other := writeScript(t, sig(kb[:]))
 	for name, args := range map[string][]string{
 		"another script":       {payload, "--script", other, "--key", "bobkey"},
@@ -214,7 +214,7 @@ func TestProveWithAnExternalWallet(t *testing.T) {
 		t.Errorf("printed for a key whose role was not confirmed: %s", out)
 	}
 	out := p.fa.must(p.fa.term("payment"), "party", "prove", "bob", "--print", "--wallet", k)
-	payload := regexp.MustCompile(`spo-wallet-proof-v2 nonce [0-9a-z ]+`).FindString(out)
+	payload := regexp.MustCompile(`spo-wallet-proof-v3 network [0-9a-z ]+`).FindString(out)
 	s1, ck := hex.EncodeToString(wal.Sign1([]byte(payload), false)), hex.EncodeToString(wal.COSEKey())
 	p.fa.must(p.fa.term(), "party", "prove", "bob", "--import", "--sign1", s1, "--cose-key", ck, "--wallet-kind", "hardware")
 	carry(t, p.fa, p.fb)

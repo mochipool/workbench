@@ -202,7 +202,7 @@ func (w *Workspace) proofKit() multisig.ProofKit {
 		},
 		PoolIDs: func(context.Context) (map[[28]byte]bool, error) { return nil, nil },
 	}
-	return multisig.ProofKit{CheckKey: check.CheckKey, Nonce: func() (n [32]byte, err error) { _, err = rand.Read(n[:]); return }}
+	return multisig.ProofKit{Magic: Magic, CheckKey: check.CheckKey, Nonce: func() (n [32]byte, err error) { _, err = rand.Read(n[:]); return }}
 }
 
 // Rotate replaces this workspace's identity (SPO-Xparty-IF-008) and updates

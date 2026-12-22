@@ -40,7 +40,7 @@ func walletKey(t *testing.T, role custody.Role, name string) proofkey.WalletKey 
 }
 
 func challengeFor(w walletproof.Credential) walletproof.ChallengeStatement {
-	c := walletproof.Challenge{Nonce: [32]byte{7}, From: proofNow - 10, Until: proofNow + 600}
+	c := walletproof.Challenge{Network: 2, Nonce: [32]byte{7}, From: proofNow - 10, Until: proofNow + 600}
 	c.Verifier[0], c.Device[0] = 1, 2
 	return walletproof.ChallengeStatement{Challenge: c, Wallet: w}
 }

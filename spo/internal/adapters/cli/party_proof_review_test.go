@@ -31,7 +31,7 @@ func TestReviewAKnownPoolIDNeverSignsAProof(t *testing.T) {
 	script := writeScript(t, fmt.Sprintf(`{"type":"all","scripts":[{"type":"sig","keyHash":"%x"},{"type":"sig","keyHash":"%x"},{"type":"sig","keyHash":"%x"}]}`, ka[:], kb[:], third.Key[:]))
 	p.fb.must(p.fb.term(), "party", "challenge", "alice")
 	carry(t, p.fb, p.fa)
-	payload := regexp.MustCompile(`spo-wallet-proof-v2 nonce [0-9a-z ]+`).FindString(p.fa.must(p.fa.term(), "party", "prove", "bob", "--script", script, "--print"))
+	payload := regexp.MustCompile(`spo-wallet-proof-v3 network [0-9a-z ]+`).FindString(p.fa.must(p.fa.term(), "party", "prove", "bob", "--script", script, "--print"))
 
 	out, err := p.fb.run(p.fb.term("y"), "party", "cosign", payload, "--script", script, "--key", "coldkey")
 	if err == nil || strings.Contains(out, "--sign1") {
@@ -59,7 +59,7 @@ func TestReviewCosignNamesTheDevice(t *testing.T) {
 	script := writeScript(t, fmt.Sprintf(`{"type":"sig","keyHash":"%x"}`, kb[:]))
 	p.fb.must(p.fb.term(), "party", "challenge", "alice")
 	carry(t, p.fb, p.fa)
-	payload := regexp.MustCompile(`spo-wallet-proof-v2 nonce [0-9a-z ]+`).FindString(p.fa.must(p.fa.term(), "party", "prove", "bob", "--script", script, "--print"))
+	payload := regexp.MustCompile(`spo-wallet-proof-v3 network [0-9a-z ]+`).FindString(p.fa.must(p.fa.term(), "party", "prove", "bob", "--script", script, "--print"))
 	out := p.fb.must(p.fb.term("y"), "party", "cosign", payload, "--script", script, "--key", "bobkey")
 	wantText(t, "enrolled", out, "your party alice", "this device")
 
@@ -72,4 +72,24 @@ func TestReviewCosignNamesTheDevice(t *testing.T) {
 		t.Error("signed after a no")
 	}
 	wantText(t, "stranger", out, "not a party you enrolled")
+}
+
+// Review R9: a member signs nothing for another network than their workspace's.
+//
+// spec: SPO-Xwalletproof-SEC-104
+func TestReviewCosignRefusesAnotherNetwork(t *testing.T) {
+	p := newProofPair(t)
+	kb := p.wb.AddKey(custody.RolePayment, "bobkey")
+	script := writeScript(t, fmt.Sprintf(`{"type":"sig","keyHash":"%x"}`, kb[:]))
+	p.fb.must(p.fb.term(), "party", "challenge", "alice")
+	carry(t, p.fb, p.fa)
+	payload := regexp.MustCompile(`spo-wallet-proof-v3 network [0-9a-z ]+`).FindString(p.fa.must(p.fa.term(), "party", "prove", "bob", "--script", script, "--print"))
+	other := strings.Replace(payload, " network 2 ", " network 764824073 ", 1)
+	if other == payload {
+		t.Fatalf("the payload does not name the network: %s", payload)
+	}
+	out, err := p.fb.run(p.fb.term("y"), "party", "cosign", other, "--script", script, "--key", "bobkey")
+	if err == nil || !strings.Contains(err.Error(), "magic 764824073") || strings.Contains(out, "--sign1") {
+		t.Errorf("signed for another network: %v\n%s", err, out)
+	}
 }
