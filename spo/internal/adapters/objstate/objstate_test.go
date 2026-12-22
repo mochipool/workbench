@@ -281,7 +281,7 @@ func TestAChangeIsSeenOnAnotherComputer(t *testing.T) {
 		t.Fatalf("blobs %v", n)
 	}
 	for _, r := range w.srv.Records() {
-		if r.Op == s3stand.OpPut && r.Key != "stake/state" && r.Key != "stake/lease" && !strings.HasPrefix(r.Key, "stake/blobs/") {
+		if r.Op == s3stand.OpPut && !strings.HasPrefix(r.Key, "stake/selftest/") && r.Key != "stake/state" && r.Key != "stake/lease" && !strings.HasPrefix(r.Key, "stake/blobs/") {
 			t.Errorf("a put of %s", r.Key)
 		}
 	}
@@ -540,6 +540,32 @@ func TestAStandardWorkspaceIsNeverSent(t *testing.T) {
 		t.Fatalf("blobs %v", n)
 	}
 	mustRead(t, a, "one")
+}
+
+// A store that ignores the conditions of a write, or gives every object one ETag,
+// is refused before anything of the workspace is sent.
+//
+// spec: SPO-Xstate-PRE-005
+func TestAStoreWithoutConditionalWritesIsRefused(t *testing.T) {
+	for name, set := range map[string]func(*s3stand.Bucket){
+		"ignores conditions": func(b *s3stand.Bucket) { b.IgnoreConditional = true },
+		"one ETag for all":   func(b *s3stand.Bucket) { b.ConstantETag = true },
+	} {
+		w := newWorld(t)
+		w.srv.Do(func() { set(w.bkt) })
+		a := w.computer("desk")
+		cfg := a.config(nil)
+		put(t, cfg, "in.spo", sealed(wsID, "hardware", 1, "one"))
+		f, _ := files{}.Facts(cfg.Scratch.Path("in.spo"))
+		if err := workstate.At(a.place, cfg.Scratch).Install(ctxT(t), "in.spo", f); err == nil || !strings.Contains(err.Error(), "cannot hold a workspace") {
+			t.Errorf("%s: %v", name, err)
+		}
+		for _, r := range w.srv.Records() {
+			if r.Op == s3stand.OpPut && !strings.HasPrefix(r.Key, "stake/selftest/") {
+				t.Errorf("%s: a put of %s", name, r.Key)
+			}
+		}
+	}
 }
 
 type retireFunc func() error

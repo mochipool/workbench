@@ -46,6 +46,8 @@ type Client interface {
 type Objects interface {
 	ports.ObjectWriter
 	Get(ctx context.Context, name string) (io.ReadCloser, error)
+	// CheckConditionalWrites fails for a store that does not honour them.
+	CheckConditionalWrites(ctx context.Context) error
 }
 
 // Config is one prefix of one bucket.
@@ -228,7 +230,11 @@ func (p *Place) Peek(ctx context.Context, workspace string) (stateport.Occupant,
 	return h, true, nil
 }
 
-// Prepare implements stateport.Leases.
+// Prepare implements stateport.Leases. The store is tried first: one that ignores
+// a condition would let two writers overwrite each other.
 func (p *Place) Prepare(ctx context.Context, workspace string) error {
+	if err := p.c.Objects.CheckConditionalWrites(ctx); err != nil {
+		return fmt.Errorf("this location cannot hold a workspace: %w", err)
+	}
 	return objlease.Init(ctx, p.c.Client, p.leaseKey(), workspace)
 }

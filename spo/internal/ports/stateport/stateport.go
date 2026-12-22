@@ -75,7 +75,9 @@ type Occupant struct {
 type Leases interface {
 	Lease(workspace, device string) (WriterLease, error)
 	Peek(ctx context.Context, workspace string) (h Occupant, found bool, err error)
-	// Prepare writes the first, released record when there is none.
+	// Prepare checks that the place keeps the promises of States (a conditional
+	// change is refused when the condition does not hold), then writes the first,
+	// released record when there is none.
 	Prepare(ctx context.Context, workspace string) error
 }
 

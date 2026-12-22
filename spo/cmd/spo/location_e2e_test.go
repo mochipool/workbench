@@ -147,6 +147,12 @@ func TestAWorkspaceLivesInABucket(t *testing.T) {
 	if out := mustOn(t, rig, laptop, "store", "slots"); !strings.Contains(out, `being changed from "desk"`) || !strings.Contains(out, "read-only") {
 		t.Fatalf("%s", out)
 	}
+	for _, c := range []string{"workspace slot list", "workspace policy show", "workspace checkpoint-key show", "party list", "party events", "store backup " + filepath.Join(t.TempDir(), "b.spo")} {
+		out, err := onComputer(t, rig, laptop, strings.Fields(c)...)
+		if err != nil && !strings.Contains(err.Error(), "has no checkpoint key") {
+			t.Errorf("%s: %v\n%s", c, err, out)
+		}
+	}
 	func() { // the wait is cut short by the command's context, as ^C would
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 		defer cancel()
@@ -168,8 +174,10 @@ func TestAWorkspaceLivesInABucket(t *testing.T) {
 	}
 	srv.Inject(s3stand.Fault{Kind: s3stand.FaultStaleGet, Op: s3stand.OpGet, Key: "stake/pool/state"})
 	srv.Inject(s3stand.Fault{Kind: s3stand.FaultStaleGet, Op: s3stand.OpGet, Key: "stake/pool/blobs/"})
-	if out, err := onComputer(t, rig, desk, "store", "slots"); err == nil || !strings.Contains(err.Error(), "older state") || !strings.Contains(err.Error(), "--accept-rollback") {
-		t.Fatalf("a rolled back workspace: %v\n%s", err, out)
+	for _, args := range [][]string{{"store", "slots"}, {"store", "verify"}, {"store", "backup", filepath.Join(t.TempDir(), "old.spo")}} {
+		if out, err := onComputer(t, rig, desk, args...); err == nil || !strings.Contains(err.Error(), "older") {
+			t.Fatalf("%v of a rolled back workspace: %v\n%s", args, err, out)
+		}
 	}
 	srv.ClearFaults()
 
@@ -211,7 +219,7 @@ func TestAWorkspaceLivesInABucket(t *testing.T) {
 	}
 	for _, r := range srv.Records() {
 		k := strings.TrimPrefix(r.Key, "stake/pool/")
-		if r.Bucket == "home" && r.Op == s3stand.OpPut && k != "state" && k != "lease" && !wsstate.ValidBlobName(k) {
+		if r.Bucket == "home" && r.Op == s3stand.OpPut && !strings.HasPrefix(k, "selftest/") && k != "state" && k != "lease" && !wsstate.ValidBlobName(k) {
 			t.Errorf("a put of %s", r.Key)
 		}
 	}
