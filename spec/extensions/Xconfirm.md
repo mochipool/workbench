@@ -35,6 +35,7 @@ Terms: a **provider** is a configured chain source (Koios, Ogmios, the node sock
 - **SPO-Xconfirm-INV-006** The node cannot prove absence from outputs: an output that was spent after the transaction was included is not in the UTxO set, so no unspent output looks the same as never included. The node reader therefore returns not seen only from an unspent input of the transaction (a transaction in a block has spent all its inputs) and never from outputs; a transaction with collateral is not judged this way, because one that failed phase 2 is in a block with its inputs unspent.
 
 - **SPO-Xconfirm-INV-007** The id a wait asks about is computed from the bytes that were submitted, never taken from the provider's answer. A provider's answer that differs is an error naming both ids, and the submission is not waited for: no confirmed or expired statement is made about it. A submission whose id cannot be computed here is reported the same way. `offline execute` refuses the same mismatch as the other submitting commands, before it changes the queue.
+- **SPO-Xconfirm-INV-101** The Ogmios adapter checks the endpoint's network once, before its first read. A read that waits for another read's check honours its own cancellation and deadline, and reports the network as unknown; a check that failed is not kept.
 
 ## Outputs and exit codes
 

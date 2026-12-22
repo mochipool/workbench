@@ -1036,3 +1036,37 @@ func TestEvaluateTx(t *testing.T) {
 		}
 	}
 }
+
+// Review R10: a caller who waits for another's first network check is not held
+// past his own cancellation.
+//
+// spec: SPO-Xconfirm-INV-101
+func TestReviewWaitingForTheNetworkCheckCanBeCancelled(t *testing.T) {
+	r := newRig(t)
+	arrived, release := make(chan struct{}), make(chan struct{})
+	r.set(mGenesis, answer{fn: func(w http.ResponseWriter, _ *http.Request) {
+		close(arrived)
+		<-release
+		w.WriteHeader(http.StatusInternalServerError)
+	}})
+	c := r.client(func(cfg *Config) { cfg.Timeout = 30 * time.Second })
+	first, cancelFirst := context.WithCancel(context.Background())
+	firstDone := make(chan error, 1)
+	go func() { _, err := c.checkNetwork(first); firstDone <- err }()
+	<-arrived
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	waited := make(chan error, 1)
+	go func() { _, err := c.checkNetwork(ctx); waited <- err }()
+	select {
+	case err := <-waited:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the waiting caller was not released by its own deadline")
+	}
+	cancelFirst()
+	<-firstDone
+	close(release)
+}
