@@ -12,6 +12,8 @@ Run it with `nix run --accept-flake-config .#spo -- <args>`. The packaged binary
 spo [-C DIR] [--passphrase-fd N] [--accept-rollback] COMMAND ...
 ```
 
+With no command, `spo` opens the [terminal UI](./spo-tui.md) when a person is at a terminal. Otherwise it prints its help.
+
 ## Global options
 
 | Option | Meaning |
