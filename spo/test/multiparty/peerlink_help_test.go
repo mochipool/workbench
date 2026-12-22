@@ -1,21 +1,25 @@
 package multiparty
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"testing"
 )
 
 func sprint(v any) string { return fmt.Sprintf("%+v", v) }
-func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
 
-// cardOf is the sealed part of a card file, as its text.
-func cardOf(t *testing.T, file []byte) string {
+// boundTo is the document of a card file around another envelope, in the first form
+// of a card file, which signs nothing of its own: what is refused is refused for
+// what the envelope says.
+func boundTo(t *testing.T, file, env []byte) []byte {
 	t.Helper()
-	var f struct{ Card []byte }
+	var f struct{ Identity []byte }
 	if err := json.Unmarshal(file, &f); err != nil {
 		t.Fatal(err)
 	}
-	return b64(f.Card)
+	out, err := json.Marshal(map[string]any{"spoLinkCard": 1, "identity": f.Identity, "card": env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
