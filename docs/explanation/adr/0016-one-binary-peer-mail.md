@@ -197,7 +197,7 @@ An ada handle is looked up in both directions where the directory allows: the ha
 * *Leftover copies* are deleted only by a computer that knew the workspace before, only from generations before the claim it found, and only after 7 days.
 * *Conditional writes* are tried at a move, at an attach, before a session starts and at every claim.
 * *A signed checkpoint* (issue #21, `store checkpoint`) beside the state: every computer refuses a state that does not contain it, and a new one can ask for it with the pin of the key (ADR 0012, notes of stage 5).
-* *Not built.* Object Lock or a second store as a witness of freshness; a cache for work without a connection; `init` and `store restore` straight into a bucket; more than one writer. Confirmed on MinIO, SeaweedFS and LocalStack ([real-service tests](../../development/real-service-tests.md)); not on AWS, R2 or GCS (issue #13).
+* *Not built.* Object Lock or a second store as a witness of freshness; a cache for work without a connection; `init` and `store restore` straight into a bucket; more than one writer. Confirmed on SeaweedFS and LocalStack ([real-service tests](../../development/real-service-tests.md)); not on AWS, R2 or GCS (issue #13).
 
 ### 7. Chain access: Demeter replaces Blockfrost
 

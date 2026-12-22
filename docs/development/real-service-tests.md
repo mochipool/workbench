@@ -57,8 +57,32 @@ SPO_TEST_S3_ENDPOINT=http://127.0.0.1:8333 SPO_TEST_S3_ACCESS_KEY=weedkey SPO_TE
 go test -p 1 -count=1 -v -timeout 60m -run TestRealS3 ./internal/adapters/objstore/... ./internal/adapters/objlease/ ./cmd/spo/
 ```
 
-**LocalStack:** `docker run -d -e SERVICES=s3,sts -p 127.0.0.1:4566:4566 localstack/localstack:4`, then the same command with the endpoint `http://127.0.0.1:4566` and the key pair `test`, `test`.
+**LocalStack:** `docker run -d -e SERVICES=s3,sts -p 127.0.0.1:4566:4566 localstack/localstack@sha256:3ebc37595918b8accb852f8048fef2aff047d465167edd655528065b07bc364a` (4.14.0), then the same command with the endpoint `http://127.0.0.1:4566` and the key pair `test`, `test`.
 
 ### Results, 2026-12-22
 
-@@TABLE@@
+Run by hand on one machine, all servers on loopback, with the code of that day.
+
+| | SeaweedFS 4.59 (release binary) | LocalStack 4.14.0 (image) | Garage 2.1.0 (image) |
+| --- | --- | --- | --- |
+| Conditional writes | Honoured | Honoured | **Ignored**: `If-None-Match` and `If-Match` answer 200 |
+| Client (`TestRealS3Client`) | Pass | Pass | Fails, as it must |
+| 16 writers, 150 rounds of creates and 150 of overwrites | One winner each; the others get 412 `PreconditionFailed` | The same | Two or more winners in every round |
+| Versions and Object Lock | Pass | Pass | No Object Lock (501) |
+| Lease: 8 processes, 1600 turns, lost answers, 3 holders killed | Pass; a killed holder is passed over after 10.1 s (term and margin: 8 s) | Pass; the same | Fails with two holders, as it must |
+| Backup sink, and backup and restore by the program | Pass | Pass | Not run: no Object Lock |
+| Workspace: move, attach, checkpoint, verify, rollback by the store, back home | Pass | Pass | `store move` refuses it and says why; the workspace is unharmed |
+| Turns: a session and four writers in processes of their own, then a killed session | Pass | Pass | Not run |
+
+What differs, and what the servers do not support:
+
+* No server answered 409 `ConditionalRequestConflict`; only the stand-in has.
+* SeaweedFS does not check the region of a signature. In this setup it gives out no session token (its STS answers 403), so the token the tests sent meant nothing to it.
+* LocalStack checks no signature, no clock, no region and no body hash. It says nothing about whether our requests are signed correctly; SeaweedFS and Garage do.
+* Garage has no STS. It answers a wrong region with 400 `AuthorizationHeaderMalformed` and a wrong body hash with 400 `InvalidDigest`.
+* Virtual-host addressing passed on SeaweedFS and Garage and was not tried on LocalStack.
+* Neither `spo` nor its sink deletes a backup; the bucket's lifecycle does, once the retention ends. The backup test checks that the credential that wrote a backup cannot delete it.
+
+**MinIO: no result is claimed.** Docker Hub has no `minio/minio` image any more, and this project does not build other people's servers from source. Before that rule, one build of RELEASE.2025-10-15T17-29-55Z was tried and thrown away; the final code has not run on it and CI does not. Two behaviours seen there are kept as modes of the stand-in `spo/test/s3stand`, so the default suite covers them: it hangs up after a 412 without `Connection: close` (`CloseAfterRefusal`), and its version listing gives a delete marker an empty ETag and ends the key marker with a hint to its cache (`MinIOVersions`).
+
+These runs found four faults, all fixed with tests in the default suite: S3R-1 to S3R-4 in the [concerns register](./go-reference-implementation-concerns.md#object-store-lease-adr-0015-work-package-6).

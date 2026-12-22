@@ -305,7 +305,7 @@ func code(body []byte) string {
 }
 
 // assumeRole asks a server on this computer for a short-lived set, in the way that
-// MinIO and LocalStack offer it.
+// LocalStack offers it.
 func (s *Server) assumeRole() error {
 	form := url.Values{"Action": {"AssumeRole"}, "Version": {"2011-06-15"}, "DurationSeconds": {"3600"},
 		"RoleArn": {"arn:aws:iam::000000000000:role/spo-test"}, "RoleSessionName": {"spo-test"}}.Encode()
