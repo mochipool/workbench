@@ -298,7 +298,11 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 		fmt.Fprintf(w, "  fee          (fixed in the transaction; shown when it was built)\n")
 	}
 	if s.TTL > 0 {
-		fmt.Fprintf(w, "  valid until  slot %d\n", s.TTL)
+		end := fmt.Sprintf("slot %d", s.TTL)
+		if !s.ValidUntil.IsZero() {
+			end = validText(s.TTL, s.ValidUntil, s.ValidUntil.Add(-s.ValidFor))
+		}
+		fmt.Fprintf(w, "  valid until  %s\n", end)
 	}
 	for _, m := range s.Message {
 		fmt.Fprintf(w, "  message      %s\n", shown(m))

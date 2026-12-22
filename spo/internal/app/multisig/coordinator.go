@@ -394,7 +394,7 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 				}
 				cs.Slots[i] = slotState{LastRequest: hexMsg(mid), RequestedAt: now.Unix(), Expires: expires.Unix(), To: hexFP(p.Fingerprint)}
 				items = append(items, OutItem{ID: hexMsg(mid), To: hexFP(p.Fingerprint), Type: string(party.TypeSigningRequest),
-					Collection: hexColl(id), Slot: i, Expires: expires.Unix(), Envelope: env, ColdKey: coldSlots[s.Name]})
+					Collection: hexColl(id), Slot: i, Expires: expires.Unix(), TTL: l.coll.TTL, Envelope: env, ColdKey: coldSlots[s.Name]})
 				ev := eventOf(now, "request-sealed", hexColl(id), i, l.coll.Body.ID)
 				ev.Peer, ev.Detail = p.Fingerprint.String(), hexMsg(mid)
 				if err := appendEvent(w, ev); err != nil {

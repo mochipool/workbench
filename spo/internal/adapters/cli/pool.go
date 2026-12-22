@@ -43,6 +43,7 @@ type poolFlags struct {
 	singleSource    bool
 	allowPending    bool
 	typ             string
+	validFor        string
 }
 
 // hint adds to a refusal the flag that would let the operator go on, and
@@ -224,7 +225,7 @@ func (a *app) poolMetadataCommand() *cobra.Command {
 func (a *app) poolRegisterCommand() *cobra.Command {
 	var f poolFlags
 	cmd := &cobra.Command{
-		Use:   "register <pool> <payer> [--type REG|REREG] [--allow-unverified] [--single-source] [--allow-pending] [--message TEXT]...",
+		Use:   "register <pool> <payer> [--type REG|REREG] [--allow-unverified] [--single-source] [--allow-pending] [--valid-for 3d] [--message TEXT]...",
 		Short: "Register or update a pool: one transaction, signed by the cold key, the payer and every owner",
 		Long: `Build the registration transaction (the pool certificate and the owners'
 delegation certificates), collect one witness per signer, and send or queue it.
@@ -248,8 +249,14 @@ The type is decided from the chain when it can say, else from the descriptor
 witness collection stays open, a witness transfer file is written for each open
 slot, and the command exits 0 saying how many signatures it waits for. Import
 each signed file with: spo pool witness import <pool> <file>, then run this
-command again. A stored collection is final: --type and --message are refused
-while it is open.
+command again. A stored collection is final: --type, --message and --valid-for are
+refused while it is open.
+
+--valid-for says how long the signatures may be collected and the transaction sent
+(36h, 3d, at most 7d, which is also how long a signing request lives). Without it
+the transaction is valid for 100 000 slots, about 27 hours, as upstream's is. The
+summary, the signer's review and spo outbox show the end as a slot and as a time.
+Nothing else may be paid from <payer> while you wait.
 
 The registration record (regEpoch, regSubmitted) in the pool descriptor is written
 when the transaction is confirmed in a block, not when it is accepted: it waits as
@@ -279,6 +286,10 @@ pool witness status say so.`,
 					// Tickers stays nil in every mode: the lookup is not built (hazard H6).
 					NetworkID: env.NetworkID, AllowUnverified: f.allowUnverified, AllowPending: f.allowPending, Parties: partyRegistryOf(env),
 				}
+				uc.Genesis = env.Genesis
+				if uc.ValidFor, err = parseValidFor(f.validFor); err != nil {
+					return err
+				}
 				uc.CrossCheck = env.PoolCross
 				if f.singleSource {
 					uc.Sources = poolops.SingleSourceAcknowledged
@@ -296,6 +307,7 @@ pool witness status say so.`,
 	fl.StringVar(&f.typ, "type", "", "force the registration type: REG (first registration, pays the deposit) or REREG (re-registration)")
 	fl.StringArrayVar(&f.messages, "message", nil, "CIP-20 message line, at most 64 bytes (repeatable)")
 	f.extra.add(cmd, &f.messages, extraCert)
+	fl.StringVar(&f.validFor, "valid-for", "", "how long the transaction is valid, for example 36h or 3d, at most 7d (default: 100000 slots, about 27h)")
 	fl.BoolVar(&f.yes, "yes", false, "not accepted: this command is always asked")
 	fl.BoolVar(&f.allowUnverified, "allow-unverified", false, "go on when the chain could not say whether the pool is registered: the type then comes from the descriptor. A wrong type only makes the ledger reject the transaction. The summary lists every check that was skipped")
 	fl.BoolVar(&f.singleSource, "single-source", false, "accept a registration state that rests on ONE chain source. A false answer decides wrongly between registration and re-registration. The summary says so")
@@ -325,6 +337,9 @@ func (a *app) reportRegister(ctx context.Context, s *session, env *Env, wo WireO
 			labelerOf(env).describe(ctx, s.Store, slots)
 		}
 		fmt.Fprintf(w, "\nWitness collection %d (%s) is open: waiting for %d signature(s).\n", res.CollectionID, res.Type, len(res.Missing))
+		if res.TTL != 0 && env.Clock != nil {
+			fmt.Fprintf(w, "  valid until %s\n", validText(res.TTL, env.slotTime(ctx, res.TTL), env.Clock.Now()))
+		}
 		for _, sl := range slots {
 			fmt.Fprintf(w, "  open slot  %-28s %-10s %s\n", sl.name, sl.role, sl.holder)
 		}
@@ -427,7 +442,7 @@ a witness is replaced only with --overwrite.`,
 		Short: "Show the open witness collection: state, expiry and which slots are signed",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			spec := envSpec{flags: &sf, config: true, needs: []Need{CapTxID}}
+			spec := envSpec{flags: &sf, config: true, needs: []Need{CapTxID, CapClock}}
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, _ WireOptions) error {
 				name, err := poolArg(args[0])
 				if err != nil {
@@ -463,7 +478,8 @@ a witness is replaced only with --overwrite.`,
 				fmt.Fprintf(w, "  collection   %d (%s)\n", coll.ID, coll.Type)
 				fmt.Fprintf(w, "  body hash    %s\n", coll.Body.ID)
 				fmt.Fprintf(w, "  paid by      %s\n", coll.PayName)
-				fmt.Fprintf(w, "  valid until  slot %d\n", coll.TTL)
+				at := env.slotTime(ctx, coll.TTL)
+				fmt.Fprintf(w, "  valid until  %s\n", validText(coll.TTL, at, env.Clock.Now()))
 				if tipWhy != "" {
 					fmt.Fprintf(w, "  current slot unknown (%s): expiry cannot be judged\n", tipWhy)
 				} else {

@@ -1017,7 +1017,7 @@ func (s Signer) Pending(ctx context.Context) ([]PendingRequest, error) {
 			if q.claimable(s.Clock.Now(), s.gateTimeout()) && q.Expires >= s.Clock.Now().Unix() && q.Closed == "" {
 				id, _ := msgOfHex(q.ID)
 				out = append(out, PendingRequest{ID: id, From: q.FromName, Collection: q.Collection, Slot: q.Slot, Role: custody.Role(q.Role), Via: q.Via,
-					Expires: time.Unix(q.Expires, 0).UTC(), Unchecked: q.Unchecked, UncheckedWhy: q.UncheckedWhy})
+					Expires: time.Unix(q.Expires, 0).UTC(), TTL: q.TTL, Unchecked: q.Unchecked, UncheckedWhy: q.UncheckedWhy})
 			}
 		}
 		return err
@@ -1065,6 +1065,8 @@ type PendingRequest struct {
 	Role       custody.Role
 	Via        string
 	Expires    time.Time
+	// TTL is the slot its transaction is valid until.
+	TTL uint64
 	// Unchecked: it arrived, and this signer's chain view could not check it yet;
 	// UncheckedWhy is what the provider said (untrusted text).
 	Unchecked    bool
@@ -1099,6 +1101,9 @@ type Review struct {
 	// TotalOutput is the lovelace of all outputs of the body, own or not:
 	// Flow.NetLovelace is what leaves this signer.
 	TotalOutput uint64
+	// ValidUntil is when the body's TTL slot starts, zero when it has none or this
+	// signer has no genesis. At is when the review was made.
+	ValidUntil, At time.Time
 	// ClaimedPurpose is what the coordinator says the transaction is for.
 	ClaimedPurpose string
 
@@ -1264,6 +1269,12 @@ func (s Signer) ReviewRequest(ctx context.Context, id party.MessageID) (Review, 
 	rv := Review{RequestID: id, BodyHash: hash, Role: custody.Role(q.Role), Coordinator: q.FromName, Via: q.Via, View: view, Flow: flow, Aux: aux,
 		TotalOutput: view.TotalOutput(), ClaimedPurpose: q.Purpose, token: &reviewToken{id: id, hash: hash, flow: flow.Digest()}}
 	copy(rv.KeyHash[:], kh)
+	rv.At = now
+	if view.TTL != nil {
+		if at, err := s.Chain.SlotTime(ctx, *view.TTL); err == nil {
+			rv.ValidUntil = at
+		}
+	}
 	err = s.Store.Update(ctx, func(w ports.NamedWriter) error {
 		st, err := readSigner(w)
 		if err != nil {

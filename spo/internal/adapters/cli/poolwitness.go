@@ -162,13 +162,13 @@ func (a *app) witnessInfoCommand() *cobra.Command {
 		Short: "Report the witness collection of a pool: state, window and which slots are signed",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			spec := envSpec{flags: &cf, config: true, needs: []Need{CapGenesis, CapTip, CapTxID}}
+			spec := envSpec{flags: &cf, config: true, needs: []Need{CapGenesis, CapTip, CapTxID, CapClock}}
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, _ WireOptions) error {
 				res, err := poolops.WitnessInfo{Store: s.Store, Tip: env.Tip, TxIDs: env.TxIDs}.Run(ctx, args[0])
 				w := a.d.Out
 				if res.Present {
-					fmt.Fprintf(w, "Witness collection %d (%s) for %s\n  paid by      %s\n  valid until  slot %d (now slot %d)\n  state        %s\n",
-						res.ID, res.Type, res.Ticker, res.PayName, res.TTL, res.Tip, res.State)
+					fmt.Fprintf(w, "Witness collection %d (%s) for %s\n  paid by      %s\n  valid until  %s (now slot %d)\n  state        %s\n",
+						res.ID, res.Type, res.Ticker, res.PayName, validText(res.TTL, env.slotTime(ctx, res.TTL), env.Clock.Now()), res.Tip, res.State)
 					if res.MetadataFiles != "" {
 						fmt.Fprintf(w, "  metadata     %s\n", res.MetadataFiles)
 					}

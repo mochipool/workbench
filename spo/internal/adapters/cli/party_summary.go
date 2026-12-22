@@ -362,7 +362,7 @@ func buildSummary(rv multisig.Review, firstTime bool, o summaryOpts) summary {
 
 	ttl := "ttl none (valid with no upper limit)"
 	if v.TTL != nil {
-		ttl = fmt.Sprintf("ttl slot %d", *v.TTL)
+		ttl = "valid until " + validText(*v.TTL, rv.ValidUntil, rv.At)
 	}
 	add("fee  ", "     ", adaText(v.Fee)+"; "+ttl)
 	if rv.Aux != nil {

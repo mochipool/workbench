@@ -107,6 +107,9 @@ func printReviewSections(w io.Writer, rv multisig.Review, full bool) (folded int
 	fmt.Fprintf(w, "  from          %s (an enrolled coordinator)\n", safeText(rv.Coordinator))
 	fmt.Fprintf(w, "  asks for      the %s key with hash %x\n", rv.Role, rv.KeyHash[:])
 	fmt.Fprintf(w, "  body hash     %x\n", rv.BodyHash[:])
+	if rv.View.TTL != nil {
+		fmt.Fprintf(w, "  valid until   %s\n", validText(*rv.View.TTL, rv.ValidUntil, rv.At))
+	}
 	fmt.Fprintf(w, "  the coordinator says this is for (its claim only; nothing below comes from it): %s\n\n", clip(safeText(rv.ClaimedPurpose), full))
 
 	fl := rv.Flow
@@ -488,8 +491,8 @@ not listed: it is in spo party events.`,
 					fmt.Fprintln(w, "No request is waiting for you.")
 				}
 				for _, p := range pending {
-					fmt.Fprintf(w, "%x  from %s  %s key  collection %.8s slot %d  arrived by %s  expires %s\n", p.ID[:], safeText(p.From), p.Role,
-						p.Collection, p.Slot, p.Via, p.Expires.UTC().Format("2006-01-02 15:04 MST"))
+					fmt.Fprintf(w, "%x  from %s  %s key  collection %.8s slot %d  arrived by %s  valid until %s\n", p.ID[:], safeText(p.From), p.Role,
+						p.Collection, p.Slot, p.Via, validText(p.TTL, p.Expires, r.env.Clock.Now()))
 					if p.Unchecked {
 						fmt.Fprintf(w, "    %s: your chain provider gave no answer (%s). It is kept, and reviewing it checks it again\n", uncheckedText, safeText(p.UncheckedWhy))
 					}

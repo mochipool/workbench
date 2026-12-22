@@ -247,7 +247,7 @@ func (r *partyRun) waitingForYou(ctx context.Context) ([]string, error) {
 		if q.Unchecked {
 			state = " (" + uncheckedText + ": your chain provider gave no answer; reviewing it checks it again)"
 		}
-		out = append(out, fmt.Sprintf("signing request %.4x from %s, %s key, until %s%s: spo party review %.4x", q.ID[:], safePlain(q.From), q.Role, mail.Clock(q.Expires), state, q.ID[:]))
+		out = append(out, fmt.Sprintf("signing request %.4x from %s, %s key, valid until %s%s: spo party review %.4x", q.ID[:], safePlain(q.From), q.Role, validText(q.TTL, q.Expires, r.env.Clock.Now()), state, q.ID[:]))
 	}
 	rots, err := node.PendingRotations(ctx)
 	if err != nil {
@@ -439,6 +439,9 @@ func (a *app) outboxList(waiting *bool) func(*cobra.Command, []string) error {
 				if !st.Done() {
 					exp := time.Unix(it.Expires, 0)
 					fmt.Fprintf(w, ", expires %s (%s)", mail.Clock(exp), mail.Left(exp, now))
+					if it.TTL != 0 {
+						fmt.Fprintf(w, "; its transaction is valid until slot %d", it.TTL)
+					}
 				}
 				fmt.Fprintf(w, "\n    %s\n", itemStatus(it, names, routes, now))
 				if rf := it.Refused; rf != nil && !st.Done() {

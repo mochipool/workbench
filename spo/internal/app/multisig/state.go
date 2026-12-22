@@ -143,7 +143,9 @@ type OutItem struct {
 	Collection string `json:"collection,omitempty"`
 	Slot       int    `json:"slot,omitempty"`
 	Expires    int64  `json:"expires"`
-	Envelope   []byte `json:"envelope"`
+	// TTL is the slot a signing request's transaction is valid until.
+	TTL      uint64 `json:"ttl,omitempty"`
+	Envelope []byte `json:"envelope"`
 	// Sent: handed to a transport. Delivered: done, nothing more to send.
 	// Over a file the two go together; over a network an item is Sent and
 	// not Delivered until the answer it asks for arrives (SPO-Xparty-INV-017).

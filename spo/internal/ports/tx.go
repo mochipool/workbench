@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
@@ -20,9 +21,13 @@ type TxSummary struct {
 	Outputs     []txbuild.Output
 	Fee         chain.Lovelace
 	TTL         uint64
-	Message     []string
-	Size        int // estimated signed size in bytes
-	TxID        chain.TxID
+	// ValidUntil is when the TTL slot starts and ValidFor what is left of it, both
+	// zero when the use case does not say (SPO-Xparty-OUT-201).
+	ValidUntil time.Time
+	ValidFor   time.Duration
+	Message    []string
+	Size       int // estimated signed size in bytes
+	TxID       chain.TxID
 	// Route says where the transaction goes: "submit" or "queue".
 	Route string
 

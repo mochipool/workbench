@@ -86,7 +86,7 @@ The tests are in `spo/cmd/spo/journeys_e2e_test.go`.
 * They never come: `expired at T: it was not delivered to bob, and it is not sent any more`. A session that is open says it, and the next one you open counts it.
 * The line broke halfway: `did not acknowledge it`. It is sent again, and a repeat does nothing.
 
-**Not yet:** a pool registration that waits longer than about 27 hours. That is how long its transaction is valid, and nothing changes it.
+A pool registration waits as long as its transaction is valid: about 27 hours, or what you gave `pool register --valid-for`, at most 7 days. Until it is sent, pay nothing else from the paying address.
 
 **Test:** `TestJourney05PeerOffline`
 

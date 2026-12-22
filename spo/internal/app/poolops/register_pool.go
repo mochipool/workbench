@@ -25,11 +25,20 @@ import (
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
+// MinValidFor and MaxValidFor bound RegisterPool.ValidFor. The upper one is what a
+// signing request may live (SPO-Xparty-INV-009).
+const (
+	MinValidFor = 10 * time.Minute
+	MaxValidFor = party.MaxRequestLifetime
+)
+
 // Refusals of RegisterPool.
 var (
+	// ErrValidFor: the wished validity is out of range.
+	ErrValidFor = errors.New("a transaction whose signatures are collected is valid for 10 minutes to 7 days")
 	// ErrCollectionOpen: a type or a message was given while a witness
 	// collection is open; they are fixed by the stored body (SPO-05c-PRE-003).
-	ErrCollectionOpen = errors.New("a witness collection is open: the type and the message are fixed by its stored transaction; discard the collection to change them")
+	ErrCollectionOpen = errors.New("a witness collection is open: the type, the message and the end of its validity are fixed by its stored transaction; discard the collection to change them (spo pool witness clear POOL)")
 	// ErrCollectionExpired: the stored collection's TTL is below the tip
 	// (SPO-05c-INV-008).
 	ErrCollectionExpired = errors.New("the witness collection has expired: discard it and register again")
@@ -110,6 +119,11 @@ type RegisterPool struct {
 
 	NetworkID uint8
 	DefTTL    uint64
+	// ValidFor is how long the transaction may be collected and sent, at most
+	// MaxValidFor; zero means DefTTL. Genesis turns it into slots and gives the time
+	// of the last one; nil shows the slot alone.
+	ValidFor  time.Duration
+	Genesis   ports.GenesisReader
 	Selection txbuild.SelectionStrategy
 	// AllowUnverified goes on from the descriptor when the chain could not
 	// say whether the pool is registered; the result lists it.
@@ -211,6 +225,9 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 	if err != nil {
 		return RegisterResult{}, err
 	}
+	if uc.ValidFor != 0 && (uc.ValidFor < MinValidFor || uc.ValidFor > MaxValidFor) {
+		return RegisterResult{}, fmt.Errorf("%w, not %s", ErrValidFor, uc.ValidFor)
+	}
 	name, err := poolName(req.Pool)
 	if err != nil {
 		return RegisterResult{}, err
@@ -255,7 +272,7 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 	}
 
 	if in.coll != nil {
-		if req.Type != "" || len(req.Message) > 0 || req.Extras != nil {
+		if req.Type != "" || len(req.Message) > 0 || req.Extras != nil || uc.ValidFor != 0 {
 			return RegisterResult{}, ErrCollectionOpen
 		}
 		coll := *in.coll
@@ -300,7 +317,13 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 			// spec: SPO-Xparty-OUT-008
 			res.Unchecked = append(res.Unchecked, "whether the stake address of every owner is registered on the chain: the ledger refuses the whole transaction when one is not (each owner: spo stake status NAME, then spo stake register NAME.staking PAYER)")
 		}
-		ttl, err := txbuild.TTL(tip, uc.DefTTL)
+		slots := uc.DefTTL
+		if uc.ValidFor != 0 {
+			if slots, err = uc.slotsIn(ctx, uc.ValidFor); err != nil {
+				return RegisterResult{}, err
+			}
+		}
+		ttl, err := txbuild.TTL(tip, slots)
 		if err != nil {
 			return RegisterResult{}, err
 		}
@@ -325,13 +348,13 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 				return RegisterResult{}, err
 			}
 		}
-		slots, err := uc.slots(draft, in)
+		wslots, err := uc.slots(draft, in)
 		if err != nil {
 			return RegisterResult{}, err
 		}
 		// SPO-05c-INV-007: the fee is estimated for 2 + owners witnesses.
 		witnesses := uint(2 + len(in.owners))
-		prep, err := uc.Pipeline.PreparePartial(draft, slots, witnesses, uc.AllowPending)
+		prep, err := uc.Pipeline.PreparePartial(draft, wslots, witnesses, uc.AllowPending)
 		if err != nil {
 			return RegisterResult{}, err
 		}
@@ -340,6 +363,8 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 		inp.Summary.Sources, inp.Summary.SingleSource, inp.Summary.Unchecked = res.Sources, res.SingleSource, res.Unchecked
 		inp.Summary.Source, inp.Summary.SourceAddr = in.payer.name, in.payer.addr
 		inp.Summary.Attachments = draft.AttachmentLines()
+		inp.Summary.ValidUntil, inp.Summary.ValidFor = uc.validity(ctx, ttl, tip)
+		inp.Summary.Notes = append(inp.Summary.Notes, waitNote(len(prep.Pending), inp.Summary.ValidFor)...)
 		inp.Summary.Deposit, err = draft.Deposits()
 		if err != nil {
 			return RegisterResult{}, err
@@ -359,6 +384,48 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 
 		return uc.open(ctx, in, inp, b, prep, typ, tip, ttl, &bs, res)
 	}
+}
+
+func (uc RegisterPool) slotsIn(ctx context.Context, d time.Duration) (uint64, error) {
+	if uc.Genesis == nil {
+		return 0, errors.New("the length of a slot is not known here (no genesis), so a validity time cannot be turned into a slot")
+	}
+	g, err := uc.Genesis.Genesis(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return g.SlotsIn(d)
+}
+
+// validity is when a slot starts and how long that is after the tip, zero where the
+// genesis cannot say.
+//
+// spec: SPO-Xparty-OUT-201
+func (uc RegisterPool) validity(ctx context.Context, ttl uint64, tip chain.Tip) (time.Time, time.Duration) {
+	if uc.Genesis == nil || ttl < tip.Slot {
+		return time.Time{}, 0
+	}
+	g, err := uc.Genesis.Genesis(ctx)
+	if err != nil || g.SlotLength <= 0 {
+		return time.Time{}, 0
+	}
+	at, err := g.SlotTime(ttl)
+	if err != nil {
+		return time.Time{}, 0
+	}
+	return at, time.Duration(ttl-tip.Slot) * g.SlotLength
+}
+
+// waitNote says, before anything is signed, what the wait for others means.
+func waitNote(open int, left time.Duration) []string {
+	if open == 0 {
+		return nil
+	}
+	out := []string{"leave the paying address alone until this is sent: the transaction spends all it holds, and another payment from it makes every signature worthless"}
+	if left > 0 && left < 48*time.Hour {
+		out = append(out, fmt.Sprintf("%d signature(s) come from elsewhere: they must arrive, and you must send the transaction, within %d h. More time: --valid-for 3d (at most 7d)", open, int(left/time.Hour)))
+	}
+	return out
 }
 
 // early plans the signatures against a draft that has the certificates but
@@ -475,6 +542,7 @@ func (uc RegisterPool) finish(ctx context.Context, in regInputs, inp txflow.Inpu
 	res.CollectionID = coll.ID
 	res.State = coll.State(tip.Slot)
 	res.Missing = coll.Missing()
+	res.TTL = coll.TTL
 	if res.State == pool.CollectionOpenIncomplete {
 		return res, nil
 	}
@@ -492,6 +560,7 @@ func (uc RegisterPool) finish(ctx context.Context, in regInputs, inp txflow.Inpu
 	}
 	sum := uc.summary(in, coll.Type, "submit", nil)
 	sum.Source, sum.SourceAddr = in.payer.name, in.payer.addr
+	sum.ValidUntil, sum.ValidFor = uc.validity(ctx, coll.TTL, tip)
 	sum.TxID, sum.TTL, sum.Route, sum.Deposit = coll.Body.ID, coll.TTL, uc.Pipeline.Route(), res.Deposit
 	sum.Sources, sum.SingleSource, sum.Unchecked = res.Sources, res.SingleSource, res.Unchecked
 	if spec != nil {

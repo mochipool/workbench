@@ -443,10 +443,11 @@ func coSigners(t *testing.T) (alice, bob *operator, k *chainFor) {
 	alice.publish()
 	// Koios cannot say "no such pool", so a first registration stops there once
 	alice.refused("--allow-unverified", alice.g("pool", "register", "quartz", "apay", "--allow-pending")...)
-	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--allow-unverified")...),
-		"NOT CHECKED  whether the stake address of every owner is registered",
+	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--allow-unverified", "--valid-for", "5d")...),
+		"(4 days left)", "leave the paying address alone", "NOT CHECKED  whether the stake address of every owner is registered",
 		"waiting for 1 signature(s)", `remote party "bob"`, "spo party request queue quartz")
-	mustHave(t, alice.do(alice.g("party", "request", "queue", "quartz", "--purpose", "register quartz")...), "1 request(s) sealed into the outbox")
+	mustHave(t, alice.do(alice.g("party", "request", "queue", "quartz", "--purpose", "register quartz")...), "1 request(s) sealed into the outbox", "The transaction is valid until slot ")
+	mustHave(t, alice.do("outbox"), "(4 days left); its transaction is valid until slot ")
 	return alice, bob, k
 }
 
@@ -466,7 +467,8 @@ func TestJourney04AskAndAnswer(t *testing.T) {
 		t.Fatal("the inbox names no request")
 	}
 	review := bob.do(bob.g("party", "review", m[1])...)
-	mustHave(t, review, "Whose money moves", "certificate  pool-registration", "NET", "(this key)", `"register quartz"`)
+	mustHave(t, bob.do("inbox"), "stake key, valid until slot ", "(4 days left)")
+	mustHave(t, review, "valid until   slot ", "(4 days left)", "Whose money moves", "certificate  pool-registration", "NET", "(this key)", `"register quartz"`)
 	if out, err := bob.try([]string{""}, bob.g("party", "approve", m[1])...); err != nil || !strings.Contains(out, "Not signed") {
 		t.Fatalf("the default answer: %v\n%s", err, out)
 	}

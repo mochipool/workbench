@@ -63,8 +63,8 @@ A message is only text. If one asks you to do something with a key, check it ove
 
 Before the first time, Alice needs the **public** half of Bob's stake key. Bob: `spo stake export-key bpay bpay.vkey`. Alice: `spo stake import-key bpay bpay.vkey`, and she reads the stake address it prints to Bob. In the pool descriptor the owner is `bpay:bob`: his account, a colon, and **the name she enrolled his device under**. With `bpay:external` there is nobody to send the request to.
 
-1. Alice: `spo pool register POOL PAYER --allow-pending` (and `--allow-unverified` for a first registration in light mode), then `spo party request queue POOL --purpose "register POOL"`.
-2. Bob sees `signing request ... from alice` in `spo inbox`. He runs `spo party review ID`, and then `spo party approve ID` or `spo party refuse ID`. In online mode he adds `--own-snapshot FILE`, his own view of the chain, to these and to `spo session`. Without any view of his own his device refuses every request that comes over the network, and Alice is **not** told. The same happens when his chain provider fails at that moment. His session says so; Alice sends it again with `spo party request queue POOL --renew`.
+1. Alice: `spo pool register POOL PAYER --allow-pending --valid-for 5d` (and `--allow-unverified` for a first registration in light mode), then `spo party request queue POOL --purpose "register POOL"`.
+2. Bob sees `signing request ... from alice` in `spo inbox`. He runs `spo party review ID`, and then `spo party approve ID` or `spo party refuse ID`. In online mode he adds `--own-snapshot FILE`, his own view of the chain, to these and to `spo session`. Without any view of his own his device refuses every request that comes over the network, and Alice is **not** told: his session says so, and Alice sends it again with `spo party request queue POOL --renew`. When only his chain provider fails at that moment nothing is lost: the request stays as `arrived, not yet checked`, on both screens, and is checked again.
 3. The answer goes back by itself. Alice's session says that the collection is complete, and she runs `spo pool register POOL PAYER` again to finish.
 
 ## 5. See what became of what you sent
@@ -74,13 +74,14 @@ Before the first time, Alice needs the **public** half of Bob's stake key. Bob: 
 | You read | It means |
 | --- | --- |
 | `delivered to bob's device at T` | Bob's device has it. It does not say that Bob read it. |
+| `arrived on bob's device, not yet checked: ...` | Bob has it, and his device could not look at the chain. It checks again by itself; ask nothing twice. |
 | `waiting: bob has not been online since T` | It goes at the next moment you are both online. |
 | `waiting: bob's device did not acknowledge it at T; it is sent again` | It may have arrived. A repeat does no harm. |
 | `waiting: held by hank's device for bob since T; no word yet that bob has it` | [A holder](#when-you-are-never-online-together) keeps a copy. It is not delivered yet. |
 | `expired at T: it was not delivered to bob, and it is not sent any more` | Queue it again if it still matters. |
 | `waiting for a file: ...` | It cannot go over the network. See the next section. |
 
-A signing request never waits longer than its transaction is valid. For a pool registration that is **about 27 hours**, so agree on a time. The upper limit is 7 days. Everything else waits at most 30 days.
+A signing request never waits longer than its transaction is valid. For a pool registration that is about 27 hours, or what you say with `--valid-for 5d`, at most 7 days. Until it is sent, pay nothing else from the paying address: the transaction spends all it holds. Everything else waits at most 30 days.
 
 ## When you are never online together
 

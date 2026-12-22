@@ -246,7 +246,7 @@ func (r *partyRun) deskInbox(ctx context.Context, l *liveDesk, names map[party.F
 		if q.Unchecked {
 			title += ", " + uncheckedText
 		}
-		out = append(out, uidesk.Item{ID: "request " + id, Kind: uidesk.Request, Peer: safePlain(q.From), Until: q.Expires, Unread: true,
+		out = append(out, uidesk.Item{ID: "request " + id, Kind: uidesk.Request, Peer: safePlain(q.From), Until: q.Expires, Slot: q.TTL, Unread: true,
 			Title: title,
 			Open:  *with("review", l.flags), Approve: with("approve", l.flags), Refuse: with("refuse", nil)})
 	}
@@ -326,7 +326,7 @@ func (r *partyRun) deskOutbox(ctx context.Context, names map[party.Fingerprint]s
 			x.Status += fmt.Sprintf(" (REFUSED by a %s transport at %s: %s)", rf.Via, mail.Clock(time.Unix(rf.At, 0)), safeText(cut(rf.Reason, 200)))
 		}
 		if x.Waiting {
-			x.Until = time.Unix(it.Expires, 0)
+			x.Until, x.Slot = time.Unix(it.Expires, 0), it.TTL
 			waiting = append(waiting, x)
 		} else {
 			done = append(done, x)

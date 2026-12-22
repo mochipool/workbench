@@ -186,10 +186,11 @@ $ spo pool metadata show quartz > quartz.json
 ## 10. Alice: build, sign your part, ask Bob
 
 ```console
-$ spo pool register quartz apay --allow-pending --allow-unverified
+$ spo pool register quartz apay --allow-pending --allow-unverified --valid-for 5d
 Pool registration: first registration (pays the pool deposit), before the witnesses are collected
   ...
   deposit      500.000000 ADA (500000000 lovelace) (paid)
+  valid until  slot 105577941, 2026-12-27 10:05 UTC (4 days left)
   signatures
     quartz.node                  pool-cold  this workspace
     apay                         payment    this workspace
@@ -199,14 +200,15 @@ Build this transaction and collect its witnesses? Nothing is signed or sent yet.
 Witness collection 1797922347 (PoolRegistration) is open: waiting for 1 signature(s).
 ```
 
-`--allow-pending`: Bob's signature may come later. `--allow-unverified`: Koios cannot say that a pool does *not* exist, so you say that this is a first registration.
+`--allow-pending`: Bob's signature may come later. `--allow-unverified`: Koios cannot say that a pool does *not* exist, so you say that this is a first registration. `--valid-for 5d`: how long you two have, at most 7 days; without it about 27 hours. Until the transaction is sent, pay nothing else from `apay`: it spends all that `apay` holds.
 
 ```console
 $ spo party request queue quartz --purpose "register quartz, as we agreed"
-1 request(s) sealed into the outbox.
+1 request(s) sealed into the outbox. ...
+The transaction is valid until slot 105577941, 2026-12-27 10:05 UTC (4 days left). ...
 ```
 
-Your session sends it. The transaction stays valid for a little more than a day (`spo outbox` shows how long), so do not start this on a Friday evening.
+Your session sends it, and `spo outbox` shows how long it still waits.
 
 ## 11. Bob: read, then sign
 
@@ -215,7 +217,7 @@ Your session said `request ... from alice is pending`.
 ```console
 $ spo inbox
 Waiting for your decision (1):
-  signing request 35160899 from alice, stake key, until 2026-12-23 10:11 UTC: spo party review 35160899
+  signing request 35160899 from alice, stake key, valid until slot 105577941, 2026-12-27 10:05 UTC (4 days left): spo party review 35160899
 $ spo party review 35160899
 Whose money moves (worked out here, from your own keys and your own view of the chain)
   ...

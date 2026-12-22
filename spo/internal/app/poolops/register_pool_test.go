@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
@@ -986,5 +987,64 @@ func TestRegistrationTypeRetiringPoolAcrossSources(t *testing.T) {
 		if c.diff != "" && (!errors.Is(err, ErrSourcesDisagree) || !strings.Contains(err.Error(), c.diff)) {
 			t.Errorf("%s: %v", c.name, err)
 		}
+	}
+}
+
+type slotGenesis struct{}
+
+func (slotGenesis) Genesis(context.Context) (chain.Genesis, error) {
+	return chain.Genesis{SystemStart: time.Date(2026, 11, 16, 11, 0, 0, 0, time.UTC), SlotLength: time.Second}, nil
+}
+
+// How long signatures may be collected is the operator's choice, at most the life
+// of a signing request, and every summary says when it ends.
+//
+// spec: SPO-Xparty-OUT-201
+func TestValidForSetsTheEndOfTheTransaction(t *testing.T) {
+	r := ready(t)
+	r.setOwnerWitness("external")
+	open := func(d time.Duration) (RegisterResult, error) {
+		return r.run(r.register(false, func(uc *RegisterPool) { uc.AllowPending, uc.ValidFor, uc.Genesis = true, d, slotGenesis{} }))
+	}
+	before := r.snapshot()
+	for _, d := range []time.Duration{time.Minute, 7*24*time.Hour + time.Second, -time.Hour} {
+		if _, err := open(d); !errors.Is(err, ErrValidFor) {
+			t.Errorf("%v: %v", d, err)
+		}
+	}
+	r.nothingChanged(before, "the refused validity")
+
+	res, err := open(5 * 24 * time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := r.collection(); c.TTL != 1000+5*86400 || res.TTL != c.TTL {
+		t.Errorf("the transaction is valid until slot %d, the result says %d", c.TTL, res.TTL)
+	}
+	sum := r.conf.got[len(r.conf.got)-1]
+	if want := (time.Date(2026, 11, 16, 11, 0, 0, 0, time.UTC)).Add((1000 + 5*86400) * time.Second); !sum.ValidUntil.Equal(want) || sum.ValidFor != 5*24*time.Hour {
+		t.Errorf("the summary says %v, %v", sum.ValidUntil, sum.ValidFor)
+	}
+	if !contains(sum.Notes, "leave the paying address alone") || contains(sum.Notes, "--valid-for") {
+		t.Errorf("notes: %q", sum.Notes)
+	}
+	// it is part of the stored body: nothing changes it afterwards
+	if _, err := open(6 * 24 * time.Hour); !errors.Is(err, ErrCollectionOpen) {
+		t.Errorf("%v", err)
+	}
+
+	// the default is upstream's, and says that it is short when others must sign
+	r2 := ready(t)
+	r2.setOwnerWitness("external")
+	if _, err := r2.run(r2.register(false, func(uc *RegisterPool) { uc.AllowPending, uc.Genesis = true, slotGenesis{} })); err != nil {
+		t.Fatal(err)
+	}
+	if sum := r2.conf.got[0]; !contains(sum.Notes, "within 27 h") || !contains(sum.Notes, "--valid-for") {
+		t.Errorf("notes: %q", sum.Notes)
+	}
+	// without a genesis the time cannot be turned into a slot, and nothing is guessed
+	r3 := ready(t)
+	if _, err := r3.run(r3.register(false, func(uc *RegisterPool) { uc.ValidFor = 24 * time.Hour })); err == nil || !strings.Contains(err.Error(), "no genesis") {
+		t.Errorf("%v", err)
 	}
 }

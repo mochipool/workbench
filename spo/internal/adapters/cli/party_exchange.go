@@ -87,7 +87,7 @@ already has one outstanding; the old request's answer is then refused as stale.`
 				// other collections, for other parties, and none of them is
 				// meant for the directory the operator named here. They stay
 				// queued.
-				cid, err := r.collectionWireID(ctx, name)
+				cid, coll, err := r.collectionWireID(ctx, name)
 				if err != nil {
 					return err
 				}
@@ -114,6 +114,7 @@ already has one outstanding; the old request's answer is then refused as stale.`
 				}
 				fmt.Fprintf(w, "%d request(s) written to %s.\n", requested, d.outbox)
 				if requested > 0 {
+					warnValidity(w, name, coll.TTL, r.env.slotTime(ctx, coll.TTL), r.env.Clock.Now())
 					fmt.Fprintln(w, "Carry them to the signers (a stick, not a synced folder); each imports its file with: spo inbox import FILE")
 				}
 				if refused > 0 {
@@ -181,6 +182,9 @@ mode.`,
 					return nil
 				}
 				fmt.Fprintf(a.d.Out, "%d request(s) sealed into the outbox. They go when the signer and this device are both in a session: spo session (or spo serve). See them with: spo outbox\n", queued)
+				if _, coll, err := r.collectionWireID(ctx, name); err == nil && queued > 0 {
+					warnValidity(a.d.Out, name, coll.TTL, r.env.slotTime(ctx, coll.TTL), r.env.Clock.Now())
+				}
 				if refused > 0 {
 					return fmt.Errorf("%d slot(s) were not requested", refused)
 				}
@@ -245,9 +249,10 @@ func (o onlyCollection) allow(ctx context.Context, _ party.Fingerprint, env []by
 }
 
 // collectionWireID is the id the requests of a pool's witness collection carry
-// on the wire.
-func (r *partyRun) collectionWireID(ctx context.Context, poolName string) (party.CollectionID, error) {
+// on the wire, with the collection.
+func (r *partyRun) collectionWireID(ctx context.Context, poolName string) (party.CollectionID, *pool.Collection, error) {
 	var id party.CollectionID
+	var coll *pool.Collection
 	err := r.s.Store.View(ctx, func(rd ports.NamedReader) error {
 		raw, err := rd.Get(ports.NamedRef{Name: poolName, Kind: ports.PoolDescriptor})
 		if err != nil {
@@ -265,9 +270,10 @@ func (r *partyRun) collectionWireID(ctx context.Context, poolName string) (party
 			return multisig.ErrNoCollection
 		}
 		id = multisig.CollectionID(multisig.CollectionRef{Kind: multisig.KindPool, Name: poolName}, *c)
+		coll = c
 		return nil
 	})
-	return id, err
+	return id, coll, err
 }
 
 // partyOutboxCommand is the outbox under its older path, with the commands it
