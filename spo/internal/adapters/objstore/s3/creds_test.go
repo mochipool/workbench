@@ -136,3 +136,25 @@ func TestS3WebIdentityConfiguration(t *testing.T) {
 		t.Errorf("%d puts", n)
 	}
 }
+
+// Review R8: AWS_ENDPOINT_URL, set for a compatible store, is not where the web
+// identity token goes.
+//
+// spec: SPO-Xbackup-SEC-101
+func TestReviewTheWebIdentityTokenNeverGoesToTheGeneralEndpoint(t *testing.T) {
+	srv, _ := newSrv(t)
+	var asked int
+	over := webEnv(t, func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+		io.WriteString(w, stsAnswer(time.Now().Add(time.Hour)))
+	})
+	general := over["AWS_ENDPOINT_URL_STS"]
+	over["AWS_ENDPOINT_URL_STS"], over["AWS_ENDPOINT_URL"] = "", general
+	_, err := New(context.Background(), "bkt", "", envOf(t, srv, over))
+	if !errors.Is(err, ErrAmbiguousSTS) || !strings.Contains(err.Error(), "AWS_ENDPOINT_URL_STS") {
+		t.Fatalf("%v", err)
+	}
+	if asked != 0 {
+		t.Error("the token was sent")
+	}
+}

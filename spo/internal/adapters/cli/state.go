@@ -146,7 +146,7 @@ var stateAccessTable = func() map[string]string {
 			"pool witness clear", "pool witness import", "pool witness info", "pool witness sign", "pool witness status",
 			"provider token clear", "provider token set",
 			"stake delegate", "stake delegation-cert", "stake deregister", "stake register", "stake vote-delegate", "stake vote-delegation-cert",
-			"store passphrase change", "store recover", "store recovery-key new",
+			"store passphrase change", "store purge-retired", "store recover", "store recovery-key new",
 			"tx settle", "vote create", "vote submit",
 			"wallet claim-rewards", "wallet merge", "wallet new", "wallet rename", "wallet send", "wallet send-assets",
 			"workspace checkpoint-key enroll", "workspace checkpoint-key remove", "workspace export", "workspace import", "workspace policy set", "workspace rotate",

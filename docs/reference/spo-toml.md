@@ -2,7 +2,7 @@
 
 `spo.toml` holds the non-secret settings of an `spo` workspace. It lives beside `workspace.spo`, with mode `0600`. `spo init` writes it; `spo provider set koios` and `spo mode set` edit it. Hand edits are allowed.
 
-Secrets are never in this file: the passphrase and the provider API token are not settings. The token is a record in the sealed store.
+Secrets are never in this file: the passphrase and the provider API token are not settings. The token is a record in the sealed store, bound to the endpoint it was stored for: changing `url` withholds it until `spo provider token set` is run again.
 
 ## Syntax
 

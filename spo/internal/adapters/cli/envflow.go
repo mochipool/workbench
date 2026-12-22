@@ -248,6 +248,15 @@ func (a *app) withEnv(cmd *cobra.Command, spec envSpec, fn func(ctx context.Cont
 	if err := probe.Require(spec.needs...); err != nil {
 		return err
 	}
+	// Before anything is built: --wait-confirmations (and tx settle's
+	// --confirmations, which sets the same depth) must be reachable.
+	depthFlag := "--wait-confirmations"
+	if cmd.Flags().Lookup("wait-confirmations") == nil {
+		depthFlag = "--confirmations"
+	}
+	if err := checkDepth(depthFlag, flags.waitDepth, probe.TxWatchers); err != nil {
+		return err
+	}
 
 	if spec.local {
 		return fn(ctx, &session{}, probe, o)
@@ -258,20 +267,22 @@ func (a *app) withEnv(cmd *cobra.Command, spec envSpec, fn func(ctx context.Cont
 	}
 	defer s.Close()
 	if (o.Mode == ModeLight || o.Mode == ModeOnline) && s.Sealed != nil {
-		tok, err := a.loadToken(cmd, s, "koios")
-		if err != nil {
-			return err
-		}
-		if tok != nil {
-			defer tok.Destroy()
-			o.Token = tok
+		if o.Config.Koios != nil {
+			tok, err := a.keyFor(cmd, s, o, "koios", "koios")
+			if err != nil {
+				return err
+			}
+			if tok != nil {
+				defer tok.Destroy()
+				o.Token = tok
+			}
 		}
 		if o.Config.Ogmios != nil {
 			rec := o.Config.Ogmios.TokenRecord
 			if rec == "" {
 				rec = "ogmios"
 			}
-			otok, err := a.loadToken(cmd, s, rec)
+			otok, err := a.keyFor(cmd, s, o, "ogmios", rec)
 			if err != nil {
 				return err
 			}

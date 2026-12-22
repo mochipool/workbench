@@ -292,6 +292,35 @@ func leastDepth(answers []chain.ProviderAnswer) (least uint64, all bool) {
 	return least, all
 }
 
+// checkDepth refuses a confirmation count that can never be met: every
+// configured provider must state the depth asked, and Ogmios and the node
+// socket state none (Ogmios answers from the unspent outputs, which carry no
+// block; a count kept from when an output was first seen would overstate the
+// depth after a rollback).
+//
+// spec: SPO-Xconfirm-PRE-101
+func checkDepth(flag string, depth uint64, watchers []ports.TxWatcher) error {
+	if depth <= 1 {
+		return nil
+	}
+	var cannot, can []string
+	for _, w := range watchers {
+		if w.NoDepth {
+			cannot = append(cannot, string(w.Status.Source()))
+		} else {
+			can = append(can, string(w.Status.Source()))
+		}
+	}
+	if len(cannot) == 0 {
+		return nil
+	}
+	answers := "none is configured here; Koios can (spo provider set koios)"
+	if len(can) > 0 {
+		answers = "here only " + strings.Join(can, " and ") + " can"
+	}
+	return fmt.Errorf("%s %d can never be met: %s cannot say how deep a transaction is, and every configured provider must. Providers that can: %s. Use %s 1, or a workspace whose providers all state a depth (a Koios-only light workspace)", flag, depth, shown(strings.Join(cannot, " and ")), shown(answers), flag)
+}
+
 func exitErr(code int, format string, args ...any) error {
 	return &ExitError{Code: code, Err: fmt.Errorf(format, args...)}
 }
@@ -367,6 +396,9 @@ others gave no answer; 13 the providers disagree; 1 any other failure.`,
 				return errors.New("--confirmations must be at least 1")
 			}
 			return a.withEnv(cmd, envSpec{flags: &f, config: true, needs: []Need{CapTxStatus}}, func(ctx context.Context, _ *session, env *Env, _ WireOptions) error {
+				if err := checkDepth("--confirmations", depth, env.TxWatchers); err != nil {
+					return err
+				}
 				answers, err := txconfirm.Status(ctx, env.TxWatchers, ports.TxStatusQuery{ID: id})
 				if err != nil {
 					return err

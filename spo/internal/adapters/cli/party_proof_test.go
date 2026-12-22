@@ -115,11 +115,11 @@ func TestChallengeProveShow(t *testing.T) {
 	var asked []chain.Address
 	reader := handleUtxos{asked: &asked}
 	p.fb.edit = func(e *Env, _ *PartyKit) { e.HandlePolicy, e.Utxos = [28]byte{7}, reader }
-	wantText(t, "none", p.fb.must(p.fb.term(), "party", "show", "alice"), "ADA Handle: none at this address (chain lookup by koios preview, not a proof)")
+	wantText(t, "none", p.fb.must(p.fb.term(), "party", "show", "alice", "--handles"), "ADA Handle: none at this address (chain lookup by koios preview, not a proof)")
 	reader.name = "alice"
-	wantText(t, "value", p.fb.must(p.fb.term(), "party", "show", "alice"), "ADA Handle: $alice (chain lookup by koios preview, not a proof)")
+	wantText(t, "value", p.fb.must(p.fb.term(), "party", "show", "alice", "--handles"), "ADA Handle: $alice (chain lookup by koios preview, not a proof)")
 	reader.name, reader.err = "", errors.New("down \x1b[2J")
-	out := p.fb.must(p.fb.term(), "party", "show", "alice")
+	out := p.fb.must(p.fb.term(), "party", "show", "alice", "--handles")
 	wantText(t, "unknown", out, "ADA Handle: unknown: ")
 	if strings.Contains(out, "\x1b") || strings.Contains(out, "none") {
 		t.Errorf("a failed lookup is shown as %q", out)
@@ -127,8 +127,10 @@ func TestChallengeProveShow(t *testing.T) {
 	if len(asked) != 3 || string(asked[0]) != addr {
 		t.Errorf("asked for %v", asked)
 	}
-	wantText(t, "list", p.fb.must(p.fb.term(), "party", "list"), "not looked up (give --handles, or spo party show NAME)")
-	wantText(t, "no lookup", p.fb.must(p.fb.term(), "party", "show", "alice", "--no-lookup"), "not looked up (--no-lookup)")
+	// Without --handles neither command tells a provider the address.
+	for _, args := range [][]string{{"party", "list"}, {"party", "show", "alice"}} {
+		wantText(t, strings.Join(args, " "), p.fb.must(p.fb.term(), args...), "not looked up (pass --handles: the provider then sees this peer's address)")
+	}
 	if len(asked) != 3 {
 		t.Error("a provider was asked without being told to")
 	}
@@ -154,7 +156,7 @@ func TestProveASharedWallet(t *testing.T) {
 	wantText(t, "partial", out, "native script: multi-signature, 3 keys", "partly proven, 1 of 2: at least 1 more of its keys must sign")
 
 	printed := p.fa.must(p.fa.term(), "party", "prove", "bob", "--script", script, "--print")
-	payload := regexp.MustCompile(`spo-wallet-proof-v2 nonce [0-9a-z ]+`).FindString(printed)
+	payload := regexp.MustCompile(`spo-wallet-proof-v3 network [0-9a-z ]+`).FindString(printed)
 	other := writeScript(t, sig(kb[:]))
 	for name, args := range map[string][]string{
 		"another script":       {payload, "--script", other, "--key", "bobkey"},
@@ -212,7 +214,7 @@ func TestProveWithAnExternalWallet(t *testing.T) {
 		t.Errorf("printed for a key whose role was not confirmed: %s", out)
 	}
 	out := p.fa.must(p.fa.term("payment"), "party", "prove", "bob", "--print", "--wallet", k)
-	payload := regexp.MustCompile(`spo-wallet-proof-v2 nonce [0-9a-z ]+`).FindString(out)
+	payload := regexp.MustCompile(`spo-wallet-proof-v3 network [0-9a-z ]+`).FindString(out)
 	s1, ck := hex.EncodeToString(wal.Sign1([]byte(payload), false)), hex.EncodeToString(wal.COSEKey())
 	p.fa.must(p.fa.term(), "party", "prove", "bob", "--import", "--sign1", s1, "--cose-key", ck, "--wallet-kind", "hardware")
 	carry(t, p.fa, p.fb)

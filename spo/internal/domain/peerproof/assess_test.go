@@ -12,7 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof/walletprooftest"
 )
 
-var ch = walletproof.Challenge{Nonce: [32]byte{7}, Verifier: walletprooftest.Device(1), Device: walletprooftest.Device(2), From: now, Until: now + 3600}
+var ch = walletproof.Challenge{Network: 2, Nonce: [32]byte{7}, Verifier: walletprooftest.Device(1), Device: walletprooftest.Device(2), From: now, Until: now + 3600}
 
 func sigOf(n byte) nativescript.Script {
 	return nativescript.Script{Kind: nativescript.Sig, Key: nativescript.KeyHash(walletprooftest.NewWallet(n).Key)}

@@ -229,24 +229,66 @@ func TestTxStatusNodeNeverSaysNotSeenFromAnId(t *testing.T) {
 	mustHave(t, out, "cannot tell")
 }
 
+// koiosOnly is a light-mode workspace with Koios alone: the one provider that
+// states a depth.
+func koiosOnly(t *testing.T, r *onlineRig) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"light\"\n"+koiosSection), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // In a block but not yet as deep as asked is pending (exit 10).
 //
 // spec: SPO-Xconfirm-INV-003, SPO-Xconfirm-OUT-001
 func TestTxStatusPendingUntilTheDepthIsReached(t *testing.T) {
-	r := newStatusRig(t)
-	r.included.Store(true)
-	r.koios.set(func(k *statusKoios) { k.conf = 2 })
-	_, err := r.runWith(context.Background(), newClock(), "tx", "status", someTx, "--confirmations", "3")
+	r := newOnlineRig(t, "")
+	koiosOnly(t, r)
+	k := &statusKoios{conf: 2}
+	r.web.handlers[koiosLoopback] = k.handle
+	st := &statusRig{onlineRig: r, koios: k}
+	_, err := st.runWith(context.Background(), newClock(), "tx", "status", someTx, "--confirmations", "3")
 	if cli.ExitCode(err) != cli.ExitTxPending {
 		t.Fatalf("exit %d: %v", cli.ExitCode(err), err)
 	}
-	// The node states no depth, so it satisfies 1 and no more.
-	r.koios.set(func(k *statusKoios) { k.conf = 5 })
-	if _, err = r.runWith(context.Background(), newClock(), "tx", "status", someTx, "--confirmations", "2"); cli.ExitCode(err) != cli.ExitTxPending {
-		t.Fatalf("a provider that states no depth satisfied 2: %v", err)
+	if _, err = st.runWith(context.Background(), newClock(), "tx", "status", someTx, "--confirmations", "2"); err != nil {
+		t.Fatalf("depth 2 of 2: %v", err)
 	}
-	if _, err = r.runWith(context.Background(), newClock(), "tx", "status", someTx); err != nil {
-		t.Fatalf("depth 1: %v", err)
+}
+
+// A depth above 1 is refused where a configured provider states none, before
+// anything is asked or submitted, naming which provider can answer.
+//
+// spec: SPO-Xconfirm-PRE-101
+func TestReviewADepthThatCanNeverBeMetIsRefused(t *testing.T) {
+	r := newStatusRig(t)
+	r.included.Store(true)
+	r.koios.set(func(k *statusKoios) { k.conf = 5 })
+	for _, c := range []struct {
+		flag string
+		run  func() (string, error)
+	}{
+		{"--confirmations", func() (string, error) {
+			return r.runWith(context.Background(), newClock(), "tx", "status", someTx, "--confirmations", "2")
+		}},
+		{"--wait-confirmations", func() (string, error) { return r.send(newClock(), "--wait-confirmations", "2") }},
+	} {
+		out, err := c.run()
+		if err == nil || !strings.Contains(err.Error(), c.flag+" 2 can never be met: node socket preview cannot say") || !strings.Contains(err.Error(), "only koios preview can") {
+			t.Fatalf("%s: %v\n%s", c.flag, err, out)
+		}
+	}
+	if r.koios.asked != 0 || len(r.sent()) != 0 {
+		t.Errorf("%d status requests, %d submissions", r.koios.asked, len(r.sent()))
+	}
+	// Ogmios alone among the remote providers is the same, and Koios is named as
+	// what could answer (issue 48).
+	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"light\"\n[ogmios]\nurl = \"http://"+ogmiosLoopback+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := r.runWith(context.Background(), newClock(), "tx", "status", someTx, "--confirmations", "2")
+	if err == nil || !strings.Contains(err.Error(), "ogmios preview cannot say") || !strings.Contains(err.Error(), "Koios can") {
+		t.Fatalf("ogmios alone: %v", err)
 	}
 }
 
@@ -348,9 +390,10 @@ func TestSubmitWithoutWaitDoesNotPoll(t *testing.T) {
 //
 // spec: SPO-Xconfirm-PRE-001, SPO-Xconfirm-OUT-002
 func TestWaitTimesOutNotYetDeepEnough(t *testing.T) {
-	r := newStatusRig(t)
-	r.included.Store(true)
-	r.koios.set(func(k *statusKoios) { k.conf = 2 })
+	o := newOnlineRig(t, "")
+	koiosOnly(t, o)
+	(&koiosStandIn{t: t}).install(t) // every transaction is 3 deep
+	r := &statusRig{onlineRig: o, genesis: writeGenesis(t)}
 	out, err := r.send(newClock(), "--wait-confirmations", "5", "--wait-timeout", "1m")
 	if cli.ExitCode(err) != cli.ExitWaitTimedOut {
 		t.Fatalf("exit %d: %v\n%s", cli.ExitCode(err), err, out)

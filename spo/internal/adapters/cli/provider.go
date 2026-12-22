@@ -106,7 +106,7 @@ providers.`,
 			}
 			fmt.Fprintf(a.d.Out, "%s (%s) is a chain provider of this workspace.\n", args[0], target)
 			if kind == "ogmios" {
-				fmt.Fprintf(a.d.Out, "An API key stored for it is sent to this endpoint. Store one with: spo provider token set %s\n", args[0])
+				fmt.Fprintf(a.d.Out, "A stored API key is sent only to the endpoint it was stored for. Store one for this endpoint with: spo provider token set %s\n", args[0])
 			}
 			a.noteRemovedProvider(cfg)
 			return nil
@@ -155,14 +155,24 @@ need corroboration. Without the name, no address leaves the machine.`,
 		Short: "Store a provider's API token in the sealed workspace",
 		Long: `Read the provider's API token without echo, or from --token-fd, and store it as a
 secret record in the sealed workspace. It is not written to spo.toml and is
-never printed. "demeter" and "ogmios" name the same key: it is sent, as the
-dmtr-api-key header, to the endpoint of the [ogmios] section and nowhere else.`,
+never printed. "demeter" and "ogmios" name the same key: it is sent as the
+dmtr-api-key header.
+
+The key is stored together with the endpoint spo.toml names now (scheme, host
+and port; for Koios without a url, the network's public API), and is sent to
+that endpoint and no other. After the endpoint changes, or for a key stored by
+an earlier version, commands run without the key and say so: run this command
+again. A spo.toml that others can change stores and releases no key.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.checkTokenCommand(args[0], false); err != nil {
 				return err
 			}
 			rec, err := a.tokenRecord(args[0])
+			if err != nil {
+				return err
+			}
+			origin, err := a.tokenEndpoint(args[0])
 			if err != nil {
 				return err
 			}
@@ -187,10 +197,15 @@ dmtr-api-key header, to the endpoint of the [ogmios] section and nowhere else.`,
 			if tok.Len() == 0 {
 				return errors.New("the token is empty")
 			}
-			if err := s.Store.Update(cmd.Context(), func(w ports.NamedWriter) error { return w.PutSecret(tokenRef(rec), tok) }); err != nil {
+			bound, err := bindToken(origin, tok)
+			if err != nil {
 				return err
 			}
-			fmt.Fprintf(a.d.Out, "The %s API token is stored in the workspace.\n", providerTitle(args[0]))
+			defer bound.Destroy()
+			if err := s.Store.Update(cmd.Context(), func(w ports.NamedWriter) error { return w.PutSecret(tokenRef(rec), bound) }); err != nil {
+				return err
+			}
+			fmt.Fprintf(a.d.Out, "The %s API token is stored in the workspace for %s. It is sent there and nowhere else.\n", providerTitle(args[0]), shown(origin))
 			return nil
 		},
 	}
@@ -376,6 +391,31 @@ func (a *app) tokenRecord(provider string) (string, error) {
 		return cfg.Ogmios.TokenRecord, nil
 	}
 	return kind, nil
+}
+
+// tokenEndpoint is the origin a key of the provider is stored for: that of the
+// endpoint spo.toml names now, when the file can be trusted to name it.
+func (a *app) tokenEndpoint(provider string) (string, error) {
+	cfg, err := a.loadConfig()
+	if err != nil {
+		return "", err
+	}
+	if cfg.RewriteRefusal != nil {
+		return "", fmt.Errorf("the key would be bound to the endpoint this file names, and the file cannot be trusted: %w", cfg.RewriteRefusal)
+	}
+	var presetKoios string
+	if providerKind(provider) == "koios" && (cfg.Koios == nil || cfg.Koios.URL == "") {
+		preset, err := a.requirePreset(cfg.Network)
+		if err != nil {
+			return "", err
+		}
+		presetKoios = preset.KoiosURL
+	}
+	origin, err := endpointOrigin(providerEndpoint(cfg, presetKoios, providerKind(provider)))
+	if err != nil {
+		return "", fmt.Errorf("a key is stored for one endpoint and %s has none here; name it first with: spo provider set %s --url URL", providerTitle(provider), provider)
+	}
+	return origin, nil
 }
 
 func (a *app) checkTokenCommand(provider string, clear bool) error {

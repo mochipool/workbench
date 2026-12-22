@@ -13,20 +13,22 @@ import (
 // know that the wallet key is held NOW sends 32 random bytes in a sealed
 // envelope, and the answer is a CIP-8 signature over them. The text has its own
 // label and is another line than a binding, so neither can stand in for the
-// other, and it names both devices, so an answer given to one peer cannot be
+// other; it names the network, and both devices, so an answer given to one peer cannot be
 // shown to another, nor presented by another device.
 
-// ChallengeLabel is the first word of the statement.
-const ChallengeLabel = "spo-wallet-proof-v2"
+// ChallengeLabel is the first word of the statement. Version 2, which did not
+// name the network, was never released and is not accepted: taking both would
+// let an answer without a network stand where one with it is asked for.
+const ChallengeLabel = "spo-wallet-proof-v3"
 
 // Bounds of a challenge.
 const (
 	// NonceSize is the size of the verifier's random bytes.
 	NonceSize = 32
-	// MaxChallengePayloadBytes bounds the payload: 296 bytes with the largest
-	// times and a script. With a base address the whole COSE_Sign1 stays below
+	// MaxChallengePayloadBytes bounds the payload: 315 bytes with the largest
+	// network magic, times and a script. With a base address the whole COSE_Sign1 stays below
 	// MaxSign1Bytes.
-	MaxChallengePayloadBytes = 300
+	MaxChallengePayloadBytes = 320
 	// DefaultChallengeSeconds, MinChallengeSeconds and MaxChallengeSeconds are how
 	// long a challenge may be answered: an hour unless asked otherwise, a day at
 	// most. A signature round among several people needs more than minutes.
@@ -39,6 +41,8 @@ const (
 var (
 	// ErrNonce means the nonce is all zero, which no verifier draws.
 	ErrNonce = errors.New("walletproof: the nonce of the challenge is zero")
+	// ErrNetwork means a challenge names no network.
+	ErrNetwork = errors.New("walletproof: a challenge names a network")
 	// ErrDevices means the two devices of a challenge are not two devices.
 	ErrDevices = errors.New("walletproof: a challenge names two different devices")
 	// ErrChallengeWindow means the window of a challenge is out of range.
@@ -48,9 +52,10 @@ var (
 	ErrNotThisChallenge = errors.New("walletproof: the statement answers another challenge, device or wallet")
 )
 
-// Challenge is what a verifier asks: its random nonce, its own device and the
+// Challenge is what a verifier asks: the magic of its network, its random nonce, its own device and the
 // device asked, and the window in which the answer counts (unix seconds).
 type Challenge struct {
+	Network  uint32
 	Nonce    [NonceSize]byte
 	Verifier party.Fingerprint
 	Device   party.Fingerprint
@@ -61,6 +66,8 @@ type Challenge struct {
 // Validate refuses a challenge no verifier makes.
 func (c Challenge) Validate() error {
 	switch {
+	case c.Network == 0:
+		return ErrNetwork
 	case c.Nonce == [NonceSize]byte{}:
 		return ErrNonce
 	case c.Verifier == c.Device || c.Verifier == (party.Fingerprint{}) || c.Device == (party.Fingerprint{}):
@@ -112,7 +119,7 @@ func (c Credential) String() string { return fmt.Sprintf("%s %x", c.word(), c.Ha
 
 // ChallengeStatement is the text a wallet key signs to answer a challenge.
 //
-//	spo-wallet-proof-v2 nonce <64 hex> verifier <40 hex> device <40 hex> wallet key|script <56 hex> from <unix> until <unix>
+//	spo-wallet-proof-v3 network <magic> nonce <64 hex> verifier <40 hex> device <40 hex> wallet key|script <56 hex> from <unix> until <unix>
 //
 // It is wholly determined by the challenge and the wallet: an external wallet's
 // answer needs no stored request, only the same challenge.
@@ -136,6 +143,8 @@ func (s ChallengeStatement) render() []byte {
 	c := s.Challenge
 	out := make([]byte, 0, MaxChallengePayloadBytes)
 	out = append(out, ChallengeLabel...)
+	out = append(out, " network "...)
+	out = strconv.AppendUint(out, uint64(c.Network), 10)
 	out = append(out, " nonce "...)
 	out = appendHex(out, c.Nonce[:])
 	out = append(out, " verifier "...)
@@ -156,21 +165,23 @@ func (s ChallengeStatement) render() []byte {
 // statement with a valid challenge. A co-signer of a script reads what it is
 // asked to sign with it.
 func ParseChallengeText(p []byte) (ChallengeStatement, error) {
-	f, ok := fieldsWithin(p, 14, MaxChallengePayloadBytes)
-	if !ok || f[0] != ChallengeLabel || f[1] != "nonce" || f[3] != "verifier" || f[5] != "device" || f[7] != "wallet" || f[10] != "from" || f[12] != "until" {
+	f, ok := fieldsWithin(p, 16, MaxChallengePayloadBytes)
+	if !ok || f[0] != ChallengeLabel || f[1] != "network" || f[3] != "nonce" || f[5] != "verifier" || f[7] != "device" || f[9] != "wallet" || f[12] != "from" || f[14] != "until" {
 		return ChallengeStatement{}, notCanonical("not a wallet proof line")
 	}
 	var s ChallengeStatement
 	c := &s.Challenge
-	okn := parseHex(c.Nonce[:], f[2])
-	okv := parseHex(c.Verifier[:], f[4])
-	okd := parseHex(c.Device[:], f[6])
-	okh := parseHex(s.Wallet.Hash[:], f[9])
-	s.Wallet.Script = f[8] == "script"
+	magic, merr := strconv.ParseUint(f[2], 10, 32)
+	c.Network = uint32(magic)
+	okn := parseHex(c.Nonce[:], f[4])
+	okv := parseHex(c.Verifier[:], f[6])
+	okd := parseHex(c.Device[:], f[8])
+	okh := parseHex(s.Wallet.Hash[:], f[11])
+	s.Wallet.Script = f[10] == "script"
 	var okf, oku bool
-	c.From, okf = parseTime(f[11])
-	c.Until, oku = parseTime(f[13])
-	if !okn || !okv || !okd || !okh || !okf || !oku || !bytes.Equal(s.render(), p) {
+	c.From, okf = parseTime(f[13])
+	c.Until, oku = parseTime(f[15])
+	if merr != nil || !okn || !okv || !okd || !okh || !okf || !oku || !bytes.Equal(s.render(), p) {
 		return ChallengeStatement{}, notCanonical("does not re-render to itself")
 	}
 	if _, err := s.Render(); err != nil {

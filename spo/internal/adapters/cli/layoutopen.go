@@ -88,7 +88,7 @@ var layoutRefusedCommands = []string{
 	"provider order", "provider set", "provider token clear", "provider token set",
 	"serve", "session",
 	"stake delegate", "stake delegation-cert", "stake deregister", "stake register", "stake status", "stake vote-delegate", "stake vote-delegation-cert",
-	"store attach", "store backup", "store backups", "store convert", "store location", "store move", "store passphrase change", "store recover", "store recovery-key new", "store restore",
+	"store attach", "store backup", "store backups", "store convert", "store location", "store move", "store passphrase change", "store purge-retired", "store recover", "store recovery-key new", "store restore",
 	"tui", // a session that runs any command, and shows what the layout does not hold
 	"tx settle", "tx status",
 	"vote create", "vote submit", "vote tally",

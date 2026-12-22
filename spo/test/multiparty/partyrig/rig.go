@@ -200,7 +200,7 @@ func (w *Workspace) proofKit() multisig.ProofKit {
 		p, _, err := check.CheckOffer(ctx, &parties.BindingEvidence{Statement: statement, Key: key}, fp, existing, now)
 		return p, err
 	}
-	return multisig.ProofKit{CheckKey: check.CheckKey, Binding: binding, Nonce: func() (n [32]byte, err error) { _, err = rand.Read(n[:]); return }}
+	return multisig.ProofKit{Magic: Magic, CheckKey: check.CheckKey, Binding: binding, Nonce: func() (n [32]byte, err error) { _, err = rand.Read(n[:]); return }}
 }
 
 // ProofCheck is the evidence check of a wallet binding.

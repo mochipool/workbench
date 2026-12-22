@@ -56,7 +56,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -121,8 +120,10 @@ type Client struct {
 	lastID  atomic.Uint64
 
 	// The answer of the network check: made once, by the first operation. A
-	// mismatch is remembered too; a failure to ask is not.
-	mu       sync.Mutex
+	// mismatch is remembered too; a failure to ask is not. gate holds one
+	// token and guards the three fields: a channel, so that a caller who waits
+	// for another's request can still be cancelled.
+	gate     chan struct{}
 	checked  bool
 	checkErr error
 	start    time.Time // the system start the genesis states
@@ -145,6 +146,7 @@ func New(cfg Config) (*Client, error) {
 		timeout: cfg.Timeout,
 		long:    cfg.LongTimeout,
 		maxBody: cfg.MaxBody,
+		gate:    make(chan struct{}, 1),
 	}
 	if c.timeout <= 0 {
 		c.timeout = defaultTimeout
@@ -447,8 +449,12 @@ func (c *Client) queryUnchecked(ctx context.Context, method string, params, out 
 // checkNetwork compares the magic of the endpoint's Shelley genesis with the
 // workspace's, once, and returns the system start that genesis states.
 func (c *Client) checkNetwork(ctx context.Context) (time.Time, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	select {
+	case c.gate <- struct{}{}:
+	case <-ctx.Done():
+		return time.Time{}, fmt.Errorf("which network the endpoint serves is unknown: %w", ctx.Err())
+	}
+	defer func() { <-c.gate }()
 	if c.checked {
 		return c.start, c.checkErr
 	}

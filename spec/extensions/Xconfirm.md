@@ -35,6 +35,7 @@ Terms: a **provider** is a configured chain source (Koios, Ogmios, the node sock
 - **SPO-Xconfirm-INV-006** The node cannot prove absence from outputs: an output that was spent after the transaction was included is not in the UTxO set, so no unspent output looks the same as never included. The node reader therefore returns not seen only from an unspent input of the transaction (a transaction in a block has spent all its inputs) and never from outputs; a transaction with collateral is not judged this way, because one that failed phase 2 is in a block with its inputs unspent.
 
 - **SPO-Xconfirm-INV-007** The id a wait asks about is computed from the bytes that were submitted, never taken from the provider's answer. A provider's answer that differs is an error naming both ids, and the submission is not waited for: no confirmed or expired statement is made about it. A submission whose id cannot be computed here is reported the same way. `offline execute` refuses the same mismatch as the other submitting commands, before it changes the queue.
+- **SPO-Xconfirm-INV-101** The Ogmios adapter checks the endpoint's network once, before its first read. A read that waits for another read's check honours its own cancellation and deadline, and reports the network as unknown; a check that failed is not kept.
 
 ## Outputs and exit codes
 
@@ -83,6 +84,7 @@ The offline machine has no provider. The machine that runs `offline execute` has
 - **SPO-Xconfirm-PRE-003** When no provider gave a usable answer for the whole wait, the message says the status is unknown and does not say the transaction was or was not included.
 - **SPO-Xconfirm-PRE-004** `--wait` is refused before any prompt, naming the missing capability (`tx-status`), when the mode has no provider: air-gap (offline) mode, where a transaction is queued and a later `offline execute` submits it.
 - **SPO-Xconfirm-PRE-005** When a submission ends with an unknown outcome, the error also names `spo tx status <id>` when the id can be computed from the transaction, and says not to build it again from the same inputs first.
+- **SPO-Xconfirm-PRE-101** A confirmation count above 1 (`--wait-confirmations`, and `--confirmations` of `tx status` and `tx settle`) is refused when a configured provider that would be asked states no depth (the Ogmios reader, the node reader), since the count could never be met (INV-002, INV-003). The refusal comes before anything is built or submitted and names the providers that cannot and the ones that can. No depth is derived for Ogmios: it states no block for an unspent output, and a count from when the output was first seen would overstate the depth after a rollback.
 
 ## Work modes
 

@@ -37,4 +37,8 @@ type TxStatusReader interface {
 type TxWatcher struct {
 	Status TxStatusReader
 	Tip    TipReader
+	// NoDepth: the provider says a transaction is in a block and never how deep,
+	// so a confirmation count above 1 can never be met with it
+	// (SPO-Xconfirm-INV-003).
+	NoDepth bool
 }

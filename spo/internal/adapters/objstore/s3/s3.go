@@ -41,6 +41,9 @@ var ErrCredentialsExpired = errors.New("the AWS credentials have expired or were
 // one is no more short-lived than a static key.
 var ErrCredentialsTooLong = errors.New("the AWS credentials expire more than 12 hours ahead, which is not short-lived: use credentials that expire within 12 hours (AWS SSO, IAM Roles Anywhere, IRSA or Workload Identity give such sessions)")
 
+// ErrAmbiguousSTS: a web identity with AWS_ENDPOINT_URL and no STS variable.
+var ErrAmbiguousSTS = errors.New("where the web identity token goes is not clear: AWS_ENDPOINT_URL is set and AWS_ENDPOINT_URL_STS is not, and the token is not sent to the general endpoint; set AWS_ENDPOINT_URL_STS to your STS (the region's public one is https://sts.<region>.amazonaws.com), or name the store with AWS_ENDPOINT_URL_S3 and unset AWS_ENDPOINT_URL")
+
 // ErrInsecureEndpoint is returned for an endpoint that is not https.
 var ErrInsecureEndpoint = errors.New("the S3 endpoint is not https: a backup is not sent to a plain-http endpoint (check AWS_ENDPOINT_URL and AWS_ENDPOINT_URL_S3)")
 
@@ -184,7 +187,19 @@ func New(_ context.Context, bucket, prefix string, opts ...Option) (*Store, erro
 	}
 	creds := o.creds
 	if creds == nil {
-		if creds, err = credentialsFrom(o.getenv, region, endpointOf("STS"), roots); err != nil {
+		// The web identity token goes to STS alone: AWS_ENDPOINT_URL is
+		// usually set for a compatible store and does not say where STS is.
+		sts := func() (string, error) {
+			if strings.EqualFold(o.getenv("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS"), "true") {
+				return "", nil
+			}
+			v := o.getenv("AWS_ENDPOINT_URL_STS")
+			if v == "" && o.getenv("AWS_ENDPOINT_URL") != "" {
+				return "", ErrAmbiguousSTS
+			}
+			return v, nil
+		}
+		if creds, err = credentialsFrom(o.getenv, region, sts, roots); err != nil {
 			return nil, err
 		}
 	}
