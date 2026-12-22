@@ -136,13 +136,17 @@ func printAdd(w io.Writer, res airgap.AddResult, path string) {
 }
 
 func (a *app) offlineAddCommand() *cobra.Command {
-	var tf string
+	var tf, given string
 	cmd := &cobra.Command{
-		Use:   "add <name> [--transfer-file PATH]",
+		Use:   "add <name> [--address ADDR] [--transfer-file PATH]",
 		Short: "Add the chain state of a stored address to the transfer file",
 		Long: `Read the UTxOs of a stored payment address (<name>), or the reward account of a
 stored stake address (<name>.staking), from the chain and record them in the
-transfer file, refreshing its protocol parameters. Light or online mode only.`,
+transfer file, refreshing its protocol parameters. Light or online mode only.
+
+When the keys were made on the offline machine, this workspace does not hold the
+address. Give it with --address (spo wallet new prints it there), under the name
+it has on the offline machine: spo offline add owner.payment --address addr1...`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			f := chainFlags{transfer: tf}
@@ -150,7 +154,10 @@ transfer file, refreshing its protocol parameters. Light or online mode only.`,
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, o WireOptions) error {
 				res, err := airgap.AddAddress{Bundle: env.Bundle, Store: s.Store, Addresses: env.AddressInspector,
 					Params: env.Params, Utxos: env.Utxos, Rewards: env.Rewards, Eras: env.Eras, Sync: env.Sync,
-					Clock: env.Clock, Versions: a.versions(o)}.Run(ctx, args[0])
+					Clock: env.Clock, Versions: a.versions(o), Given: given, NetworkID: env.NetworkID}.Run(ctx, args[0])
+				if errors.Is(err, airgap.ErrNoAddressFile) {
+					return fmt.Errorf("%w. For an address whose keys are on the offline machine, add: --address ADDR", err)
+				}
 				if err != nil {
 					return err
 				}
@@ -159,6 +166,7 @@ transfer file, refreshing its protocol parameters. Light or online mode only.`,
 			})
 		},
 	}
+	cmd.Flags().StringVar(&given, "address", "", "the address itself (bech32), when its keys are on the offline machine and this workspace does not hold it")
 	addTransferFlag(cmd, &tf)
 	return cmd
 }
@@ -519,7 +527,11 @@ func (a *app) reportExecute(res airgap.ExecuteResult, err error, o WireOptions, 
 	// With --yes nothing was shown before the submit: show what was checked
 	// now, also when the run failed, so the operator sees what held.
 	if yes && res.Entry.Type != "" {
-		printExecuteSummary(w, ports.ExecuteSummary{Entry: res.Entry, TxID: res.TxID.String(), Warnings: res.Warnings, Checked: res.Checked,
+		id := ""
+		if res.TxID != (chain.TxID{}) { // zero when a check stopped the command before the id was computed
+			id = res.TxID.String()
+		}
+		printExecuteSummary(w, ports.ExecuteSummary{Entry: res.Entry, TxID: id, Warnings: res.Warnings, Checked: res.Checked,
 			Unchecked: append(append([]string(nil), res.Unchecked...), descriptiveFieldsNote)})
 	} else if err != nil && !errors.Is(err, airgap.ErrDeclined) {
 		for _, x := range res.Warnings {

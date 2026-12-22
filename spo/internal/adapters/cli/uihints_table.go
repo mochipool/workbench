@@ -110,6 +110,8 @@ var argHints = map[string]map[string]string{
 	"stake delegate":                 {"delegator-name": hStake, "pool-id|pool-name": hPool},
 	"stake delegation-cert":          {"pool-id|pool-name": hPool, "delegator-name": hStake},
 	"stake deregister":               {"stake-name": hStake, "payer-name": hWallet},
+	"stake export-key":               {"name": hStake, "file": hFile},
+	"stake import-key":               {"file": hFile},
 	"stake register":                 {"stake-name": hStake, "payer-name": hWallet},
 	"stake status":                   {"stake-name|stake-address": hStake},
 	"stake vote-delegate":            {"delegator-name": hStake},

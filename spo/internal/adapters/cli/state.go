@@ -124,7 +124,7 @@ var stateAccessTable = func() map[string]string {
 			"workspace slot list", "workspace policy show", "workspace checkpoint-key show",
 			"address", "stake status", "pool status", "drep status", "committee status", "tx status",
 			"pool opcert counter", "pool opcert check", "pool descriptor show", "pool metadata show", "pool calidus status",
-			"asset show", "poll show", "vote tally", "party list", "party events", "inbox", "inbox list",
+			"asset show", "stake export-key", "poll show", "vote tally", "party list", "party events", "inbox", "inbox list",
 		},
 		StateRefused: {"init", "store restore", "store convert", "workspace migrate"},
 		StateWrites: {
@@ -145,7 +145,7 @@ var stateAccessTable = func() map[string]string {
 			"pool register", "pool rename", "pool retire", "pool retire-cert", "pool vrf generate",
 			"pool witness clear", "pool witness import", "pool witness info", "pool witness sign", "pool witness status",
 			"provider token clear", "provider token set",
-			"stake delegate", "stake delegation-cert", "stake deregister", "stake register", "stake vote-delegate", "stake vote-delegation-cert",
+			"stake delegate", "stake delegation-cert", "stake deregister", "stake import-key", "stake register", "stake vote-delegate", "stake vote-delegation-cert",
 			"store passphrase change", "store recover", "store recovery-key new",
 			"tx settle", "vote create", "vote submit",
 			"wallet claim-rewards", "wallet merge", "wallet new", "wallet rename", "wallet send", "wallet send-assets",

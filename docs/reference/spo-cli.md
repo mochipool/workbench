@@ -589,6 +589,15 @@ spo stake register STAKE PAYER [--allow-unverified] [common options]
 
 Registers the stake address of wallet `STAKE`; `PAYER` names the stored address that pays the fee and the key deposit of the protocol parameters (upstream `03b`). Needs also: `certificate-building`. `reward-account` is used when present. The certificate is stored as `STAKE.staking.cert` only after the transaction was queued or submitted, so a declined or refused run stores nothing.
 
+### `stake export-key`, `stake import-key`
+
+```
+spo stake export-key NAME FILE [--overwrite]
+spo stake import-key NAME FILE
+```
+
+For a pool owner whose stake key is on another operator's device. `export-key` writes the **public** key of stake account `NAME` as a key envelope and prints its stake address. `import-key` stores it under `NAME` on the other side and prints the stake address, computed from the key: compare the two over the phone. It refuses a file with a signing key (treat that key as no longer secret), any other kind of key, and a name that has stake records already. Afterwards `NAME` can be an owner in `pool descriptor` (`--owner NAME:PARTY`) and a delegator in `stake delegation-cert`, and it can sign nothing here.
+
 ### `stake delegation-cert`, `stake delegate`
 
 ```
@@ -858,9 +867,9 @@ The transfer file (`offlineTransfer.json`, in the workspace directory unless `--
 
 Writes a new transfer file: the protocol parameters, the era, the work mode, an empty queue. Needs: transfer-file, clock, protocol-parameters, sync-check. An existing file is replaced; when it holds queued transactions or attached files you are asked first (default No; `--yes` approves).
 
-### `offline add NAME`, `offline add-drep NAME DREP-ID`
+### `offline add NAME [--address ADDR]`, `offline add-drep NAME DREP-ID`
 
-`add` records the UTxOs of a stored payment address (`NAME`) or the reward account of a stored stake address (`NAME.staking`) and refreshes the protocol parameters. `add-drep` records the state of a DRep (`DREP-ID` in bech32). The output names the amounts, the source of the state and of the parameters, and the date. A stake address that is not registered, a DRep whose state is not known and a source that is not synced are refused and the file is left as it was. Needs: the `new` needs, plus address-inspection, utxo and reward-account (`add`), or drep-state (`add-drep`).
+`add` records the UTxOs of a stored payment address (`NAME`) or the reward account of a stored stake address (`NAME.staking`) and refreshes the protocol parameters. `--address ADDR` gives the address itself, when its keys were made on the offline machine and this workspace holds no record of them; use the name it has there. It must be on this workspace's network, and a stake address needs a name that ends in `.staking`. `add-drep` records the state of a DRep (`DREP-ID` in bech32). The output names the amounts, the source of the state and of the parameters, and the date. A stake address that is not registered, a DRep whose state is not known and a source that is not synced are refused and the file is left as it was. Needs: the `new` needs, plus address-inspection, utxo and reward-account (`add`), or drep-state (`add-drep`).
 
 ### `offline info`
 
@@ -1080,7 +1089,7 @@ Two devices that enrolled each other and exchanged link cards talk directly, wit
 | `outbox retry [ID]` | With `ID`: an item that was written to a file, or sent without an acknowledgement, waits again. Without: offers again what a transport refused. |
 | `outbox export DIR [--yes] [--resend-rotation]` | Writes what waits as files. |
 
-`session` and `serve` need an identity made with `party init --tailcat` and are not available in offline mode. One of them runs per workspace; every other command works beside it, and what it queues goes out within seconds.
+`session` and `serve` need an identity with a tailcat node key and are not available in offline mode. One of them runs per workspace. With a workspace in a file every other command works beside it, and what it queues goes out within seconds. With a workspace in a bucket the running session is the one writer: commands that only read work beside it, and every other one waits and stops.
 
 **What the status says.** `delivered to bob's device at T` appears only after bob's device acknowledged the item. `waiting: bob has not been online since T` and the other sentences are listed in SPO-Xmail-OUT-001. A signing request waits at most 7 days and never past its transaction's own end. An expired item is not sent and stays listed as expired.
 
@@ -1088,7 +1097,7 @@ Two devices that enrolled each other and exchanged link cards talk directly, wit
 
 | Command | What it does |
 | --- | --- |
-| `party init [--label TEXT] [--tailcat]` | Creates this workspace's identity and prints the fingerprint. `--tailcat` also makes the tailcat node key and publishes its public half in the signed identity document; it cannot be added later without a new identity. The label is shown to peers and not trusted by them. |
+| `party init [--label TEXT] [--tailcat[=false]]` | Creates this workspace's identity and prints the fingerprint. In light and online mode it also makes the tailcat node key and publishes its public half in the signed identity document, which sessions need; `--tailcat=false` leaves it out, and in offline mode `--tailcat` asks for it. It cannot be added later without a new identity. The label is shown to peers and not trusted by them. |
 | `party show [NAME] [--no-lookup]` | Without `NAME`: this workspace's own label, fingerprint and tailcat node key. With `NAME`: the party and what is known of its wallet, see [Wallet proof](#wallet-proof). |
 | `party export FILE [--binding BFILE] [--overwrite]` | Writes the public identity document (no secret, no address). Give it to the other operator, and read them the **first four groups** of the fingerprint over a separate channel. `--binding BFILE` also writes this device's wallet binding (made by `party bind`) to `BFILE`, the companion file they enroll with; the document is the same with or without it, and with no binding the command refuses before writing anything. `FILE` and `BFILE` that name one file are refused before anything is written. A binding that has ended is refused (a peer's check would refuse it on its clock); one that ends within 14 days is written with a warning. |
 | `party enroll FILE --as NAME --role ROLE... [--key-role R]... [--pool P]... [--unscoped] [--binding BFILE]` | Records another party. With `--binding BFILE` (the party's companion file) the binding is checked before anything is shown (see [Wallet proof](#wallet-proof)) and shown next to the groups as evidence: the wallet key in hex, the address form the wallet signed for, the dates in UTC, and the enrolled parties that share the key. It never replaces the typed groups. The signature of the document is checked, then you see its label, the roles you give it and the **last four groups** of its fingerprint, and you **type the first four groups** the other operator reads out. They are never on the screen, there is no flag for them, and with no terminal nothing is enrolled. Roles: `coordinator` (may send you requests), `signer` (you may send it requests), `machine` (your own other machine). `--unscoped` explains what it permits and asks (default No). Enrollment is not mutual by itself: the other operator enrolls you the same way. |
