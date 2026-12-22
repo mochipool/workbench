@@ -153,7 +153,7 @@ func (c *Client) returnDeposits(ctx context.Context, cred governance.Credential)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Action < out[j].Action })
-	return chain.Value(out), nil
+	return chain.Value(out).Limited(epochStart), nil
 }
 
 // PoolState implements ports.PoolStateReader: queryLedgerState/stakePools for the

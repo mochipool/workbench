@@ -128,12 +128,12 @@ func (c *Client) RewardAccount(ctx context.Context, stake chain.StakeAddress) (c
 			}
 		}
 		acc.GovActionDeposits = chain.Unknown[[]chain.GovActionDeposit]("governance proposals not read")
-		if ps, err := q.GetProposals(); err != nil {
+		if ps, limits, err := proposals(q); err != nil {
 			acc.GovActionDeposits = chain.Unknown[[]chain.GovActionDeposit]("proposals query failed: " + err.Error())
 		} else {
 			deps := []chain.GovActionDeposit{}
 			ok := true
-			for _, p := range *ps {
+			for _, p := range ps {
 				pp, err := decodeProposal(p.ProposalProcedure)
 				if err != nil {
 					ok = false
@@ -148,7 +148,7 @@ func (c *Client) RewardAccount(ctx context.Context, stake chain.StakeAddress) (c
 				}
 			}
 			if ok {
-				acc.GovActionDeposits = chain.Value(deps)
+				acc.GovActionDeposits = chain.Value(deps).Limited(limits)
 			}
 		}
 		return nil

@@ -3,6 +3,7 @@ package n2c
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,5 +159,28 @@ func TestSubmitAnyFailureAfterSendingIsOutcomeUnknown(t *testing.T) {
 	}
 	if err := submitError(lts.TransactionRejectedError{ReasonCbor: []byte{0x80}}, true); errors.Is(err, ErrSubmitOutcomeUnknown) {
 		t.Fatalf("a rejection is the node's answer: %v", err)
+	}
+}
+
+// What a real cardano-node 11.0.1 answers when it is given a transaction that is
+// in its mempool, or in a block, already.
+//
+// spec: SPO-Xchain-INV-753
+func TestSpentInputsAreNotARejection(t *testing.T) {
+	const sent = "8182068182077844416c6c20696e7075747320617265207370656e742e205472616e73616374696f6e206861732070726f6261626c7920616c7265616479206265656e20696e636c75646564"
+	err := submitError(lts.TransactionRejectedError{ReasonCbor: unhex(t, sent)}, true)
+	var rej *RejectedError
+	if !errors.Is(err, chain.ErrSubmitOutcomeUnknown) || errors.As(err, &rej) || !strings.Contains(err.Error(), "probably already been included") {
+		t.Errorf("%v", err)
+	}
+	// Another text of the same rule is a refusal, in the node's words.
+	err = submitError(lts.TransactionRejectedError{ReasonCbor: unhex(t, "8182068182076a556e656c6563746564"+"2e")}, true)
+	if errors.Is(err, chain.ErrSubmitOutcomeUnknown) || !errors.As(err, &rej) || rej.Reason != "Unelected." {
+		t.Errorf("%v", err)
+	}
+	for _, other := range []string{"", "80", "8182068182017844", "81820781820761" + "61", "8182068082"} { // none of these is such a text
+		if err := submitError(lts.TransactionRejectedError{ReasonCbor: unhex(t, other)}, true); !errors.As(err, &rej) || errors.Is(err, chain.ErrSubmitOutcomeUnknown) {
+			t.Errorf("%s: %v", other, err)
+		}
 	}
 }

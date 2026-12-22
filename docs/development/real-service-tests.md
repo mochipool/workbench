@@ -249,6 +249,7 @@ cardano-node 11.0.1 (`97036a66`), cardano-cli of the same release, Ogmios v7.0.0
 | `TestTheAdaptersReadTheChain` | passed, node and Ogmios | Every read, and a submission of bytes that are no transaction |
 | `TestTheAdaptersAgree` | passed | Both adapters give the same parameters, pools, accounts, counters and committee; cardano-cli agrees on the parameters |
 | `TestOgmiosFollows` | passed | The chain over a WebSocket |
+| `TestASecondSubmissionIsNotARejection` | passed, node and Ogmios | One transaction submitted twice, from the mempool and from a block |
 | `TestJourneyMoney` | passed, node and Ogmios | ADA and a native token (minted, sent, burned), submitted through each, waited for to a depth of 3 |
 | `TestJourneyRewards` | passed | Register, delegate, wait for real rewards, claim them, deregister |
 | `TestJourneyPool` | passed | A pool with two owners on three computers: registration, a pool vote, an update without a second deposit, retirement, the deposit back. The cold key and the co-owner sign by file |
@@ -273,8 +274,10 @@ cardano-node 11.0.1 (`97036a66`), cardano-cli of the same release, Ogmios v7.0.0
 
 All are fixed, and each has a test that runs without a node, most on the bytes the real node sent.
 
-* **The node adapter could not read the constitution, the committee or the ratify state.** The library expects another shape than the node sends (SPO-Xchain-INV-747).
-* **An action or a vote of this epoch was missing.** The node's list of proposals, and Ogmios', is a snapshot of the epoch's start. The node adapter reads the live state now; Ogmios has none, so an action it does not list is unknown (INV-746).
+* **The node adapter could not read the constitution, the committee or the ratify state.** gouroboros v0.219.0 expected another shape than the node sends; v0.227.3 reads them (SPO-Xchain-INV-747).
+* **An action or a vote of this epoch was missing.** The node's list of proposals, and Ogmios', is a snapshot of the epoch's start. The node adapter reads the live state now; Ogmios has none, so an action it does not list is unknown (INV-746), and the tally says that its votes are of the epoch's start (OUT-751).
+* **`stake deregister` did not see an action submitted in the same epoch**, whose deposit would have gone to the treasury. It reads the live state now; where only an old list exists, the summary says so (OUT-752).
+* **The node adapter called a transaction "rejected" that was in a block already.** Whoever pays again then pays twice. The outcome is unknown now, as it was over Ogmios (INV-753).
 * **An idle account read as "not registered" over Ogmios.** Ogmios leaves out an account that delegates to nobody (INV-748). With Ogmios alone, `stake register` therefore needs `--allow-unverified`.
 * **A committee term without an end** read as a very large epoch (INV-749).
 * **The node's parameters lacked cost models and execution prices**, so an action with a script could not be built from them (INV-750).

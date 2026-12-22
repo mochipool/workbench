@@ -414,6 +414,11 @@ func TestJourneyGovernance(t *testing.T) {
 	if info == "" {
 		t.Fatal("no action id")
 	}
+	// The deposit of an action of this very epoch comes back to the account, so it
+	// cannot be given up (SPO-Xchain-OUT-752).
+	if out, err := alice.try(nil, alice.g("stake", "deregister", "apay", "apay", "--wait")...); err == nil || !strings.Contains(out, info) {
+		t.Errorf("an account that an action of this epoch pays back to: %v", err)
+	}
 	alice.send("vote", "submit", "apay", alice.vote(anchor, "rep", info, "yes"))
 	alice.do(alice.g("vote", "tally", info)...)
 	acc, _ := rewards(t, stake)

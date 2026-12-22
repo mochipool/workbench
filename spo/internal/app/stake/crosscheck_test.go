@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	stk "github.com/mochipool/workbench/spo/internal/domain/stake"
 )
 
 type namedPools struct {
@@ -186,5 +187,44 @@ func TestDeregisterSaysTheDepositRestsOnTheFirstSourceOnly(t *testing.T) {
 	uc.CrossCheck = &fakeRewards{l: r.l, src: "second", r: registered(nil)}
 	if res, err = uc.Run(bg, deregReq); err != nil || len(res.Unchecked) != 0 {
 		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+// The deposit of an action goes to the treasury when its return account is gone. A
+// list of the start of the epoch cannot say that there is none, so the summary
+// does; a source with a live list takes the note away or stops the deregistration.
+//
+// spec: SPO-Xchain-OUT-752
+func TestDeregisterSaysThatActionsOfThisEpochWereNotSeen(t *testing.T) {
+	gov := func(limits string, ds ...chain.GovActionDeposit) chain.Reading[chain.RewardAccount] {
+		return registered(func(a *chain.RewardAccount) { a.GovActionDeposits = chain.Value(ds).Limited(limits) })
+	}
+	old, d := "of the start of the epoch", chain.GovActionDeposit{Action: "ab#1", Amount: 5}
+	for name, c := range map[string]struct {
+		first, second chain.Reading[chain.RewardAccount]
+		noted         bool
+		refused       error
+	}{
+		"both old":                     {gov(old), gov(old), true, nil},
+		"the second is live":           {gov(old), gov(""), false, nil},
+		"the first is live":            {gov(""), gov(old), false, nil},
+		"the second does not say":      {gov(old), registered(func(a *chain.RewardAccount) { a.GovActionDeposits = chain.Unknown[[]chain.GovActionDeposit]("x") }), true, nil},
+		"only the live second has one": {gov(old), gov("", d), false, ErrSourcesDisagree},
+		"only the live first has one":  {gov("", d), gov(old), false, stk.ErrHasGovDeposits},
+		"the old list has one":         {gov(old, d), gov(old, d), false, stk.ErrHasGovDeposits},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			uc := r.dereg(2_000_000)
+			r.rewards.r = c.first
+			uc.CrossCheck = &fakeRewards{l: r.l, src: "second", r: c.second}
+			res, err := uc.Run(bg, deregReq)
+			if !errors.Is(err, c.refused) || (err != nil) != (c.refused != nil) {
+				t.Fatalf("%v", err)
+			}
+			if noted := strings.Contains(strings.Join(res.Unchecked, "\n"), "submitted in this epoch"); noted != c.noted {
+				t.Errorf("noted %v: %q", noted, res.Unchecked)
+			}
+		})
 	}
 }

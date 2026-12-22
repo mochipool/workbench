@@ -108,6 +108,35 @@ func TestCommitteeMember(t *testing.T) {
 	}
 }
 
+// ledgerGoldenMembers is the second result of cardano-ledger's golden file
+// libs/cardano-ledger-api/golden/conway/cbor/queryCommitteeMembersState.cbor:
+// five members with every hot credential status.
+const ledgerGoldenMembers = "83a58201581cb16b56f5ec064be6ac3cab6035efae86b366cc3dc4a0d571603d" +
+	"70e584820281827368747470733a2f2f6578616d706c652e636f6d582003170a" +
+	"2e7597b7b7e3d84c05391d139a62b157e78786d8c082f29dcf4c111314028081" +
+	"008200581c58e1b65718531b42494610c506cef10ff031fa817a8ff75c0ab180" +
+	"e78482008201581c4bb4efce5b9566c44aafce0437573d28d6b226cbb15cf8ff" +
+	"3601293c008118fa81038200581c65fc709a5e019b8aba76f6977c1c8770e4b3" +
+	"6fa76f434efc588747b784820280008119012c820419015e8200581ca646474b" +
+	"8f5431261506b6c273d307c7569a4eb6c96b42dd4a29520a8481010181186481" +
+	"018200581ce0a714319812c3f773ba04ec5d6b3ffcd5aad85006805b047b0825" +
+	"418482008200581c92bf8969a49623af689a49861adf7639b25fd663c95733f1" +
+	"47f44e71008118c8810281d81e8202031896"
+
+func TestCommitteeStateReadsTheLedgersGoldenReply(t *testing.T) {
+	n := startFakeNode(t)
+	n.set("current-era", 6)
+	n.setRaw("committee-members", "81"+ledgerGoldenMembers)
+	r, err := n.dial(t).CommitteeComposition(context.Background())
+	cc, ok := r.Get()
+	if err != nil || !ok || !cc.Exists || cc.Threshold != (chain.Rational{Num: 2, Den: 3}) {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if len(cc.ActiveHot) == 0 {
+		t.Errorf("no active hot credential: %+v", cc)
+	}
+}
+
 func TestCommitteeMemberResignedNotAuthorisedAndAbsent(t *testing.T) {
 	cold := governance.Credential{Hash: [28]byte(fill(0xc0, 28))}
 	for name, tc := range map[string]struct {
@@ -200,7 +229,7 @@ func TestAnActionOfThisEpochIsListed(t *testing.T) {
 	ctx := context.Background()
 	r, err := c.GovActions(ctx, nil)
 	as, ok := r.Get()
-	if err != nil || !ok || len(as) != 2 {
+	if err != nil || !ok || len(as) != 2 || r.Limits() != "" {
 		t.Fatalf("%+v %v", r, err)
 	}
 	fresh := as[0]
@@ -216,7 +245,7 @@ func TestAnActionOfThisEpochIsListed(t *testing.T) {
 	// action that is not in that list is unknown, not absent.
 	n.setRaw("gov-state", "8100")
 	r, err = c.GovActions(ctx, nil)
-	if as, ok := r.Get(); err != nil || !ok || len(as) != 1 || as[0].ID == fresh.ID {
+	if as, ok := r.Get(); err != nil || !ok || len(as) != 1 || as[0].ID == fresh.ID || !strings.Contains(r.Limits(), "start of the epoch") {
 		t.Fatalf("%+v %v", r, err)
 	}
 	if r, err = c.GovActions(ctx, &fresh.ID); err != nil || !r.IsUnknown() || !strings.Contains(r.Why(), "start of the epoch") {

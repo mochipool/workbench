@@ -1,6 +1,6 @@
 # n2c: the node-to-client chain adapter
 
-Upstream's "online" mode without cardano-cli. The package talks the Ouroboros node-to-client mini-protocols (local-state-query, local-tx-submission, local-tx-monitor) through `gouroboros` v0.219.0 to a cardano-node UNIX socket, or to that socket forwarded over TCP. It is the third adapter of [ADR 0006](../../../../../docs/explanation/adr/0006-chain-access-providers.md) and follows [ADR 0008](../../../../../docs/explanation/adr/0008-capability-typed-ports.md): it implements the narrow reader ports below and nothing else.
+Upstream's "online" mode without cardano-cli. The package talks the Ouroboros node-to-client mini-protocols (local-state-query, local-tx-submission, local-tx-monitor) through `gouroboros` v0.227.3 to a cardano-node UNIX socket, or to that socket forwarded over TCP. It is the third adapter of [ADR 0006](../../../../../docs/explanation/adr/0006-chain-access-providers.md) and follows [ADR 0008](../../../../../docs/explanation/adr/0008-capability-typed-ports.md): it implements the narrow reader ports below and nothing else.
 
 ## Use
 
@@ -56,7 +56,7 @@ Not implemented, because the node cannot answer them: `AssetHolderReader`, `Hand
 ## Unverified against a node
 
 * Captured from a real node: `GetDRepState`, copied from the gouroboros tests, and `GetConstitution`, `GetCommitteeMembersState`, `GetRatifyState`, `GetProposals` and `GetGovState`, from a cardano-node 11.0.1 on a private network (`testdata/node-11.0.1-*.hex`). Everything else in the default suite rests on the library's decoders and on hand-written bytes; `test/devnet` asks a real node ([real-service tests](../../../../../docs/development/real-service-tests.md#chain)).
-* `GetConstitution`, `GetCommitteeMembersState` and `GetRatifyState` come in the one-element array of an era's results, with other constructor numbers than gouroboros v0.219.0 expects. `raw.go` takes the bytes and `govreply.go` decodes them; a shape it does not know is Unknown. `GetProposals` is a snapshot of the epoch's start, so actions and votes are read from `GetGovState`.
+* `GetConstitution`, `GetCommitteeMembersState`, `GetRatifyState` and `GetGovState` are decoded by the library, which refuses a shape it does not know: the answer is then Unknown. `GetProposals` is a snapshot of the epoch's start, so actions, votes and returning deposits are read from `GetGovState`; when that fails the snapshot is used and the reading says so (`Limits`).
 * The previous-action ids layout (four optional ids in the order parameter update, hard fork, committee, constitution) is recalled from the ledger, not checked. Another shape gives Unknown.
 * The parameter-update key names and the security group (maxBlockBodySize, maxTxSize, maxBlockHeaderSize, maxValueSize, maxBlockExecutionUnits, txFeePerByte, txFeeFixed, utxoCostPerByte, govActionDeposit, minFeeRefScriptCostPerByte) are from the key table of the library's `ConwayProtocolParameterUpdate` and CIP-1694. A key without a name leaves the security group Unknown.
 * The slot length of the era history is read as milliseconds and bound times as picoseconds. The era-history tests encode them that way themselves.

@@ -640,7 +640,7 @@ func (uc DeregisterStakeAddress) Run(ctx context.Context, req RegisterRequest) (
 	}
 	res, err := uc.execute(ctx, txRun{
 		payer: pay, stakeKey: st.key, certs: []stk.Certificate{cert}, message: req.Message, extras: req.Extras, pass: req.Passphrase, params: params,
-		summary: ports.TxSummary{Kind: "stake deregistration", Account: w, StakeAddr: st.addr, Sources: ans.Sources, SingleSource: ans.Single, Unchecked: ans.Notes},
+		summary: ports.TxSummary{Kind: "stake deregistration", Account: w, StakeAddr: st.addr, Sources: ans.Sources, SingleSource: ans.Single, Unchecked: ans.deregisterNotes()},
 		queued: ports.QueuedTx{Type: "StakeKeyDeRegistration", FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
 			Description: fmt.Sprintf("signed staking key deregistration transaction for '%s.staking', payment via '%s'", w, pay.name),
 			Extra:       []ports.QueuedField{{Key: "stakeAddr", Value: w + ".staking"}}},
@@ -648,5 +648,5 @@ func (uc DeregisterStakeAddress) Run(ctx context.Context, req RegisterRequest) (
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{Result: res, Certificate: cert, Refund: cert.Deposit, Sources: ans.Sources, SingleSource: ans.Single, Unchecked: ans.Notes}, nil
+	return Result{Result: res, Certificate: cert, Refund: cert.Deposit, Sources: ans.Sources, SingleSource: ans.Single, Unchecked: ans.deregisterNotes()}, nil
 }

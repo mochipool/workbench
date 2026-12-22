@@ -139,7 +139,7 @@ func (c *Client) scan(ctx context.Context, r *chain.RecentBlocks) error {
 		p, err := fromPoint(tip.Point)
 		return err == nil && p == r.Tip()
 	}
-	conn, _, errCh, err := c.open(ctx, ouroboros.WithChainSyncConfig(chainsync.NewConfig(
+	conn, errCh, err := c.open(ctx, ouroboros.WithChainSyncConfig(chainsync.NewConfig(
 		chainsync.WithRollForwardRawFunc(func(_ chainsync.CallbackContext, blockType uint, block []byte, tip chainsync.Tip) error {
 			mu.Lock()
 			defer mu.Unlock()
@@ -202,7 +202,7 @@ func (c *Client) scan(ctx context.Context, r *chain.RecentBlocks) error {
 		mu.Lock()
 		ended = true
 		mu.Unlock()
-		_ = conn.Close()
+		_ = closeConn(conn, c.timeout)
 	}()
 
 	points := make([]pcommon.Point, 0, 32)

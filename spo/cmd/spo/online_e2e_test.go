@@ -654,6 +654,9 @@ func TestProviderSetNodeAndCapabilities(t *testing.T) {
 			t.Errorf("no match for %s in:\n%s", re, out)
 		}
 	}
+	if n := strings.Count(out, "chain reads and submission ([node] address)"); n != 1 {
+		t.Errorf("the node is listed %d times among the hosts:\n%s", n, out)
+	}
 	if c := web.calls(); len(c) != 0 {
 		t.Errorf("capabilities used the network: %v", c)
 	}

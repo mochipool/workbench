@@ -16,6 +16,8 @@ type Reading[T any] struct {
 	state readingState
 	value T
 	why   string
+	// limits is what a value does not cover (Limited).
+	limits string
 }
 
 type readingState int
@@ -46,6 +48,14 @@ func (r Reading[T]) IsUnknown() bool { return r.state == stateUnknown }
 
 // Why explains an Unknown reading.
 func (r Reading[T]) Why() string { return r.why }
+
+// Limited is the reading with a word on what its value does not cover, such as a
+// list that is of the start of the epoch. Whoever shows the value shows it too.
+// An empty text sets no limit.
+func (r Reading[T]) Limited(what string) Reading[T] { r.limits = what; return r }
+
+// Limits is what the value does not cover, empty when it is whole.
+func (r Reading[T]) Limits() string { return r.limits }
 
 // Source names where an answer came from, for the audit log and for the
 // operator ("koios preview", "node socket", "offline clock").

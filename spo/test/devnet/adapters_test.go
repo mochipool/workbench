@@ -3,8 +3,12 @@ package devnet
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -212,6 +216,61 @@ func TestTheAdaptersAgree(t *testing.T) {
 		}
 		if e1 != nil || e2 != nil || !ok1 || !ok2 || !reflect.DeepEqual(x, y) {
 			t.Errorf("committee member\nnode   %+v %v\nogmios %+v %v", a, e1, b, e2)
+		}
+	}
+}
+
+// The same transaction twice. The node's answer the second time is that its inputs
+// are spent: it is most likely in a block already, and whoever reads "rejected"
+// would pay again.
+//
+// spec: SPO-Xchain-INV-753
+func TestASecondSubmissionIsNotARejection(t *testing.T) {
+	state := private(t)
+	if _, err := os.Stat(filepath.Join(state, "faucet.skey")); err != nil {
+		t.Skip(err)
+	}
+	dir, err := os.MkdirTemp(state, "twice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	in := func(name string) string { return "/state/" + filepath.Base(dir) + "/" + name }
+	script(t, "cli", "conway", "key", "verification-key", "--signing-key-file", "/state/faucet.skey", "--verification-key-file", in("vkey"))
+	addr := strings.TrimSpace(script(t, "cli", "conway", "address", "build", "--payment-verification-key-file", in("vkey")))
+	for ref := range cardanoCLI(t, "conway", "query", "utxo", "--output-json", "--address", addr) {
+		script(t, "cli", "conway", "transaction", "build", "--tx-in", ref, "--change-address", addr, "--out-file", in("body"))
+		break
+	}
+	script(t, "cli", "conway", "transaction", "sign", "--tx-body-file", in("body"), "--signing-key-file", "/state/faucet.skey", "--out-file", in("tx"))
+	b, err := os.ReadFile(filepath.Join(dir, "tx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env struct{ CborHex string }
+	if err := json.Unmarshal(b, &env); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := hex.DecodeString(env.CborHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := theNode(t).Submit(t.Context(), tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for when, wait := range map[string]func(){"at once": func() {}, "from a block": func() { located(t, id, 2) }} {
+		wait()
+		for name, r := range map[string]reader{"node": theNode(t), "ogmios": theOgmios(t)} {
+			_, err := r.Submit(t.Context(), tx)
+			t.Logf("%s, %s: %v", when, name, err)
+			if !errors.Is(err, chain.ErrSubmitOutcomeUnknown) || !strings.Contains(err.Error(), "inputs are spent") {
+				t.Errorf("%s, %s: %v", when, name, err)
+			}
+			var rej *n2c.RejectedError
+			if errors.As(err, &rej) {
+				t.Logf("%x", rej.CBOR)
+			}
 		}
 	}
 }

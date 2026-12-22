@@ -248,6 +248,10 @@ type proposalRow struct {
 	} `json:"votes"`
 }
 
+// epochStart: Ogmios answers about the proposals from the ledger's snapshot of the
+// last epoch boundary, and does not say so (SPO-Xchain-INV-746).
+const epochStart = "Ogmios lists the actions and votes of the start of the epoch"
+
 // GovActions implements ports.GovActionReader: the open proposals of
 // queryLedgerState/governanceProposals, or the one named by id. The filter is
 // applied here. One proposal that does not decode makes the whole answer Unknown.
@@ -284,7 +288,7 @@ func (c *Client) GovActions(ctx context.Context, id *governance.ActionID) (chain
 		}
 		return out[i].ID.Index < out[j].ID.Index
 	})
-	return chain.Value(out), nil
+	return chain.Value(out).Limited(epochStart), nil
 }
 
 func (r proposalRow) state() (governance.ActionState, error) {

@@ -11,6 +11,7 @@
 package n2ctest
 
 import (
+	"context"
 	"encoding/hex"
 	"fmt"
 	"net"
@@ -139,7 +140,7 @@ func (n *Node) Stop() {
 	conns := n.conns
 	n.mu.Unlock()
 	for _, c := range conns {
-		_ = c.Close()
+		_ = c.Close(context.Background())
 	}
 }
 
@@ -354,7 +355,9 @@ func (n *Node) query(_ lsq.CallbackContext, w lsq.QueryWrapper) (any, error) {
 	if ps, set := n.replies["proposals"].value.(cbor.RawMessage); name == "gov-state" && !ok && set && ps[0] == 0x81 {
 		// The same proposals in the live state, where a test registers no other.
 		b := append([]byte{0x81, 0x87, 0x82, 0x84, 0x80, 0x80, 0x80, 0x80}, ps[1:]...)
-		r, ok = reply{value: cbor.RawMessage(append(b, 0, 0, 0, 0, 0, 0)), raw: true}, true
+		b = append(b, 0x80, 0x82, 0x82, 0x60, 0x58, 0x20) // no committee; a constitution with an empty anchor
+		b = append(append(b, make([]byte, 32)...), 0xf6)
+		r, ok = reply{value: cbor.RawMessage(append(b, 0, 0, 0, 0)), raw: true}, true
 	}
 	hold := n.hold
 	n.mu.Unlock()
