@@ -90,6 +90,13 @@ const noEvaluator = "no provider evaluates Plutus scripts here: the execution un
 // source, and the operator acknowledges that with --single-source (ADR 0006).
 const noDRepCross = "there is no second independent DRep-state source besides the provider, so a DRep retirement is refused unless the command is given --single-source; name a second provider with: spo provider set demeter --url URL"
 
+// wallClock is the time every command works with; a test of an expiry moves it.
+var wallClock ports.Clock = systemclock.Clock{}
+
+// metadataFetcher reads published pool metadata from the host the descriptor names;
+// a test answers in its place.
+var metadataFetcher ports.MetadataFetcher = httpfetch.Fetcher{Limit: pool.MaxMetadataBytes}
+
 // wire builds the Env of a command: the local capabilities every mode has,
 // then the chain capabilities the mode and provider can supply. What a mode
 // cannot supply stays nil with the reason, so a command that needs it is
@@ -159,7 +166,7 @@ func wireTo(errw io.Writer, store ports.Store, o cli.WireOptions) (*cli.Env, err
 	if o.Mode != cli.ModeOnline { // online mode says why itself (wireNodeFirst)
 		env.Absent(cli.CapCalidusRead, noCalidusReader)
 	}
-	clock := systemclock.Clock{}
+	clock := wallClock
 	env.Clock = clock
 	led := native.Ledger{}
 	env.AddressInspector, env.MinOutputCalculator, env.FeeEstimator = led, led, led
@@ -345,7 +352,7 @@ func wireLight(env *cli.Env, o cli.WireOptions) error {
 	env.AnchorFetcher = httpfetch.Fetcher{Limit: anchorLimit}
 	// The published pool metadata is the one thing fetched from a server the
 	// operator does not choose: https only, 512 bytes at most.
-	env.Metadata = httpfetch.Fetcher{Limit: pool.MaxMetadataBytes}
+	env.Metadata = metadataFetcher
 	env.Absent(cli.CapCrossCheck, noCrossCheck(string(k.Source())))
 	env.Endpoints[string(k.Source())] = url
 	// Upstream light mode takes the protocol parameters, the constitution and

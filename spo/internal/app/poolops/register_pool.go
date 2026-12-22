@@ -297,6 +297,8 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 			for _, o := range in.owners {
 				certs = append(certs, o.deleg)
 			}
+			// spec: SPO-Xparty-OUT-008
+			res.Unchecked = append(res.Unchecked, "whether the stake address of every owner is registered on the chain: the ledger refuses the whole transaction when one is not (each owner: spo stake status NAME, then spo stake register NAME.staking PAYER)")
 		}
 		ttl, err := txbuild.TTL(tip, uc.DefTTL)
 		if err != nil {

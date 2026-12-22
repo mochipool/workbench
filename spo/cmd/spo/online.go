@@ -17,7 +17,6 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/query"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -369,7 +368,7 @@ func wireNodeFirst(env *cli.Env, o cli.WireOptions, cfg config.Config, errw io.W
 		env.Genesis = nodeGenesis{n}
 	}
 	env.AnchorFetcher = httpfetch.Fetcher{Limit: anchorLimit}
-	env.Metadata = httpfetch.Fetcher{Limit: pool.MaxMetadataBytes}
+	env.Metadata = metadataFetcher
 	env.Absent(cli.CapVotingSummary, nodeLacks[cli.CapVotingSummary])
 	env.Absent(cli.CapEras, nodeLacks[cli.CapEras])
 	governanceReaders(env, g, "the node has no query for this"+nodeAddOn)

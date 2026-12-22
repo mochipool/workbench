@@ -225,6 +225,11 @@ func (a *app) withEnv(cmd *cobra.Command, spec envSpec, fn func(ctx context.Cont
 	if err != nil {
 		return err
 	}
+	if !spec.local {
+		if err := a.requireWorkspace(); err != nil {
+			return err
+		}
+	}
 	probe, err := a.d.Wire(nil, o)
 	if err != nil {
 		return err

@@ -60,7 +60,7 @@ func run() int {
 	}
 
 	root := buildRoot(deps)
-	if err := root.ExecuteContext(ctx); err != nil {
+	if err := cli.Execute(ctx, root, os.Args[1:], os.Stdout); err != nil {
 		if errors.Is(err, secret.ErrMemoryLimit) {
 			err = errors.New(cli.MemlockAdvice)
 		}

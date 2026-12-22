@@ -104,6 +104,7 @@ already has one outstanding; the old request's answer is then refused as stale.`
 						fmt.Fprintf(w, "  %s", safeText(s.Err.Error()))
 					}
 					fmt.Fprintln(w)
+					printUnassigned(w, name, s)
 					switch s.Status {
 					case multisig.SlotRequested:
 						requested++
@@ -167,12 +168,17 @@ mode.`,
 						fmt.Fprintf(a.d.Out, "  %s", safeText(s.Err.Error()))
 					}
 					fmt.Fprintln(a.d.Out)
+					printUnassigned(a.d.Out, name, s)
 					switch s.Status {
 					case multisig.SlotRequested:
 						queued++
 					case multisig.SlotRefused:
 						refused++
 					}
+				}
+				if queued == 0 && refused == 0 {
+					fmt.Fprintln(a.d.Out, "Nothing new to send: no open slot is left that was not asked already. What became of an earlier request: spo outbox. To ask again (the other device lost it, or could not look at the chain): --renew")
+					return nil
 				}
 				fmt.Fprintf(a.d.Out, "%d request(s) sealed into the outbox. They go when the signer and this device are both in a session: spo session (or spo serve). See them with: spo outbox\n", queued)
 				if refused > 0 {
@@ -695,13 +701,18 @@ func handledText(h multisig.Handled, who string) string {
 	case "stored":
 		return fmt.Sprintf("request %x%s is pending. Read it with: spo party review %.8x", h.Request[:], who, h.Request[:])
 	case "refused":
-		return fmt.Sprintf("request %x%s was refused: %s (recorded in spo party events; not sent when it depends on what this machine holds)", h.Request[:], who, safeText(h.Reason))
+		s := fmt.Sprintf("request %x%s was refused: %s (recorded in spo party events; not sent when it depends on what this machine holds)", h.Request[:], who, safeText(h.Reason))
+		if strings.HasPrefix(h.Reason, "cannot resolve the inputs") {
+			// spec: SPO-Xparty-OUT-008
+			s += ". The sender does not know. When your chain provider answers again, or with --own-snapshot FILE, ask for it once more; they run: spo party request queue POOL --renew"
+		}
+		return s
 	case "rotation-pending":
 		return fmt.Sprintf("a rotation announcement%s is waiting for your confirmation; nothing about the enrollment changed. See: spo party rotation list", who)
 	case "closed":
 		return fmt.Sprintf("collection closed by its coordinator%s: its requests here are closed and no longer wait for you (spo party requests)", who)
 	case "proof-asked":
-		return fmt.Sprintf("a question for a wallet proof%s: nothing is signed until you answer it. See: spo party prove", who)
+		return fmt.Sprintf("a question for a wallet proof%s: nothing is signed until you answer it with spo party prove NAME --key WALLET", who)
 	case "proof-accepted":
 		return fmt.Sprintf("a wallet proof%s: proven. See: spo party show NAME", who)
 	case "proof-partial":
@@ -724,6 +735,15 @@ func handledText(h multisig.Handled, who string) string {
 		return fmt.Sprintf("%s%s: %s. The collection is complete: finish it with spo pool register POOL PAYER", h.Type, who, h.Effect)
 	}
 	return fmt.Sprintf("%s%s: %s", h.Type, who, h.Effect)
+}
+
+// printUnassigned is the way out for a slot that no party was asked about.
+//
+// spec: SPO-Xparty-OUT-008
+func printUnassigned(w io.Writer, poolName string, s multisig.SlotResult) {
+	if errors.Is(s.Err, multisig.ErrUnassigned) {
+		fmt.Fprintf(w, "    %s\n", toPartyHint(poolName, s.Name))
+	}
 }
 
 // partyLabel is the label of the party with a fingerprint, for display; "-" for

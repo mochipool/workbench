@@ -215,6 +215,7 @@ you to confirm that first. Mode offline configures no provider.`,
 						return fmt.Errorf("%w. The workspace created by this run was removed because its recovery key was not delivered; run init again", derr)
 					}
 				}
+				a.printFirstSteps(cfg.Mode)
 				return nil
 			}
 			fmt.Fprintf(a.d.Out, "Created workspace in %s: network %s, mode %s.\n", a.workspace, cfg.Network, cfg.Mode)
@@ -229,6 +230,7 @@ you to confirm that first. Mode offline configures no provider.`,
 				}
 				return derr
 			}
+			a.printFirstSteps(cfg.Mode)
 			return nil
 		},
 	}

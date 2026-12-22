@@ -58,6 +58,10 @@ func (c poolConfirmer) Confirm(ctx context.Context, sum ports.TxSummary) (bool, 
 // slotInfo is one signature of a pool transaction as the operator sees it.
 type slotInfo struct {
 	name, role, holder string
+	// witness is who the descriptor says signs elsewhere; party is set when the
+	// slot is assigned to an enrolled party.
+	witness string
+	party   bool
 	// signed is nil when no collection says.
 	signed *bool
 	// key is the key the slot demands, resolved from the stored verification key,
@@ -111,6 +115,7 @@ func poolSlots(r ports.NamedReader, d *pool.Descriptor, poolN, payer string, ret
 				s = s.withKey(r, custody.RoleStake, o.Name)
 			} else {
 				s.holder = "signs elsewhere (" + o.Witness + ")"
+				s.witness = o.Witness
 			}
 			out = append(out, s)
 		}
@@ -125,12 +130,47 @@ func poolSlots(r ports.NamedReader, d *pool.Descriptor, poolN, payer string, ret
 					if len(labels) > 0 {
 						lab = labels[0]
 					}
+					out[i].party = true
 					out[i].holder = "remote party " + lab.label(r, sl.PartyFingerprint)
 				}
 			}
 		}
 	}
 	return out
+}
+
+// printOpenSlotSteps says how each kind of open slot is signed.
+//
+// spec: SPO-Xparty-OUT-008
+func printOpenSlotSteps(w io.Writer, name string, slots []slotInfo) {
+	var parties, files []slotInfo
+	for _, s := range slots {
+		switch {
+		case s.party:
+			parties = append(parties, s)
+		default:
+			files = append(files, s)
+		}
+	}
+	fmt.Fprintln(w, "Next:")
+	if len(parties) > 0 {
+		fmt.Fprintf(w, "  Ask the enrolled part%s: spo party request queue %s (over a session), or spo party request export %s --out DIR (by file).\n", map[bool]string{true: "y", false: "ies"}[len(parties) == 1], name, name)
+	}
+	if len(files) > 0 || len(slots) == 0 {
+		fmt.Fprintf(w, "  Have the witness file of each %sslot signed, and import it: spo pool witness import %s <file>\n", map[bool]string{true: "other "}[len(parties) > 0], name)
+	}
+	for _, s := range files {
+		if s.witness != "" {
+			fmt.Fprintf(w, "    %s belongs to no enrolled party (the descriptor says %q). %s\n", s.name, s.witness, toPartyHint(name, s.name))
+		}
+	}
+	fmt.Fprintln(w, "  Then run this command again.")
+}
+
+// toPartyHint says how a slot is given to an enrolled party.
+func toPartyHint(poolName, slot string) string {
+	owner := strings.TrimSuffix(slot, ".staking")
+	return fmt.Sprintf("To ask a party over a session: enroll it, then spo pool witness clear %s, spo pool descriptor set %s poolOwner=...,%s:PARTY with the name you enrolled it under, and register again (the witnesses collected so far, the cold key's too, are made anew).", poolName, poolName, owner)
 }
 
 func printSlots(w io.Writer, slots []slotInfo) {
@@ -222,7 +262,16 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 		if s.Deposit > 0 {
 			fmt.Fprintf(w, "  deposit      %s (paid)\n", lovelaceText(s.Deposit))
 		} else {
-			fmt.Fprintf(w, "  deposit      none\n")
+			switch {
+			case s.Kind == "pool registration":
+				// The body was built by an earlier run, or is a stored collection's:
+				// "none" would be false, because the ledger takes the deposit.
+				//
+				// spec: SPO-Xparty-OUT-008
+				fmt.Fprintf(w, "  deposit      PAID by this transaction: the pool deposit of the network (the amount was shown when it was built)\n")
+			default:
+				fmt.Fprintf(w, "  deposit      none\n")
+			}
 		}
 	}
 	if s.Source != "" {
@@ -246,7 +295,7 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 	if s.Fee > 0 {
 		fmt.Fprintf(w, "  fee          %s\n", lovelaceText(s.Fee))
 	} else {
-		fmt.Fprintf(w, "  fee          (shown with the final transaction)\n")
+		fmt.Fprintf(w, "  fee          (fixed in the transaction; shown when it was built)\n")
 	}
 	if s.TTL > 0 {
 		fmt.Fprintf(w, "  valid until  slot %d\n", s.TTL)

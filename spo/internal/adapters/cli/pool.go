@@ -230,7 +230,8 @@ func (a *app) poolRegisterCommand() *cobra.Command {
 delegation certificates), collect one witness per signer, and send or queue it.
 <payer> names the stored address that pays the fee and, for a first registration,
 the pool deposit. Whoever holds a key signs it: this workspace signs for the keys
-it holds; an owner whose descriptor entry says "external" signs elsewhere.
+it holds; an owner whose descriptor entry names an enrolled party (NAME:PARTY) is
+asked with spo party request queue, and one that says "external" signs elsewhere.
 
 You are asked twice, and --yes does not exist for this command: before the body
 is built and the witnesses collected (nothing is stored when you decline), and
@@ -335,7 +336,7 @@ func (a *app) reportRegister(ctx context.Context, s *session, env *Env, wo WireO
 		for _, tf := range res.TransferFiles {
 			fmt.Fprintf(w, "  wrote      %s.witness\n", tf)
 		}
-		fmt.Fprintf(w, "Have each open slot signed, import the signed file with: spo pool witness import %s <file>, then run this command again.\n", name)
+		printOpenSlotSteps(w, name, slots)
 		if !allowPending {
 			return fmt.Errorf("%d signature(s) are still missing, so the transaction cannot be assembled yet (pass --allow-pending to treat waiting as success)", len(res.Missing))
 		}

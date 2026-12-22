@@ -139,7 +139,8 @@ on each side. Then meet with spo session on both devices.
 
 Such an invitation keeps working with the older spo party connect.
 
-Both identities must have been made with --tailcat.`,
+Both identities need a tailcat node key: spo party init makes one, except in
+offline mode or with --tailcat=false.`,
 	}
 	c.AddCommand(a.partyCardExportCommand(), a.partyCardImportCommand(), a.partyCardListCommand())
 	return c
@@ -204,11 +205,11 @@ Not available in offline mode.`,
 				}
 				w := a.d.Out
 				fmt.Fprintf(w, "Wrote the link card for %s to %s. Only %s can open it, within 7 days: spo party card import FILE.\n", p.Name, args[0], p.Name)
-				if isNew {
+				if isNew && renew {
 					fmt.Fprintln(w, "This device has a new address: every party that holds an older card of it needs a new one.")
 				}
 				if p.Link == nil {
-					fmt.Fprintf(w, "There is no card from %s here yet: ask for one.\n", p.Name)
+					fmt.Fprintf(w, "There is no card from %s here yet: ask for one, and import it with: spo party card import FILE\n", p.Name)
 				}
 				return nil
 			})
@@ -249,7 +250,7 @@ func (r *partyRun) importCard(ctx context.Context, file []byte) error {
 	case err != nil:
 		return fmt.Errorf("the link card is refused: %w", err)
 	}
-	fmt.Fprintf(r.a.d.Out, "Imported the link card of %s: this device can reach it and admits it.\nIt needs a card of yours too: spo party card export FILE --for %s\n", p.Name, p.Name)
+	fmt.Fprintf(r.a.d.Out, "Imported the link card of %s: this device can reach it and admits it.\nUnless it has a card of yours already, make one: spo party card export FILE --for %s\nThen meet: spo session on both devices.\n", p.Name, p.Name)
 	return nil
 }
 
