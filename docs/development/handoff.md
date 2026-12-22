@@ -34,7 +34,7 @@ cd ..
 python3 spec/tools/specctl.py index
 python3 spec/tools/specctl.py coverage --tests spo --config spo/spec-coverage.toml   # 0 errors
 python3 spec/tools/linkcheck.py                             # every relative link of docs/ resolves
-tools/flake-check-container.sh                              # nix flake check in a container (never run end to end yet)
+tools/flake-check-container.sh                              # the Nix checks in a container (FLAKE_CHECKS=... for some)
 ```
 
 `specctl lint` needs the pinned upstream tree (`SPO_SCRIPTS_SRC`), which the flake check `spec-lint` provides.
@@ -60,8 +60,23 @@ The e2e test drives the real pinned scripts and cardano-cli in offline mode on p
 * **No live host.** `test/netguard` in `TestMain` fails a test that dials out; `TestEveryEndToEndTestPackageIsGuardedAgainstTheNetwork` requires it for `cmd/spo` and `test/*`. Stand-ins listen on loopback.
 * **Time.** Key derivation at the released cost (64 MiB and 3 passes at least) was nearly all of the running time. A test package that opens workspaces imports `spo/test/cheapkdf` (inside `sqlitestore`: `test/cheapkdf/floor`), which lowers the cost of new slots **and** the floor of that test binary. No program can link it (`internal/archtest`, `TestTheBuiltProgramRefusesACheapWorkspace`). A test about the cost, or one that hands its workspace to the real program, calls `cheapkdf.Production(t)` first and creates its own workspace.
 * `GOOS=darwin` builds and vets only here; the macOS job of `go.yml` runs the tests. `internal/adapters/nodefiles/nodefiles_test.go` does not compile there (`nodefiles.ErrRoot` is linux only).
-* A Nix build needs `git add -N` (or a jj snapshot) for new files, and `vendorHash` in `tools/spo.nix` after any change to `go.mod` (`go mod vendor -o /tmp/v && nix hash path /tmp/v` computes it).
-* `flake.lock`'s `nixpkgs-go` entry was edited by hand to a nixpkgs revision with Go 1.27.4. **No Nix build has checked it.**
+* A Nix build needs `git add -N` (or a jj snapshot) for new files, and a new `vendorHash` in `tools/spo.nix` after any change to `go.mod` or `go.sum` ([the command](../how-to/run-nix-checks-in-a-container.md#after-a-change-to-the-go-dependencies)).
+* The `nixpkgs-go` entry of `flake.lock` (Go 1.27.4) is built and checked by Nix. [What ran under Nix](#what-ran-under-nix) says what did not.
+
+### What ran under Nix
+
+Nix 2.34.6 on x86_64-linux, sandbox on (`sandbox-fallback` off), on 2026-12-22. `cache.iog.io` was refused there, so nothing that needs a `cardano-cli` or `cardano-node` build ran.
+
+| Check | Result there | Command where it could not run |
+| --- | --- | --- |
+| `nix flake metadata`, `nix flake show` | pass | |
+| `version-manifest`, `spo-compat`, `workbench-tests`, `spec-lint`, `spo-spec-coverage`, `readme-sync` | pass, in the sandbox and in the container | |
+| `spo-tests` (build, vet, every Go package, the release and `plainlayout` steps, `installCheck`) | RESULT_TESTS | |
+| `spo-cross` | RESULT_CROSS | |
+| The same checks for aarch64-linux and aarch64-darwin | evaluated only | on such a machine: `tools/flake-check-container.sh`, or `nix flake check --accept-flake-config` |
+| `spo-parity`, `spo-tagged-no-binary` | not run | `nix build --accept-flake-config --no-link -L .#checks.x86_64-linux.spo-parity .#checks.x86_64-linux.spo-tagged-no-binary` |
+| `.#spo` (its wrapper names the Cardano toolchain), the dev shells | not run | `nix build --accept-flake-config -L .#spo` and `nix develop --accept-flake-config -c true` |
+| The whole check | not run | `tools/flake-check-container.sh` or `nix flake check --accept-flake-config` |
 
 ## Not confirmed against anything real
 
@@ -76,7 +91,7 @@ Everything below was built and tested against stand-ins, loopback servers or an 
 | Ledger and Keystone | [device checklist](./hardware-device-checklist.md) |
 | A FIDO2 authenticator, a TPM host, systemd | [the check list](#real-device-checks-fido2-tpm-systemd) |
 | Vault, OpenBao, AWS KMS and STS | the backend section below |
-| `nix flake check` of this tree; a Mac | [in a container](../how-to/run-nix-checks-in-a-container.md); issue #53 |
+| The whole `nix flake check` (needs `cache.iog.io`); a Mac | [in a container](../how-to/run-nix-checks-in-a-container.md); issue #53 |
 
 ## The `spo` code, by area
 
@@ -212,7 +227,7 @@ Things that will bite:
 * **Tailcat adds about 18 MB** to the binary and a large test-only dependency set (concern T8).
 
 * **Nix does not see files jj has not told git about.** After creating files, run `git add -N <paths>` before `nix build`, or the flake fails with "not tracked by Git".
-* **`vendorHash`.** After any change to `spo/go.mod` or `spo/go.sum`, set `vendorHash` in `tools/spo.nix` to the all-`A` placeholder, build, and paste the hash Nix reports.
+* **`vendorHash`.** After any change to `spo/go.mod` or `spo/go.sum`, recompute it ([the command](../how-to/run-nix-checks-in-a-container.md#after-a-change-to-the-go-dependencies)).
 * **Go version.** `spo` needs Go 1.27 (tailcat). It is built with the `nixpkgs-go` flake input, which is locked separately from the release set's `nixpkgs`.
 * **Check [Go library coverage](./go-library-coverage.md) before writing an adapter.** It says which library function to use, what has only been read and not run, and what we write ourselves.
 * **Capability-typed ports (ADR 0008).** One small interface per capability; no method whose honest implementation is "unsupported". Signatures go through a `custody.Plan`, built before any effect. Do not write a hardware variant of a use case.
@@ -452,7 +467,7 @@ Manual verification of the stream adapter (needs a real network; every row is **
 
 Ordered by value.
 
-1. **Run it for real** (the table above): one `nix flake check` in the container first, then two machines with `spo session`, then a preview node, a live Demeter endpoint, a throw-away bucket and the devices. Record what differs.
+1. **Run it for real** (the table above): the whole `nix flake check` in the container first (with `cache.iog.io`), then two machines with `spo session`, then a preview node, a live Demeter endpoint, a throw-away bucket and the devices. Record what differs.
 2. **Independent review** of what was built since the last one: the node's confirmation depth, the fetched parameters file (`offline new --parameters`), the replacement of the node key (`party rotate --tailcat`), the padding and shares of a holder. The multi-party library stack and the sealed store have their own review history below; change them only with a regression test.
 3. **Orchestrator**: no second reviewer has read `orchestrator/`; `claim-rewards`, `send-ada` and `pool-update` have only been run against stand-ins; `enc` and hardware-wallet paths are untested. Do this only if the orchestrator is still to be used.
 4. **Small leftovers**: `scripts/determinate-nix-config.sh` reads a `TARGET` argument it never uses; `packages.spo-scripts-testnet` is built with network `PreProd`; the dev shell's EXIT trap does not fire under `nix develop --command`; a `koiosApiToken` in `workbench.toml` is plaintext (mode 0600).

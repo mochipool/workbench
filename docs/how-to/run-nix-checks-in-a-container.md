@@ -30,8 +30,10 @@ FLAKE_CHECKS="version-manifest spo-compat workbench-tests spec-lint spo-spec-cov
 
 ## After a change to the Go dependencies
 
-`vendorHash` in `tools/spo.nix` follows `spo/go.mod` and `spo/go.sum`. With the Go version of `go.mod` and Nix installed:
+`vendorHash` in `tools/spo.nix` is the hash of the module cache (`proxyVendor = true`), and follows `spo/go.mod` and `spo/go.sum`. This command, run from the repository root with Nix installed, recomputes it: it puts in a wrong hash, takes the right one from Nix's complaint and writes it back.
 
 ```sh
-cd spo && d=$(mktemp -d) && go mod vendor -o "$d/v" && nix hash path "$d/v"; rm -rf "$d"
+sed -i 's|vendorHash = ".*";|vendorHash = "";|' tools/spo.nix && h=$(nix --extra-experimental-features 'nix-command flakes' build --no-link .#checks.x86_64-linux.spo-tests.goModules 2>&1 | sed -n 's/.*got: *//p') && sed -i "s|vendorHash = \"\";|vendorHash = \"$h\";|" tools/spo.nix && grep 'vendorHash = ' tools/spo.nix
 ```
+
+Do not skip the first step: with the old hash still there, Nix takes the old module cache from its store and reports nothing.
