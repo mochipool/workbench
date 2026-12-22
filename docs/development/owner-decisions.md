@@ -47,7 +47,7 @@ No decision helps with these. Each needs somebody with the thing.
 
 | Question | Options | Recommendation | Where |
 | --- | --- | --- | --- |
-| Confirmation depth over Ogmios (stays `unknown`) | (a) leave it; (b) add a WebSocket client that follows the chain while it waits | (a) until a live run says whether the endpoint has a WebSocket | [ADR 0006](../explanation/adr/0006-chain-access-providers.md); issue #55 |
+| Confirmation depth over Ogmios | done: (b), a WebSocket client that follows the chain while it waits, run against a real Ogmios 7.0.0 on a private network | nothing to decide; whether a hosted endpoint takes a WebSocket is asked before anything is built | [ADR 0006](../explanation/adr/0006-chain-access-providers.md); issue #55 |
 | Sealed layout, implementation notes marked "proposed amendment, awaiting owner" (format and exporter: local directory only, order of writes, when the head is signed) | confirm as built, or change before stage 5 | confirm as built | [ADR 0012](../explanation/adr/0012-server-backup-and-deployment.md), "Implementation notes, stage 3" |
 | Questions ADR 0011 lists as needing the owner (a `strict` workspace with no recovery slot, the second factor of recovery under `hardware`, Vault or KMS without FIDO2 under `hardware`, a third policy above `standard`, the CTAP2 library) | as listed there | each recommendation there is what is built; the record was accepted without a separate answer to each | [ADR 0011](../explanation/adr/0011-key-custody-and-unlock.md) |
 | Cold-key sub-keys: one wrap per daily authenticator, or one only (as built)? | keep; add a wrap per slot | keep until somebody has two authenticators in use | handoff, cold-role sub-keys |

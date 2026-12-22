@@ -118,6 +118,9 @@ type ActionView struct {
 	Title string
 	// Anchor is what was done with the on-chain anchor.
 	Anchor AnchorCheck
+	// Limits is what the list of actions and votes does not cover, empty when it is
+	// live: Earlier may then be missing or old.
+	Limits string
 }
 
 // Chooser asks the operator for a decision per action (SPO-24a-PR-001). The
@@ -271,7 +274,7 @@ func (uc GenerateVote) Run(ctx context.Context, req GenerateVoteRequest) (VotesG
 		if err := governance.CheckCanVote(voter.Role, a.Kind, params.ProtocolMajor, a.Security); err != nil {
 			return res, fmt.Errorf("%s: %w", a.ID.Hex(), err)
 		}
-		view := ActionView{State: a, Voter: voter, Earlier: a.Votes[voter]}
+		view := ActionView{State: a, Voter: voter, Earlier: a.Votes[voter], Limits: rd.Limits()}
 		if !a.Anchor.IsZero() {
 			view.Anchor, err = uc.Anchors.check(ctx, uc.Verifier, uc.AnchorUnverifiedAcknowledged, a.Anchor.URL, func(h [32]byte) bool { return h == a.Anchor.Hash })
 			if err != nil {

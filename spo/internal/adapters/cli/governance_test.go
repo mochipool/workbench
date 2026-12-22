@@ -60,11 +60,14 @@ func (f fakeCommittee) CommitteeMemberByHot(context.Context, dgov.Credential) (c
 	return chain.None[dgov.CommitteeMember](), nil
 }
 
-type fakeGovActions struct{ list []dgov.ActionState }
+type fakeGovActions struct {
+	list   []dgov.ActionState
+	limits string
+}
 
 func (fakeGovActions) Source() chain.Source { return "fake gov-state" }
 func (f fakeGovActions) GovActions(context.Context, *dgov.ActionID) (chain.Reading[[]dgov.ActionState], error) {
-	return chain.Value(f.list), nil
+	return chain.Value(f.list).Limited(f.limits), nil
 }
 
 type fakeEpoch struct{}
@@ -594,6 +597,26 @@ func TestVoteTallyPrintsSourcesAndIsAProjection(t *testing.T) {
 	out := f.must(t, "vote", "tally")
 	mustContain(t, out, "Epoch 500", "Sources: governance state fake gov-state; stake distribution fake distribution; protocol parameters fake params; epoch fake epoch",
 		"nothing is decided or gated by it", "Action ", "result     n/a")
+}
+
+// A list of the start of the epoch is never shown as if it were live, an empty one
+// least of all; and whoever votes is told that an earlier vote may be missing.
+//
+// spec: SPO-Xchain-OUT-751
+func TestAListOfTheStartOfTheEpochIsSaid(t *testing.T) {
+	const why = "this is the node's list of the start of the epoch"
+	f := newGovFix(t)
+	f.submit = true
+	f.must(t, "drep", "keys", "generate", "d")
+	if out := f.must(t, "vote", "tally"); strings.Contains(out, "WARNING") {
+		t.Errorf("a live list is said to be old:\n%s", out)
+	}
+	list := f.actions.(fakeGovActions).list
+	f.actions = fakeGovActions{list: list, limits: why}
+	mustContain(t, f.must(t, "vote", "tally"), "WARNING: "+why, "are missing below", "result     n/a")
+	mustContain(t, f.must(t, "vote", "create", "d", list[0].ID.Hex(), "yes"), "WARNING       "+why, "A vote of yours since then is not shown")
+	f.actions = fakeGovActions{limits: why}
+	mustContain(t, f.must(t, "vote", "tally"), "WARNING: "+why, "No open governance action matches.")
 }
 
 // In light mode there is no stake distribution: the percentages are the

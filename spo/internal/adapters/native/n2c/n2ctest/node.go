@@ -1,6 +1,6 @@
 // Package n2ctest is an in-process cardano-node for tests: it serves the server
 // side of the node-to-client mini-protocols (local-state-query,
-// local-tx-submission, local-tx-monitor) on a UNIX socket, with replies a test
+// local-tx-submission, local-tx-monitor, chain-sync) on a UNIX socket, with replies a test
 // registers by query name. It is test support: nothing outside _test.go files
 // imports it, and a reply is only as true as the bytes the test gives it (see
 // the n2c README for which are hand-written and which are the library's own
@@ -52,7 +52,9 @@ type Node struct {
 	conns    []*ouroboros.Connection
 	accepted int
 	acquire  func(target lsq.AcquireTarget) error
-	errs     []string // errors the fake's side of the protocol reported
+	acquired lsq.AcquireTarget // of the ledger state the queries answer from
+	chain    []Block           // chain.go
+	errs     []string          // errors the fake's side of the protocol reported
 }
 
 // Hold makes every query wait until ch is closed (nil stops holding).
@@ -174,7 +176,11 @@ func (n *Node) serve(raw net.Conn) {
 			lsq.WithAcquireFunc(func(_ lsq.CallbackContext, target lsq.AcquireTarget, _ bool) error {
 				n.mu.Lock()
 				f := n.acquire
+				n.acquired = target
 				n.mu.Unlock()
+				if err := n.refusesPoint(target); err != nil {
+					return err
+				}
 				if f == nil {
 					return nil
 				}
@@ -199,6 +205,7 @@ func (n *Node) serve(raw net.Conn) {
 				return f(tx)
 			}),
 		)),
+		ouroboros.WithChainSyncConfig(n.chainSync()),
 		ouroboros.WithLocalTxMonitorConfig(ltm.NewConfig(
 			ltm.WithGetMempoolFunc(func(ltm.CallbackContext) (uint64, uint32, []ltm.TxAndEraId, error) {
 				n.mu.Lock()
@@ -321,6 +328,8 @@ func shelleyName(q any) string {
 		return "committee-members"
 	case *lsq.ShelleyConstitutionQuery:
 		return "constitution"
+	case *lsq.ShelleyGovStateQuery:
+		return "gov-state"
 	case *lsq.ShelleyGetProposalsQuery:
 		return "proposals"
 	case *lsq.ShelleyGetRatifyStateQuery:
@@ -335,9 +344,21 @@ func shelleyName(q any) string {
 
 func (n *Node) query(_ lsq.CallbackContext, w lsq.QueryWrapper) (any, error) {
 	name := queryName(w.Query)
+	if name == "chain-point" {
+		if p, ok := n.acquiredPoint(); ok {
+			return p, nil
+		}
+	}
 	n.mu.Lock()
 	n.asked = append(n.asked, name)
 	r, ok := n.replies[name]
+	if ps, set := n.replies["proposals"].value.(cbor.RawMessage); name == "gov-state" && !ok && set && ps[0] == 0x81 {
+		// The same proposals in the live state, where a test registers no other.
+		b := append([]byte{0x81, 0x87, 0x82, 0x84, 0x80, 0x80, 0x80, 0x80}, ps[1:]...)
+		b = append(b, 0x80, 0x82, 0x82, 0x60, 0x58, 0x20) // no committee; a constitution with an empty anchor
+		b = append(append(b, make([]byte, 32)...), 0xf6)
+		r, ok = reply{value: cbor.RawMessage(append(b, 0, 0, 0, 0)), raw: true}, true
+	}
 	hold := n.hold
 	n.mu.Unlock()
 	if hold != nil {

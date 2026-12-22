@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -75,7 +76,10 @@ func newNode(env *cli.Env, o cli.WireOptions, errw io.Writer) (*n2c.Client, erro
 	}
 	env.OnClose(func() { _ = c.Close() })
 	env.Endpoints[string(c.Source())] = n.Address
-	env.Hosts = append(env.Hosts, cli.HostUse{URL: n.Address, For: "chain reads and submission", Setting: "[node] address", Chosen: true})
+	// The watch of a transaction has a connection of its own to the same host.
+	if h := (cli.HostUse{URL: n.Address, For: "chain reads and submission", Setting: "[node] address", Chosen: true}); !slices.Contains(env.Hosts, h) {
+		env.Hosts = append(env.Hosts, h)
+	}
 	return c, nil
 }
 

@@ -16,6 +16,10 @@ type TxStatusQuery struct {
 	ID      chain.TxID
 	Outputs int
 	Inputs  []chain.OutRef
+	// Depth is the number of confirmations the caller waits for, so that a
+	// provider that has to read blocks for a depth reads none for a depth of 1.
+	// 0 asks for as much as the provider can say.
+	Depth uint64
 }
 
 // TxStatusReader says where a transaction is. Value is a statement that it is
@@ -41,9 +45,11 @@ type TxWatcher struct {
 	// so a confirmation count above 1 can never be met with it
 	// (SPO-Xconfirm-INV-003).
 	NoDepth bool
-	// DepthByWatching: the provider counts confirmations only across looks at
-	// the same transaction through the same connection (the node socket), so a
-	// wait can reach a count above 1 and a single look never can
-	// (SPO-Xconfirm-INV-102).
+	// DepthByWatching: the provider finds the block of a transaction only while
+	// it follows the chain from before that block (Ogmios), so a wait can reach
+	// a count above 1 and a single look never can (SPO-Xconfirm-INV-745). Follow
+	// says whether this endpoint can be followed at all, and starts to: it is
+	// asked before anything is built.
 	DepthByWatching bool
+	Follow          func(ctx context.Context) error
 }

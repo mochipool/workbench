@@ -635,8 +635,11 @@ func TestRewardAccount(t *testing.T) {
 	if acc, ok := v.Get(); !ok || !acc.DelegatedPool.IsNone() || !acc.VoteDelegation.IsNone() || acc.Withdrawable != 0 {
 		t.Errorf("%+v", v)
 	}
+	// spec: SPO-Xchain-INV-748
+	// What a real Ogmios 7.0.0 answers for an account that is registered and
+	// delegates to nobody, and for one that is not registered.
 	r.fixture(mReward, "reward_account_none")
-	if v, err := r.client().RewardAccount(bg, tStake); err != nil || !v.IsNone() {
+	if v, err := r.client().RewardAccount(bg, tStake); err != nil || !v.IsUnknown() || !strings.Contains(v.Why(), "cannot tell") {
 		t.Errorf("%+v %v", v, err)
 	}
 	r.fixture(mReward, "reward_account_before_6_13")
@@ -825,6 +828,14 @@ func TestCommitteeMember(t *testing.T) {
 		t.Errorf("%+v", v)
 	}
 	v, _ = c.CommitteeMember(bg, cred("a3", false))
+	// spec: SPO-Xchain-INV-749
+	// the genesis of a private network can give a term without an end
+	forever := newRig(t).result(mCC, `{"members":[{"id":"`+strings.Repeat("a1", 28)+`","from":"verificationKey","delegate":{"status":"none"},"status":"active","mandate":{"epoch":18446744073709551615},"next":null}],"quorum":"0/1"}`)
+	if f, err := forever.client().CommitteeMember(bg, cred("a1", false)); err != nil || f.IsUnknown() || f.IsNone() {
+		t.Errorf("%+v %v", f, err)
+	} else if m, _ := f.Get(); !m.Expiry.IsUnknown() {
+		t.Errorf("a term without an end: %+v", m.Expiry)
+	}
 	if m, _ := v.Get(); m.Auth != governance.HotNotAuthorized || m.Status != "Unrecognized" || m.NextChange != "ToBeEnacted" || !m.Expiry.IsUnknown() {
 		t.Errorf("%+v", v)
 	}
@@ -883,11 +894,11 @@ func TestGovActions(t *testing.T) {
 	} else {
 		t.Error(v.Why())
 	}
+	// spec: SPO-Xchain-INV-746
+	// The list is of the start of the epoch: an action it lacks may be a new one.
 	id.Index = 99
-	if v, _ := r.client().GovActions(bg, &id); v.IsUnknown() {
-		t.Error(v.Why())
-	} else if as, ok := v.Get(); !ok || len(as) != 0 {
-		t.Errorf("%+v", v)
+	if v, err := r.client().GovActions(bg, &id); err != nil || !v.IsUnknown() || !strings.Contains(v.Why(), "start of the epoch") {
+		t.Errorf("%+v %v", v, err)
 	}
 	b, _ := os.ReadFile("testdata/proposals.json")
 	for name, c := range map[string][2]string{

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 
@@ -154,7 +155,10 @@ func (r memberRow) member() (governance.CommitteeMember, error) {
 	}
 	m.Expiry = chain.Unknown[uint64]("ogmios did not state the member's term")
 	if r.Mandate != nil && r.Mandate.Epoch != nil {
-		m.Expiry = chain.Value(uint64(*r.Mandate.Epoch))
+		// A genesis can give a term without an end, which a node states as 2^64-1.
+		if e := uint64(*r.Mandate.Epoch); e != math.MaxUint64 {
+			m.Expiry = chain.Value(e)
+		}
 	}
 	m.NextChange = "NoChange"
 	if r.Next != nil {
@@ -244,10 +248,18 @@ type proposalRow struct {
 	} `json:"votes"`
 }
 
+// epochStart: Ogmios answers about the proposals from the ledger's snapshot of the
+// last epoch boundary, and does not say so (SPO-Xchain-INV-746).
+const epochStart = "Ogmios lists the actions and votes of the start of the epoch"
+
 // GovActions implements ports.GovActionReader: the open proposals of
-// queryLedgerState/governanceProposals, or the one named by id (an id the ledger
-// does not list gives an empty list). The filter is applied here. One proposal
-// that does not decode makes the whole answer Unknown.
+// queryLedgerState/governanceProposals, or the one named by id. The filter is
+// applied here. One proposal that does not decode makes the whole answer Unknown.
+//
+// The list, and the votes in it, are those of the start of the epoch: the node's
+// query behind it answers from the snapshot of the last epoch boundary (a real
+// Ogmios 7.0.0 shows an action one epoch after it was submitted). So an id it
+// lacks is Unknown, not absent.
 func (c *Client) GovActions(ctx context.Context, id *governance.ActionID) (chain.Reading[[]governance.ActionState], error) {
 	var rows []proposalRow
 	if err := c.query(ctx, methodProposals, nil, &rows, true); err != nil {
@@ -266,13 +278,17 @@ func (c *Client) GovActions(ctx context.Context, id *governance.ActionID) (chain
 			out = append(out, a)
 		}
 	}
+	if id != nil && len(out) == 0 {
+		return chain.Unknown[[]governance.ActionState]("Ogmios does not list the action; its list is of the start of the epoch, " +
+			"so an action submitted since is not in it (try again after the next epoch boundary, or ask a node)"), nil
+	}
 	sort.Slice(out, func(i, j int) bool {
 		if a, b := out[i].ID.TxID, out[j].ID.TxID; a != b {
 			return string(a[:]) < string(b[:])
 		}
 		return out[i].ID.Index < out[j].ID.Index
 	})
-	return chain.Value(out), nil
+	return chain.Value(out).Limited(epochStart), nil
 }
 
 func (r proposalRow) state() (governance.ActionState, error) {

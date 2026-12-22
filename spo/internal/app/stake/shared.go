@@ -135,6 +135,7 @@ func (uc SharedStake) Run(ctx context.Context, req SharedStakeRequest) (Result, 
 		}
 	case SharedDeregister:
 		kind = "shared wallet stake deregistration"
+		out.Unchecked = ans.deregisterNotes()
 		deposit, err := refundOf(ans)
 		if err != nil {
 			return Result{}, err

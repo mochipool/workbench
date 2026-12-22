@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/blinklabs-io/gouroboros/cbor"
 	"github.com/blinklabs-io/gouroboros/ledger/conway"
 	"github.com/blinklabs-io/gouroboros/protocol/localstatequery"
 
@@ -340,8 +341,39 @@ func fromConway(p *conway.ConwayProtocolParameters) chain.ProtocolParameters {
 		"poolRetireMaxEpoch":  out.PoolRetireMaxEpoch,
 		"protocolVersion":     map[string]uint64{"major": out.ProtocolMajor, "minor": out.ProtocolMinor},
 	}
+	// What a transaction that runs a script needs (a guardrails script).
+	models := map[string][]int64{}
+	for k, name := range map[uint]string{0: "PlutusV1", 1: "PlutusV2", 2: "PlutusV3"} {
+		if m := p.CostModels[k]; len(m) > 0 {
+			models[name] = m
+		}
+	}
+	if len(models) > 0 {
+		doc["costModels"] = models
+	}
+	if mem, steps := decimal(p.ExecutionCosts.MemPrice), decimal(p.ExecutionCosts.StepPrice); mem != nil && steps != nil {
+		doc["executionUnitPrices"] = map[string]any{"priceMemory": mem, "priceSteps": steps}
+	}
+	if u := p.MaxTxExUnits; u.Memory > 0 && u.Steps > 0 {
+		doc["maxTxExecutionUnits"] = map[string]int64{"memory": u.Memory, "steps": u.Steps}
+	}
+	if p.CollateralPercentage > 0 {
+		doc["collateralPercentage"], doc["maxCollateralInputs"] = p.CollateralPercentage, p.MaxCollateralInputs
+	}
 	if b, err := json.Marshal(doc); err == nil {
 		out.Raw = b
 	}
 	return out
+}
+
+// decimal is an exact number for a JSON document: a decimal where the fraction
+// has one, as cardano-cli prints, and the text of the fraction otherwise.
+func decimal(r *cbor.Rat) any {
+	if r == nil || r.Rat == nil {
+		return nil
+	}
+	if n, exact := r.FloatPrec(); exact {
+		return json.Number(r.FloatString(n))
+	}
+	return r.RatString()
 }

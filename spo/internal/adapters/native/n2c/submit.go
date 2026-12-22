@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 
 	"github.com/blinklabs-io/gouroboros/cbor"
@@ -71,12 +72,49 @@ func (c *Client) Submit(ctx context.Context, signedTx []byte) (chain.TxID, error
 	return id, nil
 }
 
+// errInputsSpent is the node's answer to a transaction it has already, in the
+// mempool or in a block, and to one whose inputs another transaction took. Whoever
+// reads "rejected" there builds the payment again and may pay twice.
+//
+// spec: SPO-Xchain-INV-753
+var errInputsSpent = chain.NewOutcomeUnknown("n2c: every input of the transaction is spent: it is most likely in the node's mempool or in a block already, or another transaction took its inputs")
+
+// mempoolFailure is the text of a Conway mempool failure, [[6, [[7, text]]]],
+// which the library does not decode; empty for any other reason.
+func mempoolFailure(raw []byte) string {
+	var outer []struct {
+		cbor.StructAsArray
+		Era      uint64
+		Failures []cbor.RawMessage
+	}
+	if _, err := cbor.Decode(raw, &outer); err != nil || len(outer) != 1 || outer[0].Era != 6 || len(outer[0].Failures) != 1 {
+		return ""
+	}
+	var f struct {
+		cbor.StructAsArray
+		Tag  uint64
+		Text string
+	}
+	if _, err := cbor.Decode(outer[0].Failures[0], &f); err != nil || f.Tag != 7 {
+		return ""
+	}
+	if len(f.Text) > 500 {
+		f.Text = strings.ToValidUTF8(f.Text[:500], "") + "..."
+	}
+	return f.Text
+}
+
 // submitError classifies a failure of the submission exchange: a rejection is
 // the node's answer; once the transaction was sent, anything else leaves its
 // fate unknown; before that, nothing happened.
 func submitError(err error, sent bool) error {
 	var rej localtxsubmission.TransactionRejectedError
 	if errors.As(err, &rej) {
+		if why := mempoolFailure(rej.ReasonCbor); strings.HasPrefix(why, "All inputs are spent") {
+			return fmt.Errorf("%w (%s)", errInputsSpent, why)
+		} else if why != "" {
+			return &RejectedError{Reason: why, CBOR: rej.ReasonCbor}
+		}
 		return &RejectedError{Reason: rej.Error(), CBOR: rej.ReasonCbor}
 	}
 	if sent { // once the bytes may have left, no failure but a rejection says the transaction was not taken

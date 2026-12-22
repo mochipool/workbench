@@ -98,8 +98,8 @@ func (c *Client) Submit(ctx context.Context, signedTx []byte) (chain.TxID, error
 // transaction's outputs and inputs are looked up in one request, so in one
 // ledger state:
 //
-//   - an unspent output of it: Value, in a block. Height and depth are not known
-//     and left unstated;
+//   - an unspent output of it: Value, in a block. Height and depth are stated only
+//     to a caller that waits for more than one confirmation (follow.go);
 //   - an unspent input of it: None. A transaction in a block has spent all its
 //     inputs (the caller gives none for a transaction with collateral). It may
 //     still wait in a mempool: None is "not seen in the chain";
@@ -125,7 +125,7 @@ func (c *Client) TxStatus(ctx context.Context, q ports.TxStatusQuery) (chain.Rea
 	}
 	for _, r := range refs[:n] {
 		if _, ok := got[r]; ok {
-			return chain.Value(chain.TxStatus{State: chain.TxInBlock}), nil
+			return c.deep(ctx, q, refs[:n])
 		}
 	}
 	for _, r := range q.Inputs {
@@ -133,8 +133,28 @@ func (c *Client) TxStatus(ctx context.Context, q ports.TxStatusQuery) (chain.Rea
 			return chain.None[chain.TxStatus](), nil
 		}
 	}
+	if q.Depth > 1 {
+		if st, ok, err := c.blockOf(ctx, q.ID, nil); err == nil && ok {
+			return st, nil
+		} else if ctx.Err() != nil {
+			return chain.Unknown[chain.TxStatus]("cancelled"), ctx.Err()
+		}
+	}
 	return chain.Unknown[chain.TxStatus](fmt.Sprintf(
 		"none of the first %d outputs is unspent at the Ogmios endpoint and no input is known to be: the transaction is not included yet, was dropped, or was included and its outputs are spent (Ogmios cannot tell these apart)", n)), nil
+}
+
+// deep is the status of a transaction with an unspent output: with its depth when
+// the caller waits for one and the chain is followed, without it otherwise.
+func (c *Client) deep(ctx context.Context, q ports.TxStatusQuery, outputs []chain.OutRef) (chain.Reading[chain.TxStatus], error) {
+	if q.Depth > 1 {
+		if st, ok, err := c.blockOf(ctx, q.ID, outputs); err == nil && ok {
+			return st, nil
+		} else if ctx.Err() != nil {
+			return chain.Unknown[chain.TxStatus]("cancelled"), ctx.Err()
+		}
+	}
+	return chain.Value(chain.TxStatus{State: chain.TxInBlock}), nil
 }
 
 // EvaluateTx implements ports.TxEvaluator: evaluateTransaction. Error 3010 is a

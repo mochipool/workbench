@@ -40,7 +40,7 @@ var LiveVariables = []string{"SPO_PARITY_NETWORK", "SPO_PARITY_RECORD_AIRGAP"}
 // one real service for an opt-in test. The host of that address, and no other,
 // is let through the guard; everything else stays refused. For SPO_TEST_S3_ENDPOINT
 // the names under the host are let through too: a bucket may be one.
-var EndpointVariables = []string{"SPO_TEST_VAULT_ADDR", "SPO_TEST_KMS_ENDPOINT", "SPO_TEST_STS_ENDPOINT", s3Endpoint}
+var EndpointVariables = []string{"SPO_TEST_VAULT_ADDR", "SPO_TEST_KMS_ENDPOINT", "SPO_TEST_STS_ENDPOINT", "SPO_TEST_OGMIOS_URL", s3Endpoint}
 
 const s3Endpoint = "SPO_TEST_S3_ENDPOINT"
 

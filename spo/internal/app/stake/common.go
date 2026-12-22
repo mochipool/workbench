@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/mochipool/workbench/spo/internal/app/keyring"
@@ -266,6 +267,21 @@ type accountAnswer struct {
 	// a figure the second source does not state (such as the deposit of the
 	// account), which the summary must show.
 	Notes []string
+	// GovLimits is set when no source had a live list of the governance actions
+	// whose deposits return to the account.
+	GovLimits string
+}
+
+// deregisterNotes are the notes of a deregistration. An account that is gone when
+// an action pays back loses that deposit to the treasury, so a list that lacks the
+// actions of this epoch is said to.
+//
+// spec: SPO-Xchain-OUT-752
+func (a accountAnswer) deregisterNotes() []string {
+	if a.GovLimits == "" {
+		return a.Notes
+	}
+	return append(slices.Clone(a.Notes), "whether a governance action submitted in this epoch returns its deposit to this account ("+a.GovLimits+"): if you submitted one, wait until it is finished, or its deposit is lost")
 }
 
 // read answers what the chain says about a stake address. Unknown is an
@@ -286,6 +302,9 @@ func (a accountReads) read(ctx context.Context, addr chain.StakeAddress, harmful
 		return accountAnswer{}, fmt.Errorf("%s: %w", a.Primary.Source(), err)
 	}
 	out := accountAnswer{Account: acc, Known: known, Sources: []chain.Source{a.Primary.Source()}}
+	if v, ok := r.Get(); ok {
+		out.GovLimits = v.GovActionDeposits.Limits()
+	}
 	if !harmful {
 		return out, nil
 	}
@@ -301,6 +320,9 @@ func (a accountReads) read(ctx context.Context, addr chain.StakeAddress, harmful
 					a.Primary.Source(), describeAccount(r), a.CrossCheck.Source(), describeAccount(r2), diff)
 			}
 			corroborated = true
+			if v, ok := r2.Get(); ok && !v.GovActionDeposits.IsUnknown() && v.GovActionDeposits.Limits() == "" {
+				out.GovLimits = ""
+			}
 			out.Sources = append(out.Sources, a.CrossCheck.Source())
 			out.Notes = append(out.Notes, depositNote(r, r2, a.Primary.Source(), a.CrossCheck.Source())...)
 		} else if a.Policy != SingleSourceAcknowledged {

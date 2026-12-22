@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"math/big"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 )
 
 type fixedClock time.Time
@@ -194,7 +196,10 @@ func TestProtocolParameters(t *testing.T) {
 	pp.PoolVotingThresholds = conway.PoolVotingThresholds{MotionNoConfidence: half, CommitteeNormal: half, CommitteeNoConfidence: half, HardForkInitiation: half, PpSecurityGroup: half}
 	pp.DRepVotingThresholds = conway.DRepVotingThresholds{MotionNoConfidence: half, CommitteeNormal: half, CommitteeNoConfidence: half, UpdateToConstitution: half,
 		HardForkInitiation: half, PpNetworkGroup: half, PpEconomicGroup: half, PpTechnicalGroup: half, PpGovGroup: half, TreasuryWithdrawal: half}
-	pp.ExecutionCosts = lcommon.ExUnitPrice{MemPrice: &half, StepPrice: &half}
+	pp.ExecutionCosts = lcommon.ExUnitPrice{MemPrice: &cbor.Rat{Rat: big.NewRat(577, 10000)}, StepPrice: &cbor.Rat{Rat: big.NewRat(721, 10000000)}}
+	pp.CostModels = map[uint][]int64{2: {100788, 420, -1}}
+	pp.MaxTxExUnits = lcommon.ExUnits{Memory: 16_500_000, Steps: 10_000_000_000}
+	pp.CollateralPercentage, pp.MaxCollateralInputs = 150, 3
 	n.set("protocol-params", pp)
 	c := n.dial(t)
 	got, err := c.ProtocolParameters(context.Background())
@@ -207,6 +212,16 @@ func TestProtocolParameters(t *testing.T) {
 		MinPoolCost: 170_000_000, PoolRetireMaxEpoch: 18}
 	if !strings.Contains(string(got.Raw), `"minPoolCost":170000000`) {
 		t.Fatalf("raw %s", got.Raw)
+	}
+	// What a transaction that runs a guardrails script is built with.
+	// spec: SPO-Xchain-INV-750
+	plutus, err := txbuild.ParsePlutusParams(got.Raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(plutus.CostModelV3, []int64{100788, 420, -1}) || plutus.Prices.Mem.Cmp(big.NewRat(577, 10000)) != 0 || plutus.Prices.Steps.Cmp(big.NewRat(721, 10000000)) != 0 ||
+		plutus.CollateralPercent != 150 || plutus.MaxTx != (txbuild.ExUnits{Mem: 16_500_000, Steps: 10_000_000_000}) {
+		t.Fatalf("%+v", plutus)
 	}
 	got.Raw = nil
 	if !reflect.DeepEqual(got, want) {
