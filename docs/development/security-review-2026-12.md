@@ -403,3 +403,28 @@ Left open: a member's own provider that lies together with the proposer can have
 * A real device. That it refuses a body when a key is left out is known from the device tool, not tried here.
 * Real S3 servers and a host with systemd.
 * The canonical form against other signing tools, beyond the vectors in the repository.
+
+## Round eight: the typed signer states and the division of the ports
+
+Two refactors that came after round seven, read as a comparison of the code before and after. Neither was meant to change behaviour, and the question was whether it did.
+
+**Method.** For the signing refactor, every changed line of `app/multisig` (the signer, the coordinator, assignment, withdrawal, rotation) was read beside the method of `domain/signing` that replaced it. For the files that moved (the decoded transaction to `domain/txview`, the required keys and the auxiliary-data check to `domain/signing`, the features to `domain/party/features.go`), the old and the new file were compared after the package names were made the same, so that only what is more than a rename was left to read. For the division of `internal/ports`, the change to the architecture tests and the one use case that was edited by hand were read; the rest was moved by a program and is held by the compiler.
+
+### Findings of round eight
+
+None.
+
+### Checked and found sound in round eight
+
+* **The signer's states** (`signing.Request`). `Claim` is at least as strict as the assignment it replaced: it also refuses a closed request and one that was not reviewed, which the use case had checked just before. `Approve` and `Release` hold only for the claim that made them, as before. `Decline` keeps the body, `Refuse` drops it, as before. `Reopen` has the three conditions `unanswer` had.
+* **A notice that a session ended** is matched as before: the transaction id is compared for a submission only, by the use case.
+* **The coordinator's record** (`signing.Asked`). `Ask`, `TakeBack`, `Forget`, `Accept`, `Refused`, `NotChecked` and `Void` write the fields the use cases wrote. The request that a not-checked notice settles is named by the notice now, and the line above it refuses a notice that does not name the last request, so it is the same one.
+* **Stored bytes.** An empty map of slots is left out of the record as before; the records written by the old code are read by tests (`record-*.json`).
+* **The moved files** differ from the old ones by package names, by `Features` and `RequiredKeys` being functions and not methods, and by the aliases of `domain/pool` being written out. `poolops.MaxValidFor` is a constant of its own and a test holds it to the lifetime of a request.
+* **The architecture rules** were not weakened by the division. Three are stricter: the start-up helper may not link the shared ports or the key ports; a client of the store may link no port but the two that hold no secret buffer; the shared ports may take the shared kernel only, where a list of fourteen packages stood. The read-only reader may import two more packages; both are interfaces and import nothing that writes.
+* **A pool registration** resolves a party's name by a function where it had the registry: the same lookup, and nil as before when there is no registry.
+
+### Not reviewed in round eight
+
+* The 700 files that the division only moved or renamed in: the compiler, the full suite and the architecture tests hold them, no person read them.
+* What rounds one to seven list as not reviewed.
