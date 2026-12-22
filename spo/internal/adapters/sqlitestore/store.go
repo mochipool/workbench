@@ -757,6 +757,8 @@ type stage struct {
 	lock      *os.File
 	db        *sql.DB
 	exclusive bool
+	// lift ends the bound on what a row may hold (limitRows).
+	lift func() error
 }
 
 func openStage(ctx context.Context, abs string) (*stage, error) {
@@ -785,6 +787,10 @@ func openStage(ctx context.Context, abs string) (*stage, error) {
 		return nil, err
 	}
 	g.db = db
+	if g.lift, err = limitRows(ctx, db); err != nil {
+		g.close()
+		return nil, err
+	}
 	return g, nil
 }
 
@@ -976,6 +982,9 @@ func openFile(path string, cred credential, readOnly bool, o OpenOptions) (st *S
 	// The full verification, still on the read-only connection. (With
 	// SkipVerify the handle builds the same knowledge at its first use.)
 	if !o.SkipVerify {
+		if err := g.lift(); err != nil {
+			return nil, err
+		}
 		res, err := st.verifyLocked(ctx, false)
 		if err != nil {
 			return nil, err

@@ -26,8 +26,8 @@ func InspectBackupFacts(path string) (BackupFacts, error) {
 		return BackupFacts{}, err
 	}
 	var f BackupFacts
-	err = withReadOnly(abs, func(db *sql.DB) error {
-		ctx := context.Background()
+	ctx := context.Background()
+	err = withStructure(ctx, abs, func(db *sql.DB) error {
 		m, err := loadMeta(ctx, db)
 		if err != nil {
 			return err
