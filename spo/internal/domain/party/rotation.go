@@ -2,6 +2,7 @@ package party
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -19,6 +20,9 @@ import (
 const (
 	RotationOldDomain = "spo/rotation/v1/old"
 	RotationNewDomain = "spo/rotation/v1/new"
+	// RotationAddressDomain is of the signature by the new identity over the address
+	// that goes with an announcement.
+	RotationAddressDomain = "spo/rotation/v1/address"
 	// RotationVersion is the statement version.
 	RotationVersion = 1
 	// MaxRotationLifetime bounds expires - created of a statement.
@@ -70,6 +74,30 @@ func RotationOldMessage(content []byte) []byte {
 
 func RotationNewMessage(content []byte) []byte {
 	return append([]byte(RotationNewDomain), content...)
+}
+
+// RotationAddressMessage is the byte string the new identity signs for its address:
+// the statement's content, by its hash, and the address.
+//
+// spec: SPO-Xparty-SEC-860
+func RotationAddressMessage(content []byte, address string) []byte {
+	h := sha256.Sum256(content)
+	return append(append([]byte(RotationAddressDomain), h[:]...), address...)
+}
+
+// VerifyAddress refuses an address that the new identity did not sign. The envelope
+// is sealed by the identity that is replaced, whose key may be stolen, and every peer
+// has the same statement: neither says whose address it is.
+//
+// spec: SPO-Xparty-SEC-860
+func (r Rotation) VerifyAddress(m RotationAnnouncement) error {
+	if m.Address == "" {
+		return nil
+	}
+	if !ed25519.Verify(ed25519.PublicKey(r.New.Identity.Ed25519[:]), RotationAddressMessage(r.Content, m.Address), m.AddressSig[:]) {
+		return fmt.Errorf("%w: the new key, over the address", ErrRotationSignature)
+	}
+	return nil
 }
 
 // Verify checks the statement against the signing key the replaced identity is
@@ -209,6 +237,9 @@ type RotationAnnouncement struct {
 	// could reach the old one: empty when the node key stays. It is a Secret
 	// (SPO-Xparty-SEC-001) and is redacted in every format verb.
 	Address string
+	// AddressSig is the new identity's signature over RotationAddressMessage: there
+	// exactly when there is an address.
+	AddressSig [64]byte
 }
 
 func (RotationAnnouncement) String() string     { return "RotationAnnouncement{[redacted]}" }
@@ -222,6 +253,9 @@ func (m RotationAnnouncement) Validate() error {
 	}
 	if len(m.Address) > MaxAddressBytes || !cleanText(m.Address) {
 		return bad("tailcat address")
+	}
+	if (m.Address == "") != (m.AddressSig == [64]byte{}) {
+		return bad("an address and its signature go together")
 	}
 	return nil
 }

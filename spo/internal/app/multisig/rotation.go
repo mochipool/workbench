@@ -74,7 +74,10 @@ func (n Node) authoriseRotation(now time.Time, sender party.Party, m party.Rotat
 	if !party.NodeKeeps(sender.Identity.Node, r.New.Identity.Node) {
 		return party.ErrRotationNodeKey
 	}
-	return r.Verify(sender.Identity.Ed25519, now)
+	if err := r.Verify(sender.Identity.Ed25519, now); err != nil {
+		return err
+	}
+	return r.VerifyAddress(m)
 }
 
 // onRotation is the one effect of a Rotation message: the statement is stored
