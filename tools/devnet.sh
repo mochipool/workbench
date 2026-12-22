@@ -25,6 +25,10 @@
 # DEVNET_SLOT       slot length in seconds (default 1, as the public networks; an offline
 #                   computer of `spo` reckons only with whole seconds)
 # DEVNET_EPOCH      slots in an epoch (default 90, which is the least)
+# DEVNET_K          blocks a rollback can reach (default 10). `spo` gives a transaction
+#                   100000 slots, and a script is evaluated only if the network can
+#                   foresee that (3k/f slots): 20000 for the guardrails tests. With
+#                   it no rewards are paid, for epochs are then too short.
 # DEVNET_CPUS       CPU limit of each container (default 0.75)
 #
 # The network magic is 2, that of preview, because `spo` knows three networks by
@@ -41,7 +45,7 @@ slot=${DEVNET_SLOT:-1}
 epoch=${DEVNET_EPOCH:-90}
 cpus=${DEVNET_CPUS:-0.75}
 magic=2
-k=10 # blocks a rollback can reach
+k=${DEVNET_K:-10}
 net=spo-devnet-net
 
 die() { echo "devnet: $*" >&2; exit 2; }
@@ -49,7 +53,7 @@ say() { echo "devnet: $*" >&2; }
 
 cmd=${1:-}
 state=${2:-}
-case $cmd in up | down | env | partition | heal | cli | tip) ;; *) sed -n '2,35s/^# \{0,1\}//p' "$0" >&2; exit 2 ;; esac
+case $cmd in up | down | env | partition | heal | cli | tip) ;; *) sed -n '2,40s/^# \{0,1\}//p' "$0" >&2; exit 2 ;; esac
 [ -n "$state" ] || die "name the state directory"
 shift 2
 command -v docker >/dev/null || die "docker is not installed"

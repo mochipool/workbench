@@ -237,7 +237,9 @@ func TestJourneyPool(t *testing.T) {
 
 	// the operational certificate, issued on the cold computer with what the node
 	// knows of the counter
-	alice.do(alice.g("pool", "opcert", "check", id, "--next")...)
+	mustHave(t, alice.do(alice.g("pool", "opcert", "counter", id)...), "none")
+	pools, _ := genesisPools(t)
+	alice.do(alice.g("pool", "opcert", "counter", pools[0].Bech32())...)
 	cold.do("pool", "kes", "generate", "quartz")
 	cold.do(cold.g("pool", "opcert", "issue", "quartz")...)
 
@@ -252,7 +254,6 @@ func TestJourneyPool(t *testing.T) {
 	until(t, "the update is in force", 3*time.Minute, func() bool { p, _ := state().Pledge.Get(); return p == 150_000_000 })
 
 	// rewards: from delegating to a pool of the genesis, which makes blocks
-	pools, _ := genesisPools(t)
 	bob.send("stake", "delegate", "bpay", pools[0].Bech32(), "--single-source")
 	// a withdrawal needs a vote delegation since Plomin (protocol version 10)
 	bob.send("stake", "vote-delegate", "bpay", "always-abstain")
@@ -301,7 +302,6 @@ func TestJourneyGovernance(t *testing.T) {
 	alice := newOperator(t, "alice", "node", "ogmios")
 	addr, stake := alice.wallet("apay")
 	f.send("wallet", "send", "faucet", addr, "500000000000")
-	f.send("wallet", "send", "faucet", addr, "8000000") // the collateral
 	alice.send("stake", "register", "apay", "apay")
 	alice.do("drep", "keys", "generate", "rep")
 	alice.send("drep", "register", "rep", "apay")
@@ -340,7 +340,10 @@ func TestJourneyGovernance(t *testing.T) {
 
 	putFile(t, filepath.Join(alice.dir, "guard.plutus"), readFile(t, filepath.Join(private(t), "guardrails.plutus")))
 	guard := []string{"--guardrails-script", filepath.Join(alice.dir, "guard.plutus")}
+	// A payment takes every output of the payer, so the collateral is made anew.
+	f.send("wallet", "send", "faucet", addr, "8000000")
 	alice.send(append([]string{"action", "submit", "apay", create("treasury-withdrawal", "--amount", "1000000", "--to", stake)}, guard...)...)
+	f.send("wallet", "send", "faucet", addr, "8000000")
 	alice.send(append([]string{"action", "submit", "apay", create("parameter-change", "--param", "key-deposit=3000000")}, guard...)...)
 	alice.send("action", "submit", "apay", create("no-confidence"))
 	for name, r := range map[string]reader{"node": theNode(t), "ogmios": theOgmios(t)} {

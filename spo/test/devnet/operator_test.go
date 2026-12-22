@@ -104,8 +104,11 @@ func newOperator(t *testing.T, name string, providers ...string) *operator {
 			o.do("provider", "set", "ogmios", "--url", need(t, "SPO_TEST_OGMIOS_URL"), "--yes")
 		}
 	}
-	if len(providers) > 1 {
+	if len(providers) > 0 { // these and no other: light mode has Koios by default
 		o.do(append([]string{"provider", "order"}, providers...)...)
+		o.edit(func(toml string) string { return koiosSection.ReplaceAllString(toml, "") })
+	}
+	if len(providers) > 1 {
 		// The node and the Ogmios of the devnet are both on this machine, which are
 		// not two witnesses: the operator has to say that this is meant.
 		o.config("provider", "same_host_ok = true")
@@ -113,24 +116,31 @@ func newOperator(t *testing.T, name string, providers ...string) *operator {
 	return o
 }
 
-// config adds a line to a section of the workspace's spo.toml.
-func (o *operator) config(section, line string) {
+var koiosSection = regexp.MustCompile(`(?m)^\[koios\]\n(?:[^\[\n].*\n|\n)*`)
+
+// edit changes the workspace's spo.toml.
+func (o *operator) edit(f func(string) string) {
 	o.t.Helper()
 	path := filepath.Join(o.dir, "spo.toml")
 	b, err := os.ReadFile(path)
+	if err == nil {
+		err = os.WriteFile(path, []byte(f(string(b))), 0o600)
+	}
 	if err != nil {
 		o.t.Fatal(err)
 	}
-	head := "[" + section + "]\n"
-	text := string(b)
-	if strings.Contains(text, head) {
-		text = strings.Replace(text, head, head+line+"\n", 1)
-	} else {
-		text += "\n" + head + line + "\n"
-	}
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-		o.t.Fatal(err)
-	}
+}
+
+// config adds a line to a section of the workspace's spo.toml.
+func (o *operator) config(section, line string) {
+	o.t.Helper()
+	o.edit(func(text string) string {
+		head := "[" + section + "]\n"
+		if strings.Contains(text, head) {
+			return strings.Replace(text, head, head+line+"\n", 1)
+		}
+		return text + "\n" + head + line + "\n"
+	})
 }
 
 func openPTY() (master, slave *os.File, err error) {
