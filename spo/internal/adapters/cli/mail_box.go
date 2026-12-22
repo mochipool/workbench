@@ -51,6 +51,16 @@ func typeText(t party.Type) string {
 		return "newer wallet proof"
 	case party.TypeWalletRevoke:
 		return "wallet key's revoke"
+	case party.TypeHoldTerms:
+		return "word on holding mail"
+	case party.TypeHoldCarry:
+		return "envelope to hold"
+	case party.TypeHoldAnswer:
+		return "answer about held mail"
+	case party.TypeHoldHandover:
+		return "held envelope"
+	case party.TypeHoldReceipt:
+		return "receipt for held mail"
 	}
 	return string(t)
 }
@@ -304,6 +314,8 @@ const outboxLong = `Every envelope this device sealed for a peer, in the order t
 what this device knows of it:
 
   waiting     nobody has it yet; the line says since when the peer was not online
+              "held by NAME's device" is not delivered: a holder peer has a copy
+              (spo party hold --help), and this device goes on trying as well
   delivered   the peer's device acknowledged it (it does not say that anyone read it)
   declined    the peer's operator, or a check on their device, answered no
   written     it went into a file; whether it arrived is not known here
@@ -356,6 +368,9 @@ func itemStatus(it multisig.OutItem, names map[party.Fingerprint]string, routes 
 		m.Refused = safeText(m.Refused)
 	}
 	m.Reason = safePlain(m.Reason)
+	for _, h := range it.HeldBy(now) {
+		m.HeldBy = append(m.HeldBy, peerName(names, h))
+	}
 	return mail.Status(m, peerName(names, fp), routes[fp], now)
 }
 

@@ -1,6 +1,6 @@
 # ADR 0017: Holder peers, mail between two devices that are never online together
 
-Status: proposed, 2026-12-22 (GitHub issue #37). It fills in the deferred "holder peer" of [ADR 0016](./0016-one-binary-peer-mail.md) decision 3 and changes nothing else in that record. The envelope of [ADR 0005](./0005-party-envelope-and-signing-policy.md) is unchanged. The requirements are in [Xmail](../../../spec/extensions/Xmail.md).
+Status: proposed, 2026-12-22 (GitHub issue #37). Built as described, and off until three operators turn it on. It fills in the deferred "holder peer" of [ADR 0016](./0016-one-binary-peer-mail.md) decision 3 and changes nothing else in that record. The envelope of [ADR 0005](./0005-party-envelope-and-signing-policy.md) is unchanged. The requirements are in [Xmail](../../../spec/extensions/Xmail.md).
 
 ## Context
 
@@ -119,7 +119,7 @@ A holder is used when the recipient has not been connected for a short while (15
 ### 9. Revocation
 
 * **B revokes A or C:** the grants of that party and every item from or for it go in the transaction of the revocation. Nothing of it is handed over afterwards.
-* **Any of the three ends the grant:** B drops what it holds between the two (when the new terms arrive, if it was A or C), and A stops showing the item as held when B's new terms arrive. This asks B to do it; it does not prove it.
+* **Any of the three ends the grant:** B drops what it holds between the two (when the new terms arrive, if it was A or C), and A stops showing the waiting item as held when B's new terms arrive. If it expires later, its status still names B, since a copy may have arrived. This asks B to do it; it does not prove it.
 * **C revokes B:** the connection ends, and C takes nothing from it. A's item waits at A.
 * **A revokes B:** A gives it nothing more. A copy that B has can still reach C, if C still trusts B. It is A's own message, so this is not prevented.
 * **A revokes C:** A's outbox drops C's items and the new terms tell B to do so.

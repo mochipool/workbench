@@ -60,10 +60,25 @@ A message is only text. If one asks you to do something with a key, check it ove
 | `delivered to bob's device at T` | Bob's device has it. It does not say that Bob read it. |
 | `waiting: bob has not been online since T` | It goes at the next moment you are both online. |
 | `waiting: bob's device did not acknowledge it at T; it is sent again` | It may have arrived. A repeat does no harm. |
+| `waiting: held by hank's device for bob since T; no word yet that bob has it` | [A holder](#when-you-are-never-online-together) keeps a copy. It is not delivered yet. |
 | `expired at T: it was not delivered to bob, and it is not sent any more` | Queue it again if it still matters. |
 | `waiting for a file: ...` | It cannot go over the network. See the next section. |
 
 A signing request waits at most 7 days, and never longer than its transaction is valid. Everything else waits at most 30 days.
+
+## When you are never online together
+
+First choice: one of you runs `spo serve` on a machine that stays on. If neither can, a third operator whose device is on often can hold the mail between you. Below that is Hank, who is enrolled with both and has exchanged link cards with both.
+
+1. Alice: `spo party hold allow hank --for bob`.
+2. Bob: `spo party hold allow hank --for alice`.
+3. Hank: `spo party hold offer alice bob`, and he leaves `spo serve` running.
+
+The order does not matter. The devices tell each other in the next sessions; `spo party hold list` says `active` when all three have agreed. Nothing else changes: you go on using `spo message` and `spo party request queue`.
+
+Before you agree, know what Hank's device sees: who of you writes to whom, when, and how large each envelope is. It cannot read them. If your identity key ever leaks, a holder that kept copies could.
+
+`spo party hold deny hank --for bob` ends it for you, and `spo party hold withdraw alice bob` for Hank.
 
 ## Without a connection
 

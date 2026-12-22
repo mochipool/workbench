@@ -62,7 +62,7 @@ Two of these are new as named contexts. Today **Mail** is spread over `app/multi
 
 **Honest limit.** If two peers are never online at the same moment inside the time to live, the message does not arrive. That is the price of having no third party. It is acceptable because a signing request already expires in days, and because one peer of a group running `spo serve` removes the problem for mail to and from that peer.
 
-**A better shape than a relay, deferred: a holder peer.** A group may want mail to move between two peers who never overlap. The answer that keeps "no centralisation" and "one binary" is that any peer in service mode may *hold* sealed envelopes addressed to another member of its own party registry, and hand them over when that member connects. It is the same binary, it is chosen by the group, it is one of them, and it can read nothing it holds. This is not built in the first stage. It is tracked as its own issue and needs its own short design (quotas, who may hold for whom, and what the holder learns).
+**A better shape than a relay, deferred: a holder peer.** A group may want mail to move between two peers who never overlap. The answer that keeps "no centralisation" and "one binary" is that any peer in service mode may *hold* sealed envelopes addressed to another member of its own party registry, and hand them over when that member connects. It is the same binary, it is chosen by the group, it is one of them, and it can read nothing it holds. This is not built in the first stage. It is tracked as its own issue and needs its own short design (quotas, who may hold for whom, and what the holder learns). *That design is [ADR 0017](./0017-holder-peers.md), and it is built.*
 
 **The cold-key rule stands.** A pool cold key never signs over a network transport (ADR 0005). A carried file stays the only path. "Work entirely remotely" therefore excludes cold-key signing by design. This is a correction to the instructions, and it is deliberate.
 
@@ -78,7 +78,7 @@ Built 2026-12-22 (issues #35 and #46; [Xmail](../../../spec/extensions/Xmail.md)
 * **Rotation** is the one message that cannot wait for a session: after it the peer does not know this device. `party rotate --link` hands it over first.
 * **Wallet revoke** is applied on arrival, because the wallet's signature is its authority and it only removes trust. A newer binding needs the typed fingerprint again.
 * **`party serve` and `party connect`** are deprecated and kept for invitations made before link cards.
-* **Not built.** The holder peer. Bundles: the envelope type exists, and no use case makes or takes one. A revoke signed by the device instead of the wallet. A TUI view of peers and mail that updates while a command runs. A command that takes an item out of the outbox.
+* **Not built.** Bundles: the envelope type exists, and no use case makes or takes one. A revoke signed by the device instead of the wallet. A TUI view of peers and mail that updates while a command runs. A command that takes an item out of the outbox.
 * **Not confirmed on separate machines** (issue #44): all of it ran in one process, over a local DERP server at most.
 
 ### 4. Peer link: one engine, symmetric peers
@@ -211,7 +211,7 @@ Rule: the standard library first. A module is justified only where writing the c
 | 5 | Mail: acknowledged delivery, outbox time to live surfaced to the operator, `spo session`, `spo serve`, inbox and outbox commands and TUI screens | 4 |
 | 6 | Store location and the single-writer object-store adapter | 1 |
 | 7 | User journeys: documented end to end and each one run as a test with two or more in-process peers | 5 |
-| 8 | Holder peer (design first) | 5 |
+| 8 | Holder peer (design first: [ADR 0017](./0017-holder-peers.md)) | 5 |
 | 9 | Independent security review of packages 4 to 6 and 10 | 4, 5, 6, 10 |
 | 10 | Wallet proof between peers, fresh challenge, wallet types and ada handles; shown in the commands and the TUI | 1, 5 |
 

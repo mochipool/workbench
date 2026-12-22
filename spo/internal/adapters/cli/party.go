@@ -110,7 +110,7 @@ All of it needs a sealed workspace.`,
 		a.partyRequestCommand(), a.partyInboxCommand(), a.partyOutboxCommand(),
 		a.partyRequestsCommand(), a.partyReviewCommand(), a.partyApproveCommand(), a.partyRefuseCommand(),
 		a.partyServeCommand(), a.partyConnectCommand(), a.partyBindCommand(),
-		a.partyChallengeCommand(), a.partyProveCommand(), a.partyCosignCommand(), a.partyCardCommand(), a.partyProofCommand())
+		a.partyChallengeCommand(), a.partyProveCommand(), a.partyCosignCommand(), a.partyCardCommand(), a.partyProofCommand(), a.partyHoldCommand())
 	return c
 }
 
