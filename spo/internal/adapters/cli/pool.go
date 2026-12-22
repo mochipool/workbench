@@ -252,6 +252,11 @@ first registration of a pool say so, with --first-registration. Any other chain
 check that cannot be made refuses unless --allow-unverified; a registration state that rests on one source refuses unless
 --single-source.
 
+If [tickers] url in spo.toml names a ticker-protection service (there is none by
+default), it is asked about the pool's ticker, and the summary shows the answer.
+A ticker it reports as another pool's is a warning that you must answer first;
+the chain does not enforce tickers. A service that does not answer stops nothing.
+
 --allow-pending leaves slots whose signer is not in this workspace empty: the
 witness collection stays open, a witness transfer file is written for each open
 slot, and the command exits 0 saying how many signatures it waits for. Import
@@ -290,7 +295,7 @@ pool witness status say so.`,
 					Pipeline: a.poolPipeline(s, env), PoolCerts: env.PoolCertDecoder, StakeCerts: env.CertDecoder,
 					TxIDs: env.TxIDs, Hasher: env.MetadataHasher, Clock: env.Clock,
 					Pools: env.Pools, Metadata: env.Metadata, Attach: env.Attach, Files: env.MetadataFiles, Encrypter: env.MsgEncrypter,
-					// Tickers stays nil in every mode: the lookup is not built (hazard H6).
+					Tickers: env.Tickers, TickersOff: env.Reason(CapTickers),
 					NetworkID: env.NetworkID, AllowUnverified: f.allowUnverified, AllowPending: f.allowPending, Parties: partyRegistryOf(env),
 				}
 				uc.Genesis, uc.Viewer = env.Genesis, env.TxViewer

@@ -68,22 +68,27 @@ type MetadataFetcher interface {
 	Fetch(ctx context.Context, url string) ([]byte, error)
 }
 
-// TickerVerdict is the answer of a ticker-protection lookup.
-type TickerVerdict int
+// TickerAnswer is what a ticker-protection list says about a ticker. The zero
+// value says that the ticker is free.
+type TickerAnswer struct {
+	// Reserved: the list does not say that the ticker is free.
+	Reserved bool
+	// Pool is the bech32 id of the pool the list names, or empty. It may be the
+	// pool that asks.
+	Pool string
+	// Said is the one line a service answered that is neither "OK" nor a named
+	// pool: the service's words, not a finding of spo's.
+	Said string
+}
 
-// Verdicts. A service that cannot be reached lets the registration go on, as
-// upstream does (SPO-05c-EXT-001); the use case records that it was unchecked.
-const (
-	TickerUnchecked TickerVerdict = iota
-	TickerAllowed
-	TickerProtected
-)
-
-// TickerProtectionChecker asks a third-party service whether a ticker may be
-// used. It is given the ticker only: the registration protection key is never
-// sent anywhere (hazard H6, SPO-05c-SEC-002).
+// TickerProtectionChecker asks a ticker-protection service, which the operator
+// chose, about a ticker. It is given the ticker only: the registration
+// protection key is never sent anywhere (hazard H6, SPO-05c-SEC-002). An error
+// means there is no usable answer; it never stops a registration.
 type TickerProtectionChecker interface {
-	CheckTicker(ctx context.Context, ticker string) (TickerVerdict, error)
+	// Service names the host that is asked.
+	Service() string
+	CheckTicker(ctx context.Context, ticker string) (TickerAnswer, error)
 }
 
 // TransferAttacher stores a file inside the offline transfer file
