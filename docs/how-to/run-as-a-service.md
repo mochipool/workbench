@@ -12,7 +12,7 @@ Keep a device reachable, so that peers can deliver to it while you are away: `sp
 | Hold sealed mail between two peers, only if you ran `spo party hold offer` for them ([Holder peers](../reference/spo-cli.md#holder-peers)) | Read what it holds |
 | Say in its log who came, what arrived and what expired | Open the workspace without you |
 
-**There is no unattended unlock.** After each start the service waits until an operator gives the passphrase, and there is no option that reads it from a file, because a passphrase beside the workspace protects nothing. While the service runs, the opened workspace is in its memory: whoever controls the machine then can read what the workspace holds. Use a machine that you trust as much as the one you sign on, or a workspace that has no pool or wallet keys and only passes messages.
+**There is no unattended unlock.** After each start the service waits until an operator gives the passphrase (or the PIN and a touch of a security key), and there is no option that reads it from a file, because a passphrase beside the workspace protects nothing. While the service runs, the opened workspace is in its memory: whoever controls the machine then can read what the workspace holds. Use a machine that you trust as much as the one you sign on, or a workspace that has no pool or wallet keys and only passes messages.
 
 ## Before you begin
 
@@ -73,9 +73,24 @@ The files are [`tools/systemd/spo-serve.service`](../../tools/systemd/spo-serve.
 
 Add `--own-snapshot FILE` after `serve` in online mode, or signing requests are refused when they arrive. The file must be readable by `spo` and outside `/home`.
 
-The unit runs `spo` as `spo` with no capability, a read-only file system except its state directory, no devices, no `/home`, a system call filter and no writable executable memory. One shell runs as root for as long as it takes to ask for the passphrase and then becomes `spo`; `CAP_SETUID` and `CAP_SETGID` are there for that step. Remove `PrivateDevices=yes` for a security key.
+The unit runs `spo` as `spo` with no capability, a read-only file system except its state directory, no devices, no `/home`, a system call filter and no writable executable memory. One shell runs as root for as long as it takes to ask for the passphrase and then becomes `spo`; `CAP_SETUID` and `CAP_SETGID` are there for that step. For a security key the unit needs [two changes](#with-a-security-key).
+
+A wrong answer ends the service, and it does not start again by itself (each new start needs you anyway). Read the reason in `journalctl -u spo-serve`, then `sudo systemctl start spo-serve` and answer again.
 
 `systemctl stop` ends it cleanly. An exit status other than 0 after a stop means that the tunnel did not close or the link failed; the last line of the log says which.
+
+### With a security key
+
+For a workspace that opens with a security key, the unit asks for its PIN in place of the passphrase and may use devices. Make a drop-in with `sudo systemctl edit spo-serve`:
+
+```ini
+[Service]
+PrivateDevices=no
+ExecStart=
+ExecStart=!/bin/bash -c 'exec 3< <(exec systemd-ask-password --timeout=0 "PIN of the security key for spo:"); exec setpriv --reuid=spo --regid=spo --init-groups --inh-caps=-all /usr/local/bin/spo -C /var/lib/spo --unlock fido2 --fido2-pin-fd 3 serve'
+```
+
+Answer with the PIN and touch the key when it blinks; the log asks for the touch. The key has to be in this machine, and the account `spo` needs access to its `/dev/hidraw` device (udev usually gives that to the user who is logged in at the machine only, so add a rule for a group of `spo`). `spo` reaches the key through the libfido2 tools, so a release binary needs its tool manifest here. With more than one key plugged in, name one with `--fido2-device`. After the start you can take the key out: a running service does not ask again.
 
 ## Inside tmux
 

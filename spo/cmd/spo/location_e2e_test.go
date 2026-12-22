@@ -234,7 +234,7 @@ func TestAWorkspaceLivesInABucket(t *testing.T) {
 	}
 	for _, r := range srv.Records() {
 		k := strings.TrimPrefix(r.Key, "stake/pool/")
-		if r.Bucket == "home" && r.Op == s3stand.OpPut && !strings.HasPrefix(k, "selftest/") && k != "state" && k != "lease" && !wsstate.ValidBlobName(k) {
+		if r.Bucket == "home" && r.Op == s3stand.OpPut && !strings.HasPrefix(k, "selftest/") && k != "state" && k != "lease" && k != "checkpoint" && !wsstate.ValidBlobName(k) {
 			t.Errorf("a put of %s", r.Key)
 		}
 	}

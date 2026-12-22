@@ -70,3 +70,16 @@ Also tested end to end (`ops_test.go`, `registration_test.go`; `cmd/spo/hardware
 * pool registration (05c) with the Ledger cold key on another computer, signed by witness file (`TestPoolRegistrationWithALedgerColdKeyElsewhere`). To confirm on a real device: `pool witness sign FILE --key POOL.node` shows the registration as the pool operator, accepts a body that was made on the other computer, and refuses nothing that the stand-in accepts; and what it says when `cardano-hw-cli` was absent there, so that the body was not brought to the canonical form.
 
 No end-to-end test exists for: 05c with a hardware owner and a key-file cold key, or a remote owner; 05c/07b re-registration; 21d (DRep retirement); 11b (burn) and an asset send with a hardware policy key.
+
+## Security keys (issue #20)
+
+The FIDO2 paths (unlock slots, checkpoint key) ran against the stand-in `spo/test/hardware/fakefido` through the real adapter, never against an authenticator. Use throw-away workspaces.
+
+| # | Check | How |
+| --- | --- | --- |
+| S1 | A checkpoint key can be made and signs: `store checkpoint` on a workspace in a bucket asks for the PIN and one touch, and `ssh-keygen -Y verify` accepts the signature | [Work from any computer](../how-to/work-from-any-computer.md#sign-the-state-recommended), with the checkpoint on a second authenticator while the daily one is plugged in; repeat with both unplugged and one of them only |
+| S2 | An unlock slot works: `workspace slot add-fido2`, then `--unlock fido2 store slots` with the PIN and a touch; a wrong PIN, no touch and a blocked PIN are each refused with their own message; `slot list` says "touch enforced" | On each model you own (YubiKey 5, Nitrokey 3, SoloKey 2, Token2 …), and one with a fingerprint reader and no PIN |
+| S3 | A new passkey is not taken for a synced one: the authenticator reports BE = 0 and BS = 0 | S2 goes through. If it says "can be copied to other devices", note the model and firmware |
+| S4 | Two daily authenticators under `hardware`: `add-fido2 --new-fido2-device` with both plugged in; each opens the workspace alone; naming the first or the recovery one again is refused with **no** new credential on it (`fido2-token -L -r DEV` before and after shows no change, and no touch was asked) | [Slots and rotation](../how-to/slots-policy-and-rotation.md#add-or-remove-a-slot). It rests on how a credProtect 3 credential answers an assertion without a touch, which only a real authenticator shows |
+| S5 | The first is lost: unplug it, open with the second, `slot remove` it, then issue an operational certificate with the second | As S4, with a pool cold key made before |
+| S6 | The lock screen of the TUI and `spo serve` take the authenticator: one PIN and touch each | [Run as a service](../how-to/run-as-a-service.md#with-a-security-key), started in a terminal and by systemd (the account of the service needs access to the `hidraw` device) |

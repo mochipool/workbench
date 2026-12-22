@@ -87,7 +87,7 @@ func (a *app) deliverUnknownRekey(ctx context.Context, key *secret.Buffer, fd in
 
 func (a *app) storeCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "store", Short: "Check, back up and manage the sealed workspace"}
-	cmd.AddCommand(a.storeVerify(), a.storeBackup(), a.storeBackups(), a.storeRestore(), a.storeConvert(), a.storeSlots(), a.storePassphrase(), a.storeRecoveryKey(), a.storeRecover(), a.storeLocation(), a.storeAttach(), a.storeMove(), a.storePurgeRetired())
+	cmd.AddCommand(a.storeVerify(), a.storeBackup(), a.storeBackups(), a.storeRestore(), a.storeConvert(), a.storeSlots(), a.storePassphrase(), a.storeRecoveryKey(), a.storeRecover(), a.storeLocation(), a.storeCheckpoint(), a.storeAttach(), a.storeMove(), a.storePurgeRetired())
 	return cmd
 }
 
@@ -96,7 +96,7 @@ func (a *app) storeCommand() *cobra.Command {
 const errLockedWithDeep = "--locked asks for no credential and --deep decrypts every record; give one of them"
 
 func (a *app) storeVerify() *cobra.Command {
-	var backupFile, checkpointFile, checkpointPin string
+	var backupFile, checkpointFile, checkpointPin, known string
 	var deep, withCold bool
 	var layoutDir string
 	var layoutAt uint64
@@ -116,6 +116,11 @@ with a cold role is opened only as far as the workspace key goes (its outer laye
 authenticates); its payload needs the cold sub-key factor, which --with-cold-factor
 presents once per cold-role record (a touch, or the cold-key passphrase), without
 writing anything.
+
+With --head SEQUENCE:MAC the audit chain must also contain that head. This is how two
+computers find out whether a location shows them the same history: give each the
+head the other prints. One of the two contains the other's; if neither does, they
+were shown different ones.
 
 With --backup FILE --checkpoint FILE.checkpoint --pin <workspace id>:ck:<key hash>
 only the pair is checked, with no passphrase: the checkpoint's SSH signature
@@ -149,6 +154,9 @@ cannot.
 			if a.upstream {
 				return errors.New(errUpstreamStore)
 			}
+			if known != "" && (layoutDir != "" || a.inLayout() || checkpointFile != "" || checkpointPin != "") {
+				return errors.New("--head goes with the workspace or with --backup FILE; a sealed layout and a checkpoint have --pin")
+			}
 			if layoutDir == "" && a.inLayout() {
 				// -C names a sealed layout: it is checked, with the pin of --pin
 				if backupFile != "" || checkpointFile != "" || withCold {
@@ -181,6 +189,16 @@ cannot.
 			}
 			if checkpointFile != "" || checkpointPin != "" {
 				return a.verifyCheckpointPair(backupFile, checkpointFile, checkpointPin)
+			}
+			var head *Head
+			if known != "" {
+				var err error
+				if head, err = parseHead(known); err != nil {
+					return err
+				}
+				if a.d.Sealed.Contains == nil {
+					return errors.New("--head is not available in this build")
+				}
 			}
 			target := a.workspaceFile()
 			if backupFile != "" {
@@ -234,6 +252,16 @@ cannot.
 			for _, n := range rep.Notices {
 				fmt.Fprintln(a.d.Out, "note: "+n)
 			}
+			if head != nil { // after the chain was authenticated
+				ok, err := a.d.Sealed.Contains(target, *head)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return fmt.Errorf("%s does NOT contain sequence %d with the MAC given: it is older than that state, or parted from it. If the head is from another computer that is newer than this one, run there: spo store verify --head %d:%s. If neither contains the other, the two were given different histories: stop changing the workspace, and find out what happened to the location before you go on", name, head.Seq, rep.Head.Seq, hex.EncodeToString(rep.Head.MAC))
+				}
+				fmt.Fprintf(a.d.Out, "It contains the head you gave (sequence %d).\n", head.Seq)
+			}
 			if withCold {
 				if backupFile != "" {
 					return errors.New("--with-cold-factor opens the workspace; it does not apply with --backup")
@@ -273,6 +301,7 @@ cannot.
 	verify.Flags().StringVar(&layoutDir, "layout", "", "check the sealed object layout in this local directory (needs --pin); nothing is changed")
 	verify.Flags().Uint64Var(&layoutAt, "at", 0, "with --layout: use this head instead of the newest one that verifies (it must satisfy the pin)")
 	verify.Flags().BoolVar(&layoutLockedOnly, "locked", false, "with --layout: only the checks that need no credential (the pins, heads, signatures, slots object and manifest root)")
+	verify.Flags().StringVar(&known, "head", "", "SEQUENCE:MAC another computer or your notes show; the check fails unless the audit chain contains it")
 	verify.Flags().BoolVar(&deep, "deep", false, "also decrypt every record under the current keys")
 	verify.Flags().BoolVar(&withCold, "with-cold-factor", false, "also open every cold-role record with a fresh factor presentation (a touch, or the cold-key passphrase), read-only")
 	return verify

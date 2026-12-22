@@ -111,12 +111,21 @@ func printLost(w io.Writer, f lostFacts) {
 	for _, p := range f.parties {
 		peers = append(peers, safePlain(p.Name))
 	}
+	policy := f.policy
+	if policy == "" {
+		policy = "standard"
+	}
+	byKey := policy != "standard" // only security keys open it
+	protects := "Its passphrase is what protects it"
+	if byKey {
+		protects = "It opens only with a security key that has a slot, its PIN and a touch"
+	}
 	fmt.Fprintln(w, `If this computer is lost or stolen: what to do, in this order, for THIS workspace.
 Print this now and keep it with your backup: when the computer is gone, so is this page.
 This command only prints. It changes nothing.
 
 Whoever has the computer has a sealed copy of the workspace. Nothing you do can change
-that copy. Its passphrase is what protects it; the steps below protect what comes after.
+that copy. `+protects+`; the steps below protect what comes after.
 
 `+nothingWithoutBackup)
 	s := &pages{w: w}
@@ -125,28 +134,45 @@ that copy. Its passphrase is what protects it; the steps below protect what come
 			"Each one runs, on their computer:   spo party revoke NAME",
 			"  (NAME is what THEY call you; spo party list shows it)",
 			"Only their revoke shuts the lost computer out. Do not send this as a message: the thief can read and write those.",
-			"If a peer can take your new identity during the same call (step 6), they accept it instead of",
+			"If a peer can take your new identity during the same call (\"Replace your identity\" below), they accept it instead of",
 			"revoking, and keep your role and scope. A revoked party can no longer accept it.")
 	}
 	restore := []string{"From a backup:                 spo -C NEWDIR store restore BACKUPFILE", "                               (from a sink: spo -C NEWDIR store restore --sink URL --pin PIN)"}
 	if f.remote != "" {
 		restore = []string{"This workspace is kept at " + f.remote + ".", "On the other computer:         spo -C NEWDIR store attach " + f.remote,
+			"  (add --pin PIN if you sign the state with a checkpoint key, or --head SEQ:MAC if you noted a head)",
 			"Change the access keys of that storage with its provider: the lost computer holds them."}
+	}
+	if byKey {
+		restore = append(restore, "It opens there with your security key (--fido2-device), so bring it.")
 	}
 	restore = append(restore, "Run every command below in NEWDIR (spo -C NEWDIR ...).")
 	s.step("Get the workspace onto another computer.", restore...)
 
-	policy := f.policy
-	if policy == "" {
-		policy = "standard"
+	var change []string
+	switch policy {
+	case "hardware":
+		change = []string{
+			"You still have the security key:       spo workspace rotate --policy hardware --fido2-device DAILY --recovery-device RECOVERY",
+			"It is gone and a second one has a slot (open with the second):",
+			"                                       spo workspace slot list, then spo workspace slot remove ID --recovery-device RECOVERY",
+			"It is gone and there is no second one: " + recoverHardware,
+			"Each asks for the recovery key and the recovery authenticator, and gives a NEW recovery key: write it down."}
+	case "strict":
+		change = []string{
+			"With a security key that has a slot:   spo workspace rotate --policy strict --yes-strict",
+			"  (it names every slot that it removes and asks you to confirm each with --yes-remove ID)",
+			"There is no recovery key. If every security key with a slot is gone, so is the workspace, the backups included."}
+	default:
+		change = []string{
+			"spo store passphrase change",
+			"spo workspace rotate --policy standard      (new keys for everything in your copy)",
+			"spo store recovery-key new             (if the recovery key was on or with the computer)",
+			"spo workspace slot list                (remove what was on the lost computer: spo workspace slot remove ID)"}
 	}
-	s.step("Change what opens the workspace, so that what was on the lost computer opens nothing new.",
-		"spo store passphrase change",
-		"spo workspace rotate --policy "+policy+"      (new keys for everything in your copy)",
-		"spo store recovery-key new             (if the recovery key was on or with the computer)",
-		"spo workspace slot list                (remove what was on the lost computer: spo workspace slot remove ID)",
+	s.step("Change what opens the workspace, so that what was on the lost computer opens nothing new.", append(change,
 		"spo provider token clear NAME          (koios, demeter or ogmios) and revoke the token there, if you set one",
-		"This does not protect what the lost copy already holds (step 7).")
+		"This does not protect what the lost copy already holds: see the step about your keys below.")...)
 
 	if f.identity {
 		key := "WALLET"
@@ -200,9 +226,11 @@ that copy. Its passphrase is what protects it; the steps below protect what come
 		funds = append(funds, "Policy "+n+": whoever reads its key can mint under it. Tell holders of its assets.")
 	}
 	if len(funds) > 0 {
-		funds = append([]string{"Act at once: whoever guesses the passphrase takes the money first. Keys on a hardware wallet",
-			"were never on the computer and need nothing here."}, funds...)
-		s.step("If the passphrase was weak, reused or written down with the computer: treat every key as read.", funds...)
+		first, title := "Act at once: whoever guesses the passphrase takes the money first. Keys on a hardware wallet", "If the passphrase was weak, reused or written down with the computer: treat every key as read."
+		if byKey {
+			first, title = "Act at once: whoever has both takes the money first. Keys on a hardware wallet", "If a security key was lost with the computer and its PIN is easy or written down with it, or the workspace was open: treat every key as read."
+		}
+		s.step(title, append([]string{first, "were never on the computer and need nothing here."}, funds...)...)
 	}
 	s.step("Make a new backup of the workspace you now use, and keep it away from that computer.",
 		"spo store backup BACKUPFILE")

@@ -31,6 +31,8 @@
 // Misbehaviour, set by "misbehave":
 //
 //	noUVFlag        user verification happens but the UV flag is clear
+//	synced          the credential says it may be copied and was (BE and BS)
+//	syncable        it says it may be copied (BE)
 //	noUVFlagEnrol   the credential is made but its UV flag is clear
 //	noUPFlag        the answer to a request for presence has the UP flag clear
 //	otherSecret     the output is the one of the non-verified secret
@@ -460,6 +462,12 @@ func cred(args []string) {
 	flags := byte(flagUP | flagAT)
 	if uv {
 		flags |= flagUV
+	}
+	if mis("synced") {
+		flags |= 0x08 | 0x10 // backup eligible, backed up
+	}
+	if mis("syncable") {
+		flags |= 0x08
 	}
 	ext := map[string]any{}
 	if o.flags['c'] {

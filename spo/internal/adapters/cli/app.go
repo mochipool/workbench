@@ -351,9 +351,9 @@ func (a *app) open(ctx context.Context) (*session, error) {
 				if a.unlock == "backend" {
 					return nil, errors.New("the factors presented do not open a Vault or KMS composite slot of this workspace: the composite's passphrase (or authenticator) is wrong, or the backend gave back a secret that is not this slot's")
 				}
-				return nil, errors.New("the authenticator presented does not open this workspace: it holds no credential of any slot, or its PIN or touch was refused")
+				return nil, a.withNextStep(errAuthenticatorHasNoSlot)
 			}
-			return nil, err
+			return nil, a.withNextStep(err)
 		}
 		// A factor session has no passphrase: Pass stays nil, and the code that
 		// needs "the passphrase of this session" branches on factorSession.
@@ -366,7 +366,7 @@ func (a *app) open(ctx context.Context) (*session, error) {
 		}
 		if st, err = a.d.Sealed.Open(a.workspaceFile(), pass, o); err != nil {
 			pass.Destroy()
-			return nil, err
+			return nil, a.withNextStep(err)
 		}
 	}
 	if cf, ok := st.(ColdFactors); ok {
@@ -388,7 +388,7 @@ func (a *app) requireWorkspace() error {
 	case a.place != nil:
 		return fmt.Errorf("no workspace at %s; move one there with: spo store move", safe(a.place.String()))
 	}
-	return fmt.Errorf("no workspace in %s (%s not found); create one with: spo init --network <name>. To bring in a directory in the upstream file layout, run: spo workspace import <dir>", a.workspace, WorkspaceFile)
+	return fmt.Errorf("no workspace in %s (%s not found); create one with: spo init --network <name>. To use one that is kept in a bucket, on this computer too: spo store attach <url>. To bring in a directory in the upstream file layout, run: spo workspace import <dir>", a.workspace, WorkspaceFile)
 }
 
 // openSealed is open for commands that only make sense on a sealed workspace.

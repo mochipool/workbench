@@ -47,6 +47,16 @@ spo -C ws workspace slot add-fido2 --fido2-device /dev/hidraw3
 spo -C ws workspace slot remove 3f9a      # the first characters of the id in `slot list`
 ```
 
+A slot on an authenticator is a passkey that stays on it: the tool refuses one that can be synced to other devices. The authenticator has to be a FIDO2 security key (USB or NFC). Touch ID, Windows Hello, phones and password managers cannot be used.
+
+**Add a second authenticator** to a workspace that already opens with one, and keep it elsewhere: if the first is lost, the second goes on without the recovery path. Plug in both, and name each:
+
+```
+spo -C ws --fido2-device /dev/hidraw3 workspace slot add-fido2 --new-fido2-device /dev/hidraw5
+```
+
+It cannot be one that has a slot already, nor the recovery authenticator. When the first is lost, open the workspace with the second and remove the slot of the first (`slot remove`, with the recovery key and the recovery authenticator). The removal also seals the cold keys to the second one; until then they open only with the first, or through the recovery path. `slot remove` asks the authenticator in use and the recovery one, so it cannot keep a third: with more than two daily authenticators use `workspace rotate`, then add the others again.
+
 Adding needs no rotation. **Removing is a rotation**: removing a slot revokes nothing unless the keys change, so `slot remove` asks for the same current recovery credential as `rotate`, needs the factors of every slot that stays (the passphrase, the daily token, the recovery token), replaces every key, and gives you a new recovery key when a recovery slot stays. It refuses to remove the last slot the policy needs (the last passphrase or recovery slot of `standard`; under `hardware` and `strict` the last slot besides the recovery composite). The removal is written to the audit chain.
 
 A rekey (`store passphrase change`, `store recovery-key new`) makes a passphrase slot and a recovery slot. Under `hardware` and `strict` it is refused; use `workspace rotate`.
@@ -140,7 +150,7 @@ The recovery credential authorises one operation. Once a rekey, rotation or slot
 
 Under `standard` a workspace has one cold-key passphrase. Creating a second cold key with a different passphrase is refused, and so is creating one in a workspace whose records already differ (the error names `spo store verify --deep --with-cold-factor`); the way to change it is `workspace rotate`. `store recover` also changes the cold-key passphrase: it asks for a new one and seals every cold key it can reach under it. Records marked left are not part of the comparison.
 
-A cold key is bound to the authenticator it was made with (its credential is stored in the key's header). A second daily authenticator that you add later opens the workspace but not that key. Make a cold key, or rotate, with the authenticator you will sign with.
+A cold key is bound to the authenticator it was made with (its credential is stored in the key's header). A second daily authenticator that you add later opens the workspace but not that key, until the slot of the first is removed with the second in use. Make a cold key, or rotate, with the authenticator you will sign with.
 
 A cold key opens with the factor its own header names, whatever the workspace policy is now. So a key left under a cold passphrase in a `hardware` workspace (by `--leave-unreachable`) still opens with that passphrase.
 
@@ -154,4 +164,4 @@ A `strict` workspace has no recovery path. Losing its authenticator loses the wo
 
 ## Not built
 
-Vault and KMS factors. The node-delivery path was built from the ADR's text and has not run against a real host, TPM, `systemd` credentials directory or `cardano-node`; the cold-key factor has not run against a real authenticator. The checklists are in the [handoff](../development/handoff.md). See the handoff for the rest.
+Passkeys that are synced or live in a phone, a browser or the computer itself (see [ADR 0011](../explanation/adr/0011-key-custody-and-unlock.md)). The Vault and KMS factor is built: [Unlock with Vault or KMS](./unlock-with-vault-or-kms.md). The node-delivery path was built from the ADR's text and has not run against a real host, TPM, `systemd` credentials directory or `cardano-node`; the cold-key factor has not run against a real authenticator. The checklists are in the [handoff](../development/handoff.md). See the handoff for the rest.

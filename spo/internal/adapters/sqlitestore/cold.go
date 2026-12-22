@@ -404,6 +404,10 @@ func (c *coldSession) openKey(ctx context.Context, oc *seal.ColdOuter, ident []b
 			next = h.Next
 		}
 		out, nout, err := c.assert(ctx, h.Credential, c.rpid(), h.Salt, next)
+		if errors.Is(err, ports.ErrFactorNoCredential) {
+			// spec: SPO-Xunlock-OUT-024
+			return nil, nil, fmt.Errorf("a cold key opens only with the authenticator that was in use when it was sealed, and this is another one; when that one is lost, remove its slot (spo workspace slot remove), which seals the cold keys to the authenticator in use: %w", err)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
