@@ -215,6 +215,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	code := netguard.Run(m)
+	removeRealBinary()
 	if tmplDir != "" {
 		os.RemoveAll(tmplDir)
 	}

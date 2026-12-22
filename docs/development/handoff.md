@@ -121,7 +121,7 @@ go test -count=1 ./internal/archtest/            # the dependency rule and the n
 go test -count=1 -timeout 30m -tags plainlayout ./internal/archtest/ ./cmd/spo/ ./test/plainstore/   # the tagged (non-release) build
 go test -count=1 -run TestU ./cmd/...             # the TUI parity and descriptor-flag tests
 go test -count=1 -run TestPTY -v ./cmd/spo          # the TUI on a real pty (skips without one)
-go test -count=1 -run TestProcs -v -timeout 30m ./cmd/spo  # peers and their relay, each a process of its own (Linux; skipped with -short)
+SPO_PROCS=1 go test -count=1 -run TestProcs -v -timeout 30m ./cmd/spo  # peers and their relay, each a process of its own (Linux; 7 min; skipped without SPO_PROCS)
 go build -tags "$(cat release-tags.txt)" ./cmd/spo  # the binary as released (tools/spo.nix)
 go test -count=1 -tags "$(cat release-tags.txt)" ./test/releasetags/   # the tunnel as released
 ```

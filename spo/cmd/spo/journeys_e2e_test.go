@@ -44,6 +44,7 @@ type operator struct {
 	genesis  string
 	groups   string // the first four groups of the own fingerprint
 	recovery string
+	procs    *procWorld // set: every command is a process of its own (procs_e2e_test.go)
 }
 
 // newOperator runs spo init in an empty directory.
@@ -94,6 +95,9 @@ func (o *operator) setting(s string) {
 // wherever it is asked.
 func (o *operator) try(lines []string, args ...string) (string, error) {
 	o.t.Helper()
+	if o.procs != nil {
+		return o.procs.run(o.t, o.name, o.dir, lines, args...)
+	}
 	return party3(o.t, o.dir, lines, []string{testPass}, args...)
 }
 
@@ -122,6 +126,9 @@ func (o *operator) refused(want string, args ...string) {
 
 func (o *operator) start(args ...string) *bg {
 	o.t.Helper()
+	if o.procs != nil {
+		return o.procs.start(o.t, o.name, o.dir, o.g(args...)...).bg
+	}
 	return startBg(o.t, o.dir, o.g(args...)...)
 }
 
@@ -239,9 +246,13 @@ func (o *operator) ownPool() string {
 
 func (o *operator) describe(owners ...string) {
 	o.t.Helper()
+	published := "https://example.org/p.json"
+	if o.procs != nil {
+		published = o.procs.web + "/p.json"
+	}
 	args := []string{"pool", "descriptor", "new", "quartz", "--reward", "apay", "--pledge", "100000000", "--cost", "200000000", "--margin", "0.05",
 		"--relay", "DNS:relay.example.org:3001", "--meta-name", "Quartz", "--meta-description", "A pool for tests", "--meta-ticker", "QRTZ",
-		"--meta-homepage", "https://example.org", "--meta-url", "https://example.org/p.json"}
+		"--meta-homepage", "https://example.org", "--meta-url", published}
 	for _, w := range owners {
 		args = append(args, "--owner", w)
 	}
@@ -463,7 +474,12 @@ func coSigners(t *testing.T) (alice, bob *operator, k *chainFor) {
 	t.Helper()
 	k = standIns(t)
 	ps := newPeers(t, privateDERP(t), "alice", "bob")
-	alice, bob = ps[0], ps[1]
+	coSign(t, k, ps[0], ps[1])
+	return ps[0], ps[1], k
+}
+
+func coSign(t *testing.T, k *chainFor, alice, bob *operator) {
+	t.Helper()
 	pay, _ := alice.wallet("apay")
 	k.funded = pay
 	bob.wallet("bpay")
@@ -493,7 +509,6 @@ func coSigners(t *testing.T) (alice, bob *operator, k *chainFor) {
 		"delegation of apay.staking to pool ", "delegation of bpay.staking to pool ", "waiting for 1 signature(s)", `remote party "bob"`, "spo party request queue quartz")
 	mustHave(t, alice.do(alice.g("party", "request", "queue", "quartz", "--purpose", "register quartz")...), "1 request(s) sealed into the outbox", "The transaction is valid until slot ")
 	mustHave(t, alice.do("outbox"), "(4 days left); its transaction is valid until slot ")
-	return alice, bob, k
 }
 
 var reviewIDRE = regexp.MustCompile(`spo party review ([0-9a-f]+)`)
@@ -927,6 +942,10 @@ func (o *operator) publish() {
 	o.t.Helper()
 	out := o.do("pool", "metadata", "show", "quartz")
 	doc := out[strings.Index(out, "{"):]
+	if o.procs != nil {
+		o.procs.publish(doc)
+		return
+	}
 	old := metadataFetcher
 	metadataFetcher = webHost(doc)
 	o.t.Cleanup(func() { metadataFetcher = old })
