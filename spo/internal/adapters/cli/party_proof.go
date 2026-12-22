@@ -182,8 +182,14 @@ func (a *app) listProofRequests(ctx context.Context, r *partyRun) error {
 	if len(reqs) == 0 {
 		fmt.Fprintln(a.d.Out, "No party waits for a wallet proof.")
 	}
+	key := "--key NAME"
+	if len(reqs) > 0 {
+		if args := r.proveArgs(ctx); len(args) > 0 {
+			key = strings.ReplaceAll(strings.Join(args, " "), "=", " ")
+		}
+	}
 	for _, q := range reqs {
-		fmt.Fprintf(a.d.Out, "%s asks for a wallet proof until %s\n  answer with: spo party prove %s --key NAME\n", q.Name, utcText(q.Challenge.Until), q.Name)
+		fmt.Fprintf(a.d.Out, "%s asks for a wallet proof until %s\n  answer with: spo party prove %s %s\n", q.Name, utcText(q.Challenge.Until), q.Name, key)
 	}
 	return nil
 }

@@ -205,6 +205,7 @@ func (a *app) inboxList(unread *bool) func(*cobra.Command, []string) error {
 				}
 			}
 			n := 0
+			finish, pending := r.finishSteps(ctx), r.waitingRequests(ctx)
 			for _, e := range entries {
 				if *unread && e.Read {
 					continue
@@ -212,7 +213,7 @@ func (a *app) inboxList(unread *bool) func(*cobra.Command, []string) error {
 				if n++; n == 1 {
 					fmt.Fprintln(w, "Arrived:")
 				}
-				mark, what := "*", safePlain(e.Detail)
+				mark, what := "*", arrived(e, pending)
 				if e.Read {
 					mark = " "
 				}
@@ -220,6 +221,9 @@ func (a *app) inboxList(unread *bool) func(*cobra.Command, []string) error {
 					what = preview(e.Text)
 				}
 				fmt.Fprintf(w, "%s %.4x  %s  %s from %s: %s\n", mark, e.ID[:], mail.Clock(e.ReceivedAt), typeText(e.Type), peerName(names, e.From), what)
+				if step := finish[e.From]; step != "" && e.Type == party.TypeSigningResponse {
+					fmt.Fprintf(w, "    %s\n", step)
+				}
 			}
 			switch {
 			case n > 0:
@@ -273,8 +277,14 @@ func (r *partyRun) waitingForYou(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	key := "--key WALLET"
+	if len(asks) > 0 {
+		if args := r.proveArgs(ctx); len(args) > 0 {
+			key = strings.ReplaceAll(strings.Join(args, " "), "=", " ")
+		}
+	}
 	for _, q := range asks {
-		out = append(out, fmt.Sprintf("%s asks you to prove your wallet, until %s: spo party prove %s --key WALLET", q.Name, mail.Clock(time.Unix(q.Challenge.Until, 0)), q.Name))
+		out = append(out, fmt.Sprintf("%s asks you to prove your wallet, until %s: spo party prove %s %s", q.Name, mail.Clock(time.Unix(q.Challenge.Until, 0)), q.Name, key))
 	}
 	offers, err := node.ProofOffers(ctx)
 	if err != nil {
@@ -320,7 +330,11 @@ whose key signed it. "Sent" is what the sender's clock said.`,
 					fmt.Fprintf(w, "Answer with: spo message %s TEXT\n", peerName(names, e.From))
 					return nil
 				}
-				fmt.Fprintf(w, "  %s\nWhat waits for your decision: spo inbox\n", safePlain(e.Detail))
+				fmt.Fprintf(w, "  %s\n", safePlain(e.Detail))
+				if step := r.finishSteps(ctx)[e.From]; step != "" && e.Type == party.TypeSigningResponse {
+					fmt.Fprintf(w, "  %s\n", step)
+				}
+				fmt.Fprintln(w, "What waits for your decision: spo inbox")
 				return nil
 			})
 		},

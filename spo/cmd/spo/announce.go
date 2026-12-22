@@ -11,7 +11,6 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/httpfetch"
 	"github.com/mochipool/workbench/spo/internal/platform/endpoint"
-	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -46,9 +45,9 @@ func (a *announcing) Fetch(ctx context.Context, url string) ([]byte, error) {
 			h = url
 			fallthrough
 		case h != a.gateway:
-			fmt.Fprintf(a.w, "Fetching %s from %s, a host named on chain (not one you configured).\n", a.what, textsafe.Quote(h))
+			fmt.Fprintf(a.w, "Fetching %s from %s, a host named on chain (not one you configured).\n", a.what, hostName(h))
 		default:
-			fmt.Fprintf(a.w, "Fetching %s from %s, the IPFS gateway ([ipfs] gateway in spo.toml names another).\n", a.what, textsafe.Quote(h))
+			fmt.Fprintf(a.w, "Fetching %s from %s, the IPFS gateway ([ipfs] gateway in spo.toml names another).\n", a.what, hostName(h))
 		}
 	}
 	return a.inner.Fetch(ctx, url)

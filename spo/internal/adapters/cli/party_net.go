@@ -269,7 +269,8 @@ func (r *partyRun) serve(ctx context.Context, invites []string, outboxDir string
 				fmt.Fprintf(a.d.Err, "handling an envelope: %v\n", herr)
 			case h.Effect == "hello" || h.Effect == "acknowledged":
 			default:
-				printHandled(w, h)
+				names, _ := r.peerNames(ctx) // without them a sender is named by fingerprint
+				printHandledBy(w, h, names)
 			}
 		}
 		if time.Since(synced) > serveSyncEvery {
@@ -486,7 +487,8 @@ func (r *partyRun) connect(ctx context.Context, coordName string, f *signerFlags
 			fmt.Fprintf(a.d.Err, "handling an envelope: %v\n", mapSignerErr(herr))
 		case h.Effect == "duplicate":
 		default:
-			printHandled(w, h)
+			names, _ := r.peerNames(ctx)
+			printHandledBy(w, h, names)
 			if interactive && !h.Refused && h.Effect == "stored" {
 				if err := a.reviewAndApprove(ctx, r, sg, h.Request, fmt.Sprintf("%x", h.Request[:4]), f.full); err != nil {
 					fmt.Fprintf(a.d.Err, "not approved: %v\n", err)
