@@ -1427,7 +1427,9 @@ var _ atomic.Int64
 // A stream that its user resets just before the engine is closed, or rebuilt without the
 // peer's key, is seen to end at the other side at once. (The peer link does so with a
 // revoked party. The engine used to close before the reset had left it, and the peer
-// took the connection for live until its own keep-alive ended, 45 s later.)
+// took the connection for live until its own keep-alive ended, 45 s later.) Whether an
+// early close loses the reset is a race, won most times on a loopback; so the test also
+// looks at what decides it, the time that the engine stays up after the reset.
 //
 // spec: SPO-Xpeerlink-SEC-204, SPO-Xpeerlink-OUT-780
 func TestAResetJustBeforeTheEngineEndsReachesThePeer(t *testing.T) {
@@ -1458,7 +1460,24 @@ func TestAResetJustBeforeTheEngineEndsReachesThePeer(t *testing.T) {
 			if err := roundTrip(c, s); err != nil {
 				t.Fatal(err)
 			}
-			if err := readErr(t, end(l, d, s, c), 5*time.Second); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+			closing := make(chan time.Time, 2)
+			hook := func() { closing <- time.Now() }
+			if name == "the dialer closes" {
+				d.testBeforeEngineClose = hook
+			} else {
+				l.testBeforeEngineClose = hook
+			}
+			reset := time.Now()
+			far := end(l, d, s, c)
+			select {
+			case at := <-closing:
+				if up := at.Sub(reset); up < rstFlush {
+					t.Errorf("the engine closed %v after the reset, which may not have left it", up)
+				}
+			case <-time.After(10 * time.Second):
+				t.Error("the engine was not closed")
+			}
+			if err := readErr(t, far, 5*time.Second); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 				t.Errorf("the peer still takes the stream for open: %v", err)
 			}
 		})

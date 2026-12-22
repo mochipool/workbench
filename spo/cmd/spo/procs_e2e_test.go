@@ -253,6 +253,9 @@ func (w *procWorld) launch(t *testing.T, who, dir string, lines []string, files 
 	for _, v := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
 		p.cmd.Env = append(p.cmd.Env, v+"="+w.proxy)
 	}
+	if w.lab != nil { // a relay on a public address is reached without the proxy
+		p.cmd.Env = append(p.cmd.Env, "NO_PROXY="+labRelay, "no_proxy="+labRelay)
+	}
 	p.cmd.Env = append(p.cmd.Env, "NO_PROXY=127.0.0.1,localhost", "SSL_CERT_FILE="+w.ca)
 	p.cmd.Stdin, p.cmd.Stdout, p.cmd.Stderr, p.cmd.ExtraFiles = slave, slave, slave, files
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
