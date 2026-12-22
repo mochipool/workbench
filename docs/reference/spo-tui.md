@@ -15,7 +15,7 @@ The global options apply to the whole session. `--passphrase-fd` is refused: the
 
 The header shows the workspace directory, the network and mode from `spo.toml`, and whether the workspace is sealed. Nothing is opened to show it. The passphrase is asked for only when a command asks. The workspace is open only while that command runs, or while a [session](#session) runs or the lists are open. In a directory with no workspace the menu says so, and starts with `init` and `store attach`.
 
-While a session runs or the lists are open, the header also shows whether the workspace is open for writing or read-only, and where it is. The line above the keys at the bottom shows whether a session runs, how many peers are online, and how much is unread or waits for your decision.
+In a narrow terminal the workspace path is shortened from the left, so that how the workspace is open stays readable. While a session runs or the lists are open, the header also shows whether the workspace is open for writing or read-only, and where it is. The line above the keys at the bottom shows whether a session runs, how many peers are online, and how much is unread or waits for your decision.
 
 ## Screens
 

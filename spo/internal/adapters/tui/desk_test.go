@@ -11,6 +11,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 
 	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
@@ -307,6 +308,30 @@ func TestTheActivityLogIsBounded(t *testing.T) {
 			if got := strings.Count(r.m.render(), "\n") + 1; got > minRows {
 				t.Errorf("screen %s has %d rows at %d columns", k, got, w)
 			}
+		}
+	}
+}
+
+// A long workspace path gives way to the words that say how it is open.
+//
+// spec: SPO-Xmail-IF-047
+func TestTheHeaderShortensThePathFirst(t *testing.T) {
+	r := newDeskRig(t, false)
+	r.m.status = Status{Workspace: "/home/someone/" + strings.Repeat("deep/", 30) + "my-pool", Network: "preview", Mode: "online", State: "read-only, sealed at s3://bucket/prefix"}
+	for _, w := range []int{80, 100, 140} {
+		r.m.Update(tea.WindowSizeMsg{Width: w, Height: 30})
+		h := r.m.header()
+		wants := []string{"my-pool", "…", "read-only"}
+		if w >= 140 {
+			wants = append(wants, "network preview", "mode online", "sealed at s3://bucket/prefix")
+		}
+		for _, want := range wants {
+			if !strings.Contains(h, want) {
+				t.Errorf("%d columns: no %q in %q", w, want, h)
+			}
+		}
+		if n := ansi.StringWidth(h); n > w-1 {
+			t.Errorf("%d columns: the header is %d wide", w, n)
 		}
 	}
 }
