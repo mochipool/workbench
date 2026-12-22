@@ -10,7 +10,7 @@ depends_on = ["Xobjstore", "Xbackup"]
 
 # Xstate: the workspace at a location
 
-This spec is not upstream behaviour. It specifies [ADR 0016](../../docs/explanation/adr/0016-one-binary-peer-mail.md) decision 6 (issues #39 and #40): the binary keeps no state of its own, and the sealed workspace is wherever the operator says. The packages are `internal/domain/wsstate` (the aggregate), `internal/ports/stateport`, `internal/app/workstate` (the use case), `internal/adapters/objstate` (a bucket) and `cmd/spo/location.go` (the only code that knows what a location is). The lease is [Xobjstore](./Xobjstore.md)'s. No real object store was contacted to write or test it (issue #13).
+This spec is not upstream behaviour. It specifies [ADR 0016](../../docs/explanation/adr/0016-one-binary-peer-mail.md) decision 6 (issues #39 and #40): the binary keeps no state of its own, and the sealed workspace is wherever the operator says. The packages are `internal/domain/wsstate` (the aggregate), `internal/ports/stateport`, `internal/app/workstate` (the use case), `internal/adapters/objstate` (a bucket), `internal/adapters/location` (what a location's text says, and the directory of this computer) and `cmd/spo/location.go` (the only code that chooses between them). The lease is [Xobjstore](./Xobjstore.md)'s. No real object store was contacted to write or test it (issue #13).
 
 Terms. A **location** is where the sealed state is. A **sealed copy** is a sealed workspace file as `store backup` writes it. The **pointer** is the object `state`: which sealed copy is current and whose claim it carries. A **claim** is a writer's authority over the pointer. The **record** is the newest head (sequence and MAC of the audit chain) this computer saw at a location.
 

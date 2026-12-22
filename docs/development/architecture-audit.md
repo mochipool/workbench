@@ -30,10 +30,10 @@ ADR 0016 names six contexts. Three more words are needed to give every package a
 | Collaboration | `party`, `walletproof`, `proofkey`, `peerproof` | `multisig`, `parties`, `freshproof`, `idrotation`, `proofsign`, `ownproof` | `partystore`, `envelope` |
 | Mail | `mail` | `mail`, `holding`, `session` | `ports/mailport`, `mailstore`, `filebag` |
 | Peer link | `peerlink`, `relay` | `peerlink`, `relayadmin` | `ports/peerport`, `ports/streamport`, `ports/relayport`, `peerlink`, `relayfile`, `tailcat` and its four parts |
-| Workspace state | `wsstate`, `layout`, `checkpoint` | `workstate`, `backupsink`, `checkpointkey`, `layoutexport`, `layoutread` | `ports/stateport`, `ports/leaseport`, `objstate`, `objlease`, `objstore/*`, `layoutdir`, `scratchdir` |
+| Workspace state | `wsstate`, `layout`, `checkpoint` | `workstate`, `backupsink`, `checkpointkey`, `layoutexport`, `layoutread` | `ports/stateport`, `ports/leaseport`, `objstate`, `objlease`, `objstore/*`, `location`, `layoutdir`, `scratchdir` |
 | Workspace import | | `workspace` | `upstreamdir`, `exportdir` |
 | Shared kernel | `chain`, `identity`, `cose`, `nativescript`, `keyfile`, `sshsig` | | `ports`, `ports/labels`, `ports/partylog` (shared by all, see D5) |
-| Serve every context | | | `cli`, `tui`, `cmd/spo`, `native`, `hwcli`, `config`, `systemclock`, `toolchain`, `platform/*` |
+| Serve every context | | | `cli`, `tui`, `cmd/spo`, `native`, `hwcli`, `config`, `systemclock` (also the random ids), `toolchain`, `platform/*` |
 
 Judgements on the open questions:
 
@@ -104,7 +104,7 @@ Judgements on the open questions:
 3. **The state of an outbox item is about fifteen independent fields.** *Closed for writing: only `mail.Outbox` sets them, by its transitions, and what it gives away is a copy. The stored form still has the fields.* `Sent`, `Delivered`, `Expired`, `Refused`, `AckedAt`, `WithdrawnAt`, `DeclinedAt` and others are set in `outbox.go`, `mail.go`, `assign.go`, `hold.go` and `rotation.go`; `OutItem.State` works out afterwards what they mean. Combinations that mean nothing can be stored.
 4. **A signer's request is a string state machine** changed in `signer.go`, `coordinator.go` and `rotation.go`.
 5. **The inbox's bound** (the oldest read note makes room, an unread one never) is in `app/mail.Add`.
-6. **The replay log's quota and pruning** are in `partystore.Replay.Record`: a security rule (SPO-Xparty-INV-022) in an adapter.
+6. **The replay log's quota and pruning** are in `partystore.Replay.Record`: a security rule (SPO-Xparty-INV-022) in an adapter. *Closed: `party.AcceptedIDs` has both, and `partystore` reads and writes the record.*
 
 ### Rules that live in the CLI
 
@@ -128,10 +128,10 @@ Handling an envelope writes the replay entry, the effect, the outbox and the eve
 ## 3. The hexagon
 
 * **Ports.** `peerport`, `stateport`, `leaseport` and `streamport` are the pattern to follow: narrow, named for a need, leaves. `internal/ports` is the opposite: 4,584 lines, importing 14 domain packages, so each use case is compiled against every context (D5). `ports/labels` (3,169 lines) holds behaviour, a resolver from names to identities; it is an application service and not a port.
-* **Domain.** No I/O, clock or randomness. Third-party code is `golang.org/x/crypto` only, for hashes and one cipher, and no library type is in a signature. One exception of style: `tokenmeta.Build` takes a `context.Context` for its signing callback.
-* **Use cases and time.** There are three idioms: `ports.Clock`, a `Now func()` field, and `time.Now` called directly (47 uses in seven packages; D8). Leases do need the monotonic clock of the process, which a port can give as well.
+* **Domain.** No I/O, clock or randomness. Third-party code is `golang.org/x/crypto` only, for hashes and one cipher, and no library type is in a signature. *`tokenmeta.Build` took a `context.Context` for its signing callback; the callback now holds it itself, and no package of the domain imports `context`.*
+* **Use cases and time.** There are three idioms: `ports.Clock`, a `Now func()` field, and `time.Now` called directly (47 uses in seven packages; D8). Leases do need the monotonic clock of the process, which a port can give as well. *Now one: `ports.Clock` is the date that goes on a record, `ports.Timers` the process's own clock for how long something lasts and for every wait, `ports.IDSource` the random ids. A clock is required, and none is assumed when it is missing. What stays outside is the deadline of a `context`, which the runtime measures on the same monotonic clock, and the `Sleep` function of `txconfirm`.*
 * **Composition root.** Adapters are constructed in `cmd/spo` only. The use cases are assembled in the CLI, from ports in `cli.Env` and functions in `cli.Deps`. ADR 0002 lets the driving adapter call use cases, and this is acceptable; the price is that `cli.Env` is a service locator of about 100 fields with `Has`, `Reason` and `Absent`.
-* **`cmd/spo` holds behaviour.** `location.go` (848 lines: `headMemory`, `workDir`, `localPlace`, `bucketPlace`) is an adapter. `fresh.go` and `online.go` (`gatedNode`, `syncGate`) are decorators that carry the freshness rule of ADR 0006, and belong in an adapter package with tests of their own.
+* **`cmd/spo` holds behaviour.** `location.go` (848 lines: `headMemory`, `workDir`, `localPlace`, `bucketPlace`) is an adapter. `fresh.go` and `online.go` (`gatedNode`, `syncGate`) are decorators that carry the freshness rule of ADR 0006, and belong in an adapter package with tests of their own. *Moved: `adapters/chainguard` and `adapters/location`. What is left of `location.go` (about 600 lines) chooses between a directory and a bucket, and joins the use cases of `app/workstate` to the CLI's ports and to the sealed store: it calls use cases and implements interfaces of the CLI, which a driven adapter may not, so it is composition.*
 
 ### A stateless binary: what is kept outside the store
 
@@ -233,9 +233,9 @@ A counted list fails when it grows and only logs when it shrinks, so that a work
 | D3 | `app/peerlink` imports `app/parties` | 1 edge, now none | done |
 | D4 | Store transactions in commands | 18, in 11 files; 11, in 7, after steps 2, 4 and 5; now none | done |
 | D5 | Domain packages in the shared `ports` | 14 | step 9 |
-| D6 | Registry and replay rules in `partystore` | registry: done (`party.Registry`, and no caller applies a rotation outside it); the replay quota remains | step 2 |
+| D6 | Registry and replay rules in `partystore` | none: `party.Registry` (no caller applies a rotation outside it) and `party.AcceptedIDs` | done |
 | D7 | Hosts with no setting | 2, now none | done |
-| D8 | Direct clock uses, one random source, one `context` in the domain | 47, then 46 (`checkpointkey` asks the port), 1, 1 | step 10 |
+| D8 | Direct clock uses, one random source, one `context` in the domain | 47, 1, 1, now none | done |
 | D9 | `app/multisig` hashes with `blake2b` itself | gone | step 3 |
 
 ## 6. Refactoring plan
@@ -249,7 +249,7 @@ In order. Each step is for one worker and leaves stored records and envelopes by
    * Risk: high, since it touches delivery. Do it in those three commits.
    * Proof: `app/multisig` and `app/session` suites unchanged but for names; `mail_e2e_test.go`; a table test of every (state, transition) pair; the record round-trip test. D2 goes.
 
-**2. ★ A root for the party registry.** *Done, but for the replay quota.* Packages: `domain/party`, `adapters/partystore`, `app/parties`, `ports` (`PartyWriter`), `adapters/cli/party.go`.
+**2. ★ A root for the party registry.** *Done. The replay log is `party.AcceptedIDs`, beside the registry and not in it: it is a record of its own that changes with every envelope. `testdata/replay-before-domain.txt` in `partystore` is a record of the code before.* Packages: `domain/party`, `adapters/partystore`, `app/parties`, `ports` (`PartyWriter`), `adapters/cli/party.go`.
    * `party.Registry` with `Enroll`, `Revoke`, `Rotate`, `ChangeScope`, `RecordProof`, `RecordLink`; every method checks the whole set, with `holdsNodeKey`. `ChangeScope` normalises, refuses an empty scope and a revoked party, and returns whether authority widened. `partystore` keeps `load` and `store`. Move the replay quota to the domain likewise.
    * `parties.ChangeScope` runs the transaction and the event; the command parses, asks and prints. Delete `canonicalPools` and `scopeWidens`.
    * Risk: medium. A stored scope that the stricter rule would refuse must still load: check on change, not on read.
@@ -315,7 +315,7 @@ In order. Each step is for one worker and leaves stored records and envelopes by
    * One context in each commit, `ports/partyport` and `ports/mailport` first, with aliases left behind until the last. `ports/labels` becomes an application service. Risk: low, but it conflicts with everyone; do it in a quiet week.
    * Proof: the compiler; lower `sharedPortsImport` each time.
 
-**10. One idiom for time and randomness; adapters out of `cmd/spo`.** Packages: `app/workstate`, `app/session`, five small ones; `cmd/spo/location.go`, `fresh.go`, `online.go`.
+**10. One idiom for time and randomness; adapters out of `cmd/spo`.** *Done. `ports.Clock` did not grow: the timers are a port beside it, `ports.Timers`, so that the use cases that only date a record, and their forty fakes, do not carry them. `app/session` and `app/workstate` have tests on a clock moved by hand (`porttest.ManualTimers`): the renewal of the lease, the rest of a busy writer, the age of a state, a peer's share. The suites of `adapters/objstate` and `objlease` against the bucket protocol still run in real time with short times, so they are not faster.* Packages: `app/workstate`, `app/session`, five small ones; `cmd/spo/location.go`, `fresh.go`, `online.go`.
    * `ports.Clock` gains timers; a port gives random ids. `location.go` becomes `adapters/location`, and the gates `adapters/chainguard`. Risk: medium in `workstate`, where the lease must stay on the monotonic clock.
    * Proof: the turns and lease suites with a fake clock, which should also make them faster.
 

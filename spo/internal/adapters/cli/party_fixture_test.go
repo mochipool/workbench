@@ -26,6 +26,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
+	"github.com/mochipool/workbench/spo/internal/ports/porttest"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
@@ -196,7 +197,7 @@ func (f *pfix) deps(term Terminal) Deps {
 		OpenUpstream: plainstore.Upstream,
 		Wire: func(st ports.Store, o WireOptions) (*Env, error) {
 			led := native.Ledger{}
-			env := &Env{Mode: o.Mode, NetworkID: ports.NetworkTestnet, Clock: f.clock, Genesis: f.ch, Tip: f.ch,
+			env := &Env{Mode: o.Mode, NetworkID: ports.NetworkTestnet, Clock: f.clock, Timers: porttest.RealTimers{}, Genesis: f.ch, Tip: f.ch,
 				AddressInspector: led, TxIDs: led, TxViewer: native.TxViewer{}, OwnUtxos: f.own,
 				SnapshotResolver: func(p string) ports.UtxoResolver {
 					f.snapshots = append(f.snapshots, p)

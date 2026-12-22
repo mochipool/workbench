@@ -186,6 +186,9 @@ func (s *Session) wake() {
 //
 // spec: SPO-Xmail-IF-003, SPO-Xmail-INV-003
 func (s *Session) Run(ctx context.Context) error {
+	if s.Clock == nil || s.Timers == nil {
+		return errors.New("session: no clock was given")
+	}
 	if s.Poll == 0 {
 		s.Poll = 3 * time.Second
 	}
