@@ -52,6 +52,9 @@ func explain(err error) error {
 	if errors.As(err, &ex) {
 		return err // already has its own advice
 	}
+	if msg, ok := explainState(err); ok {
+		return &explained{msg: msg, err: err}
+	}
 	var msg string
 	switch {
 	case errors.Is(err, ErrOutcomeUnknown):

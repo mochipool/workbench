@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -83,17 +84,28 @@ func tuiNames(build depsBuilder, dir string, globals []string) tui.NameLister {
 		return false
 	}
 	upstream, rollback := has("--upstream-layout"), has("--accept-rollback")
+	store := storeFlagOf(globals)
 	return func(ctx context.Context, pass *secret.Buffer) (map[string][]string, error) {
 		deps, err := build(io.Discard, io.Discard, nil)
 		if err != nil {
 			return nil, err
 		}
-		names, err := cli.WorkspaceNames(ctx, deps, dir, upstream, rollback, pass)
+		names, err := cli.WorkspaceNames(ctx, deps, dir, store, upstream, rollback, pass)
 		if errors.Is(err, cli.ErrSealed) {
 			return nil, tui.ErrLocked
 		}
 		return names, err
 	}
+}
+
+// storeFlagOf is --store among the session's global flags.
+func storeFlagOf(globals []string) string {
+	for _, g := range globals {
+		if v, ok := strings.CutPrefix(g, "--store="); ok {
+			return v
+		}
+	}
+	return ""
 }
 
 func isTerminal(fd int) bool {
@@ -139,6 +151,14 @@ func workspaceStatus(dir string, globals []string) tui.Status {
 		s.State = "no workspace here: run init"
 	default:
 		s.State = "spo.toml: " + err.Error()
+	}
+	if pl, err := newStatePlaces().resolve(storeFlagOf(globals), dir); err != nil {
+		s.State = "store: " + err.Error()
+	} else if pl != nil {
+		if _, here := pl.OnThisComputer(); !here {
+			// nothing is asked of the location for a header
+			s.State = "sealed, at " + pl.String() + ": fetched while a command runs"
+		}
 	}
 	if s.State == "" || s.State == "no workspace here: run init" {
 		if _, err := os.Lstat(filepath.Join(dir, cli.WorkspaceFile)); err == nil {

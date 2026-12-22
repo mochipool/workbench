@@ -42,9 +42,10 @@ var nameClasses = map[string][]ports.Kind{
 // upstream layout has no passphrase and is listed directly. A directory with
 // no workspace has no names (nil, nil). The workspace is closed again before
 // the function returns, and the caller keeps ownership of pass.
-func WorkspaceNames(ctx context.Context, d Deps, dir string, upstream, acceptRollback bool, pass *secret.Buffer) (map[string][]string, error) {
+func WorkspaceNames(ctx context.Context, d Deps, dir, store string, upstream, acceptRollback bool, pass *secret.Buffer) (map[string][]string, error) {
 	a := newApp(d)
 	a.workspace, a.upstream = dir, upstream
+	file := a.workspaceFile()
 	var (
 		st       ports.NamedStore
 		anchored ports.Store
@@ -60,13 +61,28 @@ func WorkspaceNames(ctx context.Context, d Deps, dir string, upstream, acceptRol
 		}
 		st, anchored = labels.Named(s), s
 	} else {
-		if !exists(a.workspaceFile()) {
+		if d.State.Resolve != nil {
+			// names are listed from a file on this computer only: a listing must
+			// not fetch the workspace
+			pl, err := d.State.Resolve(store, dir)
+			if err != nil {
+				return nil, err
+			}
+			if pl != nil {
+				f, ok := pl.OnThisComputer()
+				if !ok {
+					return nil, nil
+				}
+				file = f
+			}
+		}
+		if !exists(file) {
 			return nil, nil
 		}
 		if pass == nil {
 			return nil, ErrSealed
 		}
-		s, err := d.Sealed.Open(a.workspaceFile(), pass, OpenOptions{AcceptRollback: acceptRollback})
+		s, err := d.Sealed.Open(file, pass, OpenOptions{AcceptRollback: acceptRollback})
 		if err != nil {
 			return nil, err
 		}
@@ -146,7 +162,8 @@ func AttachCompletion(root *cobra.Command, d Deps) {
 	names := func(cmd *cobra.Command, class string) []string {
 		dir, _ := cmd.Flags().GetString("workspace")
 		upstream, _ := cmd.Flags().GetBool("upstream-layout")
-		all, err := WorkspaceNames(cmd.Context(), d, dir, upstream, false, nil)
+		store, _ := cmd.Flags().GetString("store")
+		all, err := WorkspaceNames(cmd.Context(), d, dir, store, upstream, false, nil)
 		if err != nil {
 			return nil
 		}

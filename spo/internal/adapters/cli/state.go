@@ -1,0 +1,584 @@
+package cli
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/mochipool/workbench/spo/internal/app/workstate"
+	"github.com/mochipool/workbench/spo/internal/domain/wsstate"
+	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
+	"github.com/mochipool/workbench/spo/internal/ports/stateport"
+)
+
+// This file is the command tree's side of a workspace whose sealed state is not
+// in the workspace directory (ADR 0016 decision 6). What a location is, and
+// where, is the composition root's: here it is a name to print and a session
+// that gives a file to work on.
+
+// StateOps finds the place of the workspace's state. Resolve makes no request.
+// It is nil in a harness whose state is always in the workspace directory.
+type StateOps struct {
+	// Resolve decides from --store, the environment and spo.toml of dir, in this
+	// order. Nil without an error is the workspace directory.
+	Resolve func(flag, dir string) (StatePlace, error)
+	// Parse is the place a location names, for the commands that change it. The
+	// second result is the location as spo.toml keeps it, "" for the directory
+	// dir itself.
+	Parse func(location, dir string) (StatePlace, string, error)
+}
+
+// StateRequest is how a command wants the state.
+type StateRequest struct {
+	Write          bool
+	AcceptRollback bool
+	Note           func(string)
+	// Known, when set, is a head the operator recorded elsewhere: the state must
+	// contain it.
+	Known *Head
+}
+
+// StatePlace is a place that holds, or can hold, a workspace.
+type StatePlace interface {
+	String() string
+	// OnThisComputer is the workspace file when the state is a file here that is
+	// opened in place.
+	OnThisComputer() (file string, ok bool)
+	Open(ctx context.Context, r StateRequest) (StateSession, error)
+	Report(ctx context.Context) (StateReport, error)
+	// CheckArrival refuses, before a credential is asked, a workspace this place
+	// would not take.
+	CheckArrival(ctx context.Context, file string) error
+	// Arrive moves the workspace here: file is a verified sealed copy of it and
+	// from is where it leaves, closed by the call.
+	Arrive(ctx context.Context, file string, from StateSession) error
+}
+
+// StateSession is the state while one command runs.
+type StateSession interface {
+	// File is the sealed file the command works on.
+	File() string
+	// Scratch is a private directory that lives as long as the session.
+	Scratch() string
+	Close(ctx context.Context) error
+}
+
+// StateReport is what can be told of a place without a credential.
+type StateReport struct {
+	Workspace string
+	Retired   bool
+	Holder    string // who holds it, "" for nobody
+	Newest    *Head  // the newest state this computer saw, nil for none
+}
+
+// ErrNotStored: the change was not stored where the workspace is.
+var ErrNotStored = errors.New("the change was NOT stored: the workspace is as it was before it")
+
+// NotStored is an ErrNotStored that keeps err and says why.
+func NotStored(why string, err error) error { return &notStored{why: why, err: err} }
+
+type notStored struct {
+	why string
+	err error
+}
+
+func (e *notStored) Error() string        { return ErrNotStored.Error() + ": " + e.why }
+func (e *notStored) Unwrap() error        { return e.err }
+func (e *notStored) Is(target error) bool { return target == ErrNotStored }
+
+// The classes of a command when the state is not on this computer.
+const (
+	// StateNone: the command does not open the workspace.
+	StateNone = "none"
+	// StateReads: it changes nothing, so it needs no lease.
+	StateReads = "reads"
+	// StateWrites: it changes the workspace, or may.
+	StateWrites = "writes"
+	// StateRefused: it works on the workspace file itself, or was not proven here.
+	StateRefused = "refused"
+)
+
+// stateAccessTable lists every command of the tree. A command missing here is
+// refused (it fails closed), and a test walks the tree to see that none is
+// missing. A command wrongly listed as reading fails at its first write: its
+// handle is read-only.
+var stateAccessTable = func() map[string]string {
+	m := map[string]string{}
+	for class, paths := range map[string][]string{
+		StateNone: {
+			"version", "toolchain check", "help", "completion bash", "completion fish", "completion powershell", "completion zsh",
+			"tui", // each command it runs is a command of its own
+			"capabilities", "mode set", "provider order", "provider set",
+			"offline add", "offline add-drep", "offline attach", "offline clear", "offline extract", "offline info", "offline new",
+			"store attach", "store location", "store move", // they open what they need themselves
+		},
+		StateReads: {
+			"store slots", "store verify", "store backup", "store backups",
+			"workspace slot list", "workspace policy show", "workspace checkpoint-key show",
+			"address", "stake status", "pool status", "drep status", "committee status", "tx status",
+			"pool opcert counter", "pool opcert check", "pool descriptor show", "pool metadata show", "pool calidus status",
+			"asset show", "poll show", "vote tally", "party list", "party events",
+		},
+		StateRefused: {"init", "store restore", "store convert", "workspace migrate"},
+		StateWrites: {
+			"action create", "action submit",
+			"asset burn", "asset meta check", "asset meta generate", "asset mint", "asset settle",
+			"catalyst key new", "catalyst key qrcode", "catalyst register",
+			"committee authorize", "committee keys generate-cold", "committee keys generate-hot", "committee merge", "committee rename", "committee resign",
+			"drep keys generate", "drep merge", "drep register", "drep rename", "drep retire",
+			"key convert", "node export", "offline execute",
+			"party approve", "party bind", "party connect", "party enroll", "party export", "party inbox import", "party init", "party outbox export",
+			"party outbox retry", "party outbox status", "party refuse", "party request export", "party request queue", "party requests", "party review",
+			"party revoke", "party rotate", "party rotation accept", "party rotation list", "party rotation reject", "party scope", "party serve", "party show",
+			"policy merge", "policy new", "policy rename", "poll answer", "poll submit",
+			"pool bls generate", "pool calidus new", "pool calidus register-metadata", "pool calidus sign", "pool cert generate", "pool descriptor new", "pool descriptor set",
+			"pool export-info", "pool import", "pool kes generate", "pool keys generate", "pool merge", "pool opcert issue", "pool opcert new-counter",
+			"pool register", "pool rename", "pool retire", "pool retire-cert", "pool vrf generate",
+			"pool witness clear", "pool witness import", "pool witness info", "pool witness sign", "pool witness status",
+			"provider token clear", "provider token set",
+			"stake delegate", "stake delegation-cert", "stake deregister", "stake register", "stake vote-delegate", "stake vote-delegation-cert",
+			"store passphrase change", "store recover", "store recovery-key new",
+			"tx settle", "vote create", "vote submit",
+			"wallet claim-rewards", "wallet merge", "wallet new", "wallet rename", "wallet send", "wallet send-assets",
+			"workspace checkpoint-key enroll", "workspace checkpoint-key remove", "workspace export", "workspace import", "workspace policy set", "workspace rotate",
+			"workspace slot add-backend", "workspace slot add-fido2", "workspace slot remove",
+		},
+	} {
+		for _, p := range paths {
+			m[p] = class
+		}
+	}
+	return m
+}()
+
+// StateAccess is the class of a command when the state is not on this computer.
+func StateAccess(c *cobra.Command) string {
+	if v, ok := stateAccessTable[commandPath(c)]; ok {
+		return v
+	}
+	return StateRefused
+}
+
+// StateListed reports whether the command is in the classification table.
+func StateListed(c *cobra.Command) bool {
+	_, ok := stateAccessTable[commandPath(c)]
+	return ok
+}
+
+// noStateFile is the path of the workspace file for a command that was given no
+// session: it names nothing, so a file left in the directory is never opened
+// in place of the workspace.
+var noStateFile = filepath.Join(os.DevNull, WorkspaceFile)
+
+// stateSetup finds the state for this command and, when it is somewhere else,
+// opens a session on it. It runs before anything is asked.
+func (a *app) stateSetup(cmd *cobra.Command) error {
+	if a.d.State.Resolve == nil || StateAccess(cmd) == StateNone {
+		return nil
+	}
+	if a.upstream || a.inLayout() {
+		if a.storeFlag != "" {
+			return errors.New("--store does not go with a sealed layout or a plain directory: -C names what is opened")
+		}
+		return nil
+	}
+	pl, err := a.d.State.Resolve(a.storeFlag, a.workspace)
+	if err != nil || pl == nil {
+		return err
+	}
+	a.place = pl
+	class := StateAccess(cmd)
+	if class == StateRefused {
+		return fmt.Errorf("%q does not work on a workspace kept at %s; nothing was asked or changed. Run it on a workspace in a directory of this computer, and move the workspace there or back with: spo store move", commandPath(cmd), safe(pl.String()))
+	}
+	if !exists(a.configPath()) {
+		return fmt.Errorf("%s has no %s for the workspace at %s. Set this computer up for it once with: spo store attach %s --network <name>", a.workspace, configFile, safe(pl.String()), pl)
+	}
+	if f := cmd.Flags().Lookup("backup"); f != nil && f.Changed && commandPath(cmd) == "store verify" {
+		return nil // the backup file only
+	}
+	s, err := pl.Open(cmd.Context(), StateRequest{Write: class == StateWrites, AcceptRollback: a.acceptRollback, Note: a.note})
+	if err != nil {
+		return err
+	}
+	a.state = s
+	return nil
+}
+
+func (a *app) note(s string) { fmt.Fprintln(a.d.Err, "note: "+textsafe.Text(s)) }
+
+// closeState ends the session of the command, whatever way the command ended.
+func (a *app) closeState(ctx context.Context, errp *error) {
+	s := a.state
+	if s == nil {
+		return
+	}
+	a.state = nil
+	if err := s.Close(context.WithoutCancel(ctx)); err != nil {
+		a.note(err.Error())
+	}
+	if errp != nil && errors.Is(*errp, ErrRolledBack) {
+		*errp = &explained{err: *errp, msg: "the location gave an older state than the newest one this computer saw, or one that parted from it. Nothing was changed. The storage may be answering with an old object, or somebody put an old one there: run the command again, and compare `spo store location` with another computer. Only if the older state is the one you want (you restored it on purpose), run the command once with --accept-rollback"}
+	}
+}
+
+// explainState is the advice for the errors of a workspace that is elsewhere.
+func explainState(err error) (string, bool) {
+	switch {
+	case errors.Is(err, ErrNotStored):
+		why := ""
+		switch {
+		case errors.Is(err, wsstate.ErrFenced), errors.Is(err, stateport.ErrSuperseded):
+			why = "another computer took the workspace over in the meantime"
+		case errors.Is(err, workstate.ErrStandardPolicy):
+			why = workstate.ErrStandardPolicy.Error()
+		default:
+			why = "it could not be stored"
+			var ns *notStored
+			if errors.As(err, &ns) {
+				why = textsafe.Text(ns.why)
+			}
+		}
+		return ErrNotStored.Error() + " (" + why + "). If the command also did something outside the workspace (submitted a transaction, wrote a file), that is NOT recorded: check it before you run the command again", true
+	case errors.Is(err, wsstate.ErrRetired):
+		return "the workspace was moved away from this location (spo store move), so it is not opened here. If the variable SPO_STORE or --store names it, drop that; otherwise point this computer at its new place: spo store attach <location>", true
+	}
+	return "", false
+}
+
+func (a *app) storeLocation() *cobra.Command {
+	return &cobra.Command{
+		Use:   "location",
+		Short: "Show where the workspace's sealed state is, who holds it, and what this computer keeps",
+		Long: `Show the location of the sealed workspace and, when it is not on this computer,
+the workspace id, whether a computer holds it for writing now, and the newest
+state this computer saw. No credential is asked and nothing is changed.
+
+The location is --store, else the variable SPO_STORE, else [store] location in
+spo.toml, else the workspace directory itself.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			pl, err := a.resolvePlace()
+			if err != nil {
+				return err
+			}
+			w := a.d.Out
+			if pl == nil {
+				fmt.Fprintf(w, "State: %s (this computer)\n", filepath.Join(a.workspace, WorkspaceFile))
+				return nil
+			}
+			fmt.Fprintf(w, "State: %s\n", safe(pl.String()))
+			if f, ok := pl.OnThisComputer(); ok {
+				fmt.Fprintf(w, "File: %s (this computer)\n", f)
+				return nil
+			}
+			r, err := pl.Report(cmd.Context())
+			if err != nil {
+				return safeError(err)
+			}
+			fmt.Fprintf(w, "Workspace id: %s\n", r.Workspace)
+			switch {
+			case r.Retired:
+				fmt.Fprintln(w, "Status: moved away; it is not opened here any more")
+			case r.Holder != "":
+				fmt.Fprintf(w, "Status: held for writing by %s\n", textsafe.Text(r.Holder))
+			default:
+				fmt.Fprintln(w, "Status: free")
+			}
+			if r.Newest != nil {
+				fmt.Fprintf(w, "Newest state this computer saw: %s\n", headLine(*r.Newest))
+			} else {
+				fmt.Fprintln(w, "Newest state this computer saw: none, so an older state served by the location would not be noticed")
+			}
+			fmt.Fprintf(w, "Kept on this computer: %s and the record of the newest state seen, in %s. The sealed copy a command works on is removed when it ends.\n", configFile, a.workspace)
+			return nil
+		},
+	}
+}
+
+func (a *app) resolvePlace() (StatePlace, error) {
+	if a.d.State.Resolve == nil {
+		return nil, errors.New("this build keeps the state in the workspace directory only")
+	}
+	if a.upstream || a.inLayout() {
+		return nil, errors.New("this command works on a sealed workspace, not on a sealed layout or a plain directory")
+	}
+	return a.d.State.Resolve(a.storeFlag, a.workspace)
+}
+
+// noStoreFlag: a command that changes [store] is not told the location twice.
+func (a *app) noStoreFlag(what string) error {
+	if a.storeFlag != "" {
+		return fmt.Errorf("--store does not go with this command: %s", what)
+	}
+	return nil
+}
+
+func (a *app) storeAttach() *cobra.Command {
+	var network, mode, device, known string
+	cmd := &cobra.Command{
+		Use:   "attach <location> [--network <name>]",
+		Short: "Set this computer up for a workspace that is kept elsewhere",
+		Long: `Set the directory -C up for the workspace at <location> (s3://bucket/prefix, or a
+directory of this computer): open it once, read-only, with your credential, then
+write the location to spo.toml and record the state that was seen. The
+workspace itself is not changed.
+
+spo.toml is never fetched from the location: it names the network and the servers
+this computer talks to, and an unlock backend among them, so whoever controls the
+location must not choose it. Without a spo.toml here, --network makes one.
+
+A computer that has seen a state notices when the location serves an older one. A
+computer that is attached for the first time CANNOT: it has nothing to compare
+with. Give --head with the chain head another computer shows (spo store verify,
+or "Newest state" of spo store location) and the state must contain it.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) (err error) {
+			if err := a.mayMoveState(); err != nil {
+				return err
+			}
+			if err := a.noStoreFlag("the location is its argument"); err != nil {
+				return err
+			}
+			pl, loc, err := a.d.State.Parse(args[0], a.workspace)
+			if err != nil {
+				return err
+			}
+			if loc == "" {
+				return errors.New("that is the workspace directory itself: remove the [store] section of spo.toml to use the workspace in it")
+			}
+			if exists(filepath.Join(a.workspace, WorkspaceFile)) {
+				return fmt.Errorf("%s holds a workspace of its own (%s); attach in another directory, or move this one with: spo store move %s", a.workspace, WorkspaceFile, args[0])
+			}
+			req := StateRequest{AcceptRollback: a.acceptRollback, Note: a.note}
+			if known != "" {
+				if req.Known, err = parseHead(known); err != nil {
+					return err
+				}
+			}
+			cfg, haveCfg, err := a.attachConfig(network, mode)
+			if err != nil {
+				return err
+			}
+			cfg.Store = &StoreConfig{Location: loc, Device: device}
+			if err := os.MkdirAll(a.workspace, 0o700); err != nil {
+				return err
+			}
+			s, err := pl.Open(cmd.Context(), req)
+			if err != nil {
+				return safeError(err)
+			}
+			a.place, a.state = pl, s
+			ws, err := a.openSealed(cmd.Context())
+			if err != nil {
+				return err
+			}
+			head := ws.Sealed.Head()
+			if err := ws.Close(); err != nil {
+				return err
+			}
+			if haveCfg {
+				err = a.saveConfig(cfg)
+			} else {
+				err = a.d.Config.Create(a.workspace, cfg)
+			}
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(a.d.Out, "Attached %s to the workspace at %s.\nIts state: %s\n", a.workspace, safe(pl.String()), headLine(head))
+			if known == "" {
+				fmt.Fprintln(a.d.Out, "Compare this with what another computer shows (spo store verify): this computer had nothing to compare it with. From now on it notices an older state.")
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&network, "network", "", "network for a new spo.toml when the directory has none")
+	cmd.Flags().StringVar(&mode, "mode", ModeOffline, "mode for a new spo.toml: offline, light or online (light needs a provider; set it afterwards)")
+	cmd.Flags().StringVar(&device, "device", "", "a name for this computer that others see while it holds the workspace (1 to 32 of A-Z a-z 0-9 . _ -); none is sent unless given")
+	cmd.Flags().StringVar(&known, "head", "", "SEQUENCE:MAC of a state you know; one that does not contain it is refused")
+	return cmd
+}
+
+func (a *app) mayMoveState() error {
+	if a.d.State.Parse == nil {
+		return errors.New("this build keeps the state in the workspace directory only")
+	}
+	if a.upstream || a.inLayout() {
+		return errors.New("this command works on a sealed workspace, not on a sealed layout or a plain directory")
+	}
+	return nil
+}
+
+// attachConfig is the spo.toml to write: the one that is there, or a new one.
+func (a *app) attachConfig(network, mode string) (WorkspaceConfig, bool, error) {
+	cfg, err := a.d.Config.Load(a.workspace)
+	switch {
+	case err == nil:
+		if network != "" && network != cfg.Network {
+			return cfg, true, fmt.Errorf("%s names the network %s, not %s", a.configPath(), cfg.Network, network)
+		}
+		if cfg.RewriteRefusal != nil {
+			return cfg, true, cfg.RewriteRefusal
+		}
+		return cfg, true, nil
+	case !errors.Is(err, os.ErrNotExist):
+		return cfg, false, err
+	case network == "":
+		return cfg, false, errors.New("--network is required (mainnet, preprod or preview): this directory has no spo.toml, and the location's settings are never used")
+	}
+	preset, err := a.requirePreset(network)
+	if err != nil {
+		return cfg, false, err
+	}
+	if mode != ModeOffline && mode != ModeOnline {
+		return cfg, false, errors.New("--mode for a new spo.toml is offline or online; for light, attach first and then run: spo provider set koios, spo mode set light")
+	}
+	return WorkspaceConfig{Network: preset.Name, Mode: mode}, false, nil
+}
+
+// parseHead reads SEQUENCE:MAC.
+func parseHead(s string) (*Head, error) {
+	seq, mac, ok := strings.Cut(strings.TrimSpace(s), ":")
+	n, err := strconv.ParseUint(seq, 10, 64)
+	b, merr := hex.DecodeString(mac)
+	if !ok || err != nil || merr != nil || len(b) != 32 {
+		return nil, errors.New("--head is SEQUENCE:MAC, the two values spo store verify prints as the chain head (64 hex digits after the colon)")
+	}
+	return &Head{Seq: n, MAC: b}, nil
+}
+
+func (a *app) storeMove() *cobra.Command {
+	var yes bool
+	var device string
+	cmd := &cobra.Command{
+		Use:   "move <location> [--device NAME] [--yes]",
+		Short: "Move the workspace to another location, and leave one copy in use",
+		Long: `Move the sealed workspace to <location>: s3://bucket/prefix, or a directory of
+this computer (the one -C names brings it back).
+
+The workspace is opened and verified with your credential, a sealed copy is
+written to the new location and read back, the old place is retired so that no
+command opens it any more, and spo.toml is changed to name the new one. A
+workspace file on this computer is renamed to workspace.spo.moved-SEQUENCE, not
+deleted; remove it when you no longer want it. A bucket keeps the last sealed
+copy, marked as moved away.
+
+A bucket holds sealed bytes only. Its operator learns their size, when they change
+and the device names you chose. The workspace must be under the hardware or strict
+policy: a bucket holder could guess a passphrase offline. spo.toml, the transfer
+file, exported files and party folders stay on this computer.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			if err := a.mayMoveState(); err != nil {
+				return err
+			}
+			if err := a.noStoreFlag("it moves the workspace spo.toml names, and changes spo.toml"); err != nil {
+				return err
+			}
+			cfg, err := a.loadConfig()
+			if err != nil {
+				return err
+			}
+			if cfg.RewriteRefusal != nil {
+				return cfg.RewriteRefusal
+			}
+			from, err := a.d.State.Resolve("", a.workspace)
+			if err != nil {
+				return err
+			}
+			if from == nil {
+				if from, _, err = a.d.State.Parse(a.workspace, a.workspace); err != nil {
+					return err
+				}
+			}
+			to, loc, err := a.d.State.Parse(args[0], a.workspace)
+			if err != nil {
+				return err
+			}
+			if to.String() == from.String() {
+				return fmt.Errorf("the workspace is at %s already", safe(to.String()))
+			}
+			s, err := from.Open(ctx, StateRequest{Write: true, AcceptRollback: a.acceptRollback, Note: a.note})
+			if err != nil {
+				return safeError(err)
+			}
+			a.place, a.state = from, s
+			if !exists(s.File()) {
+				return fmt.Errorf("no workspace at %s", safe(from.String()))
+			}
+			// what needs no credential is refused before one is asked
+			if err := to.CheckArrival(ctx, s.File()); err != nil {
+				return safeError(err)
+			}
+			ok, err := a.confirm(ctx, fmt.Sprintf("Move the workspace from %s to %s?", safe(from.String()), safe(to.String())), yes)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return errors.New("nothing was moved")
+			}
+			copyFile := filepath.Join(s.Scratch(), "move.spo")
+			defer os.Remove(copyFile)
+			head, err := a.sealedCopy(ctx, copyFile)
+			if err != nil {
+				return err
+			}
+			a.state = nil // Arrive closes it, also when it fails
+			if err := to.Arrive(ctx, copyFile, s); err != nil {
+				return safeError(moveAdvice(err, from, to))
+			}
+			dev := device
+			if dev == "" && cfg.Store != nil {
+				dev = cfg.Store.Device
+			}
+			cfg.Store = nil
+			if loc != "" {
+				cfg.Store = &StoreConfig{Location: loc, Device: dev}
+			}
+			if err := a.saveConfig(cfg); err != nil {
+				return fmt.Errorf("the workspace is at %s now, but spo.toml could not be changed: set [store] location in it by hand (%w)", safe(to.String()), err)
+			}
+			fmt.Fprintf(a.d.Out, "Moved the workspace to %s.\nIts state: %s\n%s\n", safe(to.String()), headLine(head), headAdvice)
+			if _, ok := to.OnThisComputer(); !ok {
+				fmt.Fprintf(a.d.Out, "On another computer: spo store attach %s --network %s --head %d:%s\n", to, cfg.Network, head.Seq, hex.EncodeToString(head.MAC))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&device, "device", "", "a name for this computer that others see while it holds the workspace (1 to 32 of A-Z a-z 0-9 . _ -); none is sent unless given")
+	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
+	return cmd
+}
+
+// sealedCopy writes a verified sealed copy of the open workspace and closes it.
+func (a *app) sealedCopy(ctx context.Context, dest string) (_ Head, err error) {
+	defer a.destroyPINs()
+	s, err := a.openSealed(ctx)
+	if err != nil {
+		return Head{}, err
+	}
+	defer s.closeInto(&err)
+	h, err := s.Sealed.BackupWithHead(ctx, dest)
+	if err != nil {
+		return Head{}, err
+	}
+	if _, err := a.verifyCopy(s, dest); err != nil {
+		return Head{}, fmt.Errorf("the copy to move does not verify; nothing was moved: %w", err)
+	}
+	return h, nil
+}
+
+func moveAdvice(err error, from, to StatePlace) error {
+	if !errors.Is(err, workstate.ErrTwoCopies) {
+		return err
+	}
+	return fmt.Errorf("%w. Use only ONE of them. spo.toml still names %s. Run `spo store location`: if it says the workspace was moved away, run `spo store attach %s`; if not, nothing is lost, and the copy at %s must not be used: run the move again to replace it", err, from, to, to)
+}

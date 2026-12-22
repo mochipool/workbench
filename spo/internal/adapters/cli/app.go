@@ -76,6 +76,12 @@ type app struct {
 	layMode layoutMode
 	lay     *layoutOpen
 	layHome string
+	// storeFlag is --store. place is where the state is when it is not in the
+	// workspace directory, and state the session on it while a command runs
+	// (state.go).
+	storeFlag string
+	place     StatePlace
+	state     StateSession
 }
 
 func newApp(d Deps) *app {
@@ -89,6 +95,12 @@ func newApp(d Deps) *app {
 func (a *app) workspaceFile() string {
 	if a.lay != nil {
 		return a.lay.file // the verified scratch store file of a layout opened read-only
+	}
+	if a.state != nil {
+		return a.state.File()
+	}
+	if a.place != nil {
+		return noStateFile
 	}
 	return filepath.Join(a.workspace, WorkspaceFile)
 }
@@ -290,6 +302,9 @@ func (a *app) open(ctx context.Context) (*session, error) {
 			return nil, err
 		}
 		return &session{Store: labels.Named(st), Anchored: st}, nil
+	}
+	if a.place != nil && !exists(a.workspaceFile()) {
+		return nil, fmt.Errorf("no workspace at %s; move one there with: spo store move", safe(a.place.String()))
 	}
 	if !exists(a.workspaceFile()) {
 		return nil, fmt.Errorf("no workspace in %s (%s not found); create one with: spo init --network <name>. To bring in a directory in the upstream file layout, run: spo workspace import <dir>", a.workspace, WorkspaceFile)

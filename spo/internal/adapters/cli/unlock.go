@@ -1070,13 +1070,17 @@ func (a *app) cleanupAfterEveryCommand(root *cobra.Command) {
 	var walk func(c *cobra.Command)
 	walk = func(c *cobra.Command) {
 		if run := c.RunE; run != nil {
-			c.RunE = func(cmd *cobra.Command, args []string) error {
+			c.RunE = func(cmd *cobra.Command, args []string) (err error) {
+				defer func() { a.closeState(cmd.Context(), &err) }()
 				defer a.destroyPINs()
 				defer a.closeLayout() // the scratch store file of a layout opened read-only, on every exit
 				if a.inLayout() && LayoutAccess(cmd) == LayoutOpens {
 					if err := a.layoutSetup(cmd.Context()); err != nil {
 						return err
 					}
+				}
+				if err := a.stateSetup(cmd); err != nil {
+					return explain(safeError(err))
 				}
 				return run(cmd, args)
 			}
