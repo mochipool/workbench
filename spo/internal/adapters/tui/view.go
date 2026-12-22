@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/mattn/go-runewidth"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mochipool/workbench/spo/internal/platform/uihint"
 )
@@ -26,7 +26,7 @@ func fit(s string, w int) string {
 	if w < 4 {
 		w = 4
 	}
-	return runewidth.Truncate(s, w, "…")
+	return ansi.Truncate(s, w, "…")
 }
 
 // wrap breaks a plain text into lines of at most w columns.
@@ -43,7 +43,7 @@ func wrap(s string, w int) []string {
 		var cur strings.Builder
 		width := 0
 		for _, r := range line {
-			rw := runewidth.RuneWidth(r)
+			rw := ansi.StringWidth(string(r))
 			if width+rw > w {
 				out = append(out, cur.String())
 				cur.Reset()
@@ -164,13 +164,13 @@ func (m *model) menuView() ([]string, string) {
 	}
 	width := 0
 	for _, e := range es {
-		width = max(width, runewidth.StringWidth(CleanLine(e.label)))
+		width = max(width, ansi.StringWidth(CleanLine(e.label)))
 	}
 	width = min(width, 34)
 	for i := start; i < len(es) && i < start+h; i++ {
 		e := es[i]
 		label := fit(CleanLine(e.label), width)
-		pad := strings.Repeat(" ", max(width-runewidth.StringWidth(label), 0))
+		pad := strings.Repeat(" ", max(width-ansi.StringWidth(label), 0))
 		line := "  " + label + pad + "  " + CleanLine(e.short)
 		line = fit(line, m.w-1)
 		if i == cur {
@@ -401,17 +401,17 @@ func wrapWords(s string, w int) []string {
 	var out []string
 	cur := ""
 	for _, word := range strings.Fields(s) {
-		for runewidth.StringWidth(word) > w {
+		for ansi.StringWidth(word) > w {
 			if cur != "" {
 				out, cur = append(out, cur), ""
 			}
-			head := runewidth.Truncate(word, w, "")
+			head := ansi.Truncate(word, w, "")
 			out, word = append(out, head), word[len(head):]
 		}
 		switch {
 		case cur == "":
 			cur = word
-		case runewidth.StringWidth(cur)+1+runewidth.StringWidth(word) <= w:
+		case ansi.StringWidth(cur)+1+ansi.StringWidth(word) <= w:
 			cur += " " + word
 		default:
 			out, cur = append(out, cur), word

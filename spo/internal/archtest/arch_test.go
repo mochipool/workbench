@@ -108,9 +108,9 @@ func TestConfinedImports(t *testing.T) {
 		"modernc.org/sqlite":          module + "/internal/adapters/sqlitestore",
 		// The QR code encoder: only the qrcode adapter draws a QR code.
 		"rsc.io/qr": module + "/internal/adapters/qrcode",
-		// The terminal UI library and its text-width helper (ADR 0009).
-		"github.com/charmbracelet":      module + "/internal/adapters/tui",
-		"github.com/mattn/go-runewidth": module + "/internal/adapters/tui",
+		// The terminal UI library, its text-width helper (x/ansi) included
+		// (ADR 0009).
+		"github.com/charmbracelet": module + "/internal/adapters/tui",
 		// The AWS SDK: only the S3 backup sink adapter (ADR 0012 stage 1).
 		"github.com/aws/aws-sdk-go-v2": module + "/internal/adapters/objstore/s3",
 		"github.com/aws/smithy-go":     module + "/internal/adapters/objstore/s3",
