@@ -1,8 +1,12 @@
 package peerproof
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
@@ -72,6 +76,43 @@ type Assessment struct {
 	// Why says why a native script is not proven, when it is not for want of
 	// signatures.
 	Why string
+	// Judged is the verdict on a native script, to be kept with the evidence and
+	// handed to AssessKept; nil for every other wallet.
+	Judged *Verdict
+}
+
+// Bounds of a native script that is judged. Working out how many signatures are
+// missing evaluates the script once for each set of up to
+// nativescript.MaxCountedKeys keys, so a peer's script is bounded before the
+// first evaluation; wallets people run are far smaller.
+const (
+	MaxJudgedParts = 256
+	MaxJudgedKeys  = 64
+)
+
+// Verdict is what judging a native script gave. Of names what was judged: the
+// script, the keys that signed and the slot.
+type Verdict struct {
+	Of       [32]byte
+	Standing Standing
+	Needed   int
+	Why      string
+}
+
+// verdictRules is part of Verdict.Of: change it when judge changes.
+const verdictRules = "judge/1"
+
+func verdictOf(w walletproof.Credential, signers []walletproof.KeyHash, slot SlotReading) [32]byte {
+	b := append([]byte(verdictRules), w.Hash[:]...)
+	sorted := slices.SortedFunc(slices.Values(signers), func(x, y walletproof.KeyHash) int { return bytes.Compare(x[:], y[:]) })
+	for _, k := range sorted {
+		b = append(b, k[:]...)
+	}
+	b = binary.BigEndian.AppendUint64(b, slot.Slot)
+	if slot.Known {
+		b = append(b, 1)
+	}
+	return sha256.Sum256(b)
 }
 
 // SlotReading is the verifier's current slot, or not known.
@@ -91,6 +132,15 @@ type SlotReading struct {
 //
 // spec: SPO-Xparty-INV-102, SPO-Xparty-INV-103, SPO-Xparty-PRE-101
 func Assess(c walletproof.Challenge, a party.ProofAnswer, now int64, slot SlotReading, network int) (Assessment, error) {
+	return AssessKept(c, a, now, slot, network, nil)
+}
+
+// AssessKept is Assess with the verdict an earlier assessment of the same
+// evidence gave. Every signature is verified again; a native script is judged
+// again only when kept is nil or is of another script, signers or slot.
+//
+// spec: SPO-Xparty-INV-106
+func AssessKept(c walletproof.Challenge, a party.ProofAnswer, now int64, slot SlotReading, network int, kept *Verdict) (Assessment, error) {
 	if err := a.Validate(); err != nil {
 		return Assessment{}, err
 	}
@@ -160,7 +210,17 @@ func Assess(c walletproof.Challenge, a party.ProofAnswer, now int64, slot SlotRe
 	case TypeKey:
 		out.Standing = StandingProven // Validate asked for exactly one signature, and it verified
 	case TypeMultisig, TypeTimelocked:
-		out.judge(script, signed, slot)
+		of := verdictOf(out.Wallet, out.Signers, slot)
+		switch parts := script.Size(); {
+		case parts > MaxJudgedParts || out.Keys > MaxJudgedKeys:
+			out.Why = fmt.Sprintf("the script is too large to judge here (%d parts and %d keys, at most %d and %d)", parts, out.Keys, MaxJudgedParts, MaxJudgedKeys)
+			out.Locks = out.Locks[:min(len(out.Locks), 4)]
+		case kept != nil && kept.Of == of:
+			out.Standing, out.Needed, out.Why = kept.Standing, kept.Needed, kept.Why
+		default:
+			out.judge(script, signed, slot)
+		}
+		out.Judged = &Verdict{Of: of, Standing: out.Standing, Needed: out.Needed, Why: out.Why}
 	}
 	return out, nil
 }

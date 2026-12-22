@@ -77,8 +77,9 @@ type storedSignature struct {
 }
 
 // storedProof is an answer that verified, with what is needed to verify it
-// again: nothing of the result is stored, so a damaged record cannot say more
-// than its signatures do.
+// again: the signatures are verified on every read. Of the result only the
+// verdict on a native script is kept, with a hash of what was judged, so that a
+// list does not judge a peer's script again each time (SPO-Xparty-INV-106).
 type storedProof struct {
 	Challenge  storedChallenge   `json:"challenge"`
 	Script     bool              `json:"script,omitempty"`
@@ -91,6 +92,21 @@ type storedProof struct {
 	AcceptedAt int64             `json:"acceptedAt"`
 	Slot       uint64            `json:"slot,omitempty"`
 	SlotKnown  bool              `json:"slotKnown,omitempty"`
+	Verdict    *storedVerdict    `json:"verdict,omitempty"`
+}
+
+type storedVerdict struct {
+	Of       []byte `json:"of"`
+	Standing uint8  `json:"standing"`
+	Needed   int    `json:"needed,omitempty"`
+	Why      string `json:"why,omitempty"`
+}
+
+func (v *storedVerdict) verdict() *peerproof.Verdict {
+	if v == nil || len(v.Of) != 32 {
+		return nil
+	}
+	return &peerproof.Verdict{Of: [32]byte(v.Of), Standing: peerproof.Standing(v.Standing), Needed: v.Needed, Why: v.Why}
 }
 
 // proofState is the record. Each map has at most one entry for an enrolled
@@ -387,6 +403,9 @@ func (n Node) onProofAnswer(ctx context.Context, o ports.OpenedEnvelope, m party
 		for _, g := range m.Signatures {
 			p.Signatures = append(p.Signatures, storedSignature(g))
 		}
+		if v := got.Judged; v != nil {
+			p.Verdict = &storedVerdict{Of: v.Of[:], Standing: uint8(v.Standing), Needed: v.Needed, Why: v.Why}
+		}
 		delete(st.Asked, hexFP(from))
 		st.Accepted[hexFP(from)] = p
 		if err := writeJSON(w, proofsRef, st); err != nil {
@@ -611,7 +630,7 @@ func (s storedProof) reverify(peer party.Fingerprint) PeerProof {
 	if err != nil {
 		return PeerProof{At: at, Damaged: err.Error()}
 	}
-	got, err := peerproof.Assess(c, a, s.AcceptedAt, peerproof.SlotReading{Slot: s.Slot, Known: s.SlotKnown}, peerproof.NetworkAny)
+	got, err := peerproof.AssessKept(c, a, s.AcceptedAt, peerproof.SlotReading{Slot: s.Slot, Known: s.SlotKnown}, peerproof.NetworkAny, s.Verdict.verdict())
 	if err != nil {
 		return PeerProof{At: at, Damaged: err.Error()}
 	}

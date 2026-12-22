@@ -263,6 +263,13 @@ func (s Script) Keys() []KeyHash {
 	return out
 }
 
+// Size is how many parts the script has, every signature, time bound and list
+// counted: what one evaluation costs.
+func (s Script) Size() (n int) {
+	s.walk(func(Script) { n++ })
+	return n
+}
+
 // Lock is a time bound somewhere in a script.
 type Lock struct {
 	Kind Kind // After or Before
