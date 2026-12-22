@@ -87,7 +87,7 @@ let
     pname = "spo-unwrapped";
     inherit version;
     src = lib.cleanSource ../spo;
-    vendorHash = "sha256-PsMNy89IZaot0kUXmL3PASHiR5RG1iaewM23uMSzX6Q=";
+    vendorHash = "sha256-DjBPavzy24sIouN/M8wYgNIOPsZ6HW8U5mP0QjxY8m8=";
     env.CGO_ENABLED = 0;
     # `spo` opens workspaces. The block producer's start-up helper `spo-node-keys`
     # (ADR 0011 decision 2), the only plaintext writer of a signing key, is its own
@@ -211,7 +211,7 @@ let
     pname = "spo-node-keys";
     inherit version;
     src = lib.cleanSource ../spo;
-    vendorHash = "sha256-PsMNy89IZaot0kUXmL3PASHiR5RG1iaewM23uMSzX6Q=";
+    vendorHash = "sha256-DjBPavzy24sIouN/M8wYgNIOPsZ6HW8U5mP0QjxY8m8=";
     env.CGO_ENABLED = 0;
     subPackages = [ "cmd/spo-node-keys" ];
     ldflags = [ "-s" "-w" ];
@@ -243,7 +243,7 @@ let
     pname = "spo-relay";
     inherit version;
     src = lib.cleanSource ../spo;
-    vendorHash = "sha256-PsMNy89IZaot0kUXmL3PASHiR5RG1iaewM23uMSzX6Q=";
+    vendorHash = "sha256-DjBPavzy24sIouN/M8wYgNIOPsZ6HW8U5mP0QjxY8m8=";
     env.CGO_ENABLED = 0;
     subPackages = [ "cmd/spo-relay" ];
     ldflags = [ "-s" "-w" ];
