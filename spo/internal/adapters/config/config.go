@@ -49,7 +49,7 @@ type Koios struct {
 const FromProvider = "provider"
 
 // Off is the value of a host setting that switches the host off: [handles] url,
-// [registry] url and [ipfs] gateway.
+// [registry] url, [ipfs] gateway and [tickers] url.
 const Off = "off"
 
 // DefaultIPFSGateway is the gateway an ipfs:// document is read through when
@@ -129,6 +129,12 @@ type Handles struct {
 // appended to (CIP-26), or Off. Without it mainnet uses the public server and the test
 // networks have none.
 type Registry struct {
+	URL string
+}
+
+// Tickers names the ticker-protection service ([tickers]) that is asked before a
+// pool registration. There is no default: absent, or Off, no service is asked.
+type Tickers struct {
 	URL string
 }
 
@@ -378,6 +384,8 @@ type Config struct {
 	Tailcat *Tailcat
 	// Registry is nil when the file has no [registry] section.
 	Registry *Registry
+	// Tickers is nil when the file has no [tickers] section.
+	Tickers *Tickers
 	// Vault and KMS are nil when the file has no [vault] or [kms] section.
 	Vault *Vault
 	KMS   *KMS
@@ -508,6 +516,14 @@ func checkHostURL(key, raw string) error {
 }
 
 func (c Config) validateHosts() error {
+	if t := c.Tickers; t != nil && t.URL != "" && t.URL != Off {
+		if err := checkHostURL("[tickers] url", t.URL); err != nil {
+			return fmt.Errorf(`%w; or "off"`, err)
+		}
+		if strings.Contains(t.URL, "#") {
+			return errors.New("[tickers] url has no fragment")
+		}
+	}
 	if k := c.Koios; k != nil && k.ParametersURL != "" && k.ParametersURL != FromProvider {
 		if err := checkHostURL("[koios] parameters_url", k.ParametersURL); err != nil {
 			return fmt.Errorf(`%w; or "provider"`, err)
@@ -856,6 +872,18 @@ func parse(data []byte, migrating bool) (Config, error) {
 					return Config{}, fmt.Errorf("line %d: unknown key %q in [registry]", e.val.line, e.key)
 				}
 			}
+		case "tickers":
+			c.Tickers = &Tickers{}
+			for _, e := range sec.entries {
+				switch e.key {
+				case "url":
+					if c.Tickers.URL, err = e.val.str("tickers.url"); err != nil {
+						return Config{}, err
+					}
+				default:
+					return Config{}, fmt.Errorf("line %d: unknown key %q in [tickers]", e.val.line, e.key)
+				}
+			}
 		case "party":
 			c.Party = &Party{}
 			for _, e := range sec.entries {
@@ -1093,6 +1121,12 @@ func Marshal(c Config) ([]byte, error) {
 		b.WriteString("\n[registry]\n")
 		if c.Registry.URL != "" {
 			fmt.Fprintf(&b, "url = %s\n", q.quote("[registry] url", c.Registry.URL))
+		}
+	}
+	if c.Tickers != nil {
+		b.WriteString("\n[tickers]\n")
+		if c.Tickers.URL != "" {
+			fmt.Fprintf(&b, "url = %s\n", q.quote("[tickers] url", c.Tickers.URL))
 		}
 	}
 	if c.Handles != nil {

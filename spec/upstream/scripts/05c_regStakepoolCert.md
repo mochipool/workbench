@@ -294,7 +294,7 @@ Run offline against the pinned scripts with a crafted transfer file (`spo/test/p
 * **The witness transfer file** for an owner who signs elsewhere is byte-equal to the Go use case's when both use the same collection id (the clock second) and tip; its fields are those of SPO-05c-OUT-003 in that order.
 * `05d sign` (upstream) on that file gives a witness the Go collection imports; the collection completes and the assembled transaction equals upstream's.
 * **SPO-05d-INV-006 confirmed**: `05d add` takes a witness whose last signature byte was flipped (it compares only the text of the body); the Go import verifies the signature over the body hash and the key hash of the slot, and refuses it before the slot is touched.
-* The port's ticker lookup (hazard H6, requirement SPO-05c-SEC-002) is opt-in and sends the ticker only; the registration protection key is stored in the descriptor (SPO-05a-OUT-012) and never sent.
+* The port's ticker lookup (hazard H6, requirement SPO-05c-SEC-002) is opt-in, asks the service the operator names (SPO-Xhosts-IF-540) and sends the ticker only; the registration protection key is stored in the descriptor (SPO-05a-OUT-012) and never sent. Unlike SPO-05c-EXT-001, a ticker that is not free does not end the run: it is a warning that the operator answers (SPO-Xhosts-INV-541). The same holds for SPO-01workOffline-EXT-009.
 * Attaching `<pool>.metadata.json` to the transfer file embeds it as `01_workOffline attach` does; the port's shared attach also adds the history line `attached file '<name>'`, which the inline offer of 05c does not.
 
 ## Open questions
