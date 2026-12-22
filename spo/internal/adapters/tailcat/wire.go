@@ -83,8 +83,9 @@ type peerConn struct {
 	// the rest is the server's
 	peer    party.NodeKey
 	fp      party.Fingerprint
-	max     int // frames of this connection
-	calls   atomic.Int32
+	max     int           // frames of this connection
+	calls   atomic.Int32  // Submit
+	streams atomic.Int32  // Collect
 	collect chan struct{} // closed when out is there
 	idle    *time.Timer
 }
@@ -182,7 +183,10 @@ func tapCall(ctx context.Context, i *tap.Info) (context.Context, error) {
 		}
 		return ctx, nil
 	case pb.Coordinator_Collect_FullMethodName:
-		return ctx, nil // a second one is refused by the handler, which claims it
+		if pc.streams.Add(1) > 1 {
+			return nil, refuse(ctx)
+		}
+		return ctx, nil
 	}
 	return nil, refuse(ctx)
 }

@@ -19,6 +19,7 @@ import (
 	pb "github.com/mochipool/workbench/spo/internal/adapters/grpcwire/peerlinkv1"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
+	"github.com/mochipool/workbench/spo/internal/ports/streamport"
 	"github.com/mochipool/workbench/spo/test/h2raw"
 )
 
@@ -430,6 +431,48 @@ func TestTheLastAnswerArrives(t *testing.T) {
 		}
 		closeAll(t, from)
 	}
+}
+
+// A call that arrives while the link leaves is ended in order, like the ones that were
+// there: refused, it would make the dialler give the connection up with an
+// acknowledgement still on its way to it.
+//
+// spec: SPO-Xpeerlink-OUT-202, SPO-Xpeerlink-SEC-903
+func TestACallWhileLeavingEndsInOrder(t *testing.T) {
+	w := newWorld(t)
+	a, b := w.two()
+	b.noAddr["alice"] = true
+	lb := b.start(nil)
+	b.listening(t)
+	s := a.raw(t, b) // it said hello
+	lb.mu.Lock()
+	c := lb.peers[a.fp].conn
+	lb.mu.Unlock()
+	c.stop("this device stopped") // the first thing that leave does
+
+	cc, err := grpcwire.Client(grpcwire.NewConn(s.(streamport.Stream), time.Minute, time.Minute, nil),
+		grpcwire.DialOptions(lb.cfg.limits(), helloCreds{client: func(context.Context) (*conn, error) { return c, nil }})...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cc.Close()
+	rpc := pb.NewPeerMailClient(cc)
+	out, err := rpc.Deliver(ctx30(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := rpc.Collect(ctx30(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(100*time.Millisecond, func() { c.leave("this device stopped") })
+	if _, err := out.Recv(); err != io.EOF {
+		t.Errorf("Deliver ended with %v", err)
+	}
+	if _, err := in.Recv(); err != io.EOF {
+		t.Errorf("Collect ended with %v", err)
+	}
+	closeAll(t, lb)
 }
 
 // A peer that sends what it may and never reads holds a bounded amount of memory and

@@ -154,9 +154,17 @@ func guard(srv any, s grpc.ServerStream, _ *grpc.StreamServerInfo, next grpc.Str
 		return refuse(s.Context())
 	}
 	if !c.current() {
-		return status.Error(codes.Unavailable, "")
+		return c.tooLate()
 	}
 	return next(srv, s)
+}
+
+// tooLate ends a call of a connection that is no longer the peer's: at once with it
+// when it was given up, and in order when this side is leaving. An error would make the
+// peer give up a connection on which an answer is still on its way.
+func (c *conn) tooLate() error {
+	c.waitBye()
+	return nil
 }
 
 // current says whether this is the connection of an active party.
@@ -173,7 +181,7 @@ type service struct {
 func (service) Deliver(s grpc.BidiStreamingServer[pb.Envelope, pb.Receipt]) error {
 	c := connOf(s.Context())
 	if !c.attachIn(s) {
-		return refuse(s.Context())
+		return c.notAttached(s.Context())
 	}
 	c.l.wg.Go(func() { read(c, s.Recv, c.takeEnvelope) })
 	c.waitBye()
@@ -186,7 +194,7 @@ func (service) Deliver(s grpc.BidiStreamingServer[pb.Envelope, pb.Receipt]) erro
 func (service) Collect(s grpc.BidiStreamingServer[pb.Receipt, pb.Envelope]) error {
 	c := connOf(s.Context())
 	if !c.attachOut(s) {
-		return refuse(s.Context())
+		return c.notAttached(s.Context())
 	}
 	c.l.wg.Go(func() { read(c, s.Recv, c.takeReceipt) })
 	c.waitBye()
@@ -194,6 +202,17 @@ func (service) Collect(s grpc.BidiStreamingServer[pb.Receipt, pb.Envelope]) erro
 	defer c.omu.Unlock()
 	c.out = nil
 	return nil
+}
+
+// notAttached ends a call that attach refused: the connection ended meanwhile, or the
+// same call was made twice.
+func (c *conn) notAttached(ctx context.Context) error {
+	select {
+	case <-c.done:
+		return c.tooLate()
+	default:
+		return refuse(ctx)
+	}
 }
 
 // waitBye keeps a call open until this side has nothing more to send.
