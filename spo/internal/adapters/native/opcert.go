@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/blinklabs-io/bursa"
+	"github.com/blinklabs-io/gouroboros/cbor"
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
@@ -109,22 +110,22 @@ func (v VaultSigner) IssueOpCert(ctx context.Context, cold custody.Key[custody.P
 	if err := checkIdentity(cold.Ref(), oc.ColdVkey); err != nil {
 		return nil, err
 	}
-	return envelope(bursa.KeyFile{
-		Type:    pool.TypeOpCert,
-		CborHex: hex.EncodeToString(opCertCBOR(oc)),
-	})
+	raw, err := encodeOpCert(oc)
+	if err != nil {
+		return nil, err
+	}
+	return envelope(bursa.KeyFile{Type: pool.TypeOpCert, CborHex: hex.EncodeToString(raw)})
 }
 
-// opCertCBOR encodes [[kes_vkey, counter, period, cold_signature], cold_vkey],
-// the shape cardano-cli writes.
-func opCertCBOR(oc *bursa.OperationalCertificate) []byte {
-	b := []byte{0x82, 0x84}
-	b = cborBytes(b, oc.KesVkey)
-	b = cborUint(b, oc.IssueNumber)
-	b = cborUint(b, oc.KesPeriod)
-	b = cborBytes(b, oc.ColdSignature)
-	return cborBytes(b, oc.ColdVkey)
+// encodeOpCert encodes [[kes_vkey, counter, period, cold_signature], cold_vkey],
+// the shape cardano-cli writes. bursa decodes this form (DecodeOpCert) but has no
+// encoder for it.
+func encodeOpCert(oc *bursa.OperationalCertificate) ([]byte, error) {
+	return cbor.Encode([]any{[]any{oc.KesVkey, oc.IssueNumber, oc.KesPeriod, oc.ColdSignature}, oc.ColdVkey})
 }
+
+// The CBOR heads below serve the transaction builder (tx.go, metadata.go,
+// plutus.go) only: ADR 0019, remaining phase.
 
 func cborUint(b []byte, n uint64) []byte { return cborHead(b, 0, n) }
 

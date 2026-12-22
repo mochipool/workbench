@@ -298,7 +298,9 @@ func goldenCose(g *golden) {
 	key := ed25519.NewKeyFromSeed(make([]byte, 32))
 	pub := key.Public().(ed25519.PublicKey)
 	h := cose.Blake2b224(pub)
-	for net, hdr := range map[string]byte{"stake": 0xe0, "payment": 0x61} {
+	headers := map[string]byte{"stake": 0xe0, "payment": 0x61}
+	for _, net := range slices.Sorted(maps.Keys(headers)) {
+		hdr := headers[net]
 		addr := append([]byte{hdr}, h[:]...)
 		payloads := map[string][]byte{"empty": {}, "short": []byte("hi"), "long": []byte(strings.Repeat("x", 300))}
 		for _, name := range slices.Sorted(maps.Keys(payloads)) {
