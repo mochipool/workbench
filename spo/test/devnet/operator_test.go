@@ -25,7 +25,10 @@ import (
 // The real binary on a pseudo-terminal, as an operator runs it: SPO_TEST_BINARY, or
 // one built here once.
 
-const passphrase = "nine pale otters walk by the river"
+const (
+	passphrase     = "nine pale otters walk by the river"
+	coldPassphrase = "a copper kettle under the seventh stair"
+)
 
 var (
 	buildOnce sync.Once
@@ -193,7 +196,7 @@ func (o *operator) run(lines []string, files []*os.File, args ...string) (string
 	ended := make(chan error, 1)
 	go func() { ended <- c.Wait() }()
 	kill := time.After(5 * time.Minute)
-	last, since, seen := "", time.Now(), -1
+	last, since, seen, secret := "", time.Now(), -1, passphrase
 	for {
 		select {
 		case err := <-ended:
@@ -215,9 +218,14 @@ func (o *operator) run(lines []string, files []*os.File, args ...string) (string
 			continue
 		}
 		seen = start
-		switch {
-		case strings.Contains(strings.ToLower(all[start:]), "passphrase"):
-			master.Write([]byte(passphrase + "\n"))
+		switch q := strings.ToLower(all[start:]); {
+		case strings.Contains(q, "passphrase"), strings.Contains(q, "repeat it"):
+			if strings.Contains(q, "cold-key passphrase") {
+				secret = coldPassphrase
+			} else if !strings.Contains(q, "repeat it") {
+				secret = passphrase
+			}
+			master.Write([]byte(secret + "\n"))
 		case len(lines) > 0:
 			master.Write([]byte(lines[0] + "\n"))
 			lines = lines[1:]

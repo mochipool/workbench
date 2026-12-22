@@ -175,7 +175,7 @@ func TestJourneyPool(t *testing.T) {
 		"--meta-homepage", "https://example.org", "--meta-url", url)
 	publish := func() {
 		out := alice.do("pool", "metadata", "show", "quartz")
-		doc.Store(strings.TrimSpace(out[strings.Index(out, "{"):]))
+		doc.Store(out[strings.Index(out, "{"):]) // to its last line end, which counts
 	}
 	register := func(first bool, more ...string) []chain.TxID {
 		t.Helper()
@@ -325,7 +325,7 @@ func TestJourneyGovernance(t *testing.T) {
 		}
 		return filepath.Base(m)
 	}
-	out := alice.answer([]string{"y"}, alice.g("action", "submit", "apay", create("info"))...)
+	out := alice.answer([]string{"y"}, alice.g("action", "submit", "apay", create("info"), "--wait")...)
 	alice.sent(out)
 	info := actionRE.FindString(out)
 	if info == "" {
@@ -340,7 +340,7 @@ func TestJourneyGovernance(t *testing.T) {
 
 	putFile(t, filepath.Join(alice.dir, "guard.plutus"), readFile(t, filepath.Join(private(t), "guardrails.plutus")))
 	guard := []string{"--guardrails-script", filepath.Join(alice.dir, "guard.plutus")}
-	alice.send(append([]string{"action", "submit", "apay", create("treasury-withdrawal", "--amount", "1000000", "--to", "apay")}, guard...)...)
+	alice.send(append([]string{"action", "submit", "apay", create("treasury-withdrawal", "--amount", "1000000", "--to", stake)}, guard...)...)
 	alice.send(append([]string{"action", "submit", "apay", create("parameter-change", "--param", "key-deposit=3000000")}, guard...)...)
 	alice.send("action", "submit", "apay", create("no-confidence"))
 	for name, r := range map[string]reader{"node": theNode(t), "ogmios": theOgmios(t)} {

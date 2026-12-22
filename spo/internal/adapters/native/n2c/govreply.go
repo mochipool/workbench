@@ -7,6 +7,7 @@ import (
 
 	"github.com/blinklabs-io/gouroboros/cbor"
 	lcommon "github.com/blinklabs-io/gouroboros/ledger/common"
+	"github.com/blinklabs-io/gouroboros/protocol/localstatequery"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
@@ -185,4 +186,22 @@ func prevActionIDs(raw []byte) ([]byte, error) {
 		return nil, errors.New("ratify state: the enact state is not an array of seven")
 	}
 	return enact[6], nil
+}
+
+// liveProposals takes the proposals out of a governance state: [proposals,
+// committee, constitution, parameters, previous parameters, future parameters,
+// DRep pulsing state], the proposals being [last enacted ids, [action state]].
+func liveProposals(raw []byte) ([]localstatequery.GovActionState, error) {
+	var state, props []cbor.RawMessage
+	if _, err := cbor.Decode(raw, &state); err != nil || len(state) != 7 {
+		return nil, errors.New("governance state: not an array of seven")
+	}
+	if _, err := cbor.Decode(state[0], &props); err != nil || len(props) != 2 {
+		return nil, errors.New("governance state: the proposals are not an array of two")
+	}
+	var out []localstatequery.GovActionState
+	if _, err := cbor.Decode(props[1], &out); err != nil {
+		return nil, fmt.Errorf("governance state: the proposals: %w", err)
+	}
+	return out, nil
 }

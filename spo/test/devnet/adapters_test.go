@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/native/n2c"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -101,9 +102,13 @@ func TestTheAdaptersReadTheChain(t *testing.T) {
 		} else {
 			t.Log(st.Why())
 		}
-		// Refused, and known to be refused: nothing was submitted.
-		for _, tx := range [][]byte{{0x80}, {0x84, 0xa0, 0xa0, 0xf5, 0xf6}} {
-			if _, err := r.Submit(ctx, tx); err == nil || errors.Is(err, chain.ErrSubmitOutcomeUnknown) {
+		// Refused, and known to be refused: nothing was submitted. A cardano-node
+		// hangs up on bytes it cannot decode and gives no reason, so there the
+		// adapter can only say that the outcome is not known.
+		_, isNode := r.(*n2c.Client)
+		for i, tx := range [][]byte{{0x80}, {0x84, 0xa0, 0xa0, 0xf5, 0xf6}} {
+			hungUp := isNode && i == 1
+			if _, err := r.Submit(ctx, tx); err == nil || errors.Is(err, chain.ErrSubmitOutcomeUnknown) != hungUp {
 				t.Errorf("a transaction that is none (%x): %v", tx, err)
 			} else {
 				t.Log(err)
@@ -187,7 +192,7 @@ func TestTheAdaptersAgree(t *testing.T) {
 		}
 	}
 	// the committee member and the DRep of the genesis
-	cc := cardanoCLI(t, "query", "committee-state")
+	cc := cardanoCLI(t, "conway", "query", "committee-state")
 	for name := range cc["committee"].(map[string]any) {
 		h, err := hex.DecodeString(name[len("keyHash-"):])
 		if err != nil || len(h) != 28 {

@@ -14,7 +14,10 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 
 | Use case | Specs | Requirements |
 | --- | --- | --- |
+| `GenerateVote` | [`Xchain`](../extensions/Xchain.md) | 4 |
 | `ListCapabilities` | [`Xhosts`](../extensions/Xhosts.md) | 8 |
+| `QueryVote` | [`Xchain`](../extensions/Xchain.md) | 4 |
+| `StakeStatus` | [`Xchain`](../extensions/Xchain.md) | 4 |
 
 ## `key-custody`
 
@@ -72,7 +75,7 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | `GenerateStakeDeregistrationCertificate` | [`08a`](../upstream/scripts/08a_genStakingAddrRetireCert.md) | 12 |
 | `GenerateVoteDelegationCertificate` | [`22a`](../upstream/scripts/22a_genVoteDelegCert.md) | 12 |
 | `RegisterPoolDelegation` | [`06`](../upstream/scripts/06_regDelegationCert.md) | 30 |
-| `RegisterStakeAddress` | [`03b`](../upstream/scripts/03b_regStakingAddrCert.md) | 33 |
+| `RegisterStakeAddress` | [`03b`](../upstream/scripts/03b_regStakingAddrCert.md), [`Xchain`](../extensions/Xchain.md) | 37 |
 | `RegisterVoteDelegation` | [`22b`](../upstream/scripts/22b_regVoteDelegCert.md) | 28 |
 
 ## `pool-operations`
@@ -240,4 +243,4 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | [`25a_genAction`](../upstream/scripts/25a_genAction.md) | Generate a governance action file | governance | 75 | draft |
 | [`25b_regAction`](../upstream/scripts/25b_regAction.md) | Submit governance actions | governance, transaction-construction | 71 | draft |
 
-Totals: 84 specs, 3362 requirements, 99 use cases.
+Totals: 85 specs, 3366 requirements, 102 use cases.

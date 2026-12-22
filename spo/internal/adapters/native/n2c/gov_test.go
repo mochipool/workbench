@@ -28,7 +28,7 @@ func captured(t *testing.T, name string) string {
 	return strings.TrimSpace(string(b))
 }
 
-// spec: SPO-DOMAIN-CHAIN-RULE-001
+// spec: SPO-Xchain-INV-747
 func TestTheGovernanceRepliesOfARealNode(t *testing.T) {
 	n := startFakeNode(t)
 	n.set("current-era", 6)
@@ -184,6 +184,43 @@ func TestConstitution(t *testing.T) {
 	r, _ = n3.dial(t).Constitution(context.Background())
 	if !r.IsUnknown() {
 		t.Fatalf("a script hash of 27 bytes must be refused: %+v", r)
+	}
+}
+
+// The two replies of a real node at one moment: the live state has the action of
+// this epoch, the list of GetProposals (the snapshot of the epoch's start) does
+// not. An action that was submitted a minute ago is there to be voted on.
+// spec: SPO-Xchain-INV-746
+func TestAnActionOfThisEpochIsListed(t *testing.T) {
+	n := startFakeNode(t)
+	n.set("current-era", 6)
+	n.setRaw("gov-state", captured(t, "gov-state"))
+	n.setRaw("proposals", captured(t, "proposals"))
+	c := n.dial(t)
+	ctx := context.Background()
+	r, err := c.GovActions(ctx, nil)
+	as, ok := r.Get()
+	if err != nil || !ok || len(as) != 2 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	fresh := as[0]
+	if as[1].ProposedIn > fresh.ProposedIn {
+		fresh = as[1]
+	}
+	r, err = c.GovActions(ctx, &fresh.ID)
+	if one, ok := r.Get(); err != nil || !ok || len(one) != 1 || one[0].ID != fresh.ID || one[0].Kind != governance.InfoAction {
+		t.Fatalf("%+v %v", r, err)
+	}
+
+	// A node whose live state cannot be read still lists what it can, and an
+	// action that is not in that list is unknown, not absent.
+	n.setRaw("gov-state", "8100")
+	r, err = c.GovActions(ctx, nil)
+	if as, ok := r.Get(); err != nil || !ok || len(as) != 1 || as[0].ID == fresh.ID {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if r, err = c.GovActions(ctx, &fresh.ID); err != nil || !r.IsUnknown() || !strings.Contains(r.Why(), "start of the epoch") {
+		t.Fatalf("%+v %v", r, err)
 	}
 }
 
@@ -348,7 +385,7 @@ func TestPoolDistribution(t *testing.T) {
 
 // Whatever is not the shape a node sends is unknown, never "none" and never a
 // panic.
-// spec: SPO-DOMAIN-CHAIN-RULE-001
+// spec: SPO-Xchain-INV-747
 func TestGovernanceRepliesOfAnotherShapeAreUnknown(t *testing.T) {
 	anchor := "82" + "6c" + "68747470733a2f2f782e696f" + "5820" + hx(0x66, 32)
 	member := func(s string) string { return "81" + "83" + "a1" + scred(0xc0) + s + thresholdTwoThirds + "182d" }

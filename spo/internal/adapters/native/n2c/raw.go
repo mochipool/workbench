@@ -15,13 +15,13 @@ import (
 
 // The bytes of a reply. gouroboros v0.219.0 decodes the replies about the
 // constitution, the committee's members and the ratify state in a shape a
-// cardano-node does not send (real node 11.0.1 and 10.5.3,
+// cardano-node does not send (real node 11.0.1,
 // docs/development/real-service-tests.md), and gives no way to the bytes. So the
 // connection keeps a copy of what the state-query protocol receives while such a
 // query runs, and the reply is decoded here (govreply.go).
 //
 // v0.227.3 of the library decodes them right. With it, this file and govreply.go
-// can go (register, DEV2).
+// can go (register, DEV-2).
 
 // maxReply bounds the copy. The ratify state holds two sets of protocol
 // parameters and the actions that were ratified: tens of kilobytes.

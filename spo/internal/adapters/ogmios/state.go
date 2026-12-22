@@ -28,7 +28,10 @@ const mainnetMagic = 764824073
 //
 //   - one entry for this credential gives Value. stakePool and
 //     delegateRepresentative are optional members: absent means not delegated;
-//   - an empty list gives None: the ledger has no such account;
+//   - an empty list is Unknown: a real Ogmios (7.0.0) lists an account only once
+//     it delegates to a pool or a DRep, so a registered account that does neither
+//     is left out exactly as one that is not registered
+//     (docs/development/real-service-tests.md);
 //   - a failure, an entry for another credential, more than one, or one without
 //     rewards or deposit: Unknown with the reason.
 //
@@ -64,7 +67,7 @@ func (c *Client) RewardAccount(ctx context.Context, stake chain.StakeAddress) (c
 	case rows == nil:
 		return unk("the answer is null, not a list")
 	case len(rows) == 0:
-		return chain.None[chain.RewardAccount](), nil
+		return unk("Ogmios does not list the account: it is not registered, or it is and delegates to no pool and no DRep (Ogmios cannot tell these apart)")
 	case len(rows) > 1:
 		return unk(fmt.Sprintf("%d accounts for one credential", len(rows)))
 	}

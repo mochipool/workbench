@@ -183,31 +183,52 @@ func toActionState(g localstatequery.GovActionState) (governance.ActionState, er
 	return a, nil
 }
 
-// GovActions lists the open proposals (GetProposals), or the one named by id
-// (an id the node does not list gives an empty list). A proposal that does not
-// decode makes the whole answer Unknown.
+// GovActions lists the open proposals, or the one named by id (an id the node
+// does not list gives an empty list). A proposal that does not decode makes the
+// whole answer Unknown.
+//
+// They are read from the live governance state (GetGovState), as upstream's
+// `query gov-state` does. GetProposals answers from the snapshot the ledger took
+// at the last epoch boundary: an action of this epoch is not in it, nor a vote of
+// this epoch. It is asked only when the live state cannot be read (that reply is
+// large on a public network); then an action it lacks is Unknown, never absent.
 func (c *Client) GovActions(ctx context.Context, id *governance.ActionID) (chain.Reading[[]governance.ActionState], error) {
-	var out []governance.ActionState
-	err := c.do(ctx, "governance proposals", func(q *localstatequery.Client) error {
-		ps, err := q.GetProposals()
-		if err != nil {
-			return err
-		}
-		out = []governance.ActionState{}
-		for _, g := range *ps {
-			a, err := toActionState(g)
-			if err != nil {
-				return fmt.Errorf("proposal %x#%d: %w", g.Id.TransactionId[:], g.Id.GovActionIdx, err)
-			}
-			if id != nil && a.ID != *id {
-				continue
-			}
-			out = append(out, a)
-		}
-		return nil
+	raw, live := c.rawReply(ctx, "governance state", func(q *localstatequery.Client) error {
+		_, err := q.GetGovState()
+		return err
 	})
-	if err != nil {
-		return unknown[[]governance.ActionState](ctx, err)
+	var ps []localstatequery.GovActionState
+	if live == nil {
+		ps, live = liveProposals(raw)
+	}
+	if live != nil {
+		if ctx.Err() != nil {
+			return unknown[[]governance.ActionState](ctx, live)
+		}
+		if err := c.do(ctx, "governance proposals", func(q *localstatequery.Client) error {
+			r, err := q.GetProposals()
+			if err == nil {
+				ps = *r
+			}
+			return err
+		}); err != nil {
+			return unknown[[]governance.ActionState](ctx, errors.Join(live, err))
+		}
+	}
+	out := []governance.ActionState{}
+	for _, g := range ps {
+		a, err := toActionState(g)
+		if err != nil {
+			return unknown[[]governance.ActionState](ctx, fmt.Errorf("proposal %x#%d: %w", g.Id.TransactionId[:], g.Id.GovActionIdx, err))
+		}
+		if id != nil && a.ID != *id {
+			continue
+		}
+		out = append(out, a)
+	}
+	if live != nil && id != nil && len(out) == 0 {
+		return chain.Unknown[[]governance.ActionState]("the live governance state could not be read (" + live.Error() +
+			") and the node's list is of the start of the epoch, without the actions submitted since"), nil
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if c := compareTx(out[i].ID.TxID, out[j].ID.TxID); c != 0 {

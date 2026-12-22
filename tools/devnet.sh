@@ -22,8 +22,9 @@
 #                   authors of Ogmios). The default is pinned by digest.
 # DEVNET_NODE_IMAGE, DEVNET_OGMIOS_IMAGE  another image for one of the two
 # DEVNET_PORT       loopback port of Ogmios (default 41337)
-# DEVNET_SLOT       slot length in seconds (default 0.5)
-# DEVNET_EPOCH      slots in an epoch (default 100; at least 90)
+# DEVNET_SLOT       slot length in seconds (default 1, as the public networks; an offline
+#                   computer of `spo` reckons only with whole seconds)
+# DEVNET_EPOCH      slots in an epoch (default 90, which is the least)
 # DEVNET_CPUS       CPU limit of each container (default 0.75)
 #
 # The network magic is 2, that of preview, because `spo` knows three networks by
@@ -36,8 +37,8 @@ image=${DEVNET_IMAGE:-$pinned}
 node_image=${DEVNET_NODE_IMAGE:-$image}
 ogmios_image=${DEVNET_OGMIOS_IMAGE:-$image}
 port=${DEVNET_PORT:-41337}
-slot=${DEVNET_SLOT:-0.5}
-epoch=${DEVNET_EPOCH:-100}
+slot=${DEVNET_SLOT:-1}
+epoch=${DEVNET_EPOCH:-90}
 cpus=${DEVNET_CPUS:-0.75}
 magic=2
 k=10 # blocks a rollback can reach
@@ -193,7 +194,11 @@ start_nodes() {
 case $cmd in
 up)
   old=1
-  [ -e "$state/genesis.done" ] || { old=; genesis; }
+  if [ ! -e "$state/genesis.done" ]; then
+    old=
+    [ ! -e "$state/devnet.state" ] || { stop; empty_state; } # an "up" that was interrupted
+    genesis
+  fi
   start_nodes
   if [ -n "$old" ] && ! grows 40; then
     # A chain that made no block for 60 slots (3k/f) cannot go on: nobody knows
