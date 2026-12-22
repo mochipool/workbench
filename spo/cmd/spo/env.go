@@ -232,6 +232,7 @@ func wireTo(errw io.Writer, store ports.Store, o cli.WireOptions) (*cli.Env, err
 	if env.Genesis == nil && builtin {
 		env.Genesis = genesis
 	}
+	wireCatalyst(env, o, errw)
 	wireTickers(env, o)
 	env.Hosts = append(env.Hosts, unlockHosts(o)...)
 	env.Absent(cli.CapDRepCross, noDRepCross)

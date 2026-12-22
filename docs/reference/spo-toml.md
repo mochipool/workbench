@@ -48,6 +48,9 @@ gateway = "https://ipfs.io/ipfs/"           # the gateway for ipfs:// anchor doc
 [registry]              # optional
 url = "https://tokens.cardano.org/metadata"  # token-registry server root, or "off"
 
+[catalyst]              # optional
+url = "https://api.projectcatalyst.io/api/v1"  # Catalyst API root, or "off"
+
 [tickers]               # optional
 url = "https://tickers.example.org/check"    # ticker-protection service of your choice, or "off" (the default)
 
@@ -118,6 +121,8 @@ timeout_seconds = 30
 | `[ipfs] gateway` | string | The root that the path of an `ipfs://` anchor URL is appended to. When absent, `https://ipfs.io/ipfs/`, which upstream uses. `"off"`: such a document is refused; `https://` ones are still read. `https` is required except for a loopback host. The document is checked against its hash either way. |
 | `[registry]` | section | The token-registry server (CIP-26) that `asset meta check` asks, and confirmations ask for the ticker and decimals of [tokens](./spo-cli.md#tokens-in-a-confirmation). |
 | `[registry] url` | string | The server root; a subject is appended to it (`GET <url>/<subject>`). When absent, mainnet uses the public server `https://tokens.cardano.org/metadata`; **preprod and preview have none**, because the testnet host of upstream's preset (`metadata.cardano-testnet.iohkdev.io`) no longer resolves. On a test network, capability `token-registry` is absent, with that reason, until a `url` is set. `https` is required except for a loopback host; a URL with credentials, a query or a fragment is unusable and makes the capability absent with the reason. `"off"`: no registry is asked. Read in light mode only: offline there is no registry. `asset meta generate` needs no registry. |
+| `[catalyst]` | section | The Catalyst service that `catalyst status` asks for voting power. |
+| `[catalyst] url` | string | The API root; the registration paths are appended to it. When absent, the one upstream uses: mainnet `https://api.projectcatalyst.io/api/v1`, preprod `https://api.testnet.projectcatalyst.io/api/v1`; **preview has none**, and capability `catalyst-status` is absent with that reason. `https` is required except for this computer; a URL with credentials, a query or a fragment is refused. `"off"`: the service is never asked. Read in light and online mode only; the host is said before the first request, and it learns the keys asked about. |
 | `[tickers]` | section | The ticker-protection service that is asked before a pool registration. |
 | `[tickers] url` | string | No default: when absent or `"off"`, nothing is asked and the review of `pool register` says that the ticker was not checked. `https`, or `http` to this computer; no credentials and no fragment. Asked as `GET <url>?ticker=<TICKER>` (a query in the URL is kept); only the ticker is sent. The service answers, with status 200, the text `OK` (free), or `{"ticker":"ABC","pool":null}` (free) or `{"ticker":"ABC","pool":"pool1..."}` (held by that pool), or one line of text (not confirmed free). Light and online mode only. A ticker held by another pool is a warning you answer, never a refusal; a service that does not answer stops nothing ([Hosts](./hosts.md)). |
 | `[party]` | section | Where the file transport keeps its directories. |
