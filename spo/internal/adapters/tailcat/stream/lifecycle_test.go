@@ -130,12 +130,16 @@ func TestTwoDialersWithOneNodeKey(t *testing.T) {
 	if err := roundTrip(c1, s1); err != nil {
 		t.Fatal(err)
 	}
-	// The first handshake of a second endpoint with a live node key is
-	// sometimes lost (about 1 run in 20: the dial meets its deadline); the
-	// dialer then rebuilds its tunnel and the next dial connects at once. What
-	// must hold is that the newer endpoint gets through, not on the first try.
+	// Of two clients with one key the DERP server serves the one that wrote last,
+	// so a write of the first endpoint during the handshake of the second takes
+	// the answers, and that dial meets its deadline (about 1 run in 20, more on a
+	// busy machine). The dialer then rebuilds its tunnel and is the newest again:
+	// each dial is a race of its own. What must hold is that the newer endpoint
+	// gets through, not on which try; the program never has two such endpoints
+	// (SPO-Xpeerlink-INV-203).
+	const tries = 5
 	accepted := make(chan streamport.Stream, 1)
-	actx, acancel := context.WithTimeout(context.Background(), 40*time.Second)
+	actx, acancel := context.WithTimeout(context.Background(), (tries+1)*15*time.Second) // a dial has 15 s
 	defer acancel()
 	var k2 party.NodeKey
 	go func() {
@@ -152,10 +156,10 @@ func TestTwoDialersWithOneNodeKey(t *testing.T) {
 			c2 = c
 			break
 		}
-		if attempt == 2 || !errors.Is(err, context.DeadlineExceeded) {
+		if attempt == tries || !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("Dial of the second endpoint, attempt %d: %v", attempt, err)
 		}
-		t.Logf("the second endpoint's first dial was lost: %v", err)
+		t.Logf("the second endpoint's dial %d was lost: %v", attempt, err)
 	}
 	s2 := <-accepted
 	if s2 == nil {

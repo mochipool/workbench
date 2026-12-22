@@ -242,17 +242,36 @@ func TestPeerLinkThreePeersAStrangerAndARevocation(t *testing.T) {
 	}
 	exchange(0, 1)
 	exchange(1, 2)
-	again, cancel2 := context.WithTimeout(ctx, 12*time.Second)
+	// Alice's side of the connection is gone when Refresh returns. Her reset tells
+	// carol, but her listener is rebuilt behind it and the reset can be lost with the
+	// old tunnel: carol then learns it from the silence, after 45 s (Config.Silence).
+	// From then on carol stays out, whatever she dials.
+	sees := func(pr peerport.Presence) peerport.Peer {
+		if pr.Peers[0].Name != "alice" {
+			t.Fatalf("carol's first peer is %+v", pr.Peers[0])
+		}
+		return pr.Peers[0]
+	}
+	notice, cancel2 := context.WithTimeout(ctx, time.Minute)
 	defer cancel2()
-	for v := uint64(0); ; {
-		pr, err := links[2].WaitPresence(again, v)
+	pr := links[2].Presence()
+	for sees(pr).State.Online {
+		var err error
+		if pr, err = links[2].WaitPresence(notice, pr.Version); err != nil {
+			t.Fatalf("the revoked party still sees %+v: %v", sees(pr), err)
+		}
+	}
+	again, cancel3 := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel3()
+	for {
+		var err error
+		pr, err = links[2].WaitPresence(again, pr.Version)
+		if sees(pr).State.Online {
+			t.Fatalf("the revoked party got in again: %+v", sees(pr))
+		}
 		if err != nil {
 			break
 		}
-		v = pr.Version
-	}
-	if pr := links[2].Presence(); pr.Peers[0].Name != "alice" || pr.Peers[0].State.Online {
-		t.Errorf("the revoked party sees %+v", pr.Peers[0])
 	}
 	for _, l := range append(links, ml) {
 		if err := l.Close(); err != nil {
