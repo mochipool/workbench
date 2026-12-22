@@ -39,6 +39,8 @@ func TestTheOwnRelay(t *testing.T) {
 func TestTheMapComesOverHTTPS(t *testing.T) {
 	for u, ok := range map[string]bool{
 		"https://relay.example.org/map": true, "http://127.0.0.1:1/map": true, "http://localhost/map": true, "http://[::1]:1/map": true, "": true,
+		// names and numbers that a resolver on the way may answer for
+		"http://map.localhost/map": false, "http://localhost./map": false, "http://127.1/map": false, "http://0.0.0.0/map": false, "http://[::]/map": false,
 		"http://relay.example.org/map": false, "http://10.0.0.1/map": false, "ftp://127.0.0.1/map": false, "relay.example.org": false, "https:///map": false, "file:///etc/map": false,
 	} {
 		_, err := Parse([]byte("network = \"preview\"\nmode = \"offline\"\n[tailcat]\nderp_map_url = \"" + u + "\"\n"))

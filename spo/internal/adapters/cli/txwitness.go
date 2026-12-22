@@ -582,13 +582,15 @@ for the transaction (the retirement of a pool) is applied once it is confirmed.`
 				if keys, err := loadStoreKeys(ctx, s.Store); err == nil {
 					owned = keys.Owned()
 				}
+				shared := loadOwnScripts(ctx, s.Store)
 				ask := func(ctx context.Context, info multisig.StandaloneInfo, view party.TxView, aux *party.AuxView) (bool, error) {
 					cols, _ := geometry(a.term)
 					scripts, err := env.TxViewer.ScriptsOf(info.Coll.Body.CBOR)
 					if err != nil {
 						return false, err
 					}
-					printAlerts(w, reviewAlerts(alertFacts{view: view, aux: aux, scripts: scripts, owned: owned}), cols)
+					f := alertFacts{view: view, aux: aux, scripts: scripts, owned: owned, shared: shared}
+					printAlerts(w, reviewAlerts(f), cols)
 					printTxView(w, view)
 					printAux(w, aux)
 					fmt.Fprintf(w, "Collection %s (%s), all %d signatures are in.\n  tx id        %s\n  valid until  %s\n", safePlain(args[0]), safeText(info.About.Kind),

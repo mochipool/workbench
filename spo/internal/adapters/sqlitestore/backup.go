@@ -142,7 +142,7 @@ func withReadOnly(path string, fn func(db *sql.DB) error) error {
 // inspectFile reads the workspace id and the chain head of a file without a
 // key (both are structural data).
 func inspectFile(ctx context.Context, path string) (ws []byte, h Head, err error) {
-	err = withReadOnly(path, func(db *sql.DB) error {
+	err = withStructure(ctx, path, func(db *sql.DB) error {
 		m, err := loadMeta(ctx, db)
 		if err != nil {
 			return err
@@ -172,7 +172,7 @@ func FileContains(path string, h Head) (ok bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	err = withReadOnly(abs, func(db *sql.DB) error {
+	err = withStructure(context.Background(), abs, func(db *sql.DB) error {
 		ok, err = chainContains(context.Background(), db, h)
 		return err
 	})

@@ -67,6 +67,7 @@ func TestMailImports(t *testing.T) {
 var holdOnly = map[string][]string{
 	"HoldCarry":    {"internal/app/multisig/hold.go", "internal/domain/party/hold.go", "internal/adapters/envelope/body.go"},
 	"HoldHandover": {"internal/app/multisig/hold.go", "internal/domain/party/hold.go", "internal/adapters/envelope/body.go"},
+	"HoldPadded":   {"internal/app/multisig/hold.go", "internal/domain/party/hold.go", "internal/adapters/envelope/body.go"},
 	"PutHeld":      {"internal/app/multisig/hold.go", "internal/app/mail/hold.go"},
 	"HeldEnvelope": {"internal/app/multisig/hold.go", "internal/app/mail/hold.go"},
 	"MailHeldItem": {"internal/app/mail/hold.go", "internal/ports/party.go", "internal/ports/workspace.go", "internal/adapters/upstreamdir/layout.go", "internal/adapters/upstreamdir/list.go"},

@@ -44,6 +44,21 @@ func Host(raw string) (host string, loopback bool) {
 	return normalise(u.Hostname())
 }
 
+// PlainHTTP reports whether a URL's host may be reached without TLS: the name
+// localhost, or a loopback address written as one. It takes less than Host's
+// loopback, which answers another question (are two hosts one): a name under
+// .localhost, a name with a trailing dot or a legacy number is given to the
+// resolver, so somebody on the network may be the one who answers for it.
+func PlainHTTP(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	h := u.Hostname()
+	ip := net.ParseIP(h)
+	return strings.EqualFold(h, "localhost") || ip != nil && ip.IsLoopback()
+}
+
 func normalise(h string) (string, bool) {
 	h = strings.ToLower(strings.TrimRight(strings.Trim(h, "[]"), "."))
 	// An IPv6 zone (fe80::1%eth0, or %25eth0 as a URL writes it) names an

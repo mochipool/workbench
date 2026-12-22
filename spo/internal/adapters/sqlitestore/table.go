@@ -108,6 +108,9 @@ func loadTable(ctx context.Context, q dbq, ws []byte, format uint64) (*table, er
 	}
 	defer rows.Close()
 	for rows.Next() {
+		if len(t.slots) >= maxStructuralRows {
+			return nil, fmt.Errorf("%w: more than %d key slots", ErrCorrupt, maxStructuralRows)
+		}
 		var ts tslot
 		var s seal.Slot
 		var mem, passes, lanes sql.NullInt64

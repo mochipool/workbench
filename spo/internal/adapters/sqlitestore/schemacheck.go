@@ -57,6 +57,9 @@ func readSchema(ctx context.Context, q dbq) (map[string]schemaObj, error) {
 	defer rows.Close()
 	out := map[string]schemaObj{}
 	for rows.Next() {
+		if len(out) >= maxStructuralRows {
+			return nil, schemaError("more than %d objects", maxStructuralRows)
+		}
 		var o schemaObj
 		if err := rows.Scan(&o.typ, &o.name, &o.table, &o.sql); err != nil {
 			return nil, err

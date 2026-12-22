@@ -140,6 +140,12 @@ type Party struct {
 	Inbox, Outbox string
 }
 
+// Mail is the [mail] section. HoldPadding false gives a holder peer the envelopes at
+// their own length; unset is true (SPO-Xmail-SEC-021).
+type Mail struct {
+	HoldPadding *bool
+}
+
 // Tailcat tunes the tailcat transport ([tailcat]). The node key, the
 // pre-shared key and the coordinator's address are Secret records of the
 // sealed store, never settings.
@@ -170,8 +176,7 @@ func (t Tailcat) check() error {
 	// whoever answers for the map chooses the relay: not anybody on the way
 	u, err := url.Parse(t.DERPMapURL)
 	if err == nil && u.Hostname() != "" {
-		_, here := endpoint.Host(t.DERPMapURL)
-		if u.Scheme == "https" || u.Scheme == "http" && here {
+		if u.Scheme == "https" || u.Scheme == "http" && endpoint.PlainHTTP(t.DERPMapURL) {
 			return nil
 		}
 	}
@@ -369,6 +374,7 @@ type Config struct {
 	IPFS *IPFS
 	// Party and Tailcat are nil when the file has no such section.
 	Party   *Party
+	Mail    *Mail
 	Tailcat *Tailcat
 	// Registry is nil when the file has no [registry] section.
 	Registry *Registry
@@ -495,7 +501,7 @@ func checkHostURL(key, raw string) error {
 	if u.User != nil {
 		return fmt.Errorf("%s has a user name or password in it: no secret belongs in spo.toml", key)
 	}
-	if _, local := endpoint.Host(raw); u.Scheme != "https" && (u.Scheme != "http" || !local) {
+	if u.Scheme != "https" && (u.Scheme != "http" || !endpoint.PlainHTTP(raw)) {
 		return fmt.Errorf("%s must be https (http only to this computer)", key)
 	}
 	return nil
@@ -870,6 +876,18 @@ func parse(data []byte, migrating bool) (Config, error) {
 					return Config{}, fmt.Errorf("line %d: unknown key %q in [party]", e.val.line, e.key)
 				}
 			}
+		case "mail":
+			c.Mail = &Mail{}
+			for _, e := range sec.entries {
+				if e.key != "hold_padding" {
+					return Config{}, fmt.Errorf("line %d: unknown key %q in [mail]", e.val.line, e.key)
+				}
+				if e.val.kind != kindBool {
+					return Config{}, fmt.Errorf("line %d: [mail] hold_padding is true or false", e.val.line)
+				}
+				on := e.val.b
+				c.Mail.HoldPadding = &on
+			}
 		case "tui":
 			c.TUI = &TUI{}
 			for _, e := range sec.entries {
@@ -1051,6 +1069,12 @@ func Marshal(c Config) ([]byte, error) {
 		}
 		if t.LockedSession != "" {
 			fmt.Fprintf(&b, "locked_session = %s\n", q.quote("[tui] locked_session", t.LockedSession))
+		}
+	}
+	if m := c.Mail; m != nil {
+		b.WriteString("\n[mail]\n")
+		if m.HoldPadding != nil {
+			fmt.Fprintf(&b, "hold_padding = %t\n", *m.HoldPadding)
 		}
 	}
 	if t := c.Tailcat; t != nil {
