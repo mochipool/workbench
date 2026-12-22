@@ -190,12 +190,19 @@ func mustEqualBytes(t *testing.T, what string, got, want []byte) {
 	}
 }
 
+// allocated is what f allocates in bytes. The counter is of the whole process, so
+// what the runtime allocates meanwhile is in it: the least of five measurements is
+// f's own, and an allocation that f makes is in every one of them.
 func allocated(f func()) uint64 {
-	var a, b runtime.MemStats
-	runtime.ReadMemStats(&a)
-	f()
-	runtime.ReadMemStats(&b)
-	return b.TotalAlloc - a.TotalAlloc
+	least := ^uint64(0)
+	for range 5 {
+		var a, b runtime.MemStats
+		runtime.ReadMemStats(&a)
+		f()
+		runtime.ReadMemStats(&b)
+		least = min(least, b.TotalAlloc-a.TotalAlloc)
+	}
+	return least
 }
 
 func bindingText(dev party.Fingerprint, from, until string) string {
