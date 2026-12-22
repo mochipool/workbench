@@ -22,6 +22,10 @@ The schema is strict. An unknown key or section, a duplicate key, or a value of 
 network = "preview"     # required: mainnet, preprod or preview
 mode = "light"          # required: online, light or offline
 
+[store]                 # optional; absent = the workspace is in this directory
+location = "s3://my-bucket/pool"   # written by store move and store attach
+device = "desk"                    # optional: the name others see
+
 [koios]                 # optional; present = Koios is the chosen chain provider
 url = "https://preview.koios.rest/api/v1"   # optional endpoint override
 
@@ -80,6 +84,9 @@ timeout_seconds = 30
 | --- | --- | --- |
 | `network` | string | `mainnet`, `preprod` or `preview`. Selects the preset below and the bundled genesis files. |
 | `mode` | string | `online` (node socket; not built yet), `light` (Koios) or `offline` (clock; no chain check). |
+| `[store]` | section | Where the sealed workspace is, when it is not in this directory. The file itself always stays on this computer. Written by `store move` and `store attach`; see [work from any computer](../how-to/work-from-any-computer.md). |
+| `[store] location` | string | `s3://bucket[/prefix]`, or a directory (relative to this file). `--store` and `SPO_STORE` come before it. It is not used, and the command fails, when another user could change this file (a link, another owner, group or world writable), as for `[vault]` and `[kms]`. |
+| `[store] device` | string | 1 to 32 of `A-Z a-z 0-9 . _ -`: the name another computer shows while this one holds the workspace. `SPO_DEVICE` comes before it. Absent: no name is sent. |
 | `[koios]` | section | The operator's choice of Koios as chain provider. `mode = "light"` needs `[koios]`, `[ogmios]` or `[node]`. Ignored in `offline` mode. |
 | `[koios] url` | string | Koios API root. When absent, the network's public endpoint. `https` is required except for a loopback host. |
 | `[ogmios]` | section | The operator's choice of an Ogmios endpoint as chain provider: hosted by Demeter or self-hosted. Written by `provider set demeter` or `provider set ogmios`. |
