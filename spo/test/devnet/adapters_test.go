@@ -90,7 +90,10 @@ func TestTheAdaptersReadTheChain(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if a, err := r.RewardAccount(ctx, chain.StakeAddress(sa)); err != nil || !a.IsNone() {
+		_, isNode := r.(*n2c.Client)
+		if a, err := r.RewardAccount(ctx, chain.StakeAddress(sa)); err != nil || (isNode && !a.IsNone()) || (!isNode && !a.IsUnknown()) {
+			// Ogmios leaves out an idle account too, so it may not say "none"
+			// (SPO-Xchain-INV-748).
 			t.Errorf("a stake key that is not registered: %+v %v", a, err)
 		}
 		ref := chain.OutRef{TxID: chain.TxID{1, 2, 3}}
@@ -105,7 +108,6 @@ func TestTheAdaptersReadTheChain(t *testing.T) {
 		// Refused, and known to be refused: nothing was submitted. A cardano-node
 		// hangs up on bytes it cannot decode and gives no reason, so there the
 		// adapter can only say that the outcome is not known.
-		_, isNode := r.(*n2c.Client)
 		for i, tx := range [][]byte{{0x80}, {0x84, 0xa0, 0xa0, 0xf5, 0xf6}} {
 			hungUp := isNode && i == 1
 			if _, err := r.Submit(ctx, tx); err == nil || errors.Is(err, chain.ErrSubmitOutcomeUnknown) != hungUp {
@@ -203,6 +205,11 @@ func TestTheAdaptersAgree(t *testing.T) {
 		b, e2 := o.CommitteeMember(ctx, cold)
 		x, ok1 := a.Get()
 		y, ok2 := b.Get()
+		// The genesis gives a term without an end: unknown on both, each in its
+		// own words.
+		if x.Expiry.IsUnknown() && y.Expiry.IsUnknown() {
+			x.Expiry = y.Expiry
+		}
 		if e1 != nil || e2 != nil || !ok1 || !ok2 || !reflect.DeepEqual(x, y) {
 			t.Errorf("committee member\nnode   %+v %v\nogmios %+v %v", a, e1, b, e2)
 		}
