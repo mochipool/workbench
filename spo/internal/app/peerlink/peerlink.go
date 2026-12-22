@@ -5,9 +5,7 @@
 package peerlink
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -49,6 +47,9 @@ type Service struct {
 	Guard func([]byte) (*ports.Secret, error)
 	// CheckAddress refuses an address that does not lead to the node key.
 	CheckAddress func(address []byte, node party.NodeKey) error
+	// PeerDial is the key the peer with that listen key dials this device under,
+	// for a card that names none (one that is not sealed).
+	PeerDial func(peer party.NodeKey) (party.NodeKey, error)
 }
 
 var _ peerport.Directory = Service{}
@@ -236,29 +237,6 @@ func (s Service) refused(ctx context.Context, local ports.EnvelopeOpener, kind s
 
 // ---- cards -----------------------------------------------------------------------
 
-// MaxCardFile bounds a card file.
-const MaxCardFile = 64 << 10
-
-// cardFile is the file: the sender's public identity document, so that the
-// recipient can enrol it from the same file, and the card sealed to the recipient.
-type cardFile struct {
-	Version  int    `json:"spoLinkCard"`
-	Identity []byte `json:"identity"`
-	Card     []byte `json:"card"`
-}
-
-// SplitCard takes a card file apart. ok is false when the bytes are something
-// else, an identity document for one.
-func SplitCard(file []byte) (identity, card []byte, ok bool) {
-	var f cardFile
-	d := json.NewDecoder(bytes.NewReader(file))
-	d.DisallowUnknownFields()
-	if len(file) > MaxCardFile || d.Decode(&f) != nil || d.More() || f.Version != 1 || len(f.Identity) == 0 || len(f.Card) == 0 {
-		return nil, nil, false
-	}
-	return f.Identity, f.Card, true
-}
-
 // Peer returns an active party that can be a peer of the link, by local name.
 func (s Service) Peer(ctx context.Context, name string) (party.Party, error) {
 	var p party.Party
@@ -279,55 +257,22 @@ func (s Service) Peer(ctx context.Context, name string) (party.Party, error) {
 	return p, err
 }
 
-// ExportCard makes this device's card for one enrolled party: its address, its
-// listen key and the key it dials that party under. Only that party can open it.
-//
-// spec: SPO-Xpeerlink-OUT-201
-func (s Service) ExportCard(ctx context.Context, to party.Party, address *ports.Secret, dial party.NodeKey) ([]byte, error) {
-	var doc []byte
-	var id party.Identity
-	if err := s.Store.View(ctx, func(r ports.NamedReader) error {
-		var err error
-		doc, id, err = s.own(r)
-		return err
-	}); err != nil {
-		return nil, err
-	}
-	local, err := s.Kit.Local(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer local.Destroy()
-	card := party.LinkCard{Node: *id.Node, Dial: dial}
-	if err := address.Use(func(b []byte) error { card.Address = string(b); return nil }); err != nil {
-		return nil, err
-	}
-	now := s.Clock.Now()
-	env, _, err := local.Seal(to.Identity, card, now, now.Add(party.MaxCardLifetime))
-	if err != nil {
-		return nil, err
-	}
-	ev := parties.Event{At: now, Kind: "link-card-sealed", Peer: to.Fingerprint.String(), Detail: to.Name}
-	if err := s.Store.Update(ctx, func(w ports.NamedWriter) error { return parties.AppendEvent(w, ev) }); err != nil {
-		return nil, err
-	}
-	return json.Marshal(cardFile{Version: 1, Identity: doc, Card: env})
-}
-
 // ImportCard takes the card of an enrolled party: the address becomes a secret
-// record, the dial key goes into the registry, and the message id into the replay
-// log, in one transaction.
+// record and the dial key goes into the registry, in one transaction. A sealed
+// card names the dial key and is recorded in the replay log; for one that is not
+// sealed the key is derived from the two node keys, and only the signature of its
+// content, under the identity that was enrolled, says whose address it is.
 //
-// spec: SPO-Xpeerlink-PRE-202, SPO-Xpeerlink-OUT-201
+// spec: SPO-Xpeerlink-PRE-202, SPO-Xpeerlink-OUT-201, SPO-Xpeerlink-INV-207
 func (s Service) ImportCard(ctx context.Context, file []byte) (party.Party, error) {
-	raw, env, ok := SplitCard(file)
-	if !ok {
-		return party.Party{}, ErrNotCard
-	}
-	doc, err := s.Kit.ParseDocument(raw)
+	c, err := ReadCard(s.Kit, file, s.Clock.Now())
 	if err != nil {
 		return party.Party{}, err
 	}
+	if !c.Sealed() {
+		return s.importOpen(ctx, c)
+	}
+	doc, env := c.Document, c.Envelope
 	local, err := s.Kit.Local(ctx)
 	if err != nil {
 		return party.Party{}, err

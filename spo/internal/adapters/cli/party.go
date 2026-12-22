@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
+	"github.com/mochipool/workbench/spo/internal/app/ownproof"
 	"github.com/mochipool/workbench/spo/internal/app/parties"
 	"github.com/mochipool/workbench/spo/internal/app/peerlink"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
@@ -280,7 +281,7 @@ mode never looks.`,
 				if id.Node != nil {
 					fmt.Fprintf(w, "tailcat      node key %x\n", id.Node[:])
 				} else {
-					fmt.Fprintln(w, "tailcat      none (made without --tailcat): no sessions. " + addNodeHint)
+					fmt.Fprintln(w, "tailcat      none (made without --tailcat): no sessions. "+addNodeHint)
 				}
 				fmt.Fprintf(w, "created      %s\n", id.Created.UTC().Format("2006-01-02 15:04:05 MST"))
 				return nil
@@ -472,8 +473,10 @@ the scope applies to a coordinator and is checked again at every approval.
 Enrollment is not mutual by itself: the other operator enrolls you the same
 way.
 
-FILE may be a link card made for this device (spo party card export): it holds
-the identity document, and the card is imported in the same step.
+FILE may be a link card (spo party card export): it holds the identity document,
+so one file meets a peer. The card's link address is taken in the same step, and a
+wallet proof in it is checked and shown as with --binding. A public stake key in
+it is taken in only by spo stake import-key.
 
 --binding BFILE is the party's wallet binding, given with its document (spo party
 export FILE --binding BFILE). It is checked (signature, this party's device,
@@ -502,6 +505,9 @@ dates. It does not replace the groups you type.`,
 			// a link card file holds its maker's identity document
 			var card []byte
 			if doc, _, ok := peerlink.SplitCard(raw); ok {
+				if len(raw) > peerlink.MaxCardFile {
+					return fmt.Errorf("%s is larger than a link card may be", args[0])
+				}
 				raw, card = doc, raw
 			}
 			var ev *parties.BindingEvidence
@@ -517,6 +523,22 @@ dates. It does not replace the groups you type.`,
 				if err != nil {
 					return err
 				}
+				// What a card holds beside the identity is verified before anything
+				// is shown or typed. A wallet proof in it is evidence like --binding.
+				var content peerlink.Card
+				ev := ev
+				if card != nil {
+					if content, err = peerlink.ReadCard(k.Kit, card, r.env.Clock.Now()); err != nil {
+						return fmt.Errorf("the card is refused, nothing was enrolled: %w", err)
+					}
+					if ev == nil && content.Proof != nil {
+						st, key, err := ownproof.DecodeBindingFile(content.Proof)
+						if err != nil {
+							return fmt.Errorf("the wallet proof in the card is refused, nothing was enrolled: %w", err)
+						}
+						ev = &parties.BindingEvidence{Statement: st, Key: key}
+					}
+				}
 				var view parties.BindingView
 				if ev != nil {
 					// the evidence is checked before anything is shown or typed
@@ -528,6 +550,9 @@ dates. It does not replace the groups you type.`,
 				fmt.Fprintf(w, "Enrolling %s\n  label       %s (chosen by its owner; not trusted)\n  roles       %v\n", strconv.Quote(name), strconv.Quote(ins.Label), ins.Roles)
 				if ev != nil {
 					printEvidence(w, view)
+				}
+				if content.Version == 2 {
+					printCardContent(w, content)
 				}
 				if slices.Contains(rs, party.RoleCoordinator) {
 					fmt.Fprintf(w, "  scope       key roles %v, pools %v, unscoped %v\n", krs, sf.pools, sf.unscoped)
@@ -568,8 +593,15 @@ dates. It does not replace the groups you type.`,
 				}
 				fmt.Fprintln(w, "Enrollment is not mutual by itself: the other operator enrolls you too.")
 				if card != nil {
-					if err := r.importCard(ctx, card); err != nil {
+					if content.Version == 2 && !content.Sealed() && content.Address == "" {
+						fmt.Fprintln(w, "The card holds no link address, so the two devices cannot connect yet: exchange files, or ask for a card made where they can connect (spo party card import FILE).")
+					} else if err := r.importCard(ctx, card); errors.Is(err, peerlink.ErrNoNode) || errors.Is(err, peerlink.ErrPeerNoNode) {
+						fmt.Fprintf(w, "The card's link address is not taken: the two devices cannot connect (%v). You exchange files.\n", err)
+					} else if err != nil {
 						return fmt.Errorf("%s is enrolled, but %w", p.Name, err)
+					}
+					for _, s := range content.Stake {
+						fmt.Fprintf(w, "The card offers the public stake key %s. To take it in (compare the address with %s on the call): spo stake import-key %s %s\n", s.Name, p.Name, s.Name, args[0])
 					}
 				}
 				return nil
@@ -581,6 +613,24 @@ dates. It does not replace the groups you type.`,
 	cmd.Flags().StringVar(&bindingFile, "binding", "", "the party's wallet binding file, given with its document")
 	sf.add(cmd)
 	return cmd
+}
+
+// printCardContent says what a card holds beside the identity, before the groups
+// are typed. Nothing of it is a text of its maker's but names that were checked.
+func printCardContent(w io.Writer, c peerlink.Card) {
+	address := "yes"
+	if !c.Sealed() && c.Address == "" {
+		address = "none"
+	}
+	var stake []string
+	for _, s := range c.Stake {
+		stake = append(stake, s.Name)
+	}
+	keys := "none"
+	if len(stake) > 0 {
+		keys = strings.Join(stake, ", ")
+	}
+	fmt.Fprintf(w, "  the card holds: link address %s; wallet proof %s; public stake keys %s\n", address, map[bool]string{true: "yes", false: "none"}[c.Proof != nil], keys)
 }
 
 // askYes asks a yes/no question, default No. No flag answers it.

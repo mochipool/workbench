@@ -89,7 +89,8 @@ func wireLink(reg partystore.Registry, vault ports.NamedVault, workspace string)
 		CheckAddress: func(derp string, address []byte, node party.NodeKey) error {
 			return tunnel(derp, nil).CheckAddress(address, node)
 		},
-		DialKey: tunnel("", nil).DialKey,
+		DialKey:     tunnel("", nil).DialKey,
+		PeerDialKey: tunnel("", nil).PeerDialKey,
 		NewAddress: func(ctx context.Context, derp string) (*secret.Buffer, error) {
 			return tunnel(derp, nil).NewAddress(ctx)
 		},

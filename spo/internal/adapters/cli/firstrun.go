@@ -91,7 +91,7 @@ func unknownInGroup(root *cobra.Command, args []string) error {
 // What is said where an operator can still do something about it: after init and
 // after a backup.
 const (
-	nothingWithoutBackup = "With one computer and no backup, NOTHING can be recovered when this computer is lost or breaks:\nnot the keys, not the recovery key's use, not your identity. Make the copy today and keep it elsewhere."
+	nothingWithoutBackup = "With one computer and no backup, NOTHING can be recovered if it is lost."
 	backupWhere          = "Keep this copy somewhere else than this computer (another disk, another place). With one computer\nand no backup, nothing can be recovered when it is lost or breaks."
 )
 

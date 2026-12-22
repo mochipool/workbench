@@ -1,9 +1,14 @@
 package main
 
 import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The journeys of ADR 0016 as an operator who takes the obvious way meets them
@@ -100,4 +105,99 @@ func TestJourney02OfflineIdentityGetsANodeKey(t *testing.T) {
 	a.waitFor(t, "carol is online")
 	c.stop(t)
 	a.stop(t)
+}
+
+// J2-2: one card each way and a phone call, and two operators who had nothing of
+// each other are peers: identity, address, wallet proof and, from an owner, the
+// public stake key.
+//
+// spec: SPO-Xpeerlink-INV-206, SPO-Xpeerlink-INV-207, SPO-Xpeerlink-OUT-205, SPO-Xparty-PR-001
+func TestJourney02OneCardEachWay(t *testing.T) {
+	standIns(t)
+	ps := newPeers(t, privateDERP(t), "alice", "bob")
+	alice, bob := ps[0], ps[1]
+	alice.wallet("apay")
+	_, bobStake := bob.wallet("bpay")
+	alice.identity()
+	bob.identity()
+	for _, o := range ps {
+		o.do("party", "bind", "--key", o.name[:1]+"pay")
+	}
+	dir := t.TempDir()
+	at := func(n string) string { return filepath.Join(dir, n) }
+
+	mustHave(t, alice.do("party", "card", "export", at("alice.card")), "NOT sealed", "wallet proof   yes", "FIRST FOUR groups")
+	mustHave(t, bob.do("party", "card", "export", at("bob.card"), "--stake-key", "bpay"), bobStake, "public stake keys")
+	raw, err := os.ReadFile(at("bob.card"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "PaymentSigningKey") || strings.Contains(string(raw), "StakeSigningKey") {
+		t.Fatal("a card holds a signing key")
+	}
+
+	// a key shared by somebody who is not enrolled is not taken
+	alice.refused("not from an enrolled party", "stake", "import-key", "bpay", at("bob.card"))
+	// somebody else's groups enroll nobody
+	if out, err := alice.try([]string{alice.groups}, "party", "enroll", at("bob.card"), "--as", "bob", "--role", "signer"); err == nil {
+		t.Fatalf("enrolled on the wrong groups:\n%s", out)
+	}
+	// a card that was changed on the way is refused before anything is asked
+	changed := changedCard(t, at("bob.card"), at("changed.card"))
+	if out, err := alice.try([]string{bob.groups}, "party", "enroll", changed, "--as", "bob", "--role", "signer"); err == nil || !strings.Contains(err.Error(), "signature does not verify") {
+		t.Fatalf("a changed card: %v\n%s", err, out)
+	}
+	mustHave(t, alice.do("party", "list"), "No party is enrolled")
+
+	mustHave(t, alice.answer([]string{bob.groups}, "party", "enroll", at("bob.card"), "--as", "bob", "--role", "signer"),
+		"the card holds: link address yes; wallet proof yes; public stake keys bpay", "Enrolled bob.", "Imported the link card of bob", "spo stake import-key bpay")
+	bob.answer([]string{alice.groups}, "party", "enroll", at("alice.card"), "--as", "alice", "--role", "signer")
+	for _, o := range []struct {
+		o    *operator
+		peer string
+	}{{alice, "bob"}, {bob, "alice"}} {
+		mustHave(t, o.o.do("party", "show", o.peer), "proven: the key signed for this device")
+		mustHave(t, o.o.do("party", "card", "list"), `"`+o.peer+`"  card imported`)
+	}
+	mustHave(t, alice.do("stake", "import-key", "bpay", at("bob.card")), "From the link card of bob", bobStake)
+	alice.refused("was imported before", "party", "card", "import", at("bob.card"))
+
+	a, b := alice.start("session"), bob.start("session")
+	a.waitFor(t, "bob is online")
+	b.waitFor(t, "alice is online")
+	alice.do("message", "bob", "one card each")
+	b.waitFor(t, "    | one card each")
+	b.stop(t)
+	a.stop(t)
+
+	// a card is taken for seven days
+	moveClock(t, 8*24*time.Hour)
+	alice.refused("older than 7 days", "party", "card", "import", at("bob.card"))
+}
+
+// changedCard is the card at from with one public stake key, address or proof
+// byte changed, as somebody on the way could.
+func changedCard(t *testing.T, from, to string) string {
+	t.Helper()
+	raw, err := os.ReadFile(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f map[string]any
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	body, err := base64.StdEncoding.DecodeString(f["body"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f["body"] = base64.StdEncoding.EncodeToString(bytes.Replace(body, []byte(`"name":"bpay"`), []byte(`"name":"apay"`), 1))
+	out, err := json.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(to, out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return to
 }

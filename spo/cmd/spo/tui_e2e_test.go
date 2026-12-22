@@ -113,6 +113,7 @@ func TestTUIRunsInitWalletAndAddressLikeTheCLI(t *testing.T) {
 	// init: two passphrase prompts, a recovery key, its confirmation.
 	st := drive(t, d, []string{"init"}, map[string]string{"--network": "preview"}, map[string]string{
 		"New passphrase":        pass,
+		"Mode [":                "offline",
 		"Repeat the passphrase": pass,
 		"To confirm":            "@LASTGROUP",
 	})
@@ -324,7 +325,7 @@ func TestTUIRecoveryKeyOutputIsClearedOnLeaving(t *testing.T) {
 	d := newTUI(t, dir)
 	pass := testPass
 	st := drive(t, d, []string{"init"}, map[string]string{"--network": "preview"}, map[string]string{
-		"New passphrase": pass, "Repeat the passphrase": pass, "To confirm": "@LASTGROUP",
+		"New passphrase": pass, "Repeat the passphrase": pass, "To confirm": "@LASTGROUP", "Mode [": "offline",
 	})
 	key := lastGroupRE.FindStringSubmatch(st.Out)
 	if key == nil {

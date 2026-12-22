@@ -1,6 +1,7 @@
 package peertunnel
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"path/filepath"
@@ -24,27 +25,39 @@ func (v vault) Open(_ context.Context, ref ports.NamedRef) (*secret.Buffer, erro
 	return secret.TryTake(append([]byte(nil), b...))
 }
 
-// The dial key is stable, belongs to one pair and one direction, and is never the
-// listen key.
+// The dial key is stable, belongs to one pair and one direction, is never the
+// listen key, and the other side computes the same one from its own node key.
 //
-// spec: SPO-Xpeerlink-INV-204
+// spec: SPO-Xpeerlink-INV-204, SPO-Xpeerlink-INV-206
 func TestDialKeysAreOnePerPairAndDirection(t *testing.T) {
 	a, b, c := newRawPeer(t), newRawPeer(t), newRawPeer(t)
-	ab, _ := deriveDial(a.node[:], b.pub)
-	again, _ := deriveDial(a.node[:], b.pub)
-	ba, _ := deriveDial(b.node[:], a.pub)
-	ac, _ := deriveDial(a.node[:], c.pub)
+	ab, _ := deriveDial(a.node[:], b.pub, false)
+	again, _ := deriveDial(a.node[:], b.pub, false)
+	ba, _ := deriveDial(b.node[:], a.pub, false)
+	ac, _ := deriveDial(a.node[:], c.pub, false)
 	if ab != again || ab == ba || ab == ac || ab == a.node {
 		t.Fatal("dial keys are not one for each pair and direction")
 	}
-	if _, err := deriveDial(a.node[:], party.NodeKey{}); err == nil {
+	if seen, err := deriveDial(b.node[:], a.pub, true); err != nil || seen != ab {
+		t.Fatalf("the listener computes another key than the dialler: %v", err)
+	}
+	if other, _ := deriveDial(c.node[:], a.pub, true); other == ab {
+		t.Fatal("a third device computes the key")
+	}
+	if _, err := deriveDial(a.node[:], party.NodeKey{}, false); err == nil {
 		t.Fatal("a key for nobody")
 	}
-	if _, err := deriveDial(a.node[:5], b.pub); err == nil {
+	if _, err := deriveDial(a.node[:], party.NodeKey{1}, false); err == nil {
+		t.Fatal("a key with a peer key of low order")
+	}
+	if _, err := deriveDial(a.node[:5], b.pub, false); err == nil {
 		t.Fatal("a key from a short secret")
 	}
 	// fixed: a change would make every card given out useless
-	k, _ := deriveDial(make([]byte, 32), party.NodeKey{1})
+	node := bytes.Repeat([]byte{1}, 32)
+	var peer party.NodeKey
+	copy(peer[:], fixedPeer(t))
+	k, _ := deriveDial(node, peer, false)
 	if got := hexOf(k[:]); got != fixedDial {
 		t.Fatalf("the derivation changed: %s", got)
 	}

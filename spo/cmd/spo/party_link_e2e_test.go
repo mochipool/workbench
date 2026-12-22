@@ -44,7 +44,7 @@ func TestLinkCardsAndTheWiredLinkEndToEnd(t *testing.T) {
 	mustParty(t, bob, []string{groups[alice]}, nil, "party", "enroll", aID, "--as", "alice", "--role", "signer")
 	mustHave(t, mustParty(t, bob, nil, nil, "party", "card", "list"), "alice", "no card")
 	out := mustParty(t, bob, nil, nil, "party", "card", "export", bCard, "--for", "alice")
-	mustHave(t, out, "Only alice can open it", "no card from alice")
+	mustHave(t, out, "sealed: only alice can open it", "no card from alice")
 	if strings.Contains(out, "new address") { // nobody holds an older card yet
 		t.Errorf("a first card warns about older ones:\n%s", out)
 	}
