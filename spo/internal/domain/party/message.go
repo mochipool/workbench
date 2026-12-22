@@ -285,6 +285,9 @@ const (
 	OutcomeQueued    Outcome = "queued"
 	OutcomeDiscarded Outcome = "discarded"
 	OutcomeExpired   Outcome = "expired"
+	// OutcomeWithdrawn: one request is taken back, because somebody else is asked
+	// for that signature (SPO-Xparty-INV-203). The collection goes on.
+	OutcomeWithdrawn Outcome = "withdrawn"
 )
 
 // CollectionClosed: coordinator to signer.
@@ -295,17 +298,23 @@ type CollectionClosed struct {
 	Collection CollectionID
 	Outcome    Outcome
 	TxID       []byte // 32 bytes when submitted, empty otherwise
+	// Request is the message id of the request that is withdrawn, zero otherwise.
+	// It travels in the place of the transaction id.
+	Request MessageID
 }
 
 func (CollectionClosed) Type() Type { return TypeCollectionClosed }
 
 func (m CollectionClosed) Validate() error {
+	if (m.Outcome == OutcomeWithdrawn) != (m.Request != MessageID{}) {
+		return bad("a withdrawal, and nothing else, names the request it takes back")
+	}
 	switch m.Outcome {
 	case OutcomeSubmitted, OutcomeQueued:
 		if len(m.TxID) != 32 {
 			return bad("submitted or queued needs a 32-byte transaction id")
 		}
-	case OutcomeDiscarded, OutcomeExpired:
+	case OutcomeDiscarded, OutcomeExpired, OutcomeWithdrawn:
 		if len(m.TxID) != 0 {
 			return bad("%s carries no transaction id", m.Outcome)
 		}

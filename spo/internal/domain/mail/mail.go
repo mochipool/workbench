@@ -191,7 +191,7 @@ func Status(i Item, name string, r Route, now time.Time) string {
 		if !i.HeldAt.IsZero() {
 			return fmt.Sprintf("withdrawn at %s: what it was about was closed; the copy held by %s may still have reached %s", Clock(i.At), i.holders(), name)
 		}
-		return fmt.Sprintf("withdrawn at %s: what it was about was closed, and it was not delivered to %s", Clock(i.At), name)
+		return fmt.Sprintf("withdrawn at %s: what it was about was closed or withdrawn, and no word came that %s has it", Clock(i.At), name)
 	case Expired:
 		if !i.HeldAt.IsZero() {
 			return fmt.Sprintf("expired at %s: held by %s, and no word came that %s has it; it is not sent any more", Clock(i.Expires), i.holders(), name)

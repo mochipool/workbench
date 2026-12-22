@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -392,7 +393,7 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 					r.Status, r.Err = SlotRefused, err
 					break
 				}
-				cs.Slots[i] = slotState{LastRequest: hexMsg(mid), RequestedAt: now.Unix(), Expires: expires.Unix(), To: hexFP(p.Fingerprint)}
+				cs.Slots[i] = slotState{LastRequest: hexMsg(mid), RequestedAt: now.Unix(), Expires: expires.Unix(), To: hexFP(p.Fingerprint), WithdrawnFrom: ss.WithdrawnFrom}
 				items = append(items, OutItem{ID: hexMsg(mid), To: hexFP(p.Fingerprint), Type: string(party.TypeSigningRequest),
 					Collection: hexColl(id), Slot: i, Expires: expires.Unix(), TTL: l.coll.TTL, Envelope: env, ColdKey: coldSlots[s.Name]})
 				ev := eventOf(now, "request-sealed", hexColl(id), i, l.coll.Body.ID)
@@ -483,6 +484,9 @@ func (c Coordinator) lateSigner(r ports.NamedReader, st coordState, cid party.Co
 		return false
 	}
 	ss, ok := cs.Slots[int(slot)]
+	if ok && slices.Contains(ss.WithdrawnFrom, hexFP(sender.Fingerprint)) {
+		return true // the request was taken back (SPO-Xparty-INV-203)
+	}
 	if !ok || ss.LastRequest == "" || ss.To != hexFP(sender.Fingerprint) {
 		return false
 	}
@@ -651,9 +655,9 @@ func (c Coordinator) onLate(ctx context.Context, o ports.OpenedEnvelope, body pa
 	case party.SigningRefusal:
 		cid, slot = m.Collection, m.Slot
 	}
-	h := Handled{Type: o.Type(), Sender: o.Sender().Fingerprint, HasSender: true, Effect: "late-response", Reason: "the collection was already closed"}
+	h := Handled{Type: o.Type(), Sender: o.Sender().Fingerprint, HasSender: true, Effect: "late-response", Reason: "the collection was already closed, or the request was withdrawn"}
 	err := c.Store.Update(ctx, func(w ports.NamedWriter) error {
-		if err := c.accept(w, o, now, "it came after the collection was closed: it has no effect"); err != nil {
+		if err := c.accept(w, o, now, "it came after the collection was closed or the request withdrawn: it has no effect"); err != nil {
 			return err
 		}
 		ev := eventOf(now, "late-response", hexColl(cid), int(slot), [32]byte{})

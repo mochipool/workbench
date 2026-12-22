@@ -515,7 +515,7 @@ a witness is replaced only with --overwrite.`,
 		},
 	}
 	addChainFlags(status, &sf, false)
-	cmd.AddCommand(imp, status, a.witnessSignCommand(), a.witnessInfoCommand(), a.witnessClearCommand())
+	cmd.AddCommand(imp, status, a.witnessAssignCommand(), a.witnessSignCommand(), a.witnessInfoCommand(), a.witnessClearCommand())
 	return cmd
 }
 

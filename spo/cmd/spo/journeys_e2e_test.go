@@ -517,7 +517,7 @@ func TestJourney04AskAndAnswer(t *testing.T) {
 // Journey 4, the other answer: bob says no, alice is told, and nothing can be
 // finished. An owner whose party nobody named is not a dead end.
 //
-// spec: SPO-Xparty-OUT-008
+// spec: SPO-Xparty-OUT-008, SPO-Xparty-INV-203
 func TestJourney04PeerDeclinesAndWrongWitness(t *testing.T) {
 	alice, bob, _ := coSigners(t)
 	a, b := alice.start("session"), bob.start("session")
@@ -530,15 +530,35 @@ func TestJourney04PeerDeclinesAndWrongWitness(t *testing.T) {
 	notLeaked(t, a.out.String()+alice.do("outbox"), "not my pool") // the reason stays with bob
 	mustHave(t, alice.do("outbox"), "declined by bob")
 
-	alice.answer([]string{"y"}, "pool", "witness", "clear", "quartz")
-	alice.do("pool", "descriptor", "set", "quartz", "poolOwner=apay,bpay:external")
-	alice.do(alice.g("pool", "cert", "generate", "quartz")...)
-	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--first-registration")...), "belongs to no enrolled party")
+	// who is asked is not part of the transaction: it changes without a new one
+	clock := regexp.MustCompile(`(?m)^  valid until .*$`)
+	before := clock.ReplaceAllString(alice.do(alice.g("pool", "witness", "info", "quartz")...), "")
+	mustHave(t, alice.do(alice.g("pool", "witness", "assign", "quartz", "bpay", "external")...),
+		"bpay.staking is now with external. The transaction and the signatures collected so far stay.", "\"bob\" was asked before", "spo pool witness import quartz FILE")
+	if after := clock.ReplaceAllString(alice.do(alice.g("pool", "witness", "info", "quartz")...), ""); after != before {
+		t.Errorf("the collection changed:\n%s\n%s", before, after)
+	}
+	alice.refused("the slot of an owner", alice.g("pool", "witness", "assign", "quartz", "quartz.node", "bob")...)
+	mustHave(t, alice.do("pool", "descriptor", "show", "quartz"), "external")
 	out, err := alice.try(nil, alice.g("party", "request", "queue", "quartz")...)
 	if err == nil {
 		t.Fatalf("a slot of no party was requested:\n%s", out)
 	}
-	mustHave(t, out, "To ask a party over a session", "spo pool descriptor set quartz poolOwner=...,bpay:PARTY")
+	mustHave(t, out, "To ask a party over a session", "spo pool witness assign quartz bpay PARTY")
+
+	// back to bob, who now says yes
+	mustHave(t, alice.do(alice.g("pool", "witness", "assign", "quartz", "bpay", "bob")...), "bpay.staking is now with \"bob\"", "spo party request queue quartz")
+	mustHave(t, alice.do(alice.g("pool", "witness", "assign", "quartz", "bpay", "bob")...), "nothing changed")
+	alice.do(alice.g("party", "request", "queue", "quartz")...)
+	a, b = alice.start("session"), bob.start("session")
+	b.waitFor(t, "was withdrawn: somebody else is asked for that signature")
+	b.waitFor(t, "is pending. Read it with: spo party review")
+	n := reviewIDRE.FindStringSubmatch(bob.do("inbox"))
+	mustHave(t, bob.answer([]string{"y"}, bob.g("party", "approve", n[1])...), "Signed.")
+	a.waitFor(t, "The collection is complete")
+	b.stop(t)
+	a.stop(t)
+	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay")...), "Submitted transaction ")
 }
 
 // Journey 4 when bob's chain provider has a bad moment. His device cannot say whose

@@ -170,7 +170,7 @@ func printOpenSlotSteps(w io.Writer, name string, slots []slotInfo) {
 // toPartyHint says how a slot is given to an enrolled party.
 func toPartyHint(poolName, slot string) string {
 	owner := strings.TrimSuffix(slot, ".staking")
-	return fmt.Sprintf("To ask a party over a session: enroll it, then spo pool witness clear %s, spo pool descriptor set %s poolOwner=...,%s:PARTY with the name you enrolled it under, and register again (the witnesses collected so far, the cold key's too, are made anew).", poolName, poolName, owner)
+	return fmt.Sprintf("To ask a party over a session: enroll it, then spo pool witness assign %s %s PARTY with the name you enrolled it under. The transaction and the signatures collected so far stay.", poolName, owner)
 }
 
 func printSlots(w io.Writer, slots []slotInfo) {

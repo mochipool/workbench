@@ -421,6 +421,9 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 		return s.onRequest(ctx, local, o, m, via, slotNow, now)
 	case party.CollectionClosed:
 		err = s.Store.Update(ctx, func(w ports.NamedWriter) error {
+			if m.Outcome == party.OutcomeWithdrawn {
+				return s.withdrawn(w, o, m, now)
+			}
 			st, err := readSigner(w)
 			if err != nil {
 				return err
@@ -437,7 +440,7 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 				}
 			}
 			if !known {
-				return &refusal{errors.New("no request of that coordinator is for that collection")}
+				return &refusal{errNotAsked}
 			}
 			if (m.Outcome == party.OutcomeSubmitted || m.Outcome == party.OutcomeQueued) && !named {
 				return &refusal{errors.New("the submitted transaction id is not the body hash of any request of that collection")}
@@ -462,6 +465,9 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 			return appendEvent(w, ev)
 		})
 		h.Effect = "closed"
+		if m.Outcome == party.OutcomeWithdrawn {
+			h.Effect, h.Request = "withdrawn", m.Request
+		}
 	case party.Invite:
 		if s.OnInvite == nil {
 			return s.refuse(ctx, o, errors.New("this signer takes no invitations"), now)
@@ -1167,6 +1173,9 @@ var (
 	ErrRequestClosed = errors.New("the request was closed")
 )
 
+// errNotAsked: a notice about something this device was not asked for.
+var errNotAsked = errors.New("no request of that coordinator is for that collection")
+
 // ClosedError is the refusal of a request that was closed: by its
 // coordinator's CollectionClosed notice (the outcome of the collection), or by
 // a rotation of the coordinator's or of this machine's identity
@@ -1176,6 +1185,9 @@ type ClosedError struct{ Outcome string }
 func (e ClosedError) Error() string {
 	if e.Outcome == ClosedRotated {
 		return "the identity that sent this request, or this machine's own, was replaced by a rotation after the request was made: it is closed and nothing was signed. If the signature is still wanted it must be requested again"
+	}
+	if e.Outcome == string(party.OutcomeWithdrawn) {
+		return "the coordinator withdrew this request, because somebody else is asked for the signature: it is closed and nothing was signed"
 	}
 	return fmt.Sprintf("the coordinator closed this collection (%s): the request is closed and nothing was signed. If the coordinator still wants your signature it must ask again", e.Outcome)
 }

@@ -720,6 +720,8 @@ func handledText(h multisig.Handled, who string) string {
 		return s
 	case "rotation-pending":
 		return fmt.Sprintf("a rotation announcement%s is waiting for your confirmation; nothing about the enrollment changed. See: spo party rotation list", who)
+	case "withdrawn":
+		return fmt.Sprintf("request %x%s was withdrawn: somebody else is asked for that signature. There is nothing for you to do", h.Request[:], who)
 	case "closed":
 		return fmt.Sprintf("collection closed by its coordinator%s: its requests here are closed and no longer wait for you (spo party requests)", who)
 	case "proof-asked":

@@ -11,8 +11,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/app/poolops"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/pool"
 )
 
 // mainnetMagic is the network magic of mainnet.
@@ -185,6 +187,68 @@ func (a *app) witnessInfoCommand() *cobra.Command {
 				}
 				if !res.Present {
 					fmt.Fprintln(w, "No witness collection is open.")
+				}
+				return nil
+			})
+		},
+	}
+	addChainFlags(cmd, &cf, false)
+	return cmd
+}
+
+func (a *app) witnessAssignCommand() *cobra.Command {
+	var cf chainFlags
+	cmd := &cobra.Command{
+		Use:   "assign <pool> <owner> <party|external>",
+		Short: "Change who is asked for the open signature of an owner",
+		Long: `Give the open slot of <owner> in the pool's witness collection to the enrolled
+party <party> (spo party list), or to "external": anybody else, whose signature
+comes back as a witness file. The signature is made by the owner's key whoever is
+asked, so the transaction and the signatures collected so far stay as they are.
+
+A party that was sent the request already is told that it is withdrawn, and an
+answer of it that is still under way has no effect. The change is written to the
+pool descriptor too, and to the log (spo party events). A slot that is signed
+cannot be given away, nor can the slot of the cold key or of the payer.`,
+		Args: cobra.ExactArgs(3),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.party(cmd, &cf, []Need{CapTxID, CapTip, CapGenesis, CapClock}, func(ctx context.Context, r *partyRun) error {
+				name, err := poolArg(args[0])
+				if err != nil {
+					return err
+				}
+				c, err := r.coordinator()
+				if err != nil {
+					return err
+				}
+				slot := args[1]
+				if !strings.Contains(slot, ".") {
+					slot += ".staking"
+				}
+				res, err := c.Assign(ctx, multisig.CollectionRef{Kind: multisig.KindPool, Name: name}, slot, args[2])
+				switch {
+				case errors.Is(err, multisig.ErrNotAssignable), errors.Is(err, pool.ErrUnknownSlot):
+					return &explained{msg: err.Error() + "\nThe open slots: spo pool witness status " + name, err: err}
+				case err != nil:
+					return err
+				}
+				w := a.d.Out
+				who := "external"
+				if res.To != (party.Fingerprint{}) {
+					who = r.partyLabel(ctx, res.To)
+				}
+				if res.Unchanged {
+					fmt.Fprintf(w, "%s is already with %s: nothing changed.\n", res.Slot, who)
+					return nil
+				}
+				fmt.Fprintf(w, "%s is now with %s. The transaction and the signatures collected so far stay.\n", res.Slot, who)
+				if res.Withdrawn {
+					fmt.Fprintf(w, "%s was asked before: a word that the request is withdrawn waits in the outbox (spo outbox).\n", r.partyLabel(ctx, res.From))
+				}
+				if res.To == (party.Fingerprint{}) {
+					fmt.Fprintf(w, "Next: its witness file, signed and brought back: spo pool witness import %s FILE (its name: spo pool witness info %s)\n", name, name)
+				} else {
+					fmt.Fprintf(w, "Next: spo party request queue %s\n", name)
 				}
 				return nil
 			})

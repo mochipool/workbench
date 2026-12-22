@@ -102,6 +102,7 @@ var argHints = map[string]map[string]string{
 	"pool retire-cert":               {"pool": hPool},
 	"pool status":                    {"pool|pool-id": hPool},
 	"pool vrf generate":              {"pool": hPool},
+	"pool witness assign":            {"pool": hPool, "owner": hStake, "party|external": hParty},
 	"pool witness clear":             {"pool": hPool},
 	"pool witness import":            {"pool": hPool, "file": hFile},
 	"pool witness info":              {"pool": hPool},

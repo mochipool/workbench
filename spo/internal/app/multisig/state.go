@@ -36,6 +36,9 @@ type slotState struct {
 	// UncheckedAt: the signer's device said that the request arrived and that it
 	// could not look at the chain to check it (SPO-Xparty-INV-201). Not an answer.
 	UncheckedAt int64 `json:"uncheckedAt,omitempty"`
+	// WithdrawnFrom holds the hex fingerprints of the parties whose request for the
+	// slot was taken back: an answer of theirs is late, not an impersonation.
+	WithdrawnFrom []string `json:"withdrawnFrom,omitempty"`
 }
 
 type collState struct {

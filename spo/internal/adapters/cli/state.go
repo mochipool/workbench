@@ -145,7 +145,7 @@ var stateAccessTable = func() map[string]string {
 			"pool bls generate", "pool calidus new", "pool calidus register-metadata", "pool calidus sign", "pool cert generate", "pool descriptor new", "pool descriptor set",
 			"pool export-info", "pool import", "pool kes generate", "pool keys generate", "pool merge", "pool opcert issue", "pool opcert new-counter",
 			"pool register", "pool rename", "pool retire", "pool retire-cert", "pool vrf generate",
-			"pool witness clear", "pool witness import", "pool witness info", "pool witness sign", "pool witness status",
+			"pool witness assign", "pool witness clear", "pool witness import", "pool witness info", "pool witness sign", "pool witness status",
 			"provider token clear", "provider token set",
 			"stake delegate", "stake delegation-cert", "stake deregister", "stake import-key", "stake register", "stake vote-delegate", "stake vote-delegation-cert",
 			"store passphrase change", "store purge-retired", "store recover", "store recovery-key new",

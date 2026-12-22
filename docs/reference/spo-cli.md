@@ -708,13 +708,14 @@ The registration record in the descriptor (`regEpoch`, `regSubmitted`) is writte
 
 `--valid-for TIME` (`36h`, `3d`, `1d12h`; 10 minutes to 7 days) is how long the signatures may be collected and the transaction sent. Without it the validity is upstream's 100 000 slots, about 27 hours. The end is shown as slot, UTC time and what is left in both summaries, in `pool witness status` and `info`, in the signer's review, and in `inbox` and `outbox` on both sides. Do not pay from `PAYER` while you wait: the transaction spends every output of that address.
 
-### `pool witness import`, `pool witness status`, `info`, `sign`, `clear`
+### `pool witness import`, `pool witness status`, `info`, `sign`, `assign`, `clear`
 
 ```
 spo pool witness import POOL FILE [--overwrite] [--offline] [genesis options]
 spo pool witness status POOL [--offline] [genesis options]
 spo pool witness info POOL [--offline] [genesis options]
 spo pool witness sign FILE --key NAME [--offline] [genesis options]
+spo pool witness assign POOL OWNER PARTY|external
 spo pool witness clear POOL [--yes]
 ```
 
@@ -723,6 +724,8 @@ spo pool witness clear POOL [--yes]
 `info` (upstream `05d info`) reports the collection of a pool: id, type, ticker, payer, valid-until slot, the state at the current slot and each slot signed or open (with the witness file it waits for). An expired collection is reported in full and the command fails. Needs: `genesis`, `tip`, `tx-id`.
 
 `sign` (upstream `05d sign`) runs on the signer's machine with the transfer file and the signer's keys only. It checks the file (valid JSON, window open at the current slot, not signed yet, `NAME.staking` is the key the witness was requested for), **decodes the transaction body and prints it in full** (inputs, outputs, fee, validity, every certificate with its fields, withdrawals, mint, votes, required signers), and signs only after you answer yes at the terminal (default No). No flag answers that question and without a terminal the command refuses: a transaction is never signed unseen. A body with parts that cannot be shown in full (proposals, a mint, scripts, datums, collateral, reference inputs) or for another network is refused. On success the file is rewritten in place with the witness and the date; send it back and import it. A key on a hardware wallet signs through the device. Needs: `signers`, `genesis`, `tip`, `clock`, `tx-view`, `tx-id`.
+
+`assign` changes who is asked for the open signature of an owner: an enrolled party by the name you gave it, or `external` (the signature comes back as a witness file). The owner's key makes the signature whoever is asked, so the transaction, the collection and the signatures in place stay; no new certificate and no cold key. The descriptor's word for the owner changes too. A party that was sent the request is told that it is withdrawn (it reads `was withdrawn: somebody else is asked for that signature`), and an answer of it that is under way has no effect. Then ask: `spo party request queue POOL`. Refused for a slot that is signed, for the cold key and for the payer. Needs an identity (`spo party init`), `genesis`, `tip`, `tx-id`, `clock`.
 
 `clear` (upstream `05d clear`) discards the open collection after asking (default No; `--yes` answers yes). Witness files on disk are not touched.
 
