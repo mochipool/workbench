@@ -14,6 +14,10 @@ import (
 // spec: SPO-Xpeerlink-IF-003
 // spec: SPO-Xpeerlink-IF-004
 func TestStreamContractOverTailcat(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("long: builds a tunnel for every case of the contract")
+	}
 	reg := relayRegion(t)
 	streamporttest.RunStream(t, realRig(reg))
 }

@@ -30,6 +30,9 @@ func fileSum(t *testing.T, p string) [32]byte {
 //
 // spec: SPO-Xlayout-MODE-001, SPO-Xlayout-MODE-002, SPO-Xlayout-MODE-003, SPO-Xlayout-MODE-004
 func TestLayoutUnlockGivesAReadOnlyHandleAfterOnePresentation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: opens the committed fixtures, whose slots carry the real key-derivation cost")
+	}
 	for _, b := range snapBuilders() {
 		t.Run(b.name, func(t *testing.T) {
 			f := b.build(t)

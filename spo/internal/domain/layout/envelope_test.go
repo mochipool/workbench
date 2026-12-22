@@ -257,15 +257,18 @@ func TestStoredObjectShowsNoPlaintextOfTheRecord(t *testing.T) {
 // decoder fail.
 // spec: SPO-Xlayout-SEC-001
 func TestEveryBitFlipIsRefused(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: opens an object once for each of its 32768 bits, and a large one 3960 times")
+	}
 	k := testKeys(t)
 	m, r := hotSecret(t, k, 64)
 	stored := sealRecordObject(t, k, recordOf(m, "secret", r))
 	if len(stored) != 4096 {
 		t.Fatalf("%d", len(stored))
 	}
-	check := func(stored []byte, bit int) {
-		c := append([]byte(nil), stored...)
+	check := func(c []byte, bit int) { // flips the bit in place, and back
 		c[bit/8] ^= 1 << (bit % 8)
+		defer func() { c[bit/8] ^= 1 << (bit % 8) }()
 		body, err := k.OpenObject(c, wsID, epoch)
 		if err != nil {
 			return
@@ -280,6 +283,7 @@ func TestEveryBitFlipIsRefused(t *testing.T) {
 	}
 	// A large object: the header, the nonce, the tag and a bounded sample.
 	big := bigObject(t, k, 1<<20)
+	before := append([]byte(nil), big...)
 	rng := rand.New(rand.NewSource(1))
 	for bit := 0; bit < 60*8; bit++ {
 		check(big, bit)
@@ -287,6 +291,9 @@ func TestEveryBitFlipIsRefused(t *testing.T) {
 	}
 	for i := 0; i < 3000; i++ {
 		check(big, rng.Intn(len(big)*8))
+	}
+	if !bytes.Equal(big, before) { // else a later flip was tried on another object
+		t.Fatal("the object changed under the test")
 	}
 	// and truncation at every length, for the small object
 	for n := 0; n < len(stored); n++ {

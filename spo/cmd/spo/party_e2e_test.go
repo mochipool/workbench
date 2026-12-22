@@ -376,6 +376,9 @@ func TestRequestForAPoolOutsideTheScopeIsRefusedInSilence(t *testing.T) {
 // spec: SPO-Xparty-IF-005, SPO-Xparty-IF-006, SPO-Xparty-SEC-001, SPO-Xparty-INV-017, SPO-Xparty-INV-018,
 // spec: SPO-Xparty-INV-021, SPO-Xparty-PRE-007, SPO-Xparty-INV-016, SPO-Xparty-OUT-005
 func TestTailcatTwoOwnerRegistrationEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a whole journey of two operators, from their first command to the last")
+	}
 	dm := integration.RunDERPAndSTUN(t, func(string, ...any) {}, "127.0.0.1")
 	var region *tailcfg.DERPRegion = dm.Regions[1]
 	if region == nil {

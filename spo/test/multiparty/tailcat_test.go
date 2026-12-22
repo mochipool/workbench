@@ -506,6 +506,10 @@ func TestTailcatColdKeyRequestIsRefusedByBothEnds(t *testing.T) {
 //
 // spec: SPO-Xparty-IF-005, SPO-Xparty-INV-018, SPO-Xparty-INV-004, SPO-Xparty-INV-006
 func TestTailcatUnenrolledNodeKeyAndUnenrolledIdentity(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a dial that must run into its time limit")
+	}
+	t.Parallel()
 	n := newNetWorld(t)
 	w := n.world
 	addr, err := n.server.Address()
@@ -630,6 +634,7 @@ func waitEvent(t *testing.T, w *partyrig.Workspace, kind string) {
 //
 // spec: SPO-Xparty-INV-018, SPO-Xparty-INV-006, SPO-Xparty-SEC-002
 func TestTailcatFirstFrameIsBoundToTheTunnelPeer(t *testing.T) {
+	t.Parallel()
 	n := newNetWorld(t)
 	w := n.world
 	w.open()
@@ -770,6 +775,7 @@ func TestTailcatAllowListFollowsTheRegistry(t *testing.T) {
 // at the first frame, over the real transport, and leaves no route (N5).
 // spec: SPO-Xparty-INV-018, SPO-Xparty-INV-021, SPO-Xparty-INV-027
 func TestTailcatFirstFrameWithALongHelloLeavesNoRoute(t *testing.T) {
+	t.Parallel()
 	n := newNetWorld(t)
 	w := n.world
 	long := partyrig.Seal(t, w.B, w.C, party.Hello{}, 30*time.Minute)

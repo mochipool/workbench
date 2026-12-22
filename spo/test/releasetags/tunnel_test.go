@@ -45,6 +45,7 @@ func region(t *testing.T) *tailcfg.DERPRegion {
 
 // An enrolled signer's frame reaches the coordinator and the answer comes back.
 func TestTunnelUnderReleaseTags(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	nodeKey, err := tailcat.NewKey()

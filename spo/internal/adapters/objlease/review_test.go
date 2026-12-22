@@ -486,6 +486,9 @@ func TestTheRefusalSaysOverwriteNotRemove(t *testing.T) {
 //
 // spec: SPO-Xobjstore-IF-103, SPO-Xobjstore-INV-102
 func TestRaceForAnAbsentLease(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: repeated rounds of a race between holders")
+	}
 	times := DefaultTimes()
 	for round := range 4 {
 		e := newEnv(t, round%2 == 1)

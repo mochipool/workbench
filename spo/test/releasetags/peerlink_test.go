@@ -112,6 +112,10 @@ func (d *device) start(t *testing.T, ctx context.Context) {
 //
 // spec: SPO-Xpeerlink-SEC-203, SPO-Xpeerlink-INV-205
 func TestPeerLinkUnderReleaseTags(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a dial that must run into its time limit")
+	}
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	reg := region(t)
@@ -138,19 +142,35 @@ func TestPeerLinkUnderReleaseTags(t *testing.T) {
 	sent := []byte("an envelope, as far as the link knows")
 	got := make(chan []byte, 1)
 	go func() {
-		d, err := bob.link.Receive(ctx)
-		if err != nil || d.From != alice.Identity.Fingerprint {
-			return
+		for { // an envelope sent again can arrive again, and each wants its answer
+			d, err := bob.link.Receive(ctx)
+			if err != nil || d.From != alice.Identity.Fingerprint {
+				return
+			}
+			select {
+			case got <- d.Received.Envelope:
+			default:
+			}
+			d.Ack()
 		}
-		got <- d.Received.Envelope
-		d.Ack()
 	}()
 	if err := alice.link.Connect(ctx, bob.Identity.Fingerprint); err != nil {
 		t.Fatal(err)
 	}
-	// nil means bob's device answered with the envelope's hash
-	if err := alice.link.Send(ctx, bob.Identity.Fingerprint, sent); err != nil {
-		t.Fatal(err)
+	// nil means bob's device answered with the envelope's hash. Both dial, and until
+	// two crossing connections settle on one, what was on the losing one is sent
+	// again, as a caller does.
+	for {
+		err := alice.link.Send(ctx, bob.Identity.Fingerprint, sent)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, peerport.ErrNotAcknowledged) && !errors.Is(err, ports.ErrNoRoute) {
+			t.Fatal(err)
+		}
+		if err := alice.link.Connect(ctx, bob.Identity.Fingerprint); err != nil {
+			t.Fatal(err)
+		}
 	}
 	select {
 	case e := <-got:

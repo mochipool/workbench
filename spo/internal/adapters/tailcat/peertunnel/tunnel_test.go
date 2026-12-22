@@ -169,6 +169,10 @@ func TestAStuckEngineKeepsItsKey(t *testing.T) {
 //
 // spec: SPO-Xpeerlink-IF-203
 func TestANewAddressEndsTheOldOne(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a dial that must run into its time limit")
+	}
+	t.Parallel()
 	reg := relayRegion(t)
 	p, q := newRawPeer(t), newRawPeer(t)
 	v := vault{nodeRef: p.node[:], pskRef: p.psk[:]}

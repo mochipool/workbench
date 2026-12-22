@@ -49,7 +49,7 @@ func linkedAll(t *testing.T, hub *fakelink.Hub, w *partyrig.Workspace, peers map
 		f := newPfixOf(t, w)
 		f.mode = ModeLight
 		f.edit = func(_ *Env, k *PartyKit) {
-			k.Link = LinkOps{Registry: partystore.Registry{},
+			k.Link = LinkOps{Registry: partystore.Registry{}, OutboxPoll: 50 * time.Millisecond,
 				NewAddress: func(context.Context, string, *secret.Buffer, *secret.Buffer) (*secret.Buffer, error) {
 					return secret.TryTake([]byte("an address"))
 				},
@@ -275,7 +275,7 @@ func TestSessionNeedsANetworkAndANodeKey(t *testing.T) {
 	f := newPfixOf(t, p.wa)
 	f.mode = ModeLight
 	f.edit = func(_ *Env, k *PartyKit) {
-		k.Link = LinkOps{Registry: partystore.Registry{}, Start: func(context.Context, LinkConfig) (peerport.Link, error) {
+		k.Link = LinkOps{Registry: partystore.Registry{}, OutboxPoll: 50 * time.Millisecond, Start: func(context.Context, LinkConfig) (peerport.Link, error) {
 			t.Error("the link was started")
 			return nil, errors.New("no")
 		}}

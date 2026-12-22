@@ -38,6 +38,9 @@ func settled(d time.Duration, limit int, get func() int) int {
 //
 // spec: SPO-Xpeerlink-INV-023
 func TestManySequentialConnectionsLeakNothing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: waits until every goroutine of 40 connections is gone")
+	}
 	reg := relayRegion(t)
 	n := newNode(t)
 	l := startListener(t, reg, n.pub)
@@ -93,6 +96,9 @@ func TestManySequentialConnectionsLeakNothing(t *testing.T) {
 //
 // spec: SPO-Xpeerlink-INV-023
 func TestTeardownLeavesNothing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: waits until every goroutine of three tunnels is gone")
+	}
 	reg := relayRegion(t)
 	// one round to let the shared test infrastructure and the runtime settle
 	warm := newNode(t)

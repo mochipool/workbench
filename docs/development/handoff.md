@@ -58,6 +58,16 @@ The e2e test drives the real pinned scripts and cardano-cli in offline mode on p
 
 * **Locked memory.** `test/leakguard` fails a test binary that ends with a `secret.Buffer` not destroyed (`TestMain` of `cmd/spo` and `adapters/cli`). A fake that stands for an adapter which takes ownership of a key must destroy it in `Close`, as `party_wiring_test.go` does; a test that builds a secret destroys it in `t.Cleanup`.
 * **No live host.** `test/netguard` in `TestMain` fails a test that dials out; `TestEveryEndToEndTestPackageIsGuardedAgainstTheNetwork` requires it for `cmd/spo` and `test/*`. Stand-ins listen on loopback.
+* **Tiers** (run in `spo/`; times on 4 cores with a warm build cache):
+
+  | Tier | When | Command | Time |
+  | --- | --- | --- | --- |
+  | fast | on every change | `go test -short -p 8 ./...`, and `go test -count=1 ./internal/archtest/` | under 2 min |
+  | full | at a merge | `go test -count=1 -timeout 60m ./...` | about 4 min |
+  | opt-in | a change to the link, the relay or the processes; before a release | `SPO_PROCS=1` with `-run TestProcs`; the [real-service tests](./real-service-tests.md) | 7 min for `TestProcs` |
+
+  `-short` skips only tests with a `testing.Short()` guard, `t.Skip("long: <reason>")`: whole journeys of two operators, dials that must run into a time limit, leases that must run out, exhaustive loops, committed fixtures with the real key-derivation cost. It is never enough for a merge. `-p 8` overlaps the packages that mostly wait. To split the longest package over two shells, as CI does on macOS: `go test -count=1 -run '^TestJourney' ./cmd/spo` and `go test -count=1 -skip '^TestJourney' ./cmd/spo`.
+* **Parallel tests.** The tunnel packages (`tailcat/stream`, `tailcat/peertunnel`, `test/multiparty`, `test/releasetags`) mark their long tests `t.Parallel()`: they wait, they do not compute. A test that counts goroutines or replaces a package variable stays serial. No test of `cmd/spo` is parallel: they replace process globals and pass descriptor numbers. The sessions of `cmd/spo` and `cli` tests look into the outbox every 100 ms or 50 ms, not every 3 s (`outboxPoll`, `LinkOps.OutboxPoll`; zero in the program).
 * **Time.** Key derivation at the released cost (64 MiB and 3 passes at least) was nearly all of the running time. A test package that opens workspaces imports `spo/test/cheapkdf` (inside `sqlitestore`: `test/cheapkdf/floor`), which lowers the cost of new slots **and** the floor of that test binary. No program can link it (`internal/archtest`, `TestTheBuiltProgramRefusesACheapWorkspace`). A test about the cost, or one that hands its workspace to the real program, calls `cheapkdf.Production(t)` first and creates its own workspace.
 * `GOOS=darwin` builds and vets only here; the macOS job of `go.yml` runs the tests. `internal/adapters/nodefiles/nodefiles_test.go` does not compile there (`nodefiles.ErrRoot` is linux only).
 * A Nix build needs `git add -N` (or a jj snapshot) for new files, and a new `vendorHash` in `tools/spo.nix` after any change to `go.mod` or `go.sum` ([the command](../how-to/run-nix-checks-in-a-container.md#after-a-change-to-the-go-dependencies)).

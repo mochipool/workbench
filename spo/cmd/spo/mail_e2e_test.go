@@ -16,6 +16,9 @@ import (
 //
 // spec: SPO-Xmail-IF-021, SPO-Xmail-IF-022, SPO-Xmail-INV-003, SPO-Xmail-OUT-001, SPO-Xparty-PRE-007
 func TestSessionAndServeTwoOwnerRegistrationEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a whole journey of two operators, from their first command to the last")
+	}
 	derpRegion = integration.RunDERPAndSTUN(t, func(string, ...any) {}, "127.0.0.1").Regions[1]
 	if derpRegion == nil {
 		t.Fatal("no DERP region")

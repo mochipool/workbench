@@ -272,6 +272,9 @@ func TestMigrationWarnsThatColdKeysHaveNoRecoveryPathUntilARekey(t *testing.T) {
 //
 // spec: SPO-Xcustody-PR-005
 func TestMigrateRemoveCopiesNeedsTheColdKeyToBeReadAgain(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: the committed old workspace unlocks at the real cost of its key derivation")
+	}
 	const pass = "legacy fixture passphrase"
 	src, err := os.ReadFile(filepath.Join("..", "..", "internal", "adapters", "sqlitestore", "testdata", "legacy-v2", "store.db"))
 	if err != nil {

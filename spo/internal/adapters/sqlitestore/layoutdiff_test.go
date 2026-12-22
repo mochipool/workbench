@@ -697,6 +697,9 @@ func TestDifferentialALeftMarkedColdRecordIsRefusedUntilItIsReestablished(t *tes
 //
 // spec: SPO-Xlayout-INV-026, SPO-Xlayout-INV-015, SPO-Xlayout-MODE-008
 func TestDifferentialMigratedWorkspaces(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: the committed old workspaces unlock at the real cost of their key derivation")
+	}
 	for _, tc := range []struct {
 		name    string
 		path    func(t *testing.T) string
