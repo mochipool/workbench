@@ -419,5 +419,5 @@ func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 		_ = b.Store.Update(ctx, func(w ports.NamedWriter) error { return w.Delete(pending) })
 		return Result{}, err
 	}
-	return Result{Result: res, PolicyID: idHex, Record: record, Expiry: expiry, Limited: limited, RecordPending: true}, nil
+	return Result{Result: res, PolicyID: idHex, Minted: in.Summary.Minted, Record: record, Expiry: expiry, Limited: limited, RecordPending: true}, nil
 }

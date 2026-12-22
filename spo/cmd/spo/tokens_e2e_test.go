@@ -156,7 +156,11 @@ func TestConfirmationsShowWhatTheRegistrySaysOfATokenAsItsClaim(t *testing.T) {
 		}
 	}
 	lightToml(t, q)
+	k.assets = "" // the snapshot in the transfer file holds no token
 	term := &fakeTerm{lines: []string{"n"}, rows: 200}
 	out, _ = withPassTerm(t, q, testPass, term, "offline", "execute")
+	if len(term.asked) == 0 {
+		t.Fatalf("not asked:\n%s", out)
+	}
 	mustHave(t, out, "Tokens in this transaction", "mint     9 ", "amounts are raw units", "no working token-registry server")
 }
