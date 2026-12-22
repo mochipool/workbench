@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	stk "github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -135,3 +136,56 @@ func corroboratePool(ctx context.Context, primary ports.PoolStateReader, second 
 }
 
 func describePool(r chain.Reading[chain.PoolState]) string { return chain.DescribePool(r) }
+
+// poolRegistered checks that a pool is registered, with the rule of corroboratePool.
+// allow goes on when nobody can say, and unchecked names what was not checked.
+func poolRegistered(ctx context.Context, primary, second ports.PoolStateReader, policy SourcePolicy, onSingle ports.SingleSourceHook, pool chain.PoolID, allow bool) (sources []chain.Source, single bool, unchecked []string, err error) {
+	if primary == nil {
+		if !allow {
+			return nil, false, nil, fmt.Errorf("the pool registration: %w", ErrNoChainReader)
+		}
+		return nil, false, []string{"the pool registration was not checked: no chain reader in this mode"}, nil
+	}
+	rd, err := primary.PoolState(ctx, pool)
+	if err != nil {
+		return nil, false, nil, fmt.Errorf("the pool state from %s: %w", primary.Source(), err)
+	}
+	switch {
+	case rd.IsUnknown() && !allow:
+		return nil, false, nil, fmt.Errorf("%w: the pool state from %s: %s", ErrUnverified, primary.Source(), rd.Why())
+	case rd.IsUnknown():
+		return nil, false, []string{"the pool registration was not checked: " + rd.Why()}, nil
+	case rd.IsNone():
+		return nil, false, nil, fmt.Errorf("%w: %s", ErrPoolNotRegistered, pool.Bech32())
+	}
+	sources, single, err = corroboratePool(ctx, primary, second, policy, onSingle, pool, rd)
+	return sources, single, nil, err
+}
+
+// drepRegistered checks that the target of a vote delegation is a registered DRep;
+// always-abstain and always-no-confidence need no check.
+func drepRegistered(ctx context.Context, dreps ports.DRepStateReader, target stk.DRep, allow bool) (sources []chain.Source, unchecked []string, err error) {
+	id, ok := target.ChainID()
+	if !ok {
+		return nil, nil, nil
+	}
+	if dreps == nil {
+		if !allow {
+			return nil, nil, fmt.Errorf("the DRep registration: %w", ErrNoChainReader)
+		}
+		return nil, []string{"the DRep registration was not checked: no chain reader in this mode"}, nil
+	}
+	rd, err := dreps.DRepState(ctx, id)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the DRep state from %s: %w", dreps.Source(), err)
+	}
+	switch {
+	case rd.IsUnknown() && !allow:
+		return nil, nil, fmt.Errorf("%w: the DRep state from %s: %s", ErrUnverified, dreps.Source(), rd.Why())
+	case rd.IsUnknown():
+		return nil, []string{"the DRep registration was not checked: " + rd.Why()}, nil
+	case rd.IsNone():
+		return nil, nil, fmt.Errorf("%w: %s", ErrDRepNotRegistered, target)
+	}
+	return []chain.Source{dreps.Source()}, nil, nil
+}
