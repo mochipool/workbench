@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
@@ -29,6 +30,10 @@ type TipTimeReader interface {
 	ChainSource
 	TipTime(ctx context.Context) (time.Time, error)
 }
+
+// ErrNotSynced: the node or the provider has not caught up with the chain, so what
+// it says of the state is not used (SPO-Ptx-MODE-002, SPO-04e-PRE-002).
+var ErrNotSynced = errors.New("the node or the provider is not synced with the chain")
 
 // SyncChecker reports whether the provider has caught up with the chain.
 type SyncChecker interface {

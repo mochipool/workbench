@@ -237,12 +237,12 @@ type PeerMove interface {
 }
 
 // ErrReplay: the message id was already accepted (SPO-Xparty-INV-007).
-var ErrReplay = errors.New("message id already accepted")
+var ErrReplay = party.ErrReplay
 
 // ErrReplayFull: the sender already has as many live replay entries as it may
 // (party.MaxReplayPerSender), or the log is full; the message is refused
 // rather than accepted unrecorded. Only that sender is refused.
-var ErrReplayFull = errors.New("replay log is full for that sender")
+var ErrReplayFull = party.ErrReplayFull
 
 // ReplayLog is the replay log of SPO-Xparty-INV-007. Record takes the Writer
 // of the store transaction that applies the message's effect, so the id and

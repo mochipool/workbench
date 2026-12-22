@@ -13,14 +13,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/chainguard"
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/config"
 	"github.com/mochipool/workbench/spo/internal/adapters/httpfetch"
 	"github.com/mochipool/workbench/spo/internal/adapters/native/n2c"
-	"github.com/mochipool/workbench/spo/internal/app/query"
-	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/adapters/systemclock"
 )
 
 // This file wires the node-to-client provider (the "node" kind, adapter n2c,
@@ -83,186 +81,6 @@ func newNode(env *cli.Env, o cli.WireOptions, errw io.Writer) (*n2c.Client, erro
 	return c, nil
 }
 
-// syncGate makes the node's state reads refuse an unsynced node, as every
-// transaction and query script of upstream's online mode does (SPO-Ptx-MODE-002:
-// "refuses unless the node reports fully synced"). The gate asks the node's
-// own sync check (the Sync capability) once per command; a synced answer is
-// remembered, a refusal is not.
-type syncGate struct {
-	sync ports.SyncChecker
-	mu   sync.Mutex
-	ok   bool
-}
-
-func (g *syncGate) check(ctx context.Context) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.ok {
-		return nil
-	}
-	ok, err := g.sync.Synced(ctx)
-	if err != nil {
-		return fmt.Errorf("the sync state from %s: %w", g.sync.Source(), err)
-	}
-	if !ok {
-		return fmt.Errorf("%w: %s", query.ErrNotSynced, g.sync.Source())
-	}
-	g.ok = true
-	return nil
-}
-
-// gatedNode is the node client whose state reads (UTxOs, accounts, pools,
-// DReps, the opcert counter, governance state) first pass the sync gate. The
-// tip, the sync check itself, the parameters, the genesis and the submission
-// are not gated: they are not state a decision rests on, or they are the check.
-//
-// The client is a named field, not an embedded one: an embedded client would
-// promote every reader it has, so a method the gate forgot would be reachable
-// through the field's interface, or through a type assertion on it. Only the
-// methods written below exist on the type.
-type gatedNode struct {
-	c    *n2c.Client
-	gate *syncGate
-}
-
-func (g gatedNode) Source() chain.Source { return g.c.Source() }
-
-// OpCertCounterEnforced says the counter is the node's (ports.OpCertCounterEnforcer).
-func (g gatedNode) OpCertCounterEnforced() bool { return g.c.OpCertCounterEnforced() }
-
-// Epoch is the current epoch number: like the tip, not state a decision rests on.
-func (g gatedNode) Epoch(ctx context.Context) (uint64, error) { return g.c.Epoch(ctx) }
-
-// The narrow views of the ungated reads. Each exposes the methods of one port
-// and nothing else, by composition, so the field that holds it cannot be
-// asserted to a state reader and read around the gate.
-type (
-	nodeTip     struct{ c *n2c.Client }
-	nodeSync    struct{ c *n2c.Client }
-	nodeParams  struct{ c *n2c.Client }
-	nodeSubmit  struct{ c *n2c.Client }
-	nodeGenesis struct{ c *n2c.Client }
-)
-
-func (v nodeTip) Source() chain.Source                       { return v.c.Source() }
-func (v nodeTip) Tip(ctx context.Context) (chain.Tip, error) { return v.c.Tip(ctx) }
-func (v nodeSync) Source() chain.Source                      { return v.c.Source() }
-func (v nodeSync) Synced(ctx context.Context) (bool, error)  { return v.c.Synced(ctx) }
-func (v nodeParams) Source() chain.Source                    { return v.c.Source() }
-func (v nodeParams) ProtocolParameters(ctx context.Context) (chain.ProtocolParameters, error) {
-	return v.c.ProtocolParameters(ctx)
-}
-func (v nodeSubmit) Source() chain.Source { return v.c.Source() }
-func (v nodeSubmit) Submit(ctx context.Context, tx []byte) (chain.TxID, error) {
-	return v.c.Submit(ctx, tx)
-}
-func (v nodeGenesis) Genesis(ctx context.Context) (chain.Genesis, error) { return v.c.Genesis(ctx) }
-
-func (g gatedNode) Utxos(ctx context.Context, a chain.Address) ([]chain.Utxo, error) {
-	if err := g.gate.check(ctx); err != nil {
-		return nil, err
-	}
-	return g.c.Utxos(ctx, a)
-}
-
-func (g gatedNode) ResolveUtxos(ctx context.Context, refs []chain.OutRef) (map[chain.OutRef]chain.Reading[chain.ResolvedUtxo], error) {
-	if err := g.gate.check(ctx); err != nil {
-		return nil, err
-	}
-	return g.c.ResolveUtxos(ctx, refs)
-}
-
-func (g gatedNode) RewardAccount(ctx context.Context, s chain.StakeAddress) (chain.Reading[chain.RewardAccount], error) {
-	if err := g.gate.check(ctx); err != nil {
-		return chain.Reading[chain.RewardAccount]{}, err
-	}
-	return g.c.RewardAccount(ctx, s)
-}
-
-func (g gatedNode) OpCertCounter(ctx context.Context, p chain.PoolID) (chain.Reading[uint64], error) {
-	if err := g.gate.check(ctx); err != nil {
-		return chain.Reading[uint64]{}, err
-	}
-	return g.c.OpCertCounter(ctx, p)
-}
-
-func (g gatedNode) PoolState(ctx context.Context, p chain.PoolID) (chain.Reading[chain.PoolState], error) {
-	if err := g.gate.check(ctx); err != nil {
-		return chain.Reading[chain.PoolState]{}, err
-	}
-	return g.c.PoolState(ctx, p)
-}
-
-func (g gatedNode) PoolInfo(ctx context.Context, p chain.PoolID) (chain.Reading[chain.PoolInfo], error) {
-	if err := g.gate.check(ctx); err != nil {
-		return chain.Reading[chain.PoolInfo]{}, err
-	}
-	return g.c.PoolInfo(ctx, p)
-}
-
-func (g gatedNode) DRepState(ctx context.Context, id chain.DRepID) (chain.Reading[chain.DRepState], error) {
-	if err := g.gate.check(ctx); err != nil {
-		return chain.Reading[chain.DRepState]{}, err
-	}
-	return g.c.DRepState(ctx, id)
-}
-
-func (g gatedNode) GovActions(ctx context.Context, id *governance.ActionID) (chain.Reading[[]governance.ActionState], error) {
-	if err := g.gate.check(ctx); err != nil {
-		return chain.Reading[[]governance.ActionState]{}, err
-	}
-	return g.c.GovActions(ctx, id)
-}
-
-func (g gatedNode) CommitteeMember(ctx context.Context, cold governance.Credential) (chain.Reading[governance.CommitteeMember], error) {
-	if err := g.gate.check(ctx); err != nil {
-		return chain.Reading[governance.CommitteeMember]{}, err
-	}
-	return g.c.CommitteeMember(ctx, cold)
-}
-
-func (g gatedNode) CommitteeMemberByHot(ctx context.Context, hot governance.Credential) (chain.Reading[governance.CommitteeMember], error) {
-	if err := g.gate.check(ctx); err != nil {
-		return chain.Reading[governance.CommitteeMember]{}, err
-	}
-	return g.c.CommitteeMemberByHot(ctx, hot)
-}
-
-func (g gatedNode) Constitution(ctx context.Context) (chain.Reading[governance.Constitution], error) {
-	if err := g.gate.check(ctx); err != nil {
-		return chain.Reading[governance.Constitution]{}, err
-	}
-	return g.c.Constitution(ctx)
-}
-
-func (g gatedNode) LastEnacted(ctx context.Context, p governance.Purpose) (chain.Reading[governance.ActionID], error) {
-	if err := g.gate.check(ctx); err != nil {
-		return chain.Reading[governance.ActionID]{}, err
-	}
-	return g.c.LastEnacted(ctx, p)
-}
-
-func (g gatedNode) DRepDistribution(ctx context.Context) (chain.Reading[governance.DRepDistribution], error) {
-	if err := g.gate.check(ctx); err != nil {
-		return chain.Reading[governance.DRepDistribution]{}, err
-	}
-	return g.c.DRepDistribution(ctx)
-}
-
-func (g gatedNode) PoolDistribution(ctx context.Context) (chain.Reading[[]governance.PoolStake], error) {
-	if err := g.gate.check(ctx); err != nil {
-		return chain.Reading[[]governance.PoolStake]{}, err
-	}
-	return g.c.PoolDistribution(ctx)
-}
-
-func (g gatedNode) CommitteeComposition(ctx context.Context) (chain.Reading[governance.CommitteeComposition], error) {
-	if err := g.gate.check(ctx); err != nil {
-		return chain.Reading[governance.CommitteeComposition]{}, err
-	}
-	return g.c.CommitteeComposition(ctx)
-}
-
 // nodeAddOn is how a web provider may be asked about what the node cannot
 // answer: it needs a section and a place in [provider] order.
 const nodeAddOn = "; a web provider that has it can be allowed: configure it (spo provider set koios) and name it in the order (spo provider order node koios)"
@@ -309,7 +127,7 @@ func wireChain(env *cli.Env, o cli.WireOptions, errw io.Writer) error {
 	if err := wireChainProviders(env, o, errw); err != nil {
 		return err
 	}
-	freshenSources(env, time.Now)
+	freshenSources(env, systemclock.Clock{})
 	if err := wireTxWatchers(env, o, errw); err != nil {
 		return err
 	}
@@ -349,7 +167,7 @@ func addNodeSecond(env *cli.Env, o cli.WireOptions, errw io.Writer) error {
 	}
 	// The node as a second source passes the same sync gate as the node as
 	// the answering provider: an unsynced node's "agreement" is not one.
-	g := gatedNode{c: n, gate: &syncGate{sync: n}}
+	g := chainguard.Gate(n)
 	env.CrossCheck, env.PoolCross, env.DRepCross, env.OpCertCross = g, g, g, g
 	env.PoolInfoCross = g
 	return env.CheckIndependentSources()
@@ -365,14 +183,14 @@ func wireNodeFirst(env *cli.Env, o cli.WireOptions, cfg config.Config, errw io.W
 	if err != nil {
 		return err
 	}
-	g := gatedNode{c: n, gate: &syncGate{sync: n}}
-	env.Tip, env.Sync, env.Params, env.Submitter = nodeTip{n}, nodeSync{n}, nodeParams{n}, nodeSubmit{n}
+	g := chainguard.Gate(n)
+	env.Tip, env.Sync, env.Params, env.Submitter = chainguard.Tip(n), chainguard.Sync(n), chainguard.Params(n), chainguard.Submitter(n)
 	env.OpCertCounters = g
 	env.Utxos, env.OwnUtxos = g, g
 	env.Rewards, env.Pools, env.DReps = g, g, g
 	env.PoolInfos = g
 	if env.Genesis == nil {
-		env.Genesis = nodeGenesis{n}
+		env.Genesis = chainguard.Genesis(n)
 	}
 	env.AnchorFetcher = httpfetch.Fetcher{Limit: anchorLimit}
 	env.Metadata = metadataFetcher

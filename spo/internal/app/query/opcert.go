@@ -19,7 +19,7 @@ var (
 	// which is how offline mode shows here (SPO-04e-PRE-001).
 	ErrNoChain = errors.New("this check needs access to the chain: use the online or the light mode, not the offline mode")
 	// ErrNotSynced: the provider has not caught up (SPO-04e-PRE-002).
-	ErrNotSynced = errors.New("the node or the provider is not synced with the chain")
+	ErrNotSynced = ports.ErrNotSynced
 	// ErrNoOpCert: the pool has no operational certificate stored.
 	ErrNoOpCert = errors.New("the pool has no operational certificate (.node-NNN.opcert); create one with the KES key and certificate commands")
 	// ErrPoolUnresolved: the reference names no pool id (SPO-04e-IF-005).

@@ -81,7 +81,7 @@ type Input struct {
 	// verified raw snapshot. It is called once, after every check that needs no
 	// secret has passed.
 	Unlock func(ctx context.Context) (Material, error)
-	Now    func() time.Time
+	Clock  ports.Clock
 	// AdoptLayout is the operator's statement that an existing layout this machine
 	// has no pin for is trusted.
 	AdoptLayout bool
@@ -236,8 +236,8 @@ func Run(ctx context.Context, in Input) (res Result, err error) {
 	if len(in.WorkspaceID) != layout.EpochSize {
 		return res, errors.New("layoutexport: the workspace id is not 16 bytes")
 	}
-	if in.Now == nil {
-		in.Now = time.Now
+	if in.Clock == nil {
+		return res, errors.New("layoutexport: no clock was given")
 	}
 	lock, err := in.Dir.Locker.Lock(ctx)
 	if err != nil {
@@ -964,7 +964,7 @@ func (e *exporter) completable(h *headInfo, why error) bool {
 		return false
 	}
 	t := h.head.Time
-	return !t.Before(c[0].head.Time) && !t.After(e.in.Now().Add(clockTolerance))
+	return !t.Before(c[0].head.Time) && !t.After(e.in.Clock.Now().Add(clockTolerance))
 }
 
 // checkHistory checks every head of the chain against the workspace: audit
@@ -1038,7 +1038,7 @@ func (e *exporter) writeHead(ctx context.Context, so layout.SlotsObject, seq uin
 	h := layout.Head{
 		Workspace: e.in.WorkspaceID, Sequence: seq, Previous: prev, Manifest: manifest, Slots: slots,
 		AuditSeq: auditSeq, AuditMAC: auditMAC, RecoveryKey: so.Meta.RecoveryPubHash, Epoch: e.m.Snapshot.Meta.KeyEpoch,
-		Time: e.in.Now().UTC().Truncate(time.Second),
+		Time: e.in.Clock.Now().UTC().Truncate(time.Second),
 	}
 	if e.m.Signing != nil {
 		h.CheckpointKey = e.m.Signing.Record.Hash()

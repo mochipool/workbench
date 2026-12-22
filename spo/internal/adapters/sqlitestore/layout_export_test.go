@@ -36,7 +36,7 @@ func exportFixture(t *testing.T, f snapFix) (*layoutdir.Dir, string, layoutexpor
 	res, err := layoutexport.Run(context.Background(), layoutexport.Input{
 		Dir:         layoutexport.Dir{Writer: d, Reader: d, Lister: d, Locker: d, Pins: d},
 		WorkspaceID: ref.Meta.WorkspaceID,
-		Now:         func() time.Time { return time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC) },
+		Clock:       ports.ClockFunc(func() time.Time { return time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC) }),
 		Unlock: func(ctx context.Context) (layoutexport.Material, error) {
 			m, err := TakeExport(ctx, f.path, f.cred())
 			if err != nil {
@@ -265,7 +265,7 @@ func TestExportOfEveryFixtureFamilyWithTheRealStore(t *testing.T) {
 			// a second run: nothing is put, no head, the pin does not move
 			before := readTree(t, root)
 			res2, err := layoutexport.Run(context.Background(), layoutexport.Input{
-				Dir: layoutexport.Dir{Writer: d, Reader: d, Lister: d, Locker: d, Pins: d}, WorkspaceID: ws,
+				Dir: layoutexport.Dir{Writer: d, Reader: d, Lister: d, Locker: d, Pins: d}, WorkspaceID: ws, Clock: ports.ClockFunc(time.Now),
 				Unlock: func(ctx context.Context) (layoutexport.Material, error) {
 					s.Close() // the store handle of this test holds the file
 					m, err := TakeExport(ctx, f.path, f.cred())

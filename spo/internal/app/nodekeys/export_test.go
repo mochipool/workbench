@@ -9,6 +9,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 
@@ -155,7 +156,7 @@ func (r *rig) build() {
 
 func (r *rig) uc() nodekeys.Export {
 	return nodekeys.Export{
-		Store: r.st, Vault: r.st, Derive: native.HotKeyDeriver{}, Sealer: nodeage.Sealer{}, Auditor: r.audit,
+		Store: r.st, Vault: r.st, Derive: native.HotKeyDeriver{}, Sealer: nodeage.Sealer{}, Auditor: r.audit, Clock: ports.ClockFunc(time.Now),
 		History: func(_ context.Context, id identity.Ref) (custody.RoleHistory, bool, error) {
 			if r.histErr != nil {
 				return custody.RoleHistory{}, false, r.histErr

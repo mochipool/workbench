@@ -94,7 +94,7 @@ type Result struct {
 type Waiter struct {
 	Watchers []ports.TxWatcher
 	Sleep    func(ctx context.Context, d time.Duration) error
-	Now      func() time.Time
+	Clock    ports.Clock
 	// Interval is the first pause between polls and MaxInterval the longest;
 	// each pause is 1.5 times the one before. Zero values are 5s and 30s.
 	Interval, MaxInterval time.Duration
@@ -152,8 +152,8 @@ func (w Waiter) Wait(ctx context.Context, r Request) (Result, error) {
 	if len(w.Watchers) == 0 {
 		return Result{}, ErrNoProvider
 	}
-	if w.Sleep == nil || w.Now == nil {
-		return Result{}, errors.New("txconfirm: a Waiter needs Sleep and Now")
+	if w.Sleep == nil || w.Clock == nil {
+		return Result{}, errors.New("txconfirm: a Waiter needs Sleep and Clock")
 	}
 	depth := r.Depth
 	if depth == 0 {
@@ -170,14 +170,14 @@ func (w Waiter) Wait(ctx context.Context, r Request) (Result, error) {
 	if slack == 0 {
 		slack = DefaultExpirySlack
 	}
-	start := w.Now()
+	start := w.Clock.Now()
 	res := Result{ValidUntil: r.ValidUntil, Depth: depth}
 	usable := false
 	expiredRun := 0
 	for {
 		pollCtx, cancel := ctx, context.CancelFunc(func() {})
 		if w.PollBudget > 0 && r.Timeout > 0 {
-			left := r.Timeout - w.Now().Sub(start)
+			left := r.Timeout - w.Clock.Now().Sub(start)
 			if left < 0 {
 				left = 0
 			}
@@ -186,7 +186,7 @@ func (w Waiter) Wait(ctx context.Context, r Request) (Result, error) {
 		answers, tips, err := w.poll(ctx, pollCtx, r)
 		cancel()
 		res.Polls++
-		res.Elapsed = w.Now().Sub(start)
+		res.Elapsed = w.Clock.Now().Sub(start)
 		if err != nil || ctx.Err() != nil {
 			res.Outcome = OutcomeCancelled
 			return res, nil
@@ -238,7 +238,7 @@ func (w Waiter) Wait(ctx context.Context, r Request) (Result, error) {
 		}
 		if err := w.Sleep(ctx, pause); err != nil {
 			res.Outcome = OutcomeCancelled
-			res.Elapsed = w.Now().Sub(start)
+			res.Elapsed = w.Clock.Now().Sub(start)
 			return res, nil
 		}
 		if interval = interval * 3 / 2; interval > max {

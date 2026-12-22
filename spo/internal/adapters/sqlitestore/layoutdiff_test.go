@@ -217,7 +217,7 @@ func (w *dtrack) export(root string) layoutexport.Result {
 	res, err := layoutexport.Run(ctx, layoutexport.Input{
 		Dir:         layoutexport.Dir{Writer: d, Reader: d, Lister: d, Locker: d, Pins: d},
 		WorkspaceID: ref.Meta.WorkspaceID,
-		Now:         func() time.Time { return time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC) },
+		Clock:       ports.ClockFunc(func() time.Time { return time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC) }),
 		Unlock: func(ctx context.Context) (layoutexport.Material, error) {
 			m, err := TakeExport(ctx, w.path, w.cred())
 			if err != nil {
@@ -654,7 +654,7 @@ func TestDifferentialALeftMarkedColdRecordIsRefusedUntilItIsReestablished(t *tes
 	must(t, err)
 	_, err = layoutexport.Run(ctx, layoutexport.Input{
 		Dir: layoutexport.Dir{Writer: d, Reader: d, Lister: d, Locker: d, Pins: d}, WorkspaceID: make([]byte, 16),
-		Now: func() time.Time { return time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC) },
+		Clock: ports.ClockFunc(func() time.Time { return time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC) }),
 		Unlock: func(ctx context.Context) (layoutexport.Material, error) {
 			m, err := TakeExport(ctx, w.path, w.cred())
 			if err != nil {

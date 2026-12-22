@@ -126,17 +126,13 @@ func (a *app) sleeper() func(context.Context, time.Duration) error {
 	}
 }
 
-func (a *app) clock() func() time.Time {
+// clock is the clock of the use cases a command runs without an Env.
+func (a *app) clock() ports.Clock {
 	if a.d.Now != nil {
-		return a.d.Now
+		return ports.ClockFunc(a.d.Now)
 	}
-	return time.Now
+	return ports.ClockFunc(time.Now)
 }
-
-// clockFunc is a function as the clock a use case asks.
-type clockFunc func() time.Time
-
-func (f clockFunc) Now() time.Time { return f() }
 
 // waitMargin is how far past --wait-timeout a wait may run: the requests of
 // every poll end by the time that is left plus this (SPO-Xconfirm-INV-004).
@@ -241,7 +237,7 @@ func (a *app) waitOne(ctx context.Context, env *Env, f *chainFlags, s submittedT
 		fmt.Fprintln(w, "Its validity bound is not known here, so it cannot be called expired.")
 	}
 	last := ""
-	waiter := txconfirm.Waiter{Watchers: env.TxWatchers, Sleep: a.sleeper(), Now: a.clock(), PollBudget: waitMargin,
+	waiter := txconfirm.Waiter{Watchers: env.TxWatchers, Sleep: a.sleeper(), Clock: a.clock(), PollBudget: waitMargin,
 		OnPoll: func(_ int, v chain.Verdict, answers []chain.ProviderAnswer) {
 			if line := answerLines(answers); line != last {
 				last = line

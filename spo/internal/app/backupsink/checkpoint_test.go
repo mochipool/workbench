@@ -42,7 +42,7 @@ func newCkRig(t *testing.T, kind ports.SinkKind, policy string) *ckRig {
 	}
 	rec := checkpoint.KeyRecord{Key: sshsig.Key{Q: en.PublicKey, Application: checkpoint.Application}, CredentialID: en.CredentialID, Enrolled: time.Now().UTC().Truncate(time.Second)}
 	c := &ckRig{rig: r, sk: sk, record: rec, clock: time.Date(2026, 11, 18, 9, 0, 0, 0, time.UTC)}
-	c.sign = Signing{Record: rec, Source: sk, Device: skDev, PIN: pinFn(skPIN), Now: func() time.Time { return c.clock }}
+	c.sign = Signing{Record: rec, Source: sk, Device: skDev, PIN: pinFn(skPIN), Clock: ports.ClockFunc(func() time.Time { return c.clock })}
 	r.cp = &CheckpointPush{Writer: r.sink, Reader: r.sink, Signing: c.sign}
 	return c
 }
@@ -65,7 +65,7 @@ func (c *ckRig) latest(pin checkpoint.LongPin) (LatestResult, []string, error) {
 func (c *ckRig) latestBelow(pin checkpoint.LongPin, below *uint64) (LatestResult, []string, error) {
 	c.restored = nil
 	var notes []string
-	in := LatestInput{
+	in := LatestInput{Clock: ports.ClockFunc(time.Now),
 		Reader: c.sink, Ranger: c.ranger(), Lister: c.sink, Scratch: c.scratch, Pin: pin,
 		Inspect: inspectFake,
 		Facts: func(path string) (Facts, error) {
@@ -436,7 +436,7 @@ func TestTheSlotTableOfTheFileMustMatchTheStatement(t *testing.T) {
 		t.Fatal(err)
 	}
 	var notes []string
-	_, err := FetchLatest(context.Background(), LatestInput{
+	_, err := FetchLatest(context.Background(), LatestInput{Clock: ports.ClockFunc(time.Now),
 		Reader: c.sink, Ranger: c.ranger(), Lister: c.sink, Scratch: c.scratch, Pin: c.longPin(), Inspect: inspectFake,
 		Facts: func(path string) (Facts, error) {
 			id, h, err := inspectFake(path)

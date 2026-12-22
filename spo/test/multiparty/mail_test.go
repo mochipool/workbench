@@ -18,6 +18,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof/walletprooftest"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/porttest"
 	"github.com/mochipool/workbench/spo/test/fakelink"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
@@ -44,7 +45,7 @@ func deskOf(ws *partyrig.Workspace, signer multisig.Signer) multisig.Desk {
 func join(t *testing.T, hub *fakelink.Hub, ws, other *partyrig.Workspace, name string, handle multisig.Handler) *device {
 	t.Helper()
 	d := &device{t: t, ws: ws, link: hub.Link(ws.Identity.Fingerprint, map[string]party.Fingerprint{name: other.Identity.Fingerprint})}
-	s := &session.Session{Link: d.link, Outbox: ws.Outbox(), Handle: handle, Clock: ws.Clock, Poll: 10 * time.Millisecond,
+	s := &session.Session{Link: d.link, Outbox: ws.Outbox(), Handle: handle, Clock: ws.Clock, Timers: porttest.RealTimers{}, Poll: 10 * time.Millisecond,
 		Retry: func(int) time.Duration { return 20 * time.Millisecond },
 		Event: func(e session.Event) { d.mu.Lock(); d.evs = append(d.evs, e); d.mu.Unlock() }}
 	run, cancel := context.WithCancel(ctx)

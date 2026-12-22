@@ -90,7 +90,7 @@ type Turns interface {
 	Watch(ctx context.Context) error
 }
 
-// Session is one run of the link. Link, Outbox, Handle and Clock are required.
+// Session is one run of the link. Link, Outbox, Handle, Clock and Timers are required.
 type Session struct {
 	Link   peerport.Link
 	Outbox appmail.Outbox
@@ -98,6 +98,8 @@ type Session struct {
 	// (multisig.Desk.Handle). An error means that nothing was committed.
 	Handle appmail.Handler
 	Clock  ports.Clock
+	// Timers measures every wait; Clock is the time a record gets.
+	Timers ports.Timers
 	// Keeper may be nil: then nothing is held or given to a holder.
 	Keeper Keeper
 	// Turns is nil for a workspace on this computer: a commit there is the whole of
@@ -158,11 +160,11 @@ func (s *Session) emit(e Event) {
 func (s *Session) fault(err error) {
 	s.mu.Lock()
 	last, seen := s.faults[err.Error()]
-	if !seen || time.Since(last) >= faultEvery {
+	if !seen || s.Timers.Mono().Sub(last) >= faultEvery {
 		if len(s.faults) > 100 {
 			clear(s.faults)
 		}
-		s.faults[err.Error()] = time.Now()
+		s.faults[err.Error()] = s.Timers.Mono()
 		seen = false
 	}
 	s.mu.Unlock()
@@ -184,6 +186,9 @@ func (s *Session) wake() {
 //
 // spec: SPO-Xmail-IF-003, SPO-Xmail-INV-003
 func (s *Session) Run(ctx context.Context) error {
+	if s.Clock == nil || s.Timers == nil {
+		return errors.New("session: no clock was given")
+	}
 	if s.Poll == 0 {
 		s.Poll = 3 * time.Second
 	}
@@ -191,7 +196,7 @@ func (s *Session) Run(ctx context.Context) error {
 		s.Retry = mail.RetryAfter
 	}
 	s.peers, s.kick, s.told, s.faults = map[party.Fingerprint]*peerState{}, make(chan struct{}, 1), map[string]bool{}, map[string]time.Time{}
-	s.begun, s.start = s.Clock.Now(), time.Now()
+	s.begun, s.start = s.Clock.Now(), s.Timers.Mono()
 	if s.HoldAfter == 0 {
 		s.HoldAfter = mail.HoldAfter
 	}
@@ -258,7 +263,7 @@ func (s *Session) see(ctx context.Context, p peerport.Presence) {
 			continue
 		}
 		if st.session != 0 {
-			st.last, st.gone = now, time.Now()
+			st.last, st.gone = now, s.Timers.Mono()
 			if session == 0 {
 				evs = append(evs, Event{Kind: Offline, Peer: x.Party})
 			}
@@ -274,7 +279,7 @@ func (s *Session) see(ctx context.Context, p peerport.Presence) {
 	for fp, st := range s.peers {
 		if !seen[fp] { // revoked, or replaced by a rotation
 			if st.session != 0 {
-				st.session, st.last, st.gone = 0, now, time.Now()
+				st.session, st.last, st.gone = 0, now, s.Timers.Mono()
 				evs = append(evs, Event{Kind: Offline, Peer: fp})
 			}
 			if !st.busy {
@@ -397,7 +402,7 @@ func (s *Session) receive(ctx context.Context) error {
 }
 
 func (s *Session) take(ctx context.Context, d peerport.Delivery) {
-	if first, wait := s.quota.over(d.From, time.Now()); wait {
+	if first, wait := s.quota.over(d.From, s.Timers.Mono()); wait {
 		_ = d.Decline() // unread: the sender's device keeps it and offers it again
 		if first {
 			s.emit(Event{Kind: TooMany, Peer: d.From})
@@ -419,7 +424,7 @@ func (s *Session) take(ctx context.Context, d peerport.Delivery) {
 	} else {
 		_ = d.Ack()
 	}
-	s.quota.took(d.From, idle(h), time.Now())
+	s.quota.took(d.From, idle(h), s.Timers.Mono())
 	s.emit(Event{Kind: Received, Peer: d.From, Handled: h})
 	s.wake() // it may have queued an answer
 }
@@ -456,7 +461,7 @@ func (s *Session) send(ctx context.Context, to party.Fingerprint, envelope []byt
 // ---- what waits ------------------------------------------------------------------
 
 func (s *Session) drain(ctx context.Context, wg *sync.WaitGroup) error {
-	t := time.NewTicker(s.Poll)
+	t := s.Timers.NewTicker(s.Poll)
 	defer t.Stop()
 	for {
 		if err := s.round(ctx, wg); err != nil && ctx.Err() == nil {
@@ -464,7 +469,7 @@ func (s *Session) drain(ctx context.Context, wg *sync.WaitGroup) error {
 		}
 		select {
 		case <-s.kick:
-		case <-t.C:
+		case <-t.C():
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -515,7 +520,7 @@ func (s *Session) round(ctx context.Context, wg *sync.WaitGroup) error {
 	defer s.mu.Unlock()
 	for fp, items := range mine {
 		st := s.peers[fp]
-		if st == nil || st.session == 0 || st.busy || time.Now().Before(st.next) || ctx.Err() != nil {
+		if st == nil || st.session == 0 || st.busy || s.Timers.Mono().Before(st.next) || ctx.Err() != nil {
 			continue
 		}
 		st.busy = true
@@ -531,7 +536,7 @@ func (s *Session) round(ctx context.Context, wg *sync.WaitGroup) error {
 				st.fails = 0
 			case st.session == session: // else a new connection already cleared it
 				st.fails++
-				st.next = time.Now().Add(s.Retry(st.fails))
+				st.next = s.Timers.Mono().Add(s.Retry(st.fails))
 			}
 			s.mu.Unlock()
 		}(st.session)
@@ -570,7 +575,7 @@ func (s *Session) away(fp party.Fingerprint) bool {
 			since = st.gone
 		}
 	}
-	return time.Since(since) >= s.HoldAfter
+	return s.Timers.Mono().Sub(since) >= s.HoldAfter
 }
 
 // hold does what is to be done with a connected peer for a holder, one thing at a
@@ -650,7 +655,7 @@ func (s *Session) deliver(ctx context.Context, fp party.Fingerprint, session uin
 }
 
 func (s *Session) housekeeping(ctx context.Context) error {
-	keep, routes := time.NewTicker(time.Minute), time.NewTicker(routesEvery)
+	keep, routes := s.Timers.NewTicker(time.Minute), s.Timers.NewTicker(routesEvery)
 	defer keep.Stop()
 	defer routes.Stop()
 	for {
@@ -665,8 +670,8 @@ func (s *Session) housekeeping(ctx context.Context) error {
 			}
 		}
 		select {
-		case <-keep.C:
-		case <-routes.C:
+		case <-keep.C():
+		case <-routes.C():
 			s.saveRoutes(ctx, false)
 		case <-ctx.Done():
 			return ctx.Err()

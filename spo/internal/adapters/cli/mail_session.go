@@ -347,7 +347,7 @@ func (r *partyRun) session(ctx context.Context, f *signerFlags, service bool) (e
 			}
 		}
 	}()
-	s := mailsession.Session{Link: link, Outbox: r.node().Outbox(), Handle: handle, Clock: r.env.Clock, Keeper: r.node(), Turns: turns,
+	s := mailsession.Session{Link: link, Outbox: r.node().Outbox(), Handle: handle, Clock: r.env.Clock, Timers: r.env.Timers, Keeper: r.node(), Turns: turns,
 		// On a shared workspace each write in here takes a turn of its own, and what
 		// is printed is stored. The chain is read between turns, not in one.
 		Housekeep: func(ctx context.Context) error {

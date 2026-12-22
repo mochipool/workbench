@@ -426,7 +426,7 @@ func (uc GenerateTokenMetadata) generate(ctx context.Context, assetArg string) (
 	if err != nil {
 		return Generated{}, err
 	}
-	entry, err := tokenmeta.Build(ctx, subject, script, f, seq, func(ctx context.Context, msgs [][32]byte) ([]tokenmeta.Attestation, error) {
+	entry, err := tokenmeta.Build(subject, script, f, seq, func(msgs [][32]byte) ([]tokenmeta.Attestation, error) {
 		got, err := signer.SignRegistryMessages(ctx, key, msgs)
 		if err != nil {
 			return nil, fmt.Errorf("sign the registry entry: %w", err)

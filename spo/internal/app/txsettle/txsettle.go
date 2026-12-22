@@ -92,7 +92,7 @@ type Settler struct {
 	Lister   ports.SourceLister
 	Watchers []ports.TxWatcher
 	Sleep    func(ctx context.Context, d time.Duration) error
-	Now      func() time.Time
+	Clock    ports.Clock
 	// Depth is the confirmation depth that counts as confirmed (0 is 1).
 	Depth uint64
 	// DryRun decides and writes nothing.
@@ -113,7 +113,7 @@ var ErrNoLister = errors.New("this workspace cannot list its pending updates; na
 const probeTimeout = 30 * time.Second
 
 func (s Settler) waiter() txconfirm.Waiter {
-	return txconfirm.Waiter{Watchers: s.Watchers, Sleep: s.Sleep, Now: s.Now, Probe: true, PollBudget: s.PollBudget}
+	return txconfirm.Waiter{Watchers: s.Watchers, Sleep: s.Sleep, Clock: s.Clock, Probe: true, PollBudget: s.PollBudget}
 }
 
 // Check asks the providers about one transaction as a probe: at most two polls,
@@ -349,7 +349,7 @@ func (s Settler) RecordInTransferFile(ctx context.Context, bundle ports.BundleSt
 			if oc.Expired {
 				text = fmt.Sprintf("transaction %s expired: it can no longer be included", p.TxID)
 			}
-			date := s.Now().Format(time.RFC1123Z)
+			date := s.Clock.Now().Format(time.RFC1123Z)
 			err := bundle.MutateBundle(ctx, func(nb *transfer.Bundle) error {
 				_, err := nb.RecordOutcome(oc, date, text)
 				return err

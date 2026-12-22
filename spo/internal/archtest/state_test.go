@@ -22,6 +22,7 @@ func TestOnlyTheWiringKnowsWhereTheStateIs(t *testing.T) {
 	in := func(s string) string { return module + "/internal/" + s }
 	confined := map[string][]string{
 		in("adapters/objstate"):    {module + "/cmd/spo"},
+		in("adapters/location"):    {module + "/cmd/spo"},
 		in("adapters/objlease"):    {module + "/cmd/spo", in("adapters/objstate")},
 		in("adapters/objstore/s3"): {module + "/cmd/spo"},
 		in("adapters/objstore/s3client"): {in("adapters/objstore/s3"), in("adapters/objstate"), in("adapters/objlease"),
@@ -30,7 +31,7 @@ func TestOnlyTheWiringKnowsWhereTheStateIs(t *testing.T) {
 	exact := map[string][]string{
 		in("domain/wsstate"):  {"errors", "fmt", "math", "strconv", "strings"},
 		in("ports/stateport"): {"context", "errors", "io", "time", in("domain/wsstate"), in("ports/leaseport")},
-		in("app/workstate"): {"bytes", "context", "crypto/rand", "crypto/sha256", "encoding/hex", "errors", "fmt", "io", "sync", "time",
+		in("app/workstate"): {"bytes", "context", "crypto/sha256", "encoding/hex", "errors", "fmt", "io", "sync", "time",
 			in("domain/checkpoint"), in("domain/wsstate"), in("ports"), in("ports/leaseport"), in("ports/stateport")},
 	}
 	seen := map[string]bool{}

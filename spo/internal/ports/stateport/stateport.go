@@ -138,6 +138,11 @@ type Facts struct {
 	Head      Head
 }
 
+// Same reports whether two files are at the same state of one workspace.
+func (f Facts) Same(g Facts) bool {
+	return f.Workspace == g.Workspace && f.Head.Seq == g.Head.Seq && string(f.Head.MAC) == string(g.Head.MAC)
+}
+
 // SealedFiles reads and prepares sealed workspace files on this computer.
 type SealedFiles interface {
 	// Facts reads what the file says about itself. It refuses anything that is

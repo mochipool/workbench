@@ -114,7 +114,7 @@ func (stubTx) AuxOf([]byte) ([]byte, error)                   { return nil, nil 
 func (stubTx) ViewAux([]byte) (party.AuxView, error)          { return party.AuxView{}, nil }
 
 func (r *rig) settler(ws ...ports.TxWatcher) Settler {
-	return Settler{Settle: assets.Settle{Store: r.store, Clock: r.clk}, Lister: r.store, Watchers: ws, Sleep: r.clk.Sleep, Now: r.clk.Now, Depth: 1,
+	return Settler{Settle: assets.Settle{Store: r.store, Clock: r.clk}, Lister: r.store, Watchers: ws, Sleep: r.clk.Sleep, Clock: r.clk, Depth: 1,
 		TxIDs: stubTx{1000}, Viewer: stubTx{1000}}
 }
 

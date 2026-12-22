@@ -19,7 +19,6 @@ package workstate
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -70,6 +69,8 @@ type Config struct {
 	Memory  stateport.HeadMemory
 	Scratch ports.Scratch // a private directory of this process
 	Clock   leaseport.Clock
+	Timers  ports.Timers   // every wait and every age of this process
+	IDs     ports.IDSource // the ids in the names of the sealed copies
 	Device  string
 	Wait    time.Duration // DefaultWait when zero
 	// AcceptRollback is the operator's word that an older state is intended.
@@ -454,7 +455,7 @@ func (s *Session) Publish(ctx context.Context, head stateport.Head, copyTo func(
 		case <-uctx.Done():
 		}
 	}()
-	b, err := store(uctx, s.c.Place, s.c.Scratch, name, facts, s.claim)
+	b, err := store(uctx, s.c.Place, s.c.Scratch, s.c.IDs, name, facts, s.claim)
 	if err != nil {
 		if cause := context.Cause(uctx); errors.Is(cause, leaseport.ErrAuthorityLost) {
 			err = cause
@@ -484,7 +485,7 @@ func (s *Session) Publish(ctx context.Context, head stateport.Head, copyTo func(
 // store sends the sealed file name of the scratch space as a new copy. This and
 // nothing else sends bytes of a workspace, and it sends only what Facts
 // recognised as a sealed workspace that a location may hold.
-func store(ctx context.Context, p stateport.Blobs, sc ports.Scratch, name string, facts stateport.Facts, c wsstate.Claim) (wsstate.Blob, error) {
+func store(ctx context.Context, p stateport.Blobs, sc ports.Scratch, ids ports.IDSource, name string, facts stateport.Facts, c wsstate.Claim) (wsstate.Blob, error) {
 	if facts.Policy != "hardware" && facts.Policy != "strict" {
 		return wsstate.Blob{}, ErrStandardPolicy
 	}
@@ -498,8 +499,8 @@ func store(ctx context.Context, p stateport.Blobs, sc ports.Scratch, name string
 	if err != nil {
 		return wsstate.Blob{}, err
 	}
-	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
+	id, err := ids.NewID()
+	if err != nil {
 		return wsstate.Blob{}, err
 	}
 	b, err := wsstate.NewBlob(c, hex.EncodeToString(id[:]), n, hex.EncodeToString(h.Sum(nil)))
@@ -560,9 +561,9 @@ func (s *Session) Retire(ctx context.Context) error {
 }
 
 // keep renews the lease until the session closes or the lease is lost.
-func (s *Session) keep() { s.stop, s.done = renew(s.lease) }
+func (s *Session) keep() { s.stop, s.done = renew(s.c.Timers, s.lease) }
 
-func renew(l leaseport.Lease) (stop context.CancelFunc, done chan struct{}) {
+func renew(timers ports.Timers, l leaseport.Lease) (stop context.CancelFunc, done chan struct{}) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done = make(chan struct{})
 	every := leaseport.TermOf(l) / 4
@@ -571,7 +572,7 @@ func renew(l leaseport.Lease) (stop context.CancelFunc, done chan struct{}) {
 	}
 	go func() {
 		defer close(done)
-		t := time.NewTicker(every)
+		t := timers.NewTicker(every)
 		defer t.Stop()
 		for {
 			select {
@@ -579,7 +580,7 @@ func renew(l leaseport.Lease) (stop context.CancelFunc, done chan struct{}) {
 				return
 			case <-l.Lost():
 				return
-			case <-t.C:
+			case <-t.C():
 				if err := l.Renew(ctx); errors.Is(err, leaseport.ErrAuthorityLost) {
 					return
 				}

@@ -129,7 +129,7 @@ func Share(ctx context.Context, s *Session, h Handle, times TurnTimes) (_ *Turns
 	c.AcceptRollback = false // it was the operator's word for the state that was opened
 	st := s.State()
 	t := &Turns{c: c, ws: st.Workspace, h: h, times: times, done: make(chan struct{}), lost: make(chan struct{}), wake: make(chan struct{}, 1),
-		blob: st.Blob.Name, at: s.file, copies: 1, tried: time.Now(), checked: time.Now()}
+		blob: st.Blob.Name, at: s.file, copies: 1, tried: c.Timers.Mono(), checked: c.Timers.Mono()}
 	t.ctx, t.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	return t, func() error {
 		err := s.Close(ctx)
@@ -137,6 +137,9 @@ func Share(ctx context.Context, s *Session, h Handle, times TurnTimes) (_ *Turns
 		return err
 	}
 }
+
+// since is how long ago a reading of this process's clock was.
+func (t *Turns) since(at time.Time) time.Duration { return t.c.Timers.Mono().Sub(at) }
 
 // ---- the side of whoever writes ----
 
@@ -160,7 +163,7 @@ func (t *Turns) enter(ctx context.Context) (*batch, error) {
 	case t.open && t.batch.changes < t.times.Most:
 		defer t.mu.Unlock()
 		t.users++
-		t.last = time.Now()
+		t.last = t.c.Timers.Mono()
 		return t.batch, nil
 	}
 	a := &asking{ready: make(chan struct{})}
@@ -202,7 +205,7 @@ func (t *Turns) leave(b *batch, committed bool, err error) {
 	t.mu.Lock()
 	b.note(committed, err)
 	t.users--
-	t.last = time.Now()
+	t.last = t.c.Timers.Mono()
 	t.mu.Unlock()
 	t.signal()
 }
@@ -293,7 +296,7 @@ func (t *Turns) Settled(ctx context.Context) error {
 	t.mu.Lock()
 	b, dead := t.batch, t.dead
 	pending := b != nil && (b.changes > 0 || b.poison != nil || t.users > 0)
-	stale := t.failed || b == nil && time.Since(t.checked) > t.times.Fresh
+	stale := t.failed || b == nil && t.since(t.checked) > t.times.Fresh
 	t.mu.Unlock()
 	switch {
 	case dead != nil:
@@ -348,7 +351,7 @@ func (t *Turns) run() {
 		t.fail(t.Err())
 		close(t.done)
 	}()
-	tick := time.NewTicker(t.times.Poll)
+	tick := t.c.Timers.NewTicker(t.times.Poll)
 	defer tick.Stop()
 	for t.ctx.Err() == nil {
 		t.mu.Lock()
@@ -358,7 +361,7 @@ func (t *Turns) run() {
 		case dead:
 			return
 		case asked:
-			if err := t.turn(tick.C); err != nil {
+			if err := t.turn(tick.C()); err != nil {
 				t.fail(err)
 			}
 			continue
@@ -367,7 +370,7 @@ func (t *Turns) run() {
 		}
 		select {
 		case <-t.wake:
-		case <-tick.C:
+		case <-tick.C():
 			t.look()
 		case <-t.ctx.Done():
 		}
@@ -405,17 +408,17 @@ func (t *Turns) nobody() bool {
 // something to write and no other writer was kept waiting for long. An error is
 // for everybody who still waits.
 func (t *Turns) turn(tick <-chan time.Time) error {
-	if time.Since(t.ended) >= t.times.Rest {
-		t.begun = time.Now()
-	} else if time.Since(t.begun) >= t.times.Streak { // let others in
-		rest := time.NewTimer(t.times.Rest - time.Since(t.ended))
+	if t.since(t.ended) >= t.times.Rest {
+		t.begun = t.c.Timers.Mono()
+	} else if t.since(t.begun) >= t.times.Streak { // let others in
+		rest := t.c.Timers.NewTimer(t.times.Rest - t.since(t.ended))
 		defer rest.Stop()
 		select {
-		case <-rest.C:
+		case <-rest.C():
 		case <-t.ctx.Done():
 			return ErrEnded
 		}
-		t.begun = time.Now()
+		t.begun = t.c.Timers.Mono()
 	}
 	s, err := t.claim(tick)
 	if err != nil || s == nil {
@@ -424,7 +427,7 @@ func (t *Turns) turn(tick <-chan time.Time) error {
 	defer func() {
 		// a lease that could not be given back lapses
 		_ = s.Close(context.WithoutCancel(t.ctx))
-		t.ended = time.Now()
+		t.ended = t.c.Timers.Mono()
 	}()
 	for {
 		b := t.admit()
@@ -440,11 +443,11 @@ func (t *Turns) turn(tick <-chan time.Time) error {
 		t.mu.Lock()
 		t.batch, b.err = nil, err
 		if err == nil {
-			t.checked = time.Now()
+			t.checked = t.c.Timers.Mono()
 		} else {
 			t.failed = true
 		}
-		more := err == nil && len(t.waiting) > 0 && time.Since(t.begun) < t.times.Streak
+		more := err == nil && len(t.waiting) > 0 && t.since(t.begun) < t.times.Streak
 		t.mu.Unlock()
 		close(b.done)
 		if !more {
@@ -464,7 +467,7 @@ func (t *Turns) claim(tick <-chan time.Time) (_ *Session, err error) {
 	defer cancel()
 	got := make(chan error, 1)
 	go func() { got <- l.Acquire(actx) }()
-	asked, told, left := time.Now(), false, false
+	asked, told, left := t.c.Timers.Mono(), false, false
 	for waiting := true; waiting; {
 		select {
 		case err = <-got:
@@ -476,7 +479,7 @@ func (t *Turns) claim(tick <-chan time.Time) (_ *Session, err error) {
 			}
 		case <-tick:
 			t.look()
-			if h, found, perr := t.c.Place.Peek(actx, t.ws); !told && time.Since(asked) > 2*t.times.Poll && perr == nil && found && h.Held {
+			if h, found, perr := t.c.Place.Peek(actx, t.ws); !told && t.since(asked) > 2*t.times.Poll && perr == nil && found && h.Held {
 				told = true
 				t.c.Note(fmt.Sprintf("the workspace is in use from %s; what arrives or was done here waits for it, and a peer's device keeps what it sends until then (%s)", Who(h), lapse))
 			}
@@ -491,7 +494,7 @@ func (t *Turns) claim(tick <-chan time.Time) (_ *Session, err error) {
 		}
 		return nil, err
 	}
-	s := &Session{c: t.c, writer: true, lease: l, file: t.nextFile(), untried: time.Since(t.tried) < t.times.Try}
+	s := &Session{c: t.c, writer: true, lease: l, file: t.nextFile(), untried: t.since(t.tried) < t.times.Try}
 	s.keep()
 	defer func() {
 		if err != nil {
@@ -505,7 +508,7 @@ func (t *Turns) claim(tick <-chan time.Time) (_ *Session, err error) {
 		return nil, err
 	}
 	if !s.untried {
-		t.tried = time.Now()
+		t.tried = t.c.Timers.Mono()
 	}
 	if s.state.Blob.Name != t.blob || t.broken {
 		if err := t.adopt(t.ctx, s); err != nil {
@@ -524,7 +527,7 @@ func (t *Turns) nextFile() string {
 func (t *Turns) admit() *batch {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	b := &batch{began: time.Now(), done: make(chan struct{})}
+	b := &batch{began: t.c.Timers.Mono(), done: make(chan struct{})}
 	t.batch, t.open, t.last = b, true, b.began
 	for _, a := range t.waiting {
 		a.b = b
@@ -537,11 +540,11 @@ func (t *Turns) admit() *batch {
 
 // gather returns when the batch is complete and nobody writes any more.
 func (t *Turns) gather(b *batch) {
-	step := time.NewTicker(max(t.times.Quiet/4, time.Millisecond))
+	step := t.c.Timers.NewTicker(max(t.times.Quiet/4, time.Millisecond))
 	defer step.Stop()
 	for {
 		t.mu.Lock()
-		now := time.Now()
+		now := t.c.Timers.Mono()
 		if t.users == 0 && now.Sub(t.last) >= t.times.Quiet || now.Sub(b.began) >= t.times.Batch || b.changes >= t.times.Most {
 			t.open = false
 		}
@@ -550,7 +553,7 @@ func (t *Turns) gather(b *batch) {
 		switch {
 		case open:
 			select {
-			case <-step.C:
+			case <-step.C():
 			case <-t.wake:
 			}
 		case users > 0:
@@ -633,14 +636,14 @@ func (t *Turns) look() {
 		if errors.Is(err, stateport.ErrBlobGone) || t.ctx.Err() != nil { // replaced between the two reads: the next look sees it
 			return
 		}
-		if time.Since(t.noted) >= time.Minute {
-			t.noted = time.Now()
+		if t.since(t.noted) >= time.Minute {
+			t.noted = t.c.Timers.Mono()
 			t.c.Note("the workspace's state could not be looked at; if that stays so, nothing is sent until it can be: " + err.Error())
 		}
 		return
 	}
 	t.mu.Lock()
-	t.checked = time.Now()
+	t.checked = t.c.Timers.Mono()
 	t.mu.Unlock()
 }
 

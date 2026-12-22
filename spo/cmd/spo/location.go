@@ -3,24 +3,18 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
-	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/config"
+	"github.com/mochipool/workbench/spo/internal/adapters/location"
 	"github.com/mochipool/workbench/spo/internal/adapters/objlease"
 	"github.com/mochipool/workbench/spo/internal/adapters/objstate"
 	objs3 "github.com/mochipool/workbench/spo/internal/adapters/objstore/s3"
@@ -32,9 +26,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/ports/stateport"
 )
 
-// This file is the only code that knows what a location is: it chooses the
-// adapter that keeps the workspace's sealed state (ADR 0016 decision 6), and
-// joins the sealed store to a state that is not on this computer.
+// This file is the only code that chooses where a workspace's sealed state is kept
+// (ADR 0016 decision 6): the directory (adapters/location) or the bucket
+// (adapters/objstate). It joins the sealed store and the use cases of app/workstate
+// to the one that was chosen.
 
 // The variables that name the location and the device, after --store and before
 // spo.toml.
@@ -73,53 +68,6 @@ func (p *statePlaces) ops() cli.StateOps {
 // moveStep, when set, is called between the steps of a move: a test kills the
 // process there.
 var moveStep func(name string)
-
-// location is a parsed location.
-type location struct {
-	dir            string // absolute; "" for a bucket
-	bucket, prefix string
-}
-
-func parseLocation(text, base string) (location, error) {
-	const usage = "a location is s3://bucket/prefix or a directory of this computer"
-	if text == "" {
-		return location{}, errors.New("the location is empty: " + usage)
-	}
-	if rest, ok := strings.CutPrefix(text, "s3://"); ok {
-		bucket, prefix, _ := strings.Cut(rest, "/")
-		prefix = strings.Trim(prefix, "/")
-		if bucket == "" {
-			return location{}, errors.New("the location names no bucket: " + usage)
-		}
-		for _, part := range strings.Split(prefix, "/") {
-			if prefix != "" && (part == "" || part == "." || part == "..") {
-				return location{}, errors.New("the prefix has an empty, \".\" or \"..\" component")
-			}
-		}
-		return location{bucket: bucket, prefix: prefix}, nil
-	}
-	if strings.Contains(text, "://") {
-		return location{}, errors.New(usage)
-	}
-	if !filepath.IsAbs(text) {
-		text = filepath.Join(base, text)
-	}
-	abs, err := filepath.Abs(text)
-	if err != nil {
-		return location{}, err
-	}
-	return location{dir: abs}, nil
-}
-
-func (l location) String() string {
-	switch {
-	case l.dir != "":
-		return l.dir
-	case l.prefix == "":
-		return "s3://" + l.bucket
-	}
-	return "s3://" + l.bucket + "/" + l.prefix
-}
 
 // resolve implements cli.StateOps: --store, then SPO_STORE, then spo.toml, then
 // the workspace directory (nil).
@@ -172,7 +120,7 @@ func (p *statePlaces) parse(text, dir string) (cli.StatePlace, string, error) {
 }
 
 func (p *statePlaces) place(text, base, dir, device string) (cli.StatePlace, string, error) {
-	loc, err := parseLocation(text, base)
+	loc, err := location.Parse(text, base)
 	if err != nil {
 		return nil, "", err
 	}
@@ -180,25 +128,16 @@ func (p *statePlaces) place(text, base, dir, device string) (cli.StatePlace, str
 	if err != nil {
 		return nil, "", err
 	}
-	if loc.dir != "" {
-		if sameDirectory(loc.dir, home) {
+	if loc.Dir != "" {
+		if location.SameDirectory(loc.Dir, home) {
 			return &localPlace{dir: home}, "", nil
 		}
-		return &localPlace{dir: loc.dir}, loc.dir, nil
+		return &localPlace{dir: loc.Dir}, loc.Dir, nil
 	}
 	if device != "" && !objlease.ValidDevice(device) {
 		return nil, "", fmt.Errorf("the device name must be 1 to %d of A-Z, a-z, 0-9, '.', '_' and '-'", objlease.MaxDevice)
 	}
 	return &bucketPlace{p: p, loc: loc, home: home, device: device}, loc.String(), nil
-}
-
-func sameDirectory(a, b string) bool {
-	if a == b {
-		return true
-	}
-	x, err1 := os.Stat(a)
-	y, err2 := os.Stat(b)
-	return err1 == nil && err2 == nil && os.SameFile(x, y)
 }
 
 // ---- opening the sealed store on a working copy ----
@@ -243,123 +182,6 @@ func (p *statePlaces) opened(path string, st *sqlitestore.Store) (cli.SealedStor
 	return sealedStore{st}, nil
 }
 
-// ---- the ports of app/workstate on this computer ----
-
-// sealedFiles implements stateport.SealedFiles on the sealed store.
-type sealedFiles struct{}
-
-func (sealedFiles) Facts(path string) (stateport.Facts, error) {
-	pol, _, err := sqlitestore.Describe(path)
-	if err != nil {
-		return stateport.Facts{}, err
-	}
-	ws, h, err := sqlitestore.InspectHead(path)
-	if err != nil {
-		return stateport.Facts{}, err
-	}
-	return stateport.Facts{Workspace: hex.EncodeToString(ws), Policy: string(pol), Head: stateport.Head(h)}, nil
-}
-
-func (sealedFiles) Contains(path string, h stateport.Head) (bool, error) {
-	return sqlitestore.FileContains(path, sqlitestore.Head(h))
-}
-
-func (sealedFiles) SeedHead(path, workspace string, h stateport.Head) error {
-	ws, err := hex.DecodeString(workspace)
-	if err != nil {
-		return err
-	}
-	return sqlitestore.WriteHeadRecord(path, ws, sqlitestore.Head(h))
-}
-
-// headMemory implements stateport.HeadMemory: a head record in the workspace
-// directory, named after the location it is about.
-type headMemory struct{ path string }
-
-func memoryOf(home string, l location) headMemory {
-	sum := sha256.Sum256([]byte(l.String()))
-	return headMemory{filepath.Join(home, "store-"+hex.EncodeToString(sum[:8]))}
-}
-
-func (m headMemory) Load() (string, stateport.Head, bool, error) {
-	ws, h, found, err := sqlitestore.ReadHeadRecord(m.path)
-	return hex.EncodeToString(ws), stateport.Head(h), found, err
-}
-
-func (m headMemory) Advance(workspace string, h stateport.Head) error {
-	ws, err := hex.DecodeString(workspace)
-	if err != nil {
-		return err
-	}
-	return sqlitestore.AdvanceHeadRecord(m.path, ws, sqlitestore.Head(h))
-}
-
-func (m headMemory) Replace(workspace string, h stateport.Head) error {
-	ws, err := hex.DecodeString(workspace)
-	if err != nil {
-		return err
-	}
-	return sqlitestore.WriteHeadRecord(m.path, ws, sqlitestore.Head(h))
-}
-
-// ---- a private directory for the length of a command ----
-
-const workPrefix = "spo-state-"
-
-// workDir is a private directory with a lock that lives as long as its owner, so
-// that what a killed process left (sealed files only) is removed by the next one
-// and a live one is never touched.
-type workDir struct {
-	dir  string
-	lock *os.File
-}
-
-func newWorkDir() (*workDir, error) {
-	sweepWorkDirs()
-	d, err := os.MkdirTemp("", workPrefix)
-	if err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(filepath.Join(d, "lock"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
-	if err == nil {
-		if err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-			f.Close()
-		}
-	}
-	if err != nil {
-		os.RemoveAll(d)
-		return nil, err
-	}
-	return &workDir{dir: d, lock: f}, nil
-}
-
-func (w *workDir) remove() error {
-	err := os.RemoveAll(w.dir)
-	w.lock.Close()
-	return err
-}
-
-func sweepWorkDirs() {
-	m, _ := filepath.Glob(filepath.Join(os.TempDir(), workPrefix+"*"))
-	for _, p := range m {
-		fi, err := os.Lstat(p)
-		if err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
-			continue
-		}
-		if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Geteuid() {
-			continue
-		}
-		f, err := os.OpenFile(filepath.Join(p, "lock"), os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-		if err != nil {
-			continue // being made, or not one of ours
-		}
-		if unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB) == nil {
-			os.RemoveAll(p)
-		}
-		f.Close()
-	}
-}
-
 // ---- a directory of this computer ----
 
 type localPlace struct{ dir string }
@@ -376,7 +198,7 @@ func (l *localPlace) Report(context.Context) (cli.StateReport, error) {
 
 type localSession struct {
 	l *localPlace
-	w *workDir
+	w *location.WorkDir
 }
 
 func (l *localPlace) Open(_ context.Context, r cli.StateRequest) (cli.StateSession, error) {
@@ -389,13 +211,13 @@ func (l *localPlace) Open(_ context.Context, r cli.StateRequest) (cli.StateSessi
 func (s *localSession) File() string { return s.l.file() }
 func (s *localSession) Scratch() string {
 	if s.w == nil {
-		w, err := newWorkDir()
+		w, err := location.NewWorkDir()
 		if err != nil {
 			return filepath.Join(os.DevNull, "scratch") // every use of it fails
 		}
 		s.w = w
 	}
-	return s.w.dir
+	return s.w.Dir
 }
 
 func (s *localSession) Close(context.Context) error {
@@ -404,34 +226,15 @@ func (s *localSession) Close(context.Context) error {
 	}
 	w := s.w
 	s.w = nil
-	return w.remove()
+	return w.Remove()
 }
 
 func (l *localPlace) CheckArrival(_ context.Context, file string) error {
-	if !present(l.file()) {
-		return nil
-	}
-	a, err := sealedFiles{}.Facts(l.file())
-	if err != nil {
-		return fmt.Errorf("%s already holds a workspace file: %w", l.dir, err)
-	}
-	b, err := sealedFiles{}.Facts(file)
-	if err != nil {
-		return err
-	}
-	if !workstate.SameState(a, b) {
-		if ok, err := (sealedFiles{}).Contains(file, a.Head); err == nil && ok && a.Workspace == b.Workspace {
-			return fmt.Errorf("%s holds an older state (sequence %d) of this workspace, from an interrupted move or put there by hand, and nothing is replaced. The workspace you move contains everything it holds: if nobody works on that copy, delete %s and %s.head and run the command again", l.dir, a.Head.Seq, l.file(), l.file())
-		}
-		return fmt.Errorf("%s already holds a workspace, in another state; nothing is replaced", l.dir)
-	}
-	return nil
+	return location.CheckArrival(l.file(), file)
 }
 
-func present(path string) bool { _, err := os.Lstat(path); return err == nil }
-
 func (l *localPlace) Arrive(ctx context.Context, file string, from cli.StateSession) error {
-	return move(ctx, file, from, &localDest{l: l, file: file})
+	return move(ctx, file, from, location.NewDest(l.dir, cli.WorkspaceFile, file))
 }
 
 // move closes from, whatever happens, after the workspace was moved.
@@ -441,14 +244,14 @@ func move(ctx context.Context, file string, from cli.StateSession, dst workstate
 			err = fmt.Errorf("the workspace was moved, but the old place could not be left cleanly: %w", cerr)
 		}
 	}()
-	f, err := sealedFiles{}.Facts(file)
+	f, err := location.SealedFiles{}.Facts(file)
 	if err != nil {
 		return err
 	}
 	var src workstate.Source
 	switch s := from.(type) {
 	case *localSession:
-		src = retireFile{s.l.file()}
+		src = location.RetireFile{Path: s.l.file()}
 	case *bucketSession:
 		src = workstate.From(s.s)
 	default:
@@ -469,118 +272,11 @@ func (s steppedSource) Retire(ctx context.Context, f stateport.Facts) error {
 	return s.Source.Retire(ctx, f)
 }
 
-// retireFile puts the file of a workspace that left this computer aside.
-type retireFile struct{ path string }
-
-func (r retireFile) Retire(_ context.Context, f stateport.Facts) error {
-	ws, err := hex.DecodeString(f.Workspace)
-	if err != nil {
-		return err
-	}
-	n, h := 1, sqlitestore.Head(f.Head)
-	for present(sqlitestore.RetiredPath(r.path, h, n)) {
-		n++
-	}
-	dest := sqlitestore.RetiredPath(r.path, h, n)
-	return sqlitestore.Retire(r.path, dest, ws, h)
-}
-
-// localDest writes the workspace file of a directory, never over another one.
-type localDest struct {
-	l    *localPlace
-	file string
-	made bool
-}
-
-func (d *localDest) Check(ctx context.Context, _ stateport.Facts) error {
-	return d.l.CheckArrival(ctx, d.file)
-}
-
-func (d *localDest) Install(ctx context.Context, _ string, f stateport.Facts) error {
-	if err := d.Check(ctx, f); err != nil {
-		return err
-	}
-	if present(d.l.file()) {
-		return nil // the same state, from a move that was interrupted
-	}
-	sc, err := scratchdir.Open(d.l.dir) // refuses a directory others can write
-	if err != nil {
-		return err
-	}
-	tmp, err := sc.MakeDir(".spo-move-")
-	if err != nil {
-		return err
-	}
-	defer sc.Remove(tmp)
-	out, err := sc.Open(tmp + "/" + cli.WorkspaceFile)
-	if err != nil {
-		return err
-	}
-	in, err := os.Open(d.file)
-	if err != nil {
-		out.Close()
-		return err
-	}
-	sent := sha256.New()
-	_, err = io.Copy(io.MultiWriter(out, sent), in)
-	in.Close()
-	if err == nil {
-		err = out.Sync()
-	}
-	if cerr := out.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	made := sc.Path(tmp + "/" + cli.WorkspaceFile)
-	got, err := sealedFiles{}.Facts(made)
-	if err != nil || !workstate.SameState(got, f) {
-		return fmt.Errorf("the copy at the new place does not read back (%v)", err)
-	}
-	// d.file was verified with the credential: the same bytes are as good
-	if back, err := fileSHA256(made); err != nil || !bytes.Equal(back, sent.Sum(nil)) {
-		return fmt.Errorf("the copy at the new place does not read back as it was written (%v)", err)
-	}
-	// a link never replaces a file; the head record goes first, so that the
-	// workspace is never there without one
-	if err := (sealedFiles{}).SeedHead(d.l.file(), f.Workspace, f.Head); err != nil {
-		return err
-	}
-	if err := os.Link(made, d.l.file()); err != nil {
-		return err
-	}
-	d.made = true
-	if h, err := os.Open(d.l.dir); err == nil {
-		defer h.Close()
-		return h.Sync()
-	}
-	return nil
-}
-
-func fileSHA256(path string) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	h := sha256.New()
-	_, err = io.Copy(h, f)
-	return h.Sum(nil), err
-}
-
-func (d *localDest) Undo(context.Context, stateport.Facts) error {
-	if !d.made {
-		return errors.New("the file was there before")
-	}
-	return errors.Join(os.Remove(d.l.file()), os.Remove(d.l.file()+".head"))
-}
-
 // ---- a bucket ----
 
 type bucketPlace struct {
 	p      *statePlaces
-	loc    location
+	loc    location.Location
 	home   string
 	device string
 	made   *objstate.Place
@@ -595,7 +291,7 @@ func (b *bucketPlace) place(ctx context.Context) (*objstate.Place, error) {
 	if b.made != nil {
 		return b.made, nil
 	}
-	s, err := objs3.New(ctx, b.loc.bucket, b.loc.prefix)
+	s, err := objs3.New(ctx, b.loc.Bucket, b.loc.Prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -606,7 +302,7 @@ func (b *bucketPlace) place(ctx context.Context) (*objstate.Place, error) {
 type bucketSession struct {
 	p *statePlaces
 	s *workstate.Session
-	w *workDir
+	w *location.WorkDir
 	c workstate.Config
 	// place is the place of the workspace's one session, for a command that runs
 	// one; elsewhere is why it was not taken.
@@ -631,20 +327,20 @@ func (b *bucketPlace) Open(ctx context.Context, r cli.StateRequest) (_ cli.State
 			return nil, err
 		}
 	}
-	w, err := newWorkDir()
+	w, err := location.NewWorkDir()
 	if err != nil {
 		return nil, err
 	}
 	defer func() {
 		if err != nil {
-			w.remove()
+			w.Remove()
 		}
 	}()
-	sc, err := scratchdir.Open(w.dir)
+	sc, err := scratchdir.Open(w.Dir)
 	if err != nil {
 		return nil, err
 	}
-	c := workstate.Config{Place: pl, Files: sealedFiles{}, Memory: memoryOf(b.home, b.loc), Scratch: sc, Clock: systemclock.Clock{},
+	c := workstate.Config{Place: pl, Files: location.SealedFiles{}, Memory: location.MemoryOf(b.home, b.loc), Scratch: sc, Clock: systemclock.Clock{}, Timers: systemclock.Clock{}, IDs: systemclock.IDs{},
 		Device: b.device, AcceptRollback: r.AcceptRollback, Known: (*stateport.Head)(r.Known), Pin: r.Pin, Note: r.Note}
 	out := &bucketSession{p: b.p, w: w, c: c}
 	if r.Session {
@@ -683,7 +379,7 @@ func (s *bucketSession) File() string {
 	}
 	return s.s.Path()
 }
-func (s *bucketSession) Scratch() string { return s.w.dir }
+func (s *bucketSession) Scratch() string { return s.w.Dir }
 
 func (s *bucketSession) Close(ctx context.Context) error {
 	s.p.mu.Lock()
@@ -700,7 +396,7 @@ func (s *bucketSession) Close(ctx context.Context) error {
 			err = errors.Join(err, fmt.Errorf("the place of the session could not be given back; the next session waits about a minute for it: %w", perr))
 		}
 	}
-	if rerr := s.w.remove(); rerr != nil {
+	if rerr := s.w.Remove(); rerr != nil {
 		err = errors.Join(err, fmt.Errorf("the working copy (sealed) could not be removed: %w", rerr))
 	}
 	return err
@@ -850,7 +546,7 @@ func (b *bucketPlace) Report(ctx context.Context) (cli.StateReport, error) {
 		return r, err
 	}
 	r.Checkpoint = toCheckpoint(ck)
-	ws, h, found, err := memoryOf(b.home, b.loc).Load()
+	ws, h, found, err := location.MemoryOf(b.home, b.loc).Load()
 	if err != nil {
 		return r, err
 	}
@@ -865,7 +561,7 @@ func (b *bucketPlace) Report(ctx context.Context) (cli.StateReport, error) {
 }
 
 func (b *bucketPlace) CheckArrival(ctx context.Context, file string) error {
-	f, err := sealedFiles{}.Facts(file)
+	f, err := location.SealedFiles{}.Facts(file)
 	if err != nil {
 		return err
 	}
@@ -876,7 +572,7 @@ func (b *bucketPlace) CheckArrival(ctx context.Context, file string) error {
 	if err != nil {
 		return err
 	}
-	return workstate.At(pl, nil).Check(ctx, f)
+	return workstate.At(pl, nil, nil).Check(ctx, f)
 }
 
 func (b *bucketPlace) Arrive(ctx context.Context, file string, from cli.StateSession) error {
@@ -888,13 +584,13 @@ func (b *bucketPlace) Arrive(ctx context.Context, file string, from cli.StateSes
 	if err != nil {
 		return errors.Join(err, from.Close(context.WithoutCancel(ctx)))
 	}
-	f, err := sealedFiles{}.Facts(file)
+	f, err := location.SealedFiles{}.Facts(file)
 	if err != nil {
 		return errors.Join(err, from.Close(context.WithoutCancel(ctx)))
 	}
 	// first, so that nothing is left to fail once the workspace has moved
-	if err := memoryOf(b.home, b.loc).Replace(f.Workspace, f.Head); err != nil {
+	if err := location.MemoryOf(b.home, b.loc).Replace(f.Workspace, f.Head); err != nil {
 		return errors.Join(err, from.Close(context.WithoutCancel(ctx)))
 	}
-	return move(ctx, file, from, workstate.At(pl, sc))
+	return move(ctx, file, from, workstate.At(pl, sc, systemclock.IDs{}))
 }

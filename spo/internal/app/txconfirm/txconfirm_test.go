@@ -67,7 +67,7 @@ var (
 )
 
 func newWaiter(clk *fakeClock, ws ...ports.TxWatcher) Waiter {
-	return Waiter{Watchers: ws, Sleep: clk.Sleep, Now: clk.Now}
+	return Waiter{Watchers: ws, Sleep: clk.Sleep, Clock: clk}
 }
 
 func tipAt(slot uint64) ports.TipReader {

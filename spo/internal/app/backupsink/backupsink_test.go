@@ -187,7 +187,7 @@ func newRig(t *testing.T, kind ports.SinkKind, policy string) *rig {
 
 func (r *rig) push() (PushResult, error) {
 	id, _ := hex.DecodeString(wsHex)
-	return Push(context.Background(), PushInput{
+	return Push(context.Background(), PushInput{Clock: ports.ClockFunc(time.Now),
 		Kind: r.sink.kind, Writer: r.sink, Reader: r.sink, Probe: r.sink, Scratch: r.scratch,
 		Policy: r.policy, WorkspaceID: id,
 		Backup: func(_ context.Context, dest string) (Head, error) {
@@ -408,7 +408,7 @@ func TestPushStopsOnFailureAndLeavesNoTemporaryFile(t *testing.T) {
 	// the inspection disagrees with the backup call
 	r = newRig(t, ports.SinkDir, "hardware")
 	id, _ := hex.DecodeString(wsHex)
-	_, err := Push(context.Background(), PushInput{Kind: ports.SinkDir, Writer: r.sink, Reader: r.sink, Probe: r.sink, Scratch: r.scratch, Policy: "hardware", WorkspaceID: id,
+	_, err := Push(context.Background(), PushInput{Clock: ports.ClockFunc(time.Now), Kind: ports.SinkDir, Writer: r.sink, Reader: r.sink, Probe: r.sink, Scratch: r.scratch, Policy: "hardware", WorkspaceID: id,
 		Backup: func(_ context.Context, d string) (Head, error) {
 			os.WriteFile(d, r.content, 0o600)
 			return Head{Seq: 99}, nil
@@ -462,7 +462,7 @@ func TestListIsNewestFirstAndNeverTrustsAnUnparsedName(t *testing.T) {
 
 func (r *rig) fetch(pin Pin, name string, max int64) error {
 	r.restored = nil
-	return Fetch(context.Background(), FetchInput{
+	return Fetch(context.Background(), FetchInput{Clock: ports.ClockFunc(time.Now),
 		Reader: r.sink, Ranger: r.ranger(), Pin: pin, Name: name, Scratch: r.scratch, MaxSize: max, Inspect: inspectFake,
 		Restore: func(path string, _ []byte) error {
 			b, _ := os.ReadFile(path)
@@ -719,7 +719,7 @@ func TestCancelledContextBehavesLikeAFailure(t *testing.T) {
 	r := newRig(t, ports.SinkS3, "hardware")
 	ctx, cancel := context.WithCancel(context.Background())
 	id, _ := hex.DecodeString(wsHex)
-	_, err := Push(ctx, PushInput{Kind: ports.SinkS3, Writer: r.sink, Reader: r.sink, Probe: r.sink, Scratch: r.scratch, Policy: "hardware", WorkspaceID: id,
+	_, err := Push(ctx, PushInput{Clock: ports.ClockFunc(time.Now), Kind: ports.SinkS3, Writer: r.sink, Reader: r.sink, Probe: r.sink, Scratch: r.scratch, Policy: "hardware", WorkspaceID: id,
 		Backup: func(c context.Context, d string) (Head, error) {
 			os.WriteFile(d, r.content, 0o600)
 			cancel()
@@ -740,7 +740,7 @@ func TestCancelledContextBehavesLikeAFailure(t *testing.T) {
 	res, _ := r.push()
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	cancel2()
-	err = Fetch(ctx2, FetchInput{Reader: r.sink, Ranger: r.sink, Pin: res.Pin, Scratch: r.scratch, Inspect: inspectFake, Restore: func(string, []byte) error { t.Fatal("restore ran"); return nil }})
+	err = Fetch(ctx2, FetchInput{Clock: ports.ClockFunc(time.Now), Reader: r.sink, Ranger: r.sink, Pin: res.Pin, Scratch: r.scratch, Inspect: inspectFake, Restore: func(string, []byte) error { t.Fatal("restore ran"); return nil }})
 	endsWithState(t, "fetch cancel", err)
 }
 

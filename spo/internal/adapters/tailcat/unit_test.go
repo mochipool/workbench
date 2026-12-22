@@ -225,7 +225,10 @@ func TestFirstFrame(t *testing.T) {
 		t.Fatalf("peers = %v", p)
 	}
 	// Later frames are delivered without another Admit.
+	var sent sync.WaitGroup // the end of the test closes the connection under a sender that waits for its answer
+	sent.Add(2)
 	go func() {
+		defer sent.Done()
 		if err := cc.submit("second"); err != nil {
 			t.Error(err)
 		}
@@ -235,6 +238,7 @@ func TestFirstFrame(t *testing.T) {
 	}
 	// And Send reaches that party, as a frame.
 	go func() {
+		defer sent.Done()
 		if err := s.Send(context.Background(), party.Fingerprint{7}, []byte("reply")); err != nil {
 			t.Error(err)
 		}
@@ -244,6 +248,7 @@ func TestFirstFrame(t *testing.T) {
 	if got, err := cl.Receive(ctx); err != nil || string(got.Envelope) != "reply" {
 		t.Fatalf("reply = %q, %v", got.Envelope, err)
 	}
+	sent.Wait()
 	if err := s.Send(context.Background(), party.Fingerprint{8}, []byte("x")); !errors.Is(err, ports.ErrNoRoute) {
 		t.Fatalf("Send to nobody = %v", err)
 	}

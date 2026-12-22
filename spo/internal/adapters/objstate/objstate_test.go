@@ -3,6 +3,7 @@ package objstate_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/pem"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/scratchdir"
 	"github.com/mochipool/workbench/spo/internal/app/workstate"
 	"github.com/mochipool/workbench/spo/internal/domain/wsstate"
+	"github.com/mochipool/workbench/spo/internal/ports/porttest"
 	"github.com/mochipool/workbench/spo/internal/ports/stateport"
 	"github.com/mochipool/workbench/spo/test/s3stand"
 )
@@ -98,7 +100,7 @@ func (c *computer) config(p stateport.Place) workstate.Config {
 	if p == nil {
 		p = c.place
 	}
-	return workstate.Config{Place: p, Files: files{}, Memory: c.mem, Scratch: sc, Clock: realClock{}, Device: c.name, Wait: 5 * time.Second,
+	return workstate.Config{Place: p, Files: files{}, Memory: c.mem, Scratch: sc, Clock: realClock{}, Timers: porttest.RealTimers{}, IDs: testIDs{}, Device: c.name, Wait: 5 * time.Second,
 		Note: func(s string) { c.mu.Lock(); c.notes = append(c.notes, s); c.mu.Unlock() }}
 }
 
@@ -107,6 +109,10 @@ func (c *computer) noted() string { return strings.Join(c.notes, "\n") }
 type realClock struct{}
 
 func (realClock) Now() time.Time { return time.Now() }
+
+type testIDs struct{}
+
+func (testIDs) NewID() (id [16]byte, err error) { _, err = rand.Read(id[:]); return id, err }
 
 type memory struct {
 	mu    sync.Mutex
@@ -226,7 +232,7 @@ func (c *computer) install(t *testing.T, seq uint64, text string) {
 	cfg := c.config(nil)
 	put(t, cfg, "in.spo", sealed(wsID, "hardware", seq, text))
 	f, _ := files{}.Facts(cfg.Scratch.Path("in.spo"))
-	if err := workstate.At(c.place, cfg.Scratch).Install(ctxT(t), "in.spo", f); err != nil {
+	if err := workstate.At(c.place, cfg.Scratch, cfg.IDs).Install(ctxT(t), "in.spo", f); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -699,7 +705,7 @@ func TestAStandardWorkspaceIsNeverSent(t *testing.T) {
 	cfg := a.config(nil)
 	put(t, cfg, "in.spo", sealed(wsID, "standard", 1, "one"))
 	f, _ := files{}.Facts(cfg.Scratch.Path("in.spo"))
-	if err := workstate.At(a.place, cfg.Scratch).Install(ctxT(t), "in.spo", f); !errors.Is(err, workstate.ErrStandardPolicy) {
+	if err := workstate.At(a.place, cfg.Scratch, cfg.IDs).Install(ctxT(t), "in.spo", f); !errors.Is(err, workstate.ErrStandardPolicy) {
 		t.Fatal(err)
 	}
 	if n := len(w.srv.Records()); n != 0 {
@@ -731,7 +737,7 @@ func TestAStoreWithoutConditionalWritesIsRefused(t *testing.T) {
 		cfg := a.config(nil)
 		put(t, cfg, "in.spo", sealed(wsID, "hardware", 1, "one"))
 		f, _ := files{}.Facts(cfg.Scratch.Path("in.spo"))
-		if err := workstate.At(a.place, cfg.Scratch).Install(ctxT(t), "in.spo", f); err == nil || !strings.Contains(err.Error(), "cannot hold a workspace") {
+		if err := workstate.At(a.place, cfg.Scratch, cfg.IDs).Install(ctxT(t), "in.spo", f); err == nil || !strings.Contains(err.Error(), "cannot hold a workspace") {
 			t.Errorf("%s: %v", name, err)
 		}
 		for _, r := range w.srv.Records() {
@@ -758,7 +764,7 @@ func TestAMoveLeavesOneCopyInUse(t *testing.T) {
 	put(t, cfg, "in.spo", sealed(wsID, "hardware", 1, "one"))
 	f, _ := files{}.Facts(cfg.Scratch.Path("in.spo"))
 	moved := errors.New("it changed meanwhile")
-	if err := workstate.Move(ctxT(t), "in.spo", f, retireFunc(func() error { return moved }), workstate.At(a.place, cfg.Scratch)); !errors.Is(err, moved) || errors.Is(err, workstate.ErrTwoCopies) {
+	if err := workstate.Move(ctxT(t), "in.spo", f, retireFunc(func() error { return moved }), workstate.At(a.place, cfg.Scratch, cfg.IDs)); !errors.Is(err, moved) || errors.Is(err, workstate.ErrTwoCopies) {
 		t.Fatal(err)
 	}
 	if _, err := b.read(t); !errors.Is(err, wsstate.ErrRetired) {
@@ -766,13 +772,13 @@ func TestAMoveLeavesOneCopyInUse(t *testing.T) {
 	}
 	ok := retireFunc(func() error { return nil })
 	for range 2 { // the second finds an unclaimed copy of an interrupted move
-		if err := workstate.Move(ctxT(t), "in.spo", f, ok, workstate.At(a.place, cfg.Scratch)); err != nil {
+		if err := workstate.Move(ctxT(t), "in.spo", f, ok, workstate.At(a.place, cfg.Scratch, cfg.IDs)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	mustRead(t, b, "one")
 	s := b.write(t)
-	if err := workstate.Move(ctxT(t), "in.spo", f, ok, workstate.At(a.place, cfg.Scratch)); !errors.Is(err, wsstate.ErrInUse) {
+	if err := workstate.Move(ctxT(t), "in.spo", f, ok, workstate.At(a.place, cfg.Scratch, cfg.IDs)); !errors.Is(err, wsstate.ErrInUse) {
 		t.Fatalf("over a workspace in use: %v", err)
 	}
 	if err := workstate.From(s).Retire(ctxT(t), f); err != nil {

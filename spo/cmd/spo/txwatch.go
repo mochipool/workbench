@@ -8,6 +8,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/chainguard"
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/config"
 	"github.com/mochipool/workbench/spo/internal/adapters/koios"
@@ -63,7 +64,7 @@ func (g guardedTip) Tip(ctx context.Context) (chain.Tip, error) {
 // webGuard is the per-call freshness check of a web provider.
 func webGuard(src ports.TipTimeReader, now func() time.Time) func(context.Context) string {
 	return func(ctx context.Context) string {
-		return (&freshness{src: src, now: now, max: maxWebTipAge}).stale(ctx)
+		return chainguard.NewFreshness(src, ports.ClockFunc(now)).Stale(ctx)
 	}
 }
 
@@ -120,7 +121,7 @@ func wireTxWatchers(env *cli.Env, o cli.WireOptions, errw io.Writer) error {
 				return err
 			}
 			g := nodeGuard(n)
-			ws = append(ws, ports.TxWatcher{Status: guardedStatus{n, g}, Tip: guardedTip{nodeTip{n}, g}})
+			ws = append(ws, ports.TxWatcher{Status: guardedStatus{n, g}, Tip: guardedTip{chainguard.Tip(n), g}})
 		}
 	}
 	if len(ws) == 0 {

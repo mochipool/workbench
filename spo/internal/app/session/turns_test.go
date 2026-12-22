@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
+	"github.com/mochipool/workbench/spo/internal/ports/porttest"
 )
 
 // steps is a shared workspace and a link that write down what happens in order.
@@ -54,7 +55,7 @@ type wall struct{}
 func (wall) Now() time.Time { return time.Now() }
 
 func (s *steps) session(h multisig.Handled, err error) *Session {
-	return &Session{Link: s, Turns: s, Clock: wall{}, Handle: func(ctx context.Context, _ ports.Received) (multisig.Handled, error) {
+	return &Session{Link: s, Turns: s, Clock: wall{}, Timers: porttest.RealTimers{}, Handle: func(ctx context.Context, _ ports.Received) (multisig.Handled, error) {
 		if ctx.Value(heldKey{}) != true {
 			s.add("handled outside its turn")
 		}

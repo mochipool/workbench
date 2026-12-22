@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
+	"github.com/mochipool/workbench/spo/internal/adapters/location"
 )
 
 // TestMoveIsKilled is the process that the tests below kill: it runs `store move` and
@@ -149,7 +150,7 @@ func TestAKilledMoveLeavesOnePlace(t *testing.T) {
 				t.Errorf("the new directory holds %v", l)
 			}
 			clearText(t, secrets, desk, to)
-			if m, _ := filepath.Glob(filepath.Join(os.TempDir(), workPrefix+"*")); len(m) != 0 {
+			if m, _ := filepath.Glob(filepath.Join(os.TempDir(), location.WorkPrefix+"*")); len(m) != 0 {
 				t.Errorf("the working copy of the killed move is still there: %v", m)
 			}
 		})
