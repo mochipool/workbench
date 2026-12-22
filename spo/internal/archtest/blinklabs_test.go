@@ -38,7 +38,6 @@ var handWrittenCodecs = map[string]int{
 	// The transaction builder and the strict view of a body: the remaining phase.
 	"internal/domain/txbuild/plutus.go":      1,
 	"internal/adapters/native/cborview.go":   1,
-	"internal/adapters/native/metadata.go":   1,
 	"internal/adapters/native/opcert.go":     1,
 	"internal/adapters/native/ledgercbor.go": 1, // definite lengths for gouroboros' output
 }

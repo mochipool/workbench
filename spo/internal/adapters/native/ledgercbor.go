@@ -103,6 +103,27 @@ func definiteItem(out, in []byte, depth int) ([]byte, []byte, error) {
 	return out, in, nil
 }
 
+// orderedMap is a map whose entries are written in the order given, which
+// gouroboros has no type for: cardano-cli does not write a transaction body by
+// ascending key, and metadata keeps the order of its file.
+type orderedMap []mapEntry
+
+type mapEntry struct{ k, v any }
+
+func (m orderedMap) MarshalCBOR() ([]byte, error) {
+	out := cborHead(nil, 5, uint64(len(m)))
+	for _, e := range m {
+		for _, x := range [...]any{e.k, e.v} {
+			b, err := cbor.Encode(x)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, b...)
+		}
+	}
+	return out, nil
+}
+
 var errNotCanonical = errors.New("not in the canonical encoding (a non-minimal integer, an unsorted or repeated set or map entry, or an indefinite-length item): refusing to display what may not be what it carries")
 
 // sameBytes refuses a file that is not what we write for what was read from it.

@@ -7,10 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/blinklabs-io/gouroboros/cbor"
+	"github.com/blinklabs-io/gouroboros/ledger/common"
 
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 )
@@ -182,7 +187,11 @@ func noSchemaValue(v any) (mdVal, error) {
 			if err != nil {
 				return mdVal{}, err
 			}
-			ents = append(ents, ent{kk.encode(nil), mdPair{kk, vv}})
+			enc, err := cbor.Encode(kk.tree())
+			if err != nil {
+				return mdVal{}, err
+			}
+			ents = append(ents, ent{enc, mdPair{kk, vv}})
 		}
 		sort.SliceStable(ents, func(i, j int) bool { return bytes.Compare(ents[i].enc, ents[j].enc) < 0 })
 		out := mdVal{kind: mdMap}
@@ -375,204 +384,111 @@ func metadataFromJSON(data []byte, detailed bool) (map[uint64]mdVal, error) {
 
 // ---- CBOR ---------------------------------------------------------------
 
-type mdReader struct {
-	b     []byte
-	depth int
-}
+// mdMaxDepth bounds the nesting of a metadata file.
+const mdMaxDepth = 100
 
-func (r *mdReader) byte() (byte, error) {
-	if len(r.b) == 0 {
-		return 0, fmt.Errorf("%w: the CBOR ends too early", ErrMetadata)
-	}
-	c := r.b[0]
-	r.b = r.b[1:]
-	return c, nil
-}
-
-// head reads an initial byte; indefinite is true for additional info 31.
-func (r *mdReader) head() (major byte, arg uint64, indefinite bool, err error) {
-	c, err := r.byte()
-	if err != nil {
-		return 0, 0, false, err
-	}
-	major, ai := c>>5, c&0x1f
-	switch {
-	case ai < 24:
-		return major, uint64(ai), false, nil
-	case ai == 31:
-		return major, 0, true, nil
-	case ai > 27:
-		return 0, 0, false, fmt.Errorf("%w: reserved CBOR additional information", ErrMetadata)
-	}
-	n := 1 << (ai - 24)
-	if len(r.b) < n {
-		return 0, 0, false, fmt.Errorf("%w: the CBOR ends too early", ErrMetadata)
-	}
-	for _, c := range r.b[:n] {
-		arg = arg<<8 | uint64(c)
-	}
-	r.b = r.b[n:]
-	return major, arg, false, nil
-}
-
-func (r *mdReader) isBreak() bool { return len(r.b) > 0 && r.b[0] == 0xff }
-
-func (r *mdReader) chunks(major byte, arg uint64, indef bool) ([]byte, error) {
-	if !indef {
-		if uint64(len(r.b)) < arg {
-			return nil, fmt.Errorf("%w: the CBOR ends too early", ErrMetadata)
-		}
-		out := r.b[:arg]
-		r.b = r.b[arg:]
-		return out, nil
-	}
-	var out []byte
-	for !r.isBreak() {
-		m, a, ind, err := r.head()
-		if err != nil {
-			return nil, err
-		}
-		if m != major || ind {
-			return nil, fmt.Errorf("%w: a bad chunk of a string", ErrMetadata)
-		}
-		c, err := r.chunks(major, a, false)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c...)
-	}
-	r.b = r.b[1:]
-	return out, nil
-}
-
-func (r *mdReader) value() (mdVal, error) {
-	if r.depth++; r.depth > 100 {
+// fromLedger converts a decoded metadatum, with the limits of a transaction.
+func fromLedger(v common.TransactionMetadatum, depth int) (mdVal, error) {
+	if depth > mdMaxDepth {
 		return mdVal{}, fmt.Errorf("%w: the metadata is nested too deeply", ErrMetadata)
 	}
-	defer func() { r.depth-- }()
-	major, arg, indef, err := r.head()
-	if err != nil {
-		return mdVal{}, err
-	}
-	switch major {
-	case 0:
-		return mdInteger(new(big.Int).SetUint64(arg))
-	case 1:
-		n := new(big.Int).SetUint64(arg)
-		return mdInteger(n.Neg(n).Sub(n, big.NewInt(1)))
-	case 2:
-		b, err := r.chunks(2, arg, indef)
-		if err != nil {
-			return mdVal{}, err
-		}
-		return mdBytes64(append([]byte(nil), b...))
-	case 3:
-		b, err := r.chunks(3, arg, indef)
-		if err != nil {
-			return mdVal{}, err
-		}
-		return mdText64(string(b))
-	case 4:
+	switch x := v.(type) {
+	case common.MetaInt:
+		return mdInteger(x.Value)
+	case common.MetaBytes:
+		return mdBytes64(x.Value)
+	case common.MetaText:
+		return mdText64(x.Value)
+	case common.MetaList:
 		out := mdVal{kind: mdList}
-		for i := uint64(0); indef && !r.isBreak() || !indef && i < arg; i++ {
-			e, err := r.value()
+		for _, e := range x.Items {
+			m, err := fromLedger(e, depth+1)
 			if err != nil {
 				return mdVal{}, err
 			}
-			out.list = append(out.list, e)
-		}
-		if indef {
-			r.b = r.b[1:]
+			out.list = append(out.list, m)
 		}
 		return out, nil
-	case 5:
+	case common.MetaMap:
 		out := mdVal{kind: mdMap}
-		for i := uint64(0); indef && !r.isBreak() || !indef && i < arg; i++ {
-			k, err := r.value()
+		for _, p := range x.Pairs {
+			k, err := fromLedger(p.Key, depth+1)
 			if err != nil {
 				return mdVal{}, err
 			}
-			v, err := r.value()
+			v, err := fromLedger(p.Value, depth+1)
 			if err != nil {
 				return mdVal{}, err
 			}
 			out.m = append(out.m, mdPair{k, v})
 		}
-		if indef {
-			r.b = r.b[1:]
-		}
 		return out, nil
 	}
-	return mdVal{}, fmt.Errorf("%w: a mdVal is an integer, bytes, text, list or map", ErrMetadata)
+	return mdVal{}, fmt.Errorf("%w: a value is an integer, bytes, text, list or map", ErrMetadata)
 }
 
-// metadataFromCBOR reads a `--metadata-cbor-file`: a map from label to
-// mdVal, with nothing after it.
+// metadataFromCBOR reads a `--metadata-cbor-file`: a map from label to value, with
+// nothing after it. The decoder is gouroboros'; it reads indefinite lengths and
+// longer integers too, and what is written is the canonical form of what was read.
 func metadataFromCBOR(data []byte) (map[uint64]mdVal, error) {
-	r := &mdReader{b: data}
-	major, arg, indef, err := r.head()
+	v, err := common.DecodeMetadatumRaw(data)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", ErrMetadata, err)
 	}
-	if major != 5 {
-		return nil, fmt.Errorf("%w: the CBOR metadata must be a map from label to mdVal", ErrMetadata)
+	top, ok := v.(common.MetaMap)
+	if !ok {
+		return nil, fmt.Errorf("%w: the CBOR metadata must be a map from label to value", ErrMetadata)
 	}
 	out := map[uint64]mdVal{}
-	for i := uint64(0); indef && !r.isBreak() || !indef && i < arg; i++ {
-		lm, la, lind, err := r.head()
-		if err != nil {
-			return nil, err
-		}
-		if lm != 0 || lind {
+	for _, p := range top.Pairs {
+		l, ok := p.Key.(common.MetaInt)
+		if !ok || !l.Value.IsUint64() {
 			return nil, fmt.Errorf("%w: a metadata label is an unsigned integer", ErrMetadata)
 		}
-		v, err := r.value()
-		if err != nil {
+		label := l.Value.Uint64()
+		if _, dup := out[label]; dup {
+			return nil, fmt.Errorf("%w: label %d appears twice in the file", ErrDuplicateLabel, label)
+		}
+		if out[label], err = fromLedger(p.Value, 1); err != nil {
 			return nil, err
 		}
-		if _, dup := out[la]; dup {
-			return nil, fmt.Errorf("%w: label %d appears twice in the file", ErrDuplicateLabel, la)
-		}
-		out[la] = v
-	}
-	if indef {
-		r.b = r.b[1:]
-	}
-	if len(r.b) != 0 {
-		return nil, fmt.Errorf("%w: data after the metadata map", ErrMetadata)
 	}
 	return out, nil
 }
 
 // ---- encoding -------------------------------------------------------------
 
-func (m mdVal) encode(b []byte) []byte {
+// tree is the value as gouroboros' encoder takes it.
+func (m mdVal) tree() any {
 	switch m.kind {
 	case mdInt:
-		if m.i.Sign() >= 0 {
-			return cborUint(b, m.i.Uint64())
-		}
-		n := new(big.Int).Neg(m.i)
-		n.Sub(n, big.NewInt(1))
-		return cborHead(b, 1, n.Uint64())
+		return m.i
 	case mdBytes:
-		return cborBytes(b, m.b)
+		return append([]byte{}, m.b...) // nil would be null
 	case mdText:
-		return cborText(b, m.s)
+		return m.s
 	case mdList:
-		b = cborArray(b, len(m.list))
-		for _, e := range m.list {
-			b = e.encode(b)
+		out := make([]any, len(m.list))
+		for i, e := range m.list {
+			out[i] = e.tree()
 		}
-		return b
+		return out
 	default:
-		b = cborMap(b, len(m.m))
-		for _, p := range m.m {
-			b = p.k.encode(b)
-			b = p.v.encode(b)
+		out := make(orderedMap, len(m.m))
+		for i, p := range m.m {
+			out[i] = mapEntry{p.k.tree(), p.v.tree()}
 		}
-		return b
+		return out
 	}
+}
+
+// labelMap is the metadata map, labels ascending.
+func labelMap(labels map[uint64]mdVal) orderedMap {
+	out := orderedMap{}
+	for _, l := range slices.Sorted(maps.Keys(labels)) {
+		out = append(out, mapEntry{l, labels[l].tree()})
+	}
+	return out
 }
 
 // messageMd is the CIP-20 mdVal of label 674: `{"msg": [lines]}`,
@@ -642,21 +558,7 @@ func composeAuxData(files []txbuild.MetadataFile, lines []string, enc string) ([
 	if len(labels) == 0 {
 		return nil, nil
 	}
-	keys := make([]uint64, 0, len(labels))
-	for l := range labels {
-		keys = append(keys, l)
-	}
-	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
-	var b []byte
-	b = cborTag(b, 259)
-	b = cborMap(b, 1)
-	b = cborUint(b, 0)
-	b = cborMap(b, len(keys))
-	for _, l := range keys {
-		b = cborUint(b, l)
-		b = labels[l].encode(b)
-	}
-	return b, nil
+	return cbor.Encode(cbor.Tag{Number: cbor.CborTagMap, Content: orderedMap{{0, labelMap(labels)}}})
 }
 
 // ConvertMetadataJSON converts a metadata JSON file with the no-schema or
@@ -668,15 +570,5 @@ func ConvertMetadataJSON(data []byte, detailed bool) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	keys := make([]uint64, 0, len(m))
-	for l := range m {
-		keys = append(keys, l)
-	}
-	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
-	b := cborMap(nil, len(keys))
-	for _, l := range keys {
-		b = cborUint(b, l)
-		b = m[l].encode(b)
-	}
-	return b, nil
+	return cbor.Encode(labelMap(m))
 }
