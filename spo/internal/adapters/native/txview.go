@@ -212,10 +212,11 @@ func setOf(it cborItem) ([]cborItem, error) {
 	// refused, tagged (258) or not.
 	seen := map[string]bool{}
 	for _, e := range it.arr {
-		if seen[string(e.raw)] {
+		id := e.identity()
+		if seen[id] {
 			return nil, viewErr("a set has a member twice")
 		}
-		seen[string(e.raw)] = true
+		seen[id] = true
 	}
 	return it.arr, nil
 }
