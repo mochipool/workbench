@@ -228,7 +228,7 @@ func (b Base) readPayer(r ports.NamedReader, pn string) (payer, error) {
 	if err != nil {
 		return payer{}, err
 	}
-	key, err := keyring.Held(r, custody.RolePayment, pn, ErrNoSigningKey)
+	key, err := keyring.HeldOrElsewhere(r, custody.RolePayment, pn, ErrNoSigningKey, b.Pipeline.Collect != nil)
 	if err != nil {
 		return payer{}, err
 	}
@@ -321,7 +321,7 @@ func (b Base) changeKeys(ctx context.Context, r txRun) []custody.KeyRef {
 }
 
 func (b Base) slots(r txRun) []txflow.Slot {
-	pay := txflow.Slot{Label: "payment", Key: r.payer.key, Hash: r.payer.hash}
+	pay := txflow.Slot{Label: "payment", Name: r.payer.name, Key: r.payer.key, Hash: r.payer.hash}
 	return append([]txflow.Slot{pay}, r.signers...)
 }
 

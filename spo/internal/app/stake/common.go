@@ -205,7 +205,7 @@ func (b Base) readPayer(r ports.NamedReader, name string) (payer, error) {
 	if err != nil {
 		return payer{}, err
 	}
-	key, err := keyring.Held(r, custody.RolePayment, name, ErrNoSigningKey)
+	key, err := keyring.HeldOrElsewhere(r, custody.RolePayment, name, ErrNoSigningKey, b.Pipeline.Collect != nil)
 	if err != nil {
 		return payer{}, err
 	}

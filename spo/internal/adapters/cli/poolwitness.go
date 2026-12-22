@@ -45,7 +45,7 @@ type terminalApprover struct {
 func (t terminalApprover) ApproveSigning(ctx context.Context, ask ports.SigningAsk) (bool, error) {
 	cols, _ := geometry(t.a.term)
 	w := t.a.d.Out
-	alerts := reviewAlerts(alertFacts{view: ask.View, aux: ask.Aux, role: ask.Role, key: ask.Key, owned: t.owned})
+	alerts := reviewAlerts(alertFacts{view: ask.View, aux: ask.Aux, scripts: ask.Scripts, role: ask.Role, key: ask.Key, owned: t.owned})
 	printAlerts(w, alerts, cols)
 	// what somebody chose is quoted, as in the party review
 	printTxView(w, quotedView(ask.View))

@@ -24,6 +24,8 @@ type SigningAsk struct {
 	Role custody.Role
 	Key  [28]byte
 	View party.TxView
-	// Aux is the transaction's metadata, whose hash the body names; nil without any.
+	// Aux is the metadata beside the body, nil when there is none.
 	Aux *party.AuxView
+	// Scripts are the native scripts (CBOR) the transaction carries.
+	Scripts [][]byte
 }

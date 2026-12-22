@@ -14,6 +14,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
+// spec: SPO-Cconf-INV-012
 // spec: SPO-Chw-EXT-002, SPO-Chw-EXT-003, SPO-Chw-IN-001, SPO-Chw-IN-002, SPO-Chw-PRE-004, SPO-Chw-OUT-001
 func TestOpenReadsVendorAndVersionAndAppliesTheMinimum(t *testing.T) {
 	cases := []struct {

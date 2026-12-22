@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -544,6 +546,7 @@ func TestAnOwnerWhoSignsElsewhereLeavesAnOpenSlot(t *testing.T) {
 	}
 }
 
+// spec: SPO-Ptx-INV-011
 // spec: SPO-05d-INV-006, SPO-05d-SEC-003, SPO-05d-OUT-003, SPO-05d-INV-004, SPO-Xparty-PRE-005, SPO-Xparty-IF-007, SPO-05c-INV-003, SPO-05c-EXT-007
 func TestImportedWitnessCompletesTheCollectionAndAssemblesTheSameTransaction(t *testing.T) {
 	// The reference: every owner signs locally.
@@ -718,7 +721,7 @@ func TestImportRefusals(t *testing.T) {
 	})
 }
 
-// spec: SPO-05c-PRE-003, SPO-05c-INV-003, SPO-05c-INV-008, SPO-05c-INV-001
+// spec: SPO-05c-PRE-003, SPO-05c-INV-003, SPO-05c-INV-008, SPO-05c-INV-001, SPO-Pparam-IF-018
 func TestResumedCollection(t *testing.T) {
 	setup := func(t *testing.T) *prig {
 		r := ready(t)
@@ -731,7 +734,8 @@ func TestResumedCollection(t *testing.T) {
 	t.Run("a type or a message is refused while a collection is open", func(t *testing.T) {
 		r := setup(t)
 		before := r.snapshot()
-		for _, req := range []RegisterRequest{{Pool: "mypool", Payer: "pay", Type: pool.PoolRegistration}, {Pool: "mypool", Payer: "pay", Message: []string{"hi"}}} {
+		for _, req := range []RegisterRequest{{Pool: "mypool", Payer: "pay", Type: pool.PoolRegistration}, {Pool: "mypool", Payer: "pay", Message: []string{"hi"}},
+			{Pool: "mypool", Payer: "pay", Extras: &txparam.Extras{}}} {
 			if _, err := r.register(false, func(uc *RegisterPool) { uc.AllowPending = true }).Run(ctx, req); !errors.Is(err, ErrCollectionOpen) {
 				t.Errorf("%v", err)
 			}
@@ -826,7 +830,7 @@ func TestRegistrationRefusalsWriteNothing(t *testing.T) {
 	}
 }
 
-// spec: SPO-05c-INV-006
+// spec: SPO-05c-INV-006, SPO-05c-OUT-004
 func TestHardwareWalletInvolvedAttachesOnlyTheRegistrationCertificate(t *testing.T) {
 	// An owner key whose description says Hardware: the delegation certificates are left out.
 	r := ready(t)
@@ -841,6 +845,10 @@ func TestHardwareWalletInvolvedAttachesOnlyTheRegistrationCertificate(t *testing
 	}
 	if c := res; !c.Queued {
 		t.Error("queued")
+	}
+	// The operator is told whose delegation is still to be sent.
+	if !slices.Contains(res.DelegateLater, "bob") {
+		t.Errorf("delegate later: %v", res.DelegateLater)
 	}
 }
 

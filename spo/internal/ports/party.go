@@ -370,6 +370,9 @@ const (
 	// MultisigCollection holds a witness collection of a transaction that is
 	// not a pool registration (the pool's own is in its descriptor).
 	MultisigCollection Kind = "multisig.collection"
+	// SharedWallet holds the members of an address that several keys spend from
+	// (domain/sharedwallet): names and public keys.
+	SharedWallet Kind = "shared.wallet"
 )
 
 // OwnProof is this device's own wallet proof (ADR 0014 decision 3): its binding
@@ -412,7 +415,7 @@ const (
 func (k Kind) Retired() bool { return k == RetiredRelayList || k == RetiredRelayAddr }
 
 func init() {
-	for _, k := range []Kind{MultisigCoordinator, MultisigSigner, MultisigOutbox, MultisigEvents, MultisigCollection, MultisigSubmitted, OwnProof, PeerProofs, MailInbox, MailRoutes, MailHolds, MailHeld, MailHeldItem, RetiredRelayList} {
+	for _, k := range []Kind{MultisigCoordinator, MultisigSigner, MultisigOutbox, MultisigEvents, MultisigCollection, MultisigSubmitted, SharedWallet, OwnProof, PeerProofs, MailInbox, MailRoutes, MailHolds, MailHeld, MailHeldItem, RetiredRelayList} {
 		kinds[k] = kindInfo{}
 	}
 	kinds[RetiredRelayAddr] = kindInfo{secret: true}

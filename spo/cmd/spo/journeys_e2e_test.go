@@ -411,6 +411,8 @@ type chainFor struct {
 	down   bool   // the provider does not answer about outputs
 	// newcomer: no stake address was ever registered
 	newcomer bool
+	// pool is the pool_info row of quartz once it is on the chain
+	pool []byte
 }
 
 func (c *chainFor) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -440,6 +442,9 @@ func (c *chainFor) RoundTrip(req *http.Request) (*http.Response, error) {
 			status = "not registered"
 		}
 		return c.respond(200, []byte(`[{"stake_address":"`+q.A[0]+`","status":"`+status+`","delegated_pool":null,"delegated_drep":null,"rewards_available":"0","deposit":"2000000"}]`), req), nil
+	}
+	if c.pool != nil && req.URL.Host == koiosLoopback && req.URL.Path == "/api/v1/pool_info" {
+		return c.respond(200, c.pool, req), nil
 	}
 	if req.URL.Host == koiosLoopback && req.URL.Path == "/api/v1/proposal_list" {
 		return c.respond(200, []byte(`[]`), req), nil

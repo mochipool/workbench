@@ -118,12 +118,12 @@ type payer struct {
 	key  custody.KeyRef
 }
 
-func readPayer(r ports.NamedReader, ins ports.AddressInspector, network uint8, name string) (payer, error) {
+func readPayer(r ports.NamedReader, ins ports.AddressInspector, network uint8, name string, elsewhere bool) (payer, error) {
 	ab, err := get(r, ports.NamedRef{Name: name, Kind: ports.AddrFile})
 	if err != nil {
 		return payer{}, err
 	}
-	key, err := keyring.Held(r, custody.RolePayment, name, ErrNoSigningKey)
+	key, err := keyring.HeldOrElsewhere(r, custody.RolePayment, name, ErrNoSigningKey, elsewhere)
 	if err != nil {
 		return payer{}, err
 	}

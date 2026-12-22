@@ -83,6 +83,7 @@ var layout = map[ports.Kind]func(r ports.NamedRef) string{
 	ports.MultisigSigner:      func(r ports.NamedRef) string { return r.Name + ".multisig.signer" },
 	ports.MultisigOutbox:      func(r ports.NamedRef) string { return r.Name + ".multisig.outbox" },
 	ports.MultisigEvents:      func(r ports.NamedRef) string { return r.Name + ".multisig.events" },
+	ports.SharedWallet:        func(r ports.NamedRef) string { return r.Name + ".shared.wallet" },
 	ports.MultisigCollection:  func(r ports.NamedRef) string { return r.Name + ".multisig.collection" },
 	ports.MultisigSubmitted:   func(r ports.NamedRef) string { return r.Name + ".multisig.submitted" },
 	// spec: SPO-Xwalletproof-OUT-097

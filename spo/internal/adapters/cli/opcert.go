@@ -59,7 +59,7 @@ func (a *app) opcertCommand() *cobra.Command {
 				res, err := poolops.IssueOperationalCertificate{
 					Store: s.Store, Signers: env.Signers, Tip: env.Tip, Genesis: env.Genesis,
 					Counters: env.OpCertCounters, Cross: env.OpCertCross, SingleSource: single, OnSingle: a.singleSourceHook(s, "spo pool opcert issue"),
-					Clock: env.Clock, AllowUnverified: env.AllowUnverified,
+					Clock: env.Clock, AllowUnverified: env.AllowUnverified, Sync: env.Sync,
 				}.Run(ctx, args[0], iopts)
 				if err != nil {
 					return err

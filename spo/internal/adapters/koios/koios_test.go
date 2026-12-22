@@ -319,6 +319,8 @@ func TestOpCertCounterTable(t *testing.T) {
 
 // The recorded retired pool still has a counter, and the request is the
 // documented one.
+//
+// spec: SPO-04d-MODE-002
 func TestOpCertCounterRequestShape(t *testing.T) {
 	f := newFake().on("POST /api/v1/pool_info", ok(fixture(t, "pool_info_retired.json")))
 	got, err := f.client(t).OpCertCounter(context.Background(), poolID(t, poolRetired))

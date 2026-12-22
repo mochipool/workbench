@@ -94,5 +94,6 @@ For contributors and agents, outside the four quadrants above:
 * [Dependency review](./development/dependency-review.md)
 * [Unconfirmed with Ogmios](./development/ogmios-unconfirmed.md), [node socket checklist](./development/node-socket-checklist.md), [hardware device checklist](./development/hardware-device-checklist.md)
 * [Architecture audit](./development/architecture-audit.md): contexts, aggregates, hosts, and the refactoring plan
+* [Task coverage](./development/task-coverage.md): each upstream task, its `spo` command, and what is missing
 * [User journey findings](./development/journey-findings.md)
 * [Roadmap: native port of the SPO scripts](./development/roadmap-native-port.md)

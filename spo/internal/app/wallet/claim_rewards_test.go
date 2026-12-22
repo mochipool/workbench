@@ -428,6 +428,8 @@ func (m memFiles) ReadMetadataFile(p string) ([]byte, error) {
 // The extra parameters of a certificate script reach a claim: a metadata file
 // and a message are in the body, a missing file is the domain's refusal before
 // anything is read from the chain.
+//
+// spec: SPO-01claimRewards-IF-006
 func TestClaimTakesMessageAndMetadataExtras(t *testing.T) {
 	r := newClaimRig(t)
 	r.uc.Files = memFiles{"m.json": []byte(`{"721":{"name":"demo"}}`)}
@@ -451,6 +453,18 @@ func TestClaimTakesMessageAndMetadataExtras(t *testing.T) {
 	}
 	if len(r.queue.got) != 0 || r.l.count("confirm") != 0 {
 		t.Error("something ran before the refusal")
+	}
+	// The UTxO words narrow what the fee payer spends, as in a payment.
+	r = newClaimRig(t)
+	ex, err = txparam.Parse([]string{"onlyutxowithasset:" + rigPolicy}, txparam.ForSendLovelaces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.uc.Run(ctx, ClaimRequest{Stake: "w", Destination: "p", Extras: &ex}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(claimBody(t, r.queue.got[0]).Inputs); n != 1 {
+		t.Errorf("the filter was ignored: %d inputs", n)
 	}
 	// Without extras nothing changes.
 	r = newClaimRig(t)

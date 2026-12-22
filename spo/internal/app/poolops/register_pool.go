@@ -185,6 +185,9 @@ type RegisterResult struct {
 	Unchecked     []string
 	// Decisions records where the port departs from upstream.
 	Decisions []string
+	// DelegateLater are the owners whose delegation certificate is not in the
+	// transaction, because a hardware wallet signs it (SPO-05c-INV-006).
+	DelegateLater []string
 }
 
 type ownerInfo struct {
@@ -730,6 +733,11 @@ func (uc RegisterPool) finish(ctx context.Context, in regInputs, inp txflow.Inpu
 		return res, fmt.Errorf("the transaction was sent (%s), but the registration could not be recorded as pending in the descriptor: %w", out.TxID, err)
 	}
 	res.State = pool.CollectionSubmitted
+	if in.hardware() {
+		for _, o := range in.owners {
+			res.DelegateLater = append(res.DelegateLater, o.desc.Name)
+		}
+	}
 	if out.Queued && uc.Attach != nil {
 		if err := uc.attach(ctx, in.name); err != nil {
 			return res, fmt.Errorf("the transaction was queued, but a metadata file could not be attached: %w", err)
@@ -964,7 +972,7 @@ func (uc RegisterPool) read(r ports.NamedReader, name, pn string) (regInputs, er
 		return in, fmt.Errorf("%w: it is not a registration of %s", ErrCertificateMismatch, in.poolID.Bech32())
 	}
 
-	if in.payer, err = readPayer(r, uc.Addresses, uc.NetworkID, pn); err != nil {
+	if in.payer, err = readPayer(r, uc.Addresses, uc.NetworkID, pn, false); err != nil {
 		return in, err
 	}
 	in.vkeys[pn] = ports.NamedRef{Name: pn, Kind: ports.AddrVKey}

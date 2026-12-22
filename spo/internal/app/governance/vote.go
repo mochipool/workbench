@@ -519,12 +519,12 @@ func (uc RegisterVote) Run(ctx context.Context, req RegisterVoteRequest) (Result
 					mismatch = stem
 					continue
 				}
-				vkey, err := keyring.Held(r, kd.custody, stem, ErrNoSigningKey)
+				vkey, err := keyring.HeldOrElsewhere(r, kd.custody, stem, ErrNoSigningKey, uc.Pipeline.Collect != nil)
 				if err != nil {
 					return err
 				}
 				vk = voterKeys{name: stem, role: kd.role, hash: h}
-				signer = txflow.Slot{Label: string(kd.role) + " key", Key: vkey, Hash: h}
+				signer = txflow.Slot{Label: string(kd.role) + " key", Name: stem + kd.suffix, Key: vkey, Hash: h}
 				return nil
 			}
 			switch {

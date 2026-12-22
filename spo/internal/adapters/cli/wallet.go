@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/app/wallet"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -46,8 +47,11 @@ func assetText(a chain.AssetID) string {
 }
 
 func routeVerb(route string) string {
-	if route == "queue" {
+	switch route {
+	case "queue":
 		return "queue"
+	case txflow.RouteCollect:
+		return "collect the other signatures of"
 	}
 	return "submit"
 }
@@ -171,7 +175,7 @@ for without echo or read from --message-passphrase-fd N), --utxo-limit N,
 	send.Flags().BoolVar(&yes, "yes", false, "approve without asking (the summary is still printed)")
 	extra.add(send, &messages, extraSend)
 	addSubmitFlags(send, &flags, true)
-	w.AddCommand(a.walletNewCommand(), send, a.walletSendAssetsCommand(), a.claimRewardsCommand(), a.renameCommand(identity.OwnerWallet, "wallet"), a.mergeCommand(identity.OwnerWallet, "wallet"))
+	w.AddCommand(a.walletNewCommand(), send, a.walletSendAssetsCommand(), a.claimRewardsCommand(), a.walletExportKeyCommand(), a.walletSharedCommand(), a.renameCommand(identity.OwnerWallet, "wallet"), a.mergeCommand(identity.OwnerWallet, "wallet"))
 	return w
 }
 

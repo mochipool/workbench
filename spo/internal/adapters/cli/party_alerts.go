@@ -12,7 +12,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/sharedwallet"
 )
 
 // alert is one thing a signature gives away: funds, rewards, or control. short is
@@ -26,11 +28,13 @@ type alert struct{ text, short string }
 type alertFacts struct {
 	view party.TxView
 	// flow is whose money moves; nil when that was not worked out (a witness file).
-	flow  *party.Flow
-	aux   *party.AuxView
-	role  custody.Role
-	key   [28]byte
-	owned party.OwnedKeys
+	flow *party.Flow
+	aux  *party.AuxView
+	// scripts are the native scripts the transaction carries (a witness file).
+	scripts [][]byte
+	role    custody.Role
+	key     [28]byte
+	owned   party.OwnedKeys
 	// pools is what this device's own provider says of the pools that the body
 	// registers, and source its name.
 	pools  map[[28]byte]chain.Reading[chain.PoolInfo]
@@ -77,6 +81,43 @@ func (r *partyRun) readPools(ctx context.Context, f *alertFacts) {
 	}
 }
 
+// scriptAlert says which shared wallet a transaction spends from, and what leaves it.
+//
+// spec: SPO-Xparty-SEC-302
+func (f alertFacts) scriptAlert(add func(short, format string, a ...any), raw []byte) {
+	s, err := nativescript.Parse(raw)
+	if err != nil {
+		add("carries a script", "it carries a script that cannot be read here: do not sign unless you know what it guards")
+		return
+	}
+	network := uint8(0)
+	if len(f.view.Outputs) > 0 {
+		network = f.view.Outputs[0].Network
+	}
+	addr, err := sharedwallet.AddressOf(s, network)
+	if err != nil {
+		add("carries a script", "it carries a script whose address cannot be worked out: do not sign unless you know what it guards")
+		return
+	}
+	who := ""
+	switch {
+	case slices.Contains(s.Keys(), nativescript.KeyHash(f.key)):
+		who = "; your key is a member"
+	case f.role == custody.RolePayment:
+		who = "; your key is NOT a member"
+	}
+	rule := "a script guards it"
+	if s.Kind == nativescript.AtLeast {
+		rule = fmt.Sprintf("%d of %d keys sign", s.Required, len(s.Subs))
+	}
+	add("spends a shared wallet", "it spends the SHARED WALLET %s (%s%s)", addr, rule, who)
+	for _, o := range f.view.Outputs {
+		if o.Address != string(addr) {
+			add("", "%s goes out to %s", adaText(o.Lovelace), escapeUnsafe(o.Address))
+		}
+	}
+}
+
 // reviewAlerts says first what leaves or redirects funds or control, the worst
 // first. Every kind of certificate, votes, withdrawals, a donation and the metadata
 // that acts on the chain are gone through.
@@ -100,6 +141,12 @@ func reviewAlerts(f alertFacts) []alert {
 		}
 	} else {
 		add("inputs not checked", "whose money it spends is not worked out here: check the inputs yourself if this wallet pays")
+	}
+	if f.role == custody.RolePoolCold && !slices.ContainsFunc(f.view.Certificates, func(c party.ViewCert) bool { return c.PoolReg != nil }) {
+		add("signed by the pool's cold key", "you sign with the COLD KEY of the pool %s: it speaks for the pool in everything below", chain.PoolID(f.key).Bech32())
+	}
+	for _, raw := range f.scripts {
+		f.scriptAlert(add, raw)
 	}
 	for _, w := range f.view.Withdrawals {
 		if h, ok := rewardKeyHash(w.Account); ok && f.mine(h) && w.Lovelace > 0 {
@@ -337,10 +384,14 @@ func orZero(r *big.Rat) *big.Rat {
 
 // printAlerts writes the warnings, before anything else of the review.
 func printAlerts(w io.Writer, as []alert, cols int) {
+	printAlertsAs(w, "BEFORE YOU SIGN (worked out from the transaction itself)", as, cols)
+}
+
+func printAlertsAs(w io.Writer, head string, as []alert, cols int) {
 	if len(as) == 0 {
 		return
 	}
-	fmt.Fprintln(w, "BEFORE YOU SIGN (worked out from the transaction itself)")
+	fmt.Fprintln(w, head)
 	for _, a := range as {
 		for _, l := range layout("!! ", "   ", a.text, max(cols, minCols)) {
 			fmt.Fprintln(w, l)

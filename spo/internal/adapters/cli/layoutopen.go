@@ -92,10 +92,10 @@ var layoutRefusedCommands = []string{
 	"stake delegate", "stake delegation-cert", "stake deregister", "stake export-key", "stake import-key", "stake register", "stake status", "stake vote-delegate", "stake vote-delegation-cert",
 	"store attach", "store backup", "store backups", "store convert", "store location", "store move", "store passphrase change", "store purge-retired", "store recover", "store recovery-key new", "store restore",
 	"tui", // a session that runs any command, and shows what the layout does not hold
-	"tx settle", "tx status",
+	"tx settle", "tx status", "tx witness assign", "tx witness clear", "tx witness export", "tx witness import", "tx witness list", "tx witness send", "tx witness show", "tx witness sign", "tx witness status", "tx witness tell",
 	"unlock-check", // the TUI's, and the TUI is not opened over a layout
 	"vote create", "vote submit", "vote tally",
-	"wallet claim-rewards", "wallet merge", "wallet new", "wallet rename", "wallet send", "wallet send-assets",
+	"wallet claim-rewards", "wallet export-key", "wallet merge", "wallet new", "wallet rename", "wallet send", "wallet send-assets", "wallet shared new", "wallet shared send", "wallet shared show",
 	"workspace checkpoint-key enroll", "workspace checkpoint-key remove", "workspace export", "workspace import", "workspace migrate", "workspace policy set", "workspace rotate", "workspace slot add-backend", "workspace slot add-fido2", "workspace slot remove",
 }
 

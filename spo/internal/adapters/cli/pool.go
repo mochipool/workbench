@@ -373,6 +373,12 @@ func (a *app) reportRegister(ctx context.Context, s *session, env *Env, wo WireO
 		fmt.Fprintf(w, "Queued transaction %s in %s. Submit it from an online machine.\n", res.TxID, wo.TransferFile)
 	}
 	fmt.Fprintf(w, "%s.pool.cert is consumed and the witness collection is closed.\n", name)
+	if len(res.DelegateLater) > 0 {
+		fmt.Fprintln(w, "A hardware wallet signed, so the owners' delegations are NOT in this transaction. The pledge counts only when each owner delegates to the pool, after this is confirmed:")
+		for _, o := range res.DelegateLater {
+			fmt.Fprintf(w, "  spo stake delegate %s %s\n", shown(stakeWallet(o)), shown(name))
+		}
+	}
 	if res.RecordPending {
 		a.reportPending(w, fmt.Sprintf("%s record of pool %s (regEpoch, regSubmitted)", res.Type, shown(name)), res.Queued, s)
 	}
@@ -621,6 +627,7 @@ retire does that.`,
 
 func (a *app) poolRetireCommand() *cobra.Command {
 	var f poolFlags
+	var collect string
 	cmd := &cobra.Command{
 		Use:   "retire <pool> <payer> [--message TEXT]...",
 		Short: "Send the retirement certificate: one transaction, signed by the payer and the pool cold key",
@@ -628,22 +635,35 @@ func (a *app) poolRetireCommand() *cobra.Command {
 pays the fee; no deposit moves in this transaction. The summary is shown and you
 are asked before anything is signed; the default answer is No and --yes does not
 exist for this command. The epoch is checked against the current epoch and the
-protocol's maximum before a fee is spent.`,
+protocol's maximum before a fee is spent.
+
+--collect NAME keeps the transaction instead of sending it, for a cold key on
+another computer: export its witness file, sign it there, import it, and send with
+spo tx witness send NAME. The certificate stays until then.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if f.yes {
 				return errors.New(yesRetireWhy)
 			}
 			needs := stakeTxNeeds(CapPoolCertDecode, CapClock)
-			spec := envSpec{flags: &f.chain, config: true, needs: needs, extras: &f.extra, settles: true}
+			spec := envSpec{flags: &f.chain, config: true, needs: needs, extras: &f.extra, settles: collect == ""}
+			spec = collectSpec(spec, collect)
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, wo WireOptions) error {
-				res, err := poolops.RetirePool{
+				uc := poolops.RetirePool{
 					Store: s.Store, Addresses: env.AddressInspector, Params: env.Params, Tip: env.Tip, Utxos: env.Utxos,
 					Pipeline: a.poolPipeline(s, env), PoolCerts: env.PoolCertDecoder, Clock: env.Clock, NetworkID: env.NetworkID,
 					Files: env.MetadataFiles, Encrypter: env.MsgEncrypter,
-				}.Run(ctx, poolops.RetireRequest{Pool: args[0], Payer: args[1], Message: f.messages, Extras: f.extra.ex, Passphrase: f.extra.pass})
+				}
+				uc.Pipeline.Collect = a.collector(s, env, wo, collect)
+				res, err := uc.Run(ctx, poolops.RetireRequest{Pool: args[0], Payer: args[1], Message: f.messages, Extras: f.extra.ex, Passphrase: f.extra.pass})
+				if collect == "" && (errors.Is(err, poolops.ErrNoSigningKey) || errors.Is(err, poolops.ErrNoColdSigner)) {
+					return &explained{msg: err.Error() + "\n" + collectHint, err: err}
+				}
 				if err != nil {
 					return f.hint(err)
+				}
+				if res.Collecting {
+					return nil // the collector said what to do next
 				}
 				w := a.d.Out
 				switch {
@@ -660,6 +680,7 @@ protocol's maximum before a fee is spent.`,
 			})
 		},
 	}
+	cmd.Flags().StringVar(&collect, "collect", "", collectHelp)
 	cmd.Flags().StringArrayVar(&f.messages, "message", nil, "CIP-20 message line, at most 64 bytes (repeatable)")
 	f.extra.add(cmd, &f.messages, extraCert)
 	cmd.Flags().BoolVar(&f.yes, "yes", false, "not accepted: this command is always asked")

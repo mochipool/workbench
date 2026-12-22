@@ -49,7 +49,7 @@ var notUpstream = map[ports.Kind]bool{
 	ports.TailcatNodeKey: true, ports.TailcatPSK: true, ports.TailcatAddr: true,
 	ports.CheckpointKey:       true,
 	ports.MultisigCoordinator: true, ports.MultisigSigner: true, ports.MultisigOutbox: true,
-	ports.MultisigEvents: true, ports.MultisigCollection: true, ports.MultisigSubmitted: true,
+	ports.MultisigEvents: true, ports.MultisigCollection: true, ports.SharedWallet: true, ports.MultisigSubmitted: true,
 	ports.OwnProof:              true,
 	ports.PeerProofs:            true,
 	ports.MailInbox:             true,

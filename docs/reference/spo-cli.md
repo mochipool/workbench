@@ -404,7 +404,7 @@ Issues the operational certificate for the waiting KES key. Needs: signers, cloc
 | Mode | Chain check |
 | --- | --- |
 | `offline` | None. The current slot comes from the clock and the Shelley genesis; the report says the counter was not checked. |
-| `light` | Koios supplies the tip and the counter the chain has seen. A counter the chain would refuse is refused with the required value. A failed or unreadable answer stops the command; it is never read as "no blocks". The API token is loaded from the store when one is stored. |
+| `light` | Koios supplies the tip and the counter the chain has seen. A counter the chain would refuse is refused with the required value. A failed or unreadable answer stops the command; it is never read as "no blocks". A provider that is behind the chain is refused, because its counter may be old. The API token is loaded from the store when one is stored. |
 | `online` | The node supplies the tip, the sync check, the counter it enforces and, from its genesis values unless a genesis file is given, the KES parameters. Never run against a real node. With Koios named in the order too, the counter is cross-checked (see above). |
 
 | Option | Meaning |
@@ -562,9 +562,55 @@ spo wallet claim-rewards STAKE DESTINATION [--payer NAME] [--message TEXT]... [-
      [--offline] [--shelley-genesis FILE] [--byron-genesis FILE] [--byron-to-shelley-epochs N]
 ```
 
-Withdraws the whole reward balance of a stored stake account to `DESTINATION` (a stored address name or an address), upstream `01_claimRewards`. The fee is paid by `--payer`; when it is not given the destination pays, if it is a stored address. The stake key and the payment key sign. The balance is read once at the start; a stale one only makes the ledger reject the transaction, so one source is enough and there are no policy flags. Needs: the `wallet send` needs and `reward-account`. Confirmation, `--yes`, `--message`, `--transfer-file` and the output are as for `wallet send`; the summary adds the account and the withdrawal. The message and metadata extras (`--metadata-file`, `--metadata-record`, `--encrypt-messages`, `--message-passphrase-fd`) are taken as by the other certificate commands; the UTxO flags are not.
+Withdraws the whole reward balance of a stored stake account to `DESTINATION` (a stored address name or an address), upstream `01_claimRewards`. The fee is paid by `--payer`; when it is not given the destination pays, if it is a stored address. The stake key and the payment key sign. The balance is read once at the start; a stale one only makes the ledger reject the transaction, so one source is enough and there are no policy flags. Needs: the `wallet send` needs and `reward-account`. Confirmation, `--yes`, `--message`, `--transfer-file` and the output are as for `wallet send`; the summary adds the account and the withdrawal. The message and metadata extras (`--metadata-file`, `--metadata-record`, `--encrypt-messages`, `--message-passphrase-fd`) are taken as by the other certificate commands, and the UTxO filters (`--utxo-limit`, `--only-utxo-with-asset`, `--skip-utxo-with-asset`, `--input`) narrow what the fee payer spends, as in `wallet send`. `--collect NAME`: see [Signatures from other computers](#signatures-from-other-computers---collect-and-tx-witness).
 
 Offline, the balance comes from the transfer file, which must hold the stake address (`01_workOffline.sh add`); an address it does not hold is an unknown answer and the command stops.
+
+### Signatures from other computers: `--collect` and `tx witness`
+
+`--collect NAME` is a flag of `pool retire`, `vote submit`, `stake register`, `stake delegate`, `stake vote-delegate`, `stake deregister`, `wallet claim-rewards` and `wallet shared send`. The command builds its transaction, asks, signs with the keys that are here, and keeps it as `NAME` instead of sending it. Without the flag a missing key is an error that names the flag. The transaction is valid for a limited time (`tx witness status` shows it); after that it is built again. A pool registration has its own commands, `pool witness`.
+
+```
+spo tx witness list
+spo tx witness status NAME
+spo tx witness export NAME SLOT FILE [--overwrite]
+spo tx witness show FILE
+spo tx witness sign FILE --key KEY
+spo tx witness import NAME FILE [--overwrite]
+spo tx witness assign NAME SLOT PARTY|external
+spo tx witness tell NAME PARTY...
+spo tx witness send NAME
+spo tx witness clear NAME [--yes]
+```
+
+| Command | What it does |
+| --- | --- |
+| `list`, `status` | What waits, what it does, which signatures are in, and the next step. |
+| `export`, `sign`, `import` | One signature by file. `export` writes the file, `sign` runs on the computer with the key and begins with `BEFORE YOU SIGN`, `import` takes the signed file. A signature that does not fit the transaction is refused. |
+| `show` | What the transaction in a witness file does, without signing. |
+| `assign` | Asks an enrolled party for the signature of a **stake key**; then `spo party request queue NAME`. `external` goes back to a file. |
+| `tell` | Sends peers a message that says what the transaction does, worked out from it. It asks for no signature. |
+| `send` | Shows the finished transaction, asks, and submits it, or queues it offline. Nothing is built again. There is no `--yes`. |
+| `clear` | Gives the transaction up. Certificates and vote files stay. |
+
+**A pool cold key signs by file only.** Its slot cannot be assigned, and `party request queue` skips it and says so. A payment key signs by file too. The signature of a cold key is made only when you name it: `--key POOL.node`.
+
+`party request queue` and `party request export` take the name of a pool or of such a transaction. SPO-Xparty-PRE-301 to SEC-301.
+
+### `wallet export-key`, `wallet shared new`, `show`, `send`
+
+```
+spo wallet export-key NAME FILE [--overwrite]
+spo wallet shared new NAME --required M --member NAME[=FILE]...
+spo wallet shared show NAME [--script FILE]
+spo wallet shared send NAME TO AMOUNT --signer MEMBER... [--collect NAME] [--message TEXT]...
+```
+
+A shared wallet is an address from which M of N payment keys must sign. Each member writes the public key with `export-key` and gives it to the others; each makes the wallet with `new` from the same keys, in any order. **Compare the whole address over the phone before money goes there.** `--member NAME` is a wallet that is here, `--member NAME=FILE` a public key file.
+
+Anybody pays to it as to any address. `send` pays lovelace out: name exactly M signers. If a signer's key is elsewhere, pass `--collect`; the others sign witness files, whose review says that it is a shared wallet and how many must sign. `show --script` writes the native script, so that another tool can spend too.
+
+A shared wallet has no stake part, so what it holds is delegated to nobody. Tokens cannot be sent from it yet. SPO-Xparty-PRE-302, OUT-302, SEC-302.
 
 ### Extra parameters
 
@@ -577,12 +623,12 @@ Upstream's transaction scripts take free-form words after their arguments (`msg:
 | `--metadata-record NAME` | Attach a registration record of the workspace as metadata, by the name `pool calidus register-metadata` or `catalyst register` printed (`NAME.calidus-registration.json` or `NAME.vote-registration.cbor`; the extension gives the format). The record is read through the workspace and no file is written. Repeatable. Needs `metadata-file`. | every transaction command |
 | `--encrypt-messages` | CIP-83 `basic` encryption of the `--message` lines. Without a message it has no effect. Needs `message-encryption`. | every transaction command |
 | `--message-passphrase-fd N` | The encryption passphrase, read from this inherited descriptor. Without it the passphrase is asked for without echo, twice; an empty entry means the CIP-83 default `cardano`. There is no flag, argument or variable that carries the passphrase, and it is never printed or stored. | with `--encrypt-messages` |
-| `--utxo-limit N` | Spend at most `N` UTxOs of the source. | `wallet send`, `wallet send-assets` |
-| `--only-utxo-with-asset ID` | Spend only UTxOs that hold the asset (a policy id, or a policy id followed by the asset name in hex). Repeatable. | `wallet send`, `wallet send-assets` |
-| `--skip-utxo-with-asset ID` | Never spend UTxOs that hold the asset. Repeatable. | `wallet send`, `wallet send-assets` |
-| `--input TXHASH#IX` | Spend exactly these UTxOs. Repeatable. | `wallet send`, `wallet send-assets`, `asset mint`, `asset burn` |
+| `--utxo-limit N` | Spend at most `N` UTxOs of the source. | `wallet send`, `wallet send-assets`, `wallet claim-rewards` |
+| `--only-utxo-with-asset ID` | Spend only UTxOs that hold the asset (a policy id, or a policy id followed by the asset name in hex). Repeatable. | `wallet send`, `wallet send-assets`, `wallet claim-rewards` |
+| `--skip-utxo-with-asset ID` | Never spend UTxOs that hold the asset. Repeatable. | `wallet send`, `wallet send-assets`, `wallet claim-rewards` |
+| `--input TXHASH#IX` | Spend exactly these UTxOs. Repeatable. | `wallet send`, `wallet send-assets`, `wallet claim-rewards`, `asset mint`, `asset burn` |
 
-"Every transaction command" is `wallet send`, `wallet send-assets`, `asset mint`, `asset burn`, `stake register`, `stake delegate`, `stake vote-delegate`, `stake deregister`, `pool register`, `pool retire`, `drep register` (also an update), `drep retire`, `committee authorize`, `committee resign`, `vote submit` and `action submit`. `wallet claim-rewards` is one of the certificate-type commands here: it takes the message and metadata extras and not the UTxO flags. The certificate commands do not take the UTxO flags (upstream ignores them there). A pool registration whose witness collection is already open refuses any extra, as it refuses `--message`.
+"Every transaction command" is `wallet send`, `wallet send-assets`, `asset mint`, `asset burn`, `stake register`, `stake delegate`, `stake vote-delegate`, `stake deregister`, `pool register`, `pool retire`, `drep register` (also an update), `drep retire`, `committee authorize`, `committee resign`, `wallet claim-rewards`, `vote submit` and `action submit`. The certificate commands do not take the UTxO flags (upstream ignores them there). A pool registration whose witness collection is already open refuses any extra, as it refuses `--message`.
 
 ### `wallet send-assets`
 
@@ -715,6 +761,8 @@ The registration record in the descriptor (`regEpoch`, `regSubmitted`) is writte
 
 `--allow-pending` leaves the slots whose signer is not in this workspace empty. The collection stays open, a witness transfer file `POOL_SLOT_ID.witness` is written to the workspace for each open slot, the output lists each open slot with its role and holder, and the command exits 0 saying `waiting for N signature(s)`. Without the flag a registration that cannot be assembled yet is an error. Import each signed file with `pool witness import`, then run `pool register` again: the stored collection is final, so `--type`, `--message` and `--valid-for` are refused while it is open, and one confirmation remains.
 
+After a registration with a hardware key the output lists the owners whose delegation is not in the transaction, with the command for each: the pledge counts only when they have delegated.
+
 When the **cold key** is on another computer, take in its public half (`pool import-key`) and register with `--allow-pending`: the cold key's slot stays open and is signed by file (`pool witness export POOL POOL.node FILE`, there `pool witness sign FILE --key POOL.node`, back here `pool witness import`), while peers answer over a session. Nothing for a cold key is ever queued for a session.
 
 `--valid-for TIME` (`36h`, `3d`, `1d12h`; 10 minutes to 7 days) is how long the signatures may be collected and the transaction sent. Without it the validity is upstream's 100 000 slots, about 27 hours. The end is shown as slot, UTC time and what is left in both summaries, in `pool witness status` and `info`, in the signer's review, and in `inbox` and `outbox` on both sides. Do not pay from `PAYER` while you wait: the transaction spends every output of that address.
@@ -786,10 +834,10 @@ For a pool whose cold key is on a computer without a network. `export-key` write
 
 ```
 spo pool retire-cert POOL [--epoch N] [--transfer-file PATH] [--offline] [genesis options]
-spo pool retire POOL PAYER [--message TEXT]... [--transfer-file PATH] [--offline] [genesis options]
+spo pool retire POOL PAYER [--collect NAME] [--message TEXT]... [--transfer-file PATH] [--offline] [genesis options]
 ```
 
-`retire-cert` (upstream `07a`) stores `POOL.pool.dereg-cert` for `--epoch` (default: the next epoch); an epoch outside the window the ledger accepts is moved to the nearest edge and the output says so. `retire` (upstream `07b`) sends it in one transaction signed by `PAYER` and the cold key; no deposit moves. As for `pool register`, `--yes` is refused and the question is always asked, `deregSubmitted` is written when the transaction is confirmed (it waits by default, `--no-wait`; `spo tx settle` records it later, see [Pending records](#pending-records-and-spo-tx-settle)) and the retirement certificate is consumed when the transaction is sent. The epoch is checked again before a fee is spent. Needs: the `wallet send` needs, `pool-certificate-decoding`, `clock`.
+`retire-cert` (upstream `07a`) stores `POOL.pool.dereg-cert` for `--epoch` (default: the next epoch); an epoch outside the window the ledger accepts is moved to the nearest edge and the output says so. `retire` (upstream `07b`) sends it in one transaction signed by `PAYER` and the cold key; no deposit moves. As for `pool register`, `--yes` is refused and the question is always asked, `deregSubmitted` is written when the transaction is confirmed (it waits by default, `--no-wait`; `spo tx settle` records it later, see [Pending records](#pending-records-and-spo-tx-settle)) and the retirement certificate is consumed when the transaction is sent. The epoch is checked again before a fee is spent. With the cold key on another computer, pass `--collect NAME`: see [Signatures from other computers](#signatures-from-other-computers---collect-and-tx-witness). Needs: the `wallet send` needs, `pool-certificate-decoding`, `clock`.
 
 ## Governance: DReps, committee, votes, actions
 
@@ -1027,7 +1075,7 @@ The format is implemented from the public source of the Catalyst toolbox (`carda
 
 ### `catalyst register STAKE REWARDS --vote-key NAME[:WEIGHT]... [--nonce N] [--purpose N]`
 
-Delegates the voting power of the stake account `STAKE` to the voting keys and signs the CIP-36 registration with its stake key (upstream `09a genmeta`). A `--vote-key` is the name of a stored voting key, a public key in hex or a `cvote_vk` text; `WEIGHT` defaults to 1; repeat the flag for several. `REWARDS` is a stored address name or a payment address of the network. `--nonce` defaults to the current slot as above; `--purpose` to 0 (Catalyst). Prints the nonce, the keys with their weights, the rewards address, the stored record's name and the follow-up send command. Needs: signers, `registration-signing`, clock.
+Delegates the voting power of the stake account `STAKE` to the voting keys and signs the CIP-36 registration with its stake key (upstream `09a genmeta`). A `--vote-key` is the name of a stored voting key, a public key in hex or a `cvote_vk` text; `WEIGHT` defaults to 1; repeat the flag for several. `REWARDS` is a stored address name, a payment address of the network or an [ADA Handle](#ada-handles). A handle is resolved once, now: the registration keeps the address if the handle moves later, and the output says so. `--nonce` defaults to the current slot as above; `--purpose` to 0 (Catalyst). Prints the nonce, the keys with their weights, the rewards address, the stored record's name and the follow-up send command. Needs: signers, `registration-signing`, clock.
 
 A stake key on a Ledger (`.staking.hwsfile`) signs on the device with `cardano-hw-cli vote registration-metadata`; Keystone and Trezor are refused before the tool is called. When `REWARDS` names the payment key of the same wallet (`WALLET.payment`) and its hardware signing file exists, that file is passed as `--payment-address-signing-key-hwsfile` after the adapter has checked that it is the payment credential of the rewards address (`SPO-09a-INV-004`); with any other rewards address it is not passed. The voting keys are public keys and never decide the signer. The device's metadata is checked against the registration asked for (every field, the stake key's signature) before it is stored. The Ledger app must meet the session minimum; the 6.0.3 minimum the upstream script sets for this call is not applied (the session minimum, `[hardware] min_ledger`, always is), see checklist item 17.
 
@@ -1329,7 +1377,9 @@ Both identities were made with `--tailcat`, both machines are in light or online
 
 * No command closes a collection to the signers (`CollectionClosed`) when `spo pool register` submits it: the signers' requests stay pending until they expire.
 * Mail between two peers that are never online at the same time (a third peer that holds it for them): it waits and expires, or goes by file.
-* Collections that are not a pool registration have no command; the coordinator library supports them.
+* `--collect` for `wallet send`, `wallet send-assets`, `asset mint`, `asset burn`, `action submit` and the `drep` and `committee` commands. DRep and committee keys cannot sign in a collection.
+* Signatures of a shared wallet over a session: a peer's device refuses inputs that a script guards. They go by file.
+* What each upstream task still lacks is in [task coverage](../development/task-coverage.md).
 * A hardware-wallet signer holds keys but is untested on devices (see the device checklist).
 
 ## Hardware wallets
@@ -1374,7 +1424,7 @@ What a device may hold is decided by its vendor and app version, before anything
 
 ## ADA Handles
 
-A payment destination (`wallet send`, `wallet send-assets`, `wallet claim-rewards`, and `poll submit`) and `spo address` accept an ADA Handle, `$name` or `$sub@name`, in any letter case. Capability `ada-handle`: light mode only (a handle is looked up on the chain; offline mode refuses with `ADA Handles can only be resolved with a chain provider, not offline`).
+A payment destination (`wallet send`, `wallet send-assets`, `wallet claim-rewards`, and `poll submit`), the rewards address of `catalyst register` and `spo address` accept an ADA Handle, `$name` or `$sub@name`, in any letter case. Capability `ada-handle`: light mode only (a handle is looked up on the chain; offline mode refuses with `ADA Handles can only be resolved with a chain provider, not offline`).
 
 The Handle API is a third party, so its answer is checked against the chain before it is used: a root handle is looked up by who holds the handle asset (Koios `asset_addresses`) and the holder's outputs must hold it exactly once; a sub-handle is read from the Handle API and verified against the chain or the inline datum; anything unverifiable is refused. Only the current handle policy is trusted. **The confirmation shows both the handle and the address it resolved to** (`to  $alice (addr1...)`), before you are asked. The API root is the network's (`https://api.handle.me`, `https://preprod.api.handle.me`, `https://preview.api.handle.me`), or `[handles] url` in [spo.toml](./spo-toml.md).
 

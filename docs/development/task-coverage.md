@@ -1,0 +1,159 @@
+# Task coverage: what an operator can do with `spo`
+
+Every task of the upstream scripts, from the [specification](../../spec/README.md): which `spo` command does it, what is missing, and whether several people can do it together. Checked on 2026-12-22. "Test" names one test that runs it; most have more. Every chain, peer link and device in these tests is a stand-in.
+
+**58 tasks: 45 done, 10 partly, 1 not built, 2 out of scope.** The 52 upstream scripts are all in the table; some are more than one task.
+
+"Together" means that the signatures come from keys on different computers. *By link* is a request to an enrolled peer over a session, *by file* a witness file. Two rules hold everywhere:
+
+* **A pool cold key never signs over a link.** Its slot is by file, and nothing for it is queued.
+* **A payment key signs by file only.** The peer link carries requests for stake keys.
+
+The shared machinery is `spo pool witness` for a registration and `spo tx witness` for everything built with `--collect NAME` ([reference](../reference/spo-cli.md)).
+
+## The tasks
+
+### Keys and wallets
+
+| Upstream | Task | `spo` | State | What is missing or different | Together with peers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| `02` | Payment-only address | `wallet new NAME` | done | - | shared wallets are below | `TestWalletNewThroughCommands` |
+| `03a` | Wallet with payment and stake keys, phrase or hardware | `wallet new NAME --stake`, `--mnemonic`, `--hardware [--hybrid]` | done | The gpg `enc` form is replaced by the sealed store | - | `TestWalletNewThroughCommands` |
+| `01_protectKey` | Encrypt or decrypt a key file in place | `key convert`, `workspace export` | out of scope | Signing keys are never plain files; the store seals them. Encrypted upstream files are read | - | `TestEncryptedKeysThroughGPG` |
+| `01_queryAddress` | UTxOs or stake status of an address | `address` | partly | Token tickers and decimals from the registry are not shown | - | `TestOnlineAddressQueryReadsTheNode` |
+| (beyond upstream) | Shared wallet: M of N members pay together | `wallet export-key`, `wallet shared new`, `show`, `send` | partly | Lovelace only; no stake part | by file | `TestJourneySharedWalletPayment` |
+
+### Payments
+
+| Upstream | Task | `spo` | State | What is missing or different | Together with peers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| `01_sendLovelaces` | Send lovelace | `wallet send` | done | Tickers of assets in the change are not shown | from a shared wallet: by file | `TestWalletSendOfflineQueuesASignedTransaction` |
+| `01_sendAssets` | Send native assets | `wallet send-assets` | done | Not out of a shared wallet | no | `TestSendAssetsFlagsReachTheUseCase` |
+| `01_claimRewards` | Withdraw rewards | `wallet claim-rewards` | done | - | link or file, with `--collect` | `TestStakeLifecycleOffline` |
+| `01_workOffline` | Transfer file for the air gap | `offline new`, `add`, `info`, `execute`, `attach`, `extract`, `clear` | done | No token registry entries in the snapshot | - | `TestOfflineTransferFileOnASealedWorkspace` |
+
+### Stake accounts
+
+| Upstream | Task | `spo` | State | What is missing or different | Together with peers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| `03b` | Register a stake address | `stake register` | done | - | link or file, with `--collect` | `TestStakeLifecycleOffline` |
+| `03c` | Status of a stake address | `stake status` | done | - | - | `TestStakeLifecycleOffline` |
+| `05b` | Delegation certificate | `stake delegation-cert` | done | - | from an owner's public key | `TestStakeLifecycleOffline` |
+| `06` | Delegate to a pool, move a pledge | `stake delegate` | done | - | link or file, with `--collect` | `TestJourneyCollectVoteRetireDelegate` |
+| `08a` | Deregistration certificate | part of `stake deregister` | done | - | - | `TestStakeLifecycleOffline` |
+| `08b` | Deregister a stake address | `stake deregister` | done | - | link or file, with `--collect` | `TestStakeDeregisterWithTwoProvidersNeedsNoSingleSourceFlag` |
+| `22a` | Vote-delegation certificate | `stake vote-delegation-cert` | done | - | from an owner's public key | `TestStakeLifecycleOffline` |
+| `22b` | Delegate the vote to a DRep | `stake vote-delegate` | done | - | link or file, with `--collect` | `TestStakeVoteDelegate` |
+
+### Pool keys and periodic work
+
+| Upstream | Task | `spo` | State | What is missing or different | Together with peers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| `04a` | Cold keys and issue counter | `pool keys generate`, `pool opcert new-counter` | done | - | no: never leaves its computer | `TestPoolKeyChainThroughCommands` |
+| `04b` | VRF key | `pool vrf generate` | done | - | - | `TestPoolKeyChainThroughCommands` |
+| `04c` | Next KES key | `pool kes generate` | done | - | - | `TestKesGenerateAndOpcertIssueOnASealedWorkspace` |
+| `04d` | Operational certificate | `pool opcert issue` | done | Refuses a wrong counter, two sources that differ and a provider that is behind. Offline it cannot check: run `pool opcert check` before the node gets it | the cold computer alone | `TestOnlineOpcertIssueNeedsTheProvidersToAgree`<br>`TestHardwareColdKeyAndOpCert` |
+| `04e` | Check the certificate against the chain | `pool opcert check`, `pool opcert counter` | done | No reminder before a KES key expires (upstream has none either) | - | `TestOnlineOpcertCheckUsesTheNodesCounterAndGenesis` |
+| `04f` | BLS key (testnet) | `pool bls generate` | done | - | - | `TestPoolBLSGenerate` |
+| (beyond upstream) | Hand the KES, VRF and certificate to the node | `node export`, `spo-node-keys deliver` | done | - | - | `TestNodeExportWritesOnlyCiphertextForTheRecipient` |
+
+### Pool registration, update, retirement
+
+| Upstream | Task | `spo` | State | What is missing or different | Together with peers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| `05a` | Certificate and metadata | `pool descriptor new`, `set`, `pool cert generate`, `pool metadata show` | partly | No ITN witness for the ticker; no BLS part of protocol 12 | - | `TestPoolRegistrationAndRetirementOffline` |
+| `05c` | Register the pool | `pool register` | partly | The ticker-protection service is not asked, and the summary says so | link or file | `TestJourney04AskAndAnswer`<br>`TestJourney08ColdKeyAndCoOwner` |
+| `05c` | Update the pool (re-registration) | `pool descriptor set`, `pool cert generate`, `pool register` | done | - | link or file | `TestJourneyPoolUpdateWithACoOwner` |
+| `05d` | Witnesses of a registration | `pool witness export`, `sign`, `import`, `status`, `info`, `assign`, `clear` | partly | Witness files cannot travel inside the offline transfer file; carry them beside it | link (stake keys) or file | `TestPoolWitnessSignInfoAndClear` |
+| `05e` | Pool state on the chain | `pool status` | done | - | - | `TestPoolImportFromTheChainThenIssueAnOpcert` |
+| `07a` | Retirement certificate | `pool retire-cert` | done | - | - | `TestPoolRegistrationAndRetirementOffline` |
+| `07b` | Retire the pool | `pool retire` | done | - | cold key by file, with `--collect`; co-owners are told (`tx witness tell`) | `TestPoolRegistrationAndRetirementOffline`<br>`TestJourneyCollectVoteRetireDelegate` |
+| `0x` | Import a running pool | `pool import`, `pool export-info`, `workspace import` | done | Into the store, not a directory of key files | - | `TestPoolImportFromTheChainThenIssueAnOpcert` |
+| `15` | Calidus key: make, register, look up, sign | `pool calidus new`, `register-metadata`, `status`, `sign` | done | - | no | `TestCalidusKeyAndRegistrationThroughCommands`<br>`TestCalidusSignThroughCommands` |
+
+### Governance
+
+| Upstream | Task | `spo` | State | What is missing or different | Together with peers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| `21a` | DRep keys | `drep keys generate` | done | - | - | `TestGovernanceOffline` |
+| `21b` | Register or update a DRep | `drep register` | partly | The anchor document's author signatures are not verified (`--anchor-unverified`) | no | `TestGovernanceOffline` |
+| `21c` | DRep on the chain | `drep status` | partly | As above | - | `TestGovernanceLightModeAgainstALoopbackKoios` |
+| `21d` | Retire a DRep | `drep retire` | done | - | no | `TestGovernanceOffline` |
+| `23a` | Committee cold key | `committee keys generate-cold` | done | - | - | `TestGovernanceOffline` |
+| `23b` | Committee hot key | `committee keys generate-hot` | done | - | - | `TestGovernanceOffline` |
+| `23c` | Authorize the hot key | `committee authorize` | done | Not offline, as upstream | no | `TestCommitteeAuthorizeAndResign` |
+| `23d` | Committee key on the chain | `committee status` | done | - | - | `TestGovernanceLightModeAgainstALoopbackKoios` |
+| `23e` | Resign | `committee resign` | partly | Not offline; anchor as above | no | `TestCommitteeAuthorizeAndResign` |
+| `24a` | Make a vote (pool, DRep, committee) | `vote create` | partly | Anchor as above | - | `TestGovernanceLightModeAgainstALoopbackKoios` |
+| `24b` | Submit votes | `vote submit` | done | - | cold key by file, with `--collect`, for a pool's votes; co-owners are told (`tx witness tell`). DRep and committee votes: no | `TestGovernanceOffline`<br>`TestJourneyCollectVoteRetireDelegate` |
+| `24c` | Votes so far | `vote tally` | done | - | - | `TestVoteTallyFromTheProvidersSummary` |
+| `25a` | Make an action (all seven kinds, treasury and constitution too) | `action create` | partly | Anchor as above | - | `TestGovernanceOffline` |
+| `25b` | Submit actions | `action submit` | done | Actions under the guardrails script need a software payer | no | `TestGuardrailsParameterChangeAgainstALoopbackKoios` |
+
+### Tokens
+
+| Upstream | Task | `spo` | State | What is missing or different | Together with peers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| `10` | Minting policy | `policy new` | done | One key and a time lock, as upstream | no | `TestMintAcrossTheAirGapSettlesOnTheOfflineMachine` |
+| `11a` | Mint | `asset mint`, `asset settle` | done | - | no | `TestMintAcrossTheAirGapSettlesOnTheOfflineMachine` |
+| `11b` | Burn | `asset burn` | done | - | no | `TestPolicyMintBurnAndShowThroughTheCommands` |
+| `12a` | Registry entry | `asset meta generate` | done | - | - | `TestAssetMetaGenerateAndCheckAgainstARegistry` |
+| `12b` | Check the registry | `asset meta check` | done | - | - | `TestAssetMetaGenerateAndCheckAgainstARegistry` |
+
+### Catalyst and polls
+
+| Upstream | Task | `spo` | State | What is missing or different | Together with peers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| `09a` | Voting key and its QR code | `catalyst key new`, `catalyst key qrcode` | done | No PNG file of the code | - | `TestCatalystQRCodeThroughCommands` |
+| `09a` | Voting registration | `catalyst register` | done | - | no | `TestCatalystRegistrationThroughCommands` |
+| `09a` | Voting power query | - | not built | The seven requirements around SPO-09a-IF-005 | - | - |
+| `13a` | Answer an SPO poll | `poll show`, `poll answer` | done | - | - | `TestPollAnswerAsksConfirmsAndWrites` |
+| `13b` | Send the answer | `poll submit` | done | - | no | `TestPollSubmitQueuesAnAnswerWithTheColdKeyAsRequiredSigner` |
+
+### Leftovers
+
+| Upstream | Task | `spo` | State | What is missing or different | Together with peers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| `05a` | ITN ticker witness | - | out of scope | The incentivized testnet ended; `pool cert generate` refuses a descriptor that asks for it | - | - |
+
+## What is left, most valuable first
+
+1. **Tickers and decimals of tokens** are not shown where money is confirmed. The registry reader exists and serves only `asset meta check`.
+2. **DRep and committee keys in a collection.** `--collect` refuses them (`ErrNotCollectable`), so a DRep key on another computer cannot sign a vote built here.
+3. **Shared wallet over the link, and more than lovelace.** A peer's computer refuses inputs that a script guards (SPO-Xparty-PR-004), so members sign by file. Assets, a stake part and delegation of a shared wallet are not built.
+4. **`--collect` for `wallet send`, `asset mint`, `asset burn`, `action submit` and `drep` commands.**
+5. **Author signatures of governance documents** (CIP-100) are not verified; the operator passes `--anchor-unverified`.
+6. **Ticker protection**: the lookup service is not asked before a registration.
+7. **Witness files inside the offline transfer file** (three requirements around SPO-05d-MODE-002): two files to carry instead of one.
+8. **Catalyst voting power query.**
+
+## What a real device must still confirm
+
+The [device checklist](./hardware-device-checklist.md) has the general checks. For tasks done together, also:
+
+* a hardware cold key that witnesses a retirement or a vote **built on another computer**;
+* what the device does with a body that was not made canonical because the building computer has no converter: `spo` prints `NOT CHECKED`;
+* a collection with both software and hardware holders;
+* a hardware payment key as a member of a shared wallet (a script input).
+
+## The waivers
+
+`spo/spec-coverage.toml` lists the requirements that no test cites, with a reason each. The audit of 2026-12-22 went through all 397. Fifteen were implemented and now have a test, which leaves 382. Fifteen more had an out-of-date reason, now rewritten.
+
+| Group | Count | Verdict |
+| --- | --- | --- |
+| Passwords and `enc` key files, key text, printed passphrases | 114 | justified: the sealed store replaces them |
+| Usage text, argument count, prompts | 37 | justified: they belong to the command line |
+| Shown only, or wording | 61 | justified |
+| External tools: `cardano-cli`, `jq`, `bech32` | 36 | justified: done natively |
+| Settings | 25 | justified: they are in `spo.toml` |
+| Temporary files, file modes | 20 | justified: bodies stay in memory |
+| Shell details, advice, the rule for minimum outputs before Babbage | 52 | justified |
+| Hardware details owned by the adapter | 13 | justified; see the device checklist |
+| Upstream defects not copied, true by construction | 5 | justified |
+| Token registry | 8 | **gap** 1 for the four that concern display; the rest are settings |
+| Catalyst voting power | 7 | **gap** 8 |
+| Witness files in the transfer file | 3 | **gap** 7 |
+| ITN and BLS keys read by a tool | 1 | out of scope |
+
+The groups were sorted by the words of the reasons, so a count can be off by a few at the edges.

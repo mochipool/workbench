@@ -954,6 +954,36 @@ func (TxViewer) AuxOf(tx []byte) ([]byte, error) {
 	return append([]byte(nil), it.arr[3].raw...), nil
 }
 
+// ScriptsOf implements ports.TxViewer: the elements of key 1 of the witness set, a
+// list or a tagged set of native scripts.
+func (TxViewer) ScriptsOf(tx []byte) ([][]byte, error) {
+	it, err := parseOne(tx)
+	if err != nil {
+		return nil, err
+	}
+	if it.major != 4 || len(it.arr) != 4 || it.arr[1].major != 5 {
+		return nil, viewErr("not a transaction [body, witnesses, valid, auxiliary data]")
+	}
+	var out [][]byte
+	ws := it.arr[1]
+	for i, k := range ws.keys {
+		if k.major != 0 || k.u != 1 {
+			continue
+		}
+		v := ws.vals[i]
+		if v.major == 6 && v.u == 258 && v.inner != nil {
+			v = *v.inner
+		}
+		if v.major != 4 {
+			return nil, viewErr("native scripts that are not a list")
+		}
+		for _, s := range v.arr {
+			out = append(out, append([]byte(nil), s.raw...))
+		}
+	}
+	return out, nil
+}
+
 // cip20Label is the metadata label of transaction messages (CIP-20).
 const cip20Label = 674
 

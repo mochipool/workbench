@@ -522,7 +522,7 @@ func (a *app) catalystRegisterCommand() *cobra.Command {
 given with --vote-key, and sign the registration with the stake key. A voting key
 is the name of a stored key (spo catalyst key new), a public key in hex or a
 cvote_vk text; WEIGHT defaults to 1. <rewards> is the payment address (or the
-name of a stored address) that receives the Catalyst rewards.
+name of a stored address, or an ADA Handle) that receives the Catalyst rewards.
 
 The registration is stored in the workspace as <stake>_<time>.vote-registration.cbor
 and nothing is submitted. A stake key on a Ledger (app 6.0.3 or newer; Keystone
@@ -556,6 +556,9 @@ The QR code of a voting key is made by spo catalyst key qrcode. ` + hardwareUnte
 				if env.Tip != nil {
 					uc.Tip = env.Tip
 				}
+				if env.Handles != nil {
+					uc.Handles = env.Handles
+				}
 				res, err := uc.Run(ctx, catalyst.RegistrationRequest{Delegation: words, Stake: args[0], Rewards: args[1], Nonce: nonce, Purpose: purpose})
 				if err != nil {
 					if errors.Is(err, catalyst.ErrNoNonce) {
@@ -566,6 +569,9 @@ The QR code of a voting key is made by spo catalyst key qrcode. ` + hardwareUnte
 				w := a.d.Out
 				name := recordFileName(res.Ref)
 				fmt.Fprintf(w, "Signed the Catalyst registration.\n  nonce        %d\n  rewards to   %s\n", res.Nonce, res.Rewards)
+				if res.Handle != "" {
+					fmt.Fprintf(w, "  (the address of %s now: the registration keeps it if the handle moves)\n", shown(res.Handle))
+				}
 				for _, k := range res.Keys {
 					fmt.Fprintf(w, "  vote key     %s  weight %d  (%s)\n", hex.EncodeToString(k.PublicKey[:]), k.Weight, shown(fmt.Sprint(k.Source)))
 				}
