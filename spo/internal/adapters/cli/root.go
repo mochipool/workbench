@@ -5,11 +5,12 @@ package cli
 import (
 	"context"
 	"fmt"
-	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"runtime"
 	"sort"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -62,10 +63,13 @@ func NewRoot(d Deps) *cobra.Command {
 
 	root.AddCommand(&cobra.Command{
 		Use:   "version",
-		Short: "Print the binary version and release set",
+		Short: "Print the version, release set, commit, Go version and build tags",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			fmt.Fprintf(d.Out, "spo %s (release set %s)\n", d.Version, d.Release)
+			fmt.Fprintf(d.Out, "commit: %s\n", valueOr(d.Commit, "unknown"))
+			fmt.Fprintf(d.Out, "go: %s %s/%s\n", runtime.Version(), runtime.GOOS, runtime.GOARCH)
+			fmt.Fprintf(d.Out, "build tags: %s\n", valueOr(d.BuildTags, "none"))
 			return nil
 		},
 	})
@@ -103,6 +107,13 @@ func NewRoot(d Deps) *cobra.Command {
 	explainAll(root, d.MapError)
 	a.cleanupAfterEveryCommand(root)
 	return root
+}
+
+func valueOr(v, or string) string {
+	if v == "" {
+		return or
+	}
+	return v
 }
 
 func checkToolchain(ctx context.Context, d Deps) error {

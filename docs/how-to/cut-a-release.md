@@ -72,7 +72,23 @@ Tags are `vMAJOR.MINOR.PATCH`.
    git push origin vX.Y.Z
    ```
 
-CI re-runs the consistency checks on every supported system. For tags it also publishes a GitHub release whose notes contain a release-set table (tool and version) generated from `versions.nix`.
+CI re-runs the consistency checks on every supported system. For tags it also runs the plain Go checks (`.github/workflows/go.yml`), builds the `spo` binaries, attests their build provenance and publishes a GitHub release with the binaries and `SHA256SUMS`; its notes contain a release-set table (tool and version) generated from `versions.nix`.
+
+## Build the binaries yourself
+
+`tools/build-release.sh --verify` writes to `dist/`:
+
+| File | Platforms |
+| --- | --- |
+| `spo-VERSION-OS-ARCH` | linux and darwin, amd64 and arm64 |
+| `spo-node-keys-VERSION-linux-ARCH` | the block producer's [start-up helper](./deliver-keys-to-a-block-producer.md), linux only |
+| `SHA256SUMS` | of all of them |
+
+The build needs no network once the Go modules are downloaded and no C compiler (`CGO_ENABLED=0`; nothing in `spo` needs cgo). The linux binaries are static. A darwin binary links the system library, which macOS does not let a program avoid. The bytes depend on the sources, `VERSION`, `COMMIT` and the Go version only, so to reproduce a published binary use Go 1.27.5 and run, on the tagged commit:
+
+```sh
+VERSION=X.Y.Z COMMIT=<full commit id> tools/build-release.sh
+```
 
 ## If a check fails
 

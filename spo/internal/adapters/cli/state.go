@@ -239,6 +239,9 @@ func (a *app) stateSetup(cmd *cobra.Command) error {
 		return err
 	}
 	a.place = pl
+	if f := cmd.Flags().Lookup(checkFlag); f != nil && f.Value.String() == "true" && commandPath(cmd) == "serve" {
+		return nil // a preflight: it looks at the place and opens nothing
+	}
 	class := StateAccess(cmd)
 	if class == StateRefused {
 		return fmt.Errorf("%q does not work on a workspace kept at %s; nothing was asked or changed. %s", commandPath(cmd), safe(pl.String()), a.elsewhereAdvice(commandPath(cmd), pl))

@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -113,6 +116,7 @@ with a tailcat node key (spo party init makes one, except in offline mode or wit
 
 func (a *app) serveCommand() *cobra.Command {
 	var f signerFlags
+	var check bool
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Stay reachable for your peers with nobody at the keyboard (service mode)",
@@ -130,11 +134,21 @@ KMS slot. There is no unattended unlock, and no option to keep the passphrase in
 a file: after a reboot the service waits until an operator opens the workspace
 again. While it runs the opened workspace is in this process's memory, so run it
 on a machine you trust as much as the one you sign on. See
-docs/how-to/run-as-a-service.md for a systemd unit.`,
+docs/how-to/run-as-a-service.md for a systemd unit.
+
+--check only looks at what can be seen without unlocking, and serves nothing: the
+settings, what the mode needs, and that the workspace is where they say it is.
+Use it before you ask an operator for a passphrase.`,
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return a.runSession(cmd, &f, true) },
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if check {
+				return a.checkServe(cmd, &f)
+			}
+			return a.runSession(cmd, &f, true)
+		},
 	}
 	f.addSession(cmd)
+	cmd.Flags().BoolVar(&check, checkFlag, false, "check the settings and that the workspace is in reach, then exit; nothing is unlocked, changed or served")
 	return cmd
 }
 
@@ -143,8 +157,63 @@ func (f *signerFlags) addSession(cmd *cobra.Command) {
 	addChainFlags(cmd, &f.chain, false)
 }
 
+// checkFlag makes spo serve a preflight, which must not open a session on a
+// workspace that is elsewhere (stateSetup).
+const checkFlag = "check"
+
+// sessionNeeds is what a session refuses to start without.
+func sessionNeeds() []Need { return append([]Need{CapTxID, needNetwork{}}, signerNeeds...) }
+
+// checkServe is spo serve --check: what would stop spo serve and can be seen
+// without a credential. It opens no store and takes no lease.
+//
+// spec: SPO-Xmail-IF-060
+func (a *app) checkServe(cmd *cobra.Command, f *signerFlags) error {
+	spec := envSpec{flags: &f.chain, sealed: true, local: true, needs: append([]Need{CapParty}, sessionNeeds()...)}
+	return a.withEnv(cmd, spec, func(ctx context.Context, _ *session, _ *Env, _ WireOptions) error {
+		w := a.d.Out
+		where, err := a.reachable(ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "Settings: %s is read; what spo serve needs is there.\n", safePlain(filepath.Join(a.workspace, configFile)))
+		fmt.Fprintf(w, "Workspace: %s\n", where)
+		fmt.Fprintln(w, "Not checked, because it needs the unlock: the passphrase, this device's identity and its tailcat node key (spo party show), and the enrolled parties.")
+		return nil
+	})
+}
+
+// reachable says where the sealed workspace is, and fails when it cannot be had.
+func (a *app) reachable(ctx context.Context) (string, error) {
+	file := filepath.Join(a.workspace, WorkspaceFile)
+	if a.place != nil {
+		f, here := a.place.OnThisComputer()
+		if !here {
+			r, err := a.place.Report(ctx)
+			if err != nil {
+				return "", err
+			}
+			if r.Retired {
+				return "", fmt.Errorf("the workspace at %s was moved away from there (spo store location)", safe(a.place.String()))
+			}
+			return safe(a.place.String()) + " answers.", nil
+		}
+		file = f
+	}
+	// The service writes it: a file it may only read would fail after the unlock.
+	h, err := os.OpenFile(file, os.O_RDWR|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", fmt.Errorf("the workspace file cannot be opened for writing: %w", err)
+	}
+	defer h.Close()
+	if st, err := h.Stat(); err != nil || !st.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a workspace file", safe(file))
+	}
+	return safePlain(file) + " can be opened for writing.", nil
+}
+
 func (a *app) runSession(cmd *cobra.Command, f *signerFlags, service bool) error {
-	needs := append([]Need{CapTxID, needNetwork{}}, signerNeeds...)
+	needs := sessionNeeds()
 	return a.party(cmd, &f.chain, needs, func(ctx context.Context, r *partyRun) error {
 		r.passOn = passOnFlags(cmd)
 		return r.session(ctx, f, service)

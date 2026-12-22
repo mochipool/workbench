@@ -1,0 +1,96 @@
+name: spo (Go)
+
+# The checks of spo/ with the plain Go toolchain. The Nix workflow runs the same
+# tests in the sandbox with the release set; this one needs no Nix, checks both
+# builds of the architecture tests and cross-compiles the four release targets.
+# validate-nix.yml calls it before it publishes a release.
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  # The release is built with exactly this version: another one gives other bytes.
+  GO_VERSION: "1.27.5"
+  GOTOOLCHAIN: local
+
+jobs:
+  static:
+    name: format, vet, architecture, spec
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: spo/go.sum
+      - name: gofmt
+        working-directory: spo
+        run: |
+          files=$(gofmt -l .)
+          if [ -n "$files" ]; then echo "not formatted:"; echo "$files"; exit 1; fi
+      - name: go vet
+        working-directory: spo
+        run: |
+          go vet ./...
+          go vet -tags plainlayout ./...
+      - name: Architecture tests, release and plainlayout layouts
+        working-directory: spo
+        run: |
+          go test -count=1 ./internal/archtest/
+          go test -count=1 -tags plainlayout ./internal/archtest/
+      - name: The build and the tunnel with the release tags
+        working-directory: spo
+        run: |
+          release="$(cat release-tags.txt)"
+          go build -tags "$release" ./...
+          go test -count=1 -tags "$release" ./test/releasetags/
+      - name: Spec corpus coverage
+        run: python3 spec/tools/specctl.py coverage --tests spo --config spo/spec-coverage.toml
+
+  test:
+    name: tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: spo/go.sum
+      - name: go test
+        working-directory: spo
+        env:
+          # a missing tool is a failure here, not a skip
+          SPO_REQUIRE_SSH_KEYGEN: "1"
+          SPO_REQUIRE_PYTHON: "1"
+        run: go test -count=1 -timeout 60m ./...
+
+  build:
+    name: release build, twice
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: spo/go.sum
+      - name: linux and darwin, amd64 and arm64
+        run: tools/build-release.sh --verify "$RUNNER_TEMP/dist"

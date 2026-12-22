@@ -155,6 +155,8 @@ go test -count=1 -run TestU ./cmd/...              # the TUI parity and descript
 go test -count=1 -run TestPTY -v ./cmd/spo          # the TUI on a real pty (skips without one)
 go build -tags "$(cat release-tags.txt)" ./cmd/spo  # the binary as released (tools/spo.nix)
 go test -count=1 -tags "$(cat release-tags.txt)" ./test/releasetags/   # the tunnel as released
+go test -count=1 -run TestCLIReference ./cmd/spo/ -update-reference      # after a command or flag changed: the index in docs/reference/spo-cli.md
+../tools/build-release.sh --verify              # the release binaries, built twice
 ```
 
 The suite passes as root and as an ordinary user. As root, the tests of file ownership rules give a file to uid 65534 (they skip, saying so, where that uid is not mapped), and the `spo-node-keys` helper tests make the helper take itself for another user.
