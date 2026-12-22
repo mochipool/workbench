@@ -173,3 +173,65 @@ A pool registration waits as long as its transaction is valid: about 27 hours, o
 `spo lost` prints, for your workspace, what to do, in which order, and whom to phone; `spo lost --peer NAME` for a peer's loss. Run it before you need it.
 
 **Tests:** `TestJourney10LoseADevice`, `TestJourney10LostOwnDevice`
+
+## Beyond the first ten
+
+These work with the same peers and files. Their tests are in `spo/cmd/spo/collect_e2e_test.go`.
+
+### 11. Change the pool together
+
+**Goal:** a pool with two owners changes its pledge, its cost or a relay.
+
+**Steps:** `spo pool descriptor set POOL poolPledge=...`, `spo pool cert generate`, publish the metadata again if it changed, and then journey 4 from `spo pool register POOL PAYER --allow-pending` on. No second deposit is paid.
+
+**What can go wrong**
+
+* You forget the new certificate: `descriptor set` says that it must be made again.
+* The co-owner did not expect the change. The review begins with each field that changes, old and new, against the pool as the co-owner's own provider has it.
+
+**Test:** `TestJourneyPoolUpdateWithACoOwner`
+
+### 12. Vote or retire with the cold key elsewhere
+
+**Goal:** the pool votes on a governance action, or retires. The cold key stays where it is and the co-owners know.
+
+**Steps:** `spo vote submit PAYER VOTE-FILE --collect ballot`, or `spo pool retire POOL PAYER --collect goodbye`. `spo tx witness tell ballot bob` tells the co-owner what it does. Then one file: `spo tx witness export ballot POOL.node FILE`, on the cold computer `spo tx witness sign FILE --key POOL.node`, back `spo tx witness import ballot FILE`, and `spo tx witness send ballot`.
+
+**What can go wrong**
+
+* Somebody tries to ask for the cold key over a session: refused, and nothing is queued.
+* The file was changed on the way, or is another vote. The cold computer shows what the transaction does, worked out from its bytes. Read the pool id, the action and the answer.
+* The transaction expired while the file travelled. Give it up with `spo tx witness clear`, and build it again; the vote file or certificate is still there.
+
+**Not yet:** a co-owner's agreement is not needed by the ledger, and `spo` does not collect it: `tell` informs. A DRep or committee key cannot sign this way.
+
+**Test:** `TestJourneyCollectVoteRetireDelegate`
+
+### 13. Move a co-owner's stake
+
+**Goal:** a co-owner's stake is delegated to the pool, or their rewards are withdrawn, and somebody else builds it and pays the fee.
+
+**Steps:** `spo stake delegate OWNER POOL-ID --payer PAYER --collect move` (or `spo wallet claim-rewards ... --collect`), `spo tx witness assign move OWNER bob`, `spo party request queue move`. Bob reviews and approves in a session, and `spo tx witness send move` sends it.
+
+**What can go wrong**
+
+* The rewards go to somebody else. The review's first lines say what is withdrawn from the owner's account, and `NET` says what comes back to them. Compare the two.
+* The key is on a computer without a network: leave the slot unassigned and carry a file.
+
+**Test:** `TestJourneyCollectVoteRetireDelegate` (the delegation)
+
+### 14. Pay from a shared wallet
+
+**Goal:** two of three people must agree before money leaves.
+
+**Steps:** each writes a public key (`spo wallet export-key`), each makes the wallet from the same keys (`spo wallet shared new`), and all compare the address over the phone. One builds the payment with `spo wallet shared send ... --collect rent`; the second signs the witness file, and the first sends it.
+
+**What can go wrong**
+
+* Two members see two addresses: a key or the number of signatures differs. Send no money there.
+* A member who was not named as signer signs: refused. Build the payment again with the right names.
+* Too many keys are lost: the money stays there for ever. Choose M smaller than N.
+
+**Not yet:** signing over a session, tokens, and staking what the wallet holds.
+
+**Test:** `TestJourneySharedWalletPayment`

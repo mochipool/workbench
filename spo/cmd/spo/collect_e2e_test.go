@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/hex"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -155,6 +158,65 @@ func TestJourneySharedWalletPayment(t *testing.T) {
 	alice.do(alice.g("tx", "witness", "import", "rent", at("rent.witness"))...)
 	mustHave(t, alice.answer([]string{"y"}, alice.g("tx", "witness", "send", "rent")...), "SHARED WALLET", "Submitted transaction ")
 	if len(k.submitted) != 1 {
+		t.Errorf("%d transactions were submitted", len(k.submitted))
+	}
+}
+
+// A pool with two owners changes its pledge: the new certificate is a re-registration,
+// pays no second deposit, and the co-owner is asked again. His review begins with what
+// the change is, against the pool as his own provider has it now.
+//
+// spec: SPO-05c-INV-001, SPO-Xparty-IF-010, SPO-Xparty-SEC-201
+func TestJourneyPoolUpdateWithACoOwner(t *testing.T) {
+	alice, bob, k := coSigners(t)
+	sign := func() (review string) {
+		t.Helper()
+		a, b := alice.start("session"), bob.start("session")
+		b.waitFor(t, "is pending. Read it with: spo party review")
+		id := reviewIDRE.FindStringSubmatch(bob.do("inbox"))[1]
+		review = bob.do(bob.g("party", "review", id)...)
+		mustHave(t, bob.answer([]string{"y"}, bob.g("party", "approve", id)...), "Signed.")
+		a.waitFor(t, "The collection is complete: finish it with spo pool register quartz apay")
+		b.stop(t)
+		a.stop(t)
+		return review
+	}
+	sign()
+	first := alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay")...)
+	mustHave(t, first, "deposit      500", "Submitted transaction ")
+
+	// the pool is on the chain as it was registered
+	raw, err := os.ReadFile("../../internal/adapters/koios/testdata/pool_info_registered.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		t.Fatal(err)
+	}
+	pid, err := chain.ParsePoolBech32(poolIDRE.FindString(first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows[0]["pool_id_bech32"], rows[0]["pool_id_hex"] = pid.Bech32(), hex.EncodeToString(pid[:])
+	rows[0]["pledge"], rows[0]["fixed_cost"], rows[0]["margin"] = "100000000", "200000000", 0.05
+	k.mu.Lock()
+	k.pool, _ = json.Marshal(rows)
+	k.mu.Unlock()
+
+	mustHave(t, alice.do("pool", "descriptor", "set", "quartz", "poolPledge=250000000"), "generate")
+	alice.do(alice.g("pool", "cert", "generate", "quartz")...)
+	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--single-source")...),
+		"re-registration", "waiting for 1 signature(s)")
+	alice.do(alice.g("party", "request", "queue", "quartz")...)
+	review := sign()
+	mustHave(t, review[:strings.Index(review, "Whose money moves")], "the pledge was 100", "will be 250")
+	out := alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay")...)
+	mustHave(t, out, "re-registration", "Submitted transaction ")
+	if strings.Contains(out, "deposit      500") {
+		t.Errorf("a second deposit:\n%s", out)
+	}
+	if len(k.submitted) != 2 {
 		t.Errorf("%d transactions were submitted", len(k.submitted))
 	}
 }

@@ -80,5 +80,6 @@ Operator workflows:
 For contributors and agents, outside the four quadrants above:
 
 * [Handoff: state of the workbench](./development/handoff.md)
+* [Task coverage](./development/task-coverage.md): each upstream task, its `spo` command, and what is missing
 * [User journey findings](./development/journey-findings.md)
 * [Roadmap: native port of the SPO scripts](./development/roadmap-native-port.md)

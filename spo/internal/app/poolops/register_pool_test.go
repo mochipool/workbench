@@ -18,6 +18,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -720,7 +721,7 @@ func TestImportRefusals(t *testing.T) {
 	})
 }
 
-// spec: SPO-05c-PRE-003, SPO-05c-INV-003, SPO-05c-INV-008, SPO-05c-INV-001
+// spec: SPO-05c-PRE-003, SPO-05c-INV-003, SPO-05c-INV-008, SPO-05c-INV-001, SPO-Pparam-IF-018
 func TestResumedCollection(t *testing.T) {
 	setup := func(t *testing.T) *prig {
 		r := ready(t)
@@ -733,7 +734,8 @@ func TestResumedCollection(t *testing.T) {
 	t.Run("a type or a message is refused while a collection is open", func(t *testing.T) {
 		r := setup(t)
 		before := r.snapshot()
-		for _, req := range []RegisterRequest{{Pool: "mypool", Payer: "pay", Type: pool.PoolRegistration}, {Pool: "mypool", Payer: "pay", Message: []string{"hi"}}} {
+		for _, req := range []RegisterRequest{{Pool: "mypool", Payer: "pay", Type: pool.PoolRegistration}, {Pool: "mypool", Payer: "pay", Message: []string{"hi"}},
+			{Pool: "mypool", Payer: "pay", Extras: &txparam.Extras{}}} {
 			if _, err := r.register(false, func(uc *RegisterPool) { uc.AllowPending = true }).Run(ctx, req); !errors.Is(err, ErrCollectionOpen) {
 				t.Errorf("%v", err)
 			}
