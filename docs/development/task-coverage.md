@@ -62,7 +62,7 @@ The shared machinery is `spo pool witness` for a registration and `spo tx witnes
 | Upstream | Task | `spo` | State | What is missing or different | Together with peers | Test |
 | --- | --- | --- | --- | --- | --- | --- |
 | `05a` | Certificate and metadata | `pool descriptor new`, `set`, `pool cert generate`, `pool metadata show` | partly | No ITN witness for the ticker; no BLS part of protocol 12 | - | `TestPoolRegistrationAndRetirementOffline` |
-| `05c` | Register the pool | `pool register` | partly | The ticker-protection service is not asked, and the summary says so | link or file | `TestJourney04AskAndAnswer`<br>`TestJourney08ColdKeyAndCoOwner` |
+| `05c` | Register the pool | `pool register` | done | No ticker-protection service is asked unless you name one (`[tickers] url`); it is not sent the protection key | link or file | `TestJourney04AskAndAnswer`<br>`TestJourney08ColdKeyAndCoOwner`<br>`TestPoolRegistrationAsksTheTickerList` |
 | `05c` | Update the pool (re-registration) | `pool descriptor set`, `pool cert generate`, `pool register` | done | - | link or file | `TestJourneyPoolUpdateWithACoOwner` |
 | `05d` | Witnesses of a registration | `pool witness export`, `sign`, `import`, `status`, `info`, `assign`, `clear` | partly | Witness files cannot travel inside the offline transfer file; carry them beside it | link (stake keys) or file | `TestPoolWitnessSignInfoAndClear` |
 | `05e` | Pool state on the chain | `pool status` | done | - | - | `TestPoolImportFromTheChainThenIssueAnOpcert` |
@@ -123,9 +123,8 @@ The shared machinery is `spo pool witness` for a registration and `spo tx witnes
 3. **Shared wallet over the link, and more than lovelace.** A peer's computer refuses inputs that a script guards (SPO-Xparty-PR-004), so members sign by file. Assets, a stake part and delegation of a shared wallet are not built.
 4. **`--collect` for `wallet send`, `asset mint`, `asset burn`, `action submit` and `drep` commands.**
 5. **Author signatures of governance documents** (CIP-100) are not verified; the operator passes `--anchor-unverified`.
-6. **Ticker protection**: the lookup service is not asked before a registration.
-7. **Witness files inside the offline transfer file** (three requirements around SPO-05d-MODE-002): two files to carry instead of one.
-8. **Catalyst voting power query.**
+6. **Witness files inside the offline transfer file** (three requirements around SPO-05d-MODE-002): two files to carry instead of one.
+7. **Catalyst voting power query.**
 
 ## What a real device must still confirm
 

@@ -211,10 +211,10 @@ func TestOfflineModeContactsNoHost(t *testing.T) {
 	dir := copyWorkspace(t)
 	importWallet(t, dir)
 	mustParty(t, dir, nil, nil, "party", "init", "--label", "me", "--tailcat")
-	config := "network = \"mainnet\"\nmode = \"offline\"\n[koios]\n[ogmios]\nurl = \"https://ogmios.spo-hosts-test.net\"\n[node]\naddress = \"tcp://node.spo-hosts-test.net:3001\"\n[handles]\n[ipfs]\n[registry]\n[tailcat]\nrelay = \"" + groupRelay + "\"\n"
+	config := "network = \"mainnet\"\nmode = \"offline\"\n[koios]\n[ogmios]\nurl = \"https://ogmios.spo-hosts-test.net\"\n[node]\naddress = \"tcp://node.spo-hosts-test.net:3001\"\n[handles]\n[ipfs]\n[registry]\n[tickers]\nurl = \"https://tickers.spo-hosts-test.net/check\"\n[tailcat]\nrelay = \"" + groupRelay + "\"\n"
 	writeToml(t, dir, config)
 	env := wireDir(t, dir, new(bytes.Buffer))
-	if len(env.Hosts) != 0 || env.AnchorFetcher != nil || env.Metadata != nil || env.Registry != nil || env.Submitter != nil || env.OwnUtxos != nil {
+	if len(env.Hosts) != 0 || env.AnchorFetcher != nil || env.Metadata != nil || env.Registry != nil || env.Tickers != nil || env.Submitter != nil || env.OwnUtxos != nil {
 		t.Errorf("a reader of a host is wired: %+v", env.Hosts)
 	}
 	if _, err := env.Handles.Resolve(context.Background(), "$name"); err == nil {
