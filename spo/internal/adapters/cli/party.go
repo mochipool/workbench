@@ -508,16 +508,13 @@ dates. It does not replace the groups you type.`,
 			if slices.Contains(rs, party.RoleCoordinator) && (len(krs) == 0 || (len(sf.pools) == 0 && !sf.unscoped)) {
 				return errors.New("a coordinator is enrolled with a scope: give --key-role (at least one) and --pool and/or --unscoped. There is no default")
 			}
-			raw, err := os.ReadFile(args[0])
+			raw, err := readCardFile(args[0])
 			if err != nil {
 				return err
 			}
 			// a link card file holds its maker's identity document
 			var card []byte
 			if doc, _, ok := peerlink.SplitCard(raw); ok {
-				if len(raw) > peerlink.MaxCardFile {
-					return fmt.Errorf("%s is larger than a link card may be", args[0])
-				}
 				raw, card = doc, raw
 			}
 			var ev *parties.BindingEvidence
