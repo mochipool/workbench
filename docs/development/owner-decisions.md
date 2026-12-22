@@ -11,7 +11,7 @@ Decided 2026-12-22 by the coordinating session, under the owner's delegation.
 | Decision | Reason | State in the tree | Where it lives |
 | --- | --- | --- | --- |
 | Holder peers ([ADR 0017](../explanation/adr/0017-holder-peers.md)) are **accepted**, off by default | The only way mail moves between two devices that are never online together without a server; nothing is held until three operators agree | built | ADR 0017; security review, round three |
-| `spo party hold allow --for-all` is **wanted** (one command allows a holder for every peer both sides know) | Three commands for each pair is too much for a group; the operator still runs it and is told what it discloses | to build: there is no such flag yet | ADR 0017, "Not decided here" 1 |
+| `spo party hold allow --for-all` is **wanted** (one command allows a holder for every peer both sides know) | Three commands for each pair is too much for a group; the operator still runs it and is told what it discloses | not in the tree this page was written on (2026-12-22); being built separately, so check `spo party hold allow --help` | ADR 0017, "Not decided here" 1 |
 | Envelopes a holder keeps are **padded by default** | A holder should not tell a signing request from a message by its length | to build | ADR 0017, "Not decided here" 2; PM15 |
 | Hold grants are **not carried over** a rotation | A new identity is trusted by hand; a grant names a fingerprint | built (this is what it does) | ADR 0017 section 9 |
 | A **share for each recipient** of the 32 envelopes a sender may have at a holder (U2) | One peer that stays away must not fill the room of all the others | to build; `TestReviewOnePeerCannotUseUpTheRoomForTheOthers` is skipped until then | PM17; security review, U2 |
