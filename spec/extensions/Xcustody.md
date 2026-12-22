@@ -33,6 +33,7 @@ Terms: an **upstream-layout directory** is a directory of the file names of [Pfi
 - **SPO-Xcustody-IF-013** `spo list` prints the names of what the workspace holds by kind: wallets, stake accounts, pools, DReps and parties, and, only when there are any, policies, assets, committee, Calidus and voting keys. It prints names only: no key, address, hash or balance, and it asks no chain.
 - **SPO-Xcustody-IF-014** A key name is taken with or without the suffix of its account where the suffix can only mean that: a wallet as `apay` or `apay.payment`, its stake account as `apay` or `apay.staking`, a wallet being renamed or merged with either suffix, and `--key apay.staking` as the stake key. Two entries that only a suffix would tell apart cannot exist: making the second is refused.
 - **SPO-Xcustody-IF-015** `spo lost` prints, for this workspace, the ordered steps for the loss of this computer, and `spo lost --peer NAME` those for the loss of a peer's device, naming the exact commands with the workspace's wallets, pools and parties filled in. It reads names and records and changes nothing: nothing is written and nothing is sent. It says that with one computer and no backup nothing can be recovered.
+- **SPO-Xcustody-IF-016** **The network is asked.** `spo init` without `--network`, at a terminal, asks mainnet, preprod or preview, with a line that says which is real money. There is no default answer. In the cases where IF-012 asks nothing, a missing `--network` is an error as before.
 
 ## Inputs
 

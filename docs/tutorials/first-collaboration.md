@@ -13,14 +13,14 @@ You need two people, or two computers and a little imagination, and about an hou
 ```console
 $ nix profile install --accept-flake-config github:mochipool/workbench#spo
 $ mkdir pool && cd pool
-$ spo
+$ spo | cat
 There is no workspace in this directory. Make one:
 
   spo init --network preview --mode light     a test network, over Koios
   ...
 ```
 
-`spo` with nothing after it always says where you are. Take its first suggestion:
+`spo` with nothing after it, at a terminal, opens the [TUI](../reference/spo-tui.md): a menu that in an empty directory starts with `init`, and everything below can be typed there as forms. The commands are shown here as you would type them in a shell; in a pipe or a script `spo` alone prints what to type. Take its first suggestion:
 
 ```console
 $ spo init --network preview --mode light
@@ -248,6 +248,43 @@ Signed. The response to "alice" is queued for the coordinator ...
 ```
 
 Not what you agreed? `spo party refuse 35160899`, and call her.
+
+**The same in the TUI.** Bob's session runs in it (`s`), and the status line reads `session ON · 1 TO DECIDE`. `2` is the inbox:
+
+```
+Inbox  1 of 2
+> ! 4 days left       alice           signing request 35160899 for a stake key
+```
+
+`enter` shows the review from its top, where the warnings are. `a` approves; the question stands below the whole review, and a `y` typed before you have paged to it is not taken:
+
+```
+[rows 1-15 of 107] $ spo party approve -- 35160899...
+BEFORE YOU SIGN (worked out from the transaction itself)
+!! the rewards of ALL owners, yours too, go to an address that is not yours:
+...
+NET 0.000000 ADA leaves you; request 35160899 body 8dca14ef. Sign this
+  transaction? [y/N]
+> y_
+Read it all first: 88 rows below were not on the screen yet (pgdn). Then answer
+again.
+```
+
+`pgdn` to the question, `enter`, and the passphrase. Alice's activity then says `finish it with spo pool register quartz apay`; `n` there opens that form.
+
+To write to each other: `4`, `enter` on the peer.
+
+```
+Conversation with bob · ONLINE
+2026-12-22 10:47  you  [delivered]
+  - signing request
+2026-12-22 10:49  bob
+  - signature: the signature is in place
+2026-12-22 10:49  you  [delivered]
+  | thanks, submitting it now
+
+> _
+```
 
 ## 12. Alice: send it
 

@@ -61,11 +61,11 @@ Every command that touches keys or records opens the sealed store.
 ### `init`
 
 ```
-spo init --network {mainnet,preprod,preview} [--mode {online,light,offline}]
+spo init [--network {mainnet,preprod,preview}] [--mode {online,light,offline}]
          [--recovery-key-fd N] [--yes]
 ```
 
-Creates the directory if needed, then `spo.toml` and `workspace.spo`. Refuses when either file exists. Without `--mode`, at a terminal it asks which mode, with a line on what each means (`offline`: an air-gapped computer, no sessions with peers; `light`: a provider such as Koios, sessions; `online`: your own node, sessions); without a terminal the mode is `offline`, as before. With one computer and no backup nothing can be recovered if it is lost: `init` and `store backup` say so.
+Creates the directory if needed, then `spo.toml` and `workspace.spo`. Refuses when either file exists. Without `--network`, at a terminal it asks which network; without a terminal it is required. Without `--mode`, at a terminal it asks which mode, with a line on what each means (`offline`: an air-gapped computer, no sessions with peers; `light`: a provider such as Koios, sessions; `online`: your own node, sessions); without a terminal the mode is `offline`, as before. With one computer and no backup nothing can be recovered if it is lost: `init` and `store backup` say so.
 
 * The passphrase is asked for twice without echo, or read once from `--passphrase-fd`. It must be at least 12 characters; an empty passphrase is refused. There is no other strength rule.
 * The recovery key is shown once, with an instruction to write it down. The operator must then type back its last group (4 characters, case-insensitive; three tries).
