@@ -115,7 +115,7 @@ func seedUpstream(t *testing.T) (string, Deps) {
 
 func TestWorkspaceNamesListsNamesByClassAndNothingElse(t *testing.T) {
 	dir, d := seedUpstream(t)
-	got, err := WorkspaceNames(context.Background(), d, dir, true, false, nil)
+	got, err := WorkspaceNames(context.Background(), d, dir, "", true, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestWorkspaceNamesListsNamesByClassAndNothingElse(t *testing.T) {
 		}
 	}
 	// A directory with no workspace has no names, and no error.
-	if got, err := WorkspaceNames(context.Background(), d, t.TempDir(), false, false, nil); got != nil || err != nil {
+	if got, err := WorkspaceNames(context.Background(), d, t.TempDir(), "", false, false, nil); got != nil || err != nil {
 		t.Errorf("empty dir: %v %v", got, err)
 	}
 	// A sealed workspace is not opened without a passphrase.
@@ -143,7 +143,7 @@ func TestWorkspaceNamesListsNamesByClassAndNothingElse(t *testing.T) {
 	}
 	opened := false
 	d.Sealed.Open = func(string, *secret.Buffer, OpenOptions) (SealedStore, error) { opened = true; return nil, nil }
-	if _, err := WorkspaceNames(context.Background(), d, sealed, false, false, nil); err != ErrSealed || opened {
+	if _, err := WorkspaceNames(context.Background(), d, sealed, "", false, false, nil); err != ErrSealed || opened {
 		t.Errorf("err %v opened %v: a sealed workspace must stay closed without a passphrase", err, opened)
 	}
 }

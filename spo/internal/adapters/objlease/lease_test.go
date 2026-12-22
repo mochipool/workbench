@@ -741,7 +741,7 @@ func TestStaleReadsNeverTakeALiveLease(t *testing.T) {
 // spec: SPO-Xobjstore-PRE-102
 func TestAnUnreadableLeaseRefusesTheStart(t *testing.T) {
 	valid := func(mod func(*Record)) []byte {
-		r := Record{Node: nodeKey, Holder: "00112233445566778899aabbccddeeff", Generation: 3, Counter: 7, Duration: 30 * time.Second, Margin: 10 * time.Second, State: StateHeld}
+		r := Record{Workspace: wsID, Device: NoDevice, Holder: "00112233445566778899aabbccddeeff", Generation: 3, Counter: 7, Duration: 30 * time.Second, Margin: 10 * time.Second, State: StateHeld}
 		mod(&r)
 		b, err := Encode(r)
 		if err != nil {
@@ -749,7 +749,7 @@ func TestAnUnreadableLeaseRefusesTheStart(t *testing.T) {
 		}
 		return b
 	}
-	other := "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	other := "fedcba9876543210fedcba9876543210"
 	cases := []struct {
 		name string
 		body []byte
@@ -759,8 +759,8 @@ func TestAnUnreadableLeaseRefusesTheStart(t *testing.T) {
 		{"oversized", make([]byte, MaxRecordBytes+1), ErrUnreadable},
 		{"a newer version", append([]byte("spo-lease 2"), valid(func(*Record) {})[len("spo-lease 1"):]...), ErrUnreadable},
 		{"an unknown field", append(valid(func(*Record) {}), []byte("extra 1\n")...), ErrUnreadable},
-		{"another node key", valid(func(r *Record) { r.Node = other }), ErrForeignLease},
-		{"another node key, released", valid(func(r *Record) { r.Node = other; r.State = StateReleased }), ErrForeignLease},
+		{"another workspace", valid(func(r *Record) { r.Workspace = other }), ErrForeignLease},
+		{"another workspace, released", valid(func(r *Record) { r.Workspace = other; r.State = StateReleased }), ErrForeignLease},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -982,7 +982,8 @@ func TestATakeWhoseOutcomeIsUnknown(t *testing.T) {
 	})
 }
 
-// The configuration is checked: a store, a node key of 64 lower-case hex, a
+// The configuration is checked: a store, an object name, a
+// workspace id of 32 lower-case hex, a device label, a
 // clock, and times whose relations the safety argument needs. Each lease has
 // its own random holder id.
 //
@@ -990,13 +991,18 @@ func TestATakeWhoseOutcomeIsUnknown(t *testing.T) {
 func TestTheConfigurationIsChecked(t *testing.T) {
 	e := newEnv(t, false)
 	c, _ := e.client("")
-	ok := func() Config { return Config{Store: c, NodeKey: nodeKey, Clock: e.clock, Wall: e.clock.Now} }
+	ok := func() Config {
+		return Config{Store: c, Key: leaseKey, Workspace: wsID, Clock: e.clock, Wall: e.clock.Now}
+	}
 	bad := map[string]func(*Config){
 		"no store":                      func(c *Config) { c.Store = nil },
 		"no clock":                      func(c *Config) { c.Clock = nil },
 		"no wall, no monotonic reading": func(c *Config) { c.Wall = nil },
-		"a short node key":              func(c *Config) { c.NodeKey = nodeKey[:62] },
-		"an upper-case node key":        func(c *Config) { c.NodeKey = "A" + nodeKey[1:] },
+		"no object name":                func(c *Config) { c.Key = "" },
+		"a short workspace id":          func(c *Config) { c.Workspace = wsID[:30] },
+		"an upper-case workspace id":    func(c *Config) { c.Workspace = "A" + wsID[1:] },
+		"a device label with an escape": func(c *Config) { c.Device = "lap\x1btop" },
+		"a device label over the bound": func(c *Config) { c.Device = strings.Repeat("a", MaxDevice+1) },
 		"a negative tick":               func(c *Config) { c.Tick = -1 },
 		"a tick over a second":          func(c *Config) { c.Tick = 2 * time.Second },
 		"a duration under a second":     func(c *Config) { c.Times = DefaultTimes(); c.Times.Duration = 999 * time.Millisecond },
@@ -1053,8 +1059,8 @@ func TestTheConfigurationIsChecked(t *testing.T) {
 	if l1.times != DefaultTimes() || l1.tick != DefaultTick {
 		t.Fatalf("the defaults: %+v %v", l1.times, l1.tick)
 	}
-	if Key(nodeKey) != leaseKey {
-		t.Fatalf("the key %q", Key(nodeKey))
+	if Key("stake/store") != leaseKey || Key("") != "lease" {
+		t.Fatalf("the keys %q %q", Key("stake/store"), Key(""))
 	}
 	d := DefaultTimes()
 	if d.Duration != 30*time.Second || d.Margin != 10*time.Second || d.Drain != 15*time.Second || d.Poll != 5*time.Second || d.RequestTimeout != 10*time.Second {

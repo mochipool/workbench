@@ -305,7 +305,7 @@ func TestATakeOverDuringAPendingRenewalIsALoss(t *testing.T) {
 			e.srv.Inject(slowDown(""))
 			e.clock.Advance(time.Second)
 			wantPending(t, a, a.Renew(ctxT(t, 5*time.Second)), "a renewal in a 503 outage")
-			other, err := Encode(Record{Node: nodeKey, Holder: strings.Repeat("e", 32), Generation: 9, Counter: 9, Duration: 30 * time.Second, Margin: 10 * time.Second, State: StateHeld})
+			other, err := Encode(Record{Workspace: wsID, Device: NoDevice, Holder: strings.Repeat("e", 32), Generation: 9, Counter: 9, Duration: 30 * time.Second, Margin: 10 * time.Second, State: StateHeld})
 			if err != nil {
 				t.Fatal(err)
 			}

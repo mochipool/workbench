@@ -115,15 +115,15 @@ func describe(path string) (cli.WorkspaceInfo, error) {
 	return info, nil
 }
 
-func openFactors(path string, in cli.FactorOpen, o cli.OpenOptions) (cli.SealedStore, error) {
-	s, err := sqlitestore.OpenWithFactors(path, factorInputs(in), sqlitestore.OpenOptions{AcceptRollback: o.AcceptRollback})
+func openFactors(places *statePlaces, path string, in cli.FactorOpen, o cli.OpenOptions) (cli.SealedStore, error) {
+	s, err := sqlitestore.OpenWithFactors(path, factorInputs(in), places.openOptions(path, o))
 	if err != nil {
 		if errors.Is(err, sqlitestore.ErrNoFactorSlot) {
 			return nil, cli.ErrWrongPassphrase // the command says what was presented (cli.openSealed)
 		}
 		return nil, mapStoreErr(err)
 	}
-	return sealedStore{s}, nil
+	return places.opened(path, s)
 }
 
 func (w sealedStore) Policy(ctx context.Context) (string, error) {

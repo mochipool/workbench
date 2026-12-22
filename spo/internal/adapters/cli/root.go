@@ -37,6 +37,7 @@ func NewRoot(d Deps) *cobra.Command {
 	root.SetErr(d.Err)
 
 	root.PersistentFlags().StringVarP(&a.workspace, "workspace", "C", ".", "workspace directory (holds "+WorkspaceFile+" and "+configFile+")")
+	root.PersistentFlags().StringVar(&a.storeFlag, "store", "", "where the sealed workspace is, when not in the workspace directory: s3://bucket/prefix, or a directory (default: the variable SPO_STORE, then [store] location in "+configFile+"); the settings stay in the workspace directory")
 	// The plain-directory workspace exists only in a build that wires it
 	// (tag plainlayout) and in tests; the release binary has no such flag.
 	if d.OpenUpstream != nil {

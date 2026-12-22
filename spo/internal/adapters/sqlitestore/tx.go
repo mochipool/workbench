@@ -906,6 +906,20 @@ func (s *Store) extend(ctx context.Context, q dbq) error {
 // valid only if the change took effect.
 var ErrOutcomeUnknown = errors.New("sqlitestore: a commit returned an error and whether it took effect could not be determined; check the workspace before repeating the operation")
 
+// ErrNotPublished: a change was made in the working copy of a workspace whose
+// state is elsewhere, and it did not become that state. The handle refuses every
+// later operation; the working copy is thrown away by whoever made it.
+var ErrNotPublished = errors.New("sqlitestore: the change was not stored: nothing of it is part of the workspace")
+
+// PublishFunc makes the state that ends at head the workspace's state where it
+// lives. copyTo writes a consistent sealed copy of the file at that head to a
+// path that must not exist (what Backup makes). Nil means the state is
+// published. An error that matches ErrOutcomeUnknown means nobody knows; any
+// other error means it is not and never will be. The call is made with the
+// handle's gate held, after the commit and without the caller's cancellation,
+// so it must bound its own time and must not use the handle.
+type PublishFunc func(ctx context.Context, head Head, copyTo func(ctx context.Context, dest string) error) error
+
 // afterWriteConnect is a test hook: called with a write connection after it has
 // been opened, before its transaction begins.
 var afterWriteConnect func(*sql.Conn)
@@ -1036,6 +1050,25 @@ func (s *Store) withWriteTxMode(ctx context.Context, strict bool, body func(q db
 			return false, mapErr(cerr)
 		}
 		s.notice("a commit reported an error (" + cerr.Error() + ") but the file shows it took effect; it was treated as committed")
+	}
+	if head != nil && s.publish != nil {
+		// Committed in the working copy only. Until the publisher confirms it, it
+		// is not the workspace's state, and this handle must not build on it.
+		if perr := s.publish(nc, *head, func(ctx context.Context, dest string) error {
+			got, err := s.copyTo(ctx, dest)
+			if err == nil && !got.equal(*head) {
+				err = errors.New("sqlitestore: the working copy moved on while it was copied")
+			}
+			return err
+		}); perr != nil {
+			if !errors.Is(perr, ErrOutcomeUnknown) {
+				perr = fmt.Errorf("%w: %w", ErrNotPublished, perr)
+			}
+			s.mu.Lock()
+			s.unpublished = perr
+			s.mu.Unlock()
+			return false, perr
+		}
 	}
 	committed = true
 	if head != nil {

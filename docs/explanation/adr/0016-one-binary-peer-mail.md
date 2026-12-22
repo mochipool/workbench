@@ -150,6 +150,17 @@ An ada handle is looked up in both directions where the directory allows: the ha
 * **Correction.** A remote store read and written from several devices at once is the multi-device problem of ADR 0012 stage 5, which is blocked on a formal model. The first remote adapter is therefore **single writer**: one device holds the lease, others open read-only or wait. That limit is stated in the command output, not hidden.
 * **Not centralisation.** The bucket belongs to the operator. It holds only sealed bytes. It is the operator's own disk in another place, not a shared service between operators.
 
+**As built (2026-12-22, issues #39, #40, #47).** Spec: [Xstate](../../../spec/extensions/Xstate.md).
+
+* *Location.* `--store`, `SPO_STORE`, `[store]` in `spo.toml`, else the workspace directory, where nothing changed and nothing is migrated. Only `cmd/spo/location.go` knows what a location is; architecture tests hold it so.
+* *What stays outside the store port, and why.* `spo.toml` stays on each computer: it names the network, the servers and the unlock backend, so it is a trust anchor and must not come from the place it judges. The head file and the lock file go with the sealed file. For a bucket the head file becomes this computer's record of the newest state it saw; it is only useful where the bucket cannot change it.
+* *The aggregate.* The remote state is a small pointer (which sealed copy is current, whose claim it carries) beside sealed copies that are written once. Overwriting one object in place was rejected: an ETag may be a hash of the bytes, so a writer cannot fence the one before it without changing bytes, and a workspace file cannot be changed without opening it.
+* *Fencing.* A writer holds the lease and then claims the pointer by a conditional write before it reads the copy. Every commit is conditional on that claim, so a writer that lost its lease cannot commit, whatever its clocks say. The lease only keeps writers from wasting work; the claim is what is safe.
+* *Commit.* The store publishes every commit before it reports success. One that is refused ends the command and throws the working copy away; one whose answer is lost is looked up, and reported as unknown when that does not settle it.
+* *Freshness.* The generation counter is the head of the sealed audit chain. A computer refuses a state that does not contain the newest head it saw. **A computer that never saw the workspace cannot detect an old state**; it says so, and `store attach --head` closes the gap. Two computers shown two histories by a hostile bucket find out only when one is shown the other's.
+* *Policy.* A `standard` workspace is refused, as for the backup sink (ADR 0012, owner question 8).
+* *Not built.* Object Lock or a second store as a witness of freshness; a cache for work without a connection; `init` and `store restore` straight into a bucket; more than one writer. Not confirmed: anything against a real bucket (issue #13).
+
 ### 7. Chain access: Demeter replaces Blockfrost
 
 * The Blockfrost adapter, its configuration section, its commands and its tests are removed.

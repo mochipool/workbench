@@ -29,7 +29,9 @@ import (
 
 // newDeps wires the adapters to the command tree. term may be nil (stdin).
 func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
+	places := newStatePlaces()
 	return cli.Deps{
+		State:   places.ops(),
 		Version: version, Release: "none", Out: out, Err: errw, Terminal: term,
 		Toolchain: noToolchain{},
 		KeyWrap:   keyWrap,
@@ -92,18 +94,18 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 				return k, mapStoreErr(err)
 			},
 			Open: func(path string, pass *secret.Buffer, o cli.OpenOptions) (cli.SealedStore, error) {
-				s, err := sqlitestore.OpenWithOptions(path, pass, sqlitestore.OpenOptions{AcceptRollback: o.AcceptRollback})
+				s, err := sqlitestore.OpenWithOptions(path, pass, places.openOptions(path, o))
 				if err != nil {
 					return nil, mapStoreErr(err)
 				}
-				return sealedStore{s}, nil
+				return places.opened(path, s)
 			},
 			OpenRecovery: func(path string, rec *secret.Buffer, o cli.OpenOptions) (cli.SealedStore, error) {
-				s, err := sqlitestore.OpenWithRecoveryOptions(path, rec, sqlitestore.OpenOptions{AcceptRollback: o.AcceptRollback})
+				s, err := sqlitestore.OpenWithRecoveryOptions(path, rec, places.openOptions(path, o))
 				if err != nil {
 					return nil, mapRecoveryErr(err)
 				}
-				return sealedStore{s}, nil
+				return places.opened(path, s)
 			},
 			VerifyFile: func(path string, pass *secret.Buffer) (cli.VerifyReport, error) {
 				r, err := sqlitestore.VerifyFileDetailed(path, pass)
@@ -122,7 +124,9 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 				f, err := sqlitestore.InspectBackupFacts(path)
 				return cli.BackupFacts{WorkspaceID: f.WorkspaceID, Head: toHead(f.Head), SlotTable: f.SlotTable}, mapStoreErr(err)
 			},
-			OpenFactors:       openFactors,
+			OpenFactors: func(path string, in cli.FactorOpen, o cli.OpenOptions) (cli.SealedStore, error) {
+				return openFactors(places, path, in, o)
+			},
 			ExportMaterial:    exportMaterial,
 			VerifyFileFactors: verifyFileFactors,
 			Migrate: func(path string, pass *secret.Buffer, o cli.MigrateOptions) (cli.MigrateReport, error) {
@@ -221,6 +225,9 @@ func mapStoreErr(err error) error {
 		return cli.ErrLayoutReadOnly
 	case errors.Is(err, sqlitestore.ErrLayoutColdRecord):
 		return cli.ErrLayoutColdRecord
+	case errors.Is(err, sqlitestore.ErrNotPublished):
+		_, why, _ := strings.Cut(err.Error(), sqlitestore.ErrNotPublished.Error()+": ")
+		return cli.NotStored(why, err)
 	case errors.Is(err, sqlitestore.ErrOutcomeUnknown):
 		return fmt.Errorf("%w (%v)", cli.ErrOutcomeUnknown, err)
 	}
@@ -271,6 +278,10 @@ func loadWith(load func(string) (config.Config, error), dir string) (cli.Workspa
 	if c.Tailcat != nil {
 		out.Tailcat = &cli.TailcatConfig{Port: c.Tailcat.Port, DERPMapURL: c.Tailcat.DERPMapURL}
 	}
+	if s := c.Store; s != nil {
+		x := cli.StoreConfig(*s)
+		out.Store = &x
+	}
 	if v := c.Vault; v != nil {
 		x := cli.VaultConfig(*v)
 		out.Vault = &x
@@ -309,6 +320,10 @@ func toConfig(c cli.WorkspaceConfig) config.Config {
 	}
 	if c.Tailcat != nil {
 		out.Tailcat = &config.Tailcat{Port: c.Tailcat.Port, DERPMapURL: c.Tailcat.DERPMapURL}
+	}
+	if s := c.Store; s != nil {
+		x := config.Store(*s)
+		out.Store = &x
 	}
 	if v := c.Vault; v != nil {
 		x := config.Vault(*v)

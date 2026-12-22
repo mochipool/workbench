@@ -87,7 +87,7 @@ func (a *app) deliverUnknownRekey(ctx context.Context, key *secret.Buffer, fd in
 
 func (a *app) storeCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "store", Short: "Check, back up and manage the sealed workspace"}
-	cmd.AddCommand(a.storeVerify(), a.storeBackup(), a.storeBackups(), a.storeRestore(), a.storeConvert(), a.storeSlots(), a.storePassphrase(), a.storeRecoveryKey(), a.storeRecover())
+	cmd.AddCommand(a.storeVerify(), a.storeBackup(), a.storeBackups(), a.storeRestore(), a.storeConvert(), a.storeSlots(), a.storePassphrase(), a.storeRecoveryKey(), a.storeRecover(), a.storeLocation(), a.storeAttach(), a.storeMove())
 	return cmd
 }
 
@@ -188,6 +188,10 @@ cannot.
 			} else if !exists(target) {
 				return fmt.Errorf("no workspace in %s (%s not found)", a.workspace, WorkspaceFile)
 			}
+			name := target
+			if a.place != nil && backupFile == "" {
+				name = safe(a.place.String()) // not the working copy
+			}
 			if deep && a.d.Sealed.VerifyFileDeep == nil {
 				return errors.New("--deep is not available in this build")
 			}
@@ -218,9 +222,9 @@ cannot.
 				rep, err = check(target, pass)
 			}
 			if err != nil {
-				return fmt.Errorf("%s failed verification: %w", target, err)
+				return fmt.Errorf("%s failed verification: %w", name, err)
 			}
-			fmt.Fprintf(a.d.Out, "%s verified: the stored bytes of every record match the authenticated audit chain.\n", target)
+			fmt.Fprintf(a.d.Out, "%s verified: the stored bytes of every record match the authenticated audit chain.\n", name)
 			if deep {
 				fmt.Fprintln(a.d.Out, "Every record was also decrypted under the current keys.")
 			} else {

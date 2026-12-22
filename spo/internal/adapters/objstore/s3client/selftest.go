@@ -147,6 +147,30 @@ func SelfTest(ctx context.Context, c *Client, o SelfTestOptions) error {
 	return retentionChecks(ctx, c, key+"-r", &Retention{Mode: o.Mode, Until: now().Add(24 * time.Hour).UTC().Truncate(time.Second)})
 }
 
+// CheckConditionalWrites is the part of SelfTest a single-writer object needs, in
+// any bucket: what the store must do with If-None-Match and If-Match, distinct
+// ETags, and reads and listings that show a write at once. The one test object,
+// <prefix>selftest/<16 hex> (prefix is empty or ends in a slash), is deleted
+// again; a versioned bucket keeps its old versions.
+func CheckConditionalWrites(ctx context.Context, c *Client, prefix string) error {
+	var id [8]byte
+	if _, err := io.ReadFull(rand.Reader, id[:]); err != nil {
+		return err
+	}
+	key := prefix + "selftest/" + hex.EncodeToString(id[:])
+	var vids []string
+	if err := conditionalChecks(ctx, c, key, &vids); err != nil {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), selfTestCleanup)
+		removeAll(cctx, c, key, false, vids)
+		cancel()
+		return err
+	}
+	if err := remove(ctx, c, key, false, vids); err != nil {
+		return &SelfTestError{PropCleanup, err}
+	}
+	return nil
+}
+
 // denySimpleDelete checks that a simple delete under registry/tombstones/ is
 // refused. The name parses as no tombstone. Without the deny the delete adds a
 // delete marker, which is removed again by its version id (the role may delete

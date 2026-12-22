@@ -39,6 +39,7 @@ Operator workflows:
 * [Unlock slots, the unlock policy, rotation and node export](./how-to/slots-policy-and-rotation.md)
 * [Unlock with a Vault or KMS key](./how-to/unlock-with-vault-or-kms.md)
 * [Back up to a sink: a directory or an S3 bucket](./how-to/back-up-to-a-sink.md)
+* [Work from any computer: keep the workspace in your own bucket](./how-to/work-from-any-computer.md)
 * [Convert a workspace to a sealed layout](./how-to/convert-to-a-sealed-layout.md)
 * [Claim rewards air-gapped](./how-to/claim-rewards-air-gapped.md)
 * [Update pool parameters](./how-to/update-pool-parameters.md)

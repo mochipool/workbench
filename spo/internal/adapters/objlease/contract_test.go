@@ -23,7 +23,7 @@ func fixture(opaque bool) leaseporttest.LeaseFactory {
 			Term: times.Term(), TakeAfter: times.TakeAfter(), Drain: times.Drain,
 			Contender: func(*testing.T) leaseport.Lease { c, _ := e.lease(nil); return c },
 			Steal: func() {
-				body, err := Encode(Record{Node: nodeKey, Holder: "ffffffffffffffffffffffffffffffff", Generation: 99, Counter: 99,
+				body, err := Encode(Record{Workspace: wsID, Device: NoDevice, Holder: "ffffffffffffffffffffffffffffffff", Generation: 99, Counter: 99,
 					Duration: times.Duration, Margin: times.Margin, State: StateHeld})
 				if err != nil {
 					t.Fatal(err)

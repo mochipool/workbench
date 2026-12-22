@@ -203,6 +203,22 @@ func New(_ context.Context, bucket, prefix string, opts ...Option) (*Store, erro
 	return &Store{c: c, prefix: prefix, stall: o.stall, rate: o.rate, allow: o.allow, cap: o.maxXfer}, nil
 }
 
+// Client is the client the sink's requests go through, for the conditional
+// writes ports.ObjectWriter does not have. Prefix is the key prefix without its
+// trailing slash.
+func (s *Store) Client() *s3client.Client { return s.c }
+
+// CheckConditionalWrites asks the bucket whether it honours the conditional
+// writes a single writer rests on (s3client.CheckConditionalWrites).
+func (s *Store) CheckConditionalWrites(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	return s3client.CheckConditionalWrites(ctx, s.c, s.prefix)
+}
+
+// Prefix is the key prefix without its trailing slash ("" for none).
+func (s *Store) Prefix() string { return strings.TrimSuffix(s.prefix, "/") }
+
 // caBundle is the roots of the PEM file named, nil (the system's) for no name.
 func caBundle(path string) (*x509.CertPool, error) {
 	if path == "" {

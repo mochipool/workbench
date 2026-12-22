@@ -244,6 +244,32 @@ func marshalFields(b *strings.Builder, q *quoter, section string, fields [][2]an
 	}
 }
 
+// Store is the [store] section: where the workspace's sealed state is. The file
+// itself stays on each computer, so the state can never choose the settings
+// (an unlock backend's address among them) it is opened with.
+type Store struct {
+	// Location is not interpreted here: the composition root does.
+	Location string
+	// Device is the label other computers see while this one holds the
+	// workspace; empty for none.
+	Device string
+}
+
+// MaxLocation bounds [store] location.
+const MaxLocation = 1024
+
+func (s *Store) validate() error {
+	if s.Location == "" || len(s.Location) > MaxLocation || hasActiveChar(s.Location) {
+		return errors.New("[store] needs a location: 1 to 1024 characters, none of them a control or bidirectional character (remove the section for a workspace in this directory)")
+	}
+	if s.Device != "" && !deviceText.MatchString(s.Device) {
+		return errors.New("[store] device must be 1 to 32 of A-Z, a-z, 0-9, '.', '_' and '-'")
+	}
+	return nil
+}
+
+var deviceText = regexp.MustCompile(`^[A-Za-z0-9._-]{1,32}$`)
+
 // Config is the content of spo.toml.
 type Config struct {
 	Network string
@@ -280,6 +306,9 @@ type Config struct {
 	// Vault and KMS are nil when the file has no [vault] or [kms] section.
 	Vault *Vault
 	KMS   *KMS
+	// Store is nil when the file has no [store] section: the workspace is in the
+	// directory of this file.
+	Store *Store
 	// Untrusted is set by Load when the file it read cannot be the authority
 	// for a Vault or KMS backend (SPO-Xunlock-PRE-050): it wraps
 	// ErrUntrustedFile and names the file, the reason and the remedy. Every
@@ -468,6 +497,11 @@ func (c Config) Validate() error {
 	}
 	if c.Hardware != nil {
 		if err := c.Hardware.validate(); err != nil {
+			return err
+		}
+	}
+	if c.Store != nil {
+		if err := c.Store.validate(); err != nil {
 			return err
 		}
 	}
@@ -700,6 +734,22 @@ func parse(data []byte, migrating bool) (Config, error) {
 					return Config{}, fmt.Errorf("line %d: unknown key %q in [tailcat]", e.val.line, e.key)
 				}
 			}
+		case "store":
+			c.Store = &Store{}
+			for _, e := range sec.entries {
+				switch e.key {
+				case "location":
+					if c.Store.Location, err = e.val.str("store.location"); err != nil {
+						return Config{}, err
+					}
+				case "device":
+					if c.Store.Device, err = e.val.str("store.device"); err != nil {
+						return Config{}, err
+					}
+				default:
+					return Config{}, fmt.Errorf("line %d: unknown key %q in [store]", e.val.line, e.key)
+				}
+			}
 		case "vault":
 			c.Vault = &Vault{}
 			if err := parseFields("vault", sec.entries, c.Vault.fields()); err != nil {
@@ -750,6 +800,12 @@ func Marshal(c Config) ([]byte, error) {
 	var q quoter
 	b.WriteString("# spo workspace configuration. No secrets belong here.\n")
 	fmt.Fprintf(&b, "network = %s\nmode = %s\n", q.quote("network", c.Network), q.quote("mode", c.Mode))
+	if s := c.Store; s != nil {
+		fmt.Fprintf(&b, "\n[store]\nlocation = %s\n", q.quote("[store] location", s.Location))
+		if s.Device != "" {
+			fmt.Fprintf(&b, "device = %s\n", q.quote("[store] device", s.Device))
+		}
+	}
 	if c.Koios != nil {
 		b.WriteString("\n[koios]\n")
 		if c.Koios.URL != "" {

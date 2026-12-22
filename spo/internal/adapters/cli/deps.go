@@ -18,6 +18,8 @@ import (
 // that touches a file format, a database or the network is a function here:
 // this package imports no other adapter.
 type Deps struct {
+	// State finds where the sealed state is (state.go).
+	State     StateOps
 	Version   string
 	Release   string
 	Toolchain ports.Toolchain
@@ -156,12 +158,21 @@ type WorkspaceConfig struct {
 	// through a backend and any enrolment of one is refused with it. It is
 	// never written back.
 	BackendRefusal error
+	// Store is the optional [store] section: where the sealed state is. Nil is
+	// the workspace directory.
+	Store *StoreConfig
 	// RewriteRefusal is non-nil when the file these settings came from was
 	// untrusted for a reason of its own (not only because this platform cannot
 	// check it): every command that writes spo.toml back refuses with it and
 	// writes nothing (SPO-Xunlock-PRE-051), since a rewrite would make another
 	// user's [vault] and [kms] the user's own, trusted file.
 	RewriteRefusal error
+}
+
+// StoreConfig is the [store] section. Location is opaque here.
+type StoreConfig struct {
+	Location string
+	Device   string
 }
 
 // VaultConfig is the [vault] section. Its address, namespace, mount and key

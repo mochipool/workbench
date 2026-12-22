@@ -84,7 +84,7 @@ var layoutRefusedCommands = []string{
 	"pool bls generate", "pool calidus new", "pool calidus register-metadata", "pool calidus sign", "pool calidus status", "pool cert generate", "pool descriptor new", "pool descriptor set", "pool descriptor show", "pool export-info", "pool import", "pool kes generate", "pool keys generate", "pool merge", "pool metadata show", "pool opcert check", "pool opcert counter", "pool opcert issue", "pool opcert new-counter", "pool register", "pool rename", "pool retire", "pool retire-cert", "pool status", "pool vrf generate", "pool witness clear", "pool witness import", "pool witness info", "pool witness sign", "pool witness status",
 	"provider order", "provider set", "provider token clear", "provider token set",
 	"stake delegate", "stake delegation-cert", "stake deregister", "stake register", "stake status", "stake vote-delegate", "stake vote-delegation-cert",
-	"store backup", "store backups", "store convert", "store passphrase change", "store recover", "store recovery-key new", "store restore",
+	"store attach", "store backup", "store backups", "store convert", "store location", "store move", "store passphrase change", "store recover", "store recovery-key new", "store restore",
 	"tui", // a session that runs any command, and shows what the layout does not hold
 	"tx settle", "tx status",
 	"vote create", "vote submit", "vote tally",

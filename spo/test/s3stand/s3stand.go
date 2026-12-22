@@ -233,6 +233,9 @@ const (
 	FaultRedirect
 	// FaultStaleList answers a listing from the snapshot of the last Snapshot call.
 	FaultStaleList
+	// FaultStaleGet answers a GET from the snapshot of the last Snapshot call: an
+	// old object with its own old ETag, while writes see the current one.
+	FaultStaleGet
 	// FaultOmitKey leaves out of a listing the keys that start with Key.
 	FaultOmitKey
 	// FaultRepeatKey starts every listing page after the first with the last key
@@ -376,8 +379,8 @@ func (s *Server) Do(f func()) {
 func (s *Server) Inject(f Fault) *Fault {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if f.Kind == FaultStaleList && s.snapshot == nil {
-		panic("s3stand: FaultStaleList needs a Snapshot first")
+	if (f.Kind == FaultStaleList || f.Kind == FaultStaleGet) && s.snapshot == nil {
+		panic("s3stand: FaultStaleList and FaultStaleGet need a Snapshot first")
 	}
 	p := &f
 	s.faults = append(s.faults, p)
@@ -398,7 +401,8 @@ func (s *Server) Fired(f *Fault) int {
 	return f.fired
 }
 
-// Snapshot keeps the current state of every bucket for FaultStaleList.
+// Snapshot keeps the current state of every bucket for FaultStaleList and
+// FaultStaleGet.
 func (s *Server) Snapshot() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -794,6 +798,11 @@ func (s *Server) dispatchLocked(b *Bucket, op, key string, r *http.Request, body
 			s.commitLocked(b, key, &version{body: bytes.Clone(body)})
 		}
 	case OpGet, OpHead:
+		if f != nil && f.Kind == FaultStaleGet {
+			old := *b
+			old.objects = s.snapshot[b.Name]
+			b = &old
+		}
 		out = s.getLocked(b, key, r, op == OpHead, p)
 	case OpDelete, OpDeleteVersion:
 		out = s.deleteLocked(b, key, r, p)
