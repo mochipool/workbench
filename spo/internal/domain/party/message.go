@@ -3,8 +3,6 @@ package party
 import (
 	"errors"
 	"fmt"
-	"regexp"
-	"strings"
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
@@ -20,7 +18,6 @@ const (
 	TypeCollectionClosed Type = "CollectionClosed"
 	TypeInvite           Type = "Invite"
 	TypeHello            Type = "Hello"
-	TypeBundle           Type = "Bundle"
 	// TypeRotation announces a new identity (SPO-Xparty-INV-031).
 	TypeRotation Type = "Rotation"
 	// TypeProofChallenge and TypeProofAnswer are the fresh wallet proof
@@ -37,21 +34,28 @@ const (
 	TypeNote          Type = "Note"
 	TypeWalletBinding Type = "WalletBinding"
 	TypeWalletRevoke  Type = "WalletRevoke"
+	// TypeDeviceRevoke withdraws the wallet proof of the sender's own device by the
+	// device's key, and TypeProofRenewal asks for a newer one (SPO-Xmail-IF-061,
+	// IF-062).
+	TypeDeviceRevoke Type = "DeviceRevoke"
+	TypeProofRenewal Type = "ProofRenewal"
 	// The five messages of a holder peer (SPO-Xmail-IF-041).
 	TypeHoldTerms    Type = "HoldTerms"
 	TypeHoldCarry    Type = "HoldCarry"
 	TypeHoldAnswer   Type = "HoldAnswer"
 	TypeHoldHandover Type = "HoldHandover"
 	TypeHoldReceipt  Type = "HoldReceipt"
+	// TypeHoldPadded hides the length of what a holder carries (SPO-Xmail-SEC-021).
+	TypeHoldPadded Type = "HoldPadded"
 )
 
 // Types lists every message type.
 func Types() []Type {
 	return []Type{TypeSigningRequest, TypeSigningResponse, TypeSigningRefusal,
-		TypeCollectionClosed, TypeInvite, TypeHello, TypeBundle, TypeRotation,
+		TypeCollectionClosed, TypeInvite, TypeHello, TypeRotation,
 		TypeProofChallenge, TypeProofAnswer, TypeLinkCard, TypeLinkHello,
-		TypeNote, TypeWalletBinding, TypeWalletRevoke,
-		TypeHoldTerms, TypeHoldCarry, TypeHoldAnswer, TypeHoldHandover, TypeHoldReceipt}
+		TypeNote, TypeWalletBinding, TypeWalletRevoke, TypeDeviceRevoke, TypeProofRenewal,
+		TypeHoldTerms, TypeHoldCarry, TypeHoldAnswer, TypeHoldHandover, TypeHoldReceipt, TypeHoldPadded}
 }
 
 // Valid reports whether t is a known type.
@@ -100,9 +104,6 @@ const (
 	// DefaultMaxTxSize is the upper bound on a transaction body taken when no
 	// protocol parameters are wired (SPO-Xparty-INV-008).
 	DefaultMaxTxSize = 16384
-	MaxBundleTxs     = 1024
-	MaxAttachments   = 256
-	MaxAttachName    = 128
 )
 
 // ErrInvalidBody is returned for a body that breaks a field rule.
@@ -355,49 +356,6 @@ type Hello struct{}
 
 func (Hello) Type() Type      { return TypeHello }
 func (Hello) Validate() error { return nil }
-
-var attachRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
-
-// Attachment is a named blob in a Bundle. The name is a plain label, never a
-// path (SPO-Ptransfer-SEC-001).
-type Attachment struct {
-	Name string
-	Data []byte
-}
-
-// Bundle: machine to machine, the air-gap bundle. [chain snapshot, queued
-// transactions, attachments]; the spec leaves the inner shape open, this is
-// the smallest one: a snapshot blob, a list of transaction blobs, a list of
-// named attachments.
-type Bundle struct {
-	Snapshot     []byte
-	Transactions [][]byte
-	Attachments  []Attachment
-}
-
-func (Bundle) Type() Type { return TypeBundle }
-
-func (m Bundle) Validate() error {
-	if len(m.Transactions) > MaxBundleTxs || len(m.Attachments) > MaxAttachments {
-		return bad("too many items")
-	}
-	total := len(m.Snapshot)
-	for _, t := range m.Transactions {
-		total += len(t)
-	}
-	seen := map[string]bool{}
-	for _, a := range m.Attachments {
-		if !attachRE.MatchString(a.Name) || strings.Contains(a.Name, "..") || seen[a.Name] {
-			return bad("attachment name %q", a.Name)
-		}
-		seen[a.Name] = true
-		total += len(a.Data)
-	}
-	if total > MaxEnvelopeBytes {
-		return bad("bundle is larger than an envelope")
-	}
-	return nil
-}
 
 // Timing (SPO-Xparty-PRE-002, INV-009).
 const (

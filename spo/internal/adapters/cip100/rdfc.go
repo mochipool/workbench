@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -77,10 +78,10 @@ var literalEscaper = strings.NewReplacer(`"`, `\"`, `\`, `\\`, "\n", `\n`, "\r",
 
 // maxWork bounds the canonicalisation, in bytes written and hashed. The naming of
 // blank nodes that look alike tries permutations, which is exponential on a
-// crafted document, and a list costs about the cube of its length. The heaviest
-// signed document known, a parameter update with three cost models of up to 350
-// numbers, needs 26 MiB.
-const maxWork = 128 << 20
+// crafted document, and a list of equal values costs the square of its length. The
+// heaviest signed document known, a parameter update with three cost models of up
+// to 350 numbers, needs 1.4 million units.
+const maxWork = 32 << 20
 
 var errWork = errors.New("the document takes too much work to canonicalise: it has many parts that look alike, as only a crafted document does")
 
@@ -100,6 +101,10 @@ func (i *issuer) issue(id string) string {
 	i.names[id] = n
 	i.order = append(i.order, id)
 	return n
+}
+
+func (i *issuer) clone() *issuer {
+	return &issuer{prefix: i.prefix, names: maps.Clone(i.names), order: slices.Clone(i.order)}
 }
 
 type canon struct {
@@ -307,10 +312,18 @@ func (c *canon) nDegree(id string, tmp *issuer) (pathResult, error) {
 func (c *canon) bestPath(ids []string, tmp *issuer) (string, *issuer, error) {
 	best := ""
 	var bestIssued *issuer
+	if len(ids) == 1 {
+		// One order: nothing to compare, and no caller uses tmp again, so it needs
+		// no copy. A list is a chain of these.
+		return c.path(ids, tmp, "")
+	}
 	order := slices.Clone(ids)
 	slices.Sort(order)
 	for more := true; more; more = nextPermutation(order) {
-		path, issued, err := c.path(order, tmp, best)
+		if err := c.spend(64 * len(tmp.order)); err != nil {
+			return "", nil, err
+		}
+		path, issued, err := c.path(order, tmp.clone(), best)
 		if err != nil {
 			return "", nil, err
 		}
@@ -321,15 +334,9 @@ func (c *canon) bestPath(ids []string, tmp *issuer) (string, *issuer, error) {
 	return best, bestIssued, nil
 }
 
-// path is the path of one order; a nil issuer says that it cannot beat best.
-func (c *canon) path(order []string, tmp *issuer, best string) (string, *issuer, error) {
-	if err := c.spend(64 * len(tmp.order)); err != nil {
-		return "", nil, err
-	}
-	issued := &issuer{prefix: tmp.prefix, names: make(map[string]string, len(tmp.names)+len(order)), order: slices.Clone(tmp.order)}
-	for k, v := range tmp.names {
-		issued.names[k] = v
-	}
+// path is the path of one order, with names issued by issued; a nil issuer in the
+// answer says that it cannot beat best.
+func (c *canon) path(order []string, issued *issuer, best string) (string, *issuer, error) {
 	path := ""
 	var recurse []string
 	grow := func(s string) (lost bool, err error) {

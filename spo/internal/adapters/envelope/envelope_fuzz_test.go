@@ -15,7 +15,8 @@ var fuzzTypes = []party.Type{
 	party.TypeSigningRequest, party.TypeSigningResponse, party.TypeSigningRefusal, party.TypeCollectionClosed,
 	party.TypeInvite, party.TypeHello, party.TypeLinkCard, party.TypeLinkHello, party.TypeRotation,
 	party.TypeProofChallenge, party.TypeProofAnswer, party.TypeNote, party.TypeWalletBinding, party.TypeWalletRevoke,
-	party.TypeHoldTerms, party.TypeHoldCarry, party.TypeHoldAnswer, party.TypeHoldHandover, party.TypeHoldReceipt, party.TypeBundle,
+	party.TypeHoldTerms, party.TypeHoldCarry, party.TypeHoldAnswer, party.TypeHoldHandover, party.TypeHoldReceipt, party.TypeHoldPadded,
+	party.TypeDeviceRevoke, party.TypeProofRenewal,
 }
 
 // Every message body a peer can send: decoding never panics, and a body that is
@@ -31,7 +32,9 @@ func FuzzDecodeBody(f *testing.F) {
 		party.CollectionClosed{Collection: party.CollectionID{1}, Outcome: party.OutcomeSubmitted, TxID: bytes.Repeat([]byte{4}, 32)},
 		party.CollectionClosed{Collection: party.CollectionID{1}, Outcome: party.OutcomeWithdrawn, Request: party.MessageID{5}},
 		party.Invite{Address: "tcAbC", Node: party.NodeKey{3}},
-		party.Bundle{Snapshot: []byte{1}, Transactions: [][]byte{{2}}, Attachments: []party.Attachment{{Name: "x.json", Data: []byte{3}}}},
+		party.HoldPadded{Envelope: []byte{1, 2, 3}},
+		party.DeviceRevoke{NotBefore: 7, Signature: [64]byte{1}},
+		party.ProofRenewal{Until: 9},
 		party.ProofChallenge{Nonce: [32]byte{1}, From: 10, Until: 3610},
 		party.ProofAnswer{Nonce: [32]byte{1}, Wallet: [28]byte{2}, Claim: party.ClaimHardware, Signatures: []party.ProofSignature{{Statement: []byte{1}, Key: []byte{2}}}},
 		party.ProofAnswer{Nonce: [32]byte{1}, IsScript: true, Wallet: [28]byte{2}, Address: make([]byte, 29), Script: []byte{0x82, 0, 0}},
@@ -44,6 +47,7 @@ func FuzzDecodeBody(f *testing.F) {
 		party.HoldHandover{From: party.Fingerprint{1}, Envelope: []byte{1}},
 		party.HoldReceipt{Message: party.MessageID{1}},
 		party.RotationAnnouncement{Statement: []byte{1}},
+		party.RotationAnnouncement{Statement: []byte{1}, Address: "tcAbC"},
 	} {
 		raw, err := encodeBody(b)
 		if err != nil {

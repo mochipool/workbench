@@ -50,7 +50,9 @@ func linkedAll(t *testing.T, hub *fakelink.Hub, w *partyrig.Workspace, peers map
 		f.mode = ModeLight
 		f.edit = func(_ *Env, k *PartyKit) {
 			k.Link = LinkOps{Registry: partystore.Registry{},
-				NewAddress: func(context.Context, string) (*secret.Buffer, error) { return secret.TryTake([]byte("an address")) },
+				NewAddress: func(context.Context, string, *secret.Buffer, *secret.Buffer) (*secret.Buffer, error) {
+					return secret.TryTake([]byte("an address"))
+				},
 				Start: func(context.Context, LinkConfig) (peerport.Link, error) {
 					return hub.Link(w.Identity.Fingerprint, peers), nil
 				}}
@@ -342,6 +344,98 @@ func TestProofSendAcceptRevoke(t *testing.T) {
 	p.fb.must(p.fb.term(first4(fp)), "party", "proof", "accept", "alice")
 	p.wa.Clock.Advance(48 * time.Hour)
 	wantText(t, "ended", p.fb.must(p.fb.term(), "party", "show", "alice"), "the binding has ended: it proves nothing now")
+}
+
+// Without the wallet key the device withdraws its own proof, and the peer says who
+// did. No password of the vault is asked: nothing but the device signs.
+//
+// spec: SPO-Xmail-IF-061, SPO-Xmail-OUT-002
+func TestProofRevokeByDevice(t *testing.T) {
+	p := newProofPair(t)
+	now := p.wa.Clock.Now().Unix()
+	st := walletprooftest.NewWallet(5).BindingStatement(p.wa.Identity.Fingerprint, now, now+86400*5, false)
+	if err := p.wb.AcceptProof("alice", p.wa.Identity.Fingerprint, st.Sign1, st.COSEKey); err != nil {
+		t.Fatal(err)
+	}
+	for _, more := range [][]string{{"--key", "x"}, {"--all-devices"}, {"--of", "bob"}, {"--print"}, {"--sign1", "00"}} {
+		if _, err := p.fa.run(forbid{t}, append([]string{"party", "proof", "revoke", "--by-device"}, more...)...); err == nil || !strings.Contains(err.Error(), "--by-device") {
+			t.Errorf("%v: %v", more, err)
+		}
+	}
+	p.wa.Clock.Advance(time.Minute)
+	if _, err := p.fa.run(p.fa.term("n"), "party", "proof", "revoke", "--by-device"); err == nil {
+		t.Error("revoked without a yes")
+	}
+	wantText(t, "revoke", p.fa.must(p.fa.term("y"), "party", "proof", "revoke", "--by-device"), "no wallet proof made for this device until ", "device's revoke of its wallet proof for bob")
+	wantText(t, "arrives", carry(t, p.fa, p.fb), "device's revoke of its wallet proof", "the device itself ends its wallet proof: alice")
+	wantText(t, "show", p.fb.must(p.fb.term(), "party", "show", "alice"), "REVOKED: the device itself withdrew it, as of ")
+}
+
+// A proof that ends soon is announced on both sides; a question brings it up at the
+// peer, whose newer proof answers it.
+//
+// spec: SPO-Xmail-IF-062, SPO-Xmail-OUT-014
+func TestProofAskedForBeforeItEnds(t *testing.T) {
+	p := newProofPair(t)
+	p.wa.AddKey(custody.RolePayment, "alice")
+	fp := p.wa.Identity.Fingerprint
+	renew := func(days string) {
+		p.fa.must(p.fa.term(), "party", "bind", "--key", "alice", "--lifetime-days", days)
+		p.fa.must(p.fa.term(), "party", "proof", "send", "bob")
+		carry(t, p.fa, p.fb)
+		p.fb.must(p.fb.term(first4(fp)), "party", "proof", "accept", "alice")
+	}
+	renew("20")
+	if out := p.fb.must(p.fb.term(), "party", "list"); strings.Contains(out, "ENDS") {
+		t.Errorf("announced 20 days ahead:\n%s", out)
+	}
+	wantText(t, "nothing to ask", p.fb.must(p.fb.term(), "party", "proof", "ask"), "No recorded wallet proof ends soon")
+	p.wa.Clock.Advance(7 * 24 * time.Hour)
+	wantText(t, "announced", p.fb.must(p.fb.term(), "party", "list"), "ENDS IN 12 DAYS; ask for a newer one with: spo party proof ask alice")
+	wantText(t, "own", p.fa.must(p.fa.term(), "party", "list"), "This device's own wallet proof ends in 12 days: renew it with spo party bind")
+
+	wantText(t, "ask", p.fb.must(p.fb.term(), "party", "proof", "ask"), "question for a newer wallet proof for alice")
+	wantText(t, "asked", p.fb.must(p.fb.term(), "party", "show", "alice"), "ENDS IN 12 DAYS; you asked for a newer one at ")
+	wantText(t, "arrives", carry(t, p.fb, p.fa), "nothing is sent until you send it")
+	wantText(t, "inbox", p.fa.must(p.fa.term(), "inbox"), "bob asks for a newer wallet proof of this device", "spo party bind --key WALLET")
+	// the proof that the peer has already is no answer
+	p.fa.must(p.fa.term(), "party", "proof", "send", "bob")
+	wantText(t, "still open", p.fa.must(p.fa.term(), "inbox"), "bob asks for a newer wallet proof")
+	p.fa.must(p.fa.term(), "party", "bind", "--key", "alice", "--lifetime-days", "60")
+	wantText(t, "has one", p.fa.must(p.fa.term(), "inbox"), "you have one: spo party proof send bob")
+	p.fa.must(p.fa.term(), "party", "proof", "send", "bob")
+	if out := p.fa.must(p.fa.term(), "inbox"); strings.Contains(out, "bob asks for a newer") {
+		t.Errorf("an answered question is still open:\n%s", out)
+	}
+	carryAll(t, p.fa, p.fb)
+	wantText(t, "offered", p.fb.must(p.fb.term(), "inbox"), "alice offers a newer wallet proof")
+	p.fb.must(p.fb.term(first4(fp)), "party", "proof", "accept", "alice")
+	if out := p.fb.must(p.fb.term(), "party", "show", "alice"); strings.Contains(out, "ENDS") || strings.Contains(out, "you asked") {
+		t.Errorf("after the renewal:\n%s", out)
+	}
+	// a question can be turned down, and that sends nothing
+	p.fb.must(p.fb.term(), "party", "proof", "ask", "alice")
+	carry(t, p.fb, p.fa)
+	wantText(t, "reject", p.fa.must(p.fa.term(), "party", "proof", "reject", "bob"), "Dropped the question of bob")
+	if out := p.fa.must(p.fa.term(), "inbox"); strings.Contains(out, "bob asks for a newer") {
+		t.Errorf("a dropped question is still open:\n%s", out)
+	}
+}
+
+// spo outbox remove shows the item, asks, and leaves the line that says so.
+//
+// spec: SPO-Xmail-IF-063, SPO-Xmail-OUT-013
+func TestOutboxRemove(t *testing.T) {
+	p := newProofPair(t)
+	p.fa.must(p.fa.term(), "message", "bob", "never mind")
+	id := regexp.MustCompile(`(?m)^([0-9a-f]{8})  `).FindStringSubmatch(p.fa.must(p.fa.term(), "outbox"))[1]
+	if _, err := p.fa.run(p.fa.term("n"), "outbox", "remove", id); err == nil {
+		t.Error("taken out without a yes")
+	}
+	wantText(t, "remove", p.fa.must(p.fa.term("y"), "outbox", "remove", id), "message for bob", "waiting: ", "Withdrawn: it is not sent any more.")
+	wantText(t, "list", p.fa.must(p.fa.term(), "outbox"), "withdrawn by you at ", "it was not sent to bob")
+	wantText(t, "again", p.fa.must(p.fa.term(), "outbox", "remove", id, "--yes"), "Its line is gone.")
+	wantText(t, "empty", p.fa.must(p.fa.term(), "outbox"), "The outbox is empty.")
 }
 
 // The external wallet's way to revoke, and the refusals before anything is signed.

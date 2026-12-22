@@ -411,6 +411,8 @@ func TestHostileDocumentsAreCheap(t *testing.T) {
 		{"many alike in one place", ctx, alike(0, 1)[:15] + strings.Repeat(`{"label":"l"},`, 3000) + `{"label":"l"}]}`, "do not verify"},
 		{"permutations", ctx, alike(2, 12), errWork.Error()},
 		{"many groups alike", ctx, alike(400, 40), errWork.Error()},
+		{"a long list of equal values", strings.Replace(ctx, `"label":"CIP100:reference-label"`, `"label":{"@id":"CIP100:reference-label","@container":"@list"}`, 1),
+			`{"references":[{"label":["l"` + strings.Repeat(`,"l"`, 16000) + `]}]}`, errWork.Error()},
 		{"many statements", ctx, `{"references":[` + strings.Repeat(`{},`, maxQuads+10) + `{}]}`, "statements"},
 		{"many scopes", strings.Replace(ctx, `"@language":"en"`, `"@language":"en"`+terms.String(), 1), `{"title":"x"` + uses.String() + `}`, ""},
 	} {
@@ -428,6 +430,34 @@ func TestHostileDocumentsAreCheap(t *testing.T) {
 		if took > 20*time.Second { // a loaded machine; it is well under a second alone
 			t.Errorf("%s took %s", c.name, took)
 		}
+	}
+}
+
+// A parameter update can carry three cost models of some 350 numbers, each a
+// list: a real document must stay well inside the bound that stops crafted ones.
+//
+// spec: SPO-Xanchor-SEC-524
+func TestThreeCostModelsFitTheBound(t *testing.T) {
+	list := `["100788"` + strings.Repeat(`,"420","1","1","1000","173","0","1"`, 57) + `]`
+	term := func(n string) string { return `"` + n + `":{"@id":"https://x.org/#` + n + `","@container":"@list"}` }
+	ctx := `{"body":{"@id":"https://x.org/#body","@context":{` + term("v1") + `,` + term("v2") + `,` + term("v3") + `}}}`
+	v, err := parse(signed(t, ctx, `{"v1":`+list+`,"v2":`+list+`,"v3":`+list+`}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := rootScope(v.obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := v.obj.get("body")
+	x, err := expandBody(s, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, work, err := canonicalise(x.quads); err != nil || work > maxWork/2 {
+		t.Errorf("%d of %d units of work, %v", work, maxWork, err)
+	} else {
+		t.Logf("%d units of work", work)
 	}
 }
 

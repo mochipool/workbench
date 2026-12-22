@@ -1,6 +1,6 @@
 # ADR 0017: Holder peers, mail between two devices that are never online together
 
-Status: accepted, 2026-12-22 (GitHub issue #37), by the coordinating session under the owner's delegation ([decisions](../../development/owner-decisions.md)). Built as described, and off until three operators turn it on. It fills in the deferred "holder peer" of [ADR 0016](./0016-one-binary-peer-mail.md) decision 3 and changes nothing else in that record. The envelope of [ADR 0005](./0005-party-envelope-and-signing-policy.md) is unchanged. The requirements are in [Xmail](../../../spec/extensions/Xmail.md).
+Status: accepted, 2026-12-22 (GitHub issue #37), by the coordinating session under the owner's delegation ([decisions](../../development/owner-decisions.md)). Built as described, and off until three operators turn it on. It has been tested in one process and **not yet between three real machines** (PM14 of the [concerns register](../../development/go-reference-implementation-concerns.md)); that should happen before it is recommended to operators. It fills in the deferred "holder peer" of [ADR 0016](./0016-one-binary-peer-mail.md) decision 3 and changes nothing else in that record. The envelope of [ADR 0005](./0005-party-envelope-and-signing-policy.md) is unchanged. The requirements are in [Xmail](../../../spec/extensions/Xmail.md).
 
 ## Context
 
@@ -28,7 +28,7 @@ Nothing is held until all three operators have said so, each on their own device
 * **A and C** each allow it: "B may hold mail between me and that peer" (`spo party hold allow B --for C` at A, `spo party hold allow B --for A` at C).
 * **B** offers it: "I hold mail between A and C" (`spo party hold offer A C`).
 
-A **hold grant** always names one holder and one pair. There is no "hold for everybody" and no "anybody may hold". It covers both directions of the pair, because C's answer and C's receipt have to come back. Any of the three ends it (`deny`, `withdraw`). Each device enforces its own part whatever the others say:
+A **hold grant** always names one holder and one pair. There is no "anybody may hold". `--for-all` gives one holder a grant for each party enrolled at that moment, after listing them (section 12). It covers both directions of the pair, because C's answer and C's receipt have to come back. Any of the three ends it (`deny`, `withdraw`). Each device enforces its own part whatever the others say:
 
 | Device | Refuses, unless |
 | --- | --- |
@@ -55,7 +55,7 @@ The link stays a dumb pipe, and the envelope of ADR 0005 stays as it is. Five me
 | `HoldHandover` | B to C | This sealed envelope is from that party. |
 | `HoldReceipt` | C to A | My device is done with your message of that id. |
 
-The carried envelope is the one of A's outbox, byte for byte. C opens it as if A had handed it over: signature, recipient, window, role, scope and replay log. C's device then keeps, refuses or lists it exactly as it does on the direct path, and there is no second set of rules.
+The carried envelope is the one of A's outbox, inside a padded one that A sealed to C (section 12). C takes the padding off and opens it as if A had handed it over: signature, recipient, window, role, scope and replay log. C's device then keeps, refuses or lists it exactly as it does on the direct path, and there is no second set of rules.
 
 `HoldCarry` and `HoldHandover` are made when they are sent and live for an hour at most, so they fill no replay log. They are taken over the peer link only, never from a file. A `HoldCarry` that B may not take is refused as any unauthorised message is, with a record at B and no answer.
 
@@ -73,7 +73,7 @@ An explicit list: signing requests, signatures, refusals and closing notices, te
 
 ### 5. What a holder learns, and what it can do
 
-**It learns:** that A writes to C and C to A, the size of each envelope, when it was given and taken, how long it may wait, and that C's device has taken it. With A's and C's presence, which every peer sees anyway, it can guess at the course of a signing round. It does not learn the type, the text, the transaction or the message id. All this is said by `spo party hold allow` before the operator agrees to it.
+**It learns:** that A writes to C and C to A, the size class of each envelope, when it was given and taken, how long it may wait, and that C's device has taken it. With A's and C's presence, which every peer sees anyway, it can guess at the course of a signing round. It does not learn the type, the text, the transaction or the message id. All this is said by `spo party hold allow` before the operator agrees to it.
 
 **It keeps ciphertext.** On the direct path a recorded packet is protected by the tunnel's short-lived keys as well. A holder has the sealed envelope itself. If C's identity key ever leaks, a holder that kept copies can read them. Ending a grant does not take copies back.
 
@@ -94,7 +94,7 @@ An explicit list: signing requests, signatures, refusals and closing notices, te
 A holder's disk is what its peers could fill. All limits are checked before anything is stored. A holder with no room says so, and A asks again after an hour:
 
 * one envelope: 256 KiB;
-* from one sender: 32 items and 1 MiB;
+* from one sender: 32 items and 1 MiB, shared out equally among the parties it may have mail held for here, so that one that takes nothing cannot use up the room of the others;
 * for one recipient: 64 items;
 * in all: 128 items and 4 MiB.
 
@@ -143,17 +143,19 @@ What it shares with the relay is the threat analysis of ADR 0013: a party that s
 
 In the **Mail** context. `domain/mail` has the rules: `HoldGrant` (who agreed to what), `HeldItem`, the limits, which types may be carried and the sentences. `app/mail` keeps the two records through the store port: the grants with the terms last heard, and the held items, one record for each envelope beside a list of what is held. `app/multisig` has the use cases, because giving, taking and settling share a transaction with the outbox, the replay log and the audit events. `app/session` calls them in the round it already makes. The link and its port do not change.
 
+### 12. Policy, decided 2026-12-22
+
+The record first left these to the owner, who delegated them ([decisions](../../development/owner-decisions.md)). All are built.
+
+1. **One command for every peer: yes, with the list shown.** `spo party hold allow HOLDER --for-all` lists each pair it discloses to the holder and then asks. It is a snapshot: a party enrolled later is not included (SPO-Xmail-IF-064).
+2. **Padding: on by default.** A holder sees one of four sizes, so a short message, a receipt and a signing request of up to 8 KiB look alike. The filling must be inside a seal: an envelope says where it ends, so filling behind it would hide nothing from the holder. A therefore seals its envelope to C once more, with the filling (`HoldPadded`). The recipient takes it off before any check, and the limits count padded sizes, so a sender's 1 MiB is 32 small items or 4 of the largest class. `[mail] hold_padding = false` turns it off (SPO-Xmail-SEC-021).
+3. **Grants over a rotation: not carried.** Each operator agreed to a fingerprint. `party rotation accept` and `party rotate` say which grants ended and the command that gives each again (SPO-Xmail-INV-028).
+4. **Room: a share for each recipient** of a sender's places and bytes (section 6, SPO-Xmail-INV-026).
+5. **A repeat that a holder brings** is recorded against the holder, not as a refusal of the signer (SPO-Xmail-INV-027).
+
 ## Consequences
 
 * A group in which one member serves can exchange mail with no overlap between the others.
 * The holder's operator takes on up to 4 MiB of other people's ciphertext, and knowledge of who writes to whom.
 * Three commands on three devices are needed for each pair. That is the price of the opt-in.
 * A signing request still lives 7 days at most, and the way there and back must fit in it.
-
-## Not decided here
-
-These were questions of policy for the owner; none is a safety question. Decided 2026-12-22 ([decisions](../../development/owner-decisions.md)): 1 yes (`hold allow --for-all`, not built yet), 2 yes, padded by default (not built yet), 3 no.
-
-1. Should one command allow a holder for *every* peer that both sides know? It is easier, and it discloses more.
-2. Should envelopes be padded to a few fixed sizes, so that a holder cannot tell a signing request from a message by its length?
-3. Should a confirmed rotation carry the grants over to the new identity?

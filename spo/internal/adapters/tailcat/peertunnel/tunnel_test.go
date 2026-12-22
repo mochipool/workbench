@@ -78,7 +78,7 @@ func TestANodeKeyIsLiveInOneEngineOnly(t *testing.T) {
 	if _, err := tun.Listen(ctx, []party.NodeKey{qpub}); !errors.Is(err, ErrNoOwnAddress) {
 		t.Fatal(err)
 	}
-	addr, err := tun.NewAddress(ctx)
+	addr, err := tun.NewAddress(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,5 +161,80 @@ func TestAStuckEngineKeepsItsKey(t *testing.T) {
 		t.Fatal(err)
 	} else {
 		free()
+	}
+}
+
+// A new address holds the new shared key: with it the peer connects, and with the
+// address it had before it does not, though its dial key is still admitted.
+//
+// spec: SPO-Xpeerlink-IF-203
+func TestANewAddressEndsTheOldOne(t *testing.T) {
+	reg := relayRegion(t)
+	p, q := newRawPeer(t), newRawPeer(t)
+	v := vault{nodeRef: p.node[:], pskRef: p.psk[:]}
+	tun := New(Config{Vault: v, Region: reg, Logf: quiet, drain: 100 * time.Millisecond})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	address := func(psk *secret.Buffer) []byte {
+		a, err := tun.NewAddress(ctx, psk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer a.Destroy()
+		var out []byte
+		a.Use(func(b []byte) error { out = append(out, b...); return nil })
+		return out
+	}
+	old := address(nil)
+	fresh := newRawPeer(t).psk
+	k, err := secret.TryTake(append([]byte(nil), fresh[:]...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.Destroy()
+	v[peerport.OwnAddress] = address(k)
+	if string(old) == string(v[peerport.OwnAddress]) {
+		t.Fatal("the address did not change")
+	}
+	v[pskRef] = fresh[:]
+	theirs := New(Config{Vault: vault{nodeRef: q.node[:], pskRef: q.psk[:], peerport.PeerAddress("p"): v[peerport.OwnAddress]}, Region: reg, Logf: quiet, drain: 100 * time.Millisecond})
+	stale := New(Config{Vault: vault{nodeRef: q.node[:], pskRef: q.psk[:], peerport.PeerAddress("p"): old}, Region: reg, Logf: quiet, drain: 100 * time.Millisecond})
+	dial, err := theirs.DialKey(p.pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := tun.Listen(ctx, []party.NodeKey{dial})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.CloseWithin(30 * time.Second)
+	go func() {
+		for {
+			s, _, err := l.Accept(ctx)
+			if err != nil {
+				return
+			}
+			s.Close()
+		}
+	}()
+	try := func(tun Tunnel, limit time.Duration) error {
+		d, err := tun.Dialer(ctx, peerport.RosterPeer{Name: "p", Listen: p.pub})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.CloseWithin(30 * time.Second)
+		c, stop := context.WithTimeout(ctx, limit)
+		defer stop()
+		s, _, err := d.Dial(c)
+		if err == nil {
+			s.Close()
+		}
+		return err
+	}
+	if err := try(theirs, time.Minute); err != nil {
+		t.Errorf("with the new address: %v", err)
+	}
+	if err := try(stale, 8*time.Second); err == nil {
+		t.Error("the old address still opens the tunnel")
 	}
 }
