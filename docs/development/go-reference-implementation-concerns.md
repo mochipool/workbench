@@ -297,6 +297,8 @@ The names `relaybind`, `relaywallet`, `relaypeer`, `relaybinding` and `relayself
 | PM12 | closed | **"Held" is taken for "delivered".** Only the recipient's signed receipt gives that word (SPO-Xmail-OUT-003, SEC-008; `TestHoldHostileHolder`, `TestHoldExpiresAtBothAndNothingIsLate`). A holder can still say "held" and lose it: the item stays in the sender's outbox. | Closed. |
 | PM13 | closed | **Something for a pool cold key goes through a holder.** Refused when chosen, right before it is sent, and by the recipient (SPO-Xmail-SEC-007; `TestHoldNeverCarriesForAColdKey`). | Closed. |
 | PM14 | major | **Holding has not run between three machines.** The journeys pass over the stand-in link in one process. | Confirmed with PM1 (issue #44). |
+| PM17 | closed | **One missing answer of the signer's provider refused a request for good, and nobody was told.** An unknown reading keeps the request, not yet checked, with limits for each coordinator (16 requests, 128 KiB), and says so on both sides; it cannot be approved until it was checked. The word back says only that the look at the chain gave no answer (SPO-Xparty-INV-201). | Closed. |
+| PM18 | minor | **A definite refusal by the signer's device is still not told to the coordinator** (SPO-Xparty-PRE-007): it reads "delivered". | Accepted: the words would tell a hostile coordinator what the device holds. The signer's session says what to do. |
 
 ## Stage 4 relay and mailbox (ADR 0013, proposed): state
 

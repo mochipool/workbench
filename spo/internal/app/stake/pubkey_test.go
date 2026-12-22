@@ -14,8 +14,9 @@ import (
 
 type stakeAddresses struct{ ports.AddressBuilder }
 
+// The data part of a bech32 text never holds a 1.
 func (stakeAddresses) BuildStakeAddress(_ uint8, h txbuild.KeyHash) (chain.StakeAddress, error) {
-	return chain.StakeAddress("stake_test1u" + hex.EncodeToString(h[:])), nil
+	return chain.StakeAddress("stake_test1u" + strings.ReplaceAll(hex.EncodeToString(h[:]), "1", "x")), nil
 }
 
 // The public key goes over as it is; what its maker wrote beside it does not, a
