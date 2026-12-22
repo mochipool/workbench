@@ -13,7 +13,7 @@ Done
 Changed since the handover
 - The heaviest real document (three cost models) needed 26.2 of 32 MiB of work. The name table was copied at each step of a list; it no longer is where only one order exists. That document now needs 1.4 million units, so the bound stays at 32 MiB instead of the planned 128. Regression test `TestThreeCostModelsFitTheBound`; a long list of equal values is a new hostile case.
 - archtest: github.com, raw.githubusercontent.com and www.w3.org are in a new list `namedNeverContacted` (identifiers, not addresses). A file that names one fails the test if it imports net, net/*, os/exec or syscall. A paragraph in hosts.md says so. PLEASE LOOK AT THIS: it is a new exception list in archtest. The import check is per file, not per package.
-- Eight older `action create` calls in CLI tests now pass `--anchor-unverified` (the new policy). One e2e case used an http:// own anchor, which spo rightly refuses; it now tests an unsigned document at the anchor on chain.
+- Nine older `action create` calls in CLI tests now pass `--anchor-unverified` (the new policy). One e2e case used an http:// own anchor, which spo rightly refuses; it now tests an unsigned document at the anchor on chain.
 
 Tests, on 88a45d3
 - `go test -count=1 -timeout 150m ./...`: 136 packages passed, 0 failed (cmd/spo 196 s).
