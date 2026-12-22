@@ -32,7 +32,7 @@ func squash(s string) string { return strings.ReplaceAll(s, " ", "") }
 // does something more. For every kind of request, what was slipped in stands in the
 // block above the question, in words worked out from the transaction.
 //
-// spec: SPO-Xparty-SEC-601, SPO-Xparty-SEC-603
+// spec: SPO-Xparty-SEC-601, SPO-Xparty-SEC-603, SPO-Xparty-SEC-864
 func TestWhatWasSlippedInStandsBeforeTheQuestion(t *testing.T) {
 	me, thief := [28]byte{0xaa, 1}, [28]byte{0xee, 2}
 	hx := func(h [28]byte) string { return hex.EncodeToString(h[:]) }
@@ -56,6 +56,12 @@ func TestWhatWasSlippedInStandsBeforeTheQuestion(t *testing.T) {
 		t.Fatal(err)
 	}
 	mine, theirs := sig(me).Encode(), sig(thief).Encode()
+	clubScript := nativescript.Script{Kind: nativescript.AtLeast, Required: 2, Subs: []nativescript.Script{sig(me), sig(thief)}}
+	club := clubScript.Encode()
+	clubAddr, err := sharedwallet.AddressOf(clubScript, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	deposit, coll := uint64(500_000_000), uint64(6_000_000)
 	pay := []party.ViewOutput{{Address: string(coopAddr), Lovelace: 10_000_000}}
 
@@ -83,6 +89,9 @@ func TestWhatWasSlippedInStandsBeforeTheQuestion(t *testing.T) {
 		{"a mint under the co-signer's policy", custody.RolePayment, me, party.TxView{Outputs: pay, Mint: []party.ViewAsset{
 			{Policy: nativescript.Hash(0, mine), Name: []byte("GOLD"), Quantity: 1000}}}, pool.FileParts{Scripts: [][]byte{mine}},
 			[]string{"it MINTS 1000", "under a policy OF YOURS"}},
+		{"a mint under the script of a wallet that is not recorded here", custody.RolePayment, me, party.TxView{Outputs: pay, Mint: []party.ViewAsset{
+			{Policy: nativescript.Hash(0, club), Name: []byte("X"), Quantity: 1}}}, pool.FileParts{Scripts: [][]byte{club}},
+			[]string{"is also the script of " + string(clubAddr), "your signature allows that too"}},
 		{"a burn beside a mint", custody.RolePolicy, me, party.TxView{Outputs: pay, Mint: []party.ViewAsset{
 			{Policy: nativescript.Hash(0, mine), Name: []byte("GOLD"), Quantity: 5}, {Policy: nativescript.Hash(0, theirs), Name: []byte("X"), Quantity: -9}}},
 			pool.FileParts{Scripts: [][]byte{mine, theirs}},

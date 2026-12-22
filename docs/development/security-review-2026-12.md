@@ -1,6 +1,6 @@
 # Security review, December 2026
 
-This page holds six reviews. [Round two](#round-two-the-peer-link-the-mail-and-the-workspace-state) covers the peer link, the mail and the workspace state in a bucket. [Round three](#round-three-holder-peers-and-the-session-in-the-tui) covers holder peers and the session inside the TUI. [Round four](#round-four-one-card-meeting-turns-on-a-bucket-and-the-co-owner-registration) covers the cards and the new dial key, sessions on a bucket, and the registration with a co-owner. [Round five](#round-five-checkpoints-the-relay-shared-wallets-hosts-the-tui-and-the-release) covers signed checkpoints, a second security key, `spo relay`, collected signatures and shared wallets, the hosts, the TUI and the release. [Round six](#round-six-the-new-node-key-withdrawn-proofs-holders-the-outbox-and-several-approvals) covers what was merged beside round five.
+This page holds seven reviews. [Round two](#round-two-the-peer-link-the-mail-and-the-workspace-state) covers the peer link, the mail and the workspace state in a bucket. [Round three](#round-three-holder-peers-and-the-session-in-the-tui) covers holder peers and the session inside the TUI. [Round four](#round-four-one-card-meeting-turns-on-a-bucket-and-the-co-owner-registration) covers the cards and the new dial key, sessions on a bucket, and the registration with a co-owner. [Round five](#round-five-checkpoints-the-relay-shared-wallets-hosts-the-tui-and-the-release) covers signed checkpoints, a second security key, `spo relay`, collected signatures and shared wallets, the hosts, the TUI and the release. [Round six](#round-six-the-new-node-key-withdrawn-proofs-holders-the-outbox-and-several-approvals) covers what was merged beside round five. [Round seven](#round-seven-signatures-collected-by-file-one-device-call-and-governance-documents) covers `--collect`, witness files in the transfer file, one call to a hardware wallet and the author signatures of governance documents.
 
 A review of the work merged for [ADR 0016](../explanation/adr/0016-one-binary-peer-mail.md): the wallet proof between peers, the ADA Handle lookup, the Ogmios adapter, the backup sink on the standard library's HTTP client, and what the removal of the relay left. It covers the changes `dfdba116..84e738f8`. The reviewer did not write the code. It was read and tested in process, against stand-ins: no real device, Ogmios, Koios, S3 or STS was used.
 
@@ -344,3 +344,41 @@ By reading, with the existing tests, unless a test is named.
 * Real networks, a private relay between machines, and three devices with a holder.
 * The construction of transactions, and `pool witness` beyond the review of a witness file, which were being changed.
 * The code of the tunnel library, beyond how it is called.
+
+# Round seven: signatures collected by file, one device call and governance documents
+
+A seventh review, of what was merged between `607b245d` and `1e414ead`: `--collect` on every command and the keys that sign by file only (H), witness files in the transfer file (I), one call to a hardware wallet (J), the first lease record of a bucket (K), `spo node-keys` (L), the author signatures of governance documents (M) and `drep register --first-registration` (N). The reviewer did not write the code, but for the changes of round six. It was read; what is marked with a test was run in process, with a stand-in for the device tool.
+
+## Findings of round seven
+
+No finding is critical or high.
+
+| Id | Severity | Area | What can happen | State | Test |
+| --- | --- | --- | --- | --- | --- |
+| X8 | low | H, the review of a file | The review said "it spends your SHARED WALLET" because the file carried that wallet's script. The script is only the word of whoever made the file. And the look-up of the inputs did not see a shared wallet with a stake part, nor did `offline witness sign` look inputs up. | **fixed**: the text says what the file carries, and inputs are matched for wallets with a stake part too, in all commands that sign a file | `TestAWitnessFileSaysWhoseMoneyIsSpent`; for `offline witness sign` none, read only |
+| X9 | medium | J, a peer's request | A device signs with every key of its own that the body names, and the witnesses nobody asked for are dropped (HW-2). A co-signer in scope can ask over a session for the stake key with a body that retires the pool, or, with an unscoped grant, ends a DRep. The device was then made to sign with the pool's cold key or the DRep key as well. The operator sees the retirement in the review and on the device, and the extra witness was not sent, but the cold key signed because a peer on a network asked, which the rules forbid. | **fixed**: for a request over a session only a key that a peer may ask for joins the call (SPO-Xparty-SEC-863) | `TestAPeersRequestPutsNoAuthorityKeyIntoTheCall`, `TestADeviceIsToldThatAPeerAsked` |
+| X10 | medium | H, a mint | A file that mints one token under the script of a shared wallet that is not recorded on the signer's computer, and also empties that wallet, was reviewed as a mint "under a policy OF YOURS". The line about the script and its address was left out for a policy. Offline nothing said that the same signature spends. | **fixed**: the review names the addresses of such a script and says that the signature allows spending from there (SPO-Xparty-SEC-864) | `TestWhatWasSlippedInStandsBeforeTheQuestion` |
+
+## Checked and found sound in round seven
+
+By reading, with the existing tests.
+
+**H. Collections.** The rule of SPO-Xparty-SEC-600 is applied where a collection is opened, where a slot is given to a party and where a stored one is read. The coordinator that asks peers keeps the strict reader, so no mint and no proposal leaves as a request. A mint is shown only with a script that hashes to its policy, a proposal only when it decodes in full, and a Plutus part only as the guardrails of those proposals. Authority keys sign only when they are named with their ending and the body needs them. A pool's cold key must be named too, but is not checked for need: its witness holds for the shown transaction only.
+
+**I. Witness files in the transfer file.** The id is computed. A signed request must verify, and on import it must match the stored transaction, slot and key. Two requests for one signature are both refused. An attachment that changed while the operator read is not overwritten. Sizes, sections and nesting are counted before anything is decoded.
+
+**J. One device call.** Each witness is checked against its own key, in the order asked. Unrestricted mode is never switched on by the body. For a witness file HW-2 stands as accepted: a DRep key of the same device can sign beside the key that was named, and that witness is deleted.
+
+**K. The lease.** The first record is written only where none is, also on a server that ignores conditional writes. A session tests the conditional writes of the server before it takes its place, and refuses such a server.
+
+**L. `spo node-keys`.** It runs before the command tree, drops the environment but for the credential directory, refuses root, checks the three files as one delivery and writes to a private ramfs directory only.
+
+**M. Governance documents.** No context is downloaded, and what cannot be read is "not verified". A renamed field, one the context does not define and a null are reported as not signed. IRIs cannot carry characters that would forge a line of the signed text. Repeated keys are refused, and the work is bounded.
+
+**N. The first registration.** The operator's word is used only where no source answers, and is refused where one says otherwise. A wrong word costs nothing: the ledger refuses a second registration.
+
+## Not reviewed in round seven
+
+* A real device. That it refuses a body when a key is left out is known from the device tool, not tried here.
+* Real S3 servers and a host with systemd.
+* The canonical form against other signing tools, beyond the vectors in the repository.

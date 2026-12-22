@@ -224,7 +224,7 @@ func (s *Session) witnessKeys(ctx context.Context, keys []custody.KeyRef, body t
 			sc.n++
 			outs = append(outs, sc.path(fmt.Sprintf("body%d.witness", sc.n)))
 		}
-		companions, err := s.companions(ctx, sc, named, keys, call, files)
+		companions, err := s.companions(ctx, sc, named, keys, call, files, opt.ForPeer)
 		if err != nil {
 			return nil, err
 		}
@@ -267,8 +267,12 @@ func (f deviceFile) multisig() bool {
 // would otherwise be refused although the device holds everything. The device also signs
 // with the companion; that witness was not asked for and is dropped with the directory.
 //
-// spec: SPO-Xcustody-INV-760, SPO-Xcustody-INV-761, SPO-Xcustody-INV-763
-func (s *Session) companions(ctx context.Context, sc *scratch, named custody.BodyKeys, keys []custody.KeyRef, call []int, files []deviceFile) ([]string, error) {
+// For a peer's request the companion must be a key that a peer may ask for: otherwise
+// the body a peer wrote would make a pool's cold key sign, although nobody here named it.
+// The device then refuses the body, and the signature is made by witness file.
+//
+// spec: SPO-Xcustody-INV-760, SPO-Xcustody-INV-761, SPO-Xcustody-INV-763, SPO-Xparty-SEC-863
+func (s *Session) companions(ctx context.Context, sc *scratch, named custody.BodyKeys, keys []custody.KeyRef, call []int, files []deviceFile, forPeer bool) ([]string, error) {
 	in := map[custody.KeyRef]bool{}
 	pays := false
 	for _, i := range call {
@@ -283,7 +287,7 @@ func (s *Session) companions(ctx context.Context, sc *scratch, named custody.Bod
 	}
 	var out []string
 	for _, k := range named.Named {
-		if in[k] {
+		if in[k] || forPeer && !k.Role.SignsOverSession() {
 			continue
 		}
 		p, content, err := s.signingFile(ctx, sc, k)
