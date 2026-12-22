@@ -11,8 +11,8 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/cose"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/relaybind"
-	"github.com/mochipool/workbench/spo/internal/domain/relaywallet"
+	"github.com/mochipool/workbench/spo/internal/domain/proofkey"
+	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -80,11 +80,11 @@ func (v VaultSignatures) openKey(ctx context.Context, key custody.KeyRef) (*burs
 // for an address the key does not control is refused).
 //
 // A payload that starts with `spo-` or `spo/` is refused first, on the data and
-// before any hashing: only SignRelayBinding and SignRelayRevoke make one
-// (ADR 0014 decision 3; spec: SPO-Xrelaybind-SEC-016, SPO-Xidentity-SEC-007).
+// before any hashing: only SignProofBinding and SignProofRevoke make one
+// (ADR 0014 decision 3; spec: SPO-Xwalletproof-SEC-016, SPO-Xidentity-SEC-007).
 func (v VaultSignatures) SignMessage(ctx context.Context, req ports.MessageRequest) (ports.SignedMessage, error) {
-	if relaybind.IsReserved(req.Payload) {
-		return ports.SignedMessage{}, relaybind.ErrReservedPayload
+	if walletproof.IsReserved(req.Payload) {
+		return ports.SignedMessage{}, walletproof.ErrReservedPayload
 	}
 	if req.Key.Role != custody.RolePayment && req.Key.Role != custody.RoleStake {
 		return ports.SignedMessage{}, fmt.Errorf("a message is signed with a payment or stake key, not a %s key", req.Key.Role)
@@ -110,13 +110,13 @@ func (v VaultSignatures) SignMessage(ctx context.Context, req ports.MessageReque
 	return ports.SignedMessage{Sign1: s1.Encode(), Key: cose.EncodeKey(lk.VKey)}, nil
 }
 
-// SignRelayBinding implements ports.RelayStatementSigner: the CIP-8 COSE_Sign1
+// SignProofBinding implements ports.ProofSigner: the CIP-8 COSE_Sign1
 // of the binding statement (ADR 0014 decision 3), signed with the wallet key.
-// The payload is rendered here from the typed Binding, so the relay's rules
+// The payload is rendered here from the typed Binding, so the verifier's rules
 // refuse a statement a client would build wrongly before the key is opened.
 //
-// spec: SPO-Xrelaybind-SEC-017
-func (v VaultSignatures) SignRelayBinding(ctx context.Context, key relaywallet.WalletKey, b relaybind.Binding) (ports.SignedMessage, error) {
+// spec: SPO-Xwalletproof-SEC-017
+func (v VaultSignatures) SignProofBinding(ctx context.Context, key proofkey.WalletKey, b walletproof.Binding) (ports.SignedMessage, error) {
 	payload, err := b.Render()
 	if err != nil {
 		return ports.SignedMessage{}, err
@@ -124,11 +124,11 @@ func (v VaultSignatures) SignRelayBinding(ctx context.Context, key relaywallet.W
 	return v.signStatement(ctx, key, payload)
 }
 
-// SignRelayRevoke implements ports.RelayStatementSigner for the wallet-signed
+// SignProofRevoke implements ports.ProofSigner for the wallet-signed
 // revoke (ADR 0014 decision 7).
 //
-// spec: SPO-Xrelaybind-SEC-017
-func (v VaultSignatures) SignRelayRevoke(ctx context.Context, key relaywallet.WalletKey, r relaybind.Revoke) (ports.SignedMessage, error) {
+// spec: SPO-Xwalletproof-SEC-017
+func (v VaultSignatures) SignProofRevoke(ctx context.Context, key proofkey.WalletKey, r walletproof.Revoke) (ports.SignedMessage, error) {
 	payload, err := r.Render()
 	if err != nil {
 		return ports.SignedMessage{}, err
@@ -141,13 +141,13 @@ func (v VaultSignatures) SignRelayRevoke(ctx context.Context, key relaywallet.Wa
 // cannot use a key that was once cold), opens the key, uses the 28-byte key hash
 // K of the key it opened as the protected-header address, embeds the payload
 // un-hashed and signs the CIP-8 Sig_structure.
-func (v VaultSignatures) signStatement(ctx context.Context, key relaywallet.WalletKey, payload []byte) (ports.SignedMessage, error) {
+func (v VaultSignatures) signStatement(ctx context.Context, key proofkey.WalletKey, payload []byte) (ports.SignedMessage, error) {
 	if key.IsZero() {
-		return ports.SignedMessage{}, relaywallet.ErrRole
+		return ports.SignedMessage{}, proofkey.ErrRole
 	}
 	idx, err := v.index()
 	if err != nil {
-		return ports.SignedMessage{}, fmt.Errorf("%w: %w", relaywallet.ErrHistoryUnreadable, err)
+		return ports.SignedMessage{}, fmt.Errorf("%w: %w", proofkey.ErrHistoryUnreadable, err)
 	}
 	h, known, err := ports.RoleHistoryOf(ctx, idx, key.Ref().Identity)
 	if err := key.CheckHistory(h, known, err); err != nil {

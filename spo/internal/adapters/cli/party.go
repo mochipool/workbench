@@ -462,7 +462,7 @@ dates. It does not replace the groups you type.`,
 			}
 			return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error {
 				k := r.kit()
-				uc := parties.Enroll{Store: r.s.Store, Kit: k.Kit, Registry: k.Registry, Clock: r.env.Clock, Relay: r.relayCheck()}
+				uc := parties.Enroll{Store: r.s.Store, Kit: k.Kit, Registry: k.Registry, Clock: r.env.Clock, Proof: r.proofCheck()}
 				ins, err := uc.Inspect(raw, rs)
 				if err != nil {
 					return err
@@ -510,8 +510,8 @@ dates. It does not replace the groups you type.`,
 				}
 				allowLive(p)
 				fmt.Fprintf(w, "Enrolled %s.\n  fingerprint  %s\n", p.Name, p.Fingerprint)
-				if p.Relay != nil {
-					fmt.Fprintf(w, "  wallet key   %x (it vouches for this device)\n", p.Relay.WalletKey[:])
+				if p.Proof != nil {
+					fmt.Fprintf(w, "  wallet key   %x (it vouches for this device)\n", p.Proof.WalletKey[:])
 				}
 				if slices.Contains(rs, party.RoleSigner) && p.Identity.Node == nil {
 					fmt.Fprintln(w, "note: this party has no tailcat node key; it can exchange files only.")
@@ -568,7 +568,7 @@ func (a *app) partyListCommand() *cobra.Command {
 					if p.Identity.Node != nil {
 						fmt.Fprintf(w, "  tailcat node key %x\n", p.Identity.Node[:])
 					}
-					if rl := p.Relay; rl != nil {
+					if rl := p.Proof; rl != nil {
 						fmt.Fprintf(w, "  wallet key %x  binding until %s\n", rl.WalletKey[:], time.Unix(rl.Until, 0).UTC().Format(time.DateTime+" MST"))
 						if rl.Unverified != "" {
 							warnUnverified(a.d.Err, p.Name, rl.Unverified)

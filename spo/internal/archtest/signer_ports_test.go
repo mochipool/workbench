@@ -16,14 +16,14 @@ import (
 // the power to sign a binding or a revoke. The scan is over the identifiers of the
 // non-test Go files of the module, so a comment or a string does not count.
 //
-//	RelayStatementSigner: its definition (ports/signatures.go), the use case
-//	  app/relaybinding, the software vault adapter adapters/native, and the
+//	ProofSigner: its definition (ports/signatures.go), the use case
+//	  app/proofsign, the software vault adapter adapters/native, and the
 //	  composition root cmd/spo.
 //
-// spec: SPO-Xrelaybind-SEC-022
+// spec: SPO-Xwalletproof-SEC-022
 func TestOnlyTheUseCaseTheAdaptersAndTheRootNameTheNarrowSigningPort(t *testing.T) {
 	allowed := map[string][]string{
-		"RelayStatementSigner": {"internal/ports/signatures.go", "internal/app/relaybinding/", "internal/adapters/native/", "cmd/spo/"},
+		"ProofSigner": {"internal/ports/signatures.go", "internal/app/proofsign/", "internal/adapters/native/", "cmd/spo/"},
 	}
 	root, err := filepath.Abs("../..")
 	if err != nil {

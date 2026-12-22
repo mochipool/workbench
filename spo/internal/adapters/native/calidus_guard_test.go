@@ -7,7 +7,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/cose"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/relaybind"
+	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
@@ -28,7 +28,7 @@ func (o *openCounter) Open(ctx context.Context, ref ports.Ref) (*secret.Buffer, 
 // The adapter's SignText refuses data that is not UTF-8 text and the signing
 // input of a relay statement, before it opens any key, and still signs text.
 //
-// spec: SPO-Xidentity-SEC-008, SPO-Xrelaybind-SEC-018
+// spec: SPO-Xidentity-SEC-008, SPO-Xwalletproof-SEC-018
 func TestSignTextRefusesRawStatementInputBeforeOpeningTheKey(t *testing.T) {
 	ctx := context.Background()
 	st, _ := plainstore.OpenTestnet(t.TempDir())
@@ -64,7 +64,7 @@ func TestSignTextRefusesRawStatementInputBeforeOpeningTheKey(t *testing.T) {
 	}{
 		"Sig_structure": {ss, ports.ErrNotText},
 		"not utf-8":     {[]byte{0x84, 0x6a}, ports.ErrNotText},
-		"reserved":      {[]byte("spo-relay-binding-v1 x"), relaybind.ErrRawStatementInput},
+		"reserved":      {[]byte("spo-relay-binding-v1 x"), walletproof.ErrRawStatementInput},
 	} {
 		if _, err := s.SignText(ctx, key, tc.in); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v, want %v", name, err, tc.want)

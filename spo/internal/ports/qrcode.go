@@ -7,7 +7,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/catalyst"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/relaybind"
+	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 )
 
 // VotingKeyQRSource builds the payload of the Catalyst mobile app's QR code
@@ -45,18 +45,18 @@ var ErrNotText = errors.New("the data is not valid UTF-8 text: the Calidus `sign
 // CheckSignableText is the guard of every route that signs caller-chosen bytes
 // raw with a Calidus key, which is also the payment key 0/0 of its mnemonic: the
 // data must be valid UTF-8 (ErrNotText), and, as defence in depth, must not be or
-// start like the signing input of a relay statement
-// (relaybind.LooksLikeSignedStatementInput; relaybind.ErrRawStatementInput). The
+// start like the signing input of a wallet proof statement
+// (walletproof.LooksLikeSignedStatementInput; walletproof.ErrRawStatementInput). The
 // adapter, the use case and the command all call it, so that a route added
 // without one of the layers is still closed by the others.
 //
-// spec: SPO-Xidentity-SEC-008, SPO-Xrelaybind-SEC-018
+// spec: SPO-Xidentity-SEC-008, SPO-Xwalletproof-SEC-018
 func CheckSignableText(text []byte) error {
 	if !utf8.Valid(text) {
 		return ErrNotText
 	}
-	if relaybind.LooksLikeSignedStatementInput(text) {
-		return relaybind.ErrRawStatementInput
+	if walletproof.LooksLikeSignedStatementInput(text) {
+		return walletproof.ErrRawStatementInput
 	}
 	return nil
 }

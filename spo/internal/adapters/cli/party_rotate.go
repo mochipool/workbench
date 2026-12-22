@@ -70,7 +70,7 @@ peer enroll it from scratch: spo party enroll.`,
 					return errors.New("not rotated: the identity is unchanged")
 				}
 				// The binding names the device that is replaced: it is dropped in the
-				// rotation's transaction (SPO-Xrelaybind-SEC-076).
+				// rotation's transaction (SPO-Xwalletproof-SEC-076).
 				self, err := r.self(ctx)
 				if err != nil {
 					return err
@@ -193,10 +193,10 @@ device.`,
 				if err != nil {
 					return rotationErr(err, args[0])
 				}
-				var relay *party.RelayIdentity
+				var proof *party.WalletProof
 				var view parties.BindingView
 				if ev != nil {
-					if relay, view, err = r.relayCheck().CheckRotationBinding(ctx, r.s.Store, r.kit().Registry, pr.New.Fingerprint(), ev, r.env.Clock.Now()); err != nil {
+					if proof, view, err = r.proofCheck().CheckRotationBinding(ctx, r.s.Store, r.kit().Registry, pr.New.Fingerprint(), ev, r.env.Clock.Now()); err != nil {
 						return fmt.Errorf("the binding is refused, nothing changed: %w", err)
 					}
 				}
@@ -232,7 +232,7 @@ device.`,
 						hooks = append(hooks, c.OnRotate)
 					}
 				}
-				res, err := node.AcceptRotation(ctx, args[0], party.RotationAcceptance{Confirmation: typed, CarryScope: carry, Relay: relay}, hooks...)
+				res, err := node.AcceptRotation(ctx, args[0], party.RotationAcceptance{Confirmation: typed, CarryScope: carry, Proof: proof}, hooks...)
 				if err != nil {
 					return rotationErr(err, args[0])
 				}
@@ -249,8 +249,8 @@ device.`,
 					fmt.Fprintf(w, "  %d request(s) sent to the old identity are void and must be requested again; %d queued envelope(s) dropped; %d request(s) from it closed\n",
 						res.VoidedSlots, res.DroppedEnvelopes, res.ClosedRequests)
 				}
-				if res.Party.Relay != nil {
-					fmt.Fprintf(w, "  wallet key %x\n", res.Party.Relay.WalletKey[:])
+				if res.Party.Proof != nil {
+					fmt.Fprintf(w, "  wallet key %x\n", res.Party.Proof.WalletKey[:])
 				}
 				return nil
 			})

@@ -12,7 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/cose"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/relaybind"
+	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -24,16 +24,16 @@ import (
 // gives one.
 //
 // A payload that starts with `spo-` or `spo/` is refused first, on the data and
-// before the device or any hashing is involved: only the typed relay statement
+// before the device or any hashing is involved: only the typed wallet proof statement
 // methods make one (ADR 0014 decision 3). The registrations of this adapter
 // sign a hash and go through signMessage, which has no guard: a Blake2b digest
 // has no meaning as text, and a refusal of one that happened to start with the
 // prefix would be a one-in-four-billion failure of an honest registration.
 //
-// spec: SPO-15-EXT-004, SPO-15-EXT-005, SPO-15-PR-001, SPO-Xrelaybind-SEC-016, SPO-Xidentity-SEC-007
+// spec: SPO-15-EXT-004, SPO-15-EXT-005, SPO-15-PR-001, SPO-Xwalletproof-SEC-016, SPO-Xidentity-SEC-007
 func (s *Session) SignMessage(ctx context.Context, req ports.MessageRequest) (ports.SignedMessage, error) {
-	if relaybind.IsReserved(req.Payload) {
-		return ports.SignedMessage{}, relaybind.ErrReservedPayload
+	if walletproof.IsReserved(req.Payload) {
+		return ports.SignedMessage{}, walletproof.ErrReservedPayload
 	}
 	return s.signMessage(ctx, req)
 }

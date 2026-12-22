@@ -18,7 +18,7 @@ func flipLastHex(s string) string {
 	return s[:len(s)-1] + string(d[(strings.IndexByte(d, s[len(s)-1])+1)%16])
 }
 
-// A relay identity whose evidence no longer verifies (a signature that fails, a
+// A wallet proof whose evidence no longer verifies (a signature that fails, a
 // statement the parser of this version refuses) does not lock the registry: the
 // party loads with the reason, the other parties load, and
 // the stored bytes are kept as they are through other writes, so nothing strips
@@ -28,7 +28,7 @@ func flipLastHex(s string) string {
 // spec: SPO-Xparty-OUT-007
 func TestUnverifiableRelayIdentityLoadsMarked(t *testing.T) {
 	ctx := context.Background()
-	a := withRelay(t, mkParty(1, "alice"), 1)
+	a := withProof(t, mkParty(1, "alice"), 1)
 	b := mkParty(3, "bob")
 	raw, _ := json.Marshal([]partyJSON{toJSON(a), toJSON(b)})
 	var js []map[string]any
@@ -49,8 +49,8 @@ func TestUnverifiableRelayIdentityLoadsMarked(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: the registry is refused: %v", name, err)
 		}
-		if ps[0].Relay == nil || ps[0].Relay.Unverified == "" {
-			t.Fatalf("%s: alice's relay identity is not marked: %+v", name, ps[0].Relay)
+		if ps[0].Proof == nil || ps[0].Proof.Unverified == "" {
+			t.Fatalf("%s: alice's wallet proof is not marked: %+v", name, ps[0].Proof)
 		}
 		// another write keeps alice's stored bytes exactly
 		if err := s.Update(ctx, func(w ports.NamedWriter) error {
@@ -65,11 +65,11 @@ func TestUnverifiableRelayIdentityLoadsMarked(t *testing.T) {
 			t.Fatalf("%s: a write changed the stored evidence", name)
 		}
 		// the operator's repair: clear it
-		if err := s.Update(ctx, func(w ports.NamedWriter) error { _, err := Registry{}.SetRelay(w, "alice", nil); return err }); err != nil {
+		if err := s.Update(ctx, func(w ports.NamedWriter) error { _, err := Registry{}.SetProof(w, "alice", nil); return err }); err != nil {
 			t.Fatal(err)
 		}
-		if ps, err := load1(t, s); err != nil || ps[0].Relay != nil {
-			t.Fatalf("%s: after --clear %+v %v", name, ps[0].Relay, err)
+		if ps, err := load1(t, s); err != nil || ps[0].Proof != nil {
+			t.Fatalf("%s: after --clear %+v %v", name, ps[0].Proof, err)
 		}
 	}
 	_ = bytes.Equal

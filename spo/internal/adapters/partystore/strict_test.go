@@ -9,12 +9,12 @@ import (
 
 // The registry's keys are compared byte for byte: a key that differs from a
 // field's name only in case (or by Unicode folding, the long s) is refused and
-// does not fill the field, at the top and inside the relay identity and the
+// does not fill the field, at the top and inside the wallet proof and the
 // scope.
 //
 // spec: SPO-Xparty-OUT-007
 func TestRegistryKeysAreExact(t *testing.T) {
-	a := withRelay(t, mkParty(1, "alice"), 1)
+	a := withProof(t, mkParty(1, "alice"), 1)
 	good, _ := json.Marshal([]partyJSON{toJSON(a)})
 	s := newMem()
 	s.data[recordsRef] = good

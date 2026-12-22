@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mochipool/workbench/spo/internal/app/relaybinding"
+	"github.com/mochipool/workbench/spo/internal/app/proofsign"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
@@ -27,7 +27,7 @@ type PartyKit struct {
 	// Signing is the use case that signs this device's wallet binding, built over
 	// this workspace's vault with the clock and the role-history source given
 	// (ADR 0014 decision 3). Nil refuses to sign with a vault key.
-	Signing func(clock ports.Clock, history func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) relaybinding.Service
+	Signing func(clock ports.Clock, history func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) proofsign.Service
 	// Addresses is the ledger's address inspector, always: a signer's
 	// classification of inputs and outputs by credential depends on it. It is
 	// NOT taken from Env.AddressInspector, so a build that leaves the

@@ -366,10 +366,10 @@ const (
 	MultisigCollection Kind = "multisig.collection"
 )
 
-// RelayOwn is this device's own wallet proof (ADR 0014 decision 3): its binding
+// OwnProof is this device's own wallet proof (ADR 0014 decision 3): its binding
 // to a wallet key and a prepared request of an external wallet. One JSON record,
 // so a change commits atomically. Nothing secret is in it.
-const RelayOwn Kind = "relay.own"
+const OwnProof Kind = "relay.own"
 
 // The kinds of the relay client that ADR 0016 removed: the list of relays and
 // the address of one relay (a secret: it holds a pre-shared key). A workspace
@@ -385,7 +385,7 @@ const (
 func (k Kind) Retired() bool { return k == RetiredRelayList || k == RetiredRelayAddr }
 
 func init() {
-	for _, k := range []Kind{MultisigCoordinator, MultisigSigner, MultisigOutbox, MultisigEvents, MultisigCollection, MultisigSubmitted, RelayOwn, RetiredRelayList} {
+	for _, k := range []Kind{MultisigCoordinator, MultisigSigner, MultisigOutbox, MultisigEvents, MultisigCollection, MultisigSubmitted, OwnProof, RetiredRelayList} {
 		kinds[k] = kindInfo{}
 	}
 	kinds[RetiredRelayAddr] = kindInfo{secret: true}

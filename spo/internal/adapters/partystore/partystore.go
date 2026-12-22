@@ -22,8 +22,8 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/relaybind"
-	"github.com/mochipool/workbench/spo/internal/domain/relaypeer"
+	"github.com/mochipool/workbench/spo/internal/domain/peerproof"
+	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/platform/strictjson"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -57,17 +57,17 @@ type partyJSON struct {
 	Scope      *scopeJSON `json:"scope,omitempty"`
 	State      string     `json:"state"`
 	EnrolledAt int64      `json:"enrolled_at"`
-	// Relay is the party's relay identity (SPO-Xparty-OUT-007); absent for none,
-	// and in every record written before relay identities existed.
-	Relay *relayJSON `json:"relay,omitempty"`
+	// Proof is the party's wallet proof (SPO-Xparty-OUT-007); absent for none,
+	// and in every record written before wallet proofs existed.
+	Proof *proofJSON `json:"relay,omitempty"`
 	// Pools is the list of the records before scopes. It is known so that such a
 	// record is not refused as unknown, and it is never read or written.
 	Pools json.RawMessage `json:"pools,omitempty"`
 }
 
-// relayJSON is the stored relay identity: hex in lower case, the times in unix
+// proofJSON is the stored wallet proof: hex in lower case, the times in unix
 // seconds. Every field is required.
-type relayJSON struct {
+type proofJSON struct {
 	WalletKey string `json:"wallet_key"`
 	Device    string `json:"device"`
 	From      int64  `json:"from"`
@@ -97,8 +97,8 @@ func toJSON(p party.Party) partyJSON {
 		sc.KeyRoles = append(sc.KeyRoles, string(r))
 	}
 	j.Scope = sc
-	if r := p.Relay; r != nil {
-		j.Relay = &relayJSON{WalletKey: hex.EncodeToString(r.WalletKey[:]), Device: hex.EncodeToString(r.Device[:]), From: r.From, Until: r.Until,
+	if r := p.Proof; r != nil {
+		j.Proof = &proofJSON{WalletKey: hex.EncodeToString(r.WalletKey[:]), Device: hex.EncodeToString(r.Device[:]), From: r.From, Until: r.Until,
 			Statement: hex.EncodeToString(r.Statement), COSEKey: hex.EncodeToString(r.Key)}
 	}
 	return j
@@ -126,24 +126,24 @@ func canonHex(s string, max int) ([]byte, error) {
 	return b, nil
 }
 
-// relayOf reads the stored relay identity of the party with fingerprint fp and
+// proofOf reads the stored wallet proof of the party with fingerprint fp and
 // verifies it again: the evidence must say what the record says, for fp
 // (SPO-Xparty-OUT-007).
-func relayOf(j *relayJSON, fp party.Fingerprint) (*party.RelayIdentity, error) {
-	r := &party.RelayIdentity{From: j.From, Until: j.Until}
+func proofOf(j *proofJSON, fp party.Fingerprint) (*party.WalletProof, error) {
+	r := &party.WalletProof{From: j.From, Until: j.Until}
 	if err := errors.Join(unhexCanon(r.WalletKey[:], j.WalletKey), unhexCanon(r.Device[:], j.Device)); err != nil {
-		return nil, fmt.Errorf("%w: relay identity", ErrCorrupt)
+		return nil, fmt.Errorf("%w: wallet proof", ErrCorrupt)
 	}
 	var err error
-	if r.Statement, err = canonHex(j.Statement, relaybind.MaxSign1Bytes); err != nil {
-		return nil, fmt.Errorf("%w: relay statement", ErrCorrupt)
+	if r.Statement, err = canonHex(j.Statement, walletproof.MaxSign1Bytes); err != nil {
+		return nil, fmt.Errorf("%w: wallet proof statement", ErrCorrupt)
 	}
-	if r.Key, err = canonHex(j.COSEKey, relaybind.MaxKeyBytes); err != nil {
-		return nil, fmt.Errorf("%w: relay key", ErrCorrupt)
+	if r.Key, err = canonHex(j.COSEKey, walletproof.MaxKeyBytes); err != nil {
+		return nil, fmt.Errorf("%w: wallet proof key", ErrCorrupt)
 	}
-	why, err := relaypeer.Recheck(*r, fp)
+	why, err := peerproof.Recheck(*r, fp)
 	if err != nil {
-		return nil, fmt.Errorf("%w: relay identity: %v", ErrCorrupt, err)
+		return nil, fmt.Errorf("%w: wallet proof: %v", ErrCorrupt, err)
 	}
 	// Evidence that is intact as a record but no longer verifies does not lock
 	// the registry: the party loads without a route, the bytes stay as they are
@@ -195,12 +195,12 @@ func fromJSON(j partyJSON) (party.Party, error) {
 	if p.State != party.StateActive && p.State != party.StateRevoked {
 		return party.Party{}, fmt.Errorf("%w: state %q", ErrCorrupt, j.State)
 	}
-	if j.Relay != nil {
-		r, err := relayOf(j.Relay, fp)
+	if j.Proof != nil {
+		r, err := proofOf(j.Proof, fp)
 		if err != nil {
 			return party.Party{}, err
 		}
-		p.Relay = r
+		p.Proof = r
 	}
 	return p, nil
 }
@@ -319,11 +319,11 @@ func (Registry) SetScope(w ports.NamedWriter, name string, scope party.Scope) (p
 	return party.Party{}, ports.ErrNotFound
 }
 
-// SetRelay replaces the relay identity of the named party (nil clears it) and
-// returns the party. The caller checked the evidence (domain/relaypeer); a relay
+// SetProof replaces the wallet proof of the named party (nil clears it) and
+// returns the party. The caller checked the evidence (domain/peerproof); a relay
 // identity that names another device than the party is refused here too
 // (SPO-Xparty-OUT-007).
-func (Registry) SetRelay(w ports.NamedWriter, name string, r *party.RelayIdentity) (party.Party, error) {
+func (Registry) SetProof(w ports.NamedWriter, name string, r *party.WalletProof) (party.Party, error) {
 	ps, err := load(w)
 	if err != nil {
 		return party.Party{}, err
@@ -332,10 +332,10 @@ func (Registry) SetRelay(w ports.NamedWriter, name string, r *party.RelayIdentit
 		if p.Name != name {
 			continue
 		}
-		if err := party.CheckRelay(r, p.Fingerprint); err != nil {
+		if err := party.CheckWalletProof(r, p.Fingerprint); err != nil {
 			return p, err
 		}
-		ps[i].Relay = r.Clone()
+		ps[i].Proof = r.Clone()
 		return ps[i], store(w, ps)
 	}
 	return party.Party{}, ports.ErrNotFound

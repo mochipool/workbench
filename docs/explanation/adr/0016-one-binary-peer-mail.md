@@ -116,7 +116,7 @@ An ada handle is looked up in both directions where the directory allows: the ha
 
 **What is removed from ADR 0014.** The relay registry, the tombstones and the revocation table that a relay kept, relay login, routing by wallet key, and quotas by wallet key. Removing the table removes its exhaustion problem.
 
-*Amended 2026-12-22, during work package 1.* The owner requires that peers prove who they are to each other by a message signed with a wallet key. The client half of ADR 0014 is therefore kept as that proof: a payment or stake key signs a binding of the device, and a peer verifies it at enrolment and at a rotation (`domain/relaybind`, `relaywallet`, `relaypeer`, `app/relaybinding`, `relayself`, `party bind`, the `--binding` flags, the specification extension `Xrelaybind`). What is removed is the registry, the routes, the login and the delivery of revokes. This also replaces the second item of "What is removed" where it lists those packages.
+*Amended 2026-12-22, during work package 1.* The owner requires that peers prove who they are to each other by a message signed with a wallet key. The client half of ADR 0014 is therefore kept as that proof: a payment or stake key signs a binding of the device, and a peer verifies it at enrolment and at a rotation (`domain/walletproof`, `proofkey`, `peerproof`, `app/proofsign`, `ownproof`, `party bind`, the `--binding` flags, the specification extension `Xwalletproof`). What is removed is the registry, the routes, the login and the delivery of revokes. This also replaces the second item of "What is removed" where it lists those packages.
 
 ### 6. Stateless binary, state behind adapters
 
@@ -141,8 +141,8 @@ Rule: the standard library first. A module is justified only where writing the c
 ## What is removed
 
 * `cmd/spo-relay`; `app/relay`, `app/relayhost`; adapters `bindingstore`, `mailboxstore`, `objmailbox`, `objregistry`, `relayconfig`, `relaydir`, `relaystore`, `webidentity`, `mailbox`, `relaylock`.
-* The relay side of the wallet-key identity: `domain/relaypeer`, `relayregistry`, `relayconf`; `app/relayself`, `relayroutes`, `relayloop`; `ports/relayport`; the `party relay` commands for login, routes and relay revocation; the TUI relay session. The wallet-signed statement itself (`domain/relaybind`, `relaywallet`, `app/relaybinding`) is kept as the wallet proof of decision 5 and renamed in work package 10.
-* `deploy/kubernetes/relay`, the relay how-to and reference pages, the specification extensions `Xmailbox`, the relay parts of `Xrelaybind` (the statement and its verification stay) and the relay parts of `Xobjstore`.
+* The relay side of the wallet-key identity: `domain/peerproof`, `relayregistry`, `relayconf`; `app/ownproof`, `relayroutes`, `relayloop`; `ports/relayport`; the `party relay` commands for login, routes and relay revocation; the TUI relay session. The wallet-signed statement itself (`domain/walletproof`, `proofkey`, `app/proofsign`) is kept as the wallet proof of decision 5 and renamed in work package 10.
+* `deploy/kubernetes/relay`, the relay how-to and reference pages, the specification extensions `Xmailbox`, the relay parts of `Xwalletproof` (the statement and its verification stay) and the relay parts of `Xobjstore`.
 * `adapters/blockfrost` and everything that names it.
 
 ## What is kept from the relay work

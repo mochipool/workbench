@@ -21,7 +21,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/relaypeer"
+	"github.com/mochipool/workbench/spo/internal/domain/peerproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -139,10 +139,10 @@ type Enroll struct {
 	Kit      ports.IdentityKit
 	Registry ports.PartyRegistry
 	Clock    ports.Clock
-	// Relay checks a binding given with the document (SPO-Xparty-PRE-008); its
+	// Proof checks a binding given with the document (SPO-Xparty-PRE-008); its
 	// zero value refuses every binding and leaves enrollment without one as it
 	// was.
-	Relay RelayCheck
+	Proof ProofCheck
 }
 
 // Inspection is what the operator is shown before typing the groups. It
@@ -189,7 +189,7 @@ type EnrollRequest struct {
 	// operator typed them. There is no default (SPO-Xparty-PR-001).
 	Confirmation string
 	// Binding is the party's binding, given with the document; nil enrolls it
-	// with no relay identity.
+	// with no wallet proof.
 	Binding *BindingEvidence
 }
 
@@ -226,11 +226,11 @@ func (uc Enroll) Run(ctx context.Context, req EnrollRequest) (party.Party, error
 		pools = append(pools, c)
 	}
 	now := uc.Clock.Now()
-	var pre relaypeer.Evidence
+	var pre peerproof.Evidence
 	if req.Binding != nil {
 		// the binding and the role history first, outside the transaction (the
 		// history is read from the key index); the registry is checked inside
-		if pre, err = uc.Relay.verifyNoStore(ctx, req.Binding, doc.Identity.Fingerprint(), now); err != nil {
+		if pre, err = uc.Proof.verifyNoStore(ctx, req.Binding, doc.Identity.Fingerprint(), now); err != nil {
 			return party.Party{}, err
 		}
 	}
@@ -252,14 +252,14 @@ func (uc Enroll) Run(ctx context.Context, req EnrollRequest) (party.Party, error
 			Scope:        party.Scope{KeyRoles: req.KeyRoles, Pools: pools, Unscoped: req.Unscoped},
 			Confirmation: req.Confirmation}
 		if req.Binding != nil {
-			e.Relay = &pre.Relay
+			e.Proof = &pre.Proof
 		}
 		p, err := party.Enroll(e, existing, now)
 		if err != nil {
 			return err
 		}
-		if p.Relay != nil {
-			if _, err := relaypeer.CheckClaim(p.Relay.WalletKey, p.Fingerprint, append(existing, p)); err != nil {
+		if p.Proof != nil {
+			if _, err := peerproof.CheckClaim(p.Proof.WalletKey, p.Fingerprint, append(existing, p)); err != nil {
 				return err
 			}
 		}
@@ -268,8 +268,8 @@ func (uc Enroll) Run(ctx context.Context, req EnrollRequest) (party.Party, error
 		}
 		out = p
 		detail := fmt.Sprintf("%s roles=%v key roles=%v pools=%v unscoped=%v", p.Name, p.Roles, p.Scope.KeyRoles, p.Scope.Pools, p.Scope.Unscoped)
-		if p.Relay != nil {
-			detail += fmt.Sprintf(" wallet key=%x until=%d", p.Relay.WalletKey[:], p.Relay.Until)
+		if p.Proof != nil {
+			detail += fmt.Sprintf(" wallet key=%x until=%d", p.Proof.WalletKey[:], p.Proof.Until)
 		}
 		return AppendEvent(w, Event{At: now, Kind: "party-enrolled", Peer: p.Fingerprint.String(), Detail: detail})
 	})

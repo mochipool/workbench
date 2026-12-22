@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/relaypeer"
+	"github.com/mochipool/workbench/spo/internal/domain/peerproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -246,14 +246,14 @@ func (n Node) AcceptRotation(ctx context.Context, name string, a party.RotationA
 		if err != nil {
 			return err
 		}
-		if next.Relay != nil {
+		if next.Proof != nil {
 			// the wallet-key claim against the registry as it is in this
 			// transaction (SPO-Xparty-INV-042, PRE-008): no pool id named in a
 			// scope, fewer than 8 other active parties with the key; the old
 			// identity counts as what it becomes, revoked
 			after := slices.Clone(ps)
 			after[i] = retired
-			if _, err := relaypeer.CheckClaim(next.Relay.WalletKey, next.Fingerprint, after); err != nil {
+			if _, err := peerproof.CheckClaim(next.Proof.WalletKey, next.Fingerprint, after); err != nil {
 				return err
 			}
 		}
@@ -402,7 +402,7 @@ type RotationDone struct {
 //
 // The hooks run in the same transaction, after the check that the workspace's
 // identity is still the old one: a hook's error rotates nothing. The wallet
-// binding of this device follows the rotation this way (relayself.OnRotated: it
+// binding of this device follows the rotation this way (ownproof.OnRotated: it
 // names the old device, so it is dropped).
 func (n Node) RotateIdentity(ctx context.Context, label string, hooks ...func(w ports.NamedWriter, old, next party.Fingerprint) error) (RotationDone, error) {
 	now := n.Clock.Now()

@@ -16,7 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/catalyst"
 	domcat "github.com/mochipool/workbench/spo/internal/domain/catalyst"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/domain/relaybind"
+	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
@@ -141,7 +141,7 @@ func TestCalidusAndCatalystStateTheirNeedsFirst(t *testing.T) {
 // statement in the command itself: before the capabilities are checked and
 // before anything is asked of the operator.
 //
-// spec: SPO-Xidentity-SEC-008, SPO-Xrelaybind-SEC-018
+// spec: SPO-Xidentity-SEC-008, SPO-Xwalletproof-SEC-018
 func TestCalidusSignRefusesRawStatementInputInTheCommand(t *testing.T) {
 	f := newStakeFix(t) // no signing capability: only the command's own guard can answer first
 	for name, tc := range map[string]struct {
@@ -150,7 +150,7 @@ func TestCalidusSignRefusesRawStatementInputInTheCommand(t *testing.T) {
 	}{
 		"Sig_structure": {"\x84\x6aSignature1\x58\x1c", ports.ErrNotText},
 		"not utf-8":     {"a\xffb", ports.ErrNotText},
-		"reserved":      {"spo-relay-binding-v1 device x", relaybind.ErrRawStatementInput},
+		"reserved":      {"spo-relay-binding-v1 device x", walletproof.ErrRawStatementInput},
 	} {
 		term := &scriptTerm{t: t}
 		err := f.run(t, term, "pool", "calidus", "sign", "c", tc.text)

@@ -98,7 +98,7 @@ let
     # the tests otherwise skip when it is absent.
     #
     # python3 runs the independent checks of the committed test vectors
-    # (domain/relaybind testdata/check_vectors.py, standard
+    # (domain/walletproof testdata/check_vectors.py, standard
     # library only). SPO_REQUIRE_PYTHON makes a missing interpreter a failure
     # here, where the tests otherwise skip when it is absent.
     nativeCheckInputs = [ pkgs.openssh pkgs.python3 ];

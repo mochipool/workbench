@@ -12,7 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/partystore"
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat"
 	"github.com/mochipool/workbench/spo/internal/adapters/transferfile"
-	"github.com/mochipool/workbench/spo/internal/app/relaybinding"
+	"github.com/mochipool/workbench/spo/internal/app/proofsign"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -50,11 +50,11 @@ func openBag(open func(string) (*filebag.Bag, error)) func(string) (cli.FileBag,
 func partyAddresses() ports.AddressInspector { return native.Ledger{} }
 
 // bindingSigning is the use case that signs this device's wallet binding, over
-// the vault's signer: the only implementation of ports.RelayStatementSigner.
-func bindingSigning(vault ports.Vault) func(ports.Clock, func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) relaybinding.Service {
-	var signer ports.RelayStatementSigner = native.VaultSignatures{VaultSigner: native.VaultSigner{Vault: vault}}
-	return func(clock ports.Clock, history func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) relaybinding.Service {
-		return relaybinding.Service{Signer: signer, Clock: clock, History: history}
+// the vault's signer: the only implementation of ports.ProofSigner.
+func bindingSigning(vault ports.Vault) func(ports.Clock, func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) proofsign.Service {
+	var signer ports.ProofSigner = native.VaultSignatures{VaultSigner: native.VaultSigner{Vault: vault}}
+	return func(clock ports.Clock, history func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) proofsign.Service {
+		return proofsign.Service{Signer: signer, Clock: clock, History: history}
 	}
 }
 

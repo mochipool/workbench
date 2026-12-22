@@ -12,17 +12,17 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mochipool/workbench/spo/internal/app/ownproof"
 	"github.com/mochipool/workbench/spo/internal/app/parties"
-	"github.com/mochipool/workbench/spo/internal/app/relaybinding"
-	"github.com/mochipool/workbench/spo/internal/app/relayself"
+	"github.com/mochipool/workbench/spo/internal/app/proofsign"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
-	"github.com/mochipool/workbench/spo/internal/domain/relaybind"
-	"github.com/mochipool/workbench/spo/internal/domain/relaywallet"
+	"github.com/mochipool/workbench/spo/internal/domain/proofkey"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
@@ -30,7 +30,7 @@ import (
 // The wallet proof of this device: a payment or stake key signs "this device is
 // mine from T1 until T2", and a peer checks that signature when it enrolls the
 // device or accepts its rotation. This package names no signing port: the
-// composition root gives it a relaybinding.Service already holding the vault's
+// composition root gives it a proofsign.Service already holding the vault's
 // signer (PartyKit.Signing).
 
 // history is the role-history source of this workspace's key index.
@@ -49,18 +49,18 @@ func (r *partyRun) networkID() int {
 	return 0
 }
 
-// relayCheck is the evidence check of a peer's binding (SPO-Xparty-PRE-008):
+// proofCheck is the evidence check of a peer's binding (SPO-Xparty-PRE-008):
 // the pools named in scopes are checked against the registry in the
 // transaction, this workspace's own pool ids here.
-func (r *partyRun) relayCheck() parties.RelayCheck {
-	return parties.RelayCheck{History: r.history(), Network: r.networkID(), PoolIDs: r.ownPoolIDs}
+func (r *partyRun) proofCheck() parties.ProofCheck {
+	return parties.ProofCheck{History: r.history(), Network: r.networkID(), PoolIDs: r.ownPoolIDs}
 }
 
 // ownPoolIDs is the pool ids of this workspace's own pools: for each pool owner,
 // its pool id record (56 hex), its bech32 pool id record and the hash of its
 // cold verification key, whichever it has. A pool kept here only by its id has
 // no role history of its cold key, so this is what stops that key hash from
-// being taken as a payment or stake key (SPO-Xrelaybind-SEC-075).
+// being taken as a payment or stake key (SPO-Xwalletproof-SEC-075).
 func (r *partyRun) ownPoolIDs(ctx context.Context) (map[[28]byte]bool, error) {
 	names, err := labels.Named(r.s.Anchored).Names(ctx, identity.OwnerPool)
 	if err != nil {
@@ -133,28 +133,28 @@ func (r *partyRun) knownPoolIDs(ctx context.Context) (map[[28]byte]bool, error) 
 	return out, err
 }
 
-// signing is the relaybinding use case of this workspace.
-func (r *partyRun) signing() (relaybinding.Service, error) {
+// signing is the proofsign use case of this workspace.
+func (r *partyRun) signing() (proofsign.Service, error) {
 	k := r.kit()
 	if k.Signing == nil {
-		return relaybinding.Service{}, errors.New("this build cannot sign a binding with a vault key")
+		return proofsign.Service{}, errors.New("this build cannot sign a binding with a vault key")
 	}
 	return k.Signing(r.env.Clock, r.history()), nil
 }
 
 // self is the use case of this device's own binding: it needs the local identity.
-func (r *partyRun) self(ctx context.Context) (relayself.Service, error) {
+func (r *partyRun) self(ctx context.Context) (ownproof.Service, error) {
 	l, err := r.kit().Kit.Local(ctx)
 	if err != nil {
-		return relayself.Service{}, partyIdentityErr(err)
+		return ownproof.Service{}, partyIdentityErr(err)
 	}
 	fp := l.Identity().Fingerprint()
 	l.Destroy()
 	sign, _ := r.signing() // a command that signs with the vault checks it itself
 	if sign.Clock == nil {
-		sign = relaybinding.Service{Clock: r.env.Clock, History: r.history()}
+		sign = proofsign.Service{Clock: r.env.Clock, History: r.history()}
 	}
-	return relayself.Service{Store: r.s.Store, Clock: r.env.Clock, Device: fp, Sign: sign, PoolIDs: r.knownPoolIDs}, nil
+	return ownproof.Service{Store: r.s.Store, Clock: r.env.Clock, Device: fp, Sign: sign, PoolIDs: r.knownPoolIDs}, nil
 }
 
 // readBindingFile reads a binding file of at most MaxBindingFileBytes, refusing
@@ -165,11 +165,11 @@ func readBindingFile(path string) (*parties.BindingEvidence, error) {
 		return nil, err
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, relayself.MaxBindingFileBytes+1))
+	b, err := io.ReadAll(io.LimitReader(f, ownproof.MaxBindingFileBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	st, key, err := relayself.DecodeBindingFile(b)
+	st, key, err := ownproof.DecodeBindingFile(b)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -255,22 +255,22 @@ func (f *walletFlags) mode() (string, error) {
 func (f *walletFlags) lifetime() time.Duration { return time.Duration(f.lifetimeDays) * 24 * time.Hour }
 
 // externalWallet reads --wallet: a 56-hex key hash, or an address in hex.
-func (f *walletFlags) externalWallet() (relaybinding.ExternalWallet, error) {
-	b, err := decodeHexArg("--wallet", f.wallet, relaybind.MaxAddressBytes)
+func (f *walletFlags) externalWallet() (proofsign.ExternalWallet, error) {
+	b, err := decodeHexArg("--wallet", f.wallet, walletproof.MaxAddressBytes)
 	if err != nil {
-		return relaybinding.ExternalWallet{}, err
+		return proofsign.ExternalWallet{}, err
 	}
-	if len(b) == relaybind.KeyHashSize {
-		return relaybinding.ExternalWallet{KeyHash: relaybind.KeyHash(b)}, nil
+	if len(b) == walletproof.KeyHashSize {
+		return proofsign.ExternalWallet{KeyHash: walletproof.KeyHash(b)}, nil
 	}
-	return relaybinding.ExternalWallet{Address: b}, nil
+	return proofsign.ExternalWallet{Address: b}, nil
 }
 
 func (f *walletFlags) answer() (sign1, key []byte, err error) {
-	if sign1, err = decodeHexArg("--sign1", f.sign1, relaybind.MaxSign1Bytes); err != nil {
+	if sign1, err = decodeHexArg("--sign1", f.sign1, walletproof.MaxSign1Bytes); err != nil {
 		return nil, nil, err
 	}
-	if key, err = decodeHexArg("--cose-key", f.coseKey, relaybind.MaxKeyBytes); err != nil {
+	if key, err = decodeHexArg("--cose-key", f.coseKey, walletproof.MaxKeyBytes); err != nil {
 		return nil, nil, err
 	}
 	return sign1, key, nil
@@ -278,9 +278,9 @@ func (f *walletFlags) answer() (sign1, key []byte, err error) {
 
 // vaultKey resolves --key NAME --role R to the closed wallet key: the
 // verification key of that name and role in the store, made into a key
-// reference and through relaywallet.FromRef, which refuses every role but
-// payment and stake (SPO-Xrelaybind-SEC-074).
-func (r *partyRun) vaultKey(ctx context.Context, name, role string) (relaywallet.WalletKey, error) {
+// reference and through proofkey.FromRef, which refuses every role but
+// payment and stake (SPO-Xwalletproof-SEC-074).
+func (r *partyRun) vaultKey(ctx context.Context, name, role string) (proofkey.WalletKey, error) {
 	kind, crole := ports.AddrVKey, custody.RolePayment
 	if role == "stake" {
 		kind, crole = ports.StakingVKey, custody.RoleStake
@@ -292,25 +292,25 @@ func (r *partyRun) vaultKey(ctx context.Context, name, role string) (relaywallet
 		return err
 	})
 	if errors.Is(err, ports.ErrNotFound) {
-		return relaywallet.WalletKey{}, fmt.Errorf("no %s key named %q in this workspace", role, name)
+		return proofkey.WalletKey{}, fmt.Errorf("no %s key named %q in this workspace", role, name)
 	}
 	if err != nil {
-		return relaywallet.WalletKey{}, err
+		return proofkey.WalletKey{}, err
 	}
 	env, err := pool.ParseEnvelope(raw)
 	if err != nil {
-		return relaywallet.WalletKey{}, err
+		return proofkey.WalletKey{}, err
 	}
 	k32, err := env.Key32()
 	if err != nil {
-		return relaywallet.WalletKey{}, err
+		return proofkey.WalletKey{}, err
 	}
 	h := txbuild.HashKey(k32)
 	id, err := identity.NewRef(identity.KindKeyHash, h[:])
 	if err != nil {
-		return relaywallet.WalletKey{}, err
+		return proofkey.WalletKey{}, err
 	}
-	return relaywallet.FromRef(custody.KeyRef{Role: crole, Identity: id})
+	return proofkey.FromRef(custody.KeyRef{Role: crole, Identity: id})
 }
 
 // confirmExternalKey checks an external wallet's key before anything is printed
@@ -319,8 +319,8 @@ func (r *partyRun) vaultKey(ctx context.Context, name, role string) (relaywallet
 // type its role. Nothing here can show that such a key is not a pool cold key,
 // so the operator states it. There is no flag for the answer, --yes does not
 // give it, and with no terminal nothing is printed: the same rule as the typed
-// fingerprint groups, because a wrong answer lets a cold key sign a binding (SPO-Xrelaybind-SEC-075).
-func (a *app) confirmExternalKey(ctx context.Context, svc relayself.Service, ext relaybinding.ExternalWallet) error {
+// fingerprint groups, because a wrong answer lets a cold key sign a binding (SPO-Xwalletproof-SEC-075).
+func (a *app) confirmExternalKey(ctx context.Context, svc ownproof.Service, ext proofsign.ExternalWallet) error {
 	known, err := svc.CheckExternal(ctx, ext)
 	if err != nil {
 		return bindErr(err)
@@ -330,7 +330,7 @@ func (a *app) confirmExternalKey(ctx context.Context, svc relayself.Service, ext
 	}
 	k := ext.KeyHash
 	if len(ext.Address) != 0 {
-		k, _, _ = relaybind.KeyOfAddress(ext.Address)
+		k, _, _ = walletproof.KeyOfAddress(ext.Address)
 	}
 	fmt.Fprintf(a.d.Out, "This workspace has no record of the wallet key %x.\n"+
 		"It MUST be a payment or a stake key. It must NEVER be a pool cold key (a pool id) or any other cold key:\n"+
@@ -351,13 +351,13 @@ func (a *app) confirmExternalKey(ctx context.Context, svc relayself.Service, ext
 // printPrepared shows what an external wallet must sign, with the device, the
 // dates and the key spelled out for the operator to compare with the wallet's
 // screen.
-func printPrepared(w io.Writer, p relaybinding.Prepared, device party.Fingerprint) {
+func printPrepared(w io.Writer, p proofsign.Prepared, device party.Fingerprint) {
 	fmt.Fprintf(w, "Sign this with the wallet whose key hash is %x.\n", p.WalletKey[:])
 	fmt.Fprintf(w, "  payload (sign exactly this one line, not hashed):\n    %s\n  payload (hex)\n    %s\n  address to sign for (hex)\n    %s\n",
 		p.PayloadText(), p.PayloadHex(), p.SignForHex())
 	fmt.Fprintf(w, "  device       %s (the payload names it as %x; it ends in ...%x)\n", device, device[:], device[len(device)-4:])
 	fmt.Fprintf(w, "  valid        %s to %s\n", time.Unix(p.Binding.From, 0).UTC().Format(time.DateTime+" MST"), time.Unix(p.Binding.Until, 0).UTC().Format(time.DateTime+" MST"))
-	fmt.Fprintf(w, "If the wallet shows only hex, compare it with the payload hex above.\nThen, within %d minutes: the same command with --import --sign1 HEX --cose-key HEX\n", int(relaybinding.PreparedLifetime/time.Minute))
+	fmt.Fprintf(w, "If the wallet shows only hex, compare it with the payload hex above.\nThen, within %d minutes: the same command with --import --sign1 HEX --cose-key HEX\n", int(proofsign.PreparedLifetime/time.Minute))
 }
 
 func (a *app) partyBindCommand() *cobra.Command {
@@ -386,7 +386,7 @@ spo party export FILE --binding BFILE`,
 					return err
 				}
 				w := a.d.Out
-				var res relaybinding.BindingResult
+				var res proofsign.BindingResult
 				switch mode {
 				case "key":
 					if _, err := r.signing(); err != nil {
@@ -439,16 +439,16 @@ spo party export FILE --binding BFILE`,
 
 // bindErr says what to do about the refusals of a binding.
 func bindErr(err error) error {
-	var we *relaybinding.WaitError
+	var we *proofsign.WaitError
 	switch {
 	case errors.As(err, &we):
 		return fmt.Errorf("%w. Run the command again in %s; nothing was signed", err, we.Wait)
-	case errors.Is(err, relayself.ErrNoPrepared):
+	case errors.Is(err, ownproof.ErrNoPrepared):
 		return err
-	case errors.Is(err, relaybinding.ErrPreparedExpired):
+	case errors.Is(err, proofsign.ErrPreparedExpired):
 		return fmt.Errorf("%w: run it with --print again and sign the new request", err)
-	case errors.Is(err, relaywallet.ErrColdHistory), errors.Is(err, relaywallet.ErrOtherRoleHistory), errors.Is(err, relaywallet.ErrNoHistory),
-		errors.Is(err, relayself.ErrPoolID):
+	case errors.Is(err, proofkey.ErrColdHistory), errors.Is(err, proofkey.ErrOtherRoleHistory), errors.Is(err, proofkey.ErrNoHistory),
+		errors.Is(err, ownproof.ErrPoolID):
 		return fmt.Errorf("%w: bind a payment or stake key that was never anything else", err)
 	}
 	return err

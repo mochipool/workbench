@@ -20,10 +20,10 @@ import (
 // The closure is listed by the go tool, so a package reached through a port
 // counts (a direct-import check would miss it).
 //
-// spec: SPO-Xpeerlink-SEC-009, SPO-Xrelaybind-INV-001
+// spec: SPO-Xpeerlink-SEC-009, SPO-Xwalletproof-INV-001
 
 var transportPackages = []string{
-	module + "/internal/domain/relaybind",
+	module + "/internal/domain/walletproof",
 	module + "/internal/ports/streamport",
 	module + "/internal/ports/leaseport",
 }
@@ -45,7 +45,7 @@ var storeClientBans = []string{
 	"/internal/adapters/cli",
 	"/internal/adapters/tui",
 	"/internal/app/",
-	"/internal/domain/relaywallet",
+	"/internal/domain/proofkey",
 	"/internal/domain/unlock",
 	"/internal/platform/seal",
 	"/internal/platform/secret",
@@ -144,7 +144,7 @@ func depsOf(t *testing.T, pkgs ...string) map[string]bool {
 	return set
 }
 
-// spec: SPO-Xpeerlink-SEC-009, SPO-Xrelaybind-INV-001
+// spec: SPO-Xpeerlink-SEC-009, SPO-Xwalletproof-INV-001
 func TestTransportPackagesReachNothingThatCouldOpenAnEnvelope(t *testing.T) {
 	for _, p := range transportPackages {
 		t.Run(strings.TrimPrefix(p, module+"/"), func(t *testing.T) {
@@ -199,16 +199,16 @@ func mentions(fl *ast.FieldList, typ string) bool {
 	return found
 }
 
-// A relaybind.VerifiedDeviceRevoke is made only by VerifyDeviceRevoke: no other
-// function of relaybind returns the type, no code outside VerifyDeviceRevoke
+// A walletproof.VerifiedDeviceRevoke is made only by VerifyDeviceRevoke: no other
+// function of walletproof returns the type, no code outside VerifyDeviceRevoke
 // fills one, and its fields are unexported. Together with the compiler (a type
 // with unexported fields cannot be built outside its package) a holder of one
 // has a verified statement.
 //
-// spec: SPO-Xrelaybind-SEC-062
+// spec: SPO-Xwalletproof-SEC-062
 func TestVerifiedDeviceRevokeIsMadeOnlyByItsVerification(t *testing.T) {
 	var makers []string
-	for _, f := range parseNonTest(t, "../domain/relaybind") {
+	for _, f := range parseNonTest(t, "../domain/walletproof") {
 		for _, d := range f.Decls {
 			switch d := d.(type) {
 			case *ast.FuncDecl:
@@ -245,7 +245,7 @@ func TestVerifiedDeviceRevokeIsMadeOnlyByItsVerification(t *testing.T) {
 		}
 	}
 	if !slices.Equal(makers, []string{"VerifyDeviceRevoke"}) {
-		t.Errorf("functions of relaybind that return a VerifiedDeviceRevoke: %v, want only VerifyDeviceRevoke", makers)
+		t.Errorf("functions of walletproof that return a VerifiedDeviceRevoke: %v, want only VerifyDeviceRevoke", makers)
 	}
 }
 

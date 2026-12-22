@@ -14,21 +14,21 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
-	"github.com/mochipool/workbench/spo/internal/app/relaybinding"
-	"github.com/mochipool/workbench/spo/internal/app/relayself"
+	"github.com/mochipool/workbench/spo/internal/app/ownproof"
+	"github.com/mochipool/workbench/spo/internal/app/proofsign"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/relaybind/relaybindtest"
+	"github.com/mochipool/workbench/spo/internal/domain/walletproof/walletprooftest"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
 // testSigning is the composition root's signing use case over the fixture's vault.
-func testSigning(v ports.Vault) func(ports.Clock, func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) relaybinding.Service {
-	var signer ports.RelayStatementSigner = native.VaultSignatures{VaultSigner: native.VaultSigner{Vault: v}}
-	return func(clock ports.Clock, history func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) relaybinding.Service {
-		return relaybinding.Service{Signer: signer, Clock: clock, History: history}
+func testSigning(v ports.Vault) func(ports.Clock, func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) proofsign.Service {
+	var signer ports.ProofSigner = native.VaultSignatures{VaultSigner: native.VaultSigner{Vault: v}}
+	return func(clock ports.Clock, history func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) proofsign.Service {
+		return proofsign.Service{Signer: signer, Clock: clock, History: history}
 	}
 }
 
@@ -55,7 +55,7 @@ func first4(fp party.Fingerprint) string { return fp.String()[:19] }
 // way complete, and never a cold role. Each misuse is refused before the
 // workspace is opened.
 //
-// spec: SPO-Xrelaybind-IF-021
+// spec: SPO-Xwalletproof-IF-021
 func TestBindCommandMisuse(t *testing.T) {
 	f := newPfix(t)
 	for _, args := range [][]string{
@@ -78,7 +78,7 @@ func TestBindCommandMisuse(t *testing.T) {
 // with the binding, sees it as evidence and still types the groups; the list
 // shows the wallet key.
 //
-// spec: SPO-Xrelaybind-IF-021, SPO-Xparty-IF-009, SPO-Xparty-PR-007
+// spec: SPO-Xwalletproof-IF-021, SPO-Xparty-IF-009, SPO-Xparty-PR-007
 func TestBindExportEnrollThroughTheCommands(t *testing.T) {
 	p := newBindPair(t)
 	kh := p.wa.AddKey(custody.RolePayment, "alice")
@@ -114,7 +114,7 @@ func TestBindEnrollRefusesBadBindings(t *testing.T) {
 	doc := filepath.Join(t.TempDir(), "alice.doc")
 	p.fa.must(p.fa.term(), "party", "export", doc)
 	now := partyT0.Unix()
-	wal := relaybindtest.NewWallet(9)
+	wal := walletprooftest.NewWallet(9)
 	write := func(name string, b []byte) string {
 		path := filepath.Join(t.TempDir(), name)
 		if err := os.WriteFile(path, b, 0o600); err != nil {
@@ -146,10 +146,10 @@ func TestBindEnrollRefusesBadBindings(t *testing.T) {
 // An external wallet: --print shows the exact payload, the device and the key;
 // --import takes the wallet's answer and binds; a forged answer is refused.
 //
-// spec: SPO-Xrelaybind-IF-021, SPO-Xrelaybind-PRE-059
+// spec: SPO-Xwalletproof-IF-021, SPO-Xwalletproof-PRE-059
 func TestBindPrintAndImport(t *testing.T) {
 	p := newBindPair(t)
-	wal := relaybindtest.NewWallet(5)
+	wal := walletprooftest.NewWallet(5)
 	out := p.fa.must(p.fa.term("payment"), "party", "bind", "--print", "--wallet", hex.EncodeToString(wal.Key[:]))
 	fp := p.wa.Identity.Fingerprint
 	payload := regexp.MustCompile(`spo-relay-binding-v1 device [0-9a-f]{40} from [0-9]+ until [0-9]+`).FindString(out)
@@ -170,7 +170,7 @@ func TestBindPrintAndImport(t *testing.T) {
 
 // The outbox status lists what waits and the refusals; retry clears them.
 //
-// spec: SPO-Xrelaybind-IF-021
+// spec: SPO-Xwalletproof-IF-021
 func TestOutboxStatusAndRetry(t *testing.T) {
 	p := newBindPair(t)
 	if out := p.fa.must(p.fa.term(), "party", "outbox", "status"); !strings.Contains(out, "Nothing waits") {
@@ -185,10 +185,10 @@ func TestOutboxStatusAndRetry(t *testing.T) {
 // its role, payment or stake; no answer (no terminal) and any other answer print
 // nothing and prepare nothing.
 //
-// spec: SPO-Xrelaybind-SEC-075
+// spec: SPO-Xwalletproof-SEC-075
 func TestBindPrintAsksTheRoleOfAnUnknownKey(t *testing.T) {
 	p := newBindPair(t)
-	wal := relaybindtest.NewWallet(5)
+	wal := walletprooftest.NewWallet(5)
 	k := hex.EncodeToString(wal.Key[:])
 	for _, answer := range [][]string{nil, {"pool"}, {"cold"}, {""}} {
 		out, err := p.fa.run(p.fa.term(answer...), "party", "bind", "--print", "--wallet", k)
@@ -196,7 +196,7 @@ func TestBindPrintAsksTheRoleOfAnUnknownKey(t *testing.T) {
 			t.Fatalf("answer %q: printed\n%s (%v)", answer, out, err)
 		}
 	}
-	if _, err := p.fa.run(p.fa.term(), "party", "bind", "--import", "--sign1", "00", "--cose-key", "00"); !errors.Is(err, relayself.ErrNoPrepared) {
+	if _, err := p.fa.run(p.fa.term(), "party", "bind", "--import", "--sign1", "00", "--cose-key", "00"); !errors.Is(err, ownproof.ErrNoPrepared) {
 		t.Fatalf("a refused print prepared a request: %v", err)
 	}
 	out := p.fa.must(p.fa.term("stake"), "party", "bind", "--print", "--wallet", k)
@@ -209,10 +209,10 @@ func TestBindPrintAsksTheRoleOfAnUnknownKey(t *testing.T) {
 // key, so no role history of it here): that key hash is refused before
 // anything is asked or printed.
 //
-// spec: SPO-Xrelaybind-SEC-075
+// spec: SPO-Xwalletproof-SEC-075
 func TestBindRefusesAPoolKnownOnlyByID(t *testing.T) {
 	p := newBindPair(t)
-	wal := relaybindtest.NewWallet(5)
+	wal := walletprooftest.NewWallet(5)
 	if err := p.fa.st.Update(context.Background(), func(w ports.NamedWriter) error {
 		return w.Put(ports.NamedRef{Name: "mypool", Kind: ports.PoolIDFile}, []byte(hex.EncodeToString(wal.Key[:])+"\n"))
 	}); err != nil {
@@ -220,7 +220,7 @@ func TestBindRefusesAPoolKnownOnlyByID(t *testing.T) {
 	}
 	k := hex.EncodeToString(wal.Key[:])
 	term := p.fa.term("payment")
-	if _, err := p.fa.run(term, "party", "bind", "--print", "--wallet", k); !errors.Is(err, relayself.ErrPoolID) {
+	if _, err := p.fa.run(term, "party", "bind", "--print", "--wallet", k); !errors.Is(err, ownproof.ErrPoolID) {
 		t.Fatal(err)
 	}
 	for _, q := range term.prompts {
@@ -257,7 +257,7 @@ func TestExportBindingPathsAndEnd(t *testing.T) {
 // After `party rotate` the old device's binding is gone, and this device binds
 // again; a peer takes the new binding with the rotation.
 //
-// spec: SPO-Xrelaybind-SEC-076, SPO-Xrelaybind-IF-021
+// spec: SPO-Xwalletproof-SEC-076, SPO-Xwalletproof-IF-021
 func TestBindAfterRotate(t *testing.T) {
 	p := newBindPair(t)
 	kh := p.wa.AddKey(custody.RolePayment, "alice")
@@ -266,7 +266,7 @@ func TestBindAfterRotate(t *testing.T) {
 		t.Fatalf("rotate: %s", out)
 	}
 	dir := t.TempDir()
-	if _, err := p.fa.run(p.fa.term(), "party", "export", filepath.Join(dir, "d"), "--binding", filepath.Join(dir, "b")); !errors.Is(err, relayself.ErrNoBinding) {
+	if _, err := p.fa.run(p.fa.term(), "party", "export", filepath.Join(dir, "d"), "--binding", filepath.Join(dir, "b")); !errors.Is(err, ownproof.ErrNoBinding) {
 		t.Fatalf("exported a binding after the rotation: %v", err)
 	}
 	if out := p.fa.must(p.fa.term(), "party", "bind", "--key", "alice"); !strings.Contains(out, fmt.Sprintf("Bound this device to the wallet key %x", kh[:])) {
