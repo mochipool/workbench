@@ -371,7 +371,7 @@ func sleepCtx(ctx context.Context, d time.Duration) {
 func (r *partyRun) connect(ctx context.Context, coordName string, f *signerFlags, interactive bool) error {
 	a := r.a
 	tc := r.kit().Tailcat
-	if tc.NewClient == nil || tc.NodePublic == nil {
+	if tc.NewClient == nil || tc.NodePublic == nil || r.kit().Link.CheckAddress == nil {
 		return errors.New("this build has no tailcat transport")
 	}
 	if err := r.noOwnRelay(); err != nil {
@@ -407,6 +407,12 @@ func (r *partyRun) connect(ctx context.Context, coordName string, f *signerFlags
 		return err
 	}
 	port, derp := r.tailcatSettings()
+	// the rule of the peer link for the relay an address names (concern T12)
+	if err := addr.Use(func(b []byte) error { return r.kit().Link.CheckAddress(derp, b, *coord.Identity.Node) }); err != nil {
+		addr.Destroy()
+		nodeKey.Destroy()
+		return fmt.Errorf("the address in the invitation of %s is not used: %w", coord.Name, err)
+	}
 	var hellos atomic.Int64
 	client, err := tc.NewClient(TailcatClientConfig{Address: addr, NodeKey: nodeKey, Coordinator: coord.Fingerprint, Port: port, DERPMapURL: derp,
 		ExpectServerKey: *coord.Identity.Node,

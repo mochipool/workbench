@@ -138,8 +138,8 @@ func (k keyOnly) InspectAddress(a chain.Address) (ports.AddressInfo, error) {
 // A transfer bundle that arrived from another party cannot become an
 // OwnResolver through any exported path of this package or of the party
 // domain: the only ways to make an OwnResolver are OwnProvider and OwnSnapshot,
-// each taking one ports.UtxoResolver and nothing else (not a party.Bundle, an
-// attachment, a received envelope or bytes); OwnResolver has no exported
+// each taking one ports.UtxoResolver and nothing else (not a
+// received envelope or bytes); OwnResolver has no exported
 // field to set; and no other exported function or method of the two packages
 // returns a UtxoResolver or an OwnResolver. What a caller passes to
 // OwnSnapshot is the wiring's to guard (SPO-Xparty-PR-005): a path the

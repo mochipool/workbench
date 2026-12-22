@@ -168,6 +168,32 @@ func (g *Registry) RecordLink(name string, l LinkIdentity, own *NodeKey) (Party,
 	return g.parties[i], nil
 }
 
+// Relink gives every active party that has a dial key the one of dials, and takes it
+// from every other: this device has another listen key, own, and the old dial keys
+// were derived from the one before.
+//
+// spec: SPO-Xpeerlink-INV-208, SPO-Xpeerlink-PRE-202
+func (g *Registry) Relink(dials map[Fingerprint]NodeKey, own NodeKey) error {
+	ps := slices.Clone(g.parties)
+	for i := range ps {
+		k, ok := dials[ps[i].Fingerprint]
+		if ok && ps[i].Link != nil && ps[i].Active() {
+			ps[i].Link = &LinkIdentity{Dial: k, Carded: ps[i].Link.Carded}
+		} else {
+			ps[i].Link = nil
+		}
+	}
+	for _, p := range ps {
+		if p.Link != nil {
+			if err := CheckDialKey(p.Link.Dial, p.Fingerprint, &own, ps); err != nil {
+				return err
+			}
+		}
+	}
+	g.parties = ps
+	return nil
+}
+
 // fits checks a record against the others.
 func fits(p Party, others []Party) error {
 	for _, q := range others {

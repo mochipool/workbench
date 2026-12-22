@@ -44,7 +44,7 @@ var (
 	ErrHoldNotAllowed = errors.New("not every one of the three operators allowed this device to hold mail between those two parties")
 	// ErrHolderNotAllowed: this device's operator did not allow that holder.
 	ErrHolderNotAllowed = errors.New("this device does not take mail of that party from that holder (spo party hold allow)")
-	// ErrHoldFull: the holder has no room.
+	// ErrHoldFull: the holder has no room, in all or in the share of a recipient.
 	ErrHoldFull = errors.New("no room to hold more")
 	// ErrHoldTime: an envelope to hold whose time has run out.
 	ErrHoldTime = errors.New("the time of the envelope to hold has run out")
@@ -67,6 +67,7 @@ func CanCarry(t party.Type) bool {
 	switch t {
 	case party.TypeSigningRequest, party.TypeSigningResponse, party.TypeSigningRefusal, party.TypeCollectionClosed,
 		party.TypeNote, party.TypeProofChallenge, party.TypeProofAnswer, party.TypeWalletBinding, party.TypeWalletRevoke,
+		party.TypeDeviceRevoke, party.TypeProofRenewal,
 		party.TypeHoldReceipt:
 		return true
 	}
@@ -236,6 +237,17 @@ func (b HoldBook) Missing(a, c party.Fingerprint) (out []party.Fingerprint) {
 // MayHold reports whether this device may hold between a and c.
 func (b HoldBook) MayHold(a, c party.Fingerprint) bool { return len(b.Missing(a, c)) == 0 }
 
+// Recipients is how many parties this device may hold mail of from for, 1 at least.
+func (b HoldBook) Recipients(from party.Fingerprint) int {
+	n := 0
+	for _, g := range b.Grants {
+		if other, ok := g.PeerTo(from); ok && g.Keeper == b.Self && b.MayHold(from, other) {
+			n++
+		}
+	}
+	return max(n, 1)
+}
+
 // TermsFor is what this device has to say to peer now, without a serial. It names
 // a party to peer as held for only when all three agreed, so it tells nobody of a
 // party that they did not name first.
@@ -294,10 +306,14 @@ type HeldItem struct {
 
 // Hold is the holder's decision on an envelope of a pair it may hold for: until
 // when it keeps it, never longer than the sender asks and never longer than any
-// message lives, or why not.
+// message lives, or why not. recipients is for how many parties the sender may have
+// mail held here (HoldBook.Recipients): the room of the sender is shared out among
+// them, so that one that takes nothing leaves the others theirs. The receipts that
+// the sender's device sends by itself count too, and it is the recipient that makes
+// those. An envelope for a party with nothing held is not refused for its size.
 //
-// spec: SPO-Xmail-INV-020, SPO-Xmail-INV-021
-func Hold(held []HeldItem, n HeldItem, now time.Time) (HeldItem, error) {
+// spec: SPO-Xmail-INV-020, SPO-Xmail-INV-021, SPO-Xmail-INV-026
+func Hold(held []HeldItem, n HeldItem, recipients int, now time.Time) (HeldItem, error) {
 	if !n.Until.After(now) {
 		return n, ErrHoldTime
 	}
@@ -305,7 +321,7 @@ func Hold(held []HeldItem, n HeldItem, now time.Time) (HeldItem, error) {
 		n.Until = last
 	}
 	n.Since = now
-	items, size, fromItems, fromSize, toItems := 1, n.Size, 1, n.Size, 1
+	items, size, fromItems, fromSize, toItems, pairItems, pairSize := 1, n.Size, 1, n.Size, 1, 1, n.Size
 	for _, h := range held {
 		items, size = items+1, size+h.Size
 		if h.From == n.From {
@@ -314,6 +330,13 @@ func Hold(held []HeldItem, n HeldItem, now time.Time) (HeldItem, error) {
 		if h.To == n.To {
 			toItems++
 		}
+		if h.From == n.From && h.To == n.To {
+			pairItems, pairSize = pairItems+1, pairSize+h.Size
+		}
+	}
+	share := max(recipients, 1)
+	if pairItems > max(MaxHeldPerSender/share, 1) || (pairItems > 1 && pairSize > MaxHeldBytesPerSender/share) {
+		return n, ErrHoldFull
 	}
 	if items > MaxHeld || size > MaxHeldBytes || fromItems > MaxHeldPerSender || fromSize > MaxHeldBytesPerSender || toItems > MaxHeldPerRecipient {
 		return n, ErrHoldFull

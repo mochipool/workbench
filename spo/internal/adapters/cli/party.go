@@ -59,7 +59,13 @@ func (r *partyRun) vault() (ports.NamedVault, error) {
 // (SPO-Xparty-MODE-001).
 func (r *partyRun) node() multisig.Node {
 	k := r.kit()
-	return multisig.Node{Store: r.s.Store, Parties: k.Registry, Replay: k.Replay, Kit: k.Kit, Viewer: r.env.TxViewer, Clock: r.env.Clock,
+	mail := r.o.Config.Mail
+	link := peerlink.Mover{Dial: k.Link.PeerDialKey, Guard: secret.TryTake, Open: r.openSecret}
+	if k.Link.CheckAddress != nil {
+		_, derp := r.tailcatSettings()
+		link.Check = func(address []byte, node party.NodeKey) error { return k.Link.CheckAddress(derp, address, node) }
+	}
+	return multisig.Node{Link: link, HoldUnpadded: mail != nil && mail.HoldPadding != nil && !*mail.HoldPadding, Store: r.s.Store, Parties: k.Registry, Replay: k.Replay, Kit: k.Kit, Viewer: r.env.TxViewer, Clock: r.env.Clock,
 		Chain: multisig.Chain{Tip: r.env.Tip, Genesis: r.env.Genesis}, Offline: r.o.Mode == ModeOffline, Proofs: r.proofKit()}
 }
 
@@ -678,6 +684,9 @@ func (a *app) partyListCommand() *cobra.Command {
 				for _, p := range ps {
 					v.printPeer(ctx, w, a.d.Err, p)
 				}
+				if s := r.ownProofNotice(ctx); s != "" {
+					fmt.Fprintf(w, "%s.\n", s)
+				}
 				return nil
 			})
 		},
@@ -748,6 +757,9 @@ nothing of it from this moment on, whatever is still connected.`,
 				}
 				refreshLinks(ctx)
 				fmt.Fprintf(a.d.Out, "Revoked %s (%s). Its envelopes are refused from now on.\n", p.Name, p.Fingerprint)
+				if had, err := r.hasLinkAddress(ctx); err == nil && had {
+					fmt.Fprintln(a.d.Out, "It may still know this device's address. It is not admitted with it; to replace the address and its shared key as well: spo party card export FILE --new-address, and a new card to every other party.")
+				}
 				return nil
 			})
 		},

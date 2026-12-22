@@ -35,7 +35,7 @@ func (s Service) revoked(st *State, r proofsign.RevokeResult) {
 	if st.NotBefore == nil {
 		st.NotBefore = map[party.Fingerprint]int64{}
 	}
-	if len(st.NotBefore) >= MaxNotBefores && device != s.Device {
+	if len(st.NotBefore) >= MaxNotBefores-1 && device != s.Device {
 		return // the entry of another device only spares that device a refusal; it is not kept
 	}
 	st.NotBefore[device] = walletproof.MergeTombstone(max(st.NotBefore[device], 0), r.Revoke.NotBefore)
@@ -101,6 +101,34 @@ func (s Service) ImportRevoke(ctx context.Context, sign1, coseKey []byte) (proof
 	return got.RevokeResult, s.update(ctx, func(st *State) error {
 		s.revoked(st, got.RevokeResult)
 		st.Prepared = nil
+		return nil
+	})
+}
+
+// RevokeByDevice withdraws every wallet proof made for this device with the
+// device's own key, for an operator whose wallet key is lost or out of reach. sign
+// is the identity's (ports.LocalIdentity.SignDeviceRevoke). The binding held is
+// dropped whatever key signed it, and the next one starts later. No key history is
+// asked: no wallet key takes part.
+//
+// spec: SPO-Xmail-IF-061
+func (s Service) RevokeByDevice(ctx context.Context, sign func(notBefore int64) ([64]byte, error)) (party.DeviceRevoke, error) {
+	st, err := s.Load(ctx)
+	if err != nil {
+		return party.DeviceRevoke{}, err
+	}
+	out := party.DeviceRevoke{NotBefore: s.notBefore(st, proofsign.RevokeTarget{Device: s.Device})}
+	if out.Signature, err = sign(out.NotBefore); err != nil {
+		return party.DeviceRevoke{}, err
+	}
+	return out, s.update(ctx, func(st *State) error {
+		if st.NotBefore == nil {
+			st.NotBefore = map[party.Fingerprint]int64{}
+		}
+		st.NotBefore[s.Device] = walletproof.MergeTombstone(max(st.NotBefore[s.Device], 0), out.NotBefore)
+		if b := st.Binding; b != nil && b.From <= out.NotBefore {
+			st.Binding = nil
+		}
 		return nil
 	})
 }

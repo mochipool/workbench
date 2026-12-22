@@ -210,16 +210,20 @@ func (n Node) holdGrant(self party.Fingerprint, ps []party.Party, q HoldRequest)
 	return mail.NewHoldGrant(holder, one, other)
 }
 
-// GrantHold gives a grant, and EndHold takes one back. Both tell the parties
-// concerned with the next mail to them.
+// GrantHold gives grants, and EndHold takes them back, all in one transaction. Both
+// tell the parties concerned with the next mail to them.
 //
 // spec: SPO-Xmail-IF-040, SPO-Xmail-SEC-006
-func (n Node) GrantHold(ctx context.Context, q HoldRequest) error { return n.changeHold(ctx, q, false) }
+func (n Node) GrantHold(ctx context.Context, qs ...HoldRequest) error {
+	return n.changeHold(ctx, qs, false)
+}
 
-// EndHold takes a grant back. What this device held under it is deleted.
-func (n Node) EndHold(ctx context.Context, q HoldRequest) error { return n.changeHold(ctx, q, true) }
+// EndHold takes grants back. What this device held under them is deleted.
+func (n Node) EndHold(ctx context.Context, qs ...HoldRequest) error {
+	return n.changeHold(ctx, qs, true)
+}
 
-func (n Node) changeHold(ctx context.Context, q HoldRequest, end bool) error {
+func (n Node) changeHold(ctx context.Context, qs []HoldRequest, end bool) error {
 	local, err := n.Kit.Local(ctx)
 	if err != nil {
 		return err
@@ -231,26 +235,103 @@ func (n Node) changeHold(ctx context.Context, q HoldRequest, end bool) error {
 		if err != nil {
 			return err
 		}
-		g, err := n.holdGrant(b.Self, ps, q)
-		if err != nil {
-			return err
-		}
-		kind := "hold-granted"
-		if end {
-			kind = "hold-ended"
-			if err := b.End(g); err != nil {
+		changed := false
+		for _, q := range qs {
+			g, err := n.holdGrant(b.Self, ps, q)
+			if err != nil {
 				return err
 			}
-		} else if added, err := b.Add(g); err != nil || !added {
-			return err
+			kind := "hold-granted"
+			if end {
+				kind = "hold-ended"
+				if err := b.End(g); err != nil {
+					return err
+				}
+			} else if added, err := b.Add(g); err != nil {
+				return err
+			} else if !added {
+				continue
+			}
+			changed = true
+			ev := eventOf(now, kind, "", 0, [32]byte{})
+			ev.Peer, ev.Detail = g.Keeper.String(), fmt.Sprintf("holds between %s and %s", g.One, g.Other)
+			if err := appendEvent(w, ev); err != nil {
+				return err
+			}
 		}
-		ev := eventOf(now, kind, "", 0, [32]byte{})
-		ev.Peer, ev.Detail = g.Keeper.String(), fmt.Sprintf("holds between %s and %s", g.One, g.Other)
-		if err := appendEvent(w, ev); err != nil {
-			return err
+		if !changed {
+			return nil
 		}
 		return n.settleHolds(w, local, b, ps, now)
 	})
+}
+
+// HoldPairs lists the parties for whose mail with this device holder could be
+// allowed: Allowed already, and New ones, every other party that is active.
+type HoldPairs struct{ Allowed, New []HoldRequest }
+
+// PairsFor reads the pairs of this device that holder may hold, or could.
+//
+// spec: SPO-Xmail-IF-064
+func (n Node) PairsFor(ctx context.Context, holder string) (v HoldPairs, err error) {
+	err = n.Store.View(ctx, func(r ports.NamedReader) error {
+		b, ps, _, err := n.holdBook(r)
+		if err != nil {
+			return err
+		}
+		k, err := activeParty(ps, holder)
+		if errors.Is(err, ports.ErrNotFound) {
+			return fmt.Errorf("no enrolled party is named %q: %w", holder, err)
+		}
+		if err != nil {
+			return err
+		}
+		for _, p := range ps {
+			q := HoldRequest{Keeper: holder, One: p.Name}
+			switch {
+			case !p.Active() || p.Fingerprint == k.Fingerprint:
+			case b.Has(k.Fingerprint, b.Self, p.Fingerprint):
+				v.Allowed = append(v.Allowed, q)
+			default:
+				v.New = append(v.New, q)
+			}
+		}
+		return nil
+	})
+	return v, err
+}
+
+// grantsWith lists the grants that name fp, or all of them when it is zero, by the
+// local names of the parties: what has to be given again when an identity is
+// replaced, since a grant names a fingerprint.
+//
+// spec: SPO-Xmail-INV-028
+func grantsWith(r ports.NamedReader, ps []party.Party, fp party.Fingerprint) (out []HoldRequest, err error) {
+	b, err := appmail.HoldBook(r)
+	if err != nil {
+		return nil, err
+	}
+	name := func(x party.Fingerprint) string {
+		if p := activeFP(ps, x); p != nil {
+			return p.Name
+		}
+		return ""
+	}
+	for _, g := range b.Grants {
+		if fp != (party.Fingerprint{}) && g.Keeper != fp && g.One != fp && g.Other != fp {
+			continue
+		}
+		q := HoldRequest{One: name(g.One), Other: name(g.Other)}
+		if peer, ok := g.PeerTo(b.Self); ok {
+			if q = (HoldRequest{Keeper: name(g.Keeper), One: name(peer)}); q.Keeper == "" || q.One == "" {
+				continue
+			}
+		} else if q.One == "" || q.Other == "" {
+			continue
+		}
+		out = append(out, q)
+	}
+	return out, nil
 }
 
 // KeepHolds is the housekeeping of a session: it deletes what is held and ran out,
@@ -384,9 +465,13 @@ type HoldJob struct {
 // not carried is checked here and not left to the list of due items.
 //
 // spec: SPO-Xmail-SEC-007
-func mayCarry(it OutItem, now time.Time) bool {
+func (n Node) mayCarry(it OutItem, now time.Time) bool {
+	limit := party.MaxPaddedEnvelopeBytes
+	if n.HoldUnpadded {
+		limit = party.MaxHeldEnvelopeBytes
+	}
 	return !it.ColdKey && !it.Rotation && mail.CanCarry(party.Type(it.Type)) && it.waiting(now) &&
-		len(it.Envelope) > 0 && len(it.Envelope) <= party.MaxHeldEnvelopeBytes
+		len(it.Envelope) > 0 && len(it.Envelope) <= limit
 }
 
 // HoldJobs lists what can be done now. online says who is connected; away says who
@@ -422,7 +507,7 @@ func (n Node) HoldJobs(ctx context.Context, online, away func(party.Fingerprint)
 			if err != nil {
 				return err
 			}
-			if !mayCarry(it, now) || !away(to) {
+			if !n.mayCarry(it, now) || !away(to) {
 				continue
 			}
 			for _, g := range b.Grants {
@@ -453,6 +538,11 @@ func (n Node) DoHold(ctx context.Context, j HoldJob, send func(ctx context.Conte
 		if err := n.Outbox().sweep(ctx); err != nil {
 			return err
 		}
+		if !n.HoldUnpadded {
+			if err := n.padForHolders(ctx, j.Item.ID); err != nil {
+				return err
+			}
+		}
 	}
 	var body party.Body
 	var to party.Identity
@@ -473,10 +563,14 @@ func (n Node) DoHold(ctx context.Context, j HoldJob, send func(ctx context.Conte
 				return err
 			}
 			i := slices.IndexFunc(items, func(it OutItem) bool { return it.ID == j.Item.ID })
-			if i < 0 || !mayCarry(items[i], now) || items[i].To != hexFP(j.Party) || !b.MayGive(j.Send, j.Party) {
+			if i < 0 || !n.mayCarry(items[i], now) || items[i].To != hexFP(j.Party) || !b.MayGive(j.Send, j.Party) {
 				return ErrNotDue
 			}
-			body = party.HoldCarry{For: j.Party, Until: items[i].Expires, Envelope: items[i].Envelope}
+			env := items[i].Envelope
+			if !n.HoldUnpadded {
+				env = items[i].Padded
+			}
+			body = party.HoldCarry{For: j.Party, Until: items[i].Expires, Envelope: env}
 			return nil
 		}
 		held, err := appmail.Held(r)
@@ -530,6 +624,65 @@ func (n Node) DoHold(ctx context.Context, j HoldJob, send func(ctx context.Conte
 		}
 		return nil
 	})
+}
+
+// padForHolders makes the padded form of an item, once, and stores it with the item
+// before a holder is given it: the holder's answer names it by its hash.
+//
+// spec: SPO-Xmail-SEC-021
+func (n Node) padForHolders(ctx context.Context, id string) error {
+	find := func(r ports.NamedReader) (items []OutItem, i int, to *party.Party, err error) {
+		if items, err = readOutbox(r); err != nil {
+			return nil, 0, nil, err
+		}
+		if i = slices.IndexFunc(items, func(it OutItem) bool { return it.ID == id }); i < 0 || !n.mayCarry(items[i], n.Clock.Now()) {
+			return nil, 0, nil, ErrNotDue
+		}
+		fp, err := fpOfHex(items[i].To)
+		if err != nil {
+			return nil, 0, nil, err
+		}
+		_, ps, err := n.loadParties(r)
+		if err != nil {
+			return nil, 0, nil, err
+		}
+		if to = activeFP(ps, fp); to == nil {
+			return nil, 0, nil, ErrNotDue
+		}
+		return items, i, to, nil
+	}
+	done := false
+	if err := n.Store.View(ctx, func(r ports.NamedReader) error {
+		items, i, _, err := find(r)
+		done = err == nil && len(items[i].Padded) > 0
+		return err
+	}); err != nil || done {
+		return err
+	}
+	local, err := n.Kit.Local(ctx)
+	if err != nil {
+		return err
+	}
+	defer local.Destroy()
+	return n.Store.Update(ctx, func(w ports.NamedWriter) error {
+		items, i, to, err := find(w)
+		if err != nil || len(items[i].Padded) > 0 {
+			return err
+		}
+		if items[i].From != hexFP(local.Identity().Fingerprint()) {
+			return ErrNotDue // sealed by an identity that was replaced
+		}
+		if items[i].Padded, _, err = local.Seal(to.Identity, party.HoldPadded{Envelope: items[i].Envelope}, n.Clock.Now(), time.Unix(items[i].Expires, 0)); err != nil {
+			return err
+		}
+		return writeJSON(w, outboxRef, items)
+	})
+}
+
+// givenAs reports whether a holder was given the item as the envelope with that
+// hash.
+func (o OutItem) givenAs(hash [32]byte) bool {
+	return (len(o.Envelope) > 0 && sha256.Sum256(o.Envelope) == hash) || (len(o.Padded) > 0 && sha256.Sum256(o.Padded) == hash)
 }
 
 // ---- what arrives ------------------------------------------------------------------
@@ -594,7 +747,7 @@ func (n Node) onHoldAnswer(ctx context.Context, o ports.OpenedEnvelope, m party.
 			if err != nil {
 				return err
 			}
-			if !it.waiting(now) || len(it.Envelope) == 0 || sha256.Sum256(it.Envelope) != m.Hash || !b.MayGive(from, to) {
+			if !it.waiting(now) || !it.givenAs(m.Hash) || !b.MayGive(from, to) {
 				continue
 			}
 			h := it.holder(from)
@@ -733,7 +886,7 @@ func (n Node) onHoldCarry(ctx context.Context, local ports.LocalIdentity, o port
 		}
 		item := mail.HeldItem{ID: "h" + hex.EncodeToString(key[:16]), Hash: hash, From: from.Fingerprint, To: m.For, Size: len(m.Envelope), Until: time.Unix(m.Until, 0).UTC()}
 		if !slices.ContainsFunc(held, func(x mail.HeldItem) bool { return x.ID == item.ID }) {
-			switch item, err = mail.Hold(held, item, now); {
+			switch item, err = mail.Hold(held, item, b.Recipients(from.Fingerprint), now); {
 			case errors.Is(err, mail.ErrHoldFull):
 				h.Effect = "hold-no-room"
 			case err != nil:
@@ -787,7 +940,7 @@ func (n Node) queueHoldWord(w ports.NamedWriter, local ports.LocalIdentity, to p
 // over a network. When this device is done with it, its sender gets a receipt; a
 // repeat gets one again, because the first may have been lost.
 //
-// spec: SPO-Xmail-IF-041, SPO-Xmail-IF-043, SPO-Xmail-SEC-006, SPO-Xmail-SEC-007
+// spec: SPO-Xmail-IF-041, SPO-Xmail-IF-043, SPO-Xmail-SEC-006, SPO-Xmail-SEC-007, SPO-Xmail-SEC-021
 func (d Desk) onHoldHandover(ctx context.Context, local ports.LocalIdentity, rcv ports.Received, o ports.OpenedEnvelope, m party.HoldHandover, now time.Time) (Handled, error) {
 	n := d.Coordinator.Node
 	holder := o.Sender().Fingerprint
@@ -804,14 +957,38 @@ func (d Desk) onHoldHandover(ctx context.Context, local ports.LocalIdentity, rcv
 		if err != nil {
 			return err
 		}
-		if in, err = local.Open(m.Envelope, lookup, now); err != nil {
-			if local.IsRefusal(err) {
-				return &refusal{fmt.Errorf("what it held is refused: %w", err)}
+		open := func() error {
+			if in, err = local.Open(m.Envelope, lookup, now); err != nil {
+				if local.IsRefusal(err) {
+					return &refusal{fmt.Errorf("what it held is refused: %w", err)}
+				}
+				return err
 			}
+			if in.Sender().Fingerprint != m.From {
+				return &refusal{errors.New("what it held is from another party than it says")}
+			}
+			return nil
+		}
+		if err := open(); err != nil {
 			return err
 		}
-		if in.Sender().Fingerprint != m.From {
-			return &refusal{errors.New("what it held is from another party than it says")}
+		if in.Type() == party.TypeHoldPadded {
+			// The filling comes off first, and every check is of what was in it. It
+			// needs no entry in the replay log: the envelope inside has its own.
+			body, err := in.Admit(func(party.MessageID) (bool, error) { return false, nil },
+				func(sender party.Party, t party.Type, _ party.Body) error {
+					return party.Authorise(sender, t, party.Concern{})
+				})
+			if err != nil {
+				if local.IsRefusal(err) {
+					return &refusal{fmt.Errorf("what it held is refused: %w", err)}
+				}
+				return err
+			}
+			m.Envelope = body.(party.HoldPadded).Envelope
+			if err := open(); err != nil {
+				return err
+			}
 		}
 		if !mail.CanCarry(in.Type()) {
 			return &refusal{fmt.Errorf("%w: a %s is not taken from a holder", party.ErrNotAuthorised, in.Type())}
@@ -821,6 +998,12 @@ func (d Desk) onHoldHandover(ctx context.Context, local ports.LocalIdentity, rcv
 		return Handled{}, err
 	}
 	rcv.Envelope = m.Envelope // what is inside came the way its wrapper did: over a network
+	d.Coordinator.broughtBy = holder
+	if d.Signer != nil {
+		s := *d.Signer
+		s.broughtBy = holder
+		d.Signer = &s
+	}
 	h, err := d.Handle(ctx, rcv)
 	if err != nil {
 		return h, err

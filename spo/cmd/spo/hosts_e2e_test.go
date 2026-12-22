@@ -223,7 +223,7 @@ func TestOfflineModeContactsNoHost(t *testing.T) {
 	if _, err := env.Party.Link.Start(context.Background(), cli.LinkConfig{}); err != errOfflineLink {
 		t.Errorf("the link: %v", err)
 	}
-	if _, err := env.Party.Link.NewAddress(context.Background(), ""); err != errOfflineLink {
+	if _, err := env.Party.Link.NewAddress(context.Background(), "", nil, nil); err != errOfflineLink {
 		t.Errorf("the link address: %v", err)
 	}
 	if _, err := env.Party.Tailcat.NewServer(cli.TailcatServerConfig{}); err != errOfflineLink {
@@ -284,6 +284,15 @@ func TestOfflineModeContactsNoHost(t *testing.T) {
 		{"tx", "witness", "export", "t1", walletName, "slot.json"},
 		{"tx", "witness", "import", "t1", "slot.json"},
 		{"tx", "witness", "send", "t1"},
+		{"party", "proof", "ask"},
+		{"party", "proof", "ask", "bob"},
+		{"party", "proof", "revoke", "--by-device", "--yes"},
+		{"party", "hold", "allow", "hank", "--for-all", "--yes"},
+		{"party", "hold", "deny", "hank", "--for-all"},
+		{"party", "approve", "r1", "r2"},
+		{"outbox", "remove", "m1", "--yes"},
+		{"party", "card", "export", "new.card", "--new-address"},
+		{"party", "rotate", "--tailcat", "--yes"}, // the last: another identity
 	} {
 		if !slices.ContainsFunc(tree, func(p []string) bool { return len(p) <= len(c) && slices.Equal(p, c[:len(p)]) }) {
 			t.Errorf("%v is not in the tree", c)
