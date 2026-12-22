@@ -14,7 +14,7 @@ import (
 
 // ADR 0015 work package 2: the narrow S3 client links only what a store
 // client needs. Its closure holds nothing of storeClientBans (among them
-// internal/ports and platform/secret), nothing
+// internal/ports, platform/secret and the backup sink), nothing
 // transportBanned names (age, the envelope adapter, sqlite, memguard, the key
 // agreement and AEAD primitives), and no AWS SDK module; its direct imports and
 // those of the shared Signature Version 4 are exact allow-lists.
@@ -128,7 +128,7 @@ func TestS3ClientLinksOnlyAStoreClient(t *testing.T) {
 	if v := banViolations(walkImports(g, roots, ""), primitiveBans); len(v) == 0 {
 		t.Error("the bite check: the full closure reaches no primitive, so the stop set is untested")
 	}
-	// the check bites: the backup sink reaches the SDK and the workspace ports
+	// the check bites: the backup sink reaches the workspace ports
 	sink := module + "/internal/adapters/objstore/s3"
 	if v := s3clientViolations(graphFor(t, sink), []string{sink}); len(v) == 0 {
 		t.Error("the bite check: the backup sink's closure passes the store-client rule")

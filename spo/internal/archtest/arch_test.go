@@ -111,9 +111,6 @@ func TestConfinedImports(t *testing.T) {
 		// The terminal UI library and its text-width helper (ADR 0009).
 		"github.com/charmbracelet":      module + "/internal/adapters/tui",
 		"github.com/mattn/go-runewidth": module + "/internal/adapters/tui",
-		// The AWS SDK: only the S3 backup sink adapter (ADR 0012 stage 1).
-		"github.com/aws/aws-sdk-go-v2": module + "/internal/adapters/objstore/s3",
-		"github.com/aws/smithy-go":     module + "/internal/adapters/objstore/s3",
 	}
 	for _, p := range load(t) {
 		for _, imp := range p.Imports {
@@ -149,7 +146,8 @@ func TestTUIIsDrivenThroughTheCommandTreeOnly(t *testing.T) {
 }
 
 // ADR 0012 stage 1: the backup use case reaches a sink only through the object
-// ports, and the AWS modules are imported only by the S3 adapter.
+// ports, and no package of the module imports an AWS module: the S3 sink and the
+// web identity are on the standard library.
 //
 // spec: SPO-Xbackup-INV-002
 func TestBackupSinkUseCaseImportsNoAdapter(t *testing.T) {
@@ -169,13 +167,11 @@ func TestBackupSinkUseCaseImportsNoAdapter(t *testing.T) {
 	if !seen {
 		t.Fatal("the backupsink package was not found")
 	}
-	// and no package but the S3 adapter reaches the AWS modules, with or without
-	// the confinement table
-	s3 := module + "/internal/adapters/objstore/s3"
+	// and no package imports an AWS module
 	for _, p := range load(t) {
 		for _, imp := range p.Imports {
-			if strings.HasPrefix(imp, "github.com/aws/") && p.ImportPath != s3 {
-				t.Errorf("%s imports %s; only %s may", p.ImportPath, imp, s3)
+			if strings.HasPrefix(imp, "github.com/aws/") {
+				t.Errorf("%s imports %s; the module uses no AWS SDK", p.ImportPath, imp)
 			}
 		}
 	}

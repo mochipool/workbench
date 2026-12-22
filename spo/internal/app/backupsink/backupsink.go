@@ -226,7 +226,7 @@ func CheckSink(ctx context.Context, kind ports.SinkKind, policy string, probe po
 	}
 	var bad []string
 	if !props.ShortLivedCredentials {
-		bad = append(bad, "the credentials are not short-lived: they must expire within 12 hours and carry a session token, and static access keys are not accepted; use AWS SSO, IAM Roles Anywhere, IRSA or Workload Identity")
+		bad = append(bad, "the credentials are not short-lived: they must expire within 12 hours and carry a session token, and static access keys are not accepted; use AWS SSO, IAM Roles Anywhere, IRSA or Workload Identity. The supported sources are the environment (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN and AWS_CREDENTIAL_EXPIRATION, as aws configure export-credentials --format env writes them) and a web identity (AWS_ROLE_ARN and AWS_WEB_IDENTITY_TOKEN_FILE)")
 	}
 	if !props.Versioning {
 		bad = append(bad, "bucket versioning is not enabled")

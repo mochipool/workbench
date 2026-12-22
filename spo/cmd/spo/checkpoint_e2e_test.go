@@ -284,7 +284,7 @@ func TestCheckpointHardwareS3RoundTrip(t *testing.T) {
 	// each token has its own seed: the recovery token does not hold the daily credential
 	rig := newDeviceRunner(t)
 	dir, _ := toHardwareDR(t, rig)
-	srv := sinkEnv(t)
+	srv, _ := sinkEnv(t)
 	daily := func(extra map[string]string, args ...string) (string, error) {
 		fds := map[string]string{"--fido2-pin-fd": fidoPIN}
 		for k, v := range extra {
@@ -307,7 +307,7 @@ func TestCheckpointHardwareS3RoundTrip(t *testing.T) {
 	if line == nil || lp == nil {
 		t.Fatalf("%s", out)
 	}
-	out, err = daily(map[string]string{"--checkpoint-pin-fd": fidoPIN2}, "store", "backup", "--sink", "s3://bk/pfx", "--checkpoint-device", dev1)
+	out, err = daily(map[string]string{"--checkpoint-pin-fd": fidoPIN2}, "store", "backup", "--sink", "s3://bkt/pfx", "--checkpoint-device", dev1)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -315,28 +315,28 @@ func TestCheckpointHardwareS3RoundTrip(t *testing.T) {
 		t.Fatalf("%s", out)
 	}
 	var cp string
-	for _, k := range srv.Keys() {
+	for _, k := range keysOf(srv) {
 		if strings.HasSuffix(k, ".checkpoint") {
 			cp = k
 		}
 	}
-	if len(srv.Keys()) != 2 || cp == "" {
-		t.Fatalf("keys %v", srv.Keys())
+	if len(keysOf(srv)) != 2 || cp == "" {
+		t.Fatalf("keys %v", keysOf(srv))
 	}
-	if srv.UnconditionalPuts() != 0 {
+	if len(srv.UnconditionalPuts()) != 0 {
 		t.Error("a put without If-None-Match")
 	}
-	obj, ok := srv.Object(cp)
+	obj, ok := srv.Current("bkt", cp)
 	if !ok {
 		t.Fatalf("no object %s", cp)
 	}
 	oracleVerify(t, line[1], obj)
-	listing, err := daily(nil, "store", "backups", "--sink", "s3://bk/pfx", "--pin", lp[1])
+	listing, err := daily(nil, "store", "backups", "--sink", "s3://bkt/pfx", "--pin", lp[1])
 	if err != nil || !strings.Contains(listing, "checkpoint verifies") {
 		t.Fatalf("%v\n%s", err, listing)
 	}
 	fresh := t.TempDir()
-	out, err = drCmd{t, rig, fresh}.run(map[string]string{"--fido2-pin-fd": fidoPIN}, "--fido2-device", dev0, "store", "restore", "--sink", "s3://bk/pfx", "--pin", lp[1], "--network", "preview")
+	out, err = drCmd{t, rig, fresh}.run(map[string]string{"--fido2-pin-fd": fidoPIN}, "--fido2-device", dev0, "store", "restore", "--sink", "s3://bkt/pfx", "--pin", lp[1], "--network", "preview")
 	if err != nil || !strings.Contains(out, "verified against the pinned key") {
 		t.Fatalf("%v\n%s", err, out)
 	}
