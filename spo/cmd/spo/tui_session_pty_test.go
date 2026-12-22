@@ -62,8 +62,9 @@ func TestPTYSessionInsideTheTUI(t *testing.T) {
 
 	p.send("2")
 	p.wait("relay two is ready")
-	p.send(keyEnter)
-	p.wait("Answer with: spo message bob TEXT")
+	p.send(keyEnter) // a message: the conversation with its sender
+	p.wait("Conversation with bob")
+	p.wait("| relay two is ready")
 	p.send(keyEsc)
 	p.wait("0 unread")
 	p.send("4")

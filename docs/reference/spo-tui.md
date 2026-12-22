@@ -13,9 +13,11 @@ spo [-C DIR] [--accept-rollback] tui
 
 The global options apply to the whole session. `--passphrase-fd` is refused: the TUI asks for the passphrase when a command needs it. `spo tui` needs a terminal on standard input and output of at least 40 columns by 10 rows; a smaller terminal shows only a notice (keys still work, so a prompt can be cancelled with `ctrl+c`) until it is resized.
 
-The header shows the workspace directory, the network and mode from `spo.toml`, and whether the workspace is sealed. Nothing is opened to show it. The passphrase is asked for only when a command asks. The workspace is open only while that command runs, or while a [session](#session) runs or the lists are open. In a directory with no workspace the menu says so, and starts with `init` and `store attach`.
+The header shows the workspace directory, the network and mode from `spo.toml`, and whether the workspace is sealed. Nothing is opened to show it. The passphrase is asked for only when a command asks. The workspace is open only while that command runs, or while a [session](#session) runs or the lists are open. In a directory with no workspace the menu says so, and starts with `init` and `store attach`; `init` asks for the network and the mode it was not given.
 
-In a narrow terminal the workspace path is shortened from the left, so that how the workspace is open stays readable. While a session runs or the lists are open, the header also shows whether the workspace is open for writing or read-only, and where it is. The line above the keys at the bottom shows whether a session runs, how many peers are online, and how much is unread or waits for your decision.
+In a narrow terminal the workspace path is shortened from the left, so that how the workspace is open stays readable. While a session runs or the lists are open, the header also shows whether the workspace is open for writing or read-only, and where it is. The line above the keys at the bottom shows whether a session runs, then how much waits for your decision, how much is unread and how many peers are online. It also says when the session cannot listen for your peers (`RELAY NOT REACHED`) and when a command runs, waits for an answer or has finished behind the screen you are on.
+
+`?` lists the keys on any screen where keys are not text. The line the cursor is on is marked with `>` as well as by reversed video. The TUI draws no colours.
 
 ## Screens
 
@@ -27,6 +29,8 @@ In a narrow terminal the workspace path is shortened from the left, so that how 
 | `enter`, `right`, `l` | Open a group, or the form of a command. |
 | `esc`, `left`, `h`, `backspace` | Up one level. |
 | `1` to `5` | The commands, the [inbox, outbox, peers and activity](#inbox-outbox-peers-activity). |
+| `6` | Back to the command that runs or has just finished. |
+| `?` | The keys. |
 | `s` | Start or stop the [session](#session). |
 | `o` | Open or close the lists without a connection. |
 | `/` | Search every command and list by name and description. `esc` ends it. |
@@ -43,13 +47,15 @@ In a narrow terminal the workspace path is shortened from the left, so that how 
 | `ctrl+u` | Clear the field. |
 | `esc` | Back to the menu; secret fields are wiped. |
 
+A form longer than the terminal scrolls to the field with the cursor and says how many rows are above and below; the reason a form does not run stays in sight. Opening a command from the search ends the search.
+
 ### Names, files and exclusions
 
 These are driven by metadata on the commands (see [ADR 0009](../explanation/adr/0009-tui.md)), not by TUI code.
 
 * **Name completion.** A field that names a workspace object (a wallet, pool, stake key, policy, asset, DRep, committee key, voting key, Calidus key or party) shows the matching names under it. `tab` completes to the common prefix, then steps through the candidates; with no candidate or an exact match it moves to the next field. Names only: no record content is read for this. The wallet proofs of a peer (`party show`, `party list`, `party challenge`, `party prove`, `party cosign`) are forms like every other command, and print the same words as the command line.
 * **Sealed workspaces.** Listing names needs the workspace open. The TUI does not open it to draw a form: with a sealed workspace the field says `names are sealed`, and `ctrl+n` asks for the passphrase once, in a hidden modal, lists the names, closes the workspace and forgets the passphrase. The names stay in memory until a command is run (it may change them) or the TUI ends.
-* **File picker.** `ctrl+o` on a field that takes a path opens a keyboard picker that starts in the workspace directory. `up` `down` `enter` move and open, `left` goes up, `.` (`ctrl+a` when typing a new file name) shows or hides hidden entries, `s` chooses the current directory when a directory is wanted, `esc` cancels. A field that takes a new file also takes a typed name. Where the command names an extension, other files are not listed. A symbolic link is listed with its target (`name -> target`); it is followed or chosen only on a second `enter`, after the target was shown. The picker lists names; it never opens or reads a file.
+* **File picker.** `ctrl+o` on a field that takes a path opens a keyboard picker that starts in the directory already typed in the field, else in the workspace directory. `up` `down` `enter` move and open, `left` goes up, `.` (`ctrl+a` when typing a new file name) shows or hides hidden entries, `s` chooses the current directory when a directory is wanted, `esc` cancels. A field that takes a new file also takes a typed name. Where the command names an extension, other files are not listed. A symbolic link is listed with its target (`name -> target`); it is followed or chosen only on a second `enter`, after the target was shown. The picker lists names; it never opens or reads a file.
 * **Exclusions.** Where a command declares flags mutually exclusive, required together, or one required (cobra's `MarkFlags...`), the form marks the flags: a field that conflicts with one already given is greyed (`not with --x`) and takes no input until the other is cleared, a flag that needs a partner says `needed with --x`, and `Run` is refused with the reason before the command starts. Cobra still validates when the command runs.
 
 ### Guided import
@@ -62,7 +68,21 @@ These are driven by metadata on the commands (see [ADR 0009](../explanation/adr/
 
 The passphrase, and the password of upstream-encrypted keys, are asked in the same hidden modals as for any command (the passphrase once for the plan and again for the import: each is a separate command run). The two runs do not share an opened workspace: the TUI keeps neither the passphrase nor an open session between commands (the workspace is open only while a command runs), so reusing one would mean the TUI holding the passphrase or the session, which it does not do.
 
-**Run.** The command's output streams into a scrolling pane, with its questions answered in a modal. When it returns, the pane shows `done` or `spo: <error>`, exactly the message the CLI prints. `esc` goes back to the menu, `e` back to the form with your values, `up` `down` `PgUp` `PgDn` scroll, `q` quits.
+**Run.** The command's output streams into a scrolling pane, with its questions answered in a modal. Long lines break at spaces. When it returns, the pane shows `done` or `spo: <error>`, the whole message the CLI prints.
+
+| Key | While it runs | When it has finished |
+| --- | --- | --- |
+| `up` `down` `PgUp` `PgDn` | Scroll. | Scroll. |
+| `1` to `5` | Go to the lists; the command goes on, `6` comes back. Not while it asks something. | Leave the output for the list. |
+| `esc` | Cancel the command. | Back to where you came from. |
+| `n` | | The [next steps](#next-steps) the output names. |
+| `e` | | Back to the form with your values. |
+
+A second command does not start while one runs. A command that fails may have been about to ask something, so what is typed then does nothing: from the first key that means nothing there, only `enter` and `esc` are keys. The same holds after a session that failed to start.
+
+### Next steps
+
+`spo` names what to do next: `Next: spo wallet new NAME --stake`, `finish it with spo pool register quartz apay`. `n`, on the activity list or on a finished command, lists those commands; `enter` opens the form of one, filled with the names the text gives. Words in capitals are left for you. Nothing runs before you run it. The list is closed: no command that signs on its own, sends money or removes something is offered, and no line that shows a peer's words is read.
 
 ## Session
 
@@ -99,16 +119,50 @@ The lock protects a screen and a keyboard. It does not protect against a program
 
 ## Inbox, outbox, peers, activity
 
-`up` and `down` move, `enter` opens, `esc` goes back. The lists refresh by themselves and only read: opening one marks nothing as read and asks no provider for anything.
+`up` and `down` move, `PgUp` `PgDn` `home` `end` jump, `enter` opens, `esc` goes back. The title says where the cursor is (`Inbox  3 of 640`). A list carries at most 5000 lines and says how many more there are. The lists refresh by themselves and only read: a refresh marks nothing as read and asks no provider for anything.
 
 | Screen | Shows | Keys |
 | --- | --- | --- |
-| `2` Inbox | What waits for your decision, then what is unread, then the rest. | `enter` opens an entry, or the review of a signing request. `r` writes to the sender. `d` opens the form that deletes the entry. |
-| `3` Outbox | Each item with its [status](../../spec/extensions/Xmail.md) and the time it has left. | `enter` shows it. `t` opens the form that sends it again. |
-| `4` Peers | Online or last seen, wallet proof, wallet type. | `enter` shows the party. `m` writes a message. `h` looks up the ada handle, after a question: it tells the chain provider the peer's address. |
-| `5` Activity | What the session did (UTC), at most 500 lines. Never the text of a message. | `enter` answers a question of the session. `ctrl+c` stops one that is starting. |
+| `2` Inbox | What waits for your decision, then what is unread, then the rest. | `enter` opens the conversation for a message, the review for a signing request, else the entry. `r` writes to the sender. `d` opens the form that deletes the entry. |
+| `3` Outbox | Each item with its [status](../../spec/extensions/Xmail.md) and the time it has left. | `enter` shows it. `t` opens the form that sends it again. There is no command that takes an item out of the outbox; it expires. |
+| `4` Peers | Online or last seen, wallet proof and wallet type, and for a peer that cannot be reached what to do about it. The ADA Handle appears only after you looked it up. | `enter` or `m` opens the conversation. `i` shows the party. `c` asks for a wallet proof. `x` revokes. `e` writes your link card, `a` adds a peer from theirs. `h` looks up the ADA Handle, after a question: it tells the chain provider the peer's address. |
+| `5` Activity | What the session did (UTC), at most 500 lines, a repeated complaint once with its count. Never the text of a message. | `enter` answers a question of the session. `n` lists the next steps. `ctrl+c` stops a session that is starting. |
 
-**Approve from the inbox.** `enter` on a signing request shows its full review. There, `a` runs `party approve` for that request and `r` opens the form of `party refuse`, which asks for a reason. The approval shows the review again and asks. What arrives meanwhile changes only the lists and the status line: it never takes the focus or changes the request you are deciding on.
+### Conversation
+
+One peer, both directions, oldest first. What the peer wrote stands behind a `|` bar, so it cannot look like a line of the program. What you sent carries its state: `[waiting]`, `[held]`, `[delivered]`, `[expired]`, `[declined]`, `[withdrawn]`, `[in a file]` or `[sent, not acknowledged]`, and until it is delivered a sentence that says why.
+
+```
+Conversation with bob · ONLINE
+2026-12-22 10:47  you  [delivered]
+  - signing request
+2026-12-22 10:47  you  [delivered]
+  | please look at the request
+2026-12-22 10:49  bob
+  - signature: the signature is in place
+2026-12-22 10:49  you  [waiting]
+  | thanks, submitting it now
+    waiting: bob is online and it is sent next
+
+> _
+```
+
+Type a line and press `enter`: it runs `spo message`. `up` `down` `PgUp` `PgDn` read further back, `esc` goes back and keeps the unsent line. Opening a conversation marks what is unread from that peer as read. What arrives does not move the line you are typing. The text of messages sent by an earlier version was not kept and is shown as such. At most the newest 500 lines are shown.
+
+### Reviewing a request
+
+`enter` on a signing request runs `party review` and shows it from the top, where `BEFORE YOU SIGN` and the `!!` lines are. `a` runs `party approve` for that request, `r` opens the form of `party refuse`, which asks for a reason. The approval shows the review again, from its top, and takes `yes` only after every row has been on the screen: page down to the question. Then it asks for the passphrase or the authenticator, and that prompt is the approval. So a small terminal can approve: 80 by 24 is enough. What arrives meanwhile changes only the lists and the status line.
+
+```
+[rows 1-15 of 107] $ spo party approve -- 10ef4e29...
+BEFORE YOU SIGN
+...
+NET 0.000000 ADA leaves you; request 10ef4e29 body 8dca14ef. Sign this
+  transaction? [y/N]
+> y_
+Read it all first: 88 rows below were not on the screen yet (pgdn). Then answer
+again.
+```
 
 ## Prompts and secrets
 
@@ -123,7 +177,7 @@ The lock protects a screen and a keyboard. It does not protect against a program
 
 * It has no workflow of its own and no command the CLI lacks.
 * It does not open the workspace to draw a screen. Without a session it keeps nothing between commands.
-* It runs one command at a time in the foreground, beside the session. While a command runs you see its output, not the lists.
+* It runs one command at a time in the foreground, beside the session.
 * It does not offer file-descriptor options as numbers, and does not read the passphrase from `--passphrase-fd`.
 * It keeps no cache beyond the session's name list (see above), and nothing of it is written anywhere.
 * It has no mouse support and no themes. Its only settings are `[tui]` of `spo.toml`.

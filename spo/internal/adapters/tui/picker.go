@@ -45,6 +45,21 @@ func newPicker(f *field, start string) *picker {
 	return p
 }
 
+// typedDir is where the picker of a field starts: the directory already typed
+// there, else start.
+func typedDir(typed, start string) string {
+	if !filepath.IsAbs(typed) {
+		return start
+	}
+	if fi, err := os.Stat(typed); err == nil && fi.IsDir() {
+		return typed
+	}
+	if fi, err := os.Stat(filepath.Dir(typed)); err == nil && fi.IsDir() {
+		return filepath.Dir(typed)
+	}
+	return start
+}
+
 // newDirPicker starts a picker that chooses a directory and hands it to done.
 func newDirPicker(start string, done func(string)) *picker {
 	if abs, err := filepath.Abs(start); err == nil {

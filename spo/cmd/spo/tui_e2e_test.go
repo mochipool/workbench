@@ -331,6 +331,8 @@ func TestTUIRecoveryKeyOutputIsClearedOnLeaving(t *testing.T) {
 	if key == nil {
 		t.Fatalf("no recovery key shown: %q", st.Out)
 	}
+	d.Press("home") // the key is above the next steps
+	d.Press("pgdown")
 	if !strings.Contains(d.Screen(), key[1][:4]) {
 		t.Error("the recovery key is not on the screen of the command that shows it")
 	}

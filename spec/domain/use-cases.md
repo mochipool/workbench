@@ -15,12 +15,12 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | Use case | Specs | Requirements |
 | --- | --- | --- |
 | `BackupToSink` | [`Xbackup`](../extensions/Xbackup.md) | 68 |
-| `ConvertKeptKey` | [`Xcustody`](../extensions/Xcustody.md) | 109 |
+| `ConvertKeptKey` | [`Xcustody`](../extensions/Xcustody.md) | 110 |
 | `DiscoverSources` | [`Xmulti`](../extensions/Xmulti.md) | 55 |
 | `EnrolFactor` | [`Xunlock`](../extensions/Xunlock.md) | 115 |
 | `EnrollParty` | [`Xparty`](../extensions/Xparty.md) | 116 |
-| `ExportNodeKeys` | [`Xcustody`](../extensions/Xcustody.md) | 109 |
-| `ExportWorkspace` | [`Xcustody`](../extensions/Xcustody.md) | 109 |
+| `ExportNodeKeys` | [`Xcustody`](../extensions/Xcustody.md) | 110 |
+| `ExportWorkspace` | [`Xcustody`](../extensions/Xcustody.md) | 110 |
 | `ImportSigningResponse` | [`Xparty`](../extensions/Xparty.md) | 116 |
 | `ImportWorkspace` | [`Pfiles`](../upstream/patterns/Pfiles.md), [`Xmulti`](../extensions/Xmulti.md) | 106 |
 | `ProtectSigningKey` | [`01protectKey`](../upstream/scripts/01_protectKey.md) | 29 |
@@ -152,7 +152,7 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | --- | --- | --- |
 | `BuildCatalystRegistration` | [`09a`](../upstream/scripts/09a_catalystVote.md) | 48 |
 | `BuildPollAnswer` | [`13a`](../upstream/scripts/13a_spoPoll.md) | 17 |
-| `ExportVotingKeyQr` | [`09a`](../upstream/scripts/09a_catalystVote.md), [`Xcustody`](../extensions/Xcustody.md) | 157 |
+| `ExportVotingKeyQr` | [`09a`](../upstream/scripts/09a_catalystVote.md), [`Xcustody`](../extensions/Xcustody.md) | 158 |
 | `GenerateVotingKey` | [`09a`](../upstream/scripts/09a_catalystVote.md) | 48 |
 | `QueryCatalystVotingPower` | [`09a`](../upstream/scripts/09a_catalystVote.md) | 48 |
 | `SubmitPollAnswer` | [`13b`](../upstream/scripts/13b_sendSpoPoll.md) | 29 |
@@ -234,4 +234,4 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | [`25a_genAction`](../upstream/scripts/25a_genAction.md) | Generate a governance action file | governance | 75 | draft |
 | [`25b_regAction`](../upstream/scripts/25b_regAction.md) | Submit governance actions | governance, transaction-construction | 71 | draft |
 
-Totals: 83 specs, 3321 requirements, 98 use cases.
+Totals: 83 specs, 3329 requirements, 98 use cases.

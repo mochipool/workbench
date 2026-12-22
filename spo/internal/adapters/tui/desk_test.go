@@ -19,7 +19,7 @@ import (
 )
 
 // ended is on the screen once a command has returned.
-const ended = "e edit and run again"
+const ended = "e run again"
 
 // deskRig is a tree with a session and lists that a test sets.
 type deskRig struct {
@@ -28,6 +28,19 @@ type deskRig struct {
 	view uidesk.View
 	open bool
 	end  error // what the session returns
+	// rows is how long a review is, fail how the session ends before it asks.
+	rows int
+	fail error
+	ran  []string // the commands that ran: message, inbox read, pool register
+	size bool     // the terminal of the last approval said that it pages
+}
+
+func (r *deskRig) note(s string) { r.mu.Lock(); r.ran = append(r.ran, s); r.mu.Unlock() }
+
+func (r *deskRig) did() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return strings.Join(r.ran, "; ")
 }
 
 func (r *deskRig) View(context.Context) (uidesk.View, error) {
@@ -45,6 +58,9 @@ func (r *deskRig) tree(t Terminal, out, errw io.Writer) (*cobra.Command, error) 
 	root, err := testFactory(t, out, errw)
 	hold := func(kind string) func(*cobra.Command, []string) error {
 		return func(cmd *cobra.Command, _ []string) error {
+			if r.fail != nil {
+				return r.fail
+			}
 			p, err := t.ReadSecret(cmd.Context(), "Passphrase: ")
 			if err != nil {
 				return err
@@ -65,6 +81,16 @@ func (r *deskRig) tree(t Terminal, out, errw io.Writer) (*cobra.Command, error) 
 	for _, u := range []string{"review ID", "approve ID", "refuse ID [--reason TEXT]"} {
 		c := &cobra.Command{Use: u, Short: u, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			fmt.Fprintf(out, "%s %s\n", cmd.Name(), args[0])
+			if r.rows > 0 && cmd.Name() != "refuse" {
+				fmt.Fprintln(out, "BEFORE YOU SIGN\n!! the rewards go elsewhere")
+				for i := range r.rows {
+					fmt.Fprintf(out, "row %d\n", i)
+				}
+				p, ok := t.(interface{ Pages() bool })
+				r.mu.Lock()
+				r.size = ok && p.Pages()
+				r.mu.Unlock()
+			}
 			if cmd.Name() == "approve" {
 				ans, err := t.ReadLine(cmd.Context(), "Sign "+args[0]+"? [y/N] ")
 				fmt.Fprintf(out, "answer %s\n", ans)
@@ -75,7 +101,23 @@ func (r *deskRig) tree(t Terminal, out, errw io.Writer) (*cobra.Command, error) 
 		c.Flags().String("reason", "", "why")
 		party.AddCommand(c)
 	}
-	message := &cobra.Command{Use: "message NAME [TEXT]...", Short: "Write", Args: cobra.MinimumNArgs(1), RunE: func(_ *cobra.Command, args []string) error {
+	inbox := &cobra.Command{Use: "inbox", Short: "Mail"}
+	inbox.AddCommand(&cobra.Command{Use: "read ID", Short: "Read", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
+		r.note("read " + args[0])
+		return nil
+	}})
+	pool := &cobra.Command{Use: "pool", Short: "Pools"}
+	pool.AddCommand(&cobra.Command{Use: "register <pool> <payer>", Short: "Register", Args: cobra.ExactArgs(2), RunE: func(_ *cobra.Command, args []string) error {
+		r.note("register " + strings.Join(args, " "))
+		return nil
+	}})
+	root.AddCommand(inbox, pool)
+	message := &cobra.Command{Use: "message NAME [TEXT]...", Short: "Write", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		if args[0] == "asks" {
+			_, err := t.ReadSecret(cmd.Context(), "Passphrase: ")
+			return err
+		}
+		r.note(fmt.Sprintf("message %q", args))
 		fmt.Fprintf(out, "sent %q\n", args)
 		return nil
 	}}
@@ -270,8 +312,9 @@ func TestListsWithoutASession(t *testing.T) {
 	if r.m.run != nil {
 		t.Error("a handle was looked up without a yes")
 	}
-	r.press("m", "hello there", "ctrl+r")
-	r.shows(`sent ["bob" "hello there"]`, ended)
+	r.press("m", "hello there", "enter") // the conversation: enter sends, the screen stays
+	r.until("the line was sent", func() bool { return r.m.desk.thread.line.empty() })
+	r.shows("Conversation with bob")
 	r.press("esc", "s")
 	r.shows("SESSION WAITS")
 	r.press("pw", "enter")

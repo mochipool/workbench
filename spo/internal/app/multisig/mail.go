@@ -268,7 +268,11 @@ func (n Node) QueueMail(ctx context.Context, names []string, body party.Body, tt
 			if err != nil {
 				return err
 			}
-			items = append(items, OutItem{ID: hexMsg(id), To: hexFP(p.Fingerprint), Type: string(body.Type()), Expires: exp.Unix(), Envelope: env})
+			it := OutItem{ID: hexMsg(id), To: hexFP(p.Fingerprint), Type: string(body.Type()), Expires: exp.Unix(), Envelope: env}
+			if n, ok := body.(party.Note); ok {
+				it.Text = n.Text
+			}
+			items = append(items, it)
 			ev := eventOf(now, "mail-queued", "", 0, [32]byte{})
 			ev.Peer, ev.Detail = p.Fingerprint.String(), string(body.Type())+" "+hexMsg(id)
 			if err := appendEvent(w, ev); err != nil {

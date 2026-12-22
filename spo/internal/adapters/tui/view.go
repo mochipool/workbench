@@ -113,6 +113,13 @@ func (m *model) render() string {
 		body, help = m.unlockView()
 	case m.picker != nil:
 		body, help = m.pickerView()
+	case m.next != nil:
+		body, help = m.nextView()
+	case m.help:
+		body, help = []string{}, "any key goes back"
+		for _, l := range helpText {
+			body = append(body, outputRows(l, m.w-1)...)
+		}
 	case m.screen == scImport:
 		body, help = m.importView()
 	case m.screen == scForm:
@@ -123,6 +130,8 @@ func (m *model) render() string {
 		body, help = m.listView()
 	case m.screen == scActivity:
 		body, help = m.activityView()
+	case m.screen == scThread:
+		body, help = m.threadView()
 	default:
 		body, help = m.menuView()
 	}
@@ -220,19 +229,14 @@ func (m *model) menuView() ([]string, string) {
 		e := es[i]
 		label := fit(CleanLine(e.label), width)
 		pad := strings.Repeat(" ", max(width-ansi.StringWidth(label), 0))
-		line := "  " + label + pad + "  " + CleanLine(e.short)
-		line = fit(line, m.w-1)
-		if i == cur {
-			line = selStyle.Render(line)
-		}
-		lines = append(lines, line)
+		lines = append(lines, row(label+pad+"  "+CleanLine(e.short), i == cur, m.w-1))
 	}
 	if len(es) == 0 {
 		lines = append(lines, dimStyle.Render("  nothing matches"))
 	}
-	help := "up/down move · enter open · esc back · / search · q quit"
+	help := "up/down move · enter open · esc back · / search · ? help · q quit"
 	if m.opts.Desk != nil {
-		help = "up/down move · enter open · / search · s session · 2 inbox · 3 outbox · 4 peers · 5 activity · q quit"
+		help = "up/down move · enter open · / search · s session · 2-5 lists · ? help · q quit"
 	}
 	return lines, help
 }
@@ -240,12 +244,19 @@ func (m *model) menuView() ([]string, string) {
 func (m *model) formView() ([]string, string) {
 	fm := m.form
 	c := fm.node.cmd
-	var lines []string
-	lines = append(lines, titleStyle.Render(fit("spo "+CleanLine(fm.node.pathString()), m.w-1)))
+	// The head stays; the fields scroll so that the one with the cursor is seen.
+	head := []string{titleStyle.Render(fit("spo "+CleanLine(fm.node.pathString()), m.w-1))}
 	if c.Short != "" {
-		lines = append(lines, CleanLine(c.Short))
+		head = append(head, fit(CleanLine(c.Short), m.w-1))
 	}
-	lines = append(lines, "")
+	if m.notice != "" {
+		for _, l := range wrapWords(CleanLine(m.notice), m.w-1) {
+			head = append(head, errStyle.Render(l))
+		}
+	}
+	head = append(head, "")
+	var lines []string
+	from, to := 0, 0 // the rows of the focused field
 	for i, f := range fm.fields {
 		focus := i == fm.cursor
 		mark := "  "
@@ -301,6 +312,7 @@ func (m *model) formView() ([]string, string) {
 		line := mark + fmt.Sprintf("%-22s", fit(CleanLine(f.label), 22)) + " " + val
 		if focus {
 			line = titleStyle.Render(line)
+			from = len(lines)
 		}
 		lines = append(lines, line)
 		if focus {
@@ -319,18 +331,34 @@ func (m *model) formView() ([]string, string) {
 				lines = append(lines, "      "+dimStyle.Render(u))
 			}
 		}
+		if focus {
+			to = len(lines)
+		}
 	}
 	run := "  [ Run ]"
 	if fm.cursor == len(fm.fields) {
 		run = selStyle.Render("> [ Run ]")
 	}
 	lines = append(lines, "", run, "", dimStyle.Render(fit("$ "+fm.preview(), m.w-1)))
+	if fm.cursor == len(fm.fields) {
+		from, to = len(lines)-3, len(lines)
+	}
 	if p := fm.groupProblem(); p != "" && m.notice == "" {
 		lines = append(lines, dimStyle.Render(fit(CleanLine(p), m.w-1)))
 	}
-	if m.notice != "" {
-		lines = append(lines, errStyle.Render(fit(CleanLine(m.notice), m.w-1)))
+	if h := max(m.bodyHeight()-len(head), 3); len(lines) > h {
+		top := max(min(from-1, len(lines)-h), to-h, 0)
+		top = min(top, from)
+		view := append([]string(nil), lines[top:top+h]...)
+		if top > 0 {
+			view[0] = dimStyle.Render(fmt.Sprintf("  ... %d rows above (up)", top+1))
+		}
+		if rest := len(lines) - top - h; rest > 0 {
+			view[h-1] = dimStyle.Render(fmt.Sprintf("  ... %d rows below (down)", rest+1))
+		}
+		lines = view
 	}
+	lines = append(head, lines...)
 	help := "tab/down next · up prev · space toggles · enter next or adds · ctrl+r run · esc back"
 	if c.Annotations[uihint.Guided] == uihint.GuidedImport {
 		help = "ctrl+g guided import · " + help
@@ -352,7 +380,7 @@ func (m *model) runView() ([]string, string) {
 	for _, s := range r.segs {
 		text.Write(s.data)
 	}
-	all := wrap(Clean(text.String()), m.w-1)
+	all := outputRows(Clean(text.String()), m.w-1)
 	if r.quiet && !r.done {
 		all = []string{"working..."}
 	}
@@ -376,12 +404,32 @@ func (m *model) runView() ([]string, string) {
 			modal = append(modal, promptStyle.Render(l))
 		}
 		modal = append(modal, "> "+ans+"_", dimStyle.Render("("+kind+")"))
+		if m.notice != "" {
+			for _, l := range wrapWords(CleanLine(m.notice), m.w-1) {
+				modal = append(modal, errStyle.Render(l))
+			}
+		}
 	}
-	title := titleStyle.Render(fit("$ "+r.cmdline, m.w-1))
-	h := m.bodyHeight() - 1 - len(modal)
+	var end []string // how it ended, whole
 	if r.done {
-		h--
+		switch {
+		case r.err == nil:
+			end = append(end, dimStyle.Render("done"))
+		default:
+			status := "spo: "
+			if errors.Is(r.err, context.Canceled) {
+				status = "cancelled: "
+			}
+			for _, l := range wrapWords(status+CleanLine(r.err.Error()), m.w-1) {
+				end = append(end, errStyle.Render(l))
+			}
+			end = end[:min(len(end), max(m.bodyHeight()-4, 1))]
+		}
+		if m.notice != "" {
+			end = append(end, errStyle.Render(fit(CleanLine(m.notice), m.w-1)))
+		}
 	}
+	h := m.bodyHeight() - 1 - len(modal) - len(end)
 	if h < 1 {
 		h = 1
 	}
@@ -392,8 +440,16 @@ func (m *model) runView() ([]string, string) {
 	if r.scroll < 0 {
 		r.scroll = 0
 	}
-	lines := []string{title}
-	lines = append(lines, all[r.scroll:min(r.scroll+h, len(all))]...)
+	shown := min(r.scroll+h, len(all))
+	r.page = h
+	r.saw(r.scroll, shown, len(all), m.w)
+	title := "$ " + r.cmdline
+	if len(all) > h {
+		where := fmt.Sprintf("[rows %d-%d of %d] ", r.scroll+1, shown, len(all))
+		title = where + title
+	}
+	lines := []string{titleStyle.Render(fit(title, m.w-1))}
+	lines = append(lines, all[r.scroll:shown]...)
 	for len(lines) < h+1 {
 		lines = append(lines, "")
 	}
@@ -405,28 +461,27 @@ func (m *model) runView() ([]string, string) {
 	case !r.done && r.cancelling:
 		help = "cancelling… ctrl+c again quits"
 	case !r.done:
-		help = "running · esc or ctrl+c cancel · up/down scroll"
+		help = "running · esc cancel · up/down scroll · 2-5 lists, 6 back"
 	default:
-		status := "done"
-		if r.err != nil {
-			if errors.Is(r.err, context.Canceled) {
-				status = "cancelled: " + CleanLine(r.err.Error())
-			} else {
-				status = "spo: " + CleanLine(r.err.Error())
-			}
-			lines = append(lines, errStyle.Render(fit(status, m.w-1)))
-		} else {
-			lines = append(lines, dimStyle.Render("done"))
-		}
-		help = "esc back · e edit and run again · up/down scroll · q quit"
+		lines = append(lines, end...)
+		help = "esc back · n next step · e run again · ? help · q quit"
 		if h := r.decideHelp(); h != "" {
-			help = h + help
+			help = h + "esc back · ? help"
 		}
 		if r.sensitive {
 			help = "this output is cleared when you leave · " + help
 		}
 	}
 	return lines, help
+}
+
+// row is a line of a list: the one the cursor is on has a mark as well as being
+// drawn reversed, which a terminal without attributes does not show.
+func row(s string, selected bool, w int) string {
+	if selected {
+		return selStyle.Render(fit("> "+s, w))
+	}
+	return fit("  "+s, w)
 }
 
 // trimPrompt removes the pending prompt's own text from the end of the

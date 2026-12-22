@@ -61,11 +61,11 @@ Every command that touches keys or records opens the sealed store.
 ### `init`
 
 ```
-spo init --network {mainnet,preprod,preview} [--mode {online,light,offline}]
+spo init [--network {mainnet,preprod,preview}] [--mode {online,light,offline}]
          [--recovery-key-fd N] [--yes]
 ```
 
-Creates the directory if needed, then `spo.toml` and `workspace.spo`. Refuses when either file exists. Without `--mode`, at a terminal it asks which mode, with a line on what each means (`offline`: an air-gapped computer, no sessions with peers; `light`: a provider such as Koios, sessions; `online`: your own node, sessions); without a terminal the mode is `offline`, as before. With one computer and no backup nothing can be recovered if it is lost: `init` and `store backup` say so.
+Creates the directory if needed, then `spo.toml` and `workspace.spo`. Refuses when either file exists. Without `--network`, at a terminal it asks which network; without a terminal it is required. Without `--mode`, at a terminal it asks which mode, with a line on what each means (`offline`: an air-gapped computer, no sessions with peers; `light`: a provider such as Koios, sessions; `online`: your own node, sessions); without a terminal the mode is `offline`, as before. With one computer and no backup nothing can be recovered if it is lost: `init` and `store backup` say so.
 
 * The passphrase is asked for twice without echo, or read once from `--passphrase-fd`. It must be at least 12 characters; an empty passphrase is refused. There is no other strength rule.
 * The recovery key is shown once, with an instruction to write it down. The operator must then type back its last group (4 characters, case-insensitive; three tries).
@@ -2011,17 +2011,19 @@ Seal a pool's KES key, VRF key and operational certificate to a block producer (
 
 The air-gap transfer file: snapshot, queue, files
 
-#### `spo offline add <name> [--address ADDR] [--transfer-file PATH]`
+#### `spo offline add <name> [--address ADDR] [--transfer-file PATH] [--parameters FILE]`
 
 Add the chain state of a stored address to the transfer file
 
 - `--address string`: the address itself (bech32), when its keys are on the offline machine and this workspace does not hold it
+- `--parameters string`: read the protocol parameters from this copy of the hosted light-mode document instead of from the chain provider
 - `--transfer-file string`: offline transfer file (default: offlineTransfer.json in the workspace directory)
 
-#### `spo offline add-drep <name> <drep-id> [--transfer-file PATH]`
+#### `spo offline add-drep <name> <drep-id> [--transfer-file PATH] [--parameters FILE]`
 
 Add the state of a DRep to the transfer file
 
+- `--parameters string`: read the protocol parameters from this copy of the hosted light-mode document instead of from the chain provider
 - `--transfer-file string`: offline transfer file (default: offlineTransfer.json in the workspace directory)
 
 #### `spo offline attach <file> [--name NAME] [--transfer-file PATH]`
@@ -2063,10 +2065,11 @@ Show what the transfer file holds
 
 - `--transfer-file string`: offline transfer file (default: offlineTransfer.json in the workspace directory)
 
-#### `spo offline new [--transfer-file PATH] [--yes]`
+#### `spo offline new [--transfer-file PATH] [--parameters FILE] [--yes]`
 
 Start a new transfer file from the chain's protocol parameters
 
+- `--parameters string`: read the protocol parameters from this copy of the hosted light-mode document instead of from the chain provider
 - `--transfer-file string`: offline transfer file (default: offlineTransfer.json in the workspace directory)
 - `--yes`: replace a file that holds queued transactions or files without asking
 
@@ -2351,9 +2354,9 @@ Decline a signing request
 
 Ask enrolled signers for signatures (coordinator)
 
-#### `spo party request export POOL [--out DIR] [--purpose TEXT] [--renew]`
+#### `spo party request export POOL|NAME [--out DIR] [--purpose TEXT] [--renew]`
 
-Write the signing requests of a pool registration's open collection as files
+Write the signing requests of an open collection as files
 
 - `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
 - `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
@@ -2363,9 +2366,9 @@ Write the signing requests of a pool registration's open collection as files
 - `--renew`: send a new request for a slot that already has one outstanding
 - `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
 
-#### `spo party request queue POOL [--purpose TEXT] [--renew]`
+#### `spo party request queue POOL|NAME [--purpose TEXT] [--renew]`
 
-Seal the signing requests of a pool registration into the outbox, for a session to deliver
+Seal the signing requests of an open collection into the outbox, for a session to deliver
 
 - `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
 - `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
@@ -2793,6 +2796,7 @@ Send the retirement certificate: one transaction, signed by the payer and the po
 
 - `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
 - `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--collect string`: do not send: keep the transaction under NAME, sign with the keys that are here, and collect the other signatures (spo tx witness status NAME). A key of which only the public half is stored here is allowed
 - `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
 - `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
 - `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
@@ -2936,6 +2940,49 @@ Store a provider's API token in the sealed workspace
 
 - `--token-fd int`: read the token from this inherited file descriptor
 
+#### `spo relay`
+
+Run your group's own relay, so that no public one carries your tunnels
+
+#### `spo relay allow PASS --as NAME`
+
+Admit a member, or take a new pass of one
+
+- `--as string`: your name for the member (required)
+
+#### `spo relay check`
+
+Ask the private relay whether it admits this device and its peers
+
+#### `spo relay deny NAME`
+
+Stop admitting a member
+
+#### `spo relay init --host HOST [--port N] [--stun-port N]`
+
+Make a relay in this directory, and print its address
+
+- `--host string`: the DNS name or IPv4 address under which members reach this machine (required)
+- `--port int`: the TCP port that members connect to (default `443`)
+- `--stun-port int`: the UDP port that members ask for their own address (STUN) (default `3478`)
+
+#### `spo relay pass FILE [--overwrite]`
+
+Write the pass that lets your peers reach this device through a private relay
+
+- `--overwrite`: replace FILE if it exists
+
+#### `spo relay serve [--listen ADDR] [--stun-listen ADDR]`
+
+Run the relay until it is stopped
+
+- `--listen string`: the TCP address to bind, such as :8443 or 192.0.2.7:443 (default: the port of the relay's address)
+- `--stun-listen string`: the UDP address to bind for STUN (default: the STUN port of the relay's address)
+
+#### `spo relay show`
+
+Print the relay's address and its members
+
 #### `spo serve`
 
 Stay reachable for your peers with nobody at the keyboard (service mode)
@@ -2969,6 +3016,7 @@ Delegate a stake account to a pool
 - `--allow-unverified`: go on when a chain check cannot be made (no reader in this mode, or the source does not know the answer): the stake address registration state, the pool or DRep registration. A wrong answer only makes the ledger reject the transaction. The summary lists every check that was skipped
 - `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
 - `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--collect string`: do not send: keep the transaction under NAME, sign with the keys that are here, and collect the other signatures (spo tx witness status NAME). A key of which only the public half is stored here is allowed
 - `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
 - `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
 - `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
@@ -3000,6 +3048,7 @@ Deregister a stake address and take back the key deposit
 
 - `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
 - `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--collect string`: do not send: keep the transaction under NAME, sign with the keys that are here, and collect the other signatures (spo tx witness status NAME). A key of which only the public half is stored here is allowed
 - `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
 - `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
 - `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
@@ -3031,6 +3080,7 @@ Register a stake address on the chain (pays the key deposit)
 - `--allow-unverified`: go on when a chain check cannot be made (no reader in this mode, or the source does not know the answer): the stake address registration state, the pool or DRep registration. A wrong answer only makes the ledger reject the transaction. The summary lists every check that was skipped
 - `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
 - `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--collect string`: do not send: keep the transaction under NAME, sign with the keys that are here, and collect the other signatures (spo tx witness status NAME). A key of which only the public half is stored here is allowed
 - `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
 - `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
 - `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
@@ -3062,6 +3112,7 @@ Delegate the votes of a stake account to a DRep or a predefined choice
 - `--allow-unverified`: go on when a chain check cannot be made (no reader in this mode, or the source does not know the answer): the stake address registration state, the pool or DRep registration. A wrong answer only makes the ledger reject the transaction. The summary lists every check that was skipped
 - `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
 - `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--collect string`: do not send: keep the transaction under NAME, sign with the keys that are here, and collect the other signatures (spo tx witness status NAME). A key of which only the public half is stored here is allowed
 - `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
 - `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
 - `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
@@ -3259,6 +3310,104 @@ Say whether a transaction is in a block, asking every configured provider
 - `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
 - `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
 
+#### `spo tx witness`
+
+Signatures of a transaction that was built with --collect: list, status, export, sign, import, assign, tell, send, clear
+
+#### `spo tx witness assign <name> <slot> <party|external>`
+
+Say which enrolled party is asked for the signature of a stake key
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo tx witness clear <name> [--yes]`
+
+Give a waiting transaction up
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--yes`: answer yes to the question
+
+#### `spo tx witness export <name> <slot> <file>`
+
+Write the witness file of an open signature, for the computer that has the key
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--overwrite`: replace the file
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo tx witness import <name> <file>`
+
+Take a signed witness file into the transaction it was made for
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--overwrite`: replace a signature the slot already holds
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo tx witness list`
+
+List the transactions that wait for signatures
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo tx witness send <name>`
+
+Send a transaction whose signatures are all in
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--no-wait`: do not wait for the transaction to be confirmed: the record stays pending until spo tx settle applies it (this command waits by default in light and online mode)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+
+#### `spo tx witness show <file>`
+
+Show what the transaction in a witness file does, without signing it
+
+#### `spo tx witness sign <file> --key NAME`
+
+Sign a witness transfer file with a stored staking key or a pool cold key (on the signer's machine)
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--key string`: the stored staking key that signs (NAME or NAME.staking), POOL.node for the cold key of a pool, or the name of the paying key
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo tx witness status <name>`
+
+Show what a waiting transaction does, which signatures are in, and the next step
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
+#### `spo tx witness tell <name> <party>...`
+
+Send peers a message that says what a waiting transaction does
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+
 #### `spo version`
 
 Print the version, release set, commit, Go version and build tags
@@ -3287,6 +3436,7 @@ Put vote files on the chain in one transaction
 - `--allow-unrestricted`: ask to let the hardware wallet sign in unrestricted mode, in which the device cannot check what a certificate or vote does for its own keys (a hardware key paying for a DRep or vote it does not own). The flag allows nothing by itself: you are asked to confirm at the terminal (default No), and --yes does not answer that question
 - `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
 - `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--collect string`: do not send: keep the transaction under NAME, sign with the keys that are here, and collect the other signatures (spo tx witness status NAME). A key of which only the public half is stored here is allowed
 - `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
 - `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
 - `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
@@ -3321,19 +3471,30 @@ Withdraw the whole reward balance of a stake account to an address
 
 - `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
 - `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--collect string`: do not send: keep the transaction under NAME, sign with the keys that are here, and collect the other signatures (spo tx witness status NAME). A key of which only the public half is stored here is allowed
 - `--encrypt-messages`: encrypt the --message lines with CIP-83 basic encryption; the passphrase is asked for without echo, or read from --message-passphrase-fd (an empty one is the CIP-83 default, "cardano")
+- `--input stringArray`: spend exactly this UTxO, TXHASH#INDEX (repeatable)
 - `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
 - `--message-passphrase-fd int`: read the message passphrase from this inherited file descriptor (trailing newline stripped); there is no passphrase flag or variable
 - `--metadata-file stringArray`: attach a metadata file, .json or .cbor, as another label of the transaction's metadata (repeatable)
 - `--metadata-record stringArray`: attach a registration record of the workspace as metadata, by the name the registration command printed (NAME.calidus-registration.json or NAME.vote-registration.cbor; repeatable); no file is written
 - `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--only-utxo-with-asset stringArray`: spend only UTxOs that hold this asset: a policy id, or a policy id and the asset name in hex (repeatable)
 - `--payer string`: name of the stored address that pays the fee
 - `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--skip-utxo-with-asset stringArray`: never spend UTxOs that hold this asset: a policy id, or a policy id and the asset name in hex (repeatable)
 - `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--utxo-limit string`: spend at most this many UTxOs of the source
 - `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
 - `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
 - `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
 - `--yes`: approve without asking (the summary is still printed)
+
+#### `spo wallet export-key <name> <file>`
+
+Write the PUBLIC payment key of a wallet, to become a member of a shared wallet
+
+- `--overwrite`: replace the file
 
 #### `spo wallet merge <name> --from DIR [--as NAME]`
 
@@ -3407,6 +3568,39 @@ Send native assets (with the lovelace they need) from a stored wallet
 - `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
 - `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
 - `--yes`: approve without asking (the summary is still printed)
+
+#### `spo wallet shared`
+
+Wallets that several people spend from together (M of N keys): new, show, send
+
+#### `spo wallet shared new <name> --required M --member NAME[=FILE]...`
+
+Make a shared wallet from the public payment keys of its members
+
+- `--member stringArray`: a member: NAME of a stored wallet, or NAME=FILE with a public payment key (repeatable)
+- `--required int`: how many members must sign (required)
+
+#### `spo wallet shared send <shared-wallet> <to> <amount> [--signer MEMBER]... [--collect NAME] [--message TEXT]...`
+
+Pay lovelace out of a shared wallet
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--collect string`: do not send: keep the transaction under NAME, sign with the keys that are here, and collect the other signatures (spo tx witness status NAME). A key of which only the public half is stored here is allowed
+- `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--signer stringArray`: a member who signs this payment (repeatable)
+- `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
+- `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
+- `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
+- `--wait-timeout duration`: with --wait: how long to wait before giving up (the transaction may still be included) (default `5m0s`)
+
+#### `spo wallet shared show <name> [--script FILE]`
+
+Show the address and members of a shared wallet
+
+- `--script string`: write the native script (JSON) to this new file
 
 #### `spo workspace`
 

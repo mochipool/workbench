@@ -66,6 +66,13 @@ lost or broken: make one with spo store backup, and keep it somewhere else.`,
 			if a.upstream {
 				return errors.New("init creates a sealed workspace; --upstream-layout does not apply")
 			}
+			// a person at a terminal who did not name the network is asked it
+			if network == "" && !yes && !a.passphraseFDSet() && !cmd.Flags().Changed("recovery-key-fd") {
+				var err error
+				if network, err = a.askNetwork(ctx); err != nil {
+					return err
+				}
+			}
 			if network == "" {
 				return errors.New("--network is required (mainnet, preprod or preview)")
 			}
@@ -299,6 +306,27 @@ func (a *app) askMode(ctx context.Context) (string, error) {
 		fmt.Fprintln(a.d.Out, "Answer offline, light or online.")
 	}
 	return "", errors.New("no mode was chosen, so no workspace was created: run init again, or give --mode")
+}
+
+// askNetwork asks which network. There is no default. Without a terminal, or
+// after three answers that are none of the three, it returns "".
+func (a *app) askNetwork(ctx context.Context) (string, error) {
+	fmt.Fprintln(a.d.Out, "Which network? mainnet is real money; preprod and preview are test networks.")
+	for range 3 {
+		ans, err := a.term.ReadLine(ctx, "Network [mainnet/preprod/preview]: ")
+		if errors.Is(err, ErrNoTerminal) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		switch n := strings.ToLower(strings.TrimSpace(ans)); n {
+		case "mainnet", "preprod", "preview":
+			return n, nil
+		}
+		fmt.Fprintln(a.d.Out, "Answer mainnet, preprod or preview.")
+	}
+	return "", nil
 }
 
 // initUnderPolicy turns the workspace Init just made (random passphrase,

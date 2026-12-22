@@ -211,7 +211,7 @@ func workspaceStatus(dir string, globals []string) tui.Status {
 	if s.State == "" || s.State == "no workspace here: run init" {
 		if _, err := os.Lstat(filepath.Join(dir, cli.WorkspaceFile)); err == nil {
 			s.Empty = false
-			s.State = "sealed: opened only while a command runs"
+			s.State = "sealed, closed between commands"
 		}
 	}
 	return s

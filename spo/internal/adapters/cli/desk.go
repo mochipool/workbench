@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -93,7 +94,12 @@ func cut(s string, n int) string {
 // is judged: the operator's own snapshot, --offline and the genesis files.
 func passOnFlags(cmd *cobra.Command) []string {
 	var out []string
-	cmd.LocalNonPersistentFlags().Visit(func(f *pflag.Flag) {
+	// VisitAll and Changed: the set LocalNonPersistentFlags builds does not know
+	// which of its flags were given, so its Visit finds none.
+	cmd.LocalNonPersistentFlags().VisitAll(func(f *pflag.Flag) {
+		if !f.Changed {
+			return
+		}
 		switch f.Name {
 		case "own-snapshot", "offline", "shelley-genesis", "byron-genesis", "byron-to-shelley-epochs":
 			out = append(out, "--"+f.Name+"="+f.Value.String())
@@ -102,8 +108,12 @@ func passOnFlags(cmd *cobra.Command) []string {
 	return out
 }
 
-// The most lines a view carries of each list. The commands show all of them.
-const maxDeskLines = 500
+// The most lines a view carries of each list, and of one conversation. A list
+// says how many it leaves out; the commands show all of them.
+const (
+	maxDeskLines = 5000
+	maxThread    = 500
+)
 
 // deskView reads the lists.
 //
@@ -122,11 +132,104 @@ func (r *partyRun) deskView(ctx context.Context, l *liveDesk, sh *Shared) (uides
 	if v.Peers, err = r.deskPeers(ctx, l, sh, routes, now); err != nil {
 		return v, err
 	}
-	if v.Inbox, err = r.deskInbox(ctx, l, names); err != nil {
+	es, err := r.entries(ctx)
+	if err != nil {
 		return v, err
 	}
-	v.Outbox, err = r.deskOutbox(ctx, names, routes, now)
-	return v, err
+	items, err := r.node().Outbox().Look(ctx)
+	if err != nil {
+		return v, err
+	}
+	if v.Inbox, err = r.deskInbox(ctx, l, names, es); err != nil {
+		return v, err
+	}
+	v.Outbox = r.deskOutbox(ctx, items, names, routes, now)
+	v.Msgs = deskMsgs(es, items, v.Outbox, now)
+	if n := len(v.Inbox) - maxDeskLines; n > 0 {
+		v.Inbox, v.InboxMore = v.Inbox[:maxDeskLines], n
+	}
+	if n := len(v.Outbox) - maxDeskLines; n > 0 {
+		v.Outbox, v.OutboxMore = v.Outbox[:maxDeskLines], n
+	}
+	return v, nil
+}
+
+// deskMsgs are the conversations: what arrived from a peer and what was queued
+// for one, in the order it happened.
+//
+// spec: SPO-Xmail-OUT-012
+func deskMsgs(es []mail.Entry, items []multisig.OutItem, out []uidesk.Out, now time.Time) []uidesk.Msg {
+	var all []uidesk.Msg
+	for _, e := range es {
+		id := hex.EncodeToString(e.ID[:])
+		m := uidesk.Msg{ID: id, Peer: hex.EncodeToString(e.From[:]), At: e.ReceivedAt, Unread: !e.Read}
+		if e.Type == party.TypeNote {
+			m.Text = cleanLines(e.Text)
+		} else {
+			m.Title = typeText(e.Type) + ": " + cut(safePlain(e.Detail), 200)
+		}
+		if !e.Read {
+			m.Read = command([]string{"inbox", "read"}, id)
+		}
+		all = append(all, m)
+	}
+	lines := map[string]uidesk.Out{}
+	for _, o := range out {
+		lines[o.ID] = o
+	}
+	for _, it := range items {
+		o := lines[it.ID]
+		m := uidesk.Msg{ID: it.ID, Peer: it.To, Mine: true, At: time.Unix(it.QueuedAt, 0), Title: itemTypeText(it), Status: o.Status, State: shortState(it, now)}
+		if it.Text != "" {
+			m.Text, m.Title = cleanLines(it.Text), ""
+		} else if party.Type(it.Type) == party.TypeNote {
+			m.Title = "a message (its text was not kept)"
+		}
+		if o.Waiting {
+			m.Retry = o.Retry
+		}
+		all = append(all, m)
+	}
+	slices.SortStableFunc(all, func(a, b uidesk.Msg) int { return a.At.Compare(b.At) })
+	count := map[string]int{}
+	for _, m := range all {
+		count[m.Peer]++
+	}
+	return slices.DeleteFunc(all, func(m uidesk.Msg) bool {
+		count[m.Peer]--
+		return count[m.Peer] >= maxThread
+	})
+}
+
+// cleanLines is a text of several lines with everything a terminal acts on shown
+// as an escape.
+func cleanLines(s string) string {
+	ls := strings.Split(s, "\n")
+	for i, l := range ls {
+		ls[i] = safePlain(strings.ReplaceAll(l, "\t", "    "))
+	}
+	return strings.Join(ls, "\n")
+}
+
+func shortState(it multisig.OutItem, now time.Time) string {
+	switch it.State(now) {
+	case mail.Delivered:
+		return uidesk.StateDelivered
+	case mail.Expired:
+		return uidesk.StateExpired
+	case mail.Declined:
+		return uidesk.StateDeclined
+	case mail.Withdrawn:
+		return uidesk.StateWithdrawn
+	case mail.Written:
+		return uidesk.StateFile
+	case mail.Sent:
+		return uidesk.StateSent
+	}
+	if !it.Mail(now).HeldAt.IsZero() {
+		return uidesk.StateHeld
+	}
+	return uidesk.StateWaiting
 }
 
 // place says where the open workspace is and what may be done with it.
@@ -175,13 +278,14 @@ func (r *partyRun) deskPeers(ctx context.Context, l *liveDesk, sh *Shared, route
 	}
 	var out []uidesk.Peer
 	for _, p := range ps {
-		if !p.Active() || len(out) == maxDeskLines {
+		if !p.Active() {
 			continue
 		}
 		x := uidesk.Peer{ID: hex.EncodeToString(p.Fingerprint[:]), Name: safePlain(p.Name), Online: up[p.Fingerprint],
 			LastSeen: routes[p.Fingerprint].LastOnline, Fingerprint: p.Fingerprint.String(),
 			Show: command([]string{"party", "show"}, p.Name), Lookup: command([]string{"party", "show"}, p.Name), Write: command([]string{"message"}, p.Name)}
-		x.Show.Flags = []string{"--no-lookup=true"}
+		x.Lookup.Flags = []string{"--handles=true"} // Show asks nobody
+		x.Challenge, x.Revoke = command([]string{"party", "challenge"}, p.Name), command([]string{"party", "revoke"}, p.Name)
 		if l.link == nil {
 			x.Online = routes[p.Fingerprint].OnlineNow(now)
 		}
@@ -236,7 +340,7 @@ func command(path []string, args ...string) *uidesk.Command {
 	return &uidesk.Command{Path: path, Args: args}
 }
 
-func (r *partyRun) deskInbox(ctx context.Context, l *liveDesk, names map[party.Fingerprint]string) ([]uidesk.Item, error) {
+func (r *partyRun) deskInbox(ctx context.Context, l *liveDesk, names map[party.Fingerprint]string, es []mail.Entry) ([]uidesk.Item, error) {
 	var out []uidesk.Item
 	node := r.node()
 	reqs, err := multisig.Signer{Node: node}.Pending(ctx)
@@ -284,10 +388,7 @@ func (r *partyRun) deskInbox(ctx context.Context, l *liveDesk, names map[party.F
 		out = append(out, uidesk.Item{ID: "proof " + o.Name, Kind: uidesk.Decide, Peer: safePlain(o.Name), Until: o.Until, Unread: true, Form: true,
 			Title: "offers a newer wallet proof", Open: *command([]string{"party", "proof", "accept"}, o.Name)})
 	}
-	es, err := r.entries(ctx)
-	if err != nil {
-		return nil, err
-	}
+	es = slices.Clone(es)
 	slices.Reverse(es) // the newest first
 	slices.SortStableFunc(es, func(a, b mail.Entry) int {
 		switch {
@@ -299,9 +400,6 @@ func (r *partyRun) deskInbox(ctx context.Context, l *liveDesk, names map[party.F
 		return 1
 	})
 	for _, e := range es {
-		if len(out) >= maxDeskLines {
-			break
-		}
 		if listed[e.ID] { // the request itself is above
 			continue
 		}
@@ -319,11 +417,8 @@ func (r *partyRun) deskInbox(ctx context.Context, l *liveDesk, names map[party.F
 	return out, nil
 }
 
-func (r *partyRun) deskOutbox(ctx context.Context, names map[party.Fingerprint]string, routes map[party.Fingerprint]mail.Route, now time.Time) ([]uidesk.Out, error) {
-	items, err := r.node().Outbox().Look(ctx)
-	if err != nil {
-		return nil, err
-	}
+func (r *partyRun) deskOutbox(ctx context.Context, all []multisig.OutItem, names map[party.Fingerprint]string, routes map[party.Fingerprint]mail.Route, now time.Time) []uidesk.Out {
+	items := slices.Clone(all)
 	slices.Reverse(items)
 	hints := r.unaccepted(ctx)
 	for fp, name := range r.withoutCard(ctx) {
@@ -348,6 +443,5 @@ func (r *partyRun) deskOutbox(ctx context.Context, names map[party.Fingerprint]s
 			done = append(done, x)
 		}
 	}
-	out := append(waiting, done...)
-	return out[:min(len(out), maxDeskLines)], nil
+	return append(waiting, done...)
 }
