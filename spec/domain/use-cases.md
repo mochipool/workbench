@@ -23,7 +23,7 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | `BackupToSink` | [`Xbackup`](../extensions/Xbackup.md) | 68 |
 | `ConvertKeptKey` | [`Xcustody`](../extensions/Xcustody.md) | 110 |
 | `DiscoverSources` | [`Xmulti`](../extensions/Xmulti.md) | 56 |
-| `EnrolFactor` | [`Xunlock`](../extensions/Xunlock.md) | 121 |
+| `EnrolFactor` | [`Xunlock`](../extensions/Xunlock.md) | 122 |
 | `EnrollParty` | [`Xparty`](../extensions/Xparty.md) | 121 |
 | `ExportNodeKeys` | [`Xcustody`](../extensions/Xcustody.md) | 110 |
 | `ExportWorkspace` | [`Xcustody`](../extensions/Xcustody.md) | 110 |
@@ -38,7 +38,7 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | `SealKey` | [`Pfiles`](../upstream/patterns/Pfiles.md) | 51 |
 | `SnapshotWorkspace` | [`Xsnapshot`](../extensions/Xsnapshot.md) | 18 |
 | `StoreArtefact` | [`Pfiles`](../upstream/patterns/Pfiles.md) | 51 |
-| `UnlockWorkspace` | [`Xunlock`](../extensions/Xunlock.md) | 121 |
+| `UnlockWorkspace` | [`Xunlock`](../extensions/Xunlock.md) | 122 |
 | `UnprotectSigningKey` | [`01protectKey`](../upstream/scripts/01_protectKey.md) | 29 |
 
 ## `transaction-construction`
