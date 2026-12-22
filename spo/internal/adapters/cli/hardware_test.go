@@ -326,3 +326,42 @@ func TestBLSGenerate(t *testing.T) {
 		}
 	}
 }
+
+// A witness file on the computer that holds the key: what is dangerous is named
+// again right above the question, however long the transaction is, the metadata and
+// the anchor of a vote are shown, and text that somebody chose stays one word.
+//
+// spec: SPO-Xparty-SEC-201
+func TestWitnessFileKeepsTheWarningsAtTheQuestion(t *testing.T) {
+	var out bytes.Buffer
+	a := newApp(Deps{Terminal: &scriptTerm{t: t, lines: []string{"n"}}, Out: &out, Err: &out})
+	ttl, epoch := uint64(99), uint64(500)
+	host := "relay.example" + strings.Repeat(" ", 60) + "rewards to   stake1yours"
+	v := party.TxView{TTL: &ttl, Certificates: []party.ViewCert{
+		{Kind: party.CertPoolRetirement, HasPool: true, Epoch: &epoch},
+		{Kind: party.CertPoolRegistration, HasPool: true, PoolReg: &party.ViewPoolRegistration{Relays: []party.ViewRelay{{Kind: "dns", Host: host}}}}},
+		Votes: []party.ViewVote{{Voter: "drep-key:ab", Vote: "yes", Anchor: &party.ViewAnchor{URL: "https://why.example"}}}}
+	for range 200 {
+		v.Outputs = append(v.Outputs, party.ViewOutput{Address: "addr_test1qexample", Lovelace: 5_000_000})
+	}
+	aux := &party.AuxView{Labels: []party.AuxLabel{{Label: 61284, Value: `{1: "x"}`}}}
+	if ok, err := (terminalApprover{a: a}).ApproveSigning(context.Background(), ports.SigningAsk{Slot: "p.node", Role: custody.RolePoolCold, View: v, Aux: aux}); ok || err != nil {
+		t.Fatalf("%v %v", ok, err)
+	}
+	all := out.String()
+	lines := strings.Split(strings.TrimRight(all, "\n"), "\n")
+	last := strings.Join(strings.Fields(strings.Join(lines[len(lines)-12:], " ")), " ")
+	for _, want := range []string{"RETIRES a pool", "registers a voting key", "votes"} {
+		if !strings.Contains(last, want) {
+			t.Errorf("%q is not said again at the question:\n%s", want, strings.Join(lines[len(lines)-12:], "\n"))
+		}
+	}
+	for _, want := range []string{"https://why.example", "label 61284"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("%q is not shown", want)
+		}
+	}
+	if strings.Contains(all, host) {
+		t.Error("a relay name with spaces is written as it is")
+	}
+}

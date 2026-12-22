@@ -92,7 +92,7 @@ func (q *quotas) took(p party.Fingerprint, idle bool, now time.Time) {
 // idle reports an envelope after which the operator has nothing more than before.
 func idle(h multisig.Handled) bool {
 	switch h.Effect {
-	case "proof-known", "proof-revoke-noted", "duplicate", "late-response", "hello", "hold-no-room":
+	case "proof-known", "proof-revoke-noted", "duplicate", "late-response", "acknowledged", "response-resent", "hello", "hold-no-room":
 		return true
 	}
 	return h.Refused || h.Repeat

@@ -101,6 +101,7 @@ type Turns struct {
 	users   int
 	last    time.Time // the last time a user came or went
 	checked time.Time // when the state was last known to be current
+	failed  bool      // a batch failed, and the stored state was not taken over since
 	ending  bool
 	dead    error
 }
@@ -273,7 +274,8 @@ func (t *Turns) Hold(ctx context.Context) (context.Context, func() error, error)
 		h.mu.Unlock()
 		t.leave(b, false, nil)
 		t.mu.Lock()
-		saw := b.changes > 0 || b.poison != nil
+		// a user that is still there may have committed what it did not report yet
+		saw := b.changes > 0 || b.poison != nil || t.users > 0
 		t.mu.Unlock()
 		if !saw {
 			return nil
@@ -284,12 +286,14 @@ func (t *Turns) Hold(ctx context.Context) (context.Context, func() error, error)
 
 // Settled returns when what this process shows is part of the workspace: nothing it
 // committed is still on its way, and the state was seen to be current not long
-// ago. Nothing leaves for a peer before.
+// ago. After a batch that failed it is ErrStale until the stored state was taken
+// over: what was read from that batch is not part of the workspace. Nothing leaves
+// for a peer before.
 func (t *Turns) Settled(ctx context.Context) error {
 	t.mu.Lock()
 	b, dead := t.batch, t.dead
-	pending := b != nil && (b.changes > 0 || t.users > 0)
-	stale := b == nil && time.Since(t.checked) > t.times.Fresh
+	pending := b != nil && (b.changes > 0 || b.poison != nil || t.users > 0)
+	stale := t.failed || b == nil && time.Since(t.checked) > t.times.Fresh
 	t.mu.Unlock()
 	switch {
 	case dead != nil:
@@ -437,6 +441,8 @@ func (t *Turns) turn(tick <-chan time.Time) error {
 		t.batch, b.err = nil, err
 		if err == nil {
 			t.checked = time.Now()
+		} else {
+			t.failed = true
 		}
 		more := err == nil && len(t.waiting) > 0 && time.Since(t.begun) < t.times.Streak
 		t.mu.Unlock()
@@ -585,7 +591,7 @@ func (t *Turns) adopt(ctx context.Context, s *Session) error {
 		return fmt.Errorf("the state another writer stored cannot be used: %w", err)
 	}
 	t.mu.Lock()
-	t.at = s.file
+	t.at, t.failed = s.file, false
 	t.mu.Unlock()
 	t.sweepFiles(s.file)
 	t.blob, t.broken = s.state.Blob.Name, false

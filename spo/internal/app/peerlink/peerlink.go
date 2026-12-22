@@ -257,6 +257,8 @@ func (s Service) Peer(ctx context.Context, name string) (party.Party, error) {
 	return p, err
 }
 
+var errOtherMaker = errors.New("the card in the file was made by another party than the identity in it")
+
 // ImportCard takes the card of an enrolled party: the address becomes a secret
 // record and the dial key goes into the registry, in one transaction. A sealed
 // card names the dial key and is recorded in the replay log; for one that is not
@@ -289,7 +291,8 @@ func (s Service) ImportCard(ctx context.Context, file []byte) (party.Party, erro
 		if err != nil {
 			return err
 		}
-		// the document only says whom to enrol; the card's own signature decides
+		// the document only says whom to enrol; the card's own signature decides, and it
+		// has to be the document's party: the operator was shown that one
 		if p, ok := lookup(doc.Identity.Fingerprint()); !ok || !p.Active() {
 			return ErrNotPeer
 		}
@@ -308,6 +311,8 @@ func (s Service) ImportCard(ctx context.Context, file []byte) (party.Party, erro
 				switch {
 				case !ok:
 					return fmt.Errorf("%w: it is a %s", ErrNotCard, t)
+				case p.Fingerprint != doc.Identity.Fingerprint():
+					return errOtherMaker
 				case !p.Linkable():
 					return ErrPeerNoNode
 				case c.Node != *p.Identity.Node:

@@ -44,8 +44,27 @@ type terminalApprover struct {
 // spec: SPO-Xparty-SEC-201
 func (t terminalApprover) ApproveSigning(ctx context.Context, ask ports.SigningAsk) (bool, error) {
 	cols, _ := geometry(t.a.term)
-	printAlerts(t.a.d.Out, reviewAlerts(alertFacts{view: ask.View, role: ask.Role, key: ask.Key, owned: t.owned}), cols)
-	printTxView(t.a.d.Out, ask.View)
+	w := t.a.d.Out
+	alerts := reviewAlerts(alertFacts{view: ask.View, aux: ask.Aux, role: ask.Role, key: ask.Key, owned: t.owned})
+	printAlerts(w, alerts, cols)
+	// what somebody chose is quoted, as in the party review
+	printTxView(w, quotedView(ask.View))
+	if ask.Aux != nil {
+		fmt.Fprintf(w, "Metadata  (%d label(s))\n", len(ask.Aux.Labels))
+		for _, l := range ask.Aux.Labels {
+			fmt.Fprintf(w, "  label %d  %s\n", l.Label, escapeUnsafe(l.Value))
+			for _, m := range l.Messages {
+				fmt.Fprintf(w, "    message  %s\n", safeText(m))
+			}
+		}
+		fmt.Fprintln(w)
+	}
+	// again, where the answer is given: a long body has moved the top out of sight
+	if l := alertLine(alerts); l != "" {
+		for _, l := range layout("!! ", "   ", l, max(cols, minCols)) {
+			fmt.Fprintln(w, l)
+		}
+	}
 	fmt.Fprintf(t.a.d.Out, "You are asked to sign this as %q.\n", ask.Slot)
 	ans, err := t.a.term.ReadLine(ctx, "Sign this transaction? [y/N] ")
 	if errors.Is(err, ErrNoTerminal) {

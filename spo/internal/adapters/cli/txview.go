@@ -115,7 +115,7 @@ func txViewLines(v party.TxView, authorityFirst bool) (lines []string, authority
 	b = w("votes")
 	for _, vt := range v.Votes {
 		fmt.Fprintf(b, "  vote         %s on %x#%d: %s\n", vt.Voter, vt.ActionTx[:], vt.ActionIx, vt.Vote)
-		if vt.Anchor != nil && authorityFirst { // a vote anchor is shown in the party review only
+		if vt.Anchor != nil {
 			fmt.Fprintf(b, "    anchor       %s (hash %x)\n", shown(vt.Anchor.URL), vt.Anchor.Hash[:])
 		}
 	}

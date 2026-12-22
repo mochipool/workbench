@@ -2,6 +2,7 @@ package multiparty
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -41,6 +42,11 @@ func newPeer(t *testing.T, name string, clock *partyrig.Clock, reg *tailcfg.DERP
 		t.Fatal(err)
 	}
 	defer k.Destroy()
+	return newPeerWithKey(t, name, clock, reg, k)
+}
+
+func newPeerWithKey(t *testing.T, name string, clock *partyrig.Clock, reg *tailcfg.DERPRegion, k *secret.Buffer) *peer {
+	t.Helper()
 	psk, err := tailcat.NewKey()
 	if err != nil {
 		t.Fatal(err)
@@ -247,6 +253,69 @@ func TestPeerLinkThreePeersAStrangerAndARevocation(t *testing.T) {
 	}
 }
 
+// What the node key of a device gives a thief: with it he computes the key under which
+// the device dials each peer, and he passes a peer's tunnel under that name. It is
+// not enough: the Hello has to be signed by the identity, so he is nobody there, and
+// the refusal is recorded.
+//
+// spec: SPO-Xpeerlink-INV-206, SPO-Xpeerlink-SEC-202
+func TestReviewADialKeyAloneAdmitsNobody(t *testing.T) {
+	reg, c := relay(t), newClock()
+	alice, bob := newPeer(t, "alice", c, reg), newPeer(t, "bob", c, reg)
+	meet(t, alice, bob)
+	node, err := alice.Store.Open(ctx, ports.NamedRef{Name: "local", Kind: ports.TailcatNodeKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer node.Destroy()
+	thief := newPeerWithKey(t, "thief", c, reg, node)
+	key, err := thief.tun.DialKey(bob.node)
+	if admitted, aerr := bob.tun.PeerDialKey(alice.node); err != nil || aerr != nil || key != admitted {
+		t.Fatalf("the thief does not dial under the name of alice: %v %v", err, aerr)
+	}
+	thief.enrol(bob)
+	addr := bob.address()
+	thief.put(peerport.PeerAddress("bob"), addr)
+	addr.Destroy()
+
+	refused := func() (n int) { // a sender nobody enrolled is noise, with no name to it
+		if err := bob.Store.View(ctx, func(r ports.NamedReader) error {
+			ring, _, err := parties.Noise(r)
+			for _, e := range ring {
+				if e.Kind == "link-hello-refused" {
+					n++
+				}
+			}
+			return err
+		}); err != nil {
+			t.Error(err)
+		}
+		return n
+	}
+	lb, lt := bob.start(), thief.start()
+	defer lb.Close()
+	defer lt.Close()
+	short, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	go func() { // enough once bob refused one
+		for short.Err() == nil && refused() == 0 {
+			time.Sleep(50 * time.Millisecond)
+		}
+		cancel()
+	}()
+	if err := lt.Connect(short, bob.Identity.Fingerprint); err == nil {
+		t.Error("the thief is connected")
+	}
+	if refused() == 0 {
+		t.Error("the thief's Hello did not reach bob, or its refusal was not recorded")
+	}
+	for _, p := range lb.Presence().Peers {
+		if p.State.Online {
+			t.Errorf("bob takes the thief for %s", p.Name)
+		}
+	}
+}
+
 // A party that has only the address of an old invitation can dial once its card is
 // imported on the other side; and a device that restarts is found again under the
 // same address.
@@ -310,6 +379,21 @@ func TestLinkCardRefusals(t *testing.T) {
 		t.Error("bob opened a card made for alice")
 	}
 
+	// the document in a card file is who the operator takes the card to be from: a
+	// file of alice around carol's own card is no card of alice, and links nobody
+	x.enrol(b)
+	var carols struct{ Card []byte }
+	if err := json.Unmarshal(x.card("bob"), &carols); err != nil {
+		t.Fatal(err)
+	}
+	mixed := boundTo(t, forBob, carols.Card)
+	if p, err := b.app.ImportCard(ctx, mixed); err == nil {
+		t.Errorf("a card file of alice linked %s", p.Name)
+	}
+	if p, err := b.app.Peer(ctx, "carol"); err != nil || p.Link != nil {
+		t.Errorf("carol is linked by a file that shows alice's identity: %v", err)
+	}
+
 	// alice makes a newer card; bob takes the newer one, then not the older, and no
 	// card twice
 	c.Advance(time.Minute)
@@ -331,15 +415,13 @@ func TestLinkCardRefusals(t *testing.T) {
 
 	// what an enrolled but dishonest party puts into its card
 	seal := func(card party.LinkCard) []byte {
-		file := a.card("bob")
-		return []byte(strings.Replace(string(file), cardOf(t, file), b64(partyrig.Seal(t, a.Workspace, b.Workspace, card, time.Hour)), 1))
+		return boundTo(t, a.card("bob"), partyrig.Seal(t, a.Workspace, b.Workspace, card, time.Hour))
 	}
 	good, _ := a.tun.DialKey(b.node)
 	carolsDial, _ := x.tun.DialKey(b.node)
 	if _, err := x.app.Peer(ctx, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	x.enrol(b)
 	if _, err := b.app.ImportCard(ctx, x.card("bob")); err != nil {
 		t.Fatal(err)
 	}
@@ -358,6 +440,10 @@ func TestLinkCardRefusals(t *testing.T) {
 		c.Advance(time.Minute)
 		if _, err := b.app.ImportCard(ctx, seal(bad)); err == nil {
 			t.Errorf("a card with %s was imported", name)
+		} else if errors.Is(err, party.ErrCardSignature) || errors.Is(err, peerlink.ErrNotCard) {
+			t.Errorf("a card with %s was refused for the file: %v", name, err)
+		} else {
+			t.Log(name, err)
 		}
 	}
 	if es := b.Events(); strings.Contains(sprint(es), secretText) || strings.Contains(sprint(es), othersAddr) {

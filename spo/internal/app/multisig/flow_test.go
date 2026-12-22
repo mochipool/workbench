@@ -402,6 +402,22 @@ func TestPRE005RefusalsAndTheRest(t *testing.T) {
 		if !eventWith(events(s.C), "response-acknowledged") {
 			t.Error("no acknowledgement event")
 		}
+		// however often the signer answers again: one entry, of its own share of the
+		// log, so that it pushes none of the operator's history out
+		for range 5 {
+			respond(s, party.SigningResponse{Collection: s.cid(), Slot: 0, Request: id, Witness: enc(w)})
+		}
+		n := 0
+		for _, e := range s.C.Events() {
+			if e.Kind == "response-acknowledged" {
+				if n++; e.Count != 6 {
+					t.Errorf("the entry counts %d, want 6", e.Count)
+				}
+			}
+		}
+		if n != 1 {
+			t.Errorf("%d entries for answers without an effect, want 1", n)
+		}
 	})
 }
 
