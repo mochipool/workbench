@@ -1,0 +1,128 @@
+package stream
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"tailscale.com/tailcfg"
+
+	"github.com/mochipool/workbench/spo/internal/platform/tunnelenv"
+
+	tc "github.com/tailscale/tailcat"
+)
+
+// Region is the type of ListenerConfig.Region, so that a package that only passes
+// a test rig's region on need not import the tunnel library.
+type Region = tailcfg.DERPRegion
+
+// NewAddress is the address a listener with cfg's keys has in the region cfg
+// names or, when it names none, in the region of the DERP map that is nearest
+// now. It starts no tunnel engine. A caller that keeps the address, and gives the
+// listener PinOfAddress of it, has the same address at every start.
+//
+// spec: SPO-Xpeerlink-IF-203
+func NewAddress(ctx context.Context, cfg ListenerConfig) (string, error) {
+	if err := tunnelenv.Prepare(); err != nil {
+		return "", fmt.Errorf("tailcat stream: %w", err)
+	}
+	priv, err := nodePrivate(cfg.NodeKey)
+	if err != nil {
+		return "", fmt.Errorf("node key: %w", err)
+	}
+	defer clearPriv(&priv)
+	if err := checkPSK(cfg.PSK); err != nil {
+		return "", err
+	}
+	if cfg.Region == nil && cfg.Pin == nil && cfg.RegionID == 0 {
+		if cfg.RegionID, err = nearest(ctx, cfg.DERPMapURL); err != nil {
+			return "", err
+		}
+	}
+	reg, probe, err := resolveRegion(ctx, cfg)
+	if err != nil {
+		return "", err
+	}
+	if probe {
+		// as a pin, which is what a later start makes of the address
+		pin, err := pinOf(reg)
+		if err != nil {
+			return "", err
+		}
+		if reg, err = pin.region(); err != nil {
+			return "", err
+		}
+		if err := probeRegion(ctx, reg); err != nil {
+			return "", err
+		}
+	}
+	raw, err := read32(cfg.PSK)
+	defer clear(raw[:])
+	if err != nil {
+		return "", err
+	}
+	return pinnedAddr(priv, tc.PresharedKey(raw), reg), nil
+}
+
+func nearest(ctx context.Context, url string) (int, error) {
+	var opts []any
+	if url != "" {
+		opts = append(opts, tc.DERPMapURL(url))
+	}
+	dm, err := tc.FetchDERPMap(ctx, opts...)
+	if err != nil {
+		return 0, fmt.Errorf("tailcat stream: fetching the DERP map: %w", err)
+	}
+	id, err := tc.PickBestRegion(ctx, dm)
+	if err != nil {
+		return 0, fmt.Errorf("tailcat stream: choosing a DERP region: %w", err)
+	}
+	if id == 0 {
+		return 0, fmt.Errorf("%w: no region of the DERP map answered", ErrRegionUnreachable)
+	}
+	return int(id), nil
+}
+
+// pinOf is a region as a pin: only what a configured region can say, so never
+// "do not verify TLS". A node that serves only STUN is left out.
+func pinOf(r *tailcfg.DERPRegion) (*RegionPin, error) {
+	p := &RegionPin{ID: int(r.RegionID)}
+	for _, n := range r.Nodes {
+		if n == nil || n.STUNOnly {
+			continue
+		}
+		p.Nodes = append(p.Nodes, RegionNode{Name: n.HostName, HostName: n.HostName, CertName: n.CertName, IPv4: n.IPv4, IPv6: n.IPv6,
+			STUNPort: max(n.STUNPort, 0), DERPPort: n.DERPPort})
+	}
+	return p, p.Check()
+}
+
+// PinOfAddress is the region an address of this device's own names.
+func PinOfAddress(address SecretReader) (*RegionPin, error) {
+	if address == nil {
+		return nil, errors.New("tailcat stream: an address is required")
+	}
+	var p *RegionPin
+	err := address(func(raw []byte) error {
+		ci, err := tc.ParseAddr(tc.Addr(raw))
+		if err != nil || len(ci.Region) != 1 { // the library's error may quote the address
+			return errors.New("tailcat stream: the address does not embed one DERP region")
+		}
+		p, err = pinOf(ci.Region[0])
+		return err
+	})
+	return p, err
+}
+
+// AddressNodeKey is the listen key an address leads to.
+func AddressNodeKey(address SecretReader) (k [KeyLen]byte, err error) {
+	err = address(func(raw []byte) error {
+		ci, err := tc.ParseAddr(tc.Addr(raw))
+		if err != nil || ci.ServerPublic.IsZero() {
+			return errors.New("tailcat stream: that is not a tailcat address")
+		}
+		k = ci.ServerPublic.Raw32()
+		return nil
+	})
+	return k, err
+}
