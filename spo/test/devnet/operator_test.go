@@ -32,7 +32,6 @@ const (
 
 var (
 	buildOnce sync.Once
-	builtDir  string
 	binary    string
 	buildErr  error
 )

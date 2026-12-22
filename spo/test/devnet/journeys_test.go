@@ -23,28 +23,6 @@ import (
 // Every transaction here is built and signed by the native ledger code and judged
 // by a real cardano-node. A refusal by the ledger is a failure of the test.
 
-// located is what both adapters say of a transaction that is in a block.
-func located(t *testing.T, id chain.TxID, depth uint64) chain.TxStatus {
-	t.Helper()
-	n := theNode(t)
-	var got chain.TxStatus
-	until(t, id.String()+" in a block", 2*time.Minute, func() bool {
-		r, err := n.TxStatus(t.Context(), chainport.TxStatusQuery{ID: id, Outputs: 1, Depth: depth})
-		if err != nil {
-			t.Fatal(err)
-		}
-		st, ok := r.Get()
-		got = st
-		return ok && st.State == chain.TxInBlock && st.Confirmations >= depth
-	})
-	if r, err := theOgmios(t).TxStatus(t.Context(), chainport.TxStatusQuery{ID: id, Outputs: 1}); err != nil {
-		t.Error(err)
-	} else if st, ok := r.Get(); !ok || st.State != chain.TxInBlock {
-		t.Logf("ogmios: %+v (%s): outputs may be spent", st, r.Why())
-	}
-	return got
-}
-
 func rewards(t *testing.T, stake string) (chain.RewardAccount, bool) {
 	t.Helper()
 	r, err := theNode(t).RewardAccount(t.Context(), chain.StakeAddress(stake))

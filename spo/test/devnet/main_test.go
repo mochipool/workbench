@@ -30,6 +30,10 @@ import (
 	"github.com/mochipool/workbench/spo/test/netguard"
 )
 
+// builtDir holds the binary that the operator's journeys built (operator_test.go,
+// Linux only), and is empty where they do not run.
+var builtDir string
+
 func TestMain(m *testing.M) {
 	code := leakguard.Run(func() int { return netguard.Run(m) })
 	if builtDir != "" {
