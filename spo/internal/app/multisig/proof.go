@@ -122,6 +122,10 @@ type proofState struct {
 	// Offered is the newer binding a party offers for its device, until the
 	// operator takes or drops it (SPO-Xmail-IF-010).
 	Offered map[string]storedOffer `json:"offered,omitempty"`
+	// RenewalAsked are this operator's questions for a newer binding, and
+	// RenewalWanted those of the parties to this one (SPO-Xmail-IF-062).
+	RenewalAsked  map[string]storedRenewal `json:"renewalAsked,omitempty"`
+	RenewalWanted map[string]storedRenewal `json:"renewalWanted,omitempty"`
 }
 
 // readProofs reads the record and drops the entries of parties that are gone or
@@ -159,6 +163,16 @@ func readProofs(r ports.NamedReader, ps []party.Party, now time.Time) (proofStat
 	for k, o := range st.Offered {
 		if !live[k] || now.Unix() > o.Until {
 			delete(st.Offered, k)
+		}
+	}
+	for _, m := range []*map[string]storedRenewal{&st.RenewalAsked, &st.RenewalWanted} {
+		if *m == nil {
+			*m = map[string]storedRenewal{}
+		}
+		for k, q := range *m {
+			if !live[k] || now.Unix() > q.At+int64(renewalTTL/time.Second) {
+				delete(*m, k)
+			}
 		}
 	}
 	return st, nil
@@ -569,8 +583,10 @@ type PeerProof struct {
 	// Damaged says why the stored answer no longer verifies; the Assessment is then
 	// empty and proves nothing.
 	Damaged string
-	// Revoked is when the wallet key withdrew what it said, zero if it did not.
-	Revoked time.Time
+	// Revoked is when the wallet key, or with RevokedByDevice the device, withdrew
+	// what was said, zero if neither did.
+	Revoked         time.Time
+	RevokedByDevice bool
 }
 
 // PeerProofs is the latest answer of each active party, by fingerprint, and the
@@ -599,9 +615,12 @@ func (n Node) PeerProofs(ctx context.Context) (map[party.Fingerprint]PeerProof, 
 			}
 			if s, ok := st.Accepted[key]; ok {
 				got := s.reverify(p.Fingerprint)
-				if k, single := s.walletKey(); single && got.Damaged == "" {
-					// a proof given at one moment, as a binding that starts there
-					got.Revoked, _ = rv.Revoked(party.WalletProof{WalletKey: k, Device: p.Fingerprint, From: s.AcceptedAt, Until: s.AcceptedAt})
+				if got.Damaged == "" {
+					// a proof given at one moment, as a binding that starts there; for a
+					// script no wallet key fits, and only the device's own revoke counts
+					k, _ := s.walletKey()
+					gone, _ := rv.Revoked(party.WalletProof{WalletKey: k, Device: p.Fingerprint, From: s.AcceptedAt, Until: s.AcceptedAt})
+					got.Revoked, got.RevokedByDevice = gone.At, gone.ByDevice
 				}
 				out[p.Fingerprint] = got
 			}

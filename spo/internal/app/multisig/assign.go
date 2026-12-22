@@ -105,7 +105,7 @@ func (c Coordinator) Assign(ctx context.Context, ref CollectionRef, slotName, to
 		}
 		id := collectionID(ref, l.coll)
 		if out.From != out.To {
-			if out.Withdrawn, err = c.withdrawRequest(w, local, id, i, ps, out.To, now); err != nil {
+			if out.Withdrawn, err = c.withdrawRequest(w, local, id, i, out.To, now); err != nil {
 				return err
 			}
 		}
@@ -125,7 +125,7 @@ func (c Coordinator) Assign(ctx context.Context, ref CollectionRef, slotName, to
 
 // withdrawRequest takes back the request sent for a slot: what has not left stays
 // here, and the party that may have it is told.
-func (c Coordinator) withdrawRequest(w ports.NamedWriter, local ports.LocalIdentity, id party.CollectionID, slot int, ps []party.Party, next party.Fingerprint, now time.Time) (bool, error) {
+func (c Coordinator) withdrawRequest(w ports.NamedWriter, local ports.LocalIdentity, id party.CollectionID, slot int, next party.Fingerprint, now time.Time) (bool, error) {
 	st, err := readCoord(w)
 	if err != nil {
 		return false, err
@@ -150,23 +150,7 @@ func (c Coordinator) withdrawRequest(w ports.NamedWriter, local ports.LocalIdent
 	if err != nil || !sent {
 		return false, err
 	}
-	request, err := msgOfHex(ss.LastRequest)
-	if err != nil {
-		return false, err
-	}
-	for _, p := range ps {
-		if hexFP(p.Fingerprint) != ss.To || !p.Active() {
-			continue
-		}
-		expires := now.Add(party.MaxRequestLifetime).Truncate(time.Second)
-		env, mid, err := local.Seal(p.Identity, party.CollectionClosed{Collection: id, Outcome: party.OutcomeWithdrawn, Request: request}, now, expires)
-		if err != nil {
-			return false, err
-		}
-		return true, c.enqueue(w, now, local.Identity().Fingerprint(), OutItem{ID: hexMsg(mid), To: ss.To, Type: string(party.TypeCollectionClosed),
-			Collection: hexColl(id), Slot: slot, Expires: expires.Unix(), Envelope: env})
-	}
-	return false, nil
+	return c.takeBack(w, local, OutItem{ID: ss.LastRequest, To: ss.To, Collection: hexColl(id), Slot: slot}, now)
 }
 
 // withdrawSlot ends what waits in the outbox for one slot of a collection. It says
@@ -181,7 +165,7 @@ func withdrawSlot(w ports.NamedWriter, collection string, slot int, now time.Tim
 		if it.Collection != collection || it.Slot != slot || it.Type == string(party.TypeCollectionClosed) {
 			continue
 		}
-		sent = sent || it.Sent || it.Delivered
+		sent = sent || it.MayHaveLeft()
 		if !it.Delivered && !it.Expired {
 			it.WithdrawnAt, it.Delivered = now.Unix(), true
 		}
@@ -202,7 +186,7 @@ func (s Signer) withdrawn(w ports.NamedWriter, o ports.OpenedEnvelope, m party.C
 	if q == nil || q.From != from || q.Collection != coll {
 		return &refusal{ErrNotAsked}
 	}
-	if err := s.accept(w, o, now, "the request was withdrawn: somebody else is asked"); err != nil {
+	if err := s.accept(w, o, now, "the request was withdrawn: the coordinator does not ask you for it any more"); err != nil {
 		return err
 	}
 	if q.Closed == "" {

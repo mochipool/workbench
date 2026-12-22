@@ -26,8 +26,9 @@ type LinkOps struct {
 	// Registry is the party registry with the change a link card makes.
 	Registry peerlink.Linker
 	// NewAddress chooses this device's address (the nearest relay region of the
-	// map) from its two sealed keys. It starts no tunnel and stores nothing.
-	NewAddress func(ctx context.Context, derpMapURL string) (*secret.Buffer, error)
+	// map) for node, nil for its sealed node key, and psk, the tunnel's pre-shared
+	// key. It starts no tunnel and stores nothing.
+	NewAddress func(ctx context.Context, derpMapURL string, node, psk *secret.Buffer) (*secret.Buffer, error)
 	// DialKey is the public key this device dials the peer with that listen key
 	// under.
 	DialKey func(peer party.NodeKey) (party.NodeKey, error)
@@ -42,6 +43,12 @@ type LinkOps struct {
 	// device's key (peer nil) or the one that peer dials it under. relay.ErrNotAdmitted:
 	// it does not.
 	CheckRelay func(ctx context.Context, address string, peer *party.NodeKey) error
+	// PeerDialKeyWith is PeerDialKey for a node key of this device that is not
+	// stored yet.
+	PeerDialKeyWith func(node *secret.Buffer, peer party.NodeKey) (party.NodeKey, error)
+	// Hold keeps every tunnel of this workspace from starting until release is
+	// called, and refuses while one runs, in this process or another.
+	Hold func() (release func(), err error)
 	// Start brings the link up. It refuses while another tunnel of this workspace
 	// runs, in this process or another.
 	Start func(ctx context.Context, c LinkConfig) (peerport.Link, error)
@@ -68,7 +75,11 @@ func (r *partyRun) linkService() (peerlink.Service, error) {
 }
 
 // ownLinkAddress opens this device's link address, choosing and storing one when
-// there is none or when renew asks for another. The caller destroys it.
+// there is none or when renew asks for another. A renewed one has a new pre-shared
+// key as well, stored in the same transaction, so that no address handed out before
+// opens a tunnel of this device any more. The caller destroys it.
+//
+// spec: SPO-Xpeerlink-IF-203
 func (r *partyRun) ownLinkAddress(ctx context.Context, renew bool) (addr *secret.Buffer, isNew bool, err error) {
 	if _, err := r.nodeKey(ctx, false); err != nil {
 		return nil, false, err
@@ -78,21 +89,43 @@ func (r *partyRun) ownLinkAddress(ctx context.Context, renew bool) (addr *secret
 			return addr, false, err
 		}
 	}
-	// the address names the pre-shared key: one that is there is kept
-	if err := r.ensureLinkKeys(ctx, peerlink.LinkKeysRequest{PSK: true}); err != nil {
+	var psk *secret.Buffer
+	if renew {
+		psk, err = r.kit().Tailcat.NewNodeKey() // 32 random bytes: a pre-shared key is one too
+	} else if err = r.ensureLinkKeys(ctx, peerlink.LinkKeysRequest{PSK: true}); err == nil {
+		psk, err = r.openSecret(ctx, peerport.OwnPSK) // one that is there is kept: an invitation may name it
+	}
+	if err != nil {
 		return nil, false, err
 	}
+	defer psk.Destroy()
 	_, derp := r.tailcatSettings()
 	nctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	if addr, err = r.kit().Link.NewAddress(nctx, derp); err != nil {
+	if addr, err = r.kit().Link.NewAddress(nctx, derp, nil, psk); err != nil {
 		return nil, false, fmt.Errorf("choosing this device's relay region: %w", err)
 	}
-	if err := r.s.Store.Update(ctx, func(w ports.NamedWriter) error { return w.PutSecret(peerport.OwnAddress, addr) }); err != nil {
+	if err := r.s.Store.Update(ctx, func(w ports.NamedWriter) error {
+		if renew {
+			if err := w.PutSecret(peerport.OwnPSK, psk); err != nil {
+				return err
+			}
+		}
+		return w.PutSecret(peerport.OwnAddress, addr)
+	}); err != nil {
 		addr.Destroy()
 		return nil, false, err
 	}
 	return addr, true, nil
+}
+
+// hasLinkAddress says whether this device ever had an address to give out.
+func (r *partyRun) hasLinkAddress(ctx context.Context) (had bool, err error) {
+	err = r.s.Store.View(ctx, func(rd ports.NamedReader) error {
+		had, err = rd.Exists(peerport.OwnAddress)
+		return err
+	})
+	return had, err
 }
 
 // startLink brings the peer link up for a command: the one place where the Mail
@@ -200,9 +233,12 @@ address is sealed so that only NAME can open it.
 
 The first card chooses this device's address: the relay region of the tunnel's
 map ([tailcat] derp_map_url, else the default) that is nearest now, or the relay of
-your group ([tailcat] relay). The address then stays the same. --new-address chooses
-again, after either setting changed or when the region is gone; every party then
-needs a new card.
+your group ([tailcat] relay). The address then stays the same. --new-address makes
+another one: the region is chosen again, and the tunnel's shared key, which every card
+and invitation holds, is replaced. Use it after either setting changed, when the region
+is gone, or after spo party revoke when the party revoked should not keep a working
+address (it is not admitted with it). Every party then needs a new card. A running
+session keeps the old address until it is started again.
 
 In offline mode, or for an identity without a node key, a card without --for
 carries no address.`,
@@ -315,7 +351,7 @@ carries no address.`,
 					fmt.Fprintf(w, "  public stake keys (whoever takes one in types its four groups, which you read to them on the call)\n%s\n", strings.Join(shared, "\n"))
 				}
 				if isNew && renew {
-					fmt.Fprintln(w, "This device has a new address: every party that holds an older card of it needs a new one.")
+					fmt.Fprintln(w, "This device has a new address and a new shared key: every party that holds an older card or an invitation of it needs a new card. Until then a party is reached when this device calls it. Start a running session again.")
 				}
 				fmt.Fprintln(w, "\nSend the file. Then, on a call (not in the same message), read them the FIRST FOUR groups of the fingerprint.\nThey take the card in with: spo party enroll FILE --as NAME --role ROLE (spo party card import FILE if they enrolled you already).")
 				if to != nil && to.Link == nil {
@@ -328,7 +364,7 @@ carries no address.`,
 	cmd.Flags().StringVar(&name, "for", "", "seal the card to this enrolled party")
 	cmd.Flags().StringArrayVar(&stakeKeys, "stake-key", nil, "share the public stake key of this stake account (repeatable)")
 	cmd.Flags().BoolVar(&noProof, "no-proof", false, "leave the standing wallet proof out")
-	cmd.Flags().BoolVar(&renew, "new-address", false, "choose this device's relay region again")
+	cmd.Flags().BoolVar(&renew, "new-address", false, "make another address: a new relay region and a new shared key")
 	cmd.Flags().BoolVar(&overwrite, "overwrite", false, "replace FILE")
 	return cmd
 }

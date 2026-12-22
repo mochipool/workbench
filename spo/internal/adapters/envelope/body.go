@@ -60,19 +60,6 @@ type helloWire struct {
 	_ struct{} `cbor:",toarray"`
 }
 
-type attachmentWire struct {
-	_    struct{} `cbor:",toarray"`
-	Name string
-	Data []byte
-}
-
-type bundleWire struct {
-	_            struct{} `cbor:",toarray"`
-	Snapshot     []byte
-	Transactions [][]byte
-	Attachments  []attachmentWire
-}
-
 type proofChallengeWire struct {
 	_     struct{} `cbor:",toarray"`
 	Nonce []byte
@@ -125,6 +112,17 @@ type walletStatementWire struct {
 	Key       []byte
 }
 
+type deviceRevokeWire struct {
+	_         struct{} `cbor:",toarray"`
+	NotBefore uint64
+	Signature []byte
+}
+
+type proofRenewalWire struct {
+	_     struct{} `cbor:",toarray"`
+	Until uint64
+}
+
 type holdTermsWire struct {
 	_      struct{} `cbor:",toarray"`
 	Serial uint64
@@ -149,6 +147,11 @@ type holdHandoverWire struct {
 	_        struct{} `cbor:",toarray"`
 	From     []byte
 	Envelope []byte
+}
+
+type holdPaddedWire struct {
+	_       struct{} `cbor:",toarray"`
+	Content []byte
 }
 
 type holdReceiptWire struct {
@@ -202,7 +205,7 @@ func encodeBody(b party.Body) ([]byte, error) {
 	case party.LinkHello:
 		return marshal(linkHelloWire{Listener: m.Listener, Dial: m.Dial[:], Listen: m.Listen[:], Answers: m.Answers[:]})
 	case party.RotationAnnouncement:
-		return marshal(rotationAnnouncementWire{Statement: m.Statement})
+		return encodeRotation(m)
 	case party.ProofChallenge:
 		return marshal(proofChallengeWire{Nonce: m.Nonce[:], From: uint64(m.From), Until: uint64(m.Until)})
 	case party.ProofAnswer:
@@ -218,6 +221,10 @@ func encodeBody(b party.Body) ([]byte, error) {
 		return marshal(walletStatementWire{Statement: m.Statement, Key: m.Key})
 	case party.WalletRevoke:
 		return marshal(walletStatementWire{Statement: m.Statement, Key: m.Key})
+	case party.DeviceRevoke:
+		return marshal(deviceRevokeWire{NotBefore: uint64(m.NotBefore), Signature: m.Signature[:]})
+	case party.ProofRenewal:
+		return marshal(proofRenewalWire{Until: uint64(m.Until)})
 	case party.HoldTerms:
 		return marshal(holdTermsWire{Serial: m.Serial, May: fpList(m.May), Holds: fpList(m.Holds)})
 	case party.HoldCarry:
@@ -228,12 +235,12 @@ func encodeBody(b party.Body) ([]byte, error) {
 		return marshal(holdHandoverWire{From: m.From[:], Envelope: m.Envelope})
 	case party.HoldReceipt:
 		return marshal(holdReceiptWire{Message: m.Message[:]})
-	case party.Bundle:
-		w := bundleWire{Snapshot: m.Snapshot, Transactions: m.Transactions}
-		for _, a := range m.Attachments {
-			w.Attachments = append(w.Attachments, attachmentWire{Name: a.Name, Data: a.Data})
+	case party.HoldPadded:
+		c, err := m.Content()
+		if err != nil {
+			return nil, err
 		}
-		return marshal(w)
+		return marshal(holdPaddedWire{Content: c})
 	}
 	return nil, fmt.Errorf("%w: unsupported body type %T", ErrMalformed, b)
 }
@@ -330,11 +337,9 @@ func decodeBody(t party.Type, raw []byte) (party.Body, error) {
 		}
 		body = m
 	case party.TypeRotation:
-		var w rotationAnnouncementWire
-		if err = unmarshal(raw, &w); err != nil {
+		if body, err = decodeRotation(raw); err != nil {
 			return nil, err
 		}
-		body = party.RotationAnnouncement{Statement: w.Statement}
 	case party.TypeProofChallenge:
 		var w proofChallengeWire
 		if err = unmarshal(raw, &w); err != nil {
@@ -377,6 +382,28 @@ func decodeBody(t party.Type, raw []byte) (party.Body, error) {
 		} else {
 			body = party.WalletRevoke{Statement: w.Statement, Key: w.Key}
 		}
+	case party.TypeDeviceRevoke:
+		var w deviceRevokeWire
+		if err = unmarshal(raw, &w); err != nil {
+			return nil, err
+		}
+		if w.NotBefore > math.MaxInt64 {
+			return nil, fmt.Errorf("%w: time out of range", ErrMalformed)
+		}
+		m := party.DeviceRevoke{NotBefore: int64(w.NotBefore)}
+		if err = fixed(m.Signature[:], w.Signature); err != nil {
+			return nil, err
+		}
+		body = m
+	case party.TypeProofRenewal:
+		var w proofRenewalWire
+		if err = unmarshal(raw, &w); err != nil {
+			return nil, err
+		}
+		if w.Until > math.MaxInt64 {
+			return nil, fmt.Errorf("%w: time out of range", ErrMalformed)
+		}
+		body = party.ProofRenewal{Until: int64(w.Until)}
 	case party.TypeHoldTerms:
 		var w holdTermsWire
 		if err = unmarshal(raw, &w); err != nil {
@@ -423,6 +450,14 @@ func decodeBody(t party.Type, raw []byte) (party.Body, error) {
 			return nil, err
 		}
 		body = m
+	case party.TypeHoldPadded:
+		var w holdPaddedWire
+		if err = unmarshal(raw, &w); err != nil {
+			return nil, err
+		}
+		if body, err = party.UnpadHeld(w.Content); err != nil {
+			return nil, err
+		}
 	case party.TypeHoldReceipt:
 		var w holdReceiptWire
 		if err = unmarshal(raw, &w); err != nil {
@@ -431,16 +466,6 @@ func decodeBody(t party.Type, raw []byte) (party.Body, error) {
 		var m party.HoldReceipt
 		if err = fixed(m.Message[:], w.Message); err != nil {
 			return nil, err
-		}
-		body = m
-	case party.TypeBundle:
-		var w bundleWire
-		if err = unmarshal(raw, &w); err != nil {
-			return nil, err
-		}
-		m := party.Bundle{Snapshot: w.Snapshot, Transactions: w.Transactions}
-		for _, a := range w.Attachments {
-			m.Attachments = append(m.Attachments, party.Attachment{Name: a.Name, Data: a.Data})
 		}
 		body = m
 	default:
