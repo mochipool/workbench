@@ -43,17 +43,19 @@ The contexts below are the map for all later work. A context owns its aggregates
 | **Pool operations** | Pool, StakeAccount, Wallet, GovernanceAction, TransactionPlan | What an operator wants to do on chain. Builds a plan before any effect. |
 | **Chain access** | none (anti-corruption layer) | Reading and submitting through providers. Three-valued readings and the cross-check rule. |
 | **Collaboration** | PartyRegistry (Party, Scope), SigningSession (Request, Response), Rotation | Who the peers are, what each may ask, and the state of each request. |
-| **Mail** | Outbox (OutItem), Inbox (ReplayLog), PeerRoute | Getting a sealed envelope to a peer: queue, time to live, retry, acknowledgement, and the replay log. Knows nothing about what an envelope means. |
+| **Mail** | Outbox (OutItem), Inbox (Entry), HoldBook, PeerRoute | Getting a sealed envelope to a peer: queue, time to live, retry, acknowledgement, and the replay log. Knows nothing about what an envelope means. |
 | **Peer link** | PeerSession (one live connection) | The tailcat engine: one node identity, admission, limits, the stream. Knows nothing about envelopes beyond their size. |
 | **Workspace state** | State (Claim), Checkpoint | Where the workspace is kept and which device may write it: place, claim, turn, lease and retirement (decision 6), and its sealed copies. Sees sealed bytes only. |
 
-Two of these are new as named contexts. Today **Mail** is spread over `app/multisig` (the outbox) and the relay client, and **Peer link** is two separate objects (`tailcat.Server`, `tailcat.Client`) plus the relay's stream stack. Collaboration depends on Mail through `ports.EnvelopeSender`, `EnvelopeReceiver` and `EnvelopeAcker`, which stay as they are. Mail depends on Peer link through a new narrow port (decision 4).
+Two of these are new as named contexts. When this was decided **Mail** was spread over `app/multisig` (the outbox) and the relay client, and **Peer link** was two separate objects (`tailcat.Server`, `tailcat.Client`) plus the relay's stream stack. Collaboration depends on Mail through `ports.EnvelopeSender`, `EnvelopeReceiver` and `EnvelopeAcker`, which stay as they are. Mail depends on Peer link through a new narrow port (decision 4).
 
 **As built** (from the [architecture audit](../../development/architecture-audit.md); the decision above is unchanged, and `internal/archtest` holds the map and counts what is left to do):
 
 * **Workspace state** is the row this table lacked. Decision 6 made it a context of its own, with its own aggregate, ports and words. Bringing in an upstream directory (`app/workspace`) is a small context beside it.
 * **The PartyRegistry is the root for changes** (`party.Registry`): the enrollment, the scope, the wallet proof and the link card of a party are one record, and each is changed by its own method against the whole set.
-* **Mail is not yet separate.** The outbox is still in `app/multisig` and its items hold facts about what an envelope means. The signing session is still in the pool descriptor, so Pool operations and Collaboration depend on each other. Contexts also still import each other's packages in the places the audit lists as debts D1 to D3.
+* **Mail has its aggregate.** The outbox is `domain/mail.Outbox`, the only thing that changes an item; `app/mail` has its use cases and `ports/mailport` its repository. Collaboration queues an envelope through them with the writer of its own transaction, so the envelope commits with what caused it. The items still hold facts about what an envelope means (its collection, its slot), as the stored form has them. Holder peers are `app/holding`.
+* **Collaboration is three use-case packages beside the registry's**: `app/multisig` (the coordinator and the signer), `app/freshproof` and `app/idrotation`. The audit log between parties is `domain/party`'s, over `ports/partylog`.
+* **The signing session is still in the pool descriptor**, so Pool operations and Collaboration depend on each other: debt D1 of the audit, the only one left between contexts.
 * **`app/session` is a process manager of Mail**, not a context: it joins presence to the queue and owns no record. The wallet proof is a part of Collaboration.
 * **Chain access** has the hosts of the operator's choice behind it ([Hosts](../../reference/hosts.md)).
 
@@ -81,7 +83,7 @@ Two of these are new as named contexts. Today **Mail** is spread over `app/multi
 
 Built 2026-12-22 (issues #35 and #46; [Xmail](../../../spec/extensions/Xmail.md)).
 
-* **Where it is.** `domain/mail` holds the states, the limits and the exact words of a status. `app/mail` holds the inbox and when each peer was last online. `app/session` is the loop, over `ports/peerport` only. The outbox stays in `app/multisig`, where the requests and answers are queued in the same transaction as their effect, and `multisig.Desk` takes every envelope of either role.
+* **Where it is.** `domain/mail` holds the states, the limits and the exact words of a status. `app/mail` holds the inbox and when each peer was last online. `app/session` is the loop, over `ports/peerport` only. The outbox is `domain/mail`'s aggregate with its use cases in `app/mail` (it was in `app/multisig` at first); requests and answers are queued in the same transaction as their effect, and `multisig.Desk` takes every envelope of either role.
 * **An expired item is kept as expired**, for 30 days, and never sent. This corrects the first text above.
 * **The acknowledgement** is the one of the link (decision 4): it means that the recipient's device committed the envelope, or refused it for good. A device that cannot take it now declines, and the sender keeps it.
 * **Order.** One item at a time for each peer, in queue order. One that is not acknowledged holds back only later items of its own type, so a request that a signer cannot take now does not hold up a message.

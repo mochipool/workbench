@@ -11,6 +11,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/adapters/envelope"
 	"github.com/mochipool/workbench/spo/internal/adapters/filebag"
+	"github.com/mochipool/workbench/spo/internal/adapters/mailstore"
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/adapters/partystore"
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat"
@@ -173,7 +174,7 @@ func realKit(st ports.NamedStore) *PartyKit {
 		v, _ = st.(ports.NamedVault)
 	}
 	reg := partystore.Registry{}
-	return &PartyKit{Kit: envelope.Kit{Store: st, Vault: v}, Registry: reg, SetProof: reg.SetProof, Replay: partystore.Replay{}, Addresses: native.Ledger{},
+	return &PartyKit{Kit: envelope.Kit{Store: st, Vault: v}, Registry: reg, SetProof: reg.SetProof, Replay: partystore.Replay{}, Outboxes: mailstore.Outboxes{}, Addresses: native.Ledger{},
 		CheckAncestors: filebag.CheckAncestors, OpenInbox: bagOpener(filebag.Open), OpenOutput: bagOpener(filebag.OpenOutput),
 		Tailcat: TailcatOps{NewNodeKey: tailcat.NewKey, NodePublic: tailcat.PublicKey}}
 }
@@ -287,7 +288,7 @@ func (f *pfix) events() []string {
 
 func (f *pfix) outbox() []multisig.OutItem {
 	f.t.Helper()
-	items, err := (multisig.Outbox{Store: f.st, Clock: f.clock, Parties: realKit(f.st).Registry, Kit: realKit(f.st).Kit}).Pending(context.Background())
+	items, err := (multisig.Outbox{Store: f.st, Boxes: mailstore.Outboxes{}, Clock: f.clock, Parties: realKit(f.st).Registry, Kit: realKit(f.st).Kit}).Pending(context.Background())
 	if err != nil {
 		f.t.Fatal(err)
 	}

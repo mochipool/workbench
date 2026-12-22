@@ -10,9 +10,9 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/mochipool/workbench/spo/internal/app/parties"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/partylog"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
@@ -211,7 +211,7 @@ func (s Service) ExportCard(ctx context.Context, to *party.Party, c CardContent,
 			return nil, err
 		}
 	}
-	ev := parties.Event{At: now, Kind: "link-card-made", Detail: "not sealed to anybody"}
+	ev := party.Event{At: now, Kind: "link-card-made", Detail: "not sealed to anybody"}
 	if to != nil {
 		env, _, err := local.Seal(to.Identity, party.LinkCard{Address: address, Node: *id.Node, Dial: dial}, now, now.Add(party.MaxCardLifetime))
 		if err != nil {
@@ -219,7 +219,7 @@ func (s Service) ExportCard(ctx context.Context, to *party.Party, c CardContent,
 		}
 		sum := sha256.Sum256(env)
 		f.Card, b.Sealed = env, hex.EncodeToString(sum[:])
-		ev = parties.Event{At: now, Kind: "link-card-sealed", Peer: to.Fingerprint.String(), Detail: to.Name}
+		ev = party.Event{At: now, Kind: "link-card-sealed", Peer: to.Fingerprint.String(), Detail: to.Name}
 	} else {
 		b.Address = address
 	}
@@ -238,7 +238,7 @@ func (s Service) ExportCard(ctx context.Context, to *party.Party, c CardContent,
 	if len(out) > MaxCardFile {
 		return nil, errors.New("the card would be larger than a card may be: share fewer stake keys")
 	}
-	if err := s.Store.Update(ctx, func(w ports.NamedWriter) error { return parties.AppendEvent(w, ev) }); err != nil {
+	if err := s.Store.Update(ctx, func(w ports.NamedWriter) error { return partylog.Append(w, ev) }); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -300,7 +300,7 @@ func (s Service) importOpen(ctx context.Context, c Card) (party.Party, error) {
 		if err := w.PutSecret(peerport.PeerAddress(out.Name), addr); err != nil {
 			return err
 		}
-		return parties.AppendEvent(w, parties.Event{At: now, Kind: "link-card-imported", Peer: out.Fingerprint.String(), Detail: out.Name})
+		return partylog.Append(w, party.Event{At: now, Kind: "link-card-imported", Peer: out.Fingerprint.String(), Detail: out.Name})
 	})
 	return out, err
 }

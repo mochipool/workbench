@@ -65,7 +65,7 @@ func (r *partyRun) node() multisig.Node {
 		_, derp := r.tailcatSettings()
 		link.Check = func(address []byte, node party.NodeKey) error { return k.Link.CheckAddress(derp, address, node) }
 	}
-	return multisig.Node{Link: link, HoldUnpadded: mail != nil && mail.HoldPadding != nil && !*mail.HoldPadding, Store: r.s.Store, Parties: k.Registry, Replay: k.Replay, Kit: k.Kit, Viewer: r.env.TxViewer, Clock: r.env.Clock,
+	return multisig.Node{Link: link, HoldUnpadded: mail != nil && mail.HoldPadding != nil && !*mail.HoldPadding, Store: r.s.Store, Parties: k.Registry, Boxes: k.Outboxes, Replay: k.Replay, Kit: k.Kit, Viewer: r.env.TxViewer, Clock: r.env.Clock,
 		Chain: multisig.Chain{Tip: r.env.Tip, Genesis: r.env.Genesis}, Offline: r.o.Mode == ModeOffline, Proofs: r.proofKit()}
 }
 
