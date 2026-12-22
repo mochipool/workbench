@@ -156,7 +156,9 @@ func (u ImportWorkspace) Run(ctx context.Context, opts ImportOptions) (*Report, 
 		req.Only = append(req.Only, Selector{Name: o})
 	}
 	req.All = len(opts.Owners) == 0
-	return u.importRepeating(ctx, req, []srcDir{{dir: "/", store: u.Source, vault: u.SourceVault, lister: u.Lister}})
+	rep, err := u.importRepeating(ctx, req, []srcDir{{dir: "/", store: u.Source, vault: u.SourceVault, lister: u.Lister}})
+	loneStakeKeys(rep)
+	return rep, err
 }
 
 // prepared is one owner after the plan phase: every check that can refuse it

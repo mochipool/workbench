@@ -102,6 +102,9 @@ func (c *Config) defaults() {
 const (
 	// maxHandshakes bounds the inbound handshakes at once, over all peers.
 	maxHandshakes = 16
+	// maxPeerHandshakes is how many of them one peer may have, so that a few that
+	// never finish cannot take them all.
+	maxPeerHandshakes = 2
 	// Each inbound handshake costs a decryption, a signature check and a store
 	// write, so a peer gets helloBurst of them and one more every helloEvery.
 	helloBurst = 6
@@ -119,6 +122,7 @@ type peer struct {
 	cancel context.CancelFunc
 	ctx    context.Context
 	tokens float64
+	hands  int // inbound handshakes that run now
 	filled time.Time
 }
 
@@ -247,6 +251,7 @@ func (l *Link) Refresh(ctx context.Context) error {
 		delete(l.peers, fp)
 		changed = true
 	}
+	rekeyed := l.listen != r.Listen
 	l.self, l.listen = r.Self, r.Listen
 	for fp, n := range next {
 		p := &peer{fp: fp, info: n, sess: domain.New(r.Self, fp, n.HasAddress, l.cfg.Timing, now), wake: make(chan struct{}, 1), tokens: helloBurst, filled: now}
@@ -264,10 +269,12 @@ func (l *Link) Refresh(ctx context.Context) error {
 	for _, c := range drop {
 		c.end("the party was revoked or its keys changed", false)
 	}
-	if slices.Equal(before, allowed) {
+	if slices.Equal(before, allowed) && !rekeyed {
 		return nil
 	}
-	if ln != nil {
+	if ln != nil && rekeyed {
+		stop() // it listens under a node key that this device no longer has
+	} else if ln != nil {
 		// Never an engine with an empty list; and one whose list could not be
 		// changed must not go on with the old one.
 		if len(allowed) == 0 {
@@ -331,7 +338,9 @@ func (l *Link) listenLoop() {
 	wait := l.cfg.Timing.BackoffBase
 	said := "" // a fault that lasts is told once: a service would fill its log
 	for l.ctx.Err() == nil {
-		allowed := l.allowed()
+		l.mu.Lock()
+		allowed, own := l.allowedLocked(), l.listen
+		l.mu.Unlock()
 		if len(allowed) == 0 {
 			select {
 			case <-l.relisten:
@@ -362,9 +371,11 @@ func (l *Link) listenLoop() {
 		l.refreshing.Lock()
 		l.mu.Lock()
 		l.ln, l.lnStop = ln, cancel
-		now := l.allowedLocked()
+		now, rekeyed := l.allowedLocked(), l.listen != own
 		l.mu.Unlock()
-		if !slices.Equal(now, allowed) { // changed while the engine started
+		if rekeyed {
+			cancel()
+		} else if !slices.Equal(now, allowed) { // changed while the engine started
 			if len(now) == 0 || ln.SetAllowed(now) != nil {
 				cancel()
 			}
@@ -426,19 +437,29 @@ func (l *Link) accept(ctx context.Context, ln Listener) error {
 		select {
 		case sem <- struct{}{}:
 		default:
+			l.handshakeEnded(p)
 			streamport.Abort(s)
 			continue
 		}
 		l.wg.Add(1)
 		go func() {
 			defer l.wg.Done()
-			defer func() { <-sem }()
+			defer func() { <-sem; l.handshakeEnded(p) }()
 			l.inbound(p, key, s)
 		}()
 	}
 }
 
-// admit is the peer that dials under key, if it may have a handshake now.
+func (l *Link) handshakeEnded(p *peer) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	p.hands--
+}
+
+// admit is the peer that dials under key, if it may have a handshake now. It takes
+// one of the peer's places: handshakeEnded gives it back.
+//
+// spec: SPO-Xpeerlink-SEC-207
 func (l *Link) admit(key party.NodeKey) *peer {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -452,10 +473,11 @@ func (l *Link) admit(key party.NodeKey) *peer {
 		now := time.Now()
 		p.tokens = min(helloBurst, p.tokens+now.Sub(p.filled).Seconds()/helloEvery.Seconds())
 		p.filled = now
-		if p.tokens < 1 {
+		if p.tokens < 1 || p.hands >= maxPeerHandshakes {
 			return nil
 		}
 		p.tokens--
+		p.hands++
 		return p
 	}
 	return nil
@@ -594,7 +616,7 @@ func (l *Link) outbound(ctx context.Context, p *peer, info peerport.RosterPeer, 
 		return bad(err)
 	}
 	s.SetDeadline(time.Now().Add(l.cfg.HandshakeTimeout))
-	if err := writeFrame(s, frameHello, env, l.cfg.HandshakeTimeout); err != nil {
+	if err := writeFrame(s, frameHello, env, l.cfg.HandshakeTimeout, l.cfg.HandshakeTimeout); err != nil {
 		return bad(fmt.Errorf("saying hello: %w", err))
 	}
 	_, answer, err := readFrame(s, onlyHello)

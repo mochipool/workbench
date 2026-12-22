@@ -451,6 +451,9 @@ func (r *partyRun) printPeersAndBacklog(ctx context.Context) {
 	if n := r.latelyExpired(ctx); n > 0 {
 		fmt.Fprintf(w, "%d item(s) you sent ran out of time in the last 7 days and were never delivered: spo outbox\n", n)
 	}
+	for _, s := range r.proofNotices(ctx) {
+		fmt.Fprintf(w, "%s.\n", s)
+	}
 	fmt.Fprintln(w, "Times are UTC.")
 }
 

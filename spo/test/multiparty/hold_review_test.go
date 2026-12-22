@@ -1,12 +1,16 @@
 package multiparty
 
 import (
+	"bytes"
 	"fmt"
 	"math"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/mochipool/workbench/spo/internal/app/multisig"
+	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -108,5 +112,52 @@ func TestReviewHoldUnderConcurrency(t *testing.T) {
 	at(h.B, h.H, handovers)
 	if got, n := notes(inbox(t, h.B)), waitingWords(t, h.B, party.TypeHoldReceipt); len(got) != 1 || n != 1 {
 		t.Errorf("bob has %q and %d receipts wait", got, n)
+	}
+}
+
+// A peer that takes nothing leaves the mail of its victim to others its room, also at
+// a real holder: the share follows from what the three operators agreed.
+//
+// spec: SPO-Xmail-INV-026
+func TestHoldShareOfEachRecipient(t *testing.T) {
+	h := newHoldWorld(t)
+	h.agree()
+	carl, bob, end := h.C.Identity.Fingerprint, h.B.Identity.Fingerprint, h.clock.Now().Add(time.Hour).Unix()
+	dora := partyrig.New(t, "dora", h.clock, h.chain.Chain)
+	both, scope := []party.Role{party.RoleCoordinator, party.RoleSigner}, party.Scope{KeyRoles: []custody.Role{custody.RoleStake}, Unscoped: true}
+	h.C.EnrollScoped(dora, "dora", both, scope)
+	h.H.EnrollScoped(dora, "dora", both, scope)
+	dora.EnrollScoped(h.H, "hank", both, scope)
+	dora.EnrollScoped(h.C, "carl", both, scope)
+	grant(t, h.C, multisig.HoldRequest{Keeper: "hank", One: "dora"})
+	grant(t, dora, multisig.HoldRequest{Keeper: "hank", One: "carl"})
+	grant(t, h.H, multisig.HoldRequest{One: "carl", Other: "dora"})
+	give := func(to *partyrig.Workspace, i int) string {
+		t.Helper()
+		x := handle(t, h.H, h.C, party.HoldCarry{For: to.Identity.Fingerprint, Until: end, Envelope: h.C.SealTo(t, to, party.Note{Text: fmt.Sprint(i)})})
+		if x.Refused {
+			t.Fatalf("%+v", x)
+		}
+		return x.Effect
+	}
+	// what the two said to the holder
+	terms := func(from *partyrig.Workspace, may ...party.Fingerprint) {
+		t.Helper()
+		slices.SortFunc(may, func(a, b party.Fingerprint) int { return bytes.Compare(a[:], b[:]) })
+		if x := handle(t, h.H, from, party.HoldTerms{Serial: 1 << 40, May: may}); x.Refused {
+			t.Fatalf("%+v", x)
+		}
+	}
+	terms(h.C, bob, dora.Identity.Fingerprint)
+	terms(dora, carl)
+	for i := range mail.MaxHeldPerSender {
+		if e := give(h.B, i); (e == "holding") != (i < mail.MaxHeldPerSender/2) {
+			t.Fatalf("item %d for bob: %s", i, e)
+		}
+	}
+	for i := range mail.MaxHeldPerSender / 2 {
+		if e := give(dora, i); e != "holding" {
+			t.Fatalf("item %d for dora: %s", i, e)
+		}
 	}
 }

@@ -2,6 +2,7 @@ package party
 
 import (
 	"bytes"
+	"encoding/binary"
 	"time"
 )
 
@@ -99,4 +100,63 @@ func checkHeld(fp Fingerprint, env []byte) error {
 		return bad("a held envelope of %d bytes, want 1 to %d", len(env), MaxHeldEnvelopeBytes)
 	}
 	return nil
+}
+
+// heldClasses are the lengths that the content of a HoldPadded has: an envelope
+// given to a holder is as long as the smallest class it fits in, and says no more
+// about what is inside. The last one leaves room for the envelope around it.
+var heldClasses = [...]int{8 << 10, 32 << 10, 128 << 10, MaxHeldEnvelopeBytes - 1<<10}
+
+// MaxPaddedEnvelopeBytes is the largest envelope that fits in a HoldPadded.
+const MaxPaddedEnvelopeBytes = MaxHeldEnvelopeBytes - 1<<10 - 4
+
+// HoldPadded is the sender's own envelope for the recipient, filled up to a size
+// class and sealed to the recipient once more, so that the holder that carries it
+// can neither see nor take off the filling. It says nothing by itself: the recipient
+// takes the envelope out and judges only that. [content].
+type HoldPadded struct{ Envelope []byte }
+
+func (HoldPadded) Type() Type { return TypeHoldPadded }
+func (m HoldPadded) Validate() error {
+	if len(m.Envelope) == 0 || len(m.Envelope) > MaxPaddedEnvelopeBytes {
+		return bad("a padded envelope of %d bytes, want 1 to %d", len(m.Envelope), MaxPaddedEnvelopeBytes)
+	}
+	return nil
+}
+
+// Content is the length of the envelope, the envelope and zeros up to the class.
+func (m HoldPadded) Content() ([]byte, error) {
+	if err := m.Validate(); err != nil {
+		return nil, err
+	}
+	for _, c := range heldClasses {
+		if 4+len(m.Envelope) <= c {
+			b := make([]byte, c)
+			binary.BigEndian.PutUint32(b, uint32(len(m.Envelope)))
+			copy(b[4:], m.Envelope)
+			return b, nil
+		}
+	}
+	return nil, bad("an envelope that fits no size class")
+}
+
+// UnpadHeld takes the envelope out of a Content. Only what Content makes is taken:
+// the smallest class, and zeros after the envelope.
+func UnpadHeld(b []byte) (HoldPadded, error) {
+	if len(b) < 4 {
+		return HoldPadded{}, bad("no padded envelope")
+	}
+	n := binary.BigEndian.Uint32(b)
+	if uint64(n) > uint64(len(b)-4) {
+		return HoldPadded{}, bad("a padded envelope longer than its content")
+	}
+	m := HoldPadded{Envelope: b[4 : 4+n]}
+	want, err := m.Content()
+	if err != nil {
+		return HoldPadded{}, err
+	}
+	if !bytes.Equal(b, want) {
+		return HoldPadded{}, bad("a padded envelope in another form")
+	}
+	return m, nil
 }
