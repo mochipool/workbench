@@ -2,7 +2,7 @@
 
 `spo` is one binary built as a hexagon (ports and adapters) around six bounded contexts. This page names the contexts, what each owns, the ports between them, and how a test holds the shape. The reasons are in [ADR 0002](./adr/0002-architecture-and-dependencies.md) and [ADR 0016](./adr/0016-one-binary-peer-mail.md); how the rest of the repository is assembled is in [Architecture](./architecture.md).
 
-The module builds two programs and no third: `spo`, the operator's binary, and `spo-node-keys`, which runs on a block producer and is the only code that writes a plain KES or VRF key.
+The module builds one program. On a block producer the same file runs as `spo node-keys`, the start-up helper, which is the only code that writes a plain KES or VRF key. It is a composition root of its own beside the command tree: `main` runs it before anything else when it is the first argument, it imports nothing that opens a workspace, and the command tree cannot import it ([ADR 0011](./adr/0011-key-custody-and-unlock.md#amendment-one-binary)).
 
 ## The layers
 
@@ -64,9 +64,10 @@ The rules are tests on the import graph and the source, so a change that breaks 
 | What carries envelopes cannot open them | `TestTransportPackagesReachNothingThatCouldOpenAnEnvelope` |
 | Mail and the peer link import a listed set of packages; held mail passes one place | `TestMailImports`, `TestPeerLinkImports`, `TestHeldMailGoesThroughOnePlace` |
 | The TUI reaches the workspace by commands only | `TestTUIIsDrivenThroughTheCommandTreeOnly`, `TestTheTUIReachesTheWorkspaceByCommandsOnly` |
-| The release binary cannot write a secret in clear | `TestReleaseBinaryHasNoPlainStore`, `TestUpstreamReaderNeverWrites`, `TestOnlyTheStartUpHelperImportsThePlaintextWriter` |
+| The command tree cannot write a secret in clear | `TestReleaseBinaryHasNoPlainStore`, `TestUpstreamReaderNeverWrites`, `TestOnlyTheStartUpHelperImportsThePlaintextWriter` |
 | Only the composition root knows where the state is | `TestOnlyTheWiringKnowsWhereTheStateIs`, `TestNoInnerLayerNamesALocation` |
-| Two programs, not three | `TestTheModuleHasExactlyTwoCommands` |
+| One program | `TestTheModuleHasExactlyOneCommand` |
+| The start-up helper runs first, alone, and cannot open a workspace | `TestMainGivesTheProcessToTheHelperFirst`, `TestStartUpHelperCannotOpenAWorkspace` |
 | End-to-end test packages cannot dial a live host | `TestEveryEndToEndTestPackageIsGuardedAgainstTheNetwork` |
 
 ## The three ways to run it

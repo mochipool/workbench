@@ -202,6 +202,7 @@ Use cases: `GenerateVotingKey(name, method, mnemonic?)`, `BuildCatalystRegistrat
 * A remote or multi-party signer can sign the registration with the stake key while a different party holds the voting keys, since only voting public keys are inputs.
 * QR code: use a stronger PIN or a passphrase, and never save the PNG next to the key without a warning.
 * Port deviation (SPO-09a-OUT-007, SPO-09a-SEC-002, SPO-09a-PRE-010): upstream writes the PNG and also draws the code in the terminal. The Go build writes **no PNG** (a PNG protected by four digits is a key at rest that 10,000 guesses open): `catalyst key qrcode` draws the code on a terminal only, refuses a pipe, states the 10,000-guess risk first, asks for confirmation, records the display in the audit log, and draws on the alternate screen, which it clears when the operator presses Enter (SPO-Xcustody-IF-004, SPO-Xcustody-PRE-005, SPO-Xcustody-OUT-004). The terminal image is key-equivalent and can still be held by a terminal log, a recording or a shared screen. The TUI wipes a command's output when its run view is left.
+* Port of `query`: `spo catalyst status` asks the same two requests; the host is the operator's setting, the HTTP status is checked and the answer is bounded and validated ([Xcatalyst](../../extensions/Xcatalyst.md)).
 * Make the account, role and index (`1694H/1815H/<acct>H/0/<idx>`) parameters instead of constants.
 
 ## Open questions

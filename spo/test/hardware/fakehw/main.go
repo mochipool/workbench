@@ -280,6 +280,10 @@ func keyGen(f flags, cold bool) {
 	vkType, vkDesc, hwsType := "PaymentVerificationKeyShelley_ed25519", "Payment Verification Key", "PaymentHWSigningFileShelley_ed25519"
 	if !cold {
 		vkFile = f.one("--verification-key-file")
+		// as cardano-hw-cli, which reads the kind of key from its path
+		if seg := strings.Split(path, "/"); len(seg) == 5 && seg[3] == "2" {
+			vkType, vkDesc, hwsType = "StakeVerificationKeyShelley_ed25519", "Stake Verification Key", "StakeHWSigningFileShelley_ed25519"
+		}
 	} else {
 		vkFile, vkType, vkDesc, hwsType = f.one("--cold-verification-key-file"), "StakePoolVerificationKey_ed25519", "Stake Pool Operator Verification Key", "StakePoolHWSigningFileShelley_ed25519"
 	}

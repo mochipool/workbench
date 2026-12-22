@@ -115,6 +115,7 @@ func NewVault(ref ports.BackendRef, o VaultOptions) (*Vault, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.redirect = " (a Vault standby that cannot pass a request on to the active node answers so: use the address of the active node or of a load balancer)"
 	return &Vault{ref: ref, c: c, mount: mount, name: name, o: o}, nil
 }
 
@@ -170,8 +171,11 @@ func (v *Vault) checkToken(ctx context.Context, tok *secret.Buffer) error {
 	if err != nil {
 		return err
 	}
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return fmt.Errorf("%w: Vault does not accept the token (status %d): it expired, was revoked, is another server's, or no policy of it allows read on auth/token/lookup-self", ports.ErrBackendCredential, status)
+	}
 	if status != http.StatusOK {
-		return vaultStatusErr(status, false)
+		return vaultStatusErr(status, "read on auth/token/lookup-self", false)
 	}
 	ttl, root, err := parseVaultLookup(body)
 	if err != nil {
@@ -282,7 +286,7 @@ func (v *Vault) jwtLogin(ctx context.Context) (*secret.Buffer, error) {
 		if status == http.StatusBadRequest || status == http.StatusForbidden || status == http.StatusUnauthorized {
 			return nil, fmt.Errorf("%w: the JWT login was refused (status %d)", ports.ErrBackendCredential, status)
 		}
-		return nil, vaultStatusErr(status, false)
+		return nil, vaultStatusErr(status, "update on auth/"+v.o.JWTMount+"/login", false)
 	}
 	return parseVaultLogin(resp)
 }
@@ -320,7 +324,7 @@ func (v *Vault) checkKey(ctx context.Context) error {
 		return err
 	}
 	if status != http.StatusOK {
-		return vaultStatusErr(status, false)
+		return vaultStatusErr(status, "read on "+v.mount+"/keys/"+v.name, false)
 	}
 	kt, derived, err := parseVaultKey(body)
 	if err != nil {
@@ -375,7 +379,7 @@ func (v *Vault) Wrap(ctx context.Context, b *secret.Buffer, wc ports.WrapContext
 		return nil, err
 	}
 	if status != http.StatusOK {
-		return nil, vaultStatusErr(status, false)
+		return nil, vaultStatusErr(status, "update on "+v.mount+"/encrypt/"+v.name, false)
 	}
 	return parseVaultEncrypt(resp)
 }
@@ -411,23 +415,27 @@ func (v *Vault) Unwrap(ctx context.Context, blob []byte, wc ports.WrapContext) (
 	}
 	defer wipe(resp)
 	if status != http.StatusOK {
-		return nil, vaultStatusErr(status, true)
+		return nil, vaultStatusErr(status, "update on "+v.mount+"/decrypt/"+v.name, true)
 	}
 	return parseVaultDecrypt(resp)
 }
 
-// vaultStatusErr maps a status that is not 200. A 400 of a decrypt is the
-// refusal of a wrong context or a changed ciphertext.
-func vaultStatusErr(status int, decrypt bool) error {
+// vaultStatusErr maps a status that is not 200. right is the capability and path
+// the call needs, which a policy grants. A 400 of a decrypt is the refusal of a
+// wrong context, a changed ciphertext or a key version that is no longer
+// allowed; Vault answers 503 when it is sealed or knows no active node.
+func vaultStatusErr(status int, right string, decrypt bool) error {
 	switch {
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return fmt.Errorf("%w: Vault refused the token (status %d)", ports.ErrBackendCredential, status)
+		return fmt.Errorf("%w: Vault answered the token's lookup and refused the call after it (status %d): no policy of the token allows %s, or the token ended or has no uses left", ports.ErrBackendCredential, status, right)
 	case status == http.StatusNotFound:
 		return fmt.Errorf("%w: Vault has no such Transit key or mount (status 404)", ports.ErrBackendConfig)
 	case status == http.StatusBadRequest && decrypt:
-		return fmt.Errorf("%w: Vault refused to decrypt (status 400)", ports.ErrBackendRefused)
+		return fmt.Errorf("%w: Vault refused to decrypt (status 400): the slot is not this key's, or the Transit key's min_decryption_version is above the version that wrapped it", ports.ErrBackendRefused)
 	case status == http.StatusBadRequest:
 		return fmt.Errorf("%w: Vault refused the request (status 400)", ports.ErrBackendConfig)
+	case status == http.StatusServiceUnavailable:
+		return fmt.Errorf("%w: Vault is sealed or has no active node (status 503)", ports.ErrBackendUnavailable)
 	case status == http.StatusTooManyRequests || status >= 500:
 		return fmt.Errorf("%w: Vault answered status %d", ports.ErrBackendUnavailable, status)
 	}
