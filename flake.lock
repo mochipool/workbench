@@ -2832,17 +2832,17 @@
     },
     "nixpkgs-go": {
       "locked": {
-        "lastModified": 1797460341,
-        "narHash": "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=",
+        "lastModified": 1797967465,
+        "narHash": "sha256-5JbjDYhzsXMNnR4rQgvSiAfhsCJAZTaVhDApctB1PXc=",
         "owner": "nixos",
         "repo": "nixpkgs",
-        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
+        "rev": "f252d7632ac559a171be4eb64e0c6a3d1e6d8032",
         "type": "github"
       },
       "original": {
         "owner": "nixos",
-        "ref": "nixos-unstable",
         "repo": "nixpkgs",
+        "rev": "f252d7632ac559a171be4eb64e0c6a3d1e6d8032",
         "type": "github"
       }
     },

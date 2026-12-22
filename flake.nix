@@ -24,7 +24,12 @@
     # Go toolchain for `spo` only. Its tailcat dependency needs Go 1.27.4 or
     # later, which the release set's nixpkgs pin above predates. Locked separately so that
     # moving it never moves the Cardano toolchain (ADR 0002).
-    nixpkgs-go.url = "github:nixos/nixpkgs?ref=nixos-unstable";
+    #
+    # A commit of staging-next, named by its hash: on 2026-12-22 it is the only
+    # place in nixpkgs with Go 1.27.5, which fixes six advisories of the standard
+    # library that govulncheck reports for `spo`, and the binary cache has that Go
+    # for the three systems. Back to `?ref=nixos-unstable` once that has it.
+    nixpkgs-go.url = "github:nixos/nixpkgs/f252d7632ac559a171be4eb64e0c6a3d1e6d8032";
     cardano-node = {
       url = "github:IntersectMBO/cardano-node?ref=11.1.3";
       flake = true;

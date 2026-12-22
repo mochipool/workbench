@@ -71,7 +71,7 @@ The e2e test drives the real pinned scripts and cardano-cli in offline mode on p
 * **Time.** Key derivation at the released cost (64 MiB and 3 passes at least) was nearly all of the running time. A test package that opens workspaces imports `spo/test/cheapkdf` (inside `sqlitestore`: `test/cheapkdf/floor`), which lowers the cost of new slots **and** the floor of that test binary. No program can link it (`internal/archtest`, `TestTheBuiltProgramRefusesACheapWorkspace`). A test about the cost, or one that hands its workspace to the real program, calls `cheapkdf.Production(t)` first and creates its own workspace.
 * `GOOS=darwin` builds and vets only here; the macOS job of `go.yml` runs the tests. `internal/adapters/nodefiles/nodefiles_test.go` does not compile there (`nodefiles.ErrRoot` is linux only).
 * A Nix build needs `git add -N` (or a jj snapshot) for new files, and a new `vendorHash` in `tools/spo.nix` after any change to `go.mod` or `go.sum` ([the command](../how-to/run-nix-checks-in-a-container.md#after-a-change-to-the-go-dependencies)).
-* The `nixpkgs-go` entry of `flake.lock` (Go 1.27.4) is built and checked by Nix. [What ran under Nix](#what-ran-under-nix) says what did not.
+* The `nixpkgs-go` entry of `flake.lock` (Go 1.27.5, a commit of nixpkgs `staging-next`; [owner-decisions.md](./owner-decisions.md) says why) is built and checked by Nix. [What ran under Nix](#what-ran-under-nix) says what did not.
 
 ### What ran under Nix
 

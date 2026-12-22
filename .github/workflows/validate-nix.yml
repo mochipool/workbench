@@ -100,9 +100,9 @@ jobs:
             --command sh -c 'cardano-hw-cli version && cardano-signer version && trezorctl --version'
 
       # Needs the vulnerability database, so it cannot be a sandboxed check. It is
-      # the last step: an advisory against the Go release that nixpkgs-go pins
-      # fails it until nixpkgs has the next release, and the steps above should
-      # still say what they find meanwhile.
+      # the last step: a new advisory against the Go release that nixpkgs-go pins
+      # fails it until the pin is moved, and the steps above should still say what
+      # they find meanwhile.
       - name: govulncheck (spo)
         if: matrix.system == 'x86_64-linux'
         working-directory: spo
