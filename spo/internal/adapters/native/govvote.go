@@ -1,13 +1,11 @@
 package native
 
 import (
-	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 
 	"github.com/blinklabs-io/gouroboros/cbor"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
@@ -200,84 +198,41 @@ func decodeVote(raw []byte) (governance.Vote, error) {
 //
 // spec: SPO-24b-IF-005, SPO-24b-PRE-005, SPO-24b-OUT-001
 func encodeVotingProcedures(votes []txbuild.VoteAttachment) ([]byte, error) {
-	type entry struct {
-		id   [33 + 4]byte // tx id, index (4 bytes) for ordering
-		idb  []byte
-		proc []byte
-	}
-	type voterEntry struct {
-		raw     []byte
-		group   int
-		script  bool
-		hash    []byte
-		entries []entry
-	}
-	var voters []*voterEntry
+	voters := map[common.Voter]map[common.GovActionId]common.VotingProcedure{}
 	for _, va := range votes {
-		it, err := gparseAll(va.CBOR)
-		if err != nil || it.major != 5 {
-			return nil, errors.New("a vote has no voting-procedure encoding")
+		var file common.VotingProcedures
+		if err := file.UnmarshalCBOR(va.CBOR); err != nil {
+			return nil, fmt.Errorf("a vote has no voting-procedure encoding: %w", err)
 		}
-		for i, voter := range it.keys {
-			if voter.major != 4 || len(voter.arr) != 2 {
-				return nil, errors.New("a voter is not [type, hash]")
+		// What is merged is what was read, so it must be all the file says.
+		again, err := encodeLedger(file)
+		if err != nil {
+			return nil, err
+		}
+		if err := sameBytes(va.CBOR, again); err != nil {
+			return nil, fmt.Errorf("a vote is %w", err)
+		}
+		for voter, actions := range file {
+			if voters[*voter] == nil {
+				voters[*voter] = map[common.GovActionId]common.VotingProcedure{}
 			}
-			t := voter.arr[0].u
-			ve := &voterEntry{raw: voter.raw, group: int(t) / 2, script: t%2 == 1, hash: voter.arr[1].b}
-			if t == 4 {
-				ve.group, ve.script = 2, false
-			}
-			var found *voterEntry
-			for _, x := range voters {
-				if bytes.Equal(x.raw, ve.raw) {
-					found = x
+			for id, p := range actions {
+				if _, twice := voters[*voter][*id]; twice {
+					return nil, fmt.Errorf("the voter votes twice on the action %x#%d", id.TransactionId, id.GovActionIdx)
 				}
-			}
-			if found == nil {
-				voters = append(voters, ve)
-				found = ve
-			}
-			inner := it.vals[i]
-			for j, id := range inner.keys {
-				if id.major != 4 || len(id.arr) != 2 || id.arr[0].major != 2 || len(id.arr[0].b) != 32 {
-					return nil, errors.New("an action id is not [tx id, index]")
-				}
-				var e entry
-				copy(e.id[:32], id.arr[0].b)
-				ix := id.arr[1].u
-				e.id[33], e.id[34], e.id[35], e.id[36] = byte(ix>>24), byte(ix>>16), byte(ix>>8), byte(ix)
-				e.idb, e.proc = id.raw, inner.vals[j].raw
-				for _, other := range found.entries {
-					if other.id == e.id {
-						return nil, fmt.Errorf("the voter votes twice on the action %x#%d", id.arr[0].b, ix)
-					}
-				}
-				found.entries = append(found.entries, e)
+				voters[*voter][*id] = p
 			}
 		}
 	}
-	sort.SliceStable(voters, func(i, j int) bool {
-		a, b := voters[i], voters[j]
-		if a.group != b.group {
-			return a.group < b.group
+	all := common.VotingProcedures{}
+	for voter, actions := range voters {
+		m := map[*common.GovActionId]common.VotingProcedure{}
+		for id, p := range actions {
+			m[&id] = p
 		}
-		if a.script != b.script {
-			return a.script
-		}
-		return bytes.Compare(a.hash, b.hash) < 0
-	})
-	var out []byte
-	out = cborMap(out, len(voters))
-	for _, v := range voters {
-		sort.SliceStable(v.entries, func(i, j int) bool { return bytes.Compare(v.entries[i].id[:], v.entries[j].id[:]) < 0 })
-		out = append(out, v.raw...)
-		out = cborMap(out, len(v.entries))
-		for _, e := range v.entries {
-			out = append(out, e.idb...)
-			out = append(out, e.proc...)
-		}
+		all[&voter] = m
 	}
-	return out, nil
+	return encodeLedger(all)
 }
 
 var _ = chain.TxID{}

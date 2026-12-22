@@ -41,14 +41,17 @@ func definite(raw []byte) ([]byte, error) {
 		return nil, err
 	}
 	if len(rest) != 0 {
-		return nil, errGCBOR
+		return nil, errCBOR
 	}
 	return out, nil
 }
 
+// ledgerMaxDepth is more than any certificate, vote, action or body field nests.
+const ledgerMaxDepth = 16
+
 func definiteItem(out, in []byte, depth int) ([]byte, []byte, error) {
-	if len(in) == 0 || depth > gcborMaxDepth {
-		return nil, nil, errGCBOR
+	if len(in) == 0 || depth > ledgerMaxDepth {
+		return nil, nil, errCBOR
 	}
 	var err error
 	if in[0] == 0x9f || in[0] == 0xbf {
@@ -64,7 +67,7 @@ func definiteItem(out, in []byte, depth int) ([]byte, []byte, error) {
 		}
 		if major == 5 {
 			if n%2 != 0 {
-				return nil, nil, errGCBOR
+				return nil, nil, errCBOR
 			}
 			n /= 2
 		}
@@ -79,12 +82,12 @@ func definiteItem(out, in []byte, depth int) ([]byte, []byte, error) {
 	switch major {
 	case 2, 3:
 		if arg > uint64(len(in)) {
-			return nil, nil, errGCBOR
+			return nil, nil, errCBOR
 		}
 		return append(out, in[:arg]...), in[arg:], nil
 	case 4, 5:
 		if arg > uint64(len(in)) {
-			return nil, nil, errGCBOR
+			return nil, nil, errCBOR
 		}
 		if n = arg; major == 5 {
 			n = 2 * arg
