@@ -813,7 +813,8 @@ refused for a reason that depends on what this machine holds (no such key, out
 of scope, no input of it) is listed here and never sent to the coordinator.
 --noise shows the small ring of refusals that failed before the signature step:
 anyone who can reach this machine can make those, and they are never mixed with
-the events above.`,
+the events above. What an enrolled party causes has a small share of the log, and
+never takes the place of an entry of yours; (xN) means that the same came N times.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return a.party(cmd, nil, nil, func(ctx context.Context, r *partyRun) error {

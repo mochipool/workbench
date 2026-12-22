@@ -13,7 +13,6 @@ import (
 // each a security event, so that enough of them push the operator's own history
 // out of the audit log, which SPO-Xparty-INV-023 rules out for refused ones.
 func TestReviewAcceptedMessagesDoNotFloodTheAuditLog(t *testing.T) {
-	t.Skip("review finding S4: accepted envelopes of one sender are not coalesced in the audit log; see docs/development/security-review-2026-12.md")
 	s := newScene(t, sceneOpt{})
 	w, bob, now := walletprooftest.NewWallet(1), s.fp("bob"), s.clock.Now().Unix()
 	b := w.BindingStatement(bob, now, now+86400*30, false)
