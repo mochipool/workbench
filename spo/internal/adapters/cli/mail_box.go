@@ -205,6 +205,7 @@ func (a *app) inboxList(unread *bool) func(*cobra.Command, []string) error {
 				}
 			}
 			n := 0
+			finish, pending := r.finishSteps(ctx), r.waitingRequests(ctx)
 			for _, e := range entries {
 				if *unread && e.Read {
 					continue
@@ -212,7 +213,7 @@ func (a *app) inboxList(unread *bool) func(*cobra.Command, []string) error {
 				if n++; n == 1 {
 					fmt.Fprintln(w, "Arrived:")
 				}
-				mark, what := "*", safePlain(e.Detail)
+				mark, what := "*", arrived(e, pending)
 				if e.Read {
 					mark = " "
 				}
@@ -220,6 +221,9 @@ func (a *app) inboxList(unread *bool) func(*cobra.Command, []string) error {
 					what = preview(e.Text)
 				}
 				fmt.Fprintf(w, "%s %.4x  %s  %s from %s: %s\n", mark, e.ID[:], mail.Clock(e.ReceivedAt), typeText(e.Type), peerName(names, e.From), what)
+				if step := finish[e.From]; step != "" && e.Type == party.TypeSigningResponse {
+					fmt.Fprintf(w, "    %s\n", step)
+				}
 			}
 			switch {
 			case n > 0:
@@ -273,8 +277,14 @@ func (r *partyRun) waitingForYou(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	key := "--key WALLET"
+	if len(asks) > 0 {
+		if args := r.proveArgs(ctx); len(args) > 0 {
+			key = strings.ReplaceAll(strings.Join(args, " "), "=", " ")
+		}
+	}
 	for _, q := range asks {
-		out = append(out, fmt.Sprintf("%s asks you to prove your wallet, until %s: spo party prove %s --key WALLET", q.Name, mail.Clock(time.Unix(q.Challenge.Until, 0)), q.Name))
+		out = append(out, fmt.Sprintf("%s asks you to prove your wallet, until %s: spo party prove %s %s", q.Name, mail.Clock(time.Unix(q.Challenge.Until, 0)), q.Name, key))
 	}
 	offers, err := node.ProofOffers(ctx)
 	if err != nil {
@@ -305,12 +315,8 @@ whose key signed it. "Sent" is what the sender's clock said.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error {
-				var e mail.Entry
-				if err := r.s.Store.Update(ctx, func(w ports.NamedWriter) error {
-					var err error
-					e, err = appmail.MarkRead(w, idArg(args[0]), !keep)
-					return err
-				}); err != nil {
+				e, err := appmail.Inbox{Store: r.s.Store}.MarkRead(ctx, idArg(args[0]), !keep)
+				if err != nil {
 					return err
 				}
 				names, err := r.peerNames(ctx)
@@ -324,7 +330,11 @@ whose key signed it. "Sent" is what the sender's clock said.`,
 					fmt.Fprintf(w, "Answer with: spo message %s TEXT\n", peerName(names, e.From))
 					return nil
 				}
-				fmt.Fprintf(w, "  %s\nWhat waits for your decision: spo inbox\n", safePlain(e.Detail))
+				fmt.Fprintf(w, "  %s\n", safePlain(e.Detail))
+				if step := r.finishSteps(ctx)[e.From]; step != "" && e.Type == party.TypeSigningResponse {
+					fmt.Fprintf(w, "  %s\n", step)
+				}
+				fmt.Fprintln(w, "What waits for your decision: spo inbox")
 				return nil
 			})
 		},
@@ -346,14 +356,15 @@ came (spo party events).`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error {
-				if err := r.s.Store.Update(ctx, func(w ports.NamedWriter) error {
-					for _, id := range args {
-						if _, err := appmail.Delete(w, idArg(id)); err != nil {
-							return fmt.Errorf("%s: %w", safeText(id), err)
-						}
-					}
-					return nil
-				}); err != nil {
+				ids := make([]string, len(args))
+				for i, id := range args {
+					ids[i] = idArg(id)
+				}
+				bad, err := appmail.Inbox{Store: r.s.Store}.Delete(ctx, ids)
+				if bad >= 0 {
+					err = fmt.Errorf("%s: %w", safeText(args[bad]), err)
+				}
+				if err != nil {
 					return fmt.Errorf("%w; nothing was removed", err)
 				}
 				fmt.Fprintf(a.d.Out, "Removed %d message(s).\n", len(args))

@@ -2,7 +2,7 @@
 
 `spo` is one binary built as a hexagon (ports and adapters) around six bounded contexts. This page names the contexts, what each owns, the ports between them, and how a test holds the shape. The reasons are in [ADR 0002](./adr/0002-architecture-and-dependencies.md) and [ADR 0016](./adr/0016-one-binary-peer-mail.md); how the rest of the repository is assembled is in [Architecture](./architecture.md).
 
-The module builds two programs and no third: `spo`, the operator's binary, and `spo-node-keys`, which runs on a block producer and is the only code that writes a plain KES or VRF key.
+The module builds one program. On a block producer the same file runs as `spo node-keys`, the start-up helper, which is the only code that writes a plain KES or VRF key. It is a composition root of its own beside the command tree: `main` runs it before anything else when it is the first argument, it imports nothing that opens a workspace, and the command tree cannot import it ([ADR 0011](./adr/0011-key-custody-and-unlock.md#amendment-one-binary)).
 
 ## The layers
 
@@ -29,8 +29,8 @@ Imports point inward: `domain` imports only `domain`; `ports` imports `domain` a
 | **Custody**: who may use which key, and how the store unlocks | Workspace (unlock slots and policy), Key (reference, role, history) | `domain/custody`, `domain/unlock`, `domain/identity`, `domain/layout`, `domain/checkpoint`, `domain/wsstate`; `app/keyring`, `app/registry`, `app/workspace`, `app/workstate`, `app/backupsink`, `app/checkpointkey`, `app/layoutexport`, `app/layoutread`, `app/nodekeys` | `Store`, `Vault`, `Signer`, `FactorSource`, `KeyWrapBackend`, `ObjectWriter`/`ObjectReader`, `stateport` | `sqlitestore`, `fido2cli`, `vaultkms`, `objstore`, `objstate`, `objlease`, `layoutdir`, `upstreamdir` (read only), `exportdir` |
 | **Pool operations**: what an operator wants to do on chain | Pool (and its registration Collection), StakeAccount, Wallet, GovernanceAction, the transaction plan | `domain/pool`, `domain/stake`, `domain/governance`, `domain/txbuild`, `domain/assets`, `domain/poll`, `domain/catalyst`; `app/poolops`, `app/stake`, `app/wallet`, `app/governance`, `app/assets`, `app/txflow`, `app/txsettle` | `TxBodyBuilder`, `TxAssembler`, `FeeEstimator`, `PoolCertificateBuilder`, `TxQueue`, the key generators | `native` (ledger and keys), `hwcli`, `gpg`, `qrcode` |
 | **Chain access**: an anti-corruption layer with no aggregate | none; values are three-valued readings (a value, none, unknown) | `domain/chain`; `app/query`, `app/txconfirm`, `app/airgap` | `ProtocolParametersReader`, `UtxoReader`, `TipReader`, `PoolStateReader`, `TxSubmitter`, `TxStatusReader` | `koios`, `ogmios` (Demeter is a preset of it), `native/n2c` (the node socket), `offline`, `transferfile`, `genesisfile` |
-| **Collaboration**: who the peers are, what each may ask, where each request stands | PartyRegistry (Party, Scope), the signing collection (request, response), Rotation, wallet proof | `domain/party`, `domain/walletproof`, `domain/peerproof`, `domain/nativescript`; `app/parties`, `app/multisig`, `app/proofsign`, `app/ownproof`, `app/handles` | `PartyRegistry`, `EnvelopeSealer`/`EnvelopeOpener`, `ApprovalGate`, `ReplayLog`, `ProofSigner`, `HandleDirectory` | `partystore`, `envelope`, `filebag`, `adahandle` |
-| **Mail**: getting a sealed envelope to a peer; knows nothing of what it means | Outbox item, Inbox entry, HoldGrant and HeldItem | `domain/mail`; `app/mail`, `app/session`, `app/multisig/hold.go` | `EnvelopeSender`, `EnvelopeReceiver`, `EnvelopeAcker`, `peerport` | the outbox and records live in the workspace store |
+| **Collaboration**: who the peers are, what each may ask, where each request stands | PartyRegistry (Party, Scope), the signing collection (request, response), Rotation, wallet proof | `domain/party`, `domain/walletproof`, `domain/peerproof`, `domain/nativescript`; `app/parties`, `app/multisig` (coordinator and signer), `app/freshproof`, `app/idrotation`, `app/proofsign`, `app/ownproof`, `app/handles` | `PartyRegistry`, `EnvelopeSealer`/`EnvelopeOpener`, `ApprovalGate`, `ReplayLog`, `ProofSigner`, `HandleDirectory` | `partystore`, `envelope`, `filebag`, `adahandle` |
+| **Mail**: getting a sealed envelope to a peer; knows nothing of what it means | Outbox (OutItem), Inbox entry, HoldBook (HoldGrant) and HeldItem | `domain/mail`; `app/mail`, `app/holding`, `app/session` | `mailport`, `EnvelopeSender`, `EnvelopeReceiver`, `EnvelopeAcker`, `peerport` | `mailstore` (the outbox as a record of the workspace store) |
 | **Peer link**: one live connection to a peer | Session | `domain/peerlink`; `app/peerlink` | `peerport`, `streamport` | `peerlink` (the protocol), `tailcat/peertunnel` and `tailcat/stream` (the only code that sees the tunnel library) |
 
 Contexts talk through ports. The path of a message:
@@ -64,9 +64,10 @@ The rules are tests on the import graph and the source, so a change that breaks 
 | What carries envelopes cannot open them | `TestTransportPackagesReachNothingThatCouldOpenAnEnvelope` |
 | Mail and the peer link import a listed set of packages; held mail passes one place | `TestMailImports`, `TestPeerLinkImports`, `TestHeldMailGoesThroughOnePlace` |
 | The TUI reaches the workspace by commands only | `TestTUIIsDrivenThroughTheCommandTreeOnly`, `TestTheTUIReachesTheWorkspaceByCommandsOnly` |
-| The release binary cannot write a secret in clear | `TestReleaseBinaryHasNoPlainStore`, `TestUpstreamReaderNeverWrites`, `TestOnlyTheStartUpHelperImportsThePlaintextWriter` |
+| The command tree cannot write a secret in clear | `TestReleaseBinaryHasNoPlainStore`, `TestUpstreamReaderNeverWrites`, `TestOnlyTheStartUpHelperImportsThePlaintextWriter` |
 | Only the composition root knows where the state is | `TestOnlyTheWiringKnowsWhereTheStateIs`, `TestNoInnerLayerNamesALocation` |
-| Two programs, not three | `TestTheModuleHasExactlyTwoCommands` |
+| One program | `TestTheModuleHasExactlyOneCommand` |
+| The start-up helper runs first, alone, and cannot open a workspace | `TestMainGivesTheProcessToTheHelperFirst`, `TestStartUpHelperCannotOpenAWorkspace` |
 | End-to-end test packages cannot dial a live host | `TestEveryEndToEndTestPackageIsGuardedAgainstTheNetwork` |
 
 ## The three ways to run it

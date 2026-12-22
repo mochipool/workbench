@@ -46,7 +46,7 @@ func (f *File) RewardAccount(_ context.Context, addr chain.StakeAddress) (chain.
 	}
 	e, ok := entries[string(addr)]
 	if !ok || len(e.Rewards) == 0 || string(e.Rewards) == "null" {
-		return chain.Unknown[chain.RewardAccount]("the stake address is not in the offline transfer file; include it on the online machine first (`01_workOffline.sh add`)"), nil
+		return chain.Unknown[chain.RewardAccount]("the stake address is not in the offline transfer file; include it on the online machine first (spo offline add NAME.staking)"), nil
 	}
 	var rows []map[string]json.RawMessage
 	if err := json.Unmarshal(e.Rewards, &rows); err != nil {
@@ -227,5 +227,5 @@ func (f *File) DRepState(_ context.Context, id chain.DRepID) (chain.Reading[chai
 		}
 		return chain.Value(chain.DRepState{ID: id, Deposit: chain.Lovelace(detail.Deposit.v)}), nil
 	}
-	return chain.Unknown[chain.DRepState]("the DRep is not in the offline transfer file; include it on the online machine first (`01_workOffline.sh add-drep`)"), nil
+	return chain.Unknown[chain.DRepState]("the DRep is not in the offline transfer file; include it on the online machine first (spo offline add-drep NAME DREP-ID)"), nil
 }

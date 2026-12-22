@@ -36,6 +36,13 @@ type StateOps struct {
 	// second result is the location as spo.toml keeps it, "" for the directory
 	// dir itself.
 	Parse func(location, dir string) (StatePlace, string, error)
+	// RemoveRetired deletes the sealed copies that a move set aside beside the
+	// workspace file named, when they are the given workspace in exactly the given
+	// state. It returns the names of the other copies that were set aside there.
+	RemoveRetired func(file, workspace string, h Head) (older []string, err error)
+	// Step, when set, is called between the steps of a move: a test ends the
+	// process there.
+	Step func(name string)
 }
 
 // StateRequest is how a command wants the state.
@@ -175,10 +182,12 @@ var stateAccessTable = func() map[string]string {
 			"version", "toolchain check", "help", "completion bash", "completion fish", "completion powershell", "completion zsh",
 			"tui",                                                                  // each command it runs is a command of its own
 			"tx witness show",                                                      // it reads a file, not the workspace
+			"node-keys",                                                            // it only says that the word must come first
 			"unlock-check",                                                         // the lock screen: it opens what it needs itself
 			"relay init", "relay show", "relay allow", "relay deny", "relay serve", // a directory of its own, and no workspace
 			"capabilities", "mode set", "provider order", "provider set",
 			"offline add", "offline add-drep", "offline attach", "offline clear", "offline extract", "offline info", "offline new",
+			"offline witness list",                         // it reads the transfer file, not the workspace
 			"store attach", "store location", "store move", // they open what they need themselves
 		},
 		StateReads: {
@@ -187,7 +196,7 @@ var stateAccessTable = func() map[string]string {
 			"workspace slot list", "workspace policy show", "workspace checkpoint-key show",
 			"address", "stake status", "pool status", "drep status", "committee status", "tx status",
 			"pool opcert counter", "pool opcert check", "pool descriptor show", "pool metadata show", "pool calidus status",
-			"asset show", "stake export-key", "wallet export-key", "wallet shared show", "poll show", "vote tally", "party list", "party events", "party hold list", "inbox", "inbox list", "list", "lost",
+			"asset show", "catalyst status", "stake export-key", "wallet export-key", "drep export-key", "policy export-key", "committee keys export-key-cold", "committee keys export-key-hot", "wallet shared show", "poll show", "vote tally", "party list", "party events", "party hold list", "inbox", "inbox list", "list", "lost",
 			"desk",
 		},
 		StateRefused: {"init", "store restore", "store convert", "workspace migrate"},
@@ -198,13 +207,13 @@ var stateAccessTable = func() map[string]string {
 			"party proof send", "party proof ask", "party proof accept", "party proof reject", "party proof revoke",
 			"asset burn", "asset meta check", "asset meta generate", "asset mint", "asset settle",
 			"catalyst key new", "catalyst key qrcode", "catalyst register",
-			"committee authorize", "committee keys generate-cold", "committee keys generate-hot", "committee merge", "committee rename", "committee resign",
-			"drep keys generate", "drep merge", "drep register", "drep rename", "drep retire",
-			"key convert", "node export", "offline execute",
+			"committee authorize", "committee keys generate-cold", "committee keys generate-hot", "committee keys import-key-cold", "committee keys import-key-hot", "committee merge", "committee rename", "committee resign",
+			"drep import-key", "drep keys generate", "drep merge", "drep register", "drep rename", "drep retire",
+			"key convert", "node export", "offline execute", "offline witness add", "offline witness import", "offline witness sign",
 			"party approve", "party bind", "party card export", "party card import", "party card list", "party challenge", "party connect", "party cosign", "party enroll", "party export", "party inbox import", "party init", "party outbox export", "party prove",
 			"party outbox retry", "party outbox status", "party refuse", "party request export", "party request queue", "party requests", "party review",
 			"party revoke", "party rotate", "party rotation accept", "party rotation list", "party rotation reject", "party scope", "party serve", "party show",
-			"policy merge", "policy new", "policy rename", "poll answer", "poll submit",
+			"policy import-key", "policy merge", "policy new", "policy rename", "poll answer", "poll submit",
 			"pool bls generate", "pool calidus new", "pool calidus register-metadata", "pool calidus sign", "pool cert generate", "pool descriptor new", "pool descriptor set",
 			"pool export-info", "pool export-key", "pool import", "pool import-key", "pool kes generate", "pool keys generate", "pool merge", "pool opcert issue", "pool opcert new-counter",
 			"pool register", "pool rename", "pool retire", "pool retire-cert", "pool vrf generate",
@@ -213,7 +222,7 @@ var stateAccessTable = func() map[string]string {
 			"stake delegate", "stake delegation-cert", "stake deregister", "stake import-key", "stake register", "stake vote-delegate", "stake vote-delegation-cert",
 			"store passphrase change", "store purge-retired", "store recover", "store recovery-key new",
 			"tx settle", "tx witness assign", "tx witness clear", "tx witness export", "tx witness import", "tx witness list", "tx witness send", "tx witness sign", "tx witness status", "tx witness tell", "vote create", "vote submit",
-			"wallet claim-rewards", "wallet merge", "wallet new", "wallet rename", "wallet send", "wallet send-assets", "wallet shared new", "wallet shared send",
+			"wallet claim-rewards", "wallet import-key", "wallet merge", "wallet new", "wallet rename", "wallet send", "wallet send-assets", "wallet shared claim-rewards", "wallet shared delegate", "wallet shared deregister", "wallet shared new", "wallet shared send",
 			"workspace checkpoint-key enroll", "workspace checkpoint-key remove", "workspace export", "workspace import", "workspace policy set", "workspace rotate",
 			"workspace slot add-backend", "workspace slot add-fido2", "workspace slot remove",
 		},
@@ -284,6 +293,9 @@ func (a *app) stateSetup(cmd *cobra.Command) error {
 	}
 	s, err := pl.Open(cmd.Context(), StateRequest{Write: class == StateWrites, AcceptRollback: a.acceptRollback, Note: a.note,
 		Session: link, SessionMayBeElsewhere: a.d.Shared != nil && commandPath(cmd) == "session"})
+	if hint := a.moveHint(); errors.Is(err, wsstate.ErrRetired) && hint != "" {
+		return &explained{err: err, msg: "the workspace was moved away from this location: " + hint}
+	}
 	if err != nil {
 		return err
 	}
@@ -390,6 +402,9 @@ spo.toml, else the workspace directory itself.`,
 				return err
 			}
 			w := a.d.Out
+			if hint := a.moveHint(); hint != "" {
+				fmt.Fprintf(w, "Interrupted: %s\n", hint)
+			}
 			if pl == nil {
 				fmt.Fprintf(w, "State: %s (this computer)\n", filepath.Join(a.workspace, WorkspaceFile))
 				return nil
@@ -598,20 +613,24 @@ func parseHead(s string) (*Head, error) {
 }
 
 func (a *app) storeMove() *cobra.Command {
-	var yes bool
+	var yes, keep bool
 	var device string
 	cmd := &cobra.Command{
-		Use:   "move <location> [--device NAME] [--yes]",
+		Use:   "move <location> [--device NAME] [--keep-old] [--yes]",
 		Short: "Move the workspace to another location, and leave one copy in use",
 		Long: `Move the sealed workspace to <location>: s3://bucket/prefix, or a directory of
 this computer (the one -C names brings it back).
 
 The workspace is opened and verified with your credential, a sealed copy is
 written to the new location and read back, the old place is retired so that no
-command opens it any more, and spo.toml is changed to name the new one. A
-workspace file on this computer is renamed to workspace.spo.moved-SEQUENCE, not
-deleted; remove it when you no longer want it. A bucket keeps the last sealed
-copy, marked as moved away.
+command opens it any more, and spo.toml is changed to name the new one. Then the
+old file on this computer is deleted: it is a sealed copy that no later change of
+the passphrase or rotation reaches. --keep-old keeps it, as
+workspace.spo.moved-SEQUENCE. A bucket keeps the last sealed copy, marked as moved
+away.
+
+A move that is interrupted leaves the workspace in one place, and a note of it in
+the directory (workspace.spo.move). Give the same command again to finish it.
 
 A bucket holds sealed bytes only. Its operator learns their size, when they change
 and the device names you chose. The workspace must be under the hardware or strict
@@ -633,6 +652,18 @@ file, exported files and party folders stay on this computer.`,
 			if cfg.RewriteRefusal != nil {
 				return cfg.RewriteRefusal
 			}
+			to, loc, err := a.d.State.Parse(args[0], a.workspace)
+			if err != nil {
+				return err
+			}
+			switch r, err := a.readMove(); {
+			case err != nil:
+				return err
+			case r != nil && r.To == to.String():
+				if done, err := a.finishMove(ctx, *r, cfg, to, loc, device, keep); err != nil || done {
+					return err
+				}
+			}
 			from, err := a.d.State.Resolve("", a.workspace)
 			if err != nil {
 				return err
@@ -642,19 +673,21 @@ file, exported files and party folders stay on this computer.`,
 					return err
 				}
 			}
-			to, loc, err := a.d.State.Parse(args[0], a.workspace)
-			if err != nil {
-				return err
-			}
 			if to.String() == from.String() {
 				return fmt.Errorf("the workspace is at %s already", safe(to.String()))
 			}
 			s, err := from.Open(ctx, StateRequest{Write: true, AcceptRollback: a.acceptRollback, Note: a.note})
+			if hint := a.moveHint(); errors.Is(err, wsstate.ErrRetired) && hint != "" {
+				return errors.New(hint)
+			}
 			if err != nil {
 				return safeError(err)
 			}
 			a.place, a.state = from, s
 			if !exists(s.File()) {
+				if hint := a.moveHint(); hint != "" {
+					return errors.New(hint)
+				}
 				return fmt.Errorf("no workspace at %s", safe(from.String()))
 			}
 			// what needs no credential is refused before one is asked
@@ -670,39 +703,41 @@ file, exported files and party folders stay on this computer.`,
 			}
 			copyFile := filepath.Join(s.Scratch(), "move.spo")
 			defer os.Remove(copyFile)
-			head, err := a.sealedCopy(ctx, copyFile)
+			// a copy that an interrupted move left at the new place is verified as well
+			there, _ := to.OnThisComputer()
+			head, err := a.sealedCopy(ctx, copyFile, there)
 			if err != nil {
 				return err
 			}
+			id, at, err := a.d.Sealed.InspectHead(copyFile)
+			if err != nil || !sameHead(at, head) {
+				return fmt.Errorf("the copy to move is not the state that was read; nothing was moved (%v)", err)
+			}
+			workspace := hex.EncodeToString(id)
+			if err := a.writeMove(moveRecord{From: from.String(), To: to.String(), Workspace: workspace, Sequence: head.Seq, HeadMAC: hex.EncodeToString(head.MAC), Device: device, KeepOld: keep}); err != nil {
+				return fmt.Errorf("nothing was moved: %w", err)
+			}
+			a.step("noted")
 			a.state = nil // Arrive closes it, also when it fails
 			if err := to.Arrive(ctx, copyFile, s); err != nil {
+				if gone, lerr := left(context.WithoutCancel(ctx), from); lerr == nil && !gone && !errors.Is(err, workstate.ErrTwoCopies) {
+					os.Remove(a.movePath()) // nothing was moved, so there is nothing to finish
+				}
 				return safeError(moveAdvice(err, from, to))
 			}
-			dev := device
-			if dev == "" && cfg.Store != nil {
-				dev = cfg.Store.Device
-			}
-			cfg.Store = nil
-			if loc != "" {
-				cfg.Store = &StoreConfig{Location: loc, Device: dev}
-			}
-			if err := a.saveConfig(cfg); err != nil {
-				return fmt.Errorf("the workspace is at %s now, but spo.toml could not be changed: set [store] location in it by hand (%w)", safe(to.String()), err)
-			}
-			fmt.Fprintf(a.d.Out, "Moved the workspace to %s.\nIts state: %s\n%s\n", safe(to.String()), headLine(head), headAdvice)
-			if _, ok := to.OnThisComputer(); !ok {
-				fmt.Fprintf(a.d.Out, "On another computer: spo store attach %s --network %s --head %d:%s\n", to, cfg.Network, head.Seq, hex.EncodeToString(head.MAC))
-			}
-			return nil
+			a.step("retired")
+			return a.moved(ctx, workspace, head, head, cfg, from, to, loc, device, keep)
 		},
 	}
 	cmd.Flags().StringVar(&device, "device", "", "a name for this computer that others see while it holds the workspace (1 to 32 of A-Z a-z 0-9 . _ -); none is sent unless given")
+	cmd.Flags().BoolVar(&keep, "keep-old", false, "keep the old file on this computer, set aside as workspace.spo.moved-SEQUENCE, instead of deleting it once the new copy is verified")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
 	return cmd
 }
 
-// sealedCopy writes a verified sealed copy of the open workspace and closes it.
-func (a *app) sealedCopy(ctx context.Context, dest string) (_ Head, err error) {
+// sealedCopy writes a verified sealed copy of the open workspace and closes it. A
+// file at there, when there is one, is verified with the same credential.
+func (a *app) sealedCopy(ctx context.Context, dest, there string) (_ Head, err error) {
 	defer a.destroyPINs()
 	s, err := a.openSealed(ctx)
 	if err != nil {
@@ -715,6 +750,11 @@ func (a *app) sealedCopy(ctx context.Context, dest string) (_ Head, err error) {
 	}
 	if _, err := a.verifyCopy(s, dest); err != nil {
 		return Head{}, fmt.Errorf("the copy to move does not verify; nothing was moved: %w", err)
+	}
+	if there != "" && exists(there) {
+		if _, err := a.verifyCopy(s, there); err != nil {
+			return Head{}, fmt.Errorf("the workspace file that is already at the new place does not verify; nothing was moved: %w", err)
+		}
 	}
 	return h, nil
 }

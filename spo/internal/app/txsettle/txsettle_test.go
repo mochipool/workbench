@@ -13,6 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/txconfirm"
 	domassets "github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
@@ -103,12 +104,14 @@ func (r *rig) pend(idByte byte, validUntil *uint64) domassets.Pending {
 // of the bytes, the validity bound is ttl.
 type stubTx struct{ ttl uint64 }
 
-func (stubTx) TransactionID(c []byte) (chain.TxID, error) { return chain.TxID{c[0]}, nil }
-func (stubTx) BodyOf(tx []byte) ([]byte, error)           { return tx, nil }
-func (s stubTx) View([]byte) (party.TxView, error)        { t := s.ttl; return party.TxView{TTL: &t}, nil }
-func (stubTx) ScriptsOf([]byte) ([][]byte, error)         { return nil, nil }
-func (stubTx) AuxOf([]byte) ([]byte, error)               { return nil, nil }
-func (stubTx) ViewAux([]byte) (party.AuxView, error)      { return party.AuxView{}, nil }
+func (stubTx) TransactionID(c []byte) (chain.TxID, error)     { return chain.TxID{c[0]}, nil }
+func (stubTx) BodyOf(tx []byte) ([]byte, error)               { return tx, nil }
+func (s stubTx) View([]byte) (party.TxView, error)            { t := s.ttl; return party.TxView{TTL: &t}, nil }
+func (stubTx) ScriptsOf([]byte) ([][]byte, error)             { return nil, nil }
+func (stubTx) ActionsOf([]byte) ([]governance.Action, error)  { return nil, nil }
+func (stubTx) PlutusOf([]byte) (txbuild.PlutusWitness, error) { return txbuild.PlutusWitness{}, nil }
+func (stubTx) AuxOf([]byte) ([]byte, error)                   { return nil, nil }
+func (stubTx) ViewAux([]byte) (party.AuxView, error)          { return party.AuxView{}, nil }
 
 func (r *rig) settler(ws ...ports.TxWatcher) Settler {
 	return Settler{Settle: assets.Settle{Store: r.store, Clock: r.clk}, Lister: r.store, Watchers: ws, Sleep: r.clk.Sleep, Now: r.clk.Now, Depth: 1,

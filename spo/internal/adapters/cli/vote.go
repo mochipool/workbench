@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -18,11 +19,30 @@ func (a *app) voteCommand() *cobra.Command {
 		a.voteCreateCommand(), a.voteSubmitCommand(), a.voteTallyCommand())
 }
 
+// printAction shows the action a vote is for and who signed its document.
+func printAction(w io.Writer, v governance.ActionView) {
+	fmt.Fprintf(w, "\nAction %s\n  kind          %s\n  anchor        %s\n", v.State.ID.Hex(), shownAny(v.State.Kind), anchorText(v.State.Anchor))
+	if !v.State.Anchor.IsZero() {
+		printAnchor(w, "anchor doc    ", v.Anchor.Lines())
+	}
+	if v.Title != "" {
+		fmt.Fprintf(w, "  title         %s\n", shown(v.Title))
+	}
+	fmt.Fprintf(w, "  deposit       %s\n  expires after epoch %d\n", lovelaceText(v.State.Deposit), v.State.ExpiresAfter)
+	if v.Earlier != "" {
+		fmt.Fprintf(w, "  your earlier vote on it: %s\n", shownAny(v.Earlier))
+	}
+}
+
 // fixedChooser answers every action with the decision the operator typed on
 // the command line, so an explicit action id never prompts.
-type fixedChooser struct{ d dgov.Decision }
+type fixedChooser struct {
+	a *app
+	d dgov.Decision
+}
 
-func (c fixedChooser) Choose(context.Context, governance.ActionView) (governance.Choice, error) {
+func (c fixedChooser) Choose(_ context.Context, v governance.ActionView) (governance.Choice, error) {
+	printAction(c.a.d.Out, v)
 	return governance.Choice{Decision: c.d}, nil
 }
 
@@ -32,15 +52,7 @@ type terminalChooser struct{ a *app }
 
 func (c terminalChooser) Choose(ctx context.Context, v governance.ActionView) (governance.Choice, error) {
 	w := c.a.d.Out
-	id := v.State.ID.Hex()
-	fmt.Fprintf(w, "\nAction %s\n  kind          %s\n  anchor        %s\n", id, shownAny(v.State.Kind), anchorText(v.State.Anchor))
-	if v.Title != "" {
-		fmt.Fprintf(w, "  title         %s\n", shown(v.Title))
-	}
-	fmt.Fprintf(w, "  deposit       %s\n  expires after epoch %d\n", lovelaceText(v.State.Deposit), v.State.ExpiresAfter)
-	if v.Earlier != "" {
-		fmt.Fprintf(w, "  your earlier vote on it: %s\n", shownAny(v.Earlier))
-	}
+	printAction(w, v)
 	ans, err := c.a.term.ReadLine(ctx, "Vote [yes/no/abstain/skip/cancel] (default cancel): ")
 	if errors.Is(err, ErrNoTerminal) {
 		return governance.Choice{}, errors.New("no terminal to ask on; give the action id and the decision on the command line")
@@ -91,10 +103,14 @@ The action, the epoch and the protocol parameters come from the chain, so the
 command is refused offline: vote files are made on an online or light machine,
 and "spo vote submit" queues them offline.
 
-An anchor is optional. The vote's and the action's anchor documents would be
-checked against CIP-100/108; this build has no verifier, so the command is
-refused unless you pass --anchor-unverified, which accepts that the documents
-were not checked and records the hash as given.`,
+The anchor document of the action is downloaded, its hash is compared with the one
+on chain, and the author signatures in it (CIP-100) are checked. The output says
+which keys signed, which signatures verify and what they do not cover. With an
+action id a document that is not verified refuses the vote unless you pass
+--anchor-unverified; with "all" you are shown the result and asked.
+
+An anchor for the vote itself is optional. Its document must verify too, or needs
+--anchor-unverified.`,
 		Args: cobra.RangeArgs(2, 3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			all := strings.EqualFold(args[1], "all")
@@ -111,7 +127,7 @@ were not checked and records the hash as given.`,
 				if err != nil {
 					return err
 				}
-				chooser = fixedChooser{d}
+				chooser = fixedChooser{a, d}
 			}
 			spec := envSpec{flags: &f.chain, config: true, needs: []Need{CapGovActions, CapParams, CapEpoch, CapClock, CapVoteFiles}}
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, wo WireOptions) error {
@@ -123,11 +139,12 @@ were not checked and records the hash as given.`,
 					return f.hint(err)
 				}
 				w := a.d.Out
-				for _, d := range res.Decisions {
-					fmt.Fprintf(w, "Decision: %s.\n", d)
+				if len(res.Anchor) > 0 {
+					fmt.Fprintln(w, "The document of your vote")
+					printAnchor(w, "", res.Anchor)
 				}
-				if f.anchorUnverified && (f.anchorURL != "" || env.AnchorFetcher != nil) {
-					fmt.Fprintf(w, "NOT CHECKED %s.\n", anchorUnverifiedNote)
+				for _, d := range res.Decisions {
+					fmt.Fprintf(w, "Decision: %s.\n", shown(d))
 				}
 				for _, vw := range res.Files {
 					fmt.Fprintf(w, "Stored %s: %s vote %s on %s.\n", artefact(vw.Ref), vw.Vote.Voter.Role, vw.Vote.Decision, vw.Vote.Action.Hex())
@@ -210,13 +227,9 @@ PARTY informs co-owners what the pool votes, and spo tx witness send NAME sends.
 					return err
 				}
 				details := voteDetails(ctx, s, env, files)
-				uc := governance.RegisterVote{Base: a.govBase(s, env, &f, govConfirmer{a: a, details: details}), Votes: env.VoteFiles}
-				uc.Pipeline.Collect = a.collector(s, env, wo, f.collect)
+				uc := governance.RegisterVote{Base: a.govBase(s, env, &f, govConfirmer{a: a, details: details}, wo), Votes: env.VoteFiles}
 				res, err := uc.Run(ctx, governance.RegisterVoteRequest{Voter: voter, Payer: args[0], Files: files, Message: f.messages, Extras: f.extra.ex, Passphrase: f.extra.pass, Unrestricted: unrestricted})
 				if err != nil {
-					if f.collect == "" && errors.Is(err, governance.ErrNoSigningKey) {
-						return &explained{msg: err.Error() + "\n" + collectHint, err: err}
-					}
 					if voter == "" && errors.Is(err, governance.ErrNoVoterKey) {
 						return &explained{msg: err.Error() + "\npass --voter NAME to name the stored key that signs the votes", err: err}
 					}
@@ -228,7 +241,6 @@ PARTY informs co-owners what the pool votes, and spo tx witness send NAME sends.
 		},
 	}
 	cmd.Flags().StringVar(&voter, "voter", "", "name of the voter whose key signs (default: the stored key whose hash is the voter of the vote files, found by the file names)")
-	cmd.Flags().StringVar(&f.collect, "collect", "", collectHelp)
 	f.add(cmd, govOpts{tx: true, unrestricted: true})
 	return cmd
 }

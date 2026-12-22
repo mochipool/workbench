@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -58,7 +59,20 @@ func newStatePlaces() *statePlaces {
 // leaseTimes are the lease's times; tests shorten them.
 var leaseTimes objlease.Times
 
-func (p *statePlaces) ops() cli.StateOps { return cli.StateOps{Resolve: p.resolve, Parse: p.parse} }
+func (p *statePlaces) ops() cli.StateOps {
+	return cli.StateOps{Resolve: p.resolve, Parse: p.parse, Step: moveStep,
+		RemoveRetired: func(file, workspace string, h cli.Head) ([]string, error) {
+			ws, err := hex.DecodeString(workspace)
+			if err != nil {
+				return nil, err
+			}
+			return sqlitestore.RemoveRetired(file, ws, sqlitestore.Head(h))
+		}}
+}
+
+// moveStep, when set, is called between the steps of a move: a test kills the
+// process there.
+var moveStep func(name string)
 
 // location is a parsed location.
 type location struct {
@@ -406,6 +420,9 @@ func (l *localPlace) CheckArrival(_ context.Context, file string) error {
 		return err
 	}
 	if !workstate.SameState(a, b) {
+		if ok, err := (sealedFiles{}).Contains(file, a.Head); err == nil && ok && a.Workspace == b.Workspace {
+			return fmt.Errorf("%s holds an older state (sequence %d) of this workspace, from an interrupted move or put there by hand, and nothing is replaced. The workspace you move contains everything it holds: if nobody works on that copy, delete %s and %s.head and run the command again", l.dir, a.Head.Seq, l.file(), l.file())
+		}
 		return fmt.Errorf("%s already holds a workspace, in another state; nothing is replaced", l.dir)
 	}
 	return nil
@@ -437,7 +454,19 @@ func move(ctx context.Context, file string, from cli.StateSession, dst workstate
 	default:
 		return errors.New("internal error: an unknown kind of place")
 	}
+	if moveStep != nil {
+		src = steppedSource{src}
+	}
 	return workstate.Move(ctx, filepath.Base(file), f, src, dst)
+}
+
+// steppedSource calls moveStep when the workspace has arrived and is still at the
+// old place.
+type steppedSource struct{ workstate.Source }
+
+func (s steppedSource) Retire(ctx context.Context, f stateport.Facts) error {
+	moveStep("arrived")
+	return s.Source.Retire(ctx, f)
 }
 
 // retireFile puts the file of a workspace that left this computer aside.
@@ -448,11 +477,12 @@ func (r retireFile) Retire(_ context.Context, f stateport.Facts) error {
 	if err != nil {
 		return err
 	}
-	dest := fmt.Sprintf("%s.moved-%d", r.path, f.Head.Seq)
-	for i := 2; present(dest); i++ {
-		dest = fmt.Sprintf("%s.moved-%d-%d", r.path, f.Head.Seq, i)
+	n, h := 1, sqlitestore.Head(f.Head)
+	for present(sqlitestore.RetiredPath(r.path, h, n)) {
+		n++
 	}
-	return sqlitestore.Retire(r.path, dest, ws, sqlitestore.Head(f.Head))
+	dest := sqlitestore.RetiredPath(r.path, h, n)
+	return sqlitestore.Retire(r.path, dest, ws, h)
 }
 
 // localDest writes the workspace file of a directory, never over another one.
@@ -491,7 +521,8 @@ func (d *localDest) Install(ctx context.Context, _ string, f stateport.Facts) er
 		out.Close()
 		return err
 	}
-	_, err = io.Copy(out, in)
+	sent := sha256.New()
+	_, err = io.Copy(io.MultiWriter(out, sent), in)
 	in.Close()
 	if err == nil {
 		err = out.Sync()
@@ -507,6 +538,10 @@ func (d *localDest) Install(ctx context.Context, _ string, f stateport.Facts) er
 	if err != nil || !workstate.SameState(got, f) {
 		return fmt.Errorf("the copy at the new place does not read back (%v)", err)
 	}
+	// d.file was verified with the credential: the same bytes are as good
+	if back, err := fileSHA256(made); err != nil || !bytes.Equal(back, sent.Sum(nil)) {
+		return fmt.Errorf("the copy at the new place does not read back as it was written (%v)", err)
+	}
 	// a link never replaces a file; the head record goes first, so that the
 	// workspace is never there without one
 	if err := (sealedFiles{}).SeedHead(d.l.file(), f.Workspace, f.Head); err != nil {
@@ -521,6 +556,17 @@ func (d *localDest) Install(ctx context.Context, _ string, f stateport.Facts) er
 		return h.Sync()
 	}
 	return nil
+}
+
+func fileSHA256(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	_, err = io.Copy(h, f)
+	return h.Sum(nil), err
 }
 
 func (d *localDest) Undo(context.Context, stateport.Facts) error {
@@ -577,8 +623,9 @@ func (b *bucketPlace) Open(ctx context.Context, r cli.StateRequest) (_ cli.State
 	if err != nil {
 		return nil, err
 	}
-	if r.Try {
-		if err := pl.CheckConditionalWrites(ctx); errors.Is(err, objstate.ErrMayNotWrite) {
+	if r.Try || r.Session {
+		// a session takes its place by conditions alone, and before any claim tries them
+		if err := pl.CheckConditionalWrites(ctx); errors.Is(err, objstate.ErrMayNotWrite) && !r.Session {
 			r.Note("this computer's credential may not write there, so it could not be tried whether the location keeps two writers apart, and commands that change the workspace will not work from here")
 		} else if err != nil {
 			return nil, err

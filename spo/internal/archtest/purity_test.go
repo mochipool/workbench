@@ -120,7 +120,7 @@ func eachFile(t *testing.T, dirs []string, f func(rel string, file *ast.File, fs
 // is judged on the monotonic clock of the process), but none can be tested
 // without waiting. The numbers may only go down.
 var clockDebt = map[string]int{
-	"internal/app/airgap": 1, "internal/app/backupsink": 2, "internal/app/checkpointkey": 1, "internal/app/layoutexport": 1,
+	"internal/app/airgap": 1, "internal/app/backupsink": 2, "internal/app/layoutexport": 1,
 	"internal/app/nodekeys": 1, "internal/app/session": 13, "internal/app/workstate": 28,
 }
 
@@ -187,10 +187,7 @@ func TestUseCasesAskThePortForTheTime(t *testing.T) {
 // cliTransactions is how often a command of the CLI writes to the store itself
 // (debt D4). A command parses, asks, calls a use case and prints; a transaction
 // is a use case. The numbers may only go down.
-var cliTransactions = map[string]int{
-	"assetmeta.go": 1, "checkpoint.go": 2, "mail_box.go": 2, "party_link.go": 1,
-	"provider.go": 2, "rename.go": 2, "store_purge.go": 1,
-}
+var cliTransactions = map[string]int{}
 
 // storeWrites counts the calls x.Update(ctx, func(...) error {...}).
 func storeWrites(file *ast.File) (n int) {
@@ -261,17 +258,28 @@ type builtInHost struct{ file, setting string }
 // host here is a decision: it needs a setting that replaces it and a row in
 // docs/reference/hosts.md, which this test compares with the list.
 var builtInHosts = map[string]builtInHost{
-	"api.koios.rest":        {presetsFile, "[koios] url"},
-	"preprod.koios.rest":    {presetsFile, "[koios] url"},
-	"preview.koios.rest":    {presetsFile, "[koios] url"},
-	"api.handle.me":         {presetsFile, "[handles] url"},
-	"preprod.api.handle.me": {presetsFile, "[handles] url"},
-	"preview.api.handle.me": {presetsFile, "[handles] url"},
-	"uptime.live":           {presetsFile, "[koios] parameters_url"},
-	"ipfs.io":               {"internal/adapters/config/config.go", "[ipfs] gateway"},
-	"tokens.cardano.org":    {"internal/adapters/tokenregistry/tokenregistry.go", "[registry] url"},
+	"api.koios.rest":                 {presetsFile, "[koios] url"},
+	"preprod.koios.rest":             {presetsFile, "[koios] url"},
+	"preview.koios.rest":             {presetsFile, "[koios] url"},
+	"api.projectcatalyst.io":         {presetsFile, "[catalyst] url"},
+	"api.testnet.projectcatalyst.io": {presetsFile, "[catalyst] url"},
+	"api.handle.me":                  {presetsFile, "[handles] url"},
+	"preprod.api.handle.me":          {presetsFile, "[handles] url"},
+	"preview.api.handle.me":          {presetsFile, "[handles] url"},
+	"uptime.live":                    {presetsFile, "[koios] parameters_url"},
+	"ipfs.io":                        {"internal/adapters/config/config.go", "[ipfs] gateway"},
+	"tokens.cardano.org":             {"internal/adapters/tokenregistry/tokenregistry.go", "[registry] url"},
 	// named, never contacted: no preset uses it
 	"metadata.cardano-testnet.iohkdev.io": {"internal/adapters/tokenregistry/tokenregistry.go", "[registry] url"},
+}
+
+// namedNeverContacted are hosts inside identifiers: the names of RDF types, and the
+// links to the CIP contexts whose copies are in the binary. The package that names
+// one may not import anything that can dial, which TestEveryBuiltInHostIsKnown checks.
+var namedNeverContacted = map[string]string{
+	"www.w3.org":                "internal/adapters/cip100",
+	"raw.githubusercontent.com": "internal/adapters/cip100",
+	"github.com":                "internal/adapters/cip100",
 }
 
 const presetsFile = "internal/adapters/config/presets.go"
@@ -316,6 +324,14 @@ func TestEveryBuiltInHostIsKnown(t *testing.T) {
 	eachFile(t, []string{"internal", "cmd"}, func(rel string, f *ast.File, _ *token.FileSet) {
 		for _, h := range hostsIn(f) {
 			seen[h] = true
+			if dir := namedNeverContacted[h]; dir != "" && dir == path.Dir(rel) {
+				for _, i := range f.Imports {
+					if p, _ := strconv.Unquote(i.Path.Value); p == "net" || strings.HasPrefix(p, "net/") || p == "os/exec" || p == "syscall" {
+						t.Errorf("%s names the host %s as one that is never contacted, and imports %s", rel, h, p)
+					}
+				}
+				continue
+			}
 			if builtInHosts[h].file != rel && !slices.Contains(hostSuffixes[h], rel) {
 				t.Errorf("%s names the host %s, which is not in builtInHosts for this file", rel, h)
 			}
@@ -326,6 +342,11 @@ func TestEveryBuiltInHostIsKnown(t *testing.T) {
 		want[h] = b.setting
 		if !seen[h] {
 			t.Errorf("%s is no longer named: remove it from builtInHosts", h)
+		}
+	}
+	for h := range namedNeverContacted {
+		if !seen[h] {
+			t.Errorf("%s is no longer named: remove it from namedNeverContacted", h)
 		}
 	}
 	for h := range hostSuffixes {

@@ -2,7 +2,7 @@
 
 `spo` can keep your sealed workspace in an S3-compatible bucket that you own, so that you open the same workspace from any computer you trust. Reference: [`store location`, `store attach`, `store move`](../reference/spo-cli.md#store-location-store-attach-store-move-store-checkpoint). Background: [ADR 0016](../explanation/adr/0016-one-binary-peer-mail.md) decision 6. Spec: [Xstate](../../spec/extensions/Xstate.md).
 
-**This has never been run against a real bucket** (issue #13). It was tested against an in-process stand-in only. Take a backup first (`spo store backup FILE`), and try it with a throw-away workspace.
+**This has never been run against AWS, Cloudflare R2 or Google Cloud Storage** (issue #13). It passed on SeaweedFS and LocalStack, both on the same machine ([results](../development/real-service-tests.md)). The server must honour conditional writes: Garage 2.1.0 does not, and `spo` refuses it. Take a backup first (`spo store backup FILE`), and try it with a throw-away workspace.
 
 ## What the bucket learns
 
@@ -23,7 +23,7 @@ spo -C ~/pool store backup ~/before-move.spo
 spo -C ~/pool store move s3://my-bucket/pool --device desk
 ```
 
-`spo` checks that the bucket honours conditional writes, opens and verifies the workspace, stores a sealed copy, reads it back, and only then renames the local file to `workspace.spo.moved-<sequence>`. Delete that file when you no longer want it. `--device` is the name others see while this computer works on the workspace; without it no name is sent.
+`spo` checks that the bucket honours conditional writes, opens and verifies the workspace, stores a sealed copy, reads it back, and only then takes the local file out of use, changes `spo.toml` and deletes the file. That file is a sealed copy that opens with today's factors and that no later rotation reaches; to keep it all the same, as `workspace.spo.moved-<sequence>`, give `--keep-old`. If the move is interrupted, run the same command again: it finishes it. `--device` is the name others see while this computer works on the workspace; without it no name is sent.
 
 It prints the command for the next computer, with the current head.
 

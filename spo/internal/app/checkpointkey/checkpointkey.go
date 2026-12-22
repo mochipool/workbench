@@ -29,8 +29,10 @@ import (
 // Records keeps the one record. Load returns nil when there is none.
 type Records interface {
 	Load(ctx context.Context) (*checkpoint.KeyRecord, error)
-	Save(ctx context.Context, r checkpoint.KeyRecord) error
-	Delete(ctx context.Context) error
+	// Replace writes next (nil: no record) if the stored record is still old
+	// (nil: none), and ErrKeyChanged otherwise. It looks and writes in one
+	// transaction.
+	Replace(ctx context.Context, old, next *checkpoint.KeyRecord) error
 }
 
 // Env is what the operations need of the workspace and the wiring.
@@ -47,16 +49,9 @@ type Env struct {
 	// workspace; it is called only under standard and hardware, before any
 	// credential is made.
 	ProveRecovery func(ctx context.Context) error
-	Now           func() time.Time
+	Clock         ports.Clock
 	// MaxAge bounds how old a replacement statement may be (default 10 minutes).
 	MaxAge time.Duration
-}
-
-func (e Env) now() time.Time {
-	if e.Now != nil {
-		return e.Now()
-	}
-	return time.Now()
 }
 
 // Errors of the rules.
@@ -66,6 +61,7 @@ var (
 	ErrDailyCred    = errors.New("the checkpoint credential is a credential of a daily slot")
 	ErrNoKey        = errors.New("this workspace has no checkpoint key")
 	ErrNeedOldKey   = errors.New("this workspace is strict and already has a checkpoint key: it has no recovery path, so replacing or removing the key needs a signature by the EXISTING checkpoint key (--old-checkpoint-device)")
+	ErrKeyChanged   = errors.New("the checkpoint key of this workspace changed while this command ran, and what you authorised was for the key it had before: this command recorded nothing. Look at the key with spo workspace checkpoint-key show, then run the command again")
 	ErrNeedRecovery = errors.New("this workspace already has a checkpoint key: replacing or removing it needs the current recovery credential")
 )
 
@@ -163,7 +159,7 @@ func (e Env) authoriseStrict(ctx context.Context, old checkpoint.KeyRecord, k *O
 	if k == nil {
 		return ErrNeedOldKey
 	}
-	text := checkpoint.Replacement{WorkspaceID: e.WorkspaceID, OldKeyHash: old.Hash(), NewKeyHash: newHash, Time: e.now().UTC().Truncate(time.Second)}.Encode()
+	text := checkpoint.Replacement{WorkspaceID: e.WorkspaceID, OldKeyHash: old.Hash(), NewKeyHash: newHash, Time: e.Clock.Now().UTC().Truncate(time.Second)}.Encode()
 	armored, err := e.signing(old, k).Sign(ctx, checkpoint.TagReplace, text)
 	if err != nil {
 		return err
@@ -172,14 +168,19 @@ func (e Env) authoriseStrict(ctx context.Context, old checkpoint.KeyRecord, k *O
 	if maxAge == 0 {
 		maxAge = 10 * time.Minute
 	}
-	return checkpoint.VerifyReplacement(text, armored, old, e.WorkspaceID, newHash, e.now(), maxAge)
+	return checkpoint.VerifyReplacement(text, armored, old, e.WorkspaceID, newHash, e.Clock.Now(), maxAge)
 }
 
 // Enrol makes the checkpoint key on the authenticator and records it. It returns
-// the record and whether it replaced an existing one.
+// the record and whether it replaced an existing one. The operator's answers and
+// touches come between the look at the existing key and the write, so the write
+// is only of a key in the place of the one that was looked at: a key that
+// appeared meanwhile was authorised by nobody here.
+//
+// spec: SPO-Xbackup-INV-800
 func Enrol(ctx context.Context, e Env, in EnrolInput) (rec checkpoint.KeyRecord, replaced bool, err error) {
 	if e.Signer == nil {
-		return rec, false, errors.New("this build has no FIDO2 signing support (the libfido2 tools are not in the toolchain manifest): nothing was asked")
+		return rec, false, errors.New("this build has no FIDO2 signing support (the libfido2 tools are not in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
 	}
 	// (a) the same token: the session's device and the checkpoint device compared
 	// after the source resolved them (auto-pick, symbolic links), not as typed
@@ -259,7 +260,7 @@ func Enrol(ctx context.Context, e Env, in EnrolInput) (rec checkpoint.KeyRecord,
 	if _, err := sshsig.ParseKeyBlob(key.Blob()); err != nil {
 		return rec, false, fmt.Errorf("the authenticator returned a public key that is not a P-256 point: %w", err)
 	}
-	rec = checkpoint.KeyRecord{Key: key, CredentialID: en.CredentialID, Enrolled: e.now().UTC().Truncate(time.Second)}
+	rec = checkpoint.KeyRecord{Key: key, CredentialID: en.CredentialID, Enrolled: e.Clock.Now().UTC().Truncate(time.Second)}
 	if old != nil {
 		if bytes.Equal(old.Hash(), rec.Hash()) {
 			return rec, false, errors.New("the new checkpoint key is the existing one")
@@ -268,13 +269,15 @@ func Enrol(ctx context.Context, e Env, in EnrolInput) (rec checkpoint.KeyRecord,
 			return checkpoint.KeyRecord{}, false, err
 		}
 	}
-	if err := e.Records.Save(ctx, rec); err != nil {
+	if err := e.Records.Replace(ctx, old, &rec); err != nil {
 		return checkpoint.KeyRecord{}, false, err
 	}
 	return rec, replaced, nil
 }
 
-// Remove deletes the checkpoint key record.
+// Remove deletes the checkpoint key record that its authorisation was given for.
+//
+// spec: SPO-Xbackup-INV-800
 func Remove(ctx context.Context, e Env, old *OldKey) error {
 	cur, err := e.Records.Load(ctx)
 	if err != nil {
@@ -296,7 +299,7 @@ func Remove(ctx context.Context, e Env, old *OldKey) error {
 	} else if err := e.authoriseRecovery(ctx); err != nil {
 		return err
 	}
-	return e.Records.Delete(ctx)
+	return e.Records.Replace(ctx, cur, nil)
 }
 
 // Show returns the record, or ErrNoKey.

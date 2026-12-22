@@ -29,8 +29,11 @@ type Deps struct {
 	Release           string
 	Toolchain         ports.Toolchain
 	Tools             []ports.ToolName
-	Out               io.Writer
-	Err               io.Writer
+	// NoManifest: the operator named no tool manifest, so the external tools are
+	// absent on purpose and nothing is wrong with the ones named.
+	NoManifest bool
+	Out        io.Writer
+	Err        io.Writer
 
 	// Terminal prompts the operator. Nil means stdin (fd 0), prompting on Err.
 	Terminal Terminal
@@ -115,7 +118,8 @@ type Deps struct {
 	MapError func(error) error
 
 	// Genesis returns the genesis files the release set bundles for a
-	// network, or ok=false when the binary has no manifest or no entry.
+	// network, or ok=false when the binary has no manifest or no entry: the
+	// wiring then uses the values that are built in.
 	Genesis func(network string) (shelley, byron string, ok bool)
 
 	// Sleep and Now drive the pauses and the timeout of --wait; nil is the
@@ -168,6 +172,10 @@ type WorkspaceConfig struct {
 	Tailcat *TailcatConfig
 	// Registry is the optional [registry] section: the token-registry server.
 	Registry *RegistryConfig
+	// Catalyst is the optional [catalyst] section: the Catalyst service.
+	Catalyst *CatalystConfig
+	// Tickers is the optional [tickers] section: the ticker-protection service.
+	Tickers *TickersConfig
 	// Vault and KMS are the optional [vault] and [kms] sections: the backend of
 	// a Vault or KMS unlock factor and how this client authenticates to it (ADR
 	// 0011 decision 5). They never hold a credential.
@@ -228,9 +236,17 @@ type NodeConfig struct {
 	TimeoutSeconds int
 }
 
+// TickersConfig is the [tickers] section: URL is the ticker-protection service
+// that is asked before a pool registration, or "off".
+type TickersConfig struct{ URL string }
+
 // RegistryConfig is the [registry] section: URL is the root of a CIP-26
 // token-registry server.
 type RegistryConfig struct{ URL string }
+
+// CatalystConfig is the [catalyst] section: URL is the root of the Catalyst
+// API, or HostOff.
+type CatalystConfig struct{ URL string }
 
 // PartyConfig is the [party] section: the file transport's directories.
 type PartyConfig struct {
@@ -301,6 +317,8 @@ type NetworkPreset struct {
 	LightParametersURL   string
 	// HandleURL is the ADA Handle API root, "" where the network has none.
 	HandleURL string
+	// CatalystURL is the Catalyst API root, "" where the network has none.
+	CatalystURL string
 }
 
 // ConfigOps reads and writes spo.toml. Load's error satisfies

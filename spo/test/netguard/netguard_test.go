@@ -56,3 +56,68 @@ func TestTheGuardRefusesAndNames(t *testing.T) {
 		t.Errorf("the address is not recorded: %v", got)
 	}
 }
+
+// The host of a configured endpoint is let through, and no other: its name goes
+// to the name server the resolver chose.
+func TestTheGuardLetsAConfiguredEndpointThrough(t *testing.T) {
+	t.Setenv("SPO_TEST_VAULT_ADDR", "https://vault.guard-test.org:8200")
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	asked := make(chan []byte, 1)
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		b := make([]byte, 512)
+		n, _ := c.Read(b)
+		asked <- b[:n]
+	}()
+	query := func(labels ...string) []byte {
+		q := make([]byte, 14)
+		for _, l := range labels {
+			q = append(append(q, byte(len(l))), l...)
+		}
+		q = append(q, 0, 0, 1, 0, 1)
+		q[1] = byte(len(q) - 2)
+		return q
+	}
+	c, err := net.DefaultResolver.Dial(t.Context(), "udp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.Write(query("other", "guard-test", "org")); err == nil {
+		t.Error("another host was let through")
+	}
+	q := query("Vault", "guard-test", "org")
+	if _, err := c.Write(q); err != nil {
+		t.Fatalf("the configured host: %v", err)
+	}
+	if got := <-asked; string(got) != string(q) {
+		t.Errorf("the name server got %x", got)
+	}
+	if got := Attempts(); !slices.Contains(got, "other.guard-test.org") || slices.Contains(got, "Vault.guard-test.org") {
+		t.Errorf("recorded %v", got)
+	}
+}
+
+// A bucket may be a name under the S3 endpoint.
+func TestTheGuardLetsABucketThrough(t *testing.T) {
+	t.Setenv("SPO_TEST_S3_ENDPOINT", "https://s3.guard-test.org:9000")
+	for host, want := range map[string]bool{"s3.guard-test.org": true, "S3.guard-test.ORG.": true, "bucket.s3.guard-test.org": true,
+		"guard-test.org": false, "xs3.guard-test.org": false, "s3.guard-test.org.other.org": false, "": false} {
+		if configured(host) != want {
+			t.Errorf("%s: %v", host, !want)
+		}
+	}
+	t.Setenv("SPO_TEST_S3_ENDPOINT", "")
+	t.Setenv("SPO_TEST_VAULT_ADDR", "https://vault.guard-test.org:8200")
+	if configured("x.vault.guard-test.org") {
+		t.Error("a name under another service's host")
+	}
+}

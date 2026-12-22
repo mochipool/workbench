@@ -287,6 +287,12 @@ func loadWith(load func(string) (config.Config, error), dir string) (cli.Workspa
 	if c.Registry != nil {
 		out.Registry = &cli.RegistryConfig{URL: c.Registry.URL}
 	}
+	if c.Catalyst != nil {
+		out.Catalyst = &cli.CatalystConfig{URL: c.Catalyst.URL}
+	}
+	if c.Tickers != nil {
+		out.Tickers = &cli.TickersConfig{URL: c.Tickers.URL}
+	}
 	if c.Party != nil {
 		out.Party = &cli.PartyConfig{Inbox: c.Party.Inbox, Outbox: c.Party.Outbox}
 	}
@@ -340,6 +346,12 @@ func toConfig(c cli.WorkspaceConfig) config.Config {
 	}
 	if c.Registry != nil {
 		out.Registry = &config.Registry{URL: c.Registry.URL}
+	}
+	if c.Catalyst != nil {
+		out.Catalyst = &config.Catalyst{URL: c.Catalyst.URL}
+	}
+	if c.Tickers != nil {
+		out.Tickers = &config.Tickers{URL: c.Tickers.URL}
 	}
 	if c.Party != nil {
 		out.Party = &config.Party{Inbox: c.Party.Inbox, Outbox: c.Party.Outbox}

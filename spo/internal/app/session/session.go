@@ -19,7 +19,6 @@ import (
 	"time"
 
 	appmail "github.com/mochipool/workbench/spo/internal/app/mail"
-	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -61,9 +60,9 @@ type Event struct {
 	At   time.Time
 	// Peer is the party it is about; zero for a Fault of this device.
 	Peer    party.Fingerprint
-	Item    multisig.OutItem
+	Item    mail.OutItem
 	Held    mail.HeldItem
-	Handled multisig.Handled
+	Handled appmail.Handled
 	Err     error
 }
 
@@ -71,8 +70,8 @@ type Event struct {
 // others and to have its own held (ADR 0017). multisig.Node is one. With no grant
 // it does nothing.
 type Keeper interface {
-	HoldJobs(ctx context.Context, online, away func(party.Fingerprint) bool) ([]multisig.HoldJob, error)
-	DoHold(ctx context.Context, j multisig.HoldJob, send func(ctx context.Context, to party.Fingerprint, envelope []byte) error) error
+	HoldJobs(ctx context.Context, online, away func(party.Fingerprint) bool) ([]mail.HoldJob, error)
+	DoHold(ctx context.Context, j mail.HoldJob, send func(ctx context.Context, to party.Fingerprint, envelope []byte) error) error
 	KeepHolds(ctx context.Context) error
 }
 
@@ -94,10 +93,10 @@ type Turns interface {
 // Session is one run of the link. Link, Outbox, Handle and Clock are required.
 type Session struct {
 	Link   peerport.Link
-	Outbox multisig.Outbox
+	Outbox appmail.Outbox
 	// Handle commits the effect of one envelope or its refusal
 	// (multisig.Desk.Handle). An error means that nothing was committed.
-	Handle multisig.Handler
+	Handle appmail.Handler
 	Clock  ports.Clock
 	// Keeper may be nil: then nothing is held or given to a holder.
 	Keeper Keeper
@@ -426,13 +425,13 @@ func (s *Session) take(ctx context.Context, d peerport.Delivery) {
 }
 
 // handle is Handle, on a shared workspace as one turn of it.
-func (s *Session) handle(ctx context.Context, rcv ports.Received) (multisig.Handled, error) {
+func (s *Session) handle(ctx context.Context, rcv ports.Received) (appmail.Handled, error) {
 	if s.Turns == nil {
 		return s.Handle(ctx, rcv)
 	}
 	held, end, err := s.Turns.Hold(ctx)
 	if err != nil {
-		return multisig.Handled{}, err
+		return appmail.Handled{}, err
 	}
 	h, err := s.Handle(held, rcv)
 	if eerr := end(); err == nil {
@@ -481,7 +480,7 @@ func (s *Session) round(ctx context.Context, wg *sync.WaitGroup) error {
 		return err
 	}
 	now := s.Clock.Now()
-	mine := map[party.Fingerprint][]multisig.OutItem{}
+	mine := map[party.Fingerprint][]mail.OutItem{}
 	for _, it := range all {
 		to, ok := recipient(it)
 		if !ok {
@@ -499,7 +498,7 @@ func (s *Session) round(ctx context.Context, wg *sync.WaitGroup) error {
 			}
 		}
 	}
-	holds := map[party.Fingerprint][]multisig.HoldJob{}
+	holds := map[party.Fingerprint][]mail.HoldJob{}
 	if s.Keeper != nil {
 		jobs, err := s.Keeper.HoldJobs(ctx, s.online, s.away)
 		if err != nil {
@@ -540,7 +539,7 @@ func (s *Session) round(ctx context.Context, wg *sync.WaitGroup) error {
 	return nil
 }
 
-func recipient(it multisig.OutItem) (party.Fingerprint, bool) {
+func recipient(it mail.OutItem) (party.Fingerprint, bool) {
 	var fp party.Fingerprint
 	b, err := hex.DecodeString(it.To)
 	if err != nil || len(b) != len(fp) {
@@ -579,7 +578,7 @@ func (s *Session) away(fp party.Fingerprint) bool {
 // belongs to the same other party waits, and the rest goes.
 //
 // spec: SPO-Xmail-IF-042
-func (s *Session) hold(ctx context.Context, fp party.Fingerprint, session uint64, jobs []multisig.HoldJob) (failed bool) {
+func (s *Session) hold(ctx context.Context, fp party.Fingerprint, session uint64, jobs []mail.HoldJob) (failed bool) {
 	held := map[party.Fingerprint]bool{}
 	for _, j := range jobs {
 		if held[j.Party] {
@@ -594,7 +593,7 @@ func (s *Session) hold(ctx context.Context, fp party.Fingerprint, session uint64
 			s.emit(Event{Kind: GivenToHolder, Peer: fp, Item: j.Item})
 		case err == nil:
 			s.emit(Event{Kind: HandedOver, Peer: fp, Held: j.Held})
-		case errors.Is(err, multisig.ErrNotDue):
+		case errors.Is(err, mail.ErrNotDue):
 		case errors.Is(err, ports.ErrNoRoute), errors.Is(err, ports.ErrClosed), ctx.Err() != nil:
 			return failed
 		default:
@@ -621,7 +620,7 @@ func (s *Session) connected(fp party.Fingerprint, session uint64) bool {
 // wait before the next run.
 //
 // spec: SPO-Xmail-INV-003, SPO-Xmail-INV-004
-func (s *Session) deliver(ctx context.Context, fp party.Fingerprint, session uint64, items []multisig.OutItem) (failed bool) {
+func (s *Session) deliver(ctx context.Context, fp party.Fingerprint, session uint64, items []mail.OutItem) (failed bool) {
 	held := map[string]bool{}
 	for _, it := range items {
 		if held[it.Type] {
@@ -636,7 +635,7 @@ func (s *Session) deliver(ctx context.Context, fp party.Fingerprint, session uin
 		switch {
 		case err == nil:
 			s.emit(Event{Kind: Delivered, Peer: fp, Item: it})
-		case errors.Is(err, multisig.ErrNotDue):
+		case errors.Is(err, mail.ErrNotDue):
 		case errors.Is(err, ports.ErrNoRoute), errors.Is(err, ports.ErrClosed), ctx.Err() != nil:
 			return failed // nothing was sent, or the session is ending
 		case errors.Is(err, peerport.ErrNotAcknowledged):

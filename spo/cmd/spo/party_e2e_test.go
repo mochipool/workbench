@@ -264,7 +264,8 @@ func TestFileTransportTwoOwnerRegistrationEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	mustHave(t, out, "1 request(s) are waiting for you")
+	// spec: SPO-Xmail-OUT-883
+	mustHave(t, out, "1 request(s) are waiting for you", `from coord is pending`)
 	reqs := mustParty(t, w.bob, nil, nil, "party", "requests", "--shelley-genesis", w.r.genesis)
 	mustHave(t, reqs, `from "coord"`, "stake key", "arrived by file")
 	id := reqIDRE.FindStringSubmatch(reqs)[1]
@@ -296,6 +297,9 @@ func TestFileTransportTwoOwnerRegistrationEndToEnd(t *testing.T) {
 		t.Fatalf("approve: %v\n%s", err, out)
 	}
 	notLeaked(t, out, testPass, secretHex(t, w.bob, ports.NamedRef{Name: "second", Kind: ports.StakingSKey}))
+	// answered: its inbox entry no longer says that nothing is signed yet
+	// spec: SPO-Xmail-OUT-888
+	mustHave(t, mustParty(t, w.bob, nil, nil, "inbox"), "asked for your signature: it does not wait for you any more")
 	out = mustParty(t, w.bob, nil, nil, "party", "outbox", "export", exportDir)
 	mustHave(t, out, "1 envelope(s) of 1 waiting written")
 	resp, _ := filepath.Glob(filepath.Join(exportDir, "SigningResponse-*-*.spo"))
@@ -305,7 +309,15 @@ func TestFileTransportTwoOwnerRegistrationEndToEnd(t *testing.T) {
 
 	// The coordinator takes the response in; the collection is complete.
 	out = w.coord(nil, "party", "inbox", "import", resp[0])
-	mustHave(t, out, "SigningResponse from", "filled", "The collection is complete")
+	mustHave(t, out, "signature from bob", "filled", "The collection is complete")
+	// the inbox says what finishes it, beside the returned signature
+	// spec: SPO-Xmail-OUT-880
+	mustHave(t, mustParty(t, w.r.dir, nil, nil, "inbox"), "no signature is missing: finish it with spo pool register p ")
+	answer := regexp.MustCompile(`(?m)^\* ([0-9a-f]{8}) .* signature from bob`).FindStringSubmatch(mustParty(t, w.r.dir, nil, nil, "inbox"))
+	if answer == nil {
+		t.Fatalf("no entry:\n%s", mustParty(t, w.r.dir, nil, nil, "inbox"))
+	}
+	mustHave(t, mustParty(t, w.r.dir, nil, nil, "inbox", "read", answer[1], "--keep-unread"), "finish it with spo pool register p ")
 	// Importing the same file again is a duplicate, acknowledged without effect.
 	if out := w.coord(nil, "party", "inbox", "import", resp[0]); strings.Contains(out, "refused") {
 		t.Errorf("a duplicate response was refused:\n%s", out)
@@ -405,7 +417,7 @@ func TestTailcatTwoOwnerRegistrationEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	mustHave(t, out, "Invite from", "invite")
+	mustHave(t, out, "invitation from coord")
 
 	conn := startBg(t, w.bob, "party", "connect", "coord", "--own-snapshot", w.snapshot, "--shelley-genesis", w.r.genesis)
 	conn.waitFor(t, "is pending")

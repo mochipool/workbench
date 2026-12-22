@@ -98,8 +98,8 @@ func TestAWorkspaceLivesInABucket(t *testing.T) {
 	if exists(filepath.Join(desk, cli.WorkspaceFile)) {
 		t.Fatal("the workspace file is still in the directory")
 	}
-	if g, _ := filepath.Glob(filepath.Join(desk, cli.WorkspaceFile+".moved-*")); len(g) == 0 {
-		t.Fatal("the old file was not kept aside")
+	if g, _ := filepath.Glob(filepath.Join(desk, cli.WorkspaceFile+"*")); len(g) != 0 {
+		t.Fatalf("the old file was not removed: %v", g)
 	}
 	if toml, _ := os.ReadFile(filepath.Join(desk, "spo.toml")); !strings.Contains(string(toml), "[store]\nlocation = \""+homeURL+"\"\ndevice = \"desk\"") {
 		t.Fatalf("spo.toml:\n%s", toml)
@@ -136,7 +136,7 @@ func TestAWorkspaceLivesInABucket(t *testing.T) {
 	for _, d := range []string{desk, laptop} { // nothing but settings and the record of the head
 		ents, _ := os.ReadDir(d)
 		for _, e := range ents {
-			if n := e.Name(); n != "spo.toml" && !strings.HasPrefix(n, "store-") && !strings.HasPrefix(n, cli.WorkspaceFile+".moved-") && !strings.HasPrefix(n, cli.WorkspaceFile+".head.lock") {
+			if n := e.Name(); n != "spo.toml" && !strings.HasPrefix(n, "store-") {
 				t.Errorf("%s holds %s", d, n)
 			}
 		}
@@ -345,6 +345,49 @@ func TestABucketThatTakesEveryWriteIsRefused(t *testing.T) {
 	}
 }
 
+// A bucket that ignores If-None-Match and honours If-Match passes what a claim tries.
+// A session asks for all of it before it takes its place.
+//
+// spec: SPO-Xstate-PRE-700
+func TestASessionIsRefusedWhereCreatesOverwrite(t *testing.T) {
+	buildFakeFido(t)
+	srv := remoteEnv(t)
+	derp := privateDERP(t)
+	rig := newFidoRig(t, "one", "")
+	desk, _ := toHardware(t, rig)
+	mustOn(t, rig, desk, "party", "init", "--label", "desk", "--tailcat")
+	mustOn(t, rig, desk, "store", "move", homeURL, "--device", "desk", "--yes")
+	goOnline(t, desk, derp)
+	srv.Do(func() { homeBucket.IgnoreIfNoneMatch = true })
+	at := startOnBucket(t, rig, desk, "session", "--shelley-genesis", writeGenesis(t))
+	select {
+	case err := <-at.done:
+		at.done <- err // the cleanup waits for it too
+		if err == nil || !strings.Contains(err.Error(), "cannot hold a workspace") || !strings.Contains(err.Error(), "If-None-Match") {
+			t.Errorf("a session: %v\n%s", err, at.out.String())
+		}
+	case <-time.After(30 * time.Second):
+		t.Errorf("the session was not refused:\n%s", at.out.String())
+	}
+	if _, there := srv.Current("home", "stake/pool/session"); there {
+		t.Error("a refused session took its place")
+	}
+}
+
+// goOnline makes spo.toml of dir one of a computer with a network, its relay at derp.
+func goOnline(t *testing.T, dir, derp string) {
+	t.Helper()
+	toml := filepath.Join(dir, "spo.toml")
+	b, err := os.ReadFile(toml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = []byte(strings.Replace(string(b), `mode = "offline"`, `mode = "online"`, 1) + "\n[tailcat]\nderp_map_url = \"" + derp + "\"\n")
+	if err := os.WriteFile(toml, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A session does not outlive the keys it was opened with: when another command
 // rotates the workspace beside it, it ends and says so.
 //
@@ -357,15 +400,7 @@ func TestARotationEndsTheSessionBesideIt(t *testing.T) {
 	desk, rec := toHardware(t, rig)
 	mustOn(t, rig, desk, "party", "init", "--label", "desk", "--tailcat")
 	mustOn(t, rig, desk, "store", "move", homeURL, "--device", "desk", "--yes")
-	toml := filepath.Join(desk, "spo.toml")
-	b, err := os.ReadFile(toml)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b = []byte(strings.Replace(string(b), `mode = "offline"`, `mode = "online"`, 1) + "\n[tailcat]\nderp_map_url = \"" + derp + "\"\n")
-	if err := os.WriteFile(toml, b, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	goOnline(t, desk, derp)
 	at := startOnBucket(t, rig, desk, "session", "--shelley-genesis", writeGenesis(t))
 	at.waitFor(t, "Outbox: 0 waiting")
 	pin, pinFD := fdIn(t, fidoPIN+"\n")

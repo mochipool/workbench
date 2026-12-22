@@ -108,16 +108,16 @@ func (r *partyRun) ownLinkAddress(ctx context.Context, renew bool) (addr *secret
 	if addr, err = r.kit().Link.NewAddress(nctx, derp, nil, psk); err != nil {
 		return nil, false, fmt.Errorf("choosing this device's relay region: %w", err)
 	}
-	if err := r.s.Store.Update(ctx, func(w ports.NamedWriter) error {
-		if renew {
-			if err := w.PutSecret(peerport.OwnPSK, psk); err != nil {
-				return err
-			}
-		}
-		return w.PutSecret(peerport.OwnAddress, addr)
-	}); err != nil {
+	stored, err := peerlink.StoreLinkAddress{Store: r.s.Store}.Run(ctx, addr, psk, renew)
+	if err != nil || !stored {
 		addr.Destroy()
+	}
+	if err != nil {
 		return nil, false, err
+	}
+	if !stored { // another computer of the workspace chose one meanwhile: that one stays
+		addr, err = r.openSecret(ctx, peerport.OwnAddress)
+		return addr, false, err
 	}
 	return addr, true, nil
 }

@@ -138,7 +138,17 @@ func (a *app) readPassphrase(ctx context.Context) (*secret.Buffer, error) {
 	if errors.Is(err, ErrNoTerminal) {
 		return nil, errors.New("no terminal to ask for the passphrase on; give it on a file descriptor with --passphrase-fd N")
 	}
-	return p, err
+	return typed(p, err, "passphrase")
+}
+
+// typed refuses an empty answer to a prompt that opens something, in words: an
+// empty secret cannot be kept or used.
+func typed(p *secret.Buffer, err error, what string) (*secret.Buffer, error) {
+	if err != nil || p.Len() > 0 {
+		return p, err
+	}
+	p.Destroy()
+	return nil, fmt.Errorf("the %s is empty, so nothing was opened or changed: run the command again and type it", what)
 }
 
 // newPassphrase returns a passphrase to set. fd < 0 means prompt (twice).
@@ -377,6 +387,14 @@ func (a *app) open(ctx context.Context) (*session, error) {
 	return s, nil
 }
 
+// noWorkspaceFile is the error of a command that needs a file which is not there.
+func (a *app) noWorkspaceFile() error {
+	if hint := a.moveHint(); hint != "" {
+		return fmt.Errorf("no workspace in %s: %s", a.workspace, hint)
+	}
+	return fmt.Errorf("no workspace in %s (%s not found)", a.workspace, WorkspaceFile)
+}
+
 // requireWorkspace says what to do when there is no workspace here. A command asks
 // it before it says what else it needs: a first user must hear this first.
 //
@@ -385,6 +403,8 @@ func (a *app) requireWorkspace() error {
 	switch {
 	case a.lay != nil || a.layMode == modeLayout || a.upstream || exists(a.workspaceFile()):
 		return nil
+	case a.moveHint() != "":
+		return a.noWorkspaceFile()
 	case a.place != nil:
 		return fmt.Errorf("no workspace at %s; move one there with: spo store move", safe(a.place.String()))
 	}

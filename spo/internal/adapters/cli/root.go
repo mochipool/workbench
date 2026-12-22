@@ -98,7 +98,7 @@ func NewRoot(d Deps) *cobra.Command {
 	root.AddCommand(a.drepCommand(), a.committeeCommand(), a.voteCommand(), a.actionCommand())
 	assetCmd := a.assetCommand()
 	assetCmd.AddCommand(a.assetMetaCommand())
-	root.AddCommand(a.policyCommand(), assetCmd, a.workspaceCommand(), a.keyCommand(), a.catalystCommand(), a.pollCommand(), a.partyCommand(), a.nodeCommand())
+	root.AddCommand(a.policyCommand(), assetCmd, a.workspaceCommand(), a.keyCommand(), a.catalystCommand(), a.pollCommand(), a.partyCommand(), a.nodeCommand(), nodeKeysCommand())
 	root.AddCommand(a.sessionCommand(), a.serveCommand(), a.inboxCommand(), a.outboxCommand(), a.messageCommand(), a.relayCommand())
 	if d.Shared != nil {
 		root.AddCommand(a.deskCommand())
@@ -116,12 +116,25 @@ func valueOr(v, or string) string {
 	return v
 }
 
+// noToolsText is what a binary without a manifest can and cannot do. The list is
+// the only external programs spo runs (SPO-Xrelease-IN-642).
+const noToolsText = `No tool manifest is named (SPO_TOOLCHAIN), and most work needs none: keys, transactions,
+signing, peers and the genesis values of the public networks are built in.
+These need programs of their own, named in a manifest (docs/how-to/install-spo.md):
+  cardano-hw-cli                        a Ledger, Trezor or Keystone
+  fido2-token, fido2-cred, fido2-assert a security key that unlocks the workspace or signs checkpoints
+  gpg                                   signing keys that upstream's scripts encrypted, read or written`
+
 func checkToolchain(ctx context.Context, d Deps) error {
 	names := append([]ports.ToolName(nil), d.Tools...)
 	sort.Slice(names, func(i, j int) bool { return names[i] < names[j] })
 	if len(names) == 0 {
-		// No manifest: ask for any tool so the caller sees why.
-		_, err := d.Toolchain.Tool(ctx, ports.CardanoCLI)
+		if d.NoManifest {
+			fmt.Fprintln(d.Out, noToolsText)
+			return nil
+		}
+		// The manifest named cannot be used: ask for any tool so the caller sees why.
+		_, err := d.Toolchain.Tool(ctx, ports.CardanoHWCLI)
 		return err
 	}
 	failed := 0

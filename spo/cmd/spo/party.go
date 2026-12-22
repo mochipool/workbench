@@ -13,6 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/envelope"
 	"github.com/mochipool/workbench/spo/internal/adapters/filebag"
 	"github.com/mochipool/workbench/spo/internal/adapters/hwcli"
+	"github.com/mochipool/workbench/spo/internal/adapters/mailstore"
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/adapters/partystore"
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat"
@@ -104,6 +105,7 @@ func wireParty(env *cli.Env, store ports.Store, o cli.WireOptions, errw io.Write
 		Signing:        proofSigning(signers),
 		KeyOnDevice:    signers.IsHardware,
 		Replay:         partystore.Replay{},
+		Outboxes:       mailstore.Outboxes{},
 		Addresses:      partyAddresses(),
 		CheckAncestors: filebag.CheckAncestors,
 		OpenInbox:      openBag(filebag.Open),

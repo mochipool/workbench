@@ -651,6 +651,13 @@ func (c *Client) once(ctx context.Context, k call) (*reply, error) {
 		return nil, errors.Join(errNoAnswer, scrub(err))
 	}
 	rep := &reply{status: resp.StatusCode, header: resp.Header, length: resp.ContentLength}
+	if length > 0 && resp.StatusCode/100 != 2 {
+		// A server that refuses a request without reading its body may hang up
+		// after the answer and not say so (MinIO does after each 412). The next
+		// request on that connection, a lease renewal perhaps, would have no
+		// answer. The connection is idle again once the body below is read.
+		defer c.hc.CloseIdleConnections()
+	}
 	if k.open && resp.StatusCode/100 == 2 {
 		rep.stream = resp.Body
 		return rep, nil

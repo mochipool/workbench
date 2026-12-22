@@ -2,7 +2,7 @@
 
 Let the tunnels of your group pass a machine of your own instead of a public one. The relay is the same `spo` binary: there is nothing else to install.
 
-> **Not confirmed between networks.** This is tested on one computer, with three operators and the relay in processes of their own. Nobody has yet run it on a VPS or behind a home router (issue #44), nor the systemd unit below.
+> **Not confirmed between networks.** This is tested on one computer: with operators and the relay in processes of their own, and between simulated networks behind NAT routers ([what that covers](../development/real-service-tests.md#networks)). Nobody has yet run it on a VPS or behind a home router (issue #44), nor the systemd unit below.
 
 ## Do you need one?
 

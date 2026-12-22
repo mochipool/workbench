@@ -419,7 +419,9 @@ type chainFor struct {
 	mu     sync.Mutex
 	others http.RoundTripper
 	funded string // the address that holds the one output
-	down   bool   // the provider does not answer about outputs
+	// registry is the host of a token-registry stand-in on the loopback
+	registry string
+	down     bool // the provider does not answer about outputs
 	// newcomer: no stake address was ever registered
 	newcomer bool
 	// pool is the pool_info row of quartz once it is on the chain
@@ -427,19 +429,19 @@ type chainFor struct {
 }
 
 func (c *chainFor) RoundTrip(req *http.Request) (*http.Response, error) {
-	if strings.HasSuffix(req.URL.Path, "/derpmap") {
+	if strings.HasSuffix(req.URL.Path, "/derpmap") || req.URL.Host == c.registry && c.registry != "" {
 		return c.others.RoundTrip(req)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if req.URL.Host == koiosLoopback && req.URL.Path == "/api/v1/address_utxos" {
-		return c.respond(200, []byte(`[{"tx_hash":"`+strings.Repeat("6b", 32)+`","tx_index":0,"value":"1000000000","asset_list":[],"datum_hash":null,"inline_datum":null,"reference_script":null}]`), req), nil
+		return c.respond(200, []byte(`[{"tx_hash":"`+strings.Repeat("6b", 32)+`","tx_index":0,"value":"1000000000","asset_list":[`+c.assets+`],"datum_hash":null,"inline_datum":null,"reference_script":null}]`), req), nil
 	}
 	if req.URL.Host == koiosLoopback && req.URL.Path == "/api/v1/utxo_info" {
 		if c.down {
 			return c.respond(400, []byte(`"down"`), req), nil
 		}
-		return c.respond(200, []byte(`[{"tx_hash":"`+strings.Repeat("6b", 32)+`","tx_index":0,"address":"`+c.funded+`","value":"1000000000","asset_list":[],"is_spent":false}]`), req), nil
+		return c.respond(200, []byte(`[{"tx_hash":"`+strings.Repeat("6b", 32)+`","tx_index":0,"address":"`+c.funded+`","value":"1000000000","asset_list":[`+c.assets+`],"is_spent":false}]`), req), nil
 	}
 	if req.URL.Host == koiosLoopback && req.URL.Path == "/api/v1/account_info" {
 		var q struct {
@@ -565,7 +567,7 @@ func TestJourney04PeerDeclinesAndWrongWitness(t *testing.T) {
 	b.waitFor(t, "is pending. Read it with: spo party review")
 	m := reviewIDRE.FindStringSubmatch(b.out.String())
 	bob.do(bob.g("party", "refuse", m[1], "--reason", "not my pool")...)
-	a.waitFor(t, "SigningRefusal")
+	a.waitFor(t, "refusal to sign from bob")
 	b.stop(t)
 	a.stop(t)
 	notLeaked(t, a.out.String()+alice.do("outbox"), "not my pool") // the reason stays with bob
@@ -881,6 +883,10 @@ func TestJourney09CheckAPeer(t *testing.T) {
 		again(b, "a question for a wallet proof", func() { alice.do("party", "challenge", "bob") })
 	}
 	ask()
+	// bob has bound bpay by now: it is the key offered, and no other
+	// spec: SPO-Xwalletproof-OUT-881
+	mustHave(t, bob.do("inbox"), "spo party prove alice --key bpay")
+	mustHave(t, bob.do("party", "prove"), "answer with: spo party prove alice --key bpay")
 	bob.answer([]string{"y", "y"}, "party", "prove", "alice", "--script", script, "--key", "bpay")
 	a.waitFor(t, "only partly proven")
 	mustHave(t, alice.do("party", "show", "bob"), "partly proven, 1 of 2")
@@ -896,7 +902,7 @@ func TestJourney09CheckAPeer(t *testing.T) {
 	if len(hexes) != 2 {
 		t.Fatalf("%d values from cosign:\n%s", len(hexes), signed)
 	}
-	again(a, "a wallet proof from bob: proven. See: spo party show NAME", func() {
+	again(a, "a wallet proof from bob: proven. See: spo party show bob", func() {
 		bob.answer([]string{"y"}, "party", "prove", "alice", "--script", script, "--key", "bpay", "--import", "--sign1", hexes[0], "--cose-key", hexes[1])
 	})
 	mustHave(t, alice.do("party", "show", "bob"), "native script: multi-signature, 2 keys", "proven: 2 of its 2 keys")

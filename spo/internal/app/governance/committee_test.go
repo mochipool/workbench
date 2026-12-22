@@ -212,7 +212,7 @@ func TestCheckCommittee(t *testing.T) {
 }
 
 // An anchor with no verifier wired is refused unless acknowledged, before the
-// chain is read; with a verifier the fetched document is verified as CIP-100.
+// chain is read; with a verifier the fetched document is verified.
 //
 // spec: SPO-23e-MODE-002, SPO-23e-PRE-003
 func TestResignAnchorPolicy(t *testing.T) {
@@ -228,10 +228,10 @@ func TestResignAnchorPolicy(t *testing.T) {
 		t.Errorf("chain reads before the refusal: %v", r.l.calls)
 	}
 	r.nothingWritten(t)
-	v := &fakeVerifier{v: ports.AnchorVerdict{StructureOK: true}}
+	v := &fakeVerifier{v: ports.AnchorVerdict{Status: ports.AnchorVerified}}
 	f := &fakeFetcher{docs: map[string][]byte{"https://x.org/r.json": []byte(`{}`)}}
 	res, err := ResignCommitteeColdKey{Base: r.base, Certs: r.certs, Committee: c, Anchors: AnchorSource{Fetcher: f}, Verifier: v}.Run(context.Background(), ResignRequest{Cold: "m", Payer: "w.payment", URL: "https://x.org/r.json"})
-	if err != nil || len(res.Decisions) != 0 || len(v.got) != 1 || v.got[0] != ports.AnchorCIP100 {
+	if err != nil || len(res.Decisions) != 0 || len(v.got) != 1 || len(res.Summary.Anchor) == 0 {
 		t.Fatalf("%+v %v %v", res.Decisions, err, v.got)
 	}
 }

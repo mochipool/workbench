@@ -2,7 +2,7 @@
 
 Reference: [`spo-cli.md`](../reference/spo-cli.md) and [`spo-toml.md`](../reference/spo-toml.md). Background: [ADR 0011](../explanation/adr/0011-key-custody-and-unlock.md), decisions 5 and 6.
 
-**Not tested against a real service.** The Vault and KMS clients were run only against stand-ins inside the tests (an in-process Transit, KMS and STS on 127.0.0.1). Nobody has used them with a real Vault, OpenBao or AWS account yet. Try them on a throw-away workspace first.
+**What has been tested.** The Vault client ran against real servers: Vault 2.2.3 and 1.13.0, and OpenBao 2.7.4, with TLS, raft storage and a policy as below. The KMS client ran only against emulators (moto and LocalStack), **never against AWS**. Try KMS on a throw-away workspace first. The list and the command to run the tests on your own service are in [Tests against real services](../development/real-service-tests.md).
 
 ## Where it works
 
@@ -40,7 +40,7 @@ When you add a slot, the tool prints a fingerprint of the backend (16 hex digits
 
 ## Vault Transit
 
-You need Vault 1.13 or later, or OpenBao: Transit must support `associated_data`. An older server ignores the parameter. The tool refuses an encrypt or decrypt answer that warns about an ignored parameter, and when it adds a slot it checks that an unwrap under another slot id is refused. A server that ignores the binding is refused at that point and no slot is added.
+You need Vault 1.13 or later, or OpenBao: Transit must support `associated_data`. An older server (tested: 1.12.11) ignores the parameter and says so in a warning. The tool refuses an encrypt or decrypt answer that warns about an ignored parameter, and when it adds a slot it checks that an unwrap under another slot id is refused. A server that ignores the binding is refused at that point and no slot is added.
 
 1. Make a Transit key that takes associated data and is not derived:
 
@@ -49,7 +49,17 @@ You need Vault 1.13 or later, or OpenBao: Transit must support `associated_data`
    vault write -f transit/keys/spo-unlock type=aes256-gcm96
    ```
 
-   Give your policy `read` on `transit/keys/spo-unlock` and `update` on `transit/encrypt/spo-unlock` and `transit/decrypt/spo-unlock`.
+   Give your policy these three rights and no more:
+
+   ```
+   vault policy write spo-unlock - <<'EOF'
+   path "transit/keys/spo-unlock" { capabilities = ["read"] }
+   path "transit/encrypt/spo-unlock" { capabilities = ["update"] }
+   path "transit/decrypt/spo-unlock" { capabilities = ["update"] }
+   EOF
+   ```
+
+   `encrypt` is needed only to add a slot. A policy for a computer that only unlocks can leave it out.
 
 2. Name it in `spo.toml`:
 
@@ -66,7 +76,7 @@ You need Vault 1.13 or later, or OpenBao: Transit must support `associated_data`
 
    Token and JWT files must be regular files that you own and only you can read (`chmod 600`). A symbolic link or a pipe is refused; name the file itself.
 
-   The tool asks Vault about the token first (`auth/token/lookup-self`). A token that never expires (TTL 0) or has the `root` policy is refused. Use a token with a TTL, for example `vault token create -policy=spo-unlock -ttl=1h`, or a JWT login. Your policy needs `read` on `auth/token/lookup-self`, which the `default` policy grants.
+   The tool asks Vault about the token first (`auth/token/lookup-self`). A token that never expires (TTL 0) or has the `root` policy is refused. Use a token with a TTL, for example `vault token create -policy=spo-unlock -ttl=1h`, or a JWT login. Your policy needs `read` on `auth/token/lookup-self`, which the `default` policy grants. Service, batch and periodic tokens and a token from an AppRole login all work. An unlock makes three calls and adding a slot makes five, so a token with a limited number of uses needs at least as many. The tool does not renew a token: renew it yourself (`vault token renew`) or log in again. A JWT login makes a new token at Vault for each unlock, which lives there until its TTL ends: give the role a short `token_ttl`.
 
 4. Add the slot:
 
@@ -75,6 +85,28 @@ You need Vault 1.13 or later, or OpenBao: Transit must support `associated_data`
    ```
 
    It opens the workspace with its current factors, asks twice for a new passphrase for this slot, and prints the slot id.
+
+### Rotate the Transit key
+
+`vault write -f transit/keys/spo-unlock/rotate` changes nothing for a slot: it keeps opening with the version that wrapped it. **Do not raise `min_decryption_version` above that version while the slot exists**: Vault then refuses to unwrap, and the slot does not open until you lower it again. `rewrap` cannot help, because it takes no associated data and refuses the slot's ciphertext. To move a slot to the new version, remove it and add it again, then raise the minimum. Your other ways in open the workspace throughout.
+
+### Several nodes
+
+Use the address of a load balancer or of any node. A standby passes the request on to the active node. When it cannot, it answers with a redirect, which the tool never follows, because your token would go to an address that `spo.toml` does not name. The error says so: give the address of the active node.
+
+### What the Vault operator sees
+
+The server handles the slot's random secret in clear while it answers, as every Transit call does. That secret opens nothing without the slot's passphrase or authenticator. The audit log shows when you unlocked, from which address, with which token (its accessor, name and policies) and which key. The token, the secret, the ciphertext and the associated data appear only as HMACs. The HMAC of the associated data is the same at each unlock, so the operator can tell that two unlocks were of one slot. An audit device with `log_raw=true` writes the token and the secret in clear. The tool sends no workspace name, path, pool or command.
+
+### When it is refused
+
+| The error says | What to check |
+| --- | --- |
+| does not accept the token | The token ended, was revoked, or belongs to another server or namespace. Log in again |
+| no policy of the token allows ... | The right it names is missing from the token's policy |
+| refused to decrypt | `min_decryption_version` of the key, or the slot was altered |
+| sealed or has no active node | Unseal the server, or wait for the cluster to elect one |
+| certificate is not trusted | `ca_file`, and that the address is in the certificate |
 
 ## AWS KMS
 
@@ -103,6 +135,13 @@ You need Vault 1.13 or later, or OpenBao: Transit must support `associated_data`
    ```
    spo -C ws workspace slot add-backend --backend kms --with passphrase
    ```
+
+### When KMS refuses
+
+* A refused signature: the secret key is wrong, or this computer's clock is more than five minutes off.
+* The credentials are accepted and the call is not: your role or the key's policy does not grant it. A condition on the encryption context that is not met gives the same answer.
+* `DisabledException` or `KMSInvalidStateException`: the key is disabled or scheduled for deletion. The slot opens again after `EnableKey` or `CancelKeyDeletion`. A deleted key closes the slot for good.
+* `ThrottlingException`: the tool does not retry. Run the command again.
 
 ### Private endpoints only
 
@@ -151,5 +190,5 @@ A rotation (`workspace rotate`, `policy set`) does not re-create a backend slot,
 ## What this does not cover
 
 * Cold-role keys (pool cold, committee cold) are sealed under their own sub-key factor: the sub-key passphrase under `standard`, the authenticator under `hardware`. A backend takes no part in that, on purpose: a cold key must be usable on a computer without a network ([ADR 0011](../explanation/adr/0011-key-custody-and-unlock.md), amendment for issue #24). Use a backend slot for the online workspace that holds the hot keys, and keep the pool cold key in another workspace or on a hardware wallet.
-* Vault policy denials, token expiry during a long command and KMS key policies were not tested against a real service. The minimum Vault version above is taken from Vault's changelog as recalled, not checked against a server.
+* A real AWS account, KMS key policies with conditions on the encryption context, and a JWT from a real identity provider were not tested ([Tests against real services](../development/real-service-tests.md)).
 * The token and the AWS session token are sent as HTTP headers. Go's HTTP and TLS code keeps copies of them that the tool cannot zero; see SPO-Xunlock-SEC-008 for the full list.

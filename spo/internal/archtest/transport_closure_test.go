@@ -286,12 +286,12 @@ func TestStreamAndLeasePortsStayLeaves(t *testing.T) {
 	}
 }
 
-// The module ships exactly two commands: the operator binary and the helper that
-// a block producer runs. ADR 0016 removed the third (the relay); a new one is a
-// decision, not an accident.
+// The module ships exactly one command: the operator's binary, which is also what a
+// block producer runs (ADR 0011, amendment "One binary"). ADR 0016 removed the relay;
+// a second command is a decision, not an accident.
 //
 // spec: SPO-Xpeerlink-INV-001
-func TestTheModuleHasExactlyTwoCommands(t *testing.T) {
+func TestTheModuleHasExactlyOneCommand(t *testing.T) {
 	var got []string
 	for _, p := range loadNamed(t) {
 		// test/hardware holds fakes that only tests run
@@ -300,7 +300,7 @@ func TestTheModuleHasExactlyTwoCommands(t *testing.T) {
 		}
 	}
 	slices.Sort(got)
-	if want := []string{"cmd/spo", "cmd/spo-node-keys"}; !slices.Equal(got, want) {
+	if want := []string{"cmd/spo"}; !slices.Equal(got, want) {
 		t.Errorf("the commands of the module are %v, want %v", got, want)
 	}
 }

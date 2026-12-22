@@ -62,6 +62,10 @@ var (
 	// anchor, no verifier is wired, and the operator did not acknowledge the
 	// unverified anchor (ADR 0008: a dependency is optional only by explicit policy).
 	ErrAnchorVerifierMissing = errors.New("no anchor document verifier is wired: acknowledge that the anchor is not verified, or wire one")
+	// ErrAnchorNotVerified: the author signatures of an anchor document do not
+	// verify, do not cover it, or could not be checked, and the operator did not
+	// acknowledge that.
+	ErrAnchorNotVerified = errors.New("the anchor document is not verified")
 	// ErrSingleSource: a read of the "harmful if false" class rests on one source.
 	ErrSingleSource = errors.New("this read rests on a single chain source: give a second independent source, or acknowledge the single source explicitly")
 	// ErrSourcesDisagree: two independent sources gave different answers.
@@ -223,6 +227,19 @@ type payer struct {
 	key  custody.KeyRef
 }
 
+// keepSentCert stores the certificate of a transaction that left this machine. A
+// collection has sent nothing, and may never: its certificate is in its transaction.
+func (b Base) keepSentCert(ctx context.Context, res txflow.Result, ref ports.NamedRef, envelope []byte) error {
+	if res.Collecting {
+		return nil
+	}
+	if err := b.Store.Update(ctx, func(w ports.NamedWriter) error { return w.Put(ref, envelope) }); err != nil {
+		return fmt.Errorf("the transaction was sent, but the certificate file could not be stored: %w", err)
+	}
+	return nil
+}
+
+// readPayer reads the paying address of a transaction with its key.
 func (b Base) readPayer(r ports.NamedReader, pn string) (payer, error) {
 	ab, err := get(r, ports.NamedRef{Name: pn, Kind: ports.AddrFile})
 	if err != nil {
@@ -499,50 +516,4 @@ func (s AnchorSource) Resolve(ctx context.Context, url, hash string) (ResolvedAn
 	}
 	h := governance.HashDocument(doc)
 	return ResolvedAnchor{Anchor: governance.Anchor{URL: u, Hash: h}, Doc: doc, Fetched: true, GivenHashDiffered: haveGiven && given != h}, nil
-}
-
-// verifyAnchor applies the optional-by-policy rule for the use cases that
-// upstream gates on the CIP-100 verifier: with a verifier it verifies; without
-// one it refuses unless the unverified anchor is acknowledged, and then it
-// records the decision.
-func verifyAnchor(ctx context.Context, v ports.AnchorVerifier, ack bool, kind ports.AnchorDocKind, doc []byte) (verdict *ports.AnchorVerdict, decision string, err error) {
-	if v == nil {
-		if !ack {
-			return nil, "", ErrAnchorVerifierMissing
-		}
-		return nil, "the anchor document was not verified (no verifier wired, acknowledged)", nil
-	}
-	vd, err := v.VerifyAnchor(ctx, kind, doc)
-	if err != nil {
-		return nil, "", fmt.Errorf("verify the anchor document: %w", err)
-	}
-	return &vd, "", nil
-}
-
-// gateAnchor is the first half of the optional-by-policy rule for the use
-// cases that write an anchor: an anchor given (a URL) with no verifier wired
-// and no acknowledgement is refused, before anything is read or fetched.
-func gateAnchor(v ports.AnchorVerifier, ack bool, url string) error {
-	if url != "" && v == nil && !ack {
-		return ErrAnchorVerifierMissing
-	}
-	return nil
-}
-
-// anchorDecisions is the second half: with the anchor resolved, a verifier
-// checks a fetched document, and without one the acknowledged decision is
-// recorded. An absent anchor has nothing to verify.
-func anchorDecisions(ctx context.Context, v ports.AnchorVerifier, kind ports.AnchorDocKind, a ResolvedAnchor) ([]string, error) {
-	if a.Anchor.IsZero() {
-		return nil, nil
-	}
-	if v == nil {
-		return []string{"the anchor document was not verified (no verifier wired, acknowledged)"}, nil
-	}
-	if a.Fetched {
-		if _, _, err := verifyAnchor(ctx, v, false, kind, a.Doc); err != nil {
-			return nil, err
-		}
-	}
-	return nil, nil
 }

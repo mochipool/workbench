@@ -172,8 +172,8 @@ func testImportViolation(rel, imp string) bool {
 	return strings.HasPrefix(imp, module+"/test/") && !strings.HasSuffix(rel, "_test.go") && !strings.HasPrefix(rel, "test/")
 }
 
-// ADR 0015 work package 3: the S3 stand-in is test-only. No release binary
-// (cmd/spo, cmd/spo-node-keys) contains it, and only _test.go files and packages
+// ADR 0015 work package 3: the S3 stand-in is test-only. The release binary
+// (cmd/spo, with the helper cmd/spo/nodekeys) does not contain it, and only _test.go files and packages
 // under spo/test/ import it or any other package under spo/test/. The file walk
 // parses every .go file whatever its build constraints (go/parser ignores
 // them), so a file behind a build tag the default listing skips is checked too.
@@ -194,7 +194,7 @@ func TestNoReleaseBinaryLinksTheS3StandIn(t *testing.T) {
 			t.Errorf("%s importing %s is refused", rel, imp)
 		}
 	}
-	for _, root := range []string{module + "/cmd/spo", module + "/cmd/spo-node-keys"} {
+	for _, root := range []string{module + "/cmd/spo", module + "/cmd/spo/nodekeys"} {
 		set := depsOf(t, root)
 		if !set[root] || len(set) < 20 {
 			t.Fatalf("a closure of %d packages is not a listing", len(set))

@@ -31,7 +31,7 @@ func (f *File) ReadBundle(context.Context) (*transfer.Bundle, bool, error) {
 }
 
 func (f *File) readBundle() (*transfer.Bundle, bool, []byte, error) {
-	raw, err := os.ReadFile(f.Path)
+	raw, err := readFile(f.Path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return transfer.Empty(), false, nil, nil
 	}
@@ -68,7 +68,7 @@ func (f *File) MutateBundle(_ context.Context, fn func(*transfer.Bundle) error) 
 		return err
 	}
 	// A second writer that got in between would lose its update.
-	if now, err := os.ReadFile(f.Path); err == nil {
+	if now, err := readFile(f.Path); err == nil {
 		if !bytes.Equal(now, before) {
 			return ErrChangedDuringWrite
 		}
@@ -81,7 +81,7 @@ func (f *File) MutateBundle(_ context.Context, fn func(*transfer.Bundle) error) 
 	if f.afterWrite != nil {
 		f.afterWrite()
 	}
-	back, err := os.ReadFile(f.Path)
+	back, err := readFile(f.Path)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrReadBack, err)
 	}

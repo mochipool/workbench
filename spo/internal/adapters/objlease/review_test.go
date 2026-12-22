@@ -387,10 +387,10 @@ func TestInit(t *testing.T) {
 			t.Fatalf("stored %+v", got)
 		}
 		reqs := e.requests(id)
-		if len(reqs) != 1 || reqs[0].Op != s3stand.OpPut || reqs[0].IfNoneMatch != "*" {
-			t.Fatalf("Init sent %+v, want one create", reqs)
+		if len(reqs) != 2 || reqs[0].Op != s3stand.OpGet || reqs[1].Op != s3stand.OpPut || reqs[1].IfNoneMatch != "*" {
+			t.Fatalf("Init sent %+v, want a look and a create", reqs)
 		}
-		// a second Init: refused by the store (412), the record read and left
+		// a second Init: the record is read and left
 		if err := Init(context.Background(), c, leaseKey, wsID); err != nil {
 			t.Fatalf("a second Init: %v", err)
 		}
@@ -408,6 +408,23 @@ func TestInit(t *testing.T) {
 		}
 		if e.stored().Holder != l.holder {
 			t.Fatal("Init changed a held record")
+		}
+	})
+	t.Run("a store that ignores If-None-Match", func(t *testing.T) {
+		// spec: SPO-Xobjstore-INV-700
+		e := newEnv(t, false)
+		c, _ := e.client("")
+		if err := Init(ctxT(t, 5*time.Second), c, leaseKey, wsID); err != nil {
+			t.Fatal(err)
+		}
+		l, _ := e.lease(nil)
+		acquire(t, l)
+		e.srv.Do(func() { e.bucket.IgnoreIfNoneMatch = true })
+		if err := Init(ctxT(t, 5*time.Second), c, leaseKey, wsID); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.stored(); got.Holder != l.holder || got.State != StateHeld {
+			t.Fatalf("Init took the lease from its holder: %+v", got)
 		}
 	})
 	t.Run("a lost answer", func(t *testing.T) {
