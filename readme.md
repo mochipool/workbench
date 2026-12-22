@@ -7,7 +7,7 @@
 [![GitHub issues](https://img.shields.io/github/issues/mochipool/workbench?style=flat-square)](https://github.com/mochipool/workbench/issues)
 [![GitHub stars](https://img.shields.io/github/stars/mochipool/workbench?style=flat-square)](https://github.com/mochipool/workbench/stargazers)
 
-A reproducible, hassle-free environment for Cardano SPOs. Mochi's SPO Workbench bundles all essential tools, binaries, and configurations into a single, robust Nix-based setup.
+A reproducible, hassle-free environment for Cardano SPOs. Mochi's SPO Workbench bundles all essential tools, binaries, and configurations into a single, robust Nix-based setup, and holds `spo`, a single binary for the same work with sealed keys.
 
 </div>
 
@@ -22,6 +22,28 @@ A reproducible, hassle-free environment for Cardano SPOs. Mochi's SPO Workbench 
 * 🧹 **Minimal Host Impact**: Keeps your filesystem clean and organized.
 * ⚙️ **Customizable Scripts**: Override defaults safely with a local `common.inc`.
 * 🔒 **Hardware Wallet Friendly**: Built-in guidance for Ledger integration.
+
+## 🧰 `spo`: one binary for pool operations
+
+Beside the script environment, this repository holds `spo` (in [`spo/`](./spo)), a Go program that does the operator's work from one binary with sealed keys: wallets, stake accounts, pools, governance, assets, and signing together with other people. It has no server: peers talk directly from device to device, and mail for someone who is away waits in the sender's outbox. It is new, and what has and has not met a real device or service is listed in the [handoff](./docs/development/handoff.md). Nothing here has had an independent security audit.
+
+| Way to run it | Command |
+| --- | --- |
+| Menus and forms in the terminal | `spo tui` (or `spo` at a terminal) |
+| One command at a time | `spo <command>`; `spo --help` lists them |
+| A session with peers | `spo session` |
+| Always reachable, signs nothing | `spo serve` |
+
+It reads and submits through a node socket, Koios, or Ogmios (Demeter is a preset), or works offline with a transfer file. Start on a test network:
+
+```sh
+# in a clone of this repository
+mkdir ../pool
+nix run --accept-flake-config .#spo -- -C ../pool init --network preview
+nix run --accept-flake-config .#spo -- -C ../pool tui
+```
+
+Where to read on: [spo CLI](./docs/reference/spo-cli.md), [first collaboration](./docs/tutorials/first-collaboration.md), [architecture](./docs/explanation/spo-architecture.md), [supported systems](./docs/reference/supported-systems-and-networks.md). Linux is supported; macOS builds but has not been run on a Mac; Windows is not supported (use WSL 2).
 
 ## 📦 Bundled tools
 

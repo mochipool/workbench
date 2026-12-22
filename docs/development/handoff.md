@@ -1,47 +1,82 @@
 # Handoff: state of the workbench
 
-Read this before changing `orchestrator/`, `tools/workbench.nix` or `docs/`. It records what exists, how to prove it still works, what is unfinished, and what we learned about the upstream scripts that the code relies on. The longer-term direction is in [Roadmap: native port](./roadmap-native-port.md).
+Read this before changing `spo/`, `orchestrator/`, `tools/` or `docs/`. It records what exists, how to prove it still works, what is unfinished, and what we learned that the code relies on. Choices left to the owner are in [owner decisions](./owner-decisions.md).
 
-Last updated: 2026-11-16.
+Last updated: 2026-12-22.
 
-## Completed
+## Current state
 
-| Area | What | Where |
+Two things live in this repository.
+
+| Area | What | State |
 | --- | --- | --- |
-| Orchestrator | `workbench` CLI: `init`, `workflows`, `check`, `run`, `resume`, `abandon`, `status`, `runs`, `show`, `exec`, `edit` | `orchestrator/src/spo_workbench/` |
-| Workflows | `kes-rotate` (+ block-producer tar bundle), `claim-rewards`, `send-ada`, `pool-update` | `orchestrator/src/spo_workbench/workflows/` |
-| Engine | Steps with a location (`chain` / `keys` / `any`), filesystem done-probes, non-repeatable steps, artefact digests and drift detection, one open run per workflow, air-gap hand-off via a ticket attached to `offlineTransfer.json` | `engine.py`, `transfer.py`, `journal.py` |
-| Validation | Strict `workbench.toml` schema; per-workflow check-time validation (address network prefixes, `pool.json` limits mirroring `05a`, KES counter consistency, offline hand-off precondition, partial-`04d` guard) | `config.py`, `validate.py`, each workflow's `validate()` |
-| Packaging | `packages.<sys>.workbench`, `apps.<sys>.workbench`, `checks.<sys>.workbench-tests`; toolchain manifest JSON baked into the wrapper | `tools/workbench.nix`, `flake.nix` |
-| Flake fixes | `gnupg` added to the SPO script runtime (needed for `enc` keys); `mkParams` exposed; dev shell no longer clobbers a user's own `~/.common.inc` | `tools/spo-scripts.nix`, `flake.nix` |
-| Spec corpus | Behavioural spec of every upstream script and `00_common.sh` function (67 specs, 2257 requirement ids with source ranges, about 95% of upstream code lines cited; reviewed once by Opus against source, all findings applied), domain model, ports, `specctl` (lint, drift, hunks, gaps, index), `checks.<sys>.spec-lint` | `spec/` |
-| Docs | Diataxis set (tutorials, how-to, reference, explanation); `readme.md` trimmed to a landing page; `RELEASING.md` points into `docs/` | `docs/` |
+| `spo` (`spo/`) | One Go binary for the operator, and `spo-node-keys` for the block producer. Sealed keys, pools, wallets, stake, governance, assets, signing with peers over a direct link with an outbox and inbox, holder peers, a workspace on disk or in the operator's bucket | Where the work is. Tested against stand-ins; see [what has not met the real thing](#not-confirmed-against-anything-real) |
+| `workbench` (`orchestrator/`, `tools/workbench.nix`) | The Python orchestrator over the upstream scripts: `kes-rotate`, `claim-rewards`, `send-ada`, `pool-update` | Frozen to bug fixes; an oracle for `spo` ([ADR 0001](../explanation/adr/0001-go-binary-beside-the-workbench.md)) |
+| Spec corpus (`spec/`) | Behaviour of every upstream script, and the `X...` extensions that `spo` implements, each requirement cited by a test or waived | `python3 spec/tools/specctl.py coverage --tests spo --config spo/spec-coverage.toml` |
 
-Commits (jj, colocated): `feat(workbench): ...` then `docs: Diataxis ...` on bookmark `workbench-orchestrator`, merged into `main` with `merge: workbench orchestrator and Diataxis docs`. **Not pushed**: the user pushes.
+Read, for `spo`: the [architecture](../explanation/spo-architecture.md), the [concerns register](./go-reference-implementation-concerns.md), the [ADRs](../explanation/adr/README.md) (0016 is the shape of the product: one binary, no relay, no central service; 0017 is holder peers), the [security review](./security-review-2026-12.md), and the references [spo CLI](../reference/spo-cli.md) and [spo.toml](../reference/spo-toml.md).
+
+What a user can do today: keep keys sealed and unlock with a passphrase, a FIDO2 authenticator or a Vault or KMS slot; run pool, wallet, stake, governance and asset operations online (node socket), light (Koios or Ogmios, Demeter as a preset) or offline (transfer file); meet a peer with one card file each, check each other's wallet (and ADA Handle), and sign a registration with co-owners; work in `spo session`, `spo serve` or the TUI, which runs a session behind it and locks when idle; keep the workspace in a bucket and work on it from several computers; back it up to a directory or a bucket with a signed checkpoint; `spo list` and `spo lost`.
+
+What is gone: the relay service and everything only it used (ADR 0016), Blockfrost (sunset; Ogmios took its place), and every way to write a signing key unencrypted.
 
 ## Verify the current state
 
-Every one of these must pass before and after your change:
+```sh
+cd spo
+gofmt -l cmd internal test                                  # prints nothing
+go build ./... && GOOS=darwin GOARCH=arm64 go build ./...
+go vet ./...
+go test -count=1 -timeout 60m ./...                         # -count=1: Go caches the import-rule tests
+go test -count=1 ./internal/archtest/                       # the dependency rules
+go test -count=1 -tags plainlayout ./internal/archtest/ ./test/plainstore/
+cd ..
+python3 spec/tools/specctl.py index
+python3 spec/tools/specctl.py coverage --tests spo --config spo/spec-coverage.toml   # 0 errors
+python3 spec/tools/linkcheck.py                             # every relative link of docs/ resolves
+tools/flake-check-container.sh                              # nix flake check in a container (never run end to end yet)
+```
+
+`specctl lint` needs the pinned upstream tree (`SPO_SCRIPTS_SRC`), which the flake check `spec-lint` provides.
+
+For the orchestrator, after a change to it:
 
 ```sh
-nix flake check --accept-flake-config                     # includes workbench-tests (52 unit tests)
 nix build --accept-flake-config -o result-workbench .#workbench
 cd orchestrator && SPO_WB_E2E_WORKBENCH=$PWD/../result-workbench/bin/workbench \
   nix shell --impure --expr '(import (builtins.getFlake "nixpkgs") {}).python3.withPackages (p: [p.pytest])' \
-  -c sh -c 'PYTHONPATH=src python -m pytest -q -p no:cacheprovider'   # 52 unit + 1 real-script e2e
+  -c sh -c 'PYTHONPATH=src python -m pytest -q -p no:cacheprovider'   # unit tests and one real-script e2e
 ```
 
-The e2e test (`tests/test_e2e_real_scripts.py`) drives the real pinned scripts and cardano-cli in offline mode on preview. It needs network access for one light-mode `01_workOffline.sh new`. The tutorial `docs/tutorials/rotate-kes-on-preview.md` was executed verbatim and ends `[DONE]`. Re-run it after changing `kes-rotate`.
+The e2e test drives the real pinned scripts and cardano-cli in offline mode on preview and needs network access for one light-mode `01_workOffline.sh new`. Unit tests use stand-ins (`tests/fake_scripts.py`); encode what you learn about upstream there first.
 
-Unit tests use stand-ins (`tests/fake_scripts.py`) that reproduce the upstream file contract. When you learn something new about upstream behaviour, encode it in the stand-in first, so the unit tests cannot drift from reality again (this happened once; see Gotchas).
+### Gotchas of the test suite
 
-## Go reference implementation (`spo/`)
+* **Locked memory.** `test/leakguard` fails a test binary that ends with a `secret.Buffer` not destroyed (`TestMain` of `cmd/spo` and `adapters/cli`). A fake that stands for an adapter which takes ownership of a key must destroy it in `Close`, as `party_wiring_test.go` does; a test that builds a secret destroys it in `t.Cleanup`.
+* **No live host.** `test/netguard` in `TestMain` fails a test that dials out; `TestEveryEndToEndTestPackageIsGuardedAgainstTheNetwork` requires it for `cmd/spo` and `test/*`. Stand-ins listen on loopback.
+* **Time.** `cmd/spo` and `adapters/sqlitestore` take many minutes, almost all Argon2id; always give `-timeout`. Test workspaces use `seal.MinKDF` through `spo/test/cheapkdf`.
+* `GOOS=darwin` builds and vets only; nothing has run on a Mac.
+* A Nix build needs `git add -N` (or a jj snapshot) for new files, and `vendorHash` in `tools/spo.nix` after any change to `go.mod` (`go mod vendor -o /tmp/v && nix hash path /tmp/v` computes it).
+* `flake.lock`'s `nixpkgs-go` entry was edited by hand to a nixpkgs revision with Go 1.27.4. **No Nix build has checked it.**
 
-Started 2026-11-16. Read [Go reference implementation: concerns](./go-reference-implementation-concerns.md) and the [ADRs](../explanation/adr/README.md) before touching it. The concerns page has a *Status* table that says what is closed.
+## Not confirmed against anything real
 
-State: 68 of 68 specs are implemented (`spo/spec-coverage.toml`; the waived ids carry their reasons, and `python3 spec/tools/specctl.py coverage --tests spo --config spo/spec-coverage.toml` is the proof). The sealed store is the default (ADR 0003): `spo init` creates a workspace (`workspace.spo`, its head file and `spo.toml`), every command opens it with a passphrase from the terminal or `--passphrase-fd`, a rekey always revokes the old recovery key, and a rolled-back file is refused unless `--accept-rollback`. The release binary cannot write a signing key or any other secret unprotected (see *No secret is written unprotected* below): a plain upstream-layout directory is only the source of `workspace import`. Offline mode (clock, transfer file) and light mode (Koios, light-mode parameters file) are wired. Provider API tokens are stored in the sealed store. See [spo CLI](../reference/spo-cli.md) and [spo.toml](../reference/spo-toml.md).
+Everything below was built and tested against stand-ins, loopback servers or an in-process relay.
 
-Built, by area (the table below says where):
+| What | Where the list is |
+| --- | --- |
+| Two or three machines: peer link, mail, holder peers, co-owner registration | rows 35 to 46 below; PM1, PM14 |
+| A bucket: backup sink, workspace at a location | S6, S22, S-ST1, S-ST5; issues #13, #17 |
+| Demeter and Ogmios; Koios for Plutus evaluation, Calidus and Handle answers | [ogmios-unconfirmed](./ogmios-unconfirmed.md), issue #42 |
+| A `cardano-node` socket, confirmation depth included | [node socket checklist](./node-socket-checklist.md) |
+| Ledger and Keystone | [device checklist](./hardware-device-checklist.md) |
+| A FIDO2 authenticator, a TPM host, systemd | [the check list](#real-device-checks-fido2-tpm-systemd) |
+| Vault, OpenBao, AWS KMS and STS | the backend section below |
+| `nix flake check` of this tree; a Mac | [in a container](../how-to/run-nix-checks-in-a-container.md); issue #53 |
+
+## The `spo` code, by area
+
+Built, by area (the table further down says where the code is):
 
 * Keys and pool: KES, VRF and cold keys, opcert issue and check, the pool descriptor, certificates, registration and retirement with witness collections, and the import of a pool from the chain or an info file (`pool import`, `pool export-info`).
 * Money: `wallet send`, `claim-rewards`, `send-assets`, the stake commands, the offline transfer file (`offline ...`), native policies, mint, burn and settle, and the token-registry entry (`asset meta generate` and `check`; the registry needs light mode with a server, so a test network needs `[registry] url`).
@@ -73,7 +108,7 @@ Built, by area (the table below says where):
 Choices made where the ADR is silent (each is the most restrictive reading; the owner may relax them): the helper reads the age identity only from the systemd credential `spo-node-age-identity` in `$CREDENTIALS_DIRECTORY` (not a flag, not a path), which must be a plain file with no group or other bits, on ramfs; the helper refuses to run as root (its files are owned by the user it runs as, no `chown`); the output directory must exist and be on ramfs (the credentials directory too: whether systemd's is ramfs or tmpfs is unconfirmed, so on a tmpfs one the helper refuses); the helper never replaces a file; `node export` takes the recipient as a file (`--recipient FILE`), refuses `age` recipients other than X25519, names its files `<plain name>.age`, and records the recipient by an 8-byte identifier of its SHA-256. The ADR says `node export` "records that the host has no TPM-bound identity": it cannot see the host, so it records `not verified` by default and `none` with `--no-tpm-identity`.
 
 * A live run of the Ogmios adapter (issue #42). `adapters/ogmios` (ADR 0006 adapter 4, ADR 0016 decision 7) is the second provider of the harmful-class reads (reward balance, deposits, pool registration, DRep registration, opcert counter), wired in `cmd/spo/providers.go`. Its response shapes are from the published schema; [ogmios-unconfirmed.md](./ogmios-unconfirmed.md) lists what the run has to confirm. It does not state a pool's pending retirement.
-* Node-socket gaps (the adapter itself is built, see "Never run against a real cardano-node" below): the node cannot answer asset holders (ADA Handles), transaction metadata (SPO polls, Calidus registrations), a pool's last-update time, a tally or script evaluation, so those capabilities are absent in online mode unless a web provider is configured *and* named in `[provider] order`; the adapter has no era reader for the air-gap commands (`offline new` in online mode reports `era` absent); and the node cannot give a block height or depth for a transaction (`spo tx status`, `--wait`: it states presence only, so a wait on `--wait-confirmations N` above 1 needs a web provider to state a depth).
+* Node-socket gaps (the adapter itself is built, see "Never run against a real cardano-node" below): the node cannot answer asset holders (ADA Handles), transaction metadata (SPO polls, Calidus registrations), a pool's last-update time, a tally or script evaluation, so those capabilities are absent in online mode unless a web provider is configured *and* named in `[provider] order`; the adapter has no era reader for the air-gap commands (`offline new` in online mode reports `era` absent); and the node states a confirmation depth only for a transaction it watched arrive while a command waits (`--wait-confirmations`, a lower bound; SPO-Xconfirm-INV-102). `spo tx status` asks once, so it shows presence only; Ogmios states no depth; Koios does.
 * A treasury withdrawal to a script reward account can be made (`action create`), and its file now orders the map as cardano-cli does (script accounts before key accounts, observed with the pinned cardano-cli in `test/parity`: `TestGovActionFilesMatchCardanoCLI`), but `action submit` refuses a script receiver (`ErrNeedsKeyCredential`). Only one script and one key account were compared; three or more accounts, and accounts on both networks, follow the ledger's order by reasoning, not by observation.
 * A Calidus key on a hardware device (upstream suspends it, `SPO-15-PRE-002`; refused with that message), the per-call Ledger minimum for the Catalyst calls (the 6.0.3 of `SPO-Chw-IF-001` is not applied), a Trezor derivation type, and use of the combined two-key witness (`WitnessMany`) by 05c: see items 17, 19, 20 and 21 of [the device checklist](./hardware-device-checklist.md).
 * Unconfirmed against the real world: the Koios `pool_calidus_keys` answer (the reader's test data is hand-written from the documentation) and the Catalyst QR code (built from the toolbox source, never scanned by the mobile app; `spo catalyst key qrcode` says so). The first live Koios answer should be recorded in `spo/internal/adapters/koios/testdata/` and the test switched to it; the first QR code should be scanned with a throw-away key.
@@ -113,25 +148,18 @@ How a command gets what it needs, and how to add one:
 | Which specs are implemented, and the waived ids with reasons | `spo/spec-coverage.toml` |
 
 
-Fast loop, from `spo/` (needs Go 1.27; `-count=1` matters, Go caches the import-rule test):
+The release build and the TUI have their own runs, from `spo/`:
 
 ```sh
-gofmt -l internal cmd test && go vet ./... && go test -count=1 -timeout 60m ./...
-go test -count=1 ./internal/archtest/            # the dependency rule and the no-plaintext rule
-go test -count=1 -timeout 30m -tags plainlayout ./internal/archtest/ ./cmd/spo/ ./test/plainstore/   # the tagged (non-release) build
-go test -count=1 -run TestU ./cmd/...             # the TUI parity and descriptor-flag tests
+go test -count=1 -run TestU ./cmd/...              # the TUI parity and descriptor-flag tests
 go test -count=1 -run TestPTY -v ./cmd/spo          # the TUI on a real pty (skips without one)
 go build -tags "$(cat release-tags.txt)" ./cmd/spo  # the binary as released (tools/spo.nix)
 go test -count=1 -tags "$(cat release-tags.txt)" ./test/releasetags/   # the tunnel as released
 ```
 
-Timeouts and users:
+The suite passes as root and as an ordinary user. As root, the tests of file ownership rules give a file to uid 65534 (they skip, saying so, where that uid is not mapped), and the `spo-node-keys` helper tests make the helper take itself for another user.
 
-* Give `-timeout`: Go's default of 10 minutes per package is too short for `cmd/spo` and `internal/adapters/sqlitestore`. Their time is almost all Argon2id. On 4 cores shared with other builds (load average about 20), `cmd/spo` took 9 to 14 minutes and `sqlitestore` 12 to 17; `cmd/spo` took 24 before its workspaces moved to the cheaper parameters below.
-* Test workspaces use the weakest Argon2id parameters the binary accepts (`seal.MinKDF`): a package of tests gets them by importing `spo/test/cheapkdf`, which only `_test.go` files may do (`TestOnlyTestsUseCheapKeyDerivation` in `internal/archtest`).
-* The suite passes as root and as an ordinary user. As root, the tests of file ownership rules give a file to uid 65534 (they skip, saying so, where that uid is not mapped), and the `spo-node-keys` helper tests make the helper take itself for another user, since it refuses to run as root.
-
-Verify:
+By hand, with the packaged binary:
 
 ```sh
 # a sealed workspace without a terminal: passphrase and recovery key on descriptors
@@ -140,7 +168,6 @@ nix run --accept-flake-config .#spo -- -C ws init --network preview --passphrase
 nix run --accept-flake-config .#spo -- -C ws --passphrase-fd 3 store verify 3<pw
 nix build --accept-flake-config --no-link -L .#checks.x86_64-linux.spo-tests   # go vet + go test in the sandbox
 nix run --accept-flake-config .#spo -- toolchain check                        # real pinned tools pass the gates
-cd spo && go test -count=1 -timeout 60m ./...                                 # fast loop; needs Go 1.27. -count=1 matters: Go caches the import-rule test
 nix build --accept-flake-config --no-link -L .#checks.x86_64-linux.spo-parity # upstream 04c against the Go use case
 python3 spec/tools/specctl.py coverage --tests spo --config spo/spec-coverage.toml
 ```
@@ -190,7 +217,7 @@ How to port a use case (the pattern `GenerateKesKey` sets):
 4. Add the spec code to `implemented` in `spo/spec-coverage.toml`; waive what is deliberately not ported, with a reason.
 5. Fold anything the real tools taught you back into the spec.
 
-Where to go next: the **Not built** list above. Running the node-socket checklist against a preview node comes first, then a recorded Koios `/ogmios` answer and a local Plutus evaluator.
+What to do next is in the [backlog](#backlog).
 
 ## Sealed layout, stage 3 (ADR 0012 decision 4, work packages 1 to 6): complete
 
@@ -296,7 +323,9 @@ Never run against a real Vault, OpenBao or AWS account: every test uses in-proce
 * Not built: the Vault or KMS cold-role sub-key (`DeriveColdSubKeyComposite` stays unused; the ADR's "Not built" entry says what is missing); TUI flows beyond the generated form. Command-layer tests of `--with fido2`: `TestAddBackendWithFIDO2RefusesBeforeTheAuthenticator` (a migrated format-2 workspace that needs a rekey: no tool call, no backend call) and `TestVaultAndFIDO2SlotThroughTheCommandLayer` (`cmd/spo/backend_fido2_e2e_test.go`: enrol over `fakefido`, list, `--unlock backend` with `party approve` behind the gate, remove).
 * Manual checks against real services: the Vault and OpenBao versions whose Transit honours `associated_data`, and what an older one answers (the how-to says Vault 1.13, from memory); `lookup-self` with a periodic, a batch and a root token; a Transit key of each AEAD type; a derived key refused; a namespace; a token that expires during a command; a JWT login with a real OIDC provider; a KMS key policy that requires the `spo-genesis` and `spo-slot` context keys; STS with a real web identity; `aws configure export-credentials` credentials; a wrong CA file; a server behind a TLS-terminating proxy. Nothing here has run against an authenticator. What the tools do before a device is opened (input lines through `-i /dev/fd/N`, 64-byte salt accepted and 33 bytes refused, `-c 3 -v -q`, `-t up=false -t uv=true`, `fido2-token -V`) was run with the pinned libfido2 1.16.0 (and 1.17.0) against a path that does not exist, never a device.
 
-Manual real-device check list (decision 9). Run with throw-away credentials and record the device and firmware next to each item:
+### Real-device checks (FIDO2, TPM, systemd)
+
+Manual check list (ADR 0011 decision 9). Run with throw-away credentials and record the device and firmware next to each item:
 
 | # | Check | How |
 | --- | --- | --- |
@@ -408,33 +437,14 @@ Manual verification of the stream adapter (needs a real network; every row is **
 
 ## Backlog
 
-Ordered by value. Each item has a done-criterion.
+Ordered by value.
 
-1. ~~**CI runs the orchestrator tests.**~~ Done 2026-11-16: the `checks` job builds `spec-lint`, `workbench-tests` and `spo-tests` on all three systems. Not yet observed green on GitHub, because nothing has been pushed.
-2. **Independent review.** No second reviewer has read `orchestrator/`. Done when a review (use model `opus`) of engine resume semantics, the ticket import path and `unpack_carried` has been addressed or explicitly waived.
-3. **Real-script coverage of transaction workflows.** `claim-rewards`, `send-ada` and `pool-update` have only been run against stand-ins. Done when each completes on preview with funded throw-away wallets, both air-gapped and not, and any upstream behaviour found is folded into `fake_scripts.py`. Unknowns to settle:
-   * ~~what `05c` prompts for in offline mode~~: two confirmations, both default No, plus two attach prompts, default No (from source; see `spec/upstream/scripts/05c_regStakepoolCert.md`);
-   * ~~whether `execute` prompts~~: always, default No, and `ENV_SKIP_PROMPT` is not honoured (`spec/upstream/scripts/01_workOffline.md`);
-   * ~~the exit codes `04e` uses on a counter mismatch~~: 0 for every completed check, including a FALSE verdict; 1 for usage, offline and not-found; 2 for unsynced or query errors (`spec/upstream/scripts/04e_checkNodeOpCert.md`). The `kes-rotate` probes must parse the verdict, not the exit code.
-
-   These answers come from reading source; confirm them in the preview run.
-4. **`enc` and hardware-wallet paths.** Untested: `kes_key = "enc"` (gpg password prompt, bundle contains an encrypted key) and `.hwsfile` cold keys (`04d` via cardano-hw-cli). Done when each is exercised once with notes in this file.
-5. **Workflows not yet wrapped.** Done per item when it has a workflow, validation, stand-in coverage and a how-to page:
-   * pool registration from scratch (`04a`, `04b`, `05a`, `05b`, `05c`, `06`);
-   * stake-address registration (`03a`, `03b`);
-   * multi-owner witnesses (`05d`);
-   * retirement (`07a`, `07b`, `08a`, `08b`);
-   * governance (`21*`–`25*`);
-   * minting (`10`–`12`).
-
-   The [native port](./roadmap-native-port.md) may supersede this item; decide before investing.
-6. **`status` KES headroom.** Shows `expireKESdate` verbatim. Done when it prints days remaining computed offline from the genesis (`slotLength`, `slotsPerKESPeriod`) and the current KES period, and warns under a threshold.
-7. **Ticket authenticity.** The hand-off ticket is unsigned (documented in `docs/explanation/security-model.md`). The native port's secure channel replaces this. Leave it until then unless a cheap signing scheme appears.
-8. **Small leftovers.**
-   * `scripts/determinate-nix-config.sh` reads a `TARGET` argument it never uses.
-   * `packages.spo-scripts-testnet` is built with network `PreProd`.
-   * The dev shell's EXIT trap does not fire under `nix develop --command` (the shell `exec`s), so the `~/.common.inc` link lingers. Pre-existing.
-   * A `koiosApiToken` in `[scripts]` is stored in plaintext in `workbench.toml` (mode `0600`).
+1. **Run it for real** (the table above): one `nix flake check` in the container first, then two machines with `spo session`, then a preview node, a live Demeter endpoint, a throw-away bucket and the devices. Record what differs.
+2. **Decided and not built** ([owner decisions](./owner-decisions.md)): `party hold allow --for-all`; padding of the envelopes a holder keeps; a share for each recipient of a sender's places at a holder (PM17); a holder's repeat logged against the holder (PM18).
+3. **Open security items**: rotating a device's node key (T4, T13); the holder items above.
+4. **Independent review** of what was built since the last one: the node's confirmation depth, the fetched parameters file (`offline new --parameters`). The multi-party library stack and the sealed store have their own review history below; change them only with a regression test.
+5. **Orchestrator**: no second reviewer has read `orchestrator/`; `claim-rewards`, `send-ada` and `pool-update` have only been run against stand-ins; `enc` and hardware-wallet paths are untested. Do this only if the orchestrator is still to be used.
+6. **Small leftovers**: `scripts/determinate-nix-config.sh` reads a `TARGET` argument it never uses; `packages.spo-scripts-testnet` is built with network `PreProd`; the dev shell's EXIT trap does not fire under `nix develop --command`; a `koiosApiToken` in `workbench.toml` is plaintext (mode 0600).
 
 ## Gotchas: the upstream contract the code depends on
 
@@ -454,10 +464,14 @@ All verified against `gitmachtl/scripts` `Update-2026-04`. If a bump to `spo-scr
 * **File locking** is `chmod 400` (`file_lock`) / `600` (`file_unlock`).
 * **Variants.** Mainnet and testnet script directories differ: the testnet one adds `04f_genBLSKeys.sh`, `13a_spoPoll.sh`, `13b_sendSpoPoll.sh` and example `common.inc` files; only mainnet ships `sha256sum_sposcripts.txt`.
 
+## Conventions of `spo`
+
+A new command goes in `stateAccessTable` (`cli/state.go`), `layoutAccessTable` (`cli/layoutopen.go`) and [spo CLI](../reference/spo-cli.md). Behaviour is a requirement in `spec/` with an id that is never reused, cited by a test. No new module without a line in the [dependency review](./dependency-review.md).
+
 ## Conventions
 
 * VCS: jj colocated with git. Develop on a change on top of `main`, `jj bookmark create <topic> -r @`, then `jj new main <topic> -m "merge: ..."` and `jj bookmark set main -r @`. Commit; leave pushing to the user.
-* Runtime code is Python standard library only; `pytest` exists only in the test derivation. Adding a runtime dependency is a decision to record in [Orchestrator design](../explanation/orchestrator-design.md).
+* The orchestrator's runtime code is Python standard library only; `pytest` exists only in the test derivation. Adding a runtime dependency is a decision to record in [Orchestrator design](../explanation/orchestrator-design.md).
 * Docs follow Diataxis; keep facts in one place. `docs/reference/` is the single source for CLI, config, workflow and state formats. Update it in the same change as the code.
 * Subagents: pass an explicit `model` on every dispatch: `sonnet` for work, `opus` for review.
 

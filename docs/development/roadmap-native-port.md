@@ -1,8 +1,20 @@
 # Roadmap: native port of the SPO scripts
 
-This is the planned next major piece of work. It replaces orchestrating `gitmachtl/scripts` with a native Python implementation at feature parity. That implementation has stronger controls: a single encrypted store, remote and multi-party signing over a secure channel, and alternative front ends such as a TUI. All of it is built against a structured specification of the upstream scripts that an agent can keep in sync with upstream changes.
+**Status, 2026-12-22: the port is built, in Go, as `spo/`.** This page is kept for why it was done and how the plan compares with what exists. The current design is in the [architecture page](../explanation/spo-architecture.md) and the [ADRs](../explanation/adr/README.md), the current state in the [handoff](./handoff.md).
 
-Status: **Phase 1 (spec foundation) in progress, ahead of the original scope.** The corpus in [`spec/`](../../spec/README.md) covers every upstream script and every `00_common.sh` function, not only the wrapped ones. Direction agreed with the user on 2026-11-15. The current state is in [Handoff](./handoff.md). The other Phase 0 decisions are still open. **2026-11-16:** the user chose Go (one binary, external tools stay external), tailcat as the first transport, a TUI, and chain access without a node socket; this supersedes the Python assumptions below, and settles open questions 3, 4, 6 and 8. Concerns and their closing criteria: [Go reference implementation: concerns](./go-reference-implementation-concerns.md).
+Read the sections below as the plan of 2026-11-15, which assumed Python. Superseded since: Go replaces Python (ADR 0001, 0002); tailcat replaces "Tailscale/tsnet" (ADR 0005); [ADR 0016](../explanation/adr/0016-one-binary-peer-mail.md) removes the coordinator-as-server and signer-daemon shape (and the relay that was built in between): one binary, peers connect directly, mail waits in the sender's outbox, `spo serve` keeps a device reachable, and there is no server API.
+
+| Plan | State |
+| --- | --- |
+| Phase 0, decisions | done: ADRs 0001 to 0017; [owner decisions](./owner-decisions.md) |
+| Phase 1, spec foundation | done, for every upstream script and function, with the coverage check |
+| Phase 2, core and storage | done: sealed single-file store, import and encrypted export (no plaintext export: the plan's byte-for-byte round trip was dropped, ADR 0011) |
+| Phase 3, parity slice | done, natively (ADR 0007); differential tests in `spo/test/parity`, which need the toolchain |
+| Phase 4, remote signing | built as peer mail and signing requests; the done-criterion (a two-owner registration on preview between machines) has **not** been met: only against stand-ins |
+| Phase 5, TUI | done (ADR 0009) |
+| Phase 6, full parity | the scripts have a ported use case or a recorded waiver (`spo/spec-coverage.toml`); absorbing an upstream tag bump with the agent workflow has not happened yet |
+| Server mode and server API | superseded by ADR 0016 |
+| Open questions 1 to 8 | answered by the ADRs (ledger: native, ADR 0007; air gap: pool cold keys by file only, ADR 0005) |
 
 ## Why
 
