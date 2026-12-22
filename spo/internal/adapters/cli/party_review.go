@@ -16,6 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/app/parties"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -268,8 +269,8 @@ func authorityNames() string {
 // authorityCounts is the number of lines of the head (what precedes the first
 // category) and of each category, measured by rendering the view with only
 // that category, so the counts follow the renderer.
-func authorityCounts(v party.TxView) (head int, counts []int) {
-	nv := party.TxView{NetworkID: v.NetworkID}
+func authorityCounts(v txview.TxView) (head int, counts []int) {
+	nv := txview.TxView{NetworkID: v.NetworkID}
 	_, head = txViewLines(nv, true)
 	for _, c := range authorityCategories {
 		o := c.Only(v)
@@ -282,7 +283,7 @@ func authorityCounts(v party.TxView) (head int, counts []int) {
 
 // authorityOwners names, for each line of the authority region, the category
 // it belongs to ("" for the head).
-func authorityOwners(v party.TxView, authority int) []string {
+func authorityOwners(v txview.TxView, authority int) []string {
 	head, counts := authorityCounts(v)
 	owner := make([]string, 0, authority)
 	for i := 0; i < head; i++ {
@@ -301,8 +302,8 @@ func authorityOwners(v party.TxView, authority int) []string {
 // form, so that the review body shows it as the summary does: one word, with
 // no control character, escape sequence, bidirectional override, line
 // separator or newline left raw. The input is not changed.
-func quotedView(v party.TxView) party.TxView {
-	anchor := func(a *party.ViewAnchor) *party.ViewAnchor {
+func quotedView(v txview.TxView) txview.TxView {
+	anchor := func(a *txview.ViewAnchor) *txview.ViewAnchor {
 		if a == nil {
 			return nil
 		}

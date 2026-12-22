@@ -1,4 +1,4 @@
-package party
+package signing
 
 import (
 	"encoding/hex"
@@ -7,15 +7,16 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
-// RequiredKeys lists the credentials that the body names and that have to authorise
+// KeysOf lists the credentials that the body names and that have to authorise
 // it, by the ledger's rules for Conway. The keys that spend the inputs are not among
 // them: a body does not say whose its inputs are. A credential that cannot be read is
 // an error and is never left out.
 //
 // spec: SPO-Xparty-SEC-841
-func (v TxView) RequiredKeys() ([]custody.RequiredKey, error) {
+func KeysOf(v txview.TxView) ([]custody.RequiredKey, error) {
 	var out []custody.RequiredKey
 	named := func(role custody.Role, cred string, optional bool) error {
 		k := custody.RequiredKey{Role: role, Optional: optional}
@@ -32,7 +33,7 @@ func (v TxView) RequiredKeys() ([]custody.RequiredKey, error) {
 	for _, c := range v.Certificates {
 		var err error
 		switch c.Kind {
-		case CertPoolRegistration:
+		case txview.CertPoolRegistration:
 			if c.PoolReg == nil {
 				return nil, fmt.Errorf("party: a pool registration without its parameters")
 			}
@@ -40,17 +41,17 @@ func (v TxView) RequiredKeys() ([]custody.RequiredKey, error) {
 			for _, o := range c.PoolReg.Owners {
 				out = append(out, custody.RequiredKey{Role: custody.RoleStake, Hash: o})
 			}
-		case CertPoolRetirement:
+		case txview.CertPoolRetirement:
 			out = append(out, custody.RequiredKey{Role: custody.RolePoolCold, Hash: c.Pool})
-		case CertCommitteeAuthorize, CertCommitteeResign:
+		case txview.CertCommitteeAuthorize, txview.CertCommitteeResign:
 			err = named(custody.RoleCommitteeCold, c.Credential, false)
-		case CertDRepRegistration, CertDRepDeregistration, CertDRepUpdate:
+		case txview.CertDRepRegistration, txview.CertDRepDeregistration, txview.CertDRepUpdate:
 			err = named(custody.RoleDRep, c.Credential, false)
-		case CertStakeRegistration:
+		case txview.CertStakeRegistration:
 			// The old form (tag 0) registers without a signature.
 			err = named(custody.RoleStake, c.Credential, c.Tag == 0)
-		case CertStakeDeregistration, CertStakeDelegation, CertVoteDelegation, CertStakeVoteDelegation,
-			CertStakeRegDelegation, CertVoteRegDelegation, CertStakeVoteRegDeleg:
+		case txview.CertStakeDeregistration, txview.CertStakeDelegation, txview.CertVoteDelegation, txview.CertStakeVoteDelegation,
+			txview.CertStakeRegDelegation, txview.CertVoteRegDelegation, txview.CertStakeVoteRegDeleg:
 			err = named(custody.RoleStake, c.Credential, false)
 		default:
 			err = fmt.Errorf("party: who signs a certificate %q is not known", c.Kind)

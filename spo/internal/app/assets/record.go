@@ -14,6 +14,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
 // ApplyChange updates the asset record of a mint or a burn: it creates the
@@ -209,7 +210,7 @@ type UpdateHook struct {
 	Appliers map[string]Applier
 	Tx       []byte
 	TxIDs    ports.TxIDCalculator
-	Viewer   ports.TxViewer
+	Viewer   reviewport.TxViewer
 }
 
 // ErrCarriedUpdateRefused: the update a queue entry carries is not what the

@@ -13,6 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
@@ -22,14 +23,14 @@ import (
 // signer, and carries 45 inputs before any of it.
 func hostileReview() multisig.Review {
 	ep := uint64(500)
-	v := party.TxView{Fee: 200000}
+	v := txview.TxView{Fee: 200000}
 	for i := 0; i < 45; i++ {
-		v.Inputs = append(v.Inputs, party.ViewInput{TxID: [32]byte{byte(i)}})
+		v.Inputs = append(v.Inputs, txview.ViewInput{TxID: [32]byte{byte(i)}})
 	}
-	v.Outputs = []party.ViewOutput{{Address: "addr1qxcoordinatorchangeaddress0123456789abcdefghijklmnop", Lovelace: 5_000_000}}
-	v.Certificates = []party.ViewCert{
-		{Kind: party.CertPoolRetirement, Tag: 4, Pool: [28]byte{7}, HasPool: true, Epoch: &ep},
-		{Kind: party.CertVoteDelegation, Tag: 9, Credential: "key:00", DRep: "key:attacker"},
+	v.Outputs = []txview.ViewOutput{{Address: "addr1qxcoordinatorchangeaddress0123456789abcdefghijklmnop", Lovelace: 5_000_000}}
+	v.Certificates = []txview.ViewCert{
+		{Kind: txview.CertPoolRetirement, Tag: 4, Pool: [28]byte{7}, HasPool: true, Epoch: &ep},
+		{Kind: txview.CertVoteDelegation, Tag: 9, Credential: "key:00", DRep: "key:attacker"},
 	}
 	v.RequiredSigners = [][28]byte{{9}}
 	fl := party.Flow{Checked: true, ForeignInputs: 45, Fee: 200000,
@@ -63,7 +64,7 @@ func TestSummaryStatesWhatTheWitnessAuthorises(t *testing.T) {
 	}
 	// the signer's own key is marked yours
 	rv.View.RequiredSigners = [][28]byte{rv.KeyHash}
-	rv.View.Votes = []party.ViewVote{{Voter: "drep-key:" + strings.Repeat("00", 28), Vote: "yes"}}
+	rv.View.Votes = []txview.ViewVote{{Voter: "drep-key:" + strings.Repeat("00", 28), Vote: "yes"}}
 	if out := sumText(rv, 80); !strings.Contains(out, "(this key)") {
 		t.Errorf("own key not marked:\n%s", out)
 	}
@@ -76,7 +77,7 @@ func TestSummaryStatesWhatTheWitnessAuthorises(t *testing.T) {
 func TestSummaryRefusesACategoryBeyondItsBoundAndApproveNeedsFull(t *testing.T) {
 	rv := hostileReview()
 	for i := 0; i < 12; i++ {
-		rv.View.Certificates = append(rv.View.Certificates, party.ViewCert{Kind: party.CertStakeDelegation, Credential: "key:11", Pool: [28]byte{byte(i)}, HasPool: true})
+		rv.View.Certificates = append(rv.View.Certificates, txview.ViewCert{Kind: txview.CertStakeDelegation, Credential: "key:11", Pool: [28]byte{byte(i)}, HasPool: true})
 	}
 	s := buildSummary(rv, true, summaryOpts{cols: 80, label: "01020300"})
 	text := strings.Join(strings.Fields(strings.Join(s.lines, " ")), " ")
@@ -93,12 +94,12 @@ func TestSummaryRefusesACategoryBeyondItsBoundAndApproveNeedsFull(t *testing.T) 
 	// every other category refuses the same way
 	rv2 := hostileReview()
 	for i := 0; i < 5; i++ {
-		rv2.View.Votes = append(rv2.View.Votes, party.ViewVote{Voter: "drep-key:00", Vote: "no"})
+		rv2.View.Votes = append(rv2.View.Votes, txview.ViewVote{Voter: "drep-key:00", Vote: "no"})
 		rv2.View.RequiredSigners = append(rv2.View.RequiredSigners, [28]byte{byte(i)})
-		rv2.View.Withdrawals = append(rv2.View.Withdrawals, party.ViewWithdrawal{Account: "stake1x", Lovelace: 1})
+		rv2.View.Withdrawals = append(rv2.View.Withdrawals, txview.ViewWithdrawal{Account: "stake1x", Lovelace: 1})
 		rv2.Flow.NetAssets = append(rv2.Flow.NetAssets, party.NetAsset{Name: []byte{byte(i)}, Quantity: 1})
 		rv2.Flow.Outputs = append(rv2.Flow.Outputs, party.FlowOutput{Address: "addr1x", Lovelace: 1})
-		rv2.View.Mint = append(rv2.View.Mint, party.ViewAsset{Quantity: -1})
+		rv2.View.Mint = append(rv2.View.Mint, txview.ViewAsset{Quantity: -1})
 	}
 	got := strings.Join(buildSummary(rv2, true, summaryOpts{cols: 80}).overflow, ",")
 	for _, c := range []string{"votes", "required signers", "withdrawals", "net assets", "outputs to others", "mint or burn entries"} {
@@ -119,7 +120,7 @@ func TestSummaryIsBoundedInScreenRows(t *testing.T) {
 	rv.Flow = party.Flow{Checked: false, NotChecked: party.NotCheckedText, NetExcludesInputs: true, PaymentWitnessElsewhere: true, UnstatedDeposits: 9,
 		WithdrawalsOwn: 1, NetLovelace: -1 << 62, NetAssets: rv.Flow.NetAssets}
 	for i := 0; i < 5; i++ {
-		rv.Flow.Outputs = append(rv.Flow.Outputs, party.FlowOutput{Address: long + "\n\x1b[2J", Lovelace: uint64(10 - i), Assets: []party.ViewAsset{{}}})
+		rv.Flow.Outputs = append(rv.Flow.Outputs, party.FlowOutput{Address: long + "\n\x1b[2J", Lovelace: uint64(10 - i), Assets: []txview.ViewAsset{{}}})
 	}
 	for _, cols := range []int{44, 50, 80, 132} {
 		s := buildSummary(rv, true, summaryOpts{cols: cols, label: "01020300"})
@@ -227,10 +228,10 @@ func twoOwnerPoolReg() multisig.Review {
 	rv.View.Inputs = rv.View.Inputs[:2]
 	rv.View.RequiredSigners = nil
 	op := rv.KeyHash
-	rv.View.Certificates = []party.ViewCert{{Kind: party.CertPoolRegistration, Tag: 3, Pool: op, HasPool: true,
-		PoolReg: &party.ViewPoolRegistration{Operator: op, VRFKeyHash: [32]byte{0xee, 0xee}, Pledge: 100_000_000, Cost: 340_000_000, MarginNum: 1, MarginDen: 100,
+	rv.View.Certificates = []txview.ViewCert{{Kind: txview.CertPoolRegistration, Tag: 3, Pool: op, HasPool: true,
+		PoolReg: &txview.ViewPoolRegistration{Operator: op, VRFKeyHash: [32]byte{0xee, 0xee}, Pledge: 100_000_000, Cost: 340_000_000, MarginNum: 1, MarginDen: 100,
 			RewardAccount: rewardAcct([28]byte{8}), Owners: [][28]byte{{8}, {9}},
-			Relays: []party.ViewRelay{{Kind: "dns", Host: "relay1.example.org", Port: 3001, HasPort: true}}, MetaURL: "https://example.org/pool.json", MetaHash: [32]byte{0xaa}, HasMeta: true}}}
+			Relays: []txview.ViewRelay{{Kind: "dns", Host: "relay1.example.org", Port: 3001, HasPort: true}}, MetaURL: "https://example.org/pool.json", MetaHash: [32]byte{0xaa}, HasMeta: true}}}
 	rv.Flow.NetAssets = nil
 	return rv
 }
@@ -243,7 +244,7 @@ func rewardAcct(h [28]byte) string {
 	return a
 }
 
-func poolReg(rv multisig.Review) *party.ViewPoolRegistration { return rv.View.Certificates[0].PoolReg }
+func poolReg(rv multisig.Review) *txview.ViewPoolRegistration { return rv.View.Certificates[0].PoolReg }
 
 func flat(s string) string { return strings.Join(strings.Fields(s), " ") }
 
@@ -281,7 +282,7 @@ func TestPoolRegistrationSummaryStatesVRFMetadataAndRelays(t *testing.T) {
 	// more than 3 relays: the first three, the rest counted, --full required
 	poolReg(rv).MetaURL = "https://example.org/pool.json"
 	for i := 0; i < 4; i++ {
-		poolReg(rv).Relays = append(poolReg(rv).Relays, party.ViewRelay{Kind: "ipv4", Host: fmt.Sprintf("10.0.0.%d", i)})
+		poolReg(rv).Relays = append(poolReg(rv).Relays, txview.ViewRelay{Kind: "ipv4", Host: fmt.Sprintf("10.0.0.%d", i)})
 	}
 	s := buildSummary(rv, true, summaryOpts{cols: 80, label: "x"})
 	if out := flat(strings.Join(s.lines, "\n")); !strings.Contains(out, "5 pool relays of certificate 1: more than this summary shows (first 3 listed, and 2 more not shown)") || !strings.Contains(out, "10.0.0.1") || strings.Contains(out, "10.0.0.2") {
@@ -321,7 +322,7 @@ func TestPoolOwnersAreBounded(t *testing.T) {
 func TestFoldedAuthoritySectionsAreNeverAskedAbout(t *testing.T) {
 	rv := twoOwnerPoolReg() // 45 inputs would have come first in the old order
 	for i := len(rv.View.Inputs); i < 45; i++ {
-		rv.View.Inputs = append(rv.View.Inputs, party.ViewInput{TxID: [32]byte{byte(i)}})
+		rv.View.Inputs = append(rv.View.Inputs, txview.ViewInput{TxID: [32]byte{byte(i)}})
 	}
 	var b strings.Builder
 	if n := printReview(&b, rv, false); n != 0 {
@@ -351,7 +352,7 @@ func TestFoldedAuthoritySectionsAreNeverAskedAbout(t *testing.T) {
 	}
 	// a clipped line of them counts too
 	rv = twoOwnerPoolReg()
-	rv.View.Votes = []party.ViewVote{{Voter: "drep-key:" + strings.Repeat("ab", 200), Vote: "yes"}}
+	rv.View.Votes = []txview.ViewVote{{Voter: "drep-key:" + strings.Repeat("ab", 200), Vote: "yes"}}
 	b.Reset()
 	if n := printReview(&b, rv, false); n == 0 {
 		t.Error("a clipped vote line was not noticed")
@@ -368,8 +369,8 @@ func TestFoldedAuthoritySectionsAreNeverAskedAbout(t *testing.T) {
 func TestCredentialsAreMarkedAgainstAllOfTheOperatorsKeys(t *testing.T) {
 	rv := twoOwnerPoolReg()
 	other := [28]byte{8}
-	rv.View.Withdrawals = []party.ViewWithdrawal{{Account: rewardAcct(other), Lovelace: 1}}
-	rv.View.Votes = []party.ViewVote{{Voter: "drep-key:" + hex.EncodeToString(other[:]), Vote: "yes"}}
+	rv.View.Withdrawals = []txview.ViewWithdrawal{{Account: rewardAcct(other), Lovelace: 1}}
+	rv.View.Votes = []txview.ViewVote{{Voter: "drep-key:" + hex.EncodeToString(other[:]), Vote: "yes"}}
 	rv.View.RequiredSigners = [][28]byte{other, {9}}
 	owned := party.OwnedKeys{Stake: [][28]byte{other}}
 	s := buildSummary(rv, true, summaryOpts{cols: 120, label: "x", owned: owned})
@@ -402,9 +403,9 @@ func TestCredentialsAreMarkedAgainstAllOfTheOperatorsKeys(t *testing.T) {
 // the cold key) and the anchors a certificate or a vote carries are stated.
 func TestSummaryStatesFeeTTLMetadataAndAnchors(t *testing.T) {
 	rv := twoOwnerPoolReg()
-	rv.Aux = &party.AuxView{Labels: []party.AuxLabel{{Label: 674}, {Label: 721}}}
-	rv.View.Certificates = append(rv.View.Certificates, party.ViewCert{Kind: party.CertDRepRegistration, Credential: "key:00", Anchor: &party.ViewAnchor{URL: "https://anchor.example/c.json", Hash: [32]byte{0xc1}}})
-	rv.View.Votes = []party.ViewVote{{Voter: "drep-key:00", Vote: "yes", Anchor: &party.ViewAnchor{URL: "https://anchor.example/v.json", Hash: [32]byte{0xb2}}}}
+	rv.Aux = &txview.AuxView{Labels: []txview.AuxLabel{{Label: 674}, {Label: 721}}}
+	rv.View.Certificates = append(rv.View.Certificates, txview.ViewCert{Kind: txview.CertDRepRegistration, Credential: "key:00", Anchor: &txview.ViewAnchor{URL: "https://anchor.example/c.json", Hash: [32]byte{0xc1}}})
+	rv.View.Votes = []txview.ViewVote{{Voter: "drep-key:00", Vote: "yes", Anchor: &txview.ViewAnchor{URL: "https://anchor.example/v.json", Hash: [32]byte{0xb2}}}}
 	out := sumText(rv, 80)
 	for _, want := range []string{"fee 0.200000 ADA; valid until slot 123456789", "metadata attached: 2 labels [674, 721]",
 		`anchor "https://anchor.example/c.json" hash c1` + strings.Repeat("00", 31), `anchor "https://anchor.example/v.json" hash b2` + strings.Repeat("00", 31)} {

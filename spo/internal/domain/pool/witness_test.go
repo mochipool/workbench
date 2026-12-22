@@ -9,7 +9,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 )
@@ -47,7 +47,7 @@ func newRig(t *testing.T) rig {
 		Body: r.body, Slots: []Slot{
 			{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: r.cold.hash()},
 			{Name: "pay", Role: custody.RolePayment, KeyHash: r.pay.hash()},
-			{Name: "alice.staking", Role: custody.RoleStake, KeyHash: r.owner.hash(), PartyFingerprint: party.Fingerprint{9, 9}},
+			{Name: "alice.staking", Role: custody.RoleStake, KeyHash: r.owner.hash(), PartyFingerprint: identity.Fingerprint{9, 9}},
 		}})
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +81,7 @@ func TestCollectionRoundTripsThroughTheDescriptor(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 	if len(got.Slots) != 3 || got.Slots[0].Name != "mypool.node" || got.Slots[1].Witness == nil || *got.Slots[1].Witness != *c.Slots[1].Witness ||
-		got.Slots[2].Witness != nil || got.Slots[2].PartyFingerprint != (party.Fingerprint{9, 9}) || got.Slots[2].KeyHash != r.owner.hash() || got.Slots[2].Role != custody.RoleStake {
+		got.Slots[2].Witness != nil || got.Slots[2].PartyFingerprint != (identity.Fingerprint{9, 9}) || got.Slots[2].KeyHash != r.owner.hash() || got.Slots[2].Role != custody.RoleStake {
 		t.Errorf("%+v", got.Slots)
 	}
 	// The keys of upstream's collection come first, in the order its updates leave them.
@@ -217,8 +217,8 @@ func TestSlotWritesFingerprintAndReadsLegacyKeys(t *testing.T) {
 	if got.Slots[2].LegacyParty != "external" || got.Slots[2].Assigned() {
 		t.Fatalf("legacy read: %+v", got.Slots[2])
 	}
-	lost := got.ResolveLegacyParties(func(n string) (party.Fingerprint, bool) { return party.Fingerprint{7}, n == "external" })
-	if len(lost) != 0 || got.Slots[2].PartyFingerprint != (party.Fingerprint{7}) || got.Slots[2].LegacyParty != "" {
+	lost := got.ResolveLegacyParties(func(n string) (identity.Fingerprint, bool) { return identity.Fingerprint{7}, n == "external" })
+	if len(lost) != 0 || got.Slots[2].PartyFingerprint != (identity.Fingerprint{7}) || got.Slots[2].LegacyParty != "" {
 		t.Fatalf("resolved: %v %+v", lost, got.Slots[2])
 	}
 	back := string(func() []byte { d2 := parse(t, goodDescriptor); d2.SetCollection(*got); return d2.Render() }())
@@ -226,7 +226,7 @@ func TestSlotWritesFingerprintAndReadsLegacyKeys(t *testing.T) {
 		t.Fatalf("a legacy key was written back:\n%s", back)
 	}
 	got2, _ := parse(t, legacy).Collection(idOf)
-	if lost := got2.ResolveLegacyParties(func(string) (party.Fingerprint, bool) { return party.Fingerprint{}, false }); len(lost) != 1 || lost[0] != "external" || got2.Slots[2].Assigned() {
+	if lost := got2.ResolveLegacyParties(func(string) (identity.Fingerprint, bool) { return identity.Fingerprint{}, false }); len(lost) != 1 || lost[0] != "external" || got2.Slots[2].Assigned() {
 		t.Fatalf("an unresolvable name leaves the slot unassigned and is reported: %v", lost)
 	}
 }

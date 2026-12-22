@@ -19,6 +19,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 	"github.com/mochipool/workbench/spo/test/world"
 )
 
@@ -290,4 +291,4 @@ func TestADevicePayerWithoutTheColdKeyIsRefusedEarly(t *testing.T) {
 
 type yes struct{}
 
-func (yes) ApproveSigning(context.Context, ports.SigningAsk) (bool, error) { return true, nil }
+func (yes) ApproveSigning(context.Context, reviewport.SigningAsk) (bool, error) { return true, nil }

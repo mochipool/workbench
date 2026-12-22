@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/tokenmeta"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 type downRegistry struct{}
@@ -22,12 +22,12 @@ func (downRegistry) TokenMetadata(context.Context, string) (tokenmeta.Entry, err
 // The decoded body and the token block keep the raw units when the registry is
 // off or down, say why on one line, and bound the rows.
 func TestTokenBlocksKeepRawUnitsAndSayWhy(t *testing.T) {
-	v := party.TxView{Mint: []party.ViewAsset{{Policy: [28]byte{1}, Name: []byte("a"), Quantity: -5}}}
-	out := party.ViewOutput{Address: "addr_test1x", Lovelace: 1}
+	v := txview.TxView{Mint: []txview.ViewAsset{{Policy: [28]byte{1}, Name: []byte("a"), Quantity: -5}}}
+	out := txview.ViewOutput{Address: "addr_test1x", Lovelace: 1}
 	for i := range 40 {
-		out.Assets = append(out.Assets, party.ViewAsset{Policy: [28]byte{2}, Name: []byte{byte(i)}, Quantity: 7})
+		out.Assets = append(out.Assets, txview.ViewAsset{Policy: [28]byte{2}, Name: []byte{byte(i)}, Quantity: 7})
 	}
-	v.Outputs = []party.ViewOutput{out}
+	v.Outputs = []txview.ViewOutput{out}
 	for why, env := range map[string]*Env{"switched off here": {}, "could not be asked": {Registry: downRegistry{}}} {
 		env.Absent(CapTokenRegistry, "switched off here")
 		ctx := withTokenSource(context.Background(), env)

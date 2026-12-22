@@ -14,9 +14,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/app/poolops"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -119,7 +119,7 @@ func TestFileTransportTwoOwnerPoolRegistration(t *testing.T) {
 		t.Fatalf("certificates %+v", v.Certificates)
 	}
 	for _, c := range v.Certificates[1:] {
-		if c.Kind != party.CertStakeDelegation || !c.HasPool || c.Pool != [28]byte(w.poolID) {
+		if c.Kind != txview.CertStakeDelegation || !c.HasPool || c.Pool != [28]byte(w.poolID) {
 			t.Errorf("delegation %+v", c)
 		}
 	}

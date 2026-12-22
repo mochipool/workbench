@@ -10,13 +10,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 // What the holder of a witness file can be shown. A request over a session refuses a
 // mint and a proposal, because their meaning is in something beside the body
-// (party.TxView.Undisplayable). A file carries that something: the policy script, the
+// (txview.TxView.Undisplayable). A file carries that something: the policy script, the
 // governance action, the constitution's guardrails script. Here it is held against
 // the body, which is all that the signature covers, and what does not fit is refused.
 
@@ -53,7 +53,7 @@ func (p FileParts) scriptOf(want [28]byte) (nativescript.Script, bool) {
 }
 
 // Explained returns the view without the parts that the file explains, so that what
-// party.TxView.Undisplayable still lists is what nobody can be shown:
+// txview.TxView.Undisplayable still lists is what nobody can be shown:
 //
 //   - a mint, when the script of every policy is there and hashes to it;
 //   - the proposals, when each governance action was decoded in full;
@@ -62,8 +62,8 @@ func (p FileParts) scriptOf(want [28]byte) (nativescript.Script, bool) {
 //     the body states how much of the collateral is at stake and where the rest goes.
 //
 // spec: SPO-Xparty-PRE-601
-func (p FileParts) Explained(v party.TxView) party.TxView {
-	if !slices.ContainsFunc(v.Mint, func(a party.ViewAsset) bool { _, ok := p.PolicyScript(a.Policy); return !ok }) {
+func (p FileParts) Explained(v txview.TxView) txview.TxView {
+	if !slices.ContainsFunc(v.Mint, func(a txview.ViewAsset) bool { _, ok := p.PolicyScript(a.Policy); return !ok }) {
 		v.Mint = nil
 	}
 	if len(v.Proposals) == 0 || len(v.Proposals) != len(p.Actions) {
@@ -122,7 +122,7 @@ func guardrailsOf(a governance.Action) *[28]byte {
 // sends treasury money to an account of another network.
 //
 // spec: SPO-Xparty-PRE-601, SPO-Xparty-SEC-601
-func (p FileParts) CheckFile(v party.TxView, network uint8) (undisplayable []string, err error) {
+func (p FileParts) CheckFile(v txview.TxView, network uint8) (undisplayable []string, err error) {
 	undisplayable = p.Explained(v).Undisplayable()
 	if v.ScriptDataHash == nil && !p.Plutus.Empty() {
 		undisplayable = append(undisplayable, "a Plutus script that the body does not account for")
@@ -131,7 +131,7 @@ func (p FileParts) CheckFile(v party.TxView, network uint8) (undisplayable []str
 		for _, w := range a.Withdrawals {
 			hrp, _, err := chain.Bech32Decode(string(w.Account))
 			if want := map[uint8]string{0: "stake_test", 1: "stake"}[network]; err != nil || hrp != want {
-				return undisplayable, fmt.Errorf("%w: treasury withdrawal to %s", party.ErrNetwork, w.Account)
+				return undisplayable, fmt.Errorf("%w: treasury withdrawal to %s", txview.ErrNetwork, w.Account)
 			}
 		}
 	}
@@ -143,26 +143,26 @@ func (p FileParts) CheckFile(v party.TxView, network uint8) (undisplayable []str
 // transaction that has no use for it is a mistake, or somebody else's plan.
 //
 // spec: SPO-Xparty-SEC-602
-func (p FileParts) CheckNeeded(v party.TxView, role custody.Role, key [28]byte) error {
+func (p FileParts) CheckNeeded(v txview.TxView, role custody.Role, key [28]byte) error {
 	id := hex.EncodeToString(key[:])
 	cert := func(kinds ...string) bool {
-		return slices.ContainsFunc(v.Certificates, func(c party.ViewCert) bool {
+		return slices.ContainsFunc(v.Certificates, func(c txview.ViewCert) bool {
 			return slices.Contains(kinds, c.Kind) && c.Credential == "key:"+id
 		})
 	}
 	vote := func(voter string) bool {
-		return slices.ContainsFunc(v.Votes, func(x party.ViewVote) bool { return x.Voter == voter+":"+id })
+		return slices.ContainsFunc(v.Votes, func(x txview.ViewVote) bool { return x.Voter == voter+":"+id })
 	}
 	ok := true
 	switch role {
 	case custody.RoleDRep:
-		ok = cert(party.CertDRepRegistration, party.CertDRepUpdate, party.CertDRepDeregistration) || vote("drep-key")
+		ok = cert(txview.CertDRepRegistration, txview.CertDRepUpdate, txview.CertDRepDeregistration) || vote("drep-key")
 	case custody.RoleCommitteeCold:
-		ok = cert(party.CertCommitteeAuthorize, party.CertCommitteeResign)
+		ok = cert(txview.CertCommitteeAuthorize, txview.CertCommitteeResign)
 	case custody.RoleCommitteeHot:
 		ok = vote("committee-key")
 	case custody.RolePolicy:
-		ok = slices.ContainsFunc(v.Mint, func(a party.ViewAsset) bool {
+		ok = slices.ContainsFunc(v.Mint, func(a txview.ViewAsset) bool {
 			s, found := p.PolicyScript(a.Policy)
 			return found && slices.Contains(s.Keys(), nativescript.KeyHash(key))
 		})

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 // hostileURL is 60 bytes that would be 360 characters once quoted.
@@ -18,10 +18,10 @@ const hostileURL = "http://a\x1b[2J\u202e b\u2028c\r\nfake line"
 // spec: SPO-Xparty-PR-002, SPO-Xparty-INV-011
 func TestReviewBodyQuotesRelayHostMetadataAndAnchorURLs(t *testing.T) {
 	rv := twoOwnerPoolReg()
-	poolReg(rv).Relays = []party.ViewRelay{{Kind: "dns", Host: "h\x1b[31m\u202eost\nforged  row", Port: 1, HasPort: true}}
+	poolReg(rv).Relays = []txview.ViewRelay{{Kind: "dns", Host: "h\x1b[31m\u202eost\nforged  row", Port: 1, HasPort: true}}
 	poolReg(rv).MetaURL = hostileURL
-	rv.View.Certificates[0].Anchor = &party.ViewAnchor{URL: hostileURL}
-	rv.View.Votes = []party.ViewVote{{Voter: "drep-key:00", Vote: "yes", Anchor: &party.ViewAnchor{URL: hostileURL}}}
+	rv.View.Certificates[0].Anchor = &txview.ViewAnchor{URL: hostileURL}
+	rv.View.Votes = []txview.ViewVote{{Voter: "drep-key:00", Vote: "yes", Anchor: &txview.ViewAnchor{URL: hostileURL}}}
 	before := poolReg(rv).Relays[0].Host
 	var b strings.Builder
 	printReview(&b, rv, true)
@@ -117,9 +117,9 @@ func TestFoldedErrorNamesEveryFoldableCategoryFromOneTable(t *testing.T) {
 	ep, amt := uint64(5), uint64(7)
 	rv := twoOwnerPoolReg()
 	v := rv.View
-	v.Votes = []party.ViewVote{{Voter: "drep-key:00", Vote: "yes", Anchor: &party.ViewAnchor{URL: "https://x"}}}
-	v.Withdrawals = []party.ViewWithdrawal{{Account: "stake_test1x", Lovelace: 1}}
-	v.Mint = []party.ViewAsset{{Quantity: 1}}
+	v.Votes = []txview.ViewVote{{Voter: "drep-key:00", Vote: "yes", Anchor: &txview.ViewAnchor{URL: "https://x"}}}
+	v.Withdrawals = []txview.ViewWithdrawal{{Account: "stake_test1x", Lovelace: 1}}
+	v.Mint = []txview.ViewAsset{{Quantity: 1}}
 	v.RequiredSigners = [][28]byte{{1}}
 	v.TreasuryValue, v.Donation = &amt, &ep
 	lines, authority := txViewLines(v, true)

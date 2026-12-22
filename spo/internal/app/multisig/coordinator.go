@@ -21,6 +21,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -86,41 +87,41 @@ var (
 // it with the signer's own viewer: the coordinator never sends a body that a
 // signer, running the same decoder and the same rules, would refuse to
 // display. It also returns the auxiliary data the request must carry.
-func (c Coordinator) bodyOf(coll pool.Collection) ([]byte, party.TxView, []byte, error) {
+func (c Coordinator) bodyOf(coll pool.Collection) ([]byte, txview.TxView, []byte, error) {
 	body, err := c.Viewer.BodyOf(coll.Body.CBOR)
 	if err != nil {
-		return nil, party.TxView{}, nil, err
+		return nil, txview.TxView{}, nil, err
 	}
 	if signing.BodyID(body) != coll.Body.ID {
-		return nil, party.TxView{}, nil, ErrBodyHash
+		return nil, txview.TxView{}, nil, ErrBodyHash
 	}
 	v, err := c.Viewer.View(body)
 	if err != nil {
-		return nil, party.TxView{}, nil, err
+		return nil, txview.TxView{}, nil, err
 	}
 	if u := v.Undisplayable(); len(u) > 0 {
-		return nil, party.TxView{}, nil, fmt.Errorf("%w: %s", ErrUndisplayable, strings.Join(u, "; "))
+		return nil, txview.TxView{}, nil, fmt.Errorf("%w: %s", ErrUndisplayable, strings.Join(u, "; "))
 	}
-	if err := v.CheckNetwork(party.NetworkIDOf(c.NetworkMagic)); err != nil {
-		return nil, party.TxView{}, nil, err
+	if err := v.CheckNetwork(txview.NetworkIDOf(c.NetworkMagic)); err != nil {
+		return nil, txview.TxView{}, nil, err
 	}
 	aux, err := c.Viewer.AuxOf(coll.Body.CBOR)
 	if err != nil {
-		return nil, party.TxView{}, nil, err
+		return nil, txview.TxView{}, nil, err
 	}
-	if err := party.CheckAuxData(v, aux); err != nil {
-		return nil, party.TxView{}, nil, err
+	if err := signing.CheckAuxData(v, aux); err != nil {
+		return nil, txview.TxView{}, nil, err
 	}
 	limit := party.DefaultMaxTxSize
 	if c.MaxTxSize > 0 {
 		limit = min(c.MaxTxSize, limit)
 	}
 	if err := party.CheckTxSize(len(body), len(aux), limit); err != nil {
-		return nil, party.TxView{}, nil, err
+		return nil, txview.TxView{}, nil, err
 	}
 	if len(aux) > 0 {
 		if _, err := c.Viewer.ViewAux(aux); err != nil {
-			return nil, party.TxView{}, nil, err
+			return nil, txview.TxView{}, nil, err
 		}
 	}
 	return body, v, aux, nil

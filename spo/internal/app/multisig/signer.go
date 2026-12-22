@@ -19,6 +19,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -566,7 +567,7 @@ func responseType(q storedRequest) string {
 // sum that overflows (party.ErrAmount): that body is refused. When the inputs
 // cannot be resolved the Flow says so, and Flow.Refusal decides what that means
 // for the key role.
-func (s Signer) resolveFlow(ctx context.Context, v party.TxView, role custody.Role, key [28]byte, overNetwork bool) (party.Flow, error) {
+func (s Signer) resolveFlow(ctx context.Context, v txview.TxView, role custody.Role, key [28]byte, overNetwork bool) (party.Flow, error) {
 	if s.Addresses == nil {
 		return party.Flow{}, ErrNoAddressInspector
 	}
@@ -626,7 +627,7 @@ func (s Signer) resolveFlow(ctx context.Context, v party.TxView, role custody.Ro
 		return notChecked("the inputs cannot be resolved", err.Error())
 	}
 	var unknown *chain.OutRef
-	f.Inputs = map[party.ViewInput]party.ResolvedInput{}
+	f.Inputs = map[txview.ViewInput]party.ResolvedInput{}
 	for _, in := range v.Inputs {
 		ref := chain.OutRef{TxID: chain.TxID(in.TxID), Index: in.Index}
 		reading := got[ref]
@@ -663,7 +664,7 @@ func (s Signer) resolveFlow(ctx context.Context, v party.TxView, role custody.Ro
 			if a.Quantity > math.MaxInt64 {
 				return party.Flow{}, party.ErrAmount
 			}
-			r.Assets = append(r.Assets, party.ViewAsset{Policy: a.Asset.Policy, Name: a.Asset.Name, Quantity: int64(a.Quantity)})
+			r.Assets = append(r.Assets, txview.ViewAsset{Policy: a.Asset.Policy, Name: a.Asset.Name, Quantity: int64(a.Quantity)})
 		}
 		f.Inputs[in] = r
 	}
@@ -677,7 +678,7 @@ func (s Signer) resolveFlow(ctx context.Context, v party.TxView, role custody.Ro
 }
 
 // flowOf is resolveFlow for a stored request.
-func (s Signer) flowOf(ctx context.Context, v party.TxView, q storedRequest) (party.Flow, error) {
+func (s Signer) flowOf(ctx context.Context, v txview.TxView, q storedRequest) (party.Flow, error) {
 	b, err := hex.DecodeString(q.KeyHash)
 	if err != nil || len(b) != 28 {
 		return party.Flow{}, errors.New("the stored key hash")
@@ -699,7 +700,7 @@ func keyHashPtr(h *txbuild.KeyHash, isScript bool) *[28]byte {
 // its own bytes: the checks of SPO-Xparty-PRE-006 whose answer is public (the
 // coordinator could work them out itself), in order. It returns the view and
 // the metadata for display, or the reason.
-func (s Signer) decodeRequest(req party.SigningRequest, facts party.RequestFacts) (view party.TxView, aux *party.AuxView, reason party.RefusalReason, detail string, refuse bool) {
+func (s Signer) decodeRequest(req party.SigningRequest, facts party.RequestFacts) (view txview.TxView, aux *txview.AuxView, reason party.RefusalReason, detail string, refuse bool) {
 	if reason, refuse = party.RefuseRequestEarly(req, facts); refuse {
 		return
 	}
@@ -711,13 +712,13 @@ func (s Signer) decodeRequest(req party.SigningRequest, facts party.RequestFacts
 		// The request's ttl is a claim; the body is what is signed.
 		return view, nil, party.RefuseBodyDecode, "the request's ttl slot is not the body's", true
 	}
-	if err := v.CheckNetwork(party.NetworkIDOf(s.NetworkMagic)); err != nil {
+	if err := v.CheckNetwork(txview.NetworkIDOf(s.NetworkMagic)); err != nil {
 		return view, nil, party.RefuseWrongNetwork, err.Error(), true
 	}
 	if u := v.Undisplayable(); len(u) > 0 {
 		return view, nil, party.RefuseUndisplayable, strings.Join(u, "; "), true
 	}
-	if err := party.CheckAuxData(v, req.AuxData); err != nil {
+	if err := signing.CheckAuxData(v, req.AuxData); err != nil {
 		return view, nil, party.RefuseUndisplayable, err.Error(), true
 	}
 	if len(req.AuxData) > 0 {
@@ -805,7 +806,7 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 		// The plan on the signer's side: the signer that holds the key can
 		// meet the demand of what the body actually contains.
 		plan, perr := ports.PlanSignatures(s.Signers, []custody.Slot{{Label: "request", Key: key,
-			Demand: custody.Demand{Role: req.KeyRole, Operation: custody.OpWitnessTx, Features: view.FeaturesFor(req.KeyRole)}}})
+			Demand: custody.Demand{Role: req.KeyRole, Operation: custody.OpWitnessTx, Features: party.FeaturesFor(view, req.KeyRole)}}})
 		if perr != nil || plan.Empty() {
 			reason, refuse = party.RefuseCannotSign, true
 			if perr != nil {
@@ -997,7 +998,7 @@ func (s Signer) Recheck(ctx context.Context) (Rechecked, error) {
 // settleCheck records the outcome of a check that gave one, for a request that
 // had none: it is checked, or refused in silence with the reason returned.
 // settled is false when somebody else decided first; nothing was written then.
-func (s Signer) settleCheck(ctx context.Context, q storedRequest, view party.TxView, fl party.Flow, flowErr error) (refused string, settled bool, err error) {
+func (s Signer) settleCheck(ctx context.Context, q storedRequest, view txview.TxView, fl party.Flow, flowErr error) (refused string, settled bool, err error) {
 	role := custody.Role(q.Role)
 	if flowErr != nil {
 		refused = party.RefuseUndisplayable.Describe(role)
@@ -1129,7 +1130,7 @@ type Review struct {
 	// Coordinator is the local name of the party that sent the request.
 	Coordinator string
 	Via         string
-	View        party.TxView
+	View        txview.TxView
 	// Flow is whose money the body moves, worked out by this signer from its
 	// own addresses and chain view: its own inputs with their value, the
 	// outputs marked Own or not, the net outflow, the fee, withdrawals and
@@ -1138,7 +1139,7 @@ type Review struct {
 	Flow party.Flow
 	// Aux is the metadata of the transaction, decoded from the auxiliary data
 	// the request carried, when the body has any.
-	Aux *party.AuxView
+	Aux *txview.AuxView
 	// TotalOutput is the lovelace of all outputs of the body, own or not:
 	// Flow.NetLovelace is what leaves this signer.
 	TotalOutput uint64
@@ -1275,10 +1276,10 @@ func (s Signer) ReviewRequest(ctx context.Context, id party.MessageID) (Review, 
 	if u := view.Undisplayable(); len(u) > 0 {
 		return Review{}, fmt.Errorf("%w: %s", ErrCannotReview, strings.Join(u, "; "))
 	}
-	if err := party.CheckAuxData(view, q.Aux); err != nil {
+	if err := signing.CheckAuxData(view, q.Aux); err != nil {
 		return Review{}, err
 	}
-	var aux *party.AuxView
+	var aux *txview.AuxView
 	if len(q.Aux) > 0 {
 		av, err := s.Viewer.ViewAux(q.Aux)
 		if err != nil {
@@ -1392,7 +1393,7 @@ func (s Signer) Approve(ctx context.Context, a Approval) (Handled, error) {
 	}); err != nil {
 		return Handled{}, err
 	}
-	var view party.TxView
+	var view txview.TxView
 	var flow party.Flow
 	var flowErr error
 	view, viewErr := s.Viewer.View(q.Body)

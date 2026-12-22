@@ -28,6 +28,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
 // State is what settling decided for one transaction.
@@ -103,7 +104,7 @@ type Settler struct {
 	// the signed transaction a transfer file carries (RecordInTransferFile);
 	// without them nothing is recorded from a transfer file.
 	TxIDs  ports.TxIDCalculator
-	Viewer ports.TxViewer
+	Viewer reviewport.TxViewer
 }
 
 // ErrNoLister: the workspace cannot list its pending updates.

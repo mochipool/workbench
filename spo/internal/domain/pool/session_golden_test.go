@@ -10,7 +10,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 )
 
@@ -53,7 +53,7 @@ func goldenCollection(t *testing.T, typ RegistrationType) Collection {
 		Body: goldenBody(), HardwareWalletIncluded: true, Slots: []Slot{
 			{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: fixedSigner("cold").hash()},
 			{Name: "pay", Role: custody.RolePayment, KeyHash: fixedSigner("pay").hash()},
-			{Name: "alice.staking", Role: custody.RoleStake, KeyHash: fixedSigner("alice").hash(), PartyFingerprint: party.Fingerprint{9, 8, 7}},
+			{Name: "alice.staking", Role: custody.RoleStake, KeyHash: fixedSigner("alice").hash(), PartyFingerprint: identity.Fingerprint{9, 8, 7}},
 			{Name: "bob.staking", Role: custody.RoleStake, KeyHash: fixedSigner("bob").hash()},
 		}})
 	if err != nil {

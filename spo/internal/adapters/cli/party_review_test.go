@@ -17,6 +17,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
@@ -371,7 +372,7 @@ func TestHostileTextIsQuotedEverywhereItIsShown(t *testing.T) {
 	rv := multisig.Review{Coordinator: hostile, Via: "file", ClaimedPurpose: hostile, Role: custody.RoleStake,
 		Flow: party.Flow{Checked: false, NotChecked: party.NotCheckedText, NotCheckedDetail: hostile,
 			Outputs: []party.FlowOutput{{Address: "addr_test1x", Lovelace: 1, Note: hostile}}},
-		Aux: &party.AuxView{Labels: []party.AuxLabel{{Label: 674, Value: "{\"msg\": [\"" + hostile + "\"]}", Messages: []string{hostile}}}}}
+		Aux: &txview.AuxView{Labels: []txview.AuxLabel{{Label: 674, Value: "{\"msg\": [\"" + hostile + "\"]}", Messages: []string{hostile}}}}}
 	printReview(&b, rv, true)
 	printSummary(&b, rv, true, summaryOpts{cols: 80, label: "ab"})
 	printEvent(&b, parties.Event{Kind: hostile, Peer: hostile, Collection: hostile, Reason: hostile, Detail: hostile})

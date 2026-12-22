@@ -5,9 +5,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
 // ReadFileTx decodes a transaction as the holder of a witness file is shown it, and
@@ -15,9 +15,9 @@ import (
 // by its hash, and the scripts and actions that explain the body.
 //
 // spec: SPO-Xparty-PRE-601
-func ReadFileTx(v ports.TxViewer, tx []byte, network uint8) (party.TxView, *party.AuxView, pool.FileParts, error) {
-	fail := func(err error) (party.TxView, *party.AuxView, pool.FileParts, error) {
-		return party.TxView{}, nil, pool.FileParts{}, err
+func ReadFileTx(v reviewport.TxViewer, tx []byte, network uint8) (txview.TxView, *txview.AuxView, pool.FileParts, error) {
+	fail := func(err error) (txview.TxView, *txview.AuxView, pool.FileParts, error) {
+		return txview.TxView{}, nil, pool.FileParts{}, err
 	}
 	body, err := v.BodyOf(tx)
 	if err != nil {
@@ -49,7 +49,7 @@ func ReadFileTx(v ports.TxViewer, tx []byte, network uint8) (party.TxView, *part
 }
 
 // PartsOf reads the parts of a transaction that explain its body, and judges nothing.
-func PartsOf(v ports.TxViewer, tx, body []byte, view party.TxView) (p pool.FileParts, err error) {
+func PartsOf(v reviewport.TxViewer, tx, body []byte, view txview.TxView) (p pool.FileParts, err error) {
 	if p.Scripts, err = v.ScriptsOf(tx); err != nil {
 		return p, err
 	}
@@ -74,7 +74,7 @@ func PartsOf(v ports.TxViewer, tx, body []byte, view party.TxView) (p pool.FileP
 //
 // spec: SPO-Xparty-PRE-601, SPO-Xparty-SEC-600
 type CollectionViewer struct {
-	ports.TxViewer
+	reviewport.TxViewer
 	NetworkID uint8
 
 	mu sync.Mutex
@@ -82,9 +82,9 @@ type CollectionViewer struct {
 }
 
 // Unexplained is the viewer that leaves nothing out.
-func (c *CollectionViewer) Unexplained() ports.TxViewer { return c.TxViewer }
+func (c *CollectionViewer) Unexplained() reviewport.TxViewer { return c.TxViewer }
 
-// BodyOf implements ports.TxViewer.
+// BodyOf implements reviewport.TxViewer.
 func (c *CollectionViewer) BodyOf(tx []byte) ([]byte, error) {
 	body, err := c.TxViewer.BodyOf(tx)
 	if err == nil {
@@ -98,8 +98,8 @@ func (c *CollectionViewer) BodyOf(tx []byte) ([]byte, error) {
 	return body, err
 }
 
-// View implements ports.TxViewer.
-func (c *CollectionViewer) View(body []byte) (party.TxView, error) {
+// View implements reviewport.TxViewer.
+func (c *CollectionViewer) View(body []byte) (txview.TxView, error) {
 	c.mu.Lock()
 	tx, ok := c.tx[string(body)]
 	c.mu.Unlock()
@@ -108,7 +108,7 @@ func (c *CollectionViewer) View(body []byte) (party.TxView, error) {
 	}
 	view, _, parts, err := ReadFileTx(c.TxViewer, tx, c.NetworkID)
 	if err != nil {
-		return party.TxView{}, err
+		return txview.TxView{}, err
 	}
 	return parts.Explained(view), nil
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 // alert is one thing a signature gives away: funds, rewards, or control. short is
@@ -24,10 +25,10 @@ type alert struct{ text, short string }
 // a coordinator says about the request, so nothing it writes can add, remove or
 // change a warning.
 type alertFacts struct {
-	view party.TxView
+	view txview.TxView
 	// flow is whose money moves; nil when that was not worked out (a witness file).
 	flow *party.Flow
-	aux  *party.AuxView
+	aux  *txview.AuxView
 	// scripts are the native scripts the transaction carries (a witness file).
 	scripts [][]byte
 	// shared are the shared wallets of this workspace, which scripts are compared with.
@@ -109,7 +110,7 @@ func reviewAlerts(f alertFacts) []alert {
 	} else {
 		add("inputs not checked", "whose money it spends is not worked out here: check the inputs yourself if this wallet pays")
 	}
-	if f.role == custody.RolePoolCold && !slices.ContainsFunc(f.view.Certificates, func(c party.ViewCert) bool { return c.PoolReg != nil }) {
+	if f.role == custody.RolePoolCold && !slices.ContainsFunc(f.view.Certificates, func(c txview.ViewCert) bool { return c.PoolReg != nil }) {
 		add("signed by the pool's cold key", "you sign with the COLD KEY of the pool %s: it speaks for the pool in everything below", chain.PoolID(f.key).Bech32())
 	}
 	for _, w := range f.view.Withdrawals {
@@ -146,13 +147,13 @@ func reviewAlerts(f alertFacts) []alert {
 	return out
 }
 
-func (f alertFacts) certAlerts(add func(short, format string, a ...any), c party.ViewCert) {
+func (f alertFacts) certAlerts(add func(short, format string, a ...any), c txview.ViewCert) {
 	mine := f.mineText(c.Credential)
 	if mine {
-		if c.Kind == party.CertStakeDeregistration {
+		if c.Kind == txview.CertStakeDeregistration {
 			add("ends your stake key's registration", "it ENDS the registration of your stake key %s: it earns nothing any more, and its deposit goes where the outputs go", escapeUnsafe(c.Credential))
 		}
-		if c.HasPool && c.Kind != party.CertPoolRegistration && c.Kind != party.CertPoolRetirement {
+		if c.HasPool && c.Kind != txview.CertPoolRegistration && c.Kind != txview.CertPoolRetirement {
 			add("delegates your stake", "it delegates all the stake of your key to the pool %s", chain.PoolID(c.Pool).Bech32())
 		}
 		if c.DRep != "" {
@@ -160,22 +161,22 @@ func (f alertFacts) certAlerts(add func(short, format string, a ...any), c party
 		}
 	}
 	switch c.Kind {
-	case party.CertPoolRetirement:
+	case txview.CertPoolRetirement:
 		epoch := "an epoch it does not name"
 		if c.Epoch != nil {
 			epoch = fmt.Sprintf("epoch %d", *c.Epoch)
 		}
 		add("RETIRES a pool", "it RETIRES the pool %s at %s", chain.PoolID(c.Pool).Bech32(), epoch)
-	case party.CertCommitteeAuthorize:
+	case txview.CertCommitteeAuthorize:
 		own := map[bool]string{true: "a key of yours", false: "NOT a key of yours"}[f.mineText(c.HotCredential)]
 		add("hands over a committee vote", "it lets %s (%s) vote for the committee member %s", escapeUnsafe(c.HotCredential), own, escapeUnsafe(c.Credential))
-	case party.CertCommitteeResign:
+	case txview.CertCommitteeResign:
 		add("resigns from the committee", "it RESIGNS the committee membership of %s, for good", escapeUnsafe(c.Credential))
-	case party.CertDRepRegistration, party.CertDRepUpdate:
+	case txview.CertDRepRegistration, txview.CertDRepUpdate:
 		if mine {
 			add("changes your DRep", "it registers or changes the DRep %s, which is your key", escapeUnsafe(c.Credential))
 		}
-	case party.CertDRepDeregistration:
+	case txview.CertDRepDeregistration:
 		add("ends a DRep", "it ENDS the DRep %s: who delegated to it has no representative", escapeUnsafe(c.Credential))
 	}
 	if c.PoolReg != nil {
@@ -200,7 +201,7 @@ func relayText(kind, host, port string) string {
 
 // poolAlerts goes through every field of a pool registration: what is not the
 // signer's, and what is not as the chain has it now.
-func (f alertFacts) poolAlerts(add func(short, format string, a ...any), r party.ViewPoolRegistration) {
+func (f alertFacts) poolAlerts(add func(short, format string, a ...any), r txview.ViewPoolRegistration) {
 	h, isKey := rewardKeyHash(r.RewardAccount)
 	margin := new(big.Rat)
 	if r.MarginDen != 0 {
@@ -258,7 +259,7 @@ func (f alertFacts) poolAlerts(add func(short, format string, a ...any), r party
 	}, r, now, margin)
 }
 
-func (f alertFacts) changes(add func(short, format string, a ...any), r party.ViewPoolRegistration, now chain.PoolInfo, margin *big.Rat) {
+func (f alertFacts) changes(add func(short, format string, a ...any), r txview.ViewPoolRegistration, now chain.PoolInfo, margin *big.Rat) {
 	if now.RewardAddr != r.RewardAccount {
 		add("reward address", "the rewards went to %s and will go to %s", orNone(escapeUnsafe(now.RewardAddr)), escapeUnsafe(r.RewardAccount))
 	}

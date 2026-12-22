@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 // An expired collection is not one to finish, though no signature is missing.
@@ -33,11 +33,11 @@ func TestExpiredCollectionIsNotToFinish(t *testing.T) {
 //
 // spec: SPO-Xparty-OUT-889
 func TestSignedWitnessFileGoesBackToItsSender(t *testing.T) {
-	reg := party.TxView{Certificates: []party.ViewCert{{Kind: party.CertPoolRegistration}}}
+	reg := txview.TxView{Certificates: []txview.ViewCert{{Kind: txview.CertPoolRegistration}}}
 	if got := sendBack(reg); got != "Send it back to the pool operator." {
 		t.Error(got)
 	}
-	if got := sendBack(party.TxView{}); got != "Send it back to whoever sent you the file." {
+	if got := sendBack(txview.TxView{}); got != "Send it back to whoever sent you the file." {
 		t.Error(got)
 	}
 }

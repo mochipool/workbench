@@ -9,6 +9,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 const (
@@ -18,16 +19,16 @@ const (
 	minePayHex = "0a"
 )
 
-func in(id byte, ix uint32) ViewInput { return ViewInput{TxID: [32]byte{id}, Index: ix} }
+func in(id byte, ix uint32) txview.ViewInput { return txview.ViewInput{TxID: [32]byte{id}, Index: ix} }
 
 func ptr(n uint64) *uint64 { return &n }
 
 // resolved is an input as the signer's provider resolved it.
-func resolved(own bool, lovelace uint64, assets ...ViewAsset) ResolvedInput {
+func resolved(own bool, lovelace uint64, assets ...txview.ViewAsset) ResolvedInput {
 	return ResolvedInput{Own: own, Lovelace: lovelace, Assets: assets}
 }
 
-func facts(checked bool, inputs map[ViewInput]ResolvedInput) FlowFacts {
+func facts(checked bool, inputs map[txview.ViewInput]ResolvedInput) FlowFacts {
 	return FlowFacts{Role: custody.RoleStake, Checked: checked, NotChecked: "no view", Inputs: inputs,
 		OutputOwnership: func(a string) (bool, string) {
 			switch a {
@@ -49,24 +50,24 @@ func facts(checked bool, inputs map[ViewInput]ResolvedInput) FlowFacts {
 // spec: SPO-Xparty-PR-002
 func TestBuildFlow(t *testing.T) {
 	pol := [28]byte{0xaa}
-	v := TxView{
-		Inputs: []ViewInput{in(1, 0), in(2, 1), in(9, 9)},
-		Outputs: []ViewOutput{
-			{Address: other, Lovelace: 30_000_000, Assets: []ViewAsset{{Policy: pol, Name: []byte("T"), Quantity: 4}}},
-			{Address: mine, Lovelace: 60_000_000, Assets: []ViewAsset{{Policy: pol, Name: []byte("T"), Quantity: 1}}},
+	v := txview.TxView{
+		Inputs: []txview.ViewInput{in(1, 0), in(2, 1), in(9, 9)},
+		Outputs: []txview.ViewOutput{
+			{Address: other, Lovelace: 30_000_000, Assets: []txview.ViewAsset{{Policy: pol, Name: []byte("T"), Quantity: 4}}},
+			{Address: mine, Lovelace: 60_000_000, Assets: []txview.ViewAsset{{Policy: pol, Name: []byte("T"), Quantity: 1}}},
 		},
 		Fee:         200_000,
-		Withdrawals: []ViewWithdrawal{{Account: "stake_test1_mine", Lovelace: 7}, {Account: "stake_test1_theirs", Lovelace: 9}},
-		Certificates: []ViewCert{
-			{Kind: CertStakeRegistration, Credential: "key:mine", Deposit: ptr(2_000_000)},
-			{Kind: CertStakeDeregistration, Credential: "key:mine", Deposit: ptr(2_000_000)},
-			{Kind: CertStakeDeregistration, Credential: "key:theirs", Deposit: ptr(5)},
-			{Kind: CertStakeRegistration, Credential: "key:mine"}, // legacy: a protocol parameter
-			{Kind: CertPoolRegistration, PoolReg: &ViewPoolRegistration{}},
+		Withdrawals: []txview.ViewWithdrawal{{Account: "stake_test1_mine", Lovelace: 7}, {Account: "stake_test1_theirs", Lovelace: 9}},
+		Certificates: []txview.ViewCert{
+			{Kind: txview.CertStakeRegistration, Credential: "key:mine", Deposit: ptr(2_000_000)},
+			{Kind: txview.CertStakeDeregistration, Credential: "key:mine", Deposit: ptr(2_000_000)},
+			{Kind: txview.CertStakeDeregistration, Credential: "key:theirs", Deposit: ptr(5)},
+			{Kind: txview.CertStakeRegistration, Credential: "key:mine"}, // legacy: a protocol parameter
+			{Kind: txview.CertPoolRegistration, PoolReg: &txview.ViewPoolRegistration{}},
 		},
 	}
-	f := facts(true, map[ViewInput]ResolvedInput{
-		in(1, 0): resolved(true, 70_000_000, ViewAsset{Policy: pol, Name: []byte("T"), Quantity: 5}),
+	f := facts(true, map[txview.ViewInput]ResolvedInput{
+		in(1, 0): resolved(true, 70_000_000, txview.ViewAsset{Policy: pol, Name: []byte("T"), Quantity: 5}),
 		in(2, 1): resolved(true, 20_000_000),
 		in(9, 9): resolved(false, 999),
 	})
@@ -113,8 +114,8 @@ func TestBuildFlow(t *testing.T) {
 		t.Fatalf("unresolved: %+v, %v", fl, err)
 	}
 	// A body that pays only to the signer shows a gain.
-	gain := TxView{Inputs: []ViewInput{in(9, 9)}, Outputs: []ViewOutput{{Address: mine, Lovelace: 5}}}
-	if fl, _ = BuildFlow(gain, facts(true, map[ViewInput]ResolvedInput{in(9, 9): resolved(false, 1)})); fl.NetLovelace != -5 || fl.ForeignInputs != 1 {
+	gain := txview.TxView{Inputs: []txview.ViewInput{in(9, 9)}, Outputs: []txview.ViewOutput{{Address: mine, Lovelace: 5}}}
+	if fl, _ = BuildFlow(gain, facts(true, map[txview.ViewInput]ResolvedInput{in(9, 9): resolved(false, 1)})); fl.NetLovelace != -5 || fl.ForeignInputs != 1 {
 		t.Fatalf("gain: %+v", fl)
 	}
 	// An input with no resolution is a refusal to build, not a guess.
@@ -161,43 +162,43 @@ func TestOutputOwnershipRule(t *testing.T) {
 // refuses the body, whichever term it is in.
 // spec: SPO-Xparty-PR-002
 func TestBuildFlowRefusesAbsurdAmounts(t *testing.T) {
-	v := TxView{Inputs: []ViewInput{in(1, 0)}, Outputs: []ViewOutput{{Address: mine, Lovelace: 1 << 62}}}
-	if _, err := BuildFlow(v, facts(true, map[ViewInput]ResolvedInput{in(1, 0): resolved(true, 5)})); !errors.Is(err, ErrAmount) {
+	v := txview.TxView{Inputs: []txview.ViewInput{in(1, 0)}, Outputs: []txview.ViewOutput{{Address: mine, Lovelace: 1 << 62}}}
+	if _, err := BuildFlow(v, facts(true, map[txview.ViewInput]ResolvedInput{in(1, 0): resolved(true, 5)})); !errors.Is(err, ErrAmount) {
 		t.Fatalf("output: %v", err)
 	}
-	v = TxView{Inputs: []ViewInput{in(1, 0)}, Outputs: []ViewOutput{{Address: other, Lovelace: 5}}}
-	if _, err := BuildFlow(v, facts(true, map[ViewInput]ResolvedInput{in(1, 0): resolved(true, 1<<62)})); !errors.Is(err, ErrAmount) {
+	v = txview.TxView{Inputs: []txview.ViewInput{in(1, 0)}, Outputs: []txview.ViewOutput{{Address: other, Lovelace: 5}}}
+	if _, err := BuildFlow(v, facts(true, map[txview.ViewInput]ResolvedInput{in(1, 0): resolved(true, 1<<62)})); !errors.Is(err, ErrAmount) {
 		t.Fatalf("input: %v", err)
 	}
 	// Each amount is below the cap and the sum of many is not: the terms are
 	// added with a check, so the overflow is found, in every accumulator.
-	many := func(n int) []ViewInput {
-		var out []ViewInput
+	many := func(n int) []txview.ViewInput {
+		var out []txview.ViewInput
 		for i := range n {
 			out = append(out, in(byte(i+1), 0))
 		}
 		return out
 	}
 	big := uint64(1 << 60)
-	ins := map[ViewInput]ResolvedInput{}
+	ins := map[txview.ViewInput]ResolvedInput{}
 	for _, i := range many(9) {
 		ins[i] = resolved(true, big)
 	}
-	if _, err := BuildFlow(TxView{Inputs: many(9)}, facts(true, ins)); !errors.Is(err, ErrAmount) {
+	if _, err := BuildFlow(txview.TxView{Inputs: many(9)}, facts(true, ins)); !errors.Is(err, ErrAmount) {
 		t.Fatalf("sum of inputs: %v", err)
 	}
-	var ws []ViewWithdrawal
+	var ws []txview.ViewWithdrawal
 	for range 9 {
-		ws = append(ws, ViewWithdrawal{Account: "stake_test1_mine", Lovelace: big})
+		ws = append(ws, txview.ViewWithdrawal{Account: "stake_test1_mine", Lovelace: big})
 	}
-	if _, err := BuildFlow(TxView{Withdrawals: ws}, facts(true, nil)); !errors.Is(err, ErrAmount) {
+	if _, err := BuildFlow(txview.TxView{Withdrawals: ws}, facts(true, nil)); !errors.Is(err, ErrAmount) {
 		t.Fatalf("sum of withdrawals: %v", err)
 	}
-	var cs []ViewCert
+	var cs []txview.ViewCert
 	for range 9 {
-		cs = append(cs, ViewCert{Kind: CertStakeDeregistration, Credential: "key:mine", Deposit: ptr(big)})
+		cs = append(cs, txview.ViewCert{Kind: txview.CertStakeDeregistration, Credential: "key:mine", Deposit: ptr(big)})
 	}
-	if _, err := BuildFlow(TxView{Certificates: cs}, facts(true, nil)); !errors.Is(err, ErrAmount) {
+	if _, err := BuildFlow(txview.TxView{Certificates: cs}, facts(true, nil)); !errors.Is(err, ErrAmount) {
 		t.Fatalf("sum of refunds: %v", err)
 	}
 }
@@ -205,10 +206,10 @@ func TestBuildFlowRefusesAbsurdAmounts(t *testing.T) {
 // The flow's digest changes with anything the review shows.
 // spec: SPO-Xparty-INV-016
 func TestFlowDigest(t *testing.T) {
-	v := TxView{Inputs: []ViewInput{in(1, 0)}, Outputs: []ViewOutput{{Address: other, Lovelace: 5}}}
-	a, _ := BuildFlow(v, facts(true, map[ViewInput]ResolvedInput{in(1, 0): resolved(true, 10)}))
-	b, _ := BuildFlow(v, facts(true, map[ViewInput]ResolvedInput{in(1, 0): resolved(true, 11)}))
-	c, _ := BuildFlow(v, facts(true, map[ViewInput]ResolvedInput{in(1, 0): resolved(true, 10)}))
+	v := txview.TxView{Inputs: []txview.ViewInput{in(1, 0)}, Outputs: []txview.ViewOutput{{Address: other, Lovelace: 5}}}
+	a, _ := BuildFlow(v, facts(true, map[txview.ViewInput]ResolvedInput{in(1, 0): resolved(true, 10)}))
+	b, _ := BuildFlow(v, facts(true, map[txview.ViewInput]ResolvedInput{in(1, 0): resolved(true, 11)}))
+	c, _ := BuildFlow(v, facts(true, map[txview.ViewInput]ResolvedInput{in(1, 0): resolved(true, 10)}))
 	if a.Digest() == b.Digest() || a.Digest() != c.Digest() {
 		t.Fatal("digest")
 	}
@@ -250,8 +251,8 @@ func TestFlowRefusal(t *testing.T) {
 func TestCheckScopePerPart(t *testing.T) {
 	a, b := [28]byte{1}, [28]byte{2}
 	pa, pb := chain.PoolID(a).Bech32(), chain.PoolID(b).Bech32()
-	deleg := ViewCert{Kind: CertStakeDelegation, Pool: a, HasPool: true}
-	withdrawal := ViewWithdrawal{Account: "stake_x", Lovelace: 5}
+	deleg := txview.ViewCert{Kind: txview.CertStakeDelegation, Pool: a, HasPool: true}
+	withdrawal := txview.ViewWithdrawal{Account: "stake_x", Lovelace: 5}
 	roles := []custody.Role{custody.RoleStake, custody.RolePayment}
 	poolOnly := Scope{KeyRoles: roles, Pools: []string{pa}}
 	both := Scope{KeyRoles: roles, Pools: []string{pa}, Unscoped: true}
@@ -259,25 +260,25 @@ func TestCheckScopePerPart(t *testing.T) {
 	for name, tc := range map[string]struct {
 		s    Scope
 		role custody.Role
-		v    TxView
+		v    txview.TxView
 		ok   bool
 	}{
-		"an in-scope pool certificate":           {poolOnly, custody.RoleStake, TxView{Certificates: []ViewCert{deleg}}, true},
-		"a pool of another scope":                {poolOnly, custody.RoleStake, TxView{Certificates: []ViewCert{{Kind: CertStakeDelegation, Pool: b, HasPool: true}}}, false},
-		"pool certificate and a withdrawal":      {poolOnly, custody.RoleStake, TxView{Certificates: []ViewCert{deleg}, Withdrawals: []ViewWithdrawal{withdrawal}}, false},
-		"pool certificate and a vote delegation": {poolOnly, custody.RoleStake, TxView{Certificates: []ViewCert{deleg, {Kind: CertVoteDelegation, DRep: "always-abstain"}}}, false},
-		"both, with the withdrawal":              {both, custody.RoleStake, TxView{Certificates: []ViewCert{deleg}, Withdrawals: []ViewWithdrawal{withdrawal}}, true},
-		"unscoped alone does not cover the pool": {unscopedOnly, custody.RoleStake, TxView{Certificates: []ViewCert{deleg}}, false},
-		"a stake registration needs unscoped":    {poolOnly, custody.RoleStake, TxView{Certificates: []ViewCert{{Kind: CertStakeRegistration}}}, false},
-		"a body with no part needs unscoped":     {poolOnly, custody.RoleStake, TxView{Outputs: []ViewOutput{{}}}, false},
-		"a non-SPO vote needs unscoped":          {poolOnly, custody.RoleStake, TxView{Votes: []ViewVote{{Voter: "drep-key:" + hex28(a)}}}, false},
-		"an SPO vote of the pool":                {poolOnly, custody.RoleStake, TxView{Votes: []ViewVote{{Voter: "pool:" + hex28(a)}}}, true},
-		"an SPO vote of another pool":            {poolOnly, custody.RoleStake, TxView{Votes: []ViewVote{{Voter: "pool:" + hex28(b)}}}, false},
-		"a payment request needs unscoped":       {poolOnly, custody.RolePayment, TxView{Certificates: []ViewCert{deleg}}, false},
-		"a payment request, pool and unscoped":   {both, custody.RolePayment, TxView{Certificates: []ViewCert{deleg}}, true},
-		"a role that is not in the scope":        {both, custody.RolePoolCold, TxView{Certificates: []ViewCert{deleg}}, false},
-		"a pool registration of the pool":        {poolOnly, custody.RoleStake, TxView{Certificates: []ViewCert{{Kind: CertPoolRegistration, PoolReg: &ViewPoolRegistration{Operator: a}}}}, true},
-		"a pool registration of another pool":    {poolOnly, custody.RoleStake, TxView{Certificates: []ViewCert{{Kind: CertPoolRegistration, PoolReg: &ViewPoolRegistration{Operator: b}}}}, false},
+		"an in-scope pool certificate":           {poolOnly, custody.RoleStake, txview.TxView{Certificates: []txview.ViewCert{deleg}}, true},
+		"a pool of another scope":                {poolOnly, custody.RoleStake, txview.TxView{Certificates: []txview.ViewCert{{Kind: txview.CertStakeDelegation, Pool: b, HasPool: true}}}, false},
+		"pool certificate and a withdrawal":      {poolOnly, custody.RoleStake, txview.TxView{Certificates: []txview.ViewCert{deleg}, Withdrawals: []txview.ViewWithdrawal{withdrawal}}, false},
+		"pool certificate and a vote delegation": {poolOnly, custody.RoleStake, txview.TxView{Certificates: []txview.ViewCert{deleg, {Kind: txview.CertVoteDelegation, DRep: "always-abstain"}}}, false},
+		"both, with the withdrawal":              {both, custody.RoleStake, txview.TxView{Certificates: []txview.ViewCert{deleg}, Withdrawals: []txview.ViewWithdrawal{withdrawal}}, true},
+		"unscoped alone does not cover the pool": {unscopedOnly, custody.RoleStake, txview.TxView{Certificates: []txview.ViewCert{deleg}}, false},
+		"a stake registration needs unscoped":    {poolOnly, custody.RoleStake, txview.TxView{Certificates: []txview.ViewCert{{Kind: txview.CertStakeRegistration}}}, false},
+		"a body with no part needs unscoped":     {poolOnly, custody.RoleStake, txview.TxView{Outputs: []txview.ViewOutput{{}}}, false},
+		"a non-SPO vote needs unscoped":          {poolOnly, custody.RoleStake, txview.TxView{Votes: []txview.ViewVote{{Voter: "drep-key:" + hex28(a)}}}, false},
+		"an SPO vote of the pool":                {poolOnly, custody.RoleStake, txview.TxView{Votes: []txview.ViewVote{{Voter: "pool:" + hex28(a)}}}, true},
+		"an SPO vote of another pool":            {poolOnly, custody.RoleStake, txview.TxView{Votes: []txview.ViewVote{{Voter: "pool:" + hex28(b)}}}, false},
+		"a payment request needs unscoped":       {poolOnly, custody.RolePayment, txview.TxView{Certificates: []txview.ViewCert{deleg}}, false},
+		"a payment request, pool and unscoped":   {both, custody.RolePayment, txview.TxView{Certificates: []txview.ViewCert{deleg}}, true},
+		"a role that is not in the scope":        {both, custody.RolePoolCold, txview.TxView{Certificates: []txview.ViewCert{deleg}}, false},
+		"a pool registration of the pool":        {poolOnly, custody.RoleStake, txview.TxView{Certificates: []txview.ViewCert{{Kind: txview.CertPoolRegistration, PoolReg: &txview.ViewPoolRegistration{Operator: a}}}}, true},
+		"a pool registration of another pool":    {poolOnly, custody.RoleStake, txview.TxView{Certificates: []txview.ViewCert{{Kind: txview.CertPoolRegistration, PoolReg: &txview.ViewPoolRegistration{Operator: b}}}}, false},
 	} {
 		err := CheckScope(tc.s, tc.role, tc.v)
 		if (err == nil) != tc.ok || (err != nil && !errors.Is(err, ErrOutOfScope)) {
@@ -293,16 +294,16 @@ func TestCheckScopePerPart(t *testing.T) {
 // spec: SPO-Xparty-INV-010
 func TestScopePartsOf(t *testing.T) {
 	a, b, c, d := [28]byte{1}, [28]byte{2}, [28]byte{3}, [28]byte{4}
-	v := TxView{
-		Certificates: []ViewCert{
-			{Kind: CertPoolRegistration, PoolReg: &ViewPoolRegistration{Operator: a}},
-			{Kind: CertPoolRetirement, Pool: a, HasPool: true},
-			{Kind: CertStakeDelegation, Pool: b, HasPool: true},
-			{Kind: CertStakeVoteRegDeleg, Pool: c, HasPool: true},
-			{Kind: CertVoteDelegation, DRep: "always-abstain"}, // no pool
+	v := txview.TxView{
+		Certificates: []txview.ViewCert{
+			{Kind: txview.CertPoolRegistration, PoolReg: &txview.ViewPoolRegistration{Operator: a}},
+			{Kind: txview.CertPoolRetirement, Pool: a, HasPool: true},
+			{Kind: txview.CertStakeDelegation, Pool: b, HasPool: true},
+			{Kind: txview.CertStakeVoteRegDeleg, Pool: c, HasPool: true},
+			{Kind: txview.CertVoteDelegation, DRep: "always-abstain"}, // no pool
 		},
-		Votes:       []ViewVote{{Voter: "pool:" + hex28(d)}, {Voter: "drep-key:" + hex28(a)}, {Voter: "pool:" + hex28(b)}},
-		Withdrawals: []ViewWithdrawal{{Account: "stake_x"}},
+		Votes:       []txview.ViewVote{{Voter: "pool:" + hex28(d)}, {Voter: "drep-key:" + hex28(a)}, {Voter: "pool:" + hex28(b)}},
+		Withdrawals: []txview.ViewWithdrawal{{Account: "stake_x"}},
 	}
 	sp := ScopePartsOf(custody.RoleStake, v)
 	var want []string
@@ -315,10 +316,10 @@ func TestScopePartsOf(t *testing.T) {
 	if len(sp.Unscoped) != 5 { // the registration and vote parts of the combined certificate, the vote delegation, the drep vote, the withdrawal
 		t.Fatalf("parts that name no pool: %v", sp.Unscoped)
 	}
-	if sp := ScopePartsOf(custody.RoleStake, TxView{}); len(sp.Pools) != 0 || len(sp.Unscoped) != 1 {
+	if sp := ScopePartsOf(custody.RoleStake, txview.TxView{}); len(sp.Pools) != 0 || len(sp.Unscoped) != 1 {
 		t.Fatalf("an empty body: %+v", sp)
 	}
-	if sp := ScopePartsOf(custody.RolePayment, TxView{Certificates: v.Certificates[:1]}); len(sp.Unscoped) != 1 {
+	if sp := ScopePartsOf(custody.RolePayment, txview.TxView{Certificates: v.Certificates[:1]}); len(sp.Unscoped) != 1 {
 		t.Fatalf("a payment request is itself a part that names no pool: %+v", sp)
 	}
 }
@@ -337,17 +338,17 @@ func hex28(b [28]byte) string {
 func TestUndisplayable(t *testing.T) {
 	h := [32]byte{1}
 	n := uint64(5)
-	tests := map[string]TxView{
-		"proposal":          {Proposals: []ViewProposal{{}}},
+	tests := map[string]txview.TxView{
+		"proposal":          {Proposals: []txview.ViewProposal{{}}},
 		"script data hash":  {ScriptDataHash: &h},
-		"collateral input":  {CollateralInputs: []ViewInput{{}}},
-		"collateral return": {CollateralReturn: &ViewOutput{}},
+		"collateral input":  {CollateralInputs: []txview.ViewInput{{}}},
+		"collateral return": {CollateralReturn: &txview.ViewOutput{}},
 		"total collateral":  {TotalCollateral: &n},
-		"reference input":   {ReferenceInputs: []ViewInput{{}}},
-		"mint":              {Mint: []ViewAsset{{Quantity: 1}}},
-		"inline datum":      {Outputs: []ViewOutput{{InlineDatum: true}}},
-		"datum hash":        {Outputs: []ViewOutput{{DatumHash: &h}}},
-		"script reference":  {Outputs: []ViewOutput{{ScriptRef: true}}},
+		"reference input":   {ReferenceInputs: []txview.ViewInput{{}}},
+		"mint":              {Mint: []txview.ViewAsset{{Quantity: 1}}},
+		"inline datum":      {Outputs: []txview.ViewOutput{{InlineDatum: true}}},
+		"datum hash":        {Outputs: []txview.ViewOutput{{DatumHash: &h}}},
+		"script reference":  {Outputs: []txview.ViewOutput{{ScriptRef: true}}},
 	}
 	for name, v := range tests {
 		if len(v.Undisplayable()) == 0 {
@@ -355,7 +356,7 @@ func TestUndisplayable(t *testing.T) {
 		}
 	}
 	// Treasury value and donation are numbers: shown.
-	ok := TxView{TreasuryValue: &n, Donation: &n, Outputs: []ViewOutput{{Address: mine}}, Votes: []ViewVote{{}}, AuxDataHash: &h}
+	ok := txview.TxView{TreasuryValue: &n, Donation: &n, Outputs: []txview.ViewOutput{{Address: mine}}, Votes: []txview.ViewVote{{}}, AuxDataHash: &h}
 	if u := ok.Undisplayable(); len(u) != 0 {
 		t.Fatalf("refused %v", u)
 	}
@@ -365,24 +366,24 @@ func TestUndisplayable(t *testing.T) {
 // spec: SPO-Xparty-PRE-006
 func TestCheckNetwork(t *testing.T) {
 	one := uint8(1)
-	good := TxView{Outputs: []ViewOutput{{Network: 0}}, Withdrawals: []ViewWithdrawal{{Network: 0}},
-		Certificates: []ViewCert{{PoolReg: &ViewPoolRegistration{RewardNetwork: 0}}}}
+	good := txview.TxView{Outputs: []txview.ViewOutput{{Network: 0}}, Withdrawals: []txview.ViewWithdrawal{{Network: 0}},
+		Certificates: []txview.ViewCert{{PoolReg: &txview.ViewPoolRegistration{RewardNetwork: 0}}}}
 	if err := good.CheckNetwork(0); err != nil {
 		t.Fatal(err)
 	}
-	for name, v := range map[string]TxView{
+	for name, v := range map[string]txview.TxView{
 		"key 15":          {NetworkID: &one},
-		"output":          {Outputs: []ViewOutput{{Network: 1}}},
-		"collateral ret":  {CollateralReturn: &ViewOutput{Network: 1}},
-		"withdrawal":      {Withdrawals: []ViewWithdrawal{{Network: 1}}},
-		"pool reward":     {Certificates: []ViewCert{{PoolReg: &ViewPoolRegistration{RewardNetwork: 1}}}},
-		"proposal reward": {Proposals: []ViewProposal{{RewardNetwork: 1}}},
+		"output":          {Outputs: []txview.ViewOutput{{Network: 1}}},
+		"collateral ret":  {CollateralReturn: &txview.ViewOutput{Network: 1}},
+		"withdrawal":      {Withdrawals: []txview.ViewWithdrawal{{Network: 1}}},
+		"pool reward":     {Certificates: []txview.ViewCert{{PoolReg: &txview.ViewPoolRegistration{RewardNetwork: 1}}}},
+		"proposal reward": {Proposals: []txview.ViewProposal{{RewardNetwork: 1}}},
 	} {
-		if err := v.CheckNetwork(0); !errors.Is(err, ErrNetwork) {
+		if err := v.CheckNetwork(0); !errors.Is(err, txview.ErrNetwork) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if NetworkIDOf(MainnetMagic) != 1 || NetworkIDOf(2) != 0 || NetworkIDOf(1) != 0 {
+	if txview.NetworkIDOf(txview.MainnetMagic) != 1 || txview.NetworkIDOf(2) != 0 || txview.NetworkIDOf(1) != 0 {
 		t.Fatal("network ids")
 	}
 }
@@ -408,31 +409,6 @@ func TestDisclosedReasons(t *testing.T) {
 	// The first codes keep their numbers.
 	if RefuseNoKey != 1 || RefuseDeclined != 8 || RefuseOutOfScope != 9 {
 		t.Fatal("reason codes were renumbered")
-	}
-}
-
-// The auxiliary data matches the body's hash, or it is refused.
-// spec: SPO-Xparty-PR-002
-func TestCheckAuxData(t *testing.T) {
-	aux := []byte{0xa1, 0x01, 0x02}
-	sum := hash256(aux)
-	if err := CheckAuxData(TxView{AuxDataHash: &sum}, aux); err != nil {
-		t.Fatal(err)
-	}
-	if err := CheckAuxData(TxView{}, nil); err != nil {
-		t.Fatal(err)
-	}
-	for name, tc := range map[string]struct {
-		v   TxView
-		aux []byte
-	}{
-		"hash, no data": {TxView{AuxDataHash: &sum}, nil},
-		"mismatch":      {TxView{AuxDataHash: &sum}, []byte{0xa1, 0x01, 0x03}},
-		"data, no hash": {TxView{}, aux},
-	} {
-		if err := CheckAuxData(tc.v, tc.aux); !errors.Is(err, ErrAuxData) {
-			t.Errorf("%s: %v", name, err)
-		}
 	}
 }
 

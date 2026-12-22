@@ -17,6 +17,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 // The witness files of a registration (spo pool witness) and of a transaction built
@@ -85,7 +86,7 @@ func (k carrier) collection(ctx context.Context, name string) (coll pool.Collect
 
 func (a *app) carriedWitnesses(env *Env, o WireOptions) (airgap.CarriedWitnesses, error) {
 	magic, err := networkMagic(o)
-	return airgap.CarriedWitnesses{Bundle: env.Bundle, TxIDs: env.TxIDs, Viewer: env.TxViewer, Network: party.NetworkIDOf(magic)}, err
+	return airgap.CarriedWitnesses{Bundle: env.Bundle, TxIDs: env.TxIDs, Viewer: env.TxViewer, Network: txview.NetworkIDOf(magic)}, err
 }
 
 func (a *app) offlineWitnessAddCommand() *cobra.Command {
@@ -181,7 +182,7 @@ transaction and no secret. Adding it again changes nothing.`,
 
 // carriedEffect says in a few words what a transaction does. The review before the
 // signature says it in full.
-func carriedEffect(v party.TxView) string {
+func carriedEffect(v txview.TxView) string {
 	var out []string
 	for _, c := range v.Certificates {
 		out = append(out, string(c.Kind))

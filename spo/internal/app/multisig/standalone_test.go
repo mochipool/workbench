@@ -11,10 +11,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
@@ -81,7 +81,7 @@ func TestStandaloneCollectionIsSentAsSigned(t *testing.T) {
 	}
 
 	sub := &fakeSubmit{id: s.body.ID}
-	yes := func(context.Context, multisig.StandaloneInfo, party.TxView, *party.AuxView) (bool, error) {
+	yes := func(context.Context, multisig.StandaloneInfo, txview.TxView, *txview.AuxView) (bool, error) {
 		return true, nil
 	}
 	send := func(ask multisig.Ask) error {

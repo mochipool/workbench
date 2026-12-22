@@ -11,7 +11,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/sharedwallet"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
 type ownChain struct {
@@ -97,13 +98,13 @@ func TestAWitnessFileSaysWhoseMoneyIsSpent(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			own := ownChain{at: map[chain.OutRef]chain.Reading[chain.ResolvedUtxo]{}, err: c.err}
-			var v party.TxView
+			var v txview.TxView
 			for i, r := range c.in {
-				in := party.ViewInput{TxID: [32]byte{6}, Index: uint32(i)}
+				in := txview.ViewInput{TxID: [32]byte{6}, Index: uint32(i)}
 				v.Inputs = append(v.Inputs, in)
 				own.at[chain.OutRef{TxID: chain.TxID(in.TxID), Index: in.Index}] = r
 			}
-			ask := ports.SigningAsk{Slot: "alice", Role: custody.RolePayment, Key: alice.Hash(), View: v}
+			ask := reviewport.SigningAsk{Slot: "alice", Role: custody.RolePayment, Key: alice.Hash(), View: v}
 			if c.script {
 				ask.Scripts = [][]byte{rent.Script().Encode()}
 			}

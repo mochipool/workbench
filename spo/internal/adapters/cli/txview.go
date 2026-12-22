@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 func chainLovelace(n uint64) chain.Lovelace { return chain.Lovelace(n) }
@@ -16,7 +16,7 @@ func chainLovelace(n uint64) chain.Lovelace { return chain.Lovelace(n) }
 // Nothing in it is secret. It prints what the view holds and nothing is
 // summarised away: a part the view cannot show in full is refused by the
 // use case before this is called.
-func printTxView(w io.Writer, v party.TxView, claims ...*tokenClaims) {
+func printTxView(w io.Writer, v txview.TxView, claims ...*tokenClaims) {
 	lines, _ := txViewLines(v, false, claims...)
 	for _, l := range lines {
 		fmt.Fprintln(w, l)
@@ -30,7 +30,7 @@ func printTxView(w io.Writer, v party.TxView, claims ...*tokenClaims) {
 // outputs, the fee and validity, the inputs and last the metadata hash; so a
 // fold of the long tail never hides them. authority is the number of lines up
 // to the end of those parts (the header included).
-func txViewLines(v party.TxView, authorityFirst bool, claims ...*tokenClaims) (lines []string, authority int) {
+func txViewLines(v txview.TxView, authorityFirst bool, claims ...*tokenClaims) (lines []string, authority int) {
 	tc := claimOf(claims)
 	sec := map[string]*strings.Builder{}
 	for _, n := range []string{"head", "inputs", "outputs", "fee", "certs", "withdrawals", "mint", "votes", "signers", "aux", "treasury"} {

@@ -8,10 +8,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/app/registry"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/tokenmeta"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -189,7 +189,7 @@ func magnitude(q int64) (uint64, bool) {
 	return uint64(q), false
 }
 
-func viewClaims(ctx context.Context, v party.TxView) *tokenClaims {
+func viewClaims(ctx context.Context, v txview.TxView) *tokenClaims {
 	var ids []chain.AssetID
 	for _, m := range v.Mint {
 		ids = append(ids, chain.AssetID{Policy: m.Policy, Name: m.Name})

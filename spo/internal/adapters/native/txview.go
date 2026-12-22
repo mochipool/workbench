@@ -13,13 +13,13 @@ import (
 
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
-// TxViewer implements ports.TxViewer: it decodes a Conway transaction body
-// into a party.TxView for a signer to read before signing
+// TxViewer implements reviewport.TxViewer: it decodes a Conway transaction body
+// into a txview.TxView for a signer to read before signing
 // (SPO-Xparty-PR-002).
 //
 // The decoder is whole or it fails. Every key of the body map is either
@@ -31,7 +31,7 @@ import (
 // its kind and the CBOR of the action itself.
 type TxViewer struct{}
 
-var _ ports.TxViewer = TxViewer{}
+var _ reviewport.TxViewer = TxViewer{}
 
 // ErrBodyView is returned for a body the viewer cannot display in full.
 var ErrBodyView = errors.New("the transaction body cannot be displayed in full")
@@ -40,7 +40,7 @@ func viewErr(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrBodyView, fmt.Sprintf(format, a...))
 }
 
-// BodyOf implements ports.TxViewer: the first element of the transaction
+// BodyOf implements reviewport.TxViewer: the first element of the transaction
 // array, byte for byte.
 func (TxViewer) BodyOf(tx []byte) ([]byte, error) {
 	it, err := parseOne(tx)
@@ -53,27 +53,27 @@ func (TxViewer) BodyOf(tx []byte) ([]byte, error) {
 	return append([]byte(nil), it.arr[0].raw...), nil
 }
 
-// View implements ports.TxViewer.
+// View implements reviewport.TxViewer.
 //
 // spec: SPO-Xparty-PR-002, SPO-Xparty-PRE-006
-func (TxViewer) View(body []byte) (party.TxView, error) {
+func (TxViewer) View(body []byte) (txview.TxView, error) {
 	it, err := parseOne(body)
 	if err != nil {
-		return party.TxView{}, err
+		return txview.TxView{}, err
 	}
 	if it.major != 5 {
-		return party.TxView{}, viewErr("the body is not a map")
+		return txview.TxView{}, viewErr("the body is not a map")
 	}
-	var v party.TxView
+	var v txview.TxView
 	seen := map[uint64]bool{}
 	have := func(k uint64) bool { return seen[k] }
 	for i, kit := range it.keys {
 		if kit.major != 0 {
-			return party.TxView{}, viewErr("a body key is not an unsigned integer")
+			return txview.TxView{}, viewErr("a body key is not an unsigned integer")
 		}
 		k, val := kit.u, it.vals[i]
 		if seen[k] {
-			return party.TxView{}, viewErr("body key %d appears twice", k)
+			return txview.TxView{}, viewErr("body key %d appears twice", k)
 		}
 		seen[k] = true
 		var err error
@@ -112,7 +112,7 @@ func (TxViewer) View(body []byte) (party.TxView, error) {
 				v.NetworkID = &id
 			}
 		case 16:
-			var o party.ViewOutput
+			var o txview.ViewOutput
 			if o, err = output(val); err == nil {
 				v.CollateralReturn = &o
 			}
@@ -129,15 +129,15 @@ func (TxViewer) View(body []byte) (party.TxView, error) {
 		case 22:
 			v.Donation, err = optUint(val)
 		default:
-			return party.TxView{}, viewErr("the body has key %d, which this signer does not know how to display", k)
+			return txview.TxView{}, viewErr("the body has key %d, which this signer does not know how to display", k)
 		}
 		if err != nil {
-			return party.TxView{}, fmt.Errorf("body key %d: %w", k, err)
+			return txview.TxView{}, fmt.Errorf("body key %d: %w", k, err)
 		}
 	}
 	// A transaction needs inputs, outputs and a fee (keys 0, 1, 2).
 	if !have(0) || !have(1) || !have(2) {
-		return party.TxView{}, viewErr("the body has no inputs, outputs or fee")
+		return txview.TxView{}, viewErr("the body has no inputs, outputs or fee")
 	}
 	return v, nil
 }
@@ -256,7 +256,7 @@ func credential(it cborItem) (string, error) {
 	return "", viewErr("credential kind %d", it.arr[0].u)
 }
 
-func anchor(it cborItem) (*party.ViewAnchor, error) {
+func anchor(it cborItem) (*txview.ViewAnchor, error) {
 	if it.isNull() {
 		return nil, nil
 	}
@@ -271,17 +271,17 @@ func anchor(it cborItem) (*party.ViewAnchor, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &party.ViewAnchor{URL: url, Hash: *h}, nil
+	return &txview.ViewAnchor{URL: url, Hash: *h}, nil
 }
 
 // ---- inputs, outputs, values -------------------------------------------
 
-func inputs(it cborItem) ([]party.ViewInput, error) {
+func inputs(it cborItem) ([]txview.ViewInput, error) {
 	els, err := setOf(it)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]party.ViewInput, 0, len(els))
+	out := make([]txview.ViewInput, 0, len(els))
 	for _, e := range els {
 		in, err := input(e)
 		if err != nil {
@@ -292,8 +292,8 @@ func inputs(it cborItem) ([]party.ViewInput, error) {
 	return out, nil
 }
 
-func input(e cborItem) (party.ViewInput, error) {
-	var in party.ViewInput
+func input(e cborItem) (txview.ViewInput, error) {
+	var in txview.ViewInput
 	if e.major != 4 || len(e.arr) != 2 {
 		return in, viewErr("an input is [transaction id, index]")
 	}
@@ -312,11 +312,11 @@ func input(e cborItem) (party.ViewInput, error) {
 
 // assets reads a multi-asset map. Quantities are positive in an output and
 // non-zero integers in a mint.
-func assets(it cborItem, mint bool) ([]party.ViewAsset, error) {
+func assets(it cborItem, mint bool) ([]txview.ViewAsset, error) {
 	if it.major != 5 {
 		return nil, viewErr("a multi-asset value is a map")
 	}
-	var out []party.ViewAsset
+	var out []txview.ViewAsset
 	for i, pk := range it.keys {
 		pol, err := hash28(pk)
 		if err != nil {
@@ -343,13 +343,13 @@ func assets(it cborItem, mint bool) ([]party.ViewAsset, error) {
 			if n == 0 || (!mint && n < 0) {
 				return nil, viewErr("an asset quantity of %d", n)
 			}
-			out = append(out, party.ViewAsset{Policy: pol, Name: append([]byte(nil), nk.b...), Quantity: n})
+			out = append(out, txview.ViewAsset{Policy: pol, Name: append([]byte(nil), nk.b...), Quantity: n})
 		}
 	}
 	return out, nil
 }
 
-func value(it cborItem) (lovelace uint64, as []party.ViewAsset, err error) {
+func value(it cborItem) (lovelace uint64, as []txview.ViewAsset, err error) {
 	if it.major == 0 {
 		return it.u, nil, nil
 	}
@@ -363,11 +363,11 @@ func value(it cborItem) (lovelace uint64, as []party.ViewAsset, err error) {
 	return lovelace, as, err
 }
 
-func outputs(it cborItem) ([]party.ViewOutput, error) {
+func outputs(it cborItem) ([]txview.ViewOutput, error) {
 	if it.major != 4 {
 		return nil, viewErr("the outputs are an array")
 	}
-	out := make([]party.ViewOutput, 0, len(it.arr))
+	out := make([]txview.ViewOutput, 0, len(it.arr))
 	for _, e := range it.arr {
 		o, err := output(e)
 		if err != nil {
@@ -380,8 +380,8 @@ func outputs(it cborItem) ([]party.ViewOutput, error) {
 
 // output reads the legacy array form [address, value, datum hash?] and the
 // map form {0: address, 1: value, 2: datum option, 3: script reference}.
-func output(it cborItem) (party.ViewOutput, error) {
-	var o party.ViewOutput
+func output(it cborItem) (txview.ViewOutput, error) {
+	var o txview.ViewOutput
 	var err error
 	switch it.major {
 	case 4:
@@ -435,7 +435,7 @@ func output(it cborItem) (party.ViewOutput, error) {
 	return o, nil
 }
 
-func datumOption(it cborItem, o *party.ViewOutput) error {
+func datumOption(it cborItem, o *txview.ViewOutput) error {
 	if it.major != 4 || len(it.arr) != 2 || it.arr[0].major != 0 {
 		return viewErr("a datum option is [kind, datum]")
 	}
@@ -454,11 +454,11 @@ func datumOption(it cborItem, o *party.ViewOutput) error {
 	return viewErr("datum option kind %d", it.arr[0].u)
 }
 
-func withdrawals(it cborItem) ([]party.ViewWithdrawal, error) {
+func withdrawals(it cborItem) ([]txview.ViewWithdrawal, error) {
 	if it.major != 5 {
 		return nil, viewErr("withdrawals are a map")
 	}
-	var out []party.ViewWithdrawal
+	var out []txview.ViewWithdrawal
 	for i, k := range it.keys {
 		acct, network, err := addrString(k)
 		if err != nil {
@@ -468,7 +468,7 @@ func withdrawals(it cborItem) ([]party.ViewWithdrawal, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, party.ViewWithdrawal{Account: acct, Network: network, Lovelace: n})
+		out = append(out, txview.ViewWithdrawal{Account: acct, Network: network, Lovelace: n})
 	}
 	return out, nil
 }
@@ -491,12 +491,12 @@ func requiredSigners(it cborItem) ([][28]byte, error) {
 
 // ---- certificates -------------------------------------------------------
 
-func certificates(it cborItem) ([]party.ViewCert, error) {
+func certificates(it cborItem) ([]txview.ViewCert, error) {
 	els, err := setOf(it)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]party.ViewCert, 0, len(els))
+	out := make([]txview.ViewCert, 0, len(els))
 	for _, e := range els {
 		c, err := certificate(e)
 		if err != nil {
@@ -529,8 +529,8 @@ func drepOf(it cborItem) (string, error) {
 
 // certificate reads the Conway certificate forms by tag. Every field is
 // read; a tag or a length it does not know is an error.
-func certificate(it cborItem) (party.ViewCert, error) {
-	var c party.ViewCert
+func certificate(it cborItem) (txview.ViewCert, error) {
+	var c txview.ViewCert
 	if it.major != 4 || len(it.arr) == 0 || it.arr[0].major != 0 {
 		return c, viewErr("a certificate is [tag, ...]")
 	}
@@ -565,23 +565,23 @@ func certificate(it cborItem) (party.ViewCert, error) {
 	}
 	switch c.Tag {
 	case 0, 1:
-		c.Kind = map[uint]string{0: party.CertStakeRegistration, 1: party.CertStakeDeregistration}[c.Tag]
+		c.Kind = map[uint]string{0: txview.CertStakeRegistration, 1: txview.CertStakeDeregistration}[c.Tag]
 		if err = need(2); err == nil {
 			cred()
 		}
 	case 2:
-		c.Kind = party.CertStakeDelegation
+		c.Kind = txview.CertStakeDelegation
 		if err = need(3); err == nil {
 			cred()
 			pool(a[2])
 		}
 	case 3:
-		c.Kind = party.CertPoolRegistration
+		c.Kind = txview.CertPoolRegistration
 		if err = need(10); err == nil {
 			c.PoolReg, err = poolParams(a[1:])
 		}
 	case 4:
-		c.Kind = party.CertPoolRetirement
+		c.Kind = txview.CertPoolRetirement
 		if err = need(3); err == nil {
 			pool(a[1])
 			if err == nil {
@@ -589,40 +589,40 @@ func certificate(it cborItem) (party.ViewCert, error) {
 			}
 		}
 	case 7, 8:
-		c.Kind = map[uint]string{7: party.CertStakeRegistration, 8: party.CertStakeDeregistration}[c.Tag]
+		c.Kind = map[uint]string{7: txview.CertStakeRegistration, 8: txview.CertStakeDeregistration}[c.Tag]
 		if err = need(3); err == nil {
 			cred()
 			coin(a[2])
 		}
 	case 9:
-		c.Kind = party.CertVoteDelegation
+		c.Kind = txview.CertVoteDelegation
 		if err = need(3); err == nil {
 			cred()
 			drep(a[2])
 		}
 	case 10:
-		c.Kind = party.CertStakeVoteDelegation
+		c.Kind = txview.CertStakeVoteDelegation
 		if err = need(4); err == nil {
 			cred()
 			pool(a[2])
 			drep(a[3])
 		}
 	case 11:
-		c.Kind = party.CertStakeRegDelegation
+		c.Kind = txview.CertStakeRegDelegation
 		if err = need(4); err == nil {
 			cred()
 			pool(a[2])
 			coin(a[3])
 		}
 	case 12:
-		c.Kind = party.CertVoteRegDelegation
+		c.Kind = txview.CertVoteRegDelegation
 		if err = need(4); err == nil {
 			cred()
 			drep(a[2])
 			coin(a[3])
 		}
 	case 13:
-		c.Kind = party.CertStakeVoteRegDeleg
+		c.Kind = txview.CertStakeVoteRegDeleg
 		if err = need(5); err == nil {
 			cred()
 			pool(a[2])
@@ -630,7 +630,7 @@ func certificate(it cborItem) (party.ViewCert, error) {
 			coin(a[4])
 		}
 	case 14:
-		c.Kind = party.CertCommitteeAuthorize
+		c.Kind = txview.CertCommitteeAuthorize
 		if err = need(3); err == nil {
 			cred()
 			if err == nil {
@@ -638,7 +638,7 @@ func certificate(it cborItem) (party.ViewCert, error) {
 			}
 		}
 	case 15:
-		c.Kind = party.CertCommitteeResign
+		c.Kind = txview.CertCommitteeResign
 		if err = need(3); err == nil {
 			cred()
 			if err == nil {
@@ -646,7 +646,7 @@ func certificate(it cborItem) (party.ViewCert, error) {
 			}
 		}
 	case 16:
-		c.Kind = party.CertDRepRegistration
+		c.Kind = txview.CertDRepRegistration
 		if err = need(4); err == nil {
 			cred()
 			coin(a[2])
@@ -655,13 +655,13 @@ func certificate(it cborItem) (party.ViewCert, error) {
 			}
 		}
 	case 17:
-		c.Kind = party.CertDRepDeregistration
+		c.Kind = txview.CertDRepDeregistration
 		if err = need(3); err == nil {
 			cred()
 			coin(a[2])
 		}
 	case 18:
-		c.Kind = party.CertDRepUpdate
+		c.Kind = txview.CertDRepUpdate
 		if err = need(3); err == nil {
 			cred()
 			if err == nil {
@@ -677,8 +677,8 @@ func certificate(it cborItem) (party.ViewCert, error) {
 // poolParams reads the nine fields of a pool registration after its tag:
 // operator, VRF key hash, pledge, cost, margin, reward account, owners,
 // relays, metadata.
-func poolParams(a []cborItem) (*party.ViewPoolRegistration, error) {
-	var p party.ViewPoolRegistration
+func poolParams(a []cborItem) (*txview.ViewPoolRegistration, error) {
+	var p txview.ViewPoolRegistration
 	var err error
 	if p.Operator, err = hash28(a[0]); err != nil {
 		return nil, err
@@ -761,8 +761,8 @@ func optPort(it cborItem) (port uint16, has bool, err error) {
 // relay reads a relay. The address shown is the one a node reads from the
 // bytes: an IPv4 address is in network order, an IPv6 address is four
 // little-endian words (see poolcert.go).
-func relay(it cborItem) (party.ViewRelay, error) {
-	var r party.ViewRelay
+func relay(it cborItem) (txview.ViewRelay, error) {
+	var r txview.ViewRelay
 	if it.major != 4 || len(it.arr) == 0 || it.arr[0].major != 0 {
 		return r, viewErr("a relay is [kind, ...]")
 	}
@@ -819,11 +819,11 @@ func relay(it cborItem) (party.ViewRelay, error) {
 
 var voters = map[uint64]string{0: "committee-key", 1: "committee-script", 2: "drep-key", 3: "drep-script", 4: "pool"}
 
-func votes(it cborItem) ([]party.ViewVote, error) {
+func votes(it cborItem) ([]txview.ViewVote, error) {
 	if it.major != 5 {
 		return nil, viewErr("voting procedures are a map")
 	}
-	var out []party.ViewVote
+	var out []txview.ViewVote
 	for i, vk := range it.keys {
 		if vk.major != 4 || len(vk.arr) != 2 || vk.arr[0].major != 0 {
 			return nil, viewErr("a voter is [kind, hash]")
@@ -853,7 +853,7 @@ func votes(it cborItem) ([]party.ViewVote, error) {
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, party.ViewVote{Voter: kind + ":" + hexOf(h[:]), ActionTx: id.TxID, ActionIx: id.Index,
+			out = append(out, txview.ViewVote{Voter: kind + ":" + hexOf(h[:]), ActionTx: id.TxID, ActionIx: id.Index,
 				Vote: []string{"no", "yes", "abstain"}[pr.arr[0].u], Anchor: an})
 		}
 	}
@@ -862,17 +862,17 @@ func votes(it cborItem) ([]party.ViewVote, error) {
 
 var actionKinds = []string{"parameter-change", "hard-fork", "treasury-withdrawals", "no-confidence", "update-committee", "new-constitution", "info"}
 
-func proposals(it cborItem) ([]party.ViewProposal, error) {
+func proposals(it cborItem) ([]txview.ViewProposal, error) {
 	els, err := setOf(it)
 	if err != nil {
 		return nil, err
 	}
-	var out []party.ViewProposal
+	var out []txview.ViewProposal
 	for _, e := range els {
 		if e.major != 4 || len(e.arr) != 4 {
 			return nil, viewErr("a proposal is [deposit, reward account, action, anchor]")
 		}
-		var p party.ViewProposal
+		var p txview.ViewProposal
 		if p.Deposit, err = uintOf(e.arr[0]); err != nil {
 			return nil, err
 		}
@@ -938,7 +938,7 @@ func (TxViewer) Witnesses(tx []byte) ([]txbuild.Witness, error) {
 
 // ---- auxiliary data -----------------------------------------------------
 
-// AuxOf implements ports.TxViewer: the fourth element of the transaction
+// AuxOf implements reviewport.TxViewer: the fourth element of the transaction
 // array, byte for byte, or nil when it is null.
 func (TxViewer) AuxOf(tx []byte) ([]byte, error) {
 	it, err := parseOne(tx)
@@ -954,7 +954,7 @@ func (TxViewer) AuxOf(tx []byte) ([]byte, error) {
 	return append([]byte(nil), it.arr[3].raw...), nil
 }
 
-// ScriptsOf implements ports.TxViewer: the elements of key 1 of the witness set, a
+// ScriptsOf implements reviewport.TxViewer: the elements of key 1 of the witness set, a
 // list or a tagged set of native scripts.
 func (TxViewer) ScriptsOf(tx []byte) ([][]byte, error) {
 	it, err := parseOne(tx)
@@ -987,17 +987,17 @@ func (TxViewer) ScriptsOf(tx []byte) ([][]byte, error) {
 // cip20Label is the metadata label of transaction messages (CIP-20).
 const cip20Label = 674
 
-// ViewAux implements ports.TxViewer. Only metadata is shown, in one of the
+// ViewAux implements reviewport.TxViewer. Only metadata is shown, in one of the
 // three forms it has: the plain map of unsigned integer labels to metadata,
 // the Alonzo tag 259 over a map whose only key is 0 (the metadata), and the
 // Shelley-MA pair [metadata, []] with no scripts. Auxiliary data with scripts
 // alongside, or in any other form, is refused.
 //
 // spec: SPO-Xparty-PR-002
-func (TxViewer) ViewAux(aux []byte) (party.AuxView, error) {
+func (TxViewer) ViewAux(aux []byte) (txview.AuxView, error) {
 	it, err := parseOne(aux)
 	if err != nil {
-		return party.AuxView{}, err
+		return txview.AuxView{}, err
 	}
 	switch {
 	case it.major == 6 && it.u == 259 && it.inner != nil && it.inner.major == 5 && len(it.inner.keys) == 1 &&
@@ -1007,18 +1007,18 @@ func (TxViewer) ViewAux(aux []byte) (party.AuxView, error) {
 		it = it.arr[0]
 	}
 	if it.major != 5 {
-		return party.AuxView{}, viewErr("auxiliary data is not metadata alone")
+		return txview.AuxView{}, viewErr("auxiliary data is not metadata alone")
 	}
-	var v party.AuxView
+	var v txview.AuxView
 	for i, k := range it.keys {
 		if k.major != 0 {
-			return party.AuxView{}, viewErr("a metadata label is not an unsigned integer")
+			return txview.AuxView{}, viewErr("a metadata label is not an unsigned integer")
 		}
 		text, err := metadatum(it.vals[i], 0)
 		if err != nil {
-			return party.AuxView{}, err
+			return txview.AuxView{}, err
 		}
-		l := party.AuxLabel{Label: k.u, Value: text}
+		l := txview.AuxLabel{Label: k.u, Value: text}
 		if k.u == cip20Label {
 			l.Messages = cip20(it.vals[i])
 		}

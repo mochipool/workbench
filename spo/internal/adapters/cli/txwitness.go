@@ -19,7 +19,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
 // Transactions other than a pool registration whose signatures come from several
@@ -179,7 +180,7 @@ func collectionErr(err error, name string) error {
 	return err
 }
 
-func printAux(w io.Writer, aux *party.AuxView) {
+func printAux(w io.Writer, aux *txview.AuxView) {
 	if aux == nil {
 		return
 	}
@@ -283,9 +284,9 @@ func (a *app) txwStatusCommand() *cobra.Command {
 }
 
 // viewOfTx decodes a transaction for display, also one that nobody may sign.
-func viewOfTx(v ports.TxViewer, tx []byte) (party.TxView, *party.AuxView, pool.FileParts, error) {
-	fail := func(err error) (party.TxView, *party.AuxView, pool.FileParts, error) {
-		return party.TxView{}, nil, pool.FileParts{}, err
+func viewOfTx(v reviewport.TxViewer, tx []byte) (txview.TxView, *txview.AuxView, pool.FileParts, error) {
+	fail := func(err error) (txview.TxView, *txview.AuxView, pool.FileParts, error) {
+		return txview.TxView{}, nil, pool.FileParts{}, err
 	}
 	body, err := v.BodyOf(tx)
 	if err != nil {
@@ -499,10 +500,10 @@ the cold key signs.`,
 				if err != nil {
 					return err
 				}
-				if err := view.CheckNetwork(party.NetworkIDOf(magic)); err != nil {
+				if err := view.CheckNetwork(txview.NetworkIDOf(magic)); err != nil {
 					return err
 				}
-				hidden, err := parts.CheckFile(view, party.NetworkIDOf(magic))
+				hidden, err := parts.CheckFile(view, txview.NetworkIDOf(magic))
 				if err != nil {
 					return err
 				}
@@ -536,7 +537,7 @@ the cold key signs.`,
 }
 
 // tellText says what a transaction does in the words of a message to a peer.
-func tellText(kind string, id chain.TxID, end string, view party.TxView, parts pool.FileParts) string {
+func tellText(kind string, id chain.TxID, end string, view txview.TxView, parts pool.FileParts) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Planned: %s.\n", kind)
 	for _, v := range view.Votes {
@@ -544,7 +545,7 @@ func tellText(kind string, id chain.TxID, end string, view party.TxView, parts p
 	}
 	for _, c := range view.Certificates {
 		switch {
-		case c.Kind == party.CertPoolRetirement && c.Epoch != nil:
+		case c.Kind == txview.CertPoolRetirement && c.Epoch != nil:
 			fmt.Fprintf(&b, "- RETIRES the pool %s at epoch %d\n", chain.PoolID(c.Pool).Bech32(), *c.Epoch)
 		case c.HasPool:
 			fmt.Fprintf(&b, "- %s, pool %s\n", c.Kind, chain.PoolID(c.Pool).Bech32())
@@ -651,10 +652,10 @@ for the transaction (the retirement of a pool) is applied once it is confirmed.`
 					owned = keys.Owned()
 				}
 				shared := loadOwnScripts(ctx, s.Store)
-				ask := func(ctx context.Context, info multisig.StandaloneInfo, _ party.TxView, aux *party.AuxView) (bool, error) {
+				ask := func(ctx context.Context, info multisig.StandaloneInfo, _ txview.TxView, aux *txview.AuxView) (bool, error) {
 					cols, _ := geometry(a.term)
 					// what the collection was checked with leaves out what is explained
-					view, _, parts, err := poolops.ReadFileTx(env.TxViewer, info.Coll.Body.CBOR, party.NetworkIDOf(c.NetworkMagic))
+					view, _, parts, err := poolops.ReadFileTx(env.TxViewer, info.Coll.Body.CBOR, txview.NetworkIDOf(c.NetworkMagic))
 					if err != nil {
 						return false, err
 					}

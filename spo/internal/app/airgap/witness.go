@@ -11,6 +11,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
 // Witness files inside the transfer file. The computer that holds a collection puts
@@ -56,7 +57,7 @@ type CarriedWitness struct {
 type CarriedWitnesses struct {
 	Bundle ports.BundleReader
 	TxIDs  ports.TxIDCalculator
-	Viewer ports.TxViewer
+	Viewer reviewport.TxViewer
 	// Network is the network id of this workspace: 1 for mainnet, 0 for a testnet.
 	Network uint8
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -52,8 +53,8 @@ func fcAddr(t *testing.T, hrp string, hdr byte, rest ...byte) string {
 	return s
 }
 
-func fcView(addr string) party.TxView {
-	return party.TxView{Inputs: []party.ViewInput{{TxID: [32]byte{1}}}, Fee: 200000}
+func fcView(addr string) txview.TxView {
+	return txview.TxView{Inputs: []txview.ViewInput{{TxID: [32]byte{1}}}, Fee: 200000}
 }
 
 func fcSigner(addr string, insp ports.AddressInspector) Signer {
@@ -68,7 +69,7 @@ func fcSigner(addr string, insp ports.AddressInspector) Signer {
 // A signer without an inspector cannot work out a flow at all.
 // spec: SPO-Xparty-PR-004
 func TestResolveFlowWithoutAnInspectorIsAConfigurationError(t *testing.T) {
-	_, err := Signer{}.resolveFlow(context.Background(), party.TxView{}, custody.RoleStake, [28]byte{}, false)
+	_, err := Signer{}.resolveFlow(context.Background(), txview.TxView{}, custody.RoleStake, [28]byte{}, false)
 	if !errors.Is(err, ErrNoAddressInspector) {
 		t.Fatalf("err = %v", err)
 	}
@@ -85,7 +86,7 @@ func TestUninspectableIsTreatedAsScript(t *testing.T) {
 	// is still key: the inspector failing must not make it a script by
 	// itself only when the header says script).
 	v := fcView(good)
-	v.Withdrawals = []party.ViewWithdrawal{{Account: fcAddr(t, "stake_test", 0xe0, k...), Lovelace: 1}}
+	v.Withdrawals = []txview.ViewWithdrawal{{Account: fcAddr(t, "stake_test", 0xe0, k...), Lovelace: 1}}
 	fl, err := fcSigner(good, failingInspector{}).resolveFlow(context.Background(), v, custody.RoleStake, [28]byte{}, false)
 	if err != nil {
 		t.Fatal(err)

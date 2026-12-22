@@ -11,6 +11,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 // reviewSeedBody is a body with a certificate of several kinds, a pool
@@ -52,10 +53,10 @@ func reviewSeedBody() []byte {
 	)
 }
 
-func viewMentions(v party.TxView) []string {
+func viewMentions(v txview.TxView) []string {
 	var out []string
 	add := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
-	anchor := func(a *party.ViewAnchor) {
+	anchor := func(a *txview.ViewAnchor) {
 		if a != nil {
 			add("hash %x", a.Hash[:])
 		}

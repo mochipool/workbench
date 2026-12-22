@@ -17,6 +17,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -249,7 +250,7 @@ func deleteIf(w ports.NamedWriter, ref ports.NamedRef) error {
 }
 
 // Ask is what the operator answers for before a complete collection is sent.
-type Ask func(ctx context.Context, info StandaloneInfo, view party.TxView, aux *party.AuxView) (bool, error)
+type Ask func(ctx context.Context, info StandaloneInfo, view txview.TxView, aux *txview.AuxView) (bool, error)
 
 // SendRequest sends a complete collection.
 type SendRequest struct {
@@ -298,7 +299,7 @@ func (c Coordinator) Send(ctx context.Context, req SendRequest) (Sent, error) {
 	if err != nil {
 		return Sent{}, err
 	}
-	var aux *party.AuxView
+	var aux *txview.AuxView
 	if len(auxRaw) > 0 {
 		a, err := c.Viewer.ViewAux(auxRaw)
 		if err != nil {

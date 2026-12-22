@@ -10,6 +10,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 // cat joins byte strings.
@@ -80,7 +81,7 @@ func bodySeeds(f *testing.F) [][]byte {
 // there twice (another decoder would keep one of the two), every byte string
 // shown as an address is in the body as shown, and no text holds a rune that a
 // terminal acts on.
-func checkView(t *testing.T, body []byte, v party.TxView) {
+func checkView(t *testing.T, body []byte, v txview.TxView) {
 	t.Helper()
 	seen := map[string]bool{}
 	once := func(what string, parts ...any) {
@@ -197,7 +198,7 @@ func FuzzViewBody(f *testing.F) {
 		}
 		checkView(t, body, v)
 		_ = v.Undisplayable()
-		_ = v.Features()
+		_ = party.FeaturesOf(v)
 		_ = party.ScopePartsOf("stake", v)
 		// the body is hashed and signed as it came: a transaction around it
 		// gives back the same bytes

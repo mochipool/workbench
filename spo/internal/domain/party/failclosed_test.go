@@ -6,6 +6,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 func bech(t *testing.T, hrp string, hdr byte, rest ...byte) string {
@@ -62,13 +63,13 @@ func TestClassifiersReadTheHeaderAndFailClosed(t *testing.T) {
 // spec: SPO-Xparty-PR-004
 func TestBuildFlowFlagsScriptPartsWithoutAnInspector(t *testing.T) {
 	k := bytes.Repeat([]byte{1}, 28)
-	for name, v := range map[string]TxView{
-		"a script reward withdrawal": {Withdrawals: []ViewWithdrawal{{Account: bech(t, "stake_test", 0xf0, k...), Lovelace: 1}}},
-		"an unreadable account":      {Withdrawals: []ViewWithdrawal{{Account: "nonsense", Lovelace: 1}}},
-		"a script hot credential": {Certificates: []ViewCert{{Kind: CertCommitteeAuthorize, Credential: "key:" + string(bytes.Repeat([]byte("ab"), 28)),
+	for name, v := range map[string]txview.TxView{
+		"a script reward withdrawal": {Withdrawals: []txview.ViewWithdrawal{{Account: bech(t, "stake_test", 0xf0, k...), Lovelace: 1}}},
+		"an unreadable account":      {Withdrawals: []txview.ViewWithdrawal{{Account: "nonsense", Lovelace: 1}}},
+		"a script hot credential": {Certificates: []txview.ViewCert{{Kind: txview.CertCommitteeAuthorize, Credential: "key:" + string(bytes.Repeat([]byte("ab"), 28)),
 			HotCredential: "script:00"}}},
-		"an unknown credential kind": {Certificates: []ViewCert{{Kind: CertStakeDelegation, Credential: "other:00"}}},
-		"an unknown voter":           {Votes: []ViewVote{{Voter: "mystery:00"}}},
+		"an unknown credential kind": {Certificates: []txview.ViewCert{{Kind: txview.CertStakeDelegation, Credential: "other:00"}}},
+		"an unknown voter":           {Votes: []txview.ViewVote{{Voter: "mystery:00"}}},
 	} {
 		fl, err := BuildFlow(v, FlowFacts{Role: custody.RoleStake})
 		if err != nil {
@@ -78,7 +79,7 @@ func TestBuildFlowFlagsScriptPartsWithoutAnInspector(t *testing.T) {
 			t.Errorf("%s: refusal = %v %v", name, r, bad)
 		}
 	}
-	fl, _ := BuildFlow(TxView{Withdrawals: []ViewWithdrawal{{Account: bech(t, "stake_test", 0xe0, k...), Lovelace: 1}}}, FlowFacts{Role: custody.RoleStake})
+	fl, _ := BuildFlow(txview.TxView{Withdrawals: []txview.ViewWithdrawal{{Account: bech(t, "stake_test", 0xe0, k...), Lovelace: 1}}}, FlowFacts{Role: custody.RoleStake})
 	if _, bad := fl.Refusal(custody.RoleStake, false); bad {
 		t.Error("a key reward account is not refused")
 	}

@@ -19,22 +19,24 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 	"github.com/mochipool/workbench/spo/internal/ports/signingport"
 )
 
 // MinValidFor and MaxValidFor bound RegisterPool.ValidFor. The upper one is what a
-// signing request may live (SPO-Xparty-INV-009).
+// signing request may live (SPO-Xparty-INV-009, party.MaxRequestLifetime; a test of
+// app/multisig holds the two together).
 const (
 	MinValidFor = 10 * time.Minute
-	MaxValidFor = party.MaxRequestLifetime
+	MaxValidFor = 7 * 24 * time.Hour
 )
 
 // Refusals of RegisterPool.
@@ -134,7 +136,7 @@ type RegisterPool struct {
 	Genesis  ports.GenesisReader
 	// Viewer decodes the stored transaction for the last question; nil shows the
 	// amounts that were recorded.
-	Viewer    ports.TxViewer
+	Viewer    reviewport.TxViewer
 	Selection txbuild.SelectionStrategy
 	// AllowUnverified goes on from the descriptor when the chain could not
 	// say whether the pool is registered; the result lists it.
@@ -569,9 +571,9 @@ func (uc RegisterPool) stored(ctx context.Context, in regInputs, coll signing.Se
 	if err != nil {
 		return recorded("the paying address could not be read (" + err.Error() + ")")
 	}
-	held := map[party.ViewInput]uint64{}
+	held := map[txview.ViewInput]uint64{}
 	for _, u := range utxos {
-		held[party.ViewInput{TxID: u.TxID, Index: u.Index}] = uint64(u.Lovelace)
+		held[txview.ViewInput{TxID: u.TxID, Index: u.Index}] = uint64(u.Lovelace)
 	}
 	var spent uint64
 	for _, i := range v.Inputs {

@@ -16,6 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
 // mainnetMagic is the network magic of mainnet.
@@ -45,7 +46,7 @@ type terminalApprover struct {
 }
 
 // spec: SPO-Xparty-SEC-201, SPO-Xparty-SEC-303, SPO-Xparty-SEC-862
-func (t terminalApprover) ApproveSigning(ctx context.Context, ask ports.SigningAsk) (bool, error) {
+func (t terminalApprover) ApproveSigning(ctx context.Context, ask reviewport.SigningAsk) (bool, error) {
 	cols, _ := geometry(t.a.term)
 	w := t.a.d.Out
 	spent := readSpent(ctx, t.inputs, ask.View.Inputs)

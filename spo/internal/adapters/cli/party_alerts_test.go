@@ -9,6 +9,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 func alertText(f alertFacts) string {
@@ -136,43 +137,43 @@ func TestAPoolUpdateSaysWhatItChanges(t *testing.T) {
 func TestEveryAuthorityHasItsWarning(t *testing.T) {
 	me := [28]byte{8}
 	key, epoch, don := "key:"+hex.EncodeToString(me[:]), uint64(77), uint64(3_000_000)
-	base := func(c ...party.ViewCert) alertFacts {
-		return alertFacts{view: party.TxView{Certificates: c}, flow: &party.Flow{Checked: true}, role: custody.RoleStake, key: me, owned: party.OwnedKeys{Stake: [][28]byte{me}}}
+	base := func(c ...txview.ViewCert) alertFacts {
+		return alertFacts{view: txview.TxView{Certificates: c}, flow: &party.Flow{Checked: true}, role: custody.RoleStake, key: me, owned: party.OwnedKeys{Stake: [][28]byte{me}}}
 	}
 	if got := alertText(base()); got != "" {
 		t.Errorf("warnings about nothing:\n%s", got)
 	}
 	for _, c := range []struct {
-		cert party.ViewCert
+		cert txview.ViewCert
 		want string
 	}{
-		{party.ViewCert{Kind: party.CertStakeDeregistration, Credential: key}, "ENDS the registration of your stake key"},
-		{party.ViewCert{Kind: party.CertStakeDelegation, Credential: key, HasPool: true, Pool: [28]byte{3}}, "delegates all the stake of your key to the pool " + chain.PoolID{3}.Bech32()},
-		{party.ViewCert{Kind: party.CertStakeRegDelegation, Credential: key, HasPool: true}, "delegates all the stake"},
-		{party.ViewCert{Kind: party.CertVoteDelegation, Credential: key, DRep: "always-abstain"}, "gives the voting power of your stake to always-abstain"},
-		{party.ViewCert{Kind: party.CertVoteRegDelegation, Credential: key, DRep: "key:09"}, "gives the voting power"},
-		{party.ViewCert{Kind: party.CertStakeVoteDelegation, Credential: key, HasPool: true, DRep: "key:09"}, "gives the voting power"},
-		{party.ViewCert{Kind: party.CertStakeVoteRegDeleg, Credential: key, HasPool: true, DRep: "key:09"}, "delegates all the stake"},
-		{party.ViewCert{Kind: party.CertPoolRetirement, HasPool: true, Epoch: &epoch}, "RETIRES the pool " + chain.PoolID{}.Bech32() + " at epoch 77"},
-		{party.ViewCert{Kind: party.CertCommitteeAuthorize, Credential: key, HotCredential: "key:0b"}, "(NOT a key of yours) vote for the committee member"},
-		{party.ViewCert{Kind: party.CertCommitteeResign, Credential: key}, "RESIGNS the committee membership"},
-		{party.ViewCert{Kind: party.CertDRepRegistration, Credential: key}, "registers or changes the DRep"},
-		{party.ViewCert{Kind: party.CertDRepUpdate, Credential: key}, "registers or changes the DRep"},
-		{party.ViewCert{Kind: party.CertDRepDeregistration, Credential: key}, "ENDS the DRep"},
+		{txview.ViewCert{Kind: txview.CertStakeDeregistration, Credential: key}, "ENDS the registration of your stake key"},
+		{txview.ViewCert{Kind: txview.CertStakeDelegation, Credential: key, HasPool: true, Pool: [28]byte{3}}, "delegates all the stake of your key to the pool " + chain.PoolID{3}.Bech32()},
+		{txview.ViewCert{Kind: txview.CertStakeRegDelegation, Credential: key, HasPool: true}, "delegates all the stake"},
+		{txview.ViewCert{Kind: txview.CertVoteDelegation, Credential: key, DRep: "always-abstain"}, "gives the voting power of your stake to always-abstain"},
+		{txview.ViewCert{Kind: txview.CertVoteRegDelegation, Credential: key, DRep: "key:09"}, "gives the voting power"},
+		{txview.ViewCert{Kind: txview.CertStakeVoteDelegation, Credential: key, HasPool: true, DRep: "key:09"}, "gives the voting power"},
+		{txview.ViewCert{Kind: txview.CertStakeVoteRegDeleg, Credential: key, HasPool: true, DRep: "key:09"}, "delegates all the stake"},
+		{txview.ViewCert{Kind: txview.CertPoolRetirement, HasPool: true, Epoch: &epoch}, "RETIRES the pool " + chain.PoolID{}.Bech32() + " at epoch 77"},
+		{txview.ViewCert{Kind: txview.CertCommitteeAuthorize, Credential: key, HotCredential: "key:0b"}, "(NOT a key of yours) vote for the committee member"},
+		{txview.ViewCert{Kind: txview.CertCommitteeResign, Credential: key}, "RESIGNS the committee membership"},
+		{txview.ViewCert{Kind: txview.CertDRepRegistration, Credential: key}, "registers or changes the DRep"},
+		{txview.ViewCert{Kind: txview.CertDRepUpdate, Credential: key}, "registers or changes the DRep"},
+		{txview.ViewCert{Kind: txview.CertDRepDeregistration, Credential: key}, "ENDS the DRep"},
 	} {
 		wantAlerts(t, base(c.cert), c.want)
 	}
 	f := base()
-	f.view.Withdrawals = []party.ViewWithdrawal{{Account: rewardAcct(me), Lovelace: 5_000_000}}
+	f.view.Withdrawals = []txview.ViewWithdrawal{{Account: rewardAcct(me), Lovelace: 5_000_000}}
 	f.view.Donation = &don
-	f.view.Votes = []party.ViewVote{{Voter: "drep-" + key, Vote: "yes"}}
+	f.view.Votes = []txview.ViewVote{{Voter: "drep-" + key, Vote: "yes"}}
 	f.view.RequiredSigners = [][28]byte{me}
 	f.flow = &party.Flow{Checked: false, NetLovelace: 7_000_000, PaymentWitnessElsewhere: true, NetAssets: []party.NetAsset{{Quantity: 2}, {Quantity: -1}}}
-	f.aux = &party.AuxView{Labels: []party.AuxLabel{{Label: 61284}, {Label: 867}, {Label: 674}}}
+	f.aux = &txview.AuxView{Labels: []txview.AuxLabel{{Label: 61284}, {Label: 867}, {Label: 674}}}
 	wantAlerts(t, f, "7.000000 ADA leaves you", "1 kind(s) of native asset leave you", "payment UTxOs of yours", "was NOT checked", "withdraws 5.000000 ADA from your reward account",
 		"gives 3.000000 ADA to the treasury", "votes yes as drep-key:", "(you) on action", "names your key as a required signer", "Catalyst voting", "Calidus key")
 	// somebody else's credential is no warning about yours
-	noAlert(t, base(party.ViewCert{Kind: party.CertStakeDeregistration, Credential: "key:09"}, party.ViewCert{Kind: party.CertStakeDelegation, Credential: "script:" + hex.EncodeToString(me[:]), HasPool: true}), "your")
+	noAlert(t, base(txview.ViewCert{Kind: txview.CertStakeDeregistration, Credential: "key:09"}, txview.ViewCert{Kind: txview.CertStakeDelegation, Credential: "script:" + hex.EncodeToString(me[:]), HasPool: true}), "your")
 }
 
 // The warnings come from the transaction alone: whatever a coordinator writes about

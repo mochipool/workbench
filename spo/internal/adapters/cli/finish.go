@@ -9,6 +9,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -50,9 +51,9 @@ func waitsToFinish(c pool.Collection, end, now time.Time) bool {
 // sendBack says to whom a signed witness file goes back.
 //
 // spec: SPO-Xparty-OUT-889
-func sendBack(v party.TxView) string {
+func sendBack(v txview.TxView) string {
 	for _, c := range v.Certificates {
-		if c.Kind == party.CertPoolRegistration {
+		if c.Kind == txview.CertPoolRegistration {
 			return "Send it back to the pool operator."
 		}
 	}

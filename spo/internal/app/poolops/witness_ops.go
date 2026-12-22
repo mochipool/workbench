@@ -13,11 +13,12 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/keyring"
 	"github.com/mochipool/workbench/spo/internal/app/signings"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
 // Refusals of the witness subcommands.
@@ -52,10 +53,10 @@ type SignWitnessFile struct {
 	Store    ports.NamedStore
 	Tip      ports.TipReader
 	Clock    ports.Clock
-	Viewer   ports.TxViewer
+	Viewer   reviewport.TxViewer
 	TxIDs    ports.TxIDCalculator
 	Signers  ports.SignerDirectory
-	Approver ports.SigningApprover
+	Approver reviewport.SigningApprover
 	// NetworkMagic is the network the signer works on: a body for another
 	// network is refused.
 	NetworkMagic uint32
@@ -75,7 +76,7 @@ type SignResult struct {
 	// set, to be written back in place.
 	File []byte
 	// View is the decoded body.
-	View party.TxView
+	View txview.TxView
 	// Tip is the slot the window was checked against.
 	Tip uint64
 	// NameMismatch is set when the file's signing-name differs from the key
@@ -176,7 +177,7 @@ func (uc SignWitnessFile) Run(ctx context.Context, req SignRequest) (SignResult,
 	if err != nil {
 		return SignResult{}, fmt.Errorf("the transaction body: %w", err)
 	}
-	view, aux, parts, err := ReadFileTx(uc.Viewer, cbor, party.NetworkIDOf(uc.NetworkMagic))
+	view, aux, parts, err := ReadFileTx(uc.Viewer, cbor, txview.NetworkIDOf(uc.NetworkMagic))
 	if err != nil {
 		return SignResult{}, err
 	}
@@ -190,7 +191,7 @@ func (uc SignWitnessFile) Run(ctx context.Context, req SignRequest) (SignResult,
 	if uc.Approver == nil {
 		return SignResult{}, ErrNoApprover
 	}
-	ok, err = uc.Approver.ApproveSigning(ctx, ports.SigningAsk{Slot: tf.SigningName, Role: role, Key: keyHash, View: view, Aux: aux, Scripts: parts.Scripts, Parts: parts})
+	ok, err = uc.Approver.ApproveSigning(ctx, reviewport.SigningAsk{Slot: tf.SigningName, Role: role, Key: keyHash, View: view, Aux: aux, Scripts: parts.Scripts, Parts: parts})
 	if err != nil {
 		return SignResult{}, err
 	}
@@ -217,12 +218,12 @@ func (uc SignWitnessFile) Run(ctx context.Context, req SignRequest) (SignResult,
 // the chain (a voting key, a Calidus key), and it is signed with the body.
 //
 // spec: SPO-Xparty-SEC-301
-func auxViewOf(v ports.TxViewer, tx []byte, view party.TxView) (*party.AuxView, error) {
+func auxViewOf(v reviewport.TxViewer, tx []byte, view txview.TxView) (*txview.AuxView, error) {
 	raw, err := v.AuxOf(tx)
 	if err != nil {
 		return nil, err
 	}
-	if err := party.CheckAuxData(view, raw); err != nil || len(raw) == 0 {
+	if err := signing.CheckAuxData(view, raw); err != nil || len(raw) == 0 {
 		return nil, err
 	}
 	a, err := v.ViewAux(raw)
