@@ -190,7 +190,7 @@ func TestWrongChecksumAccepted(t *testing.T) {
 // MinIO lists a delete marker with an empty ETag and the size 0, and adds a hint to
 // the key it gives for the next page.
 //
-// spec: SPO-Xobjstore-IF-701
+// spec: SPO-Xobjstore-IF-704
 func TestTheVersionListingOfMinIO(t *testing.T) {
 	e := newEnv(t)
 	e.reg.MinIOVersions = true
