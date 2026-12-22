@@ -298,7 +298,7 @@ func TestEnrolledKeyBadFirstFrameAndOtherPorts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteFrame(conn, []byte("this is not an envelope")); err != nil {
+	if err := sayHello(conn, []byte("this is not an envelope")); err != nil {
 		t.Fatal(err)
 	}
 	conn.SetReadDeadline(time.Now().Add(10 * time.Second))

@@ -1,0 +1,37 @@
+// The peer link: what two enrolled devices say to each other inside their tunnel
+// once each has proved who it is (spo.hello.v1).
+//
+// One connection serves both directions, whoever dialled it. The dialler is the gRPC
+// client and opens each method exactly once; anything else ends the connection.
+//
+// What an envelope means (a signing request, an answer, a proof, a rotation, mail for
+// a holder) is inside its seal, and is nobody's business here.
+syntax = "proto3";
+
+package spo.peerlink.v1;
+
+option go_package = "github.com/mochipool/workbench/spo/internal/adapters/grpcwire/peerlinkv1";
+
+service PeerMail {
+  // Deliver takes the envelopes of the dialler to the listener, and brings a receipt
+  // for each. At most four may be without a receipt.
+  rpc Deliver(stream Envelope) returns (stream Receipt);
+  // Collect is the same for the envelopes of the listener.
+  rpc Collect(stream Receipt) returns (stream Envelope);
+}
+
+message Envelope {
+  // The sealed and signed envelope of the party layer, 1 byte to 1 MiB, opaque.
+  bytes sealed = 1;
+}
+
+message Receipt {
+  enum Outcome {
+    OUTCOME_UNSPECIFIED = 0; // never sent
+    OUTCOME_HANDLED = 1;     // accepted, or refused for good: do not send it again
+    OUTCOME_DECLINED = 2;    // it cannot be processed now: keep it
+  }
+  // The SHA-256 of Envelope.sealed.
+  bytes envelope_sha256 = 1;
+  Outcome outcome = 2;
+}

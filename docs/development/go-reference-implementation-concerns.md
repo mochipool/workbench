@@ -336,6 +336,16 @@ The names `relaybind`, `relaywallet`, `relaypeer`, `relaybinding` and `relayself
 | NET1 | minor | **The end of a connection can be learned late.** A revoked peer read "online" for about 40 s, because the reset was lost when the engine closed right after it. Fixed: the engine stays up until the reset has left (SPO-Xpeerlink-OUT-780; `TestAResetJustBeforeTheEngineEndsReachesThePeer`, `TestNetlabRevoked`). | Accepted for the rest: a reset that the line loses, or a line that is cut, is noticed at the silence limit of 45 s (SPO-Xpeerlink-OUT-204). |
 | NET2 | minor | **The tunnel sends probes to the private addresses of a peer**, to find it on the same LAN. Elsewhere they reach whatever has that address in the operator's own network, or are dropped by the router (seen in [Networks](./real-service-tests.md#networks)). | Accepted: the probes are encrypted for the peer, and go to no host outside. |
 
+## gRPC between spo processes (ADR 0018, issue #79)
+
+| Id | Severity | Concern | Done when |
+| --- | --- | --- | --- |
+| GRPC-1 | major | **The new wire has not run between real machines.** It ran in one process, between processes on one machine and over an in-process DERP server: not over a slow or lossy path, a public DERP server, or days of one connection. | The two-machine rows of the [handoff](./handoff.md) are confirmed with a version that has it. |
+| GRPC-2 | major | **The security review of the wire is owed.** Issue #79 asks for an independent one. What to look at: the hello as transport credentials (`peerlink/service.go`, `tailcat/wire.go`), the proof of `relay check` (`tailcat/relay/ask.go`), and what an enrolled peer can make the HTTP/2 stack do. | It is done and its findings are closed or waived. |
+| GRPC-3 | minor | **There is no service for commands to reach a running session.** None is needed today. It would let whoever reaches its socket act in an unlocked workspace without unlocking it. | A design exists that settles the unlock, or the limit is accepted. |
+| GRPC-4 | minor | **gRPC reads `GRPC_*` environment variables, and links `golang.org/x/net/trace`**, which registers two pages on Go's default HTTP mux. No server of `spo` serves that mux. Whoever sets the environment of the program already controls it. | Accepted; a new HTTP server must have a mux of its own. |
+| GRPC-5 | minor | **`spo relay check` ignores an HTTP proxy** that the environment names, which the check before it used. The tunnel itself still uses one, so behind such a proxy the check can fail where the tunnel works. | A member needs it, or the limit is accepted. |
+| GRPC-6 | minor | **An enrolled peer can cost processor time** with HTTP/2 frames that are no calls and break no rule, until the operator revokes it. Calls, headers, windows, pings, connections and envelopes are bounded (SPO-Xpeerlink-SEC-205, SEC-903). | The review of GRPC-2 accepts it, or asks for a bound on frames. |
 ## Cardano primitives (ADR 0019, issue #80)
 
 | Id | Severity | Concern | Done when |
