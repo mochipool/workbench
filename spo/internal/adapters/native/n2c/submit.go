@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/blinklabs-io/gouroboros/cbor"
 	lcommon "github.com/blinklabs-io/gouroboros/ledger/common"
@@ -59,13 +60,13 @@ func (c *Client) Submit(ctx context.Context, signedTx []byte) (chain.TxID, error
 	}); err != nil {
 		return chain.TxID{}, err
 	}
-	sent := false
+	var sent atomic.Bool // read here while a timed-out exchange may still be running
 	err = c.run(ctx, "submit", func() error {
-		sent = true
+		sent.Store(true)
 		return c.conn.LocalTxSubmission().Client.SubmitTx(uint16(era), signedTx)
 	})
 	if err != nil {
-		return chain.TxID{}, submitError(err, sent)
+		return chain.TxID{}, submitError(err, sent.Load())
 	}
 	return id, nil
 }

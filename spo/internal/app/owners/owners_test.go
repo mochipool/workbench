@@ -97,6 +97,22 @@ func TestRenameLooksAndWritesTogether(t *testing.T) {
 	}
 }
 
+// A name that no owner has is refused also when the new name is the same one: a
+// success would say that the owner is there.
+//
+// spec: SPO-Xidentity-IF-003
+func TestRenameToTheSameNameLooksForTheOwner(t *testing.T) {
+	st := open(t)
+	wallet(t, st, "a", "a", true)
+	rn := owners.Rename{Store: st.Anchor()}
+	if err := rn.Run(ctx, identity.OwnerWallet, "nosuch", "nosuch"); !errors.Is(err, ports.ErrNotFound) {
+		t.Errorf("a name nobody has: %v", err)
+	}
+	if err := rn.Run(ctx, identity.OwnerWallet, "a.payment", "a"); err != nil || !has(t, st, "a") {
+		t.Errorf("a name the owner has already: %v", err)
+	}
+}
+
 // The member sets are compared in the transaction that records the alias.
 //
 // spec: SPO-Xidentity-IF-004

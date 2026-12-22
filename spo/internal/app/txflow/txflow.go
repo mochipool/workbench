@@ -18,7 +18,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/hwkeys"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -102,7 +102,7 @@ type Slot struct {
 	// Party is the co-signer the slot is assigned to (ADR 0005), if any: a
 	// routing instruction for a slot that is answered through an envelope. The
 	// zero fingerprint is no assignment.
-	Party party.Fingerprint
+	Party identity.Fingerprint
 	// External is set when the operator left the slot to another signer without
 	// naming a party that resolves (a descriptor owner whose ownerWitness is not
 	// local, SPO-05c-INV-005).
@@ -262,7 +262,7 @@ func (p Pipeline) PrepareWith(draft txbuild.Draft, slots []Slot, witnesses uint,
 			now = c.Signer
 			break
 		}
-		assigned := s.Party != (party.Fingerprint{}) || s.External
+		assigned := s.Party != (identity.Fingerprint{}) || s.External
 		// A key held on a device, connected or not, is signed on the device; with
 		// AllowPending such a slot is left for the operator's later run, as before.
 		onDevice := hwkeys.IsHardware(now) || (now == nil && hwkeys.OnDevice(dir, s.Key))

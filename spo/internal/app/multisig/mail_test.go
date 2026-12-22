@@ -366,6 +366,11 @@ func TestDeviceRevokesItsOwnProofs(t *testing.T) {
 	if h := s.mails(good); h.Refused || h.Effect != "proof-revoked" || h.Reason != "the device itself ends its wallet proof: bob" {
 		t.Fatalf("%+v", h)
 	}
+	// Security review, round six (X4): a newer one each second ended the same proof
+	// again, each time as an important event.
+	if h := s.mails(sign(s.B, at+1)); h.Refused || h.Effect != "proof-revoke-noted" {
+		t.Errorf("a revoke that ends nothing more: %+v", h)
+	}
 	if err := s.C.Store.View(ctx, func(r ports.NamedReader) error {
 		rv, err := parties.ReadRevokes(r)
 		if err != nil {
@@ -375,7 +380,7 @@ func TestDeviceRevokesItsOwnProofs(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if got, gone := rv.Revoked(*p.Proof); !gone || !got.ByDevice || got.At.Unix() != at {
+		if got, gone := rv.Revoked(*p.Proof); !gone || !got.ByDevice || got.At.Unix() != at+1 {
 			t.Errorf("%+v %v", got, gone)
 		}
 		return nil
@@ -389,7 +394,7 @@ func TestDeviceRevokesItsOwnProofs(t *testing.T) {
 	if h := s.mails(party.WalletBinding{Statement: old.Sign1, Key: old.COSEKey}); !h.Refused || !strings.Contains(h.Reason, "the device revoked this wallet proof") {
 		t.Errorf("%+v", h)
 	}
-	next := w2.BindingStatement(bob, at+1, at+86400*30, false)
+	next := w2.BindingStatement(bob, at+2, at+86400*30, false)
 	if h := s.mails(party.WalletBinding{Statement: next.Sign1, Key: next.COSEKey}); h.Effect != "proof-offered" {
 		t.Errorf("%+v", h)
 	}

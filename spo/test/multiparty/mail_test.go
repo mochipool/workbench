@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -617,30 +618,140 @@ func TestMailTakenOutOfTheOutbox(t *testing.T) {
 	}
 }
 
-// The peer acknowledges a request in the moment its sender takes it out: it is told.
+// The peer acknowledges a request in the moment its sender takes it out: it is told,
+// once, and also when the acknowledgement is lost.
 //
-// spec: SPO-Xmail-IF-063
+// spec: SPO-Xmail-IF-063, SPO-Xmail-INV-860
 func TestMailRequestTakenOutWhileItIsSent(t *testing.T) {
-	w := newWorld(t, nil)
-	w.open()
-	w.ask()
-	it := itemOf(t, w.C, party.TypeSigningRequest)
-	err := w.C.Outbox().Deliver(ctx, it.ID, func(context.Context, party.Fingerprint, []byte) error {
-		r, err := w.C.Node().Remove(ctx, it.ID)
-		if err != nil || r.Told {
+	lost := errors.New("no acknowledgement")
+	for name, ack := range map[string]error{"acknowledged": nil, "the acknowledgement is lost": lost} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, nil)
+			w.open()
+			w.ask()
+			it := itemOf(t, w.C, party.TypeSigningRequest)
+			err := w.C.Outbox().Deliver(ctx, it.ID, func(context.Context, party.Fingerprint, []byte) error {
+				if r, err := w.C.Node().Remove(ctx, it.ID); err != nil || !r.Told {
+					t.Errorf("%+v %v", r, err)
+				}
+				return ack
+			}, func(error) bool { return true })
+			if !errors.Is(err, ack) {
+				t.Fatal(err)
+			}
+			want := "delivered to bob's device"
+			if ack != nil {
+				want = "withdrawn by you at 2027-01-15 08:00 UTC: it is not sent any more, but bob may have it already"
+			}
+			if s := statusOf(itemOf(t, w.C, party.TypeSigningRequest), w.clock.Now()); !strings.HasPrefix(s, want) {
+				t.Error(s)
+			}
+			items, err := w.C.Outbox().All(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := 0
+			for _, x := range items {
+				if x.Type == string(party.TypeCollectionClosed) && x.State(w.clock.Now()) == mail.Waiting {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Errorf("%d notices wait", n)
+			}
+		})
+	}
+}
+
+// Security review, round six (X3): a signature that is on its way, to the
+// coordinator, to a holder or into a file, was taken back as if it had not left: the
+// request waited again and the outbox said "delivered" too.
+//
+// spec: SPO-Xmail-IF-063, SPO-Xmail-INV-860
+func TestReviewAnAnswerOnItsWayIsNotTakenBack(t *testing.T) {
+	answered := func(t *testing.T) (*holdWorld, multisig.OutItem) {
+		t.Helper()
+		h := newHoldWorld(t)
+		h.agree()
+		h.open()
+		h.ask()
+		bob := h.bobSigner()
+		if _, err := deskOf(h.B, bob).Handle(ctx, ports.NetworkReceived(itemOf(t, h.C, party.TypeSigningRequest).Envelope)); err != nil {
+			t.Fatal(err)
+		}
+		h.reviewAndApprove(bob)
+		return h, itemOf(t, h.B, party.TypeSigningResponse)
+	}
+	type sender = func(context.Context, party.Fingerprint, []byte) error
+	for name, way := range map[string]func(h *holdWorld, id string, send sender) error{
+		"to the coordinator": func(h *holdWorld, id string, send sender) error {
+			return h.B.Outbox().Deliver(ctx, id, send, func(error) bool { return true })
+		},
+		"to a holder": func(h *holdWorld, id string, send sender) error {
+			hank := h.H.Identity.Fingerprint
+			jobs, err := h.B.Node().HoldJobs(ctx, func(p party.Fingerprint) bool { return p == hank }, func(p party.Fingerprint) bool { return p != hank })
+			if err != nil {
+				return err
+			}
+			for _, j := range jobs {
+				if j.Give && j.Item.ID == id {
+					return h.B.Node().DoHold(ctx, j, send)
+				}
+			}
+			return fmt.Errorf("no job: %+v", jobs)
+		},
+		"into a file": func(h *holdWorld, _ string, send sender) error {
+			_, err := h.B.Outbox().Flush(ctx, ports.FileTransport(fileOf(send)))
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, ans := answered(t)
+			tried := false
+			if err := way(h, ans.ID, func(context.Context, party.Fingerprint, []byte) error {
+				tried = true
+				if r, err := h.B.Node().Remove(ctx, ans.ID); !errors.Is(err, multisig.ErrAnswerLeft) {
+					t.Errorf("taken back while it was sent: %+v %v", r, err)
+				}
+				return nil
+			}); err != nil || !tried {
+				t.Fatal(tried, err)
+			}
+			if ps, err := h.bobSigner().Pending(ctx); err != nil || len(ps) != 0 {
+				t.Errorf("the answered request waits again: %+v %v", ps, err)
+			}
+		})
+	}
+	t.Run("nothing was sent", func(t *testing.T) {
+		h, ans := answered(t)
+		off := errors.New("not connected")
+		if err := h.B.Outbox().Deliver(ctx, ans.ID, func(context.Context, party.Fingerprint, []byte) error { return off }, func(error) bool { return false }); !errors.Is(err, off) {
+			t.Fatal(err)
+		}
+		if r, err := h.B.Node().Remove(ctx, ans.ID); err != nil || !r.Undecided {
 			t.Errorf("%+v %v", r, err)
 		}
-		return nil // acknowledged
-	}, func(error) bool { return true })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s := statusOf(itemOf(t, w.C, party.TypeSigningRequest), w.clock.Now()); !strings.HasPrefix(s, "delivered to bob's device") {
-		t.Error(s)
-	}
-	if n := itemOf(t, w.C, party.TypeCollectionClosed); n.State(w.clock.Now()) != mail.Waiting {
-		t.Errorf("%+v", n)
-	}
+	})
+	t.Run("taken out first", func(t *testing.T) {
+		h, ans := answered(t)
+		if _, err := h.B.Node().Remove(ctx, ans.ID); err != nil {
+			t.Fatal(err)
+		}
+		err := h.B.Outbox().Deliver(ctx, ans.ID, func(context.Context, party.Fingerprint, []byte) error {
+			t.Error("it was sent")
+			return nil
+		}, func(error) bool { return true })
+		if !errors.Is(err, multisig.ErrNotDue) {
+			t.Error(err)
+		}
+	})
+}
+
+// fileOf is the sender of a file transport that hands what it is given to a function.
+type fileOf func(context.Context, party.Fingerprint, []byte) error
+
+func (f fileOf) Send(ctx context.Context, to party.Fingerprint, env []byte) error {
+	return f(ctx, to, env)
 }
 
 // An answer is taken back only before it leaves, and its request waits again. What

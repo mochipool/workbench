@@ -81,6 +81,9 @@ type CollectionViewer struct {
 	tx map[string][]byte // body -> transaction
 }
 
+// Unexplained is the viewer that leaves nothing out.
+func (c *CollectionViewer) Unexplained() ports.TxViewer { return c.TxViewer }
+
 // BodyOf implements ports.TxViewer.
 func (c *CollectionViewer) BodyOf(tx []byte) ([]byte, error) {
 	body, err := c.TxViewer.BodyOf(tx)

@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/mochipool/workbench/spo/internal/app/signings"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -118,42 +120,39 @@ func SlotWord(word string) string {
 }
 
 // Run returns the slot and the file.
-func (uc ExportWitness) Run(ctx context.Context, poolWord, slotWord string) (pool.Slot, []byte, error) {
+func (uc ExportWitness) Run(ctx context.Context, poolWord, slotWord string) (signing.Slot, []byte, error) {
 	name, err := poolName(poolWord)
 	if err != nil {
-		return pool.Slot{}, nil, err
+		return signing.Slot{}, nil, err
 	}
-	var slot pool.Slot
+	var slot signing.Slot
 	var out []byte
 	err = uc.Store.View(ctx, func(r ports.NamedReader) error {
 		d, err := readDescriptor(r, name)
 		if err != nil {
 			return err
 		}
-		coll, err := d.Collection(uc.TxIDs.TransactionID)
+		coll, err := loadSession(signings.From(r, uc.TxIDs), name)
 		if err != nil {
 			return err
 		}
-		if coll == nil {
-			return ErrNoCollection
-		}
-		if err := bindFromStore(r, name, coll); err != nil {
+		if coll, err = bindFromStore(r, name, coll); err != nil {
 			return err
 		}
 		s, ok := coll.Slot(slotWord) // the payer's slot has its name as it is
 		if !ok {
 			if s, ok = coll.Slot(SlotWord(slotWord)); !ok {
-				return fmt.Errorf("%w: %q", pool.ErrUnknownSlot, slotWord)
+				return fmt.Errorf("%w: %q", signing.ErrUnknownSlot, slotWord)
 			}
 		}
 		if s.Filled() {
-			return fmt.Errorf("%w: %s", pool.ErrSlotFilled, s.Name)
+			return fmt.Errorf("%w: %s", signing.ErrSlotFilled, s.Name)
 		}
 		vk, err := get(r, vkeyOfSlot(name, s.Name))
 		if err != nil {
 			return err
 		}
-		tf, err := newTransferFile(*coll, s.Name, name, d, uc.Clock.Now().Location(), vk)
+		tf, err := newTransferFile(coll, s.Name, name, d, uc.Clock.Now().Location(), vk)
 		if err != nil {
 			return err
 		}

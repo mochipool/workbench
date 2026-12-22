@@ -135,7 +135,7 @@ func (r *partyRun) printCollection(ctx context.Context, name string) error {
 			continue
 		}
 		fmt.Fprintf(w, "  %s: %s\n", safeText(s.Name), collectFileHint(name, s.Name))
-		if s.CheckParty(party.Fingerprint{1}) == nil && s.Role.SignsOverSession() {
+		if s.MayAssign() {
 			fmt.Fprintf(w, "    or from an enrolled party over a session: spo tx witness assign %s %s PARTY\n", name, s.Name)
 		}
 	}
@@ -328,15 +328,19 @@ authenticated sender.`,
 				if err != nil {
 					return err
 				}
-				slot, coll, err := c.ImportFile(ctx, args[0], b, overwrite)
+				in, err := c.ImportWitness(ctx, args[0], b, overwrite)
 				if errors.Is(err, pool.ErrSlotFilled) {
 					return &explained{msg: err.Error() + "\npass --overwrite to replace it", err: err}
 				}
 				if err != nil {
 					return collectionErr(err, args[0])
 				}
-				fmt.Fprintf(a.d.Out, "Imported the signature of %s: it verifies against the stored transaction and the slot's key.\n", safeText(slot))
-				if m := coll.Missing(); len(m) > 0 {
+				if in.Unchanged {
+					fmt.Fprintf(a.d.Out, "The signature of %s is here already: nothing was changed.\n", safeText(in.Slot))
+				} else {
+					fmt.Fprintf(a.d.Out, "Imported the signature of %s: it verifies against the stored transaction and the slot's key.\n", safeText(in.Slot))
+				}
+				if m := in.Coll.Missing(); len(m) > 0 {
 					fmt.Fprintf(a.d.Out, "Still missing: %s\n", safeText(strings.Join(m, ", ")))
 					return nil
 				}

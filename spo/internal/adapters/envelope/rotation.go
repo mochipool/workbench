@@ -35,23 +35,24 @@ type rotationAnnouncementWire struct {
 }
 
 // rotationMoveWire is the announcement of an identity whose device has another
-// node key: it adds the new address. There is one encoding of each: an empty
-// address is refused here.
+// node key: it adds the new address and the new identity's signature over it. There is
+// one encoding of each: an empty address is refused here.
 type rotationMoveWire struct {
 	_         struct{} `cbor:",toarray"`
 	Statement []byte
 	Address   string
+	Signature []byte
 }
 
 func encodeRotation(m party.RotationAnnouncement) ([]byte, error) {
 	if m.Address == "" {
 		return marshal(rotationAnnouncementWire{Statement: m.Statement})
 	}
-	return marshal(rotationMoveWire{Statement: m.Statement, Address: m.Address})
+	return marshal(rotationMoveWire{Statement: m.Statement, Address: m.Address, Signature: m.AddressSig[:]})
 }
 
 func decodeRotation(raw []byte) (party.RotationAnnouncement, error) {
-	if len(raw) > 0 && raw[0] == 0x82 { // an array of two
+	if len(raw) > 0 && raw[0] == 0x83 { // an array of three
 		var w rotationMoveWire
 		if err := unmarshal(raw, &w); err != nil {
 			return party.RotationAnnouncement{}, err
@@ -59,7 +60,8 @@ func decodeRotation(raw []byte) (party.RotationAnnouncement, error) {
 		if w.Address == "" {
 			return party.RotationAnnouncement{}, fmt.Errorf("%w: a rotation with an empty address", party.ErrInvalidBody)
 		}
-		return party.RotationAnnouncement{Statement: w.Statement, Address: w.Address}, nil
+		m := party.RotationAnnouncement{Statement: w.Statement, Address: w.Address}
+		return m, fixed(m.AddressSig[:], w.Signature)
 	}
 	var w rotationAnnouncementWire
 	if err := unmarshal(raw, &w); err != nil {
@@ -167,15 +169,23 @@ func (k Kit) Rotate(ctx context.Context, req ports.RotateRequest) (ports.Generat
 	g := ports.GeneratedRotation{Keys: next.Keys(), Document: doc, Identity: next.Identity(), Old: old.Fingerprint(), Statement: stmt}
 	exp := req.Now.Add(AnnouncementLifetime)
 	var address string
+	var addressSig [64]byte
 	if req.Address != nil {
 		if err := req.Address.Use(func(b []byte) error { address = string(b); return nil }); err != nil {
+			return fail(err)
+		}
+		st, err := ParseRotation(stmt)
+		if err != nil {
+			return fail(err)
+		}
+		if addressSig, err = next.sign(party.RotationAddressMessage(st.Content, address)); err != nil {
 			return fail(err)
 		}
 	}
 	for _, p := range req.Peers {
 		m := party.RotationAnnouncement{Statement: stmt}
 		if p.Link != nil {
-			m.Address = address
+			m.Address, m.AddressSig = address, addressSig
 		}
 		env, id, err := Seal(old, p.Identity, m, req.Now, exp, k.rnd())
 		if err != nil {

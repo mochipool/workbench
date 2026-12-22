@@ -110,6 +110,9 @@ type OutItem struct {
 	AckedAt   int64 `json:"ackedAt,omitempty"`
 	LastTry   int64 `json:"lastTry,omitempty"`
 	Tries     int   `json:"tries,omitempty"`
+	// Leaving counts the sends that began and are not known to have ended with
+	// nothing sent (Outbox.Leave): a copy may be outside this device.
+	Leaving int `json:"leaving,omitempty"`
 	// WithdrawnAt: the collection it belongs to was closed first. DeclinedAt: the
 	// answer was a refusal, with its reason. Expired: its time ran out first.
 	// ByOperator: the operator took it out (Outbox.Withdraw); LeftBefore: a copy may have
@@ -221,7 +224,7 @@ func (o OutItem) Mail(now time.Time) Item {
 // MayHaveLeft reports that a copy may be outside this device: at its recipient, with
 // a holder, in a file or lost on the way.
 func (o OutItem) MayHaveLeft() bool {
-	return o.Sent || o.AckedAt != 0 || o.WrittenAt != 0 || o.LastTry != 0 || len(o.Holders) > 0 || (o.Delivered && o.WithdrawnAt == 0)
+	return o.Sent || o.AckedAt != 0 || o.WrittenAt != 0 || o.LastTry != 0 || o.Leaving != 0 || len(o.Holders) > 0 || (o.Delivered && o.WithdrawnAt == 0)
 }
 
 // FileName is the name the file transport gives the item
@@ -301,6 +304,14 @@ func (o OutItem) MayCarry(unpadded bool, now time.Time) bool {
 		len(o.Envelope) > 0 && len(o.Envelope) <= limit
 }
 
+// Marked reports an item of a type that the operator may take out while it waits, so
+// that each send of it is recorded before it begins (Outbox.Leave). The others need no
+// such record.
+func (o OutItem) Marked() bool {
+	t := party.Type(o.Type)
+	return !Housekeeping(t) && t != party.TypeRotation && t != party.TypeCollectionClosed
+}
+
 // removable says why the operator may not take the item out.
 func (o OutItem) removable(now time.Time) error {
 	left := o.Expires >= now.Unix()
@@ -344,7 +355,7 @@ func (o OutItem) endedAt() int64 {
 func (o *OutItem) reset() {
 	o.Sent, o.Delivered = false, false
 	o.SentAt, o.WrittenAt, o.AckedAt, o.WithdrawnAt, o.LastTry, o.Tries = 0, 0, 0, 0, 0, 0
-	o.Holders, o.ByOperator, o.LeftBefore = nil, false, false
+	o.Holders, o.ByOperator, o.LeftBefore, o.Leaving = nil, false, false, 0
 }
 
 // acknowledge is the one place where an item becomes delivered by the word of its
@@ -689,7 +700,7 @@ func (b *Outbox) Handed(id string, via Via, now time.Time) {
 		return
 	}
 	it.Sent, it.Refused = true, nil
-	it.Delivered = via == ByFile || it.Type != string(party.TypeSigningRequest)
+	it.Delivered = via == ByFile || it.Type != string(party.TypeSigningRequest) || it.WithdrawnAt != 0
 	if via == ByFile {
 		it.WrittenAt = now.Unix()
 	} else {
@@ -761,6 +772,33 @@ func (b *Outbox) Again(prefix string, now time.Time) (OutItem, error) {
 		it.reset()
 	}
 	return it.copy(), nil
+}
+
+// ---- while it is on its way ---------------------------------------------------------
+
+// Leave records that a copy of the item is about to leave this device, before it does,
+// so that Remove, which may run in another process, never takes for unsent what is on
+// its way. ErrNotDue: Remove, or something else, was first, and nothing is to be sent.
+//
+// spec: SPO-Xmail-INV-860
+func (b *Outbox) Leave(id string, now time.Time) error {
+	it := b.byID(id)
+	if it == nil || !it.Open(now) || len(it.Envelope) == 0 {
+		return ErrNotDue
+	}
+	it.Leaving++
+	return nil
+}
+
+// Stayed takes back what Leave recorded, for a send that failed with nothing sent. A
+// send whose end is unknown keeps it.
+func (b *Outbox) Stayed(id string) (changed bool) {
+	it := b.byID(id)
+	if it == nil || it.Leaving == 0 {
+		return false
+	}
+	it.Leaving--
+	return true
 }
 
 // ---- what became of it ------------------------------------------------------------

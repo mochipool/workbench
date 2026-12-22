@@ -174,7 +174,7 @@ func TestRotationAcceptNeedsTheTypedGroupsAndTheScopeAnswer(t *testing.T) {
 	typedRight := done.New.String()[:19]
 	term := f.term("aaaa-aaaa-aaaa-aaaa")
 	aout, err := f.run(term, "party", "rotation", "accept", "coord")
-	if err == nil || !strings.Contains(err.Error(), "not the first four groups") {
+	if err == nil || !strings.Contains(err.Error(), "not the first four groups") || !strings.Contains(err.Error(), "spo party revoke coord") {
 		t.Fatalf("a wrong confirmation: %v", err)
 	}
 	if strings.Contains(aout, typedRight) {

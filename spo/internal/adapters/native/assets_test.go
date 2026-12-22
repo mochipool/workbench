@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/blinklabs-io/gouroboros/cbor"
+
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
@@ -110,8 +112,10 @@ func TestNativeScripts(t *testing.T) {
 		t.Fatal(err)
 	}
 	s2, _ := mintScriptSet([][]byte{b, a})
-	if !bytes.Equal(s1, s2) || s1[0] != 0xd9 || s1[3] != 0x82 {
-		t.Errorf("%x %x", s1, s2)
+	e1, err1 := cbor.Encode(s1)
+	e2, err2 := cbor.Encode(s2)
+	if err1 != nil || err2 != nil || !bytes.Equal(e1, e2) || e1[0] != 0xd9 || e1[3] != 0x82 {
+		t.Errorf("%x %v, %x %v", e1, err1, e2, err2)
 	}
 }
 

@@ -121,7 +121,7 @@ func wireParty(env *cli.Env, store ports.Store, o cli.WireOptions, errw io.Write
 				if err != nil {
 					return nil, err
 				}
-				s, err := tailcat.NewServer(tailcat.ServerConfig{NodeKey: c.NodeKey, PSK: c.PSK, Allowed: c.Allowed, Admit: c.Admit,
+				s, err := tailcat.NewServer(tailcat.ServerConfig{NodeKey: c.NodeKey, PSK: c.PSK, Allowed: c.Allowed, Admit: c.Admit, Fault: c.Fault,
 					Port: c.Port, Region: derpRegion, DERPMapURL: c.DERPMapURL})
 				if err != nil {
 					release()

@@ -382,9 +382,6 @@ func hexOf(b []byte) string {
 // other record is touched (ADR 0010 decision 2). It refuses a new name that
 // another owner has.
 func Rename(w ports.Writer, kind identity.OwnerKind, from, to string) error {
-	if from == to {
-		return nil
-	}
 	t := &txn{r: w, w: w}
 	old, ok, err := t.labelRecord(string(kind), from)
 	if err != nil {
@@ -392,6 +389,9 @@ func Rename(w ports.Writer, kind identity.OwnerKind, from, to string) error {
 	}
 	if !ok {
 		return fmt.Errorf("%w: there is no %s named %q", ports.ErrNotFound, kind, from)
+	}
+	if from == to {
+		return nil
 	}
 	if err := CheckLabelName(to); err != nil {
 		return err

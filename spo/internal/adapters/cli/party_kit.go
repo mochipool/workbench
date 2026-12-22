@@ -90,6 +90,7 @@ type TailcatServerConfig struct {
 	NodeKey, PSK *secret.Buffer
 	Allowed      []party.NodeKey
 	Admit        func(envelope []byte, peer party.NodeKey) (party.Fingerprint, error)
+	Fault        func(error) // what the operator should know of a peer that cannot connect
 	Port         uint16
 	DERPMapURL   string
 }

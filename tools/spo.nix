@@ -87,7 +87,6 @@ let
     pname = "spo-unwrapped";
     inherit version;
     src = lib.cleanSource ../spo;
-    vendorHash = "sha256-cmep0GZV53q/oUK6JtHRGcrfMHFsxgg3lMm8sD7dCqs=";
     env.CGO_ENABLED = 0;
     # One program. It holds the block producer's start-up helper too (`spo node-keys`,
     # ADR 0011 decision 2 and its amendment "One binary"), the only plaintext writer of

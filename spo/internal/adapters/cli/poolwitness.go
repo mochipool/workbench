@@ -40,13 +40,17 @@ type terminalApprover struct {
 	a      *app
 	owned  party.OwnedKeys
 	shared ownScripts
+	// inputs is this device's own chain provider, nil when it has none.
+	inputs ports.UtxoResolver
 }
 
-// spec: SPO-Xparty-SEC-201, SPO-Xparty-SEC-303
+// spec: SPO-Xparty-SEC-201, SPO-Xparty-SEC-303, SPO-Xparty-SEC-862
 func (t terminalApprover) ApproveSigning(ctx context.Context, ask ports.SigningAsk) (bool, error) {
 	cols, _ := geometry(t.a.term)
 	w := t.a.d.Out
-	f := alertFacts{view: ask.View, aux: ask.Aux, scripts: ask.Scripts, role: ask.Role, key: ask.Key, owned: t.owned, shared: t.shared}
+	spent := readSpent(ctx, t.inputs, ask.View.Inputs)
+	spent.shared, spent.scripts = t.shared, ask.Scripts
+	f := alertFacts{view: ask.View, aux: ask.Aux, scripts: ask.Scripts, role: ask.Role, key: ask.Key, owned: t.owned, shared: t.shared, spent: &spent}
 	alerts := fileReview{alertFacts: f, parts: ask.Parts}.alerts()
 	printAlerts(w, alerts, cols)
 	// what somebody chose is quoted, as in the party review
@@ -99,9 +103,11 @@ send it back to the pool operator, who imports it with: spo pool witness import.
 The file is not trusted: the window (ttl) must be open, the key must be the one
 the witness was requested for, the network must be this workspace's, and a body
 with parts that cannot be shown in full (datums, reference inputs, a mint without
-the script of its policy, a script that nothing explains) is refused. Nothing but
-the file and your own keys is used, and no flag answers the question: a transaction
-is never signed unseen. A key on a hardware wallet signs through the device.
+the script of its policy, a script that nothing explains) is refused. Your own chain
+provider, when this workspace has one, is asked whose money the inputs are; offline
+the review says that this was not resolved. Nothing else but the file and your own
+keys is used, and no flag answers the question: a transaction is never signed unseen.
+A key on a hardware wallet signs through the device.
 
 The cold key of a pool signs only a file that asks for it, and only when you name
 it: --key POOL.node. So do a DRep key (NAME.drep), the committee keys (NAME.cc-cold,
@@ -143,7 +149,7 @@ is signed with --key PAYER.`,
 					owned = keys.Owned()
 				}
 				uc := poolops.SignWitnessFile{Store: s.Store, Tip: env.Tip, Clock: env.Clock, Viewer: env.TxViewer, TxIDs: env.TxIDs,
-					Signers: env.Signers, Approver: terminalApprover{a: a, owned: owned, shared: loadOwnScripts(ctx, s.Store)}, NetworkMagic: magic}
+					Signers: env.Signers, Approver: terminalApprover{a: a, owned: owned, shared: loadOwnScripts(ctx, s.Store), inputs: env.OwnUtxos}, NetworkMagic: magic}
 				if env.Canonicalizer != nil {
 					a.noteDevice()
 				}
@@ -160,7 +166,7 @@ is signed with --key PAYER.`,
 				if err := writeInPlace(path, res.File); err != nil {
 					return err
 				}
-				fmt.Fprintf(a.d.Out, "Signed. %s now holds your witness (checked against the window at slot %d). Send it back to the pool operator.\n", path, res.Tip)
+				fmt.Fprintf(a.d.Out, "Signed. %s now holds your witness (checked against the window at slot %d). %s\n", path, res.Tip, sendBack(res.View))
 				return nil
 			})
 		},

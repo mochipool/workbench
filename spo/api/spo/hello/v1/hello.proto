@@ -1,0 +1,20 @@
+// What the two ends of a tunnel stream say before anything else: before HTTP/2,
+// so that a peer that has not proved who it is meets no HTTP/2 stack
+// (SPO-Xpeerlink-SEC-902).
+syntax = "proto3";
+
+package spo.hello.v1;
+
+option go_package = "github.com/mochipool/workbench/spo/internal/adapters/grpcwire/hellov1";
+
+// Hello follows the line "SPO-HELLO/1\n" and its own length as a varint. The dialler
+// says it first; where the protocol has an answer, the listener answers in the same
+// form.
+message Hello {
+  // The package name of the service that the dialler wants, for example
+  // "spo.peerlink.v1". Another one is refused.
+  string service = 1;
+  // The signed hello of the party layer, sealed to the other device. It is opaque
+  // here: the signature is over those bytes and never over this message.
+  bytes sealed = 2;
+}

@@ -32,7 +32,8 @@ Packages are under `spo/internal/`.
 | `FuzzOpenEnvelope` (adapters/envelope) | `Open` | a message or an error, never both | 30s | 236k | none |
 | `FuzzParseIdentityFiles` (adapters/envelope) | `ParseDocument`, `ParseRotation`, both `DecodeWitness` | one encoding only; the two witness decoders agree | 31s | 215k | none |
 | `FuzzReadCard` (adapters/envelope) | `peerlink.ReadCard` | size first; accepted card is signed and within its bounds, also with a really signed hostile body | 31s | 42k | none |
-| `FuzzReadFrame` (adapters/peerlink) | `readFrame` | length within the type's limit before allocation; reads what was sent | 30s | 329k | none |
+| `FuzzReadHello` (adapters/grpcwire) | `ReadHello` | never asks for more than the limit at once; the sealed bytes of an accepted hello are within the limit and are bytes of the input | 30s | 178k | none |
+| `FuzzPeerMessages` (adapters/peerlink) | the strict codec, `takeEnvelope`, `takeReceipt` | an envelope is taken exactly when its size is allowed, under the hash of its bytes; a receipt of nothing is refused | 30s | 177k | none |
 | `FuzzCheckPeerAddress` (adapters/tailcat/stream) | `CheckPeerAddress*`, `PinOfAddress`, `AddressNodeKey`, `parsePeer` | strict accepts nothing the lenient one refuses; pins check | 60s | 81k | none |
 | `FuzzViewBody` (adapters/native) | `TxViewer.View`, `BodyOf` | nothing shown twice; shown addresses are bytes of the body; no active runes; viewed bytes are the signed bytes | 60s | 94k | F1 |
 | `FuzzTransactionParts` (adapters/native) | `BodyOf`, `AuxOf`, `Witnesses`, `ViewAux` | parts are sub-slices; no label twice; clean text | 30s | 31k | F1 |

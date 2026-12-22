@@ -300,7 +300,19 @@ items:
 		if err != nil {
 			return len(done), err
 		}
-		switch err := tr.Sender().Send(ctx, to, it.Envelope); {
+		if it.Marked() {
+			if err := o.Leave(context.WithoutCancel(ctx), it.ID); errors.Is(err, mail.ErrNotDue) {
+				continue // taken out since the list was read
+			} else if err != nil {
+				first = errors.Join(first, err)
+				break items // what was sent before is still recorded
+			}
+		}
+		err = tr.Sender().Send(ctx, to, it.Envelope)
+		if it.Marked() && (errors.Is(err, ports.ErrIdentityRefused) || errors.Is(err, ports.ErrNoRoute) || errors.Is(err, ports.ErrRefusedByTransport)) {
+			first = errors.Join(first, o.stayed(ctx, it.ID))
+		}
+		switch {
 		case err == nil:
 			done[it.ID] = true
 		case errors.Is(err, ports.ErrIdentityRefused):
@@ -379,40 +391,48 @@ func (o Outbox) Deliver(ctx context.Context, id string, send func(ctx context.Co
 	if err != nil {
 		return err
 	}
+	marked := due[i].Marked()
+	if marked {
+		if err := o.Leave(ctx, id); err != nil {
+			return err
+		}
+	}
 	serr := send(ctx, to, due[i].Envelope)
 	if serr != nil && !noAck(serr) {
+		if marked {
+			return errors.Join(serr, o.stayed(ctx, id))
+		}
 		return serr
 	}
 	now := o.Clock.Now()
-	var local ports.LocalIdentity
-	if serr == nil && party.Type(due[i].Type) == party.TypeSigningRequest {
-		if local, err = o.Kit.Local(context.WithoutCancel(ctx)); err != nil {
-			return err
-		}
-		defer local.Destroy()
-	}
 	// The outcome is recorded even when the session is ending: what was
 	// acknowledged must not be shown as waiting.
 	err = o.Store.Update(context.WithoutCancel(ctx), func(w ports.NamedWriter) error {
-		var done mail.OutItem
-		if err := o.Change(w, func(b *mail.Outbox) (found bool, _ error) {
+		return o.Change(w, func(b *mail.Outbox) (found bool, _ error) {
 			if serr != nil {
 				return b.NotAcknowledged(id, now), nil
 			}
-			done, found = b.Acknowledged(id, now)
+			_, found = b.Acknowledged(id, now)
 			return found, nil
-		}); err != nil {
-			return err
-		}
-		// A signing request that the peer acknowledged while the operator took it out:
-		// Remove could not know that it left, so the notice that ends it goes now.
-		if party.Type(done.Type) != party.TypeSigningRequest || !done.ByOperator || done.LeftBefore {
-			return nil
-		}
-		_, err := o.TakeBack(w, local, done, now)
-		return err
+		})
 	})
 	return errors.Join(serr, err)
+}
+
+// Leave records that a copy of an item is about to leave (mail.Outbox.Leave), in a
+// transaction of its own that ends before the send begins.
+//
+// spec: SPO-Xmail-INV-860
+func (o Outbox) Leave(ctx context.Context, id string) error {
+	return o.Store.Update(ctx, func(w ports.NamedWriter) error {
+		return o.Change(w, func(b *mail.Outbox) (bool, error) { return true, b.Leave(id, o.Clock.Now()) })
+	})
+}
+
+func (o Outbox) stayed(ctx context.Context, id string) error {
+	return o.Store.Update(context.WithoutCancel(ctx), func(w ports.NamedWriter) error {
+		return o.Change(w, func(b *mail.Outbox) (bool, error) { return b.Stayed(id), nil })
+	})
 }
 
 // ---- sending again --------------------------------------------------------------------

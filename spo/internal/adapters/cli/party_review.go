@@ -212,8 +212,8 @@ func printReviewSections(w io.Writer, rv multisig.Review, full bool) (folded int
 		fmt.Fprintln(w, clip(l, full))
 	}
 	for _, c := range authorityCategories {
-		if hit[c.name] {
-			sections = append(sections, c.name)
+		if hit[c.Name] {
+			sections = append(sections, c.Name)
 		}
 	}
 	if rv.Aux != nil {
@@ -237,34 +237,16 @@ func printReviewSections(w io.Writer, rv multisig.Review, full bool) (folded int
 	return folded, sections
 }
 
-// authorityCategory is one part of a body that decides a signature and is
-// printed before the long tail of the review. The table is the single list:
-// the refusal that names what can be folded, the review's closing warning and
-// the attribution of a folded line to its part are all read from it, and a
-// test fails when a line of the authority region belongs to no row, so a new
-// category cannot be added to the display and forgotten here.
-type authorityCategory struct {
-	name string
-	// only is a view that holds this category of v and nothing else.
-	only func(v party.TxView) party.TxView
-}
-
-// authorityCategories is in the order txViewLines prints them.
-var authorityCategories = []authorityCategory{
-	{"certificates", func(v party.TxView) party.TxView { return party.TxView{Certificates: v.Certificates} }},
-	{"votes", func(v party.TxView) party.TxView { return party.TxView{Votes: v.Votes} }},
-	{"withdrawals", func(v party.TxView) party.TxView { return party.TxView{Withdrawals: v.Withdrawals} }},
-	{"mint", func(v party.TxView) party.TxView { return party.TxView{Mint: v.Mint} }},
-	{"required signers", func(v party.TxView) party.TxView { return party.TxView{RequiredSigners: v.RequiredSigners} }},
-	{"treasury", func(v party.TxView) party.TxView { return party.TxView{TreasuryValue: v.TreasuryValue} }},
-	{"donation", func(v party.TxView) party.TxView { return party.TxView{Donation: v.Donation} }},
-}
+// authorityCategories are the parts of a body that decide a signature, in the order
+// txViewLines prints them. A test fails when a line of the authority region belongs to
+// none.
+var authorityCategories = party.AuthorityParts()
 
 // authorityNames is the categories as prose: "a, b and c".
 func authorityNames() string {
 	var n []string
 	for _, c := range authorityCategories {
-		n = append(n, c.name)
+		n = append(n, c.Name)
 	}
 	return strings.Join(n[:len(n)-1], ", ") + " and " + n[len(n)-1]
 }
@@ -276,7 +258,7 @@ func authorityCounts(v party.TxView) (head int, counts []int) {
 	nv := party.TxView{NetworkID: v.NetworkID}
 	_, head = txViewLines(nv, true)
 	for _, c := range authorityCategories {
-		o := c.only(v)
+		o := c.Only(v)
 		o.NetworkID = v.NetworkID
 		_, n := txViewLines(o, true)
 		counts = append(counts, n-head)
@@ -294,7 +276,7 @@ func authorityOwners(v party.TxView, authority int) []string {
 	}
 	for i, c := range authorityCategories {
 		for j := 0; j < counts[i]; j++ {
-			owner = append(owner, c.name)
+			owner = append(owner, c.Name)
 		}
 	}
 	return owner

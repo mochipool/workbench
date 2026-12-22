@@ -420,7 +420,7 @@ func (m *model) runView() ([]string, string) {
 			if errors.Is(r.err, context.Canceled) {
 				status = "cancelled: "
 			}
-			for _, l := range wrapWords(status+CleanLine(r.err.Error()), m.w-1) {
+			for _, l := range wrapError(status+r.err.Error(), m.w-1) {
 				end = append(end, errStyle.Render(l))
 			}
 			end = end[:min(len(end), max(m.bodyHeight()-4, 1))]
@@ -504,6 +504,29 @@ func (m *model) unlockView() ([]string, string) {
 	}
 	lines = append(lines, "> "+u.mask.view()+"_", dimStyle.Render("(hidden: nothing you type is shown or kept)"))
 	return lines, "enter list the names · esc cancel"
+}
+
+// wrapError is wrapWords for an error of several lines: each keeps a row of its
+// own, and what continues an item of a list stands under it.
+//
+// spec: SPO-Xmail-OUT-890
+func wrapError(s string, w int) []string {
+	var out []string
+	for _, line := range strings.Split(s, "\n") {
+		text := CleanLine(line)
+		first, rest := "", ""
+		if t, ok := strings.CutPrefix(strings.TrimSpace(text), "- "); ok {
+			text, first, rest = t, "  - ", "    "
+		}
+		for i, l := range wrapWords(text, w-len(rest)) {
+			if i == 0 {
+				out = append(out, first+l)
+				continue
+			}
+			out = append(out, rest+l)
+		}
+	}
+	return out
 }
 
 // wrapWords breaks text at spaces into lines of at most w columns; a word

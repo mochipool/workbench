@@ -340,8 +340,9 @@ func newPsceneMeta(t *testing.T, metaURL string) *pscene {
 	ttl := uint64(1500)
 	body := partyrig.Body(t, ttl, cert.Attachment(500_000_000))
 	s.bodyID = body.ID
-	slots := []pool.Slot{{Name: "bob.staking", Role: custody.RoleStake, KeyHash: s.hash, PartyFingerprint: s.C.FingerprintOf("bob")}}
-	s.ref, err = s.C.Coordinator().Open(context.Background(), multisig.OpenRequest{Name: "reg1", Body: body, TTL: ttl, Slots: slots, Local: txflow.Prepared{}})
+	slots := []pool.Slot{{Name: "bob.staking", Role: custody.RoleStake, KeyHash: s.hash, PartyFingerprint: s.C.FingerprintOf("bob")},
+		{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: txbuild.KeyHash(poolID)}} // nobody is asked for it here
+	s.ref, err = s.C.Coordinator().Open(context.Background(), multisig.OpenRequest{Name: "reg1", Body: body, TTL: ttl, Slots: slots, Local: txflow.Prepared{}, ByFile: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +364,7 @@ func (s *pscene) request(purpose string) string {
 	}
 	defer bag.Close()
 	res, err := s.C.Coordinator().RequestSignatures(context.Background(), multisig.RequestInput{Ref: s.ref, Purpose: purpose, Renew: true}, bag.Transport())
-	if err != nil || len(res) != 1 || res[0].Status != multisig.SlotRequested {
+	if err != nil || len(res) != 2 || res[0].Status != multisig.SlotRequested || res[1].Status != multisig.SlotByFile {
 		s.t.Fatalf("request: %+v %v", res, err)
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "*.spo"))
@@ -388,7 +389,8 @@ func (s *pscene) imported(purpose string) string {
 
 // openRegistration opens a standalone collection on the coordinator c for a
 // pool registration whose owner is bob (his stake key hash); with cold set the
-// only open slot is the pool cold key, held by bob, whose hash is the pool id.
+// slot given to bob is the pool cold key, whose hash is the pool id. The other
+// signature the body asks for has a slot that is given to nobody.
 func openRegistration(t *testing.T, c *partyrig.Workspace, poolID chain.PoolID, bob [28]byte, cold bool, nameAndParty ...string) multisig.CollectionRef {
 	t.Helper()
 	cert, err := native.Ledger{}.BuildPoolRegistration(pool.RegistrationSpec{Operator: poolID, VrfKeyHash: [32]byte{7}, Pledge: 1_000_000,
@@ -400,8 +402,10 @@ func openRegistration(t *testing.T, c *partyrig.Workspace, poolID chain.PoolID, 
 	}
 	ttl := uint64(1500)
 	body := partyrig.Body(t, ttl, cert.Attachment(500_000_000))
+	other := pool.Slot{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: txbuild.KeyHash(poolID)}
 	slot := pool.Slot{Name: "bob.staking", Role: custody.RoleStake, KeyHash: txbuild.KeyHash(bob), PartyFingerprint: c.FingerprintOf("bob")}
 	if cold {
+		other = pool.Slot{Name: "bob.staking", Role: custody.RoleStake, KeyHash: txbuild.KeyHash(bob)}
 		slot = pool.Slot{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: txbuild.KeyHash(poolID), PartyFingerprint: c.FingerprintOf("bob")}
 	}
 	name := "reg1"
@@ -409,7 +413,7 @@ func openRegistration(t *testing.T, c *partyrig.Workspace, poolID chain.PoolID, 
 		name, slot.PartyFingerprint = nameAndParty[0], c.FingerprintOf(nameAndParty[1])
 		slot.Name = nameAndParty[1] + ".staking"
 	}
-	ref, err := c.Coordinator().Open(context.Background(), multisig.OpenRequest{Name: name, Body: body, TTL: ttl, Slots: []pool.Slot{slot}, Local: txflow.Prepared{}})
+	ref, err := c.Coordinator().Open(context.Background(), multisig.OpenRequest{Name: name, Body: body, TTL: ttl, Slots: []pool.Slot{slot, other}, Local: txflow.Prepared{}, ByFile: true})
 	if err != nil {
 		t.Fatal(err)
 	}

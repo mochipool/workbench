@@ -159,7 +159,8 @@ func TestJourneySharedWalletPayment(t *testing.T) {
 	carol.refused("", carol.g("tx", "witness", "sign", at("rent.witness"), "--key", "cmember")...)
 	signed := bob.answer([]string{"y"}, bob.g("tx", "witness", "sign", at("rent.witness"), "--key", "bmember")...)
 	mustHave(t, signed, "BEFORE YOU SIGN", "SHARED WALLET", "5.000000 ADA goes out to", "goes to your shared wallet ours", "Signed.")
-	mustHave(t, strings.Join(strings.Fields(signed), " "), "the script of your SHARED WALLET ours, "+addr, "(2 of 3 keys sign; your key is a member)", "the fee is ")
+	mustHave(t, strings.Join(strings.Fields(signed), " "), "the script of your SHARED WALLET ours, "+addr, "(2 of 3 keys sign; your key is a member)", "the fee is ",
+		"it SPENDS 1000.000000 ADA of your SHARED WALLET ours, "+addr)
 	alice.do(alice.g("tx", "witness", "import", "rent", at("rent.witness"))...)
 	mustHave(t, alice.answer([]string{"y"}, alice.g("tx", "witness", "send", "rent")...), "SHARED WALLET", "Submitted transaction ")
 	if len(k.submitted) != 1 {
@@ -171,7 +172,7 @@ func TestJourneySharedWalletPayment(t *testing.T) {
 // and that lists Alice's key as well, and puts that script in the file he gives her.
 // The review does not call that address the shared wallet, and names what goes there.
 //
-// spec: SPO-Xparty-SEC-303
+// spec: SPO-Xparty-SEC-303, SPO-Xparty-SEC-862
 func TestAWitnessFileWithAnotherScriptIsNotTheSharedWallet(t *testing.T) {
 	k := standIns(t)
 	ps := newPeers(t, privateDERP(t), "alice", "bob")
@@ -228,8 +229,9 @@ func TestAWitnessFileWithAnotherScriptIsNotTheSharedWallet(t *testing.T) {
 	out, _ := alice.try([]string{"n"}, alice.g("tx", "witness", "sign", at("bills.witness"), "--key", "amember")...)
 	out = strings.Join(strings.Fields(out), " ")
 	mustHave(t, out, "BEFORE YOU SIGN", "it carries the script of "+trapAddr+", which is NOT a wallet of this workspace",
-		"5.000000 ADA goes out to "+trapAddr, "your key is a member of your shared wallet rent, and the file does not carry its script", "the fee is ")
-	if strings.Contains(out, "SHARED WALLET") {
+		"5.000000 ADA goes out to "+trapAddr, "your key is a member of your shared wallet rent, and the file does not carry its script", "the fee is ",
+		"it SPENDS 1000.000000 ADA of your SHARED WALLET rent, "+rentAddr)
+	if strings.Contains(out, "the script of your SHARED WALLET") {
 		t.Errorf("the script is called the shared wallet:\n%s", out)
 	}
 }
