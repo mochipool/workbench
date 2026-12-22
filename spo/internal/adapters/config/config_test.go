@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -236,6 +237,31 @@ func TestPartyAndTailcatSections(t *testing.T) {
 	for _, bad := range []string{"[tailcat]\nport = 0\n", "[tailcat]\nport = 70000\n", "[tailcat]\npsk = \"x\"\n", "[tailcat]\nport = \"9\"\n", "[party]\nsync = \"x\"\n"} {
 		if _, err := Parse([]byte("network = \"preview\"\nmode = \"offline\"\n" + bad)); err == nil {
 			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
+// spec: SPO-Xmail-IF-046
+func TestTUISection(t *testing.T) {
+	base := "network = \"preview\"\nmode = \"offline\"\n"
+	c, err := Parse([]byte(base + "\n[tui]\nidle_lock = 0\nlocked_session = \"keep\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.TUI == nil || c.TUI.IdleLock == nil || *c.TUI.IdleLock != 0 || c.TUI.LockedSession != "keep" {
+		t.Fatalf("tui = %+v", c.TUI)
+	}
+	out, err := Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := Parse(out)
+	if err != nil || !reflect.DeepEqual(again.TUI, c.TUI) {
+		t.Fatalf("round trip: %v %+v\n%s", err, again.TUI, out)
+	}
+	for _, bad := range []string{"idle_lock = -1", "idle_lock = 1441", "idle_lock = \"5\"", "locked_session = \"close\"", "idle = 1"} {
+		if _, err := Parse([]byte(base + "\n[tui]\n" + bad + "\n")); err == nil {
+			t.Errorf("%s was accepted", bad)
 		}
 	}
 }

@@ -68,11 +68,12 @@ func (t Tunnel) reader(ref ports.NamedRef) stream.SecretReader {
 	}
 }
 
-// dialReader is the private key this device dials the peer under.
-func (t Tunnel) dialReader(peer party.NodeKey) stream.SecretReader {
+// dialReader is the private key this device dials the peer under, or with
+// fromPeer the one the peer dials this device under.
+func (t Tunnel) dialReader(peer party.NodeKey, fromPeer bool) stream.SecretReader {
 	return func(use func([]byte) error) error {
 		return t.reader(nodeRef)(func(node []byte) error {
-			k, err := deriveDial(node, peer)
+			k, err := deriveDial(node, peer, fromPeer)
 			defer clear(k[:])
 			if err != nil {
 				return err
@@ -87,7 +88,15 @@ func (t Tunnel) dialReader(peer party.NodeKey) stream.SecretReader {
 //
 // spec: SPO-Xpeerlink-INV-204
 func (t Tunnel) DialKey(peer party.NodeKey) (party.NodeKey, error) {
-	return stream.PublicKey(t.dialReader(peer))
+	return stream.PublicKey(t.dialReader(peer, false))
+}
+
+// PeerDialKey is the public key the peer with that listen key dials this device
+// under: what this device admits after it took in a card that names no dial key.
+//
+// spec: SPO-Xpeerlink-INV-206
+func (t Tunnel) PeerDialKey(peer party.NodeKey) (party.NodeKey, error) {
+	return stream.PublicKey(t.dialReader(peer, true))
 }
 
 func (t Tunnel) listener() stream.ListenerConfig {
@@ -258,7 +267,7 @@ func (t Tunnel) Dialer(ctx context.Context, to peerport.RosterPeer) (peerlink.Di
 	if err := t.checkRegion(addr.Use); err != nil { // one stored before the check of the import
 		return nil, err
 	}
-	key := t.dialReader(to.Listen)
+	key := t.dialReader(to.Listen, false)
 	pub, err := stream.PublicKey(key)
 	if err != nil {
 		return nil, err

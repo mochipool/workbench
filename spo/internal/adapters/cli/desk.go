@@ -178,7 +178,7 @@ func (r *partyRun) deskPeers(ctx context.Context, l *liveDesk, sh *Shared, route
 		rp, linkable := reach[p.Fingerprint]
 		switch {
 		case !linkable:
-			x.Reach = "no peer link: their identity was made without --tailcat"
+			x.Reach = "no peer link: their identity has no node key (they: spo party rotate --tailcat)"
 		case rp.Dial == (party.NodeKey{}) && !rp.HasAddress:
 			x.Reach = "cannot be reached: exchange link cards (party card export, party card import)"
 		case rp.Dial == (party.NodeKey{}):
@@ -311,10 +311,16 @@ func (r *partyRun) deskOutbox(ctx context.Context, names map[party.Fingerprint]s
 		return nil, err
 	}
 	slices.Reverse(items)
+	hints := r.unaccepted(ctx)
+	for fp, name := range r.withoutCard(ctx) {
+		if hints[fp] == "" {
+			hints[fp] = "no link card of " + name + " yet: your devices cannot connect"
+		}
+	}
 	var waiting, done []uidesk.Out
 	for _, it := range items {
 		x := uidesk.Out{ID: it.ID, Peer: peerName(names, fpHex(it.To)), What: typeText(party.Type(it.Type)),
-			Waiting: !it.State(now).Done(), Status: itemStatus(it, names, routes, now), Retry: command([]string{"outbox", "retry"}, it.ID)}
+			Waiting: !it.State(now).Done(), Status: offlineStatus(itemStatus(it, names, routes, now), peerName(names, fpHex(it.To)), hints[fpHex(it.To)]), Retry: command([]string{"outbox", "retry"}, it.ID)}
 		if it.QueuedAt != 0 {
 			x.At = time.Unix(it.QueuedAt, 0)
 		}

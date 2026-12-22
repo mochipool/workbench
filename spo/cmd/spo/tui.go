@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -72,10 +73,37 @@ session runs. spo without a command opens this UI at a terminal.`,
 				Globals:  globals,
 				Status:   func() tui.Status { return workspaceStatus(dir, globals) },
 				StartDir: dir,
+				Lock:     tuiLock(dir),
 				Names:    tuiNames(build, dir, globals),
 			})
 		},
 	}
+}
+
+// defaultIdleLock is how long the TUI waits for a key before it locks.
+const defaultIdleLock = 15 * time.Minute
+
+// idleLockOff warns that the screen never locks on its own.
+const idleLockOff = "the idle lock is OFF ([tui] idle_lock = 0): whoever sits down here can read and send. ctrl+l locks now"
+
+// tuiLock reads [tui] of spo.toml. A file that cannot be read gives the
+// defaults: the lock is on.
+//
+// spec: SPO-Xmail-IF-046
+func tuiLock(dir string) *tui.LockOptions {
+	l := &tui.LockOptions{After: defaultIdleLock, StopSession: true, Command: []string{"unlock-check"}}
+	cfg, err := loadConfig(dir)
+	if err != nil || cfg.TUI == nil {
+		return l
+	}
+	if n := cfg.TUI.IdleLock; n != nil {
+		l.After = time.Duration(*n) * time.Minute
+		if *n == 0 {
+			l.Notice = idleLockOff
+		}
+	}
+	l.StopSession = cfg.TUI.LockedSession != "keep"
+	return l
 }
 
 // sharing makes every command tree of one program run use the same open workspace
@@ -159,6 +187,7 @@ func workspaceStatus(dir string, globals []string) tui.Status {
 	for _, g := range globals {
 		if g == "--upstream-layout=true" {
 			s.State = "upstream layout (keys unsealed)"
+			s.NoCredential = true
 		}
 	}
 	cfg, err := loadConfig(dir)

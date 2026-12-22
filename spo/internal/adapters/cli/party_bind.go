@@ -286,6 +286,10 @@ func (f *walletFlags) answer() (sign1, key []byte, err error) {
 // reference and through proofkey.FromRef, which refuses every role but
 // payment and stake (SPO-Xwalletproof-SEC-074).
 func (r *partyRun) vaultKey(ctx context.Context, name, role string) (proofkey.WalletKey, error) {
+	// `apay.staking` names the stake key, whatever --role was left at
+	if stem, ok := strings.CutSuffix(name, ".staking"); ok && stem != "" {
+		name, role = stem, "stake"
+	}
 	kind, crole := ports.AddrVKey, custody.RolePayment
 	if role == "stake" {
 		kind, crole = ports.StakingVKey, custody.RoleStake

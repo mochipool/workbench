@@ -270,6 +270,19 @@ func (s *Store) validate() error {
 
 var deviceText = regexp.MustCompile(`^[A-Za-z0-9._-]{1,32}$`)
 
+// TUI is the [tui] section.
+type TUI struct {
+	// IdleLock is the idle time in minutes after which the screen locks; nil is
+	// the default, 0 turns the idle lock off.
+	IdleLock *int
+	// LockedSession says what a locked screen does with a session: "stop" (the
+	// default) or "keep".
+	LockedSession string
+}
+
+// MaxIdleLockMinutes bounds [tui] idle_lock: a day.
+const MaxIdleLockMinutes = 24 * 60
+
 // Config is the content of spo.toml.
 type Config struct {
 	Network string
@@ -289,6 +302,8 @@ type Config struct {
 	// need corroboration. Empty means the default order. Use Providers for
 	// the effective list.
 	Order []string
+	// TUI is the optional [tui] section; nil keeps every default.
+	TUI *TUI
 	// SameHostOK is [provider] same_host_ok = true: the operator states that
 	// two providers that share a host are independent all the same (for
 	// example two operators behind one reverse proxy). It switches off the
@@ -714,6 +729,27 @@ func parse(data []byte, migrating bool) (Config, error) {
 					return Config{}, fmt.Errorf("line %d: unknown key %q in [party]", e.val.line, e.key)
 				}
 			}
+		case "tui":
+			c.TUI = &TUI{}
+			for _, e := range sec.entries {
+				switch e.key {
+				case "idle_lock":
+					if e.val.kind != kindInt || e.val.i < 0 || e.val.i > MaxIdleLockMinutes {
+						return Config{}, fmt.Errorf("line %d: [tui] idle_lock is a whole number of minutes, 0 (off) to %d", e.val.line, MaxIdleLockMinutes)
+					}
+					n := int(e.val.i)
+					c.TUI.IdleLock = &n
+				case "locked_session":
+					if c.TUI.LockedSession, err = e.val.str("tui.locked_session"); err != nil {
+						return Config{}, err
+					}
+					if s := c.TUI.LockedSession; s != "stop" && s != "keep" {
+						return Config{}, fmt.Errorf("line %d: [tui] locked_session is \"stop\" or \"keep\"", e.val.line)
+					}
+				default:
+					return Config{}, fmt.Errorf("line %d: unknown key %q in [tui]", e.val.line, e.key)
+				}
+			}
 		case "tailcat":
 			c.Tailcat = &Tailcat{}
 			for _, e := range sec.entries {
@@ -855,6 +891,15 @@ func Marshal(c Config) ([]byte, error) {
 		}
 		if p.Outbox != "" {
 			fmt.Fprintf(&b, "outbox = %s\n", q.quote("[party] outbox", p.Outbox))
+		}
+	}
+	if t := c.TUI; t != nil {
+		b.WriteString("\n[tui]\n")
+		if t.IdleLock != nil {
+			fmt.Fprintf(&b, "idle_lock = %d\n", *t.IdleLock)
+		}
+		if t.LockedSession != "" {
+			fmt.Fprintf(&b, "locked_session = %s\n", q.quote("[tui] locked_session", t.LockedSession))
 		}
 	}
 	if t := c.Tailcat; t != nil {

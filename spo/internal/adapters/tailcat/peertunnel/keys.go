@@ -1,6 +1,7 @@
 package peertunnel
 
 import (
+	"crypto/ecdh"
 	"crypto/hkdf"
 	"crypto/sha256"
 	"errors"
@@ -9,20 +10,47 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 )
 
-// dialInfo separates the dial keys from every other use of the node key.
-const dialInfo = "spo/peerlink/dial/v1"
+// dialInfo separates the dial keys from every other use of the node keys.
+const dialInfo = "spo/peerlink/dial/v2"
 
-// deriveDial is the private node key a device dials the peer with listen key
-// peer under: HKDF-SHA256 over the device's own node private key, with the
-// peer's listen key in the info. The caller clears the result.
-func deriveDial(node []byte, peer party.NodeKey) (k [32]byte, err error) {
+// deriveDial is the private node key under which one of two devices dials the
+// other: HKDF-SHA256 over the X25519 secret that only the two of them can
+// compute from their node keys, with the info, then the dialler's listen key,
+// then the listener's. With fromPeer false this device (node) is the dialler and
+// peer the listener; with fromPeer true it is the other way round, which is how
+// a device knows whom to admit from the peer's identity document alone, without
+// having been told (a card that is not sealed to it).
+//
+// The listener can compute the key its peer dials it under. That lets it dial
+// itself under that name, and nothing else: a key is admitted only by the device
+// it was derived for, and the Hello is signed by the party's identity
+// (SPO-Xpeerlink-SEC-202). The caller clears the result.
+func deriveDial(node []byte, peer party.NodeKey, fromPeer bool) (k [32]byte, err error) {
 	if len(node) != len(k) {
 		return k, errors.New("peer tunnel: a node key is 32 bytes")
 	}
 	if peer == (party.NodeKey{}) {
 		return k, errors.New("peer tunnel: the peer has no node key")
 	}
-	out, err := hkdf.Key(sha256.New, node, nil, dialInfo+string(peer[:]), len(k))
+	priv, err := ecdh.X25519().NewPrivateKey(node)
+	if err != nil {
+		return k, errors.New("peer tunnel: not a node key")
+	}
+	pub, err := ecdh.X25519().NewPublicKey(peer[:])
+	if err != nil {
+		return k, errors.New("peer tunnel: not a node key")
+	}
+	shared, err := priv.ECDH(pub) // refuses a key of low order
+	if err != nil {
+		return k, errors.New("peer tunnel: the peer's node key is not usable")
+	}
+	defer clear(shared)
+	own := priv.PublicKey().Bytes()
+	info := dialInfo + string(own) + string(peer[:])
+	if fromPeer {
+		info = dialInfo + string(peer[:]) + string(own)
+	}
+	out, err := hkdf.Key(sha256.New, shared, nil, info, len(k))
 	if err != nil {
 		return k, err
 	}

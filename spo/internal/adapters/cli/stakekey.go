@@ -2,12 +2,16 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mochipool/workbench/spo/internal/app/peerlink"
 	"github.com/mochipool/workbench/spo/internal/app/stake"
+	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 // stakeExportKeyCommand and stakeImportKeyCommand carry the public half of a stake
@@ -66,15 +70,32 @@ device, or a <name>.staking.vkey of the upstream scripts) as the stake account
 delegation certificate, and can never sign for them. A file with a signing key is
 refused, and nothing that is stored is replaced.
 
+<file> may also be a link card of an enrolled party that shares the key (spo party
+card export --stake-key): the card's signature and its maker are checked, and the
+key is the one called <name> in it, or its only one.
+
 Read the stake address that is printed to the owner over the phone. A wrong key here
 makes somebody else an owner of your pool.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			raw, err := readBounded(args[1], stake.MaxPublicKeyFile)
+			raw, err := readBounded(args[1], peerlink.MaxCardFile)
 			if err != nil {
 				return err
 			}
-			return a.withEnv(cmd, envSpec{needs: []Need{CapAddressMake}}, func(ctx context.Context, s *session, env *Env, _ WireOptions) error {
+			needs := []Need{CapAddressMake}
+			_, _, isCard := peerlink.SplitCard(raw)
+			if isCard {
+				needs = append(needs, CapParty, CapClock)
+			}
+			return a.withEnv(cmd, envSpec{needs: needs, sealed: isCard}, func(ctx context.Context, s *session, env *Env, _ WireOptions) error {
+				raw := raw
+				if isCard {
+					var from string
+					if raw, from, err = stakeKeyOfCard(ctx, s, env, args[0], raw); err != nil {
+						return err
+					}
+					fmt.Fprintf(a.d.Out, "From the link card of %s, whose signature was checked.\n", from)
+				}
 				k, err := stake.PublicKeys{Store: s.Store, Addresses: env.Addresses, NetworkID: env.NetworkID}.Import(ctx, args[0], raw)
 				if err != nil {
 					return err
@@ -91,4 +112,38 @@ Next, for a pool with this owner:
 			})
 		},
 	}
+}
+
+// stakeKeyOfCard is the public stake key a link card offers under name (or the
+// only one it offers), when the card verifies and its maker is an enrolled,
+// active party. It returns the key file and the party's local name.
+//
+// spec: SPO-Xpeerlink-INV-207
+func stakeKeyOfCard(ctx context.Context, s *session, env *Env, name string, file []byte) ([]byte, string, error) {
+	c, err := peerlink.ReadCard(env.Party.Kit, file, env.Clock.Now())
+	if err != nil {
+		return nil, "", fmt.Errorf("the link card is refused: %w", err)
+	}
+	var from string
+	if err := s.Store.(ports.NamedStore).View(ctx, func(rd ports.NamedReader) error {
+		p, err := env.Party.Registry.ByFingerprint(rd, c.Document.Identity.Fingerprint())
+		if err != nil || !p.Active() {
+			return errors.New("the card is not from an enrolled party: enroll its maker first (spo party enroll FILE --as NAME --role ROLE), then take the key in")
+		}
+		from = p.Name
+		return nil
+	}); err != nil {
+		return nil, "", err
+	}
+	var names []string
+	for _, o := range c.Stake {
+		if o.Name == name || len(c.Stake) == 1 {
+			return o.Key, from, nil
+		}
+		names = append(names, o.Name)
+	}
+	if len(names) == 0 {
+		return nil, "", errors.New("that card shares no stake key: its maker shares one with spo party card export FILE --stake-key NAME")
+	}
+	return nil, "", fmt.Errorf("the card shares no stake key called %s; it has: %s", name, strings.Join(names, ", "))
 }

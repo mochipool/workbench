@@ -101,6 +101,9 @@ func (m *model) render() string {
 		msg := fmt.Sprintf("spo: the terminal is %dx%d; this screen needs at least %dx%d. Make it larger, or press ctrl+c to cancel or quit.", m.w, m.h, minCols, minRows)
 		return strings.Join(wrapWords(msg, max(m.w-1, 4)), "\n")
 	}
+	if m.lock.on {
+		return m.lockView()
+	}
 	var body []string
 	var help string
 	switch {
@@ -135,25 +138,49 @@ func (m *model) render() string {
 	return b.String()
 }
 
+// header names the workspace, its network and mode, and how it is open. When
+// that does not fit, the path of the workspace is shortened from the left: how
+// it is open (read-only, open for writing) matters more than where it is.
 func (m *model) header() string {
 	s := m.status
-	parts := []string{"spo"}
-	if s.Workspace != "" {
-		parts = append(parts, "workspace "+s.Workspace)
-	}
+	var rest []string
 	if s.Network != "" {
-		parts = append(parts, "network "+s.Network)
+		rest = append(rest, "network "+s.Network)
 	}
 	if s.Mode != "" {
-		parts = append(parts, "mode "+s.Mode)
+		rest = append(rest, "mode "+s.Mode)
 	}
 	switch {
 	case m.desk.have && m.desk.view.State != "":
-		parts = append(parts, m.desk.view.State)
+		rest = append(rest, m.desk.view.State)
 	case s.State != "":
-		parts = append(parts, s.State)
+		rest = append(rest, s.State)
 	}
-	return titleStyle.Render(fit(CleanLine(strings.Join(parts, "  ·  ")), m.w-1))
+	const sep, label = "  ·  ", "workspace "
+	// shortest is what is kept of a path: its last part, mostly
+	const shortest = 12
+	line := func(path string) string {
+		parts := []string{"spo"}
+		if path != "" {
+			parts = append(parts, label+path)
+		}
+		return CleanLine(strings.Join(append(parts, rest...), sep))
+	}
+	path, width := CleanLine(s.Workspace), m.w-1
+	if over := ansi.StringWidth(line(path)) - width; over > 0 {
+		have := ansi.StringWidth(path)
+		if keep := max(have-over, shortest); keep < have {
+			// one column goes to the ellipsis
+			path = ansi.TruncateLeft(path, have-keep+1, "…")
+		}
+	}
+	full := line(path)
+	if ansi.StringWidth(full) > width && len(rest) > 0 {
+		// still too long: how it is open goes first, and the rest is cut
+		head := []string{"spo", rest[len(rest)-1], label + path}
+		full = CleanLine(strings.Join(append(head, rest[:len(rest)-1]...), sep))
+	}
+	return titleStyle.Render(fit(full, width))
 }
 
 func (m *model) menuView() ([]string, string) {

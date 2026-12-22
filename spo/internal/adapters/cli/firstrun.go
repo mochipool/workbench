@@ -88,6 +88,13 @@ func unknownInGroup(root *cobra.Command, args []string) error {
 	return fmt.Errorf("%s\nmore: %s --help", msg, c.CommandPath())
 }
 
+// What is said where an operator can still do something about it: after init and
+// after a backup.
+const (
+	nothingWithoutBackup = "With one computer and no backup, NOTHING can be recovered if it is lost."
+	backupWhere          = "Keep this copy somewhere else than this computer (another disk, another place). With one computer\nand no backup, nothing can be recovered when it is lost or breaks."
+)
+
 // printFirstSteps follows a successful init.
 //
 // spec: SPO-Xcustody-IF-010
@@ -98,6 +105,7 @@ func (a *app) printFirstSteps(mode string) {
 	}
 	w := a.d.Out
 	fmt.Fprintf(w, "\nNext:\n  %s wallet new NAME --stake       a wallet with a stake key\n  %s pool keys generate POOL       the cold keys of a new pool\n  %s store backup FILE             a sealed copy, to keep somewhere else\n", at, at, at)
+	defer fmt.Fprintln(w, nothingWithoutBackup)
 	if mode == ModeOffline {
 		fmt.Fprintf(w, "This workspace is offline: it never uses the network, so it cannot open a session\nwith a peer (it exchanges files). To change that: %s mode set light\n", at)
 		return

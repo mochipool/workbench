@@ -88,40 +88,46 @@ $ spo pool vrf generate quartz
 
 Tell Bob the pool id. (For a pool that matters, the cold key belongs on a computer without a network. See [Without a connection](../how-to/collaborate-with-a-peer.md#without-a-connection).)
 
-## 6. Exchange three files, and call each other
+## 6. One card each way, and call each other
 
-Send the files any way you like. They hold nothing secret, but somebody on the way could swap them. That is what the phone call is for: **read the fingerprint aloud, do not send it.**
+Each of you makes one file, a **link card**. It holds your identity, the address your computer can be reached at, and nothing secret of your keys. Send it any way you like. Somebody on the way could swap it, and that is what the phone call is for: **read the fingerprint aloud, do not send it.** The card is not encrypted, so whoever sees it learns the address; that lets nobody in.
 
-Alice makes the first file:
+Alice:
 
 ```console
-$ spo party export alice.id
+$ spo party card export alice.card
 ```
 
-Bob takes it in. He says what Alice may ask him for, and nothing more: signatures with his stake key, for this one pool.
+Bob's card also carries the **public** half of his stake key, which Alice needs to name him as an owner:
 
 ```console
-$ spo party enroll alice.id --as alice --role coordinator --key-role stake --pool pool1rnnhtj...
+$ spo party card export bob.card --stake-key bpay
+```
+
+Bob takes in Alice's card. He says what Alice may ask him for, and nothing more: signatures with his stake key, for this one pool. He types the first four groups of her fingerprint, which she **reads to him**.
+
+```console
+$ spo party enroll alice.card --as alice --role coordinator --key-role stake --pool pool1rnnhtj...
 Enrolling "alice"
   roles       [coordinator]
   scope       key roles [stake], pools [pool1rnnhtj...], unscoped false
 The other operator reads you the FIRST 4 groups over a separate channel ...
 Type the first 4 groups: 5bm6-ocem-okbl-ldca
 Enrolled alice.
-$ spo party card export bob.card --for alice
 ```
 
-Alice takes in Bob's card, types the groups that **Bob** reads to her, and answers with hers:
+Alice takes in Bob's card and types the groups that **Bob** reads to her:
 
 ```console
 $ spo party enroll bob.card --as bob --role signer
+  the card holds: link address yes; wallet proof none; public stake keys bpay
 Type the first 4 groups: e5v4-ifjd-sirj-pzou
 Enrolled bob.
 Imported the link card of bob: this device can reach it and admits it.
-$ spo party card export alice.card --for bob
+The card offers the public stake key bpay. ...
 ```
 
-And Bob: `spo party card import alice.card`. The cards are good for 7 days.
+The cards are good for 7 days.
 
 ## 7. Meet
 
@@ -143,26 +149,18 @@ $ spo message bob "hello from the other side"
 
 It appears in Bob's session. If you do not see each other within a minute: are both sessions open? Did both of you import the other's card (`spo party card list`)? Failing that, everything below also travels as files.
 
-## 8. Bob: hand over the public half of your stake key
+## 8. Alice: take in Bob's stake key
 
-The pool's certificate names the owners by their stake keys, so Alice needs Bob's **public** key.
-
-```console
-$ spo stake export-key bpay bpay.vkey
-Wrote the PUBLIC stake key of bpay to bpay.vkey. It holds no secret.
-  stake address  stake_test1upf3y...
-```
-
-Alice:
+The pool's certificate names the owners by their stake keys. Bob's **public** key came with his card:
 
 ```console
-$ spo stake import-key bpay bpay.vkey
+$ spo stake import-key bpay bob.card
 Stored the public stake key of bpay. Its signing key is not here.
   stake address  stake_test1upf3y...
 Read this address to the owner over the phone before you go on.
 ```
 
-Do that. A swapped key would make a stranger an owner of your pool.
+Do that. A swapped key would make a stranger an owner of your pool. (Without a card, Bob writes the key to a file with `spo stake export-key bpay bpay.vkey`.)
 
 ## 9. Alice: describe the pool
 

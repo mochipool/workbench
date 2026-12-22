@@ -306,7 +306,7 @@ func (m *model) tick(msg tickMsg) {
 // reload reads the lists again, off the goroutine that draws, one reading at a time.
 func (m *model) reload() {
 	d := &m.desk
-	if m.opts.Desk == nil || !d.on() {
+	if m.opts.Desk == nil || !d.on() || m.lock.on {
 		return
 	}
 	if d.loading {
@@ -325,6 +325,8 @@ func (m *model) viewDone(msg viewMsg) {
 	d := &m.desk
 	d.loading = false
 	switch {
+	case m.lock.on:
+		return
 	case !d.on() || errors.Is(msg.err, uidesk.ErrClosed):
 		d.view, d.have = uidesk.View{}, false
 	case msg.err != nil:

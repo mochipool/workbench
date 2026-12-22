@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -50,8 +51,15 @@ committed leaves an unopenable workspace.spo (its passphrase is gone): the next
 init finds the marker and removes the leftover only after you confirm
 (--remove-unfinished, or answer y).
 
+Without --mode, at a terminal, you are asked which mode. Without a terminal, or
+with --passphrase-fd or --yes, the mode is offline.
+
 Mode light names Koios, a third-party service, as the chain provider and asks
-you to confirm that first. Mode offline configures no provider.`,
+you to confirm that first. Mode offline configures no provider, and is the one
+mode without sessions with peers.
+
+With one computer and no backup, nothing can be recovered when that computer is
+lost or broken: make one with spo store backup, and keep it somewhere else.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -103,6 +111,16 @@ you to confirm that first. Mode offline configures no provider.`,
 			}
 
 			cfg := WorkspaceConfig{Network: preset.Name, Mode: mode}
+			// A person at a terminal who did not say which mode is asked: the default,
+			// offline, is the one mode without sessions, and nothing else says so
+			// before it is too late. A script (a passphrase descriptor, --yes, no
+			// terminal) gets the default, as before.
+			if !cmd.Flags().Changed("mode") && !yes && !a.passphraseFDSet() && !cmd.Flags().Changed("recovery-key-fd") {
+				if mode, err = a.askMode(ctx); err != nil {
+					return err
+				}
+				cfg.Mode = mode
+			}
 			if mode == ModeLight {
 				ok, err := a.confirmProvider(cmd, "koios", preset.KoiosURL, yes)
 				if err != nil {
@@ -235,7 +253,7 @@ you to confirm that first. Mode offline configures no provider.`,
 		},
 	}
 	cmd.Flags().StringVar(&network, "network", "", "mainnet, preprod or preview")
-	cmd.Flags().StringVar(&mode, "mode", ModeOffline, "online (a node socket: spo provider set node), light (Koios) or offline")
+	cmd.Flags().StringVar(&mode, "mode", ModeOffline, "online (a node socket: spo provider set node), light (Koios) or offline (no network, no sessions); asked at a terminal when not given")
 	cmd.Flags().IntVar(&rkFD, "recovery-key-fd", -1, "write the recovery key to this inherited pipe or socket (never a file) instead of showing it (needs --passphrase-fd)")
 	cmd.Flags().StringVar(&policy, "policy", "standard", "unlock policy: standard (passphrase and recovery key), hardware (FIDO2 authenticators; needs --fido2-device and --recovery-device) or strict (one authenticator, no recovery key)")
 	cmd.Flags().StringVar(&recDev, "recovery-device", "", "the second authenticator of the recovery composite (--policy hardware)")
@@ -244,6 +262,43 @@ you to confirm that first. Mode offline configures no provider.`,
 	cmd.Flags().BoolVar(&removeUnfinished, "remove-unfinished", false, "confirm the removal of the unfinished workspace an interrupted `init --policy hardware|strict` left (see the marker "+initPendingFile+")")
 	cmd.Flags().BoolVar(&yes, "yes", false, "answer yes to the provider confirmation (the statement is still printed)")
 	return cmd
+}
+
+// modeQuestion is what init asks a person who gave no --mode.
+const modeQuestion = `Which mode? It can be changed later with: spo mode set
+  1  offline  for an air-gapped computer: nothing is ever sent over a network, so
+              there are no sessions with peers (you exchange files)
+  2  light    asks a public provider (Koios; or Demeter) about the chain; sessions
+              with peers work
+  3  online   asks your own Cardano node; sessions with peers work
+`
+
+// askMode asks for the mode. There is no default: an empty or unknown answer is
+// asked again, and after three of them nothing is created. Without a terminal
+// the mode stays offline, as it always was.
+//
+// spec: SPO-Xcustody-IF-012
+func (a *app) askMode(ctx context.Context) (string, error) {
+	fmt.Fprint(a.d.Out, modeQuestion)
+	for range 3 {
+		ans, err := a.term.ReadLine(ctx, "Mode [offline/light/online]: ")
+		if errors.Is(err, ErrNoTerminal) {
+			return ModeOffline, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		switch strings.ToLower(strings.TrimSpace(ans)) {
+		case "1", ModeOffline:
+			return ModeOffline, nil
+		case "2", ModeLight:
+			return ModeLight, nil
+		case "3", ModeOnline:
+			return ModeOnline, nil
+		}
+		fmt.Fprintln(a.d.Out, "Answer offline, light or online.")
+	}
+	return "", errors.New("no mode was chosen, so no workspace was created: run init again, or give --mode")
 }
 
 // initUnderPolicy turns the workspace Init just made (random passphrase,

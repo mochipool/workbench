@@ -310,6 +310,9 @@ non-zero status; run the command again to sign without uploading again.
 A backup made before a passphrase change or a new recovery key still opens
 with the passphrase and the recovery key of its own time.
 
+With one computer and no backup, nothing can be recovered when that computer is
+lost or broken: keep the copy somewhere else (spo lost says what to do then).
+
 ` + headAdvice,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
@@ -346,6 +349,7 @@ with the passphrase and the recovery key of its own time.
 			}
 			fmt.Fprintf(a.d.Out, "Backup head: %s\n", headLine(head))
 			fmt.Fprintln(a.d.Out, headAdvice)
+			fmt.Fprintln(a.d.Out, backupWhere)
 			if sg != nil {
 				if err := a.writeLocalCheckpoint(cmd.Context(), args[0], sg); err != nil {
 					return err

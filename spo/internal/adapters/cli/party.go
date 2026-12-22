@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
+	"github.com/mochipool/workbench/spo/internal/app/ownproof"
 	"github.com/mochipool/workbench/spo/internal/app/parties"
 	"github.com/mochipool/workbench/spo/internal/app/peerlink"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
@@ -132,7 +133,8 @@ another channel.
 
 In online and light mode the identity also gets a tailcat node key, whose public
 half is in the identity document: without it your device and a peer's can never
-connect (spo session). It cannot be added later, because the document is signed.
+connect (spo session). To add one later, the identity is replaced:
+spo party rotate --tailcat, which every enrolled peer then accepts.
 In offline mode there is no network, so none is made unless you ask with --tailcat.
 --tailcat=false makes an identity that exchanges files only.
 
@@ -178,7 +180,7 @@ It cannot be changed: a new label is a new identity.`,
 				if req.Node != nil {
 					fmt.Fprintf(w, "  tailcat node key %x\n", req.Node[:])
 				} else {
-					fmt.Fprintln(w, "  no tailcat node key: this identity exchanges envelopes by FILE ONLY. It can never open a session (spo session), and no key can be added to it later.")
+					fmt.Fprintln(w, "  no tailcat node key: this identity exchanges envelopes by FILE ONLY. It cannot open a session (spo session) as it is: spo party rotate --tailcat replaces it with one that can.")
 				}
 				fmt.Fprintln(w, "\nGive the other party your identity with: spo party export FILE")
 				fmt.Fprintln(w, "and read them the FIRST FOUR groups of the fingerprint over a separate channel (a call, in person). They type those groups to enroll you; nothing else proves who you are.")
@@ -190,6 +192,9 @@ It cannot be changed: a new label is a new identity.`,
 	cmd.Flags().BoolVar(&withNode, "tailcat", false, "make the tailcat node key that connecting to peers needs (default: yes in online and light mode, no in offline mode); --tailcat=false makes an identity for files only")
 	return cmd
 }
+
+// addNodeHint is what every error about an identity that cannot connect ends with.
+const addNodeHint = "Add the node key with: spo party rotate --tailcat (every enrolled peer then accepts your new identity)"
 
 // nodeKey returns the public half of this workspace's tailcat node key,
 // making and storing the key first when make is set and there is none.
@@ -213,7 +218,7 @@ func (r *partyRun) nodeKey(ctx context.Context, make bool) (party.NodeKey, error
 	}
 	if !have {
 		if !make {
-			return party.NodeKey{}, errors.New("this identity has no tailcat node key; it can exchange files (spo outbox export, spo inbox import) but never open a session. The key is part of the signed identity and cannot be added; an identity that can connect is made with spo party init in a NEW workspace, and every peer enrolls it from scratch")
+			return party.NodeKey{}, errors.New("this identity has no tailcat node key, so it cannot open a session (it can exchange files: spo outbox export, spo inbox import). " + addNodeHint)
 		}
 		k, err := t.NewNodeKey()
 		if err != nil {
@@ -276,7 +281,7 @@ mode never looks.`,
 				if id.Node != nil {
 					fmt.Fprintf(w, "tailcat      node key %x\n", id.Node[:])
 				} else {
-					fmt.Fprintln(w, "tailcat      none (made without --tailcat)")
+					fmt.Fprintln(w, "tailcat      none (made without --tailcat): no sessions. "+addNodeHint)
 				}
 				fmt.Fprintf(w, "created      %s\n", id.Created.UTC().Format("2006-01-02 15:04:05 MST"))
 				return nil
@@ -459,17 +464,29 @@ the other operator reads to you over a separate channel. The groups you must
 type are never displayed, so they cannot be copied from the screen. There is
 no flag that skips this.
 
-Roles: coordinator (may send you signing requests), signer (you may send it
-signing requests), machine (your own other machine). A coordinator is enrolled
-with a scope: the key roles it may ask for (--key-role), and the pools its
-requests may be about (--pool) and/or --unscoped. There is no default scope;
-the scope applies to a coordinator and is checked again at every approval.
+Every party you enroll, whatever its role, can connect to your device in a
+session, send you messages and proofs of its wallet, and announce that it
+changed its identity. None of that gives it a right over your keys. The roles
+(at least one, repeatable) add:
+
+  signer       you may ask it for signatures, and its answers are taken. To only
+               talk with somebody, give this role: it gives them no right over your keys.
+  coordinator  it may ask YOU for signatures, within the scope you give it. You
+               still read and confirm every request.
+  machine      your own other computer: it may hand you transaction bundles.
+
+A coordinator is enrolled with a scope: the key roles it may ask for
+(--key-role), and the pools its requests may be about (--pool) and/or
+--unscoped. There is no default scope; the scope applies to a coordinator and is
+checked again at every approval.
 
 Enrollment is not mutual by itself: the other operator enrolls you the same
 way.
 
-FILE may be a link card made for this device (spo party card export): it holds
-the identity document, and the card is imported in the same step.
+FILE may be a link card (spo party card export): it holds the identity document,
+so one file meets a peer. The card's link address is taken in the same step, and a
+wallet proof in it is checked and shown as with --binding. A public stake key in
+it is taken in only by spo stake import-key.
 
 --binding BFILE is the party's wallet binding, given with its document (spo party
 export FILE --binding BFILE). It is checked (signature, this party's device,
@@ -498,6 +515,9 @@ dates. It does not replace the groups you type.`,
 			// a link card file holds its maker's identity document
 			var card []byte
 			if doc, _, ok := peerlink.SplitCard(raw); ok {
+				if len(raw) > peerlink.MaxCardFile {
+					return fmt.Errorf("%s is larger than a link card may be", args[0])
+				}
 				raw, card = doc, raw
 			}
 			var ev *parties.BindingEvidence
@@ -513,6 +533,22 @@ dates. It does not replace the groups you type.`,
 				if err != nil {
 					return err
 				}
+				// What a card holds beside the identity is verified before anything
+				// is shown or typed. A wallet proof in it is evidence like --binding.
+				var content peerlink.Card
+				ev := ev
+				if card != nil {
+					if content, err = peerlink.ReadCard(k.Kit, card, r.env.Clock.Now()); err != nil {
+						return fmt.Errorf("the card is refused, nothing was enrolled: %w", err)
+					}
+					if ev == nil && content.Proof != nil {
+						st, key, err := ownproof.DecodeBindingFile(content.Proof)
+						if err != nil {
+							return fmt.Errorf("the wallet proof in the card is refused, nothing was enrolled: %w", err)
+						}
+						ev = &parties.BindingEvidence{Statement: st, Key: key}
+					}
+				}
 				var view parties.BindingView
 				if ev != nil {
 					// the evidence is checked before anything is shown or typed
@@ -524,6 +560,9 @@ dates. It does not replace the groups you type.`,
 				fmt.Fprintf(w, "Enrolling %s\n  label       %s (chosen by its owner; not trusted)\n  roles       %v\n", strconv.Quote(name), strconv.Quote(ins.Label), ins.Roles)
 				if ev != nil {
 					printEvidence(w, view)
+				}
+				if content.Version == 2 {
+					printCardContent(w, content)
 				}
 				if slices.Contains(rs, party.RoleCoordinator) {
 					fmt.Fprintf(w, "  scope       key roles %v, pools %v, unscoped %v\n", krs, sf.pools, sf.unscoped)
@@ -560,12 +599,19 @@ dates. It does not replace the groups you type.`,
 					fmt.Fprintf(w, "  wallet key   %x (it vouches for this device)\n", p.Proof.WalletKey[:])
 				}
 				if slices.Contains(rs, party.RoleSigner) && p.Identity.Node == nil {
-					fmt.Fprintln(w, "note: this party has no tailcat node key; it can exchange files only.")
+					fmt.Fprintln(w, "note: this party has no tailcat node key; it can exchange files only. It adds one with: spo party rotate --tailcat")
 				}
 				fmt.Fprintln(w, "Enrollment is not mutual by itself: the other operator enrolls you too.")
 				if card != nil {
-					if err := r.importCard(ctx, card); err != nil {
+					if content.Version == 2 && !content.Sealed() && content.Address == "" {
+						fmt.Fprintln(w, "The card holds no link address, so the two devices cannot connect yet: exchange files, or ask for a card made where they can connect (spo party card import FILE).")
+					} else if err := r.importCard(ctx, card); errors.Is(err, peerlink.ErrNoNode) || errors.Is(err, peerlink.ErrPeerNoNode) {
+						fmt.Fprintf(w, "The card's link address is not taken: the two devices cannot connect (%v). You exchange files.\n", err)
+					} else if err != nil {
 						return fmt.Errorf("%s is enrolled, but %w", p.Name, err)
+					}
+					for _, s := range content.Stake {
+						fmt.Fprintf(w, "The card offers the public stake key %s. To take it in (compare the address with %s on the call): spo stake import-key %s %s\n", s.Name, p.Name, s.Name, args[0])
 					}
 				}
 				return nil
@@ -577,6 +623,24 @@ dates. It does not replace the groups you type.`,
 	cmd.Flags().StringVar(&bindingFile, "binding", "", "the party's wallet binding file, given with its document")
 	sf.add(cmd)
 	return cmd
+}
+
+// printCardContent says what a card holds beside the identity, before the groups
+// are typed. Nothing of it is a text of its maker's but names that were checked.
+func printCardContent(w io.Writer, c peerlink.Card) {
+	address := "yes"
+	if !c.Sealed() && c.Address == "" {
+		address = "none"
+	}
+	var stake []string
+	for _, s := range c.Stake {
+		stake = append(stake, s.Name)
+	}
+	keys := "none"
+	if len(stake) > 0 {
+		keys = strings.Join(stake, ", ")
+	}
+	fmt.Fprintf(w, "  the card holds: link address %s; wallet proof %s; public stake keys %s\n", address, map[bool]string{true: "yes", false: "none"}[c.Proof != nil], keys)
 }
 
 // askYes asks a yes/no question, default No. No flag answers it.

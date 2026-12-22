@@ -285,6 +285,8 @@ type EnvelopeOpener interface {
 type LocalIdentity interface {
 	EnvelopeSealer
 	EnvelopeOpener
+	// SignCard signs the content of a link card (party.LinkCardMessage).
+	SignCard(body []byte) ([64]byte, error)
 	Destroy()
 }
 
@@ -318,8 +320,12 @@ type IdentityKit interface {
 // the old one), the time, and the parties that get an announcement.
 type RotateRequest struct {
 	Label string
-	Peers []party.Party
-	Now   time.Time
+	// AddNode is the tailcat node key the new identity publishes when the old
+	// one has none. An identity that has a node key keeps it, and this is
+	// ignored (SPO-Xparty-INV-107).
+	AddNode *party.NodeKey
+	Peers   []party.Party
+	Now     time.Time
 }
 
 // SealedAnnouncement is a Rotation envelope sealed to one peer.

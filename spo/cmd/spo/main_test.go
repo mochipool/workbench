@@ -20,6 +20,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 	_ "github.com/mochipool/workbench/spo/test/cheapkdf" // keeps the package's run time down
+	"github.com/mochipool/workbench/spo/test/netguard"
 )
 
 // These tests run the real command tree on the real adapters (sealed store,
@@ -190,7 +191,8 @@ func TestMain(m *testing.M) {
 	if os.Getenv("GOMEMLIMIT") == "" {
 		debug.SetMemoryLimit(testMemoryLimit)
 	}
-	code := m.Run()
+	// no test reaches the network: a live host fails the run
+	code := netguard.Run(m)
 	if tmplDir != "" {
 		os.RemoveAll(tmplDir)
 	}

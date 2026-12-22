@@ -384,10 +384,14 @@ func TestRotateOverTheLink(t *testing.T) {
 	background(t, b, "serve")
 	awaitText(t, b, "Serving as")
 	a := alice()
-	wantText(t, "rotate", a.must(a.term(), "party", "rotate", "--link", "--yes"), "announced to bob's device", `announced to the device of: "bob"`, "sealed for 0 peer(s)")
+	wantText(t, "rotate", a.must(a.term(), "party", "rotate", "--link", "--yes"), "announced to bob's device", `announced to the device of: "bob"`)
 	awaitText(t, b, "a rotation announcement from alice is waiting for your confirmation")
 	b2 := bob()
 	wantText(t, "inbox", b2.must(b2.term(), "inbox"), "alice has a new identity, until ", "spo party rotation accept alice")
+	// until it is accepted, what waits for alice says so and not only that she
+	// was not seen (spec: SPO-Xmail-IF-045)
+	b2.must(b2.term(), "message", "alice", "are you there")
+	wantText(t, "outbox", b2.must(b2.term(), "outbox"), "alice announced a new identity that you have not accepted: spo party rotation accept alice")
 
 	old := rotationWait
 	rotationWait = 50 * time.Millisecond

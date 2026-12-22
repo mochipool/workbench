@@ -52,6 +52,10 @@ outbox = "party/outbox" # default
 port = 7345             # the one TCP port a coordinator serves and a signer dials
 derp_map_url = "https://controlplane.tailscale.com/derpmap/default"   # DERP map override
 
+[tui]                   # optional; the terminal UI
+idle_lock = 15          # minutes without a key press before the screen locks; 0 = off
+locked_session = "stop" # what a lock does with a session: "stop" or "keep"
+
 [vault]                 # optional; a Vault Transit unlock factor (workspace slot add-backend)
 address = "https://vault.example:8200"
 namespace = "ops"       # optional (Vault Enterprise, HCP Vault)
@@ -107,6 +111,9 @@ timeout_seconds = 30
 | `[tailcat]` | section | The tailcat transport. |
 | `[tailcat] port` | integer | The TCP port a coordinator serves and a signer dials, 1 to 65535. Default 7345. |
 | `[tailcat] derp_map_url` | string | Where tailcat fetches its DERP map from (the servers that pass packets between two machines with no direct path; they see no plaintext). Default: tailcat's own. |
+| `[tui]` | section | The [terminal UI](./spo-tui.md#screen-lock). |
+| `[tui] idle_lock` | integer | Minutes without a key press before the screen locks, 0 to 1440. Default 15. `0` turns the idle lock off. |
+| `[tui] locked_session` | string | `stop` (default): locking ends the session and the lists. `keep`: the session goes on behind the lock. |
 | `[vault]` | section | A Vault Transit key used as an unlock factor ([how-to](../how-to/unlock-with-vault-or-kms.md)). `address`, `namespace`, `mount` and `key` are read by `workspace slot add-backend --backend vault`, which stores them in the slot. They stay the authority: the slot's copy is a claim, and every unlock, verify and restore refuses a slot whose backend differs from these before any credential is read or any call is made (SPO-Xunlock-PRE-045). |
 | `[vault] address` | string | `https://host[:port]`. No path, query or credentials. |
 | `[vault] allow_loopback_http`, `[kms] allow_loopback_http` | boolean | `true` allows plain `http` to a loopback IP address (`127.0.0.1`, `[::1]`) for that section's endpoints: a local agent or a test server. Default `false`: TLS always. A slot cannot turn it on. |

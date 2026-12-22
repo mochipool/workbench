@@ -55,8 +55,8 @@ var (
 	// after the rotation was accepted: a replayed statement lands here.
 	ErrRotationRevoked = errors.New("party: the identity the rotation replaces is already revoked")
 	// ErrRotationNodeKey: the new identity has another tailcat node key than
-	// the one it replaces; the node key is not part of what is rotated
-	// (SPO-Xparty-INV-030).
+	// the one it replaces, or has lost it. A rotation keeps a node key, and may
+	// add one to an identity that has none (SPO-Xparty-INV-030, INV-107).
 	ErrRotationNodeKey = errors.New("party: the rotation changes the tailcat node key, which a rotation keeps")
 	// ErrRotationSame: old and new are one identity.
 	ErrRotationSame = errors.New("party: a rotation to the same identity")
@@ -116,6 +116,11 @@ func SameNode(a, b *NodeKey) bool {
 	return *a == *b
 }
 
+// NodeKeeps reports whether an identity with the node key old may be replaced
+// by one with next: the same key, or a key where there was none. It is never
+// changed or removed (SPO-Xparty-INV-107).
+func NodeKeeps(old, next *NodeKey) bool { return old == nil || SameNode(old, next) }
+
 // RetiredName is the local name under which a replaced identity is kept. It
 // contains a character no enrollment name may (a local name is letters,
 // digits, '-' and '_'), so it never collides with one, and the fingerprint
@@ -168,7 +173,7 @@ func ApplyRotation(r Rotation, a RotationAcceptance, existing []Party, now time.
 			return Party{}, Party{}, fmt.Errorf("%w: %s", ErrNodeKeyInUse, q.Name)
 		}
 	}
-	if !SameNode(id.Node, old.Identity.Node) {
+	if !NodeKeeps(old.Identity.Node, id.Node) {
 		return Party{}, Party{}, ErrRotationNodeKey
 	}
 	if !ConfirmPrefix(fp, a.Confirmation) {

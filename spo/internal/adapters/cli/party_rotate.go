@@ -19,7 +19,7 @@ import (
 // ---- rotate: replace this workspace's own identity -----------------------------------
 
 const rotateWarning = `This replaces the party identity of this workspace. What happens, in one step:
-  - a new identity is made (new signing and encryption keys; the tailcat node key stays);
+  - a new identity is made (new signing and encryption keys; a tailcat node key stays);
   - the old private keys are REPLACED by the new ones in this workspace (a backup of the workspace made earlier
     still holds them): an envelope sealed to the old identity can no longer be opened here;
   - everything waiting in the outbox is dropped (it was sealed by the old identity; the command refuses while the
@@ -31,11 +31,16 @@ first four groups of the new fingerprint that you read out to them over a separa
 
 func (a *app) partyRotateCommand() *cobra.Command {
 	var label string
-	var yes, overLink bool
+	var yes, overLink, addNode bool
 	cmd := &cobra.Command{
-		Use:   "rotate [--label TEXT] [--link] [--yes]",
+		Use:   "rotate [--label TEXT] [--tailcat] [--link] [--yes]",
 		Short: "Replace this workspace's party identity and announce the new one to the enrolled parties",
 		Long: rotateWarning + `
+
+--tailcat adds the tailcat node key to an identity that was made without one (in
+offline mode, or with --tailcat=false): only with it can this device open a session
+(spo session). It is the way to add one, because the identity document is signed.
+An identity that has a node key keeps it through every rotation.
 
 With --link, the announcements are handed to every peer that is online within a minute, over the
 peer link, BEFORE the identity is replaced. That is the only time the link can carry them: a peer
@@ -71,20 +76,18 @@ peer enroll it from scratch: spo party enroll.`,
 				old := l.Identity()
 				l.Destroy()
 				w := a.d.Out
+				if addNode && old.Node != nil {
+					return errors.New("this identity has a tailcat node key already: there is nothing to add, and nothing was changed. It can open sessions (spo session) as it is")
+				}
+				if overLink && addNode {
+					return errors.New("this identity has no tailcat node key yet, so nothing can be announced over a link: leave --link out and carry the announcements by file (spo outbox export DIR). Nothing was changed")
+				}
 				fmt.Fprintf(w, "%s\n\nthis identity  %s (label %s)\n", rotateWarning, old.Fingerprint(), strconv.Quote(old.Label))
-				ok, err := a.confirm(ctx, "Replace this identity?", yes)
-				if err != nil {
-					return err
+				if addNode {
+					fmt.Fprintln(w, "The new identity ADDS a tailcat node key, so that this device can open sessions.")
 				}
-				if !ok {
-					return errors.New("not rotated: the identity is unchanged")
-				}
-				// The binding names the device that is replaced: it is dropped in the
-				// rotation's transaction (SPO-Xwalletproof-SEC-076).
-				self, err := r.self(ctx)
-				if err != nil {
-					return err
-				}
+				// the link is started before the question: a session that runs
+				// already is found before the operator answers, not after
 				var deliver func(context.Context, []ports.SealedAnnouncement) map[party.MessageID]bool
 				if overLink {
 					link, err := r.startLink(ctx, nil)
@@ -103,8 +106,30 @@ peer enroll it from scratch: spo party enroll.`,
 						return got
 					}
 				}
+				ok, err := a.confirm(ctx, "Replace this identity?", yes)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return errors.New("not rotated: the identity is unchanged")
+				}
+				// The binding names the device that is replaced: it is dropped in the
+				// rotation's transaction (SPO-Xwalletproof-SEC-076).
+				self, err := r.self(ctx)
+				if err != nil {
+					return err
+				}
+				req := ports.RotateRequest{Label: label}
+				if addNode {
+					// stored before the rotation: a key that no identity names does nothing
+					pub, err := r.nodeKey(ctx, true)
+					if err != nil {
+						return err
+					}
+					req.AddNode = &pub
+				}
 				var unbound bool
-				done, err := r.node().RotateDelivering(ctx, label, deliver, func(w ports.NamedWriter, old, _ party.Fingerprint) error {
+				done, err := r.node().RotateWith(ctx, req, deliver, func(w ports.NamedWriter, old, _ party.Fingerprint) error {
 					var err error
 					unbound, _, err = self.OnRotated(w, old)
 					return err
@@ -113,10 +138,15 @@ peer enroll it from scratch: spo party enroll.`,
 					return err
 				}
 				fmt.Fprintf(w, "Rotated.\n  old fingerprint  %s\n  new fingerprint  %s\n", done.Old, done.New)
+				if req.AddNode != nil {
+					fmt.Fprintf(w, "  tailcat node key %x (added)\n  When a peer has accepted the new identity, exchange link cards with it: spo party card export FILE --for NAME\n", req.AddNode[:])
+				}
 				if len(done.Delivered) > 0 {
 					fmt.Fprintf(w, "  announced to the device of: %s\n", strings.Join(quoteAll(done.Delivered), ", "))
 				}
-				fmt.Fprintf(w, "  announcements sealed for %d peer(s): %s\n", len(done.Announced), strings.Join(quoteAll(done.Announced), ", "))
+				if len(done.Announced) > 0 {
+					fmt.Fprintf(w, "  announcements sealed for %d peer(s): %s\n", len(done.Announced), strings.Join(quoteAll(done.Announced), ", "))
+				}
 				if done.Dropped > 0 || done.ClosedRequests > 0 || done.VoidedSlots > 0 {
 					fmt.Fprintf(w, "  dropped %d queued envelope(s), closed %d request(s) waiting for you, voided %d outstanding request(s) of your collections: they must be requested again\n",
 						done.Dropped, done.ClosedRequests, done.VoidedSlots)
@@ -140,6 +170,7 @@ peer enroll it from scratch: spo party enroll.`,
 		},
 	}
 	cmd.Flags().StringVar(&label, "label", "", "the label peers see for the new identity (default: the old label)")
+	cmd.Flags().BoolVar(&addNode, "tailcat", false, "add the tailcat node key to an identity that has none, so that this device can open sessions")
 	cmd.Flags().BoolVar(&overLink, "link", false, "first hand the announcement to the peers that are online, over the peer link")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask whether to replace the identity")
 	return cmd
@@ -238,6 +269,11 @@ device.`,
 				w := a.d.Out
 				fmt.Fprintf(w, "%s announces a new identity.\n  old fingerprint  %s\n  new label        %s (chosen by its owner; not trusted)\n  last four groups of the new fingerprint  %s\n  roles it keeps   %v\n  scope now        %s\n",
 					strconv.Quote(pr.Name), pr.Old, strconv.Quote(pr.New.Label), pr.New.Fingerprint().Tail(), pr.Roles, scopeText(pr.Scope))
+				if pr.New.Node != nil {
+					if had, err := r.byName(ctx, pr.Name); err == nil && had.Identity.Node == nil {
+						fmt.Fprintf(w, "  adds a tailcat node key: once accepted, you can exchange link cards and meet in a session\n")
+					}
+				}
 				if ev != nil {
 					printEvidence(w, view)
 				}

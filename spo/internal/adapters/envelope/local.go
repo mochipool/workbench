@@ -38,6 +38,9 @@ func (l *Local) Seal(to party.Identity, body party.Body, now, expires time.Time)
 	return Seal(l.p, to, body, now, expires, l.rand)
 }
 
+// SignCard implements ports.LocalIdentity.
+func (l *Local) SignCard(body []byte) ([64]byte, error) { return l.p.sign(party.LinkCardMessage(body)) }
+
 // Open implements ports.EnvelopeOpener.
 func (l *Local) Open(env []byte, lookup func(party.Fingerprint) (party.Party, bool), now time.Time) (ports.OpenedEnvelope, error) {
 	o, err := Open(l.p, env, lookup, now)

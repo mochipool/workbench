@@ -98,7 +98,7 @@ func TestTUIListsAndCommandsOverOneSealedStore(t *testing.T) {
 		t.Fatal(st.Err)
 	}
 	d.Press("3")
-	see(t, d, "waiting: bob has not been online yet", "1 waiting to go")
+	see(t, d, "waiting: no link card of bob yet", "1 waiting to go")
 
 	if err := d.Open("pool", "vrf", "generate"); err != nil {
 		t.Fatal(err)

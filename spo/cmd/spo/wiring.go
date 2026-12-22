@@ -265,6 +265,10 @@ func loadWith(load func(string) (config.Config, error), dir string) (cli.Workspa
 	}
 	out.Order = c.Order
 	out.SameHostOK = c.SameHostOK
+	if t := c.TUI; t != nil {
+		x := cli.TUIConfig(*t)
+		out.TUI = &x
+	}
 	if h := c.Hardware; h != nil {
 		out.Hardware = &cli.HardwareConfig{WaitSeconds: h.WaitSeconds, MinLedger: h.MinLedger, MinTrezor: h.MinTrezor, MinKeystone: h.MinKeystone}
 	}
@@ -308,6 +312,10 @@ func toConfig(c cli.WorkspaceConfig) config.Config {
 	}
 	out.Order = c.Order
 	out.SameHostOK = c.SameHostOK
+	if t := c.TUI; t != nil {
+		x := config.TUI(*t)
+		out.TUI = &x
+	}
 	if h := c.Hardware; h != nil {
 		out.Hardware = &config.Hardware{WaitSeconds: h.WaitSeconds, MinLedger: h.MinLedger, MinTrezor: h.MinTrezor, MinKeystone: h.MinKeystone}
 	}

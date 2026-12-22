@@ -57,7 +57,7 @@ func newRawPeer(t *testing.T) *rawPeer {
 
 func (p *rawPeer) dialKey(t *testing.T, to *rawPeer) ([32]byte, party.NodeKey) {
 	t.Helper()
-	k, err := deriveDial(p.node[:], to.pub)
+	k, err := deriveDial(p.node[:], to.pub, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -114,7 +114,8 @@ var stateAccessTable = func() map[string]string {
 	for class, paths := range map[string][]string{
 		StateNone: {
 			"version", "toolchain check", "help", "completion bash", "completion fish", "completion powershell", "completion zsh",
-			"tui", // each command it runs is a command of its own
+			"tui",          // each command it runs is a command of its own
+			"unlock-check", // the lock screen: it opens what it needs itself
 			"capabilities", "mode set", "provider order", "provider set",
 			"offline add", "offline add-drep", "offline attach", "offline clear", "offline extract", "offline info", "offline new",
 			"store attach", "store location", "store move", // they open what they need themselves
@@ -124,7 +125,7 @@ var stateAccessTable = func() map[string]string {
 			"workspace slot list", "workspace policy show", "workspace checkpoint-key show",
 			"address", "stake status", "pool status", "drep status", "committee status", "tx status",
 			"pool opcert counter", "pool opcert check", "pool descriptor show", "pool metadata show", "pool calidus status",
-			"asset show", "stake export-key", "poll show", "vote tally", "party list", "party events", "party hold list", "inbox", "inbox list",
+			"asset show", "stake export-key", "poll show", "vote tally", "party list", "party events", "party hold list", "inbox", "inbox list", "list", "lost",
 			"desk",
 		},
 		StateRefused: {"init", "store restore", "store convert", "workspace migrate"},
