@@ -41,7 +41,7 @@ No decision helps with these. Each needs somebody with the thing.
 | A node socket of a real `cardano-node`, confirmation depth included | [Node socket checklist](./node-socket-checklist.md) | N6 |
 | Two and three real machines: peer link, mail, holder, co-owner registration | Rows 35 to 46 of the handoff | PM1, PM14 |
 | A Mac | Run the binary; it only cross-builds and vets | issue #53 |
-| The systemd unit, and `spo-node-keys` on a TPM host | [Run as a service](../how-to/run-as-a-service.md) | PM5, E23 |
+| The systemd unit, and `spo node-keys` on a TPM host | [Run as a service](../how-to/run-as-a-service.md) | PM5, E23 |
 
 ## Still open
 

@@ -175,6 +175,7 @@ var stateAccessTable = func() map[string]string {
 			"version", "toolchain check", "help", "completion bash", "completion fish", "completion powershell", "completion zsh",
 			"tui",                                                                  // each command it runs is a command of its own
 			"tx witness show",                                                      // it reads a file, not the workspace
+			"node-keys",                                                            // it only says that the word must come first
 			"unlock-check",                                                         // the lock screen: it opens what it needs itself
 			"relay init", "relay show", "relay allow", "relay deny", "relay serve", // a directory of its own, and no workspace
 			"capabilities", "mode set", "provider order", "provider set",

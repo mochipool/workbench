@@ -48,8 +48,8 @@ const layoutAnnotation = "spo/layout-access"
 // refused (it fails closed), and a test walks the tree to see that none is missing.
 var layoutAccessTable = func() map[string]string {
 	m := map[string]string{}
-	// help and completion print text the binary carries: they use no directory
-	for _, p := range []string{"version", "toolchain check", "help", "relay init", "relay show", "relay allow", "relay deny", "relay serve", "completion bash", "completion fish", "completion powershell", "completion zsh"} {
+	// help, completion and node-keys (a refusal) print text the binary carries: they use no directory
+	for _, p := range []string{"version", "node-keys", "toolchain check", "help", "relay init", "relay show", "relay allow", "relay deny", "relay serve", "completion bash", "completion fish", "completion powershell", "completion zsh"} {
 		m[p] = LayoutExempt
 	}
 	for _, p := range []string{"store slots", "workspace slot list", "workspace policy show", "workspace checkpoint-key show"} {

@@ -449,3 +449,4 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Xrelay", "Cke
 # and ExportPoolInfo. Each id below is not ported as a behaviour, for the reason given.
 "SPO-12a-IN-001" = "the external tool `token-metadata-creator` and its `cardanometa` path setting are not ported: the registry entry is built and signed natively (domain/tokenmeta, signed through ports.RegistrySigner, ADR 0007), so no tool is searched for"
 "SPO-0x-OUT-013" = "true by construction, not tested: the use case holds no submitter port, so no certificate is submitted; they are inputs for the registration use cases"
+"SPO-Xcustody-SEC-623" = "a statement of what one binary does not protect against (ADR 0011, amendment One binary); the rules that remain are tested as INV-007, INV-620, INV-621 and SEC-622"
