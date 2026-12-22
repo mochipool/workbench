@@ -265,7 +265,7 @@ func (a *app) withEnv(cmd *cobra.Command, spec envSpec, fn func(ctx context.Cont
 	}
 
 	if spec.local {
-		return fn(ctx, &session{}, probe, o)
+		return fn(withTokenSource(ctx, probe), &session{}, probe, o)
 	}
 	s, err := a.open(ctx)
 	if err != nil {
@@ -331,7 +331,7 @@ func (a *app) withEnv(cmd *cobra.Command, spec envSpec, fn func(ctx context.Cont
 	}
 	a.settleHooks(rec, s, env)
 	before := a.pendingIDs(ctx, s, notWaiting != "")
-	if err := fn(ctx, s, env, o); err != nil {
+	if err := fn(withTokenSource(ctx, env), s, env, o); err != nil {
 		return err
 	}
 	if notWaiting != "" {

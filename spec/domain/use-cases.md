@@ -85,6 +85,7 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | `CheckOperationalCertificate` | [`04e`](../upstream/scripts/04e_checkNodeOpCert.md) | 27 |
 | `CheckPoolOnChain` | [`05e`](../upstream/scripts/05e_checkPoolOnChain.md) | 9 |
 | `ClearPoolWitnessCollection` | [`05d`](../upstream/scripts/05d_poolWitness.md) | 47 |
+| `DescribeTokens` | [`Xtokens`](../extensions/Xtokens.md) | 5 |
 | `GenerateAction` | [`Xanchor`](../extensions/Xanchor.md) | 10 |
 | `GenerateBlsKey` | [`04f`](../upstream/scripts/04f_genBLSKeys.md) | 16 |
 | `GenerateCalidusKey` | [`15`](../upstream/scripts/15_calidusPoolKey.md) | 42 |
@@ -244,4 +245,4 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | [`25a_genAction`](../upstream/scripts/25a_genAction.md) | Generate a governance action file | governance | 75 | draft |
 | [`25b_regAction`](../upstream/scripts/25b_regAction.md) | Submit governance actions | governance, transaction-construction | 71 | draft |
 
-Totals: 85 specs, 3387 requirements, 103 use cases.
+Totals: 86 specs, 3392 requirements, 104 use cases.
