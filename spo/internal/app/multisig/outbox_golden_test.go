@@ -235,7 +235,7 @@ func goldenRun(t *testing.T, record []byte, at int64) *grun {
 			t.Fatal(err)
 		}
 	}
-	for _, err := range []error{reg.Save(st, g), st.Put(localDocRef, []byte{gMe}), writeJSON(st, coordRef, coord), writeJSON(st, signerRef, signer), appmail.SaveHoldBook(st, book)} {
+	for _, err := range []error{reg.Save(st, g), st.Put(ports.NamedRef{Name: "local", Kind: ports.PartyIdentity}, []byte{gMe}), writeJSON(st, coordRef, coord), writeJSON(st, signerRef, signer), appmail.SaveHoldBook(st, book)} {
 		if err != nil {
 			t.Fatal(err)
 		}

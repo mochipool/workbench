@@ -132,12 +132,12 @@ func (n Service) holdGrant(self party.Fingerprint, ps []party.Party, q Request) 
 // tell the parties concerned with the next mail to them.
 //
 // spec: SPO-Xmail-IF-040, SPO-Xmail-SEC-006
-func (n Service) GrantHold(ctx context.Context, qs ...HoldRequest) error {
+func (n Service) GrantHold(ctx context.Context, qs ...Request) error {
 	return n.changeHold(ctx, qs, false)
 }
 
 // EndHold takes grants back. What this device held under them is deleted.
-func (n Service) EndHold(ctx context.Context, qs ...HoldRequest) error {
+func (n Service) EndHold(ctx context.Context, qs ...Request) error {
 	return n.changeHold(ctx, qs, true)
 }
 
