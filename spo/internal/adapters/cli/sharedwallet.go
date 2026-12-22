@@ -85,6 +85,7 @@ func (a *app) printShared(ctx context.Context, s *session, name string, w shared
 	} else {
 		fmt.Fprintln(a.d.Out, "  stake    none: what it holds is delegated to nobody")
 	}
+	fmt.Fprintf(a.d.Out, "  script   %x\n", w.ScriptHash())
 	for _, m := range w.Members {
 		where := ""
 		for _, h := range here {

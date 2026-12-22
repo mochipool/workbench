@@ -395,7 +395,7 @@ other key signs by witness file only.
 
 A member signs over a session when its own workspace has the same shared wallet
 (spo wallet shared new) and it lets you ask for a payment key: on its computer,
-spo party scope YOU --key-role payment --unscoped.`,
+spo party scope YOU --key-role payment --shared-wallet THEIR-NAME-OF-IT.`,
 		Args: cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.collected(cmd, &f, []Need{CapGenesis, CapTip}, func(ctx context.Context, r *partyRun, c multisig.Coordinator) error {

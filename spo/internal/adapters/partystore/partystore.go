@@ -90,6 +90,8 @@ type scopeJSON struct {
 	KeyRoles []string `json:"key_roles"`
 	Pools    []string `json:"pools"`
 	Unscoped bool     `json:"unscoped"`
+	// Wallets are script hashes, in hexadecimal.
+	Wallets []string `json:"shared_wallets,omitempty"`
 }
 
 func toJSON(p party.Party) partyJSON {
@@ -105,6 +107,9 @@ func toJSON(p party.Party) partyJSON {
 	sc := &scopeJSON{Pools: p.Scope.Pools, Unscoped: p.Scope.Unscoped}
 	for _, r := range p.Scope.KeyRoles {
 		sc.KeyRoles = append(sc.KeyRoles, string(r))
+	}
+	for _, w := range p.Scope.Wallets {
+		sc.Wallets = append(sc.Wallets, hex.EncodeToString(w[:]))
 	}
 	j.Scope = sc
 	if r := p.Proof; r != nil {
@@ -203,6 +208,13 @@ func fromJSON(j partyJSON) (party.Party, error) {
 		p.Scope = party.Scope{Pools: j.Scope.Pools, Unscoped: j.Scope.Unscoped}
 		for _, r := range j.Scope.KeyRoles {
 			p.Scope.KeyRoles = append(p.Scope.KeyRoles, custody.Role(r))
+		}
+		for _, w := range j.Scope.Wallets {
+			var h [28]byte
+			if err := unhex(h[:], w); err != nil {
+				return party.Party{}, err
+			}
+			p.Scope.Wallets = append(p.Scope.Wallets, h)
 		}
 	}
 	if p.State != party.StateActive && p.State != party.StateRevoked {

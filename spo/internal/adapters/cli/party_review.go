@@ -191,6 +191,10 @@ func printReviewSections(w io.Writer, rv multisig.Review, full bool) (folded int
 	fmt.Fprintln(w)
 
 	sp := party.ScopePartsOf(rv.Role, rv.View)
+	if fl.Shared != nil {
+		// it needs that wallet in the scope, and nothing unscoped (SPO-Xparty-SEC-866)
+		sp.Unscoped = nil
+	}
 	fmt.Fprintf(w, "What the coordinator's scope covers for this request\n  pools named      %s\n", clip(listOrNone(sp.Pools), full))
 	fmt.Fprintf(w, "  parts naming no pool (need an unscoped coordinator)  %s\n\n", clip(listOrNone(sp.Unscoped), full))
 
@@ -768,6 +772,11 @@ func (a *app) reviewAndApprove(ctx context.Context, r *partyRun, sg multisig.Sig
 	}
 	ap, err := rv.Approval()
 	if err != nil {
+		return err
+	}
+	// The shared wallets are read again: one that was changed or removed while the
+	// operator read voids the approval (SPO-Xparty-SEC-604).
+	if sg.Shared, err = r.sharedWallets(ctx, sg.NetworkMagic); err != nil {
 		return err
 	}
 	if _, err := sg.Approve(ctx, ap); err != nil {

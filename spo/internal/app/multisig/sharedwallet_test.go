@@ -56,7 +56,6 @@ func newClub(t *testing.T) *club {
 		m := partyrig.New(t, n, clock, ch)
 		c.member[n], c.key[n] = m, m.AddKey(custody.RolePayment, n)
 		c.C.Enroll(m, n, []party.Role{party.RoleSigner}, nil)
-		m.EnrollScoped(c.C, "coord", []party.Role{party.RoleCoordinator}, party.Scope{KeyRoles: []custody.Role{custody.RolePayment}, Unscoped: true})
 		var vk []byte
 		if err := m.Store.View(ctx, func(r ports.NamedReader) (err error) {
 			vk, err = r.Get(ports.NamedRef{Name: n, Kind: ports.AddrVKey})
@@ -84,6 +83,7 @@ func newClub(t *testing.T) *club {
 		own.Members = append(own.Members, [28]byte(m.Hash()))
 	}
 	for _, m := range c.member {
+		m.EnrollScoped(c.C, "coord", []party.Role{party.RoleCoordinator}, party.Scope{KeyRoles: []custody.Role{custody.RolePayment}, Wallets: [][28]byte{own.Script}})
 		m.Shared, m.Resolver = []party.SharedWallet{own}, oneAddress(addr)
 	}
 	c.in = txflow.Collecting{TTL: 1500, Needed: 2, Summary: ports.TxSummary{Kind: "payment"}, Queued: ports.QueuedTx{Type: "Transaction", FromName: "club"}}

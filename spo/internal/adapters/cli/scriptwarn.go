@@ -90,8 +90,8 @@ func (r *partyRun) sharedWallets(ctx context.Context, magic uint32) ([]party.Sha
 }
 
 // sharedAlerts says what a request does with the money of a shared wallet: what is
-// spent of it, where each output goes, and what of the signer's own goes along. All of
-// it is worked out from the signer's own chain view and its own copy of the wallet.
+// spent of it and where each output goes. All of it is worked out from the signer's own
+// chain view and its own copy of the wallet.
 //
 // spec: SPO-Xparty-SEC-604
 func (f alertFacts) sharedAlerts() []alert {
@@ -109,9 +109,6 @@ func (f alertFacts) sharedAlerts() []alert {
 			q, dir = -q, "arrive in"
 		}
 		add("", "%d of %x.%x %s the shared wallet %s", q, a.Policy[:], a.Name, dir, name)
-	}
-	if n := len(f.flow.OwnInputs); n > 0 {
-		add("ALSO spends money of your own", "it ALSO spends %d output(s) of YOUR OWN wallet, worth %s: your one signature gives them away too", n, adaText(f.flow.OwnInputLovelace))
 	}
 	for i, o := range f.view.Outputs {
 		fo := f.flow.Outputs[i]

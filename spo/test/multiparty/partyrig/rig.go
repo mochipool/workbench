@@ -341,7 +341,7 @@ func (w *Workspace) EnrollScoped(other *Workspace, name string, roles []party.Ro
 		w.T.Fatal(err)
 	}
 	p, err := uc.Run(ctx, parties.EnrollRequest{Document: doc.Document, Name: name, Roles: roles, KeyRoles: scope.KeyRoles, Pools: scope.Pools,
-		Unscoped: scope.Unscoped, Confirmation: doc.Fingerprint.String()[:19]})
+		Unscoped: scope.Unscoped, Wallets: scope.Wallets, Confirmation: doc.Fingerprint.String()[:19]})
 	if err != nil {
 		w.T.Fatal(err)
 	}

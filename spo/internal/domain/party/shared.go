@@ -51,28 +51,35 @@ func AddressScript(addr string) (h [28]byte, ok bool) {
 
 // sharedWallet is the wallet of this signer whose money an input is, when the key asked
 // for may sign for it: a payment key of a member. nil for every other script, and for
-// every other key role, whose witness has nothing to do with a payment.
+// every other key role, whose witness has nothing to do with a payment. The address is
+// compared whole: a wallet with a stake part and one without have the same script.
 func (f FlowFacts) sharedWallet(r ResolvedInput) *SharedWallet {
-	if f.Role != custody.RolePayment || r.ScriptHash == nil {
+	if f.Role != custody.RolePayment || !r.Script {
 		return nil
 	}
 	for i, w := range f.Shared {
-		if w.Script == *r.ScriptHash && slices.Contains(w.Members, f.Key) {
+		if w.Address == r.Address && slices.Contains(w.Members, f.Key) {
 			return &f.Shared[i]
 		}
 	}
 	return nil
 }
 
+// isSharedAddress reports the address of one of this signer's own shared wallets.
+func (f FlowFacts) isSharedAddress(a string) bool {
+	return slices.ContainsFunc(f.Shared, func(w SharedWallet) bool { return w.Address == a })
+}
+
 // onlyAPayment lists what a body that spends a shared wallet has beside a payment. A
 // member's one signature authorises everything in the body that names the key or a
 // script with the key in it, so over the party protocol such a body is a payment and
-// nothing else: no foreign money that would make another's transaction of it, and no
+// nothing else: no foreign money that would make another's transaction of it, no money
+// of the member's own (that is signed for by file, and no wallet needs it), and no
 // certificate, withdrawal, vote, mint (whose policy the key could be in), governance
 // action, Plutus script or gift to the treasury.
 //
 // spec: SPO-Xparty-SEC-604
-func onlyAPayment(v TxView, foreign int) []string {
+func onlyAPayment(v TxView, foreign, own int) []string {
 	var out []string
 	add := func(n int, what string) {
 		if n > 0 {
@@ -80,6 +87,7 @@ func onlyAPayment(v TxView, foreign int) []string {
 		}
 	}
 	add(foreign, "input(s) that are neither the wallet's nor yours")
+	add(own, "input(s) of your own money")
 	add(len(v.Certificates), "certificate(s)")
 	add(len(v.Withdrawals), "withdrawal(s)")
 	add(len(v.Votes), "vote(s)")

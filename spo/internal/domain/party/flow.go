@@ -233,10 +233,10 @@ type ResolvedInput struct {
 	Own bool
 	// Script: the payment credential of the address is a script.
 	Script bool
-	// ScriptHash is the script, nil when it could not be read for certain.
-	ScriptHash *[28]byte
-	Lovelace   uint64
-	Assets     []ViewAsset
+	// Address is where the output is.
+	Address  string
+	Lovelace uint64
+	Assets   []ViewAsset
 }
 
 // FlowFacts is what the signer knows on its own side.
@@ -402,7 +402,7 @@ func BuildFlow(v TxView, f FlowFacts) (Flow, error) {
 			}
 			if r.Script {
 				w := f.sharedWallet(r)
-				if w == nil || (fl.Shared != nil && fl.Shared.Script != w.Script) {
+				if w == nil || (fl.Shared != nil && fl.Shared.Address != w.Address) {
 					fl.ScriptInputs++
 					continue
 				}
@@ -436,7 +436,7 @@ func BuildFlow(v TxView, f FlowFacts) (Flow, error) {
 		}
 		fl.PaymentWitnessElsewhere = f.Role != custody.RolePayment && len(fl.OwnInputs) > 0
 		if fl.Shared != nil {
-			fl.ScriptParts = append(fl.ScriptParts, onlyAPayment(v, fl.ForeignInputs)...)
+			fl.ScriptParts = append(fl.ScriptParts, onlyAPayment(v, fl.ForeignInputs, len(fl.OwnInputs))...)
 		}
 	}
 	for _, o := range v.Outputs {
@@ -446,7 +446,7 @@ func BuildFlow(v TxView, f FlowFacts) (Flow, error) {
 		}
 		if fl.Shared != nil {
 			fo.Back = o.Address == fl.Shared.Address
-			if h, ok := AddressScript(o.Address); ok && !fo.Back && h == fl.Shared.Script {
+			if h, ok := AddressScript(o.Address); ok && !fo.Back && h == fl.Shared.Script && !f.isSharedAddress(o.Address) {
 				fo.Note = "the script of your shared wallet, but a stake part that is not the wallet's: its rewards and delegation belong to someone else"
 			}
 		}

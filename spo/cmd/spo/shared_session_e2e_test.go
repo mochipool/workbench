@@ -38,8 +38,8 @@ func TestJourneySharedWalletOverASession(t *testing.T) {
 		addr = m[1]
 	}
 	alice, bob, carol := ps[0], ps[1], ps[2]
-	meet(alice, bob, "--role", "coordinator", "--key-role", "payment", "--unscoped")
-	meet(alice, carol, "--role", "coordinator", "--key-role", "payment", "--unscoped")
+	meet(alice, bob, "--role", "coordinator", "--key-role", "payment", "--shared-wallet", "ours")
+	meet(alice, carol, "--role", "coordinator", "--key-role", "payment", "--shared-wallet", "club")
 	k.funded = addr
 	dest, _ := alice.wallet("shop")
 

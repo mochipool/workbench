@@ -55,7 +55,13 @@ func newShared(t *testing.T) *sharedFixture {
 		*x.at = chain.Utxo{TxID: chain.TxID{0x60, byte(i)}, Lovelace: 100_000_000}
 		f.utxos.put(x.to, *x.at)
 	}
+	f.grant(true, one, two)
 	return f
+}
+
+// grant sets what the coordinator may ask of bob.
+func (f *sharedFixture) grant(unscoped bool, wallets ...[28]byte) {
+	f.B.SetScope("coordinator", party.Scope{KeyRoles: []custody.Role{custody.RolePayment, custody.RoleStake}, Unscoped: unscoped, Wallets: wallets})
 }
 
 // spend is a payment out of the inputs: 30 ada to a stranger, the rest to back.
@@ -130,6 +136,7 @@ func TestAttackMoreThanAPaymentOfTheSharedWallet(t *testing.T) {
 		"a script that he does not have":       {in: func(f *sharedFixture) []chain.Utxo { return []chain.Utxo{f.inStrange} }},
 		"beside a script that he has not":      {in: func(f *sharedFixture) []chain.Utxo { return []chain.Utxo{f.in, f.inStrange} }},
 		"two of his shared wallets at once":    {in: func(f *sharedFixture) []chain.Utxo { return []chain.Utxo{f.in, f.in2} }},
+		"beside money of his own":              {in: func(f *sharedFixture) []chain.Utxo { return []chain.Utxo{f.in, f.own} }},
 		"beside the money of a stranger":       {in: func(f *sharedFixture) []chain.Utxo { return []chain.Utxo{f.in, foreign} }},
 		"with a withdrawal of his own rewards": {edit: func(f *sharedFixture) func(*txbuild.BodySpec) { return rewards(f, false) }},
 		"with the rewards of the wallet": {in: func(f *sharedFixture) []chain.Utxo { return []chain.Utxo{f.in2} },
@@ -172,8 +179,8 @@ func TestAPaymentOfASharedWalletMintsNothing(t *testing.T) {
 	in := party.ViewInput{TxID: [32]byte{1}}
 	h := [28]byte{0x51}
 	facts := party.FlowFacts{Role: custody.RolePayment, Key: [28]byte{9}, Checked: true,
-		Shared: []party.SharedWallet{{Name: "ours", Script: h, Required: 1, Members: [][28]byte{{9}}}},
-		Inputs: map[party.ViewInput]party.ResolvedInput{in: {Script: true, ScriptHash: &h, Lovelace: 5}}}
+		Shared: []party.SharedWallet{{Name: "ours", Address: "a", Script: h, Required: 1, Members: [][28]byte{{9}}}},
+		Inputs: map[party.ViewInput]party.ResolvedInput{in: {Script: true, Address: "a", Lovelace: 5}}}
 	one, hash := uint64(1), [32]byte{1}
 	for name, v := range map[string]party.TxView{
 		"nothing":     {},
@@ -213,19 +220,15 @@ func TestAttackPaymentOfOnesOwnMoneyOverASession(t *testing.T) {
 	f.accepted(f.send(f.signer(), f.request(body, custody.RolePayment, f.payHash), ports.ViaFile))
 }
 
-// The member's own money beside the wallet's is his to give, and he is told; an
-// address with the wallet's script and another's stake part is not the wallet.
+// An address with the wallet's script and another's stake part is not the wallet.
 //
 // spec: SPO-Xparty-SEC-604
-func TestWhatGoesAlongWithTheSharedWalletIsShown(t *testing.T) {
+func TestAHalfOwnAddressIsNotTheSharedWallet(t *testing.T) {
 	f := newShared(t)
 	half := walletAddr(t, 0x10, [28]byte{0x51}, [28]byte(f.bobHash)) // script payment part, a key's stake part
-	h, _ := f.ask(f.spend(half, nil, f.in, f.own))
+	h, _ := f.ask(f.spend(half, nil, f.in))
 	f.accepted(h)
 	fl := f.review().Flow
-	if len(fl.OwnInputs) != 1 || fl.NetLovelace != 50_000_000 {
-		t.Errorf("his own money: %+v", fl)
-	}
 	if fl.Shared.BackLovelace != 0 || fl.Shared.NetLovelace != 100_000_000 || fl.Outputs[1].Back || !strings.Contains(fl.Outputs[1].Note, "stake part that is not the wallet's") {
 		t.Errorf("a half-own address: %+v %+v", fl.Shared, fl.Outputs[1])
 	}
@@ -292,3 +295,83 @@ func TestAttackReplayOfAnApprovalOnAnotherBody(t *testing.T) {
 }
 
 func first(h multisig.Handled, _ []byte) multisig.Handled { return h }
+
+// Two wallets of the same members, one with a stake part, have one script and two
+// addresses. The member reads which of them pays, and that money which goes to the
+// other leaves this one; money at an address that is neither is not a wallet's.
+//
+// spec: SPO-Xparty-SEC-604
+func TestTwoWalletsOfOneScriptAreNotConfused(t *testing.T) {
+	f := newShared(t)
+	one := [28]byte{0x51}
+	staked := walletAddr(t, 0x30, one, one)
+	w := f.B.Shared[0]
+	w.Name, w.Address = "staked", string(staked)
+	f.B.Shared = append(f.B.Shared, w)
+	in := chain.Utxo{TxID: chain.TxID{0x61}, Lovelace: 100_000_000}
+	f.utxos.put(staked, in)
+	h, _ := f.ask(f.spend(f.addr, nil, in))
+	f.accepted(h)
+	fl := f.review().Flow
+	if s := fl.Shared; s.Name != "staked" || s.Address != string(staked) || s.BackLovelace != 0 || s.NetLovelace != 100_000_000 || fl.Outputs[1].Back || fl.Outputs[1].Note != "" {
+		t.Errorf("%+v %+v", s, fl.Outputs[1])
+	}
+	f = newShared(t)
+	f.utxos.put(walletAddr(t, 0x10, one, [28]byte(f.bobHash)), in)
+	h, raw := f.ask(f.spend(f.addr, nil, in))
+	f.silentRefusal(h, party.RefuseScriptInput, raw)
+}
+
+// The holder names the wallets that a coordinator may ask for. Unscoped does not stand
+// for them, one wallet does not stand for another, and the grant gives nothing over the
+// other keys.
+//
+// spec: SPO-Xparty-SEC-866, SPO-Xparty-INV-010
+func TestAttackPaymentOfAWalletThatWasNotGranted(t *testing.T) {
+	one := [28]byte{0x51}
+	f := newShared(t)
+	f.grant(true) // everything but a wallet
+	h, raw := f.ask(f.spend(f.addr, nil, f.in))
+	f.silentRefusal(h, party.RefuseOutOfScope, raw)
+
+	f = newShared(t)
+	f.grant(false, one)
+	h, raw = f.ask(f.spend(f.addr2, nil, f.in2)) // the wallet he shares with others
+	f.silentRefusal(h, party.RefuseOutOfScope, raw)
+	req := f.request(f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{f.own}, Outputs: []txbuild.Output{{Address: f.payAddr, Lovelace: 49_800_005}},
+		Withdrawals: []txbuild.Withdrawal{{Reward: f.rewards, Credential: stake.KeyHash(f.bobHash), Amount: 5}}}), custody.RoleStake, f.bobHash)
+	f.silentRefusal(f.send(f.signer(), req, ports.ViaNetwork), party.RefuseOutOfScope, req.TxBody)
+
+	h, _ = f.ask(f.spend(f.addr, nil, f.in))
+	f.accepted(h)
+	a, err := f.review().Approval()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.grant(true, [28]byte{0x52}) // taken back while he reads
+	if _, err := f.signer().Approve(ctx, a); !errors.Is(err, multisig.ErrReviewStale) {
+		t.Errorf("approved: %v", err)
+	}
+}
+
+// Which wallet it is can be known only later, when the provider answers. The grant is
+// held against it then.
+//
+// spec: SPO-Xparty-SEC-866, SPO-Xparty-INV-201
+func TestAttackAWalletThatWasNotGrantedIsRefusedWhenItIsKnown(t *testing.T) {
+	f := newShared(t)
+	f.grant(false, [28]byte{0x51})
+	late := chain.Utxo{TxID: chain.TxID{0x78}, Lovelace: 100_000_000}
+	if h, _ := f.ask(f.spend(f.addr2, nil, late)); h.Effect != "stored-unchecked" {
+		t.Fatalf("%+v", h)
+	}
+	f.utxos.put(f.addr2, late)
+	got, err := f.signer().Recheck(ctx)
+	if err != nil || len(got.Ready) != 0 || len(got.Refused) != 1 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	f = newShared(t)
+	f.grant(true)
+	h, raw := f.ask(f.spend(f.addr, nil, late))
+	f.refusal(h, party.RefuseOutOfScope, raw) // no wallet at all: not even kept; what is sent is the notice that every request gets
+}

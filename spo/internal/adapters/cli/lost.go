@@ -287,6 +287,9 @@ func printLostPeer(w io.Writer, f lostFacts, p party.Party, sent, waiting int) {
 		for _, id := range p.Scope.Pools {
 			enroll += " --pool " + safePlain(id)
 		}
+		for _, h := range p.Scope.Wallets {
+			enroll += fmt.Sprintf(" --shared-wallet %x", h)
+		}
 		if p.Scope.Unscoped {
 			enroll += " --unscoped"
 		}
