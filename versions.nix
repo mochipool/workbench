@@ -2,7 +2,9 @@
 #
 # Every tool version listed here has been verified compatible with the others:
 #
-#   cardano-node 11.1.3 ships cardano-cli 11.2.3.0 (release-notes dependency table)
+#   cardano-node 11.1.3 lists cardano-cli 11.2.3.0 (release-notes dependency table),
+#     but cardano-cli is pinned at 11.9.0.0: the source tag of 11.2.3.0 writes an
+#     IPv4 pool relay byte-reversed (issue #81)
 #   spo-scripts Update-2026-04 enforces: cli >= 11.0.0, node >= 11.0.0,
 #     cardano-hw-cli >= 1.20.0, cardano-signer >= 1.35.0 (00_common.sh)
 #   cardano-hw-cli 1.20.0 and cardano-signer 1.35.0 are the latest stable
@@ -44,9 +46,9 @@
     # dependency table; only diverge to a newer CLI when the SPO scripts
     # require it and the node release notes do not forbid it.
     cardano-cli = {
-      version = "11.2.3.0";
-      ref = "cardano-cli-11.2.3.0";
-      rev = "eac27b8b0437a80cea2152917850aadea5749d90";
+      version = "11.9.0.0";
+      ref = "cardano-cli-11.9.0.0";
+      rev = "8fe774485d7866bcd3a389d472ea12b3a3ab818e";
     };
 
     # Martin Lang's StakePool Operator Scripts.

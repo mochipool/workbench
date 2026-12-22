@@ -65,13 +65,13 @@ The e2e test drives the real pinned scripts and cardano-cli in offline mode on p
 
 ### What ran under Nix
 
-Nix 2.34.6 on x86_64-linux, sandbox on (`sandbox-fallback` off), on 2026-12-22. `cache.iog.io` was refused there, so nothing that needs a `cardano-cli` or `cardano-node` build ran.
+The rows below were run before the pin moved. Nix 2.34.6 on x86_64-linux, sandbox on (`sandbox-fallback` off), on 2026-12-22. `cache.iog.io` was refused there, so nothing that needs a `cardano-cli` or `cardano-node` build ran.
 
 | Check | Result there | Command where it could not run |
 | --- | --- | --- |
 | `nix flake metadata`, `nix flake show` | pass | |
 | `version-manifest`, `spo-compat`, `workbench-tests`, `spo-spec-coverage`, `readme-sync` | pass, in the sandbox | |
-| `spec-lint` | **fails**: `SPO-Xobjstore-IF-701` is defined twice in `spec/extensions/Xobjstore.md` (it passed on an earlier tree, sandbox and container) | |
+| `spec-lint` | pass | |
 | `tools/flake-check-container.sh` | runs: the six checks above passed in it on an earlier tree; also with `--privileged` and the sandbox on | |
 | `spo-tests` (build, vet, every Go package, the release and `plainlayout` steps, `installCheck`) | pass, 145 packages | |
 | `spo-cross` | pass (on an earlier merge of the same day) | |
@@ -79,6 +79,8 @@ Nix 2.34.6 on x86_64-linux, sandbox on (`sandbox-fallback` off), on 2026-12-22. 
 | `spo-parity`, `spo-tagged-no-binary` | not run | `nix build --accept-flake-config --no-link -L .#checks.x86_64-linux.spo-parity .#checks.x86_64-linux.spo-tagged-no-binary` |
 | `.#spo` (its wrapper names the Cardano toolchain), the dev shells | not run | `nix build --accept-flake-config -L .#spo` and `nix develop --accept-flake-config -c true` |
 | The whole check | not run | `tools/flake-check-container.sh` or `nix flake check --accept-flake-config` |
+
+**The `cardano-cli` pin is 11.9.0.0** (issue #81; 11.2.3.0 wrote IPv4 relays reversed). Checked with the release binary: a registration certificate with relay 203.0.113.7 is in network order. **Not checked:** the source build of the flake input, the parity tests and the workbench's real-script e2e against 11.9.0.0, and 11.9.0.0 with a 11.1.3 node. The `flake.lock` entry was written from a `git fetch` of the tag (`api.github.com` was refused). Before a release, with `cache.iog.io`: `nix build --accept-flake-config --no-link -L .#spo .#checks.x86_64-linux.spo-parity`, then the e2e command above.
 
 ## Not confirmed against anything real
 

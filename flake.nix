@@ -31,7 +31,7 @@
     };
     # CLI is kept in its own repo and updates async from cardano-node
     cardano-cli = {
-      url = "github:IntersectMBO/cardano-cli?ref=cardano-cli-11.2.3.0";
+      url = "github:IntersectMBO/cardano-cli?ref=cardano-cli-11.9.0.0";
       flake = true;
     };
     # StakePool Operator Scripts (plain source tree, not a flake)

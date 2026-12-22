@@ -71,7 +71,7 @@ Pinned versions and the minimum/maximum versions the SPO scripts (`Update-2026-0
 | Tool | Pinned | Required min | Required max |
 | --- | --- | --- | --- |
 | cardano-node | 11.1.3 | ≥ 11.0.0 | — |
-| cardano-cli | 11.2.3.0 | ≥ 11.0.0 | — |
+| cardano-cli | 11.9.0.0 | ≥ 11.0.0 | — |
 | cardano-hw-cli | 1.20.0 | ≥ 1.20.0 | — |
 | cardano-signer | 1.35.0 | ≥ 1.35.0 | — |
 
