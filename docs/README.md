@@ -59,6 +59,7 @@ Operator workflows:
 * [Update pool parameters](./how-to/update-pool-parameters.md)
 * [Import pools and wallets kept in separate folders](./how-to/import-multi-folder-layout.md)
 * [Send ADA](./how-to/send-ada.md)
+* [Vote on governance actions](./how-to/vote-on-governance-actions.md)
 * [Resume an interrupted run](./how-to/resume-an-interrupted-run.md)
 
 ## Reference

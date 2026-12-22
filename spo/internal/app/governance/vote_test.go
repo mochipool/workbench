@@ -234,7 +234,7 @@ func TestGenerateVoteDescriptionAndAnchorPolicy(t *testing.T) {
 	if err != nil || res.Files[0].Description != "" || len(res.Decisions) == 0 {
 		t.Fatalf("acknowledged: %+v %v", res, err)
 	}
-	v := &fakeVerifier{v: ports.AnchorVerdict{StructureOK: true, Title: `Fund "X" <now> ✓`}}
+	v := &fakeVerifier{v: ports.AnchorVerdict{Status: ports.AnchorVerified, Title: `Fund "X" <now> ✓`}}
 	uc := mk(v, false)
 	ch := &scripted{answers: []Choice{{Decision: governance.Yes}}}
 	uc.Chooser = ch
@@ -366,12 +366,12 @@ func TestGenerateVoteAnchor(t *testing.T) {
 	r := newRig(t)
 	doc := []byte(`{"body":{"comment":"c"}}`)
 	f := &fakeFetcher{docs: map[string][]byte{"https://x.org/v.json": doc}}
-	v := &fakeVerifier{v: ports.AnchorVerdict{StructureOK: true}}
+	v := &fakeVerifier{v: ports.AnchorVerdict{Status: ports.AnchorVerified}}
 	acts := []governance.ActionState{actionState(1, governance.InfoAction, 600)}
 	uc, _ := r.generateVote(acts, &scripted{answers: []Choice{{Decision: governance.Yes}}})
 	uc.Anchors, uc.Verifier = AnchorSource{Fetcher: f}, v
 	res, err := uc.Run(context.Background(), GenerateVoteRequest{Voter: "d", Action: "all", URL: "https://x.org/v.json", Hash: strings.Repeat("11", 32)})
-	if err != nil || res.Files[0].Vote.Anchor.Hash != governance.HashDocument(doc) || len(res.Decisions) != 1 || len(v.got) != 1 || v.got[0] != ports.AnchorCIP100 {
+	if err != nil || res.Files[0].Vote.Anchor.Hash != governance.HashDocument(doc) || len(res.Decisions) != 1 || len(v.got) != 1 || len(res.Anchor) == 0 {
 		t.Fatalf("anchor: %+v %v verifier=%v", res, err, v.got)
 	}
 	uc, _ = r.generateVote(acts, &scripted{answers: []Choice{{Decision: governance.Yes}}})

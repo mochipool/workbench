@@ -207,37 +207,47 @@ type EpochReader interface {
 
 // ---- anchor documents ----------------------------------------------------------------
 
-// AnchorDocKind is which CIP the anchor document follows.
-type AnchorDocKind string
+// AnchorStatus is what the check of an anchor document says.
+type AnchorStatus int
 
-// Anchor document kinds.
+// Statuses. The zero value is "not verified".
 const (
-	AnchorCIP100 AnchorDocKind = "CIP-100" // governance metadata (vote, DRep, action)
-	AnchorCIP108 AnchorDocKind = "CIP-108" // governance action
-	AnchorCIP119 AnchorDocKind = "CIP-119" // DRep
+	// AnchorNotVerified: a signature does not verify, a part of the body is not
+	// signed, or the document could not be read. Nothing in it is anyone's word.
+	AnchorNotVerified AnchorStatus = iota
+	// AnchorUnsigned: the document names no author.
+	AnchorUnsigned
+	// AnchorVerified: every author's signature verifies and covers the whole body.
+	AnchorVerified
 )
 
 // AnchorVerdict is what the check of a document says. It is a projection for
-// the operator: no tally and no transaction depends on it.
+// the operator: no tally depends on it. Every text in it is from the document,
+// which anybody can have written.
 type AnchorVerdict struct {
-	StructureOK bool
-	Message     string
-	Authors     []AnchorAuthor
-	Title       string // body.title, set only when the document verified
+	Status AnchorStatus
+	Reason string // why it is not verified; empty when it is
+	// Authors are the entries of the document, in its order.
+	Authors []AnchorAuthor
+	// NotCovered are the parts of the body that no signature covers.
+	NotCovered []string
+	Title      string // body.title, set only when the document verified
 }
 
-// AnchorAuthor is one author signature of a CIP-100 document.
+// AnchorAuthor is one author entry of a document.
 type AnchorAuthor struct {
-	Name  string
-	Valid bool
+	// Name is what the document says. No signature covers it.
+	Name      string
+	Key       string // the Ed25519 public key in hex; empty when there is none
+	Algorithm string
+	Valid     bool
+	Reason    string // why the signature does not verify
 }
 
-// AnchorVerifier checks a CIP-100/108/119 anchor document (structure and
-// author signatures). No Go library does that: cardano-signer stays the
-// adapter (`verify --cip100`). No adapter that shells out is written here, so
-// a use case that upstream gates on it takes the verifier as an optional
+// AnchorVerifier checks the author signatures of a CIP-100 document and of the
+// CIPs that extend it. It contacts nothing. A use case takes it as an optional
 // dependency and refuses without one unless the operator acknowledges the
-// unverified anchor (governance.AnchorUnverifiedAcknowledged).
+// unverified anchor (AnchorUnverifiedAcknowledged).
 type AnchorVerifier interface {
-	VerifyAnchor(ctx context.Context, kind AnchorDocKind, doc []byte) (AnchorVerdict, error)
+	VerifyAnchor(doc []byte) AnchorVerdict
 }
