@@ -107,12 +107,6 @@ func TestAnchorWords(t *testing.T) {
 	if a, err := ParseAnchorWords("", ""); err != nil || !a.IsZero() {
 		t.Errorf("no anchor: %+v %v", a, err)
 	}
-	if got := FetchURL("ipfs://Qm1/x", ""); got != "https://ipfs.io/ipfs/Qm1/x" {
-		t.Errorf("gateway: %s", got)
-	}
-	if got := FetchURL("https://x.org/a", ""); got != "https://x.org/a" {
-		t.Errorf("https: %s", got)
-	}
 }
 
 // The DRep life cycle: the kind from the state, the refund from the on-chain

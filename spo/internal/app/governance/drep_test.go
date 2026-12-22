@@ -344,13 +344,13 @@ func TestCheckDRepAnchorPolicy(t *testing.T) {
 }
 
 // The anchor source: the computed hash wins over a given one, a body that is
-// not JSON is refused, ipfs:// URLs go through the gateway and stay ipfs:// in
+// not JSON is refused, the fetcher is asked for an ipfs:// URL as it is, which stays in
 // the anchor, and with no fetcher the given hash is used.
 //
 // spec: SPO-21b-EXT-002, SPO-21b-EXT-003, SPO-21b-INV-001, SPO-21b-PRE-004, SPO-21b-PRE-005, SPO-21b-MODE-001, SPO-25a-INV-002, SPO-25a-PRE-008
 func TestAnchorSource(t *testing.T) {
 	doc := []byte(`{"a":1}`)
-	f := &fakeFetcher{docs: map[string][]byte{"https://ipfs.io/ipfs/Qm1": doc, "https://x.org/bad": []byte("not json")}}
+	f := &fakeFetcher{docs: map[string][]byte{"ipfs://Qm1": doc, "https://x.org/bad": []byte("not json")}}
 	s := AnchorSource{Fetcher: f}
 	got, err := s.Resolve(context.Background(), "ipfs://Qm1", strings.Repeat("11", 32))
 	if err != nil || got.Anchor.URL != "ipfs://Qm1" || got.Anchor.Hash != governance.HashDocument(doc) || !got.GivenHashDiffered {

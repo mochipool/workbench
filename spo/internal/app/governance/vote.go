@@ -326,7 +326,7 @@ func describe(v ActionView) string {
 }
 
 func (uc GenerateVote) checkActionAnchor(ctx context.Context, a governance.ActionState) (AnchorCheck, string, error) {
-	doc, err := uc.Anchors.Fetcher.Fetch(ctx, governance.FetchURL(a.Anchor.URL, uc.Anchors.IPFSGateway))
+	doc, err := uc.Anchors.Fetcher.Fetch(ctx, a.Anchor.URL)
 	if err != nil {
 		return AnchorCheck{Checked: true, Reason: "the document could not be fetched: " + err.Error()}, "", nil
 	}

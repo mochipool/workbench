@@ -70,7 +70,7 @@ func TestLinkCardsAndTheWiredLinkEndToEnd(t *testing.T) {
 	defer cancel()
 	up := func(dir string) peerport.Link {
 		st := storeOf(t, dir)
-		env, err := wire(st.S, cli.WireOptions{Workspace: dir, Mode: cli.ModeOffline, Config: cli.WorkspaceConfig{Network: "preview"}})
+		env, err := wire(st.S, cli.WireOptions{Workspace: dir, Mode: cli.ModeOnline, Config: cli.WorkspaceConfig{Network: "preview", Mode: cli.ModeOnline}})
 		if err != nil {
 			t.Fatal(err)
 		}

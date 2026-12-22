@@ -62,6 +62,7 @@ Operator workflows:
 * [workbench.toml](./reference/workbench-toml.md)
 * [spo CLI](./reference/spo-cli.md)
 * [spo.toml](./reference/spo-toml.md)
+* [Hosts](./reference/hosts.md): every host `spo` can contact, and how to replace or turn off each
 * [Workflows](./reference/workflows.md)
 * [Run state](./reference/run-state.md)
 

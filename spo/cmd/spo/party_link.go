@@ -80,7 +80,7 @@ type elsewhere struct{ error }
 func (e elsewhere) Unwrap() error        { return e.error }
 func (e elsewhere) Is(target error) bool { return target == uidesk.ErrElsewhere }
 
-func wireLink(reg partystore.Registry, vault ports.NamedVault, workspace string) cli.LinkOps {
+func wireLink(reg partystore.Registry, vault ports.NamedVault, workspace string, relays relayMap) cli.LinkOps {
 	tunnel := func(derp string, onFault func(error)) peertunnel.Tunnel {
 		return peertunnel.New(peertunnel.Config{Vault: vault, DERPMapURL: derp, Region: derpRegion, OnStuck: onFault})
 	}
@@ -92,9 +92,15 @@ func wireLink(reg partystore.Registry, vault ports.NamedVault, workspace string)
 		DialKey:     tunnel("", nil).DialKey,
 		PeerDialKey: tunnel("", nil).PeerDialKey,
 		NewAddress: func(ctx context.Context, derp string) (*secret.Buffer, error) {
+			if err := relays.open(derp); err != nil {
+				return nil, err
+			}
 			return tunnel(derp, nil).NewAddress(ctx)
 		},
 		Start: func(ctx context.Context, c cli.LinkConfig) (peerport.Link, error) {
+			if err := relays.open(c.DERPMapURL); err != nil {
+				return nil, err
+			}
 			release, err := lockTunnel(workspace)
 			if errors.Is(err, peertunnel.ErrInUse) {
 				return nil, elsewhere{err}

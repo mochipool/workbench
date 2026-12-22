@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"strings"
@@ -99,7 +100,11 @@ providers.`,
 				}
 				cfg.Ogmios = og
 			} else {
-				cfg.Koios = &KoiosConfig{URL: target}
+				k := &KoiosConfig{URL: target}
+				if cfg.Koios != nil {
+					k.ParametersURL = cfg.Koios.ParametersURL
+				}
+				cfg.Koios = k
 			}
 			if err := a.saveConfig(cfg); err != nil {
 				return err
@@ -459,13 +464,36 @@ func (a *app) modeCommand() *cobra.Command {
 	return cmd
 }
 
+// printHosts lists the hosts a configuration can contact and what names each.
+//
+// spec: SPO-Xhosts-OUT-001
+func printHosts(w io.Writer, env *Env, mode string) {
+	fmt.Fprintln(w, "\nHosts that commands can contact here:")
+	for _, h := range env.Hosts {
+		by := "a default you did not choose: " + h.Setting + " names another"
+		if h.Chosen {
+			by = h.Setting
+		}
+		fmt.Fprintf(w, "  %s\n      %s (%s)\n", shown(h.URL), h.For, by)
+	}
+	switch {
+	case mode == ModeOffline && len(env.Hosts) == 0:
+		fmt.Fprintln(w, "  none: offline mode makes no network request")
+	case mode == ModeOffline:
+		fmt.Fprintln(w, "  no other: offline mode asks nothing of the chain, of a web service or of a peer")
+	case len(env.Hosts) == 0:
+		fmt.Fprintln(w, "  none")
+	}
+}
+
 func (a *app) capabilitiesCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "capabilities",
 		Short: "List what this workspace's configuration can do, and what it cannot and why",
 		Long: `Print the capabilities of the environment commands run in: which chain
 capabilities exist and which provider supplies each, which are absent and
-why, and the signers. It is computed from the same environment the commands
+why, every host that commands can contact with the setting that names it, and
+the signers. It is computed from the same environment the commands
 use, without the network and without opening the workspace.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -512,6 +540,7 @@ use, without the network and without opening the workspace.`,
 					fmt.Fprintf(w, "  %-20s %s\n", c, env.Reason(c))
 				}
 			}
+			printHosts(w, env, cfg.Mode)
 			fmt.Fprintln(w, "\nLocal:")
 			local := append([]Cap{CapClock, CapGenesis, CapKesKeys, CapVrfKeys, CapColdKeys, CapPaymentKeys, CapStakeKeys, CapMnemonics, CapDeriver, CapAddressMake, CapAddress, CapMinOut, CapFees, CapBodies, CapAssemble, CapCerts, CapCertDecode, CapPoolCerts, CapPoolCertDecode, CapMetaHash, CapTxID, CapTxView, CapMetaFiles, CapMsgEncrypt, CapPolicyID, CapKeyCrypto, CapVKeyDerive, CapCalidusKeys, CapVotingKeys, CapVotingQR, CapSignatures, CapBundle, CapEras, CapFileSink, CapAttach, CapMetaFetch, CapTickers, CapHardware, CapBLSKeys, CapRegistrySigning, CapLogoFiles, CapVKeyEnvelope, CapVrfVKey}, GovernanceLocalCaps...)
 			for _, c := range local {

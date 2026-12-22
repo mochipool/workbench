@@ -36,6 +36,7 @@ func wireLightProviders(env *cli.Env, o cli.WireOptions) error {
 		return err
 	}
 	env.Endpoints[string(og.Source())] = cfg.OgmiosURL()
+	env.Hosts = append(env.Hosts, cli.HostUse{URL: cfg.OgmiosURL(), For: "chain reads and submission", Setting: "[ogmios] url", Chosen: true})
 	if !haveKoios {
 		wireOgmiosOnly(env, o, og)
 		return nil
@@ -49,7 +50,7 @@ func wireLightProviders(env *cli.Env, o cli.WireOptions) error {
 		env.Tip, env.Sync, env.Epochs = og, og, og
 		env.Utxos, env.OwnUtxos, env.Submitter = og, og, og
 		env.Committee, env.GovActions, env.TxEvaluator = og, og, og
-		if o.Preset.LightParametersURL == "" { // else the hosted document answers, as upstream's light mode does
+		if parametersURL(o) == "" { // else the hosted document answers, as upstream's light mode does
 			env.Params = og
 		}
 	} else {

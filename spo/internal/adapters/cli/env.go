@@ -369,6 +369,9 @@ type Env struct {
 	Mode string
 	// Endpoints names the endpoint of a provider, by its Source name.
 	Endpoints map[string]string
+	// Hosts is every host a command run in this environment can contact, but for
+	// those that a chain record or a peer's card names (SPO-Xhosts-OUT-001).
+	Hosts []HostUse
 	// SameHostOK is [provider] same_host_ok: the operator states that two
 	// sources of a cross-check that share a host are independent all the same.
 	// It weakens the check, and is why CheckIndependentSources skips the host
@@ -382,6 +385,15 @@ type Env struct {
 	// closers release what the wiring opened lazily (a node connection). A
 	// command's Env is closed when the command ends.
 	closers []func()
+}
+
+// HostUse is one host this environment can contact.
+type HostUse struct {
+	URL, For string
+	// Setting is what names it, as "[section] key" of spo.toml. Chosen is false
+	// for a default the operator did not name.
+	Setting string
+	Chosen  bool
 }
 
 // OnClose registers a function Close calls: the wiring uses it for a

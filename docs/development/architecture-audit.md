@@ -156,7 +156,7 @@ The module ships two programs, not one: `spo-node-keys` runs on the block produc
 
 ### No central point: the hosts
 
-Every host the binary can contact. "Chosen" means that the operator typed or confirmed it. `TestEveryBuiltInHostIsKnown` holds the compiled-in ones.
+Every host the binary can contact, as found by the audit. Step 8 has since given each a setting; the kept list is [Hosts](../reference/hosts.md). "Chosen" means that the operator typed or confirmed it. `TestEveryBuiltInHostIsKnown` holds the compiled-in ones.
 
 | Host | For | Mode and moment | Chosen by the operator? | Replace with |
 | --- | --- | --- | --- | --- |
@@ -232,7 +232,7 @@ A counted list fails when it grows and only logs when it shrinks, so that a work
 | D4 | Store transactions in commands | 18, in 11 files | steps 2, 4, 5, 7 |
 | D5 | Domain packages in the shared `ports` | 14 | step 9 |
 | D6 | Registry and replay rules in `partystore` | not countable | step 2 |
-| D7 | Hosts with no setting | 2 | step 8 |
+| D7 | Hosts with no setting | 2, now none | done |
 | D8 | Direct clock uses, one random source, one `context` in the domain | 47, 1, 1 | step 10 |
 | D9 | `app/multisig` hashes with `blake2b` itself | 1 import | step 3 |
 

@@ -118,6 +118,9 @@ func wireHandles(env *cli.Env, o cli.WireOptions, src any, addrs ports.AddressIn
 	if o.Config.Handles != nil && o.Config.Handles.URL != "" {
 		url = o.Config.Handles.URL
 	}
+	if url == cli.HostOff { // the chain provider still answers for root handles
+		url = ""
+	}
 	if url != "" {
 		d, err := adahandle.New(adahandle.Config{BaseURL: url, Network: o.Config.Network})
 		if err != nil {
@@ -126,6 +129,7 @@ func wireHandles(env *cli.Env, o cli.WireOptions, src any, addrs ports.AddressIn
 		}
 		r.Directory = d
 		env.Endpoints[string(d.Source())] = url
+		env.Hosts = append(env.Hosts, cli.HostUse{URL: url, For: "ADA Handles you type, and --handles", Setting: "[handles] url", Chosen: o.Config.Handles != nil && o.Config.Handles.URL != ""})
 	}
 	env.Handles = r
 }

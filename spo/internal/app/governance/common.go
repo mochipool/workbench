@@ -444,11 +444,10 @@ func (b Base) execute(ctx context.Context, r txRun) (txflow.Result, ports.TxSumm
 // the document, requires JSON, and computes the blake2b-256 hash of the
 // downloaded bytes, which always wins over a given hash. With no Fetcher (an
 // offline composition) the given hash is used and both words are required
-// together (SPO-21b-MODE-001).
+// together (SPO-21b-MODE-001). The Fetcher is asked for the anchor's own URL, an
+// ipfs:// one included: which gateway serves that is the adapter's setting.
 type AnchorSource struct {
 	Fetcher ports.MetadataFetcher
-	// IPFSGateway replaces the default gateway for ipfs:// URLs.
-	IPFSGateway string
 }
 
 // ResolvedAnchor is the outcome.
@@ -489,7 +488,7 @@ func (s AnchorSource) Resolve(ctx context.Context, url, hash string) (ResolvedAn
 		}
 		return ResolvedAnchor{Anchor: governance.Anchor{URL: u, Hash: given}}, nil
 	}
-	doc, err := s.Fetcher.Fetch(ctx, governance.FetchURL(u, s.IPFSGateway))
+	doc, err := s.Fetcher.Fetch(ctx, u)
 	if err != nil {
 		return ResolvedAnchor{}, fmt.Errorf("%w: %s: %v", ErrAnchorFetch, u, err)
 	}

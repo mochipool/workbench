@@ -310,7 +310,7 @@ func (uc GenerateAction) kindFields(ctx context.Context, a *governance.Action, r
 		}
 		var h [32]byte
 		if uc.Anchors.Fetcher != nil {
-			doc, err := uc.Anchors.Fetcher.Fetch(ctx, governance.FetchURL(url, uc.Anchors.IPFSGateway))
+			doc, err := uc.Anchors.Fetcher.Fetch(ctx, url)
 			if err != nil {
 				return fmt.Errorf("%w: %s: %v", ErrAnchorFetch, url, err)
 			}

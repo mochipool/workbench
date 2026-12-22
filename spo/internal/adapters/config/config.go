@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -35,6 +36,29 @@ const (
 // optional override of the network's public endpoint.
 type Koios struct {
 	URL string
+	// ParametersURL is where light mode reads the protocol parameters document
+	// (SPO-Xhosts-IF-001): empty for the network's hosted document, as upstream;
+	// FromProvider for the chain provider's own answer; else the URL of another
+	// copy of the document.
+	ParametersURL string
+}
+
+// FromProvider is the value of [koios] parameters_url that reads the protocol
+// parameters from the configured chain provider and contacts no other host.
+const FromProvider = "provider"
+
+// Off is the value of a host setting that switches the host off: [handles] url,
+// [registry] url and [ipfs] gateway.
+const Off = "off"
+
+// DefaultIPFSGateway is the gateway an ipfs:// document is read through when
+// [ipfs] gateway is not set: the one the upstream scripts name (SPO-21b-EXT-002).
+const DefaultIPFSGateway = "https://ipfs.io/ipfs/"
+
+// IPFS names the gateway that serves ipfs:// documents ([ipfs]).
+type IPFS struct {
+	// Gateway is the root that the path of an ipfs:// URL is appended to, or Off.
+	Gateway string
 }
 
 // Ogmios configures an Ogmios endpoint as chain provider (ADR 0006, ADR 0016
@@ -94,13 +118,14 @@ type Hardware struct {
 	MinLedger, MinTrezor, MinKeystone string
 }
 
-// Handles overrides the ADA Handle API root of the network ([handles]).
+// Handles overrides the ADA Handle API root of the network ([handles]); the URL
+// Off asks no Handle API.
 type Handles struct {
 	URL string
 }
 
 // Registry names the token-registry server ([registry]): the root a subject is
-// appended to (CIP-26). Without it mainnet uses the public server and the test
+// appended to (CIP-26), or Off. Without it mainnet uses the public server and the test
 // networks have none.
 type Registry struct {
 	URL string
@@ -313,6 +338,8 @@ type Config struct {
 	// Hardware and Handles are nil when the file has no such section.
 	Hardware *Hardware
 	Handles  *Handles
+	// IPFS is nil when the file has no [ipfs] section.
+	IPFS *IPFS
 	// Party and Tailcat are nil when the file has no such section.
 	Party   *Party
 	Tailcat *Tailcat
@@ -377,8 +404,11 @@ func (h *Hardware) validate() error {
 }
 
 // HandleURL is the ADA Handle API root in effect: the override, else the
-// preset's ("" where the network has none).
+// preset's; "" where the network has none or the operator switched it off.
 func (c Config) HandleURL() string {
+	if c.Handles != nil && c.Handles.URL == Off {
+		return ""
+	}
 	if c.Handles != nil && c.Handles.URL != "" {
 		return c.Handles.URL
 	}
@@ -399,6 +429,66 @@ func (c Config) KoiosURL() string {
 	}
 	p, _ := PresetFor(c.Network)
 	return p.KoiosURL
+}
+
+// ParametersURL is the light-mode parameters document in effect, "" where the
+// chain provider answers for them itself (FromProvider, or no Koios).
+func (c Config) ParametersURL() string {
+	switch {
+	case c.Koios == nil || c.Koios.ParametersURL == FromProvider:
+		return ""
+	case c.Koios.ParametersURL != "":
+		return c.Koios.ParametersURL
+	}
+	p, _ := PresetFor(c.Network)
+	return p.LightParametersURL
+}
+
+// IPFSGateway is the gateway in effect, "" when the operator switched it off.
+func (c Config) IPFSGateway() string {
+	switch {
+	case c.IPFS == nil || c.IPFS.Gateway == "":
+		return DefaultIPFSGateway
+	case c.IPFS.Gateway == Off:
+		return ""
+	}
+	return c.IPFS.Gateway
+}
+
+// checkHostURL judges the URL of a host the operator names: https, or http to
+// this computer, with no credentials.
+func checkHostURL(key, raw string) error {
+	if hasActiveChar(raw) {
+		return fmt.Errorf("%s has a control or bidirectional character", key)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return fmt.Errorf("%s is not a URL such as https://host/path", key)
+	}
+	if u.User != nil {
+		return fmt.Errorf("%s has a user name or password in it: no secret belongs in spo.toml", key)
+	}
+	if _, local := endpoint.Host(raw); u.Scheme != "https" && (u.Scheme != "http" || !local) {
+		return fmt.Errorf("%s must be https (http only to this computer)", key)
+	}
+	return nil
+}
+
+func (c Config) validateHosts() error {
+	if k := c.Koios; k != nil && k.ParametersURL != "" && k.ParametersURL != FromProvider {
+		if err := checkHostURL("[koios] parameters_url", k.ParametersURL); err != nil {
+			return fmt.Errorf(`%w; or "provider"`, err)
+		}
+	}
+	if i := c.IPFS; i != nil && i.Gateway != "" && i.Gateway != Off {
+		if err := checkHostURL("[ipfs] gateway", i.Gateway); err != nil {
+			return fmt.Errorf(`%w; or "off"`, err)
+		}
+		if strings.ContainsAny(i.Gateway, "?#") {
+			return errors.New("[ipfs] gateway is a root that a path is appended to: it has no query and no fragment")
+		}
+	}
+	return nil
 }
 
 // Configured reports whether the provider kind has a section.
@@ -510,6 +600,9 @@ func (c Config) Validate() error {
 	if err := c.validateProviders(); err != nil {
 		return err
 	}
+	if err := c.validateHosts(); err != nil {
+		return err
+	}
 	if c.Hardware != nil {
 		if err := c.Hardware.validate(); err != nil {
 			return err
@@ -589,6 +682,10 @@ func parse(data []byte, migrating bool) (Config, error) {
 				switch e.key {
 				case "url":
 					if c.Koios.URL, err = e.val.str("koios.url"); err != nil {
+						return Config{}, err
+					}
+				case "parameters_url":
+					if c.Koios.ParametersURL, err = e.val.str("koios.parameters_url"); err != nil {
 						return Config{}, err
 					}
 				default:
@@ -695,6 +792,18 @@ func parse(data []byte, migrating bool) (Config, error) {
 					}
 				default:
 					return Config{}, fmt.Errorf("line %d: unknown key %q in [handles]", e.val.line, e.key)
+				}
+			}
+		case "ipfs":
+			c.IPFS = &IPFS{}
+			for _, e := range sec.entries {
+				switch e.key {
+				case "gateway":
+					if c.IPFS.Gateway, err = e.val.str("ipfs.gateway"); err != nil {
+						return Config{}, err
+					}
+				default:
+					return Config{}, fmt.Errorf("line %d: unknown key %q in [ipfs]", e.val.line, e.key)
 				}
 			}
 		case "registry":
@@ -847,6 +956,9 @@ func Marshal(c Config) ([]byte, error) {
 		if c.Koios.URL != "" {
 			fmt.Fprintf(&b, "url = %s\n", q.quote("[koios] url", c.Koios.URL))
 		}
+		if c.Koios.ParametersURL != "" {
+			fmt.Fprintf(&b, "parameters_url = %s\n", q.quote("[koios] parameters_url", c.Koios.ParametersURL))
+		}
 	}
 	if c.Ogmios != nil {
 		b.WriteString("\n[ogmios]\n")
@@ -921,6 +1033,12 @@ func Marshal(c Config) ([]byte, error) {
 		b.WriteString("\n[handles]\n")
 		if c.Handles.URL != "" {
 			fmt.Fprintf(&b, "url = %s\n", q.quote("[handles] url", c.Handles.URL))
+		}
+	}
+	if c.IPFS != nil {
+		b.WriteString("\n[ipfs]\n")
+		if c.IPFS.Gateway != "" {
+			fmt.Fprintf(&b, "gateway = %s\n", q.quote("[ipfs] gateway", c.IPFS.Gateway))
 		}
 	}
 	if c.Vault != nil {
