@@ -150,6 +150,13 @@ Vault and KMS backend factors (ADR 0011 decision 5), built 2026-11-19:
 | E29 | major | **The backend address used at unlock came from the unauthenticated slot row** (security review, HIGH 1): an edited file or backup could send the Vault token or the JWT to another server before the slot's associated data failed. | Closed 2026-11-19: the reference is checked against `spo.toml` before any credential, prompt or call (PRE-045); `TestAnEditedBackendAddressIsRefusedBeforeAnyCredentialOrPrompt` (store: open, verify, restore, export) and `TestBackendSlotIsCheckedAgainstSpoToml` (command layer). |
 | E30 | minor | **A Vault older than `associated_data` support ignores the binding.** Enrolment now refuses a server that unwraps under another slot id, and a warning on encrypt or decrypt is refused (PRE-047). The minimum version stated in the how-to (Vault 1.13) is recalled from the changelog, not checked against a server. | Open: confirm the version against a real Vault and OpenBao. |
 
+The start-up helper in the one binary (ADR 0011, amendment "One binary", issue #78), 2026-12-22:
+
+| Id | Severity | Concern | Status |
+| --- | --- | --- | --- |
+| ONE-1 | major | **The initialisation of every library `spo` links runs in the process that decrypts a producer's hot keys.** It runs before `main` can start the helper. A library of the command tree that turned hostile could wait there for the KES and VRF keys; before, only a library of the helper could (SPO-Xcustody-SEC-623). | Accepted with one binary; nothing in the process closes it. Narrowed on the host by a unit without a network ([guide](../how-to/deliver-keys-to-a-block-producer.md)). It closes if the helper is embedded as a program of its own, which the ADR weighs and does not choose. |
+| ONE-2 | minor | **The helper's own systemd unit (`PrivateNetwork=yes`) is a sketch.** `spo node-keys deliver` ran on a real ramfs as another user, in a mount namespace; no unit, no systemd credentials directory and no TPM were involved. | One delivery on a producer host with that unit; then the handoff's item 22 and E23. |
+
 ## Transport: tailcat (D3)
 
 Facts as published (pkg.go.dev, v0.7.0, BSD-3-Clause, open-sourced August 2026):

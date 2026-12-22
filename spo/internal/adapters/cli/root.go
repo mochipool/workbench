@@ -98,7 +98,7 @@ func NewRoot(d Deps) *cobra.Command {
 	root.AddCommand(a.drepCommand(), a.committeeCommand(), a.voteCommand(), a.actionCommand())
 	assetCmd := a.assetCommand()
 	assetCmd.AddCommand(a.assetMetaCommand())
-	root.AddCommand(a.policyCommand(), assetCmd, a.workspaceCommand(), a.keyCommand(), a.catalystCommand(), a.pollCommand(), a.partyCommand(), a.nodeCommand())
+	root.AddCommand(a.policyCommand(), assetCmd, a.workspaceCommand(), a.keyCommand(), a.catalystCommand(), a.pollCommand(), a.partyCommand(), a.nodeCommand(), nodeKeysCommand())
 	root.AddCommand(a.sessionCommand(), a.serveCommand(), a.inboxCommand(), a.outboxCommand(), a.messageCommand(), a.relayCommand())
 	if d.Shared != nil {
 		root.AddCommand(a.deskCommand())

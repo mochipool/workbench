@@ -31,6 +31,8 @@ What exists today (commit 1278acc):
 
 `spo-node-keys` stays a separate program. It is not something an operator runs to collaborate: it runs on the block-producer host, and it is the only code allowed to write a plain KES or VRF key (ADR 0011). Folding it into `spo` would put a plaintext key writer into the binary whose build graph proves it has none. This is a correction to "single binary", recorded here so the owner can overrule it.
 
+**Overruled by the owner, 2026-12-22 (issue #78).** `cmd/spo-node-keys` is gone. The helper is `spo node-keys`, a package of its own that the first statement of `main` runs. What that keeps and what it gives up is in [ADR 0011](./0011-key-custody-and-unlock.md#amendment-one-binary), amendment "One binary".
+
 ### 2. Bounded contexts
 
 The contexts below are the map for all later work. A context owns its aggregates and its language. Contexts talk through ports, never through each other's packages.

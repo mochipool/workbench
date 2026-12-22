@@ -15,7 +15,7 @@ Download one program, check it, run it. With Nix there is nothing to install: `n
 
 Windows: use the Linux file inside WSL 2.
 
-`spo` is the only program an operator needs, the service (`spo serve`) included. The one other file, `spo-node-keys-VERSION-linux-ARCH`, is for a block producer host that receives its keys with [`spo node export`](./deliver-keys-to-a-block-producer.md). It is a separate program on purpose: it writes signing keys in clear and cannot open a workspace, and `spo` cannot write them.
+`spo` is the only program there is: the service (`spo serve`) and the helper that a block producer runs ([`spo node-keys`](./deliver-keys-to-a-block-producer.md)) are in the same file.
 
 ## Download and verify
 

@@ -55,7 +55,7 @@ The shared machinery is `spo pool witness` for a registration and `spo tx witnes
 | `04d` | Operational certificate | `pool opcert issue` | done | Refuses a wrong counter, two sources that differ and a provider that is behind. Offline it cannot check: run `pool opcert check` before the node gets it | the cold computer alone | `TestOnlineOpcertIssueNeedsTheProvidersToAgree`<br>`TestHardwareColdKeyAndOpCert` |
 | `04e` | Check the certificate against the chain | `pool opcert check`, `pool opcert counter` | done | No reminder before a KES key expires (upstream has none either) | - | `TestOnlineOpcertCheckUsesTheNodesCounterAndGenesis` |
 | `04f` | BLS key (testnet) | `pool bls generate` | done | - | - | `TestPoolBLSGenerate` |
-| (beyond upstream) | Hand the KES, VRF and certificate to the node | `node export`, `spo-node-keys deliver` | done | - | - | `TestNodeExportWritesOnlyCiphertextForTheRecipient` |
+| (beyond upstream) | Hand the KES, VRF and certificate to the node | `node export`, `spo node-keys deliver` | done | - | - | `TestNodeExportWritesOnlyCiphertextForTheRecipient`, `TestNodeKeysDeliverOnARealRamfs` |
 
 ### Pool registration, update, retirement
 

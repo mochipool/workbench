@@ -1,10 +1,10 @@
 // Package nodefiles is the node-delivery exception to the rule that the release
 // binary writes no secret unencrypted (ADR 0011 decisions 1 and 2; spec
-// SPO-Xcustody-INV-006 to INV-009). cardano-node reads kes.skey, vrf.skey and
+// SPO-Xcustody-INV-007 to INV-009, INV-620). cardano-node reads kes.skey, vrf.skey and
 // the operational certificate from files in clear, so a block producer cannot
 // be run without them. This package is the only writer of a signing key in
 // clear, and it belongs to the block producer's start-up helper
-// (cmd/spo-node-keys), a separate binary that cannot open a workspace.
+// (cmd/spo/nodekeys, `spo node-keys`), which cannot open a workspace.
 //
 // It is narrow by construction:
 //

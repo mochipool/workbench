@@ -1,7 +1,8 @@
 //go:build linux || darwin
 
 // Command spo is the composition root: it wires adapters to use cases and
-// does nothing else.
+// does nothing else. The block producer's start-up helper, `spo node-keys`, is
+// apart from it, in package nodekeys.
 package main
 
 import (
@@ -16,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mochipool/workbench/spo/cmd/spo/nodekeys"
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/fido2cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/toolchain"
@@ -48,7 +50,19 @@ func buildTags() string {
 	return ""
 }
 
-func main() { os.Exit(run()) }
+// main gives the process to the block producer's start-up helper when its first
+// argument names it, and otherwise runs the command tree, which cannot write a
+// key in clear. The helper comes first, before any configuration, workspace,
+// unlock or toolchain code, and never returns here. internal/archtest pins this
+// function.
+//
+// spec: SPO-Xcustody-INV-620, SPO-Xcustody-INV-621
+func main() {
+	if code, mine := nodekeys.Main(os.Args[1:]); mine {
+		os.Exit(code)
+	}
+	os.Exit(run())
+}
 
 func run() int {
 	// Before anything can hold a key: no core dumps, not ptrace-able (E4).

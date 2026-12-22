@@ -25,7 +25,7 @@ ADR 0016 names six contexts. Three more words are needed to give every package a
 | Context | Domain | Use cases | Ports and adapters |
 | --- | --- | --- | --- |
 | Custody | `custody`, `unlock` | `hwkeys`, `keyring` | `sqlitestore`, `vaultkms`, `fido2cli`, `gpg`, `storeaudit` |
-| Pool operations | `pool`, `stake`, `sharedwallet`, `governance`, `assets`, `catalyst`, `poll`, `tokenmeta`, `transfer`, `txbuild`, `txparam` | `poolops`, `poolkey`, `nodekeys`, `opcounter`, `stake`, `wallet`, `assets`, `registry`, `governance`, `catalyst`, `poll`, `query`, `airgap`, `txflow`, `txconfirm`, `txsettle` | `transferfile`, `qrcode`, `nodeage`, `nodefiles`, `native/hotkeys`, `cmd/spo-node-keys` |
+| Pool operations | `pool`, `stake`, `sharedwallet`, `governance`, `assets`, `catalyst`, `poll`, `tokenmeta`, `transfer`, `txbuild`, `txparam` | `poolops`, `poolkey`, `nodekeys`, `opcounter`, `stake`, `wallet`, `assets`, `registry`, `governance`, `catalyst`, `poll`, `query`, `airgap`, `txflow`, `txconfirm`, `txsettle` | `transferfile`, `qrcode`, `nodeage`, `nodefiles`, `native/hotkeys`, `cmd/spo/nodekeys` |
 | Chain access | `handle` | `handles` | `koios`, `ogmios`, `native/n2c`, `offline`, `genesisfile`, `adahandle`, `httpfetch`, `tokenregistry` |
 | Collaboration | `party`, `walletproof`, `proofkey`, `peerproof` | `multisig`, `parties`, `proofsign`, `ownproof` | `partystore`, `envelope` |
 | Mail | `mail` | `mail`, `session` | `filebag` |
@@ -153,7 +153,7 @@ Handling an envelope writes the replay entry, the effect, the outbox and the eve
 
 Nothing is cached between runs: handle lookups and the sync gate live for one process. There is no state in a home directory. The claim "stateless" is true with a remote store in the sense of SPO-Xstate-INV-005; with the default local store the state is the workspace directory.
 
-The module ships two programs, not one: `spo-node-keys` runs on the block producer ([ADR 0011](../explanation/adr/README.md), SPO-Xpeerlink-INV-001). It links no store, wallet or network, which is the reason it is separate.
+The module ships one program (SPO-Xpeerlink-INV-001). The helper that runs on the block producer was a second one until issue #78; it is `spo node-keys` now, a package that imports no store and no wallet and that `main` runs before anything else ([ADR 0011](../explanation/adr/0011-key-custody-and-unlock.md#amendment-one-binary)).
 
 ### No central point: the hosts
 

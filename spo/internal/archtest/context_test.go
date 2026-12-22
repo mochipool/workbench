@@ -30,7 +30,7 @@ const (
 // contextOf maps every package of the module. A new package must be added here:
 // that is the moment to decide which context it is of.
 var contextOf = map[string]ctx{
-	"cmd/spo": driving, "cmd/spo-node-keys": poolOps,
+	"cmd/spo": driving, "cmd/spo/nodekeys": poolOps,
 	"internal/adapters/cli": driving, "internal/adapters/tui": driving,
 	"internal/archtest": platformCx,
 
