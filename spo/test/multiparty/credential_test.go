@@ -285,8 +285,15 @@ func TestOversizedAuxiliaryDataIsRefusedBothEnds(t *testing.T) {
 		t.Fatal("it waits for a decision")
 	}
 	// The coordinator: a collection of this body is not sealed into a request.
+	// It delegates bob's stake, so that his key is one that the body asks for.
+	deleg, err := f.led.BuildCertificate(stake.Spec{Kind: stake.CertPoolDelegation, Stake: stake.KeyHash(f.bobHash), Pool: f.poolID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{f.own}, Message: lines, Certificates: []stake.Certificate{deleg},
+		Outputs: []txbuild.Output{{Address: f.testnetAddr(other28), Lovelace: 49_800_000}}})
 	c := f.C.Coordinator()
-	_, err := c.Open(ctx, multisig.OpenRequest{Name: "big", Body: body, TTL: 1500, Slots: []pool.Slot{{Name: "bob.staking", Role: custody.RoleStake,
+	_, err = c.Open(ctx, multisig.OpenRequest{Name: "big", Body: body, TTL: 1500, Slots: []pool.Slot{{Name: "bob.staking", Role: custody.RoleStake,
 		KeyHash: f.bobHash, PartyFingerprint: f.C.FingerprintOf("bobparty")}}})
 	if err == nil || !strings.Contains(err.Error(), "maxTxSize") {
 		t.Fatalf("a collection with an oversized transaction: %v", err)
