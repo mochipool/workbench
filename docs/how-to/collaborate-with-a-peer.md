@@ -65,6 +65,17 @@ Before the first time, Alice needs the **public** half of Bob's stake key. It co
 2. Bob sees `signing request ... from alice` in `spo inbox`. He runs `spo party review ID`, and then `spo party approve ID` or `spo party refuse ID`. When several wait, `spo party approve` without an ID shows them one after the other and opens the workspace once; each still takes its own yes and passphrase. In online mode he adds `--own-snapshot FILE`, his own view of the chain, to these and to `spo session`. Without any view of his own his device refuses every request that comes over the network, and Alice is **not** told: his session says so, and Alice sends it again with `spo party request queue POOL --renew`. When only his chain provider fails at that moment nothing is lost: the request stays as `arrived, not yet checked`, on both screens, and is checked again.
 3. The answer goes back by itself. Alice's session says that the collection is complete, and she runs `spo pool register POOL PAYER` again to finish.
 
+### Check the ticker before anyone signs
+
+`spo` asks no ticker-protection service unless you name one: the review of `spo pool register` then says that the ticker was not checked. To have it checked, add to `spo.toml` a service you trust (the answers it must give are in the [spo.toml reference](../reference/spo-toml.md)):
+
+```toml
+[tickers]
+url = "https://tickers.example.org/check"
+```
+
+It is sent the ticker and nothing else. If it reports the ticker as another pool's, you are asked whether to go on all the same: the chain does not enforce tickers. If it does not answer, the review says so and the registration goes on.
+
 ## 5. See what became of what you sent
 
 `spo outbox` says for each item what your device knows:
