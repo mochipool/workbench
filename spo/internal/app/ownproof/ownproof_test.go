@@ -49,6 +49,11 @@ func (s walletSigner) SignProofRevoke(_ context.Context, _ proofkey.WalletKey, r
 	p, err := r.Render()
 	return ports.SignedMessage{Sign1: s.w.Sign1(p, false), Key: s.w.COSEKey()}, err
 }
+func (s walletSigner) SignProofChallenge(_ context.Context, _ proofkey.WalletKey, c walletproof.ChallengeStatement) (ports.SignedMessage, error) {
+	*s.signed++
+	p, err := c.Render()
+	return ports.SignedMessage{Sign1: s.w.Sign1(p, false), Key: s.w.COSEKey()}, err
+}
 
 type rig struct {
 	t      *testing.T

@@ -8,6 +8,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/envelope"
 	"github.com/mochipool/workbench/spo/internal/adapters/filebag"
+	"github.com/mochipool/workbench/spo/internal/adapters/hwcli"
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/adapters/partystore"
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat"
@@ -49,10 +50,18 @@ func openBag(open func(string) (*filebag.Bag, error)) func(string) (cli.FileBag,
 // always (ADR 0005, obligation 1). It is not read from the environment.
 func partyAddresses() ports.AddressInspector { return native.Ledger{} }
 
-// bindingSigning is the use case that signs this device's wallet binding, over
-// the vault's signer: the only implementation of ports.ProofSigner.
-func bindingSigning(vault ports.Vault) func(ports.Clock, func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) proofsign.Service {
-	var signer ports.ProofSigner = native.VaultSignatures{VaultSigner: native.VaultSigner{Vault: vault}}
+// proofSigners signs a wallet proof with the vault or, for a key that has a
+// hardware signing file, with the attached device (nil when none is configured).
+func proofSigners(vault ports.Vault, device ports.HardwareKeyExporter) native.ProofSigners {
+	s := native.ProofSigners{Vault: native.VaultSignatures{VaultSigner: native.VaultSigner{Vault: vault}}}
+	if lazy, ok := device.(*hwcli.Lazy); ok && lazy != nil {
+		s.Device = hwcli.ProofDevice{Lazy: lazy}
+	}
+	return s
+}
+
+// proofSigning is the use case that signs this device's wallet proofs.
+func proofSigning(signer ports.ProofSigner) func(ports.Clock, func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) proofsign.Service {
 	return func(clock ports.Clock, history func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) proofsign.Service {
 		return proofsign.Service{Signer: signer, Clock: clock, History: history}
 	}
@@ -75,11 +84,13 @@ func wireParty(env *cli.Env, store ports.Store) {
 	if store != nil {
 		keys, _ = store.(ports.Vault)
 	}
+	signers := proofSigners(keys, env.Hardware)
 	env.Party = &cli.PartyKit{
 		Kit:            envelope.Kit{Store: named, Vault: vault},
 		Registry:       reg,
 		SetScope:       reg.SetScope,
-		Signing:        bindingSigning(keys),
+		Signing:        proofSigning(signers),
+		KeyOnDevice:    signers.IsHardware,
 		Replay:         partystore.Replay{},
 		Addresses:      partyAddresses(),
 		CheckAncestors: filebag.CheckAncestors,

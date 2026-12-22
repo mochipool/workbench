@@ -9,6 +9,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/proofkey"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -24,10 +25,13 @@ type PartyKit struct {
 	// caller runs (partystore.Registry.SetScope).
 	SetScope func(w ports.NamedWriter, name string, scope party.Scope) (party.Party, error)
 	Replay   ports.ReplayLog
-	// Signing is the use case that signs this device's wallet binding, built over
-	// this workspace's vault with the clock and the role-history source given
-	// (ADR 0014 decision 3). Nil refuses to sign with a vault key.
+	// Signing is the use case that signs this device's wallet proofs, built over
+	// this workspace's vault and the attached device with the clock and the role-history source given
+	// (ADR 0014 decision 3). Nil refuses to sign with a stored key.
 	Signing func(clock ports.Clock, history func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) proofsign.Service
+	// KeyOnDevice reports that a wallet key is on a hardware device: what a proof
+	// signed with it says of itself. Nil states nothing.
+	KeyOnDevice func(ctx context.Context, key proofkey.WalletKey) (bool, error)
 	// Addresses is the ledger's address inspector, always: a signer's
 	// classification of inputs and outputs by credential depends on it. It is
 	// NOT taken from Env.AddressInspector, so a build that leaves the

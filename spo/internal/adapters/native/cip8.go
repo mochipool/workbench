@@ -136,6 +136,18 @@ func (v VaultSignatures) SignProofRevoke(ctx context.Context, key proofkey.Walle
 	return v.signStatement(ctx, key, payload)
 }
 
+// SignProofChallenge implements ports.ProofSigner for the answer to a fresh
+// challenge (ADR 0016 decision 5).
+//
+// spec: SPO-Xwalletproof-SEC-017, SPO-Xwalletproof-OUT-101
+func (v VaultSignatures) SignProofChallenge(ctx context.Context, key proofkey.WalletKey, s walletproof.ChallengeStatement) (ports.SignedMessage, error) {
+	payload, err := s.Render()
+	if err != nil {
+		return ports.SignedMessage{}, err
+	}
+	return v.signStatement(ctx, key, payload)
+}
+
 // signStatement is the only code that signs a reserved payload. It checks the
 // role history of the key itself (a caller that skipped the use case still
 // cannot use a key that was once cold), opens the key, uses the 28-byte key hash

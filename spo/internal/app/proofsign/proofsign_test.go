@@ -72,6 +72,7 @@ func newHolder(t testing.TB, seed byte, role custody.Role) keyHolder {
 type signer struct {
 	binding func(proofkey.WalletKey, walletproof.Binding) (ports.SignedMessage, error)
 	revoke  func(proofkey.WalletKey, walletproof.Revoke) (ports.SignedMessage, error)
+	fresh   func(proofkey.WalletKey, walletproof.ChallengeStatement) (ports.SignedMessage, error)
 	calls   int
 }
 
@@ -85,6 +86,11 @@ func (s *signer) SignProofBinding(_ context.Context, k proofkey.WalletKey, b wal
 func (s *signer) SignProofRevoke(_ context.Context, k proofkey.WalletKey, r walletproof.Revoke) (ports.SignedMessage, error) {
 	s.calls++
 	return s.revoke(k, r)
+}
+
+func (s *signer) SignProofChallenge(_ context.Context, k proofkey.WalletKey, c walletproof.ChallengeStatement) (ports.SignedMessage, error) {
+	s.calls++
+	return s.fresh(k, c)
 }
 
 func honestSign(h keyHolder, payload []byte) ports.SignedMessage {

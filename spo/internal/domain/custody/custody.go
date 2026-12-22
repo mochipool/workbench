@@ -124,6 +124,10 @@ const (
 	OpSignCip88   Operation = "sign-pool-key-registration" // CIP-88 v2
 	OpSignText    Operation = "sign-text"                  // plain Ed25519 signature over a text (Calidus `sign`, SPO-15-EXT-006)
 	OpExportVKey  Operation = "export-verification-key"
+	// OpSignWalletProof signs a wallet proof statement (CIP-8) with a payment or
+	// stake key. It is not OpSignMessage: a signer that has it does not thereby
+	// sign any message with a wallet key.
+	OpSignWalletProof Operation = "sign-wallet-proof"
 )
 
 // Feature is something inside a transaction that a signer has to understand

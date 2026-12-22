@@ -17,13 +17,13 @@ import (
 // non-test Go files of the module, so a comment or a string does not count.
 //
 //	ProofSigner: its definition (ports/signatures.go), the use case
-//	  app/proofsign, the software vault adapter adapters/native, and the
-//	  composition root cmd/spo.
+//	  app/proofsign, the software vault adapter adapters/native, the device
+//	  type of its own in adapters/hwcli/proof.go, and the composition root cmd/spo.
 //
 // spec: SPO-Xwalletproof-SEC-022
 func TestOnlyTheUseCaseTheAdaptersAndTheRootNameTheNarrowSigningPort(t *testing.T) {
 	allowed := map[string][]string{
-		"ProofSigner": {"internal/ports/signatures.go", "internal/app/proofsign/", "internal/adapters/native/", "cmd/spo/"},
+		"ProofSigner": {"internal/ports/signatures.go", "internal/app/proofsign/", "internal/adapters/native/", "internal/adapters/hwcli/proof.go", "cmd/spo/"},
 	}
 	root, err := filepath.Abs("../..")
 	if err != nil {

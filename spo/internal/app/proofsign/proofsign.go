@@ -1,6 +1,7 @@
-// Package proofsign is the use case that signs the statements of ADR 0014
-// with a wallet key: the binding of a device and the wallet-signed revoke
-// (software keys; a hardware signer answers ports.ErrProofUnsupported).
+// Package proofsign is the use case that signs the wallet proof statements with
+// a wallet key: the binding of a device, the wallet-signed revoke (ADR 0014) and
+// the answer to a fresh challenge (ADR 0016 decision 5). The signer is the vault
+// or a device; one that cannot sign answers ports.ErrProofUnsupported.
 //
 // Nothing here stores anything and nothing sleeps. A caller that goes on to use
 // the results must persist, per device, the binding it holds (the statement bytes

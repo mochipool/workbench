@@ -107,7 +107,7 @@ func TestHardwareAdaptersDoNotImplementTheRelayStatementPort(t *testing.T) {
 		}
 	}
 	for _, typ := range []reflect.Type{reflect.TypeOf((*hwcli.Session)(nil)), reflect.TypeOf((*hwcli.Lazy)(nil))} {
-		for _, name := range []string{"SignProofBinding", "SignProofRevoke"} {
+		for _, name := range []string{"SignProofBinding", "SignProofRevoke", "SignProofChallenge"} {
 			if _, has := typ.MethodByName(name); has {
 				t.Errorf("%s has the method %s", typ, name)
 			}

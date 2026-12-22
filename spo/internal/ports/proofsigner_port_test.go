@@ -15,7 +15,7 @@ import (
 func TestMessageSignerCarriesNoRelayStatementMethod(t *testing.T) {
 	ms := reflect.TypeOf((*MessageSigner)(nil)).Elem()
 	rs := reflect.TypeOf((*ProofSigner)(nil)).Elem()
-	for _, name := range []string{"SignProofBinding", "SignProofRevoke"} {
+	for _, name := range []string{"SignProofBinding", "SignProofRevoke", "SignProofChallenge"} {
 		if _, ok := ms.MethodByName(name); ok {
 			t.Errorf("MessageSigner has %s", name)
 		}

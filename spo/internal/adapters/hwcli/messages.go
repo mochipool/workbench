@@ -35,13 +35,14 @@ func (s *Session) SignMessage(ctx context.Context, req ports.MessageRequest) (po
 	if walletproof.IsReserved(req.Payload) {
 		return ports.SignedMessage{}, walletproof.ErrReservedPayload
 	}
-	return s.signMessage(ctx, req)
+	return s.signMessage(ctx, req, custody.OpSignMessage)
 }
 
 // signMessage is the message path without the reserved-prefix guard, for the
-// callers that sign a digest they computed themselves (SignCip88).
-func (s *Session) signMessage(ctx context.Context, req ports.MessageRequest) (ports.SignedMessage, error) {
-	if err := s.has(req.Key.Role, custody.OpSignMessage); err != nil {
+// callers that sign a digest they computed themselves (SignCip88) or a statement
+// they rendered themselves (ProofDevice). op is what the profile must offer.
+func (s *Session) signMessage(ctx context.Context, req ports.MessageRequest, op custody.Operation) (ports.SignedMessage, error) {
+	if err := s.has(req.Key.Role, op); err != nil {
 		return ports.SignedMessage{}, err
 	}
 	if len(req.Address) != 0 {
@@ -225,7 +226,7 @@ func (s *Session) SignCip88(ctx context.Context, key custody.Key[custody.PoolCol
 		return ports.Registration{}, errors.New("the hardware cold key is not the pool's key: its hash is not the registration's pool id")
 	}
 	hash := reg.PayloadHash()
-	msg, err := s.signMessage(ctx, ports.MessageRequest{Key: key.Ref(), Payload: hash[:]})
+	msg, err := s.signMessage(ctx, ports.MessageRequest{Key: key.Ref(), Payload: hash[:]}, custody.OpSignMessage)
 	if err != nil {
 		return ports.Registration{}, err
 	}

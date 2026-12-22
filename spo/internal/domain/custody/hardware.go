@@ -112,6 +112,19 @@ var HardwareTable = []HardwareRow{
 		},
 	},
 	{
+		// The wallet proof (ADR 0016 decision 5) uses the same `message sign` as the row
+		// above, with a payment or stake key. NOT CONFIRMED on a real device: it rests on
+		// the tool's own help and on the stand-in of test/hardware, and the output is
+		// verified strictly before anything is made of it. Trezor is left out:
+		// cardano-hw-cli's message signing is documented for the other two only.
+		Source:  "SPO-Xwalletproof-PRE-021, SPO-15-EXT-004",
+		Vendors: ledgerKeystone,
+		Grants: []HardwareGrant{
+			{Role: RolePayment, Ops: []Operation{OpSignWalletProof}},
+			{Role: RoleStake, Ops: []Operation{OpSignWalletProof}},
+		},
+	},
+	{
 		// 09a: the Catalyst voting key at 1694H/1815H/0H/0/0 and the CIP-36
 		// registration signed by a hardware stake key. The session lowers the Ledger
 		// minimum to 6.0.3 for it. The script does not restrict the vendor, but only
@@ -265,6 +278,27 @@ func HardwarePath(role Role, account, index uint32, multisig bool) (string, erro
 		return fmt.Sprintf("1694H/1815H/%dH/0/%d", account, index), nil
 	}
 	return "", fmt.Errorf("custody: no hardware derivation path is specified for a %s key", role)
+}
+
+// walletPathRE are the paths of a wallet's payment keys (external and internal
+// chain, the shared-wallet purpose 1854H included) and of its stake keys.
+var (
+	paymentPathRE = regexp.MustCompile(`^185[24]H/1815H/[0-9]{1,10}H/[01]/[0-9]{1,10}$`)
+	stakePathRE   = regexp.MustCompile(`^185[24]H/1815H/[0-9]{1,10}H/2/[0-9]{1,10}$`)
+)
+
+// IsWalletPath reports that a derivation path is that of a wallet's key of the
+// role, payment or stake, and so of no pool cold key (1853H), no DRep, committee
+// or policy key. It is what stops a device from signing a wallet proof with a
+// signing file that was labelled wrongly (ADR 0014 decision 4).
+func IsWalletPath(role Role, path string) bool {
+	switch role {
+	case RolePayment:
+		return ValidHardwarePath(path) && paymentPathRE.MatchString(path)
+	case RoleStake:
+		return ValidHardwarePath(path) && stakePathRE.MatchString(path)
+	}
+	return false
 }
 
 var hardwarePathRE = regexp.MustCompile(`^[0-9]{1,10}H?(/[0-9]{1,10}H?)*$`)

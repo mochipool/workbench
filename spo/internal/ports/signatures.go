@@ -61,29 +61,28 @@ type SignedMessage struct {
 }
 
 // ErrProofUnsupported means a signer cannot sign a wallet proof statement: a
-// hardware wallet until the real-device check of ADR 0014 work package 4 has
-// been done. It is distinct from a refusal of the key or of the payload. No
-// adapter answers it today, because the hardware adapters do not implement
-// ProofSigner at all; it is kept for the hardware implementation of work
-// package 4, which will return it for a device that cannot sign the statement.
-var ErrProofUnsupported = errors.New("this signer cannot sign a wallet proof or a revoke (ADR 0014 work package 4: hardware signing waits for the real-device check)")
+// device whose vendor has no message signing with a wallet key. It is distinct
+// from a refusal of the key or of the payload. The way around it is to print the
+// statement and sign it with the wallet's own software.
+var ErrProofUnsupported = errors.New("this device cannot sign a wallet proof: print the statement (--print) and sign it with the wallet's own software")
 
-// ProofSigner signs the two wallet-signed statements of ADR 0014 with a
-// wallet key: a wallet proof and a revoke. These are typed methods and not a
+// ProofSigner signs the wallet proof statements with a wallet key: the standing
+// binding, its revoke (ADR 0014) and the answer to a fresh challenge (ADR 0016
+// decision 5). These are typed methods and not a
 // callback over bytes: the implementation renders the payload itself from the
-// typed statement (walletproof.Binding.Render, Revoke.Render), writes the CIP-8
+// typed statement (Render of each), writes the CIP-8
 // COSE_Sign1 with the 28-byte key hash K as the protected-header address and
 // the payload embedded and not hashed, and signs. The generic SignMessage
-// refuses a payload that starts with `spo-` or `spo/`, so these two methods are
+// refuses a payload that starts with `spo-` or `spo/`, so these methods are
 // the only way to make one (SPO-Xwalletproof-SEC-016).
 //
 // It is a narrow port of its own and is NOT part of MessageSigner: everything
 // that holds a MessageSigner, or reaches one through a signer directory, must not
-// thereby carry the power to sign a binding. Only the software vault adapter
-// implements it (the hardware adapters do not, until work package 4), and only
-// the composition root that builds proofsign.Service hands one over; an
-// archtest holds that only app/proofsign, the software adapter and the
-// composition root name it (SPO-Xwalletproof-SEC-022).
+// thereby carry the power to sign a binding. The software vault adapter
+// implements it, and for a device a type of its own (hwcli.ProofDevice), never
+// the hardware session itself. Only the composition root that builds
+// proofsign.Service hands one over; an archtest holds that only app/proofsign,
+// these two adapters and the composition root name it (SPO-Xwalletproof-SEC-022).
 //
 // The key is a proofkey.WalletKey, which only a payment or a stake key
 // reference can become. The caller checks the result with walletproof
@@ -93,6 +92,7 @@ type ProofSigner interface {
 	Signer
 	SignProofBinding(ctx context.Context, key proofkey.WalletKey, b walletproof.Binding) (SignedMessage, error)
 	SignProofRevoke(ctx context.Context, key proofkey.WalletKey, r walletproof.Revoke) (SignedMessage, error)
+	SignProofChallenge(ctx context.Context, key proofkey.WalletKey, s walletproof.ChallengeStatement) (SignedMessage, error)
 }
 
 // MessageSigner signs CIP-8 messages with a payment or stake key. SignMessage
