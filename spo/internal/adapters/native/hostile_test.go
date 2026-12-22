@@ -148,3 +148,18 @@ func TestHostileCertificates(t *testing.T) {
 		return b, true, err
 	})
 }
+
+func TestHostilePoolCertificates(t *testing.T) {
+	hostile(t, certEnvelopeType, func(env []byte) ([]byte, bool, error) {
+		c, err := Ledger{}.DecodePoolCertificate(env)
+		if err != nil {
+			return nil, false, err
+		}
+		if c.Retirement != nil {
+			b, err := encodePoolRetirement(*c.Retirement)
+			return b, true, err
+		}
+		b, err := encodePoolRegistration(*c.Registration)
+		return b, true, err
+	})
+}

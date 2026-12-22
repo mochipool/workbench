@@ -760,7 +760,7 @@ func optPort(it cborItem) (port uint16, has bool, err error) {
 
 // relay reads a relay. The address shown is the one a node reads from the
 // bytes: an IPv4 address is in network order, an IPv6 address is four
-// little-endian words (see swapWords).
+// little-endian words (see poolcert.go).
 func relay(it cborItem) (party.ViewRelay, error) {
 	var r party.ViewRelay
 	if it.major != 4 || len(it.arr) == 0 || it.arr[0].major != 0 {
@@ -790,7 +790,7 @@ func relay(it cborItem) (party.ViewRelay, error) {
 			if err != nil {
 				return r, err
 			}
-			r.Host = netip.AddrFrom16([16]byte(swapWords(b))).String()
+			r.Host = netip.AddrFrom16([16]byte(common.PoolRelayIpv6WireOrder(b))).String()
 		default:
 			return r, viewErr("an address relay has exactly one of an IPv4 and an IPv6 address")
 		}
