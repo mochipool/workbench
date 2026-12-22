@@ -180,7 +180,7 @@ func holdNames(ps ...party.Party) string {
 
 // partyHoldListCommand is spo party hold list.
 //
-// spec: SPO-Xmail-IF-034
+// spec: SPO-Xmail-IF-044
 func (a *app) partyHoldListCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",

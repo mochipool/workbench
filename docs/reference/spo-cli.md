@@ -1102,7 +1102,7 @@ Two devices that enrolled each other and exchanged link cards talk directly, wit
 
 ### Holder peers
 
-A third party of the group can keep the sealed mail between two others and hand it over when the one who was away comes online. It is off until all three operators agree, each on their own device and in any order. The design is [ADR 0017](../explanation/adr/0017-holder-peers.md), the requirements SPO-Xmail-IF-030 to IF-034.
+A third party of the group can keep the sealed mail between two others and hand it over when the one who was away comes online. It is off until all three operators agree, each on their own device and in any order. The design is [ADR 0017](../explanation/adr/0017-holder-peers.md), the requirements SPO-Xmail-IF-040 to IF-034.
 
 | Command | What it does |
 | --- | --- |

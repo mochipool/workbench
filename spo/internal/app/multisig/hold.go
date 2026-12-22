@@ -123,7 +123,7 @@ func activeFP(ps []party.Party, fp party.Fingerprint) *party.Party {
 // deletes what may not be held any more, queues the terms of every party whose
 // terms changed, in place of older ones that still wait, and saves the book.
 //
-// spec: SPO-Xmail-IF-030, SPO-Xmail-INV-012
+// spec: SPO-Xmail-IF-040, SPO-Xmail-INV-022
 func (n Node) settleHolds(w ports.NamedWriter, local ports.LocalIdentity, b mail.HoldBook, ps []party.Party, now time.Time) error {
 	if _, err := appmail.DropHeld(w, func(h mail.HeldItem) bool { return !h.Until.After(now) || !b.MayHold(h.From, h.To) }); err != nil {
 		return err
@@ -210,7 +210,7 @@ func (n Node) holdGrant(self party.Fingerprint, ps []party.Party, q HoldRequest)
 // GrantHold gives a grant, and EndHold takes one back. Both tell the parties
 // concerned with the next mail to them.
 //
-// spec: SPO-Xmail-IF-030, SPO-Xmail-SEC-006
+// spec: SPO-Xmail-IF-040, SPO-Xmail-SEC-006
 func (n Node) GrantHold(ctx context.Context, q HoldRequest) error { return n.changeHold(ctx, q, false) }
 
 // EndHold takes a grant back. What this device held under it is deleted.
@@ -254,7 +254,7 @@ func (n Node) changeHold(ctx context.Context, q HoldRequest, end bool) error {
 // and says again what a peer may have missed. It writes only when something is to be
 // done.
 //
-// spec: SPO-Xmail-INV-010, SPO-Xmail-INV-012
+// spec: SPO-Xmail-INV-020, SPO-Xmail-INV-022
 func (n Node) KeepHolds(ctx context.Context) error {
 	now, todo := n.Clock.Now(), false
 	if err := n.Store.View(ctx, func(r ports.NamedReader) error {
@@ -296,7 +296,7 @@ func (n Node) KeepHolds(ctx context.Context) error {
 // dropHolds ends every grant of a party that is not trusted any more and deletes
 // what is held from it or for it, in the transaction of that change.
 //
-// spec: SPO-Xmail-INV-012
+// spec: SPO-Xmail-INV-022
 func dropHolds(w ports.NamedWriter, fp party.Fingerprint) error {
 	b, err := appmail.HoldBook(w)
 	if err != nil {
@@ -389,7 +389,7 @@ func mayCarry(it OutItem, now time.Time) bool {
 // HoldJobs lists what can be done now. online says who is connected; away says who
 // has not been for long enough to be written to through a holder.
 //
-// spec: SPO-Xmail-IF-032
+// spec: SPO-Xmail-IF-042
 func (n Node) HoldJobs(ctx context.Context, online, away func(party.Fingerprint) bool) ([]HoldJob, error) {
 	var out []HoldJob
 	now := n.Clock.Now()
@@ -441,7 +441,7 @@ func (n Node) HoldJobs(ctx context.Context, online, away func(party.Fingerprint)
 // depends on is read again first. ErrNotDue: there is nothing to do any more. Any
 // other error leaves things as they were, so it is done again later.
 //
-// spec: SPO-Xmail-IF-032, SPO-Xmail-SEC-006, SPO-Xmail-SEC-007
+// spec: SPO-Xmail-IF-042, SPO-Xmail-SEC-006, SPO-Xmail-SEC-007
 func (n Node) DoHold(ctx context.Context, j HoldJob, send func(ctx context.Context, to party.Fingerprint, envelope []byte) error) error {
 	if n.Offline {
 		return ErrOffline
@@ -543,7 +543,7 @@ func (n Node) once(w ports.NamedWriter, o ports.OpenedEnvelope, now time.Time) e
 
 // onHoldTerms takes a peer's word on who holds what.
 //
-// spec: SPO-Xmail-IF-030
+// spec: SPO-Xmail-IF-040
 func (n Node) onHoldTerms(ctx context.Context, o ports.OpenedEnvelope, m party.HoldTerms, now time.Time) error {
 	local, err := n.Kit.Local(ctx)
 	if err != nil {
@@ -569,7 +569,7 @@ func (n Node) onHoldTerms(ctx context.Context, o ports.OpenedEnvelope, m party.H
 // this device may give that item to, and it names the item by the hash of an
 // envelope that only somebody who was given it knows.
 //
-// spec: SPO-Xmail-IF-033, SPO-Xmail-OUT-003
+// spec: SPO-Xmail-IF-043, SPO-Xmail-OUT-003
 func (n Node) onHoldAnswer(ctx context.Context, o ports.OpenedEnvelope, m party.HoldAnswer, now time.Time) (effect string, err error) {
 	from := o.Sender().Fingerprint
 	effect = "hold-answer"
@@ -616,7 +616,7 @@ func (n Node) onHoldAnswer(ctx context.Context, o ports.OpenedEnvelope, m party.
 // onHoldReceipt makes an item delivered: the recipient's device signed that it is
 // done with it. It corrects an item that expired or was withdrawn meanwhile.
 //
-// spec: SPO-Xmail-IF-033, SPO-Xmail-OUT-003
+// spec: SPO-Xmail-IF-043, SPO-Xmail-OUT-003
 func (n Node) onHoldReceipt(ctx context.Context, o ports.OpenedEnvelope, m party.HoldReceipt, now time.Time) (itemType string, err error) {
 	err = n.Store.Update(ctx, func(w ports.NamedWriter) error {
 		if err := n.once(w, o, now); err != nil {
@@ -657,7 +657,7 @@ var ErrHoldByFile = errors.New("mail for a holder, or from one, is taken over th
 
 // handleWrapped takes a HoldCarry or a HoldHandover.
 //
-// spec: SPO-Xmail-IF-031
+// spec: SPO-Xmail-IF-041
 func (d Desk) handleWrapped(ctx context.Context, local ports.LocalIdentity, rcv ports.Received, now time.Time) (Handled, error) {
 	n := d.Coordinator.Node
 	var o ports.OpenedEnvelope
@@ -704,7 +704,7 @@ func (d Desk) handleWrapped(ctx context.Context, local ports.LocalIdentity, rcv 
 // onHoldCarry keeps an envelope for another party, if all three operators agreed
 // and there is room, and answers which.
 //
-// spec: SPO-Xmail-IF-031, SPO-Xmail-SEC-006, SPO-Xmail-INV-010, SPO-Xmail-INV-011
+// spec: SPO-Xmail-IF-041, SPO-Xmail-SEC-006, SPO-Xmail-INV-020, SPO-Xmail-INV-021
 func (n Node) onHoldCarry(ctx context.Context, local ports.LocalIdentity, o ports.OpenedEnvelope, m party.HoldCarry, now time.Time) (Handled, error) {
 	from := o.Sender()
 	h := Handled{Type: o.Type(), Sender: from.Fingerprint, HasSender: true, Effect: "holding", About: m.For}
@@ -780,7 +780,7 @@ func (n Node) queueHoldWord(w ports.NamedWriter, local ports.LocalIdentity, to p
 // over a network. When this device is done with it, its sender gets a receipt; a
 // repeat gets one again, because the first may have been lost.
 //
-// spec: SPO-Xmail-IF-031, SPO-Xmail-IF-033, SPO-Xmail-SEC-006, SPO-Xmail-SEC-007
+// spec: SPO-Xmail-IF-041, SPO-Xmail-IF-043, SPO-Xmail-SEC-006, SPO-Xmail-SEC-007
 func (d Desk) onHoldHandover(ctx context.Context, local ports.LocalIdentity, rcv ports.Received, o ports.OpenedEnvelope, m party.HoldHandover, now time.Time) (Handled, error) {
 	n := d.Coordinator.Node
 	holder := o.Sender().Fingerprint

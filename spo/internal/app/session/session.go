@@ -491,7 +491,7 @@ func (s *Session) away(fp party.Fingerprint) bool {
 // time, after this device's own mail to it. When one is not acknowledged, what
 // belongs to the same other party waits, and the rest goes.
 //
-// spec: SPO-Xmail-IF-032
+// spec: SPO-Xmail-IF-042
 func (s *Session) hold(ctx context.Context, fp party.Fingerprint, session uint64, jobs []multisig.HoldJob) (failed bool) {
 	held := map[party.Fingerprint]bool{}
 	for _, j := range jobs {

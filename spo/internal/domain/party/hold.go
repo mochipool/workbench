@@ -6,7 +6,7 @@ import (
 )
 
 // The messages between a holder peer and the two parties it holds mail for
-// (ADR 0017; SPO-Xmail-IF-030 to IF-033). What they mean is domain/mail's.
+// (ADR 0017; SPO-Xmail-IF-040 to IF-043). What they mean is domain/mail's.
 
 const (
 	// MaxHoldPeers bounds each list of a HoldTerms.

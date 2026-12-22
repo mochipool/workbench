@@ -27,7 +27,7 @@ func TestCanCarryIsAList(t *testing.T) {
 // Each of the three yeses is needed, and a holder names a party to another only
 // when it has all three.
 //
-// spec: SPO-Xmail-SEC-006, SPO-Xmail-IF-030
+// spec: SPO-Xmail-SEC-006, SPO-Xmail-IF-040
 func TestHoldBookNeedsThreeYeses(t *testing.T) {
 	a, b, c := fpr(1), fpr(2), fpr(3)
 	now := time.Unix(1_800_000_000, 0)
@@ -88,7 +88,7 @@ func TestHoldBookNeedsThreeYeses(t *testing.T) {
 	}
 }
 
-// spec: SPO-Xmail-INV-012
+// spec: SPO-Xmail-INV-022
 func TestHoldBookKeep(t *testing.T) {
 	a, b, c := fpr(1), fpr(2), fpr(3)
 	g, _ := NewHoldGrant(b, a, c)
@@ -112,7 +112,7 @@ func TestHoldBookKeep(t *testing.T) {
 	}
 }
 
-// spec: SPO-Xmail-INV-010, SPO-Xmail-INV-011
+// spec: SPO-Xmail-INV-020, SPO-Xmail-INV-021
 func TestHoldLimits(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	item := func(from, to byte, size int) HeldItem {

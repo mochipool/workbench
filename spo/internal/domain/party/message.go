@@ -37,7 +37,7 @@ const (
 	TypeNote          Type = "Note"
 	TypeWalletBinding Type = "WalletBinding"
 	TypeWalletRevoke  Type = "WalletRevoke"
-	// The five messages of a holder peer (SPO-Xmail-IF-031).
+	// The five messages of a holder peer (SPO-Xmail-IF-041).
 	TypeHoldTerms    Type = "HoldTerms"
 	TypeHoldCarry    Type = "HoldCarry"
 	TypeHoldAnswer   Type = "HoldAnswer"

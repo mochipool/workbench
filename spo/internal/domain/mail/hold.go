@@ -163,7 +163,7 @@ func (b *HoldBook) End(g HoldGrant) error {
 // revoked, or whose identity was replaced. self is this device's identity now; when
 // it changed, nothing given or said under the old one stands.
 //
-// spec: SPO-Xmail-INV-012
+// spec: SPO-Xmail-INV-022
 func (b *HoldBook) Keep(self party.Fingerprint, keep func(party.Fingerprint) bool) (changed bool) {
 	if b.Self != self {
 		changed = b.Self != (party.Fingerprint{})
@@ -240,7 +240,7 @@ func (b HoldBook) MayHold(a, c party.Fingerprint) bool { return len(b.Missing(a,
 // a party to peer as held for only when all three agreed, so it tells nobody of a
 // party that they did not name first.
 //
-// spec: SPO-Xmail-IF-030
+// spec: SPO-Xmail-IF-040
 func (b HoldBook) TermsFor(peer party.Fingerprint) party.HoldTerms {
 	var t party.HoldTerms
 	for _, g := range b.Grants {
@@ -262,7 +262,7 @@ func (b HoldBook) TermsFor(peer party.Fingerprint) party.HoldTerms {
 // or the same once more after HoldTermsRefresh. A peer that was never told
 // anything is not told that there is nothing. It records them as said.
 //
-// spec: SPO-Xmail-IF-030
+// spec: SPO-Xmail-IF-040
 func (b *HoldBook) ToSay(peer party.Fingerprint, now time.Time) (party.HoldTerms, bool) {
 	t := b.TermsFor(peer)
 	old, said := b.Said[peer]
@@ -296,7 +296,7 @@ type HeldItem struct {
 // when it keeps it, never longer than the sender asks and never longer than any
 // message lives, or why not.
 //
-// spec: SPO-Xmail-INV-010, SPO-Xmail-INV-011
+// spec: SPO-Xmail-INV-020, SPO-Xmail-INV-021
 func Hold(held []HeldItem, n HeldItem, now time.Time) (HeldItem, error) {
 	if !n.Until.After(now) {
 		return n, ErrHoldTime

@@ -16,7 +16,7 @@ import (
 // Three operators at their terminals agree on a holder, the holder's session hands
 // over what it holds, and one of them ends it.
 //
-// spec: SPO-Xmail-IF-030, SPO-Xmail-IF-034, SPO-Xmail-IF-032
+// spec: SPO-Xmail-IF-040, SPO-Xmail-IF-044, SPO-Xmail-IF-042
 func TestHoldThroughTheCommands(t *testing.T) {
 	p := newProofPair(t)
 	wh := partyrig.New(t, "hank", p.wa.Clock, p.wa.Chain)

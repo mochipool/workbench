@@ -209,7 +209,7 @@ func heldStatus(t *testing.T, ws *partyrig.Workspace, ty party.Type) string {
 // once; bob's receipt travels back the same way, and only then carl reads
 // "delivered".
 //
-// spec: SPO-Xmail-IF-030, SPO-Xmail-IF-031, SPO-Xmail-IF-032, SPO-Xmail-IF-033, SPO-Xmail-OUT-003, SPO-Xmail-INV-013
+// spec: SPO-Xmail-IF-040, SPO-Xmail-IF-041, SPO-Xmail-IF-042, SPO-Xmail-IF-043, SPO-Xmail-OUT-003, SPO-Xmail-INV-023
 func TestHoldCarriesBetweenTwoWhoNeverMeet(t *testing.T) {
 	h := newHoldWorld(t)
 	h.agree()
@@ -270,7 +270,7 @@ func TestHoldCarriesBetweenTwoWhoNeverMeet(t *testing.T) {
 // A signing round between two devices that never meet: the request and the
 // signature both go through the holder, and the collection is assembled.
 //
-// spec: SPO-Xmail-IF-032, SPO-Xmail-SEC-007
+// spec: SPO-Xmail-IF-042, SPO-Xmail-SEC-007
 func TestHoldSigningRoundThroughAHolder(t *testing.T) {
 	h := newHoldWorld(t)
 	h.agree()
@@ -297,7 +297,7 @@ func TestHoldSigningRoundThroughAHolder(t *testing.T) {
 // Bob never comes: the item expires at carl's device and at the holder's, and
 // nothing is handed over late.
 //
-// spec: SPO-Xmail-INV-010, SPO-Xmail-OUT-003
+// spec: SPO-Xmail-INV-020, SPO-Xmail-OUT-003
 func TestHoldExpiresAtBothAndNothingIsLate(t *testing.T) {
 	h := newHoldWorld(t)
 	h.agree()
@@ -325,7 +325,7 @@ func TestHoldExpiresAtBothAndNothingIsLate(t *testing.T) {
 // The holder loses what it holds: carl never read "delivered", and his device
 // delivers it itself when he meets bob.
 //
-// spec: SPO-Xmail-SEC-008, SPO-Xmail-INV-013
+// spec: SPO-Xmail-SEC-008, SPO-Xmail-INV-023
 func TestHoldDroppedByTheHolderStillGoesDirectly(t *testing.T) {
 	h := newHoldWorld(t)
 	h.agree()
@@ -348,7 +348,7 @@ func TestHoldDroppedByTheHolderStillGoesDirectly(t *testing.T) {
 // Carl meets bob himself while the holder has a copy: bob has it once, and the late
 // copy only gives another receipt.
 //
-// spec: SPO-Xmail-INV-013
+// spec: SPO-Xmail-INV-023
 func TestHoldDuplicateAfterADirectMeeting(t *testing.T) {
 	h := newHoldWorld(t)
 	h.agree()
@@ -396,7 +396,7 @@ func holdRefused(t *testing.T, h multisig.Handled, why string) {
 // Whatever a holder does with the envelopes, bob's device checks them as if they
 // had come directly, and a holder can say nothing in another's name.
 //
-// spec: SPO-Xmail-SEC-008, SPO-Xmail-SEC-007, SPO-Xmail-INV-013
+// spec: SPO-Xmail-SEC-008, SPO-Xmail-SEC-007, SPO-Xmail-INV-023
 func TestHoldHostileHolder(t *testing.T) {
 	h := newHoldWorld(t)
 	h.agree()
@@ -459,7 +459,7 @@ func TestHoldHostileHolder(t *testing.T) {
 
 // Without the yes of any one of the three, nothing is given, held or taken.
 //
-// spec: SPO-Xmail-SEC-006, SPO-Xmail-IF-030
+// spec: SPO-Xmail-SEC-006, SPO-Xmail-IF-040
 func TestHoldNeedsAllThree(t *testing.T) {
 	for name, given := range map[string][3]bool{"nobody": {}, "no sender": {false, true, true}, "no recipient": {true, false, true}, "no holder": {true, true, false}} {
 		t.Run(name, func(t *testing.T) {
@@ -508,7 +508,7 @@ func TestHoldNeedsAllThree(t *testing.T) {
 
 // The limits hold before anything is stored, and the sender is told.
 //
-// spec: SPO-Xmail-INV-011
+// spec: SPO-Xmail-INV-021
 func TestHoldQuota(t *testing.T) {
 	h := newHoldWorld(t)
 	h.agree()
@@ -551,7 +551,7 @@ func TestHoldQuota(t *testing.T) {
 	c.await("held", effect("held"))
 }
 
-// spec: SPO-Xmail-INV-011, SPO-Xmail-INV-010
+// spec: SPO-Xmail-INV-021, SPO-Xmail-INV-020
 func TestHoldRefusesWhatIsOverAndCutsTheTime(t *testing.T) {
 	h := newHoldWorld(t)
 	h.agree()
@@ -575,7 +575,7 @@ func TestHoldRefusesWhatIsOverAndCutsTheTime(t *testing.T) {
 
 // A party is revoked, or a grant is taken back, while something is held.
 //
-// spec: SPO-Xmail-INV-012
+// spec: SPO-Xmail-INV-022
 func TestHoldEndsWhileSomethingIsHeld(t *testing.T) {
 	setup := func(t *testing.T) *holdWorld {
 		h := newHoldWorld(t)
