@@ -87,7 +87,7 @@ let
     pname = "spo-unwrapped";
     inherit version;
     src = lib.cleanSource ../spo;
-    vendorHash = "sha256-cmep0GZV53q/oUK6JtHRGcrfMHFsxgg3lMm8sD7dCqs=";
+    vendorHash = "sha256-YdqNLftY8s5azVLbxRabTRo7F2AKOvK72lTsejBDLDo=";
     env.CGO_ENABLED = 0;
     # `spo` opens workspaces. The block producer's start-up helper `spo-node-keys`
     # (ADR 0011 decision 2), the only plaintext writer of a signing key, is its own
@@ -108,14 +108,34 @@ let
     # (domain/walletproof testdata/check_vectors.py, standard
     # library only). SPO_REQUIRE_PYTHON makes a missing interpreter a failure
     # here, where the tests otherwise skip when it is absent.
-    nativeCheckInputs = [ pkgs.openssh pkgs.python3 ];
+    #
+    # In the Nix sandbox `/` belongs to nobody (uid 65534), and the rules for
+    # mounted credential files (platform/mountfile) refuse such a directory, so
+    # there the tests run under bubblewrap, which gives them a root of their own.
+    nativeCheckInputs = [ pkgs.openssh pkgs.python3 ]
+      ++ lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.bubblewrap;
     checkPhase = ''
       runHook preCheck
       export HOME=$TMPDIR
       export SPO_REQUIRE_SSH_KEYGEN=1
       export SPO_REQUIRE_PYTHON=1
       go vet ./...
-      go test -timeout 60m ./...
+      ownRoot=()
+      if [ "$(stat -c %u /)" != 0 ] && [ "$(stat -c %u /)" != "$(id -u)" ]; then
+        ownRoot=(bwrap)
+        for d in /*; do ownRoot+=(--dev-bind "$d" "$d"); done
+        ownRoot+=(--)
+      fi
+      # One test walks the module's files and takes vendor/ (which buildGoModule
+      # adds) for the module's own code: it runs below, with vendor/ moved away.
+      "''${ownRoot[@]}" go test -timeout 60m -skip '^TestOnlyTestsUseCheapKeyDerivation$' ./...
+      go test -c -o "$TMPDIR/archtest.test" ./internal/archtest/
+      mv vendor "$TMPDIR/vendor-aside"
+      (cd internal/archtest && GOFLAGS=-mod=mod "$TMPDIR/archtest.test" \
+        -test.run '^TestOnlyTestsUseCheapKeyDerivation$' -test.v) | tee cheapkdf.log
+      grep -q -e '--- PASS: TestOnlyTestsUseCheapKeyDerivation' cheapkdf.log
+      mv "$TMPDIR/vendor-aside" vendor
+      rm cheapkdf.log "$TMPDIR/archtest.test"
       # The release tags: tailscale.com's test helpers do not compile under
       # them, so the whole suite runs untagged (above) and the tunnel runs once
       # as it is shipped.
@@ -211,7 +231,7 @@ let
     pname = "spo-node-keys";
     inherit version;
     src = lib.cleanSource ../spo;
-    vendorHash = "sha256-cmep0GZV53q/oUK6JtHRGcrfMHFsxgg3lMm8sD7dCqs=";
+    vendorHash = "sha256-YdqNLftY8s5azVLbxRabTRo7F2AKOvK72lTsejBDLDo=";
     env.CGO_ENABLED = 0;
     subPackages = [ "cmd/spo-node-keys" ];
     ldflags = [ "-s" "-w" ];

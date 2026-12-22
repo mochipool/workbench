@@ -1,0 +1,47 @@
+# Handover: worker `nix`
+
+## Task
+Verbatim brief:
+
+> Read /home/user/ws/WORKER.md first and follow it. Your name: `nix`. Workspace: /home/user/ws/nix. Spec id block: 680-699. Register prefix: NIX.
+>
+> Project: mochipool/workbench, a Nix flake that packages Cardano stake-pool tooling, with `spo/` (a Go single binary) built by tools/spo.nix. Task (GitHub issue #27 "Run the Nix checks in a container"): the Nix side has never been verified by a real Nix run in this work. Nix 2.34 is installed here (`/nix/var/nix/profiles/default/bin/nix`; you are root in a container: the build sandbox may not work — try as is, then `--option sandbox false`, and say which you used). Known suspects: (1) the `nixpkgs-go` input in flake.lock was edited BY HAND to rev 23bf3288d87fd6d46b0f2ef6e7050b770839f5d6 (wanted: a nixpkgs with Go 1.27.4 or newer — the module needs 1.27.4+, the release workflow pins 1.27.5): its narHash and lastModified may be wrong; fix it properly with `nix flake lock --update-input nixpkgs-go` / `nix flake update nixpkgs-go` (network: github.com and *.nixos.org are allowed; cache.nixos.org substitutes should work) and check which Go that nixpkgs really has; if no nixpkgs revision has the needed Go, find how the flake should get it (an overlay or a newer channel) and do it. (2) `vendorHash` in tools/spo.nix (`sha256-cmep0GZV53q/oUK6JtHRGcrfMHFsxgg3lMm8sD7dCqs=`) was computed without Nix. (3) `nix flake check` "fails until the spec corpus matches the upstream tag" (see AGENTS.md, spec/README.md) — find out what it runs and whether it passes. (4) tools/flake-check-container.sh and its how-to were written without a container daemon: Docker now works here (`docker info`); run the script for real and fix it. Steps: `nix flake metadata`, `nix flake show` (evaluation errors first), `nix build .#spo` (or the attribute tools/spo.nix is exposed as; a Go build in the Nix sandbox on this shared 4-core machine is slow: use `--max-jobs 1 --cores 2` and a background command with a long timeout), then `nix flake check` with the same limits, then the container script. Fix what fails in the Nix files, lock file and script — not in product code (if a Go test fails only inside the sandbox, report it with the output and the reason, e.g. no network, HOME, /tmp path length, missing ssh-keygen; fixing it by a nativeCheckInputs entry or env var in the Nix file is yours, changing the test is not). Disk: /nix/store can grow by several GB; watch `df -h /` and run `nix store gc` on what you no longer need before you finish; tell the report how much the store grew. Another worker (`onebin`) is removing the second binary `spo-node-keys` from tools/spo.nix and the release script at the same time, and `ci` edits .github/workflows: do not touch the workflows; in tools/spo.nix change only what your findings need and list the lines. Deliver: a correct flake.lock, a verified vendorHash, the exact commands and their results (pass/fail, with the failing output), an updated docs/how-to page for the container check, and the handoff's Nix section made true.
+
+Later instructions from the coordinator:
+- Do NOT build third-party software from source. Nix may build this repository's own derivations; if `nix build`/`nix flake check` starts compiling a Go toolchain, cardano-node, GHC, ..., stop it: use a pin whose packages are in the cache or report it cannot be had prebuilt. Keep /nix/store growth under about 5 GB, gc what you do not need. Re-read "No building other people's software from source" in WORKER.md. Workflows now run only for pull requests to main; do not add triggers.
+- Move to a machine of your own (this handover).
+
+## State
+Verified on the old machine (Nix 2.34.6, `sandbox = true`, confirmed real with `--option sandbox-fallback false` probe; Go 1.27.5 host):
+- flake.lock is CORRECT, unchanged. nixpkgs-go rev 23bf3288... was nixos-unstable HEAD (git ls-remote) on 2026-12-22; narHash `sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=` and lastModified 1797460341 recomputed from a git fetch and match. Go there = 1.27.4 (>= go.mod 1.27.4; release workflow pins 1.27.5). `nix flake update nixpkgs-go` could not run there (api.github.com 403).
+- vendorHash was WRONG. Fixed to `sha256-YdqNLftY8s5azVLbxRabTRo7F2AKOvK72lTsejBDLDo=` (both places in tools/spo.nix). Nix's value equals `go mod vendor -o d && nix hash path d` with Go 1.27.5. Recompute if go.mod/go.sum change at merge.
+- `nix flake metadata`, `nix flake show`: pass. drvPath eval of spo-tests, spo-cross, spo-node-keys, workbench-tests, spec-lint, readme-sync passes on x86_64-linux, aarch64-linux, aarch64-darwin (x86_64-darwin is not a supported system).
+- Built and PASSED in the sandbox: checks version-manifest, spo-compat, workbench-tests (52 passed, 1 deselected), spec-lint (84 specs, 3355 requirements, 0 errors), spo-spec-coverage (0 errors), readme-sync.
+- `spo.unwrapped.goModules`: builds with the new hash.
+- checks.spo-tests, FIRST run (before my checkPhase change): build ok; `go test ./...` had 131 ok packages (cmd/spo ok in 1162 s) and 4 FAIL, so later checkPhase steps and installCheck never ran:
+  1. internal/platform/mountfile (7 tests), adapters/objstore/s3 (TestS3WebIdentity, ...Refusals), adapters/vaultkms (TestKMSWebIdentityThroughSTS, TestKMSReadsAProjectedToken): `refused: / is owned by uid 65534, neither root nor the user running this program` (sandbox `/` is unmapped). Product observation: the same refusal would hit any user-namespace environment where `/` is unmapped.
+  2. internal/archtest TestOnlyTestsUseCheapKeyDerivation: walks vendor/ (added by buildGoModule) and reports `vendor/github.com/creack/pty/ioctl_solaris.go uses go:linkname`, etc. (spo/internal/archtest/cheapkdf_test.go:29 skips testdata and dot dirs, not vendor).
+
+## Half done (in this commit, NOT yet verified by a build)
+- tools/spo.nix checkPhase of `unwrapped` (+ nativeCheckInputs): on Linux adds pkgs.bubblewrap and runs `go test ./...` under bwrap when `/` is neither root's nor ours (probe in sandbox: inside bwrap `/` is owned by the build uid 1000, so it works there); skips TestOnlyTestsUseCheapKeyDerivation in the main run and runs it from a `go test -c` binary with vendor/ moved aside and GOFLAGS=-mod=mod, grepping for PASS. drvPath evaluates. A second spo-tests build was stopped in buildPhase.
+- tools/flake-check-container.sh: now mounts the host CA bundle (NIX_SSL_CERT_FILE/SSL_CERT_FILE) as NIX_SSL_CERT_FILE (before: proxy passed, CA not), and FLAKE_CHECKS="a b" builds only those checks with `nix build`, without --accept-flake-config. `sh -n` ok; no shellcheck there. A real container run had just started and was stopped before any result.
+
+## Not started
+docs/how-to/run-nix-checks-in-a-container.md (still says never run; mention FLAKE_CHECKS, CA, `--network=host` for a proxy on 127.0.0.1, and that the whole check without cache.iog.io compiles GHC; its one-check docker command can be replaced by FLAKE_CHECKS; drop the two "waiting for a first real run" bullets); docs/development/handoff.md lines ~37 and ~59-60 (container script and hand-edited lock notes) and ~75.
+
+## Next steps
+1. `nix build -L --max-jobs 1 --cores 2 .#checks.x86_64-linux.spo-tests` (~40+ min on the old machine); fix what the later checkPhase steps / installCheck show (never run yet).
+2. Then spo-cross and spo-node-keys (never built; onebin may remove node keys). `.#spo.unwrapped` is covered by spo-tests.
+3. If the new machine reaches cache.iog.io: `nix flake check --accept-flake-config`, `.#spo`, spo-parity, spo-tagged-no-binary. If not: cardano-node/cli cannot be had prebuilt, do NOT build them.
+4. Run the container script for real; then docs and handoff; remove HANDOVER.md.
+
+## Decisions and traps
+- cache.iog.io was refused (403) on the old machine, so `.#spo` (its wrapper needs cardano-cli/node), spo-parity, spo-tagged-no-binary, devShells and therefore the whole `nix flake check` could not run. `nix eval --max-jobs 0 .#checks...spo-parity.drvPath` shows the IFD: cabal.project.drv, dummy-ghc ... would be built. Do not pass --accept-flake-config there.
+- `git+file` flake on a jj workspace failed: `getting Git object ... not found` (shallow git worktree). Use `path:/home/user/ws/nix`.
+- github.com/<o>/<r>/archive/<rev> and api.github.com were 403 for repos not in the session; anonymous git fetch of public repos works (add_repo confirms). Workaround used to seed locked inputs, verified by narHash: `git init --bare d; git -C d fetch --depth 1 https://github.com/O/R REV; git -C d archive REV | tar -x -C t/source; nix store add-path --name source t/source`, repeated in a loop for every "archive/REV.tar.gz: HTTP error 403".
+- Docker Hub answered 429 for nixos/nix:2.34.6 repeatedly; ghcr blobs are refused. To test the script anyway I imported a local image from the host store (nix, bash, coreutils, gnutar, cacert; `docker import`, ENV PATH=/bin, NIX_SSL_CERT_FILE; /etc/nix/nix.conf with `build-users-group =`, `sandbox = false`; `nix-store --load-db` of `--dump-db`) and used NIX_IMAGE/NIX_STORE_VOLUME, CONTAINER_ARGS=--network=host. Report such a run as not the official image.
+- sandbox `/nix/var/nix/builds` with --keep-failed took 3 GB.
+- Store grew from 138 MB to a peak of about 4.7 GB (plus ~3 GB of build dirs, removed).
+
+## Verification still owed
+spo-tests with the new checkPhase and its installCheck; spo-cross; spo-node-keys; the container script; whole `nix flake check` and `.#spo` (need cache.iog.io); linkcheck after the doc edits; darwin builds (only evaluated).
