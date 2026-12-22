@@ -163,8 +163,6 @@ func TestAllMessageTypesRoundTrip(t *testing.T) {
 		party.CollectionClosed{Collection: party.CollectionID{1}, Outcome: party.OutcomeDiscarded},
 		party.CollectionClosed{Collection: party.CollectionID{1}, Outcome: party.OutcomeWithdrawn, Request: party.MessageID{5}},
 		party.Invite{Address: "tcAbC", Node: party.NodeKey{3}},
-		party.Bundle{Snapshot: []byte{1}, Transactions: [][]byte{{2}}, Attachments: []party.Attachment{{Name: "x.json", Data: []byte{3}}}},
-		party.Bundle{},
 		party.ProofChallenge{Nonce: [32]byte{1}, From: 10, Until: 3610},
 		party.ProofAnswer{Nonce: [32]byte{1}, Wallet: [28]byte{2}, Claim: party.ClaimHardware, Signatures: []party.ProofSignature{{Statement: []byte{1}, Key: []byte{2}}}},
 		party.ProofAnswer{Nonce: [32]byte{1}, IsScript: true, Wallet: [28]byte{2}, Address: make([]byte, 29), Script: []byte{0x82, 0, 0},
@@ -173,6 +171,8 @@ func TestAllMessageTypesRoundTrip(t *testing.T) {
 		party.Note{Text: "two\nlines"},
 		party.WalletBinding{Statement: []byte{1}, Key: []byte{2}},
 		party.WalletRevoke{Statement: []byte{1}, Key: []byte{2}},
+		party.DeviceRevoke{NotBefore: 7, Signature: [64]byte{1}},
+		party.ProofRenewal{Until: 9},
 		party.HoldTerms{Serial: 7},
 		party.HoldTerms{Serial: 8, May: []party.Fingerprint{{1}, {2}}, Holds: []party.Fingerprint{{3}}},
 		party.HoldCarry{For: party.Fingerprint{1}, Until: 5, Envelope: bytes.Repeat([]byte{9}, party.MaxHeldEnvelopeBytes)},
@@ -180,6 +180,8 @@ func TestAllMessageTypesRoundTrip(t *testing.T) {
 		party.HoldAnswer{Hash: [32]byte{1}},
 		party.HoldHandover{From: party.Fingerprint{1}, Envelope: []byte{1}},
 		party.HoldReceipt{Message: party.MessageID{1}},
+		party.HoldPadded{Envelope: []byte{1, 2}},
+		party.HoldPadded{Envelope: bytes.Repeat([]byte{9}, party.MaxPaddedEnvelopeBytes)},
 	}
 	for _, in := range bodies {
 		env, _, err := Seal(a, b.Identity(), in, t0, t0.Add(time.Minute), det(1))
@@ -322,12 +324,13 @@ func TestAuditSender(t *testing.T) {
 // spec: SPO-Xparty-INV-008
 func TestSizeLimit(t *testing.T) {
 	a, b := newID(t, 1, "a"), newID(t, 2, "b")
-	big := party.Bundle{Snapshot: make([]byte, party.MaxEnvelopeBytes)}
+	big, ok := sampleRequest(), sampleRequest()
+	big.TxBody = make([]byte, party.MaxEnvelopeBytes)
 	if _, _, err := Seal(a, b.Identity(), big, t0, t0.Add(time.Hour), det(1)); err == nil {
-		t.Fatal("sealed an oversize bundle")
+		t.Fatal("sealed an oversize body")
 	}
 	// Just under the limit works end to end.
-	ok := party.Bundle{Snapshot: make([]byte, party.MaxEnvelopeBytes-4096)}
+	ok.TxBody = make([]byte, party.MaxEnvelopeBytes-4096)
 	env, _, err := Seal(a, b.Identity(), ok, t0, t0.Add(time.Hour), det(1))
 	if err != nil {
 		t.Fatal(err)
@@ -555,4 +558,25 @@ func newPrivateFromBytes(raw []byte, id party.Identity) (*Private, error) {
 		return nil, err
 	}
 	return NewPrivate(keys, id)
+}
+
+// Envelopes of one size class have one length, whatever they hold, and the largest
+// is within what a holder takes.
+//
+// spec: SPO-Xmail-SEC-021
+func TestPaddedEnvelopesOfAClassAreEquallyLong(t *testing.T) {
+	a, b := newID(t, 1, "a"), newID(t, 2, "b")
+	size := func(n int, now time.Time) int {
+		env, _, err := Seal(a, b.Identity(), party.HoldPadded{Envelope: bytes.Repeat([]byte{9}, n)}, now, now.Add(30*24*time.Hour), det(byte(n)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(env)
+	}
+	if x, y := size(1, t0), size(8000, t0.Add(1000*time.Hour)); x != y || x > 9<<10 {
+		t.Errorf("%d and %d bytes", x, y)
+	}
+	if n := size(party.MaxPaddedEnvelopeBytes, t0); n > party.MaxHeldEnvelopeBytes {
+		t.Errorf("the largest is %d bytes", n)
+	}
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	dgov "github.com/mochipool/workbench/spo/internal/domain/governance"
+	"github.com/mochipool/workbench/spo/internal/domain/sharedwallet"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -154,11 +155,79 @@ func TestJourneySharedWalletPayment(t *testing.T) {
 	alice.do("tx", "witness", "export", "rent", "bob", at("rent.witness"))
 	carol.refused("", carol.g("tx", "witness", "sign", at("rent.witness"), "--key", "cmember")...)
 	signed := bob.answer([]string{"y"}, bob.g("tx", "witness", "sign", at("rent.witness"), "--key", "bmember")...)
-	mustHave(t, signed, "BEFORE YOU SIGN", "is your\n   shared wallet ours", "SHARED WALLET", "(2 of 3 keys\n   sign; your key is a member)", "5.000000 ADA goes out to", "goes to your shared wallet ours", "Signed.")
+	mustHave(t, signed, "BEFORE YOU SIGN", "SHARED WALLET", "5.000000 ADA goes out to", "goes to your shared wallet ours", "Signed.")
+	mustHave(t, strings.Join(strings.Fields(signed), " "), "the script of your SHARED WALLET ours, "+addr, "(2 of 3 keys sign; your key is a member)", "the fee is ")
 	alice.do(alice.g("tx", "witness", "import", "rent", at("rent.witness"))...)
 	mustHave(t, alice.answer([]string{"y"}, alice.g("tx", "witness", "send", "rent")...), "SHARED WALLET", "Submitted transaction ")
 	if len(k.submitted) != 1 {
 		t.Errorf("%d transactions were submitted", len(k.submitted))
+	}
+}
+
+// Bob pays out of the wallet that takes two of three, to a script that he opens alone
+// and that lists Alice's key as well, and puts that script in the file he gives her.
+// The review does not call that address the shared wallet, and names what goes there.
+//
+// spec: SPO-Xparty-SEC-303
+func TestAWitnessFileWithAnotherScriptIsNotTheSharedWallet(t *testing.T) {
+	k := standIns(t)
+	ps := newPeers(t, privateDERP(t), "alice", "bob")
+	alice, bob, carol := ps[0], ps[1], newOperator(t, "carol", "offline")
+	stick := t.TempDir()
+	at := func(n string) string { return filepath.Join(stick, n) }
+	member := map[string]sharedwallet.Member{}
+	for o, name := range map[*operator]string{alice: "a", bob: "b", carol: "c"} {
+		o.wallet(name + "member")
+		o.do("wallet", "export-key", name+"member", at(name+".vkey"))
+		b, err := os.ReadFile(at(name + ".vkey"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := hex.DecodeString(regexp.MustCompile(`5820([0-9a-f]{64})`).FindStringSubmatch(string(b))[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		member[name] = sharedwallet.Member{Name: name, Key: [32]byte(key)}
+	}
+	script := func(m int, names ...string) (hexScript, addr string) {
+		var ms []sharedwallet.Member
+		for _, n := range names {
+			ms = append(ms, member[n])
+		}
+		w, err := sharedwallet.New(m, ms)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := w.Address(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hex.EncodeToString(w.Script().Encode()), string(a)
+	}
+	rent, rentAddr := script(2, "a", "b", "c")
+	trap, trapAddr := script(1, "a", "b")
+	mustHave(t, alice.do("wallet", "shared", "new", "rent", "--required", "2", "--member", "amember", "--member", "bob="+at("b.vkey"), "--member", "carol="+at("c.vkey")), rentAddr)
+	bob.do("wallet", "shared", "new", "rent", "--required", "2", "--member", "bmember", "--member", "alice="+at("a.vkey"), "--member", "carol="+at("c.vkey"))
+	k.funded = rentAddr
+
+	bob.answer([]string{"y"}, bob.g("wallet", "shared", "send", "rent", trapAddr, "5000000", "--signer", "bmember", "--signer", "alice", "--collect", "bills")...)
+	bob.do("tx", "witness", "export", "bills", "alice", at("bills.witness"))
+	b, err := os.ReadFile(at("bills.witness"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(b), rent) != 1 {
+		t.Fatalf("the script is not in the file as it was made: %s", b)
+	}
+	if err := os.WriteFile(at("bills.witness"), []byte(strings.Replace(string(b), rent, trap, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := alice.try([]string{"n"}, alice.g("tx", "witness", "sign", at("bills.witness"), "--key", "amember")...)
+	out = strings.Join(strings.Fields(out), " ")
+	mustHave(t, out, "BEFORE YOU SIGN", "it carries the script of "+trapAddr+", which is NOT a wallet of this workspace",
+		"5.000000 ADA goes out to "+trapAddr, "your key is a member of your shared wallet rent, and the file does not carry its script", "the fee is ")
+	if strings.Contains(out, "SHARED WALLET") {
+		t.Errorf("the script is called the shared wallet:\n%s", out)
 	}
 }
 

@@ -57,9 +57,11 @@ func TestJourney01InitAsksForTheMode(t *testing.T) {
 
 // J2-1: a workspace that was offline first has an identity that cannot connect.
 // Every message about it names the command that adds the node key, and after it
-// and the peer's confirmation the two meet.
+// and the peer's confirmation the two meet. Then a copy of her workspace is lost: the
+// same command replaces the key, bob's running session takes the announcement and
+// after his confirmation they meet again with no new card.
 //
-// spec: SPO-Xparty-INV-107, SPO-Xparty-IF-008
+// spec: SPO-Xparty-INV-107, SPO-Xparty-IF-008, SPO-Xpeerlink-INV-208
 func TestJourney02OfflineIdentityGetsANodeKey(t *testing.T) {
 	standIns(t)
 	derp := privateDERP(t)
@@ -87,7 +89,6 @@ func TestJourney02OfflineIdentityGetsANodeKey(t *testing.T) {
 	if m == nil {
 		t.Fatalf("no new fingerprint:\n%s", out)
 	}
-	carol.refused("nothing to add", "party", "rotate", "--tailcat")
 	carol.do("outbox", "export", at("out"))
 	files, err := filepath.Glob(at("out/*"))
 	if err != nil || len(files) != 1 {
@@ -103,6 +104,24 @@ func TestJourney02OfflineIdentityGetsANodeKey(t *testing.T) {
 	c := carol.start("session")
 	c.waitFor(t, "bob is online")
 	a.waitFor(t, "carol is online")
+	before := carol.do("party", "show")
+	if out, err := carol.try([]string{"y"}, "party", "rotate", "--tailcat"); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("the node key was replaced beside a session: %v\n%s", err, out)
+	}
+	if carol.do("party", "show") != before {
+		t.Fatal("the identity changed")
+	}
+	c.stop(t)
+
+	out = carol.answer([]string{"y"}, "party", "rotate", "--tailcat", "--link")
+	mustHave(t, out, "REPLACES the tailcat node key", `announced to the device of: "bob"`, "(replaced:", "no new link card is needed")
+	if m = newFPRE.FindStringSubmatch(out); m == nil {
+		t.Fatalf("no new fingerprint:\n%s", out)
+	}
+	a.waitFor(t, "a rotation announcement from carol")
+	mustHave(t, bob.answer([]string{m[1][:19], "n"}, "party", "rotation", "accept", "carol"), "replaces its tailcat node key", "its new address came with the announcement")
+	c = carol.start("session")
+	c.waitFor(t, "bob is online")
 	c.stop(t)
 	a.stop(t)
 }

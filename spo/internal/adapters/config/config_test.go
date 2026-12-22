@@ -293,3 +293,29 @@ func TestTheCatalystSection(t *testing.T) {
 		}
 	}
 }
+
+// spec: SPO-Xmail-SEC-021
+func TestMailSection(t *testing.T) {
+	const base = "network = \"preprod\"\nmode = \"offline\"\n"
+	for text, want := range map[string]*bool{"": nil, "hold_padding = true": new(bool), "hold_padding = false": new(bool)} {
+		if want != nil {
+			*want = strings.HasSuffix(text, "true")
+		}
+		c, err := Parse([]byte(base + "\n[mail]\n" + text + "\n"))
+		if err != nil || c.Mail == nil || (c.Mail.HoldPadding == nil) != (want == nil) || (want != nil && *c.Mail.HoldPadding != *want) {
+			t.Fatalf("%q: %+v %v", text, c.Mail, err)
+		}
+		out, err := Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again, err := Parse(out); err != nil || again.Mail == nil || (want != nil && *again.Mail.HoldPadding != *want) {
+			t.Errorf("%q is not written back: %v\n%s", text, err, out)
+		}
+	}
+	for _, bad := range []string{"hold_padding = 1", "hold_padding = \"no\"", "padding = true"} {
+		if _, err := Parse([]byte(base + "\n[mail]\n" + bad + "\n")); err == nil {
+			t.Errorf("taken: %s", bad)
+		}
+	}
+}

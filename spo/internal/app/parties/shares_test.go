@@ -146,7 +146,7 @@ func TestAFullShareTakesFromWhoHasMost(t *testing.T) {
 var ownKinds = strings.Fields(`
 	approval-dropped collection-complete collection-opened
 	hold-ended hold-granted identity-rotated invite-sealed link-card-imported link-card-made link-card-sealed mail-queued
-	outbox-item-delivered outbox-item-dropped outbox-item-expired outbox-item-refused
+	outbox-item-delivered outbox-item-dropped outbox-item-expired outbox-item-forgotten outbox-item-refused outbox-item-withdrawn
 	party-enrolled party-proof-cleared party-proof-set party-revoked party-rotated party-scope-changed
 	proof-answered proof-asked request-approved request-decline-note request-declined
 	request-not-created request-reviewed request-sealed request-voided rotation-rejected slot-assigned slot-unassigned`)

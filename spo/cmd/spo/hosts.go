@@ -100,7 +100,7 @@ func (r relayMap) explain(setting string, err error) error {
 	}
 	h, _ := endpoint.Host(mapURL(setting))
 	return cli.Explain(err, fmt.Sprintf(`the relay map of %s cannot be fetched: %v
-This device has no address for its peers yet, and the map lists the relays it could have one at. The map is read when an address is made (the first link card, a card with --new-address, or the first start of a session), not at later starts. No address was stored.
+This device has no address for its peers yet, and the map lists the relays it could have one at. The map is read when an address is made (the first link card, a card with --new-address, spo party rotate --tailcat, or the first start of a session), not at later starts. No address was stored.
 Ways out:
   - try again later;
   - use a relay of your own group, for which no map is read: relay = "spo-relay://..." in the section [tailcat] of spo.toml (spo relay --help says how to run one);

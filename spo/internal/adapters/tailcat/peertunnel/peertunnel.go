@@ -12,6 +12,7 @@
 package peertunnel
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -127,6 +128,30 @@ func (t Tunnel) PeerDialKey(peer party.NodeKey) (party.NodeKey, error) {
 	return stream.PublicKey(t.dialReader(peer, true))
 }
 
+// WithNode is the tunnel of this device as it will be with that node key in place of
+// the stored one: for the address and the dial keys of a key that is not stored yet.
+// k stays the caller's.
+//
+// spec: SPO-Xpeerlink-INV-208
+func (t Tunnel) WithNode(k *secret.Buffer) Tunnel {
+	t.cfg.Vault = withNode{t.cfg.Vault, k}
+	return t
+}
+
+type withNode struct {
+	ports.NamedVault
+	node *secret.Buffer
+}
+
+func (v withNode) Open(ctx context.Context, ref ports.NamedRef) (*secret.Buffer, error) {
+	if ref != nodeRef {
+		return v.NamedVault.Open(ctx, ref)
+	}
+	var out *secret.Buffer
+	err := v.node.Use(func(b []byte) (err error) { out, err = secret.TryTake(bytes.Clone(b)); return err })
+	return out, err
+}
+
 func (t Tunnel) listener() stream.ListenerConfig {
 	return stream.ListenerConfig{NodeKey: t.reader(nodeRef), PSK: t.reader(pskRef), DERPMapURL: t.cfg.DERPMapURL, Region: t.cfg.Region,
 		DrainTimeout: t.cfg.drain, Logf: t.cfg.Logf, OnTeardownStuck: t.stuck("the listening tunnel")}
@@ -156,11 +181,15 @@ func (t Tunnel) stuck(what string) func(error) {
 	}
 }
 
-// NewAddress chooses this device's address: the nearest relay region now. The
+// NewAddress chooses this device's address with that pre-shared key, nil for the
+// stored one: the nearest relay region now. The
 // caller stores it as peerport.OwnAddress; every later start uses that region, so
 // the cards given out stay good.
-func (t Tunnel) NewAddress(ctx context.Context) (*secret.Buffer, error) {
+func (t Tunnel) NewAddress(ctx context.Context, psk *secret.Buffer) (*secret.Buffer, error) {
 	cfg := t.listener()
+	if psk != nil {
+		cfg.PSK = psk.Use
+	}
 	if cfg.Region == nil {
 		var err error
 		if cfg.Pin, err = t.ownRelay(); err != nil {

@@ -627,7 +627,7 @@ func (m *model) openLine(i int) {
 	case scPeers:
 		m.openThread(m.desk.view.Peers[i])
 	case scOutbox:
-		m.notice = "the line below says all that is known of it; t sends it again"
+		m.notice = "the line below says all that is known of it; t sends it again, d takes it out"
 	}
 }
 
@@ -662,6 +662,8 @@ func (m *model) lineKey(i int, key string) {
 	case scOutbox:
 		if o := m.desk.view.Outbox[i]; key == "t" && o.Retry != nil {
 			m.openCommand(*o.Retry)
+		} else if key == "d" && o.Remove != nil {
+			m.openCommand(*o.Remove)
 		}
 	case scPeers:
 		p := m.desk.view.Peers[i]
@@ -1036,7 +1038,7 @@ func (m *model) listView() ([]string, string) {
 		}
 	case scOutbox:
 		title, empty = "Outbox", "The outbox is empty."
-		help = "t send again · ? help · 1,2,4,5 screens · s session"
+		help = "t send again · d take out · ? help · 1,2,4,5 screens · s session"
 		for _, o := range v.Outbox {
 			t := ""
 			if o.Waiting {
