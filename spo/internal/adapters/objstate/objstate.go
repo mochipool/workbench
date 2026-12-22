@@ -4,9 +4,11 @@
 //	state                     the current pointer (domain/wsstate), changed only by
 //	                          a conditional write on the ETag last read
 //	lease                     the single-writer lease (adapters/objlease)
+//	session                   the lease of the one session of the workspace, of the
+//	                          same form
 //	blobs/<generation>-<id>   sealed copies, created once and never changed
 //
-// Everything sent is one of these three: the pointer and the lease name ids,
+// Everything sent is one of these four: the pointer and the leases name ids,
 // counters, sizes, a hash and the label the operator chose, and a blob is a
 // sealed workspace file. Nothing here opens or seals anything.
 package objstate
@@ -143,6 +145,18 @@ func (p *Place) Replace(ctx context.Context, s wsstate.State, t stateport.Token)
 	return p.put(ctx, s, s3client.PutInput{IfMatch: string(t)})
 }
 
+// Refuses implements stateport.States.
+func (p *Place) Refuses(ctx context.Context, s wsstate.State, stale stateport.Token) error {
+	_, err := p.put(ctx, s, s3client.PutInput{IfMatch: string(stale)})
+	switch {
+	case err == nil:
+		return stateport.ErrUnconditional
+	case errors.Is(err, stateport.ErrSuperseded):
+		return nil
+	}
+	return err
+}
+
 // Put implements stateport.Blobs.
 func (p *Place) Put(ctx context.Context, b wsstate.Blob, r io.ReadSeeker) error {
 	if !wsstate.ValidBlobName(b.Name) {
@@ -177,17 +191,17 @@ func (p *Place) Fetch(ctx context.Context, b wsstate.Blob, w io.Writer) error {
 
 // Names implements stateport.Blobs. An object that is not a sealed copy's name
 // is left out, so it is never removed.
-func (p *Place) Names(ctx context.Context) ([]string, error) {
+func (p *Place) Names(ctx context.Context) ([]stateport.Copy, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*RequestTimeout)
 	defer cancel()
 	l, err := p.c.Client.ListAllNames(ctx, p.key(wsstate.BlobPrefix), maxBlobs)
 	if err != nil {
 		return nil, err
 	}
-	var out []string
+	var out []stateport.Copy
 	for _, o := range l {
 		if n, ok := strings.CutPrefix(o.Key, p.key("")); ok && wsstate.ValidBlobName(n) {
-			out = append(out, n)
+			out = append(out, stateport.Copy{Name: n, At: o.LastModified})
 		}
 	}
 	return out, nil
@@ -206,7 +220,8 @@ func (p *Place) Remove(ctx context.Context, name string) error {
 	return nil
 }
 
-func (p *Place) leaseKey() string { return objlease.Key(p.c.Prefix) }
+func (p *Place) leaseKey() string   { return objlease.Key(p.c.Prefix) }
+func (p *Place) sessionKey() string { return p.key("session") }
 
 type clock struct{}
 
@@ -214,16 +229,37 @@ func (clock) Now() time.Time { return time.Now() }
 
 // Lease implements stateport.Leases.
 func (p *Place) Lease(workspace, device string) (stateport.WriterLease, error) {
-	return objlease.New(objlease.Config{Store: p.c.Client, Key: p.leaseKey(), Workspace: workspace, Device: device, Clock: clock{}, Times: p.c.Times})
+	return p.lease(p.leaseKey(), workspace, device)
+}
+
+func (p *Place) lease(key, workspace, device string) (stateport.WriterLease, error) {
+	return objlease.New(objlease.Config{Store: p.c.Client, Key: key, Workspace: workspace, Device: device, Clock: clock{}, Times: p.c.Times})
+}
+
+// SessionLease implements stateport.Leases.
+func (p *Place) SessionLease(ctx context.Context, workspace, device string) (stateport.WriterLease, error) {
+	if err := objlease.Init(ctx, p.c.Client, p.sessionKey(), workspace); err != nil {
+		return nil, err
+	}
+	return p.lease(p.sessionKey(), workspace, device)
 }
 
 // Peek implements stateport.Leases.
 func (p *Place) Peek(ctx context.Context, workspace string) (stateport.Occupant, bool, error) {
-	r, found, err := objlease.Peek(ctx, p.c.Client, p.leaseKey(), workspace)
+	return p.peek(ctx, p.leaseKey(), workspace)
+}
+
+// PeekSession implements stateport.Leases.
+func (p *Place) PeekSession(ctx context.Context, workspace string) (stateport.Occupant, bool, error) {
+	return p.peek(ctx, p.sessionKey(), workspace)
+}
+
+func (p *Place) peek(ctx context.Context, key, workspace string) (stateport.Occupant, bool, error) {
+	r, found, err := objlease.Peek(ctx, p.c.Client, key, workspace)
 	if err != nil || !found {
 		return stateport.Occupant{}, false, err
 	}
-	h := stateport.Occupant{Held: r.State == objlease.StateHeld, ID: r.Holder, Device: r.Device, Generation: r.Generation}
+	h := stateport.Occupant{Held: r.State == objlease.StateHeld, ID: r.Holder, Device: r.Device, Generation: r.Generation, Beat: r.Counter}
 	if h.Device == objlease.NoDevice {
 		h.Device = ""
 	}
@@ -233,8 +269,25 @@ func (p *Place) Peek(ctx context.Context, workspace string) (stateport.Occupant,
 // Prepare implements stateport.Leases. The store is tried first: one that ignores
 // a condition would let two writers overwrite each other.
 func (p *Place) Prepare(ctx context.Context, workspace string) error {
-	if err := p.c.Objects.CheckConditionalWrites(ctx); err != nil {
-		return fmt.Errorf("this location cannot hold a workspace: %w", err)
+	if err := p.CheckConditionalWrites(ctx); err != nil {
+		return err
 	}
 	return objlease.Init(ctx, p.c.Client, p.leaseKey(), workspace)
+}
+
+// ErrMayNotWrite: the credential may not write, so the store could not be tried.
+var ErrMayNotWrite = errors.New("this computer's credential may not write at the location")
+
+// CheckConditionalWrites tries the store with a test object of its own.
+//
+// spec: SPO-Xstate-PRE-005
+func (p *Place) CheckConditionalWrites(ctx context.Context) error {
+	err := p.c.Objects.CheckConditionalWrites(ctx)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, s3client.ErrAccessDenied):
+		return fmt.Errorf("this location cannot hold a workspace: %w: %w", ErrMayNotWrite, err)
+	}
+	return fmt.Errorf("this location cannot hold a workspace: %w", err)
 }

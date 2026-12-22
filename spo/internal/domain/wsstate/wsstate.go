@@ -91,12 +91,18 @@ func ValidBlobName(name string) bool {
 // made under a claim this state does not know.
 func (s State) Outdated(names []string) bool {
 	for _, n := range names {
-		gen, _, _ := strings.Cut(strings.TrimPrefix(n, BlobPrefix), "-")
-		if g, err := decimal(gen); err == nil && ValidBlobName(n) && g > s.Generation {
+		if g, ok := BlobGeneration(n); ok && g > s.Generation {
 			return true
 		}
 	}
 	return false
+}
+
+// BlobGeneration is the generation of the claim a sealed copy was made under.
+func BlobGeneration(name string) (uint64, bool) {
+	gen, _, _ := strings.Cut(strings.TrimPrefix(name, BlobPrefix), "-")
+	g, err := decimal(gen)
+	return g, err == nil && ValidBlobName(name)
 }
 
 func (b Blob) check() error {

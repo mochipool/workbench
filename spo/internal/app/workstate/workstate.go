@@ -9,6 +9,11 @@
 // claims the state before it fetches the copy it builds on, and changes the
 // state only while the state still carries that claim; so a writer that lost its
 // lease, however long it slept, cannot commit (domain/wsstate).
+//
+// A process that stays open for hours would keep every other writer out. It
+// works in turns instead (Turns): it is the writer only while it has something to
+// write, and what keeps two such processes apart is a lease of its own
+// (SessionPlace).
 package workstate
 
 import (
@@ -38,6 +43,10 @@ const DefaultWait = 2 * time.Minute
 
 // requestMax bounds one change of the pointer.
 const requestMax = 10 * time.Second
+
+// sweepAfter is how old a copy the state does not name must be before a writer
+// deletes it.
+const sweepAfter = 7 * 24 * time.Hour
 
 // changeTries is how often one change is sent while its outcome is not known.
 const changeTries = 3
@@ -78,6 +87,11 @@ type Session struct {
 	stop  context.CancelFunc
 	done  chan struct{}
 
+	file    string // the working copy in the scratch space
+	known   bool   // this computer had a record of the workspace before this session
+	loaded  uint64 // the generation of the last claim before this session's own
+	untried bool   // the place's conditional writes are not tried at this claim
+
 	mu      sync.Mutex
 	state   wsstate.State
 	token   stateport.Token
@@ -100,7 +114,7 @@ func (c *Config) defaults() {
 // no lease; when a writer holds one, the operator is told whose state this is.
 func Read(ctx context.Context, c Config) (*Session, error) {
 	c.defaults()
-	s := &Session{c: c}
+	s := &Session{c: c, file: WorkingFile}
 	st, tok, err := c.Place.Load(ctx)
 	if err != nil {
 		return nil, err
@@ -141,6 +155,17 @@ func Who(h stateport.Occupant) string {
 
 const lapse = "a computer that crashed or lost its connection is passed over about a minute after its last sign of life"
 
+const howLong = "a session or a service has it for seconds at a time, a command until it ends; " + lapse
+
+// busy is ErrBusy with who has the workspace.
+func busy(ctx context.Context, c Config, ws string, err error) error {
+	holder := "nobody could be named"
+	if h, found, perr := c.Place.Peek(ctx, ws); perr == nil && found && h.Held {
+		holder = "it is " + Who(h)
+	}
+	return fmt.Errorf("%w: %s, and it was still in use after %s; nothing was opened or changed. Commands that only read work meanwhile; %s (%w)", ErrBusy, holder, c.Wait, howLong, err)
+}
+
 // Write takes the lease and the state, and fetches the copy to build on.
 func Write(ctx context.Context, c Config) (_ *Session, err error) {
 	c.defaults()
@@ -157,22 +182,18 @@ func Write(ctx context.Context, c Config) (_ *Session, err error) {
 		return nil, err
 	}
 	if h, found, perr := c.Place.Peek(ctx, ws); perr == nil && found && h.Held {
-		c.Note(fmt.Sprintf("the workspace is in use from %s; waiting up to %s for it (%s)", Who(h), c.Wait, lapse))
+		c.Note(fmt.Sprintf("the workspace is in use from %s; waiting up to %s for it (%s)", Who(h), c.Wait, howLong))
 	}
 	actx, cancel := context.WithTimeout(ctx, c.Wait)
 	err = l.Acquire(actx)
 	cancel()
 	if err != nil {
 		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-			holder := "nobody could be named"
-			if h, found, perr := c.Place.Peek(ctx, ws); perr == nil && found && h.Held {
-				holder = "it is " + Who(h)
-			}
-			return nil, fmt.Errorf("%w: %s, and it was still in use after %s; nothing was opened or changed. Commands that only read work meanwhile; %s (%w)", ErrBusy, holder, c.Wait, lapse, err)
+			return nil, busy(ctx, c, ws, err)
 		}
 		return nil, err
 	}
-	s := &Session{c: c, writer: true, lease: l}
+	s := &Session{c: c, writer: true, lease: l, file: WorkingFile}
 	s.keep()
 	defer func() {
 		if err != nil {
@@ -202,9 +223,13 @@ func (s *Session) take(ctx context.Context, ws string) error {
 		}
 		if !s.c.AcceptRollback {
 			// before the claim, which would hide it from the next writer
-			names, err := s.c.Place.Names(ctx)
+			copies, err := s.c.Place.Names(ctx)
 			if err != nil {
 				return fmt.Errorf("the sealed copies cannot be listed: %w", err)
+			}
+			names := make([]string, len(copies))
+			for i, c := range copies {
+				names[i] = c.Name
 			}
 			if st.Outdated(names) {
 				return fmt.Errorf("%w. Nothing was changed, and no copy was deleted. Run the command again; if it stays so, bring the newest state back (a versioned bucket can restore the object `state`); only if the older state is the one you want, run the command once with --accept-rollback, which also gives the newer copies up", wsstate.ErrOutdated)
@@ -214,10 +239,18 @@ func (s *Session) take(ctx context.Context, ws string) error {
 		if err != nil {
 			return err
 		}
-		s.state, s.token, s.claim = st, tok, claim
+		s.state, s.token, s.claim, s.loaded = st, tok, claim, st.Generation
 		err = s.change(ctx, next)
 		if err == nil {
-			return s.state.Holds(claim)
+			if err := s.state.Holds(claim); err != nil || s.untried {
+				return err
+			}
+			// the place was tried when the workspace came to it; that it still keeps two
+			// writers apart is tried at every claim
+			if err := s.c.Place.Refuses(ctx, next, tok); errors.Is(err, stateport.ErrUnconditional) {
+				return err
+			}
+			return nil
 		}
 		if !errors.Is(err, stateport.ErrSuperseded) || try == changeTries {
 			return fmt.Errorf("the workspace could not be claimed: %w", err)
@@ -282,10 +315,11 @@ func (s *Session) fetch(ctx context.Context) error {
 	} else if found && ws != "" && ws != s.state.Workspace {
 		return fmt.Errorf("%w: this computer knows this location as another workspace", wsstate.ErrForeign)
 	}
-	if err := s.c.Scratch.Remove(WorkingFile); err != nil && !notThere(s.c.Scratch, WorkingFile) {
+	s.known = found
+	if err := s.c.Scratch.Remove(s.file); err != nil && !notThere(s.c.Scratch, s.file) {
 		return err
 	}
-	f, err := s.c.Scratch.Open(WorkingFile)
+	f, err := s.c.Scratch.Open(s.file)
 	if err != nil {
 		return err
 	}
@@ -296,7 +330,7 @@ func (s *Session) fetch(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	path := s.c.Scratch.Path(WorkingFile)
+	path := s.Path()
 	facts, err := s.c.Files.Facts(path)
 	if err != nil {
 		return fmt.Errorf("the copy at the location is not a sealed workspace: %w", err)
@@ -327,7 +361,7 @@ func notThere(sc ports.Scratch, name string) bool {
 }
 
 // Path is the working copy.
-func (s *Session) Path() string { return s.c.Scratch.Path(WorkingFile) }
+func (s *Session) Path() string { return s.c.Scratch.Path(s.file) }
 
 // Writable reports whether this session may change the workspace.
 func (s *Session) Writable() bool { return s.writer }
@@ -457,18 +491,36 @@ func store(ctx context.Context, p stateport.Blobs, sc ports.Scratch, name string
 	return b, p.Put(ctx, b, f)
 }
 
-// sweep removes the leftovers of crashed and fenced writers. It is safe only
-// after the claim, when no writer can still make one of them current.
+// sweep removes the leftovers of crashed and fenced writers. It runs after the
+// claim, when no writer can still make one of them current. That a copy is not
+// named does not show that it is a leftover: a pointer that was put back does not
+// name the newest copy either. So a copy is deleted only
+//
+//   - on a computer that had seen this workspace before, and so refuses a state
+//     that does not contain what it saw;
+//   - when it was made under an earlier claim than the last one the state carried:
+//     a commit of that last claim may be the newer one the pointer was put back from;
+//   - when it is older than sweepAfter, the time to notice and to bring it back.
+//
+// spec: SPO-Xstate-INV-009
 func (s *Session) sweep(ctx context.Context) {
-	names, err := s.c.Place.Names(ctx)
+	copies, err := s.c.Place.Names(ctx)
 	if err != nil {
 		return
 	}
-	current := s.State().Blob.Name
-	for _, n := range names {
-		if n != current && ctx.Err() == nil {
-			_ = s.c.Place.Remove(ctx, n)
+	current, now, others := s.State().Blob.Name, s.c.Clock.Now(), 0
+	for _, c := range copies {
+		if c.Name == current || ctx.Err() != nil {
+			continue
 		}
+		others++
+		gen, ok := wsstate.BlobGeneration(c.Name)
+		if s.known && ok && gen < s.loaded && !c.At.IsZero() && now.Sub(c.At) > sweepAfter {
+			_ = s.c.Place.Remove(ctx, c.Name)
+		}
+	}
+	if others > 0 && !s.known {
+		s.c.Note(fmt.Sprintf("the location also holds %d sealed copies that its pointer does not name. An interrupted command leaves such copies; so does a pointer that somebody put back to an older state. This computer sees the workspace for the first time and deletes none of them: compare the sequence above with another computer", others))
 	}
 }
 
@@ -487,30 +539,33 @@ func (s *Session) Retire(ctx context.Context) error {
 }
 
 // keep renews the lease until the session closes or the lease is lost.
-func (s *Session) keep() {
+func (s *Session) keep() { s.stop, s.done = renew(s.lease) }
+
+func renew(l leaseport.Lease) (stop context.CancelFunc, done chan struct{}) {
 	ctx, cancel := context.WithCancel(context.Background())
-	s.stop, s.done = cancel, make(chan struct{})
-	every := leaseport.TermOf(s.lease) / 4
+	done = make(chan struct{})
+	every := leaseport.TermOf(l) / 4
 	if every <= 0 {
 		every = 5 * time.Second
 	}
 	go func() {
-		defer close(s.done)
+		defer close(done)
 		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-s.lease.Lost():
+			case <-l.Lost():
 				return
 			case <-t.C:
-				if err := s.lease.Renew(ctx); errors.Is(err, leaseport.ErrAuthorityLost) {
+				if err := l.Renew(ctx); errors.Is(err, leaseport.ErrAuthorityLost) {
 					return
 				}
 			}
 		}
 	}()
+	return cancel, done
 }
 
 // Close gives the lease up. The caller removes the scratch space. A session

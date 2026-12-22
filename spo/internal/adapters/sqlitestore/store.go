@@ -245,7 +245,7 @@ type Store struct {
 	schemaV int         // schema version the database was last checked against
 	known   *chainKnown // what the audit chain says every record is; nil until built (verify.go)
 
-	mu       sync.Mutex // guards head, notices, closed, lockLost
+	mu       sync.Mutex // guards head, notices, closed, lockLost, unpublished, turns
 	head     Head
 	notices  []string
 	closed   bool
@@ -255,6 +255,9 @@ type Store struct {
 	// published state, and every later operation refuses.
 	publish     PublishFunc
 	unpublished error
+	turns       Turns // set by TakeTurns
+
+	turn atomic.Int32 // turns under way (inTurn)
 }
 
 var (
@@ -305,7 +308,7 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.mu.Lock()
-	lost := s.lockLost || s.unpublished != nil
+	lost := s.lockLost || s.unpublished != nil || s.turns != nil // nobody would publish a cleanup
 	s.mu.Unlock()
 	if !s.ro && !lost {
 		s.retryCleanup(context.Background())
@@ -657,9 +660,10 @@ type credential struct {
 // credFactors is the credential kind of OpenWithFactors.
 const credFactors = "factors"
 
-// credMaster is the credential kind of a read-only open of a sealed layout: buf is
-// the master key one unlock of the layout's slot table already derived and checked
-// against its key epoch (LayoutUnlock). It never comes from outside this package.
+// credMaster is the credential kind of a read-only open of a sealed layout and of
+// Adopt: buf is the master key an earlier unlock of the same workspace derived and
+// checked against its key epoch (LayoutUnlock, Store). It never comes from outside
+// this package.
 const credMaster = "master"
 
 // OpenOptions are the choices of OpenWithOptions.

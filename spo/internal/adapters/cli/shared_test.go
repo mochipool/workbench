@@ -379,11 +379,11 @@ func TestTheOpenFileIsNotOpenedAgain(t *testing.T) {
 	s := NewShared()
 	dir := t.TempDir()
 	o := s.guard(SealedOps{Open: func(string, *secret.Buffer, OpenOptions) (SealedStore, error) { return nil, os.ErrInvalid }})
-	if _, err := o.Open(filepath.Join(dir, "a"), nil, OpenOptions{}); !errors.Is(err, os.ErrInvalid) {
+	if _, err := o.Open(filepath.Join(dir, WorkspaceFile), nil, OpenOptions{}); !errors.Is(err, os.ErrInvalid) {
 		t.Error(err)
 	}
-	retire := s.publish(&liveDesk{file: filepath.Join(dir, "a")})
-	if _, err := o.Open(filepath.Join(dir, ".", "a"), nil, OpenOptions{}); err == nil || errors.Is(err, os.ErrInvalid) {
+	retire := s.publish(&liveDesk{r: &partyRun{a: &app{workspace: dir}}})
+	if _, err := o.Open(dir+"/./"+WorkspaceFile, nil, OpenOptions{}); err == nil || errors.Is(err, os.ErrInvalid) {
 		t.Errorf("opened again: %v", err)
 	}
 	if _, err := o.Open(filepath.Join(dir, "backup"), nil, OpenOptions{}); !errors.Is(err, os.ErrInvalid) {

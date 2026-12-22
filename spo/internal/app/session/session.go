@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"sync"
 	"time"
 
@@ -48,6 +49,8 @@ const (
 	// device held for Peer, is with Peer's device.
 	GivenToHolder
 	HandedOver
+	// TooMany: Peer sends more than it may, so its envelopes are declined for now.
+	TooMany
 	// Fault: something here failed (Err); the session goes on.
 	Fault
 )
@@ -73,6 +76,21 @@ type Keeper interface {
 	KeepHolds(ctx context.Context) error
 }
 
+// Turns is a workspace that other computers and commands write meanwhile
+// (app/workstate). What a peer sends is judged on the current state and
+// acknowledged when its effect is part of the workspace; nothing is sent that is
+// not part of it.
+type Turns interface {
+	// Hold gives a context in which everything read is current and everything
+	// written is one change; end returns when that change is stored, or why not.
+	Hold(ctx context.Context) (held context.Context, end func() error, err error)
+	// Settled returns when all that this process shows is stored.
+	Settled(ctx context.Context) error
+	// Watch returns with an error when the workspace cannot be used any more, and
+	// with nil when ctx ends.
+	Watch(ctx context.Context) error
+}
+
 // Session is one run of the link. Link, Outbox, Handle and Clock are required.
 type Session struct {
 	Link   peerport.Link
@@ -83,6 +101,9 @@ type Session struct {
 	Clock  ports.Clock
 	// Keeper may be nil: then nothing is held or given to a holder.
 	Keeper Keeper
+	// Turns is nil for a workspace on this computer: a commit there is the whole of
+	// it.
+	Turns Turns
 	// Housekeep runs once a minute: the coordinator closes what ended. May be nil.
 	Housekeep func(ctx context.Context) error
 	// Event is told what happened, one call at a time. May be nil.
@@ -105,6 +126,7 @@ type Session struct {
 	start  time.Time       // begun, by this computer's own clock
 	told   map[string]bool // ids reported as expired
 	faults map[string]time.Time
+	quota  quotas
 }
 
 type peerState struct {
@@ -193,6 +215,9 @@ func (s *Session) Run(ctx context.Context) error {
 	loop(s.receive)
 	loop(func(ctx context.Context) error { return s.drain(ctx, &wg) })
 	loop(s.housekeeping)
+	if s.Turns != nil {
+		loop(s.Turns.Watch)
+	}
 	wg.Wait()
 	s.endRoutes(context.WithoutCancel(ctx))
 	if err := context.Cause(ctx); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
@@ -280,7 +305,15 @@ func (s *Session) startRoutes(ctx context.Context) error {
 	})
 }
 
-func (s *Session) endRoutes(ctx context.Context) { s.saveRoutes(ctx, true) }
+// endTime bounds the last note of who was online: a session does not wait for a
+// workspace that another command has.
+const endTime = 10 * time.Second
+
+func (s *Session) endRoutes(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, endTime)
+	defer cancel()
+	s.saveRoutes(ctx, true)
+}
 
 func (s *Session) saveRoutes(ctx context.Context, end bool) {
 	now := s.Clock.Now()
@@ -299,8 +332,24 @@ func (s *Session) saveRoutes(ctx context.Context, end bool) {
 	}
 }
 
+// updateRoutes writes who was online when, and nothing when that is what is there.
+// It is a record of the moment, so it does not wait to be stored.
 func (s *Session) updateRoutes(ctx context.Context, change func(map[party.Fingerprint]mail.Route) map[party.Fingerprint]mail.Route) error {
-	return s.Outbox.Store.Update(ctx, func(w ports.NamedWriter) error {
+	differs := false
+	if err := s.Outbox.Store.View(ctx, func(r ports.NamedReader) error {
+		old, err := appmail.Routes(r)
+		if err != nil {
+			return err
+		}
+		was := maps.Clone(old)
+		differs = !maps.EqualFunc(was, change(old), func(a, b mail.Route) bool {
+			return a.Online == b.Online && a.LastOnline.Equal(b.LastOnline)
+		})
+		return nil
+	}); err != nil || !differs {
+		return err
+	}
+	return s.Outbox.Store.Update(ports.Soon(ctx), func(w ports.NamedWriter) error {
 		ps, err := s.Outbox.Parties.List(w)
 		if err != nil {
 			return err
@@ -321,9 +370,10 @@ func (s *Session) updateRoutes(ctx context.Context, change func(map[party.Finger
 
 // receive hands every envelope to Handle and answers its sender: an
 // acknowledgement once its effect or its refusal is committed, and for a repeat
-// too; otherwise a decline, so that the sender's device keeps it.
+// too; otherwise a decline, so that the sender's device keeps it. On a shared
+// workspace "committed" is stored where the workspace is.
 //
-// spec: SPO-Xmail-INV-004, SPO-Xmail-INV-005
+// spec: SPO-Xmail-INV-004, SPO-Xmail-INV-005, SPO-Xmail-INV-025
 func (s *Session) receive(ctx context.Context) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -348,9 +398,16 @@ func (s *Session) receive(ctx context.Context) error {
 }
 
 func (s *Session) take(ctx context.Context, d peerport.Delivery) {
+	if first, wait := s.quota.over(d.From, time.Now()); wait {
+		_ = d.Decline() // unread: the sender's device keeps it and offers it again
+		if first {
+			s.emit(Event{Kind: TooMany, Peer: d.From})
+		}
+		return
+	}
 	hctx, cancel := context.WithTimeout(ctx, handleTimeout)
 	defer cancel()
-	h, err := s.Handle(hctx, d.Received)
+	h, err := s.handle(hctx, d.Received)
 	if err != nil {
 		_ = d.Decline() // an error only says that the connection ended: the sender keeps it either way
 		if ctx.Err() == nil {
@@ -363,8 +420,38 @@ func (s *Session) take(ctx context.Context, d peerport.Delivery) {
 	} else {
 		_ = d.Ack()
 	}
+	s.quota.took(d.From, idle(h), time.Now())
 	s.emit(Event{Kind: Received, Peer: d.From, Handled: h})
 	s.wake() // it may have queued an answer
+}
+
+// handle is Handle, on a shared workspace as one turn of it.
+func (s *Session) handle(ctx context.Context, rcv ports.Received) (multisig.Handled, error) {
+	if s.Turns == nil {
+		return s.Handle(ctx, rcv)
+	}
+	held, end, err := s.Turns.Hold(ctx)
+	if err != nil {
+		return multisig.Handled{}, err
+	}
+	h, err := s.Handle(held, rcv)
+	if eerr := end(); err == nil {
+		err = eerr
+	}
+	return h, err
+}
+
+// send is the link's Send, for what is stored already: a peer must not get what this
+// workspace may yet turn out not to have said.
+//
+// spec: SPO-Xmail-INV-025
+func (s *Session) send(ctx context.Context, to party.Fingerprint, envelope []byte) error {
+	if s.Turns != nil {
+		if err := s.Turns.Settled(ctx); err != nil {
+			return err
+		}
+	}
+	return s.Link.Send(ctx, to, envelope)
 }
 
 // ---- what waits ------------------------------------------------------------------
@@ -501,7 +588,7 @@ func (s *Session) hold(ctx context.Context, fp party.Fingerprint, session uint64
 		if ctx.Err() != nil || !s.connected(fp, session) {
 			return failed
 		}
-		err := s.Keeper.DoHold(ctx, j, s.Link.Send)
+		err := s.Keeper.DoHold(ports.Soon(ctx), j, s.send)
 		switch {
 		case err == nil && j.Give:
 			s.emit(Event{Kind: GivenToHolder, Peer: fp, Item: j.Item})
@@ -543,7 +630,7 @@ func (s *Session) deliver(ctx context.Context, fp party.Fingerprint, session uin
 		if ctx.Err() != nil || !s.connected(fp, session) {
 			return failed
 		}
-		err := s.Outbox.Deliver(ctx, it.ID, s.Link.Send, func(err error) bool {
+		err := s.Outbox.Deliver(ports.Soon(ctx), it.ID, s.send, func(err error) bool {
 			return errors.Is(err, peerport.ErrNotAcknowledged) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 		})
 		switch {

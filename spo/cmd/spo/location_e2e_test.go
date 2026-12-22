@@ -14,7 +14,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
+	"github.com/mochipool/workbench/spo/internal/adapters/fido2cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/objlease"
+	"github.com/mochipool/workbench/spo/internal/app/workstate"
 	"github.com/mochipool/workbench/spo/internal/domain/wsstate"
 	"github.com/mochipool/workbench/spo/test/s3stand"
 )
@@ -24,9 +26,11 @@ func remoteEnv(t *testing.T) *s3stand.Server {
 	t.Helper()
 	isolateTmp(t)
 	srv, _ := sinkEnv(t)
-	srv.AddBucket(&s3stand.Bucket{Name: "home", RequireConditionalPut: true})
+	homeBucket = &s3stand.Bucket{Name: "home", RequireConditionalPut: true}
+	srv.AddBucket(homeBucket)
 	leaseTimes = objlease.Times{Duration: 3 * time.Second, Margin: time.Second, Drain: 1100 * time.Millisecond, Poll: 50 * time.Millisecond, RequestTimeout: time.Second}
-	t.Cleanup(func() { leaseTimes = objlease.Times{} })
+	turnTimes.Poll = 500 * time.Millisecond
+	t.Cleanup(func() { leaseTimes, turnTimes = objlease.Times{}, workstate.DefaultTurnTimes() })
 	t.Cleanup(func() {
 		if u := srv.UnconditionalPuts(); len(u) != 0 {
 			t.Errorf("unconditional puts: %+v", u)
@@ -63,6 +67,10 @@ func newKeys(t *testing.T, rig *fidoRig, dir, pool string) (string, error) {
 }
 
 var attachRE = regexp.MustCompile(`--head (\d+:[0-9a-f]{64})`)
+
+// homeBucket is the bucket of remoteEnv; a test changes how it behaves between two
+// commands.
+var homeBucket *s3stand.Bucket
 
 const homeURL = "s3://home/stake/pool"
 
@@ -265,9 +273,18 @@ func TestLocationsThatAreRefused(t *testing.T) {
 		}
 	}
 	// init, restore, convert and migrate work on a file of the directory only
-	for _, args := range [][]string{{"init", "--network", "preview"}, {"store", "restore", "x"}, {"workspace", "migrate"}, {"store", "convert", "--to-layout", "x"}} {
-		if _, err := exec(t, nil, append([]string{"-C", dir, "--store", homeURL}, args...)...); err == nil || !strings.Contains(err.Error(), "spo store move") {
-			t.Errorf("%v: %v", args, err)
+	back := "spo store move " + dir + ", then spo "
+	for _, c := range []struct {
+		next string
+		args []string
+	}{
+		{"spo store attach " + homeURL, []string{"init", "--network", "preview"}},
+		{back + "store restore <backup>, then spo store move " + homeURL, []string{"store", "restore", "x"}},
+		{back + "workspace migrate, then spo store move " + homeURL, []string{"workspace", "migrate"}},
+		{back + "store convert, then spo store move " + homeURL, []string{"store", "convert", "--to-layout", "x"}},
+	} {
+		if _, err := exec(t, nil, append([]string{"-C", dir, "--store", homeURL}, c.args...)...); err == nil || !strings.Contains(err.Error(), "spo store move") || !strings.Contains(strings.ReplaceAll(err.Error(), `"`, ""), c.next) {
+			t.Errorf("%v: %v", c.args, err)
 		}
 	}
 	// a location without settings on this computer
@@ -296,6 +313,98 @@ func TestLocationsThatAreRefused(t *testing.T) {
 	if _, err := withPass(t, dir, testPass, "store", "slots"); err == nil || !strings.Contains(err.Error(), "no workspace at this location") {
 		t.Errorf("an empty location: %v", err)
 	}
+}
+
+// A bucket that stopped keeping two writers apart is found out: by the computer that
+// attaches, and by the next command that would write there. Nothing is written.
+//
+// spec: SPO-Xstate-PRE-006
+func TestABucketThatTakesEveryWriteIsRefused(t *testing.T) {
+	srv := remoteEnv(t)
+	rig := newFidoRig(t, "one", "")
+	desk, _ := toHardware(t, rig)
+	mustOn(t, rig, desk, "store", "move", homeURL, "--device", "desk", "--yes")
+	was, _ := srv.Current("home", "stake/pool/state")
+	homeBucket.IgnoreConditional = true
+	laptop := filepath.Join(t.TempDir(), "ws")
+	if out, err := onComputer(t, rig, laptop, "store", "attach", homeURL, "--network", "preview"); err == nil || !strings.Contains(err.Error(), "cannot hold a workspace") {
+		t.Errorf("attach: %v\n%s", err, out)
+	}
+	if exists(filepath.Join(laptop, "spo.toml")) {
+		t.Error("a refused attach wrote spo.toml")
+	}
+	if out, err := newKeys(t, rig, desk, "first"); err == nil || !strings.Contains(err.Error(), "does not honour conditional writes") {
+		t.Errorf("a write: %v\n%s", err, out)
+	}
+	homeBucket.IgnoreConditional = false
+	if out, err := newKeys(t, rig, desk, "first"); err != nil {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if now, _ := srv.Current("home", "stake/pool/state"); bytes.Equal(was, now) {
+		t.Error("the pointer did not change")
+	}
+}
+
+// A session does not outlive the keys it was opened with: when another command
+// rotates the workspace beside it, it ends and says so.
+//
+// spec: SPO-Xstate-INV-010
+func TestARotationEndsTheSessionBesideIt(t *testing.T) {
+	buildFakeFido(t)
+	remoteEnv(t)
+	derp := privateDERP(t)
+	rig := newFidoRig(t, "one", "")
+	desk, rec := toHardware(t, rig)
+	mustOn(t, rig, desk, "party", "init", "--label", "desk", "--tailcat")
+	mustOn(t, rig, desk, "store", "move", homeURL, "--device", "desk", "--yes")
+	toml := filepath.Join(desk, "spo.toml")
+	b, err := os.ReadFile(toml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = []byte(strings.Replace(string(b), `mode = "offline"`, `mode = "online"`, 1) + "\n[tailcat]\nderp_map_url = \"" + derp + "\"\n")
+	if err := os.WriteFile(toml, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	at := startOnBucket(t, rig, desk, "session", "--shelley-genesis", writeGenesis(t))
+	at.waitFor(t, "Outbox: 0 waiting")
+	pin, pinFD := fdIn(t, fidoPIN+"\n")
+	defer pin.Close()
+	rpin, rpinFD := fdIn(t, fidoPIN2+"\n")
+	defer rpin.Close()
+	cur, curFD := fdIn(t, rec+"\n")
+	defer cur.Close()
+	_, rfd := fdOut(t)
+	if out, err := runFido(t, rig, nil, "-C", desk, "--fido2-device", dev0, "--fido2-pin-fd", pinFD, "--recovery-pin-fd", rpinFD, "--recovery-key-in-fd", curFD, "--recovery-key-fd", rfd,
+		"workspace", "rotate", "--policy", "hardware", "--recovery-device", dev1); err != nil {
+		t.Fatalf("rotate beside a session: %v\n%s", err, out)
+	}
+	select {
+	case err := <-at.done:
+		at.done <- nil
+		if err == nil || !strings.Contains(err.Error(), "start the session again") {
+			t.Fatalf("the session ended with %v\n%s", err, at.out)
+		}
+	case <-time.After(time.Minute):
+		t.Fatalf("the session goes on with keys that were replaced:\n%s", at.out)
+	}
+	mustOn(t, rig, desk, "store", "verify")
+}
+
+// startOnBucket runs a command with the daily authenticator until the test stops it.
+func startOnBucket(t *testing.T, rig *fidoRig, dir string, args ...string) *bg {
+	t.Helper()
+	pin, fd := fdIn(t, fidoPIN+"\n")
+	o := &lockedBuf{}
+	ctx, cancel := context.WithCancel(context.Background())
+	deps := newDeps(o, o, &fakeTerm{out: &bytes.Buffer{}})
+	deps.Factors = &fido2cli.Source{Tools: fidoTools{rig.dir}, Runner: fidoRunner{rig.cfg}}
+	root := cli.NewRoot(deps)
+	root.SetArgs(append([]string{"-C", dir, "--fido2-device", dev0, "--fido2-pin-fd", fd}, args...))
+	s := &bg{out: o, cancel: cancel, done: make(chan error, 1)}
+	go func() { err := root.ExecuteContext(ctx); pin.Close(); s.done <- err }()
+	t.Cleanup(func() { cancel(); <-s.done })
+	return s
 }
 
 // A workspace in another directory: settings in -C, the sealed file and its head

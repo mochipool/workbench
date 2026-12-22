@@ -28,7 +28,7 @@ func TestOnlyTheWiringKnowsWhereTheStateIs(t *testing.T) {
 	}
 	exact := map[string][]string{
 		in("domain/wsstate"):  {"errors", "fmt", "math", "strconv", "strings"},
-		in("ports/stateport"): {"context", "errors", "io", in("domain/wsstate"), in("ports/leaseport")},
+		in("ports/stateport"): {"context", "errors", "io", "time", in("domain/wsstate"), in("ports/leaseport")},
 		in("app/workstate"): {"bytes", "context", "crypto/rand", "crypto/sha256", "encoding/hex", "errors", "fmt", "io", "sync", "time",
 			in("domain/wsstate"), in("ports"), in("ports/leaseport"), in("ports/stateport")},
 	}

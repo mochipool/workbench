@@ -53,11 +53,18 @@ func (r *partyRun) lookOnly(ctx context.Context, id party.Identity, why string) 
 	if sh == nil {
 		return fmt.Errorf("this command belongs to spo tui")
 	}
+	if !r.a.sharing {
+		_, stop, err := r.a.share(ctx, r.s)
+		if err != nil {
+			return err
+		}
+		defer stop()
+	}
 	if why != "" {
 		fmt.Fprintln(w, why)
 	}
 	fmt.Fprintln(w, "The lists are open, with no connection to your peers.")
-	l := &liveDesk{r: r, self: deskSelf(id), file: r.a.workspaceFile(), flags: r.passOn}
+	l := &liveDesk{r: r, self: deskSelf(id), flags: r.passOn}
 	// a workspace kept elsewhere is opened without the right to change it
 	if r.a.state != nil {
 		l.readOnly = r.a.stateClass == StateReads
@@ -128,6 +135,9 @@ func (l *liveDesk) place() string {
 	if p := l.r.a.place; p != nil {
 		if _, here := p.OnThisComputer(); !here {
 			where, how = "at "+safePlain(p.String()), "held for writing"
+			if l.r.a.sharing {
+				how = "open for writing" // in turns with every other computer
+			}
 		}
 	}
 	if l.readOnly {

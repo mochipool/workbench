@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -570,12 +571,28 @@ type bucketSession struct {
 	p *statePlaces
 	s *workstate.Session
 	w *workDir
+	c workstate.Config
+	// place is the place of the workspace's one session, for a command that runs
+	// one; elsewhere is why it was not taken.
+	place     *workstate.SessionPlace
+	elsewhere error
+	turns     *workstate.Turns // once the command shares the workspace
 }
+
+// turnTimes are the times of a session's turns; tests shorten them.
+var turnTimes = workstate.DefaultTurnTimes()
 
 func (b *bucketPlace) Open(ctx context.Context, r cli.StateRequest) (_ cli.StateSession, err error) {
 	pl, err := b.place(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if r.Try {
+		if err := pl.CheckConditionalWrites(ctx); errors.Is(err, objstate.ErrMayNotWrite) {
+			r.Note("this computer's credential may not write there, so it could not be tried whether the location keeps two writers apart, and commands that change the workspace will not work from here")
+		} else if err != nil {
+			return nil, err
+		}
 	}
 	w, err := newWorkDir()
 	if err != nil {
@@ -596,6 +613,22 @@ func (b *bucketPlace) Open(ctx context.Context, r cli.StateRequest) (_ cli.State
 	}
 	c := workstate.Config{Place: pl, Files: sealedFiles{}, Memory: mem, Scratch: sc, Clock: systemclock.Clock{},
 		Device: b.device, AcceptRollback: r.AcceptRollback, Note: r.Note}
+	out := &bucketSession{p: b.p, w: w, c: c}
+	if r.Session {
+		// before the workspace is taken and before a credential is asked
+		out.place, err = workstate.TakeSession(ctx, c)
+		if errors.Is(err, workstate.ErrSessionElsewhere) && r.SessionMayBeElsewhere {
+			out.elsewhere, err = elsewhere{err}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			if err != nil && out.place != nil {
+				out.place.Close(context.WithoutCancel(ctx))
+			}
+		}()
+	}
 	open := workstate.Read
 	if r.Write {
 		open = workstate.Write
@@ -604,24 +637,147 @@ func (b *bucketPlace) Open(ctx context.Context, r cli.StateRequest) (_ cli.State
 	if err != nil {
 		return nil, err
 	}
+	out.s = s
 	b.p.mu.Lock()
 	b.p.sessions[s.Path()] = s
 	b.p.mu.Unlock()
-	return &bucketSession{p: b.p, s: s, w: w}, nil
+	return out, nil
 }
 
-func (s *bucketSession) File() string    { return s.s.Path() }
+func (s *bucketSession) File() string {
+	if s.turns != nil {
+		return s.turns.Path()
+	}
+	return s.s.Path()
+}
 func (s *bucketSession) Scratch() string { return s.w.dir }
 
 func (s *bucketSession) Close(ctx context.Context) error {
 	s.p.mu.Lock()
 	delete(s.p.sessions, s.s.Path())
 	s.p.mu.Unlock()
-	err := s.s.Close(ctx)
+	var err error
+	if s.turns != nil {
+		s.stopTurns(ctx)
+	} else {
+		err = s.s.Close(ctx)
+	}
+	if s.place != nil {
+		if perr := s.place.Close(ctx); perr != nil {
+			err = errors.Join(err, fmt.Errorf("the place of the session could not be given back; the next session waits about a minute for it: %w", perr))
+		}
+	}
 	if rerr := s.w.remove(); rerr != nil {
 		err = errors.Join(err, fmt.Errorf("the working copy (sealed) could not be removed: %w", rerr))
 	}
 	return err
+}
+
+// SessionElsewhere implements cli.SharedState.
+func (s *bucketSession) SessionElsewhere() error { return s.elsewhere }
+
+// Share implements cli.SharedState: from here on the open workspace is written in
+// turns, and is nobody's between them.
+//
+// spec: SPO-Xstate-INV-010, SPO-Xstate-INV-011
+func (s *bucketSession) Share(ctx context.Context, st cli.SealedStore) (cli.Turns, error) {
+	w, ok := st.(sealedStore)
+	if !ok {
+		return nil, errors.New("internal error: an unknown kind of store")
+	}
+	if s.turns != nil || !s.s.Writable() {
+		return nil, errors.New("internal error: the workspace is shared already, or open to be read")
+	}
+	turns, start := workstate.Share(ctx, s.s, storeHandle{w.s}, turnTimes)
+	if err := w.s.TakeTurns(ctx, storeTurns{turns}); err != nil {
+		return nil, mapStoreErr(err)
+	}
+	s.turns = turns
+	if err := start(); err != nil {
+		s.c.Note(err.Error())
+	}
+	return sharedTurns{turns, s}, nil
+}
+
+func (s *bucketSession) stopTurns(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	s.turns.Close(ctx)
+}
+
+// sharedTurns ends with the workspace's turns or with the place of its session,
+// whichever is lost first.
+type sharedTurns struct {
+	*workstate.Turns
+	s *bucketSession
+}
+
+func (t sharedTurns) Stop(ctx context.Context) { t.s.stopTurns(ctx) }
+
+func (t sharedTurns) Watch(ctx context.Context) error {
+	var other <-chan struct{}
+	if t.s.place != nil {
+		other = t.s.place.Lost()
+	}
+	select {
+	case <-t.Lost():
+		return t.Err()
+	case <-other:
+		return t.s.place.Err()
+	case <-ctx.Done():
+		return nil
+	}
+}
+
+// storeHandle is the sealed store as workstate.Handle.
+type storeHandle struct{ s *sqlitestore.Store }
+
+func (h storeHandle) Adopt(ctx context.Context, path string) error {
+	err := h.s.Adopt(ctx, path)
+	if errors.Is(err, sqlitestore.ErrStaleHandle) {
+		return fmt.Errorf("%w (%w)", workstate.ErrKeysChanged, err)
+	}
+	return mapStoreErr(err)
+}
+
+func (h storeHandle) Copy(ctx context.Context, dest string) (stateport.Head, error) {
+	hd, err := h.s.BackupWithHead(ctx, dest)
+	return stateport.Head(hd), err
+}
+
+func (h storeHandle) Head() stateport.Head {
+	seq, mac := h.s.Head()
+	return stateport.Head{Seq: seq, MAC: mac}
+}
+
+func (h storeHandle) Suspend(why error) { h.s.Suspend(why) }
+
+// storeTurns is workstate.Turns as sqlitestore.Turns: a commit whose batch failed is
+// one that was not published.
+type storeTurns struct{ t *workstate.Turns }
+
+func (t storeTurns) Begin(ctx context.Context) (func(bool, error) error, error) {
+	end, err := t.t.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return func(committed bool, err error) error {
+		if errors.Is(err, sqlitestore.ErrOutcomeUnknown) {
+			err = fmt.Errorf("%w: %w", stateport.ErrOutcomeUnknown, err)
+		}
+		werr := end(committed, err)
+		if werr == nil || err != nil {
+			return werr
+		}
+		return notPublished(werr)
+	}, nil
+}
+
+func notPublished(err error) error {
+	if errors.Is(err, stateport.ErrOutcomeUnknown) {
+		return fmt.Errorf("%w: %w", sqlitestore.ErrOutcomeUnknown, err)
+	}
+	return fmt.Errorf("%w: %w", sqlitestore.ErrNotPublished, err)
 }
 
 func (b *bucketPlace) Report(ctx context.Context) (cli.StateReport, error) {
@@ -638,6 +794,9 @@ func (b *bucketPlace) Report(ctx context.Context) (cli.StateReport, error) {
 		return r, err
 	} else if found && o.Held {
 		r.Holder = workstate.Who(o)
+	}
+	if o, found, err := pl.PeekSession(ctx, st.Workspace); err == nil && found && o.Held {
+		r.Session = workstate.Who(o)
 	}
 	ws, h, found, err := memoryOf(b.home, b.loc).Load()
 	if err != nil {
