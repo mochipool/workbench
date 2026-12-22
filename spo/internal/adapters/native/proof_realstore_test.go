@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"runtime/debug"
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/sqlitestore"
@@ -16,6 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
+	_ "github.com/mochipool/workbench/spo/test/cheapkdf" // keeps the package's run time down
 )
 
 // The vault signer over the REAL encrypted store and its production index
@@ -26,9 +26,6 @@ import (
 //
 // spec: SPO-Xwalletproof-SEC-013, SPO-Xwalletproof-SEC-019, SPO-Xwalletproof-SEC-020
 func TestVaultSignerOverTheRealStoreAndItsIndexChecksTheRoleHistory(t *testing.T) {
-	// every Open derives a key with 256 MiB of Argon2id memory
-	old := debug.SetMemoryLimit(512 << 20)
-	defer debug.SetMemoryLimit(old)
 	ctx := context.Background()
 	const pass = "native relay real store passphrase"
 	path := filepath.Join(t.TempDir(), "ws.db")

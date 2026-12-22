@@ -414,7 +414,7 @@ func TestATransformThatBreaksTheAuxiliaryDataHashIsRefused(t *testing.T) {
 }
 
 // spec: SPO-Chw-INV-002
-// Exercised, still waived until a use case enables the hardware path: SPO-Ptx-PRE-005, SPO-21b-PRE-009
+// Exercised, still waived until a use case enables the hardware path: SPO-Ptx-PRE-005
 func TestDeviceOutputIsClassifiedAsTheSpecsSay(t *testing.T) {
 	var warned []string
 	r := newRig(t, "Ledger", "8.0.8", func(_ *fakeCfg, c *hwcli.Config) { c.OnWarning = func(s string) { warned = append(warned, s) } })
@@ -448,7 +448,7 @@ func TestDeviceOutputIsClassifiedAsTheSpecsSay(t *testing.T) {
 }
 
 // spec: SPO-21b-INV-006
-// Exercised, still waived until a use case enables the hardware path: SPO-21b-PR-001, SPO-21b-SEC-003, SPO-21b-PRE-009, SPO-24b-PR-001, SPO-Ptx-PR-001
+// Exercised, still waived until a use case enables the hardware path: SPO-21b-PR-001, SPO-21b-SEC-003, SPO-24b-PR-001, SPO-Ptx-PR-001
 func TestUnrestrictedModeIsNeverImplied(t *testing.T) {
 	r := newRig(t, "Ledger", "8.0.8")
 	s := r.open()
@@ -760,7 +760,7 @@ func TestWitnessManyIsOneCallWithOneWitnessPerKey(t *testing.T) {
 	s := r.open()
 	r.export(s, custody.RolePoolCold, "p", "1853H/1815H/0H/0H")
 	r.export(s, custody.RolePayment, "p", "1852H/1815H/0H/0/0")
-	body := realBody(t, "combined")
+	body := retirementBody(t)
 	keys := []custody.KeyRef{hwKey(custody.RolePoolCold, "p"), hwKey(custody.RolePayment, "p")}
 	ws, err := s.WitnessMany(context.Background(), keys, body, ports.HardwareTxOptions{})
 	if err != nil || len(ws) != 2 {

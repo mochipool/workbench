@@ -50,9 +50,17 @@ Packages are under `spo/internal/`.
 | `FuzzParse` (platform/tomlsubset) | `Parse` | a document or an error | 31s | 247k | none |
 | `FuzzParseConfig` (adapters/config) | `config.Parse` | returns | 30s | 209k | none |
 | `FuzzParseBundle` (domain/transfer) | offline transfer file `Parse` | the written form reads back to itself | 30s | 156k | none |
+| `FuzzCheckLimits` (domain/transfer) | the bounds of the transfer file | agrees with a JSON decoder on depth and entries | 46s | 188k | none |
+| `FuzzCarriedWitness` (app/airgap) | a witness file attached to the transfer file | "signed" only with a signature that verifies over the transaction shown | 46s | 279k | none |
 | `FuzzNothingActiveSurvives` (platform/textsafe) | `Text`, `Quote` | only visible runes; `Quote` is one word | 31s | 86k | none |
 | `FuzzCleanAndWrap` (adapters/tui) | `Clean`, `CleanLine`, `wrap`, `wrapUnder`, `wrapWords` | no control or format runes; rows fit; continuation rows are set in | 30s | 60k | none |
 | `FuzzPeerText` (adapters/cli) | `printNote`, `preview`, `shown`, `safeText`, `SafeMessage`, `layout` | every note row has the bar; no active runes | 31s | 18k | none |
+| `FuzzVerifyAnchor` (adapters/cip100) | `VerifyAnchor` | "verified" only with authors that are all valid and a body that is all covered; otherwise a reason and no title | 60s | 930k | none |
+| `FuzzCanonicalBody` (adapters/cip100) | `parse`, `bodyHash` | one statement a line, in order; the order of the fields changes nothing | 40s | 624k | none |
+
+The two `cip100` figures are with `-fuzzminimizetime 10x`: their seeds are large, and
+Go otherwise spends its default 60 seconds on making the first interesting input
+smaller, so that a run of a minute tests next to nothing.
 
 Targets that existed before (`tools/fuzz.sh` runs them too): strict JSON, STS
 answers, binding files and own proofs, wallet-proof statements and COSE keys,
@@ -80,11 +88,14 @@ as the bytes carried, never re-encoded.
 Not bounded before the whole input is read (all local files the operator names
 or owns; none of them comes from a peer or the bucket unasked):
 
-* the offline transfer file (`adapters/transferfile`, `load` and `readBundle`):
-  it can hold attached files and comes back from the other machine, so a cap
-  needs a decision on the largest legitimate file;
 * the Shelley genesis file (`adapters/genesisfile`), the toolchain manifest,
   `AWS_CA_BUNDLE`, and the upstream-layout and export directory readers.
+
+The offline transfer file comes back from another machine and has bounds
+(SPO-Xparty-SEC-585, `domain/transfer/limits.go`): 64 MiB by `stat` and a limited
+reader, then nesting, entries and entry sizes in one pass that allocates nothing,
+before the document is decoded. The largest legitimate file is a snapshot of
+addresses with many UTxOs, so an `address` entry may be as large as the file.
 
 `pool import-key`, info files, witness files, checkpoints and import manifests
 check the size by `stat` or a limited reader. Provider bodies are capped (Koios

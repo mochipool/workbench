@@ -133,6 +133,11 @@ func (a *app) clock() func() time.Time {
 	return time.Now
 }
 
+// clockFunc is a function as the clock a use case asks.
+type clockFunc func() time.Time
+
+func (f clockFunc) Now() time.Time { return f() }
+
 // waitMargin is how far past --wait-timeout a wait may run: the requests of
 // every poll end by the time that is left plus this (SPO-Xconfirm-INV-004).
 const waitMargin = 5 * time.Second

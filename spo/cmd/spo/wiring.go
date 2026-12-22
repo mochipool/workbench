@@ -287,8 +287,18 @@ func loadWith(load func(string) (config.Config, error), dir string) (cli.Workspa
 	if c.Registry != nil {
 		out.Registry = &cli.RegistryConfig{URL: c.Registry.URL}
 	}
+	if c.Catalyst != nil {
+		out.Catalyst = &cli.CatalystConfig{URL: c.Catalyst.URL}
+	}
+	if c.Tickers != nil {
+		out.Tickers = &cli.TickersConfig{URL: c.Tickers.URL}
+	}
 	if c.Party != nil {
 		out.Party = &cli.PartyConfig{Inbox: c.Party.Inbox, Outbox: c.Party.Outbox}
+	}
+	if m := c.Mail; m != nil {
+		x := cli.MailConfig(*m)
+		out.Mail = &x
 	}
 	if c.Tailcat != nil {
 		out.Tailcat = &cli.TailcatConfig{Port: c.Tailcat.Port, DERPMapURL: c.Tailcat.DERPMapURL, Relay: c.Tailcat.Relay}
@@ -337,8 +347,18 @@ func toConfig(c cli.WorkspaceConfig) config.Config {
 	if c.Registry != nil {
 		out.Registry = &config.Registry{URL: c.Registry.URL}
 	}
+	if c.Catalyst != nil {
+		out.Catalyst = &config.Catalyst{URL: c.Catalyst.URL}
+	}
+	if c.Tickers != nil {
+		out.Tickers = &config.Tickers{URL: c.Tickers.URL}
+	}
 	if c.Party != nil {
 		out.Party = &config.Party{Inbox: c.Party.Inbox, Outbox: c.Party.Outbox}
+	}
+	if m := c.Mail; m != nil {
+		x := config.Mail(*m)
+		out.Mail = &x
 	}
 	if c.Tailcat != nil {
 		out.Tailcat = &config.Tailcat{Port: c.Tailcat.Port, DERPMapURL: c.Tailcat.DERPMapURL, Relay: c.Tailcat.Relay}

@@ -316,7 +316,7 @@ func (v peerView) standing(p party.Party) (proof, wallet string) {
 		case f.Damaged != "":
 			return "the stored answer no longer verifies: it proves nothing", "not known"
 		case !f.Revoked.IsZero():
-			return "REVOKED by the wallet key: it proves nothing now", f.Assessment.TypeText()
+			return "REVOKED by " + withdrawer(f.RevokedByDevice) + ": it proves nothing now", f.Assessment.TypeText()
 		}
 		return f.Assessment.StandingText() + at, f.Assessment.TypeText()
 	}
@@ -324,16 +324,20 @@ func (v peerView) standing(p party.Party) (proof, wallet string) {
 		return "not proven", "not known"
 	}
 	wallet = peerproof.KeyTypeText(party.ClaimNone)
-	_, gone := v.revoked(p)
+	by, gone := v.revoked(p)
 	switch {
 	case b.Unverified != "":
 		return "the recorded binding could not be verified here: it proves nothing", "not known"
 	case gone:
-		return "REVOKED by the wallet key: it proves nothing now", wallet
+		return "REVOKED by " + withdrawer(by.ByDevice) + ": it proves nothing now", wallet
 	case v.now.Unix() > b.Until:
-		return "the binding has ended: it proves nothing now", wallet
+		return "the binding has ended: it proves nothing now; " + v.renewText(p), wallet
 	}
-	return "proven: the key signed for this device, until " + mail.Clock(time.Unix(b.Until, 0)), wallet
+	proof = "proven: the key signed for this device, until " + mail.Clock(time.Unix(b.Until, 0))
+	if days, soon := v.ending(p); soon {
+		proof = "ENDS " + strings.ToUpper(endsIn(days)) + ": " + proof + "; " + v.renewText(p)
+	}
+	return proof, wallet
 }
 
 func command(path []string, args ...string) *uidesk.Command {
@@ -388,6 +392,14 @@ func (r *partyRun) deskInbox(ctx context.Context, l *liveDesk, names map[party.F
 		out = append(out, uidesk.Item{ID: "proof " + o.Name, Kind: uidesk.Decide, Peer: safePlain(o.Name), Until: o.Until, Unread: true, Form: true,
 			Title: "offers a newer wallet proof", Open: *command([]string{"party", "proof", "accept"}, o.Name)})
 	}
+	wants, err := r.renewalsWanted(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, q := range wants {
+		out = append(out, uidesk.Item{ID: "renewal " + q.Name, Kind: uidesk.Decide, Peer: safePlain(q.Name), Until: q.RunsOut, Unread: true, Form: true,
+			Title: "asks for a newer wallet proof of this device: " + q.text, Open: *command(q.path, q.args...)})
+	}
 	es = slices.Clone(es)
 	slices.Reverse(es) // the newest first
 	slices.SortStableFunc(es, func(a, b mail.Entry) int {
@@ -429,7 +441,7 @@ func (r *partyRun) deskOutbox(ctx context.Context, all []multisig.OutItem, names
 	var waiting, done []uidesk.Out
 	for _, it := range items {
 		x := uidesk.Out{ID: it.ID, Peer: peerName(names, fpHex(it.To)), What: itemTypeText(it),
-			Waiting: !it.State(now).Done(), Status: offlineStatus(itemStatus(it, names, routes, now), peerName(names, fpHex(it.To)), hints[fpHex(it.To)]), Retry: command([]string{"outbox", "retry"}, it.ID)}
+			Waiting: !it.State(now).Done(), Status: offlineStatus(itemStatus(it, names, routes, now), peerName(names, fpHex(it.To)), hints[fpHex(it.To)]), Retry: command([]string{"outbox", "retry"}, it.ID), Remove: command([]string{"outbox", "remove"}, it.ID)}
 		if it.QueuedAt != 0 {
 			x.At = time.Unix(it.QueuedAt, 0)
 		}

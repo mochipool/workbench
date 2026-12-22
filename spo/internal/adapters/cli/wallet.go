@@ -22,9 +22,9 @@ type terminalConfirmer struct{ a *app }
 
 func (c terminalConfirmer) Confirm(ctx context.Context, sum ports.TxSummary) (bool, error) {
 	if sum.Kind == "" || sum.Kind == "payment" {
-		printTxSummary(c.a.d.Out, sum)
+		printTxSummary(c.a.d.Out, sum, summaryClaims(ctx, sum))
 	} else {
-		printStakeSummary(c.a.d.Out, sum)
+		printStakeSummary(c.a.d.Out, sum, summaryClaims(ctx, sum))
 	}
 	ans, err := c.a.term.ReadLine(ctx, "Sign and "+routeVerb(sum.Route)+" this transaction? [y/N] ")
 	if errors.Is(err, ErrNoTerminal) {
@@ -62,7 +62,8 @@ func lovelaceText(l chain.Lovelace) string {
 
 // printTxSummary writes what a payment does. It holds names, addresses,
 // amounts and the transaction id, and no key material.
-func printTxSummary(w io.Writer, s ports.TxSummary) {
+func printTxSummary(w io.Writer, s ports.TxSummary, claims ...*tokenClaims) {
+	tc := claimOf(claims)
 	fmt.Fprintf(w, "\nPayment\n")
 	if s.SourceAddr != "" {
 		fmt.Fprintf(w, "  from         %s (%s)\n", shownAny(s.Source), shownAny(s.SourceAddr))
@@ -91,8 +92,10 @@ func printTxSummary(w io.Writer, s ports.TxSummary) {
 		fmt.Fprintf(w, "  %-14s %s  %s\n", label, shownAny(o.Address), lovelaceText(o.Lovelace))
 		for _, as := range o.Assets {
 			fmt.Fprintf(w, "  %-14s   + %d %s\n", "", as.Quantity, assetText(as.Asset))
+			tc.under(w, "                     ", as.Asset, as.Quantity, false)
 		}
 	}
+	tc.printNote(w)
 	fmt.Fprintf(w, "  fee          %s\n", lovelaceText(s.Fee))
 	fmt.Fprintf(w, "  valid until  slot %d\n", s.TTL)
 	for _, m := range s.Message {
@@ -155,11 +158,12 @@ for without echo or read from --message-passphrase-fd N), --utxo-limit N,
 					return err
 				}
 				if res.ApprovalSkipped {
-					printTxSummary(a.d.Out, ports.TxSummary{
+					sum := ports.TxSummary{
 						Kind: "payment", Source: args[0], Destination: res.Destination, Amount: req.Amount,
 						Inputs: res.Inputs, Outputs: res.Outputs, Fee: res.Fee, TTL: res.TTL, Message: messages,
 						Size: res.Size, TxID: res.TxID, Route: routeOf(res),
-					})
+					}
+					printTxSummary(a.d.Out, sum, summaryClaims(ctx, sum))
 				}
 				switch {
 				case res.Submitted:

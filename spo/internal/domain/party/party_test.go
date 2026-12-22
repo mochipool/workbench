@@ -211,9 +211,7 @@ func TestAuthorise(t *testing.T) {
 		{"coordinator response", coord, TypeSigningResponse, Concern{SlotSigner: coord.Fingerprint, HasSlotSigner: true}, false},
 		{"signer hello", signer, TypeHello, Concern{}, true},
 		{"coordinator hello", coord, TypeHello, Concern{}, false},
-		{"machine bundle", machine, TypeBundle, Concern{}, true},
-		{"signer bundle", signer, TypeBundle, Concern{}, false},
-		{"coordinator bundle", coord, TypeBundle, Concern{}, false},
+		{"withdrawn type", machine, Type("Bundle"), Concern{}, false},
 		{"unknown type", coord, Type("X"), Concern{}, false},
 	}
 	for _, tc := range tests {
@@ -524,10 +522,6 @@ func TestBodyValidation(t *testing.T) {
 		"txid":       CollectionClosed{Outcome: OutcomeExpired, TxID: make([]byte, 32)},
 		"invite":     Invite{},
 		"invite key": Invite{Address: "tc"},
-		"attach":     Bundle{Attachments: []Attachment{{Name: "../x"}}},
-		"attach dup": Bundle{Attachments: []Attachment{{Name: "a"}, {Name: "a"}}},
-		"attach dot": Bundle{Attachments: []Attachment{{Name: "a..b"}}},
-		"bundle big": Bundle{Snapshot: make([]byte, MaxEnvelopeBytes+1)},
 	}
 	for name, b := range bads {
 		if err := b.Validate(); !errors.Is(err, ErrInvalidBody) {

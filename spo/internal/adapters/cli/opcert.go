@@ -12,8 +12,6 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/query"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
-	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 func (a *app) kesCommand() *cobra.Command {
@@ -271,33 +269,4 @@ hex). Exit status is non-zero when the chain's answer is not known.`,
 	cmd.Flags().BoolVar(&single, "single-source", false, opcertSingleSourceHelp)
 	addChainFlags(cmd, &flags, false)
 	return cmd
-}
-
-// providerTokenKind is the artefact kind of provider API tokens: a secret
-// kind, named by provider.
-var providerTokenKind = ports.ProviderToken
-
-func tokenRef(provider string) ports.NamedRef {
-	return ports.NamedRef{Name: provider, Kind: providerTokenKind}
-}
-
-// loadToken returns the stored API token of a provider, or nil when none is
-// stored. The caller destroys it.
-func (a *app) loadToken(cmd *cobra.Command, s *session, provider string) (*secret.Buffer, error) {
-	if !providerTokenKind.Known() {
-		return nil, nil
-	}
-	vault, ok := s.Store.(ports.NamedVault)
-	if !ok {
-		return nil, nil
-	}
-	var has bool
-	if err := s.Store.View(cmd.Context(), func(r ports.NamedReader) error {
-		var err error
-		has, err = r.Exists(tokenRef(provider))
-		return err
-	}); err != nil || !has {
-		return nil, err
-	}
-	return vault.Open(cmd.Context(), tokenRef(provider))
 }

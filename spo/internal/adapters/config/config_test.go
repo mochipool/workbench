@@ -14,9 +14,9 @@ import (
 // The presets are the values the spec states.
 func TestPresetsMatchTheSpec(t *testing.T) {
 	want := map[string]Preset{
-		"mainnet": {Magic: "mainnet", ByronToShelleyEpochs: 208, KoiosURL: "https://api.koios.rest/api/v1", HandleURL: "https://api.handle.me",
+		"mainnet": {Magic: "mainnet", ByronToShelleyEpochs: 208, KoiosURL: "https://api.koios.rest/api/v1", HandleURL: "https://api.handle.me", CatalystURL: "https://api.projectcatalyst.io/api/v1",
 			LightParametersURL: "https://uptime.live/data/cardano/parms/mainnet-parameters.json", AddressPrefix: "addr"},
-		"preprod": {Magic: "1", ByronToShelleyEpochs: 4, KoiosURL: "https://preprod.koios.rest/api/v1", HandleURL: "https://preprod.api.handle.me",
+		"preprod": {Magic: "1", ByronToShelleyEpochs: 4, KoiosURL: "https://preprod.koios.rest/api/v1", HandleURL: "https://preprod.api.handle.me", CatalystURL: "https://api.testnet.projectcatalyst.io/api/v1",
 			LightParametersURL: "https://uptime.live/data/cardano/parms/preprod-parameters.json", AddressPrefix: "addr_test"},
 		"preview": {Magic: "2", ByronToShelleyEpochs: 0, KoiosURL: "https://preview.koios.rest/api/v1", HandleURL: "https://preview.api.handle.me",
 			LightParametersURL: "https://uptime.live/data/cardano/parms/preview-parameters.json", AddressPrefix: "addr_test"},
@@ -262,6 +262,60 @@ func TestTUISection(t *testing.T) {
 	for _, bad := range []string{"idle_lock = -1", "idle_lock = 1441", "idle_lock = \"5\"", "locked_session = \"close\"", "idle = 1"} {
 		if _, err := Parse([]byte(base + "\n[tui]\n" + bad + "\n")); err == nil {
 			t.Errorf("%s was accepted", bad)
+		}
+	}
+}
+
+// spec: SPO-Xcatalyst-IF-561
+func TestTheCatalystSection(t *testing.T) {
+	for _, tc := range []struct {
+		c    Config
+		want string
+	}{
+		{Config{Network: "mainnet"}, "https://api.projectcatalyst.io/api/v1"},
+		{Config{Network: "preview"}, ""},
+		{Config{Network: "mainnet", Catalyst: &Catalyst{URL: Off}}, ""},
+		{Config{Network: "preview", Catalyst: &Catalyst{URL: "https://c.example/api/v1"}}, "https://c.example/api/v1"},
+	} {
+		tc.c.Mode = ModeOffline
+		b, err := Marshal(tc.c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := Parse(b)
+		if err != nil || got.CatalystURL() != tc.want {
+			t.Errorf("%s: %q %v, want %q", b, got.CatalystURL(), err, tc.want)
+		}
+	}
+	for _, u := range []string{"http://c.example/api", "https://u:p@c.example/api", "https://c.example/api?x=1"} {
+		if _, err := Parse([]byte("network = \"preview\"\nmode = \"light\"\n[catalyst]\nurl = \"" + u + "\"\n")); err == nil {
+			t.Errorf("%s accepted", u)
+		}
+	}
+}
+
+// spec: SPO-Xmail-SEC-021
+func TestMailSection(t *testing.T) {
+	const base = "network = \"preprod\"\nmode = \"offline\"\n"
+	for text, want := range map[string]*bool{"": nil, "hold_padding = true": new(bool), "hold_padding = false": new(bool)} {
+		if want != nil {
+			*want = strings.HasSuffix(text, "true")
+		}
+		c, err := Parse([]byte(base + "\n[mail]\n" + text + "\n"))
+		if err != nil || c.Mail == nil || (c.Mail.HoldPadding == nil) != (want == nil) || (want != nil && *c.Mail.HoldPadding != *want) {
+			t.Fatalf("%q: %+v %v", text, c.Mail, err)
+		}
+		out, err := Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again, err := Parse(out); err != nil || again.Mail == nil || (want != nil && *again.Mail.HoldPadding != *want) {
+			t.Errorf("%q is not written back: %v\n%s", text, err, out)
+		}
+	}
+	for _, bad := range []string{"hold_padding = 1", "hold_padding = \"no\"", "padding = true"} {
+		if _, err := Parse([]byte(base + "\n[mail]\n" + bad + "\n")); err == nil {
+			t.Errorf("taken: %s", bad)
 		}
 	}
 }

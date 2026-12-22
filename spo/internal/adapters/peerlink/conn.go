@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"time"
 
@@ -111,7 +112,7 @@ type conn struct {
 
 	mu    sync.Mutex
 	out   map[hash]*waiter // sent, not answered: at most window
-	in    map[hash]bool    // received, not answered: at most window
+	in    map[hash]bool    // received, no answer written: at most window; true once the consumer answered
 	slots chan struct{}
 	ended bool
 	why   string
@@ -130,21 +131,31 @@ func (c *conn) write(t byte, payload []byte) error {
 }
 
 func (c *conn) writeLocked(t byte, payload []byte) error {
-	err := writeFrame(c.s, t, payload, c.l.cfg.WriteTimeout)
+	err := writeFrame(c.s, t, payload, c.l.cfg.WriteTimeout, c.l.cfg.AckTimeout)
 	if err != nil {
 		c.end("writing: "+err.Error(), false) // a frame may be cut short: nothing can follow it
 	}
 	return err
 }
 
-func writeFrame(s streamport.Stream, t byte, payload []byte, limit time.Duration) error {
+// writeFrame writes one frame: limit for each chunk, so that a dead peer is noticed
+// soon, and whole for all of it, so that one that reads slowly does not hold the
+// connection.
+//
+// spec: SPO-Xpeerlink-OUT-206
+func writeFrame(s streamport.Stream, t byte, payload []byte, limit, whole time.Duration) error {
+	end := time.Now().Add(whole)
 	b := make([]byte, headerLen, headerLen+len(payload))
 	b[0] = t
 	binary.BigEndian.PutUint32(b[1:], uint32(len(payload)))
 	b = append(b, payload...)
 	for len(b) > 0 {
 		n := min(len(b), chunk)
-		if err := s.SetWriteDeadline(time.Now().Add(limit)); err != nil {
+		at := time.Now().Add(limit)
+		if at.After(end) {
+			at = end
+		}
+		if err := s.SetWriteDeadline(at); err != nil {
 			return err
 		}
 		if _, err := s.Write(b[:n]); err != nil {
@@ -218,11 +229,11 @@ func (c *conn) take(t byte, b []byte) error {
 	case frameEnvelope:
 		h := sha256.Sum256(b)
 		c.mu.Lock()
-		if c.in[h] || len(c.in) >= window {
+		if _, twice := c.in[h]; twice || len(c.in) >= window {
 			c.mu.Unlock()
 			return errProtocol
 		}
-		c.in[h] = true
+		c.in[h] = false
 		c.mu.Unlock()
 		c.l.enqueue(queued{c: c, h: h, env: b})
 		return nil
@@ -243,21 +254,51 @@ func (c *conn) take(t byte, b []byte) error {
 	}
 }
 
+// answerWait is how long an answer may hold the consumer, who handles the envelopes
+// of every peer: a peer that does not read gets its answer written beside.
+const answerWait = 250 * time.Millisecond
+
 // answer ends one delivery.
+//
+// spec: SPO-Xpeerlink-OUT-206
 func (c *conn) answer(t byte, h hash) error {
 	c.mu.Lock()
-	ok := c.in[h] && !c.ended
-	delete(c.in, h)
-	c.mu.Unlock()
-	if !ok {
+	answered, open := c.in[h]
+	if !open || answered || c.ended {
+		c.mu.Unlock()
 		return errGone
 	}
-	return c.write(t, h[:])
+	c.in[h] = true // keeps its place in the window until the answer is written
+	c.mu.Unlock()
+	wrote := make(chan error, 1)
+	go func() {
+		c.wmu.Lock()
+		defer c.wmu.Unlock()
+		c.mu.Lock()
+		delete(c.in, h)
+		ended := c.ended
+		c.mu.Unlock()
+		if ended {
+			wrote <- errGone
+			return
+		}
+		wrote <- c.writeLocked(t, h[:])
+	}()
+	late := time.NewTimer(answerWait)
+	defer late.Stop()
+	select {
+	case err := <-wrote:
+		return err
+	case <-late.C:
+		return nil
+	}
 }
 
-// deliver sends env and waits for the answer.
+// deliver sends env and waits for the answer, AckTimeout at most, the time of the
+// writing and of the frames before it included. The writing goes on beside it: what
+// it has begun ends within writeFrame's own limits, or with the connection.
 //
-// spec: SPO-Xpeerlink-OUT-202
+// spec: SPO-Xpeerlink-OUT-202, SPO-Xpeerlink-OUT-206
 func (c *conn) deliver(done <-chan struct{}, ctxErr func() error, env []byte) error {
 	h := sha256.Sum256(env)
 	limit := time.NewTimer(c.l.cfg.AckTimeout)
@@ -289,7 +330,8 @@ func (c *conn) deliver(done <-chan struct{}, ctxErr func() error, env []byte) er
 			w = &waiter{done: make(chan struct{})}
 			c.out[h] = w
 			c.mu.Unlock()
-			_ = c.write(frameEnvelope, env) // a failure ends the connection, and w with it
+			sent := slices.Clone(env)                        // the writing may outlast this call
+			go func() { _ = c.write(frameEnvelope, sent) }() // a failure ends the connection, and w with it
 		}
 	}
 	select {

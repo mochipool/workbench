@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -52,10 +53,13 @@ machine, the signed transactions queued there back to the online one, and small
 files in both directions.
 
 On the ONLINE (or LIGHT) machine: new, add, add-drep, execute.
-On any machine: info, attach, extract, clear.`,
+On any machine: info, attach, extract, clear.
+
+Signatures that are missing travel in it too: witness add, list, sign, import.`,
 	}
 	c.AddCommand(a.offlineNewCommand(), a.offlineAddCommand(), a.offlineAddDRepCommand(), a.offlineInfoCommand(),
-		a.offlineExecuteCommand(), a.offlineAttachCommand(), a.offlineExtractCommand(), a.offlineClearCommand())
+		a.offlineExecuteCommand(), a.offlineAttachCommand(), a.offlineExtractCommand(), a.offlineClearCommand(),
+		a.offlineWitnessCommand())
 	return c
 }
 
@@ -362,6 +366,9 @@ func printInfo(w io.Writer, path string, res airgap.InfoResult, env *Env) {
 	for _, f := range res.Files {
 		fmt.Fprintf(w, "  %-24s %s, %s\n", shown(f.Key), sizeText(f.Size), shown(f.Date))
 	}
+	if slices.ContainsFunc(res.Files, func(f transfer.FileInfo) bool { return strings.HasSuffix(f.Key, transfer.WitnessSuffix) }) {
+		fmt.Fprintln(w, "  Signing requests are among them: spo offline witness list")
+	}
 }
 
 // txFacts decodes the fee and computes the id of a queued transaction, or
@@ -398,10 +405,14 @@ func txFacts(env *Env, t transfer.QueuedEntry) (fee, id string) {
 
 // executeConfirmer implements ports.ExecuteConfirmer on the terminal: it
 // shows the summary the use case provides and asks, default No.
-type executeConfirmer struct{ a *app }
+type executeConfirmer struct {
+	a   *app
+	env *Env
+}
 
 func (c executeConfirmer) ConfirmExecute(ctx context.Context, s ports.ExecuteSummary) (bool, error) {
 	printExecuteSummary(c.a.d.Out, s)
+	printQueuedTokens(ctx, c.a.d.Out, c.env, s.Entry)
 	ans, err := c.a.term.ReadLine(ctx, "Submit this transaction? [y/N] ")
 	if errors.Is(err, ErrNoTerminal) {
 		return false, errors.New("no terminal to ask on; pass --yes to approve without asking")
@@ -478,7 +489,7 @@ submitted. Light or online mode only.`,
 			spec := envSpec{flags: &f, config: true, needs: []Need{CapBundle, CapClock, CapSubmit, CapUtxos, CapRewards, CapTxID}, settlesIfPending: true}
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, o WireOptions) error {
 				uc := airgap.ExecuteTx{Bundle: env.Bundle, Submitter: env.Submitter, Utxos: env.Utxos, Rewards: env.Rewards,
-					Sync: env.Sync, Confirmer: executeConfirmer{a}, Clock: env.Clock, OnlineCLI: a.versions(o).CLI,
+					Sync: env.Sync, Confirmer: executeConfirmer{a, env}, Clock: env.Clock, OnlineCLI: a.versions(o).CLI,
 					TxIDs: env.TxIDs, Metadata: env.Metadata, Hasher: env.MetadataHasher, Tickers: env.Tickers}
 				if yes {
 					uc.Approval = airgap.ApprovalSkip
@@ -582,7 +593,7 @@ func (a *app) reportExecute(res airgap.ExecuteResult, err error, o WireOptions, 
 	}
 	// With --yes nothing was shown before the submit: show what was checked
 	// now, also when the run failed, so the operator sees what held.
-	if yes && res.Entry.Type != "" {
+	if yes && !res.Asked && res.Entry.Type != "" {
 		id := ""
 		if res.TxID != (chain.TxID{}) { // zero when a check stopped the command before the id was computed
 			id = res.TxID.String()

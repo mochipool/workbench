@@ -142,7 +142,7 @@ A pool registration waits as long as its transaction is valid: about 27 hours, o
 
 **Steps:** the online computer writes the chain's state to a file (`spo offline new`, `spo offline add NAME --address ADDR`). Carry it, build and sign on the cold one, carry it back, `spo offline execute`.
 
-**With a co-owner who is a peer:** the online computer takes in the public cold key (`spo pool export-key`, `spo pool import-key`), builds the registration with `--allow-pending`, asks the peer over a session, and gives the cold computer one file: `spo pool witness export POOL POOL.node FILE`, there `spo pool witness sign FILE --key POOL.node`, back `spo pool witness import`. Step by step: [without a connection](../how-to/collaborate-with-a-peer.md#without-a-connection).
+**With a co-owner who is a peer:** the online computer takes in the public cold key (`spo pool export-key`, `spo pool import-key`), builds the registration with `--allow-pending`, asks the peer over a session, and gives the cold computer one file: `spo pool witness export POOL POOL.node FILE`, there `spo pool witness sign FILE --key POOL.node`, back `spo pool witness import`. Or it goes in the transfer file: `spo offline witness add POOL`, there `spo offline witness sign --key POOL.node`, back `spo offline witness import`. Step by step: [without a connection](../how-to/collaborate-with-a-peer.md#without-a-connection).
 
 **What can go wrong**
 

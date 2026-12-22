@@ -852,60 +852,82 @@ func TestHardwareWalletInvolvedAttachesOnlyTheRegistrationCertificate(t *testing
 	}
 }
 
-// spec: SPO-05c-EXT-001, SPO-05c-SEC-002, SPO-05c-MODE-004, SPO-Ptransfer-PRE-006
-func TestTickerProtectionIsOptInAndSendsOnlyTheTicker(t *testing.T) {
-	// Off by default: nothing is asked, and the result says the lookup is off.
+// spec: SPO-05c-EXT-001, SPO-05c-SEC-002, SPO-05c-MODE-004, SPO-Xhosts-OUT-540, SPO-Xhosts-INV-541
+func TestTickerProtectionIsOptInAndNeverStops(t *testing.T) {
+	// Off by default: nothing is asked, and the review says so and how to switch on.
 	r := ready(t)
 	r.edit("regProtectionKey", "private-key")
 	res, err := r.run(r.register(false))
-	if err != nil || !hasPrefixAny(res.Unchecked, "the ticker-protection lookup is off") {
+	if err != nil || !hasPrefixAny(res.Unchecked, "the ticker was not checked against a protection list: none is configured") {
 		t.Errorf("%+v %v", res, err)
 	}
-	// On: the checker is handed the ticker, and nothing else exists to hand it.
+	other := chain.PoolID{9}.Bech32()
 	for name, c := range map[string]struct {
-		v    ports.TickerVerdict
-		err  error
-		want error
+		a        ports.TickerAnswer
+		err      error
+		line     string
+		reserved bool
 	}{
-		"allowed":     {v: ports.TickerAllowed},
-		"protected":   {v: ports.TickerProtected, want: ErrTickerProtected},
+		"free":        {line: "ticker MYPL is free"},
+		"other pool":  {a: ports.TickerAnswer{Reserved: true, Pool: other}, line: "ticker MYPL is registered to pool " + other, reserved: true},
+		"words":       {a: ports.TickerAnswer{Reserved: true, Said: "taken"}, line: "ticker MYPL is not confirmed free", reserved: true},
 		"unreachable": {err: errors.New("offline")},
-		"no answer":   {v: ports.TickerUnchecked},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := ready(t)
-			ck := &tickerRec{v: c.v, err: c.err}
-			before := r.snapshot()
+			ck := &tickerRec{a: c.a, err: c.err}
 			res, err := r.run(r.register(false, func(uc *RegisterPool) { uc.Tickers = ck }))
-			if c.want != nil {
-				if !errors.Is(err, c.want) {
-					t.Fatalf("%v", err)
-				}
-				r.nothingChanged(before, "a refusal")
-			} else if err != nil {
+			if err != nil {
 				t.Fatalf("%v", err)
 			}
 			if len(ck.got) != 1 || ck.got[0] != "MYPL" {
 				t.Errorf("asked %v", ck.got)
 			}
-			if c.err != nil || c.v == ports.TickerUnchecked {
-				if !hasPrefixAny(res.Unchecked, "the ticker was not checked") {
-					t.Errorf("a failed lookup lets the run go on and says so: %v", res.Unchecked)
-				}
+			first := r.conf.got[0]
+			if first.TickerReserved != c.reserved || !strings.HasPrefix(first.TickerCheck, c.line) {
+				t.Errorf("the review: %v %q", first.TickerReserved, first.TickerCheck)
+			}
+			// The second question of the same run does not ask to acknowledge again.
+			if last := r.conf.got[len(r.conf.got)-1]; len(r.conf.got) > 1 && last.TickerReserved {
+				t.Error("acknowledged twice")
+			}
+			if c.err != nil && !hasPrefixAny(res.Unchecked, "the ticker was not checked against a protection list: the service did not answer") {
+				t.Errorf("a failed lookup lets the run go on and says so: %v", res.Unchecked)
 			}
 		})
 	}
 }
 
-type tickerRec struct {
-	got []string
-	v   ports.TickerVerdict
-	err error
+// A re-registration that keeps the ticker the chain shows is not asked about.
+//
+// spec: SPO-Xhosts-OUT-540
+func TestTickerIsNotAskedAgainForTheSameTicker(t *testing.T) {
+	r := ready(t)
+	got, _ := registered(chain.PoolRegistered).Get()
+	got.Ticker = "MYPL"
+	same := chain.Value(got)
+	ck := &tickerRec{a: ports.TickerAnswer{Reserved: true, Said: "taken"}}
+	_, err := r.run(r.register(false, func(uc *RegisterPool) {
+		uc.Tickers = ck
+		uc.Pools = &ppools{c: r.calls, src: "node", r: same}
+		uc.CrossCheck = &ppools{c: r.calls, src: "koios", r: same}
+	}))
+	if err != nil || len(ck.got) != 0 || !strings.Contains(r.conf.got[0].TickerCheck, "was not asked") {
+		t.Errorf("asked %v, %v", ck.got, err)
+	}
 }
 
-func (t *tickerRec) CheckTicker(_ context.Context, ticker string) (ports.TickerVerdict, error) {
-	t.got = append(t.got, ticker)
-	return t.v, t.err
+type tickerRec struct {
+	a   ports.TickerAnswer
+	err error
+	got []string
+}
+
+func (*tickerRec) Service() string { return "tickers.example" }
+
+func (c *tickerRec) CheckTicker(_ context.Context, ticker string) (ports.TickerAnswer, error) {
+	c.got = append(c.got, ticker)
+	return c.a, c.err
 }
 
 type fetchFake struct {

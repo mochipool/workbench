@@ -49,7 +49,7 @@ type Koios struct {
 const FromProvider = "provider"
 
 // Off is the value of a host setting that switches the host off: [handles] url,
-// [registry] url and [ipfs] gateway.
+// [registry] url, [catalyst] url, [ipfs] gateway and [tickers] url.
 const Off = "off"
 
 // DefaultIPFSGateway is the gateway an ipfs:// document is read through when
@@ -132,12 +132,31 @@ type Registry struct {
 	URL string
 }
 
+// Catalyst names the Catalyst API ([catalyst]): the root the registration
+// paths are appended to, or Off. Without it mainnet and preprod use the one
+// upstream uses and preview has none.
+type Catalyst struct {
+	URL string
+}
+
+// Tickers names the ticker-protection service ([tickers]) that is asked before a
+// pool registration. There is no default: absent, or Off, no service is asked.
+type Tickers struct {
+	URL string
+}
+
 // Party sets where the multi-party file transport keeps its directories
 // ([party]). A relative path is relative to the workspace directory. The
 // inbox must be a local directory that only the operator can write to, and
 // never a synced folder (ADR 0005, obligation 5).
 type Party struct {
 	Inbox, Outbox string
+}
+
+// Mail is the [mail] section. HoldPadding false gives a holder peer the envelopes at
+// their own length; unset is true (SPO-Xmail-SEC-021).
+type Mail struct {
+	HoldPadding *bool
 }
 
 // Tailcat tunes the tailcat transport ([tailcat]). The node key, the
@@ -368,9 +387,14 @@ type Config struct {
 	IPFS *IPFS
 	// Party and Tailcat are nil when the file has no such section.
 	Party   *Party
+	Mail    *Mail
 	Tailcat *Tailcat
 	// Registry is nil when the file has no [registry] section.
 	Registry *Registry
+	// Catalyst is nil when the file has no [catalyst] section.
+	Catalyst *Catalyst
+	// Tickers is nil when the file has no [tickers] section.
+	Tickers *Tickers
 	// Vault and KMS are nil when the file has no [vault] or [kms] section.
 	Vault *Vault
 	KMS   *KMS
@@ -470,6 +494,19 @@ func (c Config) ParametersURL() string {
 	return p.LightParametersURL
 }
 
+// CatalystURL is the Catalyst API root in effect: the override, else the
+// preset's; "" where the network has none or the operator switched it off.
+func (c Config) CatalystURL() string {
+	if c.Catalyst != nil && c.Catalyst.URL == Off {
+		return ""
+	}
+	if c.Catalyst != nil && c.Catalyst.URL != "" {
+		return c.Catalyst.URL
+	}
+	p, _ := PresetFor(c.Network)
+	return p.CatalystURL
+}
+
 // IPFSGateway is the gateway in effect, "" when the operator switched it off.
 func (c Config) IPFSGateway() string {
 	switch {
@@ -501,9 +538,25 @@ func checkHostURL(key, raw string) error {
 }
 
 func (c Config) validateHosts() error {
+	if t := c.Tickers; t != nil && t.URL != "" && t.URL != Off {
+		if err := checkHostURL("[tickers] url", t.URL); err != nil {
+			return fmt.Errorf(`%w; or "off"`, err)
+		}
+		if strings.Contains(t.URL, "#") {
+			return errors.New("[tickers] url has no fragment")
+		}
+	}
 	if k := c.Koios; k != nil && k.ParametersURL != "" && k.ParametersURL != FromProvider {
 		if err := checkHostURL("[koios] parameters_url", k.ParametersURL); err != nil {
 			return fmt.Errorf(`%w; or "provider"`, err)
+		}
+	}
+	if k := c.Catalyst; k != nil && k.URL != "" && k.URL != Off {
+		if err := checkHostURL("[catalyst] url", k.URL); err != nil {
+			return fmt.Errorf(`%w; or "off"`, err)
+		}
+		if strings.ContainsAny(k.URL, "?#") {
+			return errors.New("[catalyst] url is a root that a path is appended to: it has no query and no fragment")
 		}
 	}
 	if i := c.IPFS; i != nil && i.Gateway != "" && i.Gateway != Off {
@@ -837,6 +890,18 @@ func parse(data []byte, migrating bool) (Config, error) {
 					return Config{}, fmt.Errorf("line %d: unknown key %q in [ipfs]", e.val.line, e.key)
 				}
 			}
+		case "catalyst":
+			c.Catalyst = &Catalyst{}
+			for _, e := range sec.entries {
+				switch e.key {
+				case "url":
+					if c.Catalyst.URL, err = e.val.str("catalyst.url"); err != nil {
+						return Config{}, err
+					}
+				default:
+					return Config{}, fmt.Errorf("line %d: unknown key %q in [catalyst]", e.val.line, e.key)
+				}
+			}
 		case "registry":
 			c.Registry = &Registry{}
 			for _, e := range sec.entries {
@@ -847,6 +912,18 @@ func parse(data []byte, migrating bool) (Config, error) {
 					}
 				default:
 					return Config{}, fmt.Errorf("line %d: unknown key %q in [registry]", e.val.line, e.key)
+				}
+			}
+		case "tickers":
+			c.Tickers = &Tickers{}
+			for _, e := range sec.entries {
+				switch e.key {
+				case "url":
+					if c.Tickers.URL, err = e.val.str("tickers.url"); err != nil {
+						return Config{}, err
+					}
+				default:
+					return Config{}, fmt.Errorf("line %d: unknown key %q in [tickers]", e.val.line, e.key)
 				}
 			}
 		case "party":
@@ -868,6 +945,18 @@ func parse(data []byte, migrating bool) (Config, error) {
 				default:
 					return Config{}, fmt.Errorf("line %d: unknown key %q in [party]", e.val.line, e.key)
 				}
+			}
+		case "mail":
+			c.Mail = &Mail{}
+			for _, e := range sec.entries {
+				if e.key != "hold_padding" {
+					return Config{}, fmt.Errorf("line %d: unknown key %q in [mail]", e.val.line, e.key)
+				}
+				if e.val.kind != kindBool {
+					return Config{}, fmt.Errorf("line %d: [mail] hold_padding is true or false", e.val.line)
+				}
+				on := e.val.b
+				c.Mail.HoldPadding = &on
 			}
 		case "tui":
 			c.TUI = &TUI{}
@@ -1052,6 +1141,12 @@ func Marshal(c Config) ([]byte, error) {
 			fmt.Fprintf(&b, "locked_session = %s\n", q.quote("[tui] locked_session", t.LockedSession))
 		}
 	}
+	if m := c.Mail; m != nil {
+		b.WriteString("\n[mail]\n")
+		if m.HoldPadding != nil {
+			fmt.Fprintf(&b, "hold_padding = %t\n", *m.HoldPadding)
+		}
+	}
 	if t := c.Tailcat; t != nil {
 		b.WriteString("\n[tailcat]\n")
 		if t.Port > 0 {
@@ -1068,6 +1163,18 @@ func Marshal(c Config) ([]byte, error) {
 		b.WriteString("\n[registry]\n")
 		if c.Registry.URL != "" {
 			fmt.Fprintf(&b, "url = %s\n", q.quote("[registry] url", c.Registry.URL))
+		}
+	}
+	if c.Catalyst != nil {
+		b.WriteString("\n[catalyst]\n")
+		if c.Catalyst.URL != "" {
+			fmt.Fprintf(&b, "url = %s\n", q.quote("[catalyst] url", c.Catalyst.URL))
+		}
+	}
+	if c.Tickers != nil {
+		b.WriteString("\n[tickers]\n")
+		if c.Tickers.URL != "" {
+			fmt.Fprintf(&b, "url = %s\n", q.quote("[tickers] url", c.Tickers.URL))
 		}
 	}
 	if c.Handles != nil {

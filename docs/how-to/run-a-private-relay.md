@@ -2,7 +2,7 @@
 
 Let the tunnels of your group pass a machine of your own instead of a public one. The relay is the same `spo` binary: there is nothing else to install.
 
-> **Not confirmed between networks.** This is tested on one computer, with three operators and the relay in processes of their own. Nobody has yet run it on a VPS or behind a home router (issue #44), nor the systemd unit below.
+> **Not confirmed between networks.** This is tested on one computer: with operators and the relay in processes of their own, and between simulated networks behind NAT routers ([what that covers](../development/real-service-tests.md#networks)). Nobody has yet run it on a VPS or behind a home router (issue #44), nor the systemd unit below.
 
 ## Do you need one?
 
@@ -113,6 +113,8 @@ Then `spo session` as always. Your device now uses no public relay. If a peer's 
 | What | Do |
 | --- | --- |
 | You enrolled somebody | `spo relay pass FILE --overwrite`, and give the new pass to the relay. Until then they cannot call you there; `spo relay check` says `NOT admitted  the calls of ...`. |
+| You replaced your tunnel key (`spo party rotate --tailcat`) | `spo relay pass FILE --overwrite` at once, and give it to the relay: until then the relay admits your **old** key and not the new one, so nobody reaches you there. With `relay allow FILE --as NAME`, under the same name as before, the new pass takes the place of the old one, and the old key is out. |
+| You accepted the new identity of a member that replaced its key | A new pass from you too: the member calls you under a new key. `spo relay check` shows what is missing. |
 | A member leaves or loses a device | Each of you: `spo party revoke NAME`, and a new pass. The relay: `spo relay deny NAME`. The revocation is what protects you; the relay only stops passing their packets. |
 | The relay moves, same name and ports | Copy `relay.json` over a safe way, start it there, stop the old one. Members do nothing. |
 | `relay.json` is lost, or somebody may have copied it | Make a new relay in an empty directory. Every member repeats step 3. |

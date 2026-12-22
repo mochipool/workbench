@@ -211,10 +211,10 @@ func TestOfflineModeContactsNoHost(t *testing.T) {
 	dir := copyWorkspace(t)
 	importWallet(t, dir)
 	mustParty(t, dir, nil, nil, "party", "init", "--label", "me", "--tailcat")
-	config := "network = \"mainnet\"\nmode = \"offline\"\n[koios]\n[ogmios]\nurl = \"https://ogmios.spo-hosts-test.net\"\n[node]\naddress = \"tcp://node.spo-hosts-test.net:3001\"\n[handles]\n[ipfs]\n[registry]\n[tailcat]\nrelay = \"" + groupRelay + "\"\n"
+	config := "network = \"mainnet\"\nmode = \"offline\"\n[koios]\n[ogmios]\nurl = \"https://ogmios.spo-hosts-test.net\"\n[node]\naddress = \"tcp://node.spo-hosts-test.net:3001\"\n[handles]\n[ipfs]\n[registry]\n[catalyst]\n[tickers]\nurl = \"https://tickers.spo-hosts-test.net/check\"\n[tailcat]\nrelay = \"" + groupRelay + "\"\n"
 	writeToml(t, dir, config)
 	env := wireDir(t, dir, new(bytes.Buffer))
-	if len(env.Hosts) != 0 || env.AnchorFetcher != nil || env.Metadata != nil || env.Registry != nil || env.Submitter != nil || env.OwnUtxos != nil {
+	if len(env.Hosts) != 0 || env.AnchorFetcher != nil || env.Metadata != nil || env.Registry != nil || env.Catalyst != nil || env.Tickers != nil || env.Submitter != nil || env.OwnUtxos != nil {
 		t.Errorf("a reader of a host is wired: %+v", env.Hosts)
 	}
 	if _, err := env.Handles.Resolve(context.Background(), "$name"); err == nil {
@@ -223,7 +223,7 @@ func TestOfflineModeContactsNoHost(t *testing.T) {
 	if _, err := env.Party.Link.Start(context.Background(), cli.LinkConfig{}); err != errOfflineLink {
 		t.Errorf("the link: %v", err)
 	}
-	if _, err := env.Party.Link.NewAddress(context.Background(), ""); err != errOfflineLink {
+	if _, err := env.Party.Link.NewAddress(context.Background(), "", nil, nil); err != errOfflineLink {
 		t.Errorf("the link address: %v", err)
 	}
 	if _, err := env.Party.Tailcat.NewServer(cli.TailcatServerConfig{}); err != errOfflineLink {
@@ -273,6 +273,8 @@ func TestOfflineModeContactsNoHost(t *testing.T) {
 	genesis := writeGenesis(t)
 	for _, c := range [][]string{
 		{"serve", "--check", "--shelley-genesis", genesis},
+		{"catalyst", "status", "--stake", walletName},
+		{"catalyst", "status", strings.Repeat("ab", 32)},
 		{"relay", "check"},
 		{"relay", "pass", "me.pass"},
 		{"relay", "allow", "me.pass", "--as", "me"},
@@ -284,6 +286,15 @@ func TestOfflineModeContactsNoHost(t *testing.T) {
 		{"tx", "witness", "export", "t1", walletName, "slot.json"},
 		{"tx", "witness", "import", "t1", "slot.json"},
 		{"tx", "witness", "send", "t1"},
+		{"party", "proof", "ask"},
+		{"party", "proof", "ask", "bob"},
+		{"party", "proof", "revoke", "--by-device", "--yes"},
+		{"party", "hold", "allow", "hank", "--for-all", "--yes"},
+		{"party", "hold", "deny", "hank", "--for-all"},
+		{"party", "approve", "r1", "r2"},
+		{"outbox", "remove", "m1", "--yes"},
+		{"party", "card", "export", "new.card", "--new-address"},
+		{"party", "rotate", "--tailcat", "--yes"}, // the last: another identity
 	} {
 		if !slices.ContainsFunc(tree, func(p []string) bool { return len(p) <= len(c) && slices.Equal(p, c[:len(p)]) }) {
 			t.Errorf("%v is not in the tree", c)

@@ -58,6 +58,11 @@ func realBinary(t *testing.T) string {
 	if os.Getenv("SPO_PROCS") == "" && os.Getenv("SPO_PROCS_BIN") == "" {
 		t.Skip("separate processes take minutes: set SPO_PROCS=1")
 	}
+	return builtBinary(t)
+}
+
+func builtBinary(t *testing.T) string {
+	t.Helper()
 	procsOnce.Do(func() {
 		if procsBin = os.Getenv("SPO_PROCS_BIN"); procsBin != "" {
 			return
@@ -90,10 +95,11 @@ type procWorld struct {
 	home  string
 	web   string // the web server that stands in for Koios and for a metadata host
 	chain *chainFor
-	relay string // the directory of the relay
-	addr  string // its address, as relay init prints it
-	proxy string // where a process reaches uptime.live, and nothing else
-	ca    string // the file of the certificate that stands for uptime.live
+	relay string  // the directory of the relay
+	addr  string  // its address, as relay init prints it
+	proxy string  // where a process reaches uptime.live, and nothing else
+	ca    string  // the file of the certificate that stands for uptime.live
+	lab   *netlab // set: each process runs on a host of its own (netlab_e2e_test.go)
 
 	mu  sync.Mutex
 	doc string
@@ -101,7 +107,12 @@ type procWorld struct {
 
 func newProcWorld(t *testing.T) *procWorld {
 	t.Helper()
-	w := &procWorld{bin: realBinary(t), home: t.TempDir(), chain: &chainFor{koiosStandIn: &koiosStandIn{t: t}, others: http.DefaultTransport}}
+	return procWorldOf(t, realBinary(t), nil)
+}
+
+func procWorldOf(t *testing.T, bin string, lab *netlab) *procWorld {
+	t.Helper()
+	w := &procWorld{bin: bin, lab: lab, home: t.TempDir(), chain: &chainFor{koiosStandIn: &koiosStandIn{t: t}, others: http.DefaultTransport}}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +121,7 @@ func newProcWorld(t *testing.T) *procWorld {
 	go srv.Serve(l)
 	t.Cleanup(func() { srv.Close() })
 	w.web = "http://" + l.Addr().String()
+	lab.serve(t, srv, l.Addr())
 	w.standInForUptimeLive(t)
 	return w
 }
@@ -166,6 +178,7 @@ func (w *procWorld) standInForUptimeLive(t *testing.T) {
 	}))
 	t.Cleanup(proxy.Close)
 	w.proxy = proxy.URL
+	w.lab.serve(t, proxy.Config, proxy.Listener.Addr())
 }
 
 func (w *procWorld) publish(doc string) { w.mu.Lock(); defer w.mu.Unlock(); w.doc = doc }
@@ -235,10 +248,13 @@ func (w *procWorld) launch(t *testing.T, who, dir string, lines []string, files 
 		t.Fatal(err)
 	}
 	p := &osProc{bg: &bg{out: &lockedBuf{}, done: make(chan error, 1)}, master: master, lines: lines, seen: -1}
-	p.cmd = osexec.Command(w.bin, append([]string{"-C", dir}, args...)...)
+	p.cmd = w.lab.command(who, append([]string{w.bin, "-C", dir}, args...)...)
 	p.cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "TERM=xterm-256color", fmt.Sprint("GOMEMLIMIT=", testMemoryLimit), "TMPDIR=" + os.TempDir()}
 	for _, v := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
 		p.cmd.Env = append(p.cmd.Env, v+"="+w.proxy)
+	}
+	if w.lab != nil { // a relay on a public address is reached without the proxy
+		p.cmd.Env = append(p.cmd.Env, "NO_PROXY="+labRelay, "no_proxy="+labRelay)
 	}
 	p.cmd.Env = append(p.cmd.Env, "NO_PROXY=127.0.0.1,localhost", "SSL_CERT_FILE="+w.ca)
 	p.cmd.Stdin, p.cmd.Stdout, p.cmd.Stderr, p.cmd.ExtraFiles = slave, slave, slave, files
@@ -361,6 +377,10 @@ func (p *osProc) signal(t *testing.T, s syscall.Signal) {
 // openRelay makes the group's relay and runs it in a process of its own.
 func (w *procWorld) openRelay(t *testing.T) *osProc {
 	t.Helper()
+	if w.lab != nil {
+		w.makeRelay(t, "--host", labRelay)
+		return w.serveRelay(t)
+	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -372,15 +392,20 @@ func (w *procWorld) openRelay(t *testing.T) *osProc {
 	tcp, udp := l.Addr().(*net.TCPAddr).Port, u.LocalAddr().(*net.UDPAddr).Port
 	l.Close()
 	u.Close()
+	w.makeRelay(t, "--host", "127.0.0.1", "--port", fmt.Sprint(tcp), "--stun-port", fmt.Sprint(udp))
+	return w.serveRelay(t)
+}
+
+func (w *procWorld) makeRelay(t *testing.T, args ...string) {
+	t.Helper()
 	w.relay = filepath.Join(t.TempDir(), "relay")
-	out, err := w.run(t, "relay", w.relay, nil, "relay", "init", "--host", "127.0.0.1", "--port", fmt.Sprint(tcp), "--stun-port", fmt.Sprint(udp))
+	out, err := w.run(t, "relay", w.relay, nil, append([]string{"relay", "init"}, args...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if w.addr = regexp.MustCompile(`spo-relay://[^"\s]+`).FindString(out); w.addr == "" {
 		t.Fatalf("no address:\n%s", out)
 	}
-	return w.serveRelay(t)
 }
 
 func (w *procWorld) serveRelay(t *testing.T) *osProc {
@@ -726,6 +751,69 @@ func TestProcsThreeOnTheirOwnRelay(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(w.relay, cli.WorkspaceFile)); err == nil {
 		t.Error("the relay made a workspace")
 	}
+}
+
+// A device that replaces its tunnel key is unknown to the relay of its group, which
+// admits the replaced one until it has the new pass. Both commands say so, and with
+// two new passes the two meet again without a new card.
+//
+// spec: SPO-Xrelay-IF-005, SPO-Xpeerlink-INV-208
+func TestProcsANewTunnelKeyNeedsANewPass(t *testing.T) {
+	w, relay, alice, bob := pair(t)
+	allowed := func() string {
+		b, err := os.ReadFile(filepath.Join(w.relay, "relay.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	before := allowed()
+
+	mustHave(t, alice.do("party", "rotate", "--tailcat", "--yes"),
+		"The peer link uses your group's own relay at ", "REPLACES the tailcat node key", "to \"bob\": no new link card is needed", "still admits the OLD key", "spo relay pass FILE --overwrite")
+	alice.groups = first4(t, alice.do("party", "show"))
+	if out, err := alice.try(nil, "relay", "check"); err == nil || strings.Count(out, "NOT admitted") != 2 {
+		t.Errorf("the new key at the relay: %v\n%s", err, out)
+	}
+	dir := filepath.Join(t.TempDir(), "out")
+	alice.do("outbox", "export", dir, "--yes")
+	files, err := filepath.Glob(filepath.Join(dir, "*"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("%v %v", files, err)
+	}
+	bob.do(bob.g("inbox", "import", files[0])...)
+	mustHave(t, bob.answer([]string{alice.groups, "y"}, "party", "rotation", "accept", "alice"),
+		"no new link card is needed", "does not admit the new calls of alice", "spo relay pass FILE --overwrite")
+	if out, err := bob.try(nil, "relay", "check"); err == nil || !strings.Contains(out, "NOT admitted  the calls of alice") {
+		t.Errorf("alice's new calls at the relay: %v\n%s", err, out)
+	}
+	if allowed() != before {
+		t.Fatal("the relay changed by itself")
+	}
+
+	w.admit(t, alice, bob)
+	now := allowed()
+	old := regexp.MustCompile(`[0-9a-f]{64}`).FindAllString(before[strings.Index(before, "members"):], -1)
+	if len(old) != 4 {
+		t.Fatalf("%d keys were admitted: %s", len(old), before)
+	}
+	kept := 0
+	for _, k := range old {
+		if strings.Contains(now, k) {
+			kept++
+		}
+	}
+	if kept != 1 { // bob's own listen key
+		t.Errorf("%d of the four keys before are still admitted", kept)
+	}
+	a, b := alice.session("session"), bob.session("session")
+	a.waitFor(t, "bob is online")
+	b.waitFor(t, "alice is online")
+	alice.do("message", "bob", "same device, new key")
+	b.waitFor(t, "    | same device, new key")
+	a.stop(t)
+	b.stop(t)
+	relay.stop(t)
 }
 
 // What goes wrong around the relay is said, and costs nothing: a second one on the

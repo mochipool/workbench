@@ -203,15 +203,37 @@ type PartyWriter interface {
 	Load(r NamedReader) (*party.Registry, error)
 	// Save writes it.
 	Save(w NamedWriter, g *party.Registry) error
-	// Rotate is party.Registry.Replace between a Load and a Save, for the
-	// acceptance of a rotation (SPO-Xparty-INV-032), which has built both records.
-	Rotate(w NamedWriter, old party.Fingerprint, retired, next party.Party) error
 }
 
 // PartyRegistry is the registry backed by ports.Store records.
 type PartyRegistry interface {
 	PartyReader
 	PartyWriter
+}
+
+// PeerMover moves the peer link of a party to the node key that a rotation puts in
+// place of its old one (SPO-Xpeerlink-INV-208). The link's records are its own; the
+// acceptance of a rotation only says when.
+type PeerMover interface {
+	// Keep stores the address of an announcement until the operator decides. from is
+	// the identity that is replaced; a later address replaces the earlier.
+	Keep(w NamedWriter, from party.Fingerprint, address string) error
+	// Drop forgets it.
+	Drop(w NamedWriter, from party.Fingerprint) error
+	// Prepare opens and checks, before the transaction, what the acceptance stores.
+	Prepare(ctx context.Context, from party.Fingerprint, node party.NodeKey) (PeerMove, error)
+}
+
+// PeerMove is one prepared move.
+type PeerMove interface {
+	Node() party.NodeKey
+	// Apply drops how the party was reached and, when a usable address came with the
+	// announcement, records the new way. next is its new record in g; the result has
+	// a dial key exactly when the party can be reached.
+	Apply(w NamedWriter, g *party.Registry, own *party.NodeKey, next party.Party, created time.Time) (party.Party, error)
+	// Refused is why an address that came is not used.
+	Refused() error
+	Close()
 }
 
 // ErrReplay: the message id was already accepted (SPO-Xparty-INV-007).
@@ -287,6 +309,9 @@ type LocalIdentity interface {
 	EnvelopeOpener
 	// SignCard signs the content of a link card (party.LinkCardMessage).
 	SignCard(body []byte) ([64]byte, error)
+	// SignDeviceRevoke signs the withdrawal of this device's own wallet proofs up to
+	// a unix time (walletproof.DeviceRevokeBytes), and nothing else.
+	SignDeviceRevoke(notBefore int64) ([64]byte, error)
 	Destroy()
 }
 
@@ -320,10 +345,13 @@ type IdentityKit interface {
 // the old one), the time, and the parties that get an announcement.
 type RotateRequest struct {
 	Label string
-	// AddNode is the tailcat node key the new identity publishes when the old
-	// one has none. An identity that has a node key keeps it, and this is
-	// ignored (SPO-Xparty-INV-107).
-	AddNode *party.NodeKey
+	// NewNode is the tailcat node key the new identity publishes; nil keeps what
+	// the old one has (SPO-Xparty-INV-107). The caller stores its private half in
+	// the rotation's transaction.
+	NewNode *party.NodeKey
+	// Address is where the device listens under NewNode. The announcement carries
+	// it to the peers whose link card is here, sealed to each; nil tells nobody.
+	Address *Secret
 	Peers   []party.Party
 	Now     time.Time
 }

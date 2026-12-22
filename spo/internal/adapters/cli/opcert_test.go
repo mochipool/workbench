@@ -274,14 +274,14 @@ func TestOpcertIssueLightMode(t *testing.T) {
 	}
 }
 
-// Without a bundled genesis (a binary with no manifest) the flag is required,
-// and the error says why.
-func TestOpcertIssueNeedsGenesisWithoutManifest(t *testing.T) {
+// A network the wiring has no genesis values of needs the flag, and the error says
+// so.
+func TestOpcertIssueNeedsGenesisOfAnUnknownNetwork(t *testing.T) {
 	var out bytes.Buffer
 	dir := t.TempDir()
 	cfgs := map[string]WorkspaceConfig{dir: {Network: "preprod", Mode: ModeLight, Koios: &KoiosConfig{}}}
 	err := runWith(t, opcertDeps(&out, cfgs, &wired{}), "-C", dir, "pool", "opcert", "issue", "p")
-	if err == nil || !strings.Contains(err.Error(), "--shelley-genesis") || !strings.Contains(err.Error(), "manifest") {
+	if err == nil || !strings.Contains(err.Error(), "--shelley-genesis") || !strings.Contains(err.Error(), "built in") {
 		t.Errorf("got %v", err)
 	}
 }

@@ -10,9 +10,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mochipool/workbench/spo/internal/app/providerkey"
 	"github.com/mochipool/workbench/spo/internal/platform/endpoint"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 func (a *app) providerCommand() *cobra.Command {
@@ -199,15 +199,7 @@ again. A spo.toml that others can change stores and releases no key.`,
 				return err
 			}
 			defer tok.Destroy()
-			if tok.Len() == 0 {
-				return errors.New("the token is empty")
-			}
-			bound, err := bindToken(origin, tok)
-			if err != nil {
-				return err
-			}
-			defer bound.Destroy()
-			if err := s.Store.Update(cmd.Context(), func(w ports.NamedWriter) error { return w.PutSecret(tokenRef(rec), bound) }); err != nil {
+			if err := (providerkey.Set{Store: s.Store}).Run(cmd.Context(), rec, origin, tok); err != nil {
 				return err
 			}
 			fmt.Fprintf(a.d.Out, "The %s API token is stored in the workspace for %s. It is sent there and nowhere else.\n", providerTitle(args[0]), shown(origin))
@@ -234,13 +226,13 @@ the token of that provider, which spo no longer supports.`,
 				return err
 			}
 			defer s.Close()
-			err = s.Store.Update(cmd.Context(), func(w ports.NamedWriter) error { return w.Delete(tokenRef(rec)) })
-			if errors.Is(err, ports.ErrNotFound) {
-				fmt.Fprintln(a.d.Out, "No token was stored.")
-				return nil
-			}
+			had, err := providerkey.Clear{Store: s.Store}.Run(cmd.Context(), rec)
 			if err != nil {
 				return err
+			}
+			if !had {
+				fmt.Fprintln(a.d.Out, "No token was stored.")
+				return nil
 			}
 			fmt.Fprintf(a.d.Out, "The %s API token was removed.\n", providerTitle(args[0]))
 			return nil
@@ -430,9 +422,6 @@ func (a *app) checkTokenCommand(provider string, clear bool) error {
 	case kind == "koios", kind == "ogmios", clear && kind == removedProvider:
 	default:
 		return unknownProvider(provider)
-	}
-	if !providerTokenKind.Known() {
-		return errors.New("storing provider tokens needs an artefact kind (provider.token, secret) that ports does not define yet; nothing was read")
 	}
 	return nil
 }

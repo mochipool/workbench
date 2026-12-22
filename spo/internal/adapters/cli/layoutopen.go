@@ -48,8 +48,8 @@ const layoutAnnotation = "spo/layout-access"
 // refused (it fails closed), and a test walks the tree to see that none is missing.
 var layoutAccessTable = func() map[string]string {
 	m := map[string]string{}
-	// help and completion print text the binary carries: they use no directory
-	for _, p := range []string{"version", "toolchain check", "help", "relay init", "relay show", "relay allow", "relay deny", "relay serve", "completion bash", "completion fish", "completion powershell", "completion zsh"} {
+	// help, completion and node-keys (a refusal) print text the binary carries: they use no directory
+	for _, p := range []string{"version", "node-keys", "toolchain check", "help", "relay init", "relay show", "relay allow", "relay deny", "relay serve", "completion bash", "completion fish", "completion powershell", "completion zsh"} {
 		m[p] = LayoutExempt
 	}
 	for _, p := range []string{"store slots", "workspace slot list", "workspace policy show", "workspace checkpoint-key show"} {
@@ -70,7 +70,7 @@ var layoutRefusedCommands = []string{
 	"address",
 	"asset burn", "asset meta check", "asset meta generate", "asset mint", "asset settle", "asset show",
 	"capabilities",
-	"catalyst key new", "catalyst key qrcode", "catalyst register",
+	"catalyst key new", "catalyst key qrcode", "catalyst register", "catalyst status",
 	"committee authorize", "committee keys generate-cold", "committee keys generate-hot", "committee merge", "committee rename", "committee resign", "committee status",
 	"drep keys generate", "drep merge", "drep register", "drep rename", "drep retire", "drep status",
 	"inbox", "inbox delete", "inbox import", "inbox list", "inbox read",
@@ -82,8 +82,9 @@ var layoutRefusedCommands = []string{
 	"mode set",
 	"node export",
 	"offline add", "offline add-drep", "offline attach", "offline clear", "offline execute", "offline extract", "offline info", "offline new",
-	"outbox", "outbox export", "outbox list", "outbox retry",
-	"party approve", "party bind", "party card export", "party card import", "party card list", "party challenge", "party connect", "party cosign", "party enroll", "party events", "party export", "party hold allow", "party hold deny", "party hold list", "party hold offer", "party hold withdraw", "party inbox import", "party init", "party list", "party outbox export", "party outbox retry", "party outbox status", "party proof accept", "party proof reject", "party proof revoke", "party proof send", "party prove", "party refuse", "party request export", "party request queue", "party requests", "party review", "party revoke", "party rotate", "party rotation accept", "party rotation list", "party rotation reject", "party scope", "party serve", "party show",
+	"offline witness add", "offline witness import", "offline witness list", "offline witness sign",
+	"outbox", "outbox export", "outbox list", "outbox remove", "outbox retry",
+	"party approve", "party bind", "party card export", "party card import", "party card list", "party challenge", "party connect", "party cosign", "party enroll", "party events", "party export", "party hold allow", "party hold deny", "party hold list", "party hold offer", "party hold withdraw", "party inbox import", "party init", "party list", "party outbox export", "party outbox retry", "party outbox status", "party proof accept", "party proof ask", "party proof reject", "party proof revoke", "party proof send", "party prove", "party refuse", "party request export", "party request queue", "party requests", "party review", "party revoke", "party rotate", "party rotation accept", "party rotation list", "party rotation reject", "party scope", "party serve", "party show",
 	"policy merge", "policy new", "policy rename",
 	"poll answer", "poll show", "poll submit",
 	"pool bls generate", "pool calidus new", "pool calidus register-metadata", "pool calidus sign", "pool calidus status", "pool cert generate", "pool descriptor new", "pool descriptor set", "pool descriptor show", "pool export-info", "pool export-key", "pool import", "pool import-key", "pool kes generate", "pool keys generate", "pool merge", "pool metadata show", "pool opcert check", "pool opcert counter", "pool opcert issue", "pool opcert new-counter", "pool register", "pool rename", "pool retire", "pool retire-cert", "pool status", "pool vrf generate", "pool witness assign", "pool witness clear", "pool witness export", "pool witness import", "pool witness info", "pool witness sign", "pool witness status",
