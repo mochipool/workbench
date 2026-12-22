@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -14,7 +13,7 @@ import (
 const RouteCollect = "collect"
 
 // ErrNotCollectable: a key that is not here has no way to sign elsewhere.
-var ErrNotCollectable = errors.New("this key cannot sign on another computer: only a paying key, a stake key and a pool's cold key can")
+var ErrNotCollectable = errors.New("this key cannot sign on another computer")
 
 // Collecting is a confirmed transaction, ready to be signed by several holders.
 type Collecting struct {
@@ -50,13 +49,17 @@ func collectOptions(opt PrepareOptions) PrepareOptions {
 
 func checkCollectable(pending []Slot) error {
 	for _, s := range pending {
-		switch s.Key.Role {
-		case custody.RolePayment, custody.RoleStake, custody.RolePoolCold:
-		default:
+		if !s.Key.Role.SignsElsewhere() {
 			return fmt.Errorf("%w: the %s key of %s", ErrNotCollectable, s.Key.Role, s.Label)
 		}
 	}
 	return nil
+}
+
+// OpenCollection hands a body that was built and confirmed to the collector, for a
+// workflow that runs Build and Confirm itself. The Pipeline has a Collector.
+func (p Pipeline) OpenCollection(ctx context.Context, in Input, b Built, skipped bool) (Result, error) {
+	return p.collect(ctx, in, b, skipped)
 }
 
 // collect hands the confirmed body to the collector. The pending record of the

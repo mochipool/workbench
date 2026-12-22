@@ -525,6 +525,9 @@ func (uc RegisterVote) Run(ctx context.Context, req RegisterVoteRequest) (Result
 				}
 				vk = voterKeys{name: stem, role: kd.role, hash: h}
 				signer = txflow.Slot{Label: string(kd.role) + " key", Name: stem + kd.suffix, Key: vkey, Hash: h}
+				if kd.custody != custody.RolePoolCold { // the coordinator finds the pool's own key
+					signer.VKey = b
+				}
 				return nil
 			}
 			switch {

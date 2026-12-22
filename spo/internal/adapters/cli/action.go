@@ -302,7 +302,7 @@ func (a *app) actionSubmitCommand() *cobra.Command {
 	var guardrailsScript string
 	var allowCMLength bool
 	cmd := &cobra.Command{
-		Use:   "submit <payer> <action-file>... [--guardrails-script FILE] [--allow-unverified] [--message TEXT]... [--yes] [--transfer-file PATH]",
+		Use:   "submit <payer> <action-file>... [--guardrails-script FILE] [--allow-unverified] [--collect NAME] [--message TEXT]... [--yes] [--transfer-file PATH]",
 		Short: "Put governance action files on the chain in one transaction (pays the proposal deposits)",
 		Long: `Build one transaction that carries the proposals of the given action files
 (<name>_<yymmddHHMMSS>.action, with or without the extension), paid by the stored
@@ -331,7 +331,11 @@ units of each redeemer, the collateral and the provider that evaluated them.
 
 The summary lists each proposal with its kind, deposit, return address and anchor
 (a parameter change with each parameter, old and new value), and the ids the
-proposals will have are printed after submission.`,
+proposals will have are printed after submission.
+
+--collect NAME keeps the transaction instead of sending it, for a paying key
+on another computer whose public half is stored here: that computer signs a witness
+file, and spo tx witness send NAME sends.`,
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			files := args[1:]
@@ -344,6 +348,7 @@ proposals will have are printed after submission.`,
 				needs = append(needs, CapConstitution, CapTxEvaluator, CapMetaFiles)
 			}
 			spec := envSpec{flags: &f.chain, config: true, needs: needs, extras: &f.extra}
+			spec = collectSpec(spec, f.collect)
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, wo WireOptions) error {
 				var details []string
 				var oldParams json.RawMessage
@@ -385,7 +390,7 @@ proposals will have are printed after submission.`,
 						return err
 					}
 				}
-				uc := governance.RegisterAction{Base: a.govBase(s, env, &f, govConfirmer{a: a, details: details}), Actions: env.ActionFiles,
+				uc := governance.RegisterAction{Base: a.govBase(s, env, &f, govConfirmer{a: a, details: details}, wo), Actions: env.ActionFiles,
 					Rewards: env.Rewards, AllowUnverified: f.allowUnverified, Constitution: env.Constitution, Evaluator: env.TxEvaluator}
 				res, err := uc.Run(ctx, governance.RegisterActionRequest{Payer: args[0], Files: files, Message: f.messages, Extras: f.extra.ex, Passphrase: f.extra.pass,
 					GuardrailsScript: guardrailsScript, AllowCostModelLengthChange: allowCMLength})

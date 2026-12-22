@@ -223,6 +223,19 @@ type payer struct {
 	key  custody.KeyRef
 }
 
+// keepSentCert stores the certificate of a transaction that left this machine. A
+// collection has sent nothing, and may never: its certificate is in its transaction.
+func (b Base) keepSentCert(ctx context.Context, res txflow.Result, ref ports.NamedRef, envelope []byte) error {
+	if res.Collecting {
+		return nil
+	}
+	if err := b.Store.Update(ctx, func(w ports.NamedWriter) error { return w.Put(ref, envelope) }); err != nil {
+		return fmt.Errorf("the transaction was sent, but the certificate file could not be stored: %w", err)
+	}
+	return nil
+}
+
+// readPayer reads the paying address of a transaction with its key.
 func (b Base) readPayer(r ports.NamedReader, pn string) (payer, error) {
 	ab, err := get(r, ports.NamedRef{Name: pn, Kind: ports.AddrFile})
 	if err != nil {

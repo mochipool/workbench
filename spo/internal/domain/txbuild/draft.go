@@ -104,7 +104,8 @@ type Draft struct {
 	Mint        []MintEntry
 	MintScripts [][]byte
 	// SpendScripts are the native script files (JSON) of the inputs that a script
-	// address holds.
+	// address holds, and of the script stake credentials of the certificates and
+	// withdrawals.
 	SpendScripts [][]byte
 	// MetadataFiles and MessageEncryption are the metadata of the extra
 	// parameters beside Message; see WithMetadata.

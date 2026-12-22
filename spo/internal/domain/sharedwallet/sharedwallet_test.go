@@ -1,9 +1,11 @@
 package sharedwallet
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 
+	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
 )
 
@@ -80,5 +82,46 @@ func TestRefusals(t *testing.T) {
 	all, _ := New(3, members("alice", "bob", "carol"))
 	if ms, err := all.Signers(nil); err != nil || len(ms) != 3 {
 		t.Errorf("all: %v, %v", ms, err)
+	}
+}
+
+// The stake part is asked for, changes the address, and is the same script: who may
+// spend decides about the rewards and the votes too. A wallet made before it exists
+// keeps its address and its file.
+//
+// spec: SPO-Xparty-PRE-603
+func TestTheStakePartIsTheSameScript(t *testing.T) {
+	w, err := New(2, members("alice", "bob", "carol"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, _ := w.Address(0)
+	if bytes.Contains(w.Render(), []byte("staked")) {
+		t.Error("the file of a wallet without a stake part changed")
+	}
+	if _, err := w.StakeAddress(0); !errors.Is(err, ErrNoStake) {
+		t.Errorf("a stake address without a stake part: %v", err)
+	}
+	w.Staked = true
+	a, err := w.Address(0)
+	if err != nil || a == plain {
+		t.Fatal(a, err)
+	}
+	h := w.ScriptHash()
+	_, b, err := chain.Bech32Decode(string(a))
+	if err != nil || len(b) != 57 || b[0] != 0x30 || !bytes.Equal(b[1:29], h[:]) || !bytes.Equal(b[29:], h[:]) {
+		t.Errorf("the address is %x: %v", b, err)
+	}
+	sa, err := w.StakeAddress(1)
+	hrp, b, err2 := chain.Bech32Decode(string(sa))
+	if err != nil || err2 != nil || hrp != "stake" || b[0] != 0xf1 || !bytes.Equal(b[1:], h[:]) {
+		t.Errorf("the stake address is %s %x: %v %v", hrp, b, err, err2)
+	}
+	back, err := Parse(w.Render())
+	if err != nil || !back.Staked {
+		t.Fatalf("read back: %+v %v", back, err)
+	}
+	if c, _ := back.Address(0); c != a {
+		t.Errorf("read back: %s", c)
 	}
 }

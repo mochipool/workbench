@@ -118,9 +118,12 @@ type drepInputs struct {
 	name string
 	hash stake.KeyHash
 	key  custody.KeyRef
+	vkey []byte
 }
 
-func readDRep(r ports.NamedReader, nm string) (drepInputs, error) {
+// readDRep reads the key of a DRep; with elsewhere its signing key may be on another
+// computer.
+func readDRep(r ports.NamedReader, nm string, elsewhere bool) (drepInputs, error) {
 	vk, err := get(r, ports.NamedRef{Name: nm, Kind: ports.DRepVKey})
 	if err != nil {
 		return drepInputs{}, err
@@ -129,15 +132,15 @@ func readDRep(r ports.NamedReader, nm string) (drepInputs, error) {
 	if err != nil {
 		return drepInputs{}, fmt.Errorf("%s.drep.vkey: %w", nm, err)
 	}
-	key, err := keyring.Held(r, custody.RoleDRep, nm, ErrNoSigningKey)
+	key, err := keyring.HeldOrElsewhere(r, custody.RoleDRep, nm, ErrNoSigningKey, elsewhere)
 	if err != nil {
 		return drepInputs{}, err
 	}
-	return drepInputs{name: nm, hash: stake.KeyHash(h), key: key}, nil
+	return drepInputs{name: nm, hash: stake.KeyHash(h), key: key, vkey: vk}, nil
 }
 
 func (d drepInputs) slot() txflow.Slot {
-	return txflow.Slot{Label: "drep", Key: d.key, Hash: txbuild.KeyHash(d.hash)}
+	return txflow.Slot{Label: "drep", Name: d.name + custody.RoleDRep.SlotSuffix(), Key: d.key, Hash: txbuild.KeyHash(d.hash), VKey: d.vkey}
 }
 
 func (d drepInputs) chainID() chain.DRepID { return chain.DRepID{Hash: d.hash} }
@@ -224,7 +227,7 @@ func (uc RegisterDRep) Run(ctx context.Context, req RegisterDRepRequest) (Result
 	var pay payer
 	if err := uc.Store.View(ctx, func(r ports.NamedReader) error {
 		var err error
-		if dr, err = readDRep(r, dn); err != nil {
+		if dr, err = readDRep(r, dn, uc.Pipeline.Collect != nil); err != nil {
 			return err
 		}
 		pay, err = uc.readPayer(r, pn)
@@ -296,10 +299,8 @@ func (uc RegisterDRep) Run(ctx context.Context, req RegisterDRepRequest) (Result
 	if err != nil {
 		return Result{}, err
 	}
-	if err := uc.Store.Update(ctx, func(w ports.NamedWriter) error {
-		return w.Put(ports.NamedRef{Name: dn, Kind: ports.DRepRegCert}, cert.Envelope)
-	}); err != nil {
-		return Result{}, fmt.Errorf("the transaction was sent, but the certificate file could not be stored: %w", err)
+	if err := uc.keepSentCert(ctx, res, ports.NamedRef{Name: dn, Kind: ports.DRepRegCert}, cert.Envelope); err != nil {
+		return Result{}, err
 	}
 	return Result{Result: res, Summary: sum, Certificate: cert, Deposit: spec.Deposit, Sources: ans.Sources, Decisions: decisions}, nil
 }
@@ -364,7 +365,7 @@ func (uc RetireDRep) Run(ctx context.Context, req RetireDRepRequest) (Result, er
 	var pay payer
 	if err := uc.Store.View(ctx, func(r ports.NamedReader) error {
 		var err error
-		if dr, err = readDRep(r, dn); err != nil {
+		if dr, err = readDRep(r, dn, uc.Pipeline.Collect != nil); err != nil {
 			return err
 		}
 		pay, err = uc.readPayer(r, pn)
@@ -403,10 +404,8 @@ func (uc RetireDRep) Run(ctx context.Context, req RetireDRepRequest) (Result, er
 	if err != nil {
 		return Result{}, err
 	}
-	if err := uc.Store.Update(ctx, func(w ports.NamedWriter) error {
-		return w.Put(ports.NamedRef{Name: dn, Kind: ports.DRepRetCert}, cert.Envelope)
-	}); err != nil {
-		return Result{}, fmt.Errorf("the transaction was sent, but the certificate file could not be stored: %w", err)
+	if err := uc.keepSentCert(ctx, res, ports.NamedRef{Name: dn, Kind: ports.DRepRetCert}, cert.Envelope); err != nil {
+		return Result{}, err
 	}
 	return Result{Result: res, Summary: sum, Certificate: cert, Refund: refund, Sources: ans.Sources, SingleSource: ans.Single}, nil
 }

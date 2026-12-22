@@ -49,7 +49,7 @@ type govFlags struct {
 
 	messages         []string
 	extra            extraFlags
-	collect          string // vote submit only
+	collect          string
 	yes              bool
 	anchorURL        string
 	anchorHash       string
@@ -66,6 +66,7 @@ func (f *govFlags) add(cmd *cobra.Command, o govOpts) {
 	if o.tx {
 		fl.StringArrayVar(&f.messages, "message", nil, "CIP-20 message line, at most 64 bytes (repeatable)")
 		fl.BoolVar(&f.yes, "yes", false, "approve without asking (the summary is still printed)")
+		fl.StringVar(&f.collect, "collect", "", collectHelp)
 		f.extra.add(cmd, &f.messages, extraCert)
 	}
 	if o.anchor {
@@ -126,6 +127,8 @@ func (f *govFlags) hint(err error) error {
 		h = "pass --allow-anchor-clear to replace the anchor with none, or give --anchor-url and --anchor-hash"
 	case f.opts.anchor && (errors.Is(err, governance.ErrAnchorNotChecked) || errors.Is(err, dgov.ErrAnchorPair)):
 		h = "give both --anchor-url and --anchor-hash: the document cannot be fetched in this mode, so the hash is taken as given"
+	case f.opts.tx && f.collect == "" && errors.Is(err, governance.ErrNoSigningKey):
+		h = collectHint
 	case errors.Is(err, governance.ErrOfflineUnsupported):
 		h = "this workflow reads the chain: run it in light mode (spo mode set light), not offline"
 	default:
@@ -174,8 +177,9 @@ func printDetails(w io.Writer, lines []string) {
 }
 
 // govBase is the shared base of the governance transaction use cases.
-func (a *app) govBase(s *session, env *Env, f *govFlags, conf govConfirmer) governance.Base {
+func (a *app) govBase(s *session, env *Env, f *govFlags, conf govConfirmer, wo WireOptions) governance.Base {
 	p := a.pipeline(s, env, f.yes)
+	p.Collect = a.collector(s, env, wo, f.collect)
 	p.Confirmer = conf
 	return governance.Base{
 		Store: s.Store, Addresses: env.AddressInspector, Params: env.Params, Tip: env.Tip, Utxos: env.Utxos,
@@ -233,6 +237,9 @@ func (a *app) govReport(o govOutcome, f *govFlags, env *Env, wo WireOptions) {
 	}
 	for _, l := range o.extra {
 		fmt.Fprintln(w, shown(l))
+	}
+	if o.res.Collecting {
+		return // the certificate is stored when a transaction was sent, and none was
 	}
 	for _, r := range o.stored {
 		fmt.Fprintf(w, "Stored %s.\n", artefact(r))

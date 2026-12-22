@@ -574,7 +574,7 @@ Offline, the balance comes from the transfer file, which must hold the stake add
 
 ### Signatures from other computers: `--collect` and `tx witness`
 
-`--collect NAME` is a flag of `pool retire`, `vote submit`, `stake register`, `stake delegate`, `stake vote-delegate`, `stake deregister`, `wallet claim-rewards` and `wallet shared send`. The command builds its transaction, asks, signs with the keys that are here, and keeps it as `NAME` instead of sending it. Without the flag a missing key is an error that names the flag. The transaction is valid for a limited time (`tx witness status` shows it); after that it is built again. A pool registration has its own commands, `pool witness`.
+`--collect NAME` is a flag of `pool retire`, `vote submit`, `action submit`, `drep register`, `drep retire`, `committee authorize`, `committee resign`, `stake register`, `stake delegate`, `stake vote-delegate`, `stake deregister`, `wallet send`, `wallet send-assets`, `wallet claim-rewards`, `asset mint`, `asset burn` and the `wallet shared` commands. The command builds its transaction, asks, signs with the keys that are here, and keeps it as `NAME` instead of sending it. Without the flag a missing key is an error that names the flag. The transaction is valid for a limited time (`tx witness status` shows it); after that it is built again. A pool registration has its own commands, `pool witness`.
 
 ```
 spo tx witness list
@@ -599,24 +599,58 @@ spo tx witness clear NAME [--yes]
 | `send` | Shows the finished transaction, asks, and submits it, or queues it offline. Nothing is built again. There is no `--yes`. |
 | `clear` | Gives the transaction up. Certificates and vote files stay. |
 
-**A pool cold key signs by file only.** Its slot cannot be assigned, and `party request queue` skips it and says so. A payment key signs by file too. The signature of a cold key is made only when you name it: `--key POOL.node`.
+**Only a stake key is asked over a session. Every other key signs by file:** payment, pool cold, DRep, committee cold and hot, policy. Its slot cannot be assigned, and `party request queue` skips it and says so. Except for a payment key, the signature is made only when you name the key with its ending:
 
-`party request queue` and `party request export` take the name of a pool or of such a transaction. SPO-Xparty-PRE-301 to SEC-301.
+| Key | `--key` |
+| --- | --- |
+| stake | `NAME` or `NAME.staking` |
+| payment | `NAME` |
+| pool cold | `POOL.node` |
+| DRep | `NAME.drep` |
+| committee cold, hot | `NAME.cc-cold`, `NAME.cc-hot` |
+| policy | `POLICY.policy` |
 
-### `wallet export-key`, `wallet shared new`, `show`, `send`
+A DRep, committee or policy key signs only a transaction with a certificate, a vote or a mint that needs exactly that key.
+
+**Read the `BEFORE YOU SIGN` block, not what the sender wrote.** It is worked out from the transaction: tokens made or burnt, proposals and who gets treasury money, certificates and their deposits, withdrawals, votes, every output with whose address it is, and the fee. A file with a part that cannot be shown is refused.
+
+The computer that builds needs the public half of each key that is elsewhere: see `export-key` and `import-key` below.
+
+`party request queue` and `party request export` take the name of a pool or of such a transaction. SPO-Xparty-PRE-301 to SEC-301, PRE-600 to SEC-603.
+
+### `drep`, `policy`, `wallet`, `committee keys`: `export-key`, `import-key`
+
+```
+spo drep export-key NAME FILE [--overwrite]
+spo drep import-key NAME FILE
+spo committee keys export-key-cold|export-key-hot NAME FILE [--overwrite]
+spo committee keys import-key-cold|import-key-hot NAME FILE
+spo policy export-key NAME FILE [--overwrite]
+spo policy import-key NAME FILE [--valid-until SLOT]
+spo wallet import-key NAME FILE [--address ADDRESS]
+```
+
+`export-key` writes the **public** key on the computer that signs; `import-key` stores it on the one that builds. Both print the same id: compare them. A file with a signing key is refused, and nothing that is stored is replaced. A policy with a time limit needs `--valid-until`, the slot that `policy new --lifetime` printed; without it the policy id is another one. A wallet whose address has a stake part needs `--address`. For a pool's cold key and for a stake key, see `pool export-key` and `stake export-key`. Needs: nothing. SPO-Xparty-IF-600.
+
+### `wallet export-key`, `wallet shared new`, `show`, `send`, `delegate`, `claim-rewards`, `deregister`
 
 ```
 spo wallet export-key NAME FILE [--overwrite]
-spo wallet shared new NAME --required M --member NAME[=FILE]...
+spo wallet shared new NAME --required M --member NAME[=FILE]... [--stake]
 spo wallet shared show NAME [--script FILE]
-spo wallet shared send NAME TO AMOUNT --signer MEMBER... [--collect NAME] [--message TEXT]...
+spo wallet shared send NAME TO [AMOUNT] [--asset ID=AMOUNT]... --signer MEMBER... [--collect NAME] [--message TEXT]...
+spo wallet shared delegate NAME [--pool POOL] [--drep DREP] --signer MEMBER... [--collect NAME] [--single-source]
+spo wallet shared claim-rewards NAME --signer MEMBER... [--collect NAME]
+spo wallet shared deregister NAME --signer MEMBER... [--collect NAME] [--single-source]
 ```
 
 A shared wallet is an address from which M of N payment keys must sign. Each member writes the public key with `export-key` and gives it to the others; each makes the wallet with `new` from the same keys, in any order. **Compare the whole address over the phone before money goes there.** `--member NAME` is a wallet that is here, `--member NAME=FILE` a public key file.
 
-Anybody pays to it as to any address. `send` pays lovelace out: name exactly M signers. If a signer's key is elsewhere, pass `--collect`; the others sign witness files, whose review says which shared wallet of theirs it is, how many must sign, what goes where and the fee. A signature does not cover the script in the file, so the review warns when the script is not of a shared wallet on that computer: **do not sign then** unless you made the wallet elsewhere and compared the address. `show --script` writes the native script, so that another tool can spend too.
+Anybody pays to it as to any address. `send` pays lovelace or tokens out: name exactly M signers. With `--asset` the amount may be left out; the least lovelace that the ledger asks for goes along. If a signer's key is elsewhere, pass `--collect`; the others sign witness files, whose review says which shared wallet of theirs it is, how many must sign, what goes where and the fee. A signature does not cover the script in the file, so the review warns when the script is not of a shared wallet on that computer: **do not sign then** unless you made the wallet elsewhere and compared the address. `show --script` writes the native script, so that another tool can spend too.
 
-A shared wallet has no stake part, so what it holds is delegated to nobody. Tokens cannot be sent from it yet. SPO-Xparty-PRE-302, OUT-302, SEC-302, SEC-303.
+**Decide about `--stake` when you make the wallet.** With it the address has a stake part that the same members decide over with the same keys; without it what the wallet holds is delegated to nobody, and the address cannot be changed later. Every member must make the same choice. `delegate` registers the stake address when needed, and delegates to a pool, a DRep or both in one transaction. `claim-rewards` and `deregister` pay to the wallet itself and nowhere else; rewards need a vote delegation first.
+
+SPO-Xparty-PRE-302, OUT-302, SEC-302, SEC-303, PRE-603, OUT-601, OUT-602.
 
 ### Extra parameters
 
@@ -1406,7 +1440,6 @@ Both identities were made with `--tailcat`, both machines are in light or online
 
 * No command closes a collection to the signers (`CollectionClosed`) when `spo pool register` submits it: the signers' requests stay pending until they expire.
 * Mail between two peers that are never online at the same time (a third peer that holds it for them): it waits and expires, or goes by file.
-* `--collect` for `wallet send`, `wallet send-assets`, `asset mint`, `asset burn`, `action submit` and the `drep` and `committee` commands. DRep and committee keys cannot sign in a collection.
 * Signatures of a shared wallet over a session: a peer's device refuses inputs that a script guards. They go by file.
 * What each upstream task still lacks is in [task coverage](../development/task-coverage.md).
 * A hardware-wallet signer holds keys but is untested on devices (see the device checklist).

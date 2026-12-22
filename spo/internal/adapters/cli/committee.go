@@ -14,7 +14,8 @@ import (
 )
 
 func (a *app) committeeCommand() *cobra.Command {
-	keys := govGroup("keys", "Committee member keys", a.committeeKeysCommand(true), a.committeeKeysCommand(false))
+	keys := govGroup("keys", "Committee member keys", a.committeeKeysCommand(true), a.committeeKeysCommand(false),
+		a.exportPublicKeyCommand(ccColdKeyNoun), a.importPublicKeyCommand(ccColdKeyNoun), a.exportPublicKeyCommand(ccHotKeyNoun), a.importPublicKeyCommand(ccHotKeyNoun))
 	return govGroup("committee", "Constitutional committee member: keys, hot-key authorisation, status, resignation",
 		keys, a.committeeAuthorizeCommand(), a.committeeStatusCommand(), a.committeeResignCommand(),
 		a.renameCommand(identity.OwnerCommittee, "committee member"), a.mergeCommand(identity.OwnerCommittee, "committee member"))
@@ -76,10 +77,15 @@ answer is refused.
 
 This workflow needs the chain and cannot queue a transaction for an offline
 machine. The certificate is stored as <hot>.cc-hot.cert after the transaction
-was sent.`,
+was sent.
+
+--collect NAME keeps the transaction instead of sending it, for the cold key
+on another computer whose public half is stored here: that computer signs a witness
+file, and spo tx witness send NAME sends.`,
 		Args: cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			spec := envSpec{flags: &f.chain, config: true, needs: govTxNeeds(CapCerts, CapCommittee), extras: &f.extra}
+			spec = collectSpec(spec, f.collect)
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, wo WireOptions) error {
 				var details []string
 				for _, d := range []struct {
@@ -90,7 +96,7 @@ was sent.`,
 						details = append(details, d.label+" "+firstLineText(b))
 					}
 				}
-				uc := governance.AuthorizeCommitteeHotKey{Base: a.govBase(s, env, &f, govConfirmer{a: a, details: details}), Certs: env.Certs, Committee: env.Committee}
+				uc := governance.AuthorizeCommitteeHotKey{Base: a.govBase(s, env, &f, govConfirmer{a: a, details: details}, wo), Certs: env.Certs, Committee: env.Committee}
 				res, err := uc.Run(ctx, governance.AuthorizeRequest{Cold: args[0], Hot: args[1], Payer: args[2], Message: f.messages, Extras: f.extra.ex, Passphrase: f.extra.pass})
 				if err != nil {
 					return f.hint(err)
@@ -120,10 +126,15 @@ fetched, --anchor-hash. The document would be checked against CIP-100; this
 build has no verifier, so a run with an anchor is refused unless you pass
 --anchor-unverified, which accepts that it was not checked; the summary says so. This workflow needs the chain
 and cannot queue a transaction for an offline machine. The certificate is stored
-as <cold>.cc-cold-ret.cert after the transaction was sent.`,
+as <cold>.cc-cold-ret.cert after the transaction was sent.
+
+--collect NAME keeps the transaction instead of sending it, for the cold key
+on another computer whose public half is stored here: that computer signs a witness
+file, and spo tx witness send NAME sends.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			spec := envSpec{flags: &f.chain, config: true, needs: govTxNeeds(CapCerts, CapCommittee), extras: &f.extra}
+			spec = collectSpec(spec, f.collect)
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, wo WireOptions) error {
 				var details, notes []string
 				if b := readPublic(ctx, s.Store, ports.NamedRef{Name: committeeStem(args[0]), Kind: ports.CCColdHash}); b != nil {
@@ -141,7 +152,7 @@ as <cold>.cc-cold-ret.cert after the transaction was sent.`,
 						notes = append(notes, "the anchor document is not checked against CIP-100 (--anchor-unverified: no verifier in this build)")
 					}
 				}
-				uc := governance.ResignCommitteeColdKey{Base: a.govBase(s, env, &f, govConfirmer{a: a, details: details, notes: notes}), Certs: env.Certs,
+				uc := governance.ResignCommitteeColdKey{Base: a.govBase(s, env, &f, govConfirmer{a: a, details: details, notes: notes}, wo), Certs: env.Certs,
 					Committee: env.Committee, Anchors: governance.AnchorSource{Fetcher: env.AnchorFetcher},
 					Verifier: env.AnchorVerifier, AnchorUnverifiedAcknowledged: f.anchorUnverified}
 				res, err := uc.Run(ctx, governance.ResignRequest{Cold: args[0], Payer: args[1], URL: f.anchorURL, Hash: f.anchorHash, Message: f.messages, Extras: f.extra.ex, Passphrase: f.extra.pass})

@@ -41,6 +41,9 @@ var (
 	ErrProtocolTooOld = errors.New("the protocol version is older than 7: the older minimum output rule is not implemented")
 )
 
+// errPolicyKey: the policy's signing key is not stored here.
+var errPolicyKey = errors.New("no signing key of the policy")
+
 // Base holds the ports of mint and burn: both read a policy and a paying
 // address, build a body with a mint field and two witnesses, and update the
 // asset record. Exactly one of Submitter and Queue is set.
@@ -70,6 +73,9 @@ type Base struct {
 	// Canonicalizer brings the body to hardware form when the policy or paying
 	// key is held by a hardware wallet; nil refuses a hardware plan.
 	Canonicalizer ports.HardwareCanonicalizer
+	// Collect opens a witness collection in place of the delivery (txflow.Pipeline):
+	// the policy key, the paying key or both may then be on other computers.
+	Collect txflow.Collector
 }
 
 // MintAsset mints a positive amount of one asset under a policy and credits
@@ -131,7 +137,7 @@ type payerInfo struct {
 func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 	pipe := txflow.Pipeline{Signers: b.Signers, Min: b.Min, Fees: b.Fees, Bodies: b.Bodies, Assembler: b.Assembler,
 		Confirmer: b.Confirmer, Submitter: b.Submitter, Queue: b.Queue, Approval: b.Approval,
-		Canonicalizer: b.Canonicalizer}
+		Canonicalizer: b.Canonicalizer, Collect: b.Collect}
 	if err := pipe.Check(); err != nil {
 		return Result{}, err
 	}
@@ -176,6 +182,7 @@ func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 	var idHex string
 	var polHash txbuild.KeyHash
 	var polKey custody.KeyRef
+	var polVKey []byte
 	var payer payerInfo
 	if err := b.Store.View(ctx, func(r ports.NamedReader) error {
 		// spec: SPO-11a-IN-001, SPO-11a-IN-002, SPO-11b-IN-001
@@ -196,12 +203,11 @@ func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 		}
 		// The signing plan decides whether the signer connected for the key can
 		// sign a mint (the policy row of custody.HardwareTable).
-		var held bool
-		if polKey, held, err = keyring.ResolveHeld(r, custody.RolePolicy, policyName); err != nil {
+		if polKey, err = keyring.HeldOrElsewhere(r, custody.RolePolicy, policyName, errPolicyKey, b.Collect != nil); err != nil {
+			if errors.Is(err, errPolicyKey) {
+				return fmt.Errorf("%w: %s.policy.skey is missing", ErrPolicyFiles, policyName)
+			}
 			return err
-		}
-		if !held {
-			return fmt.Errorf("%w: %s.policy.skey is missing", ErrPolicyFiles, policyName)
 		}
 		vk, err := get(ports.PolicyVKey)
 		if err != nil {
@@ -215,7 +221,7 @@ func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 		if err != nil {
 			return err
 		}
-		polHash = txbuild.HashKey(raw)
+		polHash, polVKey = txbuild.HashKey(raw), vk
 
 		ab, err := r.Get(ports.NamedRef{Name: payerName, Kind: ports.AddrFile})
 		if err != nil {
@@ -226,15 +232,11 @@ func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 		}
 		line, _, _ := strings.Cut(string(ab), "\n")
 		payer = payerInfo{name: payerName, addr: chain.Address(strings.TrimSpace(line))}
-		pk, held, err := keyring.ResolveHeld(r, custody.RolePayment, payerName)
-		if err != nil {
-			return err
-		}
-		if !held {
+		payer.key, err = keyring.HeldOrElsewhere(r, custody.RolePayment, payerName, ErrNoPayer, b.Collect != nil)
+		if errors.Is(err, ErrNoPayer) {
 			return fmt.Errorf("%w: %s has no .skey or .hwsfile", ErrNoPayer, payerName)
 		}
-		payer.key = pk
-		return nil
+		return err
 	}); err != nil {
 		return Result{}, err
 	}
@@ -337,8 +339,8 @@ func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 	// The policy witness first, then the payment witness (SPO-11a-EXT-003); two
 	// signatures, the fee's witness count (SPO-11a-INV-003).
 	prep, err := pipe.Prepare(draft, []txflow.Slot{
-		{Label: "policy", Key: polKey, Hash: polHash},
-		{Label: "payment", Key: payer.key, Hash: payer.hash},
+		{Label: "policy", Name: policyName + custody.RolePolicy.SlotSuffix(), Key: polKey, Hash: polHash, VKey: polVKey},
+		{Label: "payment", Name: payer.name, Key: payer.key, Hash: payer.hash},
 	}, txbuild.MintWitnesses)
 	if err != nil {
 		return Result{}, err
@@ -360,19 +362,6 @@ func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	bal := built.Balanced
-	sws, err := prep.Sign(ctx, bal.Body)
-	if err != nil {
-		return Result{}, err
-	}
-	var ws []txbuild.Witness
-	for _, sw := range sws {
-		if err := txbuild.VerifyWitness(bal.Body, sw.Witness, sw.Slot.Hash); err != nil {
-			return Result{}, fmt.Errorf("witness for the %s key of %s: %w", sw.Slot.Key.Role, sw.Slot.Key.Identity, err)
-		}
-		ws = append(ws, sw.Witness)
-	}
-
 	// Hazard H9: upstream updates the record when the transaction is queued or
 	// sent, before anything is known of the chain. The port keeps the update
 	// as a pending record under the transaction's id, written before the
@@ -380,6 +369,7 @@ func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 	// it when the transaction is confirmed (spo tx settle, or the wait of this
 	// command). A transaction that is refused leaves no pending record; one
 	// whose outcome is unknown keeps it, because it may be in a block.
+	bal := built.Balanced
 	action := fmt.Sprintf("%s %d", verb, amount)
 	if b.Queue != nil {
 		action += " (only Offline proof)"
@@ -395,7 +385,46 @@ func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 		return Result{}, err
 	}
 	pending := ports.NamedRef{Name: bal.Body.ID.String(), Kind: ports.PendingUpdate}
-	if err := b.Store.Update(ctx, func(w ports.NamedWriter) error { return w.Put(pending, pb) }); err != nil {
+	had := false // a policy with a time lock gives the same transaction again: its record is not ours to drop
+	keep := func() error {
+		return b.Store.Update(ctx, func(w ports.NamedWriter) (err error) {
+			if had, err = w.Exists(pending); err != nil {
+				return err
+			}
+			return w.Put(pending, pb)
+		})
+	}
+	result := func(res txflow.Result) Result {
+		return Result{Result: res, PolicyID: idHex, Record: record, Expiry: expiry, Limited: limited, RecordPending: true}
+	}
+	if b.Collect != nil {
+		// The record waits from now on under the id that every signature is for, as it
+		// does for a transaction that was sent; discarding the collection drops it.
+		if err := keep(); err != nil {
+			return Result{}, fmt.Errorf("keep the asset record update until the transaction is confirmed: %w", err)
+		}
+		res, err := pipe.OpenCollection(ctx, in, built, skipped)
+		if err != nil {
+			if !had {
+				_ = b.Store.Update(ctx, func(w ports.NamedWriter) error { return w.Delete(pending) })
+			}
+			return Result{}, err
+		}
+		return result(res), nil
+	}
+	sws, err := prep.Sign(ctx, bal.Body)
+	if err != nil {
+		return Result{}, err
+	}
+	var ws []txbuild.Witness
+	for _, sw := range sws {
+		if err := txbuild.VerifyWitness(bal.Body, sw.Witness, sw.Slot.Hash); err != nil {
+			return Result{}, fmt.Errorf("witness for the %s key of %s: %w", sw.Slot.Key.Role, sw.Slot.Key.Identity, err)
+		}
+		ws = append(ws, sw.Witness)
+	}
+
+	if err := keep(); err != nil {
 		return Result{}, fmt.Errorf("keep the asset record update until the transaction is confirmed: %w", err)
 	}
 	if b.Queue != nil {
@@ -416,5 +445,5 @@ func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 		_ = b.Store.Update(ctx, func(w ports.NamedWriter) error { return w.Delete(pending) })
 		return Result{}, err
 	}
-	return Result{Result: res, PolicyID: idHex, Record: record, Expiry: expiry, Limited: limited, RecordPending: true}, nil
+	return result(res), nil
 }

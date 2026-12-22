@@ -111,11 +111,27 @@ A pool **cold key** never signs over a network. When it is on a computer without
 3. Online: `spo pool witness export POOL POOL.node reg.witness`. Cold: `spo pool witness sign reg.witness --key POOL.node`; read the `!!` lines and compare the reward address with your own. Online: `spo pool witness import POOL reg.witness`.
 4. When the peer has answered too: `spo pool register POOL PAYER`.
 
+A **DRep, committee or policy key, or a paying wallet**, on another computer works the same way, with `--collect NAME`. For a DRep:
+
+1. Key's computer: `spo drep export-key REP rep.vkey`. Yours: `spo drep import-key REP rep.vkey`, and compare the DRep ids.
+2. Yours: `spo drep register REP PAYER --collect newrep`, then `spo tx witness export newrep REP.drep rep.witness`.
+3. Key's computer: `spo tx witness sign rep.witness --key REP.drep`. Read every `!!` line before the answer.
+4. Yours: `spo tx witness import newrep rep.witness`, then `spo tx witness send newrep`.
+
 When all keys are on the cold computer, carry the transaction in `offlineTransfer.json` instead:
 
 1. Online: `spo offline new`, then `spo offline add NAME --address ADDR` with the address that pays (the keys are on the other computer, so give the address itself).
 2. Carry the file. On the cold computer: `spo pool cert generate POOL`, `spo pool register POOL PAYER`.
 3. Carry it back. Online: `spo offline execute`.
+
+## Money that you hold together
+
+A shared wallet pays only when M of its N members sign.
+
+1. Everybody: `spo wallet export-key MINE mine.vkey`, and give the file to the others.
+2. Everybody: `spo wallet shared new coop --required 2 --member MINE --member bob=bob.vkey --member carol=carol.vkey --stake`. All use the same keys, the same number and the same `--stake`. **Read the whole address to each other over the phone.**
+3. One of you pays: `spo wallet shared send coop ADDRESS 5000000 --signer MINE --signer bob --collect rent` (tokens with `--asset ID=AMOUNT`), or delegates: `spo wallet shared delegate coop --pool POOL --drep always-abstain --signer MINE --signer bob --collect stake`.
+4. `spo tx witness export rent bob rent.witness`; Bob signs it with `spo tx witness sign rent.witness --key HIS-WALLET`; then `spo tx witness import rent rent.witness` and `spo tx witness send rent`.
 
 ## When something changes
 
