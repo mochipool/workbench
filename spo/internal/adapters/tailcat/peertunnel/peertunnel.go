@@ -124,6 +124,25 @@ func CheckAddress(address []byte, node party.NodeKey) error {
 	return nil
 }
 
+// CheckAddress is the package's CheckAddress and refuses a relay region that this
+// device should not contact (stream.CheckPeerAddress). The test rig's relay is on
+// the loopback, so with its region set only the key is checked.
+//
+// spec: SPO-Xpeerlink-SEC-206
+func (t Tunnel) CheckAddress(address []byte, node party.NodeKey) error {
+	if err := CheckAddress(address, node); err != nil {
+		return err
+	}
+	return t.checkRegion(func(use func([]byte) error) error { return use(address) })
+}
+
+func (t Tunnel) checkRegion(address stream.SecretReader) error {
+	if t.cfg.Region != nil {
+		return nil
+	}
+	return stream.CheckPeerAddress(address)
+}
+
 // closer adds the claim on the node key to an engine's end.
 type closer struct {
 	release func()
@@ -217,6 +236,9 @@ func (t Tunnel) Dialer(ctx context.Context, to peerport.RosterPeer) (peerlink.Di
 		return nil, err
 	}
 	defer addr.Destroy()
+	if err := t.checkRegion(addr.Use); err != nil { // one stored before the check of the import
+		return nil, err
+	}
 	key := t.dialReader(to.Listen)
 	pub, err := stream.PublicKey(key)
 	if err != nil {

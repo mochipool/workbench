@@ -1,5 +1,7 @@
 # Security review, December 2026
 
+This page holds two reviews. [Round two](#round-two-the-peer-link-the-mail-and-the-workspace-state) covers the peer link, the mail and the workspace state in a bucket.
+
 A review of the work merged for [ADR 0016](../explanation/adr/0016-one-binary-peer-mail.md): the wallet proof between peers, the ADA Handle lookup, the Ogmios adapter, the backup sink on the standard library's HTTP client, and what the removal of the relay left. It covers the changes `dfdba116..84e738f8`. The reviewer did not write the code. It was read and tested in process, against stand-ins: no real device, Ogmios, Koios, S3 or STS was used.
 
 Paths in the table are under `spo/internal/`, with the line numbers after the fixes of the review itself. R4 and R7 to R13 were worked on afterwards (issues #50 to #52); their evidence names the code as it was found.
@@ -62,3 +64,68 @@ A cold key of a pool that neither workspace knows still cannot be recognised. Th
 * The Vault and KMS adapters. R6 concerns the S3 sink only; whether KMS takes a long-term key with an invented token was not checked.
 * ADRs 0005, 0006 and 0014 were read in part, so agreement with every decision in them is not claimed.
 * The Koios adapter, except how it is used for handles.
+
+# Round two: the peer link, the mail and the workspace state
+
+A second review, of the work that followed: the peer link over tailcat, the mail with `spo session` and `spo serve`, and a workspace whose sealed state is kept in a bucket. The reviewer did not write the code. It was read and tested in process, with the fake tunnel, real tailcat engines on an in-process DERP server and the S3 stand-in; nothing met a second machine, a real bucket or a host with systemd.
+
+Paths are under `spo/internal/` unless they start with `cmd/`, with the line numbers after the fixes. "Read only" in the evidence means that no test shows the finding.
+
+## Findings of round two
+
+No finding is critical or major. None lets a peer get something signed, send as another party, or put an envelope before the handler without being enrolled. In this table an enrolled peer is the attacker unless another is named.
+
+| Id | Severity | Component | What can happen | Evidence | Fix or recommendation | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| S1 | minor | Peer link, revocation | The listening loop read the access list and applied it a moment later. A revocation in between was overwritten by the older list, and the tunnel went on admitting the revoked key until the next change of the roster. The roster check and the Hello still refused it, so no envelope got in. | `adapters/peerlink/link.go:357`; `TestReviewAnOlderListNeverFollowsARevocation` failed before the fix | The two changes of the list exclude each other | fixed |
+| S2 | minor | Peer link, address of a card (T12) | The address in a card chose the host and port that this device then contacts, its own loopback and the cloud metadata address included, and could turn off the check of the relay server's certificate. The contact is a STUN packet and a TLS connection, no chosen content; the peer or its relay sees when this device is online and from where. | `adapters/tailcat/stream/address.go:142`, `adapters/tailcat/peertunnel/peertunnel.go:139`, `:239`; `TestReviewAPeersAddressCannotNameAnyRelay`, `TestReviewAnUnsafeRelayIsNeitherImportedNorDialled` | At the import, and before a dial for a stored address: no "do not verify", no loopback, link-local, multicast or unspecified address, only a region a configuration could name (SPO-Xpeerlink-SEC-206). Still possible: a private address, a name that resolves to an internal host, a relay of the peer's choice; and the older `party connect` does not make this check (`adapters/tailcat/client.go:92`) | fixed for the link; the rest is T12 |
+| S3 | minor | Wallet proof revokes | A peer that offered a proof of its own key could revoke that key for ever new devices, or offer ever new keys. Each revoke was a new entry, kept for as long as a binding can live, in a record that is read and written whole. PM7 said that this was bounded. | `app/parties/revokes.go:165`; `TestReviewRevokesOfAPeersOwnKeyDoNotGrowTheRecord`: 42,743 to 99,543 bytes with 400 more revokes before the fix | Of the revokes by keys that no recorded proof names, the newest 256 are kept. The revoke of a recorded proof is never dropped | fixed |
+| S4 | minor | Audit log | Refused envelopes of one sender are coalesced, accepted ones are not. A revoke that changes nothing, a repeated offer or a question each adds a security event, so about 8,200 envelopes push the operator's whole history out of the log. SPO-Xparty-INV-023 rules this out for refused envelopes only. The replay log does not stop it: its 512 places for a sender are freed at the expiry the sender chose. The flood is visible, and nothing decides from the log. | `app/multisig/mail.go:480`, `:549`, `app/parties/events.go:101`; `TestReviewAcceptedMessagesDoNotFloodTheAuditLog` is skipped and fails without the skip: 40 events from 40 envelopes | Give each sender a share: when the log is full, drop the oldest event caused by the sender with the most, and never one of the operator's own. This changes what INV-023 says, so it was not done here | **open**, PM9 |
+| S5 | minor | Text of a message | Only the start of a line had the bar. A line padded with spaces was broken by the terminal, and the next row looked like a line of the program ("bob is online"). The blank braille character could pad as well. | `adapters/cli/mail_box.go:92`; `TestReviewANoteCannotStartARowWithoutTheBar` failed before the fix | Rows are broken at 72 columns, each with its bar; padding is dropped from the one-line preview; U+2800 is shown as an escape. A terminal narrower than 80 columns still breaks rows itself | fixed |
+| S6 | minor | Cost of an envelope | Every envelope, a refused or unreadable one included, is one commit. For a workspace in a bucket a commit uploads the whole sealed file, so one peer can keep the link and the bucket busy and delay the operator's own changes. | `app/parties/events.go:173`, `app/workstate/workstate.go` (`Publish`); read only | Limit envelopes for each peer, as handshakes are; collect noise in memory and store it with the next real change or every few minutes | **open**, PM10 |
+| S7 | note | Peer link, slow reader | `Send` waits up to 30 s for each 16 KiB, so a peer that reads slowly holds the delivery of an envelope for up to half an hour, past the acknowledgement limit. Only deliveries to that peer wait; a revocation or the end of the session stops it. | `adapters/peerlink/conn.go:126`, `:261`; read only | One deadline for the whole envelope | open |
+| S8 | note | Peer link, handshakes | The 16 handshake places are shared, and one peer may take 6 at once. Three peers that never finish can keep others from connecting *to* this device; it still dials them. | `adapters/peerlink/link.go:104`, `:398`; read only | Two places for each peer | open |
+| S9 | note | State in a bucket, sweep | A writer that opens the state deletes every sealed copy that the pointer does not name. A computer with a record of the newest state refuses an older one first, and a copy of a later claim is noticed. A computer that never saw the workspace (S-ST2) cannot notice an older pointer of the *same* claim, and would delete the newer copy. That needs both the pointer and its old copy to have been put back. | `app/workstate/workstate.go:462`, `domain/wsstate/wsstate.go:92`; read only | No sweep on the first open of a computer without a record, unless `store attach --head` was used | open |
+| S10 | note | State in a bucket, conditional writes | The test that the bucket honours conditions runs when a workspace is moved there and not again. A bucket that stops honouring them, or lies, lets two writers replace each other's state. Each computer notices only when the state it is given does not contain the one it remembers. | `adapters/objstate/objstate.go` (`Prepare`); read only | Accept: the operator of the bucket can always withhold or replace the state. Run the test again with `store verify` | open |
+| S11 | note | Service unit | The example has `ProtectSystem=full` and few other limits, and it was not run on a host (PM5). | `docs/how-to/run-as-a-service.md` | When it is tested: `ProtectSystem=strict` with `ReadWritePaths=/var/lib/spo`, `UMask=0077`, `ProtectKernelTunables`, `ProtectKernelModules`, `ProtectControlGroups`, `RestrictSUIDSGID`, `LockPersonality` and `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK` | open |
+| S12 | note | Peer link, shared secret | All peers of a device get the same pre-shared key, and nothing replaces it after a revocation (T4). With it a former peer cannot pose as anybody or read a connection: that needs a node private key. | `adapters/tailcat/peertunnel/peertunnel.go` (`pskRef`); read only | Replace it, with new cards, when a party is revoked | known, T4 |
+
+## Checked and found sound in round two
+
+By reading, with the existing tests, unless a test is named.
+
+**Admission.**
+
+* No engine listens without a list: the loop waits while there is nobody to admit, the tunnel refuses an empty list, and the listener always adds a key that nobody holds, because tailcat takes an empty list as "everybody".
+* After the tunnel, the key must be of a party in the roster, and the first frame must be a sealed Hello from exactly that party that names both node keys of this tunnel. The dialler's Hello goes into the replay log and the answer names the message it answers, so neither can be replayed or moved to another connection.
+* A revocation ends the connection and drops its queued envelopes. In the at most 5 s before another process's revocation is seen, an envelope can still arrive, but its handler reads the registry again and refuses it.
+* The key a device dials under is HKDF-SHA256 of its node private key with a label of its own and the peer's listen key. A peer learns only the public key, and it differs for every peer and direction. One process cannot run two engines under one key, and two processes in one workspace directory exclude each other. Two computers with copies of a workspace are not excluded (T11).
+
+**Delivery.** An acknowledgement counts only for an envelope sent on that connection, and one that was not asked for ends the connection. Lengths are checked before memory is taken, and four envelopes of 1 MiB can wait for each peer. A peer can still acknowledge and throw away (PM8).
+
+**Cards.** A card is bounded, parsed strictly, sealed for this device and signed by an enrolled party, and it can change only that party's own link. An older card, or a dial key that another party has, is refused. The address is never shown.
+
+**Mail and service mode.**
+
+* No path from a session or the service approves, signs or submits. An envelope of a peer can queue only a refusal, which signs nothing.
+* An answer or a request of a cold key is marked when it is queued, by the role and the role history, and a history that cannot be read counts as cold. The mark is checked again before every send: delivery, retry and the hand-over after a rotation. Only a file takes such an item. No path around this was found.
+* Every type of message is checked against the role and the scope of its sender, inside the transaction that records it. An identity that was rotated away is refused.
+* An offered proof waits for the operator. A revoke needs the signature of the wallet key itself, whoever delivers it, and an older binding offered after it is refused.
+* PM6 is as described in the register.
+
+**State in a bucket.**
+
+* Only the sealed file, the pointer and the lease are uploaded. The pointer and the lease name ids, counters, sizes, a hash and the label the operator chose. The working copy is sealed, in a directory of mode 0700 that is removed at the end, or by the next command after a crash.
+* The lease alone is not trusted: each change is conditional on the pointer as it was read and on this writer's claim, so a paused writer or a wrong clock cannot store over a later one. A change whose outcome is unknown is looked up, and otherwise reported as unknown; the handle takes no further change.
+* Leftovers are deleted only after the copy was unlocked, verified and found not older than the record of this computer (but see S9).
+* A move never leaves fewer than one complete copy, and it says so when two may be in use.
+* The location in `spo.toml` is not used when another user could have written the file. Credentials come from the environment and are never written to `spo.toml`. No credential was found in an error text.
+
+**Boundaries.** The new packages keep to the import rules, with and without the `plainlayout` tag.
+
+## Not reviewed in round two
+
+* Real networks, buckets and systemd; how tailcat's own code treats hostile packets.
+* The terminal interface, and the changes made to it, to the end-to-end tests and to tailcat 0.8.0 at the same time by others. After the move to 0.8.0, S2 must be looked at again: the check reads the fields that an address of 0.7.0 can carry.
+* ADR 0005. The S3 client below the state and the lease was not read again after round one, and the lease was read but not tested with an attack of its own.
+* The flows that only `party serve` and `party connect` use.

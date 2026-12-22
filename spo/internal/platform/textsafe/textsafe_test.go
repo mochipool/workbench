@@ -57,7 +57,7 @@ func TestQuoteIsOneWordAndTextKeepsProse(t *testing.T) {
 func TestInvisibleFillersAreEscaped(t *testing.T) {
 	for name, r := range map[string]rune{
 		"vs1": 0xFE00, "vs16": 0xFE0F, "vs17": 0xE0100, "vs256": 0xE01EF,
-		"hangul filler": 0x3164, "choseong filler": 0x115F, "jungseong filler": 0x1160, "halfwidth filler": 0xFFA0, "cgj": 0x034F,
+		"hangul filler": 0x3164, "choseong filler": 0x115F, "jungseong filler": 0x1160, "halfwidth filler": 0xFFA0, "cgj": 0x034F, "blank braille": 0x2800,
 	} {
 		in := "a" + string(r) + "b"
 		for fn, got := range map[string]string{"Quote": Quote(in), "Text": Text(in)} {

@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
+	"reflect"
+	"strings"
 
 	"tailscale.com/tailcfg"
 
@@ -125,4 +128,61 @@ func AddressNodeKey(address SecretReader) (k [KeyLen]byte, err error) {
 		return nil
 	})
 	return k, err
+}
+
+// CheckPeerAddress refuses an address of a peer whose relay region this device
+// should not contact: the address names the hosts, ports and certificate rules
+// that a dialler then uses. A region it embeds must be one that a configuration
+// could name (so never "do not verify TLS"), and no server of it may be given by
+// a loopback, link-local, multicast or unspecified address. A private address is
+// allowed: a group may run its own relay on its network. A host name is not
+// resolved here. An address that embeds no region uses this device's own map.
+//
+// spec: SPO-Xpeerlink-SEC-206
+func CheckPeerAddress(address SecretReader) error {
+	return address(func(raw []byte) error {
+		ci, err := tc.ParseAddr(tc.Addr(raw))
+		if err != nil {
+			return errors.New("tailcat stream: that is not a tailcat address")
+		}
+		if len(ci.Region) == 0 {
+			return nil
+		}
+		if len(ci.Region) != 1 || ci.Region[0] == nil {
+			return errors.New("the address does not name one relay region")
+		}
+		pin, err := pinOf(ci.Region[0])
+		if err != nil {
+			return fmt.Errorf("the relay region of the address: %w", err)
+		}
+		want, err := pin.region()
+		if err != nil {
+			return err
+		}
+		if len(want.Nodes) != len(ci.Region[0].Nodes) {
+			return errors.New("the relay region of the address has a server that relays nothing")
+		}
+		for i, w := range want.Nodes {
+			// whatever a configured server cannot say is refused, not dropped: the
+			// dialler takes the address as it is
+			n := *ci.Region[0].Nodes[i]
+			n.Name, n.RegionID, n.STUNPort = w.Name, w.RegionID, max(n.STUNPort, 0)
+			if !reflect.DeepEqual(&n, w) {
+				return errors.New("the address asks for more than a configured relay server may, such as not verifying its certificate")
+			}
+			for _, s := range []string{n.HostName, n.IPv4, n.IPv6} {
+				if a, err := netip.ParseAddr(s); err == nil && !relayIP(a.Unmap()) {
+					return errors.New("the address names a relay server at a loopback, link-local, multicast or unspecified address")
+				}
+			}
+			if n.HostName == "localhost" || strings.HasSuffix(n.HostName, ".localhost") {
+				return errors.New("the address names this computer as its relay server")
+			}
+		}
+		return nil
+	})
+}
+
+func relayIP(a netip.Addr) bool {
+	return !a.IsUnspecified() && !a.IsLoopback() && !a.IsMulticast() && !a.IsLinkLocalUnicast()
 }
