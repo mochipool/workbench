@@ -1,6 +1,6 @@
 # ADR 0017: Holder peers, mail between two devices that are never online together
 
-Status: proposed, 2026-12-22 (GitHub issue #37). Built as described, and off until three operators turn it on. It fills in the deferred "holder peer" of [ADR 0016](./0016-one-binary-peer-mail.md) decision 3 and changes nothing else in that record. The envelope of [ADR 0005](./0005-party-envelope-and-signing-policy.md) is unchanged. The requirements are in [Xmail](../../../spec/extensions/Xmail.md).
+Status: accepted, 2026-12-22 (GitHub issue #37), by the coordinating session under the owner's delegation ([decisions](../../development/owner-decisions.md)). Built as described, and off until three operators turn it on. It fills in the deferred "holder peer" of [ADR 0016](./0016-one-binary-peer-mail.md) decision 3 and changes nothing else in that record. The envelope of [ADR 0005](./0005-party-envelope-and-signing-policy.md) is unchanged. The requirements are in [Xmail](../../../spec/extensions/Xmail.md).
 
 ## Context
 
@@ -152,7 +152,7 @@ In the **Mail** context. `domain/mail` has the rules: `HoldGrant` (who agreed to
 
 ## Not decided here
 
-These are questions of policy for the owner. None is a safety question.
+These were questions of policy for the owner; none is a safety question. Decided 2026-12-22 ([decisions](../../development/owner-decisions.md)): 1 yes (`hold allow --for-all`, not built yet), 2 yes, padded by default (not built yet), 3 no.
 
 1. Should one command allow a holder for *every* peer that both sides know? It is easier, and it discloses more.
 2. Should envelopes be padded to a few fixed sizes, so that a holder cannot tell a signing request from a message by its length?
