@@ -129,6 +129,10 @@ jobs:
           uname -mrs
           sw_vers
           echo "locked memory limit (KiB): $(ulimit -l)"
+          # what the system allows to be locked in all, and what is wired now:
+          # a lock can be refused for these, whatever the limit of the process
+          sysctl hw.memsize hw.pagesize vm.global_user_wire_limit vm.user_wire_limit || true
+          vm_stat | head -8 || true
           echo "open files: $(ulimit -n)"
           echo "TMPDIR (${#TMPDIR} characters): $TMPDIR"
           command -v ssh-keygen
@@ -155,7 +159,10 @@ jobs:
             xargs ../tools/ci/go-test.sh -count=1 -timeout 30m
       - name: Summary
         if: always()
-        run: ../tools/ci/summary.sh
+        run: |
+          ../tools/ci/summary.sh
+          echo "wired memory at the end:"
+          vm_stat | head -8 || true
 
   processes:
     name: each operator in a process of its own
