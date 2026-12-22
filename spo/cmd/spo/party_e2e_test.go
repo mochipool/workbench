@@ -92,6 +92,7 @@ func (b *bg) waitFor(t *testing.T, text string) {
 		}
 		select {
 		case err := <-b.done:
+			b.done <- err // the cleanup waits for it too
 			t.Fatalf("the command ended (%v) before %q:\n%s", err, text, b.out.String())
 		case <-time.After(20 * time.Millisecond):
 		}

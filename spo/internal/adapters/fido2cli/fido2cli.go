@@ -386,6 +386,9 @@ func (s *Source) Enrol(ctx context.Context, req ports.EnrolRequest) (ports.Enrol
 	if ad.flags&flagUV == 0 {
 		return ports.Enrolment{}, fmt.Errorf("%w: the credential was made without user verification", ports.ErrFactorFlags)
 	}
+	if err := deviceBound(ad); err != nil {
+		return ports.Enrolment{}, err
+	}
 	if !ad.hmacSecret {
 		return ports.Enrolment{}, fmt.Errorf("%w: the credential does not carry hmac-secret", ports.ErrFactorUnsupported)
 	}

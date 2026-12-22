@@ -62,6 +62,16 @@ Add `--own-snapshot FILE` after `serve` in online mode, or signing requests are 
 
 `systemctl stop` ends it cleanly. An exit status other than 0 after a stop means that the tunnel did not close or the link failed; the last line of the log says which.
 
+### With a security key
+
+For a workspace that opens with a security key, ask for its PIN in place of the passphrase, and touch the key when it blinks after you answer:
+
+```ini
+ExecStart=/bin/bash -c 'exec 3< <(exec systemd-ask-password --timeout=0 "PIN of the security key for spo:"); exec setpriv --reuid=spo --regid=spo --init-groups /usr/local/bin/spo -C /var/lib/spo --unlock fido2 --fido2-pin-fd 3 serve'
+```
+
+The key has to be in this machine, and the account `spo` needs access to its `/dev/hidraw` device (udev usually gives that to the user who is logged in at the machine only, so add a rule). With more than one key plugged in, name one with `--fido2-device`. The touch is asked for in the log. After the start you can take the key out: a running service does not ask again.
+
 ## Without systemd
 
 Run it in a terminal that stays: `tmux new -s spo spo -C DIR serve`, type the passphrase, and detach. A workspace that opens with a security key or with a Vault or KMS slot is started the same way (`--unlock fido2`, `--unlock backend`).

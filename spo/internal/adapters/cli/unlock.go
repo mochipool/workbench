@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
+	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -583,36 +586,79 @@ func (a *app) slotList() *cobra.Command {
 }
 
 func (a *app) slotAddFIDO2() *cobra.Command {
-	return &cobra.Command{
-		Use:   "add-fido2",
-		Short: "Enrol an authenticator and add a fido2-hmac slot (--fido2-device, --fido2-pin-fd)",
-		Long: `Opens the workspace with its current factors, makes a FIDO2 credential on the
-authenticator (credProtect 3, hmac-secret, user verification) and wraps the
-workspace key under it. Under standard this is a convenience, not a
-strengthening. A workspace migrated from format 2 needs a rekey first (it binds no
-recovery public key yet). Removing a slot is a rotation: spo workspace rotate.`,
+	var newDevice string
+	newPinFD := -1
+	cmd := &cobra.Command{
+		Use:   "add-fido2 [--new-fido2-device DEV] [--new-fido2-pin-fd N]",
+		Short: "Add a passkey on a security key as a way to open the workspace (a fido2-hmac slot)",
+		Long: `Opens the workspace with its current factors, makes a passkey (a FIDO2 credential)
+on the authenticator and wraps the workspace key under a secret that only this
+authenticator gives, and only after its PIN or fingerprint and a touch
+(hmac-secret, which browsers call prf, with credProtect 3). Each authenticator has
+a slot of its own; one that has a slot already is refused.
+
+The new authenticator is --new-fido2-device; without it --fido2-device, or the only
+one connected. In a workspace that already opens with an authenticator, that one is
+--fido2-device, so name the new one: both are needed, plugged in together.
+
+Only a passkey that stays on its authenticator is accepted. One that can be synced
+to other devices (a phone, a password manager, a browser profile) is refused:
+whoever holds the account that syncs it could open a copy of the workspace.
+
+Under standard this is a convenience, not a strengthening: the passphrase and the
+recovery key go on opening the workspace alone. To open it with authenticators
+only: spo workspace rotate --policy hardware (two authenticators and a recovery
+key). A workspace migrated from format 2 needs a rekey first (it binds no recovery
+public key yet). Removing a slot is a rotation: spo workspace slot remove.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (err error) {
 			if a.d.Factors == nil {
 				return errors.New("this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest): nothing was asked")
+			}
+			info := WorkspaceInfo{}
+			if a.d.Sealed.Describe != nil {
+				if info, err = a.d.Sealed.Describe(a.workspaceFile()); err != nil {
+					return err
+				}
 			}
 			s, err := a.openSealed(cmd.Context())
 			if err != nil {
 				return err
 			}
 			defer s.closeInto(&err)
+			defer a.destroyPINs()
 			adm, ok := s.Sealed.(SlotAdmin)
 			if !ok {
 				return errors.New("this workspace handle cannot change its slots")
 			}
-			id, err := adm.AddFIDO2Slot(cmd.Context(), a.factorOpen())
+			in := a.factorOpen()
+			if newDevice != "" || newPinFD >= 0 {
+				in.Device = newDevice
+				in.PIN = a.pinCallback("new-daily", func() string { return newDevice }, func() int { return newPinFD }, false)
+			}
+			id, err := adm.AddFIDO2Slot(cmd.Context(), in)
+			if errors.Is(err, ports.ErrFactorHasSlot) {
+				return &explained{err: err, msg: textsafe.Text(err.Error()) + ". A second slot on it would not help when it is lost. Plug the other authenticator in and name it with --new-fido2-device (fido2-token -L lists them; --fido2-device stays the one that opens the workspace)"}
+			}
 			if err != nil {
 				return err
 			}
 			fmt.Fprintf(a.d.Out, "added fido2-hmac slot %x\n", id)
+			fmt.Fprintln(a.d.Out, "This authenticator now opens the workspace, with its PIN or fingerprint and a touch: --unlock fido2 --fido2-device <its path>. The passkey does not leave it: there is no copy to restore when it is lost.")
+			switch info.Policy {
+			case "standard":
+				fmt.Fprintln(a.d.Out, "The passphrase and the recovery key still open the workspace alone. When the authenticator is lost, use one of them, then: spo workspace slot remove "+hex.EncodeToString(id)[:8])
+			case "hardware":
+				fmt.Fprintln(a.d.Out, "When one authenticator is lost, open the workspace with another and remove the slot of the lost one: spo workspace slot remove <id>. Cold keys open only with the authenticator they were made with; the recovery key and the recovery authenticator bring them back.")
+			case "strict":
+				fmt.Fprintln(a.d.Out, "There is no recovery key: when every authenticator is lost, so is the workspace. Cold keys open only with the authenticator they were made with.")
+			}
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&newDevice, "new-fido2-device", "", "the authenticator to add, when it is not --fido2-device")
+	cmd.Flags().IntVar(&newPinFD, "new-fido2-pin-fd", -1, "read the PIN of the authenticator to add from this file descriptor instead of prompting")
+	return cmd
 }
 
 var _ = ports.NeedsOfSlot
@@ -895,6 +941,40 @@ func slotByPrefix(info WorkspaceInfo, prefix string) (Slot, error) {
 	return Slot{}, fmt.Errorf("%d slots have an id starting with %q; give more of it", len(found), prefix)
 }
 
+// keepsAWayIn refuses, before anything is asked, to remove the last slot that the
+// policy needs. The store refuses it too.
+//
+// spec: SPO-Xunlock-OUT-024
+func keepsAWayIn(info WorkspaceInfo, gone Slot) error {
+	class := func(s Slot) string {
+		if s.Kind == "passphrase" || s.Kind == "recovery" {
+			return s.Kind
+		}
+		for _, f := range s.Factors {
+			if f == "recovery" {
+				return "recovery"
+			}
+		}
+		return "daily"
+	}
+	c := class(gone)
+	if info.Policy == "standard" && c == "daily" {
+		return nil
+	}
+	for _, s := range info.Slots {
+		if !bytes.Equal(s.ID, gone.ID) && class(s) == c {
+			return nil
+		}
+	}
+	switch c {
+	case "passphrase":
+		return errors.New("this is the last passphrase slot, and under standard a workspace keeps at least one passphrase slot and one recovery slot. To open it with authenticators only: spo workspace rotate --policy hardware. To change the passphrase: spo store passphrase change. Nothing was asked")
+	case "recovery":
+		return errors.New("this is the only way to recover the workspace, so it stays. For a new recovery key: spo store recovery-key new, or spo workspace rotate under hardware. Nothing was asked")
+	}
+	return errors.New("this is the last slot that opens the workspace day to day, so it stays. Add another authenticator first (spo workspace slot add-fido2 --new-fido2-device DEV), then remove this one with the other as --fido2-device. Nothing was asked")
+}
+
 func (a *app) slotRemove() *cobra.Command {
 	var recDevice, curRecDevice, keepCopy string
 	rkFD, recPinFD, curRecPinFD, recKeyInFD := -1, -1, -1, -1
@@ -924,6 +1004,9 @@ copy the removed factor's holder already has.`,
 			}
 			slot, err := slotByPrefix(info, args[0])
 			if err != nil {
+				return err
+			}
+			if err := keepsAWayIn(info, slot); err != nil {
 				return err
 			}
 			if info.Policy == "hardware" && curRecDevice == "" {

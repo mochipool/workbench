@@ -921,3 +921,21 @@ func TestSignAssertRefusesMalformedAnswers(t *testing.T) {
 		})
 	}
 }
+
+// A passkey that says it may be copied to other devices serves neither as a factor
+// nor as a signing key.
+//
+// spec: SPO-Xunlock-PRE-052
+func TestAPasskeyThatCanBeSyncedIsRefused(t *testing.T) {
+	for _, how := range []string{"synced", "syncable"} {
+		r := newRig(t, func(c *fakeCfg) { c.Misbehave = how })
+		p := pin(goodPIN)
+		defer p.Destroy()
+		if _, err := r.src.Enrol(context.Background(), ports.EnrolRequest{RPID: rp, PIN: p}); !errors.Is(err, ports.ErrFactorSynced) {
+			t.Errorf("%s, a slot: %v", how, err)
+		}
+		if _, err := r.src.EnrolSigner(context.Background(), ports.SignerEnrolRequest{RPID: signRP, PIN: p}); !errors.Is(err, ports.ErrFactorSynced) {
+			t.Errorf("%s, a signing key: %v", how, err)
+		}
+	}
+}

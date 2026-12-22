@@ -746,14 +746,75 @@ func (s *Store) AddFactorSlot(ctx context.Context, factors []FactorPlan) ([]byte
 func (s *Store) WorkspaceNonce() []byte { return append([]byte(nil), s.ws...) }
 
 // EnrolAndAddFIDO2 enrols the authenticator named by in and adds a fido2-hmac
-// slot for it.
+// slot for it. An authenticator that already holds the credential of a slot is
+// refused before one is made on it: a second slot on one token is no second way in,
+// and the token of the recovery composite is not a daily one.
 func (s *Store) EnrolAndAddFIDO2(ctx context.Context, in FactorInputs) ([]byte, error) {
+	if err := s.refuseEnrolled(ctx, in); err != nil {
+		return nil, err
+	}
 	fp, _, err := EnrolFactor(ctx, in, s.ws, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer fp.Output.Destroy()
 	return s.AddFactorSlot(ctx, []FactorPlan{fp})
+}
+
+// refuseEnrolled asks the authenticator, without a touch, for the credential of
+// every FIDO2 factor of the table. A source that cannot be asked is passed: the
+// comparison of credential ids in AddFactorSlot stays.
+//
+// spec: SPO-Xunlock-PRE-053
+func (s *Store) refuseEnrolled(ctx context.Context, in FactorInputs) error {
+	pr, ok := in.Source.(ports.CredentialProber)
+	if !ok {
+		return nil
+	}
+	release, err := s.enter(ctx)
+	if err != nil {
+		return err
+	}
+	t, err := s.currentTable(ctx)
+	viaRecovery := err == nil && s.viaRecoverySlot(t)
+	release()
+	if err != nil {
+		return err
+	}
+	if viaRecovery {
+		return ErrSlotViaRecovery
+	}
+	recovery := map[string]bool{}
+	for _, c := range recoveryCredentials(t) {
+		recovery[string(c)] = true
+	}
+	var pin *secret.Buffer
+	defer func() { pin.Destroy() }()
+	for _, ts := range t.slots {
+		if !ts.isFactor() {
+			continue
+		}
+		for _, f := range ts.fs.Spec.Factors {
+			if f.Kind != seal.FactorFIDO2 {
+				continue
+			}
+			if pin == nil && in.PIN != nil {
+				if pin, err = in.PIN(ctx); err != nil {
+					return err
+				}
+			}
+			held, err := pr.HoldsCredential(ctx, in.Device, f.RPID, f.CredentialID, pin)
+			switch {
+			case err != nil:
+				return fmt.Errorf("it could not be asked whether this authenticator has a slot already; nothing was made: %w", err)
+			case held && recovery[string(f.CredentialID)]:
+				return ErrRecoveryCredentialAsDaily
+			case held:
+				return fmt.Errorf("%w (%x); nothing was made", ports.ErrFactorHasSlot, ts.id)
+			}
+		}
+	}
+	return nil
 }
 
 // RemoveRequest is what removing a slot needs: the factors of the slots that stay
@@ -844,7 +905,7 @@ func (s *Store) RemoveSlotByRotation(ctx context.Context, req RemoveRequest) (*s
 		if last == nil {
 			last = errors.New("no authenticator was presented")
 		}
-		return f, nil, nil, fmt.Errorf("a remaining slot needs an authenticator that was not presented: %w", last)
+		return f, nil, nil, fmt.Errorf("a remaining slot needs an authenticator that was not presented, and only the daily one in use and the recovery one are asked; when more slots than that remain, use spo workspace rotate and add the others again: %w", last)
 	}
 	for _, ts := range keep {
 		switch ts.kind {
