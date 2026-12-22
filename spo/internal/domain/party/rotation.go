@@ -154,7 +154,7 @@ func NodeKeeps(old, next *NodeKey) bool { return old == nil || next != nil }
 // digits, '-' and '_'), so it never collides with one, and the fingerprint
 // prefix keeps two rotations of one name apart.
 func RetiredName(name string, old Fingerprint) string {
-	return name + "~" + old.compact()[:8]
+	return name + "~" + old.Compact()[:8]
 }
 
 // RotationAcceptance is the operator's decision on a statement.

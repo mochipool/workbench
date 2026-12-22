@@ -3,6 +3,7 @@ package cose
 import (
 	"errors"
 	"fmt"
+	"unicode/utf8"
 )
 
 // A deliberately small CBOR writer and reader: exactly the items COSE_Sign1,
@@ -133,6 +134,9 @@ func decodeAt(b []byte, depth int) (item, []byte, error) {
 			it.k = kText
 		}
 		it.b, rest = rest[:arg], rest[arg:]
+		if major == majTstr && !utf8.Valid(it.b) {
+			return item{}, nil, fmt.Errorf("%w: a text is not UTF-8", errCBOR)
+		}
 	case majArr:
 		if arg > uint64(len(rest)) {
 			return item{}, nil, errCBOR

@@ -61,6 +61,9 @@ func TestMigrateCommandAndRenameOnAnOldWorkspace(t *testing.T) {
 	if _, err = withPass(t, dir, pass, "wallet", "rename", "alice", "again"); err == nil {
 		t.Error("a name that no longer exists was renamed")
 	}
+	if out, err = withPass(t, dir, pass, "wallet", "rename", "nosuch", "nosuch"); err == nil {
+		t.Errorf("a name that no wallet has was renamed to itself:\n%s", out)
+	}
 	if _, err = withPass(t, dir, pass, "wallet", "rename", "bob", "alicia"); err == nil {
 		t.Error("a name another wallet has was taken")
 	}

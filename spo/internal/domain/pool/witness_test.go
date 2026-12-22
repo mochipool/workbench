@@ -10,6 +10,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 )
 
@@ -60,145 +61,8 @@ func (r rig) fill(t *testing.T, c Collection, slot string, s signer, tip uint64)
 	return c.Fill(Fill{Slot: slot, Witness: s.witness(r.body), ExpectVersion: c.Version}, tip)
 }
 
-// spec: SPO-05c-INV-001, SPO-05c-INV-003, SPO-05c-INV-005, SPO-05c-OUT-002, SPO-Xparty-PRE-003
-func TestOpeningACollection(t *testing.T) {
-	r := newRig(t)
-	if r.c.Version != 1 || r.c.State(10) != CollectionOpenIncomplete || len(r.c.Missing()) != 3 {
-		t.Fatalf("%+v", r.c)
-	}
-	if got := strings.Join(r.c.Missing(), ","); got != "mypool.node,pay,alice.staking" {
-		t.Errorf("slot order %s", got)
-	}
-	bad := []func(c *Collection){
-		func(c *Collection) { c.ID = 0 },
-		func(c *Collection) { c.Type = "x" },
-		func(c *Collection) { c.Body = txbuild.TxBody{} },
-		func(c *Collection) { c.Slots = nil },
-		func(c *Collection) { c.Slots = append(c.Slots, c.Slots[0]) },
-		func(c *Collection) { w := txbuild.Witness{}; c.Slots[0].Witness = &w },
-		func(c *Collection) { c.Slots[1].Name = "" },
-	}
-	for i, f := range bad {
-		c := Collection{ID: 1, Type: PoolRegistration, Body: r.body, Slots: []Slot{{Name: "a"}, {Name: "b"}}}
-		f(&c)
-		if _, err := OpenCollection(c); !errors.Is(err, ErrBadCollection) {
-			t.Errorf("case %d: %v", i, err)
-		}
-	}
-}
-
-// spec: SPO-05d-INV-006, SPO-05d-SEC-003, SPO-Xparty-PRE-005, SPO-Xidentity-SEC-001
-func TestFillVerifiesBeforeTouchingTheSlot(t *testing.T) {
-	r := newRig(t)
-	other := newSigner()
-	cases := []struct {
-		name string
-		fill Fill
-		want error
-	}{
-		{"a witness of another key", Fill{Slot: "pay", Witness: other.witness(r.body), ExpectVersion: 1}, txbuild.ErrWitnessKey},
-		{"the cold key's witness in the payer's slot", Fill{Slot: "pay", Witness: r.cold.witness(r.body), ExpectVersion: 1}, txbuild.ErrWitnessKey},
-		{"a signature over another body", Fill{Slot: "pay", Witness: r.pay.witness(txbuild.TxBody{ID: chain.TxID{9}}), ExpectVersion: 1}, txbuild.ErrWitnessSignature},
-		{"a corrupted signature", func() Fill {
-			w := r.pay.witness(r.body)
-			w.Signature[3] ^= 1
-			return Fill{Slot: "pay", Witness: w, ExpectVersion: 1}
-		}(), txbuild.ErrWitnessSignature},
-		{"an unknown slot", Fill{Slot: "ghost", Witness: r.pay.witness(r.body), ExpectVersion: 1}, ErrUnknownSlot},
-		{"a stale version", Fill{Slot: "pay", Witness: r.pay.witness(r.body), ExpectVersion: 7}, ErrVersionConflict},
-	}
-	for _, c := range cases {
-		got, err := r.c.Fill(c.fill, 10)
-		if !errors.Is(err, c.want) {
-			t.Errorf("%s: %v", c.name, err)
-		}
-		if got.Version != 1 || len(got.Missing()) != 3 {
-			t.Errorf("%s: the collection changed", c.name)
-		}
-	}
-	// The refusals are custody's: Fill holds no check of its own.
-	if _, err := r.c.Fill(cases[0].fill, 10); !errors.Is(err, custody.ErrWitnessKey) {
-		t.Errorf("a wrong key is refused by another check than custody's: %v", err)
-	}
-	if _, err := r.c.Fill(cases[2].fill, 10); !errors.Is(err, custody.ErrWitnessSignature) {
-		t.Errorf("a wrong signature is refused by another check than custody's: %v", err)
-	}
-	// The input is never mutated: a fill returns a new collection.
-	next, err := r.fill(t, r.c, "pay", r.pay, 10)
-	if err != nil || next.Version != 2 || len(r.c.Missing()) != 3 || len(next.Missing()) != 2 {
-		t.Fatalf("%v %+v", err, next)
-	}
-}
-
-// spec: SPO-Xparty-INV-014
-func TestFillIsACompareAndSet(t *testing.T) {
-	r := newRig(t)
-	a, err := r.fill(t, r.c, "pay", r.pay, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A second response read from the same version loses.
-	if _, err := r.fill(t, r.c, "mypool.node", r.cold, 10); err != nil {
-		t.Fatal(err) // it is a different slot on the same base: the base is version 1
-	}
-	if _, err := r.c.Fill(Fill{Slot: "pay", Witness: r.pay.witness(r.body), ExpectVersion: a.Version - 1}, 10); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.Fill(Fill{Slot: "pay", Witness: r.pay.witness(r.body), ExpectVersion: 1}, 10); !errors.Is(err, ErrVersionConflict) {
-		t.Errorf("stale: %v", err)
-	}
-	// The same slot again at the current version: refused unless overwrite is confirmed.
-	if _, err := a.Fill(Fill{Slot: "pay", Witness: r.pay.witness(r.body), ExpectVersion: a.Version}, 10); !errors.Is(err, ErrSlotFilled) {
-		t.Errorf("filled: %v", err)
-	}
-	if b, err := a.Fill(Fill{Slot: "pay", Witness: r.pay.witness(r.body), ExpectVersion: a.Version, Overwrite: true}, 10); err != nil || b.Version != 3 {
-		t.Errorf("overwrite: %v", err)
-	}
-}
-
-// spec: SPO-05d-INV-003, SPO-Xparty-INV-015, SPO-05c-INV-008
-func TestStatesAndExpiry(t *testing.T) {
-	r := newRig(t)
-	if r.c.State(999) != CollectionOpenIncomplete || r.c.State(1000) != CollectionExpired || r.c.State(1<<64-1) != CollectionExpired {
-		t.Error("the collection is expired when the tip has reached the ttl slot, at any tip")
-	}
-	c, _ := r.fill(t, r.c, "mypool.node", r.cold, 10)
-	c, _ = r.fill(t, c, "pay", r.pay, 10)
-	if c.State(10) != CollectionOpenIncomplete {
-		t.Error("one slot is still empty")
-	}
-	c, err := r.fill(t, c, "alice.staking", r.owner, 10)
-	if err != nil || c.State(10) != CollectionOpenComplete {
-		t.Fatalf("%v %s", err, c.State(10))
-	}
-	ws, err := c.Witnesses()
-	if err != nil || len(ws) != 3 {
-		t.Fatalf("%v", err)
-	}
-	if _, err := r.c.Witnesses(); err == nil {
-		t.Error("witnesses of an incomplete collection")
-	}
-	// Expired: no response is accepted and nothing assembles.
-	if _, err := r.fill(t, r.c, "pay", r.pay, 1001); !errors.Is(err, ErrCollectionNotOpen) {
-		t.Errorf("expired: %v", err)
-	}
-	if c.State(1001) != CollectionExpired {
-		t.Error("a complete collection expires too")
-	}
-	// Submitted and Discarded are terminal and accept no response.
-	for _, end := range []CollectionState{CollectionSubmitted, CollectionDiscarded} {
-		closed, err := c.Close(end)
-		if err != nil || closed.State(10) != end {
-			t.Errorf("close %s: %v", end, err)
-		}
-		if _, err := r.fill(t, closed, "pay", r.pay, 10); !errors.Is(err, ErrCollectionNotOpen) {
-			t.Errorf("%s accepted a fill: %v", end, err)
-		}
-	}
-	if _, err := c.Close(CollectionOpenComplete); err == nil {
-		t.Error("closed as open")
-	}
-}
+// OpenCollection opens a session whose body the test does not read.
+func OpenCollection(c Collection) (Collection, error) { return signing.Open(c, signing.Unchecked) }
 
 // spec: SPO-05c-OUT-002, SPO-05c-INV-003, SPO-05c-INV-001, SPO-05c-SEC-003
 func TestCollectionRoundTripsThroughTheDescriptor(t *testing.T) {

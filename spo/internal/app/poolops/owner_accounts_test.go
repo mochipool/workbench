@@ -38,7 +38,7 @@ func (f *paccounts) RewardAccount(_ context.Context, a chain.StakeAddress) (chai
 func TestAnOwnerWhoIsNotRegisteredIsFoundBeforeAnybodySigns(t *testing.T) {
 	r := ready(t)
 	r.setOwnerWitness("external")
-	bob, err := stakeAddressOf(0, r.hashOf("bob.staking.vkey"))
+	bob, err := chain.KeyStakeAddress(0, r.hashOf("bob.staking.vkey"))
 	if err != nil || !strings.HasPrefix(string(bob), "stake_test1u") {
 		t.Fatal(bob, err)
 	}

@@ -135,7 +135,6 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 			OpenFactors: func(path string, in cli.FactorOpen, o cli.OpenOptions) (cli.SealedStore, error) {
 				return openFactors(places, path, in, o)
 			},
-			ExportMaterial:    exportMaterial,
 			VerifyFileFactors: verifyFileFactors,
 			Migrate: func(path string, pass *secret.Buffer, o cli.MigrateOptions) (cli.MigrateReport, error) {
 				s, err := sqlitestore.OpenLegacy(path, pass)
@@ -178,6 +177,7 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 				return err
 			},
 		},
+		ExportMaterial: exportMaterial,
 		// A plain-directory workspace is wired only by a build with the
 		// plainlayout tag (wiring_plain.go) and by tests; nil here.
 		OpenUpstream: openPlain,

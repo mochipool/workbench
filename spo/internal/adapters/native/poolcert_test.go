@@ -31,7 +31,7 @@ func sampleSpec() pool.RegistrationSpec {
 }
 
 // The certificate encodes the owners as a sorted set without repeats, relay
-// addresses as little-endian words, and reads back as what it was made from
+// addresses in the ledger's order, and reads back as what it was made from
 // (the byte-equality with cardano-cli is in spo/test/parity).
 //
 // spec: SPO-05a-EXT-005, SPO-05a-EXT-001
@@ -42,7 +42,7 @@ func TestPoolRegistrationEncodesAndReadsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := hex.EncodeToString(c.CBOR)
-	if !strings.HasPrefix(h, "8a03581c000102") || !strings.Contains(h, "d9010283581c10") || !strings.Contains(h, "4407710"+"0cb") {
+	if !strings.HasPrefix(h, "8a03581c000102") || !strings.Contains(h, "d9010283581c10") || !strings.Contains(h, "44cb007107") {
 		t.Errorf("%s", h)
 	}
 	// The owners are sorted by hash: 10.., 80.., f0..
@@ -69,6 +69,51 @@ func TestPoolRegistrationEncodesAndReadsBack(t *testing.T) {
 	if c, _ := (Ledger{}).BuildPoolRegistration(spec); !strings.Contains(hex.EncodeToString(c.CBOR), "581de199") {
 		t.Error("mainnet header")
 	}
+}
+
+// The relay addresses of a certificate, as cardano-node reads them. The bytes are
+// those cardano-cli writes when it is built on cardano-ledger-binary 1.9.1.0, the
+// version inside cardano-node 11.1.3 (and before 1.9.0.0, and from 1.10.1.0): IPv4
+// in network order, IPv6 as four little-endian words. The swapped IPv4 form of
+// ledger-binary 1.9.0.0 names another host, and is shown as that host.
+//
+// spec: SPO-05a-EXT-005
+func TestRelayAddressesAreInTheOrderTheNodeReads(t *testing.T) {
+	spec := sampleSpec()
+	spec.Relays = spec.Relays[:2]
+	c, err := Ledger{}.BuildPoolRegistration(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := hex.EncodeToString(c.CBOR)
+	v4, v6 := "8400190bb944cb007107f6", "84001917"+"70f650b80d0120000000000000000001000000"
+	if !strings.Contains(h, v4) || !strings.Contains(h, v6) {
+		t.Errorf("relays in %s", h)
+	}
+	swapped := strings.Replace(h, "44cb007107", "44077100cb", 1)
+	back, err := Ledger{}.DecodePoolCertificate(poolEnvelope(poolRegDescription, mustUnhex(t, swapped)))
+	if err != nil || back.Registration.Relays[0].Host != "7.113.0.203" {
+		t.Errorf("a swapped IPv4 relay reads as %+v, %v", back.Registration, err)
+	}
+	// The reviewer of a transaction sees the same address.
+	for in, want := range map[string]string{v4: "203.0.113.7", "8400190bb944077100cbf6": "7.113.0.203", v6: "2001:db8::1"} {
+		it, err := parseOne(mustUnhex(t, in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r, err := relay(it); err != nil || r.Host != want {
+			t.Errorf("the view of %s is %q, %v; want %s", in, r.Host, err, want)
+		}
+	}
+}
+
+func mustUnhex(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 func TestPoolRegistrationRefusals(t *testing.T) {

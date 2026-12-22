@@ -1,0 +1,82 @@
+{
+  "poolName": "p",
+  "poolOwner": [
+    {
+      "ownerName": "a",
+      "ownerWitness": "local"
+    },
+    {
+      "ownerName": "b",
+      "ownerWitness": "external"
+    }
+  ],
+  "poolRewards": "w",
+  "poolPledge": "5",
+  "poolCost": "300000000",
+  "poolMargin": "0.03",
+  "poolRelays": [
+    {
+      "relayType": "IP6",
+      "relayEntry": "2001:db8::1",
+      "relayPort": "3001"
+    },
+    {
+      "relayType": "SRV",
+      "relayEntry": "_cardano._tcp.example.org",
+      "relayPort": ""
+    }
+  ],
+  "poolMetaName": "A <b> & \"c\"",
+  "poolMetaDescription": "Test",
+  "poolMetaTicker": "QRTZ",
+  "poolMetaHomepage": "https://example.org",
+  "poolMetaUrl": "https://example.org/p.json",
+  "poolExtendedMetaUrl": "https://example.org/ext.json",
+  "---": "DO NOT EDIT OR DELETE BELOW THIS LINE",
+  "poolID": "00ff",
+  "myNote": {
+    "b": [
+      1,
+      2.50
+    ],
+    "a": "<x>"
+  },
+  "regEpoch": 512,
+  "regProtectionKey": "k",
+  "regWitness": {
+    "id": 1700000000,
+    "type": "PoolRegistration",
+    "ttl": 1000,
+    "regPayName": "pay",
+    "txBody": {
+      "type": "Tx ConwayEra",
+      "description": "Ledger Cddl Format",
+      "cborHex": "746865206279746573206f662061207472616e73616374696f6e"
+    },
+    "witnesses": {
+      "mypool.node": {
+        "witness": {},
+        "keyHash": "f768b52f720b74a1c17ee62b4adae4863b12b388bf4a90fa81987605"
+      },
+      "pay": {
+        "witness": {},
+        "keyHash": "191d8ac90f4dd145bd454395814a5a780f0e425765567c491ad367f7"
+      },
+      "bob.staking": {
+        "witness": {
+          "type": "TxWitness ConwayEra",
+          "description": "Key Witness ShelleyEra",
+          "cborHex": "825820eff2432343ad76cd991dddb47207827f22a55976751c54ae20851b7a52d5f16658402cb37de40c1db08416acfac81507c87d621ed8a4106cec3d15506c37f173f22d64ce9a10d713c4150b61751f379f13cf2de9ac93f209fb9d61e53fcac552450e"
+        },
+        "keyHash": "ce6f8a0e31cf4e332c2e83f0d801ad6e32af3237f49d7cddd457e57c",
+        "unauthenticated": true
+      }
+    },
+    "regPayAmount": 505000000,
+    "regPayReturn": 100,
+    "hardwareWalletIncluded": "no",
+    "metadataFilesList": "mypool.metadata.json",
+    "version": 2,
+    "bodyHash": "581225d8ca41a8e73612d80484f1c782a86267955077c228cd7173d9f1ca07cb"
+  }
+}

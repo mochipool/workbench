@@ -3,10 +3,14 @@ package pool
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
 )
+
+// ErrCollectionMismatch: a transfer file does not belong to the collection.
+var ErrCollectionMismatch = errors.New("the witness transfer file does not belong to this collection")
 
 // TransferFile is the upstream witness transfer file
 // `<pool>_<slot>_<id>.witness` (SPO-Pfiles-OUT-023, SPO-05c-OUT-003): the

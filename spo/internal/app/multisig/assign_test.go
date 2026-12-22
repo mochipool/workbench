@@ -58,7 +58,7 @@ func TestASlotIsGivenToAnotherParty(t *testing.T) {
 
 	// xavier is asked, and not bob
 	res := s.request()
-	if len(res) != 1 || res[0].Status != multisig.SlotRequested || res[0].Party != s.fp("xav") {
+	if !onlyFirstAsked(res) || res[0].Status != multisig.SlotRequested || res[0].Party != s.fp("xav") {
 		t.Fatalf("%+v", res)
 	}
 	s.cb.Take()

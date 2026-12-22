@@ -400,17 +400,11 @@ func (k carrier) take(ctx context.Context, c airgap.CarriedWitness, overwrite bo
 		return false, fmt.Errorf("%w: it signs transaction %s, and %s waits for %s", pool.ErrCollectionMismatch, c.TxID, name, coll.Body.ID)
 	}
 	if standalone {
-		_, _, err = k.c.ImportFile(ctx, name, c.File, overwrite)
-	} else {
-		_, err = poolops.ImportWitness{Store: k.r.s.Store, Tip: k.r.env.Tip, TxIDs: k.r.env.TxIDs}.Run(ctx, poolops.ImportRequest{Pool: name, File: c.File, Overwrite: overwrite})
+		res, err := k.c.ImportWitness(ctx, name, c.File, overwrite)
+		return res.Unchanged, err
 	}
-	if errors.Is(err, pool.ErrSlotFilled) {
-		w, werr := pool.ParseWitnessEnvelope(c.Request.SignedWitness)
-		if sl, ok := coll.Slot(c.Request.SigningName); werr == nil && ok && sl.Filled() && *sl.Witness == w {
-			return true, nil
-		}
-	}
-	return false, err
+	res, err := poolops.ImportWitness{Store: k.r.s.Store, Tip: k.r.env.Tip, TxIDs: k.r.env.TxIDs}.Run(ctx, poolops.ImportRequest{Pool: name, File: c.File, Overwrite: overwrite})
+	return res.Unchanged, err
 }
 
 func (a *app) offlineWitnessImportCommand() *cobra.Command {

@@ -79,6 +79,8 @@ Terms: an **item** is one sealed envelope in the outbox for one recipient. An **
 - **SPO-Xmail-OUT-882** An interactive driver shows the finished output of `lost`, a list of steps longer than a screen, from its first line when the command succeeded. Other commands and failed runs keep their own place.
 - **SPO-Xmail-OUT-883** What an envelope did is said with the sender under the name the operator enrolled, by file import as in a session; the fingerprint is printed only for a sender the registry does not name.
 - **SPO-Xmail-OUT-888** The inbox entry of a signing request that no longer waits (answered, declined, withdrawn or out of time) says that it does not wait any more, not that nothing is signed until it is approved.
+- **SPO-Xmail-OUT-889** A collection whose transaction is past its end is not said to lack only its last step: no finish command is shown for it.
+- **SPO-Xmail-OUT-890** An interactive driver wraps the error of a finished command line by line; an item of a list keeps its own row and continues under itself.
 
 | State | Words |
 |---|---|

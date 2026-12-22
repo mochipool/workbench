@@ -277,7 +277,8 @@ func TestOutboxExportCarriesTheResponseBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	h, err := s.C.Coordinator().Handle(context.Background(), rcv)
-	if err != nil || h.Refused || h.Effect != "filled" || !h.Complete {
+	// not complete: the pool's cold key has still to sign
+	if err != nil || h.Refused || h.Effect != "filled" || h.Complete {
 		t.Fatalf("coordinator: %+v %v", h, err)
 	}
 }

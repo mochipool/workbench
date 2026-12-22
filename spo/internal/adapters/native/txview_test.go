@@ -256,10 +256,9 @@ func goodBody(t *testing.T) []byte {
 }
 
 // ORACLE: the relay addresses of a registration built by the native builder
-// (byte-equal to cardano-cli in the parity suite) are shown as the addresses
-// that were put in. The wire bytes are checked against constants worked out
-// from cardano-cli's output, not from this package's own code: 1.2.3.4 is
-// 04030201 and 2001:db8::1 is b80d0120 00000000 00000000 01000000.
+// are shown as the addresses that were put in. The wire bytes are checked
+// against constants worked out from the output of the cardano-cli inside
+// cardano-node 11.1.3, not from this package's own code: 1.2.3.4 is 01020304 and 2001:db8::1 is b80d0120 00000000 00000000 01000000.
 // spec: SPO-Xparty-PR-002
 func TestViewRelayAddressOracle(t *testing.T) {
 	rs := sampleSpec()
@@ -277,8 +276,8 @@ func TestViewRelayAddressOracle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(b.CBOR, []byte{0x44, 0x04, 0x03, 0x02, 0x01}) {
-		t.Error("the builder does not write 1.2.3.4 as 04030201")
+	if !bytes.Contains(b.CBOR, []byte{0x44, 0x01, 0x02, 0x03, 0x04}) {
+		t.Error("the builder does not write 1.2.3.4 as 01020304")
 	}
 	v6, _ := hex.DecodeString("50b80d01200000000000000000" + "01000000")
 	if !bytes.Contains(b.CBOR, v6) {
