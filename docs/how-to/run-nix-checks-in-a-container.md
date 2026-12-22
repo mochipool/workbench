@@ -24,7 +24,7 @@ docker run --rm -v "$PWD":/src:ro -v workbench-nix-store:/nix docker.io/nixos/ni
   sh -c 'cp -r /src /work && nix --extra-experimental-features "nix-command flakes" build --accept-flake-config -L path:/work#checks.x86_64-linux.spo-tests'
 ```
 
-The checks are `spo-tests`, `spo-node-keys`, `spo-cross`, `spo-parity`, `spo-tagged-no-binary`, `spo-spec-coverage`, `spec-lint` and those of the workbench; `flake.nix` lists them under `checks`.
+The checks are `spo-tests`, `spo-cross`, `spo-parity`, `spo-tagged-no-binary`, `spo-spec-coverage`, `spec-lint` and those of the workbench; `flake.nix` lists them under `checks`.
 
 ## State
 

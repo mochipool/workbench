@@ -54,7 +54,7 @@ read from file descriptor N. --account and --index select the path.`,
 
 // drepDetails are the lines of the confirmation that name the DRep and what the
 // certificate carries, read from the workspace's public files.
-func (a *app) drepDetails(ctx context.Context, s *session, env *Env, f *govFlags, drep string) (details, notes []string) {
+func (a *app) drepDetails(ctx context.Context, s *session, env *Env, f *govFlags, drep string) (details []string) {
 	if id := readPublic(ctx, s.Store, ports.NamedRef{Name: drepStem(drep), Kind: ports.DRepID}); id != nil {
 		details = append(details, "DRep id       "+firstLineText(id))
 	}
@@ -70,11 +70,8 @@ func (a *app) drepDetails(ctx context.Context, s *session, env *Env, f *govFlags
 			hash = "(missing)"
 		}
 		details = append(details, "anchor url   "+f.anchorURL, "anchor hash  "+hash)
-		if env.AnchorVerifier == nil {
-			notes = append(notes, "the anchor document is not checked against CIP-119 (--anchor-unverified: no verifier in this build)")
-		}
 	}
-	return details, notes
+	return details
 }
 
 func firstLineText(b []byte) string {
@@ -94,11 +91,12 @@ dRepDeposit; an update pays none. The payment key and the DRep key sign.
 
 The anchor is optional. With --anchor-url the document is downloaded and hashed
 where this mode can (light), and its own hash replaces --anchor-hash; offline
-both flags are required together and the hash is recorded as given. The
-document would be checked against CIP-119; this build has no verifier, so a
-run with an anchor is refused unless you pass --anchor-unverified, which accepts
-that the document structure and author signatures were not verified; the summary
-says so. An update without an anchor of a DRep that has one on chain is refused
+both flags are required together, the hash is recorded as given and nobody has
+looked at the document, so --anchor-unverified is needed. The author signatures
+in a downloaded document (CIP-100) are checked and shown. A document without
+authors is fine (CIP-119 needs none); one with a signature that does not verify
+is refused unless you pass --anchor-unverified, and the summary then says why.
+An update without an anchor of a DRep that has one on chain is refused
 unless --allow-anchor-clear.
 
 The certificate is stored as <name>.drep-reg.cert only after the transaction
@@ -112,8 +110,8 @@ was sent or queued. Offline, the DRep must be in the transfer file
 				if err != nil {
 					return err
 				}
-				details, notes := a.drepDetails(ctx, s, env, &f, args[0])
-				uc := governance.RegisterDRep{Base: a.govBase(s, env, &f, govConfirmer{a: a, details: details, notes: notes}),
+				details := a.drepDetails(ctx, s, env, &f, args[0])
+				uc := governance.RegisterDRep{Base: a.govBase(s, env, &f, govConfirmer{a: a, details: details}),
 					Certs: env.Certs, DReps: env.DReps, Anchors: governance.AnchorSource{Fetcher: env.AnchorFetcher},
 					Verifier: env.AnchorVerifier, AnchorUnverifiedAcknowledged: f.anchorUnverified}
 				res, err := uc.Run(ctx, governance.RegisterDRepRequest{DRep: args[0], Payer: args[1], URL: f.anchorURL, Hash: f.anchorHash,
@@ -125,7 +123,7 @@ was sent or queued. Offline, the DRep must be in the transfer file
 				if res.Deposit > 0 {
 					kind = "DRep registration"
 				}
-				a.govReport(govOutcome{kind: kind, account: drepStem(args[0]), payer: payerStem(args[1]), res: res, details: details, notes: notes,
+				a.govReport(govOutcome{kind: kind, account: drepStem(args[0]), payer: payerStem(args[1]), res: res, details: details,
 					stored: []ports.NamedRef{{Name: drepStem(args[0]), Kind: ports.DRepRegCert}}}, &f, env, wo)
 				return nil
 			})
@@ -185,7 +183,7 @@ was sent or queued.`,
 func (a *app) drepStatusCommand() *cobra.Command {
 	var f govFlags
 	cmd := &cobra.Command{
-		Use:   "status <name|id> [--anchor-unverified]",
+		Use:   "status <name|id>",
 		Short: "What the chain says about a DRep: registered, expired or not registered",
 		Long: `Read the DRep state from the chain and print whether the DRep is registered,
 registered but expired, or not registered, with its deposit, anchor, expiry and
@@ -193,10 +191,11 @@ delegated stake and the source of each. <name|id> is a stored DRep, a DRep id
 (drep1..., CIP-105 or CIP-129, or drep_script1...) or 56 hex digits.
 
 When the DRep has an anchor and this mode downloads documents, the document is
-hashed and compared with the registered hash. It is not checked against
-CIP-119 (no verifier in this build), so the check is refused unless you pass
---anchor-unverified, which accepts that the document structure and author
-signatures were not verified.`,
+hashed and compared with the registered hash, and the author signatures in it
+(CIP-100) are checked. The output says which keys signed and which signatures
+verify; it is a display and refuses nothing. A DRep's document (CIP-119) needs no
+author: it is then shown as unsigned, and the DRep's key vouches for it by the
+registered hash.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			spec := envSpec{flags: &f.chain, config: true, needs: []Need{CapDReps}}
@@ -238,8 +237,8 @@ signatures were not verified.`,
 					case c.HashMatch:
 						fmt.Fprintf(w, "  anchor check  the document hashes to the registered hash\n")
 					}
-					if c.Unverified != "" {
-						fmt.Fprintf(w, "  NOT CHECKED   %s\n", shown(c.Unverified))
+					if rep.State.AnchorURL != "" {
+						printAnchor(w, "anchor doc    ", c.Lines())
 					}
 				}
 				return nil
@@ -247,5 +246,6 @@ signatures were not verified.`,
 		},
 	}
 	f.add(cmd, govOpts{unverified: true, chainOnly: true})
+	_ = cmd.Flags().MarkDeprecated("anchor-unverified", "the check of the anchor document is shown and refuses nothing")
 	return cmd
 }

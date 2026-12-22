@@ -80,6 +80,7 @@ type fakeCfg struct {
 	DeviceText  string `json:"deviceText"`
 	Action      string `json:"action"`
 	Misbehave   string `json:"misbehave"`
+	Expert      string `json:"expert,omitempty"`
 	Seed        string `json:"seed"`
 	Log         string `json:"log"`
 }
@@ -117,7 +118,7 @@ func (m mapFiles) HardwareSigningFile(_ context.Context, k custody.KeyRef) ([]by
 	name, _ := hwNames.Load(k)
 	b, ok := m[string(k.Role)+"/"+fmt.Sprint(name)]
 	if !ok {
-		return nil, fmt.Errorf("no signing file for %s", k)
+		return nil, fmt.Errorf("%w: no signing file for %s", ports.ErrNotFound, k)
 	}
 	return b, nil
 }
@@ -149,6 +150,7 @@ func newRig(t *testing.T, vendor, app string, mutate ...func(*fakeCfg, *hwcli.Co
 		Files:     r.files,
 		TxID:      bodyID,
 		PolicyID:  native.Ledger{}.PolicyID,
+		BodyKeys:  native.TxViewer{}.BodyKeys,
 		Network:   hwcli.Network{Magic: 2},
 		Timeout:   2 * time.Second,
 		Poll:      20 * time.Millisecond,

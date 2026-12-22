@@ -113,6 +113,9 @@ const (
 	CapVotingKeys  Cap = "voting-keygen"
 	CapSignatures  Cap = "registration-signing"
 	CapCalidusRead Cap = "calidus-registrations"
+	// CapCatalystStatus asks the Catalyst service for voting power (09a
+	// `query`); never in offline mode.
+	CapCatalystStatus Cap = "catalyst-status"
 	// CapVotingQR makes the QR code of a voting key (09a `qrcode`): a vault that
 	// builds the PIN-encrypted payload and a renderer.
 	CapVotingQR Cap = "voting-key-qr"
@@ -269,9 +272,9 @@ type Env struct {
 
 	// The governance ports (21a to 25b). Key generators, the deriver and the
 	// vote and action file builders are local. AnchorFetcher downloads anchor
-	// documents (not in offline mode); AnchorVerifier checks them as
-	// CIP-100/108/119 and is absent in every mode until an adapter exists:
-	// a command that would verify refuses without its policy flag.
+	// documents (not in offline mode); AnchorVerifier checks the
+	// author signatures in them and contacts nothing: a command that finds a
+	// document not verified refuses without its policy flag.
 	DRepKeys       ports.DRepKeyGenerator
 	ComColdKeys    ports.CommitteeColdKeyGenerator
 	ComHotKeys     ports.CommitteeHotKeyGenerator
@@ -345,7 +348,9 @@ type Env struct {
 	// or the network's public one). RegistrySigner is the vault signer that also
 	// signs registry entries; Signers hands it out for a vault-held policy key,
 	// and a hardware key has none. Logos reads the logo file a record names.
-	Registry       ports.TokenRegistryReader
+	Registry ports.TokenRegistryReader
+	// Catalyst reads the Catalyst service (light and online mode).
+	Catalyst       ports.CatalystReader
 	RegistrySigner ports.Signer
 	Logos          ports.LogoFileReader
 	// PoolInfos and PoolUpdates read the registration of a pool and its latest
@@ -617,6 +622,8 @@ func (e *Env) has(c Cap) bool {
 		v = e.Party
 	case CapTokenRegistry:
 		v = e.Registry
+	case CapCatalystStatus:
+		v = e.Catalyst
 	case CapRegistrySigning:
 		v = e.RegistrySigner
 	case CapLogoFiles:
@@ -798,7 +805,8 @@ type WireOptions struct {
 }
 
 // GenesisOverrides are the genesis files and the Byron epoch count in
-// effect: the flags, else the bundled files and the network's preset.
+// effect: the flags, else the bundled files and the network's preset. Without a
+// file the wiring uses the built-in values of Config.Network.
 type GenesisOverrides struct {
 	Shelley     string
 	Byron       string

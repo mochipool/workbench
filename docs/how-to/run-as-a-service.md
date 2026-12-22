@@ -60,7 +60,7 @@ The files are [`tools/systemd/spo-serve.service`](../../tools/systemd/spo-serve.
 
    Create or move the workspace as that account, so that `HOME` and the file owner are the service's: `sudo -u spo env HOME=/var/lib/spo spo -C /var/lib/spo ...`.
 
-2. Install the unit. A release binary also needs a [tool manifest](./install-spo.md#the-external-tools): uncomment `SPO_TOOLCHAIN` in the unit.
+2. Install the unit. A release binary needs nothing else, except for a workspace that a security key unlocks: that needs a [tool manifest](./install-spo.md#the-external-tools), so uncomment `SPO_TOOLCHAIN` in the unit.
 
    ```sh
    sudo install -m644 tools/systemd/spo-serve.service /etc/systemd/system/

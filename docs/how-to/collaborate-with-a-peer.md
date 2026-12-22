@@ -4,7 +4,7 @@ Work with another operator, each on your own computer: send messages, ask for a 
 
 New to this? Do [Your first collaboration](../tutorials/first-collaboration.md) once.
 
-> **Not confirmed between separate machines.** This is tested on one computer, with each operator in a process of its own and a relay beside them (issue #44). If two devices do not find each other, use the files of [the last section](#without-a-connection).
+> **Not confirmed between separate machines.** This is tested on one computer, with each operator in a process of its own, also behind simulated NAT routers ([what that covers](../development/real-service-tests.md#networks), issue #44). If two devices do not find each other, use the files of [the last section](#without-a-connection).
 
 ## Before you begin
 
@@ -121,6 +121,8 @@ A pool **cold key** never signs over a network. When it is on a computer without
 2. Online: descriptor, certificates and `spo pool register POOL PAYER --allow-pending --valid-for 5d`, then `spo party request queue POOL`. It says `by-file` for the cold key and queues nothing for it.
 3. Online: `spo pool witness export POOL POOL.node reg.witness`. Cold: `spo pool witness sign reg.witness --key POOL.node`; read the `!!` lines and compare the reward address with your own. Online: `spo pool witness import POOL reg.witness`.
 4. When the peer has answered too: `spo pool register POOL PAYER`.
+
+Or carry the request in `offlineTransfer.json` in step 3, with everything else that goes to the cold computer. Online: `spo offline new`, then `spo offline witness add POOL`. Cold: `spo offline witness list`, then `spo offline witness sign --key POOL.node`. Online again: `spo offline witness import`. The same commands carry the signatures of a transaction built with `--collect NAME`, for example a retirement or a vote.
 
 When all keys are on the cold computer, carry the transaction in `offlineTransfer.json` instead:
 

@@ -633,7 +633,7 @@ func TestTunnelImporterRuleBitesOnSyntheticPackages(t *testing.T) {
 		{ImportPath: module + "/internal/app/multisig", Imports: []string{"tailscale.com/types/key"}},
 		{ImportPath: module + "/internal/adapters/tailcatx", Imports: []string{"gvisor.dev/gvisor/pkg/tcpip"}},
 		{ImportPath: module + "/internal/adapters/tailcat/other", Imports: []string{"github.com/tailscale/tailcat"}},
-		{ImportPath: module + "/cmd/spo-node-keys", Imports: []string{"golang.zx2c4.com/wireguard/device"}},
+		{ImportPath: module + "/cmd/spo/nodekeys", Imports: []string{"golang.zx2c4.com/wireguard/device"}},
 		{ImportPath: module + "/cmd/spo", Imports: []string{"tailscale.com/types/key"}},
 		{ImportPath: module + "/cmd/spo", Imports: []string{"github.com/tailscale/tailcat"}},
 		{ImportPath: module + "/internal/adapters/x", Imports: []string{"github.com/tailscale/wireguard-go/device"}},

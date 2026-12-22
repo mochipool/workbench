@@ -202,7 +202,8 @@ func routeName(queued bool) string {
 // printStakeSummary writes what a stake operation does: the account, the
 // attachments, the money that moves, and what the facts rest on. It holds
 // names, addresses and amounts, and no key material.
-func printStakeSummary(w io.Writer, s ports.TxSummary) {
+func printStakeSummary(w io.Writer, s ports.TxSummary, claims ...*tokenClaims) {
+	tc := claimOf(claims)
 	title := s.Kind
 	if title != "" {
 		title = strings.ToUpper(title[:1]) + title[1:]
@@ -234,6 +235,7 @@ func printStakeSummary(w io.Writer, s ports.TxSummary) {
 	for _, at := range s.Attachments {
 		fmt.Fprintf(w, "  attaches     %s\n", shown(at))
 	}
+	printAnchor(w, "anchor doc   ", s.Anchor)
 	if s.Withdrawal > 0 {
 		fmt.Fprintf(w, "  withdrawal   %s\n", lovelaceText(s.Withdrawal))
 	}
@@ -246,6 +248,15 @@ func printStakeSummary(w io.Writer, s ports.TxSummary) {
 	if s.Inputs > 0 {
 		fmt.Fprintf(w, "  inputs       %d\n", s.Inputs)
 	}
+	for _, m := range s.Minted {
+		q, neg := magnitude(m.Quantity)
+		label, sign := "mints", "+"
+		if neg {
+			label, sign = "burns", "-"
+		}
+		fmt.Fprintf(w, "  %-12s %s%d %s\n", label, sign, q, assetText(m.Asset))
+		tc.under(w, "               ", m.Asset, q, neg)
+	}
 	for i, o := range s.Outputs {
 		label := "output"
 		if i == len(s.Outputs)-1 {
@@ -254,8 +265,10 @@ func printStakeSummary(w io.Writer, s ports.TxSummary) {
 		fmt.Fprintf(w, "  %-12s %s  %s\n", label, shownAny(o.Address), lovelaceText(o.Lovelace))
 		for _, as := range o.Assets {
 			fmt.Fprintf(w, "  %-12s   + %d %s\n", "", as.Quantity, assetText(as.Asset))
+			tc.under(w, "                   ", as.Asset, as.Quantity, false)
 		}
 	}
+	tc.printNote(w)
 	fmt.Fprintf(w, "  fee          %s\n", lovelaceText(s.Fee))
 	if s.TTL > 0 {
 		fmt.Fprintf(w, "  valid until  slot %d\n", s.TTL)

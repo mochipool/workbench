@@ -290,10 +290,10 @@ is the signing input of a wallet binding, is refused.`,
 // ---- catalyst ----------------------------------------------------------------------------
 
 func (a *app) catalystCommand() *cobra.Command {
-	c := &cobra.Command{Use: "catalyst", Short: "Project Catalyst voting keys and CIP-36 registration"}
+	c := &cobra.Command{Use: "catalyst", Short: "Project Catalyst voting keys, CIP-36 registration and voting power"}
 	key := &cobra.Command{Use: "key", Short: "Catalyst voting keys"}
 	key.AddCommand(a.catalystKeyNewCommand(), a.catalystKeyQRCommand())
-	c.AddCommand(key, a.catalystRegisterCommand())
+	c.AddCommand(key, a.catalystRegisterCommand(), a.catalystStatusCommand())
 	return c
 }
 

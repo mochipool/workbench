@@ -20,7 +20,10 @@ type TxSummary struct {
 	Inputs      int
 	Outputs     []txbuild.Output
 	Fee         chain.Lovelace
-	TTL         uint64
+	// Minted is what the transaction mints (negative: burns). A burned token
+	// is in no output, so the summary names it from here.
+	Minted []txbuild.MintEntry
+	TTL    uint64
 	// ValidUntil is when the TTL slot starts and ValidFor what is left of it, both
 	// zero when the use case does not say (SPO-Xparty-OUT-201).
 	ValidUntil time.Time
@@ -53,6 +56,10 @@ type TxSummary struct {
 	SingleSource bool
 	// Unchecked lists the chain checks that were not made, with the reason.
 	Unchecked []string
+	// Anchor says who signed the anchor document of the transaction: the result,
+	// each author's key and claimed name, and the parts no signature covers. The
+	// names are the document's own words.
+	Anchor []string
 	// Notes are statements the command makes about what the summary rests on
 	// (two sources that share a host and were declared independent).
 	Notes []string

@@ -53,7 +53,7 @@ func (a *app) useFactorsFor(path string) (bool, error) {
 		return false, fmt.Errorf("this workspace has the policy %s and no passphrase slot: nothing opens from a passphrase alone; use --unlock fido2", info.Policy)
 	}
 	if want && a.d.Factors == nil {
-		return false, errors.New("this workspace unlocks through a FIDO2 authenticator, and this binary has no FIDO2 factor source (the libfido2 tools fido2-token, fido2-cred and fido2-assert must be in the toolchain manifest): nothing was asked")
+		return false, errors.New("this workspace unlocks through a FIDO2 authenticator, and this binary has no FIDO2 factor source (the libfido2 tools fido2-token, fido2-cred and fido2-assert must be in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
 	}
 	return want, nil
 }
@@ -494,7 +494,7 @@ so this slot adds a way in, not strength. Remove it with workspace slot remove.`
 			case "passphrase":
 			case "fido2":
 				if a.d.Factors == nil {
-					return errors.New("--with fido2: this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest): nothing was asked")
+					return errors.New("--with fido2: this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
 				}
 			default:
 				return errors.New("--with is required: passphrase or fido2")
@@ -659,7 +659,7 @@ public key yet). Removing a slot is a rotation: spo workspace slot remove.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (err error) {
 			if a.d.Factors == nil {
-				return errors.New("this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest): nothing was asked")
+				return errors.New("this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
 			}
 			info := WorkspaceInfo{}
 			if a.d.Sealed.Describe != nil {
@@ -805,7 +805,7 @@ payment, stake and cold keys cannot be rotated without moving funds.`,
 				return err
 			}
 			if (policy != "standard" || info.Policy == "hardware") && a.d.Factors == nil {
-				return errors.New("this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest): nothing was asked")
+				return errors.New("this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
 			}
 			if info.Policy == "strict" && policy != "strict" {
 				return errors.New("a strict workspace has no recovery credential to authorise a weaker policy, and this tool does not loosen it: nothing was asked")
