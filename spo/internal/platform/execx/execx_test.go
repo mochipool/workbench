@@ -3,6 +3,7 @@ package execx
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -52,15 +53,48 @@ func TestSecretInReachesToolButNotArgvOrEnv(t *testing.T) {
 	}
 }
 
+// copyTool is a tool that reads the file named first and writes the file named
+// second, with open, read and write and nothing else: this test program
+// itself, in the mode TestMain has for it. It was cp; GNU cp on macOS refuses
+// a source under /dev/fd (it compares the name with what it opened), which is
+// no property of the tools spo runs.
+const copyWord = "copy-one-file-to-another"
+
+func copyTool(t *testing.T) string {
+	t.Helper()
+	p, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func copyArgs(from, to Arg) []Arg { return []Arg{Lit(copyWord), from, to} }
+
+func TestMain(m *testing.M) {
+	if len(os.Args) == 4 && os.Args[1] == copyWord {
+		data, err := os.ReadFile(os.Args[2])
+		if err == nil {
+			err = os.WriteFile(os.Args[3], data, 0o600)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
 // X2: a secret a tool writes is captured into guarded memory, with no file.
-func TestSecretOutWithCp(t *testing.T) {
+func TestSecretOutOfATool(t *testing.T) {
 	const key = "kes-signing-key-bytes"
 	in := secret.Take([]byte(key))
 	defer in.Destroy()
 	var out Captured
 	_, err := OS{}.Run(context.Background(), Cmd{
-		Path: tool(t, "cp"),
-		Args: []Arg{SecretIn(in), SecretOut(&out)},
+		Path: copyTool(t),
+		Args: copyArgs(SecretIn(in), SecretOut(&out)),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -191,7 +225,7 @@ func TestOutputIsBounded(t *testing.T) {
 	defer cancel()
 
 	var out Captured
-	_, err := OS{}.Run(ctx, Cmd{Path: tool(t, "cp"), Args: []Arg{Lit(big), SecretOutMax(&out, 4096)}})
+	_, err := OS{}.Run(ctx, Cmd{Path: copyTool(t), Args: copyArgs(Lit(big), SecretOutMax(&out, 4096))})
 	if !errors.Is(err, ErrOutputTooLarge) {
 		t.Fatalf("secret pipe: %v", err)
 	}
@@ -208,7 +242,7 @@ func TestOutputIsBounded(t *testing.T) {
 	var ok Captured
 	in := secret.Take([]byte("small"))
 	defer in.Destroy()
-	if _, err := (OS{}).Run(ctx, Cmd{Path: tool(t, "cp"), Args: []Arg{SecretIn(in), SecretOutMax(&ok, 4096)}, MaxOutput: 4096}); err != nil {
+	if _, err := (OS{}).Run(ctx, Cmd{Path: copyTool(t), Args: copyArgs(SecretIn(in), SecretOutMax(&ok, 4096)), MaxOutput: 4096}); err != nil {
 		t.Fatal(err)
 	}
 	ok.Buffer().Destroy()

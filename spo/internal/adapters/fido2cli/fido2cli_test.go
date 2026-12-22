@@ -67,7 +67,9 @@ func buildFake(t *testing.T) string {
 		fakeDir = dir
 	})
 	if fakeErr != nil {
-		t.Skipf("the stand-in cannot be built: %v", fakeErr)
+		// a failure, not a skip: without the stand-in nearly every test of
+		// this package would be skipped and the package would pass
+		t.Fatalf("the stand-in cannot be built: %v", fakeErr)
 	}
 	return fakeDir
 }

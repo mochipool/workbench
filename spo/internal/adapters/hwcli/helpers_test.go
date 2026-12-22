@@ -60,7 +60,7 @@ func buildFake(t *testing.T) string {
 		}
 	})
 	if fakeErr != nil {
-		t.Skipf("the fake cardano-hw-cli cannot be built: %v", fakeErr)
+		t.Fatalf("the fake cardano-hw-cli cannot be built (a failure, not a skip: the tests that need it would all pass unrun): %v", fakeErr)
 	}
 	return fakePath
 }

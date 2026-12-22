@@ -638,15 +638,3 @@ func assert(args []string) {
 		fmt.Fprintf(w, "%s\n", b64(res))
 	}
 }
-
-// sessionLeader reports whether this process leads its own session, which is
-// what a child started without a controlling terminal is (Linux: /proc).
-func sessionLeader() bool {
-	b, err := os.ReadFile("/proc/self/stat")
-	if err != nil {
-		return false
-	}
-	f := strings.Fields(string(b[strings.LastIndexByte(string(b), ')')+1:]))
-	// after the command name: state ppid pgrp session ...
-	return len(f) > 3 && f[3] == fmt.Sprint(os.Getpid())
-}

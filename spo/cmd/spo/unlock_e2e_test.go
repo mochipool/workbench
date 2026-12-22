@@ -55,7 +55,7 @@ func buildFakeFido(t *testing.T) string {
 		fidoDir = dir
 	})
 	if fidoErr != nil {
-		t.Skipf("the stand-in cannot be built: %v", fidoErr)
+		t.Fatalf("the stand-in cannot be built (a failure, not a skip: the tests that need it would all pass unrun): %v", fidoErr)
 	}
 	return fidoDir
 }
