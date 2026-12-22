@@ -264,13 +264,15 @@ These behaviours are dangerous or wrong. The Go implementation fixes them by def
 
 ## Wallet proof between peers (ADR 0016 decision 5, issue #45)
 
+The [security review of December 2026](./security-review-2026-12.md) covers this section, the Ogmios adapter and the S3 sink. It left no critical or major finding open; its open minor findings (R4, R7) wait for the owner's decision.
+
 The names `relaybind`, `relaywallet`, `relaypeer`, `relaybinding` and `relayself` in older entries are now `walletproof`, `proofkey`, `peerproof`, `proofsign` and `ownproof`.
 
 | Id | Severity | Concern | Done when |
 | --- | --- | --- | --- |
 | WP1 | closed | **A stale or copied wallet proof is accepted.** A binding alone is replayable within its dates by design. The fresh proof signs the verifier's nonce, both devices, the wallet and a window (SPO-Xwalletproof-OUT-101, SEC-101), and one challenge takes one answer (SPO-Xparty-INV-101). | Closed in process, with replay, cross-peer and cross-kind tests. |
 | WP2 | major | **Hardware signing of a proof has met only the stand-in.** `hwcli.ProofDevice` uses `message sign` with a payment or stake key on a Ledger or Keystone. Wrong output is refused by the strict self-check, so the risk is that it does not work, not that something wrong is sent. What a device displays is unknown. | Item 22 of the [device checklist](./hardware-device-checklist.md) is confirmed on both devices, or the row is removed. |
-| WP3 | major | **A cold key as a proof key (C-WK3), new paths.** The rule holds on the answering and on the asking side for every key that signs, script members included; on a device the derivation path must be a wallet's. A cold key held only elsewhere, unknown to both workspaces, cannot be recognised: the operator types the role before the text is printed. For a script, the printed text only warns. | Accepted residual. |
+| WP3 | major | **A cold key as a proof key (C-WK3), new paths.** The rule holds on the answering and on the asking side for every key that signs, script members included; on a device the derivation path must be a wallet's. Until 2026-12-22 `party cosign` and `party prove --key` checked only the role history before signing, not the known pool ids; closed as R1 of the [security review](./security-review-2026-12.md). A cold key held only elsewhere, unknown to both workspaces, cannot be recognised: the operator types the role before the text is printed. For a script, the printed text only warns. | Accepted residual. |
 | WP4 | minor | **The script of a shared wallet comes from the peer**, checked against its hash; it is not read from the chain. A peer that does not supply it is shown as "script, not identified". | A chain reader for scripts is added, or the limit is accepted. |
 | WP5 | minor | **The ADA Handle beside a peer is read by Koios and Ogmios requests that no live service has answered here for this use.** With two providers a disagreement is shown; with one, its name is. The provider learns the peer's address. | A handle is shown for a real address on preview or mainnet through each provider. |
 | WP6 | minor | **A peer of an earlier version refuses a challenge** as an unknown message type; the asker sees only that no answer comes. | Accepted: both sides update. |

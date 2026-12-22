@@ -15,6 +15,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/handles"
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
+	"github.com/mochipool/workbench/spo/internal/app/ownproof"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/cose"
 	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
@@ -239,6 +240,9 @@ func (a *app) prove(ctx context.Context, r *partyRun, name string, f *proveFlags
 		if err != nil {
 			return err
 		}
+		if err := r.refusePoolID(ctx, k); err != nil {
+			return err
+		}
 		if !ans.IsScript {
 			ans.Wallet = k.KeyHash()
 			if ans.Claim, err = r.keyClaim(ctx, k); err != nil {
@@ -306,6 +310,46 @@ func (r *partyRun) keyClaim(ctx context.Context, k proofkey.WalletKey) (party.Ke
 		return party.ClaimHardware, nil
 	}
 	return party.ClaimSoftware, nil
+}
+
+// refusePoolID refuses a key whose hash is a pool id this workspace knows, before
+// it signs anything: the role history alone does not show a cold key that was
+// imported under another name when its pool is kept here only by its id.
+//
+// spec: SPO-Xwalletproof-SEC-075
+func (r *partyRun) refusePoolID(ctx context.Context, k proofkey.WalletKey) error {
+	ids, err := r.knownPoolIDs(ctx)
+	if err != nil {
+		return err
+	}
+	if ids[[28]byte(k.KeyHash())] {
+		return bindErr(fmt.Errorf("%w: nothing was signed", ownproof.ErrPoolID))
+	}
+	return nil
+}
+
+// whoIs says who the device of a fingerprint is to this workspace.
+func (r *partyRun) whoIs(ctx context.Context, fp party.Fingerprint) (string, error) {
+	l, err := r.kit().Kit.Local(ctx)
+	if err != nil {
+		return "", partyIdentityErr(err)
+	}
+	own := l.Identity().Fingerprint()
+	l.Destroy()
+	if fp == own {
+		return "this device", nil
+	}
+	who := "not a party you enrolled"
+	err = r.s.Store.View(ctx, func(rd ports.NamedReader) error {
+		ps, err := r.kit().Registry.List(rd)
+		for _, p := range ps {
+			if p.Fingerprint == fp {
+				who = fmt.Sprintf("your party %s (%s)", p.Name, p.State)
+			}
+		}
+		return err
+	})
+	return who, err
 }
 
 func proveErr(err error) error {
@@ -421,6 +465,9 @@ member who asked.`,
 				if err != nil {
 					return err
 				}
+				if err := r.refusePoolID(ctx, k); err != nil {
+					return err
+				}
 				member := false
 				for _, m := range ns.Keys() {
 					member = member || walletproof.KeyHash(m) == k.KeyHash()
@@ -431,6 +478,15 @@ member who asked.`,
 				w := a.d.Out
 				fmt.Fprintf(w, "This says that the %s belongs to a device that is not necessarily yours.\n", credentialText(s.Wallet))
 				printStatementParts(w, s)
+				device, err := r.whoIs(ctx, s.Challenge.Device)
+				if err != nil {
+					return err
+				}
+				verifier, err := r.whoIs(ctx, s.Challenge.Verifier)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(w, "  The device is %s; the one that asked is %s.\n", device, verifier)
 				ok, err := a.askYes(ctx, "Is that the device of the member who asked you, and do you sign?")
 				if err != nil {
 					return err

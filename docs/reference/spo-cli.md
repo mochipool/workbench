@@ -1101,7 +1101,7 @@ A key on a Trezor cannot sign a wallet proof: use `--print` and `--import`. Sign
 | `party prove NAME --key K [--role payment\|stake] [--address ADDR]` | Answers with a key of this workspace, in the vault or on a Ledger or Keystone. `--address` also shows the peer an address of the wallet (bech32), which a handle lookup needs. You see what the peer will see first. |
 | `party prove NAME --print --wallet HEX`, then `party prove NAME --import --sign1 HEX --cose-key HEX [--wallet-kind software\|hardware]` | For an external wallet: prints the text for CIP-30 `signData` (not hashed) and takes the answer. The kind is shown to the peer as your word. |
 | `party prove NAME --script FILE [--key K]... [--import --sign1 HEX --cose-key HEX]...` | For a shared wallet: `FILE` is the native script (JSON) or a Plutus script file. Give the signatures of as many members as the script needs. `--script FILE --print` prints the text for the other members. An answer that does not prove the wallet asks before it is sent (`--yes` answers). |
-| `party cosign PAYLOAD --script FILE --key K [--role payment\|stake]` | Another member of the shared wallet signs that text on their own machine, for their own copy of the script, after a typed yes, and hands back the two hex values. |
+| `party cosign PAYLOAD --script FILE --key K [--role payment\|stake]` | Another member of the shared wallet signs that text on their own machine, for their own copy of the script, after a typed yes, and hands back the two hex values. The question names both devices: this one, an enrolled party, or none you enrolled. |
 
 What `party show NAME` and `party list` say of the wallet:
 
