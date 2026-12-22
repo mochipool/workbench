@@ -399,7 +399,8 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 					r.Status, r.Err = SlotRefused, err
 					break
 				}
-				cs.Slots[i] = slotState{LastRequest: hexMsg(mid), RequestedAt: now.Unix(), Expires: expires.Unix(), To: hexFP(p.Fingerprint), WithdrawnFrom: ss.WithdrawnFrom}
+				cs.Slots[i] = slotState{LastRequest: hexMsg(mid), RequestedAt: now.Unix(), Expires: expires.Unix(), To: hexFP(p.Fingerprint),
+					WithdrawnFrom: slices.DeleteFunc(slices.Clone(ss.WithdrawnFrom), func(to string) bool { return to == hexFP(p.Fingerprint) })} // asked again
 				items = append(items, OutItem{ID: hexMsg(mid), To: hexFP(p.Fingerprint), Type: string(party.TypeSigningRequest),
 					Collection: hexColl(id), Slot: i, Expires: expires.Unix(), TTL: l.coll.TTL, Envelope: env, ColdKey: coldSlots[s.Name]})
 				ev := eventOf(now, "request-sealed", hexColl(id), i, l.coll.Body.ID)

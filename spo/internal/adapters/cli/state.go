@@ -166,7 +166,7 @@ var stateAccessTable = func() map[string]string {
 		StateRefused: {"init", "store restore", "store convert", "workspace migrate"},
 		StateWrites: {
 			"action create", "action submit",
-			"session", "serve", "message", "inbox read", "inbox delete", "inbox import", "outbox", "outbox list", "outbox retry", "outbox export",
+			"session", "serve", "message", "inbox read", "inbox delete", "inbox import", "outbox", "outbox list", "outbox retry", "outbox remove", "outbox export",
 			"party hold allow", "party hold deny", "party hold offer", "party hold withdraw",
 			"party proof send", "party proof ask", "party proof accept", "party proof reject", "party proof revoke",
 			"asset burn", "asset meta check", "asset meta generate", "asset mint", "asset settle",

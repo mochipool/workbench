@@ -99,6 +99,7 @@ type Out struct {
 	// Status is the sentence of `spo outbox`, word for word.
 	Status string
 	Retry  *Command
+	Remove *Command
 }
 
 // View is the state of the open workspace.

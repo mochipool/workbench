@@ -102,7 +102,7 @@ Everything also travels as files, which is the only way for an air-gapped machin
 1. `spo outbox export DIR` writes what waits. Carry the files.
 2. The other side: `spo inbox import DIR`, and `spo outbox export` for the answer.
 
-If a file was lost, `spo outbox retry ID` makes the item wait again.
+If a file was lost, `spo outbox retry ID` makes the item wait again. To stop something that still waits: `spo outbox remove ID`. It says whether the peer may have it already.
 
 A pool **cold key** never signs over a network. When it is on a computer without one **and a co-owner is a peer**, the online computer builds the registration, asks the peer over a session, and asks the cold key by file:
 

@@ -163,8 +163,6 @@ func TestAllMessageTypesRoundTrip(t *testing.T) {
 		party.CollectionClosed{Collection: party.CollectionID{1}, Outcome: party.OutcomeDiscarded},
 		party.CollectionClosed{Collection: party.CollectionID{1}, Outcome: party.OutcomeWithdrawn, Request: party.MessageID{5}},
 		party.Invite{Address: "tcAbC", Node: party.NodeKey{3}},
-		party.Bundle{Snapshot: []byte{1}, Transactions: [][]byte{{2}}, Attachments: []party.Attachment{{Name: "x.json", Data: []byte{3}}}},
-		party.Bundle{},
 		party.ProofChallenge{Nonce: [32]byte{1}, From: 10, Until: 3610},
 		party.ProofAnswer{Nonce: [32]byte{1}, Wallet: [28]byte{2}, Claim: party.ClaimHardware, Signatures: []party.ProofSignature{{Statement: []byte{1}, Key: []byte{2}}}},
 		party.ProofAnswer{Nonce: [32]byte{1}, IsScript: true, Wallet: [28]byte{2}, Address: make([]byte, 29), Script: []byte{0x82, 0, 0},
@@ -324,12 +322,13 @@ func TestAuditSender(t *testing.T) {
 // spec: SPO-Xparty-INV-008
 func TestSizeLimit(t *testing.T) {
 	a, b := newID(t, 1, "a"), newID(t, 2, "b")
-	big := party.Bundle{Snapshot: make([]byte, party.MaxEnvelopeBytes)}
+	big, ok := sampleRequest(), sampleRequest()
+	big.TxBody = make([]byte, party.MaxEnvelopeBytes)
 	if _, _, err := Seal(a, b.Identity(), big, t0, t0.Add(time.Hour), det(1)); err == nil {
-		t.Fatal("sealed an oversize bundle")
+		t.Fatal("sealed an oversize body")
 	}
 	// Just under the limit works end to end.
-	ok := party.Bundle{Snapshot: make([]byte, party.MaxEnvelopeBytes-4096)}
+	ok.TxBody = make([]byte, party.MaxEnvelopeBytes-4096)
 	env, _, err := Seal(a, b.Identity(), ok, t0, t0.Add(time.Hour), det(1))
 	if err != nil {
 		t.Fatal(err)

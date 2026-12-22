@@ -365,6 +365,13 @@ func (o Outbox) Deliver(ctx context.Context, id string, send func(ctx context.Co
 		return serr
 	}
 	now := o.Clock.Now()
+	var local ports.LocalIdentity
+	if serr == nil && party.Type(due[i].Type) == party.TypeSigningRequest {
+		if local, err = o.Kit.Local(context.WithoutCancel(ctx)); err != nil {
+			return err
+		}
+		defer local.Destroy()
+	}
 	// The outcome is recorded even when the session is ending: what was
 	// acknowledged must not be shown as waiting.
 	err = o.Store.Update(context.WithoutCancel(ctx), func(w ports.NamedWriter) error {
@@ -383,6 +390,7 @@ func (o Outbox) Deliver(ctx context.Context, id string, send func(ctx context.Co
 			return writeJSON(w, outboxRef, all)
 		}
 		it.Sent, it.Delivered, it.Expired, it.Refused, it.AckedAt = true, true, false, nil, now.Unix()
+		done := *it
 		ev := eventOf(now, "outbox-item-delivered", it.Collection, it.Slot, [32]byte{})
 		ev.Peer, ev.Detail = it.To, it.Type+" "+it.ID
 		if err := appendEvent(w, ev); err != nil {
@@ -391,7 +399,10 @@ func (o Outbox) Deliver(ctx context.Context, id string, send func(ctx context.Co
 		if all, err = tidy(w, all, now); err != nil {
 			return err
 		}
-		return writeJSON(w, outboxRef, all)
+		if err := writeJSON(w, outboxRef, all); err != nil {
+			return err
+		}
+		return o.withdrawnOnTheWay(w, local, done, now)
 	})
 	return errors.Join(serr, err)
 }
@@ -407,17 +418,9 @@ func (o Outbox) Again(ctx context.Context, prefix string) (OutItem, error) {
 		if err != nil {
 			return err
 		}
-		at := -1
-		for i, it := range all {
-			if len(prefix) >= 4 && strings.HasPrefix(it.ID, prefix) {
-				if at >= 0 {
-					return appmail.ErrAmbiguous
-				}
-				at = i
-			}
-		}
-		if at < 0 {
-			return errors.New("no item of the outbox has that id")
+		at, err := findItem(all, prefix)
+		if err != nil {
+			return err
 		}
 		it := &all[at]
 		switch s := it.State(now); {

@@ -372,7 +372,8 @@ what this device knows of it:
   delivered   the peer's device acknowledged it (it does not say that anyone read it)
   declined    the peer's operator, or a check on their device, answered no
   written     it went into a file; whether it arrived is not known here
-  withdrawn   what it was about ended before it was delivered
+  withdrawn   what it was about ended before it was delivered, or you took it out
+              (spo outbox remove ID)
   expired     its time ran out; it is not sent any more
 
 A session (spo session, spo serve) delivers what waits when the peer is online.
@@ -385,7 +386,7 @@ stays listed for 30 days.`
 func (a *app) outboxCommand() *cobra.Command {
 	var waiting bool
 	c := &cobra.Command{Use: "outbox", Short: "What you sent your peers, and whether they have it", Long: outboxLong, Args: cobra.NoArgs, RunE: a.outboxList(&waiting)}
-	c.AddCommand(a.outboxListCommand("list"), a.outboxRetryCommand(), a.outboxExportCommand())
+	c.AddCommand(a.outboxListCommand("list"), a.outboxRetryCommand(), a.outboxRemoveCommand(), a.outboxExportCommand())
 	return c
 }
 
@@ -543,6 +544,80 @@ Without ID, offer again at the next send everything that a transport refused.`,
 			})
 		},
 	}
+}
+
+// outboxRemoveCommand is spo outbox remove.
+//
+// spec: SPO-Xmail-IF-050
+func (a *app) outboxRemoveCommand() *cobra.Command {
+	var yes bool
+	cmd := &cobra.Command{
+		Use:   "remove ID [--yes]",
+		Short: "Take something out of the outbox, so that it is not sent",
+		Long: `Take the item ID (what spo outbox shows) out. The command says what the peer may
+have already, and asks first.
+
+  something that waits    is not sent any more. It stays listed as withdrawn.
+  a signing request       ends for the signer too: if a copy may have left, a notice
+                          takes it back. An answer that still comes has no effect.
+                          You can ask again with spo party request queue.
+  an answer of yours      only while it has not left this device. The request then
+                          waits for your decision again (spo party approve, refuse).
+  something that is done  only its line goes.
+
+A notice that a request ended, the announcement of a new identity, and what this
+program sends by itself for a holder stay. What has left this device, in a file or
+to a holder, cannot be called back.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error {
+				it, err := r.node().CheckRemove(ctx, idArg(args[0]))
+				if err != nil {
+					return err
+				}
+				names, err := r.peerNames(ctx)
+				if err != nil {
+					return err
+				}
+				routes, err := r.routes(ctx)
+				if err != nil {
+					return err
+				}
+				w, name := a.d.Out, peerName(names, fpHex(it.To))
+				fmt.Fprintf(w, "%.8s  %s for %s\n    %s\n", it.ID, itemTypeText(it), name, itemStatus(it, names, routes, r.env.Clock.Now()))
+				if it.MayHaveLeft() {
+					fmt.Fprintf(w, "    %s may have it already: that cannot be undone.\n", name)
+				}
+				ok, err := a.confirm(ctx, "Take it out of the outbox?", yes)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return errors.New("nothing was changed")
+				}
+				res, err := r.node().Remove(ctx, it.ID)
+				if err != nil {
+					return err
+				}
+				switch {
+				case res.Forgotten:
+					fmt.Fprintln(w, "Its line is gone. Nothing of it was to be sent any more.")
+				case res.Told:
+					fmt.Fprintf(w, "Withdrawn. %s may have the request, so a notice that takes it back waits in the outbox.\n", name)
+				case res.Undecided:
+					fmt.Fprintln(w, "Withdrawn. The request waits for your decision again: spo party requests")
+				default:
+					fmt.Fprintln(w, "Withdrawn: it is not sent any more.")
+				}
+				if !res.Forgotten && !res.Item.MayHaveLeft() {
+					fmt.Fprintf(w, "If a session was sending it at this moment, %s has it all the same: spo outbox then says delivered.\n", name)
+				}
+				return nil
+			})
+		},
+	}
+	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask")
+	return cmd
 }
 
 // ---- message -----------------------------------------------------------------

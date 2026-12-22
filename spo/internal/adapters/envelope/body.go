@@ -60,19 +60,6 @@ type helloWire struct {
 	_ struct{} `cbor:",toarray"`
 }
 
-type attachmentWire struct {
-	_    struct{} `cbor:",toarray"`
-	Name string
-	Data []byte
-}
-
-type bundleWire struct {
-	_            struct{} `cbor:",toarray"`
-	Snapshot     []byte
-	Transactions [][]byte
-	Attachments  []attachmentWire
-}
-
 type proofChallengeWire struct {
 	_     struct{} `cbor:",toarray"`
 	Nonce []byte
@@ -243,12 +230,6 @@ func encodeBody(b party.Body) ([]byte, error) {
 		return marshal(holdHandoverWire{From: m.From[:], Envelope: m.Envelope})
 	case party.HoldReceipt:
 		return marshal(holdReceiptWire{Message: m.Message[:]})
-	case party.Bundle:
-		w := bundleWire{Snapshot: m.Snapshot, Transactions: m.Transactions}
-		for _, a := range m.Attachments {
-			w.Attachments = append(w.Attachments, attachmentWire{Name: a.Name, Data: a.Data})
-		}
-		return marshal(w)
 	}
 	return nil, fmt.Errorf("%w: unsupported body type %T", ErrMalformed, b)
 }
@@ -468,16 +449,6 @@ func decodeBody(t party.Type, raw []byte) (party.Body, error) {
 		var m party.HoldReceipt
 		if err = fixed(m.Message[:], w.Message); err != nil {
 			return nil, err
-		}
-		body = m
-	case party.TypeBundle:
-		var w bundleWire
-		if err = unmarshal(raw, &w); err != nil {
-			return nil, err
-		}
-		m := party.Bundle{Snapshot: w.Snapshot, Transactions: w.Transactions}
-		for _, a := range w.Attachments {
-			m.Attachments = append(m.Attachments, party.Attachment{Name: a.Name, Data: a.Data})
 		}
 		body = m
 	default:

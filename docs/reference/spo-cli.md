@@ -1135,6 +1135,7 @@ Two devices that enrolled each other and exchanged link cards talk directly, wit
 | `inbox import FILE\|DIR... [--as coordinator\|signer]` | Reads envelopes from files. |
 | `outbox`, `outbox list [--waiting]` | Every item you sent with its status, and the remaining time of what waits. Done items stay listed for 30 days. |
 | `outbox retry [ID]` | With `ID`: an item that was written to a file, or sent without an acknowledgement, waits again. Without: offers again what a transport refused. |
+| `outbox remove ID [--yes]` | Takes an item out, after it says what the peer may have already. What waits is not sent any more; a signing request ends for the signer too, with a notice if it may have arrived; an answer of yours can be taken back only before it leaves, and its request waits for you again. A done item only loses its line. Notices that a request ended and identity announcements stay. |
 | `outbox export DIR [--yes] [--resend-rotation]` | Writes what waits as files. |
 
 `session` and `serve` need an identity with a tailcat node key and are not available in offline mode. One of them runs per workspace. Every other command works beside it, and what it queues goes out within seconds. With a workspace in a bucket that holds for every computer, and one session runs over all of them. A peer that sends more than its share (256 envelopes at once, 32 that change nothing) is declined for a while; its device keeps them, and the session says so once.

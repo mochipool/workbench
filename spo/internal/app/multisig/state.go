@@ -178,7 +178,11 @@ type OutItem struct {
 	Tries     int   `json:"tries,omitempty"`
 	// WithdrawnAt: the collection it belongs to was closed first. DeclinedAt: the
 	// answer was a refusal, with its reason. Expired: its time ran out first.
+	// ByOperator: the operator took it out (Node.Remove); LeftBefore: a copy may have
+	// been outside this device by then.
 	WithdrawnAt   int64  `json:"withdrawnAt,omitempty"`
+	ByOperator    bool   `json:"byOperator,omitempty"`
+	LeftBefore    bool   `json:"leftBefore,omitempty"`
 	DeclinedAt    int64  `json:"declinedAt,omitempty"`
 	DeclineReason string `json:"declineReason,omitempty"`
 	Expired       bool   `json:"expired,omitempty"`
@@ -224,7 +228,7 @@ func (o OutItem) Mail(now time.Time) mail.Item {
 		}
 		return time.Unix(sec, 0).UTC()
 	}
-	i := mail.Item{State: o.State(now), Expires: at(o.Expires), FileOnly: o.ColdKey, Rotation: o.Rotation, LastTry: at(o.LastTry), Reason: o.DeclineReason, UncheckedAt: at(o.UncheckedAt), HeldAt: at(o.heldAt(now))}
+	i := mail.Item{State: o.State(now), Expires: at(o.Expires), FileOnly: o.ColdKey, Rotation: o.Rotation, LastTry: at(o.LastTry), Reason: o.DeclineReason, UncheckedAt: at(o.UncheckedAt), HeldAt: at(o.heldAt(now)), ByYou: o.ByOperator, MayHave: o.LeftBefore}
 	if o.Refused != nil {
 		i.Refused = o.Refused.Reason
 	}
@@ -264,7 +268,7 @@ func (o OutItem) waiting(now time.Time) bool {
 func (o *OutItem) reset() {
 	o.Sent, o.Delivered = false, false
 	o.SentAt, o.WrittenAt, o.AckedAt, o.WithdrawnAt, o.LastTry, o.Tries = 0, 0, 0, 0, 0, 0
-	o.Holders = nil
+	o.Holders, o.ByOperator, o.LeftBefore = nil, false, false
 }
 
 // tidy marks what ran out as expired, with an event for each, and bounds what is

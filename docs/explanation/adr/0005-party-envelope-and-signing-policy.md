@@ -80,6 +80,8 @@ The refusal is enforced twice: the coordinator does not send a cold-key request 
 
 ### The air-gap bundle
 
+*(Withdrawn 2026-12-22 by [ADR 0016](./0016-one-binary-peer-mail.md): the envelope type was never used and is removed. The rules for the transfer file stay.)*
+
 The Go bundle between an operator's own online and offline machines is an envelope too, so both machines are enrolled with each other. The upstream `offlineTransfer.json` format is still read and written for compatibility. Importing one never writes outside the bundle's own directory (SPO-Ptransfer-SEC-001), and what was imported from an unauthenticated file is marked as such in the audit log.
 
 ### Two message kinds that cause no signature: `Rotation` and `CollectionClosed`

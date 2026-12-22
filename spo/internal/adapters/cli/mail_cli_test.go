@@ -420,6 +420,22 @@ func TestProofAskedForBeforeItEnds(t *testing.T) {
 	}
 }
 
+// spo outbox remove shows the item, asks, and leaves the line that says so.
+//
+// spec: SPO-Xmail-IF-050, SPO-Xmail-OUT-013
+func TestOutboxRemove(t *testing.T) {
+	p := newProofPair(t)
+	p.fa.must(p.fa.term(), "message", "bob", "never mind")
+	id := regexp.MustCompile(`(?m)^([0-9a-f]{8})  `).FindStringSubmatch(p.fa.must(p.fa.term(), "outbox"))[1]
+	if _, err := p.fa.run(p.fa.term("n"), "outbox", "remove", id); err == nil {
+		t.Error("taken out without a yes")
+	}
+	wantText(t, "remove", p.fa.must(p.fa.term("y"), "outbox", "remove", id), "message for bob", "waiting: ", "Withdrawn: it is not sent any more.")
+	wantText(t, "list", p.fa.must(p.fa.term(), "outbox"), "withdrawn by you at ", "it was not sent to bob")
+	wantText(t, "again", p.fa.must(p.fa.term(), "outbox", "remove", id, "--yes"), "Its line is gone.")
+	wantText(t, "empty", p.fa.must(p.fa.term(), "outbox"), "The outbox is empty.")
+}
+
 // The external wallet's way to revoke, and the refusals before anything is signed.
 //
 // spec: SPO-Xmail-IF-011

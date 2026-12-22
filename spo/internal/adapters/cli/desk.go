@@ -347,7 +347,7 @@ func (r *partyRun) deskOutbox(ctx context.Context, names map[party.Fingerprint]s
 	var waiting, done []uidesk.Out
 	for _, it := range items {
 		x := uidesk.Out{ID: it.ID, Peer: peerName(names, fpHex(it.To)), What: itemTypeText(it),
-			Waiting: !it.State(now).Done(), Status: offlineStatus(itemStatus(it, names, routes, now), peerName(names, fpHex(it.To)), hints[fpHex(it.To)]), Retry: command([]string{"outbox", "retry"}, it.ID)}
+			Waiting: !it.State(now).Done(), Status: offlineStatus(itemStatus(it, names, routes, now), peerName(names, fpHex(it.To)), hints[fpHex(it.To)]), Retry: command([]string{"outbox", "retry"}, it.ID), Remove: command([]string{"outbox", "remove"}, it.ID)}
 		if it.QueuedAt != 0 {
 			x.At = time.Unix(it.QueuedAt, 0)
 		}

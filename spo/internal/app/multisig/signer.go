@@ -1192,7 +1192,7 @@ func (e ClosedError) Error() string {
 		return "the identity that sent this request, or this machine's own, was replaced by a rotation after the request was made: it is closed and nothing was signed. If the signature is still wanted it must be requested again"
 	}
 	if e.Outcome == string(party.OutcomeWithdrawn) {
-		return "the coordinator withdrew this request, because somebody else is asked for the signature: it is closed and nothing was signed"
+		return "the coordinator withdrew this request (somebody else is asked, or nobody for now): it is closed and nothing was signed"
 	}
 	return fmt.Sprintf("the coordinator closed this collection (%s): the request is closed and nothing was signed. If the coordinator still wants your signature it must ask again", e.Outcome)
 }
