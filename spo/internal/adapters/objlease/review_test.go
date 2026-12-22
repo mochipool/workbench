@@ -736,19 +736,19 @@ func TestARenewalOfUnknownOutcomeIsResentWithTheSameBytes(t *testing.T) {
 }
 
 // Peek names the holder and its device without writing, an absent object is
-// said to be absent, and Holder is what the record in the store names.
+// said to be absent, and Writer is what the record in the store names.
 //
 // spec: SPO-Xobjstore-IF-107
 func TestPeekNamesTheHolder(t *testing.T) {
 	e := newInitEnv(t, false)
 	a, _ := e.lease(func(c *Config) { c.Device = "office-laptop" })
-	if id, gen := a.Holder(); id == "" || gen != 0 {
+	if id, gen := a.Writer(); id == "" || gen != 0 {
 		t.Fatalf("before the take: %q %d", id, gen)
 	}
 	acquire(t, a)
 	c, pid := e.client("")
 	r, found, err := Peek(ctxT(t, 5*time.Second), c, leaseKey, wsID)
-	id, gen := a.Holder()
+	id, gen := a.Writer()
 	if err != nil || !found || r.Device != "office-laptop" || r.State != StateHeld || r.Holder != id || r.Generation != gen || gen == 0 {
 		t.Fatalf("%+v %v %v; the holder is %s generation %d", r, found, err, id, gen)
 	}

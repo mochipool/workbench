@@ -1044,9 +1044,9 @@ func Init(ctx context.Context, store Store, key, workspace string) error {
 	return nil
 }
 
-// Holder is this process's holder id and the generation of its last confirmed
+// Writer is this process's holder id and the generation of its last confirmed
 // write (0 before the take): what a state write of this holder is bound to.
-func (l *Lease) Holder() (id string, generation uint64) {
+func (l *Lease) Writer() (id string, generation uint64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.holder, l.rec.Generation
