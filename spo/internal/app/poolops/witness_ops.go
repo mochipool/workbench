@@ -198,11 +198,26 @@ func (uc SignWitnessFile) Run(ctx context.Context, req SignRequest) (SignResult,
 	if u := view.Undisplayable(); len(u) > 0 {
 		return SignResult{}, fmt.Errorf("%w: %s", ErrBodyNotDisplayable, strings.Join(u, "; "))
 	}
+	// The metadata is not signed itself: the body names it by its hash. What is shown
+	// must be what is named, as for a request over the network.
+	raw, err := uc.Viewer.AuxOf(cbor)
+	if err == nil {
+		err = party.CheckAuxData(view, raw)
+	}
+	var aux *party.AuxView
+	if err == nil && len(raw) > 0 {
+		var a party.AuxView
+		a, err = uc.Viewer.ViewAux(raw)
+		aux = &a
+	}
+	if err != nil {
+		return SignResult{}, fmt.Errorf("%w: its metadata: %w", ErrBodyNotDisplayable, err)
+	}
 	res.View = view
 	if uc.Approver == nil {
 		return SignResult{}, ErrNoApprover
 	}
-	ok, err = uc.Approver.ApproveSigning(ctx, ports.SigningAsk{Slot: tf.SigningName, Role: role, Key: keyHash, View: view})
+	ok, err = uc.Approver.ApproveSigning(ctx, ports.SigningAsk{Slot: tf.SigningName, Role: role, Key: keyHash, View: view, Aux: aux})
 	if err != nil {
 		return SignResult{}, err
 	}

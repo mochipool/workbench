@@ -3,6 +3,7 @@ package poolops
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"strings"
@@ -115,4 +116,37 @@ func TestImportColdKeyRefusals(t *testing.T) {
 		}
 	}
 	r.nothingChanged(before, "a refused import")
+}
+
+// The metadata in a witness file is shown to the signer, and a file whose metadata is
+// not what the body names, or cannot be read, is refused before anything is asked: a
+// request that comes over the network is treated the same way.
+//
+// spec: SPO-05d-SEC-002, SPO-Xparty-SEC-201
+func TestTheMetadataOfAWitnessFileIsShown(t *testing.T) {
+	r := ready(t)
+	r.setOwnerWitness("external")
+	res, err := r.register(false, func(uc *RegisterPool) { uc.AllowPending = true }).Run(ctx, RegisterRequest{Pool: "mypool", Payer: "pay", Message: []string{"for the new pool"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tf := r.transferFile(res.TransferFiles[0])
+	appr := &askRecorder{}
+	sign, _ := r.witnessSigner(true)
+	sign.Approver = appr
+	other := tf
+	other.TxBody = []byte(strings.Replace(string(tf.TxBody), hex.EncodeToString([]byte("for the new pool")), hex.EncodeToString([]byte("for the old pool")), 1))
+	if bytes.Equal(other.TxBody, tf.TxBody) {
+		t.Fatal("the message is not in the file")
+	}
+	if _, err := sign.Run(ctx, SignRequest{File: other.Render(), Key: "bob"}); !errors.Is(err, ErrBodyNotDisplayable) || len(appr.asks) != 0 {
+		t.Errorf("metadata that the body does not name: %v, asked %d times", err, len(appr.asks))
+	}
+	appr.asks = nil
+	if _, err := sign.Run(ctx, SignRequest{File: tf.Render(), Key: "bob"}); err != nil {
+		t.Fatal(err)
+	}
+	if a := appr.asks[0].Aux; a == nil || len(a.Labels) != 1 || a.Labels[0].Label != 674 {
+		t.Errorf("the signer was shown the metadata %+v", a)
+	}
 }

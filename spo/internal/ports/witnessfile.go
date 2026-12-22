@@ -24,4 +24,6 @@ type SigningAsk struct {
 	Role custody.Role
 	Key  [28]byte
 	View party.TxView
+	// Aux is the transaction's metadata, whose hash the body names; nil without any.
+	Aux *party.AuxView
 }
