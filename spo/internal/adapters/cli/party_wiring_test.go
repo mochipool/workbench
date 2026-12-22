@@ -365,20 +365,21 @@ func (c *fakeClient) counts() (attempts, connects int) {
 // A network scene: the coordinator (the command tree runs on its machine) and
 // bob, both with tailcat node keys that are published in their identities.
 type netScene struct {
-	t       *testing.T
-	clock   *partyrig.Clock
-	ch      *partyrig.Chain
-	C, B    *partyrig.Workspace
-	cNode   party.NodeKey
-	bNode   party.NodeKey
-	coord   *pfix
-	bob     *pfix
-	smu     sync.Mutex
-	server  *fakeServer
-	client  *fakeClient
-	bech    string
-	hash    [28]byte
-	request func() []byte
+	badRelay error // what CheckAddress of bob's link says
+	t        *testing.T
+	clock    *partyrig.Clock
+	ch       *partyrig.Chain
+	C, B     *partyrig.Workspace
+	cNode    party.NodeKey
+	bNode    party.NodeKey
+	coord    *pfix
+	bob      *pfix
+	smu      sync.Mutex
+	server   *fakeServer
+	client   *fakeClient
+	bech     string
+	hash     [28]byte
+	request  func() []byte
 }
 
 func tailcatNewKey() (*secret.Buffer, error)                { return tailcat.NewKey() }
@@ -448,6 +449,7 @@ func newNetScene(t *testing.T, mode string) *netScene {
 	s.client = &fakeClient{frames: make(chan ports.Received, 16)}
 	s.bob.edit = func(env *Env, k *PartyKit) {
 		k.Tailcat.NewClient = func(c TailcatClientConfig) (TailcatClient, error) { s.client.cfg = c; return s.client, nil }
+		k.Link.CheckAddress = func(string, []byte, party.NodeKey) error { return s.badRelay }
 	}
 	return s
 }
@@ -669,6 +671,22 @@ func TestConnectReconnectsReceivesAndNeverApprovesByItself(t *testing.T) {
 	id := n.bob.must(n.bob.term(), "party", "requests")[:32]
 	if out := n.bob.must(n.bob.term("y"), "party", "approve", id); !strings.Contains(out, "Signed.") || !strings.Contains(out, "the network transport") {
 		t.Errorf("approve:\n%s", out)
+	}
+}
+
+// The older command applies the peer link's rule to the relay that an invitation
+// names: nothing is dialled at a refused address.
+//
+// spec: SPO-Xpeerlink-SEC-206
+func TestConnectRefusesTheRelayTheLinkWouldRefuse(t *testing.T) {
+	n := newNetScene(t, ModeLight)
+	n.badRelay = errors.New("the address names this computer as its relay server")
+	_, err := n.bob.run(n.bob.term(), "party", "connect", "coord")
+	if err == nil || !strings.Contains(err.Error(), "the address in the invitation of coord is not used: the address names this computer") {
+		t.Fatalf("%v", err)
+	}
+	if n.client.cfg.Address != nil {
+		t.Error("a client was built for the refused address")
 	}
 }
 

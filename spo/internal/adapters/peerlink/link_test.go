@@ -395,7 +395,7 @@ func (d *device) raw(t *testing.T, to *device) io.ReadWriteCloser {
 		t.Fatal(err)
 	}
 	env, _, _ := d.Hello(nil, to.fp, party.LinkHello{Dial: n.Key, Listen: d.w.net.Node(to.name).Key})
-	if err := writeFrame(s, frameHello, env, time.Second); err != nil {
+	if err := writeFrame(s, frameHello, env, time.Second, time.Second); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := readFrame(s, onlyHello); err != nil {
@@ -530,4 +530,117 @@ func TestAStuckTunnelIsReportedAndItsKeyNotUsedAgain(t *testing.T) {
 	if err := la.Close(); !errors.Is(err, peerport.ErrTunnelStuck) {
 		t.Errorf("Close: %v", err)
 	}
+}
+
+// drip reads one byte at a time, so that every chunk makes progress and no chunk's
+// deadline passes.
+func drip(s io.Reader, every time.Duration, stop <-chan struct{}) {
+	b := make([]byte, 1)
+	for {
+		select {
+		case <-stop:
+			return
+		case <-time.After(every):
+		}
+		if _, err := s.Read(b); err != nil {
+			return
+		}
+	}
+}
+
+// A peer that takes an envelope byte by byte holds neither the call that sends it
+// past the acknowledgement limit nor the consumer that answers its envelopes, and the
+// connection does not outlast the limit of one frame.
+//
+// spec: SPO-Xpeerlink-OUT-206
+func TestASlowReaderHoldsNobody(t *testing.T) {
+	w := newWorld(t)
+	w.net.SetBuffer(8 << 10)
+	a, b := w.two()
+	b.noAddr["alice"] = true
+	const limit = time.Second
+	lb := b.start(func(c *Config) { c.AckTimeout, c.WriteTimeout = limit, 20*time.Second })
+	b.listening(t)
+	s := a.raw(t, b)
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); drip(s, time.Millisecond, stop) }()
+	ctx := ctx30(t)
+	start := time.Now()
+	sent := make(chan error, 1)
+	go func() { sent <- lb.Send(ctx, a.fp, make([]byte, 200<<10)) }()
+	time.Sleep(100 * time.Millisecond) // the envelope is on its way, and fills the pipe
+	if _, err := s.Write(append([]byte{frameEnvelope, 0, 0, 0, 1}, 'x')); err != nil {
+		t.Fatal(err)
+	}
+	d, err := lb.Receive(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now()
+	if err := d.Ack(); err != nil {
+		t.Error(err)
+	}
+	if held := time.Since(at); held > answerWait+400*time.Millisecond {
+		t.Errorf("the answer held the consumer for %s", held)
+	}
+	if err := <-sent; !errors.Is(err, peerport.ErrNotAcknowledged) {
+		t.Error(err)
+	}
+	if took := time.Since(start); took > 5*limit {
+		t.Errorf("Send took %s", took)
+	}
+	eventually(t, func() bool { return !lb.Presence().Peers[0].State.Online })
+	close(stop)
+	s.Close()
+	wg.Wait()
+	closeAll(t, lb)
+}
+
+// Peers that open handshakes and say nothing take two places each, so one that means
+// it still gets in.
+//
+// spec: SPO-Xpeerlink-SEC-207
+func TestSilentHandshakesLeaveRoomForOthers(t *testing.T) {
+	w := newWorld(t)
+	names := []string{"mallory", "trudy", "eve"}
+	peers := map[string]party.Fingerprint{"alice": {1}}
+	for i, n := range names {
+		peers[n] = party.Fingerprint{byte(10 + i)}
+	}
+	b := w.device("bob", 2, peers)
+	for n := range peers {
+		b.noAddr[n] = true
+	}
+	lb := b.start(func(c *Config) { c.HandshakeTimeout = time.Minute })
+	b.listening(t)
+	var open []io.Closer
+	for _, n := range names {
+		node := w.net.Node(n + ">bob")
+		for range helloBurst {
+			s, _, err := w.net.Dialer(node, w.net.Node("bob")).Dial(ctx30(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			open = append(open, s)
+		}
+	}
+	hands := func(n string) int {
+		lb.mu.Lock()
+		defer lb.mu.Unlock()
+		return lb.peers[peers[n]].hands
+	}
+	a := w.device("alice", 1, map[string]party.Fingerprint{"bob": {2}})
+	s := a.raw(t, b) // accepted after all of theirs
+	for _, n := range names {
+		if h := hands(n); h != maxPeerHandshakes {
+			t.Errorf("%s has %d handshakes", n, h)
+		}
+	}
+	for _, c := range append(open, s) {
+		c.Close()
+	}
+	eventually(t, func() bool { return hands("mallory")+hands("trudy")+hands("eve")+hands("alice") == 0 })
+	closeAll(t, lb)
 }

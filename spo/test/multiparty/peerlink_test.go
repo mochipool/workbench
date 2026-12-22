@@ -55,7 +55,7 @@ func newPeer(t *testing.T, name string, clock *partyrig.Clock, reg *tailcfg.DERP
 	p.app = peerlink.Service{Store: w.Store, Parties: w.Registry, Replay: w.Replay, Kit: w.Kit, Clock: clock, Guard: secret.TryTake, CheckAddress: peertunnel.CheckAddress}
 	p.put(ports.NamedRef{Name: "local", Kind: ports.TailcatNodeKey}, k)
 	p.put(ports.NamedRef{Name: "local", Kind: ports.TailcatPSK}, psk)
-	a, err := p.tun.NewAddress(ctx)
+	a, err := p.tun.NewAddress(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

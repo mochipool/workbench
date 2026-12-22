@@ -91,8 +91,8 @@ func wireLink(reg partystore.Registry, vault ports.NamedVault, workspace string)
 		},
 		DialKey:     tunnel("", nil).DialKey,
 		PeerDialKey: tunnel("", nil).PeerDialKey,
-		NewAddress: func(ctx context.Context, derp string) (*secret.Buffer, error) {
-			return tunnel(derp, nil).NewAddress(ctx)
+		NewAddress: func(ctx context.Context, derp string, psk *secret.Buffer) (*secret.Buffer, error) {
+			return tunnel(derp, nil).NewAddress(ctx, psk)
 		},
 		Start: func(ctx context.Context, c cli.LinkConfig) (peerport.Link, error) {
 			release, err := lockTunnel(workspace)

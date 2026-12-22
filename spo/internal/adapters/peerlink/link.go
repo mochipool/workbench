@@ -102,6 +102,9 @@ func (c *Config) defaults() {
 const (
 	// maxHandshakes bounds the inbound handshakes at once, over all peers.
 	maxHandshakes = 16
+	// maxPeerHandshakes is how many of them one peer may have, so that a few that
+	// never finish cannot take them all.
+	maxPeerHandshakes = 2
 	// Each inbound handshake costs a decryption, a signature check and a store
 	// write, so a peer gets helloBurst of them and one more every helloEvery.
 	helloBurst = 6
@@ -119,6 +122,7 @@ type peer struct {
 	cancel context.CancelFunc
 	ctx    context.Context
 	tokens float64
+	hands  int // inbound handshakes that run now
 	filled time.Time
 }
 
@@ -421,19 +425,29 @@ func (l *Link) accept(ctx context.Context, ln Listener) error {
 		select {
 		case sem <- struct{}{}:
 		default:
+			l.handshakeEnded(p)
 			streamport.Abort(s)
 			continue
 		}
 		l.wg.Add(1)
 		go func() {
 			defer l.wg.Done()
-			defer func() { <-sem }()
+			defer func() { <-sem; l.handshakeEnded(p) }()
 			l.inbound(p, key, s)
 		}()
 	}
 }
 
-// admit is the peer that dials under key, if it may have a handshake now.
+func (l *Link) handshakeEnded(p *peer) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	p.hands--
+}
+
+// admit is the peer that dials under key, if it may have a handshake now. It takes
+// one of the peer's places: handshakeEnded gives it back.
+//
+// spec: SPO-Xpeerlink-SEC-207
 func (l *Link) admit(key party.NodeKey) *peer {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -447,10 +461,11 @@ func (l *Link) admit(key party.NodeKey) *peer {
 		now := time.Now()
 		p.tokens = min(helloBurst, p.tokens+now.Sub(p.filled).Seconds()/helloEvery.Seconds())
 		p.filled = now
-		if p.tokens < 1 {
+		if p.tokens < 1 || p.hands >= maxPeerHandshakes {
 			return nil
 		}
 		p.tokens--
+		p.hands++
 		return p
 	}
 	return nil
@@ -589,7 +604,7 @@ func (l *Link) outbound(ctx context.Context, p *peer, info peerport.RosterPeer, 
 		return bad(err)
 	}
 	s.SetDeadline(time.Now().Add(l.cfg.HandshakeTimeout))
-	if err := writeFrame(s, frameHello, env, l.cfg.HandshakeTimeout); err != nil {
+	if err := writeFrame(s, frameHello, env, l.cfg.HandshakeTimeout, l.cfg.HandshakeTimeout); err != nil {
 		return bad(fmt.Errorf("saying hello: %w", err))
 	}
 	_, answer, err := readFrame(s, onlyHello)

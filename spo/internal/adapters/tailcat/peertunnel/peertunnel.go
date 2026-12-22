@@ -112,11 +112,16 @@ func (t Tunnel) stuck(what string) func(error) {
 	}
 }
 
-// NewAddress chooses this device's address: the nearest relay region now. The
+// NewAddress chooses this device's address with that pre-shared key, nil for the
+// stored one: the nearest relay region now. The
 // caller stores it as peerport.OwnAddress; every later start uses that region, so
 // the cards given out stay good.
-func (t Tunnel) NewAddress(ctx context.Context) (*secret.Buffer, error) {
-	a, err := stream.NewAddress(ctx, t.listener())
+func (t Tunnel) NewAddress(ctx context.Context, psk *secret.Buffer) (*secret.Buffer, error) {
+	cfg := t.listener()
+	if psk != nil {
+		cfg.PSK = psk.Use
+	}
+	a, err := stream.NewAddress(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}

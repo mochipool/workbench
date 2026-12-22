@@ -767,6 +767,9 @@ nothing of it from this moment on, whatever is still connected.`,
 				}
 				refreshLinks(ctx)
 				fmt.Fprintf(a.d.Out, "Revoked %s (%s). Its envelopes are refused from now on.\n", p.Name, p.Fingerprint)
+				if had, err := r.hasLinkAddress(ctx); err == nil && had {
+					fmt.Fprintln(a.d.Out, "It may still know this device's address. It is not admitted with it; to replace the address and its shared key as well: spo party card export FILE --new-address, and a new card to every other party.")
+				}
 				return nil
 			})
 		},
