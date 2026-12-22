@@ -141,7 +141,7 @@ func TestASlowTakeIsHeldAfterTheDrain(t *testing.T) {
 	done := background(ctxT(t, 10*time.Second), b)
 	waitFor(t, "the waiter's first look", func() bool { return b.looks.Load() >= 1 })
 	e.clock.Advance(times.TakeAfter())
-	waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+	waitDraining(t, b)
 	for range 15 {
 		e.clock.Advance(time.Second)
 		time.Sleep(10 * time.Millisecond)
@@ -171,7 +171,7 @@ func TestA429DuringTheDrainIsSurvived(t *testing.T) {
 	done := background(ctxT(t, 10*time.Second), b)
 	waitFor(t, "the waiter's first look", func() bool { return b.looks.Load() >= 1 })
 	e.clock.Advance(times.TakeAfter())
-	waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+	waitDraining(t, b)
 	for range 15 {
 		e.clock.Advance(time.Second)
 		time.Sleep(10 * time.Millisecond)

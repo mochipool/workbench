@@ -157,7 +157,9 @@ func TestRaceForALapsedLease(t *testing.T) {
 			t.Fatalf("round %d: taken before the take-after time", round)
 		}
 		e.clock.Advance(time.Second)
-		waitFor(t, "a take", func() bool { h := e.stored().Holder; return h == b.holder || h == c.holder })
+		// The store holds the take before its answer has reached the taker, so
+		// wait for the taker itself.
+		waitFor(t, "a take", func() bool { return b.draining.Load() || c.draining.Load() })
 		if n := heldBy(a, b, c); n != 1 {
 			t.Fatalf("round %d: %d hold the lease at the take", round, n)
 		}
@@ -398,7 +400,7 @@ func pausedHolder(t *testing.T, renewFirst bool) {
 	done := background(ctxT(t, 10*time.Second), b)
 	waitFor(t, "the waiter's first look", func() bool { return b.looks.Load() >= 1 })
 	e.clock.Advance(times.TakeAfter())
-	waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+	waitDraining(t, b)
 	e.clock.Advance(times.Drain)
 	arrives(t, done, "the taker")
 	before := len(e.requests(aid))
@@ -439,7 +441,7 @@ func TestAPausedHolderWithBothClocksStoppedIsRefused(t *testing.T) {
 	done := background(ctxT(t, 10*time.Second), b)
 	waitFor(t, "the waiter's first look", func() bool { return b.looks.Load() >= 1 })
 	e.clock.Advance(times.TakeAfter())
-	waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+	waitDraining(t, b)
 	e.clock.Advance(times.Drain)
 	arrives(t, done, "the taker")
 	before := len(e.requests(aid))
@@ -469,7 +471,7 @@ func TestTheDrainOfALapsedLease(t *testing.T) {
 	done := background(ctxT(t, 10*time.Second), b)
 	waitFor(t, "the first look", func() bool { return b.looks.Load() >= 1 })
 	e.clock.Advance(times.TakeAfter())
-	waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+	waitDraining(t, b)
 	takenAt := e.clock.Now()
 	n := len(e.requests(bid))
 	renewalsAt := func() int {
@@ -516,7 +518,7 @@ func TestAcquireCancelledDuringTheDrain(t *testing.T) {
 	done := background(ctx, b)
 	waitFor(t, "the first look", func() bool { return b.looks.Load() >= 1 })
 	e.clock.Advance(times.TakeAfter())
-	waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+	waitDraining(t, b)
 	n := len(e.requests(bid))
 	cancel()
 	select {
@@ -606,7 +608,7 @@ func TestAReleaseWhoseOutcomeIsUnknownLapses(t *testing.T) {
 		t.Fatal("a waiter took a lease whose release is not known before it lapsed")
 	}
 	e.clock.Advance(time.Second)
-	waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+	waitDraining(t, b)
 	if !quiet(done) {
 		t.Fatal("no drain after the take of a lease whose release is not known")
 	}
@@ -813,7 +815,7 @@ func TestNoUnconditionalWriteAndOneCreate(t *testing.T) {
 	done = background(ctxT(t, 10*time.Second), c)
 	waitFor(t, "c's first look", func() bool { return c.looks.Load() >= 1 })
 	e.clock.Advance(times.TakeAfter())
-	waitFor(t, "c's take", func() bool { return e.stored().Holder == c.holder })
+	waitDraining(t, c)
 	e.clock.Advance(times.Drain)
 	arrives(t, done, "c")
 	creates, puts := 0, 0
@@ -854,7 +856,7 @@ func TestUnchangedCountsFromTheAnswer(t *testing.T) {
 		t.Fatal("taken before the lease was unchanged for the take-after time since the answer")
 	}
 	e.clock.Advance(time.Second)
-	waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+	waitDraining(t, b)
 	e.clock.Advance(times.Drain)
 	arrives(t, done, "the taker")
 }
@@ -909,7 +911,7 @@ func TestAWaiterHonoursALongerRecordedDuration(t *testing.T) {
 		t.Fatal("taken a second before the record's take-after time")
 	}
 	e.clock.Advance(time.Second)
-	waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+	waitDraining(t, b)
 	e.clock.Advance(DefaultTimes().Drain)
 	arrives(t, done, "the taker")
 	logMu.Lock()
@@ -951,7 +953,7 @@ func TestATakeWhoseOutcomeIsUnknown(t *testing.T) {
 		e.srv.Inject(s3stand.Fault{Kind: s3stand.FaultApplyLate, Op: s3stand.OpPut, Key: leaseKey, Delay: 400 * time.Millisecond, Count: 1})
 		from := len(e.requests(bid))
 		e.clock.Advance(times.TakeAfter())
-		waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+		waitDraining(t, b)
 		if !quiet(done) || heldBy(a, b) > 1 {
 			t.Fatal("Acquire returned before the drain, or both hold")
 		}
