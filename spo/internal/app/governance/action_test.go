@@ -259,7 +259,7 @@ func TestGenerateActionNewConstitution(t *testing.T) {
 	}
 	text := []byte("We the people")
 	uc.Anchors = AnchorSource{Fetcher: &fakeFetcher{docs: map[string][]byte{"https://x.org/const.txt": text, "https://x.org/a": []byte(`{}`)}}}
-	uc.Verifier = &fakeVerifier{v: ports.AnchorVerdict{StructureOK: true}}
+	uc.Verifier = &fakeVerifier{v: ports.AnchorVerdict{Status: ports.AnchorVerified}}
 	res, err = uc.Run(context.Background(), req)
 	if err != nil || res.Action.Constitution.Hash != governance.HashDocument(text) || len(res.Decisions) == 0 {
 		t.Fatalf("online: %+v %v", res, err)

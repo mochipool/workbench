@@ -553,6 +553,7 @@ spo party approve then needs --full.`,
 				cols, _ := geometry(a.term)
 				printAlerts(a.d.Out, alerts, cols)
 				_, folded := printReviewSections(a.d.Out, rv, f.full)
+				printReviewTokens(ctx, a.d.Out, rv)
 				n, err := r.reviewCount(ctx, rv.BodyHash)
 				if err != nil {
 					return err
@@ -743,6 +744,7 @@ func (a *app) reviewAndApprove(ctx context.Context, r *partyRun, sg multisig.Sig
 	if folded := printReview(&shown, rv, full); folded > 0 {
 		return &notAsked{foldedError(folded, short)}
 	}
+	printReviewTokens(ctx, &shown, rv)
 	io.WriteString(a.d.Out, shown.String())
 	for _, l := range sum.lines { // last, immediately before the question
 		fmt.Fprintln(a.d.Out, l)

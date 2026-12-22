@@ -17,11 +17,9 @@ import (
 // What the two governance-only policy flags give up. Neither is ever set by a
 // mode: the operator names it on the command line.
 const (
-	anchorUnverifiedHelp = "go on although the anchor document was not checked against CIP-100/108/119 (this build has no verifier): " +
-		"the hash is recorded as given. A document that does not match its hash or its schema is accepted by the chain " +
-		"and may make the vote or proposal unreadable to the voters. The summary says the anchor was not checked"
-	anchorUnverifiedNote = "the anchor document was not checked against CIP-100/108/119 (--anchor-unverified); the hash is recorded as given"
-	singleSourceGovHelp  = "accept a read that rests on ONE chain source: the deposit a DRep refund is computed from, or the committee state a resignation rests on, " +
+	anchorUnverifiedHelp = "go on although the author signatures (CIP-100) of the anchor document do not verify, do not cover all of it, or could not be checked: " +
+		"nothing then says who wrote the document. The output says why it is not verified"
+	singleSourceGovHelp = "accept a read that rests on ONE chain source: the deposit a DRep refund is computed from, or the committee state a resignation rests on, " +
 		"with no second independent source to corroborate it. A false answer from one provider can cost the deposit. " +
 		"The summary says the read rested on a single source"
 	allowUnverifiedGovHelp = "go on when the registration of the deposit-return stake address cannot be checked (no reader in this mode, " +
@@ -118,8 +116,8 @@ func (f *govFlags) hint(err error) error {
 		return fmt.Errorf("%w: nothing was signed, submitted or queued", err)
 	case f.opts.single && !f.singleSource && errors.Is(err, governance.ErrSingleSource):
 		h = "pass --single-source to go on with one source: a false answer from one provider can cost the deposit; the summary will say so"
-	case f.opts.unverified && !f.anchorUnverified && errors.Is(err, governance.ErrAnchorVerifierMissing):
-		h = "pass --anchor-unverified to go on: the anchor document was not checked against CIP-100/108/119; the hash is recorded as given"
+	case f.opts.unverified && !f.anchorUnverified && (errors.Is(err, governance.ErrAnchorVerifierMissing) || errors.Is(err, governance.ErrAnchorNotVerified)):
+		h = "pass --anchor-unverified to go on: nothing then says who wrote the document"
 	case f.opts.allow && !f.allowUnverified && (errors.Is(err, governance.ErrNoChainReader) || errors.Is(err, governance.ErrUnverified)):
 		h = "pass --allow-unverified to go on without that check (an unchecked answer only makes the ledger reject the transaction); the summary lists the check that was skipped"
 	case f.opts.anchorClear && !f.allowAnchorClear && errors.Is(err, governance.ErrAnchorWouldBeCleared):
@@ -236,6 +234,14 @@ func (a *app) govReport(o govOutcome, f *govFlags, env *Env, wo WireOptions) {
 	}
 	for _, r := range o.stored {
 		fmt.Fprintf(w, "Stored %s.\n", artefact(r))
+	}
+}
+
+// printAnchor prints who signed an anchor document, one fact a line. The names and
+// field names in it are the document's own.
+func printAnchor(w io.Writer, label string, lines []string) {
+	for _, l := range lines {
+		fmt.Fprintf(w, "  %s%s\n", label, shown(l))
 	}
 }
 

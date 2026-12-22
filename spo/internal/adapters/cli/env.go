@@ -269,9 +269,9 @@ type Env struct {
 
 	// The governance ports (21a to 25b). Key generators, the deriver and the
 	// vote and action file builders are local. AnchorFetcher downloads anchor
-	// documents (not in offline mode); AnchorVerifier checks them as
-	// CIP-100/108/119 and is absent in every mode until an adapter exists:
-	// a command that would verify refuses without its policy flag.
+	// documents (not in offline mode); AnchorVerifier checks the
+	// author signatures in them and contacts nothing: a command that finds a
+	// document not verified refuses without its policy flag.
 	DRepKeys       ports.DRepKeyGenerator
 	ComColdKeys    ports.CommitteeColdKeyGenerator
 	ComHotKeys     ports.CommitteeHotKeyGenerator

@@ -72,7 +72,7 @@ Apollo v2.2.1 is a complete builder on the same `gouroboros` and `bursa` types, 
 | CIP-8 message signing and verification | **ours** (`domain/cose`, signature in `native/cip8.go`) | oracle | Not `bursa.SignData`: it always writes `{"hashed": false}`, so it cannot carry cardano-signer's `--hashed` payload (the 28-byte blake2b-224 hash with the flag `true`). COSE_Sign1 and COSE_Key are byte-equal to `cardano-signer sign --cip8` for payment and stake keys, extended and normal, with and without `--hashed`, for base, enterprise and reward addresses, and each side verifies the other's output (`TestCip8SignMatchesCardanoSigner`). |
 | CIP-36 Catalyst registration, CIP-88 v2 Calidus registration | **ours** (`domain/cose`, `native/cip36.go`, `native/cip88.go`) | oracle | Hand-written definite-length CBOR, no library in the domain. The metadata CBOR (`--out-cbor`) and JSON (`--json`) are byte-equal to `cardano-signer sign --cip36` and `sign --cip88` for single and weighted delegations, two purposes, extended and normal keys; `verify --cip88` accepts the Go output and `domain/cose.VerifyCip36`/`VerifyCip88` accept the tool's (`TestCip36MatchesCardanoSigner`, `TestCip88MatchesCardanoSigner`). Layouts are in the notes of `spec/upstream/scripts/15_calidusPoolKey.md` and `09a_catalystVote.md`. cardano-signer is no longer needed for either; the QR code of `09a` stays unported (no catalyst-toolbox in the toolchain, payload unspecified). |
 | CIP-83 encrypted message metadata | **ours** (`native/cip83.go`) on `crypto/aes`, `crypto/cipher`, `crypto/pbkdf2` | oracle | Byte-equal to `openssl enc -e -aes-256-cbc -pbkdf2 -iter 10000 -a -S <salt>` once the `Salted__` header (which `-S` omits) is put back, and `openssl enc -d` reads the port's output and the port reads `openssl`'s (`TestMessageEncryptionMatchesOpenSSL`). The plaintext is `jq -crM` of the message array plus a newline: jq escapes DEL as `\u007f` and nothing else `encoding/json` would escape, so the encoder is ours. |
-| CIP-100, CIP-108 and CIP-119 anchor document verification | nobody in Go | | Needs JSON-LD canonicalisation. cardano-signer stays as the adapter. The anchor hash itself is `common.Blake2b256Hash`. |
+| CIP-100, CIP-108, CIP-119, CIP-136 and CIP-169 author signatures | nobody in Go for these documents; `piprate/json-gold` for JSON-LD in general | not used | Built in `adapters/cip100`: the part of JSON-LD these documents use and URDNA2015, with bounds. json-gold is maintained, and is a whole JSON-LD processor with a loader of remote contexts and no bound on the exponential part of the canonicalisation. The anchor hash itself is `common.Blake2b256Hash`. |
 
 ## Chain access
 
@@ -96,7 +96,7 @@ So the hardware signer is an adapter over the pinned cardano-hw-cli (X6). The up
 | --- | --- | --- |
 | cardano-cli | Test oracle only | Build and CI machines |
 | cardano-hw-cli | Hardware-wallet signing and key export | A machine that signs with a device |
-| cardano-signer | CIP-100 operations (CIP-36 and CIP-88 are native; it stays the oracle of their parity tests) | A machine that runs those use cases |
+| cardano-signer | Signing a CIP-100 document (checking one, CIP-36 and CIP-88 are native; it stays the oracle of their parity tests) | A machine that runs those use cases |
 | gpg | Reading and writing upstream `enc` key files | A machine that imports or exports them |
 | cardano-node | Nothing at run time; the `n2c` adapter talks to a node the operator already runs | |
 
