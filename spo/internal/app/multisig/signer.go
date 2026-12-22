@@ -76,6 +76,10 @@ type Signer struct {
 	// wiring derives it from the store; it is never taken from the
 	// coordinator. The zero value owns nothing.
 	Owned party.OwnedKeys
+	// Shared are the shared wallets in this signer's own store. A payment key signs
+	// over a session only for one of them that it is a member of
+	// (SPO-Xparty-SEC-604). They are never taken from a request.
+	Shared []party.SharedWallet
 	// Resolver is the signer's OWN chain provider or offline snapshot, never
 	// the coordinator's: it resolves every input of a body by reference. Only
 	// OwnProvider and OwnSnapshot make one, so a bundle that a coordinator
@@ -562,11 +566,11 @@ func responseType(q storedRequest) string {
 // sum that overflows (party.ErrAmount): that body is refused. When the inputs
 // cannot be resolved the Flow says so, and Flow.Refusal decides what that means
 // for the key role.
-func (s Signer) resolveFlow(ctx context.Context, v party.TxView, role custody.Role, overNetwork bool) (party.Flow, error) {
+func (s Signer) resolveFlow(ctx context.Context, v party.TxView, role custody.Role, key [28]byte, overNetwork bool) (party.Flow, error) {
 	if s.Addresses == nil {
 		return party.Flow{}, ErrNoAddressInspector
 	}
-	f := party.FlowFacts{Role: role}
+	f := party.FlowFacts{Role: role, Key: key, Shared: s.Shared}
 	inspect := func(a string) (ports.AddressInfo, bool) {
 		info, err := s.Addresses.InspectAddress(chain.Address(a))
 		return info, err == nil
@@ -652,6 +656,9 @@ func (s Signer) resolveFlow(ctx context.Context, v party.TxView, role custody.Ro
 		// (RefuseScriptInput), not classified foreign. The header of the
 		// address says so too, whatever the inspector says.
 		r.Script = info.PaymentIsScript || party.AddressPaymentIsScript(string(u.Address))
+		if h, ok := party.AddressScript(string(u.Address)); ok && info.PaymentIsScript {
+			r.ScriptHash = &h
+		}
 		if p := keyHashPtr(info.PaymentKeyHash, r.Script); p != nil {
 			r.Own = s.Owned.OwnsPayment(*p)
 		}
@@ -670,6 +677,15 @@ func (s Signer) resolveFlow(ctx context.Context, v party.TxView, role custody.Ro
 	}
 	f.Checked = true
 	return party.BuildFlow(v, f)
+}
+
+// flowOf is resolveFlow for a stored request.
+func (s Signer) flowOf(ctx context.Context, v party.TxView, q storedRequest) (party.Flow, error) {
+	b, err := hex.DecodeString(q.KeyHash)
+	if err != nil || len(b) != 28 {
+		return party.Flow{}, errors.New("the stored key hash")
+	}
+	return s.resolveFlow(ctx, v, custody.Role(q.Role), [28]byte(b), q.overNetwork())
 }
 
 // keyHashPtr is the key hash of an address credential, nil for a script or a
@@ -739,7 +755,7 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 	var fl party.Flow
 	var flowErr error
 	if !refuse {
-		fl, flowErr = s.resolveFlow(ctx, view, req.KeyRole, facts.OverNetwork)
+		fl, flowErr = s.resolveFlow(ctx, view, req.KeyRole, req.KeyHash, facts.OverNetwork)
 	}
 	notice := !refuse && flowErr == nil && facts.OverNetwork && fl.Undecided(req.KeyRole, true)
 	undecided := false
@@ -782,6 +798,9 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 		default:
 			if reason, refuse = fl.Refusal(req.KeyRole, facts.OverNetwork); refuse {
 				detail = reason.Describe(req.KeyRole)
+				if reason == party.RefuseScriptInput && len(fl.ScriptParts) > 0 {
+					detail = strings.Join(fl.ScriptParts, "; ")
+				}
 			}
 		}
 	}
@@ -954,7 +973,7 @@ func (s Signer) Recheck(ctx context.Context) (Rechecked, error) {
 		if err != nil {
 			return out, err
 		}
-		fl, err := s.resolveFlow(ctx, view, custody.Role(q.Role), q.overNetwork())
+		fl, err := s.flowOf(ctx, view, q)
 		if err != nil && !errors.Is(err, party.ErrAmount) {
 			return out, err
 		}
@@ -1265,7 +1284,7 @@ func (s Signer) ReviewRequest(ctx context.Context, id party.MessageID) (Review, 
 	// The flow is worked out now, from the signer's own view as it is at the
 	// time of the review, and an approval is possible only when it meets the
 	// rule of the key role (SPO-Xparty-PR-002).
-	flow, err := s.resolveFlow(ctx, view, custody.Role(q.Role), q.overNetwork())
+	flow, err := s.flowOf(ctx, view, q)
 	if err == nil && flow.Undecided(custody.Role(q.Role), q.overNetwork()) {
 		// No answer is no refusal: the request waits (SPO-Xparty-PRE-007).
 		return Review{}, fmt.Errorf("%w (%s)", ErrNotChecked, uncheckedWhy(flow))
@@ -1369,7 +1388,7 @@ func (s Signer) Approve(ctx context.Context, a Approval) (Handled, error) {
 	var flowErr error
 	view, viewErr := s.Viewer.View(q.Body)
 	if viewErr == nil {
-		flow, flowErr = s.resolveFlow(ctx, view, custody.Role(q.Role), q.overNetwork())
+		flow, flowErr = s.flowOf(ctx, view, q)
 	}
 	if viewErr == nil && flowErr == nil && q.State == reqPending && q.Closed == "" && flow.Undecided(custody.Role(q.Role), q.overNetwork()) {
 		return Handled{}, fmt.Errorf("%w (%s)", ErrNotChecked, uncheckedWhy(flow))

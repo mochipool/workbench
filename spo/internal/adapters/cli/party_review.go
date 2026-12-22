@@ -78,7 +78,11 @@ func netText(fl party.Flow) string {
 	if fl.NetExcludesInputs {
 		return fmt.Sprintf("%s %s, EXCLUDING your own inputs, which were not resolved: value leaving through them is NOT in this number", lov(uint64(net)), dir)
 	}
-	return fmt.Sprintf("%s %s", lov(uint64(net)), dir)
+	t := fmt.Sprintf("%s %s", lov(uint64(net)), dir)
+	if fl.Shared != nil {
+		t = sharedNet(*fl.Shared) + "; " + t
+	}
+	return t
 }
 
 // printReview writes everything the operator reads before a signature: how
@@ -135,6 +139,9 @@ func printReviewSections(w io.Writer, rv multisig.Review, full bool) (folded int
 				fmt.Fprintf(w, "      + %d %x.%x\n", a.Quantity, a.Policy[:], a.Name)
 			}
 		}
+		if s := fl.Shared; s != nil {
+			fmt.Fprintf(w, "  shared wallet    %s, %s: %d input(s), worth %s; %s returns to it (%d of %d members sign)\n", safePlain(s.Name), s.Address, s.Inputs, lov(s.InputLovelace), lov(s.BackLovelace), s.Required, s.Members)
+		}
 		fmt.Fprintf(w, "  other inputs     %d (not spendable by your keys)\n", fl.ForeignInputs)
 	}
 	fmt.Fprintf(w, "  outputs\n")
@@ -146,6 +153,9 @@ func printReviewSections(w io.Writer, rv multisig.Review, full bool) (folded int
 		who := "NOT yours"
 		if o.Own {
 			who = "yours"
+		}
+		if o.Back {
+			who = "back to the shared wallet " + safePlain(fl.Shared.Name)
 		}
 		fmt.Fprintf(w, "    %s  %s  %s\n", escapeUnsafe(o.Address), lov(o.Lovelace), who)
 		if o.Note != "" {

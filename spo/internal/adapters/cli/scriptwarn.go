@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -58,6 +59,87 @@ func loadOwnScripts(ctx context.Context, store ports.NamedStore) ownScripts {
 		out.wallets = append(out.wallets, ownShared{e.Ref.Name, w})
 	}
 	return out
+}
+
+// sharedWallets are the shared wallets of this workspace as the signer of a session
+// compares a request with them. One that cannot be read is an error: its money would
+// be called a stranger's.
+//
+// spec: SPO-Xparty-SEC-604
+func (r *partyRun) sharedWallets(ctx context.Context, magic uint32) ([]party.SharedWallet, error) {
+	if _, ok := r.s.Store.(ports.SourceLister); !ok {
+		return nil, nil
+	}
+	own := loadOwnScripts(ctx, r.s.Store)
+	if !own.read {
+		return nil, errors.New("the shared wallets of this workspace could not be read")
+	}
+	var out []party.SharedWallet
+	for _, w := range own.wallets {
+		addr, err := w.wallet.Address(party.NetworkIDOf(magic))
+		if err != nil {
+			return nil, err
+		}
+		s := party.SharedWallet{Name: w.name, Address: string(addr), Script: w.wallet.ScriptHash(), Required: w.wallet.Required}
+		for _, m := range w.wallet.Members {
+			s.Members = append(s.Members, [28]byte(m.Hash()))
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+// sharedAlerts says what a request does with the money of a shared wallet: what is
+// spent of it, where each output goes, and what of the signer's own goes along. All of
+// it is worked out from the signer's own chain view and its own copy of the wallet.
+//
+// spec: SPO-Xparty-SEC-604
+func (f alertFacts) sharedAlerts() []alert {
+	if f.flow == nil || f.flow.Shared == nil {
+		return nil
+	}
+	var out []alert
+	add := func(short, format string, a ...any) { out = append(out, alert{fmt.Sprintf(format, a...), short}) }
+	s, name := f.flow.Shared, safePlain(f.flow.Shared.Name)
+	add("spends your shared wallet "+name, "it spends the money of your SHARED WALLET %s, %s (%d of %d keys sign; your key is a member)", name, s.Address, s.Required, s.Members)
+	add("", "%s, with the fee of %s", sharedNet(*s), adaText(f.view.Fee))
+	for _, a := range s.NetAssets {
+		q, dir := a.Quantity, "leave"
+		if q < 0 {
+			q, dir = -q, "arrive in"
+		}
+		add("", "%d of %x.%x %s the shared wallet %s", q, a.Policy[:], a.Name, dir, name)
+	}
+	if n := len(f.flow.OwnInputs); n > 0 {
+		add("ALSO spends money of your own", "it ALSO spends %d output(s) of YOUR OWN wallet, worth %s: your one signature gives them away too", n, adaText(f.flow.OwnInputLovelace))
+	}
+	for i, o := range f.view.Outputs {
+		fo := f.flow.Outputs[i]
+		switch {
+		case fo.Back:
+			add("", "%s goes back to the shared wallet %s", outputText(o), name)
+		case fo.Own:
+			add("", "%s goes to you, %s", outputText(o), escapeUnsafe(o.Address))
+		case fo.Note != "":
+			add("an address that is only half yours", "%s goes out to %s: %s", outputText(o), escapeUnsafe(o.Address), fo.Note)
+		default:
+			add("", "%s goes out to %s", outputText(o), escapeUnsafe(o.Address))
+		}
+	}
+	return out
+}
+
+// sharedNet is what leaves a shared wallet, in a few words.
+func sharedNet(s party.SharedFlow) string {
+	net, dir := s.NetLovelace, "leaves"
+	if net < 0 {
+		net, dir = -net, "arrives in"
+	}
+	more := ""
+	if n := len(s.NetAssets); n > 0 {
+		more = fmt.Sprintf(" + %d net %s", n, plural(n, "asset", "assets"))
+	}
+	return fmt.Sprintf("%s%s %s the shared wallet %s", adaText(uint64(net)), more, dir, safePlain(s.Name))
 }
 
 // scriptAlerts says whose script each one in the file is, and with any script where

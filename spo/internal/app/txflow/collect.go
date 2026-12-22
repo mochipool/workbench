@@ -20,7 +20,9 @@ type Collecting struct {
 	Body txbuild.TxBody
 	TTL  uint64
 	// Slots are all the signatures in order; Local signs those held here.
-	Slots    []Slot
+	Slots []Slot
+	// Needed, when set, is how many of the slots are enough (PrepareOptions.Needed).
+	Needed   uint
 	Local    Prepared
 	Summary  ports.TxSummary
 	Queued   ports.QueuedTx
@@ -76,7 +78,7 @@ func (p Pipeline) collect(ctx context.Context, in Input, b Built, skipped bool) 
 		}
 		in.Queued.Extra = append(append([]ports.QueuedField(nil), in.Queued.Extra...), extra...)
 	}
-	if err := p.Collect(ctx, Collecting{Body: body, TTL: spec.TTL, Slots: in.Prepared.all, Local: in.Prepared, Summary: in.Summary, Queued: in.Queued, Consumes: in.Consumes}); err != nil {
+	if err := p.Collect(ctx, Collecting{Body: body, TTL: spec.TTL, Slots: in.Prepared.all, Needed: in.Prepared.needed, Local: in.Prepared, Summary: in.Summary, Queued: in.Queued, Consumes: in.Consumes}); err != nil {
 		return Result{}, err
 	}
 	return Result{TxID: body.ID, Fee: spec.Fee, TTL: spec.TTL, Outputs: spec.Outputs, Inputs: len(spec.Inputs), Size: b.EstimatedSize, Collecting: true, ApprovalSkipped: skipped}, nil

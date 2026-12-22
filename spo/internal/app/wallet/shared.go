@@ -136,7 +136,7 @@ func MemberSlots(signers []sharedwallet.Member) ([]txflow.Slot, error) {
 
 // SendShared pays lovelace or native assets out of a shared wallet. It is the payment workflow with
 // one signature per named member; the signatures of members whose keys are elsewhere
-// are collected (Pipeline.Collect).
+// are collected (Pipeline.Collect), and then more members can be asked than must sign.
 type SendShared struct {
 	Store     ports.NamedStore
 	Utxos     ports.UtxoReader
@@ -177,7 +177,11 @@ func (uc SendShared) Run(ctx context.Context, req SharedRequest) (txflow.Result,
 	if err != nil {
 		return txflow.Result{}, err
 	}
-	signers, err := w.Signers(req.Signers)
+	pick := w.Signers
+	if uc.Pipeline.Collect != nil {
+		pick = w.Asked
+	}
+	signers, err := pick(req.Signers)
 	if err != nil {
 		return txflow.Result{}, err
 	}
@@ -241,8 +245,8 @@ func (uc SendShared) Run(ctx context.Context, req SharedRequest) (txflow.Result,
 		return txflow.Result{}, err
 	}
 	draft.SpendScripts = [][]byte{w.ScriptJSON()}
-	n := uint(len(slots))
-	prep, err := uc.Pipeline.PrepareWith(draft, slots, n, txflow.PrepareOptions{})
+	n := uint(w.Required)
+	prep, err := uc.Pipeline.PrepareWith(draft, slots, n, txflow.PrepareOptions{Needed: n})
 	if err != nil {
 		return txflow.Result{}, mapPipelineErr(err)
 	}

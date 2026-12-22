@@ -62,7 +62,7 @@ func (c Coordinator) Assign(ctx context.Context, ref CollectionRef, slotName, to
 			return err
 		}
 		if st := l.coll.StateAtTip(slotNow); st != pool.CollectionOpenIncomplete {
-			return fmt.Errorf("%w: it is %s", ErrNotOpen, st)
+			return notOpen(l.coll, st)
 		}
 		i := slices.IndexFunc(l.coll.Slots, func(s pool.Slot) bool { return s.Name == slotName })
 		if i < 0 {

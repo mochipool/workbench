@@ -89,7 +89,7 @@ func (r *partyRun) readPools(ctx context.Context, f *alertFacts) {
 //
 // spec: SPO-Xparty-SEC-201
 func reviewAlerts(f alertFacts) []alert {
-	out := f.scriptAlerts()
+	out := append(f.sharedAlerts(), f.scriptAlerts()...)
 	add := func(short, format string, a ...any) { out = append(out, alert{fmt.Sprintf(format, a...), short}) }
 	if fl := f.flow; fl != nil {
 		if fl.NetLovelace > 0 {

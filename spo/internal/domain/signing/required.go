@@ -27,6 +27,7 @@ type Required struct {
 	read    bool
 	keys    []custody.RequiredKey
 	members map[custody.Role]map[txbuild.KeyHash]bool // of the scripts the body names
+	scripts []nativescript.Script                     // all that are beside the body
 }
 
 // Unchecked is the answer where no reader of transactions is wired.
@@ -44,6 +45,7 @@ func RequiredBy(keys []custody.RequiredKey, scripts [][]byte) (Required, error) 
 		if err != nil {
 			return Required{}, err
 		}
+		r.scripts = append(r.scripts, s)
 		h := nativescript.Hash(0, raw)
 		for _, k := range keys {
 			if !k.Script || k.Hash != h {
@@ -102,6 +104,42 @@ func (r Required) Check(slots []Slot) error {
 		}
 		if !named {
 			return fmt.Errorf("%w: slot %q (%s key)", ErrNotRequired, s.Name, roleWord(s.Role))
+		}
+	}
+	return nil
+}
+
+// CheckSession is Check, and for the payment out of a shared wallet that some of the
+// members sign (Session.Needed) it holds the slots against the script itself: the
+// transaction carries one script, which asks for exactly that many signatures, every
+// slot is the payment key of one of its members, and the body asks for nobody else.
+//
+// spec: SPO-Xparty-SEC-604, SPO-Xparty-INV-605
+func (r Required) CheckSession(s Session) error {
+	if err := r.Check(s.Slots); err != nil || !r.read {
+		return err
+	}
+	if s.Needed == 0 {
+		for _, sl := range s.Slots {
+			if sl.Member {
+				return fmt.Errorf("%w: slot %q is a member's, and no number of signatures is stated", ErrMalformed, sl.Name)
+			}
+		}
+		return nil
+	}
+	if len(r.scripts) != 1 || r.scripts[0].Kind != nativescript.AtLeast || s.Needed < 1 || r.scripts[0].Required != uint64(s.Needed) || s.Needed > len(s.Slots) {
+		return fmt.Errorf("%w: it is no payment out of one shared wallet that %d members sign", ErrMalformed, s.Needed)
+	}
+	if len(r.keys) > 0 {
+		return fmt.Errorf("%w: a payment out of a shared wallet asks for no other key", ErrMalformed)
+	}
+	for _, sl := range s.Slots {
+		in := false
+		for _, sub := range r.scripts[0].Subs {
+			in = in || sub.Kind == nativescript.Sig && txbuild.KeyHash(sub.Key) == sl.KeyHash
+		}
+		if !sl.Member || sl.Role != custody.RolePayment || !in {
+			return fmt.Errorf("%w: slot %q is no member of the shared wallet", ErrNotRequired, sl.Name)
 		}
 	}
 	return nil

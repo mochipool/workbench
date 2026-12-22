@@ -105,12 +105,14 @@ func (r *partyRun) printCollection(ctx context.Context, name string) error {
 		fmt.Fprintf(w, "  state        %s\n", state)
 	}
 	byParty, open := false, len(coll.Missing())
-	fmt.Fprintf(w, "  signatures   %d of %d signed\n", len(coll.Slots)-open, len(coll.Slots))
+	fmt.Fprintf(w, "  signatures   %s\n", signedText(coll))
 	for _, s := range coll.Slots {
 		who := ""
 		switch {
 		case s.Filled():
 			who = "signed"
+		case open == 0:
+			who = "not needed any more"
 		case s.Assigned():
 			byParty, who = true, "missing, asked from "+r.partyLabel(ctx, s.PartyFingerprint)
 		default:
@@ -123,7 +125,7 @@ func (r *partyRun) printCollection(ctx context.Context, name string) error {
 		fmt.Fprintf(w, "Its time is over: spo tx witness clear %s, and build it again.\n", name)
 		return nil
 	case open == 0:
-		fmt.Fprintf(w, "Every slot is signed. Send it: spo tx witness send %s\n", name)
+		fmt.Fprintf(w, "%s Send it: spo tx witness send %s\n", completeText(coll), name)
 		return nil
 	}
 	fmt.Fprintln(w, "Next:")
@@ -142,6 +144,32 @@ func (r *partyRun) printCollection(ctx context.Context, name string) error {
 	fmt.Fprintf(w, "  All that go by file, in the offline transfer file: spo offline witness add %s\n", name)
 	fmt.Fprintf(w, "  Then: spo tx witness send %s\n", name)
 	return nil
+}
+
+// signedText says how many signatures are in. Of a shared wallet only some of the
+// members who are asked have to sign.
+func signedText(c pool.Collection) string {
+	if c.Needed > 0 && c.Needed < len(c.Slots) {
+		return fmt.Sprintf("%d of %d signed (any %d of the %d members asked)", c.Needed-c.StillNeeded(), c.Needed, c.Needed, len(c.Slots))
+	}
+	return fmt.Sprintf("%d of %d signed", len(c.Slots)-len(c.Missing()), len(c.Slots))
+}
+
+func completeText(c pool.Collection) string {
+	if c.Enough() && c.Needed < len(c.Slots) {
+		return fmt.Sprintf("The shared wallet has the %d signatures that it asks for.", c.Needed)
+	}
+	return "Every slot is signed."
+}
+
+// missingText names the open slots, and how many of them are wanted when not all are.
+func missingText(c pool.Collection) string {
+	m := c.Missing()
+	t := safeText(strings.Join(m, ", "))
+	if n := c.StillNeeded(); n < len(m) {
+		return fmt.Sprintf("%d of %s", n, t)
+	}
+	return t
 }
 
 func collectionErr(err error, name string) error {
@@ -175,7 +203,8 @@ mint and burn, stake register, delegate, vote-delegate and deregister, pool reti
 drep register and retire, committee authorize and resign, action submit, vote
 submit) builds its transaction and keeps it under NAME instead of
 sending it. The keys in this workspace sign at once. Every other signature comes
-back as a witness file, or, for a stake key, from an enrolled party over a session.
+back as a witness file, or, for a stake key and for a member of the shared wallet
+that pays, from an enrolled party over a session.
 Then spo tx witness send NAME sends exactly the transaction that was signed.
 
 The signatures of a pool registration are under spo pool witness.`,
@@ -214,8 +243,8 @@ func (a *app) txwListCommand() *cobra.Command {
 					if err != nil {
 						return err
 					}
-					fmt.Fprintf(a.d.Out, "%-20s %-22s %d of %d signed, valid until %s\n", safePlain(n), safeText(info.About.Kind),
-						len(info.Coll.Slots)-len(info.Coll.Missing()), len(info.Coll.Slots), validText(info.Coll.TTL, r.env.slotTime(ctx, info.Coll.TTL), r.env.Clock.Now()))
+					fmt.Fprintf(a.d.Out, "%-20s %-22s %s, valid until %s\n", safePlain(n), safeText(info.About.Kind),
+						signedText(info.Coll), validText(info.Coll.TTL, r.env.slotTime(ctx, info.Coll.TTL), r.env.Clock.Now()))
 				}
 				return nil
 			})
@@ -340,11 +369,11 @@ authenticated sender.`,
 				} else {
 					fmt.Fprintf(a.d.Out, "Imported the signature of %s: it verifies against the stored transaction and the slot's key.\n", safeText(in.Slot))
 				}
-				if m := in.Coll.Missing(); len(m) > 0 {
-					fmt.Fprintf(a.d.Out, "Still missing: %s\n", safeText(strings.Join(m, ", ")))
+				if len(in.Coll.Missing()) > 0 {
+					fmt.Fprintf(a.d.Out, "Still missing: %s\n", missingText(in.Coll))
 					return nil
 				}
-				fmt.Fprintf(a.d.Out, "Every slot is signed. Send it: spo tx witness send %s\n", args[0])
+				fmt.Fprintf(a.d.Out, "%s Send it: spo tx witness send %s\n", completeText(in.Coll), args[0])
 				return nil
 			})
 		},
@@ -358,10 +387,15 @@ func (a *app) txwAssignCommand() *cobra.Command {
 	var f chainFlags
 	cmd := &cobra.Command{
 		Use:   "assign <name> <slot> <party|external>",
-		Short: "Say which enrolled party is asked for the signature of a stake key",
-		Long: `Give the open signature of a stake key to the enrolled party <party>, or to
-"external" (a witness file). The transaction and the signatures collected so far
-stay. Every other key signs by witness file only.`,
+		Short: "Say which enrolled party is asked for the signature of a stake key or a shared wallet's member",
+		Long: `Give the open signature of a stake key, or of a member of the shared wallet that
+the transaction pays from, to the enrolled party <party>, or to "external" (a
+witness file). The transaction and the signatures collected so far stay. Every
+other key signs by witness file only.
+
+A member signs over a session when its own workspace has the same shared wallet
+(spo wallet shared new) and it lets you ask for a payment key: on its computer,
+spo party scope YOU --key-role payment --unscoped.`,
 		Args: cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.collected(cmd, &f, []Need{CapGenesis, CapTip}, func(ctx context.Context, r *partyRun, c multisig.Coordinator) error {
@@ -630,7 +664,7 @@ for the transaction (the retirement of a pool) is applied once it is confirmed.`
 					printFileParts(w, view, parts)
 					printAux(w, aux)
 					fmt.Fprintf(w, "Collection %s (%s), all %d signatures are in.\n  tx id        %s\n  valid until  %s\n", safePlain(args[0]), safeText(info.About.Kind),
-						len(info.Coll.Slots), info.Coll.Body.ID, validText(info.Coll.TTL, env.slotTime(ctx, info.Coll.TTL), env.Clock.Now()))
+						len(info.Coll.Slots)-info.Coll.Unsigned(), info.Coll.Body.ID, validText(info.Coll.TTL, env.slotTime(ctx, info.Coll.TTL), env.Clock.Now()))
 					for _, n := range info.About.Notes {
 						fmt.Fprintf(w, "  NOT CHECKED  %s\n", shown(n))
 					}

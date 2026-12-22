@@ -259,14 +259,23 @@ func (r *partyRun) collectionWireID(ctx context.Context, word string) (multisig.
 	ref := multisig.CollectionRef{Kind: multisig.KindPool, Name: word}
 	var id party.CollectionID
 	var coll *pool.Collection
-	err := r.s.Store.View(ctx, func(rd ports.NamedReader) error {
-		kind := ports.PoolDescriptor
-		if ok, err := rd.Exists(ports.NamedRef{Name: word, Kind: ports.MultisigCollection}); err != nil {
-			return err
-		} else if ok {
-			ref.Kind, kind = multisig.KindStandalone, ports.MultisigCollection
+	var alone bool
+	if err := r.s.Store.View(ctx, func(rd ports.NamedReader) (err error) {
+		alone, err = rd.Exists(ports.NamedRef{Name: word, Kind: ports.MultisigCollection})
+		return err
+	}); err != nil {
+		return ref, id, nil, err
+	}
+	if alone {
+		ref.Kind = multisig.KindStandalone
+		info, err := multisig.Coordinator{Node: r.node(), TxIDs: r.env.TxIDs}.Standalone(ctx, word)
+		if err != nil {
+			return ref, id, nil, err
 		}
-		raw, err := rd.Get(ports.NamedRef{Name: word, Kind: kind})
+		return ref, multisig.CollectionID(ref, info.Coll), &info.Coll, nil
+	}
+	err := r.s.Store.View(ctx, func(rd ports.NamedReader) error {
+		raw, err := rd.Get(ports.NamedRef{Name: word, Kind: ports.PoolDescriptor})
 		if err != nil {
 			return err
 		}
