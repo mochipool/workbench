@@ -15,6 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/session"
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/walletproof/walletprooftest"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/fakelink"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
@@ -483,4 +484,207 @@ func TestMailNotTakenIsKeptAndTheRestGoes(t *testing.T) {
 	ready = true
 	mu.Unlock()
 	c.await("the request", delivered(party.TypeSigningRequest))
+}
+
+// Journey: a peer asks for a newer wallet proof before the recorded one ends, gets
+// it, and later the device whose wallet key is gone withdraws it. Who marks it is
+// the device itself.
+//
+// spec: SPO-Xmail-IF-061, SPO-Xmail-IF-062
+func TestMailProofRenewedThenRevokedByTheDevice(t *testing.T) {
+	w := newWorld(t, nil)
+	wal, bob, now := walletprooftest.NewWallet(7), w.B.Identity.Fingerprint, w.C.Clock.Now().Unix()
+	first := wal.BindingStatement(bob, now, now+86400*3, false)
+	if err := w.C.AcceptProof("bobparty", bob, first.Sign1, first.COSEKey); err != nil {
+		t.Fatal(err)
+	}
+	hub := fakelink.NewHub()
+	c := join(t, hub, w.C, w.B, "bobparty", deskOf(w.C, w.C.Signer()).Handle)
+	b := join(t, hub, w.B, w.C, "coordinator", deskOf(w.B, w.bobSigner()).Handle)
+
+	if _, err := w.C.Node().AskRenewal(ctx, []string{"bobparty"}); err != nil {
+		t.Fatal(err)
+	}
+	b.await("the question", received(party.TypeProofRenewal))
+	asks, _, err := w.B.Node().Renewals(ctx)
+	if err != nil || len(asks) != 1 || asks[0].Has.Unix() != now+86400*3 {
+		t.Fatalf("%+v %v", asks, err)
+	}
+	next := wal.BindingStatement(bob, now, now+86400*60, false)
+	if _, err := w.B.Node().QueueMail(ctx, []string{"coordinator"}, party.WalletBinding{Statement: next.Sign1, Key: next.COSEKey}, mail.DefaultTTL); err != nil {
+		t.Fatal(err)
+	}
+	c.await("the newer proof", received(party.TypeWalletBinding))
+	if asks, _, err = w.B.Node().Renewals(ctx); err != nil || len(asks) != 0 {
+		t.Errorf("an answered question is open: %+v %v", asks, err)
+	}
+	if err := w.C.AcceptProof("bobparty", bob, next.Sign1, next.COSEKey); err != nil {
+		t.Fatal(err)
+	}
+
+	l, err := w.B.Kit.Local(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Destroy()
+	sig, err := l.SignDeviceRevoke(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.B.Node().QueueMail(ctx, []string{"coordinator"}, party.DeviceRevoke{NotBefore: now, Signature: sig}, mail.DefaultTTL); err != nil {
+		t.Fatal(err)
+	}
+	if e := c.await("the revoke", received(party.TypeDeviceRevoke)); e.Handled.Refused || !strings.Contains(e.Handled.Reason, "the device itself ends its wallet proof: bobparty") {
+		t.Errorf("%+v", e.Handled)
+	}
+}
+
+func itemOf(t *testing.T, ws *partyrig.Workspace, ty party.Type) multisig.OutItem {
+	t.Helper()
+	items, err := ws.Outbox().All(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := len(items) - 1; i >= 0; i-- {
+		if items[i].Type == string(ty) {
+			return items[i]
+		}
+	}
+	t.Fatalf("%s has no %s", ws.Name, ty)
+	return multisig.OutItem{}
+}
+
+func statusOf(it multisig.OutItem, now time.Time) string {
+	return mail.Status(it.Mail(now), "bob", mail.Route{}, now)
+}
+
+// Journey: the operator changes their mind about something in the outbox. What waits
+// is not sent; a request that was delivered is taken back with a notice, and the same
+// party can be asked again.
+//
+// spec: SPO-Xmail-IF-063, SPO-Xmail-OUT-013
+func TestMailTakenOutOfTheOutbox(t *testing.T) {
+	w := newWorld(t, nil)
+	w.open()
+	hub := fakelink.NewHub()
+	bob := w.bobSigner()
+	send(t, w.C, "bobparty", "never mind", mail.DefaultTTL)
+	note := itemOf(t, w.C, party.TypeNote)
+	if r, err := w.C.Node().Remove(ctx, note.ID[:8]); err != nil || r.Forgotten || r.Told {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if s := statusOf(itemOf(t, w.C, party.TypeNote), w.clock.Now()); s != "withdrawn by you at 2027-01-15 08:00 UTC: it was not sent to bob" {
+		t.Error(s)
+	}
+	w.ask()
+	c := join(t, hub, w.C, w.B, "bobparty", deskOf(w.C, w.C.Signer()).Handle)
+	b := join(t, hub, w.B, w.C, "coordinator", deskOf(w.B, bob).Handle)
+	b.await("the request", received(party.TypeSigningRequest))
+	c.await("the acknowledgement", delivered(party.TypeSigningRequest))
+	if got := notes(inbox(t, w.B)); len(got) != 0 {
+		t.Errorf("bob has %q", got)
+	}
+	first := itemOf(t, w.C, party.TypeSigningRequest)
+	r, err := w.C.Node().Remove(ctx, first.ID)
+	if err != nil || !r.Told {
+		t.Fatalf("%+v %v", r, err)
+	}
+	b.await("the notice", func(e session.Event) bool { return e.Kind == session.Received && e.Handled.Effect == "withdrawn" })
+	c.await("its acknowledgement", delivered(party.TypeCollectionClosed))
+	if s := statusOf(itemOf(t, w.C, party.TypeSigningRequest), w.clock.Now()); !strings.Contains(s, "bob may have it already") {
+		t.Error(s)
+	}
+	// asked again, without --renew, and answered
+	w.ask()
+	if again := itemOf(t, w.C, party.TypeSigningRequest); again.ID == first.ID {
+		t.Fatal("nobody was asked again")
+	}
+	until(t, "the second request at bob", func() bool {
+		ps, err := bob.Pending(ctx)
+		return err == nil && len(ps) == 1 && hex.EncodeToString(ps[0].ID[:]) != first.ID
+	})
+	w.reviewAndApprove(bob)
+	if e := c.await("the signature", received(party.TypeSigningResponse)); e.Handled.Effect != "filled" {
+		t.Errorf("%+v", e.Handled)
+	}
+	b.await("its acknowledgement", delivered(party.TypeSigningResponse))
+	// what is done only loses its line; the answered request cannot be taken back
+	if r, err := w.C.Node().Remove(ctx, itemOf(t, w.C, party.TypeSigningRequest).ID); err != nil || !r.Forgotten || r.Told {
+		t.Errorf("%+v %v", r, err)
+	}
+	if n := w.collection(); !n.Slots[r.Item.Slot].Filled() {
+		t.Error("the signature is gone")
+	}
+}
+
+// The peer acknowledges a request in the moment its sender takes it out: it is told.
+//
+// spec: SPO-Xmail-IF-063
+func TestMailRequestTakenOutWhileItIsSent(t *testing.T) {
+	w := newWorld(t, nil)
+	w.open()
+	w.ask()
+	it := itemOf(t, w.C, party.TypeSigningRequest)
+	err := w.C.Outbox().Deliver(ctx, it.ID, func(context.Context, party.Fingerprint, []byte) error {
+		r, err := w.C.Node().Remove(ctx, it.ID)
+		if err != nil || r.Told {
+			t.Errorf("%+v %v", r, err)
+		}
+		return nil // acknowledged
+	}, func(error) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := statusOf(itemOf(t, w.C, party.TypeSigningRequest), w.clock.Now()); !strings.HasPrefix(s, "delivered to bob's device") {
+		t.Error(s)
+	}
+	if n := itemOf(t, w.C, party.TypeCollectionClosed); n.State(w.clock.Now()) != mail.Waiting {
+		t.Errorf("%+v", n)
+	}
+}
+
+// An answer is taken back only before it leaves, and its request waits again. What
+// the peer needs to hear is not taken out.
+//
+// spec: SPO-Xmail-IF-063
+func TestMailAnswerTakenOut(t *testing.T) {
+	w := newWorld(t, nil)
+	w.open()
+	w.ask()
+	bob := w.bobSigner()
+	req := itemOf(t, w.C, party.TypeSigningRequest)
+	if _, err := deskOf(w.B, bob).Handle(ctx, ports.NetworkReceived(req.Envelope)); err != nil {
+		t.Fatal(err)
+	}
+	w.reviewAndApprove(bob)
+	ans := itemOf(t, w.B, party.TypeSigningResponse)
+	if r, err := w.B.Node().Remove(ctx, ans.ID); err != nil || !r.Undecided {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if ps, err := bob.Pending(ctx); err != nil || len(ps) != 1 {
+		t.Fatalf("the request does not wait again: %+v %v", ps, err)
+	}
+	// the same request once more brings no answer out
+	if _, err := deskOf(w.B, bob).Handle(ctx, ports.NetworkReceived(req.Envelope)); err != nil {
+		t.Fatal(err)
+	}
+	if s := itemOf(t, w.B, party.TypeSigningResponse).State(w.clock.Now()); s != mail.Withdrawn {
+		t.Errorf("the withdrawn signature is %s", s)
+	}
+	w.reviewAndApprove(bob)
+	ans = itemOf(t, w.B, party.TypeSigningResponse)
+	lost := errors.New("no acknowledgement")
+	_ = w.B.Outbox().Deliver(ctx, ans.ID, func(context.Context, party.Fingerprint, []byte) error { return lost }, func(error) bool { return true })
+	if _, err := w.B.Node().Remove(ctx, ans.ID); !errors.Is(err, multisig.ErrAnswerLeft) {
+		t.Errorf("a signature that may have left was taken back: %v", err)
+	}
+	if err := w.C.Outbox().Deliver(ctx, req.ID, func(context.Context, party.Fingerprint, []byte) error { return nil }, func(error) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.C.Node().Remove(ctx, req.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.C.Node().Remove(ctx, itemOf(t, w.C, party.TypeCollectionClosed).ID); !errors.Is(err, multisig.ErrKeepNotice) {
+		t.Errorf("the notice was taken out: %v", err)
+	}
 }

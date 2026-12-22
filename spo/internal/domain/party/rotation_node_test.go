@@ -53,26 +53,32 @@ func TestNodeKeyUniquenessIgnoresRevokedRecords(t *testing.T) {
 	}
 }
 
-// The node key is not part of what a rotation changes: a statement whose new
-// identity has another node key, or loses one, is refused.
+// A rotation keeps the node key or replaces it, and never takes it away. The key
+// that a peer is admitted under goes with a replaced node key and stays with one
+// that is kept. A key that another party holds is refused.
 //
-// spec: SPO-Xparty-INV-030, SPO-Xparty-INV-032
-func TestApplyRotationRefusesAChangedNodeKey(t *testing.T) {
+// spec: SPO-Xparty-INV-030, SPO-Xparty-INV-032, SPO-Xparty-INV-107
+func TestApplyRotationAndTheNodeKey(t *testing.T) {
 	n, m := NodeKey{1}, NodeKey{2}
-	for name, c := range map[string]struct{ old, new *NodeKey }{
-		"another key": {&n, &m}, "lost": {&n, nil},
-	} {
-		o, nx := mk(1, "o"), mk(2, "n")
-		o.id.Node, nx.id.Node = c.old, c.new
-		reg := []Party{enrolledOf(o, "bob", RoleSigner)}
-		_, _, err := ApplyRotation(mkRotation(o, nx, "s"), RotationAcceptance{Confirmation: typed(nx.id.Fingerprint())}, reg, t0)
-		if !errors.Is(err, ErrRotationNodeKey) {
-			t.Errorf("%s: %v", name, err)
-		}
+	apply := func(next *NodeKey, more ...Party) (Party, error) {
+		o, nx := withNode(mk(1, "o"), n), mk(2, "n")
+		nx.id.Node = next
+		p := enrolledOf(o, "bob", RoleSigner)
+		p.Link = &LinkIdentity{Dial: NodeKey{7}, Carded: t0}
+		_, got, err := ApplyRotation(mkRotation(o, nx, "s"), RotationAcceptance{Confirmation: typed(nx.id.Fingerprint())}, append([]Party{p}, more...), t0)
+		return got, err
 	}
-	o, nx := withNode(mk(1, "o"), n), withNode(mk(2, "n"), n)
-	if _, _, err := ApplyRotation(mkRotation(o, nx, "s"), RotationAcceptance{Confirmation: typed(nx.id.Fingerprint())}, []Party{enrolledOf(o, "bob", RoleSigner)}, t0); err != nil {
-		t.Errorf("the same node key: %v", err)
+	if _, err := apply(nil); !errors.Is(err, ErrRotationNodeKey) {
+		t.Errorf("a lost node key: %v", err)
+	}
+	if p, err := apply(&n); err != nil || p.Link == nil || p.Link.Dial != (NodeKey{7}) {
+		t.Errorf("the same node key: %+v %v", p.Link, err)
+	}
+	if p, err := apply(&m); err != nil || p.Link != nil || *p.Identity.Node != m {
+		t.Errorf("another node key: %+v %v", p, err)
+	}
+	if _, err := apply(&m, enrolledOf(withNode(mk(3, "c"), m), "carol", RoleSigner)); !errors.Is(err, ErrNodeKeyInUse) {
+		t.Errorf("a node key another party holds: %v", err)
 	}
 }
 

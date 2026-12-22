@@ -62,7 +62,7 @@ A message is only text. If one asks you to do something with a key, check it ove
 Before the first time, Alice needs the **public** half of Bob's stake key. It comes with his card (step 1): Alice runs `spo stake import-key bpay bob.card` (without a card, Bob writes it with `spo stake export-key bpay bpay.vkey`), and types the four groups that Bob reads to her over the phone; `card export` and `stake export-key` print them on his side. In the pool descriptor the owner is `bpay:bob`: his account, a colon, and **the name she enrolled his device under**. With `bpay:external` there is nobody to send the request to; `spo pool witness assign POOL bpay bob` changes that while the signature is still open, and nothing that was signed is lost.
 
 1. Alice: `spo pool register POOL PAYER --allow-pending --valid-for 5d` (and `--first-registration` for a new pool when Koios is the only provider), then `spo party request queue POOL --purpose "register POOL"`.
-2. Bob sees `signing request ... from alice` in `spo inbox`. He runs `spo party review ID`, and then `spo party approve ID` or `spo party refuse ID`. In online mode he adds `--own-snapshot FILE`, his own view of the chain, to these and to `spo session`. Without any view of his own his device refuses every request that comes over the network, and Alice is **not** told: his session says so, and Alice sends it again with `spo party request queue POOL --renew`. When only his chain provider fails at that moment nothing is lost: the request stays as `arrived, not yet checked`, on both screens, and is checked again.
+2. Bob sees `signing request ... from alice` in `spo inbox`. He runs `spo party review ID`, and then `spo party approve ID` or `spo party refuse ID`. When several wait, `spo party approve` without an ID shows them one after the other and opens the workspace once; each still takes its own yes and passphrase. In online mode he adds `--own-snapshot FILE`, his own view of the chain, to these and to `spo session`. Without any view of his own his device refuses every request that comes over the network, and Alice is **not** told: his session says so, and Alice sends it again with `spo party request queue POOL --renew`. When only his chain provider fails at that moment nothing is lost: the request stays as `arrived, not yet checked`, on both screens, and is checked again.
 3. The answer goes back by itself. Alice's session says that the collection is complete, and she runs `spo pool register POOL PAYER` again to finish.
 
 ## 5. See what became of what you sent
@@ -93,7 +93,7 @@ The order does not matter. The devices tell each other in the next sessions; `sp
 
 Before you agree, know what Hank's device sees: who of you writes to whom, when, and how large each envelope is. It cannot read them. If your identity key ever leaks, a holder that kept copies could.
 
-`spo party hold deny hank --for bob` ends it for you, and `spo party hold withdraw alice bob` for Hank.
+To let Hank hold for everybody you have enrolled, use `--for-all` in place of `--for bob`: it lists the pairs first. `spo party hold deny hank --for bob` ends it for you, and `spo party hold withdraw alice bob` for Hank.
 
 ## Without a connection
 
@@ -102,7 +102,7 @@ Everything also travels as files, which is the only way for an air-gapped machin
 1. `spo outbox export DIR` writes what waits. Carry the files.
 2. The other side: `spo inbox import DIR`, and `spo outbox export` for the answer.
 
-If a file was lost, `spo outbox retry ID` makes the item wait again.
+If a file was lost, `spo outbox retry ID` makes the item wait again. To stop something that still waits: `spo outbox remove ID`. It says whether the peer may have it already.
 
 A pool **cold key** never signs over a network. When it is on a computer without one **and a co-owner is a peer**, the online computer builds the registration, asks the peer over a session, and asks the cold key by file:
 
@@ -120,6 +120,9 @@ When all keys are on the cold computer, carry the transaction in `offlineTransfe
 ## When something changes
 
 * **You renew your wallet proof:** `spo party bind ...`, then `spo party proof send`. Each peer confirms it with `spo party proof accept NAME` and the groups you read to them.
+* **A peer's wallet proof ends soon:** `spo party list` and the session say so 14 days ahead. `spo party proof ask` asks for a newer one; the peer finds the question in `spo inbox`.
+* **You cannot use your wallet key any more:** `spo party proof revoke --by-device` withdraws your proof with this device's own key. Your peers' devices show it as revoked by the device. Bind another wallet with `spo party bind`.
 * **You replace your identity:** open sessions on both sides, stop yours, and run `spo party rotate --link`. Peers that are online get the announcement at once; for the others it waits for a file. Each peer confirms with `spo party rotation accept NAME`.
+* **Your device, or a copy of its workspace, may be in other hands:** replace the tunnel's key as well: `spo party rotate --tailcat --link`. The announcement brings each peer your new address, so nobody needs a new link card. Until a peer has accepted, whoever has the old key can still get in the way of you there, though he can read and say nothing: read the new fingerprint to each peer the same day.
 * **You lose a device.** `spo lost` prints the steps for your workspace, in order, with your wallets, pools and peers by name. Run it before you need it and keep the page with your backup.
 * **A peer loses a device:** `spo party revoke NAME`. What waits for it is dropped, and nothing is sent to it or accepted from it any more. `spo lost --peer NAME` says what else to do.

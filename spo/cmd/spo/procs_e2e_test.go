@@ -753,6 +753,69 @@ func TestProcsThreeOnTheirOwnRelay(t *testing.T) {
 	}
 }
 
+// A device that replaces its tunnel key is unknown to the relay of its group, which
+// admits the replaced one until it has the new pass. Both commands say so, and with
+// two new passes the two meet again without a new card.
+//
+// spec: SPO-Xrelay-IF-005, SPO-Xpeerlink-INV-208
+func TestProcsANewTunnelKeyNeedsANewPass(t *testing.T) {
+	w, relay, alice, bob := pair(t)
+	allowed := func() string {
+		b, err := os.ReadFile(filepath.Join(w.relay, "relay.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	before := allowed()
+
+	mustHave(t, alice.do("party", "rotate", "--tailcat", "--yes"),
+		"The peer link uses your group's own relay at ", "REPLACES the tailcat node key", "to \"bob\": no new link card is needed", "still admits the OLD key", "spo relay pass FILE --overwrite")
+	alice.groups = first4(t, alice.do("party", "show"))
+	if out, err := alice.try(nil, "relay", "check"); err == nil || strings.Count(out, "NOT admitted") != 2 {
+		t.Errorf("the new key at the relay: %v\n%s", err, out)
+	}
+	dir := filepath.Join(t.TempDir(), "out")
+	alice.do("outbox", "export", dir, "--yes")
+	files, err := filepath.Glob(filepath.Join(dir, "*"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("%v %v", files, err)
+	}
+	bob.do(bob.g("inbox", "import", files[0])...)
+	mustHave(t, bob.answer([]string{alice.groups, "y"}, "party", "rotation", "accept", "alice"),
+		"no new link card is needed", "does not admit the new calls of alice", "spo relay pass FILE --overwrite")
+	if out, err := bob.try(nil, "relay", "check"); err == nil || !strings.Contains(out, "NOT admitted  the calls of alice") {
+		t.Errorf("alice's new calls at the relay: %v\n%s", err, out)
+	}
+	if allowed() != before {
+		t.Fatal("the relay changed by itself")
+	}
+
+	w.admit(t, alice, bob)
+	now := allowed()
+	old := regexp.MustCompile(`[0-9a-f]{64}`).FindAllString(before[strings.Index(before, "members"):], -1)
+	if len(old) != 4 {
+		t.Fatalf("%d keys were admitted: %s", len(old), before)
+	}
+	kept := 0
+	for _, k := range old {
+		if strings.Contains(now, k) {
+			kept++
+		}
+	}
+	if kept != 1 { // bob's own listen key
+		t.Errorf("%d of the four keys before are still admitted", kept)
+	}
+	a, b := alice.session("session"), bob.session("session")
+	a.waitFor(t, "bob is online")
+	b.waitFor(t, "alice is online")
+	alice.do("message", "bob", "same device, new key")
+	b.waitFor(t, "    | same device, new key")
+	a.stop(t)
+	b.stop(t)
+	relay.stop(t)
+}
+
 // What goes wrong around the relay is said, and costs nothing: a second one on the
 // same port, a relay that moved, the commands that know only maps, and a terminal
 // window that is closed on a session.

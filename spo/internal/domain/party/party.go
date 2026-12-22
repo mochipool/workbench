@@ -235,7 +235,6 @@ type Concern struct {
 //   - SigningResponse and SigningRefusal need the signer role and that the
 //     sender is the signer assigned to the slot.
 //   - Hello needs the signer role (SPO-Xparty-INV-021).
-//   - Bundle needs the machine role.
 //   - Rotation needs only that the sender is active (SPO-Xparty-INV-031).
 //   - LinkCard and LinkHello need only that the sender is active: every enrolled
 //     party may be a peer of the link, and neither grants more than a connection
@@ -272,18 +271,14 @@ func Authorise(sender Party, t Type, c Concern) error {
 		// for a challenge this machine sent to that same party
 		// (SPO-Xparty-INV-101). Neither gives authority.
 	case TypeLinkCard, TypeLinkHello:
-	case TypeNote, TypeWalletBinding, TypeWalletRevoke:
+	case TypeNote, TypeWalletBinding, TypeWalletRevoke, TypeDeviceRevoke, TypeProofRenewal:
 		// Any enrolled, active party may write a note, offer a newer binding of its
 		// own device and deliver a wallet-signed revoke. A note is only shown, an
 		// offered binding waits for the operator, and a revoke only takes trust
 		// away (SPO-Xmail-SEC-003).
-	case TypeHoldTerms, TypeHoldCarry, TypeHoldAnswer, TypeHoldHandover, TypeHoldReceipt:
+	case TypeHoldTerms, TypeHoldCarry, TypeHoldAnswer, TypeHoldHandover, TypeHoldReceipt, TypeHoldPadded:
 		// Holding mail is not a matter of roles: the grants of the three operators
 		// decide, and the use case checks them (SPO-Xmail-SEC-006).
-	case TypeBundle:
-		if !sender.HasRole(RoleMachine) {
-			return fmt.Errorf("%w: not a machine party", ErrNotAuthorised)
-		}
 	default:
 		return fmt.Errorf("%w: unknown message type", ErrNotAuthorised)
 	}

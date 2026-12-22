@@ -36,6 +36,54 @@ type Linker interface {
 	SetLink(w ports.NamedWriter, name string, l party.LinkIdentity, own *party.NodeKey) (party.Party, error)
 }
 
+// NewKeys replaces what this device listens with: its node key, the pre-shared key
+// of its tunnel and its address, and the keys its peers dial it under, which are
+// derived from its node key.
+//
+// spec: SPO-Xpeerlink-INV-208
+type NewKeys struct {
+	Node      party.NodeKey
+	NodeKey   *ports.Secret
+	PSK       *ports.Secret
+	Address   *ports.Secret // nil when none could be chosen: a later card makes one
+	PeerDials map[party.Fingerprint]party.NodeKey
+}
+
+// Store writes the keys. It runs in the transaction that stores the identity which
+// names the node key, so that no state of the workspace has the one without the
+// other, and the replaced keys are gone with the commit.
+func (k NewKeys) Store(w ports.NamedWriter, reg ports.PartyWriter) error {
+	if err := w.PutSecret(peerport.OwnNodeKey, k.NodeKey); err != nil {
+		return err
+	}
+	if err := w.PutSecret(peerport.OwnPSK, k.PSK); err != nil {
+		return err
+	}
+	if k.Address != nil {
+		if err := w.PutSecret(peerport.OwnAddress, k.Address); err != nil {
+			return err
+		}
+	} else if err := forget(w, peerport.OwnAddress); err != nil {
+		return err
+	}
+	g, err := reg.Load(w)
+	if err != nil {
+		return err
+	}
+	if err := g.Relink(k.PeerDials, k.Node); err != nil {
+		return err
+	}
+	return reg.Save(w, g)
+}
+
+func forget(w ports.NamedWriter, ref ports.NamedRef) error {
+	ok, err := w.Exists(ref)
+	if err != nil || !ok {
+		return err
+	}
+	return w.Delete(ref)
+}
+
 // Service is the use cases over one workspace. It implements peerport.Directory.
 type Service struct {
 	Store   ports.NamedStore
@@ -356,10 +404,8 @@ func (s Service) ImportCard(ctx context.Context, file []byte) (party.Party, erro
 //
 // spec: SPO-Xpeerlink-SEC-204
 func OnRevoke(w ports.NamedWriter, p party.Party) error {
-	ref := peerport.PeerAddress(p.Name)
-	ok, err := w.Exists(ref)
-	if err != nil || !ok {
+	if err := forget(w, peerport.AnnouncedAddress(p.Fingerprint)); err != nil {
 		return err
 	}
-	return w.Delete(ref)
+	return forget(w, peerport.PeerAddress(p.Name))
 }
