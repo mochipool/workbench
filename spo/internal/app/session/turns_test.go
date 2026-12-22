@@ -109,6 +109,7 @@ func TestAPeerHasAShare(t *testing.T) {
 		burst int
 	}{
 		"changes nothing": {multisig.Handled{Effect: "proof-revoke-noted"}, idleBurst},
+		"a full slot":     {multisig.Handled{Effect: "acknowledged"}, idleBurst},
 		"refused":         {multisig.Handled{Refused: true}, idleBurst},
 		"real mail":       {multisig.Handled{Effect: "note"}, allBurst},
 	} {
