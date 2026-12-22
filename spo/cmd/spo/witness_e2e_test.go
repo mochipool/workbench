@@ -45,7 +45,7 @@ func TestPoolWitnessSignInfoAndClear(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "did not approve") {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	mustHave(t, out, "Transaction to sign", "certificate  pool-registration", "pledge       100.000000 ADA", "margin       1/20", "relay        dns relay.example.org:3001",
+	mustHave(t, out, "Transaction to sign", "certificate  pool-registration", "pledge       100.000000 ADA", "margin       1/20", `relay        dns "relay.example.org":3001`,
 		"fee          ", "valid until  slot", `You are asked to sign this as "second.staking"`)
 	if now, _ := os.ReadFile(file); !bytes.Equal(now, raw) {
 		t.Fatal("a declined signing changed the file")

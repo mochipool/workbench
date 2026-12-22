@@ -308,7 +308,7 @@ func TestLayoutOpenerEveryCommandIsClassifiedAndTheWritingOnesAreRefused(t *test
 	for class, want := range map[string]string{
 		cli.LayoutOpens:  "store slots, workspace checkpoint-key show, workspace policy show, workspace slot list",
 		cli.LayoutOwn:    "store verify",
-		cli.LayoutExempt: "completion bash, completion fish, completion powershell, completion zsh, help, toolchain check, version",
+		cli.LayoutExempt: "completion bash, completion fish, completion powershell, completion zsh, help, relay allow, relay deny, relay init, relay serve, relay show, toolchain check, version",
 	} {
 		got := byClass[class]
 		sort.Strings(got)
