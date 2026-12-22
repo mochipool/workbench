@@ -21,7 +21,7 @@ TESTS AT 3c0c451
 REAL NETWORK (cardano-node 11.0.1, Ogmios 7.0.0) AT ad7f17e, NOT REPEATED AT 3c0c451
 - All passed: adapter reads and agreement, following, second submission, money (node and Ogmios), governance, guardrails, pool, rewards, rollback with depth.
 - The merge after it changed product code in four files only: cli/collectreview.go, hwcli/sign.go, app/multisig/signer.go, ports/hardware.go. None is a chain adapter or the transaction builder.
-- The first money run on the new library, before the fix above, failed on both providers: the faucet's inputs were already spent. The journeys share one faucet and four ran at once; that is the likely cause, not traced to the other transaction. It passed in the second run, where it did not share the faucet.
+- The first money run on the new library, before the fix above, failed on both providers: the faucet's inputs were already spent. Three journeys were using the one faucet at once; that is the likely cause, not traced to the other transaction. It passed in the second run, where it did not share the faucet.
 - Governance now also tries to deregister right after submitting an action, and is refused.
 - TestAgainstARealNode (node 11.1.3) was not run by me.
 
