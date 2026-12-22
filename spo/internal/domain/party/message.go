@@ -27,13 +27,17 @@ const (
 	// (SPO-Xparty-INV-101).
 	TypeProofChallenge Type = "ProofChallenge"
 	TypeProofAnswer    Type = "ProofAnswer"
+	// TypeLinkCard and TypeLinkHello are the peer link's (SPO-Xpeerlink-OUT-201,
+	// SEC-202).
+	TypeLinkCard  Type = "LinkCard"
+	TypeLinkHello Type = "LinkHello"
 )
 
 // Types lists every message type.
 func Types() []Type {
 	return []Type{TypeSigningRequest, TypeSigningResponse, TypeSigningRefusal,
 		TypeCollectionClosed, TypeInvite, TypeHello, TypeBundle, TypeRotation,
-		TypeProofChallenge, TypeProofAnswer}
+		TypeProofChallenge, TypeProofAnswer, TypeLinkCard, TypeLinkHello}
 }
 
 // Valid reports whether t is a known type.

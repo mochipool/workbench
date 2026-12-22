@@ -1,0 +1,236 @@
+// Package peertunnel makes the tailcat engines of the peer link
+// (adapters/peerlink.Tunnel) from the secret records of the workspace.
+//
+// Each device has one listening engine under its enrolled node key, and one
+// dialling engine for each peer it dials, under a node key made for that peer
+// alone. tailcat has no engine that does both, and two engines with one node key
+// make the device unreachable (stream.TestTwoDialersWithOneNodeKey and the
+// control in proof_test.go), so no two engines ever share a key.
+//
+// The secrets are read from the vault when an engine starts and are not kept
+// here; tailcat keeps heap copies for as long as an engine runs.
+package peertunnel
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/mochipool/workbench/spo/internal/adapters/peerlink"
+	"github.com/mochipool/workbench/spo/internal/adapters/tailcat/stream"
+	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/platform/secret"
+	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/peerport"
+)
+
+var (
+	nodeRef = ports.NamedRef{Name: "local", Kind: ports.TailcatNodeKey}
+	pskRef  = ports.NamedRef{Name: "local", Kind: ports.TailcatPSK}
+)
+
+// ErrNoOwnAddress: this device has no address yet, so nobody could have dialled it.
+var ErrNoOwnAddress = errors.New("this device has no link address yet: make a link card for a peer first (spo party card export FILE --for NAME)")
+
+// Config of the tunnel.
+type Config struct {
+	Vault      ports.NamedVault
+	DERPMapURL string // the default map when empty
+	// Region is the test rig's DERP region; nil in the program.
+	Region *stream.Region
+	// OnStuck is told, once for each engine, that a teardown is overdue
+	// (concern T9). The link reports the same from CloseWithin.
+	OnStuck func(error)
+	Logf    func(format string, args ...any)
+	drain   time.Duration
+}
+
+// Tunnel implements peerlink.Tunnel.
+type Tunnel struct{ cfg Config }
+
+var _ peerlink.Tunnel = Tunnel{}
+
+// New makes the tunnel. It starts nothing.
+func New(cfg Config) Tunnel { return Tunnel{cfg} }
+
+// reader opens a record each time its bytes are asked for.
+func (t Tunnel) reader(ref ports.NamedRef) stream.SecretReader {
+	return func(use func([]byte) error) error {
+		b, err := t.cfg.Vault.Open(context.Background(), ref)
+		if err != nil {
+			return err
+		}
+		defer b.Destroy()
+		return b.Use(use)
+	}
+}
+
+// dialReader is the private key this device dials the peer under.
+func (t Tunnel) dialReader(peer party.NodeKey) stream.SecretReader {
+	return func(use func([]byte) error) error {
+		return t.reader(nodeRef)(func(node []byte) error {
+			k, err := deriveDial(node, peer)
+			defer clear(k[:])
+			if err != nil {
+				return err
+			}
+			return use(k[:])
+		})
+	}
+}
+
+// DialKey is the public key this device dials the peer under: what its link card
+// for that peer names.
+//
+// spec: SPO-Xpeerlink-INV-204
+func (t Tunnel) DialKey(peer party.NodeKey) (party.NodeKey, error) {
+	return stream.PublicKey(t.dialReader(peer))
+}
+
+func (t Tunnel) listener() stream.ListenerConfig {
+	return stream.ListenerConfig{NodeKey: t.reader(nodeRef), PSK: t.reader(pskRef), DERPMapURL: t.cfg.DERPMapURL, Region: t.cfg.Region,
+		DrainTimeout: t.cfg.drain, Logf: t.cfg.Logf, OnTeardownStuck: t.stuck("the listening tunnel")}
+}
+
+func (t Tunnel) stuck(what string) func(error) {
+	return func(err error) {
+		if t.cfg.OnStuck != nil {
+			t.cfg.OnStuck(fmt.Errorf("%s: %w: %w", what, peerport.ErrTunnelStuck, err))
+		}
+	}
+}
+
+// NewAddress chooses this device's address: the nearest relay region now. The
+// caller stores it as peerport.OwnAddress; every later start uses that region, so
+// the cards given out stay good.
+func (t Tunnel) NewAddress(ctx context.Context) (*secret.Buffer, error) {
+	a, err := stream.NewAddress(ctx, t.listener())
+	if err != nil {
+		return nil, err
+	}
+	return secret.TryTake([]byte(a))
+}
+
+// CheckAddress refuses an address that does not lead to the node key given.
+func CheckAddress(address []byte, node party.NodeKey) error {
+	k, err := stream.AddressNodeKey(func(use func([]byte) error) error { return use(address) })
+	if err != nil {
+		return err
+	}
+	if party.NodeKey(k) != node {
+		return errors.New("the address leads to another node key")
+	}
+	return nil
+}
+
+// closer adds the claim on the node key to an engine's end.
+type closer struct {
+	release func()
+	close   func(time.Duration) error
+}
+
+// CloseWithin gives the key back only when the engine has stopped.
+func (c closer) CloseWithin(d time.Duration) error {
+	if err := c.close(d); err != nil {
+		return fmt.Errorf("%w: %w", peerport.ErrTunnelStuck, err)
+	}
+	c.release()
+	return nil
+}
+
+type listener struct {
+	*stream.Listener
+	closer
+}
+
+func (l listener) CloseWithin(d time.Duration) error { return l.closer.CloseWithin(d) }
+
+// Listen implements peerlink.Tunnel.
+//
+// spec: SPO-Xpeerlink-SEC-203, SPO-Xpeerlink-INV-203
+func (t Tunnel) Listen(ctx context.Context, allowed []party.NodeKey) (peerlink.Listener, error) {
+	if len(allowed) == 0 {
+		return nil, errors.New("peer tunnel: nobody to admit")
+	}
+	cfg := t.listener()
+	cfg.Allowed = allowed
+	own, err := t.cfg.Vault.Open(ctx, peerport.OwnAddress)
+	if errors.Is(err, ports.ErrNotFound) {
+		return nil, ErrNoOwnAddress
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer own.Destroy()
+	if cfg.Region == nil {
+		if cfg.Pin, err = stream.PinOfAddress(own.Use); err != nil {
+			return nil, err
+		}
+	}
+	pub, err := stream.PublicKey(cfg.NodeKey)
+	if err != nil {
+		return nil, err
+	}
+	release, err := Claim(pub)
+	if err != nil {
+		return nil, err
+	}
+	l, err := stream.Listen(ctx, cfg)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	out := listener{l, closer{release, l.CloseWithin}}
+	addr, err := l.Address()
+	if err == nil {
+		err = own.Use(func(b []byte) error {
+			if string(b) != addr {
+				return errors.New("this device's keys are not those of its link address: make a new address and new cards (spo party card export --new-address)")
+			}
+			return nil
+		})
+	}
+	if err != nil {
+		return nil, errors.Join(err, out.CloseWithin(stream.DefaultTeardownTimeout))
+	}
+	return out, nil
+}
+
+type dialer struct {
+	*stream.Dialer
+	closer
+}
+
+func (d dialer) CloseWithin(w time.Duration) error { return d.closer.CloseWithin(w) }
+
+// Dialer implements peerlink.Tunnel. Without a card of the peer it uses the
+// address of the peer's invitation, if there is one: it leads to the same key.
+//
+// spec: SPO-Xpeerlink-INV-203, SPO-Xpeerlink-IF-204
+func (t Tunnel) Dialer(ctx context.Context, to peerport.RosterPeer) (peerlink.Dialer, error) {
+	addr, err := t.cfg.Vault.Open(ctx, peerport.PeerAddress(to.Name))
+	if errors.Is(err, ports.ErrNotFound) {
+		addr, err = t.cfg.Vault.Open(ctx, ports.NamedRef{Name: to.Name, Kind: ports.TailcatAddr})
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer addr.Destroy()
+	key := t.dialReader(to.Listen)
+	pub, err := stream.PublicKey(key)
+	if err != nil {
+		return nil, err
+	}
+	release, err := Claim(pub)
+	if err != nil {
+		return nil, err
+	}
+	d, err := stream.NewDialer(stream.DialerConfig{Address: addr.Use, NodeKey: key, ExpectServerKey: to.Listen, DERPMapURL: t.cfg.DERPMapURL,
+		DialTimeout: 30 * time.Second, DrainTimeout: t.cfg.drain, Logf: t.cfg.Logf, OnTeardownStuck: t.stuck("the tunnel to " + to.Name)})
+	if err != nil {
+		release()
+		return nil, err
+	}
+	return dialer{d, closer{release, d.CloseWithin}}, nil
+}

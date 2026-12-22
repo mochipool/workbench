@@ -164,7 +164,7 @@ func ApplyRotation(r Rotation, a RotationAcceptance, existing []Party, now time.
 		if q.Fingerprint == fp {
 			return Party{}, Party{}, ErrAlreadyEnrolled
 		}
-		if q.Fingerprint != old.Fingerprint && q.Active() && id.Node != nil && q.Identity.Node != nil && *id.Node == *q.Identity.Node {
+		if q.Fingerprint != old.Fingerprint && q.Active() && id.Node != nil && q.holdsNodeKey(*id.Node) {
 			return Party{}, Party{}, fmt.Errorf("%w: %s", ErrNodeKeyInUse, q.Name)
 		}
 	}
@@ -183,7 +183,10 @@ func ApplyRotation(r Rotation, a RotationAcceptance, existing []Party, now time.
 	}
 	retired.Name = RetiredName(old.Name, old.Fingerprint)
 	next = Party{Identity: id, Fingerprint: fp, Name: old.Name, Roles: slices.Clone(old.Roles), State: StateActive,
-		EnrolledAt: now.UTC().Truncate(time.Second), Proof: a.Proof.Clone()}
+		EnrolledAt: now.UTC().Truncate(time.Second), Proof: a.Proof.Clone(),
+		// both node keys outlive an identity: the listen key is not rotated, and
+		// dial keys are derived from it (SPO-Xpeerlink-INV-204)
+		Link: old.Link.Clone()}
 	if a.CarryScope {
 		next.Scope = old.Scope
 	}

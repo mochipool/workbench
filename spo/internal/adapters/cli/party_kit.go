@@ -53,6 +53,7 @@ type PartyKit struct {
 	CheckAncestors func(path string) error
 
 	Tailcat TailcatOps
+	Link    LinkOps
 }
 
 // BagRejection is a file the file transport refused to deliver.

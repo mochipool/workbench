@@ -1,0 +1,96 @@
+package main
+
+import (
+	"context"
+	"path/filepath"
+
+	"github.com/mochipool/workbench/spo/internal/adapters/cli"
+	"github.com/mochipool/workbench/spo/internal/adapters/partystore"
+	"github.com/mochipool/workbench/spo/internal/adapters/peerlink"
+	"github.com/mochipool/workbench/spo/internal/adapters/tailcat"
+	"github.com/mochipool/workbench/spo/internal/adapters/tailcat/peertunnel"
+	"github.com/mochipool/workbench/spo/internal/platform/secret"
+	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/peerport"
+)
+
+// lockTunnel keeps the tunnels of a workspace to one process: they all use the
+// workspace's node key.
+func lockTunnel(workspace string) (release func(), err error) {
+	return peertunnel.LockFile(filepath.Join(workspace, cli.WorkspaceFile+".link.lock"))
+}
+
+// exclusiveTunnel is what `party serve` and `party connect` take before their one
+// engine starts, so that neither runs beside the other or beside the peer link:
+// two engines under this device's node key make it unreachable.
+func exclusiveTunnel(workspace string, node *secret.Buffer) (release func(), err error) {
+	k, err := tailcat.PublicKey(node)
+	if err != nil {
+		return nil, err
+	}
+	unlock, err := lockTunnel(workspace)
+	if err != nil {
+		return nil, err
+	}
+	unclaim, err := peertunnel.Claim(k)
+	if err != nil {
+		unlock()
+		return nil, err
+	}
+	return func() { unclaim(); unlock() }, nil
+}
+
+type exclusiveServer struct {
+	*tailcat.Server
+	release func()
+}
+
+func (s *exclusiveServer) Close() error { defer s.release(); return s.Server.Close() }
+
+type exclusiveClient struct {
+	*tailcat.Client
+	release func()
+}
+
+func (c *exclusiveClient) Close() error { defer c.release(); return c.Client.Close() }
+
+// lockedLink holds the workspace's tunnel lock while the link runs. A link that
+// did not stop keeps it until the process ends.
+type lockedLink struct {
+	peerport.Link
+	release func()
+}
+
+func (l lockedLink) Close() error {
+	err := l.Link.Close()
+	if err == nil {
+		l.release()
+	}
+	return err
+}
+
+func wireLink(reg partystore.Registry, vault ports.NamedVault, workspace string) cli.LinkOps {
+	tunnel := func(derp string, onFault func(error)) peertunnel.Tunnel {
+		return peertunnel.New(peertunnel.Config{Vault: vault, DERPMapURL: derp, Region: derpRegion, OnStuck: onFault})
+	}
+	return cli.LinkOps{
+		Registry:     reg,
+		CheckAddress: peertunnel.CheckAddress,
+		DialKey:      tunnel("", nil).DialKey,
+		NewAddress: func(ctx context.Context, derp string) (*secret.Buffer, error) {
+			return tunnel(derp, nil).NewAddress(ctx)
+		},
+		Start: func(ctx context.Context, c cli.LinkConfig) (peerport.Link, error) {
+			release, err := lockTunnel(workspace)
+			if err != nil {
+				return nil, err
+			}
+			l, err := peerlink.Start(ctx, peerlink.Config{Directory: c.Directory, Tunnel: tunnel(c.DERPMapURL, c.OnFault), OnFault: c.OnFault})
+			if err != nil {
+				release()
+				return nil, err
+			}
+			return lockedLink{l, release}, nil
+		},
+	}
+}

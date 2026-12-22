@@ -11,13 +11,15 @@ import (
 
 // The constructors that set a transport kind are called only by the transport
 // adapters (and tests, and the test rig's pipes): wiring cannot label a
-// network as a file (SPO-Xparty-INV-024). The adapters are the file bag and
-// the tailcat adapter. Each entry is one package directory,
+// network as a file (SPO-Xparty-INV-024). The adapters are the file bag,
+// the tailcat adapter and the peer link (with its stand-in for tests). Each entry is one package directory,
 // matched exactly: a subdirectory (tailcat/stream) is another package and must be added by name if it ever needs to call.
 var transportCallerAllowList = []string{
 	"internal/ports/",
 	"internal/adapters/filebag/",
 	"internal/adapters/tailcat/",
+	"internal/adapters/peerlink/",
+	"test/fakelink/",
 	"test/multiparty/partyrig/",
 }
 

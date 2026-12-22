@@ -1,0 +1,152 @@
+package peertunnel
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/mochipool/workbench/spo/internal/adapters/tailcat/stream"
+	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/platform/secret"
+	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/peerport"
+)
+
+type vault map[ports.NamedRef][]byte
+
+func (v vault) Open(_ context.Context, ref ports.NamedRef) (*secret.Buffer, error) {
+	b, ok := v[ref]
+	if !ok {
+		return nil, ports.ErrNotFound
+	}
+	return secret.TryTake(append([]byte(nil), b...))
+}
+
+// The dial key is stable, belongs to one pair and one direction, and is never the
+// listen key.
+//
+// spec: SPO-Xpeerlink-INV-204
+func TestDialKeysAreOnePerPairAndDirection(t *testing.T) {
+	a, b, c := newRawPeer(t), newRawPeer(t), newRawPeer(t)
+	ab, _ := deriveDial(a.node[:], b.pub)
+	again, _ := deriveDial(a.node[:], b.pub)
+	ba, _ := deriveDial(b.node[:], a.pub)
+	ac, _ := deriveDial(a.node[:], c.pub)
+	if ab != again || ab == ba || ab == ac || ab == a.node {
+		t.Fatal("dial keys are not one for each pair and direction")
+	}
+	if _, err := deriveDial(a.node[:], party.NodeKey{}); err == nil {
+		t.Fatal("a key for nobody")
+	}
+	if _, err := deriveDial(a.node[:5], b.pub); err == nil {
+		t.Fatal("a key from a short secret")
+	}
+	// fixed: a change would make every card given out useless
+	k, _ := deriveDial(make([]byte, 32), party.NodeKey{1})
+	if got := hexOf(k[:]); got != fixedDial {
+		t.Fatalf("the derivation changed: %s", got)
+	}
+}
+
+// A second engine under a live key is refused, in this process and in another
+// (the lock file), and the key is free again once the engine has stopped.
+//
+// spec: SPO-Xpeerlink-INV-203
+func TestANodeKeyIsLiveInOneEngineOnly(t *testing.T) {
+	reg := relayRegion(t)
+	p, q := newRawPeer(t), newRawPeer(t)
+	v := vault{nodeRef: p.node[:], pskRef: p.psk[:]}
+	tun := New(Config{Vault: v, Region: reg, Logf: quiet, drain: 100 * time.Millisecond})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	_, qpub := q.dialKey(t, p)
+	if _, err := tun.Listen(ctx, []party.NodeKey{qpub}); !errors.Is(err, ErrNoOwnAddress) {
+		t.Fatal(err)
+	}
+	addr, err := tun.NewAddress(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr.Use(func(b []byte) error { v[peerport.OwnAddress] = append([]byte(nil), b...); return nil })
+	addr.Destroy()
+	if _, err := tun.Listen(ctx, nil); err == nil {
+		t.Fatal("a listener that admits nobody was started")
+	}
+	for range 2 {
+		l, err := tun.Listen(ctx, []party.NodeKey{qpub})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tun.Listen(ctx, []party.NodeKey{qpub}); !errors.Is(err, ErrKeyLive) {
+			t.Fatalf("a second listener: %v", err)
+		}
+		if err := l.CloseWithin(30 * time.Second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	to := peerport.RosterPeer{Name: "q", Listen: q.pub}
+	q.listen(t, reg)
+	qa, _ := q.l.Address()
+	v[peerport.PeerAddress("q")] = []byte(qa)
+	d, err := tun.Dialer(ctx, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, _ := tun.DialKey(q.pub); d.NodeKey() != want {
+		t.Error("it dials under another key than the card names")
+	}
+	if _, err := tun.Dialer(ctx, to); !errors.Is(err, ErrKeyLive) {
+		t.Fatalf("a second dialler: %v", err)
+	}
+	if err := d.CloseWithin(30 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	// an address of somebody else is refused before a packet is sent
+	v[peerport.PeerAddress("q")] = v[peerport.OwnAddress]
+	if _, err := tun.Dialer(ctx, to); !errors.Is(err, stream.ErrPinnedKeyMismatch) {
+		t.Errorf("another device's address: %v", err)
+	}
+
+	path := filepath.Join(t.TempDir(), "x.lock")
+	free, err := LockFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LockFile(path); !errors.Is(err, ErrInUse) {
+		t.Fatal(err)
+	}
+	free()
+	if free, err = LockFile(path); err != nil {
+		t.Fatal(err)
+	}
+	free()
+}
+
+// An engine that did not stop keeps its key: no other may start under it.
+//
+// spec: SPO-Xpeerlink-INV-203, SPO-Xpeerlink-OUT-203
+func TestAStuckEngineKeepsItsKey(t *testing.T) {
+	k := newRawPeer(t).pub
+	release, err := Claim(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stuck := closer{release, func(time.Duration) error { return stream.ErrTeardownStuck }}
+	if err := stuck.CloseWithin(0); !errors.Is(err, peerport.ErrTunnelStuck) || !errors.Is(err, stream.ErrTeardownStuck) {
+		t.Fatal(err)
+	}
+	if _, err := Claim(k); !errors.Is(err, ErrKeyLive) {
+		t.Fatal(err)
+	}
+	stopped := closer{release, func(time.Duration) error { return nil }}
+	if err := stopped.CloseWithin(0); err != nil {
+		t.Fatal(err)
+	}
+	if free, err := Claim(k); err != nil {
+		t.Fatal(err)
+	} else {
+		free()
+	}
+}
