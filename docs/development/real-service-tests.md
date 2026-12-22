@@ -20,3 +20,7 @@ Each package of helpers (`spo/test/s3real`, `spo/test/realsvc`) lists the option
 The `services` job of [`go.yml`](../../.github/workflows/go.yml) runs them against Vault in dev mode, Vault binaries of two releases, MinIO built from its source tag, and the KMS and STS emulator `spo/test/realsvc/moto_kms.py`. It runs the `Real` tests of every package that imports one of the helpers, and fails when none of `TestRealS3…` or `TestRealVault…` passed.
 
 None of this is AWS or a production Vault.
+
+## Hardware wallets
+
+There is no opt-in test here. The released `cardano-hw-cli` reaches a Ledger over USB only, so an emulator cannot stand in without building the tool and the app from source. What ran once on the real Ledger app, what only the stand-in has seen, and what to try on a device are in the [device checklist](./hardware-device-checklist.md#what-ran-on-real-firmware).

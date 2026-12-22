@@ -414,7 +414,7 @@ func TestATransformThatBreaksTheAuxiliaryDataHashIsRefused(t *testing.T) {
 }
 
 // spec: SPO-Chw-INV-002
-// Exercised, still waived until a use case enables the hardware path: SPO-Ptx-PRE-005, SPO-21b-PRE-009
+// Exercised, still waived until a use case enables the hardware path: SPO-Ptx-PRE-005
 func TestDeviceOutputIsClassifiedAsTheSpecsSay(t *testing.T) {
 	var warned []string
 	r := newRig(t, "Ledger", "8.0.8", func(_ *fakeCfg, c *hwcli.Config) { c.OnWarning = func(s string) { warned = append(warned, s) } })
@@ -448,7 +448,7 @@ func TestDeviceOutputIsClassifiedAsTheSpecsSay(t *testing.T) {
 }
 
 // spec: SPO-21b-INV-006
-// Exercised, still waived until a use case enables the hardware path: SPO-21b-PR-001, SPO-21b-SEC-003, SPO-21b-PRE-009, SPO-24b-PR-001, SPO-Ptx-PR-001
+// Exercised, still waived until a use case enables the hardware path: SPO-21b-PR-001, SPO-21b-SEC-003, SPO-24b-PR-001, SPO-Ptx-PR-001
 func TestUnrestrictedModeIsNeverImplied(t *testing.T) {
 	r := newRig(t, "Ledger", "8.0.8")
 	s := r.open()

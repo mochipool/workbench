@@ -266,6 +266,15 @@ These behaviours are dangerous or wrong. The Go implementation fixes them by def
 | P3 | major | **Upstream bumps** must flow through the spec, then the tests, then the code. | The release procedure in [`spec/README.md`](../../spec/README.md#absorbing-an-upstream-release) gains a final step: re-run the tests that cite changed ids. |
 | P4 | minor | **Subagent model routing.** The user's rule applies: an explicit `model` on every dispatch, `sonnet` for work, `opus` for review. | Followed. |
 
+## Hardware wallets (issue #18)
+
+| Id | Severity | Concern | Done when |
+| --- | --- | --- | --- |
+| HW-1 | major | **The fix for one call per transaction has not met a device.** The Ledger app 8.0.11 in an emulator refused a DRep registration, a DRep update and a vote, because `spo` gave the tool one signing file per call. Now every named key goes into one call (SPO-Xcustody-INV-760 to INV-763). That was tested only against the stand-in, which was made as strict as the source of `cardano-hw-cli` 1.20.0. | Checklist items 3, 13 and 19 on a Ledger. |
+| HW-2 | minor | **A device signs with a key nobody asked for.** For a single signature the other named keys of the device are in the call, and their witnesses are dropped (SPO-Xcustody-INV-763). The person approves the same transaction on the device either way, and the dropped witness never leaves the 0700 directory of the call. | Accepted, or the tool learns to take a key as "mine" without signing with it. |
+| HW-3 | minor | **A Ledger cannot pay for a pool registration when the cold key is elsewhere.** This is a rule of `cardano-hw-cli` 1.20.0. The source of 1.21.0-beta.1 has "payer" modes for a registration and a retirement. | When the pinned tool is raised to a release with these modes: relax SPO-Xcustody-INV-761 and `txflow.ErrDevicePayer`, and update the rules of `test/hardware/fakehw`. |
+| HW-4 | minor | **The stand-in follows the source, and most of its refusals were never seen.** What a Keystone's firmware refuses is not in the tool's source at all. | Each refusal seen on a device is noted in the checklist. |
+
 ## Wallet proof between peers (ADR 0016 decision 5, issue #45)
 
 The [security review of December 2026](./security-review-2026-12.md) covers this section, the Ogmios adapter and the S3 sink. It left no finding open; its minor findings and notes are fixed, except R11 (unused code), which is kept on purpose.
