@@ -286,7 +286,7 @@ pool witness status say so.`,
 					// Tickers stays nil in every mode: the lookup is not built (hazard H6).
 					NetworkID: env.NetworkID, AllowUnverified: f.allowUnverified, AllowPending: f.allowPending, Parties: partyRegistryOf(env),
 				}
-				uc.Genesis = env.Genesis
+				uc.Genesis, uc.Viewer = env.Genesis, env.TxViewer
 				if uc.ValidFor, err = parseValidFor(f.validFor); err != nil {
 					return err
 				}

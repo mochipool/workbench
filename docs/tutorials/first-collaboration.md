@@ -254,7 +254,11 @@ Your session says `The collection is complete`. Run the registration again:
 
 ```console
 $ spo pool register quartz apay
-  deposit      PAID by this transaction: ...
+  deposit      500.000000 ADA (500000000 lovelace) (paid)
+  change       addr_test1vq...  99.803743 ADA (99803743 lovelace)
+  fee          0.196257 ADA (196257 lovelace)
+  LEAVES       500.196257 ADA (500196257 lovelace) leaves apay in all
+  valid until  slot 105577941, 2026-12-27 10:05 UTC (4 days left)
     bpay.staking                 stake      remote party "bob"  [signed]
 Submitted transaction 996f70a7... through koios preview.
   confirmed

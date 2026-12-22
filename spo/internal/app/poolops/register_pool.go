@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -122,8 +123,11 @@ type RegisterPool struct {
 	// ValidFor is how long the transaction may be collected and sent, at most
 	// MaxValidFor; zero means DefTTL. Genesis turns it into slots and gives the time
 	// of the last one; nil shows the slot alone.
-	ValidFor  time.Duration
-	Genesis   ports.GenesisReader
+	ValidFor time.Duration
+	Genesis  ports.GenesisReader
+	// Viewer decodes the stored transaction for the last question; nil shows the
+	// amounts that were recorded.
+	Viewer    ports.TxViewer
 	Selection txbuild.SelectionStrategy
 	// AllowUnverified goes on from the descriptor when the chain could not
 	// say whether the pool is registered; the result lists it.
@@ -483,6 +487,65 @@ func (uc RegisterPool) open(ctx context.Context, in regInputs, inp txflow.Input,
 	return uc.finish(ctx, in, inp, coll, spec, res, tip)
 }
 
+// stored fills the last question from the transaction that will be sent: its bytes
+// are decoded again, and the deposit is what its inputs hold beyond its outputs and
+// its fee, so an amount written in the descriptor cannot stand for another.
+//
+// spec: SPO-Xparty-OUT-202
+func (uc RegisterPool) stored(ctx context.Context, in regInputs, coll pool.Collection, sum *ports.TxSummary) error {
+	if uc.Viewer == nil {
+		sum.Leaving, sum.Recorded = coll.PayAmount, true
+		return nil
+	}
+	body, err := uc.Viewer.BodyOf(coll.Body.CBOR)
+	if err != nil {
+		return fmt.Errorf("the stored transaction cannot be shown, so it is not sent: %w", err)
+	}
+	v, err := uc.Viewer.View(body)
+	if err != nil {
+		return fmt.Errorf("the stored transaction cannot be shown, so it is not sent: %w", err)
+	}
+	sum.Inputs, sum.Fee, sum.Outputs = len(v.Inputs), chain.Lovelace(v.Fee), nil
+	var out, back uint64
+	for _, o := range v.Outputs {
+		sum.Outputs = append(sum.Outputs, txbuild.Output{Address: chain.Address(o.Address), Lovelace: chain.Lovelace(o.Lovelace)})
+		out += o.Lovelace
+		if o.Address == string(in.payer.addr) {
+			back += o.Lovelace
+		}
+	}
+	recorded := func(why string) error {
+		sum.Leaving, sum.Recorded = coll.PayAmount, true
+		sum.Deposit = 0
+		if coll.PayAmount >= sum.Fee {
+			sum.Deposit = coll.PayAmount - sum.Fee
+		}
+		sum.Unchecked = append(slices.Clone(sum.Unchecked), "the deposit and the total, which are as recorded when the transaction was built: "+why)
+		return nil
+	}
+	utxos, err := uc.Utxos.Utxos(ctx, in.payer.addr)
+	if err != nil {
+		return recorded("the paying address could not be read (" + err.Error() + ")")
+	}
+	held := map[party.ViewInput]uint64{}
+	for _, u := range utxos {
+		held[party.ViewInput{TxID: u.TxID, Index: u.Index}] = uint64(u.Lovelace)
+	}
+	var spent uint64
+	for _, i := range v.Inputs {
+		n, ok := held[i]
+		if !ok {
+			return recorded(fmt.Sprintf("the input %x#%d is not at the paying address (any more). If it was spent, the network refuses this transaction: start again with spo pool witness clear %s", i.TxID[:], i.Index, in.name))
+		}
+		spent += n
+	}
+	if spent < out+v.Fee {
+		return fmt.Errorf("the stored transaction does not add up: its inputs hold %d lovelace, its outputs and its fee are %d", spent, out+v.Fee)
+	}
+	sum.Deposit, sum.Leaving = chain.Lovelace(spent-out-v.Fee), chain.Lovelace(spent-back)
+	return nil
+}
+
 func changeOf(s txbuild.BodySpec) chain.Lovelace {
 	if len(s.Outputs) == 0 {
 		return 0
@@ -565,6 +628,9 @@ func (uc RegisterPool) finish(ctx context.Context, in regInputs, inp txflow.Inpu
 	sum.Sources, sum.SingleSource, sum.Unchecked = res.Sources, res.SingleSource, res.Unchecked
 	if spec != nil {
 		sum.Inputs, sum.Outputs, sum.Fee, sum.Message = len(spec.Inputs), spec.Outputs, spec.Fee, spec.Message
+		sum.Leaving = coll.PayAmount
+	} else if err := uc.stored(ctx, in, coll, &sum); err != nil {
+		return res, err
 	}
 	yes, err := uc.Pipeline.Confirmer.Confirm(ctx, sum)
 	if err != nil {

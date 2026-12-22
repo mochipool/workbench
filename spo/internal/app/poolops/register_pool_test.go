@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
@@ -143,6 +144,55 @@ func contains(ss []string, id string) bool {
 }
 
 // spec: SPO-05c-MODE-001, SPO-05c-MODE-002, SPO-05c-INV-009, SPO-05c-INV-002
+// The last question before the deposit leaves states the amounts of the transaction
+// that is sent, worked out from its bytes and its inputs.
+//
+// spec: SPO-Xparty-OUT-202
+func TestTheLastQuestionStatesTheAmountsOfTheStoredTransaction(t *testing.T) {
+	open := func(t *testing.T) (*prig, func(*RegisterPool)) {
+		r := ready(t)
+		r.setOwnerWitness("external")
+		pend := func(uc *RegisterPool) { uc.AllowPending, uc.Pools, uc.Sources = true, nil, 0 }
+		if _, err := r.register(false, pend).Run(context.Background(), RegisterRequest{Pool: "mypool", Payer: "pay"}); err != nil {
+			t.Fatal(err)
+		}
+		tf := r.transferFile(pool.TransferFileName("mypool", "bob.staking", r.collection().ID))
+		r.write("signed.witness", r.signWitness(tf, "bob", "StakeVerificationKeyShelley_ed25519").Render())
+		if _, err := r.importer().Run(context.Background(), ImportRequest{Pool: "mypool", File: []byte(r.read("signed.witness"))}); err != nil {
+			t.Fatal(err)
+		}
+		return r, func(uc *RegisterPool) { pend(uc); uc.Viewer = native.TxViewer{} }
+	}
+	last := func(r *prig) ports.TxSummary { return r.conf.got[len(r.conf.got)-1] }
+
+	r, view := open(t)
+	fee := r.collection().PayAmount - 500_000_000
+	// what the descriptor claims does not matter
+	d := r.descriptor()
+	c := *r.collection()
+	c.PayAmount = 1
+	d.SetCollection(c)
+	r.write("mypool.pool.json", d.Render())
+	if _, err := r.register(false, view).Run(context.Background(), RegisterRequest{Pool: "mypool", Payer: "pay"}); err != nil {
+		t.Fatal(err)
+	}
+	got := last(r)
+	if got.Stage != "submit" || got.Deposit != 500_000_000 || got.Fee != fee || got.Leaving != 500_000_000+fee || got.Recorded || got.Inputs != 2 || len(got.Outputs) != 1 ||
+		got.Outputs[0].Lovelace != 1_000_000_000-fee {
+		t.Errorf("the last question: %+v", got)
+	}
+
+	// an input that is gone: the recorded amounts, and it says so
+	r, view = open(t)
+	r.chain.utxos = r.chain.utxos[:1]
+	if _, err := r.register(false, view).Run(context.Background(), RegisterRequest{Pool: "mypool", Payer: "pay"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := last(r); !got.Recorded || got.Deposit != 500_000_000 || got.Leaving != 500_000_000+fee || !strings.Contains(strings.Join(got.Unchecked, "\n"), "is not at the paying address (any more)") {
+		t.Errorf("a spent input: %+v", got)
+	}
+}
+
 func TestReRegistrationPaysNoDeposit(t *testing.T) {
 	for _, st := range []chain.PoolStatus{chain.PoolRegistered, chain.PoolRetiring} {
 		r := ready(t)

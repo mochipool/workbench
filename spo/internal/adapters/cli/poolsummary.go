@@ -199,6 +199,10 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 	if s.Stage == "body" {
 		title += ", before the witnesses are collected"
 	}
+	recorded := ""
+	if s.Recorded {
+		recorded = ", as recorded when it was built"
+	}
 	fmt.Fprintf(w, "\n%s\n", title)
 	fmt.Fprintf(w, "  pool         %s\n", shown(s.Account))
 	fmt.Fprintf(w, "  pool id      %s\n", s.Pool)
@@ -260,7 +264,7 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 			fmt.Fprintf(w, "  meta hash    %s\n", shown(d.Text(pool.FieldMetaHash)))
 		}
 		if s.Deposit > 0 {
-			fmt.Fprintf(w, "  deposit      %s (paid)\n", lovelaceText(s.Deposit))
+			fmt.Fprintf(w, "  deposit      %s (paid%s)\n", lovelaceText(s.Deposit), recorded)
 		} else {
 			switch {
 			case s.Kind == "pool registration":
@@ -268,7 +272,7 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 				// "none" would be false, because the ledger takes the deposit.
 				//
 				// spec: SPO-Xparty-OUT-008
-				fmt.Fprintf(w, "  deposit      PAID by this transaction: the pool deposit of the network (the amount was shown when it was built)\n")
+				fmt.Fprintf(w, "  deposit      PAID by this transaction: the pool deposit of the network (the amount is not known here)\n")
 			default:
 				fmt.Fprintf(w, "  deposit      none\n")
 			}
@@ -295,7 +299,14 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 	if s.Fee > 0 {
 		fmt.Fprintf(w, "  fee          %s\n", lovelaceText(s.Fee))
 	} else {
-		fmt.Fprintf(w, "  fee          (fixed in the transaction; shown when it was built)\n")
+		fmt.Fprintf(w, "  fee          (fixed in the transaction)\n")
+	}
+	if s.Leaving > 0 {
+		who := s.Source
+		if who == "" {
+			who = "the paying address"
+		}
+		fmt.Fprintf(w, "  LEAVES       %s leaves %s in all%s\n", lovelaceText(s.Leaving), shown(who), recorded)
 	}
 	if s.TTL > 0 {
 		end := fmt.Sprintf("slot %d", s.TTL)

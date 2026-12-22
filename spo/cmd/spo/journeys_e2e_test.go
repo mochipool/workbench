@@ -481,7 +481,7 @@ func TestJourney04AskAndAnswer(t *testing.T) {
 	a.stop(t)
 
 	out := alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay")...)
-	mustHave(t, out, "PAID by this transaction", "Submitted transaction ", "Recorded the registration of pool quartz")
+	mustHave(t, out, "deposit      500", "LEAVES       500", "leaves apay in all", "valid until  slot ", "(4 days left)", "Submitted transaction ", "Recorded the registration of pool quartz")
 	if len(k.submitted) != 1 {
 		t.Errorf("%d transactions were submitted", len(k.submitted))
 	}
