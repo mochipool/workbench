@@ -88,6 +88,9 @@ var contextOf = map[string]ctx{
 	"internal/adapters/partystore": collab, "internal/adapters/envelope": collab, "internal/adapters/filebag": mailCtx,
 	"internal/adapters/peerlink": peerLink, "internal/adapters/tailcat": peerLink, "internal/adapters/tailcat/admit": peerLink,
 	"internal/adapters/tailcat/stream": peerLink, "internal/adapters/tailcat/peertunnel": peerLink,
+	// gRPC between two spo processes (ADR 0018), and the code generated from spo/api
+	"internal/adapters/grpcwire": peerLink, "internal/adapters/grpcwire/hellov1": peerLink, "internal/adapters/grpcwire/peerlinkv1": peerLink,
+	"internal/adapters/grpcwire/coordinatorv1": peerLink, "internal/adapters/grpcwire/relayv1": peerLink,
 	"internal/adapters/objstate": wsState, "internal/adapters/objlease": wsState, "internal/adapters/objstore/dir": wsState,
 	"internal/adapters/objstore/s3": wsState, "internal/adapters/objstore/s3client": wsState,
 	"internal/adapters/layoutdir": wsState, "internal/adapters/scratchdir": wsState,
@@ -244,6 +247,8 @@ func TestTheSharedPortsDoNotGrow(t *testing.T) {
 // composition root, not by each other.
 var adapterMay = map[string][]string{
 	"exportdir":          {"upstreamdir"},
+	"grpcwire":           {"grpcwire/hellov1"},
+	"peerlink":           {"grpcwire", "grpcwire/peerlinkv1"},
 	"layoutdir":          {"objstore/dir"},
 	"native":             {"native/hotkeys"},
 	"nodefiles":          {"nodeage"},

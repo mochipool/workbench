@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -85,6 +86,8 @@ type conn struct {
 	imu   sync.Mutex // one receipt at a time; guards in
 	in    incoming
 
+	opened atomic.Int32 // calls that the peer began, the refused ones too
+
 	mu      sync.Mutex
 	calls   int              // of the two, attached
 	quiet   int              // of the two, ended in order by the peer
@@ -113,7 +116,7 @@ func (c *conn) attach(set func() bool) bool {
 	if c.ended || !set() {
 		return false
 	}
-	if c.calls++; c.calls == 2 {
+	if c.calls++; c.calls == calls {
 		close(c.ready)
 	}
 	return true
@@ -247,10 +250,20 @@ func read[M any](c *conn, recv func() (M, error), take func(M) error) {
 			err = take(m)
 		}
 		if err != nil {
-			c.end(c.reason(err))
+			// The return of a handler ends its reader too, while the last answers are
+			// still on their way: leave closes the connection.
+			if !c.isLeaving() {
+				c.end(c.reason(err))
+			}
 			return
 		}
 	}
+}
+
+func (c *conn) isLeaving() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.leaving
 }
 
 // quietNow notes that the peer ended one call in order. The other one still may hold
@@ -259,7 +272,7 @@ func (c *conn) quietNow() {
 	c.mu.Lock()
 	c.quiet++
 	n := c.quiet
-	if n == 2 {
+	if n == calls {
 		close(c.drained)
 	}
 	c.mu.Unlock()

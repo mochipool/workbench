@@ -75,6 +75,7 @@ func TestTheInnerLayersArePure(t *testing.T) {
 	for from, imp := range map[string]string{
 		"domain/pool": "os", "domain/party": "crypto/rand", "app/wallet": "net/http", "app/mail": "github.com/fxamacker/cbor/v2",
 		"ports": "github.com/blinklabs-io/gouroboros/ledger", "domain/mail": "golang.org/x/crypto/blake2b",
+		"app/peerlink": "google.golang.org/grpc", "ports/peerport": "google.golang.org/protobuf/proto", "domain/peerlink": "google.golang.org/grpc/status",
 	} {
 		if v := purityViolations([]pkg{{module + "/internal/" + from, []string{imp}}}); len(v) != 1 {
 			t.Errorf("the rule does not bite on %s importing %s", from, imp)

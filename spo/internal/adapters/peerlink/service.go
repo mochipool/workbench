@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	grpcpeer "google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/tap"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/grpcwire"
 	pb "github.com/mochipool/workbench/spo/internal/adapters/grpcwire/peerlinkv1"
@@ -24,8 +25,13 @@ import (
 // included.
 const serviceName = "spo.peerlink.v1"
 
+// calls is how many calls a connection has: Deliver and Collect.
+const calls = 2
+
+// limits allow one stream more than there are calls: gRPC would refuse a third call
+// by itself and go on, and here it reaches tapCall, which ends the connection.
 func (c *Config) limits() grpcwire.Limits {
-	return grpcwire.Limits{Message: party.MaxEnvelopeBytes, Streams: 2, Handshake: c.HandshakeTimeout, Ping: c.PingEvery, Silence: c.Silence, Age: c.MaxAge}
+	return grpcwire.Limits{Message: party.MaxEnvelopeBytes, Streams: calls + 1, Handshake: c.HandshakeTimeout, Ping: c.PingEvery, Silence: c.Silence, Age: c.MaxAge}
 }
 
 // authInfo is the authenticated connection, which gRPC hands to each call on it.
@@ -91,6 +97,7 @@ type inboundConn struct {
 
 func newServer(cfg *Config, hello func(*inboundConn) error) *grpc.Server {
 	srv := grpc.NewServer(append(grpcwire.ServerOptions(cfg.limits(), helloCreds{server: hello}),
+		grpc.InTapHandle(tapCall),
 		grpc.StreamInterceptor(guard),
 		grpc.UnaryInterceptor(func(ctx context.Context, _ any, _ *grpc.UnaryServerInfo, _ grpc.UnaryHandler) (any, error) {
 			return nil, refuse(ctx)
@@ -107,6 +114,23 @@ func connOf(ctx context.Context) *conn {
 		}
 	}
 	return nil
+}
+
+// tapCall sees each call before gRPC makes anything for it. A connection has its two
+// calls and no third, also when the first ones were reset: a peer cannot open and
+// reset calls for ever.
+//
+// spec: SPO-Xpeerlink-SEC-903
+func tapCall(ctx context.Context, i *tap.Info) (context.Context, error) {
+	c := connOf(ctx)
+	if c == nil {
+		return nil, status.Error(codes.Unauthenticated, "")
+	}
+	known := i.FullMethodName == pb.PeerMail_Deliver_FullMethodName || i.FullMethodName == pb.PeerMail_Collect_FullMethodName
+	if !known || c.opened.Add(1) > calls {
+		return nil, refuse(ctx)
+	}
+	return ctx, nil
 }
 
 // refuse ends the connection of a call that is not one of the two.
@@ -329,7 +353,7 @@ func (l *Link) outbound(ctx context.Context, p *peer, info peerport.RosterPeer, 
 		c.end(err)
 		return nil, nil, err
 	}
-	calls, stop := context.WithTimeout(context.Background(), l.cfg.MaxAge)
+	life, stop := context.WithTimeout(context.Background(), l.cfg.MaxAge)
 	end = func() { stop(); cc.Close() }
 	bad := func(err error) (*conn, func(), error) {
 		c.end(err)
@@ -340,11 +364,11 @@ func (l *Link) outbound(ctx context.Context, p *peer, info peerport.RosterPeer, 
 		return nil, nil, err
 	}
 	rpc := pb.NewPeerMailClient(cc)
-	out, err := rpc.Deliver(calls)
+	out, err := rpc.Deliver(life)
 	if err != nil {
 		return bad(c.reason(err))
 	}
-	in, err := rpc.Collect(calls)
+	in, err := rpc.Collect(life)
 	if err != nil {
 		return bad(c.reason(err))
 	}
