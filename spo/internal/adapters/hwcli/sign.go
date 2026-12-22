@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -116,14 +117,15 @@ func (s *Session) WitnessWith(ctx context.Context, key custody.KeyRef, body txbu
 	return ws[0], nil
 }
 
-// WitnessMany implements ports.HardwareMultiWitnesser: one `transaction
-// witness` call with one `--hw-signing-file` and one `--out-file` per key, the
-// combined witness of 05c (SPO-05c-EXT-004). Every witness is verified against
+// WitnessMany implements ports.HardwareMultiWitnesser: `transaction witness`
+// with one `--hw-signing-file` and one `--out-file` per key, in the calls the
+// device accepts (custody.DeviceCalls: one, except for the owners of a pool
+// registration), the combined witness of 05c (SPO-05c-EXT-004). Every witness is verified against
 // the body id and the public key of ITS signing file, in the order of the keys,
 // so a tool that swaps or repeats a witness is refused. The same key twice is
 // refused up front: the device would be asked to sign twice for nothing.
 //
-// spec: SPO-05c-EXT-004, SPO-Ptx-EXT-005
+// spec: SPO-05c-EXT-004, SPO-Ptx-EXT-005, SPO-Xcustody-INV-762
 func (s *Session) WitnessMany(ctx context.Context, keys []custody.KeyRef, body txbuild.TxBody, opt ports.HardwareTxOptions) ([]txbuild.Witness, error) {
 	if len(keys) == 0 {
 		return nil, fmt.Errorf("no key to witness with")
@@ -162,6 +164,12 @@ func (s *Session) witnessKeys(ctx context.Context, keys []custody.KeyRef, body t
 			return nil, fmt.Errorf("the body's id %s is not the id of its bytes (%s)", body.ID, id)
 		}
 	}
+	var named custody.BodyKeys
+	if s.cfg.BodyKeys != nil {
+		if named, err = s.cfg.BodyKeys(body.CBOR); err != nil {
+			return nil, fmt.Errorf("read the keys the transaction names: %w", err)
+		}
+	}
 	sc, err := s.scratch()
 	if err != nil {
 		return nil, err
@@ -173,15 +181,13 @@ func (s *Session) witnessKeys(ctx context.Context, keys []custody.KeyRef, body t
 	}
 	// The signing files are read, and checked to hold the demanded keys, before
 	// the device is asked anything (a wrong account is refused with no prompt).
-	args := []string{"transaction", "witness", "--tx-file", txFile}
-	contents := make([][]byte, len(keys))
+	files := make([]deviceFile, len(keys))
 	for i, key := range keys {
-		hws, content, err := s.signingFile(ctx, sc, key)
+		path, content, err := s.signingFile(ctx, sc, key)
 		if err != nil {
 			return nil, err
 		}
-		contents[i] = content
-		args = append(args, "--hw-signing-file", hws)
+		files[i] = deviceFile{path: path, content: content}
 	}
 	// Conversion is checked once per body per session: the same body witnessed
 	// by a payment and a stake key asks the tool to transform it once. Only a
@@ -197,53 +203,125 @@ func (s *Session) witnessKeys(ctx context.Context, keys []custody.KeyRef, body t
 		}
 		s.markCanonical(ck)
 	}
+	tail := []string{}
 	for _, ck := range opt.ChangeKeys {
 		p, _, err := s.signingFile(ctx, sc, ck)
 		if err != nil {
 			return nil, err
 		}
-		args = append(args, "--change-output-key-file", p)
+		tail = append(tail, "--change-output-key-file", p)
 	}
 	if opt.Unrestricted {
-		args = append(args, "--allow-unrestricted-mode")
+		tail = append(tail, "--allow-unrestricted-mode")
 	}
-	outs := make([]string, len(keys))
-	for i := range keys {
-		outs[i] = sc.path(fmt.Sprintf("body%d.witness", i))
-	}
-	args = append(args, net...)
-	for _, o := range outs {
-		args = append(args, "--out-file", o)
-	}
-	if _, err := s.run(ctx, args...); err != nil {
-		return nil, err
-	}
+	tail = append(tail, net...)
 	ws := make([]txbuild.Witness, len(keys))
-	for i := range keys {
-		raw, err := os.ReadFile(outs[i])
-		if err != nil {
-			return nil, fmt.Errorf("%w: no witness was written for the %s", ErrBadDeviceOutput, keys[i])
+	for _, call := range custody.DeviceCalls(named, keys, func(i int) bool { return files[i].multisig() }) {
+		args := []string{"transaction", "witness", "--tx-file", txFile}
+		var outs []string
+		for _, i := range call {
+			args = append(args, "--hw-signing-file", files[i].path)
+			sc.n++
+			outs = append(outs, sc.path(fmt.Sprintf("body%d.witness", sc.n)))
 		}
-		w, err := pool.ParseWitnessEnvelope(raw)
+		companions, err := s.companions(ctx, sc, named, keys, call, files)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrBadDeviceOutput, err)
+			return nil, err
 		}
-		if pub, ok := hwsfilePubKey(contents[i]); ok {
-			if _, err := wantID(keys[i], pub); err != nil {
+		for _, p := range companions {
+			args = append(args, "--hw-signing-file", p)
+			sc.n++
+			outs = append(outs, sc.path(fmt.Sprintf("unasked%d.witness", sc.n)))
+		}
+		args = append(args, tail...)
+		for _, o := range outs {
+			args = append(args, "--out-file", o)
+		}
+		if _, err := s.run(ctx, args...); err != nil {
+			return nil, err
+		}
+		for n, i := range call {
+			if ws[i], err = readWitness(outs[n], keys[i], files[i].content, body); err != nil {
 				return nil, err
 			}
-			if err := txbuild.VerifyWitness(body, w, txbuild.HashKey(pub)); err != nil {
-				return nil, fmt.Errorf("%w: %s: %v", ErrBadDeviceOutput, keys[i], err)
-			}
-		} else {
-			// The adapter knows the key it asked for only through its signing
-			// file's public key. With none, the witness cannot be checked
-			// against the demanded identity, so it is not accepted.
-			return nil, fmt.Errorf("%w: the signing file of %s has no public key, so its witness cannot be checked against the key demanded", ErrBadDeviceOutput, keys[i])
 		}
-		ws[i] = w
 	}
 	return ws, nil
+}
+
+// deviceFile is a signing file copied for one call.
+type deviceFile struct {
+	path    string
+	content []byte
+}
+
+// multisig reports whether the key is one of a multi-signature account (1854H).
+func (f deviceFile) multisig() bool {
+	return strings.HasPrefix(signingFilePath(f.content), "1854H/")
+}
+
+// companions are the signing files of other keys of this device that the body names. The
+// tool gives the device a credential as its own key only when that key's file is in the
+// call, and the device's ordinary mode refuses a certificate, a withdrawal or a vote of a
+// key it is not shown to hold. The caller that wants one witness (a slot signed by file)
+// would otherwise be refused although the device holds everything. The device also signs
+// with the companion; that witness was not asked for and is dropped with the directory.
+//
+// spec: SPO-Xcustody-INV-760, SPO-Xcustody-INV-761, SPO-Xcustody-INV-763
+func (s *Session) companions(ctx context.Context, sc *scratch, named custody.BodyKeys, keys []custody.KeyRef, call []int, files []deviceFile) ([]string, error) {
+	in := map[custody.KeyRef]bool{}
+	pays := false
+	for _, i := range call {
+		if files[i].multisig() {
+			return nil, nil
+		}
+		in[keys[i]] = true
+		pays = pays || keys[i].Role == custody.RolePayment
+	}
+	if named.PoolRegistration && !pays {
+		return nil, nil // an owner alone, or the cold key itself
+	}
+	var out []string
+	for _, k := range named.Named {
+		if in[k] {
+			continue
+		}
+		p, _, err := s.signingFile(ctx, sc, k)
+		if errors.Is(err, ports.ErrNotFound) {
+			continue // another holder's key: the tool decides
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// readWitness reads the witness of one key and verifies it over the body.
+func readWitness(path string, key custody.KeyRef, signingFile []byte, body txbuild.TxBody) (txbuild.Witness, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return txbuild.Witness{}, fmt.Errorf("%w: no witness was written for the %s", ErrBadDeviceOutput, key)
+	}
+	w, err := pool.ParseWitnessEnvelope(raw)
+	if err != nil {
+		return txbuild.Witness{}, fmt.Errorf("%w: %v", ErrBadDeviceOutput, err)
+	}
+	pub, ok := hwsfilePubKey(signingFile)
+	if !ok {
+		// The adapter knows the key it asked for only through its signing
+		// file's public key. With none, the witness cannot be checked
+		// against the demanded identity, so it is not accepted.
+		return txbuild.Witness{}, fmt.Errorf("%w: the signing file of %s has no public key, so its witness cannot be checked against the key demanded", ErrBadDeviceOutput, key)
+	}
+	if _, err := wantID(key, pub); err != nil {
+		return txbuild.Witness{}, err
+	}
+	if err := txbuild.VerifyWitness(body, w, txbuild.HashKey(pub)); err != nil {
+		return txbuild.Witness{}, fmt.Errorf("%w: %s: %v", ErrBadDeviceOutput, key, err)
+	}
+	return w, nil
 }
 
 func (s *Session) knownCanonical(k canonKey) bool {

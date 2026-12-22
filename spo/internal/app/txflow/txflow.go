@@ -44,6 +44,11 @@ var (
 	ErrMixedHolders = errors.New("a hardware wallet key cannot be combined with a key-file key in this transaction: a hardware wallet can only pay for its own stake, node or committee operation (SPO-Ptx-PRE-006)")
 )
 
+// ErrDevicePayer: a device is asked to pay for a pool registration whose cold key it does
+// not hold. The firmware signs a registration as the operator (cold and paying key) or as
+// one owner (its stake key), and with a paying key alone it signs neither.
+var ErrDevicePayer = errors.New("a hardware wallet can pay for a pool registration only when the pool's cold key is on the same device: pay from an address whose key is in the workspace, or from the device that holds the cold key")
+
 // ApprovalPolicy says how the final confirmation is obtained. Skipping it
 // is explicit and recorded in the result (SPO-Ptx-SEC-003). The values are
 // those of wallet.ApprovalPolicy.
@@ -241,6 +246,7 @@ func (p Pipeline) PrepareWith(draft txbuild.Draft, slots []Slot, witnesses uint,
 	var assignedProblems []custody.Problem
 	signers := map[int]ports.Signer{}
 	deviceDeferred := false
+	devicePays, deviceCold := false, false
 	for _, s := range slots {
 		conn, err := dir.Connected(s.Key)
 		if err != nil {
@@ -260,6 +266,10 @@ func (p Pipeline) PrepareWith(draft txbuild.Draft, slots []Slot, witnesses uint,
 		// A key held on a device, connected or not, is signed on the device; with
 		// AllowPending such a slot is left for the operator's later run, as before.
 		onDevice := hwkeys.IsHardware(now) || (now == nil && hwkeys.OnDevice(dir, s.Key))
+		if !assigned && onDevice {
+			devicePays = devicePays || s.Key.Role == custody.RolePayment
+			deviceCold = deviceCold || s.Key.Role == custody.RolePoolCold
+		}
 		switch {
 		case opt.AllowPending && (assigned || deferred || onDevice || len(conn) == 0):
 			remote = append(remote, s)
@@ -281,6 +291,11 @@ func (p Pipeline) PrepareWith(draft txbuild.Draft, slots []Slot, witnesses uint,
 	}
 	if len(assignedProblems) > 0 {
 		return Prepared{}, &custody.UnsupportedError{Problems: assignedProblems}
+	}
+	// spec: SPO-Xcustody-INV-761
+	_, registers := feats[custody.FeatPoolRegistrationOper]
+	if registers && devicePays && !deviceCold {
+		return Prepared{}, ErrDevicePayer
 	}
 	if opt.RefuseMixed {
 		hw, soft := false, false
@@ -445,25 +460,72 @@ func (p Prepared) Sign(ctx context.Context, body txbuild.TxBody) ([]SlotWitness,
 // SignWith is Sign for a body with the change keys of a hardware witness
 // (Input.HardwareChangeKeys, already reduced to what the body needs).
 func (p Prepared) SignWith(ctx context.Context, body txbuild.TxBody, changeKeys []custody.KeyRef) ([]SlotWitness, error) {
-	var out []SlotWitness
+	ws := make([]*txbuild.Witness, len(p.slots))
 	for i, slot := range p.slots {
-		w, err := p.witness(ctx, i, slot, body, changeKeys)
+		if ws[i] != nil {
+			continue
+		}
+		got, err := p.witness(ctx, i, body, changeKeys)
 		if err != nil {
 			return nil, fmt.Errorf("witness for the %s key of %s: %w", slot.Key.Role, slot.Key.Identity, err)
 		}
-		out = append(out, SlotWitness{Slot: slot, Witness: w})
+		for j, w := range got {
+			ws[j] = &w
+		}
+	}
+	out := make([]SlotWitness, len(p.slots))
+	for i, slot := range p.slots {
+		out[i] = SlotWitness{Slot: slot, Witness: *ws[i]}
 	}
 	return out, nil
 }
 
-// witness asks one planned slot's signer for its witness. A hardware slot is
-// asked through WitnessWith with the operator's unrestricted choice and the
-// change keys, when the signer takes them.
-func (p Prepared) witness(ctx context.Context, i int, slot Slot, body txbuild.TxBody, changeKeys []custody.KeyRef) (txbuild.Witness, error) {
-	if hw, ok := p.witnesser[i].(ports.HardwareWitnesser); ok {
-		return hw.WitnessWith(ctx, slot.Key, body, ports.HardwareTxOptions{Unrestricted: p.unrestricted, ChangeKeys: changeKeys})
+// witness asks the signer of slot i, and answers with the witnesses by slot. A device is
+// asked for all its keys at once, with the operator's unrestricted choice and the change
+// keys: it signs a certificate, a withdrawal or a vote only when it is shown to hold the
+// key they name, and the operator then reviews the transaction once and not once per key.
+//
+// spec: SPO-Xcustody-INV-760, SPO-Xcustody-INV-762
+func (p Prepared) witness(ctx context.Context, i int, body txbuild.TxBody, changeKeys []custody.KeyRef) (map[int]txbuild.Witness, error) {
+	opt := ports.HardwareTxOptions{Unrestricted: p.unrestricted, ChangeKeys: changeKeys}
+	if hw, ok := p.witnesser[i].(ports.HardwareMultiWitnesser); ok {
+		var keys []custody.KeyRef
+		at := map[custody.KeyRef]int{}
+		slotKey := map[int]int{}
+		for j, slot := range p.slots {
+			if _, same := p.witnesser[j].(ports.HardwareMultiWitnesser); !same {
+				continue
+			}
+			if _, dup := at[slot.Key]; !dup {
+				at[slot.Key] = len(keys)
+				keys = append(keys, slot.Key)
+			}
+			slotKey[j] = at[slot.Key]
+		}
+		ws, err := hw.WitnessMany(ctx, keys, body, opt)
+		if err != nil {
+			return nil, err
+		}
+		if len(ws) != len(keys) {
+			return nil, fmt.Errorf("%d witnesses for %d keys", len(ws), len(keys))
+		}
+		out := map[int]txbuild.Witness{}
+		for j, k := range slotKey {
+			out[j] = ws[k]
+		}
+		return out, nil
 	}
-	return p.witnesser[i].Witness(ctx, slot.Key, body)
+	var w txbuild.Witness
+	var err error
+	if hw, ok := p.witnesser[i].(ports.HardwareWitnesser); ok {
+		w, err = hw.WitnessWith(ctx, p.slots[i].Key, body, opt)
+	} else {
+		w, err = p.witnesser[i].Witness(ctx, p.slots[i].Key, body)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return map[int]txbuild.Witness{i: w}, nil
 }
 
 // changeKeys are the hardware change keys of a body: declared only when the
@@ -652,16 +714,16 @@ func (p Pipeline) Execute(ctx context.Context, in Input) (Result, error) {
 	}
 	bal := built.Balanced
 
+	signed, err := in.Prepared.SignWith(ctx, bal.Body, p.DeviceChangeKeys(in, bal.Spec))
+	if err != nil {
+		return Result{}, err
+	}
 	var witnesses []txbuild.Witness
-	for i, slot := range in.Prepared.slots {
-		w, err := in.Prepared.witness(ctx, i, slot, bal.Body, p.DeviceChangeKeys(in, bal.Spec))
-		if err != nil {
-			return Result{}, fmt.Errorf("witness for the %s key of %s: %w", slot.Key.Role, slot.Key.Identity, err)
+	for _, sw := range signed {
+		if err := txbuild.VerifyWitness(bal.Body, sw.Witness, sw.Slot.Hash); err != nil {
+			return Result{}, fmt.Errorf("witness for the %s key of %s: %w", sw.Slot.Key.Role, sw.Slot.Key.Identity, err)
 		}
-		if err := txbuild.VerifyWitness(bal.Body, w, slot.Hash); err != nil {
-			return Result{}, fmt.Errorf("witness for the %s key of %s: %w", slot.Key.Role, slot.Key.Identity, err)
-		}
-		witnesses = append(witnesses, w)
+		witnesses = append(witnesses, sw.Witness)
 	}
 	spec := bal.Spec
 	return p.Deliver(ctx, in, bal.Body, &spec, witnesses, skipped)

@@ -70,8 +70,10 @@ type config struct {
 	Action string `json:"action"`
 	// Misbehave: see the package comment; empty is a correct tool.
 	Misbehave string `json:"misbehave"`
-	Seed      string `json:"seed"`
-	Log       string `json:"log"`
+	// Expert is "off" when the app's expert mode is off; anything else is on.
+	Expert string `json:"expert"`
+	Seed   string `json:"seed"`
+	Log    string `json:"log"`
 }
 
 var cfg config
@@ -179,8 +181,7 @@ func actionGate() {
 		fmt.Println("DISCONNECT: the device was disconnected")
 		os.Exit(1)
 	case "rejected":
-		fmt.Println("Error: Action rejected by user. REJECTED")
-		os.Exit(1)
+		denied("Action rejected by user (0x6e09)")
 	case "error":
 		fmt.Println("ERROR: something broke")
 		os.Exit(1)
@@ -229,13 +230,12 @@ func seedFor(path string) ed25519.PrivateKey {
 func keyOf(file string) (ed25519.PrivateKey, []byte) {
 	raw, err := os.ReadFile(file)
 	var j struct {
-		Path []string `json:"path"`
+		Path string `json:"path"`
 	}
 	if err != nil || json.Unmarshal(raw, &j) != nil {
-		fmt.Fprintln(os.Stderr, "ERROR: unreadable signing file")
-		os.Exit(1)
+		fail("Invalid file contents of hw-signing-file")
 	}
-	k := seedFor(strings.Join(j.Path, "/"))
+	k := seedFor(j.Path)
 	return k, k.Public().(ed25519.PublicKey)
 }
 
@@ -289,7 +289,7 @@ func keyGen(f flags, cold bool) {
 	}
 	writeJSON(vkFile, map[string]string{"type": vkType, "description": vkDesc, "cborHex": "5820" + hex.EncodeToString(vkPub)})
 	writeJSON(f.one("--hw-signing-file"), map[string]any{
-		"type": hwsType, "description": "Hardware Signing File", "path": strings.Split(path, "/"),
+		"type": hwsType, "description": "Hardware Signing File", "path": path,
 		"cborXPubKeyHex": "5840" + hex.EncodeToString(pub) + strings.Repeat("00", 32),
 	})
 	if cold {
@@ -432,6 +432,7 @@ func transform(f flags) {
 
 func witness(f flags) {
 	cbor := readTx(f.one("--tx-file"))
+	signable(cbor, f["--hw-signing-file"], len(f["--allow-unrestricted-mode"]) > 0)
 	if bytes.Contains(cbor, needsUnrestricted) && len(f["--allow-unrestricted-mode"]) == 0 {
 		fmt.Println("SECURITY: the transaction needs unrestricted mode (enable expert mode on the device)")
 		os.Exit(1)

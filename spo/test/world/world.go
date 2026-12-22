@@ -201,7 +201,10 @@ func (s stubToolchain) Tool(_ context.Context, n ports.ToolName) (ports.Tool, er
 
 // HW is a hardware wallet: the real hwcli adapter over the fake tool.
 type HW struct {
-	Lazy    *hwcli.Lazy
+	Lazy *hwcli.Lazy
+	// Device is the emulated Ledger; nil with the stand-in.
+	Device  *Speculos
+	t       *testing.T
 	logPath string
 	cfgPath string
 	cfg     map[string]any
@@ -217,9 +220,12 @@ const Seed = "fakehw-world-seed"
 func (w *World) UseHardware(vendor, app string) *HW {
 	t := w.T
 	t.Helper()
+	if vendor == "Ledger" && Emulated() {
+		return w.useSpeculos()
+	}
 	bin := buildFake(t)
 	dir := t.TempDir()
-	h := &HW{logPath: filepath.Join(dir, "calls.log"), cfgPath: filepath.Join(dir, "fake.json")}
+	h := &HW{t: t, logPath: filepath.Join(dir, "calls.log"), cfgPath: filepath.Join(dir, "fake.json")}
 	h.cfg = map[string]any{"vendor": vendor, "app": app, "toolVersion": "1.20.0", "device": "ok", "action": "ok", "seed": Seed, "log": h.logPath}
 	h.write()
 	tmp := filepath.Join(dir, "tmp")
@@ -228,7 +234,7 @@ func (w *World) UseHardware(vendor, app string) *HW {
 	}
 	cfg := hwcli.Config{
 		Toolchain: stubToolchain{bin}, Runner: execx.OS{}, Files: hwcli.StoreFiles{Store: w.Store.Anchor()},
-		TxID: w.Ledger.TransactionID, PolicyID: w.Ledger.PolicyID, Network: hwcli.Network{Magic: 2},
+		TxID: w.Ledger.TransactionID, PolicyID: w.Ledger.PolicyID, BodyKeys: native.TxViewer{}.BodyKeys, Network: hwcli.Network{Magic: 2},
 		Timeout: 3 * time.Second, Poll: 20 * time.Millisecond, Attempt: 2 * time.Second, TempRoot: tmp,
 		Env: []string{"FAKEHW_CONFIG=" + h.cfgPath},
 	}
@@ -301,8 +307,13 @@ func (h *HW) Prompts() int {
 }
 
 // Set changes one setting of the fake tool: "action" (ok, error, rejected,
-// disconnect, warning) or "device" (ok, nodevice, ...), for the next calls.
+// disconnect, warning) or "device" (ok, nodevice, ...), for the next calls. The
+// emulated firmware cannot be told to misbehave: the test is skipped there.
 func (h *HW) Set(key string, value any) {
+	h.t.Helper()
+	if h.Device != nil {
+		h.t.Skipf("the stand-in's setting %s=%v has no counterpart in real firmware", key, value)
+	}
 	h.cfg[key] = value
 	h.write()
 }
