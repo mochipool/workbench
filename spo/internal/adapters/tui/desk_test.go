@@ -11,6 +11,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 
 	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
@@ -307,6 +308,38 @@ func TestTheActivityLogIsBounded(t *testing.T) {
 			if got := strings.Count(r.m.render(), "\n") + 1; got > minRows {
 				t.Errorf("screen %s has %d rows at %d columns", k, got, w)
 			}
+		}
+	}
+}
+
+// Security review, round three: a long text of a peer ran over the edge of the
+// activity log or of the lines under a list, and its next row could look like an
+// event of its own.
+//
+// spec: SPO-Xmail-SEC-013
+func TestReviewALongPeerTextCannotStartARow(t *testing.T) {
+	r := newDeskRig(t, false)
+	fake := "2026-12-22 08:00:00  carl is online"
+	for _, w := range []int{40, 79, 140} {
+		r.m.Update(tea.WindowSizeMsg{Width: w, Height: 34})
+		pad := strings.Repeat("x", w-1)
+		if got := strings.Join(wrap(pad+fake, w-1), "\n"); !strings.Contains(got, "\n"+fake[:20]) {
+			t.Fatal("the test does not break the row where it should")
+		}
+		r.m.desk.log = nil
+		r.m.logLine(pad + fake)
+		r.m.screen = scActivity
+		log, _ := r.m.activityView()
+		r.m.desk.view.Inbox = []uidesk.Item{{ID: "a", Peer: "bob", Title: strings.Repeat("x", w-1-len("From bob: ")) + fake}}
+		r.m.screen = scInbox
+		list, _ := r.m.listView()
+		for _, row := range append(log, list...) {
+			if strings.HasPrefix(row, "2026") || ansi.StringWidth(row) > w-1 {
+				t.Errorf("%d columns: %q", w, row)
+			}
+		}
+		if !strings.Contains(strings.Join(log, "\n"), "\n      2026-12-22") {
+			t.Errorf("the text is gone:\n%s", strings.Join(log, "\n"))
 		}
 	}
 }

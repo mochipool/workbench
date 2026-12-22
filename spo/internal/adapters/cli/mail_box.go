@@ -91,15 +91,22 @@ func peerName(names map[party.Fingerprint]string, fp party.Fingerprint) string {
 func safePlain(s string) string { return textsafe.Text(s) }
 
 // noteWidth is where a line of a note is broken, so that a terminal of 80 columns
-// does not break it itself and start a row without the bar.
+// does not break it itself and start a row without the bar. In a terminal that says
+// it is narrower the lines are broken earlier (noteCols).
 const noteWidth = 72
 
-// printNote writes the text of a note. Every row starts with a bar, so that
+// noteCols is the width of a note's text in the terminal t, beside the bar.
+func noteCols(t Terminal) int {
+	cols, _ := geometry(t)
+	return min(noteWidth, max(cols-7, 8))
+}
+
+// printNote writes the text of a note, in rows of width columns. Every row starts with a bar, so that
 // nothing a peer writes can look like a line of this program, and what could act
 // on the terminal is shown as an escape.
 //
 // spec: SPO-Xmail-SEC-005
-func printNote(w io.Writer, text string) {
+func printNote(w io.Writer, text string, width int) {
 	for _, line := range strings.Split(text, "\n") {
 		row, used := 0, 0
 		line = textsafe.Text(strings.ReplaceAll(line, "\t", "    "))
@@ -108,7 +115,7 @@ func printNote(w io.Writer, text string) {
 			if r >= 0x1100 { // may be drawn two columns wide
 				cells = 2
 			}
-			if used+cells > noteWidth {
+			if used+cells > width {
 				fmt.Fprintf(w, "    | %s\n", line[row:i])
 				row, used = i, 0
 			}
@@ -283,7 +290,7 @@ whose key signed it. "Sent" is what the sender's clock said.`,
 				w := a.d.Out
 				fmt.Fprintf(w, "%s from %s\n  id        %x\n  sender    %s\n  sent      %s\n  received  %s\n", typeText(e.Type), peerName(names, e.From), e.ID[:], e.From, mail.Clock(e.SentAt), mail.Clock(e.ReceivedAt))
 				if e.Type == party.TypeNote {
-					printNote(w, e.Text)
+					printNote(w, e.Text, noteCols(a.term))
 					fmt.Fprintf(w, "Answer with: spo message %s TEXT\n", peerName(names, e.From))
 					return nil
 				}

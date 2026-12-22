@@ -880,7 +880,7 @@ func (m *model) listView() ([]string, string) {
 	cur := m.selected()
 	add := func(label, text string) {
 		if text != "" {
-			detail = append(detail, wrap(CleanLine(label+text), m.w-1)...)
+			detail = append(detail, wrapUnder(CleanLine(label+text), m.w-1)...)
 		}
 	}
 	switch m.screen {
@@ -1007,7 +1007,7 @@ func (m *model) activityView() ([]string, string) {
 	}
 	var all []string
 	for _, l := range d.log {
-		all = append(all, wrap(l, m.w-1)...)
+		all = append(all, wrapUnder(l, m.w-1)...)
 	}
 	if len(all) == 0 {
 		all = wrapWords("Nothing yet. s starts a session with your peers: the commands stay usable while it runs.", m.w-1)

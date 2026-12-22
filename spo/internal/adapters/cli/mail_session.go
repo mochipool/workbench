@@ -387,7 +387,7 @@ func (r *partyRun) printSessionEvent(ctx context.Context, e mailsession.Event, s
 	}
 	fmt.Fprintf(out, "%s  %s\n", e.At.UTC().Format(time.DateTime), text)
 	if e.Kind == mailsession.Received && e.Handled.Effect == "note" && !e.Handled.Refused && !service {
-		printNote(out, e.Handled.Text)
+		printNote(out, e.Handled.Text, noteCols(r.a.term))
 	}
 }
 

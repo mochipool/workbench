@@ -57,6 +57,23 @@ func wrap(s string, w int) []string {
 	return out
 }
 
+// wrapUnder is wrap with every row after the first of a line set in, so that a long
+// text a peer chose cannot start a row that looks like a line of this program.
+//
+// spec: SPO-Xmail-SEC-013
+func wrapUnder(s string, w int) []string {
+	const in = "      "
+	first := wrap(s, w)
+	if len(first) < 2 {
+		return first
+	}
+	out := first[:1:1]
+	for _, l := range wrap(strings.TrimPrefix(s, first[0]), w-len(in)) {
+		out = append(out, in+l)
+	}
+	return out
+}
+
 func (m *model) bodyHeight() int {
 	if h := m.h - 4; h > 3 {
 		return h
