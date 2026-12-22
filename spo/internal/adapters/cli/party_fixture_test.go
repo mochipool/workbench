@@ -173,7 +173,7 @@ func realKit(st ports.NamedStore) *PartyKit {
 		v, _ = st.(ports.NamedVault)
 	}
 	reg := partystore.Registry{}
-	return &PartyKit{Kit: envelope.Kit{Store: st, Vault: v}, Registry: reg, SetScope: reg.SetScope, Replay: partystore.Replay{}, Addresses: native.Ledger{},
+	return &PartyKit{Kit: envelope.Kit{Store: st, Vault: v}, Registry: reg, SetScope: reg.SetScope, SetProof: reg.SetProof, Replay: partystore.Replay{}, Addresses: native.Ledger{},
 		CheckAncestors: filebag.CheckAncestors, OpenInbox: bagOpener(filebag.Open), OpenOutput: bagOpener(filebag.OpenOutput),
 		Tailcat: TailcatOps{NewNodeKey: tailcat.NewKey, NodePublic: tailcat.PublicKey}}
 }

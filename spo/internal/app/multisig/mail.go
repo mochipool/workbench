@@ -161,7 +161,7 @@ var ErrNotNow = errors.New("this device cannot take it now, and the sender's dev
 // every check of its own.
 //
 // spec: SPO-Xmail-IF-003, SPO-Xmail-SEC-002
-func (d Desk) Handle(ctx context.Context, rcv ports.Received) (Handled, error) {
+func (d Desk) Handle(ctx context.Context, rcv ports.Received) (h Handled, err error) {
 	n := d.Coordinator.Node
 	if n.Offline && !rcv.Via().IsFile() {
 		return Handled{}, ErrOffline
@@ -173,6 +173,8 @@ func (d Desk) Handle(ctx context.Context, rcv ports.Received) (Handled, error) {
 	defer local.Destroy()
 	now := n.Clock.Now()
 	var t party.Type
+	var id party.MessageID
+	defer func() { h.Message = id }()
 	err = n.Store.View(ctx, func(r ports.NamedReader) error {
 		lookup, _, err := n.loadParties(r)
 		if err != nil {
@@ -182,7 +184,7 @@ func (d Desk) Handle(ctx context.Context, rcv ports.Received) (Handled, error) {
 		if err != nil {
 			return err
 		}
-		t = o.Type()
+		t, id = o.Type(), o.ID()
 		return nil
 	})
 	if err != nil {

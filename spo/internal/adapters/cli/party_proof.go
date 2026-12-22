@@ -15,6 +15,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/handles"
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
+	"github.com/mochipool/workbench/spo/internal/app/parties"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/cose"
 	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
@@ -32,7 +33,12 @@ import (
 
 // proofKit is what the wallet proofs need beside the party ports.
 func (r *partyRun) proofKit() multisig.ProofKit {
-	return multisig.ProofKit{Network: r.networkID(), CheckKey: r.proofCheck().CheckKey,
+	check := r.proofCheck()
+	binding := func(ctx context.Context, statement, key []byte, fp party.Fingerprint, existing []party.Party, now time.Time) (party.WalletProof, error) {
+		p, _, err := check.CheckOffer(ctx, &parties.BindingEvidence{Statement: statement, Key: key}, fp, existing, now)
+		return p, err
+	}
+	return multisig.ProofKit{Network: r.networkID(), CheckKey: check.CheckKey, Binding: binding,
 		Nonce: func() (n [walletproof.NonceSize]byte, err error) { _, err = rand.Read(n[:]); return n, err }}
 }
 
@@ -44,8 +50,8 @@ func (a *app) partyChallengeCommand() *cobra.Command {
 		Long: `Ask an enrolled party to sign a new random number with a key of its wallet. The
 signed text names the number, your device, its device and the end of the time
 allowed, so an old answer or one copied from someone else is refused. The
-question waits in the outbox like every envelope (spo party outbox export, or
-the live connection). The other operator answers with: spo party prove. See the
+question waits in the outbox like every envelope (spo session, or by file spo
+outbox export). The other operator answers with: spo party prove. See the
 answer with: spo party show NAME.
 
 A party has one open question: asking again replaces it. An answer never lets a
@@ -63,7 +69,7 @@ party do more than its enrollment does.`,
 				if err != nil {
 					return err
 				}
-				fmt.Fprintf(a.d.Out, "Asked %s to prove its wallet, until %s.\nThe question waits in the outbox: spo party outbox export DIR, or the live connection. They answer with: spo party prove\n",
+				fmt.Fprintf(a.d.Out, "Asked %s to prove its wallet, until %s.\nThe question waits in the outbox: it goes when both are in a session (spo session), or by file with spo outbox export DIR. They answer with: spo party prove\n",
 					args[0], utcText(c.Until))
 				return nil
 			})
@@ -288,7 +294,7 @@ func (a *app) prove(ctx context.Context, r *partyRun, name string, f *proveFlags
 	if _, err := n.AnswerProof(ctx, q, ans); err != nil {
 		return err
 	}
-	fmt.Fprintf(w, "The answer to %s waits in the outbox: spo party outbox export DIR, or the live connection.\n", q.Name)
+	fmt.Fprintf(w, "The answer to %s waits in the outbox: spo outbox export DIR (by file), or a session (spo session).\n", q.Name)
 	return nil
 }
 
@@ -463,9 +469,11 @@ type peerView struct {
 	fresh   map[party.Fingerprint]multisig.PeerProof
 	waiting map[party.Fingerprint]time.Time
 	// skip is why no handle is looked up, "" when they are.
-	skip   string
-	labels handles.Labeller
-	now    time.Time
+	skip    string
+	labels  handles.Labeller
+	now     time.Time
+	revokes parties.WalletRevokes
+	offers  map[string]multisig.ProofOffer // by local name
 }
 
 func (r *partyRun) peerView(ctx context.Context, lookup bool, skip string) (peerView, error) {
@@ -477,8 +485,31 @@ func (r *partyRun) peerView(ctx context.Context, lookup bool, skip string) (peer
 		v.labels = handles.Labeller{Policy: r.env.HandlePolicy, Utxos: r.env.Utxos, Cross: r.env.UtxoCross}
 	}
 	var err error
-	v.fresh, v.waiting, err = r.node().PeerProofs(ctx)
+	if v.fresh, v.waiting, err = r.node().PeerProofs(ctx); err != nil {
+		return v, err
+	}
+	offers, err := r.node().ProofOffers(ctx)
+	if err != nil {
+		return v, err
+	}
+	v.offers = map[string]multisig.ProofOffer{}
+	for _, o := range offers {
+		v.offers[o.Name] = o
+	}
+	err = r.s.Store.View(ctx, func(rd ports.NamedReader) error {
+		var err error
+		v.revokes, err = parties.ReadRevokes(rd)
+		return err
+	})
 	return v, err
+}
+
+// revoked is when the wallet key withdrew the recorded binding of p, if it did.
+func (v peerView) revoked(p party.Party) (time.Time, bool) {
+	if p.Proof == nil {
+		return time.Time{}, false
+	}
+	return v.revokes.Revoked(*p.Proof)
 }
 
 // print writes what is known of a party's wallet: the binding given at
@@ -489,11 +520,14 @@ func (v peerView) print(ctx context.Context, w, errw io.Writer, p party.Party) {
 	b := p.Proof
 	if b != nil {
 		fmt.Fprintf(w, "  wallet key %x  binding until %s\n", b.WalletKey[:], utcText(b.Until))
+		gone, revoked := v.revoked(p)
 		switch {
 		case b.Unverified != "":
 			warnUnverified(errw, p.Name, b.Unverified)
+		case revoked:
+			fmt.Fprintf(w, "    REVOKED: the wallet key withdrew it, as of %s: it proves nothing now\n", utcText(gone.Unix()))
 		case v.now.Unix() > b.Until:
-			fmt.Fprintln(w, "    the binding has ended: it proves nothing now")
+			fmt.Fprintf(w, "    the binding has ended: it proves nothing now. They renew it with: spo party bind, then spo party proof send\n")
 		default:
 			fmt.Fprintf(w, "    %s\n    proven: the key signed for this device, valid from %s\n", peerproof.KeyTypeText(party.ClaimNone), utcText(b.From))
 		}
@@ -502,6 +536,8 @@ func (v peerView) print(ctx context.Context, w, errw io.Writer, p party.Party) {
 	switch {
 	case has && f.Damaged != "":
 		fmt.Fprintf(w, "  fresh proof: the stored answer no longer verifies (%s): it proves nothing\n", safeText(f.Damaged))
+	case has && !f.Revoked.IsZero():
+		fmt.Fprintf(w, "  fresh proof, checked %s: REVOKED, the wallet key withdrew this device as of %s: it proves nothing now\n", f.At.UTC().Format(time.DateTime+" MST"), utcText(f.Revoked.Unix()))
 	case has:
 		fmt.Fprintf(w, "  fresh proof, checked %s; it says nothing about later\n", f.At.UTC().Format(time.DateTime+" MST"))
 		printAssessment(w, f.Assessment)
@@ -510,6 +546,9 @@ func (v peerView) print(ctx context.Context, w, errw io.Writer, p party.Party) {
 		}
 	case b == nil:
 		fmt.Fprintf(w, "  wallet: not proven; ask with: spo party challenge %s\n", p.Name)
+	}
+	if o, ok := v.offers[p.Name]; ok {
+		fmt.Fprintf(w, "  a newer wallet proof is offered (wallet key %x, until %s); nothing changes until: spo party proof accept %s\n", o.WalletKey[:], utcText(o.Until.Unix()), p.Name)
 	}
 	if t, ok := v.waiting[p.Fingerprint]; ok {
 		fmt.Fprintf(w, "  a question for a fresh proof is open until %s\n", t.UTC().Format(time.DateTime+" MST"))
@@ -558,6 +597,8 @@ func (v peerView) provenAddress(p party.Party) ([]byte, string) {
 	const noAddress = "the peer gave no address, only a key"
 	if f, ok := v.fresh[p.Fingerprint]; ok && f.Damaged == "" {
 		switch {
+		case !f.Revoked.IsZero():
+			return nil, "the wallet key withdrew what it signed"
 		case f.Standing != peerproof.StandingProven:
 			return nil, "the wallet is not proven"
 		case len(f.Address) == 0:
@@ -566,6 +607,9 @@ func (v peerView) provenAddress(p party.Party) ([]byte, string) {
 			return nil, "the peer gave a stake address, which holds no assets"
 		}
 		return f.Address, ""
+	}
+	if _, gone := v.revoked(p); gone {
+		return nil, "the wallet key withdrew what it signed"
 	}
 	if p.Proof == nil || p.Proof.Unverified != "" || v.now.Unix() > p.Proof.Until {
 		return nil, "the wallet is not proven"

@@ -1,0 +1,380 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/mochipool/workbench/spo/internal/app/multisig"
+	mailsession "github.com/mochipool/workbench/spo/internal/app/session"
+	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/mail"
+	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/peerport"
+)
+
+// `spo session` and `spo serve`: the same loop (app/session) over the peer link,
+// with an operator watching or without one. Both take the workspace open as any
+// other command does, and neither can approve, answer or sign: the signer they
+// receive requests with is given no key to sign with and a gate that is always shut.
+
+// shutGate is the approval gate of a session: there is no operator to ask.
+//
+// spec: SPO-Xmail-SEC-004
+type shutGate struct{}
+
+var errShutGate = errors.New("a session receives and delivers only: approve with spo party approve ID")
+
+func (shutGate) Reauthenticate(context.Context, custody.KeyRef, [32]byte) error { return errShutGate }
+
+// plansOnly is a signer directory that says which signer would answer for a key,
+// which receiving a request needs to know, and gives out nothing that signs.
+//
+// spec: SPO-Xmail-SEC-004
+type plansOnly struct{ ports.SignerDirectory }
+
+// profileOnly is a signer that cannot sign.
+type profileOnly struct{ p custody.Profile }
+
+func (s profileOnly) Profile() custody.Profile { return s.p }
+
+func noSigning(s ports.Signer, err error) (ports.Signer, error) {
+	if err != nil {
+		return nil, err
+	}
+	return profileOnly{s.Profile()}, nil
+}
+
+func (d plansOnly) ForPlan() ports.SignerDirectory {
+	return plansOnly{ports.ForPlan(d.SignerDirectory)}
+}
+
+func (d plansOnly) SignerFor(key custody.KeyRef) (ports.Signer, error) {
+	return noSigning(d.SignerDirectory.SignerFor(key))
+}
+
+func (d plansOnly) SignerForOperation(key custody.KeyRef, op custody.Operation) (ports.Signer, error) {
+	return noSigning(ports.SignerForOperation(d.SignerDirectory, key, op))
+}
+
+func (d plansOnly) Connected(key custody.KeyRef) ([]ports.ConnectedSigner, error) {
+	cs, err := d.SignerDirectory.Connected(key)
+	out := make([]ports.ConnectedSigner, 0, len(cs))
+	for _, c := range cs {
+		c.Signer = profileOnly{c.Signer.Profile()}
+		out = append(out, c)
+	}
+	return out, err
+}
+
+const sessionCannot = `It never approves, answers or signs anything: what arrives waits in the inbox,
+and what it sends are envelopes that you queued. A request for a pool cold key is
+never sent this way and is refused when it arrives.`
+
+func (a *app) sessionCommand() *cobra.Command {
+	var f signerFlags
+	cmd := &cobra.Command{
+		Use:   "session",
+		Short: "Meet your peers now: show who is online, deliver the outbox, receive the inbox",
+		Long: `Connect to the enrolled parties you exchanged link cards with (spo party card) and
+stay connected until you press Ctrl-C. There is no server between you: the two
+devices talk to each other, end to end encrypted, and only envelopes that one
+sealed to the other cross the connection (a relay may pass the encrypted packets
+on when no direct way is found).
+
+While it runs it says who comes and goes, delivers what waits in your outbox when
+its recipient is online, and takes in what peers send; a text message is shown
+as it arrives. Work on in another terminal: spo inbox, spo message NAME TEXT,
+spo party review ID and spo party approve ID all work beside it, and what they
+queue goes out within seconds.
+
+` + sessionCannot + `
+
+One of spo session and spo serve can run per workspace. Both need an identity
+made with spo party init --tailcat. Not available in offline mode.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error { return a.runSession(cmd, &f, false) },
+	}
+	f.addSession(cmd)
+	return cmd
+}
+
+func (a *app) serveCommand() *cobra.Command {
+	var f signerFlags
+	cmd := &cobra.Command{
+		Use:   "serve",
+		Short: "Stay reachable for your peers with nobody at the keyboard (service mode)",
+		Long: `The same as spo session for a machine that stays on: receive what peers send into
+the sealed inbox, acknowledge it, and deliver what waits in the outbox whenever a
+peer comes online. It asks nothing while it runs. The text of a message is not
+printed, because the output of a service is usually kept in a log: read it with
+spo inbox.
+
+` + sessionCannot + `
+
+Starting it needs you. The workspace is opened as for any command: its passphrase
+(typed, or on a descriptor with --passphrase-fd), a security key, or a Vault or
+KMS slot. There is no unattended unlock, and no option to keep the passphrase in
+a file: after a reboot the service waits until an operator opens the workspace
+again. While it runs the opened workspace is in this process's memory, so run it
+on a machine you trust as much as the one you sign on. See
+docs/how-to/run-as-a-service.md for a systemd unit.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error { return a.runSession(cmd, &f, true) },
+	}
+	f.addSession(cmd)
+	return cmd
+}
+
+func (f *signerFlags) addSession(cmd *cobra.Command) {
+	cmd.Flags().StringVar(&f.snapshot, "own-snapshot", "", "an offline snapshot that YOU took on this machine, as this signer's own view of the UTxOs (as for spo party review). Without it, light mode uses its own provider; with neither, a signing request that arrives is refused, because a network peer must not make you sign blind")
+	addChainFlags(cmd, &f.chain, false)
+}
+
+func (a *app) runSession(cmd *cobra.Command, f *signerFlags, service bool) error {
+	needs := append([]Need{CapTxID, needNetwork{}}, signerNeeds...)
+	return a.party(cmd, &f.chain, needs, func(ctx context.Context, r *partyRun) error { return r.session(ctx, f, service) })
+}
+
+// desk takes every envelope of a session. The keys this device holds are read
+// again for each one, because another command may have added one since the start.
+//
+// spec: SPO-Xmail-IF-003, SPO-Xmail-SEC-004
+func (r *partyRun) desk(ctx context.Context, f *signerFlags) (multisig.Handler, string, error) {
+	co, err := r.coordinator()
+	if err != nil {
+		return nil, "", err
+	}
+	sg, why, err := r.signer(ctx, f.snapshot, r.dirs("", ""))
+	if err != nil {
+		return nil, "", mapSignerErr(err)
+	}
+	sg.Signers, sg.Gate = plansOnly{sg.Signers}, shutGate{}
+	return func(ctx context.Context, rcv ports.Received) (multisig.Handled, error) {
+		keys, err := loadStoreKeys(ctx, r.s.Store)
+		if err != nil {
+			return multisig.Handled{}, err
+		}
+		s := sg
+		s.Keys, s.Owned = keys, keys.Owned()
+		h, err := multisig.Desk{Coordinator: co, Signer: &s}.Handle(ctx, rcv)
+		return h, mapSignerErr(err)
+	}, why, nil
+}
+
+// session runs the peer link until ctx ends.
+//
+// spec: SPO-Xmail-IF-021, SPO-Xmail-IF-022
+func (r *partyRun) session(ctx context.Context, f *signerFlags, service bool) (err error) {
+	l, err := r.kit().Kit.Local(ctx)
+	if err != nil {
+		return partyIdentityErr(err)
+	}
+	id := l.Identity()
+	l.Destroy()
+	handle, why, err := r.desk(ctx, f)
+	if err != nil {
+		return err
+	}
+	// The link must not wait for the terminal.
+	faults := make(chan error, 16)
+	link, err := r.startLink(ctx, func(err error) {
+		select {
+		case faults <- err:
+		default:
+		}
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
+	}
+	defer registerLink(link)()
+	w, errw := r.a.d.Out, r.a.d.Err
+	if service {
+		fmt.Fprintf(w, "Serving as %s (%s).\n", safeText(id.Label), id.Fingerprint())
+	} else {
+		fmt.Fprintf(w, "Session of %s (%s). Ctrl-C ends it.\n", safeText(id.Label), id.Fingerprint())
+	}
+	fmt.Fprintf(w, "This device's own chain view, for signing requests: %s.\n", why)
+	r.printPeersAndBacklog(ctx)
+	done := make(chan struct{})
+	quit := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case err := <-faults:
+				fmt.Fprintf(errw, "note: %s\n", safePlain(err.Error()))
+			case <-quit:
+				return
+			}
+		}
+	}()
+	s := mailsession.Session{Link: link, Outbox: r.node().Outbox(), Handle: handle, Clock: r.env.Clock,
+		Housekeep: func(ctx context.Context) error { r.sweepNotices(ctx); return nil },
+		Event:     func(e mailsession.Event) { r.printSessionEvent(context.WithoutCancel(ctx), e, service) }}
+	err = s.Run(ctx)
+	cerr := link.Close()
+	close(quit)
+	<-done
+	if n, qerr := r.waitingItems(context.WithoutCancel(ctx)); qerr == nil && n > 0 {
+		fmt.Fprintf(w, "%d item(s) still wait in the outbox; they go in the next session. See: spo outbox --help, spo outbox\n", n)
+	}
+	if service {
+		fmt.Fprintln(w, "Stopped serving.")
+	} else {
+		fmt.Fprintln(w, "Session ended.")
+	}
+	if cerr != nil {
+		cerr = fmt.Errorf("closing the peer link: %w", cerr)
+	}
+	return errors.Join(err, cerr)
+}
+
+func (r *partyRun) waitingItems(ctx context.Context) (int, error) {
+	items, err := r.node().Outbox().All(ctx)
+	n := 0
+	for _, it := range items {
+		if !it.State(r.env.Clock.Now()).Done() {
+			n++
+		}
+	}
+	return n, err
+}
+
+// printPeersAndBacklog says at the start whom this device can meet, what waits for
+// them and what waits here.
+func (r *partyRun) printPeersAndBacklog(ctx context.Context) {
+	w := r.a.d.Out
+	if svc, err := r.linkService(); err == nil {
+		if ro, err := svc.Roster(ctx); err == nil {
+			routes, _ := r.routes(ctx)
+			if len(ro.Peers) == 0 {
+				fmt.Fprintln(w, "No enrolled party can be reached over the link: enroll one whose identity was made with spo party init --tailcat, and exchange link cards (spo party card --help).")
+			}
+			for _, p := range ro.Peers {
+				seen := "has not been online yet"
+				if t := routes[p.Party].LastOnline; !t.IsZero() {
+					seen = "was last online at " + mail.Clock(t)
+				}
+				switch {
+				case p.Dial == (party.NodeKey{}) && !p.HasAddress:
+					seen = "cannot be reached: import a link card of theirs (spo party card import FILE), and give them yours (spo party card export FILE --for " + p.Name + ")"
+				case p.Dial == (party.NodeKey{}):
+					seen += "; you have an invitation only, so they cannot connect to you: exchange link cards (spo party card --help)"
+				}
+				fmt.Fprintf(w, "  %s %s\n", p.Name, seen)
+			}
+		}
+	}
+	if n, err := r.waitingItems(ctx); err == nil {
+		fmt.Fprintf(w, "Outbox: %d waiting (spo outbox).", n)
+	}
+	unread := 0
+	if es, err := r.entries(ctx); err == nil {
+		for _, e := range es {
+			if !e.Read {
+				unread++
+			}
+		}
+	}
+	if todo, err := r.waitingForYou(ctx); err == nil {
+		fmt.Fprintf(w, " Inbox: %d unread, %d for your decision (spo inbox).", unread, len(todo))
+	}
+	fmt.Fprintln(w, "\nTimes are UTC.")
+}
+
+// printSessionEvent is one line for what happened. A note's own text is shown in a
+// session and never by the service, whose output usually ends in a log that is
+// not sealed.
+//
+// spec: SPO-Xmail-IF-021, SPO-Xmail-IF-022
+func (r *partyRun) printSessionEvent(ctx context.Context, e mailsession.Event, service bool) {
+	names, _ := r.peerNames(ctx)
+	who := peerName(names, e.Peer)
+	item := fmt.Sprintf("the %s %.8s", typeText(party.Type(e.Item.Type)), e.Item.ID)
+	var text string
+	out := r.a.d.Out
+	switch e.Kind {
+	case mailsession.Online:
+		text = who + " is online"
+	case mailsession.Offline:
+		text = who + " is offline"
+	case mailsession.Delivered:
+		text = fmt.Sprintf("%s was delivered to %s's device", item, who)
+	case mailsession.NotAcknowledged:
+		text = fmt.Sprintf("%s's device did not acknowledge %s; it stays in the outbox and is sent again", who, item)
+	case mailsession.Expired:
+		text = fmt.Sprintf("%s for %s expired: it was not delivered and is not sent any more", item, peerName(names, fpHex(e.Item.To)))
+	case mailsession.Received:
+		if e.Handled.HasSender {
+			who = peerName(names, e.Handled.Sender)
+		} else {
+			who = ""
+		}
+		text = handledText(e.Handled, who)
+		if e.Handled.Later {
+			text += "; the sender's device keeps it and sends it again"
+		}
+	case mailsession.NotTaken:
+		out, text = r.a.d.Err, fmt.Sprintf("could not take an envelope of %s now, so their device keeps it and sends it again: %s", who, safePlain(e.Err.Error()))
+	default:
+		out, text = r.a.d.Err, "note: "+safePlain(e.Err.Error())
+	}
+	fmt.Fprintf(out, "%s  %s\n", e.At.UTC().Format(time.DateTime), text)
+	if e.Kind == mailsession.Received && e.Handled.Effect == "note" && !e.Handled.Refused && !service {
+		printNote(out, e.Handled.Text)
+	}
+}
+
+// ---- a rotation handed over while the old identity still connects --------------
+
+// rotationWait is how long party rotate --link waits for the peers.
+var rotationWait = time.Minute
+
+// deliverAnnouncements gives each announcement to its recipient's device over the
+// link and reports the ones acknowledged. It waits for a peer that is offline
+// until rotationWait is over.
+//
+// spec: SPO-Xmail-IF-005
+func (r *partyRun) deliverAnnouncements(ctx context.Context, link peerport.Link, as []ports.SealedAnnouncement) map[party.MessageID]bool {
+	ctx, cancel := context.WithTimeout(ctx, rotationWait)
+	defer cancel()
+	names, _ := r.peerNames(ctx)
+	type result struct {
+		a   ports.SealedAnnouncement
+		err error
+	}
+	got := make(chan result, len(as))
+	for _, a := range as {
+		go func() {
+			err := link.Connect(ctx, a.To)
+			if err == nil {
+				err = link.Send(ctx, a.To, a.Envelope)
+			}
+			got <- result{a, err}
+		}()
+	}
+	out := map[party.MessageID]bool{}
+	for range as {
+		x := <-got
+		if x.err == nil {
+			out[x.a.ID] = true
+			fmt.Fprintf(r.a.d.Out, "  announced to %s's device\n", peerName(names, x.a.To))
+			continue
+		}
+		why := "not online"
+		if !errors.Is(x.err, context.DeadlineExceeded) {
+			why = strings.TrimSpace(safePlain(x.err.Error()))
+		}
+		fmt.Fprintf(r.a.d.Out, "  not announced to %s (%s): it needs the file\n", peerName(names, x.a.To), why)
+	}
+	return out
+}

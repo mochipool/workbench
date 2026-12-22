@@ -168,6 +168,9 @@ type Handled struct {
 	// connection ended before its sender had the acknowledgement. It had no effect
 	// and needs none.
 	Repeat bool
+	// Message is the id of the envelope, once its signature verified; the inbox
+	// lists it by this. Only Desk.Handle sets it.
+	Message party.MessageID
 	// Text is the text of a note, the peer's own words: untrusted.
 	Text string
 }

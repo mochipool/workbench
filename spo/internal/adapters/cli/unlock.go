@@ -1047,7 +1047,7 @@ const recoveryCompositeAnnotation = "spo/recovery-composite"
 const recoveryCompositeCommands = "workspace rotate, workspace policy set, store slots"
 
 // checkUnlockScope refuses --unlock recovery-composite for a command that does not need
-// it, before any prompt: a long-running command (party serve) would otherwise hold the
+// it, before any prompt: a long-running command (session, serve) would otherwise hold the
 // recovery key for its lifetime.
 func (a *app) checkUnlockScope(cmd *cobra.Command) error {
 	if a.unlock != "recovery-composite" || cmd.Annotations[recoveryCompositeAnnotation] == "true" {

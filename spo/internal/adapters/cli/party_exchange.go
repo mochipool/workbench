@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -20,7 +19,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
-	"github.com/mochipool/workbench/spo/internal/app/parties"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -28,8 +26,8 @@ import (
 
 // The file transport is a pair of commands and a directory. A coordinator
 // writes request envelopes (spo party request export), a signer imports them
-// (spo party inbox import), reviews and approves, and exports its response
-// (spo party outbox export); the coordinator imports the response the same way.
+// (spo inbox import), reviews and approves, and exports its response
+// (spo outbox export); the coordinator imports the response the same way.
 // Whatever carries the files (a stick, never a synced folder) carries
 // ciphertext that is signed: the same checks run as over a network
 // (SPO-Xparty-SEC-002).
@@ -53,7 +51,7 @@ the files to the signers on a stick; do not use a synced folder.
 
 Only the requests of this pool's collection are written. Anything else waiting
 in the outbox (responses, invitations, other collections' requests) stays
-queued: spo party outbox export DIR writes everything and says so.
+queued: spo outbox export DIR writes everything and says so.
 
 --purpose is shown to the signer as YOUR claim, apart from what the signer
 decodes from the body itself. --renew sends a new request for a slot that
@@ -115,7 +113,7 @@ already has one outstanding; the old request's answer is then refused as stale.`
 				}
 				fmt.Fprintf(w, "%d request(s) written to %s.\n", requested, d.outbox)
 				if requested > 0 {
-					fmt.Fprintln(w, "Carry them to the signers (a stick, not a synced folder); each imports its file with: spo party inbox import FILE")
+					fmt.Fprintln(w, "Carry them to the signers (a stick, not a synced folder); each imports its file with: spo inbox import FILE")
 				}
 				if refused > 0 {
 					return fmt.Errorf("%d slot(s) were not requested", refused)
@@ -135,12 +133,14 @@ already has one outstanding; the old request's answer is then refused as stale.`
 	var qcf chainFlags
 	queue := &cobra.Command{
 		Use:   "queue POOL [--purpose TEXT] [--renew]",
-		Short: "Seal the signing requests of a pool registration into the outbox, for spo party serve to deliver over tailcat",
+		Short: "Seal the signing requests of a pool registration into the outbox, for a session to deliver",
 		Long: `Like request export, but the requests are only sealed and kept in the outbox:
-spo party serve sends each to its signer when that signer connects, and sends
-it again, with the same message id, each time the signer reconnects until the
-slot is answered. A request for the pool cold key is refused here: it may travel
-by file only (request export). Not available in offline mode.`,
+a session of this workspace (spo session, or spo serve on a machine that stays
+on) hands each to its signer when both are online, and spo outbox says when its
+device had it. A request that is not delivered in 7 days, or by the end of the
+transaction's own time, expires. A request for the pool cold key is refused
+here: it may travel by file only (request export). Not available in offline
+mode.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name, err := poolArg(args[0])
@@ -174,7 +174,7 @@ by file only (request export). Not available in offline mode.`,
 						refused++
 					}
 				}
-				fmt.Fprintf(a.d.Out, "%d request(s) sealed into the outbox. Deliver them with: spo party serve\n", queued)
+				fmt.Fprintf(a.d.Out, "%d request(s) sealed into the outbox. They go when the signer and this device are both in a session: spo session (or spo serve). See them with: spo outbox\n", queued)
 				if refused > 0 {
 					return fmt.Errorf("%d slot(s) were not requested", refused)
 				}
@@ -264,8 +264,15 @@ func (r *partyRun) collectionWireID(ctx context.Context, poolName string) (party
 	return id, err
 }
 
+// partyOutboxCommand is the outbox under its older path, with the commands it
+// had there: the same ones as under spo outbox.
 func (a *app) partyOutboxCommand() *cobra.Command {
-	c := &cobra.Command{Use: "outbox", Short: "Envelopes waiting to be carried to another party"}
+	c := &cobra.Command{Use: "outbox", Short: "The older path of spo outbox: export, retry, status"}
+	c.AddCommand(a.outboxExportCommand(), a.outboxListCommand("status"), a.outboxRetryCommand())
+	return c
+}
+
+func (a *app) outboxExportCommand() *cobra.Command {
 	var yes, again bool
 	var cf chainFlags
 	cmd := &cobra.Command{
@@ -340,7 +347,7 @@ spo party request export POOL --out DIR.`,
 				}
 				sort.Strings(names)
 				if len(items) > 0 {
-					fmt.Fprintf(w, "spo party outbox export writes EVERYTHING that waits: %d envelope(s) for %d recipient(s), to %s:\n", len(items), len(per), args[0])
+					fmt.Fprintf(w, "spo outbox export writes EVERYTHING that waits: %d envelope(s) for %d recipient(s), to %s:\n", len(items), len(per), args[0])
 				}
 				for _, l := range names {
 					var parts []string
@@ -378,79 +385,7 @@ spo party request export POOL --out DIR.`,
 	cmd.Flags().BoolVar(&yes, "yes", false, "write the envelopes of several recipients to one directory without asking")
 	cmd.Flags().BoolVar(&again, "resend-rotation", false, "write the rotation announcements that were already written again (valid for 7 days after the rotation)")
 	addChainFlags(cmd, &cf, false)
-	c.AddCommand(cmd, a.partyOutboxStatusCommand(), a.partyOutboxRetryCommand())
-	return c
-}
-
-// partyOutboxStatusCommand lists what waits, and what a transport refused, with
-// when, by which kind of transport and why (SPO-Xparty-INV-040).
-func (a *app) partyOutboxStatusCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "status",
-		Short: "What waits in the outbox, and what a transport refused and why",
-		Long: `List every envelope that waits to be carried: its type, its recipient (the local
-name) and its expiry. An envelope a transport refused is offered to that kind of transport again after an hour,
-or at once after spo party outbox retry; a transport of the other kind (a file)
-is offered it at once.`,
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error {
-				items, err := r.node().Outbox().Pending(ctx)
-				if err != nil {
-					return err
-				}
-				w := a.d.Out
-				if len(items) == 0 {
-					fmt.Fprintln(w, "Nothing waits in the outbox.")
-					return nil
-				}
-				names := map[string]string{}
-				if ps, err := (parties.List{Store: r.s.Store, Registry: r.kit().Registry}).Run(ctx); err == nil {
-					for _, p := range ps {
-						names[hex.EncodeToString(p.Fingerprint[:])] = p.Name
-					}
-				}
-				refused := 0
-				for _, it := range items {
-					to := names[it.To]
-					if to == "" {
-						to = it.To
-					}
-					fmt.Fprintf(w, "%-18s to %s  expires %s", safeText(it.Type), safeText(to), time.Unix(it.Expires, 0).UTC().Format(time.DateTime+" MST"))
-					if it.Sent {
-						fmt.Fprint(w, "  (sent, waiting for the answer)")
-					}
-					fmt.Fprintln(w)
-					if rf := it.Refused; rf != nil {
-						refused++
-						fmt.Fprintf(w, "  REFUSED by a %s transport at %s: %s\n", rf.Via, time.Unix(rf.At, 0).UTC().Format(time.DateTime+" MST"), strconv.Quote(rf.Reason))
-					}
-				}
-				if refused > 0 {
-					fmt.Fprintf(w, "%d refused envelope(s) are offered again after an hour; to offer them now: spo party outbox retry\n", refused)
-				}
-				return nil
-			})
-		},
-	}
-}
-
-func (a *app) partyOutboxRetryCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "retry",
-		Short: "Offer the envelopes a transport refused again at the next send",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error {
-				n, err := r.node().Outbox().RetryRefused(ctx)
-				if err != nil {
-					return err
-				}
-				fmt.Fprintf(a.d.Out, "%d refused envelope(s) will be offered again at the next send.\n", n)
-				return nil
-			})
-		},
-	}
+	return cmd
 }
 
 // sweepNotices announces to the signers that were asked the collections that
@@ -533,7 +468,8 @@ func importName(src string, data []byte) string {
 
 // inboxRole picks the handler of what is imported: a machine that has only
 // enrolled coordinators is a signer; one that has only enrolled signers is a
-// coordinator; one that is both says which with --as.
+// coordinator; one that is both reads each file as what it is, unless --as names
+// one role.
 func (r *partyRun) inboxRole(ctx context.Context, as string) (string, error) {
 	switch as {
 	case "coordinator", "signer":
@@ -555,7 +491,7 @@ func (r *partyRun) inboxRole(ctx context.Context, as string) (string, error) {
 	case err != nil:
 		return "", err
 	case coord && sign:
-		return "", errors.New("this machine is both a coordinator and a signer: say which role is reading the files with --as coordinator (responses, refusals) or --as signer (requests, invitations)")
+		return "both", nil
 	case coord:
 		return "signer", nil
 	case sign:
@@ -564,13 +500,19 @@ func (r *partyRun) inboxRole(ctx context.Context, as string) (string, error) {
 	return "", errors.New("no party is enrolled: enroll the other party first (spo party enroll)")
 }
 
+// partyInboxCommand is the import of files under its older path.
 func (a *app) partyInboxCommand() *cobra.Command {
-	c := &cobra.Command{Use: "inbox", Short: "Envelopes that arrived by file"}
+	c := &cobra.Command{Use: "inbox", Short: "The older path of spo inbox import"}
+	c.AddCommand(a.inboxImportCommand())
+	return c
+}
+
+func (a *app) inboxImportCommand() *cobra.Command {
 	var f signerFlags
 	var as string
 	imp := &cobra.Command{
 		Use:   "import FILE|DIR... [--as coordinator|signer]",
-		Short: "Read envelope files: requests and invitations (signer), responses (coordinator)",
+		Short: "Read envelope files: what a peer sent, carried by hand",
 		Long: `Copy each FILE (or each .spo file of a DIR) into the inbox and read the inbox.
 Every file goes through the same checks as a message over a network: it must
 decrypt to this machine, come from an enrolled party that is not revoked, carry
@@ -594,13 +536,23 @@ copied into it, and the files you name are read as regular files only.`,
 				}
 				d := r.dirs(f.inbox, f.outbox)
 				var h multisig.Handler
-				switch role {
-				case "signer":
+				switch {
+				case as == "" || role == "signer":
 					sg, why, err := r.signer(ctx, f.snapshot, d)
 					if err != nil {
 						return err
 					}
-					fmt.Fprintf(a.d.Err, "reading as a signer; this machine's own chain view: %s\n", why)
+					if role != "coordinator" {
+						fmt.Fprintf(a.d.Err, "this machine's own chain view, for a signing request: %s\n", why)
+					}
+					if as == "" {
+						co, err := r.coordinator()
+						if err != nil {
+							return err
+						}
+						h = multisig.Desk{Coordinator: co, Signer: &sg}.Handle
+						break
+					}
 					h = func(ctx context.Context, rcv ports.Received) (multisig.Handled, error) {
 						out, err := sg.Handle(ctx, rcv)
 						return out, mapSignerErr(err)
@@ -630,10 +582,9 @@ copied into it, and the files you name are read as regular files only.`,
 			})
 		},
 	}
-	imp.Flags().StringVar(&as, "as", "", "which role reads the files, when this machine is both: coordinator or signer")
+	imp.Flags().StringVar(&as, "as", "", "read the files as this role only: coordinator or signer (default: each file as what it is)")
 	f.add(imp)
-	c.AddCommand(imp)
-	return c
+	return imp
 }
 
 // stageFiles copies the files the operator named, or the .spo files of a named
@@ -715,38 +666,64 @@ func (a *app) drainInbox(ctx context.Context, bag FileBag, h multisig.Handler, r
 	return nil
 }
 
-// printHandled writes what one envelope did. Reasons and effects are the
-// program's own words, but a refusal's reason can carry a peer's text, so it
-// is quoted.
+// printHandled writes what one envelope did.
 func printHandled(w io.Writer, h multisig.Handled) {
 	who := ""
 	if h.HasSender {
-		who = " from " + h.Sender.String()
+		who = h.Sender.String()
+	}
+	fmt.Fprintln(w, handledText(h, who))
+}
+
+// handledText says what one envelope did. who is the sender as the operator knows
+// it, "" when no signature verified. Reasons and effects are the program's own
+// words, but a refusal's reason can carry a peer's text, so it is quoted; the text
+// of a note is not part of it.
+func handledText(h multisig.Handled, who string) string {
+	if who != "" {
+		who = " from " + who
 	}
 	switch {
+	case h.Repeat:
+		return fmt.Sprintf("a %s%s came again: it was taken before, and nothing more happened", typeText(h.Type), who)
+	case h.Refused && h.Type == "":
+		return fmt.Sprintf("refused an envelope%s: %s", who, safeText(h.Reason))
 	case h.Refused:
-		fmt.Fprintf(w, "refused %s%s: %s\n", h.Type, who, safeText(h.Reason))
-	case h.Effect == "stored":
-		fmt.Fprintf(w, "request %x%s is pending. Read it with: spo party review %.8x\n", h.Request[:], who, h.Request[:])
-	case h.Effect == "refused":
-		fmt.Fprintf(w, "request %x%s was refused: %s (recorded in spo party events%s)\n", h.Request[:], who, safeText(h.Reason), "; not sent when it depends on what this machine holds")
-	case h.Effect == "rotation-pending":
-		fmt.Fprintf(w, "a rotation announcement%s is waiting for your confirmation; nothing about the enrollment changed. See: spo party rotation list\n", who)
-	case h.Effect == "closed":
-		fmt.Fprintf(w, "collection closed by its coordinator%s: its requests here are closed and no longer wait for you (spo party requests)\n", who)
-	case h.Effect == "proof-asked":
-		fmt.Fprintf(w, "a question for a wallet proof%s: nothing is signed until you answer it. See: spo party prove\n", who)
-	case h.Effect == "proof-accepted":
-		fmt.Fprintf(w, "a wallet proof%s: proven. See: spo party show NAME\n", who)
-	case h.Effect == "proof-partial":
-		fmt.Fprintf(w, "a wallet proof%s: only partly proven. See: spo party show NAME\n", who)
-	case h.Effect == "proof-unproven":
-		fmt.Fprintf(w, "a wallet proof%s: the wallet is NOT proven. See: spo party show NAME\n", who)
-	case h.Complete:
-		fmt.Fprintf(w, "%s%s: %s. The collection is complete: finish it with spo pool register POOL PAYER\n", h.Type, who, h.Effect)
-	default:
-		fmt.Fprintf(w, "%s%s: %s\n", h.Type, who, h.Effect)
+		return fmt.Sprintf("refused %s%s: %s", h.Type, who, safeText(h.Reason))
 	}
+	switch h.Effect {
+	case "stored":
+		return fmt.Sprintf("request %x%s is pending. Read it with: spo party review %.8x", h.Request[:], who, h.Request[:])
+	case "refused":
+		return fmt.Sprintf("request %x%s was refused: %s (recorded in spo party events; not sent when it depends on what this machine holds)", h.Request[:], who, safeText(h.Reason))
+	case "rotation-pending":
+		return fmt.Sprintf("a rotation announcement%s is waiting for your confirmation; nothing about the enrollment changed. See: spo party rotation list", who)
+	case "closed":
+		return fmt.Sprintf("collection closed by its coordinator%s: its requests here are closed and no longer wait for you (spo party requests)", who)
+	case "proof-asked":
+		return fmt.Sprintf("a question for a wallet proof%s: nothing is signed until you answer it. See: spo party prove", who)
+	case "proof-accepted":
+		return fmt.Sprintf("a wallet proof%s: proven. See: spo party show NAME", who)
+	case "proof-partial":
+		return fmt.Sprintf("a wallet proof%s: only partly proven. See: spo party show NAME", who)
+	case "proof-unproven":
+		return fmt.Sprintf("a wallet proof%s: the wallet is NOT proven. See: spo party show NAME", who)
+	case "proof-offered":
+		return fmt.Sprintf("a newer wallet proof%s: nothing changes until you accept it. See: spo party proof accept NAME", who)
+	case "proof-known":
+		return fmt.Sprintf("a wallet proof%s: the one recorded already", who)
+	case "proof-revoked", "proof-revoke-noted":
+		return fmt.Sprintf("a wallet key's revoke%s: %s. See: spo party list", who, safeText(h.Reason))
+	case "note":
+		if h.Message == (party.MessageID{}) {
+			return fmt.Sprintf("a message%s. Read it with: spo inbox", who)
+		}
+		return fmt.Sprintf("a message%s. Read it with: spo inbox read %.4x", who, h.Message[:])
+	}
+	if h.Complete {
+		return fmt.Sprintf("%s%s: %s. The collection is complete: finish it with spo pool register POOL PAYER", h.Type, who, h.Effect)
+	}
+	return fmt.Sprintf("%s%s: %s", h.Type, who, h.Effect)
 }
 
 // partyLabel is the label of the party with a fingerprint, for display; "-" for

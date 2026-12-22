@@ -89,6 +89,7 @@ func wireParty(env *cli.Env, store ports.Store, workspace string) {
 		Kit:            envelope.Kit{Store: named, Vault: vault},
 		Registry:       reg,
 		SetScope:       reg.SetScope,
+		SetProof:       reg.SetProof,
 		Signing:        proofSigning(signers),
 		KeyOnDevice:    signers.IsHardware,
 		Replay:         partystore.Replay{},

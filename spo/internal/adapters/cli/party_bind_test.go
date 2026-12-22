@@ -173,7 +173,7 @@ func TestBindPrintAndImport(t *testing.T) {
 // spec: SPO-Xwalletproof-IF-021
 func TestOutboxStatusAndRetry(t *testing.T) {
 	p := newBindPair(t)
-	if out := p.fa.must(p.fa.term(), "party", "outbox", "status"); !strings.Contains(out, "Nothing waits") {
+	if out := p.fa.must(p.fa.term(), "party", "outbox", "status"); !strings.Contains(out, "The outbox is empty") {
 		t.Fatalf("status of an empty outbox: %s", out)
 	}
 	if out := p.fa.must(p.fa.term(), "party", "outbox", "retry"); !strings.Contains(out, "0 refused") {
