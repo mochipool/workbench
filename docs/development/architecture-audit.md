@@ -229,7 +229,7 @@ A counted list fails when it grows and only logs when it shrinks, so that a work
 | D1 | Pool operations imports `domain/party` | 3 edges | step 3 |
 | D2 | `app/session` imports `app/multisig` | 1 edge | step 1 |
 | D3 | `app/peerlink` imports `app/parties` | 1 edge | step 6 |
-| D4 | Store transactions in commands | 18, in 11 files | steps 2, 4, 5, 7 |
+| D4 | Store transactions in commands | 18, in 11 files; 14, in 9, since step 4 | steps 2, 4, 5, 7 |
 | D5 | Domain packages in the shared `ports` | 14 | step 9 |
 | D6 | Registry and replay rules in `partystore` | not countable | step 2 |
 | D7 | Hosts with no setting | 2, now none | done |

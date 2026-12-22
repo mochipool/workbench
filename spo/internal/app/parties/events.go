@@ -1,6 +1,7 @@
 package parties
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -326,4 +327,22 @@ func AppendNoise(w ports.NamedWriter, e Event) error {
 	}
 	l.NoiseTotal++
 	return writeLog(w, l)
+}
+
+// NoteDecline writes the operator's own reason for declining a request to the
+// security events. The reason is never sent. The refusal is already committed
+// when this runs, so a failure is returned for the operator to know that the log
+// lacks the reason.
+type NoteDecline struct {
+	Store ports.NamedStore
+	Clock ports.Clock
+}
+
+// Run records the note.
+//
+// spec: SPO-Xparty-INV-401
+func (uc NoteDecline) Run(ctx context.Context, coordinator party.Fingerprint, reason string) error {
+	return uc.Store.Update(ctx, func(w ports.NamedWriter) error {
+		return AppendEvent(w, Event{At: uc.Clock.Now(), Kind: "request-decline-note", Peer: coordinator.String(), Detail: reason})
+	})
 }

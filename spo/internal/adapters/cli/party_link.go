@@ -74,18 +74,8 @@ func (r *partyRun) ownLinkAddress(ctx context.Context, renew bool) (addr *secret
 			return addr, false, err
 		}
 	}
-	psk := ports.NamedRef{Name: "local", Kind: ports.TailcatPSK}
-	k, err := r.kit().Tailcat.NewNodeKey() // 32 random bytes: a pre-shared key is one too
-	if err != nil {
-		return nil, false, err
-	}
-	defer k.Destroy()
-	if err := r.s.Store.Update(ctx, func(w ports.NamedWriter) error {
-		if ok, err := w.Exists(psk); err != nil || ok {
-			return err
-		}
-		return w.PutSecret(psk, k)
-	}); err != nil {
+	// the address names the pre-shared key: one that is there is kept
+	if err := r.ensureLinkKeys(ctx, peerlink.LinkKeysRequest{PSK: true}); err != nil {
 		return nil, false, err
 	}
 	_, derp := r.tailcatSettings()

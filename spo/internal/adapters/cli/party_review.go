@@ -739,12 +739,12 @@ a coordinator probe this machine. Declining needs no review: it signs nothing.`,
 					return reviewErr(err, args[0])
 				}
 				if reason != "" {
-					_ = r.s.Store.Update(ctx, func(w ports.NamedWriter) error {
-						return parties.AppendEvent(w, parties.Event{At: r.env.Clock.Now(), Kind: "request-decline-note", Peer: h.Sender.String(),
-							Detail: reason})
-					})
+					err = parties.NoteDecline{Store: r.s.Store, Clock: r.env.Clock}.Run(ctx, h.Sender, reason)
 				}
 				fmt.Fprintf(a.d.Out, "Declined request %x. The coordinator is told that you declined, and nothing else.\n", id[:])
+				if err != nil {
+					return fmt.Errorf("the request is declined, but your reason was not written to the log: %w", err)
+				}
 				return nil
 			})
 		},

@@ -23,8 +23,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
+	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
 // partyRun is what a party command runs in: the open sealed workspace, its
@@ -199,7 +201,6 @@ const addNodeHint = "Add the node key with: spo party rotate --tailcat (every en
 // nodeKey returns the public half of this workspace's tailcat node key,
 // making and storing the key first when make is set and there is none.
 func (r *partyRun) nodeKey(ctx context.Context, make bool) (party.NodeKey, error) {
-	ref := ports.NamedRef{Name: "local", Kind: ports.TailcatNodeKey}
 	v, err := r.vault()
 	if err != nil {
 		return party.NodeKey{}, err
@@ -208,34 +209,31 @@ func (r *partyRun) nodeKey(ctx context.Context, make bool) (party.NodeKey, error
 	if t.NodePublic == nil {
 		return party.NodeKey{}, errors.New("this build has no tailcat transport")
 	}
-	var have bool
-	if err := r.s.Store.View(ctx, func(rd ports.NamedReader) error {
-		var err error
-		have, err = rd.Exists(ref)
-		return err
-	}); err != nil {
+	if err := r.ensureLinkKeys(ctx, peerlink.LinkKeysRequest{NewNode: make}); err != nil {
 		return party.NodeKey{}, err
 	}
-	if !have {
-		if !make {
-			return party.NodeKey{}, errors.New("this identity has no tailcat node key, so it cannot open a session (it can exchange files: spo outbox export, spo inbox import). " + addNodeHint)
-		}
-		k, err := t.NewNodeKey()
-		if err != nil {
-			return party.NodeKey{}, err
-		}
-		defer k.Destroy()
-		if err := r.s.Store.Update(ctx, func(w ports.NamedWriter) error { return w.PutSecret(ref, k) }); err != nil {
-			return party.NodeKey{}, err
-		}
-	}
-	k, err := v.Open(ctx, ref)
+	k, err := v.Open(ctx, peerport.OwnNodeKey)
 	if err != nil {
 		return party.NodeKey{}, err
 	}
 	defer k.Destroy()
 	return t.NodePublic(k)
 }
+
+// ensureLinkKeys runs the use case that makes the tunnel keys that are absent.
+func (r *partyRun) ensureLinkKeys(ctx context.Context, req peerlink.LinkKeysRequest) error {
+	err := peerlink.EnsureLinkKeys{Store: r.s.Store, Keys: linkKeyMaker(r.kit().Tailcat.NewNodeKey)}.Run(ctx, req)
+	if errors.Is(err, peerlink.ErrNoNodeKey) {
+		return fmt.Errorf("%w. %s", err, addNodeHint)
+	}
+	return err
+}
+
+// linkKeyMaker is the kit's key maker as the port: 32 random bytes, which serve
+// as a node key and as a pre-shared key.
+type linkKeyMaker func() (*secret.Buffer, error)
+
+func (f linkKeyMaker) NewLinkKey() (*ports.Secret, error) { return f() }
 
 func (a *app) partyShowCommand() *cobra.Command {
 	var handles bool
