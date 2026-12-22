@@ -20,7 +20,10 @@ type TxSummary struct {
 	Inputs      int
 	Outputs     []txbuild.Output
 	Fee         chain.Lovelace
-	TTL         uint64
+	// Minted is what the transaction mints (negative: burns). A burned token
+	// is in no output, so the summary names it from here.
+	Minted []txbuild.MintEntry
+	TTL    uint64
 	// ValidUntil is when the TTL slot starts and ValidFor what is left of it, both
 	// zero when the use case does not say (SPO-Xparty-OUT-201).
 	ValidUntil time.Time

@@ -149,7 +149,7 @@ type govConfirmer struct {
 
 func (c govConfirmer) Confirm(ctx context.Context, sum ports.TxSummary) (bool, error) {
 	sum.Unchecked = append(append([]string(nil), sum.Unchecked...), c.notes...)
-	printStakeSummary(c.a.d.Out, sum)
+	printStakeSummary(c.a.d.Out, sum, summaryClaims(ctx, sum))
 	printDetails(c.a.d.Out, c.details)
 	ans, err := c.a.term.ReadLine(ctx, "Sign and "+routeVerb(sum.Route)+" this transaction? [y/N] ")
 	if errors.Is(err, ErrNoTerminal) {

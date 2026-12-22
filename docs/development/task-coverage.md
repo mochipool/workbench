@@ -27,7 +27,7 @@ The shared machinery is `spo pool witness` for a registration and `spo tx witnes
 
 | Upstream | Task | `spo` | State | What is missing or different | Together with peers | Test |
 | --- | --- | --- | --- | --- | --- | --- |
-| `01_sendLovelaces` | Send lovelace | `wallet send` | done | Tickers of assets in the change are not shown | from a shared wallet: by file | `TestWalletSendOfflineQueuesASignedTransaction` |
+| `01_sendLovelaces` | Send lovelace | `wallet send` | done | - | from a shared wallet: by file | `TestWalletSendOfflineQueuesASignedTransaction` |
 | `01_sendAssets` | Send native assets | `wallet send-assets` | done | Not out of a shared wallet | no | `TestSendAssetsFlagsReachTheUseCase` |
 | `01_claimRewards` | Withdraw rewards | `wallet claim-rewards` | done | - | link or file, with `--collect` | `TestStakeLifecycleOffline` |
 | `01_workOffline` | Transfer file for the air gap | `offline new`, `add`, `info`, `execute`, `attach`, `extract`, `clear` | done | No token registry entries in the snapshot | - | `TestOfflineTransferFileOnASealedWorkspace` |
@@ -118,14 +118,15 @@ The shared machinery is `spo pool witness` for a registration and `spo tx witnes
 
 ## What is left, most valuable first
 
-1. **Tickers and decimals of tokens** are not shown where money is confirmed. The registry reader exists and serves only `asset meta check`.
-2. **DRep and committee keys in a collection.** `--collect` refuses them (`ErrNotCollectable`), so a DRep key on another computer cannot sign a vote built here.
-3. **Shared wallet over the link, and more than lovelace.** A peer's computer refuses inputs that a script guards (SPO-Xparty-PR-004), so members sign by file. Assets, a stake part and delegation of a shared wallet are not built.
-4. **`--collect` for `wallet send`, `asset mint`, `asset burn`, `action submit` and `drep` commands.**
-5. **Author signatures of governance documents** (CIP-100) are not verified; the operator passes `--anchor-unverified`.
-6. **Ticker protection**: the lookup service is not asked before a registration.
-7. **Witness files inside the offline transfer file** (three requirements around SPO-05d-MODE-002): two files to carry instead of one.
-8. **Catalyst voting power query.**
+Tickers and decimals of tokens are shown where money is confirmed, as the registry's claim ([Xtokens](../../spec/extensions/Xtokens.md), `TestConfirmationsShowWhatTheRegistrySaysOfATokenAsItsClaim`), except in the review of a peer's signing request (`party review`, `party approve`), which still shows raw units.
+
+1. **DRep and committee keys in a collection.** `--collect` refuses them (`ErrNotCollectable`), so a DRep key on another computer cannot sign a vote built here.
+2. **Shared wallet over the link, and more than lovelace.** A peer's computer refuses inputs that a script guards (SPO-Xparty-PR-004), so members sign by file. Assets, a stake part and delegation of a shared wallet are not built.
+3. **`--collect` for `wallet send`, `asset mint`, `asset burn`, `action submit` and `drep` commands.**
+4. **Author signatures of governance documents** (CIP-100) are not verified; the operator passes `--anchor-unverified`.
+5. **Ticker protection**: the lookup service is not asked before a registration.
+6. **Witness files inside the offline transfer file** (three requirements around SPO-05d-MODE-002): two files to carry instead of one.
+7. **Catalyst voting power query.**
 
 ## What a real device must still confirm
 
