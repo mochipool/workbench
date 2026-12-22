@@ -69,7 +69,7 @@ func (s *Store) copyTo(ctx context.Context, destPath string) (Head, error) {
 		}
 	}()
 	// VACUUM INTO accepts an empty existing file.
-	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, abs); err != nil {
+	if err := s.vacuumInto(ctx, abs); err != nil {
 		return Head{}, err
 	}
 	if err := os.Chmod(abs, 0o600); err != nil {
@@ -84,6 +84,29 @@ func (s *Store) copyTo(ctx context.Context, destPath string) (Head, error) {
 	}
 	ok = true
 	return h, nil
+}
+
+// vacuumInto runs VACUUM INTO. A read-only handle has query_only set, which
+// refuses it although it does not write the source: the pragma is lifted for this
+// one statement. The connection itself is still opened read-only (mode=ro).
+func (s *Store) vacuumInto(ctx context.Context, dest string) (err error) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if s.ro {
+		if _, err := conn.ExecContext(ctx, `PRAGMA query_only = 0`); err != nil {
+			return err
+		}
+		defer func() {
+			if _, rerr := conn.ExecContext(context.WithoutCancel(ctx), `PRAGMA query_only = 1`); err == nil {
+				err = rerr
+			}
+		}()
+	}
+	_, err = conn.ExecContext(ctx, `VACUUM INTO ?`, dest)
+	return err
 }
 
 func syncFile(path string) error {

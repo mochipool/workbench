@@ -168,6 +168,17 @@ func TestAReadOnlyOpenChangesNothing(t *testing.T) {
 	if err := putNote(s, "alice"); err == nil || !strings.Contains(err.Error(), "read-only") {
 		t.Fatalf("a write: %v", err)
 	}
+	// a backup only reads the workspace, and leaves the handle read-only
+	dest := filepath.Join(t.TempDir(), "b.spo")
+	if err := s.Backup(ctx, dest); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyFile(dest, pass); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE meta SET cleanup_pending = 1`); err == nil {
+		t.Fatal("the connection can write after a backup")
+	}
 	s.Close()
 	if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
 		t.Fatal("the file changed")
