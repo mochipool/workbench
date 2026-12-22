@@ -285,7 +285,7 @@ func printLostPeer(w io.Writer, f lostFacts, p party.Party, sent, waiting int) {
 			enroll += " --key-role " + string(k)
 		}
 		for _, id := range p.Scope.Pools {
-			enroll += " --pool " + fmt.Sprintf("%x", id[:])
+			enroll += " --pool " + safePlain(id)
 		}
 		if p.Scope.Unscoped {
 			enroll += " --unscoped"
