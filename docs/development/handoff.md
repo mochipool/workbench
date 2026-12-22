@@ -159,6 +159,7 @@ The release build and the TUI have their own runs, from `spo/`:
 go test -count=1 -run TestU ./cmd/...              # the TUI parity and descriptor-flag tests
 go test -count=1 -run TestPTY -v ./cmd/spo          # the TUI on a real pty (skips without one)
 SPO_PROCS=1 go test -count=1 -run TestProcs -v -timeout 30m ./cmd/spo  # peers and their relay, each a process of its own (Linux; 7 min; skipped without SPO_PROCS)
+SPO_NETLAB=1 go test -p 1 -count=1 -run TestNetlab -v -timeout 60m ./cmd/spo  # the same behind NATs, in network namespaces (Linux, root, iproute2, nftables; skipped without SPO_NETLAB): real-service-tests.md, "Networks"
 go build -tags "$(cat release-tags.txt)" ./cmd/spo  # the binary as released (tools/spo.nix)
 go test -count=1 -tags "$(cat release-tags.txt)" ./test/releasetags/   # the tunnel as released
 go test -count=1 -run TestCLIReference ./cmd/spo/ -update-reference      # after a command or flag changed: the index in docs/reference/spo-cli.md
