@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -52,10 +53,13 @@ machine, the signed transactions queued there back to the online one, and small
 files in both directions.
 
 On the ONLINE (or LIGHT) machine: new, add, add-drep, execute.
-On any machine: info, attach, extract, clear.`,
+On any machine: info, attach, extract, clear.
+
+Signatures that are missing travel in it too: witness add, list, sign, import.`,
 	}
 	c.AddCommand(a.offlineNewCommand(), a.offlineAddCommand(), a.offlineAddDRepCommand(), a.offlineInfoCommand(),
-		a.offlineExecuteCommand(), a.offlineAttachCommand(), a.offlineExtractCommand(), a.offlineClearCommand())
+		a.offlineExecuteCommand(), a.offlineAttachCommand(), a.offlineExtractCommand(), a.offlineClearCommand(),
+		a.offlineWitnessCommand())
 	return c
 }
 
@@ -361,6 +365,9 @@ func printInfo(w io.Writer, path string, res airgap.InfoResult, env *Env) {
 	fmt.Fprintf(w, "\nAttached files (%d)\n", len(res.Files))
 	for _, f := range res.Files {
 		fmt.Fprintf(w, "  %-24s %s, %s\n", shown(f.Key), sizeText(f.Size), shown(f.Date))
+	}
+	if slices.ContainsFunc(res.Files, func(f transfer.FileInfo) bool { return strings.HasSuffix(f.Key, transfer.WitnessSuffix) }) {
+		fmt.Fprintln(w, "  Signing requests are among them: spo offline witness list")
 	}
 }
 

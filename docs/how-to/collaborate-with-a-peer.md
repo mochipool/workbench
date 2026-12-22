@@ -111,6 +111,8 @@ A pool **cold key** never signs over a network. When it is on a computer without
 3. Online: `spo pool witness export POOL POOL.node reg.witness`. Cold: `spo pool witness sign reg.witness --key POOL.node`; read the `!!` lines and compare the reward address with your own. Online: `spo pool witness import POOL reg.witness`.
 4. When the peer has answered too: `spo pool register POOL PAYER`.
 
+Or carry the request in `offlineTransfer.json` in step 3, with everything else that goes to the cold computer. Online: `spo offline new`, then `spo offline witness add POOL`. Cold: `spo offline witness list`, then `spo offline witness sign --key POOL.node`. Online again: `spo offline witness import`. The same commands carry the signatures of a transaction built with `--collect NAME`, for example a retirement or a vote.
+
 When all keys are on the cold computer, carry the transaction in `offlineTransfer.json` instead:
 
 1. Online: `spo offline new`, then `spo offline add NAME --address ADDR` with the address that pays (the keys are on the other computer, so give the address itself).

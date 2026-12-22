@@ -599,7 +599,7 @@ spo tx witness clear NAME [--yes]
 | `send` | Shows the finished transaction, asks, and submits it, or queues it offline. Nothing is built again. There is no `--yes`. |
 | `clear` | Gives the transaction up. Certificates and vote files stay. |
 
-**A pool cold key signs by file only.** Its slot cannot be assigned, and `party request queue` skips it and says so. A payment key signs by file too. The signature of a cold key is made only when you name it: `--key POOL.node`.
+**A pool cold key signs by file only.** Its slot cannot be assigned, and `party request queue` skips it and says so. A payment key signs by file too. The files can travel in the offline transfer file: `spo offline witness add NAME`. The signature of a cold key is made only when you name it: `--key POOL.node`.
 
 `party request queue` and `party request export` take the name of a pool or of such a transaction. SPO-Xparty-PRE-301 to SEC-301.
 
@@ -785,7 +785,7 @@ spo pool witness assign POOL OWNER PARTY|external
 spo pool witness clear POOL [--yes]
 ```
 
-`export` writes the witness transfer file of an open slot to `FILE`: `SLOT` is an owner (`NAME`), the payer, or `POOL.node` for the cold key. It is made from the stored collection, so it can be written again. It holds the whole unsigned transaction and no secret. Needs: `tx-id`, `clock`.
+To carry the files in `offlineTransfer.json`, see `offline witness`. `export` writes the witness transfer file of an open slot to `FILE`: `SLOT` is an owner (`NAME`), the payer, or `POOL.node` for the cold key. It is made from the stored collection, so it can be written again. It holds the whole unsigned transaction and no secret. Needs: `tx-id`, `clock`.
 
 `import` verifies the signed witness in `FILE` against the stored body hash and the key hash of its slot, and stores it. The file carries no authenticated sender, and the output says so. A slot that already holds a witness is replaced only with `--overwrite`. `status` prints the lifecycle (`Draft`, `CertificateIssued`, `CollectingWitnesses`, `Registered`, `RetirementScheduled`) and, for an open collection, its id, body hash, payer, TTL, the state at the current slot (`OpenIncomplete`, `OpenComplete`, `Expired`) and each slot with its holder and whether it is signed. Needs: `tx-id` (import also `tip`, `genesis`); `status` shows the current slot when it can.
 
@@ -961,7 +961,7 @@ In offline mode the answer is read from the offline transfer file: the output ca
 
 ## The transfer file: `offline`
 
-The transfer file (`offlineTransfer.json`, in the workspace directory unless `--transfer-file PATH` says otherwise) carries a snapshot of the chain to the offline machine, the signed transactions queued there back to the online one, and small files in both directions. The format is upstream's and stays compatible with `01_workOffline.sh`. Every `offline` command takes `--transfer-file`.
+The transfer file (`offlineTransfer.json`, in the workspace directory unless `--transfer-file PATH` says otherwise) carries a snapshot of the chain to the offline machine, the signed transactions queued there back to the online one, and small files in both directions. The format is upstream's and stays compatible with `01_workOffline.sh`. Every `offline` command takes `--transfer-file`. A transfer file is at most 64 MiB, with bounds on its entries and nesting (1000 queued transactions, 256 attached files); one over a bound is refused, with the bound named (SPO-Xparty-SEC-585).
 
 `new`, `add`, `add-drep` and `execute` need the chain: they are refused in offline mode, before any prompt, with the missing capabilities and why (for example `sync-check: offline mode has no chain to check the sync of`). `info`, `attach`, `extract` and `clear` work in every mode and read only the transfer file: they do not open the workspace and do not ask for the passphrase (`extract` still uses the workspace directory to place `extracted/`).
 
@@ -986,6 +986,20 @@ Submits the `N`th queued transaction (default 1) through the chain provider (lig
 ### `offline attach FILE [--name NAME]`, `offline extract [--dir DIR] [--overwrite]`
 
 `attach` stores a file of at most 1 MiB under `NAME` (default: the file's own name, which must be a plain file name). The transfer file travels in clear, so a secret is refused with the reason named: a name ending `.skey`, `.hwsfile` or `.mnemonics`, a cardano-cli text envelope of a signing key type, a hardware signing file, upstream's encrypted-key envelope, a bech32 private key (CIP-5 names such as `ed25519_sk`, `xprv`, `root_xsk`, `kes_sk`, `drep_xsk`, `cc_hot_sk`), a file that is only 64 or 128 hex characters, a JSON array or nested object holding a signing-key envelope, or a list of 12, 15, 18, 21 or 24 words in either case, numbered or not, separated by spaces, commas or line breaks; a leading byte order mark does not hide any of these ([Xcustody](../../spec/extensions/Xcustody.md) PRE-004; a guard against a slip, not a proof that a file is harmless). `extract` writes every attached file that was not extracted yet into `DIR`, by default the new subdirectory `extracted/` of the workspace. It never writes into the workspace directory itself (`--dir` naming it is refused), and writes only plain file names inside `DIR`: an entry whose name is a path (`../x`, an absolute path) is refused and listed, and makes the command fail. An existing file is kept (`skipped`) unless `--overwrite` is given. An extracted file is removed from the transfer file and the history records it.
+
+### `offline witness add NAME [SLOT...]`, `list`, `sign [REQUEST] --key NAME`, `import [NAME...] [--overwrite]`
+
+Carry missing signatures in the transfer file, in place of one witness file each. `NAME` is a pool whose registration waits for signatures (`pool register --allow-pending`) or a transaction built with `--collect NAME`.
+
+`add` runs where the transaction is stored. It attaches a request for each open signature that no enrolled party is asked for, or for the `SLOT`s you name (an owner, the payer, `POOL.node`), to an existing transfer file (`offline new`). A request holds the whole unsigned transaction and no secret. Adding it again changes nothing. Needs: `transfer-file`, `clock`, `tx-id`, `genesis`, `tip`.
+
+`list` shows each request with the key it asks for, the transaction id and a summary, both computed from the transaction, and its state: `open`, `signed` (the witness verifies with the key that is asked for) or `REFUSED` with the reason. It does not open the workspace and asks for no passphrase. Needs: `transfer-file`, `tx-view`, `tx-id`, `clock`.
+
+`sign` is `pool witness sign` on a request in the transfer file: it prints the whole transaction with `BEFORE YOU SIGN`, asks (default No, no flag answers), and puts the witness in the place of the request. `REQUEST` can be left out when only one is open. The cold key signs only as `--key POOL.node`. Needs: those of `pool witness sign`, `transfer-file`.
+
+`import` runs where the transaction is stored. Each signed request must be for the stored transaction, byte for byte, and its witness must verify with the key of the slot. What is taken in leaves the transfer file; what is refused stays, is listed with the reason, and makes the command fail after the others were taken in. A slot with another signature is replaced only with `--overwrite`. Needs: `transfer-file`, `clock`, `tx-id`, `tx-view`, `genesis`, `tip`.
+
+The requests are attached files named `*.witness`, so `offline info` lists them, `offline extract` and upstream's `01_workOffline.sh extract` write them out, and `offline clear files` removes them. Two limits: preview and preprod have the same network id, so `sign` cannot tell a request of one from the other (`import` can); and which wallet the transaction spends from is not worked out. SPO-Xparty-IF-580 to INV-583.
 
 ### `offline clear transactions|history|files [--yes]`
 
