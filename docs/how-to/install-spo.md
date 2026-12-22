@@ -47,7 +47,7 @@ spo completion fish > ~/.config/fish/completions/spo.fish
 
 ## The external tools
 
-A release binary creates and opens workspaces and talks to peers on its own. To build transactions it also drives `cardano-cli` and, for some commands, `cardano-node`, `bech32`, `cardano-hw-cli`, `cardano-signer`, `gpg` and the `fido2-*` tools of libfido2. It never searches `PATH` for them: it takes them from a manifest, a JSON file named by the variable `SPO_TOOLCHAIN`. The Nix package carries its own. For a release binary you write it, with the absolute paths of your tools:
+A release binary creates and opens workspaces on its own. To build transactions it also drives `cardano-cli` and, for some commands, `cardano-node`, `bech32`, `cardano-hw-cli`, `cardano-signer`, `gpg` and the `fido2-*` tools of libfido2. It never searches `PATH` for them: it takes them from a manifest, a JSON file named by the variable `SPO_TOOLCHAIN`. The Nix package carries its own. For a release binary you write it, with the absolute paths of your tools. Its `networks` entry names the genesis files; without them, commands that need one (`spo serve` among them) ask for `--shelley-genesis FILE`:
 
 ```json
 {
