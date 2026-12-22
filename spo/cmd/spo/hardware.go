@@ -14,6 +14,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/hwcli"
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
+	"github.com/mochipool/workbench/spo/internal/adapters/toolchain"
 	"github.com/mochipool/workbench/spo/internal/app/handles"
 	"github.com/mochipool/workbench/spo/internal/domain/handle"
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
@@ -34,7 +35,7 @@ func wireHardware(env *cli.Env, store ports.Store, o cli.WireOptions, errw io.Wr
 	why := ""
 	switch {
 	case o.Toolchain == nil || len(o.Tools) == 0:
-		why = "this binary runs without a toolchain manifest, so it cannot locate cardano-hw-cli: run the packaged binary (nix run .#spo)"
+		why = noManifestFor(ports.CardanoHWCLI)
 	case !hasTool(o.Tools, ports.CardanoHWCLI):
 		why = "the release set of this binary has no cardano-hw-cli, so no hardware wallet can be used"
 	case !o.HaveConfig:
@@ -77,6 +78,11 @@ func wireHardware(env *cli.Env, store ports.Store, o cli.WireOptions, errw io.Wr
 	lazy := hwcli.NewLazy(ctx, cfg)
 	env.Hardware, env.Canonicalizer, env.PolicyIDer = lazy, lazy, lazy
 	return lazy
+}
+
+// noManifestFor says how to give this binary an external tool it needs.
+func noManifestFor(t ports.ToolName) string {
+	return fmt.Sprintf("this binary runs without a toolchain manifest, so it cannot locate %s, a program of its own that spo does not contain: name it in a manifest file and that file in %s (docs/how-to/install-spo.md, \"The external tools\"), or run the packaged binary (nix run .#spo)", t, toolchain.EnvVar)
 }
 
 func hasTool(tools []ports.ToolName, t ports.ToolName) bool {

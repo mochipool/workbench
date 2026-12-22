@@ -359,7 +359,9 @@ func (k *KMS) Wrap(ctx context.Context, b *secret.Buffer, wc ports.WrapContext) 
 	var body []byte
 	if err := b.Use(func(p []byte) error {
 		body = make([]byte, 0, 256+len(k.ref.Key))
-		body = append(body, `{"EncryptionContext":`...)
+		// the algorithm is named, so that KMS itself refuses an asymmetric key,
+		// which would ignore the context
+		body = append(body, `{"EncryptionAlgorithm":"SYMMETRIC_DEFAULT","EncryptionContext":`...)
 		body = append(body, ec...)
 		body = append(body, `,"KeyId":"`+k.ref.Key+`","Plaintext":"`...)
 		body = base64.StdEncoding.AppendEncode(body, p)
@@ -422,16 +424,27 @@ func kmsStatusErr(status int, body []byte) error {
 	switch name {
 	case "InvalidCiphertextException", "IncorrectKeyException":
 		return fmt.Errorf("%w: KMS refused to decrypt (%s)", ports.ErrBackendRefused, name)
-	case "AccessDeniedException", "UnrecognizedClientException", "ExpiredTokenException", "InvalidSignatureException",
-		"IncompleteSignature", "MissingAuthenticationToken", "InvalidClientTokenId", "SignatureDoesNotMatch":
+	case "AccessDeniedException":
+		// also the answer of a key policy whose condition on the encryption context
+		// is not met
+		return fmt.Errorf("%w: KMS accepted the credentials and does not allow the call (%s): the role's or the key's policy grants no kms:Encrypt or kms:Decrypt on this key with this encryption context", ports.ErrBackendCredential, name)
+	case "InvalidSignatureException", "SignatureDoesNotMatch":
+		// AWS says a request signed more than five minutes off its own time with
+		// the same name
+		return fmt.Errorf("%w: KMS refused the signature (%s): the secret key is not this key id's, or this computer's clock is more than five minutes off", ports.ErrBackendCredential, name)
+	case "UnrecognizedClientException", "ExpiredTokenException", "IncompleteSignature", "MissingAuthenticationToken", "InvalidClientTokenId":
 		return fmt.Errorf("%w: KMS refused the credentials (%s)", ports.ErrBackendCredential, name)
 	case "NotFoundException", "DisabledException", "KMSInvalidStateException", "InvalidKeyUsageException", "InvalidGrantTokenException", "ValidationException", "UnsupportedOperationException":
 		return fmt.Errorf("%w: KMS cannot use this key for the call (%s)", ports.ErrBackendConfig, name)
 	case "ThrottlingException", "LimitExceededException", "DependencyTimeoutException", "KMSInternalException", "KeyUnavailableException", "ServiceUnavailableException":
 		return fmt.Errorf("%w: KMS is not available (%s)", ports.ErrBackendUnavailable, name)
 	}
-	if status >= 500 {
+	switch {
+	case status >= 500:
 		return fmt.Errorf("%w: KMS answered status %d", ports.ErrBackendUnavailable, status)
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		// refused before KMS read the call (a proxy or an endpoint policy)
+		return fmt.Errorf("%w: the KMS endpoint refused the request (status %d)", ports.ErrBackendCredential, status)
 	}
 	return fmt.Errorf("%w: KMS answered status %d", ports.ErrBackendResponse, status)
 }

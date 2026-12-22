@@ -107,9 +107,10 @@ file, and spo tx witness send NAME sends.`,
 					fmt.Fprintf(a.d.Out, "Warning: %s\n", w)
 				}
 				if res.ApprovalSkipped {
-					printStakeSummary(a.d.Out, ports.TxSummary{Kind: "asset payment", Source: args[0], Destination: res.Destination,
+					sum := ports.TxSummary{Kind: "asset payment", Source: args[0], Destination: res.Destination,
 						Amount: fmt.Sprintf("%d asset type(s)", len(res.Sent)), Inputs: res.Inputs, Outputs: res.Outputs, Fee: res.Fee,
-						TTL: res.TTL, Message: messages, Size: res.Size, TxID: res.TxID, Route: collectRoute(res.Collecting, res.Queued)})
+						TTL: res.TTL, Message: messages, Size: res.Size, TxID: res.TxID, Route: collectRoute(res.Collecting, res.Queued)}
+					printStakeSummary(a.d.Out, sum, summaryClaims(ctx, sum))
 				}
 				if !res.Collecting {
 					printSent(a.d.Out, res.Sent)
@@ -288,11 +289,11 @@ for that transaction like for any other.`,
 						err = &explained{msg: err.Error() + "\n" + collectHint, err: err}
 					}
 					if res.TxID != (chain.TxID{}) {
-						a.reportAsset(verb, args, res, env, o, messages, s)
+						a.reportAsset(ctx, verb, args, res, env, o, messages, s)
 					}
 					return err
 				}
-				a.reportAsset(verb, args, res, env, o, messages, s)
+				a.reportAsset(ctx, verb, args, res, env, o, messages, s)
 				return nil
 			})
 		},
@@ -305,12 +306,13 @@ for that transaction like for any other.`,
 	return cmd
 }
 
-func (a *app) reportAsset(verb string, args []string, res appassets.Result, env *Env, o WireOptions, messages []string, s *session) {
+func (a *app) reportAsset(ctx context.Context, verb string, args []string, res appassets.Result, env *Env, o WireOptions, messages []string, s *session) {
 	w := a.d.Out
 	if res.ApprovalSkipped {
-		printStakeSummary(w, ports.TxSummary{Kind: "asset " + verb, Source: args[2], Destination: args[2],
+		sum := ports.TxSummary{Kind: "asset " + verb, Source: args[2], Destination: args[2],
 			Amount: args[1] + " " + args[0], Inputs: res.Inputs, Outputs: res.Outputs, Fee: res.Fee, TTL: res.TTL,
-			Message: messages, Size: res.Size, TxID: res.TxID, Route: collectRoute(res.Collecting, res.Queued)})
+			Message: messages, Size: res.Size, TxID: res.TxID, Route: collectRoute(res.Collecting, res.Queued), Minted: res.Minted}
+		printStakeSummary(w, sum, summaryClaims(ctx, sum))
 	}
 	switch {
 	case res.Submitted:

@@ -25,6 +25,9 @@ var ErrNoDRepDeposit = errors.New("the protocol parameters carry no dRepDeposit"
 // one on chain.
 var ErrAnchorWouldBeCleared = errors.New("the update has no anchor but the DRep has one on chain: the update would replace it with none; give the anchor, or allow clearing it")
 
+// ErrDRepNotFirst refuses FirstRegistration where a source says otherwise.
+var ErrDRepNotFirst = errors.New("this is not the first registration of the DRep")
+
 // drepReads reads a DRep's state. A read of the harmful class (the deposit a
 // retirement refunds) needs the second source to agree or the single source
 // to be acknowledged (ADR 0006).
@@ -167,6 +170,9 @@ type RegisterDRep struct {
 	Certs ports.CertificateBuilder
 	// DReps reads the DRep's state (required).
 	DReps ports.DRepStateReader
+	// CrossCheck is asked when DReps gives no answer; optional. Only its "not
+	// registered" counts here.
+	CrossCheck ports.DRepStateReader
 	// Anchors fetches and hashes the anchor document; a zero value has no
 	// fetcher and takes the given hash (offline composition).
 	Anchors AnchorSource
@@ -197,6 +203,42 @@ type RegisterDRepRequest struct {
 	// AllowAnchorClear lets an update without an anchor replace the anchor a
 	// registered DRep has with none (SPO-21b-INV-003; port note).
 	AllowAnchorClear bool
+	// FirstRegistration is the operator's word that this DRep was never registered,
+	// for the case that no source can say it. It answers nothing else.
+	FirstRegistration bool
+}
+
+// state reads whether the DRep is registered. Koios gives one answer for a DRep that
+// never was registered and for one it does not know, so that stays unknown: a second
+// source that reads the state of the ledger settles it, or the operator's word does.
+// Both are safe: the ledger refuses the registration of a DRep that is registered, and
+// nothing is paid. The second result says what was not checked.
+//
+// spec: SPO-Xparty-MODE-600
+func (uc RegisterDRep) state(ctx context.Context, id chain.DRepID, first bool) (drepAnswer, []string, error) {
+	ans, err := drepReads{Primary: uc.DReps}.read(ctx, id, false)
+	if errors.Is(err, governance.ErrDRepUnknown) && uc.CrossCheck != nil {
+		second, err2 := drepReads{Primary: uc.CrossCheck}.read(ctx, id, false)
+		switch {
+		case err2 == nil && second.State.IsNone():
+			ans, err = second, nil
+		case err2 == nil && first:
+			ans, err = second, nil // refused below
+		case err2 == nil:
+			return drepAnswer{}, nil, fmt.Errorf("%w; %s says %s", err, uc.CrossCheck.Source(), describeDRep(second.State))
+		case !errors.Is(err2, governance.ErrDRepUnknown):
+			return drepAnswer{}, nil, err2
+		}
+	}
+	switch {
+	case errors.Is(err, governance.ErrDRepUnknown) && first:
+		return drepAnswer{State: chain.None[chain.DRepState]()}, []string{"that this DRep was never registered, which you said: " + err.Error()}, nil
+	case err != nil:
+		return drepAnswer{}, nil, err
+	case first && !ans.State.IsNone():
+		return drepAnswer{}, nil, fmt.Errorf("%w: %s says %s", ErrDRepNotFirst, ans.Sources[0], describeDRep(ans.State))
+	}
+	return ans, nil, nil
 }
 
 // Run registers or updates the DRep.
@@ -260,10 +302,11 @@ func (uc RegisterDRep) Run(ctx context.Context, req RegisterDRepRequest) (Result
 		return Result{}, err
 	}
 	decisions := anchor.Decisions
-	ans, err := drepReads{Primary: uc.DReps}.read(ctx, dr.chainID(), false)
+	ans, unchecked, err := uc.state(ctx, dr.chainID(), req.FirstRegistration)
 	if err != nil {
 		return Result{}, err
 	}
+	unchecked = append(unchecked, anchor.Unchecked...)
 	kind, err := governance.DecideDRepKind(ans.State)
 	if err != nil {
 		return Result{}, err
@@ -289,7 +332,7 @@ func (uc RegisterDRep) Run(ctx context.Context, req RegisterDRepRequest) (Result
 		kindName = "DRep update"
 	}
 	run.certs, run.params = []stake.Certificate{cert}, params
-	run.summary = ports.TxSummary{Kind: kindName, Account: dn, Sources: ans.Sources, Anchor: anchor.Lines, Unchecked: anchor.Unchecked}
+	run.summary = ports.TxSummary{Kind: kindName, Account: dn, Sources: ans.Sources, Anchor: anchor.Lines, Unchecked: unchecked}
 	run.queued = queuedDRep(typ, "registration", pay, dn)
 	res, sum, err := uc.execute(ctx, run)
 	if err != nil {
@@ -298,7 +341,7 @@ func (uc RegisterDRep) Run(ctx context.Context, req RegisterDRepRequest) (Result
 	if err := uc.keepSentCert(ctx, res, ports.NamedRef{Name: dn, Kind: ports.DRepRegCert}, cert.Envelope); err != nil {
 		return Result{}, err
 	}
-	return Result{Result: res, Summary: sum, Certificate: cert, Deposit: spec.Deposit, Sources: ans.Sources, Decisions: decisions, Unchecked: anchor.Unchecked}, nil
+	return Result{Result: res, Summary: sum, Certificate: cert, Deposit: spec.Deposit, Sources: ans.Sources, Decisions: decisions, Unchecked: unchecked}, nil
 }
 
 // ---- 21d --------------------------------------------------------------------------------

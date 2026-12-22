@@ -85,6 +85,11 @@ func TestLayering(t *testing.T) {
 			if strings.HasPrefix(imp, module+"/test/") {
 				continue
 			}
+			// The binary holds the start-up helper, a composition of its own that only
+			// main may start (nodehelper_test.go).
+			if p.ImportPath == cmdPkg && imp == helperPkg {
+				continue
+			}
 			to := layer(imp)
 			permitted := false
 			for _, a := range ok {

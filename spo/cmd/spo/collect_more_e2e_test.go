@@ -67,21 +67,9 @@ func (k *chainMore) RoundTrip(req *http.Request) (*http.Response, error) {
 		if body, _ := io.ReadAll(req.Body); json.Unmarshal(body, &q) != nil || len(q.IDs) != 1 {
 			return k.respond(400, []byte(`"bad"`), req), nil
 		}
-		return k.respond(200, k.neverRegistered(q.IDs[0]), req), nil
+		return k.respond(200, recorded(k.t, "drep_info_unknown.json"), req), nil
 	}
 	return k.chainFor.RoundTrip(req)
-}
-
-// neverRegistered is the recorded answer for a DRep whose registration has ended, for
-// another id: Koios answers nothing for one it has never seen, which is unknown.
-func (k *chainMore) neverRegistered(id string) []byte {
-	_, b, err := chain.Bech32Decode(id)
-	if err != nil || len(b) < 28 {
-		k.t.Errorf("asked for the DRep %q: %v", id, err)
-		return []byte("[]")
-	}
-	row := regexp.MustCompile(`drep1[a-z0-9]+`).ReplaceAll(recorded(k.t, "drep_info_deregistered.json"), []byte(id))
-	return regexp.MustCompile(`"hex":"[0-9a-f]+"`).ReplaceAll(row, []byte(`"hex":"`+hex.EncodeToString(b[len(b)-28:])+`"`))
 }
 
 // lastView decodes the transaction that was submitted last.
@@ -214,7 +202,7 @@ func TestJourneySharedStakeDelegation(t *testing.T) {
 // Its holder names the key by its role, sees the deposit, and cannot be made to use
 // the key for a transaction that does not need it.
 //
-// spec: SPO-Xparty-PRE-600, SPO-Xparty-SEC-602, SPO-Xparty-IF-600
+// spec: SPO-Xparty-PRE-600, SPO-Xparty-SEC-602, SPO-Xparty-IF-600, SPO-Xparty-MODE-600
 func TestJourneyDRepRegistrationCollected(t *testing.T) {
 	k := standInsMore(t)
 	alice, bob := newPeers(t, privateDERP(t), "alice")[0], newOperator(t, "bob", "offline")
@@ -232,9 +220,11 @@ func TestJourneyDRepRegistrationCollected(t *testing.T) {
 	}
 	alice.refused("already", "drep", "import-key", "rep", at("rep.vkey"))
 
-	reg := alice.g("drep", "register", "rep", "apay")
+	// Koios cannot say "no such DRep", so a first registration stops there once
+	alice.refused("--first-registration", alice.g("drep", "register", "rep", "apay", "--collect", "newrep")...)
+	reg := alice.g("drep", "register", "rep", "apay", "--first-registration")
 	alice.refused("--collect", append(reg, "--yes")...)
-	mustHave(t, alice.answer([]string{"y"}, append(reg, "--collect", "newrep")...), "1 of 2 signed", "rep.drep", "Nothing was sent")
+	mustHave(t, alice.answer([]string{"y"}, append(reg, "--collect", "newrep")...), "never registered, which you said", "1 of 2 signed", "rep.drep", "Nothing was sent")
 	knows(alice, bob)
 	alice.refused("This one signs by file", alice.g("tx", "witness", "assign", "newrep", "rep.drep", "bob")...)
 	alice.do("tx", "witness", "export", "newrep", "rep.drep", at("r.witness"))
@@ -347,7 +337,7 @@ func mustBody(t *testing.T, tx []byte) []byte {
 // Tokens under a policy whose key is on another computer are made with its collected
 // signature, and the record of the asset follows when the transaction is sent.
 //
-// spec: SPO-Xparty-PRE-600, SPO-Xparty-SEC-602
+// spec: SPO-Xparty-PRE-600, SPO-Xparty-SEC-602, SPO-Xparty-IF-580
 func TestJourneyMintCollected(t *testing.T) {
 	k := standInsMore(t)
 	alice, bob := newPeers(t, privateDERP(t), "alice")[0], newOperator(t, "bob", "offline")
@@ -363,8 +353,16 @@ func TestJourneyMintCollected(t *testing.T) {
 	mint := alice.g("asset", "mint", "shop.GOLD", "5", "apay")
 	alice.refused("--collect", append(mint, "--yes")...)
 	mustHave(t, alice.answer([]string{"y"}, append(mint, "--collect", "coins")...), "1 of 2 signed", "shop.policy")
-	shown := signByFile(t, alice, bob, "coins", "shop.policy", "shop.policy")
-	shows(t, shown, "POLICY KEY", "it MINTS 5", "OF YOURS")
+	// the request goes in the offline transfer file, where the same rules hold
+	alice.do("offline", "new")
+	mustHave(t, alice.do(alice.g("offline", "witness", "add", "coins")...), "There: spo offline witness sign --key shop.policy")
+	carry(t, alice, bob)
+	mustHave(t, bob.do(bob.g("offline", "witness", "list")...), "a POLICY KEY", "makes or destroys 1 kind of token")
+	bob.refused("", bob.g("offline", "witness", "sign", "--key", "shop")...)
+	shown := bob.answer([]string{"y"}, bob.g("offline", "witness", "sign", "--key", "shop.policy")...)
+	carry(t, bob, alice)
+	mustHave(t, alice.do(alice.g("offline", "witness", "import")...), "Every slot of coins is signed")
+	shows(t, shown, "BEFORE YOU SIGN", "POLICY KEY", "it MINTS 5", "OF YOURS")
 	mustHave(t, alice.answer([]string{"y"}, alice.g("tx", "witness", "send", "coins")...), "Submitted transaction ")
 	if v, _ := k.lastView(t, 1); len(v.Mint) != 1 || hex.EncodeToString(v.Mint[0].Policy[:]) != a[1] || v.Mint[0].Quantity != 5 {
 		t.Errorf("%+v", v.Mint)

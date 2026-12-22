@@ -102,6 +102,8 @@ type Request struct {
 type Result struct {
 	txflow.Result
 	PolicyID string
+	// Minted is the mint of the transaction, negative for a burn.
+	Minted []txbuild.MintEntry
 	// Record is the store name of the asset record. The update is pending
 	// (RecordPending) from the moment the transaction is sent or queued, and is
 	// applied when the transaction is confirmed (see Settle); nothing in the
@@ -349,7 +351,8 @@ func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 	record := assets.RecordName(policyName, ref.Asset)
 	in := txflow.Input{Draft: draft, Params: params, TTL: ttl, Prepared: prep, Witnesses: txbuild.MintWitnesses,
 		Summary: ports.TxSummary{Kind: "asset " + verb, Source: payer.name, SourceAddr: payer.addr, Destination: payer.name, DestAddr: payer.addr,
-			Amount: fmt.Sprintf("%s %s.%s", req.Amount, policyName, ref.Asset)},
+			Amount: fmt.Sprintf("%s %s.%s", req.Amount, policyName, ref.Asset),
+			Minted: []txbuild.MintEntry{{Asset: asset, Quantity: signed}}},
 		Queued: ports.QueuedTx{Type: map[bool]string{false: "Asset-Minting", true: "Asset-Burning"}[burn],
 			FromName: payer.name, FromAddr: payer.addr, ToName: payer.name, ToAddr: payer.addr,
 			Description: fmt.Sprintf("%s %s '%s' on '%s'", past, req.Amount, ref.Asset, payer.name)}}
@@ -395,7 +398,7 @@ func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 		})
 	}
 	result := func(res txflow.Result) Result {
-		return Result{Result: res, PolicyID: idHex, Record: record, Expiry: expiry, Limited: limited, RecordPending: true}
+		return Result{Result: res, PolicyID: idHex, Minted: in.Summary.Minted, Record: record, Expiry: expiry, Limited: limited, RecordPending: true}
 	}
 	if b.Collect != nil {
 		// The record waits from now on under the id that every signature is for, as it

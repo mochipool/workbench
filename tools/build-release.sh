@@ -63,13 +63,6 @@ build() { # build OUTDIR
 		(cd "$root/spo" && GOOS=$os GOARCH=$arch "$go" build -trimpath -buildvcs=false -tags "$tags" \
 			-ldflags "-s -w -buildid= -X main.version=$version -X main.commit=$commit" \
 			-o "$dir/spo-$version-$os-$arch" ./cmd/spo)
-		# The block producer's start-up helper is a program of its own, on
-		# purpose (ADR 0011 decision 2). It delivers on Linux only.
-		if [ "$os" = linux ]; then
-			echo "build spo-node-keys $version $os/$arch" >&2
-			(cd "$root/spo" && GOOS=$os GOARCH=$arch "$go" build -trimpath -buildvcs=false \
-				-ldflags "-s -w -buildid=" -o "$dir/spo-node-keys-$version-$os-$arch" ./cmd/spo-node-keys)
-		fi
 	done
 	(
 		cd "$dir"

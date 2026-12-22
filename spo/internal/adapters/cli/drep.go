@@ -83,11 +83,14 @@ func firstLineText(b []byte) string {
 func (a *app) drepRegisterCommand() *cobra.Command {
 	var f govFlags
 	cmd := &cobra.Command{
-		Use:   "register <name> <payer> [--anchor-url URL --anchor-hash HEX] [--anchor-unverified] [--allow-anchor-clear] [--message TEXT]... [--yes] [--transfer-file PATH]",
+		Use:   "register <name> <payer> [--anchor-url URL --anchor-hash HEX] [--anchor-unverified] [--allow-anchor-clear] [--first-registration] [--message TEXT]... [--yes] [--transfer-file PATH]",
 		Short: "Register a DRep, or update its anchor (pays the DRep deposit on registration)",
 		Long: `Register the stored DRep <name>, paid by the stored address <payer>, or update
 it when the chain says it is registered: the use case reads the DRep state and
-decides, and an unknown answer is refused. A registration pays the protocol's
+decides, and an unknown answer is refused. Koios cannot say that a DRep was never
+registered; Ogmios and a node can. When none of them answers, you say it with
+--first-registration. It is refused when a source says that the DRep is registered,
+and were it wrong the network would refuse the transaction at no cost. A registration pays the protocol's
 dRepDeposit; an update pays none. The payment key and the DRep key sign.
 
 The anchor is optional. With --anchor-url the document is downloaded and hashed
@@ -118,10 +121,10 @@ file, and spo tx witness send NAME sends.`,
 				}
 				details := a.drepDetails(ctx, s, env, &f, args[0])
 				uc := governance.RegisterDRep{Base: a.govBase(s, env, &f, govConfirmer{a: a, details: details}, wo),
-					Certs: env.Certs, DReps: env.DReps, Anchors: governance.AnchorSource{Fetcher: env.AnchorFetcher},
+					Certs: env.Certs, DReps: env.DReps, CrossCheck: env.DRepCross, Anchors: governance.AnchorSource{Fetcher: env.AnchorFetcher},
 					Verifier: env.AnchorVerifier, AnchorUnverifiedAcknowledged: f.anchorUnverified}
 				res, err := uc.Run(ctx, governance.RegisterDRepRequest{DRep: args[0], Payer: args[1], URL: f.anchorURL, Hash: f.anchorHash,
-					Message: f.messages, Extras: f.extra.ex, Passphrase: f.extra.pass, AllowAnchorClear: f.allowAnchorClear, Unrestricted: unrestricted})
+					Message: f.messages, Extras: f.extra.ex, Passphrase: f.extra.pass, AllowAnchorClear: f.allowAnchorClear, FirstRegistration: f.first, Unrestricted: unrestricted})
 				if err != nil {
 					return f.hint(err)
 				}
