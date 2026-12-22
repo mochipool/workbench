@@ -147,6 +147,12 @@ func (s *scene) request(opts ...func(*multisig.RequestInput)) []multisig.SlotRes
 	return res
 }
 
+// onlyFirstAsked says that a request concerned the first slot alone: the
+// scene's other slot, the coordinator's own cold key, is already signed.
+func onlyFirstAsked(res []multisig.SlotResult) bool {
+	return len(res) == 2 && res[1].Name == "mypool.node" && res[1].Status == multisig.SlotFilled
+}
+
 // bobHandles gives every envelope waiting for bob to his signer role.
 func (s *scene) bobHandles() []multisig.Handled {
 	s.t.Helper()

@@ -31,7 +31,7 @@ import (
 func TestRequestReviewApproveCompleteOverFile(t *testing.T) {
 	s := newScene(t, sceneOpt{})
 	res := s.request()
-	if len(res) != 1 || res[0].Status != multisig.SlotRequested {
+	if !onlyFirstAsked(res) || res[0].Status != multisig.SlotRequested {
 		t.Fatalf("request = %+v", res)
 	}
 	if hs := s.bobHandles(); len(hs) != 1 || hs[0].Refused || hs[0].Effect != "stored" {
@@ -776,7 +776,7 @@ func TestARequestForAKeyWithAColdHistoryIsNotCreatedForANetwork(t *testing.T) {
 		return custody.RoleHistory{}, false, nil
 	}
 	res, err := c.RequestSignatures(ctx, multisig.RequestInput{Ref: s.ref, Purpose: "x"}, s.cb.Transport())
-	if err != nil || len(res) != 1 || res[0].Status != multisig.SlotRefused || !errors.Is(res[0].Err, multisig.ErrColdKeyOverNetwork) {
+	if err != nil || !onlyFirstAsked(res) || res[0].Status != multisig.SlotRefused || !errors.Is(res[0].Err, multisig.ErrColdKeyOverNetwork) {
 		t.Fatalf("a cold-history identity over a network: %+v %v", res, err)
 	}
 	file := partyrig.NewPipe(ports.ViaFile)
