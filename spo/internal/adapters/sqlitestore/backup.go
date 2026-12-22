@@ -36,8 +36,18 @@ func (s *Store) BackupWithHead(ctx context.Context, destPath string) (Head, erro
 		return Head{}, err
 	}
 	defer release()
+	if err := s.checkEpochNow(ctx); err != nil {
+		return Head{}, err
+	}
+	return s.copyTo(ctx, destPath)
+}
+
+// copyTo is BackupWithHead for a caller that holds the gate. It does not check
+// the key epoch: a rekey publishes its commit before the handle takes the new
+// keys over, and the caller compares the head of the copy.
+func (s *Store) copyTo(ctx context.Context, destPath string) (Head, error) {
 	// A schema with a trigger or view in it would be copied into the backup.
-	if err := s.checkSchemaNow(ctx); err != nil {
+	if err := checkSchema(ctx, s.db, s.schemaV); err != nil {
 		return Head{}, err
 	}
 	abs, err := filepath.Abs(destPath)

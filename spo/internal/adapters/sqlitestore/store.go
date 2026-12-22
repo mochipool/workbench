@@ -250,6 +250,11 @@ type Store struct {
 	notices  []string
 	closed   bool
 	lockLost bool // a lock upgrade or downgrade failed; see ErrLockLost
+	// publish is OpenOptions.Publish; unpublished is set, and never cleared, when
+	// it did not confirm a commit: the file is then ahead of the workspace's
+	// published state, and every later operation refuses.
+	publish     PublishFunc
+	unpublished error
 }
 
 var (
@@ -269,11 +274,15 @@ func (s *Store) enter(ctx context.Context) (release func(), err error) {
 	select {
 	case s.gate <- struct{}{}:
 		s.mu.Lock()
-		lost := s.lockLost
+		lost, unpublished := s.lockLost, s.unpublished
 		s.mu.Unlock()
 		if lost {
 			<-s.gate
 			return nil, ErrLockLost
+		}
+		if unpublished != nil {
+			<-s.gate
+			return nil, fmt.Errorf("%w; open the workspace again", unpublished)
 		}
 		return func() { <-s.gate }, nil
 	case <-ctx.Done():
@@ -296,7 +305,7 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.mu.Lock()
-	lost := s.lockLost
+	lost := s.lockLost || s.unpublished != nil
 	s.mu.Unlock()
 	if !s.ro && !lost {
 		s.retryCleanup(context.Background())
@@ -669,6 +678,14 @@ type OpenOptions struct {
 	// back inside the file is then not noticed until Verify is called.
 	// AcceptRollback is independent: it only governs the head-file check.
 	SkipVerify bool
+	// ReadOnly opens the workspace without the ability to change it: nothing is
+	// written to the file or its head file, a cold-role key is opened without
+	// rotating its wrap, and every write is refused.
+	ReadOnly bool
+	// Publish, when set, is called after every commit that extends the audit
+	// chain and before the operation reports success (see PublishFunc). The
+	// file is then a working copy of a workspace whose state is elsewhere.
+	Publish PublishFunc
 
 	// legacy opens a store of format 1 for the migration (Migrate), which is the
 	// only code that reads one; every other open refuses it with ErrLegacyFormat.
@@ -841,6 +858,7 @@ func confirmReopen(ctx context.Context, abs string, lock *os.File, db dbq, want 
 // write (unless the handle is read-only) for the migration, the head file and
 // the cleanup retry.
 func open(path string, cred credential, readOnly bool, o OpenOptions) (*Store, error) {
+	readOnly = readOnly || o.ReadOnly
 	st, err := openFile(path, cred, readOnly, o)
 	if err != nil {
 		return nil, err
@@ -936,7 +954,7 @@ func openFile(path string, cred credential, readOnly bool, o OpenOptions) (st *S
 	if err != nil {
 		return nil, err
 	}
-	st = &Store{legacy: o.legacy || o.legacy2, legacy2: o.legacy2, policy: tbl.policy, db: db, path: abs, ws: m.ws, epoch: m.epoch, master: master, keys: keys, slotID: used, viaRecovery: cred.kind == seal.SlotRecovery, ro: readOnly, now: time.Now,
+	st = &Store{publish: o.Publish, legacy: o.legacy || o.legacy2, legacy2: o.legacy2, policy: tbl.policy, db: db, path: abs, ws: m.ws, epoch: m.epoch, master: master, keys: keys, slotID: used, viaRecovery: cred.kind == seal.SlotRecovery, ro: readOnly, now: time.Now,
 		lock: g.lock, gate: make(chan struct{}, 1), head: head, notices: notices, schemaV: v}
 	if cred.kind == seal.SlotRecovery && cred.buf != nil {
 		if cp, cerr := copySecret(cred.buf); cerr == nil {
