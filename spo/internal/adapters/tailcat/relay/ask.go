@@ -75,7 +75,10 @@ func proofText(c *tls.Conn) ([]byte, error) {
 // already. gRPC reads no byte of a client that has not passed it.
 //
 // spec: SPO-Xrelay-SEC-900
-type proofCreds struct{ handshake func(*tls.Conn) error }
+type proofCreds struct {
+	handshake func(*tls.Conn) error
+	frames    func(net.Conn, int) net.Conn
+}
 
 // proved is a connection whose client holds an admitted key.
 type proved struct {
@@ -97,7 +100,7 @@ func (p proofCreds) run(raw net.Conn) (net.Conn, credentials.AuthInfo, error) {
 	if err := p.handshake(c); err != nil {
 		return nil, nil, err
 	}
-	return raw, proved{credentials.CommonAuthInfo{SecurityLevel: credentials.PrivacyAndIntegrity}, raw, new(atomic.Int32)}, nil
+	return p.frames(raw, 2), proved{credentials.CommonAuthInfo{SecurityLevel: credentials.PrivacyAndIntegrity}, raw, new(atomic.Int32)}, nil
 }
 
 func (p proofCreds) ClientHandshake(_ context.Context, _ string, raw net.Conn) (net.Conn, credentials.AuthInfo, error) {
@@ -156,7 +159,7 @@ func newAsk(g *gate) *ask {
 	a := &ask{g: g, own: key.NewNode(), queue: make(chan net.Conn)}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.ctx = ctx
-	a.rpc = grpc.NewServer(append(grpcwire.ServerOptions(askLimits(), proofCreds{a.admit}), grpc.InTapHandle(oneQuestion))...)
+	a.rpc = grpc.NewServer(append(grpcwire.ServerOptions(askLimits(), proofCreds{a.admit, grpcwire.ServerFrames}), grpc.InTapHandle(oneQuestion))...)
 	pb.RegisterRelayServer(a.rpc, service{})
 	a.stop = func() { cancel(); a.rpc.Stop() }
 	go a.rpc.Serve(grpcwire.Listener{Stop: cancel, Next: func() (net.Conn, error) {
@@ -294,16 +297,23 @@ func check(ctx context.Context, a relay.Address, k key.NodePrivate) error {
 	if c.ConnectionState().NegotiatedProtocol != askProto {
 		return errNoQuestions
 	}
-	var refused error
-	g, err := grpcwire.Client(c, grpcwire.DialOptions(askLimits(), proofCreds{func(c *tls.Conn) error { refused = prove(c, k); return refused }})...)
+	var refused atomic.Pointer[error] // the handshake may still run when a call gives up at ctx
+	g, err := grpcwire.Client(c, grpcwire.DialOptions(askLimits(), proofCreds{func(c *tls.Conn) error {
+		err := prove(c, k)
+		if err != nil {
+			refused.Store(&err)
+		}
+		return err
+	}, grpcwire.ClientFrames})...)
 	if err != nil {
 		return err
 	}
 	_, err = pb.NewRelayClient(g).Check(ctx, &pb.CheckRequest{})
 	g.Close()
+	why := refused.Load()
 	switch {
-	case refused != nil:
-		return refused
+	case why != nil:
+		return *why
 	case err != nil:
 		return errors.New("it admitted the key and did not answer the question")
 	}

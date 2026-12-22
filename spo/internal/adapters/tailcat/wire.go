@@ -127,7 +127,7 @@ func (h creds) ClientHandshake(_ context.Context, _ string, raw net.Conn) (net.C
 	if err != nil {
 		return nil, nil, err
 	}
-	return raw, pc.authInfo(), nil
+	return grpcwire.ClientFrames(raw, MaxFramesPerConn), pc.authInfo(), nil
 }
 
 func (h creds) ServerHandshake(raw net.Conn) (net.Conn, credentials.AuthInfo, error) {
@@ -139,7 +139,7 @@ func (h creds) ServerHandshake(raw net.Conn) (net.Conn, credentials.AuthInfo, er
 		c.pc.end(err)
 		return nil, nil, err
 	}
-	return raw, c.pc.authInfo(), nil
+	return grpcwire.ServerFrames(raw, c.pc.max+1), c.pc.authInfo(), nil // a Submit for each frame but the hello, one Collect, and one that tapCall refuses
 }
 
 func (creds) Info() credentials.ProtocolInfo {

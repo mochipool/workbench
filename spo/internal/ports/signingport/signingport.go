@@ -31,7 +31,8 @@ type Repository interface {
 	Reader
 	// Save stores the record in the place of the one whose version is from; 0 opens a
 	// new session where there is none. A session that another writer changed, opened or
-	// ended since is signing.ErrVersionConflict, and nothing is written.
+	// ended since is signing.ErrVersionConflict, also when the one there now has the same
+	// version, and nothing is written.
 	Save(ref signing.Ref, rec Record, from uint64) error
 	// Clear removes the session, which has ended. Without one it does nothing.
 	Clear(ref signing.Ref) error
