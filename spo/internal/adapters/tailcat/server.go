@@ -466,8 +466,15 @@ func (s *Server) release(peer party.NodeKey, c net.Conn) {
 	s.mu.Unlock()
 }
 
-func (s *Server) register(fp party.Fingerprint, pc *peerConn) {
+// register makes pc the connection of its party. It reports false for one that ended
+// while Admit was asked: serve has cleaned up behind it already, and it must not end a
+// newer one.
+func (s *Server) register(fp party.Fingerprint, pc *peerConn) bool {
 	s.mu.Lock()
+	if pc.w.Cause() != nil {
+		s.mu.Unlock()
+		return false
+	}
 	old := s.peers[fp]
 	s.peers[fp] = pc
 	pc.fp = fp
@@ -475,6 +482,7 @@ func (s *Server) register(fp party.Fingerprint, pc *peerConn) {
 	if old != nil {
 		old.end(errors.New("tailcat: replaced by a newer connection")) // one live connection per party
 	}
+	return true
 }
 
 // serve runs one connection until it has ended. Nothing is written before Admit
@@ -550,8 +558,7 @@ func (s *Server) greet(pc *peerConn) error {
 		s.refused.Add(1)
 		return err
 	}
-	s.register(fp, pc)
-	if !s.take(env, pc) {
+	if !s.register(fp, pc) || !s.take(env, pc) {
 		return errIdle
 	}
 	return nil

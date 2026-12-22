@@ -114,7 +114,11 @@ func (x repository) Save(ref signing.Ref, rec signingport.Record, from uint64) e
 	now := uint64(0)
 	switch stored, err := x.Load(ref); {
 	case err == nil:
-		now = stored.Session.Version
+		// Versions begin at 1 in every session: one that was discarded and opened again
+		// since may have come to the same number.
+		if now = stored.Session.Version; now == from && (stored.Session.ID != rec.Session.ID || stored.Session.Body.ID != rec.Session.Body.ID) {
+			return fmt.Errorf("%w: another one was opened in its place", signing.ErrVersionConflict)
+		}
 	case !errors.Is(err, signingport.ErrNone):
 		return err
 	}

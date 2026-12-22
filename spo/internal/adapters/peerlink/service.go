@@ -65,7 +65,7 @@ func (h helloCreds) ClientHandshake(ctx context.Context, _ string, raw net.Conn)
 	if err != nil {
 		return nil, nil, err
 	}
-	return raw, c.authInfo(), nil
+	return grpcwire.ClientFrames(raw, calls), c.authInfo(), nil
 }
 
 func (h helloCreds) ServerHandshake(raw net.Conn) (net.Conn, credentials.AuthInfo, error) {
@@ -77,7 +77,7 @@ func (h helloCreds) ServerHandshake(raw net.Conn) (net.Conn, credentials.AuthInf
 		in.c.end(err)
 		return nil, nil, err
 	}
-	return raw, in.c.authInfo(), nil
+	return grpcwire.ServerFrames(raw, calls+1), in.c.authInfo(), nil
 }
 
 func (helloCreds) Info() credentials.ProtocolInfo {

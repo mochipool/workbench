@@ -509,3 +509,41 @@ func TestTheCheckLeavesTheTunnelAlone(t *testing.T) {
 		}
 	}
 }
+
+// A check that gives up while the relay is silent leaves its handshake behind for a
+// moment, and shares nothing with it (this test is for the race detector).
+//
+// spec: SPO-Xrelay-IF-004
+func TestACheckThatGivesUp(t *testing.T) {
+	cert, k, hash, err := NewCertificate("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := tls.X509KeyPair([]byte(cert), []byte(k))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{pair}, NextProtos: []string{askProto}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go io.Copy(io.Discard, c) // the handshake of TLS, and then nothing
+		}
+	}()
+	at := relay.Address{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, Cert: hash}
+	for range 20 {
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		if err := Check(ctx, at, reader(key.NewNode())); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%v", err)
+		}
+		cancel()
+	}
+	time.Sleep(50 * time.Millisecond)
+}

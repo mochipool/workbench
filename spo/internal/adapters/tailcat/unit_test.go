@@ -725,3 +725,36 @@ func TestASignerThatDoesNotCollectHoldsNobody(t *testing.T) {
 	}
 	h.remote.Close()
 }
+
+// A connection that ended while Admit was asked is not the party's: it does not end
+// the newer one, and it is not kept.
+//
+// spec: SPO-Xparty-INV-022
+func TestAConnectionThatEndedDuringItsHelloReplacesNothing(t *testing.T) {
+	asked, answer := make(chan struct{}), make(chan struct{})
+	s := testServer(t, ServerConfig{Limits: Limits{Lifetime: 2 * time.Second}, Admit: func(e []byte, _ party.NodeKey) (party.Fingerprint, error) {
+		if string(e) == "slow" {
+			close(asked)
+			<-answer
+		}
+		return party.Fingerprint{7}, nil
+	}})
+	old := dial(s, key1, true)
+	go sayHello(old.remote, []byte("slow"))
+	<-asked
+	<-old.done // its lifetime is over, and Admit still runs
+	fresh := dial(s, key1, true)
+	_, cc := fresh.open(t, "good")
+	recvOne(t, s)
+	close(answer)
+	time.Sleep(100 * time.Millisecond)
+	go cc.submit("still here")
+	if got := recvOne(t, s); string(got) != "still here" {
+		t.Errorf("got %q", got)
+	}
+	fresh.remote.Close()
+	<-fresh.done
+	if p := s.Peers(); len(p) != 0 {
+		t.Errorf("peers = %v", p)
+	}
+}
