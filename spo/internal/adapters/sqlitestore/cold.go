@@ -1093,7 +1093,25 @@ func probeSub(policy unlock.Policy, cred *seal.FactorParams) (*secret.Buffer, se
 // its version changed meanwhile, the whole open is repeated once (a second change
 // is ErrColdRaced). The secret is returned only after the rewrite committed; a
 // read-only handle opens the record without rotating its salt and writes nothing.
-func (s *Store) openCold(ctx context.Context, ref ports.Ref) (*secret.Buffer, error) {
+func (s *Store) openCold(ctx context.Context, ref ports.Ref) (out *secret.Buffer, err error) {
+	if s.ro {
+		return s.openColdNow(ctx, ref)
+	}
+	err = s.inTurn(ctx, func() (bool, error) {
+		before, _ := s.Head()
+		var err error
+		out, err = s.openColdNow(ctx, ref)
+		after, _ := s.Head()
+		return after != before, err
+	})
+	if err != nil {
+		out.Destroy() // not released before the rewrite is part of the workspace
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Store) openColdNow(ctx context.Context, ref ports.Ref) (*secret.Buffer, error) {
 	release, err := s.enter(ctx)
 	if err != nil {
 		return nil, err
