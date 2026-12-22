@@ -1,6 +1,8 @@
 # Documentation
 
-This directory documents the Cardano SPO Workbench, a Nix flake that bundles cardano-node, cardano-cli, gitmachtl's SPO scripts, cardano-hw-cli, cardano-signer, trezorctl, a `workbench-doctor` health check, udev rules and a release-set manifest, together with the `workbench` orchestrator that runs multi-step operator workflows over the scripts.
+This directory documents the Cardano SPO Workbench, a Nix flake that bundles cardano-node, cardano-cli, gitmachtl's SPO scripts, cardano-hw-cli, cardano-signer, trezorctl, a `workbench-doctor` health check, udev rules and a release-set manifest, together with the `workbench` orchestrator that runs multi-step operator workflows over the scripts, and `spo`, a single Go binary that does the same work with sealed keys and lets several operators sign together.
+
+To start with `spo`: [its reference](./reference/spo-cli.md), [the terminal UI](./reference/spo-tui.md), [its architecture](./explanation/spo-architecture.md) and [a first collaboration](./tutorials/first-collaboration.md). Its modes are one command at a time, the terminal UI, a session with peers (`spo session`) and service (`spo serve`).
 
 The pages are organised using the Diataxis framework, which separates documentation by what the reader is trying to do.
 
@@ -39,6 +41,10 @@ Working with peers:
 * [Collaborate with a peer](./how-to/collaborate-with-a-peer.md)
 * [Run as a service](./how-to/run-as-a-service.md)
 
+Building and testing:
+
+* [Run the Nix checks in a container](./how-to/run-nix-checks-in-a-container.md)
+
 Operator workflows:
 
 * [Rotate KES keys](./how-to/rotate-kes-keys.md)
@@ -61,13 +67,15 @@ Operator workflows:
 * [workbench CLI](./reference/workbench-cli.md)
 * [workbench.toml](./reference/workbench-toml.md)
 * [spo CLI](./reference/spo-cli.md)
+* [spo TUI](./reference/spo-tui.md)
 * [spo.toml](./reference/spo-toml.md)
 * [Workflows](./reference/workflows.md)
 * [Run state](./reference/run-state.md)
 
 ## Explanation
 
-* [Architecture](./explanation/architecture.md)
+* [Architecture of the flake](./explanation/architecture.md)
+* [Architecture of `spo`](./explanation/spo-architecture.md)
 * [Release sets and versioning](./explanation/release-sets-and-versioning.md)
 * [Work modes](./explanation/work-modes.md)
 * [Orchestrator design](./explanation/orchestrator-design.md)
@@ -80,6 +88,11 @@ Operator workflows:
 For contributors and agents, outside the four quadrants above:
 
 * [Handoff: state of the workbench](./development/handoff.md)
+* [Owner decisions](./development/owner-decisions.md)
+* [Concerns register](./development/go-reference-implementation-concerns.md)
+* [Security review, December 2026](./development/security-review-2026-12.md)
+* [Dependency review](./development/dependency-review.md)
+* [Unconfirmed with Ogmios](./development/ogmios-unconfirmed.md), [node socket checklist](./development/node-socket-checklist.md), [hardware device checklist](./development/hardware-device-checklist.md)
 * [Architecture audit](./development/architecture-audit.md): contexts, aggregates, hosts, and the refactoring plan
 * [User journey findings](./development/journey-findings.md)
 * [Roadmap: native port of the SPO scripts](./development/roadmap-native-port.md)

@@ -4,6 +4,10 @@ Reference: [`spo-cli.md`](../reference/spo-cli.md) and [`spo-toml.md`](../refere
 
 **Not tested against a real service.** The Vault and KMS clients were run only against stand-ins inside the tests (an in-process Transit, KMS and STS on 127.0.0.1). Nobody has used them with a real Vault, OpenBao or AWS account yet. Try them on a throw-away workspace first.
 
+## Where it works
+
+**Linux only.** Vault and KMS unlock are **not supported on macOS or the BSDs**: the tool cannot read a file's access control list there, so it cannot tell whether somebody else may change `spo.toml`, which says where your token goes. `add-backend` and an unlock through a backend slot refuse on those systems, before anything is read, asked or sent; every other command works. **Windows is not supported at all** (`spo` says so and exits). Open a workspace that has a backend slot on such a machine with `--unlock passphrase` or `--unlock fido2`.
+
 ## What it gives you
 
 A Vault or KMS key is one factor of a `composite` slot. The slot needs two things to open:
@@ -23,7 +27,7 @@ The slot stores the backend's kind, address, namespace and key. That copy is onl
 
 Keep `spo.toml` as the record of your backend. If you move Vault to a new address, the old slots no longer open through it: open with `--unlock passphrase` (or `fido2`), remove the backend slot and add it again.
 
-Because `spo.toml` decides where your token goes, only you may be able to change it. The tool uses `[vault]` or `[kms]` only when `spo.toml` is a regular file (not a symbolic link) with one name (no second hard link), owned by you (or root), not writable by group or others, in a workspace directory that is yours (or root's) and that group and others cannot write. A world-writable directory such as `/tmp` is refused even with its sticky bit. On macOS and the BSDs the tool cannot read a file's access control list, so it never uses `[vault]` or `[kms]` there. Otherwise an unlock through the backend and `add-backend` stop before anything is read, asked or sent, and the error names the file, the reason and the fix. The fix is not only `chmod 600`: someone else may have written the file. Read it, above all `[vault]` and `[kms]`, then write a new file and move it into place:
+Because `spo.toml` decides where your token goes, only you may be able to change it. The tool uses `[vault]` or `[kms]` only when `spo.toml` is a regular file (not a symbolic link) with one name (no second hard link), owned by you (or root), not writable by group or others, in a workspace directory that is yours (or root's) and that group and others cannot write. A world-writable directory such as `/tmp` is refused even with its sticky bit. Otherwise an unlock through the backend and `add-backend` stop before anything is read, asked or sent, and the error names the file, the reason and the fix. The fix is not only `chmod 600`: someone else may have written the file. Read it, above all `[vault]` and `[kms]`, then write a new file and move it into place:
 
     umask 077
     cp spo.toml spo.toml.new     # after you have read it

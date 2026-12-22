@@ -26,7 +26,9 @@ const (
 //     Outputs-1, or the first 8 when the count is not given). An output in the
 //     node's UTxO set was created by a transaction that is in a block, so this
 //     PROVES presence: Value, TxInBlock. The query carries no block height, so
-//     the height and the depth are left unstated.
+//     the height is left unstated, and on the first sight of a transaction so
+//     is the depth (see depth.go: it is counted while the transaction is
+//     watched).
 //   - mempool: local-tx-monitor HasTx. A transaction in the mempool and in no
 //     block is Value, TxInMempool.
 //   - absence, only when the caller gives the transaction's inputs: a
@@ -64,7 +66,13 @@ func (c *Client) TxStatus(ctx context.Context, q ports.TxStatusQuery) (chain.Rea
 	for _, r := range refs {
 		rd := got[r]
 		if _, ok := rd.Get(); ok {
-			return chain.Value(chain.TxStatus{State: chain.TxInBlock}), nil
+			st := chain.TxStatus{State: chain.TxInBlock}
+			if n, ok, err := c.watchedDepth(ctx, q.ID, refs); err != nil {
+				return chain.Reading[chain.TxStatus]{}, err
+			} else if ok {
+				st.Confirmations, st.HaveConfirmations, st.AtLeast = n, true, true
+			}
+			return chain.Value(st), nil
 		}
 		if rd.IsUnknown() && failed == "" {
 			failed = rd.Why()

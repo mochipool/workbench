@@ -294,10 +294,20 @@ func (s *fakeServer) Revoke(k party.NodeKey) {
 	s.mu.Unlock()
 }
 func (s *fakeServer) Peers() []party.Fingerprint { return s.peers }
-func (s *fakeServer) Close() error               { s.mu.Lock(); s.closed = true; s.mu.Unlock(); return nil }
-func (n *netScene) srv() *fakeServer             { n.smu.Lock(); defer n.smu.Unlock(); return n.server }
-func (s *fakeServer) isStarted() bool            { s.mu.Lock(); defer s.mu.Unlock(); return s.started }
-func (s *fakeServer) isClosed() bool             { s.mu.Lock(); defer s.mu.Unlock(); return s.closed }
+
+// Close releases the keys, as the real server does: they are the server's from
+// NewServer on.
+func (s *fakeServer) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	s.cfg.NodeKey.Destroy()
+	s.cfg.PSK.Destroy()
+	return nil
+}
+func (n *netScene) srv() *fakeServer  { n.smu.Lock(); defer n.smu.Unlock(); return n.server }
+func (s *fakeServer) isStarted() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.started }
+func (s *fakeServer) isClosed() bool  { s.mu.Lock(); defer s.mu.Unlock(); return s.closed }
 func (s *fakeServer) revokedKeys() []party.NodeKey {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -354,8 +364,17 @@ func (c *fakeClient) Connect(context.Context) error {
 	c.connects++
 	return nil
 }
-func (c *fakeClient) Disconnect()  {}
-func (c *fakeClient) Close() error { c.mu.Lock(); c.closed = true; c.mu.Unlock(); return nil }
+func (c *fakeClient) Disconnect() {}
+
+// Close releases the address and the node key, as the real client does.
+func (c *fakeClient) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+	c.cfg.Address.Destroy()
+	c.cfg.NodeKey.Destroy()
+	return nil
+}
 func (c *fakeClient) counts() (attempts, connects int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -415,6 +434,7 @@ func newNetScene(t *testing.T, mode string) *netScene {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		x.k.Destroy() // the store keeps its own copy
 	}
 	hash := s.B.AddKey(custody.RoleStake, "bob")
 	s.hash = [28]byte(hash)
@@ -432,6 +452,7 @@ func newNetScene(t *testing.T, mode string) *netScene {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	addr.Destroy()
 	s.coord, s.bob = newPfixOf(t, s.C), newPfixOf(t, s.B)
 	s.coord.mode, s.bob.mode = mode, mode
 	s.server = nil

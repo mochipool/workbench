@@ -31,6 +31,10 @@ type Deps struct {
 	Terminal Terminal
 
 	Config ConfigOps
+	// ParametersFile reads a copy of the light-mode parameters document that
+	// the operator fetched (`offline new --parameters`), with the checks of the
+	// fetched one. Nil where the binary cannot.
+	ParametersFile func(preset NetworkPreset, path string) (ports.ProtocolParametersReader, error)
 	// OpenSink builds a backup sink from its URL (s3://bucket/prefix or
 	// dir:/absolute/path). It makes no network call. Nil where the binary has no sink.
 	OpenSink func(ctx context.Context, url string) (backupsink.Sink, error)

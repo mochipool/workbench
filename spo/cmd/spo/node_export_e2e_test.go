@@ -13,7 +13,6 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/storeaudit"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
@@ -52,7 +51,7 @@ func recipientFile(t *testing.T) (*age.X25519Identity, string) {
 // commands cannot make.
 func editStore(t *testing.T, dir string, fn func(w ports.Writer)) {
 	t.Helper()
-	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +63,7 @@ func editStore(t *testing.T, dir string, fn func(w ports.Writer)) {
 
 func getNamed(t *testing.T, dir string, ref ports.NamedRef) []byte {
 	t.Helper()
-	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +81,7 @@ func getNamed(t *testing.T, dir string, ref ports.NamedRef) []byte {
 
 func putNamed(t *testing.T, dir string, ref ports.NamedRef, data []byte) {
 	t.Helper()
-	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +93,7 @@ func putNamed(t *testing.T, dir string, ref ports.NamedRef, data []byte) {
 
 func kesIdentityOf(t *testing.T, dir string) (id ports.Ref) {
 	t.Helper()
-	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +160,7 @@ func TestNodeExportWritesOnlyCiphertextForTheRecipient(t *testing.T) {
 	notLeaked(t, text, testPass, want["kes.skey.age"], want["vrf.skey.age"], "SigningKey")
 
 	// the audit trail names the delivery, never the keys
-	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +207,7 @@ func TestNodeExportRefusalsOnARealWorkspaceWriteNothing(t *testing.T) {
 			t.Error("a refused export created its directory")
 		}
 		// and no audit event of a delivery
-		st, oerr := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+		st, oerr := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 		if oerr != nil {
 			t.Fatal(oerr)
 		}
@@ -237,7 +236,7 @@ func TestNodeExportRefusalsOnARealWorkspaceWriteNothing(t *testing.T) {
 	t.Run("a signing key of another pair", func(t *testing.T) {
 		dir := hotPool(t)
 		other := hotPool(t)
-		stO, err := openCold(filepath.Join(other, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+		stO, err := openCold(filepath.Join(other, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -246,7 +245,8 @@ func TestNodeExportRefusalsOnARealWorkspaceWriteNothing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+		defer sk.Destroy()
+		st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 		if err != nil {
 			t.Fatal(err)
 		}

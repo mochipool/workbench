@@ -22,6 +22,9 @@ var (
 	// ErrBadDRepID: the DRep id is not a valid bech32 DRep id
 	// (SPO-01workOffline-PRE-007).
 	ErrBadDRepID = errors.New("the DRep id is not valid bech32")
+	// ErrParameters: the parameters document is not one the offline machine can
+	// read (SPO-Xparams-INV-002).
+	ErrParameters = errors.New("the protocol parameters document cannot be used offline")
 )
 
 // contextReaders is what `new` and every `add` refresh: the protocol
@@ -59,6 +62,9 @@ func (c contextReaders) read(ctx context.Context) (transfer.Context, chain.Sourc
 	}
 	if era == "" {
 		return transfer.Context{}, "", ErrNoEra
+	}
+	if missing := transfer.MissingParameters(pp.Raw); len(missing) > 0 {
+		return transfer.Context{}, "", fmt.Errorf("%w: the one from %s lacks %s", ErrParameters, c.Params.Source(), strings.Join(missing, ", "))
 	}
 	return transfer.Context{OnlineCLI: c.Versions.CLI, OnlineNode: c.Versions.Node, Parameters: pp.Raw, Era: strings.ToLower(era)}, c.Params.Source(), nil
 }

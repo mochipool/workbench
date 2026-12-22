@@ -256,6 +256,32 @@ func TestTxStatusPendingUntilTheDepthIsReached(t *testing.T) {
 	}
 }
 
+// The node alone reaches a depth above 1 by watching: the block number advances
+// while the wait polls, and the depth it counts is a lower bound.
+//
+// spec: SPO-Xconfirm-INV-102, SPO-Xconfirm-INV-003, SPO-Xconfirm-PRE-101
+func TestTheNodeReachesADepthByWatching(t *testing.T) {
+	r := newStatusRig(t)
+	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"online\"\n[node]\naddress = \""+r.node.Path()+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var block atomic.Uint64
+	block.Store(100)
+	// CBOR [1, n], a block number.
+	r.node.SetFn("chain-block-no", func(any) any { return fmt.Sprintf("820118%02x", block.Load()) })
+	clk := newClock()
+	clk.hook = func(int) bool { block.Add(1); return false }
+	r.node.OnSubmit(func(n2ctest.SubmitMessage) error { r.included.Store(true); return nil })
+	out, err := r.send(clk, "--wait-confirmations", "3")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	mustHave(t, out, "at least 3 confirmation(s)", "node socket preview")
+	if clk.sleeps < 2 {
+		t.Errorf("confirmed after %d pauses", clk.sleeps)
+	}
+}
+
 // A depth above 1 is refused where a configured provider states none, before
 // anything is asked or submitted, naming which provider can answer.
 //
@@ -264,19 +290,11 @@ func TestReviewADepthThatCanNeverBeMetIsRefused(t *testing.T) {
 	r := newStatusRig(t)
 	r.included.Store(true)
 	r.koios.set(func(k *statusKoios) { k.conf = 5 })
-	for _, c := range []struct {
-		flag string
-		run  func() (string, error)
-	}{
-		{"--confirmations", func() (string, error) {
-			return r.runWith(context.Background(), newClock(), "tx", "status", someTx, "--confirmations", "2")
-		}},
-		{"--wait-confirmations", func() (string, error) { return r.send(newClock(), "--wait-confirmations", "2") }},
-	} {
-		out, err := c.run()
-		if err == nil || !strings.Contains(err.Error(), c.flag+" 2 can never be met: node socket preview cannot say") || !strings.Contains(err.Error(), "only koios preview can") {
-			t.Fatalf("%s: %v\n%s", c.flag, err, out)
-		}
+	// One look at the node states no depth; a wait can count one.
+	out, err := r.runWith(context.Background(), newClock(), "tx", "status", someTx, "--confirmations", "2")
+	if err == nil || !strings.Contains(err.Error(), "--confirmations 2 can never be met: node socket preview cannot say") ||
+		!strings.Contains(err.Error(), "only koios preview can") || !strings.Contains(err.Error(), "--wait --wait-confirmations") {
+		t.Fatalf("%v\n%s", err, out)
 	}
 	if r.koios.asked != 0 || len(r.sent()) != 0 {
 		t.Errorf("%d status requests, %d submissions", r.koios.asked, len(r.sent()))
@@ -286,7 +304,7 @@ func TestReviewADepthThatCanNeverBeMetIsRefused(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"light\"\n[ogmios]\nurl = \"http://"+ogmiosLoopback+"\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := r.runWith(context.Background(), newClock(), "tx", "status", someTx, "--confirmations", "2")
+	_, err = r.runWith(context.Background(), newClock(), "tx", "status", someTx, "--confirmations", "2")
 	if err == nil || !strings.Contains(err.Error(), "ogmios preview cannot say") || !strings.Contains(err.Error(), "Koios can") {
 		t.Fatalf("ogmios alone: %v", err)
 	}

@@ -255,11 +255,12 @@ func (a *app) withEnv(cmd *cobra.Command, spec envSpec, fn func(ctx context.Cont
 	}
 	// Before anything is built: --wait-confirmations (and tx settle's
 	// --confirmations, which sets the same depth) must be reachable.
-	depthFlag := "--wait-confirmations"
+	// A settle looks at most twice and cannot count blocks by watching.
+	depthFlag, watching := "--wait-confirmations", true
 	if cmd.Flags().Lookup("wait-confirmations") == nil {
-		depthFlag = "--confirmations"
+		depthFlag, watching = "--confirmations", false
 	}
-	if err := checkDepth(depthFlag, flags.waitDepth, probe.TxWatchers); err != nil {
+	if err := checkDepth(depthFlag, flags.waitDepth, watching, probe.TxWatchers); err != nil {
 		return err
 	}
 

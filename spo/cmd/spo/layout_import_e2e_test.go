@@ -45,7 +45,9 @@ func tempLeftovers(t *testing.T) int {
 
 func snapshotOf(t *testing.T, dir string) ports.Snapshot {
 	t.Helper()
-	snap, _, err := sqlitestore.ReadSnapshot(context.Background(), filepath.Join(dir, "workspace.spo"), sqlitestore.SnapshotCredential{Passphrase: pass(testPass)})
+	p := pass(testPass)
+	defer p.Destroy()
+	snap, _, err := sqlitestore.ReadSnapshot(context.Background(), filepath.Join(dir, "workspace.spo"), sqlitestore.SnapshotCredential{Passphrase: p})
 	if err != nil {
 		t.Fatal(err)
 	}

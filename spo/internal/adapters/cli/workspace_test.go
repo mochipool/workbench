@@ -368,9 +368,11 @@ func TestExportGeneratePassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (fakeCrypt{}).Decrypt(context.Background(), enc.EncrHex, secret.Take([]byte(pw))); err != nil {
+	clear, err := (fakeCrypt{}).Decrypt(context.Background(), enc.EncrHex, testSecret(t, pw))
+	if err != nil {
 		t.Errorf("the key was not encrypted with the generated password: %v", err)
 	}
+	clear.Destroy()
 	// On a terminal: shown once in the output.
 	defer func(o func(io.Writer) bool) { stdoutIsTerminal = o }(stdoutIsTerminal)
 	stdoutIsTerminal = func(io.Writer) bool { return true }
@@ -435,7 +437,7 @@ func TestKeyConvertMakesASealedKey(t *testing.T) {
 	os.WriteFile(filepath.Join(f.ws, "w.vkey"), []byte(vkeyText(f.seed)), 0o600)
 	pw := "Str0ng-Password!-And-Long"
 	cbor := "5820" + hex.EncodeToString(f.seed)
-	encr, err := fakeCrypt{}.Encrypt(context.Background(), secret.Take([]byte(cbor)), secret.Take([]byte(pw)))
+	encr, err := fakeCrypt{}.Encrypt(context.Background(), testSecret(t, cbor), testSecret(t, pw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,4 +462,12 @@ func TestKeyConvertMakesASealedKey(t *testing.T) {
 	if out := f.out.String(); strings.Contains(out, cbor) || strings.Contains(out, hex.EncodeToString(f.seed)) {
 		t.Errorf("the output shows the key:\n%s", out)
 	}
+}
+
+// testSecret is a secret the test owns and releases.
+func testSecret(t *testing.T, text string) *secret.Buffer {
+	t.Helper()
+	b := secret.Take([]byte(text))
+	t.Cleanup(b.Destroy)
+	return b
 }

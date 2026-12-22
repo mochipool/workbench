@@ -100,7 +100,12 @@ type Client struct {
 	addr    string
 	dialErr error
 
-	mu     sync.Mutex // serialises operations
+	mu sync.Mutex // serialises operations
+	// seen is, per transaction this client has found in the UTxO set, the point
+	// and block number of the ledger state it was first found in (depth.go).
+	// Guarded by mu.
+	seen map[chain.TxID]sighting
+
 	stateM sync.Mutex // guards closed and why
 	closed bool
 	why    error

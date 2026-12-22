@@ -67,10 +67,10 @@ func chainNeeds(extra ...Need) []Need {
 }
 
 func (a *app) offlineNewCommand() *cobra.Command {
-	var tf string
+	var tf, params string
 	var yes bool
 	cmd := &cobra.Command{
-		Use:   "new [--transfer-file PATH] [--yes]",
+		Use:   "new [--transfer-file PATH] [--parameters FILE] [--yes]",
 		Short: "Start a new transfer file from the chain's protocol parameters",
 		Long: `Write a new transfer file: the protocol parameters and the era, no addresses,
 an empty queue. An existing file is replaced; when it holds queued transactions
@@ -79,20 +79,26 @@ approves). Light or online mode only: the offline machine has no chain.
 
 In light mode with Koios the parameters come from the file that the upstream scripts
 use (uptime.live), not from Koios: the transfer file holds that document as it is, and
-upstream's cardano-cli reads it there. spo capabilities names each source. With
-Ogmios as the only provider, or in online mode, they come from there.`,
+upstream's cardano-cli reads it there. spo capabilities names each source. When the
+host cannot be reached from this computer, fetch the file where it can be and give it
+with --parameters FILE; it is checked as the fetched one is (network, at most six
+hours old). Ogmios and the node name no era, and Ogmios gives no document the offline
+machine can read: with them alone, give --parameters too.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			f := chainFlags{transfer: tf}
 			spec := envSpec{flags: &f, config: true, needs: chainNeeds()}
 			return a.withEnv(cmd, spec, func(ctx context.Context, _ *session, env *Env, o WireOptions) error {
+				if err := a.useParametersFile(env, o, params); err != nil {
+					return err
+				}
 				if err := a.confirmReplace(ctx, env, o.TransferFile, yes); err != nil {
 					return err
 				}
 				res, err := airgap.NewSnapshot{Bundle: env.Bundle, Params: env.Params, Eras: env.Eras, Sync: env.Sync,
 					Clock: env.Clock, Versions: a.versions(o), WorkMode: o.Mode}.Run(ctx)
 				if err != nil {
-					return err
+					return adviseSnapshot(err)
 				}
 				fmt.Fprintf(a.d.Out, "Created %s: era %s, protocol parameters from %s, %s.\n", o.TransferFile, shown(res.Era), shown(string(res.Source)), shown(res.Date))
 				fmt.Fprintln(a.d.Out, "Add addresses with: spo offline add <name>")
@@ -102,7 +108,41 @@ Ogmios as the only provider, or in online mode, they come from there.`,
 	}
 	addTransferFlag(cmd, &tf)
 	cmd.Flags().BoolVar(&yes, "yes", false, "replace a file that holds queued transactions or files without asking")
+	addParametersFlag(cmd, &params)
 	return cmd
+}
+
+func addParametersFlag(cmd *cobra.Command, v *string) {
+	cmd.Flags().StringVar(v, "parameters", "", "read the protocol parameters from this copy of the hosted light-mode document instead of from the chain provider")
+}
+
+// useParametersFile replaces the parameters reader of this command with the
+// document the operator gave.
+func (a *app) useParametersFile(env *Env, o WireOptions, path string) error {
+	if path == "" {
+		return nil
+	}
+	if a.d.ParametersFile == nil {
+		return errors.New("this build cannot read a parameters file")
+	}
+	r, err := a.d.ParametersFile(o.Preset, path)
+	if err != nil {
+		return err
+	}
+	env.Params = r
+	return nil
+}
+
+// adviseSnapshot adds the way out to the one refusal of a snapshot that the
+// operator can repair from here.
+func adviseSnapshot(err error) error {
+	switch {
+	case errors.Is(err, airgap.ErrNoEra):
+		return Explain(err, err.Error()+": Ogmios and the node name no era. Add Koios (spo provider set koios), or give the hosted parameters document, which records it, with --parameters FILE. Nothing was written")
+	case errors.Is(err, airgap.ErrParameters):
+		return Explain(err, err.Error()+". The offline machine reads cardano-cli's names, which the hosted parameters document has: give it with --parameters FILE, or add Koios. Nothing was written")
+	}
+	return err
 }
 
 // confirmReplace asks before `new` drops queued work.
@@ -141,9 +181,9 @@ func printAdd(w io.Writer, res airgap.AddResult, path string) {
 }
 
 func (a *app) offlineAddCommand() *cobra.Command {
-	var tf, given string
+	var tf, given, params string
 	cmd := &cobra.Command{
-		Use:   "add <name> [--address ADDR] [--transfer-file PATH]",
+		Use:   "add <name> [--address ADDR] [--transfer-file PATH] [--parameters FILE]",
 		Short: "Add the chain state of a stored address to the transfer file",
 		Long: `Read the UTxOs of a stored payment address (<name>), or the reward account of a
 stored stake address (<name>.staking), from the chain and record them in the
@@ -157,6 +197,9 @@ it has on the offline machine: spo offline add owner.payment --address addr1...`
 			f := chainFlags{transfer: tf}
 			spec := envSpec{flags: &f, config: true, needs: chainNeeds(CapAddress, CapUtxos, CapRewards)}
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, o WireOptions) error {
+				if err := a.useParametersFile(env, o, params); err != nil {
+					return err
+				}
 				res, err := airgap.AddAddress{Bundle: env.Bundle, Store: s.Store, Addresses: env.AddressInspector,
 					Params: env.Params, Utxos: env.Utxos, Rewards: env.Rewards, Eras: env.Eras, Sync: env.Sync,
 					Clock: env.Clock, Versions: a.versions(o), Given: given, NetworkID: env.NetworkID}.Run(ctx, args[0])
@@ -164,7 +207,7 @@ it has on the offline machine: spo offline add owner.payment --address addr1...`
 					return fmt.Errorf("%w. For an address whose keys are on the offline machine, add: --address ADDR", err)
 				}
 				if err != nil {
-					return err
+					return adviseSnapshot(err)
 				}
 				printAdd(a.d.Out, res, o.TransferFile)
 				return nil
@@ -173,23 +216,27 @@ it has on the offline machine: spo offline add owner.payment --address addr1...`
 	}
 	cmd.Flags().StringVar(&given, "address", "", "the address itself (bech32), when its keys are on the offline machine and this workspace does not hold it")
 	addTransferFlag(cmd, &tf)
+	addParametersFlag(cmd, &params)
 	return cmd
 }
 
 func (a *app) offlineAddDRepCommand() *cobra.Command {
-	var tf string
+	var tf, params string
 	cmd := &cobra.Command{
-		Use:   "add-drep <name> <drep-id> [--transfer-file PATH]",
+		Use:   "add-drep <name> <drep-id> [--transfer-file PATH] [--parameters FILE]",
 		Short: "Add the state of a DRep to the transfer file",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			f := chainFlags{transfer: tf}
 			spec := envSpec{flags: &f, config: true, needs: chainNeeds(CapDReps)}
 			return a.withEnv(cmd, spec, func(ctx context.Context, _ *session, env *Env, o WireOptions) error {
+				if err := a.useParametersFile(env, o, params); err != nil {
+					return err
+				}
 				res, err := airgap.AddDRep{Bundle: env.Bundle, DReps: env.DReps, Params: env.Params, Eras: env.Eras,
 					Sync: env.Sync, Clock: env.Clock, Versions: a.versions(o)}.Run(ctx, args[0], args[1])
 				if err != nil {
-					return err
+					return adviseSnapshot(err)
 				}
 				printAdd(a.d.Out, res, o.TransferFile)
 				return nil
@@ -197,6 +244,7 @@ func (a *app) offlineAddDRepCommand() *cobra.Command {
 		},
 	}
 	addTransferFlag(cmd, &tf)
+	addParametersFlag(cmd, &params)
 	return cmd
 }
 

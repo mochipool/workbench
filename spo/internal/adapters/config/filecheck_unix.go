@@ -85,7 +85,7 @@ func readFile(dir string) (data []byte, untrusted error, err error) {
 		untrusted = directoryCheck(d, dir)
 	}
 	if untrusted == nil && !modeBitsBoundAccess {
-		untrusted = fmt.Errorf("cannot be trusted here: %w (on %s an access control list can let another user write a file whatever its mode says, and this tool cannot read it)", ErrPlatformUnchecked, runtime.GOOS)
+		untrusted = fmt.Errorf("cannot be trusted here: %w. Vault and KMS unlock are not supported on macOS and the BSDs (this is %s): an access control list can let another user write a file whatever its mode says, and this tool cannot read it", ErrPlatformUnchecked, runtime.GOOS)
 	}
 	data, err = readAll(f, p)
 	if err != nil {

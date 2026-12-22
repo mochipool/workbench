@@ -152,7 +152,7 @@ func TestKeepCopyIsAnExplicitOptInAndSaysWhatItIs(t *testing.T) {
 	if st, err := os.Stat(keep); err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("copy: %v %v", st, err)
 	}
-	if st, err := openCold(keep, secret.Take([]byte(testPass))); err != nil {
+	if st, err := openCold(keep, testSecret(t, []byte(testPass))); err != nil {
 		t.Errorf("the copy does not open with the old passphrase: %v", err)
 	} else {
 		st.Close()

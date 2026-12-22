@@ -130,6 +130,11 @@ func TestAPlatformThatCannotSeeAccessListsFailsClosedForABackendOnly(t *testing.
 	if err != nil || !errors.Is(c.Untrusted, ErrUntrustedFile) || !strings.Contains(c.Untrusted.Error(), "access control list") {
 		t.Fatalf("untrusted = %v (%v)", c.Untrusted, err)
 	}
+	for _, want := range []string{"Vault and KMS unlock are not supported on macOS and the BSDs", "--unlock passphrase or fido2", "from a Linux machine"} {
+		if !strings.Contains(c.Untrusted.Error(), want) {
+			t.Errorf("the refusal does not say %q: %v", want, c.Untrusted)
+		}
+	}
 	if c.RewriteRefusal() != nil {
 		t.Fatalf("a platform reason refused the rewrite: %v", c.RewriteRefusal())
 	}

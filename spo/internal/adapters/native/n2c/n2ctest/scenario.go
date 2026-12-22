@@ -57,6 +57,7 @@ func (n *Node) SetTipAt(at time.Time) {
 	slot := SlotAt(at)
 	n.Set("chain-point", pcommon.NewPoint(slot, fill(0xcd, 32)))
 	n.Set("epoch-no", slot/EpochLength)
+	n.Set("chain-block-no", []any{uint8(1), slot / 20})
 }
 
 // SetGenesisConfig registers the genesis values of preview that the

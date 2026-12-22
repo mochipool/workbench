@@ -136,6 +136,8 @@ type koiosStandIn struct {
 	// wait of a command that leaves a pending record ends at once.
 	unconfirmed bool
 	statusAsked int
+	// lightDown makes the hosted parameters host answer 503.
+	lightDown bool
 }
 
 func (k *koiosStandIn) respond(status int, body []byte, req *http.Request) *http.Response {
@@ -147,6 +149,9 @@ func (k *koiosStandIn) RoundTrip(req *http.Request) (*http.Response, error) {
 	k.calls = append(k.calls, req.Method+" "+req.URL.Host+req.URL.Path)
 	switch req.URL.Host {
 	case "uptime.live": // the hosted light-mode parameters: recorded, with a fresh lastUpdate
+		if k.lightDown {
+			return k.respond(503, []byte("unavailable"), req), nil
+		}
 		doc, err := os.ReadFile(lightParamsDoc)
 		if err != nil {
 			return nil, err
