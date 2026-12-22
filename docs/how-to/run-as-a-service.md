@@ -91,6 +91,10 @@ Type the passphrase and detach (`Ctrl-b d`). `tmux attach -t spo` shows the log,
 
 [`tools/launchd/spo-serve.plist`](../../tools/launchd/spo-serve.plist) is a LaunchAgent: it starts when you log in, runs `serve --check` and then shows a dialog that asks for the passphrase. Replace `YOU`, adjust the paths (`spo` at `/usr/local/bin/spo`, the workspace at `~/spo`), copy it to `~/Library/LaunchAgents/org.spo.serve.plist` and run `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.spo.serve.plist`. It cannot start before somebody logs in. tmux works on macOS too.
 
+## Without a public relay
+
+`spo serve` keeps *your device* reachable. The packets of two devices that find no direct way still pass a relay, by default a public one. To run that yourselves too, with the same binary, see [Run a private relay](./run-a-private-relay.md).
+
 ## Read what arrived
 
 On the same machine, while the service runs: `spo inbox`, `spo party review ID`, `spo party approve ID`, `spo message NAME TEXT`. Each asks for the passphrase itself, and what it queues goes out within seconds. With a workspace in a [bucket](./work-from-any-computer.md#with-a-session-open) this works from every computer.

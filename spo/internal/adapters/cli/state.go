@@ -149,9 +149,10 @@ var stateAccessTable = func() map[string]string {
 	for class, paths := range map[string][]string{
 		StateNone: {
 			"version", "toolchain check", "help", "completion bash", "completion fish", "completion powershell", "completion zsh",
-			"tui",             // each command it runs is a command of its own
-			"tx witness show", // it reads a file, not the workspace
-			"unlock-check",    // the lock screen: it opens what it needs itself
+			"tui",                                                                  // each command it runs is a command of its own
+			"tx witness show",                                                      // it reads a file, not the workspace
+			"unlock-check",                                                         // the lock screen: it opens what it needs itself
+			"relay init", "relay show", "relay allow", "relay deny", "relay serve", // a directory of its own, and no workspace
 			"capabilities", "mode set", "provider order", "provider set",
 			"offline add", "offline add-drep", "offline attach", "offline clear", "offline extract", "offline info", "offline new",
 			"store attach", "store location", "store move", // they open what they need themselves
@@ -168,7 +169,7 @@ var stateAccessTable = func() map[string]string {
 		StateWrites: {
 			"action create", "action submit",
 			"session", "serve", "message", "inbox read", "inbox delete", "inbox import", "outbox", "outbox list", "outbox retry", "outbox export",
-			"party hold allow", "party hold deny", "party hold offer", "party hold withdraw",
+			"relay pass", "relay check", "party hold allow", "party hold deny", "party hold offer", "party hold withdraw",
 			"party proof send", "party proof accept", "party proof reject", "party proof revoke",
 			"asset burn", "asset meta check", "asset meta generate", "asset mint", "asset settle",
 			"catalyst key new", "catalyst key qrcode", "catalyst register",

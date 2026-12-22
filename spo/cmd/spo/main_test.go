@@ -226,6 +226,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	code := leakguard.Run(func() int { return netguard.Run(m) })
+	removeRealBinary()
 	if tmplDir != "" {
 		os.RemoveAll(tmplDir)
 	}

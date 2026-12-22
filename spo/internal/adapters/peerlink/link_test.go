@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -530,4 +532,48 @@ func TestAStuckTunnelIsReportedAndItsKeyNotUsedAgain(t *testing.T) {
 	if err := la.Close(); !errors.Is(err, peerport.ErrTunnelStuck) {
 		t.Errorf("Close: %v", err)
 	}
+}
+
+// tunnelWithout is a tunnel whose listening engine does not start while down is set.
+type tunnelWithout struct {
+	*device
+	down  *atomic.Bool
+	tries *atomic.Int32
+}
+
+func (n tunnelWithout) Listen(ctx context.Context, allowed []party.NodeKey) (Listener, error) {
+	if n.down.Load() {
+		n.tries.Add(1)
+		return nil, errors.New("the relay is another one")
+	}
+	return n.device.Listen(ctx, allowed)
+}
+
+// A listener that cannot start is tried again and again, and the reason is told
+// once: the log of a service is not filled with it.
+//
+// spec: SPO-Xpeerlink-OUT-210
+func TestALastingFaultOfTheListenerIsToldOnce(t *testing.T) {
+	w := newWorld(t)
+	a, _ := w.two()
+	var down atomic.Bool
+	var tries, told atomic.Int32
+	down.Store(true)
+	l := a.start(func(c *Config) {
+		c.Tunnel = tunnelWithout{a, &down, &tries}
+		c.OnFault = func(err error) {
+			if strings.Contains(err.Error(), "another one") {
+				told.Add(1)
+			}
+		}
+	})
+	for end := time.Now().Add(20 * time.Second); tries.Load() < 5 && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if tries.Load() < 5 || told.Load() != 1 {
+		t.Errorf("told %d times in %d tries", told.Load(), tries.Load())
+	}
+	down.Store(false)
+	a.listening(t)
+	closeAll(t, l)
 }

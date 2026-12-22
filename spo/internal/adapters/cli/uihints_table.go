@@ -75,6 +75,8 @@ var argHints = map[string]map[string]string{
 	"party enroll":                   {"FILE": hFile},
 	"party export":                   {"FILE": uihint.NewFile()},
 	"party inbox import":             {"FILE|DIR": hFile},
+	"relay allow":                    {"PASS": hFile},
+	"relay pass":                     {"FILE": uihint.NewFile()},
 	"party outbox export":            {"DIR": uihint.Dir()},
 	"party request export":           {"POOL|NAME": hPool},
 	"party request queue":            {"POOL|NAME": hPool},

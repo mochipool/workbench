@@ -18,6 +18,8 @@ import (
 // that touches a file format, a database or the network is a function here:
 // this package imports no other adapter.
 type Deps struct {
+	// Relay runs a group's own relay, which has no workspace.
+	Relay RelayOps
 	// State finds where the sealed state is (state.go).
 	State   StateOps
 	Version string
@@ -236,6 +238,8 @@ type PartyConfig struct {
 type TailcatConfig struct {
 	Port       int
 	DERPMapURL string
+	// Relay is the address of the group's own relay, in place of a map.
+	Relay string
 }
 
 // HardwareConfig is the [hardware] section. Zero values keep the defaults.

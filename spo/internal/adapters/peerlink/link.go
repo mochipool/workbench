@@ -329,6 +329,7 @@ func (l *Link) stop(what string, e interface{ CloseWithin(time.Duration) error }
 // spec: SPO-Xpeerlink-SEC-203
 func (l *Link) listenLoop() {
 	wait := l.cfg.Timing.BackoffBase
+	said := "" // a fault that lasts is told once: a service would fill its log
 	for l.ctx.Err() == nil {
 		allowed := l.allowed()
 		if len(allowed) == 0 {
@@ -345,11 +346,15 @@ func (l *Link) listenLoop() {
 			if l.ctx.Err() != nil {
 				return
 			}
-			l.cfg.OnFault(fmt.Errorf("listening for peers: %w", err))
+			if err.Error() != said {
+				said = err.Error()
+				l.cfg.OnFault(fmt.Errorf("listening for peers: %w", err))
+			}
 			sleep(l.ctx, wait)
 			wait = min(2*wait, l.cfg.Timing.BackoffMax)
 			continue
 		}
+		said = ""
 		started := time.Now()
 		ctx, cancel := context.WithCancel(l.ctx)
 		// Not beside a Refresh: its newer list must not be followed by the one
