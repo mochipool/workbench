@@ -148,7 +148,16 @@ func TestThePinAdvancesOnlyIsAtomicAndAReplacedFileIsReported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(d.PinPath(), filepath.Dir(wsFile)) || strings.HasPrefix(d.PinPath(), root) {
+	// resolved, as the pin's path is (on macOS the temporary directory is under a link)
+	beside, err := filepath.EvalSymlinks(filepath.Dir(wsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inside, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(d.PinPath(), beside) || strings.HasPrefix(d.PinPath(), inside) {
 		t.Fatalf("the pin is not beside the workspace file: %s", d.PinPath())
 	}
 	if _, found, err := d.Load(); found || err != nil {

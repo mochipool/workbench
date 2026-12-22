@@ -132,7 +132,12 @@ func TestInboxRefusesAnAncestorOthersCanWrite(t *testing.T) {
 	if err := os.Chmod(shared, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	ancestorFloor = sub
+	// as the check walks it: resolved (on macOS the temporary directory is under a link)
+	floor, err := filepath.EvalSymlinks(sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ancestorFloor = floor
 	defer func() { ancestorFloor = "" }()
 	if err := CheckInbox(in); err != nil {
 		t.Fatalf("with the floor at %s: %v", sub, err)
