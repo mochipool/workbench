@@ -5,6 +5,8 @@ grpc: done
 
 **Done.** The peer link, `party serve`/`party connect` and `relay check` all speak gRPC. The old framings are deleted, with no fallback. ADR 0018, spec, register, release note and docs are written; HANDOVER.md is deleted. Contains 77a1ecce and the feature tip up to 1e414ea. The tip has since moved to 1b5feb4 (35 commits): not merged or tested here. A trial merge conflicts in: docs/development/go-reference-implementation-concerns.md, docs/explanation/adr/README.md, spec/domain/use-cases.md, tools/spo.nix.
 
+**When you merge:** 1b5feb4 changes go.mod too (gouroboros, bursa), so NEITHER side's vendorHash is right afterwards. Recompute it: `nix build .#spo.unwrapped.goModules` prints the right one. Regenerate use-cases.md with `specctl.py index`; the other two documents are plain unions.
+
 **Tests on f516504**
 - `go test -count=1 -timeout 150m ./...`: 142 packages passed, 0 failed (36 have no tests).
 - gofmt, build, vet, darwin/arm64 build: clean. archtest with plainlayout, and releasetags: passed.
