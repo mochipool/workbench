@@ -19,13 +19,16 @@ import (
 // this package imports no other adapter.
 type Deps struct {
 	// State finds where the sealed state is (state.go).
-	State     StateOps
-	Version   string
-	Release   string
-	Toolchain ports.Toolchain
-	Tools     []ports.ToolName
-	Out       io.Writer
-	Err       io.Writer
+	State   StateOps
+	Version string
+	// Commit and BuildTags are what the build stamped into the binary, for
+	// spo version; empty when the build did not say.
+	Commit, BuildTags string
+	Release           string
+	Toolchain         ports.Toolchain
+	Tools             []ports.ToolName
+	Out               io.Writer
+	Err               io.Writer
 
 	// Terminal prompts the operator. Nil means stdin (fd 0), prompting on Err.
 	Terminal Terminal

@@ -34,7 +34,7 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 	places := newStatePlaces()
 	return cli.Deps{
 		State:   places.ops(),
-		Version: version, Release: "none", Out: out, Err: errw, Terminal: term,
+		Version: version, Commit: commit, BuildTags: buildTags(), Release: "none", Out: out, Err: errw, Terminal: term,
 		Toolchain: noToolchain{},
 		KeyWrap:   keyWrap,
 		Config: cli.ConfigOps{

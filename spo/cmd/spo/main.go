@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -27,8 +28,25 @@ import (
 // locked-memory budget must allow.
 const minLockedBuffers = 64
 
-// version is set at build time with -ldflags.
-var version = "dev"
+// version and commit are set at build time with -ldflags (tools/build-release.sh,
+// tools/spo.nix).
+var (
+	version = "dev"
+	commit  = ""
+)
+
+// buildTags are the -tags the binary was built with, as the Go toolchain
+// recorded them.
+func buildTags() string {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range bi.Settings {
+			if s.Key == "-tags" {
+				return s.Value
+			}
+		}
+	}
+	return ""
+}
 
 func main() { os.Exit(run()) }
 

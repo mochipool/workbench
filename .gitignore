@@ -3,3 +3,5 @@
 /spo/cmd/spo/spo
 /result
 /result-*
+# tools/build-release.sh output
+/dist/
