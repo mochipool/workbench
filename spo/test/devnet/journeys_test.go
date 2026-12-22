@@ -312,12 +312,22 @@ func TestJourneyPool(t *testing.T) {
 		t.Errorf("the pool deposit did not come back: %d, then %d", was.Withdrawable, a.Withdrawable)
 	}
 
-	// and the accounts are given back
+	// and what the accounts hold is taken out
 	alice.send("stake", "vote-delegate", "apay", "always-abstain")
 	alice.send("wallet", "claim-rewards", "apay", "apay")
-	alice.send("stake", "deregister", "apay", "apay")
-	if _, ok := rewards(t, astake); ok {
-		t.Error("the account is still registered")
+	// alice's is not yet: the deposit of the open action comes back to it, and
+	// would be lost with the account
+	out, err := alice.try(nil, alice.g("stake", "deregister", "apay", "apay", "--wait")...)
+	if err == nil {
+		t.Error("an account that an open action pays back to was given up")
+	}
+	mustHave(t, out, "whose deposits are still to be refunded", noConf)
+	if _, ok := rewards(t, astake); !ok {
+		t.Error("alice's account is gone")
+	}
+	bob.send("stake", "deregister", "bpay", "bpay", "--single-source")
+	if _, ok := rewards(t, bstake); ok {
+		t.Error("bob's account is still registered")
 	}
 }
 

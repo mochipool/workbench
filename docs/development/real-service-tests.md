@@ -145,6 +145,96 @@ None of this is AWS or a production Vault.
 
 There is no opt-in test here. The released `cardano-hw-cli` reaches a Ledger over USB only, so an emulator cannot stand in without building the tool and the app from source. What ran once on the real Ledger app, what only the stand-in has seen, and what to try on a device are in the [device checklist](./hardware-device-checklist.md#what-ran-on-real-firmware).
 
+
+## Chain
+
+A private Cardano network on this machine, made by `tools/devnet.sh`: two block-producing cardano-nodes in the Conway era and an Ogmios, all real releases, in containers. The tests are in `spo/test/devnet`. They read through both chain adapters side by side, with cardano-cli as the third opinion, and then run the operator's journeys with the real `spo` binary, every transaction being built and signed by the native code and judged by the ledger.
+
+```sh
+eval "$(tools/devnet.sh up /tmp/devnet)"
+cd spo && go test -count=1 -v -timeout 60m ./test/devnet/
+../tools/devnet.sh down /tmp/devnet
+```
+
+**This is not Demeter and not a public network.** No hosted Ogmios has been asked, and the network has two pools, an epoch of 90 seconds and a handful of accounts.
+
+### Variables
+
+`tools/devnet.sh up` and `env` print them.
+
+| Variable | Meaning |
+| --- | --- |
+| `SPO_TEST_NODE_SOCKET` | the socket of a cardano-node |
+| `SPO_TEST_OGMIOS_URL` | an Ogmios; the only one that may be another machine (the network guard lets the tests dial it and nothing else) |
+| `SPO_TEST_OGMIOS_KEY` | its key, if it wants one |
+| `SPO_TEST_NETWORK_MAGIC` | default 2 (preview; the private network has the same) |
+| `SPO_TEST_FAUCET_SKEY` | a funded payment key |
+| `SPO_TEST_SHELLEY_GENESIS`, `SPO_TEST_BYRON_GENESIS` | the genesis files, which every command is given |
+| `SPO_TEST_DEVNET_STATE` | the state directory of `devnet.sh`. The journeys spend, register and cut the network in two: they run only where this is set |
+| `SPO_TEST_BINARY` | an `spo` to test instead of one built from the source |
+
+The script takes the node, cardano-cli and Ogmios from one Docker Hub image by the authors of Ogmios, pinned by digest. Where Docker Hub refuses (HTTP 429, a rate limit), `DEVNET_IMAGE` names another image with `cardano-node`, `cardano-cli`, `ogmios`, `jq` and a shell, and the public networks' files in `/config`; the runs below used one put together from the two GitHub release archives. Nothing is built from source.
+
+The guardrails journey needs a network that can foresee the 100000 slots a transaction is given: `DEVNET_K=20000 tools/devnet.sh up DIR`, with `SPO_TEST_GUARDRAILS=1`. With the default network it is skipped, and with that one no rewards are paid, so the pool journey needs the default.
+
+### Against Demeter
+
+The reads, the refusal of a transaction that is none, and following the chain over a WebSocket, against a hosted Ogmios. Nothing is spent. This has not been run:
+
+```sh
+cd spo && SPO_TEST_OGMIOS_URL=https://... SPO_TEST_OGMIOS_KEY=... SPO_TEST_NETWORK_MAGIC=2 \
+  go test -count=1 -v -run 'TestTheAdaptersReadTheChain/ogmios|TestOgmiosFollows' ./test/devnet/
+```
+
+What may differ there: the key in the `dmtr-api-key` header or in the host name; the status and body of a missing, wrong or rate-limited key; an endpoint that takes HTTP `POST` but no WebSocket (`--wait-confirmations` above 1 is then refused before anything is built); requests that reach different Ogmios behind one URL, whose tips differ; an Ogmios older than 7.0.0 ([ogmios-unconfirmed](./ogmios-unconfirmed.md) has the versions each query needs).
+
+### Results, 2026-12-22
+
+cardano-node 11.0.1 (`97036a66`), cardano-cli of the same release, Ogmios v7.0.0 (`b3a830a1`), protocol version 10.0. The node's archive has the checksum its release publishes; Ogmios publishes none, so its archive was not checked. No older node or Ogmios was run.
+
+| Test | Result | What it did |
+| --- | --- | --- |
+| `TestTheAdaptersReadTheChain` | passed, node and Ogmios | Every read, and a submission of bytes that are no transaction |
+| `TestTheAdaptersAgree` | passed | Both adapters give the same parameters, pools, accounts, counters and committee; cardano-cli agrees on the parameters |
+| `TestOgmiosFollows` | passed | The chain over a WebSocket |
+| `TestJourneyMoney` | passed, node and Ogmios | ADA and a native token (minted, sent, burned), submitted through each, waited for to a depth of 3 |
+| `TestJourneyRewards` | passed | Register, delegate, wait for real rewards, claim them, deregister |
+| `TestJourneyPool` | @POOL@ | A pool with two owners on three computers: registration, a pool vote, an update without a second deposit, retirement, the deposit back. The cold key and the co-owner sign by file |
+| `TestJourneyGovernance` | passed | A DRep registers, votes, is counted and retires; information and no-confidence actions |
+| `TestJourneyGuardrails` | passed, on a network of its own (`DEVNET_K=20000`) | A treasury withdrawal and a parameter change with a Plutus guardrails script that always succeeds, evaluated by Ogmios |
+| `TestRollback` | passed | The network is cut in two; a transaction with 2 confirmations is rolled back, and both adapters then say that they do not know it |
+
+### On a real ledger, only on stand-ins, not tried
+
+| | Exercised on a real ledger (this private network) | Only on stand-ins | Not tried |
+| --- | --- | --- | --- |
+| Reads | Tip, parameters, UTxO, accounts, pools, counters, DReps, committee, constitution, actions, votes | Koios; replies of a node before 11.0.1 | The size and speed of a public network, above all the live governance state on mainnet (DEV-1) |
+| Payments | ADA; native tokens minted, sent and burned under a policy of one key; submission through the node and through Ogmios | Hardware wallets, multi-signature wallets | |
+| Stake | Register, delegate to a pool, vote delegation, reward claim, deregister, the refusal to deregister an account that an open action pays back to | | |
+| Pool | Register, update, retire, deposit return, co-owner and cold key by file, operational certificate issued | Signing through a session, a relay or a mailbox; hardware owner keys | A block made with a certificate `spo` issued |
+| Governance | DRep register and retire; information, no-confidence, treasury and parameter actions; votes of a DRep and a pool | Hard-fork, committee and constitution actions; committee votes and hot keys | An action ratified and enacted |
+| Scripts | A guardrails script that always succeeds | | The guardrails script of a public network; evaluation on preview, whose horizon is shorter than a transaction's validity (DEV-5) |
+| Confirmation | Depth from blocks, over the node socket and the WebSocket; a rollback | | A rollback on a public network |
+| Ogmios | 7.0.0, self-hosted, without a key | Keys, rate limits, faulty answers | Demeter, and any other hosted one; 6.x |
+
+### Findings
+
+All are fixed, and each has a test that runs without a node, most on the bytes the real node sent.
+
+* **The node adapter could not read the constitution, the committee or the ratify state.** The library expects another shape than the node sends (SPO-Xchain-INV-747).
+* **An action or a vote of this epoch was missing.** The node's list of proposals, and Ogmios', is a snapshot of the epoch's start. The node adapter reads the live state now; Ogmios has none, so an action it does not list is unknown (INV-746).
+* **An idle account read as "not registered" over Ogmios.** Ogmios leaves out an account that delegates to nobody (INV-748). With Ogmios alone, `stake register` therefore needs `--allow-unverified`.
+* **A committee term without an end** read as a very large epoch (INV-749).
+* **The node's parameters lacked cost models and execution prices**, so an action with a script could not be built from them (INV-750).
+* **Two providers "disagreed" about a transaction that one had only in its mempool.** It is pending.
+* **A ballot that waited for signatures advised `spo pool register`.**
+
+What to know, and no fault of `spo`:
+
+* A cardano-node does not put the transactions of a block it left back into its mempool. After a rollback the payment has to be made again.
+* It hangs up on bytes it cannot decode, so the outcome of such a submission is "not known".
+
+
 ## Networks
 
 `tools/netlab.sh up` builds a small internet of Linux network namespaces on one machine, and `TestNetlab…` runs the real binary in it: each operator on a host of their own, with their own home and workspace, and the group's own [private relay](../how-to/run-a-private-relay.md) on a public address. This is **verified against network namespaces, not between machines** (issue #44).
