@@ -170,8 +170,7 @@ func (t Tailcat) check() error {
 	// whoever answers for the map chooses the relay: not anybody on the way
 	u, err := url.Parse(t.DERPMapURL)
 	if err == nil && u.Hostname() != "" {
-		_, here := endpoint.Host(t.DERPMapURL)
-		if u.Scheme == "https" || u.Scheme == "http" && here {
+		if u.Scheme == "https" || u.Scheme == "http" && endpoint.PlainHTTP(t.DERPMapURL) {
 			return nil
 		}
 	}
@@ -495,7 +494,7 @@ func checkHostURL(key, raw string) error {
 	if u.User != nil {
 		return fmt.Errorf("%s has a user name or password in it: no secret belongs in spo.toml", key)
 	}
-	if _, local := endpoint.Host(raw); u.Scheme != "https" && (u.Scheme != "http" || !local) {
+	if u.Scheme != "https" && (u.Scheme != "http" || !endpoint.PlainHTTP(raw)) {
 		return fmt.Errorf("%s must be https (http only to this computer)", key)
 	}
 	return nil

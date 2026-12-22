@@ -37,6 +37,8 @@ func TestHostSettings(t *testing.T) {
 	}
 	for text, want := range map[string]string{
 		"parameters_url = \"http://p.example/x\"\n":              "must be https",
+		"parameters_url = \"http://p.localhost/x\"\n":            "must be https",
+		"[ipfs]\ngateway = \"http://0.0.0.0/ipfs\"\n":            "must be https",
 		"parameters_url = \"https://u:p@p.example/x\"\n":         "user name or password",
 		"parameters_url = \"off\"\n":                             `or "provider"`,
 		"parameters_url = 1\n":                                   "must be a string",

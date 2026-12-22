@@ -358,7 +358,7 @@ func checkProviderURL(word, kind, raw string) error {
 	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return errors.New("--url must not carry credentials, a query or a fragment; store an API key with: spo provider token set " + word)
 	}
-	if _, loopback := endpoint.Host(raw); u.Scheme != "https" && !loopback {
+	if u.Scheme != "https" && !endpoint.PlainHTTP(raw) {
 		return errors.New("--url must be https: the API key and your queries would cross the network in the clear (http is accepted for this machine only)")
 	}
 	return nil

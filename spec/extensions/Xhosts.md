@@ -14,7 +14,7 @@ This spec is not upstream behaviour. Upstream's scripts name fixed servers: a pa
 
 ## Interface
 
-- **SPO-Xhosts-IF-001** `[koios] parameters_url` names the light-mode parameters document (SPO-Cconf-EXT-001): absent, the network's hosted one; `"provider"`, no document, and the parameters are the configured chain provider's own answer; else the URL of another copy, checked as the hosted one is (SPO-Cconf-PRE-006, SPO-Cconf-PRE-007). `[ipfs] gateway` names the root that the path of an `ipfs://` URL is appended to; absent, the gateway upstream uses (SPO-21b-EXT-002). Both must be `https`, or `http` to this computer, without credentials.
+- **SPO-Xhosts-IF-001** `[koios] parameters_url` names the light-mode parameters document (SPO-Cconf-EXT-001): absent, the network's hosted one; `"provider"`, no document, and the parameters are the configured chain provider's own answer; else the URL of another copy, checked as the hosted one is (SPO-Cconf-PRE-006, SPO-Cconf-PRE-007). `[ipfs] gateway` names the root that the path of an `ipfs://` URL is appended to; absent, the gateway upstream uses (SPO-21b-EXT-002). Both must be `https`, or `http` to this computer, without credentials. This computer is the name `localhost` or a loopback address in its usual form: any other spelling (`x.localhost`, `localhost.`, `127.1`, `0.0.0.0`) is given to a resolver, which somebody on the network may be.
 - **SPO-Xhosts-IF-002** The word `"off"` switches a host off: `[ipfs] gateway` (an `ipfs://` document is then refused, an `https://` one is still read), `[handles] url` (sub-handles are refused; a root handle is still looked up at the chain provider, which contacts no other host) and `[registry] url` (the registry is not asked).
 
 ## Invariants
