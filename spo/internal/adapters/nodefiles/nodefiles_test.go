@@ -390,6 +390,25 @@ func TestHelperRefusesWhatIsNotForIt(t *testing.T) {
 	})
 }
 
+// The helper refuses to run as root before it reads or writes anything.
+//
+// spec: SPO-Xcustody-PRE-014
+func TestHelperRefusesToRunAsRoot(t *testing.T) {
+	h := newHost(t, export(t, newID(t)))
+	writers := map[string]nodefiles.Writer{"effective uid 0": nodefiles.AsEUID(0)}
+	if os.Geteuid() == 0 {
+		writers["the release writer, run as root"] = nodefiles.Writer{}
+	}
+	for name, w := range writers {
+		if _, err := w.Deliver(context.Background(), h.cfg()); !errors.Is(err, nodefiles.ErrRoot) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if got := h.writtenFiles(t); len(got) != 0 {
+		t.Errorf("wrote %v", got)
+	}
+}
+
 // spec: SPO-Xcustody-PRE-014
 func TestHelperRefusesDirectoriesThatAreNotPrivateRamfs(t *testing.T) {
 	ctx := context.Background()
@@ -424,7 +443,7 @@ func TestHelperRefusesDirectoriesThatAreNotPrivateRamfs(t *testing.T) {
 	}
 	// the release rule: a directory on tmpfs or disk is not a ramfs
 	h := newHost(t, d)
-	if _, err := (nodefiles.Writer{}).Deliver(ctx, h.cfg()); !errors.Is(err, nodefiles.ErrDirectory) {
+	if _, err := nodefiles.WithFS(nil).Deliver(ctx, h.cfg()); !errors.Is(err, nodefiles.ErrDirectory) {
 		t.Errorf("the release rule accepted a test directory: %v", err)
 	}
 	// ramfs only: a rule that accepts the ramfs magic and nothing else still refuses this directory
