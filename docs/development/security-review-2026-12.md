@@ -1,6 +1,6 @@
 # Security review, December 2026
 
-This page holds two reviews. [Round two](#round-two-the-peer-link-the-mail-and-the-workspace-state) covers the peer link, the mail and the workspace state in a bucket.
+This page holds three reviews. [Round two](#round-two-the-peer-link-the-mail-and-the-workspace-state) covers the peer link, the mail and the workspace state in a bucket. [Round three](#round-three-holder-peers-and-the-session-in-the-tui) covers holder peers and the session inside the TUI.
 
 A review of the work merged for [ADR 0016](../explanation/adr/0016-one-binary-peer-mail.md): the wallet proof between peers, the ADA Handle lookup, the Ogmios adapter, the backup sink on the standard library's HTTP client, and what the removal of the relay left. It covers the changes `dfdba116..84e738f8`. The reviewer did not write the code. It was read and tested in process, against stand-ins: no real device, Ogmios, Koios, S3 or STS was used.
 
@@ -129,3 +129,51 @@ By reading, with the existing tests, unless a test is named.
 * The terminal interface, and the changes made to it, to the end-to-end tests and to tailcat 0.8.0 at the same time by others. After the move to 0.8.0, S2 must be looked at again: the check reads the fields that an address of 0.7.0 can carry.
 * ADR 0005. The S3 client below the state and the lease was not read again after round one, and the lease was read but not tested with an attack of its own.
 * The flows that only `party serve` and `party connect` use.
+
+# Round three: holder peers and the session in the TUI
+
+A third review, of [ADR 0017](../explanation/adr/0017-holder-peers.md) as built, of the peer session inside the TUI, and of the rule that a card may name a relay on the loopback when the operator's own `derp_map_url` is there. It covers the tree at `bea99e2c`. The reviewer did not write the code. It was read, and tested in process with the stand-in link and an in-process DERP server. Nothing ran between two machines.
+
+## Findings of round three
+
+No finding is critical or major. None makes "held" read as "delivered", carries something for a pool cold key, or gives an item a second effect. An enrolled party is the attacker in every row.
+
+| Id | Severity | Area | What can happen | State | Test |
+| --- | --- | --- | --- | --- | --- |
+| U1 | minor | Holder, outbox of the recipient | A sender and a holder together hand over envelopes that the recipient refuses. A refused envelope leaves no entry in the replay log, and each one queued a receipt that waits for 7 days in one record that is rewritten whole. Only the answers of a holder had a limit. | **fixed**: at most 64 answers and 64 receipts wait for one party (SPO-Xmail-INV-024). Over that the sender goes on reading "held". | `TestReviewReceiptsOfOnePeerAreBounded` (80 receipts from 80 envelopes before the fix) |
+| U2 | minor | Holder, room | A receipt that goes back through a holder counts as one of the 32 envelopes its sender may have there. A party that stays away, or declines what the holder brings, fills that room with receipts for 7 days, and mail of the victim to everybody else finds none at that holder. The mail still goes directly. | **open**, PM17. A share of the 32 for each recipient would close it; the numbers are part of ADR 0017, so the owner decides. | `TestReviewOnePeerCannotUseUpTheRoomForTheOthers`, skipped; it fails without the skip |
+| U3 | minor | TUI, text of a message | The rows of a message are broken at 72 columns, but the TUI draws from 40 on. In a narrower window it broke the rows again, without the bar, and the peer chose what the next row said. | **fixed**: the text is laid out for the width the terminal reports (SPO-Xmail-SEC-005) | `TestReviewANoteInANarrowTerminalKeepsTheBar` |
+| U4 | minor | TUI, activity list and the lines under a list | A long line was broken at the edge and went on in the first column, so a text of a peer could make a row that looks like an event ("08:00:00 carl is online"). It could not move the focus or answer a question. | **fixed**: every further row is set in (SPO-Xmail-SEC-013) | `TestReviewALongPeerTextCannotStartARow` |
+| U5 | note | Holder, audit log | An envelope that a holder brings again is recorded as `envelope-refused` of the party that signed it, not of the holder. A holder can so raise that counter of an honest party, and an item that came directly first does it in normal use. It is one entry with a count, and nothing decides from it. | **open**, PM18. Name the holder in the event, or record no refusal for a repeat from a holder. | none; seen in a run: 5 handovers of one envelope, a count of 4 |
+| U6 | note | Holder, cost | A handover that is refused before its inside is handled (no grant, a wrong name, a broken envelope) is not in the replay log, so each repeat is a commit. This is S6 again. | **open**, PM10 | none; read only |
+
+## Checked and found sound in round three
+
+By reading, with the existing tests, unless a test is named.
+
+**The holder.**
+
+* **Delivered.** Only a receipt sealed by the recipient of that very item, an answer to it or a direct acknowledgement sets it. A holder's answer counts only for an envelope that this device may give it, by hash.
+* **What is carried.** The list is checked by the sender when it chooses and again before it sends, and by the recipient on the verified type. An envelope inside an envelope inside another is refused. What is inside is handled as something from a network, so a request for a cold key is refused also when a hostile sender gives one to a holder. The holder cannot see the type, so it can be made to carry such an envelope, but not to have it accepted.
+* **Three yeses.** Each device enforces its own. Terms are signed, count only for the party that signed them, and an older serial is ignored. A revoked identity cannot be enrolled again, and a new identity starts without grants, so terms of an old one cannot come back.
+* **The end of a grant.** Revocation and rotation delete what is held in their own transaction, and the book is filtered by the registry at every read.
+* **Once.** The same envelope from eight connections at once has one entry and one receipt, and 40 envelopes at once leave 32 held (`TestReviewHoldUnderConcurrency`, with the race detector).
+* **Time.** An end that overflows is refused or cut to 30 days (`TestReviewHoldTimeThatOverflows`).
+* **A crash.** The held envelope and the answer are one transaction. The effect of a handover and its receipt are two: after a crash between them the holder brings it again, and the repeat gets the receipt.
+* **A stolen holder device** shows, once its workspace is opened, who writes to whom, when and how much, and sealed envelopes. It has no key to open one (PM15, PM16).
+* **Off by default.** Without a grant nothing is given, held or taken. A peer can still make this device keep its terms: one record for each peer, of at most 128 fingerprints.
+
+**The session in the TUI.** An event changes only the lists, the status line and the activity list. An approval names the request that was reviewed. Drawing a list only reads the store, and no provider is asked. A command that may not run beside a session is refused before anything is asked. A session that ends waits for the command that has the workspace.
+
+**A relay on the loopback.** The setting comes from `spo.toml` alone, and the same value is used at the import and before every dial, for a card stored earlier too (`TestReviewALoopbackRelayIsJudgedTheSameAtImportAndDial`). An empty, malformed or host-less URL, and one with `localhost` as a user name or as part of another name, is not the loopback (`TestOwnMapOnLoopback`). The certificate rule stands in both cases. As the spec says, a host name is not resolved, so a name that leads to 127.0.0.1 passes the check; the certificate is still verified. The address format of tailcat 0.8.0, left open in round two, adds a flag for the handshake and nothing about the relay that the check misses.
+
+## Verdict on ADR 0017
+
+From the view of security it can move from "proposed" to "accepted", with U2 taken as a known limit or closed first. The holder is safe to leave in a release, off by default. Neither says that it works in the field: it has not run between three machines (PM14), and that should happen before it is recommended to operators.
+
+## Not reviewed in round three
+
+* Real networks and three machines.
+* The areas that others changed at the same time: the workspace in a bucket and the shares of the audit log, the pool registration and its review output, `spo init`, the cards, `spo lost` and the idle lock of the TUI.
+* The older `party connect`, which does not check the relay of an address (T12).
+* Output of commands other than the messages, in a narrow TUI: a long line of theirs is still broken at the edge without a mark.
