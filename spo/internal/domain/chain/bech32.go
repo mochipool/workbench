@@ -147,3 +147,17 @@ func ParsePoolBech32(s string) (PoolID, error) {
 	copy(p[:], data)
 	return p, nil
 }
+
+// KeyStakeAddress is the stake address of a stake key hash; network 0 is every
+// test network, 1 mainnet.
+func KeyStakeAddress(network uint8, key [28]byte) (StakeAddress, error) {
+	if network > 1 {
+		return "", fmt.Errorf("network id %d", network)
+	}
+	hrp := "stake"
+	if network == 0 {
+		hrp = "stake_test"
+	}
+	a, err := Bech32Encode(hrp, append([]byte{0xe0 | network}, key[:]...))
+	return StakeAddress(a), err
+}

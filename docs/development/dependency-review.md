@@ -13,8 +13,8 @@ Date: 2026-12-22. Scope: the Go module in `spo/`. Rule applied ([ADR 0016](../ex
 | `filippo.io/age` | envelope and node-key encryption | `adapters/envelope`, `adapters/nodeage` | v1.4.0 (2026-12-01) | same | keep; upgraded from v1.3.2 | a reviewed encryption format |
 | `github.com/awnumar/memguard` | locked, wiped memory for secrets | `platform/secret` | v0.23.0 (2025-08-27) | same | keep | guard pages and canaries are easy to get wrong |
 | `github.com/fxamacker/cbor/v2` | CBOR for envelopes, sealed records, FIDO2 data | `platform/seal`, `adapters/{envelope,fido2cli,sqlitestore}` | v2.10.0 (2026-10-28) | same | keep | a parser of untrusted input with configurable limits; the standard library has no CBOR |
-| `github.com/blinklabs-io/gouroboros` | Cardano ledger types and node-to-client protocols | `adapters/native`, `native/n2c`, `native/hotkeys` | v0.219.0 (2026-11-10) | v0.227.2 (2026-12-18) | keep; upgrade is its own work | see [Upgrades not taken](#upgrades-not-taken) |
-| `github.com/blinklabs-io/bursa` | Cardano key derivation and key files | `adapters/native` | v0.26.0 (2026-11-19) | v0.32.0 (2026-12-21) | keep; upgraded from v0.25.0 | newest release that stays on gouroboros v0.219.0 |
+| `github.com/blinklabs-io/gouroboros` | Cardano ledger types and node-to-client protocols | `adapters/native`, `native/n2c`, `native/hotkeys` | v0.227.3 (2026-12-22) | same | keep; upgraded from v0.219.0 | see [gouroboros and bursa](#gouroboros-and-bursa) and [ADR 0019](../explanation/adr/0019-cardano-primitives-from-blink-labs.md) |
+| `github.com/blinklabs-io/bursa` | Cardano key derivation and key files | `adapters/native` | v0.32.0 (2026-12-21) | same | keep; upgraded from v0.26.0 | follows gouroboros |
 | `github.com/blinklabs-io/go-bip39` | mnemonics | `adapters/native/software_keys.go` | v0.2.1 (2026-10-20) | same | keep | key derivation must match other wallets exactly |
 | `github.com/tailscale/tailcat` | peer-to-peer tunnel | `adapters/tailcat`, `tailcat/stream`, `tailcat/admit` | v0.8.0 (2026-11-23) | same | keep; upgraded from v0.7.0 | see [tailcat v0.8.0](#tailcat-v080) |
 | `tailscale.com` | what tailcat is built on (keys, DERP, netstack); its DERP and STUN server for `spo relay serve` (no new module, 1.0 MiB of the binary) | `adapters/tailcat`, `tailcat/stream`, `tailcat/admit`, `tailcat/relay`, one type in `cmd/spo` | v1.105.0-pre (2026-11-18) | v1.106.7 (2026-12-16) | keep; follows tailcat | version is dictated by tailcat; a pre-release pseudo-version |
@@ -80,6 +80,15 @@ Taken, with `tailscale.com` v1.105.0-pre. What changes for security:
 
 It needs Go 1.27.4. **The flake's `nixpkgs-go` lock still has Go 1.27.3** and could not be updated from the environment the work was done in (GitHub access to `NixOS/nixpkgs` is refused there), so a Nix build of `spo` fails until someone runs `nix flake update nixpkgs-go` and checks that the new revision has Go 1.27.4 or later.
 
+## gouroboros and bursa
+
+Taken on 2026-12-22: gouroboros v0.227.3 and bursa v0.32.0, with plutigo v0.13.3 (issue #80).
+
+* `Connection.Close` takes a context; the node-to-client adapter was changed. An implicit acquisition now lasts one query, so the adapter acquires the state explicitly.
+* The one-element wrapper around governance replies is read by the library. **Checked against cardano-node 11.1.3 on a local network**: v0.219.0 could not read the constitution, the committee or the last enacted actions there, v0.227.3 can.
+* The release binary grew from 59.55 MB to 60.80 MB (linux/amd64); it links 75 modules, as before.
+* Every recorded encoding stayed the same across the bump.
+
 ## Deprecated and retracted modules in the graph
 
 None is linked into `spo`.
@@ -92,8 +101,6 @@ None is linked into `spo`.
 | `github.com/aws/aws-sdk-go-v2/feature/s3/manager`, two `GoogleCloudPlatform/opentelemetry-operations-go` modules | deprecated |
 
 ## Upgrades not taken
-
-**gouroboros v0.227.2** (and bursa v0.32.0, which needs gouroboros v0.222.0). From v0.222.0, `Connection.Close` takes a context: three call sites in `adapters/native/n2c` and its test node do not compile. v0.220.4 compiles, but six governance query tests fail (`n2c committee state: query result has 3 items, maximum is 1`, and the same for the constitution and last enacted actions): the reply's shape as we decode it changed. That needs a check against a real node, not only a change to our test node.
 
 **tailscale.com and gvisor** follow what tailcat requires.
 
@@ -117,7 +124,7 @@ None is linked into `spo`.
 **Supply chain.**
 
 * `tailscale.com` and `gvisor` are pinned to pre-release pseudo-versions, as tailcat requires. They get no release notes or security advisories by version number in the usual way.
-* Any change to `go.mod` changes `vendorHash` in `tools/spo.nix` (two places). Without a Nix build it can be computed: `go mod vendor -o /tmp/v && nix hash path /tmp/v`.
+* Any change to `go.mod`, or to which packages of a module are imported, changes `vendorHash` in `tools/spo.nix`. Without a Nix build it can be computed: `go mod vendor -o /tmp/v && nix hash path /tmp/v`.
 * CI (`.github/workflows/validate-nix.yml`) runs `govulncheck` on x86_64-linux for pushes and pull requests to `main` and `develop`, and for tags. There is no scheduled run, so a new advisory is seen only at the next push. Actions are pinned by tag, not by commit.
 
 ### Platforms
@@ -133,6 +140,6 @@ Linux is supported. macOS (arm64 and amd64) builds and vets but has not been run
 
 1. `nix flake update nixpkgs-go` (required: see [tailcat v0.8.0](#tailcat-v080)), then let CI run `spo-tests`, `spo-cross` and `govulncheck` before release.
 2. Run `spo` on a Mac before calling macOS supported.
-3. Upgrade gouroboros and bursa as a separate piece of work, checked against a real node.
+3. Read ledger data from a node on a public network once ([checklist](./node-socket-checklist.md)); gouroboros was checked on a local one.
 4. File upstream reports U1, U3 (what is left of it, with the race) and U4.
 5. Run `govulncheck` on a schedule, and pin GitHub actions by commit.

@@ -758,9 +758,9 @@ func optPort(it cborItem) (port uint16, has bool, err error) {
 	return uint16(n), true, nil
 }
 
-// relay reads a relay. cardano-cli 11.2.3.0 writes addresses as
-// little-endian 32-bit words (see swapWords); they are shown in the usual
-// order.
+// relay reads a relay. The address shown is the one a node reads from the
+// bytes: an IPv4 address is in network order, an IPv6 address is four
+// little-endian words (see poolcert.go).
 func relay(it cborItem) (party.ViewRelay, error) {
 	var r party.ViewRelay
 	if it.major != 4 || len(it.arr) == 0 || it.arr[0].major != 0 {
@@ -783,14 +783,14 @@ func relay(it cborItem) (party.ViewRelay, error) {
 			if err != nil {
 				return r, err
 			}
-			r.Host = fmt.Sprintf("%d.%d.%d.%d", b[3], b[2], b[1], b[0])
+			r.Host = netip.AddrFrom4([4]byte(b)).String()
 		case a[2].isNull() && !a[3].isNull():
 			r.Kind = "ipv6"
 			b, err := bytesN(a[3], 16)
 			if err != nil {
 				return r, err
 			}
-			r.Host = netip.AddrFrom16([16]byte(swapWords(b))).String()
+			r.Host = netip.AddrFrom16([16]byte(common.PoolRelayIpv6WireOrder(b))).String()
 		default:
 			return r, viewErr("an address relay has exactly one of an IPv4 and an IPv6 address")
 		}

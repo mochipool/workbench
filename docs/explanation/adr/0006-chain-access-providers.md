@@ -36,7 +36,7 @@ Confirmed and not confirmed. Confirmed: the adapter's behaviour against fixtures
 
 #### Adapter 3 as built and wired
 
-`spo/internal/adapters/native/n2c` speaks node-to-client through `gouroboros` v0.219.0 (local-state-query, local-tx-submission, local-tx-monitor) and implements the reader ports its README lists. `cmd/spo/online.go` connects it:
+`spo/internal/adapters/native/n2c` speaks node-to-client through `gouroboros` v0.227.3 (local-state-query, local-tx-submission, local-tx-monitor) and implements the reader ports its README lists. `cmd/spo/online.go` connects it:
 
 * **Configuration.** A `[node]` section in `spo.toml` (`address`: a socket path, `unix:PATH` or `tcp://host:port`; `timeout_seconds`, 1 to 600, default 30 per operation), written by `spo provider set node ADDRESS`. The kind name in `[provider] order` is `node`. A configuration with no `[node]` section is unchanged; `mode = "online"` without one leaves every chain capability absent with the reason `no node address is configured`.
 * **Connection.** Dialled on the first read that needs it (`n2c.DialLazy`), once per command, and closed when the command's `Env` is closed. A command that needs no chain read never connects, and neither does the probe `Env` that checks a command's needs. A failed connection is remembered for the rest of the command, so an unreachable node costs one attempt, at most the timeout; every read is then Unknown with the address in the reason. `tcp://` to a host that is not loopback prints `n2c.WarnPlainTCP` on stderr once, when the connection is first attempted, and `spo provider set node` prints it when the address is named.
