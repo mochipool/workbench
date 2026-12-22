@@ -29,8 +29,10 @@ type LinkOps struct {
 	// DialKey is the public key this device dials the peer with that listen key
 	// under.
 	DialKey func(peer party.NodeKey) (party.NodeKey, error)
-	// CheckAddress refuses an address that does not lead to the node key.
-	CheckAddress func(address []byte, node party.NodeKey) error
+	// CheckAddress refuses an address that does not lead to the node key, or that
+	// names a relay this device should not contact. derpMapURL is the operator's
+	// own setting: only a map served from this computer admits a loopback relay.
+	CheckAddress func(derpMapURL string, address []byte, node party.NodeKey) error
 	// Start brings the link up. It refuses while another tunnel of this workspace
 	// runs, in this process or another.
 	Start func(ctx context.Context, c LinkConfig) (peerport.Link, error)
@@ -50,8 +52,10 @@ func (r *partyRun) linkService() (peerlink.Service, error) {
 	if k.Link.Registry == nil || k.Link.Start == nil {
 		return peerlink.Service{}, errors.New("this build has no peer link")
 	}
+	_, derp := r.tailcatSettings()
+	check := func(address []byte, node party.NodeKey) error { return k.Link.CheckAddress(derp, address, node) }
 	return peerlink.Service{Store: r.s.Store, Parties: k.Link.Registry, Replay: k.Replay, Kit: k.Kit, Clock: r.env.Clock,
-		Guard: secret.TryTake, CheckAddress: k.Link.CheckAddress}, nil
+		Guard: secret.TryTake, CheckAddress: check}, nil
 }
 
 // ownLinkAddress opens this device's link address, choosing and storing one when

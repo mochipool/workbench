@@ -11,6 +11,7 @@ package mail
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
@@ -140,6 +141,10 @@ type Item struct {
 	LastTry time.Time
 	// Reason is why it was declined.
 	Reason string
+	// HeldAt is when a holder first said that it holds the item, zero when none
+	// did; HeldBy are the local names of the holders that said so.
+	HeldAt time.Time
+	HeldBy []string
 	// Refused is the reason an older transport refused it, if one did.
 	Refused string
 }
@@ -153,11 +158,19 @@ func Clock(t time.Time) string {
 	return t.UTC().Format("2006-01-02 15:04 MST")
 }
 
+// holders names the devices of the holders.
+func (i Item) holders() string {
+	if len(i.HeldBy) == 0 {
+		return "another device"
+	}
+	return strings.Join(i.HeldBy, "'s device and ") + "'s device"
+}
+
 // Status is the sentence an operator reads for an item. name is the local name
 // of the recipient and reason texts must be safe to print: the caller quotes
 // what a peer chose.
 //
-// spec: SPO-Xmail-OUT-001
+// spec: SPO-Xmail-OUT-001, SPO-Xmail-OUT-003
 func Status(i Item, name string, r Route, now time.Time) string {
 	switch i.State {
 	case Delivered:
@@ -169,8 +182,14 @@ func Status(i Item, name string, r Route, now time.Time) string {
 	case Declined:
 		return fmt.Sprintf("declined by %s at %s: %s", name, Clock(i.At), i.Reason)
 	case Withdrawn:
+		if !i.HeldAt.IsZero() {
+			return fmt.Sprintf("withdrawn at %s: what it was about was closed; the copy held by %s may still have reached %s", Clock(i.At), i.holders(), name)
+		}
 		return fmt.Sprintf("withdrawn at %s: what it was about was closed, and it was not delivered to %s", Clock(i.At), name)
 	case Expired:
+		if !i.HeldAt.IsZero() {
+			return fmt.Sprintf("expired at %s: held by %s, and no word came that %s has it; it is not sent any more", Clock(i.Expires), i.holders(), name)
+		}
 		if !i.LastTry.IsZero() {
 			return fmt.Sprintf("expired at %s: %s's device never acknowledged it, and it is not sent any more", Clock(i.Expires), name)
 		}
@@ -183,6 +202,8 @@ func Status(i Item, name string, r Route, now time.Time) string {
 		return fmt.Sprintf("waiting for a file: %s knows this device by its old identity until it has this, so the peer link cannot carry it (spo outbox export DIR)", name)
 	case i.Refused != "":
 		return "waiting: a transport refused it: " + i.Refused
+	case !i.HeldAt.IsZero() && !r.OnlineNow(now):
+		return fmt.Sprintf("waiting: held by %s for %s since %s; no word yet that %s has it", i.holders(), name, Clock(i.HeldAt), name)
 	case !i.LastTry.IsZero() && !i.LastTry.Before(r.LastOnline):
 		return fmt.Sprintf("waiting: %s's device did not acknowledge it at %s; it is sent again", name, Clock(i.LastTry))
 	case r.OnlineNow(now):

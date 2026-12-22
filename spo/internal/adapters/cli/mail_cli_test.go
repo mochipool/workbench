@@ -30,6 +30,11 @@ import (
 // other party under name.
 func linked(t *testing.T, hub *fakelink.Hub, w, other *partyrig.Workspace, name string) func() *pfix {
 	t.Helper()
+	return linkedAll(t, hub, w, map[string]party.Fingerprint{name: other.Identity.Fingerprint})
+}
+
+func linkedAll(t *testing.T, hub *fakelink.Hub, w *partyrig.Workspace, peers map[string]party.Fingerprint) func() *pfix {
+	t.Helper()
 	k, err := tailcat.NewKey()
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +52,7 @@ func linked(t *testing.T, hub *fakelink.Hub, w, other *partyrig.Workspace, name 
 			k.Link = LinkOps{Registry: partystore.Registry{},
 				NewAddress: func(context.Context, string) (*secret.Buffer, error) { return secret.TryTake([]byte("an address")) },
 				Start: func(context.Context, LinkConfig) (peerport.Link, error) {
-					return hub.Link(w.Identity.Fingerprint, map[string]party.Fingerprint{name: other.Identity.Fingerprint}), nil
+					return hub.Link(w.Identity.Fingerprint, peers), nil
 				}}
 		}
 		return f

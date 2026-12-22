@@ -444,7 +444,8 @@ func (c Coordinator) authorise(r ports.NamedReader, st coordState, ps []party.Pa
 		}
 	case party.RotationAnnouncement:
 		return c.authoriseRotation(c.Clock.Now(), sender, m)
-	case party.ProofChallenge, party.ProofAnswer, party.Note, party.WalletBinding, party.WalletRevoke:
+	case party.ProofChallenge, party.ProofAnswer, party.Note, party.WalletBinding, party.WalletRevoke,
+		party.HoldTerms, party.HoldAnswer, party.HoldReceipt:
 	default:
 		return fmt.Errorf("%w: a coordinator does not receive a %s", party.ErrNotAuthorised, t)
 	}

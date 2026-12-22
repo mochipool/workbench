@@ -237,7 +237,7 @@ func (r *partyRun) session(ctx context.Context, f *signerFlags, service bool) (e
 			}
 		}
 	}()
-	s := mailsession.Session{Link: link, Outbox: r.node().Outbox(), Handle: handle, Clock: r.env.Clock,
+	s := mailsession.Session{Link: link, Outbox: r.node().Outbox(), Handle: handle, Clock: r.env.Clock, Keeper: r.node(),
 		Housekeep: func(ctx context.Context) error { r.sweepNotices(ctx); return nil },
 		Event:     func(e mailsession.Event) { r.printSessionEvent(context.WithoutCancel(ctx), e, service || inside) }}
 	err = s.Run(ctx)
@@ -352,9 +352,16 @@ func (r *partyRun) printSessionEvent(ctx context.Context, e mailsession.Event, s
 	case mailsession.Offline:
 		text = who + " is offline"
 	case mailsession.Delivered:
+		if mail.Housekeeping(party.Type(e.Item.Type)) {
+			return
+		}
 		text = fmt.Sprintf("%s was delivered to %s's device", item, who)
 	case mailsession.NotAcknowledged:
 		text = fmt.Sprintf("%s's device did not acknowledge %s; it stays in the outbox and is sent again", who, item)
+	case mailsession.GivenToHolder:
+		text = fmt.Sprintf("%s for %s, who is away, was given to %s's device to hold; it is not delivered", item, peerName(names, fpHex(e.Item.To)), who)
+	case mailsession.HandedOver:
+		text = fmt.Sprintf("an envelope of %s that this device held was handed over to %s's device", peerName(names, e.Held.From), who)
 	case mailsession.Expired:
 		text = fmt.Sprintf("%s for %s expired: it was not delivered and is not sent any more", item, peerName(names, fpHex(e.Item.To)))
 	case mailsession.Received:
@@ -364,6 +371,12 @@ func (r *partyRun) printSessionEvent(ctx context.Context, e mailsession.Event, s
 			who = ""
 		}
 		text = handledText(e.Handled, who)
+		switch {
+		case e.Handled.Keeper != (party.Fingerprint{}):
+			text += "; " + peerName(names, e.Handled.Keeper) + "'s device had held it"
+		case e.Handled.Effect == "holding":
+			text += " for " + peerName(names, e.Handled.About)
+		}
 		if e.Handled.Later {
 			text += "; the sender's device keeps it and sends it again"
 		}

@@ -725,6 +725,23 @@ func handledText(h multisig.Handled, who string) string {
 		return fmt.Sprintf("a wallet proof%s: the one recorded already", who)
 	case "proof-revoked", "proof-revoke-noted":
 		return fmt.Sprintf("a wallet key's revoke%s: %s. See: spo party list", who, safeText(h.Reason))
+	case "hold-terms":
+		return fmt.Sprintf("a word on holding mail%s. See: spo party hold list", who)
+	case "holding":
+		return fmt.Sprintf("this device holds an envelope%s", who)
+	case "hold-no-room":
+		return fmt.Sprintf("an envelope%s was not held: there is no room (spo party hold list)", who)
+	case "held":
+		return fmt.Sprintf("an answer%s: its device holds an item of your outbox; it is not delivered yet (spo outbox)", who)
+	case "hold-full":
+		return fmt.Sprintf("an answer%s: its device has no room to hold an item of your outbox", who)
+	case "hold-answer":
+		return fmt.Sprintf("an answer%s about an item that does not wait any more", who)
+	case "hold-receipt":
+		if h.Reason == "" {
+			return fmt.Sprintf("a receipt%s for something that is not in the outbox any more", who)
+		}
+		return fmt.Sprintf("a receipt%s: their device has the %s %.4x", who, typeText(party.Type(h.Reason)), h.Request[:])
 	case "note":
 		if h.Message == (party.MessageID{}) {
 			return fmt.Sprintf("a message%s. Read it with: spo inbox", who)

@@ -174,6 +174,12 @@ type OutItem struct {
 	DeclinedAt    int64  `json:"declinedAt,omitempty"`
 	DeclineReason string `json:"declineReason,omitempty"`
 	Expired       bool   `json:"expired,omitempty"`
+
+	// Holders are the holder peers it was given to while its recipient was away
+	// (SPO-Xmail-OUT-003). About is what an answer or a receipt of this device is
+	// about, so that a later one replaces it.
+	Holders []ItemHolder `json:"holders,omitempty"`
+	About   string       `json:"about,omitempty"`
 }
 
 // State is where the item stands now.
@@ -205,7 +211,7 @@ func (o OutItem) Mail(now time.Time) mail.Item {
 		}
 		return time.Unix(sec, 0).UTC()
 	}
-	i := mail.Item{State: o.State(now), Expires: at(o.Expires), FileOnly: o.ColdKey, Rotation: o.Rotation, LastTry: at(o.LastTry), Reason: o.DeclineReason}
+	i := mail.Item{State: o.State(now), Expires: at(o.Expires), FileOnly: o.ColdKey, Rotation: o.Rotation, LastTry: at(o.LastTry), Reason: o.DeclineReason, HeldAt: at(o.heldAt(now))}
 	if o.Refused != nil {
 		i.Refused = o.Refused.Reason
 	}
@@ -245,6 +251,7 @@ func (o OutItem) waiting(now time.Time) bool {
 func (o *OutItem) reset() {
 	o.Sent, o.Delivered = false, false
 	o.SentAt, o.WrittenAt, o.AckedAt, o.WithdrawnAt, o.LastTry, o.Tries = 0, 0, 0, 0, 0, 0
+	o.Holders = nil
 }
 
 // tidy marks what ran out as expired, with an event for each, and bounds what is
@@ -259,6 +266,9 @@ func tidy(w ports.NamedWriter, items []OutItem, now time.Time) ([]OutItem, error
 	kept := items[:0]
 	done := 0
 	for _, it := range items {
+		if mail.Housekeeping(party.Type(it.Type)) && (it.Delivered || it.Expires < now.Unix()) {
+			continue // the operator did not queue it
+		}
 		if !it.Delivered && !it.Expired && it.Expires < now.Unix() {
 			it.Expired = true
 			ev := eventOf(now, "outbox-item-expired", it.Collection, it.Slot, [32]byte{})

@@ -139,7 +139,19 @@ func AddressNodeKey(address SecretReader) (k [KeyLen]byte, err error) {
 // resolved here. An address that embeds no region uses this device's own map.
 //
 // spec: SPO-Xpeerlink-SEC-206
-func CheckPeerAddress(address SecretReader) error {
+func CheckPeerAddress(address SecretReader) error { return checkPeerAddress(address, false) }
+
+// CheckPeerAddressOnThisComputer is CheckPeerAddress for an operator whose own
+// relay map is served from this computer (a loopback derp_map_url in spo.toml):
+// that operator chose relays on the loopback, so an address may name one. Every
+// other rule stands, the certificate rule included.
+//
+// spec: SPO-Xpeerlink-SEC-206
+func CheckPeerAddressOnThisComputer(address SecretReader) error {
+	return checkPeerAddress(address, true)
+}
+
+func checkPeerAddress(address SecretReader, loopbackOK bool) error {
 	return address(func(raw []byte) error {
 		ci, err := tc.ParseAddr(tc.Addr(raw))
 		if err != nil {
@@ -171,11 +183,11 @@ func CheckPeerAddress(address SecretReader) error {
 				return errors.New("the address asks for more than a configured relay server may, such as not verifying its certificate")
 			}
 			for _, s := range []string{n.HostName, n.IPv4, n.IPv6} {
-				if a, err := netip.ParseAddr(s); err == nil && !relayIP(a.Unmap()) {
+				if a, err := netip.ParseAddr(s); err == nil && !relayIP(a.Unmap()) && !(loopbackOK && a.Unmap().IsLoopback()) {
 					return errors.New("the address names a relay server at a loopback, link-local, multicast or unspecified address")
 				}
 			}
-			if n.HostName == "localhost" || strings.HasSuffix(n.HostName, ".localhost") {
+			if !loopbackOK && (n.HostName == "localhost" || strings.HasSuffix(n.HostName, ".localhost")) {
 				return errors.New("the address names this computer as its relay server")
 			}
 		}

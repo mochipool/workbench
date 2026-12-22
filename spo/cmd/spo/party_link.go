@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/peerlink"
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat"
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat/peertunnel"
+	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -84,9 +85,11 @@ func wireLink(reg partystore.Registry, vault ports.NamedVault, workspace string)
 		return peertunnel.New(peertunnel.Config{Vault: vault, DERPMapURL: derp, Region: derpRegion, OnStuck: onFault})
 	}
 	return cli.LinkOps{
-		Registry:     reg,
-		CheckAddress: tunnel("", nil).CheckAddress,
-		DialKey:      tunnel("", nil).DialKey,
+		Registry: reg,
+		CheckAddress: func(derp string, address []byte, node party.NodeKey) error {
+			return tunnel(derp, nil).CheckAddress(address, node)
+		},
+		DialKey: tunnel("", nil).DialKey,
 		NewAddress: func(ctx context.Context, derp string) (*secret.Buffer, error) {
 			return tunnel(derp, nil).NewAddress(ctx)
 		},

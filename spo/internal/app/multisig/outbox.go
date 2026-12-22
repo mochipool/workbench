@@ -470,22 +470,29 @@ func (p Pump) receiveOne(ctx context.Context) (bool, error) {
 }
 
 // dropTo removes the undelivered envelopes addressed to a party, inside the
-// caller's transaction (revocation).
+// caller's transaction (revocation), and what this device and the party did as
+// holders for others or for each other.
 func dropTo(w ports.NamedWriter, to party.Fingerprint) (int, error) {
+	if err := dropHolds(w, to); err != nil {
+		return 0, err
+	}
 	items, err := readOutbox(w)
 	if err != nil {
 		return 0, err
 	}
 	kept := items[:0]
-	n := 0
+	n, changed := 0, false
 	for _, it := range items {
+		if it.endHolder(func(fp party.Fingerprint) bool { return fp == to }) {
+			changed = true
+		}
 		if it.To == hexFP(to) && !it.Delivered && !it.Expired {
 			n++
 			continue
 		}
 		kept = append(kept, it)
 	}
-	if n == 0 {
+	if n == 0 && !changed {
 		return 0, nil
 	}
 	return n, writeJSON(w, outboxRef, kept)

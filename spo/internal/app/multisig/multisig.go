@@ -171,6 +171,11 @@ type Handled struct {
 	// Message is the id of the envelope, once its signature verified; the inbox
 	// lists it by this. Only Desk.Handle sets it.
 	Message party.MessageID
+	// Keeper is the party that held the envelope and handed it over, zero when it
+	// came directly. Sender is always who signed it.
+	Keeper party.Fingerprint
+	// About is the party an envelope to hold is for.
+	About party.Fingerprint
 	// Text is the text of a note, the peer's own words: untrusted.
 	Text string
 }

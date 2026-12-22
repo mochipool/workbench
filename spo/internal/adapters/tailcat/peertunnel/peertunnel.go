@@ -15,6 +15,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
+	"net/url"
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/peerlink"
@@ -140,7 +142,24 @@ func (t Tunnel) checkRegion(address stream.SecretReader) error {
 	if t.cfg.Region != nil {
 		return nil
 	}
+	if ownMapOnLoopback(t.cfg.DERPMapURL) {
+		return stream.CheckPeerAddressOnThisComputer(address)
+	}
 	return stream.CheckPeerAddress(address)
+}
+
+// ownMapOnLoopback says whether the operator's own relay map is served from this
+// computer: only then may a peer's address name a relay on the loopback.
+func ownMapOnLoopback(mapURL string) bool {
+	u, err := url.Parse(mapURL)
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	if u.Hostname() == "localhost" {
+		return true
+	}
+	a, err := netip.ParseAddr(u.Hostname())
+	return err == nil && a.Unmap().IsLoopback()
 }
 
 // closer adds the claim on the node key to an engine's end.

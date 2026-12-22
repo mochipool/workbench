@@ -287,6 +287,9 @@ func Authorise(sender Party, t Type, c Concern) error {
 		// own device and deliver a wallet-signed revoke. A note is only shown, an
 		// offered binding waits for the operator, and a revoke only takes trust
 		// away (SPO-Xmail-SEC-003).
+	case TypeHoldTerms, TypeHoldCarry, TypeHoldAnswer, TypeHoldHandover, TypeHoldReceipt:
+		// Holding mail is not a matter of roles: the grants of the three operators
+		// decide, and the use case checks them (SPO-Xmail-SEC-006).
 	case TypeBundle:
 		if !sender.HasRole(RoleMachine) {
 			return fmt.Errorf("%w: not a machine party", ErrNotAuthorised)

@@ -14,6 +14,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat/peertunnel"
 	"github.com/mochipool/workbench/spo/internal/app/peerlink"
+	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
@@ -74,7 +75,7 @@ func TestLinkCardsAndTheWiredLinkEndToEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 		k := env.Party
-		dirc := peerlink.Service{Store: st, Parties: k.Link.Registry, Replay: k.Replay, Kit: k.Kit, Clock: env.Clock, Guard: secret.TryTake, CheckAddress: k.Link.CheckAddress}
+		dirc := peerlink.Service{Store: st, Parties: k.Link.Registry, Replay: k.Replay, Kit: k.Kit, Clock: env.Clock, Guard: secret.TryTake, CheckAddress: func(a []byte, n party.NodeKey) error { return k.Link.CheckAddress("", a, n) }}
 		l, err := k.Link.Start(ctx, cli.LinkConfig{Directory: dirc, OnFault: func(err error) { t.Log(err) }})
 		if err != nil {
 			t.Fatal(err)

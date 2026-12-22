@@ -1,6 +1,11 @@
 package archtest
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +21,8 @@ import (
 var mailImports = map[string][]string{
 	"/internal/domain/mail": {"/internal/domain/party"},
 	"/internal/app/mail":    {"/internal/domain/mail", "/internal/domain/party", "/internal/ports"},
+	// app/multisig (hold.go) is not listed: it is held to the use-case rule of
+	// arch_test.go.
 	"/internal/app/session": {"/internal/app/mail", "/internal/app/multisig", "/internal/domain/mail", "/internal/domain/party", "/internal/ports", "/internal/ports/peerport"},
 }
 
@@ -49,5 +56,67 @@ func TestMailImports(t *testing.T) {
 		if v, _ := mailViolations([]pkg{{ImportPath: module + "/internal/app/session", Imports: []string{bad}}}); len(v) != 1 {
 			t.Errorf("the rule does not bite on %s", bad)
 		}
+	}
+}
+
+// holdOnly are the names that move an envelope through a holder, with the files
+// that may use them. One place checks the grants, the list of types and the cold-key
+// rule (app/multisig/hold.go); nothing goes around it.
+//
+// spec: SPO-Xmail-SEC-006, SPO-Xmail-SEC-007
+var holdOnly = map[string][]string{
+	"HoldCarry":    {"internal/app/multisig/hold.go", "internal/domain/party/hold.go", "internal/adapters/envelope/body.go"},
+	"HoldHandover": {"internal/app/multisig/hold.go", "internal/domain/party/hold.go", "internal/adapters/envelope/body.go"},
+	"PutHeld":      {"internal/app/multisig/hold.go", "internal/app/mail/hold.go"},
+	"HeldEnvelope": {"internal/app/multisig/hold.go", "internal/app/mail/hold.go"},
+	"MailHeldItem": {"internal/app/mail/hold.go", "internal/ports/party.go", "internal/ports/workspace.go", "internal/adapters/upstreamdir/layout.go", "internal/adapters/upstreamdir/list.go"},
+}
+
+func holdViolations(path string, f *ast.File) (out []string) {
+	ast.Inspect(f, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok {
+			if files, watched := holdOnly[id.Name]; watched && !slices.Contains(files, path) {
+				out = append(out, path+" uses "+id.Name)
+			}
+		}
+		return true
+	})
+	return out
+}
+
+func TestHeldMailGoesThroughOnePlace(t *testing.T) {
+	root := filepath.Join("..", "..")
+	fset, seen := token.NewFileSet(), 0
+	for _, dir := range []string{"internal", "cmd"} {
+		if err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			f, err := parser.ParseFile(fset, path, nil, 0)
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			seen++
+			for _, v := range holdViolations(filepath.ToSlash(rel), f) {
+				t.Error(v)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if seen < 100 {
+		t.Errorf("only %d files were read", seen)
+	}
+	f, err := parser.ParseFile(fset, "x.go", "package x\nvar _ = party.HoldCarry{}\n", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := holdViolations("internal/app/session/x.go", f); len(v) != 1 {
+		t.Errorf("the rule does not bite: %v", v)
 	}
 }

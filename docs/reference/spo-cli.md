@@ -1109,7 +1109,25 @@ Two devices that enrolled each other and exchanged link cards talk directly, wit
 
 `session` and `serve` need an identity with a tailcat node key and are not available in offline mode. One of them runs per workspace. With a workspace in a file every other command works beside it, and what it queues goes out within seconds. With a workspace in a bucket the running session is the one writer: commands that only read work beside it, and every other one waits and stops.
 
-**What the status says.** `delivered to bob's device at T` appears only after bob's device acknowledged the item. `waiting: bob has not been online since T` and the other sentences are listed in SPO-Xmail-OUT-001. A signing request waits at most 7 days and never past its transaction's own end. An expired item is not sent and stays listed as expired.
+**What the status says.** `delivered to bob's device at T` appears only after bob's device acknowledged the item. `waiting: bob has not been online since T` and the other sentences are listed in SPO-Xmail-OUT-001. `waiting: held by hank's device for bob since T; no word yet that bob has it` means that a holder peer has a copy (see [Holder peers](#holder-peers)); it is not delivered. A signing request waits at most 7 days and never past its transaction's own end. An expired item is not sent and stays listed as expired.
+
+### Holder peers
+
+A third party of the group can keep the sealed mail between two others and hand it over when the one who was away comes online. It is off until all three operators agree, each on their own device and in any order. The design is [ADR 0017](../explanation/adr/0017-holder-peers.md), the requirements SPO-Xmail-IF-040 to IF-034.
+
+| Command | What it does |
+| --- | --- |
+| `party hold allow HOLDER --for NAME [--yes]` | One of the two: `HOLDER` may keep the mail between you and `NAME`, in both directions. Says what `HOLDER` learns, then asks. |
+| `party hold deny HOLDER --for NAME` | Takes that back. Your device gives `HOLDER` nothing and takes nothing from it for that pair any more. Its device is asked to delete what it has; that it does cannot be checked. |
+| `party hold offer NAME NAME` | The holder: this device keeps the mail between the two. |
+| `party hold withdraw NAME NAME` | Ends that, and deletes what is held between them. |
+| `party hold list` | The holders you allowed and whether each has said that it holds; the pairs you hold for and who has not allowed it yet; each envelope held now. |
+
+The work is done by `session` and `serve`. An item goes to a holder once its recipient has not been connected for 15 seconds. It stays in the sender's outbox too, and still goes directly when the two meet; the recipient has it once in any case. A holder keeps at most 32 envelopes (1 MiB) of one sender, 64 for one recipient and 128 (4 MiB) in all, each up to 256 KiB, until the item expires.
+
+**What a holder learns:** who of the two writes to whom, when, the size of each envelope, how long it may wait, and that it was taken. It cannot read, change or invent anything. It can lose or delay what it holds. It has the encrypted envelope: if the recipient's identity key ever leaks, a holder that kept copies can read them.
+
+**Never held:** anything for a pool cold key, a new identity, a link card, an invitation.
 
 ### Identities and enrollment
 

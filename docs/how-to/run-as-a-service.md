@@ -11,6 +11,7 @@ Keep a device reachable, so that peers can deliver to it while you are away: `sp
 | Receive envelopes of enrolled peers into the sealed inbox, and acknowledge them | Approve or sign anything |
 | Refuse what fails a check (unknown or revoked sender, a request outside its scope, a cold key) | Send anything that you did not queue, except the refusal of a request that fails a check and the notice that a collection of yours has ended |
 | Deliver what waits in the outbox when a peer comes online | Print the text of a message: its output usually lands in a log |
+| Hold sealed mail between two peers, only if you ran `spo party hold offer` for them ([Holder peers](../reference/spo-cli.md#holder-peers)) | Read what it holds |
 | Say in its log who came, what arrived and what expired | Open the workspace without you |
 
 **There is no unattended unlock.** After each start the service waits until an operator gives the passphrase, and there is no option that reads it from a file, because a passphrase beside the workspace protects nothing. While the service runs, the opened workspace is in its memory: whoever controls the machine then can read what the workspace holds. Use a machine that you trust as much as the one you sign on, or a workspace that has no pool or wallet keys and only passes messages.

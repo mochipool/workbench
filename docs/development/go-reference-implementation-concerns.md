@@ -291,6 +291,12 @@ The names `relaybind`, `relaywallet`, `relaypeer`, `relaybinding` and `relayself
 | PM8 | minor | **An acknowledgement can be withheld or given falsely by the peer's own device.** The sender then repeats, or shows "delivered" for something the peer threw away. | Accepted: an answer, not an acknowledgement, is evidence that something was done. |
 | PM9 | minor | **An enrolled peer can push the operator's history out of the audit log** with about 8,200 accepted envelopes that change nothing: only refused ones are coalesced (S4 of the [security review](./security-review-2026-12.md)). | Each sender has a share of the log, SPO-Xparty-INV-023 says so, and `TestReviewAcceptedMessagesDoNotFloodTheAuditLog` runs without its skip. |
 | PM10 | minor | **Every envelope is a commit, and for a workspace in a bucket an upload of the whole sealed file**, junk included (S6 of the same review). | Envelopes are limited for each peer, and noise is stored with other changes. |
+| PM15 | minor | **A holder peer learns who writes to whom** ([ADR 0017](../explanation/adr/0017-holder-peers.md)): the pair, times and sizes. | Accepted by each of the three operators for each pair; the command and its help say so. Padding is an open question of the ADR. |
+| PM16 | minor | **A holder can keep the ciphertext** after it handed it over, and read it if the recipient's identity key leaks later. The envelopes have no forward secrecy. | Accepted residual, said in the help and the reference. |
+| PM11 | closed | **A holder's disk is filled by a peer.** Limits by sender, recipient and in all, checked before anything is stored (SPO-Xmail-INV-021; `TestHoldQuota`). | Closed. |
+| PM12 | closed | **"Held" is taken for "delivered".** Only the recipient's signed receipt gives that word (SPO-Xmail-OUT-003, SEC-008; `TestHoldHostileHolder`, `TestHoldExpiresAtBothAndNothingIsLate`). A holder can still say "held" and lose it: the item stays in the sender's outbox. | Closed. |
+| PM13 | closed | **Something for a pool cold key goes through a holder.** Refused when chosen, right before it is sent, and by the recipient (SPO-Xmail-SEC-007; `TestHoldNeverCarriesForAColdKey`). | Closed. |
+| PM14 | major | **Holding has not run between three machines.** The journeys pass over the stand-in link in one process. | Confirmed with PM1 (issue #44). |
 
 ## Stage 4 relay and mailbox (ADR 0013, proposed): state
 

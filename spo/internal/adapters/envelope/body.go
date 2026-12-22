@@ -1,6 +1,7 @@
 package envelope
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 
@@ -124,6 +125,55 @@ type walletStatementWire struct {
 	Key       []byte
 }
 
+type holdTermsWire struct {
+	_      struct{} `cbor:",toarray"`
+	Serial uint64
+	May    [][]byte
+	Holds  [][]byte
+}
+
+type holdCarryWire struct {
+	_        struct{} `cbor:",toarray"`
+	For      []byte
+	Until    uint64
+	Envelope []byte
+}
+
+type holdAnswerWire struct {
+	_    struct{} `cbor:",toarray"`
+	Hash []byte
+	Held bool
+}
+
+type holdHandoverWire struct {
+	_        struct{} `cbor:",toarray"`
+	From     []byte
+	Envelope []byte
+}
+
+type holdReceiptWire struct {
+	_       struct{} `cbor:",toarray"`
+	Message []byte
+}
+
+func fpList(l []party.Fingerprint) (out [][]byte) {
+	for _, f := range l {
+		out = append(out, bytes.Clone(f[:]))
+	}
+	return out
+}
+
+func fpsOf(l [][]byte) (out []party.Fingerprint, err error) {
+	for _, b := range l {
+		var f party.Fingerprint
+		if err := fixed(f[:], b); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
 // encodeBody validates and encodes a body.
 func encodeBody(b party.Body) ([]byte, error) {
 	if err := b.Validate(); err != nil {
@@ -165,6 +215,16 @@ func encodeBody(b party.Body) ([]byte, error) {
 		return marshal(walletStatementWire{Statement: m.Statement, Key: m.Key})
 	case party.WalletRevoke:
 		return marshal(walletStatementWire{Statement: m.Statement, Key: m.Key})
+	case party.HoldTerms:
+		return marshal(holdTermsWire{Serial: m.Serial, May: fpList(m.May), Holds: fpList(m.Holds)})
+	case party.HoldCarry:
+		return marshal(holdCarryWire{For: m.For[:], Until: uint64(m.Until), Envelope: m.Envelope})
+	case party.HoldAnswer:
+		return marshal(holdAnswerWire{Hash: m.Hash[:], Held: m.Held})
+	case party.HoldHandover:
+		return marshal(holdHandoverWire{From: m.From[:], Envelope: m.Envelope})
+	case party.HoldReceipt:
+		return marshal(holdReceiptWire{Message: m.Message[:]})
 	case party.Bundle:
 		w := bundleWire{Snapshot: m.Snapshot, Transactions: m.Transactions}
 		for _, a := range m.Attachments {
@@ -308,6 +368,62 @@ func decodeBody(t party.Type, raw []byte) (party.Body, error) {
 		} else {
 			body = party.WalletRevoke{Statement: w.Statement, Key: w.Key}
 		}
+	case party.TypeHoldTerms:
+		var w holdTermsWire
+		if err = unmarshal(raw, &w); err != nil {
+			return nil, err
+		}
+		m := party.HoldTerms{Serial: w.Serial}
+		if m.May, err = fpsOf(w.May); err != nil {
+			return nil, err
+		}
+		if m.Holds, err = fpsOf(w.Holds); err != nil {
+			return nil, err
+		}
+		body = m
+	case party.TypeHoldCarry:
+		var w holdCarryWire
+		if err = unmarshal(raw, &w); err != nil {
+			return nil, err
+		}
+		if w.Until > math.MaxInt64 {
+			return nil, fmt.Errorf("%w: time out of range", ErrMalformed)
+		}
+		m := party.HoldCarry{Until: int64(w.Until), Envelope: w.Envelope}
+		if err = fixed(m.For[:], w.For); err != nil {
+			return nil, err
+		}
+		body = m
+	case party.TypeHoldAnswer:
+		var w holdAnswerWire
+		if err = unmarshal(raw, &w); err != nil {
+			return nil, err
+		}
+		m := party.HoldAnswer{Held: w.Held}
+		if err = fixed(m.Hash[:], w.Hash); err != nil {
+			return nil, err
+		}
+		body = m
+	case party.TypeHoldHandover:
+		var w holdHandoverWire
+		if err = unmarshal(raw, &w); err != nil {
+			return nil, err
+		}
+		m := party.HoldHandover{Envelope: w.Envelope}
+		if err = fixed(m.From[:], w.From); err != nil {
+			return nil, err
+		}
+		body = m
+	case party.TypeHoldReceipt:
+		var w holdReceiptWire
+		if err = unmarshal(raw, &w); err != nil {
+			return nil, err
+		}
+		var m party.HoldReceipt
+		if err = fixed(m.Message[:], w.Message); err != nil {
+			return nil, err
+		}
+		body = m
 	case party.TypeBundle:
 		var w bundleWire
 		if err = unmarshal(raw, &w); err != nil {
