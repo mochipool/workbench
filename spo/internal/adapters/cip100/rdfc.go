@@ -77,8 +77,10 @@ var literalEscaper = strings.NewReplacer(`"`, `\"`, `\`, `\\`, "\n", `\n`, "\r",
 
 // maxWork bounds the canonicalisation, in bytes written and hashed. The naming of
 // blank nodes that look alike tries permutations, which is exponential on a
-// crafted document. The signed documents known today need under 1 % of it.
-const maxWork = 32 << 20
+// crafted document, and a list costs about the cube of its length. The heaviest
+// signed document known, a parameter update with three cost models of up to 350
+// numbers, needs 26 MiB.
+const maxWork = 128 << 20
 
 var errWork = errors.New("the document takes too much work to canonicalise: it has many parts that look alike, as only a crafted document does")
 
