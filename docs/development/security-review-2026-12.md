@@ -1,6 +1,6 @@
 # Security review, December 2026
 
-This page holds four reviews. [Round two](#round-two-the-peer-link-the-mail-and-the-workspace-state) covers the peer link, the mail and the workspace state in a bucket. [Round three](#round-three-holder-peers-and-the-session-in-the-tui) covers holder peers and the session inside the TUI. [Round four](#round-four-one-card-meeting-turns-on-a-bucket-and-the-co-owner-registration) covers the cards and the new dial key, sessions on a bucket, and the registration with a co-owner.
+This page holds five reviews. [Round two](#round-two-the-peer-link-the-mail-and-the-workspace-state) covers the peer link, the mail and the workspace state in a bucket. [Round three](#round-three-holder-peers-and-the-session-in-the-tui) covers holder peers and the session inside the TUI. [Round four](#round-four-one-card-meeting-turns-on-a-bucket-and-the-co-owner-registration) covers the cards and the new dial key, sessions on a bucket, and the registration with a co-owner. [Round five](#round-five-checkpoints-the-relay-shared-wallets-hosts-the-tui-and-the-release) covers signed checkpoints, a second security key, `spo relay`, collected signatures and shared wallets, the hosts, the TUI and the release.
 
 A review of the work merged for [ADR 0016](../explanation/adr/0016-one-binary-peer-mail.md): the wallet proof between peers, the ADA Handle lookup, the Ogmios adapter, the backup sink on the standard library's HTTP client, and what the removal of the relay left. It covers the changes `dfdba116..84e738f8`. The reviewer did not write the code. It was read and tested in process, against stand-ins: no real device, Ogmios, Koios, S3 or STS was used.
 
@@ -241,3 +241,56 @@ Both are safe to release as they are; the fixes of this round change neither. Th
 * The library's own handshake code, beyond how it is called.
 * The construction of the registration certificate and its fee, and the wording of the guides.
 * A party that its operator names `local` or `external`: these words mean something else to `pool witness assign`.
+
+# Round five: checkpoints, the relay, shared wallets, hosts, the TUI and the release
+
+A fifth review, of work that nobody but its authors had looked at: signed checkpoints for a workspace in a bucket (A), a second security key and the unlock (B), `spo relay` (C), collected signatures and shared wallets (D), the hosts an operator chooses and offline mode (E), the lock, next steps and peer text in the TUI (F), and the release files and services (G). It covers the tree at `b5ff1746`. The reviewer did not write the code. It was read, and what is marked as a test was run in process. Nothing ran on a real network, bucket, security key or service manager.
+
+## Findings of round five
+
+No finding is critical. The one high finding is fixed.
+
+| Id | Severity | Area | What can happen | State | Test |
+| --- | --- | --- | --- | --- | --- |
+| W1 | high | D, shared wallet | The review of a witness file named the script in the file as "the SHARED WALLET" that is spent, and left out of its warnings every output that goes to the address of that script. The signature does not cover the script. Bob, in a 2 of 3 wallet with Alice, builds a payment of everything to the address of a 1 of 2 script that he and Alice's key are in, puts that script in the file, and asks. Alice reads that a shared wallet she is a member of is spent and 5 ADA go out; the 900 ADA that leave stand only in the list of outputs, under the address that was just called the shared wallet. She signs, Bob puts the right script in and sends it. Nor did the warnings give the fee, which can burn the wallet, or the tokens in an output. With no script in the file nothing pointed to the shared wallet at all. | **fixed**: each script is compared with the shared wallets of the workspace, a strange one is named first and again at the question, and what goes to its address, the kinds of token and the fee are said (SPO-Xparty-SEC-303). Residual, WP7: the inputs are not looked up, so which address is spent is still not known | `TestAWitnessFileCannotPassOffAnotherScript`, `TestJourneySharedWalletPayment` |
+| W2 | medium | A, before the unlock | Whoever controls the bucket gives a file with one huge value where a short one belongs (a MAC, a salt, the policy). It was copied into memory whole, many times, before anything was authenticated: a policy of 48 MiB led to 2.9 GiB of allocations in total (the peak was not measured), and a file may have 1 GiB. A session that takes the state over can run out of memory, and so can each new start. The value is not accepted as anything. | **fixed**: values and rows read before the unlock are bounded (SPO-Xstate-SEC-008). Residual, S-ST7: after the unlock the records and the audit chain are read without that bound | `TestAHugeValueIsNotReadBeforeTheUnlock`, `TestManySlotsAreNotReadBeforeTheUnlock` |
+| W3 | low | C and E, plain http | "http to this computer only" took any name under `.localhost`, `localhost.`, `127.1` and `0.0.0.0`. A system resolver may ask the network for such a name, and whoever answers chooses the relay map, the parameters document or the IPFS gateway. Only an operator who wrote such a name is affected. | **fixed**: `localhost` or a loopback address in its usual form, in every setting and in `spo provider set` (SPO-Xhosts-IF-001) | `TestPlainHTTPIsForThisComputerOnly`, `TestTheMapComesOverHTTPS`, `TestHostSettings` |
+| W4 | low | B, `spo lost --peer` | The page printed each pool of the peer's scope as the hexadecimal form of the text `pool1...`. The command it tells the operator to type is refused, on the day it is needed. | **fixed** | `TestThePageForALostPeerNamesItsPools` |
+| W5 | note | A, `--accept-rollback` | The refused checkpoint is deleted without a condition on its version. One that another computer stored between the check and the deletion would be lost. That computer must have written while this one held the lease, or by hand. The loss is of a protection that the operator is told to renew. | **waived**: the S3 client has no conditional delete, and not every service offers one | none; read only |
+| W6 | note | C, relay | A stranger with nine or more source addresses, or IPv6 networks, can hold the 1,024 connections of a relay for as long as it opens new ones: each is cut before a login after seconds, and the limit is counted before the pass is known. Members who are connected stay; one who comes anew is refused. | **open**, T14 | none; read only |
+| W7 | note | G, release workflow | `validate-nix.yml` left the job's GitHub token in the checkout, and the job that publishes has `contents: write`. Every later step, the Nix installer among them, could read it. Those steps are pinned or are of this repository. | **fixed**: `persist-credentials: false` in every checkout | none |
+| W8 | note | F, next steps | SPO-Xmail-SEC-016 leaves out lines with a bar or a double quote, where a peer's words are. An error text of a chain provider is shown as prose, without either, so a provider can have a command of the closed list offered. It opens a form and runs nothing. | **waived**: the closed list is the protection, and it holds | none; read only |
+
+## Checked and found sound in round five
+
+By reading, with the existing tests, unless a test is named.
+
+**A. Checkpoints.**
+
+* **Containment before the unlock** is a comparison only. The schema is compared with the expected one first, so no view or trigger of the file runs. The answer leads to a refusal, or to an open that authenticates the same private copy. It never moves the computer's own record. The bucket learns whether the open went on, which it sees anyway.
+* **Rollback of state and checkpoint together** is refused by a computer with a record or with `--head`, and is the waived limit S-ST2 for one without. A checkpoint by another key is said to be of an unknown key and protects nothing; `--pin` refuses it. A cut or oversized pointer, checkpoint or copy is refused by its size or its hash.
+* **Take-over.** `--accept-rollback` is not carried into the turns of a session, so a later rollback is refused.
+
+**B. The second key and the unlock.** An authenticator that has a slot, or is the recovery one, is refused before a credential is made on it. Both ways to enrol refuse a credential that can be synchronised. A slot is removed only by a rotation with the current recovery credential, and never the last one of its kind. `unlock-check` compares with the credential of the open workspace or opens the file; every failure keeps the lock.
+
+**C. The relay.**
+
+* **Admission.** Without an answer from the gate nobody is admitted, and the fallback of the server that admits is off. A file that is damaged or half written leaves the list as it was, and the log says so: a removal that was written badly has not happened. A removed key loses its connections at the next look, at most 3 s later.
+* **What a stranger gets.** Before a login, a handshake and a limited time. The STUN answer is about as long as the question, so there is no amplification worth having.
+* **The certificate hash** ties the address to one key, host name and period of validity, under TLS 1.3, in place of a public authority. It is part of the address and there is no form without it.
+* **No fallback.** With `[tailcat] relay` no map is read. An address of a peer at another relay is an error.
+
+**D. Signatures.** The body is decoded whole or refused, the network and the metadata hash are checked, and an input that a script guards is refused over a session. A certificate, a withdrawal or a mint cannot be missing from the review. The slot of a cold key or a paying key is never assigned, queued or sent. A stake key signs over a session only a request that was shown and approved, and the scope is checked again then.
+
+**E. Hosts.** In offline mode no chain or web reader is wired, and the link refuses where the tunnel would be built. Every client bounds the answer, and follows no redirect, or a few that stay on `https`; Koios' stay on the same host. A host that a chain record names may lead to an address in the operator's own network: the request is a plain `https` GET without credentials, and the answer must have the hash of the record. The party registry loads old records without the newer rules; what a peer may do is judged by its record at each use, and any change is checked, so a peer gains nothing. `EnsureLinkKeys` looks again inside the transaction that writes.
+
+**F. The TUI.** Keys and pastes go to the lock first, the first key after a computer slept included. What a peer writes is behind a bar or in quotes, row by row, and everything drawn is stripped of control sequences.
+
+**G. Release and services.** Actions are pinned by commit. No title, branch or tag name is put into a script as text; the tag comes by the environment and is checked for its characters. Pull requests have a read-only token. In the systemd unit and the launchd file the passphrase goes through a pipe, not through a file, an argument or the environment.
+
+## Not reviewed in round five
+
+* Real networks, buckets, security keys, and the services started by systemd or launchd.
+* The code of the DERP server and of the tunnel beyond how they are called.
+* What was merged at the same time: the renewal of proofs, shares at a holder, `outbox remove`, the new node key of `party rotate --tailcat`, and several approvals in one unlock.
+* The construction of the transactions, and the wording of the guides.
