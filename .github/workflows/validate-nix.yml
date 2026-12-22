@@ -51,6 +51,14 @@ jobs:
             extra-trusted-public-keys = hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ=
             allow-import-from-derivation = true
 
+      # The spo tests run under bubblewrap inside the Nix sandbox (tools/spo.nix
+      # says why). Ubuntu 24.04 lets only programs with an AppArmor profile make
+      # a user namespace, so bubblewrap ends there with "setting up uid map:
+      # Permission denied". The runner is thrown away after the job.
+      - name: Let the build sandbox make user namespaces
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Release-set consistency checks
         run: |
           nix build --accept-flake-config --no-link -L \
@@ -131,6 +139,11 @@ jobs:
             extra-substituters = https://cache.iog.io
             extra-trusted-public-keys = hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ=
             allow-import-from-derivation = true
+
+      # As in the checks job: spo is built here again, with its tests.
+      - name: Let the build sandbox make user namespaces
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Validate ${{ matrix.network }} environment
         run: |
