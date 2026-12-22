@@ -165,31 +165,7 @@ func TestConfirmationsShowWhatTheRegistrySaysOfATokenAsItsClaim(t *testing.T) {
 // The review of a peer's request, and the question of its approval, show what
 // the registry says of the tokens beside their raw units.
 func TestPeerReviewShowsWhatTheRegistrySaysOfAToken(t *testing.T) {
-	// a signed entry, made in a workspace of its own
-	srv := newRegistryServer(t)
-	w := copyWorkspace(t)
-	step := func(args ...string) string {
-		t.Helper()
-		out, err := withPass(t, w, testPass, args...)
-		if err != nil {
-			t.Fatalf("%v: %v\n%s", args, err, out)
-		}
-		return out
-	}
-	step("policy", "new", "p")
-	step("asset", "meta", "generate", "p.tok")
-	out := step("asset", "meta", "generate", "p.tok", "--set", "metaName=Coin", "--set", "metaDescription=A token",
-		"--set", "metaTicker=COIN", "--set", "metaDecimals=3")
-	m := regexp.MustCompile(`subject\s+([0-9a-f]{58,})`).FindStringSubmatch(out)
-	if m == nil {
-		t.Fatalf("no subject:\n%s", out)
-	}
-	subject := m[1]
-	entry, found := storeFile(t, w, ports.NamedRef{Name: subject, Kind: ports.TokenRegistration})
-	if !found {
-		t.Fatal("no entry")
-	}
-	srv.set(subject, entry)
+	srv, subject := signedCoinEntry(t)
 
 	k := standIns(t)
 	k.registry = strings.TrimPrefix(srv.URL, "http://")
@@ -215,4 +191,79 @@ func TestPeerReviewShowsWhatTheRegistrySaysOfAToken(t *testing.T) {
 	as.waitFor(t, "The collection is complete")
 	bs.stop(t)
 	as.stop(t)
+}
+
+// spec: SPO-Xtokens-OUT-505
+// spo address shows the registry's word beside the raw units, and raw units
+// alone when the registry is off or does not answer.
+func TestAddressShowsWhatTheRegistrySaysOfAToken(t *testing.T) {
+	srv, subject := signedCoinEntry(t)
+	k := &koiosStandIn{t: t}
+	real := http.DefaultTransport
+	k.install(t)
+	http.DefaultTransport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == koiosLoopback || r.URL.Host == "uptime.live" {
+			return k.RoundTrip(r)
+		}
+		return real.RoundTrip(r)
+	})
+	k.assets = `{"policy_id":"` + subject[:56] + `","asset_name":"` + subject[56:] + `","quantity":"5000"}`
+	dir := copyWorkspace(t)
+	_, addr := importWallet(t, dir)
+	run := func(url string) string {
+		t.Helper()
+		toml := "network = \"preview\"\nmode = \"light\"\n[koios]\nurl = \"http://" + koiosLoopback + "/api/v1\"\n[registry]\nurl = \"" + url + "\"\n"
+		if err := os.WriteFile(filepath.Join(dir, "spo.toml"), []byte(toml), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := withPass(t, dir, testPass, "address", addr)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return out
+	}
+	token := subject[:56] + "." + subject[56:]
+	mustHave(t, run(srv.URL+"/metadata"), "+ 5000 "+token, "    5000 "+token, `says the registry: 5.000 "COIN" (3 decimals)`, "is the unverified claim of "+strings.TrimPrefix(srv.URL, "http://"))
+	asked := len(srv.asked)
+	for _, c := range []struct{ url, why string }{{"off", "switched off"}, {"http://127.0.0.1:2/metadata", "could not be asked"}} {
+		out := run(c.url)
+		mustHave(t, out, "5000 "+token, "amounts are raw units", c.why)
+		if strings.Contains(out, "says the registry:") {
+			t.Errorf("%s: the registry's word is shown:\n%s", c.why, out)
+		}
+	}
+	if len(srv.asked) != asked {
+		t.Errorf("a registry that was not named was asked: %v", srv.asked[asked:])
+	}
+}
+
+// signedCoinEntry is a registry stand-in that holds one signed entry (ticker
+// COIN, 3 decimals), made in a workspace of its own, and the entry's subject.
+func signedCoinEntry(t *testing.T) (*registryServer, string) {
+	t.Helper()
+	srv := newRegistryServer(t)
+	w := copyWorkspace(t)
+	step := func(args ...string) string {
+		t.Helper()
+		out, err := withPass(t, w, testPass, args...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		return out
+	}
+	step("policy", "new", "p")
+	step("asset", "meta", "generate", "p.tok")
+	out := step("asset", "meta", "generate", "p.tok", "--set", "metaName=Coin", "--set", "metaDescription=A token",
+		"--set", "metaTicker=COIN", "--set", "metaDecimals=3")
+	m := regexp.MustCompile(`subject\s+([0-9a-f]{58,})`).FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no subject:\n%s", out)
+	}
+	subject := m[1]
+	entry, found := storeFile(t, w, ports.NamedRef{Name: subject, Kind: ports.TokenRegistration})
+	if !found {
+		t.Fatal("no entry")
+	}
+	srv.set(subject, entry)
+	return srv, subject
 }

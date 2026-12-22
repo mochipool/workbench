@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"io"
 
@@ -38,7 +39,7 @@ snapshot: the date of the snapshot is printed and the answer is that old.`,
 				if err != nil {
 					return err
 				}
-				printAddressReport(a.d.Out, rep)
+				printAddressReport(a.d.Out, rep, addressClaims(ctx, rep))
 				return nil
 			})
 		},
@@ -58,7 +59,39 @@ func assetName(policy, nameHex, nameText string) string {
 	return n
 }
 
-func printAddressReport(w io.Writer, r query.AddressReport) {
+// addressAsset is the id of an asset the report names in hex; ok is false for
+// one that is no asset id, which gets no word of the registry.
+func addressAsset(policy, nameHex string) (id chain.AssetID, ok bool) {
+	p, perr := hex.DecodeString(policy)
+	n, nerr := hex.DecodeString(nameHex)
+	if perr != nil || nerr != nil || len(p) != len(id.Policy) {
+		return id, false
+	}
+	copy(id.Policy[:], p)
+	id.Name = n
+	return id, true
+}
+
+// addressClaims asks the registry about the assets of a report.
+//
+// spec: SPO-Xtokens-OUT-505
+func addressClaims(ctx context.Context, r query.AddressReport) *tokenClaims {
+	var ids []chain.AssetID
+	for _, as := range r.Assets {
+		if id, ok := addressAsset(as.Policy, as.NameHex); ok {
+			ids = append(ids, id)
+		}
+	}
+	return claimsFor(ctx, ids)
+}
+
+func printAddressReport(w io.Writer, r query.AddressReport, claims ...*tokenClaims) {
+	tc := claimOf(claims)
+	claim := func(indent, policy, nameHex string, q uint64) {
+		if id, ok := addressAsset(policy, nameHex); ok {
+			tc.under(w, indent, id, q, false)
+		}
+	}
 	src := "[" + string(r.Source) + "]"
 	name := ""
 	if r.Name != "" {
@@ -83,6 +116,7 @@ func printAddressReport(w io.Writer, r query.AddressReport) {
 			fmt.Fprintf(w, "    %s  %s\n", u.Ref, lovelaceText(u.Lovelace))
 			for _, as := range u.Assets {
 				fmt.Fprintf(w, "      + %d %s\n", as.Quantity, assetName(as.Policy, as.NameHex, as.NameText))
+				claim("        ", as.Policy, as.NameHex, as.Quantity)
 			}
 			if u.HasDatumHash {
 				fmt.Fprintf(w, "      datum hash %s\n", shown(u.DatumHash))
@@ -93,7 +127,9 @@ func printAddressReport(w io.Writer, r query.AddressReport) {
 			fmt.Fprintf(w, "  assets       %d type(s)\n", len(r.Assets))
 			for _, as := range r.Assets {
 				fmt.Fprintf(w, "    %d %s\n      fingerprint %s\n", as.Quantity, assetName(as.Policy, as.NameHex, as.NameText), shown(as.Fingerprint))
+				claim("      ", as.Policy, as.NameHex, as.Quantity)
 			}
+			tc.printNote(w)
 		}
 	case "stake":
 		fmt.Fprintf(w, "  deposit      %s  %s\n", readingText(r.Deposit, "none", lovelaceText), src)
