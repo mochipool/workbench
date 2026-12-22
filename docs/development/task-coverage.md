@@ -2,7 +2,7 @@
 
 Every task of the upstream scripts, from the [specification](../../spec/README.md): which `spo` command does it, what is missing, and whether several people can do it together. Checked on 2026-12-22. "Test" names one test that runs it; most have more. Every chain, peer link and device in these tests is a stand-in.
 
-**58 tasks: 53 done, 3 partly, 0 not built, 2 out of scope.** The 52 upstream scripts are all in the table; some are more than one task.
+**58 tasks: 54 done, 2 partly, 0 not built, 2 out of scope.** The 52 upstream scripts are all in the table; some are more than one task.
 
 "Together" means that the signatures come from keys on different computers. *By link* is a request to an enrolled peer over a session, *by file* a witness file. Two rules hold everywhere:
 
@@ -20,7 +20,7 @@ The shared machinery is `spo pool witness` for a registration and `spo tx witnes
 | `02` | Payment-only address | `wallet new NAME` | done | - | shared wallets are below | `TestWalletNewThroughCommands` |
 | `03a` | Wallet with payment and stake keys, phrase or hardware | `wallet new NAME --stake`, `--mnemonic`, `--hardware [--hybrid]` | done | The gpg `enc` form is replaced by the sealed store | - | `TestWalletNewThroughCommands` |
 | `01_protectKey` | Encrypt or decrypt a key file in place | `key convert`, `workspace export` | out of scope | Signing keys are never plain files; the store seals them. Encrypted upstream files are read | - | `TestEncryptedKeysThroughGPG` |
-| `01_queryAddress` | UTxOs or stake status of an address | `address` | partly | Token tickers and decimals from the registry are not shown | - | `TestOnlineAddressQueryReadsTheNode` |
+| `01_queryAddress` | UTxOs or stake status of an address | `address` | done | Ticker and decimals of tokens are the registry's claim, marked so | - | `TestOnlineAddressQueryReadsTheNode`<br>`TestAddressShowsWhatTheRegistrySaysOfAToken` |
 | (beyond upstream) | Shared wallet: M of N members pay together | `wallet export-key`, `wallet shared new [--stake]`, `show`, `send [--asset]`, `delegate`, `claim-rewards`, `deregister` | done | Payment and stake part are one script, not the two of CIP-1854 | payments by link or file, stake actions by file | `TestJourneySharedWalletOverASession`<br>`TestJourneySharedWalletPayment`<br>`TestJourneySharedWalletSendsTokens`<br>`TestJourneySharedStakeDelegation` |
 
 ### Payments
@@ -117,8 +117,6 @@ The shared machinery is `spo pool witness` for a registration and `spo tx witnes
 | `05a` | ITN ticker witness | - | out of scope | The incentivized testnet ended; `pool cert generate` refuses a descriptor that asks for it | - | - |
 
 ## What is left, most valuable first
-
-Tickers and decimals of tokens are shown where money is confirmed, as the registry's claim ([Xtokens](../../spec/extensions/Xtokens.md), `TestConfirmationsShowWhatTheRegistrySaysOfATokenAsItsClaim`), except in the review of a peer's signing request (`party review`, `party approve`), which still shows raw units.
 
 1. **Stake actions of a shared wallet over the link.** Members sign `delegate`, `claim-rewards` and `deregister` by file; payments go over the link. COL-4 in the [register](./go-reference-implementation-concerns.md) says what is missing.
 
