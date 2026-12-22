@@ -3,7 +3,6 @@ package multisig
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -49,7 +48,51 @@ func findItem(all []OutItem, prefix string) (int, error) {
 // MayHaveLeft reports that a copy may be outside this device: at its recipient, with
 // a holder, in a file or lost on the way.
 func (o OutItem) MayHaveLeft() bool {
-	return o.Sent || o.AckedAt != 0 || o.WrittenAt != 0 || o.LastTry != 0 || len(o.Holders) > 0 || (o.Delivered && o.WithdrawnAt == 0)
+	return o.Sent || o.AckedAt != 0 || o.WrittenAt != 0 || o.LastTry != 0 || o.Leaving != 0 || len(o.Holders) > 0 || (o.Delivered && o.WithdrawnAt == 0)
+}
+
+// leave records that a copy of the item is about to leave this device, before it does,
+// so that Remove, which may run in another process, never takes for unsent what is on
+// its way. ErrNotDue: Remove, or something else, was first, and nothing is to be sent.
+// What the operator cannot take out anyway needs no record.
+//
+// spec: SPO-Xmail-INV-860
+func (o Outbox) leave(ctx context.Context, id string) error {
+	now := o.Clock.Now()
+	return o.Store.Update(ctx, func(w ports.NamedWriter) error {
+		all, err := readOutbox(w)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(all, func(it OutItem) bool { return it.ID == id })
+		if i < 0 || !all[i].waiting(now) || len(all[i].Envelope) == 0 {
+			return ErrNotDue
+		}
+		all[i].Leaving++
+		return writeJSON(w, outboxRef, all)
+	})
+}
+
+// stayed takes back what leave recorded, for a send that failed with nothing sent. A
+// send whose end is unknown keeps it.
+func (o Outbox) stayed(ctx context.Context, id string) error {
+	return o.Store.Update(context.WithoutCancel(ctx), func(w ports.NamedWriter) error {
+		all, err := readOutbox(w)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(all, func(it OutItem) bool { return it.ID == id })
+		if i < 0 || all[i].Leaving == 0 {
+			return nil
+		}
+		all[i].Leaving--
+		return writeJSON(w, outboxRef, all)
+	})
+}
+
+// removableType reports a type that the operator may take out while it waits.
+func removableType(t party.Type) bool {
+	return !mail.Housekeeping(t) && t != party.TypeRotation && t != party.TypeCollectionClosed
 }
 
 // Removal says what became of an item that was taken out.
@@ -271,18 +314,4 @@ func (n Node) forgetRenewal(w ports.NamedWriter, to string, now time.Time) error
 	}
 	delete(st.RenewalAsked, to)
 	return writeJSON(w, proofsRef, st)
-}
-
-// withdrawnOnTheWay queues the notice for a signing request that the peer
-// acknowledged while the operator took it out: Remove could not know that it left.
-func (o Outbox) withdrawnOnTheWay(w ports.NamedWriter, local ports.LocalIdentity, it OutItem, now time.Time) error {
-	if party.Type(it.Type) != party.TypeSigningRequest || !it.ByOperator || it.LeftBefore {
-		return nil
-	}
-	reg, ok := o.Parties.(ports.PartyRegistry)
-	if !ok {
-		return fmt.Errorf("%w: no registry", ErrOutboxNotWired)
-	}
-	_, err := Node{Store: o.Store, Clock: o.Clock, Parties: reg, Kit: o.Kit}.takeBack(w, local, it, now)
-	return err
 }

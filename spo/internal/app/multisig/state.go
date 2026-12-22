@@ -182,6 +182,9 @@ type OutItem struct {
 	AckedAt   int64 `json:"ackedAt,omitempty"`
 	LastTry   int64 `json:"lastTry,omitempty"`
 	Tries     int   `json:"tries,omitempty"`
+	// Leaving counts the sends that began and are not known to have ended with
+	// nothing sent (Outbox.leave): a copy may be outside this device.
+	Leaving int `json:"leaving,omitempty"`
 	// WithdrawnAt: the collection it belongs to was closed first. DeclinedAt: the
 	// answer was a refusal, with its reason. Expired: its time ran out first.
 	// ByOperator: the operator took it out (Node.Remove); LeftBefore: a copy may have
@@ -274,7 +277,7 @@ func (o OutItem) waiting(now time.Time) bool {
 func (o *OutItem) reset() {
 	o.Sent, o.Delivered = false, false
 	o.SentAt, o.WrittenAt, o.AckedAt, o.WithdrawnAt, o.LastTry, o.Tries = 0, 0, 0, 0, 0, 0
-	o.Holders, o.ByOperator, o.LeftBefore = nil, false, false
+	o.Holders, o.ByOperator, o.LeftBefore, o.Leaving = nil, false, false, 0
 }
 
 // tidy marks what ran out as expired, with an event for each, and bounds what is

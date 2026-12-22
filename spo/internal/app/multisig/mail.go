@@ -364,18 +364,20 @@ func (o Outbox) Deliver(ctx context.Context, id string, send func(ctx context.Co
 	if err != nil {
 		return err
 	}
+	marked := removableType(party.Type(due[i].Type))
+	if marked {
+		if err := o.leave(ctx, id); err != nil {
+			return err
+		}
+	}
 	serr := send(ctx, to, due[i].Envelope)
 	if serr != nil && !noAck(serr) {
+		if marked {
+			return errors.Join(serr, o.stayed(ctx, id))
+		}
 		return serr
 	}
 	now := o.Clock.Now()
-	var local ports.LocalIdentity
-	if serr == nil && party.Type(due[i].Type) == party.TypeSigningRequest {
-		if local, err = o.Kit.Local(context.WithoutCancel(ctx)); err != nil {
-			return err
-		}
-		defer local.Destroy()
-	}
 	// The outcome is recorded even when the session is ending: what was
 	// acknowledged must not be shown as waiting.
 	err = o.Store.Update(context.WithoutCancel(ctx), func(w ports.NamedWriter) error {
@@ -394,7 +396,6 @@ func (o Outbox) Deliver(ctx context.Context, id string, send func(ctx context.Co
 			return writeJSON(w, outboxRef, all)
 		}
 		it.Sent, it.Delivered, it.Expired, it.Refused, it.AckedAt = true, true, false, nil, now.Unix()
-		done := *it
 		ev := eventOf(now, "outbox-item-delivered", it.Collection, it.Slot, [32]byte{})
 		ev.Peer, ev.Detail = it.To, it.Type+" "+it.ID
 		if err := appendEvent(w, ev); err != nil {
@@ -403,10 +404,7 @@ func (o Outbox) Deliver(ctx context.Context, id string, send func(ctx context.Co
 		if all, err = tidy(w, all, now); err != nil {
 			return err
 		}
-		if err := writeJSON(w, outboxRef, all); err != nil {
-			return err
-		}
-		return o.withdrawnOnTheWay(w, local, done, now)
+		return writeJSON(w, outboxRef, all)
 	})
 	return errors.Join(serr, err)
 }

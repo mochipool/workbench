@@ -596,6 +596,11 @@ func (n Node) DoHold(ctx context.Context, j HoldJob, send func(ctx context.Conte
 	if err != nil {
 		return err
 	}
+	if j.Give && removableType(party.Type(j.Item.Type)) {
+		if err := n.Outbox().leave(ctx, j.Item.ID); err != nil {
+			return err
+		}
+	}
 	if err := send(ctx, j.Send, env); err != nil {
 		return err
 	}

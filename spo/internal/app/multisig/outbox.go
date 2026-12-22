@@ -194,7 +194,20 @@ items:
 		if err != nil {
 			return len(done), err
 		}
-		switch err := tr.Sender().Send(ctx, to, it.Envelope); {
+		marked := removableType(party.Type(it.Type))
+		if marked {
+			if err := o.leave(context.WithoutCancel(ctx), it.ID); errors.Is(err, ErrNotDue) {
+				continue // taken out since the list was read
+			} else if err != nil {
+				first = errors.Join(first, err)
+				break items // what was sent before is still recorded
+			}
+		}
+		err = tr.Sender().Send(ctx, to, it.Envelope)
+		if marked && (errors.Is(err, ports.ErrIdentityRefused) || errors.Is(err, ports.ErrNoRoute) || errors.Is(err, ports.ErrRefusedByTransport)) {
+			first = errors.Join(first, o.stayed(ctx, it.ID))
+		}
+		switch {
 		case err == nil:
 			done[it.ID] = tr.Kind() == ports.ViaFile || it.Type != string(party.TypeSigningRequest)
 		case errors.Is(err, ports.ErrIdentityRefused):
@@ -224,7 +237,7 @@ items:
 			for i := range all {
 				if delivered, ok := done[all[i].ID]; ok {
 					all[i].Sent = true
-					all[i].Delivered = delivered
+					all[i].Delivered = delivered || all[i].WithdrawnAt != 0
 					all[i].Refused = nil
 					if tr.Kind() == ports.ViaFile {
 						all[i].WrittenAt = now.Unix()

@@ -611,9 +611,6 @@ to a holder, cannot be called back.`,
 				default:
 					fmt.Fprintln(w, "Withdrawn: it is not sent any more.")
 				}
-				if !res.Forgotten && !res.Item.MayHaveLeft() {
-					fmt.Fprintf(w, "If a session was sending it at this moment, %s has it all the same: spo outbox then says delivered.\n", name)
-				}
 				return nil
 			})
 		},
