@@ -73,6 +73,8 @@ var contextOf = map[string]ctx{
 
 	// ports
 	"internal/ports": portsBook, "internal/ports/labels": portsBook, "internal/ports/porttest": portsBook,
+	// the one audit log of what happens between parties: Collaboration, Mail and Peer link write it
+	"internal/ports/partylog": portsBook,
 	"internal/ports/peerport": peerLink, "internal/ports/peerport/peerporttest": peerLink,
 	"internal/ports/streamport": peerLink, "internal/ports/streamport/streamporttest": peerLink,
 	"internal/ports/stateport": wsState, "internal/ports/leaseport": wsState, "internal/ports/leaseport/leaseporttest": wsState,
@@ -135,7 +137,6 @@ var contextDebt = map[string]string{
 	"internal/app/poolops -> internal/domain/party": "D1",
 	"internal/app/txflow -> internal/domain/party":  "D1",
 	"internal/app/session -> internal/app/multisig": "D2: the session loop handles the types of multisig, not of mail",
-	"internal/app/peerlink -> internal/app/parties": "D3: the link's directory calls the registry's use cases",
 }
 
 // sharedPortsImport is what the one package internal/ports takes from the
@@ -217,6 +218,7 @@ func TestBoundedContexts(t *testing.T) {
 		{module + "/internal/domain/chain", []string{module + "/internal/domain/custody"}},
 		{module + "/internal/app/peerlink", []string{module + "/internal/app/mail"}},
 		{module + "/internal/app/mail", []string{module + "/internal/app/parties"}},
+		{module + "/internal/app/peerlink", []string{module + "/internal/app/parties"}},
 	} {
 		if v, _ := contextViolations([]pkg{bad}); len(v) != 1 {
 			t.Errorf("the rule does not bite on %v: %v", bad, v)

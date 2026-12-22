@@ -141,7 +141,7 @@ func TestAFullShareTakesFromWhoHasMost(t *testing.T) {
 }
 
 // ownKinds are the events that need the operator, or this device, to act. A new kind
-// goes here or among peerKinds of events.go: an event that a peer can cause and that is
+// goes here or among peerKinds of domain/party/events.go: an event that a peer can cause and that is
 // taken for the operator's own would again let that peer push history out.
 var ownKinds = strings.Fields(`
 	approval-dropped collection-complete collection-opened
