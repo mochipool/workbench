@@ -115,3 +115,42 @@ func TestReviewTheAddressOfARotationIsTheNewIdentitys(t *testing.T) {
 		t.Fatalf("the control: %+v", h)
 	}
 }
+
+// X2: whoever has the old key can put an announcement of his own in the place of the
+// genuine one. The groups the operator types do not match, and the genuine one cannot
+// come again: the operator is told what that means.
+//
+// spec: SPO-Xparty-SEC-861
+func TestReviewTwoAnnouncementsForTwoIdentities(t *testing.T) {
+	s := newScene(t, sceneOpt{})
+	r := newRogue(t, s, nil)
+	pending := func() multisig.PendingRotation {
+		t.Helper()
+		p, err := s.C.Node().RotationOf(ctx, "rogue")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	genuine, stmt := r.next(nil)
+	for range 2 { // sealed twice: still one identity
+		if h := r.send(party.RotationAnnouncement{Statement: stmt}); h.Refused {
+			t.Fatalf("%+v", h)
+		}
+	}
+	if p := pending(); p.Disputed || p.New.Fingerprint() != genuine {
+		t.Fatalf("%+v", p)
+	}
+	_, thiefs := r.next(nil)
+	for _, st := range [][]byte{thiefs, thiefs, stmt} {
+		if h := r.send(party.RotationAnnouncement{Statement: st}); h.Refused {
+			t.Fatalf("%+v", h)
+		}
+		if !pending().Disputed {
+			t.Error("nothing says that another identity was announced")
+		}
+	}
+	if _, err := s.C.Node().AcceptRotation(ctx, "rogue", party.RotationAcceptance{Confirmation: genuine.String()[:19]}); err != nil {
+		t.Errorf("the typed groups decide: %v", err)
+	}
+}
