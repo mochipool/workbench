@@ -8,6 +8,8 @@ import (
 	"slices"
 	"time"
 
+	appmail "github.com/mochipool/workbench/spo/internal/app/mail"
+	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -162,31 +164,17 @@ func (c Coordinator) withdrawRequest(w ports.NamedWriter, local ports.LocalIdent
 	if ss.LastRequest == "" {
 		return false, nil
 	}
-	sent, err := withdrawSlot(w, hexColl(id), slot, now)
+	sent, err := c.withdrawSlot(w, hexColl(id), slot, now)
 	if err != nil || !sent {
 		return false, err
 	}
-	return c.takeBack(w, local, OutItem{ID: ss.LastRequest, To: ss.To, Collection: hexColl(id), Slot: slot}, now)
+	return c.Outbox().TakeBack(w, local, OutItem{ID: ss.LastRequest, To: ss.To, Collection: hexColl(id), Slot: slot}, now)
 }
 
 // withdrawSlot ends what waits in the outbox for one slot of a collection. It says
 // whether something of it had left this device.
-func withdrawSlot(w ports.NamedWriter, collection string, slot int, now time.Time) (sent bool, err error) {
-	all, err := readOutbox(w)
-	if err != nil {
-		return false, err
-	}
-	for i := range all {
-		it := &all[i]
-		if it.Collection != collection || it.Slot != slot || it.Type == string(party.TypeCollectionClosed) {
-			continue
-		}
-		sent = sent || it.MayHaveLeft()
-		if !it.Delivered && !it.Expired {
-			it.WithdrawnAt, it.Delivered = now.Unix(), true
-		}
-	}
-	return sent, writeJSON(w, outboxRef, all)
+func (n Node) withdrawSlot(w ports.NamedWriter, collection string, slot int, now time.Time) (left bool, err error) {
+	return left, n.settle(w, func(b *mail.Outbox) { left = b.WithdrawSlot(collection, slot, now) })
 }
 
 // withdrawn applies the notice that one request is taken back.
@@ -200,7 +188,7 @@ func (s Signer) withdrawn(w ports.NamedWriter, o ports.OpenedEnvelope, m party.C
 	from, coll := hexFP(o.Sender().Fingerprint), hexColl(m.Collection)
 	q := st.byID(hexMsg(m.Request))
 	if q == nil || q.From != from || q.Collection != coll {
-		return &refusal{ErrNotAsked}
+		return appmail.Refused(ErrNotAsked)
 	}
 	if err := s.accept(w, o, now, "the request was withdrawn: the coordinator does not ask you for it any more"); err != nil {
 		return err
@@ -211,7 +199,7 @@ func (s Signer) withdrawn(w ports.NamedWriter, o ports.OpenedEnvelope, m party.C
 	if err := writeJSON(w, signerRef, st); err != nil {
 		return err
 	}
-	if _, err := withdrawSlot(w, coll, q.Slot, now); err != nil {
+	if _, err := s.withdrawSlot(w, coll, q.Slot, now); err != nil {
 		return err
 	}
 	ev := eventOf(now, "request-withdrawn", coll, q.Slot, [32]byte{})

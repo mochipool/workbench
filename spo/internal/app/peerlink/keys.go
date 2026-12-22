@@ -82,3 +82,30 @@ func (uc EnsureLinkKeys) Run(ctx context.Context, req LinkKeysRequest) error {
 		return nil
 	})
 }
+
+// StoreLinkAddress keeps the address that was chosen for this device, which its peers
+// put in their settings. An address is chosen over the network, so before the
+// transaction.
+type StoreLinkAddress struct{ Store ports.NamedStore }
+
+// Run stores the address, and with renew also psk, the new pre-shared key that it
+// names: the two change together. Without renew an address that another device of the
+// workspace stored in the meantime stays, because an invitation may name it already;
+// stored is then false.
+//
+// spec: SPO-Xpeerlink-INV-820
+func (uc StoreLinkAddress) Run(ctx context.Context, addr, psk *ports.Secret, renew bool) (stored bool, err error) {
+	err = uc.Store.Update(ctx, func(w ports.NamedWriter) error {
+		stored = false
+		if renew {
+			if err := w.PutSecret(peerport.OwnPSK, psk); err != nil {
+				return err
+			}
+		} else if have, err := w.Exists(peerport.OwnAddress); err != nil || have {
+			return err
+		}
+		stored = true
+		return w.PutSecret(peerport.OwnAddress, addr)
+	})
+	return stored && err == nil, err
+}

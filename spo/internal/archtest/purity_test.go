@@ -186,9 +186,7 @@ func TestUseCasesAskThePortForTheTime(t *testing.T) {
 // cliTransactions is how often a command of the CLI writes to the store itself
 // (debt D4). A command parses, asks, calls a use case and prints; a transaction
 // is a use case. The numbers may only go down.
-var cliTransactions = map[string]int{
-	"mail_box.go": 2, "party_link.go": 1,
-}
+var cliTransactions = map[string]int{}
 
 // storeWrites counts the calls x.Update(ctx, func(...) error {...}).
 func storeWrites(file *ast.File) (n int) {

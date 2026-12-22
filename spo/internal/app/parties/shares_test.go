@@ -141,7 +141,7 @@ func TestAFullShareTakesFromWhoHasMost(t *testing.T) {
 }
 
 // ownKinds are the events that need the operator, or this device, to act. A new kind
-// goes here or among peerKinds of events.go: an event that a peer can cause and that is
+// goes here or among peerKinds of domain/party/events.go: an event that a peer can cause and that is
 // taken for the operator's own would again let that peer push history out.
 var ownKinds = strings.Fields(`
 	approval-dropped collection-complete collection-opened
@@ -163,9 +163,9 @@ func TestEveryKindOfEventIsClassified(t *testing.T) {
 		}
 		known[k] = true
 	}
-	kinds := regexp.MustCompile(`eventOf\([^,]+, "([a-z-]+)"|\bEvent\{[^}]*Kind: "([a-z-]+)"|\bkind = "([a-z-]+)"|s\.refused\(ctx, local, "([a-z-]+)"|kind, detail = "([a-z-]+)"|kind := "([a-z-]+)"|\.Kind(?:, [^=]+)? = "([a-z-]+)"`)
+	kinds := regexp.MustCompile(`eventOf\([^,]+, "([a-z-]+)"|\bEvent\{[^}]*Kind: "([a-z-]+)"|\bkind = "([a-z-]+)"|s\.refused\(ctx, local, "([a-z-]+)"|kind, detail = "([a-z-]+)"|kind := "([a-z-]+)"|b\.event\(now, "([a-z-]+)"|\.Kind(?:, [^=]+)? = "([a-z-]+)"`)
 	found := 0
-	for _, dir := range []string{"../parties", "../multisig", "../peerlink", "../../adapters/cli"} {
+	for _, dir := range []string{"../parties", "../multisig", "../mail", "../holding", "../freshproof", "../idrotation", "../peerlink", "../../domain/mail", "../../adapters/cli"} {
 		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
 		for _, f := range files {
 			if strings.HasSuffix(f, "_test.go") {

@@ -160,3 +160,59 @@ func TestConfirmationsShowWhatTheRegistrySaysOfATokenAsItsClaim(t *testing.T) {
 	}
 	mustHave(t, out, "Tokens in this transaction", "mint     9 ", "amounts are raw units", "no working token-registry server")
 }
+
+// spec: SPO-Xtokens-OUT-504
+// The review of a peer's request, and the question of its approval, show what
+// the registry says of the tokens beside their raw units.
+func TestPeerReviewShowsWhatTheRegistrySaysOfAToken(t *testing.T) {
+	// a signed entry, made in a workspace of its own
+	srv := newRegistryServer(t)
+	w := copyWorkspace(t)
+	step := func(args ...string) string {
+		t.Helper()
+		out, err := withPass(t, w, testPass, args...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		return out
+	}
+	step("policy", "new", "p")
+	step("asset", "meta", "generate", "p.tok")
+	out := step("asset", "meta", "generate", "p.tok", "--set", "metaName=Coin", "--set", "metaDescription=A token",
+		"--set", "metaTicker=COIN", "--set", "metaDecimals=3")
+	m := regexp.MustCompile(`subject\s+([0-9a-f]{58,})`).FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no subject:\n%s", out)
+	}
+	subject := m[1]
+	entry, found := storeFile(t, w, ports.NamedRef{Name: subject, Kind: ports.TokenRegistration})
+	if !found {
+		t.Fatal("no entry")
+	}
+	srv.set(subject, entry)
+
+	k := standIns(t)
+	k.registry = strings.TrimPrefix(srv.URL, "http://")
+	k.assets = `{"policy_id":"` + subject[:56] + `","asset_name":"` + subject[56:] + `","quantity":"5000"}`
+	ps := newPeers(t, privateDERP(t), "alice", "bob")
+	alice, bob := ps[0], ps[1]
+	coSign(t, k, alice, bob)
+	toml := filepath.Join(bob.dir, "spo.toml")
+	b, err := os.ReadFile(toml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toml, append(b, []byte("\n[registry]\nurl = \""+srv.URL+"/metadata\"\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	as, bs := alice.start("session"), bob.start("session")
+	bs.waitFor(t, "is pending. Read it with: spo party review")
+	id := reviewIDRE.FindStringSubmatch(bob.do("inbox"))[1]
+	want := []string{"Tokens in this transaction", "5000 " + subject[:56] + "." + subject[56:], `says the registry: 5.000 "COIN" (3 decimals)`, "is the unverified claim of " + k.registry}
+	mustHave(t, bob.do(bob.g("party", "review", id)...), want...)
+	approve := bob.answer([]string{"y"}, bob.g("party", "approve", id)...)
+	mustHave(t, approve, append(want, "Signed.")...)
+	as.waitFor(t, "The collection is complete")
+	bs.stop(t)
+	as.stop(t)
+}

@@ -9,12 +9,14 @@ import (
 	"strings"
 	"time"
 
+	appmail "github.com/mochipool/workbench/spo/internal/app/mail"
 	"github.com/mochipool/workbench/spo/internal/app/signings"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
@@ -471,7 +473,7 @@ func (c Coordinator) authorise(r ports.NamedReader, st coordState, ps []party.Pa
 			return err
 		}
 	case party.RotationAnnouncement:
-		return c.authoriseRotation(c.Clock.Now(), sender, m)
+		return c.rotation().Authorise(c.Clock.Now(), sender, m)
 	case party.ProofChallenge, party.ProofAnswer, party.Note, party.WalletBinding, party.WalletRevoke,
 		party.DeviceRevoke, party.ProofRenewal,
 		party.HoldTerms, party.HoldAnswer, party.HoldReceipt:
@@ -527,13 +529,6 @@ func (c Coordinator) lateSigner(r ports.NamedReader, st coordState, cid party.Co
 	l, err := c.loadCollection(r, c.TxIDs, cs.Ref)
 	return errors.Is(err, ErrNoCollection) || (err == nil && collectionID(cs.Ref, l.coll) != cid)
 }
-
-// refusal is a refusal found inside a transaction: it rolls the transaction
-// back and is recorded afterwards.
-type refusal struct{ err error }
-
-func (r *refusal) Error() string { return r.err.Error() }
-func (r *refusal) Unwrap() error { return r.err }
 
 // Handle takes one envelope that arrived by file or over a network and runs
 // the whole of SPO-Xparty-PRE-002 (decrypt, version, sender, signature,
@@ -650,11 +645,11 @@ func (c Coordinator) Handle(ctx context.Context, rcv ports.Received) (Handled, e
 		}
 		return err
 	})
-	var rf *refusal
+	var rf *appmail.Refusal
 	if errors.As(err, &rf) {
 		// The refusal was found while applying the effect: nothing of the
 		// effect was kept; the reason is recorded on its own.
-		return c.refuse(ctx, o, rf.err, now)
+		return c.refuse(ctx, o, rf.Err, now)
 	}
 	if err != nil {
 		return Handled{}, err
@@ -692,9 +687,9 @@ func (c Coordinator) onLate(ctx context.Context, o ports.OpenedEnvelope, body pa
 		ev.Peer, ev.Reason, ev.Detail = o.Sender().Fingerprint.String(), h.Reason, string(o.Type())
 		return appendEvent(w, ev)
 	})
-	var rf *refusal
+	var rf *appmail.Refusal
 	if errors.As(err, &rf) {
-		return c.refuse(ctx, o, rf.err, now)
+		return c.refuse(ctx, o, rf.Err, now)
 	}
 	return h, err
 }
@@ -706,10 +701,10 @@ func (c Coordinator) onHello(w ports.NamedWriter, o ports.OpenedEnvelope, now ti
 	// is filled or it expires (SPO-Xparty-INV-017, INV-021). The Hello's id is
 	// kept until its expiry, at most five minutes.
 	if err := c.Replay.Record(w, o.Sender().Fingerprint, o.ID(), o.Expires(), now); err != nil {
-		return Handled{}, &refusal{err}
+		return Handled{}, appmail.Refused(err)
 	}
 	from := o.Sender().Fingerprint
-	if err := rearm(w, &from); err != nil {
+	if err := c.settle(w, func(b *mail.Outbox) { b.RearmRequests(&from) }); err != nil {
 		return Handled{}, err
 	}
 	ev := eventOf(now, "hello", "", 0, [32]byte{})
@@ -724,11 +719,11 @@ func (c Coordinator) onRefusal(w ports.NamedWriter, o ports.OpenedEnvelope, m pa
 	}
 	cs := st.find(m.Collection)
 	if cs == nil {
-		return Handled{}, &refusal{ErrNoCollection}
+		return Handled{}, appmail.Refused(ErrNoCollection)
 	}
 	ss := cs.Slots[int(m.Slot)]
 	if ss.LastRequest != hexMsg(m.Request) {
-		return Handled{}, &refusal{party.ErrStaleRequest}
+		return Handled{}, appmail.Refused(party.ErrStaleRequest)
 	}
 	if m.Reason == party.NoticeNotChecked {
 		return c.onNotChecked(w, o, m, st, cs, now)
@@ -739,7 +734,7 @@ func (c Coordinator) onRefusal(w ports.NamedWriter, o ports.OpenedEnvelope, m pa
 	if err := writeJSON(w, coordRef, st); err != nil {
 		return Handled{}, err
 	}
-	if err := settleRequest(w, ss.LastRequest, m.Reason.String(), now); err != nil { // the answer arrived: stop re-sending the request
+	if err := c.settle(w, func(b *mail.Outbox) { b.Answered(ss.LastRequest, m.Reason.String(), now) }); err != nil { // the answer arrived: stop re-sending the request
 		return Handled{}, err
 	}
 	if err := c.accept(w, o, now, "refused: "+m.Reason.String()); err != nil {
@@ -764,7 +759,7 @@ func (c Coordinator) onNotChecked(w ports.NamedWriter, o ports.OpenedEnvelope, m
 		if err := writeJSON(w, coordRef, st); err != nil {
 			return Handled{}, err
 		}
-		if err := noteUnchecked(w, ss.LastRequest, now); err != nil {
+		if err := c.settle(w, func(b *mail.Outbox) { b.Unchecked(ss.LastRequest, now) }); err != nil {
 			return Handled{}, err
 		}
 	}
@@ -787,17 +782,17 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m p
 	}
 	cs := st.find(m.Collection)
 	if cs == nil {
-		return h, &refusal{ErrNoCollection}
+		return h, appmail.Refused(ErrNoCollection)
 	}
 	l, err := c.loadCollection(w, c.TxIDs, cs.Ref)
 	if err != nil {
-		return h, &refusal{err}
+		return h, appmail.Refused(err)
 	}
 	if collectionID(cs.Ref, l.coll) != m.Collection {
-		return h, &refusal{fmt.Errorf("%w: it was replaced by another", ErrNoCollection)}
+		return h, appmail.Refused(fmt.Errorf("%w: it was replaced by another", ErrNoCollection))
 	}
 	if int(m.Slot) >= len(l.coll.Slots) {
-		return h, &refusal{party.ErrWrongSlot}
+		return h, appmail.Refused(party.ErrWrongSlot)
 	}
 	slot := l.coll.Slots[m.Slot]
 	_, ps, err := c.loadParties(w)
@@ -812,11 +807,11 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m p
 	}
 	vkey, sig, err := party.DecodeWitness(m.Witness)
 	if err != nil {
-		return h, &refusal{err}
+		return h, appmail.Refused(err)
 	}
 	ss := cs.Slots[int(m.Slot)]
 	if ss.LastRequest == "" {
-		return h, &refusal{party.ErrStaleRequest} // no request was sent for the slot
+		return h, appmail.Refused(party.ErrStaleRequest) // no request was sent for the slot
 	}
 	last, err := msgOfHex(ss.LastRequest)
 	if err != nil {
@@ -844,7 +839,7 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m p
 		h.Effect = "acknowledged"
 		return h, appendEvent(w, ev)
 	case err != nil:
-		return h, &refusal{err}
+		return h, appmail.Refused(err)
 	}
 	if err := c.accept(w, o, now, "the signature is in place"); err != nil {
 		return h, err
@@ -855,7 +850,7 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m p
 	// Unauthenticated, as an imported 05c file is (IF-007).
 	next, err := l.coll.Fill(pool.Fill{Slot: slot.Name, Witness: txbuild.Witness{VKey: vkey, Signature: sig}, ExpectVersion: l.coll.Version}, slotNow)
 	if err != nil {
-		return h, &refusal{err}
+		return h, appmail.Refused(err)
 	}
 	l.coll = next
 	if err := c.saveCollection(w, l); err != nil {
@@ -866,7 +861,7 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m p
 	if err := writeJSON(w, coordRef, st); err != nil {
 		return h, err
 	}
-	if err := settleRequest(w, ss.LastRequest, "", now); err != nil { // the answer arrived: stop re-sending the request
+	if err := c.settle(w, func(b *mail.Outbox) { b.Answered(ss.LastRequest, "", now) }); err != nil { // the answer arrived: stop re-sending the request
 		return h, err
 	}
 	h.Effect = "filled"
@@ -987,7 +982,7 @@ func (c Coordinator) Close(ctx context.Context, ref CollectionRef, outcome party
 			cs.Closed = string(outcome)
 			// A closed collection asks for nothing more: its requests are not
 			// sent again when the signer connects.
-			if err := settleCollection(w, cs.ID, now); err != nil {
+			if err := c.settle(w, func(b *mail.Outbox) { b.CloseCollection(cs.ID, now) }); err != nil {
 				return err
 			}
 			ev := eventOf(now, "collection-"+string(outcome), cs.ID, 0, [32]byte{})
@@ -1174,7 +1169,7 @@ func (c Coordinator) OnRevoke(w ports.NamedWriter, revoked party.Party) error {
 			}
 		}
 	}
-	_, err = dropTo(w, revoked.Fingerprint)
+	_, err = c.dropTo(w, revoked.Fingerprint)
 	return err
 }
 

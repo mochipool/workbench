@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mochipool/workbench/spo/internal/app/multisig"
+	appmail "github.com/mochipool/workbench/spo/internal/app/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 )
 
@@ -90,7 +90,7 @@ func (q *quotas) took(p party.Fingerprint, idle bool, now time.Time) {
 }
 
 // idle reports an envelope after which the operator has nothing more than before.
-func idle(h multisig.Handled) bool {
+func idle(h appmail.Handled) bool {
 	switch h.Effect {
 	case "proof-known", "proof-revoke-noted", "proof-renewal-again", "duplicate", "late-response", "acknowledged", "response-resent", "hello", "hold-no-room":
 		return true
