@@ -71,10 +71,10 @@ func (e *Env) slotTime(ctx context.Context, slot uint64) time.Time {
 const shortValidity = 48 * time.Hour
 
 // warnValidity tells a coordinator who queues requests how long the peers have,
-// and warns when that is short.
+// and warns when that is short. again is how to start over.
 //
 // spec: SPO-Xparty-OUT-201
-func warnValidity(w io.Writer, pool string, slot uint64, at, now time.Time) {
+func warnValidity(w io.Writer, again string, slot uint64, at, now time.Time) {
 	fmt.Fprintf(w, "The transaction is valid until %s. The answers must be back, and you must have sent it, before then.\n", validText(slot, at, now))
 	if at.IsZero() || at.Sub(now) >= shortValidity {
 		return
@@ -83,5 +83,16 @@ func warnValidity(w io.Writer, pool string, slot uint64, at, now time.Time) {
 	if at.Sub(now) < 6*time.Hour {
 		mark = "!!"
 	}
-	fmt.Fprintf(w, "%s that is short for a person who may be asleep or away. Agree on a time, or start again with more of it: spo pool witness clear %s, then spo pool register %s PAYER --allow-pending --valid-for 7d (every signature is made anew).\n", mark, pool, pool)
+	fmt.Fprintf(w, "%s that is short for a person who may be asleep or away. Agree on a time, or %s (every signature is made anew).\n", mark, again)
+}
+
+// registerAgain is how a pool registration gets more time.
+func registerAgain(pool string) string {
+	return fmt.Sprintf("start again with more of it: spo pool witness clear %s, then spo pool register %s PAYER --allow-pending --valid-for 7d", pool, pool)
+}
+
+// collectAgain is the same for a transaction collected under a name, whose time
+// cannot be chosen.
+func collectAgain(name string) string {
+	return fmt.Sprintf("begin when everybody is there: spo tx witness clear %s, then the command that made the transaction", name)
 }

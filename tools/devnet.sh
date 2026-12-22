@@ -21,6 +21,8 @@
 # DEVNET_IMAGE      node, cardano-cli and Ogmios in one image (Docker Hub, by the
 #                   authors of Ogmios). The default is pinned by digest.
 # DEVNET_NODE_IMAGE, DEVNET_OGMIOS_IMAGE  another image for one of the two
+# DEVNET_NAME       prefix of the containers and their network (default spo-devnet): a
+#                   second network needs another one, and another port
 # DEVNET_PORT       loopback port of Ogmios (default 41337)
 # DEVNET_SLOT       slot length in seconds (default 1, as the public networks; an offline
 #                   computer of `spo` reckons only with whole seconds)
@@ -46,14 +48,15 @@ epoch=${DEVNET_EPOCH:-90}
 cpus=${DEVNET_CPUS:-0.75}
 magic=2
 k=${DEVNET_K:-10}
-net=spo-devnet-net
+name=${DEVNET_NAME:-spo-devnet}
+net=$name-net
 
 die() { echo "devnet: $*" >&2; exit 2; }
 say() { echo "devnet: $*" >&2; }
 
 cmd=${1:-}
 state=${2:-}
-case $cmd in up | down | env | partition | heal | cli | tip) ;; *) sed -n '2,40s/^# \{0,1\}//p' "$0" >&2; exit 2 ;; esac
+case $cmd in up | down | env | partition | heal | cli | tip) ;; *) sed -n '2,42s/^# \{0,1\}//p' "$0" >&2; exit 2 ;; esac
 [ -n "$state" ] || die "name the state directory"
 shift 2
 command -v docker >/dev/null || die "docker is not installed"
@@ -63,7 +66,7 @@ inside() { # a command in the node image, with the state at /state
 }
 
 stop() {
-  docker rm -f spo-devnet-ogmios spo-devnet-node1 spo-devnet-node2 >/dev/null 2>&1 || true
+  docker rm -f "$name-ogmios" "$name-node1" "$name-node2" >/dev/null 2>&1 || true
 }
 
 empty_state() { find "$state" -mindepth 1 -delete; }
@@ -84,7 +87,7 @@ state=$(CDPATH='' cd -- "$state" && pwd)
 
 running() { [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; }
 
-cli() { docker exec -e CARDANO_NODE_SOCKET_PATH=/state/node1.sock -e CARDANO_NODE_NETWORK_ID=$magic -w /state spo-devnet-node1 cardano-cli "$@"; }
+cli() { docker exec -e CARDANO_NODE_SOCKET_PATH=/state/node1.sock -e CARDANO_NODE_NETWORK_ID=$magic -w /state "$name-node1" cardano-cli "$@"; }
 
 print_env() {
   cat <<EOF
@@ -146,7 +149,7 @@ genesis() {
       /config/cardano-node/config.json >../config.json"
   for i in 1 2; do
     cat >"$state/topology$i.json" <<EOF
-{"localRoots":[{"accessPoints":[{"address":"spo-devnet-node$((3 - i))","port":3001}],"advertise":false,"trustable":true,"valency":1}],
+{"localRoots":[{"accessPoints":[{"address":"$name-node$((3 - i))","port":3001}],"advertise":false,"trustable":true,"valency":1}],
  "publicRoots":[],"useLedgerAfterSlot":-1,"bootstrapPeers":null}
 EOF
   done
@@ -154,10 +157,10 @@ EOF
 }
 
 start_node() {
-  local n=$1 name=spo-devnet-node$1 pool=/state/genesis/pools-keys/pool$1
-  running "$name" && return
-  docker rm -f "$name" >/dev/null 2>&1 || true
-  docker run -d --name "$name" --no-healthcheck --log-opt max-size=5m --network "$net" --cpus "$cpus" --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$state:/state" -w /state \
+  local n=$1 box=$name-node$1 pool=/state/genesis/pools-keys/pool$1
+  running "$box" && return
+  docker rm -f "$box" >/dev/null 2>&1 || true
+  docker run -d --name "$box" --no-healthcheck --log-opt max-size=5m --network "$net" --cpus "$cpus" --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$state:/state" -w /state \
     --entrypoint cardano-node "$node_image" run --config config.json --topology "topology$n.json" \
     --database-path "/state/db$n" --socket-path "/state/node$n.sock" --host-addr 0.0.0.0 --port 3001 \
     --shelley-kes-key "$pool/kes.skey" --shelley-vrf-key "$pool/vrf.skey" --shelley-operational-certificate "$pool/opcert.cert" \
@@ -165,9 +168,9 @@ start_node() {
 }
 
 start_ogmios() {
-  running spo-devnet-ogmios && return
-  docker rm -f spo-devnet-ogmios >/dev/null 2>&1 || true
-  docker run -d --name spo-devnet-ogmios --log-opt max-size=5m --network "$net" --cpus "$cpus" --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$state:/state" -w /state \
+  running "$name-ogmios" && return
+  docker rm -f "$name-ogmios" >/dev/null 2>&1 || true
+  docker run -d --name "$name-ogmios" --log-opt max-size=5m --network "$net" --cpus "$cpus" --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$state:/state" -w /state \
     -p "127.0.0.1:$(cat "$state/port"):1337" --entrypoint ogmios "$ogmios_image" \
     --node-socket /state/node1.sock --node-config config.json --host 0.0.0.0 --port 1337 --log-level Warning >/dev/null
 }
@@ -182,7 +185,21 @@ grows() { # node 1 makes blocks, or takes those of node 2
       [ -n "$first" ] || first=$b
       [ "$b" -lt 2 ] || [ "$b" -le "$first" ] || return 0
     fi
-    running spo-devnet-node1 || { docker logs --tail 20 spo-devnet-node1 >&2; die "node 1 stopped"; }
+    running "$name-node1" || { docker logs --tail 20 "$name-node1" >&2; die "node 1 stopped"; }
+    sleep 1
+  done
+  return 1
+}
+
+tip_of() { cli query tip --socket-path "/state/$1" 2>/dev/null | sed -n 's/.*"hash": "\([0-9a-f]*\)".*/\1/p'; }
+
+agree() { # the producers have found each other: until then each makes a chain of
+  # its own, and a transaction in a block of the shorter one is lost
+  local same=0 a
+  for _ in $(seq 1 60); do
+    a=$(tip_of node1.sock) || a=
+    if [ -n "$a" ] && [ "$a" = "$(tip_of node2.sock)" ]; then same=$((same + 1)); else same=0; fi
+    [ "$same" -lt 5 ] || return 0
     sleep 1
   done
   return 1
@@ -214,22 +231,23 @@ up)
     start_nodes
     old=
   fi
-  [ -n "$old" ] || grows 90 || { docker logs --tail 20 spo-devnet-node1 >&2; die "no block was made"; }
+  [ -n "$old" ] || grows 90 || { docker logs --tail 20 "$name-node1" >&2; die "no block was made"; }
+  agree || die "the two producers do not follow one chain"
   start_ogmios
   for _ in $(seq 1 60); do
     curl -fsS --noproxy '*' -o /dev/null "http://127.0.0.1:$(cat "$state/port")/health" 2>/dev/null && { print_env; exit 0; }
-    running spo-devnet-ogmios || break
+    running "$name-ogmios" || break
     sleep 1
   done
-  docker logs --tail 20 spo-devnet-ogmios >&2
+  docker logs --tail 20 "$name-ogmios" >&2
   die "Ogmios does not answer"
   ;;
 env)
   [ -e "$state/genesis.done" ] || die "$state holds no devnet: tools/devnet.sh up $state"
   print_env
   ;;
-partition) docker network disconnect "$net" spo-devnet-node2 ;;
-heal) docker network connect "$net" spo-devnet-node2 ;;
+partition) docker network disconnect "$net" "$name-node2" ;;
+heal) docker network connect "$net" "$name-node2" ;;
 cli) cli "$@" ;;
 tip) docker run --rm --network none --user "$(id -u):$(id -g)" -v "$state:/state" --entrypoint cardano-cli "$node_image" query tip --testnet-magic $magic --socket-path "/state/${1:-node1.sock}" ;;
 esac

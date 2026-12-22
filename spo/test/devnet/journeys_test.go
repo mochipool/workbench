@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -138,6 +139,32 @@ func putFile(t *testing.T, path, text string) {
 	}
 }
 
+// Rewards, from delegating to a pool of the genesis, which makes blocks: they are
+// paid four epochs later.
+func TestJourneyRewards(t *testing.T) {
+	bob := newOperator(t, "bob", "node")
+	bpay, stake := bob.wallet("bpay")
+	faucet(t, "node").send("wallet", "send", "faucet", bpay, "1000000000000")
+	bob.send("stake", "register", "bpay", "bpay")
+	pools, _ := genesisPools(t)
+	bob.send("stake", "delegate", "bpay", pools[0].Bech32(), "--single-source")
+	// a withdrawal needs a vote delegation since Plomin (protocol version 10)
+	bob.send("stake", "vote-delegate", "bpay", "always-abstain")
+	until(t, "rewards", 12*time.Minute, func() bool { a, _ := rewards(t, stake); return a.Withdrawable > 0 })
+	before := balance(t, bpay)
+	bob.send("wallet", "claim-rewards", "bpay", "bpay")
+	if after := balance(t, bpay); after <= before {
+		t.Errorf("claiming made %d of %d", after, before)
+	}
+	if a, ok := rewards(t, stake); !ok || a.Withdrawable != 0 {
+		t.Errorf("after the claim: %+v", a)
+	}
+	bob.send("stake", "deregister", "bpay", "bpay", "--single-source")
+	if _, ok := rewards(t, stake); ok {
+		t.Error("the account is still registered")
+	}
+}
+
 // A pool from its keys to its retirement. The cold key is on a computer without a
 // network, one of the two owners is another person: both sign by file.
 func TestJourneyPool(t *testing.T) {
@@ -243,6 +270,21 @@ func TestJourneyPool(t *testing.T) {
 	cold.do("pool", "kes", "generate", "quartz")
 	cold.do(cold.g("pool", "opcert", "issue", "quartz")...)
 
+	// the pool votes: cold key by file
+	coldSigns := func(name string) string {
+		t.Helper()
+		alice.do("tx", "witness", "export", name, "quartz.node", at(name))
+		shown := cold.answer([]string{"y"}, cold.g("tx", "witness", "sign", at(name), "--key", "quartz.node")...)
+		alice.do(alice.g("tx", "witness", "import", name, at(name))...)
+		alice.sent(alice.answer([]string{"y"}, alice.g("tx", "witness", "send", name, "--wait")...))
+		return shown
+	}
+	anchor := alice.anchors()
+	noConf := actionRE.FindString(alice.answer([]string{"y"}, alice.g("action", "submit", "apay", alice.action(anchor, "no-confidence"), "--wait")...))
+	alice.answer([]string{"y"}, alice.g("vote", "submit", "apay", alice.vote(anchor, "quartz", noConf, "no"), "--collect", "ballot")...)
+	coldSigns("ballot")
+	voted(t, noConf, governance.RolePool, id, governance.No)
+
 	// an update: another pledge, no second deposit; the new pledge is the pool's one
 	// epoch later
 	alice.do("pool", "descriptor", "set", "quartz", "poolPledge=150000000")
@@ -253,24 +295,10 @@ func TestJourneyPool(t *testing.T) {
 	}
 	until(t, "the update is in force", 3*time.Minute, func() bool { p, _ := state().Pledge.Get(); return p == 150_000_000 })
 
-	// rewards: from delegating to a pool of the genesis, which makes blocks
-	bob.send("stake", "delegate", "bpay", pools[0].Bech32(), "--single-source")
-	// a withdrawal needs a vote delegation since Plomin (protocol version 10)
-	bob.send("stake", "vote-delegate", "bpay", "always-abstain")
-	until(t, "rewards", 12*time.Minute, func() bool { a, _ := rewards(t, bstake); return a.Withdrawable > 0 })
-	before = balance(t, bpay)
-	bob.send("wallet", "claim-rewards", "bpay", bpay)
-	if after := balance(t, bpay); after <= before {
-		t.Errorf("claiming made %d of %d", after, before)
-	}
-
 	// the retirement: cold key by file
 	alice.do(alice.g("pool", "retire-cert", "quartz")...)
 	alice.answer([]string{"y"}, alice.g("pool", "retire", "quartz", "apay", "--collect", "goodbye")...)
-	alice.do("tx", "witness", "export", "goodbye", "quartz.node", at("retire"))
-	mustHave(t, cold.answer([]string{"y"}, cold.g("tx", "witness", "sign", at("retire"), "--key", "quartz.node")...), "RETIRE")
-	alice.do(alice.g("tx", "witness", "import", "goodbye", at("retire"))...)
-	alice.answer([]string{"y"}, alice.g("tx", "witness", "send", "goodbye")...)
+	mustHave(t, coldSigns("goodbye"), "RETIRE")
 	alice.do(alice.g("pool", "status", "quartz")...)
 	was, _ := rewards(t, astake)
 	until(t, "the pool is retired", 4*time.Minute, func() bool {
@@ -286,22 +314,79 @@ func TestJourneyPool(t *testing.T) {
 
 	// and the accounts are given back
 	alice.send("stake", "vote-delegate", "apay", "always-abstain")
-	alice.send("wallet", "claim-rewards", "apay", apay)
+	alice.send("wallet", "claim-rewards", "apay", "apay")
 	alice.send("stake", "deregister", "apay", "apay")
 	if _, ok := rewards(t, astake); ok {
 		t.Error("the account is still registered")
 	}
 }
 
+// anchors gives the operator an IPFS gateway of this machine with a document for
+// every action and vote, and returns the flags that name it.
+func (o *operator) anchors() []string {
+	o.t.Helper()
+	url, doc := web(o.t)
+	doc.Store(`{"body":{"title":"devnet"}}`)
+	o.config("ipfs", `gateway = "`+strings.TrimSuffix(url, "p.json")+`ipfs/"`)
+	return []string{"--anchor-url", "ipfs://bafkreiabc", "--anchor-unverified"}
+}
+
+// action makes an action file paid by apay and returns its name.
+func (o *operator) action(anchor []string, kind string, more ...string) string {
+	o.t.Helper()
+	return o.stored(`\S+\.action`, append(append([]string{"action", "create", kind, "apay"}, anchor...), more...))
+}
+
+func (o *operator) vote(anchor []string, voter, action, decision string) string {
+	o.t.Helper()
+	return o.stored(`\S+\.vote`, append([]string{"vote", "create", voter, action, decision}, anchor...))
+}
+
+func (o *operator) stored(pattern string, args []string) string {
+	o.t.Helper()
+	m := regexp.MustCompile(pattern).FindString(o.do(o.g(args...)...))
+	if m == "" {
+		o.t.Fatal("no file")
+	}
+	return filepath.Base(m)
+}
+
+// voted: the node holds the vote of a DRep or a pool, named by its bech32 id, as
+// soon as it is in a block.
+func voted(t *testing.T, action string, role governance.Role, by string, want governance.Decision) {
+	t.Helper()
+	as, err := theNode(t).GovActions(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, _ := as.Get()
+	for _, a := range all {
+		if a.ID.Hex() == action {
+			for v, d := range a.Votes {
+				id := chain.PoolID(v.Cred.Hash).Bech32()
+				if role == governance.RoleDRep {
+					id = chain.DRepCIP129(chain.DRepID{Script: v.Cred.Script, Hash: v.Cred.Hash})
+				}
+				if v.Role == role && id == by && d == want {
+					return
+				}
+			}
+			t.Errorf("the votes on %s: %+v", action, a.Votes)
+			return
+		}
+	}
+	t.Errorf("the node does not list %s: %+v", action, as)
+}
+
 var actionRE = regexp.MustCompile(`[0-9a-f]{64}#[0-9]+`)
 
-// Governance: a DRep, an information action and votes on it by the DRep and the
-// pool, and a withdrawal from the treasury, whose guardrails script runs.
+// Governance: a DRep, an information action and the vote of the DRep on it, and an
+// action to vote against. The pool's vote is in TestJourneyPool.
 func TestJourneyGovernance(t *testing.T) {
 	f := faucet(t, "node")
 	alice := newOperator(t, "alice", "node", "ogmios")
 	addr, stake := alice.wallet("apay")
-	f.send("wallet", "send", "faucet", addr, "500000000000")
+	f.send("wallet", "send", "faucet", addr, "300000000000")
 	alice.send("stake", "register", "apay", "apay")
 	alice.do("drep", "keys", "generate", "rep")
 	alice.send("drep", "register", "rep", "apay")
@@ -311,32 +396,36 @@ func TestJourneyGovernance(t *testing.T) {
 		t.Errorf("%+v", a)
 	}
 
-	// The document of the actions and votes, from a gateway of this machine.
-	url, doc := web(t)
-	doc.Store(`{"body":{"title":"devnet"}}`)
-	alice.config("ipfs", `gateway = "`+strings.TrimSuffix(url, "p.json")+`ipfs/"`)
-	anchor := []string{"--anchor-url", "ipfs://bafkreiabc", "--anchor-unverified"}
-	create := func(kind string, more ...string) string {
-		t.Helper()
-		out := alice.do(alice.g(append(append([]string{"action", "create", kind, "apay"}, anchor...), more...)...)...)
-		m := regexp.MustCompile(`\S+\.action`).FindString(out)
-		if m == "" {
-			t.Fatal("no action file")
-		}
-		return filepath.Base(m)
-	}
+	anchor := alice.anchors()
+	create := func(kind string, more ...string) string { t.Helper(); return alice.action(anchor, kind, more...) }
 	out := alice.answer([]string{"y"}, alice.g("action", "submit", "apay", create("info"), "--wait")...)
 	alice.sent(out)
 	info := actionRE.FindString(out)
 	if info == "" {
 		t.Fatal("no action id")
 	}
-	vote := func(args ...string) string {
-		out := alice.do(alice.g(append(append([]string{"vote", "create"}, args...), anchor...)...)...)
-		return filepath.Base(regexp.MustCompile(`\S+\.vote`).FindString(out))
-	}
-	alice.send("vote", "submit", "apay", vote("rep", info, "yes"))
+	alice.send("vote", "submit", "apay", alice.vote(anchor, "rep", info, "yes"))
 	alice.do(alice.g("vote", "tally", info)...)
+	acc, _ := rewards(t, stake)
+	rep, _ := acc.VoteDelegation.Get()
+	voted(t, info, governance.RoleDRep, rep, governance.Yes)
+	alice.send("action", "submit", "apay", create("no-confidence"))
+	alice.send("drep", "retire", "rep", "apay", "--single-source")
+}
+
+// Actions the constitution's guardrails script has to agree to: a withdrawal from
+// the treasury and a change of a parameter. The script is evaluated by Ogmios.
+func TestJourneyGuardrails(t *testing.T) {
+	if os.Getenv("SPO_TEST_GUARDRAILS") == "" {
+		t.Skip("SPO_TEST_GUARDRAILS is not set: it says that the network foresees 100000 slots (DEVNET_K=20000 tools/devnet.sh up DIR)")
+	}
+	f := faucet(t, "node")
+	alice := newOperator(t, "alice", "node", "ogmios")
+	addr, stake := alice.wallet("apay")
+	f.send("wallet", "send", "faucet", addr, "300000000000")
+	alice.send("stake", "register", "apay", "apay")
+	anchor := alice.anchors()
+	create := func(kind string, more ...string) string { t.Helper(); return alice.action(anchor, kind, more...) }
 
 	putFile(t, filepath.Join(alice.dir, "guard.plutus"), readFile(t, filepath.Join(private(t), "guardrails.plutus")))
 	guard := []string{"--guardrails-script", filepath.Join(alice.dir, "guard.plutus")}
@@ -344,16 +433,19 @@ func TestJourneyGovernance(t *testing.T) {
 	f.send("wallet", "send", "faucet", addr, "8000000")
 	alice.send(append([]string{"action", "submit", "apay", create("treasury-withdrawal", "--amount", "1000000", "--to", stake)}, guard...)...)
 	f.send("wallet", "send", "faucet", addr, "8000000")
-	alice.send(append([]string{"action", "submit", "apay", create("parameter-change", "--param", "key-deposit=3000000")}, guard...)...)
-	alice.send("action", "submit", "apay", create("no-confidence"))
+	alice.send(append([]string{"action", "submit", "apay", create("parameter-change", "--param", "key-reg-deposit-amt=3000000")}, guard...)...)
 	for name, r := range map[string]reader{"node": theNode(t), "ogmios": theOgmios(t)} {
 		got, err := r.GovActions(t.Context(), nil)
 		as, ok := got.Get()
-		if err != nil || !ok || len(as) < 4 {
+		kinds := map[governance.ActionKind]bool{}
+		for _, a := range as {
+			kinds[a.Kind] = true
+		}
+		// Ogmios lists them from the next epoch.
+		if err != nil || !ok || name == "node" && !(kinds[governance.TreasuryWithdrawals] && kinds[governance.ParameterChange]) {
 			t.Errorf("%s: %+v %v", name, got, err)
 		}
 	}
-	alice.send("drep", "retire", "rep", "apay", "--single-source")
 }
 
 func readFile(t *testing.T, path string) string {
@@ -407,34 +499,34 @@ func TestRollback(t *testing.T) {
 		}
 		// Heal when the other half is longer, and node 1 has not gone too far to
 		// come back (k is 10).
-		wins := false
 		until(t, "one half is longer", 5*time.Minute, func() bool {
 			here, there := tip("node1.sock"), tip("node2.sock")
-			wins = there > here
-			return wins || here > x.BlockHeight+6
+			return there > here || here > x.BlockHeight+6
 		})
 		script(t, "heal")
 		until(t, "the halves are one", 3*time.Minute, func() bool { a, b := tip("node1.sock"), tip("node2.sock"); return a == b && a > x.BlockHeight+1 })
-		if !wins && try < 4 {
-			t.Log("this half was longer: again")
+		// Which half won is cardano-cli's word, not that of what is tested: a block
+		// may have come between the look at the tips and the healing.
+		if len(cardanoCLI(t, "conway", "query", "utxo", "--output-json", "--tx-in", id.String()+"#0")) > 0 {
+			if try == 7 {
+				t.Skip("the half with the transaction won eight times")
+			}
+			t.Log("this half won: again")
 			continue
-		}
-		if !wins {
-			t.Skip("the half with the transaction won five times")
 		}
 		a, b = look(n), look(o)
 		x2, ok1 := a.Get()
 		y2, ok2 := b.Get()
 		t.Logf("before %+v\nafter, node   %+v %s\nafter, ogmios %+v %s", x, x2, a.Why(), y2, b.Why())
-		// The transaction came back to the mempool and is in another block, or not yet.
-		if ok1 && x2.State == chain.TxInBlock && x2.BlockHeight == x.BlockHeight && x2.Slot == x.Slot {
-			t.Errorf("the node still has it in the block that was rolled back: %+v", x2)
+		// A node does not put the transactions of a block that was rolled back into
+		// its mempool again: this one is gone, and neither says that it is there.
+		if ok1 || ok2 {
+			t.Errorf("a transaction that no block holds: node %+v, ogmios %+v", x2, y2)
 		}
-		if ok2 && y2.HaveBlockHeight && y2.Slot == x.Slot {
-			t.Errorf("Ogmios still has it in the block that was rolled back: %+v", y2)
-		}
-		st := located(t, id, 2)
-		until(t, "Ogmios has the same block", time.Minute, func() bool { v, _ := look(o).Get(); return v.BlockHeight == st.BlockHeight })
+		// Its input is unspent, which proves it, where the inputs are known; and the
+		// payment can be made again.
+		again := f.send("wallet", "send", "faucet", addr, "3000000")[0]
+		located(t, again, 2)
 		return
 	}
 }

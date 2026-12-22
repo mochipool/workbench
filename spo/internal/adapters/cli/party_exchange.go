@@ -115,7 +115,7 @@ already has one outstanding; the old request's answer is then refused as stale.`
 				}
 				fmt.Fprintf(w, "%d request(s) written to %s.\n", requested, d.outbox)
 				if requested > 0 {
-					warnValidity(w, name, coll.TTL, r.env.slotTime(ctx, coll.TTL), r.env.Clock.Now())
+					warnValidity(w, registerAgain(name), coll.TTL, r.env.slotTime(ctx, coll.TTL), r.env.Clock.Now())
 					fmt.Fprintln(w, "Carry them to the signers (a stick, not a synced folder); each imports its file with: spo inbox import FILE")
 				}
 				if refused > 0 {
@@ -188,7 +188,7 @@ mode.`,
 				}
 				fmt.Fprintf(a.d.Out, "%d request(s) sealed into the outbox. They go when the signer and this device are both in a session: spo session (or spo serve). See them with: spo outbox\n", queued)
 				if queued > 0 {
-					warnValidity(a.d.Out, name, coll.TTL, r.env.slotTime(ctx, coll.TTL), r.env.Clock.Now())
+					warnValidity(a.d.Out, registerAgain(name), coll.TTL, r.env.slotTime(ctx, coll.TTL), r.env.Clock.Now())
 				}
 				if refused > 0 {
 					return fmt.Errorf("%d slot(s) were not requested", refused)

@@ -25,7 +25,7 @@ func TestQueueWarnsWhenTheTimeIsShort(t *testing.T) {
 	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
 	say := func(left time.Duration) string {
 		var b strings.Builder
-		warnValidity(&b, "quartz", 77, now.Add(left), now)
+		warnValidity(&b, registerAgain("quartz"), 77, now.Add(left), now)
 		return b.String()
 	}
 	if s := say(5 * 24 * time.Hour); !strings.Contains(s, "slot 77, 2026-12-27 10:00 UTC (5 days left)") || strings.Contains(s, "short") {
@@ -37,8 +37,14 @@ func TestQueueWarnsWhenTheTimeIsShort(t *testing.T) {
 	if s := say(3 * time.Hour); !strings.Contains(s, "!! that is short") {
 		t.Errorf("%s", s)
 	}
+	// A vote collected under a name is not made again by registering a pool.
+	var c strings.Builder
+	warnValidity(&c, collectAgain("ballot"), 77, now.Add(27*time.Hour), now)
+	if !strings.Contains(c.String(), "spo tx witness clear ballot") || strings.Contains(c.String(), "register") {
+		t.Errorf("%s", c.String())
+	}
 	var b strings.Builder
-	warnValidity(&b, "quartz", 77, time.Time{}, now)
+	warnValidity(&b, registerAgain("quartz"), 77, time.Time{}, now)
 	if !strings.Contains(b.String(), "its time is not known here") {
 		t.Errorf("%s", b.String())
 	}
