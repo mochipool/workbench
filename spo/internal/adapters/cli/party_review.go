@@ -596,7 +596,7 @@ func (a *app) partyApproveCommand() *cobra.Command {
 	var f signerFlags
 	var yes bool
 	cmd := &cobra.Command{
-		Use:   "approve ID",
+		Use:   "approve [ID]...",
 		Short: "Review a signing request again, answer yes or no, and sign it",
 		Long: `Show the review of the request again, then ask: sign it? The default is No. No
 flag answers that question (there is no --yes), and without a terminal the
@@ -607,19 +607,29 @@ and only then does the key sign. If anything the review depended on changed
 since you read it (the coordinator was revoked, its scope narrowed, your own
 UTxOs changed) nothing is signed and you are told to review it again.
 
+With several IDs, or with none for every request that waits, they are shown one
+after the other, each with its own review, its own question and its own
+passphrase, but the workspace is opened once. A request that cannot be reviewed
+is named and passed over. A question that is not answered, or a wrong
+passphrase, ends the command: what was signed before stays signed.
+
 The response is queued: carry it with spo outbox export DIR (file) or
 it goes out in a session (spo session, spo serve).`,
-		Args: cobra.ExactArgs(1),
+		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if yes {
 				return errors.New(approveYesWhy)
 			}
 			return a.party(cmd, &f.chain, signerNeeds, func(ctx context.Context, r *partyRun) error {
-				sg, id, err := r.signerFor(ctx, &f, args[0])
+				sg, ids, err := r.toApprove(ctx, &f, args)
 				if err != nil {
 					return err
 				}
-				return a.reviewAndApprove(ctx, r, sg, id, args[0], f.full)
+				if len(ids) == 0 {
+					fmt.Fprintln(a.d.Out, "No request is waiting for you.")
+					return nil
+				}
+				return a.approveEach(ctx, r, sg, ids, f.full)
 			})
 		},
 	}
@@ -629,6 +639,71 @@ it goes out in a session (spo session, spo serve).`,
 	f.addFull(cmd)
 	return cmd
 }
+
+// toApprove is the requests the operator named, each once, or every pending one
+// when none is named. An ID that names nothing refuses before anything is shown.
+func (r *partyRun) toApprove(ctx context.Context, f *signerFlags, args []string) (multisig.Signer, []party.MessageID, error) {
+	sg, _, err := r.signer(ctx, f.snapshot, r.dirs(f.inbox, f.outbox))
+	if err != nil {
+		return sg, nil, err
+	}
+	var ids []party.MessageID
+	if len(args) == 0 {
+		pending, err := sg.Pending(ctx)
+		for _, p := range pending {
+			ids = append(ids, p.ID)
+		}
+		return sg, ids, err
+	}
+	all, err := r.allRequestIDs(ctx, sg)
+	if err != nil {
+		return sg, nil, err
+	}
+	for _, a := range args {
+		id, err := requestID(all, a)
+		if err != nil {
+			return sg, nil, err
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return sg, ids, nil
+}
+
+// approveEach walks requests in one opening of the workspace. Each goes the whole
+// of reviewAndApprove, its credential included: one answer never covers two.
+//
+// spec: SPO-Xparty-INV-204
+func (a *app) approveEach(ctx context.Context, r *partyRun, sg multisig.Signer, ids []party.MessageID, full bool) error {
+	if len(ids) == 1 {
+		return a.reviewAndApprove(ctx, r, sg, ids[0], fmt.Sprintf("%.8x", ids[0][:]), full)
+	}
+	passed := 0
+	for i, id := range ids {
+		short := fmt.Sprintf("%.8x", id[:])
+		fmt.Fprintf(a.d.Out, "\n==== request %d of %d: %s ====\n", i+1, len(ids), short)
+		err := a.reviewAndApprove(ctx, r, sg, id, short, full)
+		var no *notAsked
+		switch {
+		case err == nil:
+		case errors.As(err, &no) && ctx.Err() == nil:
+			passed++
+			fmt.Fprintf(a.d.Out, "Passed over, nothing was asked: %v\n", err)
+		default:
+			return fmt.Errorf("at request %d of %d (%s), and the command ends here: %w", i+1, len(ids), short, err)
+		}
+	}
+	if passed > 0 {
+		return fmt.Errorf("%d of %d requests could not be reviewed: see above", passed, len(ids))
+	}
+	return nil
+}
+
+// notAsked is a refusal of reviewAndApprove from before its question.
+type notAsked struct{ error }
+
+func (e *notAsked) Unwrap() error { return e.error }
 
 // reviewAndApprove is the only road to a signature: it reviews, shows the
 // review, asks yes or no with default No, and only then makes the Approval
@@ -640,11 +715,11 @@ it goes out in a session (spo session, spo serve).`,
 func (a *app) reviewAndApprove(ctx context.Context, r *partyRun, sg multisig.Signer, id party.MessageID, label string, full bool) error {
 	rv, err := sg.ReviewRequest(ctx, id)
 	if err != nil {
-		return reviewErr(err, label)
+		return &notAsked{reviewErr(err, label)}
 	}
 	n, err := r.reviewCount(ctx, rv.BodyHash)
 	if err != nil {
-		return err
+		return &notAsked{err}
 	}
 	// The block is laid out for this terminal and checked BEFORE anything is
 	// printed: it is never shown with its top scrolled away, and a category it
@@ -657,7 +732,7 @@ func (a *app) reviewAndApprove(ctx context.Context, r *partyRun, sg multisig.Sig
 	sum := buildSummary(rv, n <= 1, summaryOpts{cols: cols, full: full, label: short, owned: sg.Owned, alerts: alerts,
 		promptRows: promptRowsFor(approvePrompt(rv)+" [y/N] ", cols)})
 	if err := sum.budgetError(cols, rows, full, short); err != nil {
-		return err
+		return &notAsked{err}
 	}
 	// The review is rendered first and checked: when the default fold hid or
 	// clipped any line of the certificates, votes, withdrawals, mint, required
@@ -666,7 +741,7 @@ func (a *app) reviewAndApprove(ctx context.Context, r *partyRun, sg multisig.Sig
 	var shown strings.Builder
 	printAlerts(&shown, alerts, cols)
 	if folded := printReview(&shown, rv, full); folded > 0 {
-		return foldedError(folded, short)
+		return &notAsked{foldedError(folded, short)}
 	}
 	io.WriteString(a.d.Out, shown.String())
 	for _, l := range sum.lines { // last, immediately before the question
@@ -679,7 +754,7 @@ func (a *app) reviewAndApprove(ctx context.Context, r *partyRun, sg multisig.Sig
 	// longer fits is refused with nothing asked (SPO-Xparty-PR-002).
 	atQuestion := geometryOf(a.term)
 	if err := sum.stillFits(atQuestion, cols, rv, full, short); err != nil {
-		return err
+		return &notAsked{err}
 	}
 	ok, err := a.askYes(ctx, approvePrompt(rv))
 	if err != nil {

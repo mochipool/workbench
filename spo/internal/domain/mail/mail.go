@@ -148,6 +148,9 @@ type Item struct {
 	// did; HeldBy are the local names of the holders that said so.
 	HeldAt time.Time
 	HeldBy []string
+	// ByYou: this operator withdrew it. MayHave: a copy had left this device by then.
+	ByYou   bool
+	MayHave bool
 	// Refused is the reason an older transport refused it, if one did.
 	Refused string
 }
@@ -188,6 +191,15 @@ func Status(i Item, name string, r Route, now time.Time) string {
 	case Declined:
 		return fmt.Sprintf("declined by %s at %s: %s", name, Clock(i.At), i.Reason)
 	case Withdrawn:
+		if i.ByYou {
+			switch {
+			case !i.HeldAt.IsZero():
+				return fmt.Sprintf("withdrawn by you at %s: it is not sent any more; the copy held by %s may still reach %s", Clock(i.At), i.holders(), name)
+			case i.MayHave:
+				return fmt.Sprintf("withdrawn by you at %s: it is not sent any more, but %s may have it already", Clock(i.At), name)
+			}
+			return fmt.Sprintf("withdrawn by you at %s: it was not sent to %s", Clock(i.At), name)
+		}
 		if !i.HeldAt.IsZero() {
 			return fmt.Sprintf("withdrawn at %s: what it was about was closed; the copy held by %s may still have reached %s", Clock(i.At), i.holders(), name)
 		}

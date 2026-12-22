@@ -4,22 +4,27 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/app/parties"
+	"github.com/mochipool/workbench/spo/internal/app/peerlink"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 // ---- rotate: replace this workspace's own identity -----------------------------------
 
 const rotateWarning = `This replaces the party identity of this workspace. What happens, in one step:
-  - a new identity is made (new signing and encryption keys; a tailcat node key stays);
+  - a new identity is made (new signing and encryption keys; the tailcat node key stays, except with --tailcat);
   - the old private keys are REPLACED by the new ones in this workspace (a backup of the workspace made earlier
     still holds them): an envelope sealed to the old identity can no longer be opened here;
   - everything waiting in the outbox is dropped (it was sealed by the old identity; the command refuses while the
@@ -37,10 +42,18 @@ func (a *app) partyRotateCommand() *cobra.Command {
 		Short: "Replace this workspace's party identity and announce the new one to the enrolled parties",
 		Long: rotateWarning + `
 
---tailcat adds the tailcat node key to an identity that was made without one (in
-offline mode, or with --tailcat=false): only with it can this device open a session
-(spo session). It is the way to add one, because the identity document is signed.
-An identity that has a node key keeps it through every rotation.
+--tailcat gives this device a new tailcat node key. An identity that was made without
+one (in offline mode, or with --tailcat=false) gets its first: only with it can this
+device open a session (spo session). For an identity that has one it is REPLACED,
+together with the shared key and the address of this device's tunnel. Do that when the
+device or a copy of the workspace may be in other hands: a rotation without --tailcat
+keeps the node key, and who has it still gets through the tunnel of your peers (he can
+say and read nothing there, and can get in the way of this device). The announcement
+carries the new address to each peer whose link card you have, so no new cards are
+needed: when a peer accepts, the old key stops working at its device, and at this one
+the moment you rotate. Not beside a session of this workspace: stop it first.
+If your group runs its own relay ([tailcat] relay), it still admits the old key and not
+the new one: make a new pass (spo relay pass FILE), and so does each peer that accepts.
 
 With --link, the announcements are handed to every peer that is online within a minute, over the
 peer link, BEFORE the identity is replaced. That is the only time the link can carry them: a peer
@@ -76,15 +89,29 @@ peer enroll it from scratch: spo party enroll.`,
 				old := l.Identity()
 				l.Destroy()
 				w := a.d.Out
-				if addNode && old.Node != nil {
-					return errors.New("this identity has a tailcat node key already: there is nothing to add, and nothing was changed. It can open sessions (spo session) as it is")
-				}
-				if overLink && addNode {
+				if overLink && addNode && old.Node == nil {
 					return errors.New("this identity has no tailcat node key yet, so nothing can be announced over a link: leave --link out and carry the announcements by file (spo outbox export DIR). Nothing was changed")
 				}
 				fmt.Fprintf(w, "%s\n\nthis identity  %s (label %s)\n", rotateWarning, old.Fingerprint(), strconv.Quote(old.Label))
+				var fresh *newTunnel
 				if addNode {
-					fmt.Fprintln(w, "The new identity ADDS a tailcat node key, so that this device can open sessions.")
+					if fresh, err = r.newTunnel(ctx, old.Node != nil); err != nil {
+						return fmt.Errorf("not rotated, nothing was changed: %w", err)
+					}
+					defer fresh.destroy()
+					if !overLink { // with it the link itself keeps other tunnels out until it ends
+						if err := fresh.hold(r); err != nil {
+							return fmt.Errorf("not rotated, nothing was changed: %w", err)
+						}
+					}
+					if old.Node == nil {
+						fmt.Fprintln(w, "The new identity ADDS a tailcat node key, so that this device can open sessions.")
+					} else {
+						fmt.Fprintln(w, "The new identity REPLACES the tailcat node key, the shared key and the address of this device's tunnel.")
+						if fresh.noAddress != nil {
+							fmt.Fprintf(w, "The new address could not be made now (%v): your peers will need a new link card from you.\n", fresh.noAddress)
+						}
+					}
 				}
 				// the link is started before the question: a session that runs
 				// already is found before the operator answers, not after
@@ -120,16 +147,19 @@ peer enroll it from scratch: spo party enroll.`,
 					return err
 				}
 				req := ports.RotateRequest{Label: label}
-				if addNode {
-					// stored before the rotation: a key that no identity names does nothing
-					pub, err := r.nodeKey(ctx, true)
-					if err != nil {
-						return err
-					}
-					req.AddNode = &pub
+				if fresh != nil {
+					req.NewNode, req.Address = &fresh.keys.Node, fresh.keys.Address
 				}
 				var unbound bool
 				done, err := r.node().RotateWith(ctx, req, deliver, func(w ports.NamedWriter, old, _ party.Fingerprint) error {
+					if fresh != nil {
+						if err := fresh.hold(r); err != nil {
+							return err
+						}
+						if err := fresh.keys.Store(w, r.kit().Link.Registry); err != nil {
+							return err
+						}
+					}
 					var err error
 					unbound, _, err = self.OnRotated(w, old)
 					return err
@@ -138,8 +168,8 @@ peer enroll it from scratch: spo party enroll.`,
 					return err
 				}
 				fmt.Fprintf(w, "Rotated.\n  old fingerprint  %s\n  new fingerprint  %s\n", done.Old, done.New)
-				if req.AddNode != nil {
-					fmt.Fprintf(w, "  tailcat node key %x (added)\n  When a peer has accepted the new identity, exchange link cards with it: spo party card export FILE --for NAME\n", req.AddNode[:])
+				if fresh != nil {
+					fresh.say(w, old.Node != nil, r.usesOwnRelay())
 				}
 				if len(done.Delivered) > 0 {
 					fmt.Fprintf(w, "  announced to the device of: %s\n", strings.Join(quoteAll(done.Delivered), ", "))
@@ -162,6 +192,7 @@ peer enroll it from scratch: spo party enroll.`,
 						"  then give the binding to your peers with spo party export FILE --binding BFILE\n")
 				}
 				fmt.Fprintf(w, "\nRead the FIRST FOUR groups of the new fingerprint to each peer over a separate channel. They type them to accept.\n")
+				printEndedHolds(w, done.EndedHolds, "Each needs the new identity accepted at both others, who then allow or offer it again too.")
 				if len(done.Announced) > 0 {
 					fmt.Fprintln(w, "Carry the announcements with: spo outbox export DIR")
 				}
@@ -170,10 +201,128 @@ peer enroll it from scratch: spo party enroll.`,
 		},
 	}
 	cmd.Flags().StringVar(&label, "label", "", "the label peers see for the new identity (default: the old label)")
-	cmd.Flags().BoolVar(&addNode, "tailcat", false, "add the tailcat node key to an identity that has none, so that this device can open sessions")
+	cmd.Flags().BoolVar(&addNode, "tailcat", false, "a new tailcat node key: the first one of an identity that has none, or in place of one that may be in other hands")
 	cmd.Flags().BoolVar(&overLink, "link", false, "first hand the announcement to the peers that are online, over the peer link")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask whether to replace the identity")
 	return cmd
+}
+
+// newTunnel is a node key that takes the place of the stored one with the rotation.
+type newTunnel struct {
+	keys      peerlink.NewKeys
+	linked    []string // the peers that get the address with the announcement
+	unlinked  []string // the other peers with a node key: they need a card
+	noAddress error    // why there is none to announce
+	release   func()
+}
+
+// newTunnel makes the keys and stores nothing. The address is made only for an
+// identity that peers reach already (replaces).
+//
+// spec: SPO-Xpeerlink-INV-208
+func (r *partyRun) newTunnel(ctx context.Context, replaces bool) (t *newTunnel, err error) {
+	k := r.kit()
+	if k.Tailcat.NewNodeKey == nil || k.Tailcat.NodePublic == nil || k.Link.Registry == nil || k.Link.PeerDialKeyWith == nil {
+		return nil, errors.New("this build has no tailcat transport")
+	}
+	t = &newTunnel{keys: peerlink.NewKeys{PeerDials: map[party.Fingerprint]party.NodeKey{}}}
+	defer func() {
+		if err != nil {
+			t.destroy()
+		}
+	}()
+	if t.keys.NodeKey, err = k.Tailcat.NewNodeKey(); err != nil {
+		return t, err
+	}
+	if t.keys.PSK, err = k.Tailcat.NewNodeKey(); err != nil { // 32 random bytes: a pre-shared key is one too
+		return t, err
+	}
+	if t.keys.Node, err = k.Tailcat.NodePublic(t.keys.NodeKey); err != nil {
+		return t, err
+	}
+	var ps []party.Party
+	if err = r.s.Store.View(ctx, func(rd ports.NamedReader) (err error) { ps, err = k.Registry.List(rd); return err }); err != nil {
+		return t, err
+	}
+	for _, p := range ps {
+		switch {
+		case !p.Linkable():
+		case p.Link == nil:
+			t.unlinked = append(t.unlinked, p.Name)
+		default:
+			if t.keys.PeerDials[p.Fingerprint], err = k.Link.PeerDialKeyWith(t.keys.NodeKey, *p.Identity.Node); err != nil {
+				return t, fmt.Errorf("%s: %w", p.Name, err)
+			}
+			t.linked = append(t.linked, p.Name)
+		}
+	}
+	if !replaces || len(t.linked) == 0 {
+		return t, nil
+	}
+	if m := (needNetwork{}).missing(r.env); m != "" {
+		t.noAddress = errors.New(m)
+		return t, nil
+	}
+	_, derp := r.tailcatSettings()
+	nctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	t.keys.Address, t.noAddress = k.Link.NewAddress(nctx, derp, t.keys.NodeKey, t.keys.PSK)
+	return t, nil
+}
+
+// hold keeps other tunnels of this workspace out until the command ends: one that
+// ran on would go on listening under the replaced key.
+func (t *newTunnel) hold(r *partyRun) (err error) {
+	if t.release == nil && r.kit().Link.Hold != nil {
+		t.release, err = r.kit().Link.Hold()
+	}
+	return err
+}
+
+func (t *newTunnel) destroy() {
+	if t == nil {
+		return
+	}
+	if t.release != nil {
+		t.release()
+	}
+	for _, b := range []*secret.Buffer{t.keys.NodeKey, t.keys.PSK, t.keys.Address} {
+		if b != nil {
+			b.Destroy()
+		}
+	}
+}
+
+func (t *newTunnel) say(w io.Writer, replaced, ownRelay bool) {
+	need := t.unlinked
+	if !replaced {
+		fmt.Fprintf(w, "  tailcat node key %x (added)\n", t.keys.Node[:])
+	} else {
+		fmt.Fprintf(w, "  tailcat node key %x (replaced: the old one opens nothing at this device any more, and nothing at a peer once it has accepted)\n", t.keys.Node[:])
+		if t.keys.Address != nil {
+			fmt.Fprintf(w, "  the announcement carries the new address of this device to %s: no new link card is needed\n", strings.Join(quoteAll(t.linked), ", "))
+		} else {
+			need = append(slices.Clone(t.linked), need...)
+		}
+		fmt.Fprintln(w, "  invitations that spo party serve gave out are void")
+	}
+	if ownRelay && replaced {
+		fmt.Fprintf(w, "  the relay of your group still admits the OLD key, and not the new one: nobody reaches this device there until whoever runs it has your new pass. Now: %s\n", newPassCommand)
+	} else if ownRelay {
+		fmt.Fprintf(w, "  the relay of your group admits this device once whoever runs it has your pass: %s\n", newPassCommand)
+	}
+	if len(need) > 0 {
+		fmt.Fprintf(w, "  when a peer has accepted the new identity, give it a link card: spo party card export FILE --for NAME (%s)\n", strings.Join(quoteAll(need), ", "))
+	}
+}
+
+const newPassCommand = "spo relay pass FILE --overwrite"
+
+// usesOwnRelay says whether spo.toml names a relay of the group, which admits only
+// the keys of the passes it was given.
+func (r *partyRun) usesOwnRelay() bool {
+	t := r.o.Config.Tailcat
+	return t != nil && t.Relay != ""
 }
 
 func quoteAll(xs []string) []string {
@@ -269,7 +418,9 @@ device.`,
 				w := a.d.Out
 				fmt.Fprintf(w, "%s announces a new identity.\n  old fingerprint  %s\n  new label        %s (chosen by its owner; not trusted)\n  last four groups of the new fingerprint  %s\n  roles it keeps   %v\n  scope now        %s\n",
 					strconv.Quote(pr.Name), pr.Old, strconv.Quote(pr.New.Label), pr.New.Fingerprint().Tail(), pr.Roles, scopeText(pr.Scope))
-				if pr.New.Node != nil {
+				if pr.NewNode {
+					fmt.Fprintf(w, "  replaces its tailcat node key: once accepted, the old key and the old address reach nothing here\n")
+				} else if pr.New.Node != nil {
 					if had, err := r.byName(ctx, pr.Name); err == nil && had.Identity.Node == nil {
 						fmt.Fprintf(w, "  adds a tailcat node key: once accepted, you can exchange link cards and meet in a session\n")
 					}
@@ -312,6 +463,18 @@ device.`,
 				refreshLinks(ctx)
 				fmt.Fprintf(w, "Accepted. %s is now the identity %s.\n  the old identity %s is revoked: its envelopes are refused from now on\n",
 					strconv.Quote(res.Party.Name), res.Party.Fingerprint, res.Retired.Fingerprint)
+				switch {
+				case res.Reachable:
+					fmt.Fprintf(w, "  its new address came with the announcement: no new link card is needed\n")
+				case res.NewNode:
+					if res.AddressErr != nil {
+						fmt.Fprintf(w, "  the address in the announcement is not used: %v\n", res.AddressErr)
+					}
+					fmt.Fprintf(w, "  to meet in a session again you need its new link card (spo party card import FILE), and it needs yours: spo party card export FILE --for %s\n", res.Party.Name)
+				}
+				if res.NewNode && r.usesOwnRelay() {
+					fmt.Fprintf(w, "  the relay of your group does not admit the new calls of %s to this device yet: give whoever runs it a new pass, %s\n", res.Party.Name, newPassCommand)
+				}
 				if carry {
 					fmt.Fprintf(w, "  scope carried over: %s\n", scopeText(res.Party.Scope))
 				} else if res.Party.HasRole(party.RoleCoordinator) {
@@ -321,6 +484,7 @@ device.`,
 					fmt.Fprintf(w, "  %d request(s) sent to the old identity are void and must be requested again; %d queued envelope(s) dropped; %d request(s) from it closed\n",
 						res.VoidedSlots, res.DroppedEnvelopes, res.ClosedRequests)
 				}
+				printEndedHolds(w, res.EndedHolds, "The other two of each do the same on their devices.")
 				if res.Party.Proof != nil {
 					fmt.Fprintf(w, "  wallet key %x\n", res.Party.Proof.WalletKey[:])
 				}

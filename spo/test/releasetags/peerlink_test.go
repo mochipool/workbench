@@ -56,7 +56,7 @@ func newDevice(t *testing.T, ctx context.Context, name string, clock *partyrig.C
 	d.app = peerlink.Service{Store: w.Store, Parties: w.Registry, Replay: w.Replay, Kit: w.Kit, Clock: clock, Guard: secret.TryTake, CheckAddress: peertunnel.CheckAddress}
 	d.put(t, ports.NamedRef{Name: "local", Kind: ports.TailcatNodeKey}, nodeKey)
 	d.put(t, ports.NamedRef{Name: "local", Kind: ports.TailcatPSK}, psk)
-	addr, err := d.tun.NewAddress(ctx)
+	addr, err := d.tun.NewAddress(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

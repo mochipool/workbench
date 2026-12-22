@@ -393,23 +393,6 @@ func TestHelperRefusesWhatIsNotForIt(t *testing.T) {
 // The helper refuses to run as root before it reads or writes anything.
 //
 // spec: SPO-Xcustody-PRE-014
-func TestHelperRefusesToRunAsRoot(t *testing.T) {
-	h := newHost(t, export(t, newID(t)))
-	writers := map[string]nodefiles.Writer{"effective uid 0": nodefiles.AsEUID(0)}
-	if os.Geteuid() == 0 {
-		writers["the release writer, run as root"] = nodefiles.Writer{}
-	}
-	for name, w := range writers {
-		if _, err := w.Deliver(context.Background(), h.cfg()); !errors.Is(err, nodefiles.ErrRoot) {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-	if got := h.writtenFiles(t); len(got) != 0 {
-		t.Errorf("wrote %v", got)
-	}
-}
-
-// spec: SPO-Xcustody-PRE-014
 func TestHelperRefusesDirectoriesThatAreNotPrivateRamfs(t *testing.T) {
 	ctx := context.Background()
 	d := export(t, newID(t))

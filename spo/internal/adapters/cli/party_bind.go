@@ -467,3 +467,8 @@ func bindErr(err error) error {
 	}
 	return err
 }
+
+// any reports whether a flag that chooses or describes a wallet key was given.
+func (f *walletFlags) any() bool {
+	return f.key != "" || f.print || f.imp || f.wallet != "" || f.sign1 != "" || f.coseKey != ""
+}

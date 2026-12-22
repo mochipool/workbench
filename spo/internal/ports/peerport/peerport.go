@@ -28,6 +28,7 @@ package peerport
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
@@ -187,6 +188,12 @@ type KeyMaker interface {
 	// NewLinkKey returns 32 random bytes in guarded memory, fit for a node key
 	// and for a pre-shared key. The caller destroys them.
 	NewLinkKey() (*ports.Secret, error)
+}
+
+// AnnouncedAddress is where the address in the announcement of a new identity waits
+// until the operator accepts it. from is the identity that is replaced.
+func AnnouncedAddress(from party.Fingerprint) ports.NamedRef {
+	return ports.NamedRef{Name: "rotation." + hex.EncodeToString(from[:]), Kind: ports.TailcatAddr}
 }
 
 // PeerAddress is the record of the address in a party's link card. The address

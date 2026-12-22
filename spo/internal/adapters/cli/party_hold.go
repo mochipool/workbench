@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -35,8 +36,9 @@ between alice and carol that bob holds:
 It is off until then, and any of the three can end it. It works in both
 directions. Mail still goes directly whenever the two meet.
 
-What the holder learns: who of the two writes to whom, when, how large each
-envelope is, how long it may wait, and that it was taken. It cannot read, change
+What the holder learns: who of the two writes to whom, when, roughly how large
+each envelope is (they are filled up to one of four sizes, unless spo.toml says
+[mail] hold_padding = false), how long it may wait, and that it was taken. It cannot read, change
 or invent anything. It can lose or delay what it holds, so "held" is never
 "delivered": spo outbox says "delivered" only after the recipient's own device
 signed for it. The holder has the encrypted envelope itself: should the
@@ -48,20 +50,43 @@ Never held: anything for a pool cold key, a new identity, a link card.`,
 	return c
 }
 
-// changeHold gives or ends this device's part and prints what it did. ask, when it
-// is given, is answered before anything changes.
-func (a *app) changeHold(cmd *cobra.Command, q multisig.HoldRequest, end bool, said string, ask func(context.Context) error) error {
+// printEndedHolds says which hold grants a new identity ended, and how each is given
+// again: a grant names a fingerprint and is never carried over.
+//
+// spec: SPO-Xmail-INV-028
+func printEndedHolds(w io.Writer, qs []multisig.HoldRequest, others string) {
+	if len(qs) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "  %d hold grant(s) named the old identity and ended. Give those you still want again:\n", len(qs))
+	for _, q := range qs {
+		if q.Keeper == "" {
+			fmt.Fprintf(w, "    spo party hold offer %s %s\n", safePlain(q.One), safePlain(q.Other))
+		} else {
+			fmt.Fprintf(w, "    spo party hold allow %s --for %s\n", safePlain(q.Keeper), safePlain(q.One))
+		}
+	}
+	fmt.Fprintf(w, "  %s\n", others)
+}
+
+// changeHold gives or ends this device's part and prints what it did. choose says
+// which grants, and asks when there is something to ask, before anything changes.
+func (a *app) changeHold(cmd *cobra.Command, end bool, choose func(ctx context.Context, n multisig.Node) (qs []multisig.HoldRequest, said string, err error)) error {
 	return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error {
-		if ask != nil {
-			if err := ask(ctx); err != nil {
-				return err
-			}
+		n := r.node()
+		qs, said, err := choose(ctx, n)
+		if err != nil {
+			return partyIdentityErr(err)
 		}
-		do := r.node().GrantHold
+		if len(qs) == 0 {
+			fmt.Fprintln(a.d.Out, said)
+			return nil
+		}
+		do := n.GrantHold
 		if end {
-			do = r.node().EndHold
+			do = n.EndHold
 		}
-		if err := do(ctx, q); err != nil {
+		if err := do(ctx, qs...); err != nil {
 			if errors.Is(err, mail.ErrNoHoldGrant) {
 				return fmt.Errorf("%w: see spo party hold list", err)
 			}
@@ -72,63 +97,137 @@ func (a *app) changeHold(cmd *cobra.Command, q multisig.HoldRequest, end bool, s
 	})
 }
 
+// oneHold is a choice that was made on the command line.
+func oneHold(q multisig.HoldRequest, said string) func(context.Context, multisig.Node) ([]multisig.HoldRequest, string, error) {
+	return func(context.Context, multisig.Node) ([]multisig.HoldRequest, string, error) {
+		return []multisig.HoldRequest{q}, said, nil
+	}
+}
+
+// pairFlags are --for NAME and --for-all, of which one is given.
+func pairFlags(cmd *cobra.Command, peer *string, all *bool, what string) func() error {
+	cmd.Flags().StringVar(peer, "for", "", "the party at the other end of the mail")
+	cmd.Flags().BoolVar(all, "for-all", false, what)
+	return func() error {
+		if (*peer != "") == *all {
+			return errors.New("say for whose mail: --for NAME, or --for-all")
+		}
+		return nil
+	}
+}
+
+func pairNames(qs []multisig.HoldRequest) string {
+	var out []string
+	for _, q := range qs {
+		out = append(out, safePlain(q.One))
+	}
+	return strings.Join(out, ", ")
+}
+
 func (a *app) partyHoldAllowCommand() *cobra.Command {
 	var peer string
-	var yes bool
+	var yes, all bool
 	cmd := &cobra.Command{
-		Use:   "allow HOLDER --for NAME [--yes]",
+		Use:   "allow HOLDER --for NAME | --for-all [--yes]",
 		Short: "Allow a party to hold the mail between you and another party",
 		Long: `Allow the device of HOLDER to keep sealed mail between you and the party NAME, in
 both directions, while the other one is away. Nothing is given to HOLDER, and
 nothing is taken from it, before you allow it. It starts when NAME has allowed
 HOLDER for you and HOLDER has offered it for the two of you.
 
+With --for-all it is every party you have enrolled now, HOLDER aside. HOLDER
+then learns the fingerprint of each party you have enrolled, whether or not it
+ever holds for the two of you, so each pair is listed before you are asked. A
+party you enrol later is not included.
+
 Before you agree, the command says what HOLDER will learn. More about it:
 spo party hold --help`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			holder, name := safePlain(args[0]), safePlain(peer)
-			ask := func(ctx context.Context) error {
-				fmt.Fprintf(a.d.Out, `%[1]s's device will keep sealed mail between you and %[2]s while one of you is away.
-  It learns who of you writes to whom, when, how large each envelope is, how
-  long it may wait, and that it was taken.
+	}
+	check := pairFlags(cmd, &peer, &all, "every party enrolled now; each pair is listed before you are asked")
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if err := check(); err != nil {
+			return err
+		}
+		holder := safePlain(args[0])
+		// spec: SPO-Xmail-IF-064
+		return a.changeHold(cmd, false, func(ctx context.Context, n multisig.Node) ([]multisig.HoldRequest, string, error) {
+			qs, name, question := []multisig.HoldRequest{{Keeper: args[0], One: peer}}, safePlain(peer), ""
+			w := a.d.Out
+			if all {
+				v, err := n.PairsFor(ctx, args[0])
+				if err != nil {
+					return nil, "", err
+				}
+				if qs = v.New; len(qs) == 0 {
+					return nil, fmt.Sprintf("There is no pair to add: %s may hold for %d already.", holder, len(v.Allowed)), nil
+				}
+				name = "each of them"
+				question = fmt.Sprintf("Allow %s to hold the mail of these %d pairs?", holder, len(qs))
+				fmt.Fprintf(w, "%s learns of these %d pairs that you two exchange mail:\n", holder, len(qs))
+				for _, q := range qs {
+					fmt.Fprintf(w, "  you and %s\n", safePlain(q.One))
+				}
+				if len(v.Allowed) > 0 {
+					fmt.Fprintf(w, "Allowed already: %s\n", pairNames(v.Allowed))
+				}
+			} else {
+				question = fmt.Sprintf("Allow %s to hold the mail between you and %s?", holder, name)
+			}
+			size := "roughly how large each envelope is (one of four sizes)"
+			if n.HoldUnpadded {
+				size = "how large each envelope is"
+			}
+			fmt.Fprintf(w, `%[1]s's device will keep sealed mail between you and %[2]s while one of you is away.
+  It learns who of you writes to whom, when, %[3]s,
+  how long it may wait, and that it was taken.
   It cannot read, change or invent mail. It can lose or delay what it holds.
   If your identity key or that of %[2]s ever leaks, a holder that kept copies
   can read what was sent to that key.
-`, holder, name)
-				ok, err := a.confirm(ctx, fmt.Sprintf("Allow %s to hold the mail between you and %s?", holder, name), yes)
-				if err == nil && !ok {
-					err = errors.New("not allowed: nothing was changed")
-				}
-				return err
+`, holder, name, size)
+			ok, err := a.confirm(ctx, question, yes)
+			if err == nil && !ok {
+				err = errors.New("not allowed: nothing was changed")
 			}
-			return a.changeHold(cmd, multisig.HoldRequest{Keeper: args[0], One: peer}, false,
-				fmt.Sprintf("%s may hold the mail between you and %s.", holder, name), ask)
-		},
+			return qs, fmt.Sprintf("%s may hold the mail between you and %s.", holder, pairNames(qs)), err
+		})
 	}
-	cmd.Flags().StringVar(&peer, "for", "", "the party at the other end of the mail")
-	_ = cmd.MarkFlagRequired("for")
 	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask (what the holder learns is still printed)")
 	return cmd
 }
 
 func (a *app) partyHoldDenyCommand() *cobra.Command {
 	var peer string
+	var all bool
 	cmd := &cobra.Command{
-		Use:   "deny HOLDER --for NAME",
+		Use:   "deny HOLDER --for NAME | --for-all",
 		Short: "Take back what spo party hold allow gave",
-		Long: `HOLDER may not hold the mail between you and NAME any more. From now on this
-device gives it nothing and takes nothing from it for that pair. Its device is
-asked to delete what it holds; that it does cannot be checked. What waits in
-your outbox goes on waiting for NAME itself.`,
+		Long: `HOLDER may not hold the mail between you and NAME any more, or with --for-all
+between you and anybody. From now on this device gives it nothing and takes
+nothing from it for that pair. Its device is asked to delete what it holds; that
+it does cannot be checked. What waits in your outbox goes on waiting for NAME
+itself.`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.changeHold(cmd, multisig.HoldRequest{Keeper: args[0], One: peer}, true,
-				fmt.Sprintf("%s may no longer hold the mail between you and %s.", safePlain(args[0]), safePlain(peer)), nil)
-		},
 	}
-	cmd.Flags().StringVar(&peer, "for", "", "the party at the other end of the mail")
-	_ = cmd.MarkFlagRequired("for")
+	check := pairFlags(cmd, &peer, &all, "every party you allowed HOLDER for")
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if err := check(); err != nil {
+			return err
+		}
+		return a.changeHold(cmd, true, func(ctx context.Context, n multisig.Node) ([]multisig.HoldRequest, string, error) {
+			qs := []multisig.HoldRequest{{Keeper: args[0], One: peer}}
+			if all {
+				v, err := n.PairsFor(ctx, args[0])
+				if err != nil {
+					return nil, "", err
+				}
+				if qs = v.Allowed; len(qs) == 0 {
+					return nil, "", mail.ErrNoHoldGrant
+				}
+			}
+			return qs, fmt.Sprintf("%s may no longer hold the mail between you and %s.", safePlain(args[0]), pairNames(qs)), nil
+		})
+	}
 	return cmd
 }
 
@@ -143,11 +242,12 @@ device that is on often.
 
 You cannot read what you hold. It is deleted when it is handed over or its time
 runs out. At most %d envelopes and %d MiB are held in all, %d and %d MiB of them
-from one party.`, mail.MaxHeld, mail.MaxHeldBytes>>20, mail.MaxHeldPerSender, mail.MaxHeldBytesPerSender>>20),
+from one party. That room is shared out among the parties the sender may have mail
+held for, so that one of them cannot use it up.`, mail.MaxHeld, mail.MaxHeldBytes>>20, mail.MaxHeldPerSender, mail.MaxHeldBytesPerSender>>20),
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.changeHold(cmd, multisig.HoldRequest{One: args[0], Other: args[1]}, false,
-				fmt.Sprintf("This device holds the mail between %s and %s, once both allow it.", safePlain(args[0]), safePlain(args[1])), nil)
+			return a.changeHold(cmd, false, oneHold(multisig.HoldRequest{One: args[0], Other: args[1]},
+				fmt.Sprintf("This device holds the mail between %s and %s, once both allow it.", safePlain(args[0]), safePlain(args[1]))))
 		},
 	}
 }
@@ -160,8 +260,8 @@ func (a *app) partyHoldWithdrawCommand() *cobra.Command {
 between them. The sender's device still has each item and goes on trying.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.changeHold(cmd, multisig.HoldRequest{One: args[0], Other: args[1]}, true,
-				fmt.Sprintf("This device holds nothing between %s and %s any more.", safePlain(args[0]), safePlain(args[1])), nil)
+			return a.changeHold(cmd, true, oneHold(multisig.HoldRequest{One: args[0], Other: args[1]},
+				fmt.Sprintf("This device holds nothing between %s and %s any more.", safePlain(args[0]), safePlain(args[1]))))
 		},
 	}
 }

@@ -97,6 +97,13 @@ func (n Node) onRotation(w ports.NamedWriter, o ports.OpenedEnvelope, m party.Ro
 	for _, p := range n.pendingOf(st, ps, now) {
 		live[hexFP(p.Old)] = true
 	}
+	for _, p := range st.Rotations {
+		if p.From == from || !live[p.From] {
+			if err := n.dropAnnounced(w, p.From); err != nil {
+				return h, err
+			}
+		}
+	}
 	st.Rotations = slices.DeleteFunc(st.Rotations, func(p pendingRotation) bool { return p.From == from || !live[p.From] })
 	if len(st.Rotations) >= party.MaxPendingRotations {
 		return h, &refusal{ErrRotationQueueFull}
@@ -108,6 +115,11 @@ func (n Node) onRotation(w ports.NamedWriter, o ports.OpenedEnvelope, m party.Ro
 	st.Rotations = append(st.Rotations, pendingRotation{ID: hexMsg(o.ID()), From: from, Statement: m.Statement, ReceivedAt: now.Unix(), Via: via.String()})
 	if err := n.accept(w, o, now, "a new identity: nothing changes until you confirm it"); err != nil {
 		return h, err
+	}
+	if m.Address != "" && n.Link != nil {
+		if err := n.Link.Keep(w, o.Sender().Fingerprint, m.Address); err != nil {
+			return h, err
+		}
 	}
 	if err := writeJSON(w, signerRef, st); err != nil {
 		return h, err
@@ -132,6 +144,8 @@ type PendingRotation struct {
 	// scope would give the new one.
 	Roles []party.Role
 	Scope party.Scope
+	// NewNode: the new identity replaces the node key that the old one has.
+	NewNode bool
 }
 
 func (n Node) pendingOf(st signerState, ps []party.Party, now time.Time) []PendingRotation {
@@ -150,7 +164,8 @@ func (n Node) pendingOf(st signerState, ps []party.Party, now time.Time) []Pendi
 			continue
 		}
 		out = append(out, PendingRotation{Name: ps[i].Name, Old: fp, New: r.New.Identity, Created: r.Created, Expires: r.Expires,
-			ReceivedAt: time.Unix(p.ReceivedAt, 0).UTC(), Via: p.Via, Roles: ps[i].Roles, Scope: ps[i].Scope})
+			ReceivedAt: time.Unix(p.ReceivedAt, 0).UTC(), Via: p.Via, Roles: ps[i].Roles, Scope: ps[i].Scope,
+			NewNode: ps[i].Identity.Node != nil && !party.SameNode(ps[i].Identity.Node, r.New.Identity.Node)})
 	}
 	slices.SortFunc(out, func(a, b PendingRotation) int { return compareStrings(a.Name, b.Name) })
 	return out
@@ -200,13 +215,43 @@ func (n Node) RotationOf(ctx context.Context, name string) (PendingRotation, err
 	return PendingRotation{}, ErrNoRotation
 }
 
+// dropAnnounced forgets the address that came with an announcement of from.
+func (n Node) dropAnnounced(w ports.NamedWriter, from string) error {
+	fp, err := fpOfHex(from)
+	if err != nil || n.Link == nil {
+		return nil // nothing was kept
+	}
+	return n.Link.Drop(w, fp)
+}
+
+// movedTo prepares, before the transaction, how a party that replaces its node key is
+// reached; nil when it keeps the key.
+func (n Node) movedTo(ctx context.Context, name string) (ports.PeerMove, error) {
+	pr, err := n.RotationOf(ctx, name)
+	if err != nil || !pr.NewNode || pr.New.Node == nil {
+		return nil, nil // the transaction says what is wrong
+	}
+	if n.Link == nil {
+		return nil, errors.New("this party replaces its tailcat node key, and nothing here can move its link to the new one: nothing was changed")
+	}
+	return n.Link.Prepare(ctx, pr.Old, *pr.New.Node)
+}
+
 // RotationAccepted is what AcceptRotation changed.
 type RotationAccepted struct {
-	Retired party.Party // the old identity, revoked and renamed
-	Party   party.Party // the new identity, active under the old local name
+	// NewNode: the party has another node key than before. Reachable says that its
+	// new address came with the announcement; without it a link card is needed, and
+	// AddressErr is why an address that came was not used.
+	NewNode, Reachable bool
+	AddressErr         error
+	Retired            party.Party // the old identity, revoked and renamed
+	Party              party.Party // the new identity, active under the old local name
 	// Voided is the number of slot requests and queued envelopes that were
 	// addressed to the old identity and are dropped (SPO-Xparty-INV-033).
 	VoidedSlots, DroppedEnvelopes, ClosedRequests int
+	// EndedHolds are the hold grants that named the old identity. None is carried
+	// over (SPO-Xmail-INV-028).
+	EndedHolds []HoldRequest
 }
 
 // AcceptRotation is SPO-Xparty-INV-032 as one store transaction: it re-checks
@@ -221,15 +266,24 @@ type RotationAccepted struct {
 func (n Node) AcceptRotation(ctx context.Context, name string, a party.RotationAcceptance, hooks ...func(w ports.NamedWriter, retired, next party.Party) error) (RotationAccepted, error) {
 	var res RotationAccepted
 	now := n.Clock.Now()
-	err := n.Store.Update(ctx, func(w ports.NamedWriter) error {
+	mv, err := n.movedTo(ctx, name)
+	if err != nil {
+		return res, err
+	}
+	if mv != nil {
+		defer mv.Close()
+	}
+	err = n.Store.Update(ctx, func(w ports.NamedWriter) error {
+		res = RotationAccepted{}
 		st, err := readSigner(w)
 		if err != nil {
 			return err
 		}
-		_, ps, err := n.loadParties(w)
+		g, err := n.Parties.Load(w)
 		if err != nil {
 			return err
 		}
+		ps := g.Parties() // as it is before the change
 		i := slices.IndexFunc(ps, func(q party.Party) bool { return q.Name == name })
 		if i < 0 {
 			return ports.ErrNotFound
@@ -243,7 +297,7 @@ func (n Node) AcceptRotation(ctx context.Context, name string, a party.RotationA
 		if err != nil {
 			return err
 		}
-		retired, next, err := party.ApplyRotation(r, a, ps, now)
+		retired, next, err := g.Rotate(r, a, now)
 		if err != nil {
 			return err
 		}
@@ -265,7 +319,27 @@ func (n Node) AcceptRotation(ctx context.Context, name string, a party.RotationA
 				return err
 			}
 		}
-		if err := n.Parties.Rotate(w, old.Fingerprint, retired, next); err != nil {
+		if old.Identity.Node != nil && !party.SameNode(old.Identity.Node, next.Identity.Node) {
+			if mv == nil || mv.Node() != *next.Identity.Node {
+				return ports.ErrConflict // another announcement came in meanwhile
+			}
+			raw, err := w.Get(localDocRef)
+			if err != nil {
+				return err
+			}
+			d, err := n.Kit.ParseDocument(raw)
+			if err != nil {
+				return err
+			}
+			if next, err = mv.Apply(w, g, d.Identity.Node, next, r.Created); err != nil {
+				return err
+			}
+			res.NewNode, res.Reachable, res.AddressErr = true, next.Link != nil, mv.Refused()
+		}
+		if err := n.dropAnnounced(w, hexFP(old.Fingerprint)); err != nil {
+			return err
+		}
+		if err := n.Parties.Save(w, g); err != nil {
 			return err
 		}
 		res.Retired, res.Party = retired, next
@@ -284,13 +358,19 @@ func (n Node) AcceptRotation(ctx context.Context, name string, a party.RotationA
 		if res.VoidedSlots, err = voidSlotRequests(w, hexFP(old.Fingerprint), now); err != nil {
 			return err
 		}
+		if res.EndedHolds, err = grantsWith(w, ps, old.Fingerprint); err != nil { // ps: from before the change
+			return err
+		}
 		if res.DroppedEnvelopes, err = dropTo(w, old.Fingerprint); err != nil {
 			return err
 		}
 		ev := eventOf(now, "party-rotated", "", 0, [32]byte{})
 		ev.Peer = old.Fingerprint.String()
-		ev.Detail = fmt.Sprintf("%s: new identity %s; scope carried over: %v; slot requests voided %d, envelopes dropped %d, requests closed %d",
-			name, next.Fingerprint, a.CarryScope, res.VoidedSlots, res.DroppedEnvelopes, res.ClosedRequests)
+		if res.NewNode {
+			ev.Detail = "; new node key, its address " + map[bool]string{true: "came with it", false: "is not known"}[res.Reachable]
+		}
+		ev.Detail = fmt.Sprintf("%s: new identity %s; scope carried over: %v; slot requests voided %d, envelopes dropped %d, requests closed %d%s",
+			name, next.Fingerprint, a.CarryScope, res.VoidedSlots, res.DroppedEnvelopes, res.ClosedRequests, ev.Detail)
 		return appendEvent(w, ev)
 	})
 	return res, err
@@ -316,6 +396,9 @@ func (n Node) RejectRotation(ctx context.Context, name string) error {
 		st.Rotations = slices.DeleteFunc(st.Rotations, func(p pendingRotation) bool { return p.From == hexFP(ps[i].Fingerprint) })
 		if len(st.Rotations) == before {
 			return ErrNoRotation
+		}
+		if err := n.dropAnnounced(w, hexFP(ps[i].Fingerprint)); err != nil {
+			return err
 		}
 		if err := writeJSON(w, signerRef, st); err != nil {
 			return err
@@ -390,6 +473,9 @@ type RotationDone struct {
 	// waiting for a decision that are closed; VoidedSlots the requests of the
 	// collections this machine coordinates that must be made again.
 	Dropped, ClosedRequests, VoidedSlots int
+	// EndedHolds are the hold grants of this device. They named its old identity and
+	// are not carried over (SPO-Xmail-INV-028).
+	EndedHolds []HoldRequest
 	// Checkpointed: the store folded its write-ahead log after the rotation, so
 	// the replaced old keys do not linger in it. CheckpointErr is why it did not
 	// (the rotation itself was committed). Both are false and nil for a store
@@ -399,7 +485,7 @@ type RotationDone struct {
 }
 
 // RotateIdentity replaces this workspace's own identity (SPO-Xparty-IF-008): a
-// new one with the same tailcat node key, a statement signed by the old key and
+// new one, a statement signed by the old key and
 // the new key, and one announcement for each active enrolled party, sealed by
 // the old identity. In one store transaction the new keys replace the old ones
 // (the old private keys are gone with the commit), the outbox is emptied of
@@ -431,8 +517,9 @@ func (n Node) RotateDelivering(ctx context.Context, label string, deliver func(c
 	return n.RotateWith(ctx, ports.RotateRequest{Label: label}, deliver, hooks...)
 }
 
-// RotateWith is RotateDelivering with the request: the label, and the node key
-// to add to an identity that has none. Its peers and time are set here.
+// RotateWith is RotateDelivering with the request: the label, and another node key
+// with its address. A hook stores their private halves
+// (peerlink.Service.ReplaceKeys). Its peers and time are set here.
 //
 // spec: SPO-Xparty-INV-107
 func (n Node) RotateWith(ctx context.Context, req ports.RotateRequest, deliver func(context.Context, []ports.SealedAnnouncement) map[party.MessageID]bool,
@@ -483,6 +570,9 @@ func (n Node) RotateWith(ctx context.Context, req ports.RotateRequest, deliver f
 			if err := h(w, g.Old, g.Identity.Fingerprint()); err != nil {
 				return err
 			}
+		}
+		if done.EndedHolds, err = grantsWith(w, peers, party.Fingerprint{}); err != nil {
+			return err
 		}
 		if err := w.PutSecret(localKeysRef, g.Keys); err != nil {
 			return err
@@ -547,6 +637,9 @@ func (n Node) RotateWith(ctx context.Context, req ports.RotateRequest, deliver f
 		ev := eventOf(now, "identity-rotated", "", 0, [32]byte{})
 		ev.Detail = fmt.Sprintf("%s to %s; %d announcement(s) sealed; %d queued envelope(s) dropped; %d request(s) closed; %d outstanding slot request(s) voided",
 			g.Old, g.Identity.Fingerprint(), len(items), done.Dropped, done.ClosedRequests, done.VoidedSlots)
+		if req.NewNode != nil {
+			ev.Detail += "; new node key"
+		}
 		return appendEvent(w, ev)
 	})
 	if err == nil {

@@ -300,7 +300,8 @@ device can be reached there: its own, and the one that each party you enrolled d
 it under. Give the file to whoever runs the relay (spo relay allow FILE --as NAME).
 
 Make a new one after each enrolment, revocation or accepted new identity: until the
-relay has it, a party that is not in it cannot call you there.
+relay has it, a party that is not in it cannot call you there. Make one as well after
+spo party rotate --tailcat: the old pass admits the key that you replaced, not the new.
 
 The pass holds no secret and names nobody. It does say how many parties you have.
 It is not signed, so hand it over as you do a card.`,
@@ -331,7 +332,7 @@ It is not signed, so hand it over as you do a card.`,
 				for _, c := range k.Callers {
 					fmt.Fprintf(a.d.Out, "  %s\n", safePlain(c.Name))
 				}
-				fmt.Fprintln(a.d.Out, "Give it to whoever runs the relay. After each enrolment or revocation, make a new one.")
+				fmt.Fprintln(a.d.Out, "Give it to whoever runs the relay. After each enrolment, revocation or new identity (yours with spo party rotate --tailcat, or one you accept), make a new one.")
 				return nil
 			})
 		},
