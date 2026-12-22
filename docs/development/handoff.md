@@ -125,7 +125,7 @@ go test -count=1 -run TestPTY -v ./cmd/spo          # the TUI on a real pty (ski
 
 Timeouts and users:
 
-* Give `-timeout`: Go's default of 10 minutes per package is too short for `cmd/spo` and `internal/adapters/sqlitestore`. Their time is almost all Argon2id. On 4 cores shared with other builds (load average about 20), `cmd/spo` took 9 minutes and `sqlitestore` 12; `cmd/spo` took 24 before its workspaces moved to the cheaper parameters below.
+* Give `-timeout`: Go's default of 10 minutes per package is too short for `cmd/spo` and `internal/adapters/sqlitestore`. Their time is almost all Argon2id. On 4 cores shared with other builds (load average about 20), `cmd/spo` took 9 to 14 minutes and `sqlitestore` 12 to 17; `cmd/spo` took 24 before its workspaces moved to the cheaper parameters below.
 * Test workspaces use the weakest Argon2id parameters the binary accepts (`seal.MinKDF`): a package of tests gets them by importing `spo/test/cheapkdf`, which only `_test.go` files may do (`TestOnlyTestsUseCheapKeyDerivation` in `internal/archtest`).
 * The suite passes as root and as an ordinary user. As root, the tests of file ownership rules give a file to uid 65534 (they skip, saying so, where that uid is not mapped), and the `spo-node-keys` helper tests make the helper take itself for another user, since it refuses to run as root.
 
