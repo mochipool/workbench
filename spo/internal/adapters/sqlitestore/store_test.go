@@ -18,6 +18,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/test/cheapkdf/floor"
 )
 
 var ctx = context.Background()
@@ -32,9 +33,10 @@ var (
 )
 
 func TestMain(m *testing.M) {
-	// Tests run Argon2id at the accepted minimum (64 MiB, 3 passes): the
-	// floor itself is not lowered here, only the default for new slots.
-	kdfForNewSlots = seal.MinKDF()
+	// Tests run Argon2id at next to no cost (test/cheapkdf/floor, which lowers
+	// the accepted minimum of this test binary). A test about the cost asks for
+	// productionKDF.
+	kdfForNewSlots = floor.Cheap()
 	// A child process started by runWithMemlock lowers its locked-memory limit
 	// before anything touches guarded memory.
 	if v := os.Getenv("SPO_TEST_MEMLOCK"); v != "" {
@@ -112,6 +114,27 @@ func fresh(t *testing.T) string {
 	p := filepath.Join(t.TempDir(), "ws.db")
 	copyFile(t, tmplPath, p)
 	return p
+}
+
+// productionKDF runs the test at the accepted minimum of the released program
+// (64 MiB, 3 passes), and returns the path of a new workspace whose passphrase
+// slot costs that; fresh's workspaces are refused meanwhile.
+func productionKDF(t *testing.T) string {
+	t.Helper()
+	noLeakedBuffers(t)
+	floor.Production(t)
+	old := kdfForNewSlots
+	kdfForNewSlots = seal.MinKDF()
+	t.Cleanup(func() { kdfForNewSlots = old })
+	path := filepath.Join(t.TempDir(), "ws.db")
+	p := pw()
+	defer p.Destroy()
+	rk, err := Init(path, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rk.Destroy()
+	return path
 }
 
 func openAt(t *testing.T, path string) *Store {
@@ -774,8 +797,11 @@ func TestWrongPassphraseAndRecovery(t *testing.T) {
 
 func TestModifiedSlotsAreRefused(t *testing.T) {
 	// Weakened KDF parameters are refused before any key derivation.
-	path := fresh(t)
-	s := openAt(t, path)
+	path := productionKDF(t)
+	s, err := Open(path, pw())
+	if err != nil {
+		t.Fatal(err)
+	}
 	exec(t, s, `UPDATE keyslots SET kdf_memory_kib = 1024, kdf_passes = 1 WHERE kind = 'passphrase'`)
 	s.Close()
 	// L1: the weak slot is skipped (with a notice), not fatal, and no
