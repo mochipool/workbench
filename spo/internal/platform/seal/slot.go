@@ -37,8 +37,8 @@ func DefaultKDF() KDFParams { return KDFParams{MemoryKiB: 256 * 1024, Passes: 3,
 // lane. (The ADR names no lane floor beyond "at least 1".)
 func MinKDF() KDFParams { return KDFParams{MemoryKiB: 64 * 1024, Passes: 3, Lanes: 1} }
 
-// kdfFloor is the enforced minimum. Only a _test.go file in this package
-// assigns it, so non-test code cannot lower it.
+// kdfFloor is the enforced minimum. Only the _test.go files of this package and
+// test/cheapkdf/floor, which no program can link (internal/archtest), assign it.
 var kdfFloor = MinKDF()
 
 // Upper bounds, so a modified file cannot make us allocate or compute without
