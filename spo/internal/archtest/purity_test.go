@@ -274,6 +274,15 @@ var builtInHosts = map[string]builtInHost{
 	"metadata.cardano-testnet.iohkdev.io": {"internal/adapters/tokenregistry/tokenregistry.go", "[registry] url"},
 }
 
+// namedNeverContacted are hosts inside identifiers: the names of RDF types, and the
+// links to the CIP contexts whose copies are in the binary. The package that names
+// one may not import anything that can dial, which TestEveryBuiltInHostIsKnown checks.
+var namedNeverContacted = map[string]string{
+	"www.w3.org":                "internal/adapters/cip100",
+	"raw.githubusercontent.com": "internal/adapters/cip100",
+	"github.com":                "internal/adapters/cip100",
+}
+
 const presetsFile = "internal/adapters/config/presets.go"
 
 // hostSuffixes are the domains a host is put together with, and the files that do.
@@ -316,6 +325,14 @@ func TestEveryBuiltInHostIsKnown(t *testing.T) {
 	eachFile(t, []string{"internal", "cmd"}, func(rel string, f *ast.File, _ *token.FileSet) {
 		for _, h := range hostsIn(f) {
 			seen[h] = true
+			if dir := namedNeverContacted[h]; dir != "" && dir == path.Dir(rel) {
+				for _, i := range f.Imports {
+					if p, _ := strconv.Unquote(i.Path.Value); p == "net" || strings.HasPrefix(p, "net/") || p == "os/exec" || p == "syscall" {
+						t.Errorf("%s names the host %s as one that is never contacted, and imports %s", rel, h, p)
+					}
+				}
+				continue
+			}
 			if builtInHosts[h].file != rel && !slices.Contains(hostSuffixes[h], rel) {
 				t.Errorf("%s names the host %s, which is not in builtInHosts for this file", rel, h)
 			}
@@ -326,6 +343,11 @@ func TestEveryBuiltInHostIsKnown(t *testing.T) {
 		want[h] = b.setting
 		if !seen[h] {
 			t.Errorf("%s is no longer named: remove it from builtInHosts", h)
+		}
+	}
+	for h := range namedNeverContacted {
+		if !seen[h] {
+			t.Errorf("%s is no longer named: remove it from namedNeverContacted", h)
 		}
 	}
 	for h := range hostSuffixes {
