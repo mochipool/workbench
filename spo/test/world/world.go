@@ -201,10 +201,7 @@ func (s stubToolchain) Tool(_ context.Context, n ports.ToolName) (ports.Tool, er
 
 // HW is a hardware wallet: the real hwcli adapter over the fake tool.
 type HW struct {
-	Lazy *hwcli.Lazy
-	// Device is the emulated Ledger; nil with the stand-in.
-	Device  *Speculos
-	t       *testing.T
+	Lazy    *hwcli.Lazy
 	logPath string
 	cfgPath string
 	cfg     map[string]any
@@ -220,12 +217,9 @@ const Seed = "fakehw-world-seed"
 func (w *World) UseHardware(vendor, app string) *HW {
 	t := w.T
 	t.Helper()
-	if vendor == "Ledger" && Emulated() {
-		return w.useSpeculos()
-	}
 	bin := buildFake(t)
 	dir := t.TempDir()
-	h := &HW{t: t, logPath: filepath.Join(dir, "calls.log"), cfgPath: filepath.Join(dir, "fake.json")}
+	h := &HW{logPath: filepath.Join(dir, "calls.log"), cfgPath: filepath.Join(dir, "fake.json")}
 	h.cfg = map[string]any{"vendor": vendor, "app": app, "toolVersion": "1.20.0", "device": "ok", "action": "ok", "seed": Seed, "log": h.logPath}
 	h.write()
 	tmp := filepath.Join(dir, "tmp")
@@ -307,13 +301,8 @@ func (h *HW) Prompts() int {
 }
 
 // Set changes one setting of the fake tool: "action" (ok, error, rejected,
-// disconnect, warning) or "device" (ok, nodevice, ...), for the next calls. The
-// emulated firmware cannot be told to misbehave: the test is skipped there.
+// disconnect, warning) or "device" (ok, nodevice, ...), for the next calls.
 func (h *HW) Set(key string, value any) {
-	h.t.Helper()
-	if h.Device != nil {
-		h.t.Skipf("the stand-in's setting %s=%v has no counterpart in real firmware", key, value)
-	}
 	h.cfg[key] = value
 	h.write()
 }
