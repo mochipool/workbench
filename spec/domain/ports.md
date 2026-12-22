@@ -37,7 +37,7 @@ Seed list, extended with every operation a spec marked *(new)*. The *Specs* colu
 | `Ledger` | `encryptMessage(msg, passphrase)` | CIP-83 basic message encryption (Pparam) |
 | `Signer` | `openHardwareSession()` | Device detection, app and firmware version gates (Chw) |
 | `Transport` | `clear(tx \| history \| files)` | Transfer-bag housekeeping (Ptransfer) |
-| `Directory` | `checkTickerProtection(ticker)` | Pool ticker protection lookup (Pfiles, 05a) |
+| `Directory` | `checkTickerProtection(ticker)` | Pool ticker protection lookup at the service the operator names (Xhosts, 05c) |
 | `KeyGen` | `generate(BLS)` / `deriveFromMnemonics(words, path)` / `exportHardwareKey(path)` / `deriveVerificationKey(skey)` | BLS (testnet), CIP-1852 derivation, hardware public keys (04f, 03a, 21a, 23a) |
 | `Ledger` | `poolId(coldVkey)` / `convertPoolId(id, form)` / `vrfKeyHash(vkey)` / `keyHash(vkey)` / `credentialHash(vkey)` / `deriveId(vkey, kind)` / `calidusId(vkey)` | Identifiers (04a, 05a, 0x, 10, 21a, 23a, 15) |
 | `Ledger` | `newCounter(coldVkey)` / `decodeOpCert(opcert)` | Opcert counter and decoding (04a, 04d, 04e, 0x) |
