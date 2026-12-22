@@ -56,7 +56,7 @@ func wireHardware(env *cli.Env, store ports.Store, o cli.WireOptions, errw io.Wr
 		return nil
 	}
 	cfg := hwcli.Config{
-		Toolchain: o.Toolchain, Runner: execx.OS{}, TxID: native.Ledger{}.TransactionID, PolicyID: native.Ledger{}.PolicyID, Network: network,
+		Toolchain: o.Toolchain, Runner: execx.OS{}, TxID: native.Ledger{}.TransactionID, PolicyID: native.Ledger{}.PolicyID, BodyKeys: native.TxViewer{}.BodyKeys, Network: network,
 		OnWait: func(w hwcli.Wait) {
 			fmt.Fprintf(errw, "%s (waited %s, giving up in %s)\n", waitHint, w.Elapsed.Round(time.Second), w.Remaining.Round(time.Second))
 		},
@@ -154,6 +154,8 @@ func mapError(err error) error {
 		msg = err.Error() + "\nYou declined on the device, so nothing was signed, submitted or stored. Run the command again and approve on the device only after checking what it shows"
 	case errors.Is(err, hwcli.ErrDisconnected):
 		msg = err.Error() + "\nThe device went away during the action. Reconnect it, unlock it, open the Cardano app and run the command again. Nothing was submitted; a key generated on the device was not stored"
+	case errors.Is(err, hwcli.ErrColdKeyNeeded):
+		msg = err.Error() + "\nPay from an address whose key is in the workspace, or from the device that holds the pool's cold key. Nothing was signed, submitted or stored"
 	case errors.Is(err, hwcli.ErrExpertModeRequired):
 		msg = err.Error() + "\nEnable expert mode in the device's Cardano app, then run the command again with --allow-unrestricted (you are asked to confirm; the flag alone allows nothing). Nothing was signed, submitted or stored"
 	case errors.Is(err, hwcli.ErrToolUnavailable):

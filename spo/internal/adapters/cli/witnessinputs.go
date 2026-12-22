@@ -40,6 +40,29 @@ type spentInputs struct {
 	source string
 	at     []spentAt
 	why    string
+	// shared and scripts are what the inputs are compared with. They are here and not
+	// taken from alertFacts, which a fileReview empties of them when it speaks of the
+	// scripts itself.
+	shared  ownScripts
+	scripts [][]byte
+}
+
+// walletAt names the shared wallet of this workspace that a script address belongs
+// to: the one with that very address first, for two wallets can have one script.
+func (sp spentInputs) walletAt(s spentAt) (string, bool) {
+	name, found := "", false
+	for _, w := range sp.shared.wallets {
+		if w.wallet.ScriptHash() != s.cred {
+			continue
+		}
+		for _, network := range []uint8{0, 1} {
+			if a, err := w.wallet.Address(network); err == nil && string(a) == s.address {
+				return w.name, true
+			}
+		}
+		name, found = w.name, true
+	}
+	return name, found
 }
 
 // readSpent resolves the inputs of a body; without a provider of its own (offline, or
@@ -115,17 +138,13 @@ func (f alertFacts) spentAlerts() []alert {
 	var out, others []alert
 	mk := func(short, format string, a ...any) alert { return alert{fmt.Sprintf(format, a...), short} }
 	sp := f.spent
-	wallets := map[[28]byte]string{}
-	for _, w := range f.shared.wallets {
-		wallets[nativescript.Hash(0, w.wallet.Script().Encode())] = w.name
-	}
 	seen := map[[28]byte]bool{}
 	for _, s := range sp.at {
 		amount := adaText(s.lovelace)
 		if s.assets {
 			amount += " and native assets"
 		}
-		name, shared := wallets[s.cred]
+		name, shared := sp.walletAt(s)
 		switch {
 		case s.kind == credScript && shared:
 			seen[s.cred] = true
@@ -136,7 +155,7 @@ func (f alertFacts) spentAlerts() []alert {
 			who := "no payment key or shared wallet of this workspace"
 			if s.kind == credUnread {
 				who = "an address that cannot be read here"
-			} else if s.kind == credScript && !f.shared.read {
+			} else if s.kind == credScript && !sp.shared.read {
 				who = "a script; your shared wallets could not all be read, so it was not compared with them"
 			}
 			others = append(others, mk("", "it spends %s at %s: %s (as %s says)", amount, escapeUnsafe(s.address), who, sp.source))
@@ -150,13 +169,13 @@ func (f alertFacts) spentAlerts() []alert {
 	if sp.why != "" {
 		return append(out, mk("inputs NOT resolved", "whose money it spends was NOT resolved in full (%s): it may spend more of yours than is said here. Check the inputs yourself if this wallet pays", escapeUnsafe(sp.why)))
 	}
-	for _, raw := range f.scripts {
+	for _, raw := range sp.scripts {
 		s, err := nativescript.Parse(raw)
 		if err != nil {
 			continue
 		}
 		h := nativescript.Hash(0, s.Encode())
-		if name, mine := wallets[h]; mine && !seen[h] {
+		if name, mine := sp.walletAt(spentAt{cred: h}); mine && !seen[h] {
 			seen[h] = true
 			out = append(out, mk("does NOT spend the wallet it names", "it carries the script of your shared wallet %s, but NONE of its inputs is there (as %s says)", safePlain(name), sp.source))
 		}

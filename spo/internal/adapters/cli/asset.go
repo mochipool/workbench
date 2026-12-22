@@ -45,9 +45,10 @@ func (a *app) walletSendAssetsCommand() *cobra.Command {
 		sum      bool
 		flags    chainFlags
 		extra    extraFlags
+		collect  string
 	)
 	cmd := &cobra.Command{
-		Use:   "send-assets <from> <to> <asset>[=amount]... [--lovelace N] [--sum-duplicates] [--yes] [--transfer-file PATH]",
+		Use:   "send-assets <from> <to> <asset>[=amount]... [--lovelace N] [--collect NAME] [--sum-duplicates] [--yes] [--transfer-file PATH]",
 		Short: "Send native assets (with the lovelace they need) from a stored wallet",
 		Long: `Send native assets from a stored wallet to a stored address or a payment
 address. Each <asset> names what to send, with its amount after an equals sign:
@@ -66,7 +67,11 @@ shown and you are asked before anything is signed (default No; --yes approves).
 
 Extra parameters are flags, as for spo wallet send: --message, --metadata-file,
 --encrypt-messages, --utxo-limit, --only-utxo-with-asset, --skip-utxo-with-asset,
---input; and --keep-policy ID for ALLASSETS.`,
+--input; and --keep-policy ID for ALLASSETS.
+
+--collect NAME keeps the transaction instead of sending it, for a paying key
+on another computer whose public half is stored here: that computer signs a witness
+file, and spo tx witness send NAME sends.`,
 		Args: cobra.MinimumNArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sels, err := assets.ParseSelections(selectionWords(args[2:]), "")
@@ -74,6 +79,7 @@ Extra parameters are flags, as for spo wallet send: --message, --metadata-file,
 				return err
 			}
 			spec := envSpec{flags: &flags, config: true, extras: &extra, needs: assetTxNeeds()}
+			spec = collectSpec(spec, collect)
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, o WireOptions) error {
 				uc := wallet.SendAssets{
 					Store: s.Store, Signers: env.Signers, Utxos: env.Utxos, Params: env.Params, Tip: env.Tip,
@@ -85,6 +91,7 @@ Extra parameters are flags, as for spo wallet send: --message, --metadata-file,
 				if env.Submitter != nil && env.Queue != nil {
 					uc.Queue = nil
 				}
+				uc.Collect = a.collector(s, env, o, collect)
 				if yes {
 					uc.Approval = wallet.ApprovalSkip
 				}
@@ -94,7 +101,7 @@ Extra parameters are flags, as for spo wallet send: --message, --metadata-file,
 					if errors.Is(err, wallet.ErrDeclined) {
 						return fmt.Errorf("%w: nothing was signed, submitted or queued", err)
 					}
-					return err
+					return noKeyHint(err, collect)
 				}
 				for _, w := range res.Warnings {
 					fmt.Fprintf(a.d.Out, "Warning: %s\n", w)
@@ -102,10 +109,12 @@ Extra parameters are flags, as for spo wallet send: --message, --metadata-file,
 				if res.ApprovalSkipped {
 					sum := ports.TxSummary{Kind: "asset payment", Source: args[0], Destination: res.Destination,
 						Amount: fmt.Sprintf("%d asset type(s)", len(res.Sent)), Inputs: res.Inputs, Outputs: res.Outputs, Fee: res.Fee,
-						TTL: res.TTL, Message: messages, Size: res.Size, TxID: res.TxID, Route: routeName(res.Queued)}
+						TTL: res.TTL, Message: messages, Size: res.Size, TxID: res.TxID, Route: collectRoute(res.Collecting, res.Queued)}
 					printStakeSummary(a.d.Out, sum, summaryClaims(ctx, sum))
 				}
-				printSent(a.d.Out, res.Sent)
+				if !res.Collecting {
+					printSent(a.d.Out, res.Sent)
+				}
 				switch {
 				case res.Submitted:
 					fmt.Fprintf(a.d.Out, "Submitted transaction %s through %s.\n", res.TxID, env.Source(CapSubmit))
@@ -119,6 +128,7 @@ Extra parameters are flags, as for spo wallet send: --message, --metadata-file,
 	cmd.Flags().StringArrayVar(&messages, "message", nil, "CIP-20 message line, at most 64 bytes (repeatable)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "approve without asking (the summary is still printed)")
 	cmd.Flags().BoolVar(&sum, "sum-duplicates", false, "add up the amounts of an asset that is named more than once (default: refuse)")
+	cmd.Flags().StringVar(&collect, "collect", "", collectHelp)
 	extra.add(cmd, &messages, extraAssets)
 	addSubmitFlags(cmd, &flags, true)
 	return cmd
@@ -189,7 +199,7 @@ script. ` + hardwareUntested,
 	newCmd.Flags().Uint64Var(&lifetime, "lifetime", 0, "make the policy expire this many slots from now (default: never)")
 	hw.add(newCmd, 0)
 	addChainFlags(newCmd, &flags, false)
-	p.AddCommand(newCmd, a.renameCommand(identity.OwnerPolicy, "policy"), a.mergeCommand(identity.OwnerPolicy, "policy"))
+	p.AddCommand(newCmd, a.exportPublicKeyCommand(policyKeyNoun), a.importPublicKeyCommand(policyKeyNoun), a.renameCommand(identity.OwnerPolicy, "policy"), a.mergeCommand(identity.OwnerPolicy, "policy"))
 	return p
 }
 
@@ -207,13 +217,14 @@ func (a *app) assetMintBurnCommand(burn bool) *cobra.Command {
 		yes      bool
 		flags    chainFlags
 		extra    extraFlags
+		collect  string
 	)
 	verb, past := "mint", "minted"
 	if burn {
 		verb, past = "burn", "burned"
 	}
 	cmd := &cobra.Command{
-		Use:   verb + " <policy.asset> <amount> <payer> [--yes] [--transfer-file PATH]",
+		Use:   verb + " <policy.asset> <amount> <payer> [--collect NAME] [--yes] [--transfer-file PATH]",
 		Short: strings.ToUpper(verb[:1]) + verb[1:] + " an amount of an asset under a stored policy",
 		Long: `<policy.asset> is the policy name, a dot and the asset name (letters and
 digits, or {hex}). <amount> is a positive number. <payer> names the stored
@@ -236,11 +247,17 @@ settle applies it on the machine that queued it. Show it with: spo asset show
 <policy.asset>.
 
 The extra parameters are flags: --message, --metadata-file, --encrypt-messages
-and --input TXHASH#IX.`,
+and --input TXHASH#IX.
+
+--collect NAME keeps the transaction instead of sending it, for a policy key or a paying key
+on another computer whose public half is stored here: that computer signs a witness
+file, and spo tx witness send NAME sends. The asset record waits
+for that transaction like for any other.`,
 		Args: cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			needs := assetTxNeeds(CapPolicyID, CapClock)
-			spec := envSpec{flags: &flags, config: true, extras: &extra, needs: needs, settles: true}
+			spec := envSpec{flags: &flags, config: true, extras: &extra, needs: needs, settles: collect == ""}
+			spec = collectSpec(spec, collect)
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, o WireOptions) error {
 				base := appassets.Base{
 					Store: s.Store, Signers: env.Signers, Utxos: env.Utxos, Params: env.Params, Tip: env.Tip,
@@ -252,6 +269,7 @@ and --input TXHASH#IX.`,
 				if env.Submitter != nil && env.Queue != nil {
 					base.Queue = nil
 				}
+				base.Collect = a.collector(s, env, o, collect)
 				if yes {
 					base.Approval = txflow.ApprovalSkip
 				}
@@ -267,6 +285,9 @@ and --input TXHASH#IX.`,
 					if errors.Is(err, txflow.ErrDeclined) {
 						return fmt.Errorf("%w: nothing was signed, submitted or queued", err)
 					}
+					if collect == "" && (errors.Is(err, appassets.ErrNoPayer) || errors.Is(err, appassets.ErrPolicyFiles)) {
+						err = &explained{msg: err.Error() + "\n" + collectHint, err: err}
+					}
 					if res.TxID != (chain.TxID{}) {
 						a.reportAsset(ctx, verb, args, res, env, o, messages, s)
 					}
@@ -279,6 +300,7 @@ and --input TXHASH#IX.`,
 	}
 	cmd.Flags().StringArrayVar(&messages, "message", nil, "CIP-20 message line, at most 64 bytes (repeatable)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "approve without asking (the summary is still printed)")
+	cmd.Flags().StringVar(&collect, "collect", "", collectHelp)
 	extra.add(cmd, &messages, extraMint)
 	addSettleFlags(cmd, &flags, true)
 	return cmd
@@ -289,7 +311,7 @@ func (a *app) reportAsset(ctx context.Context, verb string, args []string, res a
 	if res.ApprovalSkipped {
 		sum := ports.TxSummary{Kind: "asset " + verb, Source: args[2], Destination: args[2],
 			Amount: args[1] + " " + args[0], Inputs: res.Inputs, Outputs: res.Outputs, Fee: res.Fee, TTL: res.TTL,
-			Message: messages, Size: res.Size, TxID: res.TxID, Route: routeName(res.Queued), Minted: res.Minted}
+			Message: messages, Size: res.Size, TxID: res.TxID, Route: collectRoute(res.Collecting, res.Queued), Minted: res.Minted}
 		printStakeSummary(w, sum, summaryClaims(ctx, sum))
 	}
 	switch {
@@ -297,6 +319,10 @@ func (a *app) reportAsset(ctx context.Context, verb string, args []string, res a
 		fmt.Fprintf(w, "Submitted transaction %s through %s.\n", res.TxID, env.Source(CapSubmit))
 	case res.Queued:
 		fmt.Fprintf(w, "Queued transaction %s in %s. Submit it from an online machine.\n", res.TxID, o.TransferFile)
+	}
+	if res.Collecting {
+		fmt.Fprintf(w, "The asset record %s is not changed yet: it is applied when the transaction was sent and is confirmed.\n", shown(res.Record))
+		return
 	}
 	if res.RecordPending {
 		a.reportPending(w, "asset record "+shown(res.Record), res.Queued, s)

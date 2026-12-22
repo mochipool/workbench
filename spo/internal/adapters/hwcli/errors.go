@@ -33,6 +33,9 @@ var (
 	// ErrExpertModeRequired: the device refused for a security reason; enable
 	// expert mode on the device and allow unrestricted mode (SPO-21b-PRE-009).
 	ErrExpertModeRequired = errors.New("the hardware wallet needs expert mode to sign this transaction: enable it on the device and allow unrestricted mode")
+	// ErrColdKeyNeeded: a device pays for a pool registration only together with the
+	// pool's cold key, on the same device (SPO-Xcustody-INV-761).
+	ErrColdKeyNeeded = errors.New("a hardware wallet pays for a pool registration only when it also holds the pool's cold key")
 	// ErrToolFailed: the tool exited non-zero with no recognised message.
 	ErrToolFailed = errors.New("cardano-hw-cli failed")
 	// ErrBadDeviceOutput: a file the tool wrote is not the shape the adapter

@@ -104,6 +104,7 @@ Terms: a **sink** is the place the copy goes. An **object** is one stored file, 
 
 - **SPO-Xbackup-INV-001** An interrupted upload (a connection broken before or in the middle of the body, a cancelled context) leaves no object and no partial object in the sink, and the directory adapter leaves no temporary file.
 - **SPO-Xbackup-INV-002** The use case imports no adapter and no `os`, reaches a sink only through the object ports and scratch space only through `ports.Scratch`; no package of the module imports an AWS SDK module.
+- **SPO-Xbackup-INV-800** **A checkpoint key takes the place only of the key its authorisation was for.** `workspace checkpoint-key enroll` and `remove` read the record, ask for PINs, touches and what PRE-016 to PRE-018 demand, and then write. The transaction that writes reads the record again: when it is no longer the one that was read (a key where there was none, another key, or none), nothing is written and the command says that the key changed while it ran. A first enrolment, which proves nothing, so never replaces a key.
 
 ## Not covered
 

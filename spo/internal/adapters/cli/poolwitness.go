@@ -49,11 +49,13 @@ func (t terminalApprover) ApproveSigning(ctx context.Context, ask ports.SigningA
 	cols, _ := geometry(t.a.term)
 	w := t.a.d.Out
 	spent := readSpent(ctx, t.inputs, ask.View.Inputs)
+	spent.shared, spent.scripts = t.shared, ask.Scripts
 	f := alertFacts{view: ask.View, aux: ask.Aux, scripts: ask.Scripts, role: ask.Role, key: ask.Key, owned: t.owned, shared: t.shared, spent: &spent}
-	alerts := reviewAlerts(f)
+	alerts := fileReview{alertFacts: f, parts: ask.Parts}.alerts()
 	printAlerts(w, alerts, cols)
 	// what somebody chose is quoted, as in the party review
 	printTxView(w, quotedView(ask.View), viewClaims(ctx, ask.View))
+	printFileParts(w, ask.View, ask.Parts)
 	if ask.Aux != nil {
 		fmt.Fprintf(w, "Metadata  (%d label(s))\n", len(ask.Aux.Labels))
 		for _, l := range ask.Aux.Labels {
@@ -92,7 +94,7 @@ func (a *app) witnessSignCommand() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "sign <file> --key NAME",
-		Short: "Sign a witness transfer file with a stored staking key or a pool cold key (on the signer's machine)",
+		Short: "Sign a witness transfer file with the stored key it asks for (on the signer's machine)",
 		Long: `Decode the transaction in the witness transfer file <file>, show it in full and
 sign it with the stored staking key NAME (".staking" is added) when you answer
 yes (default No). The file is rewritten in place with the witness and the date;
@@ -100,19 +102,22 @@ send it back to the pool operator, who imports it with: spo pool witness import.
 
 The file is not trusted: the window (ttl) must be open, the key must be the one
 the witness was requested for, the network must be this workspace's, and a body
-with parts that cannot be shown in full (proposals, a mint, scripts, datums,
-collateral, reference inputs) is refused. Your own chain provider, when this
-workspace has one, is asked whose money the inputs are; offline the review says
-that this was not resolved. Nothing else but the file and your own keys is used,
-and no flag answers the question: a transaction is never signed unseen.
+with parts that cannot be shown in full (datums, reference inputs, a mint without
+the script of its policy, a script that nothing explains) is refused. Your own chain
+provider, when this workspace has one, is asked whose money the inputs are; offline
+the review says that this was not resolved. Nothing else but the file and your own
+keys is used, and no flag answers the question: a transaction is never signed unseen.
 A key on a hardware wallet signs through the device.
 
 The cold key of a pool signs only a file that asks for it, and only when you name
-it: --key POOL.node. A file that asks for the paying key is signed with --key PAYER.`,
+it: --key POOL.node. So do a DRep key (NAME.drep), the committee keys (NAME.cc-cold,
+NAME.cc-hot) and a policy key (POLICY.policy), and each only a transaction that has
+a certificate, a vote or a mint which needs it. A file that asks for the paying key
+is signed with --key PAYER.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if key == "" {
-				return errors.New("--key NAME is required: the stored staking key that signs, POOL.node for the cold key of a pool, or the name of the paying key")
+				return errors.New("--key NAME is required: the stored staking key that signs, the name of the paying key, or NAME.node, NAME.drep, NAME.cc-cold, NAME.cc-hot or NAME.policy")
 			}
 			spec := envSpec{flags: &cf, config: true, needs: []Need{CapSigners, CapGenesis, CapTip, CapClock, CapTxView, CapTxID}}
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, o WireOptions) error {
@@ -166,7 +171,7 @@ it: --key POOL.node. A file that asks for the paying key is signed with --key PA
 			})
 		},
 	}
-	cmd.Flags().StringVar(&key, "key", "", "the stored staking key that signs (NAME or NAME.staking), POOL.node for the cold key of a pool, or the name of the paying key")
+	cmd.Flags().StringVar(&key, "key", "", "the stored staking key that signs (NAME or NAME.staking), the name of the paying key, or the key with its ending: POOL.node, NAME.drep, NAME.cc-cold, NAME.cc-hot, POLICY.policy")
 	addChainFlags(cmd, &cf, false)
 	return cmd
 }

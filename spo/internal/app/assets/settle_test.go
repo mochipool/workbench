@@ -14,6 +14,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/transferfile"
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
@@ -363,9 +364,13 @@ func (idCalc) TransactionID(tx []byte) (chain.TxID, error) { return txIDOf(tx), 
 // mintViewer is a TxViewer whose decoded body is fixed.
 type mintViewer struct{ view party.TxView }
 
-func (mintViewer) BodyOf(tx []byte) ([]byte, error)      { return tx, nil }
-func (m mintViewer) View([]byte) (party.TxView, error)   { return m.view, nil }
-func (mintViewer) ScriptsOf([]byte) ([][]byte, error)    { return nil, nil }
+func (mintViewer) BodyOf(tx []byte) ([]byte, error)              { return tx, nil }
+func (m mintViewer) View([]byte) (party.TxView, error)           { return m.view, nil }
+func (mintViewer) ScriptsOf([]byte) ([][]byte, error)            { return nil, nil }
+func (mintViewer) ActionsOf([]byte) ([]governance.Action, error) { return nil, nil }
+func (mintViewer) PlutusOf([]byte) (txbuild.PlutusWitness, error) {
+	return txbuild.PlutusWitness{}, nil
+}
 func (mintViewer) AuxOf([]byte) ([]byte, error)          { return nil, nil }
 func (mintViewer) ViewAux([]byte) (party.AuxView, error) { return party.AuxView{}, nil }
 

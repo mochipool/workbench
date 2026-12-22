@@ -305,12 +305,8 @@ whose key signed it. "Sent" is what the sender's clock said.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error {
-				var e mail.Entry
-				if err := r.s.Store.Update(ctx, func(w ports.NamedWriter) error {
-					var err error
-					e, err = appmail.MarkRead(w, idArg(args[0]), !keep)
-					return err
-				}); err != nil {
+				e, err := appmail.Inbox{Store: r.s.Store}.MarkRead(ctx, idArg(args[0]), !keep)
+				if err != nil {
 					return err
 				}
 				names, err := r.peerNames(ctx)
@@ -346,14 +342,15 @@ came (spo party events).`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error {
-				if err := r.s.Store.Update(ctx, func(w ports.NamedWriter) error {
-					for _, id := range args {
-						if _, err := appmail.Delete(w, idArg(id)); err != nil {
-							return fmt.Errorf("%s: %w", safeText(id), err)
-						}
-					}
-					return nil
-				}); err != nil {
+				ids := make([]string, len(args))
+				for i, id := range args {
+					ids[i] = idArg(id)
+				}
+				bad, err := appmail.Inbox{Store: r.s.Store}.Delete(ctx, ids)
+				if bad >= 0 {
+					err = fmt.Errorf("%s: %w", safeText(args[bad]), err)
+				}
+				if err != nil {
 					return fmt.Errorf("%w; nothing was removed", err)
 				}
 				fmt.Fprintf(a.d.Out, "Removed %d message(s).\n", len(args))

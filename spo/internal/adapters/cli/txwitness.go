@@ -11,12 +11,14 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
+	"github.com/mochipool/workbench/spo/internal/app/poolops"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -51,7 +53,7 @@ func (a *app) collector(s *session, env *Env, o WireOptions, name string) txflow
 	}
 	r := &partyRun{a: a, s: s, env: env, o: o}
 	return func(ctx context.Context, in txflow.Collecting) error {
-		c, err := r.coordinator()
+		c, err := r.collectionCoordinator()
 		if err != nil {
 			return err
 		}
@@ -133,7 +135,7 @@ func (r *partyRun) printCollection(ctx context.Context, name string) error {
 			continue
 		}
 		fmt.Fprintf(w, "  %s: %s\n", safeText(s.Name), collectFileHint(name, s.Name))
-		if s.Role == custody.RoleStake {
+		if s.CheckParty(party.Fingerprint{1}) == nil && s.Role.SignsOverSession() {
 			fmt.Fprintf(w, "    or from an enrolled party over a session: spo tx witness assign %s %s PARTY\n", name, s.Name)
 		}
 	}
@@ -167,9 +169,11 @@ func (a *app) txWitnessCommand() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "witness",
 		Short: "Signatures of a transaction that was built with --collect: list, status, export, sign, import, assign, tell, send, clear",
-		Long: `A command that takes --collect NAME (pool retire, vote submit, stake register,
-stake delegate, stake vote-delegate, stake deregister, wallet claim-rewards,
-wallet shared send) builds its transaction and keeps it under NAME instead of
+		Long: `A command that takes --collect NAME (wallet send, wallet send-assets, wallet
+claim-rewards, wallet shared send, delegate, claim-rewards and deregister, asset
+mint and burn, stake register, delegate, vote-delegate and deregister, pool retire,
+drep register and retire, committee authorize and resign, action submit, vote
+submit) builds its transaction and keeps it under NAME instead of
 sending it. The keys in this workspace sign at once. Every other signature comes
 back as a witness file, or, for a stake key, from an enrolled party over a session.
 Then spo tx witness send NAME sends exactly the transaction that was signed.
@@ -234,12 +238,13 @@ func (a *app) txwStatusCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				view, _, err := viewOfTx(r.env.TxViewer, info.Coll.Body.CBOR)
+				view, _, parts, err := viewOfTx(r.env.TxViewer, info.Coll.Body.CBOR)
 				if err != nil {
 					return err
 				}
 				fmt.Fprintln(a.d.Out)
 				printTxView(a.d.Out, view, viewClaims(ctx, view))
+				printFileParts(a.d.Out, view, parts)
 				return nil
 			})
 		},
@@ -248,22 +253,32 @@ func (a *app) txwStatusCommand() *cobra.Command {
 	return cmd
 }
 
-// viewOfTx decodes a transaction and its metadata for display.
-func viewOfTx(v ports.TxViewer, tx []byte) (party.TxView, *party.AuxView, error) {
+// viewOfTx decodes a transaction for display, also one that nobody may sign.
+func viewOfTx(v ports.TxViewer, tx []byte) (party.TxView, *party.AuxView, pool.FileParts, error) {
+	fail := func(err error) (party.TxView, *party.AuxView, pool.FileParts, error) {
+		return party.TxView{}, nil, pool.FileParts{}, err
+	}
 	body, err := v.BodyOf(tx)
 	if err != nil {
-		return party.TxView{}, nil, err
+		return fail(err)
 	}
 	view, err := v.View(body)
 	if err != nil {
-		return view, nil, err
+		return fail(err)
+	}
+	parts, err := poolops.PartsOf(v, tx, body, view)
+	if err != nil {
+		return fail(err)
 	}
 	raw, err := v.AuxOf(tx)
-	if err != nil || len(raw) == 0 {
-		return view, nil, err
+	if err != nil {
+		return fail(err)
+	}
+	if len(raw) == 0 {
+		return view, nil, parts, nil
 	}
 	aux, err := v.ViewAux(raw)
-	return view, &aux, err
+	return view, &aux, parts, err
 }
 
 func (a *app) txwExportCommand() *cobra.Command {
@@ -275,7 +290,7 @@ func (a *app) txwExportCommand() *cobra.Command {
 		Long: `Write the witness file of <slot> (spo tx witness status NAME lists them) to <file>.
 It holds the whole unsigned transaction and no secret. The computer that has the
 key signs it with spo tx witness sign FILE --key KEY; a pool's cold key is named
-POOL.node. Bring the file back with spo tx witness import.`,
+POOL.node, a DRep key NAME.drep. Bring the file back with spo tx witness import.`,
 		Args: cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.collected(cmd, &f, nil, func(ctx context.Context, r *partyRun, c multisig.Coordinator) error {
@@ -342,7 +357,7 @@ func (a *app) txwAssignCommand() *cobra.Command {
 		Short: "Say which enrolled party is asked for the signature of a stake key",
 		Long: `Give the open signature of a stake key to the enrolled party <party>, or to
 "external" (a witness file). The transaction and the signatures collected so far
-stay. A pool's cold key and a paying key sign by witness file only.`,
+stay. Every other key signs by witness file only.`,
 		Args: cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.collected(cmd, &f, []Need{CapGenesis, CapTip}, func(ctx context.Context, r *partyRun, c multisig.Coordinator) error {
@@ -351,6 +366,11 @@ stay. A pool's cold key and a paying key sign by witness file only.`,
 					slot += ".staking"
 				}
 				res, err := c.Assign(ctx, multisig.CollectionRef{Kind: multisig.KindStandalone, Name: args[0]}, slot, args[2])
+				if errors.Is(err, pool.ErrUnknownSlot) && slot != args[1] {
+					// the slot of another key has the bare name: say how that one signs
+					slot = args[1]
+					res, err = c.Assign(ctx, multisig.CollectionRef{Kind: multisig.KindStandalone, Name: args[0]}, slot, args[2])
+				}
 				if errors.Is(err, multisig.ErrNotAssignable) {
 					return fmt.Errorf("%w. This one signs by file: %s", err, collectFileHint(args[0], slot))
 				}
@@ -433,7 +453,7 @@ the cold key signs.`,
 				if err != nil {
 					return err
 				}
-				view, aux, err := viewOfTx(env.TxViewer, tx)
+				view, aux, parts, err := viewOfTx(env.TxViewer, tx)
 				if err != nil {
 					return err
 				}
@@ -444,31 +464,30 @@ the cold key signs.`,
 				if err := view.CheckNetwork(party.NetworkIDOf(magic)); err != nil {
 					return err
 				}
-				scripts, err := env.TxViewer.ScriptsOf(tx)
+				hidden, err := parts.CheckFile(view, party.NetworkIDOf(magic))
 				if err != nil {
 					return err
 				}
-				f := alertFacts{view: view, aux: aux, scripts: scripts}
-				if tf.SigningName == tf.PoolFile+".node" {
+				f := alertFacts{view: view, aux: aux, scripts: parts.Scripts}
+				if role := pool.RoleOfSlot(tf.SigningName); role != custody.RolePayment && role != custody.RoleStake {
 					if e, err := pool.ParseEnvelope(tf.SigningVKey); err == nil {
 						if k, err := e.Key32(); err == nil {
-							if id, err := chain.PoolIDOf(k); err == nil {
-								f.role, f.key = custody.RolePoolCold, [28]byte(id)
-							}
+							f.role, f.key = role, txbuild.HashKey(k)
 						}
 					}
 				}
 				w := a.d.Out
 				cols, _ := geometry(a.term)
-				printAlertsAs(w, "WHAT ITS SIGNER IS WARNED OF (worked out from the transaction itself)", reviewAlerts(f), cols)
+				printAlertsAs(w, "WHAT ITS SIGNER IS WARNED OF (worked out from the transaction itself)", fileReview{alertFacts: f, parts: parts}.alerts(), cols)
 				printTxView(w, view, viewClaims(ctx, view))
+				printFileParts(w, view, parts)
 				printAux(w, aux)
 				state := "not signed yet"
 				if tf.Signed() {
 					state = "signed"
 				}
 				fmt.Fprintf(w, "Transaction %s, for %s: %s. Nothing was signed here.\n", id, safeText(tf.SigningName), state)
-				for _, u := range view.Undisplayable() {
+				for _, u := range hidden {
 					fmt.Fprintf(w, "NOT SHOWN IN FULL: %s\n", safeText(u))
 				}
 				return nil
@@ -479,7 +498,7 @@ the cold key signs.`,
 }
 
 // tellText says what a transaction does in the words of a message to a peer.
-func tellText(kind string, id chain.TxID, end string, view party.TxView) string {
+func tellText(kind string, id chain.TxID, end string, view party.TxView, parts pool.FileParts) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Planned: %s.\n", kind)
 	for _, v := range view.Votes {
@@ -498,9 +517,19 @@ func tellText(kind string, id chain.TxID, end string, view party.TxView) string 
 	for _, x := range view.Withdrawals {
 		fmt.Fprintf(&b, "- withdraws %s from %s\n", adaText(x.Lovelace), x.Account)
 	}
-	for _, o := range view.Outputs {
-		fmt.Fprintf(&b, "- pays %s to %s\n", adaText(o.Lovelace), o.Address)
+	for _, m := range view.Mint {
+		fmt.Fprintf(&b, "- mints (a burn is negative) %d %s\n", m.Quantity, assetText(chain.AssetID{Policy: m.Policy, Name: m.Name}))
 	}
+	for _, a := range parts.Actions {
+		fmt.Fprintf(&b, "- proposes %s, deposit %s back to %s\n", a.Kind, adaText(uint64(a.Deposit)), a.Return)
+		for _, w := range a.Withdrawals {
+			fmt.Fprintf(&b, "  that takes %s from the treasury to %s\n", adaText(uint64(w.Amount)), w.Account)
+		}
+	}
+	for _, o := range view.Outputs {
+		fmt.Fprintf(&b, "- pays %s to %s\n", outputText(o), o.Address)
+	}
+	fmt.Fprintf(&b, "- fee %s\n", adaText(view.Fee))
 	fmt.Fprintf(&b, "Transaction %s, valid until %s. When it is sent, check it yourself: spo tx status %s", id, end, id)
 	return b.String()
 }
@@ -522,11 +551,11 @@ for no signature, and to them it is your word until they look the id up.`,
 				if err != nil {
 					return collectionErr(err, args[0])
 				}
-				view, _, err := viewOfTx(r.env.TxViewer, info.Coll.Body.CBOR)
+				view, _, parts, err := viewOfTx(r.env.TxViewer, info.Coll.Body.CBOR)
 				if err != nil {
 					return err
 				}
-				note := party.Note{Text: tellText(info.About.Kind, info.Coll.Body.ID, validText(info.Coll.TTL, r.env.slotTime(ctx, info.Coll.TTL), r.env.Clock.Now()), view)}
+				note := party.Note{Text: tellText(info.About.Kind, info.Coll.Body.ID, validText(info.Coll.TTL, r.env.slotTime(ctx, info.Coll.TTL), r.env.Clock.Now()), view, parts)}
 				if err := note.Validate(); err != nil {
 					return err
 				}
@@ -566,7 +595,7 @@ for the transaction (the retirement of a pool) is applied once it is confirmed.`
 			spec := envSpec{flags: &f, config: true, needs: append(needs, collectNeeds...), sealed: true, settles: true}
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, o WireOptions) error {
 				r := &partyRun{a: a, s: s, env: env, o: o}
-				c, err := r.coordinator()
+				c, err := r.collectionCoordinator()
 				if err != nil {
 					return err
 				}
@@ -584,15 +613,17 @@ for the transaction (the retirement of a pool) is applied once it is confirmed.`
 					owned = keys.Owned()
 				}
 				shared := loadOwnScripts(ctx, s.Store)
-				ask := func(ctx context.Context, info multisig.StandaloneInfo, view party.TxView, aux *party.AuxView) (bool, error) {
+				ask := func(ctx context.Context, info multisig.StandaloneInfo, _ party.TxView, aux *party.AuxView) (bool, error) {
 					cols, _ := geometry(a.term)
-					scripts, err := env.TxViewer.ScriptsOf(info.Coll.Body.CBOR)
+					// what the collection was checked with leaves out what is explained
+					view, _, parts, err := poolops.ReadFileTx(env.TxViewer, info.Coll.Body.CBOR, party.NetworkIDOf(c.NetworkMagic))
 					if err != nil {
 						return false, err
 					}
-					f := alertFacts{view: view, aux: aux, scripts: scripts, owned: owned, shared: shared}
-					printAlerts(w, reviewAlerts(f), cols)
+					f := alertFacts{view: view, aux: aux, scripts: parts.Scripts, owned: owned, shared: shared}
+					printAlerts(w, fileReview{alertFacts: f, parts: parts}.alerts(), cols)
 					printTxView(w, view, viewClaims(ctx, view))
+					printFileParts(w, view, parts)
 					printAux(w, aux)
 					fmt.Fprintf(w, "Collection %s (%s), all %d signatures are in.\n  tx id        %s\n  valid until  %s\n", safePlain(args[0]), safeText(info.About.Kind),
 						len(info.Coll.Slots), info.Coll.Body.ID, validText(info.Coll.TTL, env.slotTime(ctx, info.Coll.TTL), env.Clock.Now()))

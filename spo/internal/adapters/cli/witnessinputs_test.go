@@ -61,10 +61,17 @@ func TestAWitnessFileSaysWhoseMoneyIsSpent(t *testing.T) {
 	at := func(a chain.Address, n uint64) chain.Reading[chain.ResolvedUtxo] {
 		return chain.Value(chain.ResolvedUtxo{Address: a, Lovelace: chain.Lovelace(n)})
 	}
+	staked := rent
+	staked.Staked = true
+	stakedAddr, err := staked.Address(0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	const names, spends = "carries the script of your SHARED WALLET rent", "of your SHARED WALLET rent"
 	notResolved := "was NOT resolved in full"
 	for _, c := range []struct {
 		name       string
+		staked     bool
 		in         []chain.Reading[chain.ResolvedUtxo]
 		err        error
 		offline    bool
@@ -75,6 +82,8 @@ func TestAWitnessFileSaysWhoseMoneyIsSpent(t *testing.T) {
 			want: []string{names, "it SPENDS 7.000000 ADA " + spends + ", " + string(rentAddr) + " (as koios says)"}, none: []string{notResolved, "NONE of its inputs"}},
 		{name: "the wallet, its script left out", in: []chain.Reading[chain.ResolvedUtxo]{at(rentAddr, 4_000_000)}, want: []string{"it SPENDS 4.000000 ADA " + spends}},
 		{name: "the wallet under a stake key", in: []chain.Reading[chain.ResolvedUtxo]{at(rentStaked, 4_000_000)}, want: []string{"it SPENDS 4.000000 ADA " + spends + ", " + string(rentStaked)}},
+		{name: "a wallet with a stake part", staked: true, script: true, in: []chain.Reading[chain.ResolvedUtxo]{at(stakedAddr, 4_000_000)}, want: []string{"it SPENDS 4.000000 ADA of your SHARED WALLET pool, " + string(stakedAddr)}, none: []string{notResolved, "NONE of its inputs"}},
+		{name: "the script of a wallet with a stake part, passed off", staked: true, script: true, in: []chain.Reading[chain.ResolvedUtxo]{at(addr(0x70, fill(8)), 4_000_000)}, want: []string{"NONE of its inputs is there"}, none: []string{"it SPENDS", "it spends or"}},
 		{name: "a passed off script", script: true, in: []chain.Reading[chain.ResolvedUtxo]{at(addr(0x70, fill(8)), 4_000_000)},
 			want: []string{names, "NONE of its inputs is there", "it spends 4.000000 ADA at"}, none: []string{"SPENDS 4"}},
 		{name: "a key address with the bytes of the script", in: []chain.Reading[chain.ResolvedUtxo]{at(lookalike, 4_000_000)}, want: []string{"it spends 4.000000 ADA at"}, none: []string{"it SPENDS"}},
@@ -101,6 +110,9 @@ func TestAWitnessFileSaysWhoseMoneyIsSpent(t *testing.T) {
 			var b bytes.Buffer
 			ap := terminalApprover{a: newApp(Deps{Terminal: &scriptTerm{t: t, lines: []string{"n"}}, Out: &b, Err: &b}),
 				owned: party.OwnedKeys{Payment: [][28]byte{mine}}, shared: ownScripts{read: true, wallets: []ownShared{{"rent", rent}}}}
+			if c.staked { // two wallets with one script: the address tells them apart
+				ap.shared.wallets = append(ap.shared.wallets, ownShared{"pool", staked})
+			}
 			if !c.offline {
 				ap.inputs = own
 			}

@@ -46,6 +46,9 @@ func (Ledger) BuildCertificate(spec stake.Spec) (stake.Certificate, error) {
 		return buildGovCertificate(spec)
 	}
 	cred := common.Credential{CredType: common.CredentialTypeAddrKeyHash, Credential: common.CredentialHash(spec.Stake)}
+	if spec.Script {
+		cred.CredType = common.CredentialTypeScriptHash
+	}
 	var cert any
 	switch spec.Kind {
 	case stake.CertRegistration:
@@ -78,7 +81,7 @@ func (Ledger) BuildCertificate(spec stake.Spec) (stake.Certificate, error) {
 	}
 	out := stake.Certificate{Spec: spec, CBOR: raw, Envelope: env}
 	// The encoding must read back as the spec it was made from.
-	back, err := Ledger{}.DecodeCertificate(env)
+	back, err := decodeCertificate(env, spec.Script)
 	if err != nil {
 		return stake.Certificate{}, fmt.Errorf("the encoded certificate does not read back: %w", err)
 	}
@@ -109,6 +112,13 @@ func certEnvelope(kind stake.CertKind, raw []byte) ([]byte, error) {
 //
 // spec: SPO-06-IN-002, SPO-08b-IN-002, SPO-22b-IN-002
 func (Ledger) DecodeCertificate(envelope []byte) (stake.Certificate, error) {
+	return decodeCertificate(envelope, false)
+}
+
+// decodeCertificate reads a certificate whose stake credential is a key, or, with
+// script, a script hash: a workflow that is handed a certificate file signs with a
+// stake key and takes no script.
+func decodeCertificate(envelope []byte, script bool) (stake.Certificate, error) {
 	var e struct {
 		Type    string `json:"type"`
 		CborHex string `json:"cborHex"`
@@ -131,6 +141,12 @@ func (Ledger) DecodeCertificate(envelope []byte) (stake.Certificate, error) {
 		return stake.Certificate{}, fmt.Errorf("%w: %v", ErrUnsupportedCertificate, err)
 	}
 	key := func(c common.Credential) (stake.KeyHash, error) {
+		if script {
+			if c.CredType != common.CredentialTypeScriptHash {
+				return stake.KeyHash{}, fmt.Errorf("%w: the stake credential is a key, not a script hash", ErrUnsupportedCertificate)
+			}
+			return stake.KeyHash(c.Credential), nil
+		}
 		if c.CredType != common.CredentialTypeAddrKeyHash {
 			return stake.KeyHash{}, fmt.Errorf("%w: the stake credential is a script hash, not a key", ErrUnsupportedCertificate)
 		}
@@ -182,6 +198,7 @@ func (Ledger) DecodeCertificate(envelope []byte) (stake.Certificate, error) {
 	default:
 		return stake.Certificate{}, fmt.Errorf("%w: certificate type %d", ErrUnsupportedCertificate, w.Type)
 	}
+	spec.Script = script
 	if err := spec.Validate(); err != nil {
 		return stake.Certificate{}, err
 	}

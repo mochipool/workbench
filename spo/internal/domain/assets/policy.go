@@ -3,6 +3,7 @@ package assets
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
 	"strconv"
 	"strings"
 )
@@ -79,4 +80,13 @@ func ValidBefore(slot uint64, limited bool) string {
 		return Unlimited
 	}
 	return strconv.FormatUint(slot, 10)
+}
+
+// PolicyOf is the policy id of the script that PolicyScript writes.
+func PolicyOf(key [28]byte, expiry uint64, limited bool) [28]byte {
+	s := nativescript.Script{Kind: nativescript.Sig, Key: nativescript.KeyHash(key)}
+	if limited {
+		s = nativescript.Script{Kind: nativescript.All, Subs: []nativescript.Script{{Kind: nativescript.Before, Slot: expiry}, s}}
+	}
+	return nativescript.Hash(0, s.Encode())
 }

@@ -19,12 +19,21 @@ type mem struct {
 }
 
 func (m *mem) Load(context.Context) (*checkpoint.KeyRecord, error) { return m.rec, nil }
-func (m *mem) Save(_ context.Context, r checkpoint.KeyRecord) error {
-	m.rec = &r
-	m.saves++
+func (m *mem) Replace(_ context.Context, old, next *checkpoint.KeyRecord) error {
+	if !same(m.rec, old) {
+		return ErrKeyChanged
+	}
+	if m.rec = next; next != nil {
+		m.saves++
+	} else {
+		m.deletes++
+	}
 	return nil
 }
-func (m *mem) Delete(context.Context) error { m.rec = nil; m.deletes++; return nil }
+
+type clockFunc func() time.Time
+
+func (f clockFunc) Now() time.Time { return f() }
 
 func pin(p string) func(context.Context) (*ports.Secret, error) {
 	return func(context.Context) (*ports.Secret, error) { return ports.TakeSecret([]byte(p)) }
@@ -44,7 +53,7 @@ var ws = bytes.Repeat([]byte{0xab}, 16)
 
 func newRig(t *testing.T, policy string) *rig {
 	r := &rig{t: t, sk: fakesk.New(map[string]string{"/dev/a": "1111", "/dev/b": "2222", "/dev/c": "3333"}), recs: &mem{}}
-	r.env = Env{WorkspaceID: ws, Policy: policy, Records: r.recs, Signer: r.sk,
+	r.env = Env{WorkspaceID: ws, Policy: policy, Records: r.recs, Signer: r.sk, Clock: clockFunc(time.Now),
 		DailyCredentials: func(context.Context) ([][]byte, error) { return r.daily, nil },
 		ProveRecovery:    func(context.Context) error { r.recovery++; return r.recErr },
 	}
@@ -222,7 +231,7 @@ func TestAStaleReplacementIsRefused(t *testing.T) {
 	}
 	base := time.Now()
 	n := 0
-	r.env.Now = func() time.Time { n++; return base.Add(time.Duration(n) * time.Hour) }
+	r.env.Clock = clockFunc(func() time.Time { n++; return base.Add(time.Duration(n) * time.Hour) })
 	if _, _, err := r.enrol("/dev/c", r.oldKey("/dev/b")); err == nil || !strings.Contains(err.Error(), "not recent") {
 		t.Fatalf("%v", err)
 	}

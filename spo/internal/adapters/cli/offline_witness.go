@@ -52,7 +52,7 @@ func (a *app) carrier(s *session, env *Env, o WireOptions) (carrier, error) {
 	if a.upstream || !env.Has(CapParty) {
 		return out, nil
 	}
-	c, err := out.r.coordinator()
+	c, err := out.r.collectionCoordinator()
 	out.c = &c
 	return out, err
 }
@@ -189,6 +189,12 @@ func carriedEffect(v party.TxView) string {
 	for _, x := range v.Votes {
 		out = append(out, "votes "+shownAny(x.Vote))
 	}
+	if n := len(v.Mint); n > 0 {
+		out = append(out, fmt.Sprintf("makes or destroys %d %s of token", n, plural(n, "kind", "kinds")))
+	}
+	if n := len(v.Proposals); n > 0 {
+		out = append(out, fmt.Sprintf("%d %s of a governance action", n, plural(n, "proposal", "proposals")))
+	}
 	if n := len(v.Withdrawals); n > 0 {
 		out = append(out, fmt.Sprintf("%d %s", n, plural(n, "withdrawal", "withdrawals")))
 	}
@@ -211,6 +217,10 @@ func roleWord(r custody.Role) string {
 	case custody.RoleStake:
 		return "a stake key"
 	}
+	if w := map[custody.Role]string{custody.RoleDRep: "a DREP KEY", custody.RoleCommitteeCold: "a COMMITTEE COLD KEY", custody.RoleCommitteeHot: "a COMMITTEE HOT KEY",
+		custody.RolePolicy: "a POLICY KEY"}[r]; w != "" {
+		return w
+	}
 	return "a payment key"
 }
 
@@ -231,7 +241,7 @@ func (a *app) printCarried(ctx context.Context, w io.Writer, env *Env, c airgap.
 	}
 	fmt.Fprintf(w, "    asks for     %s, as %s\n", safeText(c.Request.SigningName), roleWord(c.Request.Role()))
 	fmt.Fprintf(w, "    transaction  %s, valid until %s\n", c.TxID, validText(c.Request.TTL, env.slotTime(ctx, c.Request.TTL), env.Clock.Now()))
-	if view, _, err := viewOfTx(env.TxViewer, c.Tx); err == nil {
+	if view, _, _, err := viewOfTx(env.TxViewer, c.Tx); err == nil {
 		fmt.Fprintf(w, "    in short     %s\n", carriedEffect(view))
 	}
 }
@@ -336,7 +346,7 @@ its way to sign for another computer: it never signs over a session.`,
 					// The scripts beside the body are compared with the wallets of this
 					// workspace: the signature does not cover them (SPO-Xparty-SEC-303).
 					res, err := poolops.SignWitnessFile{Store: s.Store, Tip: env.Tip, Clock: env.Clock, Viewer: env.TxViewer, TxIDs: env.TxIDs, Signers: env.Signers,
-						Approver: terminalApprover{a: a, owned: owned, shared: loadOwnScripts(ctx, s.Store)}, NetworkMagic: magic}.Run(ctx, poolops.SignRequest{File: file, Key: key})
+						Approver: terminalApprover{a: a, owned: owned, shared: loadOwnScripts(ctx, s.Store), inputs: env.OwnUtxos}, NetworkMagic: magic}.Run(ctx, poolops.SignRequest{File: file, Key: key})
 					mismatch = res.NameMismatch
 					return res.File, err
 				}}.Run(ctx, which)
