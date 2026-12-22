@@ -187,6 +187,7 @@ var stateAccessTable = func() map[string]string {
 			"relay init", "relay show", "relay allow", "relay deny", "relay serve", // a directory of its own, and no workspace
 			"capabilities", "mode set", "provider order", "provider set",
 			"offline add", "offline add-drep", "offline attach", "offline clear", "offline extract", "offline info", "offline new",
+			"offline witness list",                         // it reads the transfer file, not the workspace
 			"store attach", "store location", "store move", // they open what they need themselves
 		},
 		StateReads: {
@@ -208,7 +209,7 @@ var stateAccessTable = func() map[string]string {
 			"catalyst key new", "catalyst key qrcode", "catalyst register",
 			"committee authorize", "committee keys generate-cold", "committee keys generate-hot", "committee merge", "committee rename", "committee resign",
 			"drep keys generate", "drep merge", "drep register", "drep rename", "drep retire",
-			"key convert", "node export", "offline execute",
+			"key convert", "node export", "offline execute", "offline witness add", "offline witness import", "offline witness sign",
 			"party approve", "party bind", "party card export", "party card import", "party card list", "party challenge", "party connect", "party cosign", "party enroll", "party export", "party inbox import", "party init", "party outbox export", "party prove",
 			"party outbox retry", "party outbox status", "party refuse", "party request export", "party request queue", "party requests", "party review",
 			"party revoke", "party rotate", "party rotation accept", "party rotation list", "party rotation reject", "party scope", "party serve", "party show",

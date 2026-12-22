@@ -137,6 +137,7 @@ func (r *partyRun) printCollection(ctx context.Context, name string) error {
 			fmt.Fprintf(w, "    or from an enrolled party over a session: spo tx witness assign %s %s PARTY\n", name, s.Name)
 		}
 	}
+	fmt.Fprintf(w, "  All that go by file, in the offline transfer file: spo offline witness add %s\n", name)
 	fmt.Fprintf(w, "  Then: spo tx witness send %s\n", name)
 	return nil
 }

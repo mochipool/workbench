@@ -82,6 +82,7 @@ var layoutRefusedCommands = []string{
 	"mode set",
 	"node export",
 	"offline add", "offline add-drep", "offline attach", "offline clear", "offline execute", "offline extract", "offline info", "offline new",
+	"offline witness add", "offline witness import", "offline witness list", "offline witness sign",
 	"outbox", "outbox export", "outbox list", "outbox remove", "outbox retry",
 	"party approve", "party bind", "party card export", "party card import", "party card list", "party challenge", "party connect", "party cosign", "party enroll", "party events", "party export", "party hold allow", "party hold deny", "party hold list", "party hold offer", "party hold withdraw", "party inbox import", "party init", "party list", "party outbox export", "party outbox retry", "party outbox status", "party proof accept", "party proof ask", "party proof reject", "party proof revoke", "party proof send", "party prove", "party refuse", "party request export", "party request queue", "party requests", "party review", "party revoke", "party rotate", "party rotation accept", "party rotation list", "party rotation reject", "party scope", "party serve", "party show",
 	"policy merge", "policy new", "policy rename",

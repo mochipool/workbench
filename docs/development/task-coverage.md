@@ -2,7 +2,7 @@
 
 Every task of the upstream scripts, from the [specification](../../spec/README.md): which `spo` command does it, what is missing, and whether several people can do it together. Checked on 2026-12-22. "Test" names one test that runs it; most have more. Every chain, peer link and device in these tests is a stand-in.
 
-**58 tasks: 45 done, 10 partly, 1 not built, 2 out of scope.** The 52 upstream scripts are all in the table; some are more than one task.
+**58 tasks: 46 done, 9 partly, 1 not built, 2 out of scope.** The 52 upstream scripts are all in the table; some are more than one task.
 
 "Together" means that the signatures come from keys on different computers. *By link* is a request to an enrolled peer over a session, *by file* a witness file. Two rules hold everywhere:
 
@@ -30,7 +30,7 @@ The shared machinery is `spo pool witness` for a registration and `spo tx witnes
 | `01_sendLovelaces` | Send lovelace | `wallet send` | done | - | from a shared wallet: by file | `TestWalletSendOfflineQueuesASignedTransaction` |
 | `01_sendAssets` | Send native assets | `wallet send-assets` | done | Not out of a shared wallet | no | `TestSendAssetsFlagsReachTheUseCase` |
 | `01_claimRewards` | Withdraw rewards | `wallet claim-rewards` | done | - | link or file, with `--collect` | `TestStakeLifecycleOffline` |
-| `01_workOffline` | Transfer file for the air gap | `offline new`, `add`, `info`, `execute`, `attach`, `extract`, `clear` | done | No token registry entries in the snapshot | - | `TestOfflineTransferFileOnASealedWorkspace` |
+| `01_workOffline` | Transfer file for the air gap | `offline new`, `add`, `info`, `execute`, `attach`, `extract`, `clear`, `witness` | done | No token registry entries in the snapshot | - | `TestOfflineTransferFileOnASealedWorkspace` |
 
 ### Stake accounts
 
@@ -64,7 +64,7 @@ The shared machinery is `spo pool witness` for a registration and `spo tx witnes
 | `05a` | Certificate and metadata | `pool descriptor new`, `set`, `pool cert generate`, `pool metadata show` | partly | No ITN witness for the ticker; no BLS part of protocol 12 | - | `TestPoolRegistrationAndRetirementOffline` |
 | `05c` | Register the pool | `pool register` | done | No ticker-protection service is asked unless you name one (`[tickers] url`); it is not sent the protection key | link or file | `TestJourney04AskAndAnswer`<br>`TestJourney08ColdKeyAndCoOwner`<br>`TestPoolRegistrationAsksTheTickerList` |
 | `05c` | Update the pool (re-registration) | `pool descriptor set`, `pool cert generate`, `pool register` | done | - | link or file | `TestJourneyPoolUpdateWithACoOwner` |
-| `05d` | Witnesses of a registration | `pool witness export`, `sign`, `import`, `status`, `info`, `assign`, `clear` | partly | Witness files cannot travel inside the offline transfer file; carry them beside it | link (stake keys) or file | `TestPoolWitnessSignInfoAndClear` |
+| `05d` | Witnesses of a registration | `pool witness export`, `sign`, `import`, `status`, `info`, `assign`, `clear` | done | Witness files travel in the transfer file with `offline witness add`, `list`, `sign`, `import`: a command, not a question after the build | link (stake keys), file or transfer file | `TestPoolWitnessSignInfoAndClear`, `TestJourneyWitnessesInTheTransferFile` |
 | `05e` | Pool state on the chain | `pool status` | done | - | - | `TestPoolImportFromTheChainThenIssueAnOpcert` |
 | `07a` | Retirement certificate | `pool retire-cert` | done | - | - | `TestPoolRegistrationAndRetirementOffline` |
 | `07b` | Retire the pool | `pool retire` | done | - | cold key by file, with `--collect`; co-owners are told (`tx witness tell`) | `TestPoolRegistrationAndRetirementOffline`<br>`TestJourneyCollectVoteRetireDelegate` |
@@ -152,7 +152,7 @@ The [device checklist](./hardware-device-checklist.md) has the general checks. F
 | Upstream defects not copied, true by construction | 5 | justified |
 | Token registry | 8 | **gap** 1 for the four that concern display; the rest are settings |
 | Catalyst voting power | 7 | **gap** 8 |
-| Witness files in the transfer file | 3 | **gap** 7 |
+| Witness files in the transfer file | 3 | done by another command, `offline witness` |
 | ITN and BLS keys read by a tool | 1 | out of scope |
 
 The groups were sorted by the words of the reasons, so a count can be off by a few at the edges.
