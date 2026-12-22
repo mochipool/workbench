@@ -13,7 +13,7 @@ import (
 	"golang.org/x/crypto/blake2b"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // The node's UTxO reply bytes are hand-written (see utxo_test.go); no real
@@ -28,7 +28,7 @@ func TestTxStatusAnUnspentOutputIsInABlock(t *testing.T) {
 	n.set("current-era", 6)
 	n.setRaw("utxo-by-txin", "81"+"a1"+txin(0x11, "01")+"82"+addrHex(0xbb)+"1a001e8480")
 	c := n.dial(t)
-	r, err := c.TxStatus(context.Background(), ports.TxStatusQuery{ID: chain.TxID(fill(0x11, 32)), Outputs: 2})
+	r, err := c.TxStatus(context.Background(), chainport.TxStatusQuery{ID: chain.TxID(fill(0x11, 32)), Outputs: 2})
 	st, ok := r.Get()
 	if err != nil || !ok || st.State != chain.TxInBlock || st.HaveConfirmations || st.HaveBlockHeight {
 		t.Fatalf("%+v %v", r, err)
@@ -46,7 +46,7 @@ func TestTxStatusNoUnspentOutputIsUnknownNeverNone(t *testing.T) {
 	n.setRaw("utxo-by-txin", "81"+"a0")
 	n.SetMempool(nil)
 	c := n.dial(t)
-	r, err := c.TxStatus(context.Background(), ports.TxStatusQuery{ID: chain.TxID(fill(0x12, 32)), Outputs: 1})
+	r, err := c.TxStatus(context.Background(), chainport.TxStatusQuery{ID: chain.TxID(fill(0x12, 32)), Outputs: 1})
 	if err != nil || !r.IsUnknown() || r.IsNone() {
 		t.Fatalf("%+v %v", r, err)
 	}
@@ -62,7 +62,7 @@ func TestTxStatusMempoolHoldingIsInMempool(t *testing.T) {
 	n.setRaw("utxo-by-txin", "81"+"a0")
 	n.SetMempool([]ltm.TxAndEraId{{EraId: 6, Tx: testTx}})
 	c := n.dial(t)
-	r, err := c.TxStatus(context.Background(), ports.TxStatusQuery{ID: chain.TxID(blake2b.Sum256(testTxBody)), Outputs: 1})
+	r, err := c.TxStatus(context.Background(), chainport.TxStatusQuery{ID: chain.TxID(blake2b.Sum256(testTxBody)), Outputs: 1})
 	st, ok := r.Get()
 	if err != nil || !ok || st.State != chain.TxInMempool {
 		t.Fatalf("%+v %v", r, err)
@@ -77,7 +77,7 @@ func TestTxStatusFailedQueryIsUnknown(t *testing.T) {
 	n.set("current-era", 6)
 	n.fail("utxo-by-txin", errors.New("boom"))
 	n.SetMempool(nil)
-	r, err := n.dial(t).TxStatus(context.Background(), ports.TxStatusQuery{ID: chain.TxID(fill(0x13, 32)), Outputs: 1})
+	r, err := n.dial(t).TxStatus(context.Background(), chainport.TxStatusQuery{ID: chain.TxID(fill(0x13, 32)), Outputs: 1})
 	if err != nil || !r.IsUnknown() || r.IsNone() || !strings.Contains(r.Why(), "could not look up") {
 		t.Fatalf("%+v %v", r, err)
 	}
@@ -95,13 +95,13 @@ func TestTxStatusProbesOnlyTheOutputsOfTheTransaction(t *testing.T) {
 	n.set("chain-point", pcommon.NewPoint(1, fill(1, 32)))
 	n.SetMempool(nil)
 	c := n.dial(t)
-	if _, err := c.TxStatus(context.Background(), ports.TxStatusQuery{ID: chain.TxID(fill(0x14, 32)), Outputs: 3}); err != nil {
+	if _, err := c.TxStatus(context.Background(), chainport.TxStatusQuery{ID: chain.TxID(fill(0x14, 32)), Outputs: 3}); err != nil {
 		t.Fatal(err)
 	}
 	if asked != 3 {
 		t.Errorf("asked %d references for a 3-output transaction", asked)
 	}
-	if _, err := c.TxStatus(context.Background(), ports.TxStatusQuery{ID: chain.TxID(fill(0x14, 32))}); err != nil {
+	if _, err := c.TxStatus(context.Background(), chainport.TxStatusQuery{ID: chain.TxID(fill(0x14, 32))}); err != nil {
 		t.Fatal(err)
 	}
 	if asked != defaultProbeOutputs {
@@ -149,7 +149,7 @@ func TestTxStatusAnUnspentInputProvesNotSeen(t *testing.T) {
 	n.set("current-era", 6)
 	n.setFn("utxo-by-txin", byTx(0x50)) // 0x50 is the input; the transaction's own outputs are absent
 	n.SetMempool(nil)
-	q := ports.TxStatusQuery{ID: chain.TxID(fill(0x15, 32)), Outputs: 1, Inputs: []chain.OutRef{{TxID: chain.TxID(fill(0x50, 32))}}}
+	q := chainport.TxStatusQuery{ID: chain.TxID(fill(0x15, 32)), Outputs: 1, Inputs: []chain.OutRef{{TxID: chain.TxID(fill(0x50, 32))}}}
 	r, err := n.dial(t).TxStatus(context.Background(), q)
 	if err != nil || !r.IsNone() {
 		t.Fatalf("%+v %v", r, err)
@@ -164,7 +164,7 @@ func TestTxStatusSpentInputsProveNothing(t *testing.T) {
 	n.set("current-era", 6)
 	n.setFn("utxo-by-txin", byTx()) // nothing is unspent
 	n.SetMempool(nil)
-	q := ports.TxStatusQuery{ID: chain.TxID(fill(0x16, 32)), Outputs: 1, Inputs: []chain.OutRef{{TxID: chain.TxID(fill(0x50, 32))}}}
+	q := chainport.TxStatusQuery{ID: chain.TxID(fill(0x16, 32)), Outputs: 1, Inputs: []chain.OutRef{{TxID: chain.TxID(fill(0x50, 32))}}}
 	r, err := n.dial(t).TxStatus(context.Background(), q)
 	if err != nil || !r.IsUnknown() || r.IsNone() || !strings.Contains(r.Why(), "cannot tell") {
 		t.Fatalf("%+v %v", r, err)
@@ -177,7 +177,7 @@ func TestTxStatusMempoolBeatsAnUnspentInput(t *testing.T) {
 	n.set("current-era", 6)
 	n.setFn("utxo-by-txin", byTx(0x50))
 	n.SetMempool([]ltm.TxAndEraId{{EraId: 6, Tx: testTx}})
-	q := ports.TxStatusQuery{ID: chain.TxID(blake2b.Sum256(testTxBody)), Outputs: 1, Inputs: []chain.OutRef{{TxID: chain.TxID(fill(0x50, 32))}}}
+	q := chainport.TxStatusQuery{ID: chain.TxID(blake2b.Sum256(testTxBody)), Outputs: 1, Inputs: []chain.OutRef{{TxID: chain.TxID(fill(0x50, 32))}}}
 	r, _ := n.dial(t).TxStatus(context.Background(), q)
 	if st, ok := r.Get(); !ok || st.State != chain.TxInMempool {
 		t.Fatalf("%+v", r)
@@ -190,7 +190,7 @@ func TestTxStatusAnOutputBeatsTheInputs(t *testing.T) {
 	n.set("current-era", 6)
 	n.setFn("utxo-by-txin", byTx(0x17, 0x50))
 	n.SetMempool(nil)
-	q := ports.TxStatusQuery{ID: chain.TxID(fill(0x17, 32)), Outputs: 1, Inputs: []chain.OutRef{{TxID: chain.TxID(fill(0x50, 32))}}}
+	q := chainport.TxStatusQuery{ID: chain.TxID(fill(0x17, 32)), Outputs: 1, Inputs: []chain.OutRef{{TxID: chain.TxID(fill(0x50, 32))}}}
 	r, _ := n.dial(t).TxStatus(context.Background(), q)
 	if st, ok := r.Get(); !ok || st.State != chain.TxInBlock {
 		t.Fatalf("%+v", r)

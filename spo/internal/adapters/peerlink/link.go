@@ -24,7 +24,7 @@ import (
 	pb "github.com/mochipool/workbench/spo/internal/adapters/grpcwire/peerlinkv1"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	domain "github.com/mochipool/workbench/spo/internal/domain/peerlink"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 	"github.com/mochipool/workbench/spo/internal/ports/streamport"
 )
@@ -229,7 +229,7 @@ func (l *Link) Refresh(ctx context.Context) error {
 	l.mu.Lock()
 	if l.closed {
 		l.mu.Unlock()
-		return ports.ErrClosed
+		return envelopeport.ErrClosed
 	}
 	now, before, changed := time.Now(), l.allowedLocked(), false
 	next := map[party.Fingerprint]peerport.RosterPeer{}
@@ -597,7 +597,7 @@ func (l *Link) WaitPresence(ctx context.Context, seen uint64) (peerport.Presence
 		case ctx.Err() != nil:
 			return p, ctx.Err()
 		case l.ctx.Err() != nil:
-			return p, ports.ErrClosed
+			return p, envelopeport.ErrClosed
 		case p.Version > seen:
 			return p, nil
 		}
@@ -618,9 +618,9 @@ func (l *Link) Connect(ctx context.Context, to party.Fingerprint) error {
 		if p == nil {
 			l.mu.Unlock()
 			if l.ctx.Err() != nil {
-				return ports.ErrClosed
+				return envelopeport.ErrClosed
 			}
-			return ports.ErrNoRoute
+			return envelopeport.ErrNoRoute
 		}
 		st := p.sess.State()
 		if !st.Online && !hurried {
@@ -639,7 +639,7 @@ func (l *Link) Connect(ctx context.Context, to party.Fingerprint) error {
 		select {
 		case <-news:
 		case <-l.ctx.Done():
-			return ports.ErrClosed
+			return envelopeport.ErrClosed
 		case <-ctx.Done():
 			if st.Why != "" {
 				return fmt.Errorf("%w (last try: %s)", ctx.Err(), st.Why)
@@ -652,7 +652,7 @@ func (l *Link) Connect(ctx context.Context, to party.Fingerprint) error {
 // Send implements peerport.Link.
 func (l *Link) Send(ctx context.Context, to party.Fingerprint, env []byte) error {
 	if len(env) == 0 || len(env) > party.MaxEnvelopeBytes {
-		return ports.ErrEnvelopeSize
+		return envelopeport.ErrEnvelopeSize
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -666,9 +666,9 @@ func (l *Link) Send(ctx context.Context, to party.Fingerprint, env []byte) error
 	l.mu.Unlock()
 	switch {
 	case closed:
-		return ports.ErrClosed
+		return envelopeport.ErrClosed
 	case c == nil:
-		return ports.ErrNoRoute
+		return envelopeport.ErrNoRoute
 	}
 	return c.deliver(ctx.Done(), ctx.Err, env)
 }
@@ -682,14 +682,14 @@ func (l *Link) Receive(ctx context.Context) (peerport.Delivery, error) {
 		l.mu.Lock()
 		if l.closed {
 			l.mu.Unlock()
-			return peerport.Delivery{}, ports.ErrClosed
+			return peerport.Delivery{}, envelopeport.ErrClosed
 		}
 		if len(l.queue) > 0 {
 			q := l.queue[0]
 			l.queue[0] = queued{}
 			l.queue = l.queue[1:]
 			l.mu.Unlock()
-			return peerport.NewDelivery(q.c.p.fp, ports.NetworkReceived(q.env),
+			return peerport.NewDelivery(q.c.p.fp, envelopeport.NetworkReceived(q.env),
 				func() error { return q.c.answer(pb.Receipt_OUTCOME_HANDLED, q.h) }, func() error { return q.c.answer(pb.Receipt_OUTCOME_DECLINED, q.h) }), nil
 		}
 		mail := l.mail

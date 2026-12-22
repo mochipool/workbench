@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // fakeClock advances only when the waiter sleeps, so no test sleeps.
@@ -39,7 +39,7 @@ type script struct {
 }
 
 func (s *script) Source() chain.Source { return chain.Source(s.name) }
-func (s *script) TxStatus(context.Context, ports.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
+func (s *script) TxStatus(context.Context, chainport.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
 	if s.err != nil {
 		return chain.Reading[chain.TxStatus]{}, s.err
 	}
@@ -66,11 +66,11 @@ var (
 	id   = chain.TxID{1}
 )
 
-func newWaiter(clk *fakeClock, ws ...ports.TxWatcher) Waiter {
+func newWaiter(clk *fakeClock, ws ...chainport.TxWatcher) Waiter {
 	return Waiter{Watchers: ws, Sleep: clk.Sleep, Clock: clk}
 }
 
-func tipAt(slot uint64) ports.TipReader {
+func tipAt(slot uint64) chainport.TipReader {
 	return tipFn(func(context.Context) (chain.Tip, error) { return chain.Tip{Slot: slot}, nil })
 }
 
@@ -79,7 +79,7 @@ func TestWaitConfirmsAtTheDepthAndBacksOff(t *testing.T) {
 	clk := &fakeClock{now: time.Unix(1000, 0)}
 	a := &script{name: "a", reads: []chain.Reading[chain.TxStatus]{none, none, block(1), block(2)}}
 	b := &script{name: "b", reads: []chain.Reading[chain.TxStatus]{none, block(1), block(1), block(3)}}
-	w := newWaiter(clk, ports.TxWatcher{Status: a}, ports.TxWatcher{Status: b})
+	w := newWaiter(clk, chainport.TxWatcher{Status: a}, chainport.TxWatcher{Status: b})
 	res, err := w.Wait(context.Background(), Request{ID: id, Depth: 2, Timeout: 10 * time.Minute})
 	if err != nil || res.Outcome != OutcomeConfirmed || res.Polls != 4 {
 		t.Fatalf("%+v %v", res, err)
@@ -96,7 +96,7 @@ func TestWaitConfirmsAtTheDepthAndBacksOff(t *testing.T) {
 func TestWaitPausesNeverExceedTheCap(t *testing.T) {
 	clk := &fakeClock{now: time.Unix(1000, 0)}
 	a := &script{name: "a", reads: []chain.Reading[chain.TxStatus]{none}}
-	w := newWaiter(clk, ports.TxWatcher{Status: a})
+	w := newWaiter(clk, chainport.TxWatcher{Status: a})
 	if _, err := w.Wait(context.Background(), Request{ID: id, Timeout: 10 * time.Minute}); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestWaitPausesNeverExceedTheCap(t *testing.T) {
 func TestWaitTimesOutWithoutCallingItExpired(t *testing.T) {
 	clk := &fakeClock{now: time.Unix(1000, 0)}
 	a := &script{name: "a", reads: []chain.Reading[chain.TxStatus]{none}}
-	w := newWaiter(clk, ports.TxWatcher{Status: a, Tip: tipAt(1)})
+	w := newWaiter(clk, chainport.TxWatcher{Status: a, Tip: tipAt(1)})
 	res, err := w.Wait(context.Background(), Request{ID: id, Timeout: time.Minute})
 	if err != nil || res.Outcome != OutcomeTimedOut || res.Elapsed != time.Minute {
 		t.Fatalf("%+v %v", res, err)
@@ -139,8 +139,8 @@ func TestWaitExpiredNeedsEveryProviderNotSeenAndItsOwnTipPastTheBound(t *testing
 	past := tipAt(mark)
 	for name, tc := range map[string]struct {
 		readsB []chain.Reading[chain.TxStatus]
-		tipA   ports.TipReader
-		tipB   ports.TipReader
+		tipA   chainport.TipReader
+		tipB   chainport.TipReader
 		want   Outcome
 	}{
 		"both past the mark, both not seen": {[]chain.Reading[chain.TxStatus]{none}, past, past, OutcomeExpired},
@@ -155,7 +155,7 @@ func TestWaitExpiredNeedsEveryProviderNotSeenAndItsOwnTipPastTheBound(t *testing
 			clk := &fakeClock{now: time.Unix(1000, 0)}
 			a := &script{name: "a", reads: []chain.Reading[chain.TxStatus]{none}}
 			b := &script{name: "b", reads: tc.readsB}
-			res, err := newWaiter(clk, ports.TxWatcher{Status: a, Tip: tc.tipA}, ports.TxWatcher{Status: b, Tip: tc.tipB}).Wait(context.Background(), Request{ID: id, ValidUntil: &bound, Timeout: time.Minute})
+			res, err := newWaiter(clk, chainport.TxWatcher{Status: a, Tip: tc.tipA}, chainport.TxWatcher{Status: b, Tip: tc.tipB}).Wait(context.Background(), Request{ID: id, ValidUntil: &bound, Timeout: time.Minute})
 			if err != nil || res.Outcome != tc.want {
 				t.Fatalf("%+v %v", res, err)
 			}
@@ -189,7 +189,7 @@ func TestWaitReadsEachTipBeforeItsStatus(t *testing.T) {
 		return chain.Tip{Slot: 1 << 30}, nil
 	})
 	clk := &fakeClock{now: time.Unix(1000, 0)}
-	res, _ := newWaiter(clk, ports.TxWatcher{Status: st, Tip: tip}).Wait(context.Background(), Request{ID: id, ValidUntil: &bound, Timeout: time.Minute})
+	res, _ := newWaiter(clk, chainport.TxWatcher{Status: st, Tip: tip}).Wait(context.Background(), Request{ID: id, ValidUntil: &bound, Timeout: time.Minute})
 	if res.Outcome != OutcomeExpired || len(log) < 4 {
 		t.Fatalf("%+v %v", res, log)
 	}
@@ -205,7 +205,7 @@ type logStatus struct {
 	log *[]string
 }
 
-func (l *logStatus) TxStatus(ctx context.Context, q ports.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
+func (l *logStatus) TxStatus(ctx context.Context, q chainport.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
 	*l.log = append(*l.log, "status")
 	return l.script.TxStatus(ctx, q)
 }
@@ -228,14 +228,14 @@ func TestWaitExpiryNeedsTwoConsecutivePolls(t *testing.T) {
 	})
 	clk := &fakeClock{now: time.Unix(1000, 0)}
 	a := &script{name: "a", reads: []chain.Reading[chain.TxStatus]{none}}
-	res, _ := newWaiter(clk, ports.TxWatcher{Status: a, Tip: tip}).Wait(context.Background(), Request{ID: id, ValidUntil: &bound, Timeout: time.Hour})
+	res, _ := newWaiter(clk, chainport.TxWatcher{Status: a, Tip: tip}).Wait(context.Background(), Request{ID: id, ValidUntil: &bound, Timeout: time.Hour})
 	if res.Outcome != OutcomeExpired || res.Polls != 4 {
 		t.Fatalf("%+v", res)
 	}
 	// A single poll that is past the mark and then a timeout is no expiry.
 	clk = &fakeClock{now: time.Unix(1000, 0)}
 	a = &script{name: "a", reads: []chain.Reading[chain.TxStatus]{none, unk}}
-	res, _ = newWaiter(clk, ports.TxWatcher{Status: a, Tip: tipAt(mark)}).Wait(context.Background(), Request{ID: id, ValidUntil: &bound, Timeout: time.Minute})
+	res, _ = newWaiter(clk, chainport.TxWatcher{Status: a, Tip: tipAt(mark)}).Wait(context.Background(), Request{ID: id, ValidUntil: &bound, Timeout: time.Minute})
 	if res.Outcome == OutcomeExpired {
 		t.Fatalf("%+v", res)
 	}
@@ -248,7 +248,7 @@ func TestWaitExpiryDoesNotOverflow(t *testing.T) {
 	for _, bound := range []uint64{math.MaxUint64, math.MaxUint64 - 10} {
 		clk := &fakeClock{now: time.Unix(1000, 0)}
 		a := &script{name: "a", reads: []chain.Reading[chain.TxStatus]{none}}
-		res, _ := newWaiter(clk, ports.TxWatcher{Status: a, Tip: tipAt(5000)}).Wait(context.Background(), Request{ID: id, ValidUntil: &bound, Timeout: time.Minute})
+		res, _ := newWaiter(clk, chainport.TxWatcher{Status: a, Tip: tipAt(5000)}).Wait(context.Background(), Request{ID: id, ValidUntil: &bound, Timeout: time.Minute})
 		if res.Outcome == OutcomeExpired {
 			t.Fatalf("bound %d: expired at tip 5000", bound)
 		}
@@ -269,7 +269,7 @@ func TestWaitBoundsAPollByTheRemainingTime(t *testing.T) {
 	clk := &fakeClock{now: time.Unix(1000, 0)}
 	var got time.Duration
 	slow := &deadlineStatus{seen: &got}
-	w := newWaiter(clk, ports.TxWatcher{Status: slow})
+	w := newWaiter(clk, chainport.TxWatcher{Status: slow})
 	w.PollBudget = 2 * time.Second
 	res, err := w.Wait(context.Background(), Request{ID: id, Timeout: time.Minute})
 	if err != nil || res.Outcome != OutcomeUnknown {
@@ -288,7 +288,7 @@ type deadlineStatus struct {
 }
 
 func (d *deadlineStatus) Source() chain.Source { return "slow" }
-func (d *deadlineStatus) TxStatus(ctx context.Context, _ ports.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
+func (d *deadlineStatus) TxStatus(ctx context.Context, _ chainport.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
 	if dl, ok := ctx.Deadline(); ok && !d.done {
 		*d.seen = time.Until(dl)
 	} else if !ok {
@@ -304,7 +304,7 @@ func (d *deadlineStatus) TxStatus(ctx context.Context, _ ports.TxStatusQuery) (c
 func TestWaitWithoutABoundIsNeverExpired(t *testing.T) {
 	clk := &fakeClock{now: time.Unix(1000, 0)}
 	a := &script{name: "a", reads: []chain.Reading[chain.TxStatus]{none}}
-	res, _ := newWaiter(clk, ports.TxWatcher{Status: a, Tip: tipAt(1 << 40)}).Wait(context.Background(), Request{ID: id, Timeout: time.Minute})
+	res, _ := newWaiter(clk, chainport.TxWatcher{Status: a, Tip: tipAt(1 << 40)}).Wait(context.Background(), Request{ID: id, Timeout: time.Minute})
 	if res.Outcome == OutcomeExpired {
 		t.Fatal("expired with no validity bound")
 	}
@@ -315,7 +315,7 @@ func TestWaitUnknownThroughout(t *testing.T) {
 	clk := &fakeClock{now: time.Unix(1000, 0)}
 	a := &script{name: "a", reads: []chain.Reading[chain.TxStatus]{unk}}
 	b := &script{name: "b", reads: []chain.Reading[chain.TxStatus]{unk}}
-	res, _ := newWaiter(clk, ports.TxWatcher{Status: a}, ports.TxWatcher{Status: b}).Wait(context.Background(), Request{ID: id, Timeout: time.Minute})
+	res, _ := newWaiter(clk, chainport.TxWatcher{Status: a}, chainport.TxWatcher{Status: b}).Wait(context.Background(), Request{ID: id, Timeout: time.Minute})
 	if res.Outcome != OutcomeUnknown || res.Verdict != chain.VerdictUnknown {
 		t.Fatalf("%+v", res)
 	}
@@ -326,7 +326,7 @@ func TestWaitUnknownThroughout(t *testing.T) {
 func TestWaitSeenOnceThenSilentIsATimeout(t *testing.T) {
 	clk := &fakeClock{now: time.Unix(1000, 0)}
 	a := &script{name: "a", reads: []chain.Reading[chain.TxStatus]{none, unk}}
-	res, _ := newWaiter(clk, ports.TxWatcher{Status: a}).Wait(context.Background(), Request{ID: id, Timeout: time.Minute})
+	res, _ := newWaiter(clk, chainport.TxWatcher{Status: a}).Wait(context.Background(), Request{ID: id, Timeout: time.Minute})
 	if res.Outcome != OutcomeTimedOut {
 		t.Fatalf("%+v", res)
 	}
@@ -337,7 +337,7 @@ func TestWaitEndsInDisagreementWhenTheTimeRunsOut(t *testing.T) {
 	clk := &fakeClock{now: time.Unix(1000, 0)}
 	a := &script{name: "a", reads: []chain.Reading[chain.TxStatus]{block(4)}}
 	b := &script{name: "b", reads: []chain.Reading[chain.TxStatus]{none}}
-	res, _ := newWaiter(clk, ports.TxWatcher{Status: a}, ports.TxWatcher{Status: b}).Wait(context.Background(), Request{ID: id, Timeout: time.Minute})
+	res, _ := newWaiter(clk, chainport.TxWatcher{Status: a}, chainport.TxWatcher{Status: b}).Wait(context.Background(), Request{ID: id, Timeout: time.Minute})
 	if res.Outcome != OutcomeDisagree {
 		t.Fatalf("%+v", res)
 	}
@@ -350,14 +350,14 @@ func TestWaitHonoursCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	clk := &fakeClock{now: time.Unix(1000, 0), cancel: cancel, onN: 2}
 	a := &script{name: "a", reads: []chain.Reading[chain.TxStatus]{none}}
-	res, err := newWaiter(clk, ports.TxWatcher{Status: a}).Wait(ctx, Request{ID: id, Timeout: time.Hour})
+	res, err := newWaiter(clk, chainport.TxWatcher{Status: a}).Wait(ctx, Request{ID: id, Timeout: time.Hour})
 	if err != nil || res.Outcome != OutcomeCancelled || res.Polls != 2 {
 		t.Fatalf("%+v %v", res, err)
 	}
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	cancel2()
 	b := &script{name: "b", err: ctx2.Err()}
-	res, _ = newWaiter(&fakeClock{now: time.Unix(1000, 0)}, ports.TxWatcher{Status: b}).Wait(ctx2, Request{ID: id, Timeout: time.Hour})
+	res, _ = newWaiter(&fakeClock{now: time.Unix(1000, 0)}, chainport.TxWatcher{Status: b}).Wait(ctx2, Request{ID: id, Timeout: time.Hour})
 	if res.Outcome != OutcomeCancelled {
 		t.Fatalf("%+v", res)
 	}
@@ -366,11 +366,11 @@ func TestWaitHonoursCancellation(t *testing.T) {
 func TestStatusAsksEveryProviderAndNeedsOne(t *testing.T) {
 	a := &script{name: "a", reads: []chain.Reading[chain.TxStatus]{block(1)}}
 	b := &script{name: "b", reads: []chain.Reading[chain.TxStatus]{none}}
-	got, err := Status(context.Background(), []ports.TxWatcher{{Status: a}, {Status: b}}, ports.TxStatusQuery{ID: id})
+	got, err := Status(context.Background(), []chainport.TxWatcher{{Status: a}, {Status: b}}, chainport.TxStatusQuery{ID: id})
 	if err != nil || len(got) != 2 || got[0].Source != "a" || !got[1].Reading.IsNone() {
 		t.Fatalf("%+v %v", got, err)
 	}
-	if _, err := Status(context.Background(), nil, ports.TxStatusQuery{ID: id}); !errors.Is(err, ErrNoProvider) {
+	if _, err := Status(context.Background(), nil, chainport.TxStatusQuery{ID: id}); !errors.Is(err, ErrNoProvider) {
 		t.Fatalf("%v", err)
 	}
 }
@@ -386,7 +386,7 @@ func TestProbeEndsAtOnceUnlessItLooksExpired(t *testing.T) {
 
 	// Not seen, tip short of the bound: one poll, a timeout, nothing slept.
 	clk := &fakeClock{now: time.Unix(1000, 0)}
-	w := newWaiter(clk, ports.TxWatcher{Status: &script{name: "a", reads: []chain.Reading[chain.TxStatus]{none}}, Tip: tipAt(5)})
+	w := newWaiter(clk, chainport.TxWatcher{Status: &script{name: "a", reads: []chain.Reading[chain.TxStatus]{none}}, Tip: tipAt(5)})
 	w.Probe = true
 	res, err := w.Wait(context.Background(), req)
 	if err != nil || res.Outcome != OutcomeTimedOut || res.Polls != 1 || len(clk.sleeps) != 0 {
@@ -395,7 +395,7 @@ func TestProbeEndsAtOnceUnlessItLooksExpired(t *testing.T) {
 
 	// Not seen and past the bound on every provider: two polls, expired.
 	clk = &fakeClock{now: time.Unix(1000, 0)}
-	w = newWaiter(clk, ports.TxWatcher{Status: &script{name: "a", reads: []chain.Reading[chain.TxStatus]{none}}, Tip: pastBound})
+	w = newWaiter(clk, chainport.TxWatcher{Status: &script{name: "a", reads: []chain.Reading[chain.TxStatus]{none}}, Tip: pastBound})
 	w.Probe = true
 	res, err = w.Wait(context.Background(), req)
 	if err != nil || res.Outcome != OutcomeExpired || res.Polls != 2 || len(clk.sleeps) != 1 {
@@ -404,7 +404,7 @@ func TestProbeEndsAtOnceUnlessItLooksExpired(t *testing.T) {
 
 	// Confirmed on the first poll.
 	clk = &fakeClock{now: time.Unix(1000, 0)}
-	w = newWaiter(clk, ports.TxWatcher{Status: &script{name: "a", reads: []chain.Reading[chain.TxStatus]{block(1)}}})
+	w = newWaiter(clk, chainport.TxWatcher{Status: &script{name: "a", reads: []chain.Reading[chain.TxStatus]{block(1)}}})
 	w.Probe = true
 	if res, err = w.Wait(context.Background(), req); err != nil || res.Outcome != OutcomeConfirmed || res.Polls != 1 {
 		t.Fatalf("confirmed: %+v %v", res, err)
@@ -412,7 +412,7 @@ func TestProbeEndsAtOnceUnlessItLooksExpired(t *testing.T) {
 
 	// No usable answer: unknown after one poll.
 	clk = &fakeClock{now: time.Unix(1000, 0)}
-	w = newWaiter(clk, ports.TxWatcher{Status: &script{name: "a", reads: []chain.Reading[chain.TxStatus]{unk}}})
+	w = newWaiter(clk, chainport.TxWatcher{Status: &script{name: "a", reads: []chain.Reading[chain.TxStatus]{unk}}})
 	w.Probe = true
 	if res, err = w.Wait(context.Background(), req); err != nil || res.Outcome != OutcomeUnknown || res.Polls != 1 {
 		t.Fatalf("unknown: %+v %v", res, err)

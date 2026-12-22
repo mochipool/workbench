@@ -12,7 +12,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/layoutread"
 	"github.com/mochipool/workbench/spo/internal/domain/layout"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 	"github.com/mochipool/workbench/spo/test/layoutfix"
 )
 
@@ -25,7 +25,7 @@ func exactPins(w *layoutfix.World, seq uint64) map[string]string {
 func pinFor(t *testing.T, w *layoutfix.World, form string, seq uint64) layoutread.Pin {
 	t.Helper()
 	if form == "local" {
-		return layoutread.PinFromLocal(w.WS, ports.LayoutPin{Sequence: seq, HeadHash: layout.HeadHash(w.Dir.Objs[layout.HeadPath(seq)])})
+		return layoutread.PinFromLocal(w.WS, layoutport.LayoutPin{Sequence: seq, HeadHash: layout.HeadHash(w.Dir.Objs[layout.HeadPath(seq)])})
 	}
 	return mustPin(t, form)
 }
@@ -107,7 +107,7 @@ func TestTheSlotTableThatDecidesTheCredentialIsOneThePinVouchesFor(t *testing.T)
 			// a table the store's own check refuses (a FIDO2 slot naming another RP id)
 			w = twoHeads(t, "hardware")
 			forgeTable(t, w, func(so *layout.SlotsObject) { so.Slots[0].Nonce = layoutfix.Pat(0xEE, 24) })
-			tb := &layoutfix.Tables{Reject: func(s []ports.SnapshotSlot) bool { return s[0].Nonce[0] == 0xEE }}
+			tb := &layoutfix.Tables{Reject: func(s []layoutport.SnapshotSlot) bool { return s[0].Nonce[0] == 0xEE }}
 			_, err = layoutread.CheckLocked(context.Background(), layoutread.LockedInput{Reader: w.Dir, Pin: pinFor(t, w, exactPins(w, 2)[form], 2), Tables: tb})
 			wantErr(t, err, layoutread.ErrSlots, "policy")
 		})

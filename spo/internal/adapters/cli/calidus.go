@@ -18,6 +18,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
 	"github.com/mochipool/workbench/spo/internal/platform/tty"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 )
 
 // The Calidus pool key (CIP-151, upstream 15_calidusPoolKey) and Catalyst
@@ -171,7 +173,7 @@ to a payment of yours to put it on the chain:
 			}
 			needs := []Need{CapSigners, CapSignatures, CapClock}
 			return a.withEnv(cmd, envSpec{flags: &cf, needs: needs}, func(ctx context.Context, s *session, env *Env, _ WireOptions) error {
-				if nonce == 0 && env.Tip == nil && env.NetworkID != ports.NetworkMainnet {
+				if nonce == 0 && env.Tip == nil && env.NetworkID != chainport.NetworkMainnet {
 					return errors.New("this mode has no current slot to take the nonce from, and the default nonce is the mainnet slot: give --nonce N")
 				}
 				uc := poolkey.GenerateCalidusRegistration{Store: s.Store, Signers: env.Signers, Clock: env.Clock}
@@ -270,7 +272,7 @@ is the signing input of a wallet binding, is refused.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// refused before the workspace is unlocked (SPO-Xidentity-SEC-008)
-			if err := ports.CheckSignableText([]byte(args[1])); err != nil {
+			if err := signatureport.CheckSignableText([]byte(args[1])); err != nil {
 				return err
 			}
 			return a.withEnv(cmd, envSpec{flags: &cf, needs: []Need{CapSigners, CapSignatures}}, func(ctx context.Context, s *session, env *Env, _ WireOptions) error {

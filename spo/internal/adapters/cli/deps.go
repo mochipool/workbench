@@ -12,6 +12,15 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
+	"github.com/mochipool/workbench/spo/internal/ports/importport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
+	"github.com/mochipool/workbench/spo/internal/ports/nodeport"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
+	"github.com/mochipool/workbench/spo/internal/ports/scratchport"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
 
 // Deps is what the composition root hands to the command tree. Everything
@@ -42,14 +51,14 @@ type Deps struct {
 	// ParametersFile reads a copy of the light-mode parameters document that
 	// the operator fetched (`offline new --parameters`), with the checks of the
 	// fetched one. Nil where the binary cannot.
-	ParametersFile func(preset NetworkPreset, path string) (ports.ProtocolParametersReader, error)
+	ParametersFile func(preset NetworkPreset, path string) (chainport.ProtocolParametersReader, error)
 	// OpenSink builds a backup sink from its URL (s3://bucket/prefix or
 	// dir:/absolute/path). It makes no network call. Nil where the binary has no sink.
 	OpenSink func(ctx context.Context, url string) (backupsink.Sink, error)
 	// OpenScratch gives private scratch space in a directory (the workspace
 	// directory): temporary and partial files of a sink transfer. Nil where the
 	// binary has no sink.
-	OpenScratch func(dir string) (ports.Scratch, error)
+	OpenScratch func(dir string) (scratchport.Scratch, error)
 	// OpenLayoutDir opens (and creates, when absent) the directory a sealed layout
 	// is exported to, for the workspace whose file is workspaceFile: the object
 	// ports, the single-writer lock and the pin file (ADR 0012 stage 3). It
@@ -61,16 +70,16 @@ type Deps struct {
 	LayoutRead LayoutReadOps
 	// Factors is the FIDO2 factor source (ADR 0011). Nil where the binary cannot
 	// reach one: a command that needs a factor then fails before any prompt.
-	Factors ports.FactorSource
+	Factors factorport.FactorSource
 	// Signer is the FIDO2 signing capability of the checkpoint key (ADR 0012
 	// stage 2). Nil means Factors is asked for it (the libfido2 source has both).
-	Signer ports.SignatureFactor
+	Signer factorport.SignatureFactor
 	// KeyWrap builds the client of a Vault or KMS backend (ADR 0011 decision 5)
 	// for the reference a slot stores (or [vault]/[kms] names, when a slot is
 	// added), with the client-side settings of spo.toml (either may be nil). Nil
 	// where the binary has no backend client: a command that needs one fails
 	// before any prompt.
-	KeyWrap func(ref ports.BackendRef, vault *VaultConfig, kms *KMSConfig) (ports.KeyWrapBackend, error)
+	KeyWrap func(ref wrapport.BackendRef, vault *VaultConfig, kms *KMSConfig) (wrapport.KeyWrapBackend, error)
 	// NodeAddressWarning returns the warning to print for a node address that
 	// is plain TCP to a non-loopback host, "" otherwise. Nil: no warning.
 	NodeAddressWarning func(address string) string
@@ -108,8 +117,8 @@ type Deps struct {
 	// HotSealer and HotDeriver are the age sealer and the KES and VRF
 	// verification-key deriver of `node export` (ADR 0011 decision 2). Nil: the
 	// command is unavailable. Neither can write a file.
-	HotSealer  ports.HotSealer
-	HotDeriver ports.HotVKeyDeriver
+	HotSealer  nodeport.HotSealer
+	HotDeriver nodeport.HotVKeyDeriver
 
 	// Wire builds the Env a command runs in, from the open store (nil to
 	// only inspect what the configuration yields) and the options. It
@@ -138,7 +147,7 @@ type UpstreamSource interface {
 	ports.NamedReadStore
 	ports.NamedVault
 	ports.SourceLister
-	ports.SourceTree
+	importport.SourceTree
 }
 
 // TUIConfig mirrors the [tui] section.
@@ -381,12 +390,12 @@ type LayoutReadOps struct {
 	// kept.
 	Open func(dir, workspaceFile string) (LayoutDir, error)
 	// Tables runs the store's unlock-policy check on a slot table, with no secret.
-	Tables ports.SlotTableChecker
+	Tables layoutport.SlotTableChecker
 	// Credential binds the credential the command holds (the passphrase of a
 	// standard workspace, or the factors of a hardware or strict one) to the
 	// unlock of a layout's slot table and to the writing of the scratch store
 	// file. It asks for nothing by itself.
-	Credential func(pass *secret.Buffer, factors *FactorOpen) (ports.LayoutKeyOpener, ports.SnapshotFileWriter)
+	Credential func(pass *secret.Buffer, factors *FactorOpen) (layoutport.LayoutKeyOpener, layoutport.SnapshotFileWriter)
 	// Session is Credential for a read-only open of the layout (`spo -C DIR`): the
 	// one unlock of the slot table also serves the scratch file and the read-only
 	// open, so the credential is presented once. Nil where it is not available.
@@ -397,8 +406,8 @@ type LayoutReadOps struct {
 // scratch store file and the read-only handle made from it. OpenLayoutKeys must
 // run first and succeed; Close destroys what it kept and is safe to call twice.
 type LayoutSession interface {
-	ports.LayoutKeyOpener
-	ports.SnapshotFileWriter
+	layoutport.LayoutKeyOpener
+	layoutport.SnapshotFileWriter
 	// OpenReadOnly opens the scratch file as the read-only handle of the layout:
 	// every write on it is ErrLayoutReadOnly, a cold-role record is
 	// ErrLayoutColdRecord, and it holds no cold factor source.
@@ -409,8 +418,8 @@ type LayoutSession interface {
 // LayoutDir is an opened layout directory: its objects and this machine's pin of
 // it.
 type LayoutDir struct {
-	Reader ports.ObjectReader
-	Pins   ports.LayoutPins
+	Reader objectport.ObjectReader
+	Pins   layoutport.LayoutPins
 	Close  func() error
 }
 
@@ -423,7 +432,7 @@ type ExportTaken struct {
 }
 
 // signerProfile renders a profile for display: role and operations.
-func signerProfile(s ports.Signer) (name string, lines []string) {
+func signerProfile(s keyport.Signer) (name string, lines []string) {
 	p := s.Profile()
 	for _, role := range custody.Roles() {
 		ops := p.Operations(role)

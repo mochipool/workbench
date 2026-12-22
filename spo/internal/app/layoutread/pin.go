@@ -7,7 +7,7 @@ import (
 	"strconv"
 
 	"github.com/mochipool/workbench/spo/internal/domain/checkpoint"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 )
 
 // PinKind says what a pin proves.
@@ -79,6 +79,6 @@ func ParsePin(text string) (Pin, error) {
 // PinFromLocal turns the pin this machine keeps beside the workspace file (the
 // newest head it exported to this directory) into an exact pin of the
 // workspace.
-func PinFromLocal(workspaceID []byte, p ports.LayoutPin) Pin {
+func PinFromLocal(workspaceID []byte, p layoutport.LayoutPin) Pin {
 	return Pin{Kind: PinExact, WorkspaceID: append([]byte(nil), workspaceID...), Sequence: p.Sequence, HeadHash: append([]byte(nil), p.HeadHash...)}
 }

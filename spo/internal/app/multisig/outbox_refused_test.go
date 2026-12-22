@@ -9,7 +9,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -36,7 +36,7 @@ func (r *refusingSender) Send(_ context.Context, _ party.Fingerprint, env []byte
 	defer r.mu.Unlock()
 	r.tried[string(env)]++
 	if r.refuse[string(env)] {
-		return fmt.Errorf("%w: it is above the relay's limit", ports.ErrRefusedByTransport)
+		return fmt.Errorf("%w: it is above the relay's limit", envelopeport.ErrRefusedByTransport)
 	}
 	r.ok[string(env)]++
 	return nil
@@ -54,12 +54,12 @@ func (r *refusingSender) attempts(env []byte) int {
 func outboxOfThree(t *testing.T) (s *scene, stake1, stake2, cold multisig.OutItem) {
 	t.Helper()
 	s = newScene(t, sceneOpt{cold: true, ttl: 6 * 3600}) // the items outlive the hour of the refusal backoff
-	down := partyrig.NewPipe(ports.ViaFile)
+	down := partyrig.NewPipe(envelopeport.ViaFile)
 	down.Down = true
 	if _, err := s.C.Coordinator().RequestSignatures(ctx, multisig.RequestInput{Ref: s.ref, Purpose: "register"}, down.Transport()); err != nil {
 		t.Fatal(err)
 	}
-	queueOnly := partyrig.NewPipe(ports.ViaUnknown)
+	queueOnly := partyrig.NewPipe(envelopeport.ViaUnknown)
 	if _, err := s.C.Coordinator().RequestSignatures(ctx, multisig.RequestInput{Ref: s.ref, Purpose: "register", Renew: true}, queueOnly.Transport()); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func refusedEvents(w *partyrig.Workspace) int {
 func TestOneRefusedItemDoesNotStopTheOthers(t *testing.T) {
 	s, bad, good, cold := outboxOfThree(t)
 	net := newRefusing(bad.Envelope)
-	tr := ports.NetworkTransport(net)
+	tr := envelopeport.NetworkTransport(net)
 
 	n, err := s.C.Outbox().Flush(ctx, tr)
 	if err != nil {
@@ -133,11 +133,11 @@ func TestOneRefusedItemDoesNotStopTheOthers(t *testing.T) {
 func TestARefusedItemDoesNotStopThePumpFromReceiving(t *testing.T) {
 	s, bad, _, _ := outboxOfThree(t)
 	net := newRefusing(bad.Envelope)
-	in := partyrig.NewPipe(ports.ViaNetwork)
+	in := partyrig.NewPipe(envelopeport.ViaNetwork)
 	in.Put([]byte{1, 2, 3})
 	handled := 0
-	p := multisig.Pump{Outbox: s.C.Outbox(), Send: ports.NetworkTransport(net), Receive: in, Idle: 100 * time.Millisecond,
-		Handle: func(context.Context, ports.Received) (multisig.Handled, error) {
+	p := multisig.Pump{Outbox: s.C.Outbox(), Send: envelopeport.NetworkTransport(net), Receive: in, Idle: 100 * time.Millisecond,
+		Handle: func(context.Context, envelopeport.Received) (multisig.Handled, error) {
 			handled++
 			return multisig.Handled{}, nil
 		}}
@@ -165,10 +165,10 @@ func TestARefusedItemDoesNotStopThePumpFromReceiving(t *testing.T) {
 // spec: SPO-Xparty-INV-040, SPO-Xparty-PRE-004
 func TestARefusalBelongsToTheTransportKindThatGaveIt(t *testing.T) {
 	s, bad, good, cold := outboxOfThree(t)
-	if _, err := s.C.Outbox().Flush(ctx, ports.NetworkTransport(newRefusing(bad.Envelope))); err != nil {
+	if _, err := s.C.Outbox().Flush(ctx, envelopeport.NetworkTransport(newRefusing(bad.Envelope))); err != nil {
 		t.Fatal(err)
 	}
-	up := partyrig.NewPipe(ports.ViaFile)
+	up := partyrig.NewPipe(envelopeport.ViaFile)
 	n, err := s.C.Outbox().Flush(ctx, up.Transport())
 	if err != nil {
 		t.Fatal(err)
@@ -184,11 +184,11 @@ func TestARefusalBelongsToTheTransportKindThatGaveIt(t *testing.T) {
 	// the other way round: a file transport that refuses the cold-key item
 	s2, bad2, good2, cold2 := outboxOfThree(t)
 	fileNet := newRefusing(cold2.Envelope)
-	if n, err := s2.C.Outbox().Flush(ctx, ports.FileTransport(fileNet)); err != nil || n != 2 {
+	if n, err := s2.C.Outbox().Flush(ctx, envelopeport.FileTransport(fileNet)); err != nil || n != 2 {
 		t.Fatalf("the file flush = %d, %v, want the two stake items handed over and no error", n, err)
 	}
 	netw := newRefusing()
-	if _, err := s2.C.Outbox().Flush(ctx, ports.NetworkTransport(netw)); err != nil {
+	if _, err := s2.C.Outbox().Flush(ctx, envelopeport.NetworkTransport(netw)); err != nil {
 		t.Fatal(err)
 	}
 	if netw.attempts(cold2.Envelope) != 0 {
@@ -205,7 +205,7 @@ func TestARefusalBelongsToTheTransportKindThatGaveIt(t *testing.T) {
 func TestARefusedItemIsOfferedAgainAfterTheBackoff(t *testing.T) {
 	s, bad, _, _ := outboxOfThree(t)
 	net := newRefusing(bad.Envelope)
-	tr := ports.NetworkTransport(net)
+	tr := envelopeport.NetworkTransport(net)
 	if _, err := s.C.Outbox().Flush(ctx, tr); err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestARefusedItemIsOfferedAgainAfterTheBackoff(t *testing.T) {
 func TestRetryRefusedOffersTheItemsAgain(t *testing.T) {
 	s, bad, _, _ := outboxOfThree(t)
 	net := newRefusing(bad.Envelope)
-	tr := ports.NetworkTransport(net)
+	tr := envelopeport.NetworkTransport(net)
 	if _, err := s.C.Outbox().Flush(ctx, tr); err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +259,7 @@ type ackContextReceiver struct {
 	gotCtx     context.Context
 }
 
-func (a *ackContextReceiver) Receive(c context.Context) (ports.Received, error) {
+func (a *ackContextReceiver) Receive(c context.Context) (envelopeport.Received, error) {
 	return a.in.Receive(c)
 }
 func (a *ackContextReceiver) Ack() error { a.plain++; return nil }
@@ -277,10 +277,10 @@ type ctxKey struct{}
 // spec: SPO-Xpeerlink-OUT-047
 func TestThePumpAcksWithTheCallersContext(t *testing.T) {
 	s := newScene(t, sceneOpt{})
-	rcv := &ackContextReceiver{in: partyrig.NewPipe(ports.ViaNetwork)}
+	rcv := &ackContextReceiver{in: partyrig.NewPipe(envelopeport.ViaNetwork)}
 	rcv.in.Put([]byte{1})
-	p := multisig.Pump{Outbox: s.C.Outbox(), Send: ports.NetworkTransport(newRefusing()), Receive: rcv, Idle: 100 * time.Millisecond,
-		Handle: func(context.Context, ports.Received) (multisig.Handled, error) { return multisig.Handled{}, nil }}
+	p := multisig.Pump{Outbox: s.C.Outbox(), Send: envelopeport.NetworkTransport(newRefusing()), Receive: rcv, Idle: 100 * time.Millisecond,
+		Handle: func(context.Context, envelopeport.Received) (multisig.Handled, error) { return multisig.Handled{}, nil }}
 	run := context.WithValue(ctx, ctxKey{}, "run")
 	if err := p.Run(run); err != nil {
 		t.Fatal(err)

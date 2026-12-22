@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"io"
 	"strconv"
 	"strings"
@@ -14,14 +15,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/app/wallet"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
-// terminalConfirmer implements ports.Confirmer on the Terminal: it shows
+// terminalConfirmer implements txport.Confirmer on the Terminal: it shows
 // the summary the use case provides and asks, default No.
 type terminalConfirmer struct{ a *app }
 
-func (c terminalConfirmer) Confirm(ctx context.Context, sum ports.TxSummary) (bool, error) {
+func (c terminalConfirmer) Confirm(ctx context.Context, sum txport.TxSummary) (bool, error) {
 	if sum.Kind == "" || sum.Kind == "payment" {
 		printTxSummary(c.a.d.Out, sum, summaryClaims(ctx, sum))
 	} else {
@@ -74,7 +74,7 @@ func amountText(s string) string {
 
 // printTxSummary writes what a payment does. It holds names, addresses,
 // amounts and the transaction id, and no key material.
-func printTxSummary(w io.Writer, s ports.TxSummary, claims ...*tokenClaims) {
+func printTxSummary(w io.Writer, s txport.TxSummary, claims ...*tokenClaims) {
 	tc := claimOf(claims)
 	fmt.Fprintf(w, "\nPayment\n")
 	if s.SourceAddr != "" {
@@ -177,7 +177,7 @@ file, and spo tx witness send NAME sends.`,
 					return noKeyHint(err, collect)
 				}
 				if res.ApprovalSkipped {
-					sum := ports.TxSummary{
+					sum := txport.TxSummary{
 						Kind: "payment", Source: args[0], Destination: res.Destination, Amount: req.Amount,
 						Inputs: res.Inputs, Outputs: res.Outputs, Fee: res.Fee, TTL: res.TTL, Message: messages,
 						Size: res.Size, TxID: res.TxID, Route: collectRoute(res.Collecting, res.Queued),

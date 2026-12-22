@@ -19,11 +19,14 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -49,7 +52,7 @@ type confirmer struct {
 	stages []string
 }
 
-func (c *confirmer) Confirm(_ context.Context, s ports.TxSummary) (bool, error) {
+func (c *confirmer) Confirm(_ context.Context, s txport.TxSummary) (bool, error) {
 	c.mu.Lock()
 	c.stages = append(c.stages, s.Stage)
 	c.mu.Unlock()
@@ -109,7 +112,7 @@ type world struct {
 	// otherBech is a second pool id both sides know, for the cold-key tests.
 	otherBech string
 	otherID   chain.PoolID
-	bobHash   txbuild.KeyHash
+	bobHash   chain.KeyHash
 	keys      map[string]ed25519.PrivateKey
 }
 
@@ -124,7 +127,7 @@ func (w *world) key(name string) ed25519.PrivateKey {
 }
 
 func env(typ, desc string, raw []byte) []byte {
-	return pool.MarshalEnvelope(pool.Envelope{Type: typ, Description: desc, CborHex: "5820" + hex.EncodeToString(raw)})
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: typ, Description: desc, CborHex: "5820" + hex.EncodeToString(raw)})
 }
 
 func write(t *testing.T, dir, name string, b []byte) {
@@ -146,12 +149,12 @@ func (w *world) putKey(dir, vk, sk, vkType, skType, vkDesc string, withSecret bo
 	}
 }
 
-func (w *world) hashOf(vkFile string) txbuild.KeyHash {
+func (w *world) hashOf(vkFile string) chain.KeyHash {
 	b, err := os.ReadFile(filepath.Join(w.C.Dir, vkFile))
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	e, err := pool.ParseEnvelope(b)
+	e, err := keyfile.ParseEnvelope(b)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -252,7 +255,10 @@ func newWorldOpt(t *testing.T, o worldOpt) *world {
 func (w *world) registerPool() poolops.RegisterPool {
 	return poolops.RegisterPool{Store: w.C.Store, Addresses: w.led, Params: w.chain, Tip: w.chain, Utxos: w.chain,
 		Pipeline:  txflow.Pipeline{Signers: native.Signers{Vault: w.C.Store.Anchor()}, Min: w.led, Fees: w.led, Bodies: w.led, Assembler: w.led, Confirmer: w.conf, Submitter: w.sub},
-		PoolCerts: w.led, StakeCerts: w.led, TxIDs: w.led, Hasher: w.led, Clock: w.clock, AllowPending: true, Parties: w.C.Registry}
+		PoolCerts: w.led, StakeCerts: w.led, TxIDs: w.led, Hasher: w.led, Clock: w.clock, AllowPending: true, Parties: func(r ports.NamedReader, name string) (identity.Fingerprint, error) {
+			p, err := w.C.Registry.ByName(r, name)
+			return p.Fingerprint, err
+		}}
 }
 
 // open registers the pool with the remote owner's slot pending.

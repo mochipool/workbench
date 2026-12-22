@@ -13,7 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -90,7 +90,7 @@ func TestReviewHoldUnderConcurrency(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				if _, err := deskOf(ws, ws.Signer()).Handle(ctx, ports.NetworkReceived(env)); err != nil {
+				if _, err := deskOf(ws, ws.Signer()).Handle(ctx, envelopeport.NetworkReceived(env)); err != nil {
 					t.Error(err)
 				}
 			}()

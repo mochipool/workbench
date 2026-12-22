@@ -1,13 +1,13 @@
 package main
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
+
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 // A Vault composite with a FIDO2 factor beside it, through the command layer,
@@ -66,8 +66,8 @@ func TestVaultAndFIDO2SlotThroughTheCommandLayer(t *testing.T) {
 	// listing and in the notice of every unlock (SPO-Xunlock-OUT-023), with the
 	// client setting of [vault] that the test's spo.toml has (plain http to
 	// loopback): not the reference's own fingerprint
-	ref := ports.BackendRef{Kind: ports.BackendVaultTransit, Address: srv.URL, Key: "transit/spo"}
-	fp := ref.ClientFingerprint([]ports.BackendSetting{{Name: "allow_loopback_http", Value: "true"}})
+	ref := wrapport.BackendRef{Kind: wrapport.BackendVaultTransit, Address: srv.URL, Key: "transit/spo"}
+	fp := ref.ClientFingerprint([]wrapport.BackendSetting{{Name: "allow_loopback_http", Value: "true"}})
 	if fp == ref.Fingerprint() {
 		t.Fatal("the client setting is not in the fingerprint")
 	}

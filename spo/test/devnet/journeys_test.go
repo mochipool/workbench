@@ -17,7 +17,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // Every transaction here is built and signed by the native ledger code and judged
@@ -29,7 +29,7 @@ func located(t *testing.T, id chain.TxID, depth uint64) chain.TxStatus {
 	n := theNode(t)
 	var got chain.TxStatus
 	until(t, id.String()+" in a block", 2*time.Minute, func() bool {
-		r, err := n.TxStatus(t.Context(), ports.TxStatusQuery{ID: id, Outputs: 1, Depth: depth})
+		r, err := n.TxStatus(t.Context(), chainport.TxStatusQuery{ID: id, Outputs: 1, Depth: depth})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -37,7 +37,7 @@ func located(t *testing.T, id chain.TxID, depth uint64) chain.TxStatus {
 		got = st
 		return ok && st.State == chain.TxInBlock && st.Confirmations >= depth
 	})
-	if r, err := theOgmios(t).TxStatus(t.Context(), ports.TxStatusQuery{ID: id, Outputs: 1}); err != nil {
+	if r, err := theOgmios(t).TxStatus(t.Context(), chainport.TxStatusQuery{ID: id, Outputs: 1}); err != nil {
 		t.Error(err)
 	} else if st, ok := r.Get(); !ok || st.State != chain.TxInBlock {
 		t.Logf("ogmios: %+v (%s): outputs may be spent", st, r.Why())
@@ -496,7 +496,7 @@ func TestRollback(t *testing.T) {
 		id := f.send("wallet", "send", "faucet", addr, "3000000")[0]
 		look := func(r reader) chain.Reading[chain.TxStatus] {
 			t.Helper()
-			st, err := r.TxStatus(t.Context(), ports.TxStatusQuery{ID: id, Outputs: 1, Depth: 100})
+			st, err := r.TxStatus(t.Context(), chainport.TxStatusQuery{ID: id, Outputs: 1, Depth: 100})
 			if err != nil {
 				t.Fatal(err)
 			}

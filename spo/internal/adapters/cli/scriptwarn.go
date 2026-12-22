@@ -8,11 +8,11 @@ import (
 	"strings"
 
 	"github.com/mochipool/workbench/spo/internal/app/wallet"
+	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/sharedwallet"
-	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -255,7 +255,7 @@ func outputText(o party.ViewOutput) string {
 
 func isMember(w sharedwallet.Wallet, key [28]byte) bool {
 	for _, m := range w.Members {
-		if m.Hash() == txbuild.KeyHash(key) {
+		if m.Hash() == chain.KeyHash(key) {
 			return true
 		}
 	}

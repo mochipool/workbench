@@ -17,6 +17,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/proofkey"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/proofport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 )
 
 // ---- fixtures ---------------------------------------------------------------
@@ -67,49 +69,49 @@ func newHolder(t testing.TB, seed byte, role custody.Role) keyHolder {
 
 // ---- scripted signer ----------------------------------------------------------
 
-// signer is a ports.ProofSigner whose answers the test scripts; honest
+// signer is a proofport.ProofSigner whose answers the test scripts; honest
 // mimics the vault (bare key hash address, payload embedded, canonical).
 type signer struct {
-	binding func(proofkey.WalletKey, walletproof.Binding) (ports.SignedMessage, error)
-	revoke  func(proofkey.WalletKey, walletproof.Revoke) (ports.SignedMessage, error)
-	fresh   func(proofkey.WalletKey, walletproof.ChallengeStatement) (ports.SignedMessage, error)
+	binding func(proofkey.WalletKey, walletproof.Binding) (signatureport.SignedMessage, error)
+	revoke  func(proofkey.WalletKey, walletproof.Revoke) (signatureport.SignedMessage, error)
+	fresh   func(proofkey.WalletKey, walletproof.ChallengeStatement) (signatureport.SignedMessage, error)
 	calls   int
 }
 
 func (*signer) Profile() custody.Profile { return custody.NewProfile("scripted") }
 
-func (s *signer) SignProofBinding(_ context.Context, k proofkey.WalletKey, b walletproof.Binding) (ports.SignedMessage, error) {
+func (s *signer) SignProofBinding(_ context.Context, k proofkey.WalletKey, b walletproof.Binding) (signatureport.SignedMessage, error) {
 	s.calls++
 	return s.binding(k, b)
 }
 
-func (s *signer) SignProofRevoke(_ context.Context, k proofkey.WalletKey, r walletproof.Revoke) (ports.SignedMessage, error) {
+func (s *signer) SignProofRevoke(_ context.Context, k proofkey.WalletKey, r walletproof.Revoke) (signatureport.SignedMessage, error) {
 	s.calls++
 	return s.revoke(k, r)
 }
 
-func (s *signer) SignProofChallenge(_ context.Context, k proofkey.WalletKey, c walletproof.ChallengeStatement) (ports.SignedMessage, error) {
+func (s *signer) SignProofChallenge(_ context.Context, k proofkey.WalletKey, c walletproof.ChallengeStatement) (signatureport.SignedMessage, error) {
 	s.calls++
 	return s.fresh(k, c)
 }
 
-func honestSign(h keyHolder, payload []byte) ports.SignedMessage {
+func honestSign(h keyHolder, payload []byte) signatureport.SignedMessage {
 	return build(stmt{h: h, payload: payload})
 }
 
 func honest(h keyHolder) *signer {
 	return &signer{
-		binding: func(_ proofkey.WalletKey, b walletproof.Binding) (ports.SignedMessage, error) {
+		binding: func(_ proofkey.WalletKey, b walletproof.Binding) (signatureport.SignedMessage, error) {
 			p, err := b.Render()
 			if err != nil {
-				return ports.SignedMessage{}, err
+				return signatureport.SignedMessage{}, err
 			}
 			return honestSign(h, p), nil
 		},
-		revoke: func(_ proofkey.WalletKey, r walletproof.Revoke) (ports.SignedMessage, error) {
+		revoke: func(_ proofkey.WalletKey, r walletproof.Revoke) (signatureport.SignedMessage, error) {
 			p, err := r.Render()
 			if err != nil {
-				return ports.SignedMessage{}, err
+				return signatureport.SignedMessage{}, err
 			}
 			return honestSign(h, p), nil
 		},
@@ -154,7 +156,7 @@ type stmt struct {
 	sigBytes  []byte // override the signature
 }
 
-func build(s stmt) ports.SignedMessage {
+func build(s stmt) signatureport.SignedMessage {
 	if s.signWith == nil {
 		s.signWith = s.h.priv
 	}
@@ -189,7 +191,7 @@ func build(s stmt) ports.SignedMessage {
 		item = []byte{0xf6}
 	}
 	out := cat(s.prefix, s.arrayHead, bstr(s.protected), s.unprot, item, bstr(sig), s.suffix)
-	return ports.SignedMessage{Sign1: out, Key: s.coseKey}
+	return signatureport.SignedMessage{Sign1: out, Key: s.coseKey}
 }
 
 // ---- the service -----------------------------------------------------------------
@@ -211,7 +213,7 @@ func history(known bool, roles ...custody.Role) func(context.Context, identity.R
 	}
 }
 
-func svc(sg ports.ProofSigner, c ports.Clock) proofsign.Service {
+func svc(sg proofport.ProofSigner, c ports.Clock) proofsign.Service {
 	return proofsign.Service{Signer: sg, Clock: c, History: history(true, custody.RolePayment)}
 }
 
@@ -481,11 +483,11 @@ func TestSelfVerificationPinsTheProtectedHeaderBytes(t *testing.T) {
 		t.Fatal("the swapped header is the standard one")
 	}
 	sg := honest(h)
-	sg.binding = func(_ proofkey.WalletKey, b walletproof.Binding) (ports.SignedMessage, error) {
+	sg.binding = func(_ proofkey.WalletKey, b walletproof.Binding) (signatureport.SignedMessage, error) {
 		p, _ := b.Render()
 		return build(stmt{h: h, payload: p, protected: swapped}), nil
 	}
-	sg.revoke = func(_ proofkey.WalletKey, r walletproof.Revoke) (ports.SignedMessage, error) {
+	sg.revoke = func(_ proofkey.WalletKey, r walletproof.Revoke) (signatureport.SignedMessage, error) {
 		p, _ := r.Render()
 		return build(stmt{h: h, payload: p, protected: swapped}), nil
 	}
@@ -604,7 +606,7 @@ func TestLifetimeAndPolicyBounds(t *testing.T) {
 	}
 	// a tightened policy is the policy the statement is verified under: a signer
 	// that ignores it and signs a longer lifetime is caught
-	sg := &signer{binding: func(_ proofkey.WalletKey, b walletproof.Binding) (ports.SignedMessage, error) {
+	sg := &signer{binding: func(_ proofkey.WalletKey, b walletproof.Binding) (signatureport.SignedMessage, error) {
 		b.Until = b.From + 40*86400
 		p, _ := b.Render()
 		return honestSign(h, p), nil
@@ -706,11 +708,11 @@ func TestSignerFailureIsDistinct(t *testing.T) {
 	h := newHolder(t, 7, custody.RolePayment)
 	boom := errors.New("device on fire")
 	sg := &signer{
-		binding: func(proofkey.WalletKey, walletproof.Binding) (ports.SignedMessage, error) {
-			return ports.SignedMessage{}, boom
+		binding: func(proofkey.WalletKey, walletproof.Binding) (signatureport.SignedMessage, error) {
+			return signatureport.SignedMessage{}, boom
 		},
-		revoke: func(proofkey.WalletKey, walletproof.Revoke) (ports.SignedMessage, error) {
-			return ports.SignedMessage{}, boom
+		revoke: func(proofkey.WalletKey, walletproof.Revoke) (signatureport.SignedMessage, error) {
+			return signatureport.SignedMessage{}, boom
 		},
 	}
 	s := svc(sg, at(now0))
@@ -727,10 +729,10 @@ func TestSignerFailureIsDistinct(t *testing.T) {
 		}
 	}
 	// the hardware port answer passes through as itself
-	sg.binding = func(proofkey.WalletKey, walletproof.Binding) (ports.SignedMessage, error) {
-		return ports.SignedMessage{}, ports.ErrProofUnsupported
+	sg.binding = func(proofkey.WalletKey, walletproof.Binding) (signatureport.SignedMessage, error) {
+		return signatureport.SignedMessage{}, proofport.ErrProofUnsupported
 	}
-	if _, err := s.SignBinding(context.Background(), h.w, devFP(1), 0, -1); !errors.Is(err, ports.ErrProofUnsupported) {
+	if _, err := s.SignBinding(context.Background(), h.w, devFP(1), 0, -1); !errors.Is(err, proofport.ErrProofUnsupported) {
 		t.Errorf("unsupported: %v", err)
 	}
 }
@@ -768,7 +770,7 @@ func TestBindingSelfVerificationCatchesAHostileSigner(t *testing.T) {
 		out[i] ^= 1
 		return out
 	}
-	cases := map[string]ports.SignedMessage{
+	cases := map[string]signatureport.SignedMessage{
 		"signature of another key under the wallet key":   build(stmt{h: h, signWith: other.priv, payload: good}),
 		"another key signs everything, its own cose key":  build(stmt{h: other, payload: good}),
 		"another key with the wallet key's address":       build(stmt{h: other, address: h.k[:], payload: good}),
@@ -805,7 +807,7 @@ func TestBindingSelfVerificationCatchesAHostileSigner(t *testing.T) {
 		"the right statement, signature replaced by zero": build(stmt{h: h, payload: good, sigBytes: make([]byte, 64)}),
 	}
 	for name, sm := range cases {
-		sg := &signer{binding: func(proofkey.WalletKey, walletproof.Binding) (ports.SignedMessage, error) { return sm, nil }}
+		sg := &signer{binding: func(proofkey.WalletKey, walletproof.Binding) (signatureport.SignedMessage, error) { return sm, nil }}
 		res, err := svc(sg, at(now0)).SignBinding(context.Background(), h.w, devFP(0x30), 0, walletproof.NoTombstone)
 		if !errors.Is(err, proofsign.ErrSelfVerify) || errors.Is(err, proofsign.ErrSigner) {
 			t.Errorf("%s: %v", name, err)
@@ -815,7 +817,7 @@ func TestBindingSelfVerificationCatchesAHostileSigner(t *testing.T) {
 		}
 	}
 	// and the one honest statement, built by the same builder, passes
-	sg := &signer{binding: func(proofkey.WalletKey, walletproof.Binding) (ports.SignedMessage, error) { return goodSM, nil }}
+	sg := &signer{binding: func(proofkey.WalletKey, walletproof.Binding) (signatureport.SignedMessage, error) { return goodSM, nil }}
 	if _, err := svc(sg, at(now0)).SignBinding(context.Background(), h.w, devFP(0x30), 0, walletproof.NoTombstone); err != nil {
 		t.Errorf("the control statement is refused: %v", err)
 	}
@@ -880,7 +882,7 @@ func TestSignWalletRevoke(t *testing.T) {
 	laterP, _ := walletproof.Revoke{Device: devFP(0x30), NotBefore: now0 + 1}.Render()
 	otherDevP, _ := walletproof.Revoke{Device: devFP(0x31), NotBefore: now0}.Render()
 	bind, _ := walletproof.Binding{Device: devFP(0x30), From: 0, Until: walletproof.MinLifetimeSeconds}.Render()
-	cases := map[string]ports.SignedMessage{
+	cases := map[string]signatureport.SignedMessage{
 		"another key":                   build(stmt{h: other, payload: good}),
 		"signature of another key":      build(stmt{h: h, signWith: other.priv, payload: good}),
 		"all instead of one device":     build(stmt{h: h, payload: allP}),
@@ -895,7 +897,7 @@ func TestSignWalletRevoke(t *testing.T) {
 		"empty":                         {},
 	}
 	for name, sm := range cases {
-		sg := &signer{revoke: func(proofkey.WalletKey, walletproof.Revoke) (ports.SignedMessage, error) { return sm, nil }}
+		sg := &signer{revoke: func(proofkey.WalletKey, walletproof.Revoke) (signatureport.SignedMessage, error) { return sm, nil }}
 		res, err := svc(sg, at(now0)).SignWalletRevoke(ctx, h.w, proofsign.RevokeTarget{Device: devFP(0x30)}, now0)
 		if !errors.Is(err, proofsign.ErrSelfVerify) || res.Statement != nil || res.COSEKey != nil || res.FullHash != ([32]byte{}) {
 			t.Errorf("revoke, %s: %v %+v", name, err, res)

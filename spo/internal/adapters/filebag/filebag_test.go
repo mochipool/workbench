@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
 )
 
@@ -30,7 +30,7 @@ func open(t *testing.T, dir string) *Bag {
 func TestContract(t *testing.T) {
 	porttest.Run(t, func(t *testing.T) porttest.Pair {
 		b := open(t, t.TempDir())
-		return porttest.Pair{Sender: b, Receiver: b, To: party.Fingerprint{1}, Via: ports.ViaFile}
+		return porttest.Pair{Sender: b, Receiver: b, To: party.Fingerprint{1}, Via: envelopeport.ViaFile}
 	})
 }
 
@@ -39,7 +39,7 @@ func recvNow(t *testing.T, b *Bag) []byte {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	got, err := b.Receive(ctx)
-	if err != nil || got.Via() != ports.ViaFile {
+	if err != nil || got.Via() != envelopeport.ViaFile {
 		t.Fatalf("Receive = %v, %v", got.Via(), err)
 	}
 	return got.Envelope
@@ -152,7 +152,7 @@ func TestFIFOIsRejectedWithoutBlocking(t *testing.T) {
 // The file transport states its own kind.
 // spec: SPO-Xparty-PRE-004, SPO-Xparty-INV-024
 func TestTransportKind(t *testing.T) {
-	if k := open(t, t.TempDir()).Transport().Kind(); k != ports.ViaFile {
+	if k := open(t, t.TempDir()).Transport().Kind(); k != envelopeport.ViaFile {
 		t.Fatalf("kind = %v", k)
 	}
 }

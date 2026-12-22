@@ -8,6 +8,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -15,8 +16,8 @@ const skeyHex = "5902c0f00dfeedfacecafebeef"
 
 type fakeKeyGen struct{}
 
-func (fakeKeyGen) GenerateKES(context.Context) (ports.KeyPair, error) {
-	return ports.KeyPair{
+func (fakeKeyGen) GenerateKES(context.Context) (keyport.KeyPair, error) {
+	return keyport.KeyPair{
 		VKey: []byte(`{"type":"KesVerificationKey_ed25519_kes_2^6","cborHex":"5820aa"}`),
 		SKey: secret.Take([]byte(`{"type":"KesSigningKey_ed25519_kes_2^6","cborHex":"` + skeyHex + `"}`)),
 	}, nil

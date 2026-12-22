@@ -7,12 +7,14 @@ import (
 	"strings"
 
 	"github.com/mochipool/workbench/spo/internal/app/signings"
+	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
-	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/internal/ports/signingport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // ErrNotSigned: the transfer file carries no witness.
@@ -30,8 +32,8 @@ var ErrNoCollection = errors.New("the pool has no witness collection")
 // authenticated party (SPO-Xparty-IF-007).
 type ImportWitness struct {
 	Store ports.NamedStore
-	Tip   ports.TipReader
-	TxIDs ports.TxIDCalculator
+	Tip   chainport.TipReader
+	TxIDs txport.TxIDCalculator
 }
 
 // ImportRequest carries the transfer file's content.
@@ -162,7 +164,7 @@ func bindFromStore(r ports.NamedReader, poolN string, c signing.Session) (signin
 	for _, s := range c.Slots {
 		env, err := r.Get(vkeyOfSlot(poolN, s.Name))
 		if err != nil {
-			if s.KeyHash != (txbuild.KeyHash{}) {
+			if s.KeyHash != (chain.KeyHash{}) {
 				continue // bound already; the key file is not on this machine
 			}
 			return c, fmt.Errorf("the key of slot %q: %w", s.Name, err)

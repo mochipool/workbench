@@ -8,7 +8,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -17,7 +17,7 @@ import (
 //
 // spec: SPO-Xparty-INV-203
 func TestASlotIsGivenToAnotherParty(t *testing.T) {
-	s := newScene(t, sceneOpt{kind: ports.ViaNetwork})
+	s := newScene(t, sceneOpt{kind: envelopeport.ViaNetwork})
 	before := s.collection()
 	s.request()
 	if hs := s.bobHandles(); len(hs) != 1 || hs[0].Effect != "stored" {
@@ -155,7 +155,7 @@ func TestAWithdrawnRequestAndWhatCannotBeAssigned(t *testing.T) {
 	s.X.Enroll(s.B, "bob", []party.Role{party.RoleSigner}, []string{s.bech})
 	now := s.clock.Now()
 	env := s.sealFrom(s.X, s.B, party.CollectionClosed{Collection: s.cid(), Outcome: party.OutcomeWithdrawn, Request: pend[0].ID}, now, now.Add(party.HoldWrapLifetime))
-	h, err := s.B.Signer().Handle(ctx, ports.NetworkReceived(env))
+	h, err := s.B.Signer().Handle(ctx, envelopeport.NetworkReceived(env))
 	if err != nil {
 		t.Fatal(err)
 	}

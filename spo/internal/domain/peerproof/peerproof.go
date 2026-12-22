@@ -102,7 +102,7 @@ func Verify(sign1, coseKey []byte, device party.Fingerprint, now int64, pol wall
 }
 
 // CheckKeyHistory is the cold-key rule for a peer's wallet key (h, known and err
-// are ports.RoleHistoryOf's answer): a key this store has no history of passes,
+// are keyport.RoleHistoryOf's answer): a key this store has no history of passes,
 // because it lives in the other party's wallet; a known history with a cold role
 // or any role other than payment and stake, a history of another identity and
 // one that cannot be read are ErrColdKey.

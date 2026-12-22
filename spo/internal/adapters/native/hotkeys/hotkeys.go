@@ -1,5 +1,5 @@
 // Package hotkeys derives and checks the verification keys of a KES and a VRF
-// signing key (ports.HotVKeyDeriver) for `node export` and the block producer's
+// signing key (nodeport.HotVKeyDeriver) for `node export` and the block producer's
 // start-up helper. It is a subpackage of adapters/native, so the confinement of
 // the Blink Labs libraries holds, and it is small so that the helper imports it
 // without the rest of native. A KES key is accepted only when its whole Sum6
@@ -18,14 +18,14 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/nodeport"
 )
 
-// Deriver implements ports.HotVKeyDeriver. It accepts only the exact forms
+// Deriver implements nodeport.HotVKeyDeriver. It accepts only the exact forms
 // pool.ValidateHot accepts.
 type Deriver struct{}
 
-var _ ports.HotVKeyDeriver = Deriver{}
+var _ nodeport.HotVKeyDeriver = Deriver{}
 
 // ErrBadHotKey is returned for an envelope that is not a KES or VRF signing key
 // of the exact, self-consistent form; it carries no key material.
@@ -33,7 +33,7 @@ var ErrBadHotKey = errors.New("the signing key envelope is not a KES or VRF sign
 
 func wipe(b []byte) { clear(b) }
 
-// DeriveKES implements ports.HotVKeyDeriver: the Sum6 root verification key,
+// DeriveKES implements nodeport.HotVKeyDeriver: the Sum6 root verification key,
 // returned only after the whole structure was checked against its seeds.
 func (Deriver) DeriveKES(_ context.Context, env *secret.Buffer) ([]byte, error) {
 	var out []byte
@@ -53,7 +53,7 @@ func (Deriver) DeriveKES(_ context.Context, env *secret.Buffer) ([]byte, error) 
 	return out, err
 }
 
-// DeriveKESLeaf implements ports.HotVKeyDeriver.
+// DeriveKESLeaf implements nodeport.HotVKeyDeriver.
 func (d Deriver) DeriveKESLeaf(ctx context.Context, env *secret.Buffer) ([]byte, error) {
 	if _, err := d.DeriveKES(ctx, env); err != nil {
 		return nil, err
@@ -135,7 +135,7 @@ func publicFromSeed(depth uint64, seed []byte) ([]byte, error) {
 	return pub, nil
 }
 
-// DeriveVRF implements ports.HotVKeyDeriver: the public key of the seed, which
+// DeriveVRF implements nodeport.HotVKeyDeriver: the public key of the seed, which
 // must equal the public half stored in the key.
 func (Deriver) DeriveVRF(_ context.Context, env *secret.Buffer) ([]byte, error) {
 	var out []byte

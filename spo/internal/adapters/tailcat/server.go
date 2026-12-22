@@ -19,7 +19,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/tunnelenv"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 
 	tc "github.com/tailscale/tailcat"
 )
@@ -89,8 +89,8 @@ type Stats struct {
 	PeerPanics int64
 }
 
-// Server is the coordinator side. It implements ports.EnvelopeSender (to a
-// peer that is connected) and ports.EnvelopeReceiver (from every peer).
+// Server is the coordinator side. It implements envelopeport.EnvelopeSender (to a
+// peer that is connected) and envelopeport.EnvelopeReceiver (from every peer).
 type Server struct {
 	cfg    ServerConfig
 	lim    Limits
@@ -151,14 +151,14 @@ func (s *Server) notePeerPanic() {
 }
 
 var (
-	_ ports.EnvelopeSender   = (*Server)(nil)
-	_ ports.EnvelopeReceiver = (*Server)(nil)
+	_ envelopeport.EnvelopeSender   = (*Server)(nil)
+	_ envelopeport.EnvelopeReceiver = (*Server)(nil)
 )
 
 // Transport is the server as the sending side of multisig: its kind is a
 // network, so a pool cold key request never goes through it
 // (SPO-Xparty-PRE-004).
-func (s *Server) Transport() ports.Transport { return ports.NetworkTransport(s) }
+func (s *Server) Transport() envelopeport.Transport { return envelopeport.NetworkTransport(s) }
 
 // NewServer checks the configuration. It does not touch the network: the
 // refusal for an empty allow-list is here, before anything exists to start.
@@ -251,7 +251,7 @@ func (s *Server) Start(ctx context.Context) (err error) {
 	switch {
 	case s.closing:
 		s.mu.Unlock()
-		return fmt.Errorf("tailcat: the server is closed: %w", ports.ErrClosed)
+		return fmt.Errorf("tailcat: the server is closed: %w", envelopeport.ErrClosed)
 	case s.starting:
 		s.mu.Unlock()
 		return errors.New("tailcat: the server is already started")
@@ -309,7 +309,7 @@ func (s *Server) Start(ctx context.Context) (err error) {
 		s.mu.Unlock()
 		ln.Close()
 		ts.Close()
-		return fmt.Errorf("tailcat: the server was closed while it started: %w", ports.ErrClosed)
+		return fmt.Errorf("tailcat: the server was closed while it started: %w", envelopeport.ErrClosed)
 	}
 	s.ts, s.ln = ts, ln
 	s.peerKey = peerFunc(ts.PeerEnv, s.notePeerPanic)
@@ -358,7 +358,7 @@ func (s *Server) Address() (*secret.Buffer, error) {
 	s.mu.Unlock()
 	switch {
 	case closing:
-		return nil, fmt.Errorf("tailcat: the server is closed: %w", ports.ErrClosed)
+		return nil, fmt.Errorf("tailcat: the server is closed: %w", envelopeport.ErrClosed)
 	case ts == nil:
 		return nil, errors.New("tailcat: not started")
 	}
@@ -599,7 +599,7 @@ func (s *Server) otherVersion(peer party.NodeKey, err error) {
 	}
 }
 
-// Send writes one frame to the connected peer. It returns ports.ErrNoRoute
+// Send writes one frame to the connected peer. It returns envelopeport.ErrNoRoute
 // when that party has no live connection: the coordinator's store keeps the
 // request, and the peer collects it when it next connects.
 func (s *Server) Send(ctx context.Context, to party.Fingerprint, envelope []byte) error {
@@ -607,26 +607,26 @@ func (s *Server) Send(ctx context.Context, to party.Fingerprint, envelope []byte
 		return err
 	}
 	if len(envelope) == 0 || len(envelope) > MaxFrame {
-		return ports.ErrEnvelopeSize
+		return envelopeport.ErrEnvelopeSize
 	}
 	s.mu.Lock()
 	pc := s.peers[to]
 	s.mu.Unlock()
 	if pc == nil {
-		return ports.ErrNoRoute
+		return envelopeport.ErrNoRoute
 	}
 	return pc.push(ctx, s.lim.Idle, envelope)
 }
 
 // Receive returns the next frame from any peer, as a network delivery.
-func (s *Server) Receive(ctx context.Context) (ports.Received, error) {
+func (s *Server) Receive(ctx context.Context) (envelopeport.Received, error) {
 	select {
 	case env := <-s.inbox:
-		return ports.NetworkReceived(env), nil
+		return envelopeport.NetworkReceived(env), nil
 	case <-ctx.Done():
-		return ports.Received{}, ctx.Err()
+		return envelopeport.Received{}, ctx.Err()
 	case <-s.done:
-		return ports.Received{}, ports.ErrClosed
+		return envelopeport.Received{}, envelopeport.ErrClosed
 	}
 }
 

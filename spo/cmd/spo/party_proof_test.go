@@ -5,7 +5,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/hwcli"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // A wallet proof is signed on a device only through the type made for it, and
@@ -25,7 +25,7 @@ func TestProofSignersWiring(t *testing.T) {
 	}
 }
 
-type utxosOf struct{ ports.UtxoReader }
+type utxosOf struct{ chainport.UtxoReader }
 
 // The node answers what is at an address, and the web provider is its second source.
 //
@@ -34,7 +34,7 @@ func TestTheWebProviderIsTheSecondSourceOfAHandle(t *testing.T) {
 	node, web := utxosOf{}, &utxosOf{}
 	env := &cli.Env{Utxos: node}
 	mergeWeb(env, &cli.Env{Utxos: web})
-	if env.Utxos != ports.UtxoReader(node) || env.UtxoCross != ports.UtxoReader(web) {
+	if env.Utxos != chainport.UtxoReader(node) || env.UtxoCross != chainport.UtxoReader(web) {
 		t.Errorf("%v %v", env.Utxos, env.UtxoCross)
 	}
 }

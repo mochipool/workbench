@@ -14,9 +14,11 @@ import (
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/poolport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // The pool certificates are gouroboros' PoolRegistrationCertificate and
@@ -38,7 +40,7 @@ const (
 var ErrUnsupportedPoolCertificate = errors.New("unsupported pool certificate")
 
 func poolEnvelope(description string, raw []byte) []byte {
-	return pool.MarshalEnvelope(pool.Envelope{Type: certEnvelopeType, Description: description, CborHex: hex.EncodeToString(raw)})
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: certEnvelopeType, Description: description, CborHex: hex.EncodeToString(raw)})
 }
 
 // normalizeOwners orders the owners by key hash and drops repeats: the
@@ -114,7 +116,7 @@ func domainRelay(r common.PoolRelay) (pool.Relay, error) {
 	return out, nil
 }
 
-// BuildPoolRegistration implements ports.PoolCertificateBuilder: the
+// BuildPoolRegistration implements poolport.PoolCertificateBuilder: the
 // certificate of Conway type 3, as cardano-cli 11.2.3.0 writes it. The
 // owners are a tag-258 set in hash order, the margin a tag-30 fraction in
 // lowest terms, the reward account a 29-byte address (`e0`/`e1` and the key
@@ -201,7 +203,7 @@ func samePoolSpec(a, b pool.RegistrationSpec) bool {
 		a.MetaURL == b.MetaURL && a.MetaHash == b.MetaHash
 }
 
-// BuildPoolRetirement implements ports.PoolCertificateBuilder: [4, pool
+// BuildPoolRetirement implements poolport.PoolCertificateBuilder: [4, pool
 // key hash, epoch].
 //
 // spec: SPO-07a-EXT-001, SPO-Pfiles-OUT-020
@@ -215,7 +217,7 @@ func (Ledger) BuildPoolRetirement(spec pool.RetirementSpec) (pool.Certificate, e
 
 // ---- decoding --------------------------------------------------------------
 
-// DecodePoolCertificate implements ports.PoolCertificateDecoder. A file whose
+// DecodePoolCertificate implements poolport.PoolCertificateDecoder. A file whose
 // bytes are not the ones the builder writes for what was read is refused.
 //
 // spec: SPO-05c-PRE-006
@@ -305,7 +307,7 @@ func domainRegistration(c *common.PoolRegistrationCertificate) (pool.Registratio
 
 // ---- metadata hash and transaction id --------------------------------------
 
-// MetadataHash implements ports.PoolMetadataHasher: the blake2b-256 of the
+// MetadataHash implements poolport.PoolMetadataHasher: the blake2b-256 of the
 // file's bytes, after the checks `cardano-cli stake-pool metadata-hash` makes
 // (a JSON object of at most 512 bytes with string `name`, `description`,
 // `ticker` and `homepage`).
@@ -328,7 +330,7 @@ func (Ledger) MetadataHash(doc []byte) ([32]byte, error) {
 	return blake256(doc), nil
 }
 
-// TransactionID implements ports.TxIDCalculator.
+// TransactionID implements txport.TxIDCalculator.
 func (Ledger) TransactionID(cbor []byte) (chain.TxID, error) {
 	id, err := bursa.TransactionID(cbor)
 	if err != nil {
@@ -338,8 +340,8 @@ func (Ledger) TransactionID(cbor []byte) (chain.TxID, error) {
 }
 
 var (
-	_ ports.PoolCertificateBuilder = Ledger{}
-	_ ports.PoolCertificateDecoder = Ledger{}
-	_ ports.PoolMetadataHasher     = Ledger{}
-	_ ports.TxIDCalculator         = Ledger{}
+	_ poolport.PoolCertificateBuilder = Ledger{}
+	_ poolport.PoolCertificateDecoder = Ledger{}
+	_ poolport.PoolMetadataHasher     = Ledger{}
+	_ txport.TxIDCalculator           = Ledger{}
 )

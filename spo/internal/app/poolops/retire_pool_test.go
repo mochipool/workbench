@@ -12,7 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 func (r *prig) retirement() GenerateRetirementCertificate {
@@ -181,7 +181,7 @@ func TestRetirementQueuesOffline(t *testing.T) {
 	}
 	q := r.queue.got[0]
 	if q.Type != "PoolRetirement" || q.FromName != "pay" || q.Description != "signed pool retirement transaction for 'MYPL', payment via 'pay'" ||
-		q.Extra[0] != (ports.QueuedField{Key: "poolMetaTicker", Value: "MYPL"}) {
+		q.Extra[0] != (txport.QueuedField{Key: "poolMetaTicker", Value: "MYPL"}) {
 		t.Errorf("%+v", q)
 	}
 	if r.descriptor().Has("deregSubmitted") || len(q.Extra) != 2 || q.Extra[1].Key != "spoAssetPending" {

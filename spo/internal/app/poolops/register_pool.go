@@ -19,6 +19,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
@@ -27,7 +28,11 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/poolport"
 	"github.com/mochipool/workbench/spo/internal/ports/signingport"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // MinValidFor and MaxValidFor bound RegisterPool.ValidFor. The upper one is what a
@@ -82,48 +87,48 @@ var (
 // collection (the seam of multi-party signing, SPO-Xparty-INV-013).
 type RegisterPool struct {
 	Store      ports.NamedStore
-	Addresses  ports.AddressInspector
-	Params     ports.ProtocolParametersReader
-	Tip        ports.TipReader
-	Utxos      ports.UtxoReader
+	Addresses  chainport.AddressInspector
+	Params     chainport.ProtocolParametersReader
+	Tip        chainport.TipReader
+	Utxos      chainport.UtxoReader
 	Pipeline   txflow.Pipeline
-	PoolCerts  ports.PoolCertificateDecoder
-	StakeCerts ports.CertificateDecoder
-	TxIDs      ports.TxIDCalculator
-	Hasher     ports.PoolMetadataHasher
+	PoolCerts  poolport.PoolCertificateDecoder
+	StakeCerts poolport.CertificateDecoder
+	TxIDs      txport.TxIDCalculator
+	Hasher     poolport.PoolMetadataHasher
 	Clock      ports.Clock
 
 	// Pools answers "is the pool registered" for the registration type
 	// (SPO-05c-MODE-001, MODE-002); CrossCheck is a second independent
 	// source. With Pools nil (offline) the descriptor decides
 	// (SPO-05c-MODE-003). The read is of the harmful class (ADR 0006).
-	Pools      ports.PoolStateReader
-	CrossCheck ports.PoolStateReader
+	Pools      chainport.PoolStateReader
+	CrossCheck chainport.PoolStateReader
 	Sources    SourcePolicy
 	// OnSingle records an acknowledged single source before the registration
 	// is signed, queued or submitted; required when Sources is
 	// SingleSourceAcknowledged.
-	OnSingle ports.SingleSourceHook
+	OnSingle chainport.SingleSourceHook
 	// Accounts and AccountCross read the owners' stake addresses; nil lists them as
 	// not checked.
-	Accounts     ports.RewardAccountReader
-	AccountCross ports.RewardAccountReader
+	Accounts     chainport.RewardAccountReader
+	AccountCross chainport.RewardAccountReader
 	// Metadata downloads poolMetaUrl for the hash check; nil skips the check
 	// (offline: it runs at execute, SPO-05c-MODE-004).
-	Metadata ports.MetadataFetcher
+	Metadata chainport.MetadataFetcher
 	// Files and Encrypter are needed only by a request with Extras that name
 	// metadata files or ask for message encryption.
-	Files     ports.MetadataFileReader
-	Encrypter ports.MessageEncrypter
+	Files     txport.MetadataFileReader
+	Encrypter txport.MessageEncrypter
 	// Tickers is the ticker-protection list the operator chose. It is sent the
 	// ticker and nothing else: the registration protection key never leaves the
 	// machine (hazard H6, SPO-05c-SEC-002). Nil means no lookup, and TickersOff
 	// says why (empty: none is configured).
-	Tickers    ports.TickerProtectionChecker
+	Tickers    chainport.TickerProtectionChecker
 	TickersOff string
 	// Attach stores the metadata files in the offline transfer file after a
 	// transaction was queued (SPO-05c-PR-005, PR-006); nil does not.
-	Attach ports.TransferAttacher
+	Attach transferport.TransferAttacher
 
 	NetworkID uint8
 	DefTTL    uint64
@@ -131,10 +136,10 @@ type RegisterPool struct {
 	// MaxValidFor; zero means DefTTL. Genesis turns it into slots and gives the time
 	// of the last one; nil shows the slot alone.
 	ValidFor time.Duration
-	Genesis  ports.GenesisReader
+	Genesis  chainport.GenesisReader
 	// Viewer decodes the stored transaction for the last question; nil shows the
 	// amounts that were recorded.
-	Viewer    ports.TxViewer
+	Viewer    txport.TxViewer
 	Selection txbuild.SelectionStrategy
 	// AllowUnverified goes on from the descriptor when the chain could not
 	// say whether the pool is registered; the result lists it.
@@ -150,7 +155,7 @@ type RegisterPool struct {
 	// Parties resolves a party name of the descriptor (ownerWitness, or a
 	// stored collection of an older version) to its fingerprint. nil resolves
 	// none: such a slot is unassigned.
-	Parties ports.PartyReader
+	Parties func(r ports.NamedReader, name string) (identity.Fingerprint, error)
 	// DiscardOnDecline removes the collection when the final confirmation is
 	// declined (SPO-05c-PR-004 answered Yes).
 	DiscardOnDecline bool
@@ -187,7 +192,7 @@ type RegisterResult struct {
 	SingleSource  bool
 	Unchecked     []string
 	// TickerCheck and TickerReserved are what the ticker-protection list said
-	// (ports.TxSummary).
+	// (txport.TxSummary).
 	TickerCheck    string
 	TickerReserved bool
 	// registered is what the chain holds of the pool, when it was read.
@@ -201,7 +206,7 @@ type RegisterResult struct {
 
 type ownerInfo struct {
 	desc pool.DescriptorOwner
-	hash txbuild.KeyHash
+	hash chain.KeyHash
 	key  custody.KeyRef
 	// party is the co-signer the descriptor assigns the owner's witness to
 	// (ownerWitness, resolved to its fingerprint); zero when none.
@@ -534,7 +539,7 @@ func (uc RegisterPool) open(ctx context.Context, in regInputs, inp txflow.Input,
 // its fee, so an amount written in the descriptor cannot stand for another.
 //
 // spec: SPO-Xparty-OUT-202
-func (uc RegisterPool) stored(ctx context.Context, in regInputs, coll signing.Session, sum *ports.TxSummary) error {
+func (uc RegisterPool) stored(ctx context.Context, in regInputs, coll signing.Session, sum *txport.TxSummary) error {
 	if uc.Viewer == nil {
 		sum.Leaving, sum.Recorded = coll.PayAmount, true
 		return nil
@@ -722,7 +727,7 @@ func (uc RegisterPool) finish(ctx context.Context, in regInputs, inp txflow.Inpu
 		if err := json.Compact(&compact, pb); err != nil {
 			return res, err
 		}
-		inp.Queued.Extra = append(inp.Queued.Extra, ports.QueuedField{Key: transfer.KeyAssetPending, Value: compact.String()})
+		inp.Queued.Extra = append(inp.Queued.Extra, txport.QueuedField{Key: transfer.KeyAssetPending, Value: compact.String()})
 	}
 	out, err := uc.Pipeline.Deliver(ctx, inp, coll.Body, spec, ws, res.ApprovalSkipped)
 	if err != nil {
@@ -819,20 +824,20 @@ func (in regInputs) hardware() bool {
 	return false
 }
 
-func (uc RegisterPool) summary(in regInputs, typ signing.Type, stage string, missing []string) ports.TxSummary {
+func (uc RegisterPool) summary(in regInputs, typ signing.Type, stage string, missing []string) txport.TxSummary {
 	kind := "pool registration"
 	if typ == signing.PoolReRegistration {
 		kind = "pool re-registration"
 	}
 	pledge, _ := pool.ParseLovelace(in.d.Text(pool.FieldPledge))
-	return ports.TxSummary{Kind: kind, Stage: stage, Pool: in.poolID.Bech32(), Pledge: pledge, Missing: missing, Account: in.name}
+	return txport.TxSummary{Kind: kind, Stage: stage, Pool: in.poolID.Bech32(), Pledge: pledge, Missing: missing, Account: in.name}
 }
 
-func (uc RegisterPool) queued(in regInputs, typ signing.Type) ports.QueuedTx {
+func (uc RegisterPool) queued(in regInputs, typ signing.Type) txport.QueuedTx {
 	ticker := in.d.Text(pool.FieldMetaTicker)
-	return ports.QueuedTx{Type: string(typ), FromName: in.payer.name, FromAddr: in.payer.addr, ToName: in.payer.name, ToAddr: in.payer.addr,
+	return txport.QueuedTx{Type: string(typ), FromName: in.payer.name, FromAddr: in.payer.addr, ToName: in.payer.name, ToAddr: in.payer.addr,
 		Description: fmt.Sprintf("signed pool registration transaction for '%s', payment via '%s'", ticker, in.payer.name),
-		Extra: []ports.QueuedField{{Key: "poolMetaTicker", Value: ticker}, {Key: "regProtectionKey", Value: in.d.Text(pool.FieldRegProtection)},
+		Extra: []txport.QueuedField{{Key: "poolMetaTicker", Value: ticker}, {Key: "regProtectionKey", Value: in.d.Text(pool.FieldRegProtection)},
 			{Key: "poolMetaUrl", Value: in.d.Text(pool.FieldMetaURL)}, {Key: "poolMetaHash", Value: in.d.Text(pool.FieldMetaHash)}}}
 }
 
@@ -840,7 +845,7 @@ func (uc RegisterPool) queued(in regInputs, typ signing.Type) ports.QueuedTx {
 // key, the payer, then every owner.
 func (uc RegisterPool) allSlots(in regInputs) []signing.Slot {
 	out := []signing.Slot{
-		{Name: in.name + ".node", Role: custody.RolePoolCold, KeyHash: txbuild.KeyHash(in.poolID)},
+		{Name: in.name + ".node", Role: custody.RolePoolCold, KeyHash: chain.KeyHash(in.poolID)},
 		{Name: in.payer.name, Role: custody.RolePayment, KeyHash: in.payer.hash},
 	}
 	for _, o := range in.owners {
@@ -948,7 +953,7 @@ func (uc RegisterPool) read(r ports.NamedReader, name, pn string) (regInputs, er
 		// The cold key is on another computer and only its public half is here: its
 		// slot stays open and is signed by file (SPO-Xparty-PRE-202).
 		in.coldKey, err = keyring.Resolve(r, custody.RolePoolCold, name)
-		if e, perr := pool.ParseEnvelope(nodeEnv); perr == nil && strings.Contains(e.Description, "Hardware") {
+		if e, perr := keyfile.ParseEnvelope(nodeEnv); perr == nil && strings.Contains(e.Description, "Hardware") {
 			in.coldHW = true
 		}
 	}
@@ -965,8 +970,8 @@ func (uc RegisterPool) read(r ports.NamedReader, name, pn string) (regInputs, er
 			if uc.Parties == nil {
 				return identity.Fingerprint{}, false
 			}
-			p, err := uc.Parties.ByName(r, n)
-			return p.Fingerprint, err == nil
+			fp, err := uc.Parties(r, n)
+			return fp, err == nil
 		})
 	}
 	in.vkeys[name+".node"] = nodeRef
@@ -1009,7 +1014,7 @@ func (uc RegisterPool) read(r ports.NamedReader, name, pn string) (regInputs, er
 		if _, oi.hash, err = keyOf(vk); err != nil {
 			return in, fmt.Errorf("%s.staking.vkey: %w", o.Name, err)
 		}
-		if e, err := pool.ParseEnvelope(vk); err == nil && strings.Contains(e.Description, "Hardware") {
+		if e, err := keyfile.ParseEnvelope(vk); err == nil && strings.Contains(e.Description, "Hardware") {
 			oi.hwDesc = true
 		}
 		in.vkeys[o.Name+".staking"] = vkRef
@@ -1034,8 +1039,8 @@ func (uc RegisterPool) read(r ports.NamedReader, name, pn string) (regInputs, er
 				return in, err
 			}
 			if uc.Parties != nil {
-				if p, err := uc.Parties.ByName(r, o.Witness); err == nil {
-					oi.party = p.Fingerprint
+				if fp, err := uc.Parties(r, o.Witness); err == nil {
+					oi.party = fp
 				}
 			}
 		}

@@ -11,7 +11,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/nodeport"
 )
 
 // Dir is an open directory that passed the checks of OpenDir. Every file is
@@ -91,7 +91,7 @@ func (d *Dir) Close() error { return d.f.Close() }
 // caller, never replacing a file, and returns its path. The envelope is checked
 // (pool.ValidateHot) before anything is created, and a file that cannot be
 // written completely is removed.
-func (d *Dir) Write(kind ports.HotFileKind, envelope *secret.Buffer) (string, error) {
+func (d *Dir) Write(kind nodeport.HotFileKind, envelope *secret.Buffer) (string, error) {
 	spec, ok := kind.Spec()
 	if !ok {
 		return "", fmt.Errorf("%w: unknown kind %d", ErrNotHot, kind)
@@ -136,7 +136,7 @@ func (d *Dir) Write(kind ports.HotFileKind, envelope *secret.Buffer) (string, er
 
 // Remove deletes the file of a kind that Write created, for the rollback of a
 // delivery that failed half way.
-func (d *Dir) Remove(kind ports.HotFileKind) {
+func (d *Dir) Remove(kind nodeport.HotFileKind) {
 	if spec, ok := kind.Spec(); ok {
 		unix.Unlinkat(int(d.f.Fd()), spec.File, 0)
 	}

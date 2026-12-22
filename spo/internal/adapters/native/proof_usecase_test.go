@@ -15,7 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/proofkey"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
@@ -63,7 +63,7 @@ func TestUseCaseWithTheVaultSignerReproducesTheVector(t *testing.T) {
 		Signer: vaultSigner(st),
 		Clock:  fixedClock{time.Unix(1800000000, 0)},
 		History: func(ctx context.Context, id identity.Ref) (custody.RoleHistory, bool, error) {
-			return ports.RoleHistoryOf(ctx, idx, id)
+			return keyport.RoleHistoryOf(ctx, idx, id)
 		},
 	}
 	for _, v := range vf.Statements {

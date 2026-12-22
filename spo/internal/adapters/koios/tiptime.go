@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// TipTime implements ports.TipTimeReader: the block_time (unix seconds) of
+// TipTime implements chainport.TipTimeReader: the block_time (unix seconds) of
 // /tip, as recorded in testdata/tip.json. An answer without it is an error,
 // never a guess.
 func (c *Client) TipTime(ctx context.Context) (time.Time, error) {

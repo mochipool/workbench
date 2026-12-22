@@ -1,5 +1,7 @@
-// Package ports holds the boundary interfaces of spec/domain/ports.md.
-// Use cases depend on these and on nothing outside the domain.
+// Package ports is what every context asks for: the records of the workspace and their
+// kinds, guarded secrets, the clock, the tools of the release set. A port of one context
+// is in a package of its own below (spec/domain/ports.md). It takes from the domain only
+// the shared kernel.
 package ports
 
 import "context"

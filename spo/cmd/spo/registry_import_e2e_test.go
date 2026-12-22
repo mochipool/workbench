@@ -20,11 +20,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/tokenmeta"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
 
@@ -232,7 +234,7 @@ func newE2EPool(t *testing.T, metaURL string) *e2ePool {
 	write("pay", pay.SKey)
 	write("stk", stk.SKey)
 	raw := func(env []byte) []byte {
-		e, err := pool.ParseEnvelope(env)
+		e, err := keyfile.ParseEnvelope(env)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -241,7 +243,7 @@ func newE2EPool(t *testing.T, metaURL string) *e2ePool {
 	}
 	p.poolID, _ = chain.PoolIDOf(raw(c.VKey))
 	vh := pool.VrfHash(raw(v.VKey))
-	sa, err := native.Ledger{}.BuildStakeAddress(ports.NetworkTestnet, txbuild.HashKey(raw(stk.VKey)))
+	sa, err := native.Ledger{}.BuildStakeAddress(chainport.NetworkTestnet, txbuild.HashKey(raw(stk.VKey)))
 	if err != nil {
 		t.Fatal(err)
 	}

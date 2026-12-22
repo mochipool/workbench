@@ -1,17 +1,17 @@
 package transferfile
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
+
 	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strconv"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
-// Attach implements ports.TransferAttacher: it stores a file inside the
+// Attach implements transferport.TransferAttacher: it stores a file inside the
 // transfer file as `files."<name>"` with `date`, `size` (bytes, as a string)
 // and `base64` (the whole file), appends the history entry `attached file
 // '<name>'` and rewrites the file atomically. Attaching the same name again
@@ -66,4 +66,4 @@ func (f *File) Attach(_ context.Context, name string, content []byte) error {
 	return writeAtomic(f.Path, out)
 }
 
-var _ ports.TransferAttacher = (*File)(nil)
+var _ transferport.TransferAttacher = (*File)(nil)

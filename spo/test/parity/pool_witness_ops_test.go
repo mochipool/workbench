@@ -13,12 +13,12 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/poolops"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/poolport"
 )
 
 type yesApprover struct{ shown []party.TxView }
 
-func (a *yesApprover) ApproveSigning(_ context.Context, ask ports.SigningAsk) (bool, error) {
+func (a *yesApprover) ApproveSigning(_ context.Context, ask poolport.SigningAsk) (bool, error) {
 	a.shown = append(a.shown, ask.View)
 	return true, nil
 }

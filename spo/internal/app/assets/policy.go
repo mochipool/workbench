@@ -12,9 +12,12 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/hwkeys"
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // Refusals of the policy use cases.
@@ -39,15 +42,15 @@ var (
 // upstream leaves a half-written policy that blocks the name).
 type GeneratePolicy struct {
 	Store    ports.NamedStore
-	KeyGen   ports.PaymentKeyGenerator
-	Policies ports.PolicyIDCalculator
+	KeyGen   keyport.PaymentKeyGenerator
+	Policies assetport.PolicyIDCalculator
 	// Tip is read only for a policy with a lifetime.
-	Tip ports.TipReader
+	Tip chainport.TipReader
 	// Hardware exports the key of a hardware holder; nil keeps the upfront refusal.
-	Hardware ports.HardwareKeyExporter
+	Hardware keyport.HardwareKeyExporter
 	// PolicyIDer asks the device for the policy id of a hardware policy; nil
 	// uses the id computed from the script.
-	PolicyIDer ports.HardwarePolicyIDer
+	PolicyIDer keyport.HardwarePolicyIDer
 }
 
 // GeneratePolicyRequest names the policy. Lifetime is in slots; zero means
@@ -128,7 +131,7 @@ func (uc GeneratePolicy) Run(ctx context.Context, req GeneratePolicyRequest) (Po
 	if err := uc.Store.View(ctx, check); err != nil {
 		return PolicyGenerated{}, err
 	}
-	var pair ports.KeyPair
+	var pair keyport.KeyPair
 	var hwsfile []byte
 	if onDevice {
 		// spec: SPO-10-EXT-002, SPO-10-OUT-004
@@ -144,7 +147,7 @@ func (uc GeneratePolicy) Run(ctx context.Context, req GeneratePolicyRequest) (Po
 		}
 		defer pair.SKey.Destroy()
 	}
-	env, err := pool.ParseEnvelope(pair.VKey)
+	env, err := keyfile.ParseEnvelope(pair.VKey)
 	if err != nil {
 		return PolicyGenerated{}, err
 	}
@@ -199,7 +202,7 @@ func (uc GeneratePolicy) Run(ctx context.Context, req GeneratePolicyRequest) (Po
 				return nil
 			})
 		}
-		kh, perr := ports.IdentityOfVKey(custody.RolePolicy, pair.VKey)
+		kh, perr := keyport.IdentityOfVKey(custody.RolePolicy, pair.VKey)
 		if perr != nil {
 			undo()
 			return PolicyGenerated{}, perr

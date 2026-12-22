@@ -9,14 +9,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 func vkeyRaw(t *testing.T, env []byte) []byte {
 	t.Helper()
-	e, err := pool.ParseEnvelope(env)
+	e, err := keyfile.ParseEnvelope(env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestHotKeyDeriverGivesTheVerificationKeys(t *testing.T) {
 	if err != nil || !bytes.Equal(got, vkeyRaw(t, vp.VKey)) {
 		t.Errorf("VRF: %v", err)
 	}
-	// the import path (ports.VerificationKeyDeriver) derives them too
+	// the import path (keyport.VerificationKeyDeriver) derives them too
 	got, err = VKeyDeriver{}.DeriveVerificationKey(ctx, kp.SKey)
 	if err != nil || !bytes.Equal(got, vkeyRaw(t, kp.VKey)) {
 		t.Errorf("import, KES: %v", err)
@@ -91,7 +91,7 @@ func TestHotKeyDeriverRefusesCraftedFiles(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 		_, err = VKeyDeriver{}.DeriveVerificationKey(ctx, c)
-		if err == nil || errors.Is(err, ports.ErrKeyTypeUnsupported) {
+		if err == nil || errors.Is(err, keyport.ErrKeyTypeUnsupported) {
 			t.Errorf("%s through the import path: %v", name, err)
 		}
 	}

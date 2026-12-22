@@ -1,6 +1,8 @@
 package catalystapi
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/catalystport"
+
 	"context"
 	"errors"
 	"net/http"
@@ -8,8 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 var (
@@ -82,22 +82,22 @@ func TestRefusesAHostileAnswer(t *testing.T) {
 		h    http.HandlerFunc
 		want error
 	}{
-		"not JSON":        {body("<html>"), ports.ErrCatalystAnswer},
-		"trailing data":   {body(voter + "{}"), ports.ErrCatalystAnswer},
-		"a key twice":     {body(ok(`"final":true`, `"final":true,"final":false`)), ports.ErrCatalystAnswer},
-		"no voter_info":   {body(`{"last_updated":"2026-01-03T00:00:00Z","final":true}`), ports.ErrCatalystNoData},
-		"null voter_info": {body(`{"voter_info":null}`), ports.ErrCatalystNoData},
-		"another case":    {body(ok(`"voting_power"`, `"Voting_Power"`)), ports.ErrCatalystAnswer},
-		"negative power":  {body(ok(`1234567890`, `-1`)), ports.ErrCatalystAnswer},
-		"power as text":   {body(ok(`1234567890`, `"1234567890"`)), ports.ErrCatalystAnswer},
-		"power overflows": {body(ok(`1234567890`, `99999999999999999999`)), ports.ErrCatalystAnswer},
-		"an escape":       {body(ok(`"direct"`, `"\u001b[2J"`)), ports.ErrCatalystAnswer},
-		"a bidi override": {body(ok(`"direct"`, `"\u202e"`)), ports.ErrCatalystAnswer},
-		"a short key":     {body(ok(key1, "11")), ports.ErrCatalystAnswer},
-		"not a time":      {body(ok(`2026-01-03T00:00:00.5+00:00`, "soon")), ports.ErrCatalystAnswer},
-		"too large":       {body(voter + strings.Repeat(" ", MaxBody)), ports.ErrCatalystAnswer},
-		"status 500":      {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) }, ports.ErrCatalystAnswer},
-		"status 404":      {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(404) }, ports.ErrCatalystNoData},
+		"not JSON":        {body("<html>"), catalystport.ErrCatalystAnswer},
+		"trailing data":   {body(voter + "{}"), catalystport.ErrCatalystAnswer},
+		"a key twice":     {body(ok(`"final":true`, `"final":true,"final":false`)), catalystport.ErrCatalystAnswer},
+		"no voter_info":   {body(`{"last_updated":"2026-01-03T00:00:00Z","final":true}`), catalystport.ErrCatalystNoData},
+		"null voter_info": {body(`{"voter_info":null}`), catalystport.ErrCatalystNoData},
+		"another case":    {body(ok(`"voting_power"`, `"Voting_Power"`)), catalystport.ErrCatalystAnswer},
+		"negative power":  {body(ok(`1234567890`, `-1`)), catalystport.ErrCatalystAnswer},
+		"power as text":   {body(ok(`1234567890`, `"1234567890"`)), catalystport.ErrCatalystAnswer},
+		"power overflows": {body(ok(`1234567890`, `99999999999999999999`)), catalystport.ErrCatalystAnswer},
+		"an escape":       {body(ok(`"direct"`, `"\u001b[2J"`)), catalystport.ErrCatalystAnswer},
+		"a bidi override": {body(ok(`"direct"`, `"\u202e"`)), catalystport.ErrCatalystAnswer},
+		"a short key":     {body(ok(key1, "11")), catalystport.ErrCatalystAnswer},
+		"not a time":      {body(ok(`2026-01-03T00:00:00.5+00:00`, "soon")), catalystport.ErrCatalystAnswer},
+		"too large":       {body(voter + strings.Repeat(" ", MaxBody)), catalystport.ErrCatalystAnswer},
+		"status 500":      {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) }, catalystport.ErrCatalystAnswer},
+		"status 404":      {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(404) }, catalystport.ErrCatalystNoData},
 	} {
 		got, err := serve(t, tc.h).CatalystVoter(context.Background(), k)
 		if !errors.Is(err, tc.want) || got.VotingPower != 0 || got.Delegators != nil {
@@ -108,10 +108,10 @@ func TestRefusesAHostileAnswer(t *testing.T) {
 		b    string
 		want error
 	}{
-		"no reward address": {`{"raw_power":1}`, ports.ErrCatalystNoData},
-		"an escape":         {strings.Replace(stake, "addr_test1reward", `\u001b]0;x\u0007`, 1), ports.ErrCatalystAnswer},
-		"no raw power":      {strings.Replace(stake, `"raw_power":42,`, "", 1), ports.ErrCatalystAnswer},
-		"no weight":         {strings.Replace(stake, `"weight":3,`, "", 1), ports.ErrCatalystAnswer},
+		"no reward address": {`{"raw_power":1}`, catalystport.ErrCatalystNoData},
+		"an escape":         {strings.Replace(stake, "addr_test1reward", `\u001b]0;x\u0007`, 1), catalystport.ErrCatalystAnswer},
+		"no raw power":      {strings.Replace(stake, `"raw_power":42,`, "", 1), catalystport.ErrCatalystAnswer},
+		"no weight":         {strings.Replace(stake, `"weight":3,`, "", 1), catalystport.ErrCatalystAnswer},
 	} {
 		if _, err := serve(t, body(tc.b)).CatalystStake(context.Background(), k); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v, want %v", name, err, tc.want)
@@ -126,7 +126,7 @@ func TestFollowsNoRedirect(t *testing.T) {
 	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("the other host was asked") }))
 	defer other.Close()
 	c := serve(t, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other.URL, http.StatusFound) })
-	if _, err := c.CatalystVoter(context.Background(), [32]byte{}); !errors.Is(err, ports.ErrCatalystAnswer) {
+	if _, err := c.CatalystVoter(context.Background(), [32]byte{}); !errors.Is(err, catalystport.ErrCatalystAnswer) {
 		t.Errorf("%v", err)
 	}
 }

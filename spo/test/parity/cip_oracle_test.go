@@ -16,7 +16,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 )
 
 // cardano-signer as the oracle of the message and registration signing
@@ -141,8 +143,8 @@ func TestCip8SignMatchesCardanoSigner(t *testing.T) {
 		json.Unmarshal(env, &x)
 		return x.CborHex[4:]
 	}
-	var sg ports.Signer = native.VaultSignatures{VaultSigner: native.VaultSigner{Vault: st.Anchor()}}
-	ms := sg.(ports.MessageSigner)
+	var sg keyport.Signer = native.VaultSignatures{VaultSigner: native.VaultSigner{Vault: st.Anchor()}}
+	ms := sg.(signatureport.MessageSigner)
 
 	type kc struct {
 		name, owner string
@@ -193,7 +195,7 @@ func TestCip8SignMatchesCardanoSigner(t *testing.T) {
 						if data.flag == "--data-hex" {
 							payload, _ = hex.DecodeString(data.val)
 						}
-						got, err := ms.SignMessage(ctx, ports.MessageRequest{
+						got, err := ms.SignMessage(ctx, signatureport.MessageRequest{
 							Key:     porttest.Key(t, st, c.role, set.owner),
 							Address: addrBytes(t, c.addr), Payload: payload, Hashed: hashed})
 						if err != nil {
@@ -220,7 +222,7 @@ func TestCip8SignMatchesCardanoSigner(t *testing.T) {
 	}
 	// A key that does not belong to the address is refused by both.
 	_, _, rew := e.buildAddress(t, payV, stkV)
-	_, err = ms.SignMessage(ctx, ports.MessageRequest{Key: porttest.Key(t, st, custody.RolePayment, "ext"),
+	_, err = ms.SignMessage(ctx, signatureport.MessageRequest{Key: porttest.Key(t, st, custody.RolePayment, "ext"),
 		Address: addrBytes(t, rew), Payload: []byte("x")})
 	if err == nil {
 		t.Error("a payment key signed for a stake address")
@@ -285,8 +287,8 @@ func TestCip36MatchesCardanoSigner(t *testing.T) {
 		pair.SKey.Destroy()
 		votes = append(votes, bech)
 	}
-	var sg ports.Signer = native.VaultSignatures{VaultSigner: native.VaultSigner{Vault: st.Anchor()}}
-	c36 := sg.(ports.Cip36Signer)
+	var sg keyport.Signer = native.VaultSignatures{VaultSigner: native.VaultSigner{Vault: st.Anchor()}}
+	c36 := sg.(signatureport.Cip36Signer)
 
 	for _, set := range []struct {
 		name, owner, stakeV string
@@ -411,8 +413,8 @@ func TestCip88MatchesCardanoSigner(t *testing.T) {
 	}()
 	calS, calV := e.signerKey(t, "calidus")
 	_ = calS
-	var sg ports.Signer = native.VaultSignatures{VaultSigner: native.VaultSigner{Vault: st.Anchor()}}
-	c88 := sg.(ports.Cip88Signer)
+	var sg keyport.Signer = native.VaultSignatures{VaultSigner: native.VaultSigner{Vault: st.Anchor()}}
+	c88 := sg.(signatureport.Cip88Signer)
 
 	for _, set := range []struct {
 		name, owner, vkey string

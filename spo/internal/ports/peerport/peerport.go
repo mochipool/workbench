@@ -34,6 +34,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/peerlink"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 )
 
 var (
@@ -82,24 +83,24 @@ type Link interface {
 	Presence() Presence
 	// WaitPresence blocks until the state is newer than seen and returns it. The
 	// changes in between are folded: compare Peer.Session. It returns ctx's error,
-	// or ports.ErrClosed.
+	// or envelopeport.ErrClosed.
 	WaitPresence(ctx context.Context, seen uint64) (Presence, error)
 	// Connect asks for the peer now instead of at the next try, and returns when
 	// it is online. It gives up only with ctx, so give it a deadline. Errors:
-	// ports.ErrNoRoute for a party that is not an active peer, ErrNoCard.
+	// envelopeport.ErrNoRoute for a party that is not an active peer, ErrNoCard.
 	Connect(ctx context.Context, to party.Fingerprint) error
 	// Send hands a sealed envelope to a connected peer. Unlike the older
-	// transports of ports.EnvelopeSender, nil means more than "written": the
+	// transports of envelopeport.EnvelopeSender, nil means more than "written": the
 	// peer's device answered, on the authenticated connection, with the hash of
 	// this envelope, after it had handled it (accepted or refused it for good).
 	// It does not say which, and it is no proof for a third party. Errors:
-	// ports.ErrNoRoute when the peer is not online (nothing was sent),
-	// ErrNotAcknowledged, ports.ErrEnvelopeSize, ports.ErrClosed, ctx's error.
+	// envelopeport.ErrNoRoute when the peer is not online (nothing was sent),
+	// ErrNotAcknowledged, envelopeport.ErrEnvelopeSize, envelopeport.ErrClosed, ctx's error.
 	//
 	// The link does not know what is in the envelope. That a request for a pool
 	// cold key is never given to it is the caller's rule (SPO-Xparty-PRE-006), as
 	// with every network transport.
-	ports.EnvelopeSender
+	envelopeport.EnvelopeSender
 	// Receive blocks for the next envelope. End each delivery with Ack or
 	// Decline: a peer may have only a few unfinished ones, so one that is
 	// forgotten in the end stops that peer's mail.
@@ -118,13 +119,13 @@ type Link interface {
 // handler checks that (SPO-Xparty-SEC-002): do not act on From alone.
 type Delivery struct {
 	From     party.Fingerprint
-	Received ports.Received
+	Received envelopeport.Received
 	ack      func() error
 	decline  func() error
 }
 
 // NewDelivery is for implementations of Link.
-func NewDelivery(from party.Fingerprint, r ports.Received, ack, decline func() error) Delivery {
+func NewDelivery(from party.Fingerprint, r envelopeport.Received, ack, decline func() error) Delivery {
 	return Delivery{From: from, Received: r, ack: ack, decline: decline}
 }
 

@@ -15,7 +15,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
 )
 
 // Action files, as cardano-cli 11.2.3.0 `governance action create-*` writes
@@ -48,37 +48,37 @@ var actionDescriptions = map[governance.ActionKind]string{
 	governance.ParameterChange:     "Update protocol parameters proposal",
 }
 
-// BuildActionFile implements ports.ActionFileBuilder.
+// BuildActionFile implements governanceport.ActionFileBuilder.
 //
 // spec: SPO-25a-EXT-005, SPO-25a-EXT-006, SPO-25a-EXT-007, SPO-25a-EXT-008, SPO-25a-EXT-009, SPO-25a-EXT-010,
 // spec: SPO-25a-EXT-012, SPO-25a-EXT-013, SPO-25a-OUT-002, SPO-Pfiles-OUT-030
-func (Ledger) BuildActionFile(a governance.Action) (ports.ActionFile, error) {
+func (Ledger) BuildActionFile(a governance.Action) (governanceport.ActionFile, error) {
 	if err := a.Validate(); err != nil {
-		return ports.ActionFile{}, err
+		return governanceport.ActionFile{}, err
 	}
 	if a.Kind == governance.ParameterChange {
 		// The canonical set, in the ledger's order.
 		params, err := governance.CheckParams(a.Params)
 		if err != nil {
-			return ports.ActionFile{}, err
+			return governanceport.ActionFile{}, err
 		}
 		a.Params = params
 	}
 	b, err := encodeAction(a)
 	if err != nil {
-		return ports.ActionFile{}, err
+		return governanceport.ActionFile{}, err
 	}
 	env, err := textEnvelope(actionEnvelopeType, actionDescriptions[a.Kind], hex.EncodeToString(b), "    ")
 	if err != nil {
-		return ports.ActionFile{}, err
+		return governanceport.ActionFile{}, err
 	}
-	out := ports.ActionFile{Action: a, CBOR: b, Envelope: env}
+	out := governanceport.ActionFile{Action: a, CBOR: b, Envelope: env}
 	back, err := Ledger{}.DecodeActionFile(env)
 	if err != nil {
-		return ports.ActionFile{}, fmt.Errorf("the encoded action does not read back: %w", err)
+		return governanceport.ActionFile{}, fmt.Errorf("the encoded action does not read back: %w", err)
 	}
 	if !sameAction(a, back.Action) {
-		return ports.ActionFile{}, errors.New("the encoded action reads back as another action")
+		return governanceport.ActionFile{}, errors.New("the encoded action reads back as another action")
 	}
 	return out, nil
 }
@@ -219,41 +219,41 @@ func credLess(a, b governance.Credential) bool {
 	return bytes.Compare(a.Hash[:], b.Hash[:]) < 0
 }
 
-// DecodeActionFile implements ports.ActionFileBuilder. A tag it does not read
+// DecodeActionFile implements governanceport.ActionFileBuilder. A tag it does not read
 // is an error, and so is a file whose bytes are not the ones the builder writes
 // for the action read.
 //
 // spec: SPO-25b-IN-002, SPO-25b-PRE-004, SPO-25b-PRE-005, SPO-25b-PRE-006
-func (Ledger) DecodeActionFile(envelope []byte) (ports.ActionFile, error) {
+func (Ledger) DecodeActionFile(envelope []byte) (governanceport.ActionFile, error) {
 	var e struct {
 		Type    string `json:"type"`
 		CborHex string `json:"cborHex"`
 	}
 	if err := json.Unmarshal(envelope, &e); err != nil || e.CborHex == "" {
-		return ports.ActionFile{}, errors.New("the file is not a text envelope with a cborHex")
+		return governanceport.ActionFile{}, errors.New("the file is not a text envelope with a cborHex")
 	}
 	if e.Type != actionEnvelopeType {
-		return ports.ActionFile{}, fmt.Errorf("the envelope type is %q, not %q: not an action file", e.Type, actionEnvelopeType)
+		return governanceport.ActionFile{}, fmt.Errorf("the envelope type is %q, not %q: not an action file", e.Type, actionEnvelopeType)
 	}
 	raw, err := hex.DecodeString(e.CborHex)
 	if err != nil {
-		return ports.ActionFile{}, errors.New("the action cborHex is not hex")
+		return governanceport.ActionFile{}, errors.New("the action cborHex is not hex")
 	}
 	a, err := decodeAction(raw)
 	if err != nil {
-		return ports.ActionFile{}, fmt.Errorf("the action file is not a proposal procedure: %w", err)
+		return governanceport.ActionFile{}, fmt.Errorf("the action file is not a proposal procedure: %w", err)
 	}
 	// What is shown is what is carried: the file must be what the builder writes
 	// for the action it was read as. A non-minimal integer, a duplicate map key,
 	// an unsorted set or an indefinite array outside the cost models cannot be.
 	want, err := encodeAction(a)
 	if err != nil {
-		return ports.ActionFile{}, fmt.Errorf("the action file is not a proposal procedure: %w", err)
+		return governanceport.ActionFile{}, fmt.Errorf("the action file is not a proposal procedure: %w", err)
 	}
 	if err := sameBytes(raw, want); err != nil {
-		return ports.ActionFile{}, fmt.Errorf("the action file is %w", err)
+		return governanceport.ActionFile{}, fmt.Errorf("the action file is %w", err)
 	}
-	return ports.ActionFile{Action: a, CBOR: raw, Envelope: append([]byte(nil), envelope...)}, nil
+	return governanceport.ActionFile{Action: a, CBOR: raw, Envelope: append([]byte(nil), envelope...)}, nil
 }
 
 func decodeAction(raw []byte) (governance.Action, error) {
@@ -326,4 +326,4 @@ func decodeAction(raw []byte) (governance.Action, error) {
 	return a, err
 }
 
-var _ ports.ActionFileBuilder = Ledger{}
+var _ governanceport.ActionFileBuilder = Ledger{}

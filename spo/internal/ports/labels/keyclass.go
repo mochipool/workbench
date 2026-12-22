@@ -7,6 +7,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // ADR 0011 decision 6, "Cold-role sub-keys": the sub-key applies by identity,
@@ -42,13 +43,13 @@ var coldMnemonics = map[ports.Kind]ports.Kind{ports.CCColdMnemonics: ports.CCCol
 var skeyRoles = func() map[ports.Kind]skeyRole {
 	m := map[ports.Kind]skeyRole{ports.KesSKey: {vkey: ports.KesVKey, role: custody.RoleKES}}
 	for _, r := range custody.Roles() {
-		if k, ok := ports.KeyKindsOf(r); ok && k.SKey != "" {
+		if k, ok := keyport.KeyKindsOf(r); ok && k.SKey != "" {
 			m[k.SKey] = skeyRole{vkey: k.VKey, role: r}
 		}
 	}
 	for mk, vk := range coldMnemonics {
 		for _, r := range custody.Roles() {
-			if k, ok := ports.KeyKindsOf(r); ok && k.VKey == vk && r.IsCold() {
+			if k, ok := keyport.KeyKindsOf(r); ok && k.VKey == vk && r.IsCold() {
 				m[mk] = skeyRole{vkey: vk, role: r, mnemonic: true}
 			}
 		}
@@ -123,7 +124,7 @@ func ClassifyKeyRecord(r ports.Reader, ref ports.Ref) (KeyClass, error) {
 	if err != nil {
 		return KeyClass{IsKey: true}, err
 	}
-	id, err := ports.IdentityOfVKey(info.role, vk)
+	id, err := keyport.IdentityOfVKey(info.role, vk)
 	if err != nil {
 		return KeyClass{IsKey: true}, fmt.Errorf("%w: %v", ErrNoKeyIdentity, err)
 	}
@@ -159,7 +160,7 @@ func KeyRecordsOf(r ports.Reader, l ports.RecordLister, id identity.Ref) ([]port
 			if err != nil {
 				continue
 			}
-			got, err := ports.IdentityOfVKey(info.role, b)
+			got, err := keyport.IdentityOfVKey(info.role, b)
 			if err != nil || got != id {
 				continue
 			}

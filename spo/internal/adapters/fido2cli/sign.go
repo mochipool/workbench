@@ -11,9 +11,10 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 )
 
-var _ ports.SignatureFactor = (*Source)(nil)
+var _ factorport.SignatureFactor = (*Source)(nil)
 
 // EnrolSigner makes an ES256 credential for req.RPID with user verification
 // required and credProtect level 3 (as an unlock credential), and no hmac-secret:
@@ -27,21 +28,21 @@ var _ ports.SignatureFactor = (*Source)(nil)
 // (libfido2 1.16.0) and has not been run on a device.
 //
 // spec: SPO-Xbackup-EXT-001
-func (s *Source) EnrolSigner(ctx context.Context, req ports.SignerEnrolRequest) (ports.SignerEnrolment, error) {
+func (s *Source) EnrolSigner(ctx context.Context, req factorport.SignerEnrolRequest) (factorport.SignerEnrolment, error) {
 	if err := checkLine("relying-party id", req.RPID); err != nil {
-		return ports.SignerEnrolment{}, err
+		return factorport.SignerEnrolment{}, err
 	}
 	device, err := s.device(ctx, req.Device)
 	if err != nil {
-		return ports.SignerEnrolment{}, err
+		return factorport.SignerEnrolment{}, err
 	}
 	in, err := s.getInfo(ctx, device)
 	if err != nil {
-		return ports.SignerEnrolment{}, err
+		return factorport.SignerEnrolment{}, err
 	}
 	prof := in.profile()
-	if err := ports.CheckFactorProfile(prof, ports.NeedUserVerification|ports.NeedCredProtect3); err != nil {
-		return ports.SignerEnrolment{}, err
+	if err := factorport.CheckFactorProfile(prof, factorport.NeedUserVerification|factorport.NeedCredProtect3); err != nil {
+		return factorport.SignerEnrolment{}, err
 	}
 	var (
 		uvArgs []execx.Arg
@@ -51,70 +52,70 @@ func (s *Source) EnrolSigner(ctx context.Context, req ports.SignerEnrolRequest) 
 	switch {
 	case req.PIN != nil:
 		if err := checkPIN(req.PIN); err != nil {
-			return ports.SignerEnrolment{}, err
+			return factorport.SignerEnrolment{}, err
 		}
 		if !prof.ClientPIN {
-			return ports.SignerEnrolment{}, fmt.Errorf("%w: a PIN was given but the authenticator has none set", ports.ErrFactorUnsupported)
+			return factorport.SignerEnrolment{}, fmt.Errorf("%w: a PIN was given but the authenticator has none set", factorport.ErrFactorUnsupported)
 		}
 		stdin, noTerm = withNewline{req.PIN}, true
 	case prof.BuiltinUV:
 		uvArgs = execx.Lits("-v", "-q")
 	case prof.ClientPIN && s.PromptOnTerminal:
 	default:
-		return ports.SignerEnrolment{}, fmt.Errorf("%w: it needs a PIN and none was given", ports.ErrFactorUnsupported)
+		return factorport.SignerEnrolment{}, fmt.Errorf("%w: it needs a PIN and none was given", factorport.ErrFactorUnsupported)
 	}
 	cdh, err := s.random(32)
 	if err != nil {
-		return ports.SignerEnrolment{}, err
+		return factorport.SignerEnrolment{}, err
 	}
 	uid, err := s.random(32)
 	if err != nil {
-		return ports.SignerEnrolment{}, err
+		return factorport.SignerEnrolment{}, err
 	}
 	params := b64(cdh) + "\n" + req.RPID + "\nspo-checkpoint\n" + b64(uid) + "\n"
-	args := append(execx.Lits("-M", "-c", fmt.Sprint(ports.CredProtectRequired)), uvArgs...)
+	args := append(execx.Lits("-M", "-c", fmt.Sprint(factorport.CredProtectRequired)), uvArgs...)
 	args = append(args, execx.Lit("-i"), execx.SecretIn(strings.NewReader(params)), execx.Lit(device), execx.Lit("es256"))
 	path, err := s.tool(ctx, ports.FIDO2Cred)
 	if err != nil {
-		return ports.SignerEnrolment{}, err
+		return factorport.SignerEnrolment{}, err
 	}
 	res, err := s.Runner.Run(ctx, execx.Cmd{Path: path, Args: args, Env: env, StdinSecret: stdin, NoTerminal: noTerm, MaxOutput: maxText})
 	if err != nil {
-		return ports.SignerEnrolment{}, classify(ctx, res, err, "fido2-cred -M")
+		return factorport.SignerEnrolment{}, classify(ctx, res, err, "fido2-cred -M")
 	}
 	lines := strings.Split(strings.TrimRight(string(res.Stdout), "\n"), "\n")
 	if len(lines) < 6 || lines[1] != req.RPID {
-		return ports.SignerEnrolment{}, fmt.Errorf("%w: unexpected fido2-cred output", ports.ErrFactorMalformed)
+		return factorport.SignerEnrolment{}, fmt.Errorf("%w: unexpected fido2-cred output", factorport.ErrFactorMalformed)
 	}
 	credID, err := decodeB64(lines[4])
 	if err != nil || len(credID) == 0 {
-		return ports.SignerEnrolment{}, fmt.Errorf("%w: credential id", ports.ErrFactorMalformed)
+		return factorport.SignerEnrolment{}, fmt.Errorf("%w: credential id", factorport.ErrFactorMalformed)
 	}
 	authData, err := decodeAuthData(lines[3])
 	if err != nil {
-		return ports.SignerEnrolment{}, err
+		return factorport.SignerEnrolment{}, err
 	}
 	ad, err := parseCredAuthData(authData, req.RPID)
 	if err != nil {
-		return ports.SignerEnrolment{}, err
+		return factorport.SignerEnrolment{}, err
 	}
 	if !bytes.Equal(ad.credID, credID) {
-		return ports.SignerEnrolment{}, fmt.Errorf("%w: the credential id differs from the one in the authenticator data", ports.ErrFactorMalformed)
+		return factorport.SignerEnrolment{}, fmt.Errorf("%w: the credential id differs from the one in the authenticator data", factorport.ErrFactorMalformed)
 	}
 	if ad.flags&flagUV == 0 {
-		return ports.SignerEnrolment{}, fmt.Errorf("%w: the credential was made without user verification", ports.ErrFactorFlags)
+		return factorport.SignerEnrolment{}, fmt.Errorf("%w: the credential was made without user verification", factorport.ErrFactorFlags)
 	}
 	if err := deviceBound(ad); err != nil {
-		return ports.SignerEnrolment{}, err
+		return factorport.SignerEnrolment{}, err
 	}
-	if ad.credProtect != ports.CredProtectRequired {
-		return ports.SignerEnrolment{}, fmt.Errorf("%w: the authenticator confirmed credProtect level %d, not %d", ports.ErrFactorUnsupported, ad.credProtect, ports.CredProtectRequired)
+	if ad.credProtect != factorport.CredProtectRequired {
+		return factorport.SignerEnrolment{}, fmt.Errorf("%w: the authenticator confirmed credProtect level %d, not %d", factorport.ErrFactorUnsupported, ad.credProtect, factorport.CredProtectRequired)
 	}
 	if len(ad.x) != 32 || len(ad.y) != 32 {
-		return ports.SignerEnrolment{}, fmt.Errorf("%w: the credential has no ES256 public key", ports.ErrFactorMalformed)
+		return factorport.SignerEnrolment{}, fmt.Errorf("%w: the credential has no ES256 public key", factorport.ErrFactorMalformed)
 	}
 	pub := append(append([]byte{4}, ad.x...), ad.y...)
-	return ports.SignerEnrolment{CredentialID: credID, PublicKey: pub, Versions: in.versions}, nil
+	return factorport.SignerEnrolment{CredentialID: credID, PublicKey: pub, Versions: in.versions}, nil
 }
 
 // SignAssert asks for an assertion over req.ClientDataHash, with user
@@ -123,28 +124,28 @@ func (s *Source) EnrolSigner(ctx context.Context, req ports.SignerEnrolRequest) 
 // fixed bytes for this relying party or lacks either flag.
 //
 // spec: SPO-Xbackup-EXT-002, SPO-Xbackup-IF-005
-func (s *Source) SignAssert(ctx context.Context, req ports.SignRequest) (ports.SignAssertion, error) {
+func (s *Source) SignAssert(ctx context.Context, req factorport.SignRequest) (factorport.SignAssertion, error) {
 	if err := checkLine("relying-party id", req.RPID); err != nil {
-		return ports.SignAssertion{}, err
+		return factorport.SignAssertion{}, err
 	}
 	if len(req.CredentialID) == 0 || len(req.ClientDataHash) != 32 {
-		return ports.SignAssertion{}, errors.New("a signature needs a credential id and a 32-byte client data hash")
+		return factorport.SignAssertion{}, errors.New("a signature needs a credential id and a 32-byte client data hash")
 	}
 	device, err := s.device(ctx, req.Device)
 	if err != nil {
-		return ports.SignAssertion{}, err
+		return factorport.SignAssertion{}, err
 	}
 	in, err := s.getInfo(ctx, device)
 	if err != nil {
-		return ports.SignAssertion{}, err
+		return factorport.SignAssertion{}, err
 	}
 	prof := in.profile()
-	if err := ports.CheckFactorProfile(prof, ports.NeedUserVerification); err != nil {
-		return ports.SignAssertion{}, err
+	if err := factorport.CheckFactorProfile(prof, factorport.NeedUserVerification); err != nil {
+		return factorport.SignAssertion{}, err
 	}
 	vargs, stdin, noTerm, err := s.verifyArgs(req.PIN, prof)
 	if err != nil {
-		return ports.SignAssertion{}, err
+		return factorport.SignAssertion{}, err
 	}
 	params := b64(req.ClientDataHash) + "\n" + req.RPID + "\n" + b64(req.CredentialID) + "\n"
 	args := append(execx.Lits("-G", "-p"), vargs...)
@@ -152,7 +153,7 @@ func (s *Source) SignAssert(ctx context.Context, req ports.SignRequest) (ports.S
 	args = append(args, execx.Lit("-i"), execx.SecretIn(strings.NewReader(params)), execx.Lit("-o"), execx.SecretOutMax(&out, maxSecret), execx.Lit(device))
 	path, err := s.tool(ctx, ports.FIDO2Assert)
 	if err != nil {
-		return ports.SignAssertion{}, err
+		return factorport.SignAssertion{}, err
 	}
 	res, err := s.Runner.Run(ctx, execx.Cmd{Path: path, Args: args, Env: env, StdinSecret: stdin, NoTerminal: noTerm, MaxOutput: maxText})
 	captured := out.Buffer()
@@ -160,19 +161,19 @@ func (s *Source) SignAssert(ctx context.Context, req ports.SignRequest) (ports.S
 		defer captured.Destroy()
 	}
 	if err != nil {
-		return ports.SignAssertion{}, classify(ctx, res, err, "fido2-assert -G")
+		return factorport.SignAssertion{}, classify(ctx, res, err, "fido2-assert -G")
 	}
 	if captured == nil {
-		return ports.SignAssertion{}, fmt.Errorf("%w: no output", ports.ErrFactorMalformed)
+		return factorport.SignAssertion{}, fmt.Errorf("%w: no output", factorport.ErrFactorMalformed)
 	}
-	var sa ports.SignAssertion
+	var sa factorport.SignAssertion
 	err = captured.Use(func(b []byte) error {
 		lines := bytes.Split(bytes.TrimRight(b, "\n"), []byte("\n"))
 		if len(lines) != 4 || string(lines[1]) != req.RPID {
-			return fmt.Errorf("%w: unexpected fido2-assert output", ports.ErrFactorMalformed)
+			return fmt.Errorf("%w: unexpected fido2-assert output", factorport.ErrFactorMalformed)
 		}
 		if got, derr := decodeB64(string(lines[0])); derr != nil || !bytes.Equal(got, req.ClientDataHash) {
-			return fmt.Errorf("%w: the tool signed another client data hash", ports.ErrFactorMalformed)
+			return fmt.Errorf("%w: the tool signed another client data hash", factorport.ErrFactorMalformed)
 		}
 		authData, derr := decodeAuthData(string(lines[2]))
 		if derr != nil {
@@ -184,26 +185,26 @@ func (s *Source) SignAssert(ctx context.Context, req ports.SignRequest) (ports.S
 		}
 		sig, derr := decodeB64(string(lines[3]))
 		if derr != nil || len(sig) == 0 {
-			return fmt.Errorf("%w: signature", ports.ErrFactorMalformed)
+			return fmt.Errorf("%w: signature", factorport.ErrFactorMalformed)
 		}
-		sa = ports.SignAssertion{Flags: flags, Counter: counter, Signature: sig}
+		sa = factorport.SignAssertion{Flags: flags, Counter: counter, Signature: sig}
 		return nil
 	})
 	if err != nil {
-		return ports.SignAssertion{}, err
+		return factorport.SignAssertion{}, err
 	}
 	if sa.Flags&flagUV == 0 {
-		return ports.SignAssertion{}, fmt.Errorf("%w: the user-verification flag is not set", ports.ErrFactorFlags)
+		return factorport.SignAssertion{}, fmt.Errorf("%w: the user-verification flag is not set", factorport.ErrFactorFlags)
 	}
 	if sa.Flags&flagUP == 0 {
-		return ports.SignAssertion{}, fmt.Errorf("%w: the user-presence flag is not set", ports.ErrFactorFlags)
+		return factorport.SignAssertion{}, fmt.Errorf("%w: the user-presence flag is not set", factorport.ErrFactorFlags)
 	}
 	return sa, nil
 }
 
 var (
-	_ ports.DeviceResolver   = (*Source)(nil)
-	_ ports.CredentialProber = (*Source)(nil)
+	_ factorport.DeviceResolver   = (*Source)(nil)
+	_ factorport.CredentialProber = (*Source)(nil)
 )
 
 // ResolveDevice returns the device a selector names: the only connected one when
@@ -241,21 +242,21 @@ func (s *Source) HoldsCredential(ctx context.Context, device, rpID string, crede
 		return false, err
 	}
 	prof := in.profile()
-	if err := ports.CheckFactorProfile(prof, ports.NeedUserVerification); err != nil {
+	if err := factorport.CheckFactorProfile(prof, factorport.NeedUserVerification); err != nil {
 		return false, err
 	}
-	salt, err := s.random(ports.FactorSaltSize)
+	salt, err := s.random(factorport.FactorSaltSize)
 	if err != nil {
 		return false, err
 	}
-	a, err := s.assertRaw(ctx, ports.AssertRequest{Device: d, CredentialID: credentialID, RPID: rpID, Salt: salt, PIN: pin}, prof, true)
+	a, err := s.assertRaw(ctx, factorport.AssertRequest{Device: d, CredentialID: credentialID, RPID: rpID, Salt: salt, PIN: pin}, prof, true)
 	switch {
 	case err == nil:
 		a.Destroy()
 		return true, nil
-	case errors.Is(err, ports.ErrFactorUPRefused):
+	case errors.Is(err, factorport.ErrFactorUPRefused):
 		return true, nil
-	case errors.Is(err, ports.ErrFactorNoCredential):
+	case errors.Is(err, factorport.ErrFactorNoCredential):
 		return false, nil
 	}
 	return false, err

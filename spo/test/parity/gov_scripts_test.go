@@ -18,6 +18,7 @@ import (
 	dgov "github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // govSnap is what parity compares of the key files of one name: for each
@@ -246,7 +247,7 @@ func TestGovKeyRefusalsMatchUpstream(t *testing.T) {
 // ---- the queued transactions --------------------------------------------------
 
 func govBase(k kit) governance.Base {
-	return governance.Base{Store: k.store, Addresses: k.led, Params: k.file, Tip: k.base.Tip, Utxos: k.file, NetworkID: ports.NetworkTestnet,
+	return governance.Base{Store: k.store, Addresses: k.led, Params: k.file, Tip: k.base.Tip, Utxos: k.file, NetworkID: chainport.NetworkTestnet,
 		Pipeline: k.base.Pipeline}
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -99,7 +100,7 @@ func TestApproveDropsTheAnswerWhenTheCoordinatorIsRotatedAtThePrompt(t *testing.
 		done := s.C.Rotate("")
 		for _, it := range outboxOf(t, s.C) {
 			if it.Type == string(party.TypeRotation) && it.To == hex.EncodeToString(s.B.Identity.Fingerprint[:]) {
-				if h, err := s.B.Signer().Handle(ctx, partyrig.Received(it.Envelope, ports.ViaFile)); err != nil || h.Effect != "rotation-pending" {
+				if h, err := s.B.Signer().Handle(ctx, partyrig.Received(it.Envelope, envelopeport.ViaFile)); err != nil || h.Effect != "rotation-pending" {
 					t.Fatalf("announcement: %+v, %v", h, err)
 				}
 			}

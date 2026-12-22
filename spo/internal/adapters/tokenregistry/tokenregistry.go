@@ -1,6 +1,6 @@
 // Package tokenregistry reads token metadata from a Cardano Token Registry
 // server (CIP-26: GET <server>/<subject>), with the standard library only. It
-// implements ports.TokenRegistryReader.
+// implements assetport.TokenRegistryReader.
 //
 // The server is a third party. The adapter asks for one subject, tells the
 // server nothing else (a fixed generic User-Agent, no credentials, no
@@ -29,7 +29,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/tokenmeta"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
 )
 
 // The registry servers of the network presets (SPO-Cconf-IN-005,
@@ -69,7 +69,7 @@ type Config struct {
 	MaxBody int64
 }
 
-// Client implements ports.TokenRegistryReader.
+// Client implements assetport.TokenRegistryReader.
 type Client struct {
 	base    *url.URL
 	hc      *http.Client
@@ -77,7 +77,7 @@ type Client struct {
 	maxBody int64
 }
 
-var _ ports.TokenRegistryReader = (*Client)(nil)
+var _ assetport.TokenRegistryReader = (*Client)(nil)
 
 // New validates the configuration.
 func New(cfg Config) (*Client, error) {
@@ -124,10 +124,10 @@ func loopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// Registry implements ports.TokenRegistryReader: the server's host.
+// Registry implements assetport.TokenRegistryReader: the server's host.
 func (c *Client) Registry() string { return c.base.Host }
 
-// TokenMetadata implements ports.TokenRegistryReader.
+// TokenMetadata implements assetport.TokenRegistryReader.
 //
 // spec: SPO-12b-EXT-001, SPO-12b-PRE-002
 func (c *Client) TokenMetadata(ctx context.Context, subject string) (tokenmeta.Entry, error) {
@@ -152,7 +152,7 @@ func (c *Client) TokenMetadata(ctx context.Context, subject string) (tokenmeta.E
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotFound:
-		return tokenmeta.Entry{}, ports.ErrTokenNotFound
+		return tokenmeta.Entry{}, assetport.ErrTokenNotFound
 	case resp.StatusCode != http.StatusOK:
 		return tokenmeta.Entry{}, fmt.Errorf("the token registry %s answered HTTP %d", c.base.Host, resp.StatusCode)
 	}
@@ -161,17 +161,17 @@ func (c *Client) TokenMetadata(ctx context.Context, subject string) (tokenmeta.E
 		return tokenmeta.Entry{}, fmt.Errorf("the token registry %s: reading the answer: %w", c.base.Host, err)
 	}
 	if int64(len(body)) > c.maxBody {
-		return tokenmeta.Entry{}, fmt.Errorf("%w: the answer is larger than %d bytes", ports.ErrRegistryAnswer, c.maxBody)
+		return tokenmeta.Entry{}, fmt.Errorf("%w: the answer is larger than %d bytes", assetport.ErrRegistryAnswer, c.maxBody)
 	}
 	if len(bytes.TrimSpace(body)) == 0 {
-		return tokenmeta.Entry{}, ports.ErrTokenNotFound // SPO-12b-PRE-002: an empty body is "no data"
+		return tokenmeta.Entry{}, assetport.ErrTokenNotFound // SPO-12b-PRE-002: an empty body is "no data"
 	}
 	e, err := tokenmeta.ParseEntry(body)
 	if err != nil {
-		return tokenmeta.Entry{}, fmt.Errorf("%w: %v", ports.ErrRegistryAnswer, err)
+		return tokenmeta.Entry{}, fmt.Errorf("%w: %v", assetport.ErrRegistryAnswer, err)
 	}
 	if !strings.EqualFold(e.Subject, subject) {
-		return tokenmeta.Entry{}, fmt.Errorf("%w: the answer is for subject %s", ports.ErrRegistryAnswer, e.Subject)
+		return tokenmeta.Entry{}, fmt.Errorf("%w: the answer is for subject %s", assetport.ErrRegistryAnswer, e.Subject)
 	}
 	return e, nil
 }

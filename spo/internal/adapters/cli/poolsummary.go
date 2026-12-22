@@ -7,13 +7,15 @@ import (
 	"io"
 	"strings"
 
-	"github.com/mochipool/workbench/spo/internal/app/hwkeys"
 	"github.com/mochipool/workbench/spo/internal/app/keyring"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // poolConfirmer is the terminal confirmer of the pool commands. A pool
@@ -25,7 +27,7 @@ import (
 type poolConfirmer struct {
 	a     *app
 	store ports.NamedStore
-	ids   ports.TxIDCalculator
+	ids   txport.TxIDCalculator
 	// labels names a co-signer party by its fingerprint for display (nil: the
 	// fingerprint is shown). Display only: nothing is routed by a label.
 	labels partyLabeler
@@ -35,7 +37,7 @@ func isPoolKind(kind string) bool {
 	return kind == "pool registration" || kind == "pool re-registration" || kind == "pool retirement"
 }
 
-func (c poolConfirmer) Confirm(ctx context.Context, sum ports.TxSummary) (bool, error) {
+func (c poolConfirmer) Confirm(ctx context.Context, sum txport.TxSummary) (bool, error) {
 	if !isPoolKind(sum.Kind) {
 		return terminalConfirmer{c.a}.Confirm(ctx, sum)
 	}
@@ -214,7 +216,7 @@ func printSlots(w io.Writer, slots []slotInfo) {
 // printPoolSummary writes the summary of a pool registration or retirement.
 // It holds names, ids, amounts, URLs and hashes and no key material, and
 // never the registration protection key.
-func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, ids ports.TxIDCalculator, s ports.TxSummary, labels ...partyLabeler) {
+func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, ids txport.TxIDCalculator, s txport.TxSummary, labels ...partyLabeler) {
 	title := map[string]string{
 		"pool registration":    "Pool registration: first registration (pays the pool deposit)",
 		"pool re-registration": "Pool re-registration: an update of a registered pool (no deposit)",
@@ -391,8 +393,8 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 // registry) is shown as the fingerprint. It is display only; a slot is routed
 // by the fingerprint, never by a label (ADR 0010 decision 4).
 type partyLabeler struct {
-	reg     ports.PartyRegistry
-	signers ports.SignerDirectory
+	reg     partyport.PartyRegistry
+	signers keyport.SignerDirectory
 }
 
 func (l partyLabeler) label(r ports.NamedReader, fp party.Fingerprint) string {
@@ -435,11 +437,11 @@ func (l partyLabeler) describe(ctx context.Context, nstore ports.NamedStore, slo
 		switch {
 		case err != nil:
 			text = "NOT signable here: " + err.Error()
-		case len(conn) == 0 && hwkeys.OnDevice(l.signers, s.key):
+		case len(conn) == 0 && txport.OnDevice(l.signers, s.key):
 			text = "hardware wallet (none connected)"
 		case len(conn) == 0:
 			text = "NOT in this workspace"
-		case hwkeys.IsHardware(conn[0].Signer):
+		case txport.IsHardware(conn[0].Signer):
 			text = "hardware wallet"
 		case conn[0].Deferred:
 			text = "signs elsewhere (a co-signer)"

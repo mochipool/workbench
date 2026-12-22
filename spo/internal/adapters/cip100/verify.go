@@ -24,7 +24,7 @@ import (
 	"golang.org/x/crypto/blake2b"
 
 	"github.com/mochipool/workbench/spo/internal/domain/cose"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
 )
 
 // MaxAuthors is the most author entries a document may have.
@@ -130,19 +130,19 @@ func bodyHash(doc *object) (hash [32]byte, text string, gaps []string, err error
 	return blake2b.Sum256([]byte(text)), text, x.gaps, nil
 }
 
-// Verifier implements ports.AnchorVerifier.
+// Verifier implements governanceport.AnchorVerifier.
 type Verifier struct{}
 
-var _ ports.AnchorVerifier = Verifier{}
+var _ governanceport.AnchorVerifier = Verifier{}
 
 // VerifyAnchor checks a document. It says "verified" only when there is at least
 // one author, every author's signature verifies, and the signatures cover the
 // whole body.
 //
 // spec: SPO-Xanchor-SEC-520, SPO-Xanchor-SEC-521, SPO-Xanchor-SEC-522, SPO-Xanchor-SEC-523, SPO-Xanchor-SEC-524, SPO-Xanchor-EXT-525
-func (Verifier) VerifyAnchor(raw []byte) ports.AnchorVerdict {
-	no := func(err error) ports.AnchorVerdict {
-		return ports.AnchorVerdict{Status: ports.AnchorNotVerified, Reason: err.Error()}
+func (Verifier) VerifyAnchor(raw []byte) governanceport.AnchorVerdict {
+	no := func(err error) governanceport.AnchorVerdict {
+		return governanceport.AnchorVerdict{Status: governanceport.AnchorNotVerified, Reason: err.Error()}
 	}
 	v, err := parse(raw)
 	if err != nil {
@@ -163,7 +163,7 @@ func (Verifier) VerifyAnchor(raw []byte) ports.AnchorVerdict {
 		return no(errors.New("the document has no body object"))
 	}
 	if len(authors.arr) == 0 {
-		return ports.AnchorVerdict{Status: ports.AnchorUnsigned, Reason: "the document names no author, so nobody signed it"}
+		return governanceport.AnchorVerdict{Status: governanceport.AnchorUnsigned, Reason: "the document names no author, so nobody signed it"}
 	}
 	if alg, _ := doc.get("hashAlgorithm"); alg.kind != kString || alg.str != "blake2b-256" {
 		return no(errors.New("the document's hashAlgorithm is not blake2b-256"))
@@ -178,7 +178,7 @@ func (Verifier) VerifyAnchor(raw []byte) ports.AnchorVerdict {
 		}
 		return out
 	}
-	out := ports.AnchorVerdict{Status: ports.AnchorVerified, NotCovered: gaps}
+	out := governanceport.AnchorVerdict{Status: governanceport.AnchorVerified, NotCovered: gaps}
 	keys := map[string]bool{}
 	bad := 0
 	for _, a := range authors.arr {
@@ -197,11 +197,11 @@ func (Verifier) VerifyAnchor(raw []byte) ports.AnchorVerdict {
 	}
 	switch {
 	case bad > 0:
-		out.Status, out.Reason = ports.AnchorNotVerified, fmt.Sprintf("%d of %d author signatures do not verify", bad, len(out.Authors))
+		out.Status, out.Reason = governanceport.AnchorNotVerified, fmt.Sprintf("%d of %d author signatures do not verify", bad, len(out.Authors))
 	case len(gaps) > 0:
-		out.Status, out.Reason = ports.AnchorNotVerified, "the signatures do not cover the whole body"
+		out.Status, out.Reason = governanceport.AnchorNotVerified, "the signatures do not cover the whole body"
 	}
-	if out.Status == ports.AnchorVerified {
+	if out.Status == governanceport.AnchorVerified {
 		body, _ := doc.get("body")
 		if t, _ := body.obj.get("title"); t.kind == kString {
 			out.Title = t.str
@@ -211,9 +211,9 @@ func (Verifier) VerifyAnchor(raw []byte) ports.AnchorVerdict {
 }
 
 // readAuthor reads one entry of the authors; Reason says why it cannot be checked.
-func readAuthor(a value) (ports.AnchorAuthor, []byte) {
-	var out ports.AnchorAuthor
-	fail := func(why string) (ports.AnchorAuthor, []byte) { out.Reason = why; return out, nil }
+func readAuthor(a value) (governanceport.AnchorAuthor, []byte) {
+	var out governanceport.AnchorAuthor
+	fail := func(why string) (governanceport.AnchorAuthor, []byte) { out.Reason = why; return out, nil }
 	if a.kind != kObject {
 		return fail("the author entry is not an object")
 	}
@@ -247,7 +247,7 @@ func readAuthor(a value) (ports.AnchorAuthor, []byte) {
 }
 
 // checkWitness returns why a signature does not verify, empty when it does.
-func checkWitness(a ports.AnchorAuthor, sig []byte, hash [32]byte) string {
+func checkWitness(a governanceport.AnchorAuthor, sig []byte, hash [32]byte) string {
 	pub, _ := hex.DecodeString(a.Key) // readAuthor wrote it
 	switch a.Algorithm {
 	case "ed25519":

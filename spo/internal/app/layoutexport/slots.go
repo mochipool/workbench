@@ -5,13 +5,13 @@ import (
 	"fmt"
 
 	"github.com/mochipool/workbench/spo/internal/domain/layout"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 )
 
 // slotsOf is the slots object content of a snapshot: the meta row (without the
 // transient cleanup_pending) and every keyslots row, with NULL kept apart from
 // an empty value. The recovery public key hash is SHA-256 of the key.
-func slotsOf(s *ports.Snapshot) (layout.SlotsObject, error) {
+func slotsOf(s *layoutport.Snapshot) (layout.SlotsObject, error) {
 	m := s.Meta
 	if m.FormatVersion < 0 {
 		return layout.SlotsObject{}, fmt.Errorf("the store format %d is not one this layout carries", m.FormatVersion)

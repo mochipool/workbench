@@ -11,32 +11,33 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 type fakeGen struct{ n int }
 
-func (g *fakeGen) pair(typ string) (ports.KeyPair, error) {
+func (g *fakeGen) pair(typ string) (keyport.KeyPair, error) {
 	g.n++
 	pub, _, _ := ed25519.GenerateKey(nil)
 	v := fmt.Sprintf(`{"type": %q, "description": "d", "cborHex": "5820%x"}`+"\n", typ, []byte(pub))
-	return ports.KeyPair{VKey: []byte(v), SKey: secret.Take([]byte(`{"type":"s","cborHex":"5820aa"}`))}, nil
+	return keyport.KeyPair{VKey: []byte(v), SKey: secret.Take([]byte(`{"type":"s","cborHex":"5820aa"}`))}, nil
 }
-func (g *fakeGen) GenerateDRep(context.Context) (ports.KeyPair, error) {
+func (g *fakeGen) GenerateDRep(context.Context) (keyport.KeyPair, error) {
 	return g.pair("DRepVerificationKey_ed25519")
 }
-func (g *fakeGen) GenerateCommitteeCold(context.Context) (ports.KeyPair, error) {
+func (g *fakeGen) GenerateCommitteeCold(context.Context) (keyport.KeyPair, error) {
 	return g.pair("ConstitutionalCommitteeColdVerificationKey_ed25519")
 }
-func (g *fakeGen) GenerateCommitteeHot(context.Context) (ports.KeyPair, error) {
+func (g *fakeGen) GenerateCommitteeHot(context.Context) (keyport.KeyPair, error) {
 	return g.pair("ConstitutionalCommitteeHotVerificationKey_ed25519")
 }
-func (g *fakeGen) DeriveDRep(_ context.Context, m *secret.Buffer, a, i uint32) (ports.KeyPair, error) {
+func (g *fakeGen) DeriveDRep(_ context.Context, m *secret.Buffer, a, i uint32) (keyport.KeyPair, error) {
 	return g.pair(fmt.Sprintf("derived-3-%d-%d", a, i))
 }
-func (g *fakeGen) DeriveCommitteeCold(_ context.Context, m *secret.Buffer, a, i uint32) (ports.KeyPair, error) {
+func (g *fakeGen) DeriveCommitteeCold(_ context.Context, m *secret.Buffer, a, i uint32) (keyport.KeyPair, error) {
 	return g.pair(fmt.Sprintf("derived-4-%d-%d", a, i))
 }
-func (g *fakeGen) DeriveCommitteeHot(_ context.Context, m *secret.Buffer, a, i uint32) (ports.KeyPair, error) {
+func (g *fakeGen) DeriveCommitteeHot(_ context.Context, m *secret.Buffer, a, i uint32) (keyport.KeyPair, error) {
 	return g.pair(fmt.Sprintf("derived-5-%d-%d", a, i))
 }
 func (g *fakeGen) GenerateMnemonic(context.Context) (*secret.Buffer, error) {

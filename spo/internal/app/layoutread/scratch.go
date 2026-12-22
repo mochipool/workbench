@@ -1,20 +1,21 @@
 package layoutread
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
+	"github.com/mochipool/workbench/spo/internal/ports/scratchport"
+
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 // ScratchFile is the verified store file an import builds from a layout, in
 // private scratch space. The verifier removes it; the importer hands it to the
 // restore with its SHA-256 and removes it afterwards.
 type ScratchFile struct {
-	// Dir is the scratch directory (a name for ports.Scratch), Name the file in it
+	// Dir is the scratch directory (a name for scratchport.Scratch), Name the file in it
 	// and Path its path, for the restore.
 	Dir, Name, Path string
 	// SHA256 is the hash of the file as written: the restore checks its own
@@ -28,7 +29,7 @@ type ScratchFile struct {
 // full verification (the audit chain, the record hashes and the policy) before it
 // links the file into place. Nothing else touches the file. On any failure the
 // scratch directory is removed.
-func BuildScratch(ctx context.Context, sc ports.Scratch, w ports.SnapshotFileWriter, snap ports.Snapshot) (_ *ScratchFile, err error) {
+func BuildScratch(ctx context.Context, sc scratchport.Scratch, w layoutport.SnapshotFileWriter, snap layoutport.Snapshot) (_ *ScratchFile, err error) {
 	if sc == nil || w == nil {
 		return nil, errors.New("layoutread: no scratch space or snapshot writer")
 	}
@@ -59,7 +60,7 @@ func BuildScratch(ctx context.Context, sc ports.Scratch, w ports.SnapshotFileWri
 }
 
 // Remove deletes the scratch directory and what is in it.
-func (f *ScratchFile) Remove(sc ports.Scratch) error {
+func (f *ScratchFile) Remove(sc scratchport.Scratch) error {
 	if f == nil || sc == nil {
 		return nil
 	}

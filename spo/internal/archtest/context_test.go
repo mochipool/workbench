@@ -21,7 +21,7 @@ const (
 	wsState    ctx = "workspace state"  // ADR 0016 decision 6, which its table does not name
 	wsImport   ctx = "workspace import" // spec/domain/context-map.md
 	kernel     ctx = "shared kernel"
-	portsBook  ctx = "shared ports" // internal/ports itself: one package for every context
+	portsBook  ctx = "shared ports" // what every context asks for: internal/ports itself, and what is read from the chain
 	platformCx ctx = "platform"
 	driving    ctx = "driving" // the CLI, the TUI and the commands: they serve every context
 	sharedAdp  ctx = "shared adapter"
@@ -78,6 +78,14 @@ var contextOf = map[string]ctx{
 
 	// ports
 	"internal/ports": portsBook, "internal/ports/labels": portsBook, "internal/ports/porttest": portsBook,
+	// questions to the chain in the words of domain/chain; the anti-corruption layer that answers them is chainAcc
+	"internal/ports/chainport": portsBook,
+	"internal/ports/keyport":   custody, "internal/ports/signatureport": custody, "internal/ports/factorport": custody, "internal/ports/wrapport": custody,
+	"internal/ports/txport": poolOps, "internal/ports/poolport": poolOps, "internal/ports/governanceport": poolOps, "internal/ports/assetport": poolOps,
+	"internal/ports/catalystport": poolOps, "internal/ports/transferport": poolOps, "internal/ports/nodeport": poolOps,
+	"internal/ports/partyport": collab, "internal/ports/envelopeport": collab, "internal/ports/proofport": collab,
+	"internal/ports/layoutport": wsState, "internal/ports/objectport": wsState, "internal/ports/scratchport": wsState,
+	"internal/ports/importport": wsImport,
 	// the one audit log of what happens between parties: Collaboration, Mail and Peer link write it
 	"internal/ports/partylog": portsBook,
 	"internal/ports/mailport": mailCtx, "internal/ports/custodyport": custody,
@@ -136,22 +144,26 @@ var contextMay = map[ctx][]ctx{
 }
 
 // publishedOnly are the contexts that see of Collaboration its published language
-// (domain/party) and none of its use cases: mail and the link carry what
-// Collaboration decided.
+// and none of its use cases: mail and the link carry what Collaboration decided.
 var publishedOnly = []ctx{mailCtx, peerLink}
+
+// published is that language: the parties, the registry and the sealed envelope. The
+// ports of a wallet proof are not in it.
+var published = []string{"internal/domain/party", "internal/ports/partyport", "internal/ports/envelopeport"}
 
 // contextDebt are the imports that cross contexts the wrong way today. The list
 // may only shrink; docs/development/architecture-audit.md names the step that
 // removes each.
 var contextDebt = map[string]string{
-	"internal/app/poolops -> internal/domain/party": "D1: the decoded transaction that a signer is shown (TxView) is in domain/party",
-	"internal/domain/pool -> internal/domain/party": "D1: what the holder of a witness file can be shown (FileParts) reads TxView too",
+	"internal/ports/txport -> internal/domain/party":   "D1: TxViewer returns TxView",
+	"internal/ports/poolport -> internal/domain/party": "D1: a co-signer is shown TxView",
+	"internal/app/poolops -> internal/domain/party":    "D1: the decoded transaction that a signer is shown (TxView) is in domain/party",
+	"internal/domain/pool -> internal/domain/party":    "D1: what the holder of a witness file can be shown (FileParts) reads TxView too",
 }
 
-// sharedPortsImport is what the one package internal/ports takes from the
-// domain. Every use case that imports ports is compiled against all of it.
-var sharedPortsImport = []string{"catalyst", "chain", "cose", "custody", "governance", "identity", "party", "pool",
-	"proofkey", "stake", "tokenmeta", "transfer", "txbuild", "walletproof"}
+// sharedPorts are the ports that every context is compiled against. Of the domain
+// they take the shared kernel only.
+var sharedPorts = []string{module + "/internal/ports", module + "/internal/ports/chainport"}
 
 func isInner(rel string) bool {
 	return strings.HasPrefix(rel, "internal/domain/") || strings.HasPrefix(rel, "internal/app/") || strings.HasPrefix(rel, "internal/ports/")
@@ -159,7 +171,7 @@ func isInner(rel string) bool {
 
 func mayImport(from, c ctx, to string) bool {
 	if c == collab && slices.Contains(publishedOnly, from) {
-		return to == "internal/domain/party"
+		return slices.Contains(published, to)
 	}
 	return slices.Contains(contextMay[from], c)
 }
@@ -230,6 +242,9 @@ func TestBoundedContexts(t *testing.T) {
 		{module + "/internal/app/session", []string{module + "/internal/app/multisig"}},
 		{module + "/internal/app/holding", []string{module + "/internal/app/multisig"}},
 		{module + "/internal/app/peerlink", []string{module + "/internal/app/parties"}},
+		{module + "/internal/app/mail", []string{module + "/internal/ports/proofport"}},
+		{module + "/internal/app/keyring", []string{module + "/internal/ports/txport"}},
+		{module + "/internal/app/poolops", []string{module + "/internal/ports/partyport"}},
 	} {
 		if v, _ := contextViolations([]pkg{bad}); len(v) != 1 {
 			t.Errorf("the rule does not bite on %v: %v", bad, v)
@@ -237,19 +252,29 @@ func TestBoundedContexts(t *testing.T) {
 	}
 }
 
-func TestTheSharedPortsDoNotGrow(t *testing.T) {
+func TestTheSharedPortsTakeTheKernelOnly(t *testing.T) {
+	bad := func(imp string) bool {
+		c, _ := contextFor(imp)
+		return strings.HasPrefix(imp, module+"/") && c != kernel && c != platformCx
+	}
+	if !bad(module+"/internal/domain/pool") || !bad(module+"/internal/ports/keyport") || bad(module+"/internal/domain/chain") || bad("time") {
+		t.Error("the rule does not bite")
+	}
+	n := 0
 	for _, p := range load(t) {
-		if p.ImportPath != module+"/internal/ports" {
+		if !slices.Contains(sharedPorts, p.ImportPath) {
 			continue
 		}
+		n++
 		for _, imp := range p.Imports {
-			if d, ok := strings.CutPrefix(imp, module+"/internal/domain/"); ok && !slices.Contains(sharedPortsImport, d) {
-				t.Errorf("internal/ports imports domain/%s: put the port in a package of its context (as ports/peerport and ports/stateport are)", d)
+			if bad(imp) {
+				t.Errorf("%s imports %s: put the port in the package of its context", p.ImportPath, imp)
 			}
 		}
-		return
 	}
-	t.Fatal("internal/ports was not found")
+	if n != len(sharedPorts) {
+		t.Fatalf("found %d of the shared ports", n)
+	}
 }
 
 // adapterMay are the driven adapters that may import another driven adapter:

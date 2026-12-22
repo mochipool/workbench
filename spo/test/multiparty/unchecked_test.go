@@ -14,7 +14,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -29,7 +29,7 @@ func uncheckedFixture(t *testing.T) (f *fixture, in chain.Utxo, h multisig.Handl
 	f = newFixture(t, payAndStake)
 	in = chain.Utxo{TxID: chain.TxID{0xaa}, Lovelace: 10_000_000}
 	f.utxos.fail = context.DeadlineExceeded
-	h = f.send(f.signer(), f.request(f.stakeBody(in), custody.RoleStake, f.bobHash), ports.ViaNetwork)
+	h = f.send(f.signer(), f.request(f.stakeBody(in), custody.RoleStake, f.bobHash), envelopeport.ViaNetwork)
 	if h.Refused || h.Effect != "stored-unchecked" {
 		t.Fatalf("handled = %+v, want it kept", h)
 	}
@@ -167,7 +167,7 @@ func TestUncheckedRequestDoesNotHideADefiniteFailure(t *testing.T) {
 	f.utxos.spend(spent)
 	body := f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{unknown, spent}, Outputs: []txbuild.Output{{Address: f.testnetAddr(other28), Lovelace: 19_800_000}}})
 	req := f.request(body, custody.RoleStake, f.bobHash)
-	f.silentRefusal(f.send(f.signer(), req, ports.ViaNetwork), party.RefuseCannotResolveInputs, req.TxBody)
+	f.silentRefusal(f.send(f.signer(), req, envelopeport.ViaNetwork), party.RefuseCannotResolveInputs, req.TxBody)
 }
 
 // The notice says that the device could not look at the chain, and nothing about
@@ -179,15 +179,15 @@ func TestUncheckedNoticeTellsNothingPrivate(t *testing.T) {
 	in := chain.Utxo{TxID: chain.TxID{0xaa}, Lovelace: 10_000_000}
 	for name, tc := range map[string]struct {
 		scope func(*world) party.Scope
-		hash  func(f *fixture) txbuild.KeyHash
+		hash  func(f *fixture) chain.KeyHash
 	}{
-		"a key it does not hold": {payAndStake, func(*fixture) txbuild.KeyHash { return other28 }},
-		"out of scope":           {scoped(true, true, custody.RolePayment), func(f *fixture) txbuild.KeyHash { return f.bobHash }},
+		"a key it does not hold": {payAndStake, func(*fixture) chain.KeyHash { return other28 }},
+		"out of scope":           {scoped(true, true, custody.RolePayment), func(f *fixture) chain.KeyHash { return f.bobHash }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, tc.scope)
 			f.utxos.fail = context.DeadlineExceeded
-			h := f.send(f.signer(), f.request(f.stakeBody(in), custody.RoleStake, tc.hash(f)), ports.ViaNetwork)
+			h := f.send(f.signer(), f.request(f.stakeBody(in), custody.RoleStake, tc.hash(f)), envelopeport.ViaNetwork)
 			if h.Effect != "refused" {
 				t.Fatalf("handled = %+v", h)
 			}
@@ -203,7 +203,7 @@ func TestUncheckedNoticeTellsNothingPrivate(t *testing.T) {
 	f := newFixture(t, payAndStake)
 	f.utxos.fail = context.DeadlineExceeded
 	body := f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{f.own}, Outputs: []txbuild.Output{{Address: f.testnetAddr(other28), Lovelace: 49_800_000}}})
-	if h := f.send(f.signer(), f.request(body, custody.RolePayment, f.payHash), ports.ViaFile); h.Effect != "stored-unchecked" {
+	if h := f.send(f.signer(), f.request(body, custody.RolePayment, f.payHash), envelopeport.ViaFile); h.Effect != "stored-unchecked" {
 		t.Fatalf("handled = %+v", h)
 	}
 	if n := f.notices(t); n != 0 {
@@ -223,18 +223,18 @@ func TestUncheckedRequestsAreBoundedPerCoordinator(t *testing.T) {
 	body := rawBody(1500, 1, [][]byte{f.plainOut(f.testnetAddr(other28), 9_800_000)})
 	req := func() party.SigningRequest { return f.requestRaw(body, nil, custody.RoleStake, f.bobHash) }
 	for i := range party.MaxUncheckedPerSender {
-		if h := f.send(f.signer(), req(), ports.ViaNetwork); h.Effect != "stored-unchecked" {
+		if h := f.send(f.signer(), req(), envelopeport.ViaNetwork); h.Effect != "stored-unchecked" {
 			t.Fatalf("request %d: %+v", i, h)
 		}
 	}
-	over := f.send(f.signer(), req(), ports.ViaNetwork)
+	over := f.send(f.signer(), req(), envelopeport.ViaNetwork)
 	if !over.Refused || !over.Later || !strings.Contains(over.Reason, multisig.ErrQuota.Error()) {
 		t.Fatalf("over the bound: %+v", over)
 	}
 	if n := f.notices(t); n != party.MaxUncheckedPerSender {
 		t.Errorf("%d notices", n)
 	}
-	h, err := f.signer().Handle(ctx, ports.NetworkReceived(partyrig.Seal(t, c2, f.B, req(), 5*time.Minute)))
+	h, err := f.signer().Handle(ctx, envelopeport.NetworkReceived(partyrig.Seal(t, c2, f.B, req(), 5*time.Minute)))
 	if err != nil || h.Effect != "stored-unchecked" {
 		t.Fatalf("another coordinator: %+v, %v", h, err)
 	}
@@ -255,10 +255,10 @@ func TestCoordinatorIsToldThatARequestIsNotCheckedYet(t *testing.T) {
 	utxos := &utxoSet{fail: context.DeadlineExceeded}
 	bob.Resolver = multisig.OwnProvider(utxos)
 	co := w.coordinator()
-	if _, err := co.RequestSignatures(ctx, multisig.RequestInput{Ref: poolRef}, ports.Transport{}); err != nil {
+	if _, err := co.RequestSignatures(ctx, multisig.RequestInput{Ref: poolRef}, envelopeport.Transport{}); err != nil {
 		t.Fatal(err)
 	}
-	move := func(from *partyrig.Workspace, to func(ctx context.Context, rcv ports.Received) (multisig.Handled, error)) (h multisig.Handled) {
+	move := func(from *partyrig.Workspace, to func(ctx context.Context, rcv envelopeport.Received) (multisig.Handled, error)) (h multisig.Handled) {
 		t.Helper()
 		due, err := from.Outbox().Due(ctx)
 		if err != nil || len(due) != 1 {
@@ -266,7 +266,7 @@ func TestCoordinatorIsToldThatARequestIsNotCheckedYet(t *testing.T) {
 		}
 		if err := from.Outbox().Deliver(ctx, due[0].ID, func(_ context.Context, _ party.Fingerprint, env []byte) error {
 			var err error
-			h, err = to(ctx, ports.NetworkReceived(env))
+			h, err = to(ctx, envelopeport.NetworkReceived(env))
 			return err
 		}, func(error) bool { return false }); err != nil {
 			t.Fatal(err)
@@ -293,7 +293,7 @@ func TestCoordinatorIsToldThatARequestIsNotCheckedYet(t *testing.T) {
 	if s := status(); !strings.Contains(s, "arrived on bob's device, not yet checked") || strings.Contains(s, "declined") {
 		t.Fatalf("status = %q", s)
 	}
-	res, err := co.RequestSignatures(ctx, multisig.RequestInput{Ref: poolRef}, ports.Transport{})
+	res, err := co.RequestSignatures(ctx, multisig.RequestInput{Ref: poolRef}, envelopeport.Transport{})
 	if err != nil || res[len(res)-1].Status != multisig.SlotAlreadyRequested {
 		t.Fatalf("asked again: %+v, %v", res, err)
 	}

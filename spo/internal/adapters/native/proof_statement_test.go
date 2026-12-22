@@ -19,8 +19,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -47,7 +49,7 @@ func putSeededPayment(t *testing.T, st *plainstore.Store, name string, seed []by
 
 func putGenerated(t *testing.T, st *plainstore.Store, role custody.Role, name string) {
 	t.Helper()
-	var pair ports.KeyPair
+	var pair keyport.KeyPair
 	var err error
 	var vkKind, skKind ports.Kind
 	if role == custody.RoleStake {
@@ -93,7 +95,7 @@ func fp(start byte) (f party.Fingerprint) {
 
 // verifyBinding checks a signed binding as the relay would, and that its
 // address is the bare key hash.
-func verifyBinding(t *testing.T, sm ports.SignedMessage, dev party.Fingerprint, now int64) walletproof.VerifiedBinding {
+func verifyBinding(t *testing.T, sm signatureport.SignedMessage, dev party.Fingerprint, now int64) walletproof.VerifiedBinding {
 	t.Helper()
 	st, err := walletproof.ParseStatement(sm.Sign1)
 	if err != nil {
@@ -156,7 +158,7 @@ func TestVaultSignsTheRelayVectorsByteForByte(t *testing.T) {
 		if v.Form != "key-hash" {
 			continue // the base-address vectors are an external wallet's form: the vault never writes it
 		}
-		var sm ports.SignedMessage
+		var sm signatureport.SignedMessage
 		dev, _ := hex.DecodeString(v.Device)
 		var d party.Fingerprint
 		copy(d[:], dev)
@@ -330,7 +332,7 @@ type coldIndex struct {
 	cold custody.Role
 }
 
-func (c coldIndex) Homes(ctx context.Context, id identity.Ref) ([]ports.KeyHome, error) {
+func (c coldIndex) Homes(ctx context.Context, id identity.Ref) ([]keyport.KeyHome, error) {
 	return labels.NewIndex(c.st.AnchorStore()).Homes(ctx, id)
 }
 
@@ -346,12 +348,12 @@ func (c coldIndex) RoleHistory(_ context.Context, id identity.Ref) (custody.Role
 // brokenIndex finds the keys but cannot read any role history.
 type brokenIndex struct{ st *plainstore.Store }
 
-func (b brokenIndex) Homes(ctx context.Context, id identity.Ref) ([]ports.KeyHome, error) {
+func (b brokenIndex) Homes(ctx context.Context, id identity.Ref) ([]keyport.KeyHome, error) {
 	return labels.NewIndex(b.st.AnchorStore()).Homes(ctx, id)
 }
 
 func (brokenIndex) RoleHistory(context.Context, identity.Ref) (custody.RoleHistory, bool, error) {
-	return custody.RoleHistory{}, false, ports.ErrUnreadableRecords
+	return custody.RoleHistory{}, false, keyport.ErrUnreadableRecords
 }
 
 // The reserved-prefix guard: the generic SignMessage refuses a payload that
@@ -382,21 +384,21 @@ func TestGenericSignMessageRefusesReservedPayloads(t *testing.T) {
 	reserved = append(reserved, binding)
 	for _, p := range reserved {
 		for _, hashed := range []bool{false, true} {
-			sm, err := s.SignMessage(ctx, ports.MessageRequest{Key: ref, Address: reward, Payload: p, Hashed: hashed})
+			sm, err := s.SignMessage(ctx, signatureport.MessageRequest{Key: ref, Address: reward, Payload: p, Hashed: hashed})
 			if !errors.Is(err, walletproof.ErrReservedPayload) || sm.Sign1 != nil || sm.Key != nil {
 				t.Errorf("payload %q hashed=%v: %v", p, hashed, err)
 			}
 		}
 	}
 	// the guard comes first: a key of another role and a missing address still get the reserved error
-	sm, err := s.SignMessage(ctx, ports.MessageRequest{Key: custody.KeyRef{Role: custody.RoleDRep, Identity: ref.Identity}, Payload: []byte("spo-x")})
+	sm, err := s.SignMessage(ctx, signatureport.MessageRequest{Key: custody.KeyRef{Role: custody.RoleDRep, Identity: ref.Identity}, Payload: []byte("spo-x")})
 	if !errors.Is(err, walletproof.ErrReservedPayload) || sm.Sign1 != nil {
 		t.Errorf("the guard is not first: %v", err)
 	}
 	// ordinary messages and near misses still sign
 	for _, p := range [][]byte{[]byte("hi"), []byte("spo"), []byte("spo_x"), []byte("Spo-x"), []byte(" spo-x"), []byte("sp"), {}, []byte("xspo-")} {
 		for _, hashed := range []bool{false, true} {
-			if _, err := s.SignMessage(ctx, ports.MessageRequest{Key: ref, Address: reward, Payload: p, Hashed: hashed}); err != nil {
+			if _, err := s.SignMessage(ctx, signatureport.MessageRequest{Key: ref, Address: reward, Payload: p, Hashed: hashed}); err != nil {
 				t.Errorf("ordinary payload %q hashed=%v refused: %v", p, hashed, err)
 			}
 		}
@@ -406,7 +408,7 @@ func TestGenericSignMessageRefusesReservedPayloads(t *testing.T) {
 	pref := porttest.Key(t, st, custody.RolePayment, "pay")
 	ppub := keyPub(t, st, "pay")
 	ph := cose.Blake2b224(ppub)
-	if _, err := s.SignMessage(ctx, ports.MessageRequest{Key: pref, Address: append([]byte{0x60}, ph[:]...), Payload: []byte("spo-x")}); !errors.Is(err, walletproof.ErrReservedPayload) {
+	if _, err := s.SignMessage(ctx, signatureport.MessageRequest{Key: pref, Address: append([]byte{0x60}, ph[:]...), Payload: []byte("spo-x")}); !errors.Is(err, walletproof.ErrReservedPayload) {
 		t.Errorf("a payment key signed a reserved payload: %v", err)
 	}
 }
@@ -453,7 +455,7 @@ func TestGuardReadsThePayloadNotTheDigest(t *testing.T) {
 	s := vaultSigner(st)
 	// a 32-byte payload that is a hash (as the CIP-88 payload is) signs
 	hash := cose.Blake2b256([]byte("a registration"))
-	if _, err := s.SignMessage(ctx, ports.MessageRequest{Key: ref, Address: reward, Payload: hash[:]}); err != nil {
+	if _, err := s.SignMessage(ctx, signatureport.MessageRequest{Key: ref, Address: reward, Payload: hash[:]}); err != nil {
 		t.Errorf("a hash payload: %v", err)
 	}
 }

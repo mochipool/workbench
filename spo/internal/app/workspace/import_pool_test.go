@@ -12,10 +12,12 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // ---- fakes: the readers replay recorded preview answers -----------------------------
@@ -108,7 +110,7 @@ func (f *fakePools) uc(m *fakeFetcher, st *memStore) ImportPoolFromChain {
 	return ImportPoolFromChain{
 		PoolInfoAcquirer: PoolInfoAcquirer{Pools: f, Updates: f, Metadata: m, Hasher: led},
 		Store:            st, VKeys: native.VKeyDeriver{}, VRF: native.VRFDeriver{},
-		Addresses: led, Certs: led, Params: fakeParams{deposit: 2_000_000}, NetworkID: ports.NetworkTestnet,
+		Addresses: led, Certs: led, Params: fakeParams{deposit: 2_000_000}, NetworkID: chainport.NetworkTestnet,
 		Cross: secondPools{f},
 	}
 }
@@ -496,7 +498,7 @@ func newMine(t *testing.T, owner, reward bool) *mine {
 		}
 	})
 	raw := func(env []byte) []byte {
-		e, err := pool.ParseEnvelope(env)
+		e, err := keyfile.ParseEnvelope(env)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -512,7 +514,7 @@ func newMine(t *testing.T, owner, reward bool) *mine {
 	pools, meta := recordedApex(t)
 	led := native.Ledger{}
 	sh := stakeHash(raw(m.stkV))
-	sa, err := led.BuildStakeAddress(ports.NetworkTestnet, sh)
+	sa, err := led.BuildStakeAddress(chainport.NetworkTestnet, sh)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -798,7 +800,7 @@ func TestDryRun(t *testing.T) {
 	}
 }
 
-func stakeHash(raw []byte) txbuild.KeyHash { return txbuild.HashKey(raw) }
+func stakeHash(raw []byte) chain.KeyHash { return txbuild.HashKey(raw) }
 
 // spec: SPO-0x-OUT-006
 // regEpoch and regSubmitted are written only for a registered pool.
@@ -849,7 +851,7 @@ func TestImportCorroboratesWithTheSecondProvider(t *testing.T) {
 		t.Fatalf("%+v %v", res, err)
 	}
 
-	run := func(cross ports.PoolInfoReader, single bool) (PoolImported, error) {
+	run := func(cross chainport.PoolInfoReader, single bool) (PoolImported, error) {
 		uc := pools.uc(meta, newMem())
 		uc.Cross = cross
 		r := req

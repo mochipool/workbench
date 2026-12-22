@@ -36,18 +36,22 @@ import (
 	appmail "github.com/mochipool/workbench/spo/internal/app/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/mailport"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Node is what both roles need.
 type Node struct {
 	Store   ports.NamedStore
-	Parties ports.PartyRegistry
+	Parties partyport.PartyRegistry
 	// Boxes is the repository of the outbox, which is the Mail context's.
 	Boxes  mailport.Outboxes
-	Replay ports.ReplayLog
-	Kit    ports.IdentityKit
-	Viewer ports.TxViewer
+	Replay partyport.ReplayLog
+	Kit    partyport.IdentityKit
+	Viewer txport.TxViewer
 	Clock  ports.Clock
 	Chain  Chain
 	// Offline is a coordinator in offline mode: it has no network transport
@@ -62,7 +66,7 @@ type Node struct {
 	Proofs ProofKit
 	// Link moves the peer link to a node key that a rotation puts in place of
 	// another. Without it no such rotation is accepted.
-	Link ports.PeerMover
+	Link partyport.PeerMover
 	// broughtBy is the holder that handed over the envelope in hand, zero when its
 	// sender did. Only Desk.inside sets it, on a copy.
 	broughtBy party.Fingerprint
@@ -80,8 +84,8 @@ var ErrOffline = appmail.ErrOffline
 // is the chain tip's when a tip is available and the clock's otherwise
 // (SPO-Xparty-INV-015); the clock needs the genesis.
 type Chain struct {
-	Tip     ports.TipReader // may be nil: the clock decides
-	Genesis ports.GenesisReader
+	Tip     chainport.TipReader // may be nil: the clock decides
+	Genesis chainport.GenesisReader
 }
 
 // ErrNoChainTime: neither a tip nor a genesis is available, so neither expiry
@@ -140,7 +144,7 @@ func (c Chain) SlotTime(ctx context.Context, slot uint64) (time.Time, error) {
 // tailcat.Client.Transport make one, and a call site cannot set it by hand.
 // The zero Transport is of unknown kind, which every cold-key check treats as
 // a network.
-type Transport = ports.Transport
+type Transport = envelopeport.Transport
 
 // ErrTransportKind is app/mail's.
 var ErrTransportKind = appmail.ErrTransportKind
@@ -187,7 +191,7 @@ func (n Node) loadParties(r ports.NamedReader) (func(party.Fingerprint) (party.P
 }
 
 // refusalEvent is Intake.RefusalEvent.
-func (n Node) refusalEvent(ctx context.Context, local ports.EnvelopeOpener, err error, via ports.TransportKind) (Handled, error) {
+func (n Node) refusalEvent(ctx context.Context, local partyport.EnvelopeOpener, err error, via envelopeport.TransportKind) (Handled, error) {
 	return n.intake().RefusalEvent(ctx, local, err, via)
 }
 
@@ -294,7 +298,7 @@ func (n Node) Admit(ctx context.Context, raw []byte, peer party.NodeKey) (party.
 	}
 	if err != nil {
 		if local.IsRefusal(err) {
-			if _, rerr := n.refusalEvent(ctx, local, err, ports.ViaNetwork); rerr != nil {
+			if _, rerr := n.refusalEvent(ctx, local, err, envelopeport.ViaNetwork); rerr != nil {
 				return party.Fingerprint{}, rerr
 			}
 		}

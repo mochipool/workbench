@@ -15,6 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/sshsig"
 	"github.com/mochipool/workbench/spo/internal/domain/wsstate"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 	"github.com/mochipool/workbench/spo/internal/ports/stateport"
 	"github.com/mochipool/workbench/spo/test/fakesk"
 	"github.com/mochipool/workbench/spo/test/s3stand"
@@ -33,7 +34,7 @@ func newSigner(t *testing.T) signer {
 	pin := func(context.Context) (*ports.Secret, error) { return ports.TakeSecret([]byte("1")) }
 	sk := fakesk.New(map[string]string{"d": "1"})
 	p, _ := pin(context.Background())
-	en, err := sk.EnrolSigner(context.Background(), ports.SignerEnrolRequest{Device: "d", RPID: checkpoint.Application, PIN: p})
+	en, err := sk.EnrolSigner(context.Background(), factorport.SignerEnrolRequest{Device: "d", RPID: checkpoint.Application, PIN: p})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
@@ -345,7 +346,7 @@ func TestAddressInspectionMatchesCardanoCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, err := led.InspectAddress(a)
-		if err != nil || !got.Kind.IsPayment() || got.NetworkID != ports.NetworkTestnet || info.Type != "payment" {
+		if err != nil || !got.Kind.IsPayment() || got.NetworkID != chainport.NetworkTestnet || info.Type != "payment" {
 			t.Errorf("%s: go %+v (%v), cardano-cli type %q", a, got, err, info.Type)
 		}
 	}

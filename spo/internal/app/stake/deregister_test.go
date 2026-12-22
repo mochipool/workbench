@@ -8,6 +8,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	stk "github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 func (r *rig) dereg(deposit chain.Lovelace) DeregisterStakeAddress {
@@ -39,7 +41,7 @@ func TestDeregisterStakeAddress(t *testing.T) {
 		t.Errorf("%v", r.l.calls)
 	}
 	q := r.queue.got[0]
-	if q.Type != "StakeKeyDeRegistration" || q.Extra[0] != (ports.QueuedField{Key: "stakeAddr", Value: "w.staking"}) ||
+	if q.Type != "StakeKeyDeRegistration" || q.Extra[0] != (txport.QueuedField{Key: "stakeAddr", Value: "w.staking"}) ||
 		q.Description != "signed staking key deregistration transaction for 'w.staking', payment via 'w.payment'" {
 		t.Errorf("%+v", q)
 	}
@@ -185,7 +187,7 @@ func TestDeregisterSourcePolicy(t *testing.T) {
 func (r *rig) gen08a() GenerateDeregistrationCertificate {
 	r.rewards.r = registered(func(a *chain.RewardAccount) { a.Deposit = chain.Value(chain.Lovelace(2_500_000)) })
 	return GenerateDeregistrationCertificate{Store: r.store, Addresses: r.insp, Certs: r.certs, Account: r.rewards, Sources: SingleSourceAcknowledged, OnSingle: noopHook,
-		NetworkID: ports.NetworkTestnet}
+		NetworkID: chainport.NetworkTestnet}
 }
 
 // The certificate carries the deposit the chain holds for the account (2.5 ADA

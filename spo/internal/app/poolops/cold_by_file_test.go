@@ -11,12 +11,12 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/poolport"
 )
 
-type askRecorder struct{ asks []ports.SigningAsk }
+type askRecorder struct{ asks []poolport.SigningAsk }
 
-func (a *askRecorder) ApproveSigning(_ context.Context, ask ports.SigningAsk) (bool, error) {
+func (a *askRecorder) ApproveSigning(_ context.Context, ask poolport.SigningAsk) (bool, error) {
 	a.asks = append(a.asks, ask)
 	return true, nil
 }

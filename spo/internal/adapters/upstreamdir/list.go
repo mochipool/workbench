@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/importport"
 )
 
 // File names and modes of the artefact families that other files of this
@@ -235,7 +236,7 @@ func FileName(r ports.NamedRef) (string, error) {
 
 var _ ports.SourceLister = (*Source)(nil)
 
-// Subdirs implements ports.SourceTree: the real (not symbolic link)
+// Subdirs implements importport.SourceTree: the real (not symbolic link)
 // directories inside the directory, hidden ones left out, sorted by name.
 //
 // spec: SPO-Xmulti-SEC-001
@@ -261,4 +262,4 @@ func (s *Source) Subdirs(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-var _ ports.SourceTree = (*Source)(nil)
+var _ importport.SourceTree = (*Source)(nil)

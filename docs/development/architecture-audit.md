@@ -24,15 +24,15 @@ ADR 0016 names six contexts. Three more words are needed to give every package a
 
 | Context | Domain | Use cases | Ports and adapters |
 | --- | --- | --- | --- |
-| Custody | `custody`, `unlock` | `hwkeys`, `keyring` | `sqlitestore`, `vaultkms`, `fido2cli`, `gpg`, `storeaudit` |
-| Pool operations | `pool`, `stake`, `sharedwallet`, `governance`, `assets`, `catalyst`, `poll`, `tokenmeta`, `transfer`, `txbuild`, `txparam` | `poolops`, `poolkey`, `nodekeys`, `opcounter`, `stake`, `wallet`, `assets`, `registry`, `governance`, `catalyst`, `poll`, `query`, `airgap`, `txflow`, `txconfirm`, `txsettle`, `owners` | `transferfile`, `qrcode`, `nodeage`, `nodefiles`, `native/hotkeys`, `cmd/spo/nodekeys` |
+| Custody | `custody`, `unlock` | `hwkeys`, `keyring` | `ports/custodyport`, `keyport`, `signatureport`, `factorport`, `wrapport`; `sqlitestore`, `vaultkms`, `fido2cli`, `gpg`, `storeaudit` |
+| Pool operations | `pool`, `stake`, `sharedwallet`, `governance`, `assets`, `catalyst`, `poll`, `tokenmeta`, `transfer`, `txbuild`, `txparam` | `poolops`, `poolkey`, `nodekeys`, `opcounter`, `stake`, `wallet`, `assets`, `registry`, `governance`, `catalyst`, `poll`, `query`, `airgap`, `txflow`, `txconfirm`, `txsettle`, `owners` | `ports/signingport`, `txport`, `poolport`, `governanceport`, `assetport`, `catalystport`, `transferport`, `nodeport`; `transferfile`, `qrcode`, `nodeage`, `nodefiles`, `native/hotkeys`, `cmd/spo/nodekeys` |
 | Chain access | `handle` | `handles`, `providerkey` | `koios`, `ogmios`, `native/n2c`, `offline`, `genesisfile`, `adahandle`, `httpfetch`, `tokenregistry` |
-| Collaboration | `party`, `walletproof`, `proofkey`, `peerproof` | `multisig`, `parties`, `freshproof`, `idrotation`, `proofsign`, `ownproof` | `partystore`, `envelope` |
+| Collaboration | `party`, `walletproof`, `proofkey`, `peerproof` | `multisig`, `parties`, `freshproof`, `idrotation`, `proofsign`, `ownproof` | `ports/partyport`, `envelopeport`, `proofport`; `partystore`, `envelope` |
 | Mail | `mail` | `mail`, `holding`, `session` | `ports/mailport`, `mailstore`, `filebag` |
 | Peer link | `peerlink`, `relay` | `peerlink`, `relayadmin` | `ports/peerport`, `ports/streamport`, `ports/relayport`, `peerlink`, `relayfile`, `tailcat` and its four parts |
-| Workspace state | `wsstate`, `layout`, `checkpoint` | `workstate`, `backupsink`, `checkpointkey`, `layoutexport`, `layoutread` | `ports/stateport`, `ports/leaseport`, `objstate`, `objlease`, `objstore/*`, `location`, `layoutdir`, `scratchdir` |
-| Workspace import | | `workspace` | `upstreamdir`, `exportdir` |
-| Shared kernel | `chain`, `identity`, `cose`, `nativescript`, `keyfile`, `sshsig` | | `ports`, `ports/labels`, `ports/partylog` (shared by all, see D5) |
+| Workspace state | `wsstate`, `layout`, `checkpoint` | `workstate`, `backupsink`, `checkpointkey`, `layoutexport`, `layoutread` | `ports/stateport`, `leaseport`, `layoutport`, `objectport`, `scratchport`; `objstate`, `objlease`, `objstore/*`, `location`, `layoutdir`, `scratchdir` |
+| Workspace import | | `workspace` | `ports/importport`; `upstreamdir`, `exportdir` |
+| Shared kernel | `chain`, `identity`, `cose`, `nativescript`, `keyfile`, `sshsig` | | `ports`, `ports/chainport`, `ports/labels`, `ports/partylog` (shared by all) |
 | Serve every context | | | `cli`, `tui`, `cmd/spo`, `native`, `hwcli`, `config`, `systemclock` (also the random ids), `toolchain`, `platform/*` |
 
 Judgements on the open questions:
@@ -127,7 +127,7 @@ Handling an envelope writes the replay entry, the effect, the outbox and the eve
 
 ## 3. The hexagon
 
-* **Ports.** `peerport`, `stateport`, `leaseport` and `streamport` are the pattern to follow: narrow, named for a need, leaves. `internal/ports` is the opposite: 4,584 lines, importing 14 domain packages, so each use case is compiled against every context (D5). `ports/labels` (3,169 lines) holds behaviour, a resolver from names to identities; it is an application service and not a port.
+* **Ports.** `peerport`, `stateport`, `leaseport` and `streamport` are the pattern to follow: narrow, named for a need, leaves. `internal/ports` is the opposite: 4,584 lines, importing 14 domain packages, so each use case is compiled against every context (D5). `ports/labels` (3,169 lines) holds behaviour, a resolver from names to identities; it is an application service and not a port. *Divided (step 9): `internal/ports` is about 900 lines (records and kinds, secrets, the clock, the tools) and takes `domain/identity` alone; 19 packages beside it are of one context each.*
 * **Domain.** No I/O, clock or randomness. Third-party code is `golang.org/x/crypto` only, for hashes and one cipher, and no library type is in a signature. *`tokenmeta.Build` took a `context.Context` for its signing callback; the callback now holds it itself, and no package of the domain imports `context`.*
 * **Use cases and time.** There are three idioms: `ports.Clock`, a `Now func()` field, and `time.Now` called directly (47 uses in seven packages; D8). Leases do need the monotonic clock of the process, which a port can give as well. *Now one: `ports.Clock` is the date that goes on a record, `ports.Timers` the process's own clock for how long something lasts and for every wait, `ports.IDSource` the random ids. A clock is required, and none is assumed when it is missing. What stays outside is the deadline of a `context`, which the runtime measures on the same monotonic clock, and the `Sleep` function of `txconfirm`.*
 * **Composition root.** Adapters are constructed in `cmd/spo` only. The use cases are assembled in the CLI, from ports in `cli.Env` and functions in `cli.Deps`. ADR 0002 lets the driving adapter call use cases, and this is acceptable; the price is that `cli.Env` is a service locator of about 100 fields with `Has`, `Reason` and `Absent`.
@@ -201,7 +201,7 @@ Sideways:
 Splits made to avoid a cycle:
 
 * `domain/proofkey` exists because `custody` may not import `walletproof` and the reverse; it is a good split with a poor name.
-* `leaseport.Clock` repeats `ports.Clock` so that the lease does not import the package with the secret buffers. The cause is the size of `ports` (D5).
+* `leaseport.Clock` repeats `ports.Clock` so that the lease does not import the package with the secret buffers. The cause is that `ports` holds the secret buffers with the clock; that is so after step 9 too.
 * `app/peerlink` is given functions by the CLI (`LinkConfig`, `LinkOps`) since it may not see the tunnel.
 * `cli.LinkOps`, `PartyKit.SetScope` and `SetProof` are functions beside the `ports.PartyWriter` they should be methods of.
 
@@ -211,8 +211,8 @@ Added to `spo/internal/archtest`; each has a check that it bites, and all pass w
 
 | Test | Rule |
 | --- | --- |
-| `TestBoundedContexts` | Every package is of one context; imports between contexts of the inner layers go in the listed directions. Mail and Peer link may import of Collaboration only `domain/party` |
-| `TestTheSharedPortsDoNotGrow` | `internal/ports` imports no further domain package |
+| `TestBoundedContexts` | Every package is of one context; imports between contexts of the inner layers go in the listed directions. Mail and Peer link may import of Collaboration only what it publishes: `domain/party`, `ports/partyport` and `ports/envelopeport` |
+| `TestTheSharedPortsTakeTheKernelOnly` | `internal/ports` and `ports/chainport` take from the domain the shared kernel only |
 | `TestOnlyTheCompositionRootWiresAdapters` | Only `cmd/` imports driven adapters, but for the 12 edges listed |
 | `TestTheInnerLayersArePure` | Third-party imports of domain, ports and use cases are an exact list, and so no library type is in their signatures; no I/O, network, log or random package |
 | `TestHeldMailGoesThroughOnePlace` | The names that move an envelope through a holder, that make an outbox of items (`mail.RestoreOutbox`) and that name its record are used in the listed files only |
@@ -232,7 +232,7 @@ A counted list fails when it grows and only logs when it shrinks, so that a work
 | D2 | `app/session` imports `app/multisig` | 1 edge, now none | done |
 | D3 | `app/peerlink` imports `app/parties` | 1 edge, now none | done |
 | D4 | Store transactions in commands | 18, in 11 files; 11, in 7, after steps 2, 4 and 5; now none | done |
-| D5 | Domain packages in the shared `ports` | 14 | step 9 |
+| D5 | Domain packages in the shared `ports` | 14, now 1, of the shared kernel | done |
 | D6 | Registry and replay rules in `partystore` | none: `party.Registry` (no caller applies a rotation outside it) and `party.AcceptedIDs` | done |
 | D7 | Hosts with no setting | 2, now none | done |
 | D8 | Direct clock uses, one random source, one `context` in the domain | 47, 1, 1, now none | done |
@@ -311,7 +311,11 @@ In order. Each step is for one worker and leaves stored records and envelopes by
    * Settings `[koios] parameters_url` (with the value `provider` to read them from the provider itself) and `[ipfs] gateway`; the literal leaves the domain; `off` for `[handles]`; the DERP map's host is said when the link starts, as `announce.go` does for others. Risk: low.
    * Proof: config tests; a test that a light workspace with every setting given contacts only those hosts (`test/netguard`).
 
-**9. Divide `internal/ports` by context.** Packages: `ports`, then all by import path.
+**9. Divide `internal/ports` by context.** *Done in one step, by a program that moved each declaration and named it anew in every user, so nothing was left behind as an alias.*
+   * *What the one package had hidden came to light and was settled: a pool registration asks for the fingerprint of a name, not for the registry; whether a signer is a device is asked in `txport` (`IsHardware`), beside the capability; the text envelope (`keyfile.Envelope`), the key hash (`chain.KeyHash`) and the rule of what nobody signs raw (`cose.LooksLikeSignedStatementInput`) are of the shared kernel.*
+   * *The start-up helper no longer links `internal/ports`: of the ports it has `nodeport` alone. A store client may link no port but `leaseport` and `streamport`.*
+   * *`ports/labels` stays where it is: the sealed store and the signers, which are driven adapters, resolve names with it, and an adapter may not import a use case.*
+   * Packages: `ports`, then all by import path.
    * One context in each commit, `ports/partyport` and `ports/mailport` first, with aliases left behind until the last. `ports/labels` becomes an application service. Risk: low, but it conflicts with everyone; do it in a quiet week.
    * Proof: the compiler; lower `sharedPortsImport` each time.
 

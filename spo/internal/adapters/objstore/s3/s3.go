@@ -26,7 +26,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/adapters/objstore/s3client"
 	"github.com/mochipool/workbench/spo/internal/platform/stsweb"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
 )
 
 // ErrStaticCredentials is returned for credentials that do not expire or have
@@ -76,7 +76,7 @@ const (
 )
 
 // Store is a bucket (and key prefix) used as a sink. It implements
-// ports.ObjectWriter, ObjectReader, ObjectLister and SinkProbe.
+// objectport.ObjectWriter, ObjectReader, ObjectLister and SinkProbe.
 type Store struct {
 	c      *s3client.Client
 	prefix string
@@ -87,11 +87,11 @@ type Store struct {
 }
 
 var (
-	_ ports.ObjectWriter      = (*Store)(nil)
-	_ ports.ObjectReader      = (*Store)(nil)
-	_ ports.ObjectLister      = (*Store)(nil)
-	_ ports.ObjectRangeReader = (*Store)(nil)
-	_ ports.SinkProbe         = (*Store)(nil)
+	_ objectport.ObjectWriter      = (*Store)(nil)
+	_ objectport.ObjectReader      = (*Store)(nil)
+	_ objectport.ObjectLister      = (*Store)(nil)
+	_ objectport.ObjectRangeReader = (*Store)(nil)
+	_ objectport.SinkProbe         = (*Store)(nil)
 )
 
 type options struct {
@@ -219,7 +219,7 @@ func New(_ context.Context, bucket, prefix string, opts ...Option) (*Store, erro
 }
 
 // Client is the client the sink's requests go through, for the conditional
-// writes ports.ObjectWriter does not have. Prefix is the key prefix without its
+// writes objectport.ObjectWriter does not have. Prefix is the key prefix without its
 // trailing slash.
 func (s *Store) Client() *s3client.Client { return s.c }
 
@@ -271,7 +271,7 @@ func (s *Store) limit(n int64) time.Duration {
 }
 
 func (s *Store) key(name string) (string, error) {
-	if err := ports.ValidObjectName(name); err != nil {
+	if err := objectport.ValidObjectName(name); err != nil {
 		return "", err
 	}
 	return s.prefix + name, nil
@@ -386,9 +386,9 @@ func (s *Store) wrap(ctx context.Context, err error) error {
 	return err
 }
 
-// Put creates the object name with If-None-Match: *. See ports.ObjectWriter.
+// Put creates the object name with If-None-Match: *. See objectport.ObjectWriter.
 // On a 412 or 409 it compares the SHA-256 of the existing object with the
-// body: equal is success, different is ports.ErrObjectExists. A put that got no
+// body: equal is success, different is objectport.ErrObjectExists. A put that got no
 // answer on any attempt is an error (the object may or may not be there). A
 // body that is not an io.ReadSeeker is held in memory.
 func (s *Store) Put(ctx context.Context, name string, r io.Reader, size int64) error {
@@ -432,7 +432,7 @@ func (s *Store) Put(ctx context.Context, name string, r io.Reader, size int64) e
 }
 
 func (s *Store) sameAsExisting(ctx context.Context, name string, size int64, sum []byte) error {
-	rc, err := s.get(ports.WithExpectedSize(ctx, size), name, false, 0)
+	rc, err := s.get(objectport.WithExpectedSize(ctx, size), name, false, 0)
 	if err != nil {
 		return fmt.Errorf("the object exists but cannot be read back to compare: %w", err)
 	}
@@ -443,7 +443,7 @@ func (s *Store) sameAsExisting(ctx context.Context, name string, size int64, sum
 		return fmt.Errorf("the object exists but cannot be read back to compare: %w", err)
 	}
 	if n != size || !bytes.Equal(h.Sum(nil), sum) {
-		return ports.ErrObjectExists
+		return objectport.ErrObjectExists
 	}
 	return nil
 }
@@ -454,7 +454,7 @@ func (s *Store) Get(ctx context.Context, name string) (io.ReadCloser, error) {
 }
 
 // GetRange opens the object name from offset to its end (an HTTP Range
-// request). An offset at or beyond the end is ports.ErrRangeNotSatisfiable.
+// request). An offset at or beyond the end is objectport.ErrRangeNotSatisfiable.
 func (s *Store) GetRange(ctx context.Context, name string, offset int64) (io.ReadCloser, error) {
 	if offset < 0 {
 		return nil, errors.New("negative offset")
@@ -470,7 +470,7 @@ func (s *Store) get(ctx context.Context, name string, ranged bool, offset int64)
 	// the bound of this read: what the caller expects, else the cap. The deadline
 	// is armed from it before the request and never comes from the sink's claim.
 	bound := s.cap
-	if e, ok := ports.ExpectedSize(ctx); ok {
+	if e, ok := objectport.ExpectedSize(ctx); ok {
 		bound = e
 	}
 	bound = min(max(bound, 1), s3client.MaxStreamBytes)
@@ -485,9 +485,9 @@ func (s *Store) get(ctx context.Context, name string, ranged bool, offset int64)
 		var se *s3client.StatusError
 		switch {
 		case errors.Is(err, s3client.ErrNotFound):
-			return nil, ports.ErrObjectNotFound
+			return nil, objectport.ErrObjectNotFound
 		case ranged && errors.As(err, &se) && se.Status == http.StatusRequestedRangeNotSatisfiable:
-			return nil, ports.ErrRangeNotSatisfiable
+			return nil, objectport.ErrRangeNotSatisfiable
 		}
 		return nil, fmt.Errorf("get %s: %w", name, cerr)
 	}
@@ -518,9 +518,9 @@ func (s *Store) Has(ctx context.Context, name string) (bool, error) {
 
 // List returns the objects whose names start with prefix, in key order. The
 // names are what the bucket holds, whoever wrote them.
-func (s *Store) List(ctx context.Context, prefix string) ([]ports.ObjectInfo, error) {
+func (s *Store) List(ctx context.Context, prefix string) ([]objectport.ObjectInfo, error) {
 	if t := strings.TrimSuffix(prefix, "/"); t != "" {
-		if err := ports.ValidObjectName(t); err != nil {
+		if err := objectport.ValidObjectName(t); err != nil {
 			return nil, err
 		}
 	}
@@ -530,17 +530,17 @@ func (s *Store) List(ctx context.Context, prefix string) ([]ports.ObjectInfo, er
 	if err != nil {
 		return nil, fmt.Errorf("list %s: %w", prefix, s.wrap(ctx, err))
 	}
-	var out []ports.ObjectInfo
+	var out []objectport.ObjectInfo
 	for _, o := range objs {
-		out = append(out, ports.ObjectInfo{Name: strings.TrimPrefix(o.Key, s.prefix), Size: o.Size})
+		out = append(out, objectport.ObjectInfo{Name: strings.TrimPrefix(o.Key, s.prefix), Size: o.Size})
 	}
 	return out, nil
 }
 
 // Check reports what the bucket and the credentials are. Credentials that are
 // not short-lived are reported as such without any request to the bucket.
-func (s *Store) Check(ctx context.Context) (ports.SinkProperties, error) {
-	props := ports.SinkProperties{Kind: ports.SinkS3}
+func (s *Store) Check(ctx context.Context) (objectport.SinkProperties, error) {
+	props := objectport.SinkProperties{Kind: objectport.SinkS3}
 	ctx, cancel := context.WithTimeout(ctx, 4*s.stall)
 	defer cancel()
 	if err := s.c.CheckCredentials(ctx); err != nil {

@@ -14,6 +14,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // SendAssets sends native assets, with the lovelace they need, from a payment
@@ -22,30 +25,30 @@ import (
 // selection of assets and the layout of the two outputs.
 type SendAssets struct {
 	Store     ports.NamedStore
-	Signers   ports.SignerDirectory
-	Utxos     ports.UtxoReader
-	Params    ports.ProtocolParametersReader
-	Tip       ports.TipReader
-	Addresses ports.AddressInspector
-	Min       ports.MinOutputCalculator
-	Fees      ports.FeeEstimator
-	Bodies    ports.TxBodyBuilder
-	Assembler ports.TxAssembler
-	Confirmer ports.Confirmer
+	Signers   keyport.SignerDirectory
+	Utxos     chainport.UtxoReader
+	Params    chainport.ProtocolParametersReader
+	Tip       chainport.TipReader
+	Addresses chainport.AddressInspector
+	Min       txport.MinOutputCalculator
+	Fees      txport.FeeEstimator
+	Bodies    txport.TxBodyBuilder
+	Assembler txport.TxAssembler
+	Confirmer txport.Confirmer
 
 	// Exactly one of Submitter and Queue is set.
-	Submitter ports.TxSubmitter
-	Queue     ports.TxQueue
+	Submitter chainport.TxSubmitter
+	Queue     txport.TxQueue
 
 	NetworkID uint8
 	Approval  ApprovalPolicy
 	DefTTL    uint64
 	Selection txbuild.SelectionStrategy
-	Files     ports.MetadataFileReader
-	Encrypter ports.MessageEncrypter
+	Files     txport.MetadataFileReader
+	Encrypter txport.MessageEncrypter
 	// Canonicalizer brings the body to hardware form when the paying key is held
 	// by a hardware wallet; nil refuses a hardware plan.
-	Canonicalizer ports.HardwareCanonicalizer
+	Canonicalizer txport.HardwareCanonicalizer
 	// Handles resolves an ADA Handle destination; nil refuses handles.
 	Handles HandleResolver
 	// Collect opens a witness collection in place of the delivery (txflow.Pipeline).
@@ -232,9 +235,9 @@ func (uc SendAssets) Run(ctx context.Context, req SendAssetsRequest) (SendAssets
 	}
 	res, err := pipe.Execute(ctx, txflow.Input{Draft: draft, Params: params, TTL: ttl, Prepared: prep, Witnesses: txbuild.SendWitnesses,
 		HardwareChangeKeys: hardwareChangeKeys(ctx, uc.Store, src.name, payKey),
-		Summary: ports.TxSummary{Kind: "asset payment", Source: src.name, SourceAddr: src.addr, Destination: dst.name, DestAddr: dst.addr,
+		Summary: txport.TxSummary{Kind: "asset payment", Source: src.name, SourceAddr: src.addr, Destination: dst.name, DestAddr: dst.addr,
 			Amount: fmt.Sprintf("%d asset type(s)", len(plan.Send))},
-		Queued: ports.QueuedTx{Type: "Transaction", FromName: src.name, FromAddr: src.addr, ToName: dst.name, ToAddr: dst.addr,
+		Queued: txport.QueuedTx{Type: "Transaction", FromName: src.name, FromAddr: src.addr, ToName: dst.name, ToAddr: dst.addr,
 			Description: fmt.Sprintf("generated and signed utxo-token-transaction from '%s' to '%s'", src.name, dst.name)}})
 	if err != nil {
 		return SendAssetsResult{}, wrapPipeline(err)

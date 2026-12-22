@@ -24,6 +24,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/checkpoint"
 	"github.com/mochipool/workbench/spo/internal/domain/sshsig"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 )
 
 // Records keeps the one record. Load returns nil when there is none.
@@ -43,7 +44,7 @@ type Env struct {
 	Records Records
 	// DailyCredentials lists the credential ids of the daily slots.
 	DailyCredentials func(ctx context.Context) ([][]byte, error)
-	Signer           ports.SignatureFactor
+	Signer           factorport.SignatureFactor
 	// ProveRecovery presents the current recovery credential (the recovery key
 	// and, under hardware, the second authenticator) and checks it against the
 	// workspace; it is called only under standard and hardware, before any
@@ -106,7 +107,7 @@ func (s signer) Sign(ctx context.Context, namespace string, text []byte) ([]byte
 	return signWith(ctx, s.env.Signer, s.old, s.key.Device, s.key.PIN, s.key.Notify, namespace, text)
 }
 
-func signWith(ctx context.Context, src ports.SignatureFactor, rec checkpoint.KeyRecord, device string, pinFn func(context.Context) (*ports.Secret, error), notify func(string), namespace string, text []byte) ([]byte, error) {
+func signWith(ctx context.Context, src factorport.SignatureFactor, rec checkpoint.KeyRecord, device string, pinFn func(context.Context) (*ports.Secret, error), notify func(string), namespace string, text []byte) ([]byte, error) {
 	signed, err := sshsig.SignedData(namespace, sshsig.SHA512, text)
 	if err != nil {
 		return nil, err
@@ -123,7 +124,7 @@ func signWith(ctx context.Context, src ports.SignatureFactor, rec checkpoint.Key
 	if notify != nil {
 		notify("touch the existing checkpoint authenticator to authorise the change")
 	}
-	a, err := src.SignAssert(ctx, ports.SignRequest{Device: device, RPID: checkpoint.Application, CredentialID: rec.CredentialID, ClientDataHash: sshsig.ClientDataHash(signed), PIN: pin})
+	a, err := src.SignAssert(ctx, factorport.SignRequest{Device: device, RPID: checkpoint.Application, CredentialID: rec.CredentialID, ClientDataHash: sshsig.ClientDataHash(signed), PIN: pin})
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +187,7 @@ func Enrol(ctx context.Context, e Env, in EnrolInput) (rec checkpoint.KeyRecord,
 	// after the source resolved them (auto-pick, symbolic links), not as typed
 	if in.FactorSession {
 		sess, dev := in.SessionDevice, in.Device
-		if r, ok := e.Signer.(ports.DeviceResolver); ok {
+		if r, ok := e.Signer.(factorport.DeviceResolver); ok {
 			var err error
 			if sess, err = r.ResolveDevice(ctx, in.SessionDevice); err != nil {
 				return rec, false, err
@@ -225,7 +226,7 @@ func Enrol(ctx context.Context, e Env, in EnrolInput) (rec checkpoint.KeyRecord,
 	// (b) the probe: before a credential is made, ask the candidate token whether it
 	// holds any daily credential. Under standard there is none (a passphrase unlocks
 	// it), so only rule (a) applies there.
-	if pr, ok := e.Signer.(ports.CredentialProber); ok && in.DailyRPID != "" {
+	if pr, ok := e.Signer.(factorport.CredentialProber); ok && in.DailyRPID != "" {
 		dailyNow, derr := e.DailyCredentials(ctx)
 		if derr != nil {
 			return rec, false, derr
@@ -243,7 +244,7 @@ func Enrol(ctx context.Context, e Env, in EnrolInput) (rec checkpoint.KeyRecord,
 	if in.Notify != nil {
 		in.Notify("touch the authenticator to make the checkpoint credential")
 	}
-	en, err := e.Signer.EnrolSigner(ctx, ports.SignerEnrolRequest{Device: in.Device, RPID: checkpoint.Application, PIN: pin})
+	en, err := e.Signer.EnrolSigner(ctx, factorport.SignerEnrolRequest{Device: in.Device, RPID: checkpoint.Application, PIN: pin})
 	if err != nil {
 		return rec, false, err
 	}

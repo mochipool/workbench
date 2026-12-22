@@ -1,6 +1,8 @@
 package pool
 
 import (
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
+
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -50,7 +52,7 @@ func NewTransferFile(c Collection, slot, poolFile, ticker, dateCreated string, v
 	}
 	vk, err := parseODoc(vkeyEnvelope)
 	if err != nil {
-		return TransferFile{}, fmt.Errorf("%s.vkey: %w", slot, ErrBadEnvelope)
+		return TransferFile{}, fmt.Errorf("%s.vkey: %w", slot, keyfile.ErrBadEnvelope)
 	}
 	body, _ := parseODoc(TxEnvelope(c.Body.CBOR))
 	return TransferFile{ID: c.ID, DateCreated: dateCreated, TTL: c.TTL, Type: c.Type, MetadataFilesList: c.MetadataFiles,

@@ -15,6 +15,7 @@ import (
 	"golang.org/x/crypto/blake2b"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -71,7 +72,7 @@ func vkeyOf(t *testing.T, dir string, ref ports.NamedRef) []byte {
 		if err != nil {
 			return err
 		}
-		e, err := pool.ParseEnvelope(b)
+		e, err := keyfile.ParseEnvelope(b)
 		if err != nil {
 			return err
 		}

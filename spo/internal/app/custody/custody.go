@@ -10,6 +10,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/custodyport"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
 
 // Refusals of a store that cannot do what is asked.
@@ -221,7 +222,7 @@ type AddBackend struct {
 }
 
 // Run returns the id of the slot.
-func (uc AddBackend) Run(ctx context.Context, client ports.KeyWrapBackend) (id []byte, err error) {
+func (uc AddBackend) Run(ctx context.Context, client wrapport.KeyWrapBackend) (id []byte, err error) {
 	adm, ok := uc.Store.(custodyport.BackendSlotAdmin)
 	if !ok {
 		return nil, ErrNoBackendSlot

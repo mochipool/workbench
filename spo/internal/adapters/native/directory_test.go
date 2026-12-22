@@ -9,13 +9,14 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // fixedIndex is a key index of a fixed set of homes.
-type fixedIndex []ports.KeyHome
+type fixedIndex []keyport.KeyHome
 
-func (f fixedIndex) Homes(_ context.Context, id identity.Ref) ([]ports.KeyHome, error) {
-	var out []ports.KeyHome
+func (f fixedIndex) Homes(_ context.Context, id identity.Ref) ([]keyport.KeyHome, error) {
+	var out []keyport.KeyHome
 	for _, h := range f {
 		if h.Identity == id {
 			out = append(out, h)
@@ -51,7 +52,7 @@ func TestDirectoryPreferenceHardwareThenVaultThenRemote(t *testing.T) {
 	d := Signers{Vault: &stubVault{}, Keys: idx, Hardware: hw, Remotes: []Remote{remote}}
 	key := custody.KeyRef{Role: custody.RolePayment, Identity: id}
 	conn, err := d.Connected(key)
-	if err != nil || len(conn) != 3 || conn[0].Kind != ports.SignerDevice || conn[1].Kind != ports.SignerLocal || conn[2].Kind != ports.SignerCoSigner || !conn[2].Deferred {
+	if err != nil || len(conn) != 3 || conn[0].Kind != keyport.SignerDevice || conn[1].Kind != keyport.SignerLocal || conn[2].Kind != keyport.SignerCoSigner || !conn[2].Deferred {
 		t.Fatalf("%+v %v", conn, err)
 	}
 	// a signature: the hardware file wins (SPO-Pfiles-INV-002)
@@ -65,26 +66,26 @@ func TestDirectoryPreferenceHardwareThenVaultThenRemote(t *testing.T) {
 	// both files, no device connected: the hardware file still wins, so the plan
 	// refuses rather than falling back to the signing key
 	nodev := Signers{Vault: &stubVault{}, Keys: idx}
-	if _, err := nodev.SignerFor(key); !errors.Is(err, ports.ErrNoHardwareSigner) {
+	if _, err := nodev.SignerFor(key); !errors.Is(err, keyport.ErrNoHardwareSigner) {
 		t.Errorf("both files, no device: %v", err)
 	}
 	if _, err := nodev.SignerForOperation(key, custody.OpIssueOpCert); err != nil {
 		t.Errorf("an opcert with both files and no device is signed by the vault: %v", err)
 	}
 	// The hook: an operator preference puts the vault first.
-	d.Prefer = func(_ custody.KeyRef, c []ports.ConnectedSigner) []ports.ConnectedSigner {
-		return []ports.ConnectedSigner{c[1], c[0]}
+	d.Prefer = func(_ custody.KeyRef, c []keyport.ConnectedSigner) []keyport.ConnectedSigner {
+		return []keyport.ConnectedSigner{c[1], c[0]}
 	}
 	if s, err := d.SignerFor(key); err != nil || s.Profile().Name() == "device" {
 		t.Errorf("the preference hook: %v %v", s, err)
 	}
 	// Nobody holds another key.
-	if _, err := d.SignerFor(custody.KeyRef{Role: custody.RolePayment, Identity: keyID(t, 2)}); !errors.Is(err, ports.ErrNoSignerFor) {
+	if _, err := d.SignerFor(custody.KeyRef{Role: custody.RolePayment, Identity: keyID(t, 2)}); !errors.Is(err, keyport.ErrNoSignerFor) {
 		t.Errorf("an unheld key: %v", err)
 	}
 	// A device key with no device connected is the error users already see.
 	d2 := Signers{Vault: &stubVault{}, Keys: fixedIndex{{Role: custody.RolePayment, Identity: id, HasHardware: true}}}
-	if _, err := d2.SignerFor(key); !errors.Is(err, ports.ErrNoHardwareSigner) {
+	if _, err := d2.SignerFor(key); !errors.Is(err, keyport.ErrNoHardwareSigner) {
 		t.Errorf("no hardware signer: %v", err)
 	}
 }
@@ -104,10 +105,10 @@ func TestColdRoleIdentityIsNeverDemandedOverANetwork(t *testing.T) {
 	holds := func(r identity.Ref) bool { return r == id }
 	net := Signers{Keys: idx, Remotes: []Remote{{Party: []byte{1}, Holds: holds, Signer: namedSigner{"net"}, Network: true}}}
 	key := custody.KeyRef{Role: custody.RolePayment, Identity: id} // the demand names a payment role
-	if _, err := net.Connected(key); !errors.Is(err, ports.ErrColdOverNetwork) {
+	if _, err := net.Connected(key); !errors.Is(err, keyport.ErrColdOverNetwork) {
 		t.Fatalf("a cold-history identity over a network: %v", err)
 	}
-	if _, err := net.SignerFor(key); !errors.Is(err, ports.ErrColdOverNetwork) {
+	if _, err := net.SignerFor(key); !errors.Is(err, keyport.ErrColdOverNetwork) {
 		t.Errorf("SignerFor: %v", err)
 	}
 	file := Signers{Keys: idx, Remotes: []Remote{{Party: []byte{1}, Holds: holds, Signer: namedSigner{"file"}, Network: false}}}
@@ -122,7 +123,7 @@ func TestColdRoleIdentityIsNeverDemandedOverANetwork(t *testing.T) {
 		t.Errorf("a non-cold key over a network: %v %v", conn, err)
 	}
 	// The history is computed from the stored records by the transitional function.
-	h, ok, err := ports.RoleHistoryOf(context.Background(), idx, id)
+	h, ok, err := keyport.RoleHistoryOf(context.Background(), idx, id)
 	if err != nil || !ok || !h.HasColdRole() {
 		t.Errorf("role history %v %v %v", h, ok, err)
 	}
@@ -134,7 +135,7 @@ func (*stubVault) Open(context.Context, ports.Ref) (*secret.Buffer, error) {
 	return nil, errors.New("stub")
 }
 
-// RoleHistory implements ports.KeyIndex: the roles of the homes the index holds
+// RoleHistory implements keyport.KeyIndex: the roles of the homes the index holds
 // for the identity, as a stored history would list them.
 func (f fixedIndex) RoleHistory(_ context.Context, id identity.Ref) (custody.RoleHistory, bool, error) {
 	var h custody.RoleHistory

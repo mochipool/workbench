@@ -11,7 +11,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/httpfetch"
 	"github.com/mochipool/workbench/spo/internal/platform/endpoint"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // announcing prints the host a fetch is about to contact, once per host per
@@ -19,7 +19,7 @@ import (
 // metadata go to the URL a chain record names, in every mode that has them,
 // online mode included: that host is not one the operator configured.
 type announcing struct {
-	inner ports.MetadataFetcher
+	inner chainport.MetadataFetcher
 	w     io.Writer
 	what  string
 	// gateway is the host of the IPFS gateway, which the configuration names

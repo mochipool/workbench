@@ -17,6 +17,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof/walletprooftest"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -61,7 +62,7 @@ func (s *scene) asks() (walletproof.Challenge, multisig.ProofRequest) {
 func (s *scene) gives(a party.ProofAnswer) multisig.Handled {
 	s.t.Helper()
 	env := s.sealFrom(s.B, s.C, a, s.clock.Now(), s.clock.Now().Add(time.Hour))
-	h, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, ports.ViaNetwork))
+	h, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, envelopeport.ViaNetwork))
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -169,7 +170,7 @@ func TestProofCannotBeReplayed(t *testing.T) {
 	stolen := keyProof(c, 1)
 	stolen.Nonce = x.Nonce
 	env := s.sealFrom(s.X, s.C, stolen, s.clock.Now(), s.clock.Now().Add(time.Hour))
-	h, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, ports.ViaNetwork))
+	h, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, envelopeport.ViaNetwork))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +225,7 @@ func TestProofNeedsItsKeyCheck(t *testing.T) {
 	env := s.sealFrom(s.B, s.C, keyProof(c, 1), s.clock.Now(), s.clock.Now().Add(time.Hour))
 	co := s.C.Coordinator()
 	co.Proofs = multisig.ProofKit{}
-	h, err := co.Handle(ctx, partyrig.Received(env, ports.ViaFile))
+	h, err := co.Handle(ctx, partyrig.Received(env, envelopeport.ViaFile))
 	if err != nil {
 		t.Fatal(err)
 	}

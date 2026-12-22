@@ -114,7 +114,7 @@ type Draft struct {
 	// RequiredSigners are the key hashes listed in the body's required
 	// signers (key 14); see BodySpec.RequiredSigners. The workflow counts
 	// their witnesses itself.
-	RequiredSigners []KeyHash
+	RequiredSigners []chain.KeyHash
 	// Plutus is the script witness, redeemers and collateral of a transaction
 	// that carries a Plutus script (see PlutusAttachment); nil for none.
 	Plutus *PlutusAttachment

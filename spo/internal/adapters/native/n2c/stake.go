@@ -13,14 +13,14 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 var (
-	_ ports.RewardAccountReader = (*Client)(nil)
-	_ ports.PoolStateReader     = (*Client)(nil)
-	_ ports.DRepStateReader     = (*Client)(nil)
-	_ ports.OpCertCounterReader = (*Client)(nil)
+	_ chainport.RewardAccountReader = (*Client)(nil)
+	_ chainport.PoolStateReader     = (*Client)(nil)
+	_ chainport.DRepStateReader     = (*Client)(nil)
+	_ chainport.OpCertCounterReader = (*Client)(nil)
 )
 
 // stakeCredential reads a stake address into the node's credential form and

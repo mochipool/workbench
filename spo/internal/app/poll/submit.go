@@ -10,7 +10,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/wallet"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -107,7 +107,7 @@ func (uc SubmitPollAnswer) Run(ctx context.Context, req SubmitRequest) (SubmitRe
 	// SPO-13b-IN-001, SPO-13b-IN-002: the cold key. The paying key's files are
 	// checked by the payment use case. A key held on a hardware wallet is
 	// refused; the verification key gives the hash the body lists.
-	var coldHash txbuild.KeyHash
+	var coldHash chain.KeyHash
 	var coldKey custody.KeyRef
 	var poolID chain.PoolID
 	if err := uc.Send.Store.View(ctx, func(r ports.NamedReader) error {
@@ -158,7 +158,7 @@ func (uc SubmitPollAnswer) Run(ctx context.Context, req SubmitRequest) (SubmitRe
 }
 
 func parseVKey(envelope []byte) ([]byte, error) {
-	env, err := pool.ParseEnvelope(envelope)
+	env, err := keyfile.ParseEnvelope(envelope)
 	if err != nil {
 		return nil, err
 	}

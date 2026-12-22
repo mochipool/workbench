@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 )
 
 // Handled is what one incoming envelope did. A refusal is a normal outcome,
@@ -57,7 +57,7 @@ func (h Handled) Outward() []byte { return nil }
 
 // Handler takes one incoming envelope. Coordinator.Handle and Signer.Handle
 // are Handlers.
-type Handler func(ctx context.Context, rcv ports.Received) (Handled, error)
+type Handler func(ctx context.Context, rcv envelopeport.Received) (Handled, error)
 
 // Pump moves envelopes between the store-backed outbox and a transport until
 // idle: it flushes the outbox, waits up to Idle for an incoming envelope,
@@ -67,8 +67,8 @@ type Handler func(ctx context.Context, rcv ports.Received) (Handled, error)
 // (SPO-Xparty-INV-006).
 type Pump struct {
 	Outbox  Outbox
-	Send    ports.Transport
-	Receive ports.EnvelopeReceiver
+	Send    envelopeport.Transport
+	Receive envelopeport.EnvelopeReceiver
 	Handle  Handler
 	Idle    time.Duration
 	// Handled is called with each result, for tests and logs; may be nil.
@@ -79,7 +79,7 @@ type Pump struct {
 // connection at the start of a run: what was sent and not settled is sent
 // again.
 func (p Pump) Run(ctx context.Context) error {
-	if p.Send.Kind() == ports.ViaNetwork {
+	if p.Send.Kind() == envelopeport.ViaNetwork {
 		if err := p.Outbox.Rearm(ctx); err != nil {
 			return err
 		}
@@ -121,11 +121,11 @@ func (p Pump) receiveOne(ctx context.Context) (bool, error) {
 	// (the file bag marks the file read). A receiver that can bound the
 	// acknowledgement by a context gets the run's own (SPO-Xpeerlink-OUT-047).
 	switch a := p.Receive.(type) {
-	case ports.EnvelopeContextAcker:
+	case envelopeport.EnvelopeContextAcker:
 		if err := a.AckContext(ctx); err != nil {
 			return true, err
 		}
-	case ports.EnvelopeAcker:
+	case envelopeport.EnvelopeAcker:
 		if err := a.Ack(); err != nil {
 			return true, err
 		}

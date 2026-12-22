@@ -19,10 +19,12 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/poolops"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -221,9 +223,9 @@ func TestOpCertMatchesCardanoCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	signer := native.VaultSigner{Vault: store.Anchor()}
-	cold, _ := pool.ParseEnvelope([]byte(readFile(t, dir, "mypool.node.vkey")))
+	cold, _ := keyfile.ParseEnvelope([]byte(readFile(t, dir, "mypool.node.vkey")))
 	coldRaw, _ := cold.Key32()
-	kesEnv, _ := pool.ParseEnvelope([]byte(readFile(t, dir, "kes.vkey")))
+	kesEnv, _ := keyfile.ParseEnvelope([]byte(readFile(t, dir, "kes.vkey")))
 	kesRaw, _ := kesEnv.Key32()
 	key := coldKeyRef(t, store, "mypool")
 
@@ -237,8 +239,8 @@ func TestOpCertMatchesCardanoCLI(t *testing.T) {
 			var vk [32]byte
 			copy(vk[:], coldRaw)
 			ours := pool.IssueCounter{Next: counter, ColdVKey: vk}.Envelope()
-			ce, _ := pool.ParseEnvelope([]byte(created))
-			oe, _ := pool.ParseEnvelope(ours)
+			ce, _ := keyfile.ParseEnvelope([]byte(created))
+			oe, _ := keyfile.ParseEnvelope(ours)
 			if ce.Type != oe.Type || ce.CborHex != oe.CborHex || ce.Description != "" {
 				t.Fatalf("new-counter %d differs:\n  cardano-cli: %+v\n  port:        %+v", counter, ce, oe)
 			}
@@ -247,7 +249,7 @@ func TestOpCertMatchesCardanoCLI(t *testing.T) {
 				"--cold-signing-key-file", p("mypool.node.skey"), "--operational-certificate-issue-counter-file", p(name+".counter"),
 				"--kes-period", fmt.Sprint(period), "--out-file", p(name+".opcert"))
 
-			got, err := signer.IssueOpCert(ctx, key, ports.OpCertRequest{KesVKey: kesRaw, Counter: counter, KesPeriod: period})
+			got, err := signer.IssueOpCert(ctx, key, signatureport.OpCertRequest{KesVKey: kesRaw, Counter: counter, KesPeriod: period})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -262,7 +264,7 @@ func TestOpCertMatchesCardanoCLI(t *testing.T) {
 	}
 
 	// cardano-cli parses the native certificate.
-	out, err := signer.IssueOpCert(ctx, key, ports.OpCertRequest{KesVKey: kesRaw, Counter: 7, KesPeriod: 988})
+	out, err := signer.IssueOpCert(ctx, key, signatureport.OpCertRequest{KesVKey: kesRaw, Counter: 7, KesPeriod: 988})
 	if err != nil {
 		t.Fatal(err)
 	}

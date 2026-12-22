@@ -30,7 +30,7 @@ type Member struct {
 }
 
 // Hash is the key hash in the script.
-func (m Member) Hash() txbuild.KeyHash { return txbuild.HashKey(m.Key[:]) }
+func (m Member) Hash() chain.KeyHash { return txbuild.HashKey(m.Key[:]) }
 
 // Wallet is Required of Members.
 type Wallet struct {

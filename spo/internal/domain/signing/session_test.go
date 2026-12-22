@@ -22,7 +22,7 @@ func newSigner() signer {
 	return signer{p}
 }
 
-func (s signer) hash() txbuild.KeyHash { return txbuild.HashKey(s.priv.Public().(ed25519.PublicKey)) }
+func (s signer) hash() chain.KeyHash { return txbuild.HashKey(s.priv.Public().(ed25519.PublicKey)) }
 
 func (s signer) witness(body txbuild.TxBody) txbuild.Witness {
 	var w txbuild.Witness

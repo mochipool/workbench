@@ -11,14 +11,14 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
 
 // rewriteBackendRef replaces the backend reference a slot stores, and its
 // factor id, as whoever can write the workspace file or a backup can: the slot
 // row is not authenticated until the slot opens.
-func rewriteBackendRef(t *testing.T, path string, slotID []byte, ref ports.BackendRef) {
+func rewriteBackendRef(t *testing.T, path string, slotID []byte, ref wrapport.BackendRef) {
 	t.Helper()
 	p := pw()
 	defer p.Destroy()
@@ -61,13 +61,13 @@ func rewriteBackendRef(t *testing.T, path string, slotID []byte, ref ports.Backe
 // claimInputs counts what an open asks for: the resolver (which loads the
 // credential and then calls the backend) and the composite's passphrase.
 type claimInputs struct {
-	kb                ports.KeyWrapBackend
+	kb                wrapport.KeyWrapBackend
 	resolved, prompts int
 }
 
 func (c *claimInputs) inputs() FactorInputs {
 	return FactorInputs{
-		Backend: func(context.Context, ports.BackendRef) (ports.KeyWrapBackend, error) {
+		Backend: func(context.Context, wrapport.BackendRef) (wrapport.KeyWrapBackend, error) {
 			c.resolved++
 			return c.kb, nil
 		},
@@ -97,7 +97,7 @@ func TestAnEditedBackendAddressIsRefusedBeforeAnyCredentialOrPrompt(t *testing.T
 	c := &claimInputs{kb: porttest.NewFakeKeyWrap(evil)}
 	check := func(what string, err error) {
 		t.Helper()
-		if !errors.Is(err, ports.ErrBackendMismatch) || !errors.Is(err, ErrBackendFactor) {
+		if !errors.Is(err, wrapport.ErrBackendMismatch) || !errors.Is(err, ErrBackendFactor) {
 			t.Errorf("%s: %v", what, err)
 		}
 		if err != nil && (!strings.Contains(err.Error(), evil.Address) || !strings.Contains(err.Error(), testBackendRef.Address) || !strings.Contains(err.Error(), "altered")) {
@@ -122,21 +122,21 @@ func TestAnEditedBackendAddressIsRefusedBeforeAnyCredentialOrPrompt(t *testing.T
 	in = c.inputs()
 	in.BackendCheck = nil
 	_, err = OpenWithFactors(path, in, OpenOptions{})
-	if !errors.Is(err, ports.ErrBackendMismatch) || c.resolved != 0 || c.prompts != 0 {
+	if !errors.Is(err, wrapport.ErrBackendMismatch) || c.resolved != 0 || c.prompts != 0 {
 		t.Errorf("no local check: %v (resolver %d, passphrase %d)", err, c.resolved, c.prompts)
 	}
 	// each field of the reference is compared: kind, namespace and key too
-	for name, edit := range map[string]func(*ports.BackendRef){
-		"namespace": func(r *ports.BackendRef) { r.Namespace = "other" },
-		"key":       func(r *ports.BackendRef) { r.Key = "transit/other" },
-		"kind":      func(r *ports.BackendRef) { r.Kind = ports.BackendAWSKMS; r.Namespace = "" },
+	for name, edit := range map[string]func(*wrapport.BackendRef){
+		"namespace": func(r *wrapport.BackendRef) { r.Namespace = "other" },
+		"key":       func(r *wrapport.BackendRef) { r.Key = "transit/other" },
+		"kind":      func(r *wrapport.BackendRef) { r.Kind = wrapport.BackendAWSKMS; r.Namespace = "" },
 	} {
 		path2, _, id2 := standardWithBackend(t)
 		r := testBackendRef
 		edit(&r)
 		rewriteBackendRef(t, path2, id2, r)
 		_, err := OpenWithFactors(path2, c.inputs(), OpenOptions{})
-		if !errors.Is(err, ports.ErrBackendMismatch) || c.resolved != 0 || c.prompts != 0 {
+		if !errors.Is(err, wrapport.ErrBackendMismatch) || c.resolved != 0 || c.prompts != 0 {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -177,7 +177,7 @@ func TestCheckBackendSlotRefusesWithoutAnyCall(t *testing.T) {
 	if err := h.CheckBackendSlot(ctx, testBackendRef, []seal.FactorKind{seal.FactorFIDO2}); err != nil {
 		t.Errorf("hardware, backend and a new FIDO2 credential: %v", err)
 	}
-	if err := h.CheckBackendSlot(ctx, ports.BackendRef{Kind: "gcp"}, []seal.FactorKind{seal.FactorFIDO2}); err == nil {
+	if err := h.CheckBackendSlot(ctx, wrapport.BackendRef{Kind: "gcp"}, []seal.FactorKind{seal.FactorFIDO2}); err == nil {
 		t.Error("an invalid reference")
 	}
 	if count() != calls {
@@ -210,7 +210,7 @@ func TestBackendEnrolmentRefusesABackendThatIgnoresTheContext(t *testing.T) {
 	kb.IgnoreContext = true
 	before, _ := s.currentTable(ctx)
 	_, err := s.AddBackendSlot(ctx, kb, []FactorPlan{passFactor(t, compositePass)})
-	if !errors.Is(err, ErrBackendFactor) || !errors.Is(err, ports.ErrBackendConfig) || !strings.Contains(err.Error(), "associated data") {
+	if !errors.Is(err, ErrBackendFactor) || !errors.Is(err, wrapport.ErrBackendConfig) || !strings.Contains(err.Error(), "associated data") {
 		t.Errorf("a backend that ignores its context: %v", err)
 	}
 	after, _ := s.currentTable(ctx)

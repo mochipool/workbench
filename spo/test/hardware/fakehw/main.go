@@ -55,6 +55,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/cose"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 )
@@ -319,7 +320,7 @@ func issueOpCert(f flags) {
 		os.Exit(1)
 	}
 	kesRaw, _ := os.ReadFile(f.one("--kes-verification-key-file"))
-	env, err := pool.ParseEnvelope(kesRaw)
+	env, err := keyfile.ParseEnvelope(kesRaw)
 	var kes []byte
 	if err == nil {
 		kes, err = env.Key32()
@@ -358,7 +359,7 @@ func issueOpCert(f flags) {
 	b = append(b, sig...)
 	b = append(b, 0x58, 0x20)
 	b = append(b, pub...)
-	os.WriteFile(f.one("--out-file"), pool.MarshalEnvelope(pool.Envelope{Type: pool.TypeOpCert, Description: "", CborHex: hex.EncodeToString(b)}), 0o600)
+	os.WriteFile(f.one("--out-file"), keyfile.MarshalEnvelope(keyfile.Envelope{Type: pool.TypeOpCert, Description: "", CborHex: hex.EncodeToString(b)}), 0o600)
 	// The tool advances the counter file, as the real one does.
 	var vk [32]byte
 	copy(vk[:], pub)

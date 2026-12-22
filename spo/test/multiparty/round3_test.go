@@ -12,7 +12,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 )
 
 // Third review: what a key witness can satisfy that the signer is never shown.
@@ -35,12 +36,12 @@ func TestR3InputAtAScriptAddressIsRefusedForEveryRole(t *testing.T) {
 	cases := []struct {
 		name    string
 		role    custody.Role
-		hash    func(f *fixture) txbuild.KeyHash
+		hash    func(f *fixture) chain.KeyHash
 		withOwn bool
 	}{
-		{"payment key, own input beside the script input", custody.RolePayment, func(f *fixture) txbuild.KeyHash { return f.payHash }, true},
-		{"payment key, only a script input", custody.RolePayment, func(f *fixture) txbuild.KeyHash { return f.payHash }, false},
-		{"stake key with a resolver", custody.RoleStake, func(f *fixture) txbuild.KeyHash { return f.bobHash }, false},
+		{"payment key, own input beside the script input", custody.RolePayment, func(f *fixture) chain.KeyHash { return f.payHash }, true},
+		{"payment key, only a script input", custody.RolePayment, func(f *fixture) chain.KeyHash { return f.payHash }, false},
+		{"stake key with a resolver", custody.RoleStake, func(f *fixture) chain.KeyHash { return f.bobHash }, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -61,7 +62,7 @@ func TestR3InputAtAScriptAddressIsRefusedForEveryRole(t *testing.T) {
 				spec.Outputs[0].Lovelace = 97_800_000
 			}
 			req := f.request(f.builtBody(spec), tc.role, tc.hash(f))
-			f.silentRefusal(f.send(f.signer(), req, ports.ViaFile), party.RefuseScriptInput, req.TxBody)
+			f.silentRefusal(f.send(f.signer(), req, envelopeport.ViaFile), party.RefuseScriptInput, req.TxBody)
 		})
 	}
 }
@@ -79,7 +80,7 @@ func TestR3ReviewWithoutAResolverStatesTheNativeScriptRisk(t *testing.T) {
 	body := f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{{TxID: chain.TxID{0xaa}, Lovelace: 10_000_000}},
 		Outputs: []txbuild.Output{{Address: f.testnetAddr(other28), Lovelace: 7_800_000}}, Certificates: []stake.Certificate{cert}})
 	f.B.Resolver = nil
-	f.accepted(f.send(f.signer(), f.request(body, custody.RoleStake, f.bobHash), ports.ViaFile))
+	f.accepted(f.send(f.signer(), f.request(body, custody.RoleStake, f.bobHash), envelopeport.ViaFile))
 	fl := f.review().Flow
 	if fl.Checked || !strings.Contains(fl.NotChecked, "native script") || !strings.Contains(fl.NotChecked, "inputs not checked") {
 		t.Fatalf("the review does not say it plainly: %q", fl.NotChecked)
@@ -107,7 +108,7 @@ func TestR3ScriptCredentialsInTheBodyAreRefused(t *testing.T) {
 			body := rawBody(1500, 1, [][]byte{f.plainOut(f.testnetAddr(other28), 9_800_000)}, extra(f))
 			f.B.Resolver = nil // the refusal does not depend on resolving inputs
 			req := f.requestRaw(body, nil, custody.RoleStake, f.bobHash)
-			f.silentRefusal(f.send(f.signer(), req, ports.ViaFile), party.RefuseScriptInput, body)
+			f.silentRefusal(f.send(f.signer(), req, envelopeport.ViaFile), party.RefuseScriptInput, body)
 		})
 	}
 }
@@ -132,7 +133,7 @@ func TestR3MintAndScriptCompanionsAreRefusedForEveryRole(t *testing.T) {
 				f := newFixture(t, scoped(true, true, custody.RolePayment, custody.RoleStake, custody.RolePolicy))
 				body := rawBody(1500, 1, [][]byte{f.plainOut(f.testnetAddr(other28), 9_800_000)}, extra)
 				req := f.requestRaw(body, nil, role, f.bobHash)
-				f.sentRefusal(f.send(f.signer(), req, ports.ViaFile), party.RefuseUndisplayable, body)
+				f.sentRefusal(f.send(f.signer(), req, envelopeport.ViaFile), party.RefuseUndisplayable, body)
 			})
 		}
 	}
@@ -150,7 +151,7 @@ func TestR3ProviderErrorTextDoesNotMakeTheReviewStale(t *testing.T) {
 	body := f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{{TxID: chain.TxID{0xaa}, Lovelace: 10_000_000}},
 		Outputs: []txbuild.Output{{Address: f.testnetAddr(other28), Lovelace: 7_800_000}}, Certificates: []stake.Certificate{cert}})
 	f.B.Resolver = &utxoSet{fail: errors.New("dial tcp 10.0.0.1: i/o timeout after 3.002s")}
-	f.accepted(f.send(f.signer(), f.request(body, custody.RoleStake, f.bobHash), ports.ViaFile))
+	f.accepted(f.send(f.signer(), f.request(body, custody.RoleStake, f.bobHash), envelopeport.ViaFile))
 	rv := f.review()
 	if rv.Flow.NotCheckedDetail == "" || strings.Contains(rv.Flow.NotChecked, "10.0.0.1") {
 		t.Fatalf("the error text is for display only: %+v", rv.Flow)
@@ -173,7 +174,7 @@ func TestR3UncheckedReviewShowsOwnRewardsLeaving(t *testing.T) {
 	rewardRaw := f.addrBytes(chain.Address(f.rewards))
 	body := rawBody(1500, 1, [][]byte{f.plainOut(f.testnetAddr(other28), 19_800_000)}, cat(cb(0, 5), cb(5, 1), cbBytes(rewardRaw), cb(0, 20_000_000)))
 	f.B.Resolver = nil
-	f.accepted(f.send(f.signer(), f.requestRaw(body, nil, custody.RoleStake, f.bobHash), ports.ViaFile))
+	f.accepted(f.send(f.signer(), f.requestRaw(body, nil, custody.RoleStake, f.bobHash), envelopeport.ViaFile))
 	fl := f.review().Flow
 	if fl.Checked || !fl.NetExcludesInputs || fl.NetLovelace != 20_000_000 || fl.WithdrawalsOwn != 20_000_000 || fl.ToOthersLovelace != 19_800_000 {
 		t.Fatalf("the withdrawal is not shown as leaving: %+v", fl)
@@ -189,7 +190,7 @@ func TestR3OwnResolverIsMadeOnlyByItsConstructors(t *testing.T) {
 		t.Fatal("the zero resolver is set")
 	}
 	u := &utxoSet{}
-	var _ ports.UtxoResolver = u
+	var _ chainport.UtxoResolver = u
 	if !multisig.OwnProvider(u).IsSet() || !multisig.OwnSnapshot(u).IsSet() {
 		t.Fatal("constructors make a set resolver")
 	}

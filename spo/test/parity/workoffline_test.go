@@ -23,6 +23,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/airgap"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -665,7 +666,7 @@ func koiosForExecute(k *koiosServer, addr string, utxos func() []fxUtxo, log *su
 
 type fakeConfirm struct{ answer bool }
 
-func (f fakeConfirm) ConfirmExecute(context.Context, ports.ExecuteSummary) (bool, error) {
+func (f fakeConfirm) ConfirmExecute(context.Context, transferport.ExecuteSummary) (bool, error) {
 	return f.answer, nil
 }
 

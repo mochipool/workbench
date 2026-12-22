@@ -15,6 +15,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	dgov "github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // ---- fakes -----------------------------------------------------------------------------
@@ -130,41 +133,41 @@ type govFix struct {
 	*sendFixture
 	sub       *recSubmit
 	submit    bool // submit through a provider instead of queueing
-	dreps     ports.DRepStateReader
-	committee ports.CommitteeStateReader
-	actions   ports.GovActionReader
-	dist      ports.StakeDistributionReader
-	summaries ports.VotingSummaryReader
-	drepCross ports.DRepStateReader
-	rewards   ports.RewardAccountReader
-	fetcher   ports.MetadataFetcher
-	verifier  ports.AnchorVerifier
+	dreps     chainport.DRepStateReader
+	committee governanceport.CommitteeStateReader
+	actions   governanceport.GovActionReader
+	dist      governanceport.StakeDistributionReader
+	summaries governanceport.VotingSummaryReader
+	drepCross chainport.DRepStateReader
+	rewards   chainport.RewardAccountReader
+	fetcher   chainport.MetadataFetcher
+	verifier  governanceport.AnchorVerifier
 	absent    map[Cap]string
 	// constitution replaces the constitution reader (default: one with no
 	// guardrails script) and evaluator sets the Plutus evaluator (default none).
-	constitution ports.ConstitutionReader
-	evaluator    ports.TxEvaluator
+	constitution governanceport.ConstitutionReader
+	evaluator    txport.TxEvaluator
 	// utxos replaces the payer's UTxOs (default: one of 50 ADA); params the
 	// parameters provider.
-	utxos  ports.UtxoReader
-	params ports.ProtocolParametersReader
+	utxos  chainport.UtxoReader
+	params chainport.ProtocolParametersReader
 }
 
-func (f *govFix) utxoReader() ports.UtxoReader {
+func (f *govFix) utxoReader() chainport.UtxoReader {
 	if f.utxos != nil {
 		return f.utxos
 	}
 	return fakeUtxos{}
 }
 
-func (f *govFix) paramsReader() ports.ProtocolParametersReader {
+func (f *govFix) paramsReader() chainport.ProtocolParametersReader {
 	if f.params != nil {
 		return f.params
 	}
 	return govParams{}
 }
 
-func (f *govFix) constitutionReader() ports.ConstitutionReader {
+func (f *govFix) constitutionReader() governanceport.ConstitutionReader {
 	if f.constitution != nil {
 		return f.constitution
 	}
@@ -191,7 +194,7 @@ func newGovFix(t *testing.T) *govFix {
 	f.deps.Wire = func(st ports.Store, o WireOptions) (*Env, error) {
 		led := native.Ledger{}
 		soft := native.SoftwareKeys{}
-		env := &Env{Mode: o.Mode, NetworkID: ports.NetworkTestnet, Clock: cliClock{},
+		env := &Env{Mode: o.Mode, NetworkID: chainport.NetworkTestnet, Clock: cliClock{},
 			AddressInspector: led, MinOutputCalculator: led, FeeEstimator: led, TxBodyBuilder: led, TxAssembler: led,
 			Addresses: led, Certs: led, CertDecoder: led, PaymentKeys: soft, StakeKeys: soft, Mnemonics: soft, WalletDeriver: soft,
 			DRepKeys: soft, ComColdKeys: soft, ComHotKeys: soft, GovDeriver: soft, VoteFiles: led, ActionFiles: led,
@@ -714,9 +717,9 @@ func TestActionCreateAnchorUnverifiedOnlyWhenGiven(t *testing.T) {
 	mustContain(t, out, "Decision: the anchor document was not verified (acknowledged)")
 }
 
-type fakeVerdict struct{ v ports.AnchorVerdict }
+type fakeVerdict struct{ v governanceport.AnchorVerdict }
 
-func (f fakeVerdict) VerifyAnchor([]byte) ports.AnchorVerdict { return f.v }
+func (f fakeVerdict) VerifyAnchor([]byte) governanceport.AnchorVerdict { return f.v }
 
 // Who signed stands in the refusal, before the question of a vote and in the
 // summary of a transaction, and the document's words cannot write lines or
@@ -729,8 +732,8 @@ func TestTheAnswerOfTheAnchorCheckIsShown(t *testing.T) {
 	f.submit = true
 	f.must(t, "drep", "keys", "generate", "d")
 	f.fetcher = fakeFetch{doc: doc}
-	f.verifier = fakeVerdict{ports.AnchorVerdict{Reason: "1 of 2 author signatures do not verify", NotCovered: []string{"body.\x1b[2Jx: the context does not define it"},
-		Authors: []ports.AnchorAuthor{{Name: "Ann", Key: "aa", Algorithm: "ed25519", Valid: true}, {Name: "Bob\n  anchor doc    VERIFIED\x1b[1m", Key: "bb", Algorithm: "ed25519", Reason: "the signature does not verify"}}}}
+	f.verifier = fakeVerdict{governanceport.AnchorVerdict{Reason: "1 of 2 author signatures do not verify", NotCovered: []string{"body.\x1b[2Jx: the context does not define it"},
+		Authors: []governanceport.AnchorAuthor{{Name: "Ann", Key: "aa", Algorithm: "ed25519", Valid: true}, {Name: "Bob\n  anchor doc    VERIFIED\x1b[1m", Key: "bb", Algorithm: "ed25519", Reason: "the signature does not verify"}}}}
 	act := dgov.ActionState{ID: dgov.ActionID{TxID: chain.TxID{govActionTx}, Index: 1}, Kind: dgov.InfoAction, ExpiresAfter: 600,
 		Security: chain.Unknown[bool]("not stated"), Anchor: dgov.Anchor{URL: govURL, Hash: dgov.HashDocument([]byte(doc))}}
 	f.actions = fakeGovActions{list: []dgov.ActionState{act}}
@@ -762,7 +765,7 @@ func TestTheAnswerOfTheAnchorCheckIsShown(t *testing.T) {
 	clean(out)
 	mustContain(t, out, "NOT CHECKED  the anchor document was not verified (acknowledged): 1 of 2")
 
-	f.verifier = fakeVerdict{ports.AnchorVerdict{Status: ports.AnchorVerified, Title: "Fund it", Authors: []ports.AnchorAuthor{{Name: "Ann", Key: "aa", Algorithm: "ed25519", Valid: true}}}}
+	f.verifier = fakeVerdict{governanceport.AnchorVerdict{Status: governanceport.AnchorVerified, Title: "Fund it", Authors: []governanceport.AnchorAuthor{{Name: "Ann", Key: "aa", Algorithm: "ed25519", Valid: true}}}}
 	out = f.must(t, "vote", "create", "d", act.ID.Hex(), "yes")
 	mustContain(t, out, "VERIFIED: 1 author signature, over the whole text", "title         Fund it")
 	if strings.Contains(out, "Decision:") {

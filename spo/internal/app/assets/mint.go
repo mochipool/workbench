@@ -15,11 +15,15 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Refusals of mint and burn.
@@ -49,30 +53,30 @@ var errPolicyKey = errors.New("no signing key of the policy")
 // asset record. Exactly one of Submitter and Queue is set.
 type Base struct {
 	Store     ports.NamedStore
-	Signers   ports.SignerDirectory
-	Utxos     ports.UtxoReader
-	Params    ports.ProtocolParametersReader
-	Tip       ports.TipReader
-	Addresses ports.AddressInspector
-	Policies  ports.PolicyIDCalculator
-	Min       ports.MinOutputCalculator
-	Fees      ports.FeeEstimator
-	Bodies    ports.TxBodyBuilder
-	Assembler ports.TxAssembler
-	Confirmer ports.Confirmer
-	Submitter ports.TxSubmitter
-	Queue     ports.TxQueue
+	Signers   keyport.SignerDirectory
+	Utxos     chainport.UtxoReader
+	Params    chainport.ProtocolParametersReader
+	Tip       chainport.TipReader
+	Addresses chainport.AddressInspector
+	Policies  assetport.PolicyIDCalculator
+	Min       txport.MinOutputCalculator
+	Fees      txport.FeeEstimator
+	Bodies    txport.TxBodyBuilder
+	Assembler txport.TxAssembler
+	Confirmer txport.Confirmer
+	Submitter chainport.TxSubmitter
+	Queue     txport.TxQueue
 	Clock     ports.Clock
 
 	NetworkID uint8
 	Approval  txflow.ApprovalPolicy
 	DefTTL    uint64
 	Selection txbuild.SelectionStrategy
-	Files     ports.MetadataFileReader
-	Encrypter ports.MessageEncrypter
+	Files     txport.MetadataFileReader
+	Encrypter txport.MessageEncrypter
 	// Canonicalizer brings the body to hardware form when the policy or paying
 	// key is held by a hardware wallet; nil refuses a hardware plan.
-	Canonicalizer ports.HardwareCanonicalizer
+	Canonicalizer txport.HardwareCanonicalizer
 	// Collect opens a witness collection in place of the delivery (txflow.Pipeline):
 	// the policy key, the paying key or both may then be on other computers.
 	Collect txflow.Collector
@@ -133,7 +137,7 @@ type payerInfo struct {
 	name string
 	addr chain.Address
 	key  custody.KeyRef
-	hash txbuild.KeyHash
+	hash chain.KeyHash
 }
 
 func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
@@ -182,7 +186,7 @@ func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 
 	var script []byte
 	var idHex string
-	var polHash txbuild.KeyHash
+	var polHash chain.KeyHash
 	var polKey custody.KeyRef
 	var polVKey []byte
 	var payer payerInfo
@@ -215,7 +219,7 @@ func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 		if err != nil {
 			return err
 		}
-		env, err := pool.ParseEnvelope(vk)
+		env, err := keyfile.ParseEnvelope(vk)
 		if err != nil {
 			return err
 		}
@@ -350,10 +354,10 @@ func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 
 	record := assets.RecordName(policyName, ref.Asset)
 	in := txflow.Input{Draft: draft, Params: params, TTL: ttl, Prepared: prep, Witnesses: txbuild.MintWitnesses,
-		Summary: ports.TxSummary{Kind: "asset " + verb, Source: payer.name, SourceAddr: payer.addr, Destination: payer.name, DestAddr: payer.addr,
+		Summary: txport.TxSummary{Kind: "asset " + verb, Source: payer.name, SourceAddr: payer.addr, Destination: payer.name, DestAddr: payer.addr,
 			Amount: fmt.Sprintf("%s %s.%s", req.Amount, policyName, ref.Asset),
 			Minted: []txbuild.MintEntry{{Asset: asset, Quantity: signed}}},
-		Queued: ports.QueuedTx{Type: map[bool]string{false: "Asset-Minting", true: "Asset-Burning"}[burn],
+		Queued: txport.QueuedTx{Type: map[bool]string{false: "Asset-Minting", true: "Asset-Burning"}[burn],
 			FromName: payer.name, FromAddr: payer.addr, ToName: payer.name, ToAddr: payer.addr,
 			Description: fmt.Sprintf("%s %s '%s' on '%s'", past, req.Amount, ref.Asset, payer.name)}}
 
@@ -437,7 +441,7 @@ func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 		if err := json.Compact(&compact, pb); err != nil {
 			return Result{}, err
 		}
-		in.Queued.Extra = append(in.Queued.Extra, ports.QueuedField{Key: transfer.KeyAssetPending, Value: compact.String()})
+		in.Queued.Extra = append(in.Queued.Extra, txport.QueuedField{Key: transfer.KeyAssetPending, Value: compact.String()})
 	}
 	spec := bal.Spec
 	res, err := pipe.Deliver(ctx, in, bal.Body, &spec, ws, skipped)

@@ -11,6 +11,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/cose"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/catalystport"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // MaxDelegatorDetails is how many delegators of a voting key are asked about
@@ -27,7 +29,7 @@ var ErrOneSubject = errors.New("name exactly one of a voting key, a stake accoun
 // nothing. The numbers are the service's: none is verified against the chain.
 type QueryVotingPower struct {
 	Store   ports.NamedStore
-	Service ports.CatalystReader
+	Service catalystport.CatalystReader
 	// NetworkID names the stake addresses of delegators (SPO-09a-INV-006).
 	NetworkID uint8
 }
@@ -44,7 +46,7 @@ type Delegator struct {
 	PublicKey [32]byte
 	Address   string
 	// Stake is nil when the service could not say; Err is why.
-	Stake *ports.CatalystStake
+	Stake *catalystport.CatalystStake
 	Err   error
 }
 
@@ -52,7 +54,7 @@ type Delegator struct {
 type Voter struct {
 	Key ResolvedKey
 	// Data is nil when the service has nothing for the key.
-	Data       *ports.CatalystVoter
+	Data       *catalystport.CatalystVoter
 	Delegators []Delegator
 	// Unlisted is how many delegators were not asked about.
 	Unlisted int
@@ -73,7 +75,7 @@ type Status struct {
 	Service string
 	// StakeAddress and Stake are set when a stake key was asked about.
 	StakeAddress string
-	Stake        *ports.CatalystStake
+	Stake        *catalystport.CatalystStake
 	Voters       []Voter
 	// Registration is set for a stored registration: the file, its content and
 	// how the service's delegation compares with it.
@@ -154,7 +156,7 @@ func (uc QueryVotingPower) stake(ctx context.Context, res Status, pub [32]byte, 
 	}
 	got, err := uc.Service.CatalystStake(ctx, pub)
 	switch {
-	case errors.Is(err, ports.ErrCatalystNoData) && local != nil:
+	case errors.Is(err, catalystport.ErrCatalystNoData) && local != nil:
 	case err != nil:
 		return res, err
 	default:
@@ -183,7 +185,7 @@ func (uc QueryVotingPower) stake(ctx context.Context, res Status, pub [32]byte, 
 		v := Voter{Key: k}
 		data, err := uc.Service.CatalystVoter(ctx, k.PublicKey)
 		switch {
-		case errors.Is(err, ports.ErrCatalystNoData):
+		case errors.Is(err, catalystport.ErrCatalystNoData):
 		case err != nil:
 			return res, err
 		default:
@@ -237,14 +239,14 @@ func (uc QueryVotingPower) stakeAddress(pub [32]byte) (string, error) {
 		return "", err
 	}
 	header, hrp := byte(0xe0), "stake_test"
-	if uc.NetworkID == ports.NetworkMainnet {
+	if uc.NetworkID == chainport.NetworkMainnet {
 		header, hrp = 0xe1, "stake"
 	}
 	return chain.Bech32Encode(hrp, append([]byte{header}, h.Hash()...))
 }
 
 // compare is equality of the two lists of (voting key, weight), order aside.
-func compare(local []cose.Delegation, got []ports.CatalystDelegation) Comparison {
+func compare(local []cose.Delegation, got []catalystport.CatalystDelegation) Comparison {
 	line := func(k [32]byte, w uint64) string { return fmt.Sprintf("%x %d", k, w) }
 	var a, b []string
 	for _, d := range local {

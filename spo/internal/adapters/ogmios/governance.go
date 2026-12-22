@@ -11,18 +11,18 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
 )
 
 var (
-	_ ports.ConstitutionReader   = (*Client)(nil)
-	_ ports.CommitteeStateReader = (*Client)(nil)
-	_ ports.GovActionReader      = (*Client)(nil)
+	_ governanceport.ConstitutionReader   = (*Client)(nil)
+	_ governanceport.CommitteeStateReader = (*Client)(nil)
+	_ governanceport.GovActionReader      = (*Client)(nil)
 )
 
 const methodProposals = "queryLedgerState/governanceProposals"
 
-// Constitution implements ports.ConstitutionReader:
+// Constitution implements governanceport.ConstitutionReader:
 // queryLedgerState/constitution. "guardrails": null states that there is no
 // guardrails script; an answer without the member states nothing and is Unknown.
 func (c *Client) Constitution(ctx context.Context) (chain.Reading[governance.Constitution], error) {
@@ -63,12 +63,12 @@ func (c *Client) Constitution(ctx context.Context) (chain.Reading[governance.Con
 	return chain.Value(out), nil
 }
 
-// CommitteeMember implements ports.CommitteeStateReader by cold credential.
+// CommitteeMember implements governanceport.CommitteeStateReader by cold credential.
 func (c *Client) CommitteeMember(ctx context.Context, cold governance.Credential) (chain.Reading[governance.CommitteeMember], error) {
 	return c.findMember(ctx, func(m governance.CommitteeMember) bool { return m.Cold == cold })
 }
 
-// CommitteeMemberByHot implements ports.CommitteeStateReader by authorised hot
+// CommitteeMemberByHot implements governanceport.CommitteeStateReader by authorised hot
 // credential.
 func (c *Client) CommitteeMemberByHot(ctx context.Context, hot governance.Credential) (chain.Reading[governance.CommitteeMember], error) {
 	return c.findMember(ctx, func(m governance.CommitteeMember) bool {
@@ -252,7 +252,7 @@ type proposalRow struct {
 // last epoch boundary, and does not say so (SPO-Xchain-INV-746).
 const epochStart = "Ogmios lists the actions and votes of the start of the epoch"
 
-// GovActions implements ports.GovActionReader: the open proposals of
+// GovActions implements governanceport.GovActionReader: the open proposals of
 // queryLedgerState/governanceProposals, or the one named by id. The filter is
 // applied here. One proposal that does not decode makes the whole answer Unknown.
 //

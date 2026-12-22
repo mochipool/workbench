@@ -1,4 +1,4 @@
-// Package fido2cli implements ports.FactorSource by driving the libfido2
+// Package fido2cli implements factorport.FactorSource by driving the libfido2
 // command-line tools fido2-token, fido2-cred and fido2-assert, pinned in the
 // toolchain manifest (ADR 0011, decision 8). There is no cgo and no Go CTAP
 // library on the unlock path.
@@ -40,6 +40,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 )
 
 // Source drives the pinned libfido2 tools.
@@ -56,8 +57,8 @@ type Source struct {
 }
 
 var (
-	_ ports.FactorSource = (*Source)(nil)
-	_ ports.PINChecker   = (*Source)(nil)
+	_ factorport.FactorSource = (*Source)(nil)
+	_ factorport.PINChecker   = (*Source)(nil)
 )
 
 func (s *Source) rng() io.Reader {
@@ -112,7 +113,7 @@ func (s *Source) device(ctx context.Context, chosen string) (string, error) {
 	}
 	res, err := s.Runner.Run(ctx, execx.Cmd{Path: path, Args: execx.Lits("-L"), Env: env, MaxOutput: maxText})
 	if err != nil {
-		return "", fmt.Errorf("%w: fido2-token -L failed", ports.ErrFactorNoDevice)
+		return "", fmt.Errorf("%w: fido2-token -L failed", factorport.ErrFactorNoDevice)
 	}
 	var found []string
 	for _, line := range strings.Split(string(res.Stdout), "\n") {
@@ -122,11 +123,11 @@ func (s *Source) device(ctx context.Context, chosen string) (string, error) {
 	}
 	switch len(found) {
 	case 0:
-		return "", fmt.Errorf("%w: none connected", ports.ErrFactorNoDevice)
+		return "", fmt.Errorf("%w: none connected", factorport.ErrFactorNoDevice)
 	case 1:
 		return found[0], checkDevice(found[0])
 	}
-	return "", fmt.Errorf("%w: %d connected, choose one", ports.ErrFactorNoDevice, len(found))
+	return "", fmt.Errorf("%w: %d connected, choose one", factorport.ErrFactorNoDevice, len(found))
 }
 
 // info is what `fido2-token -I` printed that matters here.
@@ -184,10 +185,10 @@ func parseInfo(out []byte) info {
 // what a slot needs is refused before fido2-cred or any PIN prompt.
 //
 // spec: SPO-Xunlock-IF-002
-func (i info) profile() ports.FactorProfile {
+func (i info) profile() factorport.FactorProfile {
 	ctap21 := contains(i.versions, "FIDO_2_1") || contains(i.versions, "FIDO_2_1_PRE")
 	hmac := contains(i.extensions, "hmac-secret")
-	p := ports.FactorProfile{
+	p := factorport.FactorProfile{
 		HMACSecret:   hmac,
 		CredProtect3: contains(i.extensions, "credProtect"),
 		CTAP21:       ctap21,
@@ -211,15 +212,15 @@ func (s *Source) getInfo(ctx context.Context, device string) (info, error) {
 	return parseInfo(res.Stdout), nil
 }
 
-// Profile implements ports.FactorSource: getInfo of the chosen device.
-func (s *Source) Profile(ctx context.Context, device string) (ports.FactorProfile, error) {
+// Profile implements factorport.FactorSource: getInfo of the chosen device.
+func (s *Source) Profile(ctx context.Context, device string) (factorport.FactorProfile, error) {
 	d, err := s.device(ctx, device)
 	if err != nil {
-		return ports.FactorProfile{}, err
+		return factorport.FactorProfile{}, err
 	}
 	in, err := s.getInfo(ctx, d)
 	if err != nil {
-		return ports.FactorProfile{}, err
+		return factorport.FactorProfile{}, err
 	}
 	return in.profile(), nil
 }
@@ -247,14 +248,14 @@ func (s *Source) random(n int) ([]byte, error) {
 // (-t uv=true -t pin=false), or -v with the tool's own terminal prompt when
 // PromptOnTerminal is set and a PIN is what the device has. Verification is
 // never skipped.
-func (s *Source) verifyArgs(pin *secret.Buffer, p ports.FactorProfile) (args []execx.Arg, stdin io.WriterTo, noTerm bool, err error) {
+func (s *Source) verifyArgs(pin *secret.Buffer, p factorport.FactorProfile) (args []execx.Arg, stdin io.WriterTo, noTerm bool, err error) {
 	switch {
 	case pin != nil:
 		if err := checkPIN(pin); err != nil {
 			return nil, nil, false, err
 		}
 		if !p.ClientPIN {
-			return nil, nil, false, fmt.Errorf("%w: a PIN was given but the authenticator has none set", ports.ErrFactorUnsupported)
+			return nil, nil, false, fmt.Errorf("%w: a PIN was given but the authenticator has none set", factorport.ErrFactorUnsupported)
 		}
 		return execx.Lits("-v"), withNewline{pin}, true, nil
 	case p.BuiltinUV:
@@ -262,7 +263,7 @@ func (s *Source) verifyArgs(pin *secret.Buffer, p ports.FactorProfile) (args []e
 	case p.ClientPIN && s.PromptOnTerminal:
 		return execx.Lits("-v"), nil, false, nil
 	}
-	return nil, nil, false, fmt.Errorf("%w: it needs a PIN and none was given", ports.ErrFactorUnsupported)
+	return nil, nil, false, fmt.Errorf("%w: it needs a PIN and none was given", factorport.ErrFactorUnsupported)
 }
 
 func checkPIN(pin *secret.Buffer) error {
@@ -303,21 +304,21 @@ func (w withNewline) WriteTo(dst io.Writer) (int64, error) {
 // The UV flag of the answer is checked either way.
 //
 // spec: SPO-Xunlock-EXT-001, SPO-Xunlock-EXT-003, SPO-Xunlock-OUT-004, SPO-Xunlock-PRE-001, SPO-Xunlock-PRE-002, SPO-Xunlock-PRE-017, SPO-Xunlock-SEC-001, SPO-Xunlock-SEC-002
-func (s *Source) Enrol(ctx context.Context, req ports.EnrolRequest) (ports.Enrolment, error) {
+func (s *Source) Enrol(ctx context.Context, req factorport.EnrolRequest) (factorport.Enrolment, error) {
 	if err := checkLine("relying-party id", req.RPID); err != nil {
-		return ports.Enrolment{}, err
+		return factorport.Enrolment{}, err
 	}
 	device, err := s.device(ctx, req.Device)
 	if err != nil {
-		return ports.Enrolment{}, err
+		return factorport.Enrolment{}, err
 	}
 	in, err := s.getInfo(ctx, device)
 	if err != nil {
-		return ports.Enrolment{}, err
+		return factorport.Enrolment{}, err
 	}
 	prof := in.profile()
-	if err := ports.CheckFactorProfile(prof, ports.NeedsOfSlot); err != nil {
-		return ports.Enrolment{}, err
+	if err := factorport.CheckFactorProfile(prof, factorport.NeedsOfSlot); err != nil {
+		return factorport.Enrolment{}, err
 	}
 
 	var (
@@ -328,10 +329,10 @@ func (s *Source) Enrol(ctx context.Context, req ports.EnrolRequest) (ports.Enrol
 	switch {
 	case req.PIN != nil:
 		if err := checkPIN(req.PIN); err != nil {
-			return ports.Enrolment{}, err
+			return factorport.Enrolment{}, err
 		}
 		if !prof.ClientPIN {
-			return ports.Enrolment{}, fmt.Errorf("%w: a PIN was given but the authenticator has none set", ports.ErrFactorUnsupported)
+			return factorport.Enrolment{}, fmt.Errorf("%w: a PIN was given but the authenticator has none set", factorport.ErrFactorUnsupported)
 		}
 		stdin, noTerm = withNewline{req.PIN}, true
 	case prof.BuiltinUV:
@@ -339,76 +340,76 @@ func (s *Source) Enrol(ctx context.Context, req ports.EnrolRequest) (ports.Enrol
 	case prof.ClientPIN && s.PromptOnTerminal:
 		// the tool prompts on the terminal when the authenticator asks for a PIN
 	default:
-		return ports.Enrolment{}, fmt.Errorf("%w: it needs a PIN and none was given", ports.ErrFactorUnsupported)
+		return factorport.Enrolment{}, fmt.Errorf("%w: it needs a PIN and none was given", factorport.ErrFactorUnsupported)
 	}
 
 	cdh, err := s.random(32)
 	if err != nil {
-		return ports.Enrolment{}, err
+		return factorport.Enrolment{}, err
 	}
 	uid, err := s.random(32)
 	if err != nil {
-		return ports.Enrolment{}, err
+		return factorport.Enrolment{}, err
 	}
 	params := b64(cdh) + "\n" + req.RPID + "\nspo\n" + b64(uid) + "\n"
 
-	args := execx.Lits("-M", "-h", "-c", fmt.Sprint(ports.CredProtectRequired))
+	args := execx.Lits("-M", "-h", "-c", fmt.Sprint(factorport.CredProtectRequired))
 	args = append(args, uvArgs...)
 	args = append(args, execx.Lit("-i"), execx.SecretIn(strings.NewReader(params)), execx.Lit(device), execx.Lit("es256"))
 	path, err := s.tool(ctx, ports.FIDO2Cred)
 	if err != nil {
-		return ports.Enrolment{}, err
+		return factorport.Enrolment{}, err
 	}
 	res, err := s.Runner.Run(ctx, execx.Cmd{Path: path, Args: args, Env: env, StdinSecret: stdin, NoTerminal: noTerm, MaxOutput: maxText})
 	if err != nil {
-		return ports.Enrolment{}, classify(ctx, res, err, "fido2-cred -M")
+		return factorport.Enrolment{}, classify(ctx, res, err, "fido2-cred -M")
 	}
 	// stdout: client data hash, rp id, format, authenticator data, credential id, signature, [x5c].
 	lines := strings.Split(strings.TrimRight(string(res.Stdout), "\n"), "\n")
 	if len(lines) < 6 || lines[1] != req.RPID {
-		return ports.Enrolment{}, fmt.Errorf("%w: unexpected fido2-cred output", ports.ErrFactorMalformed)
+		return factorport.Enrolment{}, fmt.Errorf("%w: unexpected fido2-cred output", factorport.ErrFactorMalformed)
 	}
 	credID, err := decodeB64(lines[4])
 	if err != nil || len(credID) == 0 {
-		return ports.Enrolment{}, fmt.Errorf("%w: credential id", ports.ErrFactorMalformed)
+		return factorport.Enrolment{}, fmt.Errorf("%w: credential id", factorport.ErrFactorMalformed)
 	}
 	authData, err := decodeAuthData(lines[3])
 	if err != nil {
-		return ports.Enrolment{}, err
+		return factorport.Enrolment{}, err
 	}
 	ad, err := parseCredAuthData(authData, req.RPID)
 	if err != nil {
-		return ports.Enrolment{}, err
+		return factorport.Enrolment{}, err
 	}
 	if !bytes.Equal(ad.credID, credID) {
-		return ports.Enrolment{}, fmt.Errorf("%w: the credential id differs from the one in the authenticator data", ports.ErrFactorMalformed)
+		return factorport.Enrolment{}, fmt.Errorf("%w: the credential id differs from the one in the authenticator data", factorport.ErrFactorMalformed)
 	}
 	if ad.flags&flagUV == 0 {
-		return ports.Enrolment{}, fmt.Errorf("%w: the credential was made without user verification", ports.ErrFactorFlags)
+		return factorport.Enrolment{}, fmt.Errorf("%w: the credential was made without user verification", factorport.ErrFactorFlags)
 	}
 	if err := deviceBound(ad); err != nil {
-		return ports.Enrolment{}, err
+		return factorport.Enrolment{}, err
 	}
 	if !ad.hmacSecret {
-		return ports.Enrolment{}, fmt.Errorf("%w: the credential does not carry hmac-secret", ports.ErrFactorUnsupported)
+		return factorport.Enrolment{}, fmt.Errorf("%w: the credential does not carry hmac-secret", factorport.ErrFactorUnsupported)
 	}
-	if ad.credProtect != ports.CredProtectRequired {
-		return ports.Enrolment{}, fmt.Errorf("%w: the authenticator confirmed credProtect level %d, not %d", ports.ErrFactorUnsupported, ad.credProtect, ports.CredProtectRequired)
+	if ad.credProtect != factorport.CredProtectRequired {
+		return factorport.Enrolment{}, fmt.Errorf("%w: the authenticator confirmed credProtect level %d, not %d", factorport.ErrFactorUnsupported, ad.credProtect, factorport.CredProtectRequired)
 	}
-	en := ports.Enrolment{
+	en := factorport.Enrolment{
 		CredentialID: credID,
 		CredProtect:  ad.credProtect,
 		Versions:     in.versions,
-		FactorID:     ports.FactorIDOf(credID),
+		FactorID:     factorport.FactorIDOf(credID),
 	}
 	en.Touch, err = s.probe(ctx, device, req, credID, prof)
 	if err != nil {
-		return ports.Enrolment{}, err
+		return factorport.Enrolment{}, err
 	}
 	return en, nil
 }
 
-// CheckPIN implements ports.PINChecker: it asks the authenticator to verify the
+// CheckPIN implements factorport.PINChecker: it asks the authenticator to verify the
 // PIN with an assertion, with user presence off, for a credential id that cannot
 // exist. libfido2 gets the PIN token first, so a wrong PIN is refused with
 // ErrFactorPIN; a right one reaches the credential lookup and ends with
@@ -428,23 +429,23 @@ func (s *Source) CheckPIN(ctx context.Context, device string, pin *secret.Buffer
 		return err
 	}
 	prof := in.profile()
-	if err := ports.CheckFactorProfile(prof, ports.NeedsOfSlot&^ports.NeedCredProtect3); err != nil {
+	if err := factorport.CheckFactorProfile(prof, factorport.NeedsOfSlot&^factorport.NeedCredProtect3); err != nil {
 		return err
 	}
 	cred, err := s.random(48)
 	if err != nil {
 		return err
 	}
-	salt, err := s.random(ports.FactorSaltSize)
+	salt, err := s.random(factorport.FactorSaltSize)
 	if err != nil {
 		return err
 	}
-	a, err := s.assertRaw(ctx, ports.AssertRequest{Device: d, CredentialID: cred, RPID: "spo.pin-check", Salt: salt, PIN: pin}, prof, true)
+	a, err := s.assertRaw(ctx, factorport.AssertRequest{Device: d, CredentialID: cred, RPID: "spo.pin-check", Salt: salt, PIN: pin}, prof, true)
 	switch {
 	case err == nil:
 		a.Destroy()
 		return nil
-	case errors.Is(err, ports.ErrFactorNoCredential):
+	case errors.Is(err, factorport.ErrFactorNoCredential):
 		return nil
 	}
 	return err
@@ -459,52 +460,52 @@ func (s *Source) CheckPIN(ctx context.Context, device string, pin *secret.Buffer
 // deadline, a usage error, malformed output) is "not confirmed".
 //
 // spec: SPO-Xunlock-EXT-004, SPO-Xunlock-SEC-004, SPO-Xunlock-OUT-006
-func (s *Source) probe(ctx context.Context, device string, req ports.EnrolRequest, credID []byte, prof ports.FactorProfile) (ports.TouchProbe, error) {
-	salt, err := s.random(ports.FactorSaltSize)
+func (s *Source) probe(ctx context.Context, device string, req factorport.EnrolRequest, credID []byte, prof factorport.FactorProfile) (factorport.TouchProbe, error) {
+	salt, err := s.random(factorport.FactorSaltSize)
 	if err != nil {
 		return 0, err
 	}
-	a, err := s.assertRaw(ctx, ports.AssertRequest{Device: device, CredentialID: credID, RPID: req.RPID, Salt: salt, PIN: req.PIN}, prof, true)
+	a, err := s.assertRaw(ctx, factorport.AssertRequest{Device: device, CredentialID: credID, RPID: req.RPID, Salt: salt, PIN: req.PIN}, prof, true)
 	switch {
 	case err == nil:
 		a.Destroy()
-		return ports.TouchNotEnforced, nil
-	case errors.Is(err, ports.ErrFactorUPRefused):
-		return ports.TouchEnforced, nil
-	case errors.Is(err, ports.ErrFactorPIN), errors.Is(err, ports.ErrFactorPINBlocked), errors.Is(err, ports.ErrFactorNoDevice):
+		return factorport.TouchNotEnforced, nil
+	case errors.Is(err, factorport.ErrFactorUPRefused):
+		return factorport.TouchEnforced, nil
+	case errors.Is(err, factorport.ErrFactorPIN), errors.Is(err, factorport.ErrFactorPINBlocked), errors.Is(err, factorport.ErrFactorNoDevice):
 		return 0, err
 	}
-	return ports.TouchUnknown, nil
+	return factorport.TouchUnknown, nil
 }
 
-// Assert implements ports.FactorSource. User verification is always required;
+// Assert implements factorport.FactorSource. User verification is always required;
 // the caller chooses presence only.
 //
 // spec: SPO-Xunlock-EXT-002, SPO-Xunlock-IN-001, SPO-Xunlock-OUT-005, SPO-Xunlock-PRE-003, SPO-Xunlock-PRE-004, SPO-Xunlock-PRE-005, SPO-Xunlock-SEC-001
-func (s *Source) Assert(ctx context.Context, req ports.AssertRequest) (ports.Assertion, error) {
+func (s *Source) Assert(ctx context.Context, req factorport.AssertRequest) (factorport.Assertion, error) {
 	device, err := s.device(ctx, req.Device)
 	if err != nil {
-		return ports.Assertion{}, err
+		return factorport.Assertion{}, err
 	}
 	req.Device = device
 	in, err := s.getInfo(ctx, device)
 	if err != nil {
-		return ports.Assertion{}, err
+		return factorport.Assertion{}, err
 	}
 	prof := in.profile()
-	need := ports.NeedsOfSlot &^ ports.NeedCredProtect3
+	need := factorport.NeedsOfSlot &^ factorport.NeedCredProtect3
 	if req.NextSalt != nil {
-		need |= ports.NeedTwoSalts
+		need |= factorport.NeedTwoSalts
 	}
-	if err := ports.CheckFactorProfile(prof, need); err != nil {
-		return ports.Assertion{}, err
+	if err := factorport.CheckFactorProfile(prof, need); err != nil {
+		return factorport.Assertion{}, err
 	}
 	a, err := s.assertRaw(ctx, req, prof, false)
 	if err != nil {
-		return ports.Assertion{}, err
+		return factorport.Assertion{}, err
 	}
-	if err := a.Require(ports.Requirement{UserVerification: true, UserPresence: req.UserPresence}); err != nil {
-		return ports.Assertion{}, err
+	if err := a.Require(factorport.Requirement{UserVerification: true, UserPresence: req.UserPresence}); err != nil {
+		return factorport.Assertion{}, err
 	}
 	return a, nil
 }
@@ -512,27 +513,27 @@ func (s *Source) Assert(ctx context.Context, req ports.AssertRequest) (ports.Ass
 // assertRaw runs one fido2-assert and parses the answer without judging its
 // flags. noUP is the probe's `-t up=false`; the probe is the only caller that
 // sets it, and a normal assertion always asks for verification.
-func (s *Source) assertRaw(ctx context.Context, req ports.AssertRequest, prof ports.FactorProfile, noUP bool) (ports.Assertion, error) {
+func (s *Source) assertRaw(ctx context.Context, req factorport.AssertRequest, prof factorport.FactorProfile, noUP bool) (factorport.Assertion, error) {
 	if err := checkLine("relying-party id", req.RPID); err != nil {
-		return ports.Assertion{}, err
+		return factorport.Assertion{}, err
 	}
-	if len(req.CredentialID) == 0 || len(req.Salt) != ports.FactorSaltSize ||
-		(req.NextSalt != nil && len(req.NextSalt) != ports.FactorSaltSize) {
-		return ports.Assertion{}, errors.New("an assertion needs a credential id and 32-byte salts")
+	if len(req.CredentialID) == 0 || len(req.Salt) != factorport.FactorSaltSize ||
+		(req.NextSalt != nil && len(req.NextSalt) != factorport.FactorSaltSize) {
+		return factorport.Assertion{}, errors.New("an assertion needs a credential id and 32-byte salts")
 	}
 	if req.NextSalt != nil && bytes.Equal(req.Salt, req.NextSalt) {
-		return ports.Assertion{}, errors.New("the two salts are equal")
+		return factorport.Assertion{}, errors.New("the two salts are equal")
 	}
 	cdh, err := s.random(32)
 	if err != nil {
-		return ports.Assertion{}, err
+		return factorport.Assertion{}, err
 	}
 	salts := append(append([]byte{}, req.Salt...), req.NextSalt...)
 	params := b64(cdh) + "\n" + req.RPID + "\n" + b64(req.CredentialID) + "\n" + b64(salts) + "\n"
 
 	vargs, stdin, noTerm, err := s.verifyArgs(req.PIN, prof)
 	if err != nil {
-		return ports.Assertion{}, err
+		return factorport.Assertion{}, err
 	}
 	args := execx.Lits("-G", "-h")
 	if req.UserPresence && !noUP {
@@ -547,7 +548,7 @@ func (s *Source) assertRaw(ctx context.Context, req ports.AssertRequest, prof po
 
 	path, err := s.tool(ctx, ports.FIDO2Assert)
 	if err != nil {
-		return ports.Assertion{}, err
+		return factorport.Assertion{}, err
 	}
 	res, err := s.Runner.Run(ctx, execx.Cmd{Path: path, Args: args, Env: env, StdinSecret: stdin, NoTerminal: noTerm, MaxOutput: maxText})
 	captured := out.Buffer()
@@ -555,10 +556,10 @@ func (s *Source) assertRaw(ctx context.Context, req ports.AssertRequest, prof po
 		defer captured.Destroy()
 	}
 	if err != nil {
-		return ports.Assertion{}, classify(ctx, res, err, "fido2-assert -G")
+		return factorport.Assertion{}, classify(ctx, res, err, "fido2-assert -G")
 	}
 	if captured == nil {
-		return ports.Assertion{}, fmt.Errorf("%w: no output", ports.ErrFactorMalformed)
+		return factorport.Assertion{}, fmt.Errorf("%w: no output", factorport.ErrFactorMalformed)
 	}
 	return parseAssertion(captured, req)
 }
@@ -566,20 +567,20 @@ func (s *Source) assertRaw(ctx context.Context, req ports.AssertRequest, prof po
 // parseAssertion reads the five lines of fido2-assert's answer (client data
 // hash, relying-party id, authenticator data, signature, hmac secret) and
 // decodes the last into guarded memory.
-func parseAssertion(captured *secret.Buffer, req ports.AssertRequest) (ports.Assertion, error) {
-	want := ports.FactorOutputSize
+func parseAssertion(captured *secret.Buffer, req factorport.AssertRequest) (factorport.Assertion, error) {
+	want := factorport.FactorOutputSize
 	if req.NextSalt != nil {
-		want = 2 * ports.FactorOutputSize
+		want = 2 * factorport.FactorOutputSize
 	}
 	var (
-		a   ports.Assertion
+		a   factorport.Assertion
 		raw *secret.Buffer
 		got int
 	)
 	err := captured.Use(func(b []byte) error {
 		lines := bytes.Split(bytes.TrimRight(b, "\n"), []byte("\n"))
 		if len(lines) != 5 || string(lines[1]) != req.RPID {
-			return fmt.Errorf("%w: unexpected fido2-assert output", ports.ErrFactorMalformed)
+			return fmt.Errorf("%w: unexpected fido2-assert output", factorport.ErrFactorMalformed)
 		}
 		authData, err := decodeAuthData(string(lines[2]))
 		if err != nil {
@@ -595,7 +596,7 @@ func parseAssertion(captured *secret.Buffer, req ports.AssertRequest) (ports.Ass
 			n, derr := base64.StdEncoding.Strict().Decode(dst, lines[4])
 			got = n
 			if derr != nil || n != want {
-				return fmt.Errorf("%w: the hmac secret is not %d bytes", ports.ErrFactorMalformed, want)
+				return fmt.Errorf("%w: the hmac secret is not %d bytes", factorport.ErrFactorMalformed, want)
 			}
 			return nil
 		})
@@ -605,24 +606,24 @@ func parseAssertion(captured *secret.Buffer, req ports.AssertRequest) (ports.Ass
 		if raw != nil {
 			raw.Destroy()
 		}
-		return ports.Assertion{}, err
+		return factorport.Assertion{}, err
 	}
 	defer raw.Destroy()
 	if got != want {
-		return ports.Assertion{}, fmt.Errorf("%w: the hmac secret is not %d bytes", ports.ErrFactorMalformed, want)
+		return factorport.Assertion{}, fmt.Errorf("%w: the hmac secret is not %d bytes", factorport.ErrFactorMalformed, want)
 	}
 	split := func(from int) (*secret.Buffer, error) {
-		return secret.Fill(ports.FactorOutputSize, func(dst []byte) error {
-			return raw.Use(func(b []byte) error { copy(dst, b[from:from+ports.FactorOutputSize]); return nil })
+		return secret.Fill(factorport.FactorOutputSize, func(dst []byte) error {
+			return raw.Use(func(b []byte) error { copy(dst, b[from:from+factorport.FactorOutputSize]); return nil })
 		})
 	}
 	if a.Output, err = split(0); err != nil {
-		return ports.Assertion{}, err
+		return factorport.Assertion{}, err
 	}
 	if req.NextSalt != nil {
-		if a.NextOutput, err = split(ports.FactorOutputSize); err != nil {
+		if a.NextOutput, err = split(factorport.FactorOutputSize); err != nil {
 			a.Destroy()
-			return ports.Assertion{}, err
+			return factorport.Assertion{}, err
 		}
 		var same bool
 		_ = a.Output.Use(func(x []byte) error {
@@ -630,7 +631,7 @@ func parseAssertion(captured *secret.Buffer, req ports.AssertRequest) (ports.Ass
 		})
 		if same {
 			a.Destroy()
-			return ports.Assertion{}, fmt.Errorf("%w: both salts gave the same output", ports.ErrFactorMalformed)
+			return factorport.Assertion{}, fmt.Errorf("%w: both salts gave the same output", factorport.ErrFactorMalformed)
 		}
 	}
 	return a, nil
@@ -642,10 +643,10 @@ func parseAssertion(captured *secret.Buffer, req ports.AssertRequest) (ports.Ass
 // spec: SPO-Xunlock-PRE-005, SPO-Xunlock-SEC-003
 func classify(ctx context.Context, res execx.Result, err error, what string) error {
 	if ctx.Err() != nil {
-		return fmt.Errorf("%w: %s", ports.ErrFactorTimeout, what)
+		return fmt.Errorf("%w: %s", factorport.ErrFactorTimeout, what)
 	}
 	if errors.Is(err, execx.ErrOutputTooLarge) {
-		return fmt.Errorf("%w: %s wrote more than its bound", ports.ErrFactorMalformed, what)
+		return fmt.Errorf("%w: %s wrote more than its bound", factorport.ErrFactorMalformed, what)
 	}
 	var ee *execx.ExitError
 	if !errors.As(err, &ee) {
@@ -656,20 +657,20 @@ func classify(ctx context.Context, res execx.Result, err error, what string) err
 		needle string
 		err    error
 	}{
-		{"FIDO_ERR_NO_CREDENTIALS", ports.ErrFactorNoCredential},
-		{"FIDO_ERR_INVALID_CREDENTIAL", ports.ErrFactorNoCredential},
-		{"FIDO_ERR_PIN_INVALID", ports.ErrFactorPIN},
-		{"FIDO_ERR_PIN_AUTH_INVALID", ports.ErrFactorPIN},
-		{"FIDO_ERR_PIN_BLOCKED", ports.ErrFactorPINBlocked},
-		{"FIDO_ERR_PIN_AUTH_BLOCKED", ports.ErrFactorPINBlocked},
-		{"FIDO_ERR_UV_BLOCKED", ports.ErrFactorPINBlocked},
-		{"FIDO_ERR_UP_REQUIRED", ports.ErrFactorUPRefused},
-		{"FIDO_ERR_OPERATION_DENIED", ports.ErrFactorUPRefused},
-		{"output error", ports.ErrFactorMalformed},
-		{"FIDO_ERR_ACTION_TIMEOUT", ports.ErrFactorTimeout},
-		{"FIDO_ERR_USER_ACTION_TIMEOUT", ports.ErrFactorTimeout},
-		{"FIDO_ERR_UNSUPPORTED_EXTENSION", ports.ErrFactorUnsupported},
-		{"fido_dev_open", ports.ErrFactorNoDevice},
+		{"FIDO_ERR_NO_CREDENTIALS", factorport.ErrFactorNoCredential},
+		{"FIDO_ERR_INVALID_CREDENTIAL", factorport.ErrFactorNoCredential},
+		{"FIDO_ERR_PIN_INVALID", factorport.ErrFactorPIN},
+		{"FIDO_ERR_PIN_AUTH_INVALID", factorport.ErrFactorPIN},
+		{"FIDO_ERR_PIN_BLOCKED", factorport.ErrFactorPINBlocked},
+		{"FIDO_ERR_PIN_AUTH_BLOCKED", factorport.ErrFactorPINBlocked},
+		{"FIDO_ERR_UV_BLOCKED", factorport.ErrFactorPINBlocked},
+		{"FIDO_ERR_UP_REQUIRED", factorport.ErrFactorUPRefused},
+		{"FIDO_ERR_OPERATION_DENIED", factorport.ErrFactorUPRefused},
+		{"output error", factorport.ErrFactorMalformed},
+		{"FIDO_ERR_ACTION_TIMEOUT", factorport.ErrFactorTimeout},
+		{"FIDO_ERR_USER_ACTION_TIMEOUT", factorport.ErrFactorTimeout},
+		{"FIDO_ERR_UNSUPPORTED_EXTENSION", factorport.ErrFactorUnsupported},
+		{"fido_dev_open", factorport.ErrFactorNoDevice},
 	} {
 		if strings.Contains(text, c.needle) {
 			return fmt.Errorf("%w: %s (exit %d)", c.err, what, res.ExitCode)

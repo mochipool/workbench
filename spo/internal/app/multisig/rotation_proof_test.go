@@ -10,6 +10,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof/walletprooftest"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -55,7 +56,7 @@ func TestRotationAcceptanceChecksTheClaimInItsTransaction(t *testing.T) {
 	t.Run("eight others", func(t *testing.T) {
 		s := newScene(t, sceneOpt{})
 		done, env := s.bobRotates()
-		if _, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, ports.ViaFile)); err != nil {
+		if _, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, envelopeport.ViaFile)); err != nil {
 			t.Fatal(err)
 		}
 		a := s.coordTyped(done.New)
@@ -73,7 +74,7 @@ func TestRotationAcceptanceChecksTheClaimInItsTransaction(t *testing.T) {
 	t.Run("pool id", func(t *testing.T) {
 		s := newScene(t, sceneOpt{})
 		done, env := s.bobRotates()
-		if _, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, ports.ViaFile)); err != nil {
+		if _, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, envelopeport.ViaFile)); err != nil {
 			t.Fatal(err)
 		}
 		a := s.coordTyped(done.New)
@@ -90,7 +91,7 @@ func TestRotationAcceptanceChecksTheClaimInItsTransaction(t *testing.T) {
 	t.Run("recorded", func(t *testing.T) {
 		s := newScene(t, sceneOpt{})
 		done, env := s.bobRotates()
-		if _, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, ports.ViaFile)); err != nil {
+		if _, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, envelopeport.ViaFile)); err != nil {
 			t.Fatal(err)
 		}
 		a := s.coordTyped(done.New)

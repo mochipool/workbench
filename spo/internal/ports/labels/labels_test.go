@@ -20,6 +20,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 	_ "github.com/mochipool/workbench/spo/test/cheapkdf" // keeps the package's run time down
 )
@@ -140,7 +141,7 @@ func get(t *testing.T, n *labels.Store, ref ports.NamedRef) ([]byte, error) {
 
 func idOf(t *testing.T, role custody.Role, env []byte) identity.Ref {
 	t.Helper()
-	id, err := ports.IdentityOfVKey(role, env)
+	id, err := keyport.IdentityOfVKey(role, env)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -30,6 +30,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 )
 
 // Refusals.
@@ -84,13 +87,13 @@ func refuseExisting(r ports.NamedReader, refs ...ports.NamedRef) error {
 // (SPO-09a-INV-001) here: the store seals it.
 type GenerateVotingKey struct {
 	Store     ports.NamedStore
-	Deriver   ports.VotingKeyDeriver
-	Mnemonics ports.MnemonicGenerator // when no phrase is given
+	Deriver   keyport.VotingKeyDeriver
+	Mnemonics keyport.MnemonicGenerator // when no phrase is given
 	// Hardware makes the key on a device (upstream 09a `new hw`,
 	// SPO-09a-EXT-002): nil refuses a hardware holder up front. Only the
 	// verification key and the hardware signing file are stored
 	// (SPO-09a-OUT-004, SPO-09a-OUT-009): no .pkey, no mnemonic.
-	Hardware ports.HardwareKeyExporter
+	Hardware keyport.HardwareKeyExporter
 }
 
 // GenerateVotingKeyRequest names the key.
@@ -147,7 +150,7 @@ func (uc GenerateVotingKey) Run(ctx context.Context, req GenerateVotingKeyReques
 	if req.Mnemonic == nil {
 		words, err = uc.Mnemonics.GenerateMnemonic(ctx)
 	} else {
-		words, err = ports.NormalizeMnemonic(req.Mnemonic)
+		words, err = keyport.NormalizeMnemonic(req.Mnemonic)
 	}
 	if err != nil {
 		return res, err
@@ -161,7 +164,7 @@ func (uc GenerateVotingKey) Run(ctx context.Context, req GenerateVotingKeyReques
 	if err != nil {
 		return res, err
 	}
-	file, err := ports.MnemonicFile(words)
+	file, err := keyport.MnemonicFile(words)
 	if err != nil {
 		return res, err
 	}
@@ -265,11 +268,11 @@ func ParseDelegation(s string) ([]DelegationWord, error) {
 // through a signing plan before anything is built.
 type GenerateRegistration struct {
 	Store   ports.NamedStore
-	Signers ports.SignerDirectory
+	Signers keyport.SignerDirectory
 	Clock   ports.Clock
 	// Tip gives the nonce: the current slot of the active work mode
 	// (SPO-09a-INV-003). Optional when every request gives a nonce.
-	Tip ports.TipReader
+	Tip chainport.TipReader
 	// NetworkID is the network the rewards address must belong to.
 	NetworkID uint8
 	// Handles resolves an ADA Handle as rewards address, once, now; nil refuses it.
@@ -419,7 +422,7 @@ func (uc GenerateRegistration) Run(ctx context.Context, req RegistrationRequest)
 		return res, err
 	}
 
-	if _, err := ports.PlanSignatures(uc.Signers, []custody.Slot{{
+	if _, err := keyport.PlanSignatures(uc.Signers, []custody.Slot{{
 		Label: "sign the Catalyst registration", Key: stake,
 		Demand: custody.Demand{Role: custody.RoleStake, Operation: custody.OpSignCip36},
 	}}); err != nil {
@@ -429,7 +432,7 @@ func (uc GenerateRegistration) Run(ctx context.Context, req RegistrationRequest)
 	if err != nil {
 		return res, err
 	}
-	signer, ok := sg.(ports.Cip36Signer)
+	signer, ok := sg.(signatureport.Cip36Signer)
 	if !ok {
 		return res, ErrNoSigner
 	}
@@ -450,9 +453,9 @@ func (uc GenerateRegistration) Run(ctx context.Context, req RegistrationRequest)
 		}
 		reg.Nonce = tip.Slot
 	}
-	var signed ports.Registration
-	if hs, ok := signer.(ports.HardwareCip36Signer); ok && haveRewardsHws {
-		signed, err = hs.SignCip36With(ctx, key, reg, ports.Cip36HardwareOptions{RewardsKey: &rewardsKey})
+	var signed signatureport.Registration
+	if hs, ok := signer.(signatureport.HardwareCip36Signer); ok && haveRewardsHws {
+		signed, err = hs.SignCip36With(ctx, key, reg, signatureport.Cip36HardwareOptions{RewardsKey: &rewardsKey})
 	} else {
 		signed, err = signer.SignCip36(ctx, key, reg)
 	}

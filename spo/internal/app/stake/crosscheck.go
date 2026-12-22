@@ -7,7 +7,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	stk "github.com/mochipool/workbench/spo/internal/domain/stake"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // compareAccounts is the cross-check of two readings of one stake address
@@ -108,7 +108,7 @@ func describeAccount(r chain.Reading[chain.RewardAccount]) string {
 // primary source states as registered: a second independent source must agree,
 // or the policy must acknowledge the single source. It returns the sources the
 // answer rests on and whether it rests on one.
-func corroboratePool(ctx context.Context, primary ports.PoolStateReader, second ports.PoolStateReader, policy SourcePolicy, onSingle ports.SingleSourceHook,
+func corroboratePool(ctx context.Context, primary chainport.PoolStateReader, second chainport.PoolStateReader, policy SourcePolicy, onSingle chainport.SingleSourceHook,
 	pool chain.PoolID, r chain.Reading[chain.PoolState]) ([]chain.Source, bool, error) {
 	srcs := []chain.Source{primary.Source()}
 	if second != nil {
@@ -141,7 +141,7 @@ func describePool(r chain.Reading[chain.PoolState]) string { return chain.Descri
 
 // poolRegistered checks that a pool is registered, with the rule of corroboratePool.
 // allow goes on when nobody can say, and unchecked names what was not checked.
-func poolRegistered(ctx context.Context, primary, second ports.PoolStateReader, policy SourcePolicy, onSingle ports.SingleSourceHook, pool chain.PoolID, allow bool) (sources []chain.Source, single bool, unchecked []string, err error) {
+func poolRegistered(ctx context.Context, primary, second chainport.PoolStateReader, policy SourcePolicy, onSingle chainport.SingleSourceHook, pool chain.PoolID, allow bool) (sources []chain.Source, single bool, unchecked []string, err error) {
 	if primary == nil {
 		if !allow {
 			return nil, false, nil, fmt.Errorf("the pool registration: %w", ErrNoChainReader)
@@ -166,7 +166,7 @@ func poolRegistered(ctx context.Context, primary, second ports.PoolStateReader, 
 
 // drepRegistered checks that the target of a vote delegation is a registered DRep;
 // always-abstain and always-no-confidence need no check.
-func drepRegistered(ctx context.Context, dreps ports.DRepStateReader, target stk.DRep, allow bool) (sources []chain.Source, unchecked []string, err error) {
+func drepRegistered(ctx context.Context, dreps chainport.DRepStateReader, target stk.DRep, allow bool) (sources []chain.Source, unchecked []string, err error) {
 	id, ok := target.ChainID()
 	if !ok {
 		return nil, nil, nil

@@ -1,5 +1,5 @@
 // Package qrcode draws QR codes with rsc.io/qr, the one place that library is
-// imported (internal/archtest). It implements ports.QRCodeRenderer for the
+// imported (internal/archtest). It implements catalystport.QRCodeRenderer for the
 // Catalyst voting-key QR code (spec: SPO-09a-EXT-005, SPO-09a-OUT-007).
 //
 // The error-correction level is H, as the Catalyst toolbox's (catalyst-toolbox
@@ -11,19 +11,19 @@
 package qrcode
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/catalystport"
+
 	"errors"
 	"fmt"
 	"strings"
 
 	rsqr "rsc.io/qr"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
-// Renderer implements ports.QRCodeRenderer.
+// Renderer implements catalystport.QRCodeRenderer.
 type Renderer struct{}
 
-var _ ports.QRCodeRenderer = Renderer{}
+var _ catalystport.QRCodeRenderer = Renderer{}
 
 func encode(payload []byte) (*rsqr.Code, error) {
 	if len(payload) == 0 {
@@ -36,7 +36,7 @@ func encode(payload []byte) (*rsqr.Code, error) {
 	return c, nil
 }
 
-// Terminal implements ports.QRCodeRenderer: two rows of modules per line with
+// Terminal implements catalystport.QRCodeRenderer: two rows of modules per line with
 // the half-block characters, dark modules as the terminal's foreground on a
 // white-on-black-safe palette (light modules are drawn as blocks, so the code
 // reads correctly on a dark terminal as the toolbox's inverted rendering does).

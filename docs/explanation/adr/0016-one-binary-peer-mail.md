@@ -47,7 +47,7 @@ The contexts below are the map for all later work. A context owns its aggregates
 | **Peer link** | PeerSession (one live connection) | The tailcat engine: one node identity, admission, limits, the stream. Knows nothing about envelopes beyond their size. |
 | **Workspace state** | State (Claim), Checkpoint | Where the workspace is kept and which device may write it: place, claim, turn, lease and retirement (decision 6), and its sealed copies. Sees sealed bytes only. |
 
-Two of these are new as named contexts. When this was decided **Mail** was spread over `app/multisig` (the outbox) and the relay client, and **Peer link** was two separate objects (`tailcat.Server`, `tailcat.Client`) plus the relay's stream stack. Collaboration depends on Mail through `ports.EnvelopeSender`, `EnvelopeReceiver` and `EnvelopeAcker`, which stay as they are. Mail depends on Peer link through a new narrow port (decision 4).
+Two of these are new as named contexts. When this was decided **Mail** was spread over `app/multisig` (the outbox) and the relay client, and **Peer link** was two separate objects (`tailcat.Server`, `tailcat.Client`) plus the relay's stream stack. Collaboration depends on Mail through `envelopeport.EnvelopeSender`, `EnvelopeReceiver` and `EnvelopeAcker`, which stay as they are. Mail depends on Peer link through a new narrow port (decision 4).
 
 **As built** (from the [architecture audit](../../development/architecture-audit.md); the decision above is unchanged, and `internal/archtest` holds the map and counts what is left to do):
 

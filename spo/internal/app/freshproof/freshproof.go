@@ -28,7 +28,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/peerproof"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/partylog"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 )
 
 // Service is the wallet proofs of this device and its peers.
@@ -36,7 +39,7 @@ type Service struct {
 	appmail.Intake
 	Proofs ProofKit
 	// Tip gives the slot a script's time bounds are checked at; nil when no tip is known.
-	Tip ports.TipReader
+	Tip chainport.TipReader
 }
 
 func readJSON(r ports.NamedReader, ref ports.NamedRef, v any) error {
@@ -300,7 +303,7 @@ func (n Service) AskProof(ctx context.Context, name string, lifetime time.Durati
 }
 
 // sendProof seals a body to the party and queues it until the window ends.
-func (n Service) sendProof(w ports.NamedWriter, local ports.LocalIdentity, to party.Party, b party.Body, now time.Time, until int64) error {
+func (n Service) sendProof(w ports.NamedWriter, local partyport.LocalIdentity, to party.Party, b party.Body, now time.Time, until int64) error {
 	exp := time.Unix(until, 0).UTC()
 	env, id, err := local.Seal(to.Identity, b, now, exp)
 	if err != nil {
@@ -312,7 +315,7 @@ func (n Service) sendProof(w ports.NamedWriter, local ports.LocalIdentity, to pa
 // onProofChallenge lists the challenge for the operator, replacing an earlier
 // one of the same party. The devices are the envelope's: the sender asks, this
 // machine is asked.
-func (n Service) onProofChallenge(ctx context.Context, o ports.OpenedEnvelope, m party.ProofChallenge, via ports.TransportKind, now time.Time) error {
+func (n Service) onProofChallenge(ctx context.Context, o partyport.OpenedEnvelope, m party.ProofChallenge, via envelopeport.TransportKind, now time.Time) error {
 	return n.Store.Update(ctx, func(w ports.NamedWriter) error {
 		self, err := n.Identity(w)
 		if err != nil {
@@ -381,7 +384,7 @@ func (n Service) askedOf(r ports.NamedReader, peer party.Fingerprint, now time.T
 // transaction, so an answer sent again under a new message id is refused too.
 //
 // spec: SPO-Xparty-INV-101, SPO-Xparty-INV-104, SPO-Xparty-PRE-101
-func (n Service) onProofAnswer(ctx context.Context, o ports.OpenedEnvelope, m party.ProofAnswer, now time.Time) (string, error) {
+func (n Service) onProofAnswer(ctx context.Context, o partyport.OpenedEnvelope, m party.ProofAnswer, now time.Time) (string, error) {
 	if err := n.Proofs.ready(); err != nil {
 		return "", appmail.Refused(err)
 	}

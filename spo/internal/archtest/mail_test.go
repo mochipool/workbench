@@ -19,10 +19,10 @@ import (
 // spec: SPO-Xmail-SEC-002
 var mailImports = map[string][]string{
 	"/internal/domain/mail":    {"/internal/domain/party"},
-	"/internal/app/mail":       {"/internal/domain/mail", "/internal/domain/party", "/internal/ports", "/internal/ports/mailport", "/internal/ports/partylog"},
+	"/internal/app/mail":       {"/internal/domain/mail", "/internal/domain/party", "/internal/ports", "/internal/ports/envelopeport", "/internal/ports/mailport", "/internal/ports/partylog", "/internal/ports/partyport"},
 	"/internal/ports/mailport": {"/internal/domain/mail", "/internal/ports"},
-	"/internal/app/holding":    {"/internal/app/mail", "/internal/domain/mail", "/internal/domain/party", "/internal/ports", "/internal/ports/partylog"},
-	"/internal/app/session":    {"/internal/app/mail", "/internal/domain/mail", "/internal/domain/party", "/internal/ports", "/internal/ports/peerport"},
+	"/internal/app/holding":    {"/internal/app/mail", "/internal/domain/mail", "/internal/domain/party", "/internal/ports", "/internal/ports/envelopeport", "/internal/ports/partylog", "/internal/ports/partyport"},
+	"/internal/app/session":    {"/internal/app/mail", "/internal/domain/mail", "/internal/domain/party", "/internal/ports", "/internal/ports/envelopeport", "/internal/ports/peerport"},
 }
 
 func mailViolations(pkgs []pkg) (out []string, found int) {
@@ -69,7 +69,7 @@ var holdOnly = map[string][]string{
 	"HoldPadded":   {"internal/app/holding/holding.go", "internal/domain/party/hold.go", "internal/adapters/envelope/body.go"},
 	"PutHeld":      {"internal/app/holding/holding.go", "internal/app/mail/hold.go"},
 	"HeldEnvelope": {"internal/app/holding/holding.go", "internal/app/mail/hold.go"},
-	"MailHeldItem": {"internal/app/mail/hold.go", "internal/ports/party.go", "internal/ports/workspace.go", "internal/adapters/upstreamdir/layout.go", "internal/adapters/upstreamdir/list.go"},
+	"MailHeldItem": {"internal/app/mail/hold.go", "internal/ports/partykinds.go", "internal/ports/workspace.go", "internal/adapters/upstreamdir/layout.go", "internal/adapters/upstreamdir/list.go"},
 }
 
 // outboxOnly are the names that make an outbox of items or name its record, with the
@@ -79,7 +79,7 @@ var holdOnly = map[string][]string{
 // spec: SPO-Xmail-INV-003
 var outboxOnly = map[string][]string{
 	"RestoreOutbox":  {"internal/domain/mail/outbox.go", "internal/adapters/mailstore/mailstore.go"},
-	"MultisigOutbox": {"internal/adapters/mailstore/mailstore.go", "internal/ports/party.go", "internal/ports/workspace.go", "internal/adapters/upstreamdir/layout.go", "internal/adapters/upstreamdir/list.go"},
+	"MultisigOutbox": {"internal/adapters/mailstore/mailstore.go", "internal/ports/partykinds.go", "internal/ports/workspace.go", "internal/adapters/upstreamdir/layout.go", "internal/adapters/upstreamdir/list.go"},
 }
 
 func holdViolations(path string, f *ast.File) (out []string) {

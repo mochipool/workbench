@@ -8,13 +8,14 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 var (
-	_ ports.TxSubmitter    = (*Client)(nil)
-	_ ports.TxStatusReader = (*Client)(nil)
-	_ ports.TxEvaluator    = (*Client)(nil)
+	_ chainport.TxSubmitter    = (*Client)(nil)
+	_ chainport.TxStatusReader = (*Client)(nil)
+	_ txport.TxEvaluator       = (*Client)(nil)
 )
 
 const (
@@ -51,7 +52,7 @@ func submitRefuses(code int) bool {
 	return code >= 3000 && code <= 3999 && code != codeUnexpectedMempool
 }
 
-// Submit implements ports.TxSubmitter: submitTransaction, one attempt. The
+// Submit implements chainport.TxSubmitter: submitTransaction, one attempt. The
 // network of the endpoint is checked first; when that fails nothing is sent. A
 // ledger rejection, or a gateway's 4xx other than 408, 425 and 429, is a definite
 // refusal. A transport failure, a cancellation after the request left, any other
@@ -92,7 +93,7 @@ func (c *Client) Submit(ctx context.Context, signedTx []byte) (chain.TxID, error
 	return id, nil
 }
 
-// TxStatus implements ports.TxStatusReader. Ogmios cannot look a transaction up
+// TxStatus implements chainport.TxStatusReader. Ogmios cannot look a transaction up
 // by its id, so this is the reading the node adapter makes (SPO-Xconfirm-IF-004)
 // without the mempool, which only a stateful connection can be asked about. The
 // transaction's outputs and inputs are looked up in one request, so in one
@@ -105,7 +106,7 @@ func (c *Client) Submit(ctx context.Context, signedTx []byte) (chain.TxID, error
 //     still wait in a mempool: None is "not seen in the chain";
 //   - neither: Unknown. It may not be included yet, or be included with its
 //     outputs spent since.
-func (c *Client) TxStatus(ctx context.Context, q ports.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
+func (c *Client) TxStatus(ctx context.Context, q chainport.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
 	n := q.Outputs
 	if n <= 0 {
 		n = defaultProbeOutputs
@@ -146,7 +147,7 @@ func (c *Client) TxStatus(ctx context.Context, q ports.TxStatusQuery) (chain.Rea
 
 // deep is the status of a transaction with an unspent output: with its depth when
 // the caller waits for one and the chain is followed, without it otherwise.
-func (c *Client) deep(ctx context.Context, q ports.TxStatusQuery, outputs []chain.OutRef) (chain.Reading[chain.TxStatus], error) {
+func (c *Client) deep(ctx context.Context, q chainport.TxStatusQuery, outputs []chain.OutRef) (chain.Reading[chain.TxStatus], error) {
 	if q.Depth > 1 {
 		if st, ok, err := c.blockOf(ctx, q.ID, outputs); err == nil && ok {
 			return st, nil
@@ -157,13 +158,13 @@ func (c *Client) deep(ctx context.Context, q ports.TxStatusQuery, outputs []chai
 	return chain.Value(chain.TxStatus{State: chain.TxInBlock}), nil
 }
 
-// EvaluateTx implements ports.TxEvaluator: evaluateTransaction. Error 3010 is a
+// EvaluateTx implements txport.TxEvaluator: evaluateTransaction. Error 3010 is a
 // script that failed; any other failure, an unknown purpose and an answer
 // without a redeemer are Unknown, never zero units.
-func (c *Client) EvaluateTx(ctx context.Context, tx []byte) (chain.Reading[[]ports.EvaluatedRedeemer], error) {
+func (c *Client) EvaluateTx(ctx context.Context, tx []byte) (chain.Reading[[]txport.EvaluatedRedeemer], error) {
 	const method = "evaluateTransaction"
-	unk := func(why string) (chain.Reading[[]ports.EvaluatedRedeemer], error) {
-		return chain.Unknown[[]ports.EvaluatedRedeemer]("ogmios " + method + ": " + why), nil
+	unk := func(why string) (chain.Reading[[]txport.EvaluatedRedeemer], error) {
+		return chain.Unknown[[]txport.EvaluatedRedeemer]("ogmios " + method + ": " + why), nil
 	}
 	if len(tx) == 0 {
 		return unk("empty transaction")
@@ -181,14 +182,14 @@ func (c *Client) EvaluateTx(ctx context.Context, tx []byte) (chain.Reading[[]por
 	if err := c.query(ctx, method, cborParams(tx), &rows, true); err != nil {
 		var re *rpcError
 		if errors.As(err, &re) && re.code == codeScriptFailed {
-			return chain.Unknown[[]ports.EvaluatedRedeemer]("a script failed"), fmt.Errorf("%w: %v", ports.ErrScriptFailed, err)
+			return chain.Unknown[[]txport.EvaluatedRedeemer]("a script failed"), fmt.Errorf("%w: %v", txport.ErrScriptFailed, err)
 		}
-		return unknown[[]ports.EvaluatedRedeemer](ctx, err)
+		return unknown[[]txport.EvaluatedRedeemer](ctx, err)
 	}
 	if len(rows) == 0 {
 		return unk("the answer evaluates no redeemer")
 	}
-	out := make([]ports.EvaluatedRedeemer, 0, len(rows))
+	out := make([]txport.EvaluatedRedeemer, 0, len(rows))
 	for i, r := range rows {
 		tag, ok := map[string]txbuild.RedeemerTag{
 			"spend": txbuild.RedeemSpending, "mint": txbuild.RedeemMinting, "publish": txbuild.RedeemCertify,
@@ -197,7 +198,7 @@ func (c *Client) EvaluateTx(ctx context.Context, tx []byte) (chain.Reading[[]por
 		if !ok || r.Validator.Index == nil || *r.Validator.Index > 0xffffffff || r.Budget.Memory == nil || r.Budget.CPU == nil {
 			return unk(fmt.Sprintf("result %d is not a redeemer with a purpose, an index and a budget", i))
 		}
-		out = append(out, ports.EvaluatedRedeemer{Tag: tag, Index: uint32(*r.Validator.Index),
+		out = append(out, txport.EvaluatedRedeemer{Tag: tag, Index: uint32(*r.Validator.Index),
 			Units: txbuild.ExUnits{Mem: uint64(*r.Budget.Memory), Steps: uint64(*r.Budget.CPU)}})
 	}
 	return chain.Value(out), nil

@@ -12,7 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/catalystapi"
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/catalystport"
 )
 
 // wireCatalyst sets the reader of the Catalyst service in light and online
@@ -50,7 +50,7 @@ func wireCatalyst(env *cli.Env, o cli.WireOptions, w io.Writer) {
 //
 // spec: SPO-Xcatalyst-OUT-563
 type announcedCatalyst struct {
-	ports.CatalystReader
+	catalystport.CatalystReader
 	w      io.Writer
 	chosen bool
 	once   sync.Once
@@ -73,12 +73,12 @@ func (a *announcedCatalyst) say() {
 	})
 }
 
-func (a *announcedCatalyst) CatalystVoter(ctx context.Context, k [32]byte) (ports.CatalystVoter, error) {
+func (a *announcedCatalyst) CatalystVoter(ctx context.Context, k [32]byte) (catalystport.CatalystVoter, error) {
 	a.say()
 	return a.CatalystReader.CatalystVoter(ctx, k)
 }
 
-func (a *announcedCatalyst) CatalystStake(ctx context.Context, k [32]byte) (ports.CatalystStake, error) {
+func (a *announcedCatalyst) CatalystStake(ctx context.Context, k [32]byte) (catalystport.CatalystStake, error) {
 	a.say()
 	return a.CatalystReader.CatalystStake(ctx, k)
 }

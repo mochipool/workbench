@@ -1,9 +1,9 @@
 package vaultkms
 
 import (
-	"fmt"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"fmt"
 )
 
 // The answers are read by a scanner of this package, not by encoding/json or
@@ -58,7 +58,7 @@ type jsonScan struct {
 }
 
 func scanErr(why string) error {
-	return fmt.Errorf("%w: the answer is not the JSON this call returns (%s)", ports.ErrBackendResponse, why)
+	return fmt.Errorf("%w: the answer is not the JSON this call returns (%s)", wrapport.ErrBackendResponse, why)
 }
 
 // scanJSON checks body as one JSON object and returns the values at the paths

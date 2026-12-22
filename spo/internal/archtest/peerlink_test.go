@@ -14,10 +14,10 @@ import (
 // spec: SPO-Xpeerlink-SEC-201
 var peerLinkImports = map[string][]string{
 	"/internal/domain/peerlink": {"/internal/domain/party"},
-	"/internal/ports/peerport":  {"/internal/domain/party", "/internal/domain/peerlink", "/internal/ports"},
-	"/internal/adapters/peerlink": {"/internal/domain/party", "/internal/domain/peerlink", "/internal/ports", "/internal/ports/peerport", "/internal/ports/streamport",
+	"/internal/ports/peerport":  {"/internal/domain/party", "/internal/domain/peerlink", "/internal/ports", "/internal/ports/envelopeport"},
+	"/internal/adapters/peerlink": {"/internal/domain/party", "/internal/domain/peerlink", "/internal/ports", "/internal/ports/envelopeport", "/internal/ports/peerport", "/internal/ports/streamport",
 		"/internal/adapters/grpcwire", "/internal/adapters/grpcwire/peerlinkv1"}, // its wire (ADR 0018)
-	"/internal/adapters/tailcat/peertunnel": {"/internal/domain/party", "/internal/ports", "/internal/ports/peerport", "/internal/adapters/peerlink", "/internal/adapters/tailcat/stream", "/internal/platform/secret",
+	"/internal/adapters/tailcat/peertunnel": {"/internal/domain/party", "/internal/ports", "/internal/ports/envelopeport", "/internal/ports/peerport", "/internal/adapters/peerlink", "/internal/adapters/tailcat/stream", "/internal/platform/secret",
 		"/internal/domain/relay"}, // the address of the group's own relay
 }
 

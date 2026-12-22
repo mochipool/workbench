@@ -11,7 +11,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/adapters/scratchdir"
 	"github.com/mochipool/workbench/spo/internal/app/layoutread"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 )
 
 type fileWriter struct {
@@ -19,7 +19,7 @@ type fileWriter struct {
 	paths []string
 }
 
-func (f *fileWriter) WriteSnapshotFile(_ context.Context, path string, snap ports.Snapshot) error {
+func (f *fileWriter) WriteSnapshotFile(_ context.Context, path string, snap layoutport.Snapshot) error {
 	f.paths = append(f.paths, path)
 	if f.err != nil {
 		return f.err
@@ -35,7 +35,7 @@ func TestTheScratchFileIsBuiltHashedAndRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := &fileWriter{}
-	snap := ports.Snapshot{Meta: ports.SnapshotMeta{WorkspaceID: []byte("ws-id-16-bytes!!")}}
+	snap := layoutport.Snapshot{Meta: layoutport.SnapshotMeta{WorkspaceID: []byte("ws-id-16-bytes!!")}}
 	f, err := layoutread.BuildScratch(context.Background(), sc, w, snap)
 	if err != nil {
 		t.Fatal(err)

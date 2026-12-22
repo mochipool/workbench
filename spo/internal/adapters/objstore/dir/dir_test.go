@@ -1,6 +1,8 @@
 package dir
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
+
 	"bytes"
 	"context"
 	"errors"
@@ -12,8 +14,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 func newStore(t *testing.T) (*Store, string) {
@@ -61,7 +61,7 @@ func TestDirPutGetHasList(t *testing.T) {
 	if ok, _ := s.Has(ctx, "backups/ab/9.spo"); ok {
 		t.Fatal("Has of an absent object")
 	}
-	if _, err := s.Get(ctx, "backups/ab/9.spo"); !errors.Is(err, ports.ErrObjectNotFound) {
+	if _, err := s.Get(ctx, "backups/ab/9.spo"); !errors.Is(err, objectport.ErrObjectNotFound) {
 		t.Fatalf("Get of absent: %v", err)
 	}
 	l, err := s.List(ctx, "backups/ab/")
@@ -88,7 +88,7 @@ func TestDirNeverOverwritesAndIdenticalRePutIsANoOp(t *testing.T) {
 		t.Fatal("an identical re-put replaced the file")
 	}
 	for _, other := range []string{"second", "firsT", "first+"} {
-		if err := put(s, "a/b.spo", other); !errors.Is(err, ports.ErrObjectExists) {
+		if err := put(s, "a/b.spo", other); !errors.Is(err, objectport.ErrObjectExists) {
 			t.Fatalf("different bytes %q: %v", other, err)
 		}
 	}
@@ -194,7 +194,7 @@ func TestDirSizeMismatchIsRefusedAndLeavesNothing(t *testing.T) {
 func TestDirProbe(t *testing.T) {
 	s, _ := newStore(t)
 	p, err := s.Check(context.Background())
-	if err != nil || p.Kind != ports.SinkDir {
+	if err != nil || p.Kind != objectport.SinkDir {
 		t.Fatalf("%+v %v", p, err)
 	}
 }
@@ -287,10 +287,10 @@ func TestDirGetRange(t *testing.T) {
 	if string(b) != "456789" {
 		t.Fatalf("%q", b)
 	}
-	if _, err := s.GetRange(context.Background(), "a/b", 10); !errors.Is(err, ports.ErrRangeNotSatisfiable) {
+	if _, err := s.GetRange(context.Background(), "a/b", 10); !errors.Is(err, objectport.ErrRangeNotSatisfiable) {
 		t.Fatalf("%v", err)
 	}
-	if _, err := s.GetRange(context.Background(), "a/zz", 1); !errors.Is(err, ports.ErrObjectNotFound) {
+	if _, err := s.GetRange(context.Background(), "a/zz", 1); !errors.Is(err, objectport.ErrObjectNotFound) {
 		t.Fatalf("%v", err)
 	}
 	if _, err := s.GetRange(context.Background(), "../a", 1); err == nil {

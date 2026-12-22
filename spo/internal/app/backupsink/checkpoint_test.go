@@ -13,6 +13,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/checkpoint"
 	"github.com/mochipool/workbench/spo/internal/domain/sshsig"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
 	"github.com/mochipool/workbench/spo/test/fakesk"
 )
 
@@ -31,12 +33,12 @@ type ckRig struct {
 	clock  time.Time
 }
 
-func newCkRig(t *testing.T, kind ports.SinkKind, policy string) *ckRig {
+func newCkRig(t *testing.T, kind objectport.SinkKind, policy string) *ckRig {
 	t.Helper()
 	r := newRig(t, kind, policy)
 	sk := fakesk.New(map[string]string{skDev: skPIN})
 	p, _ := ports.TakeSecret([]byte(skPIN))
-	en, err := sk.EnrolSigner(context.Background(), ports.SignerEnrolRequest{Device: skDev, RPID: checkpoint.Application, PIN: p})
+	en, err := sk.EnrolSigner(context.Background(), factorport.SignerEnrolRequest{Device: skDev, RPID: checkpoint.Application, PIN: p})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +103,7 @@ func (c *ckRig) objectGets() int {
 //
 // spec: SPO-Xbackup-OUT-013
 func TestPushSignsAfterTheObjectIsVerifiedAndPutsTheCheckpoint(t *testing.T) {
-	c := newCkRig(t, ports.SinkS3, "hardware")
+	c := newCkRig(t, objectport.SinkS3, "hardware")
 	var sawObjectBeforeSigning bool
 	c.sk.OnSign = func() {
 		// at the moment of the touch the object is already in the sink and was
@@ -149,7 +151,7 @@ func TestPushSignsAfterTheObjectIsVerifiedAndPutsTheCheckpoint(t *testing.T) {
 //
 // spec: SPO-Xbackup-OUT-013
 func TestPushWithoutAKeyIsStageOne(t *testing.T) {
-	c := newCkRig(t, ports.SinkS3, "hardware")
+	c := newCkRig(t, objectport.SinkS3, "hardware")
 	c.rig.cp = nil
 	res, err := c.push()
 	if err != nil {
@@ -165,8 +167,8 @@ func TestPushWithoutAKeyIsStageOne(t *testing.T) {
 //
 // spec: SPO-Xbackup-OUT-014
 func TestSigningFailureAfterUploadThenRerunSignsWithoutUploading(t *testing.T) {
-	c := newCkRig(t, ports.SinkS3, "hardware")
-	c.sk.FailSign = ports.ErrFactorTimeout
+	c := newCkRig(t, objectport.SinkS3, "hardware")
+	c.sk.FailSign = factorport.ErrFactorTimeout
 	res, err := c.push()
 	if err == nil || !errors.Is(err, ErrNotSigned) || !strings.Contains(err.Error(), "uploaded and verified, but NOT signed") || !strings.Contains(err.Error(), "does not upload it again") && !strings.Contains(err.Error(), "without uploading") && !strings.Contains(err.Error(), "not upload it again") {
 		t.Fatalf("%v", err)
@@ -201,7 +203,7 @@ func TestSigningFailureAfterUploadThenRerunSignsWithoutUploading(t *testing.T) {
 //
 // spec: SPO-Xbackup-OUT-014
 func TestPushRefusesAForeignCheckpointUnderTheName(t *testing.T) {
-	c := newCkRig(t, ports.SinkS3, "hardware")
+	c := newCkRig(t, objectport.SinkS3, "hardware")
 	res, err := c.push()
 	if err != nil {
 		t.Fatal(err)
@@ -227,7 +229,7 @@ func TestAnAuthenticatorWithoutVerificationFlagPutsNothing(t *testing.T) {
 		"no verification": func(s *fakesk.Source) { s.DropUV = true },
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := newCkRig(t, ports.SinkS3, "hardware")
+			c := newCkRig(t, objectport.SinkS3, "hardware")
 			set(c.sk)
 			_, err := c.push()
 			if err == nil || !errors.Is(err, ErrNotSigned) {
@@ -244,7 +246,7 @@ func TestAnAuthenticatorWithoutVerificationFlagPutsNothing(t *testing.T) {
 //
 // spec: SPO-Xbackup-OUT-015
 func TestRestoreWithTheLongLivedPinPicksTheNewestValidBackup(t *testing.T) {
-	c := newCkRig(t, ports.SinkDir, "hardware")
+	c := newCkRig(t, objectport.SinkDir, "hardware")
 	for _, seq := range []uint64{3, 5, 9} {
 		if _, err := c.backupAt(seq); err != nil {
 			t.Fatal(err)
@@ -268,14 +270,14 @@ func TestRestoreWithTheLongLivedPinPicksTheNewestValidBackup(t *testing.T) {
 //
 // spec: SPO-Xbackup-OUT-015
 func TestAForgedNewerCheckpointIsSkippedWithoutDownloadingItsObject(t *testing.T) {
-	c := newCkRig(t, ports.SinkDir, "hardware")
+	c := newCkRig(t, objectport.SinkDir, "hardware")
 	for _, seq := range []uint64{3, 5} {
 		if _, err := c.backupAt(seq); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// the attacker's newer backup, signed by their own key
-	evil := newCkRig(t, ports.SinkDir, "hardware")
+	evil := newCkRig(t, objectport.SinkDir, "hardware")
 	forged := fakeFile(wsHex, 9, macHex, "payload-evil")
 	evil.content = forged
 	res, err := evil.push()
@@ -316,7 +318,7 @@ func TestAForgedNewerCheckpointIsSkippedWithoutDownloadingItsObject(t *testing.T
 //
 // spec: SPO-Xbackup-OUT-015
 func TestRestoreRefusesBelowTheMinimumSequence(t *testing.T) {
-	c := newCkRig(t, ports.SinkDir, "hardware")
+	c := newCkRig(t, objectport.SinkDir, "hardware")
 	for _, seq := range []uint64{3, 5} {
 		if _, err := c.backupAt(seq); err != nil {
 			t.Fatal(err)
@@ -346,7 +348,7 @@ func TestAnObjectThatDiffersFromItsStatementIsRefusedAndSetsAFloor(t *testing.T)
 		"a longer object":                func(b []byte) []byte { return append(append([]byte(nil), b...), 'x') },
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := newCkRig(t, ports.SinkDir, "hardware")
+			c := newCkRig(t, objectport.SinkDir, "hardware")
 			var newer PushResult
 			for _, seq := range []uint64{4, 8} {
 				r, err := c.backupAt(seq)
@@ -369,7 +371,7 @@ func TestAnObjectThatDiffersFromItsStatementIsRefusedAndSetsAFloor(t *testing.T)
 		})
 	}
 	// an unverified (forged) checkpoint sets no floor: the next valid one is used
-	c := newCkRig(t, ports.SinkDir, "hardware")
+	c := newCkRig(t, objectport.SinkDir, "hardware")
 	if _, err := c.backupAt(4); err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +389,7 @@ func TestAnObjectThatDiffersFromItsStatementIsRefusedAndSetsAFloor(t *testing.T)
 //
 // spec: SPO-Xbackup-SEC-018
 func TestBareNewerNamesDoNotHideAValidBackup(t *testing.T) {
-	c := newCkRig(t, ports.SinkDir, "hardware")
+	c := newCkRig(t, objectport.SinkDir, "hardware")
 	if _, err := c.backupAt(5); err != nil {
 		t.Fatal(err)
 	}
@@ -405,7 +407,7 @@ func TestBareNewerNamesDoNotHideAValidBackup(t *testing.T) {
 //
 // spec: SPO-Xbackup-SEC-018
 func TestALimitStopNamesTheUnexaminedCountAndBelowStartsLower(t *testing.T) {
-	c := newCkRig(t, ports.SinkDir, "hardware")
+	c := newCkRig(t, objectport.SinkDir, "hardware")
 	if _, err := c.backupAt(1); err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +433,7 @@ func TestALimitStopNamesTheUnexaminedCountAndBelowStartsLower(t *testing.T) {
 //
 // spec: SPO-Xbackup-OUT-015
 func TestTheSlotTableOfTheFileMustMatchTheStatement(t *testing.T) {
-	c := newCkRig(t, ports.SinkDir, "hardware")
+	c := newCkRig(t, objectport.SinkDir, "hardware")
 	if _, err := c.backupAt(6); err != nil {
 		t.Fatal(err)
 	}
@@ -459,7 +461,7 @@ func TestTheSlotTableOfTheFileMustMatchTheStatement(t *testing.T) {
 //
 // spec: SPO-Xbackup-OUT-015
 func TestATransportFailureDoesNotFallBackToAnOlderBackup(t *testing.T) {
-	c := newCkRig(t, ports.SinkDir, "hardware")
+	c := newCkRig(t, objectport.SinkDir, "hardware")
 	for _, seq := range []uint64{3, 7} {
 		if _, err := c.backupAt(seq); err != nil {
 			t.Fatal(err)
@@ -485,7 +487,7 @@ func TestATransportFailureDoesNotFallBackToAnOlderBackup(t *testing.T) {
 //
 // spec: SPO-Xbackup-SEC-018
 func TestTheSearchIsBounded(t *testing.T) {
-	c := newCkRig(t, ports.SinkDir, "hardware")
+	c := newCkRig(t, objectport.SinkDir, "hardware")
 	ws := mustHex(wsHex)
 	// 40 newer backups with a checkpoint that does not verify, then one good one
 	if _, err := c.backupAt(1); err != nil {
@@ -530,7 +532,7 @@ func TestTheSearchIsBounded(t *testing.T) {
 //
 // spec: SPO-Xbackup-SEC-019
 func TestReplayOfAnOldValidBackupNeedsASequenceInThePin(t *testing.T) {
-	c := newCkRig(t, ports.SinkDir, "hardware")
+	c := newCkRig(t, objectport.SinkDir, "hardware")
 	for _, seq := range []uint64{3, 12} {
 		if _, err := c.backupAt(seq); err != nil {
 			t.Fatal(err)
@@ -556,7 +558,7 @@ func TestReplayOfAnOldValidBackupNeedsASequenceInThePin(t *testing.T) {
 //
 // spec: SPO-Xbackup-OUT-016
 func TestListShowsCheckpointsAndPinnedVerification(t *testing.T) {
-	c := newCkRig(t, ports.SinkDir, "hardware")
+	c := newCkRig(t, objectport.SinkDir, "hardware")
 	for _, seq := range []uint64{3, 5} {
 		if _, err := c.backupAt(seq); err != nil {
 			t.Fatal(err)
@@ -610,7 +612,7 @@ func TestListShowsCheckpointsAndPinnedVerification(t *testing.T) {
 //
 // spec: SPO-Xbackup-OUT-015
 func TestACheckpointMustNameTheObjectItSitsBeside(t *testing.T) {
-	c := newCkRig(t, ports.SinkDir, "hardware")
+	c := newCkRig(t, objectport.SinkDir, "hardware")
 	var five PushResult
 	for _, seq := range []uint64{3, 5} {
 		r, err := c.backupAt(seq)
@@ -639,7 +641,7 @@ func TestACheckpointMustNameTheObjectItSitsBeside(t *testing.T) {
 // spec: SPO-Xbackup-SEC-018
 func TestAStatementWithAnImpossibleSizeSetsAFloor(t *testing.T) {
 	for _, size := range []uint64{0, uint64(DefaultMaxObjectSize) + 1} {
-		c := newCkRig(t, ports.SinkDir, "hardware")
+		c := newCkRig(t, objectport.SinkDir, "hardware")
 		if _, err := c.backupAt(2); err != nil {
 			t.Fatal(err)
 		}

@@ -22,6 +22,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
@@ -430,7 +431,7 @@ func (s *Session) take(ctx context.Context, d peerport.Delivery) {
 }
 
 // handle is Handle, on a shared workspace as one turn of it.
-func (s *Session) handle(ctx context.Context, rcv ports.Received) (appmail.Handled, error) {
+func (s *Session) handle(ctx context.Context, rcv envelopeport.Received) (appmail.Handled, error) {
 	if s.Turns == nil {
 		return s.Handle(ctx, rcv)
 	}
@@ -599,7 +600,7 @@ func (s *Session) hold(ctx context.Context, fp party.Fingerprint, session uint64
 		case err == nil:
 			s.emit(Event{Kind: HandedOver, Peer: fp, Held: j.Held})
 		case errors.Is(err, mail.ErrNotDue):
-		case errors.Is(err, ports.ErrNoRoute), errors.Is(err, ports.ErrClosed), ctx.Err() != nil:
+		case errors.Is(err, envelopeport.ErrNoRoute), errors.Is(err, envelopeport.ErrClosed), ctx.Err() != nil:
 			return failed
 		default:
 			held[j.Party], failed = true, true
@@ -641,7 +642,7 @@ func (s *Session) deliver(ctx context.Context, fp party.Fingerprint, session uin
 		case err == nil:
 			s.emit(Event{Kind: Delivered, Peer: fp, Item: it})
 		case errors.Is(err, mail.ErrNotDue):
-		case errors.Is(err, ports.ErrNoRoute), errors.Is(err, ports.ErrClosed), ctx.Err() != nil:
+		case errors.Is(err, envelopeport.ErrNoRoute), errors.Is(err, envelopeport.ErrClosed), ctx.Err() != nil:
 			return failed // nothing was sent, or the session is ending
 		case errors.Is(err, peerport.ErrNotAcknowledged):
 			held[it.Type], failed = true, true

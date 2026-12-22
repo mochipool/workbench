@@ -4,9 +4,9 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
-	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 )
 
 // Refusals of a set of slots.
@@ -26,8 +26,8 @@ var (
 type Required struct {
 	read    bool
 	keys    []custody.RequiredKey
-	members map[custody.Role]map[txbuild.KeyHash]bool // of the scripts the body names
-	scripts []nativescript.Script                     // all that are beside the body
+	members map[custody.Role]map[chain.KeyHash]bool // of the scripts the body names
+	scripts []nativescript.Script                   // all that are beside the body
 }
 
 // Unchecked is the answer where no reader of transactions is wired.
@@ -39,7 +39,7 @@ var Unchecked = Required{}
 //
 // spec: SPO-Xparty-SEC-841
 func RequiredBy(keys []custody.RequiredKey, scripts [][]byte) (Required, error) {
-	r := Required{read: true, keys: keys, members: map[custody.Role]map[txbuild.KeyHash]bool{}}
+	r := Required{read: true, keys: keys, members: map[custody.Role]map[chain.KeyHash]bool{}}
 	for _, raw := range scripts {
 		s, err := nativescript.Parse(raw)
 		if err != nil {
@@ -52,7 +52,7 @@ func RequiredBy(keys []custody.RequiredKey, scripts [][]byte) (Required, error) 
 				continue
 			}
 			if r.members[k.Role] == nil {
-				r.members[k.Role] = map[txbuild.KeyHash]bool{}
+				r.members[k.Role] = map[chain.KeyHash]bool{}
 			}
 			addKeys(r.members[k.Role], s)
 		}
@@ -60,9 +60,9 @@ func RequiredBy(keys []custody.RequiredKey, scripts [][]byte) (Required, error) 
 	return r, nil
 }
 
-func addKeys(to map[txbuild.KeyHash]bool, s nativescript.Script) {
+func addKeys(to map[chain.KeyHash]bool, s nativescript.Script) {
 	if s.Kind == nativescript.Sig {
-		to[txbuild.KeyHash(s.Key)] = true
+		to[chain.KeyHash(s.Key)] = true
 	}
 	for _, sub := range s.Subs {
 		addKeys(to, sub)
@@ -85,7 +85,7 @@ func (r Required) Check(slots []Slot) error {
 		}
 		found := false
 		for _, s := range slots {
-			found = found || s.KeyHash == txbuild.KeyHash(k.Hash)
+			found = found || s.KeyHash == chain.KeyHash(k.Hash)
 		}
 		if !found {
 			return fmt.Errorf("%w: the %s key %x", ErrMissingSigner, roleWord(k.Role), k.Hash[:])
@@ -94,7 +94,7 @@ func (r Required) Check(slots []Slot) error {
 	for _, s := range slots {
 		named := s.Role == custody.RolePayment || r.members[s.Role][s.KeyHash]
 		for _, k := range r.keys {
-			if k.Script || txbuild.KeyHash(k.Hash) != s.KeyHash {
+			if k.Script || chain.KeyHash(k.Hash) != s.KeyHash {
 				continue
 			}
 			if k.Role.IsCold() && k.Role != s.Role {
@@ -136,7 +136,7 @@ func (r Required) CheckSession(s Session) error {
 	for _, sl := range s.Slots {
 		in := false
 		for _, sub := range r.scripts[0].Subs {
-			in = in || sub.Kind == nativescript.Sig && txbuild.KeyHash(sub.Key) == sl.KeyHash
+			in = in || sub.Kind == nativescript.Sig && chain.KeyHash(sub.Key) == sl.KeyHash
 		}
 		if !sl.Member || sl.Role != custody.RolePayment || !in {
 			return fmt.Errorf("%w: slot %q is no member of the shared wallet", ErrNotRequired, sl.Name)

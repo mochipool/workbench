@@ -13,11 +13,12 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/unlock"
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // Cold-key recovery after the sixth review: what a rotation or recovery may leave
@@ -33,11 +34,11 @@ type fakeMnemonic struct{}
 
 func mnemonicVKeyAt(words string, account, index uint32) []byte {
 	h := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d", words, account, index)))
-	return pool.MarshalEnvelope(pool.Envelope{Type: "VerificationKey_ed25519", Description: "", CborHex: "5820" + hex.EncodeToString(h[:])})
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: "VerificationKey_ed25519", Description: "", CborHex: "5820" + hex.EncodeToString(h[:])})
 }
 
 func (fakeMnemonic) DeriveColdMnemonicVKey(_ context.Context, f *secret.Buffer) ([]byte, error) {
-	w, a, i, err := ports.SplitMnemonicFile(f)
+	w, a, i, err := keyport.SplitMnemonicFile(f)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +55,7 @@ func putMnemonic(t *testing.T, s *Store, words string) { putMnemonicAt(t, s, wor
 func putMnemonicAt(t *testing.T, s *Store, words string, account, index uint32, meta bool) {
 	t.Helper()
 	env := mnemonicVKeyAt(words, account, index)
-	id, err := ports.IdentityOfVKey(custody.RoleCommitteeCold, env)
+	id, err := keyport.IdentityOfVKey(custody.RoleCommitteeCold, env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func putMnemonicAt(t *testing.T, s *Store, words string, account, index uint32, 
 	}
 	k := owned(secret.Take([]byte(words)))
 	if meta {
-		k, err = ports.MnemonicFileWithDerivation(k, account, index)
+		k, err = keyport.MnemonicFileWithDerivation(k, account, index)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -102,7 +103,7 @@ func forgeColdWith(t *testing.T, s *Store, ref ports.Ref, plain string, hdr seal
 		if err != nil {
 			t.Fatal(err)
 		}
-		id, err := ports.IdentityOfVKey(custody.RoleCommitteeCold, b)
+		id, err := keyport.IdentityOfVKey(custody.RoleCommitteeCold, b)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -19,6 +19,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 )
 
 // ---- rotate: replace this workspace's own identity -----------------------------------
@@ -115,7 +116,7 @@ peer enroll it from scratch: spo party enroll.`,
 				}
 				// the link is started before the question: a session that runs
 				// already is found before the operator answers, not after
-				var deliver func(context.Context, []ports.SealedAnnouncement) map[party.MessageID]bool
+				var deliver func(context.Context, []partyport.SealedAnnouncement) map[party.MessageID]bool
 				if overLink {
 					link, err := r.startLink(ctx, nil)
 					if err != nil {
@@ -126,7 +127,7 @@ peer enroll it from scratch: spo party enroll.`,
 					var closeErr error
 					end := func() error { once.Do(func() { closeErr = link.Close() }); return closeErr }
 					defer func() { err = errors.Join(err, end()) }()
-					deliver = func(ctx context.Context, as []ports.SealedAnnouncement) map[party.MessageID]bool {
+					deliver = func(ctx context.Context, as []partyport.SealedAnnouncement) map[party.MessageID]bool {
 						fmt.Fprintf(w, "Announcing it to %d peer(s) over the peer link, up to %s:\n", len(as), rotationWait)
 						got := r.deliverAnnouncements(ctx, link, as)
 						_ = end()
@@ -146,7 +147,7 @@ peer enroll it from scratch: spo party enroll.`,
 				if err != nil {
 					return err
 				}
-				req := ports.RotateRequest{Label: label}
+				req := partyport.RotateRequest{Label: label}
 				if fresh != nil {
 					req.NewNode, req.Address = &fresh.keys.Node, fresh.keys.Address
 				}

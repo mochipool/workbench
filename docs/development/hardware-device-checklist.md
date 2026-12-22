@@ -82,7 +82,7 @@ Commands select a hardware holder with `--hardware` on the key-generation comman
 Underneath:
 
 * key generation plans against the signer's profile and exports through it (`app/hwkeys`, with the exporters of `app/wallet`, `app/poolops` and `app/governance`);
-* transaction use cases bring the body to hardware-canonical form (`txflow`, `ports.HardwareCanonicalizer`) before the body is fixed and shown, then ask the device for each witness.
+* transaction use cases bring the body to hardware-canonical form (`txflow`, `txport.HardwareCanonicalizer`) before the body is fixed and shown, then ask the device for each witness.
 
 Also wired: the Calidus registration signed by a hardware pool cold key (`pool calidus register-metadata`, after a confirmation that shows the hash the device displays), the Catalyst voting key made on a Ledger, and the CIP-36 registration signed by a hardware stake key with the same wallet's payment key passed as the rewards key. All the device keys of a transaction are asked for in one call (`WitnessMany`, used by `txflow`); a request for one key also shows the device the other keys of its own that the transaction names.
 

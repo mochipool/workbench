@@ -29,11 +29,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Refusals of the governance use cases, beyond those of domain/governance and
@@ -159,14 +161,14 @@ func refuseExisting(r ports.NamedReader, refs ...ports.NamedRef) error {
 	return nil
 }
 
-func vkeyHash(env []byte) (txbuild.KeyHash, error) {
-	e, err := pool.ParseEnvelope(env)
+func vkeyHash(env []byte) (chain.KeyHash, error) {
+	e, err := keyfile.ParseEnvelope(env)
 	if err != nil {
-		return txbuild.KeyHash{}, err
+		return chain.KeyHash{}, err
 	}
 	raw, err := e.Key32()
 	if err != nil {
-		return txbuild.KeyHash{}, err
+		return chain.KeyHash{}, err
 	}
 	return txbuild.HashKey(raw), nil
 }
@@ -177,10 +179,10 @@ func vkeyHash(env []byte) (txbuild.KeyHash, error) {
 // the signing and ledger ports and exactly one of Submitter and Queue.
 type Base struct {
 	Store     ports.NamedStore
-	Addresses ports.AddressInspector
-	Params    ports.ProtocolParametersReader
-	Tip       ports.TipReader
-	Utxos     ports.UtxoReader
+	Addresses chainport.AddressInspector
+	Params    chainport.ProtocolParametersReader
+	Tip       chainport.TipReader
+	Utxos     chainport.UtxoReader
 	Pipeline  txflow.Pipeline
 
 	// NetworkID is the network the addresses must belong to.
@@ -191,8 +193,8 @@ type Base struct {
 	Selection txbuild.SelectionStrategy
 	// Files and Encrypter are needed only by a request with Extras that name
 	// metadata files or ask for message encryption.
-	Files     ports.MetadataFileReader
-	Encrypter ports.MessageEncrypter
+	Files     txport.MetadataFileReader
+	Encrypter txport.MessageEncrypter
 }
 
 // Result is what a transaction use case did. Nothing in it is secret.
@@ -214,7 +216,7 @@ type Result struct {
 	// interactive confirmation shows it; a caller that skipped the confirmation
 	// (--yes) prints the same one from here (Fee, TTL, Size and TxID are the
 	// result's).
-	Summary ports.TxSummary
+	Summary txport.TxSummary
 	// Decisions records the explicit operator decisions that shaped the
 	// transaction (an acknowledged unverified anchor, a cleared anchor).
 	Decisions []string
@@ -223,7 +225,7 @@ type Result struct {
 type payer struct {
 	name string
 	addr chain.Address
-	hash txbuild.KeyHash
+	hash chain.KeyHash
 	key  custody.KeyRef
 }
 
@@ -293,8 +295,8 @@ type txRun struct {
 	extras  *txparam.Extras
 	pass    *ports.Secret
 	params  chain.ProtocolParameters
-	summary ports.TxSummary
-	queued  ports.QueuedTx
+	summary txport.TxSummary
+	queued  txport.QueuedTx
 	// ttl overrides the default validity (25b: tip + 25000), zero keeps it.
 	ttl uint64
 	// refuseMixed refuses a hardware key together with a key-file key
@@ -360,20 +362,20 @@ func (b Base) early(r txRun) error {
 //
 // spec: SPO-Ptx-MODE-001, SPO-Ptx-MODE-002, SPO-Ptx-MODE-003, SPO-Ptx-MODE-004, SPO-Ptx-PRE-001, SPO-Ptx-INV-001, SPO-Ptx-INV-002,
 // spec: SPO-Ptx-INV-006, SPO-Ptx-INV-010
-func (b Base) execute(ctx context.Context, r txRun) (txflow.Result, ports.TxSummary, error) {
+func (b Base) execute(ctx context.Context, r txRun) (txflow.Result, txport.TxSummary, error) {
 	if err := b.Pipeline.Check(); err != nil {
-		return txflow.Result{}, ports.TxSummary{}, err
+		return txflow.Result{}, txport.TxSummary{}, err
 	}
 	// The extra parameters are resolved before any network access.
 	//
 	// spec: SPO-Pparam-IF-010, SPO-Pparam-IF-016
 	meta, err := txflow.ResolveExtras(txflow.ExtrasPorts{Files: b.Files, Encrypter: b.Encrypter}, r.extras, r.message, r.pass)
 	if err != nil {
-		return txflow.Result{}, ports.TxSummary{}, err
+		return txflow.Result{}, txport.TxSummary{}, err
 	}
 	tip, err := b.Tip.Tip(ctx)
 	if err != nil {
-		return txflow.Result{}, ports.TxSummary{}, fmt.Errorf("current slot: %w", err)
+		return txflow.Result{}, txport.TxSummary{}, fmt.Errorf("current slot: %w", err)
 	}
 	def := b.DefTTL
 	if r.ttl != 0 {
@@ -381,11 +383,11 @@ func (b Base) execute(ctx context.Context, r txRun) (txflow.Result, ports.TxSumm
 	}
 	ttl, err := txbuild.TTL(tip, def)
 	if err != nil {
-		return txflow.Result{}, ports.TxSummary{}, err
+		return txflow.Result{}, txport.TxSummary{}, err
 	}
 	utxos, err := b.Utxos.Utxos(ctx, r.payer.addr)
 	if err != nil {
-		return txflow.Result{}, ports.TxSummary{}, fmt.Errorf("the UTxOs of %s: %w", r.payer.name, err)
+		return txflow.Result{}, txport.TxSummary{}, fmt.Errorf("the UTxOs of %s: %w", r.payer.name, err)
 	}
 	var collateral []chain.Utxo
 	if r.plutus != nil {
@@ -393,7 +395,7 @@ func (b Base) execute(ctx context.Context, r txRun) (txflow.Result, ports.TxSumm
 		// (SPO-25b-INV-005, SPO-25b-INV-007).
 		col, rest, err := txbuild.PickCollateral(utxos)
 		if err != nil {
-			return txflow.Result{}, ports.TxSummary{}, fmt.Errorf("%s: %w (send 5 to 10 ADA, with no tokens, to the paying address)", r.payer.name, err)
+			return txflow.Result{}, txport.TxSummary{}, fmt.Errorf("%s: %w (send 5 to 10 ADA, with no tokens, to the paying address)", r.payer.name, err)
 		}
 		collateral, utxos = []chain.Utxo{col}, rest
 	}
@@ -403,7 +405,7 @@ func (b Base) execute(ctx context.Context, r txRun) (txflow.Result, ports.TxSumm
 	}
 	inputs, err := strategy.Select(utxos)
 	if err != nil {
-		return txflow.Result{}, ports.TxSummary{}, fmt.Errorf("%s: %w", r.payer.name, err)
+		return txflow.Result{}, txport.TxSummary{}, fmt.Errorf("%s: %w", r.payer.name, err)
 	}
 	var draft txbuild.Draft
 	switch {
@@ -415,31 +417,31 @@ func (b Base) execute(ctx context.Context, r txRun) (txflow.Result, ports.TxSumm
 		draft, err = txbuild.NewProposalDraft(r.payer.addr, inputs, r.props, r.message)
 	}
 	if err != nil {
-		return txflow.Result{}, ports.TxSummary{}, err
+		return txflow.Result{}, txport.TxSummary{}, err
 	}
 	if r.extras != nil {
 		if draft, err = meta.Attach(draft); err != nil {
-			return txflow.Result{}, ports.TxSummary{}, err
+			return txflow.Result{}, txport.TxSummary{}, err
 		}
 	}
 	if r.plutus != nil {
 		if draft, err = r.plutus.attach(draft, collateral); err != nil {
-			return txflow.Result{}, ports.TxSummary{}, err
+			return txflow.Result{}, txport.TxSummary{}, err
 		}
 	}
 	witnesses := uint(1 + len(r.signers))
 	prep, err := b.Pipeline.PrepareWith(draft, b.slots(r), witnesses, r.prepareOptions())
 	if err != nil {
-		return txflow.Result{}, ports.TxSummary{}, err
+		return txflow.Result{}, txport.TxSummary{}, err
 	}
 	sum := r.summary
 	sum.SourceAddr, sum.Source = r.payer.addr, r.payer.name
 	sum.Attachments = draft.AttachmentLines()
 	if sum.Deposit, err = draft.Deposits(); err != nil {
-		return txflow.Result{}, ports.TxSummary{}, err
+		return txflow.Result{}, txport.TxSummary{}, err
 	}
 	if sum.Refund, err = draft.Refunds(); err != nil {
-		return txflow.Result{}, ports.TxSummary{}, err
+		return txflow.Result{}, txport.TxSummary{}, err
 	}
 	in := txflow.Input{Draft: draft, Params: r.params, TTL: ttl, Prepared: prep, Witnesses: witnesses,
 		Summary: sum, Queued: r.queued, HardwareChangeKeys: b.changeKeys(ctx, r)}
@@ -464,7 +466,7 @@ func (b Base) execute(ctx context.Context, r txRun) (txflow.Result, ports.TxSumm
 // together (SPO-21b-MODE-001). The Fetcher is asked for the anchor's own URL, an
 // ipfs:// one included: which gateway serves that is the adapter's setting.
 type AnchorSource struct {
-	Fetcher ports.MetadataFetcher
+	Fetcher chainport.MetadataFetcher
 }
 
 // ResolvedAnchor is the outcome.

@@ -191,6 +191,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 
 	_ "modernc.org/sqlite" // driver name "sqlite"
 )
@@ -1269,7 +1270,7 @@ type FactorInfo struct {
 	Touch uint8
 	// Backend is the public reference of a Vault or KMS factor (zero for any
 	// other kind). It holds no credential.
-	Backend ports.BackendRef
+	Backend wrapport.BackendRef
 }
 
 // SlotInfo describes a key slot. Kind and id are structural data.

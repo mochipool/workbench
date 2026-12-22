@@ -8,7 +8,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/fakelink"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
@@ -83,7 +83,7 @@ func TestHoldThroughTheCommands(t *testing.T) {
 	// Alice's device gives hank a message for bob.
 	env := p.wa.SealTo(t, p.wb, party.Note{Text: "by way of hank"})
 	carry := p.wa.SealTo(t, wh, party.HoldCarry{For: fb, Until: wh.Clock.Now().Add(time.Hour).Unix(), Envelope: env})
-	if x, err := wh.Coordinator().Handle(context.Background(), ports.NetworkReceived(carry)); err == nil && !x.Refused {
+	if x, err := wh.Coordinator().Handle(context.Background(), envelopeport.NetworkReceived(carry)); err == nil && !x.Refused {
 		t.Error("a coordinator alone took an envelope to hold")
 	}
 	hs := hank()

@@ -10,7 +10,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -22,12 +22,12 @@ type fakeKeyGen struct {
 	err   error
 }
 
-func (f *fakeKeyGen) GenerateKES(context.Context) (ports.KeyPair, error) {
+func (f *fakeKeyGen) GenerateKES(context.Context) (keyport.KeyPair, error) {
 	f.calls++
 	if f.err != nil {
-		return ports.KeyPair{}, f.err
+		return keyport.KeyPair{}, f.err
 	}
-	return ports.KeyPair{VKey: []byte(fakeVKey), SKey: secret.Take([]byte(fakeSKey))}, nil
+	return keyport.KeyPair{VKey: []byte(fakeVKey), SKey: secret.Take([]byte(fakeSKey))}, nil
 }
 
 func setup(t *testing.T) (GenerateKesKey, *fakeKeyGen, string) {

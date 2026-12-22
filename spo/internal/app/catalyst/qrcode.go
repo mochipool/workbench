@@ -7,6 +7,7 @@ import (
 
 	domcat "github.com/mochipool/workbench/spo/internal/domain/catalyst"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/catalystport"
 )
 
 // ErrHardwareVotingKey: a voting key on a hardware wallet has no signing key
@@ -26,8 +27,8 @@ const QRDisplayOperation = "catalyst-qr-display"
 // handed to Renderer.
 type ExportVotingKeyQR struct {
 	Store    ports.NamedStore
-	Source   ports.VotingKeyQRSource
-	Renderer ports.QRCodeRenderer
+	Source   catalystport.VotingKeyQRSource
+	Renderer catalystport.QRCodeRenderer
 	Auditor  ports.WorkspaceAuditor
 }
 

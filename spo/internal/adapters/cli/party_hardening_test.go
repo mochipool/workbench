@@ -18,7 +18,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -278,7 +278,7 @@ func TestConnectResetsTheBackoffAfterAFrame(t *testing.T) {
 		case 3:
 			n.client.cfg.Hello(context.Background())
 			ref := n.openCollection()
-			pipe := partyrig.NewPipe(ports.ViaNetwork)
+			pipe := partyrig.NewPipe(envelopeport.ViaNetwork)
 			if _, err := n.C.Coordinator().RequestSignatures(context.Background(), multisig.RequestInput{Ref: ref, Purpose: "x"}, pipe.Transport()); err != nil {
 				return err
 			}
@@ -315,7 +315,7 @@ func TestOnlyTheRequestsOfOneCollectionAreFlushed(t *testing.T) {
 	ref2 := openRegistrationFor(t, s.C, "reg2", "carol", [28]byte(chash))
 	ctx := context.Background()
 	for _, ref := range []multisig.CollectionRef{s.ref, ref2} {
-		if _, err := s.C.Coordinator().RequestSignatures(ctx, multisig.RequestInput{Ref: ref, Renew: true}, ports.FileTransport(nil)); err != nil {
+		if _, err := s.C.Coordinator().RequestSignatures(ctx, multisig.RequestInput{Ref: ref, Renew: true}, envelopeport.FileTransport(nil)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -334,7 +334,7 @@ func TestOnlyTheRequestsOfOneCollectionAreFlushed(t *testing.T) {
 	defer bag.Close()
 	only := onlyCollection{ob: ob, collection: want}
 	narrowed := bag.Transport().Only(only.allow)
-	if narrowed.Kind() != ports.ViaFile {
+	if narrowed.Kind() != envelopeport.ViaFile {
 		t.Fatalf("narrowing changed the kind to %v", narrowed.Kind())
 	}
 	n, err := ob.Flush(ctx, narrowed)
@@ -370,7 +370,7 @@ func TestOutboxExportListsRecipientsAndAsksWhenThereAreSeveral(t *testing.T) {
 	ref2 := openRegistrationFor(t, s.C, "reg2", "carol", [28]byte(chash))
 	ctx := context.Background()
 	for _, ref := range []multisig.CollectionRef{s.ref, ref2} {
-		if _, err := s.C.Coordinator().RequestSignatures(ctx, multisig.RequestInput{Ref: ref, Renew: true}, ports.FileTransport(nil)); err != nil {
+		if _, err := s.C.Coordinator().RequestSignatures(ctx, multisig.RequestInput{Ref: ref, Renew: true}, envelopeport.FileTransport(nil)); err != nil {
 			t.Fatal(err)
 		}
 	}

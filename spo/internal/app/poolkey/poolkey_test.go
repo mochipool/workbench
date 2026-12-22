@@ -17,6 +17,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -334,11 +337,11 @@ func TestGenerateCalidusRegistrationRefusals(t *testing.T) {
 
 type failingDir struct{}
 
-func (failingDir) SignerFor(custody.KeyRef) (ports.Signer, error) { return failingSigner{}, nil }
+func (failingDir) SignerFor(custody.KeyRef) (keyport.Signer, error) { return failingSigner{}, nil }
 
-// Connected implements ports.SignerDirectory.
-func (d failingDir) Connected(k custody.KeyRef) ([]ports.ConnectedSigner, error) {
-	return ports.ConnectedVia(d, k)
+// Connected implements keyport.SignerDirectory.
+func (d failingDir) Connected(k custody.KeyRef) ([]keyport.ConnectedSigner, error) {
+	return keyport.ConnectedVia(d, k)
 }
 
 type failingSigner struct{}
@@ -346,8 +349,8 @@ type failingSigner struct{}
 func (failingSigner) Profile() custody.Profile {
 	return custody.NewProfile("failing").Allow(custody.RolePoolCold, custody.OpSignCip88)
 }
-func (failingSigner) SignCip88(context.Context, custody.Key[custody.PoolCold], cose.Cip88) (ports.Registration, error) {
-	return ports.Registration{}, errors.New("device gone")
+func (failingSigner) SignCip88(context.Context, custody.Key[custody.PoolCold], cose.Cip88) (signatureport.Registration, error) {
+	return signatureport.Registration{}, errors.New("device gone")
 }
 
 // A hardware cold key takes precedence over a software one and is refused up
@@ -378,13 +381,13 @@ func TestRegistrationHardwareColdKeyRefusedUpFront(t *testing.T) {
 }
 
 type recReader struct {
-	got     []ports.CalidusFilter
-	entries []ports.CalidusEntry
+	got     []chainport.CalidusFilter
+	entries []chainport.CalidusEntry
 	err     error
 }
 
 func (*recReader) Source() chain.Source { return "test" }
-func (r *recReader) CalidusKeys(_ context.Context, f ports.CalidusFilter) ([]ports.CalidusEntry, error) {
+func (r *recReader) CalidusKeys(_ context.Context, f chainport.CalidusFilter) ([]chainport.CalidusEntry, error) {
 	r.got = append(r.got, f)
 	return r.entries, r.err
 }
@@ -415,17 +418,17 @@ func TestQueryCalidusClassifiesSubjects(t *testing.T) {
 
 	for _, c := range []struct {
 		subject string
-		want    ports.CalidusFilter
+		want    chainport.CalidusFilter
 	}{
-		{phraseID, ports.CalidusFilter{IDBech: phraseID}},
-		{"cal", ports.CalidusFilter{IDBech: phraseID}}, // cal.calidus.id before cal.calidus.vkey
-		{strings.ToUpper(pub), ports.CalidusFilter{PubKeyHex: pub}},
-		{strings.Repeat("c", 64), ports.CalidusFilter{IDBech: phraseID}},
-		{poolBech, ports.CalidusFilter{PoolBech: poolBech}},
-		{"ph", ports.CalidusFilter{PoolBech: hexPool}},
-		{"pl", ports.CalidusFilter{PoolBech: wantPool}},
-		{"ALL", ports.CalidusFilter{}},
-		{"./cal", ports.CalidusFilter{IDBech: phraseID}},
+		{phraseID, chainport.CalidusFilter{IDBech: phraseID}},
+		{"cal", chainport.CalidusFilter{IDBech: phraseID}}, // cal.calidus.id before cal.calidus.vkey
+		{strings.ToUpper(pub), chainport.CalidusFilter{PubKeyHex: pub}},
+		{strings.Repeat("c", 64), chainport.CalidusFilter{IDBech: phraseID}},
+		{poolBech, chainport.CalidusFilter{PoolBech: poolBech}},
+		{"ph", chainport.CalidusFilter{PoolBech: hexPool}},
+		{"pl", chainport.CalidusFilter{PoolBech: wantPool}},
+		{"ALL", chainport.CalidusFilter{}},
+		{"./cal", chainport.CalidusFilter{IDBech: phraseID}},
 	} {
 		rd := &recReader{}
 		if _, err := (QueryCalidus{Store: r.store, Reader: rd}).Run(ctx, c.subject); err != nil {
@@ -471,7 +474,7 @@ func TestQueryCalidusResults(t *testing.T) {
 	if err != nil || len(res.Entries) != 0 || res.UniqueIDs != 0 {
 		t.Errorf("no entries: %v %+v", err, res)
 	}
-	rd.entries = []ports.CalidusEntry{
+	rd.entries = []chainport.CalidusEntry{
 		{PoolBech: "pool1a", IDBech: "calidus1x", Nonce: 5, HasNonce: true, TxHash: "aa", BlockTime: time.Unix(100, 0)},
 		{PoolBech: "pool1a", IDBech: "calidus1y", Nonce: 9, HasNonce: true, TxHash: "bb", BlockTime: time.Unix(200, 0)},
 		{PoolBech: "pool1b", IDBech: "calidus1y", TxHash: "cc"},
@@ -505,11 +508,11 @@ func TestRegistrationFromAnotherColdKeyIsRefused(t *testing.T) {
 
 type impostorDir struct{}
 
-func (impostorDir) SignerFor(custody.KeyRef) (ports.Signer, error) { return impostorSigner{}, nil }
+func (impostorDir) SignerFor(custody.KeyRef) (keyport.Signer, error) { return impostorSigner{}, nil }
 
-// Connected implements ports.SignerDirectory.
-func (d impostorDir) Connected(k custody.KeyRef) ([]ports.ConnectedSigner, error) {
-	return ports.ConnectedVia(d, k)
+// Connected implements keyport.SignerDirectory.
+func (d impostorDir) Connected(k custody.KeyRef) ([]keyport.ConnectedSigner, error) {
+	return keyport.ConnectedVia(d, k)
 }
 
 type impostorSigner struct{}
@@ -519,8 +522,8 @@ func (impostorSigner) Profile() custody.Profile {
 }
 
 // SignCip88 registers for the pool of a cold key of its own.
-func (impostorSigner) SignCip88(_ context.Context, _ custody.Key[custody.PoolCold], reg cose.Cip88) (ports.Registration, error) {
+func (impostorSigner) SignCip88(_ context.Context, _ custody.Key[custody.PoolCold], reg cose.Cip88) (signatureport.Registration, error) {
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	reg.PoolID = cose.Blake2b224(pub)
-	return ports.Registration{CBOR: reg.Metadata(pub, ed25519.Sign(priv, reg.ToBeSigned()))}, nil
+	return signatureport.Registration{CBOR: reg.Metadata(pub, ed25519.Sign(priv, reg.ToBeSigned()))}, nil
 }

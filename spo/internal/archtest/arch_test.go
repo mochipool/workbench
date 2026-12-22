@@ -185,7 +185,7 @@ func TestBackupSinkUseCaseImportsNoAdapter(t *testing.T) {
 }
 
 // ADR 0012 stage 1 (F14): a use case does not touch the file system. It gets
-// scratch space through ports.Scratch. No non-test package under internal/app
+// scratch space through scratchport.Scratch. No non-test package under internal/app
 // imports "os".
 //
 // spec: SPO-Xbackup-INV-002

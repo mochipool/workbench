@@ -9,6 +9,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
 )
 
 // ErrNoTransferFile: there is no transfer file to read the results from.
@@ -48,7 +49,7 @@ var ErrNoTransferFile = errors.New("there is no transfer file: carry the file ba
 type SettleFromBundle struct {
 	Store  ports.NamedStore
 	Lister ports.SourceLister
-	Bundle ports.BundleReader
+	Bundle transferport.BundleReader
 	Clock  ports.Clock
 	// Appliers are those of Settle for the kinds other than assets.
 	Appliers map[string]Applier

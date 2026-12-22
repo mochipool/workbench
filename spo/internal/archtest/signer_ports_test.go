@@ -12,18 +12,18 @@ import (
 
 // The narrow signing port of ADR 0014 is named by few packages: a package that
 // names it can hold or build one, and the point of making it separate from
-// ports.MessageSigner is that nothing else can reach
+// signatureport.MessageSigner is that nothing else can reach
 // the power to sign a binding or a revoke. The scan is over the identifiers of the
 // non-test Go files of the module, so a comment or a string does not count.
 //
-//	ProofSigner: its definition (ports/signatures.go), the use case
+//	ProofSigner: its definition (ports/proofport), the use case
 //	  app/proofsign, the software vault adapter adapters/native, the device
 //	  type of its own in adapters/hwcli/proof.go, and the composition root cmd/spo.
 //
 // spec: SPO-Xwalletproof-SEC-022
 func TestOnlyTheUseCaseTheAdaptersAndTheRootNameTheNarrowSigningPort(t *testing.T) {
 	allowed := map[string][]string{
-		"ProofSigner": {"internal/ports/signatures.go", "internal/app/proofsign/", "internal/adapters/native/", "internal/adapters/hwcli/proof.go", "cmd/spo/"},
+		"ProofSigner": {"internal/ports/proofport/proof.go", "internal/app/proofsign/", "internal/adapters/native/", "internal/adapters/hwcli/proof.go", "cmd/spo/"},
 	}
 	root, err := filepath.Abs("../..")
 	if err != nil {

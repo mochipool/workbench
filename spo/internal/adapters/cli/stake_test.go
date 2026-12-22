@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 type stakeParams struct{}
@@ -56,9 +57,9 @@ func (f fakePools) PoolState(context.Context, chain.PoolID) (chain.Reading[chain
 // sets before it runs.
 type stakeFix struct {
 	*sendFixture
-	rewards, cross ports.RewardAccountReader
-	pools          ports.PoolStateReader
-	dreps          ports.DRepStateReader
+	rewards, cross chainport.RewardAccountReader
+	pools          chainport.PoolStateReader
+	dreps          chainport.DRepStateReader
 	// absent removes capabilities, with a reason.
 	absent map[Cap]string
 }
@@ -69,7 +70,7 @@ func newStakeFix(t *testing.T) *stakeFix {
 	f.deps.Wire = func(st ports.Store, o WireOptions) (*Env, error) {
 		led := native.Ledger{}
 		soft := native.SoftwareKeys{}
-		env := &Env{Mode: o.Mode, NetworkID: ports.NetworkTestnet, Clock: cliClock{},
+		env := &Env{Mode: o.Mode, NetworkID: chainport.NetworkTestnet, Clock: cliClock{},
 			AddressInspector: led, MinOutputCalculator: led, FeeEstimator: led, TxBodyBuilder: led, TxAssembler: led,
 			Addresses: led, Certs: led, CertDecoder: led, PaymentKeys: soft, StakeKeys: soft,
 			Genesis: cliGenesis{}, Tip: cliTip{}, Params: stakeParams{}, Utxos: fakeUtxos{}, Queue: f.queue,

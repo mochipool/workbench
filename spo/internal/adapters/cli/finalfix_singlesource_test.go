@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	dgov "github.com/mochipool/workbench/spo/internal/domain/governance"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,7 +40,7 @@ type queueSeeing struct {
 	seen  int
 }
 
-func (q *queueSeeing) Enqueue(ctx context.Context, t ports.QueuedTx) error {
+func (q *queueSeeing) Enqueue(ctx context.Context, t txport.QueuedTx) error {
 	q.rec.mu.Lock()
 	for _, e := range q.rec.ev {
 		if e.Operation == SingleSourceOperation {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func has(w *world.World, name string, kind ports.Kind) bool {
 
 func description(t *testing.T, vkey []byte) string {
 	t.Helper()
-	e, err := pool.ParseEnvelope(vkey)
+	e, err := keyfile.ParseEnvelope(vkey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +184,7 @@ func TestColdAndGovernanceKeysOnLedger(t *testing.T) {
 	if err != nil || ctr.Next != 0 {
 		t.Fatalf("counter %+v %v", ctr, err)
 	}
-	env, _ := pool.ParseEnvelope(cold.VKey)
+	env, _ := keyfile.ParseEnvelope(cold.VKey)
 	raw, _ := env.Key32()
 	if string(ctr.ColdVKey[:]) != string(raw) {
 		t.Error("the counter is not over the device's verification key")

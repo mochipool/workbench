@@ -155,8 +155,10 @@ func hasBuildTag(f *ast.File, tag string) bool {
 var readerAllowedImports = map[string]bool{
 	"context": true, "errors": true, "fmt": true, "io": true, "io/fs": true, "os": true,
 	"path/filepath": true, "regexp": true, "sort": true, "strconv": true, "strings": true, "sync": true,
-	module + "/internal/ports":           true,
-	module + "/internal/platform/secret": true,
+	module + "/internal/ports":            true,
+	module + "/internal/ports/importport": true,
+	module + "/internal/ports/txport":     true, // MetadataFileReader
+	module + "/internal/platform/secret":  true,
 }
 
 // readerAllowedOS are the only identifiers of package os the reader may use:
@@ -283,7 +285,7 @@ func TestQRCodeRendererHasNoFileOutput(t *testing.T) {
 	n := 0
 	for _, f := range []string{
 		filepath.Join(root, "internal", "adapters", "qrcode", "qrcode.go"),
-		filepath.Join(root, "internal", "ports", "qrcode.go"),
+		filepath.Join(root, "internal", "ports", "catalystport", "qrcode.go"),
 	} {
 		af, err := parser.ParseFile(fset, f, nil, 0)
 		if err != nil {

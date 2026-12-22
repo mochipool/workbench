@@ -14,11 +14,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/poolops"
 	"github.com/mochipool/workbench/spo/internal/app/wallet"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -168,7 +170,7 @@ func TestPaymentAccountParity(t *testing.T) {
 	if code := e.upstream(t, upDir, "exec", "02_genPaymentAddrOnly.sh", "w", "cli"); code != 0 {
 		t.Fatalf("upstream 02 exited %d", code)
 	}
-	uc := wallet.GeneratePaymentAccount{Store: st, KeyGen: native.SoftwareKeys{}, Addresses: native.Ledger{}, NetworkID: ports.NetworkTestnet}
+	uc := wallet.GeneratePaymentAccount{Store: st, KeyGen: native.SoftwareKeys{}, Addresses: native.Ledger{}, NetworkID: chainport.NetworkTestnet}
 	if _, err := uc.Run(context.Background(), wallet.GeneratePaymentRequest{Name: "w"}); err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +201,7 @@ func TestWalletCliParity(t *testing.T) {
 	if code := e.upstream(t, upDir, "exec", "03a_genStakingPaymentAddr.sh", "owner", "cli"); code != 0 {
 		t.Fatalf("upstream 03a exited %d", code)
 	}
-	uc := walletUC(st, ports.NetworkTestnet)
+	uc := walletUC(st, chainport.NetworkTestnet)
 	if _, err := uc.Run(context.Background(), wallet.GenerateWalletRequest{Name: "owner", Source: wallet.WalletKeysRandom}); err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +249,7 @@ func TestWalletMnemonicParity(t *testing.T) {
 			}
 			m := secret.Take([]byte(phrase))
 			defer m.Destroy()
-			_, err := walletUC(st, ports.NetworkTestnet).Run(context.Background(), wallet.GenerateWalletRequest{
+			_, err := walletUC(st, chainport.NetworkTestnet).Run(context.Background(), wallet.GenerateWalletRequest{
 				Name: "owner", Source: wallet.WalletKeysMnemonic, Account: tc.a, Index: tc.i, Mnemonic: m})
 			if err != nil {
 				t.Fatal(err)
@@ -285,7 +287,7 @@ func TestWalletFreshMnemonicParity(t *testing.T) {
 	if code := e.upstream(t, upDir, "exec", "03a_genStakingPaymentAddr.sh", "owner", "mnemonics"); code != 0 {
 		t.Fatalf("upstream 03a exited %d", code)
 	}
-	if _, err := walletUC(st, ports.NetworkTestnet).Run(context.Background(), wallet.GenerateWalletRequest{Name: "owner", Source: wallet.WalletKeysMnemonic}); err != nil {
+	if _, err := walletUC(st, chainport.NetworkTestnet).Run(context.Background(), wallet.GenerateWalletRequest{Name: "owner", Source: wallet.WalletKeysMnemonic}); err != nil {
 		t.Fatal(err)
 	}
 	diff(t, "03a fresh mnemonics", keySnapshot(t, upDir, "owner"), keySnapshot(t, portDir, "owner"))
@@ -316,10 +318,10 @@ func TestNativeSoftwareKeysMatchCardanoCLI(t *testing.T) {
 	nets := []struct {
 		id   uint8
 		flag []string
-	}{{ports.NetworkTestnet, []string{"--testnet-magic", "2"}}, {ports.NetworkMainnet, []string{"--mainnet"}}}
+	}{{chainport.NetworkTestnet, []string{"--testnet-magic", "2"}}, {chainport.NetworkMainnet, []string{"--mainnet"}}}
 
 	rawOf := func(vkey []byte) []byte {
-		env, err := pool.ParseEnvelope(vkey)
+		env, err := keyfile.ParseEnvelope(vkey)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -336,7 +338,7 @@ func TestNativeSoftwareKeysMatchCardanoCLI(t *testing.T) {
 		}
 		return p
 	}
-	check := func(label string, pair ports.KeyPair) {
+	check := func(label string, pair keyport.KeyPair) {
 		defer pair.SKey.Destroy()
 		out := e.latest(t, execx.Lit("key"), execx.Lit("verification-key"), execx.Lit("--signing-key-file"), execx.SecretIn(pair.SKey),
 			execx.Lit("--verification-key-file"), execx.Lit("/dev/stdout"))
@@ -402,7 +404,7 @@ func TestDerivedKeysMatchCardanoCLI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for label, pair := range map[string]ports.KeyPair{"payment": keys.Payment, "stake": keys.Stake} {
+		for label, pair := range map[string]keyport.KeyPair{"payment": keys.Payment, "stake": keys.Stake} {
 			ext := e.latest(t, execx.Lit("key"), execx.Lit("verification-key"), execx.Lit("--signing-key-file"), execx.SecretIn(pair.SKey),
 				execx.Lit("--verification-key-file"), execx.Lit("/dev/stdout"))
 			extFile := filepath.Join(t.TempDir(), "ext.vkey")
@@ -438,7 +440,7 @@ func TestWalletMnemonicsFileRefusalParity(t *testing.T) {
 	if code := e.upstream(t, upDir, "exec", "03a_genStakingPaymentAddr.sh", "owner", "mnemonics"); code != 1 {
 		t.Errorf("upstream exited %d, want 1", code)
 	}
-	_, err := walletUC(st, ports.NetworkTestnet).Run(context.Background(), wallet.GenerateWalletRequest{Name: "owner", Source: wallet.WalletKeysMnemonic})
+	_, err := walletUC(st, chainport.NetworkTestnet).Run(context.Background(), wallet.GenerateWalletRequest{Name: "owner", Source: wallet.WalletKeysMnemonic})
 	if !errors.Is(err, wallet.ErrMnemonicsExist) {
 		t.Errorf("port: %v", err)
 	}

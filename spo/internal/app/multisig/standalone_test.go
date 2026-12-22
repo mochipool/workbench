@@ -16,6 +16,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -34,8 +36,8 @@ func openShared(t *testing.T, s *scene, name string) error {
 	t.Helper()
 	_, err := s.C.Coordinator().OpenCollecting(ctx, name, txflow.Collecting{Body: s.body, TTL: s.ttl,
 		Slots:    []txflow.Slot{{Label: "bob.staking", Key: custody.KeyRef{Role: custody.RoleStake}, Hash: s.bobHash}},
-		Summary:  ports.TxSummary{Kind: "stake delegation"},
-		Queued:   ports.QueuedTx{Type: "Transaction", FromName: "apay"},
+		Summary:  txport.TxSummary{Kind: "stake delegation"},
+		Queued:   txport.QueuedTx{Type: "Transaction", FromName: "apay"},
 		Consumes: []ports.NamedRef{{Name: "bob", Kind: ports.DelegCert}}})
 	return err
 }
@@ -87,7 +89,7 @@ func TestStandaloneCollectionIsSentAsSigned(t *testing.T) {
 	send := func(ask multisig.Ask) error {
 		_, err := c.Send(ctx, multisig.SendRequest{Name: "move", Confirm: ask,
 			Params: chain.ProtocolParameters{MaxTxSize: 16384},
-			Pipeline: txflow.Pipeline{Signers: struct{ ports.SignerDirectory }{}, Min: native.Ledger{}, Fees: native.Ledger{}, Bodies: native.Ledger{},
+			Pipeline: txflow.Pipeline{Signers: struct{ keyport.SignerDirectory }{}, Min: native.Ledger{}, Fees: native.Ledger{}, Bodies: native.Ledger{},
 				Assembler: native.Ledger{}, Submitter: sub}})
 		return err
 	}

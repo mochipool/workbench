@@ -14,8 +14,11 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -28,7 +31,7 @@ func (cliIssuer) Profile() custody.Profile {
 // cliCold is the cold key of the workspace these tests write.
 var cliCold = ed25519.NewKeyFromSeed([]byte("0123456789abcdef0123456789abcdef"))
 
-func (cliIssuer) IssueOpCert(_ context.Context, _ custody.Key[custody.PoolCold], req ports.OpCertRequest) ([]byte, error) {
+func (cliIssuer) IssueOpCert(_ context.Context, _ custody.Key[custody.PoolCold], req signatureport.OpCertRequest) ([]byte, error) {
 	m := append([]byte(nil), req.KesVKey...)
 	m = binary.BigEndian.AppendUint64(m, req.Counter)
 	m = binary.BigEndian.AppendUint64(m, req.KesPeriod)
@@ -44,16 +47,16 @@ func (cliIssuer) IssueOpCert(_ context.Context, _ custody.Key[custody.PoolCold],
 	b = append(b, head(0, req.KesPeriod)...)
 	b = append(append(b, head(2, 64)...), ed25519.Sign(cliCold, m)...)
 	b = append(append(b, head(2, 32)...), cliCold.Public().(ed25519.PublicKey)...)
-	return pool.MarshalEnvelope(pool.Envelope{Type: pool.TypeOpCert, CborHex: hex.EncodeToString(b)}), nil
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: pool.TypeOpCert, CborHex: hex.EncodeToString(b)}), nil
 }
 
 type cliDir struct{}
 
-func (cliDir) SignerFor(custody.KeyRef) (ports.Signer, error) { return cliIssuer{}, nil }
+func (cliDir) SignerFor(custody.KeyRef) (keyport.Signer, error) { return cliIssuer{}, nil }
 
-// Connected implements ports.SignerDirectory.
-func (d cliDir) Connected(k custody.KeyRef) ([]ports.ConnectedSigner, error) {
-	return ports.ConnectedVia(d, k)
+// Connected implements keyport.SignerDirectory.
+func (d cliDir) Connected(k custody.KeyRef) ([]keyport.ConnectedSigner, error) {
+	return keyport.ConnectedVia(d, k)
 }
 
 type cliTip struct{}
@@ -111,7 +114,7 @@ type wired struct {
 
 func (w *wired) wire(_ ports.Store, o WireOptions) (*Env, error) {
 	w.got, w.seen = o, true
-	env := &Env{Mode: o.Mode, Signers: cliDir{}, SignerKinds: []ports.Signer{cliIssuer{}}, KesKeys: fakeKeyGen{},
+	env := &Env{Mode: o.Mode, Signers: cliDir{}, SignerKinds: []keyport.Signer{cliIssuer{}}, KesKeys: fakeKeyGen{},
 		Clock: cliClock{}, AllowUnverified: o.Mode == ModeOffline}
 	if o.Genesis.Shelley != "" {
 		env.Genesis = cliGenesis{}

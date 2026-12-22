@@ -107,7 +107,7 @@ func (s Service) ImportRevoke(ctx context.Context, sign1, coseKey []byte) (proof
 
 // RevokeByDevice withdraws every wallet proof made for this device with the
 // device's own key, for an operator whose wallet key is lost or out of reach. sign
-// is the identity's (ports.LocalIdentity.SignDeviceRevoke). The binding held is
+// is the identity's (partyport.LocalIdentity.SignDeviceRevoke). The binding held is
 // dropped whatever key signed it, and the next one starts later. No key history is
 // asked: no wallet key takes part.
 //

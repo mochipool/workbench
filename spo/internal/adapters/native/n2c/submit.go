@@ -13,10 +13,10 @@ import (
 	"github.com/blinklabs-io/gouroboros/protocol/localtxsubmission"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
-var _ ports.TxSubmitter = (*Client)(nil)
+var _ chainport.TxSubmitter = (*Client)(nil)
 
 // RejectedError: the node's mempool refused the transaction. Reason is the
 // node's text of the ledger rule failures when the library could decode them;

@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 	"github.com/mochipool/workbench/spo/test/realsvc"
 )
 
@@ -94,7 +94,7 @@ func (k realKMS) newKey(t *testing.T, in map[string]any) string {
 
 func (k realKMS) client(t *testing.T, endpoint, arn string, getenv func(string) string) *KMS {
 	t.Helper()
-	c, err := NewKMS(ports.BackendRef{Kind: ports.BackendAWSKMS, Address: endpoint, Key: arn},
+	c, err := NewKMS(wrapport.BackendRef{Kind: wrapport.BackendAWSKMS, Address: endpoint, Key: arn},
 		KMSOptions{PrivateEndpoint: endpoint, AllowLoopbackHTTP: k.throwaway, Timeout: 15 * time.Second, Getenv: getenv})
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +128,7 @@ func TestRealKMSKeyStates(t *testing.T) {
 	opens(t, "an enabled key", c, blob, b)
 
 	other := k.newKey(t, map[string]any{})
-	refuses(t, "a blob of another key", k.client(t, k.endpoint, other, k.getenv), blob, ports.ErrBackendRefused, "")
+	refuses(t, "a blob of another key", k.client(t, k.endpoint, other, k.getenv), blob, wrapport.ErrBackendRefused, "")
 	asym := k.newKey(t, map[string]any{"KeySpec": "RSA_2048", "KeyUsage": "ENCRYPT_DECRYPT"})
 	buf, _ := testB(t)
 	if _, err := k.client(t, k.endpoint, asym, k.getenv).Wrap(context.Background(), buf, realWC); err == nil {
@@ -147,7 +147,7 @@ func TestRealKMSKeyStates(t *testing.T) {
 		}
 	}
 	must("DisableKey", map[string]any{})
-	refuses(t, "a disabled key", c, blob, ports.ErrBackendConfig, "DisabledException")
+	refuses(t, "a disabled key", c, blob, wrapport.ErrBackendConfig, "DisabledException")
 	must("EnableKey", map[string]any{})
 	opens(t, "enabled again", c, blob, b)
 	if st, _ := k.do(t, region, "RotateKeyOnDemand", map[string]any{"KeyId": arn}); st == 200 {
@@ -156,12 +156,12 @@ func TestRealKMSKeyStates(t *testing.T) {
 		t.Logf("RotateKeyOnDemand: status %d", st)
 	}
 	must("ScheduleKeyDeletion", map[string]any{"PendingWindowInDays": 7})
-	refuses(t, "a key scheduled for deletion", c, blob, ports.ErrBackendConfig, "")
+	refuses(t, "a key scheduled for deletion", c, blob, wrapport.ErrBackendConfig, "")
 	must("CancelKeyDeletion", map[string]any{})
 	must("EnableKey", map[string]any{})
 	opens(t, "the deletion cancelled", c, blob, b)
 
-	refuses(t, "the key of another region", k.client(t, k.endpoint, strings.Replace(arn, region, "us-west-2", 1), k.getenv), blob, ports.ErrBackendConfig, "NotFoundException")
+	refuses(t, "the key of another region", k.client(t, k.endpoint, strings.Replace(arn, region, "us-west-2", 1), k.getenv), blob, wrapport.ErrBackendConfig, "NotFoundException")
 }
 
 // A service that checks signatures: the wrong secret, the wrong session token,
@@ -196,20 +196,20 @@ func TestRealKMSRefusesCredentials(t *testing.T) {
 		}
 		return text
 	}
-	refuses(t, "a wrong secret key", wrong, blob, ports.ErrBackendCredential, says("clock"))
-	refuses(t, "a wrong session token", k.client(t, k.endpoint, k.arn, with("AWS_SESSION_TOKEN", "notTheToken")), blob, ports.ErrBackendCredential, "")
-	refuses(t, "an unknown key id", k.client(t, k.endpoint, k.arn, with("AWS_ACCESS_KEY_ID", "ASIAZZZZZZZZZZZZZZZZ")), blob, ports.ErrBackendCredential, "")
+	refuses(t, "a wrong secret key", wrong, blob, wrapport.ErrBackendCredential, says("clock"))
+	refuses(t, "a wrong session token", k.client(t, k.endpoint, k.arn, with("AWS_SESSION_TOKEN", "notTheToken")), blob, wrapport.ErrBackendCredential, "")
+	refuses(t, "an unknown key id", k.client(t, k.endpoint, k.arn, with("AWS_ACCESS_KEY_ID", "ASIAZZZZZZZZZZZZZZZZ")), blob, wrapport.ErrBackendCredential, "")
 	late := k.client(t, k.endpoint, k.arn, k.getenv)
 	late.o.Now = func() time.Time { return time.Now().Add(-time.Hour) }
 	if got, err := late.Unwrap(context.Background(), blob, realWC); err == nil && k.throwaway {
 		got.Destroy()
 		t.Log("this emulator does not check the time of a request")
 	} else {
-		refuses(t, "a clock an hour slow", late, blob, ports.ErrBackendCredential, "clock")
+		refuses(t, "a clock an hour slow", late, blob, wrapport.ErrBackendCredential, "clock")
 	}
 	if s := strings.SplitN(os.Getenv(realsvc.KMSNoDecrypt), ",", 3); len(s) == 3 {
 		nd := k.client(t, k.endpoint, k.arn, env("AWS_ACCESS_KEY_ID", s[0], "AWS_SECRET_ACCESS_KEY", s[1], "AWS_SESSION_TOKEN", s[2]))
-		refuses(t, "a policy without kms:Decrypt", nd, blob, ports.ErrBackendCredential, says("AccessDeniedException"))
+		refuses(t, "a policy without kms:Decrypt", nd, blob, wrapport.ErrBackendCredential, says("AccessDeniedException"))
 	}
 }
 
@@ -226,7 +226,7 @@ func TestRealKMSThroughAWebIdentity(t *testing.T) {
 	if err := os.WriteFile(f, []byte("eyJhbGciOiJub25lIn0.eyJzdWIiOiJzcG8ifQ."), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := NewKMS(ports.BackendRef{Kind: ports.BackendAWSKMS, Address: k.endpoint, Key: k.arn}, KMSOptions{PrivateEndpoint: k.endpoint, PrivateSTSEndpoint: sts,
+	c, err := NewKMS(wrapport.BackendRef{Kind: wrapport.BackendAWSKMS, Address: k.endpoint, Key: k.arn}, KMSOptions{PrivateEndpoint: k.endpoint, PrivateSTSEndpoint: sts,
 		AllowLoopbackHTTP: true, RoleARN: role, WebIdentityTokenFile: f, Timeout: 15 * time.Second, Getenv: env()})
 	if err != nil {
 		t.Fatal(err)
@@ -252,11 +252,11 @@ func TestRealKMSBehindAFaultyFront(t *testing.T) {
 		kind   error
 		says   string
 	}{
-		{"throttled", 400, `{"__type":"ThrottlingException","message":"Rate exceeded"}`, ports.ErrBackendUnavailable, "ThrottlingException"},
-		{"internal", 500, `{"__type":"KMSInternalException"}`, ports.ErrBackendUnavailable, "KMSInternalException"},
-		{"a gateway", 502, `<html></html>`, ports.ErrBackendUnavailable, "502"},
-		{"huge", 200, `{"Plaintext":"` + strings.Repeat("A", 1<<20) + `"}`, ports.ErrBackendResponse, ""},
-		{"a redirect", 301, "", ports.ErrBackendResponse, "redirect"},
+		{"throttled", 400, `{"__type":"ThrottlingException","message":"Rate exceeded"}`, wrapport.ErrBackendUnavailable, "ThrottlingException"},
+		{"internal", 500, `{"__type":"KMSInternalException"}`, wrapport.ErrBackendUnavailable, "KMSInternalException"},
+		{"a gateway", 502, `<html></html>`, wrapport.ErrBackendUnavailable, "502"},
+		{"huge", 200, `{"Plaintext":"` + strings.Repeat("A", 1<<20) + `"}`, wrapport.ErrBackendResponse, ""},
+		{"a redirect", 301, "", wrapport.ErrBackendResponse, "redirect"},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.Copy(io.Discard, r.Body)

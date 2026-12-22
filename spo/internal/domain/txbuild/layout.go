@@ -52,7 +52,7 @@ type BodySpec struct {
 	// The ledger encodes a set: the encoder sorts them and drops duplicates, as
 	// cardano-cli does. Each one needs its own witness, so the caller counts it
 	// in the witness count of the fee estimate (SPO-13b-INV-001).
-	RequiredSigners []KeyHash
+	RequiredSigners []chain.KeyHash
 	// Plutus is the script, redeemers and collateral the body and its witness
 	// set carry: the collateral inputs (body key 13), the script-data hash
 	// (key 11), the script and the redeemers (witness set keys 7 and 5).

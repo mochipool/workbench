@@ -33,7 +33,7 @@ const (
 	maxSlots    = 256
 	// MaxSlotsObject bounds the stored slots object. It is plaintext and decoded
 	// from the directory before anything is known about it; a store holds at most
-	// 64 slots (ports.SnapshotMaxSlots) of at most 4 KiB each.
+	// 64 slots (layoutport.SnapshotMaxSlots) of at most 4 KiB each.
 	MaxSlotsObject = 256 << 10
 )
 

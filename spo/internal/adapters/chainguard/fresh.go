@@ -8,6 +8,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // MaxWebTipAge is how old the tip of a web provider may be, against the local
@@ -20,7 +21,7 @@ const MaxWebTipAge = chain.TipFreshnessWindow
 // Freshness asks a web provider for the time of its tip once and judges it against
 // the clock.
 type Freshness struct {
-	src   ports.TipTimeReader
+	src   chainport.TipTimeReader
 	clock ports.Clock
 
 	mu   sync.Mutex
@@ -29,7 +30,7 @@ type Freshness struct {
 }
 
 // NewFreshness is the freshness of one provider, for one command.
-func NewFreshness(src ports.TipTimeReader, clock ports.Clock) *Freshness {
+func NewFreshness(src chainport.TipTimeReader, clock ports.Clock) *Freshness {
 	return &Freshness{src: src, clock: clock}
 }
 
@@ -60,7 +61,7 @@ func (f *Freshness) Stale(ctx context.Context) string {
 }
 
 type freshRewards struct {
-	ports.RewardAccountReader
+	chainport.RewardAccountReader
 	f *Freshness
 }
 
@@ -72,7 +73,7 @@ func (r freshRewards) RewardAccount(ctx context.Context, s chain.StakeAddress) (
 }
 
 type freshPools struct {
-	ports.PoolStateReader
+	chainport.PoolStateReader
 	f *Freshness
 }
 
@@ -84,7 +85,7 @@ func (r freshPools) PoolState(ctx context.Context, p chain.PoolID) (chain.Readin
 }
 
 type freshDReps struct {
-	ports.DRepStateReader
+	chainport.DRepStateReader
 	f *Freshness
 }
 
@@ -96,7 +97,7 @@ func (r freshDReps) DRepState(ctx context.Context, id chain.DRepID) (chain.Readi
 }
 
 type freshCounters struct {
-	ports.OpCertCounterReader
+	chainport.OpCertCounterReader
 	f *Freshness
 }
 
@@ -109,12 +110,12 @@ func (r freshCounters) OpCertCounter(ctx context.Context, p chain.PoolID) (chain
 
 // OpCertCounterEnforced passes on what the wrapped reader's number means.
 func (r freshCounters) OpCertCounterEnforced() bool {
-	e, ok := r.OpCertCounterReader.(ports.OpCertCounterEnforcer)
+	e, ok := r.OpCertCounterReader.(chainport.OpCertCounterEnforcer)
 	return ok && e.OpCertCounterEnforced()
 }
 
 type freshInfos struct {
-	ports.PoolInfoReader
+	chainport.PoolInfoReader
 	f *Freshness
 }
 
@@ -126,26 +127,26 @@ func (r freshInfos) PoolInfo(ctx context.Context, p chain.PoolID) (chain.Reading
 }
 
 // Rewards is r while f is fresh: a stale reward account reads as Unknown, with the reason.
-func (f *Freshness) Rewards(r ports.RewardAccountReader) ports.RewardAccountReader {
+func (f *Freshness) Rewards(r chainport.RewardAccountReader) chainport.RewardAccountReader {
 	return freshRewards{r, f}
 }
 
 // Pools is r while f is fresh: a stale pool state reads as Unknown, with the reason.
-func (f *Freshness) Pools(r ports.PoolStateReader) ports.PoolStateReader {
+func (f *Freshness) Pools(r chainport.PoolStateReader) chainport.PoolStateReader {
 	return freshPools{r, f}
 }
 
 // DReps is r while f is fresh: a stale DRep state reads as Unknown, with the reason.
-func (f *Freshness) DReps(r ports.DRepStateReader) ports.DRepStateReader {
+func (f *Freshness) DReps(r chainport.DRepStateReader) chainport.DRepStateReader {
 	return freshDReps{r, f}
 }
 
 // Counters is r while f is fresh: a stale operational certificate counter reads as Unknown, with the reason.
-func (f *Freshness) Counters(r ports.OpCertCounterReader) ports.OpCertCounterReader {
+func (f *Freshness) Counters(r chainport.OpCertCounterReader) chainport.OpCertCounterReader {
 	return freshCounters{r, f}
 }
 
 // PoolInfos is r while f is fresh: a stale pool registration reads as Unknown, with the reason.
-func (f *Freshness) PoolInfos(r ports.PoolInfoReader) ports.PoolInfoReader {
+func (f *Freshness) PoolInfos(r chainport.PoolInfoReader) chainport.PoolInfoReader {
 	return freshInfos{r, f}
 }

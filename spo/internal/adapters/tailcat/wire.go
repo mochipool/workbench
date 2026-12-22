@@ -35,7 +35,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/grpcwire"
 	pb "github.com/mochipool/workbench/spo/internal/adapters/grpcwire/coordinatorv1"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 )
 
 // serviceName is what a hello asks for.
@@ -271,9 +271,9 @@ func (pc *peerConn) push(ctx context.Context, idle time.Duration, envelope []byt
 	select {
 	case <-pc.collect:
 	case <-late.C:
-		return ports.ErrNoRoute
+		return envelopeport.ErrNoRoute
 	case <-pc.w.Closed():
-		return ports.ErrNoRoute
+		return envelopeport.ErrNoRoute
 	case <-wctx.Done():
 		return fail(errIdle)
 	}

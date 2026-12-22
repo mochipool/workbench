@@ -8,6 +8,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
@@ -24,9 +25,9 @@ type Mover struct {
 	Open  func(context.Context, ports.NamedRef) (*ports.Secret, error)
 }
 
-var _ ports.PeerMover = Mover{}
+var _ partyport.PeerMover = Mover{}
 
-// Keep implements ports.PeerMover. The address is a secret record like every address.
+// Keep implements partyport.PeerMover. The address is a secret record like every address.
 func (m Mover) Keep(w ports.NamedWriter, from party.Fingerprint, address string) error {
 	a, err := m.Guard([]byte(address))
 	if err != nil {
@@ -36,13 +37,13 @@ func (m Mover) Keep(w ports.NamedWriter, from party.Fingerprint, address string)
 	return w.PutSecret(peerport.AnnouncedAddress(from), a)
 }
 
-// Drop implements ports.PeerMover.
+// Drop implements partyport.PeerMover.
 func (Mover) Drop(w ports.NamedWriter, from party.Fingerprint) error {
 	return forget(w, peerport.AnnouncedAddress(from))
 }
 
-// Prepare implements ports.PeerMover.
-func (m Mover) Prepare(ctx context.Context, from party.Fingerprint, node party.NodeKey) (ports.PeerMove, error) {
+// Prepare implements partyport.PeerMover.
+func (m Mover) Prepare(ctx context.Context, from party.Fingerprint, node party.NodeKey) (partyport.PeerMove, error) {
 	mv := &move{node: node}
 	if m.Dial == nil || m.Check == nil || m.Open == nil {
 		return mv, nil
@@ -80,7 +81,7 @@ func (m *move) Close() {
 	}
 }
 
-// Apply implements ports.PeerMove. Every address of the replaced node key is dropped.
+// Apply implements partyport.PeerMove. Every address of the replaced node key is dropped.
 //
 // spec: SPO-Xpeerlink-INV-208
 func (m *move) Apply(w ports.NamedWriter, g *party.Registry, own *party.NodeKey, next party.Party, created time.Time) (party.Party, error) {

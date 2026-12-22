@@ -31,6 +31,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/wsstate"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/leaseport"
+	"github.com/mochipool/workbench/spo/internal/ports/scratchport"
 	"github.com/mochipool/workbench/spo/internal/ports/stateport"
 )
 
@@ -67,7 +68,7 @@ type Config struct {
 	Place   stateport.Place
 	Files   stateport.SealedFiles
 	Memory  stateport.HeadMemory
-	Scratch ports.Scratch // a private directory of this process
+	Scratch scratchport.Scratch // a private directory of this process
 	Clock   leaseport.Clock
 	Timers  ports.Timers   // every wait and every age of this process
 	IDs     ports.IDSource // the ids in the names of the sealed copies
@@ -365,7 +366,7 @@ func (s *Session) fetch(ctx context.Context) error {
 	return s.c.Files.SeedHead(path, s.state.Workspace, head)
 }
 
-func notThere(sc ports.Scratch, name string) bool {
+func notThere(sc scratchport.Scratch, name string) bool {
 	es, err := sc.Entries()
 	if err != nil {
 		return false
@@ -485,7 +486,7 @@ func (s *Session) Publish(ctx context.Context, head stateport.Head, copyTo func(
 // store sends the sealed file name of the scratch space as a new copy. This and
 // nothing else sends bytes of a workspace, and it sends only what Facts
 // recognised as a sealed workspace that a location may hold.
-func store(ctx context.Context, p stateport.Blobs, sc ports.Scratch, ids ports.IDSource, name string, facts stateport.Facts, c wsstate.Claim) (wsstate.Blob, error) {
+func store(ctx context.Context, p stateport.Blobs, sc scratchport.Scratch, ids ports.IDSource, name string, facts stateport.Facts, c wsstate.Claim) (wsstate.Blob, error) {
 	if facts.Policy != "hardware" && facts.Policy != "strict" {
 		return wsstate.Blob{}, ErrStandardPolicy
 	}

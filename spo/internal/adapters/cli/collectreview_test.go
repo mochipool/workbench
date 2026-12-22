@@ -14,7 +14,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/sharedwallet"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/poolport"
 )
 
 func testAccount(t *testing.T, head byte, h [28]byte) string {
@@ -116,7 +116,7 @@ func TestWhatWasSlippedInStandsBeforeTheQuestion(t *testing.T) {
 		{"a donation", custody.RolePayment, me, party.TxView{Outputs: pay, Donation: &deposit}, pool.FileParts{}, []string{"gives 500.000000 ADA to the treasury"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			ask := ports.SigningAsk{Slot: "x", Role: c.role, Key: c.key, View: c.view, Parts: c.part, Scripts: c.part.Scripts}
+			ask := poolport.SigningAsk{Slot: "x", Role: c.role, Key: c.key, View: c.view, Parts: c.part, Scripts: c.part.Scripts}
 			var out bytes.Buffer
 			a := newApp(Deps{Terminal: &scriptTerm{t: t, lines: []string{"n"}}, Out: &out, Err: &out})
 			if ok, err := (terminalApprover{a: a, shared: ownScripts{read: true, wallets: []ownShared{{"coop", coop}}}}).ApproveSigning(context.Background(), ask); ok || err != nil {

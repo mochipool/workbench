@@ -6,11 +6,11 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	stk "github.com/mochipool/workbench/spo/internal/domain/stake"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 func (r *rig) check() CheckStakeAddress {
-	return CheckStakeAddress{Store: r.store, Addresses: r.insp, Account: r.rewards, NetworkID: ports.NetworkTestnet}
+	return CheckStakeAddress{Store: r.store, Addresses: r.insp, Account: r.rewards, NetworkID: chainport.NetworkTestnet}
 }
 
 // The status is a read model: it reports registered or not and the fields the

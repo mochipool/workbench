@@ -8,7 +8,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/tokenmeta"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
 )
 
 type stubRegistry struct {
@@ -53,7 +53,7 @@ func TestDescribeTokensNeverFails(t *testing.T) {
 	}
 	// Bounded, once per asset.
 	s, d = run(DescribeMax+7, 0, func(context.Context, string) (tokenmeta.Entry, error) {
-		return tokenmeta.Entry{}, ports.ErrTokenNotFound
+		return tokenmeta.Entry{}, assetport.ErrTokenNotFound
 	})
 	if s.asked != DescribeMax || d.Skipped != 7 || d.Of(tokens(1)[0]).State != TokenUnknown {
 		t.Errorf("bounded: asked %d skipped %d", s.asked, d.Skipped)

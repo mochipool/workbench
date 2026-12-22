@@ -14,15 +14,16 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // ErrUnresolved means the name has no verification key for the role.
-var ErrUnresolved = ports.ErrNoVerificationKey
+var ErrUnresolved = keyport.ErrNoVerificationKey
 
 // Resolve returns the key reference of the role's key stored under the name.
 // It refuses when the name has no verification key for the role.
 func Resolve(r ports.NamedReader, role custody.Role, name string) (custody.KeyRef, error) {
-	kinds, ok := ports.KeyKindsOf(role)
+	kinds, ok := keyport.KeyKindsOf(role)
 	if !ok {
 		return custody.KeyRef{}, fmt.Errorf("a %s key has no stored form to resolve", role)
 	}
@@ -33,7 +34,7 @@ func Resolve(r ports.NamedReader, role custody.Role, name string) (custody.KeyRe
 	if err != nil {
 		return custody.KeyRef{}, err
 	}
-	id, err := ports.IdentityOfVKey(role, raw)
+	id, err := keyport.IdentityOfVKey(role, raw)
 	if err != nil {
 		return custody.KeyRef{}, fmt.Errorf("the %s key of %q: %w", role, name, err)
 	}
@@ -46,7 +47,7 @@ func Resolve(r ports.NamedReader, role custody.Role, name string) (custody.KeyRe
 // answers for the key is decided later by the signer directory; nothing here
 // says whether the key is in the vault or on a device.
 func ResolveHeld(r ports.NamedReader, role custody.Role, name string) (key custody.KeyRef, held bool, err error) {
-	kinds, ok := ports.KeyKindsOf(role)
+	kinds, ok := keyport.KeyKindsOf(role)
 	if !ok {
 		return custody.KeyRef{}, false, fmt.Errorf("a %s key has no stored form to resolve", role)
 	}
@@ -76,7 +77,7 @@ func Held(r ports.NamedReader, role custody.Role, name string, noKey error) (cus
 		return custody.KeyRef{}, err
 	}
 	if !held {
-		kinds, _ := ports.KeyKindsOf(role)
+		kinds, _ := keyport.KeyKindsOf(role)
 		return custody.KeyRef{}, fmt.Errorf("%w: %s", noKey, ports.NamedRef{Name: name, Kind: kinds.SKey})
 	}
 	return key, nil

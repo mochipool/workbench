@@ -27,7 +27,14 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // chainCaps are the capabilities that depend on the mode.
@@ -46,28 +53,28 @@ const anchorLimit = 1 << 20
 // (type assertions, so an adapter that gains a port is picked up without more
 // wiring) and records why for those it does not.
 func governanceReaders(env *cli.Env, src any, why string) {
-	if r, ok := src.(ports.CommitteeStateReader); ok {
+	if r, ok := src.(governanceport.CommitteeStateReader); ok {
 		env.Committee = r
 	}
-	if r, ok := src.(ports.GovActionReader); ok {
+	if r, ok := src.(governanceport.GovActionReader); ok {
 		env.GovActions = r
 	}
-	if r, ok := src.(ports.ConstitutionReader); ok {
+	if r, ok := src.(governanceport.ConstitutionReader); ok {
 		env.Constitution = r
 	}
-	if r, ok := src.(ports.LastEnactedReader); ok {
+	if r, ok := src.(governanceport.LastEnactedReader); ok {
 		env.LastEnacted = r
 	}
-	if r, ok := src.(ports.StakeDistributionReader); ok {
+	if r, ok := src.(governanceport.StakeDistributionReader); ok {
 		env.StakeDists = r
 	}
-	if r, ok := src.(ports.EpochReader); ok {
+	if r, ok := src.(governanceport.EpochReader); ok {
 		env.Epochs = r
 	}
-	if r, ok := src.(ports.VotingSummaryReader); ok {
+	if r, ok := src.(governanceport.VotingSummaryReader); ok {
 		env.Summaries = r
 	}
-	if r, ok := src.(ports.TxEvaluator); ok {
+	if r, ok := src.(txport.TxEvaluator); ok {
 		env.TxEvaluator = r
 	}
 	for _, c := range cli.GovernanceChainCaps {
@@ -101,7 +108,7 @@ var wallClock ports.Clock = systemclock.Clock{}
 
 // metadataFetcher reads published pool metadata from the host the descriptor names;
 // a test answers in its place.
-var metadataFetcher ports.MetadataFetcher = httpfetch.Fetcher{Limit: pool.MaxMetadataBytes}
+var metadataFetcher chainport.MetadataFetcher = httpfetch.Fetcher{Limit: pool.MaxMetadataBytes}
 
 // wire builds the Env of a command: the local capabilities every mode has,
 // then the chain capabilities the mode and provider can supply. What a mode
@@ -132,14 +139,14 @@ func wireTo(errw io.Writer, store ports.Store, o cli.WireOptions) (*cli.Env, err
 		// transactions, so it replaces the plain vault signer.
 		vs := native.VaultSignatures{VaultSigner: native.VaultSigner{Vault: vault}}
 		vr := native.VaultRegistry{VaultSignatures: vs}
-		for _, s := range []ports.Signer{vr} {
-			if err := ports.CheckSigner(s); err != nil {
+		for _, s := range []keyport.Signer{vr} {
+			if err := txport.CheckSigner(s); err != nil {
 				return nil, err
 			}
-			if err := ports.CheckSignatureSigner(s); err != nil {
+			if err := signatureport.CheckSignatureSigner(s); err != nil {
 				return nil, err
 			}
-			if err := ports.CheckRegistrySigner(s); err != nil {
+			if err := assetport.CheckRegistrySigner(s); err != nil {
 				return nil, err
 			}
 			env.SignerKinds = append(env.SignerKinds, s)
@@ -184,7 +191,7 @@ func wireTo(errw io.Writer, store ports.Store, o cli.WireOptions) (*cli.Env, err
 	// creates it. One File value, so its lock is shared by every capability.
 	tf := &transferfile.File{Path: o.TransferFile}
 	env.Bundle = tf
-	env.Sinks = func(dir string) (ports.FileSink, error) { return transferfile.DirSink{Dir: dir}, nil }
+	env.Sinks = func(dir string) (transferport.FileSink, error) { return transferfile.DirSink{Dir: dir}, nil }
 	env.TxViewer = native.TxViewer{}
 	wireParty(env, store, o, errw)
 	env.MetadataFiles, env.MsgEncrypter, env.PolicyIDs = upstreamdir.MetadataFiles{}, native.CIP83{}, led
@@ -194,9 +201,9 @@ func wireTo(errw io.Writer, store ports.Store, o cli.WireOptions) (*cli.Env, err
 	wireKeyCrypto(env, o)
 	env.DRepKeys, env.ComColdKeys, env.ComHotKeys, env.GovDeriver = soft, soft, soft, soft
 	env.VoteFiles, env.ActionFiles = led, led
-	env.NetworkID = ports.NetworkTestnet
+	env.NetworkID = chainport.NetworkTestnet
 	if o.Config.Network == "mainnet" {
-		env.NetworkID = ports.NetworkMainnet
+		env.NetworkID = chainport.NetworkMainnet
 	}
 	genesis := genesisfile.Shelley{Path: o.Genesis.Shelley, Network: o.Config.Network, Byron: o.Genesis.Byron, ByronEpochs: o.Genesis.ByronEpochs}
 	_, builtin := genesisfile.Embedded(o.Config.Network)
@@ -296,8 +303,8 @@ func wireOffline(env *cli.Env, o cli.WireOptions, f *transferfile.File, clock po
 		// transfer-file adapter implements today (type assertions, so a new
 		// interface is picked up without more wiring).
 		env.Rewards = f
-		env.Pools, _ = any(f).(ports.PoolStateReader)
-		env.DReps, _ = any(f).(ports.DRepStateReader)
+		env.Pools, _ = any(f).(chainport.PoolStateReader)
+		env.DReps, _ = any(f).(chainport.DRepStateReader)
 		env.Attach = f
 		env.Absent(cli.CapPools, "the offline transfer file holds no pool registration state; checks of a pool are skipped only when the command is given --allow-unverified")
 		env.Absent(cli.CapDReps, "the offline transfer file has no DRep state")
@@ -367,13 +374,13 @@ func wireLight(env *cli.Env, o cli.WireOptions) error {
 	// The provider this workspace is configured with is the signer's own
 	// chain view in light mode (ADR 0005, obligation 3). Offline mode has none:
 	// its transfer file may have been written by another party.
-	env.OwnUtxos, _ = any(k).(ports.UtxoResolver)
+	env.OwnUtxos, _ = any(k).(chainport.UtxoResolver)
 	// The Koios adapter reads pool and DRep state; the assertions keep the
 	// wiring honest if that ever changes.
-	env.Pools, _ = any(k).(ports.PoolStateReader)
-	env.DReps, _ = any(k).(ports.DRepStateReader)
+	env.Pools, _ = any(k).(chainport.PoolStateReader)
+	env.DReps, _ = any(k).(chainport.DRepStateReader)
 	// The era is the one of the Koios tip (the air-gap commands need it).
-	env.Eras, _ = any(k).(ports.EraReader)
+	env.Eras, _ = any(k).(chainport.EraReader)
 	env.AnchorFetcher = httpfetch.Fetcher{Limit: anchorLimit}
 	// The published pool metadata is the one thing fetched from a server the
 	// operator does not choose: https only, 512 bytes at most.
@@ -392,8 +399,8 @@ func wireLight(env *cli.Env, o cli.WireOptions) error {
 		}
 		env.Hosts = append(env.Hosts, cli.HostUse{URL: purl, For: "protocol parameters, constitution, last enacted actions", Setting: parametersSetting, Chosen: o.Config.Koios.ParametersURL != ""})
 		env.Params = hostedParameters{ProtocolParametersReader: lp, url: purl}
-		env.Constitution, _ = any(lp).(ports.ConstitutionReader)
-		env.LastEnacted, _ = any(lp).(ports.LastEnactedReader)
+		env.Constitution, _ = any(lp).(governanceport.ConstitutionReader)
+		env.LastEnacted, _ = any(lp).(governanceport.LastEnactedReader)
 		env.Endpoints[string(lp.Source())] = purl
 	} else {
 		env.Params = k
@@ -401,10 +408,10 @@ func wireLight(env *cli.Env, o cli.WireOptions) error {
 		env.Absent(cli.CapConstitution, noDoc)
 		env.Absent(cli.CapLastEnacted, noDoc)
 	}
-	env.Polls, _ = any(k).(ports.PollQuestionReader)
-	env.PoolInfos, _ = any(k).(ports.PoolInfoReader)
-	env.CalidusReader, _ = any(k).(ports.CalidusKeyReader)
-	env.PoolUpdates, _ = any(k).(ports.PoolUpdateReader)
+	env.Polls, _ = any(k).(chainport.PollQuestionReader)
+	env.PoolInfos, _ = any(k).(chainport.PoolInfoReader)
+	env.CalidusReader, _ = any(k).(chainport.CalidusKeyReader)
+	env.PoolUpdates, _ = any(k).(chainport.PoolUpdateReader)
 	wireRegistry(env, o)
 	wireHandles(env, o, k, native.Ledger{})
 	env.Absent(cli.CapStakeDist, "light mode computes no tally from stake distributions (upstream does not: it reads the proposal voting summary, capability voting-summary), and Koios is not asked for them here")

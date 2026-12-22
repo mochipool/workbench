@@ -16,6 +16,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // memStore is an in-memory ports.NamedStore, ports.NamedVault and ports.SourceLister
@@ -168,17 +170,17 @@ func (g *fakeGPG) Decrypt(_ context.Context, encrHex []byte, pass *ports.Secret)
 	g.decrypts++
 	raw, err := hex.DecodeString(string(encrHex))
 	if err != nil || !strings.HasPrefix(string(raw), fakePad) {
-		return nil, ports.ErrMalformedCiphertext
+		return nil, keyport.ErrMalformedCiphertext
 	}
 	body := strings.TrimPrefix(string(raw), fakePad)
 	pw, cbor, ok := strings.Cut(body, "\x00")
 	if !ok {
-		return nil, ports.ErrMalformedCiphertext
+		return nil, keyport.ErrMalformedCiphertext
 	}
 	var good bool
 	_ = pass.Use(func(p []byte) error { g.seen = append(g.seen, string(p)); good = string(p) == pw; return nil })
 	if !good {
-		return nil, ports.ErrWrongPassphrase
+		return nil, keyport.ErrWrongPassphrase
 	}
 	return secret.Take([]byte(cbor)), nil
 }
@@ -195,7 +197,7 @@ func (edDeriver) DeriveVerificationKey(_ context.Context, env *ports.Secret) ([]
 		}
 		raw, err := hex.DecodeString(string(span))
 		if err != nil || len(raw) != 34 || raw[0] != 0x58 || raw[1] != 0x20 {
-			return ports.ErrKeyTypeUnsupported
+			return keyport.ErrKeyTypeUnsupported
 		}
 		out = []byte(ed25519.NewKeyFromSeed(raw[2:]).Public().(ed25519.PublicKey))
 		return nil
@@ -208,37 +210,37 @@ func (edDeriver) DeriveVerificationKey(_ context.Context, env *ports.Secret) ([]
 // reward address.
 type addrInspector struct{}
 
-func hash28(h string) (*txbuild.KeyHash, bool) {
+func hash28(h string) (*chain.KeyHash, bool) {
 	b, err := hex.DecodeString(h)
 	if err != nil || len(b) != 28 {
 		return nil, false
 	}
-	var kh txbuild.KeyHash
+	var kh chain.KeyHash
 	copy(kh[:], b)
 	return &kh, true
 }
 
-func (addrInspector) InspectAddress(a chain.Address) (ports.AddressInfo, error) {
+func (addrInspector) InspectAddress(a chain.Address) (chainport.AddressInfo, error) {
 	if h, ok := strings.CutPrefix(string(a), "stake_"); ok {
 		kh, ok := hash28(h)
 		if !ok {
-			return ports.AddressInfo{}, errors.New("not an address")
+			return chainport.AddressInfo{}, errors.New("not an address")
 		}
-		return ports.AddressInfo{Kind: ports.AddrReward, StakeKeyHash: kh}, nil
+		return chainport.AddressInfo{Kind: chainport.AddrReward, StakeKeyHash: kh}, nil
 	}
 	h, ok := strings.CutPrefix(string(a), "addr_")
 	pay, stake, _ := strings.Cut(h, "_")
 	kh, ok2 := hash28(pay)
 	if !ok || !ok2 {
-		return ports.AddressInfo{}, errors.New("not an address")
+		return chainport.AddressInfo{}, errors.New("not an address")
 	}
-	info := ports.AddressInfo{Kind: ports.AddrEnterprise, PaymentKeyHash: kh}
+	info := chainport.AddressInfo{Kind: chainport.AddrEnterprise, PaymentKeyHash: kh}
 	if stake != "" {
 		sh, ok := hash28(stake)
 		if !ok {
-			return ports.AddressInfo{}, errors.New("not an address")
+			return chainport.AddressInfo{}, errors.New("not an address")
 		}
-		info.Kind, info.StakeKeyHash = ports.AddrBase, sh
+		info.Kind, info.StakeKeyHash = chainport.AddrBase, sh
 	}
 	return info, nil
 }
@@ -275,7 +277,7 @@ func pair(seed byte, skType, vkType, desc string) keyPair {
 	cbor := "5820" + hex.EncodeToString(s)
 	return keyPair{
 		skey: keyfile.AppendPlainEnvelope(nil, skType, desc+" Signing Key", []byte(cbor), len(cbor), "    "),
-		vkey: pool.MarshalEnvelope(pool.Envelope{Type: vkType, Description: desc + " Verification Key", CborHex: "5820" + hex.EncodeToString(pub)}),
+		vkey: keyfile.MarshalEnvelope(keyfile.Envelope{Type: vkType, Description: desc + " Verification Key", CborHex: "5820" + hex.EncodeToString(pub)}),
 		cbor: cbor,
 	}
 }
@@ -287,8 +289,8 @@ func cold(seed byte) keyPair {
 	return pair(seed, "StakePoolSigningKey_ed25519", "StakePoolVerificationKey_ed25519", "Stake Pool Operator")
 }
 
-func keyHashOf(vkey []byte) txbuild.KeyHash {
-	env, _ := pool.ParseEnvelope(vkey)
+func keyHashOf(vkey []byte) chain.KeyHash {
+	env, _ := keyfile.ParseEnvelope(vkey)
 	k, _ := env.Key32()
 	return txbuild.HashKey(k)
 }
@@ -331,7 +333,7 @@ func workspaceFixture(t *testing.T) (*memStore, map[string]keyPair) {
 	s.put(ports.NamedRef{Name: "mypool", Kind: ports.NodeSKey}, k["cold"].skey)
 	s.put(ports.NamedRef{Name: "mypool", Kind: ports.NodeVKey}, k["cold"].vkey)
 	var vk [32]byte
-	env, _ := pool.ParseEnvelope(k["cold"].vkey)
+	env, _ := keyfile.ParseEnvelope(k["cold"].vkey)
 	kb, _ := env.Key32()
 	copy(vk[:], kb)
 	s.put(ports.NamedRef{Name: "mypool", Kind: ports.NodeCounter}, pool.IssueCounter{Next: 2, ColdVKey: vk}.Envelope())
@@ -339,7 +341,7 @@ func workspaceFixture(t *testing.T) (*memStore, map[string]keyPair) {
 	s.put(ports.NamedRef{Name: "mypool", Kind: ports.KesCounterNext}, pool.FormatCounter(2))
 	kes := []byte(`{"type":"KesSigningKey_ed25519_kes_2^6","description":"KES Signing Key","cborHex":"5860` + strings.Repeat("ab", 96) + `"}`)
 	s.put(ports.NamedRef{Name: "mypool", Kind: ports.KesSKey, Num: 1}, kes)
-	s.put(ports.NamedRef{Name: "mypool", Kind: ports.KesVKey, Num: 1}, pool.MarshalEnvelope(pool.Envelope{Type: "KesVerificationKey_ed25519_kes_2^6", Description: "KES Verification Key", CborHex: "5820" + strings.Repeat("cd", 32)}))
-	s.put(ports.NamedRef{Name: "mypool", Kind: ports.OpCert, Num: 1}, pool.MarshalEnvelope(pool.Envelope{Type: "NodeOperationalCertificate", CborHex: "8400"}))
+	s.put(ports.NamedRef{Name: "mypool", Kind: ports.KesVKey, Num: 1}, keyfile.MarshalEnvelope(keyfile.Envelope{Type: "KesVerificationKey_ed25519_kes_2^6", Description: "KES Verification Key", CborHex: "5820" + strings.Repeat("cd", 32)}))
+	s.put(ports.NamedRef{Name: "mypool", Kind: ports.OpCert, Num: 1}, keyfile.MarshalEnvelope(keyfile.Envelope{Type: "NodeOperationalCertificate", CborHex: "8400"}))
 	return s, k
 }

@@ -12,8 +12,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/mailport"
 	"github.com/mochipool/workbench/spo/internal/ports/partylog"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 )
 
 // Outbox is the store-backed queue of sealed envelopes: the use cases of the
@@ -33,8 +35,8 @@ type Outbox struct {
 	// item is for an active enrolled party and was sealed by this machine's
 	// current identity (SPO-Xparty-INV-038). An Outbox
 	// without them refuses to list or flush.
-	Parties ports.PartyReader
-	Kit     ports.IdentityKit
+	Parties partyport.PartyReader
+	Kit     partyport.IdentityKit
 }
 
 var (
@@ -119,7 +121,7 @@ func (o Outbox) Announce(w ports.NamedWriter, now time.Time, old party.Fingerpri
 // was sealed to. told is false when that party is not active any more.
 //
 // spec: SPO-Xparty-INV-203, SPO-Xmail-IF-063
-func (o Outbox) TakeBack(w ports.NamedWriter, local ports.EnvelopeSealer, it mail.OutItem, now time.Time) (told bool, err error) {
+func (o Outbox) TakeBack(w ports.NamedWriter, local partyport.EnvelopeSealer, it mail.OutItem, now time.Time) (told bool, err error) {
 	var coll party.CollectionID
 	var request party.MessageID
 	if b, err := hex.DecodeString(it.Collection); err != nil || copy(coll[:], b) != len(b) || len(b) != len(coll) {
@@ -249,7 +251,7 @@ func (o Outbox) Due(ctx context.Context) ([]mail.OutItem, error) {
 // ---- sending ------------------------------------------------------------------------
 
 // Flush hands every pending envelope that has not been handed over yet to the
-// transport. A recipient with no route now (ports.ErrNoRoute) keeps its
+// transport. A recipient with no route now (envelopeport.ErrNoRoute) keeps its
 // envelope for the next Flush. Over a network transport an envelope of a pool
 // cold key request is never sent, whatever sealed it (SPO-Xparty-PRE-004).
 // It returns how many were handed over now.
@@ -266,7 +268,7 @@ func (o Outbox) Due(ctx context.Context) ([]mail.OutItem, error) {
 // answer it asks for arrives, the collection closes, or it expires
 // (SPO-Xparty-INV-017).
 //
-// A transport that answers ports.ErrRefusedByTransport for an item (the relay
+// A transport that answers envelopeport.ErrRefusedByTransport for an item (the relay
 // said refused, too large or bad hash) does not stop the others and is not
 // returned: the item is marked refused for that kind of transport and an event
 // is recorded, once. It is not offered to a transport of that kind again for
@@ -275,15 +277,15 @@ func (o Outbox) Due(ctx context.Context) ([]mail.OutItem, error) {
 // expires as any item does (SPO-Xparty-INV-040). Any other error (the transport
 // closed, a caller's context, an envelope the transport cannot carry) is returned
 // after the other items were tried.
-func (o Outbox) Flush(ctx context.Context, tr ports.Transport) (int, error) {
+func (o Outbox) Flush(ctx context.Context, tr envelopeport.Transport) (int, error) {
 	if !tr.Kind().Known() {
 		return 0, ErrTransportKind
 	}
-	if o.Offline && tr.Kind() == ports.ViaNetwork {
+	if o.Offline && tr.Kind() == envelopeport.ViaNetwork {
 		return 0, ErrOffline
 	}
 	via := mail.ByNetwork
-	if tr.Kind() == ports.ViaFile {
+	if tr.Kind() == envelopeport.ViaFile {
 		via = mail.ByFile
 	}
 	now := o.Clock.Now()
@@ -309,20 +311,20 @@ items:
 			}
 		}
 		err = tr.Sender().Send(ctx, to, it.Envelope)
-		if it.Marked() && (errors.Is(err, ports.ErrIdentityRefused) || errors.Is(err, ports.ErrNoRoute) || errors.Is(err, ports.ErrRefusedByTransport)) {
+		if it.Marked() && (errors.Is(err, envelopeport.ErrIdentityRefused) || errors.Is(err, envelopeport.ErrNoRoute) || errors.Is(err, envelopeport.ErrRefusedByTransport)) {
 			first = errors.Join(first, o.stayed(ctx, it.ID))
 		}
 		switch {
 		case err == nil:
 			done[it.ID] = true
-		case errors.Is(err, ports.ErrIdentityRefused):
+		case errors.Is(err, envelopeport.ErrIdentityRefused):
 			// this device's identity is refused (the mailbox client says so inside
 			// a no route): every other item would get the same answer, so the run
 			// stops here and the caller names the remedy (SPO-Xpeerlink-OUT-099)
 			first = err
 			break items
-		case errors.Is(err, ports.ErrNoRoute):
-		case errors.Is(err, ports.ErrRefusedByTransport):
+		case errors.Is(err, envelopeport.ErrNoRoute):
+		case errors.Is(err, envelopeport.ErrRefusedByTransport):
 			refused[it.ID] = PlainReason(err)
 		default:
 			if first == nil {

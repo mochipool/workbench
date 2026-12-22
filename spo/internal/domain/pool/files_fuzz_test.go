@@ -1,6 +1,8 @@
 package pool
 
 import (
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
+
 	"bytes"
 	"testing"
 )
@@ -28,11 +30,11 @@ func FuzzParsePoolFiles(f *testing.F) {
 		if raw, err := ParseTxEnvelope(b); err == nil && len(raw) == 0 {
 			t.Fatal("an empty body was accepted")
 		}
-		if e, err := ParseEnvelope(b); err == nil {
+		if e, err := keyfile.ParseEnvelope(b); err == nil {
 			if k, err := e.Key32(); err == nil && len(k) != 32 {
 				t.Fatal("a key that is not 32 bytes")
 			}
-			if again, err := ParseEnvelope(MarshalEnvelope(e)); err != nil || again != e {
+			if again, err := keyfile.ParseEnvelope(keyfile.MarshalEnvelope(e)); err != nil || again != e {
 				t.Fatalf("an envelope changes when it is written again: %q", b)
 			}
 		}

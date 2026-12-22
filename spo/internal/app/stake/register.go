@@ -13,6 +13,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/poolport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // txRun is what a stake transaction use case hands the shared tail.
@@ -26,14 +29,14 @@ type txRun struct {
 	extras  *txparam.Extras
 	pass    *ports.Secret
 	params  chain.ProtocolParameters
-	summary ports.TxSummary
-	queued  ports.QueuedTx
+	summary txport.TxSummary
+	queued  txport.QueuedTx
 }
 
 func (b Base) slots(r txRun) []txflow.Slot {
 	return []txflow.Slot{
 		{Label: "payment", Name: r.payer.name, Key: r.payer.key, Hash: r.payer.hash},
-		{Label: "stake", Name: r.summary.Account + ".staking", Key: r.stakeKey, Hash: txbuild.KeyHash(r.certs[0].Stake)},
+		{Label: "stake", Name: r.summary.Account + ".staking", Key: r.stakeKey, Hash: chain.KeyHash(r.certs[0].Stake)},
 	}
 }
 
@@ -161,7 +164,7 @@ func (b Base) readStake(r ports.NamedReader, w string, needAddr bool) (stakeInpu
 // address already registered, is it registered. A missing reader or an
 // unknown answer is skipped and reported when AllowUnverified says so, and an
 // error otherwise. A failing provider is always an error.
-func (b Base) softAccount(ctx context.Context, rd ports.RewardAccountReader, addr chain.StakeAddress, allow bool) (ans accountAnswer, ok bool, note string, err error) {
+func (b Base) softAccount(ctx context.Context, rd chainport.RewardAccountReader, addr chain.StakeAddress, allow bool) (ans accountAnswer, ok bool, note string, err error) {
 	if rd == nil {
 		if !allow {
 			return ans, false, "", ErrNoChainReader
@@ -190,10 +193,10 @@ func (b Base) softAccount(ctx context.Context, rd ports.RewardAccountReader, add
 // or declined leaves no file (SPO-03b-OUT-001, port note).
 type RegisterStakeAddress struct {
 	Base
-	Certs ports.CertificateBuilder
+	Certs poolport.CertificateBuilder
 	// Rewards answers "is it already registered" (optional, see
 	// AllowUnverified).
-	Rewards ports.RewardAccountReader
+	Rewards chainport.RewardAccountReader
 	// AllowUnverified goes on when that check cannot be made (no reader, or
 	// the source did not answer): offline, the snapshot holds only addresses
 	// that were registered when it was made, so a missing entry is Unknown
@@ -286,10 +289,10 @@ func (uc RegisterStakeAddress) Run(ctx context.Context, req RegisterRequest) (Re
 	}
 	res, err := uc.execute(ctx, txRun{
 		payer: pay, stakeKey: st.key, certs: []stk.Certificate{cert}, message: req.Message, extras: req.Extras, pass: req.Passphrase, params: params,
-		summary: ports.TxSummary{Kind: "stake registration", Account: w, StakeAddr: st.addr, Sources: sources, Unchecked: unchecked},
-		queued: ports.QueuedTx{Type: "StakeKeyRegistration", FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
+		summary: txport.TxSummary{Kind: "stake registration", Account: w, StakeAddr: st.addr, Sources: sources, Unchecked: unchecked},
+		queued: txport.QueuedTx{Type: "StakeKeyRegistration", FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
 			Description: fmt.Sprintf("signed staking key registration transaction for '%s.staking', payment via '%s'", w, pay.name),
-			Extra:       []ports.QueuedField{{Key: "stakeAddr", Value: w + ".staking"}}},
+			Extra:       []txport.QueuedField{{Key: "stakeAddr", Value: w + ".staking"}}},
 	})
 	if err != nil {
 		return Result{}, err
@@ -312,21 +315,21 @@ func (uc RegisterStakeAddress) Run(ctx context.Context, req RegisterRequest) (Re
 // rebuilt from it.
 type RegisterPoolDelegation struct {
 	Base
-	Certs   ports.CertificateDecoder
-	Builder ports.AddressBuilder
+	Certs   poolport.CertificateDecoder
+	Builder chainport.AddressBuilder
 	// Pools checks that the pool is registered (SPO-06-PRE-002); Rewards
 	// that the stake address is (SPO-06-PRE-003). Either may be nil, see
 	// AllowUnverified.
-	Pools   ports.PoolStateReader
-	Rewards ports.RewardAccountReader
+	Pools   chainport.PoolStateReader
+	Rewards chainport.RewardAccountReader
 	// PoolCross is an optional second, independent source for the pool's
 	// registration; Sources decides what happens when it rests on one source:
 	// it is a "harmful if false" read (ADR 0006).
-	PoolCross ports.PoolStateReader
+	PoolCross chainport.PoolStateReader
 	Sources   SourcePolicy
 	// OnSingle records an acknowledged single source before anything is
 	// signed or queued; required when Sources is SingleSourceAcknowledged.
-	OnSingle ports.SingleSourceHook
+	OnSingle chainport.SingleSourceHook
 	// AllowUnverified goes on when a check cannot be made, as upstream's
 	// offline mode does (SPO-06-MODE-001); the result lists what was skipped.
 	AllowUnverified bool
@@ -390,7 +393,7 @@ func (uc RegisterPoolDelegation) Run(ctx context.Context, req DelegationRegister
 	if err := uc.early(txRun{payer: pay, stakeKey: st.key, certs: []stk.Certificate{cert}, message: req.Message}); err != nil {
 		return Result{}, err
 	}
-	st.addr, err = uc.Builder.BuildStakeAddress(uc.NetworkID, txbuild.KeyHash(cert.Stake))
+	st.addr, err = uc.Builder.BuildStakeAddress(uc.NetworkID, chain.KeyHash(cert.Stake))
 	if err != nil {
 		return Result{}, err
 	}
@@ -420,10 +423,10 @@ func (uc RegisterPoolDelegation) Run(ctx context.Context, req DelegationRegister
 	}
 	res, err := uc.execute(ctx, txRun{
 		payer: pay, stakeKey: st.key, certs: []stk.Certificate{cert}, message: req.Message, extras: req.Extras, pass: req.Passphrase, params: params,
-		summary: ports.TxSummary{Kind: "pool delegation", Account: w, StakeAddr: st.addr, Sources: sources, SingleSource: single, Unchecked: unchecked},
-		queued: ports.QueuedTx{Type: "DelegationCertRegistration", FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
+		summary: txport.TxSummary{Kind: "pool delegation", Account: w, StakeAddr: st.addr, Sources: sources, SingleSource: single, Unchecked: unchecked},
+		queued: txport.QueuedTx{Type: "DelegationCertRegistration", FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
 			Description: fmt.Sprintf("signed delegation cert registration transaction for '%s', payment via '%s'", w, pay.name),
-			Extra:       []ports.QueuedField{{Key: "delegName", Value: w}}},
+			Extra:       []txport.QueuedField{{Key: "delegName", Value: w}}},
 	})
 	if err != nil {
 		return Result{}, err
@@ -438,12 +441,12 @@ func (uc RegisterPoolDelegation) Run(ctx context.Context, req DelegationRegister
 // always-no-confidence need no check.
 type RegisterVoteDelegation struct {
 	Base
-	Certs   ports.CertificateDecoder
-	Builder ports.AddressBuilder
+	Certs   poolport.CertificateDecoder
+	Builder chainport.AddressBuilder
 	// DReps checks the DRep (SPO-22b-PRE-002); Rewards the stake address
 	// (SPO-22b-PRE-003). Either may be nil, see AllowUnverified.
-	DReps   ports.DRepStateReader
-	Rewards ports.RewardAccountReader
+	DReps   chainport.DRepStateReader
+	Rewards chainport.RewardAccountReader
 	// AllowUnverified goes on when a check cannot be made (offline,
 	// SPO-22b-MODE-001); the result lists what was skipped.
 	AllowUnverified bool
@@ -503,7 +506,7 @@ func (uc RegisterVoteDelegation) Run(ctx context.Context, req DelegationRegister
 	if err := uc.early(txRun{payer: pay, stakeKey: st.key, certs: []stk.Certificate{cert}, message: req.Message}); err != nil {
 		return Result{}, err
 	}
-	st.addr, err = uc.Builder.BuildStakeAddress(uc.NetworkID, txbuild.KeyHash(cert.Stake))
+	st.addr, err = uc.Builder.BuildStakeAddress(uc.NetworkID, chain.KeyHash(cert.Stake))
 	if err != nil {
 		return Result{}, err
 	}
@@ -527,10 +530,10 @@ func (uc RegisterVoteDelegation) Run(ctx context.Context, req DelegationRegister
 
 	res, err := uc.execute(ctx, txRun{
 		payer: pay, stakeKey: st.key, certs: []stk.Certificate{cert}, message: req.Message, extras: req.Extras, pass: req.Passphrase, params: params,
-		summary: ports.TxSummary{Kind: "vote delegation", Account: w, StakeAddr: st.addr, Sources: sources, Unchecked: unchecked},
-		queued: ports.QueuedTx{Type: "VoteDelegationCertRegistration", FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
+		summary: txport.TxSummary{Kind: "vote delegation", Account: w, StakeAddr: st.addr, Sources: sources, Unchecked: unchecked},
+		queued: txport.QueuedTx{Type: "VoteDelegationCertRegistration", FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
 			Description: fmt.Sprintf("signed vote-delegation cert registration transaction for '%s', payment via '%s'", w, pay.name),
-			Extra:       []ports.QueuedField{{Key: "delegName", Value: w}}},
+			Extra:       []txport.QueuedField{{Key: "delegName", Value: w}}},
 	})
 	if err != nil {
 		return Result{}, err
@@ -549,16 +552,16 @@ func (uc RegisterVoteDelegation) Run(ctx context.Context, req DelegationRegister
 // transaction.
 type DeregisterStakeAddress struct {
 	Base
-	Certs ports.CertificateDecoder
+	Certs poolport.CertificateDecoder
 	// Account is where the account state comes from (required);
 	// CrossCheck an optional second independent source. The reward balance
 	// and the refund rest on this read, which is "harmful if false".
-	Account    ports.RewardAccountReader
-	CrossCheck ports.RewardAccountReader
+	Account    chainport.RewardAccountReader
+	CrossCheck chainport.RewardAccountReader
 	Sources    SourcePolicy
 	// OnSingle records an acknowledged single source before anything is
 	// signed or queued; required when Sources is SingleSourceAcknowledged.
-	OnSingle ports.SingleSourceHook
+	OnSingle chainport.SingleSourceHook
 }
 
 // Run deregisters the stake address.
@@ -640,10 +643,10 @@ func (uc DeregisterStakeAddress) Run(ctx context.Context, req RegisterRequest) (
 	}
 	res, err := uc.execute(ctx, txRun{
 		payer: pay, stakeKey: st.key, certs: []stk.Certificate{cert}, message: req.Message, extras: req.Extras, pass: req.Passphrase, params: params,
-		summary: ports.TxSummary{Kind: "stake deregistration", Account: w, StakeAddr: st.addr, Sources: ans.Sources, SingleSource: ans.Single, Unchecked: ans.deregisterNotes()},
-		queued: ports.QueuedTx{Type: "StakeKeyDeRegistration", FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
+		summary: txport.TxSummary{Kind: "stake deregistration", Account: w, StakeAddr: st.addr, Sources: ans.Sources, SingleSource: ans.Single, Unchecked: ans.deregisterNotes()},
+		queued: txport.QueuedTx{Type: "StakeKeyDeRegistration", FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
 			Description: fmt.Sprintf("signed staking key deregistration transaction for '%s.staking', payment via '%s'", w, pay.name),
-			Extra:       []ports.QueuedField{{Key: "stakeAddr", Value: w + ".staking"}}},
+			Extra:       []txport.QueuedField{{Key: "stakeAddr", Value: w + ".staking"}}},
 	})
 	if err != nil {
 		return Result{}, err

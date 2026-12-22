@@ -17,7 +17,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	dpoll "github.com/mochipool/workbench/spo/internal/domain/poll"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/test/world"
 )
 
@@ -156,7 +156,7 @@ func TestStakeRegistrationAndDelegationOnLedger(t *testing.T) {
 	}
 	_ = res
 	_ = hex.EncodeToString
-	_ = ports.NetworkTestnet
+	_ = chainport.NetworkTestnet
 }
 
 // A poll answer with a hardware payment key and a key-file cold key is allowed

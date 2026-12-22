@@ -9,7 +9,8 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
 
 // FactorInputs is what OpenWithFactors uses to unlock through a fido2-hmac or
@@ -18,7 +19,7 @@ import (
 // needs it is skipped.
 type FactorInputs struct {
 	// Source talks to the authenticator.
-	Source ports.FactorSource
+	Source factorport.FactorSource
 	// Device selects an authenticator (the source's meaning); empty is the only
 	// one connected.
 	Device string
@@ -38,14 +39,14 @@ type FactorInputs struct {
 	// factor of a slot names (the reference the slot stores). nil: the caller
 	// cannot present a backend factor, and a slot with one is skipped. The
 	// credential is the client's: the store never sees it.
-	Backend func(ctx context.Context, ref ports.BackendRef) (ports.KeyWrapBackend, error)
+	Backend func(ctx context.Context, ref wrapport.BackendRef) (wrapport.KeyWrapBackend, error)
 	// BackendCheck compares the reference a backend factor of a slot claims with
 	// the operator's local configuration (spo.toml), with no credential and no
 	// call: the slot row is not authenticated until the slot opens. It runs for
 	// every backend factor of a slot before any factor of that slot is asked for
 	// (no passphrase prompt, no authenticator, no credential loaded); an error
 	// ends the open. Inputs with Backend and no BackendCheck fail closed.
-	BackendCheck func(ref ports.BackendRef) error
+	BackendCheck func(ref wrapport.BackendRef) error
 }
 
 // presentable checks, before any factor of the slot is asked for, that the
@@ -129,7 +130,7 @@ func factorOutput(ctx context.Context, spec seal.SlotSpec, f seal.FactorParams, 
 		if err != nil {
 			return nil, err
 		}
-		if err := ports.CheckFactorProfile(prof, ports.NeedsOfSlot); err != nil {
+		if err := factorport.CheckFactorProfile(prof, factorport.NeedsOfSlot); err != nil {
 			return nil, err
 		}
 		var pin *secret.Buffer
@@ -142,12 +143,12 @@ func factorOutput(ctx context.Context, spec seal.SlotSpec, f seal.FactorParams, 
 		if in.Notify != nil {
 			in.Notify("touch the authenticator")
 		}
-		a, err := in.Source.Assert(ctx, ports.AssertRequest{Device: in.Device, CredentialID: f.CredentialID, RPID: f.RPID,
+		a, err := in.Source.Assert(ctx, factorport.AssertRequest{Device: in.Device, CredentialID: f.CredentialID, RPID: f.RPID,
 			Salt: f.HMACSalt, UserPresence: true, PIN: pin})
 		if err != nil {
 			return nil, err
 		}
-		if err := a.Require(ports.Requirement{UserPresence: true, UserVerification: true}); err != nil {
+		if err := a.Require(factorport.Requirement{UserPresence: true, UserVerification: true}); err != nil {
 			return nil, err
 		}
 		if a.NextOutput != nil {
@@ -200,7 +201,7 @@ func unlockFactors(ctx context.Context, t *table, in *FactorInputs, accept func(
 		for _, f := range ts.fs.Spec.Factors {
 			o, ferr := factorOutput(ctx, ts.fs.Spec, f, in)
 			switch {
-			case errors.Is(ferr, errSkipSlot), errors.Is(ferr, ports.ErrFactorNoCredential), errors.Is(ferr, seal.ErrWeakKDF), errors.Is(ferr, seal.ErrFormat):
+			case errors.Is(ferr, errSkipSlot), errors.Is(ferr, factorport.ErrFactorNoCredential), errors.Is(ferr, seal.ErrWeakKDF), errors.Is(ferr, seal.ErrFormat):
 				skip("a factor of it is not available")
 				skipSlot = true
 			case ferr != nil:
@@ -299,7 +300,7 @@ func refreshFactorOutput(ctx context.Context, f seal.FactorParams, in *FactorInp
 	if err != nil {
 		return f, nil, nil, err
 	}
-	if err := ports.CheckFactorProfile(prof, ports.NeedsOfColdSubKey); err != nil {
+	if err := factorport.CheckFactorProfile(prof, factorport.NeedsOfColdSubKey); err != nil {
 		return f, nil, nil, err
 	}
 	var pin *secret.Buffer
@@ -309,24 +310,24 @@ func refreshFactorOutput(ctx context.Context, f seal.FactorParams, in *FactorInp
 		}
 		defer pin.Destroy()
 	}
-	next := make([]byte, ports.FactorSaltSize)
+	next := make([]byte, factorport.FactorSaltSize)
 	if _, err := rand.Read(next); err != nil {
 		return f, nil, nil, err
 	}
 	if in.Notify != nil {
 		in.Notify("touch the authenticator")
 	}
-	a, err := in.Source.Assert(ctx, ports.AssertRequest{Device: in.Device, CredentialID: f.CredentialID, RPID: f.RPID,
+	a, err := in.Source.Assert(ctx, factorport.AssertRequest{Device: in.Device, CredentialID: f.CredentialID, RPID: f.RPID,
 		Salt: f.HMACSalt, NextSalt: next, UserPresence: true, PIN: pin})
 	if err != nil {
 		return f, nil, nil, err
 	}
-	if err := a.Require(ports.Requirement{UserPresence: true, UserVerification: true}); err != nil {
+	if err := a.Require(factorport.Requirement{UserPresence: true, UserVerification: true}); err != nil {
 		return f, nil, nil, err
 	}
 	if a.NextOutput == nil {
 		a.Output.Destroy()
-		return f, nil, nil, fmt.Errorf("%w: no output for the fresh salt", ports.ErrFactorMalformed)
+		return f, nil, nil, fmt.Errorf("%w: no output for the fresh salt", factorport.ErrFactorMalformed)
 	}
 	f.HMACSalt = next
 	// The old-salt output is returned, not discarded: the caller unwraps the

@@ -9,7 +9,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/sharedwallet"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/poolport"
 )
 
 // Bob asks Alice to sign for their wallet "rent". The transaction moves everything to
@@ -46,7 +46,7 @@ func TestAWitnessFileCannotPassOffAnotherScript(t *testing.T) {
 	sign := func(to string, n int, scripts ...sharedwallet.Wallet) string {
 		v := party.TxView{Fee: 90_000_000, Outputs: []party.ViewOutput{
 			{Address: outside, Lovelace: 5_000_000, Assets: assets(n)}, {Address: to, Lovelace: 900_000_000, Assets: assets(2)}}}
-		ask := ports.SigningAsk{Slot: "alice", Role: custody.RolePayment, Key: alice.Hash(), View: v}
+		ask := poolport.SigningAsk{Slot: "alice", Role: custody.RolePayment, Key: alice.Hash(), View: v}
 		for _, s := range scripts {
 			ask.Scripts = append(ask.Scripts, s.Script().Encode())
 		}

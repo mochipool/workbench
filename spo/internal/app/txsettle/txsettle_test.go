@@ -18,6 +18,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -40,7 +42,7 @@ type fakeStatus struct {
 }
 
 func (f *fakeStatus) Source() chain.Source { return chain.Source(f.name) }
-func (f *fakeStatus) TxStatus(context.Context, ports.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
+func (f *fakeStatus) TxStatus(context.Context, chainport.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
 	i := f.n
 	if i >= len(f.reads) {
 		i = len(f.reads) - 1
@@ -113,7 +115,7 @@ func (stubTx) PlutusOf([]byte) (txbuild.PlutusWitness, error) { return txbuild.P
 func (stubTx) AuxOf([]byte) ([]byte, error)                   { return nil, nil }
 func (stubTx) ViewAux([]byte) (party.AuxView, error)          { return party.AuxView{}, nil }
 
-func (r *rig) settler(ws ...ports.TxWatcher) Settler {
+func (r *rig) settler(ws ...chainport.TxWatcher) Settler {
 	return Settler{Settle: assets.Settle{Store: r.store, Clock: r.clk}, Lister: r.store, Watchers: ws, Sleep: r.clk.Sleep, Clock: r.clk, Depth: 1,
 		TxIDs: stubTx{1000}, Viewer: stubTx{1000}}
 }
@@ -140,8 +142,8 @@ func u64(n uint64) *uint64 { return &n }
 func TestConfirmedIsAppliedExactlyOnce(t *testing.T) {
 	r := newRig(t)
 	r.pend(1, nil)
-	st := r.settler(ports.TxWatcher{Status: &fakeStatus{name: "a", reads: []chain.Reading[chain.TxStatus]{inBlock(2)}}},
-		ports.TxWatcher{Status: &fakeStatus{name: "b", reads: []chain.Reading[chain.TxStatus]{inBlock(3)}}})
+	st := r.settler(chainport.TxWatcher{Status: &fakeStatus{name: "a", reads: []chain.Reading[chain.TxStatus]{inBlock(2)}}},
+		chainport.TxWatcher{Status: &fakeStatus{name: "b", reads: []chain.Reading[chain.TxStatus]{inBlock(3)}}})
 	items, err := st.Run(bg)
 	if err != nil || len(items) != 1 || items[0].State != Applied || items[0].Depth != 2 || len(items[0].Sources) != 2 {
 		t.Fatalf("%v %+v", err, items)
@@ -178,9 +180,9 @@ func TestNothingButConfirmationApplies(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)
 			r.pend(1, nil)
-			var ws []ports.TxWatcher
+			var ws []chainport.TxWatcher
 			for i, reads := range tc.reads {
-				ws = append(ws, ports.TxWatcher{Status: &fakeStatus{name: string(rune('a' + i)), reads: reads}})
+				ws = append(ws, chainport.TxWatcher{Status: &fakeStatus{name: string(rune('a' + i)), reads: reads}})
 			}
 			st := r.settler(ws...)
 			st.Depth = 2
@@ -206,7 +208,7 @@ func TestExpiredIsDiscardedNeverApplied(t *testing.T) {
 	r.pend(2, nil) // no stored bound: cannot be called expired
 	r.pend(3, u64(1000))
 	late := tipAt(1000 + txconfirmSlack + 1)
-	ws := ports.TxWatcher{Status: &fakeStatus{name: "a", reads: []chain.Reading[chain.TxStatus]{notSeen}}, Tip: late}
+	ws := chainport.TxWatcher{Status: &fakeStatus{name: "a", reads: []chain.Reading[chain.TxStatus]{notSeen}}, Tip: late}
 	st := r.settler(ws)
 	// The one provider has the tip past the bound for tx 1 and 3 and says not seen for all.
 	items, err := st.Run(bg)
@@ -231,7 +233,7 @@ func TestExpiredIsDiscardedNeverApplied(t *testing.T) {
 func TestDryRunChangesNothing(t *testing.T) {
 	r := newRig(t)
 	r.pend(1, nil)
-	st := r.settler(ports.TxWatcher{Status: &fakeStatus{name: "a", reads: []chain.Reading[chain.TxStatus]{inBlock(1)}}})
+	st := r.settler(chainport.TxWatcher{Status: &fakeStatus{name: "a", reads: []chain.Reading[chain.TxStatus]{inBlock(1)}}})
 	st.DryRun = true
 	items, err := st.Run(bg)
 	if err != nil || len(items) != 1 || items[0].State != Applied {
@@ -264,7 +266,7 @@ func TestUnknownKindWithoutAnApplierIsAnError(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	st := r.settler(ports.TxWatcher{Status: &fakeStatus{name: "a", reads: []chain.Reading[chain.TxStatus]{inBlock(1)}}})
+	st := r.settler(chainport.TxWatcher{Status: &fakeStatus{name: "a", reads: []chain.Reading[chain.TxStatus]{inBlock(1)}}})
 	items, err := st.Run(bg)
 	if err != nil || len(items) != 1 || items[0].State != Failed || items[0].Err == nil || !strings.Contains(items[0].Err.Error(), "no applier") {
 		t.Fatalf("%v %+v", err, items)
@@ -288,7 +290,7 @@ func TestOneBadPendingUpdateDoesNotBlockTheRest(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.pend(2, u64(1000)) // sorts after the bad one
-	st := r.settler(ports.TxWatcher{Status: &fakeStatus{name: "a", reads: []chain.Reading[chain.TxStatus]{inBlock(1)}}})
+	st := r.settler(chainport.TxWatcher{Status: &fakeStatus{name: "a", reads: []chain.Reading[chain.TxStatus]{inBlock(1)}}})
 	items, err := st.Run(bg)
 	if err != nil || len(items) != 2 || items[0].State != Failed || items[1].State != Applied {
 		t.Fatalf("%v %+v", err, items)
@@ -316,8 +318,8 @@ func TestRecordInTransferFile(t *testing.T) {
 	for _, b := range ids {
 		upd := domassets.Pending{TxID: chain.TxID{b}.String(), ValidUntil: u64(1000), Record: "p.tok", Delta: "1"}
 		raw, _ := upd.Marshal()
-		if err := f.Enqueue(bg, ports.QueuedTx{Type: transfer.TypeAssetMinting, FromName: "w", FromAddr: "a", ToName: "w", ToAddr: "a",
-			Tx: txbuild.SignedTx{CBOR: []byte{b}, ID: chain.TxID{b}}, Description: "d", Extra: []ports.QueuedField{{Key: transfer.KeyAssetPending, Value: string(raw)}}}); err != nil {
+		if err := f.Enqueue(bg, txport.QueuedTx{Type: transfer.TypeAssetMinting, FromName: "w", FromAddr: "a", ToName: "w", ToAddr: "a",
+			Tx: txbuild.SignedTx{CBOR: []byte{b}, ID: chain.TxID{b}}, Description: "d", Extra: []txport.QueuedField{{Key: transfer.KeyAssetPending, Value: string(raw)}}}); err != nil {
 			t.Fatal(err)
 		}
 		if err := f.MutateBundle(bg, func(nb *transfer.Bundle) error {
@@ -327,7 +329,7 @@ func TestRecordInTransferFile(t *testing.T) {
 		}
 	}
 	watch := func(reads ...chain.Reading[chain.TxStatus]) Settler {
-		st := r.settler(ports.TxWatcher{Status: &fakeStatus{name: "koios", reads: reads}, Tip: tipAt(1000 + txconfirmSlack + 1)})
+		st := r.settler(chainport.TxWatcher{Status: &fakeStatus{name: "koios", reads: reads}, Tip: tipAt(1000 + txconfirmSlack + 1)})
 		return st
 	}
 	stConfirmed := watch(inBlock(4))
@@ -348,10 +350,10 @@ func TestRecordInTransferFile(t *testing.T) {
 	f2 := &transferfile.File{Path: path2}
 	upd := domassets.Pending{TxID: chain.TxID{7}.String(), ValidUntil: u64(1000), Record: "p.tok", Delta: "1"}
 	raw, _ := upd.Marshal()
-	_ = f2.Enqueue(bg, ports.QueuedTx{Type: transfer.TypeAssetMinting, FromName: "w", FromAddr: "a", ToName: "w", ToAddr: "a",
-		Tx: txbuild.SignedTx{CBOR: []byte{7}, ID: chain.TxID{7}}, Description: "d", Extra: []ports.QueuedField{{Key: transfer.KeyAssetPending, Value: string(raw)}}})
+	_ = f2.Enqueue(bg, txport.QueuedTx{Type: transfer.TypeAssetMinting, FromName: "w", FromAddr: "a", ToName: "w", ToAddr: "a",
+		Tx: txbuild.SignedTx{CBOR: []byte{7}, ID: chain.TxID{7}}, Description: "d", Extra: []txport.QueuedField{{Key: transfer.KeyAssetPending, Value: string(raw)}}})
 	_ = f2.MutateBundle(bg, func(nb *transfer.Bundle) error { return nb.CompleteSubmit("07", chain.TxID{7}.String(), "date") })
-	late := r2.settler(ports.TxWatcher{Status: &fakeStatus{name: "koios", reads: []chain.Reading[chain.TxStatus]{notSeen}}, Tip: tipAt(1000 + txconfirmSlack + 1)})
+	late := r2.settler(chainport.TxWatcher{Status: &fakeStatus{name: "koios", reads: []chain.Reading[chain.TxStatus]{notSeen}}, Tip: tipAt(1000 + txconfirmSlack + 1)})
 	if items, err := late.RecordInTransferFile(bg, f2); err != nil || len(items) != 1 || items[0].State != Expired {
 		t.Fatalf("expired: %v %+v", err, items)
 	}
@@ -390,15 +392,15 @@ func TestCarriedRecordMustMatchTheTransaction(t *testing.T) {
 			f := &transferfile.File{Path: path}
 			upd := domassets.Pending{TxID: chain.TxID{tc.carriedID}.String(), ValidUntil: u64(tc.carriedTTL), Record: "p.tok", Delta: "1"}
 			raw, _ := upd.Marshal()
-			_ = f.Enqueue(bg, ports.QueuedTx{Type: transfer.TypeAssetMinting, FromName: "w", FromAddr: "a", ToName: "w", ToAddr: "a",
-				Tx: txbuild.SignedTx{CBOR: []byte{5}, ID: chain.TxID{5}}, Description: "d", Extra: []ports.QueuedField{{Key: transfer.KeyAssetPending, Value: string(raw)}}})
+			_ = f.Enqueue(bg, txport.QueuedTx{Type: transfer.TypeAssetMinting, FromName: "w", FromAddr: "a", ToName: "w", ToAddr: "a",
+				Tx: txbuild.SignedTx{CBOR: []byte{5}, ID: chain.TxID{5}}, Description: "d", Extra: []txport.QueuedField{{Key: transfer.KeyAssetPending, Value: string(raw)}}})
 			if err := f.MutateBundle(bg, func(nb *transfer.Bundle) error {
 				return nb.CompleteSubmit("05", chain.TxID{tc.carriedID}.String(), "date")
 			}); err != nil {
 				t.Fatal(err)
 			}
 			// Every provider has not seen it and its tip is past the edited bound only.
-			st := r.settler(ports.TxWatcher{Status: &fakeStatus{name: "koios", reads: []chain.Reading[chain.TxStatus]{notSeen}}, Tip: tipAt(1 + txconfirmSlack + 1)})
+			st := r.settler(chainport.TxWatcher{Status: &fakeStatus{name: "koios", reads: []chain.Reading[chain.TxStatus]{notSeen}}, Tip: tipAt(1 + txconfirmSlack + 1)})
 			items, err := st.RecordInTransferFile(bg, f)
 			if err != nil || len(items) != 1 || items[0].State != Inconsistent || !strings.Contains(items[0].Why, tc.why) {
 				t.Fatalf("%v %+v", err, items)

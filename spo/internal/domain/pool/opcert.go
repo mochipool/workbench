@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 )
 
 // Envelope types and descriptions cardano-cli writes.
@@ -110,7 +111,7 @@ func (c IssueCounter) Envelope() []byte {
 	b = appendHead(b, 0, c.Next)
 	b = appendHead(b, 2, 32)
 	b = append(b, c.ColdVKey[:]...)
-	return MarshalEnvelope(Envelope{
+	return keyfile.MarshalEnvelope(keyfile.Envelope{
 		Type:        TypeIssueCounter,
 		Description: fmt.Sprintf("Next certificate issue number: %d", c.Next),
 		CborHex:     hexOf(b),
@@ -119,7 +120,7 @@ func (c IssueCounter) Envelope() []byte {
 
 // ParseIssueCounter reads a counter file.
 func ParseIssueCounter(file []byte) (IssueCounter, error) {
-	e, err := ParseEnvelope(file)
+	e, err := keyfile.ParseEnvelope(file)
 	if err != nil || e.Type != TypeIssueCounter {
 		return IssueCounter{}, ErrBadIssueCounter
 	}

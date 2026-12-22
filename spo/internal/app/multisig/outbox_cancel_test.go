@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 )
 
 // cancellingSender takes every envelope and then cancels the caller's context,
@@ -33,7 +33,7 @@ func TestFlushRecordsWhatWasSentWhenTheContextEnds(t *testing.T) {
 	cctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	snd := &cancellingSender{cancel: cancel}
-	if _, err := s.C.Outbox().Flush(cctx, ports.FileTransport(snd)); err != nil && snd.sent == 0 {
+	if _, err := s.C.Outbox().Flush(cctx, envelopeport.FileTransport(snd)); err != nil && snd.sent == 0 {
 		t.Fatal(err)
 	}
 	if snd.sent == 0 {

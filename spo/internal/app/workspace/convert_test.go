@@ -8,6 +8,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // keptFixture is a sealed store that holds a payment key only in upstream's
@@ -98,7 +99,7 @@ func TestConvertKeyRechecksInsideTheTransaction(t *testing.T) {
 
 // hookDeriver runs a hook between the first look at the workspace and the write.
 type hookDeriver struct {
-	ports.VerificationKeyDeriver
+	keyport.VerificationKeyDeriver
 	hook func()
 }
 
@@ -131,7 +132,7 @@ func TestConvertKeyRefusesAndChangesNothing(t *testing.T) {
 	t.Run("wrong password", func(t *testing.T) {
 		mid, _, u := keptFixture(t)
 		before := mid.snapshot()
-		if _, err := u.Run(ctx, "w.payment", sec("Wrong-Passw0rd!x")); !errors.Is(err, ports.ErrWrongPassphrase) {
+		if _, err := u.Run(ctx, "w.payment", sec("Wrong-Passw0rd!x")); !errors.Is(err, keyport.ErrWrongPassphrase) {
 			t.Errorf("got %v", err)
 		}
 		unchanged(t, mid, before)
@@ -196,5 +197,5 @@ func TestConvertKeyRefusesAndChangesNothing(t *testing.T) {
 type unsupportedDeriver struct{}
 
 func (unsupportedDeriver) DeriveVerificationKey(context.Context, *ports.Secret) ([]byte, error) {
-	return nil, ports.ErrKeyTypeUnsupported
+	return nil, keyport.ErrKeyTypeUnsupported
 }

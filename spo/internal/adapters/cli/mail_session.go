@@ -19,7 +19,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
 	"github.com/mochipool/workbench/spo/internal/platform/uihint"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
@@ -41,35 +43,35 @@ func (shutGate) Reauthenticate(context.Context, custody.KeyRef, [32]byte) error 
 // which receiving a request needs to know, and gives out nothing that signs.
 //
 // spec: SPO-Xmail-SEC-004
-type plansOnly struct{ ports.SignerDirectory }
+type plansOnly struct{ keyport.SignerDirectory }
 
 // profileOnly is a signer that cannot sign.
 type profileOnly struct{ p custody.Profile }
 
 func (s profileOnly) Profile() custody.Profile { return s.p }
 
-func noSigning(s ports.Signer, err error) (ports.Signer, error) {
+func noSigning(s keyport.Signer, err error) (keyport.Signer, error) {
 	if err != nil {
 		return nil, err
 	}
 	return profileOnly{s.Profile()}, nil
 }
 
-func (d plansOnly) ForPlan() ports.SignerDirectory {
-	return plansOnly{ports.ForPlan(d.SignerDirectory)}
+func (d plansOnly) ForPlan() keyport.SignerDirectory {
+	return plansOnly{keyport.ForPlan(d.SignerDirectory)}
 }
 
-func (d plansOnly) SignerFor(key custody.KeyRef) (ports.Signer, error) {
+func (d plansOnly) SignerFor(key custody.KeyRef) (keyport.Signer, error) {
 	return noSigning(d.SignerDirectory.SignerFor(key))
 }
 
-func (d plansOnly) SignerForOperation(key custody.KeyRef, op custody.Operation) (ports.Signer, error) {
-	return noSigning(ports.SignerForOperation(d.SignerDirectory, key, op))
+func (d plansOnly) SignerForOperation(key custody.KeyRef, op custody.Operation) (keyport.Signer, error) {
+	return noSigning(keyport.SignerForOperation(d.SignerDirectory, key, op))
 }
 
-func (d plansOnly) Connected(key custody.KeyRef) ([]ports.ConnectedSigner, error) {
+func (d plansOnly) Connected(key custody.KeyRef) ([]keyport.ConnectedSigner, error) {
 	cs, err := d.SignerDirectory.Connected(key)
-	out := make([]ports.ConnectedSigner, 0, len(cs))
+	out := make([]keyport.ConnectedSigner, 0, len(cs))
 	for _, c := range cs {
 		c.Signer = profileOnly{c.Signer.Profile()}
 		out = append(out, c)
@@ -243,7 +245,7 @@ func (r *partyRun) desk(ctx context.Context, f *signerFlags) (h multisig.Handler
 		}
 		return s, err
 	}
-	h = func(ctx context.Context, rcv ports.Received) (multisig.Handled, error) {
+	h = func(ctx context.Context, rcv envelopeport.Received) (multisig.Handled, error) {
 		s, err := now(ctx)
 		if err != nil {
 			return multisig.Handled{}, err
@@ -526,12 +528,12 @@ var rotationWait = time.Minute
 // until rotationWait is over.
 //
 // spec: SPO-Xmail-IF-005
-func (r *partyRun) deliverAnnouncements(ctx context.Context, link peerport.Link, as []ports.SealedAnnouncement) map[party.MessageID]bool {
+func (r *partyRun) deliverAnnouncements(ctx context.Context, link peerport.Link, as []partyport.SealedAnnouncement) map[party.MessageID]bool {
 	ctx, cancel := context.WithTimeout(ctx, rotationWait)
 	defer cancel()
 	names, _ := r.peerNames(ctx)
 	type result struct {
-		a   ports.SealedAnnouncement
+		a   partyport.SealedAnnouncement
 		err error
 	}
 	got := make(chan result, len(as))

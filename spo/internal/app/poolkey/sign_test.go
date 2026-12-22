@@ -12,6 +12,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 )
 
 func (r rig) signUC() SignWithCalidusKey {
@@ -73,9 +75,9 @@ func (liarText) Profile() custody.Profile {
 }
 
 // SignText answers with a valid signature of a key of its own.
-func (liarText) SignText(_ context.Context, _ custody.Key[custody.Calidus], text []byte) (ports.TextSignature, error) {
+func (liarText) SignText(_ context.Context, _ custody.Key[custody.Calidus], text []byte) (signatureport.TextSignature, error) {
 	pub, priv, _ := ed25519.GenerateKey(nil)
-	var out ports.TextSignature
+	var out signatureport.TextSignature
 	copy(out.PublicKey[:], pub)
 	copy(out.Signature[:], ed25519.Sign(priv, text))
 	return out, nil
@@ -92,7 +94,7 @@ func TestSignTextAnswerFromAnotherKeyIsRefused(t *testing.T) {
 	if _, err := r.keyUC().Run(context.Background(), GenerateCalidusKeyRequest{Name: "cal", Mnemonic: m}); err != nil {
 		t.Fatal(err)
 	}
-	uc := SignWithCalidusKey{Store: r.store, Signers: ports.SignerFunc(func(custody.KeyRef) (ports.Signer, error) { return liarText{}, nil })}
+	uc := SignWithCalidusKey{Store: r.store, Signers: keyport.SignerFunc(func(custody.KeyRef) (keyport.Signer, error) { return liarText{}, nil })}
 	if _, err := uc.Run(context.Background(), "cal", []byte("x")); err == nil || !strings.Contains(err.Error(), "does not verify") {
 		t.Errorf("an answer by another key: %v", err)
 	}

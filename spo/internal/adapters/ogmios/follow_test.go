@@ -12,7 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/wsock/wsocktest"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // follower is an Ogmios that also synchronises a chain over a WebSocket. The
@@ -185,7 +185,7 @@ func (f *follower) converse(c *wsocktest.Conn) {
 // status asks for the transaction, whose output the HTTP side always shows.
 func (f *follower) status(c *Client, depth uint64) chain.Reading[chain.TxStatus] {
 	f.t.Helper()
-	r, err := c.TxStatus(bg, ports.TxStatusQuery{ID: txID(f.t, tTx), Outputs: 1, Depth: depth})
+	r, err := c.TxStatus(bg, chainport.TxStatusQuery{ID: txID(f.t, tTx), Outputs: 1, Depth: depth})
 	if err != nil {
 		f.t.Fatal(err)
 	}

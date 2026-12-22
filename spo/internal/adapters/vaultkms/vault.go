@@ -15,12 +15,12 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
 
 // VaultOptions are the client side of a Vault Transit backend: how to reach it
 // and which credential to use. The address, namespace and key are the
-// reference (ports.BackendRef) the caller has checked against spo.toml.
+// reference (wrapport.BackendRef) the caller has checked against spo.toml.
 type VaultOptions struct {
 	// CAFile is a PEM file of the CA certificates that sign the server's
 	// certificate; "" uses the system roots.
@@ -46,7 +46,7 @@ type VaultOptions struct {
 
 // Vault is a Vault Transit key used as a key-wrap backend.
 type Vault struct {
-	ref         ports.BackendRef
+	ref         wrapport.BackendRef
 	c           *conn
 	mount, name string
 	o           VaultOptions
@@ -66,27 +66,27 @@ var aeadKeyTypes = map[string]bool{"aes128-gcm96": true, "aes256-gcm96": true, "
 
 // NewVault checks the reference and the options. It makes no call: the token is
 // read and the key checked at the first Wrap or Unwrap.
-func NewVault(ref ports.BackendRef, o VaultOptions) (*Vault, error) {
-	if ref.Kind != ports.BackendVaultTransit {
-		return nil, fmt.Errorf("%w: not a Vault Transit reference", ports.ErrBackendConfig)
+func NewVault(ref wrapport.BackendRef, o VaultOptions) (*Vault, error) {
+	if ref.Kind != wrapport.BackendVaultTransit {
+		return nil, fmt.Errorf("%w: not a Vault Transit reference", wrapport.ErrBackendConfig)
 	}
 	if err := ref.Validate(); err != nil {
 		return nil, err
 	}
 	i := strings.LastIndexByte(ref.Key, '/')
 	if i <= 0 {
-		return nil, fmt.Errorf("%w: the Vault key is <transit mount>/<key name>", ports.ErrBackendConfig)
+		return nil, fmt.Errorf("%w: the Vault key is <transit mount>/<key name>", wrapport.ErrBackendConfig)
 	}
 	mount, name := ref.Key[:i], ref.Key[i+1:]
 	for _, seg := range append(strings.Split(mount, "/"), name) {
 		if !vaultSegment.MatchString(seg) || seg == "." || seg == ".." {
-			return nil, fmt.Errorf("%w: the Vault mount and key name are letters, digits, '.', '_' and '-'", ports.ErrBackendConfig)
+			return nil, fmt.Errorf("%w: the Vault mount and key name are letters, digits, '.', '_' and '-'", wrapport.ErrBackendConfig)
 		}
 	}
 	if ref.Namespace != "" {
 		for _, seg := range strings.Split(strings.Trim(ref.Namespace, "/"), "/") {
 			if !vaultSegment.MatchString(seg) || seg == "." || seg == ".." {
-				return nil, fmt.Errorf("%w: the Vault namespace is letters, digits, '.', '_', '-' and '/'", ports.ErrBackendConfig)
+				return nil, fmt.Errorf("%w: the Vault namespace is letters, digits, '.', '_', '-' and '/'", wrapport.ErrBackendConfig)
 			}
 		}
 	}
@@ -98,15 +98,15 @@ func NewVault(ref ports.BackendRef, o VaultOptions) (*Vault, error) {
 			o.JWTMount = "jwt"
 		}
 		if o.JWTRole == "" || o.JWTFile == "" {
-			return nil, fmt.Errorf("%w: a JWT login needs a role and a JWT file", ports.ErrBackendConfig)
+			return nil, fmt.Errorf("%w: a JWT login needs a role and a JWT file", wrapport.ErrBackendConfig)
 		}
 		for _, seg := range append(strings.Split(o.JWTMount, "/"), o.JWTRole) {
 			if !vaultSegment.MatchString(seg) {
-				return nil, fmt.Errorf("%w: the JWT mount and role are letters, digits, '.', '_' and '-'", ports.ErrBackendConfig)
+				return nil, fmt.Errorf("%w: the JWT mount and role are letters, digits, '.', '_' and '-'", wrapport.ErrBackendConfig)
 			}
 		}
 	default:
-		return nil, fmt.Errorf("%w: Vault auth %q: use token or jwt", ports.ErrBackendConfig, o.Auth)
+		return nil, fmt.Errorf("%w: Vault auth %q: use token or jwt", wrapport.ErrBackendConfig, o.Auth)
 	}
 	if o.Getenv == nil {
 		o.Getenv = os.Getenv
@@ -119,8 +119,8 @@ func NewVault(ref ports.BackendRef, o VaultOptions) (*Vault, error) {
 	return &Vault{ref: ref, c: c, mount: mount, name: name, o: o}, nil
 }
 
-// Ref implements ports.KeyWrapBackend.
-func (v *Vault) Ref() ports.BackendRef { return v.ref }
+// Ref implements wrapport.KeyWrapBackend.
+func (v *Vault) Ref() wrapport.BackendRef { return v.ref }
 
 // Close destroys the token this client holds.
 func (v *Vault) Close() {
@@ -172,7 +172,7 @@ func (v *Vault) checkToken(ctx context.Context, tok *secret.Buffer) error {
 		return err
 	}
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
-		return fmt.Errorf("%w: Vault does not accept the token (status %d): it expired, was revoked, is another server's, or no policy of it allows read on auth/token/lookup-self", ports.ErrBackendCredential, status)
+		return fmt.Errorf("%w: Vault does not accept the token (status %d): it expired, was revoked, is another server's, or no policy of it allows read on auth/token/lookup-self", wrapport.ErrBackendCredential, status)
 	}
 	if status != http.StatusOK {
 		return vaultStatusErr(status, "read on auth/token/lookup-self", false)
@@ -182,10 +182,10 @@ func (v *Vault) checkToken(ctx context.Context, tok *secret.Buffer) error {
 		return err
 	}
 	if ttl == 0 {
-		return fmt.Errorf("%w: the Vault token never expires (ttl 0); %s", ports.ErrBackendCredential, tokenRemedy)
+		return fmt.Errorf("%w: the Vault token never expires (ttl 0); %s", wrapport.ErrBackendCredential, tokenRemedy)
 	}
 	if root {
-		return fmt.Errorf("%w: the Vault token has the root policy; %s", ports.ErrBackendCredential, tokenRemedy)
+		return fmt.Errorf("%w: the Vault token has the root policy; %s", wrapport.ErrBackendCredential, tokenRemedy)
 	}
 	return nil
 }
@@ -197,20 +197,20 @@ func parseVaultLookup(body []byte) (ttl uint64, root bool, err error) {
 		return 0, false, err
 	}
 	if f["data"].kind != '{' {
-		return 0, false, fmt.Errorf("%w: the token lookup has no data", ports.ErrBackendResponse)
+		return 0, false, fmt.Errorf("%w: the token lookup has no data", wrapport.ErrBackendResponse)
 	}
 	ttl, ok := smallUint(body, f["data.ttl"])
 	if !ok {
-		return 0, false, fmt.Errorf("%w: the token lookup has no ttl that is a whole number", ports.ErrBackendResponse)
+		return 0, false, fmt.Errorf("%w: the token lookup has no ttl that is a whole number", wrapport.ErrBackendResponse)
 	}
 	pol := f["data.policies"]
 	if pol.kind != '[' || len(pol.elems) > 64 {
-		return 0, false, fmt.Errorf("%w: the token lookup has no list of at most 64 policies", ports.ErrBackendResponse)
+		return 0, false, fmt.Errorf("%w: the token lookup has no list of at most 64 policies", wrapport.ErrBackendResponse)
 	}
 	for _, e := range pol.elems {
 		p, ok := e.plainString(body)
 		if !ok || len(p) > 256 {
-			return 0, false, fmt.Errorf("%w: a policy of the token lookup is not a short plain string", ports.ErrBackendResponse)
+			return 0, false, fmt.Errorf("%w: a policy of the token lookup is not a short plain string", wrapport.ErrBackendResponse)
 		}
 		if string(p) == "root" {
 			root = true
@@ -222,7 +222,7 @@ func parseVaultLookup(body []byte) (ttl uint64, root bool, err error) {
 func (v *Vault) tokenFromClient() (*secret.Buffer, error) {
 	if t := v.o.Getenv("VAULT_TOKEN"); t != "" {
 		if !printableToken([]byte(t), 4096) {
-			return nil, fmt.Errorf("%w: VAULT_TOKEN is not a token (printable characters, no spaces)", ports.ErrBackendCredential)
+			return nil, fmt.Errorf("%w: VAULT_TOKEN is not a token (printable characters, no spaces)", wrapport.ErrBackendCredential)
 		}
 		return secret.Fill(len(t), func(d []byte) error { copy(d, t); return nil })
 	}
@@ -230,21 +230,21 @@ func (v *Vault) tokenFromClient() (*secret.Buffer, error) {
 	if path == "" {
 		home := v.o.Getenv("HOME")
 		if home == "" {
-			return nil, fmt.Errorf("%w: no Vault token: set VAULT_TOKEN, or log in with `vault login` (token helper file ~/.vault-token), or use auth = \"jwt\"", ports.ErrBackendCredential)
+			return nil, fmt.Errorf("%w: no Vault token: set VAULT_TOKEN, or log in with `vault login` (token helper file ~/.vault-token), or use auth = \"jwt\"", wrapport.ErrBackendCredential)
 		}
 		path = filepath.Join(home, ".vault-token")
 	}
 	b, err := readSmallFile(path, maxSecretFile, true)
 	if errors.Is(err, errNoFile) {
-		return nil, fmt.Errorf("%w: no Vault token: set VAULT_TOKEN, or log in with `vault login` (token helper file %s), or use auth = \"jwt\"", ports.ErrBackendCredential, path)
+		return nil, fmt.Errorf("%w: no Vault token: set VAULT_TOKEN, or log in with `vault login` (token helper file %s), or use auth = \"jwt\"", wrapport.ErrBackendCredential, path)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%w: the token helper file %s %v", ports.ErrBackendCredential, path, err)
+		return nil, fmt.Errorf("%w: the token helper file %s %v", wrapport.ErrBackendCredential, path, err)
 	}
 	defer wipe(b)
 	t := trimLine(b)
 	if !printableToken(t, 4096) {
-		return nil, fmt.Errorf("%w: the token helper file %s does not hold a token", ports.ErrBackendCredential, path)
+		return nil, fmt.Errorf("%w: the token helper file %s does not hold a token", wrapport.ErrBackendCredential, path)
 	}
 	return secret.Fill(len(t), func(d []byte) error { copy(d, t); return nil })
 }
@@ -253,12 +253,12 @@ func (v *Vault) tokenFromClient() (*secret.Buffer, error) {
 func (v *Vault) jwtLogin(ctx context.Context) (*secret.Buffer, error) {
 	raw, err := readSmallFile(v.o.JWTFile, maxSecretFile, true)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the JWT file %s %v", ports.ErrBackendCredential, v.o.JWTFile, err)
+		return nil, fmt.Errorf("%w: the JWT file %s %v", wrapport.ErrBackendCredential, v.o.JWTFile, err)
 	}
 	defer wipe(raw)
 	jwt := trimLine(raw)
 	if !printableToken(jwt, maxSecretFile) {
-		return nil, fmt.Errorf("%w: the JWT file %s does not hold a token", ports.ErrBackendCredential, v.o.JWTFile)
+		return nil, fmt.Errorf("%w: the JWT file %s does not hold a token", wrapport.ErrBackendCredential, v.o.JWTFile)
 	}
 	// built in one buffer of its final size, the JWT escaped by hand (printable
 	// ASCII: only '"' and '\' are escaped), so no copy of it is left anywhere
@@ -284,7 +284,7 @@ func (v *Vault) jwtLogin(ctx context.Context) (*secret.Buffer, error) {
 	defer wipe(resp)
 	if status != http.StatusOK {
 		if status == http.StatusBadRequest || status == http.StatusForbidden || status == http.StatusUnauthorized {
-			return nil, fmt.Errorf("%w: the JWT login was refused (status %d)", ports.ErrBackendCredential, status)
+			return nil, fmt.Errorf("%w: the JWT login was refused (status %d)", wrapport.ErrBackendCredential, status)
 		}
 		return nil, vaultStatusErr(status, "update on auth/"+v.o.JWTMount+"/login", false)
 	}
@@ -331,20 +331,20 @@ func (v *Vault) checkKey(ctx context.Context) error {
 		return err
 	}
 	if !aeadKeyTypes[kt] {
-		return fmt.Errorf("%w: the Transit key type does not take associated data (aes128-gcm96, aes256-gcm96 or chacha20-poly1305 is needed)", ports.ErrBackendConfig)
+		return fmt.Errorf("%w: the Transit key type does not take associated data (aes128-gcm96, aes256-gcm96 or chacha20-poly1305 is needed)", wrapport.ErrBackendConfig)
 	}
 	if derived {
-		return fmt.Errorf("%w: the Transit key is a derived key; decision 5 binds the context as associated data on a non-derived key", ports.ErrBackendConfig)
+		return fmt.Errorf("%w: the Transit key is a derived key; decision 5 binds the context as associated data on a non-derived key", wrapport.ErrBackendConfig)
 	}
 	v.checked = true
 	return nil
 }
 
-// Wrap implements ports.KeyWrapBackend: POST /v1/<mount>/encrypt/<key> with
+// Wrap implements wrapport.KeyWrapBackend: POST /v1/<mount>/encrypt/<key> with
 // plaintext and associated_data.
-func (v *Vault) Wrap(ctx context.Context, b *secret.Buffer, wc ports.WrapContext) ([]byte, error) {
-	if b == nil || b.Len() != ports.BackendSecretSize {
-		return nil, fmt.Errorf("%w: the factor secret must be %d bytes", ports.ErrBackendConfig, ports.BackendSecretSize)
+func (v *Vault) Wrap(ctx context.Context, b *secret.Buffer, wc wrapport.WrapContext) ([]byte, error) {
+	if b == nil || b.Len() != wrapport.BackendSecretSize {
+		return nil, fmt.Errorf("%w: the factor secret must be %d bytes", wrapport.ErrBackendConfig, wrapport.BackendSecretSize)
 	}
 	ad, err := wc.Encode()
 	if err != nil {
@@ -384,15 +384,15 @@ func (v *Vault) Wrap(ctx context.Context, b *secret.Buffer, wc ports.WrapContext
 	return parseVaultEncrypt(resp)
 }
 
-// Unwrap implements ports.KeyWrapBackend: POST /v1/<mount>/decrypt/<key> with
+// Unwrap implements wrapport.KeyWrapBackend: POST /v1/<mount>/decrypt/<key> with
 // the ciphertext and the same associated_data.
-func (v *Vault) Unwrap(ctx context.Context, blob []byte, wc ports.WrapContext) (*secret.Buffer, error) {
+func (v *Vault) Unwrap(ctx context.Context, blob []byte, wc wrapport.WrapContext) (*secret.Buffer, error) {
 	ad, err := wc.Encode()
 	if err != nil {
 		return nil, err
 	}
-	if len(blob) == 0 || len(blob) > ports.MaxWrappedBlob || !vaultCT.Match(blob) {
-		return nil, fmt.Errorf("%w: the stored blob is not a Vault ciphertext", ports.ErrBackendRefused)
+	if len(blob) == 0 || len(blob) > wrapport.MaxWrappedBlob || !vaultCT.Match(blob) {
+		return nil, fmt.Errorf("%w: the stored blob is not a Vault ciphertext", wrapport.ErrBackendRefused)
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -427,19 +427,19 @@ func (v *Vault) Unwrap(ctx context.Context, blob []byte, wc ports.WrapContext) (
 func vaultStatusErr(status int, right string, decrypt bool) error {
 	switch {
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return fmt.Errorf("%w: Vault answered the token's lookup and refused the call after it (status %d): no policy of the token allows %s, or the token ended or has no uses left", ports.ErrBackendCredential, status, right)
+		return fmt.Errorf("%w: Vault answered the token's lookup and refused the call after it (status %d): no policy of the token allows %s, or the token ended or has no uses left", wrapport.ErrBackendCredential, status, right)
 	case status == http.StatusNotFound:
-		return fmt.Errorf("%w: Vault has no such Transit key or mount (status 404)", ports.ErrBackendConfig)
+		return fmt.Errorf("%w: Vault has no such Transit key or mount (status 404)", wrapport.ErrBackendConfig)
 	case status == http.StatusBadRequest && decrypt:
-		return fmt.Errorf("%w: Vault refused to decrypt (status 400): the slot is not this key's, or the Transit key's min_decryption_version is above the version that wrapped it", ports.ErrBackendRefused)
+		return fmt.Errorf("%w: Vault refused to decrypt (status 400): the slot is not this key's, or the Transit key's min_decryption_version is above the version that wrapped it", wrapport.ErrBackendRefused)
 	case status == http.StatusBadRequest:
-		return fmt.Errorf("%w: Vault refused the request (status 400)", ports.ErrBackendConfig)
+		return fmt.Errorf("%w: Vault refused the request (status 400)", wrapport.ErrBackendConfig)
 	case status == http.StatusServiceUnavailable:
-		return fmt.Errorf("%w: Vault is sealed or has no active node (status 503)", ports.ErrBackendUnavailable)
+		return fmt.Errorf("%w: Vault is sealed or has no active node (status 503)", wrapport.ErrBackendUnavailable)
 	case status == http.StatusTooManyRequests || status >= 500:
-		return fmt.Errorf("%w: Vault answered status %d", ports.ErrBackendUnavailable, status)
+		return fmt.Errorf("%w: Vault answered status %d", wrapport.ErrBackendUnavailable, status)
 	}
-	return fmt.Errorf("%w: Vault answered status %d", ports.ErrBackendResponse, status)
+	return fmt.Errorf("%w: Vault answered status %d", wrapport.ErrBackendResponse, status)
 }
 
 // vaultData scans a Vault answer for the fields under data (or auth) that the
@@ -457,10 +457,10 @@ func vaultData(body []byte, noWarnings bool, top string, fields ...string) (map[
 		return nil, err
 	}
 	if w, ok := got["warnings"]; noWarnings && ok && w.kind != 'z' && (w.kind != '[' || len(w.elems) != 0) {
-		return nil, fmt.Errorf("%w: Vault answered with warnings (it may have ignored a parameter, such as associated_data on a server that is too old)", ports.ErrBackendResponse)
+		return nil, fmt.Errorf("%w: Vault answered with warnings (it may have ignored a parameter, such as associated_data on a server that is too old)", wrapport.ErrBackendResponse)
 	}
 	if got[top].kind != '{' {
-		return nil, fmt.Errorf("%w: the answer has no %s object", ports.ErrBackendResponse, top)
+		return nil, fmt.Errorf("%w: the answer has no %s object", wrapport.ErrBackendResponse, top)
 	}
 	return got, nil
 }
@@ -475,13 +475,13 @@ func parseVaultKey(body []byte) (keyType string, derived bool, err error) {
 	t, ok := f["data.type"].plainString(body)
 	d := f["data.derived"].kind
 	if !ok || (d != 't' && d != 'f') {
-		return "", false, fmt.Errorf("%w: the key read has no type or derived field", ports.ErrBackendResponse)
+		return "", false, fmt.Errorf("%w: the key read has no type or derived field", wrapport.ErrBackendResponse)
 	}
 	return string(t), d == 't', nil
 }
 
 // parseVaultEncrypt reads data.ciphertext: "vault:v<N>:<base64>", at most
-// ports.MaxWrappedBlob bytes.
+// wrapport.MaxWrappedBlob bytes.
 func parseVaultEncrypt(body []byte) ([]byte, error) {
 	f, err := vaultData(body, true, "data", "ciphertext")
 	if err != nil {
@@ -489,10 +489,10 @@ func parseVaultEncrypt(body []byte) ([]byte, error) {
 	}
 	c, ok := f["data.ciphertext"].plainString(body)
 	if !ok {
-		return nil, fmt.Errorf("%w: the encrypt answer has no ciphertext", ports.ErrBackendResponse)
+		return nil, fmt.Errorf("%w: the encrypt answer has no ciphertext", wrapport.ErrBackendResponse)
 	}
-	if len(c) > ports.MaxWrappedBlob || !vaultCT.Match(c) {
-		return nil, fmt.Errorf("%w: the encrypt answer is not a Vault ciphertext of at most %d bytes", ports.ErrBackendResponse, ports.MaxWrappedBlob)
+	if len(c) > wrapport.MaxWrappedBlob || !vaultCT.Match(c) {
+		return nil, fmt.Errorf("%w: the encrypt answer is not a Vault ciphertext of at most %d bytes", wrapport.ErrBackendResponse, wrapport.MaxWrappedBlob)
 	}
 	return bytes.Clone(c), nil
 }
@@ -504,7 +504,7 @@ func parseVaultDecrypt(body []byte) (*secret.Buffer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return secretFromJSON(body, f["data.plaintext"], ports.BackendSecretSize)
+	return secretFromJSON(body, f["data.plaintext"], wrapport.BackendSecretSize)
 }
 
 // parseVaultLogin reads auth.client_token into guarded memory.
@@ -515,7 +515,7 @@ func parseVaultLogin(body []byte) (*secret.Buffer, error) {
 	}
 	in, ok := f["auth.client_token"].plainString(body)
 	if !ok || !printableToken(in, 4096) {
-		return nil, fmt.Errorf("%w: the login answer's token is not a token", ports.ErrBackendResponse)
+		return nil, fmt.Errorf("%w: the login answer's token is not a token", wrapport.ErrBackendResponse)
 	}
 	return secret.Fill(len(in), func(d []byte) error { copy(d, in); return nil })
 }
@@ -526,15 +526,15 @@ func parseVaultLogin(body []byte) (*secret.Buffer, error) {
 func secretFromJSON(body []byte, v jsonValue, n int) (*secret.Buffer, error) {
 	in, ok := v.plainString(body)
 	if !ok || len(in) != base64.StdEncoding.EncodedLen(n) {
-		return nil, fmt.Errorf("%w: the secret in the answer is not the base64 of %d bytes", ports.ErrBackendResponse, n)
+		return nil, fmt.Errorf("%w: the secret in the answer is not the base64 of %d bytes", wrapport.ErrBackendResponse, n)
 	}
-	if n != ports.BackendSecretSize {
+	if n != wrapport.BackendSecretSize {
 		return nil, errBadSecret
 	}
 	return secret.Fill(n, func(d []byte) error {
 		// decoded into a fixed array that is zeroed (DecodedLen of the base64 of
 		// 32 bytes is 33), then into the guarded buffer
-		var tmp [ports.BackendSecretSize + 2]byte
+		var tmp [wrapport.BackendSecretSize + 2]byte
 		defer wipe(tmp[:])
 		got, err := base64.StdEncoding.Strict().Decode(tmp[:], in)
 		if err != nil || got != n {
@@ -545,4 +545,4 @@ func secretFromJSON(body []byte, v jsonValue, n int) (*secret.Buffer, error) {
 	})
 }
 
-var errBadSecret = fmt.Errorf("%w: the secret in the answer is not the base64 of %d bytes", ports.ErrBackendResponse, ports.BackendSecretSize)
+var errBadSecret = fmt.Errorf("%w: the secret in the answer is not the base64 of %d bytes", wrapport.ErrBackendResponse, wrapport.BackendSecretSize)

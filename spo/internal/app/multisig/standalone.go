@@ -18,6 +18,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // A standalone collection holds the signatures of a transaction that is no pool
@@ -321,8 +322,8 @@ func (c Coordinator) Send(ctx context.Context, req SendRequest) (Sent, error) {
 	}
 	out := Sent{About: about}
 	pref := ports.NamedRef{Name: coll.Body.ID.String(), Kind: ports.PendingUpdate}
-	stage := func(ctx context.Context, _ chain.TxID, _ uint64, queued bool) ([]ports.QueuedField, error) {
-		var carried []ports.QueuedField
+	stage := func(ctx context.Context, _ chain.TxID, _ uint64, queued bool) ([]txport.QueuedField, error) {
+		var carried []txport.QueuedField
 		err := c.Store.Update(ctx, func(w ports.NamedWriter) error {
 			carried = nil
 			raw, err := w.Get(pref)
@@ -354,20 +355,20 @@ func (c Coordinator) Send(ctx context.Context, req SendRequest) (Sent, error) {
 				if err := json.Compact(&compact, b); err != nil {
 					return err
 				}
-				carried = []ports.QueuedField{{Key: transfer.KeyAssetPending, Value: compact.String()}}
+				carried = []txport.QueuedField{{Key: transfer.KeyAssetPending, Value: compact.String()}}
 			}
 			out.Pending = &p
 			return w.Put(pref, b)
 		})
 		return carried, err
 	}
-	q := ports.QueuedTx{Type: about.Type, FromName: about.FromName, FromAddr: chain.Address(about.FromAddr), ToName: about.ToName,
+	q := txport.QueuedTx{Type: about.Type, FromName: about.FromName, FromAddr: chain.Address(about.FromAddr), ToName: about.ToName,
 		ToAddr: chain.Address(about.ToAddr), Description: about.Description}
 	for _, f := range about.Extra {
 		if f[0] == transfer.KeyAssetPending {
 			continue // written anew by stage
 		}
-		q.Extra = append(q.Extra, ports.QueuedField{Key: f[0], Value: f[1]})
+		q.Extra = append(q.Extra, txport.QueuedField{Key: f[0], Value: f[1]})
 	}
 	pl := req.Pipeline
 	pl.Collect = nil

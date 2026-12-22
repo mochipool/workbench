@@ -10,6 +10,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
 )
 
 func member(auth governance.HotAuth, hot [28]byte) chain.Reading[governance.CommitteeMember] {
@@ -228,7 +229,7 @@ func TestResignAnchorPolicy(t *testing.T) {
 		t.Errorf("chain reads before the refusal: %v", r.l.calls)
 	}
 	r.nothingWritten(t)
-	v := &fakeVerifier{v: ports.AnchorVerdict{Status: ports.AnchorVerified}}
+	v := &fakeVerifier{v: governanceport.AnchorVerdict{Status: governanceport.AnchorVerified}}
 	f := &fakeFetcher{docs: map[string][]byte{"https://x.org/r.json": []byte(`{}`)}}
 	res, err := ResignCommitteeColdKey{Base: r.base, Certs: r.certs, Committee: c, Anchors: AnchorSource{Fetcher: f}, Verifier: v}.Run(context.Background(), ResignRequest{Cold: "m", Payer: "w.payment", URL: "https://x.org/r.json"})
 	if err != nil || len(res.Decisions) != 0 || len(v.got) != 1 || len(res.Summary.Anchor) == 0 {

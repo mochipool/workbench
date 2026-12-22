@@ -1,14 +1,14 @@
 package transferfile
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
+
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"os"
 	"strings"
 	"testing"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 // The snapshot carries the two parameters the pool use cases need.
@@ -81,5 +81,5 @@ func TestAttachStoresAFileAndKeepsTheRest(t *testing.T) {
 	if err := bad.Attach(context.Background(), "a", []byte("b")); err == nil {
 		t.Error("attached into garbage")
 	}
-	var _ ports.TransferAttacher = f
+	var _ transferport.TransferAttacher = f
 }

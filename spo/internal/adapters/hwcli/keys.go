@@ -7,8 +7,8 @@ import (
 	"os"
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // What the key scripts rewrite in the files the tool wrote, per role: the
@@ -38,7 +38,7 @@ func copySet(m map[string]string) map[string]string {
 	return out
 }
 
-// ExportHardwareKey implements ports.HardwareKeyExporter: `address key-gen`
+// ExportHardwareKey implements keyport.HardwareKeyExporter: `address key-gen`
 // (`node key-gen` for the pool cold key) at the derivation path, with the
 // verification key and signing file written to the private directory and read
 // back. The verification key's description (and type, where the scripts set it)
@@ -47,16 +47,16 @@ func copySet(m map[string]string) map[string]string {
 // counter is a domain artefact the caller creates from the verification key.
 //
 // spec: SPO-02-EXT-003, SPO-02-OUT-002, SPO-03a-EXT-002, SPO-03a-EXT-004, SPO-03a-OUT-001, SPO-04a-EXT-003, SPO-04a-EXT-004, SPO-04a-PRE-005, SPO-10-EXT-002, SPO-10-OUT-004, SPO-21a-EXT-004, SPO-21a-OUT-004, SPO-23a-EXT-004, SPO-23a-OUT-003, SPO-23b-EXT-004, SPO-23b-OUT-003, SPO-09a-EXT-002, SPO-09a-OUT-004, SPO-Pfiles-OUT-004
-func (s *Session) ExportHardwareKey(ctx context.Context, key custody.KeyRef, path string) (ports.HardwareKey, error) {
+func (s *Session) ExportHardwareKey(ctx context.Context, key custody.KeyRef, path string) (keyport.HardwareKey, error) {
 	if err := s.has(key.Role, custody.OpExportVKey); err != nil {
-		return ports.HardwareKey{}, err
+		return keyport.HardwareKey{}, err
 	}
 	if !custody.ValidHardwarePath(path) {
-		return ports.HardwareKey{}, fmt.Errorf("%q is not a derivation path (numbers separated by '/', 'H' for hardened)", path)
+		return keyport.HardwareKey{}, fmt.Errorf("%q is not a derivation path (numbers separated by '/', 'H' for hardened)", path)
 	}
 	sc, err := s.scratch()
 	if err != nil {
-		return ports.HardwareKey{}, err
+		return keyport.HardwareKey{}, err
 	}
 	defer sc.done()
 	vk, hws := sc.path("key.vkey"), sc.path("key.hwsfile")
@@ -69,32 +69,32 @@ func (s *Session) ExportHardwareKey(ctx context.Context, key custody.KeyRef, pat
 		args = []string{"address", "key-gen", "--path", path, "--verification-key-file", vk, "--hw-signing-file", hws}
 	}
 	if _, err := s.run(ctx, args...); err != nil {
-		return ports.HardwareKey{}, err
+		return keyport.HardwareKey{}, err
 	}
 	vkey, err1 := os.ReadFile(vk)
 	hwsfile, err2 := os.ReadFile(hws)
 	if err1 != nil || err2 != nil {
-		return ports.HardwareKey{}, fmt.Errorf("%w: the verification key or the signing file was not written", ErrBadDeviceOutput)
+		return keyport.HardwareKey{}, fmt.Errorf("%w: the verification key or the signing file was not written", ErrBadDeviceOutput)
 	}
-	env, err := pool.ParseEnvelope(vkey)
+	env, err := keyfile.ParseEnvelope(vkey)
 	if err != nil {
-		return ports.HardwareKey{}, fmt.Errorf("%w: the verification key is not a text envelope", ErrBadDeviceOutput)
+		return keyport.HardwareKey{}, fmt.Errorf("%w: the verification key is not a text envelope", ErrBadDeviceOutput)
 	}
 	if pub, ok := hwsfilePubKey(hwsfile); ok {
 		if raw, err := env.Key32(); err == nil && !bytes.Equal(raw, pub) {
-			return ports.HardwareKey{}, fmt.Errorf("%w: the verification key is not the signing file's public key", ErrBadDeviceOutput)
+			return keyport.HardwareKey{}, fmt.Errorf("%w: the verification key is not the signing file's public key", ErrBadDeviceOutput)
 		}
 	}
 	rw := exportRewrites[key.Role]
 	if rw.vkey != nil {
 		if vkey, err = rewriteFields(vkey, copySet(rw.vkey)); err != nil {
-			return ports.HardwareKey{}, err
+			return keyport.HardwareKey{}, err
 		}
 	}
 	if rw.hws != nil {
 		if hwsfile, err = rewriteFields(hwsfile, copySet(rw.hws)); err != nil {
-			return ports.HardwareKey{}, err
+			return keyport.HardwareKey{}, err
 		}
 	}
-	return ports.HardwareKey{VKey: vkey, SigningFile: hwsfile}, nil
+	return keyport.HardwareKey{VKey: vkey, SigningFile: hwsfile}, nil
 }

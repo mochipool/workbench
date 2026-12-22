@@ -11,6 +11,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // A DRep or committee key of which only the public half is here: without a collection
@@ -74,7 +75,7 @@ func TestGovernanceKeysSignElsewhere(t *testing.T) {
 			r.nothingWritten(t)
 			// The key is known by its public half: no signer, and no device either.
 			inner := r.base.Pipeline.Signers
-			r.base.Pipeline.Signers = ports.SignerFunc(func(k custody.KeyRef) (ports.Signer, error) {
+			r.base.Pipeline.Signers = keyport.SignerFunc(func(k custody.KeyRef) (keyport.Signer, error) {
 				if k.Role == c.role {
 					return nil, errors.New("not held here")
 				}

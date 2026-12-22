@@ -19,18 +19,20 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/peerproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/partylog"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 )
 
 // Service rotates the identity of this device, and takes the rotations of its peers.
 type Service struct {
 	appmail.Intake
 	// Registry applies an accepted rotation: party.Registry.Rotate, saved with Save.
-	Registry ports.PartyRegistry
+	Registry partyport.PartyRegistry
 	Signings Signings
 	// Link moves the peer link to a node key that a rotation puts in place of
 	// another. Without it no such rotation is accepted.
-	Link ports.PeerMover
+	Link partyport.PeerMover
 }
 
 var (
@@ -111,7 +113,7 @@ func (n Service) Authorise(now time.Time, sender party.Party, m party.RotationAn
 // Take is the one effect of a Rotation message: the statement is stored
 // as pending, in the transaction that records the message id. The registry is
 // not touched, whatever transport carried the message (SPO-Xparty-INV-031).
-func (n Service) Take(w ports.NamedWriter, o ports.OpenedEnvelope, m party.RotationAnnouncement, via ports.TransportKind, now time.Time) (appmail.Handled, error) {
+func (n Service) Take(w ports.NamedWriter, o partyport.OpenedEnvelope, m party.RotationAnnouncement, via envelopeport.TransportKind, now time.Time) (appmail.Handled, error) {
 	h := appmail.Handled{Type: party.TypeRotation, Sender: o.Sender().Fingerprint, HasSender: true}
 	all, err := n.Signings.Announced(w)
 	if err != nil {
@@ -257,7 +259,7 @@ func (n Service) dropAnnounced(w ports.NamedWriter, from string) error {
 
 // movedTo prepares, before the transaction, how a party that replaces its node key is
 // reached; nil when it keeps the key.
-func (n Service) movedTo(ctx context.Context, name string) (ports.PeerMove, error) {
+func (n Service) movedTo(ctx context.Context, name string) (partyport.PeerMove, error) {
 	pr, err := n.RotationOf(ctx, name)
 	if err != nil || !pr.NewNode || pr.New.Node == nil {
 		return nil, nil // the transaction says what is wrong
@@ -491,9 +493,9 @@ func (n Service) RotateIdentity(ctx context.Context, label string, hooks ...func
 // and the next announcement replaces it.
 //
 // spec: SPO-Xmail-IF-005
-func (n Service) RotateDelivering(ctx context.Context, label string, deliver func(context.Context, []ports.SealedAnnouncement) map[party.MessageID]bool,
+func (n Service) RotateDelivering(ctx context.Context, label string, deliver func(context.Context, []partyport.SealedAnnouncement) map[party.MessageID]bool,
 	hooks ...func(w ports.NamedWriter, old, next party.Fingerprint) error) (RotationDone, error) {
-	return n.RotateWith(ctx, ports.RotateRequest{Label: label}, deliver, hooks...)
+	return n.RotateWith(ctx, partyport.RotateRequest{Label: label}, deliver, hooks...)
 }
 
 // RotateWith is RotateDelivering with the request: the label, and another node key
@@ -501,7 +503,7 @@ func (n Service) RotateDelivering(ctx context.Context, label string, deliver fun
 // (peerlink.Service.ReplaceKeys). Its peers and time are set here.
 //
 // spec: SPO-Xparty-INV-107
-func (n Service) RotateWith(ctx context.Context, req ports.RotateRequest, deliver func(context.Context, []ports.SealedAnnouncement) map[party.MessageID]bool,
+func (n Service) RotateWith(ctx context.Context, req partyport.RotateRequest, deliver func(context.Context, []partyport.SealedAnnouncement) map[party.MessageID]bool,
 	hooks ...func(w ports.NamedWriter, old, next party.Fingerprint) error) (RotationDone, error) {
 	now := n.Clock.Now()
 	var peers []party.Party

@@ -13,7 +13,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/checkpointkey"
 	"github.com/mochipool/workbench/spo/internal/domain/checkpoint"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
+	"github.com/mochipool/workbench/spo/internal/ports/scratchport"
 )
 
 const pinAdvice = "Keep this pin somewhere other than the sink (a note, another host): a restore needs it, and it is what shows that the sink was not rolled back or tampered with."
@@ -44,7 +45,7 @@ func (a *app) openSink(ctx context.Context, url string) (backupsink.Sink, error)
 	return sink, safeError(err)
 }
 
-func (a *app) openScratch() (ports.Scratch, error) {
+func (a *app) openScratch() (scratchport.Scratch, error) {
 	if a.d.OpenScratch == nil {
 		return nil, errors.New("this build has no scratch space for a sink transfer")
 	}
@@ -55,7 +56,7 @@ func (a *app) openScratch() (ports.Scratch, error) {
 // verified file is kept so that a re-run does not download it again.
 func keepsDownload(err error) bool {
 	for _, k := range []error{ErrWrongPassphrase, ErrWrongRecoveryKey, ErrBadRecoveryKey, ErrLocked, ErrNoTerminal, ErrCountersNeedCredential, context.Canceled,
-		ports.ErrFactorNoDevice, ports.ErrFactorNoCredential, ports.ErrFactorPIN, ports.ErrFactorPINBlocked, ports.ErrFactorTimeout, ports.ErrFactorUPRefused} {
+		factorport.ErrFactorNoDevice, factorport.ErrFactorNoCredential, factorport.ErrFactorPIN, factorport.ErrFactorPINBlocked, factorport.ErrFactorTimeout, factorport.ErrFactorUPRefused} {
 		if errors.Is(err, k) {
 			return true
 		}

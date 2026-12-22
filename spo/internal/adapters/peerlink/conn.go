@@ -14,7 +14,7 @@ import (
 	pb "github.com/mochipool/workbench/spo/internal/adapters/grpcwire/peerlinkv1"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	domain "github.com/mochipool/workbench/spo/internal/domain/peerlink"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 	"github.com/mochipool/workbench/spo/internal/ports/streamport"
 )
@@ -392,7 +392,7 @@ func (c *conn) deliver(done <-chan struct{}, ctxErr func() error, env []byte) er
 		select {
 		case c.slots <- struct{}{}:
 		case <-c.done:
-			return ports.ErrNoRoute
+			return envelopeport.ErrNoRoute
 		case <-done:
 			return ctxErr()
 		case <-limit.C:
@@ -402,7 +402,7 @@ func (c *conn) deliver(done <-chan struct{}, ctxErr func() error, env []byte) er
 		switch {
 		case c.ended:
 			c.mu.Unlock()
-			return ports.ErrNoRoute
+			return envelopeport.ErrNoRoute
 		case c.sent[h] != nil: // another Send of the same bytes was quicker
 			w = c.sent[h]
 			<-c.slots

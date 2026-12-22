@@ -8,19 +8,19 @@ import (
 	"strings"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 var (
-	_ ports.TipReader                = (*Client)(nil)
-	_ ports.SyncChecker              = (*Client)(nil)
-	_ ports.OpCertCounterReader      = (*Client)(nil)
-	_ ports.ProtocolParametersReader = (*Client)(nil)
-	_ ports.UtxoReader               = (*Client)(nil)
-	_ ports.RewardAccountReader      = (*Client)(nil)
-	_ ports.PoolStateReader          = (*Client)(nil)
-	_ ports.DRepStateReader          = (*Client)(nil)
-	_ ports.TxSubmitter              = (*Client)(nil)
+	_ chainport.TipReader                = (*Client)(nil)
+	_ chainport.SyncChecker              = (*Client)(nil)
+	_ chainport.OpCertCounterReader      = (*Client)(nil)
+	_ chainport.ProtocolParametersReader = (*Client)(nil)
+	_ chainport.UtxoReader               = (*Client)(nil)
+	_ chainport.RewardAccountReader      = (*Client)(nil)
+	_ chainport.PoolStateReader          = (*Client)(nil)
+	_ chainport.DRepStateReader          = (*Client)(nil)
+	_ chainport.TxSubmitter              = (*Client)(nil)
 )
 
 // koiosListLimit is Koios' default row limit. Upstream never pages
@@ -42,7 +42,7 @@ func (c *Client) postJSON(ctx context.Context, op, path, query string, body any,
 		body: jsonBody(body), contentType: "application/json", retry: true, auth: true, long: long}, 200)
 }
 
-// Tip implements ports.TipReader: GET /tip (SPO-Clight-EXT-002, -EXT-003).
+// Tip implements chainport.TipReader: GET /tip (SPO-Clight-EXT-002, -EXT-003).
 func (c *Client) Tip(ctx context.Context) (chain.Tip, error) {
 	body, err := c.get(ctx, "tip", "/tip", "", true)
 	if err != nil {
@@ -64,7 +64,7 @@ func (c *Client) Tip(ctx context.Context) (chain.Tip, error) {
 	return chain.Tip{Slot: uint64(*rows[0].AbsSlot), Epoch: uint64(*rows[0].Epoch)}, nil
 }
 
-// Synced implements ports.SyncChecker by the rule of SPO-Cchain-MODE-010
+// Synced implements chainport.SyncChecker by the rule of SPO-Cchain-MODE-010
 // (and Clight's domain mapping): in light mode Koios answering with a tip is
 // taken to mean its database is synced; any failure is "not synced". Unlike
 // upstream the failure is also returned as an error so the caller can say why.
@@ -77,7 +77,7 @@ func (c *Client) Synced(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-// OpCertCounter implements ports.OpCertCounterReader: POST /pool_info with
+// OpCertCounter implements chainport.OpCertCounterReader: POST /pool_info with
 // {"_pool_bech32_ids":["pool1..."]}.
 //
 // Hazard H1 (SPO-04d-MODE-003, SPO-04d-SEC-003): a wrong "none" makes the
@@ -144,7 +144,7 @@ type epochParams struct {
 	RefScript   *rationalVal `json:"min_fee_ref_script_cost_per_byte"`
 }
 
-// ProtocolParameters implements ports.ProtocolParametersReader from the live
+// ProtocolParameters implements chainport.ProtocolParametersReader from the live
 // Koios endpoint GET /epoch_params?order=epoch_no.desc&limit=1. Clight itself
 // reads parameters from the hosted file instead (see LightParameters); this
 // is the authoritative, current epoch from the same provider that serves the
@@ -200,7 +200,7 @@ func (c *Client) ProtocolParameters(ctx context.Context) (chain.ProtocolParamete
 	return out, nil
 }
 
-// Utxos implements ports.UtxoReader: POST /address_utxos with
+// Utxos implements chainport.UtxoReader: POST /address_utxos with
 // {"_addresses":[addr],"_extended":true} and a select of the columns we read
 // (SPO-Clight-EXT-004; datum_hash, inline_datum and reference_script are
 // added to the spec's select to fill the presence flags).
@@ -289,7 +289,7 @@ func (c *Client) Utxos(ctx context.Context, addr chain.Address) ([]chain.Utxo, e
 	return out, nil
 }
 
-// RewardAccount implements ports.RewardAccountReader: POST /account_info
+// RewardAccount implements chainport.RewardAccountReader: POST /account_info
 // with {"_stake_addresses":[addr]} (SPO-Clight-EXT-005).
 //
 // status "registered" gives Value, "not registered" gives None (SPO-Clight-
@@ -380,7 +380,7 @@ func (c *Client) RewardAccount(ctx context.Context, stake chain.StakeAddress) (c
 // (`spo tx` / the chain's tx_status) and resubmits only when it is not there.
 var ErrSubmitOutcomeUnknown = chain.NewOutcomeUnknown("koios submittx: the outcome is unknown: the transaction may have been accepted; query its transaction id before resubmitting")
 
-// Submit implements ports.TxSubmitter: POST /submittx with the binary
+// Submit implements chainport.TxSubmitter: POST /submittx with the binary
 // transaction as application/cbor (SPO-Clight-EXT-012). Koios answers 202
 // with the id, possibly quoted (SPO-Clight-OUT-026); anything other than 64
 // hex characters is refused (SPO-Clight-PRE-003); other statuses carry a

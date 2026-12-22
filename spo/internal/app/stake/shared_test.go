@@ -7,17 +7,18 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/sharedwallet"
 	stk "github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 func sharedRig(t *testing.T, staked bool) (r *rig, uc SharedStake, w sharedwallet.Wallet, got *txflow.Collecting) {
 	t.Helper()
 	r = newRig(t)
-	e, err := pool.ParseEnvelope(r.store.files[ports.NamedRef{Name: "w.payment", Kind: ports.AddrVKey}])
+	e, err := keyfile.ParseEnvelope(r.store.files[ports.NamedRef{Name: "w.payment", Kind: ports.AddrVKey}])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +70,7 @@ func TestSharedStakePaysOnlyTheWallet(t *testing.T) {
 			if _, err := uc.Run(bg, c.req); err != nil {
 				t.Fatal(err)
 			}
-			body := bodyOf(t, ports.QueuedTx{Tx: txbuild.SignedTx{CBOR: got.Body.CBOR}})
+			body := bodyOf(t, txport.QueuedTx{Tx: txbuild.SignedTx{CBOR: got.Body.CBOR}})
 			addr, _ := w.Address(0)
 			var sum chain.Lovelace
 			for _, o := range body.Outputs {

@@ -13,7 +13,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/adapters/native/n2c/n2ctest"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // The chains here are hand-made blocks served by the library's chain-sync
@@ -53,7 +53,7 @@ func depthNode(t *testing.T, unspent *chain.TxID) *fakeNode {
 	return n
 }
 
-func ask(t *testing.T, c *Client, q ports.TxStatusQuery) chain.Reading[chain.TxStatus] {
+func ask(t *testing.T, c *Client, q chainport.TxStatusQuery) chain.Reading[chain.TxStatus] {
 	t.Helper()
 	r, err := c.TxStatus(context.Background(), q)
 	if err != nil {
@@ -80,12 +80,12 @@ func TestTxStatusFindsTheBlockAndItsDepth(t *testing.T) {
 	n := depthNode(t, &id)
 	n.SetChain(blocks(6, 0, map[uint64]int{103: 1})...)
 	c := n.dial(t)
-	st := inBlock(t, ask(t, c, ports.TxStatusQuery{ID: id, Outputs: 1}))
+	st := inBlock(t, ask(t, c, chainport.TxStatusQuery{ID: id, Outputs: 1}))
 	if st.AtLeast || !st.HaveConfirmations || st.Confirmations != 3 || st.BlockHeight != 103 || st.Slot != 2060 {
 		t.Fatalf("%+v", st)
 	}
 	n.SetChain(blocks(9, 0, map[uint64]int{103: 1})...)
-	if st := inBlock(t, ask(t, c, ports.TxStatusQuery{ID: id, Outputs: 1})); st.Confirmations != 6 {
+	if st := inBlock(t, ask(t, c, chainport.TxStatusQuery{ID: id, Outputs: 1})); st.Confirmations != 6 {
 		t.Fatalf("%+v", st)
 	}
 	if !strings.Contains(st.Text(), "block 103") {
@@ -102,16 +102,16 @@ func TestTxStatusDepthAcrossARollback(t *testing.T) {
 	n := depthNode(t, &id)
 	n.SetChain(blocks(8, 1, map[uint64]int{104: 1})...)
 	c := n.dial(t)
-	if st := inBlock(t, ask(t, c, ports.TxStatusQuery{ID: id, Outputs: 1})); st.Confirmations != 4 {
+	if st := inBlock(t, ask(t, c, chainport.TxStatusQuery{ID: id, Outputs: 1})); st.Confirmations != 4 {
 		t.Fatalf("%+v", st)
 	}
 	n.SetChain(blocks(9, 2, map[uint64]int{108: 1})...)
-	if st := inBlock(t, ask(t, c, ports.TxStatusQuery{ID: id, Outputs: 1})); st.Confirmations != 1 || st.BlockHeight != 108 {
+	if st := inBlock(t, ask(t, c, chainport.TxStatusQuery{ID: id, Outputs: 1})); st.Confirmations != 1 || st.BlockHeight != 108 {
 		t.Fatalf("%+v", st)
 	}
 	n.setRaw("utxo-by-txin", "81a0")
 	n.SetChain(blocks(12, 3, nil)...)
-	r := ask(t, c, ports.TxStatusQuery{ID: id, Outputs: 1})
+	r := ask(t, c, chainport.TxStatusQuery{ID: id, Outputs: 1})
 	if !r.IsUnknown() || !strings.Contains(r.Why(), "not found in the last 11 blocks") {
 		t.Fatalf("%+v %s", r, r.Why())
 	}
@@ -125,7 +125,7 @@ func TestTxStatusOlderThanTheBlocksRead(t *testing.T) {
 	id := idOf(1)
 	n := depthNode(t, &id)
 	n.SetChain(blocks(6, 0, nil)...)
-	st := inBlock(t, ask(t, n.dial(t), ports.TxStatusQuery{ID: id, Outputs: 1}))
+	st := inBlock(t, ask(t, n.dial(t), chainport.TxStatusQuery{ID: id, Outputs: 1}))
 	if !st.AtLeast || st.Confirmations != 6 || st.HaveBlockHeight {
 		t.Fatalf("%+v", st)
 	}
@@ -139,10 +139,10 @@ func TestTxStatusFindsATransactionWhoseOutputsAreSpent(t *testing.T) {
 	n := depthNode(t, nil)
 	n.SetChain(blocks(6, 0, map[uint64]int{102: 1})...)
 	c := n.dial(t)
-	if st := inBlock(t, ask(t, c, ports.TxStatusQuery{ID: idOf(1)})); st.Confirmations != 4 {
+	if st := inBlock(t, ask(t, c, chainport.TxStatusQuery{ID: idOf(1)})); st.Confirmations != 4 {
 		t.Fatalf("%+v", st)
 	}
-	r := ask(t, c, ports.TxStatusQuery{ID: idOf(2)})
+	r := ask(t, c, chainport.TxStatusQuery{ID: idOf(2)})
 	if r.IsNone() || !r.IsUnknown() || !strings.Contains(r.Why(), "not found in the last 5 blocks") {
 		t.Fatalf("%+v", r)
 	}
@@ -157,7 +157,7 @@ func TestTxStatusScriptFailed(t *testing.T) {
 	bs := blocks(5, 0, map[uint64]int{102: 1})
 	bs[2].Failed = []uint64{1}
 	n.SetChain(bs...)
-	r := ask(t, n.dial(t), ports.TxStatusQuery{ID: idOf(1)})
+	r := ask(t, n.dial(t), chainport.TxStatusQuery{ID: idOf(1)})
 	if !r.IsUnknown() || !strings.Contains(r.Why(), "script failed") {
 		t.Fatalf("%+v", r)
 	}
@@ -171,12 +171,12 @@ func TestTxStatusWithoutBlocks(t *testing.T) {
 	id := idOf(1)
 	n := depthNode(t, &id) // no chain: chain-sync finds no intersection
 	c := n.dial(t)
-	if st := inBlock(t, ask(t, c, ports.TxStatusQuery{ID: id, Outputs: 1})); st.HaveConfirmations {
+	if st := inBlock(t, ask(t, c, chainport.TxStatusQuery{ID: id, Outputs: 1})); st.HaveConfirmations {
 		t.Fatalf("%+v", st)
 	}
 	before := n.Accepted()
 	n.SetChain(blocks(6, 0, map[uint64]int{103: 1})...)
-	if st := inBlock(t, ask(t, c, ports.TxStatusQuery{ID: id, Outputs: 1, Depth: 1})); st.HaveConfirmations || n.Accepted() != before {
+	if st := inBlock(t, ask(t, c, chainport.TxStatusQuery{ID: id, Outputs: 1, Depth: 1})); st.HaveConfirmations || n.Accepted() != before {
 		t.Fatalf("%+v, %d connections", st, n.Accepted()-before)
 	}
 }
@@ -205,7 +205,7 @@ func TestTxStatusFollowsFromBeforeTheBlock(t *testing.T) {
 	n.SetChain(six...)
 	n.set("chain-point", six[5].Point())
 	c := n.dial(t)
-	q := ports.TxStatusQuery{ID: id, Outputs: 1, Inputs: []chain.OutRef{in}, Depth: 3}
+	q := chainport.TxStatusQuery{ID: id, Outputs: 1, Inputs: []chain.OutRef{in}, Depth: 3}
 	if r := ask(t, c, q); !r.IsNone() {
 		t.Fatalf("%+v", r)
 	}

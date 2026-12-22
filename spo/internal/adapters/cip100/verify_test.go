@@ -1,6 +1,8 @@
 package cip100
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
+
 	"bytes"
 	"crypto/ed25519"
 	"encoding/hex"
@@ -13,8 +15,6 @@ import (
 	"time"
 
 	"golang.org/x/crypto/blake2b"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 func read(t testing.TB, name string) []byte {
@@ -66,25 +66,25 @@ func TestCanonicalBodiesOfTheCIPVectors(t *testing.T) {
 func TestVerifyRealDocuments(t *testing.T) {
 	for _, c := range []struct {
 		doc     string
-		status  ports.AnchorStatus
+		status  governanceport.AnchorStatus
 		authors string // v: verifies, x: does not
 		alg     string
 		gap     string
 	}{
-		{"cips/cip-0108-no-confidence.jsonld", ports.AnchorVerified, "v", "CIP-0008", ""},
-		{"cips/cip-0108-treasury-withdrawal.jsonld", ports.AnchorVerified, "v", "ed25519", ""},
-		{"cips/cip-0136-parameter-change-abstain.jsonld", ports.AnchorVerified, "v", "CIP-0008", ""},
-		{"cips/cip-0169-vote.jsonld", ports.AnchorVerified, "v", "ed25519", ""},
-		{"cips/cip-0169-treasury-withdrawal.jsonld", ports.AnchorVerified, "vv", "ed25519", ""},
-		{"cips/cip-0169-parameter-change.jsonld", ports.AnchorVerified, "v", "ed25519", ""},
-		{"anchors/2024-11-19-hard-fork-info.jsonld", ports.AnchorVerified, "v", "ed25519", ""},
-		{"anchors/2025-09-03-snek-budget.jsonld", ports.AnchorVerified, "vv", "", ""},
-		{"anchors/incorrect-author-example.json", ports.AnchorNotVerified, "x", "ed25519", ""},
+		{"cips/cip-0108-no-confidence.jsonld", governanceport.AnchorVerified, "v", "CIP-0008", ""},
+		{"cips/cip-0108-treasury-withdrawal.jsonld", governanceport.AnchorVerified, "v", "ed25519", ""},
+		{"cips/cip-0136-parameter-change-abstain.jsonld", governanceport.AnchorVerified, "v", "CIP-0008", ""},
+		{"cips/cip-0169-vote.jsonld", governanceport.AnchorVerified, "v", "ed25519", ""},
+		{"cips/cip-0169-treasury-withdrawal.jsonld", governanceport.AnchorVerified, "vv", "ed25519", ""},
+		{"cips/cip-0169-parameter-change.jsonld", governanceport.AnchorVerified, "v", "ed25519", ""},
+		{"anchors/2024-11-19-hard-fork-info.jsonld", governanceport.AnchorVerified, "v", "ed25519", ""},
+		{"anchors/2025-09-03-snek-budget.jsonld", governanceport.AnchorVerified, "vv", "", ""},
+		{"anchors/incorrect-author-example.json", governanceport.AnchorNotVerified, "x", "ed25519", ""},
 		// The examples of the CIPs that cardano-signer refuses too: the signature
 		// is right, and it leaves the type of a reference out.
-		{"cips/cip-0100-example.json", ports.AnchorNotVerified, "v", "ed25519", `body.references.@type: the context does not define the type "Other"`},
-		{"cips/cip-0136-treasury-withdrawal-unconstitutional.jsonld", ports.AnchorNotVerified, "v", "ed25519", `"relevantArticles"`},
-		{"cips/cip-0119-drep.jsonld", ports.AnchorUnsigned, "", "", ""},
+		{"cips/cip-0100-example.json", governanceport.AnchorNotVerified, "v", "ed25519", `body.references.@type: the context does not define the type "Other"`},
+		{"cips/cip-0136-treasury-withdrawal-unconstitutional.jsonld", governanceport.AnchorNotVerified, "v", "ed25519", `"relevantArticles"`},
+		{"cips/cip-0119-drep.jsonld", governanceport.AnchorUnsigned, "", "", ""},
 	} {
 		v := Verifier{}.VerifyAnchor(read(t, c.doc))
 		got := ""
@@ -101,13 +101,13 @@ func TestVerifyRealDocuments(t *testing.T) {
 				t.Errorf("%s: algorithm %s", c.doc, a.Algorithm)
 			}
 		}
-		if v.Status != c.status || got != c.authors || (v.Reason == "") != (v.Status == ports.AnchorVerified) {
+		if v.Status != c.status || got != c.authors || (v.Reason == "") != (v.Status == governanceport.AnchorVerified) {
 			t.Errorf("%s: status %d, authors %q, reason %q; want %d %q", c.doc, v.Status, got, v.Reason, c.status, c.authors)
 		}
 		if gaps := strings.Join(v.NotCovered, "\n"); (c.gap == "") != (gaps == "") || !strings.Contains(gaps, c.gap) {
 			t.Errorf("%s: not covered %q", c.doc, gaps)
 		}
-		if v.Status != ports.AnchorVerified && v.Title != "" {
+		if v.Status != governanceport.AnchorVerified && v.Title != "" {
 			t.Errorf("%s: a title without a verified document: %q", c.doc, v.Title)
 		}
 	}
@@ -138,7 +138,7 @@ func TestAChangedDocumentDoesNotVerify(t *testing.T) {
 			t.Fatalf("%s is not found once", field)
 		}
 		v := Verifier{}.VerifyAnchor([]byte(strings.Replace(doc, `"`+field+`": "`+text, `"`+field+`": "X`+text, 1)))
-		if v.Status != ports.AnchorNotVerified || v.Authors[0].Valid || v.Authors[1].Valid || v.Title != "" {
+		if v.Status != governanceport.AnchorNotVerified || v.Authors[0].Valid || v.Authors[1].Valid || v.Title != "" {
 			t.Errorf("%s changed: %+v", field, v)
 		}
 	}
@@ -152,13 +152,13 @@ func TestAChangedDocumentDoesNotVerify(t *testing.T) {
 	for i, a := range j.Authors {
 		for _, s := range []string{a.Witness.PublicKey, a.Witness.Signature} {
 			v := Verifier{}.VerifyAnchor([]byte(strings.Replace(doc, s, flip(s), 1)))
-			if v.Status != ports.AnchorNotVerified || v.Authors[i].Valid || !v.Authors[1-i].Valid || !strings.Contains(v.Reason, "1 of 2") {
+			if v.Status != governanceport.AnchorNotVerified || v.Authors[i].Valid || !v.Authors[1-i].Valid || !strings.Contains(v.Reason, "1 of 2") {
 				t.Errorf("author %d: %+v", i, v)
 			}
 		}
 	}
 	v := Verifier{}.VerifyAnchor([]byte(strings.Replace(doc, `"name": "`+j.Authors[0].Name, `"name": "Charles`, 1)))
-	if v.Status != ports.AnchorVerified || !strings.HasPrefix(v.Authors[0].Name, "Charles") {
+	if v.Status != governanceport.AnchorVerified || !strings.HasPrefix(v.Authors[0].Name, "Charles") {
 		t.Errorf("another name: %+v", v)
 	}
 }
@@ -201,7 +201,7 @@ func document(ctx, body string, authors ...string) []byte {
 //
 // spec: SPO-Xanchor-SEC-522
 func TestPartsNoSignatureCovers(t *testing.T) {
-	if v := (Verifier{}).VerifyAnchor(signed(t, cip108ctx, `{"title":"T","abstract":"A"}`)); v.Status != ports.AnchorVerified || v.Title != "T" {
+	if v := (Verifier{}).VerifyAnchor(signed(t, cip108ctx, `{"title":"T","abstract":"A"}`)); v.Status != governanceport.AnchorVerified || v.Title != "T" {
 		t.Fatalf("%+v", v)
 	}
 	for _, c := range []struct{ name, ctx, body, want string }{
@@ -212,7 +212,7 @@ func TestPartsNoSignatureCovers(t *testing.T) {
 		{"a term mapped to nothing", strings.Replace(cip108ctx, `"abstract":"CIP108:abstract"`, `"abstract":null`, 1), `{"title":"T","abstract":"A"}`, "body.abstract"},
 	} {
 		v := Verifier{}.VerifyAnchor(signed(t, c.ctx, c.body))
-		if v.Status != ports.AnchorNotVerified || !v.Authors[0].Valid || !strings.Contains(strings.Join(v.NotCovered, "\n"), c.want) || v.Title != "" {
+		if v.Status != governanceport.AnchorNotVerified || !v.Authors[0].Valid || !strings.Contains(strings.Join(v.NotCovered, "\n"), c.want) || v.Title != "" {
 			t.Errorf("%s: %+v", c.name, v)
 		}
 	}
@@ -237,7 +237,7 @@ func TestFieldsRenamedInTheContextDoNotVerify(t *testing.T) {
 	if !v.Authors[0].Valid {
 		t.Fatal("the exchange changed the signed text: this test shows nothing")
 	}
-	if v.Status != ports.AnchorNotVerified || v.Title != "" || !strings.Contains(strings.Join(v.NotCovered, "\n"), "body.title: the context makes it stand for") {
+	if v.Status != governanceport.AnchorNotVerified || v.Title != "" || !strings.Contains(strings.Join(v.NotCovered, "\n"), "body.title: the context makes it stand for") {
 		t.Errorf("%+v", v)
 	}
 }
@@ -252,16 +252,16 @@ _:c14n1 <https://x.org/#title> "Yes" .
 `
 	auth := witness("Ann", 1, blake2b.Sum256([]byte(text)))
 	honest := document(`{"body":{"@id":"https://x.org/#body","@context":{"title":"https://x.org/#title"}}}`, `{"title":"Yes"}`, auth)
-	if v := (Verifier{}).VerifyAnchor(honest); v.Status != ports.AnchorVerified {
+	if v := (Verifier{}).VerifyAnchor(honest); v.Status != governanceport.AnchorVerified {
 		t.Fatalf("%+v", v)
 	}
 	forged := document(`{"body":{"@id":"https://x.org/#body> _:c14n1 .\n_:c14n1 <https://x.org/#title","@container":"@set","@context":{"note":"https://x.org/#note"}}}`, `{"note":"Yes"}`, auth)
-	if v := (Verifier{}).VerifyAnchor(forged); v.Status != ports.AnchorNotVerified || len(v.Authors) != 1 || v.Authors[0].Valid || !strings.Contains(v.Reason, "not allowed") {
+	if v := (Verifier{}).VerifyAnchor(forged); v.Status != governanceport.AnchorNotVerified || len(v.Authors) != 1 || v.Authors[0].Valid || !strings.Contains(v.Reason, "not allowed") {
 		t.Errorf("%+v", v)
 	}
 	for _, iri := range []string{"https://x.org/a b", "https://x.org/a>b", "https://x.org/a\\\"b", "https://x.org/a\\\\b", "https://x.org/\\u0085", "_:b0", "title"} {
 		ctx := `{"body":{"@id":"https://x.org/#body","@context":{"title":"` + iri + `"}}}`
-		if v := (Verifier{}).VerifyAnchor(document(ctx, `{"title":"Yes"}`, auth)); v.Status != ports.AnchorNotVerified || v.Authors[0].Valid {
+		if v := (Verifier{}).VerifyAnchor(document(ctx, `{"title":"Yes"}`, auth)); v.Status != governanceport.AnchorNotVerified || v.Authors[0].Valid {
 			t.Errorf("%s: %+v", iri, v)
 		}
 	}
@@ -313,7 +313,7 @@ func TestRefusedDocuments(t *testing.T) {
 		{"a halfway number", string(document(term(`"https://x.org/#p"`), `{"p":5.9604644775390625e-8}`, ok)), "the same by every tool"},
 	} {
 		v := Verifier{}.VerifyAnchor([]byte(c.doc))
-		if v.Status != ports.AnchorNotVerified || !strings.Contains(v.Reason, c.want) || v.Title != "" {
+		if v.Status != governanceport.AnchorNotVerified || !strings.Contains(v.Reason, c.want) || v.Title != "" {
 			t.Errorf("%s: %+v", c.name, v)
 		}
 		for _, a := range v.Authors {
@@ -348,15 +348,15 @@ func TestAuthorEntries(t *testing.T) {
 		{strings.Replace(witness("Bob", 2, h), `"signature":"`, `"signature":"zz`, 1), "not hexadecimal"},
 	} {
 		v := Verifier{}.VerifyAnchor(document(cip108ctx, body, good, c.entry))
-		if v.Status != ports.AnchorNotVerified || len(v.Authors) != 2 || !v.Authors[0].Valid || v.Authors[1].Valid || !strings.Contains(v.Authors[1].Reason, c.want) {
+		if v.Status != governanceport.AnchorNotVerified || len(v.Authors) != 2 || !v.Authors[0].Valid || v.Authors[1].Valid || !strings.Contains(v.Authors[1].Reason, c.want) {
 			t.Errorf("%s: %+v", c.want, v)
 		}
 	}
-	if v := (Verifier{}).VerifyAnchor(document(cip108ctx, body, good, witness("Bob", 2, h))); v.Status != ports.AnchorVerified {
+	if v := (Verifier{}).VerifyAnchor(document(cip108ctx, body, good, witness("Bob", 2, h))); v.Status != governanceport.AnchorVerified {
 		t.Errorf("two authors: %+v", v)
 	}
 	// A name is optional in CIP-100.
-	if v := (Verifier{}).VerifyAnchor(document(cip108ctx, body, strings.Replace(good, `"name":"Ann",`, "", 1))); v.Status != ports.AnchorVerified || v.Authors[0].Name != "" {
+	if v := (Verifier{}).VerifyAnchor(document(cip108ctx, body, strings.Replace(good, `"name":"Ann",`, "", 1))); v.Status != governanceport.AnchorVerified || v.Authors[0].Name != "" {
 		t.Errorf("no name: %+v", v)
 	}
 }
@@ -383,11 +383,11 @@ func TestBuiltInContexts(t *testing.T) {
 	if err != nil || hex.EncodeToString(h[:]) != want {
 		t.Errorf("%x %v, want %s", h, err, want)
 	}
-	if v := (Verifier{}).VerifyAnchor(signed(t, `"`+contextBases[0]+`CIP-0100/cip-0100.common.jsonld"`, `{"comment":"c"}`)); v.Status != ports.AnchorVerified {
+	if v := (Verifier{}).VerifyAnchor(signed(t, `"`+contextBases[0]+`CIP-0100/cip-0100.common.jsonld"`, `{"comment":"c"}`)); v.Status != governanceport.AnchorVerified {
 		t.Errorf("%+v", v)
 	}
 	plain := strings.Replace(string(signed(t, `"`+contextBases[0]+`CIP-0100/cip-0100.common.jsonld"`, `{"comment":"c"}`)), `"@context":"`+contextBases[0]+`CIP-0100/cip-0100.common.jsonld",`, "", 1)
-	if v := (Verifier{}).VerifyAnchor([]byte(plain)); v.Status != ports.AnchorVerified || strings.Contains(plain, "@context") {
+	if v := (Verifier{}).VerifyAnchor([]byte(plain)); v.Status != governanceport.AnchorVerified || strings.Contains(plain, "@context") {
 		t.Errorf("no context: %+v", v)
 	}
 }
@@ -423,7 +423,7 @@ func TestHostileDocumentsAreCheap(t *testing.T) {
 		}
 		start := time.Now()
 		v := Verifier{}.VerifyAnchor(doc)
-		if v.Status != ports.AnchorNotVerified || !strings.Contains(v.Reason, c.want) {
+		if v.Status != governanceport.AnchorNotVerified || !strings.Contains(v.Reason, c.want) {
 			t.Errorf("%s: %s", c.name, v.Reason)
 		}
 		took := time.Since(start)
@@ -557,7 +557,7 @@ func TestCorpus(t *testing.T) {
 				}
 			}
 		}
-		if vd.Status == ports.AnchorVerified {
+		if vd.Status == governanceport.AnchorVerified {
 			verified++
 		}
 	}

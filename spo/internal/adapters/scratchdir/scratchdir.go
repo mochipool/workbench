@@ -1,8 +1,10 @@
-// Package scratchdir is ports.Scratch on the workspace directory: private
+// Package scratchdir is scratchport.Scratch on the workspace directory: private
 // files (0600) and directories (0700), no symbolic link followed.
 package scratchdir
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/scratchport"
+
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,14 +13,12 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 // Dir is the scratch space of one directory.
 type Dir struct{ root string }
 
-var _ ports.Scratch = (*Dir)(nil)
+var _ scratchport.Scratch = (*Dir)(nil)
 
 var partRE = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
@@ -100,13 +100,13 @@ func (d *Dir) parentOK(parts []string) error {
 		return err
 	}
 	if !st.IsDir() {
-		return fmt.Errorf("%w: %s is not a directory", ports.ErrScratchUnsafe, parts[0])
+		return fmt.Errorf("%w: %s is not a directory", scratchport.ErrScratchUnsafe, parts[0])
 	}
 	return nil
 }
 
 // Open creates or opens the private file name (made mode 0600 when it was looser).
-func (d *Dir) Open(name string) (ports.ScratchFile, error) {
+func (d *Dir) Open(name string) (scratchport.ScratchFile, error) {
 	parts, err := split(name)
 	if err != nil {
 		return nil, err
@@ -138,7 +138,7 @@ func (d *Dir) Open(name string) (ports.ScratchFile, error) {
 		sys, _ := st.Sys().(*syscall.Stat_t)
 		if !st.Mode().IsRegular() || sys == nil || sys.Nlink != 1 || int(sys.Uid) != os.Geteuid() {
 			f.Close()
-			return nil, ports.ErrScratchUnsafe
+			return nil, scratchport.ErrScratchUnsafe
 		}
 		if st.Mode().Perm() != 0o600 {
 			if err := f.Chmod(0o600); err != nil {
@@ -182,27 +182,27 @@ func (d *Dir) Remove(name string) error {
 }
 
 // Entries lists the top-level entries.
-func (d *Dir) Entries() ([]ports.ScratchEntry, error) {
+func (d *Dir) Entries() ([]scratchport.ScratchEntry, error) {
 	ents, err := os.ReadDir(d.root)
 	if err != nil {
 		return nil, err
 	}
-	var out []ports.ScratchEntry
+	var out []scratchport.ScratchEntry
 	for _, e := range ents {
 		st, err := os.Lstat(filepath.Join(d.root, e.Name()))
 		if err != nil {
 			continue
 		}
-		en := ports.ScratchEntry{Name: e.Name(), ModTime: st.ModTime()}
+		en := scratchport.ScratchEntry{Name: e.Name(), ModTime: st.ModTime()}
 		switch m := st.Mode(); {
 		case m&fs.ModeSymlink != 0:
-			en.Kind = ports.ScratchSymlink
+			en.Kind = scratchport.ScratchSymlink
 		case m.IsDir():
-			en.Kind = ports.ScratchDirectory
+			en.Kind = scratchport.ScratchDirectory
 		case m.IsRegular():
-			en.Kind = ports.ScratchRegular
+			en.Kind = scratchport.ScratchRegular
 		default:
-			en.Kind = ports.ScratchOther
+			en.Kind = scratchport.ScratchOther
 		}
 		if sys, ok := st.Sys().(*syscall.Stat_t); ok {
 			en.Owned = int(sys.Uid) == os.Geteuid()

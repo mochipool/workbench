@@ -11,7 +11,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 )
 
 type countingText struct{ calls *int }
@@ -20,9 +21,9 @@ func (countingText) Profile() custody.Profile {
 	return custody.NewProfile("counting").Allow(custody.RoleCalidus, custody.OpSignText)
 }
 
-func (c countingText) SignText(context.Context, custody.Key[custody.Calidus], []byte) (ports.TextSignature, error) {
+func (c countingText) SignText(context.Context, custody.Key[custody.Calidus], []byte) (signatureport.TextSignature, error) {
 	*c.calls++
-	return ports.TextSignature{}, nil
+	return signatureport.TextSignature{}, nil
 }
 
 // The use case refuses raw statement input itself, before the store is read and
@@ -32,17 +33,17 @@ func (c countingText) SignText(context.Context, custody.Key[custody.Calidus], []
 func TestSignWithCalidusKeyRefusesRawStatementInputItself(t *testing.T) {
 	r := newRig(t)
 	calls := 0
-	uc := SignWithCalidusKey{Store: r.store, Signers: ports.SignerFunc(func(custody.KeyRef) (ports.Signer, error) {
+	uc := SignWithCalidusKey{Store: r.store, Signers: keyport.SignerFunc(func(custody.KeyRef) (keyport.Signer, error) {
 		calls++
 		return countingText{&calls}, nil
 	})}
 	var k [28]byte
 	ss := cose.SigStructure(cose.ProtectedHeader(k[:]), cose.PayloadFor([]byte("spo-relay-binding-v1 x"), false))
 	// "nope" is no key: a refusal that comes first is not ErrMissingFile
-	if _, err := uc.Run(context.Background(), "nope", ss); !errors.Is(err, ports.ErrNotText) {
+	if _, err := uc.Run(context.Background(), "nope", ss); !errors.Is(err, signatureport.ErrNotText) {
 		t.Errorf("a Sig_structure: %v", err)
 	}
-	if _, err := uc.Run(context.Background(), "nope", []byte("spo-relay-binding-v1 x")); !errors.Is(err, walletproof.ErrRawStatementInput) {
+	if _, err := uc.Run(context.Background(), "nope", []byte("spo-relay-binding-v1 x")); !errors.Is(err, cose.ErrRawStatementInput) {
 		t.Errorf("a reserved payload: %v", err)
 	}
 	if calls != 0 {

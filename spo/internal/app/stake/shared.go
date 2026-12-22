@@ -8,10 +8,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/app/wallet"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	stk "github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/poolport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // SharedStakeAction is what is done with the stake part of a shared wallet.
@@ -43,16 +46,16 @@ var (
 // refund or the rewards, goes to its own address and nowhere else.
 type SharedStake struct {
 	Base
-	Certs     ports.CertificateBuilder
-	Pools     ports.PoolStateReader
-	PoolCross ports.PoolStateReader
-	DReps     ports.DRepStateReader
+	Certs     poolport.CertificateBuilder
+	Pools     chainport.PoolStateReader
+	PoolCross chainport.PoolStateReader
+	DReps     chainport.DRepStateReader
 	// Rewards reads the stake account, and CrossCheck is an optional second source for
 	// the deposit that a deregistration takes back.
-	Rewards    ports.RewardAccountReader
-	CrossCheck ports.RewardAccountReader
+	Rewards    chainport.RewardAccountReader
+	CrossCheck chainport.RewardAccountReader
 	Sources    SourcePolicy
-	OnSingle   ports.SingleSourceHook
+	OnSingle   chainport.SingleSourceHook
 }
 
 // SharedStakeRequest is one action. Pool and DRep are words as in GenerateDelegationCertificate
@@ -208,9 +211,9 @@ func (uc SharedStake) Run(ctx context.Context, req SharedStakeRequest) (Result, 
 		return Result{}, err
 	}
 	out.Result, err = uc.Pipeline.Execute(ctx, txflow.Input{Draft: draft, Params: params, TTL: ttl, Prepared: prep, Witnesses: n,
-		Summary: ports.TxSummary{Kind: kind, Source: name, SourceAddr: addr, Destination: name, DestAddr: addr, Account: name, StakeAddr: reward, Withdrawal: withdraw,
+		Summary: txport.TxSummary{Kind: kind, Source: name, SourceAddr: addr, Destination: name, DestAddr: addr, Account: name, StakeAddr: reward, Withdrawal: withdraw,
 			Deposit: out.Deposit, Refund: out.Refund, Attachments: draft.AttachmentLines(), Sources: out.Sources, SingleSource: out.SingleSource, Unchecked: out.Unchecked},
-		Queued: ports.QueuedTx{Type: "Transaction", FromName: name, FromAddr: addr, ToName: name, ToAddr: addr, Description: fmt.Sprintf("signed %s of '%s'", kind, name)}})
+		Queued: txport.QueuedTx{Type: "Transaction", FromName: name, FromAddr: addr, ToName: name, ToAddr: addr, Description: fmt.Sprintf("signed %s of '%s'", kind, name)}})
 	if err != nil {
 		return Result{}, err
 	}
@@ -262,7 +265,7 @@ func poolOfWord(r ports.NamedReader, s string) (chain.PoolID, error) {
 	if err != nil {
 		return chain.PoolID{}, fmt.Errorf("the pool word %q is neither a pool id nor a stored pool: %w", s, err)
 	}
-	env, err := pool.ParseEnvelope(cold)
+	env, err := keyfile.ParseEnvelope(cold)
 	if err != nil {
 		return chain.PoolID{}, err
 	}

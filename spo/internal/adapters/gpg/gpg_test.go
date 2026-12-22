@@ -16,6 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 type fixedTools struct{ path string }
@@ -207,7 +208,7 @@ func TestWrongPassphraseIsTypedAndNotRetried(t *testing.T) {
 	}
 	before := len(rec.gpgSpawns())
 	_, err = g.Decrypt(ctx, enc, sec("Wrong-Passw0rd!x"))
-	if !errors.Is(err, ports.ErrWrongPassphrase) {
+	if !errors.Is(err, keyport.ErrWrongPassphrase) {
 		t.Fatalf("got %v, want ErrWrongPassphrase", err)
 	}
 	if n := len(rec.gpgSpawns()) - before; n != 1 {
@@ -226,7 +227,7 @@ func TestMalformedCiphertextIsTypedNotAWrongPassword(t *testing.T) {
 		"truncated": "8c0d04090308",
 	} {
 		_, err := g.Decrypt(ctx, []byte(in), sec("Str0ng-Passw0rd!"))
-		if !errors.Is(err, ports.ErrMalformedCiphertext) {
+		if !errors.Is(err, keyport.ErrMalformedCiphertext) {
 			t.Errorf("%s: got %v, want ErrMalformedCiphertext", name, err)
 		}
 	}
@@ -235,14 +236,14 @@ func TestMalformedCiphertextIsTypedNotAWrongPassword(t *testing.T) {
 func TestUnusablePassphraseNeverStartsGpg(t *testing.T) {
 	g, rec := rig(t)
 	for _, pw := range []string{"", "two\nlines", "cr\rhere"} {
-		if _, err := g.Encrypt(context.Background(), sec(cbor), sec(pw)); !errors.Is(err, ports.ErrBadPassphraseText) {
+		if _, err := g.Encrypt(context.Background(), sec(cbor), sec(pw)); !errors.Is(err, keyport.ErrBadPassphraseText) {
 			t.Errorf("%q: got %v", pw, err)
 		}
 	}
 	if len(rec.gpgSpawns()) != 0 {
 		t.Error("gpg was started for an unusable passphrase")
 	}
-	if _, err := g.Encrypt(context.Background(), sec("not hex!"), sec("Str0ng-Passw0rd!")); !errors.Is(err, ports.ErrBadPlaintext) {
+	if _, err := g.Encrypt(context.Background(), sec("not hex!"), sec("Str0ng-Passw0rd!")); !errors.Is(err, keyport.ErrBadPlaintext) {
 		t.Errorf("non-hex key text: %v", err)
 	}
 }

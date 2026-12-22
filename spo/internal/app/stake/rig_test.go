@@ -14,11 +14,14 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	stk "github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // ---- fakes -----------------------------------------------------------------
@@ -84,9 +87,9 @@ func (s *memStore) Update(_ context.Context, fn func(ports.NamedWriter) error) e
 
 // fakeInspector: "addr_test_<n>" is a payment address, "stake_test_<n>" a
 // reward address; "stake_main_<n>" is on the mainnet, "addr_script" a script.
-type fakeInspector struct{ payHash, stakeHash txbuild.KeyHash }
+type fakeInspector struct{ payHash, stakeHash chain.KeyHash }
 
-func (f fakeInspector) InspectAddress(a chain.Address) (ports.AddressInfo, error) {
+func (f fakeInspector) InspectAddress(a chain.Address) (chainport.AddressInfo, error) {
 	s := string(a)
 	switch {
 	case strings.HasPrefix(s, "addr_test_"):
@@ -94,19 +97,19 @@ func (f fakeInspector) InspectAddress(a chain.Address) (ports.AddressInfo, error
 		if s != "addr_test_pay" {
 			h = txbuild.HashKey([]byte(s))
 		}
-		return ports.AddressInfo{Kind: ports.AddrEnterprise, NetworkID: ports.NetworkTestnet, PaymentKeyHash: &h}, nil
+		return chainport.AddressInfo{Kind: chainport.AddrEnterprise, NetworkID: chainport.NetworkTestnet, PaymentKeyHash: &h}, nil
 	case strings.HasPrefix(s, "stake_test_"):
 		h := f.stakeHash
-		return ports.AddressInfo{Kind: ports.AddrReward, NetworkID: ports.NetworkTestnet, StakeKeyHash: &h}, nil
+		return chainport.AddressInfo{Kind: chainport.AddrReward, NetworkID: chainport.NetworkTestnet, StakeKeyHash: &h}, nil
 	case strings.HasPrefix(s, "stake_main_"):
 		h := f.stakeHash
-		return ports.AddressInfo{Kind: ports.AddrReward, NetworkID: ports.NetworkMainnet, StakeKeyHash: &h}, nil
+		return chainport.AddressInfo{Kind: chainport.AddrReward, NetworkID: chainport.NetworkMainnet, StakeKeyHash: &h}, nil
 	case s == "stake_script":
-		return ports.AddressInfo{Kind: ports.AddrReward, NetworkID: ports.NetworkTestnet}, nil
+		return chainport.AddressInfo{Kind: chainport.AddrReward, NetworkID: chainport.NetworkTestnet}, nil
 	case s == "addr_script":
-		return ports.AddressInfo{Kind: ports.AddrEnterprise, NetworkID: ports.NetworkTestnet, PaymentIsScript: true}, nil
+		return chainport.AddressInfo{Kind: chainport.AddrEnterprise, NetworkID: chainport.NetworkTestnet, PaymentIsScript: true}, nil
 	}
-	return ports.AddressInfo{}, errors.New("not an address")
+	return chainport.AddressInfo{}, errors.New("not an address")
 }
 
 // fakeLedger builds JSON bodies; the fee depends on the size and on the
@@ -165,10 +168,10 @@ func (f fakeCerts) DecodeCertificate(env []byte) (stk.Certificate, error) {
 
 type fakeBuilder struct{}
 
-func (fakeBuilder) BuildAddress(uint8, txbuild.KeyHash, *txbuild.KeyHash) (chain.Address, error) {
+func (fakeBuilder) BuildAddress(uint8, chain.KeyHash, *chain.KeyHash) (chain.Address, error) {
 	return "", errors.New("unused")
 }
-func (fakeBuilder) BuildStakeAddress(uint8, txbuild.KeyHash) (chain.StakeAddress, error) {
+func (fakeBuilder) BuildStakeAddress(uint8, chain.KeyHash) (chain.StakeAddress, error) {
 	return "stake_test_w", nil
 }
 
@@ -195,20 +198,20 @@ func (s *fakeSigner) Witness(_ context.Context, key custody.KeyRef, body txbuild
 
 // fakeDir serves one signer for every key but those moved to a device.
 type fakeDir struct {
-	signer   ports.Signer
+	signer   keyport.Signer
 	noSigner map[custody.KeyRef]bool
 }
 
-func (d fakeDir) SignerFor(k custody.KeyRef) (ports.Signer, error) {
+func (d fakeDir) SignerFor(k custody.KeyRef) (keyport.Signer, error) {
 	if d.noSigner[k] {
 		return nil, errors.New("no hardware signer is configured")
 	}
 	return d.signer, nil
 }
 
-// Connected implements ports.SignerDirectory.
-func (d fakeDir) Connected(k custody.KeyRef) ([]ports.ConnectedSigner, error) {
-	return ports.ConnectedVia(d, k)
+// Connected implements keyport.SignerDirectory.
+func (d fakeDir) Connected(k custody.KeyRef) ([]keyport.ConnectedSigner, error) {
+	return keyport.ConnectedVia(d, k)
 }
 
 type fakeChain struct {
@@ -270,10 +273,10 @@ func (f *fakeDReps) DRepState(_ context.Context, id chain.DRepID) (chain.Reading
 type fakeConfirmer struct {
 	l   *log
 	yes bool
-	got ports.TxSummary
+	got txport.TxSummary
 }
 
-func (c *fakeConfirmer) Confirm(_ context.Context, s ports.TxSummary) (bool, error) {
+func (c *fakeConfirmer) Confirm(_ context.Context, s txport.TxSummary) (bool, error) {
 	c.l.add("confirm")
 	c.got = s
 	return c.yes, nil
@@ -282,10 +285,10 @@ func (c *fakeConfirmer) Confirm(_ context.Context, s ports.TxSummary) (bool, err
 type fakeQueue struct {
 	l   *log
 	err error
-	got []ports.QueuedTx
+	got []txport.QueuedTx
 }
 
-func (q *fakeQueue) Enqueue(_ context.Context, tx ports.QueuedTx) error {
+func (q *fakeQueue) Enqueue(_ context.Context, tx txport.QueuedTx) error {
 	q.l.add("enqueue")
 	q.got = append(q.got, tx)
 	return q.err
@@ -368,14 +371,14 @@ func newRig(t *testing.T) *rig {
 	r.conf = &fakeConfirmer{l: l, yes: true}
 	r.queue = &fakeQueue{l: l}
 	r.rewards = &fakeRewards{l: l, src: "koios", r: chain.None[chain.RewardAccount]()}
-	r.base = Base{Store: r.store, Addresses: r.insp, Params: r.chain, Tip: r.chain, Utxos: r.chain, NetworkID: ports.NetworkTestnet,
+	r.base = Base{Store: r.store, Addresses: r.insp, Params: r.chain, Tip: r.chain, Utxos: r.chain, NetworkID: chainport.NetworkTestnet,
 		Pipeline: txflow.Pipeline{Signers: r.dir, Min: r.ledger, Fees: r.ledger, Bodies: r.ledger, Assembler: r.ledger,
 			Confirmer: r.conf, Queue: r.queue}}
 	return r
 }
 
 func vkeyEnvelope(pub ed25519.PublicKey) []byte {
-	return pool.MarshalEnvelope(pool.Envelope{Type: "StakeVerificationKeyShelley_ed25519", Description: "Stake Verification Key", CborHex: "5820" + fmt.Sprintf("%x", []byte(pub))})
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: "StakeVerificationKeyShelley_ed25519", Description: "Stake Verification Key", CborHex: "5820" + fmt.Sprintf("%x", []byte(pub))})
 }
 
 // nothingWritten asserts that a refusal wrote no artefact and queued and
@@ -414,11 +417,11 @@ func (r *rig) device(t *testing.T, ref ports.NamedRef) {
 
 // signerPub is the public key the pool "mypool" is stored with.
 func (r *rig) signerPub() []byte {
-	e, _ := pool.ParseEnvelope(r.store.files[ports.NamedRef{Name: "mypool", Kind: ports.NodeVKey}])
+	e, _ := keyfile.ParseEnvelope(r.store.files[ports.NamedRef{Name: "mypool", Kind: ports.NodeVKey}])
 	raw, _ := e.Key32()
 	return raw
 }
 
 func payVKeyEnvelope(pub ed25519.PublicKey) []byte {
-	return pool.MarshalEnvelope(pool.Envelope{Type: "PaymentVerificationKeyShelley_ed25519", Description: "Payment Verification Key", CborHex: "5820" + fmt.Sprintf("%x", []byte(pub))})
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: "PaymentVerificationKeyShelley_ed25519", Description: "Payment Verification Key", CborHex: "5820" + fmt.Sprintf("%x", []byte(pub))})
 }

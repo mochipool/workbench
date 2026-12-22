@@ -11,6 +11,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/poolops"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
+	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -296,7 +297,7 @@ pool witness status say so.`,
 					TxIDs: env.TxIDs, Hasher: env.MetadataHasher, Clock: env.Clock,
 					Pools: env.Pools, Metadata: env.Metadata, Attach: env.Attach, Files: env.MetadataFiles, Encrypter: env.MsgEncrypter,
 					Tickers: env.Tickers, TickersOff: env.Reason(CapTickers),
-					NetworkID: env.NetworkID, AllowUnverified: f.allowUnverified, AllowPending: f.allowPending, Parties: partyRegistryOf(env),
+					NetworkID: env.NetworkID, AllowUnverified: f.allowUnverified, AllowPending: f.allowPending, Parties: partyNamesOf(env),
 				}
 				uc.Genesis, uc.Viewer = env.Genesis, env.TxViewer
 				if uc.ValidFor, err = parseValidFor(f.validFor); err != nil {
@@ -697,11 +698,14 @@ spo tx witness send NAME. The certificate stays until then.`,
 	return cmd
 }
 
-// partyRegistryOf is the party registry of the Env, or nil when the build has
-// no party stack: a descriptor's co-signer is then resolved to no fingerprint.
-func partyRegistryOf(env *Env) ports.PartyRegistry {
-	if env != nil && env.Party != nil {
-		return env.Party.Registry
+// partyNamesOf gives the fingerprint of a party's name, or nil when the build has
+// no parties.
+func partyNamesOf(env *Env) func(ports.NamedReader, string) (identity.Fingerprint, error) {
+	if env == nil || env.Party == nil || env.Party.Registry == nil {
+		return nil
 	}
-	return nil
+	return func(r ports.NamedReader, name string) (identity.Fingerprint, error) {
+		p, err := env.Party.Registry.ByName(r, name)
+		return p.Fingerprint, err
+	}
 }

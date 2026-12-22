@@ -10,7 +10,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 )
 
 // The locked-buffer check of this package. Every secret.Buffer locks at least
@@ -61,7 +61,7 @@ func decodeRecovery(text string) (*secret.Buffer, error) {
 
 // enrolOwned is EnrolFactor for a test: the plan's output is the caller's
 // (cmd/spo destroys it after the rotation), so it is the test's own.
-func enrolOwned(ctx context.Context, in FactorInputs, genesisNonce []byte, rnd io.Reader) (FactorPlan, ports.Enrolment, error) {
+func enrolOwned(ctx context.Context, in FactorInputs, genesisNonce []byte, rnd io.Reader) (FactorPlan, factorport.Enrolment, error) {
 	p, e, err := EnrolFactor(ctx, in, genesisNonce, rnd)
 	owned(p.Output)
 	return p, e, err

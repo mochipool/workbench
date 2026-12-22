@@ -302,7 +302,7 @@ func (c *Client) connect(ctx context.Context) error {
 	return nil
 }
 
-// Source implements ports.ChainSource.
+// Source implements chainport.ChainSource.
 func (c *Client) Source() chain.Source { return c.source }
 
 // Close ends the session and closes the connection. It is safe to call more

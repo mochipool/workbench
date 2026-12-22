@@ -15,10 +15,10 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
-// TxViewer implements ports.TxViewer: it decodes a Conway transaction body
+// TxViewer implements txport.TxViewer: it decodes a Conway transaction body
 // into a party.TxView for a signer to read before signing
 // (SPO-Xparty-PR-002).
 //
@@ -31,7 +31,7 @@ import (
 // its kind and the CBOR of the action itself.
 type TxViewer struct{}
 
-var _ ports.TxViewer = TxViewer{}
+var _ txport.TxViewer = TxViewer{}
 
 // ErrBodyView is returned for a body the viewer cannot display in full.
 var ErrBodyView = errors.New("the transaction body cannot be displayed in full")
@@ -40,7 +40,7 @@ func viewErr(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrBodyView, fmt.Sprintf(format, a...))
 }
 
-// BodyOf implements ports.TxViewer: the first element of the transaction
+// BodyOf implements txport.TxViewer: the first element of the transaction
 // array, byte for byte.
 func (TxViewer) BodyOf(tx []byte) ([]byte, error) {
 	it, err := parseOne(tx)
@@ -53,7 +53,7 @@ func (TxViewer) BodyOf(tx []byte) ([]byte, error) {
 	return append([]byte(nil), it.arr[0].raw...), nil
 }
 
-// View implements ports.TxViewer.
+// View implements txport.TxViewer.
 //
 // spec: SPO-Xparty-PR-002, SPO-Xparty-PRE-006
 func (TxViewer) View(body []byte) (party.TxView, error) {
@@ -938,7 +938,7 @@ func (TxViewer) Witnesses(tx []byte) ([]txbuild.Witness, error) {
 
 // ---- auxiliary data -----------------------------------------------------
 
-// AuxOf implements ports.TxViewer: the fourth element of the transaction
+// AuxOf implements txport.TxViewer: the fourth element of the transaction
 // array, byte for byte, or nil when it is null.
 func (TxViewer) AuxOf(tx []byte) ([]byte, error) {
 	it, err := parseOne(tx)
@@ -954,7 +954,7 @@ func (TxViewer) AuxOf(tx []byte) ([]byte, error) {
 	return append([]byte(nil), it.arr[3].raw...), nil
 }
 
-// ScriptsOf implements ports.TxViewer: the elements of key 1 of the witness set, a
+// ScriptsOf implements txport.TxViewer: the elements of key 1 of the witness set, a
 // list or a tagged set of native scripts.
 func (TxViewer) ScriptsOf(tx []byte) ([][]byte, error) {
 	it, err := parseOne(tx)
@@ -987,7 +987,7 @@ func (TxViewer) ScriptsOf(tx []byte) ([][]byte, error) {
 // cip20Label is the metadata label of transaction messages (CIP-20).
 const cip20Label = 674
 
-// ViewAux implements ports.TxViewer. Only metadata is shown, in one of the
+// ViewAux implements txport.TxViewer. Only metadata is shown, in one of the
 // three forms it has: the plain map of unsigned integer labels to metadata,
 // the Alonzo tag 259 over a map whose only key is 0 (the metadata), and the
 // Shelley-MA pair [metadata, []] with no scripts. Auxiliary data with scripts

@@ -18,6 +18,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof/walletprooftest"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
 	"github.com/mochipool/workbench/spo/test/fakelink"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
@@ -321,7 +322,7 @@ func TestMailCutMidSendIsRepeatedAndTakenOnce(t *testing.T) {
 	desk := deskOf(w.B, w.bobSigner())
 	first := make(chan struct{})
 	var once sync.Once
-	cut := func(ctx context.Context, rcv ports.Received) (multisig.Handled, error) {
+	cut := func(ctx context.Context, rcv envelopeport.Received) (multisig.Handled, error) {
 		h, err := desk.Handle(ctx, rcv)
 		once.Do(func() {
 			hub.Cut(w.C.Identity.Fingerprint, w.B.Identity.Fingerprint, true) // before the session answers
@@ -465,7 +466,7 @@ func TestMailNotTakenIsKeptAndTheRestGoes(t *testing.T) {
 	var mu sync.Mutex
 	ready := false
 	c := join(t, hub, w.C, w.B, "bobparty", deskOf(w.C, w.C.Signer()).Handle)
-	b := join(t, hub, w.B, w.C, "coordinator", func(ctx context.Context, rcv ports.Received) (multisig.Handled, error) {
+	b := join(t, hub, w.B, w.C, "coordinator", func(ctx context.Context, rcv envelopeport.Received) (multisig.Handled, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		d := desk
@@ -677,7 +678,7 @@ func TestReviewAnAnswerOnItsWayIsNotTakenBack(t *testing.T) {
 		h.open()
 		h.ask()
 		bob := h.bobSigner()
-		if _, err := deskOf(h.B, bob).Handle(ctx, ports.NetworkReceived(itemOf(t, h.C, party.TypeSigningRequest).Envelope)); err != nil {
+		if _, err := deskOf(h.B, bob).Handle(ctx, envelopeport.NetworkReceived(itemOf(t, h.C, party.TypeSigningRequest).Envelope)); err != nil {
 			t.Fatal(err)
 		}
 		h.reviewAndApprove(bob)
@@ -702,7 +703,7 @@ func TestReviewAnAnswerOnItsWayIsNotTakenBack(t *testing.T) {
 			return fmt.Errorf("no job: %+v", jobs)
 		},
 		"into a file": func(h *holdWorld, _ string, send sender) error {
-			_, err := h.B.Outbox().Flush(ctx, ports.FileTransport(fileOf(send)))
+			_, err := h.B.Outbox().Flush(ctx, envelopeport.FileTransport(fileOf(send)))
 			return err
 		},
 	} {
@@ -765,7 +766,7 @@ func TestMailAnswerTakenOut(t *testing.T) {
 	w.ask()
 	bob := w.bobSigner()
 	req := itemOf(t, w.C, party.TypeSigningRequest)
-	if _, err := deskOf(w.B, bob).Handle(ctx, ports.NetworkReceived(req.Envelope)); err != nil {
+	if _, err := deskOf(w.B, bob).Handle(ctx, envelopeport.NetworkReceived(req.Envelope)); err != nil {
 		t.Fatal(err)
 	}
 	w.reviewAndApprove(bob)
@@ -777,7 +778,7 @@ func TestMailAnswerTakenOut(t *testing.T) {
 		t.Fatalf("the request does not wait again: %+v %v", ps, err)
 	}
 	// the same request once more brings no answer out
-	if _, err := deskOf(w.B, bob).Handle(ctx, ports.NetworkReceived(req.Envelope)); err != nil {
+	if _, err := deskOf(w.B, bob).Handle(ctx, envelopeport.NetworkReceived(req.Envelope)); err != nil {
 		t.Fatal(err)
 	}
 	if s := itemOf(t, w.B, party.TypeSigningResponse).State(w.clock.Now()); s != mail.Withdrawn {

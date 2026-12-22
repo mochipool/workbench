@@ -18,6 +18,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -95,9 +97,9 @@ func (fakeParams) ProtocolParameters(context.Context) (chain.ProtocolParameters,
 		MaxTxSize: 16384, MaxValueSize: 5000, ProtocolMajor: 10}, nil
 }
 
-type recQueue struct{ got []ports.QueuedTx }
+type recQueue struct{ got []txport.QueuedTx }
 
-func (q *recQueue) Enqueue(_ context.Context, t ports.QueuedTx) error {
+func (q *recQueue) Enqueue(_ context.Context, t txport.QueuedTx) error {
 	q.got = append(q.got, t)
 	return nil
 }
@@ -154,7 +156,7 @@ func newSendFixture(t *testing.T) *sendFixture {
 		OpenUpstream: plainstore.Upstream,
 		Wire: func(st ports.Store, o WireOptions) (*Env, error) {
 			led := native.Ledger{}
-			env := &Env{Mode: o.Mode, NetworkID: ports.NetworkTestnet, Clock: cliClock{},
+			env := &Env{Mode: o.Mode, NetworkID: chainport.NetworkTestnet, Clock: cliClock{},
 				AddressInspector: led, MinOutputCalculator: led, FeeEstimator: led, TxBodyBuilder: led, TxAssembler: led,
 				Genesis: cliGenesis{}, Tip: cliTip{}, Params: fakeParams{}, Utxos: fakeUtxos{}, Queue: f.queue}
 			var v ports.Vault

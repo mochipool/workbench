@@ -198,13 +198,6 @@ func VerifyDeviceRevoke(ed party.Ed25519Public, x party.X25519Public, notBefore 
 // (now may be anywhere in int64; notBefore is 0 to MaxTime and skew is small).
 func futureNotBefore(notBefore, now, skew int64) bool { return notBefore-skew > now }
 
-// IsReserved reports whether a payload starts with "spo-" or "spo/". The
-// generic message-signing path refuses such a payload, before any hashing, so
-// that only the typed statement methods can produce one (ADR 0014 decision 3).
-func IsReserved(payload []byte) bool {
-	return bytes.HasPrefix(payload, []byte("spo-")) || bytes.HasPrefix(payload, []byte("spo/"))
-}
-
 // --- text helpers -------------------------------------------------------
 
 func notCanonical(why string) error { return fmt.Errorf("%w: %s", ErrPayloadNotCanonical, why) }

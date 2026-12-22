@@ -16,7 +16,7 @@ import (
 // This rule does it on names: only the adapter that drives them
 // (adapters/fido2cli) may name them, and the two files that must (the tool
 // names in ports/toolchain.go and the version probe in adapters/toolchain).
-// Everything else reaches a FIDO2 authenticator through ports.FactorSource.
+// Everything else reaches a FIDO2 authenticator through factorport.FactorSource.
 //
 // What it catches outside those files: a selector ports.FIDO2Token, ports.FIDO2Cred
 // or ports.FIDO2Assert; a string literal that is one of the three names; a
@@ -124,7 +124,7 @@ func TestOnlyTheFIDO2AdapterNamesTheLibfido2Tools(t *testing.T) {
 			return nil
 		}
 		for _, v := range vs {
-			t.Errorf("%s names a libfido2 tool: only adapters/fido2cli may (ports.FactorSource is the way in): %s", rel, v)
+			t.Errorf("%s names a libfido2 tool: only adapters/fido2cli may (factorport.FactorSource is the way in): %s", rel, v)
 		}
 		return nil
 	})

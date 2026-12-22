@@ -6,13 +6,14 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 )
 
 // TxEnvelope renders a body as cardano-cli's text envelope. 11.2.3.0 names
 // an unsigned body `Tx ConwayEra`, as it does a signed transaction.
 func TxEnvelope(cbor []byte) []byte {
-	return MarshalEnvelope(Envelope{Type: "Tx ConwayEra", Description: "Ledger Cddl Format", CborHex: hex.EncodeToString(cbor)})
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: "Tx ConwayEra", Description: "Ledger Cddl Format", CborHex: hex.EncodeToString(cbor)})
 }
 
 // WitnessEnvelope renders a key witness as cardano-cli's text envelope:
@@ -21,7 +22,7 @@ func WitnessEnvelope(w txbuild.Witness) []byte {
 	raw := append([]byte{0x82, 0x58, 0x20}, w.VKey[:]...)
 	raw = append(raw, 0x58, 0x40)
 	raw = append(raw, w.Signature[:]...)
-	return MarshalEnvelope(Envelope{Type: "TxWitness ConwayEra", Description: "Key Witness ShelleyEra", CborHex: hex.EncodeToString(raw)})
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: "TxWitness ConwayEra", Description: "Key Witness ShelleyEra", CborHex: hex.EncodeToString(raw)})
 }
 
 // ErrBadWitness: a witness envelope is not a key witness.
@@ -29,7 +30,7 @@ var ErrBadWitness = errors.New("the witness is not a cardano-cli key witness env
 
 // ParseWitnessEnvelope reads a key witness text envelope.
 func ParseWitnessEnvelope(b []byte) (txbuild.Witness, error) {
-	e, err := ParseEnvelope(b)
+	e, err := keyfile.ParseEnvelope(b)
 	if err != nil {
 		return txbuild.Witness{}, fmt.Errorf("%w: %v", ErrBadWitness, err)
 	}
@@ -48,13 +49,13 @@ func ParseWitnessEnvelope(b []byte) (txbuild.Witness, error) {
 
 // ParseTxEnvelope reads a body envelope and returns its CBOR.
 func ParseTxEnvelope(b []byte) ([]byte, error) {
-	e, err := ParseEnvelope(b)
+	e, err := keyfile.ParseEnvelope(b)
 	if err != nil {
 		return nil, err
 	}
 	raw, err := hex.DecodeString(e.CborHex)
 	if err != nil || len(raw) == 0 {
-		return nil, fmt.Errorf("%w: the transaction cborHex is not hex", ErrBadEnvelope)
+		return nil, fmt.Errorf("%w: the transaction cborHex is not hex", keyfile.ErrBadEnvelope)
 	}
 	return raw, nil
 }

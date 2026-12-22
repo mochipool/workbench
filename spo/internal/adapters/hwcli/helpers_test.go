@@ -24,6 +24,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -228,7 +229,7 @@ func flagValues(argv []string, flag string) []string {
 }
 
 // export makes a hardware key at a path with the session and stores its signing file.
-func (r *rig) export(s *hwcli.Session, role custody.Role, owner, path string) ports.HardwareKey {
+func (r *rig) export(s *hwcli.Session, role custody.Role, owner, path string) keyport.HardwareKey {
 	r.t.Helper()
 	hk, err := s.ExportHardwareKey(context.Background(), custody.KeyRef{Role: role}, path)
 	if err != nil {
@@ -237,7 +238,7 @@ func (r *rig) export(s *hwcli.Session, role custody.Role, owner, path string) po
 	r.files[string(role)+"/"+owner] = hk.SigningFile
 	// From here on the key of this name has the identity of the key the device
 	// made, so what the device answers is verified against it.
-	if id, err := ports.IdentityOfVKey(role, hk.VKey); err == nil {
+	if id, err := keyport.IdentityOfVKey(role, hk.VKey); err == nil {
 		hwIDs.Store(string(role)+"/"+owner, id)
 		hwNames.Store(custody.KeyRef{Role: role, Identity: id}, owner)
 	}
@@ -248,11 +249,11 @@ func (r *rig) export(s *hwcli.Session, role custody.Role, owner, path string) po
 // export have a hardware signing file, and nothing else is held.
 type hwIndex struct{}
 
-func (hwIndex) Homes(_ context.Context, id identity.Ref) ([]ports.KeyHome, error) {
-	var out []ports.KeyHome
+func (hwIndex) Homes(_ context.Context, id identity.Ref) ([]keyport.KeyHome, error) {
+	var out []keyport.KeyHome
 	for _, role := range custody.Roles() {
 		if _, ok := hwNames.Load(custody.KeyRef{Role: role, Identity: id}); ok {
-			out = append(out, ports.KeyHome{Role: role, Identity: id, HasHardware: true})
+			out = append(out, keyport.KeyHome{Role: role, Identity: id, HasHardware: true})
 		}
 	}
 	return out, nil
@@ -344,7 +345,7 @@ func vaultWithSeed(t *testing.T, file string, envType string, seed []byte) *plai
 	return st
 }
 
-// RoleHistory implements ports.KeyIndex: the test index records none.
+// RoleHistory implements keyport.KeyIndex: the test index records none.
 func (hwIndex) RoleHistory(context.Context, identity.Ref) (custody.RoleHistory, bool, error) {
 	return custody.RoleHistory{}, false, nil
 }

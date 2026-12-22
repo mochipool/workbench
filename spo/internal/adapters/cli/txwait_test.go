@@ -20,6 +20,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -199,7 +201,7 @@ func (stubViewer) PlutusOf([]byte) (txbuild.PlutusWitness, error) {
 func (stubViewer) AuxOf([]byte) ([]byte, error)          { return nil, nil }
 func (stubViewer) ViewAux([]byte) (party.AuxView, error) { return party.AuxView{}, nil }
 
-var _ ports.TxViewer = stubViewer{}
+var _ txport.TxViewer = stubViewer{}
 
 // A transaction with collateral is never given inputs to the node's
 // absence proof: one that failed phase 2 is in a block with its inputs unspent.
@@ -226,7 +228,7 @@ type fixedStatus struct {
 }
 
 func (f fixedStatus) Source() chain.Source { return chain.Source(f.src) }
-func (f fixedStatus) TxStatus(context.Context, ports.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
+func (f fixedStatus) TxStatus(context.Context, chainport.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
 	return f.r, nil
 }
 
@@ -239,7 +241,7 @@ func TestWaitReportsEveryTransactionAndExitsWithTheWorst(t *testing.T) {
 	a := &app{d: Deps{Out: &out, Now: func() time.Time { return now },
 		Sleep: func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil }}}
 	st := fixedStatus{"p", chain.Unknown[chain.TxStatus]("down")} // every transaction: unknown (22)
-	env := &Env{TxWatchers: []ports.TxWatcher{{Status: st}}}
+	env := &Env{TxWatchers: []chainport.TxWatcher{{Status: st}}}
 	env.Submitter = stubSubmitter{}
 	rec := &submitRecorder{subs: []submittedTx{{ID: chain.TxID{1}}, {ID: chain.TxID{2}}, {ID: chain.TxID{3}}}}
 	err := a.waitAfterSubmit(context.Background(), env, &chainFlags{waitDepth: 1, waitTimeout: time.Minute}, rec)
@@ -261,7 +263,7 @@ func TestWaitReportsEveryTransactionAndExitsWithTheWorst(t *testing.T) {
 type silentStatus struct{}
 
 func (silentStatus) Source() chain.Source { return "stub" }
-func (silentStatus) TxStatus(context.Context, ports.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
+func (silentStatus) TxStatus(context.Context, chainport.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
 	return chain.None[chain.TxStatus](), nil
 }
 
@@ -288,7 +290,7 @@ func TestOfflineExecuteRecordsAnExpiredWait(t *testing.T) {
 			var out bytes.Buffer
 			a := &app{d: Deps{Out: &out}}
 			s := &session{rec: &submitRecorder{}}
-			env := &Env{Clock: cliClock{}, Bundle: f, TxWatchers: []ports.TxWatcher{{Status: silentStatus{}}}}
+			env := &Env{Clock: cliClock{}, Bundle: f, TxWatchers: []chainport.TxWatcher{{Status: silentStatus{}}}}
 			a.executeSettling(s, env, WireOptions{TransferFile: path}, &chainFlags{}, airgap.ExecuteResult{TxID: id, Submitted: true,
 				Entry: transfer.QueuedEntry{AssetPending: `{"txid":"` + id.String() + `"}`}})
 			if len(s.rec.onUnsettled) == 0 {

@@ -8,7 +8,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/proofkey"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/proofport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 )
 
 // ProofSigners signs a wallet proof with whichever holds the key: the attached
@@ -20,7 +22,7 @@ import (
 type ProofSigners struct {
 	Vault VaultSignatures
 	// Device signs on the attached device, or is nil when none is configured.
-	Device ports.ProofSigner
+	Device proofport.ProofSigner
 }
 
 // IsHardware reports that the key is on a device.
@@ -38,14 +40,14 @@ func (p ProofSigners) IsHardware(ctx context.Context, key proofkey.WalletKey) (b
 	}
 	for _, h := range homes {
 		if h.Role == key.Role() && h.WrongHardwareFile {
-			return false, fmt.Errorf("%w: %s", ports.ErrWrongHardwareFile, key.Ref())
+			return false, fmt.Errorf("%w: %s", keyport.ErrWrongHardwareFile, key.Ref())
 		}
 	}
-	_, hw := ports.HardwareHome(homes, key.Role())
+	_, hw := keyport.HardwareHome(homes, key.Role())
 	return hw, nil
 }
 
-func (p ProofSigners) pick(ctx context.Context, key proofkey.WalletKey) (ports.ProofSigner, error) {
+func (p ProofSigners) pick(ctx context.Context, key proofkey.WalletKey) (proofport.ProofSigner, error) {
 	hw, err := p.IsHardware(ctx, key)
 	switch {
 	case err != nil:
@@ -58,38 +60,38 @@ func (p ProofSigners) pick(ctx context.Context, key proofkey.WalletKey) (ports.P
 	return p.Device, nil
 }
 
-// Profile implements ports.Signer: the vault's. A device is asked for its own
+// Profile implements keyport.Signer: the vault's. A device is asked for its own
 // when it signs.
 func (p ProofSigners) Profile() custody.Profile { return p.Vault.Profile() }
 
-// SignProofBinding implements ports.ProofSigner.
-func (p ProofSigners) SignProofBinding(ctx context.Context, key proofkey.WalletKey, b walletproof.Binding) (ports.SignedMessage, error) {
+// SignProofBinding implements proofport.ProofSigner.
+func (p ProofSigners) SignProofBinding(ctx context.Context, key proofkey.WalletKey, b walletproof.Binding) (signatureport.SignedMessage, error) {
 	s, err := p.pick(ctx, key)
 	if err != nil {
-		return ports.SignedMessage{}, err
+		return signatureport.SignedMessage{}, err
 	}
 	return s.SignProofBinding(ctx, key, b)
 }
 
-// SignProofRevoke implements ports.ProofSigner.
-func (p ProofSigners) SignProofRevoke(ctx context.Context, key proofkey.WalletKey, r walletproof.Revoke) (ports.SignedMessage, error) {
+// SignProofRevoke implements proofport.ProofSigner.
+func (p ProofSigners) SignProofRevoke(ctx context.Context, key proofkey.WalletKey, r walletproof.Revoke) (signatureport.SignedMessage, error) {
 	s, err := p.pick(ctx, key)
 	if err != nil {
-		return ports.SignedMessage{}, err
+		return signatureport.SignedMessage{}, err
 	}
 	return s.SignProofRevoke(ctx, key, r)
 }
 
-// SignProofChallenge implements ports.ProofSigner.
-func (p ProofSigners) SignProofChallenge(ctx context.Context, key proofkey.WalletKey, c walletproof.ChallengeStatement) (ports.SignedMessage, error) {
+// SignProofChallenge implements proofport.ProofSigner.
+func (p ProofSigners) SignProofChallenge(ctx context.Context, key proofkey.WalletKey, c walletproof.ChallengeStatement) (signatureport.SignedMessage, error) {
 	s, err := p.pick(ctx, key)
 	if err != nil {
-		return ports.SignedMessage{}, err
+		return signatureport.SignedMessage{}, err
 	}
 	return s.SignProofChallenge(ctx, key, c)
 }
 
 var (
-	_ ports.ProofSigner = VaultSignatures{}
-	_ ports.ProofSigner = ProofSigners{}
+	_ proofport.ProofSigner = VaultSignatures{}
+	_ proofport.ProofSigner = ProofSigners{}
 )

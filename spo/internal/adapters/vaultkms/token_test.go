@@ -1,6 +1,8 @@
 package vaultkms
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
+
 	"context"
 	"errors"
 	"net/http/httptest"
@@ -9,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 // projectedToken lays out a token as kubelet projects it: the mount directory,
@@ -75,11 +75,11 @@ func TestKMSReadsAProjectedToken(t *testing.T) {
 		t.Fatalf("STS asked %d times", s.hits.Load())
 	}
 	open := projectedToken(t, s.jwt, 0o777)
-	if err := try(open); !errors.Is(err, ports.ErrBackendCredential) || !strings.Contains(err.Error(), "writable") {
+	if err := try(open); !errors.Is(err, wrapport.ErrBackendCredential) || !strings.Contains(err.Error(), "writable") {
 		t.Errorf("a token in a directory others can write: %v", err)
 	}
 	missing := filepath.Join(filepath.Dir(good), "none")
-	if err := try(missing); !errors.Is(err, ports.ErrBackendCredential) || !strings.Contains(err.Error(), "does not exist") {
+	if err := try(missing); !errors.Is(err, wrapport.ErrBackendCredential) || !strings.Contains(err.Error(), "does not exist") {
 		t.Errorf("a missing token: %v", err)
 	}
 	if s.hits.Load() != 1 {

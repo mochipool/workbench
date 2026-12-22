@@ -12,7 +12,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/proofkey"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/mailport"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
@@ -21,12 +24,12 @@ import (
 // replay log, the file transport and the tailcat transport. This package
 // imports none of the adapters; cmd/spo supplies them.
 type PartyKit struct {
-	Kit      ports.IdentityKit
-	Registry ports.PartyRegistry
+	Kit      partyport.IdentityKit
+	Registry partyport.PartyRegistry
 	// SetProof replaces or clears the wallet proof recorded for a party
 	// (partystore.Registry.SetProof).
 	SetProof func(w ports.NamedWriter, name string, r *party.WalletProof) (party.Party, error)
-	Replay   ports.ReplayLog
+	Replay   partyport.ReplayLog
 	// Outboxes is the repository of the outbox.
 	Outboxes mailport.Outboxes
 	// Signing is the use case that signs this device's wallet proofs, built over
@@ -42,7 +45,7 @@ type PartyKit struct {
 	// environment's inspector out cannot turn the signer's off. Nil makes
 	// every signer command refuse with a configuration error (ADR 0005,
 	// obligation 1).
-	Addresses ports.AddressInspector
+	Addresses chainport.AddressInspector
 
 	// OpenInbox opens the file transport on an INBOX directory: the adapter
 	// refuses a directory that is a link, not owned by the operator or
@@ -65,9 +68,9 @@ type BagRejection struct{ Name, Reason string }
 
 // FileBag is the file transport on one directory.
 type FileBag interface {
-	ports.EnvelopeAcker
+	envelopeport.EnvelopeAcker
 	// Transport is the bag as the sending side of multisig; its kind is a file.
-	Transport() ports.Transport
+	Transport() envelopeport.Transport
 	Write(name string, envelope []byte) error
 	// SetNamer gives the files of Send the spec's names.
 	SetNamer(func(envelope []byte) string)
@@ -97,9 +100,9 @@ type TailcatServerConfig struct {
 
 // TailcatServer is the coordinator side (tailcat.Server).
 type TailcatServer interface {
-	ports.EnvelopeSender
-	ports.EnvelopeReceiver
-	Transport() ports.Transport
+	envelopeport.EnvelopeSender
+	envelopeport.EnvelopeReceiver
+	Transport() envelopeport.Transport
 	Start(ctx context.Context) error
 	Address() (*secret.Buffer, error)
 	Keys() (nodeKey, psk *secret.Buffer)
@@ -123,8 +126,8 @@ type TailcatClientConfig struct {
 
 // TailcatClient is the signer side (tailcat.Client).
 type TailcatClient interface {
-	ports.EnvelopeReceiver
-	Transport() ports.Transport
+	envelopeport.EnvelopeReceiver
+	Transport() envelopeport.Transport
 	Connect(ctx context.Context) error
 	Disconnect()
 	Close() error

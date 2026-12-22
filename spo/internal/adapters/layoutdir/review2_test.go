@@ -1,6 +1,9 @@
 package layoutdir
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
+
 	"bytes"
 	"context"
 	"errors"
@@ -12,8 +15,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 func openLayout(t *testing.T) (*Dir, string, string) {
@@ -80,7 +81,7 @@ func TestTheLockNoticesItsFileBeingUnlinked(t *testing.T) {
 		t.Fatalf("the second exporter: %v", err)
 	}
 	defer l2.Release()
-	if err := l1.Check(); !errors.Is(err, ports.ErrLayoutMoved) {
+	if err := l1.Check(); !errors.Is(err, layoutport.ErrLayoutMoved) {
 		t.Fatalf("the first exporter's check passed on an unlinked lock: %v", err)
 	}
 	if err := l2.Check(); err != nil {
@@ -88,7 +89,7 @@ func TestTheLockNoticesItsFileBeingUnlinked(t *testing.T) {
 	}
 	// the lock file absent altogether
 	os.Remove(filepath.Join(root, LockName))
-	if err := l2.Check(); !errors.Is(err, ports.ErrLayoutMoved) {
+	if err := l2.Check(); !errors.Is(err, layoutport.ErrLayoutMoved) {
 		t.Errorf("an absent lock file: %v", err)
 	}
 }
@@ -139,7 +140,7 @@ func TestStaleTemporaryFilesOfTheToolAreSwept(t *testing.T) {
 	if err := putS(d, "objects/ab/"+strings.Repeat("ab", 32)[:64], "data"); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Advance(ports.LayoutPin{Sequence: 1, HeadHash: bytes.Repeat([]byte{1}, 32)}); err != nil {
+	if err := d.Advance(layoutport.LayoutPin{Sequence: 1, HeadHash: bytes.Repeat([]byte{1}, 32)}); err != nil {
 		t.Fatal(err)
 	}
 	for p, gone := range map[string]bool{staleObj: true, freshObj: false, otherObj: false, stalePin: true, freshPin: false, otherPin: false} {
@@ -189,7 +190,7 @@ func TestAFifoSwappedInAfterOpenIsRefusedAtOnce(t *testing.T) {
 		}
 	})
 	within(t, "Put", func() {
-		if err := putS(d, name, "data"); err == nil || !errors.Is(err, ports.ErrObjectExists) {
+		if err := putS(d, name, "data"); err == nil || !errors.Is(err, objectport.ErrObjectExists) {
 			t.Errorf("%v", err)
 		}
 	})
@@ -245,10 +246,10 @@ func TestPutOfOtherBytesOfTheSameSizeUnderAnExistingNameIsRefused(t *testing.T) 
 	if err := putS(d, name, "aaaa"); err != nil {
 		t.Errorf("the same bytes: %v", err)
 	}
-	if err := putS(d, name, "bbbb"); !errors.Is(err, ports.ErrObjectExists) {
+	if err := putS(d, name, "bbbb"); !errors.Is(err, objectport.ErrObjectExists) {
 		t.Errorf("other bytes of the same size: %v", err)
 	}
-	if err := putS(d, name, "bbbbb"); !errors.Is(err, ports.ErrObjectExists) {
+	if err := putS(d, name, "bbbbb"); !errors.Is(err, objectport.ErrObjectExists) {
 		t.Errorf("another size: %v", err)
 	}
 	rc, _ := d.Get(context.Background(), name)

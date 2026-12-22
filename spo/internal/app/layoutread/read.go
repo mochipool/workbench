@@ -8,7 +8,8 @@ import (
 	"io"
 
 	"github.com/mochipool/workbench/spo/internal/domain/layout"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
 )
 
 var errTooLarge = errors.New("the file is larger than expected")
@@ -31,8 +32,8 @@ func (c *ctxReader) Read(p []byte) (int, error) {
 // readAll reads a named file of at most max bytes. A longer file is errTooLarge:
 // the reader stops after max+1 bytes, so a hostile file never costs more than
 // that.
-func readAll(ctx context.Context, r ports.ObjectReader, name string, max int64) ([]byte, error) {
-	rc, err := r.Get(ports.WithExpectedSize(ctx, max), name)
+func readAll(ctx context.Context, r objectport.ObjectReader, name string, max int64) ([]byte, error) {
+	rc, err := r.Get(objectport.WithExpectedSize(ctx, max), name)
 	if err != nil {
 		return nil, err
 	}
@@ -50,13 +51,13 @@ func readAll(ctx context.Context, r ports.ObjectReader, name string, max int64) 
 // fetchObject reads the object with the hash by name and checks what needs no key:
 // that its bytes hash to its name and that its size is a bucket. what says what
 // the object is, for the message.
-func fetchObject(ctx context.Context, r ports.ObjectReader, hash []byte, what string) ([]byte, error) {
+func fetchObject(ctx context.Context, r objectport.ObjectReader, hash []byte, what string) ([]byte, error) {
 	return fetchBounded(ctx, r, hash, what, layout.MaxBucket)
 }
 
 // fetchBounded is fetchObject for an object of a kind with a bound below the
 // largest bucket (the slots object): a longer file is refused after max+1 bytes.
-func fetchBounded(ctx context.Context, r ports.ObjectReader, hash []byte, what string, max int) ([]byte, error) {
+func fetchBounded(ctx context.Context, r objectport.ObjectReader, hash []byte, what string, max int) ([]byte, error) {
 	name := hex.EncodeToString(hash)
 	p, err := layout.ObjectPath(name)
 	if err != nil {
@@ -64,7 +65,7 @@ func fetchBounded(ctx context.Context, r ports.ObjectReader, hash []byte, what s
 	}
 	b, err := readAll(ctx, r, p, int64(max))
 	switch {
-	case errors.Is(err, ports.ErrObjectNotFound):
+	case errors.Is(err, objectport.ErrObjectNotFound):
 		return nil, fmt.Errorf("%w: %s, object %s, is not in the directory", ErrObject, what, name)
 	case errors.Is(err, errTooLarge):
 		return nil, fmt.Errorf("%w: %s, object %s: the directory holds wrong content under that name (the file is larger than %d bytes, the most %s may be)", ErrObject, what, name, max, what)
@@ -86,16 +87,16 @@ func fetchBounded(ctx context.Context, r ports.ObjectReader, hash []byte, what s
 // SnapshotOf is the meta row and slot rows of the slots object, as a snapshot
 // carries them. The schema version and the transient cleanup marker are the
 // writer's.
-func SnapshotOf(so layout.SlotsObject) (ports.SnapshotMeta, []ports.SnapshotSlot) {
+func SnapshotOf(so layout.SlotsObject) (layoutport.SnapshotMeta, []layoutport.SnapshotSlot) {
 	m := so.Meta
-	meta := ports.SnapshotMeta{
+	meta := layoutport.SnapshotMeta{
 		WorkspaceID: append([]byte{}, m.WorkspaceID...), FormatVersion: int64(m.StoreFormat), CreatedAt: m.CreatedAt,
 		KeyEpoch: append([]byte{}, m.KeyEpoch...), EpochMAC: append([]byte{}, m.EpochMAC...), Policy: m.Policy,
 	}
 	if m.RecoveryPub != nil {
 		meta.RecoveryPub = append([]byte{}, m.RecoveryPub...)
 	}
-	slots := make([]ports.SnapshotSlot, len(so.Slots))
+	slots := make([]layoutport.SnapshotSlot, len(so.Slots))
 	cp := func(b []byte) []byte {
 		if b == nil {
 			return nil
@@ -110,7 +111,7 @@ func SnapshotOf(so layout.SlotsObject) (ports.SnapshotMeta, []ports.SnapshotSlot
 		return &v
 	}
 	for i, s := range so.Slots {
-		slots[i] = ports.SnapshotSlot{ID: cp(s.ID), Kind: s.Kind, KDFMemoryKiB: cpi(s.KDFMemoryKiB), KDFPasses: cpi(s.KDFPasses), KDFLanes: cpi(s.KDFLanes),
+		slots[i] = layoutport.SnapshotSlot{ID: cp(s.ID), Kind: s.Kind, KDFMemoryKiB: cpi(s.KDFMemoryKiB), KDFPasses: cpi(s.KDFPasses), KDFLanes: cpi(s.KDFLanes),
 			Salt: cp(s.Salt), KeyCommit: cp(s.KeyCommit), Nonce: cp(s.Nonce), WrappedKey: cp(s.WrappedKey), Bound: s.Bound, RecHash: cp(s.RecHash), Factors: cp(s.Factors)}
 	}
 	return meta, slots

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -118,7 +119,7 @@ func poolIDRig(t *testing.T, extra func(s *memStore)) (*Report, *memStore, map[p
 func certOf(op [28]byte) []byte {
 	raw := append([]byte{0x83, 0x04, 0x58, 0x1c}, op[:]...)
 	raw = append(raw, 0x19, 0x01, 0x02)
-	return pool.MarshalEnvelope(pool.Envelope{Type: "CertificateShelley", CborHex: hex.EncodeToString(raw)})
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: "CertificateShelley", CborHex: hex.EncodeToString(raw)})
 }
 
 // A pool record that carries the pool id (descriptor poolID and poolIDbech, the
@@ -226,7 +227,7 @@ func TestXmultiNextKesSetOfAWorkspacePoolIsAnchoredByItsColdKey(t *testing.T) {
 	kb := rawOf(cold(80).vkey)
 	s := tr.dir("/d")
 	s.put(ports.NamedRef{Name: "p", Kind: ports.KesSKey, Num: 2}, []byte(`{"type":"KesSigningKey_ed25519_kes_2^6","description":"KES Signing Key","cborHex":"5860`+strings.Repeat("ef", 96)+`"}`))
-	s.put(ports.NamedRef{Name: "p", Kind: ports.KesVKey, Num: 2}, pool.MarshalEnvelope(pool.Envelope{Type: "KesVerificationKey_ed25519_kes_2^6", Description: "KES Verification Key", CborHex: "5820" + strings.Repeat("ee", 32)}))
+	s.put(ports.NamedRef{Name: "p", Kind: ports.KesVKey, Num: 2}, keyfile.MarshalEnvelope(keyfile.Envelope{Type: "KesVerificationKey_ed25519_kes_2^6", Description: "KES Verification Key", CborHex: "5820" + strings.Repeat("ee", 32)}))
 	s.put(ports.NamedRef{Name: "p", Kind: ports.OpCert, Num: 2}, opcertOf(kb, []byte(strings.Repeat("\xee", 32))))
 	s.put(ref("p", ports.NodeCounter), pool.IssueCounter{Next: 3, ColdVKey: coldVK(80)}.Envelope())
 	s.put(ref("p", ports.KesCounter), pool.FormatCounter(2))

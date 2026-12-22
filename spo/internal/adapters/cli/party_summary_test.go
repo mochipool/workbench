@@ -13,7 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -200,7 +200,7 @@ func TestConnectInteractiveHonoursFullAndTheRowBudget(t *testing.T) {
 	t.Cleanup(func() { connectBackoffBase = time.Second })
 	n := newNetScene(t, ModeLight)
 	ref := n.openCollection()
-	pipe := partyrig.NewPipe(ports.ViaNetwork)
+	pipe := partyrig.NewPipe(envelopeport.ViaNetwork)
 	if _, err := n.C.Coordinator().RequestSignatures(context.Background(), multisig.RequestInput{Ref: ref, Purpose: "register mypool"}, pipe.Transport()); err != nil {
 		t.Fatal(err)
 	}

@@ -21,7 +21,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
 )
 
 // ExtractDirName is the directory `offline extract` writes into by default:
@@ -403,14 +403,14 @@ func txFacts(env *Env, t transfer.QueuedEntry) (fee, id string) {
 
 // ---- execute ----
 
-// executeConfirmer implements ports.ExecuteConfirmer on the terminal: it
+// executeConfirmer implements transferport.ExecuteConfirmer on the terminal: it
 // shows the summary the use case provides and asks, default No.
 type executeConfirmer struct {
 	a   *app
 	env *Env
 }
 
-func (c executeConfirmer) ConfirmExecute(ctx context.Context, s ports.ExecuteSummary) (bool, error) {
+func (c executeConfirmer) ConfirmExecute(ctx context.Context, s transferport.ExecuteSummary) (bool, error) {
 	printExecuteSummary(c.a.d.Out, s)
 	printQueuedTokens(ctx, c.a.d.Out, c.env, s.Entry)
 	ans, err := c.a.term.ReadLine(ctx, "Submit this transaction? [y/N] ")
@@ -424,7 +424,7 @@ func (c executeConfirmer) ConfirmExecute(ctx context.Context, s ports.ExecuteSum
 	return ans == "y" || ans == "yes", nil
 }
 
-func printExecuteSummary(w io.Writer, s ports.ExecuteSummary) {
+func printExecuteSummary(w io.Writer, s transferport.ExecuteSummary) {
 	e := s.Entry
 	fmt.Fprintf(w, "\nQueued transaction %d: %s, era %s, queued %s\n", e.Position, orUnknown(e.Type), orUnknown(e.Era), shown(e.Date))
 	fmt.Fprintf(w, "  from         %s (%s)\n", shown(e.FromName), shown(e.FromAddr))
@@ -598,7 +598,7 @@ func (a *app) reportExecute(res airgap.ExecuteResult, err error, o WireOptions, 
 		if res.TxID != (chain.TxID{}) { // zero when a check stopped the command before the id was computed
 			id = res.TxID.String()
 		}
-		printExecuteSummary(w, ports.ExecuteSummary{Entry: res.Entry, TxID: id, Warnings: res.Warnings, Checked: res.Checked,
+		printExecuteSummary(w, transferport.ExecuteSummary{Entry: res.Entry, TxID: id, Warnings: res.Warnings, Checked: res.Checked,
 			Unchecked: append(append([]string(nil), res.Unchecked...), descriptiveFieldsNote)})
 	} else if err != nil && !errors.Is(err, airgap.ErrDeclined) {
 		for _, x := range res.Warnings {

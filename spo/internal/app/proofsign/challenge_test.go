@@ -9,7 +9,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/proofkey"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/proofport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 )
 
 func freshStatement(w walletproof.Credential) walletproof.ChallengeStatement {
@@ -33,7 +34,7 @@ func TestSignChallenge(t *testing.T) {
 		return p
 	}
 	signs := func(k keyHolder, change func(*stmt), of walletproof.ChallengeStatement) *signer {
-		return &signer{fresh: func(proofkey.WalletKey, walletproof.ChallengeStatement) (ports.SignedMessage, error) {
+		return &signer{fresh: func(proofkey.WalletKey, walletproof.ChallengeStatement) (signatureport.SignedMessage, error) {
 			s := stmt{h: k, payload: render(of)}
 			if change != nil {
 				change(&s)
@@ -60,9 +61,9 @@ func TestSignChallenge(t *testing.T) {
 		"another header encoding":   {signs(h, func(s *stmt) { s.protected = swapped }, mine), h, mine, now0, proofsign.ErrSelfVerify, 1},
 		"the wallet is another key": {signs(h, nil, mine), h, freshStatement(walletproof.Credential{Hash: other.w.KeyHash()}), now0, proofsign.ErrPolicy, 0},
 		"the challenge has passed":  {signs(h, nil, mine), h, mine, now0 + 5000, proofsign.ErrPolicy, 0},
-		"the signer refuses": {&signer{fresh: func(proofkey.WalletKey, walletproof.ChallengeStatement) (ports.SignedMessage, error) {
-			return ports.SignedMessage{}, ports.ErrProofUnsupported
-		}}, h, mine, now0, ports.ErrProofUnsupported, 1},
+		"the signer refuses": {&signer{fresh: func(proofkey.WalletKey, walletproof.ChallengeStatement) (signatureport.SignedMessage, error) {
+			return signatureport.SignedMessage{}, proofport.ErrProofUnsupported
+		}}, h, mine, now0, proofport.ErrProofUnsupported, 1},
 	} {
 		sm, err := svc(c.sg, at(c.clock)).SignChallenge(context.Background(), c.key.w, c.stmt)
 		if !errors.Is(err, c.want) || (err == nil) != (c.want == nil) {

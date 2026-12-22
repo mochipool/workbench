@@ -21,6 +21,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/tokenmeta"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // Refusals of the registry use cases.
@@ -53,11 +55,11 @@ var (
 // signer holds is signed in the signer.
 type GenerateTokenMetadata struct {
 	Store   ports.NamedStore
-	Signers ports.SignerDirectory
+	Signers keyport.SignerDirectory
 	Clock   ports.Clock
 	// Logos reads the file `metaLogoPNG` names; nil refuses a record that
 	// names one.
-	Logos ports.LogoFileReader
+	Logos assetport.LogoFileReader
 }
 
 // GenerateRequest names the asset: `<policy>.<asset>`, a trailing `.asset`
@@ -329,7 +331,7 @@ func (uc GenerateTokenMetadata) look(ctx context.Context, assetArg string) (look
 		return looked{}, err
 	}
 
-	if _, err := ports.PlanSignatures(uc.Signers, []custody.Slot{{
+	if _, err := keyport.PlanSignatures(uc.Signers, []custody.Slot{{
 		Label: "sign the token-registry entry", Key: keyRef,
 		Demand: custody.Demand{Role: custody.RolePolicy, Operation: custody.OpSignRegistryEntry},
 	}}); err != nil {
@@ -414,7 +416,7 @@ func (uc GenerateTokenMetadata) generate(ctx context.Context, assetArg string) (
 	if err != nil {
 		return Generated{}, err
 	}
-	signer, ok := sg.(ports.RegistrySigner)
+	signer, ok := sg.(assetport.RegistrySigner)
 	if !ok {
 		return Generated{}, ErrNoSigner
 	}
@@ -499,7 +501,7 @@ func demandedPolicyKeys(hasVKey bool, vkey [32]byte, script []byte) ([]identity.
 
 // verifyAttestation accepts an attestation only through custody's verifier,
 // against one of the demanded identities.
-func verifyAttestation(msg [32]byte, a ports.RegistryAttestation, demanded []identity.Ref) error {
+func verifyAttestation(msg [32]byte, a assetport.RegistryAttestation, demanded []identity.Ref) error {
 	err := custody.ErrMessageKey
 	for _, want := range demanded {
 		if err = custody.VerifyRegistryAttestation(msg, a.PublicKey, a.Signature, want); err == nil {

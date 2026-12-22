@@ -19,7 +19,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 var ctx = context.Background()
@@ -165,7 +166,7 @@ func TestTheLastQuestionStatesTheAmountsOfTheStoredTransaction(t *testing.T) {
 		}
 		return r, func(uc *RegisterPool) { pend(uc); uc.Viewer = native.TxViewer{} }
 	}
-	last := func(r *prig) ports.TxSummary { return r.conf.got[len(r.conf.got)-1] }
+	last := func(r *prig) txport.TxSummary { return r.conf.got[len(r.conf.got)-1] }
 
 	r, view := open(t)
 	fee := r.collection().PayAmount - 500_000_000
@@ -404,7 +405,7 @@ func TestOfflineRegistrationQueuesTheTransaction(t *testing.T) {
 		q.Description != "signed pool registration transaction for 'MYPL', payment via 'pay'" {
 		t.Errorf("%+v", q)
 	}
-	want := []ports.QueuedField{{Key: "poolMetaTicker", Value: "MYPL"}, {Key: "regProtectionKey", Value: "key-in-the-descriptor"},
+	want := []txport.QueuedField{{Key: "poolMetaTicker", Value: "MYPL"}, {Key: "regProtectionKey", Value: "key-in-the-descriptor"},
 		{Key: "poolMetaUrl", Value: "https://example.org/mypool.metadata.json"}, {Key: "poolMetaHash", Value: r.descriptor().Text("poolMetaHash")}}
 	// The entry also carries the pending update, as the field of the asset updates.
 	if len(q.Extra) != len(want)+1 || fmt.Sprint(q.Extra[:len(want)]) != fmt.Sprint(want) || q.Extra[len(want)].Key != "spoAssetPending" ||
@@ -884,14 +885,14 @@ func TestTickerProtectionIsOptInAndNeverStops(t *testing.T) {
 	}
 	other := chain.PoolID{9}.Bech32()
 	for name, c := range map[string]struct {
-		a        ports.TickerAnswer
+		a        chainport.TickerAnswer
 		err      error
 		line     string
 		reserved bool
 	}{
 		"free":        {line: "ticker MYPL is free"},
-		"other pool":  {a: ports.TickerAnswer{Reserved: true, Pool: other}, line: "ticker MYPL is registered to pool " + other, reserved: true},
-		"words":       {a: ports.TickerAnswer{Reserved: true, Said: "taken"}, line: "ticker MYPL is not confirmed free", reserved: true},
+		"other pool":  {a: chainport.TickerAnswer{Reserved: true, Pool: other}, line: "ticker MYPL is registered to pool " + other, reserved: true},
+		"words":       {a: chainport.TickerAnswer{Reserved: true, Said: "taken"}, line: "ticker MYPL is not confirmed free", reserved: true},
 		"unreachable": {err: errors.New("offline")},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -927,7 +928,7 @@ func TestTickerIsNotAskedAgainForTheSameTicker(t *testing.T) {
 	got, _ := registered(chain.PoolRegistered).Get()
 	got.Ticker = "MYPL"
 	same := chain.Value(got)
-	ck := &tickerRec{a: ports.TickerAnswer{Reserved: true, Said: "taken"}}
+	ck := &tickerRec{a: chainport.TickerAnswer{Reserved: true, Said: "taken"}}
 	_, err := r.run(r.register(false, func(uc *RegisterPool) {
 		uc.Tickers = ck
 		uc.Pools = &ppools{c: r.calls, src: "node", r: same}
@@ -939,14 +940,14 @@ func TestTickerIsNotAskedAgainForTheSameTicker(t *testing.T) {
 }
 
 type tickerRec struct {
-	a   ports.TickerAnswer
+	a   chainport.TickerAnswer
 	err error
 	got []string
 }
 
 func (*tickerRec) Service() string { return "tickers.example" }
 
-func (c *tickerRec) CheckTicker(_ context.Context, ticker string) (ports.TickerAnswer, error) {
+func (c *tickerRec) CheckTicker(_ context.Context, ticker string) (chainport.TickerAnswer, error) {
 	c.got = append(c.got, ticker)
 	return c.a, c.err
 }

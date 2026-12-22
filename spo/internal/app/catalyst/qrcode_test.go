@@ -15,6 +15,7 @@ import (
 	domcat "github.com/mochipool/workbench/spo/internal/domain/catalyst"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/catalystport"
 )
 
 // qrAudit keeps the audit events and says what the vault had been asked for by
@@ -37,7 +38,7 @@ func (a *qrAudit) Record(_ context.Context, e ports.AuditEvent) error {
 }
 
 type orderSource struct {
-	ports.VotingKeyQRSource
+	catalystport.VotingKeyQRSource
 	order *[]string
 }
 

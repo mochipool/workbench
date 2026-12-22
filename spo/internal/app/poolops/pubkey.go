@@ -8,9 +8,10 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/signings"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 const (
@@ -43,7 +44,7 @@ type PublicKey struct {
 type PublicKeys struct{ Store ports.NamedStore }
 
 func publicCold(name string, raw []byte) (PublicKey, error) {
-	e, err := pool.ParseEnvelope(raw)
+	e, err := keyfile.ParseEnvelope(raw)
 	if err != nil {
 		return PublicKey{}, fmt.Errorf("%w: %v", ErrNotPublicColdKey, err)
 	}
@@ -61,7 +62,7 @@ func publicCold(name string, raw []byte) (PublicKey, error) {
 		desc = "Hardware " + desc
 	}
 	// Written anew: only the key, and whether a device holds it, goes on.
-	env := pool.MarshalEnvelope(pool.Envelope{Type: e.Type, Description: desc, CborHex: strings.ToLower(e.CborHex)})
+	env := keyfile.MarshalEnvelope(keyfile.Envelope{Type: e.Type, Description: desc, CborHex: strings.ToLower(e.CborHex)})
 	id, err := poolIDOf(env)
 	return PublicKey{Pool: name, ID: id, Envelope: env}, err
 }
@@ -107,7 +108,7 @@ func (uc PublicKeys) Import(ctx context.Context, word string, file []byte) (Publ
 // spec: SPO-Xparty-IF-201
 type ExportWitness struct {
 	Store ports.NamedStore
-	TxIDs ports.TxIDCalculator
+	TxIDs txport.TxIDCalculator
 	Clock ports.Clock
 }
 

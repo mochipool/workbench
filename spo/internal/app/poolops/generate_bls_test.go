@@ -10,7 +10,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -19,12 +19,12 @@ type blsFakeGen struct {
 	err   error
 }
 
-func (g *blsFakeGen) GenerateBLS(context.Context) (ports.KeyPair, error) {
+func (g *blsFakeGen) GenerateBLS(context.Context) (keyport.KeyPair, error) {
 	g.calls++
 	if g.err != nil {
-		return ports.KeyPair{}, g.err
+		return keyport.KeyPair{}, g.err
 	}
-	return ports.KeyPair{
+	return keyport.KeyPair{
 		VKey: []byte(`{"type":"BlsVerificationKey_x","description":"BLS12-381 verification key","cborHex":"5860aa"}` + "\n"),
 		SKey: secret.Take([]byte(`{"type":"BlsSigningKey_x","description":"BLS12-381 signing key","cborHex":"5820bb"}` + "\n")),
 	}, nil

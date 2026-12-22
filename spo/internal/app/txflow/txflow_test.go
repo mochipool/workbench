@@ -5,10 +5,12 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 type signer struct{ profile custody.Profile }
@@ -17,16 +19,16 @@ func (s signer) Profile() custody.Profile { return s.profile }
 
 type dir struct{ s signer }
 
-func (d dir) SignerFor(k custody.KeyRef) (ports.Signer, error) {
+func (d dir) SignerFor(k custody.KeyRef) (keyport.Signer, error) {
 	if unserved(k) {
 		return nil, errors.New("no hardware signer")
 	}
 	return d.s, nil
 }
 
-// Connected implements ports.SignerDirectory.
-func (d dir) Connected(k custody.KeyRef) ([]ports.ConnectedSigner, error) {
-	return ports.ConnectedVia(d, k)
+// Connected implements keyport.SignerDirectory.
+func (d dir) Connected(k custody.KeyRef) ([]keyport.ConnectedSigner, error) {
+	return keyport.ConnectedVia(d, k)
 }
 
 func draft(k stake.KeyHash) txbuild.Draft {
@@ -45,7 +47,7 @@ func TestPrepareChecksTheSlots(t *testing.T) {
 	prof := custody.NewProfile("fake").AllowTx(custody.RolePayment, custody.FeatStakeDelegation).AllowTx(custody.RoleStake, custody.FeatStakeDelegation)
 	p := Pipeline{Signers: dir{signer{prof}}}
 	pay := Slot{Label: "payment", Key: tkey(custody.RolePayment, 1)}
-	stk := Slot{Label: "stake", Key: tkey(custody.RoleStake, 1), Hash: txbuild.KeyHash(k)}
+	stk := Slot{Label: "stake", Key: tkey(custody.RoleStake, 1), Hash: chain.KeyHash(k)}
 
 	// A plan whose signers cannot witness (no TxWitnesser): refused as such.
 	if _, err := p.Prepare(draft(k), []Slot{pay, stk}, 2); !errors.Is(err, ErrNoSigner) {
@@ -57,8 +59,8 @@ func TestPrepareChecksTheSlots(t *testing.T) {
 		want  error
 	}{
 		"one slot for two witnesses":                   {[]Slot{pay}, 2, ErrMisconfigured},
-		"no slot for the required stake key":           {[]Slot{pay, {Label: "stake", Key: stk.Key, Hash: txbuild.KeyHash(other)}}, 2, ErrMisconfigured},
-		"a payment slot standing in for the stake key": {[]Slot{pay, {Label: "x", Key: pay.Key, Hash: txbuild.KeyHash(k)}}, 2, ErrMisconfigured},
+		"no slot for the required stake key":           {[]Slot{pay, {Label: "stake", Key: stk.Key, Hash: chain.KeyHash(other)}}, 2, ErrMisconfigured},
+		"a payment slot standing in for the stake key": {[]Slot{pay, {Label: "x", Key: pay.Key, Hash: chain.KeyHash(k)}}, 2, ErrMisconfigured},
 	} {
 		if _, err := p.Prepare(draft(k), c.slots, c.n); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v", name, err)
@@ -83,4 +85,4 @@ func TestPipelineCheck(t *testing.T) {
 
 type noQueue struct{}
 
-func (noQueue) Enqueue(context.Context, ports.QueuedTx) error { return nil }
+func (noQueue) Enqueue(context.Context, txport.QueuedTx) error { return nil }

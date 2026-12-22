@@ -11,7 +11,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/koios"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // The hosted light-mode parameters document: the one thing light mode reads
@@ -22,7 +22,7 @@ import (
 const maxParametersFile = 1 << 20
 
 type hostedParameters struct {
-	ports.ProtocolParametersReader
+	chainport.ProtocolParametersReader
 	url string
 }
 
@@ -40,7 +40,7 @@ Ways out:
 }
 
 // parametersFile is Deps.ParametersFile.
-func parametersFile(preset cli.NetworkPreset, path string) (ports.ProtocolParametersReader, error) {
+func parametersFile(preset cli.NetworkPreset, path string) (chainport.ProtocolParametersReader, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("--parameters: %w", err)

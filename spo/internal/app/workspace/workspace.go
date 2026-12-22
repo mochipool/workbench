@@ -19,6 +19,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // Errors a caller can test for. None names a key or a password.
@@ -274,7 +275,7 @@ func (p *passwordSet) destroy() {
 
 // open decrypts with the candidates in turn, the one that worked last first.
 // A wrong passphrase moves on to the next candidate; anything else stops.
-func (p *passwordSet) open(ctx context.Context, dec ports.KeyDecryptor, encrHex []byte) (*ports.Secret, error) {
+func (p *passwordSet) open(ctx context.Context, dec keyport.KeyDecryptor, encrHex []byte) (*ports.Secret, error) {
 	if p == nil || len(p.cands) == 0 {
 		return nil, ErrPasswordRequired
 	}
@@ -291,11 +292,11 @@ func (p *passwordSet) open(ctx context.Context, dec ports.KeyDecryptor, encrHex 
 			p.good = i
 			return out, nil
 		}
-		if !errors.Is(err, ports.ErrWrongPassphrase) {
+		if !errors.Is(err, keyport.ErrWrongPassphrase) {
 			return nil, err
 		}
 	}
-	return nil, ports.ErrWrongPassphrase
+	return nil, keyport.ErrWrongPassphrase
 }
 
 // plainFromDecrypted builds the cardano-cli style plain envelope of a

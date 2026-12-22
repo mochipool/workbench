@@ -1,12 +1,12 @@
 // Package porttest is the interface contract suite for envelope transports
-// (concern T1). Any pair of a ports.EnvelopeSender and a
-// ports.EnvelopeReceiver passes it or is not a transport: the file bag and
+// (concern T1). Any pair of a envelopeport.EnvelopeSender and a
+// envelopeport.EnvelopeReceiver passes it or is not a transport: the file bag and
 // tailcat do, and a second network transport would have to. The suite checks
 // delivery, the size limit, that bytes are copied, that nothing is delivered
 // twice, and cancellation. It does not assume ordering.
 //
 // "Nothing is delivered twice" is a property of a receiver whose caller
-// acknowledges what it handled. The port is at least once (ports.EnvelopeReceiver):
+// acknowledges what it handled. The port is at least once (envelopeport.EnvelopeReceiver):
 // the mailbox client lists an envelope that is not acked again by a later fetch,
 // so its pair must wrap the receiver to ack after each delivery, as Pump does for
 // an EnvelopeAcker. The wrapper is required here, not a convenience: without it
@@ -24,16 +24,16 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 )
 
 // Pair is a sender and a receiver that are connected: what the sender sends
 // to To, the receiver receives. Via is what the receiver must report.
 type Pair struct {
-	Sender   ports.EnvelopeSender
-	Receiver ports.EnvelopeReceiver
+	Sender   envelopeport.EnvelopeSender
+	Receiver envelopeport.EnvelopeReceiver
 	To       party.Fingerprint
-	Via      ports.TransportKind
+	Via      envelopeport.TransportKind
 	// Hello is the frame a connection-oriented sender writes itself as the
 	// first frame of every connection (tailcat's Hello, SPO-Xparty-INV-018):
 	// the receiver delivers it once, before the first envelope the suite
@@ -45,12 +45,12 @@ type Pair struct {
 // skipFirst drops the connection's own first frame.
 type skipFirst struct {
 	mu    sync.Mutex
-	r     ports.EnvelopeReceiver
+	r     envelopeport.EnvelopeReceiver
 	first []byte
 	done  bool
 }
 
-func (s *skipFirst) Receive(ctx context.Context) (ports.Received, error) {
+func (s *skipFirst) Receive(ctx context.Context) (envelopeport.Received, error) {
 	for {
 		got, err := s.r.Receive(ctx)
 		if err != nil {
@@ -76,7 +76,7 @@ func sample(n int, tag byte) []byte {
 	return b
 }
 
-func recv(t *testing.T, r ports.EnvelopeReceiver) ([]byte, ports.TransportKind) {
+func recv(t *testing.T, r envelopeport.EnvelopeReceiver) ([]byte, envelopeport.TransportKind) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
@@ -88,7 +88,7 @@ func recv(t *testing.T, r ports.EnvelopeReceiver) ([]byte, ports.TransportKind) 
 }
 
 // quiet asserts that nothing more is delivered.
-func quiet(t *testing.T, r ports.EnvelopeReceiver, d time.Duration) {
+func quiet(t *testing.T, r envelopeport.EnvelopeReceiver, d time.Duration) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
@@ -145,7 +145,7 @@ func Run(t *testing.T, mk0 func(t *testing.T) Pair) {
 	t.Run("SizeLimit", func(t *testing.T) {
 		p := mk(t)
 		for name, e := range map[string][]byte{"over": sample(party.MaxEnvelopeBytes+1, 1), "empty": {}, "nil": nil} {
-			if err := p.Sender.Send(context.Background(), p.To, e); !errors.Is(err, ports.ErrEnvelopeSize) {
+			if err := p.Sender.Send(context.Background(), p.To, e); !errors.Is(err, envelopeport.ErrEnvelopeSize) {
 				t.Fatalf("%s: Send = %v, want ErrEnvelopeSize", name, err)
 			}
 		}

@@ -13,8 +13,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/transferfile"
 	"github.com/mochipool/workbench/spo/internal/app/handles"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -34,16 +36,16 @@ func (s src) Source() chain.Source { return chain.Source(s) }
 
 type inspector struct{}
 
-func (inspector) InspectAddress(a chain.Address) (ports.AddressInfo, error) {
+func (inspector) InspectAddress(a chain.Address) (chainport.AddressInfo, error) {
 	switch {
 	case strings.HasPrefix(string(a), "addr_test1v"):
-		return ports.AddressInfo{Kind: ports.AddrEnterprise}, nil
+		return chainport.AddressInfo{Kind: chainport.AddrEnterprise}, nil
 	case strings.HasPrefix(string(a), "stake_test1"):
-		return ports.AddressInfo{Kind: ports.AddrReward}, nil
+		return chainport.AddressInfo{Kind: chainport.AddrReward}, nil
 	case strings.HasPrefix(string(a), "script"):
-		return ports.AddressInfo{Kind: ports.AddressKind("script")}, nil
+		return chainport.AddressInfo{Kind: chainport.AddressKind("script")}, nil
 	}
-	return ports.AddressInfo{}, errors.New("not an address")
+	return chainport.AddressInfo{}, errors.New("not an address")
 }
 
 type utxos struct {
@@ -325,7 +327,7 @@ func opcert(counter, period uint64) []byte {
 		cold[i] = byte(i + 1)
 	}
 	b = append(b, cold...)
-	return pool.MarshalEnvelope(pool.Envelope{Type: pool.TypeOpCert, CborHex: hex.EncodeToString(b)})
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: pool.TypeOpCert, CborHex: hex.EncodeToString(b)})
 }
 
 func checker(c *counters, slot uint64) CheckOpCert {

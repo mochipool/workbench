@@ -12,6 +12,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // ErrNoProvider: there is no provider to ask.
@@ -21,7 +22,7 @@ var ErrNoProvider = errors.New("no chain provider can say where a transaction is
 // order given. A cancelled context is the only error.
 //
 // spec: SPO-Xconfirm-IF-001, SPO-Xconfirm-INV-002
-func Status(ctx context.Context, watchers []ports.TxWatcher, q ports.TxStatusQuery) ([]chain.ProviderAnswer, error) {
+func Status(ctx context.Context, watchers []chainport.TxWatcher, q chainport.TxStatusQuery) ([]chain.ProviderAnswer, error) {
 	if len(watchers) == 0 {
 		return nil, ErrNoProvider
 	}
@@ -66,7 +67,7 @@ const (
 // Request is what to wait for.
 type Request struct {
 	ID      chain.TxID
-	Outputs int            // output count when known (ports.TxStatusQuery)
+	Outputs int            // output count when known (chainport.TxStatusQuery)
 	Inputs  []chain.OutRef // inputs when known and the transaction has no collateral
 	// ValidUntil is the transaction's validity upper bound (a slot), when it
 	// has one and it is known. The transaction is valid in slots before it.
@@ -92,7 +93,7 @@ type Result struct {
 
 // Waiter polls. Sleep and Now are injected so a test needs no real time.
 type Waiter struct {
-	Watchers []ports.TxWatcher
+	Watchers []chainport.TxWatcher
 	Sleep    func(ctx context.Context, d time.Duration) error
 	Clock    ports.Clock
 	// Interval is the first pause between polls and MaxInterval the longest;
@@ -262,7 +263,7 @@ func want(depth uint64) uint64 { return max(depth, 1) }
 // the wait's context and ctx the poll's, bounded by the remaining time; only a
 // cancelled parent is an error.
 func (w Waiter) poll(parent, ctx context.Context, r Request) ([]chain.ProviderAnswer, []tipRead, error) {
-	q := ports.TxStatusQuery{ID: r.ID, Outputs: r.Outputs, Inputs: r.Inputs, Depth: want(r.Depth)}
+	q := chainport.TxStatusQuery{ID: r.ID, Outputs: r.Outputs, Inputs: r.Inputs, Depth: want(r.Depth)}
 	answers := make([]chain.ProviderAnswer, 0, len(w.Watchers))
 	tips := make([]tipRead, len(w.Watchers))
 	for i, wt := range w.Watchers {

@@ -10,10 +10,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/sharedwallet"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // payVKeyType is the envelope type of a payment verification key.
@@ -35,7 +38,7 @@ var (
 //
 // spec: SPO-Xparty-PRE-302
 func ParsePaymentVKey(b []byte) (key [32]byte, envelope []byte, err error) {
-	e, err := pool.ParseEnvelope(b)
+	e, err := keyfile.ParseEnvelope(b)
 	if err != nil {
 		return key, nil, fmt.Errorf("%w: %v", ErrNotPublicPaymentKey, err)
 	}
@@ -51,7 +54,7 @@ func ParsePaymentVKey(b []byte) (key [32]byte, envelope []byte, err error) {
 }
 
 func paymentEnvelope(key [32]byte) []byte {
-	return pool.MarshalEnvelope(pool.Envelope{Type: payVKeyType, Description: "Payment Verification Key", CborHex: fmt.Sprintf("5820%x", key[:])})
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: payVKeyType, Description: "Payment Verification Key", CborHex: fmt.Sprintf("5820%x", key[:])})
 }
 
 // SharedWallets keeps the addresses that several keys spend from.
@@ -125,7 +128,7 @@ func MemberSlots(signers []sharedwallet.Member) ([]txflow.Slot, error) {
 	var slots []txflow.Slot
 	for _, m := range signers {
 		env := paymentEnvelope(m.Key)
-		id, err := ports.IdentityOfVKey(custody.RolePayment, env)
+		id, err := keyport.IdentityOfVKey(custody.RolePayment, env)
 		if err != nil {
 			return nil, err
 		}
@@ -139,10 +142,10 @@ func MemberSlots(signers []sharedwallet.Member) ([]txflow.Slot, error) {
 // are collected (Pipeline.Collect), and then more members can be asked than must sign.
 type SendShared struct {
 	Store     ports.NamedStore
-	Utxos     ports.UtxoReader
-	Params    ports.ProtocolParametersReader
-	Tip       ports.TipReader
-	Addresses ports.AddressInspector
+	Utxos     chainport.UtxoReader
+	Params    chainport.ProtocolParametersReader
+	Tip       chainport.TipReader
+	Addresses chainport.AddressInspector
 	Handles   HandleResolver
 	Pipeline  txflow.Pipeline
 	NetworkID uint8
@@ -251,8 +254,8 @@ func (uc SendShared) Run(ctx context.Context, req SharedRequest) (txflow.Result,
 		return txflow.Result{}, mapPipelineErr(err)
 	}
 	res, err := uc.Pipeline.Execute(ctx, txflow.Input{Draft: draft, Params: params, TTL: ttl, Prepared: prep, Witnesses: n,
-		Summary: ports.TxSummary{Kind: kind, Source: name, SourceAddr: src, Destination: dst.name, DestAddr: dst.addr, Amount: what},
-		Queued: ports.QueuedTx{Type: "Transaction", FromName: name, FromAddr: src, ToName: dst.name, ToAddr: dst.addr,
+		Summary: txport.TxSummary{Kind: kind, Source: name, SourceAddr: src, Destination: dst.name, DestAddr: dst.addr, Amount: what},
+		Queued: txport.QueuedTx{Type: "Transaction", FromName: name, FromAddr: src, ToName: dst.name, ToAddr: dst.addr,
 			Description: fmt.Sprintf("signed utxo-transaction from '%s' to '%s'", name, dst.name)}})
 	return res, mapPipelineErr(err)
 }

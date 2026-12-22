@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 )
 
 // rotationContentWire is the content both signatures of a rotation statement
@@ -126,20 +126,20 @@ func ParseRotation(b []byte) (party.Rotation, error) {
 	return r, nil
 }
 
-// ParseRotation implements ports.IdentityKit.
+// ParseRotation implements partyport.IdentityKit.
 func (Kit) ParseRotation(b []byte) (party.Rotation, error) { return ParseRotation(b) }
 
-// Rotate implements ports.IdentityKit: it loads the old identity, makes the
+// Rotate implements partyport.IdentityKit: it loads the old identity, makes the
 // new one (a new signing and encryption key pair, and the node key of the old one
 // unless the request has another), signs
 // the statement with both and seals one announcement to each peer with the OLD
 // identity, because that is the identity the peers have enrolled. Nothing is
 // stored here: the caller commits the new keys, the new document and the
 // announcements in one transaction, and destroys the old keys with it.
-func (k Kit) Rotate(ctx context.Context, req ports.RotateRequest) (ports.GeneratedRotation, error) {
+func (k Kit) Rotate(ctx context.Context, req partyport.RotateRequest) (partyport.GeneratedRotation, error) {
 	old, err := k.private(ctx)
 	if err != nil {
-		return ports.GeneratedRotation{}, err
+		return partyport.GeneratedRotation{}, err
 	}
 	defer old.Destroy()
 	label := req.Label
@@ -152,11 +152,11 @@ func (k Kit) Rotate(ctx context.Context, req ports.RotateRequest) (ports.Generat
 	}
 	next, err := Generate(label, node, req.Now, k.rnd())
 	if err != nil {
-		return ports.GeneratedRotation{}, err
+		return partyport.GeneratedRotation{}, err
 	}
-	fail := func(err error) (ports.GeneratedRotation, error) {
+	fail := func(err error) (partyport.GeneratedRotation, error) {
 		next.Destroy()
-		return ports.GeneratedRotation{}, err
+		return partyport.GeneratedRotation{}, err
 	}
 	doc, err := EncodeDocument(next)
 	if err != nil {
@@ -166,7 +166,7 @@ func (k Kit) Rotate(ctx context.Context, req ports.RotateRequest) (ports.Generat
 	if err != nil {
 		return fail(err)
 	}
-	g := ports.GeneratedRotation{Keys: next.Keys(), Document: doc, Identity: next.Identity(), Old: old.Fingerprint(), Statement: stmt}
+	g := partyport.GeneratedRotation{Keys: next.Keys(), Document: doc, Identity: next.Identity(), Old: old.Fingerprint(), Statement: stmt}
 	exp := req.Now.Add(AnnouncementLifetime)
 	var address string
 	var addressSig [64]byte
@@ -191,7 +191,7 @@ func (k Kit) Rotate(ctx context.Context, req ports.RotateRequest) (ports.Generat
 		if err != nil {
 			return fail(err)
 		}
-		g.Announcements = append(g.Announcements, ports.SealedAnnouncement{To: p.Fingerprint, ID: id, Envelope: env, Expires: exp})
+		g.Announcements = append(g.Announcements, partyport.SealedAnnouncement{To: p.Fingerprint, ID: id, Envelope: env, Expires: exp})
 	}
 	return g, nil
 }

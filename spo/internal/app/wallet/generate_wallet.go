@@ -9,6 +9,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // WalletKeySource says where a wallet's keys come from. It replaces the key
@@ -41,15 +43,15 @@ var ErrOptionNotUsed = errors.New("option does not apply to this key source")
 // returned.
 type GenerateWalletAccount struct {
 	Store     ports.NamedStore
-	Payment   ports.PaymentKeyGenerator // WalletKeysRandom
-	Stake     ports.StakeKeyGenerator   // WalletKeysRandom
-	Mnemonics ports.MnemonicGenerator   // WalletKeysMnemonic without given words
-	Deriver   ports.WalletDeriver       // WalletKeysMnemonic
-	Addresses ports.AddressBuilder
+	Payment   keyport.PaymentKeyGenerator // WalletKeysRandom
+	Stake     keyport.StakeKeyGenerator   // WalletKeysRandom
+	Mnemonics keyport.MnemonicGenerator   // WalletKeysMnemonic without given words
+	Deriver   keyport.WalletDeriver       // WalletKeysMnemonic
+	Addresses chainport.AddressBuilder
 	NetworkID uint8
 	// Hardware exports the keys of a hardware holder (`hw`, `hwmulti`,
 	// `hybrid`, `hybridmulti`); nil keeps the upfront refusal.
-	Hardware ports.HardwareKeyExporter
+	Hardware keyport.HardwareKeyExporter
 }
 
 // GenerateWalletRequest is the wallet to create.
@@ -161,7 +163,7 @@ func (uc GenerateWalletAccount) Run(ctx context.Context, req GenerateWalletReque
 		return res, err
 	}
 
-	var pay, stake ports.KeyPair
+	var pay, stake keyport.KeyPair
 	var words *ports.Secret // the normalised phrase, mnemonic source only
 	defer func() {
 		pay.SKey.Destroy()
@@ -222,7 +224,7 @@ func (uc GenerateWalletAccount) Run(ctx context.Context, req GenerateWalletReque
 
 	var file *ports.Secret // the phrase and a newline, as upstream's echo writes it
 	if words != nil {
-		if file, err = ports.MnemonicFile(words); err != nil {
+		if file, err = keyport.MnemonicFile(words); err != nil {
 			return res, err
 		}
 		defer file.Destroy()
@@ -280,5 +282,5 @@ func (uc GenerateWalletAccount) phrase(ctx context.Context, given *ports.Secret)
 	if given == nil {
 		return uc.Mnemonics.GenerateMnemonic(ctx)
 	}
-	return ports.NormalizeMnemonic(given)
+	return keyport.NormalizeMnemonic(given)
 }

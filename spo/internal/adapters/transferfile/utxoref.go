@@ -7,12 +7,12 @@ import (
 	"sort"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
-var _ ports.UtxoResolver = (*File)(nil)
+var _ chainport.UtxoResolver = (*File)(nil)
 
-// ResolveUtxos implements ports.UtxoResolver for the offline snapshot: a
+// ResolveUtxos implements chainport.UtxoResolver for the offline snapshot: a
 // reference is resolved among the UTxOs the snapshot holds for the addresses it
 // lists. The snapshot is a copy taken on the online machine; it can say that an
 // output was unspent when the snapshot was taken, never that one does not

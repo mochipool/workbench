@@ -16,7 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/sqlitestore"
 	"github.com/mochipool/workbench/spo/internal/domain/layout"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 )
 
 // ADR 0012 stage 3, work packages 4 and 5, through the real command tree: `store
@@ -43,7 +43,7 @@ func tempLeftovers(t *testing.T) int {
 	return len(m)
 }
 
-func snapshotOf(t *testing.T, dir string) ports.Snapshot {
+func snapshotOf(t *testing.T, dir string) layoutport.Snapshot {
 	t.Helper()
 	p := pass(testPass)
 	defer p.Destroy()

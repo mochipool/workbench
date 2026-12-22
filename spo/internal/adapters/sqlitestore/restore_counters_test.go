@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/unlock"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 )
 
 // cstate is the counters of one pool: the opcert issue counter (the number the
@@ -717,7 +718,7 @@ func TestADestinationFactorThatFailsIsReturnedAsItIs(t *testing.T) {
 	b := &budgetSource{FactorSource: f, left: verifyAsserts}
 	in := FactorInputs{Source: b, Device: "devA", PIN: pinOf(pinA)}
 	err = RestoreWithFactors(bk, path, in, RestoreOptions{Overwrite: true, AllowOlder: true, AcceptLowerCounters: true})
-	if !errors.Is(err, ports.ErrFactorTimeout) {
+	if !errors.Is(err, factorport.ErrFactorTimeout) {
 		t.Fatalf("the destination's factor failure was not returned as it is: %v", err)
 	}
 	if got, _ := readC(t, func() *Store { r, _ := openHW(path, f, "devA", pinA); t.Cleanup(func() { r.Close() }); return r }(), "poolA"); got.issue != 6 {
@@ -728,13 +729,13 @@ func TestADestinationFactorThatFailsIsReturnedAsItIs(t *testing.T) {
 // budgetSource lets the first `left` assertions through, then answers that the
 // authenticator was not touched in time.
 type budgetSource struct {
-	ports.FactorSource
+	factorport.FactorSource
 	left int
 }
 
-func (b *budgetSource) Assert(ctx context.Context, req ports.AssertRequest) (ports.Assertion, error) {
+func (b *budgetSource) Assert(ctx context.Context, req factorport.AssertRequest) (factorport.Assertion, error) {
 	if b.left <= 0 {
-		return ports.Assertion{}, ports.ErrFactorTimeout
+		return factorport.Assertion{}, factorport.ErrFactorTimeout
 	}
 	b.left--
 	return b.FactorSource.Assert(ctx, req)

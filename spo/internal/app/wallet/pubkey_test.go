@@ -10,7 +10,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -37,7 +37,7 @@ func TestPublicKeysCrossAlone(t *testing.T) {
 	pub, _, _ := ed25519.GenerateKey(nil)
 	other, _, _ := ed25519.GenerateKey(nil)
 	for role, k := range pubKinds {
-		file := pool.MarshalEnvelope(pool.Envelope{Type: k.typ, Description: "PAY EVE \x1b[2J", CborHex: "5820" + hex.EncodeToString(pub)})
+		file := keyfile.MarshalEnvelope(keyfile.Envelope{Type: k.typ, Description: "PAY EVE \x1b[2J", CborHex: "5820" + hex.EncodeToString(pub)})
 		st := &pubStore{memReader{}}
 		uc := PublicKeys{Store: st, Addresses: native.Ledger{}, Builder: native.Ledger{}}
 		in := PublicKeyImport{Role: role, Name: "x" + role.SlotSuffix(), File: file}
@@ -53,16 +53,16 @@ func TestPublicKeysCrossAlone(t *testing.T) {
 			t.Errorf("%s: exported %+v %v", role, back, err)
 		}
 		n := len(st.m)
-		in.File = pool.MarshalEnvelope(pool.Envelope{Type: k.typ, CborHex: "5820" + hex.EncodeToString(other)})
+		in.File = keyfile.MarshalEnvelope(keyfile.Envelope{Type: k.typ, CborHex: "5820" + hex.EncodeToString(other)})
 		if _, err := uc.Import(ctx, in); !errors.Is(err, ErrKeyNameTaken) || len(st.m) != n {
 			t.Errorf("%s: a second key under the name: %v", role, err)
 		}
 		in.Name = "y"
-		in.File = pool.MarshalEnvelope(pool.Envelope{Type: strings.Replace(k.typ, "Verification", "Signing", 1), CborHex: "5820" + hex.EncodeToString(other)})
+		in.File = keyfile.MarshalEnvelope(keyfile.Envelope{Type: strings.Replace(k.typ, "Verification", "Signing", 1), CborHex: "5820" + hex.EncodeToString(other)})
 		if _, err := uc.Import(ctx, in); !errors.Is(err, ErrSecretKeyFile) {
 			t.Errorf("%s: a signing key: %v", role, err)
 		}
-		in.File = pool.MarshalEnvelope(pool.Envelope{Type: "KesVerificationKey_ed25519_kes_2^6", CborHex: "5820" + hex.EncodeToString(other)})
+		in.File = keyfile.MarshalEnvelope(keyfile.Envelope{Type: "KesVerificationKey_ed25519_kes_2^6", CborHex: "5820" + hex.EncodeToString(other)})
 		if _, err := uc.Import(ctx, in); !errors.Is(err, ErrNotThisPublicKey) || len(st.m) != n {
 			t.Errorf("%s: a KES key: %v", role, err)
 		}
@@ -72,7 +72,7 @@ func TestPublicKeysCrossAlone(t *testing.T) {
 	}
 
 	// A time limit is part of the policy id, and the id is what the ledger computes.
-	file := pool.MarshalEnvelope(pool.Envelope{Type: payVKeyType, CborHex: "5820" + hex.EncodeToString(pub)})
+	file := keyfile.MarshalEnvelope(keyfile.Envelope{Type: payVKeyType, CborHex: "5820" + hex.EncodeToString(pub)})
 	seen := map[string]bool{}
 	until := uint64(5000)
 	for _, u := range []*uint64{nil, &until} {

@@ -15,12 +15,15 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // ---- fakes -----------------------------------------------------------------
@@ -98,14 +101,14 @@ func (s *memStore) Update(_ context.Context, fn func(ports.NamedWriter) error) e
 }
 
 // fakeInspector: "addr_test_pay" is a payment address.
-type fakeInspector struct{ payHash txbuild.KeyHash }
+type fakeInspector struct{ payHash chain.KeyHash }
 
-func (f fakeInspector) InspectAddress(a chain.Address) (ports.AddressInfo, error) {
+func (f fakeInspector) InspectAddress(a chain.Address) (chainport.AddressInfo, error) {
 	if strings.HasPrefix(string(a), "addr_test_") {
 		h := f.payHash
-		return ports.AddressInfo{Kind: ports.AddrEnterprise, NetworkID: ports.NetworkTestnet, PaymentKeyHash: &h}, nil
+		return chainport.AddressInfo{Kind: chainport.AddrEnterprise, NetworkID: chainport.NetworkTestnet, PaymentKeyHash: &h}, nil
 	}
-	return ports.AddressInfo{}, errors.New("not an address")
+	return chainport.AddressInfo{}, errors.New("not an address")
 }
 
 type fakeLedger struct {
@@ -179,7 +182,7 @@ func (s *fakeSigner) Witness(_ context.Context, key custody.KeyRef, body txbuild
 
 // fakeDir serves the fake signer for the keys whose signing key the store
 // holds. Profile of the fake: everything is witnessed.
-func fakeDir(st ports.NamedStore, s *fakeSigner) ports.SignerDirectory {
+func fakeDir(st ports.NamedStore, s *fakeSigner) keyport.SignerDirectory {
 	return porttest.VaultOnly(st, fullSigner{s})
 }
 
@@ -250,10 +253,10 @@ func (f *fakeCommittee) CommitteeMemberByHot(context.Context, governance.Credent
 type fakeConfirmer struct {
 	l   *log
 	yes bool
-	got ports.TxSummary
+	got txport.TxSummary
 }
 
-func (c *fakeConfirmer) Confirm(_ context.Context, s ports.TxSummary) (bool, error) {
+func (c *fakeConfirmer) Confirm(_ context.Context, s txport.TxSummary) (bool, error) {
 	c.l.add("confirm")
 	c.got = s
 	return c.yes, nil
@@ -261,10 +264,10 @@ func (c *fakeConfirmer) Confirm(_ context.Context, s ports.TxSummary) (bool, err
 
 type fakeQueue struct {
 	l   *log
-	got []ports.QueuedTx
+	got []txport.QueuedTx
 }
 
-func (q *fakeQueue) Enqueue(_ context.Context, tx ports.QueuedTx) error {
+func (q *fakeQueue) Enqueue(_ context.Context, tx txport.QueuedTx) error {
 	q.l.add("enqueue")
 	q.got = append(q.got, tx)
 	return nil
@@ -305,7 +308,7 @@ type rig struct {
 }
 
 func vkeyEnvelope(pub ed25519.PublicKey) []byte {
-	return pool.MarshalEnvelope(pool.Envelope{Type: "DRepVerificationKey_ed25519", Description: "k", CborHex: "5820" + fmt.Sprintf("%x", []byte(pub))})
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: "DRepVerificationKey_ed25519", Description: "k", CborHex: "5820" + fmt.Sprintf("%x", []byte(pub))})
 }
 
 func newRig(t *testing.T) *rig {
@@ -347,7 +350,7 @@ func newRig(t *testing.T) *rig {
 	r.signer = &fakeSigner{l: l, keys: keys}
 	r.conf = &fakeConfirmer{l: l, yes: true}
 	r.queue = &fakeQueue{l: l}
-	r.base = Base{Store: r.store, Addresses: r.insp, Params: r.chain, Tip: r.chain, Utxos: r.chain, NetworkID: ports.NetworkTestnet,
+	r.base = Base{Store: r.store, Addresses: r.insp, Params: r.chain, Tip: r.chain, Utxos: r.chain, NetworkID: chainport.NetworkTestnet,
 		Pipeline: txflow.Pipeline{Signers: fakeDir(r.store, r.signer), Min: r.ledger, Fees: r.ledger, Bodies: r.ledger, Assembler: r.ledger,
 			Confirmer: r.conf, Queue: r.queue}}
 	return r

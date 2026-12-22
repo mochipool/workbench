@@ -20,12 +20,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/grpcwire"
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat"
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
+	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
-	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -170,23 +171,23 @@ func newNetWorldWide(t *testing.T, wide bool) *netWorld {
 	return nw
 }
 
-func (n *netWorld) coordReceive(t *testing.T) ports.Received {
+func (n *netWorld) coordReceive(t *testing.T) envelopeport.Received {
 	t.Helper()
 	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	got, err := n.server.Receive(rctx)
-	if err != nil || got.Via() != ports.ViaNetwork {
+	if err != nil || got.Via() != envelopeport.ViaNetwork {
 		t.Fatalf("coordinator Receive = %v, %v", got.Via(), err)
 	}
 	return got
 }
 
-func (n *netWorld) bobReceive(t *testing.T) ports.Received {
+func (n *netWorld) bobReceive(t *testing.T) envelopeport.Received {
 	t.Helper()
 	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	got, err := n.client.Receive(rctx)
-	if err != nil || got.Via() != ports.ViaNetwork {
+	if err != nil || got.Via() != envelopeport.ViaNetwork {
 		t.Fatalf("bob Receive = %v, %v", got.Via(), err)
 	}
 	return got
@@ -393,7 +394,7 @@ func TestTailcatLostResponseIsRecoveredByTheResentRequest(t *testing.T) {
 	w.reviewAndApprove(n.bob)
 	// The write is lost.
 	drop := &lossy{}
-	if sent, err := w.B.Outbox().Flush(ctx, ports.NetworkTransport(drop)); err != nil || sent != 1 {
+	if sent, err := w.B.Outbox().Flush(ctx, envelopeport.NetworkTransport(drop)); err != nil || sent != 1 {
 		t.Fatalf("flush = %d, %v", sent, err)
 	}
 	if items, _ := w.B.Outbox().Pending(ctx); len(items) != 0 {
@@ -450,7 +451,7 @@ func TestTailcatColdKeyRequestIsRefusedByBothEnds(t *testing.T) {
 	}
 	body := partyrig.Body(t, 1000+500, cert.Attachment(0))
 	ref, err := coord.Open(ctx, multisig.OpenRequest{Name: "retire-other", Body: body, TTL: 1500, Slots: []pool.Slot{{Name: "otherpool.node", Role: custody.RolePoolCold,
-		KeyHash: txbuild.KeyHash(w.otherID), PartyFingerprint: w.C.FingerprintOf("bobparty")}}})
+		KeyHash: chain.KeyHash(w.otherID), PartyFingerprint: w.C.FingerprintOf("bobparty")}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -494,7 +495,7 @@ func TestTailcatColdKeyRequestIsRefusedByBothEnds(t *testing.T) {
 	// The same request by file is not refused for the transport (ADR 0005).
 	forged.Collection = party.CollectionID{8}
 	env2 := partyrig.Seal(t, w.C, w.B, forged, 5*time.Minute)
-	if h, err := n.bob.Handle(ctx, ports.FileReceived(env2)); err != nil || h.Refused || h.Effect != "stored" {
+	if h, err := n.bob.Handle(ctx, envelopeport.FileReceived(env2)); err != nil || h.Refused || h.Effect != "stored" {
 		t.Fatalf("by file = %+v, %v", h, err)
 	}
 }
@@ -663,7 +664,7 @@ func TestTailcatFirstFrameIsBoundToTheTunnelPeer(t *testing.T) {
 	if peers := n.server.Peers(); len(peers) != 0 {
 		t.Fatalf("carol took over a route: %v", peers)
 	}
-	if err := n.server.Send(ctx, w.B.Identity.Fingerprint, []byte("for bob")); !errors.Is(err, ports.ErrNoRoute) {
+	if err := n.server.Send(ctx, w.B.Identity.Fingerprint, []byte("for bob")); !errors.Is(err, envelopeport.ErrNoRoute) {
 		t.Fatalf("bob's route: %v", err)
 	}
 	for _, e := range w.C.Events() {
@@ -781,7 +782,7 @@ func TestTailcatFirstFrameWithALongHelloLeavesNoRoute(t *testing.T) {
 	if peers := n.server.Peers(); len(peers) != 0 {
 		t.Fatalf("a refused Hello got a route: %v", peers)
 	}
-	if err := n.server.Send(ctx, w.B.Identity.Fingerprint, []byte("for bob")); !errors.Is(err, ports.ErrNoRoute) {
+	if err := n.server.Send(ctx, w.B.Identity.Fingerprint, []byte("for bob")); !errors.Is(err, envelopeport.ErrNoRoute) {
 		t.Fatalf("bob's route: %v", err)
 	}
 }
