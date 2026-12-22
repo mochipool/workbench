@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 )
 
 // ErrBadOpCert means a file is not an operational certificate envelope.
@@ -34,7 +35,7 @@ func (o OpCert) PoolID() (chain.PoolID, error) { return chain.PoolIDOf(o.ColdVKe
 // spec: SPO-04e-MODE-003, SPO-04e-MODE-004
 func ParseOpCert(file []byte) (OpCert, error) {
 	var oc OpCert
-	e, err := ParseEnvelope(file)
+	e, err := keyfile.ParseEnvelope(file)
 	if err != nil || e.Type != TypeOpCert {
 		return oc, ErrBadOpCert
 	}

@@ -20,6 +20,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -113,10 +116,10 @@ func newOgFixture(t *testing.T, mode string) *ogFixture {
 		OpenUpstream: plainstore.Upstream,
 		Wire: func(_ ports.Store, o WireOptions) (*Env, error) {
 			led := native.Ledger{}
-			env := &Env{Mode: o.Mode, NetworkID: ports.NetworkTestnet, Clock: cliClock{}, AddressInspector: led, TxIDs: led,
+			env := &Env{Mode: o.Mode, NetworkID: chainport.NetworkTestnet, Clock: cliClock{}, AddressInspector: led, TxIDs: led,
 				TxViewer: native.TxViewer{}, Genesis: cliGenesis{}, Tip: cliTip{}, MetadataHasher: led,
 				Bundle: &transferfile.File{Path: o.TransferFile},
-				Sinks:  func(dir string) (ports.FileSink, error) { return transferfile.DirSink{Dir: dir}, nil }}
+				Sinks:  func(dir string) (transferport.FileSink, error) { return transferfile.DirSink{Dir: dir}, nil }}
 			switch o.Mode {
 			case ModeLight:
 				env.Params, env.Sync = ogParams{"fake params"}, ogSync{"fake koios"}
@@ -175,7 +178,7 @@ func (f *ogFixture) queue() {
 	f.t.Helper()
 	b, _ := hex.DecodeString("84a40081825820aa00")
 	file := &transferfile.File{Path: f.tf(), OfflineCLI: "spo test"}
-	if err := file.Enqueue(context.Background(), ports.QueuedTx{Type: transfer.TypeTransaction, FromName: "w", FromAddr: ogPay,
+	if err := file.Enqueue(context.Background(), txport.QueuedTx{Type: transfer.TypeTransaction, FromName: "w", FromAddr: ogPay,
 		ToName: "d", ToAddr: ogDest, Description: "queued", Tx: txbuild.SignedTx{CBOR: b}}); err != nil {
 		f.t.Fatal(err)
 	}
@@ -524,7 +527,7 @@ func ogOpCert(counter, period byte) []byte {
 		cold[i] = byte(i + 1)
 	}
 	b = append(b, cold...)
-	return pool.MarshalEnvelope(pool.Envelope{Type: pool.TypeOpCert, CborHex: hex.EncodeToString(b)})
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: pool.TypeOpCert, CborHex: hex.EncodeToString(b)})
 }
 
 // Upstream exits 0 after a FALSE verdict; here only OK is success.

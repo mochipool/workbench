@@ -1,0 +1,211 @@
+package governanceport
+
+import (
+	"context"
+
+	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/governance"
+	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+)
+
+// VoteFileKind is the kind of the vote file of a voter role.
+func VoteFileKind(r governance.Role) ports.Kind {
+	switch r {
+	case governance.RoleDRep:
+		return ports.VoteDRepFile
+	case governance.RoleCommitteeHot:
+		return ports.VoteCCHotFile
+	}
+	return ports.VotePoolFile
+}
+
+// ---- key generation -------------------------------------------------------------
+
+// DRepKeyGenerator makes random DRep key pairs (cardano-cli
+// `governance drep key-gen`).
+type DRepKeyGenerator interface {
+	GenerateDRep(ctx context.Context) (keyport.KeyPair, error)
+}
+
+// CommitteeColdKeyGenerator and CommitteeHotKeyGenerator make the key pairs of
+// a committee member (`governance committee key-gen-cold`, `key-gen-hot`).
+type CommitteeColdKeyGenerator interface {
+	GenerateCommitteeCold(ctx context.Context) (keyport.KeyPair, error)
+}
+
+// CommitteeHotKeyGenerator makes committee hot key pairs.
+type CommitteeHotKeyGenerator interface {
+	GenerateCommitteeHot(ctx context.Context) (keyport.KeyPair, error)
+}
+
+// GovernanceDeriver derives the governance keys of a mnemonic along the
+// CIP-1852 paths 1852H/1815H/<account>H/<role>/<index> with role 3 (DRep),
+// 4 (committee cold) and 5 (committee hot) (SPO-21a-INV-002, SPO-23a-INV-002,
+// SPO-23b-INV-002). The signing keys are extended (BIP32) keys, the
+// verification keys the plain ones. The mnemonic is the normalised phrase
+// (see WalletDeriver); a bad phrase gives ErrInvalidMnemonic.
+type GovernanceDeriver interface {
+	DeriveDRep(ctx context.Context, mnemonic *ports.Secret, account, index uint32) (keyport.KeyPair, error)
+	DeriveCommitteeCold(ctx context.Context, mnemonic *ports.Secret, account, index uint32) (keyport.KeyPair, error)
+	DeriveCommitteeHot(ctx context.Context, mnemonic *ports.Secret, account, index uint32) (keyport.KeyPair, error)
+}
+
+// ---- vote and action files ---------------------------------------------------------
+
+// VoteFile is a vote as a file: the decoded vote, the voting-procedure CBOR
+// that a transaction body carries, and the text envelope as stored, with the
+// description (the action title upstream injects, SPO-24a-OUT-001).
+type VoteFile struct {
+	Vote governance.Vote
+	CBOR []byte
+	// Envelope is the file 24a stores: description injected, jq's two-space
+	// indent. CLIEnvelope is the file cardano-cli itself writes (empty
+	// description, four-space indent): the bytes the oracle compares.
+	Envelope    []byte
+	CLIEnvelope []byte
+	Description string
+}
+
+// VoteFileBuilder makes and reads vote files exactly as `cardano-cli governance
+// vote create` writes them, plus the injected description. A file that holds
+// more than one vote, or an unknown voter type, is an error: upstream examines
+// only the first entry (SPO-24b-IF-005).
+type VoteFileBuilder interface {
+	BuildVoteFile(v governance.Vote, description string) (VoteFile, error)
+	DecodeVoteFile(envelope []byte) (VoteFile, error)
+}
+
+// ActionFile is a governance action as a file: the proposal CBOR a body carries
+// and the envelope as stored.
+type ActionFile struct {
+	Action   governance.Action
+	CBOR     []byte
+	Envelope []byte
+}
+
+// ActionFileBuilder makes and reads `.action` files as `cardano-cli governance
+// action create-*` writes them. An action that needs the guardrails script
+// (treasury withdrawal and parameter change under a constitution that has one)
+// still gets its file, with the script hash: the script is a witness of the
+// transaction that proposes it.
+type ActionFileBuilder interface {
+	BuildActionFile(a governance.Action) (ActionFile, error)
+	DecodeActionFile(envelope []byte) (ActionFile, error)
+}
+
+// ---- chain readers -------------------------------------------------------------------
+
+// CommitteeStateReader reads a committee member's state by its cold or hot
+// hash. None means the hash is no member's: Unknown means the provider did not
+// say. A false answer is harmful for a resignation (ADR 0006).
+type CommitteeStateReader interface {
+	chainport.ChainSource
+	// CommitteeMember finds the member whose cold credential is cold.
+	CommitteeMember(ctx context.Context, cold governance.Credential) (chain.Reading[governance.CommitteeMember], error)
+	// CommitteeMemberByHot finds the member whose authorised hot credential is hot.
+	CommitteeMemberByHot(ctx context.Context, hot governance.Credential) (chain.Reading[governance.CommitteeMember], error)
+}
+
+// GovActionReader reads the open governance actions (`query gov-state`
+// proposals): their type, anchor, expiry, deposit return and the votes cast.
+type GovActionReader interface {
+	chainport.ChainSource
+	// GovActions lists the open proposals. An action id filters; a nil id lists all.
+	GovActions(ctx context.Context, id *governance.ActionID) (chain.Reading[[]governance.ActionState], error)
+}
+
+// ConstitutionReader reads the constitution of the chain: its anchor and the
+// guardrails script hash (None when there is none).
+type ConstitutionReader interface {
+	chainport.ChainSource
+	Constitution(ctx context.Context) (chain.Reading[governance.Constitution], error)
+}
+
+// LastEnactedReader reads the id of the last enacted action of each purpose
+// (`prevActionIDs`). None for a purpose means the chain has no previous
+// action of it; Unknown means the provider did not say.
+type LastEnactedReader interface {
+	chainport.ChainSource
+	LastEnacted(ctx context.Context, p governance.Purpose) (chain.Reading[governance.ActionID], error)
+}
+
+// StakeDistributionReader reads what the tally of 24c needs: the stake of the
+// active DReps, the always-no-confidence power, the pool stake with the
+// default DRep of each pool's reward account, and the committee.
+type StakeDistributionReader interface {
+	chainport.ChainSource
+	DRepDistribution(ctx context.Context) (chain.Reading[governance.DRepDistribution], error)
+	PoolDistribution(ctx context.Context) (chain.Reading[[]governance.PoolStake], error)
+	CommitteeComposition(ctx context.Context) (chain.Reading[governance.CommitteeComposition], error)
+}
+
+// VotingSummaryReader reads the voting tally a provider computed for one
+// proposal: the DRep, pool and committee yes percentages and the vote powers
+// behind them, as Koios's proposal voting summary states them. Light mode has
+// no node to derive a tally from, so it reads this (SPO-24c-MODE-005); a
+// provider that implements StakeDistributionReader needs no summary.
+type VotingSummaryReader interface {
+	chainport.ChainSource
+	// VotingSummary reads the summary of one proposal. A summary that is
+	// missing, empty or not interpretable is Unknown, never a zero tally.
+	VotingSummary(ctx context.Context, id governance.ActionID) (chain.Reading[governance.VotingSummary], error)
+	// CommitteeThreshold reads the fraction the committee must reach. Unknown
+	// when the provider does not state it, including in the no-confidence state
+	// (an absent number is not a positive statement of no confidence).
+	CommitteeThreshold(ctx context.Context) (chain.Reading[chain.Rational], error)
+}
+
+// EpochReader gives the current epoch of the work mode (SPO-Cchain-OUT-001).
+type EpochReader interface {
+	chainport.ChainSource
+	Epoch(ctx context.Context) (uint64, error)
+}
+
+// ---- anchor documents ----------------------------------------------------------------
+
+// AnchorStatus is what the check of an anchor document says.
+type AnchorStatus int
+
+// Statuses. The zero value is "not verified".
+const (
+	// AnchorNotVerified: a signature does not verify, a part of the body is not
+	// signed, or the document could not be read. Nothing in it is anyone's word.
+	AnchorNotVerified AnchorStatus = iota
+	// AnchorUnsigned: the document names no author.
+	AnchorUnsigned
+	// AnchorVerified: every author's signature verifies and covers the whole body.
+	AnchorVerified
+)
+
+// AnchorVerdict is what the check of a document says. It is a projection for
+// the operator: no tally depends on it. Every text in it is from the document,
+// which anybody can have written.
+type AnchorVerdict struct {
+	Status AnchorStatus
+	Reason string // why it is not verified; empty when it is
+	// Authors are the entries of the document, in its order.
+	Authors []AnchorAuthor
+	// NotCovered are the parts of the body that no signature covers.
+	NotCovered []string
+	Title      string // body.title, set only when the document verified
+}
+
+// AnchorAuthor is one author entry of a document.
+type AnchorAuthor struct {
+	// Name is what the document says. No signature covers it.
+	Name      string
+	Key       string // the Ed25519 public key in hex; empty when there is none
+	Algorithm string
+	Valid     bool
+	Reason    string // why the signature does not verify
+}
+
+// AnchorVerifier checks the author signatures of a CIP-100 document and of the
+// CIPs that extend it. It contacts nothing. A use case takes it as an optional
+// dependency and refuses without one unless the operator acknowledges the
+// unverified anchor (AnchorUnverifiedAcknowledged).
+type AnchorVerifier interface {
+	VerifyAnchor(doc []byte) AnchorVerdict
+}

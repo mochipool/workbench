@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport/peerporttest"
 )
@@ -40,7 +40,7 @@ func TestCutRestartAndOneSidedEnrolment(t *testing.T) {
 	if err := <-res; !errors.Is(err, peerport.ErrNotAcknowledged) {
 		t.Fatal(err)
 	}
-	if err := la.Send(context.Background(), b, []byte("x")); !errors.Is(err, ports.ErrNoRoute) {
+	if err := la.Send(context.Background(), b, []byte("x")); !errors.Is(err, envelopeport.ErrNoRoute) {
 		t.Fatal(err)
 	}
 	h.Cut(a, b, false)

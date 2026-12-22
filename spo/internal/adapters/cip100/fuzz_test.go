@@ -1,11 +1,11 @@
 package cip100
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
+
 	"strings"
 	"testing"
 	"unicode/utf8"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 func seeds(f *testing.F) {
@@ -24,7 +24,7 @@ func FuzzVerifyAnchor(f *testing.F) {
 	seeds(f)
 	f.Fuzz(func(t *testing.T, doc []byte) {
 		v := Verifier{}.VerifyAnchor(doc)
-		if v.Status != ports.AnchorVerified {
+		if v.Status != governanceport.AnchorVerified {
 			if v.Reason == "" || v.Title != "" {
 				t.Fatalf("not verified, without a reason or with a title: %+v", v)
 			}

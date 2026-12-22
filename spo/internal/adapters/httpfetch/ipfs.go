@@ -1,12 +1,12 @@
 package httpfetch
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+
 	"context"
 	"errors"
 	"fmt"
 	"strings"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 // ErrNoGateway: an ipfs:// document was asked for and the operator has no gateway.
@@ -18,12 +18,12 @@ var ErrNoGateway = errors.New("documents at ipfs:// are not fetched: [ipfs] gate
 //
 // spec: SPO-21b-EXT-002, SPO-21c-EXT-003, SPO-24a-EXT-001, SPO-25a-EXT-001, SPO-Xhosts-IF-001
 type IPFS struct {
-	Inner ports.MetadataFetcher
+	Inner chainport.MetadataFetcher
 	// Gateway is the root the path is appended to; empty refuses ipfs:// URLs.
 	Gateway string
 }
 
-var _ ports.MetadataFetcher = IPFS{}
+var _ chainport.MetadataFetcher = IPFS{}
 
 // Fetch downloads the document.
 func (f IPFS) Fetch(ctx context.Context, raw string) ([]byte, error) {

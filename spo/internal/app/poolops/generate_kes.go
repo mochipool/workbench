@@ -8,6 +8,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // ErrKesKeyExists means key files for the next KES number are already stored.
@@ -17,7 +18,7 @@ var ErrKesKeyExists = errors.New("a KES key with the next number already exists"
 // certificate (upstream 04c_genKESKeys).
 type GenerateKesKey struct {
 	Store  ports.NamedStore
-	KeyGen ports.KesKeyGenerator
+	KeyGen keyport.KesKeyGenerator
 }
 
 // KesKeyGenerated is the result: the new key's number and its verification

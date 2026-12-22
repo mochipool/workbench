@@ -8,6 +8,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
 
@@ -18,7 +19,7 @@ import (
 // carries.
 func Key(t testing.TB, st ports.NamedStore, role custody.Role, name string) custody.KeyRef {
 	t.Helper()
-	kinds, ok := ports.KeyKindsOf(role)
+	kinds, ok := keyport.KeyKindsOf(role)
 	if !ok {
 		t.Fatalf("a %s key has no stored form", role)
 	}
@@ -28,7 +29,7 @@ func Key(t testing.TB, st ports.NamedStore, role custody.Role, name string) cust
 		if err != nil {
 			return err
 		}
-		id, err := ports.IdentityOfVKey(role, raw)
+		id, err := keyport.IdentityOfVKey(role, raw)
 		ref = custody.KeyRef{Role: role, Identity: id}
 		return err
 	})
@@ -42,24 +43,24 @@ func Key(t testing.TB, st ports.NamedStore, role custody.Role, name string) cust
 // signing key is stored in the store, as a build with no device does: a key
 // that only has a hardware signing file has no signer. The store is the
 // anchor-level store: its keys are found by identity through the labels.
-func VaultOnly(named ports.NamedStore, s ports.Signer) ports.SignerDirectory {
-	var idx ports.KeyIndex
+func VaultOnly(named ports.NamedStore, s keyport.Signer) keyport.SignerDirectory {
+	var idx keyport.KeyIndex
 	if st, ok := labels.AnchorOf(named); ok {
 		idx = labels.NewIndex(st)
 	} else {
 		idx = namedIndex{named}
 	}
-	return ports.SignerFunc(func(k custody.KeyRef) (ports.Signer, error) {
+	return keyport.SignerFunc(func(k custody.KeyRef) (keyport.Signer, error) {
 		homes, err := idx.Homes(context.Background(), k.Identity)
 		if err != nil {
 			return nil, err
 		}
 		// the hardware file wins when both exist (SPO-Pfiles-INV-002), and no
 		// device is connected here
-		if _, ok := ports.HardwareHome(homes, k.Role); ok {
+		if _, ok := keyport.HardwareHome(homes, k.Role); ok {
 			return nil, errNoSigner
 		}
-		if _, ok := ports.SecretHome(homes, k.Role); ok {
+		if _, ok := keyport.SecretHome(homes, k.Role); ok {
 			return s, nil
 		}
 		return nil, errNoSigner
@@ -72,7 +73,7 @@ func VaultOnly(named ports.NamedStore, s ports.Signer) ports.SignerDirectory {
 // which is all a test directory needs; its homes carry no anchor.
 type namedIndex struct{ st ports.NamedStore }
 
-func (x namedIndex) Homes(ctx context.Context, id identity.Ref) ([]ports.KeyHome, error) {
+func (x namedIndex) Homes(ctx context.Context, id identity.Ref) ([]keyport.KeyHome, error) {
 	lister, ok := x.st.(ports.SourceLister)
 	if !ok {
 		return nil, errors.New("porttest: the store lists nothing, so its keys cannot be found by identity")
@@ -83,11 +84,11 @@ func (x namedIndex) Homes(ctx context.Context, id identity.Ref) ([]ports.KeyHome
 	}
 	byV := map[ports.Kind]custody.Role{}
 	for _, role := range custody.Roles() {
-		if k, ok := ports.KeyKindsOf(role); ok {
+		if k, ok := keyport.KeyKindsOf(role); ok {
 			byV[k.VKey] = role
 		}
 	}
-	var out []ports.KeyHome
+	var out []keyport.KeyHome
 	err = x.st.View(ctx, func(r ports.NamedReader) error {
 		for _, e := range listing.Entries {
 			role, ok := byV[e.Ref.Kind]
@@ -98,12 +99,12 @@ func (x namedIndex) Homes(ctx context.Context, id identity.Ref) ([]ports.KeyHome
 			if err != nil {
 				continue
 			}
-			got, err := ports.IdentityOfVKey(role, raw)
+			got, err := keyport.IdentityOfVKey(role, raw)
 			if err != nil || got != id {
 				continue
 			}
-			kk, _ := ports.KeyKindsOf(role)
-			h := ports.KeyHome{Role: role, Identity: id}
+			kk, _ := keyport.KeyKindsOf(role)
+			h := keyport.KeyHome{Role: role, Identity: id}
 			h.HasSecret, _ = r.Exists(ports.NamedRef{Name: e.Ref.Name, Kind: kk.SKey})
 			if kk.Hws != "" {
 				h.HasHardware, _ = r.Exists(ports.NamedRef{Name: e.Ref.Name, Kind: kk.Hws})
@@ -129,4 +130,4 @@ func (x namedIndex) RoleHistory(ctx context.Context, id identity.Ref) (custody.R
 	return h, err == nil, err
 }
 
-var errNoSigner = ports.ErrNoHardwareSigner
+var errNoSigner = keyport.ErrNoHardwareSigner

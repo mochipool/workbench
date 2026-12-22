@@ -22,7 +22,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 )
 
 // The golden record of every Cardano byte string this adapter and the domain
@@ -93,12 +94,12 @@ func gh32(seed byte) (h [32]byte) {
 
 func goldenAddr(t *testing.T, network uint8, pay byte, stk *byte) chain.Address {
 	t.Helper()
-	var s *txbuild.KeyHash
+	var s *chain.KeyHash
 	if stk != nil {
-		k := txbuild.KeyHash(gh(*stk))
+		k := chain.KeyHash(gh(*stk))
 		s = &k
 	}
-	a, err := Ledger{}.BuildAddress(network, txbuild.KeyHash(gh(pay)), s)
+	a, err := Ledger{}.BuildAddress(network, chain.KeyHash(gh(pay)), s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +164,7 @@ func goldenAddresses(t *testing.T, g *golden) {
 	for _, net := range []uint8{0, 1} {
 		g.text(fmt.Sprintf("address/enterprise/%d", net), string(goldenAddr(t, net, 1, nil)), nil)
 		g.text(fmt.Sprintf("address/base/%d", net), string(goldenAddr(t, net, 1, &s)), nil)
-		a, err := Ledger{}.BuildStakeAddress(net, txbuild.KeyHash(gh(s)))
+		a, err := Ledger{}.BuildStakeAddress(net, chain.KeyHash(gh(s)))
 		g.text(fmt.Sprintf("address/stake/%d", net), string(a), err)
 	}
 	h := gh(9)
@@ -192,7 +193,7 @@ func goldenKeys(t *testing.T, g *golden) {
 	ctx := context.Background()
 	m := secret.Take([]byte(testPhrase))
 	defer m.Destroy()
-	pair := func(name string, p ports.KeyPair, err error) {
+	pair := func(name string, p keyport.KeyPair, err error) {
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			return
@@ -233,7 +234,7 @@ func goldenOpCerts(t *testing.T, g *golden) {
 	s := VaultSigner{Vault: vaultWith(t, skey).Anchor()}
 	kes := gh32(5)
 	for _, n := range goldenInts {
-		out, err := s.IssueOpCert(context.Background(), coldKey(t), ports.OpCertRequest{KesVKey: kes[:], Counter: n, KesPeriod: n / 2})
+		out, err := s.IssueOpCert(context.Background(), coldKey(t), signatureport.OpCertRequest{KesVKey: kes[:], Counter: n, KesPeriod: n / 2})
 		g.text(fmt.Sprintf("opcert/%d", n), string(out), err)
 		g.text(fmt.Sprintf("counter/%d", n), string(pool.IssueCounter{Next: n, ColdVKey: [32]byte(coldVKey())}.Envelope()), nil)
 	}
@@ -667,7 +668,7 @@ func goldenBodies(t *testing.T, g *golden) {
 			{Reward: goldenStake(0, false, 0x40), Credential: stake.KeyHash(gh(0x40)), Amount: 1 << 40}}
 	})
 	put("required-signers", func(s *txbuild.BodySpec) {
-		s.RequiredSigners = []txbuild.KeyHash{txbuild.KeyHash(gh(9)), txbuild.KeyHash(gh(1)), txbuild.KeyHash(gh(9))}
+		s.RequiredSigners = []chain.KeyHash{chain.KeyHash(gh(9)), chain.KeyHash(gh(1)), chain.KeyHash(gh(9))}
 	})
 	put("message", func(s *txbuild.BodySpec) { s.Message = []string{"hello", "wörld", strings.Repeat("q", 64)} })
 	put("metadata-json", func(s *txbuild.BodySpec) {
@@ -731,7 +732,7 @@ func goldenBodies(t *testing.T, g *golden) {
 			s.Outputs = append(s.Outputs, txbuild.Output{Address: ent, Lovelace: 1_000_000 + chain.Lovelace(i)})
 			s.Outputs[0].Assets = append(s.Outputs[0].Assets, asset(i, "x", uint64(i)+1), asset(1, strings.Repeat("y", int(i)), 5))
 			s.Withdrawals = append(s.Withdrawals, txbuild.Withdrawal{Reward: goldenStake(0, i%2 == 1, 7*i), Credential: stake.KeyHash(gh(7 * i)), Script: i%2 == 1, Amount: chain.Lovelace(i)})
-			s.RequiredSigners = append(s.RequiredSigners, txbuild.KeyHash(gh(11*i)))
+			s.RequiredSigners = append(s.RequiredSigners, chain.KeyHash(gh(11*i)))
 			c, err := Ledger{}.BuildCertificate(stake.Spec{Kind: stake.CertPoolDelegation, Stake: stake.KeyHash(gh(i)), Script: i%2 == 1, Pool: chain.PoolID(gh(2))})
 			if err != nil {
 				t.Fatal(err)

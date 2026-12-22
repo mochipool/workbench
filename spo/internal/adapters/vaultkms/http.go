@@ -1,5 +1,5 @@
 // Package vaultkms holds the key-wrap backends of ADR 0011 decision 5: Vault
-// Transit and AWS KMS, each a ports.KeyWrapBackend. Both are small HTTP clients
+// Transit and AWS KMS, each a wrapport.KeyWrapBackend. Both are small HTTP clients
 // on the standard library (no Vault SDK, no AWS SDK): the AWS requests are
 // signed here with Signature Version 4.
 //
@@ -35,7 +35,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/platform/mountfile"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
 
 const (
@@ -66,25 +66,25 @@ type conn struct {
 func checkBase(raw string, allowHTTP bool) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || u.Opaque != "" {
-		return nil, fmt.Errorf("%w: the address is not an absolute URL scheme://host[:port]", ports.ErrBackendConfig)
+		return nil, fmt.Errorf("%w: the address is not an absolute URL scheme://host[:port]", wrapport.ErrBackendConfig)
 	}
 	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-		return nil, fmt.Errorf("%w: the address must be scheme://host[:port], with no credentials, path, query or fragment", ports.ErrBackendConfig)
+		return nil, fmt.Errorf("%w: the address must be scheme://host[:port], with no credentials, path, query or fragment", wrapport.ErrBackendConfig)
 	}
 	switch u.Scheme {
 	case "https":
 	case "http":
 		if !allowHTTP {
-			return nil, fmt.Errorf("%w: the address must use https (plain http to a loopback IP address needs allow_loopback_http = true in spo.toml)", ports.ErrBackendConfig)
+			return nil, fmt.Errorf("%w: the address must use https (plain http to a loopback IP address needs allow_loopback_http = true in spo.toml)", wrapport.ErrBackendConfig)
 		}
 		if !loopbackIP(u.Hostname()) {
-			return nil, fmt.Errorf("%w: the address must use https (plain http is accepted only to a loopback IP address)", ports.ErrBackendConfig)
+			return nil, fmt.Errorf("%w: the address must use https (plain http is accepted only to a loopback IP address)", wrapport.ErrBackendConfig)
 		}
 	default:
-		return nil, fmt.Errorf("%w: the address must use https", ports.ErrBackendConfig)
+		return nil, fmt.Errorf("%w: the address must use https", wrapport.ErrBackendConfig)
 	}
 	if u.Hostname() == "" {
-		return nil, fmt.Errorf("%w: the address has no host", ports.ErrBackendConfig)
+		return nil, fmt.Errorf("%w: the address has no host", wrapport.ErrBackendConfig)
 	}
 	u.Path = ""
 	return u, nil
@@ -134,11 +134,11 @@ func newConn(base, caFile string, timeout time.Duration, allowHTTP bool) (*conn,
 func loadCA(path string) (*x509.CertPool, error) {
 	b, err := readSmallFile(path, maxCAFile, false)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the CA file %s %v", ports.ErrBackendConfig, path, err)
+		return nil, fmt.Errorf("%w: the CA file %s %v", wrapport.ErrBackendConfig, path, err)
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(b) {
-		return nil, fmt.Errorf("%w: the CA file holds no PEM certificate", ports.ErrBackendConfig)
+		return nil, fmt.Errorf("%w: the CA file holds no PEM certificate", wrapport.ErrBackendConfig)
 	}
 	return pool, nil
 }
@@ -244,7 +244,7 @@ func (c *conn) call(ctx context.Context, method, path string, hdr http.Header, b
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base.String()+path, rd)
 	if err != nil {
-		return 0, nil, fmt.Errorf("%w: the request could not be built", ports.ErrBackendConfig)
+		return 0, nil, fmt.Errorf("%w: the request could not be built", wrapport.ErrBackendConfig)
 	}
 	for k, v := range hdr {
 		req.Header[k] = v
@@ -256,10 +256,10 @@ func (c *conn) call(ctx context.Context, method, path string, hdr http.Header, b
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		return 0, nil, fmt.Errorf("%w: a redirect (status %d), which is never followed%s", ports.ErrBackendResponse, resp.StatusCode, c.redirect)
+		return 0, nil, fmt.Errorf("%w: a redirect (status %d), which is never followed%s", wrapport.ErrBackendResponse, resp.StatusCode, c.redirect)
 	}
 	if resp.ContentLength > maxBody {
-		return 0, nil, fmt.Errorf("%w: an answer of %d bytes, over the bound of %d", ports.ErrBackendResponse, resp.ContentLength, maxBody)
+		return 0, nil, fmt.Errorf("%w: an answer of %d bytes, over the bound of %d", wrapport.ErrBackendResponse, resp.ContentLength, maxBody)
 	}
 	// one buffer of the bound (plus one byte), never grown: an answer that holds
 	// a secret is in this one place, which the caller zeroes
@@ -275,7 +275,7 @@ func (c *conn) call(ctx context.Context, method, path string, hdr http.Header, b
 	}
 	if n > maxBody || (resp.ContentLength >= 0 && int64(n) > resp.ContentLength) {
 		wipe(b)
-		return 0, nil, fmt.Errorf("%w: an answer over the bound of %d bytes", ports.ErrBackendResponse, maxBody)
+		return 0, nil, fmt.Errorf("%w: an answer over the bound of %d bytes", wrapport.ErrBackendResponse, maxBody)
 	}
 	return resp.StatusCode, b[:n], nil
 }
@@ -303,15 +303,15 @@ func transportErr(ctx context.Context, err error) error {
 	var host x509.HostnameError
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return fmt.Errorf("%w: no answer before the deadline", ports.ErrBackendUnavailable)
+		return fmt.Errorf("%w: no answer before the deadline", wrapport.ErrBackendUnavailable)
 	case errors.Is(err, context.Canceled):
-		return fmt.Errorf("%w: cancelled", ports.ErrBackendUnavailable)
+		return fmt.Errorf("%w: cancelled", wrapport.ErrBackendUnavailable)
 	case errors.As(err, &cert), errors.As(err, &unknown), errors.As(err, &host):
-		return fmt.Errorf("%w: the server's TLS certificate is not trusted for this address (give the CA with ca_file)", ports.ErrBackendUnavailable)
+		return fmt.Errorf("%w: the server's TLS certificate is not trusted for this address (give the CA with ca_file)", wrapport.ErrBackendUnavailable)
 	case errors.Is(err, io.ErrUnexpectedEOF):
-		return fmt.Errorf("%w: the connection ended before the answer did", ports.ErrBackendUnavailable)
+		return fmt.Errorf("%w: the connection ended before the answer did", wrapport.ErrBackendUnavailable)
 	}
-	return fmt.Errorf("%w: the connection failed", ports.ErrBackendUnavailable)
+	return fmt.Errorf("%w: the connection failed", wrapport.ErrBackendUnavailable)
 }
 
 // wipe zeroes a byte slice that held a secret.

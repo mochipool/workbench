@@ -23,7 +23,8 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Ledger implements the ledger-side ports of transaction construction on
@@ -42,57 +43,57 @@ type Ledger struct{}
 // use.
 var ErrUnsupportedAddress = errors.New("unsupported address")
 
-// InspectAddress implements ports.AddressInspector.
+// InspectAddress implements chainport.AddressInspector.
 //
 // spec: SPO-Caddr-PRE-001, SPO-Caddr-OUT-002
-func (Ledger) InspectAddress(addr chain.Address) (ports.AddressInfo, error) {
+func (Ledger) InspectAddress(addr chain.Address) (chainport.AddressInfo, error) {
 	a, err := common.NewAddress(string(addr))
 	if err != nil {
-		return ports.AddressInfo{}, fmt.Errorf("%q is not a valid address: %w", string(addr), err)
+		return chainport.AddressInfo{}, fmt.Errorf("%q is not a valid address: %w", string(addr), err)
 	}
-	info := ports.AddressInfo{NetworkID: uint8(a.NetworkId())}
+	info := chainport.AddressInfo{NetworkID: uint8(a.NetworkId())}
 	pay := func() {
 		h := a.PaymentKeyHash()
-		kh := txbuild.KeyHash(h)
+		kh := chain.KeyHash(h)
 		info.PaymentKeyHash = &kh
 	}
 	stake := func() {
 		h := a.StakeKeyHash()
-		kh := txbuild.KeyHash(h)
+		kh := chain.KeyHash(h)
 		info.StakeKeyHash = &kh
 	}
 	switch a.Type() {
 	case common.AddressTypeKeyKey:
-		info.Kind = ports.AddrBase
+		info.Kind = chainport.AddrBase
 		pay()
 		stake()
 	case common.AddressTypeScriptKey:
-		info.Kind, info.PaymentIsScript = ports.AddrBase, true
+		info.Kind, info.PaymentIsScript = chainport.AddrBase, true
 		stake()
 	case common.AddressTypeKeyScript:
-		info.Kind = ports.AddrBase
+		info.Kind = chainport.AddrBase
 		pay()
 	case common.AddressTypeScriptScript:
-		info.Kind, info.PaymentIsScript = ports.AddrBase, true
+		info.Kind, info.PaymentIsScript = chainport.AddrBase, true
 	case common.AddressTypeKeyPointer:
-		info.Kind = ports.AddrPointer
+		info.Kind = chainport.AddrPointer
 		pay()
 	case common.AddressTypeScriptPointer:
-		info.Kind, info.PaymentIsScript = ports.AddrPointer, true
+		info.Kind, info.PaymentIsScript = chainport.AddrPointer, true
 	case common.AddressTypeKeyNone:
-		info.Kind = ports.AddrEnterprise
+		info.Kind = chainport.AddrEnterprise
 		pay()
 	case common.AddressTypeScriptNone:
-		info.Kind, info.PaymentIsScript = ports.AddrEnterprise, true
+		info.Kind, info.PaymentIsScript = chainport.AddrEnterprise, true
 	case common.AddressTypeNoneKey:
-		info.Kind = ports.AddrReward
+		info.Kind = chainport.AddrReward
 		stake()
 	case common.AddressTypeNoneScript:
-		info.Kind = ports.AddrReward
+		info.Kind = chainport.AddrReward
 	case common.AddressTypeByron:
-		info.Kind = ports.AddrByron
+		info.Kind = chainport.AddrByron
 	default:
-		return ports.AddressInfo{}, fmt.Errorf("%w: type %d", ErrUnsupportedAddress, a.Type())
+		return chainport.AddressInfo{}, fmt.Errorf("%w: type %d", ErrUnsupportedAddress, a.Type())
 	}
 	return info, nil
 }
@@ -166,8 +167,8 @@ func encodeInputs(utxos []chain.Utxo) ([]byte, error) {
 
 // sortedSigners returns the required-signer hashes ascending and without
 // duplicates: the ledger's set.
-func sortedSigners(in []txbuild.KeyHash) []txbuild.KeyHash {
-	out := append([]txbuild.KeyHash(nil), in...)
+func sortedSigners(in []chain.KeyHash) []chain.KeyHash {
+	out := append([]chain.KeyHash(nil), in...)
 	sort.Slice(out, func(i, j int) bool { return bytes.Compare(out[i][:], out[j][:]) < 0 })
 	w := 0
 	for i, h := range out {
@@ -301,7 +302,7 @@ func encodeBody(spec txbuild.BodySpec, aux []byte, plutus *plutusParts) ([]byte,
 	return cbor.Encode(body)
 }
 
-// BuildBody implements ports.TxBodyBuilder.
+// BuildBody implements txport.TxBodyBuilder.
 //
 // The inputs go in as a tag-258 set sorted by transaction id and index, the
 // outputs in the order given, the keys of the body map in the order cardano-cli
@@ -387,7 +388,7 @@ func (Ledger) BuildBody(spec txbuild.BodySpec) (txbuild.TxBody, error) {
 
 // ---- fees and minimum values ---------------------------------------------
 
-// EstimateSize implements ports.FeeEstimator. The unsigned transaction
+// EstimateSize implements txport.FeeEstimator. The unsigned transaction
 // omits its witnesses, so the size is the one with placeholder witnesses of
 // the real shape (bursa.EstimateWitnessedTxSize); conway.MinFeeTx on the
 // unsigned transaction would leave them out.
@@ -395,7 +396,7 @@ func (Ledger) EstimateSize(body txbuild.TxBody, witnesses uint) (int, error) {
 	return bursa.EstimateWitnessedTxSize(body.CBOR, witnesses, 0)
 }
 
-// EstimateFee implements ports.FeeEstimator.
+// EstimateFee implements txport.FeeEstimator.
 //
 // spec: SPO-Ptx-EXT-002
 func (l Ledger) EstimateFee(p chain.ProtocolParameters, body txbuild.TxBody, witnesses uint) (chain.Lovelace, error) {
@@ -411,7 +412,7 @@ func (l Ledger) EstimateFee(p chain.ProtocolParameters, body txbuild.TxBody, wit
 	return chain.Lovelace(fee), err
 }
 
-// MinOutput implements ports.MinOutputCalculator: the least lovelace an
+// MinOutput implements txport.MinOutputCalculator: the least lovelace an
 // output to this address with these assets can hold. The output is encoded
 // as it will appear in the body and handed to the library's CIP-55 rule
 // (coinsPerUTxOByte * (160 + size)).
@@ -450,7 +451,7 @@ func (Ledger) MinOutput(p chain.ProtocolParameters, out txbuild.Output) (chain.L
 	return 0, errors.New("the minimum output value did not settle")
 }
 
-// Assemble implements ports.TxAssembler.
+// Assemble implements txport.TxAssembler.
 func (Ledger) Assemble(body txbuild.TxBody, ws []txbuild.Witness) (txbuild.SignedTx, error) {
 	if len(ws) == 0 {
 		return txbuild.SignedTx{}, errors.New("no witnesses to assemble")
@@ -487,11 +488,11 @@ func (Ledger) Assemble(body txbuild.TxBody, ws []txbuild.Witness) (txbuild.Signe
 }
 
 var (
-	_ ports.AddressInspector    = Ledger{}
-	_ ports.MinOutputCalculator = Ledger{}
-	_ ports.FeeEstimator        = Ledger{}
-	_ ports.TxBodyBuilder       = Ledger{}
-	_ ports.TxAssembler         = Ledger{}
+	_ chainport.AddressInspector = Ledger{}
+	_ txport.MinOutputCalculator = Ledger{}
+	_ txport.FeeEstimator        = Ledger{}
+	_ txport.TxBodyBuilder       = Ledger{}
+	_ txport.TxAssembler         = Ledger{}
 )
 
 // encodeMint writes the mint field: policies ascending, asset names ascending

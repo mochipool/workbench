@@ -7,6 +7,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
 
@@ -33,16 +34,16 @@ type Signers struct {
 	Vault ports.Vault
 	// Keys finds the stored records of an identity. When nil, the vault is used
 	// as the index when it is a store that can list its artefacts.
-	Keys ports.KeyIndex
+	Keys keyport.KeyIndex
 	// Hardware is the signer of the attached device (hwcli.Lazy), or nil.
-	Hardware ports.Signer
+	Hardware keyport.Signer
 	// Remotes are the co-signer parties reachable through the envelope.
 	Remotes []Remote
 	// Prefer is the single hook for an operator preference among several
 	// connected signers of one key. There is no label attribute `prefer` yet
 	// (ADR 0010 decision 3, open question); until there is, it stays nil and the
 	// default order holds: hardware, then vault, then remote (the vault first for an operational certificate).
-	Prefer func(key custody.KeyRef, candidates []ports.ConnectedSigner) []ports.ConnectedSigner
+	Prefer func(key custody.KeyRef, candidates []keyport.ConnectedSigner) []keyport.ConnectedSigner
 }
 
 // Remote is a co-signer party the directory routes a demand to.
@@ -53,13 +54,13 @@ type Remote struct {
 	Holds func(identity.Ref) bool
 	// Signer is the party's signer: its answers come back through the envelope
 	// and are verified by the custody verifiers like any other.
-	Signer ports.Signer
+	Signer keyport.Signer
 	// Network is true when the demand travels over a network transport; a
 	// carried file is not one.
 	Network bool
 }
 
-func (s Signers) index() ports.KeyIndex {
+func (s Signers) index() keyport.KeyIndex {
 	if s.Keys != nil {
 		return s.Keys
 	}
@@ -69,29 +70,29 @@ func (s Signers) index() ports.KeyIndex {
 	return nil
 }
 
-func (s Signers) vaultSigner() ports.Signer {
+func (s Signers) vaultSigner() keyport.Signer {
 	return VaultRegistry{VaultSignatures: VaultSignatures{VaultSigner: VaultSigner{Vault: s.Vault, Keys: s.Keys}}}
 }
 
-// ForPlan implements ports.PlanScoped: the directory answers one plan from
+// ForPlan implements keyport.PlanScoped: the directory answers one plan from
 // remembered index lookups, so each verification key is read once per identity.
-func (s Signers) ForPlan() ports.SignerDirectory {
+func (s Signers) ForPlan() keyport.SignerDirectory {
 	if idx := s.index(); idx != nil {
-		s.Keys = ports.MemoIndex(idx)
+		s.Keys = keyport.MemoIndex(idx)
 	}
 	return s
 }
 
-// Connected implements ports.SignerDirectory, in the default order for a
+// Connected implements keyport.SignerDirectory, in the default order for a
 // signature: hardware, vault, remote (SPO-Pfiles-INV-002: with both a signing
 // key and a hardware file, the hardware file wins).
-func (s Signers) Connected(key custody.KeyRef) ([]ports.ConnectedSigner, error) {
+func (s Signers) Connected(key custody.KeyRef) ([]keyport.ConnectedSigner, error) {
 	return s.connected(key, "")
 }
 
-func (s Signers) connected(key custody.KeyRef, op custody.Operation) ([]ports.ConnectedSigner, error) {
+func (s Signers) connected(key custody.KeyRef, op custody.Operation) ([]keyport.ConnectedSigner, error) {
 	ctx := context.Background()
-	var homes []ports.KeyHome
+	var homes []keyport.KeyHome
 	idx := s.index()
 	if idx != nil && !key.Identity.IsZero() {
 		var err error
@@ -99,25 +100,25 @@ func (s Signers) connected(key custody.KeyRef, op custody.Operation) ([]ports.Co
 			return nil, err
 		}
 	}
-	var vault, device []ports.ConnectedSigner
-	if _, ok := ports.SecretHome(homes, key.Role); ok && s.Vault != nil {
-		vault = []ports.ConnectedSigner{{Kind: ports.SignerLocal, Signer: s.vaultSigner()}}
+	var vault, device []keyport.ConnectedSigner
+	if _, ok := keyport.SecretHome(homes, key.Role); ok && s.Vault != nil {
+		vault = []keyport.ConnectedSigner{{Kind: keyport.SignerLocal, Signer: s.vaultSigner()}}
 	}
 	for _, h := range homes {
 		if h.Role == key.Role && h.WrongHardwareFile {
-			return nil, fmt.Errorf("%w: %s", ports.ErrWrongHardwareFile, key)
+			return nil, fmt.Errorf("%w: %s", keyport.ErrWrongHardwareFile, key)
 		}
 	}
-	if _, ok := ports.HardwareHome(homes, key.Role); ok {
+	if _, ok := keyport.HardwareHome(homes, key.Role); ok {
 		if s.Hardware != nil {
-			device = []ports.ConnectedSigner{{Kind: ports.SignerDevice, Signer: s.Hardware}}
+			device = []keyport.ConnectedSigner{{Kind: keyport.SignerDevice, Signer: s.Hardware}}
 		} else if op != custody.OpIssueOpCert {
 			// the hardware file wins and no device is connected: the plan refuses,
 			// it does not fall back to a signing key stored beside the file
 			vault = nil
 		}
 	}
-	var out []ports.ConnectedSigner
+	var out []keyport.ConnectedSigner
 	if op == custody.OpIssueOpCert { // SPO-04d-INV-004: the software key wins
 		out = append(append(out, vault...), device...)
 	} else {
@@ -147,10 +148,10 @@ func (s Signers) connected(key custody.KeyRef, op custody.Operation) ([]ports.Co
 			refused = true // never sent over a network, whatever role the demand names
 			continue
 		}
-		out = append(out, ports.ConnectedSigner{Kind: ports.SignerCoSigner, Signer: r.Signer, Network: r.Network, Party: r.Party, Deferred: true})
+		out = append(out, keyport.ConnectedSigner{Kind: keyport.SignerCoSigner, Signer: r.Signer, Network: r.Network, Party: r.Party, Deferred: true})
 	}
 	if len(out) == 0 && refused {
-		return nil, fmt.Errorf("%w: %s", ports.ErrColdOverNetwork, key)
+		return nil, fmt.Errorf("%w: %s", keyport.ErrColdOverNetwork, key)
 	}
 	if s.Prefer != nil && len(out) > 1 {
 		out = s.Prefer(key, out)
@@ -158,13 +159,13 @@ func (s Signers) connected(key custody.KeyRef, op custody.Operation) ([]ports.Co
 	return out, nil
 }
 
-// SignerFor implements ports.SignerDirectory.
-func (s Signers) SignerFor(key custody.KeyRef) (ports.Signer, error) {
+// SignerFor implements keyport.SignerDirectory.
+func (s Signers) SignerFor(key custody.KeyRef) (keyport.Signer, error) {
 	return s.SignerForOperation(key, "")
 }
 
-// SignerForOperation implements ports.OperationDirectory.
-func (s Signers) SignerForOperation(key custody.KeyRef, op custody.Operation) (ports.Signer, error) {
+// SignerForOperation implements keyport.OperationDirectory.
+func (s Signers) SignerForOperation(key custody.KeyRef, op custody.Operation) (keyport.Signer, error) {
 	conn, err := s.connected(key, op)
 	if err != nil {
 		return nil, err
@@ -174,18 +175,18 @@ func (s Signers) SignerForOperation(key custody.KeyRef, op custody.Operation) (p
 	}
 	if idx := s.index(); idx != nil && s.Hardware == nil {
 		if homes, err := idx.Homes(context.Background(), key.Identity); err == nil {
-			if _, ok := ports.HardwareHome(homes, key.Role); ok {
-				return nil, ports.ErrNoHardwareSigner
+			if _, ok := keyport.HardwareHome(homes, key.Role); ok {
+				return nil, keyport.ErrNoHardwareSigner
 			}
 		}
 	}
-	return nil, fmt.Errorf("%w: %s", ports.ErrNoSignerFor, key)
+	return nil, fmt.Errorf("%w: %s", keyport.ErrNoSignerFor, key)
 }
 
 var (
-	_ ports.SignerDirectory    = Signers{}
-	_ ports.OperationDirectory = Signers{}
-	_ ports.PlanScoped         = Signers{}
+	_ keyport.SignerDirectory    = Signers{}
+	_ keyport.OperationDirectory = Signers{}
+	_ keyport.PlanScoped         = Signers{}
 )
 
 // NewSignatureSigners returns the directory of a vault with the message,

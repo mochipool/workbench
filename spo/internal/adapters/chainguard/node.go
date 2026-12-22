@@ -10,30 +10,31 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
 )
 
 // Node is a client of a node: everything it can be asked for.
 type Node interface {
-	ports.TipReader
-	ports.SyncChecker
-	ports.ProtocolParametersReader
-	ports.TxSubmitter
-	ports.GenesisReader
-	ports.EpochReader
-	ports.UtxoReader
-	ports.UtxoResolver
-	ports.RewardAccountReader
-	ports.OpCertCounterReader
-	ports.OpCertCounterEnforcer
-	ports.PoolStateReader
-	ports.PoolInfoReader
-	ports.DRepStateReader
-	ports.GovActionReader
-	ports.CommitteeStateReader
-	ports.ConstitutionReader
-	ports.LastEnactedReader
-	ports.StakeDistributionReader
+	chainport.TipReader
+	chainport.SyncChecker
+	chainport.ProtocolParametersReader
+	chainport.TxSubmitter
+	chainport.GenesisReader
+	governanceport.EpochReader
+	chainport.UtxoReader
+	chainport.UtxoResolver
+	chainport.RewardAccountReader
+	chainport.OpCertCounterReader
+	chainport.OpCertCounterEnforcer
+	chainport.PoolStateReader
+	chainport.PoolInfoReader
+	chainport.DRepStateReader
+	governanceport.GovActionReader
+	governanceport.CommitteeStateReader
+	governanceport.ConstitutionReader
+	governanceport.LastEnactedReader
+	governanceport.StakeDistributionReader
 }
 
 // syncGate makes the node's state reads refuse an unsynced node, as every
@@ -42,7 +43,7 @@ type Node interface {
 // own sync check (the Sync capability) once per command; a synced answer is
 // remembered, a refusal is not.
 type syncGate struct {
-	sync ports.SyncChecker
+	sync chainport.SyncChecker
 	mu   sync.Mutex
 	ok   bool
 }
@@ -58,7 +59,7 @@ func (g *syncGate) check(ctx context.Context) error {
 		return fmt.Errorf("the sync state from %s: %w", g.sync.Source(), err)
 	}
 	if !ok {
-		return fmt.Errorf("%w: %s", ports.ErrNotSynced, g.sync.Source())
+		return fmt.Errorf("%w: %s", chainport.ErrNotSynced, g.sync.Source())
 	}
 	g.ok = true
 	return nil
@@ -83,7 +84,7 @@ func Gate(n Node) GatedNode { return GatedNode{c: n, gate: &syncGate{sync: n}} }
 
 func (g GatedNode) Source() chain.Source { return g.c.Source() }
 
-// OpCertCounterEnforced says the counter is the node's (ports.OpCertCounterEnforcer).
+// OpCertCounterEnforced says the counter is the node's (chainport.OpCertCounterEnforcer).
 func (g GatedNode) OpCertCounterEnforced() bool { return g.c.OpCertCounterEnforced() }
 
 // Epoch is the current epoch number: like the tip, not state a decision rests on.
@@ -101,11 +102,11 @@ type (
 )
 
 // Tip, Sync, Params, Submitter and Genesis are the ungated views of n.
-func Tip(n Node) ports.TipReader                   { return nodeTip{n} }
-func Sync(n Node) ports.SyncChecker                { return nodeSync{n} }
-func Params(n Node) ports.ProtocolParametersReader { return nodeParams{n} }
-func Submitter(n Node) ports.TxSubmitter           { return nodeSubmit{n} }
-func Genesis(n Node) ports.GenesisReader           { return nodeGenesis{n} }
+func Tip(n Node) chainport.TipReader                   { return nodeTip{n} }
+func Sync(n Node) chainport.SyncChecker                { return nodeSync{n} }
+func Params(n Node) chainport.ProtocolParametersReader { return nodeParams{n} }
+func Submitter(n Node) chainport.TxSubmitter           { return nodeSubmit{n} }
+func Genesis(n Node) chainport.GenesisReader           { return nodeGenesis{n} }
 
 func (v nodeTip) Source() chain.Source                       { return v.c.Source() }
 func (v nodeTip) Tip(ctx context.Context) (chain.Tip, error) { return v.c.Tip(ctx) }

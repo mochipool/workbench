@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -28,7 +29,7 @@ func opcertOf(cold, kes []byte) []byte {
 	b = append(b, bytes.Repeat([]byte{0x11}, 64)...)
 	b = append(b, 0x58, 0x20)
 	b = append(b, cold...)
-	return pool.MarshalEnvelope(pool.Envelope{Type: pool.TypeOpCert, CborHex: hex.EncodeToString(b)})
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: pool.TypeOpCert, CborHex: hex.EncodeToString(b)})
 }
 
 // invState is what the oracle knows of a run: the source tree, the workspace
@@ -528,7 +529,7 @@ func sortedKeys(m map[ports.NamedRef][]byte) []ports.NamedRef {
 
 // certHex is the CBOR of a certificate envelope.
 func certHex(b []byte) []byte {
-	env, err := pool.ParseEnvelope(b)
+	env, err := keyfile.ParseEnvelope(b)
 	if err != nil {
 		return nil
 	}

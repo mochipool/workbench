@@ -4,8 +4,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // The kind of an address is decoded natively (no `cardano-cli address info`):
@@ -18,13 +17,13 @@ import (
 func TestAddressKinds(t *testing.T) {
 	for _, c := range []struct {
 		addr string
-		kind ports.AddressKind
+		kind chainport.AddressKind
 		pay  bool
 	}{
-		{testAddr, ports.AddrEnterprise, true},
-		{"addr_test1qp20v9uqgpuv9v2zv5rufqtwp930fg8e44e3cde8thg2u20tepjkemk4v508nmgce4dcs0s26lxqkq9ka0vk6ytthtqqe4gct5", ports.AddrBase, true},
-		{"stake_test1uqeezcegh25rcskmmn0gy5fzenczfj34n8qeefhmz6taeycqg9wts", ports.AddrReward, false},
-		{"Ae2tdPwUPEZFRbyhz3cpfC2CumGzNkFBN2L42rcUc2yjQpEkxDbkPodpMAi", ports.AddrByron, false},
+		{testAddr, chainport.AddrEnterprise, true},
+		{"addr_test1qp20v9uqgpuv9v2zv5rufqtwp930fg8e44e3cde8thg2u20tepjkemk4v508nmgce4dcs0s26lxqkq9ka0vk6ytthtqqe4gct5", chainport.AddrBase, true},
+		{"stake_test1uqeezcegh25rcskmmn0gy5fzenczfj34n8qeefhmz6taeycqg9wts", chainport.AddrReward, false},
+		{"Ae2tdPwUPEZFRbyhz3cpfC2CumGzNkFBN2L42rcUc2yjQpEkxDbkPodpMAi", chainport.AddrByron, false},
 	} {
 		info, err := (Ledger{}).InspectAddress(chainAddr(c.addr))
 		if err != nil || info.Kind != c.kind || info.Kind.IsPayment() != c.pay {

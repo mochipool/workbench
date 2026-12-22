@@ -19,6 +19,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/sharedwallet"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -80,7 +81,7 @@ func TestASharedWalletIsGrantedByNameAndReadAgainBeforeTheSignature(t *testing.T
 	s.B.Shared = []party.SharedWallet{{Name: "ours", Address: string(addr), Script: w.ScriptHash(), Required: 2, Members: [][28]byte{[28]byte(hash)}}}
 	env := partyrig.Seal(t, s.C, s.B, party.SigningRequest{Collection: party.CollectionID{1}, KeyRole: custody.RolePayment, KeyHash: [28]byte(hash),
 		Operation: string(custody.OpWitnessTx), TxBody: v, BodyHash: blake2b.Sum256(v), TTLSlot: 1500, NetworkMagic: partyrig.Magic}, 5*time.Minute)
-	h, err := s.B.Signer().Handle(ctx, partyrig.Received(env, ports.ViaNetwork))
+	h, err := s.B.Signer().Handle(ctx, partyrig.Received(env, envelopeport.ViaNetwork))
 	if err != nil || h.Effect != "stored" {
 		t.Fatalf("%+v %v", h, err)
 	}

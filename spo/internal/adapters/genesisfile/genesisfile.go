@@ -12,10 +12,10 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
-// Shelley gives the genesis values. It implements ports.GenesisReader.
+// Shelley gives the genesis values. It implements chainport.GenesisReader.
 type Shelley struct {
 	// Path is the Shelley genesis file; "" uses the built-in values of Network.
 	Path string
@@ -31,7 +31,7 @@ type Shelley struct {
 	ByronEpochs uint64
 }
 
-// Genesis implements ports.GenesisReader.
+// Genesis implements chainport.GenesisReader.
 //
 // spec: SPO-04d-IN-004, SPO-04d-PRE-006, SPO-Xrelease-IN-640
 func (s Shelley) Genesis(context.Context) (chain.Genesis, error) {
@@ -150,4 +150,4 @@ func ReadByron(path string, toShelleyEpochs uint64) (chain.ByronEra, error) {
 	}, nil
 }
 
-var _ ports.GenesisReader = Shelley{}
+var _ chainport.GenesisReader = Shelley{}

@@ -9,6 +9,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 )
 
 // EXPORT MATERIAL (ADR 0012 stage 3, work package 3; spec/extensions/Xlayout.md).
@@ -24,11 +25,11 @@ import (
 
 // ExportMaterial is what TakeExport returns. The caller closes Sealer.
 type ExportMaterial struct {
-	Snapshot ports.Snapshot
+	Snapshot layoutport.Snapshot
 	Facts    SnapshotFacts
 	// Refs[i] belongs to Snapshot.Records[i].
-	Refs   []ports.RecordRef
-	Sealer ports.ObjectSealer
+	Refs   []layoutport.RecordRef
+	Sealer layoutport.ObjectSealer
 	// CheckpointKey is the checkpoint key record as stored (a public key, a
 	// credential id and dates); nil when the workspace has none.
 	CheckpointKey []byte
@@ -104,7 +105,7 @@ func TakeExport(ctx context.Context, path string, c SnapshotCredential) (*Export
 			if !bytes.Equal(want, tag) {
 				return fmt.Errorf("the lookup tag of a %s record is not the one its owner blob gives: the workspace is inconsistent and is not exported", kind)
 			}
-			out.Refs = append(out.Refs, ports.RecordRef{Anchor: anchor, Num: num, Class: classOf(k)})
+			out.Refs = append(out.Refs, layoutport.RecordRef{Anchor: anchor, Num: num, Class: classOf(k)})
 			ids = append(ids, id)
 		}
 		if err := rows.Err(); err != nil {

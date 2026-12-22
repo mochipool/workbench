@@ -17,12 +17,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 )
 
 // exportFixture exports the closed workspace f to a new directory with the real
 // store, the real directory adapter and the use case, and returns the directory,
 // the result and a copy of the snapshot that was exported.
-func exportFixture(t *testing.T, f snapFix) (*layoutdir.Dir, string, layoutexport.Result, ports.Snapshot) {
+func exportFixture(t *testing.T, f snapFix) (*layoutdir.Dir, string, layoutexport.Result, layoutport.Snapshot) {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "layout")
 	d, err := layoutdir.Open(root, f.path)
@@ -103,7 +104,7 @@ func TestExportOfEveryFixtureFamilyWithTheRealStore(t *testing.T) {
 			ws := want.Meta.WorkspaceID
 			epoch := want.Meta.KeyEpoch
 
-			byID := map[string]ports.SnapshotRecord{}
+			byID := map[string]layoutport.SnapshotRecord{}
 			for _, r := range want.Records {
 				byID[string(r.ID)] = r
 			}

@@ -7,8 +7,9 @@ import (
 	"errors"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/unlock"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"os"
 	"testing"
 	"time"
@@ -89,7 +90,7 @@ func TestTheMnemonicOfAColdRoleKeyIsSealedCold(t *testing.T) {
 
 func vkeyEnvelope(seed string) []byte {
 	h := sha256.Sum256([]byte(seed))
-	return pool.MarshalEnvelope(pool.Envelope{Type: "StakePoolVerificationKey_ed25519", CborHex: "5820" + hex.EncodeToString(h[:])})
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: "StakePoolVerificationKey_ed25519", CborHex: "5820" + hex.EncodeToString(h[:])})
 }
 
 // A kept upstream-encrypted key whose stem is a cold kind (<pool>.node) is sealed
@@ -293,7 +294,7 @@ func TestAnEnvelopeTypeThatDoesNotMatchTheRecordKindIsRefused(t *testing.T) {
 	before := count(t, s, "records")
 	for _, kind := range []ports.Kind{ports.AddrSKey, ports.StakingSKey, ports.DRepSKey} {
 		err := s.Update(ctx, func(w ports.Writer) error { return putKeyW(w, rf("w", kind), cold) })
-		if !errors.Is(err, ports.ErrEnvelopeKind) {
+		if !errors.Is(err, keyport.ErrEnvelopeKind) {
 			t.Errorf("a pool cold envelope under %s: %v", kind, err)
 		}
 	}

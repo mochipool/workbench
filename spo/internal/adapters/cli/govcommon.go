@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/governance"
 	dgov "github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // What the two governance-only policy flags give up. Neither is ever set by a
@@ -152,7 +153,7 @@ type govConfirmer struct {
 	notes   []string
 }
 
-func (c govConfirmer) Confirm(ctx context.Context, sum ports.TxSummary) (bool, error) {
+func (c govConfirmer) Confirm(ctx context.Context, sum txport.TxSummary) (bool, error) {
 	sum.Unchecked = append(append([]string(nil), sum.Unchecked...), c.notes...)
 	printStakeSummary(c.a.d.Out, sum, summaryClaims(ctx, sum))
 	printDetails(c.a.d.Out, c.details)

@@ -13,7 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/proofkey"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/proofport"
 )
 
 const proofNow = int64(1_800_000_000)
@@ -74,7 +74,7 @@ func TestAProofIsSignedOnADevice(t *testing.T) {
 				}
 				continue
 			}
-			if !errors.Is(err, ports.ErrProofUnsupported) || !errors.Is(berr, ports.ErrProofUnsupported) {
+			if !errors.Is(err, proofport.ErrProofUnsupported) || !errors.Is(berr, proofport.ErrProofUnsupported) {
 				t.Errorf("%s %s: %v, %v", vendor.name, k.role, err, berr)
 			}
 		}

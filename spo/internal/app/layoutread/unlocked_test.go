@@ -13,7 +13,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/layoutread"
 	"github.com/mochipool/workbench/spo/internal/domain/layout"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 	"github.com/mochipool/workbench/spo/test/layoutfix"
 )
 
@@ -47,7 +47,7 @@ func baseWorld(t *testing.T) *layoutfix.World {
 	return w
 }
 
-func sameSnapshot(t *testing.T, got, want ports.Snapshot) {
+func sameSnapshot(t *testing.T, got, want layoutport.Snapshot) {
 	t.Helper()
 	got.Meta.SchemaVersion, want.Meta.SchemaVersion = 0, 0
 	if !reflect.DeepEqual(got.Meta, want.Meta) {
@@ -341,9 +341,9 @@ func TestAnObjectThatIsMissingFlippedOversizedOrOfAnotherEpochIsRefused(t *testi
 // spec: SPO-Xlayout-INV-024
 func TestHugeCountsAreRefusedBeforeAnythingIsFetched(t *testing.T) {
 	for name, post := range map[string]func(p *layoutfix.Parts){
-		"records": func(p *layoutfix.Parts) { p.Root.Records = ports.SnapshotMaxRecords + 1 },
+		"records": func(p *layoutfix.Parts) { p.Root.Records = layoutport.SnapshotMaxRecords + 1 },
 		"audit rows": func(p *layoutfix.Parts) {
-			p.Root.Audits, p.Root.AuditSeq, p.Head.AuditSeq = ports.SnapshotMaxAudit+1, ports.SnapshotMaxAudit+1, ports.SnapshotMaxAudit+1
+			p.Root.Audits, p.Root.AuditSeq, p.Head.AuditSeq = layoutport.SnapshotMaxAudit+1, layoutport.SnapshotMaxAudit+1, layoutport.SnapshotMaxAudit+1
 		},
 		"pages": func(p *layoutfix.Parts) {
 			for len(p.Root.RecordPages) < 5000 {
@@ -426,9 +426,9 @@ func TestACredentialFailureIsReturnedAsItIsAndNothingIsLeftOpen(t *testing.T) {
 
 // spec: SPO-Xlayout-SEC-008
 func TestTheReaderHoldsNoPayloadOpener(t *testing.T) {
-	// ports.ObjectOpener has no method that returns a payload, and the use case calls only
+	// layoutport.ObjectOpener has no method that returns a payload, and the use case calls only
 	// the metadata operations: a cold-role record is carried as bytes
-	typ := reflect.TypeOf((*ports.ObjectOpener)(nil)).Elem()
+	typ := reflect.TypeOf((*layoutport.ObjectOpener)(nil)).Elem()
 	var names []string
 	for i := 0; i < typ.NumMethod(); i++ {
 		names = append(names, typ.Method(i).Name)

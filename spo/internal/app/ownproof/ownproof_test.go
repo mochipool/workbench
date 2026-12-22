@@ -18,6 +18,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof/walletprooftest"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -39,20 +40,20 @@ type walletSigner struct {
 }
 
 func (walletSigner) Profile() custody.Profile { return custody.Profile{} }
-func (s walletSigner) SignProofBinding(_ context.Context, _ proofkey.WalletKey, b walletproof.Binding) (ports.SignedMessage, error) {
+func (s walletSigner) SignProofBinding(_ context.Context, _ proofkey.WalletKey, b walletproof.Binding) (signatureport.SignedMessage, error) {
 	*s.signed++
 	p, err := b.Render()
-	return ports.SignedMessage{Sign1: s.w.Sign1(p, false), Key: s.w.COSEKey()}, err
+	return signatureport.SignedMessage{Sign1: s.w.Sign1(p, false), Key: s.w.COSEKey()}, err
 }
-func (s walletSigner) SignProofRevoke(_ context.Context, _ proofkey.WalletKey, r walletproof.Revoke) (ports.SignedMessage, error) {
+func (s walletSigner) SignProofRevoke(_ context.Context, _ proofkey.WalletKey, r walletproof.Revoke) (signatureport.SignedMessage, error) {
 	*s.signed++
 	p, err := r.Render()
-	return ports.SignedMessage{Sign1: s.w.Sign1(p, false), Key: s.w.COSEKey()}, err
+	return signatureport.SignedMessage{Sign1: s.w.Sign1(p, false), Key: s.w.COSEKey()}, err
 }
-func (s walletSigner) SignProofChallenge(_ context.Context, _ proofkey.WalletKey, c walletproof.ChallengeStatement) (ports.SignedMessage, error) {
+func (s walletSigner) SignProofChallenge(_ context.Context, _ proofkey.WalletKey, c walletproof.ChallengeStatement) (signatureport.SignedMessage, error) {
 	*s.signed++
 	p, err := c.Render()
-	return ports.SignedMessage{Sign1: s.w.Sign1(p, false), Key: s.w.COSEKey()}, err
+	return signatureport.SignedMessage{Sign1: s.w.Sign1(p, false), Key: s.w.COSEKey()}, err
 }
 
 type rig struct {

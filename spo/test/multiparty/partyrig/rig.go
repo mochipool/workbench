@@ -23,11 +23,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
@@ -68,10 +70,10 @@ func NewChain(now time.Time) *Chain {
 // SetSlot moves the tip.
 func (c *Chain) SetSlot(s uint64) { c.mu.Lock(); c.slot = s; c.mu.Unlock() }
 
-// Source implements ports.ChainSource.
+// Source implements chainport.ChainSource.
 func (c *Chain) Source() chain.Source { return "rig chain" }
 
-// Tip implements ports.TipReader.
+// Tip implements chainport.TipReader.
 func (c *Chain) Tip(context.Context) (chain.Tip, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -81,7 +83,7 @@ func (c *Chain) Tip(context.Context) (chain.Tip, error) {
 	return chain.Tip{Slot: c.slot, Epoch: 7}, nil
 }
 
-// Genesis implements ports.GenesisReader.
+// Genesis implements chainport.GenesisReader.
 func (c *Chain) Genesis(context.Context) (chain.Genesis, error) {
 	return chain.Genesis{SystemStart: c.Start, SlotLength: time.Second, NetworkMagic: Magic}, nil
 }
@@ -104,8 +106,8 @@ type Workspace struct {
 	// owns nothing and has no chain view of its own.
 	Owned     party.OwnedKeys
 	Shared    []party.SharedWallet
-	Resolver  ports.UtxoResolver
-	Addresses ports.AddressInspector
+	Resolver  chainport.UtxoResolver
+	Addresses chainport.AddressInspector
 	// Gate is the re-authentication of Approve; the default approves and
 	// counts.
 	Gate *Gate
@@ -121,10 +123,10 @@ type Workspace struct {
 // Workspace.Resolver to nil for a signer with no chain view.
 type ForeignInputs struct{}
 
-// Source implements ports.UtxoResolver.
+// Source implements chainport.UtxoResolver.
 func (ForeignInputs) Source() chain.Source { return "the rig's foreign view" }
 
-// ResolveUtxos implements ports.UtxoResolver.
+// ResolveUtxos implements chainport.UtxoResolver.
 func (ForeignInputs) ResolveUtxos(_ context.Context, refs []chain.OutRef) (map[chain.OutRef]chain.Reading[chain.ResolvedUtxo], error) {
 	b := append([]byte{0x60}, make([]byte, 28)...)
 	for i := 1; i < len(b); i++ {
@@ -141,7 +143,7 @@ func (ForeignInputs) ResolveUtxos(_ context.Context, refs []chain.OutRef) (map[c
 	return out, nil
 }
 
-// Gate is a test ports.ApprovalGate: it counts the calls and refuses when
+// Gate is a test partyport.ApprovalGate: it counts the calls and refuses when
 // Deny is set.
 type Gate struct {
 	mu    sync.Mutex
@@ -149,7 +151,7 @@ type Gate struct {
 	Deny  bool
 }
 
-// Reauthenticate implements ports.ApprovalGate.
+// Reauthenticate implements partyport.ApprovalGate.
 func (g *Gate) Reauthenticate(_ context.Context, key custody.KeyRef, _ [32]byte) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -210,7 +212,7 @@ func (w *Workspace) ProofCheck() parties.ProofCheck {
 	idx := labels.NewIndex(w.Store.Anchor())
 	return parties.ProofCheck{
 		History: func(ctx context.Context, id identity.Ref) (custody.RoleHistory, bool, error) {
-			return ports.RoleHistoryOf(ctx, idx, id)
+			return keyport.RoleHistoryOf(ctx, idx, id)
 		},
 		PoolIDs: func(context.Context) (map[[28]byte]bool, error) { return nil, nil },
 	}
@@ -272,10 +274,10 @@ func (w *Workspace) FindKey(_ context.Context, role custody.Role, hash [28]byte)
 
 // AddKey makes a key of the role (stake, payment or pool-cold) named owner in
 // the vault and returns its key hash.
-func (w *Workspace) AddKey(role custody.Role, owner string) txbuild.KeyHash {
+func (w *Workspace) AddKey(role custody.Role, owner string) chain.KeyHash {
 	w.T.Helper()
 	ctx := context.Background()
-	var kp ports.KeyPair
+	var kp keyport.KeyPair
 	var err error
 	var vk, sk ports.Kind
 	switch role {
@@ -303,7 +305,7 @@ func (w *Workspace) AddKey(role custody.Role, owner string) txbuild.KeyHash {
 	}); err != nil {
 		w.T.Fatal(err)
 	}
-	e, err := pool.ParseEnvelope(kp.VKey)
+	e, err := keyfile.ParseEnvelope(kp.VKey)
 	if err != nil {
 		w.T.Fatal(err)
 	}
@@ -497,7 +499,7 @@ func keyRef(role custody.Role, h [28]byte) custody.KeyRef {
 // id signs it here, with the key's own seed.
 func (w *Workspace) SignID(role custody.Role, owner string, id [32]byte) txbuild.Witness {
 	w.T.Helper()
-	kinds, ok := ports.KeyKindsOf(role)
+	kinds, ok := keyport.KeyKindsOf(role)
 	if !ok {
 		w.T.Fatalf("no key of role %s", role)
 	}
@@ -508,7 +510,7 @@ func (w *Workspace) SignID(role custody.Role, owner string, id [32]byte) txbuild
 	defer buf.Destroy()
 	var seed []byte
 	if err := buf.Use(func(b []byte) error {
-		env, err := pool.ParseEnvelope(b)
+		env, err := keyfile.ParseEnvelope(b)
 		if err != nil {
 			return err
 		}

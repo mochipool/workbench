@@ -8,6 +8,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // A payment from a wallet of which only the public key is here: refused, unless its
@@ -33,7 +34,7 @@ func TestAPaymentIsSignedElsewhere(t *testing.T) {
 				t.Fatalf("no key and no collection: %v", err)
 			}
 			// known by its public half: no signer and no device
-			none := ports.SignerFunc(func(custody.KeyRef) (ports.Signer, error) { return nil, errors.New("not held here") })
+			none := keyport.SignerFunc(func(custody.KeyRef) (keyport.Signer, error) { return nil, errors.New("not held here") })
 			r.uc.Signers = none
 			var got *txflow.Collecting
 			res, err := send(r, func(_ context.Context, x txflow.Collecting) error { got = &x; return nil })

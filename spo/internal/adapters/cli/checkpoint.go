@@ -17,17 +17,18 @@ import (
 	appcustody "github.com/mochipool/workbench/spo/internal/app/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/checkpoint"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 )
 
 // The checkpoint key of a workspace (ADR 0012 stage 2): enrolled, shown and
 // removed here, used by `store backup`, `store restore` and `store verify`.
 
 // signer is the signing capability, or an error that says why there is none.
-func (a *app) signer() (ports.SignatureFactor, error) {
+func (a *app) signer() (factorport.SignatureFactor, error) {
 	if a.d.Signer != nil {
 		return a.d.Signer, nil
 	}
-	if sf, ok := a.d.Factors.(ports.SignatureFactor); ok && a.d.Factors != nil {
+	if sf, ok := a.d.Factors.(factorport.SignatureFactor); ok && a.d.Factors != nil {
 		return sf, nil
 	}
 	return nil, errors.New("this binary has no FIDO2 signing support (the libfido2 tools fido2-token, fido2-cred and fido2-assert must be in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")

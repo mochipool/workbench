@@ -6,6 +6,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/signingport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // CollectionRef says where a signing session is kept: beside a pool
@@ -34,7 +35,7 @@ func (n Node) collectionRef(ref CollectionRef) (ports.NamedRef, error) { return 
 
 // loadCollection reads the session under ref. The body hash is recomputed
 // from the stored body, not trusted.
-func (n Node) loadCollection(r ports.NamedReader, txids ports.TxIDCalculator, ref CollectionRef) (loaded, error) {
+func (n Node) loadCollection(r ports.NamedReader, txids txport.TxIDCalculator, ref CollectionRef) (loaded, error) {
 	rec, err := signings.From(r, txids).Load(ref)
 	return loaded{ref: ref, coll: rec.Session, about: rec.About, from: rec.Session.Version}, err
 }

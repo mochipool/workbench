@@ -20,7 +20,7 @@ var vaultkmsAllowed = map[string]bool{
 	"sort": true, "strings": true, "sync": true, "time": true,
 	// O_NOFOLLOW, O_NONBLOCK and the owner of a credential file (SPO-Xunlock-PRE-048)
 	"syscall":                            true,
-	module + "/internal/ports":           true,
+	module + "/internal/ports/wrapport":  true,
 	module + "/internal/platform/secret": true,
 	// the shared Signature Version 4 (ADR 0015 work package 2)
 	module + "/internal/platform/sigv4": true,

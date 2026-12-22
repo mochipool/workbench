@@ -10,6 +10,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // node answers whether it is synced and counts how often it is asked; every other
@@ -48,7 +49,7 @@ func TestAnUnsyncedNodeGivesNoState(t *testing.T) {
 			in = append(in, reflect.Zero(m.Type().In(k)))
 		}
 		out := m.Call(in)
-		if err, _ := out[len(out)-1].Interface().(error); !errors.Is(err, ports.ErrNotSynced) {
+		if err, _ := out[len(out)-1].Interface().(error); !errors.Is(err, chainport.ErrNotSynced) {
 			t.Errorf("%s: %v", name, err)
 		}
 		n++
@@ -62,11 +63,11 @@ func TestTheGateAsksUntilTheNodeIsSynced(t *testing.T) {
 	ctx, n := context.Background(), &node{err: errors.New("no answer")}
 	g := Gate(n)
 	read := func() error { _, err := g.PoolState(ctx, chain.PoolID{}); return err }
-	if err := read(); !errors.Is(err, n.err) || errors.Is(err, ports.ErrNotSynced) {
+	if err := read(); !errors.Is(err, n.err) || errors.Is(err, chainport.ErrNotSynced) {
 		t.Errorf("no answer: %v", err)
 	}
 	n.err = nil
-	if err := read(); !errors.Is(err, ports.ErrNotSynced) {
+	if err := read(); !errors.Is(err, chainport.ErrNotSynced) {
 		t.Errorf("not synced: %v", err)
 	}
 	n.synced = true
@@ -119,7 +120,7 @@ func TestAStaleProviderReadsAsUnknown(t *testing.T) {
 		if c.tip.asked != 1 {
 			t.Errorf("%s: the tip was asked %d times", name, c.tip.asked)
 		}
-		if e, ok := r.(ports.OpCertCounterEnforcer); !ok || !e.OpCertCounterEnforced() {
+		if e, ok := r.(chainport.OpCertCounterEnforcer); !ok || !e.OpCertCounterEnforced() {
 			t.Errorf("%s: whose counter it is was lost", name)
 		}
 	}

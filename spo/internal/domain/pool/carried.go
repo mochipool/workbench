@@ -6,6 +6,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 )
 
 // Role is the kind of key that the file asks for, read from the name of the slot as
@@ -22,7 +23,7 @@ func (t TransferFile) Role() custody.Role {
 
 // AskedKey is the hash of the key that the file names.
 func (t TransferFile) AskedKey() (identity.Ref, error) {
-	e, err := ParseEnvelope(t.SigningVKey)
+	e, err := keyfile.ParseEnvelope(t.SigningVKey)
 	if err != nil {
 		return identity.Ref{}, fmt.Errorf("signing-vkey: %w", err)
 	}

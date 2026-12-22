@@ -15,7 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/fido2cli"
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 )
 
 // Command-level tests of the custody follow-up (M1, S1, S3, S4, S5), over
@@ -399,7 +399,7 @@ func TestPINAndFactorOutputsAreDestroyedAtTheEndOfACommand(t *testing.T) {
 			}
 		})
 	}
-	var _ ports.FactorSource = (*fido2cli.Source)(nil)
+	var _ factorport.FactorSource = (*fido2cli.Source)(nil)
 }
 
 // S4 (continued): the same rule for the other commands that read a PIN and make
@@ -500,7 +500,7 @@ func TestPINAndFactorOutputsAreDestroyedByRotateInitAndSlotRemove(t *testing.T) 
 		}
 		check(t, before)
 	})
-	var _ ports.FactorSource = (*fido2cli.Source)(nil)
+	var _ factorport.FactorSource = (*fido2cli.Source)(nil)
 }
 
 // B': init --policy hardware creates the workspace under that policy at once; no

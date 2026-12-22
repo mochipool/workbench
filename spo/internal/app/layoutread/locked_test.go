@@ -14,7 +14,8 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/layoutread"
 	"github.com/mochipool/workbench/spo/internal/domain/layout"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
 	"github.com/mochipool/workbench/spo/test/layoutfix"
 )
 
@@ -91,7 +92,7 @@ func TestParsePinFormsAndRefusals(t *testing.T) {
 			t.Errorf("%q: %v", bad, err)
 		}
 	}
-	lp := layoutread.PinFromLocal([]byte{1, 2}, ports.LayoutPin{Sequence: 4, HeadHash: []byte{9}})
+	lp := layoutread.PinFromLocal([]byte{1, 2}, layoutport.LayoutPin{Sequence: 4, HeadHash: []byte{9}})
 	if lp.Kind != layoutread.PinExact || lp.Sequence != 4 || len(lp.WorkspaceID) != 2 {
 		t.Fatalf("%+v", lp)
 	}
@@ -485,7 +486,7 @@ func TestTheLockedPassAsksNoCredentialAndReportsWhatItCannotEstablish(t *testing
 // endless serves an unending stream for the names it is asked to, counting what
 // is read.
 type endless struct {
-	inner ports.ObjectReader
+	inner objectport.ObjectReader
 	match func(name string) bool
 	read  atomic.Int64
 }
@@ -636,7 +637,7 @@ func TestMissingInputsAreRefusedNotRun(t *testing.T) {
 	if _, err := layoutread.CheckUnlocked(ctx, layoutread.UnlockedInput{Reader: w.Dir, Locked: lr}); err == nil {
 		t.Error("no keys")
 	}
-	if _, err := layoutread.BuildScratch(ctx, nil, &fileWriter{}, ports.Snapshot{}); err == nil {
+	if _, err := layoutread.BuildScratch(ctx, nil, &fileWriter{}, layoutport.Snapshot{}); err == nil {
 		t.Error("no scratch")
 	}
 }
@@ -801,7 +802,7 @@ func TestAManifestUnderAnotherEpochOrOfAnUnknownFormatIsRefused(t *testing.T) {
 
 // a reader whose Get cancels the context while the body is being read
 type cancelling struct {
-	inner  ports.ObjectReader
+	inner  objectport.ObjectReader
 	cancel context.CancelFunc
 	name   string
 }

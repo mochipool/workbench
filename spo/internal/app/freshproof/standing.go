@@ -15,7 +15,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/partylog"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 )
 
 // ---- a newer wallet proof, and a revoke of one ------------------------------------
@@ -51,7 +53,7 @@ func (s storedProof) walletKey() (party.WalletKey, bool) {
 // enrolment (SPO-Xparty-PR-007).
 //
 // spec: SPO-Xmail-IF-010, SPO-Xmail-SEC-003
-func (n Service) onWalletBinding(ctx context.Context, o ports.OpenedEnvelope, m party.WalletBinding, now time.Time) (string, error) {
+func (n Service) onWalletBinding(ctx context.Context, o partyport.OpenedEnvelope, m party.WalletBinding, now time.Time) (string, error) {
 	if n.Proofs.Binding == nil {
 		return "", appmail.Refused(ErrNoProofKit)
 	}
@@ -114,7 +116,7 @@ func (n Service) onWalletBinding(ctx context.Context, o ports.OpenedEnvelope, m 
 // authority, not the sender's.
 //
 // spec: SPO-Xmail-IF-011, SPO-Xmail-SEC-003
-func (n Service) onWalletRevoke(ctx context.Context, o ports.OpenedEnvelope, m party.WalletRevoke, now time.Time) (effect, detail string, err error) {
+func (n Service) onWalletRevoke(ctx context.Context, o partyport.OpenedEnvelope, m party.WalletRevoke, now time.Time) (effect, detail string, err error) {
 	vr, err := parties.VerifyWalletRevoke(m.Statement, m.Key, now)
 	if err != nil {
 		return "", "", appmail.Refused(fmt.Errorf("the revoke does not hold: %w", err))
@@ -191,7 +193,7 @@ func (st *proofState) dropWithdrawn(rv parties.WalletRevokes) error {
 // keys of the envelope's sender. Like a wallet's revoke it takes effect on arrival.
 //
 // spec: SPO-Xmail-IF-061, SPO-Xmail-SEC-003
-func (n Service) onDeviceRevoke(ctx context.Context, o ports.OpenedEnvelope, m party.DeviceRevoke, now time.Time) (effect, detail string, err error) {
+func (n Service) onDeviceRevoke(ctx context.Context, o partyport.OpenedEnvelope, m party.DeviceRevoke, now time.Time) (effect, detail string, err error) {
 	id := o.Sender().Identity
 	vr, err := walletproof.VerifyDeviceRevoke(id.Ed25519, id.X25519, m.NotBefore, m.Signature, now.Unix(), walletproof.DefaultPolicy())
 	if err != nil {
@@ -235,7 +237,7 @@ func (n Service) onDeviceRevoke(ctx context.Context, o ports.OpenedEnvelope, m p
 }
 
 // Take is the effect of an admitted message about a wallet proof.
-func (n Service) Take(ctx context.Context, o ports.OpenedEnvelope, body party.Body, via ports.TransportKind, now time.Time) (h appmail.Handled, err error) {
+func (n Service) Take(ctx context.Context, o partyport.OpenedEnvelope, body party.Body, via envelopeport.TransportKind, now time.Time) (h appmail.Handled, err error) {
 	h = appmail.Handled{Type: o.Type(), Sender: o.Sender().Fingerprint, HasSender: true}
 	switch m := body.(type) {
 	case party.ProofChallenge:
@@ -341,7 +343,7 @@ func (n Service) AskRenewal(ctx context.Context, names []string) ([]mail.OutItem
 // open at a time; the same again only brings its date up to date.
 //
 // spec: SPO-Xmail-IF-062, SPO-Xmail-SEC-003
-func (n Service) onProofRenewal(ctx context.Context, o ports.OpenedEnvelope, m party.ProofRenewal, now time.Time) (effect string, err error) {
+func (n Service) onProofRenewal(ctx context.Context, o partyport.OpenedEnvelope, m party.ProofRenewal, now time.Time) (effect string, err error) {
 	from := appmail.HexFP(o.Sender().Fingerprint)
 	err = n.Store.Update(ctx, func(w ports.NamedWriter) error {
 		_, ps, err := n.Lookup(w)

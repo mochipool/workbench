@@ -9,7 +9,7 @@ import (
 	"github.com/blinklabs-io/bursa"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 func TestVKeyDeriverRoundTrip(t *testing.T) {
@@ -21,25 +21,25 @@ func TestVKeyDeriverRoundTrip(t *testing.T) {
 	}
 	defer mn.Destroy()
 
-	type gen func() (ports.KeyPair, error)
+	type gen func() (keyport.KeyPair, error)
 	cases := map[string]gen{
-		"cold":      func() (ports.KeyPair, error) { return sk.GenerateCold(ctx) },
-		"payment":   func() (ports.KeyPair, error) { return sk.GeneratePayment(ctx) },
-		"stake":     func() (ports.KeyPair, error) { return sk.GenerateStake(ctx) },
-		"drep":      func() (ports.KeyPair, error) { return sk.GenerateDRep(ctx) },
-		"cc-cold":   func() (ports.KeyPair, error) { return sk.GenerateCommitteeCold(ctx) },
-		"cc-hot":    func() (ports.KeyPair, error) { return sk.GenerateCommitteeHot(ctx) },
-		"drep-x":    func() (ports.KeyPair, error) { return sk.DeriveDRep(ctx, mn, 0, 1) },
-		"cc-cold-x": func() (ports.KeyPair, error) { return sk.DeriveCommitteeCold(ctx, mn, 0, 2) },
-		"cc-hot-x":  func() (ports.KeyPair, error) { return sk.DeriveCommitteeHot(ctx, mn, 0, 3) },
-		"payment-x": func() (ports.KeyPair, error) {
+		"cold":      func() (keyport.KeyPair, error) { return sk.GenerateCold(ctx) },
+		"payment":   func() (keyport.KeyPair, error) { return sk.GeneratePayment(ctx) },
+		"stake":     func() (keyport.KeyPair, error) { return sk.GenerateStake(ctx) },
+		"drep":      func() (keyport.KeyPair, error) { return sk.GenerateDRep(ctx) },
+		"cc-cold":   func() (keyport.KeyPair, error) { return sk.GenerateCommitteeCold(ctx) },
+		"cc-hot":    func() (keyport.KeyPair, error) { return sk.GenerateCommitteeHot(ctx) },
+		"drep-x":    func() (keyport.KeyPair, error) { return sk.DeriveDRep(ctx, mn, 0, 1) },
+		"cc-cold-x": func() (keyport.KeyPair, error) { return sk.DeriveCommitteeCold(ctx, mn, 0, 2) },
+		"cc-hot-x":  func() (keyport.KeyPair, error) { return sk.DeriveCommitteeHot(ctx, mn, 0, 3) },
+		"payment-x": func() (keyport.KeyPair, error) {
 			w, err := sk.DeriveWallet(ctx, mn, 0, 4)
 			if err == nil {
 				w.Stake.SKey.Destroy()
 			}
 			return w.Payment, err
 		},
-		"stake-x": func() (ports.KeyPair, error) {
+		"stake-x": func() (keyport.KeyPair, error) {
 			w, err := sk.DeriveWallet(ctx, mn, 0, 5)
 			if err == nil {
 				w.Payment.SKey.Destroy()
@@ -133,7 +133,7 @@ func TestVKeyDeriverUnsupportedAndMalformed(t *testing.T) {
 	// KES and VRF keys are derivable since `node export` and the import of a hot
 	// key by stem pair them with their verification key (SPO-Xcustody-PRE-009);
 	// BLS is not.
-	for name, g := range map[string]func(context.Context) (ports.KeyPair, error){
+	for name, g := range map[string]func(context.Context) (keyport.KeyPair, error){
 		"kes": KeyGen{}.GenerateKES, "vrf": KeyGen{}.GenerateVRF,
 	} {
 		kp, err := g(ctx)
@@ -147,7 +147,7 @@ func TestVKeyDeriverUnsupportedAndMalformed(t *testing.T) {
 		kp.SKey.Destroy()
 	}
 	bls := secret.Take([]byte(`{"type":"BlsSigningKey_bls12-381-BLS-Signature-Minimal-Signature-Size","description":"x","cborHex":"5820` + string(bytes.Repeat([]byte("ab"), 32)) + `"}`))
-	if _, err := d.DeriveVerificationKey(ctx, bls); !errors.Is(err, ports.ErrKeyTypeUnsupported) {
+	if _, err := d.DeriveVerificationKey(ctx, bls); !errors.Is(err, keyport.ErrKeyTypeUnsupported) {
 		t.Fatalf("bls: %v", err)
 	}
 	for _, bad := range []string{`not json`, `{"type":"PaymentSigningKeyShelley_ed25519","description":"x","cborHex":"5820ab"}`, `{"type":"PaymentSigningKeyShelley_ed25519","description":"x","cborHex":"zz"}`} {

@@ -10,17 +10,17 @@ import (
 	"github.com/blinklabs-io/gouroboros/protocol/localstatequery"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
-var _ ports.PoolInfoReader = (*Client)(nil)
+var _ chainport.PoolInfoReader = (*Client)(nil)
 
 // PoolInfo reads the registration data the pool import needs: the pool's
 // parameters from GetPoolState (pledge, cost, margin, reward account, owners,
 // relays, metadata, VRF key hash) and the opcert counter from the chain-
 // dependent state. None means the node has no such pool registered. The time
 // of the last registration update is not on the node's state, so no
-// ports.PoolUpdateReader is implemented.
+// chainport.PoolUpdateReader is implemented.
 func (c *Client) PoolInfo(ctx context.Context, pool chain.PoolID) (chain.Reading[chain.PoolInfo], error) {
 	var (
 		res      *localstatequery.PoolStateResult

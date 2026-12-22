@@ -397,7 +397,7 @@ func TestStatementsAreSeparatedFromEachOther(t *testing.T) {
 	if binding[0] != 's' || revoke[0] != 's' || devRevoke[0] != 0x83 {
 		t.Fatalf("first bytes %#x %#x %#x", binding[0], revoke[0], devRevoke[0])
 	}
-	if !walletproof.IsReserved(binding) || !walletproof.IsReserved(revoke) {
+	if !cose.IsReserved(binding) || !cose.IsReserved(revoke) {
 		t.Error("a statement payload is not reserved for the generic message path")
 	}
 	// The Sig_structure of a statement is a CBOR array starting 0x84 "Signature1";

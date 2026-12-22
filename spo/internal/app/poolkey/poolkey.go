@@ -20,13 +20,16 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mochipool/workbench/spo/internal/app/hwkeys"
 	"github.com/mochipool/workbench/spo/internal/app/keyring"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/cose"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Refusals.
@@ -65,8 +68,8 @@ func plainName(s string) (string, error) {
 // given or a fresh phrase.
 type GenerateCalidusKey struct {
 	Store     ports.NamedStore
-	Deriver   ports.CalidusKeyDeriver
-	Mnemonics ports.MnemonicGenerator // when no phrase is given
+	Deriver   keyport.CalidusKeyDeriver
+	Mnemonics keyport.MnemonicGenerator // when no phrase is given
 }
 
 // GenerateCalidusKeyRequest names the key.
@@ -123,7 +126,7 @@ func (uc GenerateCalidusKey) Run(ctx context.Context, req GenerateCalidusKeyRequ
 	if req.Mnemonic == nil {
 		words, err = uc.Mnemonics.GenerateMnemonic(ctx)
 	} else {
-		words, err = ports.NormalizeMnemonic(req.Mnemonic)
+		words, err = keyport.NormalizeMnemonic(req.Mnemonic)
 	}
 	if err != nil {
 		return res, err
@@ -141,7 +144,7 @@ func (uc GenerateCalidusKey) Run(ctx context.Context, req GenerateCalidusKeyRequ
 	if err != nil {
 		return res, err
 	}
-	file, err := ports.MnemonicFile(words)
+	file, err := keyport.MnemonicFile(words)
 	if err != nil {
 		return res, err
 	}
@@ -189,14 +192,14 @@ func refuseExisting(r ports.NamedReader, refs ...ports.NamedRef) error {
 // built: a hardware or remote cold key is refused up front.
 type GenerateCalidusRegistration struct {
 	Store   ports.NamedStore
-	Signers ports.SignerDirectory
+	Signers keyport.SignerDirectory
 	// Clock names the file and, when no nonce is given and Tip is nil, gives
 	// the nonce.
 	Clock ports.Clock
 	// Tip, when set, gives the nonce its default: the current slot of the
 	// active work mode (SPO-15-MODE-001). When nil the default is the mainnet
 	// slot of the clock, which is what cardano-signer chooses.
-	Tip ports.TipReader
+	Tip chainport.TipReader
 	// BeforeDevice, when set, is called before a hardware cold key is asked to
 	// sign (SPO-15-PR-001): it shows what the device will display and asks the
 	// operator to continue. An error stops the registration before the device is
@@ -316,7 +319,7 @@ func (uc GenerateCalidusRegistration) Run(ctx context.Context, req CalidusRegist
 		return res, coldErr
 	}
 	// The signing plan: the cold key must be able to sign a Calidus registration.
-	if _, err := ports.PlanSignatures(uc.Signers, []custody.Slot{{
+	if _, err := keyport.PlanSignatures(uc.Signers, []custody.Slot{{
 		Label: "sign the Calidus registration", Key: cold,
 		Demand: custody.Demand{Role: custody.RolePoolCold, Operation: custody.OpSignCip88},
 	}}); err != nil {
@@ -326,7 +329,7 @@ func (uc GenerateCalidusRegistration) Run(ctx context.Context, req CalidusRegist
 	if err != nil {
 		return res, err
 	}
-	signer, ok := sg.(ports.Cip88Signer)
+	signer, ok := sg.(signatureport.Cip88Signer)
 	if !ok {
 		return res, ErrNoSigner
 	}
@@ -349,7 +352,7 @@ func (uc GenerateCalidusRegistration) Run(ctx context.Context, req CalidusRegist
 		}
 	}
 	reg := cose.Cip88{PoolID: pid, CalidusPub: calPub, Nonce: nonce}
-	if hwkeys.IsHardware(sg) && uc.BeforeDevice != nil {
+	if txport.IsHardware(sg) && uc.BeforeDevice != nil {
 		ph := reg.PayloadHash()
 		dh := cose.Blake2b224(ph[:])
 		pb, err := chain.Bech32Encode("pool", pid[:])

@@ -437,7 +437,7 @@ func TestObligation6NoApproveWithoutReview(t *testing.T) {
 	}
 }
 
-// Obligation 4: nothing here builds a ports.Received; the signer and the
+// Obligation 4: nothing here builds a envelopeport.Received; the signer and the
 // coordinator are fed from the transports' own Receive.
 //
 // spec: SPO-Xparty-INV-024
@@ -448,7 +448,7 @@ func TestObligation4HandleIsFedOnlyFromATransport(t *testing.T) {
 			continue
 		}
 		src, _ := os.ReadFile(name)
-		for _, bad := range []string{"FileReceived(", "NetworkReceived(", "ports.Received{", "Received{Envelope"} {
+		for _, bad := range []string{"FileReceived(", "NetworkReceived(", "envelopeport.Received{", "Received{Envelope"} {
 			if strings.Contains(string(src), bad) {
 				t.Errorf("%s contains %q", name, bad)
 			}

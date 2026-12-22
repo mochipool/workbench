@@ -6,7 +6,7 @@ import (
 	"errors"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/nodeport"
 )
 
 var errLinuxOnly = errors.New("the RAM file-system check exists for Linux only, so no key is written in clear on this platform")
@@ -21,7 +21,7 @@ func (Writer) OpenDir(string) (*Dir, error) { return nil, errLinuxOnly }
 func (*Dir) Close() error { return nil }
 
 // Write always refuses.
-func (*Dir) Write(ports.HotFileKind, *secret.Buffer) (string, error) { return "", errLinuxOnly }
+func (*Dir) Write(nodeport.HotFileKind, *secret.Buffer) (string, error) { return "", errLinuxOnly }
 
 // Remove does nothing.
-func (*Dir) Remove(ports.HotFileKind) {}
+func (*Dir) Remove(nodeport.HotFileKind) {}

@@ -14,7 +14,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	dgov "github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // A PlutusV3 script that is not the constitution's; the hash of this file is
@@ -38,15 +38,15 @@ type fakeEvaluator struct {
 }
 
 func (*fakeEvaluator) Source() chain.Source { return "fake evaluator" }
-func (e *fakeEvaluator) EvaluateTx(_ context.Context, tx []byte) (chain.Reading[[]ports.EvaluatedRedeemer], error) {
+func (e *fakeEvaluator) EvaluateTx(_ context.Context, tx []byte) (chain.Reading[[]txport.EvaluatedRedeemer], error) {
 	e.calls = append(e.calls, tx)
 	switch {
 	case e.failure != nil:
-		return chain.Unknown[[]ports.EvaluatedRedeemer]("failed"), e.failure
+		return chain.Unknown[[]txport.EvaluatedRedeemer]("failed"), e.failure
 	case e.unknown != "":
-		return chain.Unknown[[]ports.EvaluatedRedeemer](e.unknown), nil
+		return chain.Unknown[[]txport.EvaluatedRedeemer](e.unknown), nil
 	}
-	return chain.Value([]ports.EvaluatedRedeemer{{Tag: txbuild.RedeemProposing, Index: 0, Units: e.units}}), nil
+	return chain.Value([]txport.EvaluatedRedeemer{{Tag: txbuild.RedeemProposing, Index: 0, Units: e.units}}), nil
 }
 
 type listUtxos []chain.Utxo
@@ -306,8 +306,8 @@ func TestActionSubmitGuardrailsRefusals(t *testing.T) {
 		}, "has no guardrails script", governance.ErrScriptMismatch, nil},
 		"the provider cannot say": {func(_ *govFix, ev *fakeEvaluator) { ev.unknown = "ogmios error 3005: Unknown input" }, "could not be determined", governance.ErrEvaluationUnknown, nil},
 		"the script fails": {func(_ *govFix, ev *fakeEvaluator) {
-			ev.failure = fmt.Errorf("%w: the guardrails script rejected the proposal", ports.ErrScriptFailed)
-		}, "nothing was signed", ports.ErrScriptFailed, nil},
+			ev.failure = fmt.Errorf("%w: the guardrails script rejected the proposal", txport.ErrScriptFailed)
+		}, "nothing was signed", txport.ErrScriptFailed, nil},
 		"no collateral candidate": {func(f *govFix, _ *fakeEvaluator) { f.utxos = listUtxos{utxoOf(0xaa, 0, 500_000_000)} }, "5 to 10 ADA", txbuild.ErrNoCollateral, nil},
 		"a candidate with tokens": {func(f *govFix, _ *fakeEvaluator) {
 			c := utxoOf(0xbb, 1, 6_000_000)

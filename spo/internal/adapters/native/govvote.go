@@ -13,7 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
 )
 
 // Vote files and the voting procedures of a body, as cardano-cli 11.2.3.0
@@ -74,62 +74,62 @@ var decisions = []governance.Decision{common.GovVoteNo: governance.No, common.Go
 // SanitizeVoteDescription is governance.SanitizeDescription.
 func SanitizeVoteDescription(title string) string { return governance.SanitizeDescription(title) }
 
-// BuildVoteFile implements ports.VoteFileBuilder. CLIEnvelope is the file
+// BuildVoteFile implements governanceport.VoteFileBuilder. CLIEnvelope is the file
 // `cardano-cli governance vote create` writes (four-space indent, empty
 // description); Envelope is what 24a stores: the same with the description
 // injected and jq's two-space indent.
 //
 // spec: SPO-24a-EXT-004, SPO-24a-OUT-001, SPO-Pfiles-OUT-029
-func (Ledger) BuildVoteFile(v governance.Vote, description string) (ports.VoteFile, error) {
+func (Ledger) BuildVoteFile(v governance.Vote, description string) (governanceport.VoteFile, error) {
 	if err := v.Validate(); err != nil {
-		return ports.VoteFile{}, err
+		return governanceport.VoteFile{}, err
 	}
 	b, err := encodeVote(v)
 	if err != nil {
-		return ports.VoteFile{}, err
+		return governanceport.VoteFile{}, err
 	}
 	cli, err := textEnvelope(voteEnvelopeType, "", hex.EncodeToString(b), "    ")
 	if err != nil {
-		return ports.VoteFile{}, err
+		return governanceport.VoteFile{}, err
 	}
 	env, err := textEnvelope(voteEnvelopeType, description, hex.EncodeToString(b), "  ")
 	if err != nil {
-		return ports.VoteFile{}, err
+		return governanceport.VoteFile{}, err
 	}
-	out := ports.VoteFile{Vote: v, CBOR: b, Envelope: env, CLIEnvelope: cli, Description: description}
+	out := governanceport.VoteFile{Vote: v, CBOR: b, Envelope: env, CLIEnvelope: cli, Description: description}
 	back, err := Ledger{}.DecodeVoteFile(env)
 	if err != nil || back.Vote != v {
-		return ports.VoteFile{}, errors.New("the encoded vote does not read back as the vote it was made from")
+		return governanceport.VoteFile{}, errors.New("the encoded vote does not read back as the vote it was made from")
 	}
 	return out, nil
 }
 
-// DecodeVoteFile implements ports.VoteFileBuilder. A file with more than one
+// DecodeVoteFile implements governanceport.VoteFileBuilder. A file with more than one
 // voter or one action is refused (upstream examines the first entry only), and
 // so is one whose bytes are not the ones the builder writes for the vote read.
 //
 // spec: SPO-24b-IF-005, SPO-24b-PRE-003
-func (Ledger) DecodeVoteFile(envelope []byte) (ports.VoteFile, error) {
+func (Ledger) DecodeVoteFile(envelope []byte) (governanceport.VoteFile, error) {
 	var e struct {
 		Type        string `json:"type"`
 		Description string `json:"description"`
 		CborHex     string `json:"cborHex"`
 	}
 	if err := json.Unmarshal(envelope, &e); err != nil || e.CborHex == "" {
-		return ports.VoteFile{}, errors.New("the file is not a text envelope with a cborHex")
+		return governanceport.VoteFile{}, errors.New("the file is not a text envelope with a cborHex")
 	}
 	if e.Type != voteEnvelopeType {
-		return ports.VoteFile{}, fmt.Errorf("the envelope type is %q, not %q: not a vote file", e.Type, voteEnvelopeType)
+		return governanceport.VoteFile{}, fmt.Errorf("the envelope type is %q, not %q: not a vote file", e.Type, voteEnvelopeType)
 	}
 	raw, err := hex.DecodeString(e.CborHex)
 	if err != nil {
-		return ports.VoteFile{}, errors.New("the vote cborHex is not hex")
+		return governanceport.VoteFile{}, errors.New("the vote cborHex is not hex")
 	}
 	v, err := decodeVote(raw)
 	if err != nil {
-		return ports.VoteFile{}, err
+		return governanceport.VoteFile{}, err
 	}
-	return ports.VoteFile{Vote: v, CBOR: raw, Envelope: append([]byte(nil), envelope...), Description: e.Description}, nil
+	return governanceport.VoteFile{Vote: v, CBOR: raw, Envelope: append([]byte(nil), envelope...), Description: e.Description}, nil
 }
 
 // encodeVote writes the voting-procedures map of one vote.
@@ -238,5 +238,5 @@ func encodeVotingProcedures(votes []txbuild.VoteAttachment) ([]byte, error) {
 var _ = chain.TxID{}
 
 var (
-	_ ports.VoteFileBuilder = Ledger{}
+	_ governanceport.VoteFileBuilder = Ledger{}
 )

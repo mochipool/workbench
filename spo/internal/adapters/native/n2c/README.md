@@ -16,7 +16,7 @@ defer c.Close()
 ```
 
 * `n2c.DialLazy(cfg)` returns a `Client` that connects on its first operation (under the operation lock), once; a failed connection is remembered and returned by every later operation, so a command waits for an unreachable node once. `cmd/spo/online.go` uses it, so a command that reads nothing from the chain never connects. `Close` is harmless on a client that never connected.
-* `OpCertCounterEnforced()` marks the opcert counter as the node's enforced one (`ports.OpCertCounterEnforcer`); the two-provider cross-check reads it (`chain.CompareOpCertCounters`).
+* `OpCertCounterEnforced()` marks the opcert counter as the node's enforced one (`chainport.OpCertCounterEnforcer`); the two-provider cross-check reads it (`chain.CompareOpCertCounters`).
 * One `Client` is one connection, reused for a whole command. Operations run one at a time. Each operation acquires the ledger state at the node's tip, runs its queries against that one state, and releases it, so the next operation sees a fresh state.
 * The handshake carries the configured network magic; a node on another network refuses it and `Dial` fails.
 * A timeout closes the connection (the protocol state is then unknown). Later calls return `ErrClosed`. A reader that cannot ask returns Unknown, never None.

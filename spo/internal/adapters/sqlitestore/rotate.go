@@ -14,7 +14,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/unlock"
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 )
 
 // FactorPlan is one factor of a slot to be made: its parameters (as bound in
@@ -206,7 +206,7 @@ func (s *Store) PresentRecovery(ctx context.Context, in FactorInputs) (*Recovery
 			o, ferr := factorOutput(ctx, ts.fs.Spec, f, &in)
 			if ferr != nil {
 				destroy()
-				if errors.Is(ferr, ports.ErrFactorNoCredential) {
+				if errors.Is(ferr, factorport.ErrFactorNoCredential) {
 					return nil, fmt.Errorf("%w: the authenticator presented holds no credential of the recovery composite", ErrWrongRecovery)
 				}
 				return nil, ferr
@@ -278,11 +278,11 @@ func (s *Store) rotationGuard(plan RotatePlan) func(t *table) error {
 
 // PreflightFactors checks, before any credential is made, that each authenticator
 // in ins can serve (its profile has what a slot needs) and, where the source can
-// check a PIN without a credential (ports.PINChecker), that its PIN is right.
+// check a PIN without a credential (factorport.PINChecker), that its PIN is right.
 // Each input has its own PIN callback and device, so the PIN of the recovery
 // authenticator is never the daily one. The PINs are read here and again by
 // EnrolFactor; a caller that wants one prompt each caches per input. A wrong PIN
-// ends the preflight with ports.ErrFactorPIN and nothing was created on any
+// ends the preflight with factorport.ErrFactorPIN and nothing was created on any
 // authenticator.
 func PreflightFactors(ctx context.Context, ins ...FactorInputs) error {
 	for _, in := range ins {
@@ -293,12 +293,12 @@ func PreflightFactors(ctx context.Context, ins ...FactorInputs) error {
 		if err != nil {
 			return err
 		}
-		if err := ports.CheckFactorProfile(prof, ports.NeedsOfSlot); err != nil {
+		if err := factorport.CheckFactorProfile(prof, factorport.NeedsOfSlot); err != nil {
 			return err
 		}
 	}
 	for _, in := range ins {
-		chk, ok := in.Source.(ports.PINChecker)
+		chk, ok := in.Source.(factorport.PINChecker)
 		if !ok || in.PIN == nil {
 			continue
 		}
@@ -323,21 +323,21 @@ func PreflightFactors(ctx context.Context, ins ...FactorInputs) error {
 // salt, and asserts once to obtain the output the slot key derives from. The
 // source's Enrol refuses an authenticator that does not confirm credProtect
 // level 3; the capability profile is checked before any prompt.
-func EnrolFactor(ctx context.Context, in FactorInputs, genesisNonce []byte, rnd io.Reader) (FactorPlan, ports.Enrolment, error) {
+func EnrolFactor(ctx context.Context, in FactorInputs, genesisNonce []byte, rnd io.Reader) (FactorPlan, factorport.Enrolment, error) {
 	if in.Source == nil {
-		return FactorPlan{}, ports.Enrolment{}, errors.New("sqlitestore: no factor source")
+		return FactorPlan{}, factorport.Enrolment{}, errors.New("sqlitestore: no factor source")
 	}
 	prof, err := in.Source.Profile(ctx, in.Device)
 	if err != nil {
-		return FactorPlan{}, ports.Enrolment{}, err
+		return FactorPlan{}, factorport.Enrolment{}, err
 	}
-	if err := ports.CheckFactorProfile(prof, ports.NeedsOfSlot); err != nil {
-		return FactorPlan{}, ports.Enrolment{}, err
+	if err := factorport.CheckFactorProfile(prof, factorport.NeedsOfSlot); err != nil {
+		return FactorPlan{}, factorport.Enrolment{}, err
 	}
 	var pin *secret.Buffer
 	if in.PIN != nil {
 		if pin, err = in.PIN(ctx); err != nil {
-			return FactorPlan{}, ports.Enrolment{}, err
+			return FactorPlan{}, factorport.Enrolment{}, err
 		}
 		defer pin.Destroy()
 	}
@@ -345,28 +345,28 @@ func EnrolFactor(ctx context.Context, in FactorInputs, genesisNonce []byte, rnd 
 	if in.Notify != nil {
 		in.Notify("touch the authenticator to make the credential")
 	}
-	en, err := in.Source.Enrol(ctx, ports.EnrolRequest{Device: in.Device, RPID: rpid, PIN: pin})
+	en, err := in.Source.Enrol(ctx, factorport.EnrolRequest{Device: in.Device, RPID: rpid, PIN: pin})
 	if err != nil {
 		return FactorPlan{}, en, err
 	}
-	if en.CredProtect != ports.CredProtectRequired {
-		return FactorPlan{}, en, fmt.Errorf("%w: credProtect level %d confirmed, 3 required", ports.ErrFactorUnsupported, en.CredProtect)
+	if en.CredProtect != factorport.CredProtectRequired {
+		return FactorPlan{}, en, fmt.Errorf("%w: credProtect level %d confirmed, 3 required", factorport.ErrFactorUnsupported, en.CredProtect)
 	}
 	if rnd == nil {
 		rnd = rand.Reader
 	}
-	salt := make([]byte, ports.FactorSaltSize)
+	salt := make([]byte, factorport.FactorSaltSize)
 	if _, err := io.ReadFull(rnd, salt); err != nil {
 		return FactorPlan{}, en, err
 	}
 	if in.Notify != nil {
 		in.Notify("touch the authenticator again to read its secret")
 	}
-	a, err := in.Source.Assert(ctx, ports.AssertRequest{Device: in.Device, CredentialID: en.CredentialID, RPID: rpid, Salt: salt, UserPresence: true, PIN: pin})
+	a, err := in.Source.Assert(ctx, factorport.AssertRequest{Device: in.Device, CredentialID: en.CredentialID, RPID: rpid, Salt: salt, UserPresence: true, PIN: pin})
 	if err != nil {
 		return FactorPlan{}, en, err
 	}
-	if err := a.Require(ports.Requirement{UserPresence: true, UserVerification: true}); err != nil {
+	if err := a.Require(factorport.Requirement{UserPresence: true, UserVerification: true}); err != nil {
 		return FactorPlan{}, en, err
 	}
 	if a.NextOutput != nil {
@@ -767,7 +767,7 @@ func (s *Store) EnrolAndAddFIDO2(ctx context.Context, in FactorInputs) ([]byte, 
 //
 // spec: SPO-Xunlock-PRE-053
 func (s *Store) refuseEnrolled(ctx context.Context, in FactorInputs) error {
-	pr, ok := in.Source.(ports.CredentialProber)
+	pr, ok := in.Source.(factorport.CredentialProber)
 	if !ok {
 		return nil
 	}
@@ -810,7 +810,7 @@ func (s *Store) refuseEnrolled(ctx context.Context, in FactorInputs) error {
 			case held && recovery[string(f.CredentialID)]:
 				return ErrRecoveryCredentialAsDaily
 			case held:
-				return fmt.Errorf("%w (%x); nothing was made", ports.ErrFactorHasSlot, ts.id)
+				return fmt.Errorf("%w (%x); nothing was made", factorport.ErrFactorHasSlot, ts.id)
 			}
 		}
 	}
@@ -898,7 +898,7 @@ func (s *Store) RemoveSlotByRotation(ctx context.Context, req RemoveRequest) (*s
 				return nf, o, old, nil
 			}
 			last = err
-			if !errors.Is(err, ports.ErrFactorNoCredential) {
+			if !errors.Is(err, factorport.ErrFactorNoCredential) {
 				return f, nil, nil, err
 			}
 		}

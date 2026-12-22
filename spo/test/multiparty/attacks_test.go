@@ -15,7 +15,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -27,7 +28,7 @@ func requested(t *testing.T) (*world, *partyrig.Pipe, [][]byte) {
 	t.Helper()
 	w := newWorld(t, nil)
 	w.open()
-	pipe := partyrig.NewPipe(ports.ViaFile)
+	pipe := partyrig.NewPipe(envelopeport.ViaFile)
 	if _, err := w.C.Coordinator().RequestSignatures(ctx, multisig.RequestInput{Ref: poolRef, Purpose: "register mypool"}, pipe.Transport()); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +61,7 @@ func refused(t *testing.T, h multisig.Handled, err error, reason string) {
 
 // bobAnswers makes bob review and approve what is in his inbox, returning the
 // response envelope.
-func bobAnswers(t *testing.T, w *world, reqs [][]byte, via ports.TransportKind) (multisig.Signer, []byte) {
+func bobAnswers(t *testing.T, w *world, reqs [][]byte, via envelopeport.TransportKind) (multisig.Signer, []byte) {
 	t.Helper()
 	bob := w.bobSigner()
 	for _, r := range reqs {
@@ -95,7 +96,7 @@ func TestAttackResponseFromAnEnrolledPartyThatIsNotTheSlotsSigner(t *testing.T) 
 	wit := x.SignID(custody.RoleStake, "xavier", c.Body.ID)
 	env := partyrig.Seal(t, x, w.C, party.SigningResponse{Collection: multisig.CollectionID(poolRef, c), Slot: party.SlotID(slotIndex(t, w, "bob.staking")),
 		Request: party.MessageID{1}, Witness: party.EncodeWitness(wit.VKey, wit.Signature)}, time.Hour)
-	h, err := w.C.Coordinator().Handle(ctx, ports.FileReceived(env))
+	h, err := w.C.Coordinator().Handle(ctx, envelopeport.FileReceived(env))
 	refused(t, h, err, party.ErrNotAuthorised.Error())
 	if w.snapshot() != before {
 		t.Error("the collection changed")
@@ -112,13 +113,13 @@ func TestAttackResponseFromAnEnrolledPartyThatIsNotTheSlotsSigner(t *testing.T) 
 // spec: SPO-Xparty-INV-007, SPO-Xparty-PRE-002, SPO-Xparty-INV-017
 func TestAttackReplayedResponse(t *testing.T) {
 	w, _, reqs := requested(t)
-	_, resp := bobAnswers(t, w, reqs, ports.ViaFile)
+	_, resp := bobAnswers(t, w, reqs, envelopeport.ViaFile)
 	coord := w.C.Coordinator()
-	if h, err := coord.Handle(ctx, ports.FileReceived(resp)); err != nil || h.Effect != "filled" {
+	if h, err := coord.Handle(ctx, envelopeport.FileReceived(resp)); err != nil || h.Effect != "filled" {
 		t.Fatalf("first = %+v, %v", h, err)
 	}
 	after, events := w.snapshot(), len(w.C.Events())
-	h, err := coord.Handle(ctx, ports.FileReceived(resp))
+	h, err := coord.Handle(ctx, envelopeport.FileReceived(resp))
 	if err != nil || h.Refused || h.Effect != "acknowledged" {
 		t.Fatalf("the accepted answer again = %+v, %v", h, err)
 	}
@@ -138,7 +139,7 @@ func TestAttackRequestWhoseBodyHashDoesNotMatchItsBody(t *testing.T) {
 		KeyRole: custody.RoleStake, KeyHash: [28]byte(w.bobHash), Operation: "witness-transaction", TxBody: body, BodyHash: bad, TTLSlot: c.TTL,
 		NetworkMagic: partyrig.Magic, Purpose: "register"}, 5*time.Minute)
 	bob := w.bobSigner()
-	h, err := bob.Handle(ctx, ports.FileReceived(env))
+	h, err := bob.Handle(ctx, envelopeport.FileReceived(env))
 	if err != nil || h.Refused || h.Effect != "refused" || h.Reason != party.RefuseBodyHash.String() {
 		t.Fatalf("bob = %+v, %v", h, err)
 	}
@@ -150,10 +151,10 @@ func TestAttackRequestWhoseBodyHashDoesNotMatchItsBody(t *testing.T) {
 	}
 	// His refusal reaches the coordinator, which records nothing against the
 	// slot for a request it never sent.
-	back := partyrig.NewPipe(ports.ViaFile)
+	back := partyrig.NewPipe(envelopeport.ViaFile)
 	w.B.Outbox().Flush(ctx, back.Transport())
 	for _, r := range back.Take() {
-		h, err := w.C.Coordinator().Handle(ctx, ports.FileReceived(r))
+		h, err := w.C.Coordinator().Handle(ctx, envelopeport.FileReceived(r))
 		refused(t, h, err, party.ErrStaleRequest.Error())
 	}
 	if w.snapshot() != before {
@@ -168,7 +169,7 @@ func TestAttackTamperedEnvelope(t *testing.T) {
 	bad := append([]byte(nil), reqs[0]...)
 	bad[len(bad)-20] ^= 0x40
 	bob := w.bobSigner()
-	h, err := bob.Handle(ctx, ports.FileReceived(bad))
+	h, err := bob.Handle(ctx, envelopeport.FileReceived(bad))
 	refused(t, h, err, envelope.ErrDecrypt.Error())
 	if h.HasSender {
 		t.Error("a sender is recorded for an envelope that did not decrypt")
@@ -177,10 +178,10 @@ func TestAttackTamperedEnvelope(t *testing.T) {
 		t.Error("a tampered request is waiting")
 	}
 	// And a tampered response at the coordinator.
-	_, resp := bobAnswers(t, w, reqs, ports.ViaFile)
+	_, resp := bobAnswers(t, w, reqs, envelopeport.ViaFile)
 	bad = append([]byte(nil), resp...)
 	bad[len(bad)/2] ^= 1
-	h, err = w.C.Coordinator().Handle(ctx, ports.FileReceived(bad))
+	h, err = w.C.Coordinator().Handle(ctx, envelopeport.FileReceived(bad))
 	refused(t, h, err, envelope.ErrDecrypt.Error())
 	if w.snapshot() != before {
 		t.Error("the collection changed")
@@ -193,7 +194,7 @@ func TestAttackExpiredRequest(t *testing.T) {
 	before := w.snapshot()
 	w.clock.Advance(30 * time.Hour) // the request lives as long as the TTL slot does: 100000 slots, under 28 hours
 	bob := w.bobSigner()
-	h, err := bob.Handle(ctx, ports.FileReceived(reqs[0]))
+	h, err := bob.Handle(ctx, envelopeport.FileReceived(reqs[0]))
 	refused(t, h, err, party.ErrExpired.Error())
 	if w.snapshot() != before {
 		t.Error("the collection changed")
@@ -206,10 +207,10 @@ func TestAttackExpiredRequest(t *testing.T) {
 // spec: SPO-Xparty-INV-005, SPO-Xparty-IF-003
 func TestAttackRevokedParty(t *testing.T) {
 	w, _, reqs := requested(t)
-	_, resp := bobAnswers(t, w, reqs, ports.ViaFile)
+	_, resp := bobAnswers(t, w, reqs, envelopeport.ViaFile)
 	w.C.Revoke("bobparty") // after bob answered, before the answer is imported
 	after := w.snapshot()
-	h, err := w.C.Coordinator().Handle(ctx, ports.FileReceived(resp))
+	h, err := w.C.Coordinator().Handle(ctx, envelopeport.FileReceived(resp))
 	refused(t, h, err, envelope.ErrSenderRevoked.Error())
 	if h.HasSender {
 		t.Error("a revoked sender's fingerprint is a claim, not an authenticated sender: it is not recorded")
@@ -221,7 +222,7 @@ func TestAttackRevokedParty(t *testing.T) {
 		t.Errorf("the slot of the revoked party is %+v: want empty and unassigned", s)
 	}
 	// And it is not requested again.
-	res, err := w.C.Coordinator().RequestSignatures(ctx, multisig.RequestInput{Ref: poolRef}, partyrig.NewPipe(ports.ViaFile).Transport())
+	res, err := w.C.Coordinator().RequestSignatures(ctx, multisig.RequestInput{Ref: poolRef}, partyrig.NewPipe(envelopeport.ViaFile).Transport())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,11 +245,11 @@ func (c counting) Witness(ctx context.Context, k custody.KeyRef, b txbuild.TxBod
 
 type countingDir struct{ s counting }
 
-func (d countingDir) SignerFor(custody.KeyRef) (ports.Signer, error) { return d.s, nil }
+func (d countingDir) SignerFor(custody.KeyRef) (keyport.Signer, error) { return d.s, nil }
 
-// Connected implements ports.SignerDirectory.
-func (d countingDir) Connected(k custody.KeyRef) ([]ports.ConnectedSigner, error) {
-	return ports.ConnectedVia(d, k)
+// Connected implements keyport.SignerDirectory.
+func (d countingDir) Connected(k custody.KeyRef) ([]keyport.ConnectedSigner, error) {
+	return keyport.ConnectedVia(d, k)
 }
 
 // A signer asked to sign a body with a key of the map it cannot decode refuses
@@ -268,7 +269,7 @@ func TestAttackBodyWithAnUnknownCBORKey(t *testing.T) {
 	var n atomic.Int32
 	bob := w.bobSigner()
 	bob.Signers = countingDir{counting{native.VaultSigner{Vault: w.B.Store.Anchor()}, &n}}
-	h, err := bob.Handle(ctx, ports.FileReceived(env))
+	h, err := bob.Handle(ctx, envelopeport.FileReceived(env))
 	if err != nil || h.Refused || h.Effect != "refused" || h.Reason != party.RefuseBodyDecode.String() {
 		t.Fatalf("bob = %+v, %v", h, err)
 	}

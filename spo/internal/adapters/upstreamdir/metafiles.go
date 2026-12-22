@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // maxMetadataFile bounds a user metadata file. Transaction metadata is part of
@@ -19,7 +20,7 @@ const maxMetadataFile = 1 << 20
 // working directory. It never writes (SPO-Pparam-OUT-003).
 type MetadataFiles struct{}
 
-// ReadMetadataFile implements ports.MetadataFileReader. A missing file wraps
+// ReadMetadataFile implements txport.MetadataFileReader. A missing file wraps
 // ports.ErrNotFound; a directory or an oversized file is refused.
 //
 // spec: SPO-Pparam-PRE-005, SPO-Pparam-OUT-003
@@ -49,4 +50,4 @@ func (MetadataFiles) ReadMetadataFile(path string) ([]byte, error) {
 	return b, nil
 }
 
-var _ ports.MetadataFileReader = MetadataFiles{}
+var _ txport.MetadataFileReader = MetadataFiles{}

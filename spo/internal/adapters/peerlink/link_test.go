@@ -16,7 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/grpcwire"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	domain "github.com/mochipool/workbench/spo/internal/domain/peerlink"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport/peerporttest"
 	"github.com/mochipool/workbench/spo/test/fakenet"
@@ -341,7 +341,7 @@ func TestRevocationCutsTheConnection(t *testing.T) {
 	if d, err := la.Receive(short); err == nil {
 		t.Errorf("an envelope of the revoked party was delivered: %q", d.Received.Envelope)
 	}
-	if err := la.Send(ctx, b.fp, []byte("x")); !errors.Is(err, ports.ErrNoRoute) {
+	if err := la.Send(ctx, b.fp, []byte("x")); !errors.Is(err, envelopeport.ErrNoRoute) {
 		t.Error(err)
 	}
 	if lb.Presence().Peers[0].State.Online {

@@ -23,9 +23,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
-	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
@@ -112,7 +112,7 @@ type pfix struct {
 	cfg   WorkspaceConfig
 	// own is Env.OwnUtxos; the default is a chain view in which every input
 	// exists at somebody else's address.
-	own ports.UtxoResolver
+	own chainport.UtxoResolver
 	// edit changes the Env and the kit after the fixture built them.
 	edit      func(*Env, *PartyKit)
 	snapshots []string
@@ -198,9 +198,9 @@ func (f *pfix) deps(term Terminal) Deps {
 		OpenUpstream: plainstore.Upstream,
 		Wire: func(st ports.Store, o WireOptions) (*Env, error) {
 			led := native.Ledger{}
-			env := &Env{Mode: o.Mode, NetworkID: ports.NetworkTestnet, Clock: f.clock, Timers: porttest.RealTimers{}, Genesis: f.ch, Tip: f.ch,
+			env := &Env{Mode: o.Mode, NetworkID: chainport.NetworkTestnet, Clock: f.clock, Timers: porttest.RealTimers{}, Genesis: f.ch, Tip: f.ch,
 				AddressInspector: led, TxIDs: led, TxViewer: native.TxViewer{}, OwnUtxos: f.own,
-				SnapshotResolver: func(p string) ports.UtxoResolver {
+				SnapshotResolver: func(p string) chainport.UtxoResolver {
 					f.snapshots = append(f.snapshots, p)
 					b, _ := os.ReadFile(p)
 					f.snapshotData = append(f.snapshotData, b)
@@ -309,7 +309,7 @@ type pscene struct {
 	C, B   *partyrig.Workspace
 	bob    *pfix
 	bech   string
-	hash   txbuild.KeyHash
+	hash   chain.KeyHash
 	ref    multisig.CollectionRef
 	bodyID chain.TxID
 }
@@ -343,7 +343,7 @@ func newPsceneMeta(t *testing.T, metaURL string) *pscene {
 	body := partyrig.Body(t, ttl, cert.Attachment(500_000_000))
 	s.bodyID = body.ID
 	slots := []signing.Slot{{Name: "bob.staking", Role: custody.RoleStake, KeyHash: s.hash, PartyFingerprint: s.C.FingerprintOf("bob")},
-		{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: txbuild.KeyHash(poolID)}} // nobody is asked for it here
+		{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: chain.KeyHash(poolID)}} // nobody is asked for it here
 	s.ref, err = s.C.Coordinator().Open(context.Background(), multisig.OpenRequest{Name: "reg1", Body: body, TTL: ttl, Slots: slots, Local: txflow.Prepared{}, ByFile: true})
 	if err != nil {
 		t.Fatal(err)
@@ -404,11 +404,11 @@ func openRegistration(t *testing.T, c *partyrig.Workspace, poolID chain.PoolID, 
 	}
 	ttl := uint64(1500)
 	body := partyrig.Body(t, ttl, cert.Attachment(500_000_000))
-	other := signing.Slot{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: txbuild.KeyHash(poolID)}
-	slot := signing.Slot{Name: "bob.staking", Role: custody.RoleStake, KeyHash: txbuild.KeyHash(bob), PartyFingerprint: c.FingerprintOf("bob")}
+	other := signing.Slot{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: chain.KeyHash(poolID)}
+	slot := signing.Slot{Name: "bob.staking", Role: custody.RoleStake, KeyHash: chain.KeyHash(bob), PartyFingerprint: c.FingerprintOf("bob")}
 	if cold {
-		other = signing.Slot{Name: "bob.staking", Role: custody.RoleStake, KeyHash: txbuild.KeyHash(bob)}
-		slot = signing.Slot{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: txbuild.KeyHash(poolID), PartyFingerprint: c.FingerprintOf("bob")}
+		other = signing.Slot{Name: "bob.staking", Role: custody.RoleStake, KeyHash: chain.KeyHash(bob)}
+		slot = signing.Slot{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: chain.KeyHash(poolID), PartyFingerprint: c.FingerprintOf("bob")}
 	}
 	name := "reg1"
 	if len(nameAndParty) == 2 {

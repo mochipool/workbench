@@ -13,7 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/catalyst"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/catalystport"
 )
 
 func (a *app) catalystStatusCommand() *cobra.Command {
@@ -70,7 +70,7 @@ tested against a stand-in.`,
 	return cmd
 }
 
-func snapshotText(s ports.CatalystSnapshot) string {
+func snapshotText(s catalystport.CatalystSnapshot) string {
 	stamp := func(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 	out := "no snapshot time stated"
 	if !s.AsAt.IsZero() {

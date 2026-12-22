@@ -10,6 +10,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // The extra parameters of a transaction command (spec/upstream Pparam, the
@@ -274,10 +275,10 @@ func recordRef(name string) (ports.NamedRef, error) {
 type recordFiles struct {
 	store   ports.NamedStore
 	records map[string]ports.NamedRef
-	next    ports.MetadataFileReader
+	next    txport.MetadataFileReader
 }
 
-func newRecordFiles(store ports.NamedStore, names []string, next ports.MetadataFileReader) (ports.MetadataFileReader, error) {
+func newRecordFiles(store ports.NamedStore, names []string, next txport.MetadataFileReader) (txport.MetadataFileReader, error) {
 	m := map[string]ports.NamedRef{}
 	for _, n := range names {
 		ref, err := recordRef(n)
@@ -289,7 +290,7 @@ func newRecordFiles(store ports.NamedStore, names []string, next ports.MetadataF
 	return recordFiles{store: store, records: m, next: next}, nil
 }
 
-// ReadMetadataFile implements ports.MetadataFileReader.
+// ReadMetadataFile implements txport.MetadataFileReader.
 func (r recordFiles) ReadMetadataFile(path string) ([]byte, error) {
 	ref, ok := r.records[path]
 	if !ok {

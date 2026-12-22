@@ -20,6 +20,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport/peerporttest"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
@@ -237,7 +239,7 @@ func TestPeerLinkThreePeersAStrangerAndARevocation(t *testing.T) {
 	if err := links[0].Refresh(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := links[0].Send(ctx, ps[2].Identity.Fingerprint, []byte("x")); !errors.Is(err, ports.ErrNoRoute) {
+	if err := links[0].Send(ctx, ps[2].Identity.Fingerprint, []byte("x")); !errors.Is(err, envelopeport.ErrNoRoute) {
 		t.Errorf("to a revoked party: %v", err)
 	}
 	exchange(0, 1)
@@ -547,9 +549,9 @@ func TestLinkHelloRefusals(t *testing.T) {
 	}
 	// neither message does anything when it arrives as an envelope
 	for _, body := range []party.Body{h, party.LinkCard{Address: "tcx", Node: a.node, Dial: dial}} {
-		env := partyrig.Received(partyrig.Seal(t, a.Workspace, b.Workspace, body, time.Minute), ports.ViaNetwork)
+		env := partyrig.Received(partyrig.Seal(t, a.Workspace, b.Workspace, body, time.Minute), envelopeport.ViaNetwork)
 		for role, hd := range map[string]interface {
-			Handle(context.Context, ports.Received) (multisig.Handled, error)
+			Handle(context.Context, envelopeport.Received) (multisig.Handled, error)
 		}{"signer": b.Signer(), "coordinator": b.Coordinator()} {
 			if got, err := hd.Handle(ctx, env); err != nil || !got.Refused {
 				t.Errorf("the %s took a %s: %+v %v", role, body.Type(), got, err)
@@ -578,12 +580,12 @@ func TestLinkCardsOutliveARotationAndNotARevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := a.Rotate("alice, new identity")
-	pipe := partyrig.NewPipe(ports.ViaFile)
+	pipe := partyrig.NewPipe(envelopeport.ViaFile)
 	if _, err := a.Outbox().Flush(ctx, pipe.Transport()); err != nil {
 		t.Fatal(err)
 	}
 	for _, env := range pipe.Take() {
-		if h, err := b.Coordinator().Handle(ctx, partyrig.Received(env, ports.ViaFile)); err != nil || h.Refused {
+		if h, err := b.Coordinator().Handle(ctx, partyrig.Received(env, envelopeport.ViaFile)); err != nil || h.Refused {
 			t.Fatalf("%+v %v", h, err)
 		}
 	}
@@ -640,7 +642,7 @@ func (p *peer) newKeys() peerlink.NewKeys {
 	return k
 }
 
-func (p *peer) linkKeys() ports.PeerMover {
+func (p *peer) linkKeys() partyport.PeerMover {
 	return peerlink.Mover{Dial: p.tun.PeerDialKey, Check: peertunnel.CheckAddress, Guard: secret.TryTake, Open: p.Store.Open}
 }
 
@@ -722,7 +724,7 @@ func TestANewNodeKeyEndsTheOldOne(t *testing.T) {
 	connect(la, b.Identity.Fingerprint)
 
 	keys := a.newKeys()
-	done, err := a.Node().RotateWith(ctx, ports.RotateRequest{NewNode: &keys.Node, Address: keys.Address}, nil, func(w ports.NamedWriter, _, _ party.Fingerprint) error {
+	done, err := a.Node().RotateWith(ctx, partyport.RotateRequest{NewNode: &keys.Node, Address: keys.Address}, nil, func(w ports.NamedWriter, _, _ party.Fingerprint) error {
 		return keys.Store(w, a.Registry)
 	})
 	if err != nil {
@@ -745,14 +747,14 @@ func TestANewNodeKeyEndsTheOldOne(t *testing.T) {
 		t.Fatalf("the control: before bob accepts, the old key passes his tunnel: %v", err)
 	}
 
-	pipe := partyrig.NewPipe(ports.ViaFile)
+	pipe := partyrig.NewPipe(envelopeport.ViaFile)
 	if _, err := a.Outbox().Flush(ctx, pipe.Transport()); err != nil {
 		t.Fatal(err)
 	}
 	co := b.Coordinator()
 	co.Link = b.linkKeys()
 	for _, env := range pipe.Take() {
-		if h, err := co.Handle(ctx, partyrig.Received(env, ports.ViaFile)); err != nil || h.Refused {
+		if h, err := co.Handle(ctx, partyrig.Received(env, envelopeport.ViaFile)); err != nil || h.Refused {
 			t.Fatalf("%+v %v", h, err)
 		}
 	}
@@ -793,17 +795,17 @@ func TestAnnouncedAddresses(t *testing.T) {
 			change(a, b, &keys)
 		}
 		var err error
-		if done, err = a.Node().RotateWith(ctx, ports.RotateRequest{NewNode: &keys.Node, Address: keys.Address}, nil); err != nil {
+		if done, err = a.Node().RotateWith(ctx, partyport.RotateRequest{NewNode: &keys.Node, Address: keys.Address}, nil); err != nil {
 			t.Fatal(err)
 		}
-		pipe := partyrig.NewPipe(ports.ViaFile)
+		pipe := partyrig.NewPipe(envelopeport.ViaFile)
 		if _, err := a.Outbox().Flush(ctx, pipe.Transport()); err != nil {
 			t.Fatal(err)
 		}
 		co = b.Coordinator()
 		co.Link = b.linkKeys()
 		for _, env := range pipe.Take() {
-			if h, err := co.Handle(ctx, partyrig.Received(env, ports.ViaFile)); err != nil || h.Refused {
+			if h, err := co.Handle(ctx, partyrig.Received(env, envelopeport.ViaFile)); err != nil || h.Refused {
 				t.Fatalf("%+v %v", h, err)
 			}
 		}

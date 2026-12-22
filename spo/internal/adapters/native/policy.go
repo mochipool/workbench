@@ -7,7 +7,7 @@ import (
 	"github.com/blinklabs-io/gouroboros/cbor"
 
 	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
 )
 
 // ErrScript: a native script file that cannot be read.
@@ -26,7 +26,7 @@ func scriptCBOR(raw []byte) ([]byte, error) {
 // scriptHash is the policy id of a script CBOR.
 func scriptHash(cbor []byte) [28]byte { return nativescript.Hash(0, cbor) }
 
-// PolicyID implements ports.PolicyIDCalculator.
+// PolicyID implements assetport.PolicyIDCalculator.
 //
 // spec: SPO-10-EXT-004
 func (Ledger) PolicyID(scriptJSON []byte) ([28]byte, error) {
@@ -67,4 +67,4 @@ func mintScriptSet(files [][]byte) (cbor.Set, error) {
 	return rawSet(raw), nil
 }
 
-var _ ports.PolicyIDCalculator = Ledger{}
+var _ assetport.PolicyIDCalculator = Ledger{}

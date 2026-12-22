@@ -12,9 +12,10 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -42,44 +43,44 @@ type genFakes struct {
 	}
 }
 
-func (g *genFakes) GeneratePayment(context.Context) (ports.KeyPair, error) {
+func (g *genFakes) GeneratePayment(context.Context) (keyport.KeyPair, error) {
 	g.payCalls++
-	return ports.KeyPair{VKey: []byte(genEnv("PaymentVerificationKeyShelley_ed25519", "Payment Verification Key", payPubHex)),
+	return keyport.KeyPair{VKey: []byte(genEnv("PaymentVerificationKeyShelley_ed25519", "Payment Verification Key", payPubHex)),
 		SKey: secret.Take([]byte(genEnv("PaymentSigningKeyShelley_ed25519", "Payment Signing Key", paySeedHex)))}, nil
 }
-func (g *genFakes) GenerateStake(context.Context) (ports.KeyPair, error) {
+func (g *genFakes) GenerateStake(context.Context) (keyport.KeyPair, error) {
 	g.stakeCalls++
-	return ports.KeyPair{VKey: []byte(genEnv("StakeVerificationKeyShelley_ed25519", "Stake Verification Key", stkPubHex)),
+	return keyport.KeyPair{VKey: []byte(genEnv("StakeVerificationKeyShelley_ed25519", "Stake Verification Key", stkPubHex)),
 		SKey: secret.Take([]byte(genEnv("StakeSigningKeyShelley_ed25519", "Stake Signing Key", stkSeedHex)))}, nil
 }
 func (g *genFakes) GenerateMnemonic(context.Context) (*secret.Buffer, error) {
 	g.phraseCalls++
 	return secret.Take([]byte(fakePhrase)), nil
 }
-func (g *genFakes) DeriveWallet(_ context.Context, m *secret.Buffer, account, index uint32) (ports.WalletKeys, error) {
+func (g *genFakes) DeriveWallet(_ context.Context, m *secret.Buffer, account, index uint32) (keyport.WalletKeys, error) {
 	g.deriveCalls++
 	m.Use(func(b []byte) error { g.derived.phrase = string(b); return nil })
 	g.derived.account, g.derived.idx = account, index
 	if g.derived.phrase != fakePhrase && g.derived.phrase != strings.ToLower(fakePhrase) {
 		if strings.Contains(g.derived.phrase, "bad") {
-			return ports.WalletKeys{}, ports.ErrInvalidMnemonic
+			return keyport.WalletKeys{}, keyport.ErrInvalidMnemonic
 		}
 	}
 	p, _ := g.GeneratePayment(nil)
 	s, _ := g.GenerateStake(nil)
 	g.payCalls, g.stakeCalls = 0, 0
-	return ports.WalletKeys{Payment: p, Stake: s}, nil
+	return keyport.WalletKeys{Payment: p, Stake: s}, nil
 }
 
 type fakeAddrs struct{}
 
-func (fakeAddrs) BuildAddress(n uint8, p txbuild.KeyHash, s *txbuild.KeyHash) (chain.Address, error) {
+func (fakeAddrs) BuildAddress(n uint8, p chain.KeyHash, s *chain.KeyHash) (chain.Address, error) {
 	if s == nil {
 		return chain.Address(fmt.Sprintf("addr_fake_ent_%d_%x", n, p[:2])), nil
 	}
 	return chain.Address(fmt.Sprintf("addr_fake_base_%d_%x_%x", n, p[:2], s[:2])), nil
 }
-func (fakeAddrs) BuildStakeAddress(n uint8, s txbuild.KeyHash) (chain.StakeAddress, error) {
+func (fakeAddrs) BuildStakeAddress(n uint8, s chain.KeyHash) (chain.StakeAddress, error) {
 	return chain.StakeAddress(fmt.Sprintf("stake_fake_%d_%x", n, s[:2])), nil
 }
 
@@ -138,7 +139,7 @@ func noKeyMaterial(t *testing.T, what string, v any, err error) {
 func paymentUC(t *testing.T) (GeneratePaymentAccount, *genFakes, string) {
 	st, dir := newGenDir(t)
 	g := &genFakes{}
-	return GeneratePaymentAccount{Store: st, KeyGen: g, Addresses: fakeAddrs{}, NetworkID: ports.NetworkTestnet}, g, dir
+	return GeneratePaymentAccount{Store: st, KeyGen: g, Addresses: fakeAddrs{}, NetworkID: chainport.NetworkTestnet}, g, dir
 }
 
 // spec: SPO-02-EXT-001, SPO-02-EXT-004, SPO-Pfiles-OUT-001, SPO-Pfiles-OUT-002, SPO-Pfiles-INV-003, SPO-Pfiles-SEC-001
@@ -213,7 +214,7 @@ func TestPaymentAccountFailureLeavesNothing(t *testing.T) {
 
 type failingAddrs struct{ fakeAddrs }
 
-func (failingAddrs) BuildAddress(uint8, txbuild.KeyHash, *txbuild.KeyHash) (chain.Address, error) {
+func (failingAddrs) BuildAddress(uint8, chain.KeyHash, *chain.KeyHash) (chain.Address, error) {
 	return "", errors.New("no address")
 }
 
@@ -231,7 +232,7 @@ func TestPaymentAccountHardwareRefusedUpFront(t *testing.T) {
 func walletUC(t *testing.T) (GenerateWalletAccount, *genFakes, string) {
 	st, dir := newGenDir(t)
 	g := &genFakes{}
-	return GenerateWalletAccount{Store: st, Payment: g, Stake: g, Mnemonics: g, Deriver: g, Addresses: fakeAddrs{}, NetworkID: ports.NetworkMainnet}, g, dir
+	return GenerateWalletAccount{Store: st, Payment: g, Stake: g, Mnemonics: g, Deriver: g, Addresses: fakeAddrs{}, NetworkID: chainport.NetworkMainnet}, g, dir
 }
 
 // spec: SPO-03a-EXT-001, SPO-03a-EXT-004, SPO-03a-EXT-005, SPO-03a-OUT-004, SPO-03a-IF-003, SPO-Pfiles-OUT-001, SPO-Pfiles-OUT-002, SPO-Pfiles-INV-003, SPO-Pfiles-IN-003
@@ -388,7 +389,7 @@ func TestBadMnemonicWritesNothing(t *testing.T) {
 	bad := secret.Take([]byte(strings.Repeat("bad ", 24)))
 	defer bad.Destroy()
 	_, err := uc.Run(context.Background(), GenerateWalletRequest{Name: "w", Source: WalletKeysMnemonic, Mnemonic: bad})
-	if !errors.Is(err, ports.ErrInvalidMnemonic) || len(dirFiles(t, dir)) != 0 {
+	if !errors.Is(err, keyport.ErrInvalidMnemonic) || len(dirFiles(t, dir)) != 0 {
 		t.Fatalf("err %v", err)
 	}
 	noKeyMaterial(t, "error", nil, err)

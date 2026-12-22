@@ -9,16 +9,19 @@ import (
 	"path"
 	"strings"
 
-	"github.com/mochipool/workbench/spo/internal/app/hwkeys"
 	"github.com/mochipool/workbench/spo/internal/app/keyring"
 	"github.com/mochipool/workbench/spo/internal/app/signings"
+	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Refusals of the witness subcommands.
@@ -51,11 +54,11 @@ var (
 // SPO-05d-SEC-002).
 type SignWitnessFile struct {
 	Store    ports.NamedStore
-	Tip      ports.TipReader
+	Tip      chainport.TipReader
 	Clock    ports.Clock
 	Viewer   reviewport.TxViewer
-	TxIDs    ports.TxIDCalculator
-	Signers  ports.SignerDirectory
+	TxIDs    txport.TxIDCalculator
+	Signers  keyport.SignerDirectory
 	Approver reviewport.SigningApprover
 	// NetworkMagic is the network the signer works on: a body for another
 	// network is refused.
@@ -162,11 +165,11 @@ func (uc SignWitnessFile) Run(ctx context.Context, req SignRequest) (SignResult,
 	if err != nil {
 		return SignResult{}, err
 	}
-	w, ok := s.(ports.TxWitnesser)
+	w, ok := s.(txport.TxWitnesser)
 	if !ok {
 		return SignResult{}, fmt.Errorf("the signer of %s cannot make witnesses", key)
 	}
-	res.Hardware = hwkeys.IsHardware(s)
+	res.Hardware = txport.IsHardware(s)
 
 	// Decode and show the body: the signer never approves what it cannot read.
 	cbor, err := pool.ParseTxEnvelope(tf.TxBody)
@@ -232,7 +235,7 @@ func auxViewOf(v reviewport.TxViewer, tx []byte, view txview.TxView) (*txview.Au
 
 // sameKey compares the key alone: a collection keeps the key of a member and not the
 // text beside it. The pool's keys are compared with their text, as upstream does.
-func sameKey(role custody.Role, want txbuild.KeyHash, file []byte) bool {
+func sameKey(role custody.Role, want chain.KeyHash, file []byte) bool {
 	_, h, err := keyOf(file)
 	return role != custody.RolePoolCold && err == nil && h == want
 }
@@ -260,7 +263,7 @@ func signingKey(tf pool.TransferFile, key string) (role custody.Role, kind ports
 		}
 		name = word
 	}
-	kinds, _ := ports.KeyKindsOf(role)
+	kinds, _ := keyport.KeyKindsOf(role)
 	return role, kinds.VKey, name, strings.TrimSuffix(name, role.SlotSuffix()), nil
 }
 
@@ -282,8 +285,8 @@ func sameJSON(a, b []byte) bool {
 // WitnessInfo reports the collection of a pool (upstream 05d `info`).
 type WitnessInfo struct {
 	Store ports.NamedStore
-	Tip   ports.TipReader
-	TxIDs ports.TxIDCalculator
+	Tip   chainport.TipReader
+	TxIDs txport.TxIDCalculator
 }
 
 // SlotInfo is one slot of the report.
@@ -363,7 +366,7 @@ func (uc WitnessInfo) Run(ctx context.Context, poolArg string) (InfoResult, erro
 // ClearWitnesses discards the collection of a pool (upstream 05d `clear`).
 type ClearWitnesses struct {
 	Store ports.NamedStore
-	TxIDs ports.TxIDCalculator
+	TxIDs txport.TxIDCalculator
 }
 
 // ClearRequest names the pool and says whether the operator confirmed.

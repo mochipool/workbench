@@ -7,8 +7,9 @@ import (
 	"strings"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // stakeVKeyType is the envelope type of a stake verification key.
@@ -71,14 +72,14 @@ func (k PublicKey) typed(s string) bool {
 // spec: SPO-Xparty-IF-010, SPO-Xparty-SEC-006
 type PublicKeys struct {
 	Store     ports.NamedStore
-	Addresses ports.AddressBuilder
+	Addresses chainport.AddressBuilder
 	NetworkID uint8
 }
 
 // parsePublic reads an envelope and writes it again, so that nothing but the key
 // and whether it is a device's reaches a store or a file.
 func parsePublic(b []byte) ([]byte, error) {
-	e, err := pool.ParseEnvelope(b)
+	e, err := keyfile.ParseEnvelope(b)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrNotPublicStakeKey, err)
 	}
@@ -95,7 +96,7 @@ func parsePublic(b []byte) ([]byte, error) {
 	if strings.Contains(e.Description, "Hardware") {
 		desc = "Stake Hardware Verification Key"
 	}
-	return pool.MarshalEnvelope(pool.Envelope{Type: e.Type, Description: desc, CborHex: strings.ToLower(e.CborHex)}), nil
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: e.Type, Description: desc, CborHex: strings.ToLower(e.CborHex)}), nil
 }
 
 func (uc PublicKeys) public(name string, raw []byte) (PublicKey, error) {

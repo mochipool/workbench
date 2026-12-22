@@ -10,6 +10,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/checkpoint"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 	"github.com/mochipool/workbench/spo/test/fakesk"
 )
 
@@ -136,7 +137,7 @@ type echoDaily struct {
 	daily *[][]byte
 }
 
-func (e *echoDaily) EnrolSigner(ctx context.Context, req ports.SignerEnrolRequest) (ports.SignerEnrolment, error) {
+func (e *echoDaily) EnrolSigner(ctx context.Context, req factorport.SignerEnrolRequest) (factorport.SignerEnrolment, error) {
 	en, err := e.Source.EnrolSigner(ctx, req)
 	*e.daily = [][]byte{en.CredentialID}
 	return en, err

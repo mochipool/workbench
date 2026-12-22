@@ -30,8 +30,8 @@ func TestRequiredSignersMatchCardanoCLI(t *testing.T) {
 	h1 := mustTxID(t, "6b028c5a3457dae4b2f0985af724de07ed05f4721bb20f2389fa87e89792e08c")
 	in := []chain.Utxo{{TxID: h1, Index: 0, Lovelace: 100_000_000}}
 	outs := []txbuild.Output{{Address: keys.other, Lovelace: 5_000_000}, {Address: keys.addr, Lovelace: 94_830_000}}
-	hash := func(b byte) txbuild.KeyHash {
-		var h txbuild.KeyHash
+	hash := func(b byte) chain.KeyHash {
+		var h chain.KeyHash
 		for i := range h {
 			h[i] = b + byte(i)
 		}
@@ -39,15 +39,15 @@ func TestRequiredSignersMatchCardanoCLI(t *testing.T) {
 	}
 	kit := e.newPolicy(t, keys.dir, "pk", 0)
 	cases := map[string]struct {
-		signers []txbuild.KeyHash
+		signers []chain.KeyHash
 		message []string
 		mint    bool
 	}{
-		"with mint and message":  {signers: []txbuild.KeyHash{hash(7)}, message: []string{"m"}, mint: true},
-		"one":                    {signers: []txbuild.KeyHash{hash(7)}},
-		"one with message":       {signers: []txbuild.KeyHash{hash(7)}, message: []string{"answer"}},
-		"two, unsorted":          {signers: []txbuild.KeyHash{hash(200), hash(3)}},
-		"duplicate is one entry": {signers: []txbuild.KeyHash{hash(9), hash(9)}},
+		"with mint and message":  {signers: []chain.KeyHash{hash(7)}, message: []string{"m"}, mint: true},
+		"one":                    {signers: []chain.KeyHash{hash(7)}},
+		"one with message":       {signers: []chain.KeyHash{hash(7)}, message: []string{"answer"}},
+		"two, unsorted":          {signers: []chain.KeyHash{hash(200), hash(3)}},
+		"duplicate is one entry": {signers: []chain.KeyHash{hash(9), hash(9)}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

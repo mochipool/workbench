@@ -26,6 +26,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -100,7 +101,7 @@ func (e env) wsGPG() gpg.GPG { return gpg.GPG{Tools: e.tc, Runner: execx.OS{}} }
 func wsSec(s string) *ports.Secret { return secret.Take([]byte(s)) }
 
 // wsDeriver derives ed25519 verification keys from 32-byte seed signing keys;
-// the consistency check of an import needs a ports.VerificationKeyDeriver,
+// the consistency check of an import needs a keyport.VerificationKeyDeriver,
 // which native does not implement yet.
 type wsDeriver struct{}
 
@@ -113,7 +114,7 @@ func (wsDeriver) DeriveVerificationKey(_ context.Context, env *ports.Secret) ([]
 		}
 		raw, err := hex.DecodeString(string(span))
 		if err != nil || len(raw) != 34 || raw[0] != 0x58 || raw[1] != 0x20 {
-			return ports.ErrKeyTypeUnsupported
+			return keyport.ErrKeyTypeUnsupported
 		}
 		out = []byte(ed25519.NewKeyFromSeed(raw[2:]).Public().(ed25519.PublicKey))
 		return nil
@@ -229,7 +230,7 @@ func TestKeyProtectionInteroperatesWithUpstreamGpg(t *testing.T) {
 				return nil
 			})
 			if c.typed != c.stored {
-				if _, err := g.Decrypt(ctx, enc.EncrHex, wsSec(c.typed)); !errors.Is(err, ports.ErrWrongPassphrase) {
+				if _, err := g.Decrypt(ctx, enc.EncrHex, wsSec(c.typed)); !errors.Is(err, keyport.ErrWrongPassphrase) {
 					t.Errorf("the keystrokes with a backslash opened upstream's key (%v): upstream's rule is not as pinned", err)
 				}
 			}

@@ -75,7 +75,7 @@ const (
 	maxBackendRef   = 512
 	maxBackendNS    = 256
 	maxBackendKind  = 32
-	maxBackendBlob  = 4096 // ports.MaxWrappedBlob
+	maxBackendBlob  = 4096 // wrapport.MaxWrappedBlob
 	maxFactors      = 8
 )
 

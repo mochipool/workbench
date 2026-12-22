@@ -14,6 +14,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 )
 
 // AssignedExternal is the word for a slot whose signature comes as a file from
@@ -144,7 +145,7 @@ func setOwnerWitness(w ports.NamedWriter, poolN, slot, to string) (changed bool,
 
 // withdrawRequest takes back the request sent for a slot: what has not left stays
 // here, and the party that may have it is told.
-func (c Coordinator) withdrawRequest(w ports.NamedWriter, local ports.LocalIdentity, id party.CollectionID, slot int, next party.Fingerprint, now time.Time) (bool, error) {
+func (c Coordinator) withdrawRequest(w ports.NamedWriter, local partyport.LocalIdentity, id party.CollectionID, slot int, next party.Fingerprint, now time.Time) (bool, error) {
 	st, err := readCoord(w)
 	if err != nil {
 		return false, err
@@ -176,7 +177,7 @@ func (n Node) withdrawSlot(w ports.NamedWriter, collection string, slot int, now
 // withdrawn applies the notice that one request is taken back.
 //
 // spec: SPO-Xparty-INV-203
-func (s Signer) withdrawn(w ports.NamedWriter, o ports.OpenedEnvelope, m party.CollectionClosed, now time.Time) error {
+func (s Signer) withdrawn(w ports.NamedWriter, o partyport.OpenedEnvelope, m party.CollectionClosed, now time.Time) error {
 	st, err := readSigner(w)
 	if err != nil {
 		return err

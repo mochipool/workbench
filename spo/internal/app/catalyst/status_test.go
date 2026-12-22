@@ -7,30 +7,32 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/cose"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/catalystport"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 type fakeService struct {
-	voters map[[32]byte]ports.CatalystVoter
-	stakes map[[32]byte]ports.CatalystStake
+	voters map[[32]byte]catalystport.CatalystVoter
+	stakes map[[32]byte]catalystport.CatalystStake
 	asked  int
 }
 
 func (*fakeService) Service() string { return "stand-in" }
 
-func (f *fakeService) CatalystVoter(_ context.Context, k [32]byte) (ports.CatalystVoter, error) {
+func (f *fakeService) CatalystVoter(_ context.Context, k [32]byte) (catalystport.CatalystVoter, error) {
 	f.asked++
 	v, ok := f.voters[k]
 	if !ok {
-		return v, ports.ErrCatalystNoData
+		return v, catalystport.ErrCatalystNoData
 	}
 	return v, nil
 }
 
-func (f *fakeService) CatalystStake(_ context.Context, k [32]byte) (ports.CatalystStake, error) {
+func (f *fakeService) CatalystStake(_ context.Context, k [32]byte) (catalystport.CatalystStake, error) {
 	f.asked++
 	v, ok := f.stakes[k]
 	if !ok {
-		return v, ports.ErrCatalystNoData
+		return v, catalystport.ErrCatalystNoData
 	}
 	return v, nil
 }
@@ -48,9 +50,9 @@ func TestStatusOfAVotingKey(t *testing.T) {
 	for i := len(delegators); i < MaxDelegatorDetails+3; i++ {
 		delegators = append(delegators, [32]byte{4, byte(i)})
 	}
-	f := &fakeService{voters: map[[32]byte]ports.CatalystVoter{vote: {VotingPower: 7, Delegators: delegators}},
-		stakes: map[[32]byte]ports.CatalystStake{one: {RawPower: 5, RewardAddress: "a"}}}
-	uc := QueryVotingPower{Store: r.store, Service: f, NetworkID: ports.NetworkTestnet}
+	f := &fakeService{voters: map[[32]byte]catalystport.CatalystVoter{vote: {VotingPower: 7, Delegators: delegators}},
+		stakes: map[[32]byte]catalystport.CatalystStake{one: {RawPower: 5, RewardAddress: "a"}}}
+	uc := QueryVotingPower{Store: r.store, Service: f, NetworkID: chainport.NetworkTestnet}
 	res, err := uc.Run(context.Background(), StatusRequest{VoteKey: "0100000000000000000000000000000000000000000000000000000000000000"})
 	if err != nil {
 		t.Fatal(err)
@@ -59,18 +61,18 @@ func TestStatusOfAVotingKey(t *testing.T) {
 	if v.Data.VotingPower != 7 || len(v.Delegators) != MaxDelegatorDetails || v.Unlisted != 3 || f.asked != MaxDelegatorDetails+1 {
 		t.Fatalf("%+v, %d asked", v, f.asked)
 	}
-	if v.Delegators[0].Stake.RawPower != 5 || !errors.Is(v.Delegators[1].Err, ports.ErrCatalystNoData) {
+	if v.Delegators[0].Stake.RawPower != 5 || !errors.Is(v.Delegators[1].Err, catalystport.ErrCatalystNoData) {
 		t.Errorf("%+v", v.Delegators[:2])
 	}
 	if a := v.Delegators[0].Address; len(a) < 11 || a[:11] != "stake_test1" {
 		t.Errorf("address %s", a)
 	}
-	uc.NetworkID = ports.NetworkMainnet
+	uc.NetworkID = chainport.NetworkMainnet
 	if a, _ := uc.stakeAddress(one); a[:6] != "stake1" {
 		t.Errorf("mainnet address %s", a)
 	}
 	// no data for the key asked about is a failure
-	if _, err := uc.Run(context.Background(), StatusRequest{VoteKey: "0900000000000000000000000000000000000000000000000000000000000000"}); !errors.Is(err, ports.ErrCatalystNoData) {
+	if _, err := uc.Run(context.Background(), StatusRequest{VoteKey: "0900000000000000000000000000000000000000000000000000000000000000"}); !errors.Is(err, catalystport.ErrCatalystNoData) {
 		t.Errorf("%v", err)
 	}
 	for _, req := range []StatusRequest{{}, {VoteKey: "x", Stake: "s"}} {
@@ -97,8 +99,8 @@ func TestStatusOfARegistration(t *testing.T) {
 	for i := range k {
 		k[i] = 0x11
 	}
-	f := &fakeService{stakes: map[[32]byte]ports.CatalystStake{}, voters: map[[32]byte]ports.CatalystVoter{}}
-	uc := QueryVotingPower{Store: r.store, Service: f, NetworkID: ports.NetworkTestnet}
+	f := &fakeService{stakes: map[[32]byte]catalystport.CatalystStake{}, voters: map[[32]byte]catalystport.CatalystVoter{}}
+	uc := QueryVotingPower{Store: r.store, Service: f, NetworkID: chainport.NetworkTestnet}
 	run := func() Status {
 		t.Helper()
 		res, err := uc.Run(context.Background(), StatusRequest{Registration: got.Ref.Name + ".vote-registration.cbor"})
@@ -111,11 +113,11 @@ func TestStatusOfARegistration(t *testing.T) {
 	if res := run(); res.Stake != nil || res.Compared != NotCompared || res.Nonce != 424242 || len(res.Voters) != 1 || res.Voters[0].Data != nil {
 		t.Errorf("%+v", res)
 	}
-	f.stakes[pub] = ports.CatalystStake{Delegations: []ports.CatalystDelegation{{VotingKey: k, Weight: 3}}}
+	f.stakes[pub] = catalystport.CatalystStake{Delegations: []catalystport.CatalystDelegation{{VotingKey: k, Weight: 3}}}
 	if res := run(); res.Compared != SameDelegation || len(res.Voters) != 1 {
 		t.Errorf("%+v", res)
 	}
-	f.stakes[pub] = ports.CatalystStake{Delegations: []ports.CatalystDelegation{{VotingKey: other, Weight: 3}}}
+	f.stakes[pub] = catalystport.CatalystStake{Delegations: []catalystport.CatalystDelegation{{VotingKey: other, Weight: 3}}}
 	if res := run(); res.Compared != OtherDelegation || len(res.Voters) != 2 {
 		t.Errorf("%+v", res)
 	}
@@ -125,7 +127,7 @@ func TestStatusOfARegistration(t *testing.T) {
 		t.Errorf("%+v %v", res, err)
 	}
 	delete(f.stakes, pub)
-	if _, err := uc.Run(context.Background(), StatusRequest{Stake: "s"}); !errors.Is(err, ports.ErrCatalystNoData) {
+	if _, err := uc.Run(context.Background(), StatusRequest{Stake: "s"}); !errors.Is(err, catalystport.ErrCatalystNoData) {
 		t.Errorf("%v", err)
 	}
 	// a file that was changed is refused before anything is asked

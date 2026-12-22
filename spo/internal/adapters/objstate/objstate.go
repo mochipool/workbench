@@ -30,7 +30,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/objstore/s3client"
 	"github.com/mochipool/workbench/spo/internal/domain/checkpoint"
 	"github.com/mochipool/workbench/spo/internal/domain/wsstate"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
 	"github.com/mochipool/workbench/spo/internal/ports/stateport"
 )
 
@@ -50,7 +50,7 @@ type Client interface {
 // Objects moves the sealed copies: create-only puts and bounded reads, with
 // deadlines derived from their size. Its names are relative to the prefix.
 type Objects interface {
-	ports.ObjectWriter
+	objectport.ObjectWriter
 	Get(ctx context.Context, name string) (io.ReadCloser, error)
 	// CheckConditionalWrites fails for a store that does not honour them.
 	CheckConditionalWrites(ctx context.Context) error
@@ -174,8 +174,8 @@ func (p *Place) Fetch(ctx context.Context, b wsstate.Blob, w io.Writer) error {
 	if !wsstate.ValidBlobName(b.Name) || b.Size <= 0 || b.Size > wsstate.MaxBlobSize {
 		return wsstate.ErrMalformed
 	}
-	rc, err := p.c.Objects.Get(ports.WithExpectedSize(ctx, b.Size), b.Name)
-	if errors.Is(err, ports.ErrObjectNotFound) {
+	rc, err := p.c.Objects.Get(objectport.WithExpectedSize(ctx, b.Size), b.Name)
+	if errors.Is(err, objectport.ErrObjectNotFound) {
 		return stateport.ErrBlobGone
 	}
 	if err != nil {

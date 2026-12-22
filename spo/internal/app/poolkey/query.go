@@ -9,6 +9,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/cose"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 func hexDecode(s string) ([]byte, error) { return hex.DecodeString(s) }
@@ -21,14 +22,14 @@ func hexString(b []byte) string { return hex.EncodeToString(b) }
 type QueryCalidus struct {
 	Store ports.NamedStore
 	// Reader is nil in offline mode, which has no provider (SPO-15-PRE-006).
-	Reader ports.CalidusKeyReader
+	Reader chainport.CalidusKeyReader
 }
 
 // CalidusQueryResult is what the provider answered. An empty list is an empty
 // answer, not an error (the port note of SPO-15-PRE-007).
 type CalidusQueryResult struct {
-	Filter  ports.CalidusFilter
-	Entries []ports.CalidusEntry // oldest first, as the provider ordered them
+	Filter  chainport.CalidusFilter
+	Entries []chainport.CalidusEntry // oldest first, as the provider ordered them
 	// UniqueIDs is the number of distinct Calidus ids in Entries.
 	UniqueIDs int
 }
@@ -70,16 +71,16 @@ func isHex(s string, n int) bool {
 }
 
 // classify is SPO-15-IF-005: the first match wins.
-func (uc QueryCalidus) classify(ctx context.Context, s string) (ports.CalidusFilter, error) {
+func (uc QueryCalidus) classify(ctx context.Context, s string) (chainport.CalidusFilter, error) {
 	s = trimDir(s)
 	// (1) a Calidus id.
 	if len(s) == 61 && strings.HasPrefix(s, "calidus1") {
 		if !validCalidusID(s) {
-			return ports.CalidusFilter{}, fmt.Errorf("%w: %q is not a valid Calidus id", ErrBadSubject, s)
+			return chainport.CalidusFilter{}, fmt.Errorf("%w: %q is not a valid Calidus id", ErrBadSubject, s)
 		}
-		return ports.CalidusFilter{IDBech: s}, nil
+		return chainport.CalidusFilter{IDBech: s}, nil
 	}
-	var out ports.CalidusFilter
+	var out chainport.CalidusFilter
 	var found bool
 	var ferr error
 	err := uc.Store.View(ctx, func(r ports.NamedReader) error {
@@ -104,12 +105,12 @@ func (uc QueryCalidus) classify(ctx context.Context, s string) (ports.CalidusFil
 				ferr = err
 				return
 			}
-			out, found = ports.CalidusFilter{PoolBech: bech}, true
+			out, found = chainport.CalidusFilter{PoolBech: bech}, true
 		}
 		// (2) <s>.calidus.id
 		if b, ok := get(ports.CalidusID); ok {
 			if id := strings.TrimSpace(string(b)); validCalidusID(id) {
-				out, found = ports.CalidusFilter{IDBech: id}, true
+				out, found = chainport.CalidusFilter{IDBech: id}, true
 			} else {
 				ferr = fmt.Errorf("%w: %s holds no valid Calidus id", ErrBadSubject, ports.NamedRef{Name: s, Kind: ports.CalidusID})
 			}
@@ -117,13 +118,13 @@ func (uc QueryCalidus) classify(ctx context.Context, s string) (ports.CalidusFil
 		}
 		// (3) 64 hex digits: a Calidus public key.
 		if isHex(s, 64) {
-			out, found = ports.CalidusFilter{PubKeyHex: strings.ToLower(s)}, true
+			out, found = chainport.CalidusFilter{PubKeyHex: strings.ToLower(s)}, true
 			return nil
 		}
 		// (4) <s>.calidus.vkey
 		if b, ok := get(ports.CalidusVKey); ok {
 			if h, ok := pubOf(b); ok {
-				out, found = ports.CalidusFilter{PubKeyHex: h}, true
+				out, found = chainport.CalidusFilter{PubKeyHex: h}, true
 			}
 			return nil
 		}
@@ -133,7 +134,7 @@ func (uc QueryCalidus) classify(ctx context.Context, s string) (ports.CalidusFil
 				ferr = fmt.Errorf("%w: %q is not a valid pool id", ErrBadSubject, s)
 				return nil
 			}
-			out, found = ports.CalidusFilter{PoolBech: s}, true
+			out, found = chainport.CalidusFilter{PoolBech: s}, true
 			return nil
 		}
 		// (6) <s>.pool.id: 56 hex digits.
@@ -155,19 +156,19 @@ func (uc QueryCalidus) classify(ctx context.Context, s string) (ports.CalidusFil
 		return nil
 	})
 	if err != nil {
-		return ports.CalidusFilter{}, err
+		return chainport.CalidusFilter{}, err
 	}
 	if ferr != nil {
-		return ports.CalidusFilter{}, ferr
+		return chainport.CalidusFilter{}, ferr
 	}
 	if found {
 		return out, nil
 	}
 	// (8) the word all.
 	if strings.EqualFold(s, "all") {
-		return ports.CalidusFilter{}, nil
+		return chainport.CalidusFilter{}, nil
 	}
-	return ports.CalidusFilter{}, fmt.Errorf("%w: %q", ErrBadSubject, s)
+	return chainport.CalidusFilter{}, fmt.Errorf("%w: %q", ErrBadSubject, s)
 }
 
 func validName(s string, k ports.Kind) bool {

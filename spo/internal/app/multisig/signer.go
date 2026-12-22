@@ -21,6 +21,11 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // KeyFinder tells the signer which key it holds for a key hash and role. The
@@ -45,15 +50,15 @@ var ErrNoAddressInspector = errors.New("multisig: the signer has no address insp
 // coordinator tell the signer that a script input is its own or a foreign one.
 // The two constructors are the only way to make one; the wiring that calls
 // OwnSnapshot states that the file is the operator's own.
-type OwnResolver struct{ r ports.UtxoResolver }
+type OwnResolver struct{ r chainport.UtxoResolver }
 
 // OwnProvider is the signer's own chain provider (a node, a Koios connection
 // it configured).
-func OwnProvider(r ports.UtxoResolver) OwnResolver { return OwnResolver{r} }
+func OwnProvider(r chainport.UtxoResolver) OwnResolver { return OwnResolver{r} }
 
 // OwnSnapshot is an offline snapshot that the operator took on this machine.
 // Never call it with a file that arrived from another party.
-func OwnSnapshot(r ports.UtxoResolver) OwnResolver { return OwnResolver{r} }
+func OwnSnapshot(r chainport.UtxoResolver) OwnResolver { return OwnResolver{r} }
 
 // IsSet reports whether there is a resolver at all.
 func (o OwnResolver) IsSet() bool { return o.r != nil }
@@ -64,10 +69,10 @@ type Signer struct {
 	// Signers finds the local signer that holds a key: the vault, a
 	// hardware wallet. The plan of the signer's own side is built against
 	// it (SPO-Xparty-PRE-006).
-	Signers ports.SignerDirectory
+	Signers keyport.SignerDirectory
 	Keys    KeyFinder
 	// History returns the recorded roles of a key identity (custody.RoleHistory;
-	// ports.RoleHistoryOf over the workspace's index until the role-history
+	// keyport.RoleHistoryOf over the workspace's index until the role-history
 	// record exists). nil checks nothing beyond the role the demand names.
 	History func(ctx context.Context, id identity.Ref) (custody.RoleHistory, bool, error)
 	// NetworkMagic is the workspace's network.
@@ -91,10 +96,10 @@ type Signer struct {
 	Resolver OwnResolver
 	// Addresses decodes an address, to tell whose it is by its credentials.
 	// Without it no input or output can be classified.
-	Addresses ports.AddressInspector
+	Addresses chainport.AddressInspector
 	// Gate asks the operator to authenticate again before a key signs. There
 	// is no default: with no gate Approve refuses (SPO-Xparty-INV-016).
-	Gate ports.ApprovalGate
+	Gate partyport.ApprovalGate
 	// MaxTxSize is the protocol's maxTxSize; zero takes the upper bound
 	// party.DefaultMaxTxSize (SPO-Xparty-INV-008).
 	MaxTxSize int
@@ -168,7 +173,7 @@ func (s Signer) maxTxSize() int {
 // (SPO-Xparty-INV-009), the sender's quota (INV-022), and that an Invite names
 // the coordinator's own enrolled node key. What the request asks for, its
 // scope, is decided afterwards, from the decoded body (onRequest).
-func (s Signer) authorise(st signerState, slotTime func(uint64) (time.Time, error), o ports.OpenedEnvelope, sender party.Party, t party.Type, b party.Body) error {
+func (s Signer) authorise(st signerState, slotTime func(uint64) (time.Time, error), o partyport.OpenedEnvelope, sender party.Party, t party.Type, b party.Body) error {
 	if err := party.Authorise(sender, t, party.Concern{}); err != nil {
 		return err
 	}
@@ -224,7 +229,7 @@ func (s Signer) authorise(st signerState, slotTime func(uint64) (time.Time, erro
 // it (SPO-Xparty-INV-024); an unknown kind is a network.
 //
 // spec: SPO-Xparty-PRE-002, SPO-Xparty-PRE-006, SPO-Xparty-INV-006, SPO-Xparty-INV-007, SPO-Xparty-INV-010, SPO-Xparty-INV-017, SPO-Xparty-INV-024, SPO-Xparty-SEC-002
-func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error) {
+func (s Signer) Handle(ctx context.Context, rcv envelopeport.Received) (Handled, error) {
 	raw, via := rcv.Envelope, rcv.Via()
 	local, err := s.Kit.Local(ctx)
 	if err != nil {
@@ -237,7 +242,7 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 		return Handled{}, err
 	}
 	slotTime := s.Chain.slotTimer(ctx)
-	var o ports.OpenedEnvelope
+	var o partyport.OpenedEnvelope
 	var body party.Body
 	var again *signing.Request // an answered request that arrived again
 	err = s.Store.View(ctx, func(r ports.NamedReader) error {
@@ -351,7 +356,7 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 	if errors.As(err, &rf) {
 		return s.refuse(ctx, o, rf.Err, now)
 	}
-	if errors.Is(err, ports.ErrReplay) || errors.Is(err, ports.ErrReplayFull) {
+	if errors.Is(err, partyport.ErrReplay) || errors.Is(err, partyport.ErrReplayFull) {
 		return s.refuse(ctx, o, err, now)
 	}
 	return h, err
@@ -359,7 +364,7 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 
 // resend queues the stored response of an answered request again
 // (SPO-Xparty-INV-017).
-func (s Signer) resend(ctx context.Context, sealer party.Fingerprint, o ports.OpenedEnvelope, q *signing.Request, now time.Time) (Handled, error) {
+func (s Signer) resend(ctx context.Context, sealer party.Fingerprint, o partyport.OpenedEnvelope, q *signing.Request, now time.Time) (Handled, error) {
 	id, err := msgOfHex(q.ID)
 	if err != nil {
 		return Handled{}, err
@@ -426,7 +431,7 @@ func (s Signer) resolveFlow(ctx context.Context, v txview.TxView, role custody.R
 		return party.Flow{}, ErrNoAddressInspector
 	}
 	f := party.FlowFacts{Role: role, Key: key, Shared: s.Shared}
-	inspect := func(a string) (ports.AddressInfo, bool) {
+	inspect := func(a string) (chainport.AddressInfo, bool) {
 		info, err := s.Addresses.InspectAddress(chain.Address(a))
 		return info, err == nil
 	}
@@ -435,17 +440,17 @@ func (s Signer) resolveFlow(ctx context.Context, v txview.TxView, role custody.R
 		if !ok {
 			return false, ""
 		}
-		return s.Owned.OutputOwnership(keyHashPtr(info.PaymentKeyHash, info.PaymentIsScript), info.Kind == ports.AddrEnterprise, keyHashPtr(info.StakeKeyHash, false))
+		return s.Owned.OutputOwnership(keyHashPtr(info.PaymentKeyHash, info.PaymentIsScript), info.Kind == chainport.AddrEnterprise, keyHashPtr(info.StakeKeyHash, false))
 	}
 	f.IsOwnReward = func(a string) bool {
 		info, ok := inspect(a)
-		return ok && info.Kind == ports.AddrReward && info.StakeKeyHash != nil && s.Owned.OwnsStake(*info.StakeKeyHash)
+		return ok && info.Kind == chainport.AddrReward && info.StakeKeyHash != nil && s.Owned.OwnsStake(*info.StakeKeyHash)
 	}
 	// Fail closed: an account that cannot be inspected, is not a reward
 	// account or has no key credential is a script's.
 	f.IsScriptReward = func(a string) bool {
 		info, ok := inspect(a)
-		return !ok || info.Kind != ports.AddrReward || info.StakeKeyHash == nil
+		return !ok || info.Kind != chainport.AddrReward || info.StakeKeyHash == nil
 	}
 	f.IsOwnCredential = s.Owned.OwnsCredential
 	// notChecked: why is a stable sentence; whatever the provider said goes in
@@ -542,7 +547,7 @@ func (s Signer) flowOf(ctx context.Context, v txview.TxView, q signing.Request) 
 
 // keyHashPtr is the key hash of an address credential, nil for a script or a
 // credential that is not there.
-func keyHashPtr(h *txbuild.KeyHash, isScript bool) *[28]byte {
+func keyHashPtr(h *chain.KeyHash, isScript bool) *[28]byte {
 	if h == nil || isScript {
 		return nil
 	}
@@ -594,7 +599,7 @@ func (s Signer) decodeRequest(req party.SigningRequest, facts party.RequestFacts
 // held, the inputs, the plan. A refusal is kept without the body.
 //
 // spec: SPO-Xparty-PRE-006, SPO-Xparty-PR-004, SPO-Xparty-INV-029
-func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o ports.OpenedEnvelope, req party.SigningRequest, via ports.TransportKind, slotNow uint64, now time.Time) (Handled, error) {
+func (s Signer) onRequest(ctx context.Context, local partyport.LocalIdentity, o partyport.OpenedEnvelope, req party.SigningRequest, via envelopeport.TransportKind, slotNow uint64, now time.Time) (Handled, error) {
 	if s.Addresses == nil {
 		return Handled{}, ErrNoAddressInspector
 	}
@@ -659,7 +664,7 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 	if !refuse {
 		// The plan on the signer's side: the signer that holds the key can
 		// meet the demand of what the body actually contains.
-		plan, perr := ports.PlanSignatures(s.Signers, []custody.Slot{{Label: "request", Key: key,
+		plan, perr := keyport.PlanSignatures(s.Signers, []custody.Slot{{Label: "request", Key: key,
 			Demand: custody.Demand{Role: req.KeyRole, Operation: custody.OpWitnessTx, Features: party.FeaturesFor(view, req.KeyRole)}}})
 		if perr != nil || plan.Empty() {
 			reason, refuse = party.RefuseCannotSign, true
@@ -1425,7 +1430,7 @@ func (s Signer) approvalStale(w ports.NamedWriter, p *signing.Request, sealedBy 
 
 // sign makes the witness with the signer that holds the key, verifies it
 // itself, and seals the response.
-func (s Signer) sign(ctx context.Context, local ports.LocalIdentity, coord party.Party, q signing.Request, now time.Time) ([]byte, party.MessageID, error) {
+func (s Signer) sign(ctx context.Context, local partyport.LocalIdentity, coord party.Party, q signing.Request, now time.Time) ([]byte, party.MessageID, error) {
 	var zero party.MessageID
 	kh, err := hex.DecodeString(q.KeyHash)
 	if err != nil || len(kh) != 28 {
@@ -1450,7 +1455,7 @@ func (s Signer) sign(ctx context.Context, local ports.LocalIdentity, coord party
 	if err != nil {
 		return nil, zero, err
 	}
-	wt, ok := signer.(ports.TxWitnesser)
+	wt, ok := signer.(txport.TxWitnesser)
 	if !ok {
 		return nil, zero, errors.New("the signer of that key cannot witness transactions")
 	}
@@ -1468,9 +1473,9 @@ func (s Signer) sign(ctx context.Context, local ports.LocalIdentity, coord party
 	}
 	body := txbuild.TxBody{CBOR: tx, ID: chain.TxID(hash)}
 	var w txbuild.Witness
-	if hw, ok := wt.(ports.HardwareWitnesser); ok && q.OverNetwork() {
+	if hw, ok := wt.(txport.HardwareWitnesser); ok && q.OverNetwork() {
 		// spec: SPO-Xparty-SEC-863
-		w, err = hw.WitnessWith(ctx, key, body, ports.HardwareTxOptions{ForPeer: true})
+		w, err = hw.WitnessWith(ctx, key, body, txport.HardwareTxOptions{ForPeer: true})
 	} else {
 		w, err = wt.Witness(ctx, key, body)
 	}
@@ -1601,7 +1606,7 @@ func (s Signer) NewHello(ctx context.Context, coordinator string) ([]byte, error
 // does not (SPO-Xparty-INV-021).
 //
 // spec: SPO-Xparty-INV-021
-func (s Signer) Hello(ctx context.Context, coordinator string, send ports.EnvelopeSender) error {
+func (s Signer) Hello(ctx context.Context, coordinator string, send envelopeport.EnvelopeSender) error {
 	env, err := s.NewHello(ctx, coordinator)
 	if err != nil {
 		return err

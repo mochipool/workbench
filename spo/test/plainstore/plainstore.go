@@ -44,6 +44,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/importport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
 
@@ -80,7 +81,7 @@ type Anchored interface {
 	ports.Vault
 }
 
-// Subdirs implements ports.SourceTree.
+// Subdirs implements importport.SourceTree.
 func (s *Store) Subdirs(ctx context.Context) ([]string, error) { return s.src.Subdirs(ctx) }
 
 // Dir is the absolute path of the directory.
@@ -923,14 +924,14 @@ func (s *anchored) Open(ctx context.Context, r ports.Ref) (*secret.Buffer, error
 }
 
 var (
-	_ ports.Store        = (*anchored)(nil)
-	_ ports.Vault        = (*anchored)(nil)
-	_ ports.RecordLister = (*tx)(nil)
-	_ ports.SecretOpener = (*tx)(nil)
-	_ ports.NamedStore   = (*Store)(nil)
-	_ ports.NamedVault   = (*Store)(nil)
-	_ ports.SourceLister = (*Store)(nil)
-	_ ports.SourceTree   = (*Store)(nil)
+	_ ports.Store           = (*anchored)(nil)
+	_ ports.Vault           = (*anchored)(nil)
+	_ ports.RecordLister    = (*tx)(nil)
+	_ ports.SecretOpener    = (*tx)(nil)
+	_ ports.NamedStore      = (*Store)(nil)
+	_ ports.NamedVault      = (*Store)(nil)
+	_ ports.SourceLister    = (*Store)(nil)
+	_ importport.SourceTree = (*Store)(nil)
 )
 
 // Upstream is OpenTestnet as a cli.Deps.OpenUpstream wants it: the anchor-level

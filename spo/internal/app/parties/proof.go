@@ -13,6 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/peerproof"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 )
 
 // BindingEvidence is the binding another party gave with its identity document
@@ -27,7 +28,7 @@ type BindingEvidence struct {
 // history source, so the cold-key rule cannot be checked.
 type ProofCheck struct {
 	// History is the role history of a key identity in this store
-	// (ports.RoleHistoryOf over the key index).
+	// (keyport.RoleHistoryOf over the key index).
 	History func(ctx context.Context, id identity.Ref) (custody.RoleHistory, bool, error)
 	// Policy is the policy the binding is held to; the zero value is
 	// walletproof.DefaultPolicy.
@@ -175,7 +176,7 @@ func (uc Enroll) InspectBinding(ctx context.Context, raw []byte, ev *BindingEvid
 // identity to pass in party.RotationAcceptance.Proof, and what to show
 // (SPO-Xparty-INV-042). The registry is read as it is now; the acceptance
 // re-checks the rest in its own transaction.
-func (c ProofCheck) CheckRotationBinding(ctx context.Context, store ports.NamedStore, reg ports.PartyReader, newFP party.Fingerprint, ev *BindingEvidence, now time.Time) (*party.WalletProof, BindingView, error) {
+func (c ProofCheck) CheckRotationBinding(ctx context.Context, store ports.NamedStore, reg partyport.PartyReader, newFP party.Fingerprint, ev *BindingEvidence, now time.Time) (*party.WalletProof, BindingView, error) {
 	var existing []party.Party
 	if err := store.View(ctx, func(r ports.NamedReader) error {
 		var err error
@@ -200,7 +201,7 @@ func (c ProofCheck) CheckRotationBinding(ctx context.Context, store ports.NamedS
 // grants nothing, so no typed groups are asked for it.
 type SetPeerProof struct {
 	Store    ports.NamedStore
-	Registry ports.PartyReader
+	Registry partyport.PartyReader
 	// SetProof is partystore.Registry.SetProof.
 	SetProof func(w ports.NamedWriter, name string, r *party.WalletProof) (party.Party, error)
 	Clock    ports.Clock

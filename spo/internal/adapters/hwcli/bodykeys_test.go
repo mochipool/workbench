@@ -14,7 +14,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // The paths of the keys the tests put on the device.
@@ -192,7 +192,7 @@ func TestAPeersRequestPutsNoAuthorityKeyIntoTheCall(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, s := deviceWith(t, "Ledger", "8.0.8")
-			_, err := s.WitnessWith(context.Background(), hwKey(c.role, "d"), c.body, ports.HardwareTxOptions{ForPeer: true})
+			_, err := s.WitnessWith(context.Background(), hwKey(c.role, "d"), c.body, txport.HardwareTxOptions{ForPeer: true})
 			if (err == nil) != (c.files == 2) {
 				t.Errorf("the answer: %v", err)
 			}
@@ -216,12 +216,12 @@ func TestAKeyOfAnotherHolderIsLeftToTheTool(t *testing.T) {
 	if n := len(flagValues(r.lastCall("transaction", "witness"), "--hw-signing-file")); n != 1 {
 		t.Errorf("%d signing files", n)
 	}
-	if _, err := s.WitnessWith(context.Background(), hwKey(custody.RolePayment, "d"), body, ports.HardwareTxOptions{Unrestricted: true}); err != nil {
+	if _, err := s.WitnessWith(context.Background(), hwKey(custody.RolePayment, "d"), body, txport.HardwareTxOptions{Unrestricted: true}); err != nil {
 		t.Errorf("with the operator's consent: %v", err)
 	}
 	r.fake.Expert = "off"
 	r.writeFake()
-	if _, err := s.WitnessWith(context.Background(), hwKey(custody.RolePayment, "d"), body, ports.HardwareTxOptions{Unrestricted: true}); !errors.Is(err, hwcli.ErrExpertModeRequired) {
+	if _, err := s.WitnessWith(context.Background(), hwKey(custody.RolePayment, "d"), body, txport.HardwareTxOptions{Unrestricted: true}); !errors.Is(err, hwcli.ErrExpertModeRequired) {
 		t.Errorf("with expert mode off: %v", err)
 	}
 }
@@ -235,7 +235,7 @@ func TestKeysAreSplitIntoTheCallsTheToolAccepts(t *testing.T) {
 	ctx := context.Background()
 	r, s := deviceWith(t, "Ledger", "8.0.8")
 	keys := []custody.KeyRef{hwKey(custody.RoleStake, "d"), hwKey(custody.RolePoolCold, "d"), hwKey(custody.RolePayment, "d")}
-	ws, err := s.WitnessMany(ctx, keys, registrationBody(t), ports.HardwareTxOptions{})
+	ws, err := s.WitnessMany(ctx, keys, registrationBody(t), txport.HardwareTxOptions{})
 	if err != nil || r.called("transaction", "witness") != 2 {
 		t.Fatalf("%d calls, %v", r.called("transaction", "witness"), err)
 	}
@@ -247,7 +247,7 @@ func TestKeysAreSplitIntoTheCallsTheToolAccepts(t *testing.T) {
 
 	r.export(s, custody.RolePayment, "shared", pathShared)
 	before := r.called("transaction", "witness")
-	if _, err := s.WitnessMany(ctx, []custody.KeyRef{hwKey(custody.RolePayment, "d"), hwKey(custody.RolePayment, "shared")}, realBody(t), ports.HardwareTxOptions{}); err != nil {
+	if _, err := s.WitnessMany(ctx, []custody.KeyRef{hwKey(custody.RolePayment, "d"), hwKey(custody.RolePayment, "shared")}, realBody(t), txport.HardwareTxOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if n := r.called("transaction", "witness") - before; n != 2 {

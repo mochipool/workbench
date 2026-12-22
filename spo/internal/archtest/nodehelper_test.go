@@ -297,8 +297,8 @@ func TestMainGivesTheProcessToTheHelperFirst(t *testing.T) {
 }
 
 // The start-up helper cannot open a workspace: of this module its import closure
-// holds the domain (but for the parts that know a workspace), the shared ports and
-// the few packages named here. No store, no slot or key-wrapping code, no factor
+// holds the domain (but for the parts that know a workspace) and the few packages
+// named here, not even the ports of the workspace's records. No store, no slot or key-wrapping code, no factor
 // source, no configuration, no use case, no command tree, and no HTTP client and no
 // way to start a program either.
 //
@@ -310,9 +310,7 @@ func TestStartUpHelperCannotOpenAWorkspace(t *testing.T) {
 		module + "/internal/adapters/nodeage":        true,
 		module + "/internal/adapters/native/hotkeys": true, // never adapters/native itself
 		module + "/internal/platform/secret":         true,
-		module + "/internal/platform/strictjson":     true,
-		module + "/internal/platform/textsafe":       true,
-		module + "/internal/ports":                   true,
+		module + "/internal/ports/nodeport":          true,
 	}
 	forbiddenDomain := []string{"unlock", "wsstate", "layout", "checkpoint"}
 	forbiddenOther := []string{"modernc.org/sqlite", "golang.org/x/crypto/argon2", "net/http", "os/exec", "plugin",
@@ -332,7 +330,7 @@ func TestStartUpHelperCannotOpenAWorkspace(t *testing.T) {
 	for _, p := range []string{
 		module + "/internal/adapters/sqlitestore", module + "/internal/platform/seal", module + "/internal/adapters/native",
 		module + "/internal/adapters/cli", module + "/internal/adapters/config", module + "/internal/adapters/objstate",
-		module + "/internal/app/nodekeys", module + "/internal/domain/unlock", module + "/internal/ports/labels", "modernc.org/sqlite/lib",
+		module + "/internal/app/nodekeys", module + "/internal/domain/unlock", module + "/internal/ports", module + "/internal/ports/labels", module + "/internal/ports/keyport", "modernc.org/sqlite/lib",
 	} {
 		if !violation(p) {
 			t.Errorf("the bite check: %s passes", p)

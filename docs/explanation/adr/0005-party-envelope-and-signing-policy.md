@@ -109,7 +109,7 @@ The fifth security review (2026-11-16) cleared the stack on these assumptions ab
 1. `Signer.Addresses` is always set to the ledger's address inspector. A signer without one refuses every request with a configuration error; surface it as such, never as a request refusal.
 2. `Owned` holds only the payment and stake key hashes of keys in this workspace's store.
 3. `Resolver` is built only through `OwnProvider` (the provider this operator configured) or `OwnSnapshot`, and a snapshot only from a path the operator named for that purpose. A path inside the party store, a file or tailcat inbox, or any file a received bundle wrote is refused.
-4. `Signer.Handle` is fed only from a transport's own `Receive`. Nothing constructs `ports.Received` by hand, and bytes that came over a network or a synced folder are never presented as file-delivered.
+4. `Signer.Handle` is fed only from a transport's own `Receive`. Nothing constructs `envelopeport.Received` by hand, and bytes that came over a network or a synced folder are never presented as file-delivered.
 5. The file inbox is a local directory the operator controls.
 6. There is no approve-without-review path. The approval gate is real: it asks for the passphrase again for pool cold, payment and owner stake keys.
 7. The review screen shows how the request arrived and the "inputs not checked" text word for word.

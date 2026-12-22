@@ -13,10 +13,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/adapters/transferfile"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
 )
 
 type chainPool struct {
@@ -96,7 +99,7 @@ func newKeyed(t *testing.T, rewardsOurs bool) *keyed {
 		}
 	}
 	raw := func(env []byte) []byte {
-		e, err := pool.ParseEnvelope(env)
+		e, err := keyfile.ParseEnvelope(env)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -108,7 +111,7 @@ func newKeyed(t *testing.T, rewardsOurs bool) *keyed {
 	}
 	k.poolID, _ = chain.PoolIDOf(raw(c.VKey))
 	vh := pool.VrfHash(raw(v.VKey))
-	sa, err := native.Ledger{}.BuildStakeAddress(ports.NetworkTestnet, txbuild.HashKey(raw(s.VKey)))
+	sa, err := native.Ledger{}.BuildStakeAddress(chainport.NetworkTestnet, txbuild.HashKey(raw(s.VKey)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +155,7 @@ func (k *keyed) path(name string) string { return filepath.Join(k.dir, name+".sk
 // withPoolImport wires what the composition root wires for the import: the
 // chain readers (a nil chain is offline mode, with the reason), the fetcher, the
 // derivers, builders and a sink.
-func withPoolImport(f *sendFixture, k *keyed, fetch ports.MetadataFetcher) {
+func withPoolImport(f *sendFixture, k *keyed, fetch chainport.MetadataFetcher) {
 	old := f.deps.Wire
 	f.deps.Wire = func(st ports.Store, o WireOptions) (*Env, error) {
 		env, err := old(st, o)
@@ -162,7 +165,7 @@ func withPoolImport(f *sendFixture, k *keyed, fetch ports.MetadataFetcher) {
 		led := native.Ledger{}
 		env.VKeyEnvelopes, env.VrfVKeys, env.Addresses, env.Certs, env.MetadataHasher = native.VKeyDeriver{}, native.VRFDeriver{}, led, led, led
 		env.Params = depositParams{}
-		env.Sinks = func(dir string) (ports.FileSink, error) { return transferfile.DirSink{Dir: dir}, nil }
+		env.Sinks = func(dir string) (transferport.FileSink, error) { return transferfile.DirSink{Dir: dir}, nil }
 		if k != nil {
 			env.PoolInfos, env.PoolUpdates, env.Metadata = k.chain, k.chain, fetch
 			env.PoolInfoCross = secondChain{k.chain}

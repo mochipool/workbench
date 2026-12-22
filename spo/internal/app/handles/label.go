@@ -9,7 +9,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/handle"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // Labeller finds the ADA Handles that sit at an address: the other direction of
@@ -18,10 +18,10 @@ import (
 type Labeller struct {
 	// Policy is the network profile's handle policy id, the only one trusted.
 	Policy [28]byte
-	Utxos  ports.UtxoReader
+	Utxos  chainport.UtxoReader
 	// Cross is a second, independent provider, or nil. When both answer and the
 	// answers differ, the reading is unknown and names both (ADR 0006).
-	Cross ports.UtxoReader
+	Cross chainport.UtxoReader
 }
 
 // Found is what is known of the handles at an address. Sources names who
@@ -74,7 +74,7 @@ func said(names []string) string {
 	return strings.Join(names, ", ")
 }
 
-func (l Labeller) names(ctx context.Context, r ports.UtxoReader, addr chain.Address) ([]string, error) {
+func (l Labeller) names(ctx context.Context, r chainport.UtxoReader, addr chain.Address) ([]string, error) {
 	us, err := r.Utxos(ctx, addr)
 	if err != nil {
 		return nil, err

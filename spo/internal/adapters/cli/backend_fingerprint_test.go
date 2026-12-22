@@ -10,19 +10,19 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
 
 type fpClient struct {
-	ref    ports.BackendRef
+	ref    wrapport.BackendRef
 	closed bool
 }
 
-func (c *fpClient) Ref() ports.BackendRef { return c.ref }
-func (c *fpClient) Wrap(context.Context, *secret.Buffer, ports.WrapContext) ([]byte, error) {
+func (c *fpClient) Ref() wrapport.BackendRef { return c.ref }
+func (c *fpClient) Wrap(context.Context, *secret.Buffer, wrapport.WrapContext) ([]byte, error) {
 	return nil, nil
 }
-func (c *fpClient) Unwrap(context.Context, []byte, ports.WrapContext) (*secret.Buffer, error) {
+func (c *fpClient) Unwrap(context.Context, []byte, wrapport.WrapContext) (*secret.Buffer, error) {
 	return nil, nil
 }
 func (c *fpClient) Close() { c.closed = true }
@@ -132,10 +132,12 @@ func TestTheClientFingerprintIsShownAtUnlockEnrolmentAndInTheList(t *testing.T) 
 	}
 	var out bytes.Buffer
 	d := Deps{Out: &out, Err: &out, Config: memConfig(map[string]WorkspaceConfig{dir: cfg}),
-		KeyWrap: func(ports.BackendRef, *VaultConfig, *KMSConfig) (ports.KeyWrapBackend, error) { return inner, nil },
+		KeyWrap: func(wrapport.BackendRef, *VaultConfig, *KMSConfig) (wrapport.KeyWrapBackend, error) {
+			return inner, nil
+		},
 		Sealed: SealedOps{Describe: func(string) (WorkspaceInfo, error) {
 			return WorkspaceInfo{Policy: "standard", Slots: []Slot{{Kind: "composite", ID: []byte{1}, Factors: []string{"backend", "passphrase"},
-				Backend: []string{ref.String(), ""}, BackendRef: []ports.BackendRef{ref, {}}}}}, nil
+				Backend: []string{ref.String(), ""}, BackendRef: []wrapport.BackendRef{ref, {}}}}}, nil
 		}}}
 	a := newApp(d)
 	a.workspace = dir
@@ -143,7 +145,7 @@ func TestTheClientFingerprintIsShownAtUnlockEnrolmentAndInTheList(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ports.FingerprintOf(kb); got != want || kb.Ref() != ref {
+	if got := wrapport.FingerprintOf(kb); got != want || kb.Ref() != ref {
 		t.Fatalf("the notice's fingerprint %s, want %s", got, want)
 	}
 	if c, ok := kb.(interface{ Close() }); !ok {

@@ -7,7 +7,7 @@ import (
 	"fmt"
 
 	"github.com/mochipool/workbench/spo/internal/domain/layout"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 )
 
 // NoteMatchesSnapshot reports whether a head note equals, in every field but its
@@ -18,7 +18,7 @@ import (
 // workspace would have written, so that the next export never chains onto a note
 // it did not write. installedKey is the hash of the checkpoint key the installed
 // workspace holds (nil for none); the note may name no key or that key.
-func NoteMatchesSnapshot(h layout.Head, snap ports.Snapshot, installedKey []byte) error {
+func NoteMatchesSnapshot(h layout.Head, snap layoutport.Snapshot, installedKey []byte) error {
 	m := snap.Meta
 	if !bytes.Equal(h.Workspace, m.WorkspaceID) {
 		return errors.New("the head names another workspace")

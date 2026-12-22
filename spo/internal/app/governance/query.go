@@ -12,6 +12,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
 )
 
 // QueryFilter is what the words of 24c select. Every set field must match
@@ -214,11 +216,11 @@ func fileWord(ctx context.Context, st ports.NamedStore, w string, f *QueryFilter
 // (light mode, SPO-24c-MODE-005) and only the thresholds are computed here.
 type QueryVote struct {
 	Store     ports.NamedStore
-	Actions   ports.GovActionReader
-	Dists     ports.StakeDistributionReader
-	Summaries ports.VotingSummaryReader
-	Params    ports.ProtocolParametersReader
-	Epoch     ports.EpochReader
+	Actions   governanceport.GovActionReader
+	Dists     governanceport.StakeDistributionReader
+	Summaries governanceport.VotingSummaryReader
+	Params    chainport.ProtocolParametersReader
+	Epoch     governanceport.EpochReader
 	Offline   bool
 }
 

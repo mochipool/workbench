@@ -11,6 +11,8 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
 
 // SealedOps are the operations on the sealed workspace file.
@@ -148,7 +150,7 @@ type WorkspaceInfo struct {
 // nil callback means the command cannot present that factor. Passphrase and
 // Recovery return text as typed (the recovery key as printed).
 type FactorOpen struct {
-	Source     ports.FactorSource
+	Source     factorport.FactorSource
 	Device     string
 	PIN        func(ctx context.Context) (*secret.Buffer, error)
 	Passphrase func(ctx context.Context) (*secret.Buffer, error)
@@ -156,18 +158,18 @@ type FactorOpen struct {
 	Notify     func(msg string)
 	// Backend returns the client of the Vault or KMS backend a slot names; nil
 	// when the command does not present a backend factor (--unlock backend).
-	Backend func(ctx context.Context, ref ports.BackendRef) (ports.KeyWrapBackend, error)
+	Backend func(ctx context.Context, ref wrapport.BackendRef) (wrapport.KeyWrapBackend, error)
 	// BackendCheck compares the reference a slot claims with [vault] or [kms] of
 	// spo.toml, with no credential and no call; the store runs it before it asks
 	// for any factor of the slot.
-	BackendCheck func(ref ports.BackendRef) error
+	BackendCheck func(ref wrapport.BackendRef) error
 }
 
 // AddBackendRequest is `workspace slot add-backend`: the backend client and the
 // other factor of the composite (a new passphrase, or a new FIDO2 credential on
 // the authenticator of FIDO2).
 type AddBackendRequest struct {
-	Client     ports.KeyWrapBackend
+	Client     wrapport.KeyWrapBackend
 	Passphrase *secret.Buffer // the composite's own passphrase, when With is passphrase
 	FIDO2      *FactorOpen    // the authenticator to enrol, when With is fido2
 }
@@ -292,7 +294,7 @@ type Slot struct {
 	// too: the reference itself (zero for another factor), from which slot list
 	// shows the fingerprint with spo.toml's client settings (SPO-Xunlock-OUT-023).
 	Backend    []string
-	BackendRef []ports.BackendRef
+	BackendRef []wrapport.BackendRef
 	ID         []byte
 	Kind       string // "passphrase" or "recovery"
 	Detail     string // key-derivation parameters of a passphrase slot

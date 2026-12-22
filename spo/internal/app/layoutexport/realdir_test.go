@@ -13,7 +13,8 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/adapters/layoutdir"
 	"github.com/mochipool/workbench/spo/internal/app/layoutexport"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
 )
 
 // realWorld is a world whose directory, lock and pin are the real adapter on a
@@ -108,7 +109,7 @@ func TestRealDirectoryExportAndReExport(t *testing.T) {
 	if _, err := layoutexport.Run(context.Background(), in); err != nil {
 		t.Fatal(err)
 	}
-	if !errors.Is(second, ports.ErrLayoutLocked) {
+	if !errors.Is(second, layoutport.ErrLayoutLocked) {
 		t.Fatalf("the second exporter: %v", second)
 	}
 }
@@ -136,7 +137,7 @@ func TestTheDirectoryReplacedByALinkMidRun(t *testing.T) {
 	_, err := layoutexport.Run(context.Background(), in)
 	// the put that follows the swap is stopped by the check, or the read back of the
 	// one that raced with it fails: either way the run ends
-	if !errors.Is(err, ports.ErrLayoutMoved) && (err == nil || !strings.Contains(err.Error(), "read back failed")) {
+	if !errors.Is(err, layoutport.ErrLayoutMoved) && (err == nil || !strings.Contains(err.Error(), "read back failed")) {
 		t.Fatalf("%v", err)
 	}
 	// nothing went to the directory the link points at, except possibly what the
@@ -154,7 +155,7 @@ func TestTheDirectoryReplacedByALinkMidRun(t *testing.T) {
 }
 
 type swapAfter struct {
-	ports.ObjectWriter
+	objectport.ObjectWriter
 	after int
 	do    func()
 	n     *int

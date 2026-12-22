@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -210,7 +211,7 @@ func hasRef(refs []ports.NamedRef, r ports.NamedRef) bool {
 func (r *resolver) boundNote(field, name string) string {
 	id := ""
 	if b, ok := r.ws.get(ports.NamedRef{Name: name, Kind: ports.StakingVKey}); ok {
-		if env, err := pool.ParseEnvelope(b); err == nil {
+		if env, err := keyfile.ParseEnvelope(b); err == nil {
 			if k, err := env.Key32(); err == nil {
 				id = fmt.Sprintf("stake key hash %x", txbuild.HashKey(k))
 			}

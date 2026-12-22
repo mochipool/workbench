@@ -14,7 +14,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 type poolParams struct{}
@@ -46,7 +48,7 @@ func newPoolFix(t *testing.T) *poolFix {
 		f.wired++
 		led := native.Ledger{}
 		soft := native.SoftwareKeys{}
-		env := &Env{Mode: o.Mode, NetworkID: ports.NetworkTestnet, Clock: cliClock{},
+		env := &Env{Mode: o.Mode, NetworkID: chainport.NetworkTestnet, Clock: cliClock{},
 			AddressInspector: led, MinOutputCalculator: led, FeeEstimator: led, TxBodyBuilder: led, TxAssembler: led,
 			Addresses: led, Certs: led, CertDecoder: led, PaymentKeys: soft, StakeKeys: soft, ColdKeys: soft, VrfKeys: native.KeyGen{},
 			PoolCerts: led, PoolCertDecoder: led, MetadataHasher: led, TxIDs: led,
@@ -299,7 +301,7 @@ func TestPoolSummaryShowsThePoolAndNoKeyMaterial(t *testing.T) {
 	}
 	var id chain.TxID
 	id[0] = 0xcd
-	sum := ports.TxSummary{Kind: "pool registration", Stage: "submit", Account: "p", Pool: "pool1abc", Pledge: 100_000_000, Deposit: 500_000_000, Fee: 190_000, TTL: 999,
+	sum := txport.TxSummary{Kind: "pool registration", Stage: "submit", Account: "p", Pool: "pool1abc", Pledge: 100_000_000, Deposit: 500_000_000, Fee: 190_000, TTL: 999,
 		Source: "w.payment", TxID: id, Route: "queue", Unchecked: []string{"the registration type comes from the descriptor"}}
 	printPoolSummary(context.Background(), &buf, labels.Named(st), native.Ledger{}, sum)
 	out := buf.String()
@@ -313,10 +315,10 @@ func TestPoolSummaryShowsThePoolAndNoKeyMaterial(t *testing.T) {
 	}
 	// The re-registration and the retirement are named as such.
 	buf.Reset()
-	printPoolSummary(context.Background(), &buf, labels.Named(st), nil, ports.TxSummary{Kind: "pool re-registration", Account: "p", Pool: "pool1abc", Stage: "body"})
+	printPoolSummary(context.Background(), &buf, labels.Named(st), nil, txport.TxSummary{Kind: "pool re-registration", Account: "p", Pool: "pool1abc", Stage: "body"})
 	mustContain(t, buf.String(), "re-registration", "before the witnesses are collected")
 	buf.Reset()
-	printPoolSummary(context.Background(), &buf, labels.Named(st), nil, ports.TxSummary{Kind: "pool retirement", Account: "p", Pool: "pool1abc", Stage: "submit", Source: "w.payment"})
+	printPoolSummary(context.Background(), &buf, labels.Named(st), nil, txport.TxSummary{Kind: "pool retirement", Account: "p", Pool: "pool1abc", Stage: "submit", Source: "w.payment"})
 	mustContain(t, buf.String(), "retirement certificate only", "deposit moves", "p.node")
 	if strings.Contains(buf.String(), "pledge") {
 		t.Error("a retirement shows a pledge")

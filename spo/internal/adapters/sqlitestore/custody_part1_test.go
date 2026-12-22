@@ -15,7 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/unlock"
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 )
 
 func strictPlan(t *testing.T, s *Store, f *fakeSource, dev, pin string) RotatePlan {
@@ -290,12 +290,12 @@ func TestRekeyUnderHardwareNamesRotation(t *testing.T) {
 func TestTouchProbeIsStoredAndBound(t *testing.T) {
 	s, path, _ := scratch(t)
 	f := newFake()
-	f.touch = ports.TouchNotEnforced
+	f.touch = factorport.TouchNotEnforced
 	fa, en, err := enrolOwned(ctx, f.inputs("devA", pinA), s.ws, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if en.Touch != ports.TouchNotEnforced || fa.Params.Touch != uint8(ports.TouchNotEnforced) {
+	if en.Touch != factorport.TouchNotEnforced || fa.Params.Touch != uint8(factorport.TouchNotEnforced) {
 		t.Fatalf("EnrolFactor dropped the probe result: %d %d", en.Touch, fa.Params.Touch)
 	}
 	if _, err := s.AddFactorSlot(ctx, []FactorPlan{fa}); err != nil {
@@ -310,7 +310,7 @@ func TestTouchProbeIsStoredAndBound(t *testing.T) {
 			}
 		}
 	}
-	if len(got) != 1 || got[0] != uint8(ports.TouchNotEnforced) {
+	if len(got) != 1 || got[0] != uint8(factorport.TouchNotEnforced) {
 		t.Fatalf("the listing does not carry the probe result: %v", got)
 	}
 	s.Close()
@@ -329,7 +329,7 @@ func TestTouchProbeIsStoredAndBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fl[0].Touch = uint8(ports.TouchEnforced)
+	fl[0].Touch = uint8(factorport.TouchEnforced)
 	nb, _ := seal.EncodeFactors(fl)
 	if _, err := db.Exec(`UPDATE keyslots SET factors = ? WHERE kind = 'fido2-hmac'`, nb); err != nil {
 		t.Fatal(err)
@@ -346,7 +346,7 @@ func TestTouchProbeIsStoredAndBound(t *testing.T) {
 // spec: SPO-Xunlock-PRE-028
 func TestPreflightChecksEveryPINBeforeAnyEnrolment(t *testing.T) {
 	f := newFake()
-	if err := PreflightFactors(ctx, f.inputs("devA", pinA), f.inputs("devB", pinWrong)); !errors.Is(err, ports.ErrFactorPIN) {
+	if err := PreflightFactors(ctx, f.inputs("devA", pinA), f.inputs("devB", pinWrong)); !errors.Is(err, factorport.ErrFactorPIN) {
 		t.Fatalf("%v", err)
 	}
 	if f.enrols != 0 {
@@ -356,8 +356,8 @@ func TestPreflightChecksEveryPINBeforeAnyEnrolment(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	// a source that cannot say whether a PIN is right is not stopped here
-	f.profile = &ports.FactorProfile{HMACSecret: true}
-	if err := PreflightFactors(ctx, f.inputs("devA", pinA)); !errors.Is(err, ports.ErrFactorCapability) {
+	f.profile = &factorport.FactorProfile{HMACSecret: true}
+	if err := PreflightFactors(ctx, f.inputs("devA", pinA)); !errors.Is(err, factorport.ErrFactorCapability) {
 		t.Errorf("a source that lacks a capability: %v", err)
 	}
 }
@@ -433,7 +433,7 @@ func TestReauthenticateAsksTheAuthenticatorAgainAndFailsClosed(t *testing.T) {
 	if err := s.Reauthenticate(ctx, FactorInputs{}); err == nil {
 		t.Error("a re-authentication with no factor source succeeded")
 	}
-	if err := s.Reauthenticate(ctx, f.inputs("devA", pinWrong)); !errors.Is(err, ports.ErrFactorPIN) {
+	if err := s.Reauthenticate(ctx, f.inputs("devA", pinWrong)); !errors.Is(err, factorport.ErrFactorPIN) {
 		t.Errorf("a wrong PIN: %v", err)
 	}
 	// the second authenticator holds no credential of the daily slot

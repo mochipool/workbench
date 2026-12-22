@@ -20,6 +20,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 )
 
 // THE DIFFERENTIAL SUITE (ADR 0012 stage 3, the last work package).
@@ -56,7 +57,7 @@ type dtrack struct {
 	pbuf    *secret.Buffer
 	pbufFor string
 
-	prev   *ports.Snapshot
+	prev   *layoutport.Snapshot
 	tree   map[string]bool
 	heads  uint64
 	checks int
@@ -135,11 +136,11 @@ func sameRow[T any](a, b T) bool { return reflect.DeepEqual(a, b) }
 // Every object is sealed under the key epoch of the workspace, so a step that
 // changes the epoch (a rotation, a rekey, a recovery) writes every object again:
 // the incremental property holds within a key epoch.
-func expectedNewObjects(prev, cur ports.Snapshot) (n, changed int) {
+func expectedNewObjects(prev, cur layoutport.Snapshot) (n, changed int) {
 	if !bytes.Equal(prev.Meta.KeyEpoch, cur.Meta.KeyEpoch) {
 		return len(cur.Records) + len(cur.Audit) + 4, len(cur.Records)
 	}
-	old := map[string]ports.SnapshotRecord{}
+	old := map[string]layoutport.SnapshotRecord{}
 	for _, r := range prev.Records {
 		old[string(r.ID)] = r
 	}
@@ -179,7 +180,7 @@ func expectedNewObjects(prev, cur ports.Snapshot) (n, changed int) {
 	return n, changed
 }
 
-func auditChanged(prev, cur ports.Snapshot) int {
+func auditChanged(prev, cur layoutport.Snapshot) int {
 	if !bytes.Equal(prev.Meta.KeyEpoch, cur.Meta.KeyEpoch) {
 		return len(cur.Audit)
 	}
@@ -422,7 +423,7 @@ func (w *dtrack) check(name string) {
 
 // SnapshotOfSlots is the meta and slots of the locked result, as the unlocked pass
 // uses them.
-func SnapshotOfSlots(lr *layoutread.Locked) (ports.SnapshotMeta, []ports.SnapshotSlot) {
+func SnapshotOfSlots(lr *layoutread.Locked) (layoutport.SnapshotMeta, []layoutport.SnapshotSlot) {
 	return layoutread.SnapshotOf(lr.Slots)
 }
 

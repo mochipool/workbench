@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 )
 
 // identityRefused is a network sender that answers, for every envelope, that
@@ -24,7 +24,7 @@ func (s *identityRefused) Send(context.Context, party.Fingerprint, []byte) error
 	defer s.mu.Unlock()
 	s.tries++
 	// as the mailbox client says it: a no route that is also the refusal
-	return fmt.Errorf("%w: the relay refuses the binding: %w", ports.ErrNoRoute, ports.ErrIdentityRefused)
+	return fmt.Errorf("%w: the relay refuses the binding: %w", envelopeport.ErrNoRoute, envelopeport.ErrIdentityRefused)
 }
 
 // A refused identity stops the run: no further item is tried, the error is
@@ -35,8 +35,8 @@ func (s *identityRefused) Send(context.Context, party.Fingerprint, []byte) error
 func TestFlushStopsAtARefusedIdentity(t *testing.T) {
 	s, _, _, _ := outboxOfThree(t)
 	snd := &identityRefused{}
-	n, err := s.C.Outbox().Flush(ctx, ports.NetworkTransport(snd))
-	if !errors.Is(err, ports.ErrIdentityRefused) || n != 0 {
+	n, err := s.C.Outbox().Flush(ctx, envelopeport.NetworkTransport(snd))
+	if !errors.Is(err, envelopeport.ErrIdentityRefused) || n != 0 {
 		t.Fatalf("flush = %d, %v", n, err)
 	}
 	if snd.tries != 1 {
@@ -48,7 +48,7 @@ func TestFlushStopsAtARefusedIdentity(t *testing.T) {
 		}
 	}
 	ok := newRefusing()
-	if n, err := s.C.Outbox().Flush(ctx, ports.NetworkTransport(ok)); err != nil || n != 2 {
+	if n, err := s.C.Outbox().Flush(ctx, envelopeport.NetworkTransport(ok)); err != nil || n != 2 {
 		t.Fatalf("after the identity is fixed: %d, %v", n, err)
 	}
 }

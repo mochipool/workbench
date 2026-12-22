@@ -16,7 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/tunnelenv"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 )
 
 // DefaultDERPMapURL is where the tunnel library reads its relay map from when
@@ -55,8 +55,8 @@ type ClientConfig struct {
 	Logf        func(format string, args ...any)
 }
 
-// Client is the signer side. It implements ports.EnvelopeSender and
-// ports.EnvelopeReceiver over one connection to the coordinator, dialled on
+// Client is the signer side. It implements envelopeport.EnvelopeSender and
+// envelopeport.EnvelopeReceiver over one connection to the coordinator, dialled on
 // first use and again after it drops. Every connection begins with a fresh
 // Hello that the client itself sends (ClientConfig.Hello): the coordinator
 // closes a connection that begins with anything else.
@@ -76,8 +76,8 @@ type Client struct {
 }
 
 var (
-	_ ports.EnvelopeSender   = (*Client)(nil)
-	_ ports.EnvelopeReceiver = (*Client)(nil)
+	_ envelopeport.EnvelopeSender   = (*Client)(nil)
+	_ envelopeport.EnvelopeReceiver = (*Client)(nil)
 )
 
 // NewClient checks the configuration and builds the tailcat client. It does
@@ -129,7 +129,7 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 
 // Transport is the client as the sending side of multisig: its kind is a
 // network.
-func (c *Client) Transport() ports.Transport { return ports.NetworkTransport(c) }
+func (c *Client) Transport() envelopeport.Transport { return envelopeport.NetworkTransport(c) }
 
 // PublicKey is the node public key the coordinator must have enrolled.
 func (c *Client) PublicKey() party.NodeKey { return party.NodeKey(c.tc.PublicKey().Raw32()) }
@@ -160,7 +160,7 @@ func (c *Client) connection(ctx context.Context) (*clientConn, error) {
 	defer c.mu.Unlock()
 	select {
 	case <-c.done:
-		return nil, ports.ErrClosed
+		return nil, envelopeport.ErrClosed
 	default:
 	}
 	if c.conn != nil && c.conn.w.Cause() == nil {
@@ -190,7 +190,7 @@ func (c *Client) open(ctx context.Context, nc net.Conn) (*clientConn, error) {
 	defer context.AfterFunc(ctx, func() { w.Abort(ctx.Err()) })()
 	hello, err := c.cfg.Hello(ctx)
 	if err == nil && (len(hello) == 0 || len(hello) > grpcwire.MaxHello) {
-		err = ports.ErrEnvelopeSize
+		err = envelopeport.ErrEnvelopeSize
 	}
 	if err == nil {
 		err = grpcwire.WriteHello(w, serviceName, hello)
@@ -256,10 +256,10 @@ func (c *Client) Send(ctx context.Context, to party.Fingerprint, envelope []byte
 		return err
 	}
 	if len(envelope) == 0 || len(envelope) > MaxFrame {
-		return ports.ErrEnvelopeSize
+		return envelopeport.ErrEnvelopeSize
 	}
 	if to != c.cfg.Coordinator {
-		return ports.ErrNoRoute
+		return envelopeport.ErrNoRoute
 	}
 	cc, err := c.connection(ctx)
 	if err != nil {
@@ -286,14 +286,14 @@ func (c *Client) Send(ctx context.Context, to party.Fingerprint, envelope []byte
 }
 
 // Receive returns the next frame from the coordinator, as a network delivery.
-func (c *Client) Receive(ctx context.Context) (ports.Received, error) {
+func (c *Client) Receive(ctx context.Context) (envelopeport.Received, error) {
 	select {
 	case env := <-c.inbox:
-		return ports.NetworkReceived(env), nil
+		return envelopeport.NetworkReceived(env), nil
 	case <-ctx.Done():
-		return ports.Received{}, ctx.Err()
+		return envelopeport.Received{}, ctx.Err()
 	case <-c.done:
-		return ports.Received{}, ports.ErrClosed
+		return envelopeport.Received{}, envelopeport.ErrClosed
 	}
 }
 

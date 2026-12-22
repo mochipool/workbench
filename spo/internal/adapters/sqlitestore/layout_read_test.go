@@ -16,14 +16,16 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/layout"
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 )
 
 // The store side of the layout reader: the slot-table policy check, the unlock
 // from a slot table alone, and the scratch file. Real workspaces of every
 // fixture family, real authenticator fakes.
 
-func slotsOnly(s ports.Snapshot) (ports.SnapshotMeta, []ports.SnapshotSlot) { return s.Meta, s.Slots }
+func slotsOnly(s layoutport.Snapshot) (layoutport.SnapshotMeta, []layoutport.SnapshotSlot) {
+	return s.Meta, s.Slots
+}
 
 // spec: SPO-Xlayout-INV-016, SPO-Xlayout-PRE-011
 func TestCheckLayoutSlotTableAcceptsTheFixturesAndRefusesABrokenOne(t *testing.T) {
@@ -39,7 +41,7 @@ func TestCheckLayoutSlotTableAcceptsTheFixturesAndRefusesABrokenOne(t *testing.T
 				t.Fatalf("a real slot table: %v", err)
 			}
 			// a table that breaks its policy: the daily slot is gone
-			var rest []ports.SnapshotSlot
+			var rest []layoutport.SnapshotSlot
 			for _, sl := range s {
 				if sl.Kind == "recovery" || sl.Kind == "composite" {
 					rest = append(rest, sl)
@@ -160,13 +162,13 @@ func TestOpenLayoutKeysRefusesAWrongCredentialAndAWrongEpochMAC(t *testing.T) {
 	}
 }
 
-var _ = ports.ErrSnapshot
+var _ = layoutport.ErrSnapshot
 
 // ---- the whole round trip with the real store, every fixture family ----
 
 type realTables struct{}
 
-func (realTables) CheckSlotTable(m ports.SnapshotMeta, s []ports.SnapshotSlot) error {
+func (realTables) CheckSlotTable(m layoutport.SnapshotMeta, s []layoutport.SnapshotSlot) error {
 	return CheckLayoutSlotTable(m, s)
 }
 
@@ -174,17 +176,17 @@ type realKeys struct {
 	c func() SnapshotCredential
 }
 
-func (k realKeys) OpenLayoutKeys(ctx context.Context, m ports.SnapshotMeta, s []ports.SnapshotSlot) (ports.ObjectOpener, error) {
+func (k realKeys) OpenLayoutKeys(ctx context.Context, m layoutport.SnapshotMeta, s []layoutport.SnapshotSlot) (layoutport.ObjectOpener, error) {
 	return OpenLayoutKeys(ctx, m, s, k.c())
 }
 
-func (k realKeys) WriteSnapshotFile(ctx context.Context, path string, snap ports.Snapshot) error {
+func (k realKeys) WriteSnapshotFile(ctx context.Context, path string, snap layoutport.Snapshot) error {
 	return WriteLayoutFile(ctx, path, snap, k.c())
 }
 
 // readBack exports the fixture to a real directory, reads it back with the
 // layout reader, and returns the rebuilt snapshot, the original and the pieces.
-func readBack(t *testing.T, f snapFix) (un *layoutread.Unlocked, lr *layoutread.Locked, want ports.Snapshot, root string, d *layoutdir.Dir) {
+func readBack(t *testing.T, f snapFix) (un *layoutread.Unlocked, lr *layoutread.Locked, want layoutport.Snapshot, root string, d *layoutdir.Dir) {
 	t.Helper()
 	d, root, res, want := exportFixture(t, f)
 	pin, err := layoutread.ParsePin(res.Pin)
@@ -443,7 +445,7 @@ func TestOpenLayoutKeysRefusesATableThatBreaksItsPolicyBeforeTheCredentialIsTrie
 		t.Fatal(err)
 	}
 	meta, slots := slotsOnly(snap)
-	var rec []ports.SnapshotSlot
+	var rec []layoutport.SnapshotSlot
 	for _, s := range slots {
 		if s.Kind == "recovery" {
 			rec = append(rec, s)
@@ -461,10 +463,10 @@ func TestOpenLayoutKeysRefusesATableThatBreaksItsPolicyBeforeTheCredentialIsTrie
 	if _, err := OpenLayoutKeys(context.Background(), bad, slots, f.cred()); err == nil {
 		t.Error("store format 2 unlocked")
 	}
-	for name, edit := range map[string]func(m *ports.SnapshotMeta){
-		"a short workspace id": func(m *ports.SnapshotMeta) { m.WorkspaceID = m.WorkspaceID[:8] },
-		"a short key epoch":    func(m *ports.SnapshotMeta) { m.KeyEpoch = m.KeyEpoch[:8] },
-		"a short epoch MAC":    func(m *ports.SnapshotMeta) { m.EpochMAC = m.EpochMAC[:8] },
+	for name, edit := range map[string]func(m *layoutport.SnapshotMeta){
+		"a short workspace id": func(m *layoutport.SnapshotMeta) { m.WorkspaceID = m.WorkspaceID[:8] },
+		"a short key epoch":    func(m *layoutport.SnapshotMeta) { m.KeyEpoch = m.KeyEpoch[:8] },
+		"a short epoch MAC":    func(m *layoutport.SnapshotMeta) { m.EpochMAC = m.EpochMAC[:8] },
 	} {
 		m := meta
 		m.WorkspaceID, m.KeyEpoch, m.EpochMAC = append([]byte(nil), meta.WorkspaceID...), append([]byte(nil), meta.KeyEpoch...), append([]byte(nil), meta.EpochMAC...)
@@ -474,7 +476,7 @@ func TestOpenLayoutKeysRefusesATableThatBreaksItsPolicyBeforeTheCredentialIsTrie
 		}
 	}
 	// a slot whose key-derivation parameters are out of range is skipped, not run
-	odd := append([]ports.SnapshotSlot(nil), slots...)
+	odd := append([]layoutport.SnapshotSlot(nil), slots...)
 	huge := int64(1) << 40
 	for i := range odd {
 		if odd[i].Kind == "passphrase" {
@@ -485,7 +487,7 @@ func TestOpenLayoutKeysRefusesATableThatBreaksItsPolicyBeforeTheCredentialIsTrie
 		t.Error("a slot with absurd key-derivation parameters unlocked")
 	}
 	// a value that wraps to the real parameters is out of range, not those parameters
-	wrap := append([]ports.SnapshotSlot(nil), slots...)
+	wrap := append([]layoutport.SnapshotSlot(nil), slots...)
 	for i := range wrap {
 		if wrap[i].Kind == "passphrase" {
 			v := *wrap[i].KDFMemoryKiB + 1<<32
@@ -584,7 +586,7 @@ func TestASlotNamingAnotherRPIDIsRefused(t *testing.T) {
 		t.Fatalf("the real table: %v", err)
 	}
 	edited := false
-	changed := append([]ports.SnapshotSlot(nil), slots...)
+	changed := append([]layoutport.SnapshotSlot(nil), slots...)
 	for i, s := range changed {
 		if s.Factors == nil {
 			continue

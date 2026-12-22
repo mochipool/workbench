@@ -14,15 +14,15 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
 )
 
 var (
-	_ ports.CommitteeStateReader    = (*Client)(nil)
-	_ ports.GovActionReader         = (*Client)(nil)
-	_ ports.ConstitutionReader      = (*Client)(nil)
-	_ ports.LastEnactedReader       = (*Client)(nil)
-	_ ports.StakeDistributionReader = (*Client)(nil)
+	_ governanceport.CommitteeStateReader    = (*Client)(nil)
+	_ governanceport.GovActionReader         = (*Client)(nil)
+	_ governanceport.ConstitutionReader      = (*Client)(nil)
+	_ governanceport.LastEnactedReader       = (*Client)(nil)
+	_ governanceport.StakeDistributionReader = (*Client)(nil)
 )
 
 // proposal is a proposal procedure as a ledger state carries it:

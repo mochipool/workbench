@@ -17,7 +17,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/peerlink"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
@@ -189,7 +189,7 @@ func (l *Link) WaitPresence(ctx context.Context, seen uint64) (peerport.Presence
 		case ctx.Err() != nil:
 			return p, ctx.Err()
 		case closed:
-			return p, ports.ErrClosed
+			return p, envelopeport.ErrClosed
 		case p.Version > seen:
 			return p, nil
 		}
@@ -210,9 +210,9 @@ func (l *Link) Connect(ctx context.Context, to party.Fingerprint) error {
 		l.hub.mu.Unlock()
 		switch {
 		case closed:
-			return ports.ErrClosed
+			return envelopeport.ErrClosed
 		case p == nil:
-			return ports.ErrNoRoute
+			return envelopeport.ErrNoRoute
 		case online:
 			return nil
 		}
@@ -228,7 +228,7 @@ func (l *Link) Connect(ctx context.Context, to party.Fingerprint) error {
 // Send implements peerport.Link.
 func (l *Link) Send(ctx context.Context, to party.Fingerprint, env []byte) error {
 	if len(env) == 0 || len(env) > party.MaxEnvelopeBytes {
-		return ports.ErrEnvelopeSize
+		return envelopeport.ErrEnvelopeSize
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -239,9 +239,9 @@ func (l *Link) Send(ctx context.Context, to party.Fingerprint, env []byte) error
 		closed := l.closed
 		l.hub.mu.Unlock()
 		if closed {
-			return ports.ErrClosed
+			return envelopeport.ErrClosed
 		}
-		return ports.ErrNoRoute
+		return envelopeport.ErrNoRoute
 	}
 	it := &item{from: l.self, to: p.far, env: append([]byte(nil), env...), res: make(chan error, 1)}
 	p.waiting[it] = true
@@ -266,13 +266,13 @@ func (l *Link) Receive(ctx context.Context) (peerport.Delivery, error) {
 		l.hub.mu.Lock()
 		if l.closed {
 			l.hub.mu.Unlock()
-			return peerport.Delivery{}, ports.ErrClosed
+			return peerport.Delivery{}, envelopeport.ErrClosed
 		}
 		if len(l.queue) > 0 {
 			it := l.queue[0]
 			l.queue = l.queue[1:]
 			l.hub.mu.Unlock()
-			return peerport.NewDelivery(it.from, ports.NetworkReceived(it.env),
+			return peerport.NewDelivery(it.from, envelopeport.NetworkReceived(it.env),
 				func() error { return l.answer(it, nil) },
 				func() error {
 					return l.answer(it, fmt.Errorf("%w: it could not process it now", peerport.ErrNotAcknowledged))

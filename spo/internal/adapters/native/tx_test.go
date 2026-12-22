@@ -18,7 +18,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -162,7 +164,7 @@ func TestFeeUsesTheWitnessedSizeWithoutTheValidFlag(t *testing.T) {
 // spec: SPO-Caddr-PRE-001, SPO-Caddr-OUT-002
 func TestInspectAddress(t *testing.T) {
 	info, err := Ledger{}.InspectAddress(testAddr)
-	if err != nil || info.Kind != ports.AddrEnterprise || info.NetworkID != ports.NetworkTestnet || info.PaymentKeyHash == nil || info.PaymentIsScript {
+	if err != nil || info.Kind != chainport.AddrEnterprise || info.NetworkID != chainport.NetworkTestnet || info.PaymentKeyHash == nil || info.PaymentIsScript {
 		t.Errorf("%+v %v", info, err)
 	}
 	for _, bad := range []chain.Address{"", "addr_test1xyz", chain.Address(strings.ToUpper(string(testAddr))[:20])} {
@@ -254,7 +256,7 @@ func TestVaultSignerWitnesses(t *testing.T) {
 		name  string
 		key   custody.KeyRef
 		vkey  []byte
-		hash  txbuild.KeyHash
+		hash  chain.KeyHash
 		check bool
 	}{
 		{"normal payment key", keyRef(t, vault, custody.RolePayment, "n"), pub, txbuild.HashKey(pub), true},
@@ -325,7 +327,7 @@ func TestVaultSignerRefusals(t *testing.T) {
 //
 // spec: SPO-Ptx-INV-008
 func TestVaultSignerConformsToItsProfile(t *testing.T) {
-	if err := ports.CheckSigner(VaultSigner{}); err != nil {
+	if err := txport.CheckSigner(VaultSigner{}); err != nil {
 		t.Error(err)
 	}
 	p := VaultSigner{}.Profile()
@@ -339,7 +341,7 @@ func TestVaultSignerConformsToItsProfile(t *testing.T) {
 		t.Error("the vault signer claims to witness with a VRF key")
 	}
 	claimsMore := claimsOnly{custody.NewProfile("liar").Allow(custody.RolePayment, custody.OpWitnessTx)}
-	if err := ports.CheckSigner(claimsMore); err == nil {
+	if err := txport.CheckSigner(claimsMore); err == nil {
 		t.Error("a signer claiming OpWitnessTx without TxWitnesser passed the check")
 	}
 }

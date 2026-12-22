@@ -27,7 +27,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/platform/endpoint"
 	"github.com/mochipool/workbench/spo/internal/platform/strictjson"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // Limits.
@@ -61,14 +61,14 @@ type Config struct {
 	Timeout time.Duration
 }
 
-// Client implements ports.TickerProtectionChecker.
+// Client implements chainport.TickerProtectionChecker.
 type Client struct {
 	url     *url.URL
 	hc      *http.Client
 	timeout time.Duration
 }
 
-var _ ports.TickerProtectionChecker = (*Client)(nil)
+var _ chainport.TickerProtectionChecker = (*Client)(nil)
 
 // New validates the configuration.
 func New(cfg Config) (*Client, error) {
@@ -105,14 +105,14 @@ func New(cfg Config) (*Client, error) {
 	return c, nil
 }
 
-// Service implements ports.TickerProtectionChecker: the host.
+// Service implements chainport.TickerProtectionChecker: the host.
 func (c *Client) Service() string { return c.url.Host }
 
-// CheckTicker implements ports.TickerProtectionChecker.
+// CheckTicker implements chainport.TickerProtectionChecker.
 //
 // spec: SPO-Xhosts-IF-542, SPO-Xhosts-SEC-543, SPO-05c-SEC-002
-func (c *Client) CheckTicker(ctx context.Context, ticker string) (ports.TickerAnswer, error) {
-	var none ports.TickerAnswer
+func (c *Client) CheckTicker(ctx context.Context, ticker string) (chainport.TickerAnswer, error) {
+	var none chainport.TickerAnswer
 	if ticker == "" || len(ticker) > maxTicker {
 		return none, errors.New("not a ticker that can be asked about")
 	}
@@ -158,8 +158,8 @@ func clip(s string) string {
 	return s
 }
 
-func parse(body []byte, ticker string) (ports.TickerAnswer, error) {
-	var none ports.TickerAnswer
+func parse(body []byte, ticker string) (chainport.TickerAnswer, error) {
+	var none chainport.TickerAnswer
 	text := bytes.TrimSpace(body)
 	switch {
 	case len(text) == 0:
@@ -185,10 +185,10 @@ func parse(body []byte, ticker string) (ports.TickerAnswer, error) {
 		if err != nil {
 			return none, fmt.Errorf("%w: pool is not a pool id", ErrAnswer)
 		}
-		return ports.TickerAnswer{Reserved: true, Pool: p.Bech32()}, nil
+		return chainport.TickerAnswer{Reserved: true, Pool: p.Bech32()}, nil
 	// A page (a login wall, a wrong URL) is not an answer about a ticker.
 	case text[0] == '<' || text[0] == '[' || len(text) > MaxLine || !utf8.Valid(text) || bytes.ContainsAny(text, "\r\n\x00"):
 		return none, ErrAnswer
 	}
-	return ports.TickerAnswer{Reserved: true, Said: string(text)}, nil
+	return chainport.TickerAnswer{Reserved: true, Said: string(text)}, nil
 }

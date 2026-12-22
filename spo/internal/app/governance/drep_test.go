@@ -11,6 +11,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 func (r *rig) registerDRep(dreps *fakeDReps) RegisterDRep {
@@ -42,7 +44,7 @@ func TestRegisterDRepRegistration(t *testing.T) {
 		t.Errorf("the fee is estimated for two witnesses: %v", r.l.calls)
 	}
 	q := r.queue.got[0]
-	if q.Type != "DRepIDRegistration" || len(q.Extra) != 1 || q.Extra[0] != (ports.QueuedField{Key: "drepName", Value: "d"}) {
+	if q.Type != "DRepIDRegistration" || len(q.Extra) != 1 || q.Extra[0] != (txport.QueuedField{Key: "drepName", Value: "d"}) {
 		t.Errorf("queue entry %+v", q)
 	}
 	if string(r.store.files[ports.NamedRef{Name: "d", Kind: ports.DRepRegCert}]) != string(res.Certificate.Envelope) {
@@ -305,11 +307,11 @@ func (f *fakeFetcher) Fetch(_ context.Context, url string) ([]byte, error) {
 }
 
 type fakeVerifier struct {
-	v   ports.AnchorVerdict
+	v   governanceport.AnchorVerdict
 	got []string
 }
 
-func (f *fakeVerifier) VerifyAnchor(doc []byte) ports.AnchorVerdict {
+func (f *fakeVerifier) VerifyAnchor(doc []byte) governanceport.AnchorVerdict {
 	f.got = append(f.got, string(doc))
 	return f.v
 }
@@ -376,7 +378,7 @@ func TestCheckDRepAnchorPolicy(t *testing.T) {
 	if err != nil || !rep.AnchorCheck.HashMatch || rep.AnchorCheck.Unverified == "" {
 		t.Fatalf("acknowledged: %+v %v", rep.AnchorCheck, err)
 	}
-	v := &fakeVerifier{v: ports.AnchorVerdict{Status: ports.AnchorVerified, Authors: []ports.AnchorAuthor{{Name: "a", Valid: true}}}}
+	v := &fakeVerifier{v: governanceport.AnchorVerdict{Status: governanceport.AnchorVerified, Authors: []governanceport.AnchorAuthor{{Name: "a", Valid: true}}}}
 	base.Verifier, base.AnchorUnverifiedAcknowledged = v, false
 	rep, err = base.Run(context.Background(), "d")
 	if err != nil || rep.AnchorCheck.Verdict == nil || len(v.got) != 1 || !rep.AnchorCheck.Verified() {
@@ -391,7 +393,7 @@ func TestCheckDRepAnchorPolicy(t *testing.T) {
 	}
 	// A document that does not verify is reported, never refused: it is a display.
 	f.docs["https://x.org/a.json"] = doc
-	v.v = ports.AnchorVerdict{Reason: "1 of 1 author signatures do not verify", Authors: []ports.AnchorAuthor{{Name: "a", Reason: "bad"}}}
+	v.v = governanceport.AnchorVerdict{Reason: "1 of 1 author signatures do not verify", Authors: []governanceport.AnchorAuthor{{Name: "a", Reason: "bad"}}}
 	rep, err = base.Run(context.Background(), "d")
 	if err != nil || !rep.AnchorCheck.HashMatch || rep.AnchorCheck.Verified() || !strings.Contains(strings.Join(rep.AnchorCheck.Lines(), "|"), "signature INVALID") {
 		t.Fatalf("not verified: %+v %v", rep.AnchorCheck, err)
@@ -508,7 +510,7 @@ func TestRegisterDRepAnchorPolicy(t *testing.T) {
 	// a verifier verifies the fetched document as CIP-119 and no decision is recorded
 	r = newRig(t)
 	dr = &fakeDReps{src: "koios", l: r.l, r: chain.None[chain.DRepState]()}
-	v := &fakeVerifier{v: ports.AnchorVerdict{Status: ports.AnchorUnsigned, Reason: "no author"}}
+	v := &fakeVerifier{v: governanceport.AnchorVerdict{Status: governanceport.AnchorUnsigned, Reason: "no author"}}
 	f := &fakeFetcher{docs: map[string][]byte{"https://x.org/a.json": []byte(`{}`)}}
 	res, err = RegisterDRep{Base: r.base, Certs: r.certs, DReps: dr, Anchors: AnchorSource{Fetcher: f}, Verifier: v}.Run(context.Background(), RegisterDRepRequest{DRep: "d", Payer: "w.payment", URL: "https://x.org/a.json"})
 	if err != nil || len(res.Decisions) != 0 || len(v.got) != 1 || len(res.Unchecked) != 0 || !strings.Contains(strings.Join(res.Summary.Anchor, "|"), "UNSIGNED") {

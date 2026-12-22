@@ -1,6 +1,8 @@
 package vaultkms
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
+
 	"errors"
 	"fmt"
 	"io"
@@ -10,8 +12,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 // The refusals of a real Vault 2.2.3 (the status and body it answered in
@@ -36,12 +36,12 @@ func TestVaultRefusalsSayWhatToDo(t *testing.T) {
 		kind       error
 		says, not  string
 	}{
-		{"an ended token", lookup, 403, `{"errors":["2 errors occurred:\n\t* permission denied\n\t* invalid token\n\n"]}`, ports.ErrBackendCredential, "does not accept the token", "min_decryption"},
-		{"no right to read the key", key, 403, `{"errors":["1 error occurred:\n\t* permission denied\n\n"]}`, ports.ErrBackendCredential, "read on transit/keys/k", "does not accept"},
-		{"no right to decrypt", decrypt, 403, `{"errors":["1 error occurred:\n\t* permission denied\n\n"]}`, ports.ErrBackendCredential, "update on transit/decrypt/k", "does not accept"},
-		{"a retired key version", decrypt, 400, `{"errors":["ciphertext or signature version is disallowed by policy (too old)"]}`, ports.ErrBackendRefused, "min_decryption_version", ""},
-		{"sealed", lookup, 503, `{"errors":["Vault is sealed"]}`, ports.ErrBackendUnavailable, "sealed", ""},
-		{"a standby", lookup, 307, "", ports.ErrBackendResponse, "active node", ""},
+		{"an ended token", lookup, 403, `{"errors":["2 errors occurred:\n\t* permission denied\n\t* invalid token\n\n"]}`, wrapport.ErrBackendCredential, "does not accept the token", "min_decryption"},
+		{"no right to read the key", key, 403, `{"errors":["1 error occurred:\n\t* permission denied\n\n"]}`, wrapport.ErrBackendCredential, "read on transit/keys/k", "does not accept"},
+		{"no right to decrypt", decrypt, 403, `{"errors":["1 error occurred:\n\t* permission denied\n\n"]}`, wrapport.ErrBackendCredential, "update on transit/decrypt/k", "does not accept"},
+		{"a retired key version", decrypt, 400, `{"errors":["ciphertext or signature version is disallowed by policy (too old)"]}`, wrapport.ErrBackendRefused, "min_decryption_version", ""},
+		{"sealed", lookup, 503, `{"errors":["Vault is sealed"]}`, wrapport.ErrBackendUnavailable, "sealed", ""},
+		{"a standby", lookup, 307, "", wrapport.ErrBackendResponse, "active node", ""},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != c.path {
@@ -102,7 +102,7 @@ func TestAnAnswerCutShortIsRefused(t *testing.T) {
 			f.ServeHTTP(rec, r)
 			cut(w, rec.Body.Bytes())
 		}))
-		refuses(t, name, client(front.URL), blob, ports.ErrBackendUnavailable, "ended before the answer did")
+		refuses(t, name, client(front.URL), blob, wrapport.ErrBackendUnavailable, "ended before the answer did")
 		front.Close()
 	}
 	opens(t, "the whole answer", client(srv.URL), blob, b)
@@ -130,7 +130,7 @@ func TestKMSRefusalsSayWhatToDo(t *testing.T) {
 	blob, b := mustWrap(t, client(nil))
 	opens(t, "a clock four minutes slow", client(func() time.Time { return time.Now().Add(-4 * time.Minute) }), blob, b)
 	for _, off := range []time.Duration{-6 * time.Minute, 6 * time.Minute, 24 * time.Hour} {
-		refuses(t, "a clock off by "+off.String(), client(func() time.Time { return time.Now().Add(off) }), blob, ports.ErrBackendCredential, "clock")
+		refuses(t, "a clock off by "+off.String(), client(func() time.Time { return time.Now().Add(off) }), blob, wrapport.ErrBackendCredential, "clock")
 	}
 	f.hook = func(_ http.ResponseWriter, r *http.Request, body []byte) bool {
 		if !strings.Contains(string(body), `"EncryptionAlgorithm":"SYMMETRIC_DEFAULT"`) {
@@ -144,11 +144,11 @@ func TestKMSRefusalsSayWhatToDo(t *testing.T) {
 		kmsErr(w, 400, "AccessDeniedException")
 		return true
 	}
-	refuses(t, "a policy", client(nil), blob, ports.ErrBackendCredential, "policy")
-	if err := kmsStatusErr(403, []byte(`<ErrorResponse/>`)); !errors.Is(err, ports.ErrBackendCredential) {
+	refuses(t, "a policy", client(nil), blob, wrapport.ErrBackendCredential, "policy")
+	if err := kmsStatusErr(403, []byte(`<ErrorResponse/>`)); !errors.Is(err, wrapport.ErrBackendCredential) {
 		t.Errorf("a 403 that is not of KMS: %v", err)
 	}
-	if err := kmsStatusErr(400, []byte(`{"__type":"ExpiredTokenException"}`)); !errors.Is(err, ports.ErrBackendCredential) || strings.Contains(err.Error(), "policy") {
+	if err := kmsStatusErr(400, []byte(`{"__type":"ExpiredTokenException"}`)); !errors.Is(err, wrapport.ErrBackendCredential) || strings.Contains(err.Error(), "policy") {
 		t.Errorf("an ended session: %v", err)
 	}
 }

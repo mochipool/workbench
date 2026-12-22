@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 )
 
 var previewGenesis = chain.Genesis{
@@ -108,7 +109,7 @@ func TestIssueCounterCodec(t *testing.T) {
 		vk[i] = byte(i)
 	}
 	file := IssueCounter{Next: 7, ColdVKey: vk}.Envelope()
-	e, err := ParseEnvelope(file)
+	e, err := keyfile.ParseEnvelope(file)
 	if err != nil {
 		t.Fatal(err)
 	}

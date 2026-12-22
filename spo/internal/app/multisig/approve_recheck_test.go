@@ -8,7 +8,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 )
 
 // reviewed makes bob hold the request and review it, and returns the approval.
@@ -92,11 +92,11 @@ func TestRepeatedRefusalsOfAnAuthenticatedSenderAreCoalesced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h, _ := s.C.Coordinator().Handle(ctx, ports.FileReceived(hello)); h.Effect != "hello" {
+	if h, _ := s.C.Coordinator().Handle(ctx, envelopeport.FileReceived(hello)); h.Effect != "hello" {
 		t.Fatalf("hello: %+v", h)
 	}
 	for range 50 { // the same message again and again
-		if h, err := s.C.Coordinator().Handle(ctx, ports.FileReceived(hello)); err != nil || !h.Refused {
+		if h, err := s.C.Coordinator().Handle(ctx, envelopeport.FileReceived(hello)); err != nil || !h.Refused {
 			t.Fatalf("replay: %+v, %v", h, err)
 		}
 	}

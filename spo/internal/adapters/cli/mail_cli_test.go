@@ -21,7 +21,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof/walletprooftest"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/fakelink"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
@@ -227,7 +229,7 @@ func TestSessionHasNothingToSignWith(t *testing.T) {
 	real := native.Signers{Vault: s.B.Store.Anchor()}
 	if x, err := real.SignerFor(key); err != nil {
 		t.Fatal(err)
-	} else if _, ok := x.(ports.TxWitnesser); !ok {
+	} else if _, ok := x.(txport.TxWitnesser); !ok {
 		t.Fatal("the real signer does not sign, so this test shows nothing")
 	}
 	d := plansOnly{real}
@@ -243,7 +245,7 @@ func TestSessionHasNothingToSignWith(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	all := []ports.Signer{one, two, three}
+	all := []keyport.Signer{one, two, three}
 	cs, err := d.Connected(key)
 	if err != nil || len(cs) == 0 {
 		t.Fatal(cs, err)
@@ -252,7 +254,7 @@ func TestSessionHasNothingToSignWith(t *testing.T) {
 		all = append(all, c.Signer)
 	}
 	for _, x := range all {
-		if _, ok := x.(ports.TxWitnesser); ok {
+		if _, ok := x.(txport.TxWitnesser); ok {
 			t.Errorf("%T signs", x)
 		}
 		if len(x.Profile().Operations(custody.RoleStake)) == 0 {

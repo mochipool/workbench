@@ -7,15 +7,15 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
-	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
-type stakeAddresses struct{ ports.AddressBuilder }
+type stakeAddresses struct{ chainport.AddressBuilder }
 
 // The data part of a bech32 text never holds a 1.
-func (stakeAddresses) BuildStakeAddress(_ uint8, h txbuild.KeyHash) (chain.StakeAddress, error) {
+func (stakeAddresses) BuildStakeAddress(_ uint8, h chain.KeyHash) (chain.StakeAddress, error) {
 	return chain.StakeAddress("stake_test1u" + strings.ReplaceAll(hex.EncodeToString(h[:]), "1", "x")), nil
 }
 
@@ -30,12 +30,12 @@ func TestPublicKeyExportImport(t *testing.T) {
 	if err != nil || out.Address == "" {
 		t.Fatalf("%+v %v", out, err)
 	}
-	e, err := pool.ParseEnvelope(out.Envelope)
+	e, err := keyfile.ParseEnvelope(out.Envelope)
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.Description = "Stake Verification Key \x1b[2J of a liar"
-	in, err := uc(to).Import(bg, "bob", pool.MarshalEnvelope(e), strings.ToUpper(strings.ReplaceAll(out.Groups(), " ", "-")))
+	in, err := uc(to).Import(bg, "bob", keyfile.MarshalEnvelope(e), strings.ToUpper(strings.ReplaceAll(out.Groups(), " ", "-")))
 	if err != nil || in.Address != out.Address {
 		t.Fatalf("%+v %v", in, err)
 	}
@@ -49,17 +49,17 @@ func TestPublicKeyExportImport(t *testing.T) {
 	writes := to.store.writes
 	for what, c := range map[string]struct {
 		name string
-		env  pool.Envelope
+		env  keyfile.Envelope
 		want error
 	}{
 		"a name in use":    {"bob", e, ErrStakeNameTaken},
-		"a signing key":    {"new", pool.Envelope{Type: "StakeSigningKeyShelley_ed25519", CborHex: e.CborHex}, ErrSigningKeyFile},
-		"a payment key":    {"new", pool.Envelope{Type: "PaymentVerificationKeyShelley_ed25519", CborHex: e.CborHex}, ErrNotPublicStakeKey},
-		"a short key":      {"new", pool.Envelope{Type: e.Type, CborHex: "582000"}, ErrNotPublicStakeKey},
-		"no envelope":      {"new", pool.Envelope{}, ErrNotPublicStakeKey},
+		"a signing key":    {"new", keyfile.Envelope{Type: "StakeSigningKeyShelley_ed25519", CborHex: e.CborHex}, ErrSigningKeyFile},
+		"a payment key":    {"new", keyfile.Envelope{Type: "PaymentVerificationKeyShelley_ed25519", CborHex: e.CborHex}, ErrNotPublicStakeKey},
+		"a short key":      {"new", keyfile.Envelope{Type: e.Type, CborHex: "582000"}, ErrNotPublicStakeKey},
+		"no envelope":      {"new", keyfile.Envelope{}, ErrNotPublicStakeKey},
 		"a name as a path": {"../x", e, ErrBadWord},
 	} {
-		if _, err := uc(to).Import(bg, c.name, pool.MarshalEnvelope(c.env), out.Groups()); !errors.Is(err, c.want) {
+		if _, err := uc(to).Import(bg, c.name, keyfile.MarshalEnvelope(c.env), out.Groups()); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}

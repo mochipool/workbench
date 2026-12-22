@@ -6,6 +6,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // GenerateVrfKeys creates the pool's VRF key pair (upstream 04b_genVRFKeys,
@@ -13,7 +14,7 @@ import (
 // at generation (same decision as 04c).
 type GenerateVrfKeys struct {
 	Store  ports.NamedStore
-	KeyGen ports.VrfKeyGenerator
+	KeyGen keyport.VrfKeyGenerator
 }
 
 // GenerateVrfKeysRequest names the pool and who holds the signing key.

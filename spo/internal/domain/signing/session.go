@@ -82,7 +82,7 @@ type Slot struct {
 	// identity it needs (Role and KeyHash), never a holder (ADR 0010 decision 4).
 	Name    string
 	Role    custody.Role
-	KeyHash txbuild.KeyHash
+	KeyHash chain.KeyHash
 	// PartyFingerprint is the ADR 0005 fingerprint of the co-signer the slot
 	// is assigned to: a routing instruction, not a holder. The zero value is
 	// an unassigned slot. It survives a rename of the party.
@@ -459,7 +459,7 @@ func (s Session) Close(state State) (Session, error) {
 // Key is the key of a slot as this workspace has it.
 type Key struct {
 	Role    custody.Role
-	KeyHash txbuild.KeyHash
+	KeyHash chain.KeyHash
 	// Party is who is asked when the slot names nobody.
 	Party identity.Fingerprint
 }
@@ -477,7 +477,7 @@ func (s Session) Bind(name string, k Key) (Session, error) {
 	out := s
 	out.Slots = append([]Slot(nil), s.Slots...)
 	sl := &out.Slots[i]
-	if sl.KeyHash == (txbuild.KeyHash{}) {
+	if sl.KeyHash == (chain.KeyHash{}) {
 		sl.KeyHash, sl.Role = k.KeyHash, k.Role
 	} else if sl.KeyHash != k.KeyHash {
 		return s, fmt.Errorf("%w: slot %q is bound to another key than the one here", ErrMalformed, name)

@@ -112,7 +112,7 @@ func (w WalletKey) KeyHash() walletproof.KeyHash {
 }
 
 // CheckHistory applies the cold-key rule to the role history of the key: h,
-// known and err are the answer of ports.RoleHistoryOf. A history that cannot be
+// known and err are the answer of keyport.RoleHistoryOf. A history that cannot be
 // read (err) or that belongs to another identity refuses; one with a cold role
 // refuses (ErrColdHistory); one with any other role outside payment and stake
 // refuses (ErrOtherRoleHistory, default-deny: a role added to custody later is

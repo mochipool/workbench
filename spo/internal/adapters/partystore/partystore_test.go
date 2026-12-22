@@ -16,6 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 )
 
 // memStore is a transactional ports.NamedStore in memory. The real stores' kind
@@ -182,7 +183,7 @@ func TestReplayLog(t *testing.T) {
 	if seen(exp.Add(time.Second)) {
 		t.Fatal("expired id still seen")
 	}
-	if err := s.Update(ctx, func(w ports.NamedWriter) error { return log.Record(w, snd, id, exp, t0) }); !errors.Is(err, ports.ErrReplay) {
+	if err := s.Update(ctx, func(w ports.NamedWriter) error { return log.Record(w, snd, id, exp, t0) }); !errors.Is(err, partyport.ErrReplay) {
 		t.Fatalf("second record: %v", err)
 	}
 	// Expired entries are dropped by the next write; the id may be recorded
@@ -231,7 +232,7 @@ func TestReplayAtomicWithEffect(t *testing.T) {
 		}
 		return w.Put(effect, []byte("2"))
 	})
-	if ok != nil || !errors.Is(dup, ports.ErrReplay) {
+	if ok != nil || !errors.Is(dup, partyport.ErrReplay) {
 		t.Fatal(ok, dup)
 	}
 	s.View(ctx, func(r ports.NamedReader) error {
@@ -261,7 +262,7 @@ func TestReplayFullAndCorrupt(t *testing.T) {
 	err := s.Update(ctx, func(w ports.NamedWriter) error {
 		return log.Record(w, snd, party.MessageID{0xee}, t0.Add(time.Hour), t0)
 	})
-	if !errors.Is(err, ports.ErrReplayFull) {
+	if !errors.Is(err, partyport.ErrReplayFull) {
 		t.Fatalf("err = %v", err)
 	}
 	s.data[replayRef] = []byte(replayMagic + "\x01\x02\x03")
@@ -284,7 +285,7 @@ func TestReplayQuotaIsPerSender(t *testing.T) {
 		}
 	}
 	err := s.Update(ctx, func(w ports.NamedWriter) error { return log.Record(w, snd, party.MessageID{0xff, 0xff, 2}, far, t0) })
-	if !errors.Is(err, ports.ErrReplayFull) {
+	if !errors.Is(err, partyport.ErrReplayFull) {
 		t.Fatalf("over quota: %v", err)
 	}
 	other := party.Fingerprint{0xbb}

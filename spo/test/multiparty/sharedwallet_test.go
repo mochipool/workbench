@@ -12,7 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txview"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -81,7 +81,7 @@ func (f *sharedFixture) spend(back chain.Address, edit func(*txbuild.BodySpec), 
 
 func (f *sharedFixture) ask(body txbuild.TxBody) (multisig.Handled, []byte) {
 	req := f.request(body, custody.RolePayment, f.payHash)
-	return f.send(f.signer(), req, ports.ViaNetwork), req.TxBody
+	return f.send(f.signer(), req, envelopeport.ViaNetwork), req.TxBody
 }
 
 // A member is shown what leaves the shared wallet, worked out by his own device.
@@ -150,7 +150,7 @@ func TestAttackMoreThanAPaymentOfTheSharedWallet(t *testing.T) {
 			return func(s *txbuild.BodySpec) { s.Certificates = []stake.Certificate{cert} }
 		}},
 		"with a required signer": {edit: func(f *sharedFixture) func(*txbuild.BodySpec) {
-			return func(s *txbuild.BodySpec) { s.RequiredSigners = []txbuild.KeyHash{f.payHash} }
+			return func(s *txbuild.BodySpec) { s.RequiredSigners = []chain.KeyHash{f.payHash} }
 		}},
 		"his key is no member": {before: func(f *sharedFixture) { f.B.Shared[0].Members = [][28]byte{{1}, {2}, {3}} }},
 	} {
@@ -218,7 +218,7 @@ func TestAttackPaymentOfOnesOwnMoneyOverASession(t *testing.T) {
 	body := f.spend(f.payAddr, nil, f.own)
 	h, raw := f.ask(body)
 	f.silentRefusal(h, party.RefusePaymentByFile, raw)
-	f.accepted(f.send(f.signer(), f.request(body, custody.RolePayment, f.payHash), ports.ViaFile))
+	f.accepted(f.send(f.signer(), f.request(body, custody.RolePayment, f.payHash), envelopeport.ViaFile))
 }
 
 // An address with the wallet's script and another's stake part is not the wallet.
@@ -281,7 +281,7 @@ func TestAttackReplayOfAnApprovalOnAnotherBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The same approval again, now with a second body waiting: it signs nothing.
-	pipe := partyrig.NewPipe(ports.ViaNetwork)
+	pipe := partyrig.NewPipe(envelopeport.ViaNetwork)
 	f.B.Outbox().Flush(ctx, pipe.Transport())
 	pipe.Take()
 	f.accepted(first(f.ask(f.spend(f.addr2, nil, f.in))))
@@ -341,7 +341,7 @@ func TestAttackPaymentOfAWalletThatWasNotGranted(t *testing.T) {
 	f.silentRefusal(h, party.RefuseOutOfScope, raw)
 	req := f.request(f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{f.own}, Outputs: []txbuild.Output{{Address: f.payAddr, Lovelace: 49_800_005}},
 		Withdrawals: []txbuild.Withdrawal{{Reward: f.rewards, Credential: stake.KeyHash(f.bobHash), Amount: 5}}}), custody.RoleStake, f.bobHash)
-	f.silentRefusal(f.send(f.signer(), req, ports.ViaNetwork), party.RefuseOutOfScope, req.TxBody)
+	f.silentRefusal(f.send(f.signer(), req, envelopeport.ViaNetwork), party.RefuseOutOfScope, req.TxBody)
 
 	h, _ = f.ask(f.spend(f.addr, nil, f.in))
 	f.accepted(h)

@@ -110,7 +110,7 @@ func New(cfg Config) (*Client, error) {
 	return c, nil
 }
 
-// Source implements ports.ChainSource.
+// Source implements chainport.ChainSource.
 func (c *Client) Source() chain.Source { return c.source }
 
 func newHTTPClient(in *http.Client) *http.Client {

@@ -6,7 +6,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/poolops"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 )
 
 // A registration may not wait longer than a request for its signatures lives. Pool
@@ -23,7 +23,7 @@ func TestARegistrationWaitsNoLongerThanARequestLives(t *testing.T) {
 //
 // spec: SPO-Xparty-PRE-007
 func TestTheFileRouteHasTheNameTheDomainKnows(t *testing.T) {
-	if signing.ViaFile != ports.ViaFile.String() {
-		t.Errorf("the domain has %q, the port %q", signing.ViaFile, ports.ViaFile)
+	if signing.ViaFile != envelopeport.ViaFile.String() {
+		t.Errorf("the domain has %q, the port %q", signing.ViaFile, envelopeport.ViaFile)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/storeaudit"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
 
@@ -100,7 +101,7 @@ func kesIdentityOf(t *testing.T, dir string) (id ports.Ref) {
 	defer st.Close()
 	st.Close()
 	vk := getNamed(t, dir, ports.NamedRef{Name: poolName, Kind: ports.KesVKey})
-	ident, err := ports.IdentityOfVKey(custody.RoleKES, vk)
+	ident, err := keyport.IdentityOfVKey(custody.RoleKES, vk)
 	if err != nil {
 		t.Fatal(err)
 	}

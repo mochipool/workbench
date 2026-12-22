@@ -10,7 +10,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
 )
@@ -46,7 +46,7 @@ func (s *steps) Watch(ctx context.Context) error {
 func (s *steps) Send(context.Context, party.Fingerprint, []byte) error { s.add("send"); return nil }
 
 func (s *steps) delivery(from byte) peerport.Delivery {
-	return peerport.NewDelivery(party.Fingerprint{from}, ports.NetworkReceived(nil),
+	return peerport.NewDelivery(party.Fingerprint{from}, envelopeport.NetworkReceived(nil),
 		func() error { s.add("ack"); return nil }, func() error { s.add("decline"); return nil })
 }
 
@@ -55,7 +55,7 @@ type wall struct{}
 func (wall) Now() time.Time { return time.Now() }
 
 func (s *steps) session(h multisig.Handled, err error) *Session {
-	return &Session{Link: s, Turns: s, Clock: wall{}, Timers: porttest.RealTimers{}, Handle: func(ctx context.Context, _ ports.Received) (multisig.Handled, error) {
+	return &Session{Link: s, Turns: s, Clock: wall{}, Timers: porttest.RealTimers{}, Handle: func(ctx context.Context, _ envelopeport.Received) (multisig.Handled, error) {
 		if ctx.Value(heldKey{}) != true {
 			s.add("handled outside its turn")
 		}

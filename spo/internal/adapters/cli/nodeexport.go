@@ -14,6 +14,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
 
@@ -116,9 +117,9 @@ written.`,
 				uc := nodekeys.Export{
 					Store: s.Store, Vault: vault, Derive: a.d.HotDeriver, Sealer: a.d.HotSealer, Clock: a.clock(),
 					History: func(ctx context.Context, id identity.Ref) (custody.RoleHistory, bool, error) {
-						return ports.RoleHistoryOf(ctx, idx, id)
+						return keyport.RoleHistoryOf(ctx, idx, id)
 					},
-					Homes:   func(ctx context.Context, id identity.Ref) ([]ports.KeyHome, error) { return idx.Homes(ctx, id) },
+					Homes:   func(ctx context.Context, id identity.Ref) ([]keyport.KeyHome, error) { return idx.Homes(ctx, id) },
 					Auditor: a.d.WorkspaceAuditor(a.workspace, s.Store, reason),
 				}
 				res, err := uc.Run(ctx, req)

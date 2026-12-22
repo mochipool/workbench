@@ -10,7 +10,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/partylog"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 )
 
 // Intake is what takes an envelope that arrived: its id in the replay log and one
@@ -18,7 +20,7 @@ import (
 // refused. Each context decides on the messages that are its own.
 type Intake struct {
 	Outbox
-	Replay ports.ReplayLog
+	Replay partyport.ReplayLog
 	// BroughtBy is the holder that handed over the envelope in hand, zero when its
 	// sender did.
 	BroughtBy party.Fingerprint
@@ -46,7 +48,7 @@ func NotNow(text string) error { return &notNow{text} }
 // here that is behind the sender's.
 func later(err error) bool {
 	var n *notNow
-	return errors.Is(err, party.ErrFromFuture) || errors.Is(err, ports.ErrReplayFull) || errors.As(err, &n)
+	return errors.Is(err, party.ErrFromFuture) || errors.Is(err, partyport.ErrReplayFull) || errors.As(err, &n)
 }
 
 // Lookup reads the registry once for an Open: a lookup over the slice cannot fail
@@ -84,12 +86,12 @@ func ActiveNamed(ps []party.Party, name string) (party.Party, error) {
 // error is a failure of the store.
 //
 // spec: SPO-Xmail-INV-005
-func (n Intake) Accept(w ports.NamedWriter, o ports.OpenedEnvelope, now time.Time, detail string) error {
+func (n Intake) Accept(w ports.NamedWriter, o partyport.OpenedEnvelope, now time.Time, detail string) error {
 	return n.AcceptText(w, o, now, detail, "")
 }
 
 // AcceptText is Accept for a message that has a text of its own.
-func (n Intake) AcceptText(w ports.NamedWriter, o ports.OpenedEnvelope, now time.Time, detail, text string) error {
+func (n Intake) AcceptText(w ports.NamedWriter, o partyport.OpenedEnvelope, now time.Time, detail, text string) error {
 	if err := n.Once(w, o, now); err != nil {
 		return err
 	}
@@ -98,9 +100,9 @@ func (n Intake) AcceptText(w ports.NamedWriter, o ports.OpenedEnvelope, now time
 
 // Once records the message id in the replay log, without an entry in the inbox: for
 // what is not mail for the operator, as the messages of the holding.
-func (n Intake) Once(w ports.NamedWriter, o ports.OpenedEnvelope, now time.Time) error {
+func (n Intake) Once(w ports.NamedWriter, o partyport.OpenedEnvelope, now time.Time) error {
 	err := n.Replay.Record(w, o.Sender().Fingerprint, o.ID(), o.Expires(), now)
-	if errors.Is(err, ports.ErrReplay) || errors.Is(err, ports.ErrReplayFull) {
+	if errors.Is(err, partyport.ErrReplay) || errors.Is(err, partyport.ErrReplayFull) {
 		return Refused(err)
 	}
 	return err
@@ -108,12 +110,12 @@ func (n Intake) Once(w ports.NamedWriter, o ports.OpenedEnvelope, now time.Time)
 
 // Refuse records the refusal of an authenticated sender's message, coalesced
 // per sender and reason (SPO-Xparty-INV-023), and returns the Handled for it.
-func (n Intake) Refuse(ctx context.Context, o ports.OpenedEnvelope, why error, now time.Time) (Handled, error) {
+func (n Intake) Refuse(ctx context.Context, o partyport.OpenedEnvelope, why error, now time.Time) (Handled, error) {
 	ev := party.Event{At: now, Kind: "message-refused", Peer: o.Sender().Fingerprint.String(), Reason: why.Error(), Detail: string(o.Type())}
 	if err := n.record(ctx, ev, why); err != nil {
 		return Handled{}, err
 	}
-	return Handled{Type: o.Type(), Sender: o.Sender().Fingerprint, HasSender: true, Refused: true, Reason: why.Error(), Later: later(why), Repeat: errors.Is(why, ports.ErrReplay)}, nil
+	return Handled{Type: o.Type(), Sender: o.Sender().Fingerprint, HasSender: true, Refused: true, Reason: why.Error(), Later: later(why), Repeat: errors.Is(why, partyport.ErrReplay)}, nil
 }
 
 // RefusalEvent records a refused envelope: the reason and, when the
@@ -121,9 +123,9 @@ func (n Intake) Refuse(ctx context.Context, o ports.OpenedEnvelope, why error, n
 // authenticated sender is a security event; one that failed before the
 // signature step is noise, kept in its own small ring and counter where it
 // cannot push a security event out (SPO-Xparty-INV-023).
-func (n Intake) RefusalEvent(ctx context.Context, local ports.EnvelopeOpener, err error, via ports.TransportKind) (Handled, error) {
+func (n Intake) RefusalEvent(ctx context.Context, local partyport.EnvelopeOpener, err error, via envelopeport.TransportKind) (Handled, error) {
 	reason, sender, known := local.Audit(err)
-	h := Handled{Refused: true, Reason: reason, Sender: sender, HasSender: known, Later: later(err), Repeat: errors.Is(err, ports.ErrReplay)}
+	h := Handled{Refused: true, Reason: reason, Sender: sender, HasSender: known, Later: later(err), Repeat: errors.Is(err, partyport.ErrReplay)}
 	ev := party.Event{At: n.Clock.Now(), Kind: "envelope-refused", Reason: reason, Detail: "via " + via.String()}
 	if known {
 		ev.Peer = sender.String()
@@ -139,7 +141,7 @@ func (n Intake) RefusalEvent(ctx context.Context, local ports.EnvelopeOpener, er
 // spec: SPO-Xparty-INV-023, SPO-Xmail-INV-027
 func (n Intake) record(ctx context.Context, ev party.Event, why error) error {
 	if n.BroughtBy != (party.Fingerprint{}) {
-		if errors.Is(why, ports.ErrReplay) {
+		if errors.Is(why, partyport.ErrReplay) {
 			ev.Kind, ev.Peer, ev.Detail = "held-again", n.BroughtBy.String(), "it handed over an envelope that this device has: after a direct delivery, or once more"
 		} else {
 			ev.Detail += ", brought by the holder " + n.BroughtBy.String()

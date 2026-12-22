@@ -8,12 +8,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mochipool/workbench/spo/internal/app/hwkeys"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Refusals of the action use cases.
@@ -58,23 +60,23 @@ func stakeCredential(a string) (governance.Credential, uint8, error) {
 // proposes it (RegisterAction).
 type GenerateAction struct {
 	Store   ports.NamedStore
-	Actions ports.ActionFileBuilder
-	Params  ports.ProtocolParametersReader
-	Epoch   ports.EpochReader
+	Actions governanceport.ActionFileBuilder
+	Params  chainport.ProtocolParametersReader
+	Epoch   governanceport.EpochReader
 	// Constitution and LastEnacted are the chain readers of the guardrails
 	// script hash and of the previous-action ids. Each is required only by the
 	// kinds that need it: LastEnacted by the kinds with a previous-action
 	// purpose, Constitution by treasury withdrawals and parameter changes, and
 	// Epoch by the committee update. An info action needs no chain reader at
 	// all (the parameters may come from a snapshot).
-	Constitution ports.ConstitutionReader
-	LastEnacted  ports.LastEnactedReader
+	Constitution governanceport.ConstitutionReader
+	LastEnacted  governanceport.LastEnactedReader
 	Clock        ports.Clock
 	Anchors      AnchorSource
 	// Verifier checks the author signatures of the CIP-100/108 anchor document.
 	// When it does not verify, or nothing can check it, the run is refused unless
 	// AnchorUnverifiedAcknowledged (SPO-25a-EXT-003).
-	Verifier                     ports.AnchorVerifier
+	Verifier                     governanceport.AnchorVerifier
 	AnchorUnverifiedAcknowledged bool
 	// NetworkID: the network the stake addresses must belong to.
 	NetworkID uint8
@@ -428,18 +430,18 @@ func (uc GenerateAction) committeeEpoch(ctx context.Context, req GenerateActionR
 // takes this path.
 type RegisterAction struct {
 	Base
-	Actions ports.ActionFileBuilder
+	Actions governanceport.ActionFileBuilder
 	// Rewards checks that the deposit-return address is registered
 	// (SPO-25b-PRE-007); nil or Unknown goes on only with AllowUnverified
 	// (offline), and the check is listed in Result.Unchecked.
-	Rewards         ports.RewardAccountReader
+	Rewards         chainport.RewardAccountReader
 	AllowUnverified bool
 	// Constitution reads the constitution's guardrails script hash and
 	// Evaluator the execution units of the script: both are needed exactly when
 	// a file is a treasury withdrawal or a parameter change. The script file is
 	// read through Base.Files.
-	Constitution ports.ConstitutionReader
-	Evaluator    ports.TxEvaluator
+	Constitution governanceport.ConstitutionReader
+	Evaluator    txport.TxEvaluator
 }
 
 // RegisterActionRequest names the paying address and the action files by name
@@ -540,7 +542,7 @@ func (uc RegisterAction) Run(ctx context.Context, req RegisterActionRequest) (Ac
 	}
 	// The deposit is paid by a key-file payer (the signer the directory
 	// connects for the key decides, not a flag).
-	if hwkeys.OnDevice(uc.Pipeline.Signers, pay.key) {
+	if txport.OnDevice(uc.Pipeline.Signers, pay.key) {
 		return out, ErrHardwarePayer
 	}
 	if uc.Pipeline.Collect != nil {
@@ -617,8 +619,8 @@ func (uc RegisterAction) Run(ctx context.Context, req RegisterActionRequest) (Ac
 	}
 
 	run.params = params
-	run.summary = ports.TxSummary{Kind: "governance action proposal", Sources: sources, Unchecked: unchecked}
-	run.queued = ports.QueuedTx{Type: "Transaction", FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
+	run.summary = txport.TxSummary{Kind: "governance action proposal", Sources: sources, Unchecked: unchecked}
+	run.queued = txport.QueuedTx{Type: "Transaction", FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
 		Description: fmt.Sprintf("signed utxo-transaction from '%s' to '%s'", pay.name, pay.name)}
 	res, sum, err := uc.execute(ctx, run)
 	if err != nil {

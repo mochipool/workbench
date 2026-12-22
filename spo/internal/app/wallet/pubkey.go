@@ -11,9 +11,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 var (
@@ -33,8 +34,8 @@ var (
 // spec: SPO-Xparty-IF-600
 type PublicKeys struct {
 	Store     ports.NamedStore
-	Addresses ports.AddressInspector // for RolePayment with an address
-	Builder   ports.AddressBuilder   // for RolePayment without one
+	Addresses chainport.AddressInspector // for RolePayment with an address
+	Builder   chainport.AddressBuilder   // for RolePayment without one
 	NetworkID uint8
 }
 
@@ -82,12 +83,12 @@ func keyName(role custody.Role, word string) (string, error) {
 
 // parsePublic reads an envelope and writes it anew, so that nothing of its maker's
 // text reaches a store or a file.
-func parsePublic(role custody.Role, b []byte) (hash txbuild.KeyHash, envelope []byte, err error) {
+func parsePublic(role custody.Role, b []byte) (hash chain.KeyHash, envelope []byte, err error) {
 	k, ok := pubKinds[role]
 	if !ok {
 		return hash, nil, fmt.Errorf("%w: %s", ErrNotThisPublicKey, role)
 	}
-	e, err := pool.ParseEnvelope(b)
+	e, err := keyfile.ParseEnvelope(b)
 	if err != nil {
 		return hash, nil, fmt.Errorf("%w: %v", ErrNotThisPublicKey, err)
 	}
@@ -102,7 +103,7 @@ func parsePublic(role custody.Role, b []byte) (hash txbuild.KeyHash, envelope []
 	if strings.Contains(e.Description, "Hardware") {
 		desc = "Hardware " + desc
 	}
-	return txbuild.HashKey(raw), pool.MarshalEnvelope(pool.Envelope{Type: k.typ, Description: desc, CborHex: strings.ToLower(e.CborHex)}), nil
+	return txbuild.HashKey(raw), keyfile.MarshalEnvelope(keyfile.Envelope{Type: k.typ, Description: desc, CborHex: strings.ToLower(e.CborHex)}), nil
 }
 
 // Export returns the public key stored under name.
@@ -122,7 +123,7 @@ func (uc PublicKeys) Export(ctx context.Context, role custody.Role, word string)
 		if err != nil {
 			return fmt.Errorf("%s: %w", ref, err)
 		}
-		var hash txbuild.KeyHash
+		var hash chain.KeyHash
 		if hash, out.Envelope, err = parsePublic(role, raw); err != nil {
 			return err
 		}
@@ -137,7 +138,7 @@ func (uc PublicKeys) Export(ctx context.Context, role custody.Role, word string)
 }
 
 // idOf is the id of a governance key, and the content of the record beside it.
-func idOf(role custody.Role, hash txbuild.KeyHash) (id string, record []byte, err error) {
+func idOf(role custody.Role, hash chain.KeyHash) (id string, record []byte, err error) {
 	c := governance.Credential{Hash: hash}
 	if role == custody.RoleDRep {
 		ids, err := governance.DRepIDsOf(c)
@@ -203,7 +204,7 @@ func (uc PublicKeys) Import(ctx context.Context, req PublicKeyImport) (PublicKey
 	})
 }
 
-func (uc PublicKeys) addressFor(hash txbuild.KeyHash, address string) (chain.Address, error) {
+func (uc PublicKeys) addressFor(hash chain.KeyHash, address string) (chain.Address, error) {
 	if address == "" {
 		return uc.Builder.BuildAddress(uc.NetworkID, hash, nil)
 	}

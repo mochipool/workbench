@@ -12,7 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/registry"
 	"github.com/mochipool/workbench/spo/internal/domain/tokenmeta"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
 )
 
 // metaFields are the keys of the asset record the operator edits (SPO-12a-OUT-001).
@@ -214,7 +214,7 @@ spo.toml). Offline there is none.`,
 				res, err := registry.CheckTokenMetadata{Store: s.Store, Registry: env.Registry, Logos: env.Logos}.
 					Run(ctx, registry.CheckRequest{Argument: args[0]})
 				if err != nil {
-					if errors.Is(err, ports.ErrRegistryAnswer) {
+					if errors.Is(err, assetport.ErrRegistryAnswer) {
 						return fmt.Errorf("%w (the answer is not trusted and is not shown)", err)
 					}
 					return err

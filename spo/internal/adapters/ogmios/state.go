@@ -9,20 +9,20 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 var (
-	_ ports.RewardAccountReader   = (*Client)(nil)
-	_ ports.PoolStateReader       = (*Client)(nil)
-	_ ports.DRepStateReader       = (*Client)(nil)
-	_ ports.OpCertCounterReader   = (*Client)(nil)
-	_ ports.OpCertCounterEnforcer = (*Client)(nil)
+	_ chainport.RewardAccountReader   = (*Client)(nil)
+	_ chainport.PoolStateReader       = (*Client)(nil)
+	_ chainport.DRepStateReader       = (*Client)(nil)
+	_ chainport.OpCertCounterReader   = (*Client)(nil)
+	_ chainport.OpCertCounterEnforcer = (*Client)(nil)
 )
 
 const mainnetMagic = 764824073
 
-// RewardAccount implements ports.RewardAccountReader:
+// RewardAccount implements chainport.RewardAccountReader:
 // queryLedgerState/rewardAccountSummaries for the one credential, and
 // /governanceProposals for the deposits that return to it.
 //
@@ -156,7 +156,7 @@ func (c *Client) returnDeposits(ctx context.Context, cred governance.Credential)
 	return chain.Value(out).Limited(epochStart), nil
 }
 
-// PoolState implements ports.PoolStateReader: queryLedgerState/stakePools for the
+// PoolState implements chainport.PoolStateReader: queryLedgerState/stakePools for the
 // one pool.
 //
 //   - an entry for this pool gives Value. Ogmios does not say whether a
@@ -212,7 +212,7 @@ func (c *Client) PoolState(ctx context.Context, pool chain.PoolID) (chain.Readin
 	return unk("no answer")
 }
 
-// DRepState implements ports.DRepStateReader:
+// DRepState implements chainport.DRepStateReader:
 // queryLedgerState/delegateRepresentatives for the one credential.
 //
 //   - an entry of type "registered" for it gives Value (a DRep that has expired
@@ -273,11 +273,11 @@ func (c *Client) DRepState(ctx context.Context, id chain.DRepID) (chain.Reading[
 	return chain.Value(*out), nil
 }
 
-// OpCertCounterEnforced implements ports.OpCertCounterEnforcer: the counters are
+// OpCertCounterEnforced implements chainport.OpCertCounterEnforcer: the counters are
 // those of the node's consensus state, not of a pool's last block.
 func (c *Client) OpCertCounterEnforced() bool { return true }
 
-// OpCertCounter implements ports.OpCertCounterReader:
+// OpCertCounter implements chainport.OpCertCounterReader:
 // queryLedgerState/operationalCertificates (Ogmios 6.12 and later), an object
 // from pool id to counter for every pool that made a block.
 //

@@ -14,13 +14,14 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/signingport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // From reads the sessions as the transaction r sees them.
-func From(r ports.NamedReader, ids ports.TxIDCalculator) signingport.Reader { return reader{r, ids} }
+func From(r ports.NamedReader, ids txport.TxIDCalculator) signingport.Reader { return reader{r, ids} }
 
 // In is the repository within the transaction w.
-func In(w ports.NamedWriter, ids ports.TxIDCalculator) signingport.Repository {
+func In(w ports.NamedWriter, ids txport.TxIDCalculator) signingport.Repository {
 	return repository{reader{w, ids}, w}
 }
 
@@ -37,7 +38,7 @@ func NamedRef(ref signing.Ref) (ports.NamedRef, error) {
 
 type reader struct {
 	r   ports.NamedReader
-	ids ports.TxIDCalculator
+	ids txport.TxIDCalculator
 }
 
 type repository struct {

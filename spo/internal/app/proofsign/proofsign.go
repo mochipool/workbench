@@ -1,7 +1,7 @@
 // Package proofsign is the use case that signs the wallet proof statements with
 // a wallet key: the binding of a device, the wallet-signed revoke (ADR 0014) and
 // the answer to a fresh challenge (ADR 0016 decision 5). The signer is the vault
-// or a device; one that cannot sign answers ports.ErrProofUnsupported.
+// or a device; one that cannot sign answers proofport.ErrProofUnsupported.
 //
 // Nothing here stores anything and nothing sleeps. A caller that goes on to use
 // the results must persist, per device, the binding it holds (the statement bytes
@@ -30,6 +30,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/proofkey"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/proofport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 )
 
 // The refusals of the use case. A key whose role is refused is
@@ -91,10 +93,10 @@ func (e *WaitError) Is(target error) bool { return target == ErrWait }
 type Service struct {
 	// Signer signs the two wallet-signed statements: the vault signer, or a
 	// hardware signer that says it cannot.
-	Signer ports.ProofSigner
+	Signer proofport.ProofSigner
 	// Clock is the client's clock, read once per call.
 	Clock ports.Clock
-	// History is the role history of a key identity (ports.RoleHistoryOf over
+	// History is the role history of a key identity (keyport.RoleHistoryOf over
 	// the workspace's key index). It is required: with none the use case signs
 	// nothing.
 	History func(ctx context.Context, id identity.Ref) (custody.RoleHistory, bool, error)
@@ -369,7 +371,7 @@ func (s Service) SignWalletRevoke(ctx context.Context, key proofkey.WalletKey, t
 }
 
 // parse reads what a signer returned with the strict parsers.
-func parse(sm ports.SignedMessage) (walletproof.Statement, [32]byte, error) {
+func parse(sm signatureport.SignedMessage) (walletproof.Statement, [32]byte, error) {
 	st, err := walletproof.ParseStatement(sm.Sign1)
 	if err != nil {
 		return walletproof.Statement{}, [32]byte{}, selfVerifyf("%w", err)
@@ -386,7 +388,7 @@ func parse(sm ports.SignedMessage) (walletproof.Statement, [32]byte, error) {
 // 28-byte key hash (the verifiers also accept an enterprise, reward or base
 // address, which a signer for this path never writes), that the payload is the
 // one rendered, and that the bytes are the canonical encoding.
-func sameStatement(st walletproof.Statement, sm ports.SignedMessage, key proofkey.WalletKey, signedBy walletproof.KeyHash, part walletproof.AddressPart, payload []byte) error {
+func sameStatement(st walletproof.Statement, sm signatureport.SignedMessage, key proofkey.WalletKey, signedBy walletproof.KeyHash, part walletproof.AddressPart, payload []byte) error {
 	switch {
 	case signedBy != key.KeyHash():
 		return selfVerifyf("signed by the key %x, not the wallet key %x", signedBy[:], key.KeyHash())

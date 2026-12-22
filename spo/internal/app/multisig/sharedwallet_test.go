@@ -12,12 +12,14 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/sharedwallet"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -39,7 +41,7 @@ type club struct {
 	t      *testing.T
 	C      *partyrig.Workspace
 	member map[string]*partyrig.Workspace
-	key    map[string]txbuild.KeyHash
+	key    map[string]chain.KeyHash
 	in     txflow.Collecting
 	to, bk *partyrig.Pipe
 }
@@ -48,8 +50,8 @@ func newClub(t *testing.T) *club {
 	t.Helper()
 	clock := partyrig.NewClock(t0)
 	ch := partyrig.NewChain(clock.Now())
-	c := &club{t: t, C: partyrig.New(t, "coord", clock, ch), member: map[string]*partyrig.Workspace{}, key: map[string]txbuild.KeyHash{},
-		to: partyrig.NewPipe(ports.ViaNetwork), bk: partyrig.NewPipe(ports.ViaNetwork)}
+	c := &club{t: t, C: partyrig.New(t, "coord", clock, ch), member: map[string]*partyrig.Workspace{}, key: map[string]chain.KeyHash{},
+		to: partyrig.NewPipe(envelopeport.ViaNetwork), bk: partyrig.NewPipe(envelopeport.ViaNetwork)}
 	w := sharedwallet.Wallet{Required: 2}
 	names, vkeys := []string{"ann", "bea", "cid"}, [][]byte(nil)
 	for _, n := range names {
@@ -63,7 +65,7 @@ func newClub(t *testing.T) *club {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		e, err := pool.ParseEnvelope(vk)
+		e, err := keyfile.ParseEnvelope(vk)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -86,7 +88,7 @@ func newClub(t *testing.T) *club {
 		m.EnrollScoped(c.C, "coord", []party.Role{party.RoleCoordinator}, party.Scope{KeyRoles: []custody.Role{custody.RolePayment}, Wallets: [][28]byte{own.Script}})
 		m.Shared, m.Resolver = []party.SharedWallet{own}, oneAddress(addr)
 	}
-	c.in = txflow.Collecting{TTL: 1500, Needed: 2, Summary: ports.TxSummary{Kind: "payment"}, Queued: ports.QueuedTx{Type: "Transaction", FromName: "club"}}
+	c.in = txflow.Collecting{TTL: 1500, Needed: 2, Summary: txport.TxSummary{Kind: "payment"}, Queued: txport.QueuedTx{Type: "Transaction", FromName: "club"}}
 	for i, n := range names {
 		c.in.Slots = append(c.in.Slots, txflow.Slot{Label: n, Key: custody.KeyRef{Role: custody.RolePayment}, Hash: c.key[n], VKey: vkeys[i]})
 	}
@@ -125,7 +127,7 @@ func (c *club) ask(ref multisig.CollectionRef, n string) {
 		c.t.Fatal(err)
 	}
 	for _, env := range c.to.Take() {
-		if h, err := c.member[n].Signer().Handle(ctx, partyrig.Received(env, ports.ViaNetwork)); err != nil || h.Effect != "stored" {
+		if h, err := c.member[n].Signer().Handle(ctx, partyrig.Received(env, envelopeport.ViaNetwork)); err != nil || h.Effect != "stored" {
 			c.t.Fatalf("%s: %+v %v", n, h, err)
 		}
 	}
@@ -161,7 +163,7 @@ func (c *club) answer() multisig.Handled {
 	if len(envs) != 1 {
 		c.t.Fatalf("%d envelopes", len(envs))
 	}
-	h, err := c.C.Coordinator().Handle(ctx, partyrig.Received(envs[0], ports.ViaNetwork))
+	h, err := c.C.Coordinator().Handle(ctx, partyrig.Received(envs[0], envelopeport.ViaNetwork))
 	if err != nil {
 		c.t.Fatal(err)
 	}

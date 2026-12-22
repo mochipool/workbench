@@ -10,7 +10,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // The guardrails variant of 25b (SPO-25b-EXT-001 to SPO-25b-EXT-008): when the
@@ -20,7 +20,7 @@ import (
 // are part of the fee and of the script-data hash.
 //
 // This build runs no Plutus script. The execution units come from a
-// ports.TxEvaluator (a provider that evaluates the transaction); the use case
+// txport.TxEvaluator (a provider that evaluates the transaction); the use case
 // iterates: a body with the units found so far, evaluate it, take the larger
 // units, until the body that is built is the one evaluated. The answer rests on
 // that provider and the summary says so. Upstream evaluates the units on a
@@ -61,7 +61,7 @@ type plutusRun struct {
 	script    txbuild.Script
 	params    txbuild.PlutusParams
 	positions []uint32 // proposals that need the script, by position in the body
-	evaluator ports.TxEvaluator
+	evaluator txport.TxEvaluator
 	// constitution is the source of the constitution's script hash.
 	constitution chain.Source
 	report       *GuardrailReport
@@ -212,7 +212,7 @@ func (pr *plutusRun) attach(d txbuild.Draft, collateral []chain.Utxo) (txbuild.D
 // a transaction with a script is the linear fee of its size plus the price of
 // the units (SPO-25b-EXT-005; the oracle compares it with calculate-min-fee).
 type scriptFees struct {
-	ports.FeeEstimator
+	txport.FeeEstimator
 	extra chain.Lovelace
 }
 
@@ -317,8 +317,8 @@ func (b Base) executeScripted(ctx context.Context, in txflow.Input, pr *plutusRu
 func (pr *plutusRun) evaluate(ctx context.Context, tx []byte, reds []txbuild.Redeemer) ([]txbuild.ExUnits, error) {
 	rd, err := pr.evaluator.EvaluateTx(ctx, tx)
 	if err != nil {
-		if errors.Is(err, ports.ErrScriptFailed) {
-			return nil, fmt.Errorf("%w: nothing was signed: submitting this transaction would cost the collateral: %v", ports.ErrScriptFailed, err)
+		if errors.Is(err, txport.ErrScriptFailed) {
+			return nil, fmt.Errorf("%w: nothing was signed: submitting this transaction would cost the collateral: %v", txport.ErrScriptFailed, err)
 		}
 		return nil, fmt.Errorf("evaluate the guardrails script with %s: %w", pr.evaluator.Source(), err)
 	}

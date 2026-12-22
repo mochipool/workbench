@@ -9,6 +9,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/checkpoint"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
 )
 
 // The signature, the pin and the hash are judged before anything of the backup file
@@ -16,7 +17,7 @@ import (
 //
 // spec: SPO-Xbackup-OUT-016
 func TestVerifyPairParsesNothingBeforeTheKeyVouchesForTheFile(t *testing.T) {
-	c := newCkRig(t, ports.SinkS3, "hardware")
+	c := newCkRig(t, objectport.SinkS3, "hardware")
 	facts := Facts{WorkspaceID: mustHex(wsHex), Head: Head{Seq: 7, MAC: mustHex(macHex)}, SlotTable: HashBytes([]byte("slots")), SHA256: HashBytes([]byte("file")), Size: 4}
 	signed, err := c.sign.SignFacts(context.Background(), facts)
 	if err != nil {
@@ -64,7 +65,7 @@ func TestVerifyPairParsesNothingBeforeTheKeyVouchesForTheFile(t *testing.T) {
 
 // spec: SPO-Xstate-IF-006
 func TestSignStateAsksForNoTouchWhenTheStateIsSigned(t *testing.T) {
-	c := newCkRig(t, ports.SinkS3, "hardware")
+	c := newCkRig(t, objectport.SinkS3, "hardware")
 	ctx, head := context.Background(), Head{Seq: 7, MAC: mustHex(macHex)}
 	facts := Facts{WorkspaceID: mustHex(wsHex), Head: head, SlotTable: HashBytes([]byte("slots")), SHA256: HashBytes([]byte("file")), Size: 4}
 	otherMAC := slices.Clone(head.MAC)

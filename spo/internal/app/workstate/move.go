@@ -8,6 +8,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/wsstate"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/scratchport"
 	"github.com/mochipool/workbench/spo/internal/ports/stateport"
 )
 
@@ -61,13 +62,13 @@ func From(s *Session) Source { return sessionSource{s} }
 func (x sessionSource) Retire(ctx context.Context, _ stateport.Facts) error { return x.s.Retire(ctx) }
 
 // At is a place as a Destination.
-func At(p stateport.Place, sc ports.Scratch, ids ports.IDSource) Destination {
+func At(p stateport.Place, sc scratchport.Scratch, ids ports.IDSource) Destination {
 	return &placeDest{p: p, sc: sc, ids: ids}
 }
 
 type placeDest struct {
 	p     stateport.Place
-	sc    ports.Scratch
+	sc    scratchport.Scratch
 	ids   ports.IDSource
 	state wsstate.State
 	token stateport.Token

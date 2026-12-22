@@ -19,6 +19,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -60,7 +63,7 @@ func (r rig) keyUC() GenerateVotingKey {
 
 func (r rig) regUC() GenerateRegistration {
 	return GenerateRegistration{Store: r.store, Signers: native.NewSignatureSigners(r.store.Anchor()), Clock: r.clock,
-		Tip: fixedTip{424242}, NetworkID: ports.NetworkTestnet}
+		Tip: fixedTip{424242}, NetworkID: chainport.NetworkTestnet}
 }
 
 func (r rig) files(t *testing.T) []string {
@@ -403,11 +406,11 @@ func TestGenerateRegistrationRefusals(t *testing.T) {
 
 type failingDir struct{}
 
-func (failingDir) SignerFor(custody.KeyRef) (ports.Signer, error) { return failingSigner{}, nil }
+func (failingDir) SignerFor(custody.KeyRef) (keyport.Signer, error) { return failingSigner{}, nil }
 
-// Connected implements ports.SignerDirectory.
-func (d failingDir) Connected(k custody.KeyRef) ([]ports.ConnectedSigner, error) {
-	return ports.ConnectedVia(d, k)
+// Connected implements keyport.SignerDirectory.
+func (d failingDir) Connected(k custody.KeyRef) ([]keyport.ConnectedSigner, error) {
+	return keyport.ConnectedVia(d, k)
 }
 
 type failingSigner struct{}
@@ -415,8 +418,8 @@ type failingSigner struct{}
 func (failingSigner) Profile() custody.Profile {
 	return custody.NewProfile("failing").Allow(custody.RoleStake, custody.OpSignCip36)
 }
-func (failingSigner) SignCip36(context.Context, custody.Key[custody.Stake], cose.Cip36) (ports.Registration, error) {
-	return ports.Registration{}, errors.New("device gone")
+func (failingSigner) SignCip36(context.Context, custody.Key[custody.Stake], cose.Cip36) (signatureport.Registration, error) {
+	return signatureport.Registration{}, errors.New("device gone")
 }
 
 // A signer that answers with a valid, self-consistent registration of another
@@ -438,11 +441,11 @@ func TestRegistrationFromAnotherKeyIsRefused(t *testing.T) {
 
 type impostorDir struct{}
 
-func (impostorDir) SignerFor(custody.KeyRef) (ports.Signer, error) { return impostorSigner{}, nil }
+func (impostorDir) SignerFor(custody.KeyRef) (keyport.Signer, error) { return impostorSigner{}, nil }
 
-// Connected implements ports.SignerDirectory.
-func (d impostorDir) Connected(k custody.KeyRef) ([]ports.ConnectedSigner, error) {
-	return ports.ConnectedVia(d, k)
+// Connected implements keyport.SignerDirectory.
+func (d impostorDir) Connected(k custody.KeyRef) ([]keyport.ConnectedSigner, error) {
+	return keyport.ConnectedVia(d, k)
 }
 
 type impostorSigner struct{}
@@ -452,11 +455,11 @@ func (impostorSigner) Profile() custody.Profile {
 }
 
 // SignCip36 registers and signs with a key of its own, not the demanded one.
-func (impostorSigner) SignCip36(_ context.Context, _ custody.Key[custody.Stake], reg cose.Cip36) (ports.Registration, error) {
+func (impostorSigner) SignCip36(_ context.Context, _ custody.Key[custody.Stake], reg cose.Cip36) (signatureport.Registration, error) {
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	copy(reg.StakePub[:], pub)
 	h := reg.SigningHash()
-	return ports.Registration{CBOR: reg.Metadata(ed25519.Sign(priv, h[:]))}, nil
+	return signatureport.Registration{CBOR: reg.Metadata(ed25519.Sign(priv, h[:]))}, nil
 }
 
 // spec: SPO-09a-INV-002

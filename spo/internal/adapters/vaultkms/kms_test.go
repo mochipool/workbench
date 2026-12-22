@@ -24,8 +24,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
 
 const testARN = "arn:aws:kms:eu-west-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -157,8 +157,8 @@ func (f *fakeKMS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func kmsRef(addr string) ports.BackendRef {
-	return ports.BackendRef{Kind: ports.BackendAWSKMS, Address: addr, Key: testARN}
+func kmsRef(addr string) wrapport.BackendRef {
+	return wrapport.BackendRef{Kind: wrapport.BackendAWSKMS, Address: addr, Key: testARN}
 }
 
 func envCreds(f *fakeKMS) func(string) string {
@@ -234,14 +234,14 @@ func TestKMSRefusesStaticKeys(t *testing.T) {
 		return err
 	}
 	err := try(env("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE", "AWS_SECRET_ACCESS_KEY", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"))
-	if !errors.Is(err, ports.ErrBackendCredential) || !strings.Contains(err.Error(), "AWS_SESSION_TOKEN") || !strings.Contains(err.Error(), "web identity") || strings.Contains(err.Error(), "wJalr") {
+	if !errors.Is(err, wrapport.ErrBackendCredential) || !strings.Contains(err.Error(), "AWS_SESSION_TOKEN") || !strings.Contains(err.Error(), "web identity") || strings.Contains(err.Error(), "wJalr") {
 		t.Errorf("static keys: %v", err)
 	}
 	err = try(env("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE", "AWS_SECRET_ACCESS_KEY", "wJalr", "AWS_SESSION_TOKEN", "tok"))
-	if !errors.Is(err, ports.ErrBackendCredential) {
+	if !errors.Is(err, wrapport.ErrBackendCredential) {
 		t.Errorf("a long-term key id with a session token: %v", err)
 	}
-	if err := try(env()); !errors.Is(err, ports.ErrBackendCredential) {
+	if err := try(env()); !errors.Is(err, wrapport.ErrBackendCredential) {
 		t.Errorf("no credentials: %v", err)
 	}
 	if f.hits.Load() != 0 {
@@ -334,7 +334,7 @@ func TestKMSWebIdentityThroughSTS(t *testing.T) {
 			b.Destroy()
 		}
 		ss.Close()
-		if !errors.Is(err, ports.ErrBackendCredential) && !errors.Is(err, ports.ErrBackendResponse) {
+		if !errors.Is(err, wrapport.ErrBackendCredential) && !errors.Is(err, wrapport.ErrBackendResponse) {
 			t.Errorf("%s: %v", name, err)
 		}
 		if f.hits.Load() != kmsHits {
@@ -351,7 +351,7 @@ func TestKMSWebIdentityThroughSTS(t *testing.T) {
 		b := newB(t)
 		_, err = k.Wrap(context.Background(), b, wcA)
 		b.Destroy()
-		if !errors.Is(err, ports.ErrBackendCredential) {
+		if !errors.Is(err, wrapport.ErrBackendCredential) {
 			t.Errorf("a token file with no role: %v", err)
 		}
 	}
@@ -371,13 +371,13 @@ func TestKMSChecksTheKeyIDOfTheAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.answerKeyID = "arn:aws:kms:eu-west-1:111122223333:key/ffffffff-12ab-34cd-56ef-1234567890ab"
-	if out, err := k.Unwrap(context.Background(), blob, wcA); !errors.Is(err, ports.ErrBackendResponse) {
+	if out, err := k.Unwrap(context.Background(), blob, wcA); !errors.Is(err, wrapport.ErrBackendResponse) {
 		if err == nil {
 			out.Destroy()
 		}
 		t.Errorf("decrypt with another key id: %v", err)
 	}
-	if _, err := k.Wrap(context.Background(), b, wcA); !errors.Is(err, ports.ErrBackendResponse) {
+	if _, err := k.Wrap(context.Background(), b, wcA); !errors.Is(err, wrapport.ErrBackendResponse) {
 		t.Errorf("encrypt with another key id: %v", err)
 	}
 }
@@ -387,12 +387,12 @@ func TestKMSKeyAndEndpointShape(t *testing.T) {
 	for _, arn := range []string{"alias/spo", "arn:aws:kms:eu-west-1:111122223333:alias/spo", "arn:aws:kms:eu-west-1:1111:key/x", "arn:aws:s3:::bucket", "1234abcd-12ab-34cd-56ef-1234567890ab", "arn:aws:kms:EU:111122223333:key/x"} {
 		r := kmsRef("https://kms.eu-west-1.amazonaws.com")
 		r.Key = arn
-		if _, err := NewKMS(r, KMSOptions{Getenv: env()}); !errors.Is(err, ports.ErrBackendConfig) {
+		if _, err := NewKMS(r, KMSOptions{Getenv: env()}); !errors.Is(err, wrapport.ErrBackendConfig) {
 			t.Errorf("%s: %v", arn, err)
 		}
 	}
 	for _, a := range []string{"http://kms.eu-west-1.amazonaws.com", "https://kms.eu-west-1.amazonaws.com/x"} {
-		if _, err := NewKMS(kmsRef(a), KMSOptions{Getenv: env()}); !errors.Is(err, ports.ErrBackendConfig) {
+		if _, err := NewKMS(kmsRef(a), KMSOptions{Getenv: env()}); !errors.Is(err, wrapport.ErrBackendConfig) {
 			t.Errorf("%s: %v", a, err)
 		}
 	}
@@ -414,68 +414,68 @@ func TestKMSTreatsTheAnswerAsHostile(t *testing.T) {
 		"plaintext of 31 bytes": {func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
 			_, _ = fmt.Fprintf(w, `{"KeyId":%q,"Plaintext":"%s","EncryptionAlgorithm":"SYMMETRIC_DEFAULT"}`, testARN, base64.StdEncoding.EncodeToString(make([]byte, 31)))
 			return true
-		}, ports.ErrBackendResponse},
+		}, wrapport.ErrBackendResponse},
 		"plaintext a list": {func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
 			_, _ = fmt.Fprintf(w, `{"KeyId":%q,"Plaintext":[1,2],"EncryptionAlgorithm":"SYMMETRIC_DEFAULT"}`, testARN)
 			return true
-		}, ports.ErrBackendResponse},
+		}, wrapport.ErrBackendResponse},
 		"key id a number": {func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
 			_, _ = fmt.Fprintf(w, `{"KeyId":5,"Plaintext":"%s"}`, base64.StdEncoding.EncodeToString(make([]byte, 32)))
 			return true
-		}, ports.ErrBackendResponse},
+		}, wrapport.ErrBackendResponse},
 		"key id missing": {func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
 			_, _ = fmt.Fprintf(w, `{"Plaintext":"%s","EncryptionAlgorithm":"SYMMETRIC_DEFAULT"}`, base64.StdEncoding.EncodeToString(make([]byte, 32)))
 			return true
-		}, ports.ErrBackendResponse},
-		"oversized": {func(w http.ResponseWriter, r *http.Request, _ []byte) bool { stream(w, 4<<20); return true }, ports.ErrBackendResponse},
+		}, wrapport.ErrBackendResponse},
+		"oversized": {func(w http.ResponseWriter, r *http.Request, _ []byte) bool { stream(w, 4<<20); return true }, wrapport.ErrBackendResponse},
 		"redirect": {func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
 			http.Redirect(w, r, "https://example.invalid/", http.StatusFound)
 			return true
-		}, ports.ErrBackendResponse},
+		}, wrapport.ErrBackendResponse},
 		"refused": {func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
 			kmsErr(w, 400, "InvalidCiphertextException")
 			return true
-		}, ports.ErrBackendRefused},
+		}, wrapport.ErrBackendRefused},
 		"wrong key": {func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
 			kmsErr(w, 400, "IncorrectKeyException")
 			return true
-		}, ports.ErrBackendRefused},
+		}, wrapport.ErrBackendRefused},
 		"denied": {func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
 			kmsErr(w, 400, "AccessDeniedException")
 			return true
-		}, ports.ErrBackendCredential},
+		}, wrapport.ErrBackendCredential},
 		"expired": {func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
 			kmsErr(w, 400, "ExpiredTokenException")
 			return true
-		}, ports.ErrBackendCredential},
+		}, wrapport.ErrBackendCredential},
 		"disabled": {func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
 			kmsErr(w, 400, "DisabledException")
 			return true
-		}, ports.ErrBackendConfig},
+		}, wrapport.ErrBackendConfig},
 		"throttled": {func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
 			kmsErr(w, 400, "ThrottlingException")
 			return true
-		}, ports.ErrBackendUnavailable},
+		}, wrapport.ErrBackendUnavailable},
 		"internal": {func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
 			kmsErr(w, 500, "KMSInternalException")
 			return true
-		}, ports.ErrBackendUnavailable},
+		}, wrapport.ErrBackendUnavailable},
 		"error junk": {func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
 			w.WriteHeader(400)
 			_, _ = w.Write([]byte("ZZZZ"))
 			return true
-		}, ports.ErrBackendResponse},
+		}, wrapport.ErrBackendResponse},
 		"asymmetric": {func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
 			_, _ = fmt.Fprintf(w, `{"KeyId":%q,"Plaintext":"%s","EncryptionAlgorithm":"RSAES_OAEP_SHA_256"}`, testARN, base64.StdEncoding.EncodeToString(make([]byte, 32)))
 			return true
-		}, ports.ErrBackendResponse},
+		}, wrapport.ErrBackendResponse},
 		"stall": {func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
 			select {
 			case <-r.Context().Done():
 			case <-time.After(10 * time.Second):
 			}
 			return true
-		}, ports.ErrBackendUnavailable},
+		}, wrapport.ErrBackendUnavailable},
 	}
 	for name, c := range cases {
 		f := newFakeKMS()
@@ -504,7 +504,7 @@ func TestKMSTreatsTheAnswerAsHostile(t *testing.T) {
 		srv, o := tlsKMS(t, f)
 		k, _ := NewKMS(kmsRef(srv.URL), o)
 		b := newB(t)
-		if _, err := k.Wrap(context.Background(), b, wcA); !errors.Is(err, ports.ErrBackendResponse) {
+		if _, err := k.Wrap(context.Background(), b, wcA); !errors.Is(err, wrapport.ErrBackendResponse) {
 			t.Errorf("wrap answer %.60s: %v", body, err)
 		}
 		b.Destroy()
@@ -529,7 +529,7 @@ func TestKMSBoundsTheAnswerBeforeAllocating(t *testing.T) {
 		}
 		uerr = err
 	})
-	if !errors.Is(uerr, ports.ErrBackendResponse) || n > 1<<20 {
+	if !errors.Is(uerr, wrapport.ErrBackendResponse) || n > 1<<20 {
 		t.Errorf("oversized: %v, %d bytes allocated", uerr, n)
 	}
 }

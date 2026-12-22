@@ -12,7 +12,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // answering gives the genesis for the network check and the fuzzed bytes for
@@ -85,7 +85,7 @@ func FuzzOgmiosAnswers(f *testing.F) {
 		func(ctx context.Context, c *Client) { c.CommitteeMember(ctx, governance.Credential{}) },
 		func(ctx context.Context, c *Client) { c.GovActions(ctx, nil) },
 		func(ctx context.Context, c *Client) { c.Submit(ctx, []byte{0x80}) },
-		func(ctx context.Context, c *Client) { c.TxStatus(ctx, ports.TxStatusQuery{}) },
+		func(ctx context.Context, c *Client) { c.TxStatus(ctx, chainport.TxStatusQuery{}) },
 		func(ctx context.Context, c *Client) { c.EvaluateTx(ctx, []byte{0x80}) },
 	}
 	f.Fuzz(func(t *testing.T, call uint8, whole bool, body []byte) {

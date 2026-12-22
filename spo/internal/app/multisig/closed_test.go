@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 )
 
 // closeAndDeliver has the coordinator close the collection and carries the
@@ -164,7 +165,7 @@ func TestForgedAndReplayedClosedNoticesAreDropped(t *testing.T) {
 	}
 }
 
-func partyrigReceived(env []byte) ports.Received { return ports.FileReceived(env) }
+func partyrigReceived(env []byte) envelopeport.Received { return envelopeport.FileReceived(env) }
 
 // A party that is not a coordinator cannot close anything.
 //
@@ -176,7 +177,7 @@ func TestClosedNoticeFromANonCoordinatorIsRefused(t *testing.T) {
 	s.request()
 	s.bobHandles()
 	env := s.sealFrom(s.X, s.B, party.CollectionClosed{Collection: s.cid(), Outcome: party.OutcomeDiscarded}, s.clock.Now(), s.clock.Now().Add(time.Hour))
-	h, err := s.B.Signer().Handle(ctx, ports.FileReceived(env))
+	h, err := s.B.Signer().Handle(ctx, envelopeport.FileReceived(env))
 	if err != nil {
 		t.Fatal(err)
 	}

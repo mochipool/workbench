@@ -9,6 +9,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -17,7 +18,7 @@ import (
 // envelope, which a transport may deliver again.
 func filledAndClosed(t *testing.T) (*scene, []byte, party.CollectionID) {
 	t.Helper()
-	s := newScene(t, sceneOpt{kind: ports.ViaNetwork, bobNode: true})
+	s := newScene(t, sceneOpt{kind: envelopeport.ViaNetwork, bobNode: true})
 	s.connect()
 	s.request()
 	s.bobHandles()
@@ -27,7 +28,7 @@ func filledAndClosed(t *testing.T) (*scene, []byte, party.CollectionID) {
 	if len(resp) != 1 {
 		t.Fatalf("%d responses", len(resp))
 	}
-	h, err := s.C.Coordinator().Handle(ctx, ports.NetworkReceived(resp[0]))
+	h, err := s.C.Coordinator().Handle(ctx, envelopeport.NetworkReceived(resp[0]))
 	if err != nil || h.Effect != "filled" {
 		t.Fatalf("the response = %+v, %v", h, err)
 	}
@@ -68,7 +69,7 @@ func TestALateDuplicateOfAnAcceptedResponseIsNotARefusal(t *testing.T) {
 	s, resp, _ := filledAndClosed(t)
 	goneCollection(t, s)
 	for i := range 10 {
-		h, err := s.C.Coordinator().Handle(ctx, ports.NetworkReceived(resp))
+		h, err := s.C.Coordinator().Handle(ctx, envelopeport.NetworkReceived(resp))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -93,7 +94,7 @@ func TestALateResponseOfTheRecordedSignerIsRecordedOnce(t *testing.T) {
 	goneCollection(t, s)
 	now := s.clock.Now()
 	env := s.sealFrom(s.B, s.C, party.SigningResponse{Collection: cid, Slot: 0, Witness: []byte{1}}, now, now.Add(time.Hour))
-	h, err := s.C.Coordinator().Handle(ctx, ports.NetworkReceived(env))
+	h, err := s.C.Coordinator().Handle(ctx, envelopeport.NetworkReceived(env))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +111,7 @@ func TestALateResponseOfTheRecordedSignerIsRecordedOnce(t *testing.T) {
 		t.Fatalf("%d late-response events, want 1", late)
 	}
 	for i := range 5 { // the relay replays it
-		h, err := s.C.Coordinator().Handle(ctx, ports.NetworkReceived(env))
+		h, err := s.C.Coordinator().Handle(ctx, envelopeport.NetworkReceived(env))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -135,11 +136,11 @@ func TestALateResponseForAClosedCollectionWhoseRecordRemainsIsRecordedOnce(t *te
 	s, _, cid := filledAndClosed(t)
 	now := s.clock.Now()
 	env := s.sealFrom(s.B, s.C, party.SigningResponse{Collection: cid, Slot: 0, Witness: []byte{1}}, now, now.Add(time.Hour))
-	h, err := s.C.Coordinator().Handle(ctx, ports.NetworkReceived(env))
+	h, err := s.C.Coordinator().Handle(ctx, envelopeport.NetworkReceived(env))
 	if err != nil || h.Refused || h.Effect != "late-response" {
 		t.Fatalf("late response = %+v, %v, want recorded without refusal", h, err)
 	}
-	if h, _ := s.C.Coordinator().Handle(ctx, ports.NetworkReceived(env)); !h.Refused || !strings.Contains(h.Reason, "already accepted") {
+	if h, _ := s.C.Coordinator().Handle(ctx, envelopeport.NetworkReceived(env)); !h.Refused || !strings.Contains(h.Reason, "already accepted") {
 		t.Fatalf("its replay = %+v, want a plain replay refusal", h)
 	}
 	if n, _ := refusalEntries(s.C); n != 1 {
@@ -158,14 +159,14 @@ func TestNotTheSignerOfThatSlotStaysForOthers(t *testing.T) {
 		goneCollection(t, s)
 		now := s.clock.Now()
 		env := s.sealFrom(s.X, s.C, party.SigningResponse{Collection: cid, Slot: 0, Witness: []byte{1}}, now, now.Add(time.Hour))
-		h, err := s.C.Coordinator().Handle(ctx, ports.NetworkReceived(env))
+		h, err := s.C.Coordinator().Handle(ctx, envelopeport.NetworkReceived(env))
 		if err != nil {
 			t.Fatal(err)
 		}
 		mustRefuse(t, h, "not the signer of that slot")
 	})
 	t.Run("a live collection, sender recorded for the slot but not assigned to it", func(t *testing.T) {
-		s := newScene(t, sceneOpt{kind: ports.ViaNetwork, bobNode: true})
+		s := newScene(t, sceneOpt{kind: envelopeport.ViaNetwork, bobNode: true})
 		s.connect()
 		s.request()
 		s.bobHandles()
@@ -194,7 +195,7 @@ func TestNotTheSignerOfThatSlotStaysForOthers(t *testing.T) {
 		}
 		now := s.clock.Now()
 		env := s.sealFrom(s.X, s.C, party.SigningResponse{Collection: s.cid(), Slot: 0, Witness: []byte{1}}, now, now.Add(time.Hour))
-		h, err := s.C.Coordinator().Handle(ctx, ports.NetworkReceived(env))
+		h, err := s.C.Coordinator().Handle(ctx, envelopeport.NetworkReceived(env))
 		if err != nil {
 			t.Fatal(err)
 		}

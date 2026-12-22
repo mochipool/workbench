@@ -9,9 +9,10 @@ import (
 	dassets "github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/tokenmeta"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
@@ -61,7 +62,7 @@ func TestVaultRegistrySigner(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := VaultRegistry{VaultSignatures{VaultSigner{Vault: st.Anchor()}}}
-	if err := ports.CheckRegistrySigner(s); err != nil {
+	if err := assetport.CheckRegistrySigner(s); err != nil {
 		t.Fatal(err)
 	}
 	p := s.Profile()
@@ -82,7 +83,7 @@ func TestVaultRegistrySigner(t *testing.T) {
 	if err != nil || len(got) != 1 {
 		t.Fatalf("%v %v", err, got)
 	}
-	env, _ := pool.ParseEnvelope(pair.VKey)
+	env, _ := keyfile.ParseEnvelope(pair.VKey)
 	raw, _ := env.Key32()
 	if !ed25519.Verify(raw, msg[:], got[0].Signature[:]) || string(got[0].PublicKey[:]) != string(raw) {
 		t.Error("the attestation does not verify under the policy's verification key")

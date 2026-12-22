@@ -15,19 +15,19 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
 
 // KeyWrapSubject is a backend under the key-wrap contract and what must never
 // appear in its errors (its credential, as the test gave it).
 type KeyWrapSubject struct {
-	Backend ports.KeyWrapBackend
+	Backend wrapport.KeyWrapBackend
 	// Secrets are strings that no error of the backend may contain: the token,
 	// the secret access key, the session token, the JWT.
 	Secrets []string
 }
 
-// KeyWrapContract is the contract every ports.KeyWrapBackend passes (ADR 0011
+// KeyWrapContract is the contract every wrapport.KeyWrapBackend passes (ADR 0011
 // decision 5): a wrap unwraps under its own context only, a changed blob is
 // refused, B is exactly 32 bytes in and out and comes back in guarded memory,
 // and no error carries B or the credential.
@@ -36,7 +36,7 @@ type KeyWrapSubject struct {
 func KeyWrapContract(t *testing.T, s KeyWrapSubject) {
 	t.Helper()
 	ctx := context.Background()
-	b := make([]byte, ports.BackendSecretSize)
+	b := make([]byte, wrapport.BackendSecretSize)
 	if _, err := rand.Read(b); err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func KeyWrapContract(t *testing.T, s KeyWrapSubject) {
 		}
 		return x
 	}
-	wc := ports.WrapContext{GenesisNonce: bytes.Repeat([]byte{0x11}, 16), SlotID: bytes.Repeat([]byte{0x22}, 16)}
+	wc := wrapport.WrapContext{GenesisNonce: bytes.Repeat([]byte{0x11}, 16), SlotID: bytes.Repeat([]byte{0x22}, 16)}
 
 	in := buf(b)
 	blob, err := s.Backend.Wrap(ctx, in, wc)
@@ -63,7 +63,7 @@ func KeyWrapContract(t *testing.T, s KeyWrapSubject) {
 	if note(err) != nil {
 		t.Fatalf("wrap: %v", err)
 	}
-	if len(blob) == 0 || len(blob) > ports.MaxWrappedBlob {
+	if len(blob) == 0 || len(blob) > wrapport.MaxWrappedBlob {
 		t.Fatalf("a wrapped blob of %d bytes", len(blob))
 	}
 	if bytes.Contains(blob, b) {
@@ -73,7 +73,7 @@ func KeyWrapContract(t *testing.T, s KeyWrapSubject) {
 	if note(err) != nil {
 		t.Fatalf("unwrap: %v", err)
 	}
-	if got.Len() != ports.BackendSecretSize {
+	if got.Len() != wrapport.BackendSecretSize {
 		t.Fatalf("B came back as %d bytes", got.Len())
 	}
 	_ = got.Use(func(p []byte) error {
@@ -84,7 +84,7 @@ func KeyWrapContract(t *testing.T, s KeyWrapSubject) {
 	})
 	got.Destroy()
 
-	refuse := func(name string, blob []byte, wc ports.WrapContext) {
+	refuse := func(name string, blob []byte, wc wrapport.WrapContext) {
 		t.Helper()
 		out, err := s.Backend.Unwrap(ctx, blob, wc)
 		note(err)
@@ -96,10 +96,10 @@ func KeyWrapContract(t *testing.T, s KeyWrapSubject) {
 			t.Errorf("%s: a secret with the error", name)
 		}
 	}
-	refuse("another genesis nonce", blob, ports.WrapContext{GenesisNonce: bytes.Repeat([]byte{0x12}, 16), SlotID: wc.SlotID})
-	refuse("another slot", blob, ports.WrapContext{GenesisNonce: wc.GenesisNonce, SlotID: bytes.Repeat([]byte{0x23}, 16)})
-	refuse("the two ids swapped", blob, ports.WrapContext{GenesisNonce: wc.SlotID, SlotID: wc.GenesisNonce})
-	refuse("a short context", blob, ports.WrapContext{GenesisNonce: wc.GenesisNonce[:15], SlotID: wc.SlotID})
+	refuse("another genesis nonce", blob, wrapport.WrapContext{GenesisNonce: bytes.Repeat([]byte{0x12}, 16), SlotID: wc.SlotID})
+	refuse("another slot", blob, wrapport.WrapContext{GenesisNonce: wc.GenesisNonce, SlotID: bytes.Repeat([]byte{0x23}, 16)})
+	refuse("the two ids swapped", blob, wrapport.WrapContext{GenesisNonce: wc.SlotID, SlotID: wc.GenesisNonce})
+	refuse("a short context", blob, wrapport.WrapContext{GenesisNonce: wc.GenesisNonce[:15], SlotID: wc.SlotID})
 	for _, i := range []int{0, len(blob) / 2, len(blob) - 1} {
 		x := append([]byte(nil), blob...)
 		x[i] ^= 0x01
@@ -108,7 +108,7 @@ func KeyWrapContract(t *testing.T, s KeyWrapSubject) {
 	refuse("truncated", blob[:len(blob)-1], wc)
 	refuse("extended", append(append([]byte(nil), blob...), 0), wc)
 	refuse("empty", nil, wc)
-	refuse("oversized", make([]byte, ports.MaxWrappedBlob+1), wc)
+	refuse("oversized", make([]byte, wrapport.MaxWrappedBlob+1), wc)
 
 	if _, err := s.Backend.Wrap(ctx, nil, wc); note(err) == nil {
 		t.Error("no B was wrapped")
@@ -123,7 +123,7 @@ func KeyWrapContract(t *testing.T, s KeyWrapSubject) {
 		}
 	}
 	x := buf(b)
-	_, err = s.Backend.Wrap(ctx, x, ports.WrapContext{GenesisNonce: wc.GenesisNonce, SlotID: wc.SlotID[:8]})
+	_, err = s.Backend.Wrap(ctx, x, wrapport.WrapContext{GenesisNonce: wc.GenesisNonce, SlotID: wc.SlotID[:8]})
 	x.Destroy()
 	if note(err) == nil {
 		t.Error("a wrap with a short slot id was made")
@@ -144,7 +144,7 @@ func KeyWrapContract(t *testing.T, s KeyWrapSubject) {
 // instead of the true B (a hostile backend); Fail, when set, is returned by
 // every call (a backend that is down or refuses).
 type FakeKeyWrap struct {
-	R      ports.BackendRef
+	R      wrapport.BackendRef
 	key    []byte
 	mu     sync.Mutex
 	Chosen []byte
@@ -158,7 +158,7 @@ type FakeKeyWrap struct {
 }
 
 // NewFakeKeyWrap returns a fake backend with a fresh key.
-func NewFakeKeyWrap(ref ports.BackendRef) *FakeKeyWrap {
+func NewFakeKeyWrap(ref wrapport.BackendRef) *FakeKeyWrap {
 	k := make([]byte, 32)
 	if _, err := rand.Read(k); err != nil {
 		panic(err)
@@ -166,8 +166,8 @@ func NewFakeKeyWrap(ref ports.BackendRef) *FakeKeyWrap {
 	return &FakeKeyWrap{R: ref, key: k}
 }
 
-// Ref implements ports.KeyWrapBackend.
-func (f *FakeKeyWrap) Ref() ports.BackendRef { return f.R }
+// Ref implements wrapport.KeyWrapBackend.
+func (f *FakeKeyWrap) Ref() wrapport.BackendRef { return f.R }
 
 func (f *FakeKeyWrap) ignoresContext() bool {
 	f.mu.Lock()
@@ -187,8 +187,8 @@ func (f *FakeKeyWrap) aead() cipher.AEAD {
 	return g
 }
 
-// Wrap implements ports.KeyWrapBackend.
-func (f *FakeKeyWrap) Wrap(ctx context.Context, b *secret.Buffer, wc ports.WrapContext) ([]byte, error) {
+// Wrap implements wrapport.KeyWrapBackend.
+func (f *FakeKeyWrap) Wrap(ctx context.Context, b *secret.Buffer, wc wrapport.WrapContext) ([]byte, error) {
 	f.mu.Lock()
 	f.Calls++
 	fail := f.Fail
@@ -200,8 +200,8 @@ func (f *FakeKeyWrap) Wrap(ctx context.Context, b *secret.Buffer, wc ports.WrapC
 	if err != nil {
 		return nil, err
 	}
-	if b == nil || b.Len() != ports.BackendSecretSize {
-		return nil, fmt.Errorf("%w: B must be %d bytes", ports.ErrBackendConfig, ports.BackendSecretSize)
+	if b == nil || b.Len() != wrapport.BackendSecretSize {
+		return nil, fmt.Errorf("%w: B must be %d bytes", wrapport.ErrBackendConfig, wrapport.BackendSecretSize)
 	}
 	if f.ignoresContext() {
 		ad = nil
@@ -215,8 +215,8 @@ func (f *FakeKeyWrap) Wrap(ctx context.Context, b *secret.Buffer, wc ports.WrapC
 	return out, err
 }
 
-// Unwrap implements ports.KeyWrapBackend.
-func (f *FakeKeyWrap) Unwrap(ctx context.Context, blob []byte, wc ports.WrapContext) (*secret.Buffer, error) {
+// Unwrap implements wrapport.KeyWrapBackend.
+func (f *FakeKeyWrap) Unwrap(ctx context.Context, blob []byte, wc wrapport.WrapContext) (*secret.Buffer, error) {
 	f.mu.Lock()
 	f.Calls++
 	fail, chosen := f.Fail, f.Chosen
@@ -228,8 +228,8 @@ func (f *FakeKeyWrap) Unwrap(ctx context.Context, blob []byte, wc ports.WrapCont
 	if err != nil {
 		return nil, err
 	}
-	if len(blob) < 12+16 || len(blob) > ports.MaxWrappedBlob {
-		return nil, ports.ErrBackendRefused
+	if len(blob) < 12+16 || len(blob) > wrapport.MaxWrappedBlob {
+		return nil, wrapport.ErrBackendRefused
 	}
 	if chosen != nil {
 		return secret.Fill(len(chosen), func(d []byte) error { copy(d, chosen); return nil })
@@ -239,13 +239,13 @@ func (f *FakeKeyWrap) Unwrap(ctx context.Context, blob []byte, wc ports.WrapCont
 	}
 	pt, err := f.aead().Open(nil, blob[:12], blob[12:], ad)
 	if err != nil {
-		return nil, ports.ErrBackendRefused
+		return nil, wrapport.ErrBackendRefused
 	}
-	if len(pt) != ports.BackendSecretSize {
-		return nil, ports.ErrBackendResponse
+	if len(pt) != wrapport.BackendSecretSize {
+		return nil, wrapport.ErrBackendResponse
 	}
 	return secret.TryTake(pt)
 }
 
 // ErrFakeDown is a FakeKeyWrap.Fail value for a backend that does not answer.
-var ErrFakeDown = errors.Join(ports.ErrBackendUnavailable, errors.New("fake backend down"))
+var ErrFakeDown = errors.Join(wrapport.ErrBackendUnavailable, errors.New("fake backend down"))

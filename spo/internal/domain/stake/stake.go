@@ -7,7 +7,7 @@
 //
 // The package is pure. A certificate's CBOR and its cardano-cli text
 // envelope are opaque bytes produced by the ledger adapter
-// (ports.CertificateBuilder); nothing here encodes or decodes them.
+// (poolport.CertificateBuilder); nothing here encodes or decodes them.
 package stake
 
 import (

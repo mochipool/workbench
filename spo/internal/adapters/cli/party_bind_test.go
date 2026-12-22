@@ -21,12 +21,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof/walletprooftest"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/proofport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
 // testSigning is the composition root's signing use case over the fixture's vault.
 func testSigning(v ports.Vault) func(ports.Clock, func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) proofsign.Service {
-	var signer ports.ProofSigner = native.VaultSignatures{VaultSigner: native.VaultSigner{Vault: v}}
+	var signer proofport.ProofSigner = native.VaultSignatures{VaultSigner: native.VaultSigner{Vault: v}}
 	return func(clock ports.Clock, history func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) proofsign.Service {
 		return proofsign.Service{Signer: signer, Clock: clock, History: history}
 	}

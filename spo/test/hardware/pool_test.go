@@ -15,6 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
@@ -70,7 +71,7 @@ func ledgerPool(t *testing.T) (*world.World, poolops.RegisterPool, poolops.ColdK
 	}
 	// The owner's delegation certificate (05b) is a file the registration reads even
 	// when it is not attached.
-	skEnv, err := pool.ParseEnvelope(acc.StakeVKey)
+	skEnv, err := keyfile.ParseEnvelope(acc.StakeVKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +123,7 @@ func TestPoolRegistrationWithLedgerColdKeyPayerAndOwner(t *testing.T) {
 	if err != nil || len(ws) != 3 {
 		t.Fatalf("witnesses %d %v", len(ws), err)
 	}
-	coldEnv, _ := pool.ParseEnvelope(cold.VKey)
+	coldEnv, _ := keyfile.ParseEnvelope(cold.VKey)
 	coldRaw, _ := coldEnv.Key32()
 	found := false
 	for _, x := range ws {
@@ -214,7 +215,7 @@ func TestPoolRegistrationWithALedgerColdKeyElsewhere(t *testing.T) {
 	if err != nil || len(ws) != 3 {
 		t.Fatalf("witnesses %d %v", len(ws), err)
 	}
-	env, _ := pool.ParseEnvelope(cold.VKey)
+	env, _ := keyfile.ParseEnvelope(cold.VKey)
 	raw, _ := env.Key32()
 	if !slices.ContainsFunc(ws, func(x txbuild.Witness) bool { return string(x.VKey[:]) == string(raw) }) {
 		t.Error("the cold key did not witness the registration")

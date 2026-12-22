@@ -19,6 +19,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 )
 
 // ---- fixtures ----
@@ -317,7 +318,7 @@ func newDir(t *testing.T) string {
 }
 
 // withoutTransient is snap as WriteSnapshotFile writes it.
-func withoutTransient(s ports.Snapshot) ports.Snapshot {
+func withoutTransient(s layoutport.Snapshot) layoutport.Snapshot {
 	s.Meta.CleanupPending = 0
 	return s
 }
@@ -517,7 +518,7 @@ func TestSnapshotTypesHoldOnlyPlainData(t *testing.T) {
 			t.Errorf("%s: type %s (a snapshot holds integers, strings and byte slices only)", path, ty)
 		}
 	}
-	walk("Snapshot", reflect.TypeOf(ports.Snapshot{}))
+	walk("Snapshot", reflect.TypeOf(layoutport.Snapshot{}))
 	if reflect.TypeOf(SnapshotFacts{}).NumField() != 5 {
 		t.Error("SnapshotFacts changed: check that it holds no key material")
 	}
@@ -807,7 +808,7 @@ func TestSnapshotReaderRefusesMoreRowsThanTheLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i <= ports.SnapshotMaxRecords; i++ {
+	for i := 0; i <= layoutport.SnapshotMaxRecords; i++ {
 		id := fmt.Appendf(nil, "%016d", i)
 		if _, err := st.Exec(id, id); err != nil {
 			t.Fatal(err)
@@ -822,14 +823,14 @@ func TestSnapshotReaderRefusesMoreRowsThanTheLimit(t *testing.T) {
 		_, err := readSnapshotRows(ctx, db)
 		return err
 	})
-	if !errors.Is(err, ports.ErrSnapshot) {
+	if !errors.Is(err, layoutport.ErrSnapshot) {
 		t.Errorf("%v", err)
 	}
 }
 
 // ---- hostile snapshots ----
 
-func stdSnap(t *testing.T) (ports.Snapshot, snapFix) {
+func stdSnap(t *testing.T) (layoutport.Snapshot, snapFix) {
 	t.Helper()
 	fx := snapBuilders()[0].build(t)
 	snap, _, err := ReadSnapshot(ctx, fx.path, fx.cred())
@@ -839,15 +840,15 @@ func stdSnap(t *testing.T) (ports.Snapshot, snapFix) {
 	return snap, fx
 }
 
-func cloneSnap(s ports.Snapshot) ports.Snapshot {
+func cloneSnap(s layoutport.Snapshot) layoutport.Snapshot {
 	c := s
-	c.Slots = append([]ports.SnapshotSlot(nil), s.Slots...)
-	c.Records = append([]ports.SnapshotRecord(nil), s.Records...)
-	c.Audit = append([]ports.SnapshotAudit(nil), s.Audit...)
+	c.Slots = append([]layoutport.SnapshotSlot(nil), s.Slots...)
+	c.Records = append([]layoutport.SnapshotRecord(nil), s.Records...)
+	c.Audit = append([]layoutport.SnapshotAudit(nil), s.Audit...)
 	return c
 }
 
-func refusedWrite(t *testing.T, snap ports.Snapshot, fx snapFix) error {
+func refusedWrite(t *testing.T, snap layoutport.Snapshot, fx snapFix) error {
 	t.Helper()
 	dir := newDir(t)
 	err := WriteSnapshotFile(ctx, filepath.Join(dir, "ws.db"), snap, fx.cred())
@@ -863,27 +864,31 @@ func TestSnapshotWriterRefusesHostileSnapshots(t *testing.T) {
 	if len(snap.Records) < 3 || len(snap.Audit) < 3 {
 		t.Fatalf("fixture too small: %d records, %d audit rows", len(snap.Records), len(snap.Audit))
 	}
-	cases := map[string]func(s *ports.Snapshot){
-		"duplicate record ids":    func(s *ports.Snapshot) { s.Records[1].ID = s.Records[0].ID },
-		"records out of order":    func(s *ports.Snapshot) { s.Records[0], s.Records[1] = s.Records[1], s.Records[0] },
-		"duplicate lookup tags":   func(s *ports.Snapshot) { s.Records[1].LookupTag = s.Records[0].LookupTag },
-		"audit rows out of order": func(s *ports.Snapshot) { s.Audit[0], s.Audit[1] = s.Audit[1], s.Audit[0] },
-		"duplicate audit rows":    func(s *ports.Snapshot) { s.Audit[1].Seq = s.Audit[0].Seq },
-		"audit sequence zero":     func(s *ports.Snapshot) { s.Audit[0].Seq = 0 },
-		"a gap in the audit rows": func(s *ports.Snapshot) { s.Audit = append(s.Audit[:1], s.Audit[2:]...) },
-		"an unknown slot kind":    func(s *ports.Snapshot) { s.Slots[0].Kind = "magic" },
-		"duplicate slot ids":      func(s *ports.Snapshot) { s.Slots[1].ID = s.Slots[0].ID },
-		"an empty record id":      func(s *ports.Snapshot) { s.Records[0].ID = nil },
-		"an oversized field":      func(s *ports.Snapshot) { s.Records[0].Ciphertext = make([]byte, ports.SnapshotMaxField+1) },
-		"an oversized kind":       func(s *ports.Snapshot) { s.Records[0].Kind = strings.Repeat("k", ports.SnapshotMaxKind+1) },
-		"too many records":        func(s *ports.Snapshot) { s.Records = make([]ports.SnapshotRecord, ports.SnapshotMaxRecords+1) },
-		"too many audit rows":     func(s *ports.Snapshot) { s.Audit = make([]ports.SnapshotAudit, ports.SnapshotMaxAudit+1) },
-		"too many slots":          func(s *ports.Snapshot) { s.Slots = make([]ports.SnapshotSlot, ports.SnapshotMaxSlots+1) },
-		"an unknown schema":       func(s *ports.Snapshot) { s.Meta.SchemaVersion = 99 },
-		"an unknown policy":       func(s *ports.Snapshot) { s.Meta.Policy = "lax" },
-		"a missing meta":          func(s *ports.Snapshot) { s.Meta = ports.SnapshotMeta{SchemaVersion: s.Meta.SchemaVersion} },
-		"no slots":                func(s *ports.Snapshot) { s.Slots = nil },
-		"no audit rows":           func(s *ports.Snapshot) { s.Audit = nil },
+	cases := map[string]func(s *layoutport.Snapshot){
+		"duplicate record ids":    func(s *layoutport.Snapshot) { s.Records[1].ID = s.Records[0].ID },
+		"records out of order":    func(s *layoutport.Snapshot) { s.Records[0], s.Records[1] = s.Records[1], s.Records[0] },
+		"duplicate lookup tags":   func(s *layoutport.Snapshot) { s.Records[1].LookupTag = s.Records[0].LookupTag },
+		"audit rows out of order": func(s *layoutport.Snapshot) { s.Audit[0], s.Audit[1] = s.Audit[1], s.Audit[0] },
+		"duplicate audit rows":    func(s *layoutport.Snapshot) { s.Audit[1].Seq = s.Audit[0].Seq },
+		"audit sequence zero":     func(s *layoutport.Snapshot) { s.Audit[0].Seq = 0 },
+		"a gap in the audit rows": func(s *layoutport.Snapshot) { s.Audit = append(s.Audit[:1], s.Audit[2:]...) },
+		"an unknown slot kind":    func(s *layoutport.Snapshot) { s.Slots[0].Kind = "magic" },
+		"duplicate slot ids":      func(s *layoutport.Snapshot) { s.Slots[1].ID = s.Slots[0].ID },
+		"an empty record id":      func(s *layoutport.Snapshot) { s.Records[0].ID = nil },
+		"an oversized field":      func(s *layoutport.Snapshot) { s.Records[0].Ciphertext = make([]byte, layoutport.SnapshotMaxField+1) },
+		"an oversized kind":       func(s *layoutport.Snapshot) { s.Records[0].Kind = strings.Repeat("k", layoutport.SnapshotMaxKind+1) },
+		"too many records": func(s *layoutport.Snapshot) {
+			s.Records = make([]layoutport.SnapshotRecord, layoutport.SnapshotMaxRecords+1)
+		},
+		"too many audit rows": func(s *layoutport.Snapshot) {
+			s.Audit = make([]layoutport.SnapshotAudit, layoutport.SnapshotMaxAudit+1)
+		},
+		"too many slots":    func(s *layoutport.Snapshot) { s.Slots = make([]layoutport.SnapshotSlot, layoutport.SnapshotMaxSlots+1) },
+		"an unknown schema": func(s *layoutport.Snapshot) { s.Meta.SchemaVersion = 99 },
+		"an unknown policy": func(s *layoutport.Snapshot) { s.Meta.Policy = "lax" },
+		"a missing meta":    func(s *layoutport.Snapshot) { s.Meta = layoutport.SnapshotMeta{SchemaVersion: s.Meta.SchemaVersion} },
+		"no slots":          func(s *layoutport.Snapshot) { s.Slots = nil },
+		"no audit rows":     func(s *layoutport.Snapshot) { s.Audit = nil },
 	}
 	names := make([]string, 0, len(cases))
 	for n := range cases {
@@ -902,11 +907,11 @@ func TestSnapshotWriterRefusesHostileSnapshots(t *testing.T) {
 	t.Run("the total size", func(t *testing.T) {
 		c := cloneSnap(snap)
 		c.Records = nil
-		big := make([]byte, ports.SnapshotMaxField)
-		for i := 0; i < ports.SnapshotMaxBytes/ports.SnapshotMaxField+1; i++ {
-			c.Records = append(c.Records, ports.SnapshotRecord{ID: []byte{byte(i >> 8), byte(i)}, LookupTag: []byte{byte(i >> 8), byte(i), 1}, Kind: "k", Ciphertext: big})
+		big := make([]byte, layoutport.SnapshotMaxField)
+		for i := 0; i < layoutport.SnapshotMaxBytes/layoutport.SnapshotMaxField+1; i++ {
+			c.Records = append(c.Records, layoutport.SnapshotRecord{ID: []byte{byte(i >> 8), byte(i)}, LookupTag: []byte{byte(i >> 8), byte(i), 1}, Kind: "k", Ciphertext: big})
 		}
-		if err := c.Validate(); !errors.Is(err, ports.ErrSnapshot) {
+		if err := c.Validate(); !errors.Is(err, layoutport.ErrSnapshot) {
 			t.Errorf("%v", err)
 		}
 	})
@@ -918,7 +923,7 @@ type colMut struct {
 	name string
 	// apply changes one value of the snapshot; row picks the row (0 first,
 	// 1 last). It returns false when the table has no such row.
-	apply func(s *ports.Snapshot, row int) bool
+	apply func(s *layoutport.Snapshot, row int) bool
 }
 
 func flip(b *[]byte) {
@@ -953,8 +958,8 @@ func pick(n, row int) (int, bool) {
 
 func snapColumns() []colMut {
 	var cols []colMut
-	meta := func(name string, f func(m *ports.SnapshotMeta)) {
-		cols = append(cols, colMut{"meta." + name, func(s *ports.Snapshot, row int) bool {
+	meta := func(name string, f func(m *layoutport.SnapshotMeta)) {
+		cols = append(cols, colMut{"meta." + name, func(s *layoutport.Snapshot, row int) bool {
 			if row != 0 {
 				return false
 			}
@@ -962,22 +967,22 @@ func snapColumns() []colMut {
 			return true
 		}})
 	}
-	meta("schema_version", func(m *ports.SnapshotMeta) { m.SchemaVersion++ })
-	meta("workspace_id", func(m *ports.SnapshotMeta) { flip(&m.WorkspaceID) })
-	meta("format_version", func(m *ports.SnapshotMeta) { m.FormatVersion++ })
-	meta("created_at", func(m *ports.SnapshotMeta) { m.CreatedAt++ })
-	meta("key_epoch", func(m *ports.SnapshotMeta) { flip(&m.KeyEpoch) })
-	meta("epoch_mac", func(m *ports.SnapshotMeta) { flip(&m.EpochMAC) })
-	meta("policy", func(m *ports.SnapshotMeta) {
+	meta("schema_version", func(m *layoutport.SnapshotMeta) { m.SchemaVersion++ })
+	meta("workspace_id", func(m *layoutport.SnapshotMeta) { flip(&m.WorkspaceID) })
+	meta("format_version", func(m *layoutport.SnapshotMeta) { m.FormatVersion++ })
+	meta("created_at", func(m *layoutport.SnapshotMeta) { m.CreatedAt++ })
+	meta("key_epoch", func(m *layoutport.SnapshotMeta) { flip(&m.KeyEpoch) })
+	meta("epoch_mac", func(m *layoutport.SnapshotMeta) { flip(&m.EpochMAC) })
+	meta("policy", func(m *layoutport.SnapshotMeta) {
 		if m.Policy == "strict" {
 			m.Policy = "standard"
 		} else {
 			m.Policy = "strict"
 		}
 	})
-	meta("recovery_pub", func(m *ports.SnapshotMeta) { flip(&m.RecoveryPub) })
-	slot := func(name string, f func(r *ports.SnapshotSlot)) {
-		cols = append(cols, colMut{"keyslots." + name, func(s *ports.Snapshot, row int) bool {
+	meta("recovery_pub", func(m *layoutport.SnapshotMeta) { flip(&m.RecoveryPub) })
+	slot := func(name string, f func(r *layoutport.SnapshotSlot)) {
+		cols = append(cols, colMut{"keyslots." + name, func(s *layoutport.Snapshot, row int) bool {
 			i, ok := pick(len(s.Slots), row)
 			if ok {
 				f(&s.Slots[i])
@@ -985,40 +990,40 @@ func snapColumns() []colMut {
 			return ok
 		}})
 	}
-	slot("id", func(r *ports.SnapshotSlot) { flip(&r.ID) })
-	slot("kind", func(r *ports.SnapshotSlot) {
+	slot("id", func(r *layoutport.SnapshotSlot) { flip(&r.ID) })
+	slot("kind", func(r *layoutport.SnapshotSlot) {
 		if r.Kind == "recovery" {
 			r.Kind = "passphrase"
 		} else {
 			r.Kind = "recovery"
 		}
 	})
-	slot("kdf_memory_kib", func(r *ports.SnapshotSlot) { bumpPtr(&r.KDFMemoryKiB) })
-	slot("kdf_passes", func(r *ports.SnapshotSlot) { bumpPtr(&r.KDFPasses) })
-	slot("kdf_lanes", func(r *ports.SnapshotSlot) { bumpPtr(&r.KDFLanes) })
-	slot("salt", func(r *ports.SnapshotSlot) { flip(&r.Salt) })
-	slot("key_commit", func(r *ports.SnapshotSlot) { flip(&r.KeyCommit) })
-	slot("nonce", func(r *ports.SnapshotSlot) { flip(&r.Nonce) })
-	slot("wrapped_key", func(r *ports.SnapshotSlot) { flip(&r.WrappedKey) })
-	slot("bound", func(r *ports.SnapshotSlot) { r.Bound ^= 1 })
-	slot("rec_hash", func(r *ports.SnapshotSlot) { flip(&r.RecHash) })
-	slot("factors", func(r *ports.SnapshotSlot) { flip(&r.Factors) })
+	slot("kdf_memory_kib", func(r *layoutport.SnapshotSlot) { bumpPtr(&r.KDFMemoryKiB) })
+	slot("kdf_passes", func(r *layoutport.SnapshotSlot) { bumpPtr(&r.KDFPasses) })
+	slot("kdf_lanes", func(r *layoutport.SnapshotSlot) { bumpPtr(&r.KDFLanes) })
+	slot("salt", func(r *layoutport.SnapshotSlot) { flip(&r.Salt) })
+	slot("key_commit", func(r *layoutport.SnapshotSlot) { flip(&r.KeyCommit) })
+	slot("nonce", func(r *layoutport.SnapshotSlot) { flip(&r.Nonce) })
+	slot("wrapped_key", func(r *layoutport.SnapshotSlot) { flip(&r.WrappedKey) })
+	slot("bound", func(r *layoutport.SnapshotSlot) { r.Bound ^= 1 })
+	slot("rec_hash", func(r *layoutport.SnapshotSlot) { flip(&r.RecHash) })
+	slot("factors", func(r *layoutport.SnapshotSlot) { flip(&r.Factors) })
 	// a nullable column set to NULL (skipped where it is NULL already)
-	null := func(name string, f func(r *ports.SnapshotSlot) bool) {
-		cols = append(cols, colMut{"keyslots." + name + " to NULL", func(s *ports.Snapshot, row int) bool {
+	null := func(name string, f func(r *layoutport.SnapshotSlot) bool) {
+		cols = append(cols, colMut{"keyslots." + name + " to NULL", func(s *layoutport.Snapshot, row int) bool {
 			i, ok := pick(len(s.Slots), row)
 			return ok && f(&s.Slots[i])
 		}})
 	}
-	null("kdf_memory_kib", func(r *ports.SnapshotSlot) bool { x := r.KDFMemoryKiB != nil; r.KDFMemoryKiB = nil; return x })
-	null("kdf_passes", func(r *ports.SnapshotSlot) bool { x := r.KDFPasses != nil; r.KDFPasses = nil; return x })
-	null("kdf_lanes", func(r *ports.SnapshotSlot) bool { x := r.KDFLanes != nil; r.KDFLanes = nil; return x })
-	null("salt", func(r *ports.SnapshotSlot) bool { x := r.Salt != nil; r.Salt = nil; return x })
-	null("rec_hash", func(r *ports.SnapshotSlot) bool { x := r.RecHash != nil; r.RecHash = nil; return x })
-	null("factors", func(r *ports.SnapshotSlot) bool { x := r.Factors != nil; r.Factors = nil; return x })
-	meta("recovery_pub to NULL", func(m *ports.SnapshotMeta) { m.RecoveryPub = nil })
-	rec := func(name string, f func(r *ports.SnapshotRecord)) {
-		cols = append(cols, colMut{"records." + name, func(s *ports.Snapshot, row int) bool {
+	null("kdf_memory_kib", func(r *layoutport.SnapshotSlot) bool { x := r.KDFMemoryKiB != nil; r.KDFMemoryKiB = nil; return x })
+	null("kdf_passes", func(r *layoutport.SnapshotSlot) bool { x := r.KDFPasses != nil; r.KDFPasses = nil; return x })
+	null("kdf_lanes", func(r *layoutport.SnapshotSlot) bool { x := r.KDFLanes != nil; r.KDFLanes = nil; return x })
+	null("salt", func(r *layoutport.SnapshotSlot) bool { x := r.Salt != nil; r.Salt = nil; return x })
+	null("rec_hash", func(r *layoutport.SnapshotSlot) bool { x := r.RecHash != nil; r.RecHash = nil; return x })
+	null("factors", func(r *layoutport.SnapshotSlot) bool { x := r.Factors != nil; r.Factors = nil; return x })
+	meta("recovery_pub to NULL", func(m *layoutport.SnapshotMeta) { m.RecoveryPub = nil })
+	rec := func(name string, f func(r *layoutport.SnapshotRecord)) {
+		cols = append(cols, colMut{"records." + name, func(s *layoutport.Snapshot, row int) bool {
 			i, ok := pick(len(s.Records), row)
 			if ok {
 				f(&s.Records[i])
@@ -1026,17 +1031,17 @@ func snapColumns() []colMut {
 			return ok
 		}})
 	}
-	rec("id", func(r *ports.SnapshotRecord) { flip(&r.ID) })
-	rec("lookup_tag", func(r *ports.SnapshotRecord) { flip(&r.LookupTag) })
-	rec("kind", func(r *ports.SnapshotRecord) { r.Kind += "x" })
-	rec("version", func(r *ports.SnapshotRecord) { r.Version++ })
-	rec("nonce", func(r *ports.SnapshotRecord) { flip(&r.Nonce) })
-	rec("wrapped_key", func(r *ports.SnapshotRecord) { flip(&r.WrappedKey) })
-	rec("owner_sealed", func(r *ports.SnapshotRecord) { flip(&r.OwnerSealed) })
-	rec("ciphertext", func(r *ports.SnapshotRecord) { flip(&r.Ciphertext) })
-	rec("updated_at", func(r *ports.SnapshotRecord) { r.UpdatedAt++ })
-	aud := func(name string, f func(r *ports.SnapshotAudit)) {
-		cols = append(cols, colMut{"audit." + name, func(s *ports.Snapshot, row int) bool {
+	rec("id", func(r *layoutport.SnapshotRecord) { flip(&r.ID) })
+	rec("lookup_tag", func(r *layoutport.SnapshotRecord) { flip(&r.LookupTag) })
+	rec("kind", func(r *layoutport.SnapshotRecord) { r.Kind += "x" })
+	rec("version", func(r *layoutport.SnapshotRecord) { r.Version++ })
+	rec("nonce", func(r *layoutport.SnapshotRecord) { flip(&r.Nonce) })
+	rec("wrapped_key", func(r *layoutport.SnapshotRecord) { flip(&r.WrappedKey) })
+	rec("owner_sealed", func(r *layoutport.SnapshotRecord) { flip(&r.OwnerSealed) })
+	rec("ciphertext", func(r *layoutport.SnapshotRecord) { flip(&r.Ciphertext) })
+	rec("updated_at", func(r *layoutport.SnapshotRecord) { r.UpdatedAt++ })
+	aud := func(name string, f func(r *layoutport.SnapshotAudit)) {
+		cols = append(cols, colMut{"audit." + name, func(s *layoutport.Snapshot, row int) bool {
 			i, ok := pick(len(s.Audit), row)
 			if ok {
 				f(&s.Audit[i])
@@ -1044,20 +1049,20 @@ func snapColumns() []colMut {
 			return ok
 		}})
 	}
-	aud("seq", func(r *ports.SnapshotAudit) { r.Seq += 1000 })
-	aud("at", func(r *ports.SnapshotAudit) { r.At++ })
-	aud("kind", func(r *ports.SnapshotAudit) {
+	aud("seq", func(r *layoutport.SnapshotAudit) { r.Seq += 1000 })
+	aud("at", func(r *layoutport.SnapshotAudit) { r.At++ })
+	aud("kind", func(r *layoutport.SnapshotAudit) {
 		if r.Kind == "update" {
 			r.Kind = "slots"
 		} else {
 			r.Kind = "update"
 		}
 	})
-	aud("event", func(r *ports.SnapshotAudit) { flip(&r.Event) })
-	aud("touched", func(r *ports.SnapshotAudit) { flip(&r.Touched) })
-	aud("slotset", func(r *ports.SnapshotAudit) { flip(&r.SlotSet) })
-	aud("mac", func(r *ports.SnapshotAudit) { flip(&r.MAC) })
-	aud("prev_mac", func(r *ports.SnapshotAudit) { flip(&r.PrevMAC) })
+	aud("event", func(r *layoutport.SnapshotAudit) { flip(&r.Event) })
+	aud("touched", func(r *layoutport.SnapshotAudit) { flip(&r.Touched) })
+	aud("slotset", func(r *layoutport.SnapshotAudit) { flip(&r.SlotSet) })
+	aud("mac", func(r *layoutport.SnapshotAudit) { flip(&r.MAC) })
+	aud("prev_mac", func(r *layoutport.SnapshotAudit) { flip(&r.PrevMAC) })
 	return cols
 }
 

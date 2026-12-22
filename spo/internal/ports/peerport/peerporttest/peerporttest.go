@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
@@ -55,7 +55,7 @@ func connect(ctx context.Context, t *testing.T, p Pair) {
 func retry(ctx context.Context, l peerport.Link, to party.Fingerprint, env []byte) error {
 	for {
 		err := l.Send(ctx, to, env)
-		if err == nil || !(errors.Is(err, peerport.ErrNotAcknowledged) || errors.Is(err, ports.ErrNoRoute)) {
+		if err == nil || !(errors.Is(err, peerport.ErrNotAcknowledged) || errors.Is(err, envelopeport.ErrNoRoute)) {
 			return err
 		}
 		if err := l.Connect(ctx, to); err != nil {
@@ -104,7 +104,7 @@ func bothWays(t *testing.T, p Pair) {
 					t.Errorf("%s: %d envelopes missing: %v", me, len(want), err)
 					return
 				}
-				if d.From != other || d.Received.Via() != ports.ViaNetwork {
+				if d.From != other || d.Received.Via() != envelopeport.ViaNetwork {
 					t.Errorf("%s: from %v via %v", me, d.From, d.Received.Via())
 				}
 				if d.Ack() == nil {
@@ -189,14 +189,14 @@ func refusals(t *testing.T, p Pair) {
 	ctx := within(t)
 	connect(ctx, t, p)
 	stranger := party.Fingerprint{0xee}
-	if err := p.A.Send(ctx, stranger, []byte("x")); !errors.Is(err, ports.ErrNoRoute) {
+	if err := p.A.Send(ctx, stranger, []byte("x")); !errors.Is(err, envelopeport.ErrNoRoute) {
 		t.Errorf("to a stranger: %v", err)
 	}
-	if err := p.A.Connect(ctx, stranger); !errors.Is(err, ports.ErrNoRoute) {
+	if err := p.A.Connect(ctx, stranger); !errors.Is(err, envelopeport.ErrNoRoute) {
 		t.Errorf("connect to a stranger: %v", err)
 	}
 	for _, n := range []int{0, party.MaxEnvelopeBytes + 1} {
-		if err := p.A.Send(ctx, p.FpB, make([]byte, n)); !errors.Is(err, ports.ErrEnvelopeSize) {
+		if err := p.A.Send(ctx, p.FpB, make([]byte, n)); !errors.Is(err, envelopeport.ErrEnvelopeSize) {
 			t.Errorf("%d bytes: %v", n, err)
 		}
 	}
@@ -216,7 +216,7 @@ func refusals(t *testing.T, p Pair) {
 	if err := <-closed; err != nil {
 		t.Error(err)
 	}
-	if err := p.A.Send(ctx, p.FpB, []byte("x")); !errors.Is(err, ports.ErrNoRoute) {
+	if err := p.A.Send(ctx, p.FpB, []byte("x")); !errors.Is(err, envelopeport.ErrNoRoute) {
 		t.Errorf("to an offline peer: %v", err)
 	}
 	waiting := make(chan error, 2)
@@ -234,11 +234,11 @@ func refusals(t *testing.T, p Pair) {
 		t.Error(err)
 	}
 	for range 2 {
-		if err := <-waiting; !errors.Is(err, ports.ErrClosed) {
+		if err := <-waiting; !errors.Is(err, envelopeport.ErrClosed) {
 			t.Errorf("a blocked call after Close: %v", err)
 		}
 	}
-	if err := p.A.Send(ctx, p.FpB, []byte("x")); !errors.Is(err, ports.ErrClosed) {
+	if err := p.A.Send(ctx, p.FpB, []byte("x")); !errors.Is(err, envelopeport.ErrClosed) {
 		t.Errorf("Send after Close: %v", err)
 	}
 	if err := p.A.Close(); err != nil {

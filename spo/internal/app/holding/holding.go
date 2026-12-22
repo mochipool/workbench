@@ -21,7 +21,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/partylog"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 )
 
 // Service is this device as a holder and as one whose mail is held.
@@ -56,7 +58,7 @@ func (n Service) holdBook(r ports.NamedReader) (b mail.HoldBook, ps []party.Part
 // terms changed, in place of older ones that still wait, and saves the book.
 //
 // spec: SPO-Xmail-IF-040, SPO-Xmail-INV-022
-func (n Service) settleHolds(w ports.NamedWriter, local ports.LocalIdentity, b mail.HoldBook, ps []party.Party, now time.Time) error {
+func (n Service) settleHolds(w ports.NamedWriter, local partyport.LocalIdentity, b mail.HoldBook, ps []party.Party, now time.Time) error {
 	if _, err := appmail.DropHeld(w, func(h mail.HeldItem) bool { return !h.Until.After(now) || !b.MayHold(h.From, h.To) }); err != nil {
 		return err
 	}
@@ -572,7 +574,7 @@ func (n Service) padForHolders(ctx context.Context, id string) error {
 // onHoldTerms takes a peer's word on who holds what.
 //
 // spec: SPO-Xmail-IF-040
-func (n Service) onHoldTerms(ctx context.Context, o ports.OpenedEnvelope, m party.HoldTerms, now time.Time) error {
+func (n Service) onHoldTerms(ctx context.Context, o partyport.OpenedEnvelope, m party.HoldTerms, now time.Time) error {
 	local, err := n.Kit.Local(ctx)
 	if err != nil {
 		return err
@@ -598,7 +600,7 @@ func (n Service) onHoldTerms(ctx context.Context, o ports.OpenedEnvelope, m part
 // envelope that only somebody who was given it knows.
 //
 // spec: SPO-Xmail-IF-043, SPO-Xmail-OUT-003
-func (n Service) onHoldAnswer(ctx context.Context, o ports.OpenedEnvelope, m party.HoldAnswer, now time.Time) (effect string, err error) {
+func (n Service) onHoldAnswer(ctx context.Context, o partyport.OpenedEnvelope, m party.HoldAnswer, now time.Time) (effect string, err error) {
 	from := o.Sender().Fingerprint
 	effect = "hold-answer"
 	err = n.Store.Update(ctx, func(w ports.NamedWriter) error {
@@ -621,7 +623,7 @@ func (n Service) onHoldAnswer(ctx context.Context, o ports.OpenedEnvelope, m par
 // done with it. It corrects an item that expired or was withdrawn meanwhile.
 //
 // spec: SPO-Xmail-IF-043, SPO-Xmail-OUT-003
-func (n Service) onHoldReceipt(ctx context.Context, o ports.OpenedEnvelope, m party.HoldReceipt, now time.Time) (itemType string, err error) {
+func (n Service) onHoldReceipt(ctx context.Context, o partyport.OpenedEnvelope, m party.HoldReceipt, now time.Time) (itemType string, err error) {
 	err = n.Store.Update(ctx, func(w ports.NamedWriter) error {
 		if err := n.Once(w, o, now); err != nil {
 			return err
@@ -639,10 +641,10 @@ var ErrHoldByFile = errors.New("mail for a holder, or from one, is taken over th
 
 // Inside handles the envelope that a holder brought, as one that came from its sender
 // over a network. broughtBy goes into what is recorded of a refusal.
-type Inside func(ctx context.Context, broughtBy party.Fingerprint, rcv ports.Received) (appmail.Handled, error)
+type Inside func(ctx context.Context, broughtBy party.Fingerprint, rcv envelopeport.Received) (appmail.Handled, error)
 
 // Take is the effect of an admitted message about the holding.
-func (n Service) Take(ctx context.Context, o ports.OpenedEnvelope, body party.Body, now time.Time) (h appmail.Handled, err error) {
+func (n Service) Take(ctx context.Context, o partyport.OpenedEnvelope, body party.Body, now time.Time) (h appmail.Handled, err error) {
 	h = appmail.Handled{Type: o.Type(), Sender: o.Sender().Fingerprint, HasSender: true}
 	switch m := body.(type) {
 	case party.HoldTerms:
@@ -662,8 +664,8 @@ func (n Service) Take(ctx context.Context, o ports.OpenedEnvelope, body party.Bo
 // TakeWrapped takes a HoldCarry or a HoldHandover.
 //
 // spec: SPO-Xmail-IF-041
-func (n Service) TakeWrapped(ctx context.Context, local ports.LocalIdentity, rcv ports.Received, now time.Time, inside Inside) (appmail.Handled, error) {
-	var o ports.OpenedEnvelope
+func (n Service) TakeWrapped(ctx context.Context, local partyport.LocalIdentity, rcv envelopeport.Received, now time.Time, inside Inside) (appmail.Handled, error) {
+	var o partyport.OpenedEnvelope
 	var body party.Body
 	err := n.Store.View(ctx, func(r ports.NamedReader) error {
 		lookup, _, err := n.Lookup(r)
@@ -675,7 +677,7 @@ func (n Service) TakeWrapped(ctx context.Context, local ports.LocalIdentity, rcv
 		}
 		body, err = o.Admit(func(id party.MessageID) (bool, error) { return n.Replay.Seen(r, id, now) },
 			func(sender party.Party, t party.Type, _ party.Body) error {
-				if rcv.Via() != ports.ViaNetwork {
+				if rcv.Via() != envelopeport.ViaNetwork {
 					return ErrHoldByFile
 				}
 				return party.Authorise(sender, t, party.Concern{})
@@ -708,7 +710,7 @@ func (n Service) TakeWrapped(ctx context.Context, local ports.LocalIdentity, rcv
 // and there is room, and answers which.
 //
 // spec: SPO-Xmail-IF-041, SPO-Xmail-SEC-006, SPO-Xmail-INV-020, SPO-Xmail-INV-021
-func (n Service) onHoldCarry(ctx context.Context, local ports.LocalIdentity, o ports.OpenedEnvelope, m party.HoldCarry, now time.Time) (appmail.Handled, error) {
+func (n Service) onHoldCarry(ctx context.Context, local partyport.LocalIdentity, o partyport.OpenedEnvelope, m party.HoldCarry, now time.Time) (appmail.Handled, error) {
 	from := o.Sender()
 	h := appmail.Handled{Type: o.Type(), Sender: from.Fingerprint, HasSender: true, Effect: "holding", About: m.For}
 	hash := sha256.Sum256(m.Envelope)
@@ -753,7 +755,7 @@ func (n Service) onHoldCarry(ctx context.Context, local ports.LocalIdentity, o p
 // that still waits.
 //
 // spec: SPO-Xmail-INV-024
-func (n Service) queueHoldWord(w ports.NamedWriter, local ports.LocalIdentity, to party.Party, body party.Body, about string, ttl time.Duration, now time.Time) error {
+func (n Service) queueHoldWord(w ports.NamedWriter, local partyport.LocalIdentity, to party.Party, body party.Body, about string, ttl time.Duration, now time.Time) error {
 	room := false
 	if err := n.Change(w, func(b *mail.Outbox) (bool, error) {
 		room = b.RoomForHoldWord(body.Type(), to.Fingerprint, about, now)
@@ -775,9 +777,9 @@ func (n Service) queueHoldWord(w ports.NamedWriter, local ports.LocalIdentity, t
 // repeat gets one again, because the first may have been lost.
 //
 // spec: SPO-Xmail-IF-041, SPO-Xmail-IF-043, SPO-Xmail-SEC-006, SPO-Xmail-SEC-007, SPO-Xmail-SEC-021
-func (n Service) onHoldHandover(ctx context.Context, local ports.LocalIdentity, rcv ports.Received, o ports.OpenedEnvelope, m party.HoldHandover, now time.Time, inside Inside) (appmail.Handled, error) {
+func (n Service) onHoldHandover(ctx context.Context, local partyport.LocalIdentity, rcv envelopeport.Received, o partyport.OpenedEnvelope, m party.HoldHandover, now time.Time, inside Inside) (appmail.Handled, error) {
 	holder := o.Sender().Fingerprint
-	var in ports.OpenedEnvelope
+	var in partyport.OpenedEnvelope
 	if err := n.Store.View(ctx, func(r ports.NamedReader) error {
 		b, _, _, err := n.holdBook(r)
 		if err != nil {

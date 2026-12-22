@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // CIP-83 `basic` message encryption, byte-compatible with
@@ -41,7 +42,7 @@ const (
 // ErrDecrypt: a message that cannot be decrypted with the passphrase.
 var ErrDecrypt = errors.New("the message cannot be decrypted")
 
-// CIP83 implements ports.MessageEncrypter. Rand is the salt source; nil means
+// CIP83 implements txport.MessageEncrypter. Rand is the salt source; nil means
 // crypto/rand.
 type CIP83 struct{ Rand io.Reader }
 
@@ -131,7 +132,7 @@ func encryptBytes(data, pass, salt []byte) (string, error) {
 	return sb.String(), nil
 }
 
-// EncryptMessages implements ports.MessageEncrypter. The plaintext is the
+// EncryptMessages implements txport.MessageEncrypter. The plaintext is the
 // compact JSON of the lines followed by a newline, which is what upstream's
 // here-string feeds to openssl.
 //
@@ -225,6 +226,6 @@ func parseJSONStringArray(b []byte) ([]string, error) {
 	return out, nil
 }
 
-var _ ports.MessageEncrypter = CIP83{}
+var _ txport.MessageEncrypter = CIP83{}
 
 func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }

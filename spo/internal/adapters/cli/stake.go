@@ -15,6 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	stk "github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Help text of the two policy flags. They never default to on: each one
@@ -164,7 +165,7 @@ func artefact(r ports.NamedRef) string { return r.Name + "." + string(r.Kind) }
 func (a *app) report(o outcome, f *stakeFlags, env *Env, wo WireOptions) {
 	w := a.d.Out
 	if o.ApprovalSkipped {
-		sum := ports.TxSummary{
+		sum := txport.TxSummary{
 			Kind: o.kind, Account: o.account, Source: o.payer, Inputs: o.Inputs, Outputs: o.Outputs, Fee: o.Fee, TTL: o.TTL, Message: f.messages,
 			Size: o.Size, TxID: o.TxID, Route: collectRoute(o.Collecting, o.Queued), Deposit: o.Deposit, Refund: o.Refund,
 			Sources: o.Sources, SingleSource: o.SingleSource, Unchecked: o.Unchecked,
@@ -202,7 +203,7 @@ func routeName(queued bool) string {
 // printStakeSummary writes what a stake operation does: the account, the
 // attachments, the money that moves, and what the facts rest on. It holds
 // names, addresses and amounts, and no key material.
-func printStakeSummary(w io.Writer, s ports.TxSummary, claims ...*tokenClaims) {
+func printStakeSummary(w io.Writer, s txport.TxSummary, claims ...*tokenClaims) {
 	tc := claimOf(claims)
 	title := s.Kind
 	if title != "" {
@@ -697,7 +698,7 @@ address (spo offline add).`,
 					return f.hint(err)
 				}
 				if res.ApprovalSkipped {
-					printStakeSummary(a.d.Out, ports.TxSummary{
+					printStakeSummary(a.d.Out, txport.TxSummary{
 						Kind: "rewards withdrawal", Account: args[0], Source: res.Payer, Destination: res.Destination, Withdrawal: res.Withdrawn,
 						Inputs: res.Inputs, Outputs: res.Outputs, Fee: res.Fee, TTL: res.TTL, Message: f.messages, Size: res.Size,
 						TxID: res.TxID, Route: collectRoute(res.Collecting, res.Queued), Sources: []chain.Source{res.Source},

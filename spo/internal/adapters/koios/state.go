@@ -11,7 +11,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 )
 
-// PoolState implements ports.PoolStateReader: POST /pool_info with
+// PoolState implements chainport.PoolStateReader: POST /pool_info with
 // {"_pool_bech32_ids":["pool1..."]}, the request OpCertCounter makes. The
 // corpus has no requirement id for pool_info registration (upstream's light
 // mode reads only the opcert counter from it), so this read is specified by
@@ -119,7 +119,7 @@ func drepBech32(id chain.DRepID) string {
 	return s
 }
 
-// DRepState implements ports.DRepStateReader: POST /drep_info with
+// DRepState implements chainport.DRepStateReader: POST /drep_info with
 // {"_drep_ids":["<CIP-129 drep id>"]} (SPO-Clight-EXT-007).
 //
 //   - drep_status "registered" gives Value with the deposit, which must be a

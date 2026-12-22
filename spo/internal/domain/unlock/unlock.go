@@ -76,7 +76,7 @@ const (
 	SlotComposite  SlotKind = "composite"
 )
 
-// Factor is one factor of a slot. ID is the factor id (for FIDO2, ports.FactorIDOf
+// Factor is one factor of a slot. ID is the factor id (for FIDO2, factorport.FactorIDOf
 // of its credential id).
 type Factor struct {
 	Kind FactorKind

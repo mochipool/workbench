@@ -15,6 +15,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 )
 
 // VaultSigner signs with keys that sit in the vault. It issues operational
@@ -24,10 +26,10 @@ type VaultSigner struct {
 	Vault ports.Vault
 	// Keys finds the signing keys of the vault by identity. When nil, the
 	// vault is used as the index if it is a store that can list its artefacts.
-	Keys ports.KeyIndex
+	Keys keyport.KeyIndex
 }
 
-// Profile implements ports.Signer.
+// Profile implements keyport.Signer.
 func (VaultSigner) Profile() custody.Profile {
 	return custody.NewProfile("vault").
 		Allow(custody.RolePoolCold, custody.OpIssueOpCert, custody.OpWitnessTx).
@@ -75,10 +77,10 @@ func coldSeed(env *secret.Buffer) (*secret.Buffer, error) {
 	return seed, err
 }
 
-// IssueOpCert implements ports.OpCertIssuer.
+// IssueOpCert implements signatureport.OpCertIssuer.
 //
 // spec: SPO-04d-EXT-003, SPO-04d-INV-005
-func (v VaultSigner) IssueOpCert(ctx context.Context, cold custody.Key[custody.PoolCold], req ports.OpCertRequest) ([]byte, error) {
+func (v VaultSigner) IssueOpCert(ctx context.Context, cold custody.Key[custody.PoolCold], req signatureport.OpCertRequest) ([]byte, error) {
 	ref, err := v.secretRef(ctx, cold.Ref())
 	if err != nil {
 		return nil, err
@@ -124,4 +126,4 @@ func encodeOpCert(oc *bursa.OperationalCertificate) ([]byte, error) {
 	return cbor.Encode([]any{[]any{oc.KesVkey, oc.IssueNumber, oc.KesPeriod, oc.ColdSignature}, oc.ColdVkey})
 }
 
-var _ ports.OpCertIssuer = VaultSigner{}
+var _ signatureport.OpCertIssuer = VaultSigner{}

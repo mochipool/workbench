@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/test/tickerstand"
 )
 
@@ -38,13 +38,13 @@ func TestAnswers(t *testing.T) {
 	s, c := stand(t)
 	for _, x := range []struct {
 		body string
-		want ports.TickerAnswer
+		want chainport.TickerAnswer
 	}{
-		{"OK", ports.TickerAnswer{}},
-		{"OK\n", ports.TickerAnswer{}},
-		{`{"ticker":"ABC","pool":null}`, ports.TickerAnswer{}},
-		{`{"ticker":"ABC","pool":"` + holder + `"}`, ports.TickerAnswer{Reserved: true, Pool: holder}},
-		{"this ticker is protected\n", ports.TickerAnswer{Reserved: true, Said: "this ticker is protected"}},
+		{"OK", chainport.TickerAnswer{}},
+		{"OK\n", chainport.TickerAnswer{}},
+		{`{"ticker":"ABC","pool":null}`, chainport.TickerAnswer{}},
+		{`{"ticker":"ABC","pool":"` + holder + `"}`, chainport.TickerAnswer{Reserved: true, Pool: holder}},
+		{"this ticker is protected\n", chainport.TickerAnswer{Reserved: true, Said: "this ticker is protected"}},
 	} {
 		s.Answer(200, x.body)
 		got, err := c.CheckTicker(context.Background(), "ABC")

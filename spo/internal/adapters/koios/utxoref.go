@@ -6,16 +6,16 @@ import (
 	"fmt"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
-var _ ports.UtxoResolver = (*Client)(nil)
+var _ chainport.UtxoResolver = (*Client)(nil)
 
 // maxResolveRefs bounds one request: a transaction body is at most a few tens
 // of kilobytes, so a body with more inputs than this is refused, not split.
 const maxResolveRefs = 500
 
-// ResolveUtxos implements ports.UtxoResolver: POST /utxo_info with
+// ResolveUtxos implements chainport.UtxoResolver: POST /utxo_info with
 // {"_utxo_refs":["<txhash>#<index>",...],"_extended":true} and a select of the
 // columns we read (SPO-Xparty-PR-002).
 //

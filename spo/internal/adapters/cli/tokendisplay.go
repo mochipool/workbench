@@ -12,7 +12,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txview"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Ticker and decimals of tokens where money is confirmed. The policy id, the
@@ -22,7 +23,7 @@ import (
 type tokenSourceKey struct{}
 
 type tokenSource struct {
-	registry ports.TokenRegistryReader
+	registry assetport.TokenRegistryReader
 	// why is why there is no registry.
 	why string
 }
@@ -178,7 +179,7 @@ func assetIDs(outputs []txbuild.Output, mint []txbuild.MintEntry) (ids []chain.A
 	return ids
 }
 
-func summaryClaims(ctx context.Context, s ports.TxSummary) *tokenClaims {
+func summaryClaims(ctx context.Context, s txport.TxSummary) *tokenClaims {
 	return claimsFor(ctx, assetIDs(s.Outputs, s.Minted))
 }
 

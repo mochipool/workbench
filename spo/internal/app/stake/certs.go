@@ -8,6 +8,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	stk "github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/poolport"
 )
 
 // CertificateGenerated is the result of a certificate use case. The file
@@ -27,7 +29,7 @@ const MinConwayMajor = 9
 // that the pool or the stake address is registered (SPO-05b-INV-001).
 type GenerateDelegationCertificate struct {
 	Store ports.NamedStore
-	Certs ports.CertificateBuilder
+	Certs poolport.CertificateBuilder
 }
 
 // DelegationRequest names the pool as the operator typed it (a hex or bech32
@@ -75,7 +77,7 @@ func (uc GenerateDelegationCertificate) Run(ctx context.Context, req DelegationR
 }
 
 // store builds a certificate and writes its envelope under ref in one update.
-func store(ctx context.Context, st ports.NamedStore, b ports.CertificateBuilder, spec stk.Spec, ref ports.NamedRef) (CertificateGenerated, error) {
+func store(ctx context.Context, st ports.NamedStore, b poolport.CertificateBuilder, spec stk.Spec, ref ports.NamedRef) (CertificateGenerated, error) {
 	cert, err := b.BuildCertificate(spec)
 	if err != nil {
 		return CertificateGenerated{}, err
@@ -91,9 +93,9 @@ func store(ctx context.Context, st ports.NamedStore, b ports.CertificateBuilder,
 // (upstream 22a). It does not check that the DRep is registered.
 type GenerateVoteDelegationCertificate struct {
 	Store ports.NamedStore
-	Certs ports.CertificateBuilder
+	Certs poolport.CertificateBuilder
 	// Params gives the era gate (SPO-22a-PRE-001). Nil skips it.
-	Params ports.ProtocolParametersReader
+	Params chainport.ProtocolParametersReader
 }
 
 // VoteDelegationRequest names the target word as typed (SPO-22a-IF-002) and
@@ -159,17 +161,17 @@ func (uc GenerateVoteDelegationCertificate) Run(ctx context.Context, req VoteDel
 // of 08b matches (SPO-08a-EXT-002).
 type GenerateDeregistrationCertificate struct {
 	Store     ports.NamedStore
-	Addresses ports.AddressInspector
-	Certs     ports.CertificateBuilder
+	Addresses chainport.AddressInspector
+	Certs     poolport.CertificateBuilder
 	// Account is where the account state comes from: the node, Koios or the
 	// offline snapshot. CrossCheck is an optional second independent source.
-	Account    ports.RewardAccountReader
-	CrossCheck ports.RewardAccountReader
+	Account    chainport.RewardAccountReader
+	CrossCheck chainport.RewardAccountReader
 	// Sources decides what happens when only one source answers.
 	Sources SourcePolicy
 	// OnSingle records an acknowledged single source before the certificate
 	// is stored; required when Sources is SingleSourceAcknowledged.
-	OnSingle  ports.SingleSourceHook
+	OnSingle  chainport.SingleSourceHook
 	NetworkID uint8
 }
 

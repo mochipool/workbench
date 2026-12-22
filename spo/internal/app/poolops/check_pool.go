@@ -10,6 +10,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // Refusals of CheckPoolOnChain.
@@ -40,7 +41,7 @@ type CheckPoolOnChain struct {
 	Store ports.NamedStore
 	// Pools is the provider; nil in offline mode, which refuses
 	// (SPO-05e-PRE-001).
-	Pools ports.PoolStateReader
+	Pools chainport.PoolStateReader
 }
 
 // PoolCheck is what the chain says.

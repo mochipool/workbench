@@ -19,6 +19,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -401,8 +402,8 @@ func TestSettleFromBundleRoutesByKind(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Enqueue(ctx, ports.QueuedTx{Type: transfer.TypePoolRegistration, FromName: "w", FromAddr: "a", ToName: "w", ToAddr: "a",
-		Tx: txbuild.SignedTx{CBOR: []byte{0x44}, ID: id}, Description: "d", Extra: []ports.QueuedField{{Key: transfer.KeyAssetPending, Value: compact.String()}}}); err != nil {
+	if err := f.Enqueue(ctx, txport.QueuedTx{Type: transfer.TypePoolRegistration, FromName: "w", FromAddr: "a", ToName: "w", ToAddr: "a",
+		Tx: txbuild.SignedTx{CBOR: []byte{0x44}, ID: id}, Description: "d", Extra: []txport.QueuedField{{Key: transfer.KeyAssetPending, Value: compact.String()}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.MutateBundle(ctx, func(nb *transfer.Bundle) error { return nb.CompleteSubmit("44", id.String(), "date") }); err != nil {

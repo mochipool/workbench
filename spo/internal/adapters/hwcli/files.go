@@ -11,6 +11,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
 
@@ -44,7 +45,7 @@ func (f StoreFiles) HardwareSigningFile(ctx context.Context, key custody.KeyRef)
 	if err != nil {
 		return nil, err
 	}
-	h, ok := ports.HardwareHome(homes, key.Role)
+	h, ok := keyport.HardwareHome(homes, key.Role)
 	if !ok {
 		return nil, fmt.Errorf("%w: no hardware signing file is stored for the %s", ports.ErrNotFound, key)
 	}
@@ -77,7 +78,7 @@ func hwsfilePubKey(file []byte) ([]byte, bool) {
 // ErrWrongKey means the device answered for another key than the demanded one:
 // the hardware signing file stored for the identity has the public key of
 // another account (ADR 0010 decision 3: a wrong device account is refused).
-var ErrWrongKey = ports.ErrWrongHardwareFile
+var ErrWrongKey = keyport.ErrWrongHardwareFile
 
 // wantID is the identity every answer of the device is verified against: the
 // demanded identity, which must be the hash of the public key of the signing

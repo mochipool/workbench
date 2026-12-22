@@ -24,8 +24,8 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 	"github.com/mochipool/workbench/spo/test/netguard"
 	"github.com/mochipool/workbench/spo/test/realsvc"
 )
@@ -35,11 +35,11 @@ import (
 // guarded: it reaches the configured endpoint and loopback, nothing else.
 func TestMain(m *testing.M) { os.Exit(netguard.Run(m)) }
 
-var realWC = ports.WrapContext{GenesisNonce: bytes.Repeat([]byte{0xa1}, 16), SlotID: bytes.Repeat([]byte{0xb2}, 16)}
+var realWC = wrapport.WrapContext{GenesisNonce: bytes.Repeat([]byte{0xa1}, 16), SlotID: bytes.Repeat([]byte{0xb2}, 16)}
 
 func realClient(t *testing.T, addr, ca, token, mount, key string) *Vault {
 	t.Helper()
-	v, err := NewVault(ports.BackendRef{Kind: ports.BackendVaultTransit, Address: addr, Key: mount + "/" + key},
+	v, err := NewVault(wrapport.BackendRef{Kind: wrapport.BackendVaultTransit, Address: addr, Key: mount + "/" + key},
 		VaultOptions{CAFile: ca, AllowLoopbackHTTP: strings.HasPrefix(addr, "http://"), Timeout: 10 * time.Second, Getenv: env("VAULT_TOKEN", token)})
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ func realClient(t *testing.T, addr, ca, token, mount, key string) *Vault {
 
 func testB(t *testing.T) (*secret.Buffer, []byte) {
 	t.Helper()
-	p := make([]byte, ports.BackendSecretSize)
+	p := make([]byte, wrapport.BackendSecretSize)
 	_, _ = rand.Read(p)
 	b, err := secret.Fill(len(p), func(d []byte) error { copy(d, p); return nil })
 	if err != nil {
@@ -60,7 +60,7 @@ func testB(t *testing.T) (*secret.Buffer, []byte) {
 	return b, p
 }
 
-func mustWrap(t *testing.T, k ports.KeyWrapBackend) (blob, b []byte) {
+func mustWrap(t *testing.T, k wrapport.KeyWrapBackend) (blob, b []byte) {
 	t.Helper()
 	buf, p := testB(t)
 	blob, err := k.Wrap(context.Background(), buf, realWC)
@@ -70,7 +70,7 @@ func mustWrap(t *testing.T, k ports.KeyWrapBackend) (blob, b []byte) {
 	return blob, p
 }
 
-func opens(t *testing.T, what string, k ports.KeyWrapBackend, blob, want []byte) {
+func opens(t *testing.T, what string, k wrapport.KeyWrapBackend, blob, want []byte) {
 	t.Helper()
 	got, err := k.Unwrap(context.Background(), blob, realWC)
 	if err != nil {
@@ -86,7 +86,7 @@ func opens(t *testing.T, what string, k ports.KeyWrapBackend, blob, want []byte)
 	})
 }
 
-func refuses(t *testing.T, what string, k ports.KeyWrapBackend, blob []byte, kind error, says string) {
+func refuses(t *testing.T, what string, k wrapport.KeyWrapBackend, blob []byte, kind error, says string) {
 	t.Helper()
 	got, err := k.Unwrap(context.Background(), blob, realWC)
 	if err == nil {
@@ -147,7 +147,7 @@ func TestRealVaultNamespace(t *testing.T) {
 			mount, key, policy := v.Transit(t, aesKey)
 			tok := v.NewToken(t, map[string]any{"policies": []string{policy}, "ttl": "10m"})
 			client := func(ns string) *Vault {
-				c, err := NewVault(ports.BackendRef{Kind: ports.BackendVaultTransit, Address: v.Addr, Namespace: ns, Key: mount + "/" + key},
+				c, err := NewVault(wrapport.BackendRef{Kind: wrapport.BackendVaultTransit, Address: v.Addr, Namespace: ns, Key: mount + "/" + key},
 					VaultOptions{CAFile: v.CAFile, AllowLoopbackHTTP: true, Getenv: env("VAULT_TOKEN", tok)})
 				if err != nil {
 					t.Fatal(err)
@@ -157,7 +157,7 @@ func TestRealVaultNamespace(t *testing.T) {
 			}
 			porttest.KeyWrapContract(t, porttest.KeyWrapSubject{Backend: client(v.Namespace), Secrets: []string{tok}})
 			blob, _ := mustWrap(t, client(v.Namespace))
-			refuses(t, "without the namespace", client(""), blob, ports.ErrBackendCredential, "")
+			refuses(t, "without the namespace", client(""), blob, wrapport.ErrBackendCredential, "")
 		})
 	}
 }
@@ -211,28 +211,28 @@ func TestRealVaultRefusals(t *testing.T) {
 				p := realsvc.Name("spo-other")
 				v.Policy(t, p, realsvc.DocumentedPolicy(mount, name))
 				tok := token(map[string]any{"ttl": "10m", "policies": []string{p}})
-				refuses(t, "a key of type "+name, realClient(t, v.Addr, v.CAFile, tok, mount, name), blob, ports.ErrBackendConfig, "key")
+				refuses(t, "a key of type "+name, realClient(t, v.Addr, v.CAFile, tok, mount, name), blob, wrapport.ErrBackendConfig, "key")
 			}
 			gone := realsvc.Name("spo-gone")
 			v.Policy(t, gone, realsvc.DocumentedPolicy(mount, "gone"))
-			refuses(t, "a key that does not exist", realClient(t, v.Addr, v.CAFile, token(map[string]any{"ttl": "10m", "policies": []string{gone}}), mount, "gone"), blob, ports.ErrBackendConfig, "404")
+			refuses(t, "a key that does not exist", realClient(t, v.Addr, v.CAFile, token(map[string]any{"ttl": "10m", "policies": []string{gone}}), mount, "gone"), blob, wrapport.ErrBackendConfig, "404")
 
-			refuses(t, "a root token", client(token(map[string]any{"policies": []string{"root"}, "ttl": "10m"})), blob, ports.ErrBackendCredential, "root policy")
-			refuses(t, "a root token without an end", client(v.Token), blob, ports.ErrBackendCredential, "never expires")
-			refuses(t, "a token nobody made", client("hvs.nobodymadethis"), blob, ports.ErrBackendCredential, "does not accept the token")
+			refuses(t, "a root token", client(token(map[string]any{"policies": []string{"root"}, "ttl": "10m"})), blob, wrapport.ErrBackendCredential, "root policy")
+			refuses(t, "a root token without an end", client(v.Token), blob, wrapport.ErrBackendCredential, "never expires")
+			refuses(t, "a token nobody made", client("hvs.nobodymadethis"), blob, wrapport.ErrBackendCredential, "does not accept the token")
 
 			noDecrypt := realsvc.Name("spo-nodecrypt")
 			v.Policy(t, noDecrypt, strings.Split(realsvc.DocumentedPolicy(mount, key), "\n")[0]+"\n"+strings.Split(realsvc.DocumentedPolicy(mount, key), "\n")[1])
-			refuses(t, "a policy without decrypt", client(token(map[string]any{"ttl": "10m", "policies": []string{noDecrypt}})), blob, ports.ErrBackendCredential, "policy")
-			refuses(t, "a policy for nothing", client(token(map[string]any{"ttl": "10m", "policies": []string{"default"}})), blob, ports.ErrBackendCredential, "policy")
+			refuses(t, "a policy without decrypt", client(token(map[string]any{"ttl": "10m", "policies": []string{noDecrypt}})), blob, wrapport.ErrBackendCredential, "policy")
+			refuses(t, "a policy for nothing", client(token(map[string]any{"ttl": "10m", "policies": []string{"default"}})), blob, wrapport.ErrBackendCredential, "policy")
 
 			// a token that is revoked while the client holds it, and before
 			tok := token(map[string]any{"ttl": "10m"})
 			held := client(tok)
 			opens(t, "before the revocation", held, blob, b)
 			v.Must(t, "POST", "auth/token/revoke", map[string]any{"token": tok})
-			refuses(t, "revoked while held", held, blob, ports.ErrBackendCredential, "403")
-			refuses(t, "revoked before", client(tok), blob, ports.ErrBackendCredential, "does not accept the token")
+			refuses(t, "revoked while held", held, blob, wrapport.ErrBackendCredential, "403")
+			refuses(t, "revoked before", client(tok), blob, wrapport.ErrBackendCredential, "does not accept the token")
 
 			// an expiry, and a renewal (which the operator's agent makes, not spo)
 			short, renewed := token(map[string]any{"ttl": "3s"}), token(map[string]any{"ttl": "3s"})
@@ -241,12 +241,12 @@ func TestRealVaultRefusals(t *testing.T) {
 				t.Fatalf("renew-self: %d %v", st, out["errors"])
 			}
 			time.Sleep(4 * time.Second)
-			refuses(t, "expired", client(short), blob, ports.ErrBackendCredential, "does not accept the token")
+			refuses(t, "expired", client(short), blob, wrapport.ErrBackendCredential, "does not accept the token")
 			opens(t, "renewed past its first end", client(renewed), blob, b)
 
 			// three calls are an unlock: a token with fewer uses runs out
 			opens(t, "three uses", client(token(map[string]any{"ttl": "10m", "num_uses": 3})), blob, b)
-			refuses(t, "two uses", client(token(map[string]any{"ttl": "10m", "num_uses": 2})), blob, ports.ErrBackendCredential, "403")
+			refuses(t, "two uses", client(token(map[string]any{"ttl": "10m", "num_uses": 2})), blob, wrapport.ErrBackendCredential, "403")
 		})
 	}
 }
@@ -279,7 +279,7 @@ func TestRealVaultARotatedTransitKey(t *testing.T) {
 			t.Logf("rewrap as a batch: status %d, results %v, errors %v", st, keysOf(out), out["errors"])
 
 			v.Must(t, "POST", mount+"/keys/"+key+"/config", map[string]any{"min_decryption_version": 2})
-			refuses(t, "a ciphertext under a retired version", c, old, ports.ErrBackendRefused, "min_decryption_version")
+			refuses(t, "a ciphertext under a retired version", c, old, wrapport.ErrBackendRefused, "min_decryption_version")
 			opens(t, "the new one", c, now, b2)
 			v.Must(t, "POST", mount+"/keys/"+key+"/config", map[string]any{"min_decryption_version": 1})
 			opens(t, "the version allowed again", c, old, b)
@@ -325,7 +325,7 @@ func TestRealVaultJWTLogin(t *testing.T) {
 				if err := os.WriteFile(f, []byte(es256(t, priv, map[string]any{"sub": "operator", "aud": "spo", "iat": time.Now().Unix(), "exp": exp.Unix()})+"\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				c, err := NewVault(ports.BackendRef{Kind: ports.BackendVaultTransit, Address: v.Addr, Key: mount + "/" + key},
+				c, err := NewVault(wrapport.BackendRef{Kind: wrapport.BackendVaultTransit, Address: v.Addr, Key: mount + "/" + key},
 					VaultOptions{CAFile: v.CAFile, AllowLoopbackHTTP: true, Auth: "jwt", JWTMount: am, JWTRole: "spo", JWTFile: f, Getenv: env()})
 				if err != nil {
 					t.Fatal(err)
@@ -336,7 +336,7 @@ func TestRealVaultJWTLogin(t *testing.T) {
 			c := login(time.Now().Add(5 * time.Minute))
 			blob, b := mustWrap(t, c)
 			opens(t, "through the JWT", c, blob, b)
-			refuses(t, "an expired JWT", login(time.Now().Add(-10*time.Minute)), blob, ports.ErrBackendCredential, "JWT login was refused")
+			refuses(t, "an expired JWT", login(time.Now().Add(-10*time.Minute)), blob, wrapport.ErrBackendCredential, "JWT login was refused")
 		})
 	}
 }
@@ -368,24 +368,24 @@ func TestRealVaultSealedDownAndUntrusted(t *testing.T) {
 	c := client(v.Addr, v.CAFile)
 	blob, b := mustWrap(t, c)
 
-	refuses(t, "no CA given", client(v.Addr, ""), blob, ports.ErrBackendUnavailable, "certificate")
-	refuses(t, "another CA", client(v.Addr, realsvc.NewCA(t)), blob, ports.ErrBackendUnavailable, "certificate")
-	refuses(t, "a name the certificate does not have", client(strings.Replace(v.Addr, "127.0.0.1", "localhost", 1), v.CAFile), blob, ports.ErrBackendUnavailable, "certificate")
+	refuses(t, "no CA given", client(v.Addr, ""), blob, wrapport.ErrBackendUnavailable, "certificate")
+	refuses(t, "another CA", client(v.Addr, realsvc.NewCA(t)), blob, wrapport.ErrBackendUnavailable, "certificate")
+	refuses(t, "a name the certificate does not have", client(strings.Replace(v.Addr, "127.0.0.1", "localhost", 1), v.CAFile), blob, wrapport.ErrBackendUnavailable, "certificate")
 
 	v.Seal(t)
-	refuses(t, "sealed, a client that was open", c, blob, ports.ErrBackendUnavailable, "sealed")
-	refuses(t, "sealed, a new client", client(v.Addr, v.CAFile), blob, ports.ErrBackendUnavailable, "sealed")
+	refuses(t, "sealed, a client that was open", c, blob, wrapport.ErrBackendUnavailable, "sealed")
+	refuses(t, "sealed, a new client", client(v.Addr, v.CAFile), blob, wrapport.ErrBackendUnavailable, "sealed")
 	v.Unseal(t)
 	opens(t, "unsealed again", c, blob, b)
 
 	v.Stop()
 	start := time.Now()
-	refuses(t, "stopped", client(v.Addr, v.CAFile), blob, ports.ErrBackendUnavailable, "connection")
+	refuses(t, "stopped", client(v.Addr, v.CAFile), blob, wrapport.ErrBackendUnavailable, "connection")
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("a stopped server took %s", d)
 	}
 	v.Run(t)
-	refuses(t, "started and still sealed", client(v.Addr, v.CAFile), blob, ports.ErrBackendUnavailable, "sealed")
+	refuses(t, "started and still sealed", client(v.Addr, v.CAFile), blob, wrapport.ErrBackendUnavailable, "sealed")
 	v.Unseal(t)
 	opens(t, "after a restart", client(v.Addr, v.CAFile), blob, b)
 }
@@ -415,7 +415,7 @@ func TestRealVaultStandby(t *testing.T) {
 		r.Header.Set("X-Vault-No-Request-Forwarding", "true")
 		pass()
 	})
-	refuses(t, "a standby that redirects", realClient(t, front, "", tok, mount, key), blob, ports.ErrBackendResponse, "redirect (status 307)")
+	refuses(t, "a standby that redirects", realClient(t, front, "", tok, mount, key), blob, wrapport.ErrBackendResponse, "redirect (status 307)")
 	if len(asked) != 1 {
 		t.Errorf("after the redirect the client asked again: %v", asked)
 	}
@@ -424,7 +424,7 @@ func TestRealVaultStandby(t *testing.T) {
 	if got, err := realClient(t, s.Addr, s.CAFile, tok, mount, key).Unwrap(context.Background(), blob, realWC); err == nil {
 		got.Destroy()
 		t.Error("a standby without an active node unwrapped")
-	} else if !errors.Is(err, ports.ErrBackendUnavailable) && !strings.Contains(err.Error(), "active node") {
+	} else if !errors.Is(err, wrapport.ErrBackendUnavailable) && !strings.Contains(err.Error(), "active node") {
 		t.Errorf("a standby without an active node: %v", err)
 	}
 }
@@ -444,19 +444,19 @@ func TestRealVaultBehindAHostileProxy(t *testing.T) {
 					kind   error
 				}{
 					"nothing changed": {func(w http.ResponseWriter, b []byte) { _, _ = w.Write(b) }, nil},
-					"huge":            {func(w http.ResponseWriter, b []byte) { _, _ = w.Write(b); stream(w, 8<<20) }, ports.ErrBackendResponse},
+					"huge":            {func(w http.ResponseWriter, b []byte) { _, _ = w.Write(b); stream(w, 8<<20) }, wrapport.ErrBackendResponse},
 					"huge, padded with spaces": {func(w http.ResponseWriter, b []byte) {
 						_, _ = w.Write(b)
 						_, _ = w.Write(bytes.Repeat([]byte(" "), 1<<20))
-					}, ports.ErrBackendResponse},
-					"cut in half": {func(w http.ResponseWriter, b []byte) { _, _ = w.Write(b[:len(b)/2]) }, ports.ErrBackendResponse},
-					"twice":       {func(w http.ResponseWriter, b []byte) { _, _ = w.Write(b); _, _ = w.Write(b) }, ports.ErrBackendResponse},
-					"a page":      {func(w http.ResponseWriter, b []byte) { _, _ = io.WriteString(w, "<html>sign in</html>") }, ports.ErrBackendResponse},
-					"empty":       {func(w http.ResponseWriter, b []byte) {}, ports.ErrBackendResponse},
+					}, wrapport.ErrBackendResponse},
+					"cut in half": {func(w http.ResponseWriter, b []byte) { _, _ = w.Write(b[:len(b)/2]) }, wrapport.ErrBackendResponse},
+					"twice":       {func(w http.ResponseWriter, b []byte) { _, _ = w.Write(b); _, _ = w.Write(b) }, wrapport.ErrBackendResponse},
+					"a page":      {func(w http.ResponseWriter, b []byte) { _, _ = io.WriteString(w, "<html>sign in</html>") }, wrapport.ErrBackendResponse},
+					"empty":       {func(w http.ResponseWriter, b []byte) {}, wrapport.ErrBackendResponse},
 					"a length it does not keep": {func(w http.ResponseWriter, b []byte) {
 						w.Header().Set("Content-Length", fmt.Sprint(len(b)+10))
 						_, _ = w.Write(b)
-					}, ports.ErrBackendUnavailable},
+					}, wrapport.ErrBackendUnavailable},
 					"never ends": {func(w http.ResponseWriter, b []byte) {
 						w.WriteHeader(200)
 						for range 100 {
@@ -464,7 +464,7 @@ func TestRealVaultBehindAHostileProxy(t *testing.T) {
 							w.(http.Flusher).Flush()
 							time.Sleep(50 * time.Millisecond)
 						}
-					}, ports.ErrBackendUnavailable},
+					}, wrapport.ErrBackendUnavailable},
 				} {
 					front := v.Front(t, func(w http.ResponseWriter, r *http.Request, pass func()) {
 						if !strings.Contains(r.URL.Path, step) {
@@ -474,7 +474,7 @@ func TestRealVaultBehindAHostileProxy(t *testing.T) {
 						body, _ := io.ReadAll(r.Body)
 						c.damage(w, v.Raw(r.Method, strings.TrimPrefix(r.URL.Path, "/v1/"), r.Header.Get("X-Vault-Token"), body))
 					})
-					cl, err := NewVault(ports.BackendRef{Kind: ports.BackendVaultTransit, Address: front, Key: mount + "/" + key},
+					cl, err := NewVault(wrapport.BackendRef{Kind: wrapport.BackendVaultTransit, Address: front, Key: mount + "/" + key},
 						VaultOptions{AllowLoopbackHTTP: true, Timeout: time.Second, Getenv: env("VAULT_TOKEN", tok)})
 					if err != nil {
 						t.Fatal(err)
@@ -576,7 +576,7 @@ func TestRealVaultTooOld(t *testing.T) {
 	mount, key, policy := v.Transit(t, aesKey)
 	c := realClient(t, v.Addr, v.CAFile, v.NewToken(t, map[string]any{"policies": []string{policy}, "ttl": "10m"}), mount, key)
 	buf, _ := testB(t)
-	if _, err := c.Wrap(context.Background(), buf, realWC); !errors.Is(err, ports.ErrBackendResponse) || !strings.Contains(err.Error(), "associated_data") {
+	if _, err := c.Wrap(context.Background(), buf, realWC); !errors.Is(err, wrapport.ErrBackendResponse) || !strings.Contains(err.Error(), "associated_data") {
 		t.Errorf("a server without associated_data: %v", err)
 	}
 }

@@ -12,6 +12,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -82,7 +84,7 @@ func (s *scene) coordTyped(fp party.Fingerprint) party.RotationAcceptance {
 //
 // spec: SPO-Xparty-IF-008, SPO-Xparty-INV-030, SPO-Xparty-INV-031, SPO-Xparty-INV-032, SPO-Xparty-PR-006
 func TestRotationIsPendingUntilTheOperatorConfirms(t *testing.T) {
-	for _, via := range []ports.TransportKind{ports.ViaFile, ports.ViaNetwork} {
+	for _, via := range []envelopeport.TransportKind{envelopeport.ViaFile, envelopeport.ViaNetwork} {
 		t.Run(via.String(), func(t *testing.T) {
 			s := newScene(t, sceneOpt{})
 			oldFP := s.B.Identity.Fingerprint
@@ -174,7 +176,7 @@ func TestRotationCarriesTheScopeOnlyOnAYes(t *testing.T) {
 	s := newScene(t, sceneOpt{})
 	// bob rotates; the coordinator's record of bob has a scope for the pool
 	_, env := s.bobRotates()
-	if _, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, ports.ViaFile)); err != nil {
+	if _, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, envelopeport.ViaFile)); err != nil {
 		t.Fatal(err)
 	}
 	pr, err := s.C.Node().RotationOf(ctx, "bob")
@@ -213,7 +215,7 @@ func TestRotationStatementsThatAreNotTheSendersOwnAreRefused(t *testing.T) {
 	sendAs := func(name string, stmt []byte) multisig.Handled {
 		t.Helper()
 		env := partyrig.Seal(t, s.B, s.C, party.RotationAnnouncement{Statement: stmt}, time.Hour)
-		h, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, ports.ViaFile))
+		h, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, envelopeport.ViaFile))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -234,7 +236,7 @@ func TestRotationStatementsThatAreNotTheSendersOwnAreRefused(t *testing.T) {
 	forged := forgedStatement(t, s, stranger, next)
 	mustRefuse(t, sendAs("old signature by another key", forged), "signature")
 	// an expired statement
-	oldStmt, err := s.B.Kit.Rotate(ctx, ports.RotateRequest{Now: s.clock.Now().Add(-40 * 24 * time.Hour)})
+	oldStmt, err := s.B.Kit.Rotate(ctx, partyport.RotateRequest{Now: s.clock.Now().Add(-40 * 24 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +282,7 @@ func forgedStatement(t *testing.T, s *scene, other, next *envelope.Private) []by
 func TestOnePendingRotationPerSender(t *testing.T) {
 	s := newScene(t, sceneOpt{})
 	_, env1 := s.bobRotates()
-	if _, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env1, ports.ViaFile)); err != nil {
+	if _, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env1, envelopeport.ViaFile)); err != nil {
 		t.Fatal(err)
 	}
 	pend, _ := s.C.Node().PendingRotations(ctx)
@@ -327,7 +329,7 @@ func TestInFlightRequestsMustBeRequestedAgainAfterARotation(t *testing.T) {
 		t.Fatal("no response queued")
 	}
 	_, env := s.bobRotates()
-	if _, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, ports.ViaFile)); err != nil {
+	if _, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, envelopeport.ViaFile)); err != nil {
 		t.Fatal(err)
 	}
 	pr, _ := s.C.Node().RotationOf(ctx, "bob")
@@ -342,7 +344,7 @@ func TestInFlightRequestsMustBeRequestedAgainAfterARotation(t *testing.T) {
 		t.Error("no event for the void request")
 	}
 	// the old identity's response (made before) is refused: its sender is revoked
-	h, err := s.C.Coordinator().Handle(ctx, partyrig.Received(respEnv, ports.ViaFile))
+	h, err := s.C.Coordinator().Handle(ctx, partyrig.Received(respEnv, envelopeport.ViaFile))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +359,7 @@ func TestInFlightRequestsMustBeRequestedAgainAfterARotation(t *testing.T) {
 	// the new identity answering the OLD request id is refused as stale: the
 	// request was voided
 	staleResp := partyrig.Seal(t, s.B, s.C, party.SigningResponse{Collection: s.cid(), Slot: 0, Request: rv.RequestID, Witness: []byte{1}}, time.Hour)
-	h, err = s.C.Coordinator().Handle(ctx, partyrig.Received(staleResp, ports.ViaFile))
+	h, err = s.C.Coordinator().Handle(ctx, partyrig.Received(staleResp, envelopeport.ViaFile))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,7 +500,7 @@ func TestNoRotationWithoutTheOldKey(t *testing.T) {
 func TestPendingRotationOfARevokedSenderIsDropped(t *testing.T) {
 	s := newScene(t, sceneOpt{})
 	_, env := s.bobRotates()
-	if _, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, ports.ViaFile)); err != nil {
+	if _, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, envelopeport.ViaFile)); err != nil {
 		t.Fatal(err)
 	}
 	if st := s.C.Revoke("bob"); st.Active() {
@@ -518,7 +520,7 @@ func TestPendingRotationOfARevokedSenderIsDropped(t *testing.T) {
 		t.Fatal("no announcement for the coordinator")
 		return nil
 	}()
-	if h, err := s.C.Coordinator().Handle(ctx, partyrig.Received(xenv, ports.ViaFile)); err != nil || h.Refused {
+	if h, err := s.C.Coordinator().Handle(ctx, partyrig.Received(xenv, envelopeport.ViaFile)); err != nil || h.Refused {
 		t.Fatalf("%+v %v", h, err)
 	}
 	pend, _ := s.C.Node().PendingRotations(ctx)

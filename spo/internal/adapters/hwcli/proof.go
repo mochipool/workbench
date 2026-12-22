@@ -11,7 +11,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/proofkey"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/platform/strictjson"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/proofport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 )
 
 // ProofDevice signs the wallet proof statements on the attached device (ADR 0016
@@ -33,21 +34,21 @@ type ProofDevice struct{ Lazy *Lazy }
 // path is missing or is that of another kind of key.
 var ErrNotWalletPath = errors.New("the hardware signing file is not of a wallet's payment or stake key: its derivation path is another one")
 
-// Profile implements ports.Signer.
+// Profile implements keyport.Signer.
 func (d ProofDevice) Profile() custody.Profile { return d.Lazy.Profile() }
 
-// SignProofBinding implements ports.ProofSigner.
-func (d ProofDevice) SignProofBinding(ctx context.Context, key proofkey.WalletKey, b walletproof.Binding) (ports.SignedMessage, error) {
+// SignProofBinding implements proofport.ProofSigner.
+func (d ProofDevice) SignProofBinding(ctx context.Context, key proofkey.WalletKey, b walletproof.Binding) (signatureport.SignedMessage, error) {
 	return d.sign(ctx, key, b.Render)
 }
 
-// SignProofRevoke implements ports.ProofSigner.
-func (d ProofDevice) SignProofRevoke(ctx context.Context, key proofkey.WalletKey, r walletproof.Revoke) (ports.SignedMessage, error) {
+// SignProofRevoke implements proofport.ProofSigner.
+func (d ProofDevice) SignProofRevoke(ctx context.Context, key proofkey.WalletKey, r walletproof.Revoke) (signatureport.SignedMessage, error) {
 	return d.sign(ctx, key, r.Render)
 }
 
-// SignProofChallenge implements ports.ProofSigner.
-func (d ProofDevice) SignProofChallenge(ctx context.Context, key proofkey.WalletKey, s walletproof.ChallengeStatement) (ports.SignedMessage, error) {
+// SignProofChallenge implements proofport.ProofSigner.
+func (d ProofDevice) SignProofChallenge(ctx context.Context, key proofkey.WalletKey, s walletproof.ChallengeStatement) (signatureport.SignedMessage, error) {
 	return d.sign(ctx, key, s.Render)
 }
 
@@ -57,32 +58,32 @@ func (d ProofDevice) SignProofChallenge(ctx context.Context, key proofkey.Wallet
 // does.
 //
 // spec: SPO-Xwalletproof-PRE-021, SPO-Xwalletproof-SEC-103
-func (d ProofDevice) sign(ctx context.Context, key proofkey.WalletKey, render func() ([]byte, error)) (ports.SignedMessage, error) {
+func (d ProofDevice) sign(ctx context.Context, key proofkey.WalletKey, render func() ([]byte, error)) (signatureport.SignedMessage, error) {
 	payload, err := render()
 	if err != nil {
-		return ports.SignedMessage{}, err
+		return signatureport.SignedMessage{}, err
 	}
 	if key.IsZero() {
-		return ports.SignedMessage{}, proofkey.ErrRole
+		return signatureport.SignedMessage{}, proofkey.ErrRole
 	}
 	if d.Lazy.cfg.Files == nil {
-		return ports.SignedMessage{}, fmt.Errorf("%w: no store of hardware signing files is configured", ErrNoSigningFiles)
+		return signatureport.SignedMessage{}, fmt.Errorf("%w: no store of hardware signing files is configured", ErrNoSigningFiles)
 	}
 	file, err := d.Lazy.cfg.Files.HardwareSigningFile(ctx, key.Ref())
 	if err != nil {
-		return ports.SignedMessage{}, fmt.Errorf("read the hardware signing file of the %s: %w", key.Ref(), err)
+		return signatureport.SignedMessage{}, fmt.Errorf("read the hardware signing file of the %s: %w", key.Ref(), err)
 	}
 	if !custody.IsWalletPath(key.Role(), signingFilePath(file)) {
-		return ports.SignedMessage{}, ErrNotWalletPath
+		return signatureport.SignedMessage{}, ErrNotWalletPath
 	}
 	s, err := d.Lazy.Session(ctx)
 	if err != nil {
-		return ports.SignedMessage{}, err
+		return signatureport.SignedMessage{}, err
 	}
 	if err := s.has(key.Role(), custody.OpSignWalletProof); err != nil {
-		return ports.SignedMessage{}, fmt.Errorf("%w (%w)", ports.ErrProofUnsupported, err)
+		return signatureport.SignedMessage{}, fmt.Errorf("%w (%w)", proofport.ErrProofUnsupported, err)
 	}
-	return s.signMessage(ctx, ports.MessageRequest{Key: key.Ref(), Payload: payload}, custody.OpSignWalletProof)
+	return s.signMessage(ctx, signatureport.MessageRequest{Key: key.Ref(), Payload: payload}, custody.OpSignWalletProof)
 }
 
 // signingFilePath is the derivation path of a signing file, "" when it has none.
@@ -111,4 +112,4 @@ func signingFilePath(file []byte) string {
 	return ""
 }
 
-var _ ports.ProofSigner = ProofDevice{}
+var _ proofport.ProofSigner = ProofDevice{}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -102,14 +103,14 @@ func putPool(s *memStore, name string, seed byte, descriptor string) {
 	s.put(ref(name, ports.NodeSKey), cl.skey)
 	s.put(ref(name, ports.NodeVKey), cl.vkey)
 	var vk [32]byte
-	env, _ := pool.ParseEnvelope(cl.vkey)
+	env, _ := keyfile.ParseEnvelope(cl.vkey)
 	kb, _ := env.Key32()
 	copy(vk[:], kb)
 	s.put(ref(name, ports.NodeCounter), pool.IssueCounter{Next: 2, ColdVKey: vk}.Envelope())
 	s.put(ref(name, ports.KesCounter), pool.FormatCounter(1))
 	s.put(ref(name, ports.KesCounterNext), pool.FormatCounter(2))
 	s.put(ports.NamedRef{Name: name, Kind: ports.KesSKey, Num: 1}, []byte(`{"type":"KesSigningKey_ed25519_kes_2^6","description":"KES Signing Key","cborHex":"5860`+strings.Repeat("ab", 96)+`"}`))
-	s.put(ports.NamedRef{Name: name, Kind: ports.KesVKey, Num: 1}, pool.MarshalEnvelope(pool.Envelope{Type: "KesVerificationKey_ed25519_kes_2^6", Description: "KES Verification Key", CborHex: "5820" + strings.Repeat("cd", 32)}))
+	s.put(ports.NamedRef{Name: name, Kind: ports.KesVKey, Num: 1}, keyfile.MarshalEnvelope(keyfile.Envelope{Type: "KesVerificationKey_ed25519_kes_2^6", Description: "KES Verification Key", CborHex: "5820" + strings.Repeat("cd", 32)}))
 	s.put(ports.NamedRef{Name: name, Kind: ports.OpCert, Num: 1}, opcertOf(kb, bytes.Repeat([]byte{0xcd}, 32)))
 	if descriptor != "" {
 		s.put(ref(name, ports.PoolDescriptor), []byte(descriptor))
@@ -767,7 +768,7 @@ func reasons(o OwnerReport) string {
 // spec: SPO-Xmulti-INV-007, SPO-Xidentity-INV-019
 func TestXmultiResolutionByIdentity(t *testing.T) {
 	cl := cold(80)
-	env, _ := pool.ParseEnvelope(cl.vkey)
+	env, _ := keyfile.ParseEnvelope(cl.vkey)
 	kb, _ := env.Key32()
 	coldHash := txbuild.HashKey(kb)
 	stakeKey := rawOf(pair(40, "StakeSigningKeyShelley_ed25519", "StakeVerificationKeyShelley_ed25519", "Stake").vkey)
@@ -812,7 +813,7 @@ func TestXmultiResolutionByIdentity(t *testing.T) {
 // spec: SPO-Xmulti-INV-007
 func TestXmultiPayerAndNodeSlotsRecordTheirKeyHashes(t *testing.T) {
 	cl := cold(80)
-	env, _ := pool.ParseEnvelope(cl.vkey)
+	env, _ := keyfile.ParseEnvelope(cl.vkey)
 	kb, _ := env.Key32()
 	coldHash := txbuild.HashKey(kb)
 	payKey := rawOf(pair(41, "PaymentSigningKeyShelley_ed25519", "PaymentVerificationKeyShelley_ed25519", "Payment").vkey)

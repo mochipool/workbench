@@ -9,7 +9,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/handle"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 var policy = func() [28]byte { p, _ := handle.Policy(handle.PolicyCurrent); return p }()
@@ -40,23 +40,23 @@ func (h *holders) AssetHolders(_ context.Context, p [28]byte, n string) ([]chain
 
 type directory struct {
 	src
-	rec ports.HandleRecord
+	rec chainport.HandleRecord
 	err error
 	got string
 }
 
-func (d *directory) ResolveHandle(_ context.Context, n string) (ports.HandleRecord, error) {
+func (d *directory) ResolveHandle(_ context.Context, n string) (chainport.HandleRecord, error) {
 	d.got = n
 	return d.rec, d.err
 }
 
 type datums struct {
 	src
-	rows []ports.InlineDatum
+	rows []chainport.InlineDatum
 	err  error
 }
 
-func (d datums) AssetInlineDatums(context.Context, [28]byte, string) ([]ports.InlineDatum, error) {
+func (d datums) AssetInlineDatums(context.Context, [28]byte, string) ([]chainport.InlineDatum, error) {
 	return d.rows, d.err
 }
 
@@ -74,16 +74,16 @@ func (u *utxos) Utxos(_ context.Context, a chain.Address) ([]chain.Utxo, error) 
 
 type inspector struct{}
 
-func (inspector) InspectAddress(a chain.Address) (ports.AddressInfo, error) {
+func (inspector) InspectAddress(a chain.Address) (chainport.AddressInfo, error) {
 	switch {
 	case a == script:
-		return ports.AddressInfo{Kind: ports.AddrEnterprise, PaymentIsScript: true}, errors.New("not a key address")
+		return chainport.AddressInfo{Kind: chainport.AddrEnterprise, PaymentIsScript: true}, errors.New("not a key address")
 	case strings.HasPrefix(string(a), "addr_test1q"):
-		return ports.AddressInfo{Kind: ports.AddrBase}, nil
+		return chainport.AddressInfo{Kind: chainport.AddrBase}, nil
 	case strings.HasPrefix(string(a), "stake"):
-		return ports.AddressInfo{Kind: ports.AddrReward}, nil
+		return chainport.AddressInfo{Kind: chainport.AddrReward}, nil
 	}
-	return ports.AddressInfo{}, errors.New("not an address")
+	return chainport.AddressInfo{}, errors.New("not an address")
 }
 
 type sync struct {
@@ -279,14 +279,14 @@ func TestHolderVerification(t *testing.T) {
 func TestSubHandleOnChain(t *testing.T) {
 	g := newRig()
 	n := handle.LabelCIP68 + hx("sub@root")
-	g.d.rec = ports.HandleRecord{AssetNameHex: n, Address: alice}
+	g.d.rec = chainport.HandleRecord{AssetNameHex: n, Address: alice}
 	g.u.by[alice] = holding(n, 1)
 	got, err := g.r.Resolve(context.Background(), "$SUB@Root")
 	if err != nil || got.Kind != SubCIP68 || got.Address != alice || g.d.got != "sub@root" || len(g.h.calls) != 0 {
 		t.Fatalf("%+v %v asked %q", got, err, g.d.got)
 	}
 	// The directory's failures are the directory's errors, 404 and 202 included.
-	for _, e := range []error{ports.ErrHandleNotFound, ports.ErrHandleDirectoryBehind, errors.New("500")} {
+	for _, e := range []error{chainport.ErrHandleNotFound, chainport.ErrHandleDirectoryBehind, errors.New("500")} {
 		g.d.err = e
 		if _, err := g.r.Resolve(context.Background(), "$sub@root"); !errors.Is(err, e) {
 			t.Errorf("%v: got %v", e, err)
@@ -328,8 +328,8 @@ func TestVirtualSubHandle(t *testing.T) {
 	datum := "52" + "7265736f6c7665645f616464726573736573" + "a1" + "436164615839" + hex.EncodeToString(addrBytes) + "ff"
 
 	g := newRig()
-	g.d.rec = ports.HandleRecord{AssetNameHex: virtualName, Address: virtualAddr}
-	g.r.Datums = datums{rows: []ports.InlineDatum{{CBORHex: datum}}}
+	g.d.rec = chainport.HandleRecord{AssetNameHex: virtualName, Address: virtualAddr}
+	g.r.Datums = datums{rows: []chainport.InlineDatum{{CBORHex: datum}}}
 	g.r.Sync = sync{ok: false} // no gate for virtual handles
 	got, err := g.r.Resolve(context.Background(), "$00f@hal")
 	if err != nil || got.Kind != SubVirtual || got.Address != virtualAddr || got.VerifiedBy != "inline datum" || got.Utxos != nil || g.u.calls != 0 {
@@ -341,7 +341,7 @@ func TestVirtualSubHandle(t *testing.T) {
 		t.Errorf("a different address: %v", err)
 	}
 	g.d.rec.Address = virtualAddr
-	for name, rows := range map[string][]ports.InlineDatum{
+	for name, rows := range map[string][]chainport.InlineDatum{
 		"no output":       nil,
 		"two outputs":     {{CBORHex: datum}, {CBORHex: datum}},
 		"no inline datum": {{}},
@@ -368,7 +368,7 @@ func TestVirtualSubHandle(t *testing.T) {
 func TestUnverifiableSubHandlesAreRefused(t *testing.T) {
 	g := newRig()
 	for _, name := range []string{"deadbeef" + hx("sub@root"), hx("sub@root"), handle.LabelCIP68 + hx("other@root"), handle.LabelVirtual + hx("other@root"), ""} {
-		g.d.rec = ports.HandleRecord{AssetNameHex: name, Address: alice}
+		g.d.rec = chainport.HandleRecord{AssetNameHex: name, Address: alice}
 		g.u.by[alice] = holding(name, 1)
 		if got, err := g.r.Resolve(context.Background(), "$sub@root"); !errors.Is(err, ErrUnverifiable) {
 			t.Errorf("asset name %q: %+v %v", name, got, err)

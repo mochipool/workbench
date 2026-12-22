@@ -1,4 +1,4 @@
-// Package partystore implements ports.PartyRegistry and ports.ReplayLog over
+// Package partystore implements partyport.PartyRegistry and partyport.ReplayLog over
 // ports.NamedStore records. It keeps no state of its own: every method takes the
 // Reader or Writer of the caller's transaction, so a registry change or a
 // replay entry commits together with the effect it belongs to
@@ -28,6 +28,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/platform/strictjson"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 )
 
 var (
@@ -41,7 +42,7 @@ var ErrCorrupt = errors.New("partystore: stored record is corrupt")
 // Registry is the party registry over Store records.
 type Registry struct{}
 
-var _ ports.PartyRegistry = Registry{}
+var _ partyport.PartyRegistry = Registry{}
 
 // partyJSON is the stored form of one party. Keys are hex.
 type partyJSON struct {
@@ -310,7 +311,7 @@ func (Registry) ByName(r ports.NamedReader, name string) (party.Party, error) {
 	return party.Party{}, ports.ErrNotFound
 }
 
-// Load implements ports.PartyWriter.
+// Load implements partyport.PartyWriter.
 func (Registry) Load(r ports.NamedReader) (*party.Registry, error) {
 	ps, err := load(r)
 	if err != nil {
@@ -319,7 +320,7 @@ func (Registry) Load(r ports.NamedReader) (*party.Registry, error) {
 	return party.NewRegistry(ps), nil
 }
 
-// Save implements ports.PartyWriter.
+// Save implements partyport.PartyWriter.
 func (Registry) Save(w ports.NamedWriter, g *party.Registry) error { return store(w, g.Parties()) }
 
 // change is one change of the root between a Load and a Save. A refused change
@@ -380,7 +381,7 @@ const (
 // Replay is the replay log over Store records.
 type Replay struct{}
 
-var _ ports.ReplayLog = Replay{}
+var _ partyport.ReplayLog = Replay{}
 
 // load reads the log; what may stay in it is party.AcceptedIDs' to say.
 func (Replay) load(r ports.NamedReader, now time.Time) (*party.AcceptedIDs, error) {

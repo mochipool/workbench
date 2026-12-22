@@ -17,6 +17,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -94,11 +97,11 @@ func (c countingSigner) Witness(ctx context.Context, k custody.KeyRef, b txbuild
 
 type countingDir struct{ s countingSigner }
 
-func (d countingDir) SignerFor(custody.KeyRef) (ports.Signer, error) { return d.s, nil }
+func (d countingDir) SignerFor(custody.KeyRef) (keyport.Signer, error) { return d.s, nil }
 
-// Connected implements ports.SignerDirectory.
-func (d countingDir) Connected(k custody.KeyRef) ([]ports.ConnectedSigner, error) {
-	return ports.ConnectedVia(d, k)
+// Connected implements keyport.SignerDirectory.
+func (d countingDir) Connected(k custody.KeyRef) ([]keyport.ConnectedSigner, error) {
+	return keyport.ConnectedVia(d, k)
 }
 
 // An answered request that arrives again by file is answered with the stored
@@ -114,7 +117,7 @@ func TestAnsweredRequestIsAnsweredAgainFromTheStore(t *testing.T) {
 	if len(reqs) != 1 {
 		t.Fatal(len(reqs))
 	}
-	if h, err := signer.Handle(ctx, ports.FileReceived(reqs[0])); err != nil || h.Effect != "stored" {
+	if h, err := signer.Handle(ctx, envelopeport.FileReceived(reqs[0])); err != nil || h.Effect != "stored" {
 		t.Fatalf("first = %+v, %v", h, err)
 	}
 	pend, _ := signer.Pending(ctx)
@@ -136,7 +139,7 @@ func TestAnsweredRequestIsAnsweredAgainFromTheStore(t *testing.T) {
 	if len(lost) != 1 {
 		t.Fatal(len(lost))
 	}
-	h, err := signer.Handle(ctx, ports.FileReceived(reqs[0]))
+	h, err := signer.Handle(ctx, envelopeport.FileReceived(reqs[0]))
 	if err != nil || h.Refused || h.Effect != "response-resent" {
 		t.Fatalf("again by file = %+v, %v", h, err)
 	}
@@ -149,12 +152,12 @@ func TestAnsweredRequestIsAnsweredAgainFromTheStore(t *testing.T) {
 		t.Errorf("the key signed %d times", n.Load())
 	}
 	// The re-sent response completes the collection once.
-	if h, err := s.C.Coordinator().Handle(ctx, ports.FileReceived(again[0])); err != nil || h.Effect != "filled" {
+	if h, err := s.C.Coordinator().Handle(ctx, envelopeport.FileReceived(again[0])); err != nil || h.Effect != "filled" {
 		t.Fatalf("coordinator = %+v, %v", h, err)
 	}
 	// By network the same id is not answered: the request first arrived by
 	// file, and a duplicate is answered over that kind only (INV-017).
-	h, err = signer.Handle(ctx, ports.NetworkReceived(reqs[0]))
+	h, err = signer.Handle(ctx, envelopeport.NetworkReceived(reqs[0]))
 	if err != nil || h.Refused || h.Effect != "duplicate" {
 		t.Fatalf("by network = %+v, %v", h, err)
 	}
@@ -171,21 +174,21 @@ type peerDeviceSigner struct {
 }
 
 func (d peerDeviceSigner) Witness(ctx context.Context, k custody.KeyRef, b txbuild.TxBody) (txbuild.Witness, error) {
-	return d.WitnessWith(ctx, k, b, ports.HardwareTxOptions{})
+	return d.WitnessWith(ctx, k, b, txport.HardwareTxOptions{})
 }
 
-func (d peerDeviceSigner) WitnessWith(ctx context.Context, k custody.KeyRef, b txbuild.TxBody, opt ports.HardwareTxOptions) (txbuild.Witness, error) {
+func (d peerDeviceSigner) WitnessWith(ctx context.Context, k custody.KeyRef, b txbuild.TxBody, opt txport.HardwareTxOptions) (txbuild.Witness, error) {
 	*d.forPeer = append(*d.forPeer, opt.ForPeer)
 	return d.VaultSigner.Witness(ctx, k, b)
 }
 
 type peerDeviceDir struct{ s peerDeviceSigner }
 
-func (d peerDeviceDir) SignerFor(custody.KeyRef) (ports.Signer, error) { return d.s, nil }
+func (d peerDeviceDir) SignerFor(custody.KeyRef) (keyport.Signer, error) { return d.s, nil }
 
-// Connected implements ports.SignerDirectory.
-func (d peerDeviceDir) Connected(k custody.KeyRef) ([]ports.ConnectedSigner, error) {
-	return ports.ConnectedVia(d, k)
+// Connected implements keyport.SignerDirectory.
+func (d peerDeviceDir) Connected(k custody.KeyRef) ([]keyport.ConnectedSigner, error) {
+	return keyport.ConnectedVia(d, k)
 }
 
 // A device is told when a peer asked over a session, so that it signs with no key that a
@@ -199,9 +202,9 @@ func TestADeviceIsToldThatAPeerAsked(t *testing.T) {
 		signer := s.B.Signer()
 		signer.Signers = peerDeviceDir{peerDeviceSigner{native.VaultSigner{Vault: s.B.Store.Anchor()}, &asked}}
 		s.request()
-		in := ports.FileReceived(s.cb.Take()[0])
+		in := envelopeport.FileReceived(s.cb.Take()[0])
 		if network {
-			in = ports.NetworkReceived(in.Envelope)
+			in = envelopeport.NetworkReceived(in.Envelope)
 		}
 		if h, err := signer.Handle(ctx, in); err != nil || h.Refused {
 			t.Fatalf("network %v: %+v, %v", network, h, err)
@@ -265,21 +268,21 @@ func TestHello(t *testing.T) {
 	}
 	// It lives no more than five minutes.
 	long := s.sealFrom(s.B, s.C, party.Hello{}, s.clock.Now(), s.clock.Now().Add(10*time.Minute))
-	h, _ := s.C.Coordinator().Handle(ctx, ports.NetworkReceived(long))
+	h, _ := s.C.Coordinator().Handle(ctx, envelopeport.NetworkReceived(long))
 	mustRefuse(t, h, party.ErrHelloExpiry.Error())
 	// It is not replayable within that time.
 	short := s.sealFrom(s.B, s.C, party.Hello{}, s.clock.Now(), s.clock.Now().Add(time.Minute))
-	if h, _ := s.C.Coordinator().Handle(ctx, ports.NetworkReceived(short)); h.Refused {
+	if h, _ := s.C.Coordinator().Handle(ctx, envelopeport.NetworkReceived(short)); h.Refused {
 		t.Fatalf("first hello refused: %+v", h)
 	}
-	h, _ = s.C.Coordinator().Handle(ctx, ports.NetworkReceived(short))
+	h, _ = s.C.Coordinator().Handle(ctx, envelopeport.NetworkReceived(short))
 	mustRefuse(t, h, envelope.ErrReplayed.Error())
 	// Only a signer says hello.
 	co := partyrig.New(t, "coonly", s.clock, s.chain)
 	s.C.Enroll(co, "coonly", []party.Role{party.RoleCoordinator}, []string{s.bech})
 	co.Enroll(s.C, "coord", []party.Role{party.RoleCoordinator}, nil)
 	env := s.sealFrom(co, s.C, party.Hello{}, s.clock.Now(), s.clock.Now().Add(time.Minute))
-	h, _ = s.C.Coordinator().Handle(ctx, ports.NetworkReceived(env))
+	h, _ = s.C.Coordinator().Handle(ctx, envelopeport.NetworkReceived(env))
 	mustRefuse(t, h, party.ErrNotAuthorised.Error())
 }
 
@@ -375,7 +378,7 @@ func TestCompletionCallbackAndTheSubmittedNotice(t *testing.T) {
 	s.bobApproves()
 	s.bobFlush()
 	env := s.bc.Take()[0]
-	h, err := coord.Handle(ctx, ports.FileReceived(env))
+	h, err := coord.Handle(ctx, envelopeport.FileReceived(env))
 	if err != nil || h.Effect != "filled" || !h.Complete || called != 1 {
 		t.Fatalf("handled = %+v, %v, called %d", h, err, called)
 	}
@@ -454,7 +457,7 @@ func TestRevocationKeepsVerifiedWitnessesAndUnassignsTheRest(t *testing.T) {
 	}
 	// Bob's envelopes, even made before, are refused.
 	late := s.sealFrom(s.B, s.C, party.Hello{}, s.clock.Now(), s.clock.Now().Add(time.Minute))
-	h, _ := s.C.Coordinator().Handle(ctx, ports.NetworkReceived(late))
+	h, _ := s.C.Coordinator().Handle(ctx, envelopeport.NetworkReceived(late))
 	mustRefuse(t, h, envelope.ErrSenderRevoked.Error())
 }
 
@@ -464,7 +467,7 @@ func TestRevocationKeepsVerifiedWitnessesAndUnassignsTheRest(t *testing.T) {
 // transports until idle, and the result is the same completion.
 // spec: SPO-Xparty-SEC-003, SPO-Xparty-SEC-002
 func TestPumpRunsTheWorkflowUntilIdle(t *testing.T) {
-	s := newScene(t, sceneOpt{kind: ports.ViaNetwork})
+	s := newScene(t, sceneOpt{kind: envelopeport.ViaNetwork})
 	s.request()
 	bobPump := multisig.Pump{Outbox: s.B.Outbox(), Send: s.bc.Transport(), Receive: s.cb, Handle: s.B.Signer().Handle, Idle: 30 * time.Millisecond}
 	if err := bobPump.Run(ctx); err != nil {
@@ -506,7 +509,7 @@ func TestInviteGoesToTheHookAndIsRedacted(t *testing.T) {
 	}
 	inv := party.Invite{Address: "tailcat://secret-address-text", Node: coordNode}
 	env := s.sealFrom(s.C, s.B, inv, s.clock.Now(), s.clock.Now().Add(time.Hour))
-	h, err := signer.Handle(ctx, ports.FileReceived(env))
+	h, err := signer.Handle(ctx, envelopeport.FileReceived(env))
 	if err != nil || h.Effect != "invite" || got.Address != inv.Address {
 		t.Fatalf("handled = %+v, %v, got %+v", h, err, got)
 	}
@@ -516,7 +519,7 @@ func TestInviteGoesToTheHookAndIsRedacted(t *testing.T) {
 		}
 	}
 	// A signer without the hook refuses it.
-	h, _ = s.B.Signer().Handle(ctx, ports.FileReceived(s.sealFrom(s.C, s.B, inv, s.clock.Now(), s.clock.Now().Add(time.Hour))))
+	h, _ = s.B.Signer().Handle(ctx, envelopeport.FileReceived(s.sealFrom(s.C, s.B, inv, s.clock.Now(), s.clock.Now().Add(time.Hour))))
 	if !h.Refused {
 		t.Errorf("an invite was taken with no hook: %+v", h)
 	}

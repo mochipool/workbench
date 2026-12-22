@@ -19,7 +19,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 const (
@@ -320,7 +321,7 @@ func TestEveryFailureOfEveryReadIsUnknown(t *testing.T) {
 		"hot":     {mCC, func(c *Client) bool { v, err := c.CommitteeMemberByHot(bg, id); return unk(v.IsUnknown(), err) }},
 		"actions": {methodProposals, func(c *Client) bool { v, err := c.GovActions(bg, nil); return unk(v.IsUnknown(), err) }},
 		"status": {mUtxo, func(c *Client) bool {
-			v, err := c.TxStatus(bg, ports.TxStatusQuery{ID: ref.TxID, Inputs: []chain.OutRef{ref}})
+			v, err := c.TxStatus(bg, chainport.TxStatusQuery{ID: ref.TxID, Inputs: []chain.OutRef{ref}})
 			return unk(v.IsUnknown(), err)
 		}},
 		"evaluate": {mEval, func(c *Client) bool { v, err := c.EvaluateTx(bg, []byte{1}); return unk(v.IsUnknown(), err) }},
@@ -994,9 +995,9 @@ func TestTxStatus(t *testing.T) {
 		return `{"transaction":{"id":"` + id + `"},"index":` + i + `,"address":"a","value":{"ada":{"lovelace":1}}}`
 	}
 	in := chain.OutRef{TxID: txID(t, other), Index: 4}
-	q := ports.TxStatusQuery{ID: txID(t, tTx), Outputs: 2, Inputs: []chain.OutRef{in}}
+	q := chainport.TxStatusQuery{ID: txID(t, tTx), Outputs: 2, Inputs: []chain.OutRef{in}}
 	r := newRig(t)
-	ask := func(rows string, q ports.TxStatusQuery) chain.Reading[chain.TxStatus] {
+	ask := func(rows string, q chainport.TxStatusQuery) chain.Reading[chain.TxStatus] {
 		t.Helper()
 		v, err := r.result(mUtxo, "["+rows+"]").client().TxStatus(bg, q)
 		if err != nil {
@@ -1031,13 +1032,13 @@ func TestEvaluateTx(t *testing.T) {
 	r := newRig(t).fixture(mEval, "evaluate")
 	v, err := r.client().EvaluateTx(bg, []byte{0x84})
 	got, ok := v.Get()
-	want := []ports.EvaluatedRedeemer{{Tag: txbuild.RedeemProposing, Index: 0, Units: txbuild.ExUnits{Mem: 2000, Steps: 3000}},
+	want := []txport.EvaluatedRedeemer{{Tag: txbuild.RedeemProposing, Index: 0, Units: txbuild.ExUnits{Mem: 2000, Steps: 3000}},
 		{Tag: txbuild.RedeemSpending, Index: 1, Units: txbuild.ExUnits{Mem: 4, Steps: 5}}}
 	if err != nil || !ok || !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v %v", v, err)
 	}
 	r.fixture(mEval, "evaluate_script_failed")
-	if v, err := r.client().EvaluateTx(bg, []byte{0x84}); !errors.Is(err, ports.ErrScriptFailed) || !v.IsUnknown() || !strings.Contains(err.Error(), "3012") {
+	if v, err := r.client().EvaluateTx(bg, []byte{0x84}); !errors.Is(err, txport.ErrScriptFailed) || !v.IsUnknown() || !strings.Contains(err.Error(), "3012") {
 		t.Errorf("%+v %v", v, err)
 	}
 	for _, bad := range []string{`[]`, `[{}]`, `[{"validator":{"index":0,"purpose":"new"},"budget":{"memory":1,"cpu":1}}]`, `[{"validator":{"index":0,"purpose":"mint"},"budget":{"memory":1}}]`} {

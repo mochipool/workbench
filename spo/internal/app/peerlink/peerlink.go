@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/partylog"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
@@ -32,7 +33,7 @@ var (
 // Linker is the registry with the change a card makes
 // (partystore.Registry.SetLink).
 type Linker interface {
-	ports.PartyRegistry
+	partyport.PartyRegistry
 	SetLink(w ports.NamedWriter, name string, l party.LinkIdentity, own *party.NodeKey) (party.Party, error)
 }
 
@@ -52,7 +53,7 @@ type NewKeys struct {
 // Store writes the keys. It runs in the transaction that stores the identity which
 // names the node key, so that no state of the workspace has the one without the
 // other, and the replaced keys are gone with the commit.
-func (k NewKeys) Store(w ports.NamedWriter, reg ports.PartyWriter) error {
+func (k NewKeys) Store(w ports.NamedWriter, reg partyport.PartyWriter) error {
 	if err := w.PutSecret(peerport.OwnNodeKey, k.NodeKey); err != nil {
 		return err
 	}
@@ -88,8 +89,8 @@ func forget(w ports.NamedWriter, ref ports.NamedRef) error {
 type Service struct {
 	Store   ports.NamedStore
 	Parties Linker
-	Replay  ports.ReplayLog
-	Kit     ports.IdentityKit
+	Replay  partyport.ReplayLog
+	Kit     partyport.IdentityKit
 	Clock   ports.Clock
 	// Guard puts bytes in guarded memory, wiping the source.
 	Guard func([]byte) (*ports.Secret, error)
@@ -216,7 +217,7 @@ func (s Service) VerifyHello(ctx context.Context, env []byte, from party.Fingerp
 	var id party.MessageID
 	var sender party.Fingerprint
 	known := false
-	check := func(r ports.NamedReader) (ports.OpenedEnvelope, error) {
+	check := func(r ports.NamedReader) (partyport.OpenedEnvelope, error) {
 		lookup, err := s.lookup(r)
 		if err != nil {
 			return nil, err
@@ -258,7 +259,7 @@ func (s Service) VerifyHello(ctx context.Context, env []byte, from party.Fingerp
 	if err == nil {
 		return id, nil
 	}
-	if local.IsRefusal(err) || errors.Is(err, ports.ErrReplay) || errors.Is(err, ports.ErrReplayFull) {
+	if local.IsRefusal(err) || errors.Is(err, partyport.ErrReplay) || errors.Is(err, partyport.ErrReplayFull) {
 		if rerr := s.refused(ctx, local, "link-hello-refused", err, sender, known); rerr != nil {
 			return id, rerr
 		}
@@ -268,7 +269,7 @@ func (s Service) VerifyHello(ctx context.Context, env []byte, from party.Fingerp
 
 // refused records a refusal: among the security events when its sender is
 // authenticated, else as noise (SPO-Xparty-INV-006, INV-023).
-func (s Service) refused(ctx context.Context, local ports.EnvelopeOpener, kind string, err error, sender party.Fingerprint, known bool) error {
+func (s Service) refused(ctx context.Context, local partyport.EnvelopeOpener, kind string, err error, sender party.Fingerprint, known bool) error {
 	reason, fp, ok := local.Audit(err)
 	if !ok && known {
 		fp, ok, reason = sender, true, err.Error()

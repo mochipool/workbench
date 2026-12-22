@@ -12,7 +12,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/poolport"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
 )
 
 // Refusals of the pool import and export (upstream 0x_importHelper).
@@ -55,10 +57,10 @@ type PoolInfoSource struct {
 
 // PoolInfoAcquirer holds the ports that read a pool's registration data.
 type PoolInfoAcquirer struct {
-	Pools    ports.PoolInfoReader // nil: offline mode
-	Updates  ports.PoolUpdateReader
-	Metadata ports.MetadataFetcher
-	Hasher   ports.PoolMetadataHasher
+	Pools    chainport.PoolInfoReader // nil: offline mode
+	Updates  chainport.PoolUpdateReader
+	Metadata chainport.MetadataFetcher
+	Hasher   poolport.PoolMetadataHasher
 }
 
 // metaURLOK is the check of SPO-0x-IN-001: `https?://...`, at most 64
@@ -181,9 +183,9 @@ type ExportPoolInfo struct {
 	PoolInfoAcquirer
 	// Sink writes the export file; it refuses a name that is not a plain file
 	// name.
-	Sink ports.FileSink
+	Sink transferport.FileSink
 	// Attacher adds the file to the transfer file when the request asks.
-	Attacher ports.TransferAttacher
+	Attacher transferport.TransferAttacher
 }
 
 // ExportRequest names the source and the file.

@@ -11,7 +11,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 type poolSigner struct{ profile custody.Profile }
@@ -44,16 +45,16 @@ func unserved(k custody.KeyRef) bool {
 
 type pdir struct{ s poolSigner }
 
-func (d pdir) SignerFor(k custody.KeyRef) (ports.Signer, error) {
+func (d pdir) SignerFor(k custody.KeyRef) (keyport.Signer, error) {
 	if unserved(k) {
 		return nil, errors.New("no signer for " + k.String())
 	}
 	return d.s, nil
 }
 
-// Connected implements ports.SignerDirectory.
-func (d pdir) Connected(k custody.KeyRef) ([]ports.ConnectedSigner, error) {
-	return ports.ConnectedVia(d, k)
+// Connected implements keyport.SignerDirectory.
+func (d pdir) Connected(k custody.KeyRef) ([]keyport.ConnectedSigner, error) {
+	return keyport.ConnectedVia(d, k)
 }
 
 func poolDraft() txbuild.Draft {
@@ -146,7 +147,7 @@ func TestConfirmAndDeliverAreTheTwoHalvesOfExecute(t *testing.T) {
 	if _, err := (Pipeline{}).Deliver(context.Background(), Input{}, txbuild.TxBody{}, nil, nil, false); !errors.Is(err, ErrMisconfigured) {
 		t.Errorf("an unwired pipeline: %v", err)
 	}
-	var _ ports.TxWitnesser = poolSigner{}
+	var _ txport.TxWitnesser = poolSigner{}
 }
 
 // A device witness is told only change keys that are on a device: a vault payer
@@ -155,7 +156,7 @@ func TestConfirmAndDeliverAreTheTwoHalvesOfExecute(t *testing.T) {
 // spec: SPO-Ptx-INV-009
 func TestDeviceChangeKeysSkipVaultKeys(t *testing.T) {
 	vaultKey, deviceKey := tkey(custody.RolePayment, 1), tkey(custody.RolePayment, 2)
-	dir := ports.SignerFunc(func(k custody.KeyRef) (ports.Signer, error) {
+	dir := keyport.SignerFunc(func(k custody.KeyRef) (keyport.Signer, error) {
 		if k == deviceKey {
 			return hwStub{}, nil
 		}
@@ -175,6 +176,6 @@ func TestDeviceChangeKeysSkipVaultKeys(t *testing.T) {
 // hwStub is a signer that takes the options of a device witness.
 type hwStub struct{ poolSigner }
 
-func (hwStub) WitnessWith(context.Context, custody.KeyRef, txbuild.TxBody, ports.HardwareTxOptions) (txbuild.Witness, error) {
+func (hwStub) WitnessWith(context.Context, custody.KeyRef, txbuild.TxBody, txport.HardwareTxOptions) (txbuild.Witness, error) {
 	return txbuild.Witness{}, nil
 }

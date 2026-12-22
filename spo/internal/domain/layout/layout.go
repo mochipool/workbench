@@ -108,7 +108,7 @@ func ObjectHash(stored []byte) []byte {
 }
 
 // ObjectPath is objects/<first two hex>/<name> for a name that is exactly 64
-// lower-case hex digits. The result satisfies ports.ValidObjectName.
+// lower-case hex digits. The result satisfies objectport.ValidObjectName.
 func ObjectPath(name string) (string, error) {
 	if len(name) != 2*HashSize || !lowerHex(name) {
 		return "", formatErr("an object name is %d lower-case hex digits", 2*HashSize)

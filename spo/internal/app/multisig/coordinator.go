@@ -22,6 +22,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Coordinator is the party that builds a transaction and collects the
@@ -29,7 +32,7 @@ import (
 type Coordinator struct {
 	Node
 	// TxIDs recomputes the body hash of a stored body: it is never trusted.
-	TxIDs ports.TxIDCalculator
+	TxIDs txport.TxIDCalculator
 	// NetworkMagic is the workspace's network, put in every request.
 	NetworkMagic uint32
 	// MaxTxSize is the protocol's maxTxSize; zero takes the upper bound
@@ -43,7 +46,7 @@ type Coordinator struct {
 	// package does not depend on the pool use cases; nil leaves a complete
 	// collection for the operator to finish.
 	Complete func(ctx context.Context, ref CollectionRef) (Completion, error)
-	// History returns the recorded roles of a key identity (ports.RoleHistoryOf
+	// History returns the recorded roles of a key identity (keyport.RoleHistoryOf
 	// over the workspace's index until the role-history record exists). A request
 	// for a key identity that was ever recorded in a cold role is not created for
 	// a network transport, whatever role the slot names (ADR 0010 decision 3).
@@ -326,7 +329,7 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 	if tr.Sender() != nil && !tr.Kind().Known() {
 		return nil, ErrTransportKind
 	}
-	if c.Offline && tr.Kind() == ports.ViaNetwork {
+	if c.Offline && tr.Kind() == envelopeport.ViaNetwork {
 		return nil, ErrOffline
 	}
 	local, err := c.Kit.Local(ctx)
@@ -464,7 +467,7 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 // authorise is step 8 of SPO-Xparty-PRE-002 for the coordinator: only the
 // messages a coordinator receives, from a party the role rules allow, with a
 // slot signer taken from the store and never from the message.
-func (c Coordinator) authorise(r ports.NamedReader, st signing.Asked, ps []party.Party, o ports.OpenedEnvelope, sender party.Party, t party.Type, b party.Body) error {
+func (c Coordinator) authorise(r ports.NamedReader, st signing.Asked, ps []party.Party, o partyport.OpenedEnvelope, sender party.Party, t party.Type, b party.Body) error {
 	var concern party.Concern
 	switch m := b.(type) {
 	case party.SigningResponse:
@@ -555,7 +558,7 @@ func (c Coordinator) lateSigner(r ports.NamedReader, st signing.Asked, cid party
 // effect and without a security event (SPO-Xparty-INV-017).
 //
 // spec: SPO-Xparty-PRE-002, SPO-Xparty-PRE-005, SPO-Xparty-INV-006, SPO-Xparty-INV-007, SPO-Xparty-INV-010, SPO-Xparty-INV-014, SPO-Xparty-INV-015, SPO-Xparty-INV-017, SPO-Xparty-INV-021, SPO-Xparty-INV-024, SPO-Xparty-SEC-002, SPO-Xparty-OUT-004, SPO-Xparty-OUT-005
-func (c Coordinator) Handle(ctx context.Context, rcv ports.Received) (Handled, error) {
+func (c Coordinator) Handle(ctx context.Context, rcv envelopeport.Received) (Handled, error) {
 	raw, via := rcv.Envelope, rcv.Via()
 	if c.Offline && !via.IsFile() {
 		return Handled{}, ErrOffline
@@ -570,7 +573,7 @@ func (c Coordinator) Handle(ctx context.Context, rcv ports.Received) (Handled, e
 	if err != nil {
 		return Handled{}, err
 	}
-	var o ports.OpenedEnvelope
+	var o partyport.OpenedEnvelope
 	var body party.Body
 	var answered, dup, late bool // dup: the id is that of an accepted answer; answered: it is that slot's; late: see lateSigner
 	err = c.Store.View(ctx, func(r ports.NamedReader) error {
@@ -634,7 +637,7 @@ func (c Coordinator) Handle(ctx context.Context, rcv ports.Received) (Handled, e
 			h.Effect, h.Reason = "acknowledged", "duplicate of an accepted answer"
 			return h, nil
 		}
-		return c.refuse(ctx, o, ports.ErrReplay, now)
+		return c.refuse(ctx, o, partyport.ErrReplay, now)
 	}
 	if late {
 		return c.onLate(ctx, o, body, now)
@@ -678,7 +681,7 @@ func (c Coordinator) Handle(ctx context.Context, rcv ports.Received) (Handled, e
 // by the replay check, and not as an impersonation), and one event of its own
 // kind records it: not a refusal, and not coalesced into one
 // (SPO-Xparty-INV-041).
-func (c Coordinator) onLate(ctx context.Context, o ports.OpenedEnvelope, body party.Body, now time.Time) (Handled, error) {
+func (c Coordinator) onLate(ctx context.Context, o partyport.OpenedEnvelope, body party.Body, now time.Time) (Handled, error) {
 	var cid party.CollectionID
 	var slot party.SlotID
 	switch m := body.(type) {
@@ -703,7 +706,7 @@ func (c Coordinator) onLate(ctx context.Context, o ports.OpenedEnvelope, body pa
 	return h, err
 }
 
-func (c Coordinator) onHello(w ports.NamedWriter, o ports.OpenedEnvelope, now time.Time) (Handled, error) {
+func (c Coordinator) onHello(w ports.NamedWriter, o partyport.OpenedEnvelope, now time.Time) (Handled, error) {
 	// A Hello authenticates the connection, and it is how the coordinator
 	// learns that a signer is connected: every request of that signer that
 	// has no answer yet is sent again, with the same message id, until its slot
@@ -721,7 +724,7 @@ func (c Coordinator) onHello(w ports.NamedWriter, o ports.OpenedEnvelope, now ti
 	return Handled{Type: party.TypeHello, Sender: o.Sender().Fingerprint, HasSender: true, Effect: "hello"}, appendEvent(w, ev)
 }
 
-func (c Coordinator) onRefusal(w ports.NamedWriter, o ports.OpenedEnvelope, m party.SigningRefusal, now time.Time) (Handled, error) {
+func (c Coordinator) onRefusal(w ports.NamedWriter, o partyport.OpenedEnvelope, m party.SigningRefusal, now time.Time) (Handled, error) {
 	st, err := readCoord(w)
 	if err != nil {
 		return Handled{}, err
@@ -758,7 +761,7 @@ func (c Coordinator) onRefusal(w ports.NamedWriter, o ports.OpenedEnvelope, m pa
 // and the request that was sent stays the one it must name.
 //
 // spec: SPO-Xparty-INV-201
-func (c Coordinator) onNotChecked(w ports.NamedWriter, o ports.OpenedEnvelope, m party.SigningRefusal, st signing.Asked, cs *signing.AskedSession, now time.Time) (Handled, error) {
+func (c Coordinator) onNotChecked(w ports.NamedWriter, o partyport.OpenedEnvelope, m party.SigningRefusal, st signing.Asked, cs *signing.AskedSession, now time.Time) (Handled, error) {
 	if cs.NotChecked(int(m.Slot), now) {
 		if err := writeJSON(w, coordRef, st); err != nil {
 			return Handled{}, err
@@ -778,7 +781,7 @@ func (c Coordinator) onNotChecked(w ports.NamedWriter, o ports.OpenedEnvelope, m
 
 // onResponse is SPO-Xparty-PRE-005 and INV-014, in one transaction with the
 // replay entry.
-func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m party.SigningResponse, slotNow uint64, now time.Time) (Handled, error) {
+func (c Coordinator) onResponse(w ports.NamedWriter, o partyport.OpenedEnvelope, m party.SigningResponse, slotNow uint64, now time.Time) (Handled, error) {
 	h := Handled{Type: party.TypeSigningResponse, Sender: o.Sender().Fingerprint, HasSender: true}
 	st, err := readCoord(w)
 	if err != nil {
@@ -1247,7 +1250,7 @@ func (c Coordinator) SendInvite(ctx context.Context, partyName string, inv party
 	if tr.Sender() != nil && !tr.Kind().Known() {
 		return ErrTransportKind
 	}
-	if c.Offline && tr.Kind() == ports.ViaNetwork {
+	if c.Offline && tr.Kind() == envelopeport.ViaNetwork {
 		return ErrOffline
 	}
 	local, err := c.Kit.Local(ctx)

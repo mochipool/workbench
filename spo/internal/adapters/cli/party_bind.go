@@ -18,12 +18,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/proofkey"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
 
@@ -37,7 +38,7 @@ import (
 func (r *partyRun) history() func(context.Context, identity.Ref) (custody.RoleHistory, bool, error) {
 	idx := labels.NewIndex(r.s.Anchored)
 	return func(ctx context.Context, id identity.Ref) (custody.RoleHistory, bool, error) {
-		return ports.RoleHistoryOf(ctx, idx, id)
+		return keyport.RoleHistoryOf(ctx, idx, id)
 	}
 }
 
@@ -97,7 +98,7 @@ func (r *partyRun) ownPoolIDs(ctx context.Context) (map[[28]byte]bool, error) {
 			if b, ok, err := get(n, ports.NodeVKey); err != nil {
 				return err
 			} else if ok {
-				if env, err := pool.ParseEnvelope(b); err == nil {
+				if env, err := keyfile.ParseEnvelope(b); err == nil {
 					if k32, err := env.Key32(); err == nil {
 						out[[28]byte(txbuild.HashKey(k32))] = true
 					}
@@ -306,7 +307,7 @@ func (r *partyRun) vaultKey(ctx context.Context, name, role string) (proofkey.Wa
 	if err != nil {
 		return proofkey.WalletKey{}, err
 	}
-	env, err := pool.ParseEnvelope(raw)
+	env, err := keyfile.ParseEnvelope(raw)
 	if err != nil {
 		return proofkey.WalletKey{}, err
 	}

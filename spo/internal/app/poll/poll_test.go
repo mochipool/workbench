@@ -8,25 +8,25 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/poll"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 const tx = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
 
 type reader struct {
-	q     ports.PollQuestion
+	q     chainport.PollQuestion
 	err   error
 	asked []chain.TxID
 }
 
 func (*reader) Source() chain.Source { return "fake" }
-func (r *reader) PollQuestion(_ context.Context, id chain.TxID) (ports.PollQuestion, error) {
+func (r *reader) PollQuestion(_ context.Context, id chain.TxID) (chainport.PollQuestion, error) {
 	r.asked = append(r.asked, id)
 	return r.q, r.err
 }
 
-func question() ports.PollQuestion {
-	return ports.PollQuestion{Lines: []string{"Should we ", "do X?"}, Options: [][]string{{"Yes"}, {"No"}, {"Abstain, ", "for now"}}}
+func question() chainport.PollQuestion {
+	return chainport.PollQuestion{Lines: []string{"Should we ", "do X?"}, Options: [][]string{{"Yes"}, {"No"}, {"Abstain, ", "for now"}}}
 }
 
 // spec: SPO-13a-IF-001, SPO-13a-PRE-001, SPO-13a-IN-002, SPO-13a-MODE-001
@@ -69,15 +69,15 @@ func TestViewAndTheHashItCommitsTo(t *testing.T) {
 	if v2.Hash == v.Hash {
 		t.Error("two questions have one hash")
 	}
-	for name, q := range map[string]ports.PollQuestion{
+	for name, q := range map[string]chainport.PollQuestion{
 		"no lines": {Options: [][]string{{"a"}}}, "no options": {Lines: []string{"q"}},
 	} {
 		if _, err := (ShowPoll{Questions: &reader{q: q}}).Run(context.Background(), tx); !errors.Is(err, poll.ErrEmpty) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	r.err = ports.ErrPollNoLabel
-	if _, err := (ShowPoll{Questions: r}).Run(context.Background(), tx); !errors.Is(err, ports.ErrPollNoLabel) {
+	r.err = chainport.ErrPollNoLabel
+	if _, err := (ShowPoll{Questions: r}).Run(context.Background(), tx); !errors.Is(err, chainport.ErrPollNoLabel) {
 		t.Errorf("provider errors are kept: %v", err)
 	}
 }

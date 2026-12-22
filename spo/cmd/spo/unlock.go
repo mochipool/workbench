@@ -16,7 +16,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/unlock"
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
 
 // factorInputs turns what a command can present into what the store asks for.
@@ -100,9 +101,9 @@ func describe(path string) (cli.WorkspaceInfo, error) {
 		s := cli.Slot{ID: x.ID, Kind: x.Kind, Legacy: x.Legacy}
 		for _, f := range x.Factors {
 			s.Factors = append(s.Factors, f.Kind)
-			touch, backend, ref := "", "", ports.BackendRef{}
+			touch, backend, ref := "", "", wrapport.BackendRef{}
 			if f.Kind == "fido2" {
-				touch = ports.TouchProbe(f.Touch).String()
+				touch = factorport.TouchProbe(f.Touch).String()
 			}
 			if f.Kind == string(unlock.Backend) {
 				// the command adds the fingerprint with spo.toml's client settings (SPO-Xunlock-OUT-023)
@@ -180,7 +181,7 @@ func (w sealedStore) AddBackendSlot(ctx context.Context, req cli.AddBackendReque
 // command layer has checked against spo.toml) with the client-side settings of
 // spo.toml. Plain http to loopback and the private KMS and STS endpoints come
 // from the file only.
-func keyWrap(ref ports.BackendRef, vc *cli.VaultConfig, kc *cli.KMSConfig) (ports.KeyWrapBackend, error) {
+func keyWrap(ref wrapport.BackendRef, vc *cli.VaultConfig, kc *cli.KMSConfig) (wrapport.KeyWrapBackend, error) {
 	var o vaultkms.Options
 	if vc != nil {
 		o.Vault = vaultkms.VaultOptions{CAFile: vc.CAFile, Auth: vc.Auth, TokenFile: vc.TokenFile, JWTMount: vc.JWTMount, JWTRole: vc.JWTRole,

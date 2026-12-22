@@ -9,21 +9,23 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/proofkey"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/proofport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 )
 
 var errDevice = errors.New("the device was asked")
 
-type deviceStub struct{ ports.ProofSigner }
+type deviceStub struct{ proofport.ProofSigner }
 
-func (deviceStub) SignProofBinding(context.Context, proofkey.WalletKey, walletproof.Binding) (ports.SignedMessage, error) {
-	return ports.SignedMessage{}, errDevice
+func (deviceStub) SignProofBinding(context.Context, proofkey.WalletKey, walletproof.Binding) (signatureport.SignedMessage, error) {
+	return signatureport.SignedMessage{}, errDevice
 }
-func (deviceStub) SignProofRevoke(context.Context, proofkey.WalletKey, walletproof.Revoke) (ports.SignedMessage, error) {
-	return ports.SignedMessage{}, errDevice
+func (deviceStub) SignProofRevoke(context.Context, proofkey.WalletKey, walletproof.Revoke) (signatureport.SignedMessage, error) {
+	return signatureport.SignedMessage{}, errDevice
 }
-func (deviceStub) SignProofChallenge(context.Context, proofkey.WalletKey, walletproof.ChallengeStatement) (ports.SignedMessage, error) {
-	return ports.SignedMessage{}, errDevice
+func (deviceStub) SignProofChallenge(context.Context, proofkey.WalletKey, walletproof.ChallengeStatement) (signatureport.SignedMessage, error) {
+	return signatureport.SignedMessage{}, errDevice
 }
 
 // A key with a hardware file is signed for on the device, never with a signing key
@@ -41,7 +43,7 @@ func TestAProofGoesWhereTheKeyIs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	with := func(h ports.KeyHome, d ports.ProofSigner) ProofSigners {
+	with := func(h keyport.KeyHome, d proofport.ProofSigner) ProofSigners {
 		h.Role, h.Identity = custody.RolePayment, id
 		return ProofSigners{Vault: VaultSignatures{VaultSigner{Vault: &stubVault{}, Keys: fixedIndex{h}}}, Device: d}
 	}
@@ -51,7 +53,7 @@ func TestAProofGoesWhereTheKeyIs(t *testing.T) {
 		_, c := p.SignProofChallenge(ctx, w, walletproof.ChallengeStatement{})
 		return []error{a, b, c}
 	}
-	both := ports.KeyHome{HasSecret: true, HasHardware: true}
+	both := keyport.KeyHome{HasSecret: true, HasHardware: true}
 	for _, err := range ask(with(both, deviceStub{})) {
 		if !errors.Is(err, errDevice) {
 			t.Errorf("both homes: %v", err)
@@ -62,13 +64,13 @@ func TestAProofGoesWhereTheKeyIs(t *testing.T) {
 			t.Errorf("no device: %v", err)
 		}
 	}
-	for _, err := range ask(with(ports.KeyHome{HasSecret: true}, deviceStub{})) {
+	for _, err := range ask(with(keyport.KeyHome{HasSecret: true}, deviceStub{})) {
 		if err == nil || errors.Is(err, errDevice) {
 			t.Errorf("a vault key: %v", err)
 		}
 	}
-	for _, err := range ask(with(ports.KeyHome{HasSecret: true, WrongHardwareFile: true}, deviceStub{})) {
-		if !errors.Is(err, ports.ErrWrongHardwareFile) {
+	for _, err := range ask(with(keyport.KeyHome{HasSecret: true, WrongHardwareFile: true}, deviceStub{})) {
+		if !errors.Is(err, keyport.ErrWrongHardwareFile) {
 			t.Errorf("a wrong hardware file: %v", err)
 		}
 	}

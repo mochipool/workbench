@@ -14,6 +14,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
 
@@ -267,7 +268,7 @@ func mustKeyID(t *testing.T, n *labels.Store, name string, k ports.Kind, role cu
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := ports.IdentityOfVKey(role, raw)
+	id, err := keyport.IdentityOfVKey(role, raw)
 	if err != nil {
 		t.Fatal(err)
 	}

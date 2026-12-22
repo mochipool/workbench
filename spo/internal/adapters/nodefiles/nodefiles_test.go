@@ -21,9 +21,12 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/nodekeys"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/nodeport"
 )
 
 func anyFS(int64) bool { return true }
@@ -76,7 +79,7 @@ func opcertFor(kesVKey []byte) []byte { return signedOpcert(kesVKey, testCold, 0
 
 func vk32(t *testing.T, env []byte) []byte {
 	t.Helper()
-	e, err := pool.ParseEnvelope(env)
+	e, err := keyfile.ParseEnvelope(env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,8 +109,8 @@ func export(t *testing.T, id *age.X25519Identity) delivery {
 			n(ports.KesCounter): []byte("000\n"), n(ports.KesCounterNext): []byte("001\n")},
 		secrets: map[ports.NamedRef][]byte{n(ports.KesSKey): kesS, n(ports.VrfSKey): vrfS},
 	}
-	kid, _ := ports.IdentityOfVKey(custody.RoleKES, kp.VKey)
-	vid, _ := ports.IdentityOfVKey(custody.RoleVRF, vp.VKey)
+	kid, _ := keyport.IdentityOfVKey(custody.RoleKES, kp.VKey)
+	vid, _ := keyport.IdentityOfVKey(custody.RoleVRF, vp.VKey)
 	uc := nodekeys.Export{Store: st, Vault: st, Derive: native.HotKeyDeriver{}, Sealer: nodeage.Sealer{}, Auditor: nullAudit{}, Clock: ports.ClockFunc(time.Now),
 		History: func(_ context.Context, i identity.Ref) (custody.RoleHistory, bool, error) {
 			role := custody.RoleKES
@@ -448,7 +451,7 @@ func TestHelperRefusesDirectoriesThatAreNotPrivateRamfs(t *testing.T) {
 func TestWriterTakesOnlyTheThreeKindsOfTheirExactForm(t *testing.T) {
 	w := nodefiles.WithFS(anyFS)
 	d := export(t, newID(t))
-	for kind, name := range map[ports.HotFileKind]string{ports.HotKES: "kes.skey", ports.HotVRF: "vrf.skey", ports.HotOpCert: "node.cert"} {
+	for kind, name := range map[nodeport.HotFileKind]string{nodeport.HotKES: "kes.skey", nodeport.HotVRF: "vrf.skey", nodeport.HotOpCert: "node.cert"} {
 		dir := filepath.Join(t.TempDir(), "d")
 		os.Mkdir(dir, 0o700)
 		p, err := w.WriteHot(dir, kind, secret.Take(append([]byte(nil), d.plain[name]...)))
@@ -456,7 +459,7 @@ func TestWriterTakesOnlyTheThreeKindsOfTheirExactForm(t *testing.T) {
 			t.Fatalf("%s: %v %s", name, err, p)
 		}
 		// each other kind's file under this kind is refused and leaves nothing
-		for other, oname := range map[ports.HotFileKind]string{ports.HotKES: "kes.skey", ports.HotVRF: "vrf.skey", ports.HotOpCert: "node.cert"} {
+		for other, oname := range map[nodeport.HotFileKind]string{nodeport.HotKES: "kes.skey", nodeport.HotVRF: "vrf.skey", nodeport.HotOpCert: "node.cert"} {
 			if other == kind {
 				continue
 			}
@@ -470,7 +473,7 @@ func TestWriterTakesOnlyTheThreeKindsOfTheirExactForm(t *testing.T) {
 			}
 		}
 	}
-	if _, err := w.WriteHot(t.TempDir(), ports.HotFileKind(0), secret.Take(d.plain["kes.skey"])); !errors.Is(err, nodefiles.ErrNotHot) {
+	if _, err := w.WriteHot(t.TempDir(), nodeport.HotFileKind(0), secret.Take(d.plain["kes.skey"])); !errors.Is(err, nodefiles.ErrNotHot) {
 		t.Errorf("an unknown kind: %v", err)
 	}
 }

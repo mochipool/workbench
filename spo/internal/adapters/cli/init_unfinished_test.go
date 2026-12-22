@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 )
 
 // A sealed store for `init --policy hardware`: Init makes a standard file,
@@ -53,7 +53,7 @@ func (initStore) RemoveSlot(context.Context, RemoveSlotRequest) (*secret.Buffer,
 	return nil, "", nil
 }
 
-type nilFactors struct{ ports.FactorSource }
+type nilFactors struct{ factorport.FactorSource }
 
 func initRun(t *testing.T, dir string, f *initFake, args ...string) (out string, keyOut string, err error) {
 	t.Helper()

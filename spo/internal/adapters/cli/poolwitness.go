@@ -15,7 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/poolops"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
@@ -42,7 +42,7 @@ type terminalApprover struct {
 	owned  party.OwnedKeys
 	shared ownScripts
 	// inputs is this device's own chain provider, nil when it has none.
-	inputs ports.UtxoResolver
+	inputs chainport.UtxoResolver
 }
 
 // spec: SPO-Xparty-SEC-201, SPO-Xparty-SEC-303, SPO-Xparty-SEC-862

@@ -5,6 +5,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/mochipool/workbench/spo/internal/domain/cose"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 )
 
@@ -198,17 +199,17 @@ func TestIsReserved(t *testing.T) {
 		"spo\x00-":                        false,
 		"spo‑":                            false,
 	} {
-		if got := walletproof.IsReserved([]byte(in)); got != want {
+		if got := cose.IsReserved([]byte(in)); got != want {
 			t.Errorf("IsReserved(%q) = %v, want %v", in, got, want)
 		}
 	}
-	if walletproof.IsReserved(nil) {
+	if cose.IsReserved(nil) {
 		t.Error("nil is reserved")
 	}
 	// The statements this package builds are reserved, whatever the values.
 	for _, b := range []walletproof.Binding{goodBinding(), {Device: fpOf(9), From: 0, Until: 3600}} {
 		p, _ := b.Render()
-		if !walletproof.IsReserved(p) {
+		if !cose.IsReserved(p) {
 			t.Errorf("%q is not reserved", p)
 		}
 	}

@@ -11,7 +11,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 type answering struct {
@@ -60,7 +60,7 @@ func FuzzKoiosAnswers(f *testing.F) {
 		func(ctx context.Context, c *Client) { c.PoolState(ctx, pool) },
 		func(ctx context.Context, c *Client) { c.DRepState(ctx, chain.DRepID{}) },
 		func(ctx context.Context, c *Client) { c.TipTime(ctx) },
-		func(ctx context.Context, c *Client) { c.TxStatus(ctx, ports.TxStatusQuery{}) },
+		func(ctx context.Context, c *Client) { c.TxStatus(ctx, chainport.TxStatusQuery{}) },
 		func(ctx context.Context, c *Client) { c.ResolveUtxos(ctx, []chain.OutRef{ref}) },
 		func(ctx context.Context, c *Client) { c.Epoch(ctx) },
 		func(ctx context.Context, c *Client) { c.Era(ctx) },
@@ -71,7 +71,7 @@ func FuzzKoiosAnswers(f *testing.F) {
 		func(ctx context.Context, c *Client) { c.VotingSummary(ctx, action) },
 		func(ctx context.Context, c *Client) { c.PoolInfo(ctx, pool) },
 		func(ctx context.Context, c *Client) { c.LatestPoolUpdate(ctx, pool) },
-		func(ctx context.Context, c *Client) { c.CalidusKeys(ctx, ports.CalidusFilter{}) },
+		func(ctx context.Context, c *Client) { c.CalidusKeys(ctx, chainport.CalidusFilter{}) },
 		func(ctx context.Context, c *Client) { c.AssetHolders(ctx, [28]byte{}, "00") },
 		func(ctx context.Context, c *Client) { c.AssetInlineDatums(ctx, [28]byte{}, "00") },
 		func(ctx context.Context, c *Client) { c.PollQuestion(ctx, chain.TxID{}) },

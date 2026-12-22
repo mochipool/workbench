@@ -9,15 +9,15 @@ import (
 	"net/url"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 var (
-	_ ports.AssetHolderReader = (*Client)(nil)
-	_ ports.AssetDatumReader  = (*Client)(nil)
+	_ chainport.AssetHolderReader = (*Client)(nil)
+	_ chainport.AssetDatumReader  = (*Client)(nil)
 )
 
-// AssetHolders implements ports.AssetHolderReader: GET /asset_addresses with
+// AssetHolders implements chainport.AssetHolderReader: GET /asset_addresses with
 // the policy id and the asset name in hex (SPO-Caddr-EXT-002,
 // SPO-Caddr-EXT-003). The caller decides what the number of holders means.
 // Koios lists every address that holds the asset, so a handle at one address
@@ -50,10 +50,10 @@ func (c *Client) AssetHolders(ctx context.Context, policy [28]byte, nameHex stri
 	return out, nil
 }
 
-// AssetInlineDatums implements ports.AssetDatumReader: POST /asset_utxos with
+// AssetInlineDatums implements chainport.AssetDatumReader: POST /asset_utxos with
 // `select=inline_datum` for one asset (SPO-Caddr-EXT-006). A UTxO without an
 // inline datum is an entry with empty CBORHex.
-func (c *Client) AssetInlineDatums(ctx context.Context, policy [28]byte, nameHex string) ([]ports.InlineDatum, error) {
+func (c *Client) AssetInlineDatums(ctx context.Context, policy [28]byte, nameHex string) ([]chainport.InlineDatum, error) {
 	if _, err := hex.DecodeString(nameHex); err != nil {
 		return nil, fmt.Errorf("koios asset_utxos: asset name %q is not hex", nameHex)
 	}
@@ -71,10 +71,10 @@ func (c *Client) AssetInlineDatums(ctx context.Context, policy [28]byte, nameHex
 	if len(rows) >= koiosListLimit {
 		return nil, errors.New("koios asset_utxos: the row limit was reached; the list may be truncated")
 	}
-	out := make([]ports.InlineDatum, 0, len(rows))
+	out := make([]chainport.InlineDatum, 0, len(rows))
 	for i, r := range rows {
 		if len(r.Datum) == 0 || string(r.Datum) == "null" {
-			out = append(out, ports.InlineDatum{})
+			out = append(out, chainport.InlineDatum{})
 			continue
 		}
 		var d struct {
@@ -83,7 +83,7 @@ func (c *Client) AssetInlineDatums(ctx context.Context, policy [28]byte, nameHex
 		if err := json.Unmarshal(r.Datum, &d); err != nil {
 			return nil, fmt.Errorf("koios asset_utxos: row %d: inline_datum: %w", i, err)
 		}
-		out = append(out, ports.InlineDatum{CBORHex: d.Bytes})
+		out = append(out, chainport.InlineDatum{CBORHex: d.Bytes})
 	}
 	return out, nil
 }

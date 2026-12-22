@@ -15,6 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
@@ -510,7 +511,7 @@ the cold key signs.`,
 				}
 				f := alertFacts{view: view, aux: aux, scripts: parts.Scripts}
 				if role := pool.RoleOfSlot(tf.SigningName); role != custody.RolePayment && role != custody.RoleStake {
-					if e, err := pool.ParseEnvelope(tf.SigningVKey); err == nil {
+					if e, err := keyfile.ParseEnvelope(tf.SigningVKey); err == nil {
 						if k, err := e.Key32(); err == nil {
 							f.role, f.key = role, txbuild.HashKey(k)
 						}

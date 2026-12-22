@@ -9,7 +9,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/layoutexport"
 	"github.com/mochipool/workbench/spo/internal/domain/layout"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 )
 
 // B1: with a checkpoint key enrolled, --adopt-layout never overrides a head that
@@ -65,7 +65,7 @@ func TestEveryHeadOfTheChainMustBeThisWorkspacesHistory(t *testing.T) {
 	_, n1 := newestHead(t, w.dir)
 	_ = n1
 	d.dir = w.dir
-	d.pins = &memPins{pin: &ports.LayoutPin{Sequence: 1, HeadHash: layout.HeadHash(w.dir.objs[layout.HeadPath(1)])}}
+	d.pins = &memPins{pin: &layoutport.LayoutPin{Sequence: 1, HeadHash: layout.HeadHash(w.dir.objs[layout.HeadPath(1)])}}
 	wantRefusal(t, d, "a diverged workspace, pin, no key", layout.HeadPath(1), "not the same workspace history")
 	// --adopt-layout, no key
 	w, d = setup(false)
@@ -222,7 +222,7 @@ func TestAFirstHeadWithAPreviousHashAndThePinsRefusalsAreNamed(t *testing.T) {
 	// the pin names a sequence that is not there: a rollback, said as such
 	r := newWorld(t, "standard", 3)
 	r.mustRun()
-	r.pins.pin = &ports.LayoutPin{Sequence: 5, HeadHash: bytes.Repeat([]byte{1}, 32)}
+	r.pins.pin = &layoutport.LayoutPin{Sequence: 5, HeadHash: bytes.Repeat([]byte{1}, 32)}
 	if _, err := r.run(); !errors.Is(err, layoutexport.ErrRolledBack) {
 		t.Errorf("%v", err)
 	}
@@ -233,7 +233,7 @@ func TestAFirstHeadWithAPreviousHashAndThePinsRefusalsAreNamed(t *testing.T) {
 	m.mustRun()
 	h1 := layout.HeadHash(m.dir.objs[layout.HeadPath(1)])
 	delete(m.dir.objs, layout.HeadPath(1))
-	m.pins.pin = &ports.LayoutPin{Sequence: 1, HeadHash: h1}
+	m.pins.pin = &layoutport.LayoutPin{Sequence: 1, HeadHash: h1}
 	if _, err := m.run(); !errors.Is(err, layoutexport.ErrRolledBack) {
 		t.Errorf("%v", err)
 	}

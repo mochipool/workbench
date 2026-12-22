@@ -16,7 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/grpcwire"
 	pb "github.com/mochipool/workbench/spo/internal/adapters/grpcwire/coordinatorv1"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/h2raw"
 )
 
@@ -156,7 +156,7 @@ func recvOne(t *testing.T, s *Server) []byte {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	got, err := s.Receive(ctx)
-	if err != nil || got.Via() != ports.ViaNetwork {
+	if err != nil || got.Via() != envelopeport.ViaNetwork {
 		t.Fatalf("Receive = %v, %v", got.Via(), err)
 	}
 	return got.Envelope
@@ -249,7 +249,7 @@ func TestFirstFrame(t *testing.T) {
 		t.Fatalf("reply = %q, %v", got.Envelope, err)
 	}
 	sent.Wait()
-	if err := s.Send(context.Background(), party.Fingerprint{8}, []byte("x")); !errors.Is(err, ports.ErrNoRoute) {
+	if err := s.Send(context.Background(), party.Fingerprint{8}, []byte("x")); !errors.Is(err, envelopeport.ErrNoRoute) {
 		t.Fatalf("Send to nobody = %v", err)
 	}
 	h.remote.Close()
@@ -467,7 +467,7 @@ func TestServerCloseUnblocksReceiveAndConnections(t *testing.T) {
 	go func() { _, err := s.Receive(context.Background()); errc <- err }()
 	time.Sleep(50 * time.Millisecond)
 	s.Close()
-	if err := <-errc; !errors.Is(err, ports.ErrClosed) {
+	if err := <-errc; !errors.Is(err, envelopeport.ErrClosed) {
 		t.Fatalf("Receive = %v", err)
 	}
 	select {
@@ -586,11 +586,11 @@ func TestRevokeClosesLiveConnections(t *testing.T) {
 // spec: SPO-Xparty-PRE-004, SPO-Xparty-INV-024
 func TestTransportsStateTheirKind(t *testing.T) {
 	s := testServer(t, ServerConfig{})
-	if s.Transport().Kind() != ports.ViaNetwork || s.Transport().Sender() == nil {
+	if s.Transport().Kind() != envelopeport.ViaNetwork || s.Transport().Sender() == nil {
 		t.Fatal("the server is not a network transport")
 	}
 	c := &Client{}
-	if c.Transport().Kind() != ports.ViaNetwork {
+	if c.Transport().Kind() != envelopeport.ViaNetwork {
 		t.Fatal("the client is not a network transport")
 	}
 }
@@ -722,7 +722,7 @@ func TestASignerThatDoesNotCollectHoldsNobody(t *testing.T) {
 	go sayHello(h.remote, []byte("hello"))
 	recvOne(t, s)
 	start := time.Now()
-	if err := s.Send(context.Background(), party.Fingerprint{7}, []byte("x")); !errors.Is(err, ports.ErrNoRoute) {
+	if err := s.Send(context.Background(), party.Fingerprint{7}, []byte("x")); !errors.Is(err, envelopeport.ErrNoRoute) {
 		t.Errorf("%v", err)
 	}
 	if took := time.Since(start); took > 3*collectWait {

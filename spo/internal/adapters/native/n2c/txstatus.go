@@ -5,10 +5,10 @@ import (
 	"fmt"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
-var _ ports.TxStatusReader = (*Client)(nil)
+var _ chainport.TxStatusReader = (*Client)(nil)
 
 const (
 	// defaultProbeOutputs is how many output indexes are looked up when the
@@ -18,7 +18,7 @@ const (
 	maxProbeOutputs     = 64
 )
 
-// TxStatus implements ports.TxStatusReader on the node socket
+// TxStatus implements chainport.TxStatusReader on the node socket
 // (SPO-Xconfirm-IF-004). The node protocol has no "where is transaction X"
 // query, so this is built from what it does offer:
 //
@@ -50,7 +50,7 @@ const (
 // the inputs, or when every input is spent too (by this transaction or by
 // another), and no recent block holds it, the reading is Unknown with that reason.
 // A failed query is Unknown (SPO-Xconfirm-INV-001, INV-006).
-func (c *Client) TxStatus(ctx context.Context, q ports.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
+func (c *Client) TxStatus(ctx context.Context, q chainport.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
 	n := q.Outputs
 	if n <= 0 {
 		n = defaultProbeOutputs

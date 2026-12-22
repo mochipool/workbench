@@ -1,7 +1,7 @@
 // Package catalystapi reads the Catalyst API that upstream 09a `query` asks
 // (GET <root>/registration/voter/0x<voting key>?with_delegators=true and
 // GET <root>/registration/delegations/0x<stake key>), with the standard
-// library only. It implements ports.CatalystReader.
+// library only. It implements catalystport.CatalystReader.
 //
 // The service is a third party and its answer is hostile input: one request has
 // a time limit, a redirect is not followed, at most MaxBody bytes are read, an
@@ -28,7 +28,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/endpoint"
 	"github.com/mochipool/workbench/spo/internal/platform/strictjson"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/catalystport"
 )
 
 // Limits.
@@ -58,14 +58,14 @@ type Config struct {
 	Timeout time.Duration
 }
 
-// Client implements ports.CatalystReader.
+// Client implements catalystport.CatalystReader.
 type Client struct {
 	root    string
 	hc      *http.Client
 	timeout time.Duration
 }
 
-var _ ports.CatalystReader = (*Client)(nil)
+var _ catalystport.CatalystReader = (*Client)(nil)
 
 // New validates the configuration.
 func New(cfg Config) (*Client, error) {
@@ -89,7 +89,7 @@ func New(cfg Config) (*Client, error) {
 	return c, nil
 }
 
-// Service implements ports.CatalystReader.
+// Service implements catalystport.CatalystReader.
 func (c *Client) Service() string { return c.root }
 
 // get returns the body of a 200 answer, checked as one JSON value.
@@ -122,24 +122,24 @@ func (c *Client) once(ctx context.Context, path string) (body []byte, again bool
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
-		return nil, false, ports.ErrCatalystNoData
+		return nil, false, catalystport.ErrCatalystNoData
 	case resp.StatusCode != http.StatusOK:
-		return nil, false, fmt.Errorf("%w: HTTP %d (a redirect is not followed)", ports.ErrCatalystAnswer, resp.StatusCode)
+		return nil, false, fmt.Errorf("%w: HTTP %d (a redirect is not followed)", catalystport.ErrCatalystAnswer, resp.StatusCode)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, MaxBody+1))
 	if err != nil {
 		return nil, true, err
 	}
 	if len(b) > MaxBody {
-		return nil, false, fmt.Errorf("%w: larger than %d bytes", ports.ErrCatalystAnswer, MaxBody)
+		return nil, false, fmt.Errorf("%w: larger than %d bytes", catalystport.ErrCatalystAnswer, MaxBody)
 	}
 	if err := strictjson.Check(b); err != nil {
-		return nil, false, fmt.Errorf("%w: not one JSON value with each key once", ports.ErrCatalystAnswer)
+		return nil, false, fmt.Errorf("%w: not one JSON value with each key once", catalystport.ErrCatalystAnswer)
 	}
 	return b, false, nil
 }
 
-func bad(what string) error { return fmt.Errorf("%w: %s", ports.ErrCatalystAnswer, what) }
+func bad(what string) error { return fmt.Errorf("%w: %s", catalystport.ErrCatalystAnswer, what) }
 
 type snapshot struct {
 	AsAt        *string `json:"as_at"`
@@ -147,7 +147,7 @@ type snapshot struct {
 	Final       *bool   `json:"final"`
 }
 
-func (s snapshot) read() (out ports.CatalystSnapshot, err error) {
+func (s snapshot) read() (out catalystport.CatalystSnapshot, err error) {
 	if s.LastUpdated == nil || s.Final == nil {
 		return out, bad("no last_updated or final")
 	}
@@ -205,10 +205,10 @@ func text(p *string) (string, error) {
 	return *p, nil
 }
 
-// CatalystVoter implements ports.CatalystReader.
+// CatalystVoter implements catalystport.CatalystReader.
 //
 // spec: SPO-09a-EXT-006, SPO-Xcatalyst-SEC-564, SPO-Xcatalyst-SEC-565
-func (c *Client) CatalystVoter(ctx context.Context, votingKey [32]byte) (out ports.CatalystVoter, err error) {
+func (c *Client) CatalystVoter(ctx context.Context, votingKey [32]byte) (out catalystport.CatalystVoter, err error) {
 	b, err := c.get(ctx, "/registration/voter/0x"+hex.EncodeToString(votingKey[:])+"?with_delegators=true")
 	if err != nil {
 		return out, err
@@ -221,7 +221,7 @@ func (c *Client) CatalystVoter(ctx context.Context, votingKey [32]byte) (out por
 		return out, err
 	}
 	if len(top.VoterInfo) == 0 || string(top.VoterInfo) == "null" {
-		return out, ports.ErrCatalystNoData
+		return out, catalystport.ErrCatalystNoData
 	}
 	var info struct {
 		VotingPower *uint64   `json:"voting_power"`
@@ -239,22 +239,22 @@ func (c *Client) CatalystVoter(ctx context.Context, votingKey [32]byte) (out por
 	}
 	out.VotingPower = *info.VotingPower
 	if out.Group, err = text(info.Group); err != nil {
-		return ports.CatalystVoter{}, err
+		return catalystport.CatalystVoter{}, err
 	}
 	for _, s := range *info.Delegators {
 		k, err := key(s)
 		if err != nil {
-			return ports.CatalystVoter{}, err
+			return catalystport.CatalystVoter{}, err
 		}
 		out.Delegators = append(out.Delegators, k)
 	}
 	return out, nil
 }
 
-// CatalystStake implements ports.CatalystReader.
+// CatalystStake implements catalystport.CatalystReader.
 //
 // spec: SPO-09a-OUT-008, SPO-Xcatalyst-SEC-564, SPO-Xcatalyst-SEC-565
-func (c *Client) CatalystStake(ctx context.Context, stakeKey [32]byte) (out ports.CatalystStake, err error) {
+func (c *Client) CatalystStake(ctx context.Context, stakeKey [32]byte) (out catalystport.CatalystStake, err error) {
 	b, err := c.get(ctx, "/registration/delegations/0x"+hex.EncodeToString(stakeKey[:]))
 	if err != nil {
 		return out, err
@@ -269,7 +269,7 @@ func (c *Client) CatalystStake(ctx context.Context, stakeKey [32]byte) (out port
 		return out, err
 	}
 	if top.RewardAddress == nil || *top.RewardAddress == "" {
-		return out, ports.ErrCatalystNoData
+		return out, catalystport.ErrCatalystNoData
 	}
 	if top.RawPower == nil {
 		return out, bad("no raw_power")
@@ -278,14 +278,14 @@ func (c *Client) CatalystStake(ctx context.Context, stakeKey [32]byte) (out port
 		return out, err
 	}
 	if out.RewardAddress, err = text(top.RewardAddress); err != nil {
-		return ports.CatalystStake{}, err
+		return catalystport.CatalystStake{}, err
 	}
 	out.RawPower = *top.RawPower
 	if top.Delegations == nil {
 		return out, nil
 	}
 	if len(*top.Delegations) > MaxDelegations {
-		return ports.CatalystStake{}, bad("too many delegations")
+		return catalystport.CatalystStake{}, bad("too many delegations")
 	}
 	for _, raw := range *top.Delegations {
 		var d struct {
@@ -295,17 +295,17 @@ func (c *Client) CatalystStake(ctx context.Context, stakeKey [32]byte) (out port
 			Group     *string `json:"group"`
 		}
 		if err := object(raw, &d, "voting_key", "weight", "value", "group"); err != nil {
-			return ports.CatalystStake{}, err
+			return catalystport.CatalystStake{}, err
 		}
 		if d.VotingKey == nil || d.Weight == nil {
-			return ports.CatalystStake{}, bad("a delegation has no voting_key or weight")
+			return catalystport.CatalystStake{}, bad("a delegation has no voting_key or weight")
 		}
-		x := ports.CatalystDelegation{Weight: *d.Weight}
+		x := catalystport.CatalystDelegation{Weight: *d.Weight}
 		if x.VotingKey, err = key(*d.VotingKey); err != nil {
-			return ports.CatalystStake{}, err
+			return catalystport.CatalystStake{}, err
 		}
 		if x.Group, err = text(d.Group); err != nil {
-			return ports.CatalystStake{}, err
+			return catalystport.CatalystStake{}, err
 		}
 		if d.Value != nil {
 			x.Value, x.HasValue = *d.Value, true

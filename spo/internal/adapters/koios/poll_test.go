@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 const pollTxID = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
@@ -43,11 +43,11 @@ func TestPollQuestionRefusals(t *testing.T) {
 		body string
 		want error
 	}{
-		"no entry":       {`[]`, ports.ErrPollNotUnique},
-		"two entries":    {`[{"metadata":null},{"metadata":null}]`, ports.ErrPollNotUnique},
-		"null metadata":  {`[{"tx_hash":"x","metadata":null}]`, ports.ErrPollNoLabel},
-		"other label":    {`[{"metadata":{"674":{"msg":["hi"]}}}]`, ports.ErrPollNoLabel},
-		"null label 94":  {`[{"metadata":{"94":null}}]`, ports.ErrPollNoLabel},
+		"no entry":       {`[]`, chainport.ErrPollNotUnique},
+		"two entries":    {`[{"metadata":null},{"metadata":null}]`, chainport.ErrPollNotUnique},
+		"null metadata":  {`[{"tx_hash":"x","metadata":null}]`, chainport.ErrPollNoLabel},
+		"other label":    {`[{"metadata":{"674":{"msg":["hi"]}}}]`, chainport.ErrPollNoLabel},
+		"null label 94":  {`[{"metadata":{"94":null}}]`, chainport.ErrPollNoLabel},
 		"not a question": {`[{"metadata":{"94":{"0":"text","1":5}}}]`, nil},
 		"not an array":   {`{}`, nil},
 	} {

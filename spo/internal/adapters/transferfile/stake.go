@@ -11,7 +11,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 )
 
-// RewardAccount implements ports.RewardAccountReader from
+// RewardAccount implements chainport.RewardAccountReader from
 // address."<stake bech32>".rewardsJSON, the output of `query
 // stake-address-info` that `01_workOffline add` stores for a stake address
 // (SPO-Ptransfer-OUT-006, SPO-Ptransfer-MODE-001).
@@ -179,7 +179,7 @@ func (f *File) RewardAccount(_ context.Context, addr chain.StakeAddress) (chain.
 	return chain.Value(acc), nil
 }
 
-// DRepState implements ports.DRepStateReader from
+// DRepState implements chainport.DRepStateReader from
 // drep."<DRep id>".drepStateJSON, which `01_workOffline add-drep` stores
 // (SPO-Ptransfer-OUT-007): `[]` for a DRep that is not registered and
 // `[credential, {deposit, ...}]` for one that is. A DRep that has no entry is

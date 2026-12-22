@@ -13,6 +13,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // nastyText is a string a chain, a provider or a file could choose: an escape
@@ -72,13 +75,13 @@ func TestHostileTextNeverReachesTheTerminalRaw(t *testing.T) {
 		"offline execute summary": func(w *bytes.Buffer) {
 			e := transfer.QueuedEntry{Type: nastyText, Era: nastyText, Date: nastyText, FromName: nastyText, FromAddr: nastyText, ToName: nastyText, ToAddr: nastyText,
 				StakeName: nastyText, StakingAddr: nastyText, DelegName: nastyText, DRepName: nastyText, PoolTicker: nastyText, PoolMetaURL: nastyText, PoolMetaHash: nastyText}
-			printExecuteSummary(w, ports.ExecuteSummary{Entry: e, Source: chain.Source(nastyText), Warnings: []string{nastyText}, Checked: []string{nastyText}, Unchecked: []string{nastyText}})
+			printExecuteSummary(w, transferport.ExecuteSummary{Entry: e, Source: chain.Source(nastyText), Warnings: []string{nastyText}, Checked: []string{nastyText}, Unchecked: []string{nastyText}})
 		},
 		"offline add": func(w *bytes.Buffer) {
 			printAdd(w, airgap.AddResult{Name: nastyText, Address: nastyText, Kind: "payment", Source: chain.Source(nastyText), ParamSource: chain.Source(nastyText), Date: nastyText}, "t.json")
 		},
 		"tx summaries": func(w *bytes.Buffer) {
-			s := ports.TxSummary{Account: nastyText, StakeAddr: chain.StakeAddress(nastyText), Source: nastyText, SourceAddr: chain.Address(nastyText), Destination: nastyText, DestAddr: chain.Address(nastyText),
+			s := txport.TxSummary{Account: nastyText, StakeAddr: chain.StakeAddress(nastyText), Source: nastyText, SourceAddr: chain.Address(nastyText), Destination: nastyText, DestAddr: chain.Address(nastyText),
 				Amount: nastyText, Message: []string{nastyText}, Unchecked: []string{nastyText}, Sources: []chain.Source{chain.Source(nastyText)}}
 			printStakeSummary(w, s)
 			printTxSummary(w, s)
@@ -120,8 +123,8 @@ func TestHostileTokenNameIsHexOnly(t *testing.T) {
 type hostileCalidus struct{}
 
 func (hostileCalidus) Source() chain.Source { return "fake registrations" }
-func (hostileCalidus) CalidusKeys(context.Context, ports.CalidusFilter) ([]ports.CalidusEntry, error) {
-	return []ports.CalidusEntry{{PoolBech: nastyText, IDBech: nastyText, PubKeyHex: nastyText, TxHash: nastyText}}, nil
+func (hostileCalidus) CalidusKeys(context.Context, chainport.CalidusFilter) ([]chainport.CalidusEntry, error) {
+	return []chainport.CalidusEntry{{PoolBech: nastyText, IDBech: nastyText, PubKeyHex: nastyText, TxHash: nastyText}}, nil
 }
 
 // The two read commands whose output is a provider's answer, run end to end:

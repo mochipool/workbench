@@ -5,15 +5,15 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
-	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 )
 
-func kh(b byte) (h txbuild.KeyHash) { h[0] = b; return h }
+func kh(b byte) (h chain.KeyHash) { h[0] = b; return h }
 
-func req(role custody.Role, h txbuild.KeyHash) custody.RequiredKey {
+func req(role custody.Role, h chain.KeyHash) custody.RequiredKey {
 	return custody.RequiredKey{Role: role, Hash: h}
 }
 
@@ -22,7 +22,7 @@ func req(role custody.Role, h txbuild.KeyHash) custody.RequiredKey {
 // spec: SPO-Xparty-SEC-841, SPO-Xparty-SEC-842
 func TestTheSignersAreThoseOfTheBody(t *testing.T) {
 	cold, stake, pay, other := kh(1), kh(2), kh(3), kh(4)
-	slot := func(role custody.Role, h txbuild.KeyHash) Slot {
+	slot := func(role custody.Role, h chain.KeyHash) Slot {
 		return Slot{Name: string(role), Role: role, KeyHash: h}
 	}
 	keys := []custody.RequiredKey{req(custody.RolePoolCold, cold), req(custody.RoleStake, stake)}
@@ -216,7 +216,7 @@ func TestBindGivesAnUpstreamSlotItsKey(t *testing.T) {
 	if err != nil || got.Version != 1 || !got.Slots[0].NeverOverNetwork(false) || got.Slots[0].KeyHash != kh(1) || !got.Slots[0].Assigned() {
 		t.Fatalf("%+v %v", got, err)
 	}
-	if c.Slots[0].KeyHash != (txbuild.KeyHash{}) {
+	if c.Slots[0].KeyHash != (chain.KeyHash{}) {
 		t.Error("the value it was called on changed")
 	}
 	if _, err := got.Bind("mypool.node", Key{KeyHash: kh(2)}); !errors.Is(err, ErrMalformed) {

@@ -16,7 +16,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/stsweb"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
 
 // KMSOptions are the client side of an AWS KMS backend: the credential source
@@ -50,7 +50,7 @@ type KMSOptions struct {
 
 // KMS is an AWS KMS symmetric key used as a key-wrap backend.
 type KMS struct {
-	ref       ports.BackendRef
+	ref       wrapport.BackendRef
 	c         *conn
 	host      string
 	region    string
@@ -91,7 +91,7 @@ var (
 func parseARN(arn string) (partition, region string, err error) {
 	m := kmsARN.FindStringSubmatch(arn)
 	if m == nil {
-		return "", "", fmt.Errorf("%w: the KMS key must be a key ARN (arn:aws:kms:<region>:<account>:key/<id>); an alias or a bare key id is not accepted", ports.ErrBackendConfig)
+		return "", "", fmt.Errorf("%w: the KMS key must be a key ARN (arn:aws:kms:<region>:<account>:key/<id>); an alias or a bare key id is not accepted", wrapport.ErrBackendConfig)
 	}
 	return m[1], m[2], nil
 }
@@ -111,9 +111,9 @@ func DefaultKMSEndpoint(arn string) (string, error) {
 
 // NewKMS checks the reference and the options. It makes no call: the
 // credentials are obtained at the first Wrap or Unwrap.
-func NewKMS(ref ports.BackendRef, o KMSOptions) (*KMS, error) {
-	if ref.Kind != ports.BackendAWSKMS {
-		return nil, fmt.Errorf("%w: not an AWS KMS reference", ports.ErrBackendConfig)
+func NewKMS(ref wrapport.BackendRef, o KMSOptions) (*KMS, error) {
+	if ref.Kind != wrapport.BackendAWSKMS {
+		return nil, fmt.Errorf("%w: not an AWS KMS reference", wrapport.ErrBackendConfig)
 	}
 	if err := ref.Validate(); err != nil {
 		return nil, err
@@ -129,10 +129,10 @@ func NewKMS(ref ports.BackendRef, o KMSOptions) (*KMS, error) {
 		o.Now = time.Now
 	}
 	if o.PrivateCAFile != "" && o.PrivateEndpoint == "" {
-		return nil, fmt.Errorf("%w: private_ca_file is the CA of private_endpoint, and no private_endpoint is set", ports.ErrBackendConfig)
+		return nil, fmt.Errorf("%w: private_ca_file is the CA of private_endpoint, and no private_endpoint is set", wrapport.ErrBackendConfig)
 	}
 	if o.PrivateSTSCAFile != "" && o.PrivateSTSEndpoint == "" {
-		return nil, fmt.Errorf("%w: private_sts_ca_file is the CA of private_sts_endpoint, and no private_sts_endpoint is set", ports.ErrBackendConfig)
+		return nil, fmt.Errorf("%w: private_sts_ca_file is the CA of private_sts_endpoint, and no private_sts_endpoint is set", wrapport.ErrBackendConfig)
 	}
 	var c *conn
 	public := endpointFor(part, "kms", region)
@@ -142,7 +142,7 @@ func NewKMS(ref ports.BackendRef, o KMSOptions) (*KMS, error) {
 	case o.PrivateEndpoint != "" && ref.Address == o.PrivateEndpoint:
 		c, err = newConn(ref.Address, o.PrivateCAFile, o.Timeout, o.AllowLoopbackHTTP)
 	default:
-		return nil, fmt.Errorf("%w: the KMS address %s is neither the public endpoint of the key's region (%s) nor the private_endpoint of spo.toml", ports.ErrBackendConfig, ref.Address, public)
+		return nil, fmt.Errorf("%w: the KMS address %s is neither the public endpoint of the key's region (%s) nor the private_endpoint of spo.toml", wrapport.ErrBackendConfig, ref.Address, public)
 	}
 	if err != nil {
 		return nil, err
@@ -157,8 +157,8 @@ func NewKMS(ref ports.BackendRef, o KMSOptions) (*KMS, error) {
 	return k, nil
 }
 
-// Ref implements ports.KeyWrapBackend.
-func (k *KMS) Ref() ports.BackendRef { return k.ref }
+// Ref implements wrapport.KeyWrapBackend.
+func (k *KMS) Ref() wrapport.BackendRef { return k.ref }
 
 // Close destroys the credentials this client holds.
 func (k *KMS) Close() {
@@ -189,7 +189,7 @@ func (k *KMS) credentials(ctx context.Context) (*awsCreds, error) {
 	}
 	if file != "" || role != "" {
 		if file == "" || role == "" {
-			return nil, fmt.Errorf("%w: a web identity needs both a token file and a role ARN", ports.ErrBackendCredential)
+			return nil, fmt.Errorf("%w: a web identity needs both a token file and a role ARN", wrapport.ErrBackendCredential)
 		}
 		c, err := k.assumeRole(ctx, file, role)
 		if err != nil {
@@ -200,14 +200,14 @@ func (k *KMS) credentials(ctx context.Context) (*awsCreds, error) {
 	}
 	id, sk, st := k.o.Getenv("AWS_ACCESS_KEY_ID"), k.o.Getenv("AWS_SECRET_ACCESS_KEY"), k.o.Getenv("AWS_SESSION_TOKEN")
 	if id == "" && sk == "" {
-		return nil, fmt.Errorf("%w: no AWS credentials in this process; %s", ports.ErrBackendCredential, staticKeyRemedy)
+		return nil, fmt.Errorf("%w: no AWS credentials in this process; %s", wrapport.ErrBackendCredential, staticKeyRemedy)
 	}
 	if st == "" || !strings.HasPrefix(id, "ASIA") {
 		// an allow-list: only a temporary key id (ASIA) comes with a session
-		return nil, fmt.Errorf("%w: %s", ports.ErrBackendCredential, staticKeyRemedy)
+		return nil, fmt.Errorf("%w: %s", wrapport.ErrBackendCredential, staticKeyRemedy)
 	}
 	if !awsKeyID.MatchString(id) || !printableToken([]byte(sk), 256) || !printableToken([]byte(st), 8192) {
-		return nil, fmt.Errorf("%w: the AWS credentials in the environment are malformed", ports.ErrBackendCredential)
+		return nil, fmt.Errorf("%w: the AWS credentials in the environment are malformed", wrapport.ErrBackendCredential)
 	}
 	c := &awsCreds{keyID: id}
 	var err error
@@ -226,7 +226,7 @@ func (k *KMS) credentials(ctx context.Context) (*awsCreds, error) {
 // identity token is the credential).
 func (k *KMS) assumeRole(ctx context.Context, file, role string) (*awsCreds, error) {
 	if !stsweb.ValidRoleARN(role) {
-		return nil, fmt.Errorf("%w: the role is not an IAM role ARN", ports.ErrBackendCredential)
+		return nil, fmt.Errorf("%w: the role is not an IAM role ARN", wrapport.ErrBackendCredential)
 	}
 	name := k.o.RoleSessionName
 	if name == "" {
@@ -236,7 +236,7 @@ func (k *KMS) assumeRole(ctx context.Context, file, role string) (*awsCreds, err
 		name = "spo-unlock"
 	}
 	if !stsweb.ValidSessionName(name) {
-		return nil, fmt.Errorf("%w: the role session name is 2 to 64 of [A-Za-z0-9_=,.@-]", ports.ErrBackendCredential)
+		return nil, fmt.Errorf("%w: the role session name is 2 to 64 of [A-Za-z0-9_=,.@-]", wrapport.ErrBackendCredential)
 	}
 	sts, err := newConn(k.sts, k.stsCA, k.o.Timeout, k.stsHTTP)
 	if err != nil {
@@ -244,12 +244,12 @@ func (k *KMS) assumeRole(ctx context.Context, file, role string) (*awsCreds, err
 	}
 	raw, err := readToken(file)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the web identity token file %s %v", ports.ErrBackendCredential, file, err)
+		return nil, fmt.Errorf("%w: the web identity token file %s %v", wrapport.ErrBackendCredential, file, err)
 	}
 	defer wipe(raw)
 	jwt := trimLine(raw)
 	if !printableToken(jwt, maxSecretFile) {
-		return nil, fmt.Errorf("%w: the web identity token file %s does not hold a token", ports.ErrBackendCredential, file)
+		return nil, fmt.Errorf("%w: the web identity token file %s does not hold a token", wrapport.ErrBackendCredential, file)
 	}
 	// one buffer of its final size, the token escaped by hand (platform/stsweb),
 	// so no copy of it is left in a grown or discarded buffer
@@ -263,9 +263,9 @@ func (k *KMS) assumeRole(ctx context.Context, file, role string) (*awsCreds, err
 	switch {
 	case status == http.StatusOK:
 	case status >= 500 || status == http.StatusTooManyRequests:
-		return nil, fmt.Errorf("%w: STS answered status %d", ports.ErrBackendUnavailable, status)
+		return nil, fmt.Errorf("%w: STS answered status %d", wrapport.ErrBackendUnavailable, status)
 	default:
-		return nil, fmt.Errorf("%w: STS refused the web identity (status %d)", ports.ErrBackendCredential, status)
+		return nil, fmt.Errorf("%w: STS refused the web identity (status %d)", wrapport.ErrBackendCredential, status)
 	}
 	return parseSTS(resp, k.o.Now())
 }
@@ -281,9 +281,9 @@ func parseSTS(body []byte, now time.Time) (*awsCreds, error) {
 	a, err := stsweb.Parse(body, now)
 	switch {
 	case errors.Is(err, stsweb.ErrNotXML):
-		return nil, fmt.Errorf("%w: %v", ports.ErrBackendResponse, err)
+		return nil, fmt.Errorf("%w: %v", wrapport.ErrBackendResponse, err)
 	case err != nil:
-		return nil, fmt.Errorf("%w: %v", ports.ErrBackendCredential, err)
+		return nil, fmt.Errorf("%w: %v", wrapport.ErrBackendCredential, err)
 	}
 	ska, skz, sta, stz := a.Secret[0], a.Secret[1], a.Token[0], a.Token[1]
 	out := &awsCreds{keyID: a.KeyID, expires: a.Expires}
@@ -309,7 +309,7 @@ func (k *KMS) do(ctx context.Context, target string, body []byte) (int, []byte, 
 	auth, date, err := sign(sigInput{Method: http.MethodPost, Host: k.host, Path: "/", Headers: hdr, Payload: body,
 		Region: k.region, Service: "kms", Time: k.o.Now(), KeyID: c.keyID, Secret: c.secret, Token: tok})
 	if err != nil {
-		return 0, nil, fmt.Errorf("%w: the request could not be signed", ports.ErrBackendCredential)
+		return 0, nil, fmt.Errorf("%w: the request could not be signed", wrapport.ErrBackendCredential)
 	}
 	h := http.Header{
 		"Content-Type":         {hdr["content-type"]},
@@ -322,7 +322,7 @@ func (k *KMS) do(ctx context.Context, target string, body []byte) (int, []byte, 
 }
 
 // contextJSON is the encryption context as JSON, keys sorted.
-func contextJSON(wc ports.WrapContext) ([]byte, error) {
+func contextJSON(wc wrapport.WrapContext) ([]byte, error) {
 	m, err := wc.KMSContext()
 	if err != nil {
 		return nil, err
@@ -344,11 +344,11 @@ func contextJSON(wc ports.WrapContext) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// Wrap implements ports.KeyWrapBackend: TrentService.Encrypt with the
+// Wrap implements wrapport.KeyWrapBackend: TrentService.Encrypt with the
 // encryption context of decision 5.
-func (k *KMS) Wrap(ctx context.Context, b *secret.Buffer, wc ports.WrapContext) ([]byte, error) {
-	if b == nil || b.Len() != ports.BackendSecretSize {
-		return nil, fmt.Errorf("%w: the factor secret must be %d bytes", ports.ErrBackendConfig, ports.BackendSecretSize)
+func (k *KMS) Wrap(ctx context.Context, b *secret.Buffer, wc wrapport.WrapContext) ([]byte, error) {
+	if b == nil || b.Len() != wrapport.BackendSecretSize {
+		return nil, fmt.Errorf("%w: the factor secret must be %d bytes", wrapport.ErrBackendConfig, wrapport.BackendSecretSize)
 	}
 	ec, err := contextJSON(wc)
 	if err != nil {
@@ -381,15 +381,15 @@ func (k *KMS) Wrap(ctx context.Context, b *secret.Buffer, wc ports.WrapContext) 
 	return parseKMSEncrypt(resp, k.ref.Key)
 }
 
-// Unwrap implements ports.KeyWrapBackend: TrentService.Decrypt with the key
+// Unwrap implements wrapport.KeyWrapBackend: TrentService.Decrypt with the key
 // ARN and the same encryption context; the answer must name the same key.
-func (k *KMS) Unwrap(ctx context.Context, blob []byte, wc ports.WrapContext) (*secret.Buffer, error) {
+func (k *KMS) Unwrap(ctx context.Context, blob []byte, wc wrapport.WrapContext) (*secret.Buffer, error) {
 	ec, err := contextJSON(wc)
 	if err != nil {
 		return nil, err
 	}
-	if len(blob) == 0 || len(blob) > ports.MaxWrappedBlob {
-		return nil, fmt.Errorf("%w: the stored blob is empty or over %d bytes", ports.ErrBackendRefused, ports.MaxWrappedBlob)
+	if len(blob) == 0 || len(blob) > wrapport.MaxWrappedBlob {
+		return nil, fmt.Errorf("%w: the stored blob is empty or over %d bytes", wrapport.ErrBackendRefused, wrapport.MaxWrappedBlob)
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -423,30 +423,30 @@ func kmsStatusErr(status int, body []byte) error {
 	}
 	switch name {
 	case "InvalidCiphertextException", "IncorrectKeyException":
-		return fmt.Errorf("%w: KMS refused to decrypt (%s)", ports.ErrBackendRefused, name)
+		return fmt.Errorf("%w: KMS refused to decrypt (%s)", wrapport.ErrBackendRefused, name)
 	case "AccessDeniedException":
 		// also the answer of a key policy whose condition on the encryption context
 		// is not met
-		return fmt.Errorf("%w: KMS accepted the credentials and does not allow the call (%s): the role's or the key's policy grants no kms:Encrypt or kms:Decrypt on this key with this encryption context", ports.ErrBackendCredential, name)
+		return fmt.Errorf("%w: KMS accepted the credentials and does not allow the call (%s): the role's or the key's policy grants no kms:Encrypt or kms:Decrypt on this key with this encryption context", wrapport.ErrBackendCredential, name)
 	case "InvalidSignatureException", "SignatureDoesNotMatch":
 		// AWS says a request signed more than five minutes off its own time with
 		// the same name
-		return fmt.Errorf("%w: KMS refused the signature (%s): the secret key is not this key id's, or this computer's clock is more than five minutes off", ports.ErrBackendCredential, name)
+		return fmt.Errorf("%w: KMS refused the signature (%s): the secret key is not this key id's, or this computer's clock is more than five minutes off", wrapport.ErrBackendCredential, name)
 	case "UnrecognizedClientException", "ExpiredTokenException", "IncompleteSignature", "MissingAuthenticationToken", "InvalidClientTokenId":
-		return fmt.Errorf("%w: KMS refused the credentials (%s)", ports.ErrBackendCredential, name)
+		return fmt.Errorf("%w: KMS refused the credentials (%s)", wrapport.ErrBackendCredential, name)
 	case "NotFoundException", "DisabledException", "KMSInvalidStateException", "InvalidKeyUsageException", "InvalidGrantTokenException", "ValidationException", "UnsupportedOperationException":
-		return fmt.Errorf("%w: KMS cannot use this key for the call (%s)", ports.ErrBackendConfig, name)
+		return fmt.Errorf("%w: KMS cannot use this key for the call (%s)", wrapport.ErrBackendConfig, name)
 	case "ThrottlingException", "LimitExceededException", "DependencyTimeoutException", "KMSInternalException", "KeyUnavailableException", "ServiceUnavailableException":
-		return fmt.Errorf("%w: KMS is not available (%s)", ports.ErrBackendUnavailable, name)
+		return fmt.Errorf("%w: KMS is not available (%s)", wrapport.ErrBackendUnavailable, name)
 	}
 	switch {
 	case status >= 500:
-		return fmt.Errorf("%w: KMS answered status %d", ports.ErrBackendUnavailable, status)
+		return fmt.Errorf("%w: KMS answered status %d", wrapport.ErrBackendUnavailable, status)
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		// refused before KMS read the call (a proxy or an endpoint policy)
-		return fmt.Errorf("%w: the KMS endpoint refused the request (status %d)", ports.ErrBackendCredential, status)
+		return fmt.Errorf("%w: the KMS endpoint refused the request (status %d)", wrapport.ErrBackendCredential, status)
 	}
-	return fmt.Errorf("%w: KMS answered status %d", ports.ErrBackendResponse, status)
+	return fmt.Errorf("%w: KMS answered status %d", wrapport.ErrBackendResponse, status)
 }
 
 // parseKMSEncrypt reads CiphertextBlob; KeyId must be the configured ARN and
@@ -457,13 +457,13 @@ func parseKMSEncrypt(body []byte, wantKey string) ([]byte, error) {
 		return nil, err
 	}
 	c, ok := f["CiphertextBlob"].plainString(body)
-	if !ok || len(c) > base64.StdEncoding.EncodedLen(ports.MaxWrappedBlob) {
-		return nil, fmt.Errorf("%w: the answer has no ciphertext of at most %d bytes", ports.ErrBackendResponse, ports.MaxWrappedBlob)
+	if !ok || len(c) > base64.StdEncoding.EncodedLen(wrapport.MaxWrappedBlob) {
+		return nil, fmt.Errorf("%w: the answer has no ciphertext of at most %d bytes", wrapport.ErrBackendResponse, wrapport.MaxWrappedBlob)
 	}
 	blob := make([]byte, base64.StdEncoding.DecodedLen(len(c)))
 	n, err := base64.StdEncoding.Strict().Decode(blob, c)
-	if err != nil || n == 0 || n > ports.MaxWrappedBlob {
-		return nil, fmt.Errorf("%w: the answer has no ciphertext of at most %d bytes", ports.ErrBackendResponse, ports.MaxWrappedBlob)
+	if err != nil || n == 0 || n > wrapport.MaxWrappedBlob {
+		return nil, fmt.Errorf("%w: the answer has no ciphertext of at most %d bytes", wrapport.ErrBackendResponse, wrapport.MaxWrappedBlob)
 	}
 	return blob[:n], nil
 }
@@ -476,7 +476,7 @@ func parseKMSDecrypt(body []byte, wantKey string) (*secret.Buffer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return secretFromJSON(body, f["Plaintext"], ports.BackendSecretSize)
+	return secretFromJSON(body, f["Plaintext"], wrapport.BackendSecretSize)
 }
 
 // kmsAnswer scans an Encrypt or Decrypt answer: KeyId must be the configured
@@ -488,10 +488,10 @@ func kmsAnswer(body []byte, wantKey, call, field string) (map[string]jsonValue, 
 		return nil, err
 	}
 	if k, ok := f["KeyId"].plainString(body); !ok || string(k) != wantKey {
-		return nil, fmt.Errorf("%w: the answer names another key than the configured key ARN", ports.ErrBackendResponse)
+		return nil, fmt.Errorf("%w: the answer names another key than the configured key ARN", wrapport.ErrBackendResponse)
 	}
 	if a, ok := f["EncryptionAlgorithm"].plainString(body); !ok || string(a) != "SYMMETRIC_DEFAULT" {
-		return nil, fmt.Errorf("%w: the key did not %s with SYMMETRIC_DEFAULT", ports.ErrBackendResponse, call)
+		return nil, fmt.Errorf("%w: the key did not %s with SYMMETRIC_DEFAULT", wrapport.ErrBackendResponse, call)
 	}
 	return f, nil
 }

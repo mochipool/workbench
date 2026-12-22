@@ -14,6 +14,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/txconfirm"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // submitRecorder wraps the Env's submitter for the whole command. It records
@@ -23,8 +25,8 @@ import (
 // Submit returns), and it adds the way to check the transaction to an error
 // that leaves the outcome unknown (SPO-Xconfirm-PRE-005).
 type submitRecorder struct {
-	inner ports.TxSubmitter
-	ids   ports.TxIDCalculator
+	inner chainport.TxSubmitter
+	ids   txport.TxIDCalculator
 
 	// onConfirmed run, in order, for a transaction whose wait ended confirmed;
 	// onUnsettled for one whose wait ended any other way. They apply or keep
@@ -53,10 +55,10 @@ func recordSubmits(env *Env) *submitRecorder {
 	return r
 }
 
-// Source implements ports.ChainSource.
+// Source implements chainport.ChainSource.
 func (r *submitRecorder) Source() chain.Source { return r.inner.Source() }
 
-// Submit implements ports.TxSubmitter.
+// Submit implements chainport.TxSubmitter.
 func (r *submitRecorder) Submit(ctx context.Context, tx []byte) (chain.TxID, error) {
 	id, err := r.inner.Submit(ctx, tx)
 	switch {
@@ -298,7 +300,7 @@ func leastDepth(answers []chain.ProviderAnswer) (least uint64, all bool) {
 // they arrive (watching: a wait that polls), so a single look states none.
 //
 // spec: SPO-Xconfirm-PRE-101
-func checkDepth(flag string, depth uint64, watching bool, watchers []ports.TxWatcher) error {
+func checkDepth(flag string, depth uint64, watching bool, watchers []chainport.TxWatcher) error {
 	if depth <= 1 {
 		return nil
 	}
@@ -329,7 +331,7 @@ func checkDepth(flag string, depth uint64, watching bool, watchers []ports.TxWat
 // makes the count unreachable.
 //
 // spec: SPO-Xconfirm-PRE-740
-func startFollowing(ctx context.Context, flag string, depth uint64, watchers []ports.TxWatcher) error {
+func startFollowing(ctx context.Context, flag string, depth uint64, watchers []chainport.TxWatcher) error {
 	for _, w := range watchers {
 		if w.Follow == nil {
 			continue
@@ -425,7 +427,7 @@ others gave no answer; 13 the providers disagree; 1 any other failure.`,
 				if err := checkDepth("--confirmations", depth, false, env.TxWatchers); err != nil {
 					return err
 				}
-				answers, err := txconfirm.Status(ctx, env.TxWatchers, ports.TxStatusQuery{ID: id})
+				answers, err := txconfirm.Status(ctx, env.TxWatchers, chainport.TxStatusQuery{ID: id})
 				if err != nil {
 					return err
 				}

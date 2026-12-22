@@ -6,6 +6,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/chainguard"
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // freshenSources wraps each web provider that answers or corroborates a read
@@ -15,7 +16,7 @@ import (
 // --allow-unverified where that exists). A node has the sync gate instead.
 func freshenSources(env *cli.Env, clock ports.Clock) {
 	fresh := func(v any) *chainguard.Freshness {
-		t, ok := v.(ports.TipTimeReader)
+		t, ok := v.(chainport.TipTimeReader)
 		if !ok {
 			return nil
 		}

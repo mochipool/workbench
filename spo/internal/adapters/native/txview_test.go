@@ -90,7 +90,7 @@ func TestViewStakeCertificatesAndWithdrawal(t *testing.T) {
 		certs = append(certs, c)
 	}
 	spec.Certificates = certs
-	rew, err := Ledger{}.BuildStakeAddress(0, txbuild.KeyHash(stk))
+	rew, err := Ledger{}.BuildStakeAddress(0, chain.KeyHash(stk))
 	if err != nil {
 		t.Fatal(err)
 	}

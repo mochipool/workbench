@@ -22,7 +22,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
+	"github.com/mochipool/workbench/spo/internal/ports/proofport"
 )
 
 // derpRegion is a self-hosted DERP region for the tailcat server. It is nil in
@@ -57,11 +60,11 @@ func openBag(open func(string) (*filebag.Bag, error)) func(string) (cli.FileBag,
 
 // partyAddresses is the address inspector of the party stack: the ledger's,
 // always (ADR 0005, obligation 1). It is not read from the environment.
-func partyAddresses() ports.AddressInspector { return native.Ledger{} }
+func partyAddresses() chainport.AddressInspector { return native.Ledger{} }
 
 // proofSigners signs a wallet proof with the vault or, for a key that has a
 // hardware signing file, with the attached device (nil when none is configured).
-func proofSigners(vault ports.Vault, device ports.HardwareKeyExporter) native.ProofSigners {
+func proofSigners(vault ports.Vault, device keyport.HardwareKeyExporter) native.ProofSigners {
 	s := native.ProofSigners{Vault: native.VaultSignatures{VaultSigner: native.VaultSigner{Vault: vault}}}
 	if lazy, ok := device.(*hwcli.Lazy); ok && lazy != nil {
 		s.Device = hwcli.ProofDevice{Lazy: lazy}
@@ -70,7 +73,7 @@ func proofSigners(vault ports.Vault, device ports.HardwareKeyExporter) native.Pr
 }
 
 // proofSigning is the use case that signs this device's wallet proofs.
-func proofSigning(signer ports.ProofSigner) func(ports.Clock, func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) proofsign.Service {
+func proofSigning(signer proofport.ProofSigner) func(ports.Clock, func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) proofsign.Service {
 	return func(clock ports.Clock, history func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) proofsign.Service {
 		return proofsign.Service{Signer: signer, Clock: clock, History: history}
 	}
@@ -151,5 +154,5 @@ func wireParty(env *cli.Env, store ports.Store, o cli.WireOptions, errw io.Write
 	}
 	// An offline snapshot is read from the path the operator names with
 	// --own-snapshot, after the command tree has judged the path.
-	env.SnapshotResolver = func(path string) ports.UtxoResolver { return &transferfile.File{Path: path} }
+	env.SnapshotResolver = func(path string) chainport.UtxoResolver { return &transferfile.File{Path: path} }
 }

@@ -3,9 +3,9 @@
 // and an air-gapped machine.
 //
 // Read as a snapshot it serves the offline machine's UTxOs, protocol
-// parameters and era (ports.UtxoReader, ports.ProtocolParametersReader).
+// parameters and era (chainport.UtxoReader, chainport.ProtocolParametersReader).
 // Written as a queue it appends the signed transaction in upstream's
-// format (ports.TxQueue). The file is read strictly and the only file ever
+// format (txport.TxQueue). The file is read strictly and the only file ever
 // written is the one given.
 package transferfile
 
@@ -28,7 +28,8 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Source is the name of this provider.
@@ -201,7 +202,7 @@ func (f *File) protocol(doc *ordered) (*ordered, error) {
 	return o, nil
 }
 
-// Source implements ports.ChainSource.
+// Source implements chainport.ChainSource.
 func (*File) Source() chain.Source { return Source }
 
 // Era returns protocol.era: the era name the transactions are built for
@@ -238,7 +239,7 @@ func (u *uval) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// ProtocolParameters implements ports.ProtocolParametersReader: it reads
+// ProtocolParameters implements chainport.ProtocolParametersReader: it reads
 // protocol.parameters, which holds cardano-cli's protocol-parameters JSON
 // (SPO-Ptransfer-OUT-002, SPO-Ptx-MODE-006). Epoch is not in the file and
 // stays zero.
@@ -309,7 +310,7 @@ func (f *File) ProtocolParameters(context.Context) (chain.ProtocolParameters, er
 	return out, nil
 }
 
-// Utxos implements ports.UtxoReader from address."<bech32>".utxoJSON
+// Utxos implements chainport.UtxoReader from address."<bech32>".utxoJSON
 // (SPO-Ptransfer-OUT-005). An address that is not in the file is refused.
 // The filters of Pparam are not applied here.
 //
@@ -411,7 +412,7 @@ func (f *File) now() time.Time {
 // rfc5322 is `date -R`.
 func rfc5322(t time.Time) string { return t.Format(time.RFC1123Z) }
 
-// Enqueue implements ports.TxQueue: it appends the signed transaction to
+// Enqueue implements txport.TxQueue: it appends the signed transaction to
 // transactions[], a line to history[] and sets general.offlineCLI, writes
 // the whole file atomically (a temporary file in the same directory, synced
 // and renamed over the original, keeping its mode: hazard H10), reads it back
@@ -419,7 +420,7 @@ func rfc5322(t time.Time) string { return t.Format(time.RFC1123Z) }
 //
 // spec: SPO-Ptx-MODE-010, SPO-Ptransfer-OUT-010, SPO-Ptransfer-OUT-011, SPO-Ptransfer-OUT-012,
 // spec: SPO-Ptransfer-INV-002
-func (f *File) Enqueue(_ context.Context, q ports.QueuedTx) error {
+func (f *File) Enqueue(_ context.Context, q txport.QueuedTx) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	doc, err := f.load()
@@ -604,9 +605,9 @@ func writeAtomic(path string, data []byte) error {
 }
 
 var (
-	_ ports.UtxoReader               = (*File)(nil)
-	_ ports.ProtocolParametersReader = (*File)(nil)
-	_ ports.TxQueue                  = (*File)(nil)
-	_ ports.RewardAccountReader      = (*File)(nil)
-	_ ports.DRepStateReader          = (*File)(nil)
+	_ chainport.UtxoReader               = (*File)(nil)
+	_ chainport.ProtocolParametersReader = (*File)(nil)
+	_ txport.TxQueue                     = (*File)(nil)
+	_ chainport.RewardAccountReader      = (*File)(nil)
+	_ chainport.DRepStateReader          = (*File)(nil)
 )

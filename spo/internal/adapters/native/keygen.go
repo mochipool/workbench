@@ -13,7 +13,7 @@ import (
 	"github.com/blinklabs-io/bursa"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // KeyGen generates key pairs in process. No file, pipe or child process is
@@ -24,10 +24,10 @@ type KeyGen struct{}
 // seedSize is the size of the random seed both key kinds are derived from.
 const seedSize = 32
 
-// GenerateKES implements ports.KesKeyGenerator.
+// GenerateKES implements keyport.KesKeyGenerator.
 //
 // spec: SPO-04c-EXT-001
-func (KeyGen) GenerateKES(context.Context) (ports.KeyPair, error) {
+func (KeyGen) GenerateKES(context.Context) (keyport.KeyPair, error) {
 	return generate(func(seed []byte) (vkey, skey bursa.KeyFile, err error) {
 		sk, pub, err := bursa.GetKESKeyPair(seed)
 		if err != nil {
@@ -42,8 +42,8 @@ func (KeyGen) GenerateKES(context.Context) (ports.KeyPair, error) {
 	})
 }
 
-// GenerateVRF implements ports.VrfKeyGenerator.
-func (KeyGen) GenerateVRF(context.Context) (ports.KeyPair, error) {
+// GenerateVRF implements keyport.VrfKeyGenerator.
+func (KeyGen) GenerateVRF(context.Context) (keyport.KeyPair, error) {
 	return generate(func(seed []byte) (vkey, skey bursa.KeyFile, err error) {
 		pub, sk, err := bursa.GetVRFKeyPair(seed)
 		if err != nil {
@@ -59,7 +59,7 @@ func (KeyGen) GenerateVRF(context.Context) (ports.KeyPair, error) {
 }
 
 // generate derives a pair from a fresh random seed held in guarded memory.
-func generate(derive func(seed []byte) (vkey, skey bursa.KeyFile, err error)) (ports.KeyPair, error) {
+func generate(derive func(seed []byte) (vkey, skey bursa.KeyFile, err error)) (keyport.KeyPair, error) {
 	seed := secret.New(seedSize)
 	defer seed.Destroy()
 
@@ -69,18 +69,18 @@ func generate(derive func(seed []byte) (vkey, skey bursa.KeyFile, err error)) (p
 		vkey, skey, err = derive(s)
 		return err
 	}); err != nil {
-		return ports.KeyPair{}, err
+		return keyport.KeyPair{}, err
 	}
 	vjson, err := envelope(vkey)
 	if err != nil {
-		return ports.KeyPair{}, err
+		return keyport.KeyPair{}, err
 	}
 	sjson, err := envelope(skey)
 	if err != nil {
-		return ports.KeyPair{}, err
+		return keyport.KeyPair{}, err
 	}
 	// Take moves the envelope into guarded memory and wipes the source.
-	return ports.KeyPair{VKey: vjson, SKey: secret.Take(sjson)}, nil
+	return keyport.KeyPair{VKey: vjson, SKey: secret.Take(sjson)}, nil
 }
 
 // envelope renders a text envelope the way cardano-cli writes one: three
@@ -109,6 +109,6 @@ func wipe(b []byte) {
 }
 
 var (
-	_ ports.KesKeyGenerator = KeyGen{}
-	_ ports.VrfKeyGenerator = KeyGen{}
+	_ keyport.KesKeyGenerator = KeyGen{}
+	_ keyport.VrfKeyGenerator = KeyGen{}
 )

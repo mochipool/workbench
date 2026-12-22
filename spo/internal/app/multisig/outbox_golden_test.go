@@ -10,6 +10,8 @@ import (
 	"flag"
 	"fmt"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 	"maps"
 	"os"
 	"slices"
@@ -89,28 +91,28 @@ const (
 
 // gkit seals to text that says what it is, so that a record can be compared.
 type gkit struct {
-	ports.IdentityKit
+	partyport.IdentityKit
 	seq *int
 }
 
 func (k gkit) ParseDocument(b []byte) (party.Document, error) {
 	return party.Document{Identity: gid(b[0])}, nil
 }
-func (k gkit) Local(context.Context) (ports.LocalIdentity, error) {
+func (k gkit) Local(context.Context) (partyport.LocalIdentity, error) {
 	return glocal{seq: k.seq}, nil
 }
-func (k gkit) Rotate(_ context.Context, req ports.RotateRequest) (ports.GeneratedRotation, error) {
+func (k gkit) Rotate(_ context.Context, req partyport.RotateRequest) (partyport.GeneratedRotation, error) {
 	keys, err := secret.TryTake([]byte("new keys"))
-	g := ports.GeneratedRotation{Keys: keys, Document: []byte{gNew}, Identity: gid(gNew), Old: gfp(gMe)}
+	g := partyport.GeneratedRotation{Keys: keys, Document: []byte{gNew}, Identity: gid(gNew), Old: gfp(gMe)}
 	for i, p := range req.Peers {
-		g.Announcements = append(g.Announcements, ports.SealedAnnouncement{To: p.Fingerprint, ID: party.MessageID{0xee, byte(i)},
+		g.Announcements = append(g.Announcements, partyport.SealedAnnouncement{To: p.Fingerprint, ID: party.MessageID{0xee, byte(i)},
 			Envelope: []byte("announcement for " + p.Name), Expires: req.Now.Add(RotationAnnouncementLifetime)})
 	}
 	return g, err
 }
 
 type glocal struct {
-	ports.LocalIdentity
+	partyport.LocalIdentity
 	seq *int
 }
 
@@ -122,7 +124,7 @@ func (l glocal) Seal(to party.Identity, b party.Body, now, exp time.Time) ([]byt
 }
 
 type gopened struct {
-	ports.OpenedEnvelope
+	partyport.OpenedEnvelope
 	from byte
 	id   byte
 	at   int64
@@ -293,15 +295,15 @@ func goldenSteps() (names []string, at map[string]int64, do map[string]func(*gru
 	add("look", func(r *grun) (any, error) { return ids(r.node.Outbox().Look(ctx)) })
 	add("pending", func(r *grun) (any, error) { return ids(r.node.Outbox().Pending(ctx)) })
 	add("due", func(r *grun) (any, error) { return ids(r.node.Outbox().Due(ctx)) })
-	add("flush file", func(r *grun) (any, error) { return r.node.Outbox().Flush(ctx, ports.FileTransport(gsend{})) })
-	add("flush network", func(r *grun) (any, error) { return r.node.Outbox().Flush(ctx, ports.NetworkTransport(gsend{})) })
+	add("flush file", func(r *grun) (any, error) { return r.node.Outbox().Flush(ctx, envelopeport.FileTransport(gsend{})) })
+	add("flush network", func(r *grun) (any, error) { return r.node.Outbox().Flush(ctx, envelopeport.NetworkTransport(gsend{})) })
 	add("flush network, mixed", func(r *grun) (any, error) {
-		return r.node.Outbox().Flush(ctx, ports.NetworkTransport(gsend{func(env string) error {
+		return r.node.Outbox().Flush(ctx, envelopeport.NetworkTransport(gsend{func(env string) error {
 			switch env[1] % 4 {
 			case 0:
-				return ports.ErrNoRoute
+				return envelopeport.ErrNoRoute
 			case 1:
-				return fmt.Errorf("%w: too\nlarge", ports.ErrRefusedByTransport)
+				return fmt.Errorf("%w: too\nlarge", envelopeport.ErrRefusedByTransport)
 			case 2:
 				return errors.New("broken")
 			}
@@ -322,7 +324,7 @@ func goldenSteps() (names []string, at map[string]int64, do map[string]func(*gru
 		return ids(r.node.QueueMail(ctx, []string{"carol"}, party.Note{Text: "hi"}, time.Hour))
 	})
 	add("rotate", func(r *grun) (any, error) {
-		d, err := r.node.RotateDelivering(ctx, "new", func(_ context.Context, a []ports.SealedAnnouncement) map[party.MessageID]bool {
+		d, err := r.node.RotateDelivering(ctx, "new", func(_ context.Context, a []partyport.SealedAnnouncement) map[party.MessageID]bool {
 			return map[party.MessageID]bool{a[1].ID: true}
 		})
 		return []any{d.Dropped, d.Announced, d.Delivered, d.ClosedRequests, d.VoidedSlots, len(d.EndedHolds)}, err

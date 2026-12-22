@@ -12,6 +12,17 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 )
 
+// WALCheckpointer is an optional capability of a Store whose files keep earlier
+// versions of a record after a commit (a write-ahead log): CheckpointWAL folds
+// the log into the database file and truncates it, so a record that a
+// transaction replaced does not linger in the log. A rotation of the party
+// identity calls it after its transaction; a store that has no such log does not
+// implement it. It is best-effort: an error is reported to the operator and does
+// not undo the commit.
+type WALCheckpointer interface {
+	CheckpointWAL(ctx context.Context) error
+}
+
 // Kind names a type of artefact. The catalogue is spec/upstream/patterns/Pfiles.md;
 // kinds are added here as use cases need them.
 type Kind string

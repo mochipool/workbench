@@ -13,13 +13,15 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // claimInspector knows the payment address "addr_test_*" (the key hash of the
 // payer for "addr_test_p", a derived one for the rest) and "stake_test_*".
-type claimInspector struct{ payHash, stakeHash txbuild.KeyHash }
+type claimInspector struct{ payHash, stakeHash chain.KeyHash }
 
-func (f claimInspector) InspectAddress(a chain.Address) (ports.AddressInfo, error) {
+func (f claimInspector) InspectAddress(a chain.Address) (chainport.AddressInfo, error) {
 	s := string(a)
 	switch {
 	case strings.HasPrefix(s, "addr_test_"):
@@ -27,15 +29,15 @@ func (f claimInspector) InspectAddress(a chain.Address) (ports.AddressInfo, erro
 		if s == "addr_test_p" {
 			h = f.payHash
 		}
-		return ports.AddressInfo{Kind: ports.AddrEnterprise, NetworkID: ports.NetworkTestnet, PaymentKeyHash: &h}, nil
+		return chainport.AddressInfo{Kind: chainport.AddrEnterprise, NetworkID: chainport.NetworkTestnet, PaymentKeyHash: &h}, nil
 	case strings.HasPrefix(s, "stake_test_"):
 		h := f.stakeHash
-		return ports.AddressInfo{Kind: ports.AddrReward, NetworkID: ports.NetworkTestnet, StakeKeyHash: &h}, nil
+		return chainport.AddressInfo{Kind: chainport.AddrReward, NetworkID: chainport.NetworkTestnet, StakeKeyHash: &h}, nil
 	case strings.HasPrefix(s, "stake_main_"):
 		h := f.stakeHash
-		return ports.AddressInfo{Kind: ports.AddrReward, NetworkID: ports.NetworkMainnet, StakeKeyHash: &h}, nil
+		return chainport.AddressInfo{Kind: chainport.AddrReward, NetworkID: chainport.NetworkMainnet, StakeKeyHash: &h}, nil
 	}
-	return ports.AddressInfo{}, errors.New("not an address")
+	return chainport.AddressInfo{}, errors.New("not an address")
 }
 
 type claimSigner struct {
@@ -119,11 +121,11 @@ func newClaimRig(t *testing.T) *claimRig {
 	r.uc = ClaimRewards{Store: r.store, Signers: fakeDir(r.store, signer), Utxos: r.chain, Params: r.chain, Tip: r.chain,
 		Addresses: claimInspector{payHash: txbuild.HashKey(payPub), stakeHash: txbuild.HashKey(stkPub)},
 		Min:       r.ledger, Fees: r.ledger, Bodies: r.ledger, Assembler: r.ledger, Confirmer: r.conf, Rewards: r.rewards, Queue: r.queue,
-		NetworkID: ports.NetworkTestnet}
+		NetworkID: chainport.NetworkTestnet}
 	return r
 }
 
-func claimBody(t *testing.T, q ports.QueuedTx) txbuild.BodySpec {
+func claimBody(t *testing.T, q txport.QueuedTx) txbuild.BodySpec {
 	t.Helper()
 	var s txbuild.BodySpec
 	if err := json.NewDecoder(strings.NewReader(string(q.Tx.CBOR))).Decode(&s); err != nil {
@@ -165,7 +167,7 @@ func TestClaimOneOutput(t *testing.T) {
 		}
 		q := r.queue.got[0]
 		if q.Type != "Withdrawal" || q.FromName != "p" || q.ToName != "p" || len(q.Extra) != 2 ||
-			q.Extra[0] != (ports.QueuedField{Key: "stakeAddr", Value: "w.staking"}) || q.Extra[1] != (ports.QueuedField{Key: "stakingAddr", Value: "stake_test_w"}) ||
+			q.Extra[0] != (txport.QueuedField{Key: "stakeAddr", Value: "w.staking"}) || q.Extra[1] != (txport.QueuedField{Key: "stakingAddr", Value: "stake_test_w"}) ||
 			q.Description != "signed rewards withdrawal from 'w.staking' to 'p', payment via 'p'" {
 			t.Errorf("%+v", q)
 		}

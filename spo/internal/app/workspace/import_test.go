@@ -223,7 +223,7 @@ func TestImportConsistencyChecksRefuseTheWholeOwner(t *testing.T) {
 		},
 		"node counter of another cold key": func(s *memStore, k map[string]keyPair) {
 			var vk [32]byte
-			env, _ := pool.ParseEnvelope(other.vkey)
+			env, _ := keyfile.ParseEnvelope(other.vkey)
 			kb, _ := env.Key32()
 			copy(vk[:], kb)
 			s.put(ref("mypool", ports.NodeCounter), pool.IssueCounter{Next: 1, ColdVKey: vk}.Envelope())

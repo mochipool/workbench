@@ -5,12 +5,12 @@ import (
 	"fmt"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
-var _ ports.TxStatusReader = (*Client)(nil)
+var _ chainport.TxStatusReader = (*Client)(nil)
 
-// TxStatus implements ports.TxStatusReader with POST /tx_status
+// TxStatus implements chainport.TxStatusReader with POST /tx_status
 // ({"_tx_hashes":["<hash>"]}), SPO-Xconfirm-IF-002.
 //
 // The shape is from the public Koios OpenAPI document (koiosapi.yaml): an
@@ -29,7 +29,7 @@ var _ ports.TxStatusReader = (*Client)(nil)
 //     two rows, a row without the member, a non-integer): Unknown with the reason.
 //
 // Koios has no mempool view in this endpoint, so TxInMempool is never returned.
-func (c *Client) TxStatus(ctx context.Context, q ports.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
+func (c *Client) TxStatus(ctx context.Context, q chainport.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
 	unk := func(why string) (chain.Reading[chain.TxStatus], error) {
 		return chain.Unknown[chain.TxStatus](why), nil
 	}

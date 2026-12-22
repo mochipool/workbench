@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/envelope"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
@@ -31,7 +32,7 @@ func (s *scene) bobRotatesAndCoordAccepts() party.Fingerprint {
 		s.t.Fatal(err)
 	}
 	s.bc.Take()
-	if h, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, ports.ViaFile)); err != nil || h.Effect != "rotation-pending" {
+	if h, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, envelopeport.ViaFile)); err != nil || h.Effect != "rotation-pending" {
 		s.t.Fatalf("announcement: %+v, %v", h, err)
 	}
 	if _, err := s.C.Node().AcceptRotation(ctx, "bob", s.coordTyped(done.New), s.C.Coordinator().OnRotate); err != nil {
@@ -128,7 +129,7 @@ func TestRotationAndTheNodeKeyAtReceipt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, ports.ViaFile))
+		h, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, envelopeport.ViaFile))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -49,17 +49,20 @@ var storeClientBans = []string{
 	"/internal/domain/unlock",
 	"/internal/platform/seal",
 	"/internal/platform/secret",
-	"/internal/ports", // the workspace ports (they hold secret buffers) and no port below them but leaseport
+	"/internal/ports", // every port (most reach the secret buffers) but those of storeClientPorts
 	"github.com/spf13/cobra",
 	"filippo.io/age",
 }
 
-// storeClientBan returns the ban dep falls under, or "". internal/ports is the
-// one package: streamport and leaseport hold no secret buffer.
+// storeClientPorts are leaves that hold no secret buffer.
+var storeClientPorts = []string{"/internal/ports/streamport", "/internal/ports/leaseport"}
+
+// storeClientBan returns the ban dep falls under, or "".
 func storeClientBan(dep string) string {
 	for _, b := range storeClientBans {
 		if b == "/internal/ports" {
-			if dep == module+b {
+			own := strings.TrimPrefix(dep, module)
+			if (own == b || strings.HasPrefix(own, b+"/")) && !slices.Contains(storeClientPorts, own) {
 				return b
 			}
 			continue
@@ -77,7 +80,7 @@ func storeClientBan(dep string) string {
 // spec: SPO-Xpeerlink-SEC-078
 func TestStoreClientBansBite(t *testing.T) {
 	set := depsOf(t, module+"/cmd/spo")
-	for _, must := range []string{module + "/internal/adapters/native", module + "/internal/adapters/cli", module + "/internal/ports", module + "/internal/app/multisig"} {
+	for _, must := range []string{module + "/internal/adapters/native", module + "/internal/adapters/cli", module + "/internal/ports", module + "/internal/ports/objectport", module + "/internal/ports/keyport", module + "/internal/app/multisig"} {
 		if !set[must] || storeClientBan(must) == "" {
 			t.Errorf("the bite check: %s is not reached by cmd/spo or not banned", must)
 		}

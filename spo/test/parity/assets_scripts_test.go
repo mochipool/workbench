@@ -27,6 +27,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -94,13 +95,13 @@ func (w assetsWorld) ledger(t *testing.T, dir string, slot uint64) (wallet.SendL
 	led := native.Ledger{}
 	sl := wallet.SendLovelaces{Store: store, Signers: native.Signers{Vault: store.Anchor()}, Utxos: file, Params: file, Tip: fixedTip{slot},
 		Addresses: led, Min: led, Fees: led, Bodies: led, Assembler: led, Queue: file,
-		NetworkID: ports.NetworkTestnet, Approval: wallet.ApprovalSkip, Files: upstreamdir.MetadataFiles{}, Encrypter: native.CIP83{}}
+		NetworkID: chainport.NetworkTestnet, Approval: wallet.ApprovalSkip, Files: upstreamdir.MetadataFiles{}, Encrypter: native.CIP83{}}
 	sa := wallet.SendAssets{Store: store, Signers: native.Signers{Vault: store.Anchor()}, Utxos: file, Params: file, Tip: fixedTip{slot},
 		Addresses: led, Min: led, Fees: led, Bodies: led, Assembler: led, Queue: file,
-		NetworkID: ports.NetworkTestnet, Approval: wallet.ApprovalSkip, Files: upstreamdir.MetadataFiles{}, Encrypter: native.CIP83{}}
+		NetworkID: chainport.NetworkTestnet, Approval: wallet.ApprovalSkip, Files: upstreamdir.MetadataFiles{}, Encrypter: native.CIP83{}}
 	base := appassets.Base{Store: store, Signers: native.Signers{Vault: store.Anchor()}, Utxos: file, Params: file, Tip: fixedTip{slot},
 		Addresses: led, Policies: led, Min: led, Fees: led, Bodies: led, Assembler: led, Queue: file,
-		Clock: fixedClock{time.Date(2026, 11, 16, 9, 51, 2, 0, time.FixedZone("", 3600))}, NetworkID: ports.NetworkTestnet,
+		Clock: fixedClock{time.Date(2026, 11, 16, 9, 51, 2, 0, time.FixedZone("", 3600))}, NetworkID: chainport.NetworkTestnet,
 		Approval: txflow.ApprovalSkip, Files: upstreamdir.MetadataFiles{}, Encrypter: native.CIP83{}}
 	return sl, sa, base, file
 }

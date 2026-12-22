@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
 )
 
 // anchorDecision is what a run that goes on without a verified document records.
@@ -25,7 +25,7 @@ type ownAnchor struct {
 // verified, or the operator acknowledged that it is not.
 type anchorRule struct {
 	Anchors  AnchorSource
-	Verifier ports.AnchorVerifier
+	Verifier governanceport.AnchorVerifier
 	Ack      bool
 	// UnsignedOK accepts a document that names no author: CIP-119 has none for a
 	// DRep's metadata, which the DRep key vouches for by registering the hash.
@@ -71,7 +71,7 @@ func (r anchorRule) resolve(ctx context.Context, url, hash string) (ownAnchor, e
 	default:
 		v := r.Verifier.VerifyAnchor(a.Doc)
 		out.Lines = VerdictLines(v)
-		if v.Status != ports.AnchorVerified && (v.Status != ports.AnchorUnsigned || !r.UnsignedOK) {
+		if v.Status != governanceport.AnchorVerified && (v.Status != governanceport.AnchorUnsigned || !r.UnsignedOK) {
 			why = v.Reason
 			if why == "" {
 				why = "no reason was given"
@@ -103,12 +103,12 @@ func notVerified(why string, lines []string) error {
 // document in it (names, field names) are not cleaned for a terminal.
 //
 // spec: SPO-Xanchor-OUT-528
-func VerdictLines(v ports.AnchorVerdict) []string {
+func VerdictLines(v governanceport.AnchorVerdict) []string {
 	var out []string
 	switch v.Status {
-	case ports.AnchorVerified:
+	case governanceport.AnchorVerified:
 		out = append(out, fmt.Sprintf("VERIFIED: %s, over the whole text", count(len(v.Authors), "author signature")))
-	case ports.AnchorUnsigned:
+	case governanceport.AnchorUnsigned:
 		out = append(out, "UNSIGNED: "+v.Reason)
 	default:
 		out = append(out, "NOT VERIFIED: "+v.Reason)
@@ -151,14 +151,14 @@ type AnchorCheck struct {
 	HashMatch bool
 	// Verdict is set when the document hashes to the anchor's hash and a verifier
 	// is wired.
-	Verdict *ports.AnchorVerdict
+	Verdict *governanceport.AnchorVerdict
 	// Unverified records the decision to go on without a verifier.
 	Unverified string
 }
 
 // Verified: the document is the one on chain and every signature is valid.
 func (c AnchorCheck) Verified() bool {
-	return c.HashMatch && c.Verdict != nil && c.Verdict.Status == ports.AnchorVerified
+	return c.HashMatch && c.Verdict != nil && c.Verdict.Status == governanceport.AnchorVerified
 }
 
 // Why says why it is not verified.
@@ -186,7 +186,7 @@ func (c AnchorCheck) Lines() []string {
 
 // check looks at an anchor that is on chain. It refuses only when no verifier is
 // wired and that is not acknowledged; every other failure is in the result.
-func (s AnchorSource) check(ctx context.Context, v ports.AnchorVerifier, ack bool, url string, matches func(hash [32]byte) bool) (AnchorCheck, error) {
+func (s AnchorSource) check(ctx context.Context, v governanceport.AnchorVerifier, ack bool, url string, matches func(hash [32]byte) bool) (AnchorCheck, error) {
 	if s.Fetcher == nil {
 		return AnchorCheck{Reason: "not checked: no fetcher in this mode"}, nil
 	}

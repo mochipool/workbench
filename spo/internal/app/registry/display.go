@@ -8,7 +8,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/tokenmeta"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
 )
 
 // Limits of the lookups of one confirmation: the operator waits for them, and
@@ -57,7 +57,7 @@ func subjectOf(id chain.AssetID) string {
 // It never fails: a registry that is down or slow is reported in the answer,
 // within Budget for all the assets together.
 type DescribeTokens struct {
-	Registry ports.TokenRegistryReader
+	Registry assetport.TokenRegistryReader
 	// Budget overrides DescribeBudget; zero keeps it.
 	Budget time.Duration
 }
@@ -89,9 +89,9 @@ func (uc DescribeTokens) Run(ctx context.Context, ids []chain.AssetID) Described
 		}
 		e, err := uc.Registry.TokenMetadata(ctx, s)
 		switch {
-		case errors.Is(err, ports.ErrTokenNotFound):
+		case errors.Is(err, assetport.ErrTokenNotFound):
 			out.Tokens[s] = Token{State: TokenUnknown}
-		case errors.Is(err, ports.ErrRegistryAnswer):
+		case errors.Is(err, assetport.ErrRegistryAnswer):
 			out.Tokens[s] = Token{State: TokenRefused}
 		case err != nil:
 			out.Err = err

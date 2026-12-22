@@ -7,6 +7,8 @@
 package httpfetch
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+
 	"context"
 	"errors"
 	"fmt"
@@ -17,8 +19,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 // Limits of a fetch.
@@ -45,7 +45,7 @@ var (
 	ErrRedirect = errors.New("redirect refused")
 )
 
-// Fetcher implements ports.MetadataFetcher.
+// Fetcher implements chainport.MetadataFetcher.
 type Fetcher struct {
 	// Limit is the most bytes accepted. A longer answer is an error, never a
 	// silently cut document that would hash differently.
@@ -55,7 +55,7 @@ type Fetcher struct {
 	Transport http.RoundTripper
 }
 
-var _ ports.MetadataFetcher = Fetcher{}
+var _ chainport.MetadataFetcher = Fetcher{}
 
 func loopback(host string) bool {
 	if strings.EqualFold(host, "localhost") {

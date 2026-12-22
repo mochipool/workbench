@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"path"
 	"strings"
@@ -51,7 +52,7 @@ func NewTransferFile(c signing.Session, slot, poolFile, ticker, dateCreated stri
 	}
 	vk, err := parseODoc(vkeyEnvelope)
 	if err != nil {
-		return TransferFile{}, fmt.Errorf("%s.vkey: %w", slot, ErrBadEnvelope)
+		return TransferFile{}, fmt.Errorf("%s.vkey: %w", slot, keyfile.ErrBadEnvelope)
 	}
 	body, _ := parseODoc(TxEnvelope(c.Body.CBOR))
 	return TransferFile{ID: c.ID, DateCreated: dateCreated, TTL: c.TTL, Type: c.Type, MetadataFilesList: c.MetadataFiles,

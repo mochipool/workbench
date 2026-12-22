@@ -9,14 +9,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mochipool/workbench/spo/internal/app/hwkeys"
 	"github.com/mochipool/workbench/spo/internal/app/keyring"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
+	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Refusals of the vote use cases.
@@ -141,10 +144,10 @@ type Chooser interface {
 // (SPO-24a-INV-006).
 type GenerateVote struct {
 	Store   ports.NamedStore
-	Votes   ports.VoteFileBuilder
-	Actions ports.GovActionReader
-	Params  ports.ProtocolParametersReader
-	Epoch   ports.EpochReader
+	Votes   governanceport.VoteFileBuilder
+	Actions governanceport.GovActionReader
+	Params  chainport.ProtocolParametersReader
+	Epoch   governanceport.EpochReader
 	Clock   ports.Clock
 	Chooser Chooser
 	// Anchors fetches the anchor of the vote and the on-chain anchors of the
@@ -155,7 +158,7 @@ type GenerateVote struct {
 	// (SPO-24a-IN-002), when the vote's own document does not verify, and when the
 	// document of the one action named does not. With `all` the operator is shown
 	// the result and asked. The decision is recorded.
-	Verifier                     ports.AnchorVerifier
+	Verifier                     governanceport.AnchorVerifier
 	AnchorUnverifiedAcknowledged bool
 	// Offline composes the use case with a snapshot that cannot answer.
 	Offline bool
@@ -336,7 +339,7 @@ func describe(v ActionView) string {
 
 // write stores the vote file under the first free `<name>_<stamp>` of the local time.
 func (uc GenerateVote) write(ctx context.Context, nm string, role governance.Role, env []byte) (ports.NamedRef, error) {
-	kind := ports.VoteFileKind(role)
+	kind := governanceport.VoteFileKind(role)
 	t := uc.Clock.Now()
 	var ref ports.NamedRef
 	err := uc.Store.Update(ctx, func(w ports.NamedWriter) error {
@@ -369,7 +372,7 @@ func (uc GenerateVote) write(ctx context.Context, nm string, role governance.Rol
 // builds a plain transaction.
 type RegisterVote struct {
 	Base
-	Votes ports.VoteFileBuilder
+	Votes governanceport.VoteFileBuilder
 }
 
 // RegisterVoteRequest names the paying address and the vote files by their
@@ -450,7 +453,7 @@ func (uc RegisterVote) Run(ctx context.Context, req RegisterVoteRequest) (Result
 			if err != nil {
 				return fmt.Errorf("%s: %w: %v", f, ErrVoteFile, err)
 			}
-			if ports.VoteFileKind(vf.Vote.Voter.Role) != ref.Kind {
+			if governanceport.VoteFileKind(vf.Vote.Voter.Role) != ref.Kind {
 				return fmt.Errorf("%s: %w: the voter in the file is a %s", f, ErrVoteFile, vf.Vote.Voter.Role)
 			}
 			if len(atts) > 0 && atts[0].Vote.Voter != vf.Vote.Voter {
@@ -466,7 +469,7 @@ func (uc RegisterVote) Run(ctx context.Context, req RegisterVoteRequest) (Result
 		// the files. The name is the override as typed, else the stem of each
 		// file name before its time stamp (SPO-24a-OUT-001 names the file
 		// `<voter>_<stamp>`).
-		role, want := atts[0].Vote.Voter.Role, txbuild.KeyHash(atts[0].Vote.Voter.Cred.Hash)
+		role, want := atts[0].Vote.Voter.Role, chain.KeyHash(atts[0].Vote.Voter.Cred.Hash)
 		for _, kd := range voterKinds {
 			if kd.role != role {
 				continue
@@ -536,8 +539,8 @@ func (uc RegisterVote) Run(ctx context.Context, req RegisterVoteRequest) (Result
 	// spec: SPO-24b-PRE-009 (payment hardware with a key-file voter is refused,
 	// SPO-Ptx-PRE-006; a key-file payer with a hardware voter is allowed),
 	// SPO-24b-PR-001 (unrestricted mode for several votes, never implied).
-	signerHW := hwkeys.OnDevice(uc.Pipeline.Signers, signer.Key)
-	payHW := hwkeys.OnDevice(uc.Pipeline.Signers, pay.key)
+	signerHW := txport.OnDevice(uc.Pipeline.Signers, signer.Key)
+	payHW := txport.OnDevice(uc.Pipeline.Signers, pay.key)
 	if payHW && !signerHW {
 		return Result{}, txflow.ErrMixedHolders
 	}
@@ -555,9 +558,9 @@ func (uc RegisterVote) Run(ctx context.Context, req RegisterVoteRequest) (Result
 		return Result{}, err
 	}
 	run.params = params
-	run.summary = ports.TxSummary{Kind: "vote", Account: vk.name}
+	run.summary = txport.TxSummary{Kind: "vote", Account: vk.name}
 	// Upstream's history line prints an unset variable: "to ''" (SPO-24b-MODE-003).
-	run.queued = ports.QueuedTx{Type: "Transaction", FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
+	run.queued = txport.QueuedTx{Type: "Transaction", FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
 		Description: fmt.Sprintf("signed utxo-transaction from '%s' to ''", pay.name)}
 	res, sum, err := uc.execute(ctx, run)
 	if err != nil {

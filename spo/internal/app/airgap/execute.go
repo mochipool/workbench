@@ -12,6 +12,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/poolport"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Refusals of ExecuteTx. Where upstream ends with exit 0 (a failed query, a
@@ -59,19 +63,19 @@ func (e *UnknownTypeError) Unwrap() error { return ErrUnknownType }
 // transaction when the bundle is updated, not by its position: the position
 // shifts, and a second writer may have changed the queue.
 type ExecuteTx struct {
-	Bundle ports.BundleStore
+	Bundle transferport.BundleStore
 	// Submitter sends the transaction; nil in offline mode, which refuses
 	// (SPO-01workOffline-PRE-001).
-	Submitter ports.TxSubmitter
+	Submitter chainport.TxSubmitter
 	// Utxos re-reads the paying address (SPO-01workOffline-EXT-007); Rewards
 	// re-reads the stake address of a withdrawal (SPO-01workOffline-EXT-008).
-	Utxos   ports.UtxoReader
-	Rewards ports.RewardAccountReader
+	Utxos   chainport.UtxoReader
+	Rewards chainport.RewardAccountReader
 	// Sync is optional (SPO-01workOffline-PRE-002).
-	Sync ports.SyncChecker
+	Sync chainport.SyncChecker
 	// Confirmer asks the operator. The approval policy decides whether it is
 	// asked.
-	Confirmer ports.ExecuteConfirmer
+	Confirmer transferport.ExecuteConfirmer
 	Approval  ApprovalPolicy
 	Clock     ports.Clock
 	// OnlineCLI is the local cardano-cli version, compared with the version
@@ -79,15 +83,15 @@ type ExecuteTx struct {
 	// SPO-01workOffline-PRE-011).
 	OnlineCLI string
 	// TxIDs computes the id shown in the confirmation; optional.
-	TxIDs ports.TxIDCalculator
+	TxIDs txport.TxIDCalculator
 	// Pool registrations: the published metadata is downloaded and hashed
 	// (SPO-01workOffline-EXT-010) and the ticker is checked
 	// (SPO-01workOffline-EXT-009). The registration protection key is never
 	// sent to the ticker service (hazard H6), so the service sees only the
 	// ticker.
-	Metadata ports.MetadataFetcher
-	Hasher   ports.PoolMetadataHasher
-	Tickers  ports.TickerProtectionChecker
+	Metadata chainport.MetadataFetcher
+	Hasher   poolport.PoolMetadataHasher
+	Tickers  chainport.TickerProtectionChecker
 }
 
 // ExecuteResult says what happened. Nothing in it is secret.
@@ -216,7 +220,7 @@ func (uc ExecuteTx) Run(ctx context.Context, position int) (ExecuteResult, error
 
 	// The confirmation (SPO-01workOffline-PR-001). The summary shows the
 	// entry's claims and says they are claims.
-	summary := ports.ExecuteSummary{Entry: entry, Warnings: res.Warnings, Checked: res.Checked,
+	summary := transferport.ExecuteSummary{Entry: entry, Warnings: res.Warnings, Checked: res.Checked,
 		Unchecked: append(append([]string(nil), res.Unchecked...), "the descriptive fields are the file writer's claim and are not compared with the signed transaction")}
 	if uc.Submitter != nil {
 		summary.Source = uc.Submitter.Source()

@@ -28,7 +28,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // State is what settling decided for one transaction.
@@ -91,7 +94,7 @@ type Item struct {
 type Settler struct {
 	Settle   assets.Settle
 	Lister   ports.SourceLister
-	Watchers []ports.TxWatcher
+	Watchers []chainport.TxWatcher
 	Sleep    func(ctx context.Context, d time.Duration) error
 	Clock    ports.Clock
 	// Depth is the confirmation depth that counts as confirmed (0 is 1).
@@ -103,7 +106,7 @@ type Settler struct {
 	// TxIDs and Viewer derive the transaction id and the validity bound from
 	// the signed transaction a transfer file carries (RecordInTransferFile);
 	// without them nothing is recorded from a transfer file.
-	TxIDs  ports.TxIDCalculator
+	TxIDs  txport.TxIDCalculator
 	Viewer reviewport.TxViewer
 }
 
@@ -286,7 +289,7 @@ func LeastDepth(answers []chain.ProviderAnswer) (least uint64, all bool) {
 // (assets.SettleFromBundle).
 //
 // spec: SPO-Xconfirm-PR-022
-func (s Settler) RecordInTransferFile(ctx context.Context, bundle ports.BundleStore) ([]Item, error) {
+func (s Settler) RecordInTransferFile(ctx context.Context, bundle transferport.BundleStore) ([]Item, error) {
 	if bundle == nil {
 		return nil, errors.New("txsettle: a transfer file is needed")
 	}

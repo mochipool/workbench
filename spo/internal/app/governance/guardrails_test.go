@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 const guardScriptFile = `{"type":"PlutusScriptV3","description":"","cborHex":"4e4d01000033222220051200120011"}`
@@ -23,29 +24,29 @@ const guardParams = `{"costModels":{"PlutusV3":[1,2,3]},"executionUnitPrices":{"
 // call number (calls past the last repeat it), or with a failure.
 type fakeEvaluator struct {
 	rounds  []txbuild.ExUnits
-	extra   []ports.EvaluatedRedeemer // added to every answer
-	omit    bool                      // the answer has no redeemer
+	extra   []txport.EvaluatedRedeemer // added to every answer
+	omit    bool                       // the answer has no redeemer
 	failure error
 	unknown string
 	calls   [][]byte
 }
 
 func (*fakeEvaluator) Source() chain.Source { return "fake evaluator" }
-func (e *fakeEvaluator) EvaluateTx(_ context.Context, tx []byte) (chain.Reading[[]ports.EvaluatedRedeemer], error) {
+func (e *fakeEvaluator) EvaluateTx(_ context.Context, tx []byte) (chain.Reading[[]txport.EvaluatedRedeemer], error) {
 	n := len(e.calls)
 	e.calls = append(e.calls, tx)
 	if e.failure != nil {
-		return chain.Unknown[[]ports.EvaluatedRedeemer]("failed"), e.failure
+		return chain.Unknown[[]txport.EvaluatedRedeemer]("failed"), e.failure
 	}
 	if e.unknown != "" {
-		return chain.Unknown[[]ports.EvaluatedRedeemer](e.unknown), nil
+		return chain.Unknown[[]txport.EvaluatedRedeemer](e.unknown), nil
 	}
 	if n >= len(e.rounds) {
 		n = len(e.rounds) - 1
 	}
-	out := append([]ports.EvaluatedRedeemer(nil), e.extra...)
+	out := append([]txport.EvaluatedRedeemer(nil), e.extra...)
 	if !e.omit {
-		out = append(out, ports.EvaluatedRedeemer{Tag: txbuild.RedeemProposing, Index: 0, Units: e.rounds[n]})
+		out = append(out, txport.EvaluatedRedeemer{Tag: txbuild.RedeemProposing, Index: 0, Units: e.rounds[n]})
 	}
 	return chain.Value(out), nil
 }
@@ -211,13 +212,13 @@ func TestRegisterActionGuardrails(t *testing.T) {
 // twoRedeemers evaluates a body with two proposals that need the script.
 type twoRedeemers struct{ *fakeEvaluator }
 
-func (e twoRedeemers) EvaluateTx(ctx context.Context, tx []byte) (chain.Reading[[]ports.EvaluatedRedeemer], error) {
+func (e twoRedeemers) EvaluateTx(ctx context.Context, tx []byte) (chain.Reading[[]txport.EvaluatedRedeemer], error) {
 	rd, err := e.fakeEvaluator.EvaluateTx(ctx, tx)
 	l, ok := rd.Get()
 	if !ok {
 		return rd, err
 	}
-	return chain.Value(append(l, ports.EvaluatedRedeemer{Tag: txbuild.RedeemProposing, Index: 1, Units: l[0].Units})), err
+	return chain.Value(append(l, txport.EvaluatedRedeemer{Tag: txbuild.RedeemProposing, Index: 1, Units: l[0].Units})), err
 }
 
 // The units are asked for until the body that is built is the one evaluated: a
@@ -316,12 +317,12 @@ func TestRegisterActionGuardrailsRefusals(t *testing.T) {
 		}, ErrProposalOrder, "list the action files that need the script first"},
 		"the provider cannot say": {func(g *guardRig) { g.ev.unknown = "ogmios error 3005" },
 			func(g *guardRig) []string { return []string{g.file("a", governance.ParameterChange, &g.script.Hash)} }, ErrEvaluationUnknown, "ogmios error 3005"},
-		"the script fails": {func(g *guardRig) { g.ev.failure = fmt.Errorf("%w: rejected", ports.ErrScriptFailed) },
-			func(g *guardRig) []string { return []string{g.file("a", governance.ParameterChange, &g.script.Hash)} }, ports.ErrScriptFailed, "nothing was signed"},
+		"the script fails": {func(g *guardRig) { g.ev.failure = fmt.Errorf("%w: rejected", txport.ErrScriptFailed) },
+			func(g *guardRig) []string { return []string{g.file("a", governance.ParameterChange, &g.script.Hash)} }, txport.ErrScriptFailed, "nothing was signed"},
 		"the provider leaves the redeemer out": {func(g *guardRig) { g.ev.omit = true },
 			func(g *guardRig) []string { return []string{g.file("a", governance.ParameterChange, &g.script.Hash)} }, ErrEvaluationUnknown, "gave no units for proposal(s) 1"},
 		"the provider adds a redeemer": {func(g *guardRig) {
-			g.ev.extra = []ports.EvaluatedRedeemer{{Tag: txbuild.RedeemSpending, Index: 0, Units: txbuild.ExUnits{Mem: 1, Steps: 1}}}
+			g.ev.extra = []txport.EvaluatedRedeemer{{Tag: txbuild.RedeemSpending, Index: 0, Units: txbuild.ExUnits{Mem: 1, Steps: 1}}}
 		}, func(g *guardRig) []string { return []string{g.file("a", governance.ParameterChange, &g.script.Hash)} }, ErrEvaluationUnknown, "the transaction does not have"},
 		"no collateral candidate": {func(g *guardRig) { g.chain.utxos = g.chain.utxos[:1] },
 			func(g *guardRig) []string { return []string{g.file("a", governance.ParameterChange, &g.script.Hash)} }, txbuild.ErrNoCollateral, "5 to 10 ADA"},

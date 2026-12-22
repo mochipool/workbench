@@ -13,7 +13,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 const (
@@ -138,7 +138,7 @@ func TestFileValidity(t *testing.T) {
 		}
 		// IN-001 asks only for a non-empty parameters object, so a file that
 		// lacks the fee fields can still be appended to.
-		if err := f.Enqueue(context.Background(), ports.QueuedTx{}); name != "parameters without fee" && !errors.Is(err, ErrInvalidFile) {
+		if err := f.Enqueue(context.Background(), txport.QueuedTx{}); name != "parameters without fee" && !errors.Is(err, ErrInvalidFile) {
 			t.Errorf("%s: enqueue: %v", name, err)
 		}
 	}
@@ -168,8 +168,8 @@ func TestParametersAndEra(t *testing.T) {
 	}
 }
 
-func queuedTx() ports.QueuedTx {
-	return ports.QueuedTx{Type: "Transaction", FromName: "w", FromAddr: addr, ToName: "d", ToAddr: "addr_test1dest",
+func queuedTx() txport.QueuedTx {
+	return txport.QueuedTx{Type: "Transaction", FromName: "w", FromAddr: addr, ToName: "d", ToAddr: "addr_test1dest",
 		Tx: txbuild.SignedTx{CBOR: []byte{0x84, 0xa0, 0xa0, 0xf5, 0xf6}}, Description: "signed utxo-transaction from 'w' to 'd'"}
 }
 

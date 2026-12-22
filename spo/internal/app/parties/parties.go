@@ -21,6 +21,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/peerproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 )
 
 var (
@@ -48,7 +49,7 @@ var (
 // document (SPO-Xparty-INV-001, INV-003). It refuses when one exists.
 type InitIdentity struct {
 	Store ports.NamedStore
-	Kit   ports.IdentityKit
+	Kit   partyport.IdentityKit
 	Clock ports.Clock
 }
 
@@ -99,7 +100,7 @@ func (uc InitIdentity) Run(ctx context.Context, req InitRequest) (InitResult, er
 // (SPO-Xparty-IF-001): it holds no secret and no tailcat address.
 type ExportIdentity struct {
 	Store ports.NamedStore
-	Kit   ports.IdentityKit
+	Kit   partyport.IdentityKit
 }
 
 // Run reads the stored document and checks it is well formed and signed
@@ -136,8 +137,8 @@ func (uc ExportIdentity) Run(ctx context.Context) (InitResult, error) {
 // typed and compares it with the document.
 type Enroll struct {
 	Store    ports.NamedStore
-	Kit      ports.IdentityKit
-	Registry ports.PartyRegistry
+	Kit      partyport.IdentityKit
+	Registry partyport.PartyRegistry
 	Clock    ports.Clock
 	// Proof checks a binding given with the document (SPO-Xparty-PRE-008); its
 	// zero value refuses every binding and leaves enrollment without one as it
@@ -274,7 +275,7 @@ func (uc Enroll) Run(ctx context.Context, req EnrollRequest) (party.Party, error
 // transaction.
 type Revoke struct {
 	Store    ports.NamedStore
-	Registry ports.PartyRegistry
+	Registry partyport.PartyRegistry
 	Clock    ports.Clock
 	// Hooks run inside the transaction with the revoked party, so that
 	// whatever refers to it by name (witness collections, queued
@@ -323,7 +324,7 @@ func notFound(err error) error {
 // decide on; Run makes that change and no other.
 type ChangeScope struct {
 	Store    ports.NamedStore
-	Registry ports.PartyRegistry
+	Registry partyport.PartyRegistry
 	Clock    ports.Clock
 }
 
@@ -407,7 +408,7 @@ func ScopeText(s party.Scope) string {
 // List shows the enrolled parties, by local name.
 type List struct {
 	Store    ports.NamedStore
-	Registry ports.PartyRegistry
+	Registry partyport.PartyRegistry
 }
 
 // Run reads the registry.

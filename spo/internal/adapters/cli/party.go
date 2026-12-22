@@ -24,6 +24,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
@@ -82,7 +83,7 @@ func (r *partyRun) coordinator() (multisig.Coordinator, error) {
 	c := multisig.Coordinator{Node: r.node(), TxIDs: r.env.TxIDs, NetworkMagic: magic}
 	idx := labels.NewIndex(r.s.Anchored)
 	c.History = func(ctx context.Context, id identity.Ref) (custody.RoleHistory, bool, error) {
-		return ports.RoleHistoryOf(ctx, idx, id)
+		return keyport.RoleHistoryOf(ctx, idx, id)
 	}
 	return c, nil
 }

@@ -10,6 +10,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
 )
 
 // Refusals of the snapshot use cases.
@@ -30,9 +32,9 @@ var (
 // contextReaders is what `new` and every `add` refresh: the protocol
 // parameters, the era and the versions.
 type contextReaders struct {
-	Params   ports.ProtocolParametersReader
-	Eras     ports.EraReader
-	Sync     ports.SyncChecker
+	Params   chainport.ProtocolParametersReader
+	Eras     chainport.EraReader
+	Sync     chainport.SyncChecker
 	Versions Versions
 }
 
@@ -81,14 +83,14 @@ func (c contextReaders) read(ctx context.Context) (transfer.Context, chain.Sourc
 // state and era history of a full node (SPO-01workOffline-EXT-001) belongs
 // to the node adapter, which does not exist yet.
 type NewSnapshot struct {
-	Bundle ports.BundleMutator
+	Bundle transferport.BundleMutator
 	// Params is nil in offline mode, which refuses (SPO-01workOffline-PRE-001).
-	Params ports.ProtocolParametersReader
+	Params chainport.ProtocolParametersReader
 	// Eras is optional; without it the era comes from the light-mode document.
-	Eras ports.EraReader
+	Eras chainport.EraReader
 	// Sync is optional; a provider that is not synced refuses
 	// (SPO-01workOffline-PRE-002).
-	Sync     ports.SyncChecker
+	Sync     chainport.SyncChecker
 	Clock    ports.Clock
 	Versions Versions
 	// WorkMode is "online" or "light"; it appears in the history entry.
@@ -134,17 +136,17 @@ func (uc NewSnapshot) Run(ctx context.Context) (SnapshotResult, error) {
 // An asset-registry lookup (SPO-01workOffline-EXT-004) is not made: there is
 // no registry port.
 type AddAddress struct {
-	Bundle ports.BundleMutator
+	Bundle transferport.BundleMutator
 	Store  ports.NamedStore
 	// Addresses classifies the address (payment or stake).
-	Addresses ports.AddressInspector
+	Addresses chainport.AddressInspector
 	// The chain readers; nil in offline mode, which refuses.
-	Params  ports.ProtocolParametersReader
-	Utxos   ports.UtxoReader
-	Rewards ports.RewardAccountReader
+	Params  chainport.ProtocolParametersReader
+	Utxos   chainport.UtxoReader
+	Rewards chainport.RewardAccountReader
 	// Eras, Sync and Versions as in NewSnapshot.
-	Eras     ports.EraReader
-	Sync     ports.SyncChecker
+	Eras     chainport.EraReader
+	Sync     chainport.SyncChecker
 	Clock    ports.Clock
 	Versions Versions
 	// Given is an address that this workspace does not hold, as typed: the keys
@@ -263,7 +265,7 @@ func (uc AddAddress) Run(ctx context.Context, name string) (AddResult, error) {
 		})
 		return res, err
 
-	case info.Kind == ports.AddrReward:
+	case info.Kind == chainport.AddrReward:
 		if uc.Rewards == nil {
 			return AddResult{}, ErrNoChain
 		}
@@ -299,13 +301,13 @@ func (uc AddAddress) Run(ctx context.Context, name string) (AddResult, error) {
 // AddDRep adds the state of a DRep to the bundle (upstream
 // `01_workOffline add <name>.drep`).
 type AddDRep struct {
-	Bundle ports.BundleMutator
+	Bundle transferport.BundleMutator
 	// DReps reads the registration; nil in offline mode, which refuses.
-	DReps ports.DRepStateReader
+	DReps chainport.DRepStateReader
 	// Params, Eras, Sync and Versions as in NewSnapshot.
-	Params   ports.ProtocolParametersReader
-	Eras     ports.EraReader
-	Sync     ports.SyncChecker
+	Params   chainport.ProtocolParametersReader
+	Eras     chainport.EraReader
+	Sync     chainport.SyncChecker
 	Clock    ports.Clock
 	Versions Versions
 }

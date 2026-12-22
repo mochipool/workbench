@@ -16,7 +16,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/layoutexport"
 	"github.com/mochipool/workbench/spo/internal/domain/layout"
 	"github.com/mochipool/workbench/spo/internal/domain/sshsig"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
 )
 
 // A first export of a workspace of each policy: every object is named by its
@@ -160,7 +161,7 @@ func TestInnerBytesAreCarriedAndAColdPayloadIsNotOpenedByTheExporter(t *testing.
 			t.Errorf("%s holds the payload's sealed bytes in the clear (outside the seal)", p)
 		}
 	}
-	var _ ports.ObjectSealer = w.sealers[0]
+	var _ layoutport.ObjectSealer = w.sealers[0]
 }
 
 // Running again with nothing changed puts nothing and writes no head; a run
@@ -420,13 +421,13 @@ func TestRefusalsBeforeAnyUnlock(t *testing.T) {
 		},
 		"a corrupt pin file": func() (*world, error) {
 			w := newWorld(t, "standard", 2)
-			w.pins.loadErr = fmt.Errorf("%w: test", ports.ErrLayoutPinCorrupt)
+			w.pins.loadErr = fmt.Errorf("%w: test", layoutport.ErrLayoutPinCorrupt)
 			_, err := w.run()
 			return w, err
 		},
 		"a directory behind the pin": func() (*world, error) {
 			w := newWorld(t, "standard", 2)
-			w.pins.pin = &ports.LayoutPin{Sequence: 4, HeadHash: make([]byte, 32)}
+			w.pins.pin = &layoutport.LayoutPin{Sequence: 4, HeadHash: make([]byte, 32)}
 			_, err := w.run()
 			return w, err
 		},
@@ -483,17 +484,17 @@ func TestAheadAndBehind(t *testing.T) {
 		t.Fatalf("a workspace behind the layout: %v", err)
 	}
 	// the pin says sequence 5 was written; the directory has 1
-	w.pins.pin = &ports.LayoutPin{Sequence: 5, HeadHash: bytes.Repeat([]byte{1}, 32)}
+	w.pins.pin = &layoutport.LayoutPin{Sequence: 5, HeadHash: bytes.Repeat([]byte{1}, 32)}
 	if _, err := w.run(); !errors.Is(err, layoutexport.ErrRolledBack) {
 		t.Fatalf("a directory behind the pin: %v", err)
 	}
 	// same sequence, other hash
 	_, note := newestHead(t, w.dir)
-	w.pins.pin = &ports.LayoutPin{Sequence: 1, HeadHash: bytes.Repeat([]byte{1}, 32)}
+	w.pins.pin = &layoutport.LayoutPin{Sequence: 1, HeadHash: bytes.Repeat([]byte{1}, 32)}
 	if _, err := w.run(); !errors.Is(err, layoutexport.ErrRolledBack) {
 		t.Fatalf("a head that is not the pinned one: %v", err)
 	}
-	w.pins.pin = &ports.LayoutPin{Sequence: 1, HeadHash: layout.HeadHash(note)}
+	w.pins.pin = &layoutport.LayoutPin{Sequence: 1, HeadHash: layout.HeadHash(note)}
 	if res, err := w.run(); err != nil || !res.UpToDate {
 		t.Fatalf("%v %+v", err, res)
 	}
@@ -682,7 +683,7 @@ func TestSingleWriterLock(t *testing.T) {
 		return nil
 	}
 	w.mustRun()
-	if !errors.Is(secondErr, ports.ErrLayoutLocked) || secondUnlocked != 0 {
+	if !errors.Is(secondErr, layoutport.ErrLayoutLocked) || secondUnlocked != 0 {
 		t.Fatalf("the second exporter: %v (unlocked %d times)", secondErr, secondUnlocked)
 	}
 	if w.lock.held || w.lock.released != 1 {
@@ -694,13 +695,13 @@ func TestSingleWriterLock(t *testing.T) {
 	w2.dir.afterPut = func(n int, _ string) {
 		if n == 2 {
 			w2.lock.mu.Lock()
-			w2.lock.checkErr = ports.ErrLayoutMoved
+			w2.lock.checkErr = layoutport.ErrLayoutMoved
 			w2.lock.mu.Unlock()
 		}
 	}
 	_, err := w2.run()
 	// the check runs every 64 objects and before the pages and the head
-	if !errors.Is(err, ports.ErrLayoutMoved) {
+	if !errors.Is(err, layoutport.ErrLayoutMoved) {
 		t.Fatalf("%v", err)
 	}
 	if len(w2.dir.names("heads/")) != 0 {
@@ -905,13 +906,13 @@ func (d *nullDir) Get(_ context.Context, name string) (io.ReadCloser, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if name != d.lastName {
-		return nil, ports.ErrObjectNotFound
+		return nil, objectport.ErrObjectNotFound
 	}
 	return io.NopCloser(bytes.NewReader(d.last)), nil
 }
 
-func (d *nullDir) Has(context.Context, string) (bool, error)                { return false, nil }
-func (d *nullDir) List(context.Context, string) ([]ports.ObjectInfo, error) { return nil, nil }
+func (d *nullDir) Has(context.Context, string) (bool, error)                     { return false, nil }
+func (d *nullDir) List(context.Context, string) ([]objectport.ObjectInfo, error) { return nil, nil }
 
 // The cost of reading every object that is reused (INV-018) on the 50,000-row
 // fixture: an unchanged re-export reads and hashes every object once, one at a

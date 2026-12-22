@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
 )
 
 // ErrChangedDuringWrite: the file changed on disk between the read and the
@@ -18,7 +18,7 @@ import (
 // otherwise lose its update, SPO-Ptransfer-INV-002).
 var ErrChangedDuringWrite = errors.New("the offline transfer file changed while it was being updated; nothing was written, try again")
 
-// ReadBundle implements ports.BundleReader. A missing file is the empty
+// ReadBundle implements transferport.BundleReader. A missing file is the empty
 // bundle (SPO-01workOffline-IN-001); a file that is not JSON is an error
 // wrapping transfer.ErrNotJSON (SPO-01workOffline-PRE-003).
 //
@@ -45,7 +45,7 @@ func (f *File) readBundle() (*transfer.Bundle, bool, []byte, error) {
 	return b, len(bytes.TrimSpace(raw)) > 0, raw, nil
 }
 
-// MutateBundle implements ports.BundleMutator: one atomic read, change,
+// MutateBundle implements transferport.BundleMutator: one atomic read, change,
 // write and read back of the whole file. The file is written to a temporary
 // file in its directory, synced and renamed over the original, which keeps
 // its mode (hazard H10); an error from fn, or from any step, leaves the file
@@ -91,7 +91,7 @@ func (f *File) MutateBundle(_ context.Context, fn func(*transfer.Bundle) error) 
 	return nil
 }
 
-// DirSink implements ports.FileSink on one directory. Extraction never
+// DirSink implements transferport.FileSink on one directory. Extraction never
 // writes outside it: a name must be a plain file name (transfer.SafeName),
 // the destination is Dir joined with that name and nothing the bundle says
 // is used as a path; an existing file is kept unless overwriting was asked
@@ -101,7 +101,7 @@ type DirSink struct {
 	Dir string
 }
 
-// WriteFile implements ports.FileSink.
+// WriteFile implements transferport.FileSink.
 //
 // spec: SPO-Ptransfer-SEC-001, SPO-01workOffline-SEC-001, SPO-01workOffline-SEC-004
 func (s DirSink) WriteFile(_ context.Context, name string, data []byte, overwrite bool) (bool, error) {
@@ -176,7 +176,7 @@ func (s DirSink) WriteFile(_ context.Context, name string, data []byte, overwrit
 }
 
 var (
-	_ ports.BundleReader  = (*File)(nil)
-	_ ports.BundleMutator = (*File)(nil)
-	_ ports.FileSink      = DirSink{}
+	_ transferport.BundleReader  = (*File)(nil)
+	_ transferport.BundleMutator = (*File)(nil)
+	_ transferport.FileSink      = DirSink{}
 )

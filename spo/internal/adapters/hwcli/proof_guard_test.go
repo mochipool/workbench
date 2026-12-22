@@ -9,7 +9,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/hwcli"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/proofport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 )
 
 var reservedPayloads = [][]byte{
@@ -38,17 +39,17 @@ func TestHardwareMessagePathsRefuseReservedPayloads(t *testing.T) {
 	before := r.called("message", "sign")
 	for _, p := range reservedPayloads {
 		for _, hashed := range []bool{false, true} {
-			sm, err := s.SignMessage(ctx, ports.MessageRequest{Key: key, Payload: p, Hashed: hashed})
+			sm, err := s.SignMessage(ctx, signatureport.MessageRequest{Key: key, Payload: p, Hashed: hashed})
 			if !errors.Is(err, walletproof.ErrReservedPayload) || sm.Sign1 != nil {
 				t.Errorf("session, payload %q hashed=%v: %v", p, hashed, err)
 			}
 		}
 	}
 	// the guard is first: a raw address (unsupported) and a payment key (not offered) still say reserved
-	if _, err := s.SignMessage(ctx, ports.MessageRequest{Key: key, Payload: []byte("spo-x"), Address: []byte{1}}); !errors.Is(err, walletproof.ErrReservedPayload) {
+	if _, err := s.SignMessage(ctx, signatureport.MessageRequest{Key: key, Payload: []byte("spo-x"), Address: []byte{1}}); !errors.Is(err, walletproof.ErrReservedPayload) {
 		t.Errorf("session, raw address: %v", err)
 	}
-	if _, err := s.SignMessage(ctx, ports.MessageRequest{Key: hwKey(custody.RolePayment, "w"), Payload: []byte("spo-x")}); !errors.Is(err, walletproof.ErrReservedPayload) {
+	if _, err := s.SignMessage(ctx, signatureport.MessageRequest{Key: hwKey(custody.RolePayment, "w"), Payload: []byte("spo-x")}); !errors.Is(err, walletproof.ErrReservedPayload) {
 		t.Errorf("session, payment key: %v", err)
 	}
 	if got := r.called("message", "sign"); got != before {
@@ -60,7 +61,7 @@ func TestHardwareMessagePathsRefuseReservedPayloads(t *testing.T) {
 	lazy := lazyFor(fresh)
 	calls := len(fresh.calls())
 	for _, p := range reservedPayloads {
-		sm, err := lazy.SignMessage(ctx, ports.MessageRequest{Key: key, Payload: p})
+		sm, err := lazy.SignMessage(ctx, signatureport.MessageRequest{Key: key, Payload: p})
 		if !errors.Is(err, walletproof.ErrReservedPayload) || sm.Sign1 != nil {
 			t.Errorf("lazy, payload %q: %v", p, err)
 		}
@@ -70,12 +71,12 @@ func TestHardwareMessagePathsRefuseReservedPayloads(t *testing.T) {
 	}
 
 	// ordinary messages still sign, through both
-	for name, sign := range map[string]func(context.Context, ports.MessageRequest) (ports.SignedMessage, error){
+	for name, sign := range map[string]func(context.Context, signatureport.MessageRequest) (signatureport.SignedMessage, error){
 		"session": s.SignMessage,
 		"lazy":    lazyFor(r).SignMessage,
 	} {
 		for _, p := range [][]byte{[]byte("hello"), []byte("spo"), []byte("Spo-x"), []byte(" spo-x")} {
-			if _, err := sign(ctx, ports.MessageRequest{Key: key, Payload: p}); err != nil {
+			if _, err := sign(ctx, signatureport.MessageRequest{Key: key, Payload: p}); err != nil {
 				t.Errorf("%s: ordinary payload %q refused: %v", name, p, err)
 			}
 		}
@@ -96,8 +97,8 @@ func TestHardwareAdaptersDoNotImplementTheRelayStatementPort(t *testing.T) {
 		r := newRig(t, vendor.name, vendor.app)
 		s := r.open()
 		for name, v := range map[string]any{"session": s, "lazy": lazyFor(r)} {
-			if _, ok := v.(ports.ProofSigner); ok {
-				t.Errorf("%s %s implements ports.ProofSigner", vendor.name, name)
+			if _, ok := v.(proofport.ProofSigner); ok {
+				t.Errorf("%s %s implements proofport.ProofSigner", vendor.name, name)
 			}
 		}
 		for _, role := range []custody.Role{custody.RolePayment, custody.RoleStake} {
@@ -114,9 +115,9 @@ func TestHardwareAdaptersDoNotImplementTheRelayStatementPort(t *testing.T) {
 		}
 	}
 	// the generic message routes remain, and the unsupported error is not a refusal of the key or the payload
-	var _ ports.MessageSigner = (*hwcli.Session)(nil)
-	var _ ports.MessageSigner = (*hwcli.Lazy)(nil)
-	if errors.Is(ports.ErrProofUnsupported, walletproof.ErrReservedPayload) || errors.Is(ports.ErrProofUnsupported, hwcli.ErrNotSupported) {
+	var _ signatureport.MessageSigner = (*hwcli.Session)(nil)
+	var _ signatureport.MessageSigner = (*hwcli.Lazy)(nil)
+	if errors.Is(proofport.ErrProofUnsupported, walletproof.ErrReservedPayload) || errors.Is(proofport.ErrProofUnsupported, hwcli.ErrNotSupported) {
 		t.Error("ErrProofUnsupported is not distinct")
 	}
 }

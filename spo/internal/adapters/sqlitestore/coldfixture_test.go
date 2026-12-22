@@ -6,9 +6,10 @@ import (
 	"encoding/hex"
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // The store refuses a signing key whose key identity it cannot find or whose
@@ -21,7 +22,7 @@ func roleOfSKey(k ports.Kind) (custody.Role, ports.Kind, bool) {
 		return custody.RoleKES, ports.KesVKey, true
 	}
 	for _, r := range custody.Roles() {
-		if kk, ok := ports.KeyKindsOf(r); ok && kk.SKey == k {
+		if kk, ok := keyport.KeyKindsOf(r); ok && kk.SKey == k {
 			return r, kk.VKey, true
 		}
 	}
@@ -38,12 +39,12 @@ func seedIdentity(w ports.Writer, ref ports.Ref, sec *secret.Buffer, extra ...cu
 	// the "verification key" is the SHA-256 of the signing key's bytes, which is what
 	// fakeDeriver derives, so a key that is not the record's pair fails the recovery check
 	h := sha256.Sum256(secretBytes(sec))
-	env := pool.MarshalEnvelope(pool.Envelope{Type: "VerificationKey_ed25519", Description: "", CborHex: "5820" + hex.EncodeToString(h[:])})
+	env := keyfile.MarshalEnvelope(keyfile.Envelope{Type: "VerificationKey_ed25519", Description: "", CborHex: "5820" + hex.EncodeToString(h[:])})
 	vref := ports.Ref{Anchor: ref.Anchor, Kind: vk, Num: ref.Num}
 	if err := w.Put(vref, env); err != nil {
 		return err
 	}
-	id, err := ports.IdentityOfVKey(role, env)
+	id, err := keyport.IdentityOfVKey(role, env)
 	if err != nil {
 		return err
 	}

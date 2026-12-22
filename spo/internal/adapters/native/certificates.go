@@ -10,7 +10,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/poolport"
 )
 
 // Envelope type and descriptions of the certificates, as cardano-cli
@@ -37,7 +37,7 @@ var certDescriptions = map[stake.CertKind]string{
 // ErrUnsupportedCertificate: a certificate this adapter does not read.
 var ErrUnsupportedCertificate = errors.New("unsupported certificate")
 
-// BuildCertificate implements ports.CertificateBuilder on gouroboros'
+// BuildCertificate implements poolport.CertificateBuilder on gouroboros'
 // certificate structs: the Conway registration and deregistration (types 7
 // and 8, with the deposit), the stake delegation (type 2), the vote
 // delegation (type 9), the DRep registration, retirement and update (16, 17,
@@ -114,7 +114,7 @@ func encodeCertificate(spec stake.Spec) ([]byte, error) {
 	return encodeLedger(cert)
 }
 
-// DecodeCertificate implements ports.CertificateDecoder. It decodes the
+// DecodeCertificate implements poolport.CertificateDecoder. It decodes the
 // CBOR with gouroboros, so the stake credential, the deposit, the pool and
 // the DRep are read as fields, not by character offsets. The legacy
 // registration and deregistration (types 0 and 1, which carry no deposit)
@@ -256,6 +256,6 @@ func decodeCertificate(envelope []byte, script bool) (stake.Certificate, error) 
 }
 
 var (
-	_ ports.CertificateBuilder = Ledger{}
-	_ ports.CertificateDecoder = Ledger{}
+	_ poolport.CertificateBuilder = Ledger{}
+	_ poolport.CertificateDecoder = Ledger{}
 )

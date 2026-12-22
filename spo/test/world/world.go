@@ -24,6 +24,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -54,11 +57,11 @@ func (c *Chain) Submit(_ context.Context, signed []byte) (chain.TxID, error) {
 
 // Confirmer records the summaries it was shown and answers Yes.
 type Confirmer struct {
-	Seen []ports.TxSummary
+	Seen []txport.TxSummary
 	No   bool
 }
 
-func (c *Confirmer) Confirm(_ context.Context, s ports.TxSummary) (bool, error) {
+func (c *Confirmer) Confirm(_ context.Context, s txport.TxSummary) (bool, error) {
 	c.Seen = append(c.Seen, s)
 	return !c.No, nil
 }
@@ -94,7 +97,7 @@ type World struct {
 	Ledger  native.Ledger
 	Conf    *Confirmer
 	HW      *HW
-	Bodies  ports.TxBodyBuilder
+	Bodies  txport.TxBodyBuilder
 	Network uint8
 }
 
@@ -107,7 +110,7 @@ func New(t *testing.T) *World {
 		t.Fatal(err)
 	}
 	led := native.Ledger{}
-	return &World{T: t, Dir: dir, Store: st, Ledger: led, Conf: &Confirmer{}, Bodies: led, Network: ports.NetworkTestnet,
+	return &World{T: t, Dir: dir, Store: st, Ledger: led, Conf: &Confirmer{}, Bodies: led, Network: chainport.NetworkTestnet,
 		Chain: &Chain{Funds: map[chain.Address][]chain.Utxo{}, Slot: 1000, Ledger: led, Params: chain.ProtocolParameters{
 			TxFeePerByte: 44, TxFeeFixed: 155381, CoinsPerUTxOByte: 4310, StakeAddressDeposit: 2_000_000, DRepDeposit: 500_000_000,
 			MaxTxSize: 16384, MaxValueSize: 5000, ProtocolMajor: 11}}}
@@ -122,7 +125,7 @@ func (w *World) Fund(addr chain.Address, lovelace chain.Lovelace) {
 
 // Signers is the directory: vault keys to the vault signer, hardware keys to
 // the hardware signer when one is set up.
-func (w *World) Signers() ports.SignerDirectory {
+func (w *World) Signers() keyport.SignerDirectory {
 	d := native.Signers{Vault: w.Store.Anchor()}
 	if w.HW != nil {
 		d.Hardware = w.HW.Lazy
@@ -143,7 +146,7 @@ func (w *World) Pipeline() txflow.Pipeline {
 
 // Canonicalizer is the hardware canonicalizer, nil without a tool. A nil
 // interface is returned, not a typed nil.
-func (w *World) Canonicalizer() ports.HardwareCanonicalizer {
+func (w *World) Canonicalizer() txport.HardwareCanonicalizer {
 	if w.HW == nil {
 		return nil
 	}
@@ -151,7 +154,7 @@ func (w *World) Canonicalizer() ports.HardwareCanonicalizer {
 }
 
 // Exporter is the hardware key exporter, nil without a tool.
-func (w *World) Exporter() ports.HardwareKeyExporter {
+func (w *World) Exporter() keyport.HardwareKeyExporter {
 	if w.HW == nil {
 		return nil
 	}

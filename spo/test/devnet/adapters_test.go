@@ -15,20 +15,20 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/native/n2c"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // reader is what both adapters can be asked.
 type reader interface {
-	ports.TipReader
-	ports.SyncChecker
-	ports.ProtocolParametersReader
-	ports.UtxoReader
-	ports.UtxoResolver
-	ports.RewardAccountReader
-	ports.TxSubmitter
-	ports.TxStatusReader
-	ports.OpCertCounterReader
+	chainport.TipReader
+	chainport.SyncChecker
+	chainport.ProtocolParametersReader
+	chainport.UtxoReader
+	chainport.UtxoResolver
+	chainport.RewardAccountReader
+	chainport.TxSubmitter
+	chainport.TxStatusReader
+	chainport.OpCertCounterReader
 	PoolState(context.Context, chain.PoolID) (chain.Reading[chain.PoolState], error)
 	DRepState(context.Context, chain.DRepID) (chain.Reading[chain.DRepState], error)
 	Constitution(context.Context) (chain.Reading[governance.Constitution], error)
@@ -104,7 +104,7 @@ func TestTheAdaptersReadTheChain(t *testing.T) {
 		if m, err := r.ResolveUtxos(ctx, []chain.OutRef{ref}); err != nil || !m[ref].IsNone() {
 			t.Errorf("an output that does not exist: %+v %v", m, err)
 		}
-		if st, err := r.TxStatus(ctx, ports.TxStatusQuery{ID: ref.TxID, Depth: 3}); err != nil || !st.IsUnknown() {
+		if st, err := r.TxStatus(ctx, chainport.TxStatusQuery{ID: ref.TxID, Depth: 3}); err != nil || !st.IsUnknown() {
 			t.Errorf("a transaction that does not exist: %+v %v", st, err)
 		} else {
 			t.Log(st.Why())

@@ -15,12 +15,14 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mochipool/workbench/spo/internal/app/hwkeys"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Refusals of the pipeline.
@@ -65,24 +67,24 @@ const (
 // Pipeline holds the ports of stages 6 to 12. Exactly one of Submitter and
 // Queue is set.
 type Pipeline struct {
-	Signers   ports.SignerDirectory
-	Min       ports.MinOutputCalculator
-	Fees      ports.FeeEstimator
-	Bodies    ports.TxBodyBuilder
-	Assembler ports.TxAssembler
-	Confirmer ports.Confirmer
+	Signers   keyport.SignerDirectory
+	Min       txport.MinOutputCalculator
+	Fees      txport.FeeEstimator
+	Bodies    txport.TxBodyBuilder
+	Assembler txport.TxAssembler
+	Confirmer txport.Confirmer
 	// SourceNotes are added to the summary of a transaction whose checks rest on
 	// two sources (a cross-check): the sources share a host and the operator
 	// declared them independent.
 	SourceNotes []string
-	Submitter   ports.TxSubmitter
-	Queue       ports.TxQueue
+	Submitter   chainport.TxSubmitter
+	Queue       txport.TxQueue
 	Approval    ApprovalPolicy
 	// Canonicalizer brings the body to the form a hardware wallet accepts. It
 	// is needed exactly when a slot of the plan is held by hardware; nil with a
 	// hardware slot is refused by Prepare (ErrNoCanonicalizer). It is never
 	// called for a plan of software keys.
-	Canonicalizer ports.HardwareCanonicalizer
+	Canonicalizer txport.HardwareCanonicalizer
 	// Collect, when set, opens a witness collection in place of the delivery: see
 	// collect.go. The route stays wired, because the collection is sent by it later.
 	Collect Collector
@@ -96,7 +98,7 @@ type Slot struct {
 	// NAME.staking. Empty takes the label.
 	Name string
 	Key  custody.KeyRef
-	Hash txbuild.KeyHash
+	Hash chain.KeyHash
 	// VKey is the public key envelope of a slot whose key is not stored under Name.
 	VKey []byte
 	// Party is the co-signer the slot is assigned to (ADR 0005), if any: a
@@ -144,7 +146,7 @@ type Prepared struct {
 	all       []Slot
 	needed    uint // see PrepareOptions.Needed
 	slots     []Slot
-	witnesser []ports.TxWitnesser
+	witnesser []txport.TxWitnesser
 	// hardware is true when a planned slot is held by a hardware wallet: the
 	// body is then canonicalised before it is fixed. unrestricted is the
 	// operator's consent to the device's unrestricted mode.
@@ -232,7 +234,7 @@ func (p Pipeline) PrepareWith(draft txbuild.Draft, slots []Slot, witnesses uint,
 	for _, k := range draft.RequiredStakeKeys() {
 		found := false
 		for _, s := range slots {
-			if s.Key.Role == custody.RoleStake && s.Hash == txbuild.KeyHash(k) {
+			if s.Key.Role == custody.RoleStake && s.Hash == chain.KeyHash(k) {
 				found = true
 			}
 		}
@@ -246,10 +248,10 @@ func (p Pipeline) PrepareWith(draft txbuild.Draft, slots []Slot, witnesses uint,
 	// (SPO-05c-INV-005): a slot assigned to a co-signer, or left to another
 	// signer (External), is not signed here even when its key is also in this
 	// workspace. The directory chooses only among slots with no assignment.
-	dir := ports.ForPlan(p.Signers)
+	dir := keyport.ForPlan(p.Signers)
 	var local, remote []Slot
 	var assignedProblems []custody.Problem
-	signers := map[int]ports.Signer{}
+	signers := map[int]keyport.Signer{}
 	deviceDeferred := false
 	devicePays, deviceCold := false, false
 	for _, s := range slots {
@@ -257,7 +259,7 @@ func (p Pipeline) PrepareWith(draft txbuild.Draft, slots []Slot, witnesses uint,
 		if err != nil {
 			return Prepared{}, err
 		}
-		var now ports.Signer
+		var now keyport.Signer
 		deferred := false
 		for _, c := range conn {
 			if c.Deferred {
@@ -270,7 +272,7 @@ func (p Pipeline) PrepareWith(draft txbuild.Draft, slots []Slot, witnesses uint,
 		assigned := s.Party != (identity.Fingerprint{}) || s.External
 		// A key held on a device, connected or not, is signed on the device; with
 		// AllowPending such a slot is left for the operator's later run, as before.
-		onDevice := hwkeys.IsHardware(now) || (now == nil && hwkeys.OnDevice(dir, s.Key))
+		onDevice := txport.IsHardware(now) || (now == nil && txport.OnDevice(dir, s.Key))
 		if !assigned && onDevice {
 			devicePays = devicePays || s.Key.Role == custody.RolePayment
 			deviceCold = deviceCold || s.Key.Role == custody.RolePoolCold
@@ -305,7 +307,7 @@ func (p Pipeline) PrepareWith(draft txbuild.Draft, slots []Slot, witnesses uint,
 	if opt.RefuseMixed {
 		hw, soft := false, false
 		for i := range local {
-			if hwkeys.IsHardware(signers[i]) {
+			if txport.IsHardware(signers[i]) {
 				hw = true
 			} else {
 				soft = true
@@ -328,7 +330,7 @@ func (p Pipeline) PrepareWith(draft txbuild.Draft, slots []Slot, witnesses uint,
 		if s.Features != nil {
 			f = s.Features
 		}
-		if hwkeys.IsHardware(signers[i]) {
+		if txport.IsHardware(signers[i]) {
 			hardware = true
 			if opt.Unrestricted {
 				f = withFeature(f, custody.FeatUnrestricted)
@@ -345,17 +347,17 @@ func (p Pipeline) PrepareWith(draft txbuild.Draft, slots []Slot, witnesses uint,
 	}
 	var plan custody.Plan
 	if len(cs) > 0 {
-		if plan, err = ports.PlanSignatures(dir, cs); err != nil {
+		if plan, err = keyport.PlanSignatures(dir, cs); err != nil {
 			return Prepared{}, err
 		}
 	}
 	out := Prepared{Plan: plan, all: all, needed: opt.Needed, slots: slots, Pending: remote, hardware: hardware, unrestricted: opt.Unrestricted && hardware}
 	for _, s := range slots {
-		signer, err := ports.SignerForOperation(dir, s.Key, custody.OpWitnessTx)
+		signer, err := keyport.SignerForOperation(dir, s.Key, custody.OpWitnessTx)
 		if err != nil {
 			return Prepared{}, err
 		}
-		w, ok := signer.(ports.TxWitnesser)
+		w, ok := signer.(txport.TxWitnesser)
 		if !ok {
 			return Prepared{}, fmt.Errorf("%w: the %s", ErrNoSigner, s.Key)
 		}
@@ -368,7 +370,7 @@ func (p Pipeline) PrepareWith(draft txbuild.Draft, slots []Slot, witnesses uint,
 // to the form a hardware wallet accepts (the Canonicalizer runs after the
 // builder, inside the fee loop, so the fee is estimated for the canonical body
 // and its id is the one displayed and signed).
-func CanonicalBodies(ctx context.Context, c ports.HardwareCanonicalizer, build txbuild.BodyFunc, opt ports.HardwareTxOptions) txbuild.BodyFunc {
+func CanonicalBodies(ctx context.Context, c txport.HardwareCanonicalizer, build txbuild.BodyFunc, opt txport.HardwareTxOptions) txbuild.BodyFunc {
 	return func(spec txbuild.BodySpec) (txbuild.TxBody, error) {
 		b, err := build(spec)
 		if err != nil {
@@ -403,16 +405,16 @@ type Input struct {
 	Witnesses uint
 	// Summary is the operator's view; Execute fills in the figures of the
 	// balanced body (inputs, outputs, fee, TTL, size, id, route).
-	Summary ports.TxSummary
+	Summary txport.TxSummary
 	// Queued is the queue entry; Execute fills in the signed transaction.
-	Queued ports.QueuedTx
+	Queued txport.QueuedTx
 	// Stage, when set, is called with the id and the validity bound of the
 	// assembled transaction after every check has passed and right before it is
 	// queued or submitted. A command that must keep a record for the
 	// transaction (a pending update, hazard H9) writes it there, so a crash
 	// after the submission cannot lose it. The fields it returns are added to
 	// the queue entry; an error stops the delivery before anything leaves.
-	Stage func(ctx context.Context, id chain.TxID, validUntil uint64, queued bool) ([]ports.QueuedField, error)
+	Stage func(ctx context.Context, id chain.TxID, validUntil uint64, queued bool) ([]txport.QueuedField, error)
 	// SkipSizeCheck leaves the size check out (nobody sets it today:
 	// 01_claimRewards skips it upstream, SPO-01claimRewards-INV-005, and
 	// the port does not).
@@ -492,13 +494,13 @@ func (p Prepared) SignWith(ctx context.Context, body txbuild.TxBody, changeKeys 
 //
 // spec: SPO-Xcustody-INV-760, SPO-Xcustody-INV-762
 func (p Prepared) witness(ctx context.Context, i int, body txbuild.TxBody, changeKeys []custody.KeyRef) (map[int]txbuild.Witness, error) {
-	opt := ports.HardwareTxOptions{Unrestricted: p.unrestricted, ChangeKeys: changeKeys}
-	if hw, ok := p.witnesser[i].(ports.HardwareMultiWitnesser); ok {
+	opt := txport.HardwareTxOptions{Unrestricted: p.unrestricted, ChangeKeys: changeKeys}
+	if hw, ok := p.witnesser[i].(txport.HardwareMultiWitnesser); ok {
 		var keys []custody.KeyRef
 		at := map[custody.KeyRef]int{}
 		slotKey := map[int]int{}
 		for j, slot := range p.slots {
-			if _, same := p.witnesser[j].(ports.HardwareMultiWitnesser); !same {
+			if _, same := p.witnesser[j].(txport.HardwareMultiWitnesser); !same {
 				continue
 			}
 			if _, dup := at[slot.Key]; !dup {
@@ -522,7 +524,7 @@ func (p Prepared) witness(ctx context.Context, i int, body txbuild.TxBody, chang
 	}
 	var w txbuild.Witness
 	var err error
-	if hw, ok := p.witnesser[i].(ports.HardwareWitnesser); ok {
+	if hw, ok := p.witnesser[i].(txport.HardwareWitnesser); ok {
 		w, err = hw.WitnessWith(ctx, p.slots[i].Key, body, opt)
 	} else {
 		w, err = p.witnesser[i].Witness(ctx, p.slots[i].Key, body)
@@ -549,7 +551,7 @@ func changeKeys(in Input, spec txbuild.BodySpec) []custody.KeyRef {
 func (p Pipeline) DeviceChangeKeys(in Input, spec txbuild.BodySpec) []custody.KeyRef {
 	var out []custody.KeyRef
 	for _, k := range changeKeys(in, spec) {
-		if hwkeys.OnDevice(p.Signers, k) {
+		if txport.OnDevice(p.Signers, k) {
 			out = append(out, k)
 		}
 	}
@@ -583,7 +585,7 @@ func (p Pipeline) BuildCtx(ctx context.Context, in Input) (Built, error) {
 		if p.Canonicalizer == nil {
 			return Built{}, ErrNoCanonicalizer
 		}
-		build = CanonicalBodies(ctx, p.Canonicalizer, build, ports.HardwareTxOptions{Unrestricted: in.Prepared.unrestricted})
+		build = CanonicalBodies(ctx, p.Canonicalizer, build, txport.HardwareTxOptions{Unrestricted: in.Prepared.unrestricted})
 	}
 	bal, err := in.Draft.Balance(in.TTL, txbuild.Ledger{
 		MinOutput: func(o txbuild.Output) (chain.Lovelace, error) { return p.Min.MinOutput(in.Params, o) },
@@ -675,7 +677,7 @@ func (p Pipeline) Deliver(ctx context.Context, in Input, body txbuild.TxBody, sp
 			return Result{}, err
 		}
 		if p.Queue != nil && len(extra) > 0 {
-			in.Queued.Extra = append(append([]ports.QueuedField(nil), in.Queued.Extra...), extra...)
+			in.Queued.Extra = append(append([]txport.QueuedField(nil), in.Queued.Extra...), extra...)
 		}
 	}
 	if p.Queue != nil {

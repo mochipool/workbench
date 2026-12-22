@@ -10,9 +10,11 @@ import (
 	"strings"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // Gate A (SPO-Xmulti-OUT-016). Whenever the stored name of a selected owner is
@@ -75,7 +77,7 @@ func init() {
 }
 
 func rawOf(b []byte) []byte {
-	env, err := pool.ParseEnvelope(b)
+	env, err := keyfile.ParseEnvelope(b)
 	if err != nil {
 		return nil
 	}
@@ -111,8 +113,8 @@ func counterCold(b []byte) []byte {
 
 // certNames reports whether the certificate envelope b carries the 28-byte
 // hash h (the credential or pool id the certificate is about).
-func certNames(b []byte, h txbuild.KeyHash) bool {
-	env, err := pool.ParseEnvelope(b)
+func certNames(b []byte, h chain.KeyHash) bool {
+	env, err := keyfile.ParseEnvelope(b)
 	if err != nil {
 		return false
 	}
@@ -125,7 +127,7 @@ func certNames(b []byte, h txbuild.KeyHash) bool {
 // certificate type, [3, <operator>, ...] or [4, <operator>, <epoch>]. nil when
 // the envelope is not such a certificate.
 func certOperator(b []byte) []byte {
-	env, err := pool.ParseEnvelope(b)
+	env, err := keyfile.ParseEnvelope(b)
 	if err != nil {
 		return nil
 	}
@@ -435,14 +437,14 @@ func (u ImportWorkspace) checkCoherence(ctx context.Context, ws *wsSnapshot, fin
 		return nil
 	}()
 
-	inspect := func(a *resArtefact) (ports.AddressInfo, bool) {
+	inspect := func(a *resArtefact) (chainport.AddressInfo, bool) {
 		if a.data == nil || u.Addresses == nil {
-			return ports.AddressInfo{}, false
+			return chainport.AddressInfo{}, false
 		}
 		info, err := u.Addresses.InspectAddress(chain.Address(strings.TrimSpace(string(a.data))))
 		return info, err == nil
 	}
-	hashIs := func(h *txbuild.KeyHash, k []byte) bool { return h != nil && k != nil && *h == txbuild.HashKey(k) }
+	hashIs := func(h *chain.KeyHash, k []byte) bool { return h != nil && k != nil && *h == txbuild.HashKey(k) }
 
 	maxKes, kesVK := -1, map[int][]byte{}
 	for _, r := range refs {
@@ -624,7 +626,7 @@ func (u ImportWorkspace) checkCoherence(ctx context.Context, ws *wsSnapshot, fin
 // key, a certificate or address for the stake or payment key. Empty when
 // nothing does.
 func (c *coherence) identityAnchor(views map[slotKey]*slotView, keys []slotKey, refs []ports.NamedRef, final string,
-	inspect func(*resArtefact) (ports.AddressInfo, bool), hashIs func(*txbuild.KeyHash, []byte) bool) string {
+	inspect func(*resArtefact) (chainport.AddressInfo, bool), hashIs func(*chain.KeyHash, []byte) bool) string {
 	for _, k := range keys {
 		if v := views[k]; v.id != nil && v.side == bothSides {
 			return fmt.Sprintf("the %s of %q is the same on both sides", k.vk, k.name)

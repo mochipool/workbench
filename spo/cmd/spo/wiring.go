@@ -27,6 +27,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
+	"github.com/mochipool/workbench/spo/internal/ports/scratchport"
 )
 
 // newDeps wires the adapters to the command tree. term may be nil (stdin).
@@ -54,7 +57,7 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 			return ""
 		},
 		OpenSink:    openSink,
-		OpenScratch: func(dir string) (ports.Scratch, error) { return scratchdir.Open(dir) },
+		OpenScratch: func(dir string) (scratchport.Scratch, error) { return scratchdir.Open(dir) },
 		OpenLayoutDir: func(dir, workspaceFile string) (layoutexport.Dir, error) {
 			d, err := layoutdir.Open(dir, workspaceFile)
 			if err != nil {
@@ -71,7 +74,7 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 				return cli.LayoutDir{Reader: d, Pins: d, Close: d.Close}, nil
 			},
 			Tables: layoutTables{},
-			Credential: func(pass *secret.Buffer, factors *cli.FactorOpen) (ports.LayoutKeyOpener, ports.SnapshotFileWriter) {
+			Credential: func(pass *secret.Buffer, factors *cli.FactorOpen) (layoutport.LayoutKeyOpener, layoutport.SnapshotFileWriter) {
 				var c sqlitestore.SnapshotCredential
 				if factors != nil {
 					in := factorInputs(*factors)
@@ -510,14 +513,14 @@ func openSink(ctx context.Context, url string) (backupsink.Sink, error) {
 		if err != nil {
 			return backupsink.Sink{}, err
 		}
-		return backupsink.Sink{Kind: ports.SinkDir, Writer: d, Reader: d, Lister: d, Ranger: d, Probe: d}, nil
+		return backupsink.Sink{Kind: objectport.SinkDir, Writer: d, Reader: d, Lister: d, Ranger: d, Probe: d}, nil
 	case strings.HasPrefix(url, "s3://"):
 		bucket, prefix, _ := strings.Cut(strings.TrimPrefix(url, "s3://"), "/")
 		s, err := objs3.New(ctx, bucket, prefix)
 		if err != nil {
 			return backupsink.Sink{}, err
 		}
-		return backupsink.Sink{Kind: ports.SinkS3, Writer: s, Reader: s, Lister: s, Ranger: s, Probe: s}, nil
+		return backupsink.Sink{Kind: objectport.SinkS3, Writer: s, Reader: s, Lister: s, Ranger: s, Probe: s}, nil
 	}
 	return backupsink.Sink{}, errors.New("a sink is s3://bucket/prefix or dir:/absolute/path")
 }
@@ -525,7 +528,7 @@ func openSink(ctx context.Context, url string) (backupsink.Sink, error) {
 // layoutTables is the store's unlock-policy check on the slot table of a layout.
 type layoutTables struct{}
 
-func (layoutTables) CheckSlotTable(m ports.SnapshotMeta, s []ports.SnapshotSlot) error {
+func (layoutTables) CheckSlotTable(m layoutport.SnapshotMeta, s []layoutport.SnapshotSlot) error {
 	return mapStoreErr(sqlitestore.CheckLayoutSlotTable(m, s))
 }
 
@@ -535,7 +538,7 @@ type layoutCred struct {
 	c sqlitestore.SnapshotCredential
 }
 
-func (l layoutCred) OpenLayoutKeys(ctx context.Context, m ports.SnapshotMeta, s []ports.SnapshotSlot) (ports.ObjectOpener, error) {
+func (l layoutCred) OpenLayoutKeys(ctx context.Context, m layoutport.SnapshotMeta, s []layoutport.SnapshotSlot) (layoutport.ObjectOpener, error) {
 	o, err := sqlitestore.OpenLayoutKeys(ctx, m, s, l.c)
 	if err != nil {
 		if errors.Is(err, sqlitestore.ErrNoFactorSlot) {
@@ -546,7 +549,7 @@ func (l layoutCred) OpenLayoutKeys(ctx context.Context, m ports.SnapshotMeta, s 
 	return o, nil
 }
 
-func (l layoutCred) WriteSnapshotFile(ctx context.Context, path string, snap ports.Snapshot) error {
+func (l layoutCred) WriteSnapshotFile(ctx context.Context, path string, snap layoutport.Snapshot) error {
 	err := sqlitestore.WriteLayoutFile(ctx, path, snap, l.c)
 	if errors.Is(err, sqlitestore.ErrNoFactorSlot) {
 		return cli.ErrWrongPassphrase
@@ -562,7 +565,7 @@ type layoutSession struct {
 	u *sqlitestore.LayoutUnlock
 }
 
-func (l *layoutSession) OpenLayoutKeys(ctx context.Context, m ports.SnapshotMeta, s []ports.SnapshotSlot) (ports.ObjectOpener, error) {
+func (l *layoutSession) OpenLayoutKeys(ctx context.Context, m layoutport.SnapshotMeta, s []layoutport.SnapshotSlot) (layoutport.ObjectOpener, error) {
 	o, u, err := sqlitestore.UnlockLayout(ctx, m, s, l.c)
 	if err != nil {
 		if errors.Is(err, sqlitestore.ErrNoFactorSlot) {
@@ -574,7 +577,7 @@ func (l *layoutSession) OpenLayoutKeys(ctx context.Context, m ports.SnapshotMeta
 	return o, nil
 }
 
-func (l *layoutSession) WriteSnapshotFile(ctx context.Context, path string, snap ports.Snapshot) error {
+func (l *layoutSession) WriteSnapshotFile(ctx context.Context, path string, snap layoutport.Snapshot) error {
 	if l.u == nil {
 		return errors.New("the layout was not unlocked")
 	}

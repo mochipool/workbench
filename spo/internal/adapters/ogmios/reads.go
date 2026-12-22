@@ -10,17 +10,18 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
 )
 
 var (
-	_ ports.TipReader                = (*Client)(nil)
-	_ ports.TipTimeReader            = (*Client)(nil)
-	_ ports.SyncChecker              = (*Client)(nil)
-	_ ports.EpochReader              = (*Client)(nil)
-	_ ports.ProtocolParametersReader = (*Client)(nil)
-	_ ports.UtxoReader               = (*Client)(nil)
-	_ ports.UtxoResolver             = (*Client)(nil)
+	_ chainport.TipReader                = (*Client)(nil)
+	_ chainport.TipTimeReader            = (*Client)(nil)
+	_ chainport.SyncChecker              = (*Client)(nil)
+	_ governanceport.EpochReader         = (*Client)(nil)
+	_ chainport.ProtocolParametersReader = (*Client)(nil)
+	_ chainport.UtxoReader               = (*Client)(nil)
+	_ chainport.UtxoResolver             = (*Client)(nil)
 )
 
 // maxResolveRefs bounds one resolution: a transaction body has at most a few
@@ -45,7 +46,7 @@ func (c *Client) tipSlot(ctx context.Context) (uint64, error) {
 	return uint64(*p.Slot), nil
 }
 
-// Tip implements ports.TipReader: queryLedgerState/tip and /epoch.
+// Tip implements chainport.TipReader: queryLedgerState/tip and /epoch.
 func (c *Client) Tip(ctx context.Context) (chain.Tip, error) {
 	slot, err := c.tipSlot(ctx)
 	if err != nil {
@@ -58,7 +59,7 @@ func (c *Client) Tip(ctx context.Context) (chain.Tip, error) {
 	return chain.Tip{Slot: slot, Epoch: epoch}, nil
 }
 
-// Epoch implements ports.EpochReader: queryLedgerState/epoch, a number.
+// Epoch implements governanceport.EpochReader: queryLedgerState/epoch, a number.
 func (c *Client) Epoch(ctx context.Context) (uint64, error) {
 	const method = "queryLedgerState/epoch"
 	var e *uintVal
@@ -71,7 +72,7 @@ func (c *Client) Epoch(ctx context.Context) (uint64, error) {
 	return uint64(*e), nil
 }
 
-// TipTime implements ports.TipTimeReader. Ogmios states a tip as a slot; its
+// TipTime implements chainport.TipTimeReader. Ogmios states a tip as a slot; its
 // time follows from the era summaries (start slot, start time relative to the
 // system start, slot length) and the start time of the genesis.
 func (c *Client) TipTime(ctx context.Context) (time.Time, error) {
@@ -122,7 +123,7 @@ func (c *Client) TipTime(ctx context.Context) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("ogmios %s: no era holds the tip's slot %d", method, slot)
 }
 
-// Synced implements ports.SyncChecker: the time of the ledger tip is within
+// Synced implements chainport.SyncChecker: the time of the ledger tip is within
 // chain.TipFreshnessWindow of this machine's clock.
 func (c *Client) Synced(ctx context.Context) (bool, error) {
 	t, err := c.TipTime(ctx)
@@ -132,7 +133,7 @@ func (c *Client) Synced(ctx context.Context) (bool, error) {
 	return time.Since(t).Abs() <= chain.TipFreshnessWindow, nil
 }
 
-// ProtocolParameters implements ports.ProtocolParametersReader:
+// ProtocolParameters implements chainport.ProtocolParametersReader:
 // queryLedgerState/protocolParameters, and /epoch for the epoch they are read
 // in. A field that is absent is an error: no default is invented. So is a
 // non-zero minUtxoDepositConstant, which the minimum output rule here has no
@@ -287,7 +288,7 @@ func (c *Client) utxo(ctx context.Context, params map[string]any) ([]output, err
 	return out, nil
 }
 
-// Utxos implements ports.UtxoReader: queryLedgerState/utxo by address. The
+// Utxos implements chainport.UtxoReader: queryLedgerState/utxo by address. The
 // result is not paged. An output at another address than the one asked for makes
 // the whole answer an error.
 func (c *Client) Utxos(ctx context.Context, addr chain.Address) ([]chain.Utxo, error) {
@@ -339,7 +340,7 @@ func (c *Client) lookup(ctx context.Context, refs []chain.OutRef) (map[chain.Out
 	return out, nil
 }
 
-// ResolveUtxos implements ports.UtxoResolver: queryLedgerState/utxo by output
+// ResolveUtxos implements chainport.UtxoResolver: queryLedgerState/utxo by output
 // reference. Ogmios answers from the whole UTxO set of the ledger state, so a
 // reference that a well-formed answer lacks is not in it: the output is spent
 // or never existed (None), the reading the node adapter makes of the same

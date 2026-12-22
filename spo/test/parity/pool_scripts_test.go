@@ -23,6 +23,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -67,7 +69,7 @@ func (f epochTip) Tip(context.Context) (chain.Tip, error) {
 
 type yes struct{}
 
-func (yes) Confirm(context.Context, ports.TxSummary) (bool, error) { return true, nil }
+func (yes) Confirm(context.Context, txport.TxSummary) (bool, error) { return true, nil }
 
 type clockAt struct{ t time.Time }
 
@@ -194,7 +196,7 @@ func (e env) poolKit(t *testing.T, dir string, slot, epoch uint64, at time.Time)
 func (e env) goGenerate(t *testing.T, dir string, req poolops.GenerateRequest, c pool.Choices) (poolops.GeneratedPool, error) {
 	t.Helper()
 	store, file, led, _, _ := e.poolKit(t, dir, 0, 0, time.Now())
-	return poolops.GeneratePoolCertificate{Store: store, Params: file, Certs: led, Hasher: led, Clock: clockAt{time.Now()}, NetworkID: ports.NetworkTestnet, Choices: c}.Run(bg, req)
+	return poolops.GeneratePoolCertificate{Store: store, Params: file, Certs: led, Hasher: led, Clock: clockAt{time.Now()}, NetworkID: chainport.NetworkTestnet, Choices: c}.Run(bg, req)
 }
 
 // 05a: the certificate, the id files, the metadata and the updated descriptor
@@ -384,7 +386,7 @@ func (r poolRun) goRegister(t *testing.T, slot, epoch uint64, at time.Time, opts
 	store, file, led, tip, clock := r.e.poolKit(t, r.port, slot, epoch, at)
 	uc := poolops.RegisterPool{Store: store, Addresses: led, Params: file, Tip: tip, Utxos: file,
 		Pipeline:  txflow.Pipeline{Signers: native.Signers{Vault: store.Anchor()}, Min: led, Fees: led, Bodies: led, Assembler: led, Queue: file, Confirmer: yes{}, Approval: txflow.ApprovalSkip},
-		PoolCerts: led, StakeCerts: led, TxIDs: led, Hasher: led, Clock: clock, Attach: file, NetworkID: ports.NetworkTestnet}
+		PoolCerts: led, StakeCerts: led, TxIDs: led, Hasher: led, Clock: clock, Attach: file, NetworkID: chainport.NetworkTestnet}
 	for _, o := range opts {
 		o(&uc)
 	}
@@ -751,7 +753,7 @@ func TestPoolRetirementMatchesUpstream(t *testing.T) {
 		store, file, led, _, clock := e.poolKit(t, port, 0, 0, time.Now())
 		uc := poolops.RetirePool{Store: store, Addresses: led, Params: file, Tip: epochTip{upTTL - 100000, cur}, Utxos: file,
 			Pipeline:  txflow.Pipeline{Signers: native.Signers{Vault: store.Anchor()}, Min: led, Fees: led, Bodies: led, Assembler: led, Queue: file, Confirmer: yes{}},
-			PoolCerts: led, Clock: clock, NetworkID: ports.NetworkTestnet}
+			PoolCerts: led, Clock: clock, NetworkID: chainport.NetworkTestnet}
 		res, err := uc.Run(bg, poolops.RetireRequest{Pool: "mypool", Payer: "w.payment"})
 		if err != nil {
 			t.Fatal(err)

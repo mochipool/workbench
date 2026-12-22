@@ -1,13 +1,13 @@
 package cli
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
+
 	"bytes"
 	"context"
 	"errors"
 	"strings"
 	"testing"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 // A spo.toml that cannot name a backend (SPO-Xunlock-PRE-050) refuses every
@@ -22,13 +22,13 @@ func TestAnUntrustedSpoTomlRefusesEveryBackend(t *testing.T) {
 		BackendRefusal: refusal}
 	built := 0
 	a := newApp(Deps{Err: &bytes.Buffer{}, Config: memConfig(map[string]WorkspaceConfig{"/ws": cfg}),
-		KeyWrap: func(ports.BackendRef, *VaultConfig, *KMSConfig) (ports.KeyWrapBackend, error) {
+		KeyWrap: func(wrapport.BackendRef, *VaultConfig, *KMSConfig) (wrapport.KeyWrapBackend, error) {
 			built++
 			return nil, nil
 		}})
 	a.workspace = "/ws"
-	same := ports.BackendRef{Kind: ports.BackendVaultTransit, Address: "https://vault.example:8200", Key: "transit/spo"}
-	if err := a.backendCheck(same); !errors.Is(err, refusal) || errors.Is(err, ports.ErrBackendMismatch) || strings.Contains(err.Error(), "altered") {
+	same := wrapport.BackendRef{Kind: wrapport.BackendVaultTransit, Address: "https://vault.example:8200", Key: "transit/spo"}
+	if err := a.backendCheck(same); !errors.Is(err, refusal) || errors.Is(err, wrapport.ErrBackendMismatch) || strings.Contains(err.Error(), "altered") {
 		t.Fatalf("the check (the file's own reason, not a mismatch of the slot): %v", err)
 	}
 	if _, err := a.backendResolver()(context.Background(), same); !errors.Is(err, refusal) || built != 0 {

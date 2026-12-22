@@ -7,6 +7,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // RouteCollect is the route of a transaction whose signatures are collected.
@@ -24,8 +25,8 @@ type Collecting struct {
 	// Needed, when set, is how many of the slots are enough (PrepareOptions.Needed).
 	Needed   uint
 	Local    Prepared
-	Summary  ports.TxSummary
-	Queued   ports.QueuedTx
+	Summary  txport.TxSummary
+	Queued   txport.QueuedTx
 	Consumes []ports.NamedRef
 }
 
@@ -76,7 +77,7 @@ func (p Pipeline) collect(ctx context.Context, in Input, b Built, skipped bool) 
 		if err != nil {
 			return Result{}, err
 		}
-		in.Queued.Extra = append(append([]ports.QueuedField(nil), in.Queued.Extra...), extra...)
+		in.Queued.Extra = append(append([]txport.QueuedField(nil), in.Queued.Extra...), extra...)
 	}
 	if err := p.Collect(ctx, Collecting{Body: body, TTL: spec.TTL, Slots: in.Prepared.all, Needed: in.Prepared.needed, Local: in.Prepared, Summary: in.Summary, Queued: in.Queued, Consumes: in.Consumes}); err != nil {
 		return Result{}, err

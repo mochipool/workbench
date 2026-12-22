@@ -10,6 +10,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -77,7 +78,7 @@ func (r *rogue) send(m party.RotationAnnouncement) multisig.Handled {
 	if err != nil {
 		r.s.t.Fatal(err)
 	}
-	h, err := r.s.C.Coordinator().Handle(ctx, partyrig.Received(env, ports.ViaFile))
+	h, err := r.s.C.Coordinator().Handle(ctx, partyrig.Received(env, envelopeport.ViaFile))
 	if err != nil {
 		r.s.t.Fatal(err)
 	}

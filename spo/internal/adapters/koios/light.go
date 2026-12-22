@@ -12,13 +12,13 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // LightParameters reads the hosted "light-mode parameters" file that upstream
 // fetches from lightModeParametersURL (SPO-Clight-EXT-001, SPO-Cconf-EXT-001).
 //
-// It is a second constructor behind the same ports.ProtocolParametersReader,
+// It is a second constructor behind the same chainport.ProtocolParametersReader,
 // not part of Client, because it is a different provider: a third-party file
 // host with no Koios token (SPO-Clight-INV-004), a different document shape
 // (cardano-cli camelCase JSON plus a "sposcriptsLightMode" metadata object,
@@ -35,7 +35,7 @@ type LightParameters struct {
 	file []byte
 }
 
-var _ ports.ProtocolParametersReader = (*LightParameters)(nil)
+var _ chainport.ProtocolParametersReader = (*LightParameters)(nil)
 
 // LightConfig builds a LightParameters.
 type LightConfig struct {
@@ -106,7 +106,7 @@ func NewLightParameters(cfg LightConfig) (*LightParameters, error) {
 	return &LightParameters{c: c, magic: cfg.Magic, cli: cfg.LocalCLI, now: now}, nil
 }
 
-// Source implements ports.ChainSource.
+// Source implements chainport.ChainSource.
 func (l *LightParameters) Source() chain.Source { return l.c.source }
 
 type lightDoc struct {

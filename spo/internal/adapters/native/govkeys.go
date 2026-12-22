@@ -9,7 +9,8 @@ import (
 	"github.com/blinklabs-io/bursa/bip32"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // Envelope types and descriptions of the governance keys: those of cardano-cli
@@ -37,24 +38,24 @@ const (
 	signerCCHotSDesc  = "Constitutional Committee Hot Extended Signing Key"
 )
 
-// GenerateDRep implements ports.DRepKeyGenerator.
+// GenerateDRep implements governanceport.DRepKeyGenerator.
 //
 // spec: SPO-21a-EXT-001
-func (SoftwareKeys) GenerateDRep(context.Context) (ports.KeyPair, error) {
+func (SoftwareKeys) GenerateDRep(context.Context) (keyport.KeyPair, error) {
 	return randomEd25519(drepVType, drepVDesc, drepSType, drepSDesc)
 }
 
-// GenerateCommitteeCold implements ports.CommitteeColdKeyGenerator.
+// GenerateCommitteeCold implements governanceport.CommitteeColdKeyGenerator.
 //
 // spec: SPO-23a-EXT-001
-func (SoftwareKeys) GenerateCommitteeCold(context.Context) (ports.KeyPair, error) {
+func (SoftwareKeys) GenerateCommitteeCold(context.Context) (keyport.KeyPair, error) {
 	return randomEd25519(ccColdVType, ccColdVDesc, ccColdSType, ccColdSDesc)
 }
 
-// GenerateCommitteeHot implements ports.CommitteeHotKeyGenerator.
+// GenerateCommitteeHot implements governanceport.CommitteeHotKeyGenerator.
 //
 // spec: SPO-23b-EXT-001
-func (SoftwareKeys) GenerateCommitteeHot(context.Context) (ports.KeyPair, error) {
+func (SoftwareKeys) GenerateCommitteeHot(context.Context) (keyport.KeyPair, error) {
 	return randomEd25519(ccHotVType, ccHotVDesc, ccHotSType, ccHotSDesc)
 }
 
@@ -64,7 +65,7 @@ func (SoftwareKeys) GenerateCommitteeHot(context.Context) (ports.KeyPair, error)
 // one, with the descriptions cardano-signer writes and its two-space indent.
 func deriveGov(mnemonic *secret.Buffer, account, index uint32,
 	child func(bip32.XPrv, uint32) (bip32.XPrv, error),
-	vkey, skey func(bip32.XPrv) (bursa.KeyFile, error), vDesc, sDesc string) (ports.KeyPair, error) {
+	vkey, skey func(bip32.XPrv) (bursa.KeyFile, error), vDesc, sDesc string) (keyport.KeyPair, error) {
 	var root, acct, key bip32.XPrv
 	defer func() {
 		for _, k := range []bip32.XPrv{root, acct, key} {
@@ -78,61 +79,61 @@ func deriveGov(mnemonic *secret.Buffer, account, index uint32,
 	})
 	if err != nil {
 		if errors.Is(err, secret.ErrDestroyed) {
-			return ports.KeyPair{}, err
+			return keyport.KeyPair{}, err
 		}
-		return ports.KeyPair{}, ports.ErrInvalidMnemonic
+		return keyport.KeyPair{}, keyport.ErrInvalidMnemonic
 	}
 	if acct, err = bursa.GetAccountKey(root, account); err != nil {
-		return ports.KeyPair{}, fmt.Errorf("account %d: %w", account, err)
+		return keyport.KeyPair{}, fmt.Errorf("account %d: %w", account, err)
 	}
 	if key, err = child(acct, index); err != nil {
-		return ports.KeyPair{}, fmt.Errorf("index %d: %w", index, err)
+		return keyport.KeyPair{}, fmt.Errorf("index %d: %w", index, err)
 	}
 	v, err := vkey(key)
 	if err != nil {
-		return ports.KeyPair{}, err
+		return keyport.KeyPair{}, err
 	}
 	v.Description = vDesc
 	s, err := skey(key)
 	if err != nil {
-		return ports.KeyPair{}, err
+		return keyport.KeyPair{}, err
 	}
 	s.Description = sDesc
 	vjson, err := envelopeIndent(v, "  ")
 	if err != nil {
-		return ports.KeyPair{}, err
+		return keyport.KeyPair{}, err
 	}
 	sjson, err := envelopeIndent(s, "  ")
 	if err != nil {
-		return ports.KeyPair{}, err
+		return keyport.KeyPair{}, err
 	}
-	return ports.KeyPair{VKey: vjson, SKey: secret.Take(sjson)}, nil
+	return keyport.KeyPair{VKey: vjson, SKey: secret.Take(sjson)}, nil
 }
 
-// DeriveDRep implements ports.GovernanceDeriver: 1852H/1815H/<account>H/3/<index>.
+// DeriveDRep implements governanceport.GovernanceDeriver: 1852H/1815H/<account>H/3/<index>.
 //
 // spec: SPO-21a-INV-002, SPO-21a-EXT-003, SPO-21a-OUT-003
-func (SoftwareKeys) DeriveDRep(_ context.Context, m *secret.Buffer, account, index uint32) (ports.KeyPair, error) {
+func (SoftwareKeys) DeriveDRep(_ context.Context, m *secret.Buffer, account, index uint32) (keyport.KeyPair, error) {
 	return deriveGov(m, account, index, bursa.GetDRepKey, bursa.GetDRepVKey, bursa.GetDRepSKey, signerDRepVDesc, signerDRepSDesc)
 }
 
-// DeriveCommitteeCold implements ports.GovernanceDeriver: role 4.
+// DeriveCommitteeCold implements governanceport.GovernanceDeriver: role 4.
 //
 // spec: SPO-23a-INV-002, SPO-23a-EXT-003
-func (SoftwareKeys) DeriveCommitteeCold(_ context.Context, m *secret.Buffer, account, index uint32) (ports.KeyPair, error) {
+func (SoftwareKeys) DeriveCommitteeCold(_ context.Context, m *secret.Buffer, account, index uint32) (keyport.KeyPair, error) {
 	return deriveGov(m, account, index, bursa.GetCommitteeColdKey, bursa.GetCommitteeColdVKey, bursa.GetCommitteeColdSKey, signerCCColdVDesc, signerCCColdSDesc)
 }
 
-// DeriveColdMnemonicVKey implements ports.ColdMnemonicVKeyDeriver: the committee
+// DeriveColdMnemonicVKey implements keyport.ColdMnemonicVKeyDeriver: the committee
 // cold verification key of the words in a stored mnemonic file, by
 // DeriveCommitteeCold (the derivation the generator uses) on account 0, index 0.
 func (k SoftwareKeys) DeriveColdMnemonicVKey(ctx context.Context, file *secret.Buffer) ([]byte, error) {
-	raw, account, index, err := ports.SplitMnemonicFile(file)
+	raw, account, index, err := keyport.SplitMnemonicFile(file)
 	if err != nil {
 		return nil, err
 	}
 	defer raw.Destroy()
-	words, err := ports.NormalizeMnemonic(raw)
+	words, err := keyport.NormalizeMnemonic(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -145,17 +146,17 @@ func (k SoftwareKeys) DeriveColdMnemonicVKey(ctx context.Context, file *secret.B
 	return pair.VKey, nil
 }
 
-// DeriveCommitteeHot implements ports.GovernanceDeriver: role 5.
+// DeriveCommitteeHot implements governanceport.GovernanceDeriver: role 5.
 //
 // spec: SPO-23b-INV-002, SPO-23b-EXT-003
-func (SoftwareKeys) DeriveCommitteeHot(_ context.Context, m *secret.Buffer, account, index uint32) (ports.KeyPair, error) {
+func (SoftwareKeys) DeriveCommitteeHot(_ context.Context, m *secret.Buffer, account, index uint32) (keyport.KeyPair, error) {
 	return deriveGov(m, account, index, bursa.GetCommitteeHotKey, bursa.GetCommitteeHotVKey, bursa.GetCommitteeHotSKey, signerCCHotVDesc, signerCCHotSDesc)
 }
 
 var (
-	_ ports.DRepKeyGenerator          = SoftwareKeys{}
-	_ ports.CommitteeColdKeyGenerator = SoftwareKeys{}
-	_ ports.CommitteeHotKeyGenerator  = SoftwareKeys{}
-	_ ports.GovernanceDeriver         = SoftwareKeys{}
-	_ ports.ColdMnemonicVKeyDeriver   = SoftwareKeys{}
+	_ governanceport.DRepKeyGenerator          = SoftwareKeys{}
+	_ governanceport.CommitteeColdKeyGenerator = SoftwareKeys{}
+	_ governanceport.CommitteeHotKeyGenerator  = SoftwareKeys{}
+	_ governanceport.GovernanceDeriver         = SoftwareKeys{}
+	_ keyport.ColdMnemonicVKeyDeriver          = SoftwareKeys{}
 )

@@ -15,6 +15,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -90,16 +93,16 @@ func (s synced) Synced(context.Context) (bool, error) { return s.ok, s.err }
 
 type inspector struct{}
 
-func (inspector) InspectAddress(a chain.Address) (ports.AddressInfo, error) {
+func (inspector) InspectAddress(a chain.Address) (chainport.AddressInfo, error) {
 	switch {
 	case strings.HasPrefix(string(a), "addr_test1v"):
-		return ports.AddressInfo{Kind: ports.AddrEnterprise}, nil
+		return chainport.AddressInfo{Kind: chainport.AddrEnterprise}, nil
 	case strings.HasPrefix(string(a), "stake_test1"):
-		return ports.AddressInfo{Kind: ports.AddrReward}, nil
+		return chainport.AddressInfo{Kind: chainport.AddrReward}, nil
 	case strings.HasPrefix(string(a), "script"):
-		return ports.AddressInfo{Kind: ports.AddressKind("script")}, nil
+		return chainport.AddressInfo{Kind: chainport.AddressKind("script")}, nil
 	}
-	return ports.AddressInfo{}, errors.New("not an address")
+	return chainport.AddressInfo{}, errors.New("not an address")
 }
 
 type submitter struct {
@@ -119,10 +122,10 @@ func (s *submitter) Submit(_ context.Context, tx []byte) (chain.TxID, error) {
 
 type confirmer struct {
 	answer bool
-	asked  []ports.ExecuteSummary
+	asked  []transferport.ExecuteSummary
 }
 
-func (c *confirmer) ConfirmExecute(_ context.Context, s ports.ExecuteSummary) (bool, error) {
+func (c *confirmer) ConfirmExecute(_ context.Context, s transferport.ExecuteSummary) (bool, error) {
 	c.asked = append(c.asked, s)
 	return c.answer, nil
 }
@@ -590,7 +593,7 @@ const cborA = "84a40081825820aa00"
 // queueTx puts a signed transaction of the given type in the queue the way the offline writers do.
 func (r *rig) queueTx(typ, cbor string, extra string) {
 	r.t.Helper()
-	if err := r.file.Enqueue(bg, ports.QueuedTx{Type: typ, FromName: "w", FromAddr: payAddr, ToName: "d", ToAddr: destAddr,
+	if err := r.file.Enqueue(bg, txport.QueuedTx{Type: typ, FromName: "w", FromAddr: payAddr, ToName: "d", ToAddr: destAddr,
 		Tx: txOf(cbor), Description: "queued " + typ, Extra: nil}); err != nil {
 		r.t.Fatal(err)
 	}
@@ -734,8 +737,8 @@ func TestExecuteWithdrawal(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := r.file.Enqueue(bg, ports.QueuedTx{Type: transfer.TypeWithdrawal, FromName: "w", FromAddr: payAddr, ToName: "d", ToAddr: destAddr,
-		Tx: txOf("84a2"), Description: "w", Extra: []ports.QueuedField{{Key: "stakeAddr", Value: "w.staking"}, {Key: "stakingAddr", Value: stkAddr}}}); err != nil {
+	if err := r.file.Enqueue(bg, txport.QueuedTx{Type: transfer.TypeWithdrawal, FromName: "w", FromAddr: payAddr, ToName: "d", ToAddr: destAddr,
+		Tx: txOf("84a2"), Description: "w", Extra: []txport.QueuedField{{Key: "stakeAddr", Value: "w.staking"}, {Key: "stakingAddr", Value: stkAddr}}}); err != nil {
 		t.Fatal(err)
 	}
 	uc, _, _ := r.executor()
@@ -802,13 +805,15 @@ type hasher struct{ h [32]byte }
 func (h hasher) MetadataHash([]byte) ([32]byte, error) { return h.h, nil }
 
 type ticker struct {
-	a   ports.TickerAnswer
+	a   chainport.TickerAnswer
 	err error
 }
 
 func (ticker) Service() string { return "tickers.example" }
 
-func (t ticker) CheckTicker(context.Context, string) (ports.TickerAnswer, error) { return t.a, t.err }
+func (t ticker) CheckTicker(context.Context, string) (chainport.TickerAnswer, error) {
+	return t.a, t.err
+}
 
 // spec: SPO-01workOffline-PRE-012, SPO-01workOffline-EXT-009, SPO-01workOffline-EXT-010, SPO-01workOffline-SEC-003, SPO-Ptransfer-PRE-006,
 // spec: SPO-01workOffline-OUT-017, SPO-01workOffline-INV-007
@@ -819,8 +824,8 @@ func TestExecutePoolRegistrationChecks(t *testing.T) {
 		if _, err := r.add().Run(bg, "w"); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.file.Enqueue(bg, ports.QueuedTx{Type: transfer.TypePoolRegistration, FromName: "w", FromAddr: payAddr, ToName: "w", ToAddr: payAddr,
-			Tx: txOf("84a5"), Description: "p", Extra: []ports.QueuedField{{Key: "poolMetaTicker", Value: "TICK"}, {Key: "regProtectionKey", Value: "SECRETKEY"},
+		if err := r.file.Enqueue(bg, txport.QueuedTx{Type: transfer.TypePoolRegistration, FromName: "w", FromAddr: payAddr, ToName: "w", ToAddr: payAddr,
+			Tx: txOf("84a5"), Description: "p", Extra: []txport.QueuedField{{Key: "poolMetaTicker", Value: "TICK"}, {Key: "regProtectionKey", Value: "SECRETKEY"},
 				{Key: "poolMetaUrl", Value: "https://example.org/m.json"}, {Key: "poolMetaHash", Value: hex.EncodeToString(h[:])}}}); err != nil {
 			t.Fatal(err)
 		}
@@ -846,7 +851,7 @@ func TestExecutePoolRegistrationChecks(t *testing.T) {
 	// A reserved ticker is a warning that is asked about, even where the
 	// approval is skipped; declined, nothing is sent.
 	_, uc, sub = mk()
-	uc.Tickers, uc.Approval = ticker{a: ports.TickerAnswer{Reserved: true, Said: "no"}}, ApprovalSkip
+	uc.Tickers, uc.Approval = ticker{a: chainport.TickerAnswer{Reserved: true, Said: "no"}}, ApprovalSkip
 	asked := uc.Confirmer.(*confirmer)
 	res, err = uc.Run(bg, 1)
 	if len(asked.asked) != 1 || !res.Asked || !strings.Contains(strings.Join(asked.asked[0].Warnings, " "), "not confirmed free") {

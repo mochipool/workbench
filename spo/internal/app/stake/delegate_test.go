@@ -8,6 +8,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	stk "github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 var testPool = chain.PoolID{0xaa, 0xbb}
@@ -66,7 +67,7 @@ func TestRegisterPoolDelegation(t *testing.T) {
 			t.Errorf("the stake address is rebuilt from the certificate and checked: %v", r.l.calls)
 		}
 		q := r.queue.got[0]
-		if q.Type != "DelegationCertRegistration" || len(q.Extra) != 1 || q.Extra[0] != (ports.QueuedField{Key: "delegName", Value: "w"}) ||
+		if q.Type != "DelegationCertRegistration" || len(q.Extra) != 1 || q.Extra[0] != (txport.QueuedField{Key: "delegName", Value: "w"}) ||
 			q.Description != "signed delegation cert registration transaction for 'w', payment via 'w.payment'" {
 			t.Errorf("%+v", q)
 		}
@@ -211,7 +212,7 @@ func TestRegisterVoteDelegation(t *testing.T) {
 		t.Error("22b writes no artefact: the certificate is read, never modified")
 	}
 	q := r.queue.got[0]
-	if q.Type != "VoteDelegationCertRegistration" || q.Extra[0] != (ports.QueuedField{Key: "delegName", Value: "w"}) ||
+	if q.Type != "VoteDelegationCertRegistration" || q.Extra[0] != (txport.QueuedField{Key: "delegName", Value: "w"}) ||
 		q.Description != "signed vote-delegation cert registration transaction for 'w', payment via 'w.payment'" {
 		t.Errorf("%+v", q)
 	}

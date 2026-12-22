@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mochipool/workbench/spo/internal/domain/cose"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof/walletprooftest"
@@ -47,7 +48,7 @@ func TestChallengeTextIsPinned(t *testing.T) {
 	if string(got) != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
-	if !walletproof.IsReserved(got) {
+	if !cose.IsReserved(got) {
 		t.Fatal("the generic message path could sign it")
 	}
 	back, err := walletproof.ParseChallengeText(got)

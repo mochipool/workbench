@@ -146,7 +146,7 @@ func decrypt(recipient *Private, envelope []byte) ([]byte, error) {
 // The body is decoded between 7 and 8 only because authorisation needs the
 // pool it concerns. An error from seen is the store failing, not a refusal,
 // and is returned as is. Admit does not record the id: the caller does that
-// with ports.ReplayLog.Record in the transaction of the message's effect
+// with partyport.ReplayLog.Record in the transaction of the message's effect
 // (SPO-Xparty-INV-007), which returns ErrReplay if another transaction got
 // there first.
 func (o *Opened) Admit(seen func(party.MessageID) (bool, error), authorise func(sender party.Party, t party.Type, body party.Body) error) (party.Body, error) {

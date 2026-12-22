@@ -9,6 +9,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	stk "github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // CheckStakeAddress reports the on-chain status of a stake address
@@ -18,11 +19,11 @@ type CheckStakeAddress struct {
 	// Store resolves a name to its `<name>.staking.addr`; nil means only
 	// literal addresses are accepted.
 	Store     ports.NamedStore
-	Addresses ports.AddressInspector
-	Account   ports.RewardAccountReader
+	Addresses chainport.AddressInspector
+	Account   chainport.RewardAccountReader
 	// Pools adds the pool's name and ticker when the account is delegated
 	// (SPO-03c-EXT-002); optional, and its failure is not an error.
-	Pools     ports.PoolStateReader
+	Pools     chainport.PoolStateReader
 	NetworkID uint8
 }
 

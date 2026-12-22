@@ -19,7 +19,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/platform/uihint"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
 
@@ -105,9 +105,9 @@ would fail.`,
 				idx := labels.NewIndex(s.Anchored)
 				uc := workspace.ImportWorkspace{Dest: s.Store, Decryptor: env.KeyDecryptor, Deriver: env.VKeyDeriver, Addresses: env.AddressInspector, HotDeriver: a.d.HotDeriver,
 					History: func(ctx context.Context, id identity.Ref) (custody.RoleHistory, bool, error) {
-						return ports.RoleHistoryOf(ctx, idx, id)
+						return keyport.RoleHistoryOf(ctx, idx, id)
 					},
-					Homes: func(ctx context.Context, id identity.Ref) ([]ports.KeyHome, error) { return idx.Homes(ctx, id) },
+					Homes: func(ctx context.Context, id identity.Ref) ([]keyport.KeyHome, error) { return idx.Homes(ctx, id) },
 					Open: func(dir string) (workspace.Source, error) {
 						if sameDir(dir, a.workspace) {
 							return nil, fmt.Errorf("%s is the workspace itself", dir)

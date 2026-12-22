@@ -7,6 +7,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/idrotation"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 )
 
 // The rotation of an identity is app/idrotation's; these are its names for a Node, and
@@ -66,13 +67,13 @@ func (n Node) RotateIdentity(ctx context.Context, label string, hooks ...func(w 
 }
 
 // RotateDelivering is idrotation.Service.RotateDelivering.
-func (n Node) RotateDelivering(ctx context.Context, label string, deliver func(context.Context, []ports.SealedAnnouncement) map[party.MessageID]bool,
+func (n Node) RotateDelivering(ctx context.Context, label string, deliver func(context.Context, []partyport.SealedAnnouncement) map[party.MessageID]bool,
 	hooks ...func(w ports.NamedWriter, old, next party.Fingerprint) error) (RotationDone, error) {
 	return n.rotation().RotateDelivering(ctx, label, deliver, hooks...)
 }
 
 // RotateWith is idrotation.Service.RotateWith.
-func (n Node) RotateWith(ctx context.Context, req ports.RotateRequest, deliver func(context.Context, []ports.SealedAnnouncement) map[party.MessageID]bool,
+func (n Node) RotateWith(ctx context.Context, req partyport.RotateRequest, deliver func(context.Context, []partyport.SealedAnnouncement) map[party.MessageID]bool,
 	hooks ...func(w ports.NamedWriter, old, next party.Fingerprint) error) (RotationDone, error) {
 	return n.rotation().RotateWith(ctx, req, deliver, hooks...)
 }

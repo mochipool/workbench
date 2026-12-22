@@ -20,13 +20,17 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -71,10 +75,10 @@ func (f *pchain) ProtocolParameters(context.Context) (chain.ProtocolParameters, 
 type pconf struct {
 	c      *pcalls
 	answer []bool // per call; the last repeats
-	got    []ports.TxSummary
+	got    []txport.TxSummary
 }
 
-func (f *pconf) Confirm(_ context.Context, s ports.TxSummary) (bool, error) {
+func (f *pconf) Confirm(_ context.Context, s txport.TxSummary) (bool, error) {
 	f.c.add("confirm " + s.Stage)
 	f.got = append(f.got, s)
 	i := len(f.got) - 1
@@ -86,10 +90,10 @@ func (f *pconf) Confirm(_ context.Context, s ports.TxSummary) (bool, error) {
 
 type pqueue struct {
 	c   *pcalls
-	got []ports.QueuedTx
+	got []txport.QueuedTx
 }
 
-func (q *pqueue) Enqueue(_ context.Context, tx ports.QueuedTx) error {
+func (q *pqueue) Enqueue(_ context.Context, tx txport.QueuedTx) error {
 	q.c.add("enqueue")
 	q.got = append(q.got, tx)
 	return nil
@@ -143,11 +147,11 @@ func (f recFees) EstimateFee(p chain.ProtocolParameters, b txbuild.TxBody, n uin
 // pdir serves the vault signer for the keys the store holds a signing key
 // for: a key with only a hardware file, or none, has no signer here.
 type pdir struct {
-	s     ports.Signer
+	s     keyport.Signer
 	store ports.NamedStore
 }
 
-func (d pdir) SignerFor(k custody.KeyRef) (ports.Signer, error) {
+func (d pdir) SignerFor(k custody.KeyRef) (keyport.Signer, error) {
 	anchored, ok := labels.AnchorOf(d.store)
 	if !ok {
 		return nil, errors.New("the test store has no anchor level")
@@ -157,18 +161,18 @@ func (d pdir) SignerFor(k custody.KeyRef) (ports.Signer, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := ports.HardwareHome(homes, k.Role); ok {
+	if _, ok := keyport.HardwareHome(homes, k.Role); ok {
 		return nil, fmt.Errorf("no signer for %s: it is on a device", k)
 	}
-	if _, ok := ports.SecretHome(homes, k.Role); !ok {
+	if _, ok := keyport.SecretHome(homes, k.Role); !ok {
 		return nil, fmt.Errorf("no signer for %s", k)
 	}
 	return d.s, nil
 }
 
-// Connected implements ports.SignerDirectory.
-func (d pdir) Connected(k custody.KeyRef) ([]ports.ConnectedSigner, error) {
-	return ports.ConnectedVia(d, k)
+// Connected implements keyport.SignerDirectory.
+func (d pdir) Connected(k custody.KeyRef) ([]keyport.ConnectedSigner, error) {
+	return keyport.ConnectedVia(d, k)
 }
 
 type pfixedClock struct{ t time.Time }
@@ -243,7 +247,7 @@ func (r *prig) key(name string) ed25519.PrivateKey {
 }
 
 func env(typ, desc string, raw []byte) []byte {
-	return pool.MarshalEnvelope(pool.Envelope{Type: typ, Description: desc, CborHex: "5820" + hex.EncodeToString(raw)})
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: typ, Description: desc, CborHex: "5820" + hex.EncodeToString(raw)})
 }
 
 func (r *prig) putKey(vk, sk, vkType, skType, vkDesc string) {
@@ -254,8 +258,8 @@ func (r *prig) putKey(vk, sk, vkType, skType, vkDesc string) {
 	}
 }
 
-func (r *prig) hashOf(vkFile string) txbuild.KeyHash {
-	e, err := pool.ParseEnvelope([]byte(r.read(vkFile)))
+func (r *prig) hashOf(vkFile string) chain.KeyHash {
+	e, err := keyfile.ParseEnvelope([]byte(r.read(vkFile)))
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -363,7 +367,7 @@ func (r *prig) pipeline(queue bool) txflow.Pipeline {
 func (r *prig) register(queue bool, opts ...func(*RegisterPool)) RegisterPool {
 	uc := RegisterPool{Store: r.store, Addresses: r.led, Params: r.chain, Tip: r.chain, Utxos: r.chain, Pipeline: r.pipeline(queue),
 		PoolCerts: r.led, StakeCerts: r.led, TxIDs: r.led, Hasher: r.led, Clock: r.clock,
-		Parties: fakeParties{"external": externalFP}}
+		Parties: fakeParties(map[string]identity.Fingerprint{"external": externalFP})}
 	for _, o := range opts {
 		if o != nil {
 			o(&uc)
@@ -375,26 +379,14 @@ func (r *prig) register(queue bool, opts ...func(*RegisterPool)) RegisterPool {
 // externalFP is the fingerprint the descriptor's party name "external" resolves to.
 var externalFP = party.Fingerprint{0xe1, 0xe2}
 
-// fakeParties resolves party names to fingerprints; it implements only ByName.
-type fakeParties map[string]party.Fingerprint
-
-func (f fakeParties) ByName(_ ports.NamedReader, name string) (party.Party, error) {
-	if fp, ok := f[name]; ok {
-		return party.Party{Name: name, Fingerprint: fp}, nil
+// fakeParties resolves party names to fingerprints.
+func fakeParties(m map[string]identity.Fingerprint) func(ports.NamedReader, string) (identity.Fingerprint, error) {
+	return func(_ ports.NamedReader, name string) (identity.Fingerprint, error) {
+		if fp, ok := m[name]; ok {
+			return fp, nil
+		}
+		return identity.Fingerprint{}, ports.ErrNotFound
 	}
-	return party.Party{}, ports.ErrNotFound
-}
-func (fakeParties) ByFingerprint(ports.NamedReader, party.Fingerprint) (party.Party, error) {
-	return party.Party{}, ports.ErrNotFound
-}
-func (fakeParties) List(ports.NamedReader) ([]party.Party, error) { return nil, nil }
-func (fakeParties) Put(ports.NamedWriter, party.Party) error      { return nil }
-func (fakeParties) SetScope(ports.NamedWriter, string, party.Scope) (party.Party, error) {
-	return party.Party{}, nil
-}
-func (fakeParties) Revoke(ports.NamedWriter, string) (party.Party, error) { return party.Party{}, nil }
-func (fakeParties) Rotate(ports.NamedWriter, party.Fingerprint, party.Party, party.Party) error {
-	return nil
 }
 
 func (r *prig) importer() ImportWitness {

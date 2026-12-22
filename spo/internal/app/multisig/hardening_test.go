@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -67,7 +68,7 @@ func TestApproveNeedsTheGate(t *testing.T) {
 // spec: SPO-Xparty-PRE-004, SPO-Xparty-INV-024
 func TestUnsetTransportKindIsANetworkAtTheCoordinator(t *testing.T) {
 	s := newScene(t, sceneOpt{cold: true})
-	unset := partyrig.NewPipe(ports.ViaUnknown)
+	unset := partyrig.NewPipe(envelopeport.ViaUnknown)
 	// With no sender at all (queue only) the cold slot is not created.
 	res, err := s.C.Coordinator().RequestSignatures(ctx, multisig.RequestInput{Ref: s.ref}, unset.Transport())
 	if err != nil || len(res) != 2 || res[0].Status != multisig.SlotRequested || !errors.Is(res[1].Err, multisig.ErrColdKeyOverNetwork) {
@@ -82,8 +83,8 @@ func TestUnsetTransportKindIsANetworkAtTheCoordinator(t *testing.T) {
 	// There is no constructor with a kind parameter: a sender is paired with a
 	// kind only by FileTransport or NetworkTransport, so no transport of an
 	// unstated kind has a sender, and the zero Transport has none.
-	if (ports.Transport{}).Kind().Known() || ports.ViaUnknown.IsFile() || ports.NetworkTransport(unset).Kind() != ports.ViaNetwork ||
-		ports.FileTransport(unset).Kind() != ports.ViaFile || (ports.Received{}).Via().IsFile() {
+	if (envelopeport.Transport{}).Kind().Known() || envelopeport.ViaUnknown.IsFile() || envelopeport.NetworkTransport(unset).Kind() != envelopeport.ViaNetwork ||
+		envelopeport.FileTransport(unset).Kind() != envelopeport.ViaFile || (envelopeport.Received{}).Via().IsFile() {
 		t.Fatal("an unstated kind is a file")
 	}
 }
@@ -101,12 +102,12 @@ func TestSignerEnforcesExpiryAndSizeOnReceipt(t *testing.T) {
 		return s.sealFrom(s.C, s.B, req, s.clock.Now(), s.clock.Now().Add(expires))
 	}
 	// The ttl slot is 500 seconds away: a request that lives 10 minutes outlives it.
-	h, err := s.B.Signer().Handle(ctx, ports.FileReceived(long(10*time.Minute)))
+	h, err := s.B.Signer().Handle(ctx, envelopeport.FileReceived(long(10*time.Minute)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	mustRefuse(t, h, party.ErrRequestExpiry.Error())
-	h, _ = s.B.Signer().Handle(ctx, ports.FileReceived(long(2*time.Minute)))
+	h, _ = s.B.Signer().Handle(ctx, envelopeport.FileReceived(long(2*time.Minute)))
 	if h.Refused || h.Effect != "stored" {
 		t.Fatalf("a request inside its ttl: %+v", h)
 	}
@@ -114,16 +115,16 @@ func TestSignerEnforcesExpiryAndSizeOnReceipt(t *testing.T) {
 	big := mustForged(s, func(r *party.SigningRequest) {
 		r.TxBody = append(r.TxBody, make([]byte, party.DefaultMaxTxSize)...)
 	})
-	h, _ = s.B.Signer().Handle(ctx, ports.FileReceived(s.sealFrom(s.C, s.B, big, s.clock.Now(), s.clock.Now().Add(2*time.Minute))))
+	h, _ = s.B.Signer().Handle(ctx, envelopeport.FileReceived(s.sealFrom(s.C, s.B, big, s.clock.Now(), s.clock.Now().Add(2*time.Minute))))
 	mustRefuse(t, h, "maxTxSize")
 	small := s.B.Signer()
 	small.MaxTxSize = 100
-	h, _ = small.Handle(ctx, ports.FileReceived(s.sealFrom(s.C, s.B, mustForged(s, body), s.clock.Now(), s.clock.Now().Add(2*time.Minute))))
+	h, _ = small.Handle(ctx, envelopeport.FileReceived(s.sealFrom(s.C, s.B, mustForged(s, body), s.clock.Now(), s.clock.Now().Add(2*time.Minute))))
 	mustRefuse(t, h, "maxTxSize")
 	// A protocol parameter above the bound does not raise it.
 	huge := s.B.Signer()
 	huge.MaxTxSize = 1 << 30
-	h, _ = huge.Handle(ctx, ports.FileReceived(s.sealFrom(s.C, s.B, big, s.clock.Now(), s.clock.Now().Add(2*time.Minute))))
+	h, _ = huge.Handle(ctx, envelopeport.FileReceived(s.sealFrom(s.C, s.B, big, s.clock.Now(), s.clock.Now().Add(2*time.Minute))))
 	mustRefuse(t, h, "maxTxSize")
 }
 
@@ -134,7 +135,7 @@ func TestRequestWithoutAGenesisIsRefused(t *testing.T) {
 	sg := s.B.Signer()
 	sg.Chain.Genesis = nil
 	sg.Chain.Tip = s.chain // the slot is known; the time of the ttl slot is not
-	h, err := sg.Handle(ctx, ports.FileReceived(s.forgedRequest(nil)))
+	h, err := sg.Handle(ctx, envelopeport.FileReceived(s.forgedRequest(nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,21 +176,21 @@ func TestInviteIsBoundToTheEnrolledNodeKeyAndAtomic(t *testing.T) {
 	now := s.clock.Now()
 	right := party.Invite{Address: "tailcat://secret", Node: coordNode}
 	wrong := party.Invite{Address: "tailcat://secret", Node: party.NodeKey{0x66}}
-	h, _ := sg.Handle(ctx, ports.FileReceived(s.sealFrom(s.C, s.B, wrong, now, now.Add(time.Hour))))
+	h, _ := sg.Handle(ctx, envelopeport.FileReceived(s.sealFrom(s.C, s.B, wrong, now, now.Add(time.Hour))))
 	mustRefuse(t, h, "node key")
 	if len(stored) != 0 {
 		t.Fatal("an invitation for another node key was stored")
 	}
 	env := s.sealFrom(s.C, s.B, right, now, now.Add(time.Hour))
-	if _, err := sg.Handle(ctx, ports.FileReceived(env)); err == nil {
+	if _, err := sg.Handle(ctx, envelopeport.FileReceived(env)); err == nil {
 		t.Fatal("a failing hook was not reported")
 	}
 	fail = false
-	h, err := sg.Handle(ctx, ports.FileReceived(env)) // the same envelope: the id was not recorded
+	h, err := sg.Handle(ctx, envelopeport.FileReceived(env)) // the same envelope: the id was not recorded
 	if err != nil || h.Refused || h.Effect != "invite" || len(stored) != 1 {
 		t.Fatalf("after the hook worked: %+v, %v", h, err)
 	}
-	if h, _ = sg.Handle(ctx, ports.FileReceived(env)); !h.Refused {
+	if h, _ = sg.Handle(ctx, envelopeport.FileReceived(env)); !h.Refused {
 		t.Fatal("a stored invitation was taken twice")
 	}
 }
@@ -203,7 +204,7 @@ func TestCollectionExpiresAtTheTTLSlot(t *testing.T) {
 	s := newScene(t, sceneOpt{})
 	resp := s.readyResponse()
 	s.chain.SetSlot(s.ttl) // the tip reaches the ttl slot: the transaction is invalid from here on
-	h, err := s.C.Coordinator().Handle(ctx, ports.FileReceived(resp))
+	h, err := s.C.Coordinator().Handle(ctx, envelopeport.FileReceived(resp))
 	if err != nil || !h.Refused || !strings.Contains(h.Reason, party.ErrCollectionNotOpen.Error()) {
 		t.Fatalf("at the ttl slot: %+v, %v", h, err)
 	}
@@ -222,7 +223,7 @@ func TestCollectionClosedMustNameTheBodyHash(t *testing.T) {
 	now := s.clock.Now()
 	closed := func(c party.CollectionID, o party.Outcome, id []byte) multisig.Handled {
 		env := s.sealFrom(s.C, s.B, party.CollectionClosed{Collection: c, Outcome: o, TxID: id}, now, now.Add(time.Hour))
-		h, err := s.B.Signer().Handle(ctx, ports.FileReceived(env))
+		h, err := s.B.Signer().Handle(ctx, envelopeport.FileReceived(env))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -250,7 +251,7 @@ func TestCollectionClosedMustNameTheBodyHash(t *testing.T) {
 // sent once.
 // spec: SPO-Xparty-INV-017, SPO-Xparty-SEC-003
 func TestNetworkSendsAreRepeatedUntilAnswered(t *testing.T) {
-	s := newScene(t, sceneOpt{kind: ports.ViaNetwork})
+	s := newScene(t, sceneOpt{kind: envelopeport.ViaNetwork})
 	s.request()
 	if n := len(s.cb.Take()); n != 1 {
 		t.Fatalf("%d sent", n)
@@ -272,11 +273,11 @@ func TestNetworkSendsAreRepeatedUntilAnswered(t *testing.T) {
 	}
 	reqs := s.cb.Take()
 	// The signer answers; the duplicate is answered with the stored response, not signed twice.
-	if h, _ := s.B.Signer().Handle(ctx, ports.NetworkReceived(reqs[0])); h.Effect != "stored" {
+	if h, _ := s.B.Signer().Handle(ctx, envelopeport.NetworkReceived(reqs[0])); h.Effect != "stored" {
 		t.Fatalf("first = %+v", h)
 	}
 	s.bobApproves()
-	h, err := s.B.Signer().Handle(ctx, ports.NetworkReceived(reqs[0]))
+	h, err := s.B.Signer().Handle(ctx, envelopeport.NetworkReceived(reqs[0]))
 	if err != nil || h.Effect != "response-resent" || s.B.Gate.Count() != 1 {
 		t.Fatalf("duplicate = %+v, %v, gate %d", h, err, s.B.Gate.Count())
 	}
@@ -334,13 +335,13 @@ func TestSizeLimitCountsAuxiliaryData(t *testing.T) {
 	size := len(req.TxBody)
 	sg := s.B.Signer()
 	sg.MaxTxSize = size + 199 // the body alone is well within it, the body and the aux are one byte over
-	h, err := sg.Handle(ctx, ports.FileReceived(s.sealFrom(s.C, s.B, req, s.clock.Now(), s.clock.Now().Add(2*time.Minute))))
+	h, err := sg.Handle(ctx, envelopeport.FileReceived(s.sealFrom(s.C, s.B, req, s.clock.Now(), s.clock.Now().Add(2*time.Minute))))
 	if err != nil {
 		t.Fatal(err)
 	}
 	mustRefuse(t, h, "(200 bytes) together exceed maxTxSize")
 	sg.MaxTxSize = size + 200 // exactly at the limit: passes the size check (the body has no aux hash, so it is refused later and elsewhere)
-	h, _ = sg.Handle(ctx, ports.FileReceived(s.sealFrom(s.C, s.B, mustForged(s, func(r *party.SigningRequest) { r.AuxData = make([]byte, 200) }), s.clock.Now(), s.clock.Now().Add(2*time.Minute))))
+	h, _ = sg.Handle(ctx, envelopeport.FileReceived(s.sealFrom(s.C, s.B, mustForged(s, func(r *party.SigningRequest) { r.AuxData = make([]byte, 200) }), s.clock.Now(), s.clock.Now().Add(2*time.Minute))))
 	if h.Refused {
 		t.Fatalf("at the limit: %+v", h)
 	}

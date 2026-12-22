@@ -5,7 +5,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // idCanon is a hardware canonicalizer for a body that is already canonical: a
@@ -14,6 +14,6 @@ import (
 type idCanon struct{}
 
 func (idCanon) Profile() custody.Profile { return custody.NewProfile("test canonicalizer") }
-func (idCanon) Canonicalize(_ context.Context, b txbuild.TxBody, _ ports.HardwareTxOptions) (txbuild.TxBody, bool, error) {
+func (idCanon) Canonicalize(_ context.Context, b txbuild.TxBody, _ txport.HardwareTxOptions) (txbuild.TxBody, bool, error) {
 	return b, false, nil
 }

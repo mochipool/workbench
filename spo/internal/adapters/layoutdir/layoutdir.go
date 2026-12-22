@@ -30,7 +30,8 @@ import (
 	"golang.org/x/sys/unix"
 
 	objdir "github.com/mochipool/workbench/spo/internal/adapters/objstore/dir"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
 )
 
 // LockName is the name of the lock file in the layout directory. It is not part
@@ -51,11 +52,11 @@ type Dir struct {
 }
 
 var (
-	_ ports.ObjectWriter = (*Dir)(nil)
-	_ ports.ObjectReader = (*Dir)(nil)
-	_ ports.ObjectLister = (*Dir)(nil)
-	_ ports.LayoutLocker = (*Dir)(nil)
-	_ ports.LayoutPins   = (*Dir)(nil)
+	_ objectport.ObjectWriter = (*Dir)(nil)
+	_ objectport.ObjectReader = (*Dir)(nil)
+	_ objectport.ObjectLister = (*Dir)(nil)
+	_ layoutport.LayoutLocker = (*Dir)(nil)
+	_ layoutport.LayoutPins   = (*Dir)(nil)
 )
 
 // ErrInsideWorkspace is returned for a directory that is the workspace
@@ -186,45 +187,45 @@ func (d *Dir) PinPath() string { return d.pinPath }
 var pinRE = regexp.MustCompile(`^spo-layout-pin 1 ([0-9]{1,20}) ([0-9a-f]{64})\n$`)
 
 // Load reads the pin file. A file that does not parse is ErrLayoutPinCorrupt.
-func (d *Dir) Load() (ports.LayoutPin, bool, error) {
+func (d *Dir) Load() (layoutport.LayoutPin, bool, error) {
 	f, err := os.OpenFile(d.pinPath, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, fs.ErrNotExist) {
-		return ports.LayoutPin{}, false, nil
+		return layoutport.LayoutPin{}, false, nil
 	}
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
-			return ports.LayoutPin{}, false, fmt.Errorf("%w: %s is a link; move it away if you are sure, then run the command again", ports.ErrLayoutPinCorrupt, d.pinPath)
+			return layoutport.LayoutPin{}, false, fmt.Errorf("%w: %s is a link; move it away if you are sure, then run the command again", layoutport.ErrLayoutPinCorrupt, d.pinPath)
 		}
-		return ports.LayoutPin{}, false, err
+		return layoutport.LayoutPin{}, false, err
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return ports.LayoutPin{}, false, err
+		return layoutport.LayoutPin{}, false, err
 	}
 	if !fi.Mode().IsRegular() || fi.Size() > 200 {
-		return ports.LayoutPin{}, false, fmt.Errorf("%w: %s is not a small regular file; move it away if you are sure, then run the command again", ports.ErrLayoutPinCorrupt, d.pinPath)
+		return layoutport.LayoutPin{}, false, fmt.Errorf("%w: %s is not a small regular file; move it away if you are sure, then run the command again", layoutport.ErrLayoutPinCorrupt, d.pinPath)
 	}
 	b, err := io.ReadAll(io.LimitReader(f, 201))
 	if err != nil {
-		return ports.LayoutPin{}, false, err
+		return layoutport.LayoutPin{}, false, err
 	}
 	m := pinRE.FindSubmatch(b)
 	if m == nil {
-		return ports.LayoutPin{}, false, fmt.Errorf("%w: %s does not parse; this tool does not replace it by itself. Check it, move it away if you are sure, then run the command again", ports.ErrLayoutPinCorrupt, d.pinPath)
+		return layoutport.LayoutPin{}, false, fmt.Errorf("%w: %s does not parse; this tool does not replace it by itself. Check it, move it away if you are sure, then run the command again", layoutport.ErrLayoutPinCorrupt, d.pinPath)
 	}
 	seq, err := strconv.ParseUint(string(m[1]), 10, 64)
 	if err != nil || seq == 0 {
-		return ports.LayoutPin{}, false, fmt.Errorf("%w: the sequence number in %s is not valid", ports.ErrLayoutPinCorrupt, d.pinPath)
+		return layoutport.LayoutPin{}, false, fmt.Errorf("%w: the sequence number in %s is not valid", layoutport.ErrLayoutPinCorrupt, d.pinPath)
 	}
 	h, _ := hex.DecodeString(string(m[2]))
-	return ports.LayoutPin{Sequence: seq, HeadHash: h}, true, nil
+	return layoutport.LayoutPin{Sequence: seq, HeadHash: h}, true, nil
 }
 
 // Advance records pin atomically (a temporary file in the same directory,
 // synced, renamed over the pin, the directory synced). It writes nothing when
 // pin is the recorded one and refuses to move backwards.
-func (d *Dir) Advance(pin ports.LayoutPin) error {
+func (d *Dir) Advance(pin layoutport.LayoutPin) error {
 	if pin.Sequence == 0 || len(pin.HeadHash) != 32 {
 		return errors.New("the pin is not a head sequence number and a 32-byte hash")
 	}
@@ -237,7 +238,7 @@ func (d *Dir) Advance(pin ports.LayoutPin) error {
 			return nil
 		}
 		if cur.Sequence >= pin.Sequence {
-			return fmt.Errorf("%w: recorded sequence %d, offered %d", ports.ErrLayoutPinBackwards, cur.Sequence, pin.Sequence)
+			return fmt.Errorf("%w: recorded sequence %d, offered %d", layoutport.ErrLayoutPinBackwards, cur.Sequence, pin.Sequence)
 		}
 	}
 	dir := filepath.Dir(d.pinPath)

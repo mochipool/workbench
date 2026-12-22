@@ -17,7 +17,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/cose"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -464,7 +464,7 @@ func TestCatalystRegistrationScriptParity(t *testing.T) {
 				t.Fatal(err)
 			}
 			uc := catalyst.GenerateRegistration{Store: st, Signers: native.NewSignatureSigners(st.Anchor()),
-				Clock: fakeClock{fileTime(t, name, ".vote-registration.cbor")}, Tip: sourceTip{reg.Nonce}, NetworkID: ports.NetworkTestnet}
+				Clock: fakeClock{fileTime(t, name, ".vote-registration.cbor")}, Tip: sourceTip{reg.Nonce}, NetworkID: chainport.NetworkTestnet}
 			res, err := uc.Run(ctx, catalyst.RegistrationRequest{Delegation: deleg, Stake: "w", Rewards: "w.payment"})
 			if err != nil {
 				t.Fatal(err)
@@ -495,7 +495,7 @@ func TestCatalystRegistrationScriptParity(t *testing.T) {
 		deleg, perr := catalyst.ParseDelegation(c.deleg)
 		var err error
 		if perr == nil {
-			uc := catalyst.GenerateRegistration{Store: st, Signers: native.NewSignatureSigners(st.Anchor()), Clock: fakeClock{time.Now()}, Tip: sourceTip{1}, NetworkID: ports.NetworkTestnet}
+			uc := catalyst.GenerateRegistration{Store: st, Signers: native.NewSignatureSigners(st.Anchor()), Clock: fakeClock{time.Now()}, Tip: sourceTip{1}, NetworkID: chainport.NetworkTestnet}
 			_, err = uc.Run(ctx, catalyst.RegistrationRequest{Delegation: deleg, Stake: c.stake, Rewards: c.rewards})
 		} else {
 			err = perr

@@ -11,6 +11,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 )
 
 // The part of the Mail context that shares a transaction with the collections
@@ -20,7 +22,7 @@ import (
 // envelope whatever role of this device it is for.
 
 // accept is Intake.Accept.
-func (n Node) accept(w ports.NamedWriter, o ports.OpenedEnvelope, now time.Time, detail string) error {
+func (n Node) accept(w ports.NamedWriter, o partyport.OpenedEnvelope, now time.Time, detail string) error {
 	return n.intake().Accept(w, o, now, detail)
 }
 
@@ -36,7 +38,7 @@ func detailOf(h Handled) string {
 }
 
 // refuse is Intake.Refuse.
-func (n Node) refuse(ctx context.Context, o ports.OpenedEnvelope, why error, now time.Time) (Handled, error) {
+func (n Node) refuse(ctx context.Context, o partyport.OpenedEnvelope, why error, now time.Time) (Handled, error) {
 	return n.intake().Refuse(ctx, o, why, now)
 }
 
@@ -52,7 +54,7 @@ func isCommon(b party.Body) bool {
 }
 
 // handleCommon is the effect of those messages, for an admitted envelope.
-func (n Node) handleCommon(ctx context.Context, o ports.OpenedEnvelope, body party.Body, via ports.TransportKind, now time.Time) (Handled, error) {
+func (n Node) handleCommon(ctx context.Context, o partyport.OpenedEnvelope, body party.Body, via envelopeport.TransportKind, now time.Time) (Handled, error) {
 	var h Handled
 	var err error
 	switch m := body.(type) {
@@ -83,8 +85,8 @@ func (n Node) handleCommon(ctx context.Context, o ports.OpenedEnvelope, body par
 // handleOwn takes an envelope of a common message by itself, for a caller that is
 // neither a coordinator nor a signer at the moment: SPO-Xparty-PRE-002, then the
 // effect.
-func (n Node) handleOwn(ctx context.Context, local ports.LocalIdentity, rcv ports.Received, now time.Time) (Handled, error) {
-	var o ports.OpenedEnvelope
+func (n Node) handleOwn(ctx context.Context, local partyport.LocalIdentity, rcv envelopeport.Received, now time.Time) (Handled, error) {
+	var o partyport.OpenedEnvelope
 	var body party.Body
 	err := n.Store.View(ctx, func(r ports.NamedReader) error {
 		lookup, _, err := n.loadParties(r)
@@ -135,7 +137,7 @@ var ErrNotNow = errors.New("this device cannot take it now, and the sender's dev
 // every check of its own.
 //
 // spec: SPO-Xmail-IF-003, SPO-Xmail-SEC-002
-func (d Desk) Handle(ctx context.Context, rcv ports.Received) (h Handled, err error) {
+func (d Desk) Handle(ctx context.Context, rcv envelopeport.Received) (h Handled, err error) {
 	n := d.Coordinator.Node
 	if n.Offline && !rcv.Via().IsFile() {
 		return Handled{}, ErrOffline
@@ -189,7 +191,7 @@ func (d Desk) Handle(ctx context.Context, rcv ports.Received) (h Handled, err er
 // it over, and a refusal names the holder.
 //
 // spec: SPO-Xmail-SEC-007
-func (d Desk) inside(ctx context.Context, broughtBy party.Fingerprint, rcv ports.Received) (Handled, error) {
+func (d Desk) inside(ctx context.Context, broughtBy party.Fingerprint, rcv envelopeport.Received) (Handled, error) {
 	d.Coordinator.broughtBy = broughtBy
 	if d.Signer != nil {
 		s := *d.Signer

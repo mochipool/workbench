@@ -13,7 +13,8 @@ import (
 	appcustody "github.com/mochipool/workbench/spo/internal/app/custody"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
 
 // useFactors decides, from the slot table alone (no key), whether this command
@@ -90,13 +91,13 @@ func (a *app) withNextStep(err error) error {
 		next = "If it is lost, the recovery key sets a new one: spo store recover"
 	case errors.Is(err, errAuthenticatorHasNoSlot):
 		next = "Plug in the one that has a slot (spo workspace slot list)." + gone
-	case errors.Is(err, ports.ErrFactorNoDevice):
+	case errors.Is(err, factorport.ErrFactorNoDevice):
 		next = "Plug the security key of this workspace into this computer; with more than one connected, name it with --fido2-device (fido2-token -L lists them)." + gone
-	case errors.Is(err, ports.ErrFactorPINBlocked):
+	case errors.Is(err, factorport.ErrFactorPINBlocked):
 		next = "Unplug the key, plug it in again and try once more. If it stays blocked, only a reset frees it, and a reset destroys the passkeys on it." + gone
-	case errors.Is(err, ports.ErrFactorPIN):
+	case errors.Is(err, factorport.ErrFactorPIN):
 		next = "Try again with care: the key allows only a few wrong PINs before it blocks itself."
-	case errors.Is(err, ports.ErrFactorTimeout):
+	case errors.Is(err, factorport.ErrFactorTimeout):
 		next = "Run the command again and touch the key when it blinks."
 	default:
 		return err
@@ -219,7 +220,7 @@ func (a *app) factorOpenFor(fresh bool) FactorOpen {
 // address, namespace or key differs, or whose kind has no section, is refused
 // with both values shown, before any credential is loaded, any other factor is
 // asked for, or any call is made.
-func (a *app) backendCheck(claim ports.BackendRef) error {
+func (a *app) backendCheck(claim wrapport.BackendRef) error {
 	cfg, err := a.backendConfig()
 	if err != nil {
 		return err
@@ -241,24 +242,24 @@ func (a *app) backendConfig() (WorkspaceConfig, error) {
 
 // checkClaim compares the backend a slot claims with what cfg names. A file
 // that cannot name a backend (SPO-Xunlock-PRE-050) refuses every claim.
-func checkClaim(claim ports.BackendRef, cfg WorkspaceConfig) error {
+func checkClaim(claim wrapport.BackendRef, cfg WorkspaceConfig) error {
 	if cfg.BackendRefusal != nil {
 		return cfg.BackendRefusal
 	}
 	kind := ""
 	switch claim.Kind {
-	case ports.BackendVaultTransit:
+	case wrapport.BackendVaultTransit:
 		kind = "vault"
-	case ports.BackendAWSKMS:
+	case wrapport.BackendAWSKMS:
 		kind = "kms"
 	default:
-		return fmt.Errorf("%w: the slot names a backend of kind %q, which spo.toml cannot name", ports.ErrBackendMismatch, claim.Kind)
+		return fmt.Errorf("%w: the slot names a backend of kind %q, which spo.toml cannot name", wrapport.ErrBackendMismatch, claim.Kind)
 	}
 	local, err := backendRefFromConfig(kind, cfg)
 	if err != nil {
-		return fmt.Errorf("%w: the slot names %s, and %v", ports.ErrBackendMismatch, claim, err)
+		return fmt.Errorf("%w: the slot names %s, and %v", wrapport.ErrBackendMismatch, claim, err)
 	}
-	return ports.CheckBackendClaim(claim, local)
+	return wrapport.CheckBackendClaim(claim, local)
 }
 
 // checkBackendUnlock refuses --unlock backend before any prompt when the binary
@@ -317,11 +318,11 @@ func (a *app) compositePassphraseFor(fresh bool) func(context.Context) (*secret.
 // spo.toml again here (the store checks it before it asks for any factor), so
 // no client is ever built for a backend the file does not name. A missing
 // spo.toml names no backend.
-func (a *app) backendResolver() func(ctx context.Context, ref ports.BackendRef) (ports.KeyWrapBackend, error) {
+func (a *app) backendResolver() func(ctx context.Context, ref wrapport.BackendRef) (wrapport.KeyWrapBackend, error) {
 	if a.d.KeyWrap == nil {
 		return nil
 	}
-	return func(ctx context.Context, ref ports.BackendRef) (ports.KeyWrapBackend, error) {
+	return func(ctx context.Context, ref wrapport.BackendRef) (wrapport.KeyWrapBackend, error) {
 		// one read of the file: the client is built from the settings checked
 		cfg, err := a.backendConfig()
 		if err != nil {
@@ -342,7 +343,7 @@ func (a *app) backendResolver() func(ctx context.Context, ref ports.BackendRef) 
 // built from (SPO-Xunlock-OUT-023): the notice before the unwrap shows it.
 // Close reaches the client's own, which ends the credential's life.
 type fingerprinted struct {
-	ports.KeyWrapBackend
+	wrapport.KeyWrapBackend
 	fp string
 }
 
@@ -359,11 +360,11 @@ func (f fingerprinted) Close() {
 // (a path, not the file's contents), in a fixed order; a setting at its default
 // is left out. The timeouts and role_session_name are not among them; the
 // address, namespace, mount, key and the KMS endpoint are in the reference.
-func backendSettings(kind ports.BackendKind, c WorkspaceConfig) []ports.BackendSetting {
-	var out []ports.BackendSetting
+func backendSettings(kind wrapport.BackendKind, c WorkspaceConfig) []wrapport.BackendSetting {
+	var out []wrapport.BackendSetting
 	add := func(name, value string) {
 		if value != "" {
-			out = append(out, ports.BackendSetting{Name: name, Value: value})
+			out = append(out, wrapport.BackendSetting{Name: name, Value: value})
 		}
 	}
 	flag := func(name string, on bool) {
@@ -372,7 +373,7 @@ func backendSettings(kind ports.BackendKind, c WorkspaceConfig) []ports.BackendS
 		}
 	}
 	switch {
-	case kind == ports.BackendVaultTransit && c.Vault != nil:
+	case kind == wrapport.BackendVaultTransit && c.Vault != nil:
 		v := c.Vault
 		add("ca_file", v.CAFile)
 		if v.Auth != "token" {
@@ -383,7 +384,7 @@ func backendSettings(kind ports.BackendKind, c WorkspaceConfig) []ports.BackendS
 		add("jwt_role", v.JWTRole)
 		add("jwt_file", v.JWTFile)
 		flag("allow_loopback_http", v.AllowLoopbackHTTP)
-	case kind == ports.BackendAWSKMS && c.KMS != nil:
+	case kind == wrapport.BackendAWSKMS && c.KMS != nil:
 		k := c.KMS
 		add("private_ca_file", k.PrivateCAFile)
 		add("private_sts_endpoint", k.PrivateSTSEndpoint)
@@ -396,47 +397,47 @@ func backendSettings(kind ports.BackendKind, c WorkspaceConfig) []ports.BackendS
 }
 
 // backendFingerprint is the fingerprint of ref with spo.toml's client settings.
-func backendFingerprint(ref ports.BackendRef, c WorkspaceConfig) string {
+func backendFingerprint(ref wrapport.BackendRef, c WorkspaceConfig) string {
 	return ref.ClientFingerprint(backendSettings(ref.Kind, c))
 }
 
 // enrolmentLine is what add-backend prints for a new slot.
-func enrolmentLine(id []byte, ref ports.BackendRef, fp, with string) string {
+func enrolmentLine(id []byte, ref wrapport.BackendRef, fp, with string) string {
 	return fmt.Sprintf("added composite slot %x: %s (fingerprint %s) AND a %s factor. Unlock with --unlock backend.\nNote the fingerprint: slot list and every unlock through this slot show it; it changes when the backend or a client setting of [vault] or [kms] changes.\n", id, ref, fp, with)
 }
 
 // backendRefFromConfig is the backend [vault] or [kms] names, for a new slot.
 // A file that cannot name a backend (SPO-Xunlock-PRE-050) names none.
-func backendRefFromConfig(kind string, c WorkspaceConfig) (ports.BackendRef, error) {
+func backendRefFromConfig(kind string, c WorkspaceConfig) (wrapport.BackendRef, error) {
 	if c.BackendRefusal != nil && (kind == "vault" || kind == "kms") {
-		return ports.BackendRef{}, c.BackendRefusal
+		return wrapport.BackendRef{}, c.BackendRefusal
 	}
 	switch kind {
 	case "vault":
 		v := c.Vault
 		if v == nil || v.Address == "" || v.Key == "" {
-			return ports.BackendRef{}, fmt.Errorf("spo.toml has no [vault] section with address and key: add one (see docs/how-to/unlock-with-vault-or-kms.md)")
+			return wrapport.BackendRef{}, fmt.Errorf("spo.toml has no [vault] section with address and key: add one (see docs/how-to/unlock-with-vault-or-kms.md)")
 		}
 		mount := v.Mount
 		if mount == "" {
 			mount = "transit"
 		}
-		return ports.BackendRef{Kind: ports.BackendVaultTransit, Address: v.Address, Namespace: v.Namespace, Key: mount + "/" + v.Key}, nil
+		return wrapport.BackendRef{Kind: wrapport.BackendVaultTransit, Address: v.Address, Namespace: v.Namespace, Key: mount + "/" + v.Key}, nil
 	case "kms":
 		k := c.KMS
 		if k == nil || k.KeyARN == "" {
-			return ports.BackendRef{}, fmt.Errorf("spo.toml has no [kms] section with key_arn: add one (see docs/how-to/unlock-with-vault-or-kms.md)")
+			return wrapport.BackendRef{}, fmt.Errorf("spo.toml has no [kms] section with key_arn: add one (see docs/how-to/unlock-with-vault-or-kms.md)")
 		}
 		ep := k.PrivateEndpoint // an opt-in for a private endpoint only
 		if ep == "" {
 			var err error
 			if ep, err = defaultKMSEndpoint(k.KeyARN); err != nil {
-				return ports.BackendRef{}, err
+				return wrapport.BackendRef{}, err
 			}
 		}
-		return ports.BackendRef{Kind: ports.BackendAWSKMS, Address: ep, Key: k.KeyARN}, nil
+		return wrapport.BackendRef{Kind: wrapport.BackendAWSKMS, Address: ep, Key: k.KeyARN}, nil
 	}
-	return ports.BackendRef{}, fmt.Errorf("--backend %q: use vault or kms", kind)
+	return wrapport.BackendRef{}, fmt.Errorf("--backend %q: use vault or kms", kind)
 }
 
 // defaultKMSEndpoint is the public KMS endpoint of the region in a key ARN
@@ -566,7 +567,7 @@ func (a *app) workspaceSlotCommand() *cobra.Command {
 
 // slotDetail is a slot's line of slot list. fp gives the fingerprint shown with
 // a backend factor's reference (SPO-Xunlock-OUT-023).
-func slotDetail(s Slot, fp func(ports.BackendRef) string) string {
+func slotDetail(s Slot, fp func(wrapport.BackendRef) string) string {
 	d := ""
 	for i, f := range s.Factors {
 		if i > 0 {
@@ -609,7 +610,7 @@ func (a *app) slotList() *cobra.Command {
 			// the fingerprint with spo.toml's client settings when spo.toml names
 			// the slot's backend; the reference's own, and a note, when it does not
 			cfg, cerr := a.backendConfig()
-			fp := func(ref ports.BackendRef) string {
+			fp := func(ref wrapport.BackendRef) string {
 				if cerr == nil && checkClaim(ref, cfg) == nil {
 					return backendFingerprint(ref, cfg)
 				}
@@ -676,7 +677,7 @@ public key yet). Removing a slot is a rotation: spo workspace slot remove.`,
 				in.PIN = a.pinCallback("new-daily", func() string { return newDevice }, func() int { return newPinFD }, false)
 			}
 			id, err := appcustody.AddAuthenticator{Store: s.Sealed}.Run(cmd.Context(), in)
-			if errors.Is(err, ports.ErrFactorHasSlot) {
+			if errors.Is(err, factorport.ErrFactorHasSlot) {
 				return &explained{err: err, msg: textsafe.Text(err.Error()) + ". A second slot on it would not help when it is lost. Plug the other authenticator in and name it with --new-fido2-device (fido2-token -L lists them; --fido2-device stays the one that opens the workspace)"}
 			}
 			if err != nil {
@@ -700,7 +701,7 @@ public key yet). Removing a slot is a rotation: spo workspace slot remove.`,
 	return cmd
 }
 
-var _ = ports.NeedsOfSlot
+var _ = factorport.NeedsOfSlot
 
 func (a *app) workspacePolicyCommand() *cobra.Command {
 	c := &cobra.Command{Use: "policy", Short: "The unlock policy (standard, hardware or strict); a change is a rotation: spo workspace rotate"}

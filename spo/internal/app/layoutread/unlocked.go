@@ -11,6 +11,8 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/layout"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
 )
 
 // Workers bounds the objects fetched at once. With a bucket of at most 4 MiB,
@@ -25,13 +27,13 @@ var MaxStoredBytes int64 = 4 << 30
 // MaxFieldBytes bounds the bytes of the fields of the rows the pass holds: the
 // snapshot limit, counted as the rows are read, not only when the snapshot is
 // validated at the end.
-var MaxFieldBytes int64 = ports.SnapshotMaxBytes
+var MaxFieldBytes int64 = layoutport.SnapshotMaxBytes
 
 // Unlocked is what the unlocked pass rebuilt and checked.
 type Unlocked struct {
 	// Snapshot is the workspace's rows rebuilt from the objects. The schema
 	// version is the writer's to set.
-	Snapshot ports.Snapshot
+	Snapshot layoutport.Snapshot
 	Records  int
 	Audit    int
 	// Objects and Bytes are what the pass fetched: every object the head names but
@@ -43,10 +45,10 @@ type Unlocked struct {
 
 // UnlockedInput is what the unlocked pass needs.
 type UnlockedInput struct {
-	Reader ports.ObjectReader
+	Reader objectport.ObjectReader
 	Locked *Locked
 	// Keys unlocks the slot table with the credential the caller holds.
-	Keys ports.LayoutKeyOpener
+	Keys layoutport.LayoutKeyOpener
 }
 
 func classRule(kind string) (string, bool) {
@@ -62,7 +64,7 @@ func classRule(kind string) (string, bool) {
 
 type pass struct {
 	in    UnlockedInput
-	op    ports.ObjectOpener
+	op    layoutport.ObjectOpener
 	head  layout.Head
 	bytes atomic.Int64
 	field atomic.Int64
@@ -104,7 +106,7 @@ func CheckUnlocked(ctx context.Context, in UnlockedInput) (*Unlocked, error) {
 	if err := layout.VerifyManifest(root, rp, ap); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrManifest, err)
 	}
-	snap := ports.Snapshot{Meta: meta, Slots: slots}
+	snap := layoutport.Snapshot{Meta: meta, Slots: slots}
 	if snap.Records, err = p.records(ctx, rp); err != nil {
 		return nil, err
 	}
@@ -179,11 +181,11 @@ func (p *pass) root(stored []byte) (layout.Root, error) {
 	if r.AuditSeq != h.AuditSeq || !bytes.Equal(r.AuditMAC, h.AuditMAC) {
 		return r, fmt.Errorf("%w: the audit head of the manifest root (sequence %d) is not the audit head of the head note (sequence %d)", ErrManifest, r.AuditSeq, h.AuditSeq)
 	}
-	maxRP := (ports.SnapshotMaxRecords + layout.MaxRecordsPerPage - 1) / layout.MaxRecordsPerPage
-	maxAP := (ports.SnapshotMaxAudit + layout.AuditPageSize - 1) / layout.AuditPageSize
-	if r.Records > ports.SnapshotMaxRecords || r.Audits > ports.SnapshotMaxAudit || len(r.RecordPages) > maxRP || len(r.AuditPages) > maxAP {
+	maxRP := (layoutport.SnapshotMaxRecords + layout.MaxRecordsPerPage - 1) / layout.MaxRecordsPerPage
+	maxAP := (layoutport.SnapshotMaxAudit + layout.AuditPageSize - 1) / layout.AuditPageSize
+	if r.Records > layoutport.SnapshotMaxRecords || r.Audits > layoutport.SnapshotMaxAudit || len(r.RecordPages) > maxRP || len(r.AuditPages) > maxAP {
 		return r, fmt.Errorf("%w: the manifest names %d records, %d audit rows and %d+%d pages; this reader accepts at most %d records, %d audit rows and %d+%d pages", ErrLimit,
-			r.Records, r.Audits, len(r.RecordPages), len(r.AuditPages), ports.SnapshotMaxRecords, ports.SnapshotMaxAudit, maxRP, maxAP)
+			r.Records, r.Audits, len(r.RecordPages), len(r.AuditPages), layoutport.SnapshotMaxRecords, layoutport.SnapshotMaxAudit, maxRP, maxAP)
 	}
 	return r, nil
 }
@@ -220,7 +222,7 @@ func (p *pass) pages(ctx context.Context, root layout.Root) ([]layout.RecordPage
 	return rp, ap, err
 }
 
-func (p *pass) records(ctx context.Context, rp []layout.RecordPage) ([]ports.SnapshotRecord, error) {
+func (p *pass) records(ctx context.Context, rp []layout.RecordPage) ([]layoutport.SnapshotRecord, error) {
 	var entries []layout.RecordEntry
 	for _, pg := range rp {
 		entries = append(entries, pg.Entries...)
@@ -228,7 +230,7 @@ func (p *pass) records(ctx context.Context, rp []layout.RecordPage) ([]ports.Sna
 	if len(entries) == 0 {
 		return nil, nil // a snapshot of a file with no record has no slice, not an empty one
 	}
-	out := make([]ports.SnapshotRecord, len(entries))
+	out := make([]layoutport.SnapshotRecord, len(entries))
 	err := parallel(ctx, len(entries), func(ctx context.Context, i int) error {
 		e := entries[i]
 		name := fmt.Sprintf("the object of record %x", e.ID)
@@ -263,7 +265,7 @@ func (p *pass) records(ctx context.Context, rp []layout.RecordPage) ([]ports.Sna
 		if err := p.countFields(len(rec.ID) + len(tag) + len(rec.Kind) + len(rec.Inner.Nonce) + len(rec.Inner.WrappedKey) + len(rec.Inner.Owner) + len(rec.Inner.Ciphertext)); err != nil {
 			return err
 		}
-		out[i] = ports.SnapshotRecord{
+		out[i] = layoutport.SnapshotRecord{
 			ID: append([]byte{}, rec.ID...), LookupTag: tag, Kind: rec.Kind, Version: int64(rec.Version),
 			Nonce: append([]byte{}, rec.Inner.Nonce...), WrappedKey: append([]byte{}, rec.Inner.WrappedKey...),
 			OwnerSealed: append([]byte{}, rec.Inner.Owner...), Ciphertext: append([]byte{}, rec.Inner.Ciphertext...), UpdatedAt: rec.UpdatedAt,
@@ -273,12 +275,12 @@ func (p *pass) records(ctx context.Context, rp []layout.RecordPage) ([]ports.Sna
 	return out, err
 }
 
-func (p *pass) audit(ctx context.Context, ap []layout.AuditPage) ([]ports.SnapshotAudit, error) {
+func (p *pass) audit(ctx context.Context, ap []layout.AuditPage) ([]layoutport.SnapshotAudit, error) {
 	var entries []layout.AuditEntry
 	for _, pg := range ap {
 		entries = append(entries, pg.Entries...)
 	}
-	out := make([]ports.SnapshotAudit, len(entries))
+	out := make([]layoutport.SnapshotAudit, len(entries))
 	err := parallel(ctx, len(entries), func(ctx context.Context, i int) error {
 		e := entries[i]
 		name := fmt.Sprintf("the object of audit row %d", e.Seq)
@@ -297,7 +299,7 @@ func (p *pass) audit(ctx context.Context, ap []layout.AuditPage) ([]ports.Snapsh
 		if err := p.countFields(len(a.Kind) + len(a.Event) + len(a.Touched) + len(a.SlotSet) + len(a.MAC) + len(a.PrevMAC)); err != nil {
 			return err
 		}
-		out[i] = ports.SnapshotAudit{Seq: a.Seq, At: a.At, Kind: a.Kind, Event: append([]byte{}, a.Event...), Touched: append([]byte{}, a.Touched...),
+		out[i] = layoutport.SnapshotAudit{Seq: a.Seq, At: a.At, Kind: a.Kind, Event: append([]byte{}, a.Event...), Touched: append([]byte{}, a.Touched...),
 			SlotSet: append([]byte{}, a.SlotSet...), MAC: append([]byte{}, a.MAC...), PrevMAC: append([]byte{}, a.PrevMAC...)}
 		return nil
 	})
@@ -306,7 +308,7 @@ func (p *pass) audit(ctx context.Context, ap []layout.AuditPage) ([]ports.Snapsh
 
 // finish checks what needs all the rows: the last audit row against the root
 // (INV-009) and the slots object against the newest slot-table row (INV-011).
-func (p *pass) finish(root layout.Root, so layout.SlotsObject, snap *ports.Snapshot) error {
+func (p *pass) finish(root layout.Root, so layout.SlotsObject, snap *layoutport.Snapshot) error {
 	if n := len(snap.Audit); n > 0 {
 		last := snap.Audit[n-1]
 		if !bytes.Equal(last.MAC, root.AuditMAC) {

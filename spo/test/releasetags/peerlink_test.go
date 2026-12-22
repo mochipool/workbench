@@ -15,6 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
@@ -165,7 +166,7 @@ func TestPeerLinkUnderReleaseTags(t *testing.T) {
 		if err == nil {
 			break
 		}
-		if !errors.Is(err, peerport.ErrNotAcknowledged) && !errors.Is(err, ports.ErrNoRoute) {
+		if !errors.Is(err, peerport.ErrNotAcknowledged) && !errors.Is(err, envelopeport.ErrNoRoute) {
 			t.Fatal(err)
 		}
 		if err := alice.link.Connect(ctx, bob.Identity.Fingerprint); err != nil {

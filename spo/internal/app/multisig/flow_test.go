@@ -19,7 +19,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -114,7 +115,7 @@ func TestOutboxItemFileName(t *testing.T) {
 // over the same store) loses nothing.
 // spec: SPO-Xparty-SEC-003
 func TestRequestSurvivesNoRoute(t *testing.T) {
-	s := newScene(t, sceneOpt{kind: ports.ViaNetwork})
+	s := newScene(t, sceneOpt{kind: envelopeport.ViaNetwork})
 	s.cb.Down = true
 	s.request()
 	if got := s.cb.Take(); len(got) != 0 {
@@ -209,7 +210,7 @@ func TestPRE002RefusalsAtTheCoordinator(t *testing.T) {
 			resp := s.readyResponse()
 			env := tc.run(s, resp)
 			before := s.collection() // after a revocation, which unassigns the slot (INV-005)
-			h, err := s.C.Coordinator().Handle(ctx, ports.FileReceived(env))
+			h, err := s.C.Coordinator().Handle(ctx, envelopeport.FileReceived(env))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -244,12 +245,12 @@ func TestPRE002RefusalsAtTheCoordinator(t *testing.T) {
 func TestReplayRefused(t *testing.T) {
 	s := newScene(t, sceneOpt{})
 	resp := s.readyResponse()
-	if h, err := s.C.Coordinator().Handle(ctx, ports.FileReceived(resp)); err != nil || h.Effect != "filled" {
+	if h, err := s.C.Coordinator().Handle(ctx, envelopeport.FileReceived(resp)); err != nil || h.Effect != "filled" {
 		t.Fatalf("first = %+v, %v", h, err)
 	}
 	before := s.collection()
 	nEvents := len(events(s.C))
-	h, err := s.C.Coordinator().Handle(ctx, ports.FileReceived(resp))
+	h, err := s.C.Coordinator().Handle(ctx, envelopeport.FileReceived(resp))
 	if err != nil || h.Refused || h.Effect != "acknowledged" {
 		t.Fatalf("the accepted answer again = %+v, %v", h, err)
 	}
@@ -263,10 +264,10 @@ func TestReplayRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h, err := s.C.Coordinator().Handle(ctx, ports.FileReceived(hello)); err != nil || h.Effect != "hello" {
+	if h, err := s.C.Coordinator().Handle(ctx, envelopeport.FileReceived(hello)); err != nil || h.Effect != "hello" {
 		t.Fatalf("hello = %+v, %v", h, err)
 	}
-	h, err = s.C.Coordinator().Handle(ctx, ports.FileReceived(hello))
+	h, err = s.C.Coordinator().Handle(ctx, envelopeport.FileReceived(hello))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +278,7 @@ func TestReplayRefused(t *testing.T) {
 // "network" is checked exactly as one from a file.
 // spec: SPO-Xparty-SEC-002
 func TestChecksIgnoreTheTransport(t *testing.T) {
-	for _, via := range []ports.TransportKind{ports.ViaFile, ports.ViaNetwork} {
+	for _, via := range []envelopeport.TransportKind{envelopeport.ViaFile, envelopeport.ViaNetwork} {
 		s := newScene(t, sceneOpt{})
 		resp := s.readyResponse()
 		bad := append([]byte(nil), resp...)
@@ -304,7 +305,7 @@ func TestPRE005RefusalsAndTheRest(t *testing.T) {
 	respond := func(s *scene, r party.SigningResponse) multisig.Handled {
 		s.t.Helper()
 		env := s.sealFrom(s.B, s.C, r, s.clock.Now(), s.clock.Now().Add(time.Hour))
-		h, err := s.C.Coordinator().Handle(ctx, ports.FileReceived(env))
+		h, err := s.C.Coordinator().Handle(ctx, envelopeport.FileReceived(env))
 		if err != nil {
 			s.t.Fatal(err)
 		}
@@ -435,7 +436,7 @@ func TestDuplicateOfTheCompletingResponseIsAcknowledged(t *testing.T) {
 	send := func() multisig.Handled {
 		env := s.sealFrom(s.B, s.C, party.SigningResponse{Collection: s.cid(), Slot: 0, Request: id, Witness: party.EncodeWitness(w.VKey, w.Signature)},
 			s.clock.Now(), s.clock.Now().Add(time.Hour))
-		h, err := s.C.Coordinator().Handle(ctx, ports.FileReceived(env))
+		h, err := s.C.Coordinator().Handle(ctx, envelopeport.FileReceived(env))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -461,11 +462,11 @@ func (noDevice) Profile() custody.Profile {
 
 type deviceDir struct{}
 
-func (deviceDir) SignerFor(custody.KeyRef) (ports.Signer, error) { return noDevice{}, nil }
+func (deviceDir) SignerFor(custody.KeyRef) (keyport.Signer, error) { return noDevice{}, nil }
 
-// Connected implements ports.SignerDirectory.
-func (d deviceDir) Connected(k custody.KeyRef) ([]ports.ConnectedSigner, error) {
-	return ports.ConnectedVia(d, k)
+// Connected implements keyport.SignerDirectory.
+func (d deviceDir) Connected(k custody.KeyRef) ([]keyport.ConnectedSigner, error) {
+	return keyport.ConnectedVia(d, k)
 }
 
 // spec: SPO-Xparty-PRE-006, SPO-Xparty-INV-020, SPO-Xparty-PRE-004, SPO-Xparty-INV-006, SPO-Xidentity-PRE-004
@@ -492,22 +493,22 @@ func TestPRE006Refusals(t *testing.T) {
 			r.BodyHash = blake2b.Sum256(r.TxBody)
 		}, nil},
 		{"the ttl slot has passed", party.RefuseExpired, sceneOpt{}, func(s *scene, r *party.SigningRequest) { s.chain.SetSlot(s.ttl) }, nil},
-		{"the pool cold key over a network transport", party.RefuseColdKeyOverNetwork, sceneOpt{cold: true, kind: ports.ViaNetwork}, func(s *scene, r *party.SigningRequest) {
+		{"the pool cold key over a network transport", party.RefuseColdKeyOverNetwork, sceneOpt{cold: true, kind: envelopeport.ViaNetwork}, func(s *scene, r *party.SigningRequest) {
 			r.KeyRole, r.KeyHash = custody.RolePoolCold, [28]byte(s.poolID)
 		}, nil},
-		{"a key ever recorded cold, demanded as stake over a network (silent)", party.RefuseNoKey, sceneOpt{kind: ports.ViaNetwork}, nil, func(s *scene) multisig.Signer {
+		{"a key ever recorded cold, demanded as stake over a network (silent)", party.RefuseNoKey, sceneOpt{kind: envelopeport.ViaNetwork}, nil, func(s *scene) multisig.Signer {
 			sg := s.B.Signer()
 			sg.History = coldHistory(s)
 			return sg
 		}},
-		{"a role history that cannot be read, over a network (fails closed)", party.RefuseNoKey, sceneOpt{kind: ports.ViaNetwork}, nil, func(s *scene) multisig.Signer {
+		{"a role history that cannot be read, over a network (fails closed)", party.RefuseNoKey, sceneOpt{kind: envelopeport.ViaNetwork}, nil, func(s *scene) multisig.Signer {
 			sg := s.B.Signer()
 			sg.History = func(context.Context, identity.Ref) (custody.RoleHistory, bool, error) {
 				return custody.RoleHistory{}, false, errors.New("unreadable")
 			}
 			return sg
 		}},
-		{"a held key with no role history, over a network (fails closed)", party.RefuseNoKey, sceneOpt{kind: ports.ViaNetwork}, nil, func(s *scene) multisig.Signer {
+		{"a held key with no role history, over a network (fails closed)", party.RefuseNoKey, sceneOpt{kind: envelopeport.ViaNetwork}, nil, func(s *scene) multisig.Signer {
 			sg := s.B.Signer()
 			sg.History = func(context.Context, identity.Ref) (custody.RoleHistory, bool, error) {
 				return custody.RoleHistory{}, false, nil // a member of an owner always has one
@@ -566,7 +567,7 @@ func TestPRE006Refusals(t *testing.T) {
 func TestColdKeyRequestOverFileIsAccepted(t *testing.T) {
 	s := newScene(t, sceneOpt{cold: true})
 	env := s.forgedRequest(func(r *party.SigningRequest) { r.KeyRole, r.KeyHash = custody.RolePoolCold, [28]byte(s.poolID) })
-	h, err := s.B.Signer().Handle(ctx, ports.FileReceived(env))
+	h, err := s.B.Signer().Handle(ctx, envelopeport.FileReceived(env))
 	if err != nil || h.Refused || h.Effect != "stored" {
 		t.Fatalf("handled = %+v, %v", h, err)
 	}
@@ -601,7 +602,7 @@ func TestCoordinatorRecordsASigningRefusal(t *testing.T) {
 // an outbox entry made for a file is not carried over a network later.
 // spec: SPO-Xparty-PRE-004
 func TestColdKeyRequestIsNeverSentOverNetwork(t *testing.T) {
-	s := newScene(t, sceneOpt{cold: true, kind: ports.ViaNetwork})
+	s := newScene(t, sceneOpt{cold: true, kind: envelopeport.ViaNetwork})
 	res := s.request()
 	if len(res) != 2 || res[0].Status != multisig.SlotRequested || res[1].Status != multisig.SlotRefused || !errors.Is(res[1].Err, multisig.ErrColdKeyOverNetwork) {
 		t.Fatalf("request = %+v", res)
@@ -614,7 +615,7 @@ func TestColdKeyRequestIsNeverSentOverNetwork(t *testing.T) {
 	}
 	// By file the same slot is requested. The file pipe is down, so the
 	// request waits in the outbox.
-	file := partyrig.NewPipe(ports.ViaFile)
+	file := partyrig.NewPipe(envelopeport.ViaFile)
 	file.Down = true
 	res, err := s.C.Coordinator().RequestSignatures(ctx, multisig.RequestInput{Ref: s.ref}, file.Transport())
 	if err != nil || res[1].Status != multisig.SlotRequested {
@@ -631,7 +632,7 @@ func TestColdKeyRequestIsNeverSentOverNetwork(t *testing.T) {
 		t.Fatalf("outbox %+v", items)
 	}
 	// Offered to a network, the queued request does not move.
-	net := partyrig.NewPipe(ports.ViaNetwork)
+	net := partyrig.NewPipe(envelopeport.ViaNetwork)
 	if n, err := s.C.Outbox().Flush(ctx, net.Transport()); err != nil || n != 0 || len(net.Take()) != 0 {
 		t.Fatalf("the cold key request left over a network: %d %v", n, err)
 	}
@@ -728,7 +729,7 @@ var _ = fmt.Sprint
 // by one, flush an outbox into one, or take an envelope from one.
 // spec: SPO-Xparty-MODE-001
 func TestOfflineModeHasNoNetworkTransport(t *testing.T) {
-	s := newScene(t, sceneOpt{kind: ports.ViaNetwork})
+	s := newScene(t, sceneOpt{kind: envelopeport.ViaNetwork})
 	off := s.C.Coordinator()
 	off.Offline = true
 	if _, err := off.RequestSignatures(ctx, multisig.RequestInput{Ref: s.ref}, s.cb.Transport()); !errors.Is(err, multisig.ErrOffline) {
@@ -737,11 +738,11 @@ func TestOfflineModeHasNoNetworkTransport(t *testing.T) {
 	if _, err := (multisig.Outbox{Store: s.C.Store, Clock: s.clock, Offline: true}).Flush(ctx, s.cb.Transport()); !errors.Is(err, multisig.ErrOffline) {
 		t.Errorf("flush into a network: %v", err)
 	}
-	if _, err := off.Handle(ctx, ports.NetworkReceived([]byte("x"))); !errors.Is(err, multisig.ErrOffline) {
+	if _, err := off.Handle(ctx, envelopeport.NetworkReceived([]byte("x"))); !errors.Is(err, multisig.ErrOffline) {
 		t.Errorf("handle from a network: %v", err)
 	}
 	// By file it works.
-	file := partyrig.NewPipe(ports.ViaFile)
+	file := partyrig.NewPipe(envelopeport.ViaFile)
 	res, err := off.RequestSignatures(ctx, multisig.RequestInput{Ref: s.ref}, file.Transport())
 	if err != nil || res[0].Status != multisig.SlotRequested || len(file.Take()) != 1 {
 		t.Fatalf("by file: %+v, %v", res, err)
@@ -756,7 +757,7 @@ func TestOfflineModeHasNoNetworkTransport(t *testing.T) {
 //
 // spec: SPO-Xidentity-PRE-004, SPO-Xpeerlink-SEC-084
 func TestARequestForAKeyWithAColdHistoryIsNotCreatedForANetwork(t *testing.T) {
-	s := newScene(t, sceneOpt{kind: ports.ViaNetwork})
+	s := newScene(t, sceneOpt{kind: envelopeport.ViaNetwork})
 	c := s.C.Coordinator()
 	bobID, err := identity.NewRef(identity.KindKeyHash, s.bobHash[:])
 	if err != nil {
@@ -779,7 +780,7 @@ func TestARequestForAKeyWithAColdHistoryIsNotCreatedForANetwork(t *testing.T) {
 	if err != nil || !onlyFirstAsked(res) || res[0].Status != multisig.SlotRefused || !errors.Is(res[0].Err, multisig.ErrColdKeyOverNetwork) {
 		t.Fatalf("a cold-history identity over a network: %+v %v", res, err)
 	}
-	file := partyrig.NewPipe(ports.ViaFile)
+	file := partyrig.NewPipe(envelopeport.ViaFile)
 	file.Down = true
 	if res, err := c.RequestSignatures(ctx, multisig.RequestInput{Ref: s.ref, Purpose: "x"}, file.Transport()); err != nil || res[0].Status != multisig.SlotRequested {
 		t.Fatalf("by file: %+v %v", res, err)
@@ -792,12 +793,12 @@ func TestARequestForAKeyWithAColdHistoryIsNotCreatedForANetwork(t *testing.T) {
 	if err != nil || len(items) != 1 || !items[0].ColdKey {
 		t.Fatalf("the outbox item of a cold-history slot: %+v %v", items, err)
 	}
-	net := partyrig.NewPipe(ports.ViaNetwork)
+	net := partyrig.NewPipe(envelopeport.ViaNetwork)
 	if n, err := s.C.Outbox().Flush(ctx, net.Transport()); err != nil || n != 0 || len(net.Take()) != 0 {
 		t.Fatalf("the cold-history request left over a network: %d %v", n, err)
 	}
 	// With no such history the same slot goes over the network.
-	s2 := newScene(t, sceneOpt{kind: ports.ViaNetwork})
+	s2 := newScene(t, sceneOpt{kind: envelopeport.ViaNetwork})
 	if res := s2.request(); res[0].Status != multisig.SlotRequested {
 		t.Errorf("no history: %+v", res)
 	}
@@ -823,7 +824,7 @@ func TestAColdHistoryKeyRequestedByFileIsAccepted(t *testing.T) {
 	env := s.forgedRequest(nil)
 	sg := s.B.Signer()
 	sg.History = coldHistory(s)
-	h, err := sg.Handle(ctx, ports.FileReceived(env))
+	h, err := sg.Handle(ctx, envelopeport.FileReceived(env))
 	if err != nil || h.Refused || h.Effect != "stored" {
 		t.Fatalf("handled = %+v, %v", h, err)
 	}

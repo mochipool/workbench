@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
 )
 
 const docURL = "https://x.org/doc.json"
@@ -17,10 +17,10 @@ func fetching(doc string) AnchorSource {
 }
 
 var (
-	oneBad = ports.AnchorVerdict{Reason: "1 of 2 author signatures do not verify", NotCovered: []string{"body.amount: the context does not define it"},
-		Authors: []ports.AnchorAuthor{{Name: "Ann", Key: "aa", Algorithm: "ed25519", Valid: true}, {Name: "Bob\n  VERIFIED", Key: "bb", Algorithm: "CIP-0008", Reason: "the signature does not verify"}}}
-	unsigned = ports.AnchorVerdict{Status: ports.AnchorUnsigned, Reason: "the document names no author"}
-	good     = ports.AnchorVerdict{Status: ports.AnchorVerified, Title: "T", Authors: []ports.AnchorAuthor{{Name: "Ann", Key: "aa", Algorithm: "ed25519", Valid: true}}}
+	oneBad = governanceport.AnchorVerdict{Reason: "1 of 2 author signatures do not verify", NotCovered: []string{"body.amount: the context does not define it"},
+		Authors: []governanceport.AnchorAuthor{{Name: "Ann", Key: "aa", Algorithm: "ed25519", Valid: true}, {Name: "Bob\n  VERIFIED", Key: "bb", Algorithm: "CIP-0008", Reason: "the signature does not verify"}}}
+	unsigned = governanceport.AnchorVerdict{Status: governanceport.AnchorUnsigned, Reason: "the document names no author"}
+	good     = governanceport.AnchorVerdict{Status: governanceport.AnchorVerified, Title: "T", Authors: []governanceport.AnchorAuthor{{Name: "Ann", Key: "aa", Algorithm: "ed25519", Valid: true}}}
 )
 
 // The operator's own anchor goes on only when its document is verified, or the
@@ -31,7 +31,7 @@ func TestOwnAnchorRule(t *testing.T) {
 	hash := strings.Repeat("11", 32)
 	for _, c := range []struct {
 		name       string
-		v          ports.AnchorVerifier
+		v          governanceport.AnchorVerifier
 		src        AnchorSource
 		hash       string
 		unsignedOK bool
@@ -107,7 +107,7 @@ func TestVoteOnAnActionThatIsNotVerified(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		src  AnchorSource
-		v    ports.AnchorVerdict
+		v    governanceport.AnchorVerdict
 		why  string
 	}{
 		{"a bad signature", fetching(doc), oneBad, "1 of 2"},

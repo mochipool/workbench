@@ -13,15 +13,16 @@ import (
 	"github.com/blinklabs-io/gouroboros/protocol/localstatequery"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
 )
 
 var (
-	_ ports.TipReader                = (*Client)(nil)
-	_ ports.SyncChecker              = (*Client)(nil)
-	_ ports.EpochReader              = (*Client)(nil)
-	_ ports.GenesisReader            = (*Client)(nil)
-	_ ports.ProtocolParametersReader = (*Client)(nil)
+	_ chainport.TipReader                = (*Client)(nil)
+	_ chainport.SyncChecker              = (*Client)(nil)
+	_ governanceport.EpochReader         = (*Client)(nil)
+	_ chainport.GenesisReader            = (*Client)(nil)
+	_ chainport.ProtocolParametersReader = (*Client)(nil)
 )
 
 // Tip reads the slot of the node's tip and the current epoch. A node whose
@@ -46,7 +47,7 @@ func (c *Client) Tip(ctx context.Context) (chain.Tip, error) {
 	return t, err
 }
 
-// Epoch implements ports.EpochReader: the node's current epoch.
+// Epoch implements governanceport.EpochReader: the node's current epoch.
 func (c *Client) Epoch(ctx context.Context) (uint64, error) {
 	t, err := c.Tip(ctx)
 	return t.Epoch, err

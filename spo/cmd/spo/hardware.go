@@ -19,6 +19,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/handle"
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // waitHint is what a device that does not answer is waiting for. The words are
@@ -28,10 +30,10 @@ const waitHint = "Connect and unlock your device and open the Cardano app"
 // wireHardware gives the Env the hardware wallet: one lazily opened session of
 // the pinned cardano-hw-cli, as exporter, canonicalizer and policy-id asker,
 // and returns it as the signer of hardware keys (nil when there is none, so the
-// signer directory refuses a hardware key with ports.ErrNoHardwareSigner). The
+// signer directory refuses a hardware key with keyport.ErrNoHardwareSigner). The
 // device is not opened here, not even to describe the environment: the first
 // call that needs it (a command's plan) opens it.
-func wireHardware(env *cli.Env, store ports.Store, o cli.WireOptions, errw io.Writer) ports.Signer {
+func wireHardware(env *cli.Env, store ports.Store, o cli.WireOptions, errw io.Writer) keyport.Signer {
 	why := ""
 	switch {
 	case o.Toolchain == nil || len(o.Tools) == 0:
@@ -110,10 +112,10 @@ func handlePolicy(o cli.WireOptions) [28]byte {
 // holds the handle's asset, and the Handle API (a third party, whose word is
 // checked against the chain) answers sub-handles. There is no sync gate in
 // light mode (SPO-Caddr-MODE-001): that is for the node's own mode.
-func wireHandles(env *cli.Env, o cli.WireOptions, src any, addrs ports.AddressInspector) {
-	holders, ok1 := src.(ports.AssetHolderReader)
-	datums, ok2 := src.(ports.AssetDatumReader)
-	utxos, ok3 := src.(ports.UtxoReader)
+func wireHandles(env *cli.Env, o cli.WireOptions, src any, addrs chainport.AddressInspector) {
+	holders, ok1 := src.(chainport.AssetHolderReader)
+	datums, ok2 := src.(chainport.AssetDatumReader)
+	utxos, ok3 := src.(chainport.UtxoReader)
 	if !ok1 || !ok2 || !ok3 {
 		env.Absent(cli.CapAdaHandle, "the chain provider cannot say who holds an asset")
 		return

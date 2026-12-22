@@ -29,10 +29,10 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/nodeport"
 )
 
-// Writer implements ports.NodeFiles. The zero value is the release rule.
+// Writer implements nodeport.NodeFiles. The zero value is the release rule.
 type Writer struct {
 	// allowFS replaces the file-system rule (ramfs only). It is unexported and
 	// set only from export_test.go: no build outside this package's tests can
@@ -44,7 +44,7 @@ type Writer struct {
 	euid func() int
 }
 
-var _ ports.NodeFiles = Writer{}
+var _ nodeport.NodeFiles = Writer{}
 
 // ErrNotHot is the refusal of an envelope that is not a hot file of its kind.
 var ErrNotHot = pool.ErrNotHot
@@ -55,9 +55,9 @@ var ErrDirectory = errors.New("nodefiles: the directory is not acceptable for a 
 // ErrExists: a file of that name is already there; a delivery never replaces one.
 var ErrExists = errors.New("nodefiles: the file already exists; it is never replaced")
 
-// WriteHot implements ports.NodeFiles: it opens dir, writes one file and
+// WriteHot implements nodeport.NodeFiles: it opens dir, writes one file and
 // closes it.
-func (w Writer) WriteHot(dir string, kind ports.HotFileKind, envelope *secret.Buffer) (string, error) {
+func (w Writer) WriteHot(dir string, kind nodeport.HotFileKind, envelope *secret.Buffer) (string, error) {
 	d, err := w.OpenDir(dir)
 	if err != nil {
 		return "", err

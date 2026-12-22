@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/objstore/s3client"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
 	"github.com/mochipool/workbench/spo/test/s3stand"
 )
 
@@ -123,7 +123,7 @@ func TestS3PutGetHasList(t *testing.T) {
 	if ok, err := s.Has(ctx, "zz"); ok || err != nil {
 		t.Fatalf("%v %v", ok, err)
 	}
-	if _, err := s.Get(ctx, "zz"); !errors.Is(err, ports.ErrObjectNotFound) {
+	if _, err := s.Get(ctx, "zz"); !errors.Is(err, objectport.ErrObjectNotFound) {
 		t.Fatalf("%v", err)
 	}
 	l, err := s.List(ctx, "b/")
@@ -170,7 +170,7 @@ func TestS3ConditionalPutIdempotentAndDifferentRefused(t *testing.T) {
 		if err := again("first"); err != nil {
 			t.Fatalf("status %d: an identical re-put failed: %v", status, err)
 		}
-		if err := again("second"); !errors.Is(err, ports.ErrObjectExists) {
+		if err := again("second"); !errors.Is(err, objectport.ErrObjectExists) {
 			t.Fatalf("status %d: different bytes: %v", status, err)
 		}
 		if b, _ := object(srv, "a/x"); b != "first" {
@@ -269,7 +269,7 @@ func TestS3Probe(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		if p.Kind != ports.SinkS3 || p.Versioning != c.versOn || p.ObjectLockMode != c.mode || p.ObjectLockDefaultRetention != c.ret || !p.ShortLivedCredentials {
+		if p.Kind != objectport.SinkS3 || p.Versioning != c.versOn || p.ObjectLockMode != c.mode || p.ObjectLockDefaultRetention != c.ret || !p.ShortLivedCredentials {
 			t.Errorf("%s: %+v", c.name, p)
 		}
 	}
@@ -490,10 +490,10 @@ func TestS3ReadBackFailureAndRangeResume(t *testing.T) {
 	if err != nil || string(got)+string(rest) != data {
 		t.Fatalf("resumed: %v", err)
 	}
-	if _, err := s.GetRange(ctx, "a/x", int64(len(data))); !errors.Is(err, ports.ErrRangeNotSatisfiable) {
+	if _, err := s.GetRange(ctx, "a/x", int64(len(data))); !errors.Is(err, objectport.ErrRangeNotSatisfiable) {
 		t.Fatalf("%v", err)
 	}
-	if _, err := s.GetRange(ctx, "a/zz", 1); !errors.Is(err, ports.ErrObjectNotFound) {
+	if _, err := s.GetRange(ctx, "a/zz", 1); !errors.Is(err, objectport.ErrObjectNotFound) {
 		t.Fatalf("%v", err)
 	}
 	// a store that ignores the range and answers the whole object
@@ -720,11 +720,11 @@ func TestS3DeadlineDoesNotTrustTheSinksContentLength(t *testing.T) {
 	}
 	// the caller's expected size is the bound: 100 bytes expected, 2000 claimed
 	lie(2000)
-	if _, err := s.Get(ports.WithExpectedSize(context.Background(), 100), "a/x"); !errors.Is(err, ErrResponseTooLarge) {
+	if _, err := s.Get(objectport.WithExpectedSize(context.Background(), 100), "a/x"); !errors.Is(err, ErrResponseTooLarge) {
 		t.Fatalf("expected size: %v", err)
 	}
 	// an honest length that is larger than expected is refused too
-	if _, err := s.Get(ports.WithExpectedSize(context.Background(), 100), "a/x"); !errors.Is(err, ErrResponseTooLarge) {
+	if _, err := s.Get(objectport.WithExpectedSize(context.Background(), 100), "a/x"); !errors.Is(err, ErrResponseTooLarge) {
 		t.Fatalf("a 2000 byte object with 100 expected: %v", err)
 	}
 	// no Content-Length at all: the cap still bounds the bytes and the time

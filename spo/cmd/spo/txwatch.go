@@ -14,10 +14,11 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/koios"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // Transaction status (spec/extensions/Xconfirm.md). Each configured provider
-// becomes one ports.TxWatcher. Its status reader and its tip are guarded the
+// becomes one chainport.TxWatcher. Its status reader and its tip are guarded the
 // same way on EVERY call, not once per command as the cross-check readers are:
 // a wait lasts minutes, and a provider that falls behind in the middle of it
 // must not start saying "not seen" (SPO-Xconfirm-INV-001). The guard for a web
@@ -29,13 +30,13 @@ const noTxStatusOffline = "offline mode has no chain provider to ask: a queued t
 // guardedStatus asks check before every read; a reason makes the reading
 // Unknown, so a stale or unsynced provider is never heard as "not seen".
 type guardedStatus struct {
-	inner ports.TxStatusReader
+	inner chainport.TxStatusReader
 	check func(ctx context.Context) string
 }
 
 func (g guardedStatus) Source() chain.Source { return g.inner.Source() }
 
-func (g guardedStatus) TxStatus(ctx context.Context, q ports.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
+func (g guardedStatus) TxStatus(ctx context.Context, q chainport.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
 	if why := g.check(ctx); why != "" {
 		if ctx.Err() != nil {
 			return chain.Reading[chain.TxStatus]{}, ctx.Err()
@@ -48,7 +49,7 @@ func (g guardedStatus) TxStatus(ctx context.Context, q ports.TxStatusQuery) (cha
 // guardedTip is a provider's tip that fails when the guard does: only a tip of
 // a fresh, synced provider can decide that a transaction has expired.
 type guardedTip struct {
-	inner ports.TipReader
+	inner chainport.TipReader
 	check func(ctx context.Context) string
 }
 
@@ -62,14 +63,14 @@ func (g guardedTip) Tip(ctx context.Context) (chain.Tip, error) {
 }
 
 // webGuard is the per-call freshness check of a web provider.
-func webGuard(src ports.TipTimeReader, now func() time.Time) func(context.Context) string {
+func webGuard(src chainport.TipTimeReader, now func() time.Time) func(context.Context) string {
 	return func(ctx context.Context) string {
 		return chainguard.NewFreshness(src, ports.ClockFunc(now)).Stale(ctx)
 	}
 }
 
 // nodeGuard is the per-call sync check of the node.
-func nodeGuard(s ports.SyncChecker) func(context.Context) string {
+func nodeGuard(s chainport.SyncChecker) func(context.Context) string {
 	return func(ctx context.Context) string {
 		ok, err := s.Synced(ctx)
 		switch {
@@ -88,7 +89,7 @@ func nodeGuard(s ports.SyncChecker) func(context.Context) string {
 // (online mode, or named in the order). Offline mode has none.
 func wireTxWatchers(env *cli.Env, o cli.WireOptions, errw io.Writer) error {
 	cfg := toConfig(o.Config)
-	var ws []ports.TxWatcher
+	var ws []chainport.TxWatcher
 	for _, kind := range cfg.Providers() {
 		if o.Mode == cli.ModeOnline && config.IsWebKind(kind) && !contains(o.Config.Order, kind) {
 			continue
@@ -104,14 +105,14 @@ func wireTxWatchers(env *cli.Env, o cli.WireOptions, errw io.Writer) error {
 				return err
 			}
 			g := webGuard(k, time.Now)
-			ws = append(ws, ports.TxWatcher{Status: guardedStatus{k, g}, Tip: guardedTip{k, g}})
+			ws = append(ws, chainport.TxWatcher{Status: guardedStatus{k, g}, Tip: guardedTip{k, g}})
 		case config.KindOgmios:
 			og, err := newOgmios(o, cfg)
 			if err != nil {
 				return err
 			}
 			g := webGuard(og, time.Now)
-			ws = append(ws, ports.TxWatcher{Status: guardedStatus{og, g}, Tip: guardedTip{og, g}, DepthByWatching: true, Follow: og.Follow})
+			ws = append(ws, chainport.TxWatcher{Status: guardedStatus{og, g}, Tip: guardedTip{og, g}, DepthByWatching: true, Follow: og.Follow})
 		case config.KindNode:
 			if o.Config.Node == nil {
 				continue
@@ -121,7 +122,7 @@ func wireTxWatchers(env *cli.Env, o cli.WireOptions, errw io.Writer) error {
 				return err
 			}
 			g := nodeGuard(n)
-			ws = append(ws, ports.TxWatcher{Status: guardedStatus{n, g}, Tip: guardedTip{chainguard.Tip(n), g}})
+			ws = append(ws, chainport.TxWatcher{Status: guardedStatus{n, g}, Tip: guardedTip{chainguard.Tip(n), g}})
 		}
 	}
 	if len(ws) == 0 {

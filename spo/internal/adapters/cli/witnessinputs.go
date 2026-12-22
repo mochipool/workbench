@@ -10,7 +10,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
 	"github.com/mochipool/workbench/spo/internal/domain/txview"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // A body names what it spends by reference only, so a witness file cannot show whose
@@ -67,7 +67,7 @@ func (sp spentInputs) walletAt(s spentAt) (string, bool) {
 
 // readSpent resolves the inputs of a body; without a provider of its own (offline, or
 // a mode that has none) it says so, and never takes silence for "not yours".
-func readSpent(ctx context.Context, own ports.UtxoResolver, inputs []txview.ViewInput) spentInputs {
+func readSpent(ctx context.Context, own chainport.UtxoResolver, inputs []txview.ViewInput) spentInputs {
 	if own == nil {
 		return spentInputs{why: "no chain provider of your own was asked"}
 	}

@@ -17,6 +17,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof/walletprooftest"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -41,7 +43,7 @@ func (s *scene) entries(w *partyrig.Workspace) []mail.Entry {
 // mails has bob send a body and the coordinator's desk take it, over a network.
 func (s *scene) mails(body party.Body) multisig.Handled {
 	s.t.Helper()
-	h, err := desk(s.C).Handle(ctx, partyrig.Received(s.sealFrom(s.B, s.C, body, s.clock.Now(), s.clock.Now().Add(time.Hour)), ports.ViaNetwork))
+	h, err := desk(s.C).Handle(ctx, partyrig.Received(s.sealFrom(s.B, s.C, body, s.clock.Now(), s.clock.Now().Add(time.Hour)), envelopeport.ViaNetwork))
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -186,7 +188,7 @@ func TestAnswerOfAColdKeyIsNotDueForTheLink(t *testing.T) {
 		env := s.forgedRequest(func(r *party.SigningRequest) {
 			r.KeyRole, r.KeyHash = custody.RolePoolCold, [28]byte(s.poolID)
 		})
-		h, err := s.B.Signer().Handle(ctx, ports.FileReceived(env))
+		h, err := s.B.Signer().Handle(ctx, envelopeport.FileReceived(env))
 		if err != nil || h.Effect != "stored" {
 			t.Fatalf("%+v %v", h, err)
 		}
@@ -233,7 +235,7 @@ func TestNotesOfOnePartyAreBounded(t *testing.T) {
 		}
 	}
 	env := s.sealFrom(s.B, s.C, party.Note{Text: "one more"}, s.clock.Now(), s.clock.Now().Add(time.Hour))
-	if _, err := desk(s.C).Handle(ctx, partyrig.Received(env, ports.ViaNetwork)); !errors.Is(err, appmail.ErrInboxFull) {
+	if _, err := desk(s.C).Handle(ctx, partyrig.Received(env, envelopeport.ViaNetwork)); !errors.Is(err, appmail.ErrInboxFull) {
 		t.Fatalf("%v", err)
 	}
 	first := s.entries(s.C)[0].ID
@@ -243,7 +245,7 @@ func TestNotesOfOnePartyAreBounded(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if h, err := desk(s.C).Handle(ctx, partyrig.Received(env, ports.ViaNetwork)); err != nil || h.Refused {
+	if h, err := desk(s.C).Handle(ctx, partyrig.Received(env, envelopeport.ViaNetwork)); err != nil || h.Refused {
 		t.Fatalf("the same envelope after one was read: %+v %v", h, err)
 	}
 	in := s.entries(s.C)
@@ -261,7 +263,7 @@ func TestDeskWithoutAChainView(t *testing.T) {
 	d := desk(s.C)
 	d.Coordinator.Chain, d.Signer, d.NoSigner = multisig.Chain{}, nil, errors.New("no provider")
 	take := func(b party.Body) (multisig.Handled, error) {
-		return d.Handle(ctx, partyrig.Received(s.sealFrom(s.B, s.C, b, s.clock.Now(), s.clock.Now().Add(time.Hour)), ports.ViaFile))
+		return d.Handle(ctx, partyrig.Received(s.sealFrom(s.B, s.C, b, s.clock.Now(), s.clock.Now().Add(time.Hour)), envelopeport.ViaFile))
 	}
 	if h, err := take(party.Note{Text: "hi"}); err != nil || h.Effect != "note" {
 		t.Errorf("%+v %v", h, err)
@@ -272,11 +274,11 @@ func TestDeskWithoutAChainView(t *testing.T) {
 	if h, err := take(party.LinkHello{Dial: party.NodeKey{1}, Listen: party.NodeKey{2}}); err == nil && !h.Refused {
 		t.Errorf("a hello of the link as mail: %+v", h)
 	}
-	if h, err := d.Handle(ctx, partyrig.Received([]byte("junk"), ports.ViaNetwork)); err != nil || !h.Refused || h.HasSender {
+	if h, err := d.Handle(ctx, partyrig.Received([]byte("junk"), envelopeport.ViaNetwork)); err != nil || !h.Refused || h.HasSender {
 		t.Errorf("%+v %v", h, err)
 	}
 	d.Coordinator.Offline = true
-	if _, err := d.Handle(ctx, partyrig.Received([]byte("junk"), ports.ViaNetwork)); !errors.Is(err, multisig.ErrOffline) {
+	if _, err := d.Handle(ctx, partyrig.Received([]byte("junk"), envelopeport.ViaNetwork)); !errors.Is(err, multisig.ErrOffline) {
 		t.Errorf("%v", err)
 	}
 }
@@ -289,7 +291,7 @@ func TestRotationDeliveredBeforeTheIdentityChanges(t *testing.T) {
 	s := newScene(t, sceneOpt{})
 	var env []byte
 	old := s.C.Identity.Fingerprint
-	done, err := s.C.Node().RotateDelivering(ctx, "", func(ctx context.Context, as []ports.SealedAnnouncement) map[party.MessageID]bool {
+	done, err := s.C.Node().RotateDelivering(ctx, "", func(ctx context.Context, as []partyport.SealedAnnouncement) map[party.MessageID]bool {
 		out := map[party.MessageID]bool{}
 		for _, a := range as {
 			if a.To == s.fp("bob") {
@@ -301,7 +303,7 @@ func TestRotationDeliveredBeforeTheIdentityChanges(t *testing.T) {
 	if err != nil || done.Old != old || len(done.Delivered) != 1 || done.Delivered[0] != "bob" || len(done.Announced) != 1 {
 		t.Fatalf("%+v %v", done, err)
 	}
-	if h, err := desk(s.B).Handle(ctx, partyrig.Received(env, ports.ViaNetwork)); err != nil || h.Effect != "rotation-pending" {
+	if h, err := desk(s.B).Handle(ctx, partyrig.Received(env, envelopeport.ViaNetwork)); err != nil || h.Effect != "rotation-pending" {
 		t.Fatalf("%+v %v", h, err)
 	}
 	items, err := s.C.Outbox().All(ctx)

@@ -1,5 +1,5 @@
 // Package adahandle is the client of the ADA Handle API (`GET /handles/<name>`,
-// SPO-Caddr-EXT-004). It implements ports.HandleDirectory. The API is a third
+// SPO-Caddr-EXT-004). It implements chainport.HandleDirectory. The API is a third
 // party and sends no authorization; what it says is a claim that the handles
 // use case verifies against the chain.
 package adahandle
@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 const (
@@ -35,14 +35,14 @@ type Config struct {
 	HTTPClient *http.Client
 }
 
-// Client implements ports.HandleDirectory.
+// Client implements chainport.HandleDirectory.
 type Client struct {
 	base   *url.URL
 	source chain.Source
 	hc     *http.Client
 }
 
-var _ ports.HandleDirectory = (*Client)(nil)
+var _ chainport.HandleDirectory = (*Client)(nil)
 
 // New validates the configuration.
 func New(cfg Config) (*Client, error) {
@@ -63,23 +63,23 @@ func New(cfg Config) (*Client, error) {
 	return &Client{base: u, source: chain.Source(strings.TrimSpace("handle-api " + cfg.Network)), hc: hc}, nil
 }
 
-// Source implements ports.ChainSource.
+// Source implements chainport.ChainSource.
 func (c *Client) Source() chain.Source { return c.source }
 
-// ResolveHandle implements ports.HandleDirectory. name is the handle without
+// ResolveHandle implements chainport.HandleDirectory. name is the handle without
 // its `$`. Status 200 continues; 202 is ErrHandleDirectoryBehind; 404 is
 // ErrHandleNotFound; any other status is an error carrying the API's
 // `message` and the status (SPO-Caddr-PRE-008). Of the API's body
 // only `hex` and `resolved_addresses.ada` are read (SPO-Caddr-INV-005); an
 // absent address is an error, not the text `null`.
-func (c *Client) ResolveHandle(ctx context.Context, name string) (ports.HandleRecord, error) {
+func (c *Client) ResolveHandle(ctx context.Context, name string) (chainport.HandleRecord, error) {
 	u := *c.base
 	u.Path = strings.TrimRight(u.Path, "/") + "/handles/" + name
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return ports.HandleRecord{}, err
+		return chainport.HandleRecord{}, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
@@ -90,19 +90,19 @@ func (c *Client) ResolveHandle(ctx context.Context, name string) (ports.HandleRe
 		}
 	}
 	if err != nil {
-		return ports.HandleRecord{}, fmt.Errorf("handle API: %w", err)
+		return chainport.HandleRecord{}, fmt.Errorf("handle API: %w", err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
-		return ports.HandleRecord{}, fmt.Errorf("handle API: %w", err)
+		return chainport.HandleRecord{}, fmt.Errorf("handle API: %w", err)
 	}
 	switch resp.StatusCode {
 	case 200:
 	case 202:
-		return ports.HandleRecord{}, ports.ErrHandleDirectoryBehind
+		return chainport.HandleRecord{}, chainport.ErrHandleDirectoryBehind
 	case 404:
-		return ports.HandleRecord{}, ports.ErrHandleNotFound
+		return chainport.HandleRecord{}, chainport.ErrHandleNotFound
 	default:
 		var e struct {
 			Message string `json:"message"`
@@ -111,7 +111,7 @@ func (c *Client) ResolveHandle(ctx context.Context, name string) (ports.HandleRe
 		if len(e.Message) > 120 {
 			e.Message = e.Message[:120]
 		}
-		return ports.HandleRecord{}, fmt.Errorf("handle API answered %d: %s", resp.StatusCode, e.Message)
+		return chainport.HandleRecord{}, fmt.Errorf("handle API answered %d: %s", resp.StatusCode, e.Message)
 	}
 	var rec struct {
 		Hex      string `json:"hex"`
@@ -120,10 +120,10 @@ func (c *Client) ResolveHandle(ctx context.Context, name string) (ports.HandleRe
 		} `json:"resolved_addresses"`
 	}
 	if err := json.Unmarshal(body, &rec); err != nil {
-		return ports.HandleRecord{}, fmt.Errorf("handle API: not JSON: %w", err)
+		return chainport.HandleRecord{}, fmt.Errorf("handle API: not JSON: %w", err)
 	}
 	if rec.Hex == "" || rec.Resolved.Ada == "" {
-		return ports.HandleRecord{}, errors.New("handle API: the answer has no hex or resolved_addresses.ada")
+		return chainport.HandleRecord{}, errors.New("handle API: the answer has no hex or resolved_addresses.ada")
 	}
-	return ports.HandleRecord{AssetNameHex: rec.Hex, Address: rec.Resolved.Ada}, nil
+	return chainport.HandleRecord{AssetNameHex: rec.Hex, Address: rec.Resolved.Ada}, nil
 }

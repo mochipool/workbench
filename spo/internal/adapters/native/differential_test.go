@@ -16,6 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/cose"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/sharedwallet"
@@ -274,7 +275,7 @@ func TestOpCertAgainstBursa(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i, m := range append([][]byte{raw}, mutations(raw, rng)...) {
-			env := pool.MarshalEnvelope(pool.Envelope{Type: pool.TypeOpCert, CborHex: hex.EncodeToString(m)})
+			env := keyfile.MarshalEnvelope(keyfile.Envelope{Type: pool.TypeOpCert, CborHex: hex.EncodeToString(m)})
 			ours, ourErr := pool.ParseOpCert(env)
 			lib, libErr := bursa.DecodeOpCert(m)
 			if i == 0 && (ourErr != nil || libErr != nil) {

@@ -10,7 +10,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // misbehave sets how the fake tool misbehaves from now on.
@@ -52,7 +54,7 @@ func TestAWitnessThatDoesNotVerifyOverTheBodyIDIsRefused(t *testing.T) {
 // spec: SPO-04d-EXT-004, SPO-04d-OUT-002, SPO-04d-PR-003, SPO-Chw-INV-002, SPO-Xidentity-SEC-002
 func TestAnOpCertThatIsNotWhatWasAskedForIsRefused(t *testing.T) {
 	kes := bytes.Repeat([]byte{0x42}, 32)
-	req := ports.OpCertRequest{KesVKey: kes, Counter: 7, KesPeriod: 300}
+	req := signatureport.OpCertRequest{KesVKey: kes, Counter: 7, KesPeriod: 300}
 	for _, c := range []struct {
 		how  string
 		want error
@@ -144,7 +146,7 @@ func TestABodyIsCheckedForConversionOncePerSession(t *testing.T) {
 	}
 	// Canonicalising a canonical body is remembered too.
 	third := realBody(t, "third")
-	if _, changed, err := s.Canonicalize(ctx, third, ports.HardwareTxOptions{}); err != nil || changed {
+	if _, changed, err := s.Canonicalize(ctx, third, txport.HardwareTxOptions{}); err != nil || changed {
 		t.Fatal(changed, err)
 	}
 	if _, err := s.Witness(ctx, hwKey(custody.RolePayment, "w"), third); err != nil {
@@ -156,7 +158,7 @@ func TestABodyIsCheckedForConversionOncePerSession(t *testing.T) {
 	// A body conversion would change is refused every time, and the device never sees it.
 	legacy := legacyBody(t, "legacy")
 	for i := 0; i < 2; i++ {
-		var nc *ports.ErrNotHardwareCanonical
+		var nc *txport.ErrNotHardwareCanonical
 		if _, err := s.Witness(ctx, hwKey(custody.RolePayment, "w"), legacy); !errors.As(err, &nc) {
 			t.Fatalf("%v", err)
 		}
@@ -166,7 +168,7 @@ func TestABodyIsCheckedForConversionOncePerSession(t *testing.T) {
 	}
 	// Unrestricted mode is part of the check: a body found canonical without it is
 	// checked again with it.
-	if _, err := s.WitnessWith(ctx, hwKey(custody.RolePayment, "w"), body, ports.HardwareTxOptions{Unrestricted: true}); err != nil {
+	if _, err := s.WitnessWith(ctx, hwKey(custody.RolePayment, "w"), body, txport.HardwareTxOptions{Unrestricted: true}); err != nil {
 		t.Fatal(err)
 	}
 	if n := r.called("transaction", "transform"); n != 6 {
@@ -191,7 +193,7 @@ func TestARefusedPlanOnlyProbesTheDeviceOnce(t *testing.T) {
 		dir := native.Signers{Keys: hwIndex{}, Hardware: lazyFor(r)}
 		for i := 0; i < 3; i++ { // a command plans more than once
 			var ue *custody.UnsupportedError
-			if _, err := ports.PlanSignatures(dir, []custody.Slot{c.slot}); !errors.As(err, &ue) {
+			if _, err := keyport.PlanSignatures(dir, []custody.Slot{c.slot}); !errors.As(err, &ue) {
 				t.Fatalf("%s: %v", c.vendor, err)
 			}
 		}

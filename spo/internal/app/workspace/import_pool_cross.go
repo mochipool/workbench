@@ -10,6 +10,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 var (
@@ -27,7 +28,7 @@ var (
 // cross (nil: none configured). Only fields both providers state are
 // compared. It returns the sources the data rests on and whether it rests on
 // one by acknowledgement.
-func corroborate(ctx context.Context, primary ports.ChainSource, cross ports.PoolInfoReader, pid chain.PoolID,
+func corroborate(ctx context.Context, primary chainport.ChainSource, cross chainport.PoolInfoReader, pid chain.PoolID,
 	info chain.PoolInfo, single bool) ([]chain.Source, bool, error) {
 	srcs := []chain.Source{primary.Source()}
 	if cross == nil {

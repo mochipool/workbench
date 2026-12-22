@@ -13,6 +13,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Witness files inside the transfer file. The computer that holds a collection puts
@@ -56,8 +58,8 @@ type CarriedWitness struct {
 
 // CarriedWitnesses reads the witness files of a bundle.
 type CarriedWitnesses struct {
-	Bundle ports.BundleReader
-	TxIDs  ports.TxIDCalculator
+	Bundle transferport.BundleReader
+	TxIDs  txport.TxIDCalculator
 	Viewer reviewport.TxViewer
 	// Network is the network id of this workspace: 1 for mainnet, 0 for a testnet.
 	Network uint8
@@ -167,7 +169,7 @@ const (
 // collection, so putting it in twice changes nothing; an attachment of that name
 // that carries a witness is not overwritten.
 type PutWitness struct {
-	Bundle ports.BundleStore
+	Bundle transferport.BundleStore
 	Clock  ports.Clock
 }
 
@@ -230,7 +232,7 @@ func sameRequest(a, b []byte) bool {
 // answer back.
 type SignCarried struct {
 	List   CarriedWitnesses
-	Bundle ports.BundleMutator
+	Bundle transferport.BundleMutator
 	Clock  ports.Clock
 	Sign   func(ctx context.Context, file []byte) (signed []byte, err error)
 }
@@ -306,7 +308,7 @@ type ImportOutcome struct {
 // removed. One that is refused stays, and stops none of the others.
 type ImportCarried struct {
 	List   CarriedWitnesses
-	Bundle ports.BundleMutator
+	Bundle transferport.BundleMutator
 	Clock  ports.Clock
 	Import func(ctx context.Context, c CarriedWitness) (already bool, err error)
 }

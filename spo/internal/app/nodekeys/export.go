@@ -14,6 +14,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/nodeport"
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
@@ -38,15 +41,15 @@ var (
 type Export struct {
 	Store ports.NamedStore
 	Vault ports.NamedVault
-	// History returns the recorded roles of a key identity (ports.RoleHistoryOf
+	// History returns the recorded roles of a key identity (keyport.RoleHistoryOf
 	// over the workspace's key index). A history that cannot be read is an error.
 	History func(ctx context.Context, id identity.Ref) (custody.RoleHistory, bool, error)
 	// Homes, when set, lists the owners that hold a key identity; an Ed25519
 	// identity that is a member of an owner in a role other than KES or VRF is
 	// refused. History alone cannot see an identity that no record names.
-	Homes   func(ctx context.Context, id identity.Ref) ([]ports.KeyHome, error)
-	Derive  ports.HotVKeyDeriver
-	Sealer  ports.HotSealer
+	Homes   func(ctx context.Context, id identity.Ref) ([]keyport.KeyHome, error)
+	Derive  nodeport.HotVKeyDeriver
+	Sealer  nodeport.HotSealer
 	Auditor ports.WorkspaceAuditor
 	// Clock gives the export time recorded in each file's header; it is required.
 	Clock ports.Clock
@@ -146,10 +149,10 @@ func (u Export) Run(ctx context.Context, req Request) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if kesID, err = ports.IdentityOfVKey(custody.RoleKES, kesV); err != nil {
+	if kesID, err = keyport.IdentityOfVKey(custody.RoleKES, kesV); err != nil {
 		return nil, fmt.Errorf("the KES verification key: %w", err)
 	}
-	if vrfID, err = ports.IdentityOfVKey(custody.RoleVRF, vrfV); err != nil {
+	if vrfID, err = keyport.IdentityOfVKey(custody.RoleVRF, vrfV); err != nil {
 		return nil, fmt.Errorf("the VRF verification key: %w", err)
 	}
 	if kesVKey32, err = raw32(kesV); err != nil {
@@ -167,7 +170,7 @@ func (u Export) Run(ctx context.Context, req Request) (*Result, error) {
 		h, ok, herr := u.History(ctx, c.id)
 		switch {
 		case herr != nil:
-			return nil, fmt.Errorf("%w: %v", ports.ErrUnreadableRecords, herr)
+			return nil, fmt.Errorf("%w: %v", keyport.ErrUnreadableRecords, herr)
 		case !ok:
 			return nil, fmt.Errorf("%w (%s key)", ErrNoHistory, c.role)
 		case h.HasColdRole():
@@ -189,14 +192,14 @@ func (u Export) Run(ctx context.Context, req Request) (*Result, error) {
 			return nil, ierr
 		}
 		if h, ok, herr := u.History(ctx, eid); herr != nil {
-			return nil, fmt.Errorf("%w: %v", ports.ErrUnreadableRecords, herr)
+			return nil, fmt.Errorf("%w: %v", keyport.ErrUnreadableRecords, herr)
 		} else if ok && len(h.Roles()) > 0 {
 			return nil, fmt.Errorf("%w: the public key of a hot key is also recorded as an Ed25519 key with roles", ErrColdRole)
 		}
 		if u.Homes != nil {
 			hs, herr := u.Homes(ctx, eid)
 			if herr != nil {
-				return nil, fmt.Errorf("%w: %v", ports.ErrUnreadableRecords, herr)
+				return nil, fmt.Errorf("%w: %v", keyport.ErrUnreadableRecords, herr)
 			}
 			for _, h := range hs {
 				if h.Role != custody.RoleKES && h.Role != custody.RoleVRF {
@@ -313,7 +316,7 @@ func joinNames(n []string) string {
 }
 
 func raw32(vkeyEnvelope []byte) ([]byte, error) {
-	e, err := pool.ParseEnvelope(vkeyEnvelope)
+	e, err := keyfile.ParseEnvelope(vkeyEnvelope)
 	if err != nil {
 		return nil, err
 	}

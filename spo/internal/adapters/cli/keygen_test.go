@@ -10,9 +10,10 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -30,40 +31,40 @@ type genFake struct {
 	lastPhrase string
 }
 
-func (g *genFake) pair() ports.KeyPair { return g.keyPair(false) }
+func (g *genFake) pair() keyport.KeyPair { return g.keyPair(false) }
 
 // keyPair makes a key pair. The VRF pair is genVKeyHex; every other pair has a
 // verification key of its own, as real keys do: the store gives an identity to
 // one owner only (ADR 0010).
-func (g *genFake) keyPair(vrf bool) ports.KeyPair {
+func (g *genFake) keyPair(vrf bool) keyport.KeyPair {
 	g.calls++
 	vk := genVKeyHex
 	if !vrf {
 		vk = genVKeyHex[:len(genVKeyHex)-2] + fmt.Sprintf("%02x", 0x80+g.calls)
 	}
-	return ports.KeyPair{
+	return keyport.KeyPair{
 		VKey: []byte(`{"type":"VerificationKey_ed25519","description":"","cborHex":"` + vk + `"}`),
 		SKey: secret.Take([]byte(`{"type":"SigningKey_ed25519","description":"","cborHex":"` + genSKeyHex + `"}`)),
 	}
 }
-func (g *genFake) GenerateCold(context.Context) (ports.KeyPair, error)    { return g.pair(), nil }
-func (g *genFake) GenerateVRF(context.Context) (ports.KeyPair, error)     { return g.keyPair(true), nil }
-func (g *genFake) GeneratePayment(context.Context) (ports.KeyPair, error) { return g.pair(), nil }
-func (g *genFake) GenerateStake(context.Context) (ports.KeyPair, error)   { return g.pair(), nil }
+func (g *genFake) GenerateCold(context.Context) (keyport.KeyPair, error)    { return g.pair(), nil }
+func (g *genFake) GenerateVRF(context.Context) (keyport.KeyPair, error)     { return g.keyPair(true), nil }
+func (g *genFake) GeneratePayment(context.Context) (keyport.KeyPair, error) { return g.pair(), nil }
+func (g *genFake) GenerateStake(context.Context) (keyport.KeyPair, error)   { return g.pair(), nil }
 func (g *genFake) GenerateMnemonic(context.Context) (*secret.Buffer, error) {
 	g.calls++
 	return secret.Take([]byte(genWords)), nil
 }
-func (g *genFake) DeriveWallet(_ context.Context, m *secret.Buffer, _, _ uint32) (ports.WalletKeys, error) {
+func (g *genFake) DeriveWallet(_ context.Context, m *secret.Buffer, _, _ uint32) (keyport.WalletKeys, error) {
 	g.calls++
 	g.lastPhrase = ""
 	m.Use(func(b []byte) error { g.lastPhrase = string(b); return nil })
-	return ports.WalletKeys{Payment: g.pair(), Stake: g.pair()}, nil
+	return keyport.WalletKeys{Payment: g.pair(), Stake: g.pair()}, nil
 }
-func (g *genFake) BuildAddress(uint8, txbuild.KeyHash, *txbuild.KeyHash) (chain.Address, error) {
+func (g *genFake) BuildAddress(uint8, chain.KeyHash, *chain.KeyHash) (chain.Address, error) {
 	return "addr_test1fakepaymentaddress", nil
 }
-func (g *genFake) BuildStakeAddress(uint8, txbuild.KeyHash) (chain.StakeAddress, error) {
+func (g *genFake) BuildStakeAddress(uint8, chain.KeyHash) (chain.StakeAddress, error) {
 	return "stake_test1fakestakeaddress", nil
 }
 
@@ -72,7 +73,7 @@ func genDeps(out *bytes.Buffer, g *genFake, drop ...Cap) Deps {
 		Out: out, Err: out,
 		OpenUpstream: plainstore.Upstream,
 		Wire: func(ports.Store, WireOptions) (*Env, error) {
-			env := &Env{NetworkID: ports.NetworkTestnet, ColdKeys: g, VrfKeys: g, PaymentKeys: g, StakeKeys: g,
+			env := &Env{NetworkID: chainport.NetworkTestnet, ColdKeys: g, VrfKeys: g, PaymentKeys: g, StakeKeys: g,
 				Mnemonics: g, WalletDeriver: g, Addresses: g}
 			for _, c := range drop {
 				switch c {

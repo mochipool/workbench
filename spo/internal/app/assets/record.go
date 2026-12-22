@@ -14,7 +14,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
 	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // ApplyChange updates the asset record of a mint or a burn: it creates the
@@ -190,7 +192,7 @@ func (s Settle) Discard(ctx context.Context, id chain.TxID) (assets.Pending, boo
 	return got, found, err
 }
 
-// UpdateHook implements ports.ConfirmedUpdateHook for the machine that runs
+// UpdateHook implements assetport.ConfirmedUpdateHook for the machine that runs
 // `offline execute`, called when the transaction is confirmed. When the
 // workspace holds the pending update of the transaction (the queuing and the
 // executing machine are one) it applies that through Settle. Otherwise, when
@@ -209,7 +211,7 @@ type UpdateHook struct {
 	Clock    ports.Clock
 	Appliers map[string]Applier
 	Tx       []byte
-	TxIDs    ports.TxIDCalculator
+	TxIDs    txport.TxIDCalculator
 	Viewer   reviewport.TxViewer
 }
 
@@ -269,7 +271,7 @@ func shownID(s string) string {
 	return strconv.QuoteToASCII(s)
 }
 
-// OnConfirmedUpdate implements ports.ConfirmedUpdateHook.
+// OnConfirmedUpdate implements assetport.ConfirmedUpdateHook.
 func (h UpdateHook) OnConfirmedUpdate(ctx context.Context, id chain.TxID, update string) error {
 	if _, found, err := (Settle{Store: h.Store, Clock: h.Clock, Appliers: h.Appliers}).Apply(ctx, id); err != nil || found {
 		return err
@@ -298,4 +300,4 @@ func (h UpdateHook) OnConfirmedUpdate(ctx context.Context, id chain.TxID, update
 	})
 }
 
-var _ ports.ConfirmedUpdateHook = UpdateHook{}
+var _ assetport.ConfirmedUpdateHook = UpdateHook{}

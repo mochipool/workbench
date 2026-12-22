@@ -2,7 +2,7 @@
 // write a workspace into a directory as sealed, padded, content-named objects
 // (spec/extensions/Xlayout.md). It reaches the directory, the single-writer lock,
 // the keys and the local pin only through ports, and it never sees a key byte:
-// the objects are sealed by a ports.ObjectSealer made by the store adapter from
+// the objects are sealed by a layoutport.ObjectSealer made by the store adapter from
 // the unlocked workspace.
 //
 // ORDER. Objects first, manifest next, head last. The slots object, every
@@ -37,26 +37,28 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/layout"
 	"github.com/mochipool/workbench/spo/internal/domain/sshsig"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
 )
 
 // Dir is a layout directory as the wiring hands it to the use case: the object
 // ports it honours, the single-writer lock and the pin.
 type Dir struct {
-	Writer ports.ObjectWriter
-	Reader ports.ObjectReader
-	Lister ports.ObjectLister
-	Locker ports.LayoutLocker
-	Pins   ports.LayoutPins
+	Writer objectport.ObjectWriter
+	Reader objectport.ObjectReader
+	Lister objectport.ObjectLister
+	Locker layoutport.LayoutLocker
+	Pins   layoutport.LayoutPins
 }
 
 // Material is what unlocking the workspace yields for an export. The
 // snapshot is consumed: Run clears each row once its object is put, so that the
 // workspace is not held twice.
 type Material struct {
-	Snapshot ports.Snapshot
+	Snapshot layoutport.Snapshot
 	// Refs has one entry per record of the snapshot, in the same order.
-	Refs   []ports.RecordRef
-	Sealer ports.ObjectSealer
+	Refs   []layoutport.RecordRef
+	Sealer layoutport.ObjectSealer
 	// Notices are what verifying the workspace reported; Run hands them back.
 	Notices []string
 	// Signing signs the head note with the checkpoint key; nil when no key is
@@ -286,7 +288,7 @@ func Run(ctx context.Context, in Input) (res Result, err error) {
 // pinned one (or from the first), that the pinned head is the one this machine
 // recorded, and that the newest head's manifest and slots objects are there and
 // hash to their names. It reads no key.
-func inspect(ctx context.Context, in Input, pin ports.LayoutPin, pinFound bool) (*state, error) {
+func inspect(ctx context.Context, in Input, pin layoutport.LayoutPin, pinFound bool) (*state, error) {
 	entries, err := in.Dir.Lister.List(ctx, "")
 	if err != nil {
 		return nil, fmt.Errorf("the directory could not be listed: %w", err)
@@ -382,7 +384,7 @@ func inspect(ctx context.Context, in Input, pin ports.LayoutPin, pinFound bool) 
 		p, _ := layout.ObjectPath(name)
 		b, rerr := readAll(ctx, in.Dir.Reader, p, int64(layout.MaxBucket))
 		switch {
-		case errors.Is(rerr, ports.ErrObjectNotFound):
+		case errors.Is(rerr, objectport.ErrObjectNotFound):
 			return nil, fmt.Errorf("the newest head (%s) names a %s, object %s, that is not in the directory", layout.HeadPath(nh.head.Sequence), what, name)
 		case rerr != nil && !errors.Is(rerr, errTooLarge):
 			return nil, fmt.Errorf("the newest head names a %s that could not be read: %w", what, rerr)
@@ -441,7 +443,7 @@ func checkUnfinished(ctx context.Context, in Input, st *state) error {
 	return nil
 }
 
-func readHead(ctx context.Context, r ports.ObjectReader, seq uint64) (*headInfo, error) {
+func readHead(ctx context.Context, r objectport.ObjectReader, seq uint64) (*headInfo, error) {
 	b, err := readAll(ctx, r, layout.HeadPath(seq), layout.MaxHeadSize)
 	if err != nil {
 		return nil, err
@@ -456,8 +458,8 @@ func readHead(ctx context.Context, r ports.ObjectReader, seq uint64) (*headInfo,
 	return &headInfo{head: h, note: b, hash: layout.HeadHash(b)}, nil
 }
 
-func readAll(ctx context.Context, r ports.ObjectReader, name string, max int64) ([]byte, error) {
-	rc, err := r.Get(ports.WithExpectedSize(ctx, max), name)
+func readAll(ctx context.Context, r objectport.ObjectReader, name string, max int64) ([]byte, error) {
+	rc, err := r.Get(objectport.WithExpectedSize(ctx, max), name)
 	if err != nil {
 		return nil, err
 	}
@@ -489,7 +491,7 @@ type exporter struct {
 	in      Input
 	st      *state
 	m       *Material
-	lock    ports.LayoutLock
+	lock    layoutport.LayoutLock
 	res     *Result
 	written map[string]bool
 	obs     Observed
@@ -537,7 +539,7 @@ func (e *exporter) put(ctx context.Context, stored []byte) ([]byte, error) {
 			return hash, nil
 		case errors.Is(rerr, errTooLarge):
 			return nil, wrongContent(name)
-		case errors.Is(rerr, ports.ErrObjectNotFound):
+		case errors.Is(rerr, objectport.ErrObjectNotFound):
 			// gone since the listing: it is put below
 		default:
 			return nil, fmt.Errorf("object %s could not be read: %w", name, rerr)
@@ -553,7 +555,7 @@ func (e *exporter) put(ctx context.Context, stored []byte) ([]byte, error) {
 		return nil, err
 	}
 	if err := e.in.Dir.Writer.Put(ctx, path, bytes.NewReader(stored), int64(len(stored))); err != nil {
-		if errors.Is(err, ports.ErrObjectExists) {
+		if errors.Is(err, objectport.ErrObjectExists) {
 			return nil, wrongContent(name)
 		}
 		return nil, fmt.Errorf("putting object %s: %w", name, err)
@@ -691,8 +693,8 @@ func (e *exporter) run(ctx context.Context) (err error) {
 			return err
 		}
 		entries = append(entries, layout.RecordEntry{ID: append([]byte(nil), r.ID...), Version: uint64(r.Version), Hash: h})
-		*r = ports.SnapshotRecord{}
-		e.m.Refs[i] = ports.RecordRef{}
+		*r = layoutport.SnapshotRecord{}
+		e.m.Refs[i] = layoutport.RecordRef{}
 	}
 	// audit rows
 	aentries := make([]layout.AuditEntry, 0, len(snap.Audit))
@@ -704,7 +706,7 @@ func (e *exporter) run(ctx context.Context) (err error) {
 			return err
 		}
 		aentries = append(aentries, layout.AuditEntry{Seq: uint64(a.Seq), Hash: h})
-		*a = ports.SnapshotAudit{}
+		*a = layoutport.SnapshotAudit{}
 	}
 	// pages
 	rpages, err := layout.PageRecords(entries)
@@ -974,7 +976,7 @@ func (e *exporter) completable(h *headInfo, why error) bool {
 // epoch and the recovery key of earlier times are not in the snapshot), the epoch
 // and the recovery-key field are the current ones. A head that fails is refused
 // by name.
-func (e *exporter) checkHistory(snap *ports.Snapshot, so layout.SlotsObject, auditSeq uint64) error {
+func (e *exporter) checkHistory(snap *layoutport.Snapshot, so layout.SlotsObject, auditSeq uint64) error {
 	if len(e.st.chain) == 0 {
 		return nil
 	}
@@ -1060,7 +1062,7 @@ func (e *exporter) writeHead(ctx context.Context, so layout.SlotsObject, seq uin
 	}
 	path := layout.HeadPath(seq)
 	if err := e.in.Dir.Writer.Put(ctx, path, bytes.NewReader(note), int64(len(note))); err != nil {
-		if errors.Is(err, ports.ErrObjectExists) {
+		if errors.Is(err, objectport.ErrObjectExists) {
 			return stage(fmt.Errorf("%s is already in the directory with other content (it appeared during this run); nothing was overwritten", path), noteBlocked)
 		}
 		return stage(fmt.Errorf("putting the head: %w", err), noteObjects)
@@ -1085,7 +1087,7 @@ func (e *exporter) writeHead(ctx context.Context, so layout.SlotsObject, seq uin
 
 // finish advances the pin and fills in the result.
 func (e *exporter) finish(ctx context.Context, seq uint64, hash []byte) error {
-	if err := e.in.Dir.Pins.Advance(ports.LayoutPin{Sequence: seq, HeadHash: hash}); err != nil {
+	if err := e.in.Dir.Pins.Advance(layoutport.LayoutPin{Sequence: seq, HeadHash: hash}); err != nil {
 		return stage(fmt.Errorf("the pin could not be recorded: %w", err), noteHead)
 	}
 	ws := hex.EncodeToString(e.in.WorkspaceID)

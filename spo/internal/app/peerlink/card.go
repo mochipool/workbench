@@ -13,6 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/partylog"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
@@ -121,7 +122,7 @@ func SplitCard(file []byte) (identity, sealed []byte, ok bool) {
 // of version 2, the signature of its content and its age.
 //
 // spec: SPO-Xpeerlink-INV-207
-func ReadCard(kit ports.IdentityKit, file []byte, now time.Time) (Card, error) {
+func ReadCard(kit partyport.IdentityKit, file []byte, now time.Time) (Card, error) {
 	f, ok := splitFile(file)
 	if !ok {
 		return Card{}, ErrNotCard

@@ -11,12 +11,12 @@ import (
 	"github.com/blinklabs-io/gouroboros/protocol/localstatequery"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 var (
-	_ ports.UtxoReader   = (*Client)(nil)
-	_ ports.UtxoResolver = (*Client)(nil)
+	_ chainport.UtxoReader   = (*Client)(nil)
+	_ chainport.UtxoResolver = (*Client)(nil)
 )
 
 // Utxos lists the unspent outputs at an address (GetUTxOByAddress), sorted by

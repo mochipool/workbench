@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 )
 
 // Refusal reasons, in the order of SPO-Xparty-PRE-002. They are for the audit
@@ -22,7 +22,7 @@ var (
 	ErrExpired    = party.ErrExpired
 	ErrFromFuture = party.ErrFromFuture
 	ErrWindow     = party.ErrWindow
-	ErrReplayed   = fmt.Errorf("envelope: %w", ports.ErrReplay)
+	ErrReplayed   = fmt.Errorf("envelope: %w", partyport.ErrReplay)
 	// authorisation is party.ErrNotAuthorised; a body that does not decode
 	// or validate is ErrMalformed or party.ErrInvalidBody.
 )

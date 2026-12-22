@@ -26,6 +26,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/proofkey"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/proofport"
 )
 
 // The fresh wallet proof between two parties: `party challenge` asks, `party
@@ -367,7 +368,7 @@ func (r *partyRun) whoIs(ctx context.Context, fp party.Fingerprint) (string, err
 }
 
 func proveErr(err error) error {
-	if errors.Is(err, ports.ErrProofUnsupported) {
+	if errors.Is(err, proofport.ErrProofUnsupported) {
 		return fmt.Errorf("%w. Then answer with --import", err)
 	}
 	return bindErr(err)

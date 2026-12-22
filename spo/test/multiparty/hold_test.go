@@ -15,13 +15,14 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/app/parties"
 	"github.com/mochipool/workbench/spo/internal/app/session"
+	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
-	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
 	"github.com/mochipool/workbench/spo/test/fakelink"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
@@ -426,7 +427,7 @@ func TestReviewRefusalsOfWhatAHolderBrings(t *testing.T) {
 	}
 	// the same repeat straight from the signer is recorded
 	if x := func() multisig.Handled {
-		x, err := deskOf(h.B, h.B.Signer()).Handle(ctx, ports.NetworkReceived(note))
+		x, err := deskOf(h.B, h.B.Signer()).Handle(ctx, envelopeport.NetworkReceived(note))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -443,7 +444,7 @@ func TestReviewRefusalsOfWhatAHolderBrings(t *testing.T) {
 // does not follow this program may send.
 func handle(t *testing.T, ws *partyrig.Workspace, from *partyrig.Workspace, body party.Body) multisig.Handled {
 	t.Helper()
-	h, err := deskOf(ws, ws.Signer()).Handle(ctx, ports.NetworkReceived(from.SealTo(t, ws, body)))
+	h, err := deskOf(ws, ws.Signer()).Handle(ctx, envelopeport.NetworkReceived(from.SealTo(t, ws, body)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -629,7 +630,7 @@ func TestHoldRefusesWhatIsOverAndCutsTheTime(t *testing.T) {
 	}
 	// from a file neither is taken
 	for _, body := range []party.Body{party.HoldCarry{For: bob, Until: now.Add(time.Hour).Unix(), Envelope: env}, party.HoldHandover{From: bob, Envelope: env}} {
-		x, err := deskOf(h.H, h.H.Signer()).Handle(ctx, ports.FileReceived(h.C.SealTo(t, h.H, body)))
+		x, err := deskOf(h.H, h.H.Signer()).Handle(ctx, envelopeport.FileReceived(h.C.SealTo(t, h.H, body)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -757,11 +758,11 @@ func TestHoldNeverCarriesForAColdKey(t *testing.T) {
 	}
 	body := partyrig.Body(t, 1500, cert.Attachment(0))
 	ref, err := h.C.Coordinator().Open(ctx, multisig.OpenRequest{Name: "retire-other", Body: body, TTL: 1500, Slots: []signing.Slot{{Name: "otherpool.node", Role: custody.RolePoolCold,
-		KeyHash: txbuild.KeyHash(h.otherID), PartyFingerprint: h.C.FingerprintOf("bobparty")}}})
+		KeyHash: chain.KeyHash(h.otherID), PartyFingerprint: h.C.FingerprintOf("bobparty")}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := partyrig.NewPipe(ports.ViaFile)
+	file := partyrig.NewPipe(envelopeport.ViaFile)
 	file.Down = true // the request stays in the outbox
 	if res, err := h.C.Coordinator().RequestSignatures(ctx, multisig.RequestInput{Ref: ref}, file.Transport()); err != nil || res[0].Status != multisig.SlotRequested {
 		t.Fatalf("%+v %v", res, err)
@@ -842,7 +843,7 @@ func TestHoldPaddingHidesWhatIsCarried(t *testing.T) {
 			for _, j := range jobs {
 				if err := n.DoHold(ctx, j, func(_ context.Context, _ party.Fingerprint, env []byte) error {
 					given = append(given, env)
-					x, err := deskOf(h.H, h.H.Signer()).Handle(ctx, ports.NetworkReceived(env))
+					x, err := deskOf(h.H, h.H.Signer()).Handle(ctx, envelopeport.NetworkReceived(env))
 					if err != nil || x.Effect != "holding" {
 						t.Errorf("%+v %v", x, err)
 					}
@@ -906,7 +907,7 @@ func TestHoldPaddingIsNoWayAround(t *testing.T) {
 	holdRefused(t, over(pad(h.C, pad(h.C, note))), "is not taken from a holder")
 	holdRefused(t, over(pad(h.C, h.C.SealTo(t, h.B, party.HoldTerms{Serial: 9}))), "is not taken from a holder")
 	holdRefused(t, over(pad(h.C, []byte("no envelope"))), "what it held is refused")
-	for _, rcv := range []ports.Received{ports.NetworkReceived(pad(h.C, h.C.SealTo(t, h.B, party.Note{Text: "direct"}))), ports.FileReceived(pad(h.C, note))} {
+	for _, rcv := range []envelopeport.Received{envelopeport.NetworkReceived(pad(h.C, h.C.SealTo(t, h.B, party.Note{Text: "direct"}))), envelopeport.FileReceived(pad(h.C, note))} {
 		if x, err := deskOf(h.B, h.bobSigner()).Handle(ctx, rcv); err != nil || !x.Refused {
 			t.Errorf("a padded envelope that no holder brought: %+v %v", x, err)
 		}
@@ -942,7 +943,7 @@ func TestHoldGrantsAreNotCarriedOverARotation(t *testing.T) {
 	}{{h.B, deskOf(h.B, h.bobSigner()), "coordinator", atBob}, {h.H, deskOf(h.H, h.H.Signer()), "carl", atHank}} {
 		for _, it := range items {
 			if it.Type == string(party.TypeRotation) && it.To == hex.EncodeToString(x.ws.Identity.Fingerprint[:]) {
-				if r, err := x.desk.Handle(ctx, ports.NetworkReceived(it.Envelope)); err != nil || r.Refused {
+				if r, err := x.desk.Handle(ctx, envelopeport.NetworkReceived(it.Envelope)); err != nil || r.Refused {
 					t.Fatalf("%+v %v", r, err)
 				}
 			}

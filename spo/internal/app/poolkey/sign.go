@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"github.com/mochipool/workbench/spo/internal/app/keyring"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 
 	"github.com/mochipool/workbench/spo/internal/domain/cose"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
@@ -23,7 +25,7 @@ var ErrHardwareCalidusSuspended = errors.New("a Calidus key cannot be held on a 
 // message (SPO-15-OUT-006). A failed signature is an error here, not exit 0.
 type SignWithCalidusKey struct {
 	Store   ports.NamedStore
-	Signers ports.SignerDirectory
+	Signers keyport.SignerDirectory
 }
 
 // CalidusSignature is the result; all of it is public.
@@ -43,7 +45,7 @@ func (uc SignWithCalidusKey) Run(ctx context.Context, calidus string, text []byt
 	}
 	// Raw signing over caller-chosen bytes: text only, never a statement's
 	// signing input (SPO-Xidentity-SEC-008). Checked before the store is read.
-	if err := ports.CheckSignableText(text); err != nil {
+	if err := signatureport.CheckSignableText(text); err != nil {
 		return res, err
 	}
 	cal, err := calidusName(calidus)
@@ -66,7 +68,7 @@ func (uc SignWithCalidusKey) Run(ctx context.Context, calidus string, text []byt
 	}); err != nil {
 		return res, err
 	}
-	if _, err := ports.PlanSignatures(uc.Signers, []custody.Slot{{
+	if _, err := keyport.PlanSignatures(uc.Signers, []custody.Slot{{
 		Label: "sign a text with the Calidus key", Key: ref,
 		Demand: custody.Demand{Role: custody.RoleCalidus, Operation: custody.OpSignText},
 	}}); err != nil {
@@ -76,7 +78,7 @@ func (uc SignWithCalidusKey) Run(ctx context.Context, calidus string, text []byt
 	if err != nil {
 		return res, err
 	}
-	signer, ok := sg.(ports.TextSigner)
+	signer, ok := sg.(signatureport.TextSigner)
 	if !ok {
 		return res, ErrNoSigner
 	}
@@ -88,7 +90,7 @@ func (uc SignWithCalidusKey) Run(ctx context.Context, calidus string, text []byt
 	if err != nil {
 		return res, fmt.Errorf("sign the text: %w", err)
 	}
-	if sig == (ports.TextSignature{}) {
+	if sig == (signatureport.TextSignature{}) {
 		return res, errors.New("the signer returned no signature") // SPO-15-OUT-006
 	}
 	// The answer is verified against the demanded Calidus key before anything is returned.

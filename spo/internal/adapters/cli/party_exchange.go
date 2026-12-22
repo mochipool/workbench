@@ -23,6 +23,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 )
 
 // The file transport is a pair of commands and a directory. A coordinator
@@ -164,7 +165,7 @@ mode.`,
 				if err != nil {
 					return err
 				}
-				res, err := c.RequestSignatures(ctx, multisig.RequestInput{Ref: ref, Purpose: qpurpose, Renew: qrenew}, ports.Transport{})
+				res, err := c.RequestSignatures(ctx, multisig.RequestInput{Ref: ref, Purpose: qpurpose, Renew: qrenew}, envelopeport.Transport{})
 				if err != nil {
 					return err
 				}
@@ -587,7 +588,7 @@ copied into it, and the files you name are read as regular files only.`,
 						h = multisig.Desk{Coordinator: co, Signer: &sg}.Handle
 						break
 					}
-					h = func(ctx context.Context, rcv ports.Received) (multisig.Handled, error) {
+					h = func(ctx context.Context, rcv envelopeport.Received) (multisig.Handled, error) {
 						out, err := sg.Handle(ctx, rcv)
 						return out, mapSignerErr(err)
 					}

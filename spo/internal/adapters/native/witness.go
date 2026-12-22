@@ -17,7 +17,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Signing key envelope types the vault signer uses for a transaction
@@ -43,7 +45,7 @@ var witnessKeyTypes = map[custody.Role]struct{ normal, extended string }{
 
 // index returns the key index of the vault signer: the one given, else the
 // store the vault is when that store can list its artefacts.
-func (v VaultSigner) index() (ports.KeyIndex, error) {
+func (v VaultSigner) index() (keyport.KeyIndex, error) {
 	if v.Keys != nil {
 		return v.Keys, nil
 	}
@@ -77,7 +79,7 @@ func (v VaultSigner) secretRef(ctx context.Context, key custody.KeyRef) (ports.R
 	if err != nil {
 		return ports.Ref{}, err
 	}
-	h, ok := ports.SecretHome(homes, key.Role)
+	h, ok := keyport.SecretHome(homes, key.Role)
 	if !ok {
 		return ports.Ref{}, fmt.Errorf("%w: %s", ErrKeyNotInVault, key)
 	}
@@ -172,7 +174,7 @@ func loadSigningKey(role custody.Role, env *secret.Buffer) (*bursa.LoadedKey, er
 	return lk, err
 }
 
-// Witness implements ports.TxWitnesser: it signs the transaction id with a
+// Witness implements txport.TxWitnesser: it signs the transaction id with a
 // payment or stake key from the vault. The key is opened for the call and
 // destroyed after it. A software signer signs a hash, so it has no limit on
 // the features of the body.
@@ -219,4 +221,4 @@ func (v VaultSigner) Witness(ctx context.Context, key custody.KeyRef, body txbui
 	return out, nil
 }
 
-var _ ports.TxWitnesser = VaultSigner{}
+var _ txport.TxWitnesser = VaultSigner{}

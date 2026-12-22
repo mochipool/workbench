@@ -10,6 +10,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/importport"
 )
 
 // OwnerKind classifies a discovered owner by the artefacts it has.
@@ -29,7 +30,7 @@ type Source interface {
 	ports.NamedReadStore
 	ports.NamedVault
 	ports.SourceLister
-	ports.SourceTree
+	importport.SourceTree
 }
 
 type srcDir struct {
@@ -37,7 +38,7 @@ type srcDir struct {
 	store  ports.NamedReadStore
 	vault  ports.NamedVault
 	lister ports.SourceLister
-	tree   ports.SourceTree
+	tree   importport.SourceTree
 }
 
 // Bounds of a discovery (SPO-Xmulti-IN-002, SPO-Xmulti-SEC-002).

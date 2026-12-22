@@ -28,16 +28,16 @@ func TestLooksLikeSignedStatementInputRefusesEveryCOSEContext(t *testing.T) {
 	for _, h := range heads {
 		for _, c := range contexts {
 			in := append([]byte{h, c.head}, c.name...)
-			if !walletproof.LooksLikeSignedStatementInput(in) {
+			if !cose.LooksLikeSignedStatementInput(in) {
 				t.Errorf("head %#x context %q: not recognised", h, c.name)
 			}
 			// followed by anything
-			if !walletproof.LooksLikeSignedStatementInput(append(in, 0x40, 0x40, 0x58, 0x20)) {
+			if !cose.LooksLikeSignedStatementInput(append(in, 0x40, 0x40, 0x58, 0x20)) {
 				t.Errorf("head %#x context %q with a tail: not recognised", h, c.name)
 			}
 			// a prefix of the prefix is not the structure
 			// the text head carries the length, so a cut-short string is no other context's prefix
-			if walletproof.LooksLikeSignedStatementInput(in[:len(in)-1]) {
+			if cose.LooksLikeSignedStatementInput(in[:len(in)-1]) {
 				t.Errorf("head %#x context %q cut short: recognised", h, c.name)
 			}
 		}
@@ -49,7 +49,7 @@ func TestLooksLikeSignedStatementInputRefusesEveryCOSEContext(t *testing.T) {
 // spec: SPO-Xwalletproof-SEC-018
 func TestLooksLikeSignedStatementInputRefusesTheReservedPrefixes(t *testing.T) {
 	for _, in := range []string{"spo-", "spo/", "spo-relay-binding-v1 device 00", "spo/mailbox-auth/v2", "spo-anything"} {
-		if !walletproof.LooksLikeSignedStatementInput([]byte(in)) {
+		if !cose.LooksLikeSignedStatementInput([]byte(in)) {
 			t.Errorf("%q: not recognised", in)
 		}
 	}
@@ -64,7 +64,7 @@ func TestLooksLikeSignedStatementInputRecognisesRealSigStructures(t *testing.T) 
 	for _, payload := range [][]byte{[]byte("spo-relay-binding-v1 device 00 from 0 until 3600"), []byte("anything at all"), nil} {
 		for _, addr := range [][]byte{k[:], make([]byte, 29), make([]byte, 57)} {
 			ss := cose.SigStructure(cose.ProtectedHeader(addr), cose.PayloadFor(payload, false))
-			if !walletproof.LooksLikeSignedStatementInput(ss) {
+			if !cose.LooksLikeSignedStatementInput(ss) {
 				t.Errorf("a Sig_structure of %d-byte address and payload %q is not recognised", len(addr), payload)
 			}
 		}
@@ -87,7 +87,7 @@ func TestLooksLikeSignedStatementInputLeavesOrdinaryDataAlone(t *testing.T) {
 		append([]byte{0x86, 0x6a}, "Signature1"...),
 		{0xf0, 0x9f, 0x98, 0x80}, // valid UTF-8, an emoji
 	} {
-		if walletproof.LooksLikeSignedStatementInput(in) {
+		if cose.LooksLikeSignedStatementInput(in) {
 			t.Errorf("%x (%q) is refused", in, in)
 		}
 	}
@@ -98,7 +98,7 @@ func TestLooksLikeSignedStatementInputLeavesOrdinaryDataAlone(t *testing.T) {
 // spec: SPO-Xwalletproof-SEC-018
 func TestLooksLikeSignedStatementInputAllocatesNothing(t *testing.T) {
 	in := make([]byte, 1<<16)
-	if n := testing.AllocsPerRun(100, func() { walletproof.LooksLikeSignedStatementInput(in) }); n != 0 {
+	if n := testing.AllocsPerRun(100, func() { cose.LooksLikeSignedStatementInput(in) }); n != 0 {
 		t.Errorf("%v allocations", n)
 	}
 }
@@ -114,7 +114,7 @@ func TestASigStructureIsLongerThanADigest(t *testing.T) {
 	if len(ss) <= 32 {
 		t.Fatalf("a Sig_structure is %d bytes", len(ss))
 	}
-	if !walletproof.LooksLikeSignedStatementInput(ss) {
+	if !cose.LooksLikeSignedStatementInput(ss) {
 		t.Error("not recognised")
 	}
 }
@@ -124,7 +124,7 @@ func TestASigStructureIsLongerThanADigest(t *testing.T) {
 //
 // spec: SPO-Xwalletproof-SEC-018
 func TestRawStatementInputIsItsOwnError(t *testing.T) {
-	if errors.Is(walletproof.ErrRawStatementInput, walletproof.ErrReservedPayload) || errors.Is(walletproof.ErrReservedPayload, walletproof.ErrRawStatementInput) {
+	if errors.Is(cose.ErrRawStatementInput, walletproof.ErrReservedPayload) || errors.Is(walletproof.ErrReservedPayload, cose.ErrRawStatementInput) {
 		t.Error("the two refusals are one error")
 	}
 }

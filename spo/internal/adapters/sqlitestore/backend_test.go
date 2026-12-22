@@ -10,17 +10,17 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/unlock"
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
 
 const compositePass = "the composite passphrase"
 
-var testBackendRef = ports.BackendRef{Kind: ports.BackendVaultTransit, Address: "https://vault.example:8200", Namespace: "ops", Key: "transit/spo"}
+var testBackendRef = wrapport.BackendRef{Kind: wrapport.BackendVaultTransit, Address: "https://vault.example:8200", Namespace: "ops", Key: "transit/spo"}
 
 // resolver hands out kb for the reference it names, and refuses any other.
-func resolver(kb ports.KeyWrapBackend) func(context.Context, ports.BackendRef) (ports.KeyWrapBackend, error) {
-	return func(_ context.Context, ref ports.BackendRef) (ports.KeyWrapBackend, error) {
+func resolver(kb wrapport.KeyWrapBackend) func(context.Context, wrapport.BackendRef) (wrapport.KeyWrapBackend, error) {
+	return func(_ context.Context, ref wrapport.BackendRef) (wrapport.KeyWrapBackend, error) {
 		if ref != kb.Ref() {
 			return nil, errors.New("no client for that backend")
 		}
@@ -41,11 +41,11 @@ func passFactor(t *testing.T, p string) FactorPlan {
 }
 
 // localConfig is the BackendCheck of an operator whose spo.toml names ref.
-func localConfig(ref ports.BackendRef) func(ports.BackendRef) error {
-	return func(claim ports.BackendRef) error { return ports.CheckBackendClaim(claim, ref) }
+func localConfig(ref wrapport.BackendRef) func(wrapport.BackendRef) error {
+	return func(claim wrapport.BackendRef) error { return wrapport.CheckBackendClaim(claim, ref) }
 }
 
-func backendInputs(kb ports.KeyWrapBackend, pass string) FactorInputs {
+func backendInputs(kb wrapport.KeyWrapBackend, pass string) FactorInputs {
 	in := FactorInputs{Backend: resolver(kb), BackendCheck: localConfig(kb.Ref())}
 	if pass != "" {
 		in.Passphrase = pinOf(pass)
@@ -95,16 +95,16 @@ func TestBackendCompositeOpensWithBothFactorsOnly(t *testing.T) {
 	if _, err := OpenWithFactors(path, FactorInputs{Passphrase: pinOf(compositePass)}, OpenOptions{}); err == nil {
 		t.Error("the passphrase alone opened the composite")
 	}
-	kb.Fail = ports.ErrBackendCredential
+	kb.Fail = wrapport.ErrBackendCredential
 	_, err = OpenWithFactors(path, backendInputs(kb, compositePass), OpenOptions{})
-	if !errors.Is(err, ErrBackendFactor) || !errors.Is(err, ports.ErrBackendCredential) {
+	if !errors.Is(err, ErrBackendFactor) || !errors.Is(err, wrapport.ErrBackendCredential) {
 		t.Errorf("a backend that refuses the credential: %v", err)
 	}
-	if err != nil && (strings.Contains(err.Error(), compositePass) || !strings.Contains(err.Error(), string(ports.BackendVaultTransit))) {
+	if err != nil && (strings.Contains(err.Error(), compositePass) || !strings.Contains(err.Error(), string(wrapport.BackendVaultTransit))) {
 		t.Errorf("the error leaks the passphrase or does not name the factor: %v", err)
 	}
 	kb.Fail = porttest.ErrFakeDown
-	if _, err := OpenWithFactors(path, backendInputs(kb, compositePass), OpenOptions{}); !errors.Is(err, ErrBackendFactor) || !errors.Is(err, ports.ErrBackendUnavailable) {
+	if _, err := OpenWithFactors(path, backendInputs(kb, compositePass), OpenOptions{}); !errors.Is(err, ErrBackendFactor) || !errors.Is(err, wrapport.ErrBackendUnavailable) {
 		t.Errorf("a backend that is down: %v", err)
 	}
 	kb.Fail = nil
@@ -145,7 +145,7 @@ func TestAHostileBackendCannotMakeASlotOpen(t *testing.T) {
 	for _, n := range []int{1, 31, 33} {
 		kb.Chosen = make([]byte, n)
 		_, err := OpenWithFactors(path, backendInputs(kb, compositePass), OpenOptions{})
-		if !errors.Is(err, ErrBackendFactor) || !errors.Is(err, ports.ErrBackendResponse) {
+		if !errors.Is(err, ErrBackendFactor) || !errors.Is(err, wrapport.ErrBackendResponse) {
 			t.Errorf("a B of %d bytes: %v", n, err)
 		}
 	}
@@ -206,7 +206,7 @@ func TestABackendBlobDoesNotMoveBetweenSlotsOrWorkspaces(t *testing.T) {
 	}
 	db.Close()
 	in := backendInputs(kb, "another composite passphrase")
-	if _, err := OpenWithFactors(path, in, OpenOptions{}); !errors.Is(err, ErrBackendFactor) || !errors.Is(err, ports.ErrBackendRefused) {
+	if _, err := OpenWithFactors(path, in, OpenOptions{}); !errors.Is(err, ErrBackendFactor) || !errors.Is(err, wrapport.ErrBackendRefused) {
 		t.Errorf("the backend unwrapped a blob under another slot's context: %v", err)
 	}
 	// a backend that ignores its context (a compromised one): the slot's own
@@ -224,8 +224,8 @@ type contextBlind struct {
 	slot []byte
 }
 
-func (c contextBlind) Unwrap(ctx context.Context, blob []byte, wc ports.WrapContext) (*secret.Buffer, error) {
-	return c.FakeKeyWrap.Unwrap(ctx, blob, ports.WrapContext{GenesisNonce: wc.GenesisNonce, SlotID: c.slot})
+func (c contextBlind) Unwrap(ctx context.Context, blob []byte, wc wrapport.WrapContext) (*secret.Buffer, error) {
+	return c.FakeKeyWrap.Unwrap(ctx, blob, wrapport.WrapContext{GenesisNonce: wc.GenesisNonce, SlotID: c.slot})
 }
 
 // A workspace's backend blob does not unwrap in another workspace: the genesis
@@ -254,7 +254,7 @@ func TestABackendBlobDoesNotMoveBetweenWorkspaces(t *testing.T) {
 	if bytes.Equal(s1.ws, s2.ws) {
 		t.Fatal("two workspaces with one nonce")
 	}
-	if out, err := kb.Unwrap(ctx, blob, ports.WrapContext{GenesisNonce: s2.ws, SlotID: id1}); !errors.Is(err, ports.ErrBackendRefused) {
+	if out, err := kb.Unwrap(ctx, blob, wrapport.WrapContext{GenesisNonce: s2.ws, SlotID: id1}); !errors.Is(err, wrapport.ErrBackendRefused) {
 		if err == nil {
 			out.Destroy()
 		}
@@ -347,7 +347,7 @@ func TestBackendEnrolmentChecksTheRoundTrip(t *testing.T) {
 	}
 	kb.Chosen = nil
 	kb.Fail = porttest.ErrFakeDown
-	if _, err := s.AddBackendSlot(ctx, kb, []FactorPlan{passFactor(t, compositePass)}); !errors.Is(err, ports.ErrBackendUnavailable) {
+	if _, err := s.AddBackendSlot(ctx, kb, []FactorPlan{passFactor(t, compositePass)}); !errors.Is(err, wrapport.ErrBackendUnavailable) {
 		t.Errorf("a backend that is down: %v", err)
 	}
 }

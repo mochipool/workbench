@@ -6,15 +6,14 @@ import (
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
-// BuildAddress implements ports.AddressBuilder: an enterprise address when
+// BuildAddress implements chainport.AddressBuilder: an enterprise address when
 // stake is nil, else a base address of two key credentials.
 //
 // spec: SPO-02-EXT-004, SPO-03a-EXT-005
-func (Ledger) BuildAddress(network uint8, payment txbuild.KeyHash, stake *txbuild.KeyHash) (chain.Address, error) {
+func (Ledger) BuildAddress(network uint8, payment chain.KeyHash, stake *chain.KeyHash) (chain.Address, error) {
 	var a common.Address
 	var err error
 	if stake == nil {
@@ -28,10 +27,10 @@ func (Ledger) BuildAddress(network uint8, payment txbuild.KeyHash, stake *txbuil
 	return chain.Address(a.String()), nil
 }
 
-// BuildStakeAddress implements ports.AddressBuilder.
+// BuildStakeAddress implements chainport.AddressBuilder.
 //
 // spec: SPO-03a-EXT-005
-func (Ledger) BuildStakeAddress(network uint8, stake txbuild.KeyHash) (chain.StakeAddress, error) {
+func (Ledger) BuildStakeAddress(network uint8, stake chain.KeyHash) (chain.StakeAddress, error) {
 	a, err := common.NewAddressFromParts(common.AddressTypeNoneKey, network, nil, stake[:])
 	if err != nil {
 		return "", fmt.Errorf("stake address: %w", err)
@@ -39,4 +38,4 @@ func (Ledger) BuildStakeAddress(network uint8, stake txbuild.KeyHash) (chain.Sta
 	return chain.StakeAddress(a.String()), nil
 }
 
-var _ ports.AddressBuilder = Ledger{}
+var _ chainport.AddressBuilder = Ledger{}

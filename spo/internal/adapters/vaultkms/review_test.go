@@ -1,6 +1,8 @@
 package vaultkms
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
+
 	"context"
 	"errors"
 	"net/http"
@@ -10,8 +12,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 // Plain http to a loopback address is an explicit opt-in of the local
@@ -20,7 +20,7 @@ import (
 // spec: SPO-Xunlock-PRE-039
 func TestPlainHTTPToLoopbackNeedsTheOptIn(t *testing.T) {
 	for _, a := range []string{"http://127.0.0.1:8200", "http://[::1]:8200"} {
-		if _, err := NewVault(vaultRef(a), VaultOptions{Getenv: env()}); !errors.Is(err, ports.ErrBackendConfig) {
+		if _, err := NewVault(vaultRef(a), VaultOptions{Getenv: env()}); !errors.Is(err, wrapport.ErrBackendConfig) {
 			t.Errorf("%s without the opt-in: %v", a, err)
 		}
 	}
@@ -32,7 +32,7 @@ func TestPlainHTTPToLoopbackNeedsTheOptIn(t *testing.T) {
 // spec: SPO-Xunlock-PRE-039, SPO-Xunlock-PRE-046
 func TestKMSAddressIsDerivedFromTheKeyARN(t *testing.T) {
 	for _, a := range []string{"https://attacker.example", "https://kms.us-east-1.amazonaws.com"} {
-		if _, err := NewKMS(kmsRef(a), KMSOptions{Getenv: env()}); !errors.Is(err, ports.ErrBackendConfig) {
+		if _, err := NewKMS(kmsRef(a), KMSOptions{Getenv: env()}); !errors.Is(err, wrapport.ErrBackendConfig) {
 			t.Errorf("%s: %v", a, err)
 		}
 	}
@@ -56,7 +56,7 @@ func TestKMSEnvironmentCredentialsMustBeTemporary(t *testing.T) {
 			_, err = k.Wrap(context.Background(), b, wcA)
 			b.Destroy()
 		}
-		if !errors.Is(err, ports.ErrBackendCredential) || f.hits.Load() != 0 {
+		if !errors.Is(err, wrapport.ErrBackendCredential) || f.hits.Load() != 0 {
 			t.Errorf("key id %s: %v (%d requests reached KMS)", id, err, f.hits.Load())
 		}
 	}
@@ -100,7 +100,7 @@ func TestVaultWarningIsAFailure(t *testing.T) {
 	v, _ := NewVault(vaultRef(srv.URL), o)
 	b := newB(t)
 	defer b.Destroy()
-	if _, err := v.Wrap(context.Background(), b, wcA); !errors.Is(err, ports.ErrBackendResponse) {
+	if _, err := v.Wrap(context.Background(), b, wcA); !errors.Is(err, wrapport.ErrBackendResponse) {
 		t.Errorf("a warning on encrypt: %v", err)
 	}
 }
@@ -141,7 +141,7 @@ func TestCredentialFilesAreOpenedSafely(t *testing.T) {
 		}()
 		select {
 		case err := <-done:
-			if !errors.Is(err, ports.ErrBackendCredential) {
+			if !errors.Is(err, wrapport.ErrBackendCredential) {
 				t.Errorf("%s: %v", name, err)
 			}
 		case <-time.After(3 * time.Second):
@@ -159,19 +159,19 @@ func TestVaultRefusesALongLivedOrRootToken(t *testing.T) {
 		lookup string
 		want   error
 	}{
-		"ttl 0":                {`{"ttl":0,"policies":["default"]}`, ports.ErrBackendCredential},
-		"root policy":          {`{"ttl":3600,"policies":["default","root"]}`, ports.ErrBackendCredential},
-		"no ttl":               {`{"policies":["default"]}`, ports.ErrBackendResponse},
-		"ttl a text":           {`{"ttl":"3600","policies":["default"]}`, ports.ErrBackendResponse},
-		"ttl negative":         {`{"ttl":-1,"policies":["default"]}`, ports.ErrBackendResponse},
-		"ttl a fraction":       {`{"ttl":1.5,"policies":["default"]}`, ports.ErrBackendResponse},
-		"ttl of eleven digits": {`{"ttl":12345678901,"policies":["default"]}`, ports.ErrBackendResponse},
-		"no policies":          {`{"ttl":3600}`, ports.ErrBackendResponse},
-		"policies a text":      {`{"ttl":3600,"policies":"root"}`, ports.ErrBackendResponse},
-		"an escaped root":      {`{"ttl":3600,"policies":["r` + "\\" + `u006fot"]}`, ports.ErrBackendResponse},
-		"a policy a number":    {`{"ttl":3600,"policies":[7]}`, ports.ErrBackendResponse},
-		"two ttls":             {`{"ttl":3600,"ttl":0,"policies":["default"]}`, ports.ErrBackendResponse},
-		"too many policies":    {`{"ttl":3600,"policies":[` + strings.Repeat(`"p",`, 64) + `"p"]}`, ports.ErrBackendResponse},
+		"ttl 0":                {`{"ttl":0,"policies":["default"]}`, wrapport.ErrBackendCredential},
+		"root policy":          {`{"ttl":3600,"policies":["default","root"]}`, wrapport.ErrBackendCredential},
+		"no ttl":               {`{"policies":["default"]}`, wrapport.ErrBackendResponse},
+		"ttl a text":           {`{"ttl":"3600","policies":["default"]}`, wrapport.ErrBackendResponse},
+		"ttl negative":         {`{"ttl":-1,"policies":["default"]}`, wrapport.ErrBackendResponse},
+		"ttl a fraction":       {`{"ttl":1.5,"policies":["default"]}`, wrapport.ErrBackendResponse},
+		"ttl of eleven digits": {`{"ttl":12345678901,"policies":["default"]}`, wrapport.ErrBackendResponse},
+		"no policies":          {`{"ttl":3600}`, wrapport.ErrBackendResponse},
+		"policies a text":      {`{"ttl":3600,"policies":"root"}`, wrapport.ErrBackendResponse},
+		"an escaped root":      {`{"ttl":3600,"policies":["r` + "\\" + `u006fot"]}`, wrapport.ErrBackendResponse},
+		"a policy a number":    {`{"ttl":3600,"policies":[7]}`, wrapport.ErrBackendResponse},
+		"two ttls":             {`{"ttl":3600,"ttl":0,"policies":["default"]}`, wrapport.ErrBackendResponse},
+		"too many policies":    {`{"ttl":3600,"policies":[` + strings.Repeat(`"p",`, 64) + `"p"]}`, wrapport.ErrBackendResponse},
 	} {
 		f := newFakeVault()
 		f.lookup = c.lookup
@@ -200,7 +200,7 @@ func TestVaultRefusesALongLivedOrRootToken(t *testing.T) {
 	v, _ := NewVault(vaultRef(srv.URL), o)
 	b := newB(t)
 	defer b.Destroy()
-	if _, err := v.Wrap(context.Background(), b, wcA); !errors.Is(err, ports.ErrBackendCredential) {
+	if _, err := v.Wrap(context.Background(), b, wcA); !errors.Is(err, wrapport.ErrBackendCredential) {
 		t.Errorf("a JWT login that gives a token without a TTL: %v", err)
 	}
 }
@@ -261,20 +261,20 @@ func TestSTSEndpointIsDerivedUnlessPrivate(t *testing.T) {
 	if err != nil || k.sts != "https://sts.eu-west-1.amazonaws.com" || k.stsCA != "" || k.stsHTTP {
 		t.Fatalf("default STS: %+v %v", k, err)
 	}
-	cn := ports.BackendRef{Kind: ports.BackendAWSKMS, Address: "https://kms.cn-north-1.amazonaws.com.cn", Key: "arn:aws-cn:kms:cn-north-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab"}
+	cn := wrapport.BackendRef{Kind: wrapport.BackendAWSKMS, Address: "https://kms.cn-north-1.amazonaws.com.cn", Key: "arn:aws-cn:kms:cn-north-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab"}
 	if k, err := NewKMS(cn, KMSOptions{Getenv: env()}); err != nil || k.sts != "https://sts.cn-north-1.amazonaws.com.cn" {
 		t.Errorf("china STS: %v", err)
 	}
-	if _, err := NewKMS(kmsRef(pub), KMSOptions{Getenv: env(), PrivateSTSEndpoint: "http://127.0.0.1:9"}); !errors.Is(err, ports.ErrBackendConfig) {
+	if _, err := NewKMS(kmsRef(pub), KMSOptions{Getenv: env(), PrivateSTSEndpoint: "http://127.0.0.1:9"}); !errors.Is(err, wrapport.ErrBackendConfig) {
 		t.Errorf("a plain-http private STS without the loopback opt-in: %v", err)
 	}
-	if _, err := NewKMS(kmsRef(pub), KMSOptions{Getenv: env(), PrivateSTSEndpoint: "http://10.0.0.1:9", AllowLoopbackHTTP: true}); !errors.Is(err, ports.ErrBackendConfig) {
+	if _, err := NewKMS(kmsRef(pub), KMSOptions{Getenv: env(), PrivateSTSEndpoint: "http://10.0.0.1:9", AllowLoopbackHTTP: true}); !errors.Is(err, wrapport.ErrBackendConfig) {
 		t.Errorf("a plain-http private STS that is not loopback: %v", err)
 	}
-	if _, err := NewKMS(kmsRef(pub), KMSOptions{Getenv: env(), PrivateSTSCAFile: "/x"}); !errors.Is(err, ports.ErrBackendConfig) {
+	if _, err := NewKMS(kmsRef(pub), KMSOptions{Getenv: env(), PrivateSTSCAFile: "/x"}); !errors.Is(err, wrapport.ErrBackendConfig) {
 		t.Errorf("an STS CA without a private STS endpoint: %v", err)
 	}
-	if _, err := NewKMS(kmsRef(pub), KMSOptions{Getenv: env(), PrivateCAFile: "/x"}); !errors.Is(err, ports.ErrBackendConfig) {
+	if _, err := NewKMS(kmsRef(pub), KMSOptions{Getenv: env(), PrivateCAFile: "/x"}); !errors.Is(err, wrapport.ErrBackendConfig) {
 		t.Errorf("a KMS CA without a private endpoint: %v", err)
 	}
 	// a private KMS endpoint does not move STS
@@ -343,7 +343,7 @@ func TestADeclaredLengthOverTheBoundIsRefusedFirst(t *testing.T) {
 	defer b.Destroy()
 	var err error
 	n := allocated(func() { _, err = v.Wrap(context.Background(), b, wcA) })
-	if !errors.Is(err, ports.ErrBackendResponse) || !strings.Contains(err.Error(), "1073741824") {
+	if !errors.Is(err, wrapport.ErrBackendResponse) || !strings.Contains(err.Error(), "1073741824") {
 		t.Errorf("a declared length of 1 GiB: %v", err)
 	}
 	if n > 1<<20 {
@@ -363,7 +363,7 @@ func TestVaultThatIgnoresAssociatedData(t *testing.T) {
 	v, _ := NewVault(vaultRef(srv.URL), o)
 	b := newB(t)
 	defer b.Destroy()
-	if _, err := v.Wrap(context.Background(), b, wcA); !errors.Is(err, ports.ErrBackendResponse) || !strings.Contains(err.Error(), "warnings") {
+	if _, err := v.Wrap(context.Background(), b, wcA); !errors.Is(err, wrapport.ErrBackendResponse) || !strings.Contains(err.Error(), "warnings") {
 		t.Errorf("a Vault that warns: %v", err)
 	}
 	f.warn = false
