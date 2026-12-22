@@ -11,6 +11,7 @@
 package n2ctest
 
 import (
+	"context"
 	"encoding/hex"
 	"fmt"
 	"net"
@@ -137,7 +138,7 @@ func (n *Node) Stop() {
 	conns := n.conns
 	n.mu.Unlock()
 	for _, c := range conns {
-		_ = c.Close()
+		_ = c.Close(context.Background())
 	}
 }
 
