@@ -65,7 +65,9 @@ A key pair in the environment comes first: if one is set, the web identity is no
 
 ## Region, endpoint and network
 
-Set `AWS_REGION` (or `AWS_DEFAULT_REGION`); a region in a profile is not read. The endpoint is the region's public S3 one. `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` names another (and `AWS_ENDPOINT_URL_STS` another STS); it is a scheme and host with no path, and **must be https**. A custom endpoint is addressed path-style. `AWS_USE_FIPS_ENDPOINT` and `AWS_USE_DUALSTACK_ENDPOINT` are refused: name that endpoint instead. `HTTPS_PROXY` and `NO_PROXY` are honoured. Redirects are never followed, so a wrong region fails instead of being corrected. A wrong clock is not corrected either: the store refuses the request and the message says so.
+Set `AWS_REGION` (or `AWS_DEFAULT_REGION`); a region in a profile is not read. The endpoint is the region's public S3 one. `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` names another; it is a scheme and host with no path, and **must be https**. A custom endpoint is addressed path-style. `AWS_USE_FIPS_ENDPOINT` and `AWS_USE_DUALSTACK_ENDPOINT` are refused: name that endpoint instead. `HTTPS_PROXY` and `NO_PROXY` are honoured. Redirects are never followed, so a wrong region fails instead of being corrected. A wrong clock is not corrected either: the store refuses the request and the message says so.
+
+With a web identity, the token goes to STS only: `AWS_ENDPOINT_URL_STS`, else the region's public STS. If `AWS_ENDPOINT_URL` is set and `AWS_ENDPOINT_URL_STS` is not, the command is refused and nothing is sent: set the STS variable, or name the store with `AWS_ENDPOINT_URL_S3` instead.
 
 The bucket name is 3 to 63 of `a-z`, `0-9`, `.` and `-`. The prefix may hold only letters, digits, `.`, `_`, `-` and `/`.
 

@@ -128,7 +128,7 @@ func (p *webIdentity) Retrieve(ctx context.Context) (s3client.Credentials, error
 // credentialsFrom picks the source as the environment names it. A key pair in
 // the environment comes first, so that a static key there is refused rather
 // than silently passed over. It reads no file and sends nothing.
-func credentialsFrom(getenv func(string) string, region, endpoint string, roots *x509.CertPool) (s3client.Provider, error) {
+func credentialsFrom(getenv func(string) string, region string, stsEndpoint func() (string, error), roots *x509.CertPool) (s3client.Provider, error) {
 	if getenv("AWS_ACCESS_KEY_ID") != "" && getenv("AWS_SECRET_ACCESS_KEY") != "" {
 		return envCredentials{getenv}, nil
 	}
@@ -148,15 +148,18 @@ func credentialsFrom(getenv func(string) string, region, endpoint string, roots 
 	case !stsweb.ValidSessionName(session):
 		return nil, errors.New("AWS_ROLE_SESSION_NAME is 2 to 64 of [A-Za-z0-9_=,.@-]")
 	}
+	endpoint, err := stsEndpoint()
+	if err != nil {
+		return nil, err
+	}
 	if endpoint == "" {
-		var err error
 		if endpoint, err = stsweb.RegionEndpoint("sts", region); err != nil {
 			return nil, err
 		}
 	}
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return nil, fmt.Errorf("%w (the STS endpoint: check AWS_ENDPOINT_URL_STS and AWS_ENDPOINT_URL)", ErrInsecureEndpoint)
+		return nil, fmt.Errorf("%w (the STS endpoint: check AWS_ENDPOINT_URL_STS)", ErrInsecureEndpoint)
 	}
 	hc := &http.Client{
 		Transport: &http.Transport{
