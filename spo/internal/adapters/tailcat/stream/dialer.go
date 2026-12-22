@@ -115,6 +115,7 @@ type Dialer struct {
 	closed      bool
 	pending     int // dials that reserved a place among the streams
 	live        map[*Stream]struct{}
+	ended       time.Time // when the last stream was released
 	lastRebuild time.Time
 	retired     sync.WaitGroup // tunnels being torn down
 	torn        chan struct{}
@@ -384,6 +385,7 @@ func (d *Dialer) register(tun *tunnel, c net.Conn) (streamport.Stream, party.Nod
 	var s *Stream
 	s = newStream(c, func() {
 		d.mu.Lock()
+		d.ended = time.Now()
 		delete(d.live, s)
 		d.mu.Unlock()
 	})
@@ -436,10 +438,11 @@ func (d *Dialer) retire(tun *tunnel) bool {
 func (d *Dialer) teardown(tun *tunnel, streams []*Stream) {
 	tun.users.Wait()
 	awaitOrAbort(streams, d.drain)
-	if len(streams) > 0 {
-		time.Sleep(min(d.drain, rstFlush)) // the resets leave the engine first
-	}
-	if tun.started { // tailcat's DrainTCP dereferences state that a first dial creates
+	d.mu.Lock()
+	ended := d.ended
+	d.mu.Unlock()
+	flushResets(ended, d.drain) // also of a stream that its user reset just before
+	if tun.started {            // tailcat's DrainTCP dereferences state that a first dial creates
 		drainSafely(tun.c, d.drain)
 	}
 	if d.testBeforeEngineClose != nil {

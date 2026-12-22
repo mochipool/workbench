@@ -1423,3 +1423,44 @@ func TestDeadlineAfterCloseIsNotApplied(t *testing.T) {
 }
 
 var _ atomic.Int64
+
+// A stream that its user resets just before the engine is closed, or rebuilt without the
+// peer's key, is seen to end at the other side at once. (The peer link does so with a
+// revoked party. The engine used to close before the reset had left it, and the peer
+// took the connection for live until its own keep-alive ended, 45 s later.)
+//
+// spec: SPO-Xpeerlink-SEC-204, SPO-Xpeerlink-OUT-780
+func TestAResetJustBeforeTheEngineEndsReachesThePeer(t *testing.T) {
+	reg := relayRegion(t)
+	for name, end := range map[string]func(l *Listener, d *Dialer, near, far streamport.Stream) streamport.Stream{
+		"the listener closes": func(l *Listener, _ *Dialer, near, far streamport.Stream) streamport.Stream {
+			streamport.Abort(near)
+			l.Close()
+			return far
+		},
+		"the listener is rebuilt": func(l *Listener, _ *Dialer, near, far streamport.Stream) streamport.Stream {
+			streamport.Abort(near)
+			l.SetAllowed(nil)
+			return far
+		},
+		"the dialer closes": func(_ *Listener, d *Dialer, near, far streamport.Stream) streamport.Stream {
+			streamport.Abort(far)
+			d.Close()
+			return near
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := newNode(t)
+			l := listenFresh(t, reg, func(c *ListenerConfig) { c.DrainTimeout = DefaultDrain }, n.pub)
+			d := dialerFor(t, l, n)
+			d.drain = DefaultDrain
+			c, s, _, _ := connect(t, l, d)
+			if err := roundTrip(c, s); err != nil {
+				t.Fatal(err)
+			}
+			if err := readErr(t, end(l, d, s, c), 5*time.Second); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Errorf("the peer still takes the stream for open: %v", err)
+			}
+		})
+	}
+}
