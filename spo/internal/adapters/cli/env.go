@@ -320,6 +320,11 @@ type Env struct {
 	// against the chain; nil where no provider can (the offline mode keeps a
 	// resolver that refuses, so the refusal says why).
 	Handles HandleResolver
+	// HandlePolicy is the network's ADA Handle policy id. UtxoCross is a second,
+	// independent reader of the outputs at an address, or nil: the handle shown
+	// beside a peer is compared between the two.
+	HandlePolicy [28]byte
+	UtxoCross    ports.UtxoReader
 	// Polls reads the question of an SPO poll (light mode).
 	Polls ports.PollQuestionReader
 	// BLSKeys generates the pool BLS key pair (local).

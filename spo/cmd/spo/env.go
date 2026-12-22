@@ -102,7 +102,7 @@ func wire(store ports.Store, o cli.WireOptions) (*cli.Env, error) {
 
 // wireTo is wire with the writer the hardware wallet's progress lines go to.
 func wireTo(errw io.Writer, store ports.Store, o cli.WireOptions) (*cli.Env, error) {
-	env := &cli.Env{Mode: o.Mode, Endpoints: map[string]string{}, SameHostOK: o.Config.SameHostOK}
+	env := &cli.Env{Mode: o.Mode, Endpoints: map[string]string{}, SameHostOK: o.Config.SameHostOK, HandlePolicy: handlePolicy(o)}
 	hw := wireHardware(env, store, o, errw)
 
 	var vault ports.Vault

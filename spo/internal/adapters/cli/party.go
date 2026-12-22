@@ -56,7 +56,7 @@ func (r *partyRun) vault() (ports.NamedVault, error) {
 func (r *partyRun) node() multisig.Node {
 	k := r.kit()
 	return multisig.Node{Store: r.s.Store, Parties: k.Registry, Replay: k.Replay, Kit: k.Kit, Viewer: r.env.TxViewer, Clock: r.env.Clock,
-		Chain: multisig.Chain{Tip: r.env.Tip, Genesis: r.env.Genesis}, Offline: r.o.Mode == ModeOffline}
+		Chain: multisig.Chain{Tip: r.env.Tip, Genesis: r.env.Genesis}, Offline: r.o.Mode == ModeOffline, Proofs: r.proofKit()}
 }
 
 // coordinator is the coordinator role. Complete is left nil on purpose: a
@@ -108,7 +108,8 @@ All of it needs a sealed workspace.`,
 		a.partyRevokeCommand(), a.partyScopeCommand(), a.partyEventsCommand(), a.partyRotateCommand(), a.partyRotationCommand(),
 		a.partyRequestCommand(), a.partyInboxCommand(), a.partyOutboxCommand(),
 		a.partyRequestsCommand(), a.partyReviewCommand(), a.partyApproveCommand(), a.partyRefuseCommand(),
-		a.partyServeCommand(), a.partyConnectCommand(), a.partyBindCommand())
+		a.partyServeCommand(), a.partyConnectCommand(), a.partyBindCommand(),
+		a.partyChallengeCommand(), a.partyProveCommand(), a.partyCosignCommand())
 	return c
 }
 
@@ -223,11 +224,37 @@ func (r *partyRun) nodeKey(ctx context.Context, make bool) (party.NodeKey, error
 }
 
 func (a *app) partyShowCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "show",
-		Short: "Show this workspace's party identity: label and fingerprint",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+	var noLookup bool
+	cmd := &cobra.Command{
+		Use:   "show [NAME] [--no-lookup]",
+		Short: "Show this workspace's party identity, or what is known of a party and its wallet",
+		Long: `Without NAME: the label and fingerprint of this workspace's own identity. With
+NAME: the enrolled party, the wallet it has proven and how (the binding given at
+enrollment and the latest answer to spo party challenge), the kind of wallet,
+and the ADA Handle at the proven address.
+
+What a signature shows is called proven; what the peer only says is called its
+word. A handle is looked up on the chain at the provider, which then sees the
+address; it is not a proof of who the peer is. --no-lookup leaves it out, and
+offline mode never looks.`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 {
+				return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error {
+					p, err := r.byName(ctx, args[0])
+					if err != nil {
+						return err
+					}
+					v, err := r.peerView(ctx, !noLookup, "--no-lookup")
+					if err != nil {
+						return err
+					}
+					ctx, cancel := context.WithTimeout(ctx, lookupTime)
+					defer cancel()
+					v.printPeer(ctx, a.d.Out, a.d.Err, p)
+					return nil
+				})
+			}
 			return a.party(cmd, nil, nil, func(ctx context.Context, r *partyRun) error {
 				l, err := r.kit().Kit.Local(ctx)
 				if err != nil {
@@ -247,6 +274,8 @@ func (a *app) partyShowCommand() *cobra.Command {
 			})
 		},
 	}
+	cmd.Flags().BoolVar(&noLookup, "no-lookup", false, "do not look an ADA Handle up")
+	return cmd
 }
 
 // partyIdentityErr says what to do when the workspace has no identity.
@@ -545,12 +574,13 @@ func (a *app) askYes(ctx context.Context, q string) (bool, error) {
 }
 
 func (a *app) partyListCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "list",
-		Short: "List the enrolled parties",
+	var handles bool
+	cmd := &cobra.Command{
+		Use:   "list [--handles]",
+		Short: "List the enrolled parties and the wallets they have proven",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return a.party(cmd, nil, nil, func(ctx context.Context, r *partyRun) error {
+			return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error {
 				ps, err := parties.List{Store: r.s.Store, Registry: r.kit().Registry}.Run(ctx)
 				if err != nil {
 					return err
@@ -560,25 +590,21 @@ func (a *app) partyListCommand() *cobra.Command {
 					fmt.Fprintln(w, "No party is enrolled. Enroll one with: spo party enroll FILE --as NAME --role ROLE")
 					return nil
 				}
+				v, err := r.peerView(ctx, handles, "give --handles, or spo party show NAME")
+				if err != nil {
+					return err
+				}
+				ctx, cancel := context.WithTimeout(ctx, lookupTime)
+				defer cancel()
 				for _, p := range ps {
-					fmt.Fprintf(w, "%s  %s  roles %v\n  label %s  fingerprint %s\n", p.Name, p.State, p.Roles, strconv.Quote(p.Identity.Label), p.Fingerprint)
-					if p.HasRole(party.RoleCoordinator) {
-						fmt.Fprintf(w, "  scope: %s\n", scopeText(p.Scope))
-					}
-					if p.Identity.Node != nil {
-						fmt.Fprintf(w, "  tailcat node key %x\n", p.Identity.Node[:])
-					}
-					if rl := p.Proof; rl != nil {
-						fmt.Fprintf(w, "  wallet key %x  binding until %s\n", rl.WalletKey[:], time.Unix(rl.Until, 0).UTC().Format(time.DateTime+" MST"))
-						if rl.Unverified != "" {
-							warnUnverified(a.d.Err, p.Name, rl.Unverified)
-						}
-					}
+					v.printPeer(ctx, w, a.d.Err, p)
 				}
 				return nil
 			})
 		},
 	}
+	cmd.Flags().BoolVar(&handles, "handles", false, "look the ADA Handle of each proven address up at the chain provider")
+	return cmd
 }
 
 // samePath reports whether two paths name one file: the same cleaned absolute

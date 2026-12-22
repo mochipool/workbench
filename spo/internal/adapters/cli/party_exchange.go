@@ -734,6 +734,14 @@ func printHandled(w io.Writer, h multisig.Handled) {
 		fmt.Fprintf(w, "a rotation announcement%s is waiting for your confirmation; nothing about the enrollment changed. See: spo party rotation list\n", who)
 	case h.Effect == "closed":
 		fmt.Fprintf(w, "collection closed by its coordinator%s: its requests here are closed and no longer wait for you (spo party requests)\n", who)
+	case h.Effect == "proof-asked":
+		fmt.Fprintf(w, "a question for a wallet proof%s: nothing is signed until you answer it. See: spo party prove\n", who)
+	case h.Effect == "proof-accepted":
+		fmt.Fprintf(w, "a wallet proof%s: proven. See: spo party show NAME\n", who)
+	case h.Effect == "proof-partial":
+		fmt.Fprintf(w, "a wallet proof%s: only partly proven. See: spo party show NAME\n", who)
+	case h.Effect == "proof-unproven":
+		fmt.Fprintf(w, "a wallet proof%s: the wallet is NOT proven. See: spo party show NAME\n", who)
 	case h.Complete:
 		fmt.Fprintf(w, "%s%s: %s. The collection is complete: finish it with spo pool register POOL PAYER\n", h.Type, who, h.Effect)
 	default:

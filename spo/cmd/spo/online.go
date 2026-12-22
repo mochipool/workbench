@@ -444,6 +444,7 @@ func mergeWeb(env, web *cli.Env) {
 	env.CrossCheck, env.PoolCross, env.DRepCross = web.Rewards, web.Pools, web.DReps
 	env.OpCertCross = web.OpCertCounters
 	env.PoolInfoCross = web.PoolInfos
+	env.UtxoCross = web.Utxos
 	if env.Polls == nil {
 		env.Polls = web.Polls
 	}

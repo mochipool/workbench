@@ -137,7 +137,7 @@ func (r *partyRun) knownPoolIDs(ctx context.Context) (map[[28]byte]bool, error) 
 func (r *partyRun) signing() (proofsign.Service, error) {
 	k := r.kit()
 	if k.Signing == nil {
-		return proofsign.Service{}, errors.New("this build cannot sign a binding with a vault key")
+		return proofsign.Service{}, errors.New("this build cannot sign a wallet proof with a stored key")
 	}
 	return k.Signing(r.env.Clock, r.history()), nil
 }
@@ -200,7 +200,7 @@ func decodeHexArg(flag, s string, max int) ([]byte, error) {
 	return b, nil
 }
 
-// walletFlags say which wallet key signs: a payment or stake key of the vault
+// walletFlags say which wallet key signs: a payment or stake key of the workspace
 // by name, or an external wallet by --print then --import.
 type walletFlags struct {
 	key, role      string
@@ -211,7 +211,7 @@ type walletFlags struct {
 }
 
 func (f *walletFlags) add(cmd *cobra.Command) {
-	cmd.Flags().StringVar(&f.key, "key", "", "the name of a payment or stake key in this workspace's vault")
+	cmd.Flags().StringVar(&f.key, "key", "", "the name of a payment or stake key of this workspace, in the vault or on the hardware wallet")
 	cmd.Flags().StringVar(&f.role, "role", "payment", "the role of --key: payment or stake")
 	cmd.Flags().BoolVar(&f.print, "print", false, "print the statement for an external wallet to sign (CIP-30 signData) and keep the request for ten minutes")
 	cmd.Flags().StringVar(&f.wallet, "wallet", "", "with --print: the external wallet's key hash (56 hex) or address (hex) to sign for")
@@ -231,7 +231,7 @@ func (f *walletFlags) mode() (string, error) {
 	}
 	switch {
 	case n != 1:
-		return "", errors.New("choose one of --key NAME (a vault key), --print --wallet HEX (an external wallet) or --import --sign1 HEX --cose-key HEX")
+		return "", errors.New("choose one of --key NAME (a key of this workspace), --print --wallet HEX (an external wallet) or --import --sign1 HEX --cose-key HEX")
 	case f.print && f.wallet == "":
 		return "", errors.New("--print needs --wallet: the external wallet's key hash or address, hex")
 	case !f.print && f.wallet != "":
@@ -334,7 +334,7 @@ func (a *app) confirmExternalKey(ctx context.Context, svc ownproof.Service, ext 
 	}
 	fmt.Fprintf(a.d.Out, "This workspace has no record of the wallet key %x.\n"+
 		"It MUST be a payment or a stake key. It must NEVER be a pool cold key (a pool id) or any other cold key:\n"+
-		"a binding signed by a cold key touches the cold device for something that is not a certificate.\n", k[:])
+		"a proof signed by a cold key touches the cold device for something that is not a certificate.\n", k[:])
 	typed, err := a.term.ReadLine(ctx, "Type the role of this key, payment or stake, to go on: ")
 	if errors.Is(err, ErrNoTerminal) {
 		return errors.New("no terminal: the role of a key this workspace does not know is typed by the operator, and there is no flag for it. Nothing was printed")
@@ -364,10 +364,13 @@ func (a *app) partyBindCommand() *cobra.Command {
 	var wf walletFlags
 	cmd := &cobra.Command{
 		Use:   "bind (--key NAME [--role payment|stake] | --print --wallet HEX | --import --sign1 HEX --cose-key HEX) [--lifetime-days N]",
-		Short: "Bind this device to a wallet key: with a vault key, or print and import for an external wallet",
-		Long: `Sign the binding "wallet key K vouches for this device from T1 until T2" and store
-it: a peer that enrolls this device checks the signature. With --key it is signed by a payment or stake key of this vault (its
-role history must hold only payment and stake). With --print the exact one-line
+		Short: "Prove your wallet in advance: a wallet key signs that this device is yours",
+		Long: `The standing wallet proof: sign "wallet key K vouches for this device from T1
+until T2" (the binding) and store it. A peer that enrolls this device checks the
+signature. To answer a peer that asks now, over a fresh random number, use
+spo party prove. With --key it is signed by a payment or stake key of this
+workspace, in the vault or on a Ledger or Keystone (its role history must hold
+only payment and stake). With --print the exact one-line
 payload is printed for an external wallet's CIP-30 signData (not hashed), with
 the device and the dates spelled out to compare with the wallet's screen; the
 request is kept ten minutes, and --import takes the wallet's COSE_Sign1 and
@@ -397,7 +400,7 @@ spo party export FILE --binding BFILE`,
 						return err
 					}
 					if res, err = svc.Bind(ctx, k, wf.lifetime()); err != nil {
-						return bindErr(err)
+						return proveErr(err)
 					}
 				case "print":
 					ext, err := wf.externalWallet()
@@ -449,7 +452,7 @@ func bindErr(err error) error {
 		return fmt.Errorf("%w: run it with --print again and sign the new request", err)
 	case errors.Is(err, proofkey.ErrColdHistory), errors.Is(err, proofkey.ErrOtherRoleHistory), errors.Is(err, proofkey.ErrNoHistory),
 		errors.Is(err, ownproof.ErrPoolID):
-		return fmt.Errorf("%w: bind a payment or stake key that was never anything else", err)
+		return fmt.Errorf("%w: use a payment or stake key that was never anything else", err)
 	}
 	return err
 }

@@ -43,6 +43,7 @@ func wireLightProviders(env *cli.Env, o cli.WireOptions) error {
 	// readers wireLight set are Koios's; each pair is (answering, second).
 	if cfg.Providers()[0] == config.KindOgmios {
 		env.CrossCheck, env.PoolCross, env.DRepCross, env.OpCertCross = env.Rewards, env.Pools, env.DReps, env.OpCertCounters
+		env.UtxoCross = env.Utxos
 		env.Rewards, env.Pools, env.DReps, env.OpCertCounters = og, og, og, og
 		env.Tip, env.Sync, env.Epochs = og, og, og
 		env.Utxos, env.OwnUtxos, env.Submitter = og, og, og
@@ -52,6 +53,7 @@ func wireLightProviders(env *cli.Env, o cli.WireOptions) error {
 		}
 	} else {
 		env.CrossCheck, env.PoolCross, env.DRepCross, env.OpCertCross = og, og, og, og
+		env.UtxoCross = og
 	}
 	if env.Constitution == nil { // Koios has none, and the network no hosted document
 		env.Constitution = og

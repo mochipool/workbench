@@ -42,6 +42,7 @@ func (e *Env) CheckIndependentSources() error {
 	pair("the pool registration", e.Pools, e.PoolCross)
 	pair("the DRep state", e.DReps, e.DRepCross)
 	pair("the operational certificate counter", e.OpCertCounters, e.OpCertCross)
+	pair("the assets at an address", e.Utxos, e.UtxoCross)
 	if len(bad) == 0 {
 		return nil
 	}

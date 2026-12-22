@@ -85,7 +85,8 @@ func (d ProofDevice) sign(ctx context.Context, key proofkey.WalletKey, render fu
 }
 
 // signingFilePath is the derivation path of a signing file, "" when it has none.
-// The path is written as one text with slashes; a list of its parts is read too.
+// The tool is expected to write it as a list of its parts (item 2 of the device
+// checklist); one text with slashes is read too.
 func signingFilePath(file []byte) string {
 	var text struct {
 		Path string `json:"path"`

@@ -118,6 +118,15 @@ An ada handle is looked up in both directions where the directory allows: the ha
 
 *Amended 2026-12-22, during work package 1.* The owner requires that peers prove who they are to each other by a message signed with a wallet key. The client half of ADR 0014 is therefore kept as that proof: a payment or stake key signs a binding of the device, and a peer verifies it at enrolment and at a rotation (`domain/walletproof`, `proofkey`, `peerproof`, `app/proofsign`, `ownproof`, `party bind`, the `--binding` flags, the specification extension `Xwalletproof`). What is removed is the registry, the routes, the login and the delivery of revokes. This also replaces the second item of "What is removed" where it lists those packages.
 
+*As built, 2026-12-22 (issue #45).* 
+
+* **Names.** `domain/relaybind` is now `domain/walletproof`, `relaywallet` is `proofkey`, `relaypeer` is `peerproof`, `app/relaybinding` is `app/proofsign`, `app/relayself` is `app/ownproof`, and the specification extension `Xrelaybind` is `Xwalletproof`. The signed text `spo-relay-binding-v1`, the record kind `relay.own` and the stored key `relay` keep their names, so existing proofs and workspaces stay readable.
+* **Two proofs.** The *binding* (`party bind`) is signed in advance and given at enrolment. The *fresh proof* (`party challenge`, `party prove`) signs `spo-wallet-proof-v2`: a random number of the verifier, both devices, the wallet and a window of at most 24 hours. It travels as two sealed envelope types. Neither gives a peer any right.
+* **Wallet types** follow the table, with one difference: a script is always supplied by the peer and checked against its hash. Reading it from the chain is not built, so "script, not identified" means that the peer did not supply it. A time-locked script is judged at the slot of the chain tip; with no tip (offline) it is not proven.
+* **Shared wallets.** Other members sign on their own machines with `party cosign`, which needs their own copy of the script.
+* **Hardware keys** sign through `cardano-hw-cli message sign` on a Ledger or a Keystone; a Trezor user prints the text and imports the answer. Not confirmed on a real device.
+* **Ada handle.** The handles held at the proven address are read from the outputs at that address (Koios, Ogmios or the node), not from the handle directory. That names a chain source and lets a second provider contradict it. Typing a handle to find a peer is not built.
+
 ### 6. Stateless binary, state behind adapters
 
 "Stateless" is taken to mean: the binary holds no state of its own, and every piece of state is reached through a port whose adapter is chosen by configuration.
@@ -141,7 +150,7 @@ Rule: the standard library first. A module is justified only where writing the c
 ## What is removed
 
 * `cmd/spo-relay`; `app/relay`, `app/relayhost`; adapters `bindingstore`, `mailboxstore`, `objmailbox`, `objregistry`, `relayconfig`, `relaydir`, `relaystore`, `webidentity`, `mailbox`, `relaylock`.
-* The relay side of the wallet-key identity: `domain/peerproof`, `relayregistry`, `relayconf`; `app/ownproof`, `relayroutes`, `relayloop`; `ports/relayport`; the `party relay` commands for login, routes and relay revocation; the TUI relay session. The wallet-signed statement itself (`domain/walletproof`, `proofkey`, `app/proofsign`) is kept as the wallet proof of decision 5 and renamed in work package 10.
+* The relay side of the wallet-key identity: `domain/peerproof`, `relayregistry`, `relayconf`; `app/ownproof`, `relayroutes`, `relayloop`; `ports/relayport`; the `party relay` commands for login, routes and relay revocation; the TUI relay session. The wallet-signed statement itself (`domain/walletproof`, `proofkey`, `app/proofsign`) is kept as the wallet proof of decision 5 (renamed, see the "as built" note there).
 * `deploy/kubernetes/relay`, the relay how-to and reference pages, the specification extensions `Xmailbox`, the relay parts of `Xwalletproof` (the statement and its verification stay) and the relay parts of `Xobjstore`.
 * `adapters/blockfrost` and everything that names it.
 

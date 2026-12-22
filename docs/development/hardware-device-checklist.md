@@ -27,6 +27,7 @@ The hardware signer (`spo/internal/adapters/hwcli`) drives the pinned `cardano-h
 | 19 | One `transaction witness` call with several `--hw-signing-file` and as many `--out-file` arguments writes one witness per key, in the order given, each verifying over the body id. `WitnessMany` (the combined node and payment witness of `SPO-05c-EXT-004`) exists in the adapter and is tested against the stand-in, but no use case calls it yet: 05c still asks the device once per key | Witness one body with the cold key and the payment key in one call. If the tool refuses or reorders, remove `WitnessMany`; if it works, 05c can use it and show one device prompt instead of two |
 | 20 | `cardano-hw-cli` key generation on a Trezor derives with the tool's default derivation type, and the addresses match what a Ledger with the same seed would derive. The tool's `--derivation-type` option (Icarus, Icarus-Trezor, Ledger) is not passed and not mentioned by any spec | Make a payment key at account 0 on a Trezor and on a Ledger restored from the same words and compare the addresses. If they differ, decide which the workspace wants and set the option; until then a Trezor key is whatever the tool's default makes |
 | 21 | A Calidus key cannot be made on any device: upstream suspends it until CIP-151 has a path (`SPO-15-PRE-002`), and `spo` refuses `--hardware` for it without calling the tool | Nothing to run. When upstream enables it, the path and the vendor restriction come from the new spec; add a `RoleCalidus` row then |
+| 22 | `message sign` with a **payment** and with a **stake** signing file signs a text of about 300 bytes (`party prove`) and of about 110 bytes (`party bind`), with the same output form as item 14 and the 28-byte key hash as the address; a stake key's CIP-8 header may instead need an address argument that the adapter does not pass | Answer a `party challenge` with a throw-away wallet key on a Ledger and a Keystone, and note what each screen shows (the text, or only its hash). If a device refuses, remove its vendor from the wallet proof row; `--print` and `--import` stay |
 
 ## What the profile table deliberately does not claim
 
@@ -34,7 +35,7 @@ A device is refused, before anything is built or shown, for anything the table d
 
 * DRep, committee, vote-delegation and CIP-36 features on Trezor or Keystone;
 * a DRep update certificate is granted with the registration on Ledger and Keystone (`SPO-21b-INV-006` has one signing form for both kinds, `SPO-21b-EXT-006`), but no spec names the app or firmware version that first signs it: check item 13;
-* message signing with payment, stake or DRep keys on any device (the specs use it only for the pool cold key);
+* message signing with payment, stake or DRep keys on any device (the specs use it only for the pool cold key); the wallet proof is an operation of its own with a payment or stake key (item 22);
 * which firmware version introduced which feature, beyond the minimum versions upstream enforces;
 * Calidus keys on a device (suspended upstream, `SPO-15-PRE-002`: refused with that message, item 21), the Catalyst voting key and CIP-36 signing on a Keystone or a Trezor (items 17 and 18), a Trezor derivation type (item 20), governance actions, Plutus scripts.
 
