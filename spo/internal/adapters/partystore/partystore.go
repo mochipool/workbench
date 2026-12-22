@@ -7,9 +7,9 @@
 // Both are one blob each (kinds PartyRecords and PartyReplay, name "all" and
 // "log"), because the Store port has no listing and one blob commits
 // atomically. The registry is read whole, which is fine for the tens of
-// parties an operator enrols; the replay log is capped (MaxReplayEntries).
-// What the registry may hold is decided by its root, party.Registry; this
-// package only reads and writes it.
+// parties an operator enrols; the replay log is capped (party.MaxReplayEntries).
+// What each may hold is decided in the domain, by party.Registry and
+// party.AcceptedIDs; this package only reads and writes them.
 package partystore
 
 import (
@@ -356,12 +356,6 @@ func (reg Registry) Revoke(w ports.NamedWriter, name string) (party.Party, error
 	return reg.change(w, func(g *party.Registry) (party.Party, error) { return g.Revoke(name) })
 }
 
-// MaxReplayEntries caps the whole replay log (44 bytes each, about 1.4 MB). A
-// full log refuses new messages, never forgets an unexpired id. One sender
-// holds at most party.MaxReplayPerSender live entries: over that, that
-// sender's messages are refused and no other sender's (SPO-Xparty-INV-022).
-const MaxReplayEntries = 32768
-
 // The log is the magic and then entries of sender, id and expiry. A log
 // without the magic is the older form, entries of id and expiry only, read
 // with no sender (such an entry counts against no sender's quota).
@@ -376,87 +370,54 @@ type Replay struct{}
 
 var _ ports.ReplayLog = Replay{}
 
-type entry struct {
-	sender  party.Fingerprint
-	id      party.MessageID
-	expires int64
-}
-
-func loadReplay(r ports.NamedReader, now time.Time) ([]entry, error) {
+// load reads the log; what may stay in it is party.AcceptedIDs' to say.
+func (Replay) load(r ports.NamedReader, now time.Time) (*party.AcceptedIDs, error) {
 	b, err := r.Get(replayRef)
 	if errors.Is(err, ports.ErrNotFound) {
-		return nil, nil
+		return party.NewAcceptedIDs(nil, now), nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	var out []entry
-	keep := func(e entry) {
-		if e.expires >= now.Unix() { // an id is kept until its expiry has passed
-			out = append(out, e)
-		}
-	}
+	size, sender := legacyLen, 0
 	if rest, ok := bytes.CutPrefix(b, []byte(replayMagic)); ok {
-		if len(rest)%entryLen != 0 {
-			return nil, fmt.Errorf("%w: replay log length", ErrCorrupt)
-		}
-		for ; len(rest) > 0; rest = rest[entryLen:] {
-			e := entry{expires: int64(binary.BigEndian.Uint64(rest[36:entryLen]))}
-			copy(e.sender[:], rest[:20])
-			copy(e.id[:], rest[20:36])
-			keep(e)
-		}
-		return out, nil
+		b, size, sender = rest, entryLen, 20
 	}
-	if len(b)%legacyLen != 0 {
+	if len(b)%size != 0 {
 		return nil, fmt.Errorf("%w: replay log length", ErrCorrupt)
 	}
-	for ; len(b) > 0; b = b[legacyLen:] {
-		e := entry{expires: int64(binary.BigEndian.Uint64(b[16:legacyLen]))}
-		copy(e.id[:], b[:16])
-		keep(e)
+	stored := make([]party.AcceptedID, 0, len(b)/size)
+	for ; len(b) > 0; b = b[size:] {
+		e := party.AcceptedID{Expires: int64(binary.BigEndian.Uint64(b[sender+16 : size]))}
+		copy(e.Sender[:sender], b)
+		copy(e.ID[:], b[sender:sender+16])
+		stored = append(stored, e)
 	}
-	return out, nil
+	return party.NewAcceptedIDs(stored, now), nil
 }
 
-func (Replay) Seen(r ports.NamedReader, id party.MessageID, now time.Time) (bool, error) {
-	es, err := loadReplay(r, now)
-	if err != nil {
-		return false, err
-	}
-	for _, e := range es {
-		if e.id == id {
-			return true, nil
-		}
-	}
-	return false, nil
+// Seen is party.AcceptedIDs.Seen.
+func (l Replay) Seen(r ports.NamedReader, id party.MessageID, now time.Time) (bool, error) {
+	a, err := l.load(r, now)
+	return err == nil && a.Seen(id), err
 }
 
-// Record adds id until expires and drops expired entries in the same write.
-func (Replay) Record(w ports.NamedWriter, sender party.Fingerprint, id party.MessageID, expires, now time.Time) error {
-	es, err := loadReplay(w, now)
+// Record is party.AcceptedIDs.Accept. What expired is dropped in the same write.
+func (l Replay) Record(w ports.NamedWriter, sender party.Fingerprint, id party.MessageID, expires, now time.Time) error {
+	a, err := l.load(w, now)
 	if err != nil {
 		return err
 	}
-	own := 0
-	for _, e := range es {
-		if e.id == id {
-			return ports.ErrReplay
-		}
-		if e.sender == sender {
-			own++
-		}
+	if err := a.Accept(sender, id, expires); err != nil {
+		return err
 	}
-	if own >= party.MaxReplayPerSender || len(es) >= MaxReplayEntries {
-		return ports.ErrReplayFull
-	}
-	es = append(es, entry{sender: sender, id: id, expires: expires.Unix()})
+	es := a.Entries()
 	b := make([]byte, 0, len(replayMagic)+len(es)*entryLen)
 	b = append(b, replayMagic...)
 	for _, e := range es {
-		b = append(b, e.sender[:]...)
-		b = append(b, e.id[:]...)
-		b = binary.BigEndian.AppendUint64(b, uint64(e.expires))
+		b = append(b, e.Sender[:]...)
+		b = append(b, e.ID[:]...)
+		b = binary.BigEndian.AppendUint64(b, uint64(e.Expires))
 	}
 	return w.Put(replayRef, b)
 }

@@ -2,8 +2,11 @@ package partystore
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -242,8 +245,8 @@ func TestReplayFullAndCorrupt(t *testing.T) {
 	ctx := context.Background()
 	s, log := newMem(), Replay{}
 	big := []byte(replayMagic)
-	big = append(big, make([]byte, MaxReplayEntries*entryLen)...)
-	for i := 0; i < MaxReplayEntries; i++ {
+	big = append(big, make([]byte, party.MaxReplayEntries*entryLen)...)
+	for i := 0; i < party.MaxReplayEntries; i++ {
 		o := len(replayMagic) + i*entryLen
 		big[o] = byte(i) // a different sender every 256 entries: no quota is hit
 		big[o+1] = byte(i >> 8)
@@ -476,4 +479,51 @@ func replace(w ports.NamedWriter, reg Registry, old party.Fingerprint, retired, 
 		return err
 	}
 	return reg.Save(w, g)
+}
+
+// testdata/replay-before-domain.txt was written by the code before the rules of the
+// log were in the domain: a log of three ids of two senders, and the same log after
+// a fourth was recorded 90 minutes later. It loads, and the same record writes the
+// same bytes. The older form, without senders, loads too and is written anew.
+//
+// spec: SPO-Xparty-INV-007, SPO-Xparty-INV-022
+func TestAReplayLogOfTheCodeBeforeIsKeptByteForByte(t *testing.T) {
+	ctx := context.Background()
+	text, err := os.ReadFile("testdata/replay-before-domain.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Fields(string(text))
+	before, _ := hex.DecodeString(lines[0])
+	later := t0.Add(90 * time.Minute)
+	record := func(old []byte) (string, error) {
+		s := newMem()
+		s.data[replayRef] = old
+		for i, want := range []bool{true, true, true, false} {
+			s.View(ctx, func(r ports.NamedReader) error {
+				if got, err := (Replay{}).Seen(r, party.MessageID{byte(i + 1), 2}, t0); err != nil || got != want {
+					t.Errorf("id %d: seen %v, %v", i+1, got, err)
+				}
+				return nil
+			})
+		}
+		err := s.Update(ctx, func(w ports.NamedWriter) error {
+			return Replay{}.Record(w, party.Fingerprint{0xbb, 1}, party.MessageID{4, 2}, t0.Add(5*time.Hour), later)
+		})
+		return hex.EncodeToString(s.data[replayRef]), err
+	}
+	if got, err := record(before); err != nil || got != lines[1] {
+		t.Errorf("%v\n got %s\nwant %s", err, got, lines[1])
+	}
+	var legacy []byte
+	for b := before[len(replayMagic):]; len(b) > 0; b = b[entryLen:] {
+		legacy = append(legacy, b[20:entryLen]...)
+	}
+	want, _ := hex.DecodeString(lines[1])
+	for i := range 2 { // the two old ones have no sender
+		clear(want[len(replayMagic)+i*entryLen:][:20])
+	}
+	if got, err := record(legacy); err != nil || got != hex.EncodeToString(want) {
+		t.Errorf("the older form: %v\n got %s\nwant %x", err, got, want)
+	}
 }
