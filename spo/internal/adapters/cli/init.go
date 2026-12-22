@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	appcustody "github.com/mochipool/workbench/spo/internal/app/custody"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 )
 
@@ -338,17 +339,13 @@ func (a *app) initUnderPolicy(ctx context.Context, policy string, pass, recovery
 		return nil, err
 	}
 	defer st.Close()
-	adm, ok := st.(SlotAdmin)
-	if !ok {
-		return nil, errors.New("this workspace handle cannot change its slots")
-	}
 	req := RotateRequest{Policy: policy, Daily: a.factorOpen()}
 	req.Recovery = FactorOpen{Source: a.d.Factors, Device: recDev, Notify: func(m string) { fmt.Fprintln(a.d.Err, m) },
 		PIN: a.pinCallback("recovery", func() string { return recDev }, func() int { return recPinFD }, false)}
 	req.CurrentRecovery = FactorOpen{Recovery: func(context.Context) (*secret.Buffer, error) {
 		return secret.Fill(recovery.Len(), func(dst []byte) error { return recovery.Use(func(b []byte) error { copy(dst, b); return nil }) })
 	}}
-	key, _, err := adm.Rotate(ctx, req)
+	key, _, err := appcustody.Rotate{Store: st}.Run(ctx, req)
 	return key, err
 }
 

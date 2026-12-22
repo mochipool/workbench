@@ -44,14 +44,16 @@ var contextOf = map[string]ctx{
 	"internal/domain/txparam": poolOps,
 	// an address that several keys spend from: a script, and no party of a registry
 	"internal/domain/sharedwallet": poolOps,
-	"internal/domain/handle":       chainAcc,
-	"internal/domain/party":        collab, "internal/domain/peerproof": collab, "internal/domain/proofkey": collab,
+	// the witnesses of one transaction: Collaboration asks for them, and depends on this
+	"internal/domain/signing": poolOps, "internal/app/signings": poolOps,
+	"internal/domain/handle": chainAcc,
+	"internal/domain/party":  collab, "internal/domain/peerproof": collab, "internal/domain/proofkey": collab,
 	"internal/domain/walletproof": collab, "internal/domain/walletproof/walletprooftest": collab,
 	"internal/domain/mail": mailCtx, "internal/domain/peerlink": peerLink,
 	"internal/domain/wsstate": wsState, "internal/domain/layout": wsState, "internal/domain/checkpoint": wsState,
 
 	// use cases
-	"internal/app/hwkeys": custody, "internal/app/keyring": custody,
+	"internal/app/hwkeys": custody, "internal/app/keyring": custody, "internal/app/custody": custody,
 	"internal/app/airgap": poolOps, "internal/app/assets": poolOps, "internal/app/catalyst": poolOps,
 	"internal/app/governance": poolOps, "internal/app/nodekeys": poolOps, "internal/app/opcounter": poolOps,
 	"internal/app/poll": poolOps, "internal/app/poolkey": poolOps, "internal/app/poolops": poolOps,
@@ -78,10 +80,11 @@ var contextOf = map[string]ctx{
 	"internal/ports": portsBook, "internal/ports/labels": portsBook, "internal/ports/porttest": portsBook,
 	// the one audit log of what happens between parties: Collaboration, Mail and Peer link write it
 	"internal/ports/partylog": portsBook,
-	"internal/ports/mailport": mailCtx,
+	"internal/ports/mailport": mailCtx, "internal/ports/custodyport": custody,
 	"internal/ports/peerport": peerLink, "internal/ports/peerport/peerporttest": peerLink,
 	"internal/ports/streamport": peerLink, "internal/ports/streamport/streamporttest": peerLink,
-	"internal/ports/stateport": wsState, "internal/ports/leaseport": wsState, "internal/ports/leaseport/leaseporttest": wsState,
+	"internal/ports/signingport": poolOps,
+	"internal/ports/stateport":   wsState, "internal/ports/leaseport": wsState, "internal/ports/leaseport/leaseporttest": wsState,
 
 	// driven adapters
 	"internal/adapters/sqlitestore": custody, "internal/adapters/vaultkms": custody, "internal/adapters/fido2cli": custody,
@@ -95,6 +98,9 @@ var contextOf = map[string]ctx{
 	"internal/adapters/partystore": collab, "internal/adapters/envelope": collab, "internal/adapters/filebag": mailCtx, "internal/adapters/mailstore": mailCtx,
 	"internal/adapters/peerlink": peerLink, "internal/adapters/tailcat": peerLink, "internal/adapters/tailcat/admit": peerLink,
 	"internal/adapters/tailcat/stream": peerLink, "internal/adapters/tailcat/peertunnel": peerLink,
+	// gRPC between two spo processes (ADR 0018), and the code generated from spo/api
+	"internal/adapters/grpcwire": peerLink, "internal/adapters/grpcwire/hellov1": peerLink, "internal/adapters/grpcwire/peerlinkv1": peerLink,
+	"internal/adapters/grpcwire/coordinatorv1": peerLink, "internal/adapters/grpcwire/relayv1": peerLink,
 	"internal/adapters/objstate": wsState, "internal/adapters/objlease": wsState, "internal/adapters/objstore/dir": wsState,
 	"internal/adapters/objstore/s3": wsState, "internal/adapters/objstore/s3client": wsState,
 	"internal/adapters/layoutdir": wsState, "internal/adapters/scratchdir": wsState,
@@ -138,9 +144,8 @@ var publishedOnly = []ctx{mailCtx, peerLink}
 // may only shrink; docs/development/architecture-audit.md names the step that
 // removes each.
 var contextDebt = map[string]string{
-	"internal/domain/pool -> internal/domain/party": "D1: the witness collection is in the pool descriptor",
-	"internal/app/poolops -> internal/domain/party": "D1",
-	"internal/app/txflow -> internal/domain/party":  "D1",
+	"internal/app/poolops -> internal/domain/party": "D1: the decoded transaction that a signer is shown (TxView) is in domain/party",
+	"internal/domain/pool -> internal/domain/party": "D1: what the holder of a witness file can be shown (FileParts) reads TxView too",
 }
 
 // sharedPortsImport is what the one package internal/ports takes from the
@@ -252,13 +257,16 @@ func TestTheSharedPortsDoNotGrow(t *testing.T) {
 // composition root, not by each other.
 var adapterMay = map[string][]string{
 	"exportdir":          {"upstreamdir"},
+	"grpcwire":           {"grpcwire/hellov1"},
+	"peerlink":           {"grpcwire", "grpcwire/peerlinkv1"},
 	"layoutdir":          {"objstore/dir"},
 	"native":             {"native/hotkeys"},
 	"nodefiles":          {"nodeage"},
 	"objlease":           {"objstore/s3client"},
 	"objstate":           {"objlease", "objstore/s3client"},
 	"objstore/s3":        {"objstore/s3client"},
-	"tailcat":            {"tailcat/admit"},
+	"tailcat":            {"tailcat/admit", "grpcwire", "grpcwire/coordinatorv1"},
+	"tailcat/relay":      {"grpcwire", "grpcwire/relayv1"},
 	"tailcat/stream":     {"tailcat/admit"},
 	"tailcat/peertunnel": {"tailcat/stream", "peerlink"},
 }

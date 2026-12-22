@@ -3,22 +3,24 @@ package peerlink
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/grpcwire"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	domain "github.com/mochipool/workbench/spo/internal/domain/peerlink"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport/peerporttest"
 	"github.com/mochipool/workbench/spo/test/fakenet"
+	"github.com/mochipool/workbench/spo/test/h2raw"
 )
 
 // world is a set of devices on one fake tunnel. A device's listen node is its
@@ -397,56 +399,13 @@ func (d *device) raw(t *testing.T, to *device) io.ReadWriteCloser {
 		t.Fatal(err)
 	}
 	env, _, _ := d.Hello(nil, to.fp, party.LinkHello{Dial: n.Key, Listen: d.w.net.Node(to.name).Key})
-	if err := writeFrame(s, frameHello, env, time.Second, time.Second); err != nil {
+	if err := grpcwire.WriteHello(s, serviceName, env); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := readFrame(s, onlyHello); err != nil {
+	if _, err := grpcwire.ReadHello(s, serviceName); err != nil {
 		t.Fatal(err)
 	}
 	return s
-}
-
-// Every length is checked against its frame type before it is allocated, and
-// whatever breaks the protocol ends the connection.
-//
-// spec: SPO-Xpeerlink-SEC-205
-func TestProtocolViolationsEndTheConnection(t *testing.T) {
-	frame := func(typ byte, n uint32, b []byte) []byte {
-		return append(binary.BigEndian.AppendUint32([]byte{typ}, n), b...)
-	}
-	flood := []byte{}
-	for i := range window + 1 {
-		flood = append(flood, frame(frameEnvelope, 1, []byte{byte(i)})...)
-	}
-	for name, sent := range map[string][]byte{
-		"an envelope over the limit": frame(frameEnvelope, party.MaxEnvelopeBytes+1, nil),
-		"a length of 4 GiB":          frame(frameEnvelope, 1<<32-1, nil),
-		"an empty envelope":          frame(frameEnvelope, 0, nil),
-		"a second hello":             frame(frameHello, 1, []byte{0}),
-		"an unknown type":            frame(77, 0, nil),
-		"a ping with a payload":      frame(framePing, 1, []byte{0}),
-		"a short ack":                frame(frameAck, 31, make([]byte, 31)),
-		"an ack of nothing":          frame(frameAck, 32, make([]byte, 32)),
-		"more than the window":       flood,
-		"one envelope twice":         append(frame(frameEnvelope, 1, []byte{1}), frame(frameEnvelope, 1, []byte{1})...),
-	} {
-		w := newWorld(t)
-		a, b := w.two()
-		b.noAddr["alice"] = true
-		lb := b.start(nil)
-		b.listening(t)
-		s := a.raw(t, b)
-		pr := lb.Presence()
-		s.Write(sent)
-		for pr.Peers[0].State.Online {
-			var err error
-			if pr, err = lb.WaitPresence(ctx30(t), pr.Version); err != nil {
-				t.Fatalf("%s: %v", name, err)
-			}
-		}
-		s.Close()
-		closeAll(t, lb)
-	}
 }
 
 // spec: SPO-Xpeerlink-SEC-205
@@ -471,7 +430,9 @@ func TestASilentConnectionIsReplaced(t *testing.T) {
 	w := newWorld(t)
 	a, b := w.two()
 	b.noAddr["alice"] = true
-	quick := func(c *Config) { c.PingEvery, c.Silence = 50*time.Millisecond, 400*time.Millisecond }
+	quick := func(c *Config) { c.PingEvery, c.Silence = time.Second, 3*time.Second }
+	// gRPC asks no sooner than after a second (the listener) and 10 s (the dialler);
+	// one side that asks is enough for both.
 	stalled := &stallFirst{device: a}
 	lb := b.start(quick)
 	b.listening(t)
@@ -488,6 +449,11 @@ func TestASilentConnectionIsReplaced(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	second := pr.Peers[0].Session
+	time.Sleep(4 * time.Second) // nothing to say, and longer than the silence allowed
+	if p := la.Presence().Peers[0]; !p.State.Online || p.Session != second {
+		t.Error("a quiet connection that answers was ended")
+	}
 	closeAll(t, la, lb)
 }
 
@@ -500,7 +466,7 @@ type stallFirst struct {
 func (s *stallFirst) Dialer(ctx context.Context, to peerport.RosterPeer) (Dialer, error) {
 	d, err := s.device.Dialer(ctx, to)
 	s.once.Do(func() {
-		d.(fakeDialer).Plan(fakenet.Fault{StallServerToClient: fakenet.Int64(headerLen + helloLen + 20), StallClientToServer: fakenet.Int64(headerLen + helloLen + 20)})
+		d.(fakeDialer).Plan(fakenet.Fault{StallServerToClient: fakenet.Int64(helloLen + 400), StallClientToServer: fakenet.Int64(helloLen + 400)})
 	})
 	return d, err
 }
@@ -615,9 +581,12 @@ func TestASlowReaderHoldsNobody(t *testing.T) {
 	ctx := ctx30(t)
 	start := time.Now()
 	sent := make(chan error, 1)
+	if _, err := s.Write(slices.Concat(h2raw.Preface(), h2raw.Frame(h2raw.WindowUpdate, 0, 0, []byte{0, 16, 0, 0}), deliver(1), collect(3))); err != nil {
+		t.Fatal(err)
+	}
 	go func() { sent <- lb.Send(ctx, a.fp, make([]byte, 200<<10)) }()
 	time.Sleep(100 * time.Millisecond) // the envelope is on its way, and fills the pipe
-	if _, err := s.Write(append([]byte{frameEnvelope, 0, 0, 0, 1}, 'x')); err != nil {
+	if _, err := s.Write(envelope(1, []byte{'x'})); err != nil {
 		t.Fatal(err)
 	}
 	d, err := lb.Receive(ctx)

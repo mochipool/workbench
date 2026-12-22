@@ -5,13 +5,16 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"go4.org/mem"
 	"tailscale.com/derp"
 	"tailscale.com/derp/derphttp"
 	"tailscale.com/net/netmon"
@@ -19,8 +22,11 @@ import (
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/grpcwire"
+	pb "github.com/mochipool/workbench/spo/internal/adapters/grpcwire/relayv1"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/relay"
+	"github.com/mochipool/workbench/spo/test/h2raw"
 )
 
 func ports(t *testing.T) (tcp, udp int) {
@@ -357,5 +363,149 @@ func TestConnectionsAreBounded(t *testing.T) {
 	v6 := func(s string) string { return source(&net.TCPAddr{IP: net.ParseIP(s)}).String() }
 	if v6("2001:db8::1") != v6("2001:db8::ffff:1") || v6("2001:db8::1") == v6("2001:db8:0:1::1") || v6("::ffff:192.0.2.1") != "192.0.2.1" {
 		t.Error("the sources")
+	}
+}
+
+// raw is a connection to the relay for its questions, before the proof.
+func raw(t *testing.T, a relay.Address, protos ...string) (*tls.Conn, error) {
+	t.Helper()
+	cfg := pinned(a)
+	cfg.NextProtos = protos
+	c, err := tls.Dial("tcp", net.JoinHostPort(a.Host, fmt.Sprint(a.Port)), cfg)
+	if err == nil {
+		t.Cleanup(func() { c.Close() })
+		c.SetDeadline(time.Now().Add(20 * time.Second))
+	}
+	return c, err
+}
+
+// A proof is good for one connection and one purpose, and before it there is nothing:
+// no HTTP/2, and no byte that says why.
+//
+// spec: SPO-Xrelay-SEC-900
+func TestAProofIsOfOneConnection(t *testing.T) {
+	a := key.NewNode()
+	pub := a.Public().Raw32()
+	r := start(t, relay.Member{Name: "alice", Keys: []party.NodeKey{public(a)}})
+	proofFor := func(c *tls.Conn, k key.NodePrivate, label string) *pb.Proof {
+		var ch pb.Challenge
+		if err := grpcwire.ReadDelimited(c, maxHandshakeMessage, &ch); err != nil {
+			t.Fatal(err)
+		}
+		text, err := proofText(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text = append([]byte(label), text[len(proofLabel):]...)
+		return &pb.Proof{Key: pub[:], Box: k.SealTo(key.NodePublicFromRaw32(mem.B(ch.Key)), text)}
+	}
+	first, err := raw(t, r.state.Address, askProto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded := proofFor(first, a, proofLabel)
+	for name, say := range map[string]func(*tls.Conn){
+		"HTTP/2 at once": func(c *tls.Conn) {
+			c.Write(append(h2raw.Preface(), h2raw.Call(1, pb.Relay_Check_FullMethodName)...))
+		},
+		"the proof of another connection": func(c *tls.Conn) { grpcwire.WriteDelimited(c, "", recorded) },
+		"another key's box":               func(c *tls.Conn) { grpcwire.WriteDelimited(c, "", proofFor(c, key.NewNode(), proofLabel)) },
+		"a box for another purpose":       func(c *tls.Conn) { grpcwire.WriteDelimited(c, "", proofFor(c, a, "something else")) },
+		"a long message":                  func(c *tls.Conn) { c.Write([]byte{0xff, 0xff, 0x7f}) },
+		"no key":                          func(c *tls.Conn) { grpcwire.WriteDelimited(c, "", &pb.Proof{}) },
+	} {
+		c, err := raw(t, r.state.Address, askProto)
+		if err != nil {
+			t.Fatal(err)
+		}
+		say(c)
+		got, _ := io.ReadAll(c)
+		// the challenge alone: 32 bytes, their tag and length, and the length before it
+		if len(got) > 35 {
+			t.Errorf("%s: the relay said %d bytes", name, len(got))
+		}
+	}
+	if grpcwire.WriteDelimited(first, "", recorded) != nil {
+		t.Fatal("the proof was not sent")
+	}
+	var ok pb.Admitted
+	if err := grpcwire.ReadDelimited(first, maxHandshakeMessage, &ok); err != nil || !ok.Served {
+		t.Fatalf("the proof on its own connection: %v", err)
+	}
+	// Then one question and no other.
+	first.Write(append(h2raw.Preface(), h2raw.Call(1, "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo")...))
+	if _, err := io.Copy(io.Discard, first); errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Error("the connection is still open after an unknown question")
+	}
+}
+
+// A relay from before the questions refuses in TLS, and the check says to update it. A
+// relay that is no relay of spo is told apart from a refusal too.
+//
+// spec: SPO-Xpeerlink-IF-901, SPO-Xrelay-IF-004
+func TestAnOlderRelayIsSaid(t *testing.T) {
+	cert, k, hash, err := NewCertificate("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := tls.X509KeyPair([]byte(cert), []byte(k))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, protos := range map[string][]string{"it names its own": {"http/1.1"}, "it names none": nil} {
+		l, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{pair}, NextProtos: protos})
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				go func() { c.(*tls.Conn).Handshake(); io.Copy(io.Discard, c); c.Close() }()
+			}
+		}()
+		at := relay.Address{Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, STUN: 1, Cert: hash}
+		if err := Check(context.Background(), at, reader(key.NewNode())); err == nil || errors.Is(err, relay.ErrNotAdmitted) || !strings.Contains(err.Error(), "update it") {
+			t.Errorf("%s: %v", name, err)
+		}
+		l.Close()
+	}
+}
+
+// The check is not a tunnel: one that runs under the same key stays connected.
+//
+// spec: SPO-Xrelay-IF-004
+func TestTheCheckLeavesTheTunnelAlone(t *testing.T) {
+	a, b := key.NewNode(), key.NewNode()
+	r := start(t, relay.Member{Name: "alice", Keys: []party.NodeKey{public(a), public(b)}})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	ca, cb := client(t, r.state.Address, a), client(t, r.state.Address, b)
+	for _, c := range []*derphttp.Client{ca, cb} {
+		if err := c.Connect(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Recv(); err != nil { // the server's greeting: it is served
+			t.Fatal(err)
+		}
+	}
+	for range 3 {
+		if err := Check(ctx, r.state.Address, reader(b)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ca.Send(b.Public(), []byte("still here")); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		m, err := cb.Recv() // an error here would be the connection that the check took
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p, ok := m.(derp.ReceivedPacket); ok && string(p.Data) == "still here" {
+			return
+		}
 	}
 }

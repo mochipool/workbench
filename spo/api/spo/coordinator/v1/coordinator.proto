@@ -1,0 +1,28 @@
+// The connection of `spo party connect` to `spo party serve`, for invitations that
+// were made before link cards. The signer is the gRPC client.
+syntax = "proto3";
+
+package spo.coordinator.v1;
+
+option go_package = "github.com/mochipool/workbench/spo/internal/adapters/grpcwire/coordinatorv1";
+
+service Coordinator {
+  // Submit hands one envelope to the coordinator. The answer means that its program
+  // has it, and nothing about what it does with it.
+  rpc Submit(SubmitRequest) returns (SubmitResponse);
+  // Collect brings what the coordinator has for the signer while it is connected. It
+  // is called once for each connection.
+  rpc Collect(CollectRequest) returns (stream CollectResponse);
+}
+
+message SubmitRequest {
+  bytes sealed = 1; // a sealed envelope, 1 byte to 1 MiB, opaque
+}
+
+message SubmitResponse {}
+
+message CollectRequest {}
+
+message CollectResponse {
+  bytes sealed = 1; // a sealed envelope, 1 byte to 1 MiB, opaque
+}

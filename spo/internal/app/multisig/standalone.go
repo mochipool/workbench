@@ -15,8 +15,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
-	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -43,7 +43,8 @@ func (c Coordinator) OpenCollecting(ctx context.Context, name string, in txflow.
 	}
 	var slots []pool.Slot
 	for _, s := range in.Slots {
-		slots = append(slots, pool.Slot{Name: s.Label, Role: s.Key.Role, KeyHash: s.Hash, PartyFingerprint: s.Party})
+		slots = append(slots, pool.Slot{Name: s.Label, Role: s.Key.Role, KeyHash: s.Hash, PartyFingerprint: s.Party,
+			Script: s.Key.Role == custody.RoleStake && len(s.VKey) > 0})
 		if len(s.VKey) > 0 {
 			about.Keys = append(about.Keys, [2]string{s.Label, string(s.VKey)})
 		}
@@ -73,8 +74,10 @@ func (c Coordinator) standalone(r ports.NamedReader, name string) (loaded, pool.
 	if err != nil {
 		return loaded{}, pool.Collected{}, err
 	}
-	about, err := l.desc.Collected()
-	return l, about, err
+	if l.about == nil {
+		return l, pool.Collected{}, nil // of a version that could not send it
+	}
+	return l, *l.about, nil
 }
 
 // Standalone reads the collection name.
@@ -154,21 +157,36 @@ func (c Coordinator) ExportFile(ctx context.Context, name, slot string) (pool.Sl
 	return out, file, err
 }
 
-// ImportFile takes a signed witness file into its slot. The witness is verified over
-// the stored body and the slot's key, as every other is.
-//
-// spec: SPO-Xparty-IF-301
+// ImportFile is ImportWitness for a caller that does not ask whether anything changed.
 func (c Coordinator) ImportFile(ctx context.Context, name string, file []byte, overwrite bool) (string, pool.Collection, error) {
+	out, err := c.ImportWitness(ctx, name, file, overwrite)
+	return out.Slot, out.Coll, err
+}
+
+// Imported is a witness file that was taken in.
+type Imported struct {
+	Slot string
+	Coll signing.Session
+	// Unchanged: the slot held this very witness already.
+	Unchanged bool
+}
+
+// ImportWitness takes a signed witness file into its slot. The witness is verified
+// over the stored body and the slot's key, as every other is. The same file again
+// changes nothing.
+//
+// spec: SPO-Xparty-IF-301, SPO-Xparty-INV-844
+func (c Coordinator) ImportWitness(ctx context.Context, name string, file []byte, overwrite bool) (Imported, error) {
 	tf, err := pool.ParseTransferFile(file)
 	if err != nil {
-		return "", pool.Collection{}, err
+		return Imported{}, err
 	}
 	now := c.Clock.Now()
 	slotNow, err := c.Chain.Slot(ctx, now)
 	if err != nil {
-		return "", pool.Collection{}, err
+		return Imported{}, err
 	}
-	var coll pool.Collection
+	out := Imported{Slot: tf.SigningName}
 	err = c.Store.Update(ctx, func(w ports.NamedWriter) error {
 		l, _, err := c.standalone(w, name)
 		if err != nil {
@@ -184,13 +202,17 @@ func (c Coordinator) ImportFile(ctx context.Context, name string, file []byte, o
 		if err != nil {
 			return err
 		}
-		if l.coll, err = l.coll.Fill(pool.Fill{Slot: tf.SigningName, Witness: wit, ExpectVersion: l.coll.Version, Overwrite: overwrite, Unauthenticated: true}, slotNow); err != nil {
+		var changed bool
+		if l.coll, changed, err = l.coll.Import(signing.Fill{Slot: tf.SigningName, Witness: wit, ExpectVersion: l.coll.Version, Overwrite: overwrite}, slotNow); err != nil {
 			return err
 		}
-		coll = l.coll
+		out.Coll, out.Unchanged = l.coll, !changed
+		if !changed {
+			return nil
+		}
 		return c.saveCollection(w, l)
 	})
-	return tf.SigningName, coll, err
+	return out, err
 }
 
 // ErrFileNotSigned: the witness file carries no witness.
@@ -281,15 +303,10 @@ func (c Coordinator) Send(ctx context.Context, req SendRequest) (Sent, error) {
 		}
 		aux = &a
 	}
-	// The store may have been written since: every witness is verified again.
+	// The store may have been written since: Witnesses verifies every one again.
 	ws, err := coll.Witnesses()
 	if err != nil {
 		return Sent{}, err
-	}
-	for i, s := range coll.Slots {
-		if err := txbuild.VerifyWitness(coll.Body, ws[i], s.KeyHash); err != nil {
-			return Sent{}, fmt.Errorf("the witness of %s: %w", s.Name, err)
-		}
 	}
 	if req.Confirm == nil {
 		return Sent{}, txflow.ErrNoConfirmer

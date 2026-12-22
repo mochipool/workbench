@@ -110,8 +110,8 @@ func TestFoldedErrorNamesEveryFoldableCategoryFromOneTable(t *testing.T) {
 		}
 	}
 	for _, c := range authorityCategories {
-		if !strings.Contains(err.Error(), c.name) {
-			t.Errorf("the refusal does not name the table row %q", c.name)
+		if !strings.Contains(err.Error(), c.Name) {
+			t.Errorf("the refusal does not name the table row %q", c.Name)
 		}
 	}
 	ep, amt := uint64(5), uint64(7)
@@ -133,8 +133,8 @@ func TestFoldedErrorNamesEveryFoldableCategoryFromOneTable(t *testing.T) {
 		seen[o] = true
 	}
 	for _, c := range authorityCategories {
-		if !seen[c.name] {
-			t.Errorf("a body that has %s has no line attributed to it", c.name)
+		if !seen[c.Name] {
+			t.Errorf("a body that has %s has no line attributed to it", c.Name)
 		}
 	}
 }

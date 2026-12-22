@@ -490,6 +490,11 @@ func (n Service) DoHold(ctx context.Context, j mail.HoldJob, send func(ctx conte
 	if err != nil {
 		return err
 	}
+	if j.Give && j.Item.Marked() {
+		if err := n.Leave(ctx, j.Item.ID); err != nil {
+			return err
+		}
+	}
 	if err := send(ctx, j.Send, env); err != nil {
 		return err
 	}

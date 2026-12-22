@@ -11,9 +11,11 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/hwkeys"
 	"github.com/mochipool/workbench/spo/internal/app/keyring"
+	"github.com/mochipool/workbench/spo/internal/app/signings"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -299,12 +301,12 @@ type InfoResult struct {
 	// witnesses", exit 0).
 	Present       bool
 	ID            uint64
-	Type          pool.RegistrationType
+	Type          signing.Type
 	TTL, Tip      uint64
 	Ticker        string
 	PayName       string
 	MetadataFiles string
-	State         pool.CollectionState
+	State         signing.State
 	Slots         []SlotInfo
 }
 
@@ -321,19 +323,20 @@ func (uc WitnessInfo) Run(ctx context.Context, poolArg string) (InfoResult, erro
 		return InfoResult{}, err
 	}
 	var d *pool.Descriptor
-	if err := uc.Store.View(ctx, func(r ports.NamedReader) error {
+	var coll signing.Session
+	err = uc.Store.View(ctx, func(r ports.NamedReader) error {
 		var err error
-		d, err = readDescriptor(r, name)
+		if d, err = readDescriptor(r, name); err != nil {
+			return err
+		}
+		coll, err = loadSession(signings.From(r, uc.TxIDs), name)
 		return err
-	}); err != nil {
-		return InfoResult{}, err
+	})
+	if errors.Is(err, ErrNoCollection) {
+		return InfoResult{}, nil
 	}
-	coll, err := d.Collection(uc.TxIDs.TransactionID)
 	if err != nil {
 		return InfoResult{}, err
-	}
-	if coll == nil {
-		return InfoResult{}, nil
 	}
 	tip, err := uc.Tip.Tip(ctx)
 	if err != nil {
@@ -348,7 +351,7 @@ func (uc WitnessInfo) Run(ctx context.Context, poolArg string) (InfoResult, erro
 		}
 		res.Slots = append(res.Slots, si)
 	}
-	if res.State == pool.CollectionExpired {
+	if res.State == signing.Expired {
 		return res, fmt.Errorf("%w: ttl %d, tip %d", ErrWitnessExpired, coll.TTL, tip.Slot)
 	}
 	return res, nil
@@ -392,24 +395,21 @@ func (uc ClearWitnesses) Run(ctx context.Context, req ClearRequest) (ClearResult
 	}
 	var res ClearResult
 	err = uc.Store.Update(ctx, func(w ports.NamedWriter) error {
-		d, err := readDescriptor(w, name)
-		if err != nil {
+		if _, err := readDescriptor(w, name); err != nil {
 			return err
 		}
-		coll, err := d.Collection(uc.TxIDs.TransactionID)
-		if err != nil {
-			return err
-		}
-		if coll == nil {
+		sessions := signings.In(w, uc.TxIDs)
+		if _, err := loadSession(sessions, name); errors.Is(err, ErrNoCollection) {
 			return nil
+		} else if err != nil {
+			return err
 		}
 		res.Present = true
 		if !req.Confirmed {
 			return nil
 		}
-		d.ClearCollection()
 		res.Cleared = true
-		return w.Put(ports.NamedRef{Name: name, Kind: ports.PoolDescriptor}, d.Render())
+		return sessions.Clear(signing.Ref{Kind: signing.KindPool, Name: name})
 	})
 	return res, err
 }

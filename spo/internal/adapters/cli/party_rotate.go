@@ -365,6 +365,9 @@ func (a *app) partyRotationListCommand() *cobra.Command {
 					return nil
 				}
 				for _, p := range pend {
+					if p.Disputed {
+						fmt.Fprint(w, disputedText(p.Name))
+					}
 					fmt.Fprintf(w, "%s  announces a new identity\n  old fingerprint  %s\n  new label        %s (chosen by its owner; not trusted)\n  last four groups of the new fingerprint  %s\n  arrived by %s; the statement is valid until %s\n",
 						strconv.Quote(p.Name), p.Old, strconv.Quote(p.New.Label), p.New.Fingerprint().Tail(), p.Via, p.Expires.UTC().Format("2006-01-02 15:04 MST"))
 				}
@@ -373,6 +376,11 @@ func (a *app) partyRotationListCommand() *cobra.Command {
 			})
 		},
 	}
+}
+
+// disputedText is the warning of SPO-Xparty-SEC-861.
+func disputedText(name string) string {
+	return fmt.Sprintf("WARNING: %q announced two different new identities, and only the last one is here. Somebody else may have its old key.\n  Ask its operator over a separate channel. If this one is not theirs: spo party revoke %s, and enroll the new identity from scratch\n", name, name)
 }
 
 func (a *app) partyRotationAcceptCommand() *cobra.Command {
@@ -418,6 +426,9 @@ device.`,
 				w := a.d.Out
 				fmt.Fprintf(w, "%s announces a new identity.\n  old fingerprint  %s\n  new label        %s (chosen by its owner; not trusted)\n  last four groups of the new fingerprint  %s\n  roles it keeps   %v\n  scope now        %s\n",
 					strconv.Quote(pr.Name), pr.Old, strconv.Quote(pr.New.Label), pr.New.Fingerprint().Tail(), pr.Roles, scopeText(pr.Scope))
+				if pr.Disputed {
+					fmt.Fprint(w, disputedText(pr.Name))
+				}
 				if pr.NewNode {
 					fmt.Fprintf(w, "  replaces its tailcat node key: once accepted, the old key and the old address reach nothing here\n")
 				} else if pr.New.Node != nil {
@@ -437,7 +448,7 @@ device.`,
 					return err
 				}
 				if !party.ConfirmPrefix(pr.New.Fingerprint(), typed) {
-					return errors.New("the groups you typed are not the first four groups of the new fingerprint: nothing changed. If the other operator read them out correctly, this announcement is not theirs")
+					return fmt.Errorf("the groups you typed are not the first four groups of the new fingerprint: nothing changed. If the other operator read them out correctly, this announcement is not theirs: somebody else has the old key of %q. Then: spo party revoke %s, and enroll its new identity from scratch with spo party enroll", pr.Name, pr.Name)
 				}
 				carry := false
 				if !pr.Scope.Empty() {

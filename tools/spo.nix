@@ -90,7 +90,7 @@ let
     # A module cache in place of a vendor/ directory: the architecture tests walk
     # every Go file of the module and would take vendor/ for the module's own code.
     proxyVendor = true;
-    vendorHash = "sha256-Sj0XPoHvmLTvn9MDQMVOqbvCOZOQ01EhG2+j4uNvId8=";
+    vendorHash = "sha256-wsVEwErd9iTI79wUfh6JvnlPbqZyVoyqYLoCFl3WQgI=";
     env.CGO_ENABLED = 0;
     # One program. It holds the block producer's start-up helper too (`spo node-keys`,
     # ADR 0011 decision 2 and its amendment "One binary"), the only plaintext writer of

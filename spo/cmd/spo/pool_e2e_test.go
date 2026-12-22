@@ -415,9 +415,7 @@ func TestPoolRegistrationWithAnOwnerSigningElsewhere(t *testing.T) {
 
 	out = r.mustG(t, nil, "pool", "witness", "import", "p", file)
 	mustHave(t, out, "Imported the witness of slot second.staking", "no authenticated sender", "Collection is OpenComplete", "Every slot is signed")
-	if out, err = exec2(t, r.dir, nil, "pool", "witness", "import", "p", file, "--shelley-genesis", r.genesis); err == nil || !strings.Contains(err.Error(), "--overwrite") {
-		t.Fatalf("a second import: %v\n%s", err, out)
-	}
+	mustHave(t, r.mustG(t, nil, "pool", "witness", "import", "p", file), "holds this witness already", "Every slot is signed")
 
 	// Resumed: one question, then the transaction with four witnesses.
 	out = r.must(t, []string{"y"}, "pool", "register", "p", "quartz-owner.payment")
