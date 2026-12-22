@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/mailstore"
 	"github.com/mochipool/workbench/spo/internal/adapters/partystore"
 	appmail "github.com/mochipool/workbench/spo/internal/app/mail"
 	"github.com/mochipool/workbench/spo/internal/app/parties"
@@ -246,7 +247,7 @@ func goldenRun(t *testing.T, record []byte, at int64) *grun {
 }
 
 func goldenNode(st gstore, reg partystore.Registry, now time.Time) Node {
-	return Node{Store: st, Parties: reg, Replay: partystore.Replay{}, Kit: gkit{seq: new(int)}, Clock: gclock{now}}
+	return Node{Store: st, Parties: reg, Replay: partystore.Replay{}, Boxes: mailstore.Outboxes{}, Kit: gkit{seq: new(int)}, Clock: gclock{now}}
 }
 
 var goldenOutbox = ports.NamedRef{Name: "all", Kind: ports.MultisigOutbox}

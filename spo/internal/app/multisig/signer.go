@@ -12,9 +12,11 @@ import (
 
 	"golang.org/x/crypto/blake2b"
 
+	appmail "github.com/mochipool/workbench/spo/internal/app/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -458,7 +460,7 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 			if err := writeJSON(w, signerRef, st); err != nil {
 				return err
 			}
-			if err := settleCollection(w, coll, now); err != nil { // nothing more to send for it
+			if err := s.settle(w, func(b *mail.Outbox) { b.CloseCollection(coll, now) }); err != nil { // nothing more to send for it
 				return err
 			}
 			ev := eventOf(now, "collection-closed", coll, 0, [32]byte{})
@@ -896,7 +898,7 @@ func uncheckedWhy(fl party.Flow) string {
 	if why == "" {
 		why = "the provider gave no answer"
 	}
-	return refusalText(errors.New(why))
+	return appmail.PlainReason(errors.New(why))
 }
 
 // ---- checking again ---------------------------------------------------------

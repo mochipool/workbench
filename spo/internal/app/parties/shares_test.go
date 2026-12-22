@@ -163,9 +163,9 @@ func TestEveryKindOfEventIsClassified(t *testing.T) {
 		}
 		known[k] = true
 	}
-	kinds := regexp.MustCompile(`eventOf\([^,]+, "([a-z-]+)"|\bEvent\{[^}]*Kind: "([a-z-]+)"|\bkind = "([a-z-]+)"|s\.refused\(ctx, local, "([a-z-]+)"|kind, detail = "([a-z-]+)"|kind := "([a-z-]+)"|\.Kind(?:, [^=]+)? = "([a-z-]+)"`)
+	kinds := regexp.MustCompile(`eventOf\([^,]+, "([a-z-]+)"|\bEvent\{[^}]*Kind: "([a-z-]+)"|\bkind = "([a-z-]+)"|s\.refused\(ctx, local, "([a-z-]+)"|kind, detail = "([a-z-]+)"|kind := "([a-z-]+)"|b\.event\(now, "([a-z-]+)"|\.Kind(?:, [^=]+)? = "([a-z-]+)"`)
 	found := 0
-	for _, dir := range []string{"../parties", "../multisig", "../peerlink", "../../adapters/cli"} {
+	for _, dir := range []string{"../parties", "../multisig", "../mail", "../peerlink", "../../domain/mail", "../../adapters/cli"} {
 		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
 		for _, f := range files {
 			if strings.HasSuffix(f, "_test.go") {

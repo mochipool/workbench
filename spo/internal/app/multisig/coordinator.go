@@ -16,6 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
@@ -703,7 +704,7 @@ func (c Coordinator) onHello(w ports.NamedWriter, o ports.OpenedEnvelope, now ti
 		return Handled{}, &refusal{err}
 	}
 	from := o.Sender().Fingerprint
-	if err := rearm(w, &from); err != nil {
+	if err := c.settle(w, func(b *mail.Outbox) { b.RearmRequests(&from) }); err != nil {
 		return Handled{}, err
 	}
 	ev := eventOf(now, "hello", "", 0, [32]byte{})
@@ -733,7 +734,7 @@ func (c Coordinator) onRefusal(w ports.NamedWriter, o ports.OpenedEnvelope, m pa
 	if err := writeJSON(w, coordRef, st); err != nil {
 		return Handled{}, err
 	}
-	if err := settleRequest(w, ss.LastRequest, m.Reason.String(), now); err != nil { // the answer arrived: stop re-sending the request
+	if err := c.settle(w, func(b *mail.Outbox) { b.Answered(ss.LastRequest, m.Reason.String(), now) }); err != nil { // the answer arrived: stop re-sending the request
 		return Handled{}, err
 	}
 	if err := c.accept(w, o, now, "refused: "+m.Reason.String()); err != nil {
@@ -758,7 +759,7 @@ func (c Coordinator) onNotChecked(w ports.NamedWriter, o ports.OpenedEnvelope, m
 		if err := writeJSON(w, coordRef, st); err != nil {
 			return Handled{}, err
 		}
-		if err := noteUnchecked(w, ss.LastRequest, now); err != nil {
+		if err := c.settle(w, func(b *mail.Outbox) { b.Unchecked(ss.LastRequest, now) }); err != nil {
 			return Handled{}, err
 		}
 	}
@@ -860,7 +861,7 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m p
 	if err := writeJSON(w, coordRef, st); err != nil {
 		return h, err
 	}
-	if err := settleRequest(w, ss.LastRequest, "", now); err != nil { // the answer arrived: stop re-sending the request
+	if err := c.settle(w, func(b *mail.Outbox) { b.Answered(ss.LastRequest, "", now) }); err != nil { // the answer arrived: stop re-sending the request
 		return h, err
 	}
 	h.Effect = "filled"
@@ -981,7 +982,7 @@ func (c Coordinator) Close(ctx context.Context, ref CollectionRef, outcome party
 			cs.Closed = string(outcome)
 			// A closed collection asks for nothing more: its requests are not
 			// sent again when the signer connects.
-			if err := settleCollection(w, cs.ID, now); err != nil {
+			if err := c.settle(w, func(b *mail.Outbox) { b.CloseCollection(cs.ID, now) }); err != nil {
 				return err
 			}
 			ev := eventOf(now, "collection-"+string(outcome), cs.ID, 0, [32]byte{})
@@ -1168,7 +1169,7 @@ func (c Coordinator) OnRevoke(w ports.NamedWriter, revoked party.Party) error {
 			}
 		}
 	}
-	_, err = dropTo(w, revoked.Fingerprint)
+	_, err = c.dropTo(w, revoked.Fingerprint)
 	return err
 }
 

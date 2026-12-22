@@ -1,6 +1,7 @@
 package multisig
 
 import (
+	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -19,29 +20,37 @@ func goldenInside(add func(string, func(*grun) (any, error)), in func(func(*grun
 		return nil, r.node.enqueue(w, r.now, gfp(gDave), fresh(50))
 	}))
 	add("enqueue announcement", in(func(r *grun, w ports.NamedWriter) (any, error) {
-		return nil, r.node.enqueueRotation(w, r.now, gfp(gDave), announcement)
+		return nil, r.node.enqueueRotation(w, r.now, gfp(gDave), nil, announcement)
 	}))
 	add("enqueue announcement of another type", in(func(r *grun, w ports.NamedWriter) (any, error) {
-		return nil, r.node.enqueueRotation(w, r.now, gfp(gDave), fresh(50))
+		return nil, r.node.enqueueRotation(w, r.now, gfp(gDave), nil, fresh(50))
 	}))
 	bob := gfp(gBob)
-	add("rearm bob", in(func(r *grun, w ports.NamedWriter) (any, error) { return nil, rearm(w, &bob) }))
+	add("rearm bob", in(func(r *grun, w ports.NamedWriter) (any, error) {
+		return nil, r.node.settle(w, func(b *mail.Outbox) { b.RearmRequests(&bob) })
+	}))
 	add("close collection", in(func(r *grun, w ports.NamedWriter) (any, error) {
-		return nil, settleCollection(w, gcoll[0], r.now)
+		return nil, r.node.settle(w, func(b *mail.Outbox) { b.CloseCollection(gcoll[0], r.now) })
 	}))
 	for slot := range 8 {
-		add("withdraw slot "+string(rune('0'+slot)), in(func(r *grun, w ports.NamedWriter) (any, error) { return withdrawSlot(w, gcoll[0], slot, r.now) }))
+		add("withdraw slot "+string(rune('0'+slot)), in(func(r *grun, w ports.NamedWriter) (any, error) { return r.node.withdrawSlot(w, gcoll[0], slot, r.now) }))
 	}
 	for _, p := range []struct {
 		name string
 		n    byte
 	}{{"bob", gBob}, {"carol", gCarol}, {"gone", gGone}, {"nobody", gNew}} {
-		add("drop what is for "+p.name, in(func(r *grun, w ports.NamedWriter) (any, error) { return dropTo(w, gfp(p.n)) }))
+		add("drop what is for "+p.name, in(func(r *grun, w ports.NamedWriter) (any, error) { return r.node.dropTo(w, gfp(p.n)) }))
 	}
 	for n := byte(1); n <= 27; n++ {
 		id := gitem(n)
-		add("answered "+id[:2], in(func(r *grun, w ports.NamedWriter) (any, error) { return nil, settleRequest(w, id, "", r.now) }))
-		add("declined "+id[:2], in(func(r *grun, w ports.NamedWriter) (any, error) { return nil, settleRequest(w, id, "no", r.now) }))
-		add("not checked "+id[:2], in(func(r *grun, w ports.NamedWriter) (any, error) { return nil, noteUnchecked(w, id, r.now) }))
+		add("answered "+id[:2], in(func(r *grun, w ports.NamedWriter) (any, error) {
+			return nil, r.node.settle(w, func(b *mail.Outbox) { b.Answered(id, "", r.now) })
+		}))
+		add("declined "+id[:2], in(func(r *grun, w ports.NamedWriter) (any, error) {
+			return nil, r.node.settle(w, func(b *mail.Outbox) { b.Answered(id, "no", r.now) })
+		}))
+		add("not checked "+id[:2], in(func(r *grun, w ports.NamedWriter) (any, error) {
+			return nil, r.node.settle(w, func(b *mail.Outbox) { b.Unchecked(id, r.now) })
+		}))
 	}
 }

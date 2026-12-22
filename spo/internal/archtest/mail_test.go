@@ -14,16 +14,16 @@ import (
 // mailImports is what the mail between parties may import of this module (ADR
 // 0016 decision 3). It reaches a peer through the port of the link only, so that
 // nothing in it can name a tunnel, a key or an adapter; and the session loop may
-// not import a signing port's user but multisig, whose deciding methods its own
-// test forbids.
+// not import a signing port's user.
 //
 // spec: SPO-Xmail-SEC-002
 var mailImports = map[string][]string{
-	"/internal/domain/mail": {"/internal/domain/party"},
-	"/internal/app/mail":    {"/internal/domain/mail", "/internal/domain/party", "/internal/ports"},
+	"/internal/domain/mail":    {"/internal/domain/party"},
+	"/internal/app/mail":       {"/internal/domain/mail", "/internal/domain/party", "/internal/ports", "/internal/ports/mailport", "/internal/ports/partylog"},
+	"/internal/ports/mailport": {"/internal/domain/mail", "/internal/ports"},
 	// app/multisig (hold.go) is not listed: it is held to the use-case rule of
 	// arch_test.go.
-	"/internal/app/session": {"/internal/app/mail", "/internal/app/multisig", "/internal/domain/mail", "/internal/domain/party", "/internal/ports", "/internal/ports/peerport"},
+	"/internal/app/session": {"/internal/app/mail", "/internal/domain/mail", "/internal/domain/party", "/internal/ports", "/internal/ports/peerport"},
 }
 
 func mailViolations(pkgs []pkg) (out []string, found int) {
@@ -73,10 +73,24 @@ var holdOnly = map[string][]string{
 	"MailHeldItem": {"internal/app/mail/hold.go", "internal/ports/party.go", "internal/ports/workspace.go", "internal/adapters/upstreamdir/layout.go", "internal/adapters/upstreamdir/list.go"},
 }
 
+// outboxOnly are the names that make an outbox of items or name its record, with the
+// files that may use them: its repository. Everything else goes through the root, so no
+// other package can say of an envelope that it was delivered.
+//
+// spec: SPO-Xmail-INV-003
+var outboxOnly = map[string][]string{
+	"RestoreOutbox":  {"internal/domain/mail/outbox.go", "internal/adapters/mailstore/mailstore.go"},
+	"MultisigOutbox": {"internal/adapters/mailstore/mailstore.go", "internal/ports/party.go", "internal/ports/workspace.go", "internal/adapters/upstreamdir/layout.go", "internal/adapters/upstreamdir/list.go"},
+}
+
 func holdViolations(path string, f *ast.File) (out []string) {
 	ast.Inspect(f, func(n ast.Node) bool {
 		if id, ok := n.(*ast.Ident); ok {
-			if files, watched := holdOnly[id.Name]; watched && !slices.Contains(files, path) {
+			files, watched := holdOnly[id.Name]
+			if !watched {
+				files, watched = outboxOnly[id.Name]
+			}
+			if watched && !slices.Contains(files, path) {
 				out = append(out, path+" uses "+id.Name)
 			}
 		}
@@ -113,11 +127,11 @@ func TestHeldMailGoesThroughOnePlace(t *testing.T) {
 	if seen < 100 {
 		t.Errorf("only %d files were read", seen)
 	}
-	f, err := parser.ParseFile(fset, "x.go", "package x\nvar _ = party.HoldCarry{}\n", 0)
+	f, err := parser.ParseFile(fset, "x.go", "package x\nvar _, _ = party.HoldCarry{}, mail.RestoreOutbox(nil)\n", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := holdViolations("internal/app/session/x.go", f); len(v) != 1 {
+	if v := holdViolations("internal/app/session/x.go", f); len(v) != 2 {
 		t.Errorf("the rule does not bite: %v", v)
 	}
 }

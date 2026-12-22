@@ -296,151 +296,6 @@ func (n Node) QueueMail(ctx context.Context, names []string, body party.Body, tt
 	return items, err
 }
 
-// ---- the outbox over the peer link ----------------------------------------------
-
-// All lists every item of the outbox: what waits and what is done and still kept.
-func (o Outbox) All(ctx context.Context) ([]OutItem, error) {
-	if err := o.sweep(ctx); err != nil {
-		return nil, err
-	}
-	var out []OutItem
-	err := o.Store.View(ctx, func(r ports.NamedReader) error {
-		var err error
-		out, err = readOutbox(r)
-		return err
-	})
-	return out, err
-}
-
-// Look is All for a live view: it reads only. What All would drop or mark
-// (an item whose recipient was revoked, one whose time ran out) it leaves as it
-// is, for the next command or the running session to settle.
-func (o Outbox) Look(ctx context.Context) ([]OutItem, error) {
-	var out []OutItem
-	err := o.Store.View(ctx, func(r ports.NamedReader) error {
-		var err error
-		out, err = readOutbox(r)
-		return err
-	})
-	return out, err
-}
-
-// Due lists, in the order they were queued, the items the peer link may carry: they
-// wait, their time has not run out, and the cold-key rule does not keep them for a
-// file. What an older transport only wrote to a connection was never
-// acknowledged, so it is due if it still waits for its answer.
-//
-// spec: SPO-Xmail-INV-003, SPO-Xmail-SEC-001
-func (o Outbox) Due(ctx context.Context) ([]OutItem, error) {
-	items, err := o.Pending(ctx)
-	return slices.DeleteFunc(items, func(it OutItem) bool { return it.ColdKey || len(it.Envelope) == 0 }), err
-}
-
-// ErrNotDue: the item is not to be sent any more: it was delivered, it ran out,
-// its recipient was revoked, or it must go by file.
-var ErrNotDue = errors.New("the item is not waiting for the peer link any more")
-
-// Deliver sends one item with an acknowledged send (peerport.Link.Send) and
-// records what came of it. What the item depends on is read again right before the
-// send. nil from send is the acknowledgement of the recipient's device; the item is
-// then done, and only then is it called delivered. noAck reports an error after
-// which the envelope may have arrived; it is recorded as a try. Every error
-// leaves the item waiting.
-//
-// spec: SPO-Xmail-INV-003, SPO-Xmail-INV-004, SPO-Xmail-OUT-001, SPO-Xmail-SEC-001
-func (o Outbox) Deliver(ctx context.Context, id string, send func(ctx context.Context, to party.Fingerprint, envelope []byte) error, noAck func(error) bool) error {
-	if o.Offline {
-		return ErrOffline
-	}
-	due, err := o.Due(ctx)
-	if err != nil {
-		return err
-	}
-	i := slices.IndexFunc(due, func(it OutItem) bool { return it.ID == id })
-	if i < 0 {
-		return ErrNotDue
-	}
-	to, err := fpOfHex(due[i].To)
-	if err != nil {
-		return err
-	}
-	serr := send(ctx, to, due[i].Envelope)
-	if serr != nil && !noAck(serr) {
-		return serr
-	}
-	now := o.Clock.Now()
-	var local ports.LocalIdentity
-	if serr == nil && party.Type(due[i].Type) == party.TypeSigningRequest {
-		if local, err = o.Kit.Local(context.WithoutCancel(ctx)); err != nil {
-			return err
-		}
-		defer local.Destroy()
-	}
-	// The outcome is recorded even when the session is ending: what was
-	// acknowledged must not be shown as waiting.
-	err = o.Store.Update(context.WithoutCancel(ctx), func(w ports.NamedWriter) error {
-		all, err := readOutbox(w)
-		if err != nil {
-			return err
-		}
-		i := slices.IndexFunc(all, func(it OutItem) bool { return it.ID == id })
-		if i < 0 {
-			return nil // dropped meanwhile: its recipient was revoked or rotated
-		}
-		it := &all[i]
-		if serr != nil {
-			it.LastTry = now.Unix()
-			it.Tries++
-			return writeJSON(w, outboxRef, all)
-		}
-		it.Sent, it.Delivered, it.Expired, it.Refused, it.AckedAt = true, true, false, nil, now.Unix()
-		done := *it
-		ev := eventOf(now, "outbox-item-delivered", it.Collection, it.Slot, [32]byte{})
-		ev.Peer, ev.Detail = it.To, it.Type+" "+it.ID
-		if err := appendEvent(w, ev); err != nil {
-			return err
-		}
-		if all, err = tidy(w, all, now); err != nil {
-			return err
-		}
-		if err := writeJSON(w, outboxRef, all); err != nil {
-			return err
-		}
-		return o.withdrawnOnTheWay(w, local, done, now)
-	})
-	return errors.Join(serr, err)
-}
-
-// Again makes the one item whose id starts with prefix wait again: something that
-// was written to a file, or that an older transport sent without an
-// acknowledgement.
-func (o Outbox) Again(ctx context.Context, prefix string) (OutItem, error) {
-	var out OutItem
-	now := o.Clock.Now()
-	err := o.Store.Update(ctx, func(w ports.NamedWriter) error {
-		all, err := readOutbox(w)
-		if err != nil {
-			return err
-		}
-		at, err := findItem(all, prefix)
-		if err != nil {
-			return err
-		}
-		it := &all[at]
-		switch s := it.State(now); {
-		case s == mail.Waiting:
-			it.Refused = nil
-		case (s != mail.Written && s != mail.Sent) || it.Expires < now.Unix() || len(it.Envelope) == 0:
-			return fmt.Errorf("that item is %s: it cannot be sent again", s)
-		default:
-			it.reset()
-		}
-		out = *it
-		return writeJSON(w, outboxRef, all)
-	})
-	return out, err
-}
-
 // ---- a newer wallet proof, and a revoke of one ------------------------------------
 
 type storedOffer struct {
@@ -720,14 +575,16 @@ func (n Node) AskRenewal(ctx context.Context, names []string) ([]OutItem, error)
 		if err := writeJSON(w, proofsRef, st); err != nil {
 			return err
 		}
-		all, err := readOutbox(w)
-		if err != nil {
-			return err
-		}
-		all = slices.DeleteFunc(all, func(it OutItem) bool {
-			return it.Type == string(party.TypeProofRenewal) && it.waiting(now) && slices.ContainsFunc(items, func(x OutItem) bool { return x.To == it.To })
-		})
-		if err := writeJSON(w, outboxRef, all); err != nil {
+		if err := n.Outbox().Change(w, func(b *mail.Outbox) (changed bool, err error) {
+			for _, x := range items {
+				to, err := x.Recipient()
+				if err != nil {
+					return false, err
+				}
+				changed = b.Supersede(party.TypeProofRenewal, to, now) || changed
+			}
+			return changed, nil
+		}); err != nil {
 			return err
 		}
 		return n.enqueue(w, now, local.Identity().Fingerprint(), items...)

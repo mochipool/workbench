@@ -33,20 +33,24 @@ import (
 	"fmt"
 	"time"
 
+	appmail "github.com/mochipool/workbench/spo/internal/app/mail"
 	"github.com/mochipool/workbench/spo/internal/app/parties"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/mailport"
 )
 
 // Node is what both roles need.
 type Node struct {
 	Store   ports.NamedStore
 	Parties ports.PartyRegistry
-	Replay  ports.ReplayLog
-	Kit     ports.IdentityKit
-	Viewer  ports.TxViewer
-	Clock   ports.Clock
-	Chain   Chain
+	// Boxes is the repository of the outbox, which is the Mail context's.
+	Boxes  mailport.Outboxes
+	Replay ports.ReplayLog
+	Kit    ports.IdentityKit
+	Viewer ports.TxViewer
+	Clock  ports.Clock
+	Chain  Chain
 	// Offline is a coordinator in offline mode: it has no network transport
 	// and exchanges envelopes by file only (SPO-Xparty-MODE-001). A network
 	// transport is refused on the way out and on the way in.
@@ -81,9 +85,8 @@ func (n Node) refused(ctx context.Context, ev parties.Event, why error) error {
 	return n.Store.Update(ctx, func(w ports.NamedWriter) error { return appendRefusal(w, ev) })
 }
 
-// ErrOffline: a network transport was offered in offline mode
-// (SPO-Xparty-MODE-001).
-var ErrOffline = errors.New("offline mode has no network transport: envelopes are exchanged by file only")
+// ErrOffline is app/mail's.
+var ErrOffline = appmail.ErrOffline
 
 // Chain gives the current slot and the wall-clock time of a slot. The slot
 // is the chain tip's when a tip is available and the clock's otherwise
@@ -151,61 +154,14 @@ func (c Chain) SlotTime(ctx context.Context, slot uint64) (time.Time, error) {
 // a network.
 type Transport = ports.Transport
 
-// ErrTransportKind: a transport of unknown kind was offered where the kind
-// must be stated.
-var ErrTransportKind = errors.New("the transport's kind is not stated: it is neither the file nor a network transport")
-
-// Handled is what one incoming envelope did. A refusal is a normal outcome,
-// not an error: it is recorded and nothing goes back to the sender
-// (SPO-Xparty-INV-006). An error is a failure of the machinery.
-type Handled struct {
-	Type      party.Type
-	Sender    party.Fingerprint // set when HasSender: the party the signature verified for
-	HasSender bool
-	Refused   bool
-	Reason    string // the audit reason of a refusal, or why an effect was none
-	Effect    string // what happened when not refused: "filled", "acknowledged", "refusal-recorded", "hello", ...
-	// Complete: the collection this response filled is now complete
-	// (SPO-Xparty-OUT-005).
-	Complete bool
-	// Pool and Payer name the pool collection of a complete one, for the command
-	// that sends it.
-	Pool, Payer string
-	// Collection names a complete collection that is not a pool's.
-	Collection string
-	// Request is the stored request a signer now holds, or answered again.
-	Request party.MessageID
-	// Later: the refusal is about this device (a full replay log, too many open
-	// requests of the sender, a clock that is behind), not about the envelope. A transport with
-	// an acknowledgement does not give one, so the sender's device keeps the
-	// envelope and tries again (SPO-Xmail-INV-004).
-	Later bool
-	// Repeat: the envelope was accepted before and came again, as it does when the
-	// connection ended before its sender had the acknowledgement. It had no effect
-	// and needs none.
-	Repeat bool
-	// Message is the id of the envelope, once its signature verified; the inbox
-	// lists it by this. Only Desk.Handle sets it.
-	Message party.MessageID
-	// Keeper is the party that held the envelope and handed it over, zero when it
-	// came directly. Sender is always who signed it.
-	Keeper party.Fingerprint
-	// About is the party an envelope to hold is for.
-	About party.Fingerprint
-	// Text is the text of a note, the peer's own words: untrusted.
-	Text string
-}
+// ErrTransportKind is app/mail's.
+var ErrTransportKind = appmail.ErrTransportKind
 
 // notNow reports a refusal that may be otherwise later: no room here, or a clock
 // here that is behind the sender's.
 func notNow(err error) bool {
 	return errors.Is(err, party.ErrFromFuture) || errors.Is(err, ports.ErrReplayFull) || errors.Is(err, ErrQuota) || errors.Is(err, ErrRotationQueueFull)
 }
-
-// Outward is the one response a sender gets for a refusal: nothing
-// (SPO-Xparty-INV-006). It exists so a transport loop has a single place to
-// ask, and tests can assert it.
-func (h Handled) Outward() []byte { return nil }
 
 func hexFP(f party.Fingerprint) string { return hex.EncodeToString(f[:]) }
 
@@ -228,6 +184,15 @@ func msgOfHex(s string) (m party.MessageID, err error) {
 	}
 	copy(m[:], b)
 	return m, nil
+}
+
+func hexCollOf(s string) (c party.CollectionID, err error) {
+	b, err := hex.DecodeString(s)
+	if err != nil || len(b) != len(c) {
+		return c, fmt.Errorf("collection id %q", s)
+	}
+	copy(c[:], b)
+	return c, nil
 }
 
 func hexColl(c party.CollectionID) string { return hex.EncodeToString(c[:]) }

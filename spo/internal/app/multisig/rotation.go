@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/app/parties"
+	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/peerproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -29,11 +30,6 @@ var (
 	ErrNoRotation = errors.New("no rotation announcement is pending for that party")
 	// ErrRotationQueueFull: MaxPendingRotations are waiting already.
 	ErrRotationQueueFull = errors.New("too many rotation announcements are waiting for a decision")
-	// ErrIdentityChanged: this machine's identity is not the one that sealed an
-	// item being queued (an answer to a request, a refusal, an invitation): the
-	// identity changed between loading its keys and queueing, so nothing was
-	// queued and nothing was sent.
-	ErrIdentityChanged = errors.New("this machine's party identity changed while the answer was being prepared; nothing was sent")
 	// ErrRotationIdentityChanged: the workspace's identity is not the one the
 	// rotation started from.
 	ErrRotationIdentityChanged = errors.New("this workspace's identity changed while the rotation was being made: nothing was changed")
@@ -361,7 +357,7 @@ func (n Node) AcceptRotation(ctx context.Context, name string, a party.RotationA
 		if res.EndedHolds, err = grantsWith(w, ps, old.Fingerprint); err != nil { // ps: from before the change
 			return err
 		}
-		if res.DroppedEnvelopes, err = dropTo(w, old.Fingerprint); err != nil {
+		if res.DroppedEnvelopes, err = n.dropTo(w, old.Fingerprint); err != nil {
 			return err
 		}
 		ev := eventOf(now, "party-rotated", "", 0, [32]byte{})
@@ -527,7 +523,7 @@ func (n Node) RotateWith(ctx context.Context, req ports.RotateRequest, deliver f
 	now := n.Clock.Now()
 	var peers []party.Party
 	if err := n.Store.View(ctx, func(r ports.NamedReader) error {
-		if err := undeliveredRotations(r, now); err != nil {
+		if err := n.undeliveredRotations(r, now); err != nil {
 			return err
 		}
 		_, ps, err := n.loadParties(r)
@@ -563,7 +559,7 @@ func (n Node) RotateWith(ctx context.Context, req ports.RotateRequest, deliver f
 		if d.Identity.Fingerprint() != g.Old {
 			return ErrRotationIdentityChanged
 		}
-		if err := undeliveredRotations(w, now); err != nil {
+		if err := n.undeliveredRotations(w, now); err != nil {
 			return err
 		}
 		for _, h := range hooks {
@@ -598,26 +594,15 @@ func (n Node) RotateWith(ctx context.Context, req ports.RotateRequest, deliver f
 		if done.VoidedSlots, err = voidAllSlotRequests(w, now); err != nil {
 			return err
 		}
-		old, err := readOutbox(w)
-		if err != nil {
+		// What is done stays listed; nothing of it is sent.
+		if err := n.settle(w, func(b *mail.Outbox) { done.Dropped = b.ReplaceIdentity() }); err != nil {
 			return err
 		}
-		kept := []OutItem{} // what is done stays listed; nothing of it is sent
-		for _, it := range old {
-			switch {
-			case !it.Delivered && !it.Expired:
-				done.Dropped++
-			case it.Type != string(party.TypeRotation):
-				kept = append(kept, it)
-			}
-		}
 		var items []OutItem
+		ids := map[string]bool{}
 		for _, a := range g.Announcements {
-			it := OutItem{ID: hexMsg(a.ID), To: hexFP(a.To), Type: string(party.TypeRotation), From: hexFP(g.Old), Expires: a.Expires.Unix(), Envelope: a.Envelope}
-			if acked[a.ID] {
-				it.Sent, it.Delivered, it.AckedAt = true, true, now.Unix()
-			}
-			items = append(items, it)
+			items = append(items, OutItem{ID: hexMsg(a.ID), To: hexFP(a.To), Type: string(party.TypeRotation), Expires: a.Expires.Unix(), Envelope: a.Envelope})
+			ids[hexMsg(a.ID)] = acked[a.ID]
 			for _, p := range peers {
 				if p.Fingerprint == a.To {
 					if acked[a.ID] {
@@ -628,10 +613,7 @@ func (n Node) RotateWith(ctx context.Context, req ports.RotateRequest, deliver f
 				}
 			}
 		}
-		if err := writeJSON(w, outboxRef, kept); err != nil {
-			return err
-		}
-		if err := n.enqueueRotation(w, now, g.Old, items...); err != nil {
+		if err := n.enqueueRotation(w, now, g.Old, func(id string) bool { return ids[id] }, items...); err != nil {
 			return err
 		}
 		ev := eventOf(now, "identity-rotated", "", 0, [32]byte{})
@@ -657,22 +639,17 @@ func (n Node) RotateWith(ctx context.Context, req ports.RotateRequest, deliver f
 // undeliveredRotations refuses, with ErrRotationUndelivered, while an
 // announcement of an earlier rotation is still waiting in the outbox and has
 // not expired.
-func undeliveredRotations(r ports.NamedReader, now time.Time) error {
-	items, err := readOutbox(r)
+func (n Node) undeliveredRotations(r ports.NamedReader, now time.Time) error {
+	b, err := n.Outbox().Read(r)
 	if err != nil {
 		return err
 	}
-	n := 0
-	for _, it := range items {
-		if it.Type == string(party.TypeRotation) && !it.Delivered && it.Expires >= now.Unix() {
-			n++
-		}
-	}
-	if n == 0 {
+	waiting := b.Undelivered(now)
+	if waiting == 0 {
 		return nil
 	}
 	return fmt.Errorf("%w: %d announcement(s) wait in the outbox. Deliver them first, by file: spo outbox export DIR. (The peer link cannot carry them after the rotation: a peer that has not accepted it still knows the replaced identity. spo party rotate --link sends them over the link before the identity changes.) Rotating again now would replace the identity they were sealed by, and every peer that has not received them could never accept either rotation. The announcements are valid for %d days from the rotation; after that they cannot be made again (the old private key is gone) and the peers that missed them must enroll this identity from scratch",
-		ErrRotationUndelivered, n, int(RotationAnnouncementLifetime/(24*time.Hour)))
+		ErrRotationUndelivered, waiting, int(RotationAnnouncementLifetime/(24*time.Hour)))
 }
 
 // RotationAnnouncementLifetime is how long an announcement can be delivered:
