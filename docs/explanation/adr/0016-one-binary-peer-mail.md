@@ -1,0 +1,151 @@
+# ADR 0016: One binary, peer-to-peer mail, no relay service
+
+Status: accepted by the owner's direction, 2026-12-22. It supersedes [ADR 0013](./0013-tailnet-relay-and-mailbox.md), [ADR 0014](./0014-wallet-key-identity-for-the-relay.md) and [ADR 0015](./0015-stateless-relay.md), and amends [ADR 0006](./0006-chain-access-providers.md) (Blockfrost) and [ADR 0012](./0012-server-backup-and-deployment.md) (decisions 1, 8, 11 and 13). Nothing in this record is built yet; each work package names the issue that tracks it.
+
+## Context
+
+The owner's direction, in short:
+
+* Stake pool operators need a secure and very easy way to connect and work together on the usual pool tasks.
+* The product is **one binary**. It is client and server at once. An operator starts it on their own computer and works alone, and at will opens a session with peers over tailcat, with a mail-like inbox and outbox.
+* **No point of centralisation.** The separate relay service goes away. Mail for a peer who is offline waits in the sender's outbox with a time to live, and is delivered when the peer is reachable. A peer may also run the same binary in service mode so that it is reachable all the time.
+* A private relay may be used for the connection.
+* The binary is **stateless**: state comes from an adapter.
+* Blockfrost is sunset. Use Demeter where a hosted provider is needed.
+* Hexagonal architecture, with the bounded contexts and aggregates modelled on purpose.
+* Prefer the standard library. Use a module only for what is hard or risky to write.
+
+What exists today (commit 1278acc):
+
+* `spo`, the operator's binary, with a sealed local store, a command tree and a TUI generated from it.
+* `spo-relay`, a second binary: a store-and-forward mailbox that every device dials. About 22 000 lines of production code and 31 000 lines of tests exist only for it, plus a wallet-key identity scheme (ADR 0014) whose only purpose is admission and routing at the relay, plus an object-store back end and Kubernetes manifests (ADR 0015).
+* A direct tailcat path (`party serve`, `party connect`) where a coordinator listens and a signer dials. Both must be online together. Addresses flow one way, from coordinator to signer.
+* An outbox in the workspace store. Every item already has an expiry (`OutItem.Expires`): 7 days at most for a signing request, 30 days for anything.
+* Chain providers: a local node, Koios, and Blockfrost as the second, independent provider that the cross-check rule of ADR 0006 needs.
+
+## Decision
+
+### 1. One operator binary
+
+`spo` is the only program an operator runs. `cmd/spo-relay` is deleted, with every package that only it links, its Kubernetes manifests, its documents and its specification extensions.
+
+`spo-node-keys` stays a separate program. It is not something an operator runs to collaborate: it runs on the block-producer host, and it is the only code allowed to write a plain KES or VRF key (ADR 0011). Folding it into `spo` would put a plaintext key writer into the binary whose build graph proves it has none. This is a correction to "single binary", recorded here so the owner can overrule it.
+
+### 2. Bounded contexts
+
+The contexts below are the map for all later work. A context owns its aggregates and its language. Contexts talk through ports, never through each other's packages.
+
+| Context | Aggregates (root first) | Owns |
+| --- | --- | --- |
+| **Custody** | Workspace (unlock slots, policy), Key | Who may use which key, and how the store unlocks. No network. |
+| **Pool operations** | Pool, StakeAccount, Wallet, GovernanceAction, TransactionPlan | What an operator wants to do on chain. Builds a plan before any effect. |
+| **Chain access** | none (anti-corruption layer) | Reading and submitting through providers. Three-valued readings and the cross-check rule. |
+| **Collaboration** | PartyRegistry (Party, Scope), SigningSession (Request, Response), Rotation | Who the peers are, what each may ask, and the state of each request. |
+| **Mail** | Outbox (OutItem), Inbox (ReplayLog), PeerRoute | Getting a sealed envelope to a peer: queue, time to live, retry, acknowledgement, and the replay log. Knows nothing about what an envelope means. |
+| **Peer link** | PeerSession (one live connection) | The tailcat engine: one node identity, admission, limits, the stream. Knows nothing about envelopes beyond their size. |
+
+Two of these are new as named contexts. Today **Mail** is spread over `app/multisig` (the outbox) and the relay client, and **Peer link** is two separate objects (`tailcat.Server`, `tailcat.Client`) plus the relay's stream stack. Collaboration depends on Mail through `ports.EnvelopeSender`, `EnvelopeReceiver` and `EnvelopeAcker`, which stay as they are. Mail depends on Peer link through a new narrow port (decision 4).
+
+### 3. Mail without a relay
+
+**Delivery is direct, peer to peer.** A sealed envelope (ADR 0005, unchanged) travels straight from the sender's device to the recipient's device over a tailcat tunnel. Nothing in between can read it, and nothing in between stores it.
+
+**The sender's outbox is the queue.** An envelope stays in the outbox until the recipient acknowledges it or it expires. Expiry is the one already in the item. An expired item is dropped and the operator is told. The limits of ADR 0005 stay: 7 days for a signing request and never past the transaction's own time to live, 30 days for anything else.
+
+**Acknowledged delivery.** Today a network send is marked delivered after one successful write, except signing requests. With no relay to hold mail, every envelope type stays in the outbox until the recipient's device answers with a signed-for acknowledgement of that envelope's hash. A repeat is harmless: the replay log already refuses it or re-answers it.
+
+**When does mail move?** Whenever the two peers are connected. Three ways to be connected, all the same code:
+
+* **A session.** `spo session` (and the TUI) brings the peer link up, connects to every enrolled peer that is reachable, flushes the outbox, receives, and stays up until the operator ends it.
+* **Service mode.** `spo serve` is the same loop without a terminal, meant for a machine that stays on. It makes this device reachable whenever peers come online. It needs an unlocked workspace, so it starts with an operator present (passphrase, security key, or Vault/KMS inside a composite slot); there is no unattended unlock (ADR 0012 decision 12 stands).
+* **Any command that needs peers** may bring the link up for its own duration.
+
+**Honest limit.** If two peers are never online at the same moment inside the time to live, the message does not arrive. That is the price of having no third party. It is acceptable because a signing request already expires in days, and because one peer of a group running `spo serve` removes the problem for mail to and from that peer.
+
+**A better shape than a relay, deferred: a holder peer.** A group may want mail to move between two peers who never overlap. The answer that keeps "no centralisation" and "one binary" is that any peer in service mode may *hold* sealed envelopes addressed to another member of its own party registry, and hand them over when that member connects. It is the same binary, it is chosen by the group, it is one of them, and it can read nothing it holds. This is not built in the first stage. It is tracked as its own issue and needs its own short design (quotas, who may hold for whom, and what the holder learns).
+
+**The cold-key rule stands.** A pool cold key never signs over a network transport (ADR 0005). A carried file stays the only path. "Work entirely remotely" therefore excludes cold-key signing by design. This is a correction to the instructions, and it is deliberate.
+
+### 4. Peer link: one engine, symmetric peers
+
+* **One tailcat engine for each running `spo`.** Two engines with one node key make the device unreachable, so the listener and all dialers share one engine. This is the main new piece of engineering.
+* **Symmetric.** Every party may listen and dial. The coordinator and signer roles stay roles of the Collaboration context; they stop deciding who opens the connection. For each pair, both sides try; the link keeps one connection for each peer (the newest wins, as today).
+* **Addresses flow both ways.** Enrolment exchanges, for each party, its signed identity document and its sealed tailcat address. The one-way invite is replaced by a mutual one. An address stays a secret that grants connectability only (concern T4); authorisation never rests on it.
+* **Admission, three layers, as ADR 0005 has them.** The tunnel admits only node keys of active enrolled parties and refuses to start with none (concern T2). The first frame is a fresh signed Hello bound to the node key (concern T3). Every envelope is then checked end to end by the recipient.
+* **A private relay for the connection.** This means the tunnel's packet relay (DERP), which carries only WireGuard ciphertext when two devices cannot reach each other directly. `[tailcat] derp_map_url` already lets a group point at its own. It is documented as a first-class option. It is not a mailbox and holds nothing.
+* **The port.** Mail sees the link as: connect to a party, report which parties are connected, send bytes to a connected party, receive bytes with the authenticated party they came from. No tailcat type crosses the port.
+* **Limits** stay those of the direct path (frame 1 MiB, connection and rate bounds), checked before allocation (concern T7).
+
+The relay's stream stack (`adapters/tailcat/stream`) was written later and more carefully than `tailcat.Server` and `tailcat.Client`. The work package decides which to build on and deletes the other.
+
+### 5. Identity
+
+One identity scheme remains: the party identity of ADR 0005 (an Ed25519 signing key and an X25519 encryption key, one for each device, enrolled by comparing fingerprints out of band).
+
+The wallet-key identity and device binding of ADR 0014 are removed. They existed so that a relay could admit, address and bill a device it could not otherwise know. With no relay there is nobody to prove a wallet key to. Removing them also removes the device-revocation table and its exhaustion problem.
+
+### 6. Stateless binary, state behind adapters
+
+"Stateless" is taken to mean: the binary holds no state of its own, and every piece of state is reached through a port whose adapter is chosen by configuration.
+
+* **Today** every piece of operator state is already behind `ports.Store` and `ports.Vault`, except `spo.toml` (non-secret settings) and a few lock files. There is one production adapter: a sealed SQLite file in the workspace directory.
+* **Decision.** The store adapter is selected by a location, not assumed. A second adapter keeps the sealed workspace in an S3-compatible object store, so an operator can start `spo` on any computer and fetch their state. It reuses the strict S3 client and the single-writer lease written for the stateless relay, which are kept for this purpose.
+* **Correction.** A remote store read and written from several devices at once is the multi-device problem of ADR 0012 stage 5, which is blocked on a formal model. The first remote adapter is therefore **single writer**: one device holds the lease, others open read-only or wait. That limit is stated in the command output, not hidden.
+* **Not centralisation.** The bucket belongs to the operator. It holds only sealed bytes. It is the operator's own disk in another place, not a shared service between operators.
+
+### 7. Chain access: Demeter replaces Blockfrost
+
+* The Blockfrost adapter, its configuration section, its commands and its tests are removed.
+* The second, independent provider becomes **Demeter**, reached through its hosted **Ogmios** (JSON-RPC over HTTPS). That choice needs only `net/http` and `encoding/json`; UTxO RPC would need a gRPC stack. The adapter is named for the protocol (`adapters/ogmios`) and Demeter is a preset of endpoint and authentication, so a self-hosted Ogmios works the same way.
+* Koios stays the light-mode provider. The cross-check rule of ADR 0006 is unchanged: a reading that is harmful if false needs two independent providers that agree, or the operator's explicit `--single-source`.
+* **Not confirmed.** This environment cannot reach Demeter. The adapter is written against the published Ogmios v6 interface and tested against recorded shapes. Running it against the live service is an open issue, and the adapter says so until then.
+
+### 8. Dependencies
+
+Rule: the standard library first. A module is justified only where writing the code ourselves would be a security risk or a large body of work: the tunnel, authenticated encryption formats, CBOR, the Cardano ledger and protocols, locked memory, the embedded database, and the terminal UI. Everything else is replaced or removed. The audit and its results are tracked in their own issue and written up in `docs/development/dependency-review.md`.
+
+## What is removed
+
+* `cmd/spo-relay`; `app/relay`, `app/relayhost`; adapters `bindingstore`, `mailboxstore`, `objmailbox`, `objregistry`, `relayconfig`, `relaydir`, `relaystore`, `webidentity`, `mailbox`, `relaylock`.
+* The wallet-key identity: `domain/relaybind`, `relaywallet`, `relaypeer`, `relayregistry`, `relayconf`; `app/relaybinding`, `relayself`, `relayroutes`, `relayloop`; `ports/relayport`; the `party relay` commands; the TUI relay session.
+* `deploy/kubernetes/relay`, the relay how-to and reference pages, the specification extensions `Xmailbox`, `Xrelaybind`, and the relay parts of `Xobjstore`.
+* `adapters/blockfrost` and everything that names it.
+
+## What is kept from the relay work
+
+* `adapters/objstore/s3client` (strict S3 client, standard library only), `adapters/objlease` (single-writer lease) and `test/s3stand`: for the remote store adapter and for backups.
+* The stream stack and `test/fakenet`, if the peer-link work package builds on them.
+* The parts of `domain/mailbox` that the acknowledged peer protocol reuses (framing, hash, bounds).
+
+## Work packages
+
+| # | Package | Depends on |
+| --- | --- | --- |
+| 1 | Remove the relay service and the wallet-key identity; keep the build and tests green | none |
+| 2 | Replace Blockfrost with the Ogmios adapter and a Demeter preset | none |
+| 3 | Dependency and security review; standard-library replacements; upgrades | none |
+| 4 | Peer link: one engine, symmetric listen and dial, mutual address exchange | 1 |
+| 5 | Mail: acknowledged delivery, outbox time to live surfaced to the operator, `spo session`, `spo serve`, inbox and outbox commands and TUI screens | 4 |
+| 6 | Store location and the single-writer object-store adapter | 1 |
+| 7 | User journeys: documented end to end and each one run as a test with two or more in-process peers | 5 |
+| 8 | Holder peer (design first) | 5 |
+| 9 | Independent security review of packages 4 to 6 | 4, 5, 6 |
+
+## User journeys this must serve
+
+1. **Start alone.** Install one binary, `spo init`, unlock, do pool work with no peer and no service.
+2. **Meet a peer.** Each side exports an identity card; they compare fingerprints out of band; each enrols the other. One exchange carries identity and address in both directions.
+3. **Open a session.** `spo session` or the TUI: see who is online, see the inbox and the outbox with each item's remaining time.
+4. **Ask and answer.** Queue a signing request; the peer reviews and approves or refuses; the answer comes back; the transaction is completed and submitted.
+5. **Peer offline.** The request waits in the outbox with a visible time to live, leaves when the peer comes online, and the operator is told if it expires.
+6. **Always reachable.** Run `spo serve` on a machine that stays on.
+7. **Any computer.** Point `spo` at the operator's own object store and work from there, one writer at a time.
+8. **Cold key.** Carry a file, as today.
+9. **Lose a device.** Revoke the party in each registry; rotate the identity.
+
+## What is not confirmed
+
+* That one tailcat engine can serve a listener and several dialers at once. The upstream library makes no stability promise (concern T1).
+* Everything about Demeter's live service.
+* Every hardware wallet and security key path. These stay behind the existing stand-ins (`test/hardware/fakehw`, `fakefido`, `test/fakesk`) until a real device is available.
+* What "function like Rex or Herdr" asks for in detail. It is read here as: one binary, started locally, with an optional long-running service mode and a terminal UI that attaches to the same command tree. The owner should correct this if it means more.
