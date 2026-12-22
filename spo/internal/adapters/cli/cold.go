@@ -18,26 +18,6 @@ import (
 // as for the unlock). The store asks for it at the moment a cold record is
 // written, opened (signing) or carried across a rotation, never otherwise.
 
-// ColdOpen is what a command can present of the cold sub-key factor.
-type ColdOpen struct {
-	// Passphrase asks for the sub-key passphrase (standard). create is true when a
-	// sub-key is being made: it is asked twice, and not accepted when it opens a
-	// passphrase slot.
-	Passphrase func(ctx context.Context, create bool) (*secret.Buffer, error)
-	// Factors presents the authenticator (hardware, strict): the daily one, with
-	// the PIN of this command.
-	Factors *FactorOpen
-	// LeaveUnreachable names the cold-role records (kind/label) a recovery may leave
-	// under their old cold factor (--leave-unreachable).
-	LeaveUnreachable []string
-}
-
-// ColdFactors is the optional interface of a SealedStore that takes the cold
-// sub-key factor: the store asks it at the moment a cold-role record needs it.
-type ColdFactors interface {
-	SetColdSource(c ColdOpen)
-}
-
 // coldOpen is what this command presents of the cold sub-key factor.
 func (a *app) coldOpen() ColdOpen {
 	c := ColdOpen{Passphrase: a.coldPassphrase}
@@ -132,46 +112,6 @@ func (a *app) destroyCold() {
 		a.newColdPass.Destroy()
 		a.newColdPass = nil
 	}
-}
-
-// RecoveryDiscarder is the optional interface of a SealedStore that can drop a
-// recovery presentation that was not used.
-type RecoveryDiscarder interface{ DiscardRecovery() }
-
-// discardRecovery drops the recovery presentation of st, if it can.
-func discardRecovery(st SealedStore) {
-	if d, ok := st.(RecoveryDiscarder); ok {
-		d.DiscardRecovery()
-	}
-}
-
-// ColdRecoverer is the optional interface of a SealedStore whose recovery rekey
-// (`store recover`) also re-establishes the cold-role records under a new cold
-// factor.
-type ColdRecoverer interface {
-	ChangePassphraseRekeyCold(ctx context.Context, newPassphrase *secret.Buffer, cold ColdOpen) (*secret.Buffer, error)
-}
-
-// ColdWrapCounter is the optional interface of a SealedStore that counts its
-// cold-role records and those with no recovery wrap (readable with the workspace
-// key: the wrap is authenticated by the outer layer).
-type ColdWrapCounter interface {
-	ColdWithoutWrap(ctx context.Context) (cold, without int, err error)
-}
-
-// ColdProblemLister is the optional interface of a SealedStore that names the
-// cold-role records the workspace key alone shows to be out of step with the
-// workspace (header kind against policy, credential of no current daily slot, a
-// record a rotation or recovery left under its old cold factor). Each line is
-// "kind/label: why".
-type ColdProblemLister interface {
-	ColdProblems(ctx context.Context) ([]string, error)
-}
-
-// ColdVerifier is the optional interface of a SealedStore that can open its
-// cold-role payloads with the factor, read-only.
-type ColdVerifier interface {
-	VerifyColdPayloads(ctx context.Context) (int, error)
 }
 
 // coldNoWrapLine is what `store slots` prints for cold records with no recovery

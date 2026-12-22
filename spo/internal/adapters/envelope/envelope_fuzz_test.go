@@ -47,7 +47,7 @@ func FuzzDecodeBody(f *testing.F) {
 		party.HoldHandover{From: party.Fingerprint{1}, Envelope: []byte{1}},
 		party.HoldReceipt{Message: party.MessageID{1}},
 		party.RotationAnnouncement{Statement: []byte{1}},
-		party.RotationAnnouncement{Statement: []byte{1}, Address: "tcAbC"},
+		party.RotationAnnouncement{Statement: []byte{1}, Address: "tcAbC", AddressSig: [64]byte{1}},
 	} {
 		raw, err := encodeBody(b)
 		if err != nil {

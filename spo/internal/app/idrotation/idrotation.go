@@ -63,6 +63,8 @@ type Announced struct {
 	Statement  []byte `json:"statement"`
 	ReceivedAt int64  `json:"receivedAt"`
 	Via        string `json:"via"`
+	// Disputed: one that it took the place of named another new identity.
+	Disputed bool `json:"disputed,omitempty"`
 }
 
 // Signings is the signing coordination as a rotation reaches it, inside the
@@ -100,7 +102,10 @@ func (n Service) Authorise(now time.Time, sender party.Party, m party.RotationAn
 	if !party.NodeKeeps(sender.Identity.Node, r.New.Identity.Node) {
 		return party.ErrRotationNodeKey
 	}
-	return r.Verify(sender.Identity.Ed25519, now)
+	if err := r.Verify(sender.Identity.Ed25519, now); err != nil {
+		return err
+	}
+	return r.VerifyAddress(m)
 }
 
 // Take is the one effect of a Rotation message: the statement is stored
@@ -130,15 +135,22 @@ func (n Service) Take(w ports.NamedWriter, o ports.OpenedEnvelope, m party.Rotat
 			}
 		}
 	}
-	all = slices.DeleteFunc(all, func(p Announced) bool { return p.From == from || !live[p.From] })
-	if len(all) >= party.MaxPendingRotations {
-		return h, appmail.Refused(ErrRotationQueueFull)
-	}
 	r, err := n.Kit.ParseRotation(m.Statement)
 	if err != nil {
 		return h, appmail.Refused(err)
 	}
-	all = append(all, Announced{ID: appmail.HexID(o.ID()), From: from, Statement: m.Statement, ReceivedAt: now.Unix(), Via: via.String()})
+	disputed := false
+	for _, p := range all {
+		if p.From == from && live[from] {
+			was, err := n.Kit.ParseRotation(p.Statement)
+			disputed = disputed || p.Disputed || err != nil || was.New.Identity.Fingerprint() != r.New.Identity.Fingerprint()
+		}
+	}
+	all = slices.DeleteFunc(all, func(p Announced) bool { return p.From == from || !live[p.From] })
+	if len(all) >= party.MaxPendingRotations {
+		return h, appmail.Refused(ErrRotationQueueFull)
+	}
+	all = append(all, Announced{ID: appmail.HexID(o.ID()), From: from, Statement: m.Statement, ReceivedAt: now.Unix(), Via: via.String(), Disputed: disputed})
 	if err := n.Accept(w, o, now, "a new identity: nothing changes until you confirm it"); err != nil {
 		return h, err
 	}
@@ -172,6 +184,9 @@ type PendingRotation struct {
 	Scope party.Scope
 	// NewNode: the new identity replaces the node key that the old one has.
 	NewNode bool
+	// Disputed: it took the place of an announcement of another new identity, so two
+	// hands may have the old key (SPO-Xparty-SEC-861).
+	Disputed bool
 }
 
 func (n Service) pendingOf(all []Announced, ps []party.Party, now time.Time) []PendingRotation {
@@ -190,7 +205,7 @@ func (n Service) pendingOf(all []Announced, ps []party.Party, now time.Time) []P
 			continue
 		}
 		out = append(out, PendingRotation{Name: ps[i].Name, Old: fp, New: r.New.Identity, Created: r.Created, Expires: r.Expires,
-			ReceivedAt: time.Unix(p.ReceivedAt, 0).UTC(), Via: p.Via, Roles: ps[i].Roles, Scope: ps[i].Scope,
+			ReceivedAt: time.Unix(p.ReceivedAt, 0).UTC(), Via: p.Via, Disputed: p.Disputed, Roles: ps[i].Roles, Scope: ps[i].Scope,
 			NewNode: ps[i].Identity.Node != nil && !party.SameNode(ps[i].Identity.Node, r.New.Identity.Node)})
 	}
 	slices.SortFunc(out, func(a, b PendingRotation) int { return strings.Compare(a.Name, b.Name) })

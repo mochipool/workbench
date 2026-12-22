@@ -97,7 +97,7 @@ func TestAConnectionWithoutAnAddressIsRefusedAtTheServer(t *testing.T) {
 	a, b := net.Pipe()
 	defer b.Close()
 	ln.conns <- nilAddrConn{Conn: a, local: addr, remote: addr}
-	go WriteFrame(b, []byte("still serving"))
+	go sayHello(b, []byte("still serving"))
 	if got := recvOne(t, s); string(got) != "still serving" {
 		t.Fatalf("got %q", got)
 	}

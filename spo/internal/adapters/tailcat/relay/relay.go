@@ -32,12 +32,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"go4.org/mem"
-	"tailscale.com/derp"
-	"tailscale.com/derp/derphttp"
 	"tailscale.com/derp/derpserver"
-	"tailscale.com/net/netmon"
-	"tailscale.com/net/netns"
 	"tailscale.com/net/stunserver"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
@@ -241,9 +236,13 @@ func Serve(ctx context.Context, c Config) error {
 	mux.HandleFunc("/derp", func(w http.ResponseWriter, r *http.Request) { derpserver.Handler(current.Load()).ServeHTTP(w, r) })
 	mux.HandleFunc("/derp/probe", derpserver.ProbeHandler)
 	mux.HandleFunc("/derp/latency-check", derpserver.ProbeHandler)
+	ask := newAsk(g)
+	defer ask.stop()
 	srv := &http.Server{Handler: mux, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, MaxHeaderBytes: 16 << 10,
-		ErrorLog: log.New(io.Discard, "", 0), TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){}, // no HTTP/2: it cannot be upgraded
-		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}}
+		ErrorLog: log.New(io.Discard, "", 0),
+		// no HTTP/2 for the rest: a DERP connection is an upgrade, which HTTP/2 has not
+		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){askProto: func(_ *http.Server, c *tls.Conn, _ http.Handler) { ask.serve(c) }},
+		TLSConfig:    &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, NextProtos: []string{askProto, "http/1.1"}}}
 	defer srv.Close()
 	fail := make(chan error, 2)
 	go func() { fail <- srv.ServeTLS(l, "", "") }()
@@ -421,41 +420,4 @@ func (c *conn) Close() error {
 	}
 	c.l.mu.Unlock()
 	return c.Conn.Close()
-}
-
-// Check connects to the relay with a private tunnel key and waits until it is
-// served. relay.ErrNotAdmitted: it answered, and is not.
-//
-// spec: SPO-Xrelay-IF-004
-func Check(ctx context.Context, a relay.Address, private func(use func([]byte) error) error) error {
-	if err := tunnelenv.Prepare(); err != nil {
-		return err
-	}
-	netns.SetEnabled(false) // as stream.probeRegion
-	return private(func(raw []byte) error {
-		if len(raw) != 32 {
-			return errors.New("that is not a tunnel key")
-		}
-		k := key.NodePrivateFromRaw32(mem.B(raw))
-		n := &tailcfg.DERPNode{Name: a.Host, RegionID: 1, HostName: a.Host, CertName: fmt.Sprintf("sha256-raw:%x", a.Cert), DERPPort: a.Port, STUNPort: a.STUN}
-		reg := &tailcfg.DERPRegion{RegionID: 1, Nodes: []*tailcfg.DERPNode{n}}
-		c := derphttp.NewRegionClient(k, func(string, ...any) {}, netmon.NewStatic(), func() *tailcfg.DERPRegion { return reg })
-		defer c.Close()
-		defer context.AfterFunc(ctx, func() { c.Close() })()
-		if err := c.Connect(ctx); err != nil {
-			return fmt.Errorf("the relay at %s port %d cannot be reached, or is not the one its address names: %w", a.Host, a.Port, err)
-		}
-		for {
-			m, err := c.Recv()
-			if err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				return relay.ErrNotAdmitted
-			}
-			if _, ok := m.(derp.ServerInfoMessage); ok {
-				return nil
-			}
-		}
-	})
 }

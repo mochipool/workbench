@@ -36,16 +36,19 @@ func TestOnlyTestsUseCheapKeyDerivation(t *testing.T) {
 			}
 			return nil
 		}
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		if reachesWithoutGo(path) {
+			t.Errorf("%s is not Go: assembly and objects can write to any variable of another package", rel)
+		}
 		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
-		rel, _ := filepath.Rel(root, path)
-		rel = filepath.ToSlash(rel)
 		src, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		if strings.Contains(string(src), "\n//go:linkname ") {
+		if usesLinkname(string(src)) {
 			if rel == own || rel == ownFloor {
 				saw[rel] = true
 			} else {
@@ -75,6 +78,39 @@ func TestOnlyTestsUseCheapKeyDerivation(t *testing.T) {
 	}
 }
 
+// usesLinkname says that a line of a Go file is a go:linkname directive; the compiler
+// takes one on the first line too, before the package clause.
+func usesLinkname(src string) bool {
+	return strings.Contains("\n"+src, "\n//go:linkname ")
+}
+
+// reachesWithoutGo says that the go tool links a file of this name that is not Go.
+func reachesWithoutGo(path string) bool {
+	return slices.Contains([]string{".s", ".S", ".sx", ".syso", ".c", ".cc", ".cpp", ".cxx", ".m", ".f", ".F", ".for", ".f90", ".swig", ".swigcxx"}, filepath.Ext(path))
+}
+
+// Both doors that the first form of the scan left open, each of which lowered the
+// floor of a built program (review round six, X7).
+//
+// spec: SPO-Xunlock-INV-980
+func TestReviewTheScanForOtherDoorsToTheFloor(t *testing.T) {
+	const directive = "//go:linkname f example.org/seal.kdfFloor\n"
+	for src, want := range map[string]bool{
+		directive + "package evil\n":                     true,
+		"package evil\n\n" + directive + "var f int\n":   true,
+		"package good\n\n// it uses //go:linkname f g\n": false,
+	} {
+		if got := usesLinkname(src); got != want {
+			t.Errorf("%q: %v", src, got)
+		}
+	}
+	for path, want := range map[string]bool{"a/evil_amd64.s": true, "a/evil.syso": true, "a/good.go": false, "a/good.sql": false} {
+		if got := reachesWithoutGo(path); got != want {
+			t.Errorf("%s: %v", path, got)
+		}
+	}
+}
+
 // The same from the other side, by the go tool: with no tags, with the tags of the
 // release and with the plain layout, no program links a package that weakens the key
 // derivation, nor any other package of the test tree that could.
@@ -94,7 +130,11 @@ func TestNoProgramLinksTheCheapKeyDerivation(t *testing.T) {
 			t.Fatalf("tags %.20q: the list does not reach the seal package, so it proves nothing", tags)
 		}
 		for _, d := range deps {
-			if strings.HasPrefix(d, module+"/test/cheapkdf") {
+			// a package in testdata can be imported, and the scan above does not read it
+			if tags == "plainlayout" && d == module+"/test/plainstore" {
+				continue // the store of that test-only build
+			}
+			if strings.HasPrefix(d, module+"/test/") || strings.HasPrefix(d, module+"/") && strings.Contains(d+"/", "/testdata/") {
 				t.Errorf("tags %.20q: a program links %s", tags, d)
 			}
 		}

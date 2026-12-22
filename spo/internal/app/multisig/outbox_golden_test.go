@@ -32,6 +32,8 @@ import (
 // testdata/outbox-steps.json is what each operation made of it: the hash of the
 // record it wrote, the items that differ, the events and the result. Both were made by
 // the earlier code (-update-outbox writes them again) and hold for every later one.
+// The steps were written again once, for SPO-Xmail-INV-860: "leaving" was added to what
+// a delivery, a flush and a holder's copy record, and nothing else changed.
 //
 // spec: SPO-Xmail-OUT-001, SPO-Xmail-INV-002, SPO-Xmail-IF-063
 var updateOutbox = flag.Bool("update-outbox", false, "write testdata/outbox*.json from the code as it is")

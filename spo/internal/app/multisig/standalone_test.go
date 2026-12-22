@@ -13,6 +13,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
+	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
@@ -53,6 +55,7 @@ func exists(t *testing.T, s *scene, ref ports.NamedRef) (ok bool) {
 // spec: SPO-Xparty-PRE-301, SPO-Xparty-OUT-301
 func TestStandaloneCollectionIsSentAsSigned(t *testing.T) {
 	s := newScene(t, sceneOpt{})
+	s.body = s.delegation(s.ttl)
 	c := s.C.Coordinator()
 	cert := ports.NamedRef{Name: "bob", Kind: ports.DelegCert}
 	if err := s.C.Store.Update(ctx, func(w ports.NamedWriter) error {
@@ -124,9 +127,10 @@ func TestStandaloneCollectionIsSentAsSigned(t *testing.T) {
 
 // Files are taken only for the stored transaction and only signed.
 //
-// spec: SPO-Xparty-IF-301, SPO-Xparty-INV-301
+// spec: SPO-Xparty-IF-301, SPO-Xparty-INV-301, SPO-Xparty-INV-844
 func TestStandaloneCollectionByFileAndDiscard(t *testing.T) {
 	s := newScene(t, sceneOpt{})
+	s.body = s.delegation(s.ttl)
 	c := s.C.Coordinator()
 	if err := openShared(t, s, "move"); err != nil {
 		t.Fatal(err)
@@ -155,7 +159,7 @@ func TestStandaloneCollectionByFileAndDiscard(t *testing.T) {
 	}
 	// The same slot of another transaction.
 	other := s.body
-	s.body = partyrig.Body(t, s.ttl+1)
+	s.body = s.delegation(s.ttl + 1)
 	if err := openShared(t, s, "other"); err != nil {
 		t.Fatal(err)
 	}
@@ -171,6 +175,14 @@ func TestStandaloneCollectionByFileAndDiscard(t *testing.T) {
 	if err := tf.Matches(info.Coll); err == nil {
 		t.Error("a file of one transaction matches another")
 	}
+	// Signed, and taken in twice.
+	tf.SignedWitness = pool.WitnessEnvelope(s.B.SignID(custody.RoleStake, "bob", s.body.ID))
+	for _, again := range []bool{false, true} {
+		in, err := c.ImportWitness(ctx, "move", tf.Render(), false)
+		if err != nil || in.Unchanged != again || len(in.Coll.Missing()) != 0 || in.Coll.Version != 2 {
+			t.Errorf("import, again %v: %+v %v", again, in, err)
+		}
+	}
 	if err := c.Discard(ctx, "move"); err != nil {
 		t.Fatal(err)
 	}
@@ -179,5 +191,32 @@ func TestStandaloneCollectionByFileAndDiscard(t *testing.T) {
 	}
 	if names, _ := c.Standalones(ctx); slices.Contains(names, "move") || !slices.Contains(names, "other") {
 		t.Errorf("list %v", names)
+	}
+}
+
+// The coordinator's word does not decide who signs: the body does.
+//
+// spec: SPO-Xparty-SEC-841, SPO-Xparty-SEC-842
+func TestACollectionIsForTheSignersOfItsBody(t *testing.T) {
+	s := newScene(t, sceneOpt{})
+	bob := signing.Slot{Name: "bob.staking", Role: custody.RoleStake, KeyHash: s.bobHash, PartyFingerprint: s.fp("bob")}
+	disguised := s.coldSlot() // the cold key as an owner's, which could be asked for over a network
+	disguised.Name, disguised.Role, disguised.PartyFingerprint = "carol.staking", custody.RoleStake, s.fp("bob")
+	for name, tc := range map[string]struct {
+		body  txbuild.TxBody
+		slots []signing.Slot
+		want  error
+	}{
+		"a signer left out":             {s.body, []signing.Slot{bob}, signing.ErrMissingSigner},
+		"a cold key called a stake key": {s.body, []signing.Slot{bob, disguised}, signing.ErrMalformed},
+		"a signer that is not needed":   {partyrig.Body(t, s.ttl), []signing.Slot{bob}, signing.ErrNotRequired},
+	} {
+		_, err := s.C.Coordinator().Open(ctx, multisig.OpenRequest{Name: "wrong", Body: tc.body, TTL: s.ttl, Slots: tc.slots, ByFile: true})
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if exists(t, s, ports.NamedRef{Name: "wrong", Kind: ports.MultisigCollection}) {
+			t.Errorf("%s: something was stored", name)
+		}
 	}
 }

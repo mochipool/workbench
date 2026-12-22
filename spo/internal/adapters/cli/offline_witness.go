@@ -346,7 +346,7 @@ its way to sign for another computer: it never signs over a session.`,
 					// The scripts beside the body are compared with the wallets of this
 					// workspace: the signature does not cover them (SPO-Xparty-SEC-303).
 					res, err := poolops.SignWitnessFile{Store: s.Store, Tip: env.Tip, Clock: env.Clock, Viewer: env.TxViewer, TxIDs: env.TxIDs, Signers: env.Signers,
-						Approver: terminalApprover{a: a, owned: owned, shared: loadOwnScripts(ctx, s.Store)}, NetworkMagic: magic}.Run(ctx, poolops.SignRequest{File: file, Key: key})
+						Approver: terminalApprover{a: a, owned: owned, shared: loadOwnScripts(ctx, s.Store), inputs: env.OwnUtxos}, NetworkMagic: magic}.Run(ctx, poolops.SignRequest{File: file, Key: key})
 					mismatch = res.NameMismatch
 					return res.File, err
 				}}.Run(ctx, which)
@@ -400,17 +400,11 @@ func (k carrier) take(ctx context.Context, c airgap.CarriedWitness, overwrite bo
 		return false, fmt.Errorf("%w: it signs transaction %s, and %s waits for %s", pool.ErrCollectionMismatch, c.TxID, name, coll.Body.ID)
 	}
 	if standalone {
-		_, _, err = k.c.ImportFile(ctx, name, c.File, overwrite)
-	} else {
-		_, err = poolops.ImportWitness{Store: k.r.s.Store, Tip: k.r.env.Tip, TxIDs: k.r.env.TxIDs}.Run(ctx, poolops.ImportRequest{Pool: name, File: c.File, Overwrite: overwrite})
+		res, err := k.c.ImportWitness(ctx, name, c.File, overwrite)
+		return res.Unchanged, err
 	}
-	if errors.Is(err, pool.ErrSlotFilled) {
-		w, werr := pool.ParseWitnessEnvelope(c.Request.SignedWitness)
-		if sl, ok := coll.Slot(c.Request.SigningName); werr == nil && ok && sl.Filled() && *sl.Witness == w {
-			return true, nil
-		}
-	}
-	return false, err
+	res, err := poolops.ImportWitness{Store: k.r.s.Store, Tip: k.r.env.Tip, TxIDs: k.r.env.TxIDs}.Run(ctx, poolops.ImportRequest{Pool: name, File: c.File, Overwrite: overwrite})
+	return res.Unchanged, err
 }
 
 func (a *app) offlineWitnessImportCommand() *cobra.Command {

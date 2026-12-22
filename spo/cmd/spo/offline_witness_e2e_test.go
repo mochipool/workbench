@@ -200,3 +200,47 @@ func TestJourneyWitnessesInTheTransferFile(t *testing.T) {
 		t.Errorf("%d transactions were submitted", len(k.submitted))
 	}
 }
+
+// Whoever signs a request of the transfer file on a computer with a provider reads
+// whose money is spent; without one it is said that nobody was asked.
+//
+// spec: SPO-Xparty-SEC-862, SPO-Xparty-IF-580
+func TestOfflineWitnessSignSaysWhoseMoneyIsSpent(t *testing.T) {
+	const spends, notResolved = "it spends 1000.000000 ADA at ", "whose money it spends was NOT resolved in full"
+	for _, c := range []struct{ name, mode, want, none string }{
+		{"online", "light", spends, notResolved},
+		{"offline", "offline", notResolved + " (no chain provider of your own was asked)", spends},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			k := standIns(t)
+			koios := func(o *operator) {
+				o.do("provider", "set", "koios", "--url", "http://"+koiosLoopback+"/api/v1", "--yes")
+			}
+			alice, bob := newOperator(t, "alice", "light"), newOperator(t, "bob", c.mode)
+			koios(alice)
+			if c.mode == "light" {
+				koios(bob)
+			}
+			k.funded, _ = alice.wallet("apay")
+			bob.wallet("bpay")
+			key := filepath.Join(t.TempDir(), "bpay.vkey")
+			alice.answer([]string{addressGroups(t, bob.do("stake", "export-key", "bpay", key))}, "stake", "import-key", "bpay", key)
+			id := poolIDRE.FindString(alice.do("pool", "keys", "generate", "quartz"))
+			alice.answer([]string{"y"}, alice.g("stake", "delegate", "bpay", id, "--payer", "apay", "--allow-unverified", "--single-source", "--collect", "move")...)
+			alice.do("offline", "new")
+			alice.do(alice.g("offline", "witness", "add", "move")...)
+			carry(t, alice, bob)
+			out := bob.answer([]string{"y"}, bob.g("offline", "witness", "sign", "--key", "bpay")...)
+			// an address and a long line are broken over rows
+			flat := func(s string) string { return strings.Join(strings.Fields(s), "") }
+			mustHave(t, out, "BEFORE YOU SIGN", "Signed.")
+			mustHave(t, flat(out), flat(c.want))
+			if strings.Contains(flat(out), flat(c.none)) {
+				t.Errorf("%q is said:\n%s", c.none, out)
+			}
+			if c.mode == "light" {
+				mustHave(t, flat(out), flat(spends+k.funded+": no payment key or shared wallet of this workspace (as koios preview says)"))
+			}
+		})
+	}
+}

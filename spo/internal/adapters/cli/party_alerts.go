@@ -32,9 +32,11 @@ type alertFacts struct {
 	scripts [][]byte
 	// shared are the shared wallets of this workspace, which scripts are compared with.
 	shared ownScripts
-	role   custody.Role
-	key    [28]byte
-	owned  party.OwnedKeys
+	// spent is where the inputs of a witness file are; nil when they were not looked up.
+	spent *spentInputs
+	role  custody.Role
+	key   [28]byte
+	owned party.OwnedKeys
 	// pools is what this device's own provider says of the pools that the body
 	// registers, and source its name.
 	pools  map[[28]byte]chain.Reading[chain.PoolInfo]
@@ -102,6 +104,8 @@ func reviewAlerts(f alertFacts) []alert {
 		if !fl.Checked {
 			add("", "whose money it spends was NOT checked: what leaves you may be more than shown")
 		}
+	} else if f.spent != nil {
+		out = append(out, f.spentAlerts()...)
 	} else {
 		add("inputs not checked", "whose money it spends is not worked out here: check the inputs yourself if this wallet pays")
 	}
