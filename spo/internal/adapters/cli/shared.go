@@ -79,7 +79,7 @@ var notBesideSession = func() map[string]bool {
 	m := map[string]bool{}
 	for _, p := range []string{
 		"init", "session", "desk", "serve", "party serve", "party connect", "party rotate",
-		"store attach", "store move", "store verify", "store restore", "store convert", "store recover",
+		"store attach", "store checkpoint", "store move", "store verify", "store restore", "store convert", "store recover",
 		"store passphrase change", "store recovery-key new",
 		"workspace migrate", "workspace rotate", "workspace policy set",
 		"workspace slot add-backend", "workspace slot add-fido2", "workspace slot remove",

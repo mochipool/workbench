@@ -159,6 +159,23 @@ func (files) Facts(path string) (stateport.Facts, error) {
 	return f, nil
 }
 
+// Contains: a state has every earlier head, except that one whose text starts with
+// "fork" has only its own.
+func (files) Contains(path string, h stateport.Head) (bool, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	f, err := files{}.Facts(path)
+	if err != nil {
+		return false, err
+	}
+	if f.Head.Seq == h.Seq {
+		return bytes.Equal(f.Head.MAC, h.MAC), nil
+	}
+	return f.Head.Seq > h.Seq && !bytes.Contains(b, []byte(" fork")), nil
+}
+
 func (files) SeedHead(path, ws string, h stateport.Head) error {
 	return os.WriteFile(path+".head", fmt.Appendf(nil, "%d", h.Seq), 0o600)
 }

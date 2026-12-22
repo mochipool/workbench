@@ -204,6 +204,11 @@ var (
 	// without user presence (FIDO_ERR_UP_REQUIRED, FIDO_ERR_OPERATION_DENIED).
 	ErrFactorUPRefused   = errors.New("the authenticator refused the request")
 	ErrFactorUnsupported = errors.New("the authenticator cannot serve as a factor")
+	// ErrFactorSynced: the credential says of itself that it may be copied to other
+	// devices (a synced passkey).
+	ErrFactorSynced = errors.New("this passkey can be copied to other devices by whoever syncs it, so it is not bound to the authenticator in your hand")
+	// ErrFactorHasSlot: the authenticator opens a slot of the workspace already.
+	ErrFactorHasSlot = errors.New("this authenticator already opens a slot of this workspace")
 	// ErrFactorFlags: the assertion lacks the user presence or verification
 	// flag that was required. The outputs are destroyed.
 	ErrFactorFlags = errors.New("the assertion lacks the required user presence or verification")

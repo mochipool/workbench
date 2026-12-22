@@ -104,6 +104,9 @@ func (s *Source) EnrolSigner(ctx context.Context, req ports.SignerEnrolRequest) 
 	if ad.flags&flagUV == 0 {
 		return ports.SignerEnrolment{}, fmt.Errorf("%w: the credential was made without user verification", ports.ErrFactorFlags)
 	}
+	if err := deviceBound(ad); err != nil {
+		return ports.SignerEnrolment{}, err
+	}
 	if ad.credProtect != ports.CredProtectRequired {
 		return ports.SignerEnrolment{}, fmt.Errorf("%w: the authenticator confirmed credProtect level %d, not %d", ports.ErrFactorUnsupported, ad.credProtect, ports.CredProtectRequired)
 	}

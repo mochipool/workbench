@@ -704,9 +704,14 @@ func TestSlotRemoveRefusesAnImpostorDailyAuthenticator(t *testing.T) {
 		}
 		return ids
 	}
+	// the slot to remove is on a third authenticator, with a seed of its own
+	third := newFidoRig(t, "seed-third", "")
 	pin, pinFD := fdIn(t, fidoPIN+"\n")
-	out, err := runFido(t, rig, nil, "-C", dir, "--fido2-device", dev0, "--fido2-pin-fd", pinFD, "workspace", "slot", "add-fido2")
+	npin, npinFD := fdIn(t, fidoPIN3+"\n")
+	out, err := runFidoWith(t, &deviceRunner{cfgs: map[string]string{dev0: rig.cfg, dev1: rig.cfg, dev2: third.cfg}, dflt: rig.cfg}, nil,
+		"-C", dir, "--fido2-device", dev0, "--fido2-pin-fd", pinFD, "workspace", "slot", "add-fido2", "--new-fido2-device", dev2, "--new-fido2-pin-fd", npinFD)
 	pin.Close()
+	npin.Close()
 	if err != nil || !strings.Contains(out, "added fido2-hmac slot") {
 		t.Fatalf("%v\n%s", err, out)
 	}

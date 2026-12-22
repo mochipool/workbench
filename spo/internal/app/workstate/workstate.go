@@ -28,6 +28,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mochipool/workbench/spo/internal/domain/checkpoint"
 	"github.com/mochipool/workbench/spo/internal/domain/wsstate"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/leaseport"
@@ -73,6 +74,11 @@ type Config struct {
 	Wait    time.Duration // DefaultWait when zero
 	// AcceptRollback is the operator's word that an older state is intended.
 	AcceptRollback bool
+	// Known is a head the operator recorded elsewhere: the state must contain it,
+	// whatever this computer's own record says. Pin names the key of the signed
+	// checkpoint the place must have. Both are nil for a computer that is set up.
+	Known *stateport.Head
+	Pin   *checkpoint.LongPin
 	// Note tells the operator something that is not an error.
 	Note func(string)
 }
@@ -99,6 +105,10 @@ type Session struct {
 	swept   bool
 	unknown bool // a change was sent whose outcome is not known
 	copies  int
+
+	ck        *Checkpoint // the checkpoint the state was compared with
+	ckToken   stateport.Token
+	ckRefused bool // the operator overruled the one that is there
 }
 
 func (c *Config) defaults() {
@@ -338,9 +348,16 @@ func (s *Session) fetch(ctx context.Context) error {
 	if facts.Workspace != s.state.Workspace {
 		return fmt.Errorf("%w: the sealed copy is of another workspace than its pointer says", wsstate.ErrForeign)
 	}
+	if err := s.compare(ctx, path); err != nil {
+		return err
+	}
 	if !found {
-		if !s.c.AcceptRollback {
-			s.c.Note(fmt.Sprintf("this computer has no record of this workspace, so it cannot tell whether the location gave it an older state. The state is at sequence %d (compare it with the head another computer shows: spo store verify); it is recorded once it opens", facts.Head.Seq))
+		if !s.c.AcceptRollback && s.c.Known == nil && s.c.Pin == nil {
+			signed := "There is no signed checkpoint beside it"
+			if s.ck != nil {
+				signed = fmt.Sprintf("It contains the signed checkpoint beside it (sequence %d, key %x), but nothing here says whose key that is", s.ck.Seq, s.ck.KeyHash)
+			}
+			s.c.Note(fmt.Sprintf("this computer has no record of this workspace, so it cannot tell whether the location gave it an older state. The state is at sequence %d (compare it with the head another computer shows: spo store verify); it is recorded once it opens. %s", facts.Head.Seq, signed))
 		}
 		return nil
 	}
@@ -381,7 +398,11 @@ func (s *Session) State() wsstate.State {
 // to be an older one, and a copy it does not name the newest.
 func (s *Session) Opened(ctx context.Context, h stateport.Head) error {
 	if s.c.AcceptRollback {
-		return s.c.Memory.Replace(s.State().Workspace, h)
+		if err := s.c.Memory.Replace(s.State().Workspace, h); err != nil {
+			return err
+		}
+		s.dropRefused(ctx)
+		return nil
 	}
 	if err := s.c.Memory.Advance(s.State().Workspace, h); err != nil {
 		return err

@@ -428,6 +428,9 @@ type SealedOps struct {
 	// workspace file without any key (what a backup says about itself). Nil
 	// where it is not available.
 	InspectHead func(path string) (id []byte, h Head, err error)
+	// Contains reports whether the audit chain in the file has the head h; it
+	// verifies nothing. Nil where it is not available.
+	Contains func(path string, h Head) (bool, error)
 	// InspectFacts reads, without any key, what a checkpoint statement names about
 	// a backup or workspace file: workspace id, head and slot-table hash. Nil where
 	// it is not available.

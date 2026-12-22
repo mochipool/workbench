@@ -71,6 +71,17 @@ type Blobs interface {
 	Remove(ctx context.Context, name string) error
 }
 
+// Checkpoints keeps the one signed checkpoint beside the state. It is bytes here:
+// what it says and who signed it is for the caller to check.
+type Checkpoints interface {
+	// LoadCheckpoint returns nil bytes when there is none.
+	LoadCheckpoint(ctx context.Context) ([]byte, Token, error)
+	// StoreCheckpoint replaces the one seen with t, or makes the first when t is "".
+	// ErrSuperseded: another one is there. ErrOutcomeUnknown: the caller looks.
+	StoreCheckpoint(ctx context.Context, b []byte, t Token) (Token, error)
+	RemoveCheckpoint(ctx context.Context) error
+}
+
 // WriterLease is the lease of one process on one workspace. Writer is its id and
 // the generation of its last confirmed write.
 type WriterLease interface {
@@ -110,6 +121,7 @@ type Place interface {
 	States
 	Blobs
 	Leases
+	Checkpoints
 }
 
 // Head is the end of a workspace's audit chain: the authenticated generation
@@ -131,6 +143,10 @@ type SealedFiles interface {
 	// Facts reads what the file says about itself. It refuses anything that is
 	// not a sealed workspace.
 	Facts(path string) (Facts, error)
+	// Contains reports whether the audit chain written in the file has the head h.
+	// It needs no key and verifies nothing: the store verifies the chain when it
+	// opens the file, and refuses one that was made up.
+	Contains(path string, h Head) (bool, error)
 	// SeedHead records, beside the working copy at path, the head its state must
 	// contain; an open refuses a file that does not.
 	SeedHead(path, workspace string, h Head) error
@@ -139,8 +155,6 @@ type SealedFiles interface {
 // HeadMemory is this computer's memory of the newest state it saw at the place.
 // It is the only thing that tells an old state from the current one.
 type HeadMemory interface {
-	// Load gives no workspace id for a head the operator gave for a workspace
-	// this computer has not seen yet.
 	Load() (workspace string, h Head, found bool, err error)
 	// Advance moves the memory forward; Replace sets it whatever it says.
 	Advance(workspace string, h Head) error

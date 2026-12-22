@@ -16,6 +16,8 @@ import (
 const (
 	flagUP = 1 << 0
 	flagUV = 1 << 2
+	flagBE = 1 << 3 // backup eligible: the credential may be copied off the device
+	flagBS = 1 << 4 // backed up: it has been
 	flagAT = 1 << 6
 	flagED = 1 << 7
 )
@@ -191,4 +193,15 @@ func parseCredAuthData(ad []byte, rpID string) (credAuthData, error) {
 		out.credProtect = int(v)
 	}
 	return out, nil
+}
+
+// deviceBound refuses a credential that says it may be, or was, copied to other
+// devices. It is what the authenticator says of itself: nothing here attests it.
+//
+// spec: SPO-Xunlock-PRE-052
+func deviceBound(ad credAuthData) error {
+	if ad.flags&(flagBE|flagBS) != 0 {
+		return ports.ErrFactorSynced
+	}
+	return nil
 }

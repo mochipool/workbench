@@ -6,10 +6,13 @@
 //	lease                     the single-writer lease (adapters/objlease)
 //	session                   the lease of the one session of the workspace, of the
 //	                          same form
+//	checkpoint                the signed checkpoint of a state (domain/checkpoint),
+//	                          replaced only by a conditional write
 //	blobs/<generation>-<id>   sealed copies, created once and never changed
 //
-// Everything sent is one of these four: the pointer and the leases name ids,
-// counters, sizes, a hash and the label the operator chose, and a blob is a
+// Everything sent is one of these five: the pointer and the leases name ids,
+// counters, sizes, a hash and the label the operator chose, the checkpoint names
+// ids, hashes, a time and a public key, and a blob is a
 // sealed workspace file. Nothing here opens or seals anything.
 package objstate
 
@@ -25,6 +28,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/adapters/objlease"
 	"github.com/mochipool/workbench/spo/internal/adapters/objstore/s3client"
+	"github.com/mochipool/workbench/spo/internal/domain/checkpoint"
 	"github.com/mochipool/workbench/spo/internal/domain/wsstate"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/stateport"
@@ -215,6 +219,51 @@ func (p *Place) Remove(ctx context.Context, name string) error {
 	ctx, cancel := context.WithTimeout(ctx, RequestTimeout)
 	defer cancel()
 	if _, err := p.c.Client.Delete(ctx, p.key(name)); err != nil && !errors.Is(err, s3client.ErrNotFound) {
+		return err
+	}
+	return nil
+}
+
+func (p *Place) checkpointKey() string { return p.key("checkpoint") }
+
+// LoadCheckpoint implements stateport.Checkpoints.
+func (p *Place) LoadCheckpoint(ctx context.Context) ([]byte, stateport.Token, error) {
+	ctx, cancel := context.WithTimeout(ctx, RequestTimeout)
+	defer cancel()
+	o, err := p.c.Client.Get(ctx, s3client.GetInput{Key: p.checkpointKey(), MaxBytes: checkpoint.MaxObjectSize})
+	switch {
+	case errors.Is(err, s3client.ErrNotFound):
+		return nil, "", nil
+	case err != nil:
+		return nil, "", err
+	}
+	if o.Body == nil {
+		o.Body = []byte{} // an empty object is there, and is no checkpoint
+	}
+	return o.Body, stateport.Token(o.Info.ETag), nil
+}
+
+// StoreCheckpoint implements stateport.Checkpoints.
+func (p *Place) StoreCheckpoint(ctx context.Context, b []byte, t stateport.Token) (stateport.Token, error) {
+	ctx, cancel := context.WithTimeout(ctx, RequestTimeout)
+	defer cancel()
+	r, err := p.c.Client.Put(ctx, s3client.PutInput{Key: p.checkpointKey(), Body: b, Checksum: true, IfMatch: string(t), IfNoneMatch: t == ""})
+	switch {
+	case err == nil:
+		return stateport.Token(r.ETag), nil
+	case errors.Is(err, s3client.ErrOutcomeUnknown):
+		return "", fmt.Errorf("%w (%v)", stateport.ErrOutcomeUnknown, err)
+	case errors.Is(err, s3client.ErrPreconditionFailed), errors.Is(err, s3client.ErrConflict), errors.Is(err, s3client.ErrNotFound):
+		return "", fmt.Errorf("%w (%v)", stateport.ErrSuperseded, err)
+	}
+	return "", fmt.Errorf("the checkpoint was not stored: %w", err)
+}
+
+// RemoveCheckpoint implements stateport.Checkpoints.
+func (p *Place) RemoveCheckpoint(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, RequestTimeout)
+	defer cancel()
+	if _, err := p.c.Client.Delete(ctx, p.checkpointKey()); err != nil && !errors.Is(err, s3client.ErrNotFound) {
 		return err
 	}
 	return nil
