@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/url"
 	"strings"
 
@@ -60,7 +59,7 @@ deposit, operational certificate counter) are checked against: without
 providers.`,
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			kind := providerKind(args[0])
+			kind := providerkey.Kind(args[0])
 			switch kind {
 			case "node":
 				return a.setNodeProvider(cmd, args[1:], timeout)
@@ -71,7 +70,7 @@ providers.`,
 			if len(args) != 1 {
 				return fmt.Errorf("%s takes no address; give its endpoint with --url", args[0])
 			}
-			if err := checkProviderURL(args[0], kind, ep); err != nil {
+			if err := providerkey.CheckEndpoint(args[0], readEndpoint(ep)); err != nil {
 				return err
 			}
 			cfg, err := a.loadConfigToSetProvider()
@@ -142,7 +141,7 @@ need corroboration. Without the name, no address leaves the machine.`,
 			}
 			cfg.Order = make([]string, len(args))
 			for i, k := range args {
-				cfg.Order[i] = providerKind(k)
+				cfg.Order[i] = providerkey.Kind(k)
 			}
 			if err := a.saveConfig(cfg); err != nil {
 				return err
@@ -249,7 +248,7 @@ func (a *app) setNodeProvider(cmd *cobra.Command, args []string, timeout int) er
 		return errors.New("name the node's socket: spo provider set node <socket path | unix:PATH | tcp://host:port>")
 	}
 	addr := strings.TrimSpace(args[0])
-	if err := checkNodeAddress(addr); err != nil {
+	if err := endpoint.CheckNode(addr); err != nil {
 		return err
 	}
 	if timeout < 0 || timeout > 600 {
@@ -276,39 +275,9 @@ func (a *app) setNodeProvider(cmd *cobra.Command, args []string, timeout int) er
 	return nil
 }
 
-// checkNodeAddress accepts a socket path, unix:PATH or tcp://host:port. The
-// adapter parses it again when it connects.
-func checkNodeAddress(addr string) error {
-	switch {
-	case addr == "":
-		return errors.New("the node address is empty")
-	case strings.ContainsAny(addr, "\r\n\x00"):
-		return errors.New("the node address has a control character")
-	case strings.HasPrefix(addr, "tcp://"):
-		if _, _, err := net.SplitHostPort(strings.TrimPrefix(addr, "tcp://")); err != nil {
-			return fmt.Errorf("tcp address %q: want tcp://host:port", addr)
-		}
-	case strings.HasPrefix(addr, "unix:"):
-		if strings.TrimLeft(strings.TrimPrefix(strings.TrimPrefix(addr, "unix:"), "//"), "/") == "" {
-			return fmt.Errorf("unix address %q names no path", addr)
-		}
-	case strings.Contains(addr, "://"):
-		return fmt.Errorf("address scheme in %q is not supported; use a socket path or tcp://host:port", addr)
-	}
-	return nil
-}
-
 // removedProvider is a provider kind this program no longer has. Its name is
 // accepted by "provider token clear" alone, so that a stored key can be removed.
 const removedProvider = "blockfrost"
-
-// providerKind is the kind a provider word names: "demeter" is a hosted Ogmios.
-func providerKind(word string) string {
-	if word == "demeter" {
-		return "ogmios"
-	}
-	return word
-}
 
 func unknownProvider(word string) error {
 	if word == removedProvider {
@@ -329,31 +298,14 @@ func providerTitle(provider string) string {
 	return "Koios"
 }
 
-// checkProviderURL checks --url before it is printed or stored.
-func checkProviderURL(word, kind, raw string) error {
-	if raw == "" {
-		if kind == "ogmios" {
-			return fmt.Errorf("%s has no default endpoint: give yours with: spo provider set %s --url URL", word, word)
-		}
-		return nil
-	}
+// readEndpoint is what --url says of itself; providerkey.CheckEndpoint judges it.
+func readEndpoint(raw string) providerkey.Endpoint {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return errors.New("--url must be an absolute http(s) URL")
+	if raw == "" || err != nil {
+		return providerkey.Endpoint{Given: raw != ""}
 	}
-	if kind != "ogmios" {
-		return nil
-	}
-	if endpoint.HasDemeterKey(raw) {
-		return errors.New("this endpoint has the API key in its host name, which would put the key in spo.toml and in name lookups: give the endpoint without the key, and store the key with: spo provider token set demeter")
-	}
-	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return errors.New("--url must not carry credentials, a query or a fragment; store an API key with: spo provider token set " + word)
-	}
-	if u.Scheme != "https" && !endpoint.PlainHTTP(raw) {
-		return errors.New("--url must be https: the API key and your queries would cross the network in the clear (http is accepted for this machine only)")
-	}
-	return nil
+	return providerkey.Endpoint{Given: true, Web: u.Host != "" && (u.Scheme == "https" || u.Scheme == "http"), HTTPS: u.Scheme == "https",
+		Local: endpoint.PlainHTTP(raw), KeyInHost: endpoint.HasDemeterKey(raw), Extra: u.User != nil || u.RawQuery != "" || u.Fragment != ""}
 }
 
 // loadConfigToSetProvider is loadConfig for the command that names a provider:
@@ -376,7 +328,7 @@ func (a *app) noteRemovedProvider(cfg WorkspaceConfig) {
 // tokenRecord is the name of the Secret record that holds a provider's token:
 // the provider's own name, or for Ogmios the one spo.toml gives.
 func (a *app) tokenRecord(provider string) (string, error) {
-	kind := providerKind(provider)
+	kind := providerkey.Kind(provider)
 	if kind != "ogmios" {
 		return kind, nil
 	}
@@ -401,14 +353,14 @@ func (a *app) tokenEndpoint(provider string) (string, error) {
 		return "", fmt.Errorf("the key would be bound to the endpoint this file names, and the file cannot be trusted: %w", cfg.RewriteRefusal)
 	}
 	var presetKoios string
-	if providerKind(provider) == "koios" && (cfg.Koios == nil || cfg.Koios.URL == "") {
+	if providerkey.Kind(provider) == "koios" && (cfg.Koios == nil || cfg.Koios.URL == "") {
 		preset, err := a.requirePreset(cfg.Network)
 		if err != nil {
 			return "", err
 		}
 		presetKoios = preset.KoiosURL
 	}
-	origin, err := endpointOrigin(providerEndpoint(cfg, presetKoios, providerKind(provider)))
+	origin, err := endpointOrigin(providerEndpoint(cfg, presetKoios, providerkey.Kind(provider)))
 	if err != nil {
 		return "", fmt.Errorf("a key is stored for one endpoint and %s has none here; name it first with: spo provider set %s --url URL", providerTitle(provider), provider)
 	}
@@ -416,7 +368,7 @@ func (a *app) tokenEndpoint(provider string) (string, error) {
 }
 
 func (a *app) checkTokenCommand(provider string, clear bool) error {
-	switch kind := providerKind(provider); {
+	switch kind := providerkey.Kind(provider); {
 	case kind == "node":
 		return errors.New("the node socket has no API token")
 	case kind == "koios", kind == "ogmios", clear && kind == removedProvider:

@@ -274,7 +274,7 @@ In order. Each step is for one worker and leaves stored records and envelopes by
    * Pure moves, one package in each commit, `Node` cut down to what each needs. The typed audit vocabulary moves to `domain/party`; `app/peerlink` then needs no `app/parties`. `TestHeldMailGoesThroughOnePlace` and `mailImports` name files and must be changed in the same commit.
    * Risk: medium, by size only. Proof: tests move with their code; no assertion changes. D3 goes.
 
-**7. Custody and housekeeping use cases.** *The transactions of `provider.go`, `checkpoint.go`, `rename.go`, `assetmeta.go` and `store_purge.go` are done; the rest is listed below.* Packages: new `app/custody`, `adapters/cli` (`init.go`, `unlock.go`, `store*.go`, `provider.go`, `checkpoint.go`, `rename.go`, `assetmeta.go`, `party_review.go`).
+**7. Custody and housekeeping use cases.** *Done, but for what is listed as carried below.* Packages: `app/custody`, `ports/custodyport`, `adapters/cli` (`init.go`, `unlock.go`, `store*.go`, `provider.go`, `checkpoint.go`, `rename.go`, `assetmeta.go`, `party_review.go`).
    * Move `SealedOps`, `SlotAdmin` and `RecoveryAdmin` to a port of the application, then one use case at a time. The review rules (`authorityCategories`) go to `domain/party`. Risk: medium: secrets change hands, so each move keeps who destroys the buffer.
    * Proof: `unlock_e2e_test.go`, `cold_e2e_test.go`, `restore_*_e2e_test.go`; the counter of D4 falls with each.
    * *Done.* Each command now calls a use case that looks and writes in one transaction. Where an answer of the operator or a signature comes between the look and the write, the write compares again:
@@ -288,7 +288,24 @@ In order. Each step is for one worker and leaves stored records and envelopes by
      | `<kind> rename`, `merge` | `owners.Rename`, `FindIn`, `Merge`, Pool operations | None: the checks were in the transaction already |
 
      The workspace has one writer at a time (a lock, or the lease of a remote store), so these were second lines of defence and not faults seen in use; the tests put the second writer there.
-   * *Remains.* `SealedOps`, `SlotAdmin` and `RecoveryAdmin` are still ports that the CLI owns, and `init.go`, `unlock.go` and the other `store*.go` commands still call them; the review rules and the decline note of `party_review.go`. In `checkpoint.go`: the order of the checks of `store verify --checkpoint` (`verifyCheckpointPair`) and "this state is signed already" of `store checkpoint` belong in `app/backupsink`. In `provider.go`: which endpoint a provider may have (`checkProviderURL`, `checkNodeAddress`) and the edits of `spo.toml`, which are no store transaction. `mail_box.go` (2) and `party_link.go` (1) wait for the work open there.
+   * *Done.* The rules that were left in the command layer:
+
+     | Rule | Now in |
+     | --- | --- |
+     | `SealedOps`, `SealedStore` and the optional ports of a store (`SlotAdmin`, `RecoveryAdmin` and the others) | `ports/custodyport`, Custody. `adapters/cli/custody.go` keeps the names as aliases for the composition root |
+     | Which rotation or slot removal is refused, and which authenticator does what | `custody.Rotation.Plan`, `Removal.Plan`, `CheckBackendFactor`, `CheckRecoverable` (SPO-Xunlock-PRE-806, OUT-024) |
+     | The order in which credentials are presented, and who destroys them | `custody.ChangePassphrase`, `NewRecoveryKey`, `Recover`, `Rotate`, `RemoveSlot`, `AddAuthenticator`, `AddBackend` (SPO-Xunlock-INV-805). `TestTheCLIChangesSlotsThroughCustody` keeps commands from asking a store for these ports |
+     | Which parts of a body a review must show whole | `party.AuthorityParts`; a test fails when a field of the body view is judged by nobody |
+     | The reason given with a decline | `parties.NoteDecline` |
+     | The order of the checks of `store verify --checkpoint`; "this state is signed already" | `backupsink.VerifyPair`, `SignState` |
+     | Which endpoint a provider may have | `providerkey.CheckEndpoint` (SPO-Xcustody-PRE-804); the form of a node address is `platform/endpoint.CheckNode` |
+
+   * *Carried.* None of it writes to the store from a command, and no stored format or wire form changed.
+     * `ExportMaterial` is a field of `cli.Deps`, not of `SealedOps`: its result is Workspace state's (`layoutexport.Material`), which a port of Custody may not import.
+     * `init.go`: settling a policy change whose outcome is unknown, and removing an unfinished workspace, are mixed with files (`spo.toml`, the pending marker, the SQLite side files) for which there is no port. A mistake there deletes a workspace, so it wants a step of its own.
+     * `store.go`: `store verify` and `store restore` still choose between the passphrase and the factors themselves, as `openSealed` does.
+     * `printReviewSections` attributes a folded line to its part by rendering the view with that part alone, so it stays with the renderer.
+     * The edits of `spo.toml` by `provider set` and `provider order`: a file of the operator, with no store transaction.
 
 **8. Every host is the operator's.** *Done.* Packages: `adapters/config`, `cmd/spo`, `domain/governance`, `docs/reference`.
    * Settings `[koios] parameters_url` (with the value `provider` to read them from the provider itself) and `[ipfs] gateway`; the literal leaves the domain; `off` for `[handles]`; the DERP map's host is said when the link starts, as `announce.go` does for others. Risk: low.

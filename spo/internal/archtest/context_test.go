@@ -53,7 +53,7 @@ var contextOf = map[string]ctx{
 	"internal/domain/wsstate": wsState, "internal/domain/layout": wsState, "internal/domain/checkpoint": wsState,
 
 	// use cases
-	"internal/app/hwkeys": custody, "internal/app/keyring": custody,
+	"internal/app/hwkeys": custody, "internal/app/keyring": custody, "internal/app/custody": custody,
 	"internal/app/airgap": poolOps, "internal/app/assets": poolOps, "internal/app/catalyst": poolOps,
 	"internal/app/governance": poolOps, "internal/app/nodekeys": poolOps, "internal/app/opcounter": poolOps,
 	"internal/app/poll": poolOps, "internal/app/poolkey": poolOps, "internal/app/poolops": poolOps,
@@ -80,7 +80,7 @@ var contextOf = map[string]ctx{
 	"internal/ports": portsBook, "internal/ports/labels": portsBook, "internal/ports/porttest": portsBook,
 	// the one audit log of what happens between parties: Collaboration, Mail and Peer link write it
 	"internal/ports/partylog": portsBook,
-	"internal/ports/mailport": mailCtx,
+	"internal/ports/mailport": mailCtx, "internal/ports/custodyport": custody,
 	"internal/ports/peerport": peerLink, "internal/ports/peerport/peerporttest": peerLink,
 	"internal/ports/streamport": peerLink, "internal/ports/streamport/streamporttest": peerLink,
 	"internal/ports/signingport": poolOps,

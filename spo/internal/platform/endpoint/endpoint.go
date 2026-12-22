@@ -12,6 +12,8 @@
 package endpoint
 
 import (
+	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"strconv"
@@ -146,4 +148,26 @@ func Same(a, b string) bool {
 func HasDemeterKey(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	return err == nil && strings.HasPrefix(strings.ToLower(u.Hostname()), "dmtr_")
+}
+
+// CheckNode says whether a node address is of a form that can be dialled: a socket
+// path, unix:PATH or tcp://host:port.
+func CheckNode(addr string) error {
+	switch {
+	case addr == "":
+		return errors.New("the node address is empty")
+	case strings.ContainsAny(addr, "\r\n\x00"):
+		return errors.New("the node address has a control character")
+	case strings.HasPrefix(addr, "tcp://"):
+		if _, _, err := net.SplitHostPort(strings.TrimPrefix(addr, "tcp://")); err != nil {
+			return fmt.Errorf("tcp address %q: want tcp://host:port", addr)
+		}
+	case strings.HasPrefix(addr, "unix:"):
+		if strings.TrimLeft(strings.TrimPrefix(strings.TrimPrefix(addr, "unix:"), "//"), "/") == "" {
+			return fmt.Errorf("unix address %q names no path", addr)
+		}
+	case strings.Contains(addr, "://"):
+		return fmt.Errorf("address scheme in %q is not supported; use a socket path or tcp://host:port", addr)
+	}
+	return nil
 }
