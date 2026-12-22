@@ -251,7 +251,7 @@ cardano-node 11.0.1 (`97036a66`), cardano-cli of the same release, Ogmios v7.0.0
 | `TestOgmiosFollows` | passed | The chain over a WebSocket |
 | `TestJourneyMoney` | passed, node and Ogmios | ADA and a native token (minted, sent, burned), submitted through each, waited for to a depth of 3 |
 | `TestJourneyRewards` | passed | Register, delegate, wait for real rewards, claim them, deregister |
-| `TestJourneyPool` | @POOL@ | A pool with two owners on three computers: registration, a pool vote, an update without a second deposit, retirement, the deposit back. The cold key and the co-owner sign by file |
+| `TestJourneyPool` | passed | A pool with two owners on three computers: registration, a pool vote, an update without a second deposit, retirement, the deposit back. The cold key and the co-owner sign by file |
 | `TestJourneyGovernance` | passed | A DRep registers, votes, is counted and retires; information and no-confidence actions |
 | `TestJourneyGuardrails` | passed, on a network of its own (`DEVNET_K=20000`) | A treasury withdrawal and a parameter change with a Plutus guardrails script that always succeeds, evaluated by Ogmios |
 | `TestRollback` | passed | The network is cut in two; a transaction with 2 confirmations is rolled back, and both adapters then say that they do not know it |
