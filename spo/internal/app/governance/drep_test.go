@@ -251,12 +251,12 @@ func (f *fakeFetcher) Fetch(_ context.Context, url string) ([]byte, error) {
 
 type fakeVerifier struct {
 	v   ports.AnchorVerdict
-	got []ports.AnchorDocKind
+	got []string
 }
 
-func (f *fakeVerifier) VerifyAnchor(_ context.Context, k ports.AnchorDocKind, _ []byte) (ports.AnchorVerdict, error) {
-	f.got = append(f.got, k)
-	return f.v, nil
+func (f *fakeVerifier) VerifyAnchor(doc []byte) ports.AnchorVerdict {
+	f.got = append(f.got, string(doc))
+	return f.v
 }
 
 // The check reports registered, expired and not registered as three
@@ -321,10 +321,10 @@ func TestCheckDRepAnchorPolicy(t *testing.T) {
 	if err != nil || !rep.AnchorCheck.HashMatch || rep.AnchorCheck.Unverified == "" {
 		t.Fatalf("acknowledged: %+v %v", rep.AnchorCheck, err)
 	}
-	v := &fakeVerifier{v: ports.AnchorVerdict{StructureOK: true, Authors: []ports.AnchorAuthor{{Name: "a", Valid: true}}}}
+	v := &fakeVerifier{v: ports.AnchorVerdict{Status: ports.AnchorVerified, Authors: []ports.AnchorAuthor{{Name: "a", Valid: true}}}}
 	base.Verifier, base.AnchorUnverifiedAcknowledged = v, false
 	rep, err = base.Run(context.Background(), "d")
-	if err != nil || rep.AnchorCheck.Verdict == nil || len(v.got) != 1 || v.got[0] != ports.AnchorCIP119 {
+	if err != nil || rep.AnchorCheck.Verdict == nil || len(v.got) != 1 || !rep.AnchorCheck.Verified() {
 		t.Fatalf("verified: %+v %v", rep.AnchorCheck, err)
 	}
 	// A different document: the hash differs, no verification.
@@ -333,6 +333,13 @@ func TestCheckDRepAnchorPolicy(t *testing.T) {
 	rep, err = base.Run(context.Background(), "d")
 	if err != nil || rep.AnchorCheck.HashMatch || len(v.got) != 0 || rep.AnchorCheck.Reason == "" {
 		t.Fatalf("mismatch: %+v %v", rep.AnchorCheck, err)
+	}
+	// A document that does not verify is reported, never refused: it is a display.
+	f.docs["https://x.org/a.json"] = doc
+	v.v = ports.AnchorVerdict{Reason: "1 of 1 author signatures do not verify", Authors: []ports.AnchorAuthor{{Name: "a", Reason: "bad"}}}
+	rep, err = base.Run(context.Background(), "d")
+	if err != nil || !rep.AnchorCheck.HashMatch || rep.AnchorCheck.Verified() || !strings.Contains(strings.Join(rep.AnchorCheck.Lines(), "|"), "signature INVALID") {
+		t.Fatalf("not verified: %+v %v", rep.AnchorCheck, err)
 	}
 	// Offline (no fetcher): the anchor is shown, not checked, no verifier needed.
 	off := CheckDRep{Store: r.store, DReps: &fakeDReps{src: "snapshot", l: r.l, r: state}, Epoch: fakeEpoch{500}}
@@ -415,8 +422,10 @@ func TestGovernanceTransactionsRefuseSmallFunds(t *testing.T) {
 
 // An anchor with no verifier wired is refused unless the operator acknowledged
 // that it is not verified, before anything is read; the acknowledgement is
-// recorded as a decision; with a verifier the fetched document is verified as CIP-119.
+// recorded as a decision; with a verifier the fetched document is verified, and
+// a document without authors is accepted, as CIP-119 has it.
 //
+// spec: SPO-Xanchor-PRE-527
 // spec: SPO-21b-EXT-003, SPO-21b-INV-001
 func TestRegisterDRepAnchorPolicy(t *testing.T) {
 	req := RegisterDRepRequest{DRep: "d", Payer: "w.payment", URL: "https://x.org/a.json", Hash: strings.Repeat("ab", 32)}
@@ -444,10 +453,10 @@ func TestRegisterDRepAnchorPolicy(t *testing.T) {
 	// a verifier verifies the fetched document as CIP-119 and no decision is recorded
 	r = newRig(t)
 	dr = &fakeDReps{src: "koios", l: r.l, r: chain.None[chain.DRepState]()}
-	v := &fakeVerifier{v: ports.AnchorVerdict{StructureOK: true}}
+	v := &fakeVerifier{v: ports.AnchorVerdict{Status: ports.AnchorUnsigned, Reason: "no author"}}
 	f := &fakeFetcher{docs: map[string][]byte{"https://x.org/a.json": []byte(`{}`)}}
 	res, err = RegisterDRep{Base: r.base, Certs: r.certs, DReps: dr, Anchors: AnchorSource{Fetcher: f}, Verifier: v}.Run(context.Background(), RegisterDRepRequest{DRep: "d", Payer: "w.payment", URL: "https://x.org/a.json"})
-	if err != nil || len(res.Decisions) != 0 || len(v.got) != 1 || v.got[0] != ports.AnchorCIP119 {
+	if err != nil || len(res.Decisions) != 0 || len(v.got) != 1 || len(res.Unchecked) != 0 || !strings.Contains(strings.Join(res.Summary.Anchor, "|"), "UNSIGNED") {
 		t.Fatalf("%+v %v %v", res.Decisions, err, v.got)
 	}
 }

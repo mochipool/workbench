@@ -19,6 +19,8 @@ Hosts in the first table are compiled in as defaults. A test compares this page 
 
 `"provider"` has a price with Koios alone: Koios states neither the constitution nor the last enacted actions, and its answer cannot go into a transfer file, so `offline new` and `offline add` refuse. A command that needs one of them says so. With Ogmios beside Koios, the constitution comes from Ogmios.
 
+The code that checks the author signatures of a governance document also holds links to `github.com`, `raw.githubusercontent.com` and `www.w3.org`. They are names inside those documents, not addresses: the CIP contexts they stand for are copies in the binary, and that code cannot open a connection.
+
 ## Hosts you name
 
 They have no default. Without the setting, nothing of the kind is contacted.
@@ -27,6 +29,7 @@ They have no default. Without the setting, nothing of the kind is contacted.
 | --- | --- | --- |
 | `[ogmios] url` | Chain reads and submission | Light; online when named in `spo provider order` |
 | `[node] address` | Chain reads and submission | Online; light when the node is in the order |
+| `[tickers] url` | A ticker-protection service, asked about a pool's ticker before a registration. It learns the ticker and your network address ([Xhosts](../../spec/extensions/Xhosts.md)) | Light and online. `pool register`, and `offline execute` of a queued registration |
 | `[tailcat] relay` | Your group's own relay, `spo relay serve` on a machine of a member: it passes encrypted packets, and is asked by `relay check` ([Xrelay](../../spec/extensions/Xrelay.md)) | Light and online, during a link |
 | `[store] location` (`--store`, `SPO_STORE`) | The workspace in your own bucket | Any |
 | `--sink` of `store backup` and `store restore` | A backup sink | Any |
@@ -52,4 +55,4 @@ They have no default. Without the setting, nothing of the kind is contacted.
 
 ## What nobody is asked
 
-There is no update check, no telemetry, and no lookup of a ticker or a price.
+There is no update check, no telemetry and no lookup of a price. No ticker is looked up unless you name a service for it (`[tickers] url`): the upstream scripts ask a fixed one, `spo` none.

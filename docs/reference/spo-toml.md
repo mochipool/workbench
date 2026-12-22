@@ -48,6 +48,9 @@ gateway = "https://ipfs.io/ipfs/"           # the gateway for ipfs:// anchor doc
 [registry]              # optional
 url = "https://tokens.cardano.org/metadata"  # token-registry server root, or "off"
 
+[tickers]               # optional
+url = "https://tickers.example.org/check"    # ticker-protection service of your choice, or "off" (the default)
+
 [party]                 # optional; multi-party signing, file transport
 inbox = "party/inbox"   # default; relative to the workspace directory
 outbox = "party/outbox" # default
@@ -115,6 +118,8 @@ timeout_seconds = 30
 | `[ipfs] gateway` | string | The root that the path of an `ipfs://` anchor URL is appended to. When absent, `https://ipfs.io/ipfs/`, which upstream uses. `"off"`: such a document is refused; `https://` ones are still read. `https` is required except for a loopback host. The document is checked against its hash either way. |
 | `[registry]` | section | The token-registry server (CIP-26) that `asset meta check` asks. |
 | `[registry] url` | string | The server root; a subject is appended to it (`GET <url>/<subject>`). When absent, mainnet uses the public server `https://tokens.cardano.org/metadata`; **preprod and preview have none**, because the testnet host of upstream's preset (`metadata.cardano-testnet.iohkdev.io`) no longer resolves. On a test network, capability `token-registry` is absent, with that reason, until a `url` is set. `https` is required except for a loopback host; a URL with credentials, a query or a fragment is unusable and makes the capability absent with the reason. `"off"`: no registry is asked. Read in light mode only: offline there is no registry. `asset meta generate` needs no registry. |
+| `[tickers]` | section | The ticker-protection service that is asked before a pool registration. |
+| `[tickers] url` | string | No default: when absent or `"off"`, nothing is asked and the review of `pool register` says that the ticker was not checked. `https`, or `http` to this computer; no credentials and no fragment. Asked as `GET <url>?ticker=<TICKER>` (a query in the URL is kept); only the ticker is sent. The service answers, with status 200, the text `OK` (free), or `{"ticker":"ABC","pool":null}` (free) or `{"ticker":"ABC","pool":"pool1..."}` (held by that pool), or one line of text (not confirmed free). Light and online mode only. A ticker held by another pool is a warning you answer, never a refusal; a service that does not answer stops nothing ([Hosts](./hosts.md)). |
 | `[party]` | section | Where the file transport keeps its directories. |
 | `[party] inbox` | string | The inbox directory, relative to the workspace directory unless absolute. Default `party/inbox`. It must be a local directory only the operator can write to (not a link, not group- or other-writable, not a network or FUSE file system) and **never a synced folder**. `spo party inbox import` refuses it otherwise. |
 | `[party] outbox` | string | Where `party request export` and the invitations of `party serve` write by default. Default `party/outbox`. |

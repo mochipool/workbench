@@ -3,7 +3,7 @@
 # comment line containing `spec:` and the ids, in a *_test.go file under spo/:
 #   // spec: SPO-04c-PRE-001, SPO-04c-PRE-002
 # Add a code here when its use case is implemented.
-implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Xrelay", "Ckey", "01protectKey", "Pfiles", "04a", "04b", "04c", "04d", "02", "03a", "01sendLovelaces", "Ptx", "03b", "03c", "05b", "06", "08a", "08b", "22a", "22b", "01claimRewards", "05a", "05c", "05e", "07a", "07b", "01workOffline", "04e", "01queryAddress", "Ptransfer", "Coffline", "21a", "21b", "21c", "21d", "23a", "23b", "23c", "23d", "23e", "24a", "24b", "24c", "25a", "25b", "Pparam", "01sendAssets", "10", "11a", "11b", "15", "09a", "Xconfirm", "Cutxo", "Cconv", "Cchain", "Clight", "Cui", "Cconf", "Caddr", "04f", "13a", "05d", "Xmulti", "Xcustody", "Xidentity", "Xunlock", "Xbackup", "Xsnapshot", "Xlayout", "Xpeerlink", "Xwalletproof", "Xobjstore", "Xstate", "Xmail", "Xparams", "Xhosts", "Xledger"]
+implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Xrelay", "Ckey", "01protectKey", "Pfiles", "04a", "04b", "04c", "04d", "02", "03a", "01sendLovelaces", "Ptx", "03b", "03c", "05b", "06", "08a", "08b", "22a", "22b", "01claimRewards", "05a", "05c", "05e", "07a", "07b", "01workOffline", "04e", "01queryAddress", "Ptransfer", "Coffline", "21a", "21b", "21c", "21d", "23a", "23b", "23c", "23d", "23e", "24a", "24b", "24c", "25a", "25b", "Pparam", "01sendAssets", "10", "11a", "11b", "15", "09a", "Xconfirm", "Cutxo", "Cconv", "Cchain", "Clight", "Cui", "Cconf", "Caddr", "04f", "13a", "05d", "Xmulti", "Xcustody", "Xidentity", "Xunlock", "Xbackup", "Xsnapshot", "Xlayout", "Xpeerlink", "Xwalletproof", "Xobjstore", "Xstate", "Xmail", "Xparams", "Xhosts", "Xanchor", "Xledger"]
 
 # Requirement ids deliberately not covered, each with a non-empty reason:
 #   "SPO-04c-PR-002" = "display only; the port never shows a password"
@@ -133,7 +133,7 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Xrelay", "Cke
 "SPO-21a-PR-002" = "enc mode not ported at generation (the decision of 04c and 03a): every signing key goes into the store, whose sealing is the protection; no per-key password and no gpg envelope"
 "SPO-21a-PRE-008" = "enc mode not ported at generation (the decision of 04c and 03a): every signing key goes into the store, whose sealing is the protection; no per-key password and no gpg envelope"
 "SPO-21a-PRE-009" = "enc mode not ported at generation (the decision of 04c and 03a): every signing key goes into the store, whose sealing is the protection; no per-key password and no gpg envelope"
-"SPO-21a-PRE-010" = "no external cardano-signer is run: key derivation is native (byte-equal to cardano-signer in TestGovMnemonicKeysMatchUpstream) and the CIP-100 verifier is an optional port (ErrAnchorVerifierMissing)"
+"SPO-21a-PRE-010" = "no external cardano-signer is run: key derivation is native (byte-equal to cardano-signer in TestGovMnemonicKeysMatchUpstream) and so is the check of CIP-100 signatures (SPO-Xanchor-INV-526)"
 "SPO-21a-SEC-001" = "the use case result carries no signing key and no mnemonic, and no command is wired that prints one; the phrase is stored as a secret and shown only by an audited export"
 "SPO-21a-SEC-003" = "the derivation runs in process: the phrase is passed to no command line"
 "SPO-21a-SEC-004" = "enc mode not ported at generation (the decision of 04c and 03a): every signing key goes into the store, whose sealing is the protection; no per-key password and no gpg envelope"
@@ -143,7 +143,7 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Xrelay", "Cke
 "SPO-21b-SEC-002" = "an observation about the anchor hash: it binds the certificate to the bytes fetched at that moment; there is nothing to implement, and the port computes the hash from the bytes it fetched and records a replaced given hash"
 "SPO-21b-SEC-004" = "the final confirmation is the Confirmer's; skipping it is the explicit ApprovalSkip policy, recorded in the result (SPO-Ptx-SEC-003 in the txflow tests)"
 "SPO-21c-PRE-001" = "upstream tests the configured cardano-cli era; the port gates on protocolVersion.major of the parameters and returns an error (ErrProtocolTooOld), tested under the major-version requirement of the same script, instead of exiting 0"
-"SPO-21c-PRE-002" = "no external cardano-signer is run: key derivation is native (byte-equal to cardano-signer in TestGovMnemonicKeysMatchUpstream) and the CIP-100 verifier is an optional port (ErrAnchorVerifierMissing)"
+"SPO-21c-PRE-002" = "no external cardano-signer is run: key derivation is native (byte-equal to cardano-signer in TestGovMnemonicKeysMatchUpstream) and so is the check of CIP-100 signatures (SPO-Xanchor-INV-526)"
 "SPO-21c-SEC-001" = "the document is fetched through ports.MetadataFetcher, whose adapter (httpfetch) allows https only, a short redirect chain on https, a time limit and a size limit and sends no credentials (httpfetch tests); the use case only hashes what it was given"
 "SPO-21d-PRE-001" = "upstream tests the configured cardano-cli era; the port gates on protocolVersion.major of the parameters and returns an error (ErrProtocolTooOld), tested under the major-version requirement of the same script, instead of exiting 0"
 "SPO-21d-SEC-001" = "the final confirmation is the Confirmer's; skipping it is the explicit ApprovalSkip policy, recorded in the result (SPO-Ptx-SEC-003 in the txflow tests)"
@@ -155,7 +155,7 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Xrelay", "Cke
 "SPO-23a-PR-002" = "enc mode not ported at generation (the decision of 04c and 03a): every signing key goes into the store, whose sealing is the protection; no per-key password and no gpg envelope"
 "SPO-23a-PRE-005" = "enc mode not ported at generation (the decision of 04c and 03a): every signing key goes into the store, whose sealing is the protection; no per-key password and no gpg envelope"
 "SPO-23a-PRE-006" = "enc mode not ported at generation (the decision of 04c and 03a): every signing key goes into the store, whose sealing is the protection; no per-key password and no gpg envelope"
-"SPO-23a-PRE-007" = "no external cardano-signer is run: key derivation is native (byte-equal to cardano-signer in TestGovMnemonicKeysMatchUpstream) and the CIP-100 verifier is an optional port (ErrAnchorVerifierMissing)"
+"SPO-23a-PRE-007" = "no external cardano-signer is run: key derivation is native (byte-equal to cardano-signer in TestGovMnemonicKeysMatchUpstream) and so is the check of CIP-100 signatures (SPO-Xanchor-INV-526)"
 "SPO-23a-SEC-001" = "the use case result carries no signing key and no mnemonic, and no command is wired that prints one; the phrase is stored as a secret"
 "SPO-23a-SEC-002" = "the use case result carries no signing key and no mnemonic, and no command is wired that prints one; the phrase is stored as a secret"
 "SPO-23a-SEC-003" = "enc mode not ported at generation (the decision of 04c and 03a): every signing key goes into the store, whose sealing is the protection; no per-key password and no gpg envelope"
@@ -167,7 +167,7 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Xrelay", "Cke
 "SPO-23b-PR-003" = "enc mode not ported at generation (the decision of 04c and 03a): every signing key goes into the store, whose sealing is the protection; no per-key password and no gpg envelope"
 "SPO-23b-PRE-004" = "enc mode not ported at generation (the decision of 04c and 03a): every signing key goes into the store, whose sealing is the protection; no per-key password and no gpg envelope"
 "SPO-23b-PRE-005" = "enc mode not ported at generation (the decision of 04c and 03a): every signing key goes into the store, whose sealing is the protection; no per-key password and no gpg envelope"
-"SPO-23b-PRE-006" = "no external cardano-signer is run: key derivation is native (byte-equal to cardano-signer in TestGovMnemonicKeysMatchUpstream) and the CIP-100 verifier is an optional port (ErrAnchorVerifierMissing)"
+"SPO-23b-PRE-006" = "no external cardano-signer is run: key derivation is native (byte-equal to cardano-signer in TestGovMnemonicKeysMatchUpstream) and so is the check of CIP-100 signatures (SPO-Xanchor-INV-526)"
 "SPO-23b-SEC-001" = "the use case result carries no signing key and no mnemonic, and no command is wired that prints one; the phrase is stored as a secret"
 "SPO-23b-SEC-002" = "the use case result carries no signing key and no mnemonic, and no command is wired that prints one; the phrase is stored as a secret"
 "SPO-23b-SEC-003" = "enc mode not ported at generation (the decision of 04c and 03a): every signing key goes into the store, whose sealing is the protection; no per-key password and no gpg envelope"
@@ -195,7 +195,7 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Xrelay", "Cke
 "SPO-24b-SEC-001" = "signing keys are opened in guarded memory by the vault signer for the call and destroyed after it (witness tests); there are no shell variables or pipes"
 "SPO-24b-SEC-003" = "the port does the opposite: the message passphrase comes from a prompt without echo or a file descriptor and is never printed, and no temporary file is written"
 "SPO-24c-EXT-007" = "the display-only check of each proposal's anchor document is not part of QueryVote; GenerateVote verifies the anchor of an action before its title is used (TestGenerateVoteDescriptionAndAnchorPolicy)"
-"SPO-24c-IN-002" = "no external cardano-signer is run: key derivation is native (byte-equal to cardano-signer in TestGovMnemonicKeysMatchUpstream) and the CIP-100 verifier is an optional port (ErrAnchorVerifierMissing)"
+"SPO-24c-IN-002" = "no external cardano-signer is run: key derivation is native (byte-equal to cardano-signer in TestGovMnemonicKeysMatchUpstream) and so is the check of CIP-100 signatures (SPO-Xanchor-INV-526)"
 "SPO-24c-IN-003" = "upstream tests the configured cardano-cli era; the port gates on protocolVersion.major of the parameters and returns an error (ErrProtocolTooOld), tested under the major-version requirement of the same script, instead of exiting 0"
 "SPO-24c-INV-003" = "committee member display names come from a configuration table: display only"
 "SPO-24c-MODE-003" = "which adapter answers (node, Koios or the offline snapshot) and whether the transaction is submitted or queued is the composition's; the use case is tested with a Submitter and with a Queue, and the offline queue is byte-equal to upstream's in TestGovTransactionsMatchUpstream"
