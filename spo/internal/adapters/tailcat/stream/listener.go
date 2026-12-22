@@ -34,9 +34,17 @@ const DefaultBacklog = 16
 // segments at teardown.
 const DefaultDrain = 2 * time.Second
 
-// rstFlush is how long a teardown waits, after it reset the streams, for the
-// resets to leave the engine before the engine is closed.
+// rstFlush is how long after the end of its last stream an engine stays up, for the
+// reset to leave it: a peer whose reset is lost takes the connection for live until
+// its own keep-alive ends.
 const rstFlush = 200 * time.Millisecond
+
+// flushResets waits for the rest of rstFlush since ended, at most bound.
+func flushResets(ended time.Time, bound time.Duration) {
+	if !ended.IsZero() {
+		time.Sleep(min(bound, rstFlush-time.Since(ended)))
+	}
+}
 
 // maxRebuildTries bounds the attempts to start a new tunnel server after a
 // removal; after them the listener reports a permanent error.
@@ -178,6 +186,7 @@ type Listener struct {
 	tunnel      map[party.NodeKey]bool // keys in the current engine's list: not removable from it
 	live        map[party.NodeKey]map[*Stream]struct{}
 	nlive       int
+	ended       time.Time // when the last stream was released
 	closed      bool
 	rebuilding  bool
 	dirty       bool
@@ -671,9 +680,10 @@ func (l *Listener) teardown(e *engine, streams []*Stream) {
 	if e.ts == nil {
 		return
 	}
-	if len(streams) > 0 {
-		time.Sleep(min(l.drain, rstFlush))
-	}
+	l.mu.Lock()
+	ended := l.ended
+	l.mu.Unlock()
+	flushResets(ended, l.drain) // also of a stream that its user reset just before
 	ctx, cancel := context.WithTimeout(context.Background(), l.drain)
 	e.ts.DrainTCP(ctx) // a peer that is gone never acknowledges: bounded, error ignored
 	cancel()
@@ -807,6 +817,7 @@ func (l *Listener) admit(e *engine, c net.Conn) {
 
 func (l *Listener) forget(k party.NodeKey, s *Stream) {
 	l.mu.Lock()
+	l.ended = time.Now()
 	if m := l.live[k]; m != nil {
 		if _, ok := m[s]; ok {
 			delete(m, s)

@@ -43,17 +43,19 @@ The contexts below are the map for all later work. A context owns its aggregates
 | **Pool operations** | Pool, StakeAccount, Wallet, GovernanceAction, TransactionPlan | What an operator wants to do on chain. Builds a plan before any effect. |
 | **Chain access** | none (anti-corruption layer) | Reading and submitting through providers. Three-valued readings and the cross-check rule. |
 | **Collaboration** | PartyRegistry (Party, Scope), SigningSession (Request, Response), Rotation | Who the peers are, what each may ask, and the state of each request. |
-| **Mail** | Outbox (OutItem), Inbox (ReplayLog), PeerRoute | Getting a sealed envelope to a peer: queue, time to live, retry, acknowledgement, and the replay log. Knows nothing about what an envelope means. |
+| **Mail** | Outbox (OutItem), Inbox (Entry), HoldBook, PeerRoute | Getting a sealed envelope to a peer: queue, time to live, retry, acknowledgement, and the replay log. Knows nothing about what an envelope means. |
 | **Peer link** | PeerSession (one live connection) | The tailcat engine: one node identity, admission, limits, the stream. Knows nothing about envelopes beyond their size. |
 | **Workspace state** | State (Claim), Checkpoint | Where the workspace is kept and which device may write it: place, claim, turn, lease and retirement (decision 6), and its sealed copies. Sees sealed bytes only. |
 
-Two of these are new as named contexts. Today **Mail** is spread over `app/multisig` (the outbox) and the relay client, and **Peer link** is two separate objects (`tailcat.Server`, `tailcat.Client`) plus the relay's stream stack. Collaboration depends on Mail through `ports.EnvelopeSender`, `EnvelopeReceiver` and `EnvelopeAcker`, which stay as they are. Mail depends on Peer link through a new narrow port (decision 4).
+Two of these are new as named contexts. When this was decided **Mail** was spread over `app/multisig` (the outbox) and the relay client, and **Peer link** was two separate objects (`tailcat.Server`, `tailcat.Client`) plus the relay's stream stack. Collaboration depends on Mail through `ports.EnvelopeSender`, `EnvelopeReceiver` and `EnvelopeAcker`, which stay as they are. Mail depends on Peer link through a new narrow port (decision 4).
 
 **As built** (from the [architecture audit](../../development/architecture-audit.md); the decision above is unchanged, and `internal/archtest` holds the map and counts what is left to do):
 
 * **Workspace state** is the row this table lacked. Decision 6 made it a context of its own, with its own aggregate, ports and words. Bringing in an upstream directory (`app/workspace`) is a small context beside it.
 * **The PartyRegistry is the root for changes** (`party.Registry`): the enrollment, the scope, the wallet proof and the link card of a party are one record, and each is changed by its own method against the whole set.
-* **Mail is not yet separate.** The outbox is still in `app/multisig` and its items hold facts about what an envelope means. The signing session is still in the pool descriptor, so Pool operations and Collaboration depend on each other. Contexts also still import each other's packages in the places the audit lists as debts D1 to D3.
+* **Mail has its aggregate.** The outbox is `domain/mail.Outbox`, the only thing that changes an item; `app/mail` has its use cases and `ports/mailport` its repository. Collaboration queues an envelope through them with the writer of its own transaction, so the envelope commits with what caused it. The items still hold facts about what an envelope means (its collection, its slot), as the stored form has them. Holder peers are `app/holding`.
+* **Collaboration is three use-case packages beside the registry's**: `app/multisig` (the coordinator and the signer), `app/freshproof` and `app/idrotation`. The audit log between parties is `domain/party`'s, over `ports/partylog`.
+* **The signing session is still in the pool descriptor**, so Pool operations and Collaboration depend on each other: debt D1 of the audit, the only one left between contexts.
 * **`app/session` is a process manager of Mail**, not a context: it joins presence to the queue and owns no record. The wallet proof is a part of Collaboration.
 * **Chain access** has the hosts of the operator's choice behind it ([Hosts](../../reference/hosts.md)).
 
@@ -81,7 +83,7 @@ Two of these are new as named contexts. Today **Mail** is spread over `app/multi
 
 Built 2026-12-22 (issues #35 and #46; [Xmail](../../../spec/extensions/Xmail.md)).
 
-* **Where it is.** `domain/mail` holds the states, the limits and the exact words of a status. `app/mail` holds the inbox and when each peer was last online. `app/session` is the loop, over `ports/peerport` only. The outbox stays in `app/multisig`, where the requests and answers are queued in the same transaction as their effect, and `multisig.Desk` takes every envelope of either role.
+* **Where it is.** `domain/mail` holds the states, the limits and the exact words of a status. `app/mail` holds the inbox and when each peer was last online. `app/session` is the loop, over `ports/peerport` only. The outbox is `domain/mail`'s aggregate with its use cases in `app/mail` (it was in `app/multisig` at first); requests and answers are queued in the same transaction as their effect, and `multisig.Desk` takes every envelope of either role.
 * **An expired item is kept as expired**, for 30 days, and never sent. This corrects the first text above.
 * **The acknowledgement** is the one of the link (decision 4): it means that the recipient's device committed the envelope, or refused it for good. A device that cannot take it now declines, and the sender keeps it.
 * **Order.** One item at a time for each peer, in queue order. One that is not acknowledged holds back only later items of its own type, so a request that a signer cannot take now does not hold up a message.
@@ -125,7 +127,7 @@ Built 2026-12-22 (issue #34; requirements 201 to 205 of [Xpeerlink](../../../spe
   * *A member vouches for its peers.* A device calls each peer under another key, which only the two of them can work out. So a pass names the listen key of its maker and the keys its peers call it under. The price: a new pass after each enrolment, and after a revocation one from everybody who revokes.
   * *It starts unattended*, unlike the workspace: its file is not sealed, and opens nothing.
   * *Still no central point.* An address names the relay of its owner, so members may use different ones, and changing to another is new cards, not new identities.
-* **Not confirmed on separate machines** (issue #44): everything above was run on one computer, over a loopback DERP server; since 2026-12-22 also with every operator and the relay in a process of its own (`TestProcs...` in `cmd/spo`). In particular NAT traversal, public or private DERP servers, several engines of one host behind one NAT, sleep and address changes, and long idle periods.
+* **Not confirmed on separate machines** (issue #44): everything above was run on one computer, over a loopback DERP server; since 2026-12-22 also with every operator and the relay in a process of its own (`TestProcs...` in `cmd/spo`), and between networks simulated with Linux namespaces (`TestNetlab...`): NAT traversal with an ordinary and a port-randomising NAT, no UDP, a change of address and a relay restart ([Networks](../../development/real-service-tests.md#networks)). Still open: real NATs and middleboxes, public DERP servers, several engines of one host behind one NAT, sleep, and long idle periods.
 
 ### 5. Identity and proof of authenticity
 
@@ -198,9 +200,9 @@ An ada handle is looked up in both directions where the directory allows: the ha
 * *Batches.* What a session writes in a turn is one upload. A peer gets its acknowledgement after that upload, so "delivered" means stored in the bucket. Each peer has a share of envelopes, and a smaller one for those that change nothing (SPO-Xmail-SEC-020).
 * *One session.* A second small lease, `session`, says where a session runs. It keeps order; the claim on the pointer keeps the state safe.
 * *Leftover copies* are deleted only by a computer that knew the workspace before, only from generations before the claim it found, and only after 7 days.
-* *Conditional writes* are tried at a move, at an attach and at every claim.
+* *Conditional writes* are tried at a move, at an attach, before a session starts and at every claim.
 * *A signed checkpoint* (issue #21, `store checkpoint`) beside the state: every computer refuses a state that does not contain it, and a new one can ask for it with the pin of the key (ADR 0012, notes of stage 5).
-* *Not built.* Object Lock or a second store as a witness of freshness; a cache for work without a connection; `init` and `store restore` straight into a bucket; more than one writer. Not confirmed: anything against a real bucket (issue #13).
+* *Not built.* Object Lock or a second store as a witness of freshness; a cache for work without a connection; `init` and `store restore` straight into a bucket; more than one writer. Confirmed on SeaweedFS and LocalStack ([real-service tests](../../development/real-service-tests.md)); not on AWS, R2 or GCS (issue #13).
 
 ### 7. Chain access: Demeter replaces Blockfrost
 

@@ -2,7 +2,7 @@
 
 Reference: [`spo-cli.md`](../reference/spo-cli.md#store-backup). Background: [ADR 0012](../explanation/adr/0012-server-backup-and-deployment.md), decisions 4, 9 and 13, stages 1 and 2. Spec: [Xbackup](../../spec/extensions/Xbackup.md).
 
-**Nothing here has been run against a real bucket, a real STS or a real authenticator** (issues #13 and #17). The S3 adapter, its hand-written signing and its web identity exchange were tested only against in-process stand-ins on 127.0.0.1, and the checkpoint key only against a stand-in for the libfido2 tools. Treat the first real upload, and the first real checkpoint signature, as a test: do it with a throw-away workspace, then restore it.
+**Nothing here has been run against AWS or a real authenticator** (issues #13 and #17). The S3 adapter and its hand-written signing passed on other S3 servers ([results](../development/real-service-tests.md)); the web identity exchange was tested only against an in-process stand-in, and the checkpoint key only against a stand-in for the libfido2 tools. Treat the first real upload, and the first real checkpoint signature, as a test: do it with a throw-away workspace, then restore it.
 
 The file that goes to the sink is the sealed backup `spo store backup` already makes. The tool adds no encryption. A sink holder sees the workspace id, the file size, the object name and the time, and can try to open the file only with what unlocks the workspace.
 
@@ -30,7 +30,7 @@ Set these too. **The tool cannot check them:**
 * The bucket is in a **separate AWS account** from anything the workspace's machine can administer. Otherwise a compromised machine can reach the bucket's settings.
 * The **bucket policy denies deletes** (`s3:DeleteObject`, `s3:DeleteObjectVersion`) and `s3:PutBucketObjectLockConfiguration` changes to the principal the operator uses, and allows `s3:PutObject`, `s3:GetObject`, `s3:ListBucket`, `s3:GetBucketVersioning` and `s3:GetBucketObjectLockConfiguration` only. Compliance-mode locks stop deletes before the retention ends, but a policy keeps the day-to-day principal from shortening anything else.
 * Server-side encryption is optional. The objects are already sealed; SSE-KMS adds a key policy, not confidentiality this design relies on.
-* **S3-compatible stores other than AWS are unconfirmed.** The tool relies on `If-None-Match: *` on `PutObject` to refuse overwrites. AWS documents it; MinIO, Ceph and R2 may or may not. A store that ignores the header would overwrite an object. The tool reads every object back and compares it, so a changed object is noticed after the fact, not prevented. Use AWS S3 unless you have tested the store.
+* **No cloud provider's store has been tested, AWS included.** Backup and restore passed on SeaweedFS 4.59 and LocalStack 4.14 ([results](../development/real-service-tests.md)). The tool relies on `If-None-Match: *` on `PutObject` to refuse overwrites. AWS documents it; Garage 2.1.0 ignores it; others may or may not honour it. A store that ignores the header would overwrite an object. The tool reads every object back and compares it, so a changed object is noticed after the fact, not prevented. Use AWS S3 unless you have tested the store.
 * Access logs are another observer of who wrote what and when. Send them to a bucket you control.
 
 Compliance-mode objects cannot be deleted by anyone, including you, until the retention ends. Choose the period with that in mind, and note each backup stays and is billed until then.

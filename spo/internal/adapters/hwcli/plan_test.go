@@ -142,6 +142,12 @@ func TestPlansAreRefusedOrAcceptedByTheDevicesProfile(t *testing.T) {
 		{"Trezor", "2.7.2", slot(custody.RoleDRep, W, custody.FeatDRepRegistration), false},
 		{"Trezor", "2.7.2", slot(custody.RoleDRep, W, custody.FeatDRepUpdate), false},
 		{"Trezor", "2.7.2", slot(custody.RolePayment, W, custody.FeatVote), false},
+		// As the source of cardano-hw-cli 1.20.0 says (SPO-Xcustody-INV-764): an owner only.
+		{"Trezor", "2.7.2", slot(custody.RoleStake, W, custody.FeatPoolRegistrationOwner), true},
+		{"Trezor", "2.7.2", slot(custody.RolePayment, W, custody.FeatPoolRegistrationOper), false},
+		{"Trezor", "2.7.2", slot(custody.RolePayment, W, custody.FeatPoolRetirement), false},
+		{"Ledger", "8.0.8", slot(custody.RolePayment, W, custody.FeatPoolRegistrationOper), true},
+		{"Keystone", "1.7.7", slot(custody.RolePayment, W, custody.FeatPoolRetirement), true},
 		{"Trezor", "2.7.2", slot(custody.RolePayment, W, custody.FeatDRepRegistration), false},
 	} {
 		r := newRig(t, c.vendor, c.app)

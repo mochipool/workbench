@@ -304,6 +304,17 @@ type HeldItem struct {
 	Until    time.Time
 }
 
+// HoldJob is one thing to do for a holder peer now, over a connection to Send:
+// give it Item for Party, who is away, or hand it Held, which Party gave to this
+// device.
+type HoldJob struct {
+	Send  party.Fingerprint
+	Party party.Fingerprint
+	Give  bool
+	Item  OutItem
+	Held  HeldItem
+}
+
 // Hold is the holder's decision on an envelope of a pair it may hold for: until
 // when it keeps it, never longer than the sender asks and never longer than any
 // message lives, or why not. recipients is for how many parties the sender may have

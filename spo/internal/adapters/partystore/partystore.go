@@ -356,12 +356,6 @@ func (reg Registry) Revoke(w ports.NamedWriter, name string) (party.Party, error
 	return reg.change(w, func(g *party.Registry) (party.Party, error) { return g.Revoke(name) })
 }
 
-// Rotate is party.Registry.Replace.
-func (reg Registry) Rotate(w ports.NamedWriter, old party.Fingerprint, retired, next party.Party) error {
-	_, err := reg.change(w, func(g *party.Registry) (party.Party, error) { return next, g.Replace(old, retired, next) })
-	return err
-}
-
 // MaxReplayEntries caps the whole replay log (44 bytes each, about 1.4 MB). A
 // full log refuses new messages, never forgets an unexpired id. One sender
 // holds at most party.MaxReplayPerSender live entries: over that, that

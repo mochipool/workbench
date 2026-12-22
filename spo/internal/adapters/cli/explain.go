@@ -90,6 +90,8 @@ func explainHardware(err error) error {
 	switch {
 	case errors.Is(err, txflow.ErrNoCanonicalizer), errors.Is(err, ports.ErrNoHardwareSigner):
 		msg = err.Error() + "\nThis build cannot drive a hardware wallet: its release set has no cardano-hw-cli (see `spo capabilities`, hardware-wallet). Run the packaged binary (nix run .#spo), or use keys held in the workspace. Nothing was signed, submitted or queued"
+	case errors.Is(err, txflow.ErrDevicePayer):
+		msg = err.Error() + "\nNothing was signed, submitted or queued"
 	case errors.Is(err, txflow.ErrMixedHolders):
 		msg = err.Error() + "\nUse a paying address whose key is on the same device, or keep every key of this transaction in the workspace. Nothing was signed, submitted or queued"
 	case errors.Is(err, governance.ErrUnrestrictedNeeded):

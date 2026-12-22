@@ -2,7 +2,7 @@
 
 `spo` can keep your sealed workspace in an S3-compatible bucket that you own, so that you open the same workspace from any computer you trust. Reference: [`store location`, `store attach`, `store move`](../reference/spo-cli.md#store-location-store-attach-store-move-store-checkpoint). Background: [ADR 0016](../explanation/adr/0016-one-binary-peer-mail.md) decision 6. Spec: [Xstate](../../spec/extensions/Xstate.md).
 
-**This has never been run against a real bucket** (issue #13). It was tested against an in-process stand-in only. Take a backup first (`spo store backup FILE`), and try it with a throw-away workspace.
+**This has never been run against AWS, Cloudflare R2 or Google Cloud Storage** (issue #13). It passed on SeaweedFS and LocalStack, both on the same machine ([results](../development/real-service-tests.md)). The server must honour conditional writes: Garage 2.1.0 does not, and `spo` refuses it. Take a backup first (`spo store backup FILE`), and try it with a throw-away workspace.
 
 ## What the bucket learns
 

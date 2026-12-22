@@ -3,12 +3,9 @@ package multisig
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
-	"strings"
 	"time"
 
-	appmail "github.com/mochipool/workbench/spo/internal/app/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -16,41 +13,8 @@ import (
 
 // The operator takes an item out of the outbox.
 
-var (
-	// ErrKeepNotice: a notice that ends a request is not taken out.
-	ErrKeepNotice = errors.New("that notice tells the peer that a request has ended, so that nobody signs for nothing: it stays until it is delivered or runs out")
-	// ErrKeepRotation: an announcement of this device's new identity is not taken out.
-	ErrKeepRotation = errors.New("that is the announcement of this device's new identity. It was signed with the old key, which is gone, and cannot be made again: it stays until it runs out")
-	// ErrKeepHousekeeping: what this program sends by itself for a holder.
-	ErrKeepHousekeeping = errors.New("this program sent that by itself for a holder of mail and would send it again. To end the holding: spo party hold deny, or withdraw")
-	// ErrAnswerLeft: an answer to a signing request that may have left this device.
-	ErrAnswerLeft = errors.New("that answer may have left this device already. A signature that left cannot be taken back: ask the coordinator to discard the transaction")
-	// ErrAnswerKept: an answer whose request cannot be put back to undecided.
-	ErrAnswerKept = errors.New("that answer cannot be taken back: its request is closed, or was refused by a check and not by you")
-)
-
-// find is the index of the one item whose id starts with prefix.
-func findItem(all []OutItem, prefix string) (int, error) {
-	at := -1
-	for i, it := range all {
-		if len(prefix) >= 4 && strings.HasPrefix(it.ID, prefix) {
-			if at >= 0 {
-				return -1, appmail.ErrAmbiguous
-			}
-			at = i
-		}
-	}
-	if at < 0 {
-		return -1, errors.New("no item of the outbox has that id")
-	}
-	return at, nil
-}
-
-// MayHaveLeft reports that a copy may be outside this device: at its recipient, with
-// a holder, in a file or lost on the way.
-func (o OutItem) MayHaveLeft() bool {
-	return o.Sent || o.AckedAt != 0 || o.WrittenAt != 0 || o.LastTry != 0 || len(o.Holders) > 0 || (o.Delivered && o.WithdrawnAt == 0)
-}
+// ErrAnswerKept: an answer whose request cannot be put back to undecided.
+var ErrAnswerKept = errors.New("that answer cannot be taken back: its request is closed, or was refused by a check and not by you")
 
 // Removal says what became of an item that was taken out.
 type Removal struct {
@@ -68,33 +32,14 @@ type Removal struct {
 func (n Node) CheckRemove(ctx context.Context, prefix string) (OutItem, error) {
 	var out OutItem
 	err := n.Store.View(ctx, func(r ports.NamedReader) error {
-		all, err := readOutbox(r)
+		b, err := n.Outbox().Read(r)
 		if err != nil {
 			return err
 		}
-		i, err := findItem(all, prefix)
-		if err != nil {
-			return err
-		}
-		out = all[i]
-		return out.removable(n.Clock.Now())
+		out, err = b.Removable(prefix, n.Clock.Now())
+		return err
 	})
 	return out, err
-}
-
-func (o OutItem) removable(now time.Time) error {
-	left := o.Expires >= now.Unix()
-	switch t := party.Type(o.Type); {
-	case mail.Housekeeping(t):
-		return ErrKeepHousekeeping
-	case t == party.TypeRotation && left:
-		return ErrKeepRotation
-	case t == party.TypeCollectionClosed && o.waiting(now):
-		return ErrKeepNotice
-	case (t == party.TypeSigningResponse || t == party.TypeSigningRefusal) && o.waiting(now) && o.MayHaveLeft():
-		return ErrAnswerLeft
-	}
-	return nil
 }
 
 // Remove takes the item whose id starts with prefix out of the outbox. What waits is
@@ -113,60 +58,42 @@ func (n Node) Remove(ctx context.Context, prefix string) (Removal, error) {
 	defer local.Destroy()
 	now := n.Clock.Now()
 	var out Removal
+	told := false // a notice has to say that it is taken back
 	err = n.Store.Update(ctx, func(w ports.NamedWriter) error {
 		out = Removal{}
-		all, err := readOutbox(w)
-		if err != nil {
-			return err
-		}
-		i, err := findItem(all, prefix)
-		if err != nil {
-			return err
-		}
-		it := &all[i]
-		if err := it.removable(now); err != nil {
-			return err
-		}
-		out.Item = *it
-		waits, open := it.waiting(now), false
-		switch party.Type(it.Type) {
-		case party.TypeSigningRequest:
-			if open, err = n.forgetRequest(w, *it, now); err != nil {
-				return err
+		if err := n.Outbox().Change(w, func(b *mail.Outbox) (bool, error) {
+			it, err := b.Removable(prefix, now)
+			if err != nil {
+				return false, err
 			}
-		case party.TypeSigningResponse, party.TypeSigningRefusal:
-			if waits {
-				if err := unanswer(w, *it, now); err != nil {
-					return err
+			out.Item = it
+			waits, open := it.Open(now), false
+			switch party.Type(it.Type) {
+			case party.TypeSigningRequest:
+				if open, err = n.forgetRequest(w, it, now); err != nil {
+					return false, err
 				}
-				out.Undecided = true
-			}
-		case party.TypeProofRenewal:
-			if waits {
-				if err := n.forgetRenewal(w, it.To, now); err != nil {
-					return err
+			case party.TypeSigningResponse, party.TypeSigningRefusal:
+				if waits {
+					if err := unanswer(w, it, now); err != nil {
+						return false, err
+					}
+					out.Undecided = true
+				}
+			case party.TypeProofRenewal:
+				if waits {
+					if err := n.proofs().ForgetAsked(w, it.To, now); err != nil {
+						return false, err
+					}
 				}
 			}
-		}
-		kind := "outbox-item-withdrawn"
-		if !waits && !open {
-			kind, out.Forgotten = "outbox-item-forgotten", true
-			all = slices.Delete(all, i, i+1)
-		} else {
-			it.LeftBefore = it.MayHaveLeft()
-			it.WithdrawnAt, it.ByOperator, it.Delivered, it.AckedAt, it.UncheckedAt, it.Envelope = now.Unix(), true, true, 0, 0, nil
-		}
-		ev := eventOf(now, kind, out.Item.Collection, out.Item.Slot, [32]byte{})
-		ev.Peer, ev.Detail = out.Item.To, out.Item.Type+" "+out.Item.ID+", by the operator"
-		if err := appendEvent(w, ev); err != nil {
+			told = open && it.MayHaveLeft()
+			out.Forgotten, err = b.Remove(it.ID, open, now)
+			return true, err
+		}); err != nil || !told {
 			return err
 		}
-		if err := writeJSON(w, outboxRef, all); err != nil {
-			return err
-		}
-		if open && out.Item.MayHaveLeft() {
-			out.Told, err = n.takeBack(w, local, out.Item, now)
-		}
+		out.Told, err = n.Outbox().TakeBack(w, local, out.Item, now)
 		return err
 	})
 	return out, err
@@ -189,7 +116,7 @@ func (n Node) forgetRequest(w ports.NamedWriter, it OutItem, now time.Time) (ope
 	}
 	cs := st.find(id)
 	if cs == nil || cs.Closed != "" {
-		return it.waiting(now), nil
+		return it.Open(now), nil
 	}
 	ss := cs.Slots[it.Slot]
 	if ss.LastRequest != it.ID { // a later one asks: this one has no effect any more
@@ -203,40 +130,6 @@ func (n Node) forgetRequest(w ports.NamedWriter, it OutItem, now time.Time) (ope
 	}
 	cs.Slots[it.Slot] = slotState{WithdrawnFrom: ss.WithdrawnFrom}
 	return true, writeJSON(w, coordRef, st)
-}
-
-// takeBack queues the notice that one request is taken back, for the party it was
-// sealed to. told is false when that party is not active any more.
-//
-// spec: SPO-Xparty-INV-203, SPO-Xmail-IF-063
-func (n Node) takeBack(w ports.NamedWriter, local ports.LocalIdentity, it OutItem, now time.Time) (told bool, err error) {
-	id, err := hexCollOf(it.Collection)
-	if err != nil {
-		return false, err
-	}
-	request, err := msgOfHex(it.ID)
-	if err != nil {
-		return false, err
-	}
-	to, err := fpOfHex(it.To)
-	if err != nil {
-		return false, err
-	}
-	_, ps, err := n.loadParties(w)
-	if err != nil {
-		return false, err
-	}
-	p := activeFP(ps, to)
-	if p == nil {
-		return false, nil
-	}
-	expires := now.Add(party.MaxRequestLifetime).Truncate(time.Second)
-	env, mid, err := local.Seal(p.Identity, party.CollectionClosed{Collection: id, Outcome: party.OutcomeWithdrawn, Request: request}, now, expires)
-	if err != nil {
-		return false, err
-	}
-	return true, n.enqueue(w, now, local.Identity().Fingerprint(), OutItem{ID: hexMsg(mid), To: it.To, Type: string(party.TypeCollectionClosed),
-		Collection: it.Collection, Slot: it.Slot, Expires: expires.Unix(), Envelope: env})
 }
 
 // unanswer puts the request that an unsent answer belongs to back to undecided.
@@ -258,31 +151,4 @@ func unanswer(w ports.NamedWriter, it OutItem, now time.Time) error {
 	}
 	q.State, q.Reason, q.Reviewed, q.SigningSince, q.ResponseID, q.Response = reqPending, "", "", 0, "", nil
 	return writeJSON(w, signerRef, st)
-}
-
-func (n Node) forgetRenewal(w ports.NamedWriter, to string, now time.Time) error {
-	_, ps, err := n.loadParties(w)
-	if err != nil {
-		return err
-	}
-	st, err := readProofs(w, ps, now)
-	if err != nil {
-		return err
-	}
-	delete(st.RenewalAsked, to)
-	return writeJSON(w, proofsRef, st)
-}
-
-// withdrawnOnTheWay queues the notice for a signing request that the peer
-// acknowledged while the operator took it out: Remove could not know that it left.
-func (o Outbox) withdrawnOnTheWay(w ports.NamedWriter, local ports.LocalIdentity, it OutItem, now time.Time) error {
-	if party.Type(it.Type) != party.TypeSigningRequest || !it.ByOperator || it.LeftBefore {
-		return nil
-	}
-	reg, ok := o.Parties.(ports.PartyRegistry)
-	if !ok {
-		return fmt.Errorf("%w: no registry", ErrOutboxNotWired)
-	}
-	_, err := Node{Store: o.Store, Clock: o.Clock, Parties: reg, Kit: o.Kit}.takeBack(w, local, it, now)
-	return err
 }

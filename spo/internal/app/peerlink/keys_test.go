@@ -129,3 +129,35 @@ func TestEnsureLinkKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// An address that another device stores between this device's look and its write is
+// kept with the key that it names; a renewal replaces both, together.
+//
+// spec: SPO-Xpeerlink-INV-820
+func TestAnAddressThatAppearsMeanwhileIsKept(t *testing.T) {
+	ctx, st := context.Background(), openStore(t)
+	secretOf := func(b byte) *ports.Secret {
+		k, err := secret.TryTake(bytes.Repeat([]byte{b}, 32))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(k.Destroy)
+		return k
+	}
+	raced := interleaved{st, func() {
+		putKey(t, st, peerport.OwnPSK, 0xaa)
+		putKey(t, st, peerport.OwnAddress, 0xab)
+	}}
+	if stored, err := (peerlink.StoreLinkAddress{Store: raced}).Run(ctx, secretOf(1), secretOf(2), false); err != nil || stored {
+		t.Fatalf("stored %v, %v", stored, err)
+	}
+	if a, k := keyByte(t, st, peerport.OwnAddress), keyByte(t, st, peerport.OwnPSK); a != 0xab || k != 0xaa {
+		t.Errorf("address %x, key %x", a, k)
+	}
+	if stored, err := (peerlink.StoreLinkAddress{Store: st}).Run(ctx, secretOf(1), secretOf(2), true); err != nil || !stored {
+		t.Fatalf("stored %v, %v", stored, err)
+	}
+	if a, k := keyByte(t, st, peerport.OwnAddress), keyByte(t, st, peerport.OwnPSK); a != 1 || k != 2 {
+		t.Errorf("after a renewal: address %x, key %x", a, k)
+	}
+}

@@ -93,3 +93,6 @@ func (a Amount) String() string {
 
 // Valid reports whether the amount was constructed.
 func (a Amount) Valid() bool { return a.kind != 0 }
+
+// Exact is the number of an amount that is one.
+func (a Amount) Exact() (chain.Lovelace, bool) { return a.n, a.kind == amountLovelaces }

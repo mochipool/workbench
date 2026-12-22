@@ -47,7 +47,7 @@ type govFlags struct {
 
 	messages         []string
 	extra            extraFlags
-	collect          string // vote submit only
+	collect          string
 	yes              bool
 	anchorURL        string
 	anchorHash       string
@@ -55,6 +55,7 @@ type govFlags struct {
 	singleSource     bool
 	allowUnverified  bool
 	allowAnchorClear bool
+	first            bool // --first-registration, with anchorClear
 	unrestricted     bool
 }
 
@@ -64,6 +65,7 @@ func (f *govFlags) add(cmd *cobra.Command, o govOpts) {
 	if o.tx {
 		fl.StringArrayVar(&f.messages, "message", nil, "CIP-20 message line, at most 64 bytes (repeatable)")
 		fl.BoolVar(&f.yes, "yes", false, "approve without asking (the summary is still printed)")
+		fl.StringVar(&f.collect, "collect", "", collectHelp)
 		f.extra.add(cmd, &f.messages, extraCert)
 	}
 	if o.anchor {
@@ -76,6 +78,7 @@ func (f *govFlags) add(cmd *cobra.Command, o govOpts) {
 	}
 	if o.anchorClear {
 		fl.BoolVar(&f.allowAnchorClear, "allow-anchor-clear", false, "let an update without an anchor replace the anchor the DRep has on chain with none")
+		fl.BoolVar(&f.first, "first-registration", false, "you say that this DRep was never registered. Asked for when no chain source can say it (Koios cannot); refused when one says that it is")
 	}
 	if o.unrestricted {
 		fl.BoolVar(&f.unrestricted, "allow-unrestricted", false, unrestrictedHelp)
@@ -120,10 +123,14 @@ func (f *govFlags) hint(err error) error {
 		h = "pass --anchor-unverified to go on: nothing then says who wrote the document"
 	case f.opts.allow && !f.allowUnverified && (errors.Is(err, governance.ErrNoChainReader) || errors.Is(err, governance.ErrUnverified)):
 		h = "pass --allow-unverified to go on without that check (an unchecked answer only makes the ledger reject the transaction); the summary lists the check that was skipped"
+	case f.opts.anchorClear && !f.first && errors.Is(err, dgov.ErrDRepUnknown):
+		h = "Was this DRep never registered? Pass --first-registration: it answers this one question. Koios cannot tell a DRep that does not exist from one it does not know; Ogmios and a node can, and need no flag. Were it wrong, the network refuses the transaction and nothing is paid"
 	case f.opts.anchorClear && !f.allowAnchorClear && errors.Is(err, governance.ErrAnchorWouldBeCleared):
 		h = "pass --allow-anchor-clear to replace the anchor with none, or give --anchor-url and --anchor-hash"
 	case f.opts.anchor && (errors.Is(err, governance.ErrAnchorNotChecked) || errors.Is(err, dgov.ErrAnchorPair)):
 		h = "give both --anchor-url and --anchor-hash: the document cannot be fetched in this mode, so the hash is taken as given"
+	case f.opts.tx && f.collect == "" && errors.Is(err, governance.ErrNoSigningKey):
+		h = collectHint
 	case errors.Is(err, governance.ErrOfflineUnsupported):
 		h = "this workflow reads the chain: run it in light mode (spo mode set light), not offline"
 	default:
@@ -172,8 +179,9 @@ func printDetails(w io.Writer, lines []string) {
 }
 
 // govBase is the shared base of the governance transaction use cases.
-func (a *app) govBase(s *session, env *Env, f *govFlags, conf govConfirmer) governance.Base {
+func (a *app) govBase(s *session, env *Env, f *govFlags, conf govConfirmer, wo WireOptions) governance.Base {
 	p := a.pipeline(s, env, f.yes)
+	p.Collect = a.collector(s, env, wo, f.collect)
 	p.Confirmer = conf
 	return governance.Base{
 		Store: s.Store, Addresses: env.AddressInspector, Params: env.Params, Tip: env.Tip, Utxos: env.Utxos,
@@ -231,6 +239,9 @@ func (a *app) govReport(o govOutcome, f *govFlags, env *Env, wo WireOptions) {
 	}
 	for _, l := range o.extra {
 		fmt.Fprintln(w, shown(l))
+	}
+	if o.res.Collecting {
+		return // the certificate is stored when a transaction was sent, and none was
 	}
 	for _, r := range o.stored {
 		fmt.Fprintf(w, "Stored %s.\n", artefact(r))

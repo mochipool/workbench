@@ -156,16 +156,28 @@ type Bucket struct {
 	RequireConditionalPut bool
 
 	// The properties of a store the allow-list would refuse, each a way to fail
-	// the self-test: IgnoreConditional ignores If-None-Match and If-Match;
+	// the self-test: IgnoreConditional ignores If-None-Match and If-Match (Garage
+	// 2.1.0 does); IgnoreIfNoneMatch ignores that one alone;
 	// ConstantETag gives every object the same ETag; IgnoreRetention lets a
 	// locked version be deleted; HideRetention does not report retention on a
 	// head or a get; ReportVersioningOff and ReportLockOff misreport the bucket.
 	IgnoreConditional   bool
+	IgnoreIfNoneMatch   bool
 	ConstantETag        bool
 	IgnoreRetention     bool
 	HideRetention       bool
 	ReportVersioningOff bool
 	ReportLockOff       bool
+
+	// MinIOVersions makes the version listing MinIO's (RELEASE.2025-10-15): a
+	// delete marker has an empty ETag and the size 0, and the key marker of the
+	// next page carries a hint.
+	MinIOVersions bool
+
+	// CloseAfterRefusal ends the connection after a refused put without saying so
+	// (no "Connection: close"), as MinIO does: a client that sends its next request
+	// there gets no answer to it.
+	CloseAfterRefusal bool
 
 	objects map[string]*history
 }
@@ -267,6 +279,7 @@ type Fault struct {
 	Op       string // "" matches every operation
 	Key      string // a key prefix ("" matches every key); for FaultOmitKey, the keys left out
 	Count    int    // times it fires; 0 is for ever
+	Skip     int    // the matching requests let through before it fires
 	Status   int
 	Code     string
 	Delay    time.Duration
@@ -274,6 +287,7 @@ type Fault struct {
 	Body     []byte
 	Size     int64
 	fired    int
+	passed   int
 }
 
 // Record is one request as the stand-in saw it.
@@ -645,6 +659,10 @@ func (s *Server) take(op, key string) *Fault {
 			continue // listing modes are looked up by listFaults
 		}
 		if (f.Op == "" || f.Op == op) && strings.HasPrefix(key, f.Key) && (f.Count == 0 || f.fired < f.Count) {
+			if f.passed < f.Skip {
+				f.passed++
+				continue
+			}
 			f.fired++
 			return f
 		}
@@ -786,7 +804,18 @@ func (s *Server) serve(rw http.ResponseWriter, r *http.Request) {
 	default:
 		out = s.dispatchLocked(b, op, key, r, body, f, p)
 	}
+	hangUp := b != nil && b.CloseAfterRefusal && op == OpPut && out.status/100 == 4
 	s.mu.Unlock()
+	if hj, ok := rw.(http.Hijacker); ok && hangUp {
+		if c, _, err := hj.Hijack(); err == nil {
+			defer c.Close()
+			w.status = out.status
+			doc := "<Error><Code>" + esc(out.code) + "</Code></Error>"
+			fmt.Fprintf(c, "HTTP/1.1 %d %s\r\nContent-Type: application/xml\r\nContent-Length: %d\r\n\r\n%s", out.status, http.StatusText(out.status), len(doc), doc)
+			_, _ = c.Read(make([]byte, 1)) // until the client uses it again, or drops it
+			return
+		}
+	}
 	s.write(w, rw, r, out, f)
 }
 
@@ -1011,7 +1040,7 @@ func (s *Server) putLocked(b *Bucket, key string, r *http.Request, body []byte, 
 	live := b.objects[key].live()
 	inm, im := r.Header.Get("If-None-Match"), r.Header.Get("If-Match")
 	if !b.IgnoreConditional {
-		if inm != "" {
+		if inm != "" && !b.IgnoreIfNoneMatch {
 			if inm != "*" {
 				return response{status: http.StatusNotImplemented, code: "NotImplemented"}
 			}
@@ -1330,12 +1359,20 @@ func (s *Server) listVersionsLocked(b *Bucket, r *http.Request) response {
 	fmt.Fprintf(&x, "<MaxKeys>%d</MaxKeys><IsTruncated>%t</IsTruncated>", n, truncated)
 	if truncated && len(page) > 0 {
 		last := page[len(page)-1]
-		x.WriteString("<NextKeyMarker>" + esc(last.key) + "</NextKeyMarker><NextVersionIdMarker>" + esc(last.v.id) + "</NextVersionIdMarker>")
+		hint := ""
+		if b.MinIOVersions {
+			hint = "[minio_cache:v2,return:]"
+		}
+		x.WriteString("<NextKeyMarker>" + esc(last.key+hint) + "</NextKeyMarker><NextVersionIdMarker>" + esc(last.v.id) + "</NextVersionIdMarker>")
 	}
 	for _, e := range page {
 		lm := e.v.modified.UTC().Format("2006-01-02T15:04:05.000Z")
 		if e.v.marker {
-			fmt.Fprintf(&x, "<DeleteMarker><Key>%s</Key><VersionId>%s</VersionId><IsLatest>%t</IsLatest><LastModified>%s</LastModified></DeleteMarker>", esc(e.key), esc(e.v.id), e.cur, lm)
+			more := ""
+			if b.MinIOVersions {
+				more = "<ETag></ETag><Size>0</Size>"
+			}
+			fmt.Fprintf(&x, "<DeleteMarker><Key>%s</Key><VersionId>%s</VersionId><IsLatest>%t</IsLatest><LastModified>%s</LastModified>%s</DeleteMarker>", esc(e.key), esc(e.v.id), e.cur, lm, more)
 			continue
 		}
 		fmt.Fprintf(&x, "<Version><Key>%s</Key><VersionId>%s</VersionId><IsLatest>%t</IsLatest><LastModified>%s</LastModified><ETag>%s</ETag><Size>%d</Size><StorageClass>STANDARD</StorageClass></Version>",
