@@ -85,7 +85,7 @@ func (d *device) card(t *testing.T, ctx context.Context, name string) []byte {
 		t.Fatal(err)
 	}
 	defer addr.Destroy()
-	f, err := d.app.ExportCard(ctx, to, addr, dial)
+	f, err := d.app.ExportCard(ctx, &to, peerlink.CardContent{Address: addr}, dial)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -97,7 +97,7 @@ func (p *peer) card(name string) []byte {
 	}
 	a := p.address()
 	defer a.Destroy()
-	f, err := p.app.ExportCard(ctx, to, a, dial)
+	f, err := p.app.ExportCard(ctx, &to, peerlink.CardContent{Address: a}, dial)
 	if err != nil {
 		p.t.Fatal(err)
 	}
