@@ -1036,26 +1036,12 @@ func (m *model) dropRun() {
 }
 
 // readsFromTop reports that a finished run is to be read from its first line: it
-// succeeded and asked nothing after it began to print, so what it says is one
-// text (the steps of spo lost) and its end is not where to start. Where a
-// question followed output, or it failed, the end stays on the screen.
+// is one of the commands whose output is a list of instructions (spo lost), and
+// it succeeded. Every other output ends with what came of it, and stays at the end.
 //
 // spec: SPO-Xmail-OUT-882
 func (r *runState) readsFromTop() bool {
-	if r.err != nil || r.review {
-		return false
-	}
-	printed := false
-	for _, s := range r.segs {
-		if s.kind == segPrompt {
-			if printed {
-				return false
-			}
-			continue
-		}
-		printed = printed || len(s.data) > 0
-	}
-	return true
+	return r.err == nil && r.node != nil && r.node.pathString() == "lost"
 }
 
 func (m *model) scrollKey(k keyInput) {

@@ -562,7 +562,7 @@ func TestJourney04PeerDeclinesAndWrongWitness(t *testing.T) {
 	b.waitFor(t, "is pending. Read it with: spo party review")
 	m := reviewIDRE.FindStringSubmatch(b.out.String())
 	bob.do(bob.g("party", "refuse", m[1], "--reason", "not my pool")...)
-	a.waitFor(t, "SigningRefusal")
+	a.waitFor(t, "refusal to sign from bob")
 	b.stop(t)
 	a.stop(t)
 	notLeaked(t, a.out.String()+alice.do("outbox"), "not my pool") // the reason stays with bob

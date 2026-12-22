@@ -206,8 +206,10 @@ func TestPTYLostStartsAtTheTop(t *testing.T) {
 	alice := newOperator(t, "alice", "offline")
 	p := startSpo(t, small, narrow, "-C", alice.dir)
 	open := func() {
+		p.wait("session off")
 		p.send("/")
 		p.typeText("lost")
+		p.wait("Print what to do")
 		p.send(keyEnter)
 		p.wait("[ Run ]")
 		p.send(keyCtrlR)
