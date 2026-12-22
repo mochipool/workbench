@@ -357,3 +357,87 @@ func TestTryReadReleasesTheBufferWhenTheReaderPanics(t *testing.T) {
 type panicReader struct{}
 
 func (panicReader) Read([]byte) (int, error) { panic("boom") }
+
+// A system that refuses to lock more memory, for a reason the budget does not
+// show, is ErrMemoryLimit from every constructor: memguard is not called (it
+// would wipe every buffer and panic), the charge is given back, and what is
+// already held stays whole.
+func TestASystemRefusalIsAnErrorFromEveryConstructor(t *testing.T) {
+	held, err := TryTake([]byte("kept"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Destroy()
+	before := Budget()
+	saved := lockable
+	t.Cleanup(func() { lockable = saved })
+	var asked []int
+	refusing := true
+	lockable = func(size int) error {
+		asked = append(asked, size)
+		return errors.New("resource temporarily unavailable")
+	}
+	makers := map[string]func() (*Buffer, error){
+		"TryNew":  func() (*Buffer, error) { return TryNew(32) },
+		"TryTake": func() (*Buffer, error) { return TryTake([]byte("abcdef")) },
+		"Fill": func() (*Buffer, error) {
+			return Fill(32, func([]byte) error {
+				if refusing {
+					t.Error("Fill ran its function")
+				}
+				return nil
+			})
+		},
+		"TryRead": func() (*Buffer, error) { return TryRead(strings.NewReader("abcdef")) },
+	}
+	for name, mk := range makers {
+		b, err := mk()
+		if b != nil || !errors.Is(err, ErrMemoryLimit) || !strings.Contains(err.Error(), "the system refused to lock") {
+			t.Errorf("%s: %v, %v", name, b, err)
+		}
+	}
+	if len(asked) != len(makers) {
+		t.Errorf("the system was asked %d times for %d constructors", len(asked), len(makers))
+	}
+	for _, size := range asked {
+		if size <= 0 || size%os.Getpagesize() != 0 {
+			t.Errorf("the system was asked for %d bytes, not whole pages", size)
+		}
+	}
+	if after := Budget(); after.Used != before.Used || after.Live != before.Live {
+		t.Errorf("the budget after the refusals: %+v, before: %+v", after, before)
+	}
+	if err := held.Use(func(b []byte) error {
+		if string(b) != "kept" {
+			t.Errorf("the held secret reads %q", b)
+		}
+		return nil
+	}); err != nil {
+		t.Errorf("the held secret: %v", err)
+	}
+	// and with the system willing again, the same calls work
+	lockable, refusing = saved, false
+	for name, mk := range makers {
+		b, err := mk()
+		if err != nil {
+			t.Errorf("%s after the refusal ended: %v", name, err)
+			continue
+		}
+		b.Destroy()
+	}
+}
+
+// The question put to the system is answered by the system: a size it can lock
+// is accepted and leaves nothing locked or mapped behind that the budget would
+// miss, and a size no system has is refused.
+func TestTheSystemIsReallyAsked(t *testing.T) {
+	if err := lockableBySystem(os.Getpagesize()); err != nil {
+		t.Fatalf("one page: %v", err)
+	}
+	// root may lock past the limit, so there is nothing a system would refuse
+	if b := Budget(); !b.Unlimited && os.Geteuid() != 0 {
+		if err := lockableBySystem(int(b.Limit) + 64*os.Getpagesize()); err == nil {
+			t.Errorf("more than the limit of %d bytes was locked", b.Limit)
+		}
+	}
+}

@@ -14,6 +14,10 @@
 // ErrMemoryLimit in the message. The count covers buffers made through this
 // package; pages locked by memguard itself (its internal key) are covered by
 // a fixed reserve.
+//
+// The count is of this process's own limit. Before each buffer the package
+// also asks the system whether it will lock that much (reserve), so a refusal
+// for any other reason is ErrMemoryLimit as well and not memguard's panic.
 package secret
 
 import (
@@ -151,6 +155,49 @@ func charge(n int) (cost, epoch uint64, err error) {
 	return cost, acct.epoch, nil
 }
 
+// makeMu makes the question to the system and memguard's constructor one step.
+var makeMu sync.Mutex
+
+// guarded reserves n bytes and, if the budget and the system allow them, runs
+// mk, memguard's constructor of the buffer.
+func guarded(n int, mk func() *memguard.LockedBuffer) (*memguard.LockedBuffer, uint64, uint64, error) {
+	makeMu.Lock()
+	defer makeMu.Unlock()
+	cost, epoch, err := reserve(n)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	return mk(), cost, epoch, nil
+}
+
+// lockable asks the system whether it will lock size more bytes. A test's seam.
+var lockable = lockableBySystem
+
+// reserve is what every constructor does before it calls memguard: it charges
+// the budget for n bytes, and then asks the system itself whether it will lock
+// that much (it maps and locks the bytes, and lets them go). The budget knows
+// this process's limit only. A system can refuse for reasons the count does not
+// show (a limit for all processes together, a limit of its own on one process),
+// and memguard answers a refusal by wiping every live buffer and panicking. So
+// a refusal here is ErrMemoryLimit, with the charge given back, and memguard is
+// not called. The question and memguard's own lock are one step for this
+// process (guarded holds makeMu over both), so two goroutines cannot both be
+// told yes for the last page. Another process can still take the last of a
+// system-wide limit in between, and memguard's own buffers (its key, which it
+// renews in the background) are made outside the lock; the reserve of the
+// budget is for those.
+func reserve(n int) (cost, epoch uint64, err error) {
+	cost, epoch, err = charge(n)
+	if err != nil || cost == 0 {
+		return cost, epoch, err
+	}
+	if perr := lockable(int(cost)); perr != nil {
+		uncharge(cost, epoch)
+		return 0, 0, fmt.Errorf("%w: the system refused to lock %d more bytes: %v", ErrMemoryLimit, cost, perr)
+	}
+	return cost, epoch, nil
+}
+
 func uncharge(cost, epoch uint64) {
 	acct.mu.Lock()
 	defer acct.mu.Unlock()
@@ -167,11 +214,11 @@ func wrap(b *memguard.LockedBuffer, cost, epoch uint64) *Buffer {
 
 // TryNew returns a buffer of n random bytes, or ErrMemoryLimit.
 func TryNew(n int) (*Buffer, error) {
-	cost, epoch, err := charge(n)
+	b, cost, epoch, err := guarded(n, func() *memguard.LockedBuffer { return memguard.NewBufferRandom(n) })
 	if err != nil {
 		return nil, err
 	}
-	return wrap(memguard.NewBufferRandom(n), cost, epoch), nil
+	return wrap(b, cost, epoch), nil
 }
 
 // New is TryNew that panics with ErrMemoryLimit when the budget is exhausted.
@@ -186,12 +233,12 @@ func New(n int) *Buffer {
 // TryTake moves src into guarded memory and wipes src. It wipes src also when
 // it fails, so a refused secret does not linger in the caller's slice.
 func TryTake(src []byte) (*Buffer, error) {
-	cost, epoch, err := charge(len(src))
+	b, cost, epoch, err := guarded(len(src), func() *memguard.LockedBuffer { return memguard.NewBufferFromBytes(src) })
 	if err != nil {
 		clear(src)
 		return nil, err
 	}
-	return wrap(memguard.NewBufferFromBytes(src), cost, epoch), nil
+	return wrap(b, cost, epoch), nil
 }
 
 // Take is TryTake that panics with ErrMemoryLimit when the budget is
@@ -210,11 +257,10 @@ func Take(src []byte) *Buffer {
 // fails or panics. It returns ErrMemoryLimit, without calling fn, when the
 // budget is exhausted.
 func Fill(n int, fn func(b []byte) error) (*Buffer, error) {
-	cost, epoch, err := charge(n)
+	b, cost, epoch, err := alloc(n)
 	if err != nil {
 		return nil, err
 	}
-	b := memguard.NewBuffer(n)
 	ok := false
 	defer func() {
 		if !ok {
@@ -232,11 +278,7 @@ func Fill(n int, fn func(b []byte) error) (*Buffer, error) {
 
 // alloc charges the budget for n bytes and then allocates a zeroed buffer.
 func alloc(n int) (*memguard.LockedBuffer, uint64, uint64, error) {
-	cost, epoch, err := charge(n)
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	return memguard.NewBuffer(n), cost, epoch, nil
+	return guarded(n, func() *memguard.LockedBuffer { return memguard.NewBuffer(n) })
 }
 
 func drop(b *memguard.LockedBuffer, cost, epoch uint64) {
