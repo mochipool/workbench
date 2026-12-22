@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/hex"
+	"fmt"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/sharedwallet"
+	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 )
 
 // ADR 0019 keeps a few primitives in the domain, which imports no library:
@@ -292,6 +294,41 @@ func TestOpCertAgainstBursa(t *testing.T) {
 		}
 	}
 	t.Logf("%d certificates read by both alike, %d by bursa only", both, stricter)
+}
+
+// The content and the hash of a .plutus file, which the domain reads.
+//
+// spec: SPO-Xledger-INV-940
+func TestPlutusScriptFileAgainstGouroboros(t *testing.T) {
+	r := rand.New(rand.NewPCG(80, 7))
+	same, refused := 0, 0
+	for range 3000 {
+		flat := make([]byte, r.IntN(400))
+		for i := range flat {
+			flat[i] = byte(r.Uint32())
+		}
+		inner := cborBytes(nil, flat)
+		file := cborBytes(nil, inner)
+		if r.IntN(2) == 0 {
+			file[r.IntN(min(len(file), 8))] ^= 1 << r.IntN(8)
+		}
+		ours, err := txbuild.ParseScriptFile(fmt.Appendf(nil, `{"type":"PlutusScriptV3","cborHex":"%x"}`, file))
+		if err != nil {
+			refused++
+			continue
+		}
+		var lib common.PlutusV3Script
+		if n, err := cbor.Decode(file, &lib); err != nil || n != len(file) {
+			t.Fatalf("%x: we read it, gouroboros: %d, %v", file, n, err)
+		}
+		if !bytes.Equal(ours.Bytes, lib) || ours.Hash != [28]byte(lib.Hash()) {
+			t.Fatalf("%x: we read %x, gouroboros %x", file, ours.Bytes, []byte(lib))
+		}
+		same++
+	}
+	if same < 1000 || refused < 100 {
+		t.Errorf("%d read, %d refused", same, refused)
+	}
 }
 
 // isCanonical reports definite lengths, shortest heads and no tag,

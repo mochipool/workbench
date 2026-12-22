@@ -40,10 +40,11 @@ Date: 2026-12-22. For [ADR 0019](../explanation/adr/0019-cardano-primitives-from
 | Protocol parameter update | `native/govparams.go` (294, mapping) | `conway.ConwayProtocolParameterUpdate` | **adopted now** | Cost models of up to 23 values were indefinite, now definite as cardano-cli writes them |
 | Hashes | `golang.org/x/crypto/blake2b` | `common.Blake2b224Hash`, `256` | keep | One call of the same function; the domain cannot import gouroboros |
 | Node-to-client queries | `native/n2c` | `protocol/localstatequery` and others | adopted before | v0.227.3 read constitution, committee and last enacted actions from a real node; v0.219.0 could not |
-| Transaction body, witnesses, fee | `native/tx.go` (603), `domain/txbuild` | `conway.ConwayTransactionBody`, `bursa.AssembleTransaction`, `MinFee` | **remaining phase** | below |
-| Metadata JSON to CBOR | `native/metadata.go` (682) | `common.TransactionMetadatum` | remaining phase | cardano-cli's no-schema rules are ours in any case |
-| Script data hash | `native/plutus.go` (110) | `common` cost-model language views | remaining phase | |
-| Body view for a signer | `native/txview.go` (1102), `cborview.go` (163) | decoding by gouroboros | wrap | The strict pass over the bytes is ours: definite lengths, shortest heads, no duplicate keys |
+| Transaction body, witness set, fee | `native/tx.go` (525) | gouroboros' input, output, value and set types; `bursa.AssembleTransaction`, `MinFee` | **adopted now** | The body map is ours, in cardano-cli's key order; below |
+| Metadata | `native/metadata.go` (574) | `common.DecodeMetadatumRaw`, gouroboros `cbor` | **adopted now** | cardano-cli's no-schema rules for JSON are ours, and so are the limits (64 bytes, 100 levels, a label once) |
+| Script data hash | `native/plutus.go` (71) | `common.RedeemerKey`, `common.EncodeLangViews` | **adopted now** | The redeemer data keeps its bytes |
+| `.plutus` file | `domain/txbuild/plutus.go` | `common.PlutusV3Script` | keep | The domain's exported surface; equal (`TestPlutusScriptFileAgainstGouroboros`) |
+| Body view for a signer | `native/txview.go` (1102), `cborview.go` (164) | decoding by gouroboros | wrap | The strict pass over the bytes is ours: definite lengths, shortest heads, no duplicate keys |
 | Poll and token metadata | `domain/poll`, `domain/tokenmeta` | none | keep | No types |
 | Execution units of a guardrails script | none: a provider answers | `conway.EvaluatePlutusScripts` (plutigo) | not assessed | It takes a transaction, a ledger state and cost models. It would remove the need for a provider offline; it needs its own comparison with a node's units and a bound on work for a hostile script |
 
@@ -51,24 +52,19 @@ Date: 2026-12-22. For [ADR 0019](../explanation/adr/0019-cardano-primitives-from
 
 `hostile_test.go` changes every byte of real files, cuts them, and adds bytes: 70 certificate files, 43 pool certificates, 64 vote files, 88 action files. Every mutation is refused or is written back byte for byte. No panic was seen in gouroboros or bursa. gouroboros' own limits are wide (16384 nesting levels, up to 131072 entries), so the size limit on what we read is what bounds memory.
 
-## Design for the transaction builder
+## The transaction builder
 
-What gouroboros v0.227.3 does today, checked by running it:
+What gouroboros v0.227.3 does, checked by running it, and what the builder does about it:
 
-| Point | Behaviour | What the builder needs |
+| Point | Behaviour | The builder |
 | --- | --- | --- |
-| Input set | `NewConwayTransactionInputSet` writes a plain array; the tag 258 comes only from a decoded set | Encode the set with `cbor.Set`, or build by decoding. cardano-cli tags it |
-| Input index | above 65535 is refused at decode | Correct: the ledger's index has 16 bits. Refuse the same at build |
-| Outputs | `BabbageTransactionOutput` writes the map form; the array form only when decoded from it (`legacyOutput` is unexported) | cardano-cli writes the array form for an output without inline datum or script, and the ledger sizes that form (SPO-Cutxo-INV-007): encode `alonzo.AlonzoTransactionOutput` there |
-| Zero values | fee 0 and an empty output list are written; a ttl, start or total collateral of 0 is left out | Matters for a total collateral or a validity bound of 0 only: refuse them at build, or write the field ourselves |
-| Key order | ascending (0, 1, 2, 3 ...) | cardano-cli writes 0, 13, 1, 16, 17, 2, 3, 4, 5, 14, 9, 11, 7, 19, 20. The order changes the transaction id, not its validity |
+| Input set | `NewConwayTransactionInputSet` writes a plain array; the tag 258 comes only from a decoded set | Writes the set with `cbor.SetType`, tagged, as cardano-cli does |
+| Input index | above 65535 is refused at decode | Refuses the same: the ledger's index has 16 bits |
+| Outputs | `BabbageTransactionOutput` writes the map form; the array form only when decoded from it (`legacyOutput` is unexported) | cardano-cli writes the array form for an output without inline datum or script, and the ledger sizes that form (SPO-Cutxo-INV-007): writes `alonzo.AlonzoTransactionOutput` |
+| Zero values | fee 0 and an empty output list are written; a ttl, start or total collateral of 0 is left out | Does not use the body type, so the TTL is always written |
+| Key order | ascending (0, 1, 2, 3 ...) | cardano-cli writes 0, 13, 1, 16, 17, 2, 3, 4, 5, 14, 9, 11, 7, 19, 20. The order changes the transaction id, not its validity. Ours is an ordered list of keys and values |
 | Long lists | indefinite above 23 entries | Hardware wallets (CIP-21) need definite: `encodeLedger` |
 
-Therefore:
+What guards it: the golden record holds bodies, refusals, signed transactions, fees, minimum outputs and a seeded sweep of 120 cases; the parity tests compare with cardano-cli; `TestJourney*` and the hardware stand-in read the result. The old and the new builder were compared once over random bodies (more than 23 of each entry, all fields, damaged metadata) before the old one went.
 
-1. `encodeLedger(any)` stays the one way out. The body is an ordered list of (key, value) pairs whose values are gouroboros types, not `ConwayTransactionBody`, so cardano-cli's key order survives. `ConwayTransactionBody` decodes the result, as the cross-check that exists today.
-2. One field for each commit, in this order: inputs, collateral and reference inputs; outputs and mint; withdrawals and required signers; certificates (they are ready); votes and proposals (`encodeVote` and `encodeAction` give the values); metadata; script data hash.
-3. `domain/txbuild` keeps its types and exported surface: selection, change, minimum output, fee rules and the layout of witnesses are our rules, not encodings. Only the CBOR head in `txbuild/plutus.go` moves, behind the port that `native` implements.
-4. `cborview.go` stays, as the strict check of a body somebody else made. `govcbor.go` goes with `encodeVotingProcedures`.
-
-What guards it: the golden record holds bodies, signed transactions, fees, minimum outputs and a seeded sweep of 120 cases; the parity tests compare with cardano-cli; `TestJourney*` and the hardware stand-in read the result. **Missing in the golden record, to add first:** refusals of the builder, a body with a Plutus script and votes together, and more than 23 inputs, outputs and withdrawals.
+**Cost.** A body with 300 inputs and 300 outputs takes 5.8 ms to build, 3.2 ms before.

@@ -32,11 +32,11 @@ var handWrittenCodecs = map[string]int{
 	"internal/domain/nativescript/script.go": 2,
 	"internal/domain/cose/cbor.go":           2,
 	"internal/domain/pool/envelope.go":       2,
+	"internal/domain/txbuild/plutus.go":      1,
 	// Metadata shapes gouroboros has no type for.
 	"internal/domain/poll/poll.go":      1,
 	"internal/domain/tokenmeta/cbor.go": 6,
-	// The transaction builder and the strict view of a body: the remaining phase.
-	"internal/domain/txbuild/plutus.go":      1,
+	// The strict view of a body somebody else made, and the head writer.
 	"internal/adapters/native/cborview.go":   1,
 	"internal/adapters/native/ledgercbor.go": 1, // definite lengths, and a map in a given order
 }

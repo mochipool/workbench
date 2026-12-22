@@ -1,6 +1,6 @@
 # ADR 0019: Cardano primitives come from Blink Labs' modules
 
-Status: accepted, 2026-12-22 (GitHub issue #80). The leaf primitives are migrated; the transaction builder is [the remaining phase](#remaining-phase-the-transaction-builder). Extends [ADR 0007](./0007-native-first-with-blink-labs.md). The evidence, primitive by primitive, is in the [inventory](../../development/blinklabs-inventory.md).
+Status: accepted, 2026-12-22 (GitHub issue #80). Every phase is done; the last was [the transaction builder](#the-transaction-builder). Extends [ADR 0007](./0007-native-first-with-blink-labs.md). The evidence, primitive by primitive, is in the [inventory](../../development/blinklabs-inventory.md).
 
 ## Context
 
@@ -65,12 +65,15 @@ The price is a mapping between two sets of types in `adapters/native`.
 * gouroboros writes sets, maps and lists of more than 23 entries with an indefinite length. Hardware wallets need definite ones, so `encodeLedger` rewrites the lengths. That is the one place that touches the library's output.
 * An upgrade re-runs the golden, differential and parity tests, and the opt-in test against a real node (`SPO_N2C_SOCKET`).
 
-## Remaining phase: the transaction builder
+## The transaction builder
 
-Not started: other work was changing the builder's callers. Its exported surface is unchanged. In this phase:
+Done on 2026-12-22, last, because other work was changing its callers. The surface of `domain/txbuild` and of the ports is unchanged, and so is every value of the golden record.
 
-* `adapters/native/tx.go` (body, witness set, transaction), `encodeVotingProcedures`, `encodeProposals`, `metadata.go`, `plutus.go`, and the strict readers `cborview.go` and `govcbor.go`;
-* the CBOR head in `domain/txbuild/plutus.go`;
-* removal of these files from the archtest list.
+* The values of a body are gouroboros' types: inputs, collateral, outputs, mint, reward addresses, required signers, votes, redeemers, the language view, metadata. Certificates, proposals, native scripts and redeemer data go in as the bytes they already have.
+* **The body map is ours** (`orderedMap`). cardano-cli does not write the keys ascending, and `ConwayTransactionBody` does. `ConwayTransactionBody` also writes inputs without tag 258 and outputs in the map form.
+* Each body is decoded with gouroboros and its id compared with bursa's before it is returned, as before.
+* Before the old builder was removed, about 5000 random bodies were built with both: the same bytes, the same refusals.
 
-The design, with what gouroboros' Conway body does today, is in the [inventory](../../development/blinklabs-inventory.md#design-for-the-transaction-builder).
+Still written by hand, and on the archtest list: the strict reader of a body somebody else made (`cborview.go`); one function that writes a head (`ledgercbor.go`), for definite lengths, `orderedMap` and key files written straight into guarded memory; and the byte string of a `.plutus` file (`domain/txbuild/plutus.go`), which stays in the domain because `ParseScriptFile` is part of its surface, and is held to gouroboros by `TestPlutusScriptFileAgainstGouroboros`.
+
+The reasons in detail are in the [inventory](../../development/blinklabs-inventory.md#the-transaction-builder).

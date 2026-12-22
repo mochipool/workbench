@@ -21,5 +21,5 @@ Not upstream behaviour: the scripts hand a certificate, vote or action file to c
 
 ## Invariants
 
-- **SPO-Xledger-INV-940** What stays written by hand (bech32, ids, native scripts, COSE, reading an operational certificate) gives the same value as Blink Labs' code for everything both read, and accepts nothing that theirs refuses, over random values and hostile encodings.
+- **SPO-Xledger-INV-940** What stays written by hand (bech32, ids, native scripts, COSE, reading an operational certificate and a `.plutus` file) gives the same value as Blink Labs' code for everything both read, and accepts nothing that theirs refuses, over random values and hostile encodings.
 - **SPO-Xledger-INV-941** The bytes of every primitive are recorded, and a change of the record is explained in the commit that makes it.
