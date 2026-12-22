@@ -75,6 +75,7 @@ func newNode(env *cli.Env, o cli.WireOptions, errw io.Writer) (*n2c.Client, erro
 	}
 	env.OnClose(func() { _ = c.Close() })
 	env.Endpoints[string(c.Source())] = n.Address
+	env.Hosts = append(env.Hosts, cli.HostUse{URL: n.Address, For: "chain reads and submission", Setting: "[node] address", Chosen: true})
 	return c, nil
 }
 
@@ -308,7 +309,7 @@ func wireChain(env *cli.Env, o cli.WireOptions, errw io.Writer) error {
 	if err := wireTxWatchers(env, o, errw); err != nil {
 		return err
 	}
-	announceFetches(env, errw)
+	announceFetches(env, o, errw)
 	return nil
 }
 
@@ -405,6 +406,11 @@ func wireNodeFirst(env *cli.Env, o cli.WireOptions, cfg config.Config, errw io.W
 		}
 		for k, v := range web.Endpoints {
 			env.Endpoints[k] = v
+		}
+		for _, h := range web.Hosts {
+			if h.Setting != parametersSetting { // the node answers for the parameters
+				env.Hosts = append(env.Hosts, h)
+			}
 		}
 		mergeWeb(env, web)
 	}

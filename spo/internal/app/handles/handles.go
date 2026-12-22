@@ -23,9 +23,10 @@ var (
 	ErrOffline = errors.New("ADA Handles can only be resolved with a chain provider, not offline")
 	// ErrNoChainProvider: no asset-holder reader was composed (SPO-Caddr-PRE-003).
 	ErrNoChainProvider = errors.New("this network has no chain provider to look a handle up with")
-	// ErrNoDirectory: no Handle API for the network, which sub-handles need
+	// ErrNoDirectory: no Handle API (the network has none, or the operator
+	// switched it off: SPO-Xhosts-IF-002), which sub-handles need
 	// (SPO-Caddr-PRE-007).
-	ErrNoDirectory = errors.New("this network has no Handle API; sub-handles cannot be resolved")
+	ErrNoDirectory = errors.New("no Handle API is asked here (the network has none, or [handles] url in spo.toml is \"off\"); sub-handles cannot be resolved")
 	// ErrNotFound: neither the classic nor the CIP-68 lookup of a root handle
 	// found exactly one holder (SPO-Caddr-PRE-006).
 	ErrNotFound = errors.New("the handle could not be resolved: no holder found")

@@ -160,6 +160,8 @@ type WorkspaceConfig struct {
 	Hardware *HardwareConfig
 	// Handles is the optional [handles] section; nil keeps the network's API.
 	Handles *HandlesConfig
+	// IPFS is nil when the file has no [ipfs] section.
+	IPFS *IPFSConfig
 	// Party and Tailcat are the optional [party] and [tailcat] sections.
 	Party   *PartyConfig
 	Tailcat *TailcatConfig
@@ -261,7 +263,20 @@ type OgmiosConfig struct{ URL, TokenRecord string }
 
 // KoiosConfig is the [koios] section. URL empty means the network's public
 // endpoint.
-type KoiosConfig struct{ URL string }
+// ParametersURL is where light mode reads the protocol parameters document:
+// empty for the network's hosted one, FromProvider for the provider's own answer.
+type KoiosConfig struct{ URL, ParametersURL string }
+
+// FromProvider and HostOff are the words of a host setting that name no host
+// (SPO-Xhosts-IF-001, SPO-Xhosts-IF-002).
+const (
+	FromProvider = "provider"
+	HostOff      = "off"
+)
+
+// IPFSConfig is the [ipfs] section: the gateway ipfs:// documents are read
+// through, empty for the default, HostOff for none.
+type IPFSConfig struct{ Gateway string }
 
 // Modes of operation.
 const (

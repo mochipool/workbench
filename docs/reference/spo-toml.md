@@ -28,6 +28,7 @@ device = "desk"                    # optional: the name others see
 
 [koios]                 # optional; present = Koios is the chosen chain provider
 url = "https://preview.koios.rest/api/v1"   # optional endpoint override
+parameters_url = "provider"                  # optional: the parameters from Koios itself, not from the hosted document
 
 [ogmios]                # optional; a second provider (Demeter or self-hosted)
 url = "https://ogmios.example/"             # required in the section
@@ -39,10 +40,13 @@ min_trezor = "2.7.2"
 min_keystone = "1.7.7"
 
 [handles]               # optional
-url = "https://preview.api.handle.me"       # ADA Handle API root override
+url = "https://preview.api.handle.me"       # ADA Handle API root override, or "off"
+
+[ipfs]                  # optional
+gateway = "https://ipfs.io/ipfs/"           # the gateway for ipfs:// anchor documents, or "off"
 
 [registry]              # optional
-url = "https://tokens.cardano.org/metadata"  # token-registry server root
+url = "https://tokens.cardano.org/metadata"  # token-registry server root, or "off"
 
 [party]                 # optional; multi-party signing, file transport
 inbox = "party/inbox"   # default; relative to the workspace directory
@@ -88,12 +92,15 @@ timeout_seconds = 30
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `network` | string | `mainnet`, `preprod` or `preview`. Selects the preset below and the bundled genesis files. |
-| `mode` | string | `online` (node socket; not built yet), `light` (Koios) or `offline` (clock; no chain check). |
+| `mode` | string | `online` (your own node, `[node]`), `light` (Koios) or `offline` (clock; no chain check). |
 | `[store]` | section | Where the sealed workspace is, when it is not in this directory. The file itself always stays on this computer. Written by `store move` and `store attach`; see [work from any computer](../how-to/work-from-any-computer.md). |
 | `[store] location` | string | `s3://bucket[/prefix]`, or a directory (relative to this file). `--store` and `SPO_STORE` come before it. It is not used, and the command fails, when another user could change this file (a link, another owner, group or world writable), as for `[vault]` and `[kms]`. |
 | `[store] device` | string | 1 to 32 of `A-Z a-z 0-9 . _ -`: the name another computer shows while this one holds the workspace. `SPO_DEVICE` comes before it. Absent: no name is sent. |
+| `[node] address` | string | The operator's own node, for `online` mode or in the provider order: a socket path, `unix:PATH`, or `tcp://HOST:PORT` (`spo provider set node ADDRESS`). No default: no node is contacted without it. |
+| `[node] timeout_seconds` | integer | The longest wait for one answer of the node, 1 to 600. Absent: the program's default. |
 | `[koios]` | section | The operator's choice of Koios as chain provider. `mode = "light"` needs `[koios]`, `[ogmios]` or `[node]`. Ignored in `offline` mode. |
 | `[koios] url` | string | Koios API root. When absent, the network's public endpoint. `https` is required except for a loopback host. |
+| `[koios] parameters_url` | string | Where light mode reads the protocol parameters document. Absent: the network's hosted document in the table below, as upstream. `"provider"`: no document; the configured provider answers for the parameters, and with Koios alone the constitution, the last enacted actions and a new transfer file (`offline new`, `offline add`) are then not available, with the reason (SPO-Xhosts-INV-002). Else the URL of another copy, which is checked as the hosted one is: the network, and an age of at most six hours. `https` is required except for a loopback host. `provider set koios` keeps it. Not used in online mode. |
 | `[ogmios]` | section | The operator's choice of an Ogmios endpoint as chain provider: hosted by Demeter or self-hosted. Written by `provider set demeter` or `provider set ogmios`. |
 | `[ogmios] url` | string | The endpoint, required: there is no public one. `https` is required except for a loopback host. A host name that starts with `dmtr_` carries a Demeter API key and is refused. |
 | `[ogmios] token_record` | string | Name of the Secret record that holds the API key (default `ogmios`). |
@@ -103,15 +110,17 @@ timeout_seconds = 30
 | `[hardware] wait_seconds` | integer | How long a command waits for the device to answer before failing with "no hardware wallet answered" (1 to 3600; default 60). |
 | `[hardware] min_ledger`, `min_trezor`, `min_keystone` | string | Minimum app (Ledger) or firmware version of that vendor, dotted numbers such as `8.0.8`. Defaults are upstream's (`8.0.8`, `2.7.2`, `1.7.7`). Lowering one is the operator's decision and the device's profile is judged against it. |
 | `[handles]` | section | ADA Handle API settings. |
-| `[handles] url` | string | Handle API root. When absent, the network's (`mainnet` `https://api.handle.me`, `preprod` `https://preprod.api.handle.me`, `preview` `https://preview.api.handle.me`). `https` is required except for a loopback host. An unusable value makes capability `ada-handle` absent with the reason; other commands are unaffected. |
+| `[handles] url` | string | Handle API root. When absent, the network's (`mainnet` `https://api.handle.me`, `preprod` `https://preprod.api.handle.me`, `preview` `https://preview.api.handle.me`). `https` is required except for a loopback host. An unusable value makes capability `ada-handle` absent with the reason; other commands are unaffected. `"off"`: the API is never asked and sub-handles are refused; a root handle is still looked up at the chain provider. |
+| `[ipfs]` | section | How `ipfs://` documents are read. |
+| `[ipfs] gateway` | string | The root that the path of an `ipfs://` anchor URL is appended to. When absent, `https://ipfs.io/ipfs/`, which upstream uses. `"off"`: such a document is refused; `https://` ones are still read. `https` is required except for a loopback host. The document is checked against its hash either way. |
 | `[registry]` | section | The token-registry server (CIP-26) that `asset meta check` asks. |
-| `[registry] url` | string | The server root; a subject is appended to it (`GET <url>/<subject>`). When absent, mainnet uses the public server `https://tokens.cardano.org/metadata`; **preprod and preview have none**, because the testnet host of upstream's preset (`metadata.cardano-testnet.iohkdev.io`) no longer resolves. On a test network, capability `token-registry` is absent, with that reason, until a `url` is set. `https` is required except for a loopback host; a URL with credentials, a query or a fragment is unusable and makes the capability absent with the reason. Read in light mode only: offline there is no registry. `asset meta generate` needs no registry. |
+| `[registry] url` | string | The server root; a subject is appended to it (`GET <url>/<subject>`). When absent, mainnet uses the public server `https://tokens.cardano.org/metadata`; **preprod and preview have none**, because the testnet host of upstream's preset (`metadata.cardano-testnet.iohkdev.io`) no longer resolves. On a test network, capability `token-registry` is absent, with that reason, until a `url` is set. `https` is required except for a loopback host; a URL with credentials, a query or a fragment is unusable and makes the capability absent with the reason. `"off"`: no registry is asked. Read in light mode only: offline there is no registry. `asset meta generate` needs no registry. |
 | `[party]` | section | Where the file transport keeps its directories. |
 | `[party] inbox` | string | The inbox directory, relative to the workspace directory unless absolute. Default `party/inbox`. It must be a local directory only the operator can write to (not a link, not group- or other-writable, not a network or FUSE file system) and **never a synced folder**. `spo party inbox import` refuses it otherwise. |
 | `[party] outbox` | string | Where `party request export` and the invitations of `party serve` write by default. Default `party/outbox`. |
 | `[tailcat]` | section | The tailcat transport. |
 | `[tailcat] port` | integer | The TCP port a coordinator serves and a signer dials, 1 to 65535. Default 7345. |
-| `[tailcat] derp_map_url` | string | Where tailcat fetches its DERP map from (the servers that pass packets between two machines with no direct path; they see no plaintext). `https`, or `http` from this computer. Default: tailcat's own. |
+| `[tailcat] derp_map_url` | string | Where tailcat fetches its DERP map from (the servers that pass packets between two machines with no direct path; they see no plaintext). `https`, or `http` from this computer. Default: the tunnel library's, `https://tailcat.dev/derpmap.json`; the command says which host it asks ([Hosts](./hosts.md)). |
 | `[tailcat] relay` | string | The address of [your group's own relay](../how-to/run-a-private-relay.md), as `spo relay show` prints it. Then no map is fetched and no public server is used. Not together with `derp_map_url`. After a change, make new cards: `spo party card export FILE --new-address`. |
 | `[tui]` | section | The [terminal UI](./spo-tui.md#screen-lock). |
 | `[tui] idle_lock` | integer | Minutes without a key press before the screen locks, 0 to 1440. Default 15. `0` turns the idle lock off. |
@@ -148,7 +157,7 @@ From the upstream presets ([Cconf](../../spec/upstream/common/Cconf.md): SPO-Cco
 | `preprod` | `1` | `addr_test` | 4 | `https://preprod.koios.rest/api/v1` | `https://uptime.live/data/cardano/parms/preprod-parameters.json` | `https://preprod.api.handle.me` |
 | `preview` | `2` | `addr_test` | 0 | `https://preview.koios.rest/api/v1` | `https://uptime.live/data/cardano/parms/preview-parameters.json` | `https://preview.api.handle.me` |
 
-The address prefix is CIP-19, not part of Cconf. The light-mode parameters URL is in the table but no command uses it yet.
+The address prefix is CIP-19, not part of Cconf. `[koios] parameters_url` replaces the light-mode parameters URL. Every host, with how to replace it: [Hosts](./hosts.md).
 
 ## Genesis files
 

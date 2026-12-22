@@ -182,7 +182,7 @@ func wireTo(errw io.Writer, store ports.Store, o cli.WireOptions) (*cli.Env, err
 	env.Bundle = tf
 	env.Sinks = func(dir string) (ports.FileSink, error) { return transferfile.DirSink{Dir: dir}, nil }
 	env.TxViewer = native.TxViewer{}
-	wireParty(env, store, o.Workspace)
+	wireParty(env, store, o, errw)
 	env.MetadataFiles, env.MsgEncrypter, env.PolicyIDs = upstreamdir.MetadataFiles{}, native.CIP83{}, led
 	env.VKeyDeriver = native.VKeyDeriver{}
 	env.VKeyEnvelopes, env.VrfVKeys = native.VKeyDeriver{}, native.VRFDeriver{}
@@ -220,6 +220,7 @@ func wireTo(errw io.Writer, store ports.Store, o cli.WireOptions) (*cli.Env, err
 	// The ticker-protection lookup is built in no mode: upstream posts the
 	// ticker and the registration protection key to a hard-coded third-party
 	// URL (hazard H6). A lookup will be opt-in and will never send the key.
+	env.Hosts = append(env.Hosts, unlockHosts(o)...)
 	env.Absent(cli.CapDRepCross, noDRepCross)
 	env.Absent(cli.CapAnchorFetch, "this mode downloads no anchor documents: give the anchor hash with the URL; it is recorded as given and the document is not checked")
 	env.Absent(cli.CapAnchorVerify, "no CIP-100/108/119 verifier is built (it needs cardano-signer); a command that would verify an anchor document refuses unless given --anchor-unverified")
@@ -327,6 +328,24 @@ func noCrossCheck(primary string) string {
 	return "there is no second independent reward-account source besides " + primary + ", so reads that need corroboration are refused unless the command is given --single-source; name a second provider with: spo provider set demeter --url URL"
 }
 
+// parametersSetting is the setting that names the host of the parameters document.
+const parametersSetting = "[koios] parameters_url"
+
+// parametersURL is the light-mode parameters document in effect; empty when the
+// chain provider answers for the parameters itself.
+func parametersURL(o cli.WireOptions) string {
+	if o.Config.Koios != nil {
+		switch u := o.Config.Koios.ParametersURL; u {
+		case "":
+		case cli.FromProvider:
+			return ""
+		default:
+			return u
+		}
+	}
+	return o.Preset.LightParametersURL
+}
+
 func wireLight(env *cli.Env, o cli.WireOptions) error {
 	url := o.Config.Koios.URL
 	if url == "" {
@@ -357,21 +376,24 @@ func wireLight(env *cli.Env, o cli.WireOptions) error {
 	env.Metadata = metadataFetcher
 	env.Absent(cli.CapCrossCheck, noCrossCheck(string(k.Source())))
 	env.Endpoints[string(k.Source())] = url
+	env.Hosts = append(env.Hosts, cli.HostUse{URL: url, For: "chain reads and submission", Setting: "[koios] url", Chosen: true})
 	// Upstream light mode takes the protocol parameters, the constitution and
 	// the last enacted action ids from the hosted light-mode parameters file,
-	// not from Koios (SPO-Clight-EXT-001, SPO-25a-MODE-002).
-	if o.Preset.LightParametersURL != "" {
-		lp, err := koios.NewLightParameters(koios.LightConfig{URL: o.Preset.LightParametersURL, Magic: o.Preset.Magic})
+	// not from Koios (SPO-Clight-EXT-001, SPO-25a-MODE-002), unless the operator
+	// says otherwise (SPO-Xhosts-IF-001).
+	if purl := parametersURL(o); purl != "" {
+		lp, err := koios.NewLightParameters(koios.LightConfig{URL: purl, Magic: o.Preset.Magic})
 		if err != nil {
 			return err
 		}
-		env.Params = hostedParameters{ProtocolParametersReader: lp, url: o.Preset.LightParametersURL}
+		env.Hosts = append(env.Hosts, cli.HostUse{URL: purl, For: "protocol parameters, constitution, last enacted actions", Setting: parametersSetting, Chosen: o.Config.Koios.ParametersURL != ""})
+		env.Params = hostedParameters{ProtocolParametersReader: lp, url: purl}
 		env.Constitution, _ = any(lp).(ports.ConstitutionReader)
 		env.LastEnacted, _ = any(lp).(ports.LastEnactedReader)
-		env.Endpoints[string(lp.Source())] = o.Preset.LightParametersURL
+		env.Endpoints[string(lp.Source())] = purl
 	} else {
 		env.Params = k
-		const noDoc = "light mode reads this from the hosted light-mode parameters document (as upstream does), and this network has no such document configured"
+		const noDoc = "light mode reads this from the hosted light-mode parameters document (as upstream does), and none is configured ([koios] parameters_url in spo.toml is \"provider\", or the network has no such document)"
 		env.Absent(cli.CapConstitution, noDoc)
 		env.Absent(cli.CapLastEnacted, noDoc)
 	}

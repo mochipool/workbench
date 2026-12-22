@@ -1,0 +1,27 @@
+{
+  "poolName": "p",
+  "poolOwner": [
+    {
+      "ownerName": "CHANGE-ME-owner",
+      "ownerWitness": "local"
+    }
+  ],
+  "poolRewards": "CHANGE-ME-reward",
+  "poolPledge": "100000000000",
+  "poolCost": "10000000000",
+  "poolMargin": "0.10",
+  "poolRelays": [
+    {
+      "relayEntry": "relay.CHANGE-ME.example",
+      "relayPort": "3001",
+      "relayType": "DNS"
+    }
+  ],
+  "poolMetaName": "CHANGE-ME pool name",
+  "poolMetaDescription": "CHANGE-ME pool description",
+  "poolMetaTicker": "CHANGE-ME",
+  "poolMetaHomepage": "https://CHANGE-ME.example/",
+  "poolMetaUrl": "https://CHANGE-ME.example/p.metadata.json",
+  "poolExtendedMetaUrl": "",
+  "---": "DO NOT EDIT OR DELETE BELOW THIS LINE"
+}

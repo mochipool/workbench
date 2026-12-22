@@ -179,7 +179,7 @@ func TestPoolDescriptorNewShowSet(t *testing.T) {
 		`"relayType": "SRV"`, `"---": "DO NOT EDIT OR DELETE BELOW THIS LINE"`)
 	// The order is the upstream template's.
 	last := -1
-	for _, k := range operatorFields {
+	for _, k := range pool.OperatorFields() {
 		i := strings.Index(show, `"`+k+`"`)
 		if i < last {
 			t.Errorf("%s is out of order in:\n%s", k, show)

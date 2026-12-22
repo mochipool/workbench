@@ -34,6 +34,9 @@ var ErrRegionNotInMap = errors.New("tailcat stream: the DERP map has no region o
 // a node that a RegionPin could not hold (RegionNode.Check).
 var ErrRegionBadNode = errors.New("tailcat stream: the DERP map's region has a node the configuration could not name")
 
+// ErrMap: the map of relays could not be fetched. NewAddress and Listen return it.
+var ErrMap = errors.New("tailcat stream: the DERP map cannot be fetched")
+
 // ErrRegionUnreachable is what Listen returns when no DERP node of the pinned
 // region completed a verified TLS and DERP handshake before the start's context
 // ended.
@@ -116,7 +119,7 @@ func regionOfMap(ctx context.Context, id int, url string) (*tailcfg.DERPRegion, 
 	}
 	dm, err := tc.FetchDERPMap(ctx, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("tailcat stream: fetching the DERP map for the pinned region %d: %w", id, err)
+		return nil, fmt.Errorf("%w for the pinned region %d: %w", ErrMap, id, err)
 	}
 	r := dm.Regions[tailcfg.DERPRegionID(id)]
 	if r == nil || len(r.Nodes) == 0 {

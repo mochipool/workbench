@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/peerproof"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
@@ -188,7 +189,7 @@ func TestRegistryWritesKeepRelayIdentities(t *testing.T) {
 		if err := (Registry{}).Put(w, mkParty(3, "bob")); err != nil {
 			return err
 		}
-		_, err := Registry{}.SetScope(w, "bob", party.Scope{Unscoped: true})
+		_, err := Registry{}.SetScope(w, "bob", party.Scope{KeyRoles: []custody.Role{custody.RoleStake}, Unscoped: true})
 		return err
 	}); err != nil {
 		t.Fatal(err)

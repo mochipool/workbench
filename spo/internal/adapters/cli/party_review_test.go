@@ -207,6 +207,42 @@ func TestRefuseSendsOnlyDeclinedAndKeepsTheReasonLocal(t *testing.T) {
 	}
 }
 
+// noNote is a store that cannot write the operator's note on a declined request.
+type noNote struct{ SealedStore }
+
+type noNoteWriter struct{ ports.Writer }
+
+var errDiskFull = errors.New("the disk is full")
+
+func (s noNote) Update(ctx context.Context, f func(ports.Writer) error) error {
+	return s.SealedStore.Update(ctx, func(w ports.Writer) error { return f(noNoteWriter{w}) })
+}
+
+func (w noNoteWriter) Put(ref ports.Ref, b []byte) error {
+	if strings.Contains(string(b), "request-decline-note") {
+		return errDiskFull
+	}
+	return w.Writer.Put(ref, b)
+}
+
+// A reason that could not be written is not passed over in silence, and the
+// operator is told that the request itself is declined.
+//
+// spec: SPO-Xparty-INV-401
+func TestALostDeclineNoteIsReported(t *testing.T) {
+	s := newPscene(t)
+	id := s.imported("register mypool")
+	f := s.bob
+	f.wrapSealed = func(st SealedStore) SealedStore { return noNote{st} }
+	out, err := f.run(f.term(), "party", "refuse", id, "--reason", "risky")
+	if !errors.Is(err, errDiskFull) || !strings.Contains(err.Error(), "the request is declined") || !strings.Contains(out, "Declined request") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if items := f.outbox(); len(items) != 1 || items[0].Type != string(party.TypeSigningRefusal) {
+		t.Errorf("outbox %+v", items)
+	}
+}
+
 // The response goes back by file under the spec's name and the coordinator
 // accepts it.
 //

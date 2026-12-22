@@ -71,6 +71,7 @@ Operator workflows:
 * [spo CLI](./reference/spo-cli.md)
 * [spo TUI](./reference/spo-tui.md)
 * [spo.toml](./reference/spo-toml.md)
+* [Hosts](./reference/hosts.md): every host `spo` can contact, and how to replace or turn off each
 * [Workflows](./reference/workflows.md)
 * [Run state](./reference/run-state.md)
 

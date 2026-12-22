@@ -59,7 +59,9 @@ type TxIDCalculator interface {
 	TransactionID(cbor []byte) (chain.TxID, error)
 }
 
-// MetadataFetcher downloads the published pool metadata. The adapter limits
+// MetadataFetcher downloads the published pool metadata, or the anchor document of
+// a governance record, whose URL may be an ipfs:// one: the adapter knows the
+// gateway, and refuses when the operator has none. The adapter limits
 // the size it reads (SPO-05c-SEC-005); the use case refuses an answer larger
 // than pool.MaxMetadataBytes either way.
 type MetadataFetcher interface {

@@ -141,8 +141,8 @@ for the offline entry and is never sent anywhere and never printed.`,
 					return err
 				}
 				if d, err := readDescriptorOf(ctx, s.Store, name); err == nil {
-					if ph := placeholderFields(d); len(ph) > 0 {
-						return fmt.Errorf("the descriptor still holds %s placeholders in: %s; set them with `spo pool descriptor set %s KEY=VALUE`", placeholder, strings.Join(ph, ", "), name)
+					if ph := d.Placeholders(); len(ph) > 0 {
+						return fmt.Errorf("the descriptor still holds %s placeholders in: %s; set them with `spo pool descriptor set %s KEY=VALUE`", pool.Placeholder, strings.Join(ph, ", "), name)
 					}
 				}
 				key, err := a.readProtectionKey(protectionFD)

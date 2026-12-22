@@ -12,9 +12,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
+	"github.com/mochipool/workbench/spo/internal/app/peerlink"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
 // Timings of the long-running commands. Variables so that a test can shorten
@@ -165,31 +167,14 @@ func (r *partyRun) serve(ctx context.Context, invites []string, outboxDir string
 	if len(allowed) == 0 {
 		return errors.New("no enrolled signer has a tailcat node key, so nobody could be admitted. tailcat admits every client when its allow-list is empty, so spo refuses to start. Enroll a signer whose identity has a node key (they add one with spo party rotate --tailcat, and you accept their new identity)")
 	}
-	nodeRef, pskRef := ports.NamedRef{Name: "local", Kind: ports.TailcatNodeKey}, ports.NamedRef{Name: "local", Kind: ports.TailcatPSK}
-	var have bool
-	if err := r.s.Store.View(ctx, func(rd ports.NamedReader) error {
-		var err error
-		have, err = rd.Exists(pskRef)
-		return err
-	}); err != nil {
+	if err := r.ensureLinkKeys(ctx, peerlink.LinkKeysRequest{PSK: true}); err != nil {
 		return err
 	}
-	if !have {
-		k, err := tc.NewNodeKey() // 32 random bytes: a pre-shared key is one too
-		if err != nil {
-			return err
-		}
-		err = r.s.Store.Update(ctx, func(w ports.NamedWriter) error { return w.PutSecret(pskRef, k) })
-		k.Destroy()
-		if err != nil {
-			return err
-		}
-	}
-	nodeKey, err := r.openSecret(ctx, nodeRef)
+	nodeKey, err := r.openSecret(ctx, peerport.OwnNodeKey)
 	if err != nil {
 		return err
 	}
-	psk, err := r.openSecret(ctx, pskRef)
+	psk, err := r.openSecret(ctx, peerport.OwnPSK)
 	if err != nil {
 		nodeKey.Destroy()
 		return err
@@ -416,7 +401,7 @@ func (r *partyRun) connect(ctx context.Context, coordName string, f *signerFlags
 	if err != nil {
 		return err
 	}
-	nodeKey, err := r.openSecret(ctx, ports.NamedRef{Name: "local", Kind: ports.TailcatNodeKey})
+	nodeKey, err := r.openSecret(ctx, peerport.OwnNodeKey)
 	if err != nil {
 		addr.Destroy()
 		return err

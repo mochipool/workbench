@@ -74,7 +74,7 @@ func nearest(ctx context.Context, url string) (int, error) {
 	}
 	dm, err := tc.FetchDERPMap(ctx, opts...)
 	if err != nil {
-		return 0, fmt.Errorf("tailcat stream: fetching the DERP map: %w", err)
+		return 0, fmt.Errorf("%w: %w", ErrMap, err)
 	}
 	id, err := tc.PickBestRegion(ctx, dm)
 	if err != nil {

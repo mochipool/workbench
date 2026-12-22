@@ -6,8 +6,10 @@ import (
 	"go/token"
 	"io/fs"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -186,8 +188,8 @@ func TestUseCasesAskThePortForTheTime(t *testing.T) {
 // (debt D4). A command parses, asks, calls a use case and prints; a transaction
 // is a use case. The numbers may only go down.
 var cliTransactions = map[string]int{
-	"assetmeta.go": 1, "checkpoint.go": 2, "mail_box.go": 2, "party.go": 2, "party_link.go": 2, "party_net.go": 1,
-	"party_review.go": 1, "pooldescriptor.go": 2, "provider.go": 2, "rename.go": 2, "store_purge.go": 1,
+	"assetmeta.go": 1, "checkpoint.go": 2, "mail_box.go": 2, "party_link.go": 1,
+	"provider.go": 2, "rename.go": 2, "store_purge.go": 1,
 }
 
 // storeWrites counts the calls x.Update(ctx, func(...) error {...}).
@@ -250,29 +252,52 @@ func TestTheDrivingAdaptersHoldNoTechnology(t *testing.T) {
 	}
 }
 
-// builtInHosts is every host whose name is compiled into this module's code, with the
-// file that names it. The owner's rule is that no server is a point every operator
-// depends on, so a new host here is a decision and goes into the table of
-// docs/development/architecture-audit.md. One host is not visible to this test:
-// tailcat's default DERP map, which the library names itself.
-var builtInHosts = map[string]string{
-	"api.koios.rest":                      "internal/adapters/config/presets.go",
-	"preprod.koios.rest":                  "internal/adapters/config/presets.go",
-	"preview.koios.rest":                  "internal/adapters/config/presets.go",
-	"api.handle.me":                       "internal/adapters/config/presets.go",
-	"preprod.api.handle.me":               "internal/adapters/config/presets.go",
-	"preview.api.handle.me":               "internal/adapters/config/presets.go",
-	"uptime.live":                         "internal/adapters/config/presets.go", // debt D7: no setting replaces it
-	"tokens.cardano.org":                  "internal/adapters/tokenregistry/tokenregistry.go",
-	"metadata.cardano-testnet.iohkdev.io": "internal/adapters/tokenregistry/tokenregistry.go", // named, never contacted: no preset uses it
-	"ipfs.io":                             "internal/domain/governance/anchor.go",             // debt D7: in the domain, and no setting replaces it
+// builtInHost is a host compiled in as a default: the one file that names it and
+// the setting of spo.toml that replaces it.
+type builtInHost struct{ file, setting string }
+
+// builtInHosts is every host whose name is compiled into this module's code. The
+// owner's rule is that no server is a point every operator depends on, so a new
+// host here is a decision: it needs a setting that replaces it and a row in
+// docs/reference/hosts.md, which this test compares with the list.
+var builtInHosts = map[string]builtInHost{
+	"api.koios.rest":        {presetsFile, "[koios] url"},
+	"preprod.koios.rest":    {presetsFile, "[koios] url"},
+	"preview.koios.rest":    {presetsFile, "[koios] url"},
+	"api.handle.me":         {presetsFile, "[handles] url"},
+	"preprod.api.handle.me": {presetsFile, "[handles] url"},
+	"preview.api.handle.me": {presetsFile, "[handles] url"},
+	"uptime.live":           {presetsFile, "[koios] parameters_url"},
+	"ipfs.io":               {"internal/adapters/config/config.go", "[ipfs] gateway"},
+	"tokens.cardano.org":    {"internal/adapters/tokenregistry/tokenregistry.go", "[registry] url"},
+	// named, never contacted: no preset uses it
+	"metadata.cardano-testnet.iohkdev.io": {"internal/adapters/tokenregistry/tokenregistry.go", "[registry] url"},
 }
 
-// hostsIn are the hosts of the string literals that are a whole http(s) URL.
+const presetsFile = "internal/adapters/config/presets.go"
+
+// hostSuffixes are the domains a host is put together with, and the files that do.
+var hostSuffixes = map[string][]string{
+	".amazonaws.com":    {"internal/platform/stsweb/stsweb.go", "internal/adapters/cli/unlock.go"},
+	".amazonaws.com.cn": {"internal/platform/stsweb/stsweb.go"},
+}
+
+// libraryHosts are named by a library, not by this module's code; the test beside
+// the composition root (TestTheTunnelsDefaultHostIsOnThePage) reads the library's value.
+var libraryHosts = map[string]string{"tailcat.dev": "[tailcat] derp_map_url"}
+
+var suffixText = regexp.MustCompile(`^\.[a-z0-9-]+\.[a-z]{2,}(\.[a-z]{2,})?$`)
+
+// hostsIn are the hosts of the string literals that are a whole http(s) URL, and
+// the literals that are the end of a host name (".example.com").
 func hostsIn(file *ast.File) (out []string) {
 	ast.Inspect(file, func(x ast.Node) bool {
 		if l, ok := x.(*ast.BasicLit); ok && l.Kind == token.STRING {
 			s, _ := strconv.Unquote(l.Value)
+			if suffixText.MatchString(s) && slices.ContainsFunc([]string{".com", ".net", ".org", ".io", ".dev", ".cn", ".live", ".rest", ".me"}, func(e string) bool { return strings.HasSuffix(s, e) }) {
+				out = append(out, s)
+				return true
+			}
 			if strings.ContainsAny(s, " \n") || (!strings.HasPrefix(s, "https://") && !strings.HasPrefix(s, "http://")) {
 				return true
 			}
@@ -285,26 +310,131 @@ func hostsIn(file *ast.File) (out []string) {
 	return out
 }
 
+// spec: SPO-Xhosts-IF-001, SPO-Xhosts-IF-002
 func TestEveryBuiltInHostIsKnown(t *testing.T) {
 	seen := map[string]bool{}
 	eachFile(t, []string{"internal", "cmd"}, func(rel string, f *ast.File, _ *token.FileSet) {
 		for _, h := range hostsIn(f) {
 			seen[h] = true
-			if builtInHosts[h] != rel {
+			if builtInHosts[h].file != rel && !slices.Contains(hostSuffixes[h], rel) {
 				t.Errorf("%s names the host %s, which is not in builtInHosts for this file", rel, h)
 			}
 		}
 	})
-	for h := range builtInHosts {
+	want := map[string]string{} // as the page writes it, and its setting
+	for h, b := range builtInHosts {
+		want[h] = b.setting
 		if !seen[h] {
-			t.Logf("%s is no longer named: remove it from builtInHosts", h)
+			t.Errorf("%s is no longer named: remove it from builtInHosts", h)
 		}
 	}
-	f, err := parser.ParseFile(token.NewFileSet(), "x.go", "package x\nconst a, b = \"https://relay.example.com/x\", \"https://\"\n", 0)
+	for h := range hostSuffixes {
+		want["*"+h] = "[kms] private_endpoint"
+		if !seen[h] {
+			t.Logf("%s is no longer named: remove it from hostSuffixes", h)
+		}
+	}
+	for h, s := range libraryHosts {
+		want[h] = s
+	}
+	comparePage(t, want)
+	compareNamedHosts(t)
+	f, err := parser.ParseFile(token.NewFileSet(), "x.go", "package x\nconst a, b, c, d = \"https://relay.example.com/x\", \"https://\", \".example.com\", \".spo.toml\"\n", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h := hostsIn(f); len(h) != 1 {
+	if h := hostsIn(f); len(h) != 2 {
 		t.Errorf("the check does not bite: %v", h)
+	}
+}
+
+// compareNamedHosts holds the table "Hosts you name" to the settings that the
+// composition root says name a host (the Setting of a HostUse, "[section] key"):
+// each is on the page, and in spo-toml.md.
+func compareNamedHosts(t *testing.T) {
+	t.Helper()
+	page, err := os.ReadFile("../../../docs/reference/hosts.md")
+	if err != nil {
+		t.Skipf("the documentation is not beside the module: %v", err)
+	}
+	toml, err := os.ReadFile("../../../docs/reference/spo-toml.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setting := regexp.MustCompile(`^\[[a-z]+\] [a-z_]+$`)
+	found := map[string]bool{}
+	files, _ := filepath.Glob("../../cmd/spo/*.go")
+	for _, p := range files {
+		if strings.HasSuffix(p, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), p, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(x ast.Node) bool {
+			if l, ok := x.(*ast.BasicLit); ok && l.Kind == token.STRING {
+				if s, _ := strconv.Unquote(l.Value); setting.MatchString(s) {
+					found[s] = true
+				}
+			}
+			return true
+		})
+	}
+	for _, must := range []string{"[tailcat] relay", "[ogmios] url", "[store] location"} {
+		if !found[must] {
+			t.Errorf("the check does not see the setting %s", must)
+		}
+	}
+	for s := range found {
+		for name, text := range map[string][]byte{"hosts.md": page, "spo-toml.md": toml} {
+			if !strings.Contains(string(text), "`"+s+"`") {
+				t.Errorf("the setting %s names a host and is not in docs/reference/%s", s, name)
+			}
+		}
+	}
+}
+
+// comparePage holds the table "Built-in hosts" of docs/reference/hosts.md equal to
+// the hosts of the code, each with its setting in the row, and each setting
+// documented in spo-toml.md.
+func comparePage(t *testing.T, want map[string]string) {
+	t.Helper()
+	page, err := os.ReadFile("../../../docs/reference/hosts.md")
+	if err != nil {
+		t.Skipf("the documentation is not beside the module: %v", err)
+	}
+	toml, err := os.ReadFile("../../../docs/reference/spo-toml.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, table, _ := strings.Cut(string(page), "\n## Built-in hosts\n")
+	table, _, _ = strings.Cut(table, "\n## ")
+	code := regexp.MustCompile("`([^`]+)`")
+	have := map[string]bool{}
+	for _, line := range strings.Split(table, "\n") {
+		cells := strings.Split(line, "|")
+		if len(cells) < 6 {
+			continue
+		}
+		for _, m := range code.FindAllStringSubmatch(cells[1], -1) {
+			h := m[1]
+			have[h] = true
+			s, known := want[h]
+			switch {
+			case !known:
+				t.Errorf("hosts.md lists %s, which the code does not name", h)
+			case !strings.Contains(line, "`"+s+"`"):
+				t.Errorf("hosts.md does not say that %s replaces %s", s, h)
+			}
+		}
+	}
+	for h, s := range want {
+		if !have[h] {
+			t.Errorf("%s has no row in the table of docs/reference/hosts.md", h)
+		}
+		if !strings.Contains(string(toml), "`"+s+"`") {
+			t.Errorf("the setting %s is not documented in docs/reference/spo-toml.md", s)
+		}
 	}
 }

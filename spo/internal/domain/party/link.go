@@ -47,14 +47,11 @@ func CheckDialKey(k NodeKey, of Fingerprint, own *NodeKey, existing []Party) err
 		return fmt.Errorf("%w: this device", ErrNodeKeyInUse)
 	}
 	for _, q := range existing {
-		if !q.Active() {
-			continue
-		}
-		if (q.Identity.Node != nil && *q.Identity.Node == k) || (q.Fingerprint != of && q.Link != nil && q.Link.Dial == k) {
+		if q.Fingerprint == of && q.Active() && q.Identity.Node != nil && *q.Identity.Node == k {
 			return fmt.Errorf("%w: %s", ErrNodeKeyInUse, q.Name)
 		}
 	}
-	return nil
+	return keyFree(k, of, existing)
 }
 
 // LinkCard: any party to any party that enrolled it. [address, listen node key,

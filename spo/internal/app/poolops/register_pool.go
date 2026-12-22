@@ -147,7 +147,7 @@ type RegisterPool struct {
 	// Parties resolves a party name of the descriptor (ownerWitness, or a
 	// stored collection of an older version) to its fingerprint. nil resolves
 	// none: such a slot is unassigned.
-	Parties ports.PartyRegistry
+	Parties ports.PartyReader
 	// DiscardOnDecline removes the collection when the final confirmation is
 	// declined (SPO-05c-PR-004 answered Yes).
 	DiscardOnDecline bool

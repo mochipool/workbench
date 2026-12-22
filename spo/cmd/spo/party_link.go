@@ -81,7 +81,7 @@ type elsewhere struct{ error }
 func (e elsewhere) Unwrap() error        { return e.error }
 func (e elsewhere) Is(target error) bool { return target == uidesk.ErrElsewhere }
 
-func wireLink(reg partystore.Registry, vault ports.NamedVault, workspace string) cli.LinkOps {
+func wireLink(reg partystore.Registry, vault ports.NamedVault, workspace string, relays relayMap) cli.LinkOps {
 	tunnel := func(derp string, onFault func(error)) peertunnel.Tunnel {
 		return peertunnel.New(peertunnel.Config{Vault: vault, DERPMapURL: derp, AskRelay: relay.Check, Region: derpRegion, OnStuck: onFault})
 	}
@@ -93,12 +93,22 @@ func wireLink(reg partystore.Registry, vault ports.NamedVault, workspace string)
 		DialKey:     tunnel("", nil).DialKey,
 		PeerDialKey: tunnel("", nil).PeerDialKey,
 		NewAddress: func(ctx context.Context, derp string) (*secret.Buffer, error) {
-			return tunnel(derp, nil).NewAddress(ctx)
+			if err := relays.open(derp); err != nil {
+				return nil, err
+			}
+			a, err := tunnel(derp, nil).NewAddress(ctx)
+			return a, relays.explain(derp, err)
 		},
 		CheckRelay: func(ctx context.Context, address string, peer *party.NodeKey) error {
+			if err := relays.open(address); err != nil {
+				return err
+			}
 			return tunnel(address, nil).CheckRelay(ctx, peer)
 		},
 		Start: func(ctx context.Context, c cli.LinkConfig) (peerport.Link, error) {
+			if relays.offline { // the relay is that of the stored address: no map is read
+				return nil, errOfflineLink
+			}
 			release, err := lockTunnel(workspace)
 			if errors.Is(err, peertunnel.ErrInUse) {
 				return nil, elsewhere{err}

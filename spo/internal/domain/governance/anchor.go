@@ -99,18 +99,3 @@ func ParseAnchorWords(url, hash string) (Anchor, error) {
 	}
 	return Anchor{URL: u, Hash: h}, nil
 }
-
-// FetchURL is the URL an anchor document is downloaded from: an ipfs://<path>
-// URL is read through the gateway (`https://ipfs.io/ipfs/` by default); the
-// ipfs:// URL itself stays in the certificate.
-//
-// spec: SPO-21b-EXT-002, SPO-21c-EXT-003, SPO-24a-EXT-001, SPO-25a-EXT-001
-func FetchURL(anchorURL, gateway string) string {
-	if p, ok := strings.CutPrefix(anchorURL, "ipfs://"); ok {
-		if gateway == "" {
-			gateway = "https://ipfs.io/ipfs/"
-		}
-		return strings.TrimSuffix(gateway, "/") + "/" + strings.TrimPrefix(p, "/")
-	}
-	return anchorURL
-}

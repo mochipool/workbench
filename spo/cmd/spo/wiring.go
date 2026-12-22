@@ -257,7 +257,7 @@ func loadWith(load func(string) (config.Config, error), dir string) (cli.Workspa
 	}
 	out := cli.WorkspaceConfig{Network: c.Network, Mode: c.Mode, BackendRefusal: c.Untrusted, RewriteRefusal: c.RewriteRefusal(), RemovedProvider: c.RemovedProvider}
 	if c.Koios != nil {
-		out.Koios = &cli.KoiosConfig{URL: c.Koios.URL}
+		out.Koios = &cli.KoiosConfig{URL: c.Koios.URL, ParametersURL: c.Koios.ParametersURL}
 	}
 	if c.Ogmios != nil {
 		out.Ogmios = &cli.OgmiosConfig{URL: c.Ogmios.URL, TokenRecord: c.Ogmios.TokenRecord}
@@ -276,6 +276,9 @@ func loadWith(load func(string) (config.Config, error), dir string) (cli.Workspa
 	}
 	if c.Handles != nil {
 		out.Handles = &cli.HandlesConfig{URL: c.Handles.URL}
+	}
+	if c.IPFS != nil {
+		out.IPFS = &cli.IPFSConfig{Gateway: c.IPFS.Gateway}
 	}
 	if c.Registry != nil {
 		out.Registry = &cli.RegistryConfig{URL: c.Registry.URL}
@@ -304,7 +307,7 @@ func loadWith(load func(string) (config.Config, error), dir string) (cli.Workspa
 func toConfig(c cli.WorkspaceConfig) config.Config {
 	out := config.Config{Network: c.Network, Mode: c.Mode}
 	if c.Koios != nil {
-		out.Koios = &config.Koios{URL: c.Koios.URL}
+		out.Koios = &config.Koios{URL: c.Koios.URL, ParametersURL: c.Koios.ParametersURL}
 	}
 	if c.Ogmios != nil {
 		out.Ogmios = &config.Ogmios{URL: c.Ogmios.URL, TokenRecord: c.Ogmios.TokenRecord}
@@ -323,6 +326,9 @@ func toConfig(c cli.WorkspaceConfig) config.Config {
 	}
 	if c.Handles != nil {
 		out.Handles = &config.Handles{URL: c.Handles.URL}
+	}
+	if c.IPFS != nil {
+		out.IPFS = &config.IPFS{Gateway: c.IPFS.Gateway}
 	}
 	if c.Registry != nil {
 		out.Registry = &config.Registry{URL: c.Registry.URL}

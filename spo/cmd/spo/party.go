@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"io"
 
 	"tailscale.com/tailcfg"
 
@@ -71,7 +72,11 @@ func proofSigning(signer ports.ProofSigner) func(ports.Clock, func(context.Conte
 
 // wireParty gives the Env the multi-party stack over the workspace's store
 // (nil in the probe that only inspects what a command needs).
-func wireParty(env *cli.Env, store ports.Store, workspace string) {
+func wireParty(env *cli.Env, store ports.Store, o cli.WireOptions, errw io.Writer) {
+	workspace, relays := o.Workspace, newRelayMap(o.Mode, errw)
+	if o.Mode == cli.ModeLight || o.Mode == cli.ModeOnline {
+		env.Hosts = append(env.Hosts, relayHost(o))
+	}
 	var named ports.NamedStore
 	var vault ports.NamedVault
 	if store != nil {
@@ -90,7 +95,6 @@ func wireParty(env *cli.Env, store ports.Store, workspace string) {
 	env.Party = &cli.PartyKit{
 		Kit:            envelope.Kit{Store: named, Vault: vault},
 		Registry:       reg,
-		SetScope:       reg.SetScope,
 		SetProof:       reg.SetProof,
 		Signing:        proofSigning(signers),
 		KeyOnDevice:    signers.IsHardware,
@@ -103,6 +107,9 @@ func wireParty(env *cli.Env, store ports.Store, workspace string) {
 			NewNodeKey: tailcat.NewKey,
 			NodePublic: tailcat.PublicKey,
 			NewServer: func(c cli.TailcatServerConfig) (cli.TailcatServer, error) {
+				if err := relays.open(c.DERPMapURL); err != nil {
+					return nil, err
+				}
 				release, err := exclusiveTunnel(workspace, c.NodeKey)
 				if err != nil {
 					return nil, err
@@ -116,6 +123,9 @@ func wireParty(env *cli.Env, store ports.Store, workspace string) {
 				return &exclusiveServer{s, release}, nil
 			},
 			NewClient: func(c cli.TailcatClientConfig) (cli.TailcatClient, error) {
+				if err := relays.open(c.DERPMapURL); err != nil {
+					return nil, err
+				}
 				release, err := exclusiveTunnel(workspace, c.NodeKey)
 				if err != nil {
 					return nil, err
@@ -130,7 +140,7 @@ func wireParty(env *cli.Env, store ports.Store, workspace string) {
 				return &exclusiveClient{cl, release}, nil
 			},
 		},
-		Link: wireLink(reg, vault, workspace),
+		Link: wireLink(reg, vault, workspace, relays),
 	}
 	// An offline snapshot is read from the path the operator names with
 	// --own-snapshot, after the command tree has judged the path.

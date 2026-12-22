@@ -540,7 +540,7 @@ func (uc CheckDRep) checkAnchor(ctx context.Context, st chain.DRepState) (Anchor
 	if uc.Verifier == nil && !uc.AnchorUnverifiedAcknowledged {
 		return AnchorCheck{}, ErrAnchorVerifierMissing
 	}
-	doc, err := uc.Anchors.Fetcher.Fetch(ctx, governance.FetchURL(st.AnchorURL, uc.Anchors.IPFSGateway))
+	doc, err := uc.Anchors.Fetcher.Fetch(ctx, st.AnchorURL)
 	if err != nil {
 		return AnchorCheck{Checked: true, Reason: "the document could not be fetched: " + err.Error()}, nil
 	}

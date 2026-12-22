@@ -175,6 +175,20 @@ type Directory interface {
 // The dot keeps it apart from every party: a party's name has none.
 var OwnAddress = ports.NamedRef{Name: "local.link", Kind: ports.TailcatAddr}
 
+// OwnNodeKey and OwnPSK are the records of this device's tunnel keys: the node
+// key it listens under, and the pre-shared key its address names.
+var (
+	OwnNodeKey = ports.NamedRef{Name: "local", Kind: ports.TailcatNodeKey}
+	OwnPSK     = ports.NamedRef{Name: "local", Kind: ports.TailcatPSK}
+)
+
+// KeyMaker makes the tunnel's keys.
+type KeyMaker interface {
+	// NewLinkKey returns 32 random bytes in guarded memory, fit for a node key
+	// and for a pre-shared key. The caller destroys them.
+	NewLinkKey() (*ports.Secret, error)
+}
+
 // PeerAddress is the record of the address in a party's link card. The address
 // of an invitation (`spo party connect`) is the record {name, TailcatAddr}, and
 // is left alone: the two may name different relay regions.

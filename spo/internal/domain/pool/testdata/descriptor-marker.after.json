@@ -1,0 +1,46 @@
+{
+  "poolName": "p",
+  "poolOwner": [
+    {
+      "ownerName": "a",
+      "ownerWitness": "local"
+    },
+    {
+      "ownerName": "b",
+      "ownerWitness": "external"
+    }
+  ],
+  "poolRewards": "w",
+  "poolPledge": "5",
+  "poolCost": "300000000",
+  "poolMargin": "0.03",
+  "poolRelays": [
+    {
+      "relayType": "IP6",
+      "relayEntry": "2001:db8::1",
+      "relayPort": "3001"
+    },
+    {
+      "relayType": "SRV",
+      "relayEntry": "_cardano._tcp.example.org",
+      "relayPort": ""
+    }
+  ],
+  "poolMetaName": "A <b> & \"c\"",
+  "poolMetaDescription": "Test",
+  "poolMetaTicker": "QRTZ",
+  "poolMetaHomepage": "https://example.org",
+  "poolMetaUrl": "https://example.org/p.json",
+  "poolExtendedMetaUrl": "https://example.org/ext.json",
+  "---": "DO NOT EDIT OR DELETE BELOW THIS LINE",
+  "poolID": "00ff",
+  "myNote": {
+    "b": [
+      1,
+      2.50
+    ],
+    "a": "<x>"
+  },
+  "regEpoch": 512,
+  "regProtectionKey": "k"
+}

@@ -15,6 +15,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
+// DefaultDERPMapURL is where the tunnel library reads its relay map from when
+// [tailcat] derp_map_url is not set: a third party's host, named by the library.
+const DefaultDERPMapURL = tc.DefaultDERPMapURL
+
 // ClientConfig configures the signer side (SPO-Xparty-IF-006).
 type ClientConfig struct {
 	// Address is the coordinator's tailcat address from its Invite, as text

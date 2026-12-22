@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -19,12 +18,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/ownproof"
 	"github.com/mochipool/workbench/spo/internal/app/parties"
 	"github.com/mochipool/workbench/spo/internal/app/peerlink"
-	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
+	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
 // partyRun is what a party command runs in: the open sealed workspace, its
@@ -199,7 +199,6 @@ const addNodeHint = "Add the node key with: spo party rotate --tailcat (every en
 // nodeKey returns the public half of this workspace's tailcat node key,
 // making and storing the key first when make is set and there is none.
 func (r *partyRun) nodeKey(ctx context.Context, make bool) (party.NodeKey, error) {
-	ref := ports.NamedRef{Name: "local", Kind: ports.TailcatNodeKey}
 	v, err := r.vault()
 	if err != nil {
 		return party.NodeKey{}, err
@@ -208,34 +207,31 @@ func (r *partyRun) nodeKey(ctx context.Context, make bool) (party.NodeKey, error
 	if t.NodePublic == nil {
 		return party.NodeKey{}, errors.New("this build has no tailcat transport")
 	}
-	var have bool
-	if err := r.s.Store.View(ctx, func(rd ports.NamedReader) error {
-		var err error
-		have, err = rd.Exists(ref)
-		return err
-	}); err != nil {
+	if err := r.ensureLinkKeys(ctx, peerlink.LinkKeysRequest{NewNode: make}); err != nil {
 		return party.NodeKey{}, err
 	}
-	if !have {
-		if !make {
-			return party.NodeKey{}, errors.New("this identity has no tailcat node key, so it cannot open a session (it can exchange files: spo outbox export, spo inbox import). " + addNodeHint)
-		}
-		k, err := t.NewNodeKey()
-		if err != nil {
-			return party.NodeKey{}, err
-		}
-		defer k.Destroy()
-		if err := r.s.Store.Update(ctx, func(w ports.NamedWriter) error { return w.PutSecret(ref, k) }); err != nil {
-			return party.NodeKey{}, err
-		}
-	}
-	k, err := v.Open(ctx, ref)
+	k, err := v.Open(ctx, peerport.OwnNodeKey)
 	if err != nil {
 		return party.NodeKey{}, err
 	}
 	defer k.Destroy()
 	return t.NodePublic(k)
 }
+
+// ensureLinkKeys runs the use case that makes the tunnel keys that are absent.
+func (r *partyRun) ensureLinkKeys(ctx context.Context, req peerlink.LinkKeysRequest) error {
+	err := peerlink.EnsureLinkKeys{Store: r.s.Store, Keys: linkKeyMaker(r.kit().Tailcat.NewNodeKey)}.Run(ctx, req)
+	if errors.Is(err, peerlink.ErrNoNodeKey) {
+		return fmt.Errorf("%w. %s", err, addNodeHint)
+	}
+	return err
+}
+
+// linkKeyMaker is the kit's key maker as the port: 32 random bytes, which serve
+// as a node key and as a pre-shared key.
+type linkKeyMaker func() (*secret.Buffer, error)
+
+func (f linkKeyMaker) NewLinkKey() (*ports.Secret, error) { return f() }
 
 func (a *app) partyShowCommand() *cobra.Command {
 	var handles bool
@@ -714,16 +710,7 @@ func warnUnverified(w io.Writer, name, why string) {
 		strconv.Quote(name), why)
 }
 
-func scopeText(s party.Scope) string {
-	if s.Empty() {
-		return "nothing (no key role, or neither a pool nor unscoped)"
-	}
-	t := fmt.Sprintf("key roles %v, pools %v", s.KeyRoles, s.Pools)
-	if s.Unscoped {
-		t += ", UNSCOPED"
-	}
-	return t
-}
+func scopeText(s party.Scope) string { return parties.ScopeText(s) }
 
 func (a *app) partyRevokeCommand() *cobra.Command {
 	var yes bool
@@ -785,24 +772,26 @@ that permits. To stop a party entirely use: spo party revoke.`,
 			if err != nil {
 				return err
 			}
-			if len(krs) == 0 || (len(sf.pools) == 0 && !sf.unscoped) {
+			next, err := party.NewScope(krs, sf.pools, sf.unscoped)
+			if err != nil {
+				return err
+			}
+			if next.Empty() {
 				return errors.New("give --key-role (at least one) and --pool and/or --unscoped: a scope that allows nothing is a revocation; use spo party revoke")
 			}
 			return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error {
-				k := r.kit()
-				cur, err := r.byName(ctx, args[0])
+				if _, err := r.byName(ctx, args[0]); err != nil {
+					return err
+				}
+				uc := parties.ChangeScope{Store: r.s.Store, Registry: r.kit().Registry, Clock: r.env.Clock}
+				change, err := uc.Propose(ctx, args[0], next)
 				if err != nil {
 					return err
 				}
-				pools, err := canonicalPools(sf.pools)
-				if err != nil {
-					return err
-				}
-				next := party.Scope{KeyRoles: krs, Pools: pools, Unscoped: sf.unscoped}
-				w := a.d.Out
-				fmt.Fprintf(w, "scope of %s\n  now   %s\n  new   %s\n", cur.Name, scopeText(cur.Scope), scopeText(next))
-				if scopeWidens(cur.Scope, next) {
-					if next.Unscoped && !cur.Scope.Unscoped {
+				cur, w := change.Party, a.d.Out
+				fmt.Fprintf(w, "scope of %s\n  now   %s\n  new   %s\n", cur.Name, scopeText(cur.Scope), scopeText(change.Next))
+				if change.Widens {
+					if change.Next.Unscoped && !cur.Scope.Unscoped {
 						fmt.Fprintln(w, unscopedWhy)
 					}
 					ok, err := a.askYes(ctx, "Widen this coordinator's scope?")
@@ -813,15 +802,7 @@ that permits. To stop a party entirely use: spo party revoke.`,
 						return errors.New("the scope was not changed")
 					}
 				}
-				var out party.Party
-				err = r.s.Store.Update(ctx, func(wr ports.NamedWriter) error {
-					var err error
-					if out, err = k.SetScope(wr, args[0], next); err != nil {
-						return err
-					}
-					return parties.AppendEvent(wr, parties.Event{At: r.env.Clock.Now(), Kind: "party-scope-changed", Peer: out.Fingerprint.String(),
-						Detail: out.Name + ": " + scopeText(next)})
-				})
+				out, err := uc.Run(ctx, change)
 				if err != nil {
 					return err
 				}
@@ -832,21 +813,6 @@ that permits. To stop a party entirely use: spo party revoke.`,
 	}
 	sf.add(cmd)
 	return cmd
-}
-
-// scopeWidens reports that next allows something old does not.
-func scopeWidens(old, next party.Scope) bool {
-	for _, r := range next.KeyRoles {
-		if !slices.Contains(old.KeyRoles, r) {
-			return true
-		}
-	}
-	for _, p := range next.Pools {
-		if !slices.Contains(old.Pools, p) {
-			return true
-		}
-	}
-	return next.Unscoped && !old.Unscoped
 }
 
 func (r *partyRun) byName(ctx context.Context, name string) (party.Party, error) {
@@ -931,24 +897,4 @@ func printEvent(w io.Writer, e parties.Event) {
 		fmt.Fprintf(w, " (x%d)", e.Count)
 	}
 	fmt.Fprintln(w)
-}
-
-// canonicalPools turns pool ids, pool1... or 56 hexadecimal characters, into
-// the bech32 form a body's pool is compared in (the same rule as enrollment).
-func canonicalPools(in []string) ([]string, error) {
-	var out []string
-	for _, p := range in {
-		if id, err := chain.ParsePoolBech32(p); err == nil {
-			out = append(out, id.Bech32())
-			continue
-		}
-		if raw, err := hex.DecodeString(strings.ToLower(p)); err == nil && len(p) == 56 {
-			var id chain.PoolID
-			copy(id[:], raw)
-			out = append(out, id.Bech32())
-			continue
-		}
-		return nil, fmt.Errorf("%w: %q", parties.ErrBadPool, p)
-	}
-	return out, nil
 }

@@ -87,7 +87,7 @@ Checked by running the release build for linux/amd64 with `HOME`, the XDG direct
 | Where you say | backups, exports and the other files a command is told to write |
 | `TMPDIR` | private directories `spo-state-*` and the like for the length of a command; they are removed, and the next run removes what a killed one left |
 
-Not exercised by that check: a session that reaches its peers, a bucket, hardware wallets and security keys, and the external tools' own files. A session needs the network: a device fetches the relay map from `tailcat.dev` once, when it chooses its link address (the first `spo party card export`, `session` or `serve`), and not when your group [runs its own relay](./run-a-private-relay.md).
+Not exercised by that check: a session that reaches its peers, a bucket, hardware wallets and security keys, and the external tools' own files. A session needs the network: a device fetches the relay map from `tailcat.dev` once, when it chooses its link address (the first `spo party card export`, `session` or `serve`), and not when your group [runs its own relay](./run-a-private-relay.md) or `[tailcat] derp_map_url` names another map. When the map cannot be fetched, the command stops and names the host ([Hosts](../reference/hosts.md)).
 
 ## Upgrade
 
