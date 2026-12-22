@@ -242,8 +242,12 @@ func (r *partyRun) deskInbox(ctx context.Context, l *liveDesk, names map[party.F
 			c.Flags = flags
 			return c
 		}
+		title := fmt.Sprintf("signing request %.4x for a %s key", q.ID[:], q.Role)
+		if q.Unchecked {
+			title += ", " + uncheckedText
+		}
 		out = append(out, uidesk.Item{ID: "request " + id, Kind: uidesk.Request, Peer: safePlain(q.From), Until: q.Expires, Unread: true,
-			Title: fmt.Sprintf("signing request %.4x for a %s key", q.ID[:], q.Role),
+			Title: title,
 			Open:  *with("review", l.flags), Approve: with("approve", l.flags), Refuse: with("refuse", nil)})
 	}
 	rots, err := node.PendingRotations(ctx)
@@ -313,7 +317,7 @@ func (r *partyRun) deskOutbox(ctx context.Context, names map[party.Fingerprint]s
 	slices.Reverse(items)
 	var waiting, done []uidesk.Out
 	for _, it := range items {
-		x := uidesk.Out{ID: it.ID, Peer: peerName(names, fpHex(it.To)), What: typeText(party.Type(it.Type)),
+		x := uidesk.Out{ID: it.ID, Peer: peerName(names, fpHex(it.To)), What: itemTypeText(it),
 			Waiting: !it.State(now).Done(), Status: itemStatus(it, names, routes, now), Retry: command([]string{"outbox", "retry"}, it.ID)}
 		if it.QueuedAt != 0 {
 			x.At = time.Unix(it.QueuedAt, 0)

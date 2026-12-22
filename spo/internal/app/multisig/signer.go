@@ -162,6 +162,12 @@ type storedRequest struct {
 	ResponseID string `json:"responseId,omitempty"`
 	Response   []byte `json:"response,omitempty"`
 	Closed     string `json:"closed,omitempty"` // outcome of a CollectionClosed
+	// Unchecked: the request waits like any other, with its body, but this
+	// signer's chain view gave no answer when it was checked. It is checked again
+	// (Recheck, ReviewRequest) and cannot be approved before that
+	// (SPO-Xparty-INV-201). UncheckedWhy is what the provider said.
+	Unchecked    bool   `json:"unchecked,omitempty"`
+	UncheckedWhy string `json:"uncheckedWhy,omitempty"`
 }
 
 type signerState struct {
@@ -195,6 +201,31 @@ func (s *signerState) pendingFrom(from string) int {
 		}
 	}
 	return n
+}
+
+// roomUnchecked refuses, with ErrQuota, one more unchecked request of a sender
+// that has as many, or as many bytes of them, as it may.
+//
+// spec: SPO-Xparty-INV-201
+func (s *signerState) roomUnchecked(add storedRequest) error {
+	n, size := 0, len(add.Body)+len(add.Aux)
+	for _, q := range s.Requests {
+		if q.From == add.From && q.Unchecked && (q.State == reqPending || q.State == reqSigning) {
+			n++
+			size += len(q.Body) + len(q.Aux)
+		}
+	}
+	if n >= party.MaxUncheckedPerSender || size > party.MaxUncheckedBytesPerSender {
+		return fmt.Errorf("%w: %d of them could not be checked against the chain yet", ErrQuota, n)
+	}
+	return nil
+}
+
+// refuse drops what a refused request is not kept with (SPO-Xparty-INV-022).
+func (q *storedRequest) refuse(reason string, silent bool) {
+	q.Body, q.Aux, q.Purpose, q.Operation = nil, nil, "", ""
+	q.State, q.Reason, q.Silent = reqRefused, reason, silent
+	q.Unchecked, q.UncheckedWhy = false, ""
 }
 
 // claimable reports that an approval may take the request: it is pending, or
@@ -574,10 +605,14 @@ func (s Signer) resolveFlow(ctx context.Context, v party.TxView, role custody.Ro
 			refs = append(refs, ref)
 		}
 	}
+	// No answer is not an answer: what the provider could not say is Unknown, and
+	// only what it did say is held against the body (ADR 0006).
 	got, err := s.Resolver.r.ResolveUtxos(ctx, refs)
 	if err != nil {
+		f.Unknown = true
 		return notChecked("the inputs cannot be resolved", err.Error())
 	}
+	var unknown *chain.OutRef
 	f.Inputs = map[party.ViewInput]party.ResolvedInput{}
 	for _, in := range v.Inputs {
 		ref := chain.OutRef{TxID: chain.TxID(in.TxID), Index: in.Index}
@@ -587,7 +622,10 @@ func (s Signer) resolveFlow(ctx context.Context, v party.TxView, role custody.Ro
 		case !ok && reading.IsNone():
 			return notChecked(fmt.Sprintf("input %s does not exist or is spent, as the provider says", ref), "")
 		case !ok:
-			return notChecked(fmt.Sprintf("input %s was not resolved", ref), reading.Why())
+			if unknown == nil { // a later input may still fail for certain
+				unknown = &ref
+			}
+			continue
 		}
 		info, err := s.Addresses.InspectAddress(u.Address)
 		r := party.ResolvedInput{Lovelace: uint64(u.Lovelace)}
@@ -615,6 +653,11 @@ func (s Signer) resolveFlow(ctx context.Context, v party.TxView, role custody.Ro
 			r.Assets = append(r.Assets, party.ViewAsset{Policy: a.Asset.Policy, Name: a.Asset.Name, Quantity: int64(a.Quantity)})
 		}
 		f.Inputs[in] = r
+	}
+	if unknown != nil {
+		f.Unknown = true
+		reading := got[*unknown]
+		return notChecked(fmt.Sprintf("input %s was not resolved", *unknown), reading.Why())
 	}
 	f.Checked = true
 	return party.BuildFlow(v, f)
@@ -680,6 +723,17 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 	}
 	facts := party.RequestFacts{WorkspaceMagic: s.NetworkMagic, CurrentSlot: slotNow, OverNetwork: !via.IsFile()}
 	view, _, reason, detail, refuse := s.decodeRequest(req, facts)
+	// The chain view is asked for every request that passed the public checks,
+	// before the private ones decide anything: whether it answered is told to the
+	// coordinator (NoticeNotChecked), and must not depend on what this signer
+	// holds (SPO-Xparty-INV-201).
+	var fl party.Flow
+	var flowErr error
+	if !refuse {
+		fl, flowErr = s.resolveFlow(ctx, view, req.KeyRole, facts.OverNetwork)
+	}
+	notice := !refuse && flowErr == nil && facts.OverNetwork && fl.Undecided(req.KeyRole, true)
+	undecided := false
 	var key custody.KeyRef
 	if !refuse {
 		if err := party.CheckScope(o.Sender().Scope, req.KeyRole, view); err != nil {
@@ -709,12 +763,13 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 		}
 	}
 	if !refuse {
-		fl, err := s.resolveFlow(ctx, view, req.KeyRole, facts.OverNetwork)
 		switch {
-		case errors.Is(err, party.ErrAmount):
-			reason, detail, refuse = party.RefuseUndisplayable, err.Error(), true
-		case err != nil:
-			return Handled{}, err
+		case errors.Is(flowErr, party.ErrAmount):
+			reason, detail, refuse = party.RefuseUndisplayable, flowErr.Error(), true
+		case flowErr != nil:
+			return Handled{}, flowErr
+		case fl.Undecided(req.KeyRole, facts.OverNetwork):
+			undecided = true // kept, and checked again: SPO-Xparty-PRE-007
 		default:
 			if reason, refuse = fl.Refusal(req.KeyRole, facts.OverNetwork); refuse {
 				detail = reason.Describe(req.KeyRole)
@@ -740,11 +795,22 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 	h := Handled{Type: party.TypeSigningRequest, Sender: o.Sender().Fingerprint, HasSender: true, Request: o.ID(), Effect: "stored"}
 	var env []byte
 	var rid party.MessageID
+	if undecided && !refuse {
+		q.Unchecked, q.UncheckedWhy = true, uncheckedWhy(fl)
+		h.Effect, h.Reason = "stored-unchecked", q.UncheckedWhy
+	}
+	if notice && (!refuse || !reason.Disclosed()) {
+		var err error
+		if env, rid, err = local.Seal(o.Sender().Identity, party.SigningRefusal{Collection: req.Collection, Slot: req.Slot, Request: o.ID(), Reason: party.NoticeNotChecked}, now, o.Expires()); err != nil {
+			return Handled{}, err
+		}
+	} else {
+		notice = false
+	}
 	if refuse {
 		// A refused request is kept without its body: what an enrolled party
 		// can make us hold is bounded (SPO-Xparty-INV-022).
-		q.Body, q.Aux, q.Purpose, q.Operation = nil, nil, "", ""
-		q.State, q.Reason, q.Silent = reqRefused, reason.Describe(req.KeyRole), !reason.Disclosed()
+		q.refuse(reason.Describe(req.KeyRole), !reason.Disclosed())
 		h.Effect, h.Reason = "refused", reason.Describe(req.KeyRole)
 		if reason.Disclosed() {
 			// A refusal needs no review: it signs nothing.
@@ -764,6 +830,11 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 		if err != nil {
 			return err
 		}
+		if q.Unchecked {
+			if err := st.roomUnchecked(q); err != nil {
+				return &refusal{err}
+			}
+		}
 		st.Requests = append(st.Requests, q)
 		st.prune(now)
 		if err := writeJSON(w, signerRef, st); err != nil {
@@ -773,6 +844,19 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 		ev.Peer, ev.Detail = o.Sender().Fingerprint.String(), q.ID+" via "+q.Via
 		if err := appendEvent(w, ev); err != nil {
 			return err
+		}
+		if q.Unchecked {
+			ev = eventOf(now, "request-not-checked", q.Collection, q.Slot, req.BodyHash)
+			ev.Peer, ev.Reason, ev.Detail = o.Sender().Fingerprint.String(), q.UncheckedWhy, q.ID+": kept, and checked again"
+			if err := appendEvent(w, ev); err != nil {
+				return err
+			}
+		}
+		if notice {
+			if err := s.enqueue(w, now, local.Identity().Fingerprint(), OutItem{ID: hexMsg(rid), To: q.From, Type: string(party.TypeSigningRefusal), Collection: q.Collection,
+				Slot: q.Slot, Expires: q.Expires, Envelope: env, Notice: true}); err != nil {
+				return err
+			}
 		}
 		if !refuse {
 			return nil
@@ -791,10 +875,135 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 		return s.enqueue(w, now, local.Identity().Fingerprint(), OutItem{ID: q.ResponseID, To: q.From, Type: string(party.TypeSigningRefusal), Collection: q.Collection,
 			Slot: q.Slot, Expires: q.Expires, Envelope: env})
 	})
-	if errors.Is(err, ports.ErrReplay) || errors.Is(err, ports.ErrReplayFull) {
-		return s.refuse(ctx, o, err, now)
+	var rf *refusal
+	if errors.As(err, &rf) {
+		return s.refuse(ctx, o, rf.err, now)
 	}
 	return h, err
+}
+
+// uncheckedWhy is why the chain view gave no answer, for the record: the
+// provider's own text cut to one short printable line.
+func uncheckedWhy(fl party.Flow) string {
+	why := fl.NotCheckedDetail
+	if why == "" {
+		why = "the provider gave no answer"
+	}
+	return refusalText(errors.New(why))
+}
+
+// ---- checking again ---------------------------------------------------------
+
+// ErrNotChecked: the chain view of this signer gave no answer, so the request
+// cannot be reviewed or approved now. Nothing was refused: it is kept.
+var ErrNotChecked = errors.New("the request arrived and is kept, but it could not be checked against the chain yet: your chain provider gave no answer")
+
+// Rechecked is what came of a Recheck.
+type Rechecked struct {
+	Ready   []party.MessageID // checked now: they wait for a review
+	Refused []party.MessageID // checked now, and a check failed for certain
+	Waiting int               // still not checked
+}
+
+// recheckGiveUp is after how many requests in a row that could not be checked a
+// Recheck stops: the provider is still away.
+const recheckGiveUp = 3
+
+// Recheck checks again the requests that this signer's chain view could not
+// check when they arrived. One that a check now fails for certain is refused as
+// it would have been on arrival, in silence; one that passes waits for the
+// operator. A session calls it while it runs.
+//
+// spec: SPO-Xparty-PRE-007, SPO-Xparty-INV-201
+func (s Signer) Recheck(ctx context.Context) (Rechecked, error) {
+	var out Rechecked
+	var qs []storedRequest
+	now := s.Clock.Now()
+	err := s.Store.View(ctx, func(r ports.NamedReader) error {
+		st, err := readSigner(r)
+		for _, q := range st.Requests {
+			if q.Unchecked && q.State == reqPending && q.Closed == "" && q.Expires >= now.Unix() {
+				qs = append(qs, q)
+			}
+		}
+		return err
+	})
+	if err != nil {
+		return out, err
+	}
+	failed := 0
+	for i, q := range qs {
+		if failed == recheckGiveUp {
+			out.Waiting += len(qs) - i
+			break
+		}
+		id, err := msgOfHex(q.ID)
+		if err != nil {
+			return out, err
+		}
+		view, err := s.Viewer.View(q.Body)
+		if err != nil {
+			return out, err
+		}
+		fl, err := s.resolveFlow(ctx, view, custody.Role(q.Role), q.overNetwork())
+		if err != nil && !errors.Is(err, party.ErrAmount) {
+			return out, err
+		}
+		if err == nil && fl.Undecided(custody.Role(q.Role), q.overNetwork()) {
+			failed++
+			out.Waiting++
+			continue
+		}
+		failed = 0
+		refused, err := s.settleCheck(ctx, q, fl, err)
+		switch {
+		case err != nil:
+			return out, err
+		case refused != "":
+			out.Refused = append(out.Refused, id)
+		default:
+			out.Ready = append(out.Ready, id)
+		}
+	}
+	return out, nil
+}
+
+// settleCheck records the outcome of a check that gave one, for a request that
+// had none: it is checked, or refused in silence with the reason returned.
+func (s Signer) settleCheck(ctx context.Context, q storedRequest, fl party.Flow, flowErr error) (refused string, err error) {
+	role := custody.Role(q.Role)
+	if flowErr != nil {
+		refused = party.RefuseUndisplayable.Describe(role)
+	} else if reason, bad := fl.Refusal(role, q.overNetwork()); bad {
+		refused = reason.Describe(role)
+	}
+	now := s.Clock.Now()
+	err = s.Store.Update(ctx, func(w ports.NamedWriter) error {
+		st, err := readSigner(w)
+		if err != nil {
+			return err
+		}
+		p := st.byID(q.ID)
+		if p == nil || !p.Unchecked || p.State != reqPending {
+			return nil // decided meanwhile
+		}
+		b, err := hex.DecodeString(p.BodyHash)
+		if err != nil || len(b) != 32 {
+			return errors.New("the stored body hash")
+		}
+		p.Unchecked, p.UncheckedWhy = false, ""
+		ev := eventOf(now, "request-checked", q.Collection, q.Slot, [32]byte(b))
+		ev.Peer, ev.Detail = q.From, q.ID
+		if refused != "" {
+			p.refuse(refused, true)
+			ev.Kind, ev.Reason, ev.Detail = "request-refused", refused, q.ID+", checked after it arrived (not sent to the coordinator)"
+		}
+		if err := writeJSON(w, signerRef, st); err != nil {
+			return err
+		}
+		return appendEvent(w, ev)
+	})
+	return refused, err
 }
 
 // ---- pending requests, review, decision --------------------------------------------
@@ -808,7 +1017,7 @@ func (s Signer) Pending(ctx context.Context) ([]PendingRequest, error) {
 			if q.claimable(s.Clock.Now(), s.gateTimeout()) && q.Expires >= s.Clock.Now().Unix() && q.Closed == "" {
 				id, _ := msgOfHex(q.ID)
 				out = append(out, PendingRequest{ID: id, From: q.FromName, Collection: q.Collection, Slot: q.Slot, Role: custody.Role(q.Role), Via: q.Via,
-					Expires: time.Unix(q.Expires, 0).UTC()})
+					Expires: time.Unix(q.Expires, 0).UTC(), Unchecked: q.Unchecked, UncheckedWhy: q.UncheckedWhy})
 			}
 		}
 		return err
@@ -856,6 +1065,10 @@ type PendingRequest struct {
 	Role       custody.Role
 	Via        string
 	Expires    time.Time
+	// Unchecked: it arrived, and this signer's chain view could not check it yet;
+	// UncheckedWhy is what the provider said (untrusted text).
+	Unchecked    bool
+	UncheckedWhy string
 }
 
 // Review is a stored request decoded locally for the operator to read
@@ -911,6 +1124,11 @@ type Approval struct{ tok *reviewToken }
 // flow does not meet the rule of its key role, or it has a part that cannot
 // be displayed (the reason is in the error). The operator can still decline it.
 var ErrCannotReview = errors.New("the request cannot be approved")
+
+// ErrRefusedNow: the request had not been checked when it arrived; it was now,
+// and a check failed for certain. It is refused as it would have been on arrival:
+// its body is dropped and its sender is not told.
+var ErrRefusedNow = errors.New("the request was checked now and is refused")
 
 // ErrReviewStale: something the review depended on is not as it was shown when
 // the approval is claimed: the sender is no longer an active coordinator, the
@@ -1024,6 +1242,19 @@ func (s Signer) ReviewRequest(ctx context.Context, id party.MessageID) (Review, 
 	// time of the review, and an approval is possible only when it meets the
 	// rule of the key role (SPO-Xparty-PR-002).
 	flow, err := s.resolveFlow(ctx, view, custody.Role(q.Role), q.overNetwork())
+	if err == nil && flow.Undecided(custody.Role(q.Role), q.overNetwork()) {
+		// No answer is no refusal: the request waits (SPO-Xparty-PRE-007).
+		return Review{}, fmt.Errorf("%w (%s)", ErrNotChecked, uncheckedWhy(flow))
+	}
+	if q.Unchecked {
+		refused, serr := s.settleCheck(ctx, q, flow, err)
+		if serr != nil {
+			return Review{}, serr
+		}
+		if refused != "" {
+			return Review{}, fmt.Errorf("%w: %s", ErrRefusedNow, refused)
+		}
+	}
 	if err != nil {
 		return Review{}, fmt.Errorf("%w: %v", ErrCannotReview, err)
 	}
@@ -1109,6 +1340,9 @@ func (s Signer) Approve(ctx context.Context, a Approval) (Handled, error) {
 	view, viewErr := s.Viewer.View(q.Body)
 	if viewErr == nil {
 		flow, flowErr = s.resolveFlow(ctx, view, custody.Role(q.Role), q.overNetwork())
+	}
+	if viewErr == nil && flowErr == nil && q.State == reqPending && q.Closed == "" && flow.Undecided(custody.Role(q.Role), q.overNetwork()) {
+		return Handled{}, fmt.Errorf("%w (%s)", ErrNotChecked, uncheckedWhy(flow))
 	}
 	var coord party.Party
 	// Claim: the request must be pending, reviewed for this body hash, not

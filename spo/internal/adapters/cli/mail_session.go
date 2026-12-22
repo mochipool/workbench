@@ -153,26 +153,56 @@ func (a *app) runSession(cmd *cobra.Command, f *signerFlags, service bool) error
 // again for each one, because another command may have added one since the start.
 //
 // spec: SPO-Xmail-IF-003, SPO-Xmail-SEC-004
-func (r *partyRun) desk(ctx context.Context, f *signerFlags) (multisig.Handler, string, error) {
+func (r *partyRun) desk(ctx context.Context, f *signerFlags) (h multisig.Handler, recheck func(context.Context) (multisig.Rechecked, error), why string, err error) {
 	co, err := r.coordinator()
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 	sg, why, err := r.signer(ctx, f.snapshot, r.dirs("", ""))
 	if err != nil {
-		return nil, "", mapSignerErr(err)
+		return nil, nil, "", mapSignerErr(err)
 	}
 	sg.Signers, sg.Gate = plansOnly{sg.Signers}, shutGate{}
-	return func(ctx context.Context, rcv ports.Received) (multisig.Handled, error) {
+	now := func(ctx context.Context) (multisig.Signer, error) {
 		keys, err := loadStoreKeys(ctx, r.s.Store)
+		s := sg
+		if err == nil {
+			s.Keys, s.Owned = keys, keys.Owned()
+		}
+		return s, err
+	}
+	h = func(ctx context.Context, rcv ports.Received) (multisig.Handled, error) {
+		s, err := now(ctx)
 		if err != nil {
 			return multisig.Handled{}, err
 		}
-		s := sg
-		s.Keys, s.Owned = keys, keys.Owned()
 		h, err := multisig.Desk{Coordinator: co, Signer: &s}.Handle(ctx, rcv)
 		return h, mapSignerErr(err)
-	}, why, nil
+	}
+	recheck = func(ctx context.Context) (multisig.Rechecked, error) {
+		s, err := now(ctx)
+		if err != nil {
+			return multisig.Rechecked{}, err
+		}
+		return s.Recheck(ctx)
+	}
+	return h, recheck, why, nil
+}
+
+// recheckRequests checks again what this device could not check against the chain
+// when it arrived, and says what came of it.
+//
+// spec: SPO-Xparty-INV-201
+func (r *partyRun) recheckRequests(ctx context.Context, recheck func(context.Context) (multisig.Rechecked, error)) error {
+	got, err := recheck(ctx)
+	at := r.env.Clock.Now().UTC().Format(time.DateTime)
+	for _, id := range got.Ready {
+		fmt.Fprintf(r.a.d.Out, "%s  request %.8x is checked now: your chain provider answers again. Read it with: spo party review %.8x\n", at, id[:], id[:])
+	}
+	for _, id := range got.Refused {
+		fmt.Fprintf(r.a.d.Out, "%s  request %.8x is checked now and was refused: spo party events says why. Its sender is not told\n", at, id[:])
+	}
+	return err
 }
 
 // session runs the peer link until ctx ends.
@@ -185,7 +215,7 @@ func (r *partyRun) session(ctx context.Context, f *signerFlags, service bool) (e
 	}
 	id := l.Identity()
 	l.Destroy()
-	handle, why, err := r.desk(ctx, f)
+	handle, recheck, why, err := r.desk(ctx, f)
 	if err != nil {
 		return err
 	}
@@ -238,8 +268,11 @@ func (r *partyRun) session(ctx context.Context, f *signerFlags, service bool) (e
 		}
 	}()
 	s := mailsession.Session{Link: link, Outbox: r.node().Outbox(), Handle: handle, Clock: r.env.Clock, Keeper: r.node(),
-		Housekeep: func(ctx context.Context) error { r.sweepNotices(ctx); return nil },
-		Event:     func(e mailsession.Event) { r.printSessionEvent(context.WithoutCancel(ctx), e, service || inside) }}
+		Housekeep: func(ctx context.Context) error {
+			r.sweepNotices(ctx)
+			return r.recheckRequests(ctx, recheck)
+		},
+		Event: func(e mailsession.Event) { r.printSessionEvent(context.WithoutCancel(ctx), e, service || inside) }}
 	err = s.Run(ctx)
 	cerr := link.Close()
 	close(quit)
@@ -343,7 +376,7 @@ func (r *partyRun) printPeersAndBacklog(ctx context.Context) {
 func (r *partyRun) printSessionEvent(ctx context.Context, e mailsession.Event, service bool) {
 	names, _ := r.peerNames(ctx)
 	who := peerName(names, e.Peer)
-	item := fmt.Sprintf("the %s %.8s", typeText(party.Type(e.Item.Type)), e.Item.ID)
+	item := fmt.Sprintf("the %s %.8s", itemTypeText(e.Item), e.Item.ID)
 	var text string
 	out := r.a.d.Out
 	switch e.Kind {

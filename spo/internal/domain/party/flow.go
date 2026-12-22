@@ -144,6 +144,11 @@ type Flow struct {
 	// NOT part of the digest: an error message that differs between two
 	// attempts must not make a review stale (SPO-Xparty-INV-026).
 	NotCheckedDetail string `json:"-"`
+	// Unknown is set when the inputs were not checked because the chain view gave
+	// no answer (the provider failed, or could not say), and not because of what
+	// it answered. Nothing was found against the body: the check has not been made
+	// yet (ADR 0006: unknown is never "none"). Not part of the digest.
+	Unknown bool `json:"-"`
 	// NetExcludesInputs: NetLovelace and NetAssets leave out the own inputs
 	// because the inputs were not resolved. A display must say so.
 	NetExcludesInputs bool
@@ -246,6 +251,8 @@ type FlowFacts struct {
 	IsScriptReward func(account string) bool
 	// NotCheckedDetail is provider error text, kept out of the digest.
 	NotCheckedDetail string
+	// Unknown: see Flow.Unknown.
+	Unknown bool
 }
 
 // ErrAmount: an amount in the body is beyond any possible supply, or a sum
@@ -290,7 +297,7 @@ type assetKey struct {
 // BuildFlow works out the flow of v for a signer with the given facts. Every
 // sum is checked: an overflow returns ErrAmount.
 func BuildFlow(v TxView, f FlowFacts) (Flow, error) {
-	fl := Flow{Checked: f.Checked, NotChecked: f.NotChecked, NotCheckedDetail: f.NotCheckedDetail, NetExcludesInputs: !f.Checked, Fee: v.Fee}
+	fl := Flow{Checked: f.Checked, NotChecked: f.NotChecked, NotCheckedDetail: f.NotCheckedDetail, Unknown: !f.Checked && f.Unknown, NetExcludesInputs: !f.Checked, Fee: v.Fee}
 	net := map[assetKey]int64{}
 	var order []assetKey
 	bump := func(k assetKey, n int64) error {
@@ -500,6 +507,14 @@ func (fl Flow) Refusal(role custody.Role, overNetwork bool) (RefusalReason, bool
 		return RefuseNotASignerInput, true
 	}
 	return 0, false
+}
+
+// Undecided reports that the only thing in the way of the rule Refusal applies is
+// a chain view that gave no answer: nothing definite failed. Such a request is
+// neither reviewable nor refused; it is checked again (SPO-Xparty-PRE-007).
+func (fl Flow) Undecided(role custody.Role, overNetwork bool) bool {
+	reason, bad := fl.Refusal(role, overNetwork)
+	return bad && reason == RefuseCannotResolveInputs && fl.Unknown
 }
 
 // NotCheckedText is what the review says when the inputs were not resolved

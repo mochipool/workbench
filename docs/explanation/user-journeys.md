@@ -67,7 +67,8 @@ The tests are in `spo/cmd/spo/journeys_e2e_test.go`.
 * The transaction is not what was agreed. The review is worked out from the bytes and from your own view of the chain. What the coordinator wrote is labelled `its claim only`. Look at the pool id, what leaves you, and who gets the rewards.
 * You refuse: the coordinator reads `declined by bob`. Your reason stays with you.
 * The owner was entered as `external`: there is nobody to ask, and the program says how to name the party.
-* Your chain provider fails at the moment the request comes. Your computer cannot tell whose money moves, so it refuses. **The other side is not told**; your session says how to have it sent again.
+* Your chain provider fails at the moment the request comes. Your computer cannot tell whose money moves yet, so it keeps the request as `arrived, not yet checked` and looks again. Nothing can be approved until it could look. The other side reads the same words.
+* An input of the transaction is spent or does not exist. Your computer refuses, and **the other side is not told**; your session says how to have it sent again.
 * An owner's stake address is not on the chain: the ledger refuses the finished transaction. The summary lists it as `NOT CHECKED`.
 
 **Not yet:** a check of the owners' stake addresses; the deposit and the fee in the last summary; a change of who signs without a new certificate and a new cold-key signature.

@@ -490,6 +490,9 @@ not listed: it is in spo party events.`,
 				for _, p := range pending {
 					fmt.Fprintf(w, "%x  from %s  %s key  collection %.8s slot %d  arrived by %s  expires %s\n", p.ID[:], safeText(p.From), p.Role,
 						p.Collection, p.Slot, p.Via, p.Expires.UTC().Format("2006-01-02 15:04 MST"))
+					if p.Unchecked {
+						fmt.Fprintf(w, "    %s: your chain provider gave no answer (%s). It is kept, and reviewing it checks it again\n", uncheckedText, safeText(p.UncheckedWhy))
+					}
 				}
 				if len(pending) > 0 {
 					fmt.Fprintln(w, "Read one with: spo party review ID")
@@ -570,6 +573,10 @@ func reviewErr(err error, id string) error {
 	switch {
 	case errors.Is(err, multisig.ErrRequestClosed):
 		return fmt.Errorf("%w. See: spo party requests", err)
+	case errors.Is(err, multisig.ErrNotChecked):
+		return fmt.Errorf("%w. Try again when it answers: spo party review %s. With a snapshot you took yourself: --own-snapshot FILE. To decline it unread: spo party refuse %s", err, id, id)
+	case errors.Is(err, multisig.ErrRefusedNow):
+		return fmt.Errorf("%w. Its sender is not told: tell them. They can ask again with: spo party request queue POOL --renew", err)
 	case errors.Is(err, multisig.ErrCannotReview):
 		return fmt.Errorf("%w. You can still decline it: spo party refuse %s", err, id)
 	case errors.Is(err, multisig.ErrNotPending), errors.Is(err, multisig.ErrUnknownRequest):
@@ -687,7 +694,7 @@ func (a *app) reviewAndApprove(ctx context.Context, r *partyRun, sg multisig.Sig
 		if errors.Is(err, multisig.ErrReviewStale) {
 			return fmt.Errorf("%w\nNothing was signed. Read it again with: spo party review %s", err, label)
 		}
-		return mapSignerErr(err)
+		return reviewErr(err, label)
 	}
 	fmt.Fprintf(a.d.Out, "Signed. The response to %s is queued for the coordinator: it goes in a session (spo session, spo serve), or by file with spo outbox export DIR.\n", safeText(rv.Coordinator))
 	return nil

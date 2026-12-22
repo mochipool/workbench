@@ -118,9 +118,10 @@ func TestSignerWithoutAnAddressInspectorRefusesEveryRequest(t *testing.T) {
 	}
 }
 
-// A request over a network is refused, silently, for EVERY role unless the
-// signer has its own chain view, every input resolves and every input address
-// reads. The same body by file is shown with the not-checked warning.
+// A request over a network is refused, silently, for EVERY role when the signer
+// has no chain view of its own, an input is spent or an input address does not
+// read. (An input the provider gives no answer for is another matter:
+// TestUncheckedRequest*.) The same body by file is shown with the not-checked warning.
 // spec: SPO-Xparty-PRE-007, SPO-Xparty-PR-004
 func TestNetworkRequestNeedsEveryInputResolvedAndRead(t *testing.T) {
 	setup := func(t *testing.T) (*fixture, chain.Utxo) {
@@ -132,12 +133,10 @@ func TestNetworkRequestNeedsEveryInputResolvedAndRead(t *testing.T) {
 		arrange func(f *fixture, in chain.Utxo)
 	}{
 		{"no resolver", func(f *fixture, in chain.Utxo) { f.B.Resolver = nil }},
-		{"the input is unknown to the provider", func(f *fixture, in chain.Utxo) {}},
 		{"the input is spent", func(f *fixture, in chain.Utxo) {
 			f.utxos.put(f.testnetAddr(other28), in)
 			f.utxos.spend(in)
 		}},
-		{"the provider fails", func(f *fixture, in chain.Utxo) { f.utxos.fail = context.DeadlineExceeded }},
 		{"the input address cannot be read", func(f *fixture, in chain.Utxo) { f.utxos.put("not an address", in) }},
 	}
 	for _, tc := range cases {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -282,7 +283,8 @@ func (f *fixture) review() multisig.Review {
 // ---- H1: whose money leaves -------------------------------------------------------
 
 // A payment-key request is refused when the signer has no UTxO reader of its
-// own, or its lookup fails: it cannot see whose money would leave.
+// own: it cannot see whose money would leave. When the reader gives no answer it
+// is kept, and can be neither reviewed nor approved.
 // spec: SPO-Xparty-PR-002, SPO-Xparty-INV-006
 func TestAttackPaymentKeyRequestWithoutAUTxOReader(t *testing.T) {
 	f := newFixture(t, payAndStake)
@@ -294,10 +296,16 @@ func TestAttackPaymentKeyRequestWithoutAUTxOReader(t *testing.T) {
 	h := f.send(f.signer(), req, ports.ViaFile)
 	f.silentRefusal(h, party.RefuseCannotResolveInputs, req.TxBody)
 
-	// A reader that fails is the same: its answer is unknown, never "none".
+	// A reader that fails has said nothing: unknown is never "none".
 	f.B.Resolver = &utxoSet{fail: context.DeadlineExceeded}
 	req2 := f.request(body, custody.RolePayment, f.payHash)
-	f.silentRefusal(f.send(f.signer(), req2, ports.ViaFile), party.RefuseCannotResolveInputs, req2.TxBody)
+	h = f.send(f.signer(), req2, ports.ViaFile)
+	if h.Effect != "stored-unchecked" {
+		t.Fatalf("handled = %+v", h)
+	}
+	if _, err := f.signer().ReviewRequest(ctx, h.Request); !errors.Is(err, multisig.ErrNotChecked) {
+		t.Fatalf("review: %v", err)
+	}
 }
 
 // A payment-key request that spends the signer's UTxO to an output that is not

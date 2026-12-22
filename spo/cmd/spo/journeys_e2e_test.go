@@ -510,27 +510,36 @@ func TestJourney04PeerDeclinesAndWrongWitness(t *testing.T) {
 }
 
 // Journey 4 when bob's chain provider has a bad moment. His device cannot say whose
-// money moves, so it refuses, which alice is not told; the way out is hers, and both
-// screens name it.
+// money moves, so nobody can sign yet; the request is kept, both screens say so, and
+// it is checked again without anybody asking twice.
 //
-// spec: SPO-Xparty-PRE-007, SPO-Xparty-OUT-008
+// spec: SPO-Xparty-PRE-007, SPO-Xparty-INV-201
 func TestJourney04ProviderFailsAtDelivery(t *testing.T) {
 	alice, bob, k := coSigners(t)
 	k.mu.Lock()
 	k.down = true
 	k.mu.Unlock()
 	a, b := alice.start("session"), bob.start("session")
-	b.waitFor(t, "was refused: \"cannot resolve the inputs of a stake key request\"")
-	b.waitFor(t, "spo party request queue POOL --renew")
-	a.waitFor(t, "was delivered to bob's device")
+	b.waitFor(t, "arrived, not yet checked: your chain provider gave no answer")
+	a.waitFor(t, "the request arrived and is not yet checked, because their device could not look at the chain")
+	mustHave(t, alice.do("outbox"), "arrived on bob's device, not yet checked", "nothing was refused")
+	in := bob.do("inbox")
+	mustHave(t, in, "Waiting for your decision (1)", "arrived, not yet checked")
+	m := reviewIDRE.FindStringSubmatch(in)
+	bob.refused("could not be checked against the chain yet", bob.g("party", "review", m[1])...)
+	if out, err := bob.try([]string{"y"}, bob.g("party", "approve", m[1])...); err == nil || strings.Contains(out, "Signed.") {
+		t.Fatalf("approved without a check: %v\n%s", err, out)
+	}
+	mustHave(t, bob.do(bob.g("party", "requests")...), "arrived, not yet checked")
 	k.mu.Lock()
 	k.down = false
 	k.mu.Unlock()
-	mustHave(t, alice.do(alice.g("party", "request", "queue", "quartz")...), "Nothing new to send", "--renew")
-	mustHave(t, alice.do(alice.g("party", "request", "queue", "quartz", "--renew")...), "1 request(s) sealed into the outbox")
-	b.waitFor(t, "is pending. Read it with: spo party review")
+	mustHave(t, bob.do(bob.g("party", "review", m[1])...), "Whose money moves", "NET")
+	mustHave(t, bob.answer([]string{"y"}, bob.g("party", "approve", m[1])...), "Signed.")
+	a.waitFor(t, "The collection is complete")
 	b.stop(t)
 	a.stop(t)
+	notLeaked(t, alice.do("outbox"), "not yet checked")
 }
 
 // Journey 5. Bob is away. What waits shows how long, bob gets it once when he comes,

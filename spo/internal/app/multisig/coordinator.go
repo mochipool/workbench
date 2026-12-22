@@ -698,7 +698,10 @@ func (c Coordinator) onRefusal(w ports.NamedWriter, o ports.OpenedEnvelope, m pa
 	if ss.LastRequest != hexMsg(m.Request) {
 		return Handled{}, &refusal{party.ErrStaleRequest}
 	}
-	ss.Refusal = m.Reason.String()
+	if m.Reason == party.NoticeNotChecked {
+		return c.onNotChecked(w, o, m, st, cs, now)
+	}
+	ss.Refusal, ss.UncheckedAt = m.Reason.String(), 0
 	ss.Answered = hexMsg(o.ID())
 	cs.Slots[int(m.Slot)] = ss
 	if err := writeJSON(w, coordRef, st); err != nil {
@@ -713,6 +716,32 @@ func (c Coordinator) onRefusal(w ports.NamedWriter, o ports.OpenedEnvelope, m pa
 	ev := eventOf(now, "request-refused-by-signer", hexColl(m.Collection), int(m.Slot), [32]byte{})
 	ev.Peer, ev.Reason = o.Sender().Fingerprint.String(), m.Reason.String()
 	return Handled{Type: party.TypeSigningRefusal, Sender: o.Sender().Fingerprint, HasSender: true, Effect: "refusal-recorded", Reason: m.Reason.String()},
+		appendEvent(w, ev)
+}
+
+// onNotChecked records that the signer's device has the request and could not look
+// at the chain to check it. It is not an answer: the slot goes on waiting for one,
+// and the request that was sent stays the one it must name.
+//
+// spec: SPO-Xparty-INV-201
+func (c Coordinator) onNotChecked(w ports.NamedWriter, o ports.OpenedEnvelope, m party.SigningRefusal, st coordState, cs *collState, now time.Time) (Handled, error) {
+	ss := cs.Slots[int(m.Slot)]
+	if ss.Answered == "" { // a notice that comes after the answer says nothing any more
+		ss.UncheckedAt = now.Unix()
+		cs.Slots[int(m.Slot)] = ss
+		if err := writeJSON(w, coordRef, st); err != nil {
+			return Handled{}, err
+		}
+		if err := noteUnchecked(w, ss.LastRequest, now); err != nil {
+			return Handled{}, err
+		}
+	}
+	if err := c.accept(w, o, now, "not a refusal: "+m.Reason.String()+". It is kept there and checked again"); err != nil {
+		return Handled{}, err
+	}
+	ev := eventOf(now, "request-not-checked-by-signer", hexColl(m.Collection), int(m.Slot), [32]byte{})
+	ev.Peer, ev.Reason = o.Sender().Fingerprint.String(), m.Reason.String()
+	return Handled{Type: party.TypeSigningRefusal, Sender: o.Sender().Fingerprint, HasSender: true, Effect: "not-checked", Reason: m.Reason.String()},
 		appendEvent(w, ev)
 }
 
@@ -800,7 +829,7 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m p
 	if err := c.saveCollection(w, l); err != nil {
 		return h, err
 	}
-	ss.Answered = hexMsg(o.ID())
+	ss.Answered, ss.UncheckedAt = hexMsg(o.ID()), 0
 	cs.Slots[int(m.Slot)] = ss
 	if err := writeJSON(w, coordRef, st); err != nil {
 		return h, err

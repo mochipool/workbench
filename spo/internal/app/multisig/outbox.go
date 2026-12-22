@@ -359,12 +359,27 @@ func settleRequest(w ports.NamedWriter, id, declined string, now time.Time) erro
 		if all[i].ID != id {
 			continue
 		}
-		all[i].Delivered = true
+		all[i].Delivered, all[i].UncheckedAt = true, 0
 		if all[i].AckedAt == 0 {
 			all[i].AckedAt = now.Unix()
 		}
 		if declined != "" {
 			all[i].DeclinedAt, all[i].DeclineReason = now.Unix(), declined
+		}
+	}
+	return writeJSON(w, outboxRef, all)
+}
+
+// noteUnchecked marks the request with that message id: its recipient's device has
+// it and could not check it yet. It goes on waiting for its answer.
+func noteUnchecked(w ports.NamedWriter, id string, now time.Time) error {
+	all, err := readOutbox(w)
+	if err != nil {
+		return err
+	}
+	for i := range all {
+		if all[i].ID == id {
+			all[i].UncheckedAt = now.Unix()
 		}
 	}
 	return writeJSON(w, outboxRef, all)

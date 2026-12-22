@@ -390,7 +390,7 @@ func TestCheckNetwork(t *testing.T) {
 // The reasons a signer sends, and the ones it keeps to itself.
 // spec: SPO-Xparty-INV-006
 func TestDisclosedReasons(t *testing.T) {
-	sent := []RefusalReason{RefuseWrongNetwork, RefuseBodyHash, RefuseBodyDecode, RefuseExpired, RefuseColdKeyOverNetwork, RefuseDeclined, RefuseUndisplayable}
+	sent := []RefusalReason{RefuseWrongNetwork, RefuseBodyHash, RefuseBodyDecode, RefuseExpired, RefuseColdKeyOverNetwork, RefuseDeclined, RefuseUndisplayable, NoticeNotChecked}
 	silent := []RefusalReason{RefuseNoKey, RefuseCannotSign, RefuseOutOfScope, RefuseCannotResolveInputs, RefuseNotASignerInput, RefuseScriptInput}
 	for _, r := range sent {
 		if !r.Valid() || !r.Disclosed() {
@@ -402,7 +402,7 @@ func TestDisclosedReasons(t *testing.T) {
 			t.Errorf("%v is sent", r)
 		}
 	}
-	if len(sent)+len(silent) != int(RefuseScriptInput) || RefusalReason(RefuseScriptInput+1).Valid() || RefusalReason(0).Valid() {
+	if len(sent)+len(silent) != int(NoticeNotChecked) || RefusalReason(NoticeNotChecked+1).Valid() || RefusalReason(0).Valid() {
 		t.Fatal("the code list changed: every code is sent or silent, and the numbers never move")
 	}
 	// The first codes keep their numbers.

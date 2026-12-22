@@ -700,11 +700,16 @@ func handledText(h multisig.Handled, who string) string {
 	switch h.Effect {
 	case "stored":
 		return fmt.Sprintf("request %x%s is pending. Read it with: spo party review %.8x", h.Request[:], who, h.Request[:])
+	case "stored-unchecked":
+		// spec: SPO-Xparty-INV-201
+		return fmt.Sprintf("request %x%s arrived, not yet checked: your chain provider gave no answer (%s). It is kept. It is checked again while a session runs and when you read it: spo party review %.8x", h.Request[:], who, safeText(h.Reason), h.Request[:])
+	case "not-checked":
+		return fmt.Sprintf("word%s: the request arrived and is not yet checked, because their device could not look at the chain. It is kept there and checked again; nothing was refused, and nothing is to be sent again", who)
 	case "refused":
 		s := fmt.Sprintf("request %x%s was refused: %s (recorded in spo party events; not sent when it depends on what this machine holds)", h.Request[:], who, safeText(h.Reason))
 		if strings.HasPrefix(h.Reason, "cannot resolve the inputs") {
 			// spec: SPO-Xparty-OUT-008
-			s += ". The sender does not know. When your chain provider answers again, or with --own-snapshot FILE, ask for it once more; they run: spo party request queue POOL --renew"
+			s += ". The sender does not know. Tell them; when it can be checked (a chain provider, or --own-snapshot FILE) they ask once more with: spo party request queue POOL --renew"
 		}
 		return s
 	case "rotation-pending":

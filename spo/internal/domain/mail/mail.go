@@ -141,6 +141,9 @@ type Item struct {
 	LastTry time.Time
 	// Reason is why it was declined.
 	Reason string
+	// UncheckedAt: the recipient's device said then that it has the signing request
+	// and could not look at the chain to check it. Zero: it said nothing.
+	UncheckedAt time.Time
 	// HeldAt is when a holder first said that it holds the item, zero when none
 	// did; HeldBy are the local names of the holders that said so.
 	HeldAt time.Time
@@ -170,8 +173,11 @@ func (i Item) holders() string {
 // of the recipient and reason texts must be safe to print: the caller quotes
 // what a peer chose.
 //
-// spec: SPO-Xmail-OUT-001, SPO-Xmail-OUT-003
+// spec: SPO-Xmail-OUT-001, SPO-Xmail-OUT-003, SPO-Xparty-INV-201
 func Status(i Item, name string, r Route, now time.Time) string {
+	if !i.UncheckedAt.IsZero() && (i.State == Delivered || i.State == Sent || i.State == Waiting || i.State == Written) {
+		return fmt.Sprintf("arrived on %s's device, not yet checked: at %s it could not look at the chain. It is kept there and checked again; nothing was refused", name, Clock(i.UncheckedAt))
+	}
 	switch i.State {
 	case Delivered:
 		return fmt.Sprintf("delivered to %s's device at %s", name, Clock(i.At))
