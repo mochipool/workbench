@@ -964,7 +964,7 @@ func (uc RegisterPool) read(r ports.NamedReader, name, pn string) (regInputs, er
 		return in, fmt.Errorf("%w: it is not a registration of %s", ErrCertificateMismatch, in.poolID.Bech32())
 	}
 
-	if in.payer, err = readPayer(r, uc.Addresses, uc.NetworkID, pn); err != nil {
+	if in.payer, err = readPayer(r, uc.Addresses, uc.NetworkID, pn, false); err != nil {
 		return in, err
 	}
 	in.vkeys[pn] = ports.NamedRef{Name: pn, Kind: ports.AddrVKey}

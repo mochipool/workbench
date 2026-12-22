@@ -32,8 +32,8 @@ type txRun struct {
 
 func (b Base) slots(r txRun) []txflow.Slot {
 	return []txflow.Slot{
-		{Label: "payment", Key: r.payer.key, Hash: r.payer.hash},
-		{Label: "stake", Key: r.stakeKey, Hash: txbuild.KeyHash(r.certs[0].Stake)},
+		{Label: "payment", Name: r.payer.name, Key: r.payer.key, Hash: r.payer.hash},
+		{Label: "stake", Name: r.summary.Account + ".staking", Key: r.stakeKey, Hash: txbuild.KeyHash(r.certs[0].Stake)},
 	}
 }
 
@@ -139,16 +139,16 @@ type stakeInputs struct {
 }
 
 // readStake reads `<w>.staking.addr` and the holder of `<w>.staking.skey`.
-func readStake(r ports.NamedReader, w string, needAddr bool) (stakeInputs, error) {
+func (b Base) readStake(r ports.NamedReader, w string, needAddr bool) (stakeInputs, error) {
 	out := stakeInputs{name: w}
 	if needAddr {
-		b, err := get(r, ports.NamedRef{Name: w, Kind: ports.StakingAddr})
+		raw, err := get(r, ports.NamedRef{Name: w, Kind: ports.StakingAddr})
 		if err != nil {
 			return out, err
 		}
-		out.addr = chain.StakeAddress(firstLine(b))
+		out.addr = chain.StakeAddress(firstLine(raw))
 	}
-	k, err := keyring.Held(r, custody.RoleStake, w, ErrNoSigningKey)
+	k, err := keyring.HeldOrElsewhere(r, custody.RoleStake, w, ErrNoSigningKey, b.Pipeline.Collect != nil)
 	if err != nil {
 		return out, err
 	}
@@ -237,7 +237,7 @@ func (uc RegisterStakeAddress) Run(ctx context.Context, req RegisterRequest) (Re
 	var st stakeInputs
 	if err := uc.Store.View(ctx, func(r ports.NamedReader) error {
 		var err error
-		if st, err = readStake(r, w, true); err != nil {
+		if st, err = uc.readStake(r, w, true); err != nil {
 			return err
 		}
 		pay, err = uc.readPayer(r, pn)
@@ -372,7 +372,7 @@ func (uc RegisterPoolDelegation) Run(ctx context.Context, req DelegationRegister
 		if raw, err = get(r, ports.NamedRef{Name: w, Kind: ports.DelegCert}); err != nil {
 			return err
 		}
-		if st, err = readStake(r, w, false); err != nil {
+		if st, err = uc.readStake(r, w, false); err != nil {
 			return err
 		}
 		pay, err = uc.readPayer(r, pn)
@@ -512,7 +512,7 @@ func (uc RegisterVoteDelegation) Run(ctx context.Context, req DelegationRegister
 		if raw, err = get(r, ports.NamedRef{Name: w, Kind: ports.VoteDelegCert}); err != nil {
 			return err
 		}
-		if st, err = readStake(r, w, false); err != nil {
+		if st, err = uc.readStake(r, w, false); err != nil {
 			return err
 		}
 		pay, err = uc.readPayer(r, pn)
@@ -643,7 +643,7 @@ func (uc DeregisterStakeAddress) Run(ctx context.Context, req RegisterRequest) (
 		if raw, err = get(r, ports.NamedRef{Name: w, Kind: ports.StakingDeregCert}); err != nil {
 			return err
 		}
-		if st, err = readStake(r, w, true); err != nil {
+		if st, err = uc.readStake(r, w, true); err != nil {
 			return err
 		}
 		pay, err = uc.readPayer(r, pn)

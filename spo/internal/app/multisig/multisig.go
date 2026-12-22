@@ -145,6 +145,8 @@ type Handled struct {
 	// Pool and Payer name the pool collection of a complete one, for the command
 	// that sends it.
 	Pool, Payer string
+	// Collection names a complete collection that is not a pool's.
+	Collection string
 	// Request is the stored request a signer now holds, or answered again.
 	Request party.MessageID
 	// Later: the refusal is about this device (a full replay log, too many open

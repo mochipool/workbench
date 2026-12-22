@@ -44,8 +44,9 @@ type terminalApprover struct {
 // spec: SPO-Xparty-SEC-201
 func (t terminalApprover) ApproveSigning(ctx context.Context, ask ports.SigningAsk) (bool, error) {
 	cols, _ := geometry(t.a.term)
-	printAlerts(t.a.d.Out, reviewAlerts(alertFacts{view: ask.View, role: ask.Role, key: ask.Key, owned: t.owned}), cols)
+	printAlerts(t.a.d.Out, reviewAlerts(alertFacts{view: ask.View, aux: ask.Aux, role: ask.Role, key: ask.Key, owned: t.owned}), cols)
 	printTxView(t.a.d.Out, ask.View)
+	printAux(t.a.d.Out, ask.Aux)
 	fmt.Fprintf(t.a.d.Out, "You are asked to sign this as %q.\n", ask.Slot)
 	ans, err := t.a.term.ReadLine(ctx, "Sign this transaction? [y/N] ")
 	if errors.Is(err, ErrNoTerminal) {

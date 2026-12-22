@@ -199,10 +199,14 @@ func (uc SignWitnessFile) Run(ctx context.Context, req SignRequest) (SignResult,
 		return SignResult{}, fmt.Errorf("%w: %s", ErrBodyNotDisplayable, strings.Join(u, "; "))
 	}
 	res.View = view
+	aux, err := auxViewOf(uc.Viewer, cbor, view)
+	if err != nil {
+		return SignResult{}, fmt.Errorf("%w: %v", ErrBodyNotDisplayable, err)
+	}
 	if uc.Approver == nil {
 		return SignResult{}, ErrNoApprover
 	}
-	ok, err = uc.Approver.ApproveSigning(ctx, ports.SigningAsk{Slot: tf.SigningName, Role: role, Key: keyHash, View: view})
+	ok, err = uc.Approver.ApproveSigning(ctx, ports.SigningAsk{Slot: tf.SigningName, Role: role, Key: keyHash, View: view, Aux: aux})
 	if err != nil {
 		return SignResult{}, err
 	}
@@ -223,6 +227,22 @@ func (uc SignWitnessFile) Run(ctx context.Context, req SignRequest) (SignResult,
 	tf.DateSigned = rfc5322(uc.Clock.Now())
 	res.File = tf.Render()
 	return res, nil
+}
+
+// auxViewOf reads the metadata of a transaction for the signer: some of it acts on
+// the chain (a voting key, a Calidus key), and it is signed with the body.
+//
+// spec: SPO-Xparty-SEC-301
+func auxViewOf(v ports.TxViewer, tx []byte, view party.TxView) (*party.AuxView, error) {
+	raw, err := v.AuxOf(tx)
+	if err != nil {
+		return nil, err
+	}
+	if err := party.CheckAuxData(view, raw); err != nil || len(raw) == 0 {
+		return nil, err
+	}
+	a, err := v.ViewAux(raw)
+	return &a, err
 }
 
 func sameJSON(a, b []byte) bool {

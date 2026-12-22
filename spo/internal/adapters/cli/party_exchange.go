@@ -41,11 +41,12 @@ func (a *app) partyRequestCommand() *cobra.Command {
 		cf      chainFlags
 	)
 	exp := &cobra.Command{
-		Use:   "export POOL [--out DIR] [--purpose TEXT] [--renew]",
-		Short: "Write the signing requests of a pool registration's open collection as files",
+		Use:   "export POOL|NAME [--out DIR] [--purpose TEXT] [--renew]",
+		Short: "Write the signing requests of an open collection as files",
 		Long: `For the open witness collection of POOL (made by: spo pool register POOL PAYER
 --allow-pending), seal one signing request per open slot that belongs to an
 enrolled signer, and write each as a file in DIR (default: the party outbox).
+NAME is a collection that another command opened with --collect NAME.
 A request for the pool cold key may go by file and never over a network. Carry
 the files to the signers on a stick; do not use a synced folder.
 
@@ -87,12 +88,12 @@ already has one outstanding; the old request's answer is then refused as stale.`
 				// other collections, for other parties, and none of them is
 				// meant for the directory the operator named here. They stay
 				// queued.
-				cid, coll, err := r.collectionWireID(ctx, name)
+				ref, cid, coll, err := r.collectionWireID(ctx, name)
 				if err != nil {
 					return err
 				}
 				only := onlyCollection{ob: ob, collection: hex.EncodeToString(cid[:])}
-				res, err := c.RequestSignatures(ctx, multisig.RequestInput{Ref: multisig.CollectionRef{Kind: multisig.KindPool, Name: name}, Purpose: purpose, Renew: renew}, bag.Transport().Only(only.allow))
+				res, err := c.RequestSignatures(ctx, multisig.RequestInput{Ref: ref, Purpose: purpose, Renew: renew}, bag.Transport().Only(only.allow))
 				if err != nil {
 					return err
 				}
@@ -104,7 +105,7 @@ already has one outstanding; the old request's answer is then refused as stale.`
 						fmt.Fprintf(w, "  %s", safeText(s.Err.Error()))
 					}
 					fmt.Fprintln(w)
-					printUnassigned(w, name, s)
+					printUnassigned(w, ref, s)
 					switch s.Status {
 					case multisig.SlotRequested:
 						requested++
@@ -134,8 +135,8 @@ already has one outstanding; the old request's answer is then refused as stale.`
 	var qrenew bool
 	var qcf chainFlags
 	queue := &cobra.Command{
-		Use:   "queue POOL [--purpose TEXT] [--renew]",
-		Short: "Seal the signing requests of a pool registration into the outbox, for a session to deliver",
+		Use:   "queue POOL|NAME [--purpose TEXT] [--renew]",
+		Short: "Seal the signing requests of an open collection into the outbox, for a session to deliver",
 		Long: `Like request export, but the requests are only sealed and kept in the outbox:
 a session of this workspace (spo session, or spo serve on a machine that stays
 on) hands each to its signer when both are online, and spo outbox says when its
@@ -158,7 +159,11 @@ mode.`,
 				r.sweepNotices(ctx)
 				// A transport with no sender seals and stores; its unknown kind
 				// is a network for the cold-key rule.
-				res, err := c.RequestSignatures(ctx, multisig.RequestInput{Ref: multisig.CollectionRef{Kind: multisig.KindPool, Name: name}, Purpose: qpurpose, Renew: qrenew}, ports.Transport{})
+				ref, _, coll, err := r.collectionWireID(ctx, name)
+				if err != nil {
+					return err
+				}
+				res, err := c.RequestSignatures(ctx, multisig.RequestInput{Ref: ref, Purpose: qpurpose, Renew: qrenew}, ports.Transport{})
 				if err != nil {
 					return err
 				}
@@ -169,7 +174,7 @@ mode.`,
 						fmt.Fprintf(a.d.Out, "  %s", safeText(s.Err.Error()))
 					}
 					fmt.Fprintln(a.d.Out)
-					printUnassigned(a.d.Out, name, s)
+					printUnassigned(a.d.Out, ref, s)
 					switch s.Status {
 					case multisig.SlotRequested:
 						queued++
@@ -182,7 +187,7 @@ mode.`,
 					return nil
 				}
 				fmt.Fprintf(a.d.Out, "%d request(s) sealed into the outbox. They go when the signer and this device are both in a session: spo session (or spo serve). See them with: spo outbox\n", queued)
-				if _, coll, err := r.collectionWireID(ctx, name); err == nil && queued > 0 {
+				if queued > 0 {
 					warnValidity(a.d.Out, name, coll.TTL, r.env.slotTime(ctx, coll.TTL), r.env.Clock.Now())
 				}
 				if refused > 0 {
@@ -248,13 +253,20 @@ func (o onlyCollection) allow(ctx context.Context, _ party.Fingerprint, env []by
 	return false, nil
 }
 
-// collectionWireID is the id the requests of a pool's witness collection carry
-// on the wire, with the collection.
-func (r *partyRun) collectionWireID(ctx context.Context, poolName string) (party.CollectionID, *pool.Collection, error) {
+// collectionWireID finds the open collection of a word, a pool's or a standalone one
+// (no pool and collection share a name), and the id its requests carry on the wire.
+func (r *partyRun) collectionWireID(ctx context.Context, word string) (multisig.CollectionRef, party.CollectionID, *pool.Collection, error) {
+	ref := multisig.CollectionRef{Kind: multisig.KindPool, Name: word}
 	var id party.CollectionID
 	var coll *pool.Collection
 	err := r.s.Store.View(ctx, func(rd ports.NamedReader) error {
-		raw, err := rd.Get(ports.NamedRef{Name: poolName, Kind: ports.PoolDescriptor})
+		kind := ports.PoolDescriptor
+		if ok, err := rd.Exists(ports.NamedRef{Name: word, Kind: ports.MultisigCollection}); err != nil {
+			return err
+		} else if ok {
+			ref.Kind, kind = multisig.KindStandalone, ports.MultisigCollection
+		}
+		raw, err := rd.Get(ports.NamedRef{Name: word, Kind: kind})
 		if err != nil {
 			return err
 		}
@@ -269,11 +281,11 @@ func (r *partyRun) collectionWireID(ctx context.Context, poolName string) (party
 		if c == nil {
 			return multisig.ErrNoCollection
 		}
-		id = multisig.CollectionID(multisig.CollectionRef{Kind: multisig.KindPool, Name: poolName}, *c)
+		id = multisig.CollectionID(ref, *c)
 		coll = c
 		return nil
 	})
-	return id, coll, err
+	return ref, id, coll, err
 }
 
 // partyOutboxCommand is the outbox under its older path, with the commands it
@@ -764,6 +776,9 @@ func handledText(h multisig.Handled, who string) string {
 		return fmt.Sprintf("a message%s. Read it with: spo inbox read %.4x", who, h.Message[:])
 	}
 	if h.Complete {
+		if h.Collection != "" {
+			return fmt.Sprintf("%s%s: %s. The collection is complete: send it with spo tx witness send %s", h.Type, who, h.Effect, safePlain(h.Collection))
+		}
 		if h.Pool == "" {
 			return fmt.Sprintf("%s%s: %s. The collection is complete", h.Type, who, h.Effect)
 		}
@@ -776,7 +791,17 @@ func handledText(h multisig.Handled, who string) string {
 // printUnassigned is the way out for a slot that no party was asked about.
 //
 // spec: SPO-Xparty-OUT-008
-func printUnassigned(w io.Writer, poolName string, s multisig.SlotResult) {
+func printUnassigned(w io.Writer, ref multisig.CollectionRef, s multisig.SlotResult) {
+	poolName := ref.Name
+	if ref.Kind == multisig.KindStandalone {
+		switch {
+		case s.Status == multisig.SlotByFile:
+			fmt.Fprintf(w, "    the cold key never signs over a session, and nothing was sent. %s\n", collectFileHint(ref.Name, s.Name))
+		case errors.Is(s.Err, multisig.ErrUnassigned):
+			fmt.Fprintf(w, "    %s\n    To ask a party over a session: spo tx witness assign %s %s PARTY\n", collectFileHint(ref.Name, s.Name), ref.Name, s.Name)
+		}
+		return
+	}
 	if s.Status == multisig.SlotByFile {
 		fmt.Fprintf(w, "    the cold key never signs over a session, and nothing was sent. %s\n", coldFileHint(poolName))
 	}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/app/wallet"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -46,8 +47,11 @@ func assetText(a chain.AssetID) string {
 }
 
 func routeVerb(route string) string {
-	if route == "queue" {
+	switch route {
+	case "queue":
 		return "queue"
+	case txflow.RouteCollect:
+		return "collect the other signatures of"
 	}
 	return "submit"
 }

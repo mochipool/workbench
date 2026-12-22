@@ -75,6 +75,8 @@ var (
 	ErrBodyHash = errors.New("the stored body does not hash to the collection's body id")
 	// ErrCollectionExists: a standalone collection of that name is stored.
 	ErrCollectionExists = errors.New("a witness collection of that name already exists")
+	// ErrPoolOfThatName: a stored pool has the name.
+	ErrPoolOfThatName = errors.New("a pool of that name is stored here: give the collection another name")
 )
 
 // bodyOf returns the body map of a collection's transaction, checks that its
@@ -159,6 +161,11 @@ type OpenRequest struct {
 	// through the same verification a remote response takes. A Prepared
 	// with no slots is fine when every slot is remote.
 	Local txflow.Prepared
+	// ByFile lets a slot be open that no party is assigned to: its signature comes
+	// as a witness file, or a party is assigned later.
+	ByFile bool
+	// About is what is kept beside the collection to send it later.
+	About pool.Collected
 }
 
 // Open stores a new standalone collection, fills the local slots, and starts
@@ -166,7 +173,7 @@ type OpenRequest struct {
 // enrolled signer (SPO-Xparty-PRE-003) and a body that does not hash to its
 // id or that a signer could not display.
 //
-// spec: SPO-Xparty-PRE-003, SPO-Xparty-INV-012, SPO-Xparty-INV-013, SPO-Xparty-OUT-004
+// spec: SPO-Xparty-PRE-003, SPO-Xparty-INV-012, SPO-Xparty-INV-013, SPO-Xparty-OUT-004, SPO-Xparty-PRE-301
 func (c Coordinator) Open(ctx context.Context, req OpenRequest) (CollectionRef, error) {
 	ref := CollectionRef{Kind: KindStandalone, Name: req.Name}
 	if _, err := c.collectionRef(ref); err != nil {
@@ -196,6 +203,12 @@ func (c Coordinator) Open(ctx context.Context, req OpenRequest) (CollectionRef, 
 		} else if ok {
 			return ErrCollectionExists
 		}
+		// One word names a pool or a collection wherever signatures are asked for.
+		if ok, err := w.Exists(ports.NamedRef{Name: req.Name, Kind: ports.PoolDescriptor}); err != nil {
+			return err
+		} else if ok {
+			return ErrPoolOfThatName
+		}
 		coll, err := pool.OpenCollection(pool.Collection{ID: uint64(now.Unix()), Type: pool.GenericTransaction, TTL: req.TTL,
 			Body: req.Body, Slots: req.Slots})
 		if err != nil {
@@ -216,7 +229,7 @@ func (c Coordinator) Open(ctx context.Context, req OpenRequest) (CollectionRef, 
 			localDone[sw.Slot.Label] = true
 		}
 		for _, s := range coll.Slots {
-			if !localDone[s.Name] {
+			if !localDone[s.Name] && (s.Assigned() || !req.ByFile) {
 				if _, err := assignable(ps, s); err != nil {
 					return err
 				}
@@ -231,6 +244,7 @@ func (c Coordinator) Open(ctx context.Context, req OpenRequest) (CollectionRef, 
 		if err != nil {
 			return err
 		}
+		d.SetCollected(req.About)
 		l := loaded{ref: ref, coll: coll, desc: d}
 		if err := c.saveCollection(w, l); err != nil {
 			return err
@@ -855,6 +869,8 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m p
 	if h.Complete {
 		if cs.Ref.Kind == KindPool {
 			h.Pool, h.Payer = cs.Ref.Name, next.PayName
+		} else {
+			h.Collection = cs.Ref.Name
 		}
 		if err := appendEvent(w, eventOf(now, "collection-complete", hexColl(m.Collection), 0, [32]byte(next.Body.ID))); err != nil {
 			return h, err

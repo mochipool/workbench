@@ -101,6 +101,9 @@ func reviewAlerts(f alertFacts) []alert {
 	} else {
 		add("inputs not checked", "whose money it spends is not worked out here: check the inputs yourself if this wallet pays")
 	}
+	if f.role == custody.RolePoolCold && !slices.ContainsFunc(f.view.Certificates, func(c party.ViewCert) bool { return c.PoolReg != nil }) {
+		add("signed by the pool's cold key", "you sign with the COLD KEY of the pool %s: it speaks for the pool in everything below", chain.PoolID(f.key).Bech32())
+	}
 	for _, w := range f.view.Withdrawals {
 		if h, ok := rewardKeyHash(w.Account); ok && f.mine(h) && w.Lovelace > 0 {
 			add("withdraws your rewards", "it withdraws %s from your reward account %s", adaText(w.Lovelace), escapeUnsafe(w.Account))
@@ -337,10 +340,14 @@ func orZero(r *big.Rat) *big.Rat {
 
 // printAlerts writes the warnings, before anything else of the review.
 func printAlerts(w io.Writer, as []alert, cols int) {
+	printAlertsAs(w, "BEFORE YOU SIGN (worked out from the transaction itself)", as, cols)
+}
+
+func printAlertsAs(w io.Writer, head string, as []alert, cols int) {
 	if len(as) == 0 {
 		return
 	}
-	fmt.Fprintln(w, "BEFORE YOU SIGN (worked out from the transaction itself)")
+	fmt.Fprintln(w, head)
 	for _, a := range as {
 		for _, l := range layout("!! ", "   ", a.text, max(cols, minCols)) {
 			fmt.Fprintln(w, l)

@@ -362,7 +362,7 @@ func (a *app) waitOutcome(w io.Writer, id chain.TxID, res txconfirm.Result) erro
 
 func (a *app) txCommand() *cobra.Command {
 	c := &cobra.Command{Use: "tx", Short: "Transactions already on their way"}
-	c.AddCommand(a.txStatusCommand(), a.txSettleCommand())
+	c.AddCommand(a.txStatusCommand(), a.txSettleCommand(), a.txWitnessCommand())
 	return c
 }
 

@@ -49,6 +49,7 @@ type govFlags struct {
 
 	messages         []string
 	extra            extraFlags
+	collect          string // vote submit only
 	yes              bool
 	anchorURL        string
 	anchorHash       string
@@ -209,7 +210,7 @@ func (a *app) govReport(o govOutcome, f *govFlags, env *Env, wo WireOptions) {
 		sum := o.res.Summary
 		sum.Kind, sum.Account, sum.Source = o.kind, o.account, o.payer
 		sum.Inputs, sum.Outputs, sum.Fee, sum.TTL = o.res.Inputs, o.res.Outputs, o.res.Fee, o.res.TTL
-		sum.Message, sum.Size, sum.TxID, sum.Route = f.messages, o.res.Size, o.res.TxID, routeName(o.res.Queued)
+		sum.Message, sum.Size, sum.TxID, sum.Route = f.messages, o.res.Size, o.res.TxID, collectRoute(o.res.Collecting, o.res.Queued)
 		sum.Sources, sum.SingleSource = o.res.Sources, o.res.SingleSource
 		sum.Unchecked = append(append([]string(nil), o.res.Unchecked...), o.notes...)
 		if o.res.Deposit != 0 || sum.Deposit == 0 {

@@ -78,14 +78,20 @@ type Pipeline struct {
 	// hardware slot is refused by Prepare (ErrNoCanonicalizer). It is never
 	// called for a plan of software keys.
 	Canonicalizer ports.HardwareCanonicalizer
+	// Collect, when set, opens a witness collection in place of the delivery: see
+	// collect.go. The route stays wired, because the collection is sent by it later.
+	Collect Collector
 }
 
 // Slot is one signature of the workflow: the key reference and the key hash
 // the witness must prove.
 type Slot struct {
 	Label string
-	Key   custody.KeyRef
-	Hash  txbuild.KeyHash
+	// Name is the slot in a witness collection: the payer's name, POOL.node or
+	// NAME.staking. Empty takes the label.
+	Name string
+	Key  custody.KeyRef
+	Hash txbuild.KeyHash
 	// Party is the co-signer the slot is assigned to (ADR 0005), if any: a
 	// routing instruction for a slot that is answered through an envelope. The
 	// zero fingerprint is no assignment.
@@ -113,6 +119,9 @@ func (p Pipeline) Check() error {
 
 // Route is "queue" or "submit".
 func (p Pipeline) Route() string {
+	if p.Collect != nil {
+		return RouteCollect
+	}
 	if p.Queue != nil {
 		return "queue"
 	}
@@ -123,7 +132,9 @@ func (p Pipeline) Route() string {
 type Prepared struct {
 	Plan custody.Plan
 	// Pending are the slots PreparePartial left to another holder.
-	Pending   []Slot
+	Pending []Slot
+	// all are the slots of the workflow in order, planned here or not.
+	all       []Slot
 	slots     []Slot
 	witnesser []ports.TxWitnesser
 	// hardware is true when a planned slot is held by a hardware wallet: the
@@ -195,6 +206,10 @@ func (p Pipeline) PreparePartial(draft txbuild.Draft, slots []Slot, witnesses ui
 //
 // spec: SPO-Ptx-INV-006, SPO-Xparty-PRE-003, SPO-Xparty-INV-012, SPO-21b-SEC-003
 func (p Pipeline) PrepareWith(draft txbuild.Draft, slots []Slot, witnesses uint, opt PrepareOptions) (Prepared, error) {
+	if p.Collect != nil {
+		slots, opt = collectSlots(slots), collectOptions(opt)
+	}
+	all := slots
 	if uint(len(slots)) != witnesses {
 		return Prepared{}, fmt.Errorf("%w: %d signatures planned, the fee is estimated for %d", ErrMisconfigured, len(slots), witnesses)
 	}
@@ -278,6 +293,11 @@ func (p Pipeline) PrepareWith(draft txbuild.Draft, slots []Slot, witnesses uint,
 			return Prepared{}, ErrMixedHolders
 		}
 	}
+	if p.Collect != nil {
+		if err := checkCollectable(remote); err != nil {
+			return Prepared{}, err
+		}
+	}
 	slots = local
 	cs := make([]custody.Slot, len(slots))
 	hardware := false
@@ -307,7 +327,7 @@ func (p Pipeline) PrepareWith(draft txbuild.Draft, slots []Slot, witnesses uint,
 			return Prepared{}, err
 		}
 	}
-	out := Prepared{Plan: plan, slots: slots, Pending: remote, hardware: hardware, unrestricted: opt.Unrestricted && hardware}
+	out := Prepared{Plan: plan, all: all, slots: slots, Pending: remote, hardware: hardware, unrestricted: opt.Unrestricted && hardware}
 	for _, s := range slots {
 		signer, err := ports.SignerForOperation(dir, s.Key, custody.OpWitnessTx)
 		if err != nil {
@@ -380,19 +400,24 @@ type Input struct {
 	// the change output (SPO-Ptx-INV-009, SPO-01sendLovelaces-EXT-002). They are
 	// used only for hardware slots and only when the body has two outputs.
 	HardwareChangeKeys []custody.KeyRef
+	// Consumes are the stored artefacts the transaction uses up. A collection
+	// deletes them when it is sent; a workflow that delivers at once does it itself.
+	Consumes []ports.NamedRef
 }
 
 // Result is what happened.
 type Result struct {
-	TxID            chain.TxID
-	Fee             chain.Lovelace
-	TTL             uint64
-	Outputs         []txbuild.Output
-	Inputs          int
-	Size            int
-	SignedTx        []byte
-	Submitted       bool
-	Queued          bool
+	TxID      chain.TxID
+	Fee       chain.Lovelace
+	TTL       uint64
+	Outputs   []txbuild.Output
+	Inputs    int
+	Size      int
+	SignedTx  []byte
+	Submitted bool
+	Queued    bool
+	// Collecting: nothing was sent, a witness collection was opened.
+	Collecting      bool
 	ApprovalSkipped bool
 }
 
@@ -619,6 +644,9 @@ func (p Pipeline) Execute(ctx context.Context, in Input) (Result, error) {
 	skipped, err := p.Confirm(ctx, in, built)
 	if err != nil {
 		return Result{}, err
+	}
+	if p.Collect != nil {
+		return p.collect(ctx, in, built, skipped)
 	}
 	bal := built.Balanced
 

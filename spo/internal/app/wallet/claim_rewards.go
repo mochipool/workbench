@@ -77,6 +77,8 @@ type ClaimRewards struct {
 	// Canonicalizer brings the body to hardware form when a key is held by a
 	// hardware wallet; nil refuses a hardware plan (txflow.ErrNoCanonicalizer).
 	Canonicalizer ports.HardwareCanonicalizer
+	// Collect opens a witness collection in place of the delivery (txflow.Pipeline).
+	Collect txflow.Collector
 	// Handles resolves an ADA Handle destination; nil refuses handles.
 	Handles HandleResolver
 }
@@ -159,13 +161,8 @@ func (uc ClaimRewards) Run(ctx context.Context, req ClaimRequest) (ClaimResult, 
 			return err
 		}
 		stakeAddr = chain.StakeAddress(strings.TrimSpace(firstLineOf(b)))
-		var held bool
-		stakeKey, held, err = keyring.ResolveHeld(r, custody.RoleStake, sn)
-		if err != nil {
+		if stakeKey, err = keyring.HeldOrElsewhere(r, custody.RoleStake, sn, ErrNoStakeKey, uc.Collect != nil); err != nil {
 			return err
-		}
-		if !held {
-			return fmt.Errorf("%w: %s", ErrNoStakeKey, sn)
 		}
 		// The destination follows the grammar of 01_sendLovelaces.
 		dst, err = SendLovelaces{Addresses: uc.Addresses, Handles: uc.Handles}.resolveDestination(r, req.Destination)
@@ -199,14 +196,8 @@ func (uc ClaimRewards) Run(ctx context.Context, req ClaimRequest) (ClaimResult, 
 		default:
 			return ErrNoFeePayer
 		}
-		payKey, held, err = keyring.ResolveHeld(r, custody.RolePayment, pay.name)
-		if err != nil {
-			return err
-		}
-		if !held {
-			return fmt.Errorf("%w: %s", ErrNoSigningKey, pay.name)
-		}
-		return nil
+		payKey, err = keyring.HeldOrElsewhere(r, custody.RolePayment, pay.name, ErrNoSigningKey, uc.Collect != nil)
+		return err
 	}); err != nil {
 		return ClaimResult{}, err
 	}
@@ -243,10 +234,10 @@ func (uc ClaimRewards) Run(ctx context.Context, req ClaimRequest) (ClaimResult, 
 	stakeHash := stake.KeyHash(*sInfo.StakeKeyHash)
 	pipe := txflow.Pipeline{Signers: uc.Signers, Min: uc.Min, Fees: uc.Fees, Bodies: uc.Bodies, Assembler: uc.Assembler,
 		Confirmer: uc.Confirmer, Submitter: uc.Submitter, Queue: uc.Queue, Approval: txflow.ApprovalPolicy(uc.Approval),
-		Canonicalizer: uc.Canonicalizer}
+		Canonicalizer: uc.Canonicalizer, Collect: uc.Collect}
 	slots := []txflow.Slot{
-		{Label: "payment", Key: payKey, Hash: *pInfo.PaymentKeyHash},
-		{Label: "stake", Key: stakeKey, Hash: txbuild.KeyHash(stakeHash)},
+		{Label: "payment", Name: pay.name, Key: payKey, Hash: *pInfo.PaymentKeyHash},
+		{Label: "stake", Name: sn + ".staking", Key: stakeKey, Hash: txbuild.KeyHash(stakeHash)},
 	}
 	// A hardware holder the plan cannot serve, and a hardware key mixed with a
 	// key-file key (SPO-Ptx-PRE-006), are refused before anything is read from the chain.

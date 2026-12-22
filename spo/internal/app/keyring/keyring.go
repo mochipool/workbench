@@ -81,3 +81,14 @@ func Held(r ports.NamedReader, role custody.Role, name string, noKey error) (cus
 	}
 	return key, nil
 }
+
+// HeldOrElsewhere is Held for a workflow whose signatures are collected: with
+// elsewhere, a key of which only the public half is stored is taken as well, and
+// its holder signs on another computer.
+func HeldOrElsewhere(r ports.NamedReader, role custody.Role, name string, noKey error, elsewhere bool) (custody.KeyRef, error) {
+	key, err := Held(r, role, name, noKey)
+	if err == nil || !elsewhere || !errors.Is(err, noKey) {
+		return key, err
+	}
+	return Resolve(r, role, name)
+}

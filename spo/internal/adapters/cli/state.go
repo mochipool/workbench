@@ -149,8 +149,9 @@ var stateAccessTable = func() map[string]string {
 	for class, paths := range map[string][]string{
 		StateNone: {
 			"version", "toolchain check", "help", "completion bash", "completion fish", "completion powershell", "completion zsh",
-			"tui",          // each command it runs is a command of its own
-			"unlock-check", // the lock screen: it opens what it needs itself
+			"tui",             // each command it runs is a command of its own
+			"tx witness show", // it reads a file, not the workspace
+			"unlock-check",    // the lock screen: it opens what it needs itself
 			"capabilities", "mode set", "provider order", "provider set",
 			"offline add", "offline add-drep", "offline attach", "offline clear", "offline extract", "offline info", "offline new",
 			"store attach", "store location", "store move", // they open what they need themselves
@@ -185,7 +186,7 @@ var stateAccessTable = func() map[string]string {
 			"provider token clear", "provider token set",
 			"stake delegate", "stake delegation-cert", "stake deregister", "stake import-key", "stake register", "stake vote-delegate", "stake vote-delegation-cert",
 			"store passphrase change", "store purge-retired", "store recover", "store recovery-key new",
-			"tx settle", "vote create", "vote submit",
+			"tx settle", "tx witness assign", "tx witness clear", "tx witness export", "tx witness import", "tx witness list", "tx witness send", "tx witness sign", "tx witness status", "tx witness tell", "vote create", "vote submit",
 			"wallet claim-rewards", "wallet merge", "wallet new", "wallet rename", "wallet send", "wallet send-assets",
 			"workspace checkpoint-key enroll", "workspace checkpoint-key remove", "workspace export", "workspace import", "workspace policy set", "workspace rotate",
 			"workspace slot add-backend", "workspace slot add-fido2", "workspace slot remove",
