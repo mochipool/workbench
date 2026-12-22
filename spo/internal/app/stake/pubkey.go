@@ -35,6 +35,35 @@ type PublicKey struct {
 	Envelope []byte
 }
 
+// addressGroups is how many groups of an address the operator types; ErrWrongGroups
+// says that they are not this address's.
+const addressGroups = 4
+
+var ErrWrongGroups = errors.New("the groups you typed are not those of this key's stake address: nothing was stored. If the owner read them out correctly, this file is not their key")
+
+// Groups are the letters of the stake address that one operator reads out and the
+// other types: four groups of four, after the prefix and the letter that every
+// address of the kind begins with. They come from the hash of the key alone.
+func (k PublicKey) Groups() string {
+	s := string(k.Address)
+	s = s[strings.LastIndexByte(s, '1')+1:]
+	if len(s) < 1+4*addressGroups {
+		return ""
+	}
+	s = s[1:]
+	var g []string
+	for i := range addressGroups {
+		g = append(g, s[4*i:4*i+4])
+	}
+	return strings.Join(g, " ")
+}
+
+func (k PublicKey) typed(s string) bool {
+	plain := func(s string) string { return strings.NewReplacer(" ", "", "-", "").Replace(strings.ToLower(s)) }
+	want := plain(k.Groups())
+	return want != "" && plain(s) == want
+}
+
 // PublicKeys hands the public key of a stake account from one workspace to
 // another: an owner of a pool gives it to whoever builds the registration.
 // Nothing here reads or writes a signing key.
@@ -99,9 +128,9 @@ func (uc PublicKeys) Export(ctx context.Context, word string) (PublicKey, error)
 	return uc.public(name, raw)
 }
 
-// Import stores the public key in file as the stake account name, whose signing
-// key is somewhere else. It never replaces anything.
-func (uc PublicKeys) Import(ctx context.Context, word string, file []byte) (PublicKey, error) {
+// Inspect reads the public key in file and says whether it could be stored under
+// the name. Nothing is written.
+func (uc PublicKeys) Inspect(ctx context.Context, word string, file []byte) (PublicKey, error) {
 	name, err := walletName(word)
 	if err != nil {
 		return PublicKey{}, err
@@ -110,16 +139,39 @@ func (uc PublicKeys) Import(ctx context.Context, word string, file []byte) (Publ
 	if err != nil {
 		return PublicKey{}, err
 	}
-	vkey, addr := ports.NamedRef{Name: name, Kind: ports.StakingVKey}, ports.NamedRef{Name: name, Kind: ports.StakingAddr}
+	return k, uc.Store.View(ctx, func(r ports.NamedReader) error { return stakeNameFree(r, name) })
+}
+
+func stakeNameFree(r ports.NamedReader, name string) error {
+	for _, k := range []ports.Kind{ports.StakingVKey, ports.StakingAddr, ports.StakingSKey, ports.StakingHwsFile} {
+		ok, err := r.Exists(ports.NamedRef{Name: name, Kind: k})
+		if err != nil {
+			return err
+		}
+		if ok {
+			return fmt.Errorf("%w: %s", ErrStakeNameTaken, name)
+		}
+	}
+	return nil
+}
+
+// Import stores the public key in file as the stake account name, whose signing
+// key is somewhere else, when typed are the groups of its address (Groups), which
+// the owner reads out over the phone. It never replaces anything.
+//
+// spec: SPO-Xparty-SEC-202
+func (uc PublicKeys) Import(ctx context.Context, word string, file []byte, typed string) (PublicKey, error) {
+	k, err := uc.Inspect(ctx, word, file)
+	if err != nil {
+		return PublicKey{}, err
+	}
+	if !k.typed(typed) {
+		return PublicKey{}, ErrWrongGroups
+	}
+	vkey, addr := ports.NamedRef{Name: k.Name, Kind: ports.StakingVKey}, ports.NamedRef{Name: k.Name, Kind: ports.StakingAddr}
 	return k, uc.Store.Update(ctx, func(w ports.NamedWriter) error {
-		for _, ref := range []ports.NamedRef{vkey, addr, {Name: name, Kind: ports.StakingSKey}, {Name: name, Kind: ports.StakingHwsFile}} {
-			ok, err := w.Exists(ref)
-			if err != nil {
-				return err
-			}
-			if ok {
-				return fmt.Errorf("%w: %s", ErrStakeNameTaken, name)
-			}
+		if err := stakeNameFree(w, k.Name); err != nil {
+			return err
 		}
 		if err := w.Put(vkey, k.Envelope); err != nil {
 			return err

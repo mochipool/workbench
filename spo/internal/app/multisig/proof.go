@@ -379,7 +379,7 @@ func (n Node) onProofAnswer(ctx context.Context, o ports.OpenedEnvelope, m party
 				return &refusal{fmt.Errorf("%w: it is the id of a pool named in a scope", peerproof.ErrColdKey)}
 			}
 		}
-		if err := n.accept(w, o, now, got.Word()+": "+got.StandingText()); err != nil {
+		if err := n.accept(w, o, now, got.StandingText()); err != nil {
 			return err
 		}
 		p := storedProof{Challenge: storeChallenge(c), Script: m.IsScript, Wallet: hex.EncodeToString(m.Wallet[:]), Address: m.Address, Language: m.Language,

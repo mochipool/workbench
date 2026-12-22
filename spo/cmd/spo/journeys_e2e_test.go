@@ -301,11 +301,23 @@ func TestJourney01StartAlone(t *testing.T) {
 	}
 }
 
+var addressGroupsRE = regexp.MustCompile(`(?m)^  ([0-9a-z]{4}(?: [0-9a-z]{4}){3})\s*$`)
+
+// addressGroups is what the owner of a stake key reads out.
+func addressGroups(t *testing.T, out string) string {
+	t.Helper()
+	m := addressGroupsRE.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no groups to read out:\n%s", out)
+	}
+	return m[1]
+}
+
 // Journey 2. Two operators who have only a phone and a way to hand over files:
 // each ends with the other's device, and the wallet that vouches for it. An
 // identity that could never connect says so when it is made.
 //
-// spec: SPO-Xparty-IF-010, SPO-Xparty-IF-011, SPO-Xparty-SEC-006, SPO-Xmail-IF-025
+// spec: SPO-Xparty-IF-010, SPO-Xparty-IF-011, SPO-Xparty-SEC-006, SPO-Xparty-SEC-202, SPO-Xmail-IF-025
 func TestJourney02MeetAPeer(t *testing.T) {
 	standIns(t)
 	ps := newPeers(t, privateDERP(t), "alice", "bob")
@@ -341,8 +353,12 @@ func TestJourney02MeetAPeer(t *testing.T) {
 	}
 
 	// what an owner of a pool also gives: the public half of the stake key
-	mustHave(t, bob.do("stake", "export-key", "bpay", at("bpay.vkey")), bobStake, "holds no secret")
-	mustHave(t, alice.do("stake", "import-key", "bpay", at("bpay.vkey")), bobStake, "Its signing key is not here")
+	out := bob.do("stake", "export-key", "bpay", at("bpay.vkey"))
+	mustHave(t, out, bobStake, "holds no secret")
+	if out, err := alice.try([]string{"aaaa aaaa aaaa aaaa"}, "stake", "import-key", "bpay", at("bpay.vkey")); err == nil || strings.Contains(out, bobStake) {
+		t.Errorf("a key was taken on the wrong groups, or its address was shown before they were typed: %v\n%s", err, out)
+	}
+	mustHave(t, alice.answer([]string{addressGroups(t, out)}, "stake", "import-key", "bpay", at("bpay.vkey")), bobStake, "Its signing key is not here")
 	alice.refused("already has stake records", "stake", "import-key", "bpay", at("bpay.vkey"))
 
 	carol := newOperator(t, "carol", "offline")
@@ -453,8 +469,7 @@ func coSigners(t *testing.T) (alice, bob *operator, k *chainFor) {
 	id := alice.ownPool()
 	meet(alice, bob, "--role", "coordinator", "--key-role", "stake", "--pool", id)
 	pub := filepath.Join(t.TempDir(), "bpay.vkey")
-	bob.do("stake", "export-key", "bpay", pub)
-	alice.do("stake", "import-key", "bpay", pub)
+	alice.answer([]string{addressGroups(t, bob.do("stake", "export-key", "bpay", pub))}, "stake", "import-key", "bpay", pub)
 	alice.do("stake", "delegation-cert", "quartz", "apay")
 	alice.do("stake", "delegation-cert", "quartz", "bpay")
 	alice.describe("apay", "bpay:bob")
@@ -472,7 +487,7 @@ func coSigners(t *testing.T) (alice, bob *operator, k *chainFor) {
 	k.mu.Unlock()
 	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--first-registration", "--valid-for", "5d")...),
 		"(4 days left)", "leave the paying address alone",
-		"waiting for 1 signature(s)", `remote party "bob"`, "spo party request queue quartz")
+		"delegation of apay.staking to pool ", "delegation of bpay.staking to pool ", "waiting for 1 signature(s)", `remote party "bob"`, "spo party request queue quartz")
 	mustHave(t, alice.do(alice.g("party", "request", "queue", "quartz", "--purpose", "register quartz")...), "1 request(s) sealed into the outbox", "The transaction is valid until slot ")
 	mustHave(t, alice.do("outbox"), "(4 days left); its transaction is valid until slot ")
 	return alice, bob, k
@@ -503,7 +518,7 @@ func TestJourney04AskAndAnswer(t *testing.T) {
 		t.Fatalf("the default answer: %v\n%s", err, out)
 	}
 	mustHave(t, bob.answer([]string{"y"}, bob.g("party", "approve", m[1])...), "Signed.")
-	a.waitFor(t, "The collection is complete")
+	a.waitFor(t, "The collection is complete: finish it with spo pool register quartz apay")
 	b.stop(t)
 	a.stop(t)
 
@@ -555,7 +570,7 @@ func TestJourney04PeerDeclinesAndWrongWitness(t *testing.T) {
 	b.waitFor(t, "is pending. Read it with: spo party review")
 	n := reviewIDRE.FindStringSubmatch(bob.do("inbox"))
 	mustHave(t, bob.answer([]string{"y"}, bob.g("party", "approve", n[1])...), "Signed.")
-	a.waitFor(t, "The collection is complete")
+	a.waitFor(t, "The collection is complete: finish it with spo pool register quartz apay")
 	b.stop(t)
 	a.stop(t)
 	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay")...), "Submitted transaction ")
@@ -588,7 +603,7 @@ func TestJourney04ProviderFailsAtDelivery(t *testing.T) {
 	k.mu.Unlock()
 	mustHave(t, bob.do(bob.g("party", "review", m[1])...), "Whose money moves", "NET")
 	mustHave(t, bob.answer([]string{"y"}, bob.g("party", "approve", m[1])...), "Signed.")
-	a.waitFor(t, "The collection is complete")
+	a.waitFor(t, "The collection is complete: finish it with spo pool register quartz apay")
 	b.stop(t)
 	a.stop(t)
 	notLeaked(t, alice.do("outbox"), "not yet checked")
@@ -697,6 +712,11 @@ func TestJourney08ColdKeyByFile(t *testing.T) {
 	mustHave(t, cold.answer([]string{"y", "y"}, cold.g("pool", "register", "quartz", "apay")...), "Queued transaction ", "pool-cold  this workspace")
 	carry(cold, hot)
 	cold.publish()
+	exact := metadataFetcher
+	out := cold.do("pool", "metadata", "show", "quartz")
+	metadataFetcher = webHost(strings.TrimSpace(out[strings.Index(out, "{"):]) + "\n\n") // saved from an editor
+	hot.refused("spo pool metadata show POOL > FILE", "offline", "execute", "--yes")
+	metadataFetcher = exact
 	mustHave(t, hot.do("offline", "execute", "--yes"), "Submitted transaction ")
 	if len(k.submitted) != 1 {
 		t.Errorf("%d transactions were submitted", len(k.submitted))
@@ -725,8 +745,7 @@ func TestJourney08ColdKeyAndCoOwner(t *testing.T) {
 	mustHave(t, alice.do("pool", "import-key", "quartz", at("quartz.vkey")), id, "Its signing key is not here")
 	alice.do("pool", "vrf", "generate", "quartz")
 	meet(alice, bob, "--role", "coordinator", "--key-role", "stake", "--pool", id)
-	bob.do("stake", "export-key", "bpay", at("bpay.vkey"))
-	alice.do("stake", "import-key", "bpay", at("bpay.vkey"))
+	alice.answer([]string{addressGroups(t, bob.do("stake", "export-key", "bpay", at("bpay.vkey")))}, "stake", "import-key", "bpay", at("bpay.vkey"))
 	alice.do("stake", "delegation-cert", "quartz", "apay")
 	alice.do("stake", "delegation-cert", "quartz", "bpay")
 	alice.describe("apay", "bpay:bob")
@@ -789,6 +808,9 @@ func TestJourney09CheckAPeer(t *testing.T) {
 	mustHave(t, bob.do("inbox"), "spo party prove alice --key WALLET")
 	bob.answer([]string{"y"}, "party", "prove", "alice", "--key", "bpay")
 	a.waitFor(t, "a wallet proof from bob: proven")
+	if box := alice.do("inbox"); strings.Contains(box, "proven: proven") || !strings.Contains(box, "proven: the key signed this device's challenge") {
+		t.Errorf("the inbox:\n%s", box)
+	}
 	mustHave(t, alice.do("party", "show", "bob"), "fresh proof", "proven: the key signed this device's challenge", "a software key, by the peer's own word")
 
 	// a 2-of-2 wallet of bob and carol

@@ -614,7 +614,7 @@ spo stake export-key NAME FILE [--overwrite]
 spo stake import-key NAME FILE
 ```
 
-For a pool owner whose stake key is on another operator's device. `export-key` writes the **public** key of stake account `NAME` as a key envelope and prints its stake address. `import-key` stores it under `NAME` on the other side and prints the stake address, computed from the key: compare the two over the phone. It refuses a file with a signing key (treat that key as no longer secret), any other kind of key, and a name that has stake records already. Afterwards `NAME` can be an owner in `pool descriptor` (`--owner NAME:PARTY`) and a delegator in `stake delegation-cert`, and it can sign nothing here.
+For a pool owner whose stake key is on another operator's device. `export-key` writes the **public** key of stake account `NAME` as a key envelope and prints its stake address with four groups of it. `import-key` stores it under `NAME` on the other side, after you typed those four groups, which the owner reads to you over the phone; it shows only the end of the address before that. There is no flag for the groups, and it needs a terminal. It refuses a file with a signing key (treat that key as no longer secret), any other kind of key, and a name that has stake records already. Afterwards `NAME` can be an owner in `pool descriptor` (`--owner NAME:PARTY`) and a delegator in `stake delegation-cert`, and it can sign nothing here.
 
 ### `stake delegation-cert`, `stake delegate`
 
@@ -904,7 +904,7 @@ The transfer file (`offlineTransfer.json`, in the workspace directory unless `--
 
 ### `offline new [--yes]`
 
-Writes a new transfer file: the protocol parameters, the era, the work mode, an empty queue. Needs: transfer-file, clock, protocol-parameters, sync-check. An existing file is replaced; when it holds queued transactions or attached files you are asked first (default No; `--yes` approves).
+Writes a new transfer file: the protocol parameters, the era, the work mode, an empty queue. Needs: transfer-file, clock, protocol-parameters, sync-check. In light mode with Koios the parameters are the document that upstream uses, from **uptime.live**, not from Koios: upstream's `cardano-cli` reads it from the transfer file, and Koios has neither its form nor its governance part. When that host is down there is no snapshot; `spo capabilities` names each source, and a node or Ogmios as the only provider needs no third host. An existing file is replaced; when it holds queued transactions or attached files you are asked first (default No; `--yes` approves).
 
 ### `offline add NAME [--address ADDR]`, `offline add-drep NAME DREP-ID`
 

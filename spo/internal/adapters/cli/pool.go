@@ -68,12 +68,15 @@ func (f *poolFlags) hint(err error) error {
 	case errors.Is(err, pool.ErrChooseType):
 		h = "pass --type REG (first registration, pays the deposit) or --type REREG (re-registration, an update)"
 	case errors.Is(err, poolops.ErrMetadataMismatch):
-		h = "publish the metadata at poolMetaUrl (show it with: spo pool metadata show <pool>) or generate the certificate again"
+		h = metadataHint
 	default:
 		return err
 	}
 	return &explained{msg: err.Error() + "\n" + h, err: err}
 }
+
+// metadataHint is the way out when the published file is not the one that was hashed.
+const metadataHint = "write the exact file with: spo pool metadata show POOL > FILE, and publish that at poolMetaUrl. One byte more or less counts: a file saved from an editor often differs by its last line end. If the content changed on purpose, generate the certificate again"
 
 func parseRegType(s string) (pool.RegistrationType, error) {
 	switch strings.ToUpper(s) {

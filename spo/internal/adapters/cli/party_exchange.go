@@ -698,6 +698,8 @@ func handledText(h multisig.Handled, who string) string {
 	switch {
 	case h.Repeat:
 		return fmt.Sprintf("a %s%s came again: it was taken before, and nothing more happened", typeText(h.Type), who)
+	case h.Refused && h.Type == party.TypeCollectionClosed && h.Reason == multisig.ErrNotAsked.Error():
+		return fmt.Sprintf("a word%s that a signature is not needed any more, for something this device was not asked about. There is nothing for you to do", who)
 	case h.Refused && h.Type == "":
 		return fmt.Sprintf("refused an envelope%s: %s", who, safeText(h.Reason))
 	case h.Refused:
@@ -762,7 +764,11 @@ func handledText(h multisig.Handled, who string) string {
 		return fmt.Sprintf("a message%s. Read it with: spo inbox read %.4x", who, h.Message[:])
 	}
 	if h.Complete {
-		return fmt.Sprintf("%s%s: %s. The collection is complete: finish it with spo pool register POOL PAYER", h.Type, who, h.Effect)
+		if h.Pool == "" {
+			return fmt.Sprintf("%s%s: %s. The collection is complete", h.Type, who, h.Effect)
+		}
+		// spec: SPO-Xparty-OUT-005
+		return fmt.Sprintf("%s%s: %s. The collection is complete: finish it with spo pool register %s %s", h.Type, who, h.Effect, safePlain(h.Pool), safePlain(h.Payer))
 	}
 	return fmt.Sprintf("%s%s: %s", h.Type, who, h.Effect)
 }

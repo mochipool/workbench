@@ -378,7 +378,11 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 			Summary: uc.summary(in, typ, "body", nil)}
 		inp.Summary.Sources, inp.Summary.SingleSource, inp.Summary.Unchecked = res.Sources, res.SingleSource, res.Unchecked
 		inp.Summary.Source, inp.Summary.SourceAddr = in.payer.name, in.payer.addr
-		inp.Summary.Attachments = draft.AttachmentLines()
+		names := map[stake.KeyHash]string{}
+		for _, o := range in.owners {
+			names[stake.KeyHash(o.hash)] = o.desc.Name + ".staking"
+		}
+		inp.Summary.Attachments = draft.AttachmentLines(names)
 		inp.Summary.ValidUntil, inp.Summary.ValidFor = uc.validity(ctx, ttl, tip)
 		inp.Summary.Notes = append(inp.Summary.Notes, waitNote(len(prep.Pending), inp.Summary.ValidFor)...)
 		inp.Summary.Deposit, err = draft.Deposits()

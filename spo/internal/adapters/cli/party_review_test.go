@@ -424,3 +424,18 @@ func TestObligation4HandleIsFedOnlyFromATransport(t *testing.T) {
 
 var _ = hex.EncodeToString
 var _ ports.NamedReader
+
+// A notice about a collection this device was not asked about is no alarm, and a
+// complete collection names the command that sends it.
+//
+// spec: SPO-Xparty-OUT-005, SPO-Xparty-INV-036
+func TestHandledTextNamesWhatToDo(t *testing.T) {
+	got := handledText(multisig.Handled{Type: party.TypeCollectionClosed, Refused: true, Reason: multisig.ErrNotAsked.Error()}, "alice")
+	if strings.Contains(got, "refused") || !strings.Contains(got, "from alice") || !strings.Contains(got, "nothing for you to do") {
+		t.Error(got)
+	}
+	got = handledText(multisig.Handled{Type: party.TypeSigningResponse, Effect: "filled", Complete: true, Pool: "quartz", Payer: "apay"}, "bob")
+	if !strings.HasSuffix(got, "finish it with spo pool register quartz apay") {
+		t.Error(got)
+	}
+}

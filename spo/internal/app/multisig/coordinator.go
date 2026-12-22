@@ -853,6 +853,9 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m p
 		return h, err
 	}
 	if h.Complete {
+		if cs.Ref.Kind == KindPool {
+			h.Pool, h.Payer = cs.Ref.Name, next.PayName
+		}
 		if err := appendEvent(w, eventOf(now, "collection-complete", hexColl(m.Collection), 0, [32]byte(next.Body.ID))); err != nil {
 			return h, err
 		}

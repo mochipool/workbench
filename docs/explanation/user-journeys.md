@@ -60,7 +60,7 @@ The tests are in `spo/cmd/spo/journeys_e2e_test.go`.
 
 **Goal:** a transaction that needs two operators, such as a pool with two owners. Nobody's key moves.
 
-**Steps:** the co-owner gives the public half of the stake key (`spo stake export-key`). The coordinator builds, signs its part, and asks: `spo party request queue`. The other reads `spo party review`, and approves or refuses. The answer comes back by itself, and the coordinator runs `spo pool register` again to send it. The [tutorial](../tutorials/first-collaboration.md) does it step by step.
+**Steps:** the co-owner gives the public half of the stake key (`spo stake export-key`), and reads four groups of its address over the phone, which the coordinator types (`spo stake import-key`). The coordinator builds, signs its part, and asks: `spo party request queue`. The other reads `spo party review`, and approves or refuses. The answer comes back by itself, and the coordinator runs `spo pool register` again to send it. The [tutorial](../tutorials/first-collaboration.md) does it step by step.
 
 **What can go wrong**
 
@@ -134,7 +134,8 @@ A pool registration waits as long as its transaction is valid: about 27 hours, o
 **What can go wrong**
 
 * The snapshot is old and the money was spent: `execute` compares with the chain and stops.
-* The published metadata is not what was signed, to the byte: it stops.
+* The published metadata is not what was signed, to the byte: it stops, and names `spo pool metadata show POOL > FILE`, which writes the exact file.
+* In light mode the chain's parameters come from the file that the upstream scripts use (uptime.live), also when Koios is configured. When that host is down there is no snapshot.
 * Somebody asks for a cold-key signature over a session: refused where it is sent, and again where it arrives.
 
 **Not yet:** a real hardware wallet: `TestHardwareColdKeyAndOpCert` and `TestPoolRegistrationWithALedgerColdKeyElsewhere` use a stand-in, and the [device checklist](../development/hardware-device-checklist.md) says what to confirm.

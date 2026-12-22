@@ -200,7 +200,7 @@ func (s Signer) withdrawn(w ports.NamedWriter, o ports.OpenedEnvelope, m party.C
 	from, coll := hexFP(o.Sender().Fingerprint), hexColl(m.Collection)
 	q := st.byID(hexMsg(m.Request))
 	if q == nil || q.From != from || q.Collection != coll {
-		return &refusal{errNotAsked}
+		return &refusal{ErrNotAsked}
 	}
 	if err := s.accept(w, o, now, "the request was withdrawn: somebody else is asked"); err != nil {
 		return err

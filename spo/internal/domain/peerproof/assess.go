@@ -377,20 +377,6 @@ func (a Assessment) StandingText() string {
 	return "not proven"
 }
 
-// Word is the standing in one or two words, for a list.
-func (a Assessment) Word() string {
-	switch a.Standing {
-	case StandingProven:
-		return "proven"
-	case StandingPartial:
-		if a.Needed > 0 {
-			return fmt.Sprintf("partly proven, %d of %d", len(a.Signers), a.Needed)
-		}
-		return "partly proven"
-	}
-	return "not proven"
-}
-
 // ShortType is the type in a few words, for a list.
 func (a Assessment) ShortType() string {
 	switch a.Type {

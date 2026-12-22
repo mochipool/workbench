@@ -88,8 +88,8 @@ func TestWalletTypesAndTheirWords(t *testing.T) {
 		if got.Standing != c.standing || got.TypeText() != c.typ || got.StandingText() != c.standText {
 			t.Errorf("%s: %d\n %q\n %q", name, got.Standing, got.TypeText(), got.StandingText())
 		}
-		if strings.HasPrefix(got.Word(), "proven") != (c.standing == peerproof.StandingProven) {
-			t.Errorf("%s: the list says %q", name, got.Word())
+		if strings.HasPrefix(got.StandingText(), "proven") != (c.standing == peerproof.StandingProven) {
+			t.Errorf("%s: the list says %q", name, got.StandingText())
 		}
 	}
 }

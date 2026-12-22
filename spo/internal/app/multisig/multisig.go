@@ -142,6 +142,9 @@ type Handled struct {
 	// Complete: the collection this response filled is now complete
 	// (SPO-Xparty-OUT-005).
 	Complete bool
+	// Pool and Payer name the pool collection of a complete one, for the command
+	// that sends it.
+	Pool, Payer string
 	// Request is the stored request a signer now holds, or answered again.
 	Request party.MessageID
 	// Later: the refusal is about this device (a full replay log, too many open

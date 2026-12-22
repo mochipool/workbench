@@ -440,7 +440,7 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 				}
 			}
 			if !known {
-				return &refusal{errNotAsked}
+				return &refusal{ErrNotAsked}
 			}
 			if (m.Outcome == party.OutcomeSubmitted || m.Outcome == party.OutcomeQueued) && !named {
 				return &refusal{errors.New("the submitted transaction id is not the body hash of any request of that collection")}
@@ -1173,8 +1173,8 @@ var (
 	ErrRequestClosed = errors.New("the request was closed")
 )
 
-// errNotAsked: a notice about something this device was not asked for.
-var errNotAsked = errors.New("no request of that coordinator is for that collection")
+// ErrNotAsked: a notice about something this device was not asked for.
+var ErrNotAsked = errors.New("no request of that coordinator is for that collection")
 
 // ClosedError is the refusal of a request that was closed: by its
 // coordinator's CollectionClosed notice (the outcome of the collection), or by

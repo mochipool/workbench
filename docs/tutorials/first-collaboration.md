@@ -151,18 +151,23 @@ The pool's certificate names the owners by their stake keys, so Alice needs Bob'
 $ spo stake export-key bpay bpay.vkey
 Wrote the PUBLIC stake key of bpay to bpay.vkey. It holds no secret.
   stake address  stake_test1upf3y...
+The other operator takes it in with: spo stake import-key NAME FILE
+and asks you on the phone for these four groups of the address. Read them out:
+  pf3y 7k2q x9da w0mc
 ```
 
-Alice:
+Alice, with Bob on the phone:
 
 ```console
 $ spo stake import-key bpay bpay.vkey
+The public stake key of bpay; its address ends in ...h4zt
+The owner reads you FOUR groups of the stake address over the phone (their spo stake export-key prints them), not from a message that came with the file.
+Type the four groups: pf3y 7k2q x9da w0mc
 Stored the public stake key of bpay. Its signing key is not here.
   stake address  stake_test1upf3y...
-Read this address to the owner over the phone before you go on.
 ```
 
-Do that. A swapped key would make a stranger an owner of your pool.
+The wrong groups store nothing. A swapped key would make a stranger an owner of your pool.
 
 ## 9. Alice: describe the pool
 
