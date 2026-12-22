@@ -78,7 +78,7 @@ Built 2026-12-22 (issues #35 and #46; [Xmail](../../../spec/extensions/Xmail.md)
 * **Rotation** is the one message that cannot wait for a session: after it the peer does not know this device. `party rotate --link` hands it over first.
 * **Wallet revoke** is applied on arrival, because the wallet's signature is its authority and it only removes trust. A newer binding needs the typed fingerprint again.
 * **`party serve` and `party connect`** are deprecated and kept for invitations made before link cards.
-* **In the TUI** the session runs in the background, with live lists of the inbox, the outbox and the peers; commands use the workspace that it holds ([ADR 0009](./0009-tui.md#a-session-in-the-background-as-built-2026-12-22)). A session and the commands beside it share one open workspace in one process. Two processes still take turns.
+* **In the TUI** the session runs in the background, with live lists of the inbox, the outbox and the peers; commands use the workspace that it holds ([ADR 0009](./0009-tui.md#a-session-in-the-background-as-built-2026-12-22)). A session and the commands beside it share one open workspace in one process. Two processes take turns, on a bucket too (decision 6).
 * **Not built.** Bundles: the envelope type exists, and no use case makes or takes one. A revoke signed by the device instead of the wallet. A command that takes an item out of the outbox.
 * **Not confirmed on separate machines** (issue #44): all of it ran in one process, over a local DERP server at most.
 
@@ -175,6 +175,11 @@ An ada handle is looked up in both directions where the directory allows: the ha
 * *Commit.* The store publishes every commit before it reports success. One that is refused ends the command and throws the working copy away; one whose answer is lost is looked up, and reported as unknown when that does not settle it.
 * *Freshness.* The generation counter is the head of the sealed audit chain. A computer refuses a state that does not contain the newest head it saw. **A computer that never saw the workspace cannot detect an old state**; it says so, and `store attach --head` closes the gap. Two computers shown two histories by a hostile bucket find out only when one is shown the other's.
 * *Policy.* A `standard` workspace is refused, as for the backup sink (ADR 0012, owner question 8).
+* *A session and the other writers (issue #57).* First built with the lease held for the whole of a session, which kept every other writing command out, on the same computer too, against decision 3. Now a session takes turns: it is the writer only while it stores a batch, and takes over what others changed in between. Weighed against a hand-off, where a command finds the session of its computer over a local socket and works through its open handle: that would give another process a way to an unlocked workspace, needs its own proof that the operator is there, and does nothing for a second computer. Turns need no new channel and no new authority: each writer opens the workspace with its own credential and is fenced as before. The price is a passphrase or touch per command (finding J3-1), as beside a session on a local file; the TUI, one process, asks less.
+* *Batches.* What a session writes in a turn is one upload. A peer gets its acknowledgement after that upload, so "delivered" means stored in the bucket. Each peer has a share of envelopes, and a smaller one for those that change nothing (SPO-Xmail-SEC-020).
+* *One session.* A second small lease, `session`, says where a session runs. It keeps order; the claim on the pointer keeps the state safe.
+* *Leftover copies* are deleted only by a computer that knew the workspace before, only from generations before the claim it found, and only after 7 days.
+* *Conditional writes* are tried at a move, at an attach and at every claim.
 * *Not built.* Object Lock or a second store as a witness of freshness; a cache for work without a connection; `init` and `store restore` straight into a bucket; more than one writer. Not confirmed: anything against a real bucket (issue #13).
 
 ### 7. Chain access: Demeter replaces Blockfrost

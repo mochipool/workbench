@@ -198,8 +198,8 @@ Session flags: `--unlock passphrase|fido2|backend|recovery-composite` (default: 
 
 The sealed workspace can be somewhere else than in `-C`: in a bucket of yours, or in another directory. How-to: [work from any computer](../how-to/work-from-any-computer.md). Spec: [Xstate](../../spec/extensions/Xstate.md). Never run against a real bucket (issue #13).
 
-* `spo store location` prints where the workspace is. For a bucket it also prints the workspace id, whether a computer holds it and which, the newest state this computer saw and what this computer keeps. It asks no credential and changes nothing.
-* `spo store attach LOCATION [--network NAME] [--mode offline|online] [--device NAME] [--head SEQ:MAC]` sets `-C` up for a workspace kept elsewhere: it opens it once, read-only, with your credential, then writes `[store]` and records the state. `--network` is needed when there is no `spo.toml`. With `--head` a state that does not contain that head is refused; without it a first attach cannot notice an old state. Refused when `-C` holds a workspace file.
+* `spo store location` prints where the workspace is. For a bucket it also prints the workspace id, whether a computer holds it and which, where a session runs, the newest state this computer saw and what this computer keeps. It asks no credential and changes nothing.
+* `spo store attach LOCATION [--network NAME] [--mode offline|online] [--device NAME] [--head SEQ:MAC]` sets `-C` up for a workspace kept elsewhere: it opens it once, read-only, with your credential, then writes `[store]` and records the state. `--network` is needed when there is no `spo.toml`. With `--head` a state that does not contain that head is refused; without it a first attach cannot notice an old state. Refused when `-C` holds a workspace file, and when the bucket does not honour conditional writes.
 * `spo store move LOCATION [--device NAME] [--yes]` moves the workspace and leaves one copy in use: open and verify, store a sealed copy, read it back, retire the old place, change `[store]`. A local file becomes `workspace.spo.moved-SEQUENCE`. A bucket needs the `hardware` or `strict` policy and must honour conditional writes; both are checked, the first before a credential is asked. It never replaces a workspace in use or another workspace. An interrupted move can be run again.
 
 On a bucket, a command works on a sealed copy in a private directory under `$TMPDIR`, removed when it ends. Every change is stored in the bucket before the command reports it.
@@ -207,7 +207,8 @@ On a bucket, a command works on a sealed copy in a private directory under `$TMP
 | The command | In a bucket |
 | --- | --- |
 | only reads (`store slots`, `verify`, `backup`, `backups`; `workspace slot list`, `policy show`, `checkpoint-key show`; `address`; the `status` commands of stake, pool, DRep, committee, `tx` and Calidus; `pool opcert check`, `counter`; `pool descriptor show`, `pool metadata show`, `asset show`, `poll show`, `vote tally`, `party list`, `party events`) | Takes no lease, works while another computer holds the workspace, and says so. |
-| `init`, `store restore`, `store convert`, `workspace migrate` | Refused: they work on a workspace in a directory. |
+| `init`, `store restore`, `store convert`, `workspace migrate` | Refused: they work on a workspace in a directory. The refusal names the commands to run instead. |
+| `session`, `serve` | Holds the workspace only for the moments in which it stores something. One runs over all computers; a second one is refused with the name of the first. |
 | does not open the workspace (`mode set`, `capabilities`, `provider set`, `provider order`, most of `offline`) | As before; no request is made. |
 | any other | Holds the workspace while it runs. If another computer holds it, waits up to 2 minutes, then stops with nothing changed. |
 
@@ -1107,7 +1108,7 @@ Two devices that enrolled each other and exchanged link cards talk directly, wit
 | `outbox retry [ID]` | With `ID`: an item that was written to a file, or sent without an acknowledgement, waits again. Without: offers again what a transport refused. |
 | `outbox export DIR [--yes] [--resend-rotation]` | Writes what waits as files. |
 
-`session` and `serve` need an identity with a tailcat node key and are not available in offline mode. One of them runs per workspace. With a workspace in a file every other command works beside it, and what it queues goes out within seconds. With a workspace in a bucket the running session is the one writer: commands that only read work beside it, and every other one waits and stops.
+`session` and `serve` need an identity with a tailcat node key and are not available in offline mode. One of them runs per workspace. Every other command works beside it, and what it queues goes out within seconds. With a workspace in a bucket that holds for every computer, and one session runs over all of them. A peer that sends more than its share (256 envelopes at once, 32 that change nothing) is declined for a while; its device keeps them, and the session says so once.
 
 **What the status says.** `delivered to bob's device at T` appears only after bob's device acknowledged the item. `waiting: bob has not been online since T` and the other sentences are listed in SPO-Xmail-OUT-001. `waiting: held by hank's device for bob since T; no word yet that bob has it` means that a holder peer has a copy (see [Holder peers](#holder-peers)); it is not delivered. A signing request waits at most 7 days and never past its transaction's own end. An expired item is not sent and stays listed as expired.
 
@@ -1144,7 +1145,7 @@ The work is done by `session` and `serve`. An item goes to a holder once its rec
 | `party rotation list` | The announcements that wait for your confirmation: the local name, the old fingerprint, the new label (quoted, not trusted) and the **last four groups** of the new fingerprint. |
 | `party rotation accept NAME [--binding BFILE]` | Without `--binding` the new identity has no wallet binding; with it, the binding of the NEW fingerprint is checked and shown as at enrollment and recorded in the same transaction. Replaces NAME's enrollment by the announced identity, after you **type the first four groups** of the new fingerprint (never on the screen, no flag, no terminal means nothing changes) and answer whether NAME's scope carries over (default No: the new identity then has a scope that allows nothing; set one with `party scope`). In one store transaction the old identity is revoked and kept under a name that cannot be an enrollment name, the new one is enrolled under NAME with the same roles, the slot requests sent to the old identity are voided and the envelopes queued for it dropped (**request again**), and requests the old identity sent that wait for you are closed. A statement naming an identity that was never enrolled, one already revoked (which is what a replay of an accepted statement is), one whose new identity is already enrolled, an expired one, or one whose node key is another party's is refused. |
 | `party rotation reject NAME` | Drops the announcement; the enrollment is unchanged. |
-| `party events [--noise] [--limit N]` | The audit log. `--noise` is the small ring of refusals that failed before the signature step, which can never push a security event out. |
+| `party events [--noise] [--limit N]` | The audit log. What a party causes has a share of its own (at most 256 entries), so it never pushes an entry of yours out; `(xN)` is the same N times. `--noise` is the small ring of refusals that failed before the signature step, which can never push a security event out. |
 
 ### Wallet proof
 
