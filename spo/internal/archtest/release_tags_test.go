@@ -11,10 +11,12 @@ import (
 )
 
 // releaseKeep is the tailscale.com features the release links: the userspace
-// network stack and its offload, the embedded LetsEncrypt roots (DERP still
-// verifies on a host with a broken CA store) and HTTP proxy support. Every
-// other omittable feature is cut from the release with its ts_omit_ tag.
-var releaseKeep = []featuretags.FeatureTag{"netstack", "gro", "bakedroots", "useproxy"}
+// network stack and its offload, NAT traversal (without it, and the UDP
+// transport it pulls in, every byte goes through the DERP relay), the embedded
+// LetsEncrypt roots (DERP still verifies on a host with a broken CA store) and
+// HTTP proxy support. Every other omittable feature is cut from the release
+// with its ts_omit_ tag.
+var releaseKeep = []featuretags.FeatureTag{"netstack", "gro", "nattraversal", "bakedroots", "useproxy"}
 
 // releaseTags reads release-tags.txt, the one list tools/spo.nix builds with.
 func releaseTags(t *testing.T) string {
@@ -50,7 +52,9 @@ func TestReleaseTagsMatchTheFeatureRegistry(t *testing.T) {
 }
 
 // Under the release tags `spo` links none of the trees the tags cut: SSH and
-// SFTP servers, the web client, D-Bus and the websocket library.
+// SFTP servers, the web client and D-Bus. The websocket library is linked since
+// tailcat v0.8.0, which imports tailscale.com/feature/derpwebsocket (DERP inside
+// a websocket when a proxy refuses the DERP upgrade); no tag cuts that.
 func TestReleaseBuildLinksNoCutTree(t *testing.T) {
 	cut := []string{
 		"github.com/pkg/sftp",
@@ -59,7 +63,6 @@ func TestReleaseBuildLinksNoCutTree(t *testing.T) {
 		"github.com/creack/pty",
 		"github.com/tailscale/web-client-prebuilt",
 		"github.com/godbus/dbus",
-		"github.com/coder/websocket",
 		"tailscale.com/client/web",
 	}
 	out, err := exec.Command("go", "list", "-tags", releaseTags(t), "-deps", module+"/cmd/spo").Output()

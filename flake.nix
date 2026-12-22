@@ -21,8 +21,8 @@
   # manifest); checks.<system>.version-manifest enforces this.
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-unstable";
-    # Go toolchain for `spo` only. Its tailcat dependency needs Go 1.27, which
-    # the release set's nixpkgs pin above predates. Locked separately so that
+    # Go toolchain for `spo` only. Its tailcat dependency needs Go 1.27.4 or
+    # later, which the release set's nixpkgs pin above predates. Locked separately so that
     # moving it never moves the Cardano toolchain (ADR 0002).
     nixpkgs-go.url = "github:nixos/nixpkgs?ref=nixos-unstable";
     cardano-node = {
@@ -271,6 +271,8 @@
           # Go reference implementation: vet and unit tests (no haskell toolchain).
           spo-tests = wb.spoBin.unwrapped;
           spo-node-keys = wb.spoBin.nodeKeys;
+          # spo cross-compiles for linux and darwin, and refuses on Windows.
+          spo-cross = wb.spoBin.cross;
           # Differential tests of spo against the pinned upstream scripts.
           # Needs the Cardano toolchain, so CI runs it only where the IOG
           # cache has native builds.

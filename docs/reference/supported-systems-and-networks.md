@@ -18,6 +18,18 @@ On NixOS the prebuilt hw-cli and signer binaries need `nix-ld`. See [Use on NixO
 
 The udev rules package and the `install-udev-rules` app exist on Linux only. macOS needs no rules.
 
+## The `spo` binary
+
+`spo` and `spo-node-keys` are Go programs and can be built without Nix. Which platforms they run on is separate from the table above.
+
+| Platform | State | What differs |
+| --- | --- | --- |
+| Linux (amd64, arm64) | Supported and tested | |
+| macOS (arm64, amd64) | Builds and vets; **not run on a Mac** | `spo-node-keys deliver` and writing a node key in clear refuse (there is no RAM file system check). `[vault]` and `[kms]` of `spo.toml` are never used (access control lists cannot be checked). Core dumps are disabled, but the process is not protected against a debugger of the same user, as it is on Linux. |
+| Windows, and any other system | **Not supported** | `cmd/spo` and `cmd/spo-node-keys` build to a program that says so and exits 1. The file owner and mode checks and the locks cannot be had, and nothing runs without them. Use WSL 2. |
+
+The flake check `spo-cross` cross-compiles for all of these.
+
 ## Networks
 
 | Network | Shell | Scripts variant | Notes |

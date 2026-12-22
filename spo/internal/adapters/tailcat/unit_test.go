@@ -408,6 +408,27 @@ func TestRevokedNodeKey(t *testing.T) {
 	h.remote.Close()
 }
 
+// The admission hook follows the list: tailcat admits everyone when the hook
+// is nil, so the server always sets one, and it answers for the current list.
+// The list is never empty, even when the last enrolled key is revoked.
+func TestAdmissionHookFollowsTheAllowList(t *testing.T) {
+	s := testServer(t, ServerConfig{})
+	allowed := func(k party.NodeKey) bool { return s.admit.Contains(nodePublic(k)) }
+	other := party.NodeKey{9}
+	if !allowed(key1) || allowed(other) {
+		t.Fatal("the hook does not answer for the configured list")
+	}
+	s.Allow(other)
+	s.Revoke(key1)
+	if !allowed(other) || allowed(key1) {
+		t.Fatal("the hook does not follow Allow and Revoke")
+	}
+	s.Revoke(other)
+	if s.admit.Empty() || allowed(other) || allowed(key1) {
+		t.Fatal("after the last key is revoked the list is empty or admits it")
+	}
+}
+
 // The allow-list is checked in the same critical section that reserves the
 // connection, under the lock Revoke takes: a connection cannot be admitted
 // once the key is revoked, and the key is admitted again after Allow.

@@ -2,11 +2,16 @@
 
 package filebag
 
-import "os"
+import (
+	"errors"
+	"os"
+)
 
-func ownedByMe(os.FileInfo) error { return nil }
+var errNoOwner = errors.New("file owners and modes cannot be checked on this platform")
 
-// CheckAncestors cannot judge the ancestors on this platform.
-func CheckAncestors(string) error { return nil }
+func ownedByMe(os.FileInfo) error { return errNoOwner }
+
+// CheckAncestors cannot judge the ancestors on this platform, so it refuses.
+func CheckAncestors(string) error { return errNoOwner }
 
 func sameFile(a, b os.FileInfo) bool { return os.SameFile(a, b) }

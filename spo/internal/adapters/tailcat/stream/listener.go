@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"tailscale.com/tailcfg"
-	"tailscale.com/types/key"
 	"tailscale.com/wgengine/filter"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/tailcat/admit"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/tunnelenv"
 	"github.com/mochipool/workbench/spo/internal/ports/streamport"
@@ -140,6 +140,7 @@ type engine struct {
 	ln      net.Listener
 	peerKey func(net.Conn) (party.NodeKey, bool)
 	addKey  func(party.NodeKey) // adds a key to the tunnel's allow-list
+	admit   *admit.List         // that list, ts.AllowClient's; nil over a bare net.Listener
 	// panics counts the lookups of this engine that panicked; only its pump
 	// names peers, so a change across one lookup is that connection's
 	panics atomic.Int64
@@ -230,9 +231,10 @@ func checkKeys(keys []party.NodeKey) error {
 // encoding the built address is not, fails it (ErrRegionNotInMap,
 // ErrRegionUnreachable, ErrRegionMismatch).
 //
-// The tunnel's allow-list is cfg.Allowed plus one key that nobody holds (a
-// fresh random node key, discarded). tailcat admits every client when its list
-// is empty, so without that key an empty Allowed would admit everyone.
+// The tunnel's allow-list is cfg.Allowed, held in an admit.List: that also
+// holds one key that nobody holds, so the list is never empty and an empty
+// Allowed admits no one. (A server with no AllowClient hook admits everyone,
+// so the hook is always set.)
 func Listen(ctx context.Context, cfg ListenerConfig) (*Listener, error) {
 	// no tunnel library debug knob, and its global log goes nowhere (SPO-Xpeerlink-SEC-085)
 	if err := tunnelenv.Prepare(); err != nil {
@@ -339,21 +341,20 @@ func (l *Listener) build(ctx context.Context, allowed []party.NodeKey) (*engine,
 	if psk.IsZero() {
 		return nil, errors.New("tailcat stream: the pre-shared key is all zero")
 	}
-	clients := make([]key.NodePublic, 0, len(allowed)+1)
+	clients := admit.New() // never empty; a nil hook would admit everyone
 	for _, k := range allowed {
-		clients = append(clients, nodePublic(k))
+		clients.Add(nodePublic(k))
 	}
-	clients = append(clients, key.NewNode().Public()) // nobody holds its private half
 	var want string
 	if l.region != nil {
 		want = pinnedAddr(priv, psk, l.region)
 	}
 	ts := &tc.Server{
-		Key:            priv,
-		PresharedKey:   psk,
-		Region:         l.region.Clone(), // tailcat keeps it: every build gets its own copy
-		DERPMapURL:     l.derpURL,
-		AllowedClients: clients,
+		Key:          priv,
+		PresharedKey: psk,
+		Region:       l.region.Clone(), // tailcat keeps it: every build gets its own copy
+		DERPMapURL:   l.derpURL,
+		AllowClient:  clients.Contains, // never nil or empty (internal/archtest)
 		// An empty, non-nil list: the packet filter admits only the port that
 		// Listen below serves. (Nil would admit every port to a handler that
 		// answers with a reset.)
@@ -365,7 +366,7 @@ func (l *Listener) build(ctx context.Context, allowed []party.NodeKey) (*engine,
 		ts.Close()
 		return nil, fmt.Errorf("tailcat stream: listen: %w", err)
 	}
-	e := &engine{ts: ts, want: want, ln: tl, addKey: func(k party.NodeKey) { ts.AddAllowedClient(nodePublic(k)) }}
+	e := &engine{ts: ts, want: want, ln: tl, admit: clients, addKey: func(k party.NodeKey) { clients.Add(nodePublic(k)) }}
 	e.peerKey = peerFunc(ts.PeerEnv, e.notePanic)
 	return e, nil
 }
@@ -452,8 +453,8 @@ func (l *Listener) CloseWithin(d time.Duration) error {
 }
 
 // SetAllowed replaces the allow-list. A key that is new is added to the
-// tunnel's list. tailcat cannot remove a key from its list while a server
-// runs, so when a key that the tunnel admits is removed, the tunnel server is
+// tunnel's list. This package does not drop a connected client from a running
+// server, so when a key that the tunnel admits is removed, the tunnel server is
 // rebuilt with the same identity and the remaining keys, at most once per
 // RebuildGap (the streams of every party end; the others reconnect through the
 // dialer). Until the new server is up, and when KeepTunnelOnRemoval is set,

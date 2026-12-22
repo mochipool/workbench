@@ -241,6 +241,7 @@ var tunnelDirectImports = []string{
 	"tailscale.com/types/key",
 	"tailscale.com/wgengine/filter",
 	// this module
+	module + "/internal/adapters/tailcat/admit",
 	module + "/internal/domain/party",
 	module + "/internal/platform/tunnelenv",
 	module + "/internal/ports/streamport",
@@ -288,6 +289,8 @@ func isTunnelLibrary(imp string) bool {
 var tunnelImporters = map[string][]string{
 	module + "/internal/adapters/tailcat":        {"*"},
 	module + "/internal/adapters/tailcat/stream": {"*"},
+	// The allow-list of a listening engine, shared by the two above.
+	module + "/internal/adapters/tailcat/admit": {"github.com/tailscale/tailcat", "tailscale.com/types/key"},
 	// Existing gap, not moved yet: cmd/spo/party.go imports tailscale.com/tailcfg
 	// to type its test hook `var derpRegion *tailcfg.DERPRegion` (the DERP region
 	// of an in-process DERP relay). It needs that one type and nothing else; any

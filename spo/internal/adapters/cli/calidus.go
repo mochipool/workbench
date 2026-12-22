@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/sys/unix"
 
 	"github.com/mochipool/workbench/spo/internal/app/catalyst"
 	"github.com/mochipool/workbench/spo/internal/app/poolkey"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
+	"github.com/mochipool/workbench/spo/internal/platform/tty"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -481,8 +481,7 @@ var stdoutIsTerminal = func(w io.Writer) bool {
 	if !ok {
 		return false
 	}
-	_, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS)
-	return err == nil
+	return tty.IsTerminal(int(f.Fd()))
 }
 
 // delegationWords turns `NAME[:WEIGHT]` flags into the delegation text of

@@ -11,6 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
+	"github.com/mochipool/workbench/spo/internal/platform/tty"
 )
 
 // Terminal reads what the operator types. Secrets are read without echo and
@@ -36,7 +37,7 @@ type ttyTerminal struct {
 }
 
 func (t ttyTerminal) isTTY() (*unix.Termios, bool) {
-	tio, err := unix.IoctlGetTermios(t.fd, unix.TCGETS)
+	tio, err := tty.Get(t.fd)
 	return tio, err == nil
 }
 
@@ -47,10 +48,10 @@ func (t ttyTerminal) ReadSecret(ctx context.Context, prompt string) (*secret.Buf
 	}
 	noEcho := *old
 	noEcho.Lflag &^= unix.ECHO
-	if err := unix.IoctlSetTermios(t.fd, unix.TCSETS, &noEcho); err != nil {
+	if err := tty.Set(t.fd, &noEcho); err != nil {
 		return nil, fmt.Errorf("cannot turn off terminal echo: %w", err)
 	}
-	restore := func() { unix.IoctlSetTermios(t.fd, unix.TCSETS, old) }
+	restore := func() { tty.Set(t.fd, old) }
 	defer restore()
 	fmt.Fprint(t.w, prompt)
 	defer fmt.Fprintln(t.w)

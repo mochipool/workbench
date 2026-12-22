@@ -466,3 +466,39 @@ func TestClientRefusesToConnectWithoutAHello(t *testing.T) {
 		t.Fatalf("%d frames reached the server", st.Frames)
 	}
 }
+
+// The running coordinator engine has an admission hook and a list that is not
+// empty, even after its only signer is revoked; then it admits nobody.
+//
+// spec: SPO-Xpeerlink-SEC-203
+func TestTheRunningCoordinatorNeverHasAnEmptyOrNilAllowList(t *testing.T) {
+	t.Parallel()
+	reg := relay(t)
+	node, pub := nodeKey(t)
+	s := startServer(t, reg, []party.NodeKey{pub}, admitAll)
+	stranger := key.NewNode().Public()
+	check := func() {
+		t.Helper()
+		if s.ts.AllowClient == nil {
+			t.Fatal("the engine runs without an admission hook: tailcat admits everyone")
+		}
+		if s.admit.Empty() {
+			t.Fatal("the engine runs with an empty allow-list")
+		}
+		if s.ts.AllowClient(stranger) {
+			t.Fatal("the hook admits a stranger")
+		}
+	}
+	check()
+	s.Revoke(pub)
+	check()
+	if s.ts.AllowClient(nodePublic(pub)) {
+		t.Fatal("the revoked key is still admitted")
+	}
+	c := clientFor(t, s, node, party.Fingerprint{0xc0})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.Connect(ctx); err == nil {
+		t.Fatal("the revoked signer connected")
+	}
+}

@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 // Command spo is the composition root: it wires adapters to use cases and
 // does nothing else.
 package main

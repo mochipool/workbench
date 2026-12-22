@@ -13,13 +13,13 @@
 // What the tunnel gives, and what this package adds:
 //
 //   - A node key that is not in the tunnel's allow-list never forms a tunnel.
-//     tailcat cannot remove a key from its allow-list while it runs, so
-//     Listener.SetAllowed builds a new tunnel server with the same identity
-//     and the remaining keys when it removes one (the old one is torn down),
-//     and until then refuses the removed key itself, at its own accept, with
-//     an abortive close. The tunnel's list always holds one key that nobody
-//     holds, so that an empty list admits no one (tailcat admits everyone
-//     when its list is empty).
+//     When Listener.SetAllowed removes a key it builds a new tunnel server with
+//     the same identity and the remaining keys (the old one is torn down), and
+//     until then refuses the removed key itself, at its own accept, with an
+//     abortive close. (The rebuild dates from tailcat v0.7.0, which could not
+//     drop a client. Server.DisconnectClient of v0.8.0 is not used here yet,
+//     and alone would not be enough: it can miss a client that is being
+//     admitted, docs/development/upstream-tailcat-reports.md.)
 //   - The peer's node key comes from the tunnel (Server.PeerEnv), by the
 //     address the WireGuard handshake bound to that key.
 //   - The dialer is built for one server key and checks it against the address

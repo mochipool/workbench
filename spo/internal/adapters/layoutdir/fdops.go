@@ -292,7 +292,7 @@ func (d *Dir) walk(ctx context.Context, visit func(entry) error) error {
 				if err := unix.Fstatat(fd, n, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 					return err
 				}
-				e := entry{rel: rel + n, mode: st.Mode & unix.S_IFMT, size: st.Size}
+				e := entry{rel: rel + n, mode: uint32(st.Mode) & unix.S_IFMT, size: st.Size}
 				if err := visit(e); err != nil {
 					return err
 				}
