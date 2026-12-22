@@ -267,8 +267,7 @@ func raceCloseAgainstDial(t *testing.T, afterCheck bool) {
 		t.Errorf("the raced Dial = %v, want ErrDialerClosed", err)
 	}
 	waitClosed(t, d.Done(), 10*time.Second, "the dialer's teardown")
-	_, udp1 := allSockets(t)
-	if ns := newSockets(udp0, udp1); len(ns) != 0 {
+	if ns := leftUDP(t, udp0); len(ns) != 0 {
 		t.Errorf("%d UDP sockets are open after Done: an engine was started after Close and nothing closes it: %+v", len(ns), ns)
 	}
 	if g := settled(10*time.Second, baseG+2, func() int { return runtime.NumGoroutine() }); g > baseG+2 {
@@ -350,8 +349,7 @@ func TestDialerTeardownLeavesNothing(t *testing.T) {
 	if err := d.CloseWithin(10 * time.Second); err != nil {
 		t.Fatal(err)
 	}
-	_, udp1 := allSockets(t)
-	if ns := newSockets(udp0, udp1); len(ns) != 0 {
+	if ns := leftUDP(t, udp0); len(ns) != 0 {
 		t.Errorf("%d UDP sockets open after Done: %+v", len(ns), ns)
 	}
 	if g := settled(10*time.Second, baseG+2, func() int { return runtime.NumGoroutine() }); g > baseG+2 {

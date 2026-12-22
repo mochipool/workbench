@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"io"
+	"net"
 	"os"
 	"runtime"
 	"strings"
@@ -197,6 +198,47 @@ func newSockets(before, after []osSocket) []osSocket {
 	return out
 }
 
+// leftUDP is the UDP sockets that are open and were not before, once they have had
+// time to close. An engine that still runs in the process (a listener, an earlier
+// dialer) asks the router for a port mapping now and then, on a socket of its own
+// that lives for a moment (tailscale.com/net/portmapper, "udp4" on ":0"): one look
+// can catch it. A socket that was left open stays open, and is returned.
+func leftUDP(t *testing.T, before []osSocket) []osSocket {
+	t.Helper()
+	var left []osSocket
+	settled(5*time.Second, 0, func() int {
+		_, now := allSockets(t)
+		left = newSockets(before, now)
+		return len(left)
+	})
+	return left
+}
+
+// The look for sockets that were left open tells one that closes by itself from one
+// that stays.
+func TestLeftUDPTellsALeakFromAProbe(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: waits for a socket that never closes")
+	}
+	_, before := allSockets(t)
+	probe, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(300*time.Millisecond, func() { probe.Close() })
+	if left := leftUDP(t, before); len(left) != 0 {
+		t.Errorf("a socket that closed after a moment is reported: %+v", left)
+	}
+	leak, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer leak.Close()
+	if left := leftUDP(t, before); len(left) != 1 {
+		t.Errorf("a socket that stays open: %d reported, want 1", len(left))
+	}
+}
+
 // allSockets lists the sockets that this test process holds open. The tables
 // in /proc/self/net cover the whole network namespace, so they also list the
 // sockets of every other process in it: under `go test ./...` the test binaries
@@ -300,13 +342,13 @@ func TestOSSockets(t *testing.T) {
 		c.Close()
 		s.Close()
 	}
-	tcp3, udp3 := allSockets(t)
+	tcp3, _ := allSockets(t)
 	for _, s := range newSockets(tcp2, tcp3) {
 		if s.state == "0A" || s.port == int(DefaultPort) {
 			t.Errorf("a stream opened a socket: %+v", s)
 		}
 	}
-	if got := len(newSockets(udp2, udp3)); got != 0 {
-		t.Errorf("five streams opened %d UDP sockets", got)
+	if left := leftUDP(t, udp2); len(left) != 0 {
+		t.Errorf("five streams opened %d UDP sockets: %+v", len(left), left)
 	}
 }
