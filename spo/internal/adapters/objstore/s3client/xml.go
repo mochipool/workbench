@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -341,14 +342,28 @@ func parseVersioning(body []byte) (string, error) {
 	return st, err
 }
 
-// parseObjectLock reads whether ObjectLockEnabled is Enabled.
-func parseObjectLock(body []byte) (bool, error) {
-	on := false
+// parseObjectLock reads ObjectLockEnabled and the default retention rule.
+func parseObjectLock(body []byte) (ObjectLock, error) {
+	var l ObjectLock
 	err := walkXML(body, "ObjectLockConfiguration", 32, func(e xmlEvent) error {
-		if e.end && len(e.path) == 2 && e.path[1] == "ObjectLockEnabled" {
-			on = e.text == "Enabled"
+		if !e.end {
+			return nil
 		}
-		return nil
+		var err error
+		switch strings.Join(e.path[1:], "/") {
+		case "ObjectLockEnabled":
+			l.Enabled = e.text == "Enabled"
+		case "Rule/DefaultRetention/Mode":
+			l.DefaultMode = e.text
+		case "Rule/DefaultRetention/Days":
+			l.DefaultDays, err = parseSize(e.text)
+		case "Rule/DefaultRetention/Years":
+			l.DefaultYears, err = parseSize(e.text)
+		}
+		return err
 	})
-	return on, err
+	if err != nil {
+		return ObjectLock{}, err
+	}
+	return l, nil
 }

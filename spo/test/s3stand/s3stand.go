@@ -140,6 +140,11 @@ type Bucket struct {
 	// or a simple delete replaces the version whose id is "null" (memory).
 	Suspended  bool
 	ObjectLock bool // needs Versioned and not Suspended, as in S3; AddBucket panics otherwise
+	// DefaultMode ("COMPLIANCE" or "GOVERNANCE") and DefaultDays are the default
+	// retention rule GetObjectLockConfiguration reports; no rule when the mode is
+	// empty. It is reported only: a put gets no retention from it.
+	DefaultMode string
+	DefaultDays int
 	// OpaqueETag gives each write an ETag that is not the MD5 of the body and
 	// differs per write, as SSE-KMS does (memory).
 	OpaqueETag bool
@@ -246,6 +251,11 @@ const (
 	FaultWrongChecksum
 	// FaultLieIsLatest marks every entry of a version listing IsLatest.
 	FaultLieIsLatest
+	// FaultDrop closes the connection and applies nothing.
+	FaultDrop
+	// FaultSlowChunked sends the body without a Content-Length, one byte every
+	// Delay.
+	FaultSlowChunked
 )
 
 // Fault is one hostile behaviour for the requests it matches.
@@ -279,6 +289,8 @@ type Record struct {
 	Bypass         bool
 	Status         int
 	Fault          FaultKind
+	Authorization  string // the header as sent
+	Range          string
 }
 
 // Conditional reports whether a put carried If-None-Match or If-Match.
@@ -696,7 +708,7 @@ func (s *Server) serve(rw http.ResponseWriter, r *http.Request) {
 	rec := &Record{Op: op, Bucket: bucketName, Key: key, VersionID: r.URL.Query().Get("versionId"), Query: r.URL.RawQuery,
 		IfMatch: r.Header.Get("If-Match"), IfNoneMatch: r.Header.Get("If-None-Match"),
 		LockMode: r.Header.Get("X-Amz-Object-Lock-Mode"), LockUntil: r.Header.Get("X-Amz-Object-Lock-Retain-Until-Date"),
-		ChecksumSHA256: r.Header.Get("X-Amz-Checksum-Sha256"), Bypass: r.Header.Get("X-Amz-Bypass-Governance-Retention") == "true"}
+		ChecksumSHA256: r.Header.Get("X-Amz-Checksum-Sha256"), Authorization: r.Header.Get("Authorization"), Range: r.Header.Get("Range"), Bypass: r.Header.Get("X-Amz-Bypass-Governance-Retention") == "true"}
 	s.mu.Lock()
 	s.seq++
 	rec.Seq = s.seq
@@ -723,6 +735,14 @@ func (s *Server) serve(rw http.ResponseWriter, r *http.Request) {
 		switch f.Kind {
 		case FaultStatus:
 			writeError(w, f.Status, f.Code)
+			return
+		case FaultDrop:
+			if hj, ok := rw.(http.Hijacker); ok {
+				if c, _, err := hj.Hijack(); err == nil {
+					_ = c.Close()
+					w.status = -1
+				}
+			}
 			return
 		case FaultRedirect:
 			w.Header().Set("Location", f.Location)
@@ -794,7 +814,11 @@ func (s *Server) dispatchLocked(b *Bucket, op, key string, r *http.Request, body
 		if !b.ObjectLock || b.ReportLockOff {
 			out = response{status: http.StatusNotFound, code: "ObjectLockConfigurationNotFoundError"}
 		} else {
-			out = response{status: http.StatusOK, body: []byte(`<?xml version="1.0" encoding="UTF-8"?><ObjectLockConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><ObjectLockEnabled>Enabled</ObjectLockEnabled></ObjectLockConfiguration>`)}
+			rule := ""
+			if b.DefaultMode != "" {
+				rule = "<Rule><DefaultRetention><Mode>" + b.DefaultMode + "</Mode><Days>" + strconv.Itoa(b.DefaultDays) + "</Days></DefaultRetention></Rule>"
+			}
+			out = response{status: http.StatusOK, body: []byte(`<?xml version="1.0" encoding="UTF-8"?><ObjectLockConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><ObjectLockEnabled>Enabled</ObjectLockEnabled>` + rule + `</ObjectLockConfiguration>`)}
 		}
 	default:
 		out = response{status: http.StatusNotImplemented, code: "NotImplemented"}
@@ -902,8 +926,10 @@ func (s *Server) write(w *statusWriter, raw http.ResponseWriter, r *http.Request
 			}
 		}
 		return
-	case FaultSlowBody:
-		w.Header().Set("Content-Length", strconv.Itoa(len(out.body)))
+	case FaultSlowBody, FaultSlowChunked:
+		if kind == FaultSlowBody {
+			w.Header().Set("Content-Length", strconv.Itoa(len(out.body)))
+		}
 		w.WriteHeader(out.status)
 		for i := range out.body {
 			if _, err := w.Write(out.body[i : i+1]); err != nil {
@@ -1079,6 +1105,19 @@ func (s *Server) getLocked(b *Bucket, key string, r *http.Request, head bool, p 
 	if head {
 		hd["Content-Length"] = strconv.Itoa(len(v.body))
 		return response{status: http.StatusOK, header: hd, head: true}
+	}
+	// only the open-ended form the client sends (RFC 9110 section 14: an offset
+	// at or beyond the end is 416 InvalidRange)
+	if rg := r.Header.Get("Range"); rg != "" {
+		off, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(rg, "bytes="), "-"))
+		if err != nil || off < 0 {
+			return response{status: http.StatusBadRequest, code: "InvalidArgument"}
+		}
+		if off >= len(v.body) {
+			return response{status: http.StatusRequestedRangeNotSatisfiable, code: "InvalidRange"}
+		}
+		hd["Content-Range"] = fmt.Sprintf("bytes %d-%d/%d", off, len(v.body)-1, len(v.body))
+		return response{status: http.StatusPartialContent, header: hd, body: v.body[off:]}
 	}
 	return response{status: http.StatusOK, header: hd, body: v.body}
 }

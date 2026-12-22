@@ -131,6 +131,11 @@ func (c *Client) Put(ctx context.Context, in PutInput) (PutResult, error) {
 		}
 		return PutResult{}, err
 	}
+	return putResult(k, rep, sum)
+}
+
+// putResult checks the answer to a put that got one; sum is the checksum sent.
+func putResult(k call, rep *reply, sum string) (PutResult, error) {
 	if rep.status/100 != 2 {
 		return PutResult{}, fail(k, rep)
 	}
@@ -139,13 +144,13 @@ func (c *Client) Put(ctx context.Context, in PutInput) (PutResult, error) {
 	var bad error
 	switch {
 	case rep.status != http.StatusOK:
-		bad = fmt.Errorf("%w: put %s: answered %d, not 200", ErrBadResponse, in.Key, rep.status)
+		bad = fmt.Errorf("%w: put %s: answered %d, not 200", ErrBadResponse, k.key, rep.status)
 	case e == "":
-		bad = fmt.Errorf("%w: put %s: the answer carries no valid ETag", ErrBadResponse, in.Key)
+		bad = fmt.Errorf("%w: put %s: the answer carries no valid ETag", ErrBadResponse, k.key)
 	case v == "" && rep.header.Get("X-Amz-Version-Id") != "":
-		bad = fmt.Errorf("%w: put %s: the version id is malformed", ErrBadResponse, in.Key)
+		bad = fmt.Errorf("%w: put %s: the version id is malformed", ErrBadResponse, k.key)
 	case sum != "" && rep.header.Get("X-Amz-Checksum-Sha256") != "" && rep.header.Get("X-Amz-Checksum-Sha256") != sum:
-		bad = fmt.Errorf("%w: put %s", ErrChecksumMismatch, in.Key)
+		bad = fmt.Errorf("%w: put %s", ErrChecksumMismatch, k.key)
 	}
 	if bad != nil {
 		return res, errors.Join(ErrOutcomeUnknown, bad)
@@ -439,6 +444,12 @@ type ListInput struct {
 	Prefix            string
 	ContinuationToken string
 	MaxKeys           int // 1..MaxKeysPerPage; 0 is MaxKeysPerPage
+	// AnyKey also returns keys outside the client's alphabet (still under the
+	// prefix, in order, at most 1024 bytes). Such a key is a name the store
+	// chose: the client cannot get or put it, and a caller that shows it must
+	// escape it. A bucket that others write to would otherwise fail every
+	// listing.
+	AnyKey bool
 }
 
 func pageSize(n int) int {
@@ -481,7 +492,8 @@ func (c *Client) List(ctx context.Context, in ListInput) (ListPage, error) {
 		return ListPage{}, err
 	}
 	for i, o := range p.Objects {
-		if !ValidKey(o.Key) || !strings.HasPrefix(o.Key, in.Prefix) {
+		valid := ValidKey(o.Key) || (in.AnyKey && o.Key != "" && len(o.Key) <= maxKeyLen)
+		if !valid || !strings.HasPrefix(o.Key, in.Prefix) {
 			return ListPage{}, fmt.Errorf("%w: a key outside the prefix or the alphabet", ErrBadListing)
 		}
 		if i > 0 && o.Key <= p.Objects[i-1].Key {
@@ -498,10 +510,19 @@ func (c *Client) List(ctx context.Context, in ListInput) (ListPage, error) {
 // pages the keys must keep strictly increasing, so a repeated or reordered key
 // is refused (ErrBadListing).
 func (c *Client) ListAll(ctx context.Context, prefix string, limit int) ([]ObjectInfo, error) {
+	return c.listAll(ctx, prefix, limit, false)
+}
+
+// ListAllNames is ListAll with ListInput.AnyKey.
+func (c *Client) ListAllNames(ctx context.Context, prefix string, limit int) ([]ObjectInfo, error) {
+	return c.listAll(ctx, prefix, limit, true)
+}
+
+func (c *Client) listAll(ctx context.Context, prefix string, limit int, anyKey bool) ([]ObjectInfo, error) {
 	var out []ObjectInfo
 	token := ""
 	for {
-		p, err := c.List(ctx, ListInput{Prefix: prefix, ContinuationToken: token, MaxKeys: min(c.page, limit+1)})
+		p, err := c.List(ctx, ListInput{Prefix: prefix, ContinuationToken: token, MaxKeys: min(c.page, limit+1), AnyKey: anyKey})
 		if err != nil {
 			return nil, err
 		}
@@ -631,22 +652,37 @@ func (c *Client) Versioning(ctx context.Context) (string, error) {
 	return parseVersioning(rep.body)
 }
 
-// ObjectLockEnabled reads whether the bucket has Object Lock enabled; a bucket
-// without an Object Lock configuration (ObjectLockConfigurationNotFoundError)
-// reports false.
-func (c *Client) ObjectLockEnabled(ctx context.Context) (bool, error) {
+// ObjectLock is a bucket's Object Lock configuration.
+type ObjectLock struct {
+	Enabled bool
+	// DefaultMode, DefaultDays and DefaultYears are the default retention rule,
+	// as the store reports it; all empty when there is none.
+	DefaultMode               string
+	DefaultDays, DefaultYears int64
+}
+
+// ObjectLockConfiguration reads the bucket's Object Lock configuration; a
+// bucket without one (ObjectLockConfigurationNotFoundError) reports the zero
+// value.
+func (c *Client) ObjectLockConfiguration(ctx context.Context) (ObjectLock, error) {
 	k := call{op: "bucket", method: http.MethodGet, query: queryOf("object-lock", ""), retry: true, maxBody: MaxErrorBytes}
 	rep, err := c.do(ctx, k)
 	if err != nil {
-		return false, err
+		return ObjectLock{}, err
 	}
 	if rep.status == http.StatusNotFound {
 		if se := fail(k, rep).(*StatusError); se.Code == "ObjectLockConfigurationNotFoundError" {
-			return false, nil
+			return ObjectLock{}, nil
 		}
 	}
 	if rep.status != http.StatusOK {
-		return false, fail(k, rep)
+		return ObjectLock{}, fail(k, rep)
 	}
 	return parseObjectLock(rep.body)
+}
+
+// ObjectLockEnabled reads whether the bucket has Object Lock enabled.
+func (c *Client) ObjectLockEnabled(ctx context.Context) (bool, error) {
+	l, err := c.ObjectLockConfiguration(ctx)
+	return l.Enabled, err
 }

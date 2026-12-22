@@ -1,6 +1,7 @@
 // Package s3client is a narrow S3 client on the standard library and the
 // shared Signature Version 4 (platform/sigv4), for an object store
-// (ADR 0015 work package 2). It imports neither internal/ports nor
+// (ADR 0015 work package 2) and the backup sink (adapters/objstore/s3, which
+// adds the operations of stream.go). It imports neither internal/ports nor
 // platform/secret nor the AWS SDK, so a program that must not hold them may link it
 // (SPO-Xpeerlink-SEC-078, SPO-Xobjstore-INV-001).
 //
@@ -133,6 +134,13 @@ type Config struct {
 	Credentials Provider
 	// RootCAs replaces the system roots (tests, a private CA).
 	RootCAs *x509.CertPool
+	// Proxy chooses the HTTP proxy of a request. Nil is none: the relay reaches
+	// its store directly (ADR 0015 decision 13). TLS stays end to end through
+	// an HTTPS CONNECT proxy.
+	Proxy func(*http.Request) (*url.URL, error)
+	// ResponseHeaderTimeout bounds the wait for a response's header after the
+	// request is written; 0 leaves it to the context's deadline.
+	ResponseHeaderTimeout time.Duration
 	// AllowLoopbackHTTP permits plain http to a loopback IP literal. Tests only.
 	AllowLoopbackHTTP bool
 	// DialContext replaces the dialer (tests: a virtual-host name that must
@@ -212,7 +220,9 @@ func New(cfg Config) (*Client, error) {
 		dial = (&net.Dialer{Timeout: dialTimeout}).DialContext
 	}
 	tr := &http.Transport{
-		Proxy:                  nil, // the store is reached directly (ADR 0015 decision 13)
+		Proxy:                  cfg.Proxy,
+		ResponseHeaderTimeout:  cfg.ResponseHeaderTimeout,
+		ExpectContinueTimeout:  time.Second, // only for a streamed put, which asks for it
 		DialContext:            dial,
 		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: cfg.RootCAs},
 		TLSHandshakeTimeout:    dialTimeout,
@@ -318,6 +328,14 @@ func printable(s string, max int) bool {
 		}
 	}
 	return true
+}
+
+// CheckCredentials obtains a set from the provider (or uses the cached one) and
+// applies the short-lived rules. It sends nothing to the store.
+func (c *Client) CheckCredentials(ctx context.Context) error {
+	_, _, secret, err := c.credentials(ctx)
+	sigv4.Wipe(secret)
+	return err
 }
 
 // credentials returns the cached set or a new one, checked to be short-lived.
@@ -453,6 +471,14 @@ type call struct {
 	retry   bool  // idempotent, or conditional: may be sent again
 	write   bool  // may change the store: an attempt that may have been applied makes ErrOutcomeUnknown
 	maxBody int64 // bound of a success body; 0 for none expected
+	// stream, when set, is the body in place of body: called once per attempt,
+	// it gives a reader of size bytes whose SHA-256 is payload (lower-case hex).
+	stream  func() (io.ReadCloser, error)
+	size    int64
+	payload string
+	// open leaves a 2xx response body unread, in reply.stream, for the caller to
+	// read within its own bound and close.
+	open bool
 }
 
 // reply is a response read whole within its bound.
@@ -462,6 +488,8 @@ type reply struct {
 	body      []byte
 	attempts  int
 	uncertain bool
+	stream    io.ReadCloser // the unread body of a 2xx to an open call
+	length    int64         // its stated length, -1 when none
 }
 
 func (c *Client) target(key string) (host, path string) {
@@ -567,8 +595,11 @@ func (c *Client) once(ctx context.Context, k call) (*reply, error) {
 	}
 	defer sigv4.Wipe(secret)
 	host, path := c.target(k.key)
-	ph := sha256.Sum256(k.body)
-	payload := hex.EncodeToString(ph[:])
+	payload := k.payload
+	if k.stream == nil {
+		ph := sha256.Sum256(k.body)
+		payload = hex.EncodeToString(ph[:])
+	}
 	hdr := map[string]string{"x-amz-content-sha256": payload}
 	for i := 0; i+1 < len(k.header); i += 2 {
 		hdr[k.header[i]] = k.header[i+1]
@@ -582,16 +613,30 @@ func (c *Client) once(ctx context.Context, k call) (*reply, error) {
 	}
 	u := &url.URL{Scheme: c.scheme, Host: host, Path: path, RawQuery: k.query}
 	var body io.Reader = http.NoBody
-	if k.body != nil {
+	length := int64(len(k.body))
+	switch {
+	case k.stream != nil && k.size > 0:
+		rc, err := k.stream()
+		if err != nil {
+			return nil, errors.Join(errNotSent, err)
+		}
+		defer rc.Close()
+		body, length = rc, k.size
+	case k.body != nil:
 		body = bytes.NewReader(k.body)
 	}
 	req, err := http.NewRequestWithContext(ctx, k.method, u.String(), body)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
 	}
-	req.ContentLength = int64(len(k.body))
+	req.ContentLength = length
 	for n, v := range hdr {
 		req.Header.Set(n, v)
+	}
+	if k.stream != nil {
+		// a refusal (a 412) is then answered before a large body is sent; the
+		// header is not signed
+		req.Header.Set("Expect", "100-continue")
 	}
 	req.Header.Set("X-Amz-Date", date)
 	if token != "" {
@@ -605,8 +650,12 @@ func (c *Client) once(ctx context.Context, k call) (*reply, error) {
 	if err != nil {
 		return nil, errors.Join(errNoAnswer, scrub(err))
 	}
+	rep := &reply{status: resp.StatusCode, header: resp.Header, length: resp.ContentLength}
+	if k.open && resp.StatusCode/100 == 2 {
+		rep.stream = resp.Body
+		return rep, nil
+	}
 	defer resp.Body.Close()
-	rep := &reply{status: resp.StatusCode, header: resp.Header}
 	limit := int64(MaxErrorBytes)
 	if resp.StatusCode/100 == 2 {
 		limit = k.maxBody
