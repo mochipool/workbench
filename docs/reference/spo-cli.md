@@ -594,12 +594,12 @@ spo tx witness clear NAME [--yes]
 | `list`, `status` | What waits, what it does, which signatures are in, and the next step. |
 | `export`, `sign`, `import` | One signature by file. `export` writes the file, `sign` runs on the computer with the key and begins with `BEFORE YOU SIGN`; with a chain provider it says whose money is spent, and offline that this was not resolved; `import` takes the signed file. A signature that does not fit the transaction is refused. |
 | `show` | What the transaction in a witness file does, without signing. |
-| `assign` | Asks an enrolled party for the signature of a **stake key**; then `spo party request queue NAME`. `external` goes back to a file. |
+| `assign` | Asks an enrolled party for the signature of a **stake key**, or of a **member of the shared wallet** that pays; then `spo party request queue NAME`. `external` goes back to a file. |
 | `tell` | Sends peers a message that says what the transaction does, worked out from it. It asks for no signature. |
 | `send` | Shows the finished transaction, asks, and submits it, or queues it offline. Nothing is built again. There is no `--yes`. |
 | `clear` | Gives the transaction up. Certificates and vote files stay. |
 
-**Only a stake key is asked over a session. Every other key signs by file:** payment, pool cold, DRep, committee cold and hot, policy. Its slot cannot be assigned, and `party request queue` skips it and says so. The files can travel in the offline transfer file: `spo offline witness add NAME`. Except for a payment key, the signature is made only when you name the key with its ending:
+**Only a stake key, and the payment key of a member of the [shared wallet](#wallet-export-key-wallet-shared-new-show-send-delegate-claim-rewards-deregister) that pays, is asked over a session. Every other key signs by file:** a payment key for its holder's own money, pool cold, DRep, committee cold and hot, policy. Its slot cannot be assigned, and `party request queue` skips it and says so. The files can travel in the offline transfer file: `spo offline witness add NAME`. Except for a payment key, the signature is made only when you name the key with its ending:
 
 | Key | `--key` |
 | --- | --- |
@@ -638,7 +638,7 @@ spo wallet import-key NAME FILE [--address ADDRESS]
 spo wallet export-key NAME FILE [--overwrite]
 spo wallet shared new NAME --required M --member NAME[=FILE]... [--stake]
 spo wallet shared show NAME [--script FILE]
-spo wallet shared send NAME TO [AMOUNT] [--asset ID=AMOUNT]... --signer MEMBER... [--collect NAME] [--message TEXT]...
+spo wallet shared send NAME TO [AMOUNT] [--asset ID=AMOUNT]... [--signer MEMBER]... [--collect NAME] [--message TEXT]...
 spo wallet shared delegate NAME [--pool POOL] [--drep DREP] --signer MEMBER... [--collect NAME] [--single-source]
 spo wallet shared claim-rewards NAME --signer MEMBER... [--collect NAME]
 spo wallet shared deregister NAME --signer MEMBER... [--collect NAME] [--single-source]
@@ -646,11 +646,13 @@ spo wallet shared deregister NAME --signer MEMBER... [--collect NAME] [--single-
 
 A shared wallet is an address from which M of N payment keys must sign. Each member writes the public key with `export-key` and gives it to the others; each makes the wallet with `new` from the same keys, in any order. **Compare the whole address over the phone before money goes there.** `--member NAME` is a wallet that is here, `--member NAME=FILE` a public key file.
 
-Anybody pays to it as to any address. `send` pays lovelace or tokens out: name exactly M signers. With `--asset` the amount may be left out; the least lovelace that the ledger asks for goes along. If a signer's key is elsewhere, pass `--collect`; the others sign witness files, whose review says which shared wallet of theirs it is, how many must sign, what goes where and the fee. A signature does not cover the script in the file, so the review warns when the script is not of a shared wallet on that computer: **do not sign then** unless you made the wallet elsewhere and compared the address. `show --script` writes the native script, so that another tool can spend too.
+Anybody pays to it as to any address. `send` pays lovelace or tokens out: name exactly M signers (all sign when M is N). With `--asset` the amount may be left out; the least lovelace that the ledger asks for goes along. If a signer's key is elsewhere, pass `--collect`. For a payment `--signer` then names whom you ask, at least M members, or all without it, and the first M signatures are enough; no other is taken after that.
+
+**Over a session:** `spo tx witness assign NAME MEMBER PARTY`, then `spo party request queue NAME`. The party's device signs when its own workspace has the same shared wallet, its key is a member, and the transaction is a payment out of that wallet and nothing else; and it must let you ask: `spo party scope YOU --key-role payment --unscoped`, there. It names the wallet as its owner calls it, what leaves it and where each part goes. A payment of the party's own money is refused over a session. The stake actions below go by file. **By file:** the others sign witness files, whose review says which shared wallet of theirs it is, how many must sign, what goes where and the fee. A signature does not cover the script in the file, so the review warns when the script is not of a shared wallet on that computer: **do not sign then** unless you made the wallet elsewhere and compared the address. `show --script` writes the native script, so that another tool can spend too.
 
 **Decide about `--stake` when you make the wallet.** With it the address has a stake part that the same members decide over with the same keys; without it what the wallet holds is delegated to nobody, and the address cannot be changed later. Every member must make the same choice. `delegate` registers the stake address when needed, and delegates to a pool, a DRep or both in one transaction. `claim-rewards` and `deregister` pay to the wallet itself and nowhere else; rewards need a vote delegation first.
 
-SPO-Xparty-PRE-302, OUT-302, SEC-302, SEC-303, SEC-862, PRE-603, OUT-601, OUT-602.
+SPO-Xparty-PRE-302, OUT-302, SEC-302, SEC-303, SEC-604, INV-605, SEC-862, PRE-603, OUT-601, OUT-602.
 
 ### Extra parameters
 
@@ -1366,7 +1368,7 @@ The time of a fresh proof is when it was checked; it says nothing about later. W
 
 A party record without a binding loads with none. A stored binding that says something its evidence does not, or a key this version does not know (written by a newer one), refuses the whole registry rather than being read with that key dropped; evidence that no longer verifies is kept, marked, and proves nothing. What the relay client left in a workspace (its list of relays, their sealed addresses, revokes it still owed) is ignored and does no harm (SPO-Xparty-INV-043).
 
-A coordinator's **scope** says what it may ask of this machine: the key roles (`--key-role`: `stake`, `payment`, `pool-cold`, ...), the pools a body may name (`--pool`, pool id `pool1...` or 56 hexadecimal characters) and `--unscoped`. There is no default: a coordinator is enrolled with at least one key role and a pool or `--unscoped`. The scope is checked per part of the body, at the signer, when the request arrives and again at approval. Parts that name no pool (a withdrawal, a stake registration, a vote delegation, a DRep or committee certificate, and every payment-key request) need `--unscoped`.
+A coordinator's **scope** says what it may ask of this machine: the key roles (`--key-role`: `stake`, `payment`, `pool-cold`, ...), the pools a body may name (`--pool`, pool id `pool1...` or 56 hexadecimal characters) and `--unscoped`. There is no default: a coordinator is enrolled with at least one key role and a pool or `--unscoped`. The scope is checked per part of the body, at the signer, when the request arrives and again at approval. Parts that name no pool (a withdrawal, a stake registration, a vote delegation, a DRep or committee certificate, and every payment-key request) need `--unscoped`. Over a session a payment key signs only for a shared wallet of its holder's, whatever the scope says (SPO-Xparty-SEC-604).
 
 ### Requests, review and approval (signer)
 
@@ -3532,7 +3534,7 @@ Signatures of a transaction that was built with --collect: list, status, export,
 
 #### `spo tx witness assign <name> <slot> <party|external>`
 
-Say which enrolled party is asked for the signature of a stake key
+Say which enrolled party is asked for the signature of a stake key or a shared wallet's member
 
 - `--byron-genesis string`: path of a Byron genesis file, for a private network (default: the values of the workspace's network, which are built in)
 - `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
@@ -3868,7 +3870,7 @@ Pay lovelace or native assets out of a shared wallet
 - `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
 - `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
 - `--shelley-genesis string`: path of a Shelley genesis file, for a private network (default: the values of the workspace's network, which are built in)
-- `--signer stringArray`: a member who signs this payment (repeatable)
+- `--signer stringArray`: a member who signs this payment, or with --collect is asked to (repeatable)
 - `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
 - `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
 - `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
