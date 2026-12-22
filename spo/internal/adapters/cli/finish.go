@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
@@ -37,6 +38,27 @@ func (r *partyRun) waitingRequests(ctx context.Context) map[party.MessageID]bool
 	return out
 }
 
+// waitsToFinish says whether a collection lacks no signature and can still be
+// sent: end is when its transaction stops being valid, zero when this mode
+// cannot tell.
+//
+// spec: SPO-Xmail-OUT-889
+func waitsToFinish(c pool.Collection, end, now time.Time) bool {
+	return c.State(0) == pool.CollectionOpenComplete && (end.IsZero() || now.Before(end))
+}
+
+// sendBack says to whom a signed witness file goes back.
+//
+// spec: SPO-Xparty-OUT-889
+func sendBack(v party.TxView) string {
+	for _, c := range v.Certificates {
+		if c.Kind == party.CertPoolRegistration {
+			return "Send it back to the pool operator."
+		}
+	}
+	return "Send it back to whoever sent you the file."
+}
+
 // finishSteps are, for each party whose signature is in a collection that now
 // lacks none, the command that finishes it, so that the inbox entry of a
 // returned signature says what is left to do. It reads and changes nothing. A
@@ -67,7 +89,7 @@ func (r *partyRun) finishSteps(ctx context.Context) map[party.Fingerprint]string
 				continue
 			}
 			c, err := d.Collection(r.env.TxIDs.TransactionID)
-			if err != nil || c == nil || c.State(0) != pool.CollectionOpenComplete {
+			if err != nil || c == nil || !waitsToFinish(*c, r.env.slotTime(ctx, c.TTL), r.env.Clock.Now()) {
 				continue
 			}
 			step := fmt.Sprintf("no signature is missing: finish it with spo pool register %s %s", safePlain(e.Ref.Name), safePlain(c.PayName))

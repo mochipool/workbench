@@ -160,7 +160,7 @@ is signed with --key PAYER.`,
 				if err := writeInPlace(path, res.File); err != nil {
 					return err
 				}
-				fmt.Fprintf(a.d.Out, "Signed. %s now holds your witness (checked against the window at slot %d). Send it back to the pool operator.\n", path, res.Tip)
+				fmt.Fprintf(a.d.Out, "Signed. %s now holds your witness (checked against the window at slot %d). %s\n", path, res.Tip, sendBack(res.View))
 				return nil
 			})
 		},
