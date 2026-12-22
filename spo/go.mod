@@ -12,7 +12,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.1
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.115.0
 	github.com/aws/smithy-go v1.28.9
-	github.com/blinklabs-io/bursa v0.25.0
+	github.com/blinklabs-io/bursa v0.26.0
 	github.com/blinklabs-io/go-bip39 v0.2.1
 	github.com/blinklabs-io/gouroboros v0.219.0
 	github.com/charmbracelet/x/ansi v0.12.0
