@@ -714,6 +714,14 @@ func TestJourney10LoseADevice(t *testing.T) {
 	bob.identity()
 	meet(alice, bob, "--role", "signer")
 	a := alice.start("session")
+	// a session that runs already is found before the question, not after
+	// (SPO-Xmail-IF-005)
+	running := bob.start("session")
+	running.waitFor(t, "alice is online")
+	if out, err := bob.try(nil, "party", "rotate", "--link"); err == nil || !strings.Contains(err.Error(), "not rotated, the identity is unchanged") || strings.Contains(err.Error(), "terminal") {
+		t.Fatalf("rotate beside a session: %v\n%s", err, out)
+	}
+	running.stop(t)
 	out := bob.answer([]string{"y"}, "party", "rotate", "--link", "--label", "bob two")
 	m := newFPRE.FindStringSubmatch(out)
 	if m == nil || !strings.Contains(out, `announced to the device of: "bob"`) && !strings.Contains(out, "announced to the device of: \"alice\"") {

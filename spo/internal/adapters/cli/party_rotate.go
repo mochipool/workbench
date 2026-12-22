@@ -86,19 +86,8 @@ peer enroll it from scratch: spo party enroll.`,
 				if addNode {
 					fmt.Fprintln(w, "The new identity ADDS a tailcat node key, so that this device can open sessions.")
 				}
-				ok, err := a.confirm(ctx, "Replace this identity?", yes)
-				if err != nil {
-					return err
-				}
-				if !ok {
-					return errors.New("not rotated: the identity is unchanged")
-				}
-				// The binding names the device that is replaced: it is dropped in the
-				// rotation's transaction (SPO-Xwalletproof-SEC-076).
-				self, err := r.self(ctx)
-				if err != nil {
-					return err
-				}
+				// the link is started before the question: a session that runs
+				// already is found before the operator answers, not after
 				var deliver func(context.Context, []ports.SealedAnnouncement) map[party.MessageID]bool
 				if overLink {
 					link, err := r.startLink(ctx, nil)
@@ -116,6 +105,19 @@ peer enroll it from scratch: spo party enroll.`,
 						_ = end()
 						return got
 					}
+				}
+				ok, err := a.confirm(ctx, "Replace this identity?", yes)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return errors.New("not rotated: the identity is unchanged")
+				}
+				// The binding names the device that is replaced: it is dropped in the
+				// rotation's transaction (SPO-Xwalletproof-SEC-076).
+				self, err := r.self(ctx)
+				if err != nil {
+					return err
 				}
 				req := ports.RotateRequest{Label: label}
 				if addNode {
@@ -142,7 +144,9 @@ peer enroll it from scratch: spo party enroll.`,
 				if len(done.Delivered) > 0 {
 					fmt.Fprintf(w, "  announced to the device of: %s\n", strings.Join(quoteAll(done.Delivered), ", "))
 				}
-				fmt.Fprintf(w, "  announcements sealed for %d peer(s): %s\n", len(done.Announced), strings.Join(quoteAll(done.Announced), ", "))
+				if len(done.Announced) > 0 {
+					fmt.Fprintf(w, "  announcements sealed for %d peer(s): %s\n", len(done.Announced), strings.Join(quoteAll(done.Announced), ", "))
+				}
 				if done.Dropped > 0 || done.ClosedRequests > 0 || done.VoidedSlots > 0 {
 					fmt.Fprintf(w, "  dropped %d queued envelope(s), closed %d request(s) waiting for you, voided %d outstanding request(s) of your collections: they must be requested again\n",
 						done.Dropped, done.ClosedRequests, done.VoidedSlots)

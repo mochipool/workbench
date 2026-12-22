@@ -378,6 +378,31 @@ func fpHex(s string) (fp party.Fingerprint) {
 	return fp
 }
 
+// unaccepted says, for each party whose announced new identity waits for this
+// operator, what to do: until then that party "has not been online".
+//
+// spec: SPO-Xmail-IF-045
+func (r *partyRun) unaccepted(ctx context.Context) map[party.Fingerprint]string {
+	m := map[party.Fingerprint]string{}
+	rots, err := r.node().PendingRotations(ctx)
+	if err != nil {
+		return m
+	}
+	for _, p := range rots {
+		m[p.Old] = fmt.Sprintf("%[1]s announced a new identity that you have not accepted: spo party rotation accept %[1]s", safePlain(p.Name))
+	}
+	return m
+}
+
+// offlineStatus is the status of an item whose peer has not been seen, with what
+// this operator can do about it in place of the bare fact.
+func offlineStatus(status, name, hint string) string {
+	if hint != "" && strings.HasPrefix(status, "waiting: "+name+" has not been online") {
+		return "waiting: " + hint
+	}
+	return status
+}
+
 // itemStatus is the status sentence of one outbox item.
 func itemStatus(it multisig.OutItem, names map[party.Fingerprint]string, routes map[party.Fingerprint]mail.Route, now time.Time) string {
 	fp := fpHex(it.To)
@@ -407,6 +432,12 @@ func (a *app) outboxList(waiting *bool) func(*cobra.Command, []string) error {
 			if err != nil {
 				return err
 			}
+			hints := r.unaccepted(ctx)
+			for fp, name := range r.withoutCard(ctx) {
+				if hints[fp] == "" {
+					hints[fp] = noCardText(name)
+				}
+			}
 			w, now := a.d.Out, r.env.Clock.Now()
 			n, refused := 0, 0
 			for _, it := range items {
@@ -423,7 +454,7 @@ func (a *app) outboxList(waiting *bool) func(*cobra.Command, []string) error {
 					exp := time.Unix(it.Expires, 0)
 					fmt.Fprintf(w, ", expires %s (%s)", mail.Clock(exp), mail.Left(exp, now))
 				}
-				fmt.Fprintf(w, "\n    %s\n", itemStatus(it, names, routes, now))
+				fmt.Fprintf(w, "\n    %s\n", offlineStatus(itemStatus(it, names, routes, now), peerName(names, fpHex(it.To)), hints[fpHex(it.To)]))
 				if rf := it.Refused; rf != nil && !st.Done() {
 					refused++
 					fmt.Fprintf(w, "    REFUSED by a %s transport at %s: %s\n", rf.Via, mail.Clock(time.Unix(rf.At, 0)), safeText(rf.Reason))
@@ -543,10 +574,11 @@ func (r *partyRun) printQueued(ctx context.Context, items []multisig.OutItem) er
 		return err
 	}
 	now := r.env.Clock.Now()
+	hints := r.unaccepted(ctx)
 	for _, it := range items {
 		it.QueuedAt = now.Unix()
 		fmt.Fprintf(r.a.d.Out, "Queued %.8s, a %s for %s, until %s.\n    %s\n", it.ID, typeText(party.Type(it.Type)), peerName(names, fpHex(it.To)),
-			mail.Clock(time.Unix(it.Expires, 0)), itemStatus(it, names, routes, now))
+			mail.Clock(time.Unix(it.Expires, 0)), offlineStatus(itemStatus(it, names, routes, now), peerName(names, fpHex(it.To)), hints[fpHex(it.To)]))
 	}
 	noCard := r.withoutCard(ctx)
 	for _, it := range items {

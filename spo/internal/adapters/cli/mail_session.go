@@ -296,6 +296,7 @@ func (r *partyRun) printPeersAndBacklog(ctx context.Context) {
 	if svc, err := r.linkService(); err == nil {
 		if ro, err := svc.Roster(ctx); err == nil {
 			routes, _ := r.routes(ctx)
+			hints := r.unaccepted(ctx)
 			if len(ro.Peers) == 0 {
 				fmt.Fprintln(w, "No enrolled party can be reached over the link: enroll one whose identity has a tailcat node key, and exchange link cards (spo party card --help).")
 			}
@@ -303,6 +304,10 @@ func (r *partyRun) printPeersAndBacklog(ctx context.Context) {
 				seen := "has not been online yet"
 				if t := routes[p.Party].LastOnline; !t.IsZero() {
 					seen = "was last online at " + mail.Clock(t)
+				}
+				if h := hints[p.Party]; h != "" {
+					fmt.Fprintf(w, "  %s\n", h)
+					continue
 				}
 				switch {
 				case p.Dial == (party.NodeKey{}) && !p.HasAddress:

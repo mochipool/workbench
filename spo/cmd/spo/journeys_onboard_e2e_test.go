@@ -263,3 +263,26 @@ func TestJourney10LostPrintsTheSteps(t *testing.T) {
 	alice.answer([]string{"y"}, "party", "revoke", "bob")
 	alice.refused("bob is revoked already", "lost", "--peer", "bob")
 }
+
+// J2-3 and J3-2: the help of `party enroll` says what each role lets the peer
+// do, and a queued message for a peer without a link card says so in the list
+// too.
+//
+// spec: SPO-Xmail-IF-025
+func TestJourney03OutboxSaysThereIsNoCard(t *testing.T) {
+	standIns(t)
+	ps := newPeers(t, "http://127.0.0.1:1/unused", "alice", "bob")
+	alice, bob := ps[0], ps[1]
+	alice.identity()
+	bob.identity()
+	mustHave(t, alice.do("party", "enroll", "--help"), "To only", "it may ask YOU for signatures", "your own other computer", "no right over your keys")
+	id := filepath.Join(t.TempDir(), "bob.id")
+	bob.do("party", "export", id)
+	alice.answer([]string{bob.groups}, "party", "enroll", id, "--as", "bob", "--role", "signer")
+	alice.do("message", "bob", "hello")
+	out := alice.do("outbox")
+	mustHave(t, out, "waiting: Your devices cannot connect yet: there is no link card of bob here")
+	if strings.Contains(out, "has not been online") {
+		t.Errorf("the list still waits for somebody who can never be met:\n%s", out)
+	}
+}

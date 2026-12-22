@@ -464,11 +464,21 @@ the other operator reads to you over a separate channel. The groups you must
 type are never displayed, so they cannot be copied from the screen. There is
 no flag that skips this.
 
-Roles: coordinator (may send you signing requests), signer (you may send it
-signing requests), machine (your own other machine). A coordinator is enrolled
-with a scope: the key roles it may ask for (--key-role), and the pools its
-requests may be about (--pool) and/or --unscoped. There is no default scope;
-the scope applies to a coordinator and is checked again at every approval.
+Every party you enroll, whatever its role, can connect to your device in a
+session, send you messages and proofs of its wallet, and announce that it
+changed its identity. None of that gives it a right over your keys. The roles
+(at least one, repeatable) add:
+
+  signer       you may ask it for signatures, and its answers are taken. To only
+               talk with somebody, give this role: it gives them no right over your keys.
+  coordinator  it may ask YOU for signatures, within the scope you give it. You
+               still read and confirm every request.
+  machine      your own other computer: it may hand you transaction bundles.
+
+A coordinator is enrolled with a scope: the key roles it may ask for
+(--key-role), and the pools its requests may be about (--pool) and/or
+--unscoped. There is no default scope; the scope applies to a coordinator and is
+checked again at every approval.
 
 Enrollment is not mutual by itself: the other operator enrolls you the same
 way.
