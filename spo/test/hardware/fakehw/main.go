@@ -434,8 +434,7 @@ func witness(f flags) {
 	cbor := readTx(f.one("--tx-file"))
 	signable(cbor, f["--hw-signing-file"], len(f["--allow-unrestricted-mode"]) > 0)
 	if bytes.Contains(cbor, needsUnrestricted) && len(f["--allow-unrestricted-mode"]) == 0 {
-		fmt.Println("SECURITY: the transaction needs unrestricted mode (enable expert mode on the device)")
-		os.Exit(1)
+		fail(errUnrestricted)
 	}
 	files, outs := f["--hw-signing-file"], f["--out-file"]
 	if len(files) != len(outs) {

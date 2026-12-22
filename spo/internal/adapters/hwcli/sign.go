@@ -286,12 +286,15 @@ func (s *Session) companions(ctx context.Context, sc *scratch, named custody.Bod
 		if in[k] {
 			continue
 		}
-		p, _, err := s.signingFile(ctx, sc, k)
+		p, content, err := s.signingFile(ctx, sc, k)
 		if errors.Is(err, ports.ErrNotFound) {
 			continue // another holder's key: the tool decides
 		}
 		if err != nil {
 			return nil, err
+		}
+		if (deviceFile{content: content}).multisig() {
+			continue // never in a call with an ordinary key
 		}
 		out = append(out, p)
 	}

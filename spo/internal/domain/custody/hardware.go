@@ -71,8 +71,9 @@ var (
 	ledgerKeystone   = []Vendor{VendorLedger, VendorKeystone}
 	ledgerOnly       = []Vendor{VendorLedger}
 	exportOnly       = []Operation{OpExportVKey}
-	featsFundedTx    = []Feature{FeatMultiAssetOutput, FeatMetadata, FeatWithdrawal, FeatMint, FeatStakeRegistration, FeatStakeDeregistration, FeatStakeDelegation, FeatVoteDelegation, FeatPoolRegistrationOwner, FeatPoolRegistrationOper, FeatPoolRetirement}
+	featsFundedTx    = []Feature{FeatMultiAssetOutput, FeatMetadata, FeatWithdrawal, FeatMint, FeatStakeRegistration, FeatStakeDeregistration, FeatStakeDelegation, FeatVoteDelegation}
 	featsStakeTx     = []Feature{FeatMultiAssetOutput, FeatMetadata, FeatWithdrawal, FeatStakeRegistration, FeatStakeDeregistration, FeatStakeDelegation, FeatVoteDelegation, FeatPoolRegistrationOwner}
+	featsPoolPayer   = []Feature{FeatPoolRegistrationOwner, FeatPoolRegistrationOper, FeatPoolRetirement}
 	featsGovernance  = []Feature{FeatDRepRegistration, FeatDRepUpdate, FeatDRepRetirement, FeatCommitteeAuthorize, FeatCommitteeResign}
 	featsPoolColdTx  = []Feature{FeatPoolRegistrationOper, FeatPoolRegistrationOwner, FeatPoolRetirement}
 	featsCommitteeTx = []Feature{FeatCommitteeAuthorize, FeatCommitteeResign}
@@ -163,6 +164,11 @@ var HardwareTable = []HardwareRow{
 			{Role: RoleDRep, TxFeatures: []Feature{FeatDRepRegistration, FeatDRepUpdate, FeatDRepRetirement}},
 			{Role: RoleCommitteeCold, TxFeatures: featsCommitteeTx},
 			{Role: RolePayment, TxFeatures: featsGovernance},
+			// Not on a Trezor: the tool answers "Trezor does not support signing pool
+			// registration certificate as operator", and refuses a retirement as a
+			// certificate no hardware wallet supports (cardano-hw-cli 1.20.0,
+			// trezorCryptoProvider.ts). spec: SPO-Xcustody-INV-764
+			{Role: RolePayment, TxFeatures: featsPoolPayer},
 		},
 	},
 	{

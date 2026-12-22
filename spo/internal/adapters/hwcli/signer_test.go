@@ -760,7 +760,7 @@ func TestWitnessManyIsOneCallWithOneWitnessPerKey(t *testing.T) {
 	s := r.open()
 	r.export(s, custody.RolePoolCold, "p", "1853H/1815H/0H/0H")
 	r.export(s, custody.RolePayment, "p", "1852H/1815H/0H/0/0")
-	body := realBody(t, "combined")
+	body := retirementBody(t)
 	keys := []custody.KeyRef{hwKey(custody.RolePoolCold, "p"), hwKey(custody.RolePayment, "p")}
 	ws, err := s.WitnessMany(context.Background(), keys, body, ports.HardwareTxOptions{})
 	if err != nil || len(ws) != 2 {
