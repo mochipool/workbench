@@ -95,6 +95,34 @@ func TestTheMembersOfAScriptTheBodyNamesMaySign(t *testing.T) {
 	}
 }
 
+// A stake key that signs as a member of a script is given to no peer: not at open, not
+// afterwards, and not by a stored record.
+//
+// spec: SPO-Xparty-SEC-600
+func TestAMemberOfAScriptIsGivenToNoParty(t *testing.T) {
+	r, peer := newRig(t), identity.Fingerprint{1}
+	c := r.c
+	c.Slots = append([]Slot(nil), r.c.Slots...)
+	i := c.index("alice.staking")
+	c.Slots[i].PartyFingerprint = identity.Fingerprint{}
+	about := Collected{Keys: [][2]string{{"alice.staking", "{}"}, {"nobody", "{}"}}}
+	m, err := c.MarkScripts(about)
+	if err != nil || !m.Slots[i].Script || m.Slots[i].MayAssign() || c.Slots[i].Script {
+		t.Fatalf("%+v %v", m.Slots[i], err)
+	}
+	if _, err := m.Assign("alice.staking", peer); !errors.Is(err, ErrByFileOnly) {
+		t.Errorf("assign: %v", err)
+	}
+	m.Slots[i].PartyFingerprint = peer
+	if _, err := Open(m, Unchecked); !errors.Is(err, ErrByFileOnly) {
+		t.Errorf("open: %v", err)
+	}
+	c.Slots[i].PartyFingerprint = peer
+	if _, err := c.MarkScripts(about); !errors.Is(err, ErrByFileOnly) || !errors.Is(err, ErrMalformed) {
+		t.Errorf("a stored record: %v", err)
+	}
+}
+
 // spec: SPO-Xparty-PRE-004, SPO-Xparty-SEC-842
 func TestAColdKeyNeverSignsOverANetwork(t *testing.T) {
 	for role, cold := range map[custody.Role]bool{custody.RolePoolCold: true, custody.RoleCommitteeCold: true, custody.RoleStake: false, custody.RolePayment: false} {

@@ -228,7 +228,7 @@ A counted list fails when it grows and only logs when it shrinks, so that a work
 
 | Id | What | Counted | Removed by |
 | --- | --- | --- | --- |
-| D1 | Pool operations imports `domain/party` | 1 edge (was 3) | `app/poolops` reads the decoded transaction `party.TxView`, which belongs in the shared kernel |
+| D1 | Pool operations imports `domain/party` | 2 edges (was 3) | `app/poolops` and `domain/pool/filereview.go` read the decoded transaction `party.TxView`, which belongs in the shared kernel |
 | D2 | `app/session` imports `app/multisig` | 1 edge, now none | done |
 | D3 | `app/peerlink` imports `app/parties` | 1 edge, now none | done |
 | D4 | Store transactions in commands | 18, in 11 files; 11, in 7, after steps 2, 4 and 5; now none | done |

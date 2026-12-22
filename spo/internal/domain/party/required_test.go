@@ -33,6 +33,7 @@ func TestRequiredKeysOfABody(t *testing.T) {
 		},
 		Withdrawals:     []ViewWithdrawal{{Account: account(0xe0, 10)}, {Account: account(0xf0, 11)}},
 		Votes:           []ViewVote{{Voter: "pool:" + x(12)}, {Voter: "drep-key:" + x(13)}, {Voter: "committee-script:" + x(14)}},
+		Mint:            []ViewAsset{{Policy: h(16), Quantity: 1}},
 		RequiredSigners: [][28]byte{h(15)},
 	}
 	want := []custody.RequiredKey{
@@ -44,6 +45,7 @@ func TestRequiredKeysOfABody(t *testing.T) {
 		{Role: custody.RoleStake, Hash: h(10)}, {Role: custody.RoleStake, Hash: h(11), Script: true},
 		{Role: custody.RolePoolCold, Hash: h(12)}, {Role: custody.RoleDRep, Hash: h(13)},
 		{Role: custody.RoleCommitteeHot, Hash: h(14), Script: true},
+		{Role: custody.RolePolicy, Hash: h(16), Script: true},
 		{Hash: h(15)},
 	}
 	got, err := v.RequiredKeys()

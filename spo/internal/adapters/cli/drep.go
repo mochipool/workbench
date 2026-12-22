@@ -16,6 +16,7 @@ func (a *app) drepCommand() *cobra.Command {
 	keys := govGroup("keys", "DRep keys", a.drepKeysGenerateCommand())
 	return govGroup("drep", "DReps: keys, register or update, status, retire",
 		keys, a.drepRegisterCommand(), a.drepStatusCommand(), a.drepRetireCommand(),
+		a.exportPublicKeyCommand(drepKeyNoun), a.importPublicKeyCommand(drepKeyNoun),
 		a.renameCommand(identity.OwnerDRep, "DRep"), a.mergeCommand(identity.OwnerDRep, "DRep"))
 }
 
@@ -82,11 +83,14 @@ func firstLineText(b []byte) string {
 func (a *app) drepRegisterCommand() *cobra.Command {
 	var f govFlags
 	cmd := &cobra.Command{
-		Use:   "register <name> <payer> [--anchor-url URL --anchor-hash HEX] [--anchor-unverified] [--allow-anchor-clear] [--message TEXT]... [--yes] [--transfer-file PATH]",
+		Use:   "register <name> <payer> [--anchor-url URL --anchor-hash HEX] [--anchor-unverified] [--allow-anchor-clear] [--first-registration] [--message TEXT]... [--yes] [--transfer-file PATH]",
 		Short: "Register a DRep, or update its anchor (pays the DRep deposit on registration)",
 		Long: `Register the stored DRep <name>, paid by the stored address <payer>, or update
 it when the chain says it is registered: the use case reads the DRep state and
-decides, and an unknown answer is refused. A registration pays the protocol's
+decides, and an unknown answer is refused. Koios cannot say that a DRep was never
+registered; Ogmios and a node can. When none of them answers, you say it with
+--first-registration. It is refused when a source says that the DRep is registered,
+and were it wrong the network would refuse the transaction at no cost. A registration pays the protocol's
 dRepDeposit; an update pays none. The payment key and the DRep key sign.
 
 The anchor is optional. With --anchor-url the document is downloaded and hashed
@@ -101,21 +105,26 @@ unless --allow-anchor-clear.
 
 The certificate is stored as <name>.drep-reg.cert only after the transaction
 was sent or queued. Offline, the DRep must be in the transfer file
-(01_workOffline add-drep).`,
+(spo offline add-drep).
+
+--collect NAME keeps the transaction instead of sending it, for a DRep key
+on another computer whose public half is stored here: that computer signs a witness
+file, and spo tx witness send NAME sends.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			spec := envSpec{flags: &f.chain, config: true, needs: govTxNeeds(CapCerts, CapDReps), extras: &f.extra}
+			spec = collectSpec(spec, f.collect)
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, wo WireOptions) error {
 				unrestricted, err := a.unrestrictedConsent(ctx, f.unrestricted)
 				if err != nil {
 					return err
 				}
 				details := a.drepDetails(ctx, s, env, &f, args[0])
-				uc := governance.RegisterDRep{Base: a.govBase(s, env, &f, govConfirmer{a: a, details: details}),
-					Certs: env.Certs, DReps: env.DReps, Anchors: governance.AnchorSource{Fetcher: env.AnchorFetcher},
+				uc := governance.RegisterDRep{Base: a.govBase(s, env, &f, govConfirmer{a: a, details: details}, wo),
+					Certs: env.Certs, DReps: env.DReps, CrossCheck: env.DRepCross, Anchors: governance.AnchorSource{Fetcher: env.AnchorFetcher},
 					Verifier: env.AnchorVerifier, AnchorUnverifiedAcknowledged: f.anchorUnverified}
 				res, err := uc.Run(ctx, governance.RegisterDRepRequest{DRep: args[0], Payer: args[1], URL: f.anchorURL, Hash: f.anchorHash,
-					Message: f.messages, Extras: f.extra.ex, Passphrase: f.extra.pass, AllowAnchorClear: f.allowAnchorClear, Unrestricted: unrestricted})
+					Message: f.messages, Extras: f.extra.ex, Passphrase: f.extra.pass, AllowAnchorClear: f.allowAnchorClear, FirstRegistration: f.first, Unrestricted: unrestricted})
 				if err != nil {
 					return f.hint(err)
 				}
@@ -151,10 +160,15 @@ says the refund rests on one source. Providers that disagree are refused
 whatever the flag.
 
 The certificate is stored as <name>.drep-ret.cert only after the transaction
-was sent or queued.`,
+was sent or queued.
+
+--collect NAME keeps the transaction instead of sending it, for a DRep key
+on another computer whose public half is stored here: that computer signs a witness
+file, and spo tx witness send NAME sends.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			spec := envSpec{flags: &f.chain, config: true, needs: govTxNeeds(CapCerts, CapDReps), extras: &f.extra}
+			spec = collectSpec(spec, f.collect)
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, wo WireOptions) error {
 				unrestricted, err := a.unrestrictedConsent(ctx, f.unrestricted)
 				if err != nil {
@@ -164,7 +178,7 @@ was sent or queued.`,
 				if id := readPublic(ctx, s.Store, ports.NamedRef{Name: drepStem(args[0]), Kind: ports.DRepID}); id != nil {
 					details = append(details, "DRep id       "+firstLineText(id))
 				}
-				uc := governance.RetireDRep{Base: a.govBase(s, env, &f, govConfirmer{a: a, details: details}),
+				uc := governance.RetireDRep{Base: a.govBase(s, env, &f, govConfirmer{a: a, details: details}, wo),
 					Certs: env.Certs, DReps: env.DReps, CrossCheck: env.DRepCross, Sources: f.policy(), OnSingle: a.singleSourceHook(s, "spo drep retire")}
 				res, err := uc.Run(ctx, governance.RetireDRepRequest{DRep: args[0], Payer: args[1], Message: f.messages, Extras: f.extra.ex, Passphrase: f.extra.pass, Unrestricted: unrestricted})
 				if err != nil {

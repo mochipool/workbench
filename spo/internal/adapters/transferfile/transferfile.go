@@ -53,10 +53,10 @@ type File struct {
 var (
 	// ErrInvalidFile: the file is missing, not JSON, empty, or has no
 	// protocol parameters (SPO-Ptransfer-IN-001).
-	ErrInvalidFile = errors.New("the offline transfer file is not usable; create it with `01_workOffline.sh new` on the online machine")
+	ErrInvalidFile = errors.New("the offline transfer file is not usable; create it with spo offline new on the online machine")
 	// ErrAddressNotInFile: the address has no snapshot in the file
 	// (SPO-Ptx-MODE-004).
-	ErrAddressNotInFile = fmt.Errorf("%w (`01_workOffline.sh add`)", transfer.ErrAddressNotInBundle)
+	ErrAddressNotInFile = fmt.Errorf("%w (spo offline add NAME)", transfer.ErrAddressNotInBundle)
 	// ErrReadBack: the entry read back from the file is not the one written
 	// (SPO-Ptransfer-OUT-012). Upstream prints an error and exits 0.
 	ErrReadBack = errors.New("the queued transaction read back from the transfer file differs from the one written")

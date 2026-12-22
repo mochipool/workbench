@@ -43,7 +43,8 @@ func (c Coordinator) OpenCollecting(ctx context.Context, name string, in txflow.
 	}
 	var slots []pool.Slot
 	for _, s := range in.Slots {
-		slots = append(slots, pool.Slot{Name: s.Label, Role: s.Key.Role, KeyHash: s.Hash, PartyFingerprint: s.Party})
+		slots = append(slots, pool.Slot{Name: s.Label, Role: s.Key.Role, KeyHash: s.Hash, PartyFingerprint: s.Party,
+			Script: s.Key.Role == custody.RoleStake && len(s.VKey) > 0})
 		if len(s.VKey) > 0 {
 			about.Keys = append(about.Keys, [2]string{s.Label, string(s.VKey)})
 		}

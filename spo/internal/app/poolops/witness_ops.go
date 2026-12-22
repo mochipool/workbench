@@ -121,16 +121,9 @@ func (uc SignWitnessFile) Run(ctx context.Context, req SignRequest) (SignResult,
 	if tf.Signed() {
 		return SignResult{}, ErrAlreadySigned
 	}
-	// The cold key is used only when both the file and the operator name it.
-	role, vkeyKind, keyName := custody.RoleStake, ports.StakingVKey, SigningKeyName(req.Key)
-	owner := strings.TrimSuffix(keyName, ".staking")
-	if word := strings.TrimPrefix(req.Key, "./"); tf.SigningName == tf.PoolFile+".node" {
-		if !strings.HasSuffix(word, ".node") {
-			return SignResult{}, fmt.Errorf("%w: it asks for the cold key of the pool, which signs only when you name it: --key %q", ErrWrongSigningKey, tf.SigningName)
-		}
-		role, vkeyKind, keyName, owner = custody.RolePoolCold, ports.NodeVKey, word, strings.TrimSuffix(word, ".node")
-	} else if !strings.HasSuffix(tf.SigningName, ".staking") { // the payer
-		role, vkeyKind, keyName, owner = custody.RolePayment, ports.AddrVKey, word, word
+	role, vkeyKind, keyName, owner, err := signingKey(tf, req.Key)
+	if err != nil {
+		return SignResult{}, err
 	}
 	if owner == "" || strings.ContainsAny(owner, "/\\") {
 		return SignResult{}, fmt.Errorf("%w: %q", ErrBadPoolName, req.Key)
@@ -158,7 +151,7 @@ func (uc SignWitnessFile) Run(ctx context.Context, req SignRequest) (SignResult,
 	if err != nil {
 		return SignResult{}, fmt.Errorf("%s: %w", vkeyRef, err)
 	}
-	if !sameJSON(vkey, tf.SigningVKey) && !samePaymentKey(role, keyHash, tf.SigningVKey) {
+	if !sameJSON(vkey, tf.SigningVKey) && !sameKey(role, keyHash, tf.SigningVKey) {
 		return SignResult{}, ErrWrongSigningKey
 	}
 	// Which signer answers is the directory's decision, taken now: a key
@@ -183,47 +176,21 @@ func (uc SignWitnessFile) Run(ctx context.Context, req SignRequest) (SignResult,
 	if err != nil {
 		return SignResult{}, fmt.Errorf("the transaction body: %w", err)
 	}
-	body, err := uc.Viewer.BodyOf(cbor)
+	view, aux, parts, err := ReadFileTx(uc.Viewer, cbor, party.NetworkIDOf(uc.NetworkMagic))
 	if err != nil {
-		return SignResult{}, fmt.Errorf("the transaction body: %w", err)
-	}
-	view, err := uc.Viewer.View(body)
-	if err != nil {
-		return SignResult{}, fmt.Errorf("%w: %v", ErrBodyNotDisplayable, err)
+		return SignResult{}, err
 	}
 	if view.TTL == nil || *view.TTL != tf.TTL {
 		return SignResult{}, fmt.Errorf("%w: the file's ttl is not the body's", ErrBodyNotDisplayable)
 	}
-	if err := view.CheckNetwork(party.NetworkIDOf(uc.NetworkMagic)); err != nil {
+	if err := parts.CheckNeeded(view, role, keyHash); err != nil {
 		return SignResult{}, err
 	}
-	if u := view.Undisplayable(); len(u) > 0 {
-		return SignResult{}, fmt.Errorf("%w: %s", ErrBodyNotDisplayable, strings.Join(u, "; "))
-	}
-	// The metadata is not signed itself: the body names it by its hash. What is shown
-	// must be what is named, as for a request over the network.
-	raw, err := uc.Viewer.AuxOf(cbor)
-	if err == nil {
-		err = party.CheckAuxData(view, raw)
-	}
-	var aux *party.AuxView
-	if err == nil && len(raw) > 0 {
-		var a party.AuxView
-		a, err = uc.Viewer.ViewAux(raw)
-		aux = &a
-	}
-	if err != nil {
-		return SignResult{}, fmt.Errorf("%w: its metadata: %w", ErrBodyNotDisplayable, err)
-	}
 	res.View = view
-	scripts, err := uc.Viewer.ScriptsOf(cbor)
-	if err != nil {
-		return SignResult{}, fmt.Errorf("%w: %v", ErrBodyNotDisplayable, err)
-	}
 	if uc.Approver == nil {
 		return SignResult{}, ErrNoApprover
 	}
-	ok, err = uc.Approver.ApproveSigning(ctx, ports.SigningAsk{Slot: tf.SigningName, Role: role, Key: keyHash, View: view, Aux: aux, Scripts: scripts})
+	ok, err = uc.Approver.ApproveSigning(ctx, ports.SigningAsk{Slot: tf.SigningName, Role: role, Key: keyHash, View: view, Aux: aux, Scripts: parts.Scripts, Parts: parts})
 	if err != nil {
 		return SignResult{}, err
 	}
@@ -262,12 +229,42 @@ func auxViewOf(v ports.TxViewer, tx []byte, view party.TxView) (*party.AuxView, 
 	return &a, err
 }
 
-// samePaymentKey compares the key alone: a shared wallet keeps the key of a member and
-// not the text beside it.
-func samePaymentKey(role custody.Role, want txbuild.KeyHash, file []byte) bool {
+// sameKey compares the key alone: a collection keeps the key of a member and not the
+// text beside it. The pool's keys are compared with their text, as upstream does.
+func sameKey(role custody.Role, want txbuild.KeyHash, file []byte) bool {
 	_, h, err := keyOf(file)
-	return role == custody.RolePayment && err == nil && h == want
+	return role != custody.RolePoolCold && err == nil && h == want
 }
+
+// signingKey says which stored key a file asks for. The file names it by its slot, and
+// it is untrusted: every key but a stake key and a paying key is used only when the
+// operator names it with the same ending, so that a file cannot have a cold key, a
+// DRep key or a policy key signed with by a word that means another key.
+//
+// spec: SPO-Xparty-PRE-202, SPO-Xparty-SEC-602
+func signingKey(tf pool.TransferFile, key string) (role custody.Role, kind ports.Kind, name, owner string, err error) {
+	word := strings.TrimPrefix(key, "./")
+	role = pool.RoleOfSlot(tf.SigningName)
+	if role == custody.RolePoolCold && tf.SigningName != tf.PoolFile+".node" {
+		role = custody.RolePayment // a payer of that name: only the pool's own slot is its cold key
+	}
+	switch role {
+	case custody.RoleStake:
+		name = SigningKeyName(key)
+	case custody.RolePayment:
+		name = word
+	default:
+		if !strings.HasSuffix(word, role.SlotSuffix()) {
+			return role, kind, "", "", fmt.Errorf("%w: it asks for the %s, which signs only when you name it: --key %q", ErrWrongSigningKey, roleWords[role], tf.SigningName)
+		}
+		name = word
+	}
+	kinds, _ := ports.KeyKindsOf(role)
+	return role, kinds.VKey, name, strings.TrimSuffix(name, role.SlotSuffix()), nil
+}
+
+var roleWords = map[custody.Role]string{custody.RolePoolCold: "cold key of the pool", custody.RoleDRep: "DRep key", custody.RoleCommitteeCold: "committee cold key",
+	custody.RoleCommitteeHot: "committee hot key", custody.RolePolicy: "policy key"}
 
 func sameJSON(a, b []byte) bool {
 	var x, y any

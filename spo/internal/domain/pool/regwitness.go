@@ -166,6 +166,9 @@ func DecodeSession(raw json.RawMessage, idOf func(cbor []byte) (chain.TxID, erro
 			}
 			s.Witness = &wit
 		}
+		if err := s.CheckParty(s.PartyFingerprint); err != nil {
+			return nil, fmt.Errorf("%w: %w", signing.ErrMalformed, err)
+		}
 		c.Slots = append(c.Slots, s)
 	}
 	if len(c.Slots) == 0 {

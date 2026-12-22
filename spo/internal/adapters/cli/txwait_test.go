@@ -15,8 +15,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/txconfirm"
 	domassets "github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
+	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
@@ -187,9 +189,13 @@ func TestRecorderTiesTheIDToTheBytesSent(t *testing.T) {
 
 type stubViewer struct{ view party.TxView }
 
-func (stubViewer) BodyOf(tx []byte) ([]byte, error)      { return tx, nil }
-func (v stubViewer) View([]byte) (party.TxView, error)   { return v.view, nil }
-func (stubViewer) ScriptsOf([]byte) ([][]byte, error)    { return nil, nil }
+func (stubViewer) BodyOf(tx []byte) ([]byte, error)              { return tx, nil }
+func (v stubViewer) View([]byte) (party.TxView, error)           { return v.view, nil }
+func (stubViewer) ScriptsOf([]byte) ([][]byte, error)            { return nil, nil }
+func (stubViewer) ActionsOf([]byte) ([]governance.Action, error) { return nil, nil }
+func (stubViewer) PlutusOf([]byte) (txbuild.PlutusWitness, error) {
+	return txbuild.PlutusWitness{}, nil
+}
 func (stubViewer) AuxOf([]byte) ([]byte, error)          { return nil, nil }
 func (stubViewer) ViewAux([]byte) (party.AuxView, error) { return party.AuxView{}, nil }
 

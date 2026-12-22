@@ -75,6 +75,19 @@ const shortValidity = 48 * time.Hour
 //
 // spec: SPO-Xparty-OUT-201
 func warnValidity(w io.Writer, pool string, slot uint64, at, now time.Time) {
+	warnTime(w, slot, at, now, fmt.Sprintf("Agree on a time, or start again with more of it: spo pool witness clear %s, then spo pool register %s PAYER --allow-pending --valid-for 7d (every signature is made anew).", pool, pool))
+}
+
+// warnWaiting is warnValidity for a transaction that waits under a name (spo tx
+// witness). Its end cannot be chosen, so what helps is to start it again when the
+// others are ready.
+//
+// spec: SPO-Xparty-OUT-886
+func warnWaiting(w io.Writer, name string, slot uint64, at, now time.Time) {
+	warnTime(w, slot, at, now, fmt.Sprintf("Agree on a time first. To start the time again: spo tx witness clear %s, then run the command that made it (every signature is made anew). Only a pool registration takes --valid-for.", name))
+}
+
+func warnTime(w io.Writer, slot uint64, at, now time.Time, more string) {
 	fmt.Fprintf(w, "The transaction is valid until %s. The answers must be back, and you must have sent it, before then.\n", validText(slot, at, now))
 	if at.IsZero() || at.Sub(now) >= shortValidity {
 		return
@@ -83,5 +96,5 @@ func warnValidity(w io.Writer, pool string, slot uint64, at, now time.Time) {
 	if at.Sub(now) < 6*time.Hour {
 		mark = "!!"
 	}
-	fmt.Fprintf(w, "%s that is short for a person who may be asleep or away. Agree on a time, or start again with more of it: spo pool witness clear %s, then spo pool register %s PAYER --allow-pending --valid-for 7d (every signature is made anew).\n", mark, pool, pool)
+	fmt.Fprintf(w, "%s that is short for a person who may be asleep or away. %s\n", mark, more)
 }

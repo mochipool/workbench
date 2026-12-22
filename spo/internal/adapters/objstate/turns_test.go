@@ -463,6 +463,35 @@ func TestOneSessionPerWorkspace(t *testing.T) {
 	p.Close(context.Background())
 }
 
+// A bucket that answers a create over an object with success must not cost a session
+// its place: the second one looks before it writes the first record.
+//
+// spec: SPO-Xobjstore-INV-700, SPO-Xstate-INV-012
+func TestASessionKeepsItsPlaceWhereCreatesOverwrite(t *testing.T) {
+	for name, ignore := range map[string]func(*s3stand.Bucket, bool){
+		"If-None-Match":  func(b *s3stand.Bucket, v bool) { b.IgnoreIfNoneMatch = v },
+		"all conditions": func(b *s3stand.Bucket, v bool) { b.IgnoreConditional = v },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			a, b := w.computer("desk"), w.computer("laptop")
+			a.install(t, 1, "one")
+			w.srv.Do(func() { ignore(w.bkt, true) })
+			p, err := workstate.TakeSession(ctxT(t), a.config(nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Close(context.Background())
+			if q, err := workstate.TakeSession(ctxT(t), b.config(nil)); !errors.Is(err, workstate.ErrSessionElsewhere) {
+				if err == nil {
+					q.Close(context.Background())
+				}
+				t.Fatalf("a second session: %v", err)
+			}
+		})
+	}
+}
+
 // A place that stops honouring conditional writes after the workspace came to it is
 // refused at the next claim, before anything is changed on the strength of it.
 //

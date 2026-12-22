@@ -412,6 +412,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			r.done, r.err, r.prompt = true, msg.err, nil
 			r.cancel()
 			r.follow = !r.review || r.seen >= r.total
+			if r.readsFromTop() {
+				r.follow, r.scroll = false, 0
+			}
 			m.closeFDs(r)
 			if r.onDone != nil {
 				r.onDone(m, r)
@@ -1030,6 +1033,15 @@ func (m *model) dropRun() {
 		r.prompt.mask.clear()
 	}
 	m.run = nil
+}
+
+// readsFromTop reports that a finished run is to be read from its first line: it
+// is one of the commands whose output is a list of instructions (spo lost), and
+// it succeeded. Every other output ends with what came of it, and stays at the end.
+//
+// spec: SPO-Xmail-OUT-882
+func (r *runState) readsFromTop() bool {
+	return r.err == nil && r.node != nil && r.node.pathString() == "lost"
 }
 
 func (m *model) scrollKey(k keyInput) {

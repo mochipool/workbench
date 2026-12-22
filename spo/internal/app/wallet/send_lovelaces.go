@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/mochipool/workbench/spo/internal/app/hwkeys"
-	"github.com/mochipool/workbench/spo/internal/app/keyring"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
@@ -107,6 +106,9 @@ type SendLovelaces struct {
 	// refusal of ErrAdaHandleUnsupported.
 	Canonicalizer ports.HardwareCanonicalizer
 	Handles       HandleResolver
+	// Collect opens a witness collection in place of the delivery (txflow.Pipeline):
+	// the paying key may then be on another computer. It takes no CoSign.
+	Collect txflow.Collector
 }
 
 // SendRequest is one payment. Source and Destination are as the operator
@@ -155,6 +157,8 @@ type SendResult struct {
 	SignedTx  []byte
 	Submitted bool // sent to the chain
 	Queued    bool // appended to the offline queue
+	// Collecting: nothing was sent, a witness collection was opened.
+	Collecting bool
 	// ApprovalSkipped is true when the confirmation was skipped by policy.
 	ApprovalSkipped bool
 	Destination     string // the name or address the money was sent to; for an ADA Handle, the handle
@@ -218,6 +222,9 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 	if (uc.Submitter == nil) == (uc.Queue == nil) {
 		return SendResult{}, fmt.Errorf("%w: exactly one of Submitter and Queue must be set", ErrMisconfigured)
 	}
+	if uc.Collect != nil && req.CoSign != nil {
+		return SendResult{}, fmt.Errorf("%w: a co-signed payment is not collected", ErrMisconfigured)
+	}
 
 	// Stage 1: prepare. The amount and the message are checked before any
 	// file or network access.
@@ -260,12 +267,8 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 			return fmt.Errorf("%w: %s.addr", ErrNoSourceAddress, srcName)
 		}
 		src = resolved{name: srcName, addr: addr}
-		var held bool
-		if payKey, held, err = keyring.ResolveHeld(r, custody.RolePayment, srcName); err != nil {
+		if payKey, err = payingKey(r, srcName, uc.Collect != nil); err != nil {
 			return err
-		}
-		if !held {
-			return fmt.Errorf("%w: %s", ErrNoSigningKey, srcName)
 		}
 		dst, err = uc.resolveDestination(r, req.Destination)
 		return err
@@ -348,6 +351,15 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 	}
 	if req.CoSign != nil && req.CoSign.RequiredSigner {
 		draft.RequiredSigners = []txbuild.KeyHash{req.CoSign.Hash}
+	}
+
+	if uc.Collect != nil {
+		res, err := uc.collect(ctx, draft, params, ttl, src, dst, txflow.Slot{Label: "payment", Name: src.name, Key: payKey, Hash: *srcInfo.PaymentKeyHash}, amount)
+		res.Destination, res.Handle, res.Encrypted = dst.name, dst.handle, meta.Encryption != ""
+		for _, f := range meta.Files {
+			res.MetadataFiles = append(res.MetadataFiles, f.Name)
+		}
+		return res, err
 	}
 
 	// The signing plan is made from the draft's features before the body is
@@ -530,6 +542,28 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 	}
 	res.Submitted = true
 	return res, nil
+}
+
+// collect builds and confirms the payment and opens its witness collection.
+//
+// spec: SPO-Xparty-PRE-600
+func (uc SendLovelaces) collect(ctx context.Context, draft txbuild.Draft, params chain.ProtocolParameters, ttl uint64, src, dst resolved, slot txflow.Slot, amount txbuild.Amount) (SendResult, error) {
+	pipe := txflow.Pipeline{Signers: uc.Signers, Min: uc.Min, Fees: uc.Fees, Bodies: uc.Bodies, Assembler: uc.Assembler,
+		Confirmer: uc.Confirmer, Submitter: uc.Submitter, Queue: uc.Queue, Approval: txflow.ApprovalPolicy(uc.Approval),
+		Canonicalizer: uc.Canonicalizer, Collect: uc.Collect}
+	prep, err := pipe.Prepare(draft, []txflow.Slot{slot}, txbuild.SendWitnesses)
+	if err != nil {
+		return SendResult{}, wrapPipeline(err)
+	}
+	res, err := pipe.Execute(ctx, txflow.Input{Draft: draft, Params: params, TTL: ttl, Prepared: prep, Witnesses: txbuild.SendWitnesses,
+		Summary: ports.TxSummary{Kind: "payment", Source: src.name, SourceAddr: src.addr, Destination: dst.name, DestAddr: dst.addr, Amount: amount.String()},
+		Queued: ports.QueuedTx{Type: "Transaction", FromName: src.name, FromAddr: src.addr, ToName: dst.name, ToAddr: dst.addr,
+			Description: fmt.Sprintf("signed utxo-transaction from '%s' to '%s'", src.name, dst.name)}})
+	if err != nil {
+		return SendResult{}, wrapPipeline(err)
+	}
+	return SendResult{TxID: res.TxID, Fee: res.Fee, TTL: res.TTL, Outputs: res.Outputs, Inputs: res.Inputs, Size: res.Size,
+		Collecting: res.Collecting, ApprovalSkipped: res.ApprovalSkipped}, nil
 }
 
 // resolveDestination tries the three forms in order and the first match

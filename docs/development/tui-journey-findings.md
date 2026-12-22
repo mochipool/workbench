@@ -27,17 +27,17 @@ The journeys of [ADR 0016](../explanation/adr/README.md) walked with the real bi
 | T-17 | all | minor | Lists stopped at 500 lines. | Up to 5000 with paging and a position, and a count of the rest. |
 | T-18 | 8 | minor | The file picker started in the workspace, not in the directory already typed. | Starts in the typed one. |
 
-## Open
+## Minor items, closed or carried
 
-| Id | Journey | Severity | What happens | Suggested fix |
+| Id | Journey | What happened | State | Commit |
 | --- | --- | --- | --- | --- |
-| T-20 | 4 | minor | The inbox entry of a returned signature says "the signature is in place" and not what finishes the job; only the activity does. | Name the command in the entry. |
-| T-21 | 9 | minor | The form opened for a wallet-proof question does not suggest a wallet; run without `--key` it lists the ways and stops. | Offer the bound wallet in `party prove`. |
-| T-22 | 1 | minor | An empty answer to a passphrase prompt ends with `secret: buffer destroyed`. | A sentence in the command. |
-| T-23 | 1, 10 | minor | Long instructions (`lost`) are shown at their end; `PgUp` or `home` leads to the start. | Start at the top when the command asked nothing after it began to print. |
-| T-24 | 8 | minor | `inbox import` names the sender of a message by fingerprint, not by the peer's name. | Use the name. |
-| T-25 | 3 | minor | There is no command that removes an item from the outbox, so the screen offers none. | Decide whether there should be one. |
-| T-26 | 7 | minor | The `store attach` line that `store move` prints for the next computer is copied by hand. | Acceptable; it goes to another computer. |
+| T-20 | 4 | A returned signature did not say what finishes the job | Closed: the inbox entry names the command | 03e0aec |
+| T-21 | 9 | A wallet-proof question suggested no wallet | Closed: the bound wallet key is offered | 03e0aec |
+| T-22 | 1 | An empty passphrase ended with `secret: buffer destroyed` | Closed: it says the answer was empty | 03e0aec |
+| T-23 | 1, 10 | Long instructions were shown at their end | Closed: shown from the top | 03e0aec |
+| T-24 | 8 | `inbox import` named the sender by fingerprint | Closed: the peer's name | 03e0aec |
+| T-25 | 3 | Nothing removed an item from the outbox | Closed: `spo outbox remove`, `d` in the TUI | d7e9ede |
+| T-26 | 7 | The `store attach` line is copied by hand | Carried: it goes to another computer | |
 
 ## Not walked by hand
 

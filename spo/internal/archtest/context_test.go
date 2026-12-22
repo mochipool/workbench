@@ -142,6 +142,7 @@ var publishedOnly = []ctx{mailCtx, peerLink}
 // removes each.
 var contextDebt = map[string]string{
 	"internal/app/poolops -> internal/domain/party": "D1: the decoded transaction that a signer is shown (TxView) is in domain/party",
+	"internal/domain/pool -> internal/domain/party": "D1: what the holder of a witness file can be shown (FileParts) reads TxView too",
 }
 
 // sharedPortsImport is what the one package internal/ports takes from the

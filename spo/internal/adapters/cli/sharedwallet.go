@@ -9,7 +9,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mochipool/workbench/spo/internal/app/stake"
+	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/app/wallet"
+	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/sharedwallet"
 )
@@ -48,16 +51,20 @@ you to sign for the shared wallet asks the same key.`,
 func (a *app) walletSharedCommand() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "shared",
-		Short: "Wallets that several people spend from together (M of N keys): new, show, send",
+		Short: "Wallets that several people spend from together (M of N keys): new, show, send, and its stake",
 		Long: `A shared wallet is an address that a native script guards: M of the N payment keys
 of its members must sign to spend from it. Every member creates it from the same
 public keys and must see the same address before money goes there.
 
 Anybody pays to it as to any address. To spend from it one member builds the
-payment, and the others sign witness files (spo tx witness). It has no stake part:
-what it holds is delegated to nobody.`,
+payment, and the others sign witness files (spo tx witness).
+
+Made with --stake its address also has a stake part, which the same M of N members
+decide over: spo wallet shared delegate, claim-rewards and deregister. Without
+it, what the wallet holds is delegated to nobody, and that cannot be changed later.`,
 	}
-	c.AddCommand(a.sharedNewCommand(), a.sharedShowCommand(), a.sharedSendCommand())
+	c.AddCommand(a.sharedNewCommand(), a.sharedShowCommand(), a.sharedSendCommand(), a.sharedStakeCommand(stake.SharedDelegate),
+		a.sharedStakeCommand(stake.SharedClaim), a.sharedStakeCommand(stake.SharedDeregister))
 	return c
 }
 
@@ -67,6 +74,16 @@ func (a *app) printShared(ctx context.Context, s *session, name string, w shared
 		here = keys.Owned().Payment
 	}
 	fmt.Fprintf(a.d.Out, "Shared wallet %s: %d of %d members sign\n  address  %s\n", safePlain(name), w.Required, len(w.Members), addr)
+	if network := uint8(0); w.Staked {
+		if strings.HasPrefix(addr, "addr1") {
+			network = 1
+		}
+		if at, err := w.StakeAddress(network); err == nil {
+			fmt.Fprintf(a.d.Out, "  stake    %s  (the same %d members sign for it)\n", at, w.Required)
+		}
+	} else {
+		fmt.Fprintln(a.d.Out, "  stake    none: what it holds is delegated to nobody")
+	}
 	for _, m := range w.Members {
 		where := ""
 		for _, h := range here {
@@ -82,16 +99,21 @@ func (a *app) printShared(ctx context.Context, s *session, name string, w shared
 func (a *app) sharedNewCommand() *cobra.Command {
 	var members []string
 	var required int
+	var staked bool
 	cmd := &cobra.Command{
-		Use:   "new <name> --required M --member NAME[=FILE]...",
+		Use:   "new <name> --required M --member NAME[=FILE]... [--stake]",
 		Short: "Make a shared wallet from the public payment keys of its members",
 		Long: `Compute the address that --required of the given members spend from, and store it
 as <name>. --member NAME takes the payment key of the stored wallet NAME;
 --member NAME=FILE takes the public key in FILE (spo wallet export-key, or a
 .vkey file of the upstream scripts) for the member you call NAME.
 
-Every member runs this with the same keys and the same --required; the order and
-the names do not matter. Compare the whole address with every member over the phone
+--stake gives the address a stake part that the same members decide over with the
+same keys, so that the money can be delegated to a pool and a DRep. It is another
+address than without --stake, and an address cannot be changed later.
+
+Every member runs this with the same keys, the same --required and the same choice
+of --stake; the order and the names do not matter. Compare the whole address with every member over the phone
 before anybody pays to it: a swapped key file gives another address.
 
 Lost keys cannot be replaced: when fewer than M are left, the money is gone.`,
@@ -121,6 +143,7 @@ Lost keys cannot be replaced: when fewer than M are left, the money is gone.`,
 				if err != nil {
 					return err
 				}
+				w.Staked = staked
 				addr, err := uc.Create(ctx, args[0], w)
 				if err != nil {
 					return err
@@ -133,6 +156,7 @@ Lost keys cannot be replaced: when fewer than M are left, the money is gone.`,
 	}
 	cmd.Flags().IntVar(&required, "required", 0, "how many members must sign (required)")
 	cmd.Flags().StringArrayVar(&members, "member", nil, "a member: NAME of a stored wallet, or NAME=FILE with a public payment key (repeatable)")
+	cmd.Flags().BoolVar(&staked, "stake", false, "give the address a stake part that the same members decide over (default: none, for ever)")
 	_ = cmd.MarkFlagRequired("required")
 	_ = cmd.MarkFlagRequired("member")
 	return cmd
@@ -173,12 +197,15 @@ native script as cardano-cli reads it, for other software.`,
 
 func (a *app) sharedSendCommand() *cobra.Command {
 	var f stakeFlags
-	var signers []string
+	var signers, named []string
 	cmd := &cobra.Command{
-		Use:   "send <shared-wallet> <to> <amount> [--signer MEMBER]... [--collect NAME] [--message TEXT]...",
-		Short: "Pay lovelace out of a shared wallet",
+		Use:   "send <shared-wallet> <to> [amount] [--asset ASSET[=AMOUNT]]... [--signer MEMBER]... [--collect NAME] [--message TEXT]...",
+		Short: "Pay lovelace or native assets out of a shared wallet",
 		Long: `Build a payment out of <shared-wallet>, which also pays the fee. <to> and <amount>
-are as in spo wallet send; the change and every asset return to the shared wallet.
+are as in spo wallet send; the change and every other asset return to the shared
+wallet. --asset sends native assets, named as in spo wallet send-assets
+(ID=100, ID=ALL); then <amount> is the lovelace to go along, and may be left out
+for the least that the ledger asks for.
 
 --signer names the members who sign this payment, exactly as many as the wallet
 requires (all of them when all must sign): the fee counts the signatures, so who
@@ -190,38 +217,139 @@ the payment under NAME until the others have signed:
   spo tx witness send NAME                     here
 Members sign by file: a request over a session is refused for a script wallet.
 Nothing else may be spent from the wallet meanwhile.`,
-		Args: cobra.ExactArgs(3),
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(named) > 0 {
+				return cobra.RangeArgs(2, 3)(cmd, args)
+			}
+			return cobra.ExactArgs(3)(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			req := wallet.SharedRequest{Wallet: args[0], Destination: args[1], Signers: signers, Message: f.messages}
+			if len(args) == 3 {
+				req.Amount = args[2]
+			}
+			if len(named) > 0 {
+				var err error
+				if req.Assets, err = assets.ParseSelections(selectionWords(named), ""); err != nil {
+					return err
+				}
+			}
 			spec := collectSpec(envSpec{flags: &f.chain, config: true, needs: stakeTxNeeds()}, f.collect)
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, wo WireOptions) error {
 				pl := a.pipeline(s, env, false)
 				pl.Collect = a.collector(s, env, wo, f.collect)
 				uc := wallet.SendShared{Store: s.Store, Utxos: env.Utxos, Params: env.Params, Tip: env.Tip, Addresses: env.AddressInspector,
 					Handles: env.Handles, Pipeline: pl, NetworkID: env.NetworkID}
-				res, err := uc.Run(ctx, wallet.SharedRequest{Wallet: args[0], Destination: args[1], Amount: args[2], Signers: signers, Message: f.messages})
+				res, err := uc.Run(ctx, req)
 				if err != nil {
-					var no *custody.UnsupportedError
-					switch {
-					case errors.Is(err, wallet.ErrDeclined):
-						return fmt.Errorf("%w: nothing was signed, submitted or queued", err)
-					case f.collect == "" && errors.As(err, &no):
-						return fmt.Errorf("%w. Is a member's key on another computer? Pass --collect NAME", err)
-					}
-					return err
+					return sharedErr(err, f.collect)
 				}
-				switch {
-				case res.Submitted:
-					fmt.Fprintf(a.d.Out, "Submitted transaction %s through %s.\n", res.TxID, env.Source(CapSubmit))
-				case res.Queued:
-					fmt.Fprintf(a.d.Out, "Queued transaction %s in %s. Submit it from an online machine.\n", res.TxID, wo.TransferFile)
-				}
+				a.printDelivered(res, env, wo)
 				return nil
 			})
 		},
 	}
+	cmd.Flags().StringArrayVar(&named, "asset", nil, "a native asset to send, ID=AMOUNT, ID=ALL or NAME.asset=AMOUNT (repeatable)")
 	cmd.Flags().StringArrayVar(&signers, "signer", nil, "a member who signs this payment (repeatable)")
 	cmd.Flags().StringVar(&f.collect, "collect", "", collectHelp)
 	cmd.Flags().StringArrayVar(&f.messages, "message", nil, "CIP-20 message line, at most 64 bytes (repeatable)")
+	addSubmitFlags(cmd, &f.chain, true)
+	return cmd
+}
+
+// sharedErr adds the way of --collect to the refusals of a shared wallet.
+func sharedErr(err error, collect string) error {
+	var no *custody.UnsupportedError
+	switch {
+	case errors.Is(err, wallet.ErrDeclined), errors.Is(err, stake.ErrDeclined):
+		return fmt.Errorf("%w: nothing was signed, submitted or queued", err)
+	case collect == "" && errors.As(err, &no):
+		return fmt.Errorf("%w. Is a member's key on another computer? Pass --collect NAME", err)
+	}
+	return err
+}
+
+func (a *app) printDelivered(res txflow.Result, env *Env, wo WireOptions) {
+	switch {
+	case res.Submitted:
+		fmt.Fprintf(a.d.Out, "Submitted transaction %s through %s.\n", res.TxID, env.Source(CapSubmit))
+	case res.Queued:
+		fmt.Fprintf(a.d.Out, "Queued transaction %s in %s. Submit it from an online machine.\n", res.TxID, wo.TransferFile)
+	}
+}
+
+const sharedStakeSigners = `
+
+--signer names the members who sign, as in spo wallet shared send, and --collect
+NAME keeps the transaction under NAME until they have signed their witness files.
+The shared wallet pays the fee, and the change returns to it.`
+
+func (a *app) sharedStakeCommand(action stake.SharedStakeAction) *cobra.Command {
+	var f stakeFlags
+	req := stake.SharedStakeRequest{Action: action}
+	cmd := &cobra.Command{Use: string(action) + " <shared-wallet>", Args: cobra.ExactArgs(1)}
+	const tail = " [--signer MEMBER]... [--collect NAME] [--message TEXT]..."
+	needs := stakeTxNeeds(CapRewards, CapCerts)
+	switch action {
+	case stake.SharedDelegate:
+		cmd.Use += " [--pool POOL] [--drep DREP]" + tail
+		cmd.Short = "Delegate the stake of a shared wallet to a pool, a DRep or both"
+		cmd.Long = `Delegate what <shared-wallet> holds: --pool is a pool id or the name of a stored
+pool, --drep a DRep id, a stored DRep, always-abstain or always-no-confidence. One
+transaction does both. When the stake address is not registered yet, the same
+transaction registers it first and pays the deposit. The wallet must have been made
+with --stake. Without a DRep its rewards cannot be withdrawn.
+
+The pool's registration is a read where a false answer is costly, so it needs a
+second source or --single-source.` + sharedStakeSigners
+	case stake.SharedClaim:
+		cmd.Use += tail
+		cmd.Short = "Withdraw the rewards of a shared wallet into that wallet"
+		cmd.Long = `Withdraw the whole reward balance of <shared-wallet> to its own address. It goes
+nowhere else: pay it out from there with spo wallet shared send.` + sharedStakeSigners
+	case stake.SharedDeregister:
+		cmd.Use += tail
+		cmd.Short = "End the stake registration of a shared wallet and take the deposit back"
+		cmd.Long = `End the registration of the stake address of <shared-wallet>, and with it its
+delegations. The deposit returns to the wallet. Rewards must have been claimed.
+
+The deposit is a read where a false answer is costly, so it needs a second source or
+--single-source.` + sharedStakeSigners
+	}
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if req.Pool != "" {
+			needs = append(needs, CapPools)
+		}
+		if req.DRep != "" {
+			needs = append(needs, CapDReps)
+		}
+		spec := collectSpec(envSpec{flags: &f.chain, config: true, needs: needs}, f.collect)
+		return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, wo WireOptions) error {
+			uc := stake.SharedStake{Base: a.stakeTxBase(s, env, &f, wo), Certs: env.Certs, Pools: env.Pools, PoolCross: env.PoolCross, DReps: env.DReps,
+				Rewards: env.Rewards, CrossCheck: env.CrossCheck, Sources: f.policy(), OnSingle: a.singleSourceHook(s, "spo wallet shared "+string(action))}
+			req.Wallet, req.Message = args[0], f.messages
+			res, err := uc.Run(ctx, req)
+			if err != nil {
+				if e := f.hint(err); e != err {
+					return e
+				}
+				return sharedErr(err, f.collect)
+			}
+			a.printDelivered(res.Result, env, wo)
+			return nil
+		})
+	}
+	if action == stake.SharedDelegate {
+		cmd.Flags().StringVar(&req.Pool, "pool", "", "the pool: an id or the name of a stored pool")
+		cmd.Flags().StringVar(&req.DRep, "drep", "", "who votes: a DRep id, a stored DRep, always-abstain or always-no-confidence")
+	}
+	cmd.Flags().StringArrayVar(&req.Signers, "signer", nil, "a member who signs (repeatable)")
+	cmd.Flags().StringVar(&f.collect, "collect", "", collectHelp)
+	cmd.Flags().StringArrayVar(&f.messages, "message", nil, "CIP-20 message line, at most 64 bytes (repeatable)")
+	if action != stake.SharedClaim {
+		f.hasSingle = true
+		cmd.Flags().BoolVar(&f.singleSource, "single-source", false, singleSourceHelp)
+	}
 	addSubmitFlags(cmd, &f.chain, true)
 	return cmd
 }

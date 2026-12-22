@@ -82,6 +82,11 @@ func (x reader) Load(ref signing.Ref) (signingport.Record, error) {
 		return signingport.Record{}, signingport.ErrNone
 	}
 	rec.Session = *s
+	if rec.About != nil {
+		if rec.Session, err = s.MarkScripts(*rec.About); err != nil {
+			return signingport.Record{}, err
+		}
+	}
 	return rec, nil
 }
 

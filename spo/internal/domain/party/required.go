@@ -83,6 +83,10 @@ func (v TxView) RequiredKeys() ([]custody.RequiredKey, error) {
 			return nil, err
 		}
 	}
+	for _, m := range v.Mint {
+		// A policy is a script; which of its keys sign is for the script to say.
+		out = append(out, custody.RequiredKey{Role: custody.RolePolicy, Hash: m.Policy, Script: true})
+	}
 	for _, h := range v.RequiredSigners {
 		out = append(out, custody.RequiredKey{Hash: h})
 	}

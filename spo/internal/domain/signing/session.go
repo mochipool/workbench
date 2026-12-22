@@ -61,6 +61,9 @@ var (
 	ErrSlotFilled = errors.New("the slot already holds a witness")
 	// ErrVersionConflict: the session changed since the caller read it.
 	ErrVersionConflict = errors.New("the witness collection changed since it was read")
+	// ErrByFileOnly: the key of the slot signs by witness file, never at the
+	// request of a peer.
+	ErrByFileOnly = errors.New("this key signs by witness file only")
 	// ErrMalformed: a stored or opened session is malformed.
 	ErrMalformed = errors.New("malformed witness collection")
 )
@@ -91,6 +94,10 @@ type Slot struct {
 	// Unauthenticated records that the witness arrived in a witness file, with no
 	// party identity behind it (SPO-Xparty-IF-007). It is verified all the same.
 	Unauthenticated bool
+	// Script marks the key of a member of a native script (a shared wallet's stake
+	// key), for which no peer can be asked: see CheckParty. It is read from the record
+	// beside the session (Collected.Keys, MarkScripts) and not stored with the slot.
+	Script bool
 }
 
 // Assigned reports a slot assigned to a co-signer.
@@ -99,11 +106,25 @@ func (s Slot) Assigned() bool { return s.PartyFingerprint != (identity.Fingerpri
 // Filled reports a slot with a witness.
 func (s Slot) Filled() bool { return s.Witness != nil }
 
-// MayAssign reports a slot that may be given to an enrolled party. A pool's cold key
-// and a paying key sign by file: neither is ever asked for over a session.
+// MayAssign reports a slot that may be given to an enrolled party, who is asked for it
+// over a session. Which roles sign that way is custody's rule.
 //
-// spec: SPO-Xparty-INV-203, SPO-Xparty-IF-301, SPO-Xparty-SEC-842
-func (s Slot) MayAssign() bool { return s.Role == custody.RoleStake }
+// spec: SPO-Xparty-INV-203, SPO-Xparty-IF-301, SPO-Xparty-SEC-842, SPO-Xparty-SEC-600
+func (s Slot) MayAssign() bool { return !s.Script && s.Role.SignsOverSession() }
+
+// CheckParty refuses to give the slot to a peer when its key signs by file only: every
+// key but one that MayAssign. A stake key that signs as a member of a script is among
+// those, because the request a peer reads cannot tell it which script. A pool's cold
+// key may name its holder: that request travels as a file (SPO-Xparty-PRE-202) and the
+// queue refuses it a session. A slot without a role is one that upstream opened.
+//
+// spec: SPO-Xparty-SEC-600
+func (s Slot) CheckParty(to identity.Fingerprint) error {
+	if to == (identity.Fingerprint{}) || s.Role == custody.RolePoolCold || s.Role == "" || s.MayAssign() {
+		return nil
+	}
+	return fmt.Errorf("%w: %s is the %s key", ErrByFileOnly, s.Name, s.Role)
+}
 
 // NeverOverNetwork is the rule for a cold key: its slot names a cold role, or its key
 // is known to have had one (everCold, which the caller reads from the history of the
@@ -163,6 +184,9 @@ func Open(s Session, need Required) (Session, error) {
 		seen[sl.Name] = true
 		if sl.Witness != nil {
 			return Session{}, fmt.Errorf("%w: slot %q is filled at open", ErrMalformed, sl.Name)
+		}
+		if err := sl.CheckParty(sl.PartyFingerprint); err != nil {
+			return Session{}, err
 		}
 	}
 	if err := need.Check(s.Slots); err != nil {
@@ -332,8 +356,10 @@ func (s Session) Unassign(name string) (Session, error) {
 }
 
 // Assign says which party is asked for an empty slot; the zero fingerprint is
-// nobody. The slot keeps its key, so nothing that was signed changes. Whether the
-// slot may be given away at all is MayAssign.
+// nobody. The slot keeps its key, so nothing that was signed changes. A key that
+// signs by file only is given to nobody (CheckParty).
+//
+// spec: SPO-Xparty-SEC-600
 func (s Session) Assign(name string, to identity.Fingerprint) (Session, error) {
 	i := s.index(name)
 	if i < 0 {
@@ -341,6 +367,9 @@ func (s Session) Assign(name string, to identity.Fingerprint) (Session, error) {
 	}
 	if s.Slots[i].Filled() {
 		return s, fmt.Errorf("%w: %q", ErrSlotFilled, name)
+	}
+	if err := s.Slots[i].CheckParty(to); err != nil {
+		return s, err
 	}
 	out := s.changed()
 	out.Slots[i].PartyFingerprint = to
@@ -405,6 +434,26 @@ func (s Session) Bind(name string, k Key) (Session, error) {
 		sl.PartyFingerprint = k.Party
 	}
 	return out, nil
+}
+
+// MarkScripts marks the stake slots whose public key is kept beside a stored session
+// (Collected.Keys): they are members of a script. It refuses a record that gives one of
+// them to a party.
+//
+// spec: SPO-Xparty-SEC-600
+func (s Session) MarkScripts(about Collected) (Session, error) {
+	s.Slots = append([]Slot(nil), s.Slots...)
+	for _, k := range about.Keys {
+		i := s.index(k[0])
+		if i < 0 || s.Slots[i].Role != custody.RoleStake {
+			continue
+		}
+		s.Slots[i].Script = true
+		if err := s.Slots[i].CheckParty(s.Slots[i].PartyFingerprint); err != nil {
+			return s, fmt.Errorf("%w: %w", ErrMalformed, err)
+		}
+	}
+	return s, nil
 }
 
 // ResolveLegacyParties resolves the party names that an older descriptor

@@ -34,4 +34,5 @@ var (
 	ErrSlotFilled        = signing.ErrSlotFilled
 	ErrVersionConflict   = signing.ErrVersionConflict
 	ErrBadCollection     = signing.ErrMalformed
+	ErrByFileOnly        = signing.ErrByFileOnly
 )
