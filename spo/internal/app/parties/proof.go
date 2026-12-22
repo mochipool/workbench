@@ -191,9 +191,8 @@ func (c ProofCheck) CheckRotationBinding(ctx context.Context, store ports.NamedS
 	return &got.Proof, viewOf(got, shared), nil
 }
 
-// SetPeerProof replaces or clears the wallet binding of an enrolled party. No
-// command reaches it since ADR 0016 removed `party relay peer`; it is the use
-// case a command that renews a peer's wallet proof needs. Run compares the
+// SetPeerProof replaces or clears the wallet binding of an enrolled party: the
+// use case of `spo party proof accept`. Run compares the
 // confirmation it is given with the party's fingerprint. To record a binding
 // the command passes the first four groups the operator typed, as enrollment
 // does: the binding never replaces them (SPO-Xparty-PR-007). To clear, the
@@ -249,6 +248,13 @@ func (uc SetPeerProof) Run(ctx context.Context, name, confirmation string, ev *B
 				return err
 			}
 			if _, err := peerproof.CheckClaim(pre.Proof.WalletKey, p.Fingerprint, existing); err != nil {
+				return err
+			}
+			rv, err := ReadRevokes(w)
+			if err != nil {
+				return err
+			}
+			if err := rv.Check(pre.Proof); err != nil {
 				return err
 			}
 			same, err := peerproof.CheckUpdate(p.Proof, pre.Proof)
