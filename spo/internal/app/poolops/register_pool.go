@@ -50,9 +50,6 @@ var (
 	ErrDelegationOtherPool = errors.New("an owner's delegation certificate does not delegate to this pool")
 	// ErrNoPoolDeposit: the protocol parameters carry no stakePoolDeposit.
 	ErrNoPoolDeposit = errors.New("the protocol parameters carry no stakePoolDeposit")
-	// ErrTickerProtected: the ticker-protection service refused the ticker
-	// (SPO-05c-EXT-001).
-	ErrTickerProtected = errors.New("the ticker is protected by the ticker-protection service")
 	// ErrMetadataMismatch: the published metadata does not hash to poolMetaHash
 	// (SPO-05c-EXT-002).
 	ErrMetadataMismatch = errors.New("the published pool metadata does not match poolMetaHash")
@@ -114,10 +111,12 @@ type RegisterPool struct {
 	// metadata files or ask for message encryption.
 	Files     ports.MetadataFileReader
 	Encrypter ports.MessageEncrypter
-	// Tickers is the opt-in ticker-protection lookup. It is sent the ticker
-	// and nothing else: the registration protection key never leaves the
-	// machine (hazard H6, SPO-05c-SEC-002). Nil means no lookup.
-	Tickers ports.TickerProtectionChecker
+	// Tickers is the ticker-protection list the operator chose. It is sent the
+	// ticker and nothing else: the registration protection key never leaves the
+	// machine (hazard H6, SPO-05c-SEC-002). Nil means no lookup, and TickersOff
+	// says why (empty: none is configured).
+	Tickers    ports.TickerProtectionChecker
+	TickersOff string
 	// Attach stores the metadata files in the offline transfer file after a
 	// transaction was queued (SPO-05c-PR-005, PR-006); nil does not.
 	Attach ports.TransferAttacher
@@ -183,6 +182,12 @@ type RegisterResult struct {
 	Sources       []chain.Source
 	SingleSource  bool
 	Unchecked     []string
+	// TickerCheck and TickerReserved are what the ticker-protection list said
+	// (ports.TxSummary).
+	TickerCheck    string
+	TickerReserved bool
+	// registered is what the chain holds of the pool, when it was read.
+	registered *chain.PoolState
 	// Decisions records where the port departs from upstream.
 	Decisions []string
 	// DelegateLater are the owners whose delegation certificate is not in the
@@ -272,8 +277,8 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 			return RegisterResult{}, err
 		}
 	}
-	// The checks against third parties run on every invocation, resumed or
-	// not, before the pipeline (SPO-05c-EXT-001, SPO-05c-EXT-002).
+	// The published metadata is compared on every invocation, resumed or not,
+	// before the pipeline (SPO-05c-EXT-002).
 	if err := uc.thirdParty(ctx, in, &res); err != nil {
 		return RegisterResult{}, err
 	}
@@ -317,6 +322,8 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 			return RegisterResult{}, err
 		}
 		res.Type = typ
+		// The ticker list is asked here, before anything is signed.
+		uc.checkTicker(ctx, in, typ, &res)
 		deposit := chain.Lovelace(0)
 		if typ == pool.PoolRegistration {
 			if deposit = params.StakePoolDeposit; deposit == 0 {
@@ -380,6 +387,7 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 		inp := txflow.Input{Draft: draft, Params: params, TTL: ttl, Prepared: prep, Witnesses: witnesses, Queued: uc.queued(in, typ),
 			Summary: uc.summary(in, typ, "body", nil)}
 		inp.Summary.Sources, inp.Summary.SingleSource, inp.Summary.Unchecked = res.Sources, res.SingleSource, res.Unchecked
+		inp.Summary.TickerCheck, inp.Summary.TickerReserved = res.TickerCheck, res.TickerReserved
 		inp.Summary.Source, inp.Summary.SourceAddr = in.payer.name, in.payer.addr
 		names := map[stake.KeyHash]string{}
 		for _, o := range in.owners {
@@ -648,7 +656,14 @@ func (uc RegisterPool) finish(ctx context.Context, in regInputs, inp txflow.Inpu
 	sum.Source, sum.SourceAddr = in.payer.name, in.payer.addr
 	sum.ValidUntil, sum.ValidFor = uc.validity(ctx, coll.TTL, tip)
 	sum.TxID, sum.TTL, sum.Route, sum.Deposit = coll.Body.ID, coll.TTL, uc.Pipeline.Route(), res.Deposit
+	// A collection of an earlier run was not reviewed in this one, so the list is
+	// asked again; a ticker acknowledged a moment ago is not asked about twice.
+	if spec == nil {
+		uc.checkTicker(ctx, in, coll.Type, &res)
+	}
 	sum.Sources, sum.SingleSource, sum.Unchecked = res.Sources, res.SingleSource, res.Unchecked
+	sum.TickerCheck = res.TickerCheck
+	sum.TickerReserved = res.TickerReserved && (spec == nil || res.ApprovalSkipped)
 	if spec != nil {
 		sum.Inputs, sum.Outputs, sum.Fee, sum.Message = len(spec.Inputs), spec.Outputs, spec.Fee, spec.Message
 		sum.Leaving = coll.PayAmount
@@ -1031,23 +1046,50 @@ func (uc RegisterPool) read(r ports.NamedReader, name, pn string) (regInputs, er
 	return in, nil
 }
 
-// thirdParty runs the opt-in checks against services outside the chain.
+// checkTicker asks the ticker list, for a first registration and for a
+// re-registration that the chain does not show to carry the ticker it already
+// has. It never fails: the chain does not enforce tickers, so a reservation is a
+// warning to acknowledge and a silent service is a check that was not made.
 //
-// spec: SPO-05c-EXT-001, SPO-05c-EXT-002, SPO-05c-MODE-004, SPO-05c-SEC-002, SPO-05c-SEC-005
-func (uc RegisterPool) thirdParty(ctx context.Context, in regInputs, res *RegisterResult) error {
+// spec: SPO-05c-EXT-001, SPO-05c-SEC-002, SPO-Xhosts-OUT-540, SPO-Xhosts-INV-541
+func (uc RegisterPool) checkTicker(ctx context.Context, in regInputs, typ pool.RegistrationType, res *RegisterResult) {
+	const unchecked = "the ticker was not checked against a protection list: "
 	ticker := in.d.Text(pool.FieldMetaTicker)
-	if uc.Tickers != nil {
-		v, err := uc.Tickers.CheckTicker(ctx, ticker)
-		switch {
-		case err != nil || v == ports.TickerUnchecked:
-			// A service that cannot be reached lets the run go on, as upstream's does.
-			res.Unchecked = append(res.Unchecked, "the ticker was not checked: the protection service gave no answer")
-		case v == ports.TickerProtected:
-			return fmt.Errorf("%w: %s", ErrTickerProtected, ticker)
+	if uc.Tickers == nil {
+		why := uc.TickersOff
+		if why == "" {
+			why = "none is configured; to check, set url in the [tickers] section of spo.toml to a service you trust"
 		}
-	} else {
-		res.Unchecked = append(res.Unchecked, "the ticker-protection lookup is off (opt-in); the protection key is never sent")
+		res.Unchecked = append(res.Unchecked, unchecked+why)
+		return
 	}
+	if p := res.registered; typ == pool.PoolReRegistration && p != nil &&
+		(p.Ticker != "" && p.Ticker == ticker || p.MetaHash != "" && strings.EqualFold(p.MetaHash, in.d.Text(pool.FieldMetaHash))) {
+		res.TickerCheck = fmt.Sprintf("ticker %s is the one the pool is registered with: the protection list was not asked", ticker)
+		return
+	}
+	host := uc.Tickers.Service()
+	a, err := uc.Tickers.CheckTicker(ctx, ticker)
+	switch {
+	case err != nil:
+		res.Unchecked = append(res.Unchecked, unchecked+fmt.Sprintf("the service did not answer: %v", err))
+	case !a.Reserved:
+		res.TickerCheck = fmt.Sprintf("ticker %s is free (the list at %s)", ticker, host)
+	case a.Pool == in.poolID.Bech32():
+		res.TickerCheck = fmt.Sprintf("ticker %s is registered to this pool (the list at %s)", ticker, host)
+	case a.Pool != "":
+		res.TickerCheck = fmt.Sprintf("ticker %s is registered to pool %s (the list at %s)", ticker, a.Pool, host)
+		res.TickerReserved = true
+	default:
+		res.TickerCheck = fmt.Sprintf("ticker %s is not confirmed free: the list at %s answers %q", ticker, host, a.Said)
+		res.TickerReserved = true
+	}
+}
+
+// thirdParty compares the published metadata with the descriptor.
+//
+// spec: SPO-05c-EXT-002, SPO-05c-MODE-004, SPO-05c-SEC-005
+func (uc RegisterPool) thirdParty(ctx context.Context, in regInputs, res *RegisterResult) error {
 	if uc.Metadata == nil {
 		res.Unchecked = append(res.Unchecked, "the published metadata was not compared with poolMetaHash: no fetcher in this mode")
 		return nil
@@ -1110,6 +1152,9 @@ func (uc RegisterPool) decideType(ctx context.Context, in regInputs, forced pool
 		res.Unchecked = append(res.Unchecked, newPool+", with a second source: "+string(srcs[0])+" reads it from the state of the ledger. Were it wrong, the network refuses the transaction and nothing is paid")
 	}
 	ti.Chain = &rd
+	if p, ok := rd.Get(); ok {
+		res.registered = &p
+	}
 	res.Sources, res.SingleSource = srcs, single
 	return pool.DecideType(ti)
 }

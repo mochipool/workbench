@@ -14,7 +14,7 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 
 | Use case | Specs | Requirements |
 | --- | --- | --- |
-| `ListCapabilities` | [`Xhosts`](../extensions/Xhosts.md) | 8 |
+| `ListCapabilities` | [`Xhosts`](../extensions/Xhosts.md) | 13 |
 
 ## `key-custody`
 

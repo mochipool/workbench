@@ -582,7 +582,7 @@ func (a *app) reportExecute(res airgap.ExecuteResult, err error, o WireOptions, 
 	}
 	// With --yes nothing was shown before the submit: show what was checked
 	// now, also when the run failed, so the operator sees what held.
-	if yes && res.Entry.Type != "" {
+	if yes && !res.Asked && res.Entry.Type != "" {
 		id := ""
 		if res.TxID != (chain.TxID{}) { // zero when a check stopped the command before the id was computed
 			id = res.TxID.String()
