@@ -46,12 +46,25 @@ func (needNetwork) missing(e *Env) string {
 	return ""
 }
 
-// tailcatSettings is [tailcat] of spo.toml.
+// tailcatSettings is [tailcat] of spo.toml. derp is the address of the group's own
+// relay when it has one, else that of a map, else "".
 func (r *partyRun) tailcatSettings() (port uint16, derp string) {
 	if t := r.o.Config.Tailcat; t != nil {
+		if t.Relay != "" {
+			return uint16(t.Port), t.Relay
+		}
 		return uint16(t.Port), t.DERPMapURL
 	}
 	return 0, ""
+}
+
+// noOwnRelay refuses the two older commands in a group with a relay of its own:
+// they know only maps, and would go to a public one.
+func (r *partyRun) noOwnRelay() error {
+	if t := r.o.Config.Tailcat; t != nil && t.Relay != "" {
+		return errors.New("spo.toml names a relay of your own ([tailcat] relay), which this older command cannot use: use spo session or spo serve")
+	}
+	return nil
 }
 
 // openLocalSecret opens one of this workspace's own secret records.
@@ -121,6 +134,9 @@ func (r *partyRun) serve(ctx context.Context, invites []string, outboxDir string
 	tc := r.kit().Tailcat
 	if tc.NewServer == nil || tc.NodePublic == nil {
 		return errors.New("this build has no tailcat transport")
+	}
+	if err := r.noOwnRelay(); err != nil {
+		return err
 	}
 	l, err := r.kit().Kit.Local(ctx)
 	if err != nil {
@@ -372,6 +388,9 @@ func (r *partyRun) connect(ctx context.Context, coordName string, f *signerFlags
 	tc := r.kit().Tailcat
 	if tc.NewClient == nil || tc.NodePublic == nil {
 		return errors.New("this build has no tailcat transport")
+	}
+	if err := r.noOwnRelay(); err != nil {
+		return err
 	}
 	coord, err := r.byName(ctx, coordName)
 	if err != nil {

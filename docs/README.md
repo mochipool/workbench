@@ -38,6 +38,7 @@ Working with peers:
 
 * [Collaborate with a peer](./how-to/collaborate-with-a-peer.md)
 * [Run as a service](./how-to/run-as-a-service.md)
+* [Run a private relay](./how-to/run-a-private-relay.md)
 
 Operator workflows:
 

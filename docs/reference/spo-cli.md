@@ -1304,6 +1304,29 @@ Link cards are the mutual form of the invitation: with one card each way, either
 * The tailcat node key and the coordinator's address are held in ordinary memory by tailcat while it runs.
 * Revocation takes effect for the envelope check the moment it commits; for the connection, within the sync interval of the serving process (seconds).
 
+### A private relay: `relay`
+
+A server that passes the encrypted packets of two devices that find no direct way to each other, run by your group with this binary. How to set one up, and what it learns: [Run a private relay](../how-to/run-a-private-relay.md).
+
+On the machine of the relay, where `-C DIR` is a directory of its own and no workspace. None of these asks for a passphrase:
+
+| Command | What it does |
+| --- | --- |
+| `relay init --host HOST [--port N] [--stun-port N]` | Makes the certificate and `relay.json`, and prints the address for the members. `HOST` is a DNS name or an IPv4 address. Ports: 443 (TCP) and 3478 (UDP) by default. Never replaces a relay. |
+| `relay show` | The address, and the members with how many keys each has. |
+| `relay allow PASS --as NAME` | Admits the keys of a pass. A new pass of `NAME` replaces the old one. |
+| `relay deny NAME` | Takes them away. Every connection ends within seconds; those still admitted come back. |
+| `relay serve [--listen ADDR] [--stun-listen ADDR]` | Runs it until Ctrl-C or SIGTERM. Changes by `allow` and `deny` are taken while it runs. The two flags name the ports to bind when they differ from those of the address, as behind a router. |
+
+In a member's workspace, with `[tailcat] relay` in [`spo.toml`](./spo-toml.md):
+
+| Command | What it does |
+| --- | --- |
+| `relay pass FILE [--overwrite]` | Writes the pass: the public tunnel keys under which this device listens and its peers call it. Make a new one after each enrolment or revocation. |
+| `relay check` | Asks the relay for each of these keys whether it is admitted. Exit status 1 when one is not. |
+
+Limits: 128 members, 512 keys in a pass, 1024 connections, of which 128 from one network address. A device uses one connection for itself and one for each peer it calls.
+
 ### Walkthrough: a pool registration with two owners, by file
 
 Alice's machine is the coordinator (cold key, payer, the first owner); Bob's machine holds the second owner's stake key. The descriptor names Bob's slot as `--owner second:bob`, where `bob` is the local name Alice's machine gave him.

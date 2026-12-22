@@ -17,11 +17,14 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/peerlink"
+	relayserver "github.com/mochipool/workbench/spo/internal/adapters/tailcat/relay"
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat/stream"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/relay"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
@@ -37,8 +40,10 @@ var ErrNoOwnAddress = errors.New("this device has no link address yet: make a li
 
 // Config of the tunnel.
 type Config struct {
-	Vault      ports.NamedVault
-	DERPMapURL string // the default map when empty
+	Vault ports.NamedVault
+	// DERPMapURL is where the map of relays is, the default one when empty; or the
+	// address of the group's own relay (domain/relay), and then no map is fetched.
+	DERPMapURL string
 	// Region is the test rig's DERP region; nil in the program.
 	Region *stream.Region
 	// OnStuck is told, once for each engine, that a teardown is overdue
@@ -66,6 +71,23 @@ func (t Tunnel) reader(ref ports.NamedRef) stream.SecretReader {
 		defer b.Destroy()
 		return b.Use(use)
 	}
+}
+
+// CheckRelay asks the group's own relay whether it admits each key of this device's
+// pass: its own (peer nil) and the one that each peer dials it under. The key of a
+// tunnel that runs is used beside it for a moment.
+//
+// spec: SPO-Xrelay-IF-004
+func (t Tunnel) CheckRelay(ctx context.Context, peer *party.NodeKey) error {
+	a, err := relay.Parse(t.cfg.DERPMapURL)
+	if err != nil {
+		return err
+	}
+	k := t.reader(nodeRef)
+	if peer != nil {
+		k = t.dialReader(*peer, true)
+	}
+	return relayserver.Check(ctx, a, k)
 }
 
 // dialReader is the private key this device dials the peer under, or with
@@ -104,6 +126,22 @@ func (t Tunnel) listener() stream.ListenerConfig {
 		DrainTimeout: t.cfg.drain, Logf: t.cfg.Logf, OnTeardownStuck: t.stuck("the listening tunnel")}
 }
 
+// ErrOtherRelay: spo.toml names a relay that this device's address does not.
+var ErrOtherRelay = errors.New("the relay in spo.toml is not the one of this device's link address: make a new address and new cards (spo party card export FILE --new-address)")
+
+// ownRelay is the group's own relay as a region, nil when a map is used.
+func (t Tunnel) ownRelay() (*stream.RegionPin, error) {
+	if !relay.IsAddress(t.cfg.DERPMapURL) {
+		return nil, nil
+	}
+	a, err := relay.Parse(t.cfg.DERPMapURL)
+	if err != nil {
+		return nil, err
+	}
+	n := stream.RegionNode{Name: a.Host, HostName: a.Host, CertName: fmt.Sprintf("sha256-raw:%x", a.Cert), DERPPort: a.Port, STUNPort: a.STUN}
+	return &stream.RegionPin{ID: 1, Nodes: []stream.RegionNode{n}}, nil
+}
+
 func (t Tunnel) stuck(what string) func(error) {
 	return func(err error) {
 		if t.cfg.OnStuck != nil {
@@ -116,7 +154,14 @@ func (t Tunnel) stuck(what string) func(error) {
 // caller stores it as peerport.OwnAddress; every later start uses that region, so
 // the cards given out stay good.
 func (t Tunnel) NewAddress(ctx context.Context) (*secret.Buffer, error) {
-	a, err := stream.NewAddress(ctx, t.listener())
+	cfg := t.listener()
+	if cfg.Region == nil {
+		var err error
+		if cfg.Pin, err = t.ownRelay(); err != nil {
+			return nil, err
+		}
+	}
+	a, err := stream.NewAddress(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -157,8 +202,8 @@ func (t Tunnel) checkRegion(address stream.SecretReader) error {
 	return stream.CheckPeerAddress(address)
 }
 
-// ownMapOnLoopback says whether the operator's own relay map is served from this
-// computer: only then may a peer's address name a relay on the loopback.
+// ownMapOnLoopback says whether the operator's own relay, or its map, is served from
+// this computer: only then may a peer's address name a relay on the loopback.
 func ownMapOnLoopback(mapURL string) bool {
 	u, err := url.Parse(mapURL)
 	if err != nil || u.Hostname() == "" {
@@ -213,6 +258,13 @@ func (t Tunnel) Listen(ctx context.Context, allowed []party.NodeKey) (peerlink.L
 	if cfg.Region == nil {
 		if cfg.Pin, err = stream.PinOfAddress(own.Use); err != nil {
 			return nil, err
+		}
+		want, err := t.ownRelay()
+		if err != nil {
+			return nil, err
+		}
+		if want != nil && !slices.Equal(want.Nodes, cfg.Pin.Nodes) {
+			return nil, ErrOtherRelay
 		}
 	}
 	pub, err := stream.PublicKey(cfg.NodeKey)
@@ -276,6 +328,8 @@ func (t Tunnel) Dialer(ctx context.Context, to peerport.RosterPeer) (peerlink.Di
 	if err != nil {
 		return nil, err
 	}
+	// An address without a region would send the tunnel to the map. With a relay of
+	// the group's own there is none, and the dial fails: nothing goes to a public one.
 	d, err := stream.NewDialer(stream.DialerConfig{Address: addr.Use, NodeKey: key, ExpectServerKey: to.Listen, DERPMapURL: t.cfg.DERPMapURL,
 		DialTimeout: 30 * time.Second, DrainTimeout: t.cfg.drain, Logf: t.cfg.Logf, OnTeardownStuck: t.stuck("the tunnel to " + to.Name)})
 	if err != nil {

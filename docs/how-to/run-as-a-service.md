@@ -66,6 +66,10 @@ Add `--own-snapshot FILE` after `serve` in online mode, or signing requests are 
 
 Run it in a terminal that stays: `tmux new -s spo spo -C DIR serve`, type the passphrase, and detach. A workspace that opens with a security key or with a Vault or KMS slot is started the same way (`--unlock fido2`, `--unlock backend`).
 
+## Without a public relay
+
+`spo serve` keeps *your device* reachable. The packets of two devices that find no direct way still pass a relay, by default a public one. To run that yourselves too, with the same binary, see [Run a private relay](./run-a-private-relay.md).
+
 ## Read what arrived
 
 On the same machine, while the service runs: `spo inbox`, `spo party review ID`, `spo party approve ID`, `spo message NAME TEXT`. Each asks for the passphrase itself, and what it queues goes out within seconds. With a workspace in a [bucket](./work-from-any-computer.md#with-a-session-open) this works from every computer.

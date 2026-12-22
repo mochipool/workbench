@@ -10,12 +10,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/mochipool/workbench/spo/internal/domain/relay"
 	"github.com/mochipool/workbench/spo/internal/platform/endpoint"
 	"github.com/mochipool/workbench/spo/internal/platform/tomlsubset"
 )
@@ -124,6 +126,32 @@ type Tailcat struct {
 	// DERPMapURL overrides where tailcat fetches its DERP map from (https
 	// only, or a loopback host).
 	DERPMapURL string
+	// Relay is the address of the group's own relay (domain/relay), in place of a
+	// map.
+	Relay string
+}
+
+func (t Tailcat) check() error {
+	if t.Relay != "" {
+		if t.DERPMapURL != "" {
+			return errors.New("[tailcat] has a relay and a derp_map_url: keep one")
+		}
+		if _, err := relay.Parse(t.Relay); err != nil {
+			return fmt.Errorf("[tailcat] relay: %w", err)
+		}
+	}
+	if t.DERPMapURL == "" {
+		return nil
+	}
+	// whoever answers for the map chooses the relay: not anybody on the way
+	u, err := url.Parse(t.DERPMapURL)
+	if err == nil && u.Hostname() != "" {
+		_, here := endpoint.Host(t.DERPMapURL)
+		if u.Scheme == "https" || u.Scheme == "http" && here {
+			return nil
+		}
+	}
+	return errors.New("[tailcat] derp_map_url must be an https URL (http only on this computer)")
 }
 
 // Vault is the [vault] section: the Vault Transit key of a backend unlock
@@ -520,8 +548,13 @@ func (c Config) Validate() error {
 			return err
 		}
 	}
-	if t := c.Tailcat; t != nil && (t.Port < 0 || t.Port > 65535) {
-		return errors.New("[tailcat] port must be 1 to 65535")
+	if t := c.Tailcat; t != nil {
+		if t.Port < 0 || t.Port > 65535 {
+			return errors.New("[tailcat] port must be 1 to 65535")
+		}
+		if err := t.check(); err != nil {
+			return err
+		}
 	}
 	if v := c.Vault; v != nil {
 		if err := validateFields("vault", v.fields()); err != nil {
@@ -766,6 +799,13 @@ func parse(data []byte, migrating bool) (Config, error) {
 					if c.Tailcat.DERPMapURL, err = e.val.str("tailcat.derp_map_url"); err != nil {
 						return Config{}, err
 					}
+				case "relay":
+					if c.Tailcat.Relay, err = e.val.str("tailcat.relay"); err != nil {
+						return Config{}, err
+					}
+					if c.Tailcat.Relay == "" {
+						return Config{}, fmt.Errorf("line %d: [tailcat] relay is empty", e.val.line)
+					}
 				default:
 					return Config{}, fmt.Errorf("line %d: unknown key %q in [tailcat]", e.val.line, e.key)
 				}
@@ -909,6 +949,9 @@ func Marshal(c Config) ([]byte, error) {
 		}
 		if t.DERPMapURL != "" {
 			fmt.Fprintf(&b, "derp_map_url = %s\n", q.quote("[tailcat] derp_map_url", t.DERPMapURL))
+		}
+		if t.Relay != "" {
+			fmt.Fprintf(&b, "relay = %s\n", q.quote("[tailcat] relay", t.Relay))
 		}
 	}
 	if c.Registry != nil {

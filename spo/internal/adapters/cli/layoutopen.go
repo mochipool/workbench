@@ -49,7 +49,7 @@ const layoutAnnotation = "spo/layout-access"
 var layoutAccessTable = func() map[string]string {
 	m := map[string]string{}
 	// help and completion print text the binary carries: they use no directory
-	for _, p := range []string{"version", "toolchain check", "help", "completion bash", "completion fish", "completion powershell", "completion zsh"} {
+	for _, p := range []string{"version", "toolchain check", "help", "relay init", "relay show", "relay allow", "relay deny", "relay serve", "completion bash", "completion fish", "completion powershell", "completion zsh"} {
 		m[p] = LayoutExempt
 	}
 	for _, p := range []string{"store slots", "workspace slot list", "workspace policy show", "workspace checkpoint-key show"} {
@@ -88,6 +88,7 @@ var layoutRefusedCommands = []string{
 	"poll answer", "poll show", "poll submit",
 	"pool bls generate", "pool calidus new", "pool calidus register-metadata", "pool calidus sign", "pool calidus status", "pool cert generate", "pool descriptor new", "pool descriptor set", "pool descriptor show", "pool export-info", "pool export-key", "pool import", "pool import-key", "pool kes generate", "pool keys generate", "pool merge", "pool metadata show", "pool opcert check", "pool opcert counter", "pool opcert issue", "pool opcert new-counter", "pool register", "pool rename", "pool retire", "pool retire-cert", "pool status", "pool vrf generate", "pool witness assign", "pool witness clear", "pool witness export", "pool witness import", "pool witness info", "pool witness sign", "pool witness status",
 	"provider order", "provider set", "provider token clear", "provider token set",
+	"relay pass", "relay check",
 	"serve", "session",
 	"stake delegate", "stake delegation-cert", "stake deregister", "stake export-key", "stake import-key", "stake register", "stake status", "stake vote-delegate", "stake vote-delegation-cert",
 	"store attach", "store backup", "store backups", "store convert", "store location", "store move", "store passphrase change", "store purge-retired", "store recover", "store recovery-key new", "store restore",

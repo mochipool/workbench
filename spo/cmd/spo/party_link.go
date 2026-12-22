@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/peerlink"
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat"
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat/peertunnel"
+	"github.com/mochipool/workbench/spo/internal/adapters/tailcat/relay"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
@@ -93,6 +94,13 @@ func wireLink(reg partystore.Registry, vault ports.NamedVault, workspace string)
 		PeerDialKey: tunnel("", nil).PeerDialKey,
 		NewAddress: func(ctx context.Context, derp string) (*secret.Buffer, error) {
 			return tunnel(derp, nil).NewAddress(ctx)
+		},
+		CheckRelay: func(ctx context.Context, address string, peer *party.NodeKey) error {
+			err := tunnel(address, nil).CheckRelay(ctx, peer)
+			if errors.Is(err, relay.ErrNotAdmitted) {
+				return cli.ErrRelayRefused
+			}
+			return err
 		},
 		Start: func(ctx context.Context, c cli.LinkConfig) (peerport.Link, error) {
 			release, err := lockTunnel(workspace)

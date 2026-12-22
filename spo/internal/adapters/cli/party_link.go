@@ -38,6 +38,10 @@ type LinkOps struct {
 	// PeerDialKey is the public key the peer with that listen key dials this
 	// device under.
 	PeerDialKey func(peer party.NodeKey) (party.NodeKey, error)
+	// CheckRelay asks the group's own relay, at that address, whether it admits this
+	// device's key (peer nil) or the one that peer dials it under. ErrRelayRefused:
+	// it does not.
+	CheckRelay func(ctx context.Context, address string, peer *party.NodeKey) error
 	// Start brings the link up. It refuses while another tunnel of this workspace
 	// runs, in this process or another.
 	Start func(ctx context.Context, c LinkConfig) (peerport.Link, error)
@@ -205,9 +209,10 @@ of each other need one file each. With --for NAME, a party enrolled already, the
 address is sealed so that only NAME can open it.
 
 The first card chooses this device's address: the relay region of the tunnel's
-map ([tailcat] derp_map_url, else the default) that is nearest now. The address
-then stays the same. --new-address chooses again, after derp_map_url changed
-or when the region is gone; every party then needs a new card.
+map ([tailcat] derp_map_url, else the default) that is nearest now, or the relay of
+your group ([tailcat] relay). The address then stays the same. --new-address chooses
+again, after either setting changed or when the region is gone; every party then
+needs a new card.
 
 In offline mode, or for an identity without a node key, a card without --for
 carries no address.`,

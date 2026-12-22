@@ -51,6 +51,7 @@ outbox = "party/outbox" # default
 [tailcat]               # optional; multi-party signing, tailcat transport
 port = 7345             # the one TCP port a coordinator serves and a signer dials
 derp_map_url = "https://controlplane.tailscale.com/derpmap/default"   # DERP map override
+# relay = "spo-relay://relay.example.org:443?stun=3478&cert=..."   # instead of a map: your group's own relay
 
 [tui]                   # optional; the terminal UI
 idle_lock = 15          # minutes without a key press before the screen locks; 0 = off
@@ -110,7 +111,8 @@ timeout_seconds = 30
 | `[party] outbox` | string | Where `party request export` and the invitations of `party serve` write by default. Default `party/outbox`. |
 | `[tailcat]` | section | The tailcat transport. |
 | `[tailcat] port` | integer | The TCP port a coordinator serves and a signer dials, 1 to 65535. Default 7345. |
-| `[tailcat] derp_map_url` | string | Where tailcat fetches its DERP map from (the servers that pass packets between two machines with no direct path; they see no plaintext). Default: tailcat's own. |
+| `[tailcat] derp_map_url` | string | Where tailcat fetches its DERP map from (the servers that pass packets between two machines with no direct path; they see no plaintext). `https`, or `http` from this computer. Default: tailcat's own. |
+| `[tailcat] relay` | string | The address of [your group's own relay](../how-to/run-a-private-relay.md), as `spo relay show` prints it. Then no map is fetched and no public server is used. Not together with `derp_map_url`. After a change, make new cards: `spo party card export FILE --new-address`. |
 | `[tui]` | section | The [terminal UI](./spo-tui.md#screen-lock). |
 | `[tui] idle_lock` | integer | Minutes without a key press before the screen locks, 0 to 1440. Default 15. `0` turns the idle lock off. |
 | `[tui] locked_session` | string | `stop` (default): locking ends the session and the lists. `keep`: the session goes on behind the lock. |

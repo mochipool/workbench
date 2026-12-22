@@ -34,6 +34,7 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 	places := newStatePlaces()
 	return cli.Deps{
 		State:   places.ops(),
+		Relay:   relayOps(),
 		Version: version, Release: "none", Out: out, Err: errw, Terminal: term,
 		Toolchain: noToolchain{},
 		KeyWrap:   keyWrap,
@@ -282,7 +283,7 @@ func loadWith(load func(string) (config.Config, error), dir string) (cli.Workspa
 		out.Party = &cli.PartyConfig{Inbox: c.Party.Inbox, Outbox: c.Party.Outbox}
 	}
 	if c.Tailcat != nil {
-		out.Tailcat = &cli.TailcatConfig{Port: c.Tailcat.Port, DERPMapURL: c.Tailcat.DERPMapURL}
+		out.Tailcat = &cli.TailcatConfig{Port: c.Tailcat.Port, DERPMapURL: c.Tailcat.DERPMapURL, Relay: c.Tailcat.Relay}
 	}
 	if s := c.Store; s != nil {
 		x := cli.StoreConfig(*s)
@@ -329,7 +330,7 @@ func toConfig(c cli.WorkspaceConfig) config.Config {
 		out.Party = &config.Party{Inbox: c.Party.Inbox, Outbox: c.Party.Outbox}
 	}
 	if c.Tailcat != nil {
-		out.Tailcat = &config.Tailcat{Port: c.Tailcat.Port, DERPMapURL: c.Tailcat.DERPMapURL}
+		out.Tailcat = &config.Tailcat{Port: c.Tailcat.Port, DERPMapURL: c.Tailcat.DERPMapURL, Relay: c.Tailcat.Relay}
 	}
 	if s := c.Store; s != nil {
 		x := config.Store(*s)
