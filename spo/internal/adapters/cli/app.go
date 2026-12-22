@@ -377,6 +377,14 @@ func (a *app) open(ctx context.Context) (*session, error) {
 	return s, nil
 }
 
+// noWorkspaceFile is the error of a command that needs a file which is not there.
+func (a *app) noWorkspaceFile() error {
+	if hint := a.moveHint(); hint != "" {
+		return fmt.Errorf("no workspace in %s: %s", a.workspace, hint)
+	}
+	return fmt.Errorf("no workspace in %s (%s not found)", a.workspace, WorkspaceFile)
+}
+
 // requireWorkspace says what to do when there is no workspace here. A command asks
 // it before it says what else it needs: a first user must hear this first.
 //
@@ -385,6 +393,8 @@ func (a *app) requireWorkspace() error {
 	switch {
 	case a.lay != nil || a.layMode == modeLayout || a.upstream || exists(a.workspaceFile()):
 		return nil
+	case a.moveHint() != "":
+		return a.noWorkspaceFile()
 	case a.place != nil:
 		return fmt.Errorf("no workspace at %s; move one there with: spo store move", safe(a.place.String()))
 	}

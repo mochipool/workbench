@@ -53,7 +53,7 @@ func (t terminalApprover) ApproveSigning(ctx context.Context, ask ports.SigningA
 	alerts := reviewAlerts(f)
 	printAlerts(w, alerts, cols)
 	// what somebody chose is quoted, as in the party review
-	printTxView(w, quotedView(ask.View))
+	printTxView(w, quotedView(ask.View), viewClaims(ctx, ask.View))
 	if ask.Aux != nil {
 		fmt.Fprintf(w, "Metadata  (%d label(s))\n", len(ask.Aux.Labels))
 		for _, l := range ask.Aux.Labels {

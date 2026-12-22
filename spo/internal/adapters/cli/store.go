@@ -204,7 +204,7 @@ cannot.
 			if backupFile != "" {
 				target = backupFile
 			} else if !exists(target) {
-				return fmt.Errorf("no workspace in %s (%s not found)", a.workspace, WorkspaceFile)
+				return a.noWorkspaceFile()
 			}
 			name := target
 			if a.place != nil && backupFile == "" {
@@ -504,7 +504,7 @@ func (a *app) restoreRun(ctx context.Context, rf *restoreFlags, su restoreSetup,
 	var pass *secret.Buffer
 	if byFactors {
 		if a.d.Factors == nil || a.d.Sealed.RestoreFactors == nil {
-			return errors.New("the backup is of a workspace that unlocks through FIDO2 factors, and this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest): nothing was asked")
+			return errors.New("the backup is of a workspace that unlocks through FIDO2 factors, and this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
 		}
 	} else if held != nil {
 		pass = held
@@ -971,7 +971,7 @@ apply here.`,
 				return err
 			}
 			if !exists(a.workspaceFile()) {
-				return fmt.Errorf("no workspace in %s (%s not found)", a.workspace, WorkspaceFile)
+				return a.noWorkspaceFile()
 			}
 			if a.d.Sealed.Describe != nil {
 				// a hardware or strict workspace has no passphrase and its recovery credential

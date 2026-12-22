@@ -48,6 +48,9 @@ gateway = "https://ipfs.io/ipfs/"           # the gateway for ipfs:// anchor doc
 [registry]              # optional
 url = "https://tokens.cardano.org/metadata"  # token-registry server root, or "off"
 
+[catalyst]              # optional
+url = "https://api.projectcatalyst.io/api/v1"  # Catalyst API root, or "off"
+
 [tickers]               # optional
 url = "https://tickers.example.org/check"    # ticker-protection service of your choice, or "off" (the default)
 
@@ -94,7 +97,7 @@ timeout_seconds = 30
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `network` | string | `mainnet`, `preprod` or `preview`. Selects the preset below and the bundled genesis files. |
+| `network` | string | `mainnet`, `preprod` or `preview`. Selects the preset below and the built-in genesis values. |
 | `mode` | string | `online` (your own node, `[node]`), `light` (Koios) or `offline` (clock; no chain check). |
 | `[store]` | section | Where the sealed workspace is, when it is not in this directory. The file itself always stays on this computer. Written by `store move` and `store attach`; see [work from any computer](../how-to/work-from-any-computer.md). |
 | `[store] location` | string | `s3://bucket[/prefix]`, or a directory (relative to this file). `--store` and `SPO_STORE` come before it. It is not used, and the command fails, when another user could change this file (a link, another owner, group or world writable), as for `[vault]` and `[kms]`. |
@@ -116,8 +119,10 @@ timeout_seconds = 30
 | `[handles] url` | string | Handle API root. When absent, the network's (`mainnet` `https://api.handle.me`, `preprod` `https://preprod.api.handle.me`, `preview` `https://preview.api.handle.me`). `https` is required except for a loopback host. An unusable value makes capability `ada-handle` absent with the reason; other commands are unaffected. `"off"`: the API is never asked and sub-handles are refused; a root handle is still looked up at the chain provider. |
 | `[ipfs]` | section | How `ipfs://` documents are read. |
 | `[ipfs] gateway` | string | The root that the path of an `ipfs://` anchor URL is appended to. When absent, `https://ipfs.io/ipfs/`, which upstream uses. `"off"`: such a document is refused; `https://` ones are still read. `https` is required except for a loopback host. The document is checked against its hash either way. |
-| `[registry]` | section | The token-registry server (CIP-26) that `asset meta check` asks. |
+| `[registry]` | section | The token-registry server (CIP-26) that `asset meta check` asks, and confirmations ask for the ticker and decimals of [tokens](./spo-cli.md#tokens-in-a-confirmation). |
 | `[registry] url` | string | The server root; a subject is appended to it (`GET <url>/<subject>`). When absent, mainnet uses the public server `https://tokens.cardano.org/metadata`; **preprod and preview have none**, because the testnet host of upstream's preset (`metadata.cardano-testnet.iohkdev.io`) no longer resolves. On a test network, capability `token-registry` is absent, with that reason, until a `url` is set. `https` is required except for a loopback host; a URL with credentials, a query or a fragment is unusable and makes the capability absent with the reason. `"off"`: no registry is asked. Read in light mode only: offline there is no registry. `asset meta generate` needs no registry. |
+| `[catalyst]` | section | The Catalyst service that `catalyst status` asks for voting power. |
+| `[catalyst] url` | string | The API root; the registration paths are appended to it. When absent, the one upstream uses: mainnet `https://api.projectcatalyst.io/api/v1`, preprod `https://api.testnet.projectcatalyst.io/api/v1`; **preview has none**, and capability `catalyst-status` is absent with that reason. `https` is required except for this computer; a URL with credentials, a query or a fragment is refused. `"off"`: the service is never asked. Read in light and online mode only; the host is said before the first request, and it learns the keys asked about. |
 | `[tickers]` | section | The ticker-protection service that is asked before a pool registration. |
 | `[tickers] url` | string | No default: when absent or `"off"`, nothing is asked and the review of `pool register` says that the ticker was not checked. `https`, or `http` to this computer; no credentials and no fragment. Asked as `GET <url>?ticker=<TICKER>` (a query in the URL is kept); only the ticker is sent. The service answers, with status 200, the text `OK` (free), or `{"ticker":"ABC","pool":null}` (free) or `{"ticker":"ABC","pool":"pool1..."}` (held by that pool), or one line of text (not confirmed free). Light and online mode only. A ticker held by another pool is a warning you answer, never a refusal; a service that does not answer stops nothing ([Hosts](./hosts.md)). |
 | `[party]` | section | Where the file transport keeps its directories. |
@@ -168,4 +173,4 @@ The address prefix is CIP-19, not part of Cconf. `[koios] parameters_url` replac
 
 ## Genesis files
 
-Not in `spo.toml`. The packaged binary reads them from its release-set manifest (`networks.<name>.shelleyGenesis` and `byronGenesis`, the files the upstream scripts use). `--shelley-genesis` and `--byron-genesis` on `pool opcert issue` override them.
+Not in `spo.toml`, and not needed: the values `spo` uses of the Shelley and Byron genesis of the three networks are built in. For a private network that answers to one of these names, `--shelley-genesis` and `--byron-genesis` replace them, and after them `networks.<name>.shelleyGenesis` and `byronGenesis` of the [tool manifest](../how-to/install-spo.md#the-external-tools) (the packaged binary names the published files there). A file whose values are not the network's own is used and reported with what differs. In online mode, without a file, the node is asked.

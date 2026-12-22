@@ -17,7 +17,8 @@ StateDirectoryMode=0700
 WorkingDirectory=/var/lib/spo
 Environment=HOME=/var/lib/spo
 UMask=0077
-# Release binaries have no tool manifest of their own (the Nix package has one).
+# Only for a workspace that a security key unlocks: where the fido2-* tools are
+# (docs/how-to/install-spo.md). The Nix package sets this itself.
 # Environment=SPO_TOOLCHAIN=/etc/spo/toolchain.json
 
 # Fail before anybody is asked for a passphrase. Add the chain flags of the

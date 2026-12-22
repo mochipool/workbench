@@ -56,6 +56,8 @@ type conn struct {
 	base    *url.URL
 	hc      *http.Client
 	timeout time.Duration
+	// redirect is what a redirect of this service means, added to its refusal
+	redirect string
 }
 
 // checkBase accepts scheme://host[:port] with https, or, when allowHTTP (the
@@ -254,7 +256,7 @@ func (c *conn) call(ctx context.Context, method, path string, hdr http.Header, b
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		return 0, nil, fmt.Errorf("%w: a redirect (status %d), which is never followed", ports.ErrBackendResponse, resp.StatusCode)
+		return 0, nil, fmt.Errorf("%w: a redirect (status %d), which is never followed%s", ports.ErrBackendResponse, resp.StatusCode, c.redirect)
 	}
 	if resp.ContentLength > maxBody {
 		return 0, nil, fmt.Errorf("%w: an answer of %d bytes, over the bound of %d", ports.ErrBackendResponse, resp.ContentLength, maxBody)
@@ -266,8 +268,8 @@ func (c *conn) call(ctx context.Context, method, path string, hdr http.Header, b
 		size = resp.ContentLength + 1 // never more than the bound, whatever is declared
 	}
 	b := make([]byte, size)
-	n, err := io.ReadFull(resp.Body, b)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+	n, err := readBody(resp.Body, b)
+	if err != nil {
 		wipe(b)
 		return 0, nil, transportErr(ctx, err)
 	}
@@ -276,6 +278,21 @@ func (c *conn) call(ctx context.Context, method, path string, hdr http.Header, b
 		return 0, nil, fmt.Errorf("%w: an answer over the bound of %d bytes", ports.ErrBackendResponse, maxBody)
 	}
 	return resp.StatusCode, b[:n], nil
+}
+
+// readBody reads until the body ends or b is full. io.ReadFull would not do: it
+// returns io.ErrUnexpectedEOF for a body that ended well before b was full and
+// for one that the connection cut short of its declared length.
+func readBody(r io.Reader, b []byte) (n int, err error) {
+	for n < len(b) && err == nil {
+		var m int
+		m, err = r.Read(b[n:])
+		n += m
+	}
+	if err == io.EOF {
+		err = nil
+	}
+	return n, err
 }
 
 // transportErr classifies a failure to talk to the server without its text,
@@ -291,6 +308,8 @@ func transportErr(ctx context.Context, err error) error {
 		return fmt.Errorf("%w: cancelled", ports.ErrBackendUnavailable)
 	case errors.As(err, &cert), errors.As(err, &unknown), errors.As(err, &host):
 		return fmt.Errorf("%w: the server's TLS certificate is not trusted for this address (give the CA with ca_file)", ports.ErrBackendUnavailable)
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return fmt.Errorf("%w: the connection ended before the answer did", ports.ErrBackendUnavailable)
 	}
 	return fmt.Errorf("%w: the connection failed", ports.ErrBackendUnavailable)
 }

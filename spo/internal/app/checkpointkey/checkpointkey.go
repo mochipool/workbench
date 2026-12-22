@@ -179,7 +179,7 @@ func (e Env) authoriseStrict(ctx context.Context, old checkpoint.KeyRecord, k *O
 // the record and whether it replaced an existing one.
 func Enrol(ctx context.Context, e Env, in EnrolInput) (rec checkpoint.KeyRecord, replaced bool, err error) {
 	if e.Signer == nil {
-		return rec, false, errors.New("this build has no FIDO2 signing support (the libfido2 tools are not in the toolchain manifest): nothing was asked")
+		return rec, false, errors.New("this build has no FIDO2 signing support (the libfido2 tools are not in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
 	}
 	// (a) the same token: the session's device and the checkpoint device compared
 	// after the source resolved them (auto-pick, symbolic links), not as typed

@@ -36,12 +36,12 @@ No decision helps with these. Each needs somebody with the thing.
 | Ledger and Keystone signing and wallet proofs | The [device checklist](./hardware-device-checklist.md) | E23, WP2 |
 | A real FIDO2 authenticator (unlock, recovery, cold keys, checkpoint key, layout) | The check list in the [handoff](./handoff.md#real-device-checks-fido2-tpm-systemd) | E23, S7, S9, S19 |
 | A real bucket (backup sink, workspace at a location) | Issues #13 and #17 | S6, S22, S-ST1, S-ST5 |
-| Vault, OpenBao and AWS KMS as unlock factors | The list at the end of the handoff's backend section | E25 |
+| AWS KMS as an unlock factor (Vault and OpenBao are tested) | One command with your own credentials: [Tests against real services](./real-service-tests.md#aws-kms-unlock-factor-emulators-only) | E25 |
 | A live Demeter endpoint over Ogmios, and whether it offers a WebSocket | [ogmios-unconfirmed](./ogmios-unconfirmed.md) (issue #42) | N1, #55 |
 | A node socket of a real `cardano-node`, confirmation depth included | [Node socket checklist](./node-socket-checklist.md) | N6 |
 | Two and three real machines: peer link, mail, holder, co-owner registration | Rows 35 to 46 of the handoff | PM1, PM14 |
 | A Mac | Run the binary; it only cross-builds and vets | issue #53 |
-| The systemd unit, and `spo-node-keys` on a TPM host | [Run as a service](../how-to/run-as-a-service.md) | PM5, E23 |
+| The systemd unit, and `spo node-keys` on a TPM host | [Run as a service](../how-to/run-as-a-service.md) | PM5, E23 |
 
 ## Still open
 
