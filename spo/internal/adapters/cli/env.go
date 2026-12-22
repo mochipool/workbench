@@ -212,8 +212,8 @@ type Env struct {
 	// Attach stores files in the offline transfer file (offline only).
 	Attach ports.TransferAttacher
 	// Metadata downloads the published pool metadata (light and online
-	// only). Tickers is the opt-in ticker-protection lookup: it is built in
-	// no mode (hazard H6).
+	// only). Tickers is the ticker-protection list the operator chose (light and
+	// online, [tickers] url; nil otherwise).
 	Metadata ports.MetadataFetcher
 	Tickers  ports.TickerProtectionChecker
 

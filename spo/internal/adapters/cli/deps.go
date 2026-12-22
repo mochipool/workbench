@@ -170,6 +170,8 @@ type WorkspaceConfig struct {
 	Registry *RegistryConfig
 	// Catalyst is the optional [catalyst] section: the Catalyst service.
 	Catalyst *CatalystConfig
+	// Tickers is the optional [tickers] section: the ticker-protection service.
+	Tickers *TickersConfig
 	// Vault and KMS are the optional [vault] and [kms] sections: the backend of
 	// a Vault or KMS unlock factor and how this client authenticates to it (ADR
 	// 0011 decision 5). They never hold a credential.
@@ -229,6 +231,10 @@ type NodeConfig struct {
 	Address        string
 	TimeoutSeconds int
 }
+
+// TickersConfig is the [tickers] section: URL is the ticker-protection service
+// that is asked before a pool registration, or "off".
+type TickersConfig struct{ URL string }
 
 // RegistryConfig is the [registry] section: URL is the root of a CIP-26
 // token-registry server.
