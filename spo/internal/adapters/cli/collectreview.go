@@ -159,7 +159,7 @@ func (r fileReview) plain() bool {
 
 // alerts is the whole BEFORE YOU SIGN block of a witness file, the worst first.
 //
-// spec: SPO-Xparty-SEC-601, SPO-Xparty-SEC-603
+// spec: SPO-Xparty-SEC-601, SPO-Xparty-SEC-603, SPO-Xparty-SEC-864
 func (r fileReview) alerts() []alert {
 	var out []alert
 	add := func(short, format string, a ...any) { out = append(out, alert{fmt.Sprintf(format, a...), short}) }
@@ -241,11 +241,17 @@ func (r fileReview) whatScriptsDo(add func(short, format string, a ...any)) {
 			who = "a key of yours is a member"
 		}
 		name := r.ownName(h)
-		if name == "" && r.minted(h) && !r.stakes(h) {
-			continue // the policy of a mint: mintAlerts
-		}
 		at, _ := sharedwallet.AddressOf(s, r.network())
 		staked, _ := sharedwallet.StakedAddressOf(s, r.network())
+		if name == "" && r.minted(h) && !r.stakes(h) {
+			// the policy of a mint: mintAlerts. The ledger asks for a script once, so a
+			// signature for the mint also spends what is at the script's address: a mint
+			// must not hide that a wallet of the signer, not recorded here, is emptied.
+			if r.hasKey(s) {
+				add("a policy that is also an address", "the script of a policy OF YOURS is also the script of %s or %s: if the transaction spends money from there, your signature allows that too", at, staked)
+			}
+			continue
+		}
 		switch {
 		case name != "":
 			add("spends a shared wallet", "it carries the script of your SHARED WALLET %s, to spend from it or to act for it (%s; %s)", name, ruleText(s), who)

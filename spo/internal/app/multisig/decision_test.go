@@ -164,6 +164,69 @@ func TestAnsweredRequestIsAnsweredAgainFromTheStore(t *testing.T) {
 
 }
 
+// peerDeviceSigner is a signer with the options of a hardware wallet.
+type peerDeviceSigner struct {
+	native.VaultSigner
+	forPeer *[]bool
+}
+
+func (d peerDeviceSigner) Witness(ctx context.Context, k custody.KeyRef, b txbuild.TxBody) (txbuild.Witness, error) {
+	return d.WitnessWith(ctx, k, b, ports.HardwareTxOptions{})
+}
+
+func (d peerDeviceSigner) WitnessWith(ctx context.Context, k custody.KeyRef, b txbuild.TxBody, opt ports.HardwareTxOptions) (txbuild.Witness, error) {
+	*d.forPeer = append(*d.forPeer, opt.ForPeer)
+	return d.VaultSigner.Witness(ctx, k, b)
+}
+
+type peerDeviceDir struct{ s peerDeviceSigner }
+
+func (d peerDeviceDir) SignerFor(custody.KeyRef) (ports.Signer, error) { return d.s, nil }
+
+// Connected implements ports.SignerDirectory.
+func (d peerDeviceDir) Connected(k custody.KeyRef) ([]ports.ConnectedSigner, error) {
+	return ports.ConnectedVia(d, k)
+}
+
+// A device is told when a peer asked over a session, so that it signs with no key that a
+// peer cannot ask for. A request that was carried as a file is not such a request.
+//
+// spec: SPO-Xparty-SEC-863
+func TestADeviceIsToldThatAPeerAsked(t *testing.T) {
+	for _, network := range []bool{true, false} {
+		s := newScene(t, sceneOpt{})
+		var asked []bool
+		signer := s.B.Signer()
+		signer.Signers = peerDeviceDir{peerDeviceSigner{native.VaultSigner{Vault: s.B.Store.Anchor()}, &asked}}
+		s.request()
+		in := ports.FileReceived(s.cb.Take()[0])
+		if network {
+			in = ports.NetworkReceived(in.Envelope)
+		}
+		if h, err := signer.Handle(ctx, in); err != nil || h.Refused {
+			t.Fatalf("network %v: %+v, %v", network, h, err)
+		}
+		pend, err := signer.Pending(ctx)
+		if err != nil || len(pend) != 1 {
+			t.Fatal(pend, err)
+		}
+		rv, err := signer.ReviewRequest(ctx, pend[0].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := rv.Approval()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := signer.Approve(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		if len(asked) != 1 || asked[0] != network {
+			t.Errorf("network %v: the device was told %v", network, asked)
+		}
+	}
+}
+
 // ---- SPO-Xparty-INV-011 -----------------------------------------------------------------
 
 // Nothing in the review comes from the purpose text: it appears only in the

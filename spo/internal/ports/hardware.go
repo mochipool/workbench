@@ -47,6 +47,10 @@ type HardwareTxOptions struct {
 	// `--change-output-key-file`, so the device recognises the change output
 	// (SPO-Ptx-INV-009, SPO-01sendLovelaces-EXT-002).
 	ChangeKeys []custody.KeyRef
+	// ForPeer says that a peer asked over a session. The device then signs with no
+	// key that a peer cannot ask for: a pool's cold key or a DRep key that the body
+	// names is not put into the call (SPO-Xparty-SEC-863).
+	ForPeer bool
 }
 
 // HardwareWitnesser is a TxWitnesser that takes the options of a device.

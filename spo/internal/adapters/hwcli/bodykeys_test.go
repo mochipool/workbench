@@ -172,6 +172,37 @@ func TestADeviceIsShownEveryKeyTheTransactionNames(t *testing.T) {
 	}
 }
 
+// A peer asks over a session for the stake key, with a body that retires the pool or ends
+// the DRep whose key is on the same device. The device must not be made to sign with that
+// key: the call holds the stake key alone, and what the tool makes of it is its answer.
+// A companion that a peer may ask for is still shown.
+//
+// spec: SPO-Xparty-SEC-863
+func TestAPeersRequestPutsNoAuthorityKeyIntoTheCall(t *testing.T) {
+	drep := stake.KeyHash(pathHash(pathDRep))
+	for name, c := range map[string]struct {
+		body  txbuild.TxBody
+		role  custody.Role
+		files int
+	}{
+		"retirement, stake key":            {retirementBody(t), custody.RoleStake, 1},
+		"end of a DRep, stake key":         {certificateBody(t, stake.Spec{Kind: stake.CertDRepRetirement, Stake: drep, Deposit: 500_000_000}), custody.RoleStake, 1},
+		"DRep vote, stake key":             {voteBody(t), custody.RoleStake, 1},
+		"withdrawal, a companion of stake": {withdrawalBody(t), custody.RolePayment, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, s := deviceWith(t, "Ledger", "8.0.8")
+			_, err := s.WitnessWith(context.Background(), hwKey(c.role, "d"), c.body, ports.HardwareTxOptions{ForPeer: true})
+			if (err == nil) != (c.files == 2) {
+				t.Errorf("the answer: %v", err)
+			}
+			if n := len(flagValues(r.lastCall("transaction", "witness"), "--hw-signing-file")); n != c.files {
+				t.Errorf("%d signing files, want %d", n, c.files)
+			}
+		})
+	}
+}
+
 // A certificate of a key this device does not hold needs unrestricted mode: no file is
 // made up for it, and the refusal says what to do.
 //

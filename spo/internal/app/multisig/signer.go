@@ -1579,7 +1579,14 @@ func (s Signer) sign(ctx context.Context, local ports.LocalIdentity, coord party
 	} else {
 		tx = append(tx, 0xf6)
 	}
-	w, err := wt.Witness(ctx, key, txbuild.TxBody{CBOR: tx, ID: chain.TxID(hash)})
+	body := txbuild.TxBody{CBOR: tx, ID: chain.TxID(hash)}
+	var w txbuild.Witness
+	if hw, ok := wt.(ports.HardwareWitnesser); ok && q.overNetwork() {
+		// spec: SPO-Xparty-SEC-863
+		w, err = hw.WitnessWith(ctx, key, body, ports.HardwareTxOptions{ForPeer: true})
+	} else {
+		w, err = wt.Witness(ctx, key, body)
+	}
 	if err != nil {
 		return nil, zero, err
 	}
