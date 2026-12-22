@@ -14,7 +14,6 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/toolchain"
 	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
-	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
@@ -300,7 +299,7 @@ func TestEncryptedKeysThroughGPG(t *testing.T) {
 	if out, err = withPass(t, dir3, testPass, "workspace", "import", target, "--owner", iWallet, "--keep-encrypted"); err == nil || !strings.Contains(err.Error(), "--defer-encrypted") {
 		t.Fatalf("--keep-encrypted: %v\n%s", err, out)
 	}
-	st, err := openCold(filepath.Join(dir3, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir3, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,13 +319,13 @@ func TestEncryptedKeysThroughGPG(t *testing.T) {
 // older release did: the one way left to make one, since no import creates it.
 func plantKept(t *testing.T, dir, stem string, enc []byte) {
 	t.Helper()
-	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 	err = labels.Named(st).Update(context.Background(), func(w ports.NamedWriter) error {
-		return w.PutSecret(ports.NamedRef{Name: stem, Kind: ports.UpstreamEncryptedSKey}, secret.Take(append([]byte(nil), enc...)))
+		return w.PutSecret(ports.NamedRef{Name: stem, Kind: ports.UpstreamEncryptedSKey}, testSecret(t, append([]byte(nil), enc...)))
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -24,6 +24,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 	_ "github.com/mochipool/workbench/spo/test/cheapkdf" // keeps the package's run time down
+	"github.com/mochipool/workbench/spo/test/leakguard"
 	"github.com/mochipool/workbench/spo/test/netguard"
 )
 
@@ -206,6 +207,16 @@ func relayProxy(u *url.URL) (*url.URL, error) {
 // parameter, check or code path of the program under test changes.
 const testMemoryLimit = 512 << 20
 
+// testSecret is a secret a test makes for itself: it is destroyed when the test
+// ends, so that TestMain's count of locked buffers (test/leakguard) is zero
+// unless the code under test kept one.
+func testSecret(t testing.TB, b []byte) *secret.Buffer {
+	t.Helper()
+	s := secret.Take(b)
+	t.Cleanup(s.Destroy)
+	return s
+}
+
 func TestMain(m *testing.M) {
 	if os.Getenv("GOMEMLIMIT") == "" {
 		debug.SetMemoryLimit(testMemoryLimit)
@@ -214,7 +225,7 @@ func TestMain(m *testing.M) {
 	if err := tshttpproxy.SetProxyFunc(relayProxy); err != nil {
 		panic(err)
 	}
-	code := netguard.Run(m)
+	code := leakguard.Run(func() int { return netguard.Run(m) })
 	if tmplDir != "" {
 		os.RemoveAll(tmplDir)
 	}
@@ -411,13 +422,13 @@ func TestKesGenerateAndOpcertIssueOnASealedWorkspace(t *testing.T) {
 	coldHex := hex.EncodeToString(seed)
 	pf, _ := fdIn(t, "")
 	pf.Close()
-	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	err = labels.Named(st).Update(context.Background(), func(w ports.NamedWriter) error {
 		if err := w.PutSecret(ports.NamedRef{Name: poolName, Kind: ports.NodeSKey},
-			secret.Take([]byte(`{"type":"StakePoolSigningKey_ed25519","description":"","cborHex":"5820`+coldHex+`"}`))); err != nil {
+			testSecret(t, []byte(`{"type":"StakePoolSigningKey_ed25519","description":"","cborHex":"5820`+coldHex+`"}`))); err != nil {
 			return err
 		}
 		return w.Put(ports.NamedRef{Name: poolName, Kind: ports.NodeVKey},
@@ -451,7 +462,7 @@ func TestKesGenerateAndOpcertIssueOnASealedWorkspace(t *testing.T) {
 	step("store", "verify")
 
 	// The KES signing key, read back through the vault, as hex to look for.
-	st, err = openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err = openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}

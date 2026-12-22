@@ -31,7 +31,7 @@ import (
 // storeFile reads one artefact of the sealed workspace through the store.
 func storeFile(t *testing.T, dir string, ref ports.NamedRef) ([]byte, bool) {
 	t.Helper()
-	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func storeFile(t *testing.T, dir string, ref ports.NamedRef) ([]byte, bool) {
 // storeHas says whether the workspace holds an artefact, secret or not.
 func storeHas(t *testing.T, dir string, ref ports.NamedRef) bool {
 	t.Helper()
-	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}

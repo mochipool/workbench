@@ -10,7 +10,6 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/tui"
-	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/uihint"
 )
 
@@ -41,14 +40,14 @@ func TestTUINamesFromTheSealedWorkspace(t *testing.T) {
 	if _, err := lister(context.Background(), nil); err != tui.ErrLocked {
 		t.Fatalf("without a passphrase: err = %v, want ErrLocked", err)
 	}
-	names, err := lister(context.Background(), secret.Take([]byte(testPass)))
+	names, err := lister(context.Background(), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := names[uihint.ClassWallet]; len(got) != 1 || got[0] != walletName {
 		t.Errorf("wallets = %v", got)
 	}
-	if _, err := lister(context.Background(), secret.Take([]byte("not the passphrase at all"))); err == nil {
+	if _, err := lister(context.Background(), testSecret(t, []byte("not the passphrase at all"))); err == nil {
 		t.Error("a wrong passphrase listed names")
 	}
 

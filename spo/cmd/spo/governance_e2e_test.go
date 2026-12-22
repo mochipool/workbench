@@ -21,7 +21,6 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	dgov "github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
@@ -75,7 +74,7 @@ func govSnapshot(t *testing.T, path, payAddr, stakeAddr, drepID string, deposit 
 // they read the chain).
 func putPublic(t *testing.T, dir string, ref ports.NamedRef, data []byte) {
 	t.Helper()
-	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +421,7 @@ func (k *govKoios) RoundTrip(req *http.Request) (*http.Response, error) {
 // getPublic reads one public artefact of the sealed workspace.
 func getPublic(t *testing.T, dir string, ref ports.NamedRef) []byte {
 	t.Helper()
-	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}

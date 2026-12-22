@@ -9,7 +9,6 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/storeaudit"
-	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
@@ -22,7 +21,7 @@ func singleSourceEvents(t *testing.T, dir string) []storeaudit.Event {
 	var evs []storeaudit.Event
 	var err error
 	if _, serr := os.Stat(filepath.Join(dir, cli.WorkspaceFile)); serr == nil {
-		st, oerr := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+		st, oerr := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 		if oerr != nil {
 			t.Fatal(oerr)
 		}
