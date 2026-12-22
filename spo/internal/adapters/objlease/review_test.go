@@ -214,13 +214,13 @@ func TestAMarginUnderAThirdIsRefused(t *testing.T) {
 	for _, m := range []time.Duration{0, 9999 * time.Millisecond} {
 		tm := DefaultTimes()
 		tm.Margin = m
-		if _, err := New(Config{Store: c, NodeKey: nodeKey, Clock: e.clock, Wall: e.clock.Now, Times: tm}); !errors.Is(err, ErrInvalidConfig) {
+		if _, err := New(Config{Store: c, Key: leaseKey, Workspace: wsID, Clock: e.clock, Wall: e.clock.Now, Times: tm}); !errors.Is(err, ErrInvalidConfig) {
 			t.Errorf("margin %v: %v", m, err)
 		}
 	}
 	tm := DefaultTimes()
 	tm.Margin = 10 * time.Second
-	if _, err := New(Config{Store: c, NodeKey: nodeKey, Clock: e.clock, Wall: e.clock.Now, Times: tm}); err != nil {
+	if _, err := New(Config{Store: c, Key: leaseKey, Workspace: wsID, Clock: e.clock, Wall: e.clock.Now, Times: tm}); err != nil {
 		t.Fatalf("a margin of exactly a third: %v", err)
 	}
 	for _, m := range []string{"0", "9999"} {
@@ -251,7 +251,7 @@ func TestARecordedDurationIsCapped(t *testing.T) {
 func TestAClockWithoutAMonotonicReadingNeedsAWall(t *testing.T) {
 	e := newEnv(t, false)
 	c, _ := e.client("")
-	if _, err := New(Config{Store: c, NodeKey: nodeKey, Clock: e.clock}); !errors.Is(err, ErrInvalidConfig) {
+	if _, err := New(Config{Store: c, Key: leaseKey, Workspace: wsID, Clock: e.clock}); !errors.Is(err, ErrInvalidConfig) {
 		t.Fatalf("a manual clock without a wall clock: %v", err)
 	}
 }
@@ -349,7 +349,7 @@ func TestTheDefaultWallClock(t *testing.T) {
 		t.Fatal("the wrapper has no monotonic reading")
 	}
 	c, aid := e.client("")
-	a, err := New(Config{Store: c, NodeKey: nodeKey, Clock: mc, Times: testTimes(), Tick: time.Millisecond})
+	a, err := New(Config{Store: c, Key: leaseKey, Workspace: wsID, Clock: mc, Times: testTimes(), Tick: time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,10 +380,10 @@ func TestInit(t *testing.T) {
 	t.Run("an empty store", func(t *testing.T) {
 		e := newEnv(t, false)
 		c, id := e.client("")
-		if err := Init(ctxT(t, 5*time.Second), c, nodeKey); err != nil {
+		if err := Init(ctxT(t, 5*time.Second), c, leaseKey, wsID); err != nil {
 			t.Fatal(err)
 		}
-		if got := e.stored(); got != InitRecord(nodeKey) || got.State != StateReleased || got.Holder != InitHolder {
+		if got := e.stored(); got != InitRecord(wsID) || got.State != StateReleased || got.Holder != InitHolder {
 			t.Fatalf("stored %+v", got)
 		}
 		reqs := e.requests(id)
@@ -391,7 +391,7 @@ func TestInit(t *testing.T) {
 			t.Fatalf("Init sent %+v, want one create", reqs)
 		}
 		// a second Init: refused by the store (412), the record read and left
-		if err := Init(context.Background(), c, nodeKey); err != nil {
+		if err := Init(context.Background(), c, leaseKey, wsID); err != nil {
 			t.Fatalf("a second Init: %v", err)
 		}
 		if v := e.srv.Versions(workBucket, leaseKey); len(v) != 1 {
@@ -403,7 +403,7 @@ func TestInit(t *testing.T) {
 		if got := e.stored(); got.Generation != 2 || got.Counter != 2 || got.Holder != l.holder {
 			t.Fatalf("the first take stored %+v", got)
 		}
-		if err := Init(ctxT(t, 5*time.Second), c, nodeKey); err != nil {
+		if err := Init(ctxT(t, 5*time.Second), c, leaseKey, wsID); err != nil {
 			t.Fatalf("Init over a held record: %v", err)
 		}
 		if e.stored().Holder != l.holder {
@@ -414,26 +414,26 @@ func TestInit(t *testing.T) {
 		e := newEnv(t, true)
 		e.srv.Inject(s3stand.Fault{Kind: s3stand.FaultLoseResponse, Op: s3stand.OpPut, Key: leaseKey, Count: 1})
 		c, _ := e.client("")
-		if err := Init(ctxT(t, 5*time.Second), c, nodeKey); err != nil {
+		if err := Init(ctxT(t, 5*time.Second), c, leaseKey, wsID); err != nil {
 			t.Fatal(err)
 		}
-		if got := e.stored(); got != InitRecord(nodeKey) {
+		if got := e.stored(); got != InitRecord(wsID) {
 			t.Fatalf("stored %+v", got)
 		}
 	})
-	other := "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	other := "fedcba9876543210fedcba9876543210"
 	for name, tc := range map[string]struct {
 		body []byte
 		want error
 	}{
-		"garbage":          {[]byte("hello\n"), ErrUnreadable},
-		"another node key": {func() []byte { b, _ := Encode(InitRecord(other)); return b }(), ErrForeignLease},
+		"garbage":           {[]byte("hello\n"), ErrUnreadable},
+		"another workspace": {func() []byte { b, _ := Encode(InitRecord(other)); return b }(), ErrForeignLease},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, false)
 			e.srv.AdminPutVersion(workBucket, leaseKey, tc.body)
 			c, _ := e.client("")
-			if err := Init(ctxT(t, 5*time.Second), c, nodeKey); !errors.Is(err, tc.want) {
+			if err := Init(ctxT(t, 5*time.Second), c, leaseKey, wsID); !errors.Is(err, tc.want) {
 				t.Fatalf("Init: %v, want %v", err, tc.want)
 			}
 			if b, _ := e.srv.Current(workBucket, leaseKey); string(b) != string(tc.body) {
@@ -441,7 +441,7 @@ func TestInit(t *testing.T) {
 			}
 		})
 	}
-	if err := Init(context.Background(), nil, nodeKey); !errors.Is(err, ErrInvalidConfig) {
+	if err := Init(context.Background(), nil, leaseKey, wsID); !errors.Is(err, ErrInvalidConfig) {
 		t.Fatalf("Init without a store: %v", err)
 	}
 }
@@ -714,7 +714,7 @@ func TestARenewalOfUnknownOutcomeIsResentWithTheSameBytes(t *testing.T) {
 	})
 	t.Run("late apply after another holder took over", func(t *testing.T) {
 		e, a, dp, id := setup(t)
-		other, err := Encode(Record{Node: nodeKey, Holder: strings.Repeat("e", 32), Generation: 9, Counter: 9, Duration: 30 * time.Second, Margin: 10 * time.Second, State: StateHeld})
+		other, err := Encode(Record{Workspace: wsID, Device: NoDevice, Holder: strings.Repeat("e", 32), Generation: 9, Counter: 9, Duration: 30 * time.Second, Margin: 10 * time.Second, State: StateHeld})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -733,4 +733,35 @@ func TestARenewalOfUnknownOutcomeIsResentWithTheSameBytes(t *testing.T) {
 			t.Fatal("the lost holder sent requests")
 		}
 	})
+}
+
+// Peek names the holder and its device without writing, an absent object is
+// said to be absent, and Holder is what the record in the store names.
+//
+// spec: SPO-Xobjstore-IF-107
+func TestPeekNamesTheHolder(t *testing.T) {
+	e := newInitEnv(t, false)
+	a, _ := e.lease(func(c *Config) { c.Device = "office-laptop" })
+	if id, gen := a.Holder(); id == "" || gen != 0 {
+		t.Fatalf("before the take: %q %d", id, gen)
+	}
+	acquire(t, a)
+	c, pid := e.client("")
+	r, found, err := Peek(ctxT(t, 5*time.Second), c, leaseKey, wsID)
+	id, gen := a.Holder()
+	if err != nil || !found || r.Device != "office-laptop" || r.State != StateHeld || r.Holder != id || r.Generation != gen || gen == 0 {
+		t.Fatalf("%+v %v %v; the holder is %s generation %d", r, found, err, id, gen)
+	}
+	if _, _, err := Peek(ctxT(t, 5*time.Second), c, leaseKey, strings.Repeat("e", 32)); !errors.Is(err, ErrForeignLease) {
+		t.Fatalf("another workspace: %v", err)
+	}
+	e.srv.AdminDeleteMarker(workBucket, leaseKey)
+	if _, found, err := Peek(ctxT(t, 5*time.Second), c, leaseKey, wsID); err != nil || found {
+		t.Fatalf("absent: %v %v", found, err)
+	}
+	for _, q := range e.requests(pid) {
+		if q.Op != s3stand.OpGet {
+			t.Fatalf("Peek sent %+v", q)
+		}
+	}
 }

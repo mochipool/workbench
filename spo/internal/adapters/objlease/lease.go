@@ -1,11 +1,12 @@
 // Package objlease is the single-writer lease in an object store (ADR 0015 decision
-// 5, work package 6): leaseport.Lease over the narrow S3 client, on one object,
-// relays/<node key>/lease, in the working bucket (decision 3).
+// 5, work package 6; ADR 0016 decision 6): leaseport.Lease over the narrow S3
+// client, on one object, <prefix>/lease, beside the sealed workspace it is for.
 //
 // # The object
 //
-// The lease object is a small strict record (record.go): the node key, a
-// random holder id made for each Lease value (one per process), a generation
+// The lease object is a small strict record (record.go): the workspace id,
+// a random holder id made for each Lease value (one per process), the label its
+// operator chose for the computer, a generation
 // raised at each take, a counter raised at every write, the holder's duration
 // and margin, and a state, held or released. Every write raises the counter,
 // so every write changes the bytes and so the ETag; nothing here relies on the
@@ -84,7 +85,7 @@
 // showing its bytes; one settled after the term it began gives no authority,
 // and its record is waited out like any held record.
 //   - An object that is not a record this package reads, or that names another
-//     node key, refuses the start: it is never taken over blindly.
+//     workspace, refuses the start: it is never taken over blindly.
 //
 // # What the safety argument rests on
 //
@@ -105,7 +106,7 @@
 //     (at the defaults, 40 s against 20 s);
 //  4. no principal deletes or overwrites the lease object other than through
 //     these rules (the bucket policy grants the identity's role alone and
-//     denies s3:DeleteObject on relays/*/lease to every principal). An object
+//     denies s3:DeleteObject on the lease object to every principal). An object
 //     that is removed anyway is lapsed: the waiter waits the full take-after
 //     time and the drain, and a holder that renews finds out at its next
 //     renewal (a 404). A removal, a create and a second removal while one
@@ -213,18 +214,23 @@ const MaxResends = 2
 var (
 	// ErrInvalidConfig is a configuration New refuses.
 	ErrInvalidConfig = errors.New("invalid lease configuration")
-	// ErrForeignLease is a lease object that names another identity's node key:
-	// the store or the prefix is not this identity's, and the start is refused.
-	ErrForeignLease = errors.New("the lease object names another identity's node key")
+	// ErrForeignLease is a lease object that names another workspace: the
+	// store or the prefix is not this workspace's, and the start is refused.
+	ErrForeignLease = errors.New("the lease object names another workspace")
 )
 
-// Config is a lease of one identity.
+// Config is a lease of one workspace.
 type Config struct {
-	// Store is the client of the working bucket.
+	// Store is the client of the bucket the workspace is in.
 	Store Store
-	// NodeKey is the node public key of the identity, 64 lower-case hex; the object is
-	// Key(NodeKey).
-	NodeKey string
+	// Key is the lease object's name (Key(prefix)).
+	Key string
+	// Workspace is the workspace id, 32 lower-case hex. A record that names
+	// another one refuses the start.
+	Workspace string
+	// Device is the label shown to whoever finds the lease held; NoDevice when
+	// empty. It is chosen by the operator, never taken from the computer.
+	Device string
 	// Clock is the lease clock: time.Now's monotonic reading in production
 	// (systemclock), a manual clock in tests.
 	Clock leaseport.Clock
@@ -243,15 +249,21 @@ type Config struct {
 	Logf func(format string, args ...any)
 }
 
-// Key is the lease object's key for a node key.
-func Key(nodeKey string) string { return "relays/" + nodeKey + "/lease" }
+// Key is the lease object's name under a prefix ("" is the bucket's root).
+func Key(prefix string) string {
+	if prefix == "" {
+		return "lease"
+	}
+	return prefix + "/lease"
+}
 
 // Lease is leaseport.Lease in the object store. It is safe for concurrent use;
 // its store writes are made one at a time.
 type Lease struct {
 	store  Store
 	key    string
-	node   string
+	ws     string
+	device string
 	holder string
 	clock  leaseport.Clock
 	wall   func() time.Time
@@ -314,8 +326,15 @@ func New(cfg Config) (*Lease, error) {
 	if cfg.Store == nil || cfg.Clock == nil {
 		return nil, fmt.Errorf("%w: a store and a clock are needed", ErrInvalidConfig)
 	}
-	if !lowerHex(cfg.NodeKey, 64) {
-		return nil, fmt.Errorf("%w: the node key must be 64 lower-case hex", ErrInvalidConfig)
+	if cfg.Key == "" || !lowerHex(cfg.Workspace, 32) {
+		return nil, fmt.Errorf("%w: an object name and a workspace id of 32 lower-case hex are needed", ErrInvalidConfig)
+	}
+	device := cfg.Device
+	if device == "" {
+		device = NoDevice
+	}
+	if !ValidDevice(device) {
+		return nil, fmt.Errorf("%w: the device label must be 1 to %d of A-Z, a-z, 0-9, '.', '_' and '-'", ErrInvalidConfig, MaxDevice)
 	}
 	t := cfg.Times
 	if t == (Times{}) {
@@ -347,7 +366,7 @@ func New(cfg Config) (*Lease, error) {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	return &Lease{store: cfg.Store, key: Key(cfg.NodeKey), node: cfg.NodeKey, holder: hex.EncodeToString(id[:]),
+	return &Lease{store: cfg.Store, key: cfg.Key, ws: cfg.Workspace, device: device, holder: hex.EncodeToString(id[:]),
 		clock: cfg.Clock, wall: wall, times: t, tick: tick, logf: logf, lost: make(chan struct{})}, nil
 }
 
@@ -510,7 +529,7 @@ func (l *Lease) Acquire(ctx context.Context) error {
 				if pt != nil {
 					l.lose()
 				}
-				return fmt.Errorf("the lease was not taken, and is not taken over blindly: %w; check that no process of this identity runs, then overwrite %s with a released record; never remove it", err, l.key)
+				return fmt.Errorf("the lease was not taken, and is not taken over blindly: %w; check that no other spo uses this workspace, then overwrite %s with a released record; never remove it", err, l.key)
 			case err != nil:
 				last = err
 				continue
@@ -559,8 +578,8 @@ func (l *Lease) read(ctx context.Context) (observation, error) {
 	if err != nil {
 		return observation{}, err
 	}
-	if rec.Node != l.node {
-		return observation{}, fmt.Errorf("%w: %s, not %s", ErrForeignLease, rec.Node, l.node)
+	if rec.Workspace != l.ws {
+		return observation{}, fmt.Errorf("%w: %s, not %s", ErrForeignLease, rec.Workspace, l.ws)
 	}
 	return observation{rec: rec, etag: o.Info.ETag, body: o.Body}, nil
 }
@@ -576,7 +595,7 @@ func (l *Lease) take(ctx context.Context, prev observation, lapsed bool, p *pend
 		if prev.rec.Generation == math.MaxUint64 || prev.rec.Counter == math.MaxUint64 {
 			return false, nil, nil, fmt.Errorf("the lease was not taken: %w: its generation or counter is at the maximum", ErrUnreadable)
 		}
-		next := Record{Node: l.node, Holder: l.holder, Generation: prev.rec.Generation + 1, Counter: prev.rec.Counter + 1,
+		next := Record{Workspace: l.ws, Holder: l.holder, Device: l.device, Generation: prev.rec.Generation + 1, Counter: prev.rec.Counter + 1,
 			Duration: l.times.Duration, Margin: l.times.Margin, State: StateHeld}
 		body, err := Encode(next)
 		if err != nil {
@@ -969,9 +988,9 @@ const InitHolder = "00000000000000000000000000000000"
 
 // InitRecord is the record Init writes for a node key: released, generation
 // and counter 1, the default duration and margin.
-func InitRecord(nodeKey string) Record {
+func InitRecord(workspace string) Record {
 	d := DefaultTimes()
-	return Record{Node: nodeKey, Holder: InitHolder, Generation: 1, Counter: 1, Duration: d.Duration, Margin: d.Margin, State: StateReleased}
+	return Record{Workspace: workspace, Holder: InitHolder, Device: NoDevice, Generation: 1, Counter: 1, Duration: d.Duration, Margin: d.Margin, State: StateReleased}
 }
 
 // Init writes the first lease record of an identity, released, create-only
@@ -979,12 +998,12 @@ func InitRecord(nodeKey string) Record {
 // the first start takes the lease at once while an absent object is lapsed for
 // every later one. An object that is already there and is a record of this
 // node key is left as it is (nil); one that is not a record this package
-// reads is ErrUnreadable, one of another node key ErrForeignLease. A ctx
+// reads is ErrUnreadable, one of another workspace ErrForeignLease. A ctx
 // without a deadline gets the default request timeout.
 //
 // spec: SPO-Xobjstore-IF-106
-func Init(ctx context.Context, store Store, nodeKey string) error {
-	if store == nil || !lowerHex(nodeKey, 64) {
+func Init(ctx context.Context, store Store, key, workspace string) error {
+	if store == nil || key == "" || !lowerHex(workspace, 32) {
 		return fmt.Errorf("%w: a store and a node key of 64 lower-case hex are needed", ErrInvalidConfig)
 	}
 	if _, ok := ctx.Deadline(); !ok {
@@ -992,11 +1011,10 @@ func Init(ctx context.Context, store Store, nodeKey string) error {
 		ctx, cancel = context.WithTimeout(ctx, DefaultTimes().RequestTimeout)
 		defer cancel()
 	}
-	body, err := Encode(InitRecord(nodeKey))
+	body, err := Encode(InitRecord(workspace))
 	if err != nil {
 		return err
 	}
-	key := Key(nodeKey)
 	_, err = store.Put(ctx, s3client.PutInput{Key: key, Body: body, IfNoneMatch: true})
 	switch {
 	case err == nil:
@@ -1020,10 +1038,30 @@ func Init(ctx context.Context, store Store, nodeKey string) error {
 	if derr != nil {
 		return derr
 	}
-	if rec.Node != nodeKey {
-		return fmt.Errorf("%w: %s, not %s", ErrForeignLease, rec.Node, nodeKey)
+	if rec.Workspace != workspace {
+		return fmt.Errorf("%w: %s, not %s", ErrForeignLease, rec.Workspace, workspace)
 	}
 	return nil
+}
+
+// Holder is this process's holder id and the generation of its last confirmed
+// write (0 before the take): what a state write of this holder is bound to.
+func (l *Lease) Holder() (id string, generation uint64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.holder, l.rec.Generation
+}
+
+// Peek reads the lease record without taking part in it: who holds it, for a
+// message or a read-only open. found is false when the object is absent. It
+// decides nothing: a held record may be a crashed holder's.
+func Peek(ctx context.Context, store Store, key, workspace string) (rec Record, found bool, err error) {
+	l := &Lease{store: store, key: key, ws: workspace, times: DefaultTimes()}
+	o, err := l.read(ctx)
+	if err != nil {
+		return Record{}, false, err
+	}
+	return o.rec, !o.absent, nil
 }
 
 // sleep waits d in real time, or until ctx ends.

@@ -10,13 +10,13 @@ import (
 )
 
 func sampleRecord() Record {
-	return Record{Node: nodeKey, Holder: "00112233445566778899aabbccddeeff", Generation: 3, Counter: 7,
+	return Record{Workspace: wsID, Device: NoDevice, Holder: "00112233445566778899aabbccddeeff", Generation: 3, Counter: 7,
 		Duration: 30 * time.Second, Margin: 10 * time.Second, State: StateHeld}
 }
 
-const sampleText = "spo-lease 1\nnode " + nodeKey + "\nholder 00112233445566778899aabbccddeeff\ngeneration 3\ncounter 7\nduration-ms 30000\nmargin-ms 10000\nstate held\n"
+const sampleText = "spo-lease 1\nworkspace " + wsID + "\nholder 00112233445566778899aabbccddeeff\ndevice -\ngeneration 3\ncounter 7\nduration-ms 30000\nmargin-ms 10000\nstate held\n"
 
-// The encoding is the fixed eight lines, and decoding gives the record back.
+// The encoding is the fixed nine lines, and decoding gives the record back.
 // The largest record fits the bound.
 //
 // spec: SPO-Xobjstore-IF-101
@@ -29,7 +29,7 @@ func TestTheRecordEncoding(t *testing.T) {
 	if err != nil || r != sampleRecord() {
 		t.Fatalf("Decode: %+v %v", r, err)
 	}
-	big := Record{Node: nodeKey, Holder: strings.Repeat("f", 32), Generation: ^uint64(0), Counter: ^uint64(0),
+	big := Record{Workspace: wsID, Device: strings.Repeat("Z", MaxDevice), Holder: strings.Repeat("f", 32), Generation: ^uint64(0), Counter: ^uint64(0),
 		Duration: MaxDuration, Margin: MaxDuration - time.Millisecond, State: StateReleased}
 	b, err = Encode(big)
 	if err != nil || len(b) > MaxRecordBytes {
@@ -58,8 +58,10 @@ func TestTheRecordDecodingIsStrict(t *testing.T) {
 		"a tab":                    rep("counter 7", "counter\t7"),
 		"lines swapped":            rep("generation 3\ncounter 7", "counter 7\ngeneration 3"),
 		"a renamed field":          rep("holder ", "owner "),
-		"an upper-case node":       rep("node 0123456789abcdef", "node 0123456789ABCDEF"),
+		"an upper-case workspace":  rep("workspace 0123456789abcdef", "workspace 0123456789ABCDEF"),
 		"a short holder":           rep("holder 00112233445566778899aabbccddeeff", "holder 00112233445566778899aabbccddee"),
+		"an empty device":          rep("device -", "device "),
+		"a device with a space":    rep("device -", "device a b"),
 		"a zero generation":        rep("generation 3", "generation 0"),
 		"a zero counter":           rep("counter 7", "counter 0"),
 		"a leading zero":           rep("counter 7", "counter 07"),
@@ -83,7 +85,8 @@ func TestTheRecordDecodingIsStrict(t *testing.T) {
 		}
 	}
 	for name, mod := range map[string]func(*Record){
-		"no node":        func(r *Record) { r.Node = "" },
+		"no workspace":   func(r *Record) { r.Workspace = "" },
+		"no device":      func(r *Record) { r.Device = "" },
 		"a bad holder":   func(r *Record) { r.Holder = "xyz" },
 		"generation 0":   func(r *Record) { r.Generation = 0 },
 		"counter 0":      func(r *Record) { r.Counter = 0 },
