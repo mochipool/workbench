@@ -111,6 +111,8 @@ func TestConfinedImports(t *testing.T) {
 		// The terminal UI library, its text-width helper (x/ansi) included
 		// (ADR 0009).
 		"github.com/charmbracelet": module + "/internal/adapters/tui",
+		// Its second version has moved to this path.
+		"charm.land": module + "/internal/adapters/tui",
 	}
 	for _, p := range load(t) {
 		for _, imp := range p.Imports {

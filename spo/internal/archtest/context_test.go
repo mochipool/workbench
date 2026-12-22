@@ -1,0 +1,277 @@
+package archtest
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+// ctx is a bounded context of ADR 0016, or one of the four words for a package
+// that belongs to none. docs/development/architecture-audit.md explains each
+// choice; a package belongs to exactly one.
+type ctx string
+
+const (
+	custody    ctx = "custody"
+	poolOps    ctx = "pool operations"
+	chainAcc   ctx = "chain access"
+	collab     ctx = "collaboration"
+	mailCtx    ctx = "mail"
+	peerLink   ctx = "peer link"
+	wsState    ctx = "workspace state"  // ADR 0016 decision 6, which its table does not name
+	wsImport   ctx = "workspace import" // spec/domain/context-map.md
+	kernel     ctx = "shared kernel"
+	portsBook  ctx = "shared ports" // internal/ports itself: one package for every context
+	platformCx ctx = "platform"
+	driving    ctx = "driving" // the CLI, the TUI and the commands: they serve every context
+	sharedAdp  ctx = "shared adapter"
+)
+
+// contextOf maps every package of the module. A new package must be added here:
+// that is the moment to decide which context it is of.
+var contextOf = map[string]ctx{
+	"cmd/spo": driving, "cmd/spo-node-keys": poolOps,
+	"internal/adapters/cli": driving, "internal/adapters/tui": driving,
+	"internal/archtest": platformCx,
+
+	// domain
+	"internal/domain/chain": kernel, "internal/domain/identity": kernel, "internal/domain/cose": kernel,
+	"internal/domain/nativescript": kernel, "internal/domain/keyfile": kernel, "internal/domain/sshsig": kernel,
+	"internal/domain/custody": custody, "internal/domain/unlock": custody,
+	"internal/domain/assets": poolOps, "internal/domain/catalyst": poolOps, "internal/domain/governance": poolOps,
+	"internal/domain/poll": poolOps, "internal/domain/pool": poolOps, "internal/domain/stake": poolOps,
+	"internal/domain/tokenmeta": poolOps, "internal/domain/transfer": poolOps, "internal/domain/txbuild": poolOps,
+	"internal/domain/txparam": poolOps,
+	"internal/domain/handle":  chainAcc,
+	"internal/domain/party":   collab, "internal/domain/peerproof": collab, "internal/domain/proofkey": collab,
+	"internal/domain/walletproof": collab, "internal/domain/walletproof/walletprooftest": collab,
+	"internal/domain/mail": mailCtx, "internal/domain/peerlink": peerLink,
+	"internal/domain/wsstate": wsState, "internal/domain/layout": wsState, "internal/domain/checkpoint": wsState,
+
+	// use cases
+	"internal/app/hwkeys": custody, "internal/app/keyring": custody,
+	"internal/app/airgap": poolOps, "internal/app/assets": poolOps, "internal/app/catalyst": poolOps,
+	"internal/app/governance": poolOps, "internal/app/nodekeys": poolOps, "internal/app/opcounter": poolOps,
+	"internal/app/poll": poolOps, "internal/app/poolkey": poolOps, "internal/app/poolops": poolOps,
+	"internal/app/query": poolOps, "internal/app/registry": poolOps, "internal/app/stake": poolOps,
+	"internal/app/txconfirm": poolOps, "internal/app/txflow": poolOps, "internal/app/txsettle": poolOps,
+	"internal/app/wallet":   poolOps,
+	"internal/app/handles":  chainAcc,
+	"internal/app/multisig": collab, "internal/app/parties": collab, "internal/app/proofsign": collab, "internal/app/ownproof": collab,
+	"internal/app/mail": mailCtx, "internal/app/session": mailCtx,
+	"internal/app/peerlink":  peerLink,
+	"internal/app/workstate": wsState, "internal/app/layoutexport": wsState, "internal/app/layoutread": wsState,
+	"internal/app/backupsink": wsState, "internal/app/checkpointkey": wsState,
+	"internal/app/workspace": wsImport,
+
+	// ports
+	"internal/ports": portsBook, "internal/ports/labels": portsBook, "internal/ports/porttest": portsBook,
+	"internal/ports/peerport": peerLink, "internal/ports/peerport/peerporttest": peerLink,
+	"internal/ports/streamport": peerLink, "internal/ports/streamport/streamporttest": peerLink,
+	"internal/ports/stateport": wsState, "internal/ports/leaseport": wsState, "internal/ports/leaseport/leaseporttest": wsState,
+
+	// driven adapters
+	"internal/adapters/sqlitestore": custody, "internal/adapters/vaultkms": custody, "internal/adapters/fido2cli": custody,
+	"internal/adapters/gpg": custody, "internal/adapters/storeaudit": custody,
+	"internal/adapters/koios": chainAcc, "internal/adapters/ogmios": chainAcc, "internal/adapters/native/n2c": chainAcc,
+	"internal/adapters/native/n2c/n2ctest": chainAcc, "internal/adapters/offline": chainAcc, "internal/adapters/genesisfile": chainAcc,
+	"internal/adapters/adahandle": chainAcc, "internal/adapters/httpfetch": chainAcc, "internal/adapters/tokenregistry": chainAcc,
+	"internal/adapters/transferfile": poolOps, "internal/adapters/qrcode": poolOps, "internal/adapters/nodeage": poolOps,
+	"internal/adapters/nodefiles": poolOps, "internal/adapters/native/hotkeys": poolOps,
+	"internal/adapters/partystore": collab, "internal/adapters/envelope": collab, "internal/adapters/filebag": mailCtx,
+	"internal/adapters/peerlink": peerLink, "internal/adapters/tailcat": peerLink, "internal/adapters/tailcat/admit": peerLink,
+	"internal/adapters/tailcat/stream": peerLink, "internal/adapters/tailcat/peertunnel": peerLink,
+	"internal/adapters/objstate": wsState, "internal/adapters/objlease": wsState, "internal/adapters/objstore/dir": wsState,
+	"internal/adapters/objstore/s3": wsState, "internal/adapters/objstore/s3client": wsState,
+	"internal/adapters/layoutdir": wsState, "internal/adapters/scratchdir": wsState,
+	"internal/adapters/upstreamdir": wsImport, "internal/adapters/exportdir": wsImport,
+	"internal/adapters/native": sharedAdp, "internal/adapters/hwcli": sharedAdp, "internal/adapters/config": sharedAdp,
+	"internal/adapters/systemclock": sharedAdp, "internal/adapters/toolchain": sharedAdp,
+}
+
+func contextFor(path string) (ctx, bool) {
+	rel := strings.TrimPrefix(path, module+"/")
+	if strings.HasPrefix(rel, "internal/platform/") {
+		return platformCx, true
+	}
+	c, ok := contextOf[rel]
+	return c, ok
+}
+
+// contextMay is which context the inner layers (domain, use cases, narrow ports)
+// of a context may import. The shared kernel, the shared ports and the context
+// itself are open to all.
+var contextMay = map[ctx][]ctx{
+	kernel:   {},
+	custody:  {},
+	chainAcc: {},
+	poolOps:  {custody, chainAcc},
+	// a request is about a transaction, and an answer goes out by mail
+	collab: {custody, poolOps, mailCtx},
+	// the fingerprints and cards that mail and link name a peer by; see publishedOnly
+	mailCtx:  {collab, peerLink},
+	peerLink: {collab},
+	wsState:  {custody},
+	wsImport: {custody, poolOps},
+}
+
+// publishedOnly are the contexts that see of Collaboration its published language
+// (domain/party) and none of its use cases: mail and the link carry what
+// Collaboration decided.
+var publishedOnly = []ctx{mailCtx, peerLink}
+
+// contextDebt are the imports that cross contexts the wrong way today. The list
+// may only shrink; docs/development/architecture-audit.md names the step that
+// removes each.
+var contextDebt = map[string]string{
+	"internal/domain/pool -> internal/domain/party": "D1: the witness collection is in the pool descriptor",
+	"internal/app/poolops -> internal/domain/party": "D1",
+	"internal/app/txflow -> internal/domain/party":  "D1",
+	"internal/app/session -> internal/app/multisig": "D2: the session loop handles the types of multisig, not of mail",
+	"internal/app/peerlink -> internal/app/parties": "D3: the link's directory calls the registry's use cases",
+}
+
+// sharedPortsImport is what the one package internal/ports takes from the
+// domain. Every use case that imports ports is compiled against all of it.
+var sharedPortsImport = []string{"catalyst", "chain", "cose", "custody", "governance", "identity", "party", "pool",
+	"proofkey", "stake", "tokenmeta", "transfer", "txbuild", "walletproof"}
+
+func isInner(rel string) bool {
+	return strings.HasPrefix(rel, "internal/domain/") || strings.HasPrefix(rel, "internal/app/") || strings.HasPrefix(rel, "internal/ports/")
+}
+
+func mayImport(from, c ctx, to string) bool {
+	if c == collab && slices.Contains(publishedOnly, from) {
+		return to == "internal/domain/party"
+	}
+	return slices.Contains(contextMay[from], c)
+}
+
+func contextViolations(pkgs []pkg) (out []string, used map[string]bool) {
+	used = map[string]bool{}
+	for _, p := range pkgs {
+		rel := strings.TrimPrefix(p.ImportPath, module+"/")
+		if strings.HasPrefix(rel, "test/") {
+			continue
+		}
+		from, ok := contextFor(p.ImportPath)
+		if !ok {
+			out = append(out, rel+" is in no bounded context: add it to contextOf")
+			continue
+		}
+		if !isInner(rel) || from == portsBook {
+			continue
+		}
+		for _, imp := range p.Imports {
+			to, inModule := strings.CutPrefix(imp, module+"/")
+			if !inModule {
+				continue
+			}
+			c, _ := contextFor(imp)
+			if c == from || c == kernel || c == platformCx || (c == portsBook && from != kernel) || mayImport(from, c, to) {
+				continue
+			}
+			edge := rel + " -> " + to
+			if _, debt := contextDebt[edge]; debt {
+				used[edge] = true
+				continue
+			}
+			out = append(out, edge+" ("+string(from)+" must not import "+string(c)+")")
+		}
+	}
+	return out, used
+}
+
+// ADR 0016 decision 2: every package is of one bounded context, and the contexts
+// depend on each other in the directions of contextMay only.
+func TestBoundedContexts(t *testing.T) {
+	pkgs := load(t)
+	v, used := contextViolations(pkgs)
+	for _, x := range v {
+		t.Error(x)
+	}
+	for edge := range contextDebt {
+		if !used[edge] {
+			t.Logf("the debt %q is paid: remove it from contextDebt", edge)
+		}
+	}
+	have := map[string]bool{}
+	for _, p := range pkgs {
+		have[strings.TrimPrefix(p.ImportPath, module+"/")] = true
+	}
+	for rel := range contextOf {
+		if !have[rel] {
+			t.Logf("%s is gone: remove it from contextOf", rel)
+		}
+	}
+	for _, bad := range []pkg{
+		{module + "/internal/domain/new", nil},
+		{module + "/internal/domain/mail", []string{module + "/internal/domain/pool"}},
+		{module + "/internal/domain/chain", []string{module + "/internal/domain/custody"}},
+		{module + "/internal/app/peerlink", []string{module + "/internal/app/mail"}},
+		{module + "/internal/app/mail", []string{module + "/internal/app/parties"}},
+	} {
+		if v, _ := contextViolations([]pkg{bad}); len(v) != 1 {
+			t.Errorf("the rule does not bite on %v: %v", bad, v)
+		}
+	}
+}
+
+func TestTheSharedPortsDoNotGrow(t *testing.T) {
+	for _, p := range load(t) {
+		if p.ImportPath != module+"/internal/ports" {
+			continue
+		}
+		for _, imp := range p.Imports {
+			if d, ok := strings.CutPrefix(imp, module+"/internal/domain/"); ok && !slices.Contains(sharedPortsImport, d) {
+				t.Errorf("internal/ports imports domain/%s: put the port in a package of its context (as ports/peerport and ports/stateport are)", d)
+			}
+		}
+		return
+	}
+	t.Fatal("internal/ports was not found")
+}
+
+// adapterMay are the driven adapters that may import another driven adapter:
+// each builds on a part of the same technology. Adapters are put together in the
+// composition root, not by each other.
+var adapterMay = map[string][]string{
+	"exportdir":          {"upstreamdir"},
+	"layoutdir":          {"objstore/dir"},
+	"native":             {"native/hotkeys"},
+	"nodefiles":          {"nodeage"},
+	"objlease":           {"objstore/s3client"},
+	"objstate":           {"objlease", "objstore/s3client"},
+	"objstore/s3":        {"objstore/s3client"},
+	"tailcat":            {"tailcat/admit"},
+	"tailcat/stream":     {"tailcat/admit"},
+	"tailcat/peertunnel": {"tailcat/stream", "peerlink"},
+}
+
+func compositionViolations(pkgs []pkg) (out []string) {
+	adapters := module + "/internal/adapters/"
+	for _, p := range pkgs {
+		// only the commands and the test helpers wire adapters
+		if strings.HasPrefix(p.ImportPath, module+"/cmd/") || strings.HasPrefix(p.ImportPath, module+"/test/") {
+			continue
+		}
+		from, isAdapter := strings.CutPrefix(p.ImportPath, adapters)
+		for _, imp := range p.Imports {
+			if to, ok := strings.CutPrefix(imp, adapters); ok && (!isAdapter || !slices.Contains(adapterMay[from], to)) {
+				out = append(out, strings.TrimPrefix(p.ImportPath, module+"/")+" imports adapters/"+to+": only the composition root (cmd/) puts adapters together")
+			}
+		}
+	}
+	return out
+}
+
+func TestOnlyTheCompositionRootWiresAdapters(t *testing.T) {
+	for _, v := range compositionViolations(load(t)) {
+		t.Error(v)
+	}
+	for _, bad := range []string{"/internal/adapters/cli", "/internal/adapters/koios", "/internal/app/wallet"} {
+		if v := compositionViolations([]pkg{{module + bad, []string{module + "/internal/adapters/sqlitestore"}}}); len(v) != 1 {
+			t.Errorf("the rule does not bite on %s", bad)
+		}
+	}
+}
