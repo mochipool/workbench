@@ -23,6 +23,9 @@ import (
 // LinkOps builds the peer link (ADR 0016 decision 4). The composition root
 // supplies it; nil functions mean a build without it.
 type LinkOps struct {
+	// OutboxPoll is how often a session reads the outbox for what another command
+	// queued; zero is the session's own default (session.Session.Poll).
+	OutboxPoll time.Duration
 	// Registry is the party registry with the change a link card makes.
 	Registry peerlink.Linker
 	// NewAddress chooses this device's address (the nearest relay region of the

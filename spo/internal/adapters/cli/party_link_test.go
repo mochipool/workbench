@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/envelope"
 	"github.com/mochipool/workbench/spo/internal/adapters/partystore"
@@ -40,7 +41,7 @@ func TestStartLinkChoosesTheAddressOnce(t *testing.T) {
 	chosen, started := 0, 0
 	kit := &PartyKit{Kit: envelope.Kit{Store: st, Vault: st}, Registry: partystore.Registry{}, Replay: partystore.Replay{},
 		Tailcat: TailcatOps{NewNodeKey: tailcat.NewKey, NodePublic: tailcat.PublicKey},
-		Link: LinkOps{Registry: partystore.Registry{},
+		Link: LinkOps{Registry: partystore.Registry{}, OutboxPoll: 50 * time.Millisecond,
 			NewAddress: func(context.Context, string, *secret.Buffer, *secret.Buffer) (*secret.Buffer, error) {
 				chosen++
 				return secret.TryTake([]byte("an address"))

@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"io"
+	"time"
 
 	"tailscale.com/tailcfg"
 
@@ -27,6 +28,10 @@ import (
 // the program, where tailcat finds its server from the DERP map URL ([tailcat]
 // derp_map_url, else tailcat's default); a test sets it to an in-process one.
 var derpRegion *tailcfg.DERPRegion
+
+// outboxPoll is how often a session reads the outbox for what another command queued;
+// zero, in the program, is the session's default. Tests shorten it.
+var outboxPoll time.Duration
 
 // bagAdapter is a filebag.Bag as the command tree's FileBag.
 type bagAdapter struct{ *filebag.Bag }

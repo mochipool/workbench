@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"tailscale.com/net/tshttpproxy"
 
@@ -206,6 +207,14 @@ func relayProxy(u *url.URL) (*url.URL, error) {
 // peaked at about 1.7 GiB. The limit only makes the runtime return memory sooner: no
 // parameter, check or code path of the program under test changes.
 const testMemoryLimit = 512 << 20
+
+// A session of this test binary, and of the copy of it that the PTY tests run as
+// spo, looks for what another command queued ten times a second: most of the time of
+// a journey was the program's three seconds between two looks. The tests with a real
+// process per operator (SPO_PROCS=1) keep the program's own time. (This init runs
+// before the one of tui_pty_test.go, which is the program of that copy: the files of a
+// package are initialised in the order of their names.)
+func init() { outboxPoll = 100 * time.Millisecond }
 
 // testSecret is a secret a test makes for itself: it is destroyed when the test
 // ends, so that TestMain's count of locked buffers (test/leakguard) is zero
