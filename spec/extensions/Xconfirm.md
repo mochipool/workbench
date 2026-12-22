@@ -84,6 +84,7 @@ The offline machine has no provider. The machine that runs `offline execute` has
 - **SPO-Xconfirm-PRE-003** When no provider gave a usable answer for the whole wait, the message says the status is unknown and does not say the transaction was or was not included.
 - **SPO-Xconfirm-PRE-004** `--wait` is refused before any prompt, naming the missing capability (`tx-status`), when the mode has no provider: air-gap (offline) mode, where a transaction is queued and a later `offline execute` submits it.
 - **SPO-Xconfirm-PRE-005** When a submission ends with an unknown outcome, the error also names `spo tx status <id>` when the id can be computed from the transaction, and says not to build it again from the same inputs first.
+- **SPO-Xconfirm-PRE-101** A confirmation count above 1 (`--wait-confirmations`, and `--confirmations` of `tx status` and `tx settle`) is refused when a configured provider that would be asked states no depth (the Ogmios reader, the node reader), since the count could never be met (INV-002, INV-003). The refusal comes before anything is built or submitted and names the providers that cannot and the ones that can. No depth is derived for Ogmios: it states no block for an unspent output, and a count from when the output was first seen would overstate the depth after a rollback.
 
 ## Work modes
 

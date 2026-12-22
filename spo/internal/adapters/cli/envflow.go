@@ -248,6 +248,15 @@ func (a *app) withEnv(cmd *cobra.Command, spec envSpec, fn func(ctx context.Cont
 	if err := probe.Require(spec.needs...); err != nil {
 		return err
 	}
+	// Before anything is built: --wait-confirmations (and tx settle's
+	// --confirmations, which sets the same depth) must be reachable.
+	depthFlag := "--wait-confirmations"
+	if cmd.Flags().Lookup("wait-confirmations") == nil {
+		depthFlag = "--confirmations"
+	}
+	if err := checkDepth(depthFlag, flags.waitDepth, probe.TxWatchers); err != nil {
+		return err
+	}
 
 	if spec.local {
 		return fn(ctx, &session{}, probe, o)
