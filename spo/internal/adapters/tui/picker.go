@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mattn/go-runewidth"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/mochipool/workbench/spo/internal/platform/uihint"
 )
 
@@ -260,10 +260,10 @@ func (m *model) pickerView() ([]string, string) {
 		suffix = "   (" + CleanLine(strings.Join(p.spec.Exts, " ")) + ")"
 	}
 	// A long directory is cut at its start: the end is what tells where we are.
-	room := m.w - 1 - runewidth.StringWidth(what+": "+suffix)
+	room := m.w - 1 - ansi.StringWidth(what+": "+suffix)
 	dir := []rune(CleanLine(p.dir))
 	cut := false
-	for len(dir) > 1 && runewidth.StringWidth(string(dir)) > max(room, 8) {
+	for len(dir) > 1 && ansi.StringWidth(string(dir)) > max(room, 8) {
 		dir, cut = dir[1:], true
 	}
 	if cut {

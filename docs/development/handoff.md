@@ -121,6 +121,8 @@ go test -count=1 ./internal/archtest/            # the dependency rule and the n
 go test -count=1 -tags plainlayout ./internal/archtest/ ./cmd/spo/ ./test/plainstore/   # the tagged (non-release) build
 go test -count=1 -run TestU ./cmd/...             # the TUI parity and descriptor-flag tests
 go test -count=1 -run TestPTY -v ./cmd/spo          # the TUI on a real pty (skips without one)
+go build -tags "$(cat release-tags.txt)" ./cmd/spo  # the binary as released (tools/spo.nix)
+go test -count=1 -tags "$(cat release-tags.txt)" ./test/releasetags/   # the tunnel as released
 ```
 
 Verify:

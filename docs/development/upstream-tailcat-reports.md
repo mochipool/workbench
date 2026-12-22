@@ -2,6 +2,19 @@
 
 **These are drafts. None has been sent, filed or shared anywhere.** They describe behaviour of `github.com/tailscale/tailcat` v0.7.0 and `tailscale.com` as read in source and reproduced in process. Line numbers refer to those versions. Check each against the current upstream before filing. They contain no detail of this project.
 
+## Re-check against v0.8.0 (2026-12-22)
+
+Read in the module cache: `github.com/tailscale/tailcat` v0.8.0 with the `tailscale.com` it requires, v1.105.0-pre.0.20261118173401-6a92f86aceb2. Source reading only; none of the reproductions below was run against v0.8.0. **This repository still builds with v0.7.0** (see [dependency review](./dependency-review.md)). Line numbers in this section are v0.8.0; those in the drafts are v0.7.0.
+
+| Report | Status in v0.8.0 | Evidence |
+| --- | --- | --- |
+| U1 forged "meowed" | **Still present.** | The client's `onDERPRecv` (tailcat.go 2152) takes `src` and never reads it; any packet for which `IsMeowedPacket` holds runs `onMeowed` (2157). `Client.up` (2296) still returns at once when `upDone` is set (2319), so registration is never repeated. |
+| U2 `Close` hangs | **Appears fixed.** | `netstack.Impl.Close` now calls `linkEP.Close()` before `ipstack.Close()` (netstack.go 484 to 486), and `queue.Write` no longer blocks on a full queue: it returns `ErrNoBufferSpace` (link_endpoint.go 79 to 84). tailcat also cuts TIME-WAIT to 5 s (tailcat.go 1966). The changelog names issue #151. At the v1.103.0-pre pinned here, `Close` still cancels and then aborts with a blocking write. |
+| U3 registration without the pre-shared key | **Partly addressed.** | New: `Server.AllowClient` (hook, asked without the lock) and `Server.DisconnectClient` / `removeClientLocked` (1046, 1909), so a server can bound and drop clients. Unchanged: the meow ping carries no proof of the pre-shared key; a nil hook admits everyone; a listed client keeps the first disco key seen for it (1821), and the "meowed" answer is still a membership oracle; `peerByIP` scans linearly (1598); every registration still starts `advertiseEndpoints` (1871). |
+| U4 `TS_DEBUG_ADDR` prints the pre-shared key | **Still present.** | `debugAddr` (1079) and `log.Printf` of the whole connection info (1097) and of the address (1146, 1147), through the global logger. `TS_DEBUG_USE_DERP_HTTP` still exists (derphttp_client.go 253). |
+
+Before filing: drop U2, and reword U3's fix to what is still missing (the proof of the pre-shared key and the indexed lookup).
+
 ## U1. A client accepts a forged "meowed" acknowledgment
 
 **Description.** `Client.initLocked` installs a DERP receive hook (`lb.onDERPRecv`, tailcat.go around lines 1935 to 1941). For any packet for which `IsMeowedPacket(pkt)` holds it runs `onMeowed`, which closes `meowWait` and treats the client as registered with the server. The hook never looks at the sender (`src`). Any DERP client that knows a victim client's public node key and the DERP region can send an `EncodeMeowed()` packet to it. The victim then believes the server registered it, `upDone` stays true (`Client.up` never registers again), and every `DialTCPPort` times out, because the server never added the client as a peer.

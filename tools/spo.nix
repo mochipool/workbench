@@ -25,6 +25,12 @@ let
 
   orEmpty = v: if v == null then "" else v;
 
+  # The ts_omit_ tags that cut the tailscale.com features `spo` does not use
+  # (SSH and SFTP server, web client, D-Bus, port mapping, log upload and
+  # others). internal/archtest holds the file to the feature registry and
+  # checks what the tags cut.
+  releaseTags = lib.splitString "," (lib.fileContents ../spo/release-tags.txt);
+
   # Bundled genesis files per network, derived as tools/workbench.nix derives
   # them for the upstream scripts, so both sides use the same files.
   networks = lib.mapAttrs
@@ -81,7 +87,7 @@ let
     pname = "spo-unwrapped";
     inherit version;
     src = lib.cleanSource ../spo;
-    vendorHash = "sha256-Y/vEVTLmlpiaAmlbKh01+4c0fKAibATsy/nvbfdIfvM=";
+    vendorHash = "sha256-Q+UyF23u316ehqKxefcCSTa2Ofo90hLZ96uyGdvPObo=";
     env.CGO_ENABLED = 0;
     # `spo` opens workspaces. The block producer's start-up helper `spo-node-keys`
     # (ADR 0011 decision 2), the only plaintext writer of a signing key, is its own
@@ -89,6 +95,7 @@ let
     # The checks below prove from the import graphs that `spo` holds no plaintext
     # writer and that the helper holds no way to open a workspace.
     subPackages = [ "cmd/spo" ];
+    tags = releaseTags;
     ldflags = [ "-s" "-w" "-X main.version=${version}" ];
     # subPackages limits the build; the tests cover the whole module.
     #
@@ -109,6 +116,12 @@ let
       export SPO_REQUIRE_PYTHON=1
       go vet ./...
       go test ./...
+      # The release tags: tailscale.com's test helpers do not compile under
+      # them, so the whole suite runs untagged (above) and the tunnel runs once
+      # as it is shipped.
+      release="${lib.concatStringsSep "," releaseTags}"
+      go build -tags "$release" ./...
+      go test -count=1 -tags "$release" ./test/releasetags/
       # The tests above run without the plainlayout tag. The tagged build is
       # not a release: it wires the test-only plain store (ADR 0011 (proposed),
       # SPO-Xcustody-INV-001), so it is vetted and the architecture test checks
@@ -118,8 +131,8 @@ let
       go test -count=1 -tags plainlayout -run TestPlainLayoutTagWiresTheStore ./cmd/spo/
       # The release binary must be unable to write a signing key or any other
       # secret unencrypted: the writable plain store is not in its dependency
-      # set (the release is built with no tags).
-      go list -deps ./cmd/spo > release-deps.txt
+      # set (the release is built without the plainlayout tag).
+      go list -tags "$release" -deps ./cmd/spo > release-deps.txt
       go list -deps -tags plainlayout ./cmd/spo > tagged-deps.txt
       if grep -e '/test/plainstore' -e '/spo/test/' release-deps.txt; then
         echo "the release build contains the test-only plain store"
@@ -198,7 +211,7 @@ let
     pname = "spo-node-keys";
     inherit version;
     src = lib.cleanSource ../spo;
-    vendorHash = "sha256-Y/vEVTLmlpiaAmlbKh01+4c0fKAibATsy/nvbfdIfvM=";
+    vendorHash = "sha256-Q+UyF23u316ehqKxefcCSTa2Ofo90hLZ96uyGdvPObo=";
     env.CGO_ENABLED = 0;
     subPackages = [ "cmd/spo-node-keys" ];
     ldflags = [ "-s" "-w" ];

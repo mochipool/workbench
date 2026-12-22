@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"filippo.io/age"
-	"github.com/btcsuite/btcd/btcutil/bech32"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/platform/bech32"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 )
 
@@ -140,7 +140,7 @@ func (p *Private) sign(msg []byte) (sig [64]byte, err error) {
 func (p *Private) ageIdentity() (*age.X25519Identity, error) {
 	p.ageOnce.Do(func() {
 		p.ageErr = p.keys.Use(func(b []byte) error {
-			s, err := bech32.EncodeFromBase256("age-secret-key-", b[32:KeysLen])
+			s, err := bech32.Encode("age-secret-key-", b[32:KeysLen])
 			if err != nil {
 				return err
 			}
@@ -153,7 +153,7 @@ func (p *Private) ageIdentity() (*age.X25519Identity, error) {
 
 // ageRecipient builds the age recipient for a public X25519 key.
 func ageRecipient(x party.X25519Public) (*age.X25519Recipient, error) {
-	s, err := bech32.EncodeFromBase256("age", x[:])
+	s, err := bech32.Encode("age", x[:])
 	if err != nil {
 		return nil, err
 	}

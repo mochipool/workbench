@@ -108,9 +108,9 @@ func TestConfinedImports(t *testing.T) {
 		"modernc.org/sqlite":          module + "/internal/adapters/sqlitestore",
 		// The QR code encoder: only the qrcode adapter draws a QR code.
 		"rsc.io/qr": module + "/internal/adapters/qrcode",
-		// The terminal UI library and its text-width helper (ADR 0009).
-		"github.com/charmbracelet":      module + "/internal/adapters/tui",
-		"github.com/mattn/go-runewidth": module + "/internal/adapters/tui",
+		// The terminal UI library, its text-width helper (x/ansi) included
+		// (ADR 0009).
+		"github.com/charmbracelet": module + "/internal/adapters/tui",
 	}
 	for _, p := range load(t) {
 		for _, imp := range p.Imports {
