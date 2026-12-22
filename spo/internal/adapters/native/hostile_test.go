@@ -163,3 +163,43 @@ func TestHostilePoolCertificates(t *testing.T) {
 		return b, true, err
 	})
 }
+
+func TestHostileVotes(t *testing.T) {
+	hostile(t, voteEnvelopeType, func(env []byte) ([]byte, bool, error) {
+		f, err := Ledger{}.DecodeVoteFile(env)
+		if err != nil {
+			return nil, false, err
+		}
+		b, err := encodeVote(f.Vote)
+		return b, true, err
+	})
+}
+
+// The index of an action was cut to 32 bits: 2^32+5 was shown as 5. The ledger
+// holds 16 bits.
+func TestVoteOnAnActionIndexTheLedgerDoesNotHold(t *testing.T) {
+	head := "a1" + "8202" + "581c" + strings.Repeat("11", 28) + "a1" + "825820" + strings.Repeat("22", 32)
+	for index, ok := range map[string]bool{"05": true, "19ffff": true, "1a00010000": false, "1b0000000100000005": false} {
+		f, err := Ledger{}.DecodeVoteFile(voteEnv(t, head+index+"8201f6"))
+		if (err == nil) != ok {
+			t.Errorf("index %s: %+v, %v", index, f.Vote.Action, err)
+		}
+	}
+	for name, in := range map[string]string{
+		"null voter": "a1f6a1825820" + strings.Repeat("22", 32) + "058201f6", "null action": head[:62] + "a1f68201f6",
+		"null actions": head[:62] + "f6", "no voter": "a0", "null": "f6",
+	} {
+		if _, err := (Ledger{}).DecodeVoteFile(voteEnv(t, in)); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+}
+
+func voteEnv(t *testing.T, cborHex string) []byte {
+	t.Helper()
+	env, err := textEnvelope(voteEnvelopeType, "", cborHex, "    ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return env
+}
