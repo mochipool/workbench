@@ -223,6 +223,7 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 	if s.Stage == "body" {
 		title += ", before the witnesses are collected"
 	}
+	tc := summaryClaims(ctx, s)
 	recorded := ""
 	if s.Recorded {
 		recorded = ", as recorded when it was built"
@@ -319,7 +320,12 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 			label = "change"
 		}
 		fmt.Fprintf(w, "  %-12s %s  %s\n", label, shown(string(o.Address)), lovelaceText(o.Lovelace))
+		for _, as := range o.Assets {
+			fmt.Fprintf(w, "  %-12s   + %d %s\n", "", as.Quantity, assetText(as.Asset))
+			tc.under(w, "                   ", as.Asset, as.Quantity, false)
+		}
 	}
+	tc.printNote(w)
 	if s.Fee > 0 {
 		fmt.Fprintf(w, "  fee          %s\n", lovelaceText(s.Fee))
 	} else {

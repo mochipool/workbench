@@ -211,6 +211,26 @@ The transaction is valid until slot 105577941, 2026-12-27 10:05 UTC (4 days left
 
 Your session sends it, and `spo outbox` shows how long it still waits.
 
+**The cold key on a computer without a network.** Then the list above says `NOT in this workspace` beside `quartz.node`, and its signature travels in the offline transfer file. Alice puts the request in and carries the file over:
+
+```console
+$ spo offline new
+$ spo offline witness add quartz quartz.node
+```
+
+On the computer with the cold key, in the directory that the file was copied to, she reads the same review that Bob reads below, answers it, and carries the file back:
+
+```console
+$ spo offline witness list
+$ spo offline witness sign --key quartz.node
+```
+
+Back on the first computer the signature is checked against the stored transaction and put in:
+
+```console
+$ spo offline witness import
+```
+
 ## 11. Bob: read, then sign
 
 Your session said `request ... from alice is pending`.

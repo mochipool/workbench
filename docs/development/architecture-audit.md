@@ -25,8 +25,8 @@ ADR 0016 names six contexts. Three more words are needed to give every package a
 | Context | Domain | Use cases | Ports and adapters |
 | --- | --- | --- | --- |
 | Custody | `custody`, `unlock` | `hwkeys`, `keyring` | `sqlitestore`, `vaultkms`, `fido2cli`, `gpg`, `storeaudit` |
-| Pool operations | `pool`, `stake`, `sharedwallet`, `governance`, `assets`, `catalyst`, `poll`, `tokenmeta`, `transfer`, `txbuild`, `txparam` | `poolops`, `poolkey`, `nodekeys`, `opcounter`, `stake`, `wallet`, `assets`, `registry`, `governance`, `catalyst`, `poll`, `query`, `airgap`, `txflow`, `txconfirm`, `txsettle` | `transferfile`, `qrcode`, `nodeage`, `nodefiles`, `native/hotkeys`, `cmd/spo-node-keys` |
-| Chain access | `handle` | `handles` | `koios`, `ogmios`, `native/n2c`, `offline`, `genesisfile`, `adahandle`, `httpfetch`, `tokenregistry` |
+| Pool operations | `pool`, `stake`, `sharedwallet`, `governance`, `assets`, `catalyst`, `poll`, `tokenmeta`, `transfer`, `txbuild`, `txparam` | `poolops`, `poolkey`, `nodekeys`, `opcounter`, `stake`, `wallet`, `assets`, `registry`, `governance`, `catalyst`, `poll`, `query`, `airgap`, `txflow`, `txconfirm`, `txsettle`, `owners` | `transferfile`, `qrcode`, `nodeage`, `nodefiles`, `native/hotkeys`, `cmd/spo/nodekeys` |
+| Chain access | `handle` | `handles`, `providerkey` | `koios`, `ogmios`, `native/n2c`, `offline`, `genesisfile`, `adahandle`, `httpfetch`, `tokenregistry` |
 | Collaboration | `party`, `walletproof`, `proofkey`, `peerproof` | `multisig`, `parties`, `proofsign`, `ownproof` | `partystore`, `envelope` |
 | Mail | `mail` | `mail`, `session` | `filebag` |
 | Peer link | `peerlink`, `relay` | `peerlink`, `relayadmin` | `ports/peerport`, `ports/streamport`, `ports/relayport`, `peerlink`, `relayfile`, `tailcat` and its four parts |
@@ -117,7 +117,7 @@ Judgements on the open questions:
 | `storeKeyDirectory` | Which keys this signer owns | `app/multisig` or `keyring` |
 | `peerView.standing` | When a binding proves nothing | `domain/peerproof`, which has the words for fresh proofs |
 | The decline note (`party_review.go`) | A second transaction after the refusal; its error is dropped, so the note can be lost unsaid | An argument of `Signer.Refuse` |
-| `store_purge.go`, `checkpoint.go`, `rename.go`, `provider.go`, `setMetaFields` | Small use cases written in the command | A use case each |
+| `store_purge.go`, `checkpoint.go`, `rename.go`, `provider.go`, `setMetaFields` | Small use cases written in the command | *Done:* `app/peerlink` (`PurgeRetired`), `app/checkpointkey` (`StoreRecords`), `app/owners`, `app/providerkey`, `app/registry` |
 
 The second write of the shared key is a check outside its transaction. On one computer the workspace's exclusive lock hides it. With a remote store written in turns (SPO-Xstate-INV-010), another computer could store a key between the read and the write, and this one would replace it, which would cut off the peers that hold the first. That is inferred, not reproduced.
 
@@ -153,7 +153,7 @@ Handling an envelope writes the replay entry, the effect, the outbox and the eve
 
 Nothing is cached between runs: handle lookups and the sync gate live for one process. There is no state in a home directory. The claim "stateless" is true with a remote store in the sense of SPO-Xstate-INV-005; with the default local store the state is the workspace directory.
 
-The module ships two programs, not one: `spo-node-keys` runs on the block producer ([ADR 0011](../explanation/adr/README.md), SPO-Xpeerlink-INV-001). It links no store, wallet or network, which is the reason it is separate.
+The module ships one program (SPO-Xpeerlink-INV-001). The helper that runs on the block producer was a second one until issue #78; it is `spo node-keys` now, a package that imports no store and no wallet and that `main` runs before anything else ([ADR 0011](../explanation/adr/0011-key-custody-and-unlock.md#amendment-one-binary)).
 
 ### No central point: the hosts
 
@@ -230,11 +230,11 @@ A counted list fails when it grows and only logs when it shrinks, so that a work
 | D1 | Pool operations imports `domain/party` | 1 edge (was 3) | `app/poolops` reads the decoded transaction `party.TxView`, which belongs in the shared kernel |
 | D2 | `app/session` imports `app/multisig` | 1 edge | step 1 |
 | D3 | `app/peerlink` imports `app/parties` | 1 edge | step 6 |
-| D4 | Store transactions in commands | 18, in 11 files; 11, in 7, since steps 2, 4 and 5 | steps 2, 4, 5, 7 |
+| D4 | Store transactions in commands | 18, in 11 files; 11, in 7, after steps 2, 4 and 5; now 3, in `mail_box.go` (2) and `party_link.go` (1) | steps 2, 4, 5, 7 |
 | D5 | Domain packages in the shared `ports` | 14 | step 9 |
 | D6 | Registry and replay rules in `partystore` | registry: done (`party.Registry`); the replay quota remains | step 2 |
 | D7 | Hosts with no setting | 2, now none | done |
-| D8 | Direct clock uses, one random source, one `context` in the domain | 47, 1, 1 | step 10 |
+| D8 | Direct clock uses, one random source, one `context` in the domain | 47, then 46 (`checkpointkey` asks the port), 1, 1 | step 10 |
 | D9 | `app/multisig` hashes with `blake2b` itself | gone | step 3 |
 
 ## 6. Refactoring plan
@@ -273,9 +273,21 @@ In order. Each step is for one worker and leaves stored records and envelopes by
    * Pure moves, one package in each commit, `Node` cut down to what each needs. The typed audit vocabulary moves to `domain/party`; `app/peerlink` then needs no `app/parties`. `TestHeldMailGoesThroughOnePlace` and `mailImports` name files and must be changed in the same commit.
    * Risk: medium, by size only. Proof: tests move with their code; no assertion changes. D3 goes.
 
-**7. Custody and housekeeping use cases.** Packages: new `app/custody`, `adapters/cli` (`init.go`, `unlock.go`, `store*.go`, `provider.go`, `checkpoint.go`, `rename.go`, `assetmeta.go`, `party_review.go`).
+**7. Custody and housekeeping use cases.** *The transactions of `provider.go`, `checkpoint.go`, `rename.go`, `assetmeta.go` and `store_purge.go` are done; the rest is listed below.* Packages: new `app/custody`, `adapters/cli` (`init.go`, `unlock.go`, `store*.go`, `provider.go`, `checkpoint.go`, `rename.go`, `assetmeta.go`, `party_review.go`).
    * Move `SealedOps`, `SlotAdmin` and `RecoveryAdmin` to a port of the application, then one use case at a time. The review rules (`authorityCategories`) go to `domain/party`. Risk: medium: secrets change hands, so each move keeps who destroys the buffer.
    * Proof: `unlock_e2e_test.go`, `cold_e2e_test.go`, `restore_*_e2e_test.go`; the counter of D4 falls with each.
+   * *Done.* Each command now calls a use case that looks and writes in one transaction. Where an answer of the operator or a signature comes between the look and the write, the write compares again:
+
+     | Command | Use case, context | What the old code allowed when another writer came between |
+     | --- | --- | --- |
+     | `workspace checkpoint-key enroll`, `remove` | `checkpointkey.StoreRecords.Replace`, Workspace state | A first enrolment, which proves nothing, replaced a key that had appeared; a replacement or removal hit another key than the one it was authorised for (SPO-Xbackup-INV-800) |
+     | `store purge-retired` | `peerlink.ListRetired`, `PurgeRetired`, Peer link | The audit entry stayed when the deletion failed, and named records that this command had not deleted (SPO-Xparty-INV-801) |
+     | `asset meta generate` | `registry.GenerateTokenMetadata` with `Set`, Pool operations | A settled mint, or another entry with the same sequence number, was written over (SPO-Xconfirm-INV-803) |
+     | `provider token set`, `clear` | `providerkey.Set`, `Clear`, `Find`, Chain access | No race. `clear` said "removed" when nothing was stored (SPO-Xcustody-OUT-802) |
+     | `<kind> rename`, `merge` | `owners.Rename`, `FindIn`, `Merge`, Pool operations | None: the checks were in the transaction already |
+
+     The workspace has one writer at a time (a lock, or the lease of a remote store), so these were second lines of defence and not faults seen in use; the tests put the second writer there.
+   * *Remains.* `SealedOps`, `SlotAdmin` and `RecoveryAdmin` are still ports that the CLI owns, and `init.go`, `unlock.go` and the other `store*.go` commands still call them; the review rules and the decline note of `party_review.go`. In `checkpoint.go`: the order of the checks of `store verify --checkpoint` (`verifyCheckpointPair`) and "this state is signed already" of `store checkpoint` belong in `app/backupsink`. In `provider.go`: which endpoint a provider may have (`checkProviderURL`, `checkNodeAddress`) and the edits of `spo.toml`, which are no store transaction. `mail_box.go` (2) and `party_link.go` (1) wait for the work open there.
 
 **8. Every host is the operator's.** *Done.* Packages: `adapters/config`, `cmd/spo`, `domain/governance`, `docs/reference`.
    * Settings `[koios] parameters_url` (with the value `provider` to read them from the provider itself) and `[ipfs] gateway`; the literal leaves the domain; `off` for `[handles]`; the DERP map's host is said when the link starts, as `announce.go` does for others. Risk: low.

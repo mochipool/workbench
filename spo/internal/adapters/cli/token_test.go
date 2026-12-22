@@ -130,16 +130,11 @@ func tokenFile(t *testing.T, content string) string {
 	return strconv.Itoa(int(f.Fd()))
 }
 
-// A key of an earlier version names no endpoint, and a key is bound to an
-// origin: neither is guessed at.
+// A key is bound to an origin, and the same endpoint written in another way has
+// the same one.
 //
-// spec: SPO-Xcustody-SEC-101, SPO-Xcustody-SEC-103
+// spec: SPO-Xcustody-SEC-101
 func TestReviewATokenRecordNamesItsEndpoint(t *testing.T) {
-	old := secret.Take([]byte("eyJ.an-old-key"))
-	defer old.Destroy()
-	if origin, key, err := unbindToken(old); err != nil || key != nil || origin != "" {
-		t.Fatalf("an old record was read as bound: %q %v %v", origin, key != nil, err)
-	}
 	origin, err := endpointOrigin("HTTPS://Api.Koios.Example:443/api/v1")
 	if err != nil || origin != "https://api.koios.example" {
 		t.Fatalf("%q %v", origin, err)
@@ -149,22 +144,6 @@ func TestReviewATokenRecordNamesItsEndpoint(t *testing.T) {
 			t.Errorf("%s has the origin of %s", other, origin)
 		}
 	}
-	bound, err := bindToken(origin, old)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer bound.Destroy()
-	got, key, err := unbindToken(bound)
-	if err != nil || key == nil || got != origin {
-		t.Fatalf("%q %v", got, err)
-	}
-	defer key.Destroy()
-	key.Use(func(b []byte) error {
-		if string(b) != "eyJ.an-old-key" {
-			t.Errorf("key %q", b)
-		}
-		return nil
-	})
 }
 
 // The token commands and the light-mode loading. The token reaches the wiring
@@ -241,10 +220,10 @@ func TestProviderTokenStoreAndUse(t *testing.T) {
 		t.Errorf("an unbound key: wiring saw %q, stderr %q", seen, errOut)
 	}
 
-	if err := run("-C", dir, "provider", "token", "clear", "koios"); err != nil {
-		t.Fatal(err)
-	}
-	if err := run("-C", dir, "provider", "token", "clear", "koios"); err != nil {
-		t.Errorf("second clear: %v", err)
+	for _, want := range []string{"The Koios API token was removed.\n", "No token was stored.\n"} {
+		out.Reset()
+		if err := run("-C", dir, "provider", "token", "clear", "koios"); err != nil || out.String() != want {
+			t.Errorf("clear: %v, %q, want %q", err, out.String(), want)
+		}
 	}
 }

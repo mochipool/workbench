@@ -119,7 +119,7 @@ func eachFile(t *testing.T, dirs []string, f func(rel string, file *ast.File, fs
 // is judged on the monotonic clock of the process), but none can be tested
 // without waiting. The numbers may only go down.
 var clockDebt = map[string]int{
-	"internal/app/airgap": 1, "internal/app/backupsink": 2, "internal/app/checkpointkey": 1, "internal/app/layoutexport": 1,
+	"internal/app/airgap": 1, "internal/app/backupsink": 2, "internal/app/layoutexport": 1,
 	"internal/app/nodekeys": 1, "internal/app/session": 13, "internal/app/workstate": 28,
 }
 
@@ -187,8 +187,7 @@ func TestUseCasesAskThePortForTheTime(t *testing.T) {
 // (debt D4). A command parses, asks, calls a use case and prints; a transaction
 // is a use case. The numbers may only go down.
 var cliTransactions = map[string]int{
-	"assetmeta.go": 1, "checkpoint.go": 2, "mail_box.go": 2, "party_link.go": 1,
-	"provider.go": 2, "rename.go": 2, "store_purge.go": 1,
+	"mail_box.go": 2, "party_link.go": 1,
 }
 
 // storeWrites counts the calls x.Update(ctx, func(...) error {...}).
@@ -260,15 +259,17 @@ type builtInHost struct{ file, setting string }
 // host here is a decision: it needs a setting that replaces it and a row in
 // docs/reference/hosts.md, which this test compares with the list.
 var builtInHosts = map[string]builtInHost{
-	"api.koios.rest":        {presetsFile, "[koios] url"},
-	"preprod.koios.rest":    {presetsFile, "[koios] url"},
-	"preview.koios.rest":    {presetsFile, "[koios] url"},
-	"api.handle.me":         {presetsFile, "[handles] url"},
-	"preprod.api.handle.me": {presetsFile, "[handles] url"},
-	"preview.api.handle.me": {presetsFile, "[handles] url"},
-	"uptime.live":           {presetsFile, "[koios] parameters_url"},
-	"ipfs.io":               {"internal/adapters/config/config.go", "[ipfs] gateway"},
-	"tokens.cardano.org":    {"internal/adapters/tokenregistry/tokenregistry.go", "[registry] url"},
+	"api.koios.rest":                 {presetsFile, "[koios] url"},
+	"preprod.koios.rest":             {presetsFile, "[koios] url"},
+	"preview.koios.rest":             {presetsFile, "[koios] url"},
+	"api.projectcatalyst.io":         {presetsFile, "[catalyst] url"},
+	"api.testnet.projectcatalyst.io": {presetsFile, "[catalyst] url"},
+	"api.handle.me":                  {presetsFile, "[handles] url"},
+	"preprod.api.handle.me":          {presetsFile, "[handles] url"},
+	"preview.api.handle.me":          {presetsFile, "[handles] url"},
+	"uptime.live":                    {presetsFile, "[koios] parameters_url"},
+	"ipfs.io":                        {"internal/adapters/config/config.go", "[ipfs] gateway"},
+	"tokens.cardano.org":             {"internal/adapters/tokenregistry/tokenregistry.go", "[registry] url"},
 	// named, never contacted: no preset uses it
 	"metadata.cardano-testnet.iohkdev.io": {"internal/adapters/tokenregistry/tokenregistry.go", "[registry] url"},
 }

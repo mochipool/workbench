@@ -10,15 +10,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mochipool/workbench/spo/internal/app/registry"
-	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/tokenmeta"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
-// metaFields are the keys of the asset record the operator edits and the
-// registry entry is built from (SPO-12a-OUT-001).
-var metaFields = []string{"metaName", "metaDescription", "metaDecimals", "metaTicker", "metaUrl", "metaLogoPNG"}
+// metaFields are the keys of the asset record the operator edits (SPO-12a-OUT-001).
+var metaFields = registry.Fields()
 
 // plainText makes text of a third party fit on one terminal line: everything
 // textsafe escapes (controls of C0 and C1, bidirectional and invisible
@@ -84,32 +82,15 @@ anything is written, so a refusal leaves the record as it was.`,
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, _ WireOptions) error {
 				uc := registry.GenerateTokenMetadata{Store: s.Store, Signers: env.Signers, Clock: env.Clock, Logos: env.Logos}
 				w := a.d.Out
-				req := registry.GenerateRequest{Asset: args[0]}
-				var res registry.Generated
-				var err error
-				if len(kv) > 0 {
-					// The fields go in before anything is signed: the record is
-					// created first when there is none.
-					rec, rerr := assetRecordRef(args[0])
-					if rerr != nil {
-						return rerr
-					}
-					var have bool
-					if err := s.Store.View(ctx, func(r ports.NamedReader) (e error) { have, e = r.Exists(rec); return }); err != nil {
-						return err
-					}
-					if !have {
-						if res, err = uc.Run(ctx, req); err != nil {
-							return err
-						}
-						fmt.Fprintf(w, "Created the asset record %s (subject %s).\n", res.Record, res.Subject)
-					}
-					if err := setMetaFields(ctx, s.Store, rec, kv); err != nil {
-						return err
-					}
-					fmt.Fprintf(w, "Set %s in %s.\n", metaKeys(kv), rec)
+				res, err := uc.Run(ctx, registry.GenerateRequest{Asset: args[0], Set: kv})
+				// What was stored is said also when the entry was then refused.
+				if res.Edit.Created {
+					fmt.Fprintf(w, "Created the asset record %s (subject %s).\n", res.Record, res.Subject)
 				}
-				if res, err = uc.Run(ctx, req); err != nil {
+				if res.Edit.Done {
+					fmt.Fprintf(w, "Set %s in %s.\n", metaKeys(kv), res.Record)
+				}
+				if err != nil {
 					return err
 				}
 				if res.Created {
@@ -153,15 +134,6 @@ func (a *app) printGenerated(res registry.Generated) {
 	fmt.Fprintf(w, "  properties   %s\n", strings.Join(props, ", "))
 }
 
-// recordRef is the asset record of the argument.
-func assetRecordRef(arg string) (ports.NamedRef, error) {
-	ref, err := assets.ParseRef(arg)
-	if err != nil {
-		return ports.NamedRef{}, err
-	}
-	return ports.NamedRef{Name: assets.RecordName(ref.Policy, ref.Asset), Kind: ports.AssetFile}, nil
-}
-
 func parseMetaSets(sets []string) (map[string]string, error) {
 	kv := map[string]string{}
 	for _, s := range sets {
@@ -195,28 +167,6 @@ func metaKeys(kv map[string]string) string {
 		}
 	}
 	return strings.Join(ks, ", ")
-}
-
-// setMetaFields changes the meta fields of the record in one transaction. The
-// values are the operator's own words; the use case validates them when it
-// builds the entry.
-func setMetaFields(ctx context.Context, st ports.NamedStore, rec ports.NamedRef, kv map[string]string) error {
-	return st.Update(ctx, func(w ports.NamedWriter) error {
-		b, err := w.Get(rec)
-		if err != nil {
-			return err
-		}
-		r, err := assets.ParseRecord(b)
-		if err != nil {
-			return fmt.Errorf("%s: %w", rec, err)
-		}
-		for _, f := range metaFields {
-			if v, ok := kv[f]; ok {
-				r.Set(f, v)
-			}
-		}
-		return w.Put(rec, r.Marshal())
-	})
 }
 
 // writePublic writes public data to a new file, readable by everyone.

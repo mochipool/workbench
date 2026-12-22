@@ -137,6 +137,7 @@ func (r *partyRun) printCollection(ctx context.Context, name string) error {
 			fmt.Fprintf(w, "    or from an enrolled party over a session: spo tx witness assign %s %s PARTY\n", name, s.Name)
 		}
 	}
+	fmt.Fprintf(w, "  All that go by file, in the offline transfer file: spo offline witness add %s\n", name)
 	fmt.Fprintf(w, "  Then: spo tx witness send %s\n", name)
 	return nil
 }
@@ -238,7 +239,7 @@ func (a *app) txwStatusCommand() *cobra.Command {
 					return err
 				}
 				fmt.Fprintln(a.d.Out)
-				printTxView(a.d.Out, view)
+				printTxView(a.d.Out, view, viewClaims(ctx, view))
 				return nil
 			})
 		},
@@ -464,7 +465,7 @@ the cold key signs.`,
 				w := a.d.Out
 				cols, _ := geometry(a.term)
 				printAlertsAs(w, "WHAT ITS SIGNER IS WARNED OF (worked out from the transaction itself)", reviewAlerts(f), cols)
-				printTxView(w, view)
+				printTxView(w, view, viewClaims(ctx, view))
 				printAux(w, aux)
 				state := "not signed yet"
 				if tf.Signed() {
@@ -595,7 +596,7 @@ for the transaction (the retirement of a pool) is applied once it is confirmed.`
 					}
 					f := alertFacts{view: view, aux: aux, scripts: scripts, owned: owned, shared: shared}
 					printAlerts(w, reviewAlerts(f), cols)
-					printTxView(w, view)
+					printTxView(w, view, viewClaims(ctx, view))
 					printAux(w, aux)
 					fmt.Fprintf(w, "Collection %s (%s), all %d signatures are in.\n  tx id        %s\n  valid until  %s\n", safePlain(args[0]), safeText(info.About.Kind),
 						len(info.Coll.Slots), info.Coll.Body.ID, validText(info.Coll.TTL, env.slotTime(ctx, info.Coll.TTL), env.Clock.Now()))

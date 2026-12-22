@@ -3,7 +3,7 @@
 # comment line containing `spec:` and the ids, in a *_test.go file under spo/:
 #   // spec: SPO-04c-PRE-001, SPO-04c-PRE-002
 # Add a code here when its use case is implemented.
-implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Xrelay", "Ckey", "01protectKey", "Pfiles", "04a", "04b", "04c", "04d", "02", "03a", "01sendLovelaces", "Ptx", "03b", "03c", "05b", "06", "08a", "08b", "22a", "22b", "01claimRewards", "05a", "05c", "05e", "07a", "07b", "01workOffline", "04e", "01queryAddress", "Ptransfer", "Coffline", "21a", "21b", "21c", "21d", "23a", "23b", "23c", "23d", "23e", "24a", "24b", "24c", "25a", "25b", "Pparam", "01sendAssets", "10", "11a", "11b", "15", "09a", "Xconfirm", "Cutxo", "Cconv", "Cchain", "Clight", "Cui", "Cconf", "Caddr", "04f", "13a", "05d", "Xmulti", "Xcustody", "Xidentity", "Xunlock", "Xbackup", "Xsnapshot", "Xlayout", "Xpeerlink", "Xwalletproof", "Xobjstore", "Xstate", "Xmail", "Xparams", "Xhosts", "Xanchor"]
+implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Xrelay", "Ckey", "01protectKey", "Pfiles", "04a", "04b", "04c", "04d", "02", "03a", "01sendLovelaces", "Ptx", "03b", "03c", "05b", "06", "08a", "08b", "22a", "22b", "01claimRewards", "05a", "05c", "05e", "07a", "07b", "01workOffline", "04e", "01queryAddress", "Ptransfer", "Coffline", "21a", "21b", "21c", "21d", "23a", "23b", "23c", "23d", "23e", "24a", "24b", "24c", "25a", "25b", "Pparam", "01sendAssets", "10", "11a", "11b", "15", "09a", "Xconfirm", "Cutxo", "Cconv", "Cchain", "Clight", "Cui", "Cconf", "Caddr", "04f", "13a", "05d", "Xmulti", "Xcustody", "Xidentity", "Xunlock", "Xbackup", "Xsnapshot", "Xlayout", "Xpeerlink", "Xwalletproof", "Xobjstore", "Xstate", "Xmail", "Xparams", "Xhosts", "Xanchor", "Xtokens", "Xrelease", "Xcatalyst"]
 
 # Requirement ids deliberately not covered, each with a non-empty reason:
 #   "SPO-04c-PR-002" = "display only; the port never shows a password"
@@ -138,7 +138,6 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Xrelay", "Cke
 "SPO-21a-SEC-003" = "the derivation runs in process: the phrase is passed to no command line"
 "SPO-21a-SEC-004" = "enc mode not ported at generation (the decision of 04c and 03a): every signing key goes into the store, whose sealing is the protection; no per-key password and no gpg envelope"
 "SPO-21b-PRE-001" = "upstream tests the configured cardano-cli era; the port gates on protocolVersion.major of the parameters and returns an error (ErrProtocolTooOld), tested under the major-version requirement of the same script, instead of exiting 0"
-"SPO-21b-PRE-009" = "the device's SECURITY answer is classified by the hwcli adapter; the use case's part is that unrestricted mode is never implied: the hardware-payer, key-file-DRep form is refused without the operator's consent and a vendor without the mode is refused before any prompt (test/hardware)"
 "SPO-21b-SEC-001" = "the document is fetched through ports.MetadataFetcher, whose adapter (httpfetch) allows https only, a short redirect chain on https, a time limit and a size limit and sends no credentials (httpfetch tests); the use case only hashes what it was given"
 "SPO-21b-SEC-002" = "an observation about the anchor hash: it binds the certificate to the bytes fetched at that moment; there is nothing to implement, and the port computes the hash from the bytes it fetched and records a replaced given hash"
 "SPO-21b-SEC-004" = "the final confirmation is the Confirmer's; skipping it is the explicit ApprovalSkip policy, recorded in the result (SPO-Ptx-SEC-003 in the txflow tests)"
@@ -291,13 +290,6 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Xrelay", "Cke
 "SPO-15-SEC-002" = "the mnemonic on cardano-signer's command line is a property of the upstream script; the port derives in process and passes no command line"
 "SPO-09a-PRE-010" = "the release binary writes no PNG of the QR code (SPO-Xcustody-INV-001, SPO-Xcustody-IF-004), so there is no file that could already exist"
 "SPO-09a-IF-001" = "sub-command selection and usage are the command tree's (spo/internal/adapters/cli), not a use case's"
-"SPO-09a-IF-005" = "`query` (QueryCatalystVotingPower) is not ported in this slice: no Catalyst API reader port exists yet"
-"SPO-09a-IN-003" = "`query` is not ported in this slice (see SPO-09a-IF-005)"
-"SPO-09a-PRE-011" = "`query` is not ported in this slice (see SPO-09a-IF-005)"
-"SPO-09a-PRE-012" = "`query` is not ported in this slice (see SPO-09a-IF-005)"
-"SPO-09a-EXT-006" = "`query` is not ported in this slice (see SPO-09a-IF-005)"
-"SPO-09a-OUT-008" = "`query` is not ported in this slice (see SPO-09a-IF-005)"
-"SPO-09a-INV-006" = "`query` is not ported in this slice (see SPO-09a-IF-005)"
 "SPO-09a-SEC-004" = "advice on voting-key practice, not behaviour"
 "SPO-09a-IN-001" = "tool paths and minimum versions are the toolchain adapter's (cardano-signer is replaced by in-process signing); `qrcode` is built natively (domain/catalyst, adapters/qrcode) from the toolbox source and needs no tool"
 
@@ -437,9 +429,9 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Xrelay", "Cke
 "SPO-05d-EXT-001" = "hardware path (cardano-hw-cli transaction witness for a vkey whose description says Hardware): the pool witness use case selects the hardware holder from the description; the body of a registration with a pending hardware slot is canonical (txflow.PrepareWith), the hardware witness itself is not driven by a test here"
 "SPO-05d-IF-001" = "the subcommand grammar and usage are the command's: each subcommand is a use case (SignWitnessFile, ImportWitness, WitnessInfo, ClearWitnesses)"
 "SPO-05d-IF-002" = "the subcommand grammar and usage are the command's: each subcommand is a use case (SignWitnessFile, ImportWitness, WitnessInfo, ClearWitnesses)"
-"SPO-05d-MODE-002" = "the offline transfer-file reading and the offer to embed witness files in it are not ported: the native multi-party protocol (app/multisig) replaces the carry of witness files, and `add` does not read the transfer file before or after the import (the port note of SPO-05d-PRE-015: the import is persisted and reported as done)"
-"SPO-05d-PRE-014" = "the offline transfer-file reading and the offer to embed witness files in it are not ported: the native multi-party protocol (app/multisig) replaces the carry of witness files, and `add` does not read the transfer file before or after the import (the port note of SPO-05d-PRE-015: the import is persisted and reported as done)"
-"SPO-05d-PRE-015" = "the offline transfer-file reading and the offer to embed witness files in it are not ported: the native multi-party protocol (app/multisig) replaces the carry of witness files, and `add` does not read the transfer file before or after the import (the port note of SPO-05d-PRE-015: the import is persisted and reported as done)"
+"SPO-05d-MODE-002" = "done by another command: `offline witness add`, `list`, `sign` and `import` carry witness files in the transfer file (SPO-Xparty-IF-580, SPO-Xparty-IF-581); `pool witness import` itself reads no transfer file and offers nothing (the port note of SPO-05d-PRE-015: the import is persisted and reported as done)"
+"SPO-05d-PRE-014" = "done by another command: `offline witness add`, `list`, `sign` and `import` carry witness files in the transfer file (SPO-Xparty-IF-580, SPO-Xparty-IF-581); `pool witness import` itself reads no transfer file and offers nothing (the port note of SPO-05d-PRE-015: the import is persisted and reported as done)"
+"SPO-05d-PRE-015" = "done by another command: `offline witness add`, `list`, `sign` and `import` carry witness files in the transfer file (SPO-Xparty-IF-580, SPO-Xparty-IF-581); `pool witness import` itself reads no transfer file and offers nothing (the port note of SPO-05d-PRE-015: the import is persisted and reported as done)"
 # 13b (answer transaction: no required signers in the body).
 "SPO-13b-EXT-005" = "display and command detail: upstream omits --output-text on three calls and relies on the pinned cardano-cli default; the port builds, sizes and signs natively and runs no cardano-cli text query, so there is no format to rely on"
 "SPO-13b-SEC-001" = "an upstream defect, not reproduced: the vault signer reads the cold signing key into guarded memory for the one witness and releases it in every path, hardware payment included"
@@ -449,3 +441,4 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Xrelay", "Cke
 # and ExportPoolInfo. Each id below is not ported as a behaviour, for the reason given.
 "SPO-12a-IN-001" = "the external tool `token-metadata-creator` and its `cardanometa` path setting are not ported: the registry entry is built and signed natively (domain/tokenmeta, signed through ports.RegistrySigner, ADR 0007), so no tool is searched for"
 "SPO-0x-OUT-013" = "true by construction, not tested: the use case holds no submitter port, so no certificate is submitted; they are inputs for the registration use cases"
+"SPO-Xcustody-SEC-623" = "a statement of what one binary does not protect against (ADR 0011, amendment One binary); the rules that remain are tested as INV-007, INV-620, INV-621 and SEC-622"

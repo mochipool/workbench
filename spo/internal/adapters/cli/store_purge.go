@@ -8,19 +8,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mochipool/workbench/spo/internal/app/peerlink"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
 
 // purgeWord is what is typed to delete the records.
 const purgeWord = "delete"
-
-var retiredKinds = []ports.Kind{ports.RetiredRelayList, ports.RetiredRelayAddr}
 
 func (a *app) storePurgeRetired() *cobra.Command {
 	var dryRun bool
@@ -52,18 +50,9 @@ someone else may have had one, treat the pre-shared key as known to them.`,
 
 func (a *app) purgeRetired(ctx context.Context, s *session, dryRun bool) error {
 	w := a.d.Out
-	var refs []ports.NamedRef
-	var names, counts []string
-	for _, k := range retiredKinds {
-		ns, err := labels.Named(s.Anchored).NamedRecords(ctx, k)
-		if err != nil {
-			return err
-		}
-		for _, n := range ns {
-			refs = append(refs, ports.NamedRef{Name: n, Kind: k})
-			names = append(names, n)
-		}
-		counts = append(counts, string(k)+": "+strconv.Itoa(len(ns)))
+	refs, err := peerlink.ListRetired{Names: labels.Named(s.Anchored)}.Run(ctx)
+	if err != nil {
+		return err
 	}
 	if len(refs) == 0 {
 		fmt.Fprintln(w, "No records of the removed relay client are stored.")
@@ -94,21 +83,10 @@ func (a *app) purgeRetired(ctx context.Context, s *session, dryRun bool) error {
 	if strings.TrimSpace(typed) != purgeWord {
 		return errors.New("not confirmed: nothing was deleted")
 	}
-	// The entry comes first: what cannot be recorded does not happen.
-	if err := a.d.WorkspaceAuditor(a.workspace, s.Store, "").Record(ctx, ports.AuditEvent{
-		Operation: "purge-retired-relay", Owners: names, Detail: counts, Acknowledged: true,
-	}); err != nil {
+	if err := (peerlink.PurgeRetired{Store: s.Store, Audit: func(st ports.NamedStore) ports.WorkspaceAuditor {
+		return a.d.WorkspaceAuditor(a.workspace, st, "")
+	}}).Run(ctx, refs); err != nil {
 		return err
-	}
-	if err := s.Store.Update(ctx, func(nw ports.NamedWriter) error {
-		for _, r := range refs {
-			if err := nw.Delete(r); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		return fmt.Errorf("the records were not deleted: %w", err)
 	}
 	fmt.Fprintf(w, "Deleted %d record(s). Backups made before still hold them.\n", len(refs))
 	return nil

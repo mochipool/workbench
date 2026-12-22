@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/hwcli"
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/app/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
@@ -256,7 +257,7 @@ func (registeredDRep) DRepState(context.Context, chain.DRepID) (chain.Reading[ch
 // signed with the same two hardware witnesses as a registration (SPO-21b-INV-006),
 // on a Ledger and on a Keystone; a Trezor has no DRep key to begin with.
 //
-// spec: SPO-21b-INV-006, SPO-21b-EXT-006, SPO-21b-INV-002
+// spec: SPO-21b-INV-006, SPO-21b-EXT-006, SPO-21b-INV-002, SPO-Xcustody-INV-760, SPO-Xcustody-INV-762
 func TestDRepUpdateOnLedgerAndKeystone(t *testing.T) {
 	for _, dev := range [][2]string{{"Ledger", "8.0.8"}, {"Keystone", "1.7.7"}} {
 		w := world.New(t)
@@ -279,8 +280,9 @@ func TestDRepUpdateOnLedgerAndKeystone(t *testing.T) {
 		if ws, err := (native.TxViewer{}).Witnesses(sent); err != nil || len(ws) != 2 {
 			t.Errorf("%s: witnesses %d %v", dev[0], len(ws), err)
 		}
-		// One witness call per key, and the conversion was settled before the first:
-		// the witnesses do not ask the tool to transform the body again.
+		// One witness call for both keys (a device signs the certificate only when it is
+		// shown the DRep key with the payment key), and the conversion was settled before
+		// it: the witness does not ask the tool to transform the body again.
 		seenWitness := false
 		for _, c := range w.HW.Calls() {
 			switch {
@@ -290,8 +292,25 @@ func TestDRepUpdateOnLedgerAndKeystone(t *testing.T) {
 				t.Errorf("%s: a transform after a witness", dev[0])
 			}
 		}
-		if n := w.HW.Count("transaction", "witness"); n != 2 {
+		if n := w.HW.Count("transaction", "witness"); n != 1 {
 			t.Errorf("%s: %d witness calls", dev[0], n)
 		}
+	}
+}
+
+// Expert mode is off by default in the Ledger's app, and it then refuses unrestricted mode
+// (seen with the app 8.0.11 in the emulator): the operator is told to enable it, and
+// nothing is submitted.
+//
+// spec: SPO-21b-PRE-009, SPO-21b-SEC-003
+func TestUnrestrictedModeWithExpertModeOffIsExplained(t *testing.T) {
+	w := world.New(t)
+	w.UseHardware("Ledger", "8.0.8")
+	account(t, w, "hw", custody.PlaceHardware, 700_000_000)
+	drepKey(t, w, "soft", custody.PlaceVault)
+	w.HW.Set("expert", "off")
+	_, err := registerDRep(w).Run(context.Background(), governance.RegisterDRepRequest{DRep: "soft", Payer: "hw.payment", Unrestricted: true})
+	if !errors.Is(err, hwcli.ErrExpertModeRequired) || len(w.Chain.Submitted) != 0 {
+		t.Fatalf("%v, %d submitted", err, len(w.Chain.Submitted))
 	}
 }

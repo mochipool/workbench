@@ -31,6 +31,8 @@ What exists today (commit 1278acc):
 
 `spo-node-keys` stays a separate program. It is not something an operator runs to collaborate: it runs on the block-producer host, and it is the only code allowed to write a plain KES or VRF key (ADR 0011). Folding it into `spo` would put a plaintext key writer into the binary whose build graph proves it has none. This is a correction to "single binary", recorded here so the owner can overrule it.
 
+**Overruled by the owner, 2026-12-22 (issue #78).** `cmd/spo-node-keys` is gone. The helper is `spo node-keys`, a package of its own that the first statement of `main` runs. What that keeps and what it gives up is in [ADR 0011](./0011-key-custody-and-unlock.md#amendment-one-binary), amendment "One binary".
+
 ### 2. Bounded contexts
 
 The contexts below are the map for all later work. A context owns its aggregates and its language. Contexts talk through ports, never through each other's packages.
@@ -122,7 +124,7 @@ Built 2026-12-22 (issue #34; requirements 201 to 205 of [Xpeerlink](../../../spe
   * *A member vouches for its peers.* A device calls each peer under another key, which only the two of them can work out. So a pass names the listen key of its maker and the keys its peers call it under. The price: a new pass after each enrolment, and after a revocation one from everybody who revokes.
   * *It starts unattended*, unlike the workspace: its file is not sealed, and opens nothing.
   * *Still no central point.* An address names the relay of its owner, so members may use different ones, and changing to another is new cards, not new identities.
-* **Not confirmed on separate machines** (issue #44): everything above was run on one computer, over a loopback DERP server; since 2026-12-22 also with every operator and the relay in a process of its own (`TestProcs...` in `cmd/spo`). In particular NAT traversal, public or private DERP servers, several engines of one host behind one NAT, sleep and address changes, and long idle periods.
+* **Not confirmed on separate machines** (issue #44): everything above was run on one computer, over a loopback DERP server; since 2026-12-22 also with every operator and the relay in a process of its own (`TestProcs...` in `cmd/spo`), and between networks simulated with Linux namespaces (`TestNetlab...`): NAT traversal with an ordinary and a port-randomising NAT, no UDP, a change of address and a relay restart ([Networks](../../development/real-service-tests.md#networks)). Still open: real NATs and middleboxes, public DERP servers, several engines of one host behind one NAT, sleep, and long idle periods.
 
 ### 5. Identity and proof of authenticity
 

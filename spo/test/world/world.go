@@ -228,7 +228,7 @@ func (w *World) UseHardware(vendor, app string) *HW {
 	}
 	cfg := hwcli.Config{
 		Toolchain: stubToolchain{bin}, Runner: execx.OS{}, Files: hwcli.StoreFiles{Store: w.Store.Anchor()},
-		TxID: w.Ledger.TransactionID, PolicyID: w.Ledger.PolicyID, Network: hwcli.Network{Magic: 2},
+		TxID: w.Ledger.TransactionID, PolicyID: w.Ledger.PolicyID, BodyKeys: native.TxViewer{}.BodyKeys, Network: hwcli.Network{Magic: 2},
 		Timeout: 3 * time.Second, Poll: 20 * time.Millisecond, Attempt: 2 * time.Second, TempRoot: tmp,
 		Env: []string{"FAKEHW_CONFIG=" + h.cfgPath},
 	}
