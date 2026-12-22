@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -40,6 +41,27 @@ func (l *Local) Seal(to party.Identity, body party.Body, now, expires time.Time)
 
 // SignCard implements ports.LocalIdentity.
 func (l *Local) SignCard(body []byte) ([64]byte, error) { return l.p.sign(party.LinkCardMessage(body)) }
+
+// SignDeviceRevoke implements ports.LocalIdentity. The device named is always this
+// identity's own, and the statement is verified, as a peer will, before it is
+// returned.
+//
+// spec: SPO-Xmail-IF-061
+func (l *Local) SignDeviceRevoke(notBefore int64) ([64]byte, error) {
+	id := l.p.Identity()
+	b, err := walletproof.DeviceRevokeBytes(id.Fingerprint(), notBefore)
+	if err != nil {
+		return [64]byte{}, err
+	}
+	sig, err := l.p.sign(b)
+	if err != nil {
+		return [64]byte{}, err
+	}
+	if _, err := walletproof.VerifyDeviceRevoke(id.Ed25519, id.X25519, notBefore, sig, notBefore, walletproof.DefaultPolicy()); err != nil {
+		return [64]byte{}, fmt.Errorf("the revoke this device signed does not verify: %w", err)
+	}
+	return sig, nil
+}
 
 // Open implements ports.EnvelopeOpener.
 func (l *Local) Open(env []byte, lookup func(party.Fingerprint) (party.Party, bool), now time.Time) (ports.OpenedEnvelope, error) {

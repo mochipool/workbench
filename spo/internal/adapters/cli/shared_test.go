@@ -17,6 +17,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/tui"
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/walletproof/walletprooftest"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
@@ -445,4 +446,31 @@ func TestHostileTextInTheLists(t *testing.T) {
 	if s := d.Screen(); strings.Contains(s, "\u202e") || strings.Contains(s, "session ON") {
 		t.Errorf("the screen:\n%s", s)
 	}
+}
+
+// The TUI says that a peer's wallet proof ends soon, and lists a peer's question for
+// a newer one among the decisions.
+//
+// spec: SPO-Xmail-OUT-014, SPO-Xmail-IF-062
+func TestAnEndingProofIsShownInTheLists(t *testing.T) {
+	p := newProofPair(t)
+	now := p.wa.Clock.Now().Unix()
+	st := walletprooftest.NewWallet(5).BindingStatement(p.wb.Identity.Fingerprint, now, now+86400*5+60, false)
+	if err := p.wa.AcceptProof("bob", p.wb.Identity.Fingerprint, st.Sign1, st.COSEKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.wb.Node().AskRenewal(context.Background(), []string{"alice"}); err != nil {
+		t.Fatal(err)
+	}
+	carry(t, p.fb, p.fa)
+	f := linked(t, fakelink.NewHub(), p.wa, p.wb, "bob")()
+	d, _, _ := screenOf(t, f)
+	d.Press("o")
+	see(t, d, "Passphrase: ")
+	d.Answer(ptPass)
+	see(t, d, "session off, lists open")
+	d.Press("4")
+	see(t, d, "bob", "ENDS IN 5 DAYS")
+	d.Press("2")
+	see(t, d, "asks for a newer wallet proof of this device")
 }

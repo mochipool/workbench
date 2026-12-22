@@ -46,13 +46,13 @@ SPO_TEST_VAULT_ADDR=http://127.0.0.1:8200 SPO_TEST_VAULT_TOKEN=root go test -cou
 
 | Service | Version | Passed | Differs or skipped |
 | --- | --- | --- | --- |
-| HashiCorp Vault, own server (raft, TLS) | 2.2.3 | The adapter tests, apart from two whose expectation or client was then corrected (standby without an active node, cut answers); re-run passed | Namespaces: Enterprise only, skipped |
-| HashiCorp Vault, dev server in a container | 2.2.3 | The adapter tests that need no server of their own | Seal, standby, audit log: skipped |
-| HashiCorp Vault, own server | 1.13.0 | The adapter tests | `associated_data` works from this version |
+| HashiCorp Vault, own server (raft, TLS) | 2.2.3 | The adapter tests and the command-layer tests | Namespaces: Enterprise only, skipped |
+| HashiCorp Vault, dev server in a container | 2.2.3 | The adapter tests that need no server of their own, and the command-layer tests | Seal, standby, audit log: skipped |
+| HashiCorp Vault, own server | 1.13.0 | The adapter tests (the command layer was not run on it) | `associated_data` works from this version |
 | HashiCorp Vault, own server | 1.12.11 | Refused, as it must be | Ignores `associated_data` with a warning |
-| OpenBao, own server (raft, TLS) | 2.7.4 | The adapter tests, namespaces included | |
+| OpenBao, own server (raft, TLS) | 2.7.4 | The adapter tests, namespaces included, and the command-layer tests | |
 
-At the command layer, `TestRealVaultUsingAColdKeyAsksNothingMore` passed on Vault 2.2.3 (own and dev) and OpenBao 2.7.4. `TestRealVaultThroughTheCommandLayer` **has not passed yet**: its `spo serve` step waited for the wrong text; that is corrected and not run again.
+The command-layer tests are `TestRealVaultThroughTheCommandLayer` and `TestRealVaultUsingAColdKeyAsksNothingMore` in `cmd/spo`. All rows ran on the same code.
 
 What the tests cover: the contract with each AEAD key type (`aes128-gcm96`, `aes256-gcm96`, `chacha20-poly1305`) and with a service, batch, periodic and AppRole token under the documented policy; a JWT login against Vault's own JWT method with a key pair of the test; refused keys (derived, RSA, Ed25519, HMAC, missing); a root token, an unknown token, a revoked one (before and while the client holds it), an expired one, a renewed one, one that runs out of uses; a policy without decrypt and a policy for nothing; a rotated Transit key, `rewrap`, `min_decryption_version`; a sealed, stopped and restarted server; no CA, another CA, a name the certificate does not have; a standby that forwards, one that redirects, one whose active node is gone; answers damaged by a proxy in front (huge, padded, cut, doubled, HTML, empty, slow). At the command layer: `slot add-backend`, `--unlock backend`, `spo serve`, a slot removed and added again after a key rotation, a revoked token, a sealed server while the passphrase still opens, and the number of calls an unlock and a cold-key operation make (three, and no more).
 
@@ -114,7 +114,7 @@ SPO_TEST_KMS_ROLE_ARN=arn:aws:iam::000000000000:role/spo go test -count=1 -v -ru
 | Emulator | Version | Passed | Differs or skipped |
 | --- | --- | --- | --- |
 | moto (`test/realsvc/moto_kms.py`) | 5.2.7 | Contract, refused credentials (signature, session token, key id, a session without `kms:Decrypt`), faulty answers | Leaves out `EncryptionAlgorithm`, which the script adds; words refusals in XML with status 403; does not check the time; no web identity; key states skipped |
-| LocalStack | 4.14.0 | Contract, web identity through its STS, faulty answers; of the key states: disabled, scheduled for deletion, another key, another region | Checks no signature; encrypts with an asymmetric key under `SYMMETRIC_DEFAULT`, which AWS documents as refused. The test failed on that and now only logs it; not run again |
+| LocalStack | 4.14.0 | Contract, web identity through its STS, faulty answers; of the key states: disabled, scheduled for deletion, another key, another region | Checks no signature; encrypts with an asymmetric key under `SYMMETRIC_DEFAULT`, which AWS documents as refused. The test logs that and goes on. The test of refused credentials is skipped |
 
 What remains for a real AWS KMS:
 
@@ -123,3 +123,20 @@ What remains for a real AWS KMS:
 * AWS's own refusal of a request more than five minutes off. The emulators do not check the time; the default suite does, against a stand-in taught AWS's documented answer.
 * Real throttling (the tests put a proxy in front that answers in AWS's words), the public STS with a real web identity, and an IAM Identity Center session.
 * Other clouds: `spo` has no client for Google Cloud KMS or Azure Key Vault. Only Vault Transit and AWS KMS are built.
+
+## S3 (backup and mailbox)
+
+| Variable | Meaning |
+| --- | --- |
+| `SPO_TEST_S3_ENDPOINT` | `https://host[:port]`, or `http://` to a loopback address |
+| `SPO_TEST_S3_ACCESS_KEY`, `SPO_TEST_S3_SECRET_KEY` | the access key and its secret |
+| `SPO_TEST_S3_BUCKET` | a bucket for tests |
+| `SPO_TEST_S3_REGION` | the region to sign for (default `us-east-1`) |
+
+The tests are named `TestRealS3…`. The helpers of each service (`spo/test/s3real`, `spo/test/realsvc`) list any optional variables.
+
+## In CI
+
+The `services` job of [`go.yml`](../../.github/workflows/go.yml) runs them against Vault in dev mode, Vault binaries of two releases, MinIO built from its source tag, and the KMS and STS emulator `spo/test/realsvc/moto_kms.py`. It runs the `Real` tests of every package that imports one of the helpers, and fails when none of `TestRealS3…` or `TestRealVault…` passed.
+
+None of this is AWS or a production Vault.
