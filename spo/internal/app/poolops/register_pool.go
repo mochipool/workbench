@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,11 +26,20 @@ import (
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
+// MinValidFor and MaxValidFor bound RegisterPool.ValidFor. The upper one is what a
+// signing request may live (SPO-Xparty-INV-009).
+const (
+	MinValidFor = 10 * time.Minute
+	MaxValidFor = party.MaxRequestLifetime
+)
+
 // Refusals of RegisterPool.
 var (
+	// ErrValidFor: the wished validity is out of range.
+	ErrValidFor = errors.New("a transaction whose signatures are collected is valid for 10 minutes to 7 days")
 	// ErrCollectionOpen: a type or a message was given while a witness
 	// collection is open; they are fixed by the stored body (SPO-05c-PRE-003).
-	ErrCollectionOpen = errors.New("a witness collection is open: the type and the message are fixed by its stored transaction; discard the collection to change them")
+	ErrCollectionOpen = errors.New("a witness collection is open: the type, the message and the end of its validity are fixed by its stored transaction; discard the collection to change them (spo pool witness clear POOL)")
 	// ErrCollectionExpired: the stored collection's TTL is below the tip
 	// (SPO-05c-INV-008).
 	ErrCollectionExpired = errors.New("the witness collection has expired: discard it and register again")
@@ -93,6 +103,10 @@ type RegisterPool struct {
 	// is signed, queued or submitted; required when Sources is
 	// SingleSourceAcknowledged.
 	OnSingle ports.SingleSourceHook
+	// Accounts and AccountCross read the owners' stake addresses; nil lists them as
+	// not checked.
+	Accounts     ports.RewardAccountReader
+	AccountCross ports.RewardAccountReader
 	// Metadata downloads poolMetaUrl for the hash check; nil skips the check
 	// (offline: it runs at execute, SPO-05c-MODE-004).
 	Metadata ports.MetadataFetcher
@@ -110,10 +124,22 @@ type RegisterPool struct {
 
 	NetworkID uint8
 	DefTTL    uint64
+	// ValidFor is how long the transaction may be collected and sent, at most
+	// MaxValidFor; zero means DefTTL. Genesis turns it into slots and gives the time
+	// of the last one; nil shows the slot alone.
+	ValidFor time.Duration
+	Genesis  ports.GenesisReader
+	// Viewer decodes the stored transaction for the last question; nil shows the
+	// amounts that were recorded.
+	Viewer    ports.TxViewer
 	Selection txbuild.SelectionStrategy
 	// AllowUnverified goes on from the descriptor when the chain could not
 	// say whether the pool is registered; the result lists it.
 	AllowUnverified bool
+	// FirstRegistration is the operator's word that this pool was never registered.
+	// It answers one question only, when no source could, and is refused when a
+	// source or the descriptor says that the pool was.
+	FirstRegistration bool
 	// AllowPending lets a slot that no connected signer can answer now, or that
 	// is assigned to a co-signer, stay empty: the collection is OpenIncomplete
 	// and a transfer file is written for it.
@@ -211,6 +237,9 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 	if err != nil {
 		return RegisterResult{}, err
 	}
+	if uc.ValidFor != 0 && (uc.ValidFor < MinValidFor || uc.ValidFor > MaxValidFor) {
+		return RegisterResult{}, fmt.Errorf("%w, not %s", ErrValidFor, uc.ValidFor)
+	}
 	name, err := poolName(req.Pool)
 	if err != nil {
 		return RegisterResult{}, err
@@ -255,7 +284,7 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 	}
 
 	if in.coll != nil {
-		if req.Type != "" || len(req.Message) > 0 || req.Extras != nil {
+		if req.Type != "" || len(req.Message) > 0 || req.Extras != nil || uc.ValidFor != 0 {
 			return RegisterResult{}, ErrCollectionOpen
 		}
 		coll := *in.coll
@@ -297,10 +326,17 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 			for _, o := range in.owners {
 				certs = append(certs, o.deleg)
 			}
-			// spec: SPO-Xparty-OUT-008
-			res.Unchecked = append(res.Unchecked, "whether the stake address of every owner is registered on the chain: the ledger refuses the whole transaction when one is not (each owner: spo stake status NAME, then spo stake register NAME.staking PAYER)")
+			if err := uc.ownerAccounts(ctx, in, &res); err != nil {
+				return RegisterResult{}, err
+			}
 		}
-		ttl, err := txbuild.TTL(tip, uc.DefTTL)
+		slots := uc.DefTTL
+		if uc.ValidFor != 0 {
+			if slots, err = uc.slotsIn(ctx, uc.ValidFor); err != nil {
+				return RegisterResult{}, err
+			}
+		}
+		ttl, err := txbuild.TTL(tip, slots)
 		if err != nil {
 			return RegisterResult{}, err
 		}
@@ -325,21 +361,30 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 				return RegisterResult{}, err
 			}
 		}
-		slots, err := uc.slots(draft, in)
+		wslots, err := uc.slots(draft, in)
 		if err != nil {
 			return RegisterResult{}, err
 		}
 		// SPO-05c-INV-007: the fee is estimated for 2 + owners witnesses.
 		witnesses := uint(2 + len(in.owners))
-		prep, err := uc.Pipeline.PreparePartial(draft, slots, witnesses, uc.AllowPending)
+		prep, err := uc.Pipeline.PrepareWith(draft, wslots, witnesses, txflow.PrepareOptions{AllowPending: uc.AllowPending, DeviceElsewhere: in.hardware()})
 		if err != nil {
 			return RegisterResult{}, err
+		}
+		if in.hardware() && !prep.Hardware() {
+			res.Unchecked = append(res.Unchecked, "a signature comes from a hardware wallet on another computer, and whether the transaction has the form that a device accepts was not checked: cardano-hw-cli is not here")
 		}
 		inp := txflow.Input{Draft: draft, Params: params, TTL: ttl, Prepared: prep, Witnesses: witnesses, Queued: uc.queued(in, typ),
 			Summary: uc.summary(in, typ, "body", nil)}
 		inp.Summary.Sources, inp.Summary.SingleSource, inp.Summary.Unchecked = res.Sources, res.SingleSource, res.Unchecked
 		inp.Summary.Source, inp.Summary.SourceAddr = in.payer.name, in.payer.addr
-		inp.Summary.Attachments = draft.AttachmentLines()
+		names := map[stake.KeyHash]string{}
+		for _, o := range in.owners {
+			names[stake.KeyHash(o.hash)] = o.desc.Name + ".staking"
+		}
+		inp.Summary.Attachments = draft.AttachmentLines(names)
+		inp.Summary.ValidUntil, inp.Summary.ValidFor = uc.validity(ctx, ttl, tip)
+		inp.Summary.Notes = append(inp.Summary.Notes, waitNote(len(prep.Pending), inp.Summary.ValidFor)...)
 		inp.Summary.Deposit, err = draft.Deposits()
 		if err != nil {
 			return RegisterResult{}, err
@@ -359,6 +404,48 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 
 		return uc.open(ctx, in, inp, b, prep, typ, tip, ttl, &bs, res)
 	}
+}
+
+func (uc RegisterPool) slotsIn(ctx context.Context, d time.Duration) (uint64, error) {
+	if uc.Genesis == nil {
+		return 0, errors.New("the length of a slot is not known here (no genesis), so a validity time cannot be turned into a slot")
+	}
+	g, err := uc.Genesis.Genesis(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return g.SlotsIn(d)
+}
+
+// validity is when a slot starts and how long that is after the tip, zero where the
+// genesis cannot say.
+//
+// spec: SPO-Xparty-OUT-201
+func (uc RegisterPool) validity(ctx context.Context, ttl uint64, tip chain.Tip) (time.Time, time.Duration) {
+	if uc.Genesis == nil || ttl < tip.Slot {
+		return time.Time{}, 0
+	}
+	g, err := uc.Genesis.Genesis(ctx)
+	if err != nil || g.SlotLength <= 0 {
+		return time.Time{}, 0
+	}
+	at, err := g.SlotTime(ttl)
+	if err != nil {
+		return time.Time{}, 0
+	}
+	return at, time.Duration(ttl-tip.Slot) * g.SlotLength
+}
+
+// waitNote says, before anything is signed, what the wait for others means.
+func waitNote(open int, left time.Duration) []string {
+	if open == 0 {
+		return nil
+	}
+	out := []string{"leave the paying address alone until this is sent: the transaction spends all it holds, and another payment from it makes every signature worthless"}
+	if left > 0 && left < 48*time.Hour {
+		out = append(out, fmt.Sprintf("%d signature(s) come from elsewhere: they must arrive, and you must send the transaction, within %d h. More time: --valid-for 3d (at most 7d)", open, int(left/time.Hour)))
+	}
+	return out
 }
 
 // early plans the signatures against a draft that has the certificates but
@@ -416,6 +503,65 @@ func (uc RegisterPool) open(ctx context.Context, in regInputs, inp txflow.Input,
 	return uc.finish(ctx, in, inp, coll, spec, res, tip)
 }
 
+// stored fills the last question from the transaction that will be sent: its bytes
+// are decoded again, and the deposit is what its inputs hold beyond its outputs and
+// its fee, so an amount written in the descriptor cannot stand for another.
+//
+// spec: SPO-Xparty-OUT-202
+func (uc RegisterPool) stored(ctx context.Context, in regInputs, coll pool.Collection, sum *ports.TxSummary) error {
+	if uc.Viewer == nil {
+		sum.Leaving, sum.Recorded = coll.PayAmount, true
+		return nil
+	}
+	body, err := uc.Viewer.BodyOf(coll.Body.CBOR)
+	if err != nil {
+		return fmt.Errorf("the stored transaction cannot be shown, so it is not sent: %w", err)
+	}
+	v, err := uc.Viewer.View(body)
+	if err != nil {
+		return fmt.Errorf("the stored transaction cannot be shown, so it is not sent: %w", err)
+	}
+	sum.Inputs, sum.Fee, sum.Outputs = len(v.Inputs), chain.Lovelace(v.Fee), nil
+	var out, back uint64
+	for _, o := range v.Outputs {
+		sum.Outputs = append(sum.Outputs, txbuild.Output{Address: chain.Address(o.Address), Lovelace: chain.Lovelace(o.Lovelace)})
+		out += o.Lovelace
+		if o.Address == string(in.payer.addr) {
+			back += o.Lovelace
+		}
+	}
+	recorded := func(why string) error {
+		sum.Leaving, sum.Recorded = coll.PayAmount, true
+		sum.Deposit = 0
+		if coll.PayAmount >= sum.Fee {
+			sum.Deposit = coll.PayAmount - sum.Fee
+		}
+		sum.Unchecked = append(slices.Clone(sum.Unchecked), "the deposit and the total, which are as recorded when the transaction was built: "+why)
+		return nil
+	}
+	utxos, err := uc.Utxos.Utxos(ctx, in.payer.addr)
+	if err != nil {
+		return recorded("the paying address could not be read (" + err.Error() + ")")
+	}
+	held := map[party.ViewInput]uint64{}
+	for _, u := range utxos {
+		held[party.ViewInput{TxID: u.TxID, Index: u.Index}] = uint64(u.Lovelace)
+	}
+	var spent uint64
+	for _, i := range v.Inputs {
+		n, ok := held[i]
+		if !ok {
+			return recorded(fmt.Sprintf("the input %x#%d is not at the paying address (any more). If it was spent, the network refuses this transaction: start again with spo pool witness clear %s", i.TxID[:], i.Index, in.name))
+		}
+		spent += n
+	}
+	if spent < out+v.Fee {
+		return fmt.Errorf("the stored transaction does not add up: its inputs hold %d lovelace, its outputs and its fee are %d", spent, out+v.Fee)
+	}
+	sum.Deposit, sum.Leaving = chain.Lovelace(spent-out-v.Fee), chain.Lovelace(spent-back)
+	return nil
+}
+
 func changeOf(s txbuild.BodySpec) chain.Lovelace {
 	if len(s.Outputs) == 0 {
 		return 0
@@ -452,7 +598,7 @@ func (uc RegisterPool) store(ctx context.Context, in regInputs, coll pool.Collec
 			if err != nil {
 				return fmt.Errorf("the verification key of slot %s: %w", slot, err)
 			}
-			tf, err := pool.NewTransferFile(coll, slot, in.name, d.Text(pool.FieldMetaTicker), rfc5322(time.Unix(int64(coll.ID), 0).In(now.Location())), vk)
+			tf, err := newTransferFile(coll, slot, in.name, d, now.Location(), vk)
 			if err != nil {
 				return err
 			}
@@ -466,6 +612,10 @@ func (uc RegisterPool) store(ctx context.Context, in regInputs, coll pool.Collec
 	return written, err
 }
 
+func newTransferFile(coll pool.Collection, slot, name string, d *pool.Descriptor, loc *time.Location, vk []byte) (pool.TransferFile, error) {
+	return pool.NewTransferFile(coll, slot, name, d.Text(pool.FieldMetaTicker), rfc5322(time.Unix(int64(coll.ID), 0).In(loc)), vk)
+}
+
 // finish reports an incomplete collection, or assembles and delivers a
 // complete one.
 //
@@ -475,6 +625,7 @@ func (uc RegisterPool) finish(ctx context.Context, in regInputs, inp txflow.Inpu
 	res.CollectionID = coll.ID
 	res.State = coll.State(tip.Slot)
 	res.Missing = coll.Missing()
+	res.TTL = coll.TTL
 	if res.State == pool.CollectionOpenIncomplete {
 		return res, nil
 	}
@@ -492,10 +643,14 @@ func (uc RegisterPool) finish(ctx context.Context, in regInputs, inp txflow.Inpu
 	}
 	sum := uc.summary(in, coll.Type, "submit", nil)
 	sum.Source, sum.SourceAddr = in.payer.name, in.payer.addr
+	sum.ValidUntil, sum.ValidFor = uc.validity(ctx, coll.TTL, tip)
 	sum.TxID, sum.TTL, sum.Route, sum.Deposit = coll.Body.ID, coll.TTL, uc.Pipeline.Route(), res.Deposit
 	sum.Sources, sum.SingleSource, sum.Unchecked = res.Sources, res.SingleSource, res.Unchecked
 	if spec != nil {
 		sum.Inputs, sum.Outputs, sum.Fee, sum.Message = len(spec.Inputs), spec.Outputs, spec.Fee, spec.Message
+		sum.Leaving = coll.PayAmount
+	} else if err := uc.stored(ctx, in, coll, &sum); err != nil {
+		return res, err
 	}
 	yes, err := uc.Pipeline.Confirmer.Confirm(ctx, sum)
 	if err != nil {
@@ -736,7 +891,7 @@ func (uc RegisterPool) bind(c *pool.Collection, in regInputs) error {
 
 // read gathers what the registration needs from the store.
 //
-// spec: SPO-05c-IN-001, SPO-05c-IN-003, SPO-05c-PRE-001, SPO-05c-PRE-002, SPO-05c-PRE-005, SPO-05c-PRE-006, SPO-05c-INV-004, SPO-05c-INV-006
+// spec: SPO-Xparty-PRE-202, SPO-05c-IN-001, SPO-05c-IN-003, SPO-05c-PRE-001, SPO-05c-PRE-002, SPO-05c-PRE-005, SPO-05c-PRE-006, SPO-05c-INV-004, SPO-05c-INV-006
 func (uc RegisterPool) read(r ports.NamedReader, name, pn string) (regInputs, error) {
 	in := regInputs{name: name, vkeys: map[string]ports.NamedRef{}}
 	var err error
@@ -763,11 +918,23 @@ func (uc RegisterPool) read(r ports.NamedReader, name, pn string) (regInputs, er
 	} else {
 		in.coldHW = hws
 	}
-	if in.coldKey, err = keyring.Held(r, custody.RolePoolCold, name, ErrNoSigningKey); err != nil {
-		return in, fmt.Errorf("%w: %v", ErrNoColdSigner, err)
-	}
 	// The collection of an earlier run: it carries its own body (SPO-05c-INV-003).
 	if in.coll, err = in.d.Collection(uc.TxIDs.TransactionID); err != nil {
+		return in, err
+	}
+	in.coldKey, err = keyring.Held(r, custody.RolePoolCold, name, ErrNoSigningKey)
+	if errors.Is(err, ErrNoSigningKey) && (uc.AllowPending || in.coll != nil) {
+		// The cold key is on another computer and only its public half is here: its
+		// slot stays open and is signed by file (SPO-Xparty-PRE-202).
+		in.coldKey, err = keyring.Resolve(r, custody.RolePoolCold, name)
+		if e, perr := pool.ParseEnvelope(nodeEnv); perr == nil && strings.Contains(e.Description, "Hardware") {
+			in.coldHW = true
+		}
+	}
+	if errors.Is(err, ErrNoSigningKey) {
+		return in, fmt.Errorf("%w: %v", ErrNoColdSigner, err)
+	}
+	if err != nil {
 		return in, err
 	}
 	if in.coll != nil {
@@ -899,6 +1066,15 @@ func (uc RegisterPool) thirdParty(ctx context.Context, in regInputs, res *Regist
 //
 // spec: SPO-05c-INV-002, SPO-05c-PRE-004, SPO-05c-MODE-001, SPO-05c-MODE-002, SPO-05c-MODE-003
 func (uc RegisterPool) decideType(ctx context.Context, in regInputs, forced pool.RegistrationType, res *RegisterResult) (pool.RegistrationType, error) {
+	const newPool = "that this pool was never registered"
+	if uc.FirstRegistration {
+		switch {
+		case forced != "":
+			return "", fmt.Errorf("%w: say either the type or that this is the first registration", ErrNotFirst)
+		case in.d.Has(pool.FieldRegSubmitted) || in.d.Has(pool.FieldDeregSubmit):
+			return "", fmt.Errorf("%w: the descriptor records that it was registered before", ErrNotFirst)
+		}
+	}
 	ti := pool.TypeInput{Forced: forced, DeregSubmitted: in.d.Has(pool.FieldDeregSubmit), DescriptorRegistered: in.d.Has(pool.FieldRegSubmitted)}
 	if forced != "" || ti.DeregSubmitted {
 		return pool.DecideType(ti) // the chain is not consulted
@@ -909,22 +1085,40 @@ func (uc RegisterPool) decideType(ctx context.Context, in regInputs, forced pool
 	}
 	rd, srcs, single, err := uc.readPool(ctx, in.poolID)
 	if err != nil {
+		if errors.Is(err, errUnknown) && uc.FirstRegistration {
+			res.Unchecked = append(res.Unchecked, newPool+", which you said: "+err.Error())
+			return pool.PoolRegistration, nil
+		}
 		if errors.Is(err, errUnknown) && uc.AllowUnverified {
 			res.Unchecked = append(res.Unchecked, "the registration type comes from the descriptor: "+err.Error())
 			return pool.DecideType(ti)
 		}
 		return "", err
 	}
+	if uc.FirstRegistration && !rd.IsNone() {
+		return "", fmt.Errorf("%w: %s says %s", ErrNotFirst, srcs[0], describePool(rd))
+	}
+	if rd.IsNone() && len(srcs) == 1 && !single {
+		res.Unchecked = append(res.Unchecked, newPool+", with a second source: "+string(srcs[0])+" reads it from the state of the ledger. Were it wrong, the network refuses the transaction and nothing is paid")
+	}
 	ti.Chain = &rd
 	res.Sources, res.SingleSource = srcs, single
 	return pool.DecideType(ti)
 }
 
+// ErrNotFirst refuses --first-registration where something says otherwise.
+var ErrNotFirst = errors.New("this is not the first registration of the pool")
+
 var errUnknown = errors.New("the pool state is unknown")
 
 // readPool reads the registration state of the harmful class: Unknown is an
 // error and never "not registered"; one source needs the policy's
-// acknowledgement, two must agree (ADR 0006).
+// acknowledgement, two must agree (ADR 0006). One reading needs no second source:
+// "never registered", which only a source that reads the state of the ledger gives.
+// Were it false, the ledger would count no deposit for a pool that exists, the
+// amounts of the transaction would not add up, and it would be refused at no cost.
+//
+// spec: SPO-Xparty-MODE-201
 func (uc RegisterPool) readPool(ctx context.Context, id chain.PoolID) (chain.Reading[chain.PoolState], []chain.Source, bool, error) {
 	var zero chain.Reading[chain.PoolState]
 	r, err := uc.Pools.PoolState(ctx, id)
@@ -932,6 +1126,15 @@ func (uc RegisterPool) readPool(ctx context.Context, id chain.PoolID) (chain.Rea
 		return zero, nil, false, fmt.Errorf("the pool state from %s: %w", uc.Pools.Source(), err)
 	}
 	if r.IsUnknown() {
+		if uc.CrossCheck != nil {
+			switch r2, err := uc.CrossCheck.PoolState(ctx, id); {
+			case err != nil || r2.IsUnknown():
+			case r2.IsNone():
+				return r2, []chain.Source{uc.CrossCheck.Source()}, false, nil
+			default:
+				return zero, nil, false, fmt.Errorf("%w: %s says %s, but %s did not answer: %s", ErrSingleSource, uc.CrossCheck.Source(), describePool(r2), uc.Pools.Source(), r.Why())
+			}
+		}
 		return zero, nil, false, fmt.Errorf("%w: %s: %s", errUnknown, uc.Pools.Source(), r.Why())
 	}
 	srcs := []chain.Source{uc.Pools.Source()}
@@ -948,10 +1151,13 @@ func (uc RegisterPool) readPool(ctx context.Context, id chain.PoolID) (chain.Rea
 			}
 			corroborated = true
 			srcs = append(srcs, uc.CrossCheck.Source())
-		} else if uc.Sources != SingleSourceAcknowledged {
+		} else if uc.Sources != SingleSourceAcknowledged && !r.IsNone() {
 			return zero, nil, false, fmt.Errorf("%w: %s says %s, but %s did not answer: %s", ErrSingleSource,
 				uc.Pools.Source(), describePool(r), uc.CrossCheck.Source(), r2.Why())
 		}
+	}
+	if !corroborated && r.IsNone() && uc.Sources != SingleSourceAcknowledged {
+		return r, srcs, false, nil
 	}
 	if !corroborated {
 		if uc.Sources != SingleSourceAcknowledged {

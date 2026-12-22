@@ -63,17 +63,17 @@ func TestInputsAreOwnedByCredentialAtAnyAddressForm(t *testing.T) {
 	}
 }
 
-// A payment-key request needs every input resolved: one the provider does not
-// know, one it says is spent, a failing provider and a signer with no
-// provider are each a silent refusal, and nothing is signed.
+// A payment-key request needs every input resolved: one the provider says is
+// spent is a silent refusal, and nothing is signed. One it gives no answer for is
+// kept unchecked (TestUncheckedRequest*), also by file, and cannot be reviewed.
 // spec: SPO-Xparty-PR-002, SPO-Xparty-INV-006
 func TestPaymentRequestWithAnUnresolvableInputIsRefusedInSilence(t *testing.T) {
 	f := newFixture(t, payAndStake)
-	unknown := chain.Utxo{TxID: chain.TxID{0xcc}, Lovelace: 5_000_000} // the provider was never told of it
+	unknown := chain.Utxo{TxID: chain.TxID{0xcc}, Lovelace: 5_000_000}
 	spent := chain.Utxo{TxID: chain.TxID{0xcd}, Lovelace: 5_000_000}
 	f.utxos.put(f.testnetAddr(other28), spent)
 	f.utxos.spend(spent)
-	for name, in := range map[string]chain.Utxo{"unknown": unknown, "spent": spent} {
+	for name, in := range map[string]chain.Utxo{"spent": spent} {
 		body := f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{f.own, in},
 			Outputs: []txbuild.Output{{Address: f.testnetAddr(other28), Lovelace: 54_800_000}}})
 		req := f.request(body, custody.RolePayment, f.payHash)

@@ -318,7 +318,7 @@ func TestForgedClosingNoticeIsDroppedAndRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := f.must(f.term(), "party", "inbox", "import", d2)
-	if !strings.Contains(out, "refused CollectionClosed") || !strings.Contains(out, "no request of that coordinator is for that collection") {
+	if !strings.Contains(out, "something this device was not asked about") || !strings.Contains(out, "1 envelope(s) were refused and recorded") {
 		t.Fatalf("a notice about an unknown collection:\n%s", out)
 	}
 }

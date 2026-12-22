@@ -17,7 +17,7 @@ The tests are in `spo/cmd/spo/journeys_e2e_test.go`.
 * You are in the wrong directory: `no workspace in . (workspace.spo not found); create one with: spo init --network <name>`.
 * You mistype a command: `unknown command "lst" for "spo wallet"`, and nothing ran.
 * You choose offline mode (`init` asks, and it is the answer without a terminal): no provider is asked anything, and sessions with peers are impossible.
-* In light mode a first registration stops with `the pool state is unknown`, because Koios cannot say that a pool does not exist. `--allow-unverified` goes on.
+* In light mode a first registration stops with `the pool state is unknown`, because Koios cannot say that a pool does not exist. `--first-registration` says it for this one question. Ogmios and a node can answer it, and need no flag.
 
 `spo list` says what the workspace holds.
 
@@ -59,17 +59,18 @@ The tests are in `spo/cmd/spo/journeys_e2e_test.go`.
 
 **Goal:** a transaction that needs two operators, such as a pool with two owners. Nobody's key moves.
 
-**Steps:** the co-owner gives the public half of the stake key (`spo stake export-key`). The coordinator builds, signs its part, and asks: `spo party request queue`. The other reads `spo party review`, and approves or refuses. The answer comes back by itself, and the coordinator runs `spo pool register` again to send it. The [tutorial](../tutorials/first-collaboration.md) does it step by step.
+**Steps:** the co-owner gives the public half of the stake key (in the link card, `spo party card export --stake-key`, or with `spo stake export-key`), and reads four groups of its address over the phone, which the coordinator types (`spo stake import-key`). The coordinator builds, signs its part, and asks: `spo party request queue`. The other reads `spo party review`, and approves or refuses. The answer comes back by itself, and the coordinator runs `spo pool register` again to send it. The [tutorial](../tutorials/first-collaboration.md) does it step by step.
 
 **What can go wrong**
 
-* The transaction is not what was agreed. The review is worked out from the bytes and from your own view of the chain. What the coordinator wrote is labelled `its claim only`. Look at the pool id, what leaves you, and who gets the rewards.
+* The transaction is not what was agreed. The review is worked out from the bytes and from your own view of the chain. What the coordinator wrote is labelled `its claim only`. It begins with `!!` lines, one for each thing that your signature gives away: rewards that go to somebody else, stake that is delegated, a field of a pool that changes. Read each of them, and look at the pool id and at what leaves you.
 * You refuse: the coordinator reads `declined by bob`. Your reason stays with you.
-* The owner was entered as `external`: there is nobody to ask, and the program says how to name the party.
-* Your chain provider fails at the moment the request comes. Your computer cannot tell whose money moves, so it refuses. **The other side is not told**; your session says how to have it sent again.
-* An owner's stake address is not on the chain: the ledger refuses the finished transaction. The summary lists it as `NOT CHECKED`.
+* The owner was entered as `external`, or the peer cannot sign after all: `spo pool witness assign POOL OWNER PARTY` asks somebody else. The transaction and the other signatures stay, and the one asked before reads that the request was withdrawn.
+* Your chain provider fails at the moment the request comes. Your computer cannot tell whose money moves yet, so it keeps the request as `arrived, not yet checked` and looks again. Nothing can be approved until it could look. The other side reads the same words.
+* An input of the transaction is spent or does not exist. Your computer refuses, and **the other side is not told**; your session says how to have it sent again.
+* An owner's stake address is not on the chain: the ledger would refuse the finished transaction. `pool register` looks before it builds anything, and names the owner and the command (`spo stake register NAME.staking PAYER`, on the computer that holds the key). When your provider gives no answer, the summary lists the owner under `NOT CHECKED`: ask on the phone.
 
-**Not yet:** a check of the owners' stake addresses; the deposit and the fee in the last summary; a change of who signs without a new certificate and a new cold-key signature.
+**The cold key** may be on a computer without a network: [journey 8](#8-the-cold-key).
 
 **Tests:** `TestJourney04AskAndAnswer`, `TestJourney04PeerDeclinesAndWrongWitness`, `TestJourney04ProviderFailsAtDelivery`
 
@@ -84,7 +85,7 @@ The tests are in `spo/cmd/spo/journeys_e2e_test.go`.
 * They never come: `expired at T: it was not delivered to bob, and it is not sent any more`. A session that is open says it, and the next one you open counts it.
 * The line broke halfway: `did not acknowledge it`. It is sent again, and a repeat does nothing.
 
-**Not yet:** a pool registration that waits longer than about 27 hours. That is how long its transaction is valid, and nothing changes it.
+A pool registration waits as long as its transaction is valid: about 27 hours, or what you gave `pool register --valid-for`, at most 7 days. Until it is sent, pay nothing else from the paying address.
 
 **Test:** `TestJourney05PeerOffline`
 
@@ -127,15 +128,18 @@ The tests are in `spo/cmd/spo/journeys_e2e_test.go`.
 
 **Steps:** the online computer writes the chain's state to a file (`spo offline new`, `spo offline add NAME --address ADDR`). Carry it, build and sign on the cold one, carry it back, `spo offline execute`.
 
+**With a co-owner who is a peer:** the online computer takes in the public cold key (`spo pool export-key`, `spo pool import-key`), builds the registration with `--allow-pending`, asks the peer over a session, and gives the cold computer one file: `spo pool witness export POOL POOL.node FILE`, there `spo pool witness sign FILE --key POOL.node`, back `spo pool witness import`. Step by step: [without a connection](../how-to/collaborate-with-a-peer.md#without-a-connection).
+
 **What can go wrong**
 
 * The snapshot is old and the money was spent: `execute` compares with the chain and stops.
-* The published metadata is not what was signed, to the byte: it stops.
+* The published metadata is not what was signed, to the byte: it stops, and names `spo pool metadata show POOL > FILE`, which writes the exact file.
+* In light mode the chain's parameters come from the file that the upstream scripts use (uptime.live), also when Koios is configured. When that host is down there is no snapshot.
 * Somebody asks for a cold-key signature over a session: refused where it is sent, and again where it arrives.
 
-**Not yet:** a cold computer **and** a co-owner who is a peer, unless the cold computer collects all signatures, by file. And a real hardware wallet: `TestHardwareColdKeyAndOpCert` uses a stand-in, and the [device checklist](../development/hardware-device-checklist.md) says what to confirm.
+**Not yet:** a real hardware wallet: `TestHardwareColdKeyAndOpCert` and `TestPoolRegistrationWithALedgerColdKeyElsewhere` use a stand-in, and the [device checklist](../development/hardware-device-checklist.md) says what to confirm.
 
-**Test:** `TestJourney08ColdKeyByFile`
+**Tests:** `TestJourney08ColdKeyByFile`, `TestJourney08ColdKeyAndCoOwner`
 
 ## 9. Check a peer
 

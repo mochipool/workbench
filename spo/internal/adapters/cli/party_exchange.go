@@ -87,7 +87,7 @@ already has one outstanding; the old request's answer is then refused as stale.`
 				// other collections, for other parties, and none of them is
 				// meant for the directory the operator named here. They stay
 				// queued.
-				cid, err := r.collectionWireID(ctx, name)
+				cid, coll, err := r.collectionWireID(ctx, name)
 				if err != nil {
 					return err
 				}
@@ -114,6 +114,7 @@ already has one outstanding; the old request's answer is then refused as stale.`
 				}
 				fmt.Fprintf(w, "%d request(s) written to %s.\n", requested, d.outbox)
 				if requested > 0 {
+					warnValidity(w, name, coll.TTL, r.env.slotTime(ctx, coll.TTL), r.env.Clock.Now())
 					fmt.Fprintln(w, "Carry them to the signers (a stick, not a synced folder); each imports its file with: spo inbox import FILE")
 				}
 				if refused > 0 {
@@ -181,6 +182,9 @@ mode.`,
 					return nil
 				}
 				fmt.Fprintf(a.d.Out, "%d request(s) sealed into the outbox. They go when the signer and this device are both in a session: spo session (or spo serve). See them with: spo outbox\n", queued)
+				if _, coll, err := r.collectionWireID(ctx, name); err == nil && queued > 0 {
+					warnValidity(a.d.Out, name, coll.TTL, r.env.slotTime(ctx, coll.TTL), r.env.Clock.Now())
+				}
 				if refused > 0 {
 					return fmt.Errorf("%d slot(s) were not requested", refused)
 				}
@@ -245,9 +249,10 @@ func (o onlyCollection) allow(ctx context.Context, _ party.Fingerprint, env []by
 }
 
 // collectionWireID is the id the requests of a pool's witness collection carry
-// on the wire.
-func (r *partyRun) collectionWireID(ctx context.Context, poolName string) (party.CollectionID, error) {
+// on the wire, with the collection.
+func (r *partyRun) collectionWireID(ctx context.Context, poolName string) (party.CollectionID, *pool.Collection, error) {
 	var id party.CollectionID
+	var coll *pool.Collection
 	err := r.s.Store.View(ctx, func(rd ports.NamedReader) error {
 		raw, err := rd.Get(ports.NamedRef{Name: poolName, Kind: ports.PoolDescriptor})
 		if err != nil {
@@ -265,9 +270,10 @@ func (r *partyRun) collectionWireID(ctx context.Context, poolName string) (party
 			return multisig.ErrNoCollection
 		}
 		id = multisig.CollectionID(multisig.CollectionRef{Kind: multisig.KindPool, Name: poolName}, *c)
+		coll = c
 		return nil
 	})
-	return id, err
+	return id, coll, err
 }
 
 // partyOutboxCommand is the outbox under its older path, with the commands it
@@ -692,6 +698,8 @@ func handledText(h multisig.Handled, who string) string {
 	switch {
 	case h.Repeat:
 		return fmt.Sprintf("a %s%s came again: it was taken before, and nothing more happened", typeText(h.Type), who)
+	case h.Refused && h.Type == party.TypeCollectionClosed && h.Reason == multisig.ErrNotAsked.Error():
+		return fmt.Sprintf("a word%s that a signature is not needed any more, for something this device was not asked about. There is nothing for you to do", who)
 	case h.Refused && h.Type == "":
 		return fmt.Sprintf("refused an envelope%s: %s", who, safeText(h.Reason))
 	case h.Refused:
@@ -700,15 +708,22 @@ func handledText(h multisig.Handled, who string) string {
 	switch h.Effect {
 	case "stored":
 		return fmt.Sprintf("request %x%s is pending. Read it with: spo party review %.8x", h.Request[:], who, h.Request[:])
+	case "stored-unchecked":
+		// spec: SPO-Xparty-INV-201
+		return fmt.Sprintf("request %x%s arrived, not yet checked: your chain provider gave no answer (%s). It is kept. It is checked again while a session runs and when you read it: spo party review %.8x", h.Request[:], who, safeText(h.Reason), h.Request[:])
+	case "not-checked":
+		return fmt.Sprintf("word%s: the request arrived and is not yet checked, because their device could not look at the chain. It is kept there and checked again; nothing was refused, and nothing is to be sent again", who)
 	case "refused":
 		s := fmt.Sprintf("request %x%s was refused: %s (recorded in spo party events; not sent when it depends on what this machine holds)", h.Request[:], who, safeText(h.Reason))
 		if strings.HasPrefix(h.Reason, "cannot resolve the inputs") {
 			// spec: SPO-Xparty-OUT-008
-			s += ". The sender does not know. When your chain provider answers again, or with --own-snapshot FILE, ask for it once more; they run: spo party request queue POOL --renew"
+			s += ". The sender does not know. Tell them; when it can be checked (a chain provider, or --own-snapshot FILE) they ask once more with: spo party request queue POOL --renew"
 		}
 		return s
 	case "rotation-pending":
 		return fmt.Sprintf("a rotation announcement%s is waiting for your confirmation; nothing about the enrollment changed. See: spo party rotation list", who)
+	case "withdrawn":
+		return fmt.Sprintf("request %x%s was withdrawn: somebody else is asked for that signature. There is nothing for you to do", h.Request[:], who)
 	case "closed":
 		return fmt.Sprintf("collection closed by its coordinator%s: its requests here are closed and no longer wait for you (spo party requests)", who)
 	case "proof-asked":
@@ -749,7 +764,11 @@ func handledText(h multisig.Handled, who string) string {
 		return fmt.Sprintf("a message%s. Read it with: spo inbox read %.4x", who, h.Message[:])
 	}
 	if h.Complete {
-		return fmt.Sprintf("%s%s: %s. The collection is complete: finish it with spo pool register POOL PAYER", h.Type, who, h.Effect)
+		if h.Pool == "" {
+			return fmt.Sprintf("%s%s: %s. The collection is complete", h.Type, who, h.Effect)
+		}
+		// spec: SPO-Xparty-OUT-005
+		return fmt.Sprintf("%s%s: %s. The collection is complete: finish it with spo pool register %s %s", h.Type, who, h.Effect, safePlain(h.Pool), safePlain(h.Payer))
 	}
 	return fmt.Sprintf("%s%s: %s", h.Type, who, h.Effect)
 }
@@ -758,6 +777,9 @@ func handledText(h multisig.Handled, who string) string {
 //
 // spec: SPO-Xparty-OUT-008
 func printUnassigned(w io.Writer, poolName string, s multisig.SlotResult) {
+	if s.Status == multisig.SlotByFile {
+		fmt.Fprintf(w, "    the cold key never signs over a session, and nothing was sent. %s\n", coldFileHint(poolName))
+	}
 	if errors.Is(s.Err, multisig.ErrUnassigned) {
 		fmt.Fprintf(w, "    %s\n", toPartyHint(poolName, s.Name))
 	}

@@ -196,7 +196,7 @@ func wireTo(errw io.Writer, store ports.Store, o cli.WireOptions) (*cli.Env, err
 	}
 	var genesis genesisfile.Shelley
 	if o.Genesis.Shelley != "" {
-		genesis = genesisfile.Shelley{Path: o.Genesis.Shelley}
+		genesis = genesisfile.Shelley{Path: o.Genesis.Shelley, Byron: o.Genesis.Byron, ByronEpochs: o.Genesis.ByronEpochs}
 		env.Genesis = genesis
 	}
 

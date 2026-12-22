@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -268,9 +269,12 @@ type SlotStatus string
 const (
 	SlotRequested        SlotStatus = "requested"
 	SlotAlreadyRequested SlotStatus = "already-requested"
-	SlotFilled           SlotStatus = "filled"
-	SlotLocal            SlotStatus = "local" // the key is on this machine: not for a request
-	SlotRefused          SlotStatus = "refused"
+	// SlotByFile: the open slot of a cold key that no party holds: no request is made
+	// for it, by any transport, and its witness file is signed instead.
+	SlotByFile  SlotStatus = "by-file"
+	SlotFilled  SlotStatus = "filled"
+	SlotLocal   SlotStatus = "local" // the key is on this machine: not for a request
+	SlotRefused SlotStatus = "refused"
 )
 
 // SlotResult is the outcome for one slot. Err explains a refusal.
@@ -361,6 +365,9 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 			switch {
 			case s.Filled():
 				r.Status = SlotFilled
+			case s.Role == custody.RolePoolCold && !s.Assigned():
+				// Its holder has a file, not a session (SPO-Xparty-PRE-202).
+				r.Status = SlotByFile
 			default:
 				p, err := assignable(ps, s)
 				if err != nil {
@@ -392,9 +399,9 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 					r.Status, r.Err = SlotRefused, err
 					break
 				}
-				cs.Slots[i] = slotState{LastRequest: hexMsg(mid), RequestedAt: now.Unix(), Expires: expires.Unix(), To: hexFP(p.Fingerprint)}
+				cs.Slots[i] = slotState{LastRequest: hexMsg(mid), RequestedAt: now.Unix(), Expires: expires.Unix(), To: hexFP(p.Fingerprint), WithdrawnFrom: ss.WithdrawnFrom}
 				items = append(items, OutItem{ID: hexMsg(mid), To: hexFP(p.Fingerprint), Type: string(party.TypeSigningRequest),
-					Collection: hexColl(id), Slot: i, Expires: expires.Unix(), Envelope: env, ColdKey: coldSlots[s.Name]})
+					Collection: hexColl(id), Slot: i, Expires: expires.Unix(), TTL: l.coll.TTL, Envelope: env, ColdKey: coldSlots[s.Name]})
 				ev := eventOf(now, "request-sealed", hexColl(id), i, l.coll.Body.ID)
 				ev.Peer, ev.Detail = p.Fingerprint.String(), hexMsg(mid)
 				if err := appendEvent(w, ev); err != nil {
@@ -483,6 +490,9 @@ func (c Coordinator) lateSigner(r ports.NamedReader, st coordState, cid party.Co
 		return false
 	}
 	ss, ok := cs.Slots[int(slot)]
+	if ok && slices.Contains(ss.WithdrawnFrom, hexFP(sender.Fingerprint)) {
+		return true // the request was taken back (SPO-Xparty-INV-203)
+	}
 	if !ok || ss.LastRequest == "" || ss.To != hexFP(sender.Fingerprint) {
 		return false
 	}
@@ -651,9 +661,9 @@ func (c Coordinator) onLate(ctx context.Context, o ports.OpenedEnvelope, body pa
 	case party.SigningRefusal:
 		cid, slot = m.Collection, m.Slot
 	}
-	h := Handled{Type: o.Type(), Sender: o.Sender().Fingerprint, HasSender: true, Effect: "late-response", Reason: "the collection was already closed"}
+	h := Handled{Type: o.Type(), Sender: o.Sender().Fingerprint, HasSender: true, Effect: "late-response", Reason: "the collection was already closed, or the request was withdrawn"}
 	err := c.Store.Update(ctx, func(w ports.NamedWriter) error {
-		if err := c.accept(w, o, now, "it came after the collection was closed: it has no effect"); err != nil {
+		if err := c.accept(w, o, now, "it came after the collection was closed or the request withdrawn: it has no effect"); err != nil {
 			return err
 		}
 		ev := eventOf(now, "late-response", hexColl(cid), int(slot), [32]byte{})
@@ -698,7 +708,10 @@ func (c Coordinator) onRefusal(w ports.NamedWriter, o ports.OpenedEnvelope, m pa
 	if ss.LastRequest != hexMsg(m.Request) {
 		return Handled{}, &refusal{party.ErrStaleRequest}
 	}
-	ss.Refusal = m.Reason.String()
+	if m.Reason == party.NoticeNotChecked {
+		return c.onNotChecked(w, o, m, st, cs, now)
+	}
+	ss.Refusal, ss.UncheckedAt = m.Reason.String(), 0
 	ss.Answered = hexMsg(o.ID())
 	cs.Slots[int(m.Slot)] = ss
 	if err := writeJSON(w, coordRef, st); err != nil {
@@ -713,6 +726,32 @@ func (c Coordinator) onRefusal(w ports.NamedWriter, o ports.OpenedEnvelope, m pa
 	ev := eventOf(now, "request-refused-by-signer", hexColl(m.Collection), int(m.Slot), [32]byte{})
 	ev.Peer, ev.Reason = o.Sender().Fingerprint.String(), m.Reason.String()
 	return Handled{Type: party.TypeSigningRefusal, Sender: o.Sender().Fingerprint, HasSender: true, Effect: "refusal-recorded", Reason: m.Reason.String()},
+		appendEvent(w, ev)
+}
+
+// onNotChecked records that the signer's device has the request and could not look
+// at the chain to check it. It is not an answer: the slot goes on waiting for one,
+// and the request that was sent stays the one it must name.
+//
+// spec: SPO-Xparty-INV-201
+func (c Coordinator) onNotChecked(w ports.NamedWriter, o ports.OpenedEnvelope, m party.SigningRefusal, st coordState, cs *collState, now time.Time) (Handled, error) {
+	ss := cs.Slots[int(m.Slot)]
+	if ss.Answered == "" { // a notice that comes after the answer says nothing any more
+		ss.UncheckedAt = now.Unix()
+		cs.Slots[int(m.Slot)] = ss
+		if err := writeJSON(w, coordRef, st); err != nil {
+			return Handled{}, err
+		}
+		if err := noteUnchecked(w, ss.LastRequest, now); err != nil {
+			return Handled{}, err
+		}
+	}
+	if err := c.accept(w, o, now, "not a refusal: "+m.Reason.String()+". It is kept there and checked again"); err != nil {
+		return Handled{}, err
+	}
+	ev := eventOf(now, "request-not-checked-by-signer", hexColl(m.Collection), int(m.Slot), [32]byte{})
+	ev.Peer, ev.Reason = o.Sender().Fingerprint.String(), m.Reason.String()
+	return Handled{Type: party.TypeSigningRefusal, Sender: o.Sender().Fingerprint, HasSender: true, Effect: "not-checked", Reason: m.Reason.String()},
 		appendEvent(w, ev)
 }
 
@@ -800,7 +839,7 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m p
 	if err := c.saveCollection(w, l); err != nil {
 		return h, err
 	}
-	ss.Answered = hexMsg(o.ID())
+	ss.Answered, ss.UncheckedAt = hexMsg(o.ID()), 0
 	cs.Slots[int(m.Slot)] = ss
 	if err := writeJSON(w, coordRef, st); err != nil {
 		return h, err
@@ -814,6 +853,9 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m p
 		return h, err
 	}
 	if h.Complete {
+		if cs.Ref.Kind == KindPool {
+			h.Pool, h.Payer = cs.Ref.Name, next.PayName
+		}
 		if err := appendEvent(w, eventOf(now, "collection-complete", hexColl(m.Collection), 0, [32]byte(next.Body.ID))); err != nil {
 			return h, err
 		}

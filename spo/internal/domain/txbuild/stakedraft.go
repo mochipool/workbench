@@ -167,8 +167,18 @@ func (d Draft) RequiredStakeKeys() []stake.KeyHash {
 	return out
 }
 
-// Summary describes the attachments for the operator, one line each.
-func (d Draft) AttachmentLines() []string {
+// AttachmentLines describes the attachments for the operator, one line each. names
+// are the accounts of the stake keys that the workspace knows, for the lines that
+// would otherwise be the same for each of them.
+func (d Draft) AttachmentLines(names ...map[stake.KeyHash]string) []string {
+	of := func(k stake.KeyHash) string {
+		for _, m := range names {
+			if n := m[k]; n != "" {
+				return " of " + n
+			}
+		}
+		return ""
+	}
 	var out []string
 	for _, c := range d.Certificates {
 		switch c.Kind {
@@ -177,7 +187,7 @@ func (d Draft) AttachmentLines() []string {
 		case stake.CertDeregistration:
 			out = append(out, fmt.Sprintf("stake deregistration, refund %d lovelace", c.Deposit))
 		case stake.CertPoolDelegation:
-			out = append(out, "delegation to pool "+c.Pool.Bech32())
+			out = append(out, "delegation"+of(c.Stake)+" to pool "+c.Pool.Bech32())
 		case stake.CertVoteDelegation:
 			out = append(out, "vote delegation to "+c.DRep.String())
 		case stake.CertPoolRegistration:

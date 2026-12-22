@@ -383,10 +383,10 @@ func TestRevocationKeepsVerifiedWitnessesAndUnassignsTheRest(t *testing.T) {
 	if !eventWith(events(s.C), "party-revoked") || !eventWith(events(s.C), "slot-unassigned") {
 		t.Errorf("log %v", events(s.C))
 	}
-	// The cold slot is now reported as unassigned and nothing is sent.
+	// The cold slot is now signed by file, whoever holds the key, and nothing is sent.
 	s.cb.Down = false
 	res, err := s.C.Coordinator().RequestSignatures(ctx, multisig.RequestInput{Ref: s.ref}, s.cb.Transport())
-	if err != nil || res[0].Status != multisig.SlotFilled || res[1].Status != multisig.SlotRefused {
+	if err != nil || res[0].Status != multisig.SlotFilled || res[1].Status != multisig.SlotByFile {
 		t.Fatalf("request = %+v, %v", res, err)
 	}
 	// Bob's envelopes, even made before, are refused.

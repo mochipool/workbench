@@ -39,7 +39,8 @@ var (
 )
 
 // SignWitnessFile signs a witness transfer file with the owner's staking key
-// (upstream 05d `sign`). It runs on the signer's machine with only the file
+// (upstream 05d `sign`), or with the pool's cold key or the paying key when the file asks for it
+// and the operator names it (SPO-Xparty-PRE-202). It runs on the signer's machine with only the file
 // and the signer's keys: no descriptor is read or written
 // (SPO-05d-OUT-002). Unlike upstream it decodes the transaction body
 // through the viewer, refuses a body it cannot display in full, and signs
@@ -62,7 +63,7 @@ type SignWitnessFile struct {
 type SignRequest struct {
 	File []byte
 	// Key is the signing key name; `.staking` is appended unless it is there
-	// (SPO-05d-IF-003).
+	// (SPO-05d-IF-003). POOL.node names the cold key.
 	Key string
 }
 
@@ -118,25 +119,42 @@ func (uc SignWitnessFile) Run(ctx context.Context, req SignRequest) (SignResult,
 	if tf.Signed() {
 		return SignResult{}, ErrAlreadySigned
 	}
-	keyName := SigningKeyName(req.Key)
+	// The cold key is used only when both the file and the operator name it.
+	role, vkeyKind, keyName := custody.RoleStake, ports.StakingVKey, SigningKeyName(req.Key)
 	owner := strings.TrimSuffix(keyName, ".staking")
+	if word := strings.TrimPrefix(req.Key, "./"); tf.SigningName == tf.PoolFile+".node" {
+		if !strings.HasSuffix(word, ".node") {
+			return SignResult{}, fmt.Errorf("%w: it asks for the cold key of the pool, which signs only when you name it: --key %q", ErrWrongSigningKey, tf.SigningName)
+		}
+		role, vkeyKind, keyName, owner = custody.RolePoolCold, ports.NodeVKey, word, strings.TrimSuffix(word, ".node")
+	} else if !strings.HasSuffix(tf.SigningName, ".staking") { // the payer
+		role, vkeyKind, keyName, owner = custody.RolePayment, ports.AddrVKey, word, word
+	}
 	if owner == "" || strings.ContainsAny(owner, "/\\") {
 		return SignResult{}, fmt.Errorf("%w: %q", ErrBadPoolName, req.Key)
 	}
 	res := SignResult{Tip: tip.Slot, NameMismatch: tf.SigningName != keyName}
 
-	vkeyRef := ports.NamedRef{Name: owner, Kind: ports.StakingVKey}
+	vkeyRef := ports.NamedRef{Name: owner, Kind: vkeyKind}
 	var vkey []byte
 	var key custody.KeyRef
 	if err := uc.Store.View(ctx, func(r ports.NamedReader) error {
 		var err error
-		if vkey, err = r.Get(vkeyRef); err != nil {
+		vkey, err = r.Get(vkeyRef)
+		if role == custody.RolePayment && errors.Is(err, ports.ErrNotFound) {
+			return fmt.Errorf("%w: it asks for the paying key: --key %q", ErrWrongSigningKey, tf.SigningName)
+		}
+		if err != nil {
 			return fmt.Errorf("%s: %w", vkeyRef, err)
 		}
-		key, err = keyring.Held(r, custody.RoleStake, owner, ErrNoSigningKey)
+		key, err = keyring.Held(r, role, owner, ErrNoSigningKey)
 		return err
 	}); err != nil {
 		return SignResult{}, err
+	}
+	_, keyHash, err := keyOf(vkey)
+	if err != nil {
+		return SignResult{}, fmt.Errorf("%s: %w", vkeyRef, err)
 	}
 	if !sameJSON(vkey, tf.SigningVKey) {
 		return SignResult{}, ErrWrongSigningKey
@@ -184,7 +202,7 @@ func (uc SignWitnessFile) Run(ctx context.Context, req SignRequest) (SignResult,
 	if uc.Approver == nil {
 		return SignResult{}, ErrNoApprover
 	}
-	ok, err = uc.Approver.ApproveSigning(ctx, tf.SigningName, view)
+	ok, err = uc.Approver.ApproveSigning(ctx, ports.SigningAsk{Slot: tf.SigningName, Role: role, Key: keyHash, View: view})
 	if err != nil {
 		return SignResult{}, err
 	}

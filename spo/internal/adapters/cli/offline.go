@@ -75,7 +75,12 @@ func (a *app) offlineNewCommand() *cobra.Command {
 		Long: `Write a new transfer file: the protocol parameters and the era, no addresses,
 an empty queue. An existing file is replaced; when it holds queued transactions
 or attached files you are asked first (the default answer is No; --yes
-approves). Light or online mode only: the offline machine has no chain.`,
+approves). Light or online mode only: the offline machine has no chain.
+
+In light mode with Koios the parameters come from the file that the upstream scripts
+use (uptime.live), not from Koios: the transfer file holds that document as it is, and
+upstream's cardano-cli reads it there. spo capabilities names each source. With
+Ogmios as the only provider, or in online mode, they come from there.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			f := chainFlags{transfer: tf}
@@ -432,6 +437,9 @@ submitted. Light or online mode only.`,
 				}
 				res, err := uc.Run(ctx, pos)
 				rerr := a.reportExecute(res, err, o, yes)
+				if errors.Is(err, airgap.ErrMetadataMismatch) && rerr != nil {
+					rerr = &explained{msg: rerr.Error() + "\n" + metadataHint, err: rerr}
+				}
 				if err == nil && res.Submitted && res.Entry.AssetPending != "" {
 					a.executeSettling(s, env, o, &f, res)
 				}

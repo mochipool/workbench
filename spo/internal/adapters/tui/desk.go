@@ -869,6 +869,14 @@ func left(t, now time.Time) string {
 	return fmt.Sprintf("%d days left", int(d.Hours()/24))
 }
 
+// slotText is the slot that ends a request, the one that is signed.
+func slotText(slot uint64) string {
+	if slot == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", slot %d", slot)
+}
+
 func pad(s string, w int) string {
 	s = fit(CleanLine(s), w)
 	return s + strings.Repeat(" ", max(w-ansi.StringWidth(s), 0))
@@ -894,6 +902,9 @@ func (m *model) listView() ([]string, string) {
 			switch {
 			case it.NeedsAction():
 				mark, t = "!", "to decide"
+				if !it.Until.IsZero() {
+					t = left(it.Until, v.At)
+				}
 			case it.Unread:
 				mark = "*"
 			}
@@ -903,7 +914,7 @@ func (m *model) listView() ([]string, string) {
 			it := v.Inbox[cur]
 			add("From "+it.Peer+": ", it.Title)
 			if !it.Until.IsZero() {
-				add("Until ", when(it.Until)+" UTC ("+left(it.Until, v.At)+")")
+				add("Until ", when(it.Until)+" UTC ("+left(it.Until, v.At)+")"+slotText(it.Slot))
 			}
 			switch {
 			case it.Kind == uidesk.Request:
@@ -926,7 +937,7 @@ func (m *model) listView() ([]string, string) {
 			o := v.Outbox[cur]
 			add("", o.Status)
 			if o.Waiting {
-				add("Expires ", when(o.Until)+" UTC ("+left(o.Until, v.At)+")")
+				add("Expires ", when(o.Until)+" UTC ("+left(o.Until, v.At)+")"+slotText(o.Slot))
 			}
 			if !o.At.IsZero() {
 				add("Queued ", when(o.At)+" UTC, id "+fmt.Sprintf("%.8s", o.ID))

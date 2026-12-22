@@ -406,7 +406,7 @@ func TestSummaryStatesFeeTTLMetadataAndAnchors(t *testing.T) {
 	rv.View.Certificates = append(rv.View.Certificates, party.ViewCert{Kind: party.CertDRepRegistration, Credential: "key:00", Anchor: &party.ViewAnchor{URL: "https://anchor.example/c.json", Hash: [32]byte{0xc1}}})
 	rv.View.Votes = []party.ViewVote{{Voter: "drep-key:00", Vote: "yes", Anchor: &party.ViewAnchor{URL: "https://anchor.example/v.json", Hash: [32]byte{0xb2}}}}
 	out := sumText(rv, 80)
-	for _, want := range []string{"fee 0.200000 ADA; ttl slot 123456789", "metadata attached: 2 labels [674, 721]",
+	for _, want := range []string{"fee 0.200000 ADA; valid until slot 123456789", "metadata attached: 2 labels [674, 721]",
 		`anchor "https://anchor.example/c.json" hash c1` + strings.Repeat("00", 31), `anchor "https://anchor.example/v.json" hash b2` + strings.Repeat("00", 31)} {
 		if !strings.Contains(flat(out), want) {
 			t.Errorf("the summary lacks %q:\n%s", want, out)

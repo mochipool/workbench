@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
@@ -142,6 +144,119 @@ func contains(ss []string, id string) bool {
 }
 
 // spec: SPO-05c-MODE-001, SPO-05c-MODE-002, SPO-05c-INV-009, SPO-05c-INV-002
+// The last question before the deposit leaves states the amounts of the transaction
+// that is sent, worked out from its bytes and its inputs.
+//
+// spec: SPO-Xparty-OUT-202
+func TestTheLastQuestionStatesTheAmountsOfTheStoredTransaction(t *testing.T) {
+	open := func(t *testing.T) (*prig, func(*RegisterPool)) {
+		r := ready(t)
+		r.setOwnerWitness("external")
+		pend := func(uc *RegisterPool) { uc.AllowPending, uc.Pools, uc.Sources = true, nil, 0 }
+		if _, err := r.register(false, pend).Run(context.Background(), RegisterRequest{Pool: "mypool", Payer: "pay"}); err != nil {
+			t.Fatal(err)
+		}
+		tf := r.transferFile(pool.TransferFileName("mypool", "bob.staking", r.collection().ID))
+		r.write("signed.witness", r.signWitness(tf, "bob", "StakeVerificationKeyShelley_ed25519").Render())
+		if _, err := r.importer().Run(context.Background(), ImportRequest{Pool: "mypool", File: []byte(r.read("signed.witness"))}); err != nil {
+			t.Fatal(err)
+		}
+		return r, func(uc *RegisterPool) { pend(uc); uc.Viewer = native.TxViewer{} }
+	}
+	last := func(r *prig) ports.TxSummary { return r.conf.got[len(r.conf.got)-1] }
+
+	r, view := open(t)
+	fee := r.collection().PayAmount - 500_000_000
+	// what the descriptor claims does not matter
+	d := r.descriptor()
+	c := *r.collection()
+	c.PayAmount = 1
+	d.SetCollection(c)
+	r.write("mypool.pool.json", d.Render())
+	if _, err := r.register(false, view).Run(context.Background(), RegisterRequest{Pool: "mypool", Payer: "pay"}); err != nil {
+		t.Fatal(err)
+	}
+	got := last(r)
+	if got.Stage != "submit" || got.Deposit != 500_000_000 || got.Fee != fee || got.Leaving != 500_000_000+fee || got.Recorded || got.Inputs != 2 || len(got.Outputs) != 1 ||
+		got.Outputs[0].Lovelace != 1_000_000_000-fee {
+		t.Errorf("the last question: %+v", got)
+	}
+
+	// an input that is gone: the recorded amounts, and it says so
+	r, view = open(t)
+	r.chain.utxos = r.chain.utxos[:1]
+	if _, err := r.register(false, view).Run(context.Background(), RegisterRequest{Pool: "mypool", Payer: "pay"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := last(r); !got.Recorded || got.Deposit != 500_000_000 || got.Leaving != 500_000_000+fee || !strings.Contains(strings.Join(got.Unchecked, "\n"), "is not at the paying address (any more)") {
+		t.Errorf("a spent input: %+v", got)
+	}
+}
+
+// One question, "was this pool never registered", has its own flag, and a source that
+// can answer it needs none.
+//
+// spec: SPO-Xparty-MODE-201
+func TestAFirstRegistration(t *testing.T) {
+	type rd = chain.Reading[chain.PoolState]
+	none, some, silent := chain.None[chain.PoolState](), registered(chain.PoolRegistered), chain.Unknown[chain.PoolState]("koios does not know this pool")
+	for _, c := range []struct {
+		name          string
+		first, second *rd
+		flag, allow   bool
+		descriptor    bool
+		want          error
+		unchecked     string
+	}{
+		{name: "koios alone, no flag", first: &silent, want: errUnknown},
+		{name: "koios alone, the flag", first: &silent, flag: true, unchecked: "that this pool was never registered, which you said: the pool state is unknown: one"},
+		{name: "koios alone, the general flag still works", first: &silent, allow: true, unchecked: "the registration type comes from the descriptor"},
+		{name: "ogmios or a node alone", first: &none, unchecked: "one reads it from the state of the ledger"},
+		{name: "koios and ogmios", first: &silent, second: &none, unchecked: "two reads it from the state of the ledger"},
+		{name: "ogmios and koios", first: &none, second: &silent, unchecked: "one reads it from the state of the ledger"},
+		{name: "both", first: &none, second: &none},
+		{name: "the flag against the chain", first: &some, second: &some, flag: true, want: ErrNotFirst},
+		{name: "the flag against the second source", first: &silent, second: &some, flag: true, want: ErrSingleSource},
+		{name: "disagreement", first: &none, second: &some, flag: true, want: ErrSourcesDisagree},
+		{name: "the flag against the descriptor", first: &silent, flag: true, descriptor: true, want: ErrNotFirst},
+		{name: "offline, the flag against the descriptor", flag: true, descriptor: true, want: ErrNotFirst},
+		{name: "offline", flag: true, unchecked: "comes from the descriptor"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := ready(t)
+			if c.descriptor {
+				r.edit("regSubmitted", "then")
+			}
+			res, err := r.register(false, func(uc *RegisterPool) {
+				uc.FirstRegistration, uc.AllowUnverified, uc.Pools, uc.CrossCheck = c.flag, c.allow, nil, nil
+				if c.first != nil {
+					uc.Pools = &ppools{c: r.calls, src: "one", r: *c.first}
+				}
+				if c.second != nil {
+					uc.CrossCheck = &ppools{c: r.calls, src: "two", r: *c.second}
+				}
+			}).Run(context.Background(), RegisterRequest{Pool: "mypool", Payer: "pay"})
+			if c.want != nil {
+				if !errors.Is(err, c.want) || len(r.conf.got) != 0 {
+					t.Fatalf("%v, want %v", err, c.want)
+				}
+				return
+			}
+			if err != nil || res.Type != pool.PoolRegistration || res.Deposit != 500_000_000 {
+				t.Fatalf("%+v %v", res, err)
+			}
+			got := strings.Join(res.Unchecked, "\n")
+			if !strings.Contains(got, c.unchecked) || (c.unchecked == "" && strings.Contains(got, "never registered")) {
+				t.Errorf("not checked: %q", got)
+			}
+		})
+	}
+	r := ready(t)
+	if _, err := r.register(false, func(uc *RegisterPool) { uc.FirstRegistration = true }).Run(context.Background(), RegisterRequest{Pool: "mypool", Payer: "pay", Type: pool.PoolReRegistration}); !errors.Is(err, ErrNotFirst) {
+		t.Errorf("with --type: %v", err)
+	}
+}
+
 func TestReRegistrationPaysNoDeposit(t *testing.T) {
 	for _, st := range []chain.PoolStatus{chain.PoolRegistered, chain.PoolRetiring} {
 		r := ready(t)
@@ -190,7 +305,9 @@ func TestRegistrationTypeDecisionAtTheUseCase(t *testing.T) {
 			}
 		}, "", errUnknown},
 		{"one source without acknowledgement", func(r *prig) func(*RegisterPool) {
-			return func(uc *RegisterPool) { uc.Pools = &ppools{c: r.calls, src: "koios", r: chain.None[chain.PoolState]()} }
+			return func(uc *RegisterPool) {
+				uc.Pools = &ppools{c: r.calls, src: "koios", r: registered(chain.PoolRegistered)}
+			}
 		}, "", ErrSingleSource},
 		{"two sources that disagree", func(r *prig) func(*RegisterPool) {
 			return two(r, chain.None[chain.PoolState](), registered(chain.PoolRegistered))
@@ -986,5 +1103,64 @@ func TestRegistrationTypeRetiringPoolAcrossSources(t *testing.T) {
 		if c.diff != "" && (!errors.Is(err, ErrSourcesDisagree) || !strings.Contains(err.Error(), c.diff)) {
 			t.Errorf("%s: %v", c.name, err)
 		}
+	}
+}
+
+type slotGenesis struct{}
+
+func (slotGenesis) Genesis(context.Context) (chain.Genesis, error) {
+	return chain.Genesis{SystemStart: time.Date(2026, 11, 16, 11, 0, 0, 0, time.UTC), SlotLength: time.Second}, nil
+}
+
+// How long signatures may be collected is the operator's choice, at most the life
+// of a signing request, and every summary says when it ends.
+//
+// spec: SPO-Xparty-OUT-201
+func TestValidForSetsTheEndOfTheTransaction(t *testing.T) {
+	r := ready(t)
+	r.setOwnerWitness("external")
+	open := func(d time.Duration) (RegisterResult, error) {
+		return r.run(r.register(false, func(uc *RegisterPool) { uc.AllowPending, uc.ValidFor, uc.Genesis = true, d, slotGenesis{} }))
+	}
+	before := r.snapshot()
+	for _, d := range []time.Duration{time.Minute, 7*24*time.Hour + time.Second, -time.Hour} {
+		if _, err := open(d); !errors.Is(err, ErrValidFor) {
+			t.Errorf("%v: %v", d, err)
+		}
+	}
+	r.nothingChanged(before, "the refused validity")
+
+	res, err := open(5 * 24 * time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := r.collection(); c.TTL != 1000+5*86400 || res.TTL != c.TTL {
+		t.Errorf("the transaction is valid until slot %d, the result says %d", c.TTL, res.TTL)
+	}
+	sum := r.conf.got[len(r.conf.got)-1]
+	if want := (time.Date(2026, 11, 16, 11, 0, 0, 0, time.UTC)).Add((1000 + 5*86400) * time.Second); !sum.ValidUntil.Equal(want) || sum.ValidFor != 5*24*time.Hour {
+		t.Errorf("the summary says %v, %v", sum.ValidUntil, sum.ValidFor)
+	}
+	if !contains(sum.Notes, "leave the paying address alone") || contains(sum.Notes, "--valid-for") {
+		t.Errorf("notes: %q", sum.Notes)
+	}
+	// it is part of the stored body: nothing changes it afterwards
+	if _, err := open(6 * 24 * time.Hour); !errors.Is(err, ErrCollectionOpen) {
+		t.Errorf("%v", err)
+	}
+
+	// the default is upstream's, and says that it is short when others must sign
+	r2 := ready(t)
+	r2.setOwnerWitness("external")
+	if _, err := r2.run(r2.register(false, func(uc *RegisterPool) { uc.AllowPending, uc.Genesis = true, slotGenesis{} })); err != nil {
+		t.Fatal(err)
+	}
+	if sum := r2.conf.got[0]; !contains(sum.Notes, "within 27 h") || !contains(sum.Notes, "--valid-for") {
+		t.Errorf("notes: %q", sum.Notes)
+	}
+	// without a genesis the time cannot be turned into a slot, and nothing is guessed
+	r3 := ready(t)
+	if _, err := r3.run(r3.register(false, func(uc *RegisterPool) { uc.ValidFor = 24 * time.Hour })); err == nil || !strings.Contains(err.Error(), "no genesis") {
+		t.Errorf("%v", err)
 	}
 }

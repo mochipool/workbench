@@ -91,6 +91,12 @@ const (
 	// one sender may hold (SPO-Xparty-INV-022).
 	MaxPendingPerSender = 64
 	MaxReplayPerSender  = 512
+	// MaxUncheckedPerSender and MaxUncheckedBytesPerSender bound the requests of
+	// one coordinator that a signer keeps, with their body, although it could not
+	// check them against the chain yet (SPO-Xparty-INV-201). They count in
+	// MaxPendingPerSender too.
+	MaxUncheckedPerSender      = 16
+	MaxUncheckedBytesPerSender = 128 << 10
 	// DefaultMaxTxSize is the upper bound on a transaction body taken when no
 	// protocol parameters are wired (SPO-Xparty-INV-008).
 	DefaultMaxTxSize = 16384
@@ -224,10 +230,17 @@ const (
 	// credential (SPO-Xparty-PR-004). Silent, like the other reasons that
 	// depend on the signer's own chain view.
 	RefuseScriptInput
+	// NoticeNotChecked is not a refusal: the request arrived and is kept, and the
+	// device could not look at the chain to check it. It travels as the reason of
+	// a SigningRefusal because that is the one message a signer sends about a
+	// request it did not sign. It is sent for every request the device could not
+	// check, whatever its private checks say, so it tells nothing about what the
+	// device holds (SPO-Xparty-INV-201).
+	NoticeNotChecked
 )
 
 // Valid reports whether r is a defined code.
-func (r RefusalReason) Valid() bool { return r >= RefuseNoKey && r <= RefuseScriptInput }
+func (r RefusalReason) Valid() bool { return r >= RefuseNoKey && r <= NoticeNotChecked }
 
 // Disclosed reports whether a signer tells the coordinator it refused for
 // this reason (SPO-Xparty-INV-006). A reason that depends on the signer's
@@ -238,7 +251,7 @@ func (r RefusalReason) Valid() bool { return r >= RefuseNoKey && r <= RefuseScri
 func (r RefusalReason) Disclosed() bool {
 	switch r {
 	case RefuseWrongNetwork, RefuseBodyHash, RefuseBodyDecode, RefuseExpired,
-		RefuseColdKeyOverNetwork, RefuseDeclined, RefuseUndisplayable:
+		RefuseColdKeyOverNetwork, RefuseDeclined, RefuseUndisplayable, NoticeNotChecked:
 		return true
 	}
 	return false
@@ -272,6 +285,9 @@ const (
 	OutcomeQueued    Outcome = "queued"
 	OutcomeDiscarded Outcome = "discarded"
 	OutcomeExpired   Outcome = "expired"
+	// OutcomeWithdrawn: one request is taken back, because somebody else is asked
+	// for that signature (SPO-Xparty-INV-203). The collection goes on.
+	OutcomeWithdrawn Outcome = "withdrawn"
 )
 
 // CollectionClosed: coordinator to signer.
@@ -282,17 +298,23 @@ type CollectionClosed struct {
 	Collection CollectionID
 	Outcome    Outcome
 	TxID       []byte // 32 bytes when submitted, empty otherwise
+	// Request is the message id of the request that is withdrawn, zero otherwise.
+	// It travels in the place of the transaction id.
+	Request MessageID
 }
 
 func (CollectionClosed) Type() Type { return TypeCollectionClosed }
 
 func (m CollectionClosed) Validate() error {
+	if (m.Outcome == OutcomeWithdrawn) != (m.Request != MessageID{}) {
+		return bad("a withdrawal, and nothing else, names the request it takes back")
+	}
 	switch m.Outcome {
 	case OutcomeSubmitted, OutcomeQueued:
 		if len(m.TxID) != 32 {
 			return bad("submitted or queued needs a 32-byte transaction id")
 		}
-	case OutcomeDiscarded, OutcomeExpired:
+	case OutcomeDiscarded, OutcomeExpired, OutcomeWithdrawn:
 		if len(m.TxID) != 0 {
 			return bad("%s carries no transaction id", m.Outcome)
 		}
@@ -468,6 +490,8 @@ func (r RefusalReason) String() string {
 		return "the body has a part that cannot be displayed in full"
 	case RefuseScriptInput:
 		return "the body spends or acts for a script, whose witness set the signer cannot see"
+	case NoticeNotChecked:
+		return "arrived, not yet checked: the device could not look at the chain"
 	}
 	return "unknown reason"
 }

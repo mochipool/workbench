@@ -1,6 +1,7 @@
 package stake
 
 import (
+	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
@@ -13,14 +14,15 @@ import (
 
 type stakeAddresses struct{ ports.AddressBuilder }
 
+// The data part of a bech32 text never holds a 1.
 func (stakeAddresses) BuildStakeAddress(_ uint8, h txbuild.KeyHash) (chain.StakeAddress, error) {
-	return chain.StakeAddress("stake_test_" + string("0123456789abcdef"[h[0]&15])), nil
+	return chain.StakeAddress("stake_test1u" + strings.ReplaceAll(hex.EncodeToString(h[:]), "1", "x")), nil
 }
 
 // The public key goes over as it is; what its maker wrote beside it does not, a
 // signing key is refused, and nothing that is stored is replaced.
 //
-// spec: SPO-Xparty-IF-010, SPO-Xparty-SEC-006
+// spec: SPO-Xparty-IF-010, SPO-Xparty-SEC-006, SPO-Xparty-SEC-202
 func TestPublicKeyExportImport(t *testing.T) {
 	from, to := newRig(t), newRig(t)
 	uc := func(r *rig) PublicKeys { return PublicKeys{Store: r.store, Addresses: stakeAddresses{}} }
@@ -33,7 +35,7 @@ func TestPublicKeyExportImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.Description = "Stake Verification Key \x1b[2J of a liar"
-	in, err := uc(to).Import(bg, "bob", pool.MarshalEnvelope(e))
+	in, err := uc(to).Import(bg, "bob", pool.MarshalEnvelope(e), strings.ToUpper(strings.ReplaceAll(out.Groups(), " ", "-")))
 	if err != nil || in.Address != out.Address {
 		t.Fatalf("%+v %v", in, err)
 	}
@@ -57,8 +59,13 @@ func TestPublicKeyExportImport(t *testing.T) {
 		"no envelope":      {"new", pool.Envelope{}, ErrNotPublicStakeKey},
 		"a name as a path": {"../x", e, ErrBadWord},
 	} {
-		if _, err := uc(to).Import(bg, c.name, pool.MarshalEnvelope(c.env)); !errors.Is(err, c.want) {
+		if _, err := uc(to).Import(bg, c.name, pool.MarshalEnvelope(c.env), out.Groups()); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v", what, err)
+		}
+	}
+	for _, typed := range []string{"", "0000 0000 0000 0000", out.Groups()[:14], string(out.Address)} {
+		if _, err := uc(to).Import(bg, "new", out.Envelope, typed); !errors.Is(err, ErrWrongGroups) {
+			t.Errorf("typed %q: %v", typed, err)
 		}
 	}
 	if to.store.writes != writes {

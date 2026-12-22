@@ -311,6 +311,21 @@ func (c Collection) Unassign(name string) (Collection, error) {
 	return c, fmt.Errorf("%w: %q", ErrUnknownSlot, name)
 }
 
+// Assign says which party is asked for an empty slot; the zero fingerprint is
+// nobody. The slot keeps its key, so nothing that was signed changes.
+func (c Collection) Assign(name string, to party.Fingerprint) (Collection, error) {
+	out, err := c.Unassign(name)
+	if err != nil {
+		return c, err
+	}
+	for i := range out.Slots {
+		if out.Slots[i].Name == name {
+			out.Slots[i].PartyFingerprint = to
+		}
+	}
+	return out, nil
+}
+
 // Reassign moves every unfilled slot assigned to the party with fingerprint
 // from to the party with fingerprint to (a rotation of the co-signer's
 // identity, SPO-Xparty-INV-032): a filled slot keeps its verified witness and

@@ -40,9 +40,11 @@ type poolFlags struct {
 	extra           extraFlags
 	yes             bool
 	allowUnverified bool
+	first           bool
 	singleSource    bool
 	allowPending    bool
 	typ             string
+	validFor        string
 }
 
 // hint adds to a refusal the flag that would let the operator go on, and
@@ -60,16 +62,21 @@ func (f *poolFlags) hint(err error) error {
 	case errors.Is(err, poolops.ErrSingleSource) && !f.singleSource:
 		h = "pass --single-source to go on with one source: a false answer from one provider decides wrongly between registration and re-registration; the summary will say so"
 	case !f.allowUnverified && (errors.Is(err, poolops.ErrNoChainReader) || errors.Is(err, poolops.ErrUnverified) || strings.Contains(err.Error(), "the pool state is unknown")):
-		h = "pass --allow-unverified to go on without that check: the type then comes from the descriptor, and a wrong type only makes the ledger reject the transaction; the summary lists every check that was skipped"
+		h = "Was this pool never registered? Pass --first-registration: it answers this one question. Koios cannot tell a pool that does not exist from one it does not know; Ogmios and a node can, and need no flag.\nWas it registered before? Pass --allow-unverified to go on without that check: the type then comes from the descriptor, and a wrong type only makes the ledger reject the transaction; the summary lists every check that was skipped"
+	case errors.Is(err, poolops.ErrNoColdSigner):
+		h = "Is the cold key on another computer? Pass --allow-pending: its signature then comes by file. Only its public key is needed here: spo pool export-key POOL FILE there, spo pool import-key POOL FILE here"
 	case errors.Is(err, pool.ErrChooseType):
 		h = "pass --type REG (first registration, pays the deposit) or --type REREG (re-registration, an update)"
 	case errors.Is(err, poolops.ErrMetadataMismatch):
-		h = "publish the metadata at poolMetaUrl (show it with: spo pool metadata show <pool>) or generate the certificate again"
+		h = metadataHint
 	default:
 		return err
 	}
 	return &explained{msg: err.Error() + "\n" + h, err: err}
 }
+
+// metadataHint is the way out when the published file is not the one that was hashed.
+const metadataHint = "write the exact file with: spo pool metadata show POOL > FILE, and publish that at poolMetaUrl. One byte more or less counts: a file saved from an editor often differs by its last line end. If the content changed on purpose, generate the certificate again"
 
 func parseRegType(s string) (pool.RegistrationType, error) {
 	switch strings.ToUpper(s) {
@@ -224,7 +231,7 @@ func (a *app) poolMetadataCommand() *cobra.Command {
 func (a *app) poolRegisterCommand() *cobra.Command {
 	var f poolFlags
 	cmd := &cobra.Command{
-		Use:   "register <pool> <payer> [--type REG|REREG] [--allow-unverified] [--single-source] [--allow-pending] [--message TEXT]...",
+		Use:   "register <pool> <payer> [--first-registration] [--type REG|REREG] [--allow-unverified] [--single-source] [--allow-pending] [--valid-for 3d] [--message TEXT]...",
 		Short: "Register or update a pool: one transaction, signed by the cold key, the payer and every owner",
 		Long: `Build the registration transaction (the pool certificate and the owners'
 delegation certificates), collect one witness per signer, and send or queue it.
@@ -240,16 +247,23 @@ cost, margin, reward account, owners, relays, metadata URL and hash, the deposit
 the fee, the TTL, the registration type and who holds each signature.
 
 The type is decided from the chain when it can say, else from the descriptor
-(offline); --type forces it. A chain check that cannot be made refuses unless
---allow-unverified; a registration state that rests on one source refuses unless
+(offline); --type forces it. Koios cannot say that a pool does not exist: for the
+first registration of a pool say so, with --first-registration. Any other chain
+check that cannot be made refuses unless --allow-unverified; a registration state that rests on one source refuses unless
 --single-source.
 
 --allow-pending leaves slots whose signer is not in this workspace empty: the
 witness collection stays open, a witness transfer file is written for each open
 slot, and the command exits 0 saying how many signatures it waits for. Import
 each signed file with: spo pool witness import <pool> <file>, then run this
-command again. A stored collection is final: --type and --message are refused
-while it is open.
+command again. A stored collection is final: --type, --message and --valid-for are
+refused while it is open.
+
+--valid-for says how long the signatures may be collected and the transaction sent
+(36h, 3d, at most 7d, which is also how long a signing request lives). Without it
+the transaction is valid for 100 000 slots, about 27 hours, as upstream's is. The
+summary, the signer's review and spo outbox show the end as a slot and as a time.
+Nothing else may be paid from <payer> while you wait.
 
 The registration record (regEpoch, regSubmitted) in the pool descriptor is written
 when the transaction is confirmed in a block, not when it is accepted: it waits as
@@ -279,7 +293,12 @@ pool witness status say so.`,
 					// Tickers stays nil in every mode: the lookup is not built (hazard H6).
 					NetworkID: env.NetworkID, AllowUnverified: f.allowUnverified, AllowPending: f.allowPending, Parties: partyRegistryOf(env),
 				}
-				uc.CrossCheck = env.PoolCross
+				uc.Genesis, uc.Viewer = env.Genesis, env.TxViewer
+				if uc.ValidFor, err = parseValidFor(f.validFor); err != nil {
+					return err
+				}
+				uc.CrossCheck, uc.FirstRegistration = env.PoolCross, f.first
+				uc.Accounts, uc.AccountCross = env.Rewards, env.CrossCheck
 				if f.singleSource {
 					uc.Sources = poolops.SingleSourceAcknowledged
 				}
@@ -296,8 +315,10 @@ pool witness status say so.`,
 	fl.StringVar(&f.typ, "type", "", "force the registration type: REG (first registration, pays the deposit) or REREG (re-registration)")
 	fl.StringArrayVar(&f.messages, "message", nil, "CIP-20 message line, at most 64 bytes (repeatable)")
 	f.extra.add(cmd, &f.messages, extraCert)
+	fl.StringVar(&f.validFor, "valid-for", "", "how long the transaction is valid, for example 36h or 3d, at most 7d (default: 100000 slots, about 27h)")
 	fl.BoolVar(&f.yes, "yes", false, "not accepted: this command is always asked")
 	fl.BoolVar(&f.allowUnverified, "allow-unverified", false, "go on when the chain could not say whether the pool is registered: the type then comes from the descriptor. A wrong type only makes the ledger reject the transaction. The summary lists every check that was skipped")
+	fl.BoolVar(&f.first, "first-registration", false, "you say that this pool was never registered. Asked for when no chain source can say it (Koios cannot); refused when one, or the descriptor, says that it was")
 	fl.BoolVar(&f.singleSource, "single-source", false, "accept a registration state that rests on ONE chain source. A false answer decides wrongly between registration and re-registration. The summary says so")
 	fl.BoolVar(&f.allowPending, "allow-pending", false, "leave the slots of signers that are not in this workspace open, write their witness transfer files and exit 0 while waiting")
 	addSettleFlags(cmd, &f.chain, true)
@@ -325,6 +346,9 @@ func (a *app) reportRegister(ctx context.Context, s *session, env *Env, wo WireO
 			labelerOf(env).describe(ctx, s.Store, slots)
 		}
 		fmt.Fprintf(w, "\nWitness collection %d (%s) is open: waiting for %d signature(s).\n", res.CollectionID, res.Type, len(res.Missing))
+		if res.TTL != 0 && env.Clock != nil {
+			fmt.Fprintf(w, "  valid until %s\n", validText(res.TTL, env.slotTime(ctx, res.TTL), env.Clock.Now()))
+		}
 		for _, sl := range slots {
 			fmt.Fprintf(w, "  open slot  %-28s %-10s %s\n", sl.name, sl.role, sl.holder)
 		}
@@ -366,7 +390,7 @@ func payerWord(s string) (string, error) {
 // ---- witness ---------------------------------------------------------------------
 
 func (a *app) poolWitnessCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "witness", Short: "Witnesses of an open registration: import, status, info, sign, clear"}
+	cmd := &cobra.Command{Use: "witness", Short: "Witnesses of an open registration: export, sign, import, status, info, assign, clear"}
 
 	var (
 		overwrite bool
@@ -427,7 +451,7 @@ a witness is replaced only with --overwrite.`,
 		Short: "Show the open witness collection: state, expiry and which slots are signed",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			spec := envSpec{flags: &sf, config: true, needs: []Need{CapTxID}}
+			spec := envSpec{flags: &sf, config: true, needs: []Need{CapTxID, CapClock}}
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, _ WireOptions) error {
 				name, err := poolArg(args[0])
 				if err != nil {
@@ -463,7 +487,8 @@ a witness is replaced only with --overwrite.`,
 				fmt.Fprintf(w, "  collection   %d (%s)\n", coll.ID, coll.Type)
 				fmt.Fprintf(w, "  body hash    %s\n", coll.Body.ID)
 				fmt.Fprintf(w, "  paid by      %s\n", coll.PayName)
-				fmt.Fprintf(w, "  valid until  slot %d\n", coll.TTL)
+				at := env.slotTime(ctx, coll.TTL)
+				fmt.Fprintf(w, "  valid until  %s\n", validText(coll.TTL, at, env.Clock.Now()))
 				if tipWhy != "" {
 					fmt.Fprintf(w, "  current slot unknown (%s): expiry cannot be judged\n", tipWhy)
 				} else {
@@ -495,7 +520,7 @@ a witness is replaced only with --overwrite.`,
 		},
 	}
 	addChainFlags(status, &sf, false)
-	cmd.AddCommand(imp, status, a.witnessSignCommand(), a.witnessInfoCommand(), a.witnessClearCommand())
+	cmd.AddCommand(imp, status, a.witnessExportCommand(), a.witnessAssignCommand(), a.witnessSignCommand(), a.witnessInfoCommand(), a.witnessClearCommand())
 	return cmd
 }
 

@@ -611,7 +611,7 @@ dates. It does not replace the groups you type.`,
 						return fmt.Errorf("%s is enrolled, but %w", p.Name, err)
 					}
 					for _, s := range content.Stake {
-						fmt.Fprintf(w, "The card offers the public stake key %s. To take it in (compare the address with %s on the call): spo stake import-key %s %s\n", s.Name, p.Name, s.Name, args[0])
+						fmt.Fprintf(w, "The card offers the public stake key %s. To take it in, with four groups of its address that %s reads to you on the call: spo stake import-key %s %s\n", s.Name, p.Name, s.Name, args[0])
 					}
 				}
 				return nil

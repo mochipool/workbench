@@ -59,7 +59,12 @@ type Tip struct {
 
 // Genesis holds the Shelley genesis values the use cases compute with.
 type Genesis struct {
-	SystemStart       time.Time
+	SystemStart time.Time
+	// SlotOrigin is ByronEra.Origin for a network that began in the Byron era; zero
+	// for one that did not, where slot 0 is at SystemStart. NoSlotTime is why a slot
+	// cannot be placed in time (the Byron era of the network is not known).
+	SlotOrigin        time.Time
+	NoSlotTime        string
 	SlotLength        time.Duration
 	EpochLength       uint64 // slots per epoch
 	SlotsPerKESPeriod uint64

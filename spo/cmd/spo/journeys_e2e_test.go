@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -37,11 +38,12 @@ import (
 
 // operator is a person with a computer: a directory, and a paper with groups.
 type operator struct {
-	t       *testing.T
-	name    string
-	dir     string
-	genesis string
-	groups  string // the first four groups of the own fingerprint
+	t        *testing.T
+	name     string
+	dir      string
+	genesis  string
+	groups   string // the first four groups of the own fingerprint
+	recovery string
 }
 
 // newOperator runs spo init in an empty directory.
@@ -55,7 +57,7 @@ func newOperator(t *testing.T, name, mode string) *operator {
 	if err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
 	}
-	if !recoveryKeyRE.MatchString(strings.TrimSpace(contents(rf))) {
+	if o.recovery = strings.TrimSpace(contents(rf)); !recoveryKeyRE.MatchString(o.recovery) {
 		t.Fatal("no recovery key")
 	}
 	mustHave(t, out, "Created workspace", "Next:", "wallet new NAME --stake")
@@ -184,6 +186,8 @@ func privateDERP(t *testing.T) string {
 	ip := ownAddress(t)
 	m := integration.RunDERPAndSTUN(t, func(string, ...any) {}, ip)
 	n := m.Regions[1].Nodes[0]
+	ownRelays.Store(ip, true)
+	t.Cleanup(func() { ownRelays.Delete(ip) })
 	c, err := tls.Dial("tcp", net.JoinHostPort(ip, fmt.Sprint(n.DERPPort)), &tls.Config{InsecureSkipVerify: true}) // only to read the certificate that the map pins
 	if err != nil {
 		t.Fatal(err)
@@ -300,11 +304,23 @@ func TestJourney01StartAlone(t *testing.T) {
 	}
 }
 
+var addressGroupsRE = regexp.MustCompile(`(?m)(?:^  |read out: )([0-9a-z]{4}(?: [0-9a-z]{4}){3})\s*$`)
+
+// addressGroups is what the owner of a stake key reads out.
+func addressGroups(t *testing.T, out string) string {
+	t.Helper()
+	m := addressGroupsRE.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no groups to read out:\n%s", out)
+	}
+	return m[1]
+}
+
 // Journey 2. Two operators who have only a phone and a way to hand over files:
 // each ends with the other's device, and the wallet that vouches for it. An
 // identity that could never connect says so when it is made.
 //
-// spec: SPO-Xparty-IF-010, SPO-Xparty-IF-011, SPO-Xparty-SEC-006, SPO-Xmail-IF-025
+// spec: SPO-Xparty-IF-010, SPO-Xparty-IF-011, SPO-Xparty-SEC-006, SPO-Xparty-SEC-202, SPO-Xmail-IF-025
 func TestJourney02MeetAPeer(t *testing.T) {
 	standIns(t)
 	ps := newPeers(t, privateDERP(t), "alice", "bob")
@@ -340,8 +356,12 @@ func TestJourney02MeetAPeer(t *testing.T) {
 	}
 
 	// what an owner of a pool also gives: the public half of the stake key
-	mustHave(t, bob.do("stake", "export-key", "bpay", at("bpay.vkey")), bobStake, "holds no secret")
-	mustHave(t, alice.do("stake", "import-key", "bpay", at("bpay.vkey")), bobStake, "Its signing key is not here")
+	out := bob.do("stake", "export-key", "bpay", at("bpay.vkey"))
+	mustHave(t, out, bobStake, "holds no secret")
+	if out, err := alice.try([]string{"aaaa aaaa aaaa aaaa"}, "stake", "import-key", "bpay", at("bpay.vkey")); err == nil || strings.Contains(out, bobStake) {
+		t.Errorf("a key was taken on the wrong groups, or its address was shown before they were typed: %v\n%s", err, out)
+	}
+	mustHave(t, alice.answer([]string{addressGroups(t, out)}, "stake", "import-key", "bpay", at("bpay.vkey")), bobStake, "Its signing key is not here")
 	alice.refused("already has stake records", "stake", "import-key", "bpay", at("bpay.vkey"))
 
 	carol := newOperator(t, "carol", "offline")
@@ -389,6 +409,8 @@ type chainFor struct {
 	others http.RoundTripper
 	funded string // the address that holds the one output
 	down   bool   // the provider does not answer about outputs
+	// newcomer: no stake address was ever registered
+	newcomer bool
 }
 
 func (c *chainFor) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -405,6 +427,22 @@ func (c *chainFor) RoundTrip(req *http.Request) (*http.Response, error) {
 			return c.respond(400, []byte(`"down"`), req), nil
 		}
 		return c.respond(200, []byte(`[{"tx_hash":"`+strings.Repeat("6b", 32)+`","tx_index":0,"address":"`+c.funded+`","value":"1000000000","asset_list":[],"is_spent":false}]`), req), nil
+	}
+	if req.URL.Host == koiosLoopback && req.URL.Path == "/api/v1/account_info" {
+		var q struct {
+			A []string `json:"_stake_addresses"`
+		}
+		if body, _ := io.ReadAll(req.Body); json.Unmarshal(body, &q) != nil || len(q.A) != 1 {
+			return c.respond(400, []byte(`"bad"`), req), nil
+		}
+		status := "registered"
+		if c.newcomer {
+			status = "not registered"
+		}
+		return c.respond(200, []byte(`[{"stake_address":"`+q.A[0]+`","status":"`+status+`","delegated_pool":null,"delegated_drep":null,"rewards_available":"0","deposit":"2000000"}]`), req), nil
+	}
+	if req.URL.Host == koiosLoopback && req.URL.Path == "/api/v1/proposal_list" {
+		return c.respond(200, []byte(`[]`), req), nil
 	}
 	return c.koiosStandIn.RoundTrip(req)
 }
@@ -434,19 +472,27 @@ func coSigners(t *testing.T) (alice, bob *operator, k *chainFor) {
 	id := alice.ownPool()
 	meet(alice, bob, "--role", "coordinator", "--key-role", "stake", "--pool", id)
 	pub := filepath.Join(t.TempDir(), "bpay.vkey")
-	bob.do("stake", "export-key", "bpay", pub)
-	alice.do("stake", "import-key", "bpay", pub)
+	alice.answer([]string{addressGroups(t, bob.do("stake", "export-key", "bpay", pub))}, "stake", "import-key", "bpay", pub)
 	alice.do("stake", "delegation-cert", "quartz", "apay")
 	alice.do("stake", "delegation-cert", "quartz", "bpay")
 	alice.describe("apay", "bpay:bob")
 	alice.do(alice.g("pool", "cert", "generate", "quartz")...)
 	alice.publish()
 	// Koios cannot say "no such pool", so a first registration stops there once
-	alice.refused("--allow-unverified", alice.g("pool", "register", "quartz", "apay", "--allow-pending")...)
-	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--allow-unverified")...),
-		"NOT CHECKED  whether the stake address of every owner is registered",
-		"waiting for 1 signature(s)", `remote party "bob"`, "spo party request queue quartz")
-	mustHave(t, alice.do(alice.g("party", "request", "queue", "quartz", "--purpose", "register quartz")...), "1 request(s) sealed into the outbox")
+	alice.refused("Pass --first-registration", alice.g("pool", "register", "quartz", "apay", "--allow-pending")...)
+	// an owner who is not on the chain is found now, not after everybody signed
+	k.mu.Lock()
+	k.newcomer = true
+	k.mu.Unlock()
+	alice.refused("spo stake register bpay.staking PAYER, on the computer that holds the key", alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--first-registration")...)
+	k.mu.Lock()
+	k.newcomer = false
+	k.mu.Unlock()
+	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--first-registration", "--valid-for", "5d")...),
+		"(4 days left)", "leave the paying address alone",
+		"delegation of apay.staking to pool ", "delegation of bpay.staking to pool ", "waiting for 1 signature(s)", `remote party "bob"`, "spo party request queue quartz")
+	mustHave(t, alice.do(alice.g("party", "request", "queue", "quartz", "--purpose", "register quartz")...), "1 request(s) sealed into the outbox", "The transaction is valid until slot ")
+	mustHave(t, alice.do("outbox"), "(4 days left); its transaction is valid until slot ")
 	return alice, bob, k
 }
 
@@ -456,7 +502,7 @@ var reviewIDRE = regexp.MustCompile(`spo party review ([0-9a-f]+)`)
 // key would sign in his own words, signs, and alice submits it. The cold key signs
 // on alice's computer and is in no request.
 //
-// spec: SPO-Xparty-IF-010, SPO-Xparty-OUT-008, SPO-Xmail-IF-021
+// spec: SPO-Xparty-IF-010, SPO-Xparty-OUT-008, SPO-Xmail-IF-021, SPO-Xparty-SEC-201
 func TestJourney04AskAndAnswer(t *testing.T) {
 	alice, bob, k := coSigners(t)
 	a, b := alice.start("session"), bob.start("session")
@@ -466,17 +512,21 @@ func TestJourney04AskAndAnswer(t *testing.T) {
 		t.Fatal("the inbox names no request")
 	}
 	review := bob.do(bob.g("party", "review", m[1])...)
-	mustHave(t, review, "Whose money moves", "certificate  pool-registration", "NET", "(this key)", `"register quartz"`)
+	mustHave(t, bob.do("inbox"), "stake key, valid until slot ", "(4 days left)")
+	if !strings.Contains(review[:strings.Index(review, "Whose money moves")], "!! the rewards of ALL owners, yours too, go to an address that is not yours:") {
+		t.Errorf("the review does not begin with who gets the rewards:\n%s", review)
+	}
+	mustHave(t, review, "BEFORE YOU SIGN (worked out from the transaction itself)", "1 of the 2 owner(s) are not you:", "delegates all the stake of your key", "valid until   slot ", "(4 days left)", "Whose money moves", "certificate  pool-registration", "NET", "(this key)", `"register quartz"`)
 	if out, err := bob.try([]string{""}, bob.g("party", "approve", m[1])...); err != nil || !strings.Contains(out, "Not signed") {
 		t.Fatalf("the default answer: %v\n%s", err, out)
 	}
 	mustHave(t, bob.answer([]string{"y"}, bob.g("party", "approve", m[1])...), "Signed.")
-	a.waitFor(t, "The collection is complete")
+	a.waitFor(t, "The collection is complete: finish it with spo pool register quartz apay")
 	b.stop(t)
 	a.stop(t)
 
 	out := alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay")...)
-	mustHave(t, out, "PAID by this transaction", "Submitted transaction ", "Recorded the registration of pool quartz")
+	mustHave(t, out, "deposit      500", "LEAVES       500", "leaves apay in all", "valid until  slot ", "(4 days left)", "Submitted transaction ", "Recorded the registration of pool quartz")
 	if len(k.submitted) != 1 {
 		t.Errorf("%d transactions were submitted", len(k.submitted))
 	}
@@ -485,7 +535,7 @@ func TestJourney04AskAndAnswer(t *testing.T) {
 // Journey 4, the other answer: bob says no, alice is told, and nothing can be
 // finished. An owner whose party nobody named is not a dead end.
 //
-// spec: SPO-Xparty-OUT-008
+// spec: SPO-Xparty-OUT-008, SPO-Xparty-INV-203
 func TestJourney04PeerDeclinesAndWrongWitness(t *testing.T) {
 	alice, bob, _ := coSigners(t)
 	a, b := alice.start("session"), bob.start("session")
@@ -498,39 +548,68 @@ func TestJourney04PeerDeclinesAndWrongWitness(t *testing.T) {
 	notLeaked(t, a.out.String()+alice.do("outbox"), "not my pool") // the reason stays with bob
 	mustHave(t, alice.do("outbox"), "declined by bob")
 
-	alice.answer([]string{"y"}, "pool", "witness", "clear", "quartz")
-	alice.do("pool", "descriptor", "set", "quartz", "poolOwner=apay,bpay:external")
-	alice.do(alice.g("pool", "cert", "generate", "quartz")...)
-	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--allow-unverified")...), "belongs to no enrolled party")
+	// who is asked is not part of the transaction: it changes without a new one
+	clock := regexp.MustCompile(`(?m)^  valid until .*$`)
+	before := clock.ReplaceAllString(alice.do(alice.g("pool", "witness", "info", "quartz")...), "")
+	mustHave(t, alice.do(alice.g("pool", "witness", "assign", "quartz", "bpay", "external")...),
+		"bpay.staking is now with external. The transaction and the signatures collected so far stay.", "\"bob\" was asked before", "spo pool witness import quartz FILE")
+	if after := clock.ReplaceAllString(alice.do(alice.g("pool", "witness", "info", "quartz")...), ""); after != before {
+		t.Errorf("the collection changed:\n%s\n%s", before, after)
+	}
+	alice.refused("the slot of an owner", alice.g("pool", "witness", "assign", "quartz", "quartz.node", "bob")...)
+	mustHave(t, alice.do("pool", "descriptor", "show", "quartz"), "external")
 	out, err := alice.try(nil, alice.g("party", "request", "queue", "quartz")...)
 	if err == nil {
 		t.Fatalf("a slot of no party was requested:\n%s", out)
 	}
-	mustHave(t, out, "To ask a party over a session", "spo pool descriptor set quartz poolOwner=...,bpay:PARTY")
+	mustHave(t, out, "To ask a party over a session", "spo pool witness assign quartz bpay PARTY")
+
+	// back to bob, who now says yes
+	mustHave(t, alice.do(alice.g("pool", "witness", "assign", "quartz", "bpay", "bob")...), "bpay.staking is now with \"bob\"", "spo party request queue quartz")
+	mustHave(t, alice.do(alice.g("pool", "witness", "assign", "quartz", "bpay", "bob")...), "nothing changed")
+	alice.do(alice.g("party", "request", "queue", "quartz")...)
+	a, b = alice.start("session"), bob.start("session")
+	b.waitFor(t, "was withdrawn: somebody else is asked for that signature")
+	b.waitFor(t, "is pending. Read it with: spo party review")
+	n := reviewIDRE.FindStringSubmatch(bob.do("inbox"))
+	mustHave(t, bob.answer([]string{"y"}, bob.g("party", "approve", n[1])...), "Signed.")
+	a.waitFor(t, "The collection is complete: finish it with spo pool register quartz apay")
+	b.stop(t)
+	a.stop(t)
+	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay")...), "Submitted transaction ")
 }
 
 // Journey 4 when bob's chain provider has a bad moment. His device cannot say whose
-// money moves, so it refuses, which alice is not told; the way out is hers, and both
-// screens name it.
+// money moves, so nobody can sign yet; the request is kept, both screens say so, and
+// it is checked again without anybody asking twice.
 //
-// spec: SPO-Xparty-PRE-007, SPO-Xparty-OUT-008
+// spec: SPO-Xparty-PRE-007, SPO-Xparty-INV-201
 func TestJourney04ProviderFailsAtDelivery(t *testing.T) {
 	alice, bob, k := coSigners(t)
 	k.mu.Lock()
 	k.down = true
 	k.mu.Unlock()
 	a, b := alice.start("session"), bob.start("session")
-	b.waitFor(t, "was refused: \"cannot resolve the inputs of a stake key request\"")
-	b.waitFor(t, "spo party request queue POOL --renew")
-	a.waitFor(t, "was delivered to bob's device")
+	b.waitFor(t, "arrived, not yet checked: your chain provider gave no answer")
+	a.waitFor(t, "the request arrived and is not yet checked, because their device could not look at the chain")
+	mustHave(t, alice.do("outbox"), "arrived on bob's device, not yet checked", "nothing was refused")
+	in := bob.do("inbox")
+	mustHave(t, in, "Waiting for your decision (1)", "arrived, not yet checked")
+	m := reviewIDRE.FindStringSubmatch(in)
+	bob.refused("could not be checked against the chain yet", bob.g("party", "review", m[1])...)
+	if out, err := bob.try([]string{"y"}, bob.g("party", "approve", m[1])...); err == nil || strings.Contains(out, "Signed.") {
+		t.Fatalf("approved without a check: %v\n%s", err, out)
+	}
+	mustHave(t, bob.do(bob.g("party", "requests")...), "arrived, not yet checked")
 	k.mu.Lock()
 	k.down = false
 	k.mu.Unlock()
-	mustHave(t, alice.do(alice.g("party", "request", "queue", "quartz")...), "Nothing new to send", "--renew")
-	mustHave(t, alice.do(alice.g("party", "request", "queue", "quartz", "--renew")...), "1 request(s) sealed into the outbox")
-	b.waitFor(t, "is pending. Read it with: spo party review")
+	mustHave(t, bob.do(bob.g("party", "review", m[1])...), "Whose money moves", "NET")
+	mustHave(t, bob.answer([]string{"y"}, bob.g("party", "approve", m[1])...), "Signed.")
+	a.waitFor(t, "The collection is complete: finish it with spo pool register quartz apay")
 	b.stop(t)
 	a.stop(t)
+	notLeaked(t, alice.do("outbox"), "not yet checked")
 }
 
 // Journey 5. Bob is away. What waits shows how long, bob gets it once when he comes,
@@ -636,11 +715,77 @@ func TestJourney08ColdKeyByFile(t *testing.T) {
 	mustHave(t, cold.answer([]string{"y", "y"}, cold.g("pool", "register", "quartz", "apay")...), "Queued transaction ", "pool-cold  this workspace")
 	carry(cold, hot)
 	cold.publish()
+	exact := metadataFetcher
+	out := cold.do("pool", "metadata", "show", "quartz")
+	metadataFetcher = webHost(strings.TrimSpace(out[strings.Index(out, "{"):]) + "\n\n") // saved from an editor
+	hot.refused("spo pool metadata show POOL > FILE", "offline", "execute", "--yes")
+	metadataFetcher = exact
 	mustHave(t, hot.do("offline", "execute", "--yes"), "Submitted transaction ")
 	if len(k.submitted) != 1 {
 		t.Errorf("%d transactions were submitted", len(k.submitted))
 	}
 	cold.refused("offline mode has no network transport", cold.g("party", "request", "queue", "quartz")...)
+}
+
+// Journey 8, with a co-owner: the cold key is on a computer without a network, bob's
+// stake key is on his. Alice's online computer has the public half of both, builds the
+// registration, asks bob over a session and the cold computer by file.
+//
+// spec: SPO-Xparty-PRE-202, SPO-Xparty-IF-201, SPO-Xparty-PRE-004
+func TestJourney08ColdKeyAndCoOwner(t *testing.T) {
+	k := standIns(t)
+	ps := newPeers(t, privateDERP(t), "alice", "bob")
+	alice, bob, cold := ps[0], ps[1], newOperator(t, "cold", "offline")
+	k.funded, _ = alice.wallet("apay")
+	bob.wallet("bpay")
+	alice.identity()
+	bob.identity()
+	stick := t.TempDir()
+	at := func(n string) string { return filepath.Join(stick, n) }
+
+	id := poolIDRE.FindString(cold.do("pool", "keys", "generate", "quartz"))
+	mustHave(t, cold.do("pool", "export-key", "quartz", at("quartz.vkey")), id, "It holds no secret")
+	mustHave(t, alice.do("pool", "import-key", "quartz", at("quartz.vkey")), id, "Its signing key is not here")
+	alice.do("pool", "vrf", "generate", "quartz")
+	meet(alice, bob, "--role", "coordinator", "--key-role", "stake", "--pool", id)
+	alice.answer([]string{addressGroups(t, bob.do("stake", "export-key", "bpay", at("bpay.vkey")))}, "stake", "import-key", "bpay", at("bpay.vkey"))
+	alice.do("stake", "delegation-cert", "quartz", "apay")
+	alice.do("stake", "delegation-cert", "quartz", "bpay")
+	alice.describe("apay", "bpay:bob")
+	alice.do(alice.g("pool", "cert", "generate", "quartz")...)
+	alice.publish()
+	alice.refused("Is the cold key on another computer? Pass --allow-pending", alice.g("pool", "register", "quartz", "apay", "--first-registration")...)
+	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay", "--allow-pending", "--first-registration", "--valid-for", "5d")...),
+		"waiting for 2 signature(s)", "spo party request queue quartz", "spo pool witness export quartz quartz.node FILE")
+
+	// only bob's is queued: nothing for the cold key is in the outbox
+	out := alice.do(alice.g("party", "request", "queue", "quartz")...)
+	mustHave(t, out, "by-file", "the cold key never signs over a session, and nothing was sent", "1 request(s) sealed into the outbox")
+	if box := alice.do("outbox"); strings.Count(box, "for bob") != 1 || strings.Contains(box, "cold") {
+		t.Errorf("the outbox:\n%s", box)
+	}
+	alice.refused("the slot of an owner", alice.g("pool", "witness", "assign", "quartz", "quartz.node", "bob")...)
+
+	a, b := alice.start("session"), bob.start("session")
+	b.waitFor(t, "is pending. Read it with: spo party review")
+	bob.answer([]string{"y"}, bob.g("party", "approve", reviewIDRE.FindStringSubmatch(bob.do("inbox"))[1])...)
+	a.waitFor(t, ": filled")
+	b.stop(t)
+	a.stop(t)
+	if out, err := alice.try(nil, alice.g("pool", "register", "quartz", "apay")...); err == nil || len(k.submitted) != 0 {
+		t.Fatalf("sent without the cold key: %v\n%s", err, out)
+	}
+
+	mustHave(t, alice.do("pool", "witness", "export", "quartz", "quartz.node", at("reg.witness")), "spo pool witness sign reg.witness --key quartz.node")
+	alice.refused("--overwrite", "pool", "witness", "export", "quartz", "quartz.node", at("reg.witness"))
+	cold.refused("signs only when you name it", cold.g("pool", "witness", "sign", at("reg.witness"), "--key", "quartz")...)
+	signed := cold.answer([]string{"y"}, cold.g("pool", "witness", "sign", at("reg.witness"), "--key", "quartz.node")...)
+	mustHave(t, signed, "BEFORE YOU SIGN", "you sign with the COLD KEY of the pool", "the rewards of all owners go to", "certificate  pool-registration", "Signed.")
+	mustHave(t, alice.do(alice.g("pool", "witness", "import", "quartz", at("reg.witness"))...), "Every slot is signed")
+	mustHave(t, alice.answer([]string{"y"}, alice.g("pool", "register", "quartz", "apay")...), "deposit      500", "Submitted transaction ")
+	if len(k.submitted) != 1 {
+		t.Errorf("%d transactions were submitted", len(k.submitted))
+	}
 }
 
 var shownHashRE = regexp.MustCompile(`[0-9a-f]{56}`)
@@ -666,6 +811,9 @@ func TestJourney09CheckAPeer(t *testing.T) {
 	mustHave(t, bob.do("inbox"), "spo party prove alice --key WALLET")
 	bob.answer([]string{"y"}, "party", "prove", "alice", "--key", "bpay")
 	a.waitFor(t, "a wallet proof from bob: proven")
+	if box := alice.do("inbox"); strings.Contains(box, "proven: proven") || !strings.Contains(box, "proven: the key signed this device's challenge") {
+		t.Errorf("the inbox:\n%s", box)
+	}
 	mustHave(t, alice.do("party", "show", "bob"), "fresh proof", "proven: the key signed this device's challenge", "a software key, by the peer's own word")
 
 	// a 2-of-2 wallet of bob and carol
@@ -922,6 +1070,38 @@ func TestJourney07AnyComputer(t *testing.T) {
 	mustHave(t, bob.do("inbox"), "good night")
 	mustHave(t, mustOn(t, rig, desk, "outbox"), "delivered to bob's device")
 	mustHave(t, mustOn(t, rig, desk, "inbox"), "while you were busy")
+}
+
+// Journey 4 with bob's workspace in his bucket. What his session could not check
+// against the chain is checked by the next one, which stores that in a turn of its
+// own: a command beside the session reads it, and approves.
+//
+// spec: SPO-Xparty-INV-201, SPO-Xstate-INV-010
+func TestJourney07UncheckedRequestInABucket(t *testing.T) {
+	remoteEnv(t)
+	alice, bob, k := coSigners(t)
+	rig := newFidoRig(t, "journey7u", "")
+	rotateToHardwareWith(t, rig, bob.dir, bob.recovery)
+	mustOn(t, rig, bob.dir, "store", "move", homeURL, "--device", "desk", "--yes")
+	down := func(v bool) { k.mu.Lock(); k.down = v; k.mu.Unlock() }
+
+	down(true)
+	a := alice.start("session")
+	b := startOnBucket(t, rig, bob.dir, bob.g("session")...)
+	b.waitFor(t, "arrived, not yet checked: your chain provider gave no answer")
+	m := reviewIDRE.FindStringSubmatch(mustOn(t, rig, bob.dir, "inbox"))
+	b.stop(t)
+	down(false)
+	b = startOnBucket(t, rig, bob.dir, bob.g("session")...)
+	b.waitFor(t, "is checked now: your chain provider answers again")
+	// what was printed is stored: seen from beside the session, with no answer of the
+	// provider since
+	down(true)
+	notLeaked(t, mustOn(t, rig, bob.dir, bob.g("party", "requests")...), "not yet checked")
+	down(false)
+	mustHave(t, mustOn(t, rig, bob.dir, bob.g("party", "review", m[1])...), "Whose money moves", "NET")
+	b.stop(t)
+	a.stop(t)
 }
 
 // Journey 10, a computer of one's own. Bob has two, each with its own identity,

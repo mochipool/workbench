@@ -265,8 +265,10 @@ func (c *Client) Genesis(ctx context.Context) (chain.Genesis, error) {
 			return errors.New("the node's genesis has no KES values")
 		}
 		last := h.Eras[len(h.Eras)-1]
+		begin := h.SystemStart.Add(last.Start)
 		g = chain.Genesis{
 			SystemStart:       h.SystemStart,
+			SlotOrigin:        begin.Add(-time.Duration(last.StartSlot) * last.SlotLength),
 			SlotLength:        last.SlotLength,
 			EpochLength:       last.EpochSlots,
 			SlotsPerKESPeriod: uint64(gc.SlotsPerKESPeriod),

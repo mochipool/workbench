@@ -48,6 +48,9 @@ func detailOf(h Handled) string {
 	if h.Effect == "refused" {
 		return "refused: " + h.Reason
 	}
+	if h.Effect == "stored-unchecked" {
+		return "asks for your signature: arrived, not yet checked, because your chain provider gave no answer (" + h.Reason + "). It is kept and checked again"
+	}
 	return "asks for your signature: nothing is signed until you approve it"
 }
 

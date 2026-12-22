@@ -15,7 +15,14 @@ import (
 )
 
 // Shelley reads a Shelley genesis file. It implements ports.GenesisReader.
-type Shelley struct{ Path string }
+type Shelley struct {
+	Path string
+	// Byron and ByronEpochs place slot numbers in time on a network that began in
+	// the Byron era (ByronEpochs > 0): without the file the genesis says that it
+	// cannot (chain.Genesis.NoSlotTime).
+	Byron       string
+	ByronEpochs uint64
+}
 
 // Genesis implements ports.GenesisReader.
 //
@@ -43,14 +50,26 @@ func (s Shelley) Genesis(context.Context) (chain.Genesis, error) {
 	if err != nil {
 		return chain.Genesis{}, fmt.Errorf("%s: systemStart: %w", s.Path, err)
 	}
-	return chain.Genesis{
+	g := chain.Genesis{
 		SystemStart:       start,
 		SlotLength:        time.Duration(math.Round(*f.SlotLength * float64(time.Second))),
 		EpochLength:       *f.EpochLength,
 		SlotsPerKESPeriod: *f.SlotsPerKESPeriod,
 		MaxKESEvolutions:  *f.MaxKESEvolutions,
 		NetworkMagic:      f.NetworkMagic,
-	}, nil
+	}
+	switch {
+	case s.ByronEpochs > 0 && s.Byron == "":
+		g.NoSlotTime = fmt.Sprintf("the network has %d Byron epochs, so the time of a slot needs a Byron genesis: pass --byron-genesis FILE", s.ByronEpochs)
+	case s.ByronEpochs > 0:
+		b, err := ReadByron(s.Byron, s.ByronEpochs)
+		if err != nil {
+			g.NoSlotTime = err.Error()
+			break
+		}
+		g.SlotOrigin = b.Origin(g.SlotLength)
+	}
+	return g, nil
 }
 
 // ReadByron reads the values of a Byron genesis file the offline slot

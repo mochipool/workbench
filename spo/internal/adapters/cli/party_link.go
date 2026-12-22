@@ -279,7 +279,7 @@ carries no address.`,
 						return err
 					}
 					content.Stake = append(content.Stake, peerlink.StakeOffer{Name: k.Name, Key: k.Envelope})
-					shared = append(shared, fmt.Sprintf("    %s  %s", k.Name, k.Address))
+					shared = append(shared, fmt.Sprintf("    %s  %s\n      four groups to read out: %s", k.Name, k.Address, k.Groups()))
 				}
 				b, err := svc.ExportCard(ctx, to, content, dial)
 				if err != nil {
@@ -317,7 +317,7 @@ carries no address.`,
 					fmt.Fprintf(w, "  wallet proof   none: %s\n", noProofWhy)
 				}
 				if len(shared) > 0 {
-					fmt.Fprintf(w, "  public stake keys\n%s\n", strings.Join(shared, "\n"))
+					fmt.Fprintf(w, "  public stake keys (whoever takes one in types its four groups, which you read to them on the call)\n%s\n", strings.Join(shared, "\n"))
 				}
 				if isNew && renew {
 					fmt.Fprintln(w, "This device has a new address: every party that holds an older card of it needs a new one.")

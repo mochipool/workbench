@@ -111,7 +111,7 @@ func TestJourney02OfflineIdentityGetsANodeKey(t *testing.T) {
 // each other are peers: identity, address, wallet proof and, from an owner, the
 // public stake key.
 //
-// spec: SPO-Xpeerlink-INV-206, SPO-Xpeerlink-INV-207, SPO-Xpeerlink-OUT-205, SPO-Xparty-PR-001
+// spec: SPO-Xpeerlink-INV-206, SPO-Xpeerlink-INV-207, SPO-Xpeerlink-OUT-205, SPO-Xparty-PR-001, SPO-Xparty-SEC-202
 func TestJourney02OneCardEachWay(t *testing.T) {
 	standIns(t)
 	ps := newPeers(t, privateDERP(t), "alice", "bob")
@@ -127,7 +127,8 @@ func TestJourney02OneCardEachWay(t *testing.T) {
 	at := func(n string) string { return filepath.Join(dir, n) }
 
 	mustHave(t, alice.do("party", "card", "export", at("alice.card")), "NOT sealed", "wallet proof   yes", "FIRST FOUR groups")
-	mustHave(t, bob.do("party", "card", "export", at("bob.card"), "--stake-key", "bpay"), bobStake, "public stake keys")
+	card := bob.do("party", "card", "export", at("bob.card"), "--stake-key", "bpay")
+	mustHave(t, card, bobStake, "public stake keys")
 	raw, err := os.ReadFile(at("bob.card"))
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +160,14 @@ func TestJourney02OneCardEachWay(t *testing.T) {
 		mustHave(t, o.o.do("party", "show", o.peer), "proven: the key signed for this device")
 		mustHave(t, o.o.do("party", "card", "list"), `"`+o.peer+`"  card imported`)
 	}
-	mustHave(t, alice.do("stake", "import-key", "bpay", at("bob.card")), "From the link card of bob", bobStake)
+	// enrolling took no stake key in, and a signed card does not spare the groups
+	notLeaked(t, alice.do("list"), "bpay")
+	alice.refused("no terminal", "stake", "import-key", "bpay", at("bob.card"))
+	if out, err := alice.try([]string{"aaaa aaaa aaaa aaaa"}, "stake", "import-key", "bpay", at("bob.card")); err == nil || strings.Contains(out, bobStake) {
+		t.Fatalf("a key of a card on the wrong groups: %v\n%s", err, out)
+	}
+	notLeaked(t, alice.do("list"), "bpay")
+	mustHave(t, alice.answer([]string{addressGroups(t, card)}, "stake", "import-key", "bpay", at("bob.card")), "From the link card of bob", bobStake)
 	alice.refused("was imported before", "party", "card", "import", at("bob.card"))
 
 	a, b := alice.start("session"), bob.start("session")

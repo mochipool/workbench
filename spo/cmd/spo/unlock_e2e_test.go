@@ -143,6 +143,13 @@ func toHardware(t *testing.T, rig *fidoRig) (dir, recovery string) {
 func rotateToHardware(t *testing.T, rig *fidoRig, dir string) (recovery string) {
 	t.Helper()
 	_, oldRec := template(t)
+	return rotateToHardwareWith(t, rig, dir, oldRec)
+}
+
+// rotateToHardwareWith is rotateToHardware for a workspace with a recovery key of
+// its own.
+func rotateToHardwareWith(t *testing.T, rig *fidoRig, dir, oldRec string) (recovery string) {
+	t.Helper()
 	pin, pinFD := fdIn(t, fidoPIN+"\n")
 	rpin, rpinFD := fdIn(t, fidoPIN2+"\n")
 	pf, pfd := fdIn(t, testPass+"\n")

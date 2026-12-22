@@ -189,6 +189,9 @@ func encodeBody(b party.Body) ([]byte, error) {
 	case party.SigningRefusal:
 		return marshal(signingRefusalWire{Collection: m.Collection[:], Slot: uint16(m.Slot), Request: m.Request[:], Reason: uint8(m.Reason)})
 	case party.CollectionClosed:
+		if m.Outcome == party.OutcomeWithdrawn {
+			return marshal(collectionClosedWire{Collection: m.Collection[:], Outcome: string(m.Outcome), TxID: m.Request[:]})
+		}
 		return marshal(collectionClosedWire{Collection: m.Collection[:], Outcome: string(m.Outcome), TxID: m.TxID})
 	case party.Invite:
 		return marshal(inviteWire{Address: m.Address, Node: m.Node[:]})
@@ -280,6 +283,12 @@ func decodeBody(t party.Type, raw []byte) (party.Body, error) {
 			return nil, err
 		}
 		m := party.CollectionClosed{Outcome: party.Outcome(w.Outcome), TxID: w.TxID}
+		if m.Outcome == party.OutcomeWithdrawn {
+			if err = fixed(m.Request[:], w.TxID); err != nil {
+				return nil, err
+			}
+			m.TxID = nil
+		}
 		if err = fixed(m.Collection[:], w.Collection); err != nil {
 			return nil, err
 		}

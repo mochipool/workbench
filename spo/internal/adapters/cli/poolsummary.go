@@ -160,6 +160,11 @@ func printOpenSlotSteps(w io.Writer, name string, slots []slotInfo) {
 		fmt.Fprintf(w, "  Have the witness file of each %sslot signed, and import it: spo pool witness import %s <file>\n", map[bool]string{true: "other "}[len(parties) > 0], name)
 	}
 	for _, s := range files {
+		if s.role == string(custody.RolePoolCold) {
+			fmt.Fprintf(w, "    the cold key: %s\n", coldFileHint(name))
+			continue
+		}
+		fmt.Fprintf(w, "    %s: spo pool witness export %s %s FILE\n", s.name, name, s.name)
 		if s.witness != "" {
 			fmt.Fprintf(w, "    %s belongs to no enrolled party (the descriptor says %q). %s\n", s.name, s.witness, toPartyHint(name, s.name))
 		}
@@ -167,10 +172,17 @@ func printOpenSlotSteps(w io.Writer, name string, slots []slotInfo) {
 	fmt.Fprintln(w, "  Then run this command again.")
 }
 
+// coldFileHint is the way of a signature by a cold key on another computer.
+//
+// spec: SPO-Xparty-PRE-202
+func coldFileHint(name string) string {
+	return fmt.Sprintf("spo pool witness export %[1]s %[1]s.node FILE, carry FILE to the computer with the cold key, there: spo pool witness sign FILE --key %[1]s.node, carry it back", name)
+}
+
 // toPartyHint says how a slot is given to an enrolled party.
 func toPartyHint(poolName, slot string) string {
 	owner := strings.TrimSuffix(slot, ".staking")
-	return fmt.Sprintf("To ask a party over a session: enroll it, then spo pool witness clear %s, spo pool descriptor set %s poolOwner=...,%s:PARTY with the name you enrolled it under, and register again (the witnesses collected so far, the cold key's too, are made anew).", poolName, poolName, owner)
+	return fmt.Sprintf("To ask a party over a session: enroll it, then spo pool witness assign %s %s PARTY with the name you enrolled it under. The transaction and the signatures collected so far stay.", poolName, owner)
 }
 
 func printSlots(w io.Writer, slots []slotInfo) {
@@ -198,6 +210,10 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 	}[s.Kind]
 	if s.Stage == "body" {
 		title += ", before the witnesses are collected"
+	}
+	recorded := ""
+	if s.Recorded {
+		recorded = ", as recorded when it was built"
 	}
 	fmt.Fprintf(w, "\n%s\n", title)
 	fmt.Fprintf(w, "  pool         %s\n", shown(s.Account))
@@ -260,7 +276,7 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 			fmt.Fprintf(w, "  meta hash    %s\n", shown(d.Text(pool.FieldMetaHash)))
 		}
 		if s.Deposit > 0 {
-			fmt.Fprintf(w, "  deposit      %s (paid)\n", lovelaceText(s.Deposit))
+			fmt.Fprintf(w, "  deposit      %s (paid%s)\n", lovelaceText(s.Deposit), recorded)
 		} else {
 			switch {
 			case s.Kind == "pool registration":
@@ -268,7 +284,7 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 				// "none" would be false, because the ledger takes the deposit.
 				//
 				// spec: SPO-Xparty-OUT-008
-				fmt.Fprintf(w, "  deposit      PAID by this transaction: the pool deposit of the network (the amount was shown when it was built)\n")
+				fmt.Fprintf(w, "  deposit      PAID by this transaction: the pool deposit of the network (the amount is not known here)\n")
 			default:
 				fmt.Fprintf(w, "  deposit      none\n")
 			}
@@ -295,10 +311,21 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 	if s.Fee > 0 {
 		fmt.Fprintf(w, "  fee          %s\n", lovelaceText(s.Fee))
 	} else {
-		fmt.Fprintf(w, "  fee          (fixed in the transaction; shown when it was built)\n")
+		fmt.Fprintf(w, "  fee          (fixed in the transaction)\n")
+	}
+	if s.Leaving > 0 {
+		who := s.Source
+		if who == "" {
+			who = "the paying address"
+		}
+		fmt.Fprintf(w, "  LEAVES       %s leaves %s in all%s\n", lovelaceText(s.Leaving), shown(who), recorded)
 	}
 	if s.TTL > 0 {
-		fmt.Fprintf(w, "  valid until  slot %d\n", s.TTL)
+		end := fmt.Sprintf("slot %d", s.TTL)
+		if !s.ValidUntil.IsZero() {
+			end = validText(s.TTL, s.ValidUntil, s.ValidUntil.Add(-s.ValidFor))
+		}
+		fmt.Fprintf(w, "  valid until  %s\n", end)
 	}
 	for _, m := range s.Message {
 		fmt.Fprintf(w, "  message      %s\n", shown(m))

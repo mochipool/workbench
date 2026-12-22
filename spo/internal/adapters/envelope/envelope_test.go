@@ -161,6 +161,7 @@ func TestAllMessageTypesRoundTrip(t *testing.T) {
 		party.SigningRefusal{Collection: party.CollectionID{1}, Slot: 1, Request: party.MessageID{2}, Reason: party.RefuseDeclined},
 		party.CollectionClosed{Collection: party.CollectionID{1}, Outcome: party.OutcomeSubmitted, TxID: bytes.Repeat([]byte{4}, 32)},
 		party.CollectionClosed{Collection: party.CollectionID{1}, Outcome: party.OutcomeDiscarded},
+		party.CollectionClosed{Collection: party.CollectionID{1}, Outcome: party.OutcomeWithdrawn, Request: party.MessageID{5}},
 		party.Invite{Address: "tcAbC", Node: party.NodeKey{3}},
 		party.Bundle{Snapshot: []byte{1}, Transactions: [][]byte{{2}}, Attachments: []party.Attachment{{Name: "x.json", Data: []byte{3}}}},
 		party.Bundle{},

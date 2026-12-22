@@ -252,8 +252,12 @@ func (r *partyRun) deskInbox(ctx context.Context, l *liveDesk, names map[party.F
 			c.Flags = flags
 			return c
 		}
-		out = append(out, uidesk.Item{ID: "request " + id, Kind: uidesk.Request, Peer: safePlain(q.From), Until: q.Expires, Unread: true,
-			Title: fmt.Sprintf("signing request %.4x for a %s key", q.ID[:], q.Role),
+		title := fmt.Sprintf("signing request %.4x for a %s key", q.ID[:], q.Role)
+		if q.Unchecked {
+			title += ", " + uncheckedText
+		}
+		out = append(out, uidesk.Item{ID: "request " + id, Kind: uidesk.Request, Peer: safePlain(q.From), Until: q.Expires, Slot: q.TTL, Unread: true,
+			Title: title,
 			Open:  *with("review", l.flags), Approve: with("approve", l.flags), Refuse: with("refuse", nil)})
 	}
 	rots, err := node.PendingRotations(ctx)
@@ -329,7 +333,7 @@ func (r *partyRun) deskOutbox(ctx context.Context, names map[party.Fingerprint]s
 	}
 	var waiting, done []uidesk.Out
 	for _, it := range items {
-		x := uidesk.Out{ID: it.ID, Peer: peerName(names, fpHex(it.To)), What: typeText(party.Type(it.Type)),
+		x := uidesk.Out{ID: it.ID, Peer: peerName(names, fpHex(it.To)), What: itemTypeText(it),
 			Waiting: !it.State(now).Done(), Status: offlineStatus(itemStatus(it, names, routes, now), peerName(names, fpHex(it.To)), hints[fpHex(it.To)]), Retry: command([]string{"outbox", "retry"}, it.ID)}
 		if it.QueuedAt != 0 {
 			x.At = time.Unix(it.QueuedAt, 0)
@@ -338,7 +342,7 @@ func (r *partyRun) deskOutbox(ctx context.Context, names map[party.Fingerprint]s
 			x.Status += fmt.Sprintf(" (REFUSED by a %s transport at %s: %s)", rf.Via, mail.Clock(time.Unix(rf.At, 0)), safeText(cut(rf.Reason, 200)))
 		}
 		if x.Waiting {
-			x.Until = time.Unix(it.Expires, 0)
+			x.Until, x.Slot = time.Unix(it.Expires, 0), it.TTL
 			waiting = append(waiting, x)
 		} else {
 			done = append(done, x)

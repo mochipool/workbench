@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
@@ -20,9 +21,13 @@ type TxSummary struct {
 	Outputs     []txbuild.Output
 	Fee         chain.Lovelace
 	TTL         uint64
-	Message     []string
-	Size        int // estimated signed size in bytes
-	TxID        chain.TxID
+	// ValidUntil is when the TTL slot starts and ValidFor what is left of it, both
+	// zero when the use case does not say (SPO-Xparty-OUT-201).
+	ValidUntil time.Time
+	ValidFor   time.Duration
+	Message    []string
+	Size       int // estimated signed size in bytes
+	TxID       chain.TxID
 	// Route says where the transaction goes: "submit" or "queue".
 	Route string
 
@@ -33,8 +38,14 @@ type TxSummary struct {
 	StakeAddr   chain.StakeAddress
 	Attachments []string       // one line per certificate or withdrawal
 	Deposit     chain.Lovelace // key deposit paid
-	Refund      chain.Lovelace // key deposit refunded
-	Withdrawal  chain.Lovelace // rewards withdrawn
+	// Leaving is all that the paying address loses: the deposit, the fee and what
+	// goes to other addresses. Recorded is true when it and the deposit are what
+	// was written down when the transaction was built and could not be worked out
+	// from its inputs again (SPO-Xparty-OUT-202).
+	Leaving    chain.Lovelace
+	Recorded   bool
+	Refund     chain.Lovelace // key deposit refunded
+	Withdrawal chain.Lovelace // rewards withdrawn
 	// Sources names the chain sources the checks and amounts came from;
 	// SingleSource is true when a read of the "harmful if false" class
 	// rests on one of them, acknowledged by policy (ADR 0006).

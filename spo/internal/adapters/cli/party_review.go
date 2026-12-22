@@ -107,6 +107,9 @@ func printReviewSections(w io.Writer, rv multisig.Review, full bool) (folded int
 	fmt.Fprintf(w, "  from          %s (an enrolled coordinator)\n", safeText(rv.Coordinator))
 	fmt.Fprintf(w, "  asks for      the %s key with hash %x\n", rv.Role, rv.KeyHash[:])
 	fmt.Fprintf(w, "  body hash     %x\n", rv.BodyHash[:])
+	if rv.View.TTL != nil {
+		fmt.Fprintf(w, "  valid until   %s\n", validText(*rv.View.TTL, rv.ValidUntil, rv.At))
+	}
 	fmt.Fprintf(w, "  the coordinator says this is for (its claim only; nothing below comes from it): %s\n\n", clip(safeText(rv.ClaimedPurpose), full))
 
 	fl := rv.Flow
@@ -488,8 +491,11 @@ not listed: it is in spo party events.`,
 					fmt.Fprintln(w, "No request is waiting for you.")
 				}
 				for _, p := range pending {
-					fmt.Fprintf(w, "%x  from %s  %s key  collection %.8s slot %d  arrived by %s  expires %s\n", p.ID[:], safeText(p.From), p.Role,
-						p.Collection, p.Slot, p.Via, p.Expires.UTC().Format("2006-01-02 15:04 MST"))
+					fmt.Fprintf(w, "%x  from %s  %s key  collection %.8s slot %d  arrived by %s  valid until %s\n", p.ID[:], safeText(p.From), p.Role,
+						p.Collection, p.Slot, p.Via, validText(p.TTL, p.Expires, r.env.Clock.Now()))
+					if p.Unchecked {
+						fmt.Fprintf(w, "    %s: your chain provider gave no answer (%s). It is kept, and reviewing it checks it again\n", uncheckedText, safeText(p.UncheckedWhy))
+					}
 				}
 				if len(pending) > 0 {
 					fmt.Fprintln(w, "Read one with: spo party review ID")
@@ -541,13 +547,17 @@ spo party approve then needs --full.`,
 				if err != nil {
 					return reviewErr(err, args[0])
 				}
+				facts := factsOf(rv, sg.Owned)
+				r.readPools(ctx, &facts)
+				alerts := reviewAlerts(facts)
+				cols, _ := geometry(a.term)
+				printAlerts(a.d.Out, alerts, cols)
 				_, folded := printReviewSections(a.d.Out, rv, f.full)
 				n, err := r.reviewCount(ctx, rv.BodyHash)
 				if err != nil {
 					return err
 				}
-				cols, _ := geometry(a.term)
-				printSummary(a.d.Out, rv, n <= 1, summaryOpts{cols: cols, full: f.full, label: fmt.Sprintf("%.8x", rv.RequestID[:]), owned: sg.Owned})
+				printSummary(a.d.Out, rv, n <= 1, summaryOpts{cols: cols, full: f.full, label: fmt.Sprintf("%.8x", rv.RequestID[:]), owned: sg.Owned, alerts: alerts})
 				// Last, where it cannot scroll away above the summary: what the
 				// fold hid, and that approve will not ask until it was read.
 				if len(folded) > 0 {
@@ -570,6 +580,10 @@ func reviewErr(err error, id string) error {
 	switch {
 	case errors.Is(err, multisig.ErrRequestClosed):
 		return fmt.Errorf("%w. See: spo party requests", err)
+	case errors.Is(err, multisig.ErrNotChecked):
+		return fmt.Errorf("%w. Try again when it answers: spo party review %s. With a snapshot you took yourself: --own-snapshot FILE. To decline it unread: spo party refuse %s", err, id, id)
+	case errors.Is(err, multisig.ErrRefusedNow):
+		return fmt.Errorf("%w. Its sender is not told: tell them. They can ask again with: spo party request queue POOL --renew", err)
 	case errors.Is(err, multisig.ErrCannotReview):
 		return fmt.Errorf("%w. You can still decline it: spo party refuse %s", err, id)
 	case errors.Is(err, multisig.ErrNotPending), errors.Is(err, multisig.ErrUnknownRequest):
@@ -637,7 +651,10 @@ func (a *app) reviewAndApprove(ctx context.Context, r *partyRun, sg multisig.Sig
 	// cannot list in full sends the operator through --full.
 	cols, rows := geometry(a.term)
 	short := fmt.Sprintf("%.8x", rv.RequestID[:])
-	sum := buildSummary(rv, n <= 1, summaryOpts{cols: cols, full: full, label: short, owned: sg.Owned,
+	facts := factsOf(rv, sg.Owned)
+	r.readPools(ctx, &facts)
+	alerts := reviewAlerts(facts)
+	sum := buildSummary(rv, n <= 1, summaryOpts{cols: cols, full: full, label: short, owned: sg.Owned, alerts: alerts,
 		promptRows: promptRowsFor(approvePrompt(rv)+" [y/N] ", cols)})
 	if err := sum.budgetError(cols, rows, full, short); err != nil {
 		return err
@@ -647,6 +664,7 @@ func (a *app) reviewAndApprove(ctx context.Context, r *partyRun, sg multisig.Sig
 	// signers, treasury or donation, the operator is not asked on a review that
 	// did not show them whole.
 	var shown strings.Builder
+	printAlerts(&shown, alerts, cols)
 	if folded := printReview(&shown, rv, full); folded > 0 {
 		return foldedError(folded, short)
 	}
@@ -687,7 +705,7 @@ func (a *app) reviewAndApprove(ctx context.Context, r *partyRun, sg multisig.Sig
 		if errors.Is(err, multisig.ErrReviewStale) {
 			return fmt.Errorf("%w\nNothing was signed. Read it again with: spo party review %s", err, label)
 		}
-		return mapSignerErr(err)
+		return reviewErr(err, label)
 	}
 	fmt.Fprintf(a.d.Out, "Signed. The response to %s is queued for the coordinator: it goes in a session (spo session, spo serve), or by file with spo outbox export DIR.\n", safeText(rv.Coordinator))
 	return nil

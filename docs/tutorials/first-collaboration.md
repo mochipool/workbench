@@ -62,7 +62,7 @@ A pool can only have owners whose stake address the chain knows. Alice:
 $ spo stake register apay.staking apay
 ```
 
-Bob: `spo stake register bpay.staking bpay`. Read the summary, answer `y`, and wait for `confirmed`. If you skip this, everything below works until the very last command, and then the network refuses the transaction.
+Bob: `spo stake register bpay.staking bpay`. Read the summary, answer `y`, and wait for `confirmed`. If you skip this, `spo pool register` in step 10 stops and names the address that is not on the chain.
 
 ## 4. Both: an identity for this computer
 
@@ -151,16 +151,19 @@ It appears in Bob's session. If you do not see each other within a minute: are b
 
 ## 8. Alice: take in Bob's stake key
 
-The pool's certificate names the owners by their stake keys. Bob's **public** key came with his card:
+The pool's certificate names the owners by their stake keys. Bob's **public** key came with his card. When he made the card, it printed four groups of the key's address (`spo stake export-key bpay bpay.vkey` prints them again). With Bob on the phone:
 
 ```console
 $ spo stake import-key bpay bob.card
+From the link card of bob, whose signature was checked.
+The public stake key of bpay; its address ends in ...h4zt
+The owner reads you FOUR groups of the stake address over the phone (spo stake export-key prints them there), not from a message that came with the file.
+Type the four groups: pf3y 7k2q x9da w0mc
 Stored the public stake key of bpay. Its signing key is not here.
   stake address  stake_test1upf3y...
-Read this address to the owner over the phone before you go on.
 ```
 
-Do that. A swapped key would make a stranger an owner of your pool. (Without a card, Bob writes the key to a file with `spo stake export-key bpay bpay.vkey`.)
+The wrong groups store nothing. A swapped key would make a stranger an owner of your pool. (Without a card, Bob sends the file that `spo stake export-key bpay bpay.vkey` writes.)
 
 ## 9. Alice: describe the pool
 
@@ -184,10 +187,11 @@ $ spo pool metadata show quartz > quartz.json
 ## 10. Alice: build, sign your part, ask Bob
 
 ```console
-$ spo pool register quartz apay --allow-pending --allow-unverified
+$ spo pool register quartz apay --allow-pending --first-registration --valid-for 5d
 Pool registration: first registration (pays the pool deposit), before the witnesses are collected
   ...
   deposit      500.000000 ADA (500000000 lovelace) (paid)
+  valid until  slot 105577941, 2026-12-27 10:05 UTC (4 days left)
   signatures
     quartz.node                  pool-cold  this workspace
     apay                         payment    this workspace
@@ -197,14 +201,15 @@ Build this transaction and collect its witnesses? Nothing is signed or sent yet.
 Witness collection 1797922347 (PoolRegistration) is open: waiting for 1 signature(s).
 ```
 
-`--allow-pending`: Bob's signature may come later. `--allow-unverified`: Koios cannot say that a pool does *not* exist, so you say that this is a first registration.
+`--allow-pending`: Bob's signature may come later. `--first-registration`: Koios cannot say that a pool does *not* exist, so you say it. With Ogmios or a node you would not have to. `--valid-for 5d`: how long you two have, at most 7 days; without it about 27 hours. Until the transaction is sent, pay nothing else from `apay`: it spends all that `apay` holds.
 
 ```console
 $ spo party request queue quartz --purpose "register quartz, as we agreed"
-1 request(s) sealed into the outbox.
+1 request(s) sealed into the outbox. ...
+The transaction is valid until slot 105577941, 2026-12-27 10:05 UTC (4 days left). ...
 ```
 
-Your session sends it. The transaction stays valid for a little more than a day (`spo outbox` shows how long), so do not start this on a Friday evening.
+Your session sends it, and `spo outbox` shows how long it still waits.
 
 ## 11. Bob: read, then sign
 
@@ -213,8 +218,15 @@ Your session said `request ... from alice is pending`.
 ```console
 $ spo inbox
 Waiting for your decision (1):
-  signing request 35160899 from alice, stake key, until 2026-12-23 10:11 UTC: spo party review 35160899
+  signing request 35160899 from alice, stake key, valid until slot 105577941, 2026-12-27 10:05 UTC (4 days left): spo party review 35160899
 $ spo party review 35160899
+BEFORE YOU SIGN (worked out from the transaction itself)
+!! the rewards of ALL owners, yours too, go to an address that is not yours:
+   stake_test1uqxr.... So do the pool's fees, 340.000000 ADA an epoch and 5.00% of the rest
+!! 1 of the 2 owner(s) are not you: 0c31...
+!! the owners promise a pledge of 100.000000 ADA together: below it the pool pays nobody
+!! it delegates all the stake of your key to the pool pool1rnnhtj...
+...
 Whose money moves (worked out here, from your own keys and your own view of the chain)
   ...
   NET              0.000000 ADA (0 lovelace) leaves you
@@ -226,7 +238,7 @@ cert 1  pool-registration
   owner d15d7655... (this key)
 ```
 
-This is your computer's reading of the transaction, not Alice's description of it. Check four things: nothing leaves you, the pool id is the one she told you, `this key` is an owner, and the pledge, margin and reward address are what you agreed. **The rewards of the owners go to the reward address, here Alice's.**
+This is your computer's reading of the transaction, not Alice's description of it. The `!!` lines come first: each is something that your signature gives away, and here each is what you agreed to. Check four things: nothing leaves you, the pool id is the one she told you, `this key` is an owner, and the pledge, margin and reward address are what you agreed. **The rewards of the owners go to the reward address, here Alice's.**
 
 ```console
 $ spo party approve 35160899
@@ -243,7 +255,11 @@ Your session says `The collection is complete`. Run the registration again:
 
 ```console
 $ spo pool register quartz apay
-  deposit      PAID by this transaction: ...
+  deposit      500.000000 ADA (500000000 lovelace) (paid)
+  change       addr_test1vq...  99.803743 ADA (99803743 lovelace)
+  fee          0.196257 ADA (196257 lovelace)
+  LEAVES       500.196257 ADA (500196257 lovelace) leaves apay in all
+  valid until  slot 105577941, 2026-12-27 10:05 UTC (4 days left)
     bpay.staking                 stake      remote party "bob"  [signed]
 Submitted transaction 996f70a7... through koios preview.
   confirmed

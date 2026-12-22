@@ -33,6 +33,12 @@ type slotState struct {
 	// re-sent request with its stored response) is acknowledged, not refused
 	// as a replay (SPO-Xparty-INV-017).
 	Answered string `json:"answered,omitempty"`
+	// UncheckedAt: the signer's device said that the request arrived and that it
+	// could not look at the chain to check it (SPO-Xparty-INV-201). Not an answer.
+	UncheckedAt int64 `json:"uncheckedAt,omitempty"`
+	// WithdrawnFrom holds the hex fingerprints of the parties whose request for the
+	// slot was taken back: an answer of theirs is late, not an impersonation.
+	WithdrawnFrom []string `json:"withdrawnFrom,omitempty"`
 }
 
 type collState struct {
@@ -140,7 +146,9 @@ type OutItem struct {
 	Collection string `json:"collection,omitempty"`
 	Slot       int    `json:"slot,omitempty"`
 	Expires    int64  `json:"expires"`
-	Envelope   []byte `json:"envelope"`
+	// TTL is the slot a signing request's transaction is valid until.
+	TTL      uint64 `json:"ttl,omitempty"`
+	Envelope []byte `json:"envelope"`
 	// Sent: handed to a transport. Delivered: done, nothing more to send.
 	// Over a file the two go together; over a network an item is Sent and
 	// not Delivered until the answer it asks for arrives (SPO-Xparty-INV-017).
@@ -174,6 +182,11 @@ type OutItem struct {
 	DeclinedAt    int64  `json:"declinedAt,omitempty"`
 	DeclineReason string `json:"declineReason,omitempty"`
 	Expired       bool   `json:"expired,omitempty"`
+	// UncheckedAt: a signing request whose recipient's device said it could not
+	// check it yet. Notice: this item is such a notice, not a refusal
+	// (SPO-Xparty-INV-201).
+	UncheckedAt int64 `json:"uncheckedAt,omitempty"`
+	Notice      bool  `json:"notice,omitempty"`
 
 	// Holders are the holder peers it was given to while its recipient was away
 	// (SPO-Xmail-OUT-003). About is what an answer or a receipt of this device is
@@ -211,7 +224,7 @@ func (o OutItem) Mail(now time.Time) mail.Item {
 		}
 		return time.Unix(sec, 0).UTC()
 	}
-	i := mail.Item{State: o.State(now), Expires: at(o.Expires), FileOnly: o.ColdKey, Rotation: o.Rotation, LastTry: at(o.LastTry), Reason: o.DeclineReason, HeldAt: at(o.heldAt(now))}
+	i := mail.Item{State: o.State(now), Expires: at(o.Expires), FileOnly: o.ColdKey, Rotation: o.Rotation, LastTry: at(o.LastTry), Reason: o.DeclineReason, UncheckedAt: at(o.UncheckedAt), HeldAt: at(o.heldAt(now))}
 	if o.Refused != nil {
 		i.Refused = o.Refused.Reason
 	}

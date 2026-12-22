@@ -71,6 +71,7 @@ type Item struct {
 	Title  string
 	At     time.Time // when it arrived, zero when that is not known
 	Until  time.Time // when it can no longer be decided, zero for never
+	Slot   uint64    // the slot a request's transaction is valid until, 0 for none
 	Unread bool
 	// Open shows it. Form: Open changes something and does not ask, so a driver
 	// opens its form, filled in, and does not run it.
@@ -92,6 +93,7 @@ type Out struct {
 	What  string
 	At    time.Time // when it was queued
 	Until time.Time // when it expires; only while it waits
+	Slot  uint64    // the slot a request's transaction is valid until, 0 for none
 	// Waiting: it was not delivered, declined, withdrawn or given up.
 	Waiting bool
 	// Status is the sentence of `spo outbox`, word for word.

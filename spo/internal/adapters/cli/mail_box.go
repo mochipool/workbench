@@ -65,6 +65,19 @@ func typeText(t party.Type) string {
 	return string(t)
 }
 
+// itemTypeText is typeText for an item of the outbox: the notice that a request is
+// not checked yet travels as a refusal and is none.
+func itemTypeText(it multisig.OutItem) string {
+	if it.Notice {
+		return "notice that a request is not checked yet"
+	}
+	return typeText(party.Type(it.Type))
+}
+
+// uncheckedText is the state of a request that arrived and that this device could
+// not check against the chain (SPO-Xparty-INV-201).
+const uncheckedText = "arrived, not yet checked"
+
 // peerNames maps the enrolled parties, revoked ones included, to what the
 // operator called them.
 func (r *partyRun) peerNames(ctx context.Context) (map[party.Fingerprint]string, error) {
@@ -237,7 +250,11 @@ func (r *partyRun) waitingForYou(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	for _, q := range reqs {
-		out = append(out, fmt.Sprintf("signing request %.4x from %s, %s key, until %s: spo party review %.4x", q.ID[:], safePlain(q.From), q.Role, mail.Clock(q.Expires), q.ID[:]))
+		state := ""
+		if q.Unchecked {
+			state = " (" + uncheckedText + ": your chain provider gave no answer; reviewing it checks it again)"
+		}
+		out = append(out, fmt.Sprintf("signing request %.4x from %s, %s key, valid until %s%s: spo party review %.4x", q.ID[:], safePlain(q.From), q.Role, validText(q.TTL, q.Expires, r.env.Clock.Now()), state, q.ID[:]))
 	}
 	rots, err := node.PendingRotations(ctx)
 	if err != nil {
@@ -453,13 +470,16 @@ func (a *app) outboxList(waiting *bool) func(*cobra.Command, []string) error {
 					continue
 				}
 				n++
-				fmt.Fprintf(w, "%.8s  %s for %s", it.ID, typeText(party.Type(it.Type)), peerName(names, fpHex(it.To)))
+				fmt.Fprintf(w, "%.8s  %s for %s", it.ID, itemTypeText(it), peerName(names, fpHex(it.To)))
 				if it.QueuedAt != 0 {
 					fmt.Fprintf(w, ", queued %s", mail.Clock(time.Unix(it.QueuedAt, 0)))
 				}
 				if !st.Done() {
 					exp := time.Unix(it.Expires, 0)
 					fmt.Fprintf(w, ", expires %s (%s)", mail.Clock(exp), mail.Left(exp, now))
+					if it.TTL != 0 {
+						fmt.Fprintf(w, "; its transaction is valid until slot %d", it.TTL)
+					}
 				}
 				fmt.Fprintf(w, "\n    %s\n", offlineStatus(itemStatus(it, names, routes, now), peerName(names, fpHex(it.To)), hints[fpHex(it.To)]))
 				if rf := it.Refused; rf != nil && !st.Done() {

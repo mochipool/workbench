@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"tailscale.com/net/tshttpproxy"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/sqlitestore"
@@ -177,6 +181,21 @@ func template(t *testing.T) (dir, recoveryKey string) {
 	return tmplDir, tmplKey
 }
 
+// ownRelays are the addresses of the relays that run in this process (the tunnel asks
+// for a proxy by host, without the port). A link card may
+// not name one at a loopback address, so they listen on another address of this
+// computer (privateDERP), which netguard's proxy refuses as it refuses every other.
+var ownRelays sync.Map
+
+// relayProxy is the tunnel's choice of a proxy: none for a relay of this process,
+// and the guard's, which refuses, for everything else.
+func relayProxy(u *url.URL) (*url.URL, error) {
+	if _, ok := ownRelays.Load(u.Hostname()); ok {
+		return nil, nil
+	}
+	return http.ProxyFromEnvironment(&http.Request{URL: u})
+}
+
 // testMemoryLimit is the soft limit of the Go heap of this test binary, and of the
 // copy of it that the PTY tests run as spo. Workspaces made here use the weakest
 // Argon2id parameters the binary accepts (test/cheapkdf), but every unlock still
@@ -192,6 +211,9 @@ func TestMain(m *testing.M) {
 		debug.SetMemoryLimit(testMemoryLimit)
 	}
 	// no test reaches the network: a live host fails the run
+	if err := tshttpproxy.SetProxyFunc(relayProxy); err != nil {
+		panic(err)
+	}
 	code := netguard.Run(m)
 	if tmplDir != "" {
 		os.RemoveAll(tmplDir)

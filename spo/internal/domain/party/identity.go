@@ -220,3 +220,13 @@ func (d Document) Verify() error {
 	}
 	return nil
 }
+
+// VerifyCard checks the signature of a card's content under the identity of the
+// document (SPO-Xpeerlink-INV-207). The document is verified by Verify; who it
+// belongs to is what the typed fingerprint groups decide.
+func (d Document) VerifyCard(body, sig []byte) error {
+	if len(sig) != ed25519.SignatureSize || !ed25519.Verify(ed25519.PublicKey(d.Identity.Ed25519[:]), LinkCardMessage(body), sig) {
+		return ErrCardSignature
+	}
+	return nil
+}

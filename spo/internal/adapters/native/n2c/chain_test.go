@@ -241,6 +241,25 @@ func TestGenesisFromNode(t *testing.T) {
 		g.NetworkMagic != testMagic || g.SlotLength != time.Second || g.EpochLength != 432000 {
 		t.Fatalf("genesis %+v", g)
 	}
+	// the node's own era history places the slots (SPO-Xparty-INV-202)
+	c2 := n2.dial(t)
+	if err := c2.do(context.Background(), "test", func(q *lsq.Client) error {
+		h, err := readEraHistory(q)
+		if err != nil {
+			return err
+		}
+		slot := h.Eras[len(h.Eras)-1].StartSlot + 7
+		want, err := h.SlotTime(slot)
+		if err != nil {
+			return err
+		}
+		if got, err := g.SlotTime(slot); err != nil || !got.Equal(want) {
+			t.Errorf("slot %d is at %v, %v; the history says %v", slot, got, err, want)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestClosedConnectionIsUnknownNeverNone(t *testing.T) {
