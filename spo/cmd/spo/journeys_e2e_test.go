@@ -14,8 +14,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -222,9 +224,15 @@ func privateDERP(t *testing.T) string {
 	go srv.Serve(l)
 	t.Cleanup(func() { srv.Close() })
 	// The library keeps a map for an hour by its URL, for the whole process, and a later
-	// test can be given the port of an earlier one: the path makes each URL its own.
-	return "http://" + l.Addr().String() + "/" + n.CertName[len(n.CertName)-16:] + "/derpmap"
+	// test can be given the port of an earlier one: it then read the earlier map, of a
+	// relay that is gone, and no region answered. The path makes each URL its own. It
+	// was the end of the certificate's hash, and every relay of httptest has the same
+	// certificate; a count is what differs.
+	return "http://" + l.Addr().String() + "/" + strconv.FormatInt(derpMaps.Add(1), 10) + "/derpmap"
 }
+
+// derpMaps counts the relay maps this process served.
+var derpMaps atomic.Int64
 
 // moveClock lets d pass for every command; nothing may be running.
 func moveClock(t *testing.T, d time.Duration) {
