@@ -146,6 +146,6 @@ A rotation (`workspace rotate`, `policy set`) does not re-create a backend slot,
 
 ## What this does not cover
 
-* Cold-role keys (pool cold, committee cold) are sealed under their own sub-key factor: the sub-key passphrase under `standard`, the authenticator under `hardware`. A backend does not take part in that yet.
+* Cold-role keys (pool cold, committee cold) are sealed under their own sub-key factor: the sub-key passphrase under `standard`, the authenticator under `hardware`. A backend takes no part in that, on purpose: a cold key must be usable on a computer without a network ([ADR 0011](../explanation/adr/0011-key-custody-and-unlock.md), amendment for issue #24). Use a backend slot for the online workspace that holds the hot keys, and keep the pool cold key in another workspace or on a hardware wallet.
 * Vault policy denials, token expiry during a long command and KMS key policies were not tested against a real service. The minimum Vault version above is taken from Vault's changelog as recalled, not checked against a server.
 * The token and the AWS session token are sent as HTTP headers. Go's HTTP and TLS code keeps copies of them that the tool cannot zero; see SPO-Xunlock-SEC-008 for the full list.
