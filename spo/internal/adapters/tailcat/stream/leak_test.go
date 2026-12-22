@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -214,6 +215,25 @@ func leftUDP(t *testing.T, before []osSocket) []osSocket {
 	return left
 }
 
+// boundUDP is the UDP sockets that were opened since before and stay open: those
+// that every look over a second finds. A probe for a port mapping lives a quarter
+// of a second (see leftUDP), so it is in some looks and not in all.
+func boundUDP(t *testing.T, before []osSocket) []osSocket {
+	t.Helper()
+	_, now := allSockets(t)
+	kept := newSockets(before, now)
+	for end := time.Now().Add(time.Second); time.Now().Before(end); {
+		time.Sleep(50 * time.Millisecond)
+		_, now := allSockets(t)
+		still := map[string]bool{}
+		for _, s := range now {
+			still[s.inode] = true
+		}
+		kept = slices.DeleteFunc(kept, func(s osSocket) bool { return !still[s.inode] })
+	}
+	return kept
+}
+
 // The look for sockets that were left open tells one that closes by itself from one
 // that stays.
 func TestLeftUDPTellsALeakFromAProbe(t *testing.T) {
@@ -236,6 +256,14 @@ func TestLeftUDPTellsALeakFromAProbe(t *testing.T) {
 	defer leak.Close()
 	if left := leftUDP(t, before); len(left) != 1 {
 		t.Errorf("a socket that stays open: %d reported, want 1", len(left))
+	}
+	probe, err = net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(250*time.Millisecond, func() { probe.Close() })
+	if bound := boundUDP(t, before); len(bound) != 1 {
+		t.Errorf("one socket stays and one closes after a moment: %d counted as bound, want 1", len(bound))
 	}
 }
 
@@ -298,8 +326,9 @@ func TestOSSockets(t *testing.T) {
 
 	n := newNode(t)
 	l := startListener(t, reg, n.pub)
+	nudp := boundUDP(t, udp0)
 	tcp1, udp1 := allSockets(t)
-	ntcp, nudp := newSockets(tcp0, tcp1), newSockets(udp0, udp1)
+	ntcp := newSockets(tcp0, tcp1)
 	for _, s := range ntcp {
 		t.Logf("relay side, new TCP socket: %+v", s)
 		if s.state == "0A" {
@@ -329,7 +358,8 @@ func TestOSSockets(t *testing.T) {
 			t.Errorf("a TCP socket uses the served port: %+v", s)
 		}
 	}
-	cudp := newSockets(udp1, udp2)
+	cudp := boundUDP(t, udp1)
+	_, udp2 = allSockets(t) // with every socket the client side keeps
 	for _, s := range cudp {
 		t.Logf("client side, new UDP socket: %+v", s)
 	}
