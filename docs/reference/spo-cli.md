@@ -614,9 +614,9 @@ spo wallet shared send NAME TO AMOUNT --signer MEMBER... [--collect NAME] [--mes
 
 A shared wallet is an address from which M of N payment keys must sign. Each member writes the public key with `export-key` and gives it to the others; each makes the wallet with `new` from the same keys, in any order. **Compare the whole address over the phone before money goes there.** `--member NAME` is a wallet that is here, `--member NAME=FILE` a public key file.
 
-Anybody pays to it as to any address. `send` pays lovelace out: name exactly M signers. If a signer's key is elsewhere, pass `--collect`; the others sign witness files, whose review says that it is a shared wallet and how many must sign. `show --script` writes the native script, so that another tool can spend too.
+Anybody pays to it as to any address. `send` pays lovelace out: name exactly M signers. If a signer's key is elsewhere, pass `--collect`; the others sign witness files, whose review says which shared wallet of theirs it is, how many must sign, what goes where and the fee. A signature does not cover the script in the file, so the review warns when the script is not of a shared wallet on that computer: **do not sign then** unless you made the wallet elsewhere and compared the address. `show --script` writes the native script, so that another tool can spend too.
 
-A shared wallet has no stake part, so what it holds is delegated to nobody. Tokens cannot be sent from it yet. SPO-Xparty-PRE-302, OUT-302, SEC-302.
+A shared wallet has no stake part, so what it holds is delegated to nobody. Tokens cannot be sent from it yet. SPO-Xparty-PRE-302, OUT-302, SEC-302, SEC-303.
 
 ### Extra parameters
 

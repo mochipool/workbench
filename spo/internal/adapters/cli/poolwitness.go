@@ -37,15 +37,17 @@ func networkMagic(o WireOptions) (uint32, error) {
 // terminalApprover shows a signer the decoded body and asks, default No. No
 // flag answers it: a witness is never made for a body that was not shown.
 type terminalApprover struct {
-	a     *app
-	owned party.OwnedKeys
+	a      *app
+	owned  party.OwnedKeys
+	shared ownScripts
 }
 
-// spec: SPO-Xparty-SEC-201
+// spec: SPO-Xparty-SEC-201, SPO-Xparty-SEC-303
 func (t terminalApprover) ApproveSigning(ctx context.Context, ask ports.SigningAsk) (bool, error) {
 	cols, _ := geometry(t.a.term)
 	w := t.a.d.Out
-	alerts := reviewAlerts(alertFacts{view: ask.View, aux: ask.Aux, scripts: ask.Scripts, role: ask.Role, key: ask.Key, owned: t.owned})
+	f := alertFacts{view: ask.View, aux: ask.Aux, scripts: ask.Scripts, role: ask.Role, key: ask.Key, owned: t.owned}
+	alerts := append(t.shared.scriptAlerts(f), reviewAlerts(f)...)
 	printAlerts(w, alerts, cols)
 	// what somebody chose is quoted, as in the party review
 	printTxView(w, quotedView(ask.View))
@@ -137,7 +139,7 @@ it: --key POOL.node. A file that asks for the paying key is signed with --key PA
 					owned = keys.Owned()
 				}
 				uc := poolops.SignWitnessFile{Store: s.Store, Tip: env.Tip, Clock: env.Clock, Viewer: env.TxViewer, TxIDs: env.TxIDs,
-					Signers: env.Signers, Approver: terminalApprover{a: a, owned: owned}, NetworkMagic: magic}
+					Signers: env.Signers, Approver: terminalApprover{a: a, owned: owned, shared: loadOwnScripts(ctx, s.Store)}, NetworkMagic: magic}
 				if env.Canonicalizer != nil {
 					a.noteDevice()
 				}

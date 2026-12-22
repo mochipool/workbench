@@ -154,7 +154,7 @@ func TestJourneySharedWalletPayment(t *testing.T) {
 	alice.do("tx", "witness", "export", "rent", "bob", at("rent.witness"))
 	carol.refused("", carol.g("tx", "witness", "sign", at("rent.witness"), "--key", "cmember")...)
 	signed := bob.answer([]string{"y"}, bob.g("tx", "witness", "sign", at("rent.witness"), "--key", "bmember")...)
-	mustHave(t, signed, "BEFORE YOU SIGN", "SHARED WALLET", "(2 of 3 keys\n   sign; your key is a member)", "5.000000 ADA goes out to", "Signed.")
+	mustHave(t, signed, "BEFORE YOU SIGN", "is your\n   shared wallet ours", "SHARED WALLET", "(2 of 3 keys\n   sign; your key is a member)", "5.000000 ADA goes out to", "goes to your shared wallet ours", "Signed.")
 	alice.do(alice.g("tx", "witness", "import", "rent", at("rent.witness"))...)
 	mustHave(t, alice.answer([]string{"y"}, alice.g("tx", "witness", "send", "rent")...), "SHARED WALLET", "Submitted transaction ")
 	if len(k.submitted) != 1 {
