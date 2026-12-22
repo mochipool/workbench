@@ -112,6 +112,16 @@ func (r *WalletProof) Clone() *WalletProof {
 // (SPO-Xparty-INV-005).
 func (p Party) Active() bool { return p.State == StateActive }
 
+// FindActive is the active party of ps with that fingerprint, nil for none.
+func FindActive(ps []Party, fp Fingerprint) *Party {
+	for i := range ps {
+		if ps[i].Fingerprint == fp && ps[i].Active() {
+			return &ps[i]
+		}
+	}
+	return nil
+}
+
 // HasRole reports whether p was enrolled with r.
 func (p Party) HasRole(r Role) bool { return slices.Contains(p.Roles, r) }
 

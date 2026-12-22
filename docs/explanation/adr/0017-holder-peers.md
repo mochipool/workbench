@@ -141,7 +141,7 @@ What it shares with the relay is the threat analysis of ADR 0013: a party that s
 
 ### 11. Where it lives
 
-In the **Mail** context. `domain/mail` has the rules: `HoldGrant` (who agreed to what), `HeldItem`, the limits, which types may be carried and the sentences. `app/mail` keeps the two records through the store port: the grants with the terms last heard, and the held items, one record for each envelope beside a list of what is held. `app/multisig` has the use cases, because giving, taking and settling share a transaction with the outbox, the replay log and the audit events. `app/session` calls them in the round it already makes. The link and its port do not change.
+In the **Mail** context. `domain/mail` has the rules: `HoldGrant` (who agreed to what), `HeldItem`, the limits, which types may be carried and the sentences. `app/mail` keeps the two records through the store port: the grants with the terms last heard, and the held items, one record for each envelope beside a list of what is held. `app/holding` has the use cases, apart from the records, because giving, taking and settling share a transaction with the outbox, the replay log and the audit events. `app/session` calls them in the round it already makes. The link and its port do not change.
 
 ### 12. Policy, decided 2026-12-22
 

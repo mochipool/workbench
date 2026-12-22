@@ -61,7 +61,8 @@ var contextOf = map[string]ctx{
 	// the names of wallets, pools, DReps, committee members and policies
 	"internal/app/owners":  poolOps,
 	"internal/app/handles": chainAcc, "internal/app/providerkey": chainAcc,
-	"internal/app/multisig": collab, "internal/app/parties": collab, "internal/app/proofsign": collab, "internal/app/ownproof": collab,
+	"internal/app/multisig": collab, "internal/app/freshproof": collab, "internal/app/idrotation": collab, "internal/app/holding": mailCtx,
+	"internal/app/parties": collab, "internal/app/proofsign": collab, "internal/app/ownproof": collab,
 	"internal/app/mail": mailCtx, "internal/app/session": mailCtx,
 	"internal/app/peerlink": peerLink,
 	// A group's own relay passes the packets of the link and nothing else reads its
@@ -75,6 +76,9 @@ var contextOf = map[string]ctx{
 
 	// ports
 	"internal/ports": portsBook, "internal/ports/labels": portsBook, "internal/ports/porttest": portsBook,
+	// the one audit log of what happens between parties: Collaboration, Mail and Peer link write it
+	"internal/ports/partylog": portsBook,
+	"internal/ports/mailport": mailCtx,
 	"internal/ports/peerport": peerLink, "internal/ports/peerport/peerporttest": peerLink,
 	"internal/ports/streamport": peerLink, "internal/ports/streamport/streamporttest": peerLink,
 	"internal/ports/stateport": wsState, "internal/ports/leaseport": wsState, "internal/ports/leaseport/leaseporttest": wsState,
@@ -88,7 +92,7 @@ var contextOf = map[string]ctx{
 	"internal/adapters/tickerlist": chainAcc,
 	"internal/adapters/cip100":     poolOps, "internal/adapters/catalystapi": poolOps, "internal/adapters/transferfile": poolOps, "internal/adapters/qrcode": poolOps, "internal/adapters/nodeage": poolOps,
 	"internal/adapters/nodefiles": poolOps, "internal/adapters/native/hotkeys": poolOps,
-	"internal/adapters/partystore": collab, "internal/adapters/envelope": collab, "internal/adapters/filebag": mailCtx,
+	"internal/adapters/partystore": collab, "internal/adapters/envelope": collab, "internal/adapters/filebag": mailCtx, "internal/adapters/mailstore": mailCtx,
 	"internal/adapters/peerlink": peerLink, "internal/adapters/tailcat": peerLink, "internal/adapters/tailcat/admit": peerLink,
 	"internal/adapters/tailcat/stream": peerLink, "internal/adapters/tailcat/peertunnel": peerLink,
 	"internal/adapters/objstate": wsState, "internal/adapters/objlease": wsState, "internal/adapters/objstore/dir": wsState,
@@ -137,8 +141,6 @@ var contextDebt = map[string]string{
 	"internal/domain/pool -> internal/domain/party": "D1: the witness collection is in the pool descriptor",
 	"internal/app/poolops -> internal/domain/party": "D1",
 	"internal/app/txflow -> internal/domain/party":  "D1",
-	"internal/app/session -> internal/app/multisig": "D2: the session loop handles the types of multisig, not of mail",
-	"internal/app/peerlink -> internal/app/parties": "D3: the link's directory calls the registry's use cases",
 }
 
 // sharedPortsImport is what the one package internal/ports takes from the
@@ -220,6 +222,9 @@ func TestBoundedContexts(t *testing.T) {
 		{module + "/internal/domain/chain", []string{module + "/internal/domain/custody"}},
 		{module + "/internal/app/peerlink", []string{module + "/internal/app/mail"}},
 		{module + "/internal/app/mail", []string{module + "/internal/app/parties"}},
+		{module + "/internal/app/session", []string{module + "/internal/app/multisig"}},
+		{module + "/internal/app/holding", []string{module + "/internal/app/multisig"}},
+		{module + "/internal/app/peerlink", []string{module + "/internal/app/parties"}},
 	} {
 		if v, _ := contextViolations([]pkg{bad}); len(v) != 1 {
 			t.Errorf("the rule does not bite on %v: %v", bad, v)

@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/proofkey"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/mailport"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
@@ -26,6 +27,8 @@ type PartyKit struct {
 	// (partystore.Registry.SetProof).
 	SetProof func(w ports.NamedWriter, name string, r *party.WalletProof) (party.Party, error)
 	Replay   ports.ReplayLog
+	// Outboxes is the repository of the outbox.
+	Outboxes mailport.Outboxes
 	// Signing is the use case that signs this device's wallet proofs, built over
 	// this workspace's vault and the attached device with the clock and the role-history source given
 	// (ADR 0014 decision 3). Nil refuses to sign with a stored key.
