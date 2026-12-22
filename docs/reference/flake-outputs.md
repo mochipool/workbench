@@ -24,7 +24,7 @@ Refs in `flake.nix` must match `versions.nix`; see [Release set](./release-set.m
 | Setting | Value |
 | --- | --- |
 | `extra-substituters` | `https://cache.iog.io` |
-| `extra-trusted-public-keys` | `hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ=` |
+| `extra-trusted-public-keys` | `hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ=` and `cache.iog.io:WRJe6Seo/cztEAe2f1vTQw26eX+7A37tnps9jdUsgJA=`. In December 2026 IOG's cache signs with the second; with the first alone Nix ignores the cache and builds from source. |
 | `allow-import-from-derivation` | `true` |
 | `lazy-trees` | `false` |
 

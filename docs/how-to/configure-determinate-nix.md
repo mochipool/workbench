@@ -24,7 +24,7 @@ The script does the following, in order:
 2. Backs up `/etc/nix/nix.custom.conf` to a timestamped `.bak` file, then rewrites it without existing IOG cache entries and appends `extra-trusted-substituters` for `https://cache.iog.io` and the matching `extra-trusted-public-keys` entry.
 3. Restarts the daemon with `systemctl` (Linux) or `launchctl` (macOS).
 4. Adds `extra-substituters` and `allow-import-from-derivation = true` to `~/.config/nix/nix.conf` if they are not already present.
-5. Checks that `nix config show` reports the `hydra.iohk.io:` key and the cache URL, and exits with an error if not.
+5. Checks that `nix config show` reports both keys of the cache (`hydra.iohk.io:` and `cache.iog.io:`; in December 2026 the cache signs with the second) and the cache URL, and exits with an error if not.
 
 Re-running it is safe.
 

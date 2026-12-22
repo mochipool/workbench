@@ -2,7 +2,10 @@
 set -eu
 
 IOG_CACHE="https://cache.iog.io"
-IOG_KEY="hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ="
+# Two keys: in December 2026 the cache signs with the second; the first is for
+# paths signed before that. With the first alone Nix ignores the cache and builds
+# everything from source.
+IOG_KEY="hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ= cache.iog.io:WRJe6Seo/cztEAe2f1vTQw26eX+7A37tnps9jdUsgJA="
 
 SYSTEM_CONF="/etc/nix/nix.custom.conf"
 USER_CONF="$HOME/.config/nix/nix.conf"
@@ -26,6 +29,7 @@ TMP="$(mktemp)"
 sudo awk '
   /cache\.iog\.io:f\/Ea\+s\+dFdN\+3Y\/G\+FDgSq\+a5NEWhJGzdjvKNGv0\/EQ=/ { next }
   /hydra\.iohk\.io:f\/Ea\+s\+dFdN\+3Y\/G\+FDgSq\+a5NEWhJGzdjvKNGv0\/EQ=/ { next }
+  /cache\.iog\.io:WRJe6Seo\/cztEAe2f1vTQw26eX\+7A37tnps9jdUsgJA=/ { next }
   /trusted-substituters[[:space:]]*=.*cache\.iog\.io/ { next }
   /extra-trusted-substituters[[:space:]]*=.*cache\.iog\.io/ { next }
   { print }
@@ -62,6 +66,9 @@ grep -q '^allow-import-from-derivation = true' "$USER_CONF" 2>/dev/null \
 echo "==> Verifying active config"
 nix config show trusted-public-keys | grep -q 'hydra.iohk.io:' \
   || { echo "ERROR: hydra.iohk.io key is still missing from trusted-public-keys" >&2; exit 1; }
+
+nix config show trusted-public-keys | grep -q 'cache.iog.io:WRJe6Seo' \
+  || { echo "ERROR: the cache.iog.io key is still missing from trusted-public-keys" >&2; exit 1; }
 
 nix config show trusted-substituters | grep -q 'https://cache.iog.io' \
   || { echo "ERROR: cache.iog.io is still missing from trusted-substituters" >&2; exit 1; }

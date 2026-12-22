@@ -7,8 +7,14 @@
     extra-substituters = [
       "https://cache.iog.io"
     ];
+    # Two keys: in December 2026 IOG's cache signs what it serves with the second
+    # and not with the first, so with the first alone Nix
+    # ignores the cache and builds GHC and cardano-node from source. The second
+    # is the one the flakes of cardano-node and cardano-cli name on their main
+    # branches. The first stays for paths signed before the change.
     extra-trusted-public-keys = [
       "hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ="
+      "cache.iog.io:WRJe6Seo/cztEAe2f1vTQw26eX+7A37tnps9jdUsgJA="
     ];
     allow-import-from-derivation = true;
     # Determinate Nix enables lazy-trees by default, which breaks
