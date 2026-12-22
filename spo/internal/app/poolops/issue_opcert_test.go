@@ -331,7 +331,29 @@ func TestColdKeyHolderSelection(t *testing.T) {
 }
 
 // spec: SPO-04d-IF-002, SPO-04d-PR-001, SPO-04d-OUT-005
+type syncState bool
+
+func (s syncState) Source() chain.Source                 { return "test" }
+func (s syncState) Synced(context.Context) (bool, error) { return bool(s), nil }
+
+// A provider that is behind gives an old counter: nothing is signed or written.
 //
+// spec: SPO-04d-PRE-001
+func TestIssueRefusesAProviderThatIsNotSynced(t *testing.T) {
+	e := newIssueEnv(t, 5, chain.Value[uint64](4))
+	e.uc.Sync = syncState(false)
+	if _, err := e.uc.Run(context.Background(), "mypool", IssueOptions{}); !errors.Is(err, ErrProviderNotSynced) {
+		t.Fatalf("%v", err)
+	}
+	if len(e.signer.calls) != 0 || e.counterFile(t).Next != 5 {
+		t.Error("something was signed or written")
+	}
+	e.uc.Sync = syncState(true)
+	if _, err := e.uc.Run(context.Background(), "mypool", IssueOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Decision (PR-001): the "use the given counter?" prompt becomes the
 // explicit option CounterOverride; passing it is the confirmation. The
 // stored counter file is replaced, so after the issue it holds override + 1.

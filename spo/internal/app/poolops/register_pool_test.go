@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -544,6 +545,7 @@ func TestAnOwnerWhoSignsElsewhereLeavesAnOpenSlot(t *testing.T) {
 	}
 }
 
+// spec: SPO-Ptx-INV-011
 // spec: SPO-05d-INV-006, SPO-05d-SEC-003, SPO-05d-OUT-003, SPO-05d-INV-004, SPO-Xparty-PRE-005, SPO-Xparty-IF-007, SPO-05c-INV-003, SPO-05c-EXT-007
 func TestImportedWitnessCompletesTheCollectionAndAssemblesTheSameTransaction(t *testing.T) {
 	// The reference: every owner signs locally.
@@ -826,7 +828,7 @@ func TestRegistrationRefusalsWriteNothing(t *testing.T) {
 	}
 }
 
-// spec: SPO-05c-INV-006
+// spec: SPO-05c-INV-006, SPO-05c-OUT-004
 func TestHardwareWalletInvolvedAttachesOnlyTheRegistrationCertificate(t *testing.T) {
 	// An owner key whose description says Hardware: the delegation certificates are left out.
 	r := ready(t)
@@ -841,6 +843,10 @@ func TestHardwareWalletInvolvedAttachesOnlyTheRegistrationCertificate(t *testing
 	}
 	if c := res; !c.Queued {
 		t.Error("queued")
+	}
+	// The operator is told whose delegation is still to be sent.
+	if !slices.Contains(res.DelegateLater, "bob") {
+		t.Errorf("delegate later: %v", res.DelegateLater)
 	}
 }
 

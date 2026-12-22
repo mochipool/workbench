@@ -373,6 +373,12 @@ func (a *app) reportRegister(ctx context.Context, s *session, env *Env, wo WireO
 		fmt.Fprintf(w, "Queued transaction %s in %s. Submit it from an online machine.\n", res.TxID, wo.TransferFile)
 	}
 	fmt.Fprintf(w, "%s.pool.cert is consumed and the witness collection is closed.\n", name)
+	if len(res.DelegateLater) > 0 {
+		fmt.Fprintln(w, "A hardware wallet signed, so the owners' delegations are NOT in this transaction. The pledge counts only when each owner delegates to the pool, after this is confirmed:")
+		for _, o := range res.DelegateLater {
+			fmt.Fprintf(w, "  spo stake delegate %s %s\n", shown(stakeWallet(o)), shown(name))
+		}
+	}
 	if res.RecordPending {
 		a.reportPending(w, fmt.Sprintf("%s record of pool %s (regEpoch, regSubmitted)", res.Type, shown(name)), res.Queued, s)
 	}

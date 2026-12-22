@@ -408,9 +408,9 @@ func TestClaimRewardsTakesTheExtras(t *testing.T) {
 	if !bytes.Contains(f.queue.got[0].Tx.CBOR, []byte("claim-demo")) || !bytes.Contains(f.queue.got[0].Tx.CBOR, []byte("thanks")) {
 		t.Error("the metadata file or the message is not in the claim")
 	}
-	// The payment filters are not a claim's flags.
-	if err := f.run(t, &scriptTerm{t: t}, "wallet", "claim-rewards", "s", "s.payment", "--utxo-limit", "2"); err == nil || !strings.Contains(err.Error(), "unknown flag") {
-		t.Errorf("%v", err)
+	// The payment filters narrow what the fee payer spends (SPO-01claimRewards-IF-006).
+	if err := f.run(t, &scriptTerm{t: t}, "wallet", "claim-rewards", "s", "s.payment", "--yes", "--only-utxo-with-asset", strings.Repeat("ff", 28)); err == nil || strings.Contains(err.Error(), "unknown flag") {
+		t.Errorf("a filter that leaves no input: %v", err)
 	}
 }
 

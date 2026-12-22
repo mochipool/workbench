@@ -92,7 +92,7 @@ type ClaimRequest struct {
 	Payer       string
 	Message     []string
 	// Extras are the parsed extra parameters (txparam.Parse with
-	// txparam.ForCertificate); Passphrase the `pass:` of Extras. Optional.
+	// txparam.ForSendLovelaces); Passphrase the `pass:` of Extras. Optional.
 	Extras     *txparam.Extras
 	Passphrase *ports.Secret
 }
@@ -300,7 +300,7 @@ func (uc ClaimRewards) Run(ctx context.Context, req ClaimRequest) (ClaimResult, 
 	if strategy == "" {
 		strategy = txbuild.SelectAll
 	}
-	inputs, err := strategy.Select(utxos)
+	inputs, err := strategy.Select(txflow.FilterCandidates(req.Extras, utxos))
 	if err != nil {
 		return ClaimResult{}, fmt.Errorf("%s: %w", pay.name, err)
 	}

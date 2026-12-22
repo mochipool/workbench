@@ -701,6 +701,6 @@ address (01_workOffline add).`,
 		},
 	}
 	f.add(cmd, true, false, false)
-	f.extra.add(cmd, &f.messages, extraCert)
+	f.extra.add(cmd, &f.messages, extraSend)
 	return cmd
 }

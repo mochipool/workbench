@@ -76,7 +76,13 @@ type IssueOperationalCertificate struct {
 	// consulted (Unknown). It is the offline mode: the caller states that no
 	// chain check is possible. Unknown is never read as "no blocks".
 	AllowUnverified bool
+	// Sync is the sync state of the provider the slot and the counter are read
+	// from; nil where there is none (offline).
+	Sync ports.SyncChecker
 }
+
+// ErrProviderNotSynced: the provider is behind the chain, so its slot and counter are old.
+var ErrProviderNotSynced = errors.New("the node or the provider is not synced with the chain, so its counter may be old; nothing was written")
 
 // IssueOptions are the optional inputs.
 type IssueOptions struct {
@@ -167,6 +173,15 @@ func (uc IssueOperationalCertificate) Run(ctx context.Context, poolName string, 
 		return OpCertIssued{}, ErrNoSigner
 	}
 
+	if uc.Sync != nil {
+		ok, err := uc.Sync.Synced(ctx)
+		if err != nil {
+			return OpCertIssued{}, fmt.Errorf("the sync state from %s: %w", uc.Sync.Source(), err)
+		}
+		if !ok {
+			return OpCertIssued{}, fmt.Errorf("%w: %s", ErrProviderNotSynced, uc.Sync.Source())
+		}
+	}
 	tip, err := uc.Tip.Tip(ctx)
 	if err != nil {
 		return OpCertIssued{}, fmt.Errorf("current slot: %w", err)

@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mochipool/workbench/spo/internal/app/handles"
 	"github.com/mochipool/workbench/spo/internal/app/hwkeys"
 	"github.com/mochipool/workbench/spo/internal/app/keyring"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
@@ -33,18 +34,19 @@ import (
 
 // Refusals.
 var (
-	ErrExists          = errors.New("artefacts of this name already exist")
-	ErrMissingFile     = errors.New("a file the workflow needs does not exist")
-	ErrNotConfigured   = errors.New("the use case is not configured")
-	ErrDerivationRange = errors.New("account and index numbers must be 0 to 2147483647")
-	ErrBadName         = errors.New("the name must be a plain name without a directory part")
-	ErrNoStakeSigner   = errors.New("the stake account has no signing key (.staking.skey) or hardware signing file (.staking.hwsfile)")
-	ErrNoSigner        = errors.New("the signer for the stake key cannot sign a Catalyst registration")
-	ErrBadDelegation   = errors.New("invalid delegation")
-	ErrBadVotingKey    = errors.New("the voting key reference names no voting key")
-	ErrBadRewards      = errors.New("the rewards address is not a payment address of this network")
-	ErrAdaHandle       = errors.New("ADA Handle rewards addresses are not supported yet; give the address or the name of a stored address")
-	ErrNoNonce         = errors.New("no nonce: give one or wire a current-slot reader")
+	ErrExists           = errors.New("artefacts of this name already exist")
+	ErrMissingFile      = errors.New("a file the workflow needs does not exist")
+	ErrNotConfigured    = errors.New("the use case is not configured")
+	ErrDerivationRange  = errors.New("account and index numbers must be 0 to 2147483647")
+	ErrBadName          = errors.New("the name must be a plain name without a directory part")
+	ErrNoStakeSigner    = errors.New("the stake account has no signing key (.staking.skey) or hardware signing file (.staking.hwsfile)")
+	ErrNoSigner         = errors.New("the signer for the stake key cannot sign a Catalyst registration")
+	ErrBadDelegation    = errors.New("invalid delegation")
+	ErrBadVotingKey     = errors.New("the voting key reference names no voting key")
+	ErrBadRewards       = errors.New("the rewards address is not a payment address of this network")
+	ErrAdaHandle        = errors.New("an ADA Handle cannot be resolved in this mode; give the address or the name of a stored address")
+	ErrHandleUnverified = errors.New("the ADA Handle resolution was not verified against the chain; refusing it")
+	ErrNoNonce          = errors.New("no nonce: give one or wire a current-slot reader")
 )
 
 // MaxDerivationIndex is the largest account or index number.
@@ -270,6 +272,10 @@ type GenerateRegistration struct {
 	Tip ports.TipReader
 	// NetworkID is the network the rewards address must belong to.
 	NetworkID uint8
+	// Handles resolves an ADA Handle as rewards address, once, now; nil refuses it.
+	Handles interface {
+		Resolve(ctx context.Context, text string) (handles.Resolved, error)
+	}
 }
 
 // RegistrationRequest is one registration.
@@ -293,8 +299,10 @@ type RegistrationGenerated struct {
 	Nonce   uint64
 	Keys    []ResolvedKey
 	Rewards chain.Address
-	JSON    string
-	CBOR    []byte
+	// Handle is the ADA Handle Rewards was resolved from, or empty.
+	Handle string
+	JSON   string
+	CBOR   []byte
 }
 
 // ResolvedKey is a voting key as resolved, with its source and weight
@@ -322,6 +330,21 @@ func (uc GenerateRegistration) Run(ctx context.Context, req RegistrationRequest)
 	sn, err := stakeName(req.Stake)
 	if err != nil {
 		return res, err
+	}
+	// The address is fixed in the registration; the handle may move later
+	// (SPO-09a-INV-002). It is resolved before the store is opened.
+	if h := strings.ToLower(strings.TrimSpace(req.Rewards)); strings.HasPrefix(h, "$") {
+		if uc.Handles == nil {
+			return res, ErrAdaHandle
+		}
+		got, err := uc.Handles.Resolve(ctx, h)
+		if err != nil {
+			return res, fmt.Errorf("the ADA Handle %s: %w", h, err)
+		}
+		if got.Address == "" || got.VerifiedBy == "" {
+			return res, fmt.Errorf("%w: %s", ErrHandleUnverified, h)
+		}
+		res.Handle, req.Rewards = h, string(got.Address)
 	}
 	var haveSKey, haveHws, haveRewardsHws bool
 	var rewardsKeyName string
@@ -454,7 +477,7 @@ func (uc GenerateRegistration) Run(ctx context.Context, req RegistrationRequest)
 	}); err != nil {
 		return res, err
 	}
-	return RegistrationGenerated{Ref: ref, Nonce: reg.Nonce, Keys: keys, Rewards: rewards, JSON: signed.JSON, CBOR: signed.CBOR}, nil
+	return RegistrationGenerated{Ref: ref, Nonce: reg.Nonce, Keys: keys, Rewards: rewards, Handle: res.Handle, JSON: signed.JSON, CBOR: signed.CBOR}, nil
 }
 
 // rewardsName is the name of the rewards argument as a stored payment key,
@@ -465,8 +488,8 @@ func rewardsName(s string) string {
 }
 
 // rewardsAddress resolves the rewards argument (SPO-09a-IN-004): a stored
-// `<rewards>.addr`, else the argument as a payment address. An ADA Handle is
-// refused as in the send use case.
+// `<rewards>.addr`, else the argument as a payment address. Run has resolved an ADA
+// Handle; a stored address that is one is refused.
 func (uc GenerateRegistration) rewardsAddress(r ports.NamedReader, s string) (chain.Address, error) {
 	name := strings.TrimSuffix(trimDir(s), ".addr")
 	var text string

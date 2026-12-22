@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
+	"github.com/mochipool/workbench/spo/internal/app/handles"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/cose"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
@@ -457,3 +458,35 @@ func (impostorSigner) SignCip36(_ context.Context, _ custody.Key[custody.Stake],
 	h := reg.SigningHash()
 	return ports.Registration{CBOR: reg.Metadata(ed25519.Sign(priv, h[:]))}, nil
 }
+
+// spec: SPO-09a-INV-002
+func TestRewardsHandleIsResolvedOnce(t *testing.T) {
+	r := newRig(t)
+	r.stakeAccount(t, "w")
+	deleg, err := ParseDelegation(strings.Repeat("ab", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := enterprise("addr_test", 0x60)
+	uc := r.regUC()
+	uc.Handles = handleAnswer{handles.Resolved{Address: chain.Address(addr), VerifiedBy: "holder utxo"}}
+	res, err := uc.Run(context.Background(), RegistrationRequest{Delegation: deleg, Stake: "w", Rewards: "$Rewards"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(res.Rewards) != addr || res.Handle != "$rewards" {
+		t.Errorf("rewards %s, handle %q", res.Rewards, res.Handle)
+	}
+	uc.Handles = handleAnswer{handles.Resolved{Address: chain.Address(addr)}}
+	if _, err := uc.Run(context.Background(), RegistrationRequest{Delegation: deleg, Stake: "w", Rewards: "$rewards"}); !errors.Is(err, ErrHandleUnverified) {
+		t.Errorf("an unverified answer: %v", err)
+	}
+	uc.Handles = handleAnswer{handles.Resolved{Address: chain.Address(enterprise("addr", 0x61)), VerifiedBy: "holder utxo"}}
+	if _, err := uc.Run(context.Background(), RegistrationRequest{Delegation: deleg, Stake: "w", Rewards: "$rewards"}); !errors.Is(err, ErrBadRewards) {
+		t.Errorf("another network: %v", err)
+	}
+}
+
+type handleAnswer struct{ r handles.Resolved }
+
+func (h handleAnswer) Resolve(context.Context, string) (handles.Resolved, error) { return h.r, nil }

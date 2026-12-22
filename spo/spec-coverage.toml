@@ -23,19 +23,16 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Ckey", "01pro
 
 # 04d: the operational certificate is issued natively (VaultSigner). Offline mode
 # is wired; the chain-checked modes wait for their adapters.
-"SPO-04d-PRE-001" = "sync check of the online and light modes; not ported until the node and Koios adapters exist (offline mode skips it, as upstream does)"
 "SPO-04d-MODE-001" = "online mode reads the counter through the n2c adapter (the node's consensus state, the data kes-period-info prints), not through cardano-cli; never run against a real node"
-"SPO-04d-MODE-002" = "light mode Koios request not ported until the Koios adapter is wired; the port requires an OpCertCounterReader that distinguishes None from Unknown instead"
 "SPO-04d-MODE-004" = "light mode decodes the issued counter from the opcert file to compare it with Koios; the port knows the counter it asked the signer to use, so it never decodes it back"
 "SPO-04d-EXT-005" = "display of the KES key and pool id in bech32 is not ported; the pool id is derived internally (chain.PoolIDOf, checked against cardano-cli in the parity test)"
 
 # Ptx and 01sendLovelaces: the shared pipeline and the plain payment. Key-file signing,
 # software and offline-queue composition are ported; the rest waits for the named piece.
 "SPO-Ptx-IF-001" = "classification of the command-line words (name normalisation, extra parameters) is the command's (txparam.Parse is the grammar the commands call); the use case takes a structured SendRequest and normalises names itself (SPO-Pfiles-IN-001, cited in the wallet tests)"
-"SPO-Ptx-IN-003" = "settings are the composition's: DefTTL, the approval policy and the transfer file path are fields; cropTxOutput, queryTokenRegistry and transactionExplorer are display settings with no port yet"
-"SPO-Ptx-MODE-005" = "token registry display is not ported: no Directory port yet; the summary shows raw policy ids and names"
+"SPO-Ptx-IN-003" = "settings are the composition's: DefTTL, the approval policy and the transfer file path are fields; cropTxOutput and transactionExplorer are display settings with no port; queryTokenRegistry is SPO-Ptx-MODE-005"
+"SPO-Ptx-MODE-005" = "a registry reader exists (ports.TokenRegistry) but serves only `spo asset meta check`: the payment summary shows raw policy ids and names, not tickers or decimals (a gap, listed in docs/development/task-coverage.md)"
 "SPO-Ptx-PR-001" = "the per-witness confirmation before each hardware step (11a, 11b, 24b, 05c, 21b, 21d) is the device's own prompt: the use cases ask the operator once, for the transaction (SPO-Ptx-PR-002), and the device shows each witness it makes; the declining-exits-2 form is the device's REJECTED answer, an error of the hwcli adapter"
-"SPO-Ptx-INV-011" = "05c witness collection: 05c is not ported"
 "SPO-Ptx-OUT-003" = "the port keeps the body, the witness and the signed transaction in memory and writes no .txbody, .txwitness or .tx file; the cropped display is not ported"
 
 # 03b, 05b, 06, 08a, 08b, 22a, 22b, 03c, 01_claimRewards: the stake use cases. Key-file
@@ -43,10 +40,6 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Ckey", "01pro
 # device's profile and the body is canonicalised before it is shown (ADR 0008); a hardware key mixed with a key-file key is refused (SPO-Ptx-PRE-006).
 "SPO-08b-EXT-003" = "`transaction sign` of cardano-cli with the network flag: signing is native (VaultSigner), witnesses and assembled transaction are byte-equal to `transaction sign` in the oracle test, and there is no network flag to pass"
 "SPO-03c-PRE-001" = "upstream refuses offline mode; the use case answers from whatever RewardAccountReader it is given, including the offline snapshot (the port note of 03c recommends it), so the refusal is the composition's choice, not the use case's"
-"SPO-06-IF-002" = "the extra-parameter grammar is ported (domain/txparam, txflow.ResolveExtras) and wired into SendLovelaces, SendAssets, MintAsset and BurnAsset only; this use case still takes just plain `msg:` lines as the request's Message (validated for the 64-byte limit), and metadata files and enc/pass are refused by not being offered: wiring it is an Extras and a Passphrase field on the request and a call of txflow.ResolveExtras"
-"SPO-08b-IF-002" = "the extra-parameter grammar is ported (domain/txparam, txflow.ResolveExtras) and wired into SendLovelaces, SendAssets, MintAsset and BurnAsset only; this use case still takes just plain `msg:` lines as the request's Message (validated for the 64-byte limit), and metadata files and enc/pass are refused by not being offered: wiring it is an Extras and a Passphrase field on the request and a call of txflow.ResolveExtras"
-"SPO-22b-IF-002" = "the extra-parameter grammar is ported (domain/txparam, txflow.ResolveExtras) and wired into SendLovelaces, SendAssets, MintAsset and BurnAsset only; this use case still takes just plain `msg:` lines as the request's Message (validated for the 64-byte limit), and metadata files and enc/pass are refused by not being offered: wiring it is an Extras and a Passphrase field on the request and a call of txflow.ResolveExtras"
-"SPO-01claimRewards-IF-006" = "the extra-parameter grammar is ported (domain/txparam, txflow.ResolveExtras) and wired into SendLovelaces, SendAssets, MintAsset and BurnAsset only; this use case still takes just plain `msg:` lines as the request's Message (validated for the 64-byte limit), and metadata files and enc/pass are refused by not being offered: wiring it is an Extras and a Passphrase field on the request and a call of txflow.ResolveExtras"
 "SPO-01claimRewards-IF-004" = "the fee payer is an explicit ClaimRequest.Payer (the port note), not a word recognised by the existence of `<word>.addr`; the command decides how to read its words"
 
 # 04a, 04b, 02, 03a: software-key paths. enc is not ported at generation; hardware and
@@ -101,29 +94,28 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Ckey", "01pro
 # SignWitnessFile (sign), WitnessInfo (info) and ClearWitnesses (clear), with the waivers listed under it.
 "SPO-05a-OUT-010" = "display only: the use case returns a result that holds no key, and the command prints what it chooses; the descriptor with the protection key is never in a result (SPO-05a-SEC-001, cited)"
 "SPO-05a-SEC-002" = "the ITN and BLS signing keys are read by an external tool from plaintext files; neither is ported (ITN refuses with ErrITNUnsupported, protocol 12 with ErrBLSRequired), so there is no such read"
-"SPO-05c-OUT-004" = "display only: the hint about registering each owner's delegation certificate in a later transaction after a hardware registration; the owners' certificates are left out of a hardware registration (SPO-05c-INV-006) and the second phase is 06 per owner, not yet a workflow of its own"
 "SPO-05c-OUT-007" = "temporary files in tempDir: the body, the witnesses and the signed transaction live in memory and in the store; no temporary file is written"
 "SPO-05c-PR-002" = "the confirmation before each hardware step is the device's own prompt: the registration asks the operator once for the body, and a hardware slot is witnessed by the device (local, when attached) or left pending when AllowPending is set"
 "SPO-05c-SEC-001" = "signing keys are opened in guarded memory by the vault signer for one witness and destroyed after it (SPO-Ptx-SEC-001, cited by the signer and parity tests); the use case never sees a key"
-"SPO-05c-SEC-004" = "display only: upstream prints the descriptor with the protection key and the message passphrase; the use case returns neither and `pass:` messages are not ported"
+"SPO-05c-SEC-004" = "display only: the port prints neither the protection key nor the message passphrase, which comes from a prompt without echo or a file descriptor"
 "SPO-07a-OUT-003" = "display only: the command prints the certificate and the descriptor as it chooses"
-"SPO-07b-SEC-002" = "no temporary file is written, so no signed transaction or body is left world-readable; `pass:` messages are not ported, so no passphrase is shown"
+"SPO-07b-SEC-002" = "no temporary file is written, so no signed transaction or body is left world-readable; the message passphrase comes from a prompt without echo or a file descriptor and is never shown"
 
 # 01workOffline, Ptransfer, Coffline (app/airgap, domain/transfer, adapters/transferfile): the
 # snapshot, the queue, the files and `execute`. The words of the command line, the settings and the
 # token registry are not the use cases'.
 "SPO-01workOffline-IF-001" = "the words of the command line (new, clear, add, info, execute, attach, extract, cleartx, clearhistory, clearfiles) are the command's; each action is its own use case (NewSnapshot, AddAddress, AddDRep, InspectBundle, ExecuteTx, Attach, Extract, Clear)"
 "SPO-01workOffline-IF-002" = "usage text and exit 1 for an unknown action are the command's"
-"SPO-01workOffline-IN-003" = "settings (queryTokenRegistry, tokenMetaServer, transactionExplorer, tempDir, tool versions, work mode) are the composition's: the versions are Versions, the work mode decides which readers are wired, there is no registry port, the tracking link is display, and the signed transaction never touches a temporary file"
-"SPO-01workOffline-EXT-004" = "token registry lookups are not ported: there is no registry port, so a snapshot carries no tokenMetaServer entries and the reports show raw policy ids, fingerprints and the asset name when it is readable text"
-"SPO-Ptransfer-OUT-008" = "tokenMetaServer entries are not written: no registry port (see SPO-01workOffline-EXT-004); an existing tokenMetaServer object in a file is kept untouched by every rewrite and counted by InspectBundle"
+"SPO-01workOffline-IN-003" = "settings (queryTokenRegistry, tokenMetaServer, transactionExplorer, tempDir, tool versions, work mode) are the composition's: the versions are Versions, the work mode decides which readers are wired, the registry is not used here (SPO-01workOffline-EXT-004), the tracking link is display, and the signed transaction never touches a temporary file"
+"SPO-01workOffline-EXT-004" = "a registry reader exists (ports.TokenRegistry) but serves only `spo asset meta check`: a snapshot carries no tokenMetaServer entries and the reports show raw policy ids, fingerprints and the asset name when it is readable text"
+"SPO-Ptransfer-OUT-008" = "tokenMetaServer entries are not written (see SPO-01workOffline-EXT-004); an existing tokenMetaServer object in a file is kept untouched by every rewrite and counted by InspectBundle"
 "SPO-Ptransfer-IF-001" = "the path of the transfer file (offlineFile, default ./offlineTransfer.json, an empty setting falls back to the default) is the command's: transferfile.File takes the path it is given"
 
 # 01queryAddress (app/query.QueryAddress).
 "SPO-01queryAddress-IF-001" = "the argument count, the usage message on stdout and exit 2 are the command's; the use case takes one word and refuses an empty one"
-"SPO-01queryAddress-IN-003" = "settings (queryTokenRegistry, tokenMetaServer, koiosAPI, koiosAuthorizationHeader, adahandlePolicyID, tempDir, work mode) are the composition's: the readers it wires are the mode; there is no registry or Handle port and no temporary address file"
-"SPO-01queryAddress-EXT-002" = "token registry lookups are not ported: there is no registry port; assets are shown by policy id, name (hex and readable text) and CIP-14 fingerprint"
-"SPO-01queryAddress-SEC-001" = "no secret is read or printed: the use case holds no vault. The third-party lookups it names are the registry (not ported, SPO-01queryAddress-EXT-002), the Handle API (refused, ErrAdaHandleUnsupported) and the pool description, made only through the optional PoolStateReader and never offline"
+"SPO-01queryAddress-IN-003" = "settings (queryTokenRegistry, tokenMetaServer, koiosAPI, koiosAuthorizationHeader, adahandlePolicyID, tempDir, work mode) are the composition's: the readers and the ADA Handle resolver it wires are the mode; the registry is not used here (SPO-01queryAddress-EXT-002) and there is no temporary address file"
+"SPO-01queryAddress-EXT-002" = "a registry reader exists (ports.TokenRegistry) but serves only `spo asset meta check`: an address shows its assets by policy id, name (hex and readable text) and CIP-14 fingerprint"
+"SPO-01queryAddress-SEC-001" = "no secret is read or printed: the use case holds no vault. The third-party lookups it names are the registry (not asked here, SPO-01queryAddress-EXT-002), the ADA Handle resolver and the pool description, made only through optional ports and never offline"
 
 # 04e (app/query.CheckOpCert and QueryOpCertCounter): a verdict as data.
 "SPO-04e-IF-002" = "usage text and exit 1 for a missing or invalid argument are the command's; the use case refuses a check that is not current or next"
@@ -153,7 +145,6 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Ckey", "01pro
 "SPO-21c-PRE-001" = "upstream tests the configured cardano-cli era; the port gates on protocolVersion.major of the parameters and returns an error (ErrProtocolTooOld), tested under the major-version requirement of the same script, instead of exiting 0"
 "SPO-21c-PRE-002" = "no external cardano-signer is run: key derivation is native (byte-equal to cardano-signer in TestGovMnemonicKeysMatchUpstream) and the CIP-100 verifier is an optional port (ErrAnchorVerifierMissing)"
 "SPO-21c-SEC-001" = "the document is fetched through ports.MetadataFetcher, whose adapter (httpfetch) allows https only, a short redirect chain on https, a time limit and a size limit and sends no credentials (httpfetch tests); the use case only hashes what it was given"
-"SPO-21d-IF-002" = "the extra-parameter grammar is ported (domain/txparam, txflow.ResolveExtras) and wired into SendLovelaces, SendAssets, MintAsset and BurnAsset only; this use case still takes just plain `msg:` lines as the request's Message (validated for the 64-byte limit), and metadata files and enc/pass are refused by not being offered: wiring it is an Extras and a Passphrase field on the request and a call of txflow.ResolveExtras"
 "SPO-21d-PRE-001" = "upstream tests the configured cardano-cli era; the port gates on protocolVersion.major of the parameters and returns an error (ErrProtocolTooOld), tested under the major-version requirement of the same script, instead of exiting 0"
 "SPO-21d-SEC-001" = "the final confirmation is the Confirmer's; skipping it is the explicit ApprovalSkip policy, recorded in the result (SPO-Ptx-SEC-003 in the txflow tests)"
 "SPO-23a-EXT-002" = "enc mode not ported at generation (the decision of 04c and 03a): every signing key goes into the store, whose sealing is the protection; no per-key password and no gpg envelope"
@@ -181,15 +172,14 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Ckey", "01pro
 "SPO-23b-SEC-002" = "the use case result carries no signing key and no mnemonic, and no command is wired that prints one; the phrase is stored as a secret"
 "SPO-23b-SEC-003" = "enc mode not ported at generation (the decision of 04c and 03a): every signing key goes into the store, whose sealing is the protection; no per-key password and no gpg envelope"
 "SPO-23c-EXT-002" = "upstream's light query passes an undefined variable and so lists the whole committee; the port's CommitteeStateReader looks up one member by credential, so the defect cannot occur and there is no light-specific path"
-"SPO-23c-IF-002" = "the extra-parameter grammar is ported (domain/txparam, txflow.ResolveExtras) and wired into SendLovelaces, SendAssets, MintAsset and BurnAsset only; this use case still takes just plain `msg:` lines as the request's Message (validated for the 64-byte limit), and metadata files and enc/pass are refused by not being offered: wiring it is an Extras and a Passphrase field on the request and a call of txflow.ResolveExtras"
 "SPO-23c-MODE-003" = "which adapter answers (node, Koios or the offline snapshot) and whether the transaction is submitted or queued is the composition's; the use case is tested with a Submitter and with a Queue, and the offline queue is byte-equal to upstream's in TestGovTransactionsMatchUpstream"
 "SPO-23c-PRE-001" = "upstream tests the configured cardano-cli era; the port gates on protocolVersion.major of the parameters and returns an error (ErrProtocolTooOld), tested under the major-version requirement of the same script, instead of exiting 0"
-"SPO-23c-SEC-001" = "key-custody advice about the cold key: it is held by the vault signer or, when hardware, refused up front; there is no use-case behaviour to test"
+"SPO-23c-SEC-001" = "key-custody advice about the cold key: the signer holds it (the vault, or a device); there is no use-case behaviour to test"
 "SPO-23c-SEC-002" = "upstream exits 0 after a failed submission; the port returns the submit error (SPO-Ptx-MODE-008 in the txflow tests)"
 "SPO-23d-PRE-001" = "upstream tests the configured cardano-cli era; the port gates on protocolVersion.major of the parameters and returns an error (ErrProtocolTooOld), tested under the major-version requirement of the same script, instead of exiting 0"
 "SPO-23e-MODE-004" = "which adapter answers (node, Koios or the offline snapshot) and whether the transaction is submitted or queued is the composition's; the use case is tested with a Submitter and with a Queue, and the offline queue is byte-equal to upstream's in TestGovTransactionsMatchUpstream"
 "SPO-23e-PRE-001" = "upstream tests the configured cardano-cli era; the port gates on protocolVersion.major of the parameters and returns an error (ErrProtocolTooOld), tested under the major-version requirement of the same script, instead of exiting 0"
-"SPO-23e-SEC-001" = "key-custody advice about the cold key: it is held by the vault signer or, when hardware, refused up front; there is no use-case behaviour to test"
+"SPO-23e-SEC-001" = "key-custody advice about the cold key: the signer holds it (the vault, or a device); there is no use-case behaviour to test"
 "SPO-23e-SEC-002" = "the document is fetched through ports.MetadataFetcher, whose adapter (httpfetch) allows https only, a short redirect chain on https, a time limit and a size limit and sends no credentials (httpfetch tests); the use case only hashes what it was given"
 "SPO-24a-IN-003" = "upstream tests the configured cardano-cli era; the port gates on protocolVersion.major of the parameters and returns an error (ErrProtocolTooOld), tested under the major-version requirement of the same script, instead of exiting 0"
 "SPO-24a-MODE-002" = "the tally inputs shown before the prompt are QueryVote's projection (24c, TestQueryVote); GenerateVote shows the action and the voter's earlier vote and gates nothing on a tally"
@@ -197,14 +187,13 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Ckey", "01pro
 "SPO-24a-MODE-004" = "which adapter answers (node, Koios or the offline snapshot) and whether the transaction is submitted or queued is the composition's; the use case is tested with a Submitter and with a Queue, and the offline queue is byte-equal to upstream's in TestGovTransactionsMatchUpstream"
 "SPO-24a-OUT-003" = "display only: the hint to run 24b is the CLI's"
 "SPO-24a-SEC-003" = "the document is fetched through ports.MetadataFetcher, whose adapter (httpfetch) allows https only, a short redirect chain on https, a time limit and a size limit and sends no credentials (httpfetch tests); the use case only hashes what it was given"
-"SPO-24b-IF-004" = "the extra-parameter grammar is ported (domain/txparam, txflow.ResolveExtras) and wired into SendLovelaces, SendAssets, MintAsset and BurnAsset only; this use case still takes just plain `msg:` lines as the request's Message (validated for the 64-byte limit), and metadata files and enc/pass are refused by not being offered: wiring it is an Extras and a Passphrase field on the request and a call of txflow.ResolveExtras"
 "SPO-24b-IN-003" = "settings (era, network option, temp directory, tool paths, ENV_SKIP_PROMPT) are the composition's: the network is NetworkID, the approval policy is ApprovalPolicy, and no tool is run"
 "SPO-24b-MODE-001" = "which adapter answers (node, Koios or the offline snapshot) and whether the transaction is submitted or queued is the composition's; the use case is tested with a Submitter and with a Queue, and the offline queue is byte-equal to upstream's in TestGovTransactionsMatchUpstream"
 "SPO-24b-MODE-002" = "which adapter answers (node, Koios or the offline snapshot) and whether the transaction is submitted or queued is the composition's; the use case is tested with a Submitter and with a Queue, and the offline queue is byte-equal to upstream's in TestGovTransactionsMatchUpstream"
 "SPO-24b-PRE-001" = "upstream tests the configured cardano-cli era; the port gates on protocolVersion.major of the parameters and returns an error (ErrProtocolTooOld), tested under the major-version requirement of the same script, instead of exiting 0"
 "SPO-24b-PRE-010" = "the device's SECURITY answer and its expert-mode advice are classified by the hwcli adapter; the use case refuses several votes on a device without the operator's consent to unrestricted mode (test/hardware, SPO-24b-PR-001)"
 "SPO-24b-SEC-001" = "signing keys are opened in guarded memory by the vault signer for the call and destroyed after it (witness tests); there are no shell variables or pipes"
-"SPO-24b-SEC-003" = "the message passphrase is the enc: mode of Pparam, which is not wired into this use case yet (see SPO-24b-IF-004)"
+"SPO-24b-SEC-003" = "the port does the opposite: the message passphrase comes from a prompt without echo or a file descriptor and is never printed, and no temporary file is written"
 "SPO-24c-EXT-007" = "the display-only check of each proposal's anchor document is not part of QueryVote; GenerateVote verifies the anchor of an action before its title is used (TestGenerateVoteDescriptionAndAnchorPolicy)"
 "SPO-24c-IN-002" = "no external cardano-signer is run: key derivation is native (byte-equal to cardano-signer in TestGovMnemonicKeysMatchUpstream) and the CIP-100 verifier is an optional port (ErrAnchorVerifierMissing)"
 "SPO-24c-IN-003" = "upstream tests the configured cardano-cli era; the port gates on protocolVersion.major of the parameters and returns an error (ErrProtocolTooOld), tested under the major-version requirement of the same script, instead of exiting 0"
@@ -220,7 +209,6 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Ckey", "01pro
 "SPO-25a-PRE-019" = "no cardano-cli process runs: the action file is built in process and read back, and a failure is the adapter's error"
 "SPO-25a-SEC-001" = "the document is fetched through ports.MetadataFetcher, whose adapter (httpfetch) allows https only, a short redirect chain on https, a time limit and a size limit and sends no credentials (httpfetch tests); the use case only hashes what it was given"
 "SPO-25a-SEC-002" = "an observation: the action file is public data and no secret is read, written or printed; nothing to test"
-"SPO-25b-IF-003" = "the extra-parameter grammar is ported (domain/txparam, txflow.ResolveExtras) and wired into SendLovelaces, SendAssets, MintAsset and BurnAsset only; this use case still takes just plain `msg:` lines as the request's Message (validated for the 64-byte limit), and metadata files and enc/pass are refused by not being offered: wiring it is an Extras and a Passphrase field on the request and a call of txflow.ResolveExtras"
 "SPO-25b-INV-002" = "upstream decides the guardrail variant of the whole transaction from the tag of the last action file; the port decides it from every proposal (the quirk is noted in SPO-25b-INV-006 and its port note): a treasury withdrawal or parameter change anywhere takes the script path, tested under SPO-25b-INV-006"
 "SPO-25b-IN-006" = "settings (era, network option, temp directory, tool paths, ENV_SKIP_PROMPT) are the composition's: the network is NetworkID, the approval policy is ApprovalPolicy, and no tool is run"
 "SPO-25b-MODE-001" = "which adapter answers (node, Koios or the offline snapshot) and whether the transaction is submitted or queued is the composition's; the use case is tested with a Submitter and with a Queue, and the offline queue is byte-equal to upstream's in TestGovTransactionsMatchUpstream"
@@ -267,7 +255,7 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Ckey", "01pro
 "SPO-Ckey-PR-002" = "decision: a password that is not strong is tried like any other. Upstream skipped it only to avoid a pointless gpg call and a prompt loop; the port has neither, and a legacy envelope can only exist for a strong password, so the shortcut changes no outcome"
 "SPO-Ckey-SEC-004" = "the upstream-compatible envelope is the interchange format and has no integrity binding by definition; binding type and description belongs to the sealed store's own record format, which this work does not touch"
 "SPO-Pfiles-IN-004" = "configuration files and tool binaries are read by the config and toolchain adapters, not by the workspace use cases"
-"SPO-Pfiles-OUT-038" = "0x_importHelper (ImportPoolFromChain) is not ported yet: it needs the chain query of the pool and the operator's key paths; ImportWorkspace covers a directory that already has the layout"
+"SPO-Pfiles-OUT-038" = "`spo pool import` imports a pool from the chain into the workspace store; it does not write the directory of locked key files, which would put signing keys in plain files. The workspace export writes that layout when it is wanted"
 "SPO-Pfiles-OUT-039" = "temporary transaction files are an implementation detail of the cardano-cli pipeline; the port builds transactions in memory (SPO-Ptx-OUT-003) and the gpg adapter writes no secret to any file (observer test in adapters/gpg)"
 
 # Extra parameters, assets and policies: 01_sendAssets, 10, 11a, 11b, Pparam. Software and hardware key paths (the
@@ -283,7 +271,7 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Ckey", "01pro
 "SPO-10-OUT-001" = "a policy name is a plain label with no directory part (hazard H7), so there is no directory to create; GeneratePolicy refuses `dir/name`"
 "SPO-10-SEC-001" = "the port never prints a signing key: GeneratePolicy returns no key material and writes the key only into the sealed store"
 "SPO-10-SEC-003" = "advice on custody of the policy key (a time lock is the only protection that does not depend on custody), not behaviour"
-"SPO-11a-IN-004" = "settings are the composition's: the approval policy, DefTTL and the clock are fields of Base; the token registry display, cropTxOutput and transactionExplorer are display settings with no port yet"
+"SPO-11a-IN-004" = "settings are the composition's: the approval policy, DefTTL and the clock are fields of Base; the token registry display (SPO-Ptx-MODE-005), cropTxOutput and transactionExplorer are display settings with no port"
 "SPO-11a-PR-002" = "the hardware payment witness prompt is the device's own; the change-key declaration is shared (wallet.hardwareChangeKeys and txflow.Input.HardwareChangeKeys); a hardware policy or payment key is planned through the signing plan, tested for the policy key's generation and policy id (SPO-10-EXT-005), not for a mint"
 "SPO-11a-SEC-002" = "statement about the authority of the policy key, not behaviour"
 "SPO-11b-EXT-002" = "the hardware canonicalisation and witnesses of a burn are the shared pipeline (txflow.BuildCtx); no hardware test drives 11b itself, only 11a's plan shape through the policy key's generation"
@@ -311,7 +299,6 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Ckey", "01pro
 "SPO-09a-EXT-006" = "`query` is not ported in this slice (see SPO-09a-IF-005)"
 "SPO-09a-OUT-008" = "`query` is not ported in this slice (see SPO-09a-IF-005)"
 "SPO-09a-INV-006" = "`query` is not ported in this slice (see SPO-09a-IF-005)"
-"SPO-09a-INV-002" = "ADA Handle rewards addresses are refused with ErrAdaHandle, as the send use case refuses handle destinations, until a handle directory port exists"
 "SPO-09a-SEC-004" = "advice on voting-key practice, not behaviour"
 "SPO-09a-IN-001" = "tool paths and minimum versions are the toolchain adapter's (cardano-signer is replaced by in-process signing); `qrcode` is built natively (domain/catalyst, adapters/qrcode) from the toolbox source and needs no tool"
 
@@ -410,7 +397,6 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Ckey", "01pro
 "SPO-Cconf-INV-002" = "configuration comes from spo.toml with a strict schema (adapters/config); common.inc, ~/.common.inc, ./common.inc and the settings variables are not read, and the values of the network preset are tested (SPO-Cconf-INV-004, INV-006, INV-011)"
 "SPO-Cconf-INV-003" = "the terminal is opened by the cli adapter (adapters/cli), not named by a setting"
 "SPO-Cconf-INV-010" = "no child process is given a node socket: signing, building and key generation are native, and the node is reached in process by the n2c adapter"
-"SPO-Cconf-INV-012" = "the minimum Ledger Cardano-app version belongs to the hardware adapter, which is not part of this slice"
 "SPO-Cconf-INV-013" = "`bc` is not used: amounts are exact integers in Go"
 "SPO-Cconf-INV-014" = "no scratch files are written to a temp directory: bodies and witnesses stay in memory (SPO-Ptx-OUT-003 is waived for the same reason); a store write uses a temporary file beside its destination"
 "SPO-Cconf-INV-016" = "the Koios token is an opaque secret: it is not decoded as a JWT, so there is no tier, project id or expiry display and no up-front refusal of an undecodable token (Koios refuses it itself); display only"
