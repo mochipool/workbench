@@ -44,7 +44,8 @@ func busy(err error) bool { return errors.Is(err, unix.EAGAIN) || errors.Is(err,
 //
 // An exclusive lock of this kind needs the file open for writing, so the file
 // is opened so where that is allowed; nothing is written through it. A file
-// that cannot be opened for writing can be locked shared only.
+// that cannot be opened for writing can be locked shared only: an exclusive
+// lock on it is ErrNotWritable.
 func lockFile(path string, exclusive bool) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -58,9 +59,13 @@ func lockFile(path string, exclusive bool) (*os.File, error) {
 		how = unix.F_WRLCK
 	}
 	if err := setLock(f, how); err != nil {
+		notWritable := errors.Is(err, unix.EBADF) && readOnly(f)
 		f.Close()
-		if busy(err) {
+		switch {
+		case busy(err):
 			return nil, ErrLocked
+		case notWritable:
+			return nil, fmt.Errorf("%w: %s", ErrNotWritable, path)
 		}
 		return nil, fmt.Errorf("sqlitestore: locking %s: %w", path, err)
 	}
@@ -76,8 +81,9 @@ func lockFile(path string, exclusive bool) (*os.File, error) {
 // upgradeLock turns the shared lock f holds into an exclusive one without
 // waiting. It fails with ErrLocked while any other handle, in this process or
 // another, holds the file; the shared lock is then still held (the kernel
-// changes nothing when it refuses). Any other failure is ErrLockLost, so the
-// caller refuses every later operation.
+// changes nothing when it refuses). A descriptor that is not open for writing
+// is ErrNotWritable, with the shared lock still held as well. Any other failure
+// is ErrLockLost, so the caller refuses every later operation.
 func upgradeLock(f *os.File) error {
 	err := setLock(f, unix.F_WRLCK)
 	switch {
@@ -88,7 +94,7 @@ func upgradeLock(f *os.File) error {
 	case errors.Is(err, unix.EBADF) && readOnly(f):
 		// the file could not be opened for writing (lockFile): nothing was
 		// taken or lost, and a change to such a file would fail anyway
-		return fmt.Errorf("%w: the file cannot be opened for writing, so it cannot be locked for a change", ErrLocked)
+		return ErrNotWritable
 	}
 	return fmt.Errorf("%w: %w", ErrLockLost, err)
 }

@@ -198,7 +198,10 @@ func readSnapshot(ctx context.Context, path string, c SnapshotCredential, then f
 	}
 	defer lock.Close()
 	if err := upgradeLock(lock); err != nil {
-		return zero, SnapshotFacts{}, fmt.Errorf("%w: another handle has the file open", err)
+		if errors.Is(err, ErrLocked) {
+			err = fmt.Errorf("%w: another handle has the file open", err)
+		}
+		return zero, SnapshotFacts{}, err
 	}
 	if err := snapSideFiles(abs); err != nil {
 		return zero, SnapshotFacts{}, err

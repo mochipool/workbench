@@ -112,7 +112,9 @@ func TestSQLiteLocksItsFileUnderTheFileLock(t *testing.T) {
 }
 
 // A file that cannot be opened for writing is locked shared; a change to it is
-// refused, and the refusal is not the loss of the lock.
+// refused, and the refusal is not the loss of the lock. Root opens any file
+// for writing, so run as root this shows only that nothing is reported lost;
+// the refusal itself is seen by an ordinary user on macOS.
 func TestALockOnAFileNotOpenForWritingIsNeverReportedLost(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "w.spo")
 	if err := os.WriteFile(path, nil, 0o400); err != nil {
@@ -123,8 +125,20 @@ func TestALockOnAFileNotOpenForWritingIsNeverReportedLost(t *testing.T) {
 		t.Fatalf("a shared lock on a read-only file: %v", err)
 	}
 	defer l.Close()
-	if err := upgradeLock(l); errors.Is(err, ErrLockLost) {
-		t.Fatalf("the upgrade on a read-only file reported the lock lost: %v", err)
+	err = upgradeLock(l)
+	if errors.Is(err, ErrLockLost) || errors.Is(err, ErrLocked) {
+		t.Fatalf("the upgrade on a read-only file: %v", err)
+	}
+	if err != nil && !errors.Is(err, ErrNotWritable) {
+		t.Fatalf("the upgrade on a read-only file was refused with %v", err)
+	}
+	if err != nil {
+		// the shared lock is still held, and an exclusive lock by another
+		// handle is refused for the same reason and not as a bare errno
+		if _, err := lockFile(path, true); !errors.Is(err, ErrNotWritable) {
+			t.Fatalf("an exclusive lock on a read-only file: %v", err)
+		}
+		return
 	}
 	if _, err := lockFile(path, true); err == nil {
 		t.Fatal("a second handle locked the file exclusively")
