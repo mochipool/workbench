@@ -167,7 +167,7 @@ func TestGovernanceOffline(t *testing.T) {
 	f1 := snapshot(0, false)
 	out, err := run(f1, "drep", "register", govDRep, payer, "--yes", "--anchor-url", govAnchor, "--anchor-hash", govAHash)
 	if err == nil || !strings.Contains(err.Error(), "--anchor-unverified") {
-		t.Fatalf("an anchor with no verifier: %v\n%s", err, out)
+		t.Fatalf("an anchor that was not downloaded: %v\n%s", err, out)
 	}
 	out, err = run(f1, "drep", "register", govDRep, payer, "--yes", "--anchor-unverified", "--anchor-url", govAnchor)
 	if err == nil || !strings.Contains(err.Error(), "--anchor-hash") {
@@ -181,7 +181,7 @@ func TestGovernanceOffline(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	mustHave(t, out, "DRep registration", "account      "+govDRep, "deposit      500.000000 ADA", "DRep id       "+drepID,
-		"anchor url   "+govAnchor, "anchor hash  "+govAHash, "NOT CHECKED  the anchor document is not checked against CIP-119", "attaches     ", "Stored "+govDRep+".drep-reg.cert")
+		"anchor url   "+govAnchor, "anchor hash  "+govAHash, "NOT CHECKED  the anchor document was not verified (acknowledged): it was not downloaded", "attaches     ", "Stored "+govDRep+".drep-reg.cert")
 	expectQueued(f1, out, 2, 4)
 
 	// ---- DRep retirement: one source offline, so the flag is required and named.
@@ -226,7 +226,7 @@ func TestGovernanceOffline(t *testing.T) {
 
 	// ---- actions: an info action reads no chain reader, so it is made offline from the
 	// snapshot's parameters; a kind that needs the chain (the last enacted action) is refused.
-	out, err = run(f3, "action", "create", "info", stakeAddr, "--anchor-url", govAnchor, "--anchor-hash", govAHash)
+	out, err = run(f3, "action", "create", "info", stakeAddr, "--anchor-unverified", "--anchor-url", govAnchor, "--anchor-hash", govAHash)
 	if err != nil {
 		t.Fatalf("action create info offline: %v\n%s", err, out)
 	}
@@ -236,7 +236,7 @@ func TestGovernanceOffline(t *testing.T) {
 		t.Fatalf("no stored action file in:\n%s", out)
 	}
 	actName := am[1]
-	out, err = run(f3, "action", "create", "hard-fork", stakeAddr, "--anchor-url", govAnchor, "--anchor-hash", govAHash, "--version", "11")
+	out, err = run(f3, "action", "create", "hard-fork", stakeAddr, "--anchor-unverified", "--anchor-url", govAnchor, "--anchor-hash", govAHash, "--version", "11")
 	if err == nil || !strings.Contains(err.Error(), "this command cannot run here") || !strings.Contains(err.Error(), "last-enacted-action:") ||
 		strings.Contains(err.Error(), "constitution:") || strings.Contains(err.Error(), "epoch:") {
 		t.Fatalf("a hard fork offline needs only the last enacted action: %v", err)
@@ -300,7 +300,7 @@ func TestCapabilitiesListTheGovernanceReaders(t *testing.T) {
 		`(?m)^  drep-keygen\s+yes`,
 		`(?m)^  vote-file\s+yes`,
 		`(?m)^  action-file\s+yes`,
-		`(?m)^  anchor-verification\s+no: no CIP-100/108/119 verifier`,
+		`(?m)^  anchor-verification\s+yes`,
 		`(?m)^  anchor-fetch\s+no: this mode downloads no anchor documents`,
 	} {
 		if !regexp.MustCompile(re).MatchString(out) {
@@ -331,8 +331,8 @@ const (
 // recordings, because no proposal was open on preview when they were made: the
 // proposal list is the recorded (closed) one with its closing epochs set to
 // null and its expiration moved to epoch 1485; the info action's anchor points at
-// a document served on the loopback (so no request leaves the machine); and the
-// DRep of the status test has its anchor set to null.
+// a document served on the loopback (so no request leaves the machine), as does
+// that of one DRep of the status test; and the other's is set to null.
 type govKoios struct {
 	*koiosStandIn
 	docURL  string
@@ -407,7 +407,11 @@ func (k *govKoios) RoundTrip(req *http.Request) (*http.Response, error) {
 			out, _ := json.Marshal(rows)
 			return k.respond(200, out, req), nil
 		case drepWithAnchor:
-			return k.respond(200, recorded(k.t, "drep_info_script.json"), req), nil
+			var rows []map[string]any
+			_ = json.Unmarshal(recorded(k.t, "drep_info_script.json"), &rows)
+			rows[0]["meta_url"], rows[0]["meta_hash"] = k.docURL, k.docHash
+			out, _ := json.Marshal(rows)
+			return k.respond(200, out, req), nil
 		case drepDeregistered:
 			return k.respond(200, recorded(k.t, "drep_info_deregistered.json"), req), nil
 		case drepNeverSeen:
@@ -444,8 +448,19 @@ func getPublic(t *testing.T, dir string, ref ports.NamedRef) []byte {
 //   - `action create info` runs offline from the snapshot's parameters.
 func TestGovernanceLightModeAgainstALoopbackKoios(t *testing.T) {
 	// A document for the info action's anchor, served on the loopback.
-	doc := []byte(`{"body":{"title":"A recorded info action"}}`)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(doc) }))
+	// It is that of a mainnet info action, signed by its author.
+	doc, err := os.ReadFile("../../internal/adapters/cip100/testdata/anchors/2024-11-19-hard-fork-info.jsonld")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsigned := []byte(`{"body":{"title":"Nobody signed this"}}`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/unsigned.json" {
+			w.Write(unsigned)
+			return
+		}
+		w.Write(doc)
+	}))
 	defer srv.Close()
 	h := blake2b.Sum256(doc)
 	k := &govKoios{koiosStandIn: &koiosStandIn{t: t}, docURL: srv.URL + "/anchor.json", docHash: hex.EncodeToString(h[:])}
@@ -487,9 +502,8 @@ func TestGovernanceLightModeAgainstALoopbackKoios(t *testing.T) {
 	mustHave(t, out, "stake-distribution", "light mode computes no tally from stake distributions", "drep-state-crosscheck", "no second independent DRep-state source")
 
 	// ---- drep status: the recorded DReps.
-	if out, err := run("drep", "status", drepWithAnchor); err == nil || !strings.Contains(err.Error(), "--anchor-unverified") {
-		t.Errorf("a DRep with an anchor and no verifier: %v\n%s", err, out)
-	}
+	out = must("drep", "status", drepWithAnchor)
+	mustHave(t, out, "anchor check  the document hashes to the registered hash", "anchor doc    VERIFIED: 1 author signature, over the whole text", "signature valid, key ", "(ed25519), claims the name ")
 	out = must("drep", "status", drepRegistered)
 	mustHave(t, out, "DRep registered, expired (inactive)", "id (CIP-129)  "+drepRegistered, "source        koios preview", "epoch         1483",
 		"deposit       500.000000 ADA", "expires       epoch 1068", "stake         296313.592949 ADA", "anchor        none")
@@ -529,11 +543,20 @@ func TestGovernanceLightModeAgainstALoopbackKoios(t *testing.T) {
 	if c, _ := id.CIP129(); c != infoActionCIP129 {
 		t.Fatalf("the recorded info action is %s, not %s", c, infoActionCIP129)
 	}
-	if out, err := run("vote", "create", govDRep, id.Hex(), "yes", "--anchor-url", k.docURL); err == nil || !strings.Contains(err.Error(), "--anchor-unverified") {
-		t.Errorf("a vote anchor with no verifier: %v\n%s", err, out)
+	// An action whose document names no author is not voted on by its id alone.
+	signedURL, signedHash := k.docURL, k.docHash
+	uh := blake2b.Sum256(unsigned)
+	k.docURL, k.docHash = srv.URL+"/unsigned.json", hex.EncodeToString(uh[:])
+	if out, err := run("vote", "create", govDRep, id.Hex(), "yes"); err == nil || !strings.Contains(err.Error(), "names no author") || !strings.Contains(err.Error(), "--anchor-unverified") {
+		t.Errorf("an unsigned document of the action: %v\n%s", err, out)
 	}
-	out = must("vote", "create", govDRep, id.Hex(), "yes", "--anchor-unverified")
-	mustHave(t, out, "NOT CHECKED", "DRep vote yes on "+id.Hex())
+	k.docURL, k.docHash = signedURL, signedHash
+	// The document of the action verifies, so nothing is acknowledged.
+	out = must("vote", "create", govDRep, id.Hex(), "yes")
+	mustHave(t, out, "anchor doc    VERIFIED: 1 author signature", "a signature proves the key only", "DRep vote yes on "+id.Hex())
+	if strings.Contains(out, "Decision:") {
+		t.Errorf("a decision was recorded:\n%s", out)
+	}
 	m := regexp.MustCompile(`Stored (` + govDRep + `_\d{12})\.drep\.vote`).FindStringSubmatch(out)
 	if m == nil {
 		t.Fatalf("no vote file in:\n%s", out)
@@ -574,7 +597,7 @@ func TestGovernanceLightModeAgainstALoopbackKoios(t *testing.T) {
 	}()
 	snap := filepath.Join(t.TempDir(), "offlineTransfer.json")
 	govSnapshot(t, snap, "addr_unused", stakeAddr, "drep_unused", 0, true)
-	out = must("action", "create", "info", stakeAddr, "--offline", "--transfer-file", snap, "--anchor-url", govAnchor, "--anchor-hash", govAHash)
+	out = must("action", "create", "info", stakeAddr, "--offline", "--transfer-file", snap, "--anchor-unverified", "--anchor-url", govAnchor, "--anchor-hash", govAHash)
 	mustHave(t, out, "InfoAction proposal", "deposit 1000.000000 ADA", "returned to "+stakeAddr)
 	if len(k.calls) != asked {
 		t.Errorf("an offline info action asked Koios: %v", k.calls[asked:])

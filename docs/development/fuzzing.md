@@ -53,6 +53,12 @@ Packages are under `spo/internal/`.
 | `FuzzNothingActiveSurvives` (platform/textsafe) | `Text`, `Quote` | only visible runes; `Quote` is one word | 31s | 86k | none |
 | `FuzzCleanAndWrap` (adapters/tui) | `Clean`, `CleanLine`, `wrap`, `wrapUnder`, `wrapWords` | no control or format runes; rows fit; continuation rows are set in | 30s | 60k | none |
 | `FuzzPeerText` (adapters/cli) | `printNote`, `preview`, `shown`, `safeText`, `SafeMessage`, `layout` | every note row has the bar; no active runes | 31s | 18k | none |
+| `FuzzVerifyAnchor` (adapters/cip100) | `VerifyAnchor` | "verified" only with authors that are all valid and a body that is all covered; otherwise a reason and no title | 60s | 930k | none |
+| `FuzzCanonicalBody` (adapters/cip100) | `parse`, `bodyHash` | one statement a line, in order; the order of the fields changes nothing | 40s | 624k | none |
+
+The two `cip100` figures are with `-fuzzminimizetime 10x`: their seeds are large, and
+Go otherwise spends its default 60 seconds on making the first interesting input
+smaller, so that a run of a minute tests next to nothing.
 
 Targets that existed before (`tools/fuzz.sh` runs them too): strict JSON, STS
 answers, binding files and own proofs, wallet-proof statements and COSE keys,

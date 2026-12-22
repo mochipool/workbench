@@ -19,6 +19,8 @@ Hosts in the first table are compiled in as defaults. A test compares this page 
 
 `"provider"` has a price with Koios alone: Koios states neither the constitution nor the last enacted actions, and its answer cannot go into a transfer file, so `offline new` and `offline add` refuse. A command that needs one of them says so. With Ogmios beside Koios, the constitution comes from Ogmios.
 
+The code that checks the author signatures of a governance document also holds links to `github.com`, `raw.githubusercontent.com` and `www.w3.org`. They are names inside those documents, not addresses: the CIP contexts they stand for are copies in the binary, and that code cannot open a connection.
+
 ## Hosts you name
 
 They have no default. Without the setting, nothing of the kind is contacted.
