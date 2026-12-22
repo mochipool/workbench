@@ -218,19 +218,21 @@ It needs Linux, root, `ip` (iproute2), `nft` (nftables) and Python 3.12 or later
 
 Every router drops what comes in unasked. The slow line has 150 ms each way and loses 2 % of the packets.
 
-Results on 2026-12-22, on one 4-core machine, several journeys at a time, each in a lab of its own:
+Results on 2026-12-22 with the gRPC wire (feature tip 0ee88b14), on one 4-core machine, several journeys at a time, each in a lab of its own:
 
 | Journey | Result | What was seen |
 | --- | --- | --- |
-| `TwoHomes` | passed | Direct both ways. After alice moved to another network with the session open, a message and its receipt took 3 to 4 s, and bob never saw her offline. While the relay was away, direct messages went on. When bob lost UDP, messages went through the relay; what was written while that relay was away arrived 7 s after it came back |
+| `TwoHomes` | passed | Direct both ways. After alice moved to another network with the session open, a message and its receipt took 3 to 6 s, and bob never saw her offline. While the relay was away, direct messages went on. When bob lost UDP, messages went through the relay; what was written while that relay was away arrived about 7 s after it came back in three of four runs, and after 16 s in one |
 | `FourNetworks` | passed | alice and carol reach dave directly. Between carol's port-randomising NAT and alice's, and wherever erin takes part, everything goes through the relay |
 | `ServiceMode` | passed | Mail waits in the outbox for a device that was never online, and is delivered 1 to 2 s after its `spo serve` starts, on a public address and behind a NAT |
 | `CoOwnerSigns` | passed | A co-owner in carol's network signs a pool registration made in alice's, which is submitted to the chain stand-in |
-| `BadLine` | passed | Direct, then through the relay, with 150 ms each way and 2 % loss. A line that is cut reads "offline" after 44 s, and the mail that waited arrives about 3 s after the line is back |
-| `Revoked` | passed | The revoked peer sees the end after 2 to 4 s, directly and through the relay, and nothing it sends later is taken |
+| `BadLine` | passed | Direct, then through the relay, with 150 ms each way and 2 % loss. A line that is cut reads "offline" after 44 s, and the mail that waited arrives about 4 s after the line is back |
+| `Revoked` | passed | The revoked peer sees the end after 2 to 3 s, directly and through the relay, and nothing it sends later is taken |
 | `Holder` | passed | alice and carol are not online together; dave holds the message, the answer and the receipt |
 
 No packet went to an address outside the lab in any of them.
+
+All seven had also passed with the wire before gRPC, with much the same times. `TwoHomes` was run three times more with each binary to compare them: mail after the relay restart took 6.6 to 6.8 s with gRPC and 7.1 to 8.8 s before it.
 
 At the end of each test, a packet to any address outside the lab, a name server included, is a failure: the operators named one relay and nothing else. The way that messages take is not reported by the tunnel; the tests read it from byte counters.
 
