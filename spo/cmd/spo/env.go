@@ -217,6 +217,7 @@ func wireTo(errw io.Writer, store ports.Store, o cli.WireOptions) (*cli.Env, err
 	default:
 		none(fmt.Sprintf("mode %q is not one of online, light, offline", o.Mode))
 	}
+	wireCatalyst(env, o, errw)
 	// The ticker-protection lookup is built in no mode: upstream posts the
 	// ticker and the registration protection key to a hard-coded third-party
 	// URL (hazard H6). A lookup will be opt-in and will never send the key.

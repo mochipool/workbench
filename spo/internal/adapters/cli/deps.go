@@ -167,6 +167,8 @@ type WorkspaceConfig struct {
 	Tailcat *TailcatConfig
 	// Registry is the optional [registry] section: the token-registry server.
 	Registry *RegistryConfig
+	// Catalyst is the optional [catalyst] section: the Catalyst service.
+	Catalyst *CatalystConfig
 	// Vault and KMS are the optional [vault] and [kms] sections: the backend of
 	// a Vault or KMS unlock factor and how this client authenticates to it (ADR
 	// 0011 decision 5). They never hold a credential.
@@ -230,6 +232,10 @@ type NodeConfig struct {
 // RegistryConfig is the [registry] section: URL is the root of a CIP-26
 // token-registry server.
 type RegistryConfig struct{ URL string }
+
+// CatalystConfig is the [catalyst] section: URL is the root of the Catalyst
+// API, or HostOff.
+type CatalystConfig struct{ URL string }
 
 // PartyConfig is the [party] section: the file transport's directories.
 type PartyConfig struct {
@@ -295,6 +301,8 @@ type NetworkPreset struct {
 	LightParametersURL   string
 	// HandleURL is the ADA Handle API root, "" where the network has none.
 	HandleURL string
+	// CatalystURL is the Catalyst API root, "" where the network has none.
+	CatalystURL string
 }
 
 // ConfigOps reads and writes spo.toml. Load's error satisfies

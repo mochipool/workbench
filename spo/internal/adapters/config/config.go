@@ -49,7 +49,7 @@ type Koios struct {
 const FromProvider = "provider"
 
 // Off is the value of a host setting that switches the host off: [handles] url,
-// [registry] url and [ipfs] gateway.
+// [registry] url, [catalyst] url and [ipfs] gateway.
 const Off = "off"
 
 // DefaultIPFSGateway is the gateway an ipfs:// document is read through when
@@ -129,6 +129,13 @@ type Handles struct {
 // appended to (CIP-26), or Off. Without it mainnet uses the public server and the test
 // networks have none.
 type Registry struct {
+	URL string
+}
+
+// Catalyst names the Catalyst API ([catalyst]): the root the registration
+// paths are appended to, or Off. Without it mainnet and preprod use the one
+// upstream uses and preview has none.
+type Catalyst struct {
 	URL string
 }
 
@@ -371,6 +378,8 @@ type Config struct {
 	Tailcat *Tailcat
 	// Registry is nil when the file has no [registry] section.
 	Registry *Registry
+	// Catalyst is nil when the file has no [catalyst] section.
+	Catalyst *Catalyst
 	// Vault and KMS are nil when the file has no [vault] or [kms] section.
 	Vault *Vault
 	KMS   *KMS
@@ -470,6 +479,19 @@ func (c Config) ParametersURL() string {
 	return p.LightParametersURL
 }
 
+// CatalystURL is the Catalyst API root in effect: the override, else the
+// preset's; "" where the network has none or the operator switched it off.
+func (c Config) CatalystURL() string {
+	if c.Catalyst != nil && c.Catalyst.URL == Off {
+		return ""
+	}
+	if c.Catalyst != nil && c.Catalyst.URL != "" {
+		return c.Catalyst.URL
+	}
+	p, _ := PresetFor(c.Network)
+	return p.CatalystURL
+}
+
 // IPFSGateway is the gateway in effect, "" when the operator switched it off.
 func (c Config) IPFSGateway() string {
 	switch {
@@ -504,6 +526,14 @@ func (c Config) validateHosts() error {
 	if k := c.Koios; k != nil && k.ParametersURL != "" && k.ParametersURL != FromProvider {
 		if err := checkHostURL("[koios] parameters_url", k.ParametersURL); err != nil {
 			return fmt.Errorf(`%w; or "provider"`, err)
+		}
+	}
+	if k := c.Catalyst; k != nil && k.URL != "" && k.URL != Off {
+		if err := checkHostURL("[catalyst] url", k.URL); err != nil {
+			return fmt.Errorf(`%w; or "off"`, err)
+		}
+		if strings.ContainsAny(k.URL, "?#") {
+			return errors.New("[catalyst] url is a root that a path is appended to: it has no query and no fragment")
 		}
 	}
 	if i := c.IPFS; i != nil && i.Gateway != "" && i.Gateway != Off {
@@ -837,6 +867,18 @@ func parse(data []byte, migrating bool) (Config, error) {
 					return Config{}, fmt.Errorf("line %d: unknown key %q in [ipfs]", e.val.line, e.key)
 				}
 			}
+		case "catalyst":
+			c.Catalyst = &Catalyst{}
+			for _, e := range sec.entries {
+				switch e.key {
+				case "url":
+					if c.Catalyst.URL, err = e.val.str("catalyst.url"); err != nil {
+						return Config{}, err
+					}
+				default:
+					return Config{}, fmt.Errorf("line %d: unknown key %q in [catalyst]", e.val.line, e.key)
+				}
+			}
 		case "registry":
 			c.Registry = &Registry{}
 			for _, e := range sec.entries {
@@ -1068,6 +1110,12 @@ func Marshal(c Config) ([]byte, error) {
 		b.WriteString("\n[registry]\n")
 		if c.Registry.URL != "" {
 			fmt.Fprintf(&b, "url = %s\n", q.quote("[registry] url", c.Registry.URL))
+		}
+	}
+	if c.Catalyst != nil {
+		b.WriteString("\n[catalyst]\n")
+		if c.Catalyst.URL != "" {
+			fmt.Fprintf(&b, "url = %s\n", q.quote("[catalyst] url", c.Catalyst.URL))
 		}
 	}
 	if c.Handles != nil {

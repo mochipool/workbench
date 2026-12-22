@@ -70,7 +70,7 @@ var layoutRefusedCommands = []string{
 	"address",
 	"asset burn", "asset meta check", "asset meta generate", "asset mint", "asset settle", "asset show",
 	"capabilities",
-	"catalyst key new", "catalyst key qrcode", "catalyst register",
+	"catalyst key new", "catalyst key qrcode", "catalyst register", "catalyst status",
 	"committee authorize", "committee keys generate-cold", "committee keys generate-hot", "committee merge", "committee rename", "committee resign", "committee status",
 	"drep keys generate", "drep merge", "drep register", "drep rename", "drep retire", "drep status",
 	"inbox", "inbox delete", "inbox import", "inbox list", "inbox read",

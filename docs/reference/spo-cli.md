@@ -1651,7 +1651,7 @@ List what this workspace's configuration can do, and what it cannot and why
 
 #### `spo catalyst`
 
-Project Catalyst voting keys and CIP-36 registration
+Project Catalyst voting keys, CIP-36 registration and voting power
 
 #### `spo catalyst key`
 
@@ -1693,6 +1693,17 @@ Sign a Catalyst (CIP-36) registration with the stake key and store the metadata
 - `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
 - `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
 - `--vote-key stringArray`: a voting key to delegate to, NAME[:WEIGHT] (repeatable; weight defaults to 1)
+
+#### `spo catalyst status (<voting-key> | --stake NAME | --registration NAME)`
+
+Show the voting power and delegation the Catalyst service reports
+
+- `--byron-genesis string`: path of the Byron genesis file (default: the one bundled for the workspace's network)
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
+- `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--registration string`: a stored registration
+- `--shelley-genesis string`: path of the Shelley genesis file (default: the one bundled for the workspace's network)
+- `--stake string`: a stake account of the workspace
 
 #### `spo committee`
 

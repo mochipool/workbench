@@ -106,7 +106,7 @@ The shared machinery is `spo pool witness` for a registration and `spo tx witnes
 | --- | --- | --- | --- | --- | --- | --- |
 | `09a` | Voting key and its QR code | `catalyst key new`, `catalyst key qrcode` | done | No PNG file of the code | - | `TestCatalystQRCodeThroughCommands` |
 | `09a` | Voting registration | `catalyst register` | done | - | no | `TestCatalystRegistrationThroughCommands` |
-| `09a` | Voting power query | - | not built | The seven requirements around SPO-09a-IF-005 | - | - |
+| `09a` | Voting power query | `catalyst status` | partly | Built from upstream's requests; **never run against the Catalyst service**, only a stand-in | - | `TestCatalystStatusAgainstAStandIn` |
 | `13a` | Answer an SPO poll | `poll show`, `poll answer` | done | - | - | `TestPollAnswerAsksConfirmsAndWrites` |
 | `13b` | Send the answer | `poll submit` | done | - | no | `TestPollSubmitQueuesAnAnswerWithTheColdKeyAsRequiredSigner` |
 
@@ -125,7 +125,6 @@ The shared machinery is `spo pool witness` for a registration and `spo tx witnes
 5. **Author signatures of governance documents** (CIP-100) are not verified; the operator passes `--anchor-unverified`.
 6. **Ticker protection**: the lookup service is not asked before a registration.
 7. **Witness files inside the offline transfer file** (three requirements around SPO-05d-MODE-002): two files to carry instead of one.
-8. **Catalyst voting power query.**
 
 ## What a real device must still confirm
 
@@ -138,7 +137,7 @@ The [device checklist](./hardware-device-checklist.md) has the general checks. F
 
 ## The waivers
 
-`spo/spec-coverage.toml` lists the requirements that no test cites, with a reason each. The audit of 2026-12-22 went through all 397. Fifteen were implemented and now have a test, which leaves 382. Fifteen more had an out-of-date reason, now rewritten.
+`spo/spec-coverage.toml` lists the requirements that no test cites, with a reason each. The audit of 2026-12-22 went through all 397. Fifteen were implemented and now have a test, which leaves 382. Fifteen more had an out-of-date reason, now rewritten. Since then `catalyst status` has removed the seven waivers of the voting power query.
 
 | Group | Count | Verdict |
 | --- | --- | --- |
@@ -152,7 +151,6 @@ The [device checklist](./hardware-device-checklist.md) has the general checks. F
 | Hardware details owned by the adapter | 13 | justified; see the device checklist |
 | Upstream defects not copied, true by construction | 5 | justified |
 | Token registry | 8 | **gap** 1 for the four that concern display; the rest are settings |
-| Catalyst voting power | 7 | **gap** 8 |
 | Witness files in the transfer file | 3 | **gap** 7 |
 | ITN and BLS keys read by a tool | 1 | out of scope |
 
