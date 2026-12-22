@@ -84,6 +84,9 @@ func (m *model) render() string {
 		msg := fmt.Sprintf("spo: the terminal is %dx%d; this screen needs at least %dx%d. Make it larger, or press ctrl+c to cancel or quit.", m.w, m.h, minCols, minRows)
 		return strings.Join(wrapWords(msg, max(m.w-1, 4)), "\n")
 	}
+	if m.lock.on {
+		return m.lockView()
+	}
 	var body []string
 	var help string
 	switch {

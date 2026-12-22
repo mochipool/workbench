@@ -123,10 +123,17 @@ type UpstreamSource interface {
 	ports.SourceTree
 }
 
+// TUIConfig mirrors the [tui] section.
+type TUIConfig struct {
+	IdleLock      *int
+	LockedSession string
+}
+
 // WorkspaceConfig mirrors spo.toml (see adapters/config).
 type WorkspaceConfig struct {
 	Network string
 	Mode    string
+	TUI     *TUIConfig   // nil: the defaults
 	Koios   *KoiosConfig // nil: no Koios provider configured
 	// Ogmios is the optional [ogmios] section: a second provider kind.
 	Ogmios *OgmiosConfig

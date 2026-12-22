@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/cobra"
@@ -41,6 +42,9 @@ type Status struct {
 	State     string // "sealed", "upstream layout", "no workspace"...
 	// Empty: there is no workspace here yet, so the menu starts with how to get one.
 	Empty bool
+	// NoCredential: nothing opens this workspace (the upstream layout), so the
+	// screen cannot be locked.
+	NoCredential bool
 }
 
 // Options configure Run.
@@ -59,6 +63,8 @@ type Options struct {
 	Desk uidesk.Source
 	// StartDir is where the file picker starts: the workspace directory.
 	StartDir string
+	// Lock is the screen lock; nil is none.
+	Lock *LockOptions
 	// Input and Output replace the terminal (tests).
 	Input  io.Reader
 	Output io.Writer
@@ -187,6 +193,11 @@ type model struct {
 	winSize atomic.Uint64
 
 	quitted bool // the program was asked to end
+
+	// lock is the screen lock (lock.go); last is the last key press.
+	lock lockState
+	last time.Time
+	now  func() time.Time
 }
 
 func newModel(o Options, send func(tea.Msg)) (*model, error) {
@@ -197,6 +208,11 @@ func newModel(o Options, send func(tea.Msg)) (*model, error) {
 	m := &model{opts: o, send: send, top: buildTree(root), cursors: map[string]int{}, w: 80, h: 24}
 	m.desk.init(root)
 	m.refreshStatus()
+	m.now = wallNow
+	m.last = m.now()
+	if o.Lock != nil {
+		m.notice = o.Lock.Notice
+	}
 	return m, nil
 }
 
@@ -216,12 +232,16 @@ func (nopTerminal) ReadSecret(context.Context, string) (*secret.Buffer, error) {
 }
 func (nopTerminal) ReadLine(context.Context, string) (string, error) { return "", errNoPrompt }
 
-func (m *model) Init() tea.Cmd { return nil }
+func (m *model) Init() tea.Cmd { return m.lockTick() }
 
 // paste puts pasted text into the focused input, as if typed. Control
 // characters, newlines included, are dropped.
 func (m *model) paste(s string) {
 	switch {
+	case m.lock.on:
+		if p := m.lock.prompt; p != nil {
+			p.insert(s)
+		}
 	case m.ask != nil:
 	case m.unlock != nil:
 		m.unlock.mask.insert(s)
@@ -337,7 +357,15 @@ func (m *model) cursor() int {
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.lockMsg(msg) {
+		return m, nil
+	}
 	switch msg := msg.(type) {
+	case lockTickMsg:
+		if m.idleExpired() {
+			m.engage()
+		}
+		return m, m.lockTick()
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 		m.winSize.Store(uint64(uint32(msg.Width))<<32 | uint64(uint32(msg.Height)))
@@ -382,8 +410,20 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case namesMsg:
 		m.namesDone(msg)
 	case tea.KeyPressMsg:
+		// a key that comes after the idle time (a computer that slept) locks
+		// and does nothing else
+		if m.idleExpired() {
+			m.engage()
+			return m, nil
+		}
+		m.last = m.now()
 		return m.key(keyOf(msg))
 	case tea.PasteMsg:
+		if m.idleExpired() {
+			m.engage()
+			return m, nil
+		}
+		m.last = m.now()
 		m.paste(msg.Content)
 	}
 	return m, nil
@@ -399,6 +439,13 @@ func (m *model) quit() (tea.Model, tea.Cmd) {
 // Wipe clears everything secret the model holds: typed secrets, the output
 // of the run and any prompt. It runs when the program ends.
 func (m *model) Wipe() {
+	if m.lock.cancel != nil {
+		m.lock.cancel()
+	}
+	if p := m.lock.prompt; p != nil {
+		p.mask.clear()
+		m.lock.prompt = nil
+	}
 	if m.unlock != nil {
 		m.unlock.mask.clear()
 		m.unlock = nil
@@ -421,6 +468,15 @@ func (m *model) Wipe() {
 
 func (m *model) key(k keyInput) (tea.Model, tea.Cmd) {
 	switch {
+	case m.lock.on:
+		return m.lockKey(k)
+	case k.name == lockKeyName && m.opts.Lock != nil:
+		if m.canLock() {
+			m.engage()
+		} else {
+			m.notice = "there is no credential to unlock with here, so the screen is not locked"
+		}
+		return m, nil
 	case m.ask != nil:
 		return m.askKey(k)
 	case m.unlock != nil:

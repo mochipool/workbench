@@ -93,6 +93,7 @@ var layoutRefusedCommands = []string{
 	"store attach", "store backup", "store backups", "store convert", "store location", "store move", "store passphrase change", "store purge-retired", "store recover", "store recovery-key new", "store restore",
 	"tui", // a session that runs any command, and shows what the layout does not hold
 	"tx settle", "tx status",
+	"unlock-check", // the TUI's, and the TUI is not opened over a layout
 	"vote create", "vote submit", "vote tally",
 	"wallet claim-rewards", "wallet merge", "wallet new", "wallet rename", "wallet send", "wallet send-assets",
 	"workspace checkpoint-key enroll", "workspace checkpoint-key remove", "workspace export", "workspace import", "workspace migrate", "workspace policy set", "workspace rotate", "workspace slot add-backend", "workspace slot add-fido2", "workspace slot remove",

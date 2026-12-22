@@ -79,7 +79,23 @@ Only one program can run the link of a workspace. If `spo session` or `spo serve
 | What replaces the workspace file, its keys or its place, or runs a link: `init`, `store move`, `store verify`, `store restore`, `workspace rotate`, `party rotate`, `serve` and the like | Refused before it asks anything. Stop the session first. |
 | Everything else | Asks for the passphrase or the authenticator, as it does alone. |
 
-**There is no idle lock.** A session keeps the workspace open until you stop it or quit. Quitting asks first, then stops the session and waits up to 20 seconds for the connection and the workspace to close.
+Quitting asks first, then stops the session and waits up to 20 seconds for the connection and the workspace to close.
+
+## Screen lock
+
+The screen locks after 15 minutes without a key press, and at once with `ctrl+l` from any screen or question. The idle time is wall-clock time, so a computer that slept is locked when it wakes; the first key after the idle time only locks.
+
+The locked screen shows nothing of the workspace: no name, path, list, activity, output, form or question. No key and no paste reaches anything, so nothing can be read, sent, approved, refused or run. `enter` asks for the workspace's credential (the passphrase, or what `--unlock` says); after a wrong one the next attempt waits a little longer each time, at most 5 seconds. `esc` gives an attempt up, `q` or `ctrl+c` quits.
+
+What was typed into a secret field or a question and not yet given to the command is dropped. A command that was running stays as it was, hidden, until you unlock.
+
+| `[tui]` in [`spo.toml`](./spo-toml.md) | Effect |
+| --- | --- |
+| `idle_lock = 15` | Minutes without a key press. `0` turns the idle lock off; the TUI warns when it opens. `ctrl+l` still locks. |
+| `locked_session = "stop"` (default) | Locking ends the session and the lists, so no open keys and no live link stay behind an unattended screen. Nothing is lost: what your peers send waits with them until your next session, which you start with `s`. |
+| `locked_session = "keep"` | The session keeps running behind the lock: it receives, and delivers what you had queued. Choose it on a computer only you can reach, where being reachable matters more. |
+
+The lock protects a screen and a keyboard. It does not protect against a program that can read the memory of your processes. A workspace in the upstream layout has no credential and is not locked.
 
 ## Inbox, outbox, peers, activity
 
@@ -110,4 +126,4 @@ Only one program can run the link of a workspace. If `spo session` or `spo serve
 * It runs one command at a time in the foreground, beside the session. While a command runs you see its output, not the lists.
 * It does not offer file-descriptor options as numbers, and does not read the passphrase from `--passphrase-fd`.
 * It keeps no cache beyond the session's name list (see above), and nothing of it is written anywhere.
-* It has no mouse support, no themes and no configuration file.
+* It has no mouse support and no themes. Its only settings are `[tui]` of `spo.toml`.
