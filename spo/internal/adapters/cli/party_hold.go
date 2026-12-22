@@ -143,7 +143,8 @@ device that is on often.
 
 You cannot read what you hold. It is deleted when it is handed over or its time
 runs out. At most %d envelopes and %d MiB are held in all, %d and %d MiB of them
-from one party.`, mail.MaxHeld, mail.MaxHeldBytes>>20, mail.MaxHeldPerSender, mail.MaxHeldBytesPerSender>>20),
+from one party. That room is shared out among the parties the sender may have mail
+held for, so that one of them cannot use it up.`, mail.MaxHeld, mail.MaxHeldBytes>>20, mail.MaxHeldPerSender, mail.MaxHeldBytesPerSender>>20),
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.changeHold(cmd, multisig.HoldRequest{One: args[0], Other: args[1]}, false,

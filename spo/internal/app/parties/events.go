@@ -73,7 +73,7 @@ const (
 )
 
 var peerKinds = map[string]int{
-	"message-refused": routineKind, "envelope-refused": routineKind, "first-frame-refused": routineKind, "link-card-refused": routineKind, "link-hello-refused": routineKind,
+	"message-refused": routineKind, "held-again": routineKind, "envelope-refused": routineKind, "first-frame-refused": routineKind, "link-card-refused": routineKind, "link-hello-refused": routineKind,
 	"hello": routineKind, "late-response": routineKind, "response-resent": routineKind, "proof-revoke-noted": routineKind, "proof-offered": routineKind, "proof-renewal-asked": routineKind,
 	"request-not-checked": routineKind, "request-not-checked-by-signer": routineKind,
 

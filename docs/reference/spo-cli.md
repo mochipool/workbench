@@ -1153,7 +1153,7 @@ A third party of the group can keep the sealed mail between two others and hand 
 | `party hold withdraw NAME NAME` | Ends that, and deletes what is held between them. |
 | `party hold list` | The holders you allowed and whether each has said that it holds; the pairs you hold for and who has not allowed it yet; each envelope held now. |
 
-The work is done by `session` and `serve`. An item goes to a holder once its recipient has not been connected for 15 seconds. It stays in the sender's outbox too, and still goes directly when the two meet; the recipient has it once in any case. A holder keeps at most 32 envelopes (1 MiB) of one sender, 64 for one recipient and 128 (4 MiB) in all, each up to 256 KiB, until the item expires.
+The work is done by `session` and `serve`. An item goes to a holder once its recipient has not been connected for 15 seconds. It stays in the sender's outbox too, and still goes directly when the two meet; the recipient has it once in any case. A holder keeps at most 32 envelopes (1 MiB) of one sender, shared out equally among the parties it holds that sender's mail for, 64 for one recipient and 128 (4 MiB) in all, each up to 256 KiB, until the item expires.
 
 **What a holder learns:** who of the two writes to whom, when, the size of each envelope, how long it may wait, and that it was taken. It cannot read, change or invent anything. It can lose or delay what it holds. It has the encrypted envelope: if the recipient's identity key ever leaks, a holder that kept copies can read them.
 

@@ -94,7 +94,7 @@ An explicit list: signing requests, signatures, refusals and closing notices, te
 A holder's disk is what its peers could fill. All limits are checked before anything is stored. A holder with no room says so, and A asks again after an hour:
 
 * one envelope: 256 KiB;
-* from one sender: 32 items and 1 MiB;
+* from one sender: 32 items and 1 MiB, shared out equally among the parties it may have mail held for here, so that one that takes nothing cannot use up the room of the others;
 * for one recipient: 64 items;
 * in all: 128 items and 4 MiB.
 

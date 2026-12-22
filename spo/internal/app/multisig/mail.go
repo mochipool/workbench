@@ -60,7 +60,7 @@ func detailOf(h Handled) string {
 func (n Node) refuse(ctx context.Context, o ports.OpenedEnvelope, why error, now time.Time) (Handled, error) {
 	ev := eventOf(now, "message-refused", "", 0, [32]byte{})
 	ev.Peer, ev.Reason, ev.Detail = o.Sender().Fingerprint.String(), why.Error(), string(o.Type())
-	if err := n.Store.Update(ctx, func(w ports.NamedWriter) error { return appendRefusal(w, ev) }); err != nil {
+	if err := n.refused(ctx, ev, why); err != nil {
 		return Handled{}, err
 	}
 	return Handled{Type: o.Type(), Sender: o.Sender().Fingerprint, HasSender: true, Refused: true, Reason: why.Error(), Later: notNow(why), Repeat: errors.Is(why, ports.ErrReplay)}, nil

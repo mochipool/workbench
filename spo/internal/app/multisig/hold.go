@@ -733,7 +733,7 @@ func (n Node) onHoldCarry(ctx context.Context, local ports.LocalIdentity, o port
 		}
 		item := mail.HeldItem{ID: "h" + hex.EncodeToString(key[:16]), Hash: hash, From: from.Fingerprint, To: m.For, Size: len(m.Envelope), Until: time.Unix(m.Until, 0).UTC()}
 		if !slices.ContainsFunc(held, func(x mail.HeldItem) bool { return x.ID == item.ID }) {
-			switch item, err = mail.Hold(held, item, now); {
+			switch item, err = mail.Hold(held, item, b.Recipients(from.Fingerprint), now); {
 			case errors.Is(err, mail.ErrHoldFull):
 				h.Effect = "hold-no-room"
 			case err != nil:
@@ -821,6 +821,12 @@ func (d Desk) onHoldHandover(ctx context.Context, local ports.LocalIdentity, rcv
 		return Handled{}, err
 	}
 	rcv.Envelope = m.Envelope // what is inside came the way its wrapper did: over a network
+	d.Coordinator.broughtBy = holder
+	if d.Signer != nil {
+		s := *d.Signer
+		s.broughtBy = holder
+		d.Signer = &s
+	}
 	h, err := d.Handle(ctx, rcv)
 	if err != nil {
 		return h, err

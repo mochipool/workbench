@@ -13,6 +13,7 @@ import (
 
 	appmail "github.com/mochipool/workbench/spo/internal/app/mail"
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
+	"github.com/mochipool/workbench/spo/internal/app/parties"
 	"github.com/mochipool/workbench/spo/internal/app/session"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
@@ -367,11 +368,72 @@ func TestHoldDuplicateAfterADirectMeeting(t *testing.T) {
 		return e.Kind == session.Received && e.Handled.Repeat && e.Handled.Keeper == h.H.Identity.Fingerprint
 	})
 	c.await("the receipt", effect("hold-receipt"))
+	for _, e := range refusalsOf(t, h.B) {
+		if e.Kind != "held-again" || e.Peer != h.H.Identity.Fingerprint.String() {
+			t.Errorf("a repeat that the holder brought is recorded as %+v", e)
+		}
+	}
 	if s := heldStatus(t, h.C, party.TypeNote); s != was || !strings.HasPrefix(s, "delivered") {
 		t.Errorf("%s, was %s", s, was)
 	}
 	if got := notes(inbox(t, h.B)); len(got) != 1 {
 		t.Errorf("bob has %q", got)
+	}
+}
+
+// refusalsOf is what the audit log holds of refused envelopes.
+func refusalsOf(t *testing.T, ws *partyrig.Workspace) (out []parties.Event) {
+	t.Helper()
+	if err := ws.Store.View(ctx, func(r ports.NamedReader) error {
+		evs, err := parties.Events(r)
+		for _, e := range evs {
+			if e.Kind == "envelope-refused" || e.Kind == "message-refused" || e.Kind == "held-again" {
+				out = append(out, e)
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// A repeat from a holder is recorded of the holder, not of the signer. A
+// refusal of the envelope itself is, and names who brought it.
+//
+// spec: SPO-Xmail-INV-027
+func TestReviewRefusalsOfWhatAHolderBrings(t *testing.T) {
+	h := newHoldWorld(t)
+	h.agree()
+	carl, hank := h.C.Identity.Fingerprint, h.H.Identity.Fingerprint
+	note := h.C.SealTo(t, h.B, party.Note{Text: "once"})
+	for i := range 5 {
+		if x := handle(t, h.B, h.H, party.HoldHandover{From: carl, Envelope: note}); x.Refused != (i > 0) || x.Repeat != (i > 0) || x.Keeper != hank {
+			t.Fatalf("%d: %+v", i, x)
+		}
+	}
+	if evs := refusalsOf(t, h.B); len(evs) != 1 || evs[0].Kind != "held-again" || evs[0].Peer != hank.String() || evs[0].Count != 4 {
+		t.Fatalf("five handovers of one envelope: %+v", evs)
+	}
+	bad := h.C.SealTo(t, h.B, party.CollectionClosed{Collection: party.CollectionID{1}, Outcome: party.OutcomeDiscarded})
+	if x := handle(t, h.B, h.H, party.HoldHandover{From: carl, Envelope: bad}); !x.Refused || x.Repeat {
+		t.Fatalf("%+v", x)
+	}
+	if evs := refusalsOf(t, h.B); len(evs) != 2 || evs[1].Peer != carl.String() || !strings.Contains(evs[1].Detail, "brought by the holder "+hank.String()) {
+		t.Errorf("%+v", evs)
+	}
+	// the same repeat straight from the signer is recorded
+	if x := func() multisig.Handled {
+		x, err := deskOf(h.B, h.B.Signer()).Handle(ctx, ports.NetworkReceived(note))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}(); !x.Repeat {
+		t.Fatalf("%+v", x)
+	}
+	if evs := refusalsOf(t, h.B); len(evs) != 3 || evs[2].Peer != carl.String() {
+		t.Errorf("%+v", evs)
 	}
 }
 

@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mochipool/workbench/spo/internal/app/parties"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -53,6 +54,25 @@ type Node struct {
 	// Proofs is what the fresh wallet proof needs (SPO-Xparty-INV-101). The zero
 	// value refuses to ask, to answer and to take an answer.
 	Proofs ProofKit
+	// broughtBy is the holder that handed over the envelope in hand, zero when its
+	// sender did. Only Desk.onHoldHandover sets it, on a copy.
+	broughtBy party.Fingerprint
+}
+
+// refused records a refusal of the party that signed the envelope. Of one that a
+// holder brought it names the holder too, and a repeat is recorded of the holder and
+// not of the signer, who did not send it twice.
+//
+// spec: SPO-Xparty-INV-023, SPO-Xmail-INV-027
+func (n Node) refused(ctx context.Context, ev parties.Event, why error) error {
+	if n.broughtBy != (party.Fingerprint{}) {
+		if errors.Is(why, ports.ErrReplay) {
+			ev.Kind, ev.Peer, ev.Detail = "held-again", n.broughtBy.String(), "it handed over an envelope that this device has: after a direct delivery, or once more"
+			return n.Store.Update(ctx, func(w ports.NamedWriter) error { return appendRefusal(w, ev) })
+		}
+		ev.Detail += ", brought by the holder " + n.broughtBy.String()
+	}
+	return n.Store.Update(ctx, func(w ports.NamedWriter) error { return appendRefusal(w, ev) })
 }
 
 // ErrOffline: a network transport was offered in offline mode
@@ -236,15 +256,10 @@ func (n Node) refusalEvent(ctx context.Context, local ports.EnvelopeOpener, err 
 	if known {
 		ev.Peer = sender.String()
 	}
-	if uerr := n.Store.Update(ctx, func(w ports.NamedWriter) error {
-		if !known {
-			return appendNoise(w, ev)
-		}
-		return appendRefusal(w, ev)
-	}); uerr != nil {
-		return h, uerr
+	if known {
+		return h, n.refused(ctx, ev, err)
 	}
-	return h, nil
+	return h, n.Store.Update(ctx, func(w ports.NamedWriter) error { return appendNoise(w, ev) })
 }
 
 // ErrFirstFrame: the first frame of a network connection is not what
