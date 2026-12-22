@@ -225,9 +225,9 @@ func (r *partyRun) nodeKey(ctx context.Context, make bool) (party.NodeKey, error
 }
 
 func (a *app) partyShowCommand() *cobra.Command {
-	var noLookup bool
+	var handles bool
 	cmd := &cobra.Command{
-		Use:   "show [NAME] [--no-lookup]",
+		Use:   "show [NAME] [--handles]",
 		Short: "Show this workspace's party identity, or what is known of a party and its wallet",
 		Long: `Without NAME: the label and fingerprint of this workspace's own identity. With
 NAME: the enrolled party, the wallet it has proven and how (the binding given at
@@ -235,9 +235,9 @@ enrollment and the latest answer to spo party challenge), the kind of wallet,
 and the ADA Handle at the proven address.
 
 What a signature shows is called proven; what the peer only says is called its
-word. A handle is looked up on the chain at the provider, which then sees the
-address; it is not a proof of who the peer is. --no-lookup leaves it out, and
-offline mode never looks.`,
+word. The ADA Handle is looked up only with --handles: the provider then sees
+the peer's address. A handle is not a proof of who the peer is, and offline
+mode never looks.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
@@ -246,7 +246,7 @@ offline mode never looks.`,
 					if err != nil {
 						return err
 					}
-					v, err := r.peerView(ctx, !noLookup, "--no-lookup")
+					v, err := r.peerView(ctx, handles, handlesNotAsked)
 					if err != nil {
 						return err
 					}
@@ -275,7 +275,7 @@ offline mode never looks.`,
 			})
 		},
 	}
-	cmd.Flags().BoolVar(&noLookup, "no-lookup", false, "do not look an ADA Handle up")
+	cmd.Flags().BoolVar(&handles, "handles", false, "look the ADA Handle of the proven address up at the chain provider")
 	return cmd
 }
 
@@ -604,7 +604,7 @@ func (a *app) partyListCommand() *cobra.Command {
 					fmt.Fprintln(w, "No party is enrolled. Enroll one with: spo party enroll FILE --as NAME --role ROLE")
 					return nil
 				}
-				v, err := r.peerView(ctx, handles, "give --handles, or spo party show NAME")
+				v, err := r.peerView(ctx, handles, handlesNotAsked)
 				if err != nil {
 					return err
 				}
@@ -620,6 +620,9 @@ func (a *app) partyListCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&handles, "handles", false, "look the ADA Handle of each proven address up at the chain provider")
 	return cmd
 }
+
+// handlesNotAsked is why a handle is not looked up without --handles.
+const handlesNotAsked = "pass --handles: the provider then sees this peer's address"
 
 // samePath reports whether two paths name one file: the same cleaned absolute
 // path, or, when both exist, the same file (a link).

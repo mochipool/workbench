@@ -115,11 +115,11 @@ func TestChallengeProveShow(t *testing.T) {
 	var asked []chain.Address
 	reader := handleUtxos{asked: &asked}
 	p.fb.edit = func(e *Env, _ *PartyKit) { e.HandlePolicy, e.Utxos = [28]byte{7}, reader }
-	wantText(t, "none", p.fb.must(p.fb.term(), "party", "show", "alice"), "ADA Handle: none at this address (chain lookup by koios preview, not a proof)")
+	wantText(t, "none", p.fb.must(p.fb.term(), "party", "show", "alice", "--handles"), "ADA Handle: none at this address (chain lookup by koios preview, not a proof)")
 	reader.name = "alice"
-	wantText(t, "value", p.fb.must(p.fb.term(), "party", "show", "alice"), "ADA Handle: $alice (chain lookup by koios preview, not a proof)")
+	wantText(t, "value", p.fb.must(p.fb.term(), "party", "show", "alice", "--handles"), "ADA Handle: $alice (chain lookup by koios preview, not a proof)")
 	reader.name, reader.err = "", errors.New("down \x1b[2J")
-	out := p.fb.must(p.fb.term(), "party", "show", "alice")
+	out := p.fb.must(p.fb.term(), "party", "show", "alice", "--handles")
 	wantText(t, "unknown", out, "ADA Handle: unknown: ")
 	if strings.Contains(out, "\x1b") || strings.Contains(out, "none") {
 		t.Errorf("a failed lookup is shown as %q", out)
@@ -127,8 +127,10 @@ func TestChallengeProveShow(t *testing.T) {
 	if len(asked) != 3 || string(asked[0]) != addr {
 		t.Errorf("asked for %v", asked)
 	}
-	wantText(t, "list", p.fb.must(p.fb.term(), "party", "list"), "not looked up (give --handles, or spo party show NAME)")
-	wantText(t, "no lookup", p.fb.must(p.fb.term(), "party", "show", "alice", "--no-lookup"), "not looked up (--no-lookup)")
+	// Without --handles neither command tells a provider the address.
+	for _, args := range [][]string{{"party", "list"}, {"party", "show", "alice"}} {
+		wantText(t, strings.Join(args, " "), p.fb.must(p.fb.term(), args...), "not looked up (pass --handles: the provider then sees this peer's address)")
+	}
 	if len(asked) != 3 {
 		t.Error("a provider was asked without being told to")
 	}
