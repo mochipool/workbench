@@ -116,12 +116,18 @@ How a command gets what it needs, and how to add one:
 Fast loop, from `spo/` (needs Go 1.27; `-count=1` matters, Go caches the import-rule test):
 
 ```sh
-gofmt -l internal cmd && go vet ./... && go test -count=1 ./...
+gofmt -l internal cmd test && go vet ./... && go test -count=1 -timeout 60m ./...
 go test -count=1 ./internal/archtest/            # the dependency rule and the no-plaintext rule
-go test -count=1 -tags plainlayout ./internal/archtest/ ./cmd/spo/ ./test/plainstore/   # the tagged (non-release) build
+go test -count=1 -timeout 30m -tags plainlayout ./internal/archtest/ ./cmd/spo/ ./test/plainstore/   # the tagged (non-release) build
 go test -count=1 -run TestU ./cmd/...             # the TUI parity and descriptor-flag tests
 go test -count=1 -run TestPTY -v ./cmd/spo          # the TUI on a real pty (skips without one)
 ```
+
+Timeouts and users:
+
+* Give `-timeout`: Go's default of 10 minutes per package is too short for `cmd/spo` and `internal/adapters/sqlitestore`. Their time is almost all Argon2id. On 4 cores shared with other builds (load average about 20), `cmd/spo` took 9 minutes and `sqlitestore` 12; `cmd/spo` took 24 before its workspaces moved to the cheaper parameters below.
+* Test workspaces use the weakest Argon2id parameters the binary accepts (`seal.MinKDF`): a package of tests gets them by importing `spo/test/cheapkdf`, which only `_test.go` files may do (`TestOnlyTestsUseCheapKeyDerivation` in `internal/archtest`).
+* The suite passes as root and as an ordinary user. As root, the tests of file ownership rules give a file to uid 65534 (they skip, saying so, where that uid is not mapped), and the `spo-node-keys` helper tests make the helper take itself for another user, since it refuses to run as root.
 
 Verify:
 
@@ -132,7 +138,7 @@ nix run --accept-flake-config .#spo -- -C ws init --network preview --passphrase
 nix run --accept-flake-config .#spo -- -C ws --passphrase-fd 3 store verify 3<pw
 nix build --accept-flake-config --no-link -L .#checks.x86_64-linux.spo-tests   # go vet + go test in the sandbox
 nix run --accept-flake-config .#spo -- toolchain check                        # real pinned tools pass the gates
-cd spo && go test -count=1 ./...                                              # fast loop; needs Go 1.27. -count=1 matters: Go caches the import-rule test
+cd spo && go test -count=1 -timeout 60m ./...                                 # fast loop; needs Go 1.27. -count=1 matters: Go caches the import-rule test
 nix build --accept-flake-config --no-link -L .#checks.x86_64-linux.spo-parity # upstream 04c against the Go use case
 python3 spec/tools/specctl.py coverage --tests spo --config spo/spec-coverage.toml
 ```
