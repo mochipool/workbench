@@ -543,9 +543,14 @@ func TestGovernanceLightModeAgainstALoopbackKoios(t *testing.T) {
 	if c, _ := id.CIP129(); c != infoActionCIP129 {
 		t.Fatalf("the recorded info action is %s, not %s", c, infoActionCIP129)
 	}
-	if out, err := run("vote", "create", govDRep, id.Hex(), "yes", "--anchor-url", srv.URL+"/unsigned.json"); err == nil || !strings.Contains(err.Error(), "names no author") || !strings.Contains(err.Error(), "--anchor-unverified") {
-		t.Errorf("an unsigned document for the vote: %v\n%s", err, out)
+	// An action whose document names no author is not voted on by its id alone.
+	signedURL, signedHash := k.docURL, k.docHash
+	uh := blake2b.Sum256(unsigned)
+	k.docURL, k.docHash = srv.URL+"/unsigned.json", hex.EncodeToString(uh[:])
+	if out, err := run("vote", "create", govDRep, id.Hex(), "yes"); err == nil || !strings.Contains(err.Error(), "names no author") || !strings.Contains(err.Error(), "--anchor-unverified") {
+		t.Errorf("an unsigned document of the action: %v\n%s", err, out)
 	}
+	k.docURL, k.docHash = signedURL, signedHash
 	// The document of the action verifies, so nothing is acknowledged.
 	out = must("vote", "create", govDRep, id.Hex(), "yes")
 	mustHave(t, out, "anchor doc    VERIFIED: 1 author signature", "a signature proves the key only", "DRep vote yes on "+id.Hex())
