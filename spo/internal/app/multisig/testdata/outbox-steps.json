@@ -2345,7 +2345,7 @@
   "signer": "c8e5f8c07d0d9b97"
  },
  "deliver 01": {
-  "record": "a1496edb803e3082",
+  "record": "601c1a224501c35a",
   "changed": [
    {
     "id": "01010100000000000000000000000000",
@@ -2360,7 +2360,8 @@
     "sent": true,
     "delivered": true,
     "queuedAt": 1799999940,
-    "ackedAt": 1800000000
+    "ackedAt": 1800000000,
+    "leaving": 1
    },
    {
     "id": "0e0e0e00000000000000000000000000",
@@ -2403,7 +2404,7 @@
   "signer": "c8e5f8c07d0d9b97"
  },
  "deliver 02": {
-  "record": "1328eb0b5df234fa",
+  "record": "9ec1352aea41d896",
   "changed": [
    {
     "id": "02020200000000000000000000000000",
@@ -2419,7 +2420,8 @@
     "delivered": true,
     "queuedAt": 1799999880,
     "sentAt": 1799999500,
-    "ackedAt": 1800000000
+    "ackedAt": 1800000000,
+    "leaving": 1
    },
    {
     "id": "0e0e0e00000000000000000000000000",
@@ -2462,7 +2464,7 @@
   "signer": "c8e5f8c07d0d9b97"
  },
  "deliver 03": {
-  "record": "aa8e084816de82c1",
+  "record": "b6889ae9536a65a7",
   "changed": [
    {
     "id": "03030300000000000000000000000000",
@@ -2476,7 +2478,8 @@
     "sent": true,
     "delivered": true,
     "queuedAt": 1799999820,
-    "ackedAt": 1800000000
+    "ackedAt": 1800000000,
+    "leaving": 1
    },
    {
     "id": "0e0e0e00000000000000000000000000",
@@ -2562,7 +2565,7 @@
   "signer": "c8e5f8c07d0d9b97"
  },
  "deliver 05": {
-  "record": "d3f3cb26a60cbfed",
+  "record": "d7c92bb62a39f508",
   "changed": [
    {
     "id": "05050500000000000000000000000000",
@@ -2579,6 +2582,7 @@
     "ackedAt": 1800000000,
     "lastTry": 1799999800,
     "tries": 3,
+    "leaving": 1,
     "uncheckedAt": 1799999700
    },
    {
@@ -2622,7 +2626,7 @@
   "signer": "c8e5f8c07d0d9b97"
  },
  "deliver 06": {
-  "record": "63e909860f25a44f",
+  "record": "87a0bca593a77dbd",
   "changed": [
    {
     "id": "06060600000000000000000000000000",
@@ -2636,6 +2640,7 @@
     "delivered": true,
     "queuedAt": 1799999640,
     "ackedAt": 1800000000,
+    "leaving": 1,
     "holders": [
      {
       "holder": "6a540b9684a344338eb4bd78a37a33cbe2a2ddfe",
@@ -2775,7 +2780,7 @@
   "signer": "c8e5f8c07d0d9b97"
  },
  "deliver 09": {
-  "record": "79de592bc2ce9b4a",
+  "record": "dd0e4c6d4251a557",
   "changed": [
    {
     "id": "09090900000000000000000000000000",
@@ -2789,7 +2794,8 @@
     "sent": true,
     "delivered": true,
     "queuedAt": 1799999460,
-    "ackedAt": 1800000000
+    "ackedAt": 1800000000,
+    "leaving": 1
    },
    {
     "id": "0e0e0e00000000000000000000000000",
@@ -2832,7 +2838,7 @@
   "signer": "c8e5f8c07d0d9b97"
  },
  "deliver 0a": {
-  "record": "67d781d9f8e36f20",
+  "record": "edf65ece99dc121a",
   "changed": [
    {
     "id": "0a0a0a00000000000000000000000000",
@@ -2847,6 +2853,7 @@
     "delivered": true,
     "queuedAt": 1799999400,
     "ackedAt": 1800000000,
+    "leaving": 1,
     "notice": true
    },
    {
@@ -2890,7 +2897,7 @@
   "signer": "c8e5f8c07d0d9b97"
  },
  "deliver 0b": {
-  "record": "f5dbb1cd74e891b6",
+  "record": "3b488aa0b729b847",
   "changed": [
    {
     "id": "0b0b0b00000000000000000000000000",
@@ -2906,7 +2913,8 @@
     "queuedAt": 1799999340,
     "ackedAt": 1800000000,
     "lastTry": 1799999980,
-    "tries": 1
+    "tries": 1,
+    "leaving": 1
    },
    {
     "id": "0e0e0e00000000000000000000000000",
@@ -3395,7 +3403,7 @@
   "signer": "c8e5f8c07d0d9b97"
  },
  "deliver 16": {
-  "record": "879163b4f07a528a",
+  "record": "da4d97334c462535",
   "changed": [
    {
     "id": "0e0e0e00000000000000000000000000",
@@ -3418,7 +3426,8 @@
     "sent": true,
     "delivered": true,
     "queuedAt": 1799998680,
-    "ackedAt": 1800000000
+    "ackedAt": 1800000000,
+    "leaving": 1
    },
    {
     "id": "19191900000000000000000000000000",
@@ -3666,7 +3675,7 @@
  },
  "deliver, no word 01": {
   "error": "lost",
-  "record": "24ed548b9ef4afd1",
+  "record": "8c0ccf0739eb0ca1",
   "changed": [
    {
     "id": "01010100000000000000000000000000",
@@ -3680,7 +3689,8 @@
     "envelope": "ZQE=",
     "queuedAt": 1799999940,
     "lastTry": 1800000000,
-    "tries": 1
+    "tries": 1,
+    "leaving": 1
    },
    {
     "id": "0e0e0e00000000000000000000000000",
@@ -3723,7 +3733,7 @@
  },
  "deliver, no word 02": {
   "error": "lost",
-  "record": "dcfeae19217915f5",
+  "record": "65335681c754ede5",
   "changed": [
    {
     "id": "02020200000000000000000000000000",
@@ -3739,7 +3749,8 @@
     "queuedAt": 1799999880,
     "sentAt": 1799999500,
     "lastTry": 1800000000,
-    "tries": 1
+    "tries": 1,
+    "leaving": 1
    },
    {
     "id": "0e0e0e00000000000000000000000000",
@@ -3782,7 +3793,7 @@
  },
  "deliver, no word 03": {
   "error": "lost",
-  "record": "16da951f8dc413ca",
+  "record": "a3c3f3c25a02b94c",
   "changed": [
    {
     "id": "03030300000000000000000000000000",
@@ -3800,7 +3811,8 @@
     },
     "queuedAt": 1799999820,
     "lastTry": 1800000000,
-    "tries": 1
+    "tries": 1,
+    "leaving": 1
    },
    {
     "id": "0e0e0e00000000000000000000000000",
@@ -3886,7 +3898,7 @@
  },
  "deliver, no word 05": {
   "error": "lost",
-  "record": "3140d644a4d2d136",
+  "record": "0fa7741cfe0c835e",
   "changed": [
    {
     "id": "05050500000000000000000000000000",
@@ -3900,6 +3912,7 @@
     "queuedAt": 1799999700,
     "lastTry": 1800000000,
     "tries": 4,
+    "leaving": 1,
     "uncheckedAt": 1799999700
    },
    {
@@ -3943,7 +3956,7 @@
  },
  "deliver, no word 06": {
   "error": "lost",
-  "record": "fc8a8bf539bd62a7",
+  "record": "25325dc1d63318cb",
   "changed": [
    {
     "id": "06060600000000000000000000000000",
@@ -3957,6 +3970,7 @@
     "queuedAt": 1799999640,
     "lastTry": 1800000000,
     "tries": 1,
+    "leaving": 1,
     "holders": [
      {
       "holder": "6a540b9684a344338eb4bd78a37a33cbe2a2ddfe",
@@ -4096,7 +4110,7 @@
  },
  "deliver, no word 09": {
   "error": "lost",
-  "record": "793fe207d36eb85b",
+  "record": "be52d53660daa299",
   "changed": [
    {
     "id": "09090900000000000000000000000000",
@@ -4109,7 +4123,8 @@
     "envelope": "ZQk=",
     "queuedAt": 1799999460,
     "lastTry": 1800000000,
-    "tries": 1
+    "tries": 1,
+    "leaving": 1
    },
    {
     "id": "0e0e0e00000000000000000000000000",
@@ -4152,7 +4167,7 @@
  },
  "deliver, no word 0a": {
   "error": "lost",
-  "record": "c08edc40da301858",
+  "record": "f64c0a6ca69d96c5",
   "changed": [
    {
     "id": "0a0a0a00000000000000000000000000",
@@ -4166,6 +4181,7 @@
     "queuedAt": 1799999400,
     "lastTry": 1800000000,
     "tries": 1,
+    "leaving": 1,
     "notice": true
    },
    {
@@ -4209,7 +4225,7 @@
  },
  "deliver, no word 0b": {
   "error": "lost",
-  "record": "b290cc1467240843",
+  "record": "36c3bae3d68be048",
   "changed": [
    {
     "id": "0b0b0b00000000000000000000000000",
@@ -4222,7 +4238,8 @@
     "envelope": "ZQs=",
     "queuedAt": 1799999340,
     "lastTry": 1800000000,
-    "tries": 2
+    "tries": 2,
+    "leaving": 1
    },
    {
     "id": "0e0e0e00000000000000000000000000",
@@ -4742,7 +4759,7 @@
  },
  "deliver, no word 16": {
   "error": "lost",
-  "record": "8cd91de133dd2ab4",
+  "record": "b1027cd8c2afc916",
   "changed": [
    {
     "id": "0e0e0e00000000000000000000000000",
@@ -4764,7 +4781,8 @@
     "envelope": "ZRY=",
     "queuedAt": 1799998680,
     "lastTry": 1800000000,
-    "tries": 1
+    "tries": 1,
+    "leaving": 1
    },
    {
     "id": "19191900000000000000000000000000",
@@ -5437,7 +5455,7 @@
  },
  "flush file": {
   "result": 13,
-  "record": "500558bd281dbcae",
+  "record": "91f2c578e8aa2ee8",
   "changed": [
    {
     "id": "01010100000000000000000000000000",
@@ -5452,7 +5470,8 @@
     "sent": true,
     "delivered": true,
     "queuedAt": 1799999940,
-    "writtenAt": 1800000000
+    "writtenAt": 1800000000,
+    "leaving": 1
    },
    {
     "id": "03030300000000000000000000000000",
@@ -5466,7 +5485,8 @@
     "sent": true,
     "delivered": true,
     "queuedAt": 1799999820,
-    "writtenAt": 1800000000
+    "writtenAt": 1800000000,
+    "leaving": 1
    },
    {
     "id": "04040400000000000000000000000000",
@@ -5480,7 +5500,8 @@
     "delivered": true,
     "coldKey": true,
     "queuedAt": 1799999760,
-    "writtenAt": 1800000000
+    "writtenAt": 1800000000,
+    "leaving": 1
    },
    {
     "id": "05050500000000000000000000000000",
@@ -5497,6 +5518,7 @@
     "writtenAt": 1800000000,
     "lastTry": 1799999800,
     "tries": 3,
+    "leaving": 1,
     "uncheckedAt": 1799999700
    },
    {
@@ -5512,6 +5534,7 @@
     "delivered": true,
     "queuedAt": 1799999640,
     "writtenAt": 1800000000,
+    "leaving": 1,
     "holders": [
      {
       "holder": "6a540b9684a344338eb4bd78a37a33cbe2a2ddfe",
@@ -5536,7 +5559,8 @@
     "sent": true,
     "delivered": true,
     "queuedAt": 1799999460,
-    "writtenAt": 1800000000
+    "writtenAt": 1800000000,
+    "leaving": 1
    },
    {
     "id": "0a0a0a00000000000000000000000000",
@@ -5551,6 +5575,7 @@
     "delivered": true,
     "queuedAt": 1799999400,
     "writtenAt": 1800000000,
+    "leaving": 1,
     "notice": true
    },
    {
@@ -5567,7 +5592,8 @@
     "queuedAt": 1799999340,
     "writtenAt": 1800000000,
     "lastTry": 1799999980,
-    "tries": 1
+    "tries": 1,
+    "leaving": 1
    },
    {
     "id": "0e0e0e00000000000000000000000000",
@@ -5641,7 +5667,8 @@
     "sent": true,
     "delivered": true,
     "queuedAt": 1799998680,
-    "writtenAt": 1800000000
+    "writtenAt": 1800000000,
+    "leaving": 1
    },
    {
     "id": "19191900000000000000000000000000",
@@ -5673,7 +5700,7 @@
  },
  "flush network": {
   "result": 11,
-  "record": "1d7886a868274d61",
+  "record": "65d5e330421ca4f3",
   "changed": [
    {
     "id": "01010100000000000000000000000000",
@@ -5687,7 +5714,8 @@
     "envelope": "ZQE=",
     "sent": true,
     "queuedAt": 1799999940,
-    "sentAt": 1800000000
+    "sentAt": 1800000000,
+    "leaving": 1
    },
    {
     "id": "05050500000000000000000000000000",
@@ -5703,6 +5731,7 @@
     "sentAt": 1800000000,
     "lastTry": 1799999800,
     "tries": 3,
+    "leaving": 1,
     "uncheckedAt": 1799999700
    },
    {
@@ -5718,6 +5747,7 @@
     "delivered": true,
     "queuedAt": 1799999640,
     "sentAt": 1800000000,
+    "leaving": 1,
     "holders": [
      {
       "holder": "6a540b9684a344338eb4bd78a37a33cbe2a2ddfe",
@@ -5742,7 +5772,8 @@
     "sent": true,
     "delivered": true,
     "queuedAt": 1799999460,
-    "sentAt": 1800000000
+    "sentAt": 1800000000,
+    "leaving": 1
    },
    {
     "id": "0a0a0a00000000000000000000000000",
@@ -5757,6 +5788,7 @@
     "delivered": true,
     "queuedAt": 1799999400,
     "sentAt": 1800000000,
+    "leaving": 1,
     "notice": true
    },
    {
@@ -5773,7 +5805,8 @@
     "queuedAt": 1799999340,
     "sentAt": 1800000000,
     "lastTry": 1799999980,
-    "tries": 1
+    "tries": 1,
+    "leaving": 1
    },
    {
     "id": "0e0e0e00000000000000000000000000",
@@ -5847,7 +5880,8 @@
     "sent": true,
     "delivered": true,
     "queuedAt": 1799998680,
-    "sentAt": 1800000000
+    "sentAt": 1800000000,
+    "leaving": 1
    },
    {
     "id": "19191900000000000000000000000000",
@@ -5879,7 +5913,7 @@
  },
  "flush network after the wait": {
   "result": 12,
-  "record": "748b260b9737c6a8",
+  "record": "400f249b16fef290",
   "changed": [
    {
     "id": "01010100000000000000000000000000",
@@ -5893,7 +5927,8 @@
     "envelope": "ZQE=",
     "sent": true,
     "queuedAt": 1799999940,
-    "sentAt": 1800007200
+    "sentAt": 1800007200,
+    "leaving": 1
    },
    {
     "id": "03030300000000000000000000000000",
@@ -5906,7 +5941,8 @@
     "envelope": "ZQM=",
     "sent": true,
     "queuedAt": 1799999820,
-    "sentAt": 1800007200
+    "sentAt": 1800007200,
+    "leaving": 1
    },
    {
     "id": "05050500000000000000000000000000",
@@ -5922,6 +5958,7 @@
     "sentAt": 1800007200,
     "lastTry": 1799999800,
     "tries": 3,
+    "leaving": 1,
     "uncheckedAt": 1799999700
    },
    {
@@ -5937,6 +5974,7 @@
     "delivered": true,
     "queuedAt": 1799999640,
     "sentAt": 1800007200,
+    "leaving": 1,
     "holders": [
      {
       "holder": "6a540b9684a344338eb4bd78a37a33cbe2a2ddfe",
@@ -5961,7 +5999,8 @@
     "sent": true,
     "delivered": true,
     "queuedAt": 1799999460,
-    "sentAt": 1800007200
+    "sentAt": 1800007200,
+    "leaving": 1
    },
    {
     "id": "0a0a0a00000000000000000000000000",
@@ -5976,6 +6015,7 @@
     "delivered": true,
     "queuedAt": 1799999400,
     "sentAt": 1800007200,
+    "leaving": 1,
     "notice": true
    },
    {
@@ -5992,7 +6032,8 @@
     "queuedAt": 1799999340,
     "sentAt": 1800007200,
     "lastTry": 1799999980,
-    "tries": 1
+    "tries": 1,
+    "leaving": 1
    },
    {
     "id": "0e0e0e00000000000000000000000000",
@@ -6066,7 +6107,8 @@
     "sent": true,
     "delivered": true,
     "queuedAt": 1799998680,
-    "sentAt": 1800007200
+    "sentAt": 1800007200,
+    "leaving": 1
    },
    {
     "id": "19191900000000000000000000000000",
@@ -6099,7 +6141,7 @@
  "flush network, mixed": {
   "result": 2,
   "error": "broken",
-  "record": "5a20e66bf963dff5",
+  "record": "d66b870d3ed41eb2",
   "changed": [
    {
     "id": "01010100000000000000000000000000",
@@ -6138,6 +6180,29 @@
     "uncheckedAt": 1799999700
    },
    {
+    "id": "06060600000000000000000000000000",
+    "to": "dfa4b1093c358ab915a7addae5558d4c418a871a",
+    "type": "Note",
+    "from": "36cf5d9c7e7e71253a3a32e632e805039347875d",
+    "expires": 1800259200,
+    "envelope": "ZQY=",
+    "text": "hello",
+    "padded": "cGFkZGVk",
+    "queuedAt": 1799999640,
+    "leaving": 1,
+    "holders": [
+     {
+      "holder": "6a540b9684a344338eb4bd78a37a33cbe2a2ddfe",
+      "askedAt": 1799999100,
+      "heldAt": 1799999200
+     },
+     {
+      "holder": "d128ab70ba8fc482503d67ef8b0383af52e15fb5",
+      "askedAt": 1799999300
+     }
+    ]
+   },
+   {
     "id": "09090900000000000000000000000000",
     "to": "dfa4b1093c358ab915a7addae5558d4c418a871a",
     "type": "SigningResponse",
@@ -6154,6 +6219,19 @@
     "queuedAt": 1799999460
    },
    {
+    "id": "0a0a0a00000000000000000000000000",
+    "to": "dfa4b1093c358ab915a7addae5558d4c418a871a",
+    "type": "SigningRefusal",
+    "from": "36cf5d9c7e7e71253a3a32e632e805039347875d",
+    "collection": "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+    "slot": 2,
+    "expires": 1800259200,
+    "envelope": "ZQo=",
+    "queuedAt": 1799999400,
+    "leaving": 1,
+    "notice": true
+   },
+   {
     "id": "0b0b0b00000000000000000000000000",
     "to": "dfa4b1093c358ab915a7addae5558d4c418a871a",
     "type": "SigningRefusal",
@@ -6167,7 +6245,8 @@
     "queuedAt": 1799999340,
     "sentAt": 1800000000,
     "lastTry": 1799999980,
-    "tries": 1
+    "tries": 1,
+    "leaving": 1
    },
    {
     "id": "0e0e0e00000000000000000000000000",
@@ -6223,6 +6302,16 @@
     "queuedAt": 1799998740
    },
    {
+    "id": "16161600000000000000000000000000",
+    "to": "dfa4b1093c358ab915a7addae5558d4c418a871a",
+    "type": "ProofRenewal",
+    "from": "36cf5d9c7e7e71253a3a32e632e805039347875d",
+    "expires": 1800259200,
+    "envelope": "ZRY=",
+    "queuedAt": 1799998680,
+    "leaving": 1
+   },
+   {
     "id": "19191900000000000000000000000000",
     "to": "d128ab70ba8fc482503d67ef8b0383af52e15fb5",
     "type": "Invite",
@@ -6266,7 +6355,7 @@
  ],
  "give to a holder 01": {
   "result": "HoldCarry to machine 4 1800000000..1800003600 9f101902af5509da778bbde24bd580d92349da63d49c091f3fa558ba0adc1090",
-  "record": "8b6f85c53dd19830",
+  "record": "be97ff121a55dc99",
   "changed": [
    {
     "id": "01010100000000000000000000000000",
@@ -6280,6 +6369,7 @@
     "envelope": "ZQE=",
     "padded": "SG9sZFBhZGRlZCB0byBtYWNoaW5lIDIgMTgwMDAwMDAwMC4uMTgwMDI1OTIwMCAzMDNkZjhhNjhhMDg5YTUzMmY4OGY1ZWNiNDBmMzVkMTFiMmFjZmJmM2VkYTA3ZjY5YjA3YjQxYmYyNDlkZjVl",
     "queuedAt": 1799999940,
+    "leaving": 1,
     "holders": [
      {
       "holder": "d128ab70ba8fc482503d67ef8b0383af52e15fb5",
@@ -6328,7 +6418,7 @@
  },
  "give to a holder 02": {
   "result": "HoldCarry to machine 4 1800000000..1800003600 9fbf1a1ef851f760fd5b1039a2a5a8e768d896a9439ee932b2d191ab3c87501a",
-  "record": "7e250935a94d703d",
+  "record": "b2ea86c1decf2ebc",
   "changed": [
    {
     "id": "02020200000000000000000000000000",
@@ -6344,6 +6434,7 @@
     "sent": true,
     "queuedAt": 1799999880,
     "sentAt": 1799999500,
+    "leaving": 1,
     "holders": [
      {
       "holder": "d128ab70ba8fc482503d67ef8b0383af52e15fb5",
@@ -6392,7 +6483,7 @@
  },
  "give to a holder 03": {
   "result": "HoldCarry to machine 4 1800000000..1800003600 1c1f20ee1890acc8877d10cd349a8615293907c79653d6760f15d553c2ba7a56",
-  "record": "fc52df1198a51e15",
+  "record": "6c06136354eb721e",
   "changed": [
    {
     "id": "03030300000000000000000000000000",
@@ -6410,6 +6501,7 @@
      "reason": "too large"
     },
     "queuedAt": 1799999820,
+    "leaving": 1,
     "holders": [
      {
       "holder": "d128ab70ba8fc482503d67ef8b0383af52e15fb5",
@@ -6502,7 +6594,7 @@
  },
  "give to a holder 05": {
   "result": "HoldCarry to machine 4 1800000000..1800003600 ab5941784d6c8209c5c1e51699737bf2ad0a12ba8fce06c42352ba551cae6b03",
-  "record": "04069dac8a24dfb7",
+  "record": "10e0c238206d8eaa",
   "changed": [
    {
     "id": "05050500000000000000000000000000",
@@ -6517,6 +6609,7 @@
     "queuedAt": 1799999700,
     "lastTry": 1799999800,
     "tries": 3,
+    "leaving": 1,
     "uncheckedAt": 1799999700,
     "holders": [
      {
@@ -6566,7 +6659,7 @@
  },
  "give to a holder 06": {
   "result": "HoldCarry to machine 4 1800000000..1800003600 9c7baaaaacb20273c48683e2e8ab548dcc70c1195ce0f27e0b0d16d63aa54dc6",
-  "record": "4e7eb354e0be8333",
+  "record": "d1478216076c8a33",
   "changed": [
    {
     "id": "06060600000000000000000000000000",
@@ -6578,6 +6671,7 @@
     "text": "hello",
     "padded": "cGFkZGVk",
     "queuedAt": 1799999640,
+    "leaving": 1,
     "holders": [
      {
       "holder": "6a540b9684a344338eb4bd78a37a33cbe2a2ddfe",
@@ -6719,7 +6813,7 @@
  },
  "give to a holder 09": {
   "result": "HoldCarry to machine 4 1800000000..1800003600 36a39df73d6344c18cbc09c9c78ddaf0c54750cd6065b3e40e030d4a810c39aa",
-  "record": "2c8ee1401c0728be",
+  "record": "9cbbd3d2cf9e2680",
   "changed": [
    {
     "id": "09090900000000000000000000000000",
@@ -6732,6 +6826,7 @@
     "envelope": "ZQk=",
     "padded": "SG9sZFBhZGRlZCB0byBtYWNoaW5lIDIgMTgwMDAwMDAwMC4uMTgwMDI1OTIwMCBkMDEwNWQ4NmRhYmY5ZmRhYzM1ZGRmMTI3YjE3OTVmM2Q1ZjU0YWRkODg3MDFiNDEzOThjNTJkNjI2N2ViOGJj",
     "queuedAt": 1799999460,
+    "leaving": 1,
     "holders": [
      {
       "holder": "d128ab70ba8fc482503d67ef8b0383af52e15fb5",
@@ -6780,7 +6875,7 @@
  },
  "give to a holder 0a": {
   "result": "HoldCarry to machine 4 1800000000..1800003600 8664dca64f57676e9bc076f3636003850894eeb0e801a6f6f55a6caa4b9b603b",
-  "record": "500e8c29490f494d",
+  "record": "841ced323a110945",
   "changed": [
    {
     "id": "0a0a0a00000000000000000000000000",
@@ -6793,6 +6888,7 @@
     "envelope": "ZQo=",
     "padded": "SG9sZFBhZGRlZCB0byBtYWNoaW5lIDIgMTgwMDAwMDAwMC4uMTgwMDI1OTIwMCBlOTI0YzliMzJhZmZmMTVkMjlhOWExN2Q0Mjc2ZTU1NWE1YzJiNTU3Y2I4MmZjYjc4YzZmNWZhNWVjMGQxYzg2",
     "queuedAt": 1799999400,
+    "leaving": 1,
     "notice": true,
     "holders": [
      {
@@ -6842,7 +6938,7 @@
  },
  "give to a holder 0b": {
   "result": "HoldCarry to machine 4 1800000000..1800003600 da7ea881ab5118f6d0be52822ce781b8481c99ae4239269b5ce05143c12c0e1e",
-  "record": "33d87186a8401bb7",
+  "record": "2518a4569640860c",
   "changed": [
    {
     "id": "0b0b0b00000000000000000000000000",
@@ -6857,6 +6953,7 @@
     "queuedAt": 1799999340,
     "lastTry": 1799999980,
     "tries": 1,
+    "leaving": 1,
     "holders": [
      {
       "holder": "d128ab70ba8fc482503d67ef8b0383af52e15fb5",
@@ -7213,7 +7310,7 @@
  },
  "give to a holder 13": {
   "result": "HoldCarry to machine 4 1800000000..1800003600 8f84871e2b51790ec0750f13306086753a9cc422f8ce9fb0dc05ba0e49fa818f",
-  "record": "80598af3ef603cb5",
+  "record": "66db5176ce9d7116",
   "changed": [
    {
     "id": "0e0e0e00000000000000000000000000",
@@ -7235,6 +7332,7 @@
     "envelope": "ZRM=",
     "padded": "SG9sZFBhZGRlZCB0byBtYWNoaW5lIDIgMTgwMDAwMDAwMC4uMTgwMDI1OTIwMCA3NTc0MWJjZjNlMGY1NDYwODRjM2Q1YTgwYjM0MzNlOGI4ZWRjMGNmZDc2NzcyYTYzNjg4MmVkNzc3NWRmMjli",
     "queuedAt": 1799998860,
+    "leaving": 1,
     "holders": [
      {
       "holder": "d128ab70ba8fc482503d67ef8b0383af52e15fb5",
@@ -7317,7 +7415,7 @@
  },
  "give to a holder 15": {
   "result": "HoldCarry to machine 4 1800000000..1800003600 6644c2e26d08d6cbe18ad7743927cc17c9326cc4ed72e4b8c0b4c87bbb323f56",
-  "record": "c2461f28c28175ec",
+  "record": "9d7e53607edff8df",
   "changed": [
    {
     "id": "0e0e0e00000000000000000000000000",
@@ -7340,6 +7438,7 @@
     "envelope": "ZRU=",
     "padded": "SG9sZFBhZGRlZCB0byBtYWNoaW5lIDIgMTgwMDAwMDAwMC4uMTgwMDI1OTIwMCAzOWYwNzUzOTk1OWQ3ZGU2YzQzOGE5NDM0OTY3NGM5NjM3M2ExOTc2NGU3NDZkNDc1ZjRhZjlkNjdjNjQ0YTRj",
     "queuedAt": 1799998740,
+    "leaving": 1,
     "holders": [
      {
       "holder": "d128ab70ba8fc482503d67ef8b0383af52e15fb5",
@@ -7377,7 +7476,7 @@
  },
  "give to a holder 16": {
   "result": "HoldCarry to machine 4 1800000000..1800003600 b8dd9e0084342f4f27eb93f10473bb6b396bf8ca0299ca49e3aedf58dedb1be2",
-  "record": "452de8706eb9d1b1",
+  "record": "934307d1bd717ddb",
   "changed": [
    {
     "id": "0e0e0e00000000000000000000000000",
@@ -7399,6 +7498,7 @@
     "envelope": "ZRY=",
     "padded": "SG9sZFBhZGRlZCB0byBtYWNoaW5lIDIgMTgwMDAwMDAwMC4uMTgwMDI1OTIwMCAxMjY1MzhhMmY0OWMwOWJmZGVjMTc5ZTUyOTNlZDIwOGJhNTI5YWExMGI0OWY0NzE3NmQzNWUyOWRjM2E0ZGZm",
     "queuedAt": 1799998680,
+    "leaving": 1,
     "holders": [
      {
       "holder": "d128ab70ba8fc482503d67ef8b0383af52e15fb5",

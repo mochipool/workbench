@@ -346,7 +346,7 @@ its way to sign for another computer: it never signs over a session.`,
 					// The scripts beside the body are compared with the wallets of this
 					// workspace: the signature does not cover them (SPO-Xparty-SEC-303).
 					res, err := poolops.SignWitnessFile{Store: s.Store, Tip: env.Tip, Clock: env.Clock, Viewer: env.TxViewer, TxIDs: env.TxIDs, Signers: env.Signers,
-						Approver: terminalApprover{a: a, owned: owned, shared: loadOwnScripts(ctx, s.Store)}, NetworkMagic: magic}.Run(ctx, poolops.SignRequest{File: file, Key: key})
+						Approver: terminalApprover{a: a, owned: owned, shared: loadOwnScripts(ctx, s.Store), inputs: env.OwnUtxos}, NetworkMagic: magic}.Run(ctx, poolops.SignRequest{File: file, Key: key})
 					mismatch = res.NameMismatch
 					return res.File, err
 				}}.Run(ctx, which)

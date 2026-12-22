@@ -248,7 +248,7 @@ func (r fileReview) whatScriptsDo(add func(short, format string, a ...any)) {
 		staked, _ := sharedwallet.StakedAddressOf(s, r.network())
 		switch {
 		case name != "":
-			add("spends a shared wallet", "it spends or acts for your SHARED WALLET %s (%s; %s)", name, ruleText(s), who)
+			add("spends a shared wallet", "it carries the script of your SHARED WALLET %s, to spend from it or to act for it (%s; %s)", name, ruleText(s), who)
 		case r.shared.read:
 			add("a script that is NOT of your wallets", "it carries the script of %s or %s (%s; %s), which is NOT a shared wallet of this workspace. Whoever made the file chose the script", at, staked, ruleText(s), who)
 		default:

@@ -592,7 +592,7 @@ spo tx witness clear NAME [--yes]
 | Command | What it does |
 | --- | --- |
 | `list`, `status` | What waits, what it does, which signatures are in, and the next step. |
-| `export`, `sign`, `import` | One signature by file. `export` writes the file, `sign` runs on the computer with the key and begins with `BEFORE YOU SIGN`, `import` takes the signed file. A signature that does not fit the transaction is refused. |
+| `export`, `sign`, `import` | One signature by file. `export` writes the file, `sign` runs on the computer with the key and begins with `BEFORE YOU SIGN`; with a chain provider it says whose money is spent, and offline that this was not resolved; `import` takes the signed file. A signature that does not fit the transaction is refused. |
 | `show` | What the transaction in a witness file does, without signing. |
 | `assign` | Asks an enrolled party for the signature of a **stake key**; then `spo party request queue NAME`. `external` goes back to a file. |
 | `tell` | Sends peers a message that says what the transaction does, worked out from it. It asks for no signature. |
@@ -650,7 +650,7 @@ Anybody pays to it as to any address. `send` pays lovelace or tokens out: name e
 
 **Decide about `--stake` when you make the wallet.** With it the address has a stake part that the same members decide over with the same keys; without it what the wallet holds is delegated to nobody, and the address cannot be changed later. Every member must make the same choice. `delegate` registers the stake address when needed, and delegates to a pool, a DRep or both in one transaction. `claim-rewards` and `deregister` pay to the wallet itself and nowhere else; rewards need a vote delegation first.
 
-SPO-Xparty-PRE-302, OUT-302, SEC-302, SEC-303, PRE-603, OUT-601, OUT-602.
+SPO-Xparty-PRE-302, OUT-302, SEC-302, SEC-303, SEC-862, PRE-603, OUT-601, OUT-602.
 
 ### Extra parameters
 
