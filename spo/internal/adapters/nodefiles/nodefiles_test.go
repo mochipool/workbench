@@ -1,3 +1,8 @@
+//go:build linux
+
+// The helper writes keys on Linux only (fs_other.go refuses elsewhere), so
+// these tests of what it writes are for Linux; nodefiles_other_test.go has the
+// refusal.
 package nodefiles_test
 
 import (

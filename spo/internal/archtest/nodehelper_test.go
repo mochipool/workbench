@@ -33,11 +33,22 @@ const (
 // closureOf lists the import paths a build of the packages contains, with the tags given.
 func closureOf(t *testing.T, tags string, pkgs ...string) map[string]bool {
 	t.Helper()
+	return closureOn(t, "", tags, pkgs...)
+}
+
+// closureOn is closureOf for a build for the operating system goos (this one's
+// when it is empty).
+func closureOn(t *testing.T, goos, tags string, pkgs ...string) map[string]bool {
+	t.Helper()
 	args := []string{"list", "-deps", "-test=false", "-json=ImportPath"}
 	if tags != "" {
 		args = append(args, "-tags", tags)
 	}
-	out, err := exec.Command("go", append(args, pkgs...)...).Output()
+	cmd := exec.Command("go", append(args, pkgs...)...)
+	if goos != "" {
+		cmd.Env = append(os.Environ(), "GOOS="+goos)
+	}
+	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("go list failed, so the rule cannot be checked (this is a failure, not a skip): %v", err)
 	}
@@ -336,10 +347,15 @@ func TestStartUpHelperCannotOpenAWorkspace(t *testing.T) {
 			t.Errorf("the bite check: %s passes", p)
 		}
 	}
-	got := closureOf(t, "", helperPkg)
-	for p := range got {
-		if violation(p) {
-			t.Errorf("the start-up helper contains %s: it must not be able to open a workspace", p)
+	// The helper writes keys on Linux only (elsewhere it refuses), so the build
+	// for Linux is the one that is listed, on every machine the test runs on;
+	// this machine's own build is held to the same rule.
+	got := closureOn(t, "linux", "", helperPkg)
+	for _, set := range []map[string]bool{got, closureOf(t, "", helperPkg)} {
+		for p := range set {
+			if violation(p) {
+				t.Errorf("the start-up helper contains %s: it must not be able to open a workspace", p)
+			}
 		}
 	}
 	for p := range allowed {
