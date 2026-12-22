@@ -274,6 +274,13 @@ func TestPoolTransactionsMatchCardanoCLI(t *testing.T) {
 		relays: []pool.DescriptorRelay{{Type: "ip", Entry: "203.0.113.7", Port: "3001"}, {Type: "dns", Entry: "r.example.org", Port: "3001"}}, meta: true}
 	spec, args := k.specOf(t, reg)
 	e.cli(t, lits(append(args, k.p("reg.cert"))...)...)
+	cliCert, err := os.ReadFile(k.p("reg.cert"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(k.p("reg.cert"), networkOrderIPv4(cliCert), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	regCert, err := led.BuildPoolRegistration(spec)
 	if err != nil {
 		t.Fatal(err)
