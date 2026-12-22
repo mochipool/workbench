@@ -76,6 +76,10 @@ type Signer struct {
 	// wiring derives it from the store; it is never taken from the
 	// coordinator. The zero value owns nothing.
 	Owned party.OwnedKeys
+	// Shared are the shared wallets in this signer's own store. A payment key signs
+	// over a session only for one of them that it is a member of
+	// (SPO-Xparty-SEC-604). They are never taken from a request.
+	Shared []party.SharedWallet
 	// Resolver is the signer's OWN chain provider or offline snapshot, never
 	// the coordinator's: it resolves every input of a body by reference. Only
 	// OwnProvider and OwnSnapshot make one, so a bundle that a coordinator
@@ -562,11 +566,11 @@ func responseType(q storedRequest) string {
 // sum that overflows (party.ErrAmount): that body is refused. When the inputs
 // cannot be resolved the Flow says so, and Flow.Refusal decides what that means
 // for the key role.
-func (s Signer) resolveFlow(ctx context.Context, v party.TxView, role custody.Role, overNetwork bool) (party.Flow, error) {
+func (s Signer) resolveFlow(ctx context.Context, v party.TxView, role custody.Role, key [28]byte, overNetwork bool) (party.Flow, error) {
 	if s.Addresses == nil {
 		return party.Flow{}, ErrNoAddressInspector
 	}
-	f := party.FlowFacts{Role: role}
+	f := party.FlowFacts{Role: role, Key: key, Shared: s.Shared}
 	inspect := func(a string) (ports.AddressInfo, bool) {
 		info, err := s.Addresses.InspectAddress(chain.Address(a))
 		return info, err == nil
@@ -637,14 +641,14 @@ func (s Signer) resolveFlow(ctx context.Context, v party.TxView, role custody.Ro
 			continue
 		}
 		info, err := s.Addresses.InspectAddress(u.Address)
-		r := party.ResolvedInput{Lovelace: uint64(u.Lovelace)}
+		r := party.ResolvedInput{Address: string(u.Address), Lovelace: uint64(u.Lovelace)}
 		switch {
 		case err != nil && overNetwork:
 			return notChecked(fmt.Sprintf("input %s is at an address that cannot be read", ref), err.Error())
 		case err != nil:
 			// Fail closed: an address that cannot be inspected is treated as a
 			// script's and refused, never as foreign.
-			r.Script = true
+			r.Script, r.Address = true, ""
 			f.Inputs[in] = r
 			continue
 		}
@@ -670,6 +674,15 @@ func (s Signer) resolveFlow(ctx context.Context, v party.TxView, role custody.Ro
 	}
 	f.Checked = true
 	return party.BuildFlow(v, f)
+}
+
+// flowOf is resolveFlow for a stored request.
+func (s Signer) flowOf(ctx context.Context, v party.TxView, q storedRequest) (party.Flow, error) {
+	b, err := hex.DecodeString(q.KeyHash)
+	if err != nil || len(b) != 28 {
+		return party.Flow{}, errors.New("the stored key hash")
+	}
+	return s.resolveFlow(ctx, v, custody.Role(q.Role), [28]byte(b), q.overNetwork())
 }
 
 // keyHashPtr is the key hash of an address credential, nil for a script or a
@@ -739,13 +752,13 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 	var fl party.Flow
 	var flowErr error
 	if !refuse {
-		fl, flowErr = s.resolveFlow(ctx, view, req.KeyRole, facts.OverNetwork)
+		fl, flowErr = s.resolveFlow(ctx, view, req.KeyRole, req.KeyHash, facts.OverNetwork)
 	}
 	notice := !refuse && flowErr == nil && facts.OverNetwork && fl.Undecided(req.KeyRole, true)
 	undecided := false
 	var key custody.KeyRef
 	if !refuse {
-		if err := party.CheckScope(o.Sender().Scope, req.KeyRole, view); err != nil {
+		if err := o.Sender().Scope.CheckRequest(req.KeyRole, view, fl, facts.OverNetwork); err != nil {
 			reason, detail, refuse = party.RefuseOutOfScope, err.Error(), true
 		}
 	}
@@ -782,6 +795,9 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 		default:
 			if reason, refuse = fl.Refusal(req.KeyRole, facts.OverNetwork); refuse {
 				detail = reason.Describe(req.KeyRole)
+				if reason == party.RefuseScriptInput && len(fl.ScriptParts) > 0 {
+					detail = strings.Join(fl.ScriptParts, "; ")
+				}
 			}
 		}
 	}
@@ -954,7 +970,7 @@ func (s Signer) Recheck(ctx context.Context) (Rechecked, error) {
 		if err != nil {
 			return out, err
 		}
-		fl, err := s.resolveFlow(ctx, view, custody.Role(q.Role), q.overNetwork())
+		fl, err := s.flowOf(ctx, view, q)
 		if err != nil && !errors.Is(err, party.ErrAmount) {
 			return out, err
 		}
@@ -964,7 +980,7 @@ func (s Signer) Recheck(ctx context.Context) (Rechecked, error) {
 			continue
 		}
 		failed = 0
-		refused, settled, err := s.settleCheck(ctx, q, fl, err)
+		refused, settled, err := s.settleCheck(ctx, q, view, fl, err)
 		switch {
 		case err != nil:
 			return out, err
@@ -981,7 +997,7 @@ func (s Signer) Recheck(ctx context.Context) (Rechecked, error) {
 // settleCheck records the outcome of a check that gave one, for a request that
 // had none: it is checked, or refused in silence with the reason returned.
 // settled is false when somebody else decided first; nothing was written then.
-func (s Signer) settleCheck(ctx context.Context, q storedRequest, fl party.Flow, flowErr error) (refused string, settled bool, err error) {
+func (s Signer) settleCheck(ctx context.Context, q storedRequest, view party.TxView, fl party.Flow, flowErr error) (refused string, settled bool, err error) {
 	role := custody.Role(q.Role)
 	if flowErr != nil {
 		refused = party.RefuseUndisplayable.Describe(role)
@@ -1002,6 +1018,18 @@ func (s Signer) settleCheck(ctx context.Context, q storedRequest, fl party.Flow,
 		b, err := hex.DecodeString(p.BodyHash)
 		if err != nil || len(b) != 32 {
 			return errors.New("the stored body hash")
+		}
+		if refused == "" {
+			// Which shared wallet it is about is known only now (SPO-Xparty-SEC-866).
+			_, ps, err := s.loadParties(w)
+			if err != nil {
+				return err
+			}
+			for _, c := range ps {
+				if hexFP(c.Fingerprint) == p.From && c.Scope.CheckRequest(role, view, fl, q.overNetwork()) != nil {
+					refused = party.RefuseOutOfScope.Describe(role)
+				}
+			}
 		}
 		p.Unchecked, p.UncheckedWhy = false, ""
 		ev := eventOf(now, "request-checked", q.Collection, q.Slot, [32]byte(b))
@@ -1265,13 +1293,13 @@ func (s Signer) ReviewRequest(ctx context.Context, id party.MessageID) (Review, 
 	// The flow is worked out now, from the signer's own view as it is at the
 	// time of the review, and an approval is possible only when it meets the
 	// rule of the key role (SPO-Xparty-PR-002).
-	flow, err := s.resolveFlow(ctx, view, custody.Role(q.Role), q.overNetwork())
+	flow, err := s.flowOf(ctx, view, q)
 	if err == nil && flow.Undecided(custody.Role(q.Role), q.overNetwork()) {
 		// No answer is no refusal: the request waits (SPO-Xparty-PRE-007).
 		return Review{}, fmt.Errorf("%w (%s)", ErrNotChecked, uncheckedWhy(flow))
 	}
 	if q.Unchecked {
-		refused, _, serr := s.settleCheck(ctx, q, flow, err)
+		refused, _, serr := s.settleCheck(ctx, q, view, flow, err)
 		if serr != nil {
 			return Review{}, serr
 		}
@@ -1369,7 +1397,7 @@ func (s Signer) Approve(ctx context.Context, a Approval) (Handled, error) {
 	var flowErr error
 	view, viewErr := s.Viewer.View(q.Body)
 	if viewErr == nil {
-		flow, flowErr = s.resolveFlow(ctx, view, custody.Role(q.Role), q.overNetwork())
+		flow, flowErr = s.flowOf(ctx, view, q)
 	}
 	if viewErr == nil && flowErr == nil && q.State == reqPending && q.Closed == "" && flow.Undecided(custody.Role(q.Role), q.overNetwork()) {
 		return Handled{}, fmt.Errorf("%w (%s)", ErrNotChecked, uncheckedWhy(flow))
@@ -1425,7 +1453,7 @@ func (s Signer) Approve(ctx context.Context, a Approval) (Handled, error) {
 		case viewErr != nil || flowErr != nil:
 			return fmt.Errorf("%w: the request no longer displays: %v", ErrReviewStale, errors.Join(viewErr, flowErr))
 		}
-		if err := party.CheckScope(coord.Scope, custody.Role(p.Role), view); err != nil {
+		if err := coord.Scope.CheckRequest(custody.Role(p.Role), view, flow, p.overNetwork()); err != nil {
 			return fmt.Errorf("%w: %v", ErrReviewStale, err)
 		}
 		if _, bad := flow.Refusal(custody.Role(p.Role), p.overNetwork()); bad || flow.Digest() != a.tok.flow {

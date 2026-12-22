@@ -143,8 +143,15 @@ A shared wallet pays only when M of its N members sign.
 
 1. Everybody: `spo wallet export-key MINE mine.vkey`, and give the file to the others.
 2. Everybody: `spo wallet shared new coop --required 2 --member MINE --member bob=bob.vkey --member carol=carol.vkey --stake`. All use the same keys, the same number and the same `--stake`. **Read the whole address to each other over the phone.**
-3. One of you pays: `spo wallet shared send coop ADDRESS 5000000 --signer MINE --signer bob --collect rent` (tokens with `--asset ID=AMOUNT`), or delegates: `spo wallet shared delegate coop --pool POOL --drep always-abstain --signer MINE --signer bob --collect stake`.
-4. `spo tx witness export rent bob rent.witness`; Bob signs it with `spo tx witness sign rent.witness --key HIS-WALLET`; then `spo tx witness import rent rent.witness` and `spo tx witness send rent`.
+3. Members who are enrolled peers let each other ask. Bob, for the one who proposes: `spo party scope alice --key-role payment --shared-wallet coop` (his own name for the wallet). The command replaces the whole scope, so repeat what Alice had before. Do not add `--unscoped` for this: it gives rights over his stake key. Alice can then ask for payments out of that wallet and for nothing else of his payment key.
+4. Alice proposes: `spo wallet shared send coop ADDRESS 5000000 --collect rent` (tokens with `--asset ID=AMOUNT`). It asks all members, or those that `--signer` names; the first two signatures are enough, hers included.
+5. Alice, for each member: `spo tx witness assign rent bob bob` (the member's name in the wallet, then the peer's name). Then `spo party request queue rent`, and `spo session` on both sides.
+6. Bob: `spo party approve ID`. Before the question he reads his own name for the wallet, what leaves it, where each part goes and what returns. No is `spo party refuse ID`. If his device refuses the request by itself, Alice is not told; his session and `spo party events` say why.
+7. When enough have signed, Alice's session says so: `spo tx witness send rent`.
+
+By file, for a member without a connection: `spo tx witness export rent bob rent.witness`; Bob signs with `spo tx witness sign rent.witness --key HIS-WALLET`; then `spo tx witness import rent rent.witness`.
+
+Delegation goes by file only, and names exactly the members who sign: `spo wallet shared delegate coop --pool POOL --drep always-abstain --signer MINE --signer bob --collect stake`.
 
 ## When something changes
 

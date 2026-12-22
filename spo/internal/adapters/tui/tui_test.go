@@ -223,9 +223,9 @@ func TestParseUse(t *testing.T) {
 		"vote <txhash> [index]":                                 "txhash [index]",
 		"init --network <mainnet|preprod|preview> [--mode a|b]": "",
 		"show": "",
-		"enroll FILE --as NAME --role ROLE... [--key-role R]... [--pool P]... [--unscoped]": "FILE",
-		"import FILE|DIR... [--as coordinator|signer]":                                      "FILE|DIR...",
-		"request export POOL [--out DIR] [--purpose TEXT]":                                  "POOL",
+		"enroll FILE --as NAME --role ROLE... [--key-role R]... [--pool P]... [--shared-wallet W]... [--unscoped]": "FILE",
+		"import FILE|DIR... [--as coordinator|signer]":                                                             "FILE|DIR...",
+		"request export POOL [--out DIR] [--purpose TEXT]":                                                         "POOL",
 		"add <name> <file>...": "name file...",
 		"restore <backup> [--force] [--allow-older] [--network N]": "backup",
 	} {

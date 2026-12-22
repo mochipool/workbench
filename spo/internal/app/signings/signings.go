@@ -74,7 +74,7 @@ func (x reader) Load(ref signing.Ref) (signingport.Record, error) {
 			return signingport.Record{}, fmt.Errorf("%w: %v", signing.ErrMalformed, err)
 		}
 		rec.About = doc.Collected
-		if s, err = pool.DecodeSession(doc.RegWitness, x.ids.TransactionID); err != nil {
+		if s, err = pool.DecodeSession(doc.RegWitness, doc.Collected, x.ids.TransactionID); err != nil {
 			return signingport.Record{}, err
 		}
 	}
@@ -82,11 +82,6 @@ func (x reader) Load(ref signing.Ref) (signingport.Record, error) {
 		return signingport.Record{}, signingport.ErrNone
 	}
 	rec.Session = *s
-	if rec.About != nil {
-		if rec.Session, err = s.MarkScripts(*rec.About); err != nil {
-			return signingport.Record{}, err
-		}
-	}
 	return rec, nil
 }
 

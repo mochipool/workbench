@@ -61,6 +61,9 @@ type Collected struct {
 	// Keys are the public key envelopes (slot, JSON) of slots whose key is not
 	// stored under their name.
 	Keys [][2]string `json:"keys,omitempty"`
+	// Needed is set for a payment out of a shared wallet: how many of the slots, which
+	// are all payment keys of its members, sign it (Session.Needed).
+	Needed int `json:"needed,omitempty"`
 	// Notes say what was not checked when the transaction was built.
 	Notes []string `json:"notes,omitempty"`
 }

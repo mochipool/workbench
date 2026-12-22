@@ -75,34 +75,44 @@ func (r *partyRun) finishSteps(ctx context.Context) map[party.Fingerprint]string
 		return nil
 	}
 	out := map[party.Fingerprint]string{}
-	_ = r.s.Store.View(ctx, func(rd ports.NamedReader) error {
-		for _, e := range listing.Entries {
-			if e.Ref.Kind != ports.PoolDescriptor && e.Ref.Kind != ports.MultisigCollection {
-				continue
-			}
-			raw, err := rd.Get(e.Ref)
+	coord := multisig.Coordinator{Node: r.node(), TxIDs: r.env.TxIDs}
+	for _, e := range listing.Entries {
+		var c *pool.Collection
+		step := ""
+		switch e.Ref.Kind {
+		case ports.MultisigCollection:
+			info, err := coord.Standalone(ctx, e.Ref.Name)
 			if err != nil {
 				continue
 			}
-			d, err := pool.ParseDescriptor(raw)
-			if err != nil {
-				continue
-			}
-			c, err := d.Collection(r.env.TxIDs.TransactionID)
-			if err != nil || c == nil || !waitsToFinish(*c, r.env.slotTime(ctx, c.TTL), r.env.Clock.Now()) {
-				continue
-			}
-			step := fmt.Sprintf("no signature is missing: finish it with spo pool register %s %s", safePlain(e.Ref.Name), safePlain(c.PayName))
-			if e.Ref.Kind == ports.MultisigCollection {
-				step = "no signature is missing: send it with spo tx witness send " + safePlain(e.Ref.Name)
-			}
-			for _, s := range c.Slots {
-				if s.Filled() && s.Assigned() {
-					out[s.PartyFingerprint] = step
+			c, step = &info.Coll, "no signature is missing: send it with spo tx witness send "+safePlain(e.Ref.Name)
+		case ports.PoolDescriptor:
+			if err := r.s.Store.View(ctx, func(rd ports.NamedReader) error {
+				raw, err := rd.Get(e.Ref)
+				if err != nil {
+					return err
 				}
+				d, err := pool.ParseDescriptor(raw)
+				if err != nil {
+					return err
+				}
+				c, err = d.Collection(r.env.TxIDs.TransactionID)
+				return err
+			}); err != nil || c == nil {
+				continue
+			}
+			step = fmt.Sprintf("no signature is missing: finish it with spo pool register %s %s", safePlain(e.Ref.Name), safePlain(c.PayName))
+		default:
+			continue
+		}
+		if !waitsToFinish(*c, r.env.slotTime(ctx, c.TTL), r.env.Clock.Now()) {
+			continue
+		}
+		for _, s := range c.Slots {
+			if s.Filled() && s.Assigned() {
+				out[s.PartyFingerprint] = step
 			}
 		}
-		return nil
-	})
+	}
 	return out
 }

@@ -216,7 +216,7 @@ func (c Coordinator) Open(ctx context.Context, req OpenRequest) (CollectionRef, 
 			return ErrPoolOfThatName
 		}
 		coll, err := signing.Open(signing.Session{ID: uint64(now.Unix()), Type: signing.GenericTransaction, TTL: req.TTL,
-			Body: req.Body, Slots: req.Slots}, need)
+			Body: req.Body, Slots: req.Slots, Needed: req.About.Needed}, need)
 		if err != nil {
 			return err
 		}
@@ -242,6 +242,9 @@ func (c Coordinator) Open(ctx context.Context, req OpenRequest) (CollectionRef, 
 			}
 		}
 		for _, sw := range sws {
+			if coll.Enough() {
+				break
+			}
 			if coll, err = coll.Fill(pool.Fill{Slot: sw.Slot.Label, Witness: sw.Witness, ExpectVersion: coll.Version}, slotNow); err != nil {
 				return err
 			}
@@ -262,6 +265,14 @@ func (c Coordinator) Open(ctx context.Context, req OpenRequest) (CollectionRef, 
 		return appendEvent(w, eventOf(now, "collection-opened", hexColl(id), 0, coll.Body.ID))
 	})
 	return ref, err
+}
+
+// notOpen is the refusal of a session that takes no signature in its state.
+func notOpen(s signing.Session, st signing.State) error {
+	if st == signing.OpenComplete && s.Enough() {
+		return fmt.Errorf("%w (%d). Send it", signing.ErrEnough, s.Needed)
+	}
+	return fmt.Errorf("%w: it is %s", ErrNotOpen, st)
 }
 
 // ---- requesting ---------------------------------------------------------------
@@ -343,7 +354,7 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 			return err
 		}
 		if st := l.coll.StateAtTip(slotNow); st != pool.CollectionOpenIncomplete {
-			return fmt.Errorf("%w: it is %s", ErrNotOpen, st)
+			return notOpen(l.coll, st)
 		}
 		body, _, aux, err := c.bodyOf(l.coll)
 		if err != nil {
@@ -353,7 +364,7 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 		if err != nil {
 			return err
 		}
-		if err := need.Check(l.coll.Slots); err != nil {
+		if err := need.CheckSession(l.coll); err != nil {
 			return err
 		}
 		ttlTime, err := c.Chain.SlotTime(ctx, l.coll.TTL)
@@ -822,7 +833,8 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m p
 	// completed the collection (INV-014): the duplicate of the response that
 	// completed it is not a refusal.
 	state := l.coll.StateAtTip(slotNow)
-	open := state == pool.CollectionOpenIncomplete || (state == pool.CollectionOpenComplete && slot.Filled())
+	// So is the good answer of a member who was asked and is not needed any more.
+	open := state == pool.CollectionOpenIncomplete || (state == pool.CollectionOpenComplete && (slot.Filled() || l.coll.Enough()))
 	err = party.AcceptResponse(party.SlotState{Collection: m.Collection, Slot: m.Slot,
 		CollectionOpen: open, Filled: slot.Filled(), AssignedSigner: assigned,
 		LastRequest: last, BodyHash: [32]byte(l.coll.Body.ID), KeyHash: [28]byte(slot.KeyHash)}, o.Sender().Fingerprint, m, vkey, sig)
@@ -840,6 +852,21 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m p
 		return h, appendEvent(w, ev)
 	case err != nil:
 		return h, appmail.Refused(err)
+	case l.coll.Enough():
+		if err := c.accept(w, o, now, "the shared wallet has its signatures already: it has no effect"); err != nil {
+			return h, err
+		}
+		ss.Answered, ss.UncheckedAt = hexMsg(o.ID()), 0
+		cs.Slots[int(m.Slot)] = ss
+		if err := writeJSON(w, coordRef, st); err != nil {
+			return h, err
+		}
+		if err := c.settle(w, func(b *mail.Outbox) { b.Answered(ss.LastRequest, "", now) }); err != nil {
+			return h, err
+		}
+		ev.Kind, ev.Detail = "response-acknowledged", "the script has its signatures already: no effect"
+		h.Effect, h.Reason = "acknowledged", signing.ErrEnough.Error()
+		return h, appendEvent(w, ev)
 	}
 	if err := c.accept(w, o, now, "the signature is in place"); err != nil {
 		return h, err

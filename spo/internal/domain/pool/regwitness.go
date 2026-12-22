@@ -75,14 +75,16 @@ func EncodeSession(c signing.Session) json.RawMessage {
 // that this program opened, or one of the upstream scripts. A missing, null or empty
 // value is no session (nil).
 func (d *Descriptor) Collection(idOf func(cbor []byte) (chain.TxID, error)) (*signing.Session, error) {
-	return DecodeSession(d.doc.vals[FieldRegWitness], idOf)
+	return DecodeSession(d.doc.vals[FieldRegWitness], nil, idOf)
 }
 
 // DecodeSession reads the value of `regWitness`. idOf computes a transaction id from
-// its CBOR, so the body hash is recomputed, not trusted.
+// its CBOR, so the body hash is recomputed, not trusted. about is what is kept beside a
+// session of its own (nil for none): it tells the members of a script, whose slots
+// follow rules of their own.
 //
 // spec: SPO-Xparty-INV-840
-func DecodeSession(raw json.RawMessage, idOf func(cbor []byte) (chain.TxID, error)) (*signing.Session, error) {
+func DecodeSession(raw json.RawMessage, about *signing.Collected, idOf func(cbor []byte) (chain.TxID, error)) (*signing.Session, error) {
 	raw = bytes.TrimSpace(raw)
 	if string(raw) == "null" || string(raw) == "{}" || len(raw) == 0 {
 		return nil, nil
@@ -166,13 +168,20 @@ func DecodeSession(raw json.RawMessage, idOf func(cbor []byte) (chain.TxID, erro
 			}
 			s.Witness = &wit
 		}
-		if err := s.CheckParty(s.PartyFingerprint); err != nil {
-			return nil, fmt.Errorf("%w: %w", signing.ErrMalformed, err)
-		}
 		c.Slots = append(c.Slots, s)
 	}
 	if len(c.Slots) == 0 {
 		return nil, fmt.Errorf("%w: no slots", signing.ErrMalformed)
+	}
+	if about != nil {
+		if c, err = c.MarkScripts(*about); err != nil {
+			return nil, err
+		}
+	}
+	for _, s := range c.Slots {
+		if err := s.CheckParty(s.PartyFingerprint); err != nil {
+			return nil, fmt.Errorf("%w: %w", signing.ErrMalformed, err)
+		}
 	}
 	return &c, nil
 }

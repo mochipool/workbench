@@ -18,6 +18,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/ownproof"
 	"github.com/mochipool/workbench/spo/internal/app/parties"
 	"github.com/mochipool/workbench/spo/internal/app/peerlink"
+	"github.com/mochipool/workbench/spo/internal/app/wallet"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
@@ -400,13 +401,15 @@ BFILE. The identity document is the same with or without it.`,
 type scopeFlags struct {
 	keyRoles []string
 	pools    []string
+	wallets  []string
 	unscoped bool
 }
 
 func (f *scopeFlags) add(cmd *cobra.Command) {
 	cmd.Flags().StringArrayVar(&f.keyRoles, "key-role", nil, "a key role this coordinator may ask for: stake, payment, pool-cold, drep, committee-cold, committee-hot, ... (repeatable)")
 	cmd.Flags().StringArrayVar(&f.pools, "pool", nil, "a pool a request may be about, pool1... or 56 hexadecimal characters (repeatable)")
-	cmd.Flags().BoolVar(&f.unscoped, "unscoped", false, "also allow the parts of a body that name no pool: withdrawals, stake and vote delegations, DRep and committee certificates, and every payment-key request")
+	cmd.Flags().StringArrayVar(&f.wallets, "shared-wallet", nil, "a shared wallet of yours that this coordinator may ask your payment key for, by name or script hash; needs --key-role payment (repeatable)")
+	cmd.Flags().BoolVar(&f.unscoped, "unscoped", false, "also allow the parts of a body that name no pool: withdrawals, stake and vote delegations, DRep and committee certificates, and by file every payment-key request")
 }
 
 // parse checks the names and returns the scope. Pool ids are checked by the
@@ -419,6 +422,34 @@ func (f *scopeFlags) roles() ([]custody.Role, error) {
 			return nil, fmt.Errorf("--key-role %q is not a key role; choose from %s", k, joinRoles(custody.Roles()))
 		}
 		out = append(out, r)
+	}
+	return out, nil
+}
+
+// walletWhy says what a shared wallet in a scope permits.
+const walletWhy = "It may ask your payment key, also over a session, for payments out of the shared wallets named, and for nothing else of that key. Read each request before you sign: where a wallet needs one signature only, yours alone moves its money."
+
+// sharedScripts are the script hashes of the shared wallets named, each by its name or
+// its script hash. Only a wallet of this workspace is taken.
+//
+// spec: SPO-Xparty-SEC-866
+func (r *partyRun) sharedScripts(ctx context.Context, words []string) ([][28]byte, error) {
+	if len(words) == 0 {
+		return nil, nil
+	}
+	own := loadOwnScripts(ctx, r.s.Store)
+	if !own.read {
+		return nil, errors.New("the shared wallets of this workspace could not be read")
+	}
+	var out [][28]byte
+	for _, word := range words {
+		i := slices.IndexFunc(own.wallets, func(w ownShared) bool {
+			return w.name == word || fmt.Sprintf("%x", w.wallet.ScriptHash()) == strings.ToLower(word)
+		})
+		if i < 0 {
+			return nil, fmt.Errorf("--shared-wallet %s: %w", safePlain(word), wallet.ErrNoSharedWallet)
+		}
+		out = append(out, own.wallets[i].wallet.ScriptHash())
 	}
 	return out, nil
 }
@@ -447,7 +478,7 @@ func parseRoles(names []string) ([]party.Role, error) {
 }
 
 // unscopedWhy says what Unscoped permits, in the words a confirmation uses.
-const unscopedWhy = "UNSCOPED lets this coordinator ask for the parts of a transaction that name no pool: withdrawals of rewards, stake registration and deregistration, vote delegation (choosing a DRep), DRep and committee certificates, votes that are not a pool's, and EVERY payment-key request, whose witness can spend this machine's funds. You will still review each request before it is signed."
+const unscopedWhy = "UNSCOPED lets this coordinator ask for the parts of a transaction that name no pool: withdrawals of rewards, stake registration and deregistration, vote delegation (choosing a DRep), DRep and committee certificates, votes that are not a pool's, and by file EVERY payment-key request, whose witness can spend this machine's funds. You will still review each request before it is signed."
 
 func (a *app) partyEnrollCommand() *cobra.Command {
 	var (
@@ -457,7 +488,7 @@ func (a *app) partyEnrollCommand() *cobra.Command {
 		bindingFile string
 	)
 	cmd := &cobra.Command{
-		Use:   "enroll FILE --as NAME --role ROLE... [--key-role R]... [--pool P]... [--unscoped] [--binding BFILE]",
+		Use:   "enroll FILE --as NAME --role ROLE... [--key-role R]... [--pool P]... [--shared-wallet W]... [--unscoped] [--binding BFILE]",
 		Short: "Enroll another party from its identity document",
 		Long: `Record another party. The document is verified (it must be signed by the key it
 contains), then you are shown its label, the roles you give it and the LAST
@@ -478,8 +509,8 @@ changed its identity. None of that gives it a right over your keys. The roles
   machine      your own other computer: it may hand you transaction bundles.
 
 A coordinator is enrolled with a scope: the key roles it may ask for
-(--key-role), and the pools its requests may be about (--pool) and/or
---unscoped. There is no default scope; the scope applies to a coordinator and is
+(--key-role), and the pools its requests may be about (--pool), the shared
+wallets it may ask a payment out of (--shared-wallet) and/or --unscoped. There is no default scope; the scope applies to a coordinator and is
 checked again at every approval.
 
 Enrollment is not mutual by itself: the other operator enrolls you the same
@@ -507,8 +538,8 @@ dates. It does not replace the groups you type.`,
 			if err != nil {
 				return err
 			}
-			if slices.Contains(rs, party.RoleCoordinator) && (len(krs) == 0 || (len(sf.pools) == 0 && !sf.unscoped)) {
-				return errors.New("a coordinator is enrolled with a scope: give --key-role (at least one) and --pool and/or --unscoped. There is no default")
+			if slices.Contains(rs, party.RoleCoordinator) && (len(krs) == 0 || (len(sf.pools) == 0 && len(sf.wallets) == 0 && !sf.unscoped)) {
+				return errors.New("a coordinator is enrolled with a scope: give --key-role (at least one) and --pool, --shared-wallet and/or --unscoped. There is no default")
 			}
 			raw, err := readCardFile(args[0])
 			if err != nil {
@@ -530,6 +561,13 @@ dates. It does not replace the groups you type.`,
 				uc := parties.Enroll{Store: r.s.Store, Kit: k.Kit, Registry: k.Registry, Clock: r.env.Clock, Proof: r.proofCheck()}
 				ins, err := uc.Inspect(raw, rs)
 				if err != nil {
+					return err
+				}
+				scripts, err := r.sharedScripts(ctx, sf.wallets)
+				if err != nil {
+					return err
+				}
+				if _, err := party.NewScope(krs, sf.pools, sf.unscoped, scripts...); err != nil {
 					return err
 				}
 				// What a card holds beside the identity is verified before anything
@@ -566,6 +604,9 @@ dates. It does not replace the groups you type.`,
 				if slices.Contains(rs, party.RoleCoordinator) {
 					fmt.Fprintf(w, "  scope       key roles %v, pools %v, unscoped %v\n", krs, sf.pools, sf.unscoped)
 				}
+				if len(scripts) > 0 {
+					fmt.Fprintf(w, "  shared wallets  %s\n%s\n", safePlain(strings.Join(sf.wallets, ", ")), walletWhy)
+				}
 				if sf.unscoped {
 					fmt.Fprintln(w, unscopedWhy)
 					ok, err := a.askYes(ctx, "Allow an unscoped coordinator?")
@@ -585,7 +626,7 @@ dates. It does not replace the groups you type.`,
 				if err != nil {
 					return err
 				}
-				p, err := uc.Run(ctx, parties.EnrollRequest{Document: raw, Name: name, Roles: rs, KeyRoles: krs, Pools: sf.pools, Unscoped: sf.unscoped, Confirmation: typed, Binding: ev})
+				p, err := uc.Run(ctx, parties.EnrollRequest{Document: raw, Name: name, Roles: rs, KeyRoles: krs, Pools: sf.pools, Unscoped: sf.unscoped, Wallets: scripts, Confirmation: typed, Binding: ev})
 				if err != nil {
 					if errors.Is(err, party.ErrConfirmation) {
 						return errors.New("the groups you typed are not the first four groups of that identity's fingerprint: nothing was enrolled. If the other operator read them out correctly, this document is not theirs")
@@ -771,10 +812,10 @@ nothing of it from this moment on, whatever is still connected.`,
 func (a *app) partyScopeCommand() *cobra.Command {
 	var sf scopeFlags
 	cmd := &cobra.Command{
-		Use:   "scope NAME --key-role R... [--pool P]... [--unscoped]",
+		Use:   "scope NAME --key-role R... [--pool P]... [--shared-wallet W]... [--unscoped]",
 		Short: "Change what an enrolled coordinator may ask of this machine",
-		Long: `Replace the scope recorded for NAME with exactly the key roles, pools and
---unscoped you give. A request already received is checked against the scope as
+		Long: `Replace the scope recorded for NAME with exactly the key roles, pools, shared
+wallets and --unscoped you give. A request already received is checked against the scope as
 it is when you approve it, so narrowing a scope stops a request you have not
 approved yet. Widening asks a confirmation, and widening to --unscoped says what
 that permits. To stop a party entirely use: spo party revoke.`,
@@ -784,15 +825,22 @@ that permits. To stop a party entirely use: spo party revoke.`,
 			if err != nil {
 				return err
 			}
-			next, err := party.NewScope(krs, sf.pools, sf.unscoped)
-			if err != nil {
+			if _, err := party.NewScope(krs, sf.pools, sf.unscoped); err != nil {
 				return err
 			}
-			if next.Empty() {
-				return errors.New("give --key-role (at least one) and --pool and/or --unscoped: a scope that allows nothing is a revocation; use spo party revoke")
+			if len(krs) == 0 || (len(sf.pools) == 0 && len(sf.wallets) == 0 && !sf.unscoped) {
+				return errors.New("give --key-role (at least one) and --pool, --shared-wallet and/or --unscoped: a scope that allows nothing is a revocation; use spo party revoke")
 			}
 			return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error {
 				if _, err := r.byName(ctx, args[0]); err != nil {
+					return err
+				}
+				scripts, err := r.sharedScripts(ctx, sf.wallets)
+				if err != nil {
+					return err
+				}
+				next, err := party.NewScope(krs, sf.pools, sf.unscoped, scripts...)
+				if err != nil {
 					return err
 				}
 				uc := parties.ChangeScope{Store: r.s.Store, Registry: r.kit().Registry, Clock: r.env.Clock}
@@ -805,6 +853,9 @@ that permits. To stop a party entirely use: spo party revoke.`,
 				if change.Widens {
 					if change.Next.Unscoped && !cur.Scope.Unscoped {
 						fmt.Fprintln(w, unscopedWhy)
+					}
+					if len(change.Next.Wallets) > 0 {
+						fmt.Fprintln(w, walletWhy)
 					}
 					ok, err := a.askYes(ctx, "Widen this coordinator's scope?")
 					if err != nil {

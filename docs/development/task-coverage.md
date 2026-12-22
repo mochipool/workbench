@@ -6,8 +6,8 @@ Every task of the upstream scripts, from the [specification](../../spec/README.m
 
 "Together" means that the signatures come from keys on different computers. *By link* is a request to an enrolled peer over a session, *by file* a witness file. Two rules hold everywhere:
 
-* **The peer link carries requests for stake keys, and for no other key.**
-* **Every other key signs by file only:** payment, pool cold, DRep, committee cold and hot, policy. Nothing for them is queued (SPO-Xparty-SEC-600 has the reasons).
+* **The peer link carries requests for stake keys, and for the payment keys of the members of a shared wallet that pays** (SPO-Xparty-SEC-604).
+* **Every other key signs by file only:** a payment key for its holder's own money, pool cold, DRep, committee cold and hot, policy. Nothing for them is queued (SPO-Xparty-SEC-600 has the reasons).
 
 The shared machinery is `spo pool witness` for a registration and `spo tx witness` for everything built with `--collect NAME` ([reference](../reference/spo-cli.md)).
 
@@ -21,14 +21,14 @@ The shared machinery is `spo pool witness` for a registration and `spo tx witnes
 | `03a` | Wallet with payment and stake keys, phrase or hardware | `wallet new NAME --stake`, `--mnemonic`, `--hardware [--hybrid]` | done | The gpg `enc` form is replaced by the sealed store | - | `TestWalletNewThroughCommands` |
 | `01_protectKey` | Encrypt or decrypt a key file in place | `key convert`, `workspace export` | out of scope | Signing keys are never plain files; the store seals them. Encrypted upstream files are read | - | `TestEncryptedKeysThroughGPG` |
 | `01_queryAddress` | UTxOs or stake status of an address | `address` | partly | Token tickers and decimals from the registry are not shown | - | `TestOnlineAddressQueryReadsTheNode` |
-| (beyond upstream) | Shared wallet: M of N members pay together | `wallet export-key`, `wallet shared new [--stake]`, `show`, `send [--asset]`, `delegate`, `claim-rewards`, `deregister` | done | Payment and stake part are one script, not the two of CIP-1854 | by file | `TestJourneySharedWalletPayment`<br>`TestJourneySharedWalletSendsTokens`<br>`TestJourneySharedStakeDelegation` |
+| (beyond upstream) | Shared wallet: M of N members pay together | `wallet export-key`, `wallet shared new [--stake]`, `show`, `send [--asset]`, `delegate`, `claim-rewards`, `deregister` | done | Payment and stake part are one script, not the two of CIP-1854 | payments by link or file, stake actions by file | `TestJourneySharedWalletOverASession`<br>`TestJourneySharedWalletPayment`<br>`TestJourneySharedWalletSendsTokens`<br>`TestJourneySharedStakeDelegation` |
 
 ### Payments
 
 | Upstream | Task | `spo` | State | What is missing or different | Together with peers | Test |
 | --- | --- | --- | --- | --- | --- | --- |
-| `01_sendLovelaces` | Send lovelace | `wallet send` | done | - | by file, with `--collect` or from a shared wallet | `TestWalletSendOfflineQueuesASignedTransaction` |
-| `01_sendAssets` | Send native assets | `wallet send-assets` | done | - | by file, with `--collect` or from a shared wallet | `TestSendAssetsFlagsReachTheUseCase` |
+| `01_sendLovelaces` | Send lovelace | `wallet send` | done | - | by file with `--collect`; from a shared wallet by link or file | `TestWalletSendOfflineQueuesASignedTransaction` |
+| `01_sendAssets` | Send native assets | `wallet send-assets` | done | - | by file with `--collect`; from a shared wallet by link or file | `TestSendAssetsFlagsReachTheUseCase` |
 | `01_claimRewards` | Withdraw rewards | `wallet claim-rewards` | done | - | link or file, with `--collect` | `TestStakeLifecycleOffline` |
 | `01_workOffline` | Transfer file for the air gap | `offline new`, `add`, `info`, `execute`, `attach`, `extract`, `clear`, `witness` | done | No token registry entries in the snapshot | - | `TestOfflineTransferFileOnASealedWorkspace` |
 
@@ -120,7 +120,7 @@ The shared machinery is `spo pool witness` for a registration and `spo tx witnes
 
 Tickers and decimals of tokens are shown where money is confirmed, as the registry's claim ([Xtokens](../../spec/extensions/Xtokens.md), `TestConfirmationsShowWhatTheRegistrySaysOfATokenAsItsClaim`), except in the review of a peer's signing request (`party review`, `party approve`), which still shows raw units.
 
-1. **Shared wallet over the link.** A peer's computer refuses inputs that a script guards (SPO-Xparty-PR-004), so members sign by file. COL-4 in the [register](./go-reference-implementation-concerns.md) says what it needs.
+1. **Stake actions of a shared wallet over the link.** Members sign `delegate`, `claim-rewards` and `deregister` by file; payments go over the link. COL-4 in the [register](./go-reference-implementation-concerns.md) says what is missing.
 
 ## What a real device must still confirm
 

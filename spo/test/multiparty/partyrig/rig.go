@@ -103,6 +103,7 @@ type Workspace struct {
 	// reference and the address inspector. The zero values are a signer that
 	// owns nothing and has no chain view of its own.
 	Owned     party.OwnedKeys
+	Shared    []party.SharedWallet
 	Resolver  ports.UtxoResolver
 	Addresses ports.AddressInspector
 	// Gate is the re-authentication of Approve; the default approves and
@@ -255,7 +256,7 @@ func (w *Workspace) Signer() multisig.Signer {
 		res = multisig.OwnProvider(w.Resolver) // the rig's resolver is this signer's own
 	}
 	return multisig.Signer{Node: w.Node(), Signers: native.Signers{Vault: w.Store.Anchor()}, Keys: w, NetworkMagic: Magic,
-		Owned: w.Owned, Resolver: res, Addresses: w.Addresses, Gate: w.Gate}
+		Owned: w.Owned, Shared: w.Shared, Resolver: res, Addresses: w.Addresses, Gate: w.Gate}
 }
 
 // Outbox is this workspace's outbox.
@@ -340,7 +341,7 @@ func (w *Workspace) EnrollScoped(other *Workspace, name string, roles []party.Ro
 		w.T.Fatal(err)
 	}
 	p, err := uc.Run(ctx, parties.EnrollRequest{Document: doc.Document, Name: name, Roles: roles, KeyRoles: scope.KeyRoles, Pools: scope.Pools,
-		Unscoped: scope.Unscoped, Confirmation: doc.Fingerprint.String()[:19]})
+		Unscoped: scope.Unscoped, Wallets: scope.Wallets, Confirmation: doc.Fingerprint.String()[:19]})
 	if err != nil {
 		w.T.Fatal(err)
 	}

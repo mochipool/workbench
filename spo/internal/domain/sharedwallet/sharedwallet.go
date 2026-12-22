@@ -155,6 +155,17 @@ func (w Wallet) Signers(names []string) ([]Member, error) {
 	if len(names) == 0 && w.Required == len(w.Members) {
 		return slices.Clone(w.Members), nil
 	}
+	out, err := w.named(names)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) != w.Required {
+		return nil, fmt.Errorf("%w: name the %d members who sign, there are %d named", ErrWallet, w.Required, len(out))
+	}
+	return out, nil
+}
+
+func (w Wallet) named(names []string) ([]Member, error) {
 	var out []Member
 	for _, n := range names {
 		i := slices.IndexFunc(w.Members, func(m Member) bool { return m.Name == n })
@@ -166,10 +177,23 @@ func (w Wallet) Signers(names []string) ([]Member, error) {
 		}
 		out = append(out, w.Members[i])
 	}
-	if len(out) != w.Required {
-		return nil, fmt.Errorf("%w: name the %d members who sign, there are %d named", ErrWallet, w.Required, len(out))
-	}
 	return out, nil
+}
+
+// Asked picks the members who are asked to sign a payment whose signatures are
+// collected: every member when none is named, and never fewer than Required. The first
+// Required of them to sign are enough, and the fee counts that many.
+//
+// spec: SPO-Xparty-INV-605
+func (w Wallet) Asked(names []string) ([]Member, error) {
+	if len(names) == 0 {
+		return slices.Clone(w.Members), nil
+	}
+	out, err := w.named(names)
+	if err == nil && len(out) < w.Required {
+		err = fmt.Errorf("%w: name at least the %d members who must sign, there are %d named", ErrWallet, w.Required, len(out))
+	}
+	return out, err
 }
 
 type doc struct {

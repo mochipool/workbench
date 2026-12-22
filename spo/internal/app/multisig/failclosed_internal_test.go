@@ -68,7 +68,7 @@ func fcSigner(addr string, insp ports.AddressInspector) Signer {
 // A signer without an inspector cannot work out a flow at all.
 // spec: SPO-Xparty-PR-004
 func TestResolveFlowWithoutAnInspectorIsAConfigurationError(t *testing.T) {
-	_, err := Signer{}.resolveFlow(context.Background(), party.TxView{}, custody.RoleStake, false)
+	_, err := Signer{}.resolveFlow(context.Background(), party.TxView{}, custody.RoleStake, [28]byte{}, false)
 	if !errors.Is(err, ErrNoAddressInspector) {
 		t.Fatalf("err = %v", err)
 	}
@@ -86,7 +86,7 @@ func TestUninspectableIsTreatedAsScript(t *testing.T) {
 	// itself only when the header says script).
 	v := fcView(good)
 	v.Withdrawals = []party.ViewWithdrawal{{Account: fcAddr(t, "stake_test", 0xe0, k...), Lovelace: 1}}
-	fl, err := fcSigner(good, failingInspector{}).resolveFlow(context.Background(), v, custody.RoleStake, false)
+	fl, err := fcSigner(good, failingInspector{}).resolveFlow(context.Background(), v, custody.RoleStake, [28]byte{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestUninspectableIsTreatedAsScript(t *testing.T) {
 		t.Fatalf("file: %v %v (%+v)", r, bad, fl)
 	}
 	// Over a network an unreadable input address is an unresolved input.
-	fl, err = fcSigner(good, failingInspector{}).resolveFlow(context.Background(), fcView(good), custody.RoleStake, true)
+	fl, err = fcSigner(good, failingInspector{}).resolveFlow(context.Background(), fcView(good), custody.RoleStake, [28]byte{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestHeaderOverridesALyingInspector(t *testing.T) {
 	scriptIn := fcAddr(t, "addr_test", 0x70, k...)
 	s := fcSigner(scriptIn, keyOnly{native.Ledger{}})
 	s.Owned = party.OwnedKeys{Payment: [][28]byte{[28]byte(k)}}
-	fl, err := s.resolveFlow(context.Background(), fcView(scriptIn), custody.RolePayment, false)
+	fl, err := s.resolveFlow(context.Background(), fcView(scriptIn), custody.RolePayment, [28]byte{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -185,6 +185,9 @@ type EnrollRequest struct {
 	KeyRoles []custody.Role
 	Pools    []string
 	Unscoped bool
+	// Wallets are the script hashes of the shared wallets of this machine that the
+	// party may ask a payment out of (SPO-Xparty-SEC-866).
+	Wallets [][28]byte
 	// Confirmation is the first four groups of the fingerprint as the
 	// operator typed them. There is no default (SPO-Xparty-PR-001).
 	Confirmation string
@@ -201,7 +204,7 @@ func (uc Enroll) Run(ctx context.Context, req EnrollRequest) (party.Party, error
 	if err != nil {
 		return party.Party{}, err
 	}
-	scope, err := party.NewScope(req.KeyRoles, req.Pools, req.Unscoped)
+	scope, err := party.NewScope(req.KeyRoles, req.Pools, req.Unscoped, req.Wallets...)
 	if err != nil {
 		return party.Party{}, err
 	}
@@ -253,6 +256,9 @@ func (uc Enroll) Run(ctx context.Context, req EnrollRequest) (party.Party, error
 		}
 		out = p
 		detail := fmt.Sprintf("%s roles=%v key roles=%v pools=%v unscoped=%v", p.Name, p.Roles, p.Scope.KeyRoles, p.Scope.Pools, p.Scope.Unscoped)
+		if len(p.Scope.Wallets) > 0 {
+			detail += fmt.Sprintf(" shared wallets=%x", p.Scope.Wallets)
+		}
 		if p.Proof != nil {
 			detail += fmt.Sprintf(" wallet key=%x until=%d", p.Proof.WalletKey[:], p.Proof.Until)
 		}
@@ -386,9 +392,12 @@ func (uc ChangeScope) Run(ctx context.Context, c ScopeChange) (party.Party, erro
 // ScopeText is a scope in words, for the operator and the audit events.
 func ScopeText(s party.Scope) string {
 	if s.Empty() {
-		return "nothing (no key role, or neither a pool nor unscoped)"
+		return "nothing (no key role, or neither a pool nor a shared wallet nor unscoped)"
 	}
 	t := fmt.Sprintf("key roles %v, pools %v", s.KeyRoles, s.Pools)
+	if len(s.Wallets) > 0 {
+		t += fmt.Sprintf(", shared wallets with the script %x", s.Wallets)
+	}
 	if s.Unscoped {
 		t += ", UNSCOPED"
 	}

@@ -239,6 +239,7 @@ func (r *partyRun) desk(ctx context.Context, f *signerFlags) (h multisig.Handler
 		s := sg
 		if err == nil {
 			s.Keys, s.Owned = keys, keys.Owned()
+			s.Shared, err = r.sharedWallets(ctx, sg.NetworkMagic)
 		}
 		return s, err
 	}

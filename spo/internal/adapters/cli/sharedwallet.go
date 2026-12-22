@@ -57,7 +57,8 @@ of its members must sign to spend from it. Every member creates it from the same
 public keys and must see the same address before money goes there.
 
 Anybody pays to it as to any address. To spend from it one member builds the
-payment, and the others sign witness files (spo tx witness).
+payment, and the others sign it over a session (spo tx witness assign) or by
+witness file (spo tx witness export).
 
 Made with --stake its address also has a stake part, which the same M of N members
 decide over: spo wallet shared delegate, claim-rewards and deregister. Without
@@ -84,6 +85,7 @@ func (a *app) printShared(ctx context.Context, s *session, name string, w shared
 	} else {
 		fmt.Fprintln(a.d.Out, "  stake    none: what it holds is delegated to nobody")
 	}
+	fmt.Fprintf(a.d.Out, "  script   %x\n", w.ScriptHash())
 	for _, m := range w.Members {
 		where := ""
 		for _, h := range here {
@@ -207,15 +209,20 @@ wallet. --asset sends native assets, named as in spo wallet send-assets
 (ID=100, ID=ALL); then <amount> is the lovelace to go along, and may be left out
 for the least that the ledger asks for.
 
---signer names the members who sign this payment, exactly as many as the wallet
-requires (all of them when all must sign): the fee counts the signatures, so who
-signs is decided first. --collect NAME signs with the keys that are here and keeps
-the payment under NAME until the others have signed:
+When all keys are here, --signer names the members who sign, exactly as many as the
+wallet requires. --collect NAME signs with the keys that are here and keeps the
+payment under NAME until enough others have signed. Then --signer names the members
+who are asked, at least as many as must sign (without it all of them), and the first
+to sign are enough. Over a session, with a member who is an enrolled party:
+  spo tx witness assign NAME MEMBER PARTY      here, for each member
+  spo party request queue NAME                 here; it goes out in a session
+  spo party approve                            on the member's computer
+  spo tx witness send NAME                     here
+The member's workspace must have the same shared wallet: its device compares the
+request with it. By file:
   spo tx witness export NAME MEMBER FILE       here
   spo tx witness sign FILE --key THEIR-WALLET  on the member's computer
   spo tx witness import NAME FILE              here
-  spo tx witness send NAME                     here
-Members sign by file: a request over a session is refused for a script wallet.
 Nothing else may be spent from the wallet meanwhile.`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(named) > 0 {
@@ -250,7 +257,7 @@ Nothing else may be spent from the wallet meanwhile.`,
 		},
 	}
 	cmd.Flags().StringArrayVar(&named, "asset", nil, "a native asset to send, ID=AMOUNT, ID=ALL or NAME.asset=AMOUNT (repeatable)")
-	cmd.Flags().StringArrayVar(&signers, "signer", nil, "a member who signs this payment (repeatable)")
+	cmd.Flags().StringArrayVar(&signers, "signer", nil, "a member who signs this payment, or with --collect is asked to (repeatable)")
 	cmd.Flags().StringVar(&f.collect, "collect", "", collectHelp)
 	cmd.Flags().StringArrayVar(&f.messages, "message", nil, "CIP-20 message line, at most 64 bytes (repeatable)")
 	addSubmitFlags(cmd, &f.chain, true)
