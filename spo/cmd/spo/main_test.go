@@ -19,6 +19,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
+	_ "github.com/mochipool/workbench/spo/test/cheapkdf" // keeps the package's run time down
 )
 
 // These tests run the real command tree on the real adapters (sealed store,
@@ -176,8 +177,9 @@ func template(t *testing.T) (dir, recoveryKey string) {
 }
 
 // testMemoryLimit is the soft limit of the Go heap of this test binary, and of the
-// copy of it that the PTY tests run as spo. Every passphrase unlock allocates the
-// 256 MiB of Argon2id memory the real workspace uses, so without a limit the heap
+// copy of it that the PTY tests run as spo. Workspaces made here use the weakest
+// Argon2id parameters the binary accepts (test/cheapkdf), but every unlock still
+// allocates their 64 MiB, and some tests use the default 256 MiB: without a limit the heap
 // of a package that unlocks hundreds of times sits at 600 to 900 MiB (garbage the
 // runtime has not yet returned) and, with a child that does the same, the package
 // peaked at about 1.7 GiB. The limit only makes the runtime return memory sooner: no
