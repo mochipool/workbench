@@ -40,11 +40,27 @@ func deskOf(ws *partyrig.Workspace, signer multisig.Signer) multisig.Desk {
 	return multisig.Desk{Coordinator: ws.Coordinator(), Signer: &signer}
 }
 
-// join starts a session of ws, which knows the other party under name.
+// startClock tells when the session read the time first, which is its start.
+type startClock struct {
+	ports.Clock
+	once *sync.Once
+	read chan struct{}
+}
+
+func (c startClock) Now() time.Time {
+	now := c.Clock.Now()
+	c.once.Do(func() { close(c.read) })
+	return now
+}
+
+// join starts a session of ws, which knows the other party under name. It returns
+// when the session has noted its start: what a test does to the clock afterwards
+// happens while the session runs.
 func join(t *testing.T, hub *fakelink.Hub, ws, other *partyrig.Workspace, name string, handle multisig.Handler) *device {
 	t.Helper()
 	d := &device{t: t, ws: ws, link: hub.Link(ws.Identity.Fingerprint, map[string]party.Fingerprint{name: other.Identity.Fingerprint})}
-	s := &session.Session{Link: d.link, Outbox: ws.Outbox(), Handle: handle, Clock: ws.Clock, Poll: 10 * time.Millisecond,
+	clock := startClock{ws.Clock, new(sync.Once), make(chan struct{})}
+	s := &session.Session{Link: d.link, Outbox: ws.Outbox(), Handle: handle, Clock: clock, Poll: 10 * time.Millisecond,
 		Retry: func(int) time.Duration { return 20 * time.Millisecond },
 		Event: func(e session.Event) { d.mu.Lock(); d.evs = append(d.evs, e); d.mu.Unlock() }}
 	run, cancel := context.WithCancel(ctx)
@@ -63,6 +79,7 @@ func join(t *testing.T, hub *fakelink.Hub, ws, other *partyrig.Workspace, name s
 		})
 	}
 	t.Cleanup(d.stop)
+	<-clock.read
 	return d
 }
 
