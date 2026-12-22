@@ -2,6 +2,8 @@
 
 Work with another operator, each on your own computer: send messages, ask for a signature, approve one. Your devices talk to each other directly. There is no server to run or to trust, and what you send to a peer who is away waits in your outbox until you are both online.
 
+New to this? Do [Your first collaboration](../tutorials/first-collaboration.md) once.
+
 > **Not confirmed between separate machines.** This is tested with two workspaces in one process over a local relay (issue #44). If two devices do not find each other, use the files of [the last section](#without-a-connection).
 
 ## Before you begin
@@ -13,7 +15,7 @@ Work with another operator, each on your own computer: send messages, ask for a 
 
 Below, Alice builds the transactions and Bob owns a stake key.
 
-1. Both make an identity: `spo party init --label "alice" --tailcat` (and `"bob"`). An identity made without `--tailcat` cannot connect.
+1. Both make an identity: `spo party init --label "alice"` (and `"bob"`). If it says `FILE ONLY`, the workspace is in offline mode and cannot open sessions.
 2. Alice: `spo party export alice.id`, and gives Bob the file.
 3. Bob: `spo party enroll alice.id --as alice --role coordinator --key-role stake --pool POOLID`. He types the first four groups of the fingerprint, which Alice **reads to him over the phone**. This step is what makes everything after it safe.
 4. Bob: `spo party card export bob.card --for alice`, and gives Alice the file.
@@ -47,8 +49,10 @@ A message is only text. If one asks you to do something with a key, check it ove
 
 ## 4. Ask for a signature and answer
 
-1. Alice: `spo pool register POOL PAYER --allow-pending`, then `spo party request queue POOL --purpose "register POOL"`.
-2. Bob sees `signing request ... from alice` in `spo inbox`. He runs `spo party review ID`, and then `spo party approve ID` or `spo party refuse ID`. In online mode he adds `--own-snapshot FILE`, his own view of the chain, to these and to `spo session`. Without any view of his own his device refuses every request that comes over the network.
+Before the first time, Alice needs the **public** half of Bob's stake key. Bob: `spo stake export-key bpay bpay.vkey`. Alice: `spo stake import-key bpay bpay.vkey`, and she reads the stake address it prints to Bob. In the pool descriptor the owner is `bpay:bob`: his account, a colon, and **the name she enrolled his device under**. With `bpay:external` there is nobody to send the request to.
+
+1. Alice: `spo pool register POOL PAYER --allow-pending` (and `--allow-unverified` for a first registration in light mode), then `spo party request queue POOL --purpose "register POOL"`.
+2. Bob sees `signing request ... from alice` in `spo inbox`. He runs `spo party review ID`, and then `spo party approve ID` or `spo party refuse ID`. In online mode he adds `--own-snapshot FILE`, his own view of the chain, to these and to `spo session`. Without any view of his own his device refuses every request that comes over the network, and Alice is **not** told. The same happens when his chain provider fails at that moment. His session says so; Alice sends it again with `spo party request queue POOL --renew`.
 3. The answer goes back by itself. Alice's session says that the collection is complete, and she runs `spo pool register POOL PAYER` again to finish.
 
 ## 5. See what became of what you sent
@@ -63,20 +67,26 @@ A message is only text. If one asks you to do something with a key, check it ove
 | `expired at T: it was not delivered to bob, and it is not sent any more` | Queue it again if it still matters. |
 | `waiting for a file: ...` | It cannot go over the network. See the next section. |
 
-A signing request waits at most 7 days, and never longer than its transaction is valid. Everything else waits at most 30 days.
+A signing request never waits longer than its transaction is valid. For a pool registration that is **about 27 hours**, so agree on a time. The upper limit is 7 days. Everything else waits at most 30 days.
 
 ## Without a connection
 
-Everything also travels as files, which is the only way for an air-gapped machine and for a pool cold key:
+Everything also travels as files, which is the only way for an air-gapped machine:
 
 1. `spo outbox export DIR` writes what waits. Carry the files.
 2. The other side: `spo inbox import DIR`, and `spo outbox export` for the answer.
 
 If a file was lost, `spo outbox retry ID` makes the item wait again.
 
+A pool **cold key** never signs over a network, and today no command makes a request for one either: it signs on the computer that holds it. When that computer has no network, carry the transaction in `offlineTransfer.json`:
+
+1. Online: `spo offline new`, then `spo offline add NAME --address ADDR` with the address that pays (the keys are on the other computer, so give the address itself).
+2. Carry the file. On the cold computer: `spo pool cert generate POOL`, `spo pool register POOL PAYER`.
+3. Carry it back. Online: `spo offline execute`.
+
 ## When something changes
 
 * **You renew your wallet proof:** `spo party bind ...`, then `spo party proof send`. Each peer confirms it with `spo party proof accept NAME` and the groups you read to them.
 * **You replace your identity:** open sessions on both sides, stop yours, and run `spo party rotate --link`. Peers that are online get the announcement at once; for the others it waits for a file. Each peer confirms with `spo party rotation accept NAME`.
-* **You lose a device:** from another device of yours, `spo party proof revoke --key NAME --of LOSTDEVICE` tells the peers that your wallet does not vouch for it any more. Then **phone them**: only `spo party revoke NAME` on their side shuts the device out.
+* **You lose a device.** Assume that whoever has it knows the passphrase, and move what its keys control. From another device of yours, `spo party proof revoke --key NAME --of LOSTDEVICE` tells the peers that your wallet does not vouch for it any more. Then **phone them**: only `spo party revoke NAME` on their side shuts the device out.
 * **A peer loses a device:** `spo party revoke NAME`. What waits for it is dropped, and nothing is sent to it or accepted from it any more.
