@@ -297,7 +297,7 @@ spo provider token set {koios,demeter,ogmios} [--token-fd N]
 spo provider token clear {koios,demeter,ogmios}
 ```
 
-Store or remove the provider's API token as a secret record in the sealed workspace. `set` reads the token without echo or from `--token-fd`; with neither a terminal nor `--token-fd` it fails with "no terminal to ask for the token on". The token is not written to `spo.toml` and is never printed. In light mode it is loaded from the store when a command starts and given to the client. `demeter` and `ogmios` name the same record: `ogmios`, or the `token_record` of `[ogmios]`. That key is sent as the `dmtr-api-key` header; no redirect is followed.
+Store or remove the provider's API token as a secret record in the sealed workspace. `set` reads the token without echo or from `--token-fd`; with neither a terminal nor `--token-fd` it fails with "no terminal to ask for the token on". The token is not written to `spo.toml` and is never printed. In light mode it is loaded from the store when a command starts and given to the client. `clear` says `No token was stored.`, and exits 0, when there is none. `demeter` and `ogmios` name the same record: `ogmios`, or the `token_record` of `[ogmios]`. That key is sent as the `dmtr-api-key` header; no redirect is followed.
 
 **A key belongs to one endpoint.** `set` stores, beside the key and inside the sealed store, the scheme, host and port of the endpoint `spo.toml` names at that moment (for Koios without a `url`, the network's public API), prints it, and the key is sent there and nowhere else. A command runs without the key, and says on standard error `The stored <provider> API key is NOT sent: ...`, when:
 

@@ -57,8 +57,10 @@ var contextOf = map[string]ctx{
 	"internal/app/poll": poolOps, "internal/app/poolkey": poolOps, "internal/app/poolops": poolOps,
 	"internal/app/query": poolOps, "internal/app/registry": poolOps, "internal/app/stake": poolOps,
 	"internal/app/txconfirm": poolOps, "internal/app/txflow": poolOps, "internal/app/txsettle": poolOps,
-	"internal/app/wallet":   poolOps,
-	"internal/app/handles":  chainAcc,
+	"internal/app/wallet": poolOps,
+	// the names of wallets, pools, DReps, committee members and policies
+	"internal/app/owners":  poolOps,
+	"internal/app/handles": chainAcc, "internal/app/providerkey": chainAcc,
 	"internal/app/multisig": collab, "internal/app/parties": collab, "internal/app/proofsign": collab, "internal/app/ownproof": collab,
 	"internal/app/mail": mailCtx, "internal/app/session": mailCtx,
 	"internal/app/peerlink": peerLink,
