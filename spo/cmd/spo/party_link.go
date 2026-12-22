@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
@@ -12,6 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat"
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat/peertunnel"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
+	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
@@ -71,6 +73,12 @@ func (l lockedLink) Close() error {
 	return err
 }
 
+// elsewhere is peertunnel.ErrInUse in the words a driver of the command tree knows.
+type elsewhere struct{ error }
+
+func (e elsewhere) Unwrap() error        { return e.error }
+func (e elsewhere) Is(target error) bool { return target == uidesk.ErrElsewhere }
+
 func wireLink(reg partystore.Registry, vault ports.NamedVault, workspace string) cli.LinkOps {
 	tunnel := func(derp string, onFault func(error)) peertunnel.Tunnel {
 		return peertunnel.New(peertunnel.Config{Vault: vault, DERPMapURL: derp, Region: derpRegion, OnStuck: onFault})
@@ -84,6 +92,9 @@ func wireLink(reg partystore.Registry, vault ports.NamedVault, workspace string)
 		},
 		Start: func(ctx context.Context, c cli.LinkConfig) (peerport.Link, error) {
 			release, err := lockTunnel(workspace)
+			if errors.Is(err, peertunnel.ErrInUse) {
+				return nil, elsewhere{err}
+			}
 			if err != nil {
 				return nil, err
 			}

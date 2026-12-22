@@ -82,9 +82,19 @@ type app struct {
 	storeFlag string
 	place     StatePlace
 	state     StateSession
+	// stateClass is the class the state was opened for.
+	stateClass string
+	// loan is the open workspace of a session in the same program, lent to this
+	// command (shared.go); loanQuiet says that the command asks for no credential to
+	// use it.
+	loan      *liveDesk
+	loanQuiet bool
 }
 
 func newApp(d Deps) *app {
+	if d.Shared != nil {
+		d.Sealed = d.Shared.guard(d.Sealed)
+	}
 	a := &app{d: d, term: d.Terminal, recoveryFD: -1, passFD: -1, fido2PinFD: -1, coldFD: -1, newColdFD: -1}
 	if a.term == nil {
 		a.term = NewTerminal(0, d.Err)
@@ -95,6 +105,9 @@ func newApp(d Deps) *app {
 func (a *app) workspaceFile() string {
 	if a.lay != nil {
 		return a.lay.file // the verified scratch store file of a layout opened read-only
+	}
+	if a.loan != nil {
+		return a.loan.file
 	}
 	if a.state != nil {
 		return a.state.File()
@@ -197,6 +210,8 @@ type noticeLog struct {
 	a     *app
 	st    SealedStore
 	shown int
+	// keep: the store belongs to the session that lent it, and close leaves it open.
+	keep bool
 }
 
 func (l *noticeLog) flush() {
@@ -209,6 +224,10 @@ func (l *noticeLog) flush() {
 // close closes the store and prints what Close noted. A close error becomes
 // *errp unless a more specific error is already there.
 func (l *noticeLog) close(errp *error) {
+	if l.keep {
+		l.flush()
+		return
+	}
 	cerr := l.st.Close()
 	l.flush()
 	if cerr != nil && *errp == nil {
@@ -286,6 +305,9 @@ func (a *app) open(ctx context.Context) (*session, error) {
 		return nil, errors.New("internal error: the workspace was asked for before the command's checks ran; nothing was opened")
 	case modeLayout:
 		return nil, fmt.Errorf("%w (internal error: the layout was not opened for this command; nothing was opened)", ErrLayoutReadOnly)
+	}
+	if a.loan != nil {
+		return a.openLoan(ctx)
 	}
 	if a.upstream {
 		if exists(a.workspaceFile()) {

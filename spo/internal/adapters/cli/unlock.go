@@ -1071,6 +1071,11 @@ func (a *app) cleanupAfterEveryCommand(root *cobra.Command) {
 	walk = func(c *cobra.Command) {
 		if run := c.RunE; run != nil {
 			c.RunE = func(cmd *cobra.Command, args []string) (err error) {
+				release, err := a.takeTurn(cmd)
+				if err != nil {
+					return err
+				}
+				defer release() // last: the state is closed before another command opens it
 				defer func() { a.closeState(cmd.Context(), &err) }()
 				defer a.destroyPINs()
 				defer a.closeLayout() // the scratch store file of a layout opened read-only, on every exit

@@ -278,6 +278,19 @@ func (o Outbox) All(ctx context.Context) ([]OutItem, error) {
 	return out, err
 }
 
+// Look is All for a live view: it reads only. What All would drop or mark
+// (an item whose recipient was revoked, one whose time ran out) it leaves as it
+// is, for the next command or the running session to settle.
+func (o Outbox) Look(ctx context.Context) ([]OutItem, error) {
+	var out []OutItem
+	err := o.Store.View(ctx, func(r ports.NamedReader) error {
+		var err error
+		out, err = readOutbox(r)
+		return err
+	})
+	return out, err
+}
+
 // Due lists, in the order they were queued, the items the peer link may carry: they
 // wait, their time has not run out, and the cold-key rule does not keep them for a
 // file. What an older transport only wrote to a connection was never

@@ -50,8 +50,12 @@ questions (passphrase, confirmations) in a modal, exactly as the command
 phrases them. The TUI has no behaviour of its own: whatever a command refuses,
 confirms or records is what you get on the command line.
 
-The global flags (-C DIR, --accept-rollback) apply to the
-whole session. The workspace is not opened until a command needs it.`,
+A session with your peers (spo session) can run in the background while you work:
+s starts and stops it, and the inbox, the outbox and the peers have a screen each.
+
+The global flags (-C DIR, --accept-rollback) apply to everything you do in it.
+The workspace is not opened until a command needs it, and stays open while a
+session runs. spo without a command opens this UI at a terminal.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !isTerminal(int(os.Stdin.Fd())) || !isTerminal(int(os.Stdout.Fd())) {
@@ -61,7 +65,9 @@ whole session. The workspace is not opened until a command needs it.`,
 			if err != nil {
 				return err
 			}
+			build, desk := sharing(build)
 			return tui.Run(cmd.Context(), tui.Options{
+				Desk:     desk,
 				Factory:  tuiFactory(build),
 				Globals:  globals,
 				Status:   func() tui.Status { return workspaceStatus(dir, globals) },
@@ -70,6 +76,17 @@ whole session. The workspace is not opened until a command needs it.`,
 			})
 		},
 	}
+}
+
+// sharing makes every command tree of one program run use the same open workspace
+// (cli.Shared), and returns where its lists are read.
+func sharing(build depsBuilder) (depsBuilder, *cli.Shared) {
+	shared := cli.NewShared()
+	return func(out, errw io.Writer, term cli.Terminal) (cli.Deps, error) {
+		deps, err := build(out, errw, term)
+		deps.Shared = shared
+		return deps, err
+	}, shared
 }
 
 // tuiNames is how the TUI learns the names the workspace holds, for
@@ -149,13 +166,14 @@ func workspaceStatus(dir string, globals []string) tui.Status {
 	case err == nil:
 		s.Network, s.Mode = cfg.Network, cfg.Mode
 	case errors.Is(err, os.ErrNotExist):
-		s.State = "no workspace here: run init"
+		s.State, s.Empty = "no workspace here: run init", true
 	default:
 		s.State = "spo.toml: " + err.Error()
 	}
 	if pl, err := newStatePlaces().resolve(storeFlagOf(globals), dir); err != nil {
 		s.State = "store: " + err.Error()
 	} else if pl != nil {
+		s.Empty = false
 		if _, here := pl.OnThisComputer(); !here {
 			// nothing is asked of the location for a header
 			s.State = "sealed, at " + pl.String() + ": fetched while a command runs"
@@ -163,6 +181,7 @@ func workspaceStatus(dir string, globals []string) tui.Status {
 	}
 	if s.State == "" || s.State == "no workspace here: run init" {
 		if _, err := os.Lstat(filepath.Join(dir, cli.WorkspaceFile)); err == nil {
+			s.Empty = false
 			s.State = "sealed: opened only while a command runs"
 		}
 	}

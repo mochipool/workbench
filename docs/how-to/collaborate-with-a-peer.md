@@ -33,6 +33,18 @@ Outbox: 1 waiting (spo outbox). Inbox: 0 unread, 0 for your decision (spo inbox)
 
 Leave it open and work in another terminal. It says who comes and goes, delivers what waits, and shows messages as they arrive. A device that should stay reachable without you runs `spo serve` instead: see [Run as a service](./run-as-a-service.md).
 
+### Or stay in one terminal
+
+Run `spo` with no arguments. It opens the [terminal UI](../reference/spo-tui.md), where the session runs in the background while you work.
+
+1. Press `s` and type your passphrase. The bottom line says `session ON` and how many peers are online.
+2. Press `4` for your peers, and `m` on one to write to them.
+3. Press `2` for the inbox. `enter` on a signing request shows its review; there, `a` approves and `r` refuses.
+4. Press `3` to see whether they have what you sent, and `1` to go back to the commands.
+5. Press `s` to stop the session, or `q` to quit.
+
+A session keeps the workspace open: stop it before you leave the computer.
+
 ## 3. Send a message
 
 ```console

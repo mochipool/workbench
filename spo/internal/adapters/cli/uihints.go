@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"strings"
+
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
@@ -62,6 +64,20 @@ func MarkForUI(root *cobra.Command) {
 		}
 	}
 	walk(root)
+	for path, line := range welcome {
+		if c, _, err := root.Find(strings.Fields(path)); err == nil && commandPath(c) == path {
+			if c.Annotations == nil {
+				c.Annotations = map[string]string{}
+			}
+			c.Annotations[uihint.Welcome] = line
+		}
+	}
+}
+
+// welcome is what a driver offers where there is no workspace yet.
+var welcome = map[string]string{
+	"init":         "Create a new workspace here",
+	"store attach": "Use a workspace that is kept elsewhere (a bucket, another directory)",
 }
 
 func setAnnotation(f *pflag.Flag, key, value string) {

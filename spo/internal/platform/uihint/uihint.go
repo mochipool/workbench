@@ -33,6 +33,18 @@ const (
 	// one or more folders (`workspace import`).
 	GuidedImport = "import-folders"
 
+	// Desk marks the two commands that hold the workspace open while the operator
+	// works on in the same program (package uidesk). Such a driver runs them in the
+	// background. DeskSession is the peer session, DeskLists the same lists with no
+	// connection.
+	Desk        = "spo.ui/desk"
+	DeskSession = "session"
+	DeskLists   = "lists"
+
+	// Welcome marks a command that a driver offers first where there is no
+	// workspace yet; its value is the line it is offered with.
+	Welcome = "spo.ui/welcome"
+
 	// Global marks a persistent flag of the root that the driver fixes for
 	// its whole session (the workspace directory, the layout), so it is not
 	// offered again in each command's form.

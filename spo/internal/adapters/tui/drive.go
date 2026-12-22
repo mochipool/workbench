@@ -171,7 +171,41 @@ func (d *Driver) Back() { d.key("esc") }
 func (d *Driver) Screen() string { return d.m.render() }
 
 // Close wipes what the session holds.
-func (d *Driver) Close() { d.m.Wipe() }
+func (d *Driver) Close() {
+	d.m.Wipe()
+	done := make(chan struct{})
+	go func() { d.m.running.Wait(); close(done) }()
+	for deadline := time.After(closeWait); ; {
+		select {
+		case msg := <-d.ch:
+			if o, ok := msg.(outMsg); ok {
+				wipe(o.data)
+			}
+		case <-done:
+			return
+		case <-deadline:
+			return
+		}
+	}
+}
+
+// Until processes what the commands and the session send until cond holds for the
+// screen as drawn.
+func (d *Driver) Until(timeout time.Duration, cond func(screen string) bool) error {
+	deadline := time.After(timeout)
+	for !cond(d.Screen()) {
+		select {
+		case msg := <-d.ch:
+			d.m.Update(msg)
+		case <-deadline:
+			return fmt.Errorf("timed out; the screen is:\n%s", d.Screen())
+		}
+	}
+	return nil
+}
+
+// Resize is what a terminal of that size would report.
+func (d *Driver) Resize(w, h int) { d.m.Update(tea.WindowSizeMsg{Width: w, Height: h}) }
 
 // FormLabels lists the fields of the open form.
 func (d *Driver) FormLabels() []string {

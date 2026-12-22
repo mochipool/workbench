@@ -65,6 +65,15 @@ func (m *model) loadNames() {
 		return
 	}
 	m.names.tried = true
+	if m.desk.on() { // the open workspace is read: not on the goroutine that draws
+		m.names.loading = true
+		lister, send := m.opts.Names, m.send
+		go func() {
+			lists, err := lister(context.Background(), nil)
+			send(namesMsg{lists: lists, err: err})
+		}()
+		return
+	}
 	lists, err := m.opts.Names(context.Background(), nil)
 	switch {
 	case errors.Is(err, ErrLocked):
@@ -181,6 +190,10 @@ func (m *model) unlockKey(k keyInput) {
 
 func (m *model) namesDone(msg namesMsg) {
 	m.names.loading = false
+	if errors.Is(msg.err, ErrLocked) {
+		m.names.locked = true
+		return
+	}
 	if msg.err != nil {
 		m.notice = "could not list names: " + CleanLine(msg.err.Error())
 		return

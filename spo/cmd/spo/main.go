@@ -62,6 +62,11 @@ func run() int {
 	}
 
 	root := buildRoot(deps)
+	args := os.Args[1:]
+	if isTerminal(int(os.Stdin.Fd())) && isTerminal(int(os.Stdout.Fd())) {
+		args = homeArgs(buildRoot(deps), args, os.Getenv("TERM"))
+	}
+	root.SetArgs(args)
 	if err := root.ExecuteContext(ctx); err != nil {
 		if errors.Is(err, secret.ErrMemoryLimit) {
 			err = errors.New(cli.MemlockAdvice)
@@ -70,6 +75,28 @@ func run() int {
 		return cli.ExitCode(err)
 	}
 	return 0
+}
+
+// homeArgs is the command line of a person at a terminal who named no command: the
+// terminal UI. Anything else, a mistake and a question for help included, is left as it is,
+// and so is a terminal that cannot show a full screen. probe is a command tree that is not
+// run. The caller has seen that both ends are terminals: a script gets the help text, as
+// always.
+//
+// spec: SPO-Xmail-IF-032
+func homeArgs(probe *cobra.Command, args []string, term string) []string {
+	if term == "" || term == "dumb" {
+		return args
+	}
+	if c, _, err := probe.Find(args); err != nil || c != probe {
+		return args
+	}
+	probe.InitDefaultHelpFlag()
+	probe.InitDefaultVersionFlag()
+	if err := probe.ParseFlags(args); err != nil || probe.Flags().NArg() > 0 || probe.Flags().Changed("help") || probe.Flags().Changed("version") {
+		return args
+	}
+	return append(append([]string(nil), args...), "tui")
 }
 
 // buildRoot is the command tree of the binary: the tree of the cli package, the

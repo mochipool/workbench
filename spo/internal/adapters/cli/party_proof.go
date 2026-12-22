@@ -538,10 +538,15 @@ type peerView struct {
 	now     time.Time
 	revokes parties.WalletRevokes
 	offers  map[string]multisig.ProofOffer // by local name
+	// found is told what a lookup found, nil when nobody keeps it.
+	found func(p party.Fingerprint, address, text string)
 }
 
 func (r *partyRun) peerView(ctx context.Context, lookup bool, skip string) (peerView, error) {
 	v := peerView{skip: skip, now: r.env.Clock.Now()}
+	if sh := r.a.d.Shared; sh != nil {
+		v.found = sh.remember
+	}
 	if r.o.Mode == ModeOffline {
 		v.skip = "offline mode"
 	} else if lookup {
@@ -704,6 +709,14 @@ func (v peerView) handleText(ctx context.Context, p party.Party) string {
 	if why != "" {
 		return "not looked up (" + why + ")"
 	}
+	text := v.lookupHandle(ctx, addr)
+	if v.found != nil {
+		v.found(p.Fingerprint, addressText(addr), text)
+	}
+	return text
+}
+
+func (v peerView) lookupHandle(ctx context.Context, addr []byte) string {
 	got := v.labels.At(ctx, chain.Address(addressText(addr)))
 	var by []string
 	for _, s := range got.Sources {
