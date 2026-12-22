@@ -1,6 +1,6 @@
 # Security review, December 2026
 
-This page holds five reviews. [Round two](#round-two-the-peer-link-the-mail-and-the-workspace-state) covers the peer link, the mail and the workspace state in a bucket. [Round three](#round-three-holder-peers-and-the-session-in-the-tui) covers holder peers and the session inside the TUI. [Round four](#round-four-one-card-meeting-turns-on-a-bucket-and-the-co-owner-registration) covers the cards and the new dial key, sessions on a bucket, and the registration with a co-owner. [Round five](#round-five-checkpoints-the-relay-shared-wallets-hosts-the-tui-and-the-release) covers signed checkpoints, a second security key, `spo relay`, collected signatures and shared wallets, the hosts, the TUI and the release.
+This page holds six reviews. [Round two](#round-two-the-peer-link-the-mail-and-the-workspace-state) covers the peer link, the mail and the workspace state in a bucket. [Round three](#round-three-holder-peers-and-the-session-in-the-tui) covers holder peers and the session inside the TUI. [Round four](#round-four-one-card-meeting-turns-on-a-bucket-and-the-co-owner-registration) covers the cards and the new dial key, sessions on a bucket, and the registration with a co-owner. [Round five](#round-five-checkpoints-the-relay-shared-wallets-hosts-the-tui-and-the-release) covers signed checkpoints, a second security key, `spo relay`, collected signatures and shared wallets, the hosts, the TUI and the release. [Round six](#round-six-the-new-node-key-withdrawn-proofs-holders-the-outbox-and-several-approvals) covers what was merged beside round five.
 
 A review of the work merged for [ADR 0016](../explanation/adr/0016-one-binary-peer-mail.md): the wallet proof between peers, the ADA Handle lookup, the Ogmios adapter, the backup sink on the standard library's HTTP client, and what the removal of the relay left. It covers the changes `dfdba116..84e738f8`. The reviewer did not write the code. It was read and tested in process, against stand-ins: no real device, Ogmios, Koios, S3 or STS was used.
 
@@ -293,5 +293,51 @@ By reading, with the existing tests, unless a test is named.
 
 * Real networks, buckets, security keys, and the services started by systemd or launchd.
 * The code of the DERP server and of the tunnel beyond how they are called.
-* What was merged at the same time: the renewal of proofs, shares at a holder, `outbox remove`, the new node key of `party rotate --tailcat`, and several approvals in one unlock.
+* What was merged at the same time: the renewal of proofs, shares at a holder, `outbox remove`, the new node key of `party rotate --tailcat`, and several approvals in one unlock. Round six covers them.
 * The construction of the transactions, and the wording of the guides.
+
+# Round six: the new node key, withdrawn proofs, holders, the outbox and several approvals
+
+A sixth review, of the work that round five names as not reviewed: the new node key of `party rotate --tailcat` and its acceptance (A), renewal and withdrawal of wallet proofs (B), shares and padding at a holder (C), `outbox remove` (D), several approvals in one unlock (E), and how these were merged (F). It covers the tree at `607b245d`. The reviewer did not write the code. It was read, and what is marked as a test was run in process. Nothing ran between two machines.
+
+## Findings of round six
+
+No finding is critical or high.
+
+| Id | Severity | Area | What can happen | State | Test |
+| --- | --- | --- | --- | --- | --- |
+| X1 | medium | A, the announced address | Only the envelope vouched for the address in a rotation announcement, and the identity that is replaced seals it. Every peer has the same statement. Whoever stole the old identity key and gets the statement from one peer sends Carol the genuine statement with an address of his choice: the right node key at his own relay, or a wrong shared key. It takes the place of the genuine announcement, the groups Carol types are right, and her link to the party goes through the thief's relay, which sees when and how much, or goes nowhere. He cannot pose as the party. | **fixed**: the new identity signs the address (SPO-Xparty-SEC-860). The announcement with an address has a new form; a device that knows only the form before refuses it, and is enrolled anew or updated | `TestReviewTheAddressOfARotationIsTheNewIdentitys` |
+| X2 | low | A, a second announcement | One announcement of a party waits at a time. Whoever has the old key sends one for an identity of his own after the genuine one. The groups do not match and nothing changes, but the genuine announcement is gone, and the same envelope again is a repeat. The operator was told only that the announcement is "not theirs". | **fixed** as far as it goes: the receiver sees that two identities were announced, and is told to revoke and enroll from scratch (SPO-Xparty-SEC-861). Residual, T15 | `TestReviewTwoAnnouncementsForTwoIdentities` |
+| X3 | medium | D, `outbox remove` | A removal and a send that ran at once were both believed. A signature on its way to the coordinator, to a holder or into a file was "withdrawn", its request waited for a decision again, and then the outbox said "delivered". The operator who refuses the request believes that no signature left. A signing request that was removed while a holder or a file got it read "it was not sent", and the signer was never told; the same when the acknowledgement of a direct send was lost. | **fixed**: the outbox records that an item is leaving before it leaves, in one transaction with the check that it still waits (SPO-Xmail-INV-860) | `TestReviewAnAnswerOnItsWayIsNotTakenBack`, `TestMailRequestTakenOutWhileItIsSent` |
+| X4 | low | B, revoke by the device | A peer that sends an ever newer revoke for its own proof had each one told as "ends the wallet proof", an important event, and none counted as mail that changes nothing (SPO-Xmail-SEC-020). The limits for each sender hold, so it is noise in the log and the inbox. | **fixed**: only the revoke that ends the proof says so | `TestDeviceRevokesItsOwnProofs` |
+| X5 | note | C, order | A holder can hand over the notice that a request is withdrawn before the request itself. The notice is refused, as nothing is there to withdraw, and the request then waits as if it held. The coordinator takes no answer to it. | **waived**: ADR 0017 and SPO-Xmail-SEC-008 say that a holder can reorder; a signature given to such a request is refused | none; read only |
+| X6 | note | C, shares | Each recipient has an equal share of a sender's 32 places at a holder, one at least. With mail for more than 32 recipients the last ones have no place. | **waived**: the mail still goes directly, and groups are far smaller | none; read only |
+
+## Checked and found sound in round six
+
+By reading, with the existing tests, unless a test is named.
+
+**A. The new node key.**
+
+* **Forged and replayed announcements.** A statement needs the signatures of both identities and must come from the one it replaces. After the acceptance the old identity is revoked, so nothing it sends counts. The acceptance compares the typed groups again inside its transaction, so an announcement that came in while the operator typed is refused.
+* **An older peer** refuses the form with an address and changes nothing.
+* **The address** must lead to the new node key, passes the rules of a card for its relay, and is dropped with a rejection, a newer announcement or a revocation. The keys of this device and of other parties are refused. The errors shown for a bad one quote what the peer chose.
+* **Two rotations.** A second one is refused while the announcements of the first are undelivered; a change of the identity meanwhile is found in the transaction.
+* **A session that runs.** The command takes the lock of the tunnel before it asks, and again before it writes. A listener that finds another key in the roster starts anew.
+* **What the stolen keys can do.** The node key alone reaches the Hello and no further; before it there are 16 handshakes in all, 2 for a peer, 15 seconds each, and nothing is answered. With the identity key as well, the thief is the party until the peer accepts or revokes. On a private relay the old key is admitted until its administrator puts the new pass in, which lets him use the relay, and reach there only peers that have not accepted. Both commands say so.
+
+**B. Proofs.** A revoke by the device is verified under the enrolled key of the sender, with the device in the signed bytes, so nobody else can withdraw a proof. It is kept while the party is enrolled, and checked at enrollment, at an offer, at its acceptance and at a rotation, so a replay brings no proof back. `party list` says who withdrew it. A question for a newer proof makes one entry for each party and starts no work.
+
+**C. Holders.** The filling is inside the seal, has one form for each content, and is taken off before the usual checks. A wrapped message in another, one that comes directly, and one for a cold key are refused. Grants end with an identity. A repeat is recorded against the holder. A receipt counts only from the recipient.
+
+**E. Several approvals.** Each request has its own review, question and credential. What was typed ahead is thrown away right before each question, and the answer without a yes is no. A failure ends the run; what was signed before stays signed and queued, and the rest waits.
+
+**F. The merge.** `Registry.Relink` changes nothing for a party that changed since it was read. `LinkKeys` are made in the transaction that needs them.
+
+**WP7** stays open: the review of a witness file is in `poolwitness.go`, which others were changing at the time. The register says how to close it.
+
+## Not reviewed in round six
+
+* Real networks, a private relay between machines, and three devices with a holder.
+* The construction of transactions, the review of a witness file and `pool witness`, which were being changed.
+* The code of the tunnel library, beyond how it is called.
