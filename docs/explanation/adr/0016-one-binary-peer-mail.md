@@ -79,7 +79,7 @@ Built 2026-12-22 (issues #35 and #46; [Xmail](../../../spec/extensions/Xmail.md)
 * **Wallet revoke** is applied on arrival, because the wallet's signature is its authority and it only removes trust. A newer binding needs the typed fingerprint again.
 * **`party serve` and `party connect`** are deprecated and kept for invitations made before link cards.
 * **In the TUI** the session runs in the background, with live lists of the inbox, the outbox and the peers; commands use the workspace that it holds ([ADR 0009](./0009-tui.md#a-session-in-the-background-as-built-2026-12-22)). A session and the commands beside it share one open workspace in one process. Two processes take turns, on a bucket too (decision 6).
-* **Not built.** Bundles: the envelope type exists, and no use case makes or takes one. A revoke signed by the device instead of the wallet. A command that takes an item out of the outbox.
+* **Not built.** Bundles: the envelope type exists, and no use case makes or takes one. A command that takes an item out of the outbox.
 * **Not confirmed on separate machines** (issue #44): all of it ran in one process, over a local DERP server at most.
 
 ### 4. Peer link: one engine, symmetric peers

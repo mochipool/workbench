@@ -17,7 +17,8 @@ import (
 
 // A revoke of a wallet proof (SPO-Xmail-IF-011): a wallet key withdraws what it
 // said of one device, or of every device. It is the wallet's signature that
-// counts, not who delivered it. It only takes a label away, so it takes effect on
+// counts, not who delivered it. A device can withdraw every proof made for itself
+// with its own key (IF-048). It only takes a label away, so it takes effect on
 // arrival; the wallet proof itself stays recorded and is shown as revoked.
 
 var revokesRef = ports.NamedRef{Name: "revokes", Kind: ports.PeerProofs}
@@ -28,11 +29,11 @@ var (
 	// there is nothing the revoke could withdraw.
 	ErrRevokeUnknown = errors.New("the revoke is signed by a wallet key that vouches for no party enrolled here")
 	// ErrProofRevoked: the wallet key withdrew the binding.
-	ErrProofRevoked = errors.New("the wallet key revoked this wallet proof: a new one must start after the revoke")
+	ErrProofRevoked = errors.New("the wallet key or the device revoked this wallet proof: a new one must start after the revoke")
 )
 
 type storedRevoke struct {
-	Wallet string `json:"wallet"`
+	Wallet string `json:"wallet"`           // empty: the device's own revoke, of every key
 	Device string `json:"device,omitempty"` // empty: every device of the key
 	Before int64  `json:"before"`
 }
@@ -59,6 +60,12 @@ func ReadRevokes(r ports.NamedReader) (WalletRevokes, error) {
 func (v WalletRevokes) tombstones(k party.WalletKey, device party.Fingerprint) walletproof.Tombstones {
 	t := walletproof.NoTombstones()
 	for _, x := range v.list {
+		if x.Wallet == "" { // the device's own
+			if x.Device == hex.EncodeToString(device[:]) {
+				t = t.Merge(walletproof.ScopeDevice, x.Before)
+			}
+			continue
+		}
 		if x.Wallet != hex.EncodeToString(k[:]) {
 			continue
 		}
@@ -72,15 +79,28 @@ func (v WalletRevokes) tombstones(k party.WalletKey, device party.Fingerprint) w
 	return t
 }
 
-// Revoked reports that the wallet key withdrew the binding, and from when.
+// Withdrawal is when a wallet proof was withdrawn, and by whom: the wallet key, or
+// with ByDevice the device it was made for.
+type Withdrawal struct {
+	At       time.Time
+	ByDevice bool
+}
+
+// Revoked reports that the wallet key or the device withdrew the binding.
 //
-// spec: SPO-Xmail-IF-011
-func (v WalletRevokes) Revoked(p party.WalletProof) (time.Time, bool) {
+// spec: SPO-Xmail-IF-011, SPO-Xmail-IF-048
+func (v WalletRevokes) Revoked(p party.WalletProof) (Withdrawal, bool) {
 	t := v.tombstones(p.WalletKey, p.Device)
-	if !walletproof.Invalidated(walletproof.Binding{Device: p.Device, From: p.From, Until: p.Until}, t) {
-		return time.Time{}, false
+	b := walletproof.Binding{Device: p.Device, From: p.From, Until: p.Until}
+	if !walletproof.Invalidated(b, t) {
+		return Withdrawal{}, false
 	}
-	return time.Unix(max(t.Pair, t.All), 0).UTC(), true
+	wallet := t
+	wallet.Device = walletproof.NoTombstone
+	if walletproof.Invalidated(b, wallet) {
+		return Withdrawal{At: time.Unix(max(t.Pair, t.All), 0).UTC()}, true
+	}
+	return Withdrawal{At: time.Unix(t.Device, 0).UTC(), ByDevice: true}, true
 }
 
 // Check is ErrProofRevoked for a binding that a revoke covers.
@@ -125,13 +145,28 @@ func RecordRevoke(w ports.NamedWriter, ps []party.Party, vr walletproof.Verified
 	if !slices.ContainsFunc(ps, concerns) && !offered(k) {
 		return nil, ErrRevokeUnknown
 	}
-	all, err := ReadRevokes(w)
-	if err != nil {
-		return nil, err
-	}
 	add := storedRevoke{Wallet: hex.EncodeToString(k[:]), Before: rv.NotBefore}
 	if !rv.All {
 		add.Device = hex.EncodeToString(rv.Device[:])
+	}
+	return addRevoke(w, ps, add, concerns, now)
+}
+
+// RecordDeviceRevoke records a revoke that an enrolled device signed for itself, as
+// RecordRevoke does one of a wallet key. A device has one entry at most, so what it
+// sends cannot make the record grow.
+//
+// spec: SPO-Xmail-IF-048
+func RecordDeviceRevoke(w ports.NamedWriter, ps []party.Party, vr walletproof.VerifiedDeviceRevoke, now time.Time) ([]string, error) {
+	fp := vr.Device()
+	add := storedRevoke{Device: hex.EncodeToString(fp[:]), Before: vr.NotBefore()}
+	return addRevoke(w, ps, add, func(p party.Party) bool { return p.Active() && p.Proof != nil && p.Fingerprint == fp }, now)
+}
+
+func addRevoke(w ports.NamedWriter, ps []party.Party, add storedRevoke, concerns func(party.Party) bool, now time.Time) ([]string, error) {
+	all, err := ReadRevokes(w)
+	if err != nil {
+		return nil, err
 	}
 	all.list = slices.DeleteFunc(all.list, func(x storedRevoke) bool { return walletproof.TombstoneExpired(x.Before, now.Unix()) })
 	if i := slices.IndexFunc(all.list, func(x storedRevoke) bool { return x.Wallet == add.Wallet && x.Device == add.Device }); i >= 0 {
@@ -165,6 +200,9 @@ const maxLooseRevokes = 256
 func (v *WalletRevokes) dropLoose(ps []party.Party) {
 	loose := func(x storedRevoke) bool {
 		return !slices.ContainsFunc(ps, func(p party.Party) bool {
+			if x.Wallet == "" {
+				return p.Active() && hex.EncodeToString(p.Fingerprint[:]) == x.Device
+			}
 			return p.Proof != nil && hex.EncodeToString(p.Proof.WalletKey[:]) == x.Wallet
 		})
 	}

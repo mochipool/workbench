@@ -51,6 +51,10 @@ func typeText(t party.Type) string {
 		return "newer wallet proof"
 	case party.TypeWalletRevoke:
 		return "wallet key's revoke"
+	case party.TypeDeviceRevoke:
+		return "device's revoke of its wallet proof"
+	case party.TypeProofRenewal:
+		return "question for a newer wallet proof"
 	case party.TypeHoldTerms:
 		return "word on holding mail"
 	case party.TypeHoldCarry:
@@ -276,6 +280,13 @@ func (r *partyRun) waitingForYou(ctx context.Context) ([]string, error) {
 	}
 	for _, o := range offers {
 		out = append(out, fmt.Sprintf("%s offers a newer wallet proof, until %s: spo party proof accept %s", o.Name, mail.Clock(o.Until), o.Name))
+	}
+	wants, err := r.renewalsWanted(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, q := range wants {
+		out = append(out, fmt.Sprintf("%s asks for a newer wallet proof of this device: %s (or spo party proof reject %s)", q.Name, q.text, q.Name))
 	}
 	return out, nil
 }

@@ -739,7 +739,9 @@ func handledText(h multisig.Handled, who string) string {
 	case "proof-known":
 		return fmt.Sprintf("a wallet proof%s: the one recorded already", who)
 	case "proof-revoked", "proof-revoke-noted":
-		return fmt.Sprintf("a wallet key's revoke%s: %s. See: spo party list", who, safeText(h.Reason))
+		return fmt.Sprintf("a %s%s: %s. See: spo party list", typeText(h.Type), who, safeText(h.Reason))
+	case "proof-renewal-asked", "proof-renewal-again":
+		return fmt.Sprintf("a question%s for a newer wallet proof of this device: nothing is sent until you send it. See: spo inbox", who)
 	case "hold-terms":
 		return fmt.Sprintf("a word on holding mail%s. See: spo party hold list", who)
 	case "holding":

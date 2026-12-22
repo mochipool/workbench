@@ -13,7 +13,8 @@ func fpr(b byte) (f party.Fingerprint) { f[0] = b; return f }
 // spec: SPO-Xmail-SEC-007
 func TestCanCarryIsAList(t *testing.T) {
 	may := map[party.Type]bool{party.TypeSigningRequest: true, party.TypeSigningResponse: true, party.TypeSigningRefusal: true, party.TypeCollectionClosed: true,
-		party.TypeNote: true, party.TypeProofChallenge: true, party.TypeProofAnswer: true, party.TypeWalletBinding: true, party.TypeWalletRevoke: true, party.TypeHoldReceipt: true}
+		party.TypeNote: true, party.TypeProofChallenge: true, party.TypeProofAnswer: true, party.TypeWalletBinding: true, party.TypeWalletRevoke: true,
+		party.TypeDeviceRevoke: true, party.TypeProofRenewal: true, party.TypeHoldReceipt: true}
 	for _, ty := range party.Types() {
 		if CanCarry(ty) != may[ty] {
 			t.Errorf("%s: %v", ty, CanCarry(ty))

@@ -15,6 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/session"
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/walletproof/walletprooftest"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/fakelink"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
@@ -483,4 +484,57 @@ func TestMailNotTakenIsKeptAndTheRestGoes(t *testing.T) {
 	ready = true
 	mu.Unlock()
 	c.await("the request", delivered(party.TypeSigningRequest))
+}
+
+// Journey: a peer asks for a newer wallet proof before the recorded one ends, gets
+// it, and later the device whose wallet key is gone withdraws it. Who marks it is
+// the device itself.
+//
+// spec: SPO-Xmail-IF-048, SPO-Xmail-IF-049
+func TestMailProofRenewedThenRevokedByTheDevice(t *testing.T) {
+	w := newWorld(t, nil)
+	wal, bob, now := walletprooftest.NewWallet(7), w.B.Identity.Fingerprint, w.C.Clock.Now().Unix()
+	first := wal.BindingStatement(bob, now, now+86400*3, false)
+	if err := w.C.AcceptProof("bobparty", bob, first.Sign1, first.COSEKey); err != nil {
+		t.Fatal(err)
+	}
+	hub := fakelink.NewHub()
+	c := join(t, hub, w.C, w.B, "bobparty", deskOf(w.C, w.C.Signer()).Handle)
+	b := join(t, hub, w.B, w.C, "coordinator", deskOf(w.B, w.bobSigner()).Handle)
+
+	if _, err := w.C.Node().AskRenewal(ctx, []string{"bobparty"}); err != nil {
+		t.Fatal(err)
+	}
+	b.await("the question", received(party.TypeProofRenewal))
+	asks, _, err := w.B.Node().Renewals(ctx)
+	if err != nil || len(asks) != 1 || asks[0].Has.Unix() != now+86400*3 {
+		t.Fatalf("%+v %v", asks, err)
+	}
+	next := wal.BindingStatement(bob, now, now+86400*60, false)
+	if _, err := w.B.Node().QueueMail(ctx, []string{"coordinator"}, party.WalletBinding{Statement: next.Sign1, Key: next.COSEKey}, mail.DefaultTTL); err != nil {
+		t.Fatal(err)
+	}
+	c.await("the newer proof", received(party.TypeWalletBinding))
+	if asks, _, err = w.B.Node().Renewals(ctx); err != nil || len(asks) != 0 {
+		t.Errorf("an answered question is open: %+v %v", asks, err)
+	}
+	if err := w.C.AcceptProof("bobparty", bob, next.Sign1, next.COSEKey); err != nil {
+		t.Fatal(err)
+	}
+
+	l, err := w.B.Kit.Local(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Destroy()
+	sig, err := l.SignDeviceRevoke(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.B.Node().QueueMail(ctx, []string{"coordinator"}, party.DeviceRevoke{NotBefore: now, Signature: sig}, mail.DefaultTTL); err != nil {
+		t.Fatal(err)
+	}
+	if e := c.await("the revoke", received(party.TypeDeviceRevoke)); e.Handled.Refused || !strings.Contains(e.Handled.Reason, "the device itself ends its wallet proof: bobparty") {
+		t.Errorf("%+v", e.Handled)
+	}
 }

@@ -685,6 +685,9 @@ func (a *app) partyListCommand() *cobra.Command {
 				for _, p := range ps {
 					v.printPeer(ctx, w, a.d.Err, p)
 				}
+				if s := r.ownProofNotice(ctx); s != "" {
+					fmt.Fprintf(w, "%s.\n", s)
+				}
 				return nil
 			})
 		},

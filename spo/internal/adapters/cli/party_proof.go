@@ -19,6 +19,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/parties"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/cose"
+	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/peerproof"
@@ -538,6 +539,7 @@ type peerView struct {
 	now     time.Time
 	revokes parties.WalletRevokes
 	offers  map[string]multisig.ProofOffer // by local name
+	asked   map[party.Fingerprint]multisig.Renewal
 	// found is told what a lookup found, nil when nobody keeps it.
 	found func(p party.Fingerprint, address, text string)
 }
@@ -565,6 +567,14 @@ func (r *partyRun) peerView(ctx context.Context, lookup bool, skip string) (peer
 	for _, o := range offers {
 		v.offers[o.Name] = o
 	}
+	_, asked, err := r.node().Renewals(ctx)
+	if err != nil {
+		return v, err
+	}
+	v.asked = map[party.Fingerprint]multisig.Renewal{}
+	for _, q := range asked {
+		v.asked[q.Identity] = q
+	}
 	err = r.s.Store.View(ctx, func(rd ports.NamedReader) error {
 		var err error
 		v.revokes, err = parties.ReadRevokes(rd)
@@ -573,12 +583,56 @@ func (r *partyRun) peerView(ctx context.Context, lookup bool, skip string) (peer
 	return v, err
 }
 
-// revoked is when the wallet key withdrew the recorded binding of p, if it did.
-func (v peerView) revoked(p party.Party) (time.Time, bool) {
+// revoked is when, and by whom, the recorded binding of p was withdrawn, if it was.
+func (v peerView) revoked(p party.Party) (parties.Withdrawal, bool) {
 	if p.Proof == nil {
-		return time.Time{}, false
+		return parties.Withdrawal{}, false
 	}
 	return v.revokes.Revoked(*p.Proof)
+}
+
+// withdrawer is who withdrew a wallet proof.
+func withdrawer(byDevice bool) string {
+	if byDevice {
+		return "the device itself"
+	}
+	return "the wallet key"
+}
+
+// ending says that the recorded wallet proof of p stands and ends within
+// ownproof.RenewMargin, and in how many days.
+//
+// spec: SPO-Xmail-OUT-012
+func (v peerView) ending(p party.Party) (days int, soon bool) {
+	b := p.Proof
+	if b == nil || b.Unverified != "" {
+		return 0, false
+	}
+	if _, gone := v.revoked(p); gone {
+		return 0, false
+	}
+	left := time.Unix(b.Until, 0).Sub(v.now)
+	return int(left / (24 * time.Hour)), left >= 0 && left <= ownproof.RenewMargin
+}
+
+// endsIn is "in N days" for the end of a wallet proof.
+func endsIn(days int) string {
+	switch days {
+	case 0:
+		return "within a day"
+	case 1:
+		return "in 1 day"
+	}
+	return fmt.Sprintf("in %d days", days)
+}
+
+// renewText is what to do about a proof that ends or has ended: nothing more when
+// the party was asked already.
+func (v peerView) renewText(p party.Party) string {
+	if q, ok := v.asked[p.Fingerprint]; ok {
+		return "you asked for a newer one at " + mail.Clock(q.At)
+	}
+	return "ask for a newer one with: spo party proof ask " + p.Name
 }
 
 // print writes what is known of a party's wallet: the binding given at
@@ -594,11 +648,15 @@ func (v peerView) print(ctx context.Context, w, errw io.Writer, p party.Party) {
 		case b.Unverified != "":
 			warnUnverified(errw, p.Name, b.Unverified)
 		case revoked:
-			fmt.Fprintf(w, "    REVOKED: the wallet key withdrew it, as of %s: it proves nothing now\n", utcText(gone.Unix()))
+			fmt.Fprintf(w, "    REVOKED: %s withdrew it, as of %s: it proves nothing now\n", withdrawer(gone.ByDevice), utcText(gone.At.Unix()))
 		case v.now.Unix() > b.Until:
 			fmt.Fprintf(w, "    the binding has ended: it proves nothing now. They renew it with: spo party bind, then spo party proof send\n")
+			fmt.Fprintf(w, "    %s\n", v.renewText(p))
 		default:
 			fmt.Fprintf(w, "    %s\n    proven: the key signed for this device, valid from %s\n", peerproof.KeyTypeText(party.ClaimNone), utcText(b.From))
+			if days, soon := v.ending(p); soon {
+				fmt.Fprintf(w, "    ENDS %s; %s\n", strings.ToUpper(endsIn(days)), v.renewText(p))
+			}
 		}
 	}
 	f, has := v.fresh[p.Fingerprint]
@@ -606,7 +664,7 @@ func (v peerView) print(ctx context.Context, w, errw io.Writer, p party.Party) {
 	case has && f.Damaged != "":
 		fmt.Fprintf(w, "  fresh proof: the stored answer no longer verifies (%s): it proves nothing\n", safeText(f.Damaged))
 	case has && !f.Revoked.IsZero():
-		fmt.Fprintf(w, "  fresh proof, checked %s: REVOKED, the wallet key withdrew this device as of %s: it proves nothing now\n", f.At.UTC().Format(time.DateTime+" MST"), utcText(f.Revoked.Unix()))
+		fmt.Fprintf(w, "  fresh proof, checked %s: REVOKED, %s withdrew it as of %s: it proves nothing now\n", f.At.UTC().Format(time.DateTime+" MST"), withdrawer(f.RevokedByDevice), utcText(f.Revoked.Unix()))
 	case has:
 		fmt.Fprintf(w, "  fresh proof, checked %s; it says nothing about later\n", f.At.UTC().Format(time.DateTime+" MST"))
 		printAssessment(w, f.Assessment)
@@ -667,7 +725,7 @@ func (v peerView) provenAddress(p party.Party) ([]byte, string) {
 	if f, ok := v.fresh[p.Fingerprint]; ok && f.Damaged == "" {
 		switch {
 		case !f.Revoked.IsZero():
-			return nil, "the wallet key withdrew what it signed"
+			return nil, "it was withdrawn"
 		case f.Standing != peerproof.StandingProven:
 			return nil, "the wallet is not proven"
 		case len(f.Address) == 0:
@@ -678,7 +736,7 @@ func (v peerView) provenAddress(p party.Party) ([]byte, string) {
 		return f.Address, ""
 	}
 	if _, gone := v.revoked(p); gone {
-		return nil, "the wallet key withdrew what it signed"
+		return nil, "it was withdrawn"
 	}
 	if p.Proof == nil || p.Proof.Unverified != "" || v.now.Unix() > p.Proof.Until {
 		return nil, "the wallet is not proven"

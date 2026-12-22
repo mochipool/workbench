@@ -125,6 +125,17 @@ type walletStatementWire struct {
 	Key       []byte
 }
 
+type deviceRevokeWire struct {
+	_         struct{} `cbor:",toarray"`
+	NotBefore uint64
+	Signature []byte
+}
+
+type proofRenewalWire struct {
+	_     struct{} `cbor:",toarray"`
+	Until uint64
+}
+
 type holdTermsWire struct {
 	_      struct{} `cbor:",toarray"`
 	Serial uint64
@@ -218,6 +229,10 @@ func encodeBody(b party.Body) ([]byte, error) {
 		return marshal(walletStatementWire{Statement: m.Statement, Key: m.Key})
 	case party.WalletRevoke:
 		return marshal(walletStatementWire{Statement: m.Statement, Key: m.Key})
+	case party.DeviceRevoke:
+		return marshal(deviceRevokeWire{NotBefore: uint64(m.NotBefore), Signature: m.Signature[:]})
+	case party.ProofRenewal:
+		return marshal(proofRenewalWire{Until: uint64(m.Until)})
 	case party.HoldTerms:
 		return marshal(holdTermsWire{Serial: m.Serial, May: fpList(m.May), Holds: fpList(m.Holds)})
 	case party.HoldCarry:
@@ -377,6 +392,28 @@ func decodeBody(t party.Type, raw []byte) (party.Body, error) {
 		} else {
 			body = party.WalletRevoke{Statement: w.Statement, Key: w.Key}
 		}
+	case party.TypeDeviceRevoke:
+		var w deviceRevokeWire
+		if err = unmarshal(raw, &w); err != nil {
+			return nil, err
+		}
+		if w.NotBefore > math.MaxInt64 {
+			return nil, fmt.Errorf("%w: time out of range", ErrMalformed)
+		}
+		m := party.DeviceRevoke{NotBefore: int64(w.NotBefore)}
+		if err = fixed(m.Signature[:], w.Signature); err != nil {
+			return nil, err
+		}
+		body = m
+	case party.TypeProofRenewal:
+		var w proofRenewalWire
+		if err = unmarshal(raw, &w); err != nil {
+			return nil, err
+		}
+		if w.Until > math.MaxInt64 {
+			return nil, fmt.Errorf("%w: time out of range", ErrMalformed)
+		}
+		body = party.ProofRenewal{Until: int64(w.Until)}
 	case party.TypeHoldTerms:
 		var w holdTermsWire
 		if err = unmarshal(raw, &w); err != nil {

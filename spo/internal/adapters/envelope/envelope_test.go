@@ -173,6 +173,8 @@ func TestAllMessageTypesRoundTrip(t *testing.T) {
 		party.Note{Text: "two\nlines"},
 		party.WalletBinding{Statement: []byte{1}, Key: []byte{2}},
 		party.WalletRevoke{Statement: []byte{1}, Key: []byte{2}},
+		party.DeviceRevoke{NotBefore: 7, Signature: [64]byte{1}},
+		party.ProofRenewal{Until: 9},
 		party.HoldTerms{Serial: 7},
 		party.HoldTerms{Serial: 8, May: []party.Fingerprint{{1}, {2}}, Holds: []party.Fingerprint{{3}}},
 		party.HoldCarry{For: party.Fingerprint{1}, Until: 5, Envelope: bytes.Repeat([]byte{9}, party.MaxHeldEnvelopeBytes)},

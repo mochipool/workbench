@@ -320,3 +320,121 @@ func TestRotationDeliveredBeforeTheIdentityChanges(t *testing.T) {
 		}
 	}
 }
+
+// A device ends its own wallet proof on arrival, whatever wallet signed it, and an
+// offer from before; it cannot end that of another device.
+//
+// spec: SPO-Xmail-IF-048, SPO-Xmail-SEC-003
+func TestDeviceRevokesItsOwnProofs(t *testing.T) {
+	s := newScene(t, sceneOpt{})
+	bob, now := s.fp("bob"), s.clock.Now().Unix()
+	w, w2 := walletprooftest.NewWallet(1), walletprooftest.NewWallet(2)
+	b := w.BindingStatement(bob, now, now+86400*30, false)
+	if err := s.C.AcceptProof("bob", bob, b.Sign1, b.COSEKey); err != nil {
+		t.Fatal(err)
+	}
+	offer := w2.BindingStatement(bob, now, now+86400*40, false)
+	s.mails(party.WalletBinding{Statement: offer.Sign1, Key: offer.COSEKey})
+	s.clock.Advance(time.Hour)
+	at := s.clock.Now().Unix()
+	sign := func(w *partyrig.Workspace, at int64) party.DeviceRevoke {
+		t.Helper()
+		l, err := w.Kit.Local(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Destroy()
+		sig, err := l.SignDeviceRevoke(at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return party.DeviceRevoke{NotBefore: at, Signature: sig}
+	}
+	good := sign(s.B, at)
+	other := good
+	other.NotBefore--
+	for name, m := range map[string]party.DeviceRevoke{
+		"signed by another device": sign(s.C, at), "another time": other, "from the future": sign(s.B, at+86400),
+	} {
+		if h := s.mails(m); !h.Refused || !strings.Contains(h.Reason, "does not hold") {
+			t.Errorf("%s: %+v", name, h)
+		}
+	}
+	if _, gone := s.recorded(); gone {
+		t.Fatal("a refused revoke ended the proof")
+	}
+	if h := s.mails(good); h.Refused || h.Effect != "proof-revoked" || h.Reason != "the device itself ends its wallet proof: bob" {
+		t.Fatalf("%+v", h)
+	}
+	if err := s.C.Store.View(ctx, func(r ports.NamedReader) error {
+		rv, err := parties.ReadRevokes(r)
+		if err != nil {
+			return err
+		}
+		p, err := s.C.Registry.ByName(r, "bob")
+		if err != nil {
+			return err
+		}
+		if got, gone := rv.Revoked(*p.Proof); !gone || !got.ByDevice || got.At.Unix() != at {
+			t.Errorf("%+v %v", got, gone)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if offers, err := s.C.Node().ProofOffers(ctx); err != nil || len(offers) != 0 {
+		t.Errorf("an offer from before the revoke waits: %+v %v", offers, err)
+	}
+	old := w2.BindingStatement(bob, at, at+86400*30, false)
+	if h := s.mails(party.WalletBinding{Statement: old.Sign1, Key: old.COSEKey}); !h.Refused || !strings.Contains(h.Reason, "the device revoked this wallet proof") {
+		t.Errorf("%+v", h)
+	}
+	next := w2.BindingStatement(bob, at+1, at+86400*30, false)
+	if h := s.mails(party.WalletBinding{Statement: next.Sign1, Key: next.COSEKey}); h.Effect != "proof-offered" {
+		t.Errorf("%+v", h)
+	}
+	if err := s.C.AcceptProof("bob", bob, next.Sign1, next.COSEKey); err != nil {
+		t.Fatal(err)
+	}
+	if h := s.mails(sign(s.B, at)); h.Refused || h.Effect != "proof-revoke-noted" {
+		t.Errorf("the old revoke again: %+v", h)
+	}
+	if _, gone := s.recorded(); gone {
+		t.Error("an old revoke ended a later proof")
+	}
+}
+
+// A question for a newer proof is listed once and goes away with time or with the
+// party.
+//
+// spec: SPO-Xmail-IF-049
+func TestProofRenewalIsListedOnce(t *testing.T) {
+	s := newScene(t, sceneOpt{})
+	if h := s.mails(party.ProofRenewal{Until: 5}); h.Refused || h.Effect != "proof-renewal-asked" {
+		t.Fatalf("%+v", h)
+	}
+	if h := s.mails(party.ProofRenewal{Until: 6}); h.Refused || h.Effect != "proof-renewal-again" {
+		t.Fatalf("%+v", h)
+	}
+	if in := s.entries(s.C); len(in) != 1 {
+		t.Errorf("%d inbox entries for one open question", len(in))
+	}
+	wanted := func() []multisig.Renewal {
+		t.Helper()
+		w, _, err := s.C.Node().Renewals(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	if w := wanted(); len(w) != 1 || w[0].Name != "bob" || w[0].Has.Unix() != 6 {
+		t.Fatalf("%+v", w)
+	}
+	s.clock.Advance(mail.DefaultTTL + time.Hour)
+	if w := wanted(); len(w) != 0 {
+		t.Errorf("a question that ran out is listed: %+v", w)
+	}
+	if err := s.C.Node().DropRenewal(ctx, "bob"); !errors.Is(err, multisig.ErrNoRenewal) {
+		t.Error(err)
+	}
+}

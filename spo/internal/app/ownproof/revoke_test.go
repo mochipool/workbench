@@ -89,3 +89,33 @@ func TestRevokeWithAnExternalWallet(t *testing.T) {
 		t.Errorf("a revoke was printed for a pool id: %v", err)
 	}
 }
+
+// The device withdraws its own proofs without the wallet; the next binding starts
+// after the revoke.
+//
+// spec: SPO-Xmail-IF-048
+func TestRevokeByTheDevice(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.svc.Bind(ctx, r.key, 0); err != nil {
+		t.Fatal(err)
+	}
+	signed := r.signed
+	fail := func(int64) ([64]byte, error) { return [64]byte{}, errors.New("no key") }
+	if _, err := r.svc.RevokeByDevice(ctx, fail); err == nil || r.state().Binding == nil {
+		t.Fatalf("a revoke that was not signed changed the record: %v", err)
+	}
+	m, err := r.svc.RevokeByDevice(ctx, func(int64) ([64]byte, error) { return [64]byte{1}, nil })
+	if err != nil || m.NotBefore != r.clk.Now().Unix() || m.Signature != [64]byte{1} {
+		t.Fatalf("%+v %v", m, err)
+	}
+	if r.state().Binding != nil || r.signed != signed {
+		t.Error("the binding stayed, or the wallet signed")
+	}
+	next, err := r.svc.Bind(ctx, r.key, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Binding.From <= m.NotBefore {
+		t.Errorf("the new binding from %d is covered by the revoke of %d", next.Binding.From, m.NotBefore)
+	}
+}

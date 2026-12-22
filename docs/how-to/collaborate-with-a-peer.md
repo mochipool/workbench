@@ -120,6 +120,8 @@ When all keys are on the cold computer, carry the transaction in `offlineTransfe
 ## When something changes
 
 * **You renew your wallet proof:** `spo party bind ...`, then `spo party proof send`. Each peer confirms it with `spo party proof accept NAME` and the groups you read to them.
+* **A peer's wallet proof ends soon:** `spo party list` and the session say so 14 days ahead. `spo party proof ask` asks for a newer one; the peer finds the question in `spo inbox`.
+* **You cannot use your wallet key any more:** `spo party proof revoke --by-device` withdraws your proof with this device's own key. Your peers' devices show it as revoked by the device. Bind another wallet with `spo party bind`.
 * **You replace your identity:** open sessions on both sides, stop yours, and run `spo party rotate --link`. Peers that are online get the announcement at once; for the others it waits for a file. Each peer confirms with `spo party rotation accept NAME`.
 * **You lose a device.** `spo lost` prints the steps for your workspace, in order, with your wallets, pools and peers by name. Run it before you need it and keep the page with your backup.
 * **A peer loses a device:** `spo party revoke NAME`. What waits for it is dropped, and nothing is sent to it or accepted from it any more. `spo lost --peer NAME` says what else to do.

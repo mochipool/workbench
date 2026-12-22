@@ -287,6 +287,9 @@ type LocalIdentity interface {
 	EnvelopeOpener
 	// SignCard signs the content of a link card (party.LinkCardMessage).
 	SignCard(body []byte) ([64]byte, error)
+	// SignDeviceRevoke signs the withdrawal of this device's own wallet proofs up to
+	// a unix time (walletproof.DeviceRevokeBytes), and nothing else.
+	SignDeviceRevoke(notBefore int64) ([64]byte, error)
 	Destroy()
 }
 

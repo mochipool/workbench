@@ -37,6 +37,11 @@ const (
 	TypeNote          Type = "Note"
 	TypeWalletBinding Type = "WalletBinding"
 	TypeWalletRevoke  Type = "WalletRevoke"
+	// TypeDeviceRevoke withdraws the wallet proof of the sender's own device by the
+	// device's key, and TypeProofRenewal asks for a newer one (SPO-Xmail-IF-048,
+	// IF-049).
+	TypeDeviceRevoke Type = "DeviceRevoke"
+	TypeProofRenewal Type = "ProofRenewal"
 	// The five messages of a holder peer (SPO-Xmail-IF-041).
 	TypeHoldTerms    Type = "HoldTerms"
 	TypeHoldCarry    Type = "HoldCarry"
@@ -50,7 +55,7 @@ func Types() []Type {
 	return []Type{TypeSigningRequest, TypeSigningResponse, TypeSigningRefusal,
 		TypeCollectionClosed, TypeInvite, TypeHello, TypeBundle, TypeRotation,
 		TypeProofChallenge, TypeProofAnswer, TypeLinkCard, TypeLinkHello,
-		TypeNote, TypeWalletBinding, TypeWalletRevoke,
+		TypeNote, TypeWalletBinding, TypeWalletRevoke, TypeDeviceRevoke, TypeProofRenewal,
 		TypeHoldTerms, TypeHoldCarry, TypeHoldAnswer, TypeHoldHandover, TypeHoldReceipt}
 }
 

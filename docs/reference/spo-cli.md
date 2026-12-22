@@ -1186,14 +1186,16 @@ A party's fingerprint says which **device** it is. A **binding** says which **wa
 | `party bind --print --wallet HEX [--lifetime-days N]` | For an external wallet: prints the exact one-line payload to sign with CIP-30 `signData` (not hashed), its hex, the address to sign for, the device (its fingerprint and last bytes, to compare with what the wallet shows) and the dates, and keeps the request for ten minutes. A key this workspace has no record of is asked for its role on the terminal first. |
 | `party bind --import --sign1 HEX --cose-key HEX` | Checks the wallet's answer against the stored request (payload byte for byte, key, device, dates, strict encoding) and stores the binding. A forged answer, one for another device or an expired request stores nothing. |
 
-Renewing and withdrawing a proof (SPO-Xmail-IF-010, IF-011):
+Renewing and withdrawing a proof (SPO-Xmail-IF-010, IF-011, IF-048, IF-049). `party list` says from 14 days ahead when a proof ends:
 
 | Command | What it does |
 | --- | --- |
 | `party proof send [NAME]...` | Queues the binding you made last for the named parties, or all. Nothing changes at a peer until its operator accepts it. |
+| `party proof ask [NAME]...` | Asks the named parties for a newer proof; with no name, every one whose proof has ended or ends within 14 days. It shows in their inbox, and nothing answers it by itself. |
 | `party proof accept NAME [--binding BFILE]` | Shows the newer binding of `NAME` beside the recorded one, says when it is ANOTHER wallet, and records it after you type the first four groups of the fingerprint. |
-| `party proof reject NAME` | Drops it. |
+| `party proof reject NAME` | Drops it, and the question of `NAME` for a newer proof of yours. Nothing is sent. |
 | `party proof revoke (--key NAME [--role payment\|stake] \| --print --wallet HEX \| --import --sign1 HEX --cose-key HEX) [--of NAME \| --all-devices] [--to NAME]... [--yes]` | Signs with the wallet key that a device is not yours any more, and queues that for the peers. Their devices check the wallet's signature and mark the proof revoked on arrival. It does not shut the device out: for that a peer runs `party revoke`. |
+| `party proof revoke --by-device [--to NAME]... [--yes]` | Without the wallet key: withdraws every wallet proof of THIS device with the device's own key. Peers show it as revoked by the device itself. It cannot speak for another device. |
 
 A key on a Trezor cannot sign a wallet proof: use `--print` and `--import`. Signing on a Ledger or a Keystone has been tried only against a stand-in for `cardano-hw-cli`. An address with a script payment credential (a native or Plutus script, so a multi-signature wallet) has no single key that signs for it and cannot be bound; use a fresh proof. No command replaces the binding of a party that is already enrolled: a renewed binding is taken with a rotation or a new enrollment.
 

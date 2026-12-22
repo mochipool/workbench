@@ -67,6 +67,7 @@ func CanCarry(t party.Type) bool {
 	switch t {
 	case party.TypeSigningRequest, party.TypeSigningResponse, party.TypeSigningRefusal, party.TypeCollectionClosed,
 		party.TypeNote, party.TypeProofChallenge, party.TypeProofAnswer, party.TypeWalletBinding, party.TypeWalletRevoke,
+		party.TypeDeviceRevoke, party.TypeProofRenewal,
 		party.TypeHoldReceipt:
 		return true
 	}
