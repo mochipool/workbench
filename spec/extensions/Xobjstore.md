@@ -182,7 +182,7 @@ ADR 0016 removed the relay's binary on the object store, its mailbox and registr
 - **SPO-Xobjstore-OUT-907** ~~withdrawn~~ by ADR 0016 (removed with the relay).
 - **SPO-Xobjstore-PRE-903** ~~withdrawn~~ by ADR 0016 (removed with the relay).
 - **SPO-Xobjstore-IF-906** ~~withdrawn~~ by ADR 0016 (removed with the relay).
-- **SPO-Xobjstore-IF-701** A version listing may give a delete marker an empty `ETag` and the size 0 (MinIO does): the marker is listed without them. A marker with another size, and a version with an empty ETag, are still a malformed answer. MinIO also ends the key marker of the next page with a hint, `[minio_cache:...]`, which is cut off.
+- **SPO-Xobjstore-IF-704** A version listing may give a delete marker an empty `ETag` and the size 0 (MinIO does): the marker is listed without them. A marker with another size, and a version with an empty ETag, are still a malformed answer. MinIO also ends the key marker of the next page with a hint, `[minio_cache:...]`, which is cut off.
 - **SPO-Xobjstore-PR-901** ~~withdrawn~~ by ADR 0016 (removed with the relay).
 - **SPO-Xobjstore-SEC-902** ~~withdrawn~~ by ADR 0016 (removed with the relay).
 - **SPO-Xobjstore-OUT-908** ~~withdrawn~~ by ADR 0016 (removed with the relay).

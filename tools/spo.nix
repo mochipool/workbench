@@ -87,6 +87,10 @@ let
     pname = "spo-unwrapped";
     inherit version;
     src = lib.cleanSource ../spo;
+    # A module cache in place of a vendor/ directory: the architecture tests walk
+    # every Go file of the module and would take vendor/ for the module's own code.
+    proxyVendor = true;
+    vendorHash = "sha256-wsVEwErd9iTI79wUfh6JvnlPbqZyVoyqYLoCFl3WQgI=";
     env.CGO_ENABLED = 0;
     # One program. It holds the block producer's start-up helper too (`spo node-keys`,
     # ADR 0011 decision 2 and its amendment "One binary"), the only plaintext writer of
@@ -110,14 +114,25 @@ let
     #
     # strace shows what `spo node-keys` touches (cmd/spo TestNodeKeysTouchesNoWorkspace,
     # which skips where strace does not work).
-    nativeCheckInputs = [ pkgs.openssh pkgs.python3 ] ++ lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.strace;
+    #
+    # In the Nix sandbox `/` belongs to nobody (uid 65534), and the rules for
+    # mounted credential files (platform/mountfile) refuse such a directory, so
+    # there the tests run under bubblewrap, which gives them a root of their own.
+    nativeCheckInputs = [ pkgs.openssh pkgs.python3 ]
+      ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.strace pkgs.bubblewrap ];
     checkPhase = ''
       runHook preCheck
       export HOME=$TMPDIR
       export SPO_REQUIRE_SSH_KEYGEN=1
       export SPO_REQUIRE_PYTHON=1
       go vet ./...
-      go test -timeout 60m ./...
+      ownRoot=()
+      if [ "$(stat -c %u /)" != 0 ] && [ "$(stat -c %u /)" != "$(id -u)" ]; then
+        ownRoot=(bwrap)
+        for d in /*; do ownRoot+=(--dev-bind "$d" "$d"); done
+        ownRoot+=(--)
+      fi
+      "''${ownRoot[@]}" go test -timeout 60m ./...
       # The release tags: tailscale.com's test helpers do not compile under
       # them, so the whole suite runs untagged (above) and the tunnel runs once
       # as it is shipped.
@@ -190,8 +205,10 @@ let
       refuse workspace import
       refuse node export
       refuse key
-      "$spo" key --help 2>&1 | grep -q 'convert' || { echo "spo key convert is missing"; exit 1; }
-      "$spo" node --help 2>&1 | grep -q 'export' || { echo "spo node export is missing"; exit 1; }
+      # Not `spo ... | grep -q`: grep leaves at the first match, spo then dies of
+      # SIGPIPE and pipefail fails the pipeline.
+      grep -q 'convert' <<<"$("$spo" key --help 2>&1)" || { echo "spo key convert is missing"; exit 1; }
+      grep -q 'export' <<<"$("$spo" node --help 2>&1)" || { echo "spo node export is missing"; exit 1; }
       if "$spo" --upstream-layout version >/dev/null 2>&1; then
         echo "the release binary accepts --upstream-layout"
         exit 1
