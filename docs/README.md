@@ -21,6 +21,7 @@ The pages are organised using the Diataxis framework, which separates documentat
 
 Environment and tooling:
 
+* [Install spo](./how-to/install-spo.md)
 * [Check your environment](./how-to/check-your-environment.md)
 * [Configure Determinate Nix](./how-to/configure-determinate-nix.md)
 * [Use on NixOS](./how-to/use-on-nixos.md)
