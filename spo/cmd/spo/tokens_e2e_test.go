@@ -31,10 +31,6 @@ func confirmation(t *testing.T, dir string, args ...string) string {
 	return out
 }
 
-type roundTrip func(*http.Request) (*http.Response, error)
-
-func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 // spec: SPO-Xtokens-OUT-503, SPO-Xtokens-SEC-500, SPO-Xtokens-SEC-501, SPO-Xtokens-INV-502
 // The confirmation of a mint, a burn and two payments of a token, with the
 // registry on, off, without an entry, down and failing.
