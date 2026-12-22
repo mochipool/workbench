@@ -6,7 +6,7 @@ It was made by reading the code and by the import graph. Nothing here was found 
 
 ## Verdict
 
-The hexagon holds: no inner layer imports an adapter, a library type or I/O, and only `cmd/spo` puts adapters together. The model inside it was uneven. Custody's policy, the workspace state and the peer session were real aggregates with their rules in the domain. Three central ones were not: the outbox, the signing session and the party registry were records whose rules were spread over a use-case package, an adapter and the CLI. The registry and the outbox have a root since; the signing session has not (step 3). The findings are as they were taken; the map, the leaks, the aggregates and the debt below follow the code.
+The hexagon holds: no inner layer imports an adapter, a library type or I/O, and only `cmd/spo` puts adapters together. The model inside it was uneven. Custody's policy, the workspace state and the peer session were real aggregates with their rules in the domain. Three central ones were not: the outbox, the signing session and the party registry were records whose rules were spread over a use-case package, an adapter and the CLI. All three have a root since. The findings are as they were taken; the map, the leaks, the aggregates and the debt below follow the code.
 
 | # | Finding | Section |
 | --- | --- | --- |
@@ -89,8 +89,8 @@ Judgements on the open questions:
 | Pool operations | Transaction plan (`txbuild`) | What was confirmed is what is signed; change returns every asset | D and U | None; a value |
 | Pool operations | Pending update (`assets.Pending`, transaction id) | A record changes when its transaction is confirmed, once | D and U (`txsettle`) | Pending and target in one; good |
 | Collaboration | Party registry (`party.Registry`) | Fingerprint, name and node key are unique; one successor for a rotated identity | D | One; whole list, good |
-| Collaboration | Signing session (`signing.Session` + `multisig.collState`) | One witness for a slot, verified; body final; answer belongs to its request | D for the session, U for the requests | Two records in one transaction; good |
-| Collaboration | Signer's request (`multisig.storedRequest`, message id) | Approved from *pending* only; never signs twice | U, on strings (`reqPending`, ...) | Good |
+| Collaboration | Signing session (`signing.Session`, and `signing.AskedSession` for what was asked of whom) | One witness for a slot, verified; body final; answer belongs to its request | D | Two records in one transaction; good |
+| Collaboration | Signer's request (`signing.Request` in a `signing.Inbox`, message id) | Approved from *pending* only; never signs twice | D: typed states (`signing.RequestState`), changed only by its methods | Good |
 | Mail | Outbox (`mail.Outbox` of `mail.OutItem`, message id) | Delivered only by the word of the recipient's device, once; nothing lost silently; retry wait; a cold-key request never over a network or through a holder; only the current identity seals | D | Whole list in one record |
 | Mail | Inbox (`mail.Entry`, message id) | Once for each id; bounded for each party | U (`app/mail.Add`) | With the replay entry; good |
 | Mail | Hold book (`mail.HoldBook`) | Three consents; quotas | D; the model to copy | Good |
@@ -260,7 +260,8 @@ In order. Each step is for one worker and leaves stored records and envelopes by
    * Risk: medium to high; `regWitness` must stay readable by upstream's scripts.
    * Proof: the witness tests of `domain/pool` moved unchanged; golden files of `regWitness`; `registration_e2e_test.go`, `witness_e2e_test.go`; `test/parity`. D1 and D9 go.
    * **Done** (issue 68, SPO-Xparty-INV-840 to 845): `domain/signing` holds the session with all its rules, among them that the slots are the credentials the body names; `ports/signingport` and `app/signings` store it, a registration in `regWitness` and any other as a record of its own; `app/poolops` and `app/multisig` use that one implementation, and a stored session is written only over the version that was read. Golden files made by the older code hold the stored form. `newStandalone`, D1 and D9 are gone.
-   * **Remaining**: `collState`, `slotState` and the signer's request states are still records of `app/multisig` with strings; the names in `domain/pool/collection.go` are aliases for callers that are not moved yet, and go with the last of them.
+   * Then the records of the requests: `signing.Asked`, `AskedSession` and `SlotRequest` are what the coordinator asked of whom, `signing.Inbox` and `Request` what a signer holds, with typed states and a method for each change (`Ask`, `TakeBack`, `Accept`, `Refused`, `Void`; `Claim`, `Release`, `Approve`, `Decline`, `Reopen`). A method refuses a change that the state does not allow, also when a use case forgot to ask. `app/multisig` reads and writes the two records, whose bytes did not change (`testdata/record-*.json`, written by the code before the move). The aliases in `domain/pool/collection.go` are gone.
+   * **Remaining**: nothing.
 
 **4. Key and address creation out of the CLI.** *Done for the keys; the command still stores the chosen address.* Packages: `app/peerlink`, `adapters/cli` (`party.go`, `party_link.go`, `party_net.go`), `ports`.
    * One use case, `EnsureLinkKeys`, that looks and writes inside one transaction, behind a port that makes keys. Risk: low.

@@ -5,6 +5,8 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/poolops"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
+	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 // A registration may not wait longer than a request for its signatures lives. Pool
@@ -14,5 +16,14 @@ import (
 func TestARegistrationWaitsNoLongerThanARequestLives(t *testing.T) {
 	if poolops.MaxValidFor != party.MaxRequestLifetime {
 		t.Errorf("a registration may wait %v, a request %v", poolops.MaxValidFor, party.MaxRequestLifetime)
+	}
+}
+
+// The domain knows the one way of arrival that is no network by its stored name.
+//
+// spec: SPO-Xparty-PRE-007
+func TestTheFileRouteHasTheNameTheDomainKnows(t *testing.T) {
+	if signing.ViaFile != ports.ViaFile.String() {
+		t.Errorf("the domain has %q, the port %q", signing.ViaFile, ports.ViaFile)
 	}
 }

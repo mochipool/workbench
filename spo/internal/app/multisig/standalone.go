@@ -407,8 +407,8 @@ func (c Coordinator) Standalones(ctx context.Context) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		for _, cs := range st.Collections {
-			if cs.Ref.Kind != KindStandalone || cs.Closed != "" {
+		for cs := range st.Open() {
+			if cs.Ref.Kind != KindStandalone {
 				continue
 			}
 			if ok, err := r.Exists(ports.NamedRef{Name: cs.Ref.Name, Kind: ports.MultisigCollection}); err != nil {
@@ -441,12 +441,11 @@ func (c Coordinator) closeStandalone(ctx context.Context, name string, outcome p
 		if err != nil {
 			return err
 		}
-		for i := range st.Collections {
-			cs := &st.Collections[i]
-			if cs.Ref != ref || cs.Closed != "" {
+		for cs := range st.Open() {
+			if cs.Ref != ref {
 				continue
 			}
-			cs.Closed = string(outcome)
+			cs.Close(string(outcome))
 			ev := eventOf(c.Clock.Now(), "collection-"+string(outcome), cs.ID, 0, [32]byte{})
 			if txid != (chain.TxID{}) {
 				ev.Detail = txid.String()

@@ -2,6 +2,7 @@ package multisig
 
 import (
 	"fmt"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"testing"
 	"time"
 
@@ -17,24 +18,24 @@ func TestPruneBoundsRefusedRequests(t *testing.T) {
 	var st signerState
 	// 100 refused requests that expired an hour ago: gone at once.
 	for i := range 100 {
-		st.Requests = append(st.Requests, storedRequest{ID: fmt.Sprintf("old%d", i), From: "a", State: reqRefused, Expires: now.Unix() - 3600})
+		st.Requests = append(st.Requests, signing.Request{ID: fmt.Sprintf("old%d", i), From: "a", State: signing.RequestRefused, Expires: now.Unix() - 3600})
 	}
 	// An answered one expired an hour ago stays: it may be asked again.
-	st.Requests = append(st.Requests, storedRequest{ID: "approved", From: "a", State: reqApproved, Expires: now.Unix() - 3600})
+	st.Requests = append(st.Requests, signing.Request{ID: "approved", From: "a", State: signing.RequestApproved, Expires: now.Unix() - 3600})
 	// A flood of live refused requests of one sender, and a few of another.
 	total := party.MaxReplayPerSender + 300
 	for i := range total {
-		st.Requests = append(st.Requests, storedRequest{ID: fmt.Sprintf("live%04d", i), From: "a", State: reqRefused, Expires: now.Unix() + 120})
+		st.Requests = append(st.Requests, signing.Request{ID: fmt.Sprintf("live%04d", i), From: "a", State: signing.RequestRefused, Expires: now.Unix() + 120})
 	}
 	for i := range 5 {
-		st.Requests = append(st.Requests, storedRequest{ID: fmt.Sprintf("b%d", i), From: "b", State: reqRefused, Expires: now.Unix() + 120})
+		st.Requests = append(st.Requests, signing.Request{ID: fmt.Sprintf("b%d", i), From: "b", State: signing.RequestRefused, Expires: now.Unix() + 120})
 	}
-	st.prune(now)
+	st.Prune(now, party.MaxReplayPerSender)
 	var refusedA, refusedB int
 	var oldest string
 	for _, q := range st.Requests {
 		switch {
-		case q.State == reqRefused && q.From == "a":
+		case q.State == signing.RequestRefused && q.From == "a":
 			refusedA++
 			if oldest == "" {
 				oldest = q.ID
@@ -42,7 +43,7 @@ func TestPruneBoundsRefusedRequests(t *testing.T) {
 			if q.Expires < now.Unix() {
 				t.Fatalf("an expired refused request was kept: %s", q.ID)
 			}
-		case q.State == reqRefused:
+		case q.State == signing.RequestRefused:
 			refusedB++
 		}
 	}
@@ -52,7 +53,7 @@ func TestPruneBoundsRefusedRequests(t *testing.T) {
 	if oldest != fmt.Sprintf("live%04d", 300) {
 		t.Fatalf("the cap did not drop the oldest first: first kept is %s", oldest)
 	}
-	if st.byID("approved") == nil {
+	if st.ByID("approved") == nil {
 		t.Fatal("an answered request was pruned at its expiry")
 	}
 }

@@ -124,61 +124,9 @@ func (s Signer) gateTimeout() time.Duration {
 	return DefaultGateTimeout
 }
 
-// Request states.
-const (
-	reqPending  = "pending"
-	reqSigning  = "signing" // claimed by an approval that has not stored its response
-	reqApproved = "approved"
-	reqRefused  = "refused"
-)
-
-// storedRequest is an admitted request, with what was decided for it. A
-// refused request is kept without its body, its auxiliary data and its
-// purpose: its id, sender, reason and time, and the collection and body hash
-// that a CollectionClosed is matched against.
-type storedRequest struct {
-	ID         string `json:"id"` // hex message id
-	From       string `json:"from"`
-	FromName   string `json:"fromName"`
-	Collection string `json:"collection"`
-	Slot       int    `json:"slot"`
-	Role       string `json:"role"`
-	KeyHash    string `json:"keyHash"`
-	Operation  string `json:"operation"`
-	BodyHash   string `json:"bodyHash"`
-	Body       []byte `json:"body,omitempty"`
-	Aux        []byte `json:"aux,omitempty"`
-	TTL        uint64 `json:"ttl"`
-	Magic      uint32 `json:"magic"`
-	Purpose    string `json:"purpose,omitempty"`
-	Via        string `json:"via"`
-	ReceivedAt int64  `json:"receivedAt"`
-	Expires    int64  `json:"expires"`
-	State      string `json:"state"`
-	// Reviewed is the body hash the operator was shown; an approval needs
-	// it to equal BodyHash (SPO-Xparty-INV-016).
-	Reviewed string `json:"reviewed,omitempty"`
-	// SigningSince is the unix time of the claim that put the request in the
-	// signing state.
-	SigningSince int64  `json:"signingSince,omitempty"`
-	Reason       string `json:"reason,omitempty"`
-	// Silent: the refusal was kept to ourselves (SPO-Xparty-INV-006).
-	Silent bool `json:"silent,omitempty"`
-	// Response is the sealed answer, a SigningResponse or a SigningRefusal,
-	// kept so that a lost reply can be sent again (SPO-Xparty-INV-017).
-	ResponseID string `json:"responseId,omitempty"`
-	Response   []byte `json:"response,omitempty"`
-	Closed     string `json:"closed,omitempty"` // outcome of a CollectionClosed
-	// Unchecked: the request waits like any other, with its body, but this
-	// signer's chain view gave no answer when it was checked. It is checked again
-	// (Recheck, ReviewRequest) and cannot be approved before that
-	// (SPO-Xparty-INV-201). UncheckedWhy is what the provider said.
-	Unchecked    bool   `json:"unchecked,omitempty"`
-	UncheckedWhy string `json:"uncheckedWhy,omitempty"`
-}
-
+// signerState is the signer's record: its requests, and what else waits for it.
 type signerState struct {
-	Requests []storedRequest `json:"requests"`
+	signing.Inbox
 	// Rotations are the identity announcements that wait for the operator
 	// (SPO-Xparty-INV-031).
 	Rotations []idrotation.Announced `json:"rotations,omitempty"`
@@ -189,99 +137,16 @@ func readSigner(r ports.NamedReader) (signerState, error) {
 	return s, readJSON(r, signerRef, &s)
 }
 
-func (s *signerState) byID(id string) *storedRequest {
-	for i := range s.Requests {
-		if s.Requests[i].ID == id {
-			return &s.Requests[i]
-		}
-	}
-	return nil
-}
-
-// pendingFrom counts the undecided requests of one sender
-// (SPO-Xparty-INV-022).
-func (s *signerState) pendingFrom(from string) int {
-	n := 0
-	for _, q := range s.Requests {
-		if q.From == from && (q.State == reqPending || q.State == reqSigning) {
-			n++
-		}
-	}
-	return n
-}
-
 // roomUnchecked refuses, with ErrQuota, one more unchecked request of a sender
 // that has as many, or as many bytes of them, as it may.
 //
 // spec: SPO-Xparty-INV-201
-func (s *signerState) roomUnchecked(add storedRequest) error {
-	n, size := 0, len(add.Body)+len(add.Aux)
-	for _, q := range s.Requests {
-		if q.From == add.From && q.Unchecked && (q.State == reqPending || q.State == reqSigning) {
-			n++
-			size += len(q.Body) + len(q.Aux)
-		}
-	}
-	if n >= party.MaxUncheckedPerSender || size > party.MaxUncheckedBytesPerSender {
+func (s *signerState) roomUnchecked(add signing.Request) error {
+	n, size := s.UncheckedFrom(add.From)
+	if n >= party.MaxUncheckedPerSender || size+len(add.Body)+len(add.Aux) > party.MaxUncheckedBytesPerSender {
 		return fmt.Errorf("%w: %d of them could not be checked against the chain yet", ErrQuota, n)
 	}
 	return nil
-}
-
-// refuse drops what a refused request is not kept with (SPO-Xparty-INV-022).
-func (q *storedRequest) refuse(reason string, silent bool) {
-	q.Body, q.Aux, q.Purpose, q.Operation = nil, nil, "", ""
-	q.State, q.Reason, q.Silent = reqRefused, reason, silent
-	q.Unchecked, q.UncheckedWhy = false, ""
-}
-
-// claimable reports that an approval may take the request: it is pending, or
-// it was claimed by an approval that never stored its response and has been in
-// the signing state longer than timeout (a crash mid-sign). That is the only
-// way out of the signing state other than the approval's own end
-// (SPO-Xparty-INV-028).
-// overNetwork: the request did not arrive by file. A stored via that is
-// anything but "file" is a network (SPO-Xparty-PRE-007).
-func (q storedRequest) overNetwork() bool { return q.Via != ports.ViaFile.String() }
-
-func (q storedRequest) claimable(now time.Time, timeout time.Duration) bool {
-	return q.State == reqPending ||
-		(q.State == reqSigning && now.Unix() >= q.SigningSince+int64(timeout/time.Second))
-}
-
-// prune drops what can no longer matter. A refused request is dropped when its
-// envelope expires: a later duplicate is refused by the window check, and the
-// replay log holds the id until then. Every other request is kept a day past
-// its expiry. Refused entries per sender are capped at party.MaxReplayPerSender,
-// oldest first, so a flood of short-lived refused requests leaves bounded
-// state (SPO-Xparty-INV-029).
-func (s *signerState) prune(now time.Time) {
-	kept := s.Requests[:0]
-	for _, q := range s.Requests {
-		limit := q.Expires + 86400
-		if q.State == reqRefused {
-			limit = q.Expires
-		}
-		if limit >= now.Unix() {
-			kept = append(kept, q)
-		}
-	}
-	s.Requests = kept
-	refused := map[string]int{}
-	for _, q := range s.Requests {
-		if q.State == reqRefused {
-			refused[q.From]++
-		}
-	}
-	kept = s.Requests[:0]
-	for _, q := range s.Requests {
-		if q.State == reqRefused && refused[q.From] > party.MaxReplayPerSender {
-			refused[q.From]--
-			continue
-		}
-		kept = append(kept, q)
-	}
-	s.Requests = kept
 }
 
 // ---- receiving ----------------------------------------------------------------
@@ -319,7 +184,7 @@ func (s Signer) authorise(st signerState, slotTime func(uint64) (time.Time, erro
 		if err := party.CheckRequestExpiry(o.Created(), o.Expires(), ttlTime); err != nil {
 			return err
 		}
-		if st.byID(hexMsg(o.ID())) == nil && st.pendingFrom(hexFP(sender.Fingerprint)) >= party.MaxPendingPerSender {
+		if st.ByID(hexMsg(o.ID())) == nil && st.PendingFrom(hexFP(sender.Fingerprint)) >= party.MaxPendingPerSender {
 			return ErrQuota
 		}
 		return nil
@@ -374,7 +239,7 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 	slotTime := s.Chain.slotTimer(ctx)
 	var o ports.OpenedEnvelope
 	var body party.Body
-	var again *storedRequest // an answered request that arrived again
+	var again *signing.Request // an answered request that arrived again
 	err = s.Store.View(ctx, func(r ports.NamedReader) error {
 		lookup, _, err := s.loadParties(r)
 		if err != nil {
@@ -388,7 +253,7 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 			return err
 		}
 		body, err = o.Admit(func(id party.MessageID) (bool, error) {
-			if q := st.byID(hexMsg(id)); q != nil && q.From == hexFP(o.Sender().Fingerprint) {
+			if q := st.ByID(hexMsg(id)); q != nil && q.From == hexFP(o.Sender().Fingerprint) {
 				cp := *q
 				again = &cp
 				return false, nil // INV-017: handled below, not a replay
@@ -440,13 +305,7 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 			// submission names the transaction that was asked about: its id is
 			// the body hash stored with the request (SPO-Xparty-INV-015).
 			from, coll := hexFP(o.Sender().Fingerprint), hexColl(m.Collection)
-			known, named := false, false
-			for _, q := range st.Requests {
-				if q.Collection == coll && q.From == from {
-					known = true
-					named = named || ((m.Outcome == party.OutcomeSubmitted || m.Outcome == party.OutcomeQueued) && q.BodyHash == hex.EncodeToString(m.TxID))
-				}
-			}
+			known, named := st.About(coll, from, hex.EncodeToString(m.TxID))
 			if !known {
 				return appmail.Refused(ErrNotAsked)
 			}
@@ -456,12 +315,7 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 			if err := s.accept(w, o, now, "the collection ended: "+string(m.Outcome)); err != nil {
 				return err
 			}
-			for i := range st.Requests {
-				// The first outcome stays (SPO-Xparty-INV-036).
-				if st.Requests[i].Collection == coll && st.Requests[i].From == from && st.Requests[i].Closed == "" {
-					st.Requests[i].Closed = string(m.Outcome)
-				}
-			}
+			st.CloseSession(coll, from, string(m.Outcome))
 			if err := writeJSON(w, signerRef, st); err != nil {
 				return err
 			}
@@ -505,7 +359,7 @@ func (s Signer) Handle(ctx context.Context, rcv ports.Received) (Handled, error)
 
 // resend queues the stored response of an answered request again
 // (SPO-Xparty-INV-017).
-func (s Signer) resend(ctx context.Context, sealer party.Fingerprint, o ports.OpenedEnvelope, q *storedRequest, now time.Time) (Handled, error) {
+func (s Signer) resend(ctx context.Context, sealer party.Fingerprint, o ports.OpenedEnvelope, q *signing.Request, now time.Time) (Handled, error) {
 	id, err := msgOfHex(q.ID)
 	if err != nil {
 		return Handled{}, err
@@ -530,9 +384,9 @@ func (s Signer) resend(ctx context.Context, sealer party.Fingerprint, o ports.Op
 // signature and may travel.
 //
 // spec: SPO-Xmail-SEC-001
-func (s Signer) coldAnswer(ctx context.Context, q storedRequest) bool {
+func (s Signer) coldAnswer(ctx context.Context, q signing.Request) bool {
 	switch {
-	case q.State == reqRefused:
+	case q.State == signing.RequestRefused:
 		return false
 	case custody.Role(q.Role).IsCold():
 		return true
@@ -551,8 +405,8 @@ func (s Signer) coldAnswer(ctx context.Context, q storedRequest) bool {
 	return err != nil || (known && h.HasColdRole())
 }
 
-func responseType(q storedRequest) string {
-	if q.State == reqRefused {
+func responseType(q signing.Request) string {
+	if q.State == signing.RequestRefused {
 		return string(party.TypeSigningRefusal)
 	}
 	return string(party.TypeSigningResponse)
@@ -678,12 +532,12 @@ func (s Signer) resolveFlow(ctx context.Context, v txview.TxView, role custody.R
 }
 
 // flowOf is resolveFlow for a stored request.
-func (s Signer) flowOf(ctx context.Context, v txview.TxView, q storedRequest) (party.Flow, error) {
+func (s Signer) flowOf(ctx context.Context, v txview.TxView, q signing.Request) (party.Flow, error) {
 	b, err := hex.DecodeString(q.KeyHash)
 	if err != nil || len(b) != 28 {
 		return party.Flow{}, errors.New("the stored key hash")
 	}
-	return s.resolveFlow(ctx, v, custody.Role(q.Role), [28]byte(b), q.overNetwork())
+	return s.resolveFlow(ctx, v, custody.Role(q.Role), [28]byte(b), q.OverNetwork())
 }
 
 // keyHashPtr is the key hash of an address credential, nil for a script or a
@@ -814,15 +668,15 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 			}
 		}
 	}
-	q := storedRequest{ID: hexMsg(o.ID()), From: hexFP(o.Sender().Fingerprint), FromName: o.Sender().Name, Collection: hexColl(req.Collection),
+	q := signing.Request{ID: hexMsg(o.ID()), From: hexFP(o.Sender().Fingerprint), FromName: o.Sender().Name, Collection: hexColl(req.Collection),
 		Slot: int(req.Slot), Role: string(req.KeyRole), KeyHash: hex.EncodeToString(req.KeyHash[:]),
 		Operation: req.Operation, BodyHash: hexHash(req.BodyHash), Body: req.TxBody, Aux: req.AuxData, TTL: req.TTLSlot, Magic: req.NetworkMagic,
-		Purpose: req.Purpose, Via: via.String(), ReceivedAt: now.Unix(), Expires: o.Expires().Unix(), State: reqPending}
+		Purpose: req.Purpose, Via: via.String(), ReceivedAt: now.Unix(), Expires: o.Expires().Unix(), State: signing.RequestPending}
 	h := Handled{Type: party.TypeSigningRequest, Sender: o.Sender().Fingerprint, HasSender: true, Request: o.ID(), Effect: "stored"}
 	var env []byte
 	var rid party.MessageID
 	if undecided && !refuse {
-		q.Unchecked, q.UncheckedWhy = true, uncheckedWhy(fl)
+		q.MarkUnchecked(uncheckedWhy(fl))
 		h.Effect, h.Reason = "stored-unchecked", q.UncheckedWhy
 	}
 	if notice && (!refuse || !reason.Disclosed()) {
@@ -836,7 +690,7 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 	if refuse {
 		// A refused request is kept without its body: what an enrolled party
 		// can make us hold is bounded (SPO-Xparty-INV-022).
-		q.refuse(reason.Describe(req.KeyRole), !reason.Disclosed())
+		q.Refuse(reason.Describe(req.KeyRole), !reason.Disclosed())
 		h.Effect, h.Reason = "refused", reason.Describe(req.KeyRole)
 		if reason.Disclosed() {
 			// A refusal needs no review: it signs nothing.
@@ -845,7 +699,7 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 			if err != nil {
 				return Handled{}, err
 			}
-			q.ResponseID, q.Response = hexMsg(rid), env
+			q.Answer(hexMsg(rid), env)
 		}
 	}
 	err := s.Store.Update(ctx, func(w ports.NamedWriter) error {
@@ -862,7 +716,7 @@ func (s Signer) onRequest(ctx context.Context, local ports.LocalIdentity, o port
 			}
 		}
 		st.Requests = append(st.Requests, q)
-		st.prune(now)
+		st.Prune(now, party.MaxReplayPerSender)
 		if err := writeJSON(w, signerRef, st); err != nil {
 			return err
 		}
@@ -943,12 +797,12 @@ const recheckGiveUp = 3
 // spec: SPO-Xparty-PRE-007, SPO-Xparty-INV-201
 func (s Signer) Recheck(ctx context.Context) (Rechecked, error) {
 	var out Rechecked
-	var qs []storedRequest
+	var qs []signing.Request
 	now := s.Clock.Now()
 	err := s.Store.View(ctx, func(r ports.NamedReader) error {
 		st, err := readSigner(r)
 		for _, q := range st.Requests {
-			if q.Unchecked && q.State == reqPending && q.Closed == "" && q.Expires >= now.Unix() {
+			if q.WaitsForCheck(now) {
 				qs = append(qs, q)
 			}
 		}
@@ -975,7 +829,7 @@ func (s Signer) Recheck(ctx context.Context) (Rechecked, error) {
 		if err != nil && !errors.Is(err, party.ErrAmount) {
 			return out, err
 		}
-		if err == nil && fl.Undecided(custody.Role(q.Role), q.overNetwork()) {
+		if err == nil && fl.Undecided(custody.Role(q.Role), q.OverNetwork()) {
 			failed++
 			out.Waiting++
 			continue
@@ -998,11 +852,11 @@ func (s Signer) Recheck(ctx context.Context) (Rechecked, error) {
 // settleCheck records the outcome of a check that gave one, for a request that
 // had none: it is checked, or refused in silence with the reason returned.
 // settled is false when somebody else decided first; nothing was written then.
-func (s Signer) settleCheck(ctx context.Context, q storedRequest, view txview.TxView, fl party.Flow, flowErr error) (refused string, settled bool, err error) {
+func (s Signer) settleCheck(ctx context.Context, q signing.Request, view txview.TxView, fl party.Flow, flowErr error) (refused string, settled bool, err error) {
 	role := custody.Role(q.Role)
 	if flowErr != nil {
 		refused = party.RefuseUndisplayable.Describe(role)
-	} else if reason, bad := fl.Refusal(role, q.overNetwork()); bad {
+	} else if reason, bad := fl.Refusal(role, q.OverNetwork()); bad {
 		refused = reason.Describe(role)
 	}
 	now := s.Clock.Now()
@@ -1012,8 +866,8 @@ func (s Signer) settleCheck(ctx context.Context, q storedRequest, view txview.Tx
 		if err != nil {
 			return err
 		}
-		p := st.byID(q.ID)
-		if p == nil || !p.Unchecked || p.State != reqPending {
+		p := st.ByID(q.ID)
+		if p == nil || !p.Unchecked || p.State != signing.RequestPending {
 			return nil // decided meanwhile
 		}
 		b, err := hex.DecodeString(p.BodyHash)
@@ -1027,16 +881,16 @@ func (s Signer) settleCheck(ctx context.Context, q storedRequest, view txview.Tx
 				return err
 			}
 			for _, c := range ps {
-				if hexFP(c.Fingerprint) == p.From && c.Scope.CheckRequest(role, view, fl, q.overNetwork()) != nil {
+				if hexFP(c.Fingerprint) == p.From && c.Scope.CheckRequest(role, view, fl, q.OverNetwork()) != nil {
 					refused = party.RefuseOutOfScope.Describe(role)
 				}
 			}
 		}
-		p.Unchecked, p.UncheckedWhy = false, ""
+		p.MarkChecked()
 		ev := eventOf(now, "request-checked", q.Collection, q.Slot, [32]byte(b))
 		ev.Peer, ev.Detail = q.From, q.ID
 		if refused != "" {
-			p.refuse(refused, true)
+			p.Refuse(refused, true)
 			ev.Kind, ev.Reason, ev.Detail = "request-refused", refused, q.ID+", checked after it arrived (not sent to the coordinator)"
 		}
 		if err := writeJSON(w, signerRef, st); err != nil {
@@ -1056,7 +910,7 @@ func (s Signer) Pending(ctx context.Context) ([]PendingRequest, error) {
 	err := s.Store.View(ctx, func(r ports.NamedReader) error {
 		st, err := readSigner(r)
 		for _, q := range st.Requests {
-			if q.claimable(s.Clock.Now(), s.gateTimeout()) && q.Expires >= s.Clock.Now().Unix() && q.Closed == "" {
+			if q.Claimable(s.Clock.Now(), s.gateTimeout()) && q.Expires >= s.Clock.Now().Unix() && q.Closed == "" {
 				id, _ := msgOfHex(q.ID)
 				out = append(out, PendingRequest{ID: id, From: q.FromName, Collection: q.Collection, Slot: q.Slot, Role: custody.Role(q.Role), Via: q.Via,
 					Expires: time.Unix(q.Expires, 0).UTC(), TTL: q.TTL, Unchecked: q.Unchecked, UncheckedWhy: q.UncheckedWhy})
@@ -1087,7 +941,7 @@ func (s Signer) Closed(ctx context.Context) ([]ClosedRequest, error) {
 	err := s.Store.View(ctx, func(r ports.NamedReader) error {
 		st, err := readSigner(r)
 		for _, q := range st.Requests {
-			if q.Closed != "" && (q.State == reqPending || q.State == reqSigning) && q.Expires >= s.Clock.Now().Unix() {
+			if q.Closed != "" && q.Undecided() && q.Expires >= s.Clock.Now().Unix() {
 				id, _ := msgOfHex(q.ID)
 				out = append(out, ClosedRequest{ID: id, From: q.FromName, Collection: q.Collection, Slot: q.Slot, Role: custody.Role(q.Role), Outcome: q.Closed})
 			}
@@ -1243,13 +1097,13 @@ func (s Signer) ReviewRequest(ctx context.Context, id party.MessageID) (Review, 
 	now := s.Clock.Now()
 	// Read the request, then decode and resolve outside any store
 	// transaction: the chain view of the signer may be a network call.
-	var q storedRequest
+	var q signing.Request
 	err := s.Store.View(ctx, func(r ports.NamedReader) error {
 		st, err := readSigner(r)
 		if err != nil {
 			return err
 		}
-		p := st.byID(hexMsg(id))
+		p := st.ByID(hexMsg(id))
 		if p == nil {
 			return ErrUnknownRequest
 		}
@@ -1259,10 +1113,10 @@ func (s Signer) ReviewRequest(ctx context.Context, id party.MessageID) (Review, 
 	if err != nil {
 		return Review{}, err
 	}
-	if q.Closed != "" && (q.State == reqPending || q.State == reqSigning) {
+	if q.Closed != "" && q.Undecided() {
 		return Review{}, ClosedError{q.Closed}
 	}
-	if !q.claimable(now, s.gateTimeout()) {
+	if !q.Claimable(now, s.gateTimeout()) {
 		return Review{}, fmt.Errorf("%w: it is %s", ErrNotPending, q.State)
 	}
 	hash := [32]byte(signing.BodyID(q.Body))
@@ -1295,7 +1149,7 @@ func (s Signer) ReviewRequest(ctx context.Context, id party.MessageID) (Review, 
 	// time of the review, and an approval is possible only when it meets the
 	// rule of the key role (SPO-Xparty-PR-002).
 	flow, err := s.flowOf(ctx, view, q)
-	if err == nil && flow.Undecided(custody.Role(q.Role), q.overNetwork()) {
+	if err == nil && flow.Undecided(custody.Role(q.Role), q.OverNetwork()) {
 		// No answer is no refusal: the request waits (SPO-Xparty-PRE-007).
 		return Review{}, fmt.Errorf("%w (%s)", ErrNotChecked, uncheckedWhy(flow))
 	}
@@ -1311,7 +1165,7 @@ func (s Signer) ReviewRequest(ctx context.Context, id party.MessageID) (Review, 
 	if err != nil {
 		return Review{}, fmt.Errorf("%w: %v", ErrCannotReview, err)
 	}
-	if reason, bad := flow.Refusal(custody.Role(q.Role), q.overNetwork()); bad {
+	if reason, bad := flow.Refusal(custody.Role(q.Role), q.OverNetwork()); bad {
 		return Review{}, fmt.Errorf("%w: %s", ErrCannotReview, reason)
 	}
 	rv := Review{RequestID: id, BodyHash: hash, Role: custody.Role(q.Role), Coordinator: q.FromName, Via: q.Via, View: view, Flow: flow, Aux: aux,
@@ -1328,14 +1182,14 @@ func (s Signer) ReviewRequest(ctx context.Context, id party.MessageID) (Review, 
 		if err != nil {
 			return err
 		}
-		p := st.byID(hexMsg(id))
+		p := st.ByID(hexMsg(id))
 		if p != nil && p.Closed != "" {
 			return ClosedError{p.Closed}
 		}
-		if p == nil || !p.claimable(now, s.gateTimeout()) || p.BodyHash != q.BodyHash {
+		if p == nil || !p.Claimable(now, s.gateTimeout()) || p.BodyHash != q.BodyHash {
 			return ErrNotPending
 		}
-		p.Reviewed = p.BodyHash
+		p.MarkReviewed()
 		if err := writeJSON(w, signerRef, st); err != nil {
 			return err
 		}
@@ -1378,13 +1232,13 @@ func (s Signer) Approve(ctx context.Context, a Approval) (Handled, error) {
 	// What the claim re-checks is worked out first, outside the store
 	// transaction: the chain view of the signer may be a network call. The
 	// claim then compares it with what was reviewed.
-	var q storedRequest
+	var q signing.Request
 	if err := s.Store.View(ctx, func(r ports.NamedReader) error {
 		st, err := readSigner(r)
 		if err != nil {
 			return err
 		}
-		p := st.byID(hexMsg(a.tok.id))
+		p := st.ByID(hexMsg(a.tok.id))
 		if p == nil {
 			return ErrUnknownRequest
 		}
@@ -1400,7 +1254,7 @@ func (s Signer) Approve(ctx context.Context, a Approval) (Handled, error) {
 	if viewErr == nil {
 		flow, flowErr = s.flowOf(ctx, view, q)
 	}
-	if viewErr == nil && flowErr == nil && q.State == reqPending && q.Closed == "" && flow.Undecided(custody.Role(q.Role), q.overNetwork()) {
+	if viewErr == nil && flowErr == nil && q.State == signing.RequestPending && q.Closed == "" && flow.Undecided(custody.Role(q.Role), q.OverNetwork()) {
 		return Handled{}, fmt.Errorf("%w (%s)", ErrNotChecked, uncheckedWhy(flow))
 	}
 	var coord party.Party
@@ -1413,20 +1267,20 @@ func (s Signer) Approve(ctx context.Context, a Approval) (Handled, error) {
 		if err != nil {
 			return err
 		}
-		p := st.byID(hexMsg(a.tok.id))
+		p := st.ByID(hexMsg(a.tok.id))
 		if p == nil {
 			return ErrUnknownRequest
 		}
 		// Only a pending request is claimed, or one whose earlier claim is
 		// older than the gate timeout (a crash mid-sign); a second approval
 		// while the first is at the gate is refused (SPO-Xparty-INV-028).
-		if !p.claimable(now, s.gateTimeout()) {
+		if !p.Claimable(now, s.gateTimeout()) {
 			return fmt.Errorf("%w: it is %s", ErrNotPending, p.State)
 		}
 		if p.Closed != "" {
 			return ClosedError{p.Closed}
 		}
-		if p.Reviewed != hexHash(a.tok.hash) || p.BodyHash != hexHash(a.tok.hash) {
+		if !p.ReviewedAs(hexHash(a.tok.hash)) {
 			return ErrNoReview
 		}
 		if p.Expires < now.Unix() || slotNow >= p.TTL {
@@ -1454,13 +1308,15 @@ func (s Signer) Approve(ctx context.Context, a Approval) (Handled, error) {
 		case viewErr != nil || flowErr != nil:
 			return fmt.Errorf("%w: the request no longer displays: %v", ErrReviewStale, errors.Join(viewErr, flowErr))
 		}
-		if err := coord.Scope.CheckRequest(custody.Role(p.Role), view, flow, p.overNetwork()); err != nil {
+		if err := coord.Scope.CheckRequest(custody.Role(p.Role), view, flow, p.OverNetwork()); err != nil {
 			return fmt.Errorf("%w: %v", ErrReviewStale, err)
 		}
-		if _, bad := flow.Refusal(custody.Role(p.Role), p.overNetwork()); bad || flow.Digest() != a.tok.flow {
+		if _, bad := flow.Refusal(custody.Role(p.Role), p.OverNetwork()); bad || flow.Digest() != a.tok.flow {
 			return fmt.Errorf("%w: what the body moves for this signer is not what was shown", ErrReviewStale)
 		}
-		p.State, p.SigningSince = reqSigning, now.Unix()
+		if !p.Claim(now, s.gateTimeout()) {
+			return ErrNotPending
+		}
 		q = *p
 		return writeJSON(w, signerRef, st)
 	})
@@ -1475,8 +1331,8 @@ func (s Signer) Approve(ctx context.Context, a Approval) (Handled, error) {
 			if err != nil {
 				return err
 			}
-			if p := st.byID(q.ID); p != nil && p.State == reqSigning && p.SigningSince == q.SigningSince {
-				p.State, p.SigningSince = reqPending, 0
+			if p := st.ByID(q.ID); p != nil {
+				p.Release(q.SigningSince)
 			}
 			return writeJSON(w, signerRef, st)
 		})
@@ -1496,16 +1352,16 @@ func (s Signer) Approve(ctx context.Context, a Approval) (Handled, error) {
 		if err != nil {
 			return err
 		}
-		p := st.byID(q.ID)
+		p := st.ByID(q.ID)
 		if p == nil {
 			return ErrUnknownRequest
 		}
-		if p.State != reqSigning || p.SigningSince != q.SigningSince {
+		if !p.ClaimedAt(q.SigningSince) {
 			// Another approval took over a stale claim: its answer stands.
 			return fmt.Errorf("%w: it is %s", ErrNotPending, p.State)
 		}
 		if why := s.approvalStale(w, p, sealedBy); why != nil {
-			p.State, p.SigningSince = reqPending, 0
+			p.Release(q.SigningSince)
 			if err := writeJSON(w, signerRef, st); err != nil {
 				return err
 			}
@@ -1514,7 +1370,9 @@ func (s Signer) Approve(ctx context.Context, a Approval) (Handled, error) {
 			dropped = why
 			return appendEvent(w, ev)
 		}
-		p.State, p.SigningSince, p.ResponseID, p.Response = reqApproved, 0, hexMsg(rid), env
+		if !p.Approve(q.SigningSince, hexMsg(rid), env) {
+			return ErrNotPending
+		}
 		if err := writeJSON(w, signerRef, st); err != nil {
 			return err
 		}
@@ -1540,7 +1398,7 @@ func (s Signer) Approve(ctx context.Context, a Approval) (Handled, error) {
 // or nil: the request is closed; its sender is not an active enrolled party
 // with the fingerprint the request came from; or this machine's identity is not
 // the one that sealed the response.
-func (s Signer) approvalStale(w ports.NamedWriter, p *storedRequest, sealedBy party.Fingerprint) error {
+func (s Signer) approvalStale(w ports.NamedWriter, p *signing.Request, sealedBy party.Fingerprint) error {
 	if p.Closed != "" {
 		return ClosedError{p.Closed}
 	}
@@ -1567,7 +1425,7 @@ func (s Signer) approvalStale(w ports.NamedWriter, p *storedRequest, sealedBy pa
 
 // sign makes the witness with the signer that holds the key, verifies it
 // itself, and seals the response.
-func (s Signer) sign(ctx context.Context, local ports.LocalIdentity, coord party.Party, q storedRequest, now time.Time) ([]byte, party.MessageID, error) {
+func (s Signer) sign(ctx context.Context, local ports.LocalIdentity, coord party.Party, q signing.Request, now time.Time) ([]byte, party.MessageID, error) {
 	var zero party.MessageID
 	kh, err := hex.DecodeString(q.KeyHash)
 	if err != nil || len(kh) != 28 {
@@ -1610,7 +1468,7 @@ func (s Signer) sign(ctx context.Context, local ports.LocalIdentity, coord party
 	}
 	body := txbuild.TxBody{CBOR: tx, ID: chain.TxID(hash)}
 	var w txbuild.Witness
-	if hw, ok := wt.(ports.HardwareWitnesser); ok && q.overNetwork() {
+	if hw, ok := wt.(ports.HardwareWitnesser); ok && q.OverNetwork() {
 		// spec: SPO-Xparty-SEC-863
 		w, err = hw.WitnessWith(ctx, key, body, ports.HardwareTxOptions{ForPeer: true})
 	} else {
@@ -1652,14 +1510,14 @@ func (s Signer) Refuse(ctx context.Context, id party.MessageID) (Handled, error)
 		if err != nil {
 			return err
 		}
-		q := st.byID(hexMsg(id))
+		q := st.ByID(hexMsg(id))
 		if q == nil {
 			return ErrUnknownRequest
 		}
 		if q.Closed != "" {
 			return ClosedError{q.Closed}
 		}
-		if !q.claimable(now, s.gateTimeout()) {
+		if !q.Claimable(now, s.gateTimeout()) {
 			return fmt.Errorf("%w: it is %s", ErrNotPending, q.State)
 		}
 		fp, err := fpOfHex(q.From)
@@ -1688,7 +1546,9 @@ func (s Signer) Refuse(ctx context.Context, id party.MessageID) (Handled, error)
 		if err != nil {
 			return err
 		}
-		q.State, q.Reason, q.ResponseID, q.Response = reqRefused, party.RefuseDeclined.String(), hexMsg(rid), env
+		if !q.Decline(now, s.gateTimeout(), party.RefuseDeclined.String(), hexMsg(rid), env) {
+			return ErrNotPending
+		}
 		if err := writeJSON(w, signerRef, st); err != nil {
 			return err
 		}
