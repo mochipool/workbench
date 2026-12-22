@@ -163,7 +163,8 @@ func talk(t *testing.T, from *operator, fp *osProc, to *operator, tp *osProc, te
 	n := strings.Count(fp.out.String(), receipt)
 	start := time.Now()
 	from.do("message", to.name, text)
-	tp.count(t, "    | "+text, 1, limit)
+	head, _, _ := strings.Cut(text, " xxx") // a session breaks a long line
+	tp.count(t, "    | "+head, 1, limit)
 	fp.count(t, receipt, n+1, limit)
 	return time.Since(start).Round(100 * time.Millisecond)
 }
