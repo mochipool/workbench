@@ -155,6 +155,44 @@ func TestServeStartsWithAPasskey(t *testing.T) {
 	}
 }
 
+// A refused unlock says what to do next, and the page for a lost computer follows
+// the policy of the workspace.
+//
+// spec: SPO-Xunlock-OUT-025, SPO-Xcustody-IF-015
+func TestARefusedUnlockSaysTheNextStep(t *testing.T) {
+	rig := newDeviceRunner(t)
+	dir, _ := toHardwareDR(t, rig)
+	c := drCmd{t, rig, dir}
+	refused := func(dev, pin string, want ...string) {
+		t.Helper()
+		out, err := c.run(map[string]string{"--fido2-pin-fd": pin}, "--fido2-device", dev, "store", "slots")
+		if err == nil {
+			t.Fatalf("opened\n%s", out)
+		}
+		mustHave(t, err.Error(), want...)
+	}
+	refused(dev0, fidoPIN2, "refused the PIN", "only a few wrong PINs")
+	refused(dev3, fidoPIN4, "holds no credential of any slot", "Plug in the one that has a slot", "--unlock recovery-composite")
+	rig.lost[dev0] = true
+	refused(dev0, fidoPIN, "name it with --fido2-device", "--unlock recovery-composite")
+	rig.lost[dev0] = false
+
+	out, err := c.run(map[string]string{"--fido2-pin-fd": fidoPIN}, "--fido2-device", dev0, "lost")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	mustHave(t, out, "It opens only with a security key", "spo workspace slot remove ID --recovery-device RECOVERY", "--unlock recovery-composite")
+	if strings.Contains(out, "passphrase") {
+		t.Errorf("the page speaks of a passphrase that this workspace does not have:\n%s", out)
+	}
+
+	pf, pfd := fdIn(t, "not the passphrase\n")
+	defer pf.Close()
+	if out, err := exec(t, nil, "-C", copyWorkspace(t), "--passphrase-fd", pfd, "store", "slots"); err == nil || !strings.Contains(err.Error(), "wrong passphrase") || !strings.Contains(err.Error(), "spo store recover") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
 // serveWith starts `spo serve` with the stand-in authenticators.
 func serveWith(t *testing.T, rig *deviceRunner, dir, dev, pin string) *bg {
 	t.Helper()

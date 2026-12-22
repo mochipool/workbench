@@ -58,6 +58,8 @@ Then:
 2. Answer the question, now and after each reboot: `sudo systemd-tty-ask-password-agent`.
 3. Check it: `journalctl -u spo-serve` shows `Serving as "..."`.
 
+A wrong answer ends the service, and it does not start again by itself (each new start needs you anyway). Read the reason in `journalctl -u spo-serve`, then `sudo systemctl start spo-serve` and answer again. After a reboot nobody can reach this device until you have answered; what peers send meanwhile waits in their outbox, or with a [holder](../reference/spo-cli.md#holder-peers).
+
 Add `--own-snapshot FILE` after `serve` in online mode, or signing requests are refused when they arrive.
 
 `systemctl stop` ends it cleanly. An exit status other than 0 after a stop means that the tunnel did not close or the link failed; the last line of the log says which.

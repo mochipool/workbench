@@ -58,6 +58,52 @@ func (a *app) useFactorsFor(path string) (bool, error) {
 	return want, nil
 }
 
+var errAuthenticatorHasNoSlot = errors.New("the authenticator presented does not open this workspace: it holds no credential of any slot")
+
+// recoverHardware opens a hardware workspace whose daily authenticator is gone.
+const recoverHardware = "spo --unlock recovery-composite --fido2-device RECOVERY-DEVICE workspace rotate --policy hardware --new-fido2-device NEW-DAILY --recovery-device NEW-RECOVERY"
+
+// withNextStep adds to an unlock that was refused what to do next, by the policy
+// of the workspace: what to try again, and what opens it when the passphrase or
+// the authenticator is gone.
+//
+// spec: SPO-Xunlock-OUT-025
+func (a *app) withNextStep(err error) error {
+	info := WorkspaceInfo{}
+	if a.d.Sealed.Describe != nil {
+		info, _ = a.d.Sealed.Describe(a.workspaceFile())
+	}
+	gone := ""
+	if a.unlock != "recovery-composite" && a.unlock != "backend" {
+		switch info.Policy {
+		case "standard":
+			gone = " If it is lost, open the workspace with the passphrase: --unlock passphrase."
+		case "hardware":
+			gone = " If it is lost, use another one that has a slot, or the recovery key with the recovery authenticator: " + recoverHardware
+		case "strict":
+			gone = " If it is lost, only another one that has a slot opens the workspace: strict has no recovery key."
+		}
+	}
+	next := ""
+	switch {
+	case errors.Is(err, ErrWrongPassphrase):
+		next = "If it is lost, the recovery key sets a new one: spo store recover"
+	case errors.Is(err, errAuthenticatorHasNoSlot):
+		next = "Plug in the one that has a slot (spo workspace slot list)." + gone
+	case errors.Is(err, ports.ErrFactorNoDevice):
+		next = "Plug the security key of this workspace into this computer; with more than one connected, name it with --fido2-device (fido2-token -L lists them)." + gone
+	case errors.Is(err, ports.ErrFactorPINBlocked):
+		next = "Unplug the key, plug it in again and try once more. If it stays blocked, only a reset frees it, and a reset destroys the passkeys on it." + gone
+	case errors.Is(err, ports.ErrFactorPIN):
+		next = "Try again with care: the key allows only a few wrong PINs before it blocks itself."
+	case errors.Is(err, ports.ErrFactorTimeout):
+		next = "Run the command again and touch the key when it blinks."
+	default:
+		return err
+	}
+	return &explained{err: err, msg: textsafe.Text(err.Error()) + ". " + next}
+}
+
 // destroyPINs wipes every authenticator PIN this command read.
 func (a *app) destroyPINs() {
 	a.destroyCold()
