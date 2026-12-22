@@ -10,6 +10,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/proofkey"
 	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
+	"github.com/mochipool/workbench/spo/internal/platform/strictjson"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -86,19 +87,26 @@ func (d ProofDevice) sign(ctx context.Context, key proofkey.WalletKey, render fu
 
 // signingFilePath is the derivation path of a signing file, "" when it has none.
 // The tool is expected to write it as a list of its parts (item 2 of the device
-// checklist); one text with slashes is read too.
+// checklist); one text with slashes is read too. The key is `path` byte for byte
+// and once: encoding/json alone would also take `Path`, or the last of two, which
+// is not the path the tool signs with.
 func signingFilePath(file []byte) string {
-	var text struct {
-		Path string `json:"path"`
+	var fields map[string]json.RawMessage
+	if strictjson.Unmarshal(file, &fields) != nil {
+		return ""
 	}
-	if json.Unmarshal(file, &text) == nil {
-		return text.Path
+	for k := range fields {
+		if k != "path" && strings.EqualFold(k, "path") {
+			return ""
+		}
 	}
-	var list struct {
-		Path []string `json:"path"`
+	var text string
+	if json.Unmarshal(fields["path"], &text) == nil {
+		return text
 	}
-	if json.Unmarshal(file, &list) == nil {
-		return strings.Join(list.Path, "/")
+	var list []string
+	if json.Unmarshal(fields["path"], &list) == nil {
+		return strings.Join(list, "/")
 	}
 	return ""
 }
