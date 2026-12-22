@@ -25,7 +25,7 @@ The udev rules package and the `install-udev-rules` app exist on Linux only. mac
 | Platform | State | What differs |
 | --- | --- | --- |
 | Linux (amd64, arm64) | Supported and tested | |
-| macOS (arm64, amd64) | Builds and vets; **not run on a Mac** | `spo-node-keys deliver` and writing a node key in clear refuse (there is no RAM file system check). `[vault]` and `[kms]` of `spo.toml` are never used (access control lists cannot be checked). Core dumps are disabled, but the process is not protected against a debugger of the same user, as it is on Linux. |
+| macOS (arm64, amd64) | Builds and vets; **not run on a Mac** | `spo-node-keys deliver` and writing a node key in clear refuse (there is no RAM file system check). Vault and KMS unlock are **not supported** (here or on the BSDs): `[vault]` and `[kms]` of `spo.toml` are never used, because access control lists cannot be read, and the refusal says so. Core dumps are disabled, but the process is not protected against a debugger of the same user, as it is on Linux. |
 | Windows, and any other system | **Not supported** | `cmd/spo` and `cmd/spo-node-keys` build to a program that says so and exits 1. The file owner and mode checks and the locks cannot be had, and nothing runs without them. Use WSL 2. |
 
 The flake check `spo-cross` cross-compiles for all of these.
