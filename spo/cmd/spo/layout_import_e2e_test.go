@@ -62,6 +62,7 @@ func pass(s string) *secret.Buffer {
 
 // spec: SPO-Xlayout-IF-002, SPO-Xlayout-PRE-020, SPO-Xlayout-OUT-020, SPO-Xlayout-OUT-021, SPO-Xlayout-OUT-022, SPO-Xlayout-INV-016
 func TestStoreVerifyLayoutStandard(t *testing.T) {
+	isolateTmp(t)
 	dir := copyWorkspace(t)
 	root := filepath.Join(t.TempDir(), "layout")
 	pin := exportLayout(t, dir, root)

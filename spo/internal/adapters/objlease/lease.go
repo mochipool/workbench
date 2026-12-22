@@ -273,6 +273,9 @@ type Lease struct {
 
 	op    sync.Mutex   // one write sequence at a time: Acquire, Renew, Release
 	looks atomic.Int64 // reads of a waiting Acquire whose answer it has taken in (tests wait on it)
+	// draining is set once a take is confirmed and the drain has fixed its end
+	// on the lease clock (tests wait on it before they move the clock).
+	draining atomic.Bool
 
 	mu        sync.Mutex
 	used      bool
@@ -670,6 +673,7 @@ func (l *Lease) drained(ctx context.Context, lapsed bool) (taken bool, pend *pen
 // which is still ahead; the drain is a loss when the lease ends.
 func (l *Lease) drain(ctx context.Context) error {
 	end := l.clock.Now().Add(l.times.Drain)
+	l.draining.Store(true)
 	for {
 		l.mu.Lock()
 		next := l.tried.Add(l.times.RenewEvery())

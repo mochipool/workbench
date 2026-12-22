@@ -183,6 +183,14 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+// waitDraining waits until l has had its take of a lapsed lease confirmed and
+// its drain has fixed its end. The store holds the take earlier: a test that
+// moved the clock then would move it before the end was counted from.
+func waitDraining(t *testing.T, l *Lease) {
+	t.Helper()
+	waitFor(t, "the take and the start of its drain", l.draining.Load)
+}
+
 // reads counts the principal's GETs of the lease.
 func (e *env) reads(principal string) int {
 	n := 0

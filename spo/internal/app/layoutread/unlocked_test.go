@@ -504,7 +504,9 @@ func TestAnObjectOfTheWrongKindForItsPlaceIsRefused(t *testing.T) {
 		p.Root.RecordPages, p.Root.AuditPages = p.Root.AuditPages, p.Root.RecordPages
 	})
 	_, err = openUnlocked(t, w, w.Opener(), w.Pin(3))
-	wantErr(t, err, layoutread.ErrManifest, "is not a record page")
+	// Both lists are wrong and the pages are fetched in parallel, so either
+	// page may be the one reported.
+	wantErr(t, err, layoutread.ErrManifest, "page 0 is not a")
 	w = baseWorld(t)
 	h := w.Head(3)
 	h.Manifest = w.Root(3).RecordPages[0]

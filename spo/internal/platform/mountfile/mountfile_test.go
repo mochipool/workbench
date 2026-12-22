@@ -39,6 +39,22 @@ func asSelf(t *testing.T) {
 	t.Cleanup(func() { rootUID, euid = oldRoot, oldUID })
 }
 
+// foreignUID is an owner that is neither root nor the test's user.
+const foreignUID = 65534
+
+// giveAway makes path another user's than root. Without root the test's own
+// files already are; as root they are not, so path is chowned (the link itself,
+// for a link), and where the uid is not mapped the test is skipped.
+func giveAway(t *testing.T, path string) {
+	t.Helper()
+	if os.Getuid() != 0 {
+		return
+	}
+	if err := os.Lchown(path, foreignUID, -1); err != nil {
+		t.Skipf("running as root and %s cannot be given to another user (uid not mapped?): %v", path, err)
+	}
+}
+
 // kubelet lays out a Secret or projected volume as kubelet's atomic writer
 // does: the mount directory, a timestamped directory holding the files, a
 // "..data" link to it, and a link per file to "..data/<name>". mode is the
@@ -141,6 +157,7 @@ func TestWhatTheRulesRefuse(t *testing.T) {
 	asSelf(t)
 	p := kubelet(t, "token", []byte("t"), 0o600, 0o755)
 	euid = func() int { return os.Getuid() + 1 }
+	giveAway(t, filepath.Join(filepath.Dir(p), "..data", "token"))
 	_, err := Read(p, Token(64))
 	refused("another user's token", err)
 
@@ -156,6 +173,11 @@ func TestWhatTheRulesRefuse(t *testing.T) {
 
 	asSelf(t)
 	p = kubelet(t, "token", []byte("t"), 0o600, 0o1777|os.ModeSticky)
+	if os.Getuid() == 0 {
+		// the mount belongs to the effective user, who is not root
+		euid = func() int { return foreignUID }
+		giveAway(t, filepath.Dir(p))
+	}
 	_, err = Read(p, Token(64))
 	refused("a sticky world-writable mount not owned by root", err)
 

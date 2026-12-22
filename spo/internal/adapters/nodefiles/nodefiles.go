@@ -38,6 +38,10 @@ type Writer struct {
 	// set only from export_test.go: no build outside this package's tests can
 	// relax the rule.
 	allowFS func(fsType int64) bool
+	// euid replaces the effective uid the root refusal of Deliver looks at, so
+	// that a test run as root can reach the rest of the helper (and one run as
+	// another user can reach the refusal). Set only from export_test.go.
+	euid func() int
 }
 
 var _ ports.NodeFiles = Writer{}

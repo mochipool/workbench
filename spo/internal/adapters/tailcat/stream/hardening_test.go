@@ -874,12 +874,22 @@ func TestRemovedKeyFloodLeavesNoEndpoints(t *testing.T) {
 	var heap []uint64
 	for round := 1; round <= 3; round++ {
 		var held []streamport.Stream
+		refusedInDial := 0
 		for i := 0; i < 300; i++ {
 			s, _, err := da.Dial(ctx)
+			if err != nil && strings.Contains(err.Error(), "connection reset by peer") {
+				// the relay's reset overtook the dialer's connect: the
+				// same refusal, seen one step earlier
+				refusedInDial++
+				continue
+			}
 			if err != nil {
 				t.Fatalf("round %d dial %d: %v", round, i, err)
 			}
 			held = append(held, s) // the peer keeps its end open
+		}
+		if refusedInDial > 150 {
+			t.Fatalf("round %d: %d of 300 dials were reset before they returned: too few streams were held to show anything", round, refusedInDial)
 		}
 		n := settledInt(3*time.Second, base+5, func() int { return tcpEndpoints(t, l.server()) })
 		if n > base+5 {

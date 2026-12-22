@@ -57,7 +57,11 @@ var ErrRoot = errors.New("the start-up helper runs as the node's own user, not a
 //
 // spec: SPO-Xcustody-INV-007, SPO-Xcustody-INV-008, SPO-Xcustody-PR-002, SPO-Xcustody-MODE-001, SPO-Xcustody-MODE-002, SPO-Xcustody-PRE-012, SPO-Xcustody-PRE-013, SPO-Xcustody-PRE-014
 func (w Writer) Deliver(ctx context.Context, cfg DeliverConfig) ([]string, error) {
-	if os.Geteuid() == 0 {
+	euid := os.Geteuid
+	if w.euid != nil {
+		euid = w.euid
+	}
+	if euid() == 0 {
 		return nil, ErrRoot
 	}
 	if cfg.Derive == nil {

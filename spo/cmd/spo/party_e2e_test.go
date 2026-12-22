@@ -457,7 +457,7 @@ func TestOwnSnapshotPathsAndTheOfflineTransferFileAreNeverTheChainView(t *testin
 	}
 	// The same through the command: no provider of its own.
 	out := mustParty(t, w.bob, nil, nil, "party", "inbox", "import", t.TempDir(), "--shelley-genesis", w.r.genesis)
-	mustHave(t, out, "this machine's own chain view: none: this workspace's mode has no provider of its own")
+	mustHave(t, out, "this machine's own chain view, for a signing request: none: this workspace's mode has no provider of its own to ask")
 }
 
 func reflectName(v any) string { return fmt.Sprintf("%T", v) }
