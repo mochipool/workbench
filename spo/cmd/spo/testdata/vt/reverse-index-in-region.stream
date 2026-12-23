@@ -1,0 +1,24 @@
+# A terminal of 10 rows of 40 columns; one Go-quoted string of bytes a line.
+# TestVTReplayReverseIndexInARegion feeds them to the emulator and expects
+# reverse-index-in-region.screen, which is what tmux 3.8 shows for them.
+#
+# A frame of the run view: the head, the banner, the rows of a signing review,
+# the status and the keys.
+"\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J"
+"\x1b[1;1Hspo \xc2\xb7 open \xc2\xb7 preview"
+"\x1b[2;1H\x1b[33m\xe2\x96\xb2 Read to the end: 5 of 9 rows seen.\x1b[m"
+"\x1b[3;1HBEFORE YOU SIGN"
+"\x1b[4;1H!! the rewards go to an address"
+"\x1b[5;1H   that is not yours"
+"\x1b[6;1H!! 1 of the 2 owners is not you"
+"\x1b[7;1H!! a pledge of 100 ADA"
+"\x1b[8;1H!! it delegates all your stake"
+"\x1b[9;1H session ON \xc2\xb7 1 TO DECIDE"
+"\x1b[10;1Henter answer \xc2\xb7 esc cancel"
+# The next frame has a progress row above the review. The hard scroll of
+# ultraviolet moves rows 3 to 8 down by one as it did in the captured run: a
+# scroll region, the cursor to its top margin, a reverse index, the region back
+# to the whole screen.
+"\x1b[3;8r\x1b[3;1H\x1bM\x1b[1;10r"
+# It writes only the row the scroll left blank: every other row is in place.
+"\x1b[3;1H\x1b[38;5;111m\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\x1b[m\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80 5 of 9 rows seen"

@@ -78,6 +78,7 @@ type ptyTUI struct {
 	// saw; the frames are what was on the screen.
 	frames   []string
 	frameLen int
+	sizes    string // the window size and its changes, by offset in raw, for keepBytes
 }
 
 const maxFrameBytes = 32 << 20
@@ -112,6 +113,7 @@ func startSpo(t *testing.T, r, c uint16, args ...string) *ptyTUI {
 		t.Skipf("no pseudo-terminal in this environment: window size: %v", err)
 	}
 	p := &ptyTUI{t: t, master: master, exit: make(chan struct{}), scr: newVT(int(r), int(c))}
+	p.keepBytes(r, c)
 	args = append([]string{os.Args[0]}, args...)
 	env := append(os.Environ(), "SPO_PTY_CHILD=1", "TERM=xterm-256color", fmt.Sprintf("GOMEMLIMIT=%d", testMemoryLimit))
 	if derpRegion != nil {
@@ -186,6 +188,58 @@ func stripCtl(b []byte) string {
 	return strings.ReplaceAll(s, "\r", "")
 }
 
+// keepBytes saves what the program wrote to the terminal, so that a screen the
+// emulator got wrong can be replayed: with SPO_PTY_CAPTURE set to a directory,
+// the bytes of a failed test go to <dir>/<test>-<n>.bytes and the window size
+// and any resize, with the offset it came at, to <dir>/<test>-<n>.size; with
+// SPO_PTY_CAPTURE_ALL=1 a passing test is saved too.
+func (p *ptyTUI) keepBytes(r, c uint16) {
+	dir := os.Getenv("SPO_PTY_CAPTURE")
+	if dir == "" {
+		return
+	}
+	p.sizes = fmt.Sprintf("0 %d %d\n", r, c)
+	p.t.Cleanup(func() {
+		if !p.t.Failed() && os.Getenv("SPO_PTY_CAPTURE_ALL") != "1" {
+			return
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			p.t.Logf("capture: %v", err)
+			return
+		}
+		name := strings.NewReplacer("/", "_", " ", "_").Replace(p.t.Name())
+		if p.t.Failed() {
+			name += "-FAIL"
+		}
+		p.mu.Lock()
+		raw, sizes := append([]byte(nil), p.raw.Bytes()...), p.sizes
+		p.mu.Unlock()
+		for n := 0; ; n++ {
+			base := filepath.Join(dir, fmt.Sprintf("%s-%d-%d", name, os.Getpid(), n))
+			f, err := os.OpenFile(base+".bytes", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			if os.IsExist(err) {
+				continue
+			}
+			if err != nil {
+				p.t.Logf("capture: %v", err)
+				return
+			}
+			_, err = f.Write(raw)
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			if err == nil {
+				err = os.WriteFile(base+".size", []byte(sizes), 0o600)
+			}
+			if err != nil {
+				p.t.Logf("capture: %v", err)
+			}
+			p.t.Logf("the terminal's bytes are in %s.bytes", base)
+			return
+		}
+	})
+}
+
 func (p *ptyTUI) bytes() []byte {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -248,6 +302,7 @@ func (p *ptyTUI) resize(r, c uint16) {
 	p.t.Helper()
 	p.mu.Lock()
 	p.scr.resize(int(r), int(c))
+	p.sizes += fmt.Sprintf("%d %d %d\n", p.raw.Len(), r, c)
 	p.mu.Unlock()
 	if err := unix.IoctlSetWinsize(int(p.master.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: r, Col: c}); err != nil {
 		p.t.Fatal(err)
