@@ -82,27 +82,28 @@ func (m *model) threadKey(k keyInput) (tea.Model, tea.Cmd) {
 	m.notice = ""
 	page := max(m.bodyHeight()-5, 1)
 	scroll := func(n int) { t.follow, t.top = false, max(t.top+n, 0) }
-	switch k.name {
-	case "ctrl+c":
+	th := km.Thread
+	switch {
+	case k.is(th.Interrupt):
 		return m.askQuit()
-	case "esc":
+	case k.is(th.Back):
 		if t.back == scThread {
 			t.back = scPeers
 		}
 		m.show(t.back)
-	case "up":
+	case k.is(th.Up):
 		scroll(-1)
-	case "down":
+	case k.is(th.Down):
 		scroll(1)
-	case "pgup":
+	case k.is(th.PgUp):
 		scroll(-page)
-	case "pgdown":
+	case k.is(th.PgDown):
 		scroll(page)
-	case "end":
+	case k.is(th.End):
 		t.follow = true
-	case "home":
+	case k.is(th.Home):
 		t.follow, t.top = false, 0
-	case "enter":
+	case k.is(th.Send):
 		m.send1()
 	default:
 		t.line.handle(k)
@@ -140,7 +141,7 @@ func (m *model) send1() {
 	})
 }
 
-func (m *model) threadView() ([]string, string) {
+func (m *model) threadView() ([]string, keys) {
 	t := m.desk.thread
 	d := &m.desk
 	w := m.w - 1
@@ -160,11 +161,10 @@ func (m *model) threadView() ([]string, string) {
 	case found:
 		title += " · offline, never online"
 	}
-	lines := []string{titleStyle.Render(fit(CleanLine(title), w))}
-	help := "enter send · up/down read · esc back (your line is kept)"
+	lines := []string{m.th.Title.Render(fit(CleanLine(title), w))}
 	if found && p.Reach != "" {
 		for _, l := range wrapWords(CleanLine("Link: "+p.Reach), w) {
-			lines = append(lines, errStyle.Render(l))
+			lines = append(lines, m.th.Danger.Render(l))
 		}
 	}
 	var rows []string
@@ -183,13 +183,13 @@ func (m *model) threadView() ([]string, string) {
 		if x.Mine {
 			head += "  [" + x.State + "]"
 		}
-		rows = append(rows, titleStyle.Render(fit(CleanLine(head), w)))
+		rows = append(rows, m.th.Title.Render(fit(CleanLine(head), w)))
 		if x.Text != "" {
 			// every row of a text behind a bar: nothing a peer writes starts
 			// a row of its own
 			for _, para := range strings.Split(x.Text, "\n") {
 				for _, l := range wrap(CleanLine(para), w-4) {
-					rows = append(rows, "  | "+l)
+					rows = append(rows, "  "+m.th.Muted.Render("|")+" "+m.th.Peer.Render(l))
 				}
 			}
 		} else {
@@ -203,7 +203,7 @@ func (m *model) threadView() ([]string, string) {
 		}
 		if x.Mine && x.State != uidesk.StateDelivered && x.Status != "" {
 			for _, l := range wrap(CleanLine(x.Status), w-4) {
-				rows = append(rows, dimStyle.Render("    "+l))
+				rows = append(rows, m.th.Faint.Render("    "+l))
 			}
 		}
 	}
@@ -211,19 +211,19 @@ func (m *model) threadView() ([]string, string) {
 	case !d.on():
 		rows = wrapWords("Nothing is open. esc, then s starts a session with your peers, or o opens the lists.", w)
 	case !d.have:
-		rows = []string{dimStyle.Render("opening...")}
+		rows = []string{m.th.Faint.Render("opening...")}
 	case len(rows) == 0:
 		rows = wrapWords("Nothing has gone either way yet. Write below and press enter.", w)
 	}
 	var bottom []string
 	if m.notice != "" {
 		for _, l := range wrapWords(CleanLine(m.notice), w) {
-			bottom = append(bottom, errStyle.Render(l))
+			bottom = append(bottom, m.th.Danger.Render(l))
 		}
 	}
 	typed := t.line.view()
 	if t.sending != "" {
-		bottom = append(bottom, dimStyle.Render("sending..."))
+		bottom = append(bottom, m.th.Faint.Render("sending..."))
 	}
 	// the end of a long line stays in sight
 	input := wrap("> "+typed+"_", w)
@@ -241,5 +241,5 @@ func (m *model) threadView() ([]string, string) {
 	for len(lines) < m.bodyHeight()-len(bottom) {
 		lines = append(lines, "")
 	}
-	return append(lines, bottom...), help
+	return append(lines, bottom...), keys{}
 }

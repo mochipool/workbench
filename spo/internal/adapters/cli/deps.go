@@ -152,8 +152,9 @@ type UpstreamSource interface {
 
 // TUIConfig mirrors the [tui] section.
 type TUIConfig struct {
-	IdleLock      *int
-	LockedSession string
+	IdleLock              *int
+	LockedSession         string
+	Theme, Glyphs, Motion string // the look of the TUI (adapters/config.TUI)
 }
 
 // WorkspaceConfig mirrors spo.toml (see adapters/config).

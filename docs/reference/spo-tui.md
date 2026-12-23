@@ -17,11 +17,19 @@ The header shows the workspace directory, the network and mode from `spo.toml`, 
 
 In a narrow terminal the workspace path is shortened from the left, so that how the workspace is open stays readable. While a session runs or the lists are open, the header also shows whether the workspace is open for writing or read-only, and where it is. The line above the keys at the bottom shows whether a session runs, then how much waits for your decision, how much is unread and how many peers are online. It also says when the session cannot listen for your peers (`RELAY NOT REACHED`) and when a command runs, waits for an answer or has finished behind the screen you are on.
 
-`?` lists the keys on any screen where keys are not text. The line the cursor is on is marked with `>` as well as by reversed video. The TUI draws no colours.
+Every screen is drawn in the same frame: the header, a tab bar of the places (`1` Commands; with a session `2` Inbox, `3` Outbox, `4` Peers, `5` Activity; `6` Run while a command runs or has finished) with what waits in each, the screen itself, the status line, and one line of the keys that work there. From 30 rows a rule sets the screen apart. The network is a badge in the header; `MAINNET` is in capitals and in the warning colour.
+
+`?` opens the help on any screen where keys are not text: the keys of the screen you are on first, then those of every other screen. `up`, `down`, `PgUp` and `PgDn` scroll it; any other key closes it. The line of keys at the bottom and the help are drawn from the same table of keys, so what one says the other says. The line the cursor is on is marked (`>` without colour, a bar with it) as well as by its colour or reversed video: no state is told by colour alone.
+
+### Look
+
+The TUI has three themes: `dark`, `light` and `mono`, set by `[tui] theme` in [`spo.toml`](./spo-toml.md). With `auto`, the default, it asks the terminal its background colour once, when `spo tui` starts (no other command asks the terminal anything), and takes `light` for a light background and `dark` otherwise, also when the terminal does not answer. `NO_COLOR` set to anything makes it `mono`: no colour, only bold, faint and reverse video, the cursor marked with `>`. Colours are reduced to what the terminal shows (256 colours, 16, or none when the output is not a terminal); every text colour has a contrast of 4.5:1 or more on its background. The frames and marks are Unicode, or ASCII where the locale is not UTF-8 or `[tui] glyphs = "ascii"`. A spinner turns while a command or a session works; `[tui] motion = "off"` stills it.
+
+Text that comes from outside (a peer's name and words, an inbox title, a field value, a command's output) is cleaned of control sequences before it is coloured. What a peer wrote is drawn in a colour of its own, behind a `|` bar on every row.
 
 ## Screens
 
-**Menu.** The commands, grouped as in `spo --help`. Entries with `>` are groups.
+**Menu.** The commands, grouped as in `spo --help`. Entries with `>` (`›` with Unicode glyphs) are groups; the line above the list shows the groups you are in. At 100 columns and more a pane beside the list says what the entry under the cursor is: the usage, the description and the flags of a command, or the commands of a group. In a directory with no workspace the menu opens with a welcome and the ways to a workspace.
 
 | Key | Action |
 | --- | --- |
@@ -33,8 +41,10 @@ In a narrow terminal the workspace path is shortened from the left, so that how 
 | `?` | The keys. |
 | `s` | Start or stop the [session](#session). |
 | `o` | Open or close the lists without a connection. |
-| `/` | Search every command and list by name and description. `esc` ends it. |
+| `/`, `ctrl+k` | Search every command and list (below). |
 | `q`, `ctrl+c` | Quit. |
+
+**Search.** `/` or `ctrl+k` opens a box over the menu. Type part of a command: its letters in order are enough (`plr` finds `pool register`). A command named what you typed comes first, then those whose name starts with it, then those whose name holds the letters, then those whose description does; letters at the start of a word and letters together count more. The letters that matched are marked. `up` `down` choose, `enter` opens the result and ends the search, `esc` or `backspace` on an empty search closes it.
 
 **Form.** Generated from the command's usage line and flags. Required arguments are marked; flags show their default as a hint and their usage text when focused. The command line the form stands for is shown under it. Only what you change is passed.
 
@@ -180,4 +190,4 @@ again.
 * It runs one command at a time in the foreground, beside the session.
 * It does not offer file-descriptor options as numbers, and does not read the passphrase from `--passphrase-fd`.
 * It keeps no cache beyond the session's name list (see above), and nothing of it is written anywhere.
-* It has no mouse support and no themes. Its only settings are `[tui]` of `spo.toml`.
+* It has no mouse support and no clipboard: nothing on the screen or typed into it is handed to another program. Its only settings are `[tui]` of `spo.toml`.

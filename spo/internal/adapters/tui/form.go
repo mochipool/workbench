@@ -291,20 +291,20 @@ func (f *field) editable() bool { return f.kind != kindBool }
 func (f *field) handleKey(k keyInput) {
 	switch f.kind {
 	case kindBool:
-		if k.name == "space" {
+		if k.is(km.Form.Toggle) {
 			f.on = !f.on
 		}
 	case kindSecret:
 		f.secret.handle(k)
 	case kindList:
-		if k.name == "enter" {
+		if k.is(km.Form.Enter) {
 			if !f.text.empty() {
 				f.values = append(f.values, f.text.String())
 				f.text.reset()
 			}
 			return
 		}
-		if k.name == "backspace" && f.text.empty() && len(f.values) > 0 {
+		if k.is(km.Form.Erase) && f.text.empty() && len(f.values) > 0 {
 			f.values = f.values[:len(f.values)-1]
 			return
 		}

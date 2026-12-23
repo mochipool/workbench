@@ -398,7 +398,8 @@ func TestTheHeaderShortensThePathFirst(t *testing.T) {
 		h := r.m.header()
 		wants := []string{"my-pool", "…", "read-only"}
 		if w >= 140 {
-			wants = append(wants, "network preview", "mode online", "sealed at s3://bucket/prefix")
+			// the network is a badge now: its name, in brackets on a terminal without colour
+			wants = append(wants, "[preview]", "mode online", "sealed at s3://bucket/prefix")
 		}
 		for _, want := range wants {
 			if !strings.Contains(h, want) {

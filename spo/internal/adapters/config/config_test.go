@@ -319,3 +319,34 @@ func TestMailSection(t *testing.T) {
 		}
 	}
 }
+
+// The keys of the look: each takes its words only, and is written back as read.
+//
+// spec: SPO-Xmail-IF-705
+func TestTUILook(t *testing.T) {
+	base := "network = \"preview\"\nmode = \"offline\"\n"
+	c, err := Parse([]byte(base + "\n[tui]\ntheme = \"light\"\nglyphs = \"ascii\"\nmotion = \"off\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.TUI == nil || c.TUI.Theme != "light" || c.TUI.Glyphs != "ascii" || c.TUI.Motion != "off" {
+		t.Fatalf("tui = %+v", c.TUI)
+	}
+	out, err := Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := Parse(out); err != nil || !reflect.DeepEqual(again.TUI, c.TUI) {
+		t.Fatalf("round trip: %v %+v\n%s", err, again.TUI, out)
+	}
+	for _, good := range []string{"theme = \"auto\"", "theme = \"dark\"", "theme = \"mono\"", "glyphs = \"auto\"", "glyphs = \"unicode\"", "motion = \"on\""} {
+		if _, err := Parse([]byte(base + "\n[tui]\n" + good + "\n")); err != nil {
+			t.Errorf("%s: %v", good, err)
+		}
+	}
+	for _, bad := range []string{"theme = \"solarized\"", "theme = \"\"", "theme = \"Dark\"", "theme = 1", "glyphs = \"emoji\"", "motion = true", "motion = \"no\""} {
+		if _, err := Parse([]byte(base + "\n[tui]\n" + bad + "\n")); err == nil {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+}

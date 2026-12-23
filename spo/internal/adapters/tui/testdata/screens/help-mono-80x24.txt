@@ -1,0 +1,24 @@
+spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
+[1 Commands]  2 Inbox  3 Outbox  4 Peers  5 Activity
+╭─ Keys ──────────────────────────────────────────────────────────────────────╮
+│ This screen: Commands                                                       │
+│ Entries with > are groups.                                                  │
+│   up/down       move                                                        │
+│   pgup/pgdn     page                                                        │
+│   home/end      first, last                                                 │
+│   enter         open                                                        │
+│   esc           back                                                        │
+│   /             search                                                      │
+│   s             session                                                     │
+│   2-5           lists                                                       │
+│   ?             help                                                        │
+│   q             quit                                                        │
+│                                                                             │
+│ Everywhere outside a form, a conversation and a question                    │
+│   1-5           commands, inbox, outbox, peers, activity                    │
+│   6             the running or finished command                             │
+│   s             start or stop the session                                   │
+│ rows 1-17 of 205  (up/down, pgup/pgdn; any other key goes back)             │
+╰─────────────────────────────────────────────────────────────────────────────╯
+[session off]
+up/down scroll · pgup/pgdn page · any other key back

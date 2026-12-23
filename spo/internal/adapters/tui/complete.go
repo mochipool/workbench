@@ -165,11 +165,11 @@ func (m *model) askUnlock() {
 // unlockKey handles keys while the passphrase modal is open.
 func (m *model) unlockKey(k keyInput) {
 	p := m.unlock
-	switch k.name {
-	case "esc", "ctrl+c":
+	switch {
+	case k.is(km.Unlock.Cancel):
 		p.mask.clear()
 		m.unlock = nil
-	case "enter":
+	case k.is(km.Unlock.Answer):
 		buf := p.mask.take()
 		m.unlock = nil
 		if buf == nil {

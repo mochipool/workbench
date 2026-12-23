@@ -26,12 +26,12 @@ func (l *lineInput) handle(k keyInput) bool {
 	case k.text != "":
 		l.insert(k.text)
 		return true
-	case k.name == "backspace":
+	case k.is(km.Edit.Erase):
 		if n := len(l.runes); n > 0 {
 			l.runes = l.runes[:n-1]
 		}
 		return true
-	case k.name == "ctrl+u":
+	case k.is(km.Edit.Clear):
 		l.runes = nil
 		return true
 	}
@@ -65,7 +65,7 @@ func (m *maskedInput) handle(k keyInput) bool {
 	case k.text != "":
 		m.insert(k.text)
 		return true
-	case k.name == "backspace":
+	case k.is(km.Edit.Erase):
 		if len(m.buf) > 0 {
 			_, size := utf8.DecodeLastRune(m.buf)
 			for i := len(m.buf) - size; i < len(m.buf); i++ {
@@ -74,7 +74,7 @@ func (m *maskedInput) handle(k keyInput) bool {
 			m.buf = m.buf[:len(m.buf)-size]
 		}
 		return true
-	case k.name == "ctrl+u":
+	case k.is(km.Edit.Clear):
 		m.clear()
 		return true
 	}

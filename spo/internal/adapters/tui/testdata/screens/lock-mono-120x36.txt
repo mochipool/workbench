@@ -1,0 +1,36 @@
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                           ╭─ ■ spo · locked ─────────────────────────────────────────────╮                            
+                           │ Nothing can be read, sent or refused until you unlock with   │                            
+                           │ the workspace's credential.                                  │                            
+                           │                                                              │                            
+                           ╰──────────────────────────────────────────────────────────────╯                            
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+                                                                                                                       
+enter unlock · q quit

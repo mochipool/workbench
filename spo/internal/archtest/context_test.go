@@ -31,7 +31,7 @@ const (
 // that is the moment to decide which context it is of.
 var contextOf = map[string]ctx{
 	"cmd/spo": driving, "cmd/spo/nodekeys": poolOps,
-	"internal/adapters/cli": driving, "internal/adapters/tui": driving,
+	"internal/adapters/cli": driving, "internal/adapters/tui": driving, "internal/adapters/tui/theme": driving, "internal/adapters/tui/ui": driving,
 	"internal/archtest": platformCx,
 
 	// domain
@@ -277,6 +277,8 @@ func TestTheSharedPortsTakeTheKernelOnly(t *testing.T) {
 // composition root, not by each other.
 var adapterMay = map[string][]string{
 	"exportdir":          {"upstreamdir"},
+	"tui":                {"tui/theme", "tui/ui"}, // the TUI draws with its own packages (ADR 0020)
+	"tui/ui":             {"tui/theme"},
 	"grpcwire":           {"grpcwire/hellov1"},
 	"peerlink":           {"grpcwire", "grpcwire/peerlinkv1"},
 	"layoutdir":          {"objstore/dir"},

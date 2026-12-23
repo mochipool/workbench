@@ -1,0 +1,24 @@
+spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
+[1 Commands]  2 Inbox  3 Outbox  4 Peers  5 Activity
+commands
+Welcome. There is no workspace in this directory yet. A workspace is one sealed
+file with your pool's keys and records; start with one of these.
+
+Start here
+> Create a workspace  spo create
+  create              Create
+
+Every command
+  greet               Greet someone
+  inbox >             Mail
+  message             Write
+  party >             Parties
+  pool >              Pools
+  reveal              Shows a secret once
+  session             Meet
+  vault >             Group
+
+
+
+[session off]
+up/down move · enter open · esc back · / search · s session · 2-5 lists …

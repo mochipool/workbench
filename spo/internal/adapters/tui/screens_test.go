@@ -229,7 +229,8 @@ func TestALongFormAndTheSearch(t *testing.T) {
 		t.Errorf("why it did not run is not on the screen:\n%s", s)
 	}
 	h.press("esc", "?")
-	if !strings.Contains(m.render(), "Conversation: type, enter sends") {
+	// the help opens on the keys of the screen it was asked on
+	if s := m.render(); !strings.Contains(s, "This screen: Commands") || !strings.Contains(s, "esc") {
 		t.Error("no help")
 	}
 }

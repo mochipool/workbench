@@ -5,17 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/tui/theme"
+	"github.com/mochipool/workbench/spo/internal/adapters/tui/ui"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
 	"github.com/mochipool/workbench/spo/internal/platform/uihint"
@@ -65,6 +70,13 @@ type Options struct {
 	StartDir string
 	// Lock is the screen lock; nil is none.
 	Lock *LockOptions
+	// Theme, Glyphs and Motion are the [tui] settings of the look: auto, dark,
+	// light or mono; auto, unicode or ascii; on or off. When all three are empty
+	// the look is mono with Unicode glyphs and no motion, and the terminal is
+	// asked nothing (tests). Getenv reads NO_COLOR and the locale (os.Getenv when
+	// nil).
+	Theme, Glyphs, Motion string
+	Getenv                func(string) string
 	// Input and Output replace the terminal (tests).
 	Input  io.Reader
 	Output io.Writer
@@ -208,6 +220,53 @@ type model struct {
 	lock lockState
 	last time.Time
 	now  func() time.Time
+
+	// th is the look (theme.go): what look was chosen, and the colours the
+	// terminal can show. spin turns while something works in the background,
+	// and only then (spinning).
+	th       theme.Theme
+	look     theme.Choice
+	profile  colorprofile.Profile
+	spin     spinner.Model
+	spinning bool
+	// helpContext is the screen the help (?) was opened on, helpTop how far it
+	// is scrolled.
+	helpContext keyCtx
+	helpTop     int
+}
+
+// setLook builds the theme from the choice and what the terminal can show.
+//
+// spec: SPO-Xmail-IF-700
+func (m *model) setLook() {
+	m.th = theme.New(m.look.Theme, m.profile, m.look.ASCII, m.look.Motion)
+	frames := m.th.Glyphs.Spinner
+	if len(frames) == 0 {
+		frames = []string{m.th.Glyphs.Busy}
+	}
+	m.spin.Spinner = spinner.Spinner{Frames: frames, FPS: time.Second / 10}
+	m.spin.Style = m.th.Accent
+}
+
+// busy reports that something works in the background: a command, or a session
+// that starts.
+func (m *model) busy() bool {
+	if m.lock.on {
+		return false
+	}
+	if r := m.run; r != nil && !r.done && r.prompt == nil {
+		return true
+	}
+	d := &m.desk
+	return d.on() && (!d.have || d.run.cancelling) && d.prompt() == nil
+}
+
+// busyMark is the spinner, or its still glyph when motion is off.
+func (m *model) busyMark() string {
+	if m.th.Motion && len(m.th.Glyphs.Spinner) > 0 {
+		return m.spin.View()
+	}
+	return m.th.Accent.Render(m.th.Glyphs.Busy)
 }
 
 func newModel(o Options, send func(tea.Msg)) (*model, error) {
@@ -223,6 +282,17 @@ func newModel(o Options, send func(tea.Msg)) (*model, error) {
 	if o.Lock != nil {
 		m.notice = o.Lock.Notice
 	}
+	m.profile = colorprofile.TrueColor
+	m.look = theme.Choice{Theme: theme.Mono}
+	if o.Theme != "" || o.Glyphs != "" || o.Motion != "" {
+		getenv := o.Getenv
+		if getenv == nil {
+			getenv = os.Getenv
+		}
+		m.look = theme.Resolve(theme.Settings{Theme: o.Theme, Glyphs: o.Glyphs, Motion: o.Motion}, getenv)
+	}
+	m.spin = spinner.New()
+	m.setLook()
 	return m, nil
 }
 
@@ -242,7 +312,47 @@ func (nopTerminal) ReadSecret(context.Context, string) (*secret.Buffer, error) {
 }
 func (nopTerminal) ReadLine(context.Context, string) (string, error) { return "", errNoPrompt }
 
-func (m *model) Init() tea.Cmd { return m.lockTick() }
+// Init starts the idle lock and, for the theme auto, asks the terminal its
+// background colour: once, here, when the TUI starts, and never for another
+// command. With no answer the theme stays dark.
+//
+// spec: SPO-Xmail-SEC-700
+func (m *model) Init() tea.Cmd {
+	if m.look.Ask {
+		return tea.Batch(m.lockTick(), tea.RequestBackgroundColor)
+	}
+	return m.lockTick()
+}
+
+// Update is update, with the spinner turned only while something is busy.
+func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.BackgroundColorMsg:
+		if m.look.Ask {
+			m.look.Ask, m.look.Theme = false, theme.ForBackground(msg.IsDark())
+			m.setLook()
+		}
+		return m, nil
+	case tea.ColorProfileMsg:
+		m.profile = msg.Profile
+		m.setLook()
+		return m, nil
+	case spinner.TickMsg:
+		if !m.busy() || !m.th.Motion {
+			m.spinning = false
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.spin, cmd = m.spin.Update(msg)
+		return m, cmd
+	}
+	mod, cmd := m.update(msg)
+	if !m.spinning && m.th.Motion && len(m.th.Glyphs.Spinner) > 0 && m.busy() && !m.quitted {
+		m.spinning = true
+		cmd = tea.Batch(cmd, m.spin.Tick)
+	}
+	return mod, cmd
+}
 
 // paste puts pasted text into the focused input, as if typed. Control
 // characters, newlines included, are dropped.
@@ -297,28 +407,23 @@ type entry struct {
 	label string
 	short string
 	n     *node
-	run   bool         // run n itself (a command that also has subcommands)
-	act   func(*model) // what an entry that is no command does (n is nil)
+	run   bool          // run n itself (a command that also has subcommands)
+	act   func(*model)  // what an entry that is no command does (n is nil)
+	match *paletteMatch // how it matched the search (palette.go)
 }
 
+// entries are what the menu lists: the results of the search when one is typed,
+// else the entries of the group.
 func (m *model) entries() []entry {
-	var out []entry
 	if m.filtering && !m.filter.empty() {
-		q := strings.ToLower(m.filter.String())
-		for _, l := range m.top.leaves() {
-			if strings.Contains(strings.ToLower(l.pathString()+" "+l.cmd.Short), q) {
-				out = append(out, entry{label: l.pathString(), short: l.cmd.Short, n: l, run: true})
-			}
-		}
-		// a command that is called what was typed comes before those that mention it
-		sort.SliceStable(out, func(i, j int) bool { return rank(out[i].label, q) < rank(out[j].label, q) })
-		for _, e := range m.places() {
-			if strings.Contains(strings.ToLower(e.label+" "+e.short), q) {
-				out = append(out, e)
-			}
-		}
-		return out
+		return m.searchEntries()
 	}
+	return m.menuEntries()
+}
+
+// menuEntries are the entries of the group the menu is in.
+func (m *model) menuEntries() []entry {
+	var out []entry
 	cur := m.current()
 	if len(m.group) == 0 {
 		out = append(append(out, m.welcome()...), m.places()...)
@@ -337,16 +442,6 @@ func (m *model) entries() []entry {
 		out = append(out, entry{label: label, short: c.cmd.Short, n: c, run: len(c.children) == 0})
 	}
 	return out
-}
-
-func rank(path, q string) int {
-	switch {
-	case path == q:
-		return 0
-	case strings.HasPrefix(path, q):
-		return 1
-	}
-	return 2
 }
 
 func (m *model) cursorKey() string {
@@ -368,7 +463,7 @@ func (m *model) cursor() int {
 	return c
 }
 
-func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.lockMsg(msg) || m.quietMsg(msg) {
 		return m, nil
 	}
@@ -488,7 +583,7 @@ func (m *model) key(k keyInput) (tea.Model, tea.Cmd) {
 	switch {
 	case m.lock.on:
 		return m.lockKey(k)
-	case k.name == lockKeyName && m.opts.Lock != nil:
+	case k.is(km.Global.Lock) && m.opts.Lock != nil:
 		if m.canLock() {
 			m.engage()
 		} else {
@@ -506,11 +601,7 @@ func (m *model) key(k keyInput) (tea.Model, tea.Cmd) {
 	case m.next != nil:
 		return m.nextKey(k)
 	case m.help:
-		if k.name == "ctrl+c" {
-			return m.askQuit()
-		}
-		m.help = false
-		return m, nil
+		return m.helpKey(k)
 	}
 	switch m.screen {
 	case scForm:
@@ -530,6 +621,9 @@ func (m *model) key(k keyInput) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) menuKey(k keyInput) (tea.Model, tea.Cmd) {
+	if m.filtering {
+		return m.paletteKey(k)
+	}
 	es := m.entries()
 	cur := m.cursor()
 	set := func(c int) {
@@ -537,91 +631,70 @@ func (m *model) menuKey(k keyInput) (tea.Model, tea.Cmd) {
 			m.cursors[m.cursorKey()] = c
 		}
 	}
-	switch k.name {
-	case "ctrl+c":
+	mn := km.Menu
+	switch {
+	case k.is(mn.Interrupt):
 		return m.askQuit()
-	case "up":
+	case k.isAny(mn.Up, mn.VimUp):
 		set(cur - 1)
-		return m, nil
-	case "down":
+	case k.isAny(mn.Down, mn.VimDown):
 		set(cur + 1)
-		return m, nil
-	case "pgup":
+	case k.is(mn.PgUp):
 		set(max(cur-10, 0))
-		return m, nil
-	case "pgdown":
+	case k.is(mn.PgDown):
 		set(min(cur+10, len(es)-1))
-		return m, nil
-	case "home":
+	case k.isAny(mn.Home, mn.VimTop):
 		set(0)
-		return m, nil
-	case "end":
+	case k.isAny(mn.End, mn.VimEnd):
 		set(len(es) - 1)
-		return m, nil
-	case "esc":
-		if m.filtering {
-			m.filtering = false
-			m.filter.reset()
-		} else {
-			m.up()
-		}
-		return m, nil
-	case "left":
-		if !m.filtering {
-			m.up()
-		}
-		return m, nil
-	case "enter", "right":
-		if k.name == "right" && m.filtering {
-			return m, nil
-		}
-		if len(es) > 0 {
-			return m, m.open(es[cur])
-		}
-		return m, nil
-	case "backspace":
-		if m.filtering {
-			if m.filter.empty() {
-				m.filtering = false
-			} else {
-				m.filter.handle(k)
-			}
-		} else {
-			m.up()
-		}
-		return m, nil
-	}
-	if m.filtering {
-		m.filter.handle(k)
-		m.cursors[m.cursorKey()] = 0
-		return m, nil
-	}
-	if m.deskKey(k) {
-		return m, nil
-	}
-	switch k.text {
-	case "q":
-		return m.askQuit()
-	case "?":
-		m.help = true
-	case "j":
-		set(cur + 1)
-	case "k":
-		set(cur - 1)
-	case "h":
+	case k.isAny(mn.Back, mn.Left, mn.Backspace, mn.VimBack):
 		m.up()
-	case "l":
+	case k.isAny(mn.Open, mn.VimOpen):
 		if len(es) > 0 {
 			return m, m.open(es[cur])
 		}
-	case "g":
-		set(0)
-	case "G":
-		set(len(es) - 1)
-	case "/":
-		m.filtering = true
-		m.filter.reset()
-		m.cursors[m.cursorKey()] = 0
+	case k.isAny(mn.Search, mn.Palette):
+		m.openPalette()
+	case m.deskKey(k):
+	case k.is(mn.Quit):
+		return m.askQuit()
+	case k.is(mn.Help):
+		m.openHelp()
+	}
+	return m, nil
+}
+
+// openPalette opens the search.
+func (m *model) openPalette() {
+	m.screen = scMenu
+	m.filtering = true
+	m.filter.reset()
+	m.cursors[m.cursorKey()] = 0
+}
+
+// openHelp opens the help (?) of the screen.
+func (m *model) openHelp() {
+	m.helpContext, m.helpTop = m.context(), 0
+	m.help = true
+}
+
+// helpKey scrolls the help; any other key closes it.
+func (m *model) helpKey(k keyInput) (tea.Model, tea.Cmd) {
+	hv := km.HelpView
+	page := max(m.bodyHeight()-5, 1)
+	switch {
+	case k.is(hv.Interrupt):
+		return m.askQuit()
+	case k.is(hv.Up):
+		m.helpTop = max(m.helpTop-1, 0)
+	case k.is(hv.Down):
+		m.helpTop++
+	case k.is(hv.PgUp):
+		m.helpTop = max(m.helpTop-page, 0)
+	case k.is(hv.PgDown):
+		m.helpTop += page
+	default:
+		m.help = false
 	}
 	return m, nil
 }
@@ -656,43 +729,44 @@ func (m *model) open(e entry) tea.Cmd {
 func (m *model) formKey(k keyInput) (tea.Model, tea.Cmd) {
 	fm := m.form
 	last := len(fm.fields) // the Run row
-	switch k.name {
-	case "ctrl+c", "esc":
+	f := km.Form
+	switch {
+	case k.is(f.Back):
 		fm.wipe()
 		m.form = nil
 		m.screen = m.from
 		m.notice = ""
 		return m, nil
-	case "tab":
+	case k.is(f.Tab):
 		if fm.cursor < last && m.complete(fm.fields[fm.cursor]) {
 			return m, nil
 		}
 		fm.cursor = (fm.cursor + 1) % (last + 1)
 		return m, nil
-	case "down":
+	case k.is(f.Down):
 		fm.cursor = (fm.cursor + 1) % (last + 1)
 		return m, nil
-	case "ctrl+n":
+	case k.is(f.Names):
 		m.askUnlock()
 		return m, nil
-	case "ctrl+o":
+	case k.is(f.Pick):
 		if fm.cursor < last {
 			if f := fm.fields[fm.cursor]; f.hint != nil && f.hint.Kind != uihint.KindName && fm.blockedBy(f) == "" {
 				m.picker = newPicker(f, typedDir(f.text.String(), m.opts.StartDir))
 			}
 		}
 		return m, nil
-	case "shift+tab", "up":
+	case k.is(f.Prev):
 		fm.cursor = (fm.cursor + last) % (last + 1)
 		return m, nil
-	case "ctrl+r":
+	case k.is(f.Run):
 		return m.startRun()
-	case "ctrl+g":
-		if fm.node.cmd.Annotations[uihint.Guided] == uihint.GuidedImport {
+	case k.is(f.Guided):
+		if m.guidedForm() {
 			m.openImport(fm.node)
 		}
 		return m, nil
-	case "enter":
+	case k.is(f.Enter):
 		if fm.cursor == last {
 			return m.startRun()
 		}
@@ -893,18 +967,15 @@ func (t *guiTerminal) Size() (int, int, bool) {
 	return t.size()
 }
 
-// outputArea is the size a command's terminal reports (see guiTerminal.Size).
+// outputArea is the size a command's terminal reports (see guiTerminal.Size):
+// the content width, and the rows of the frame's body less the title of the run.
 func (m *model) outputArea() (int, int, bool) {
 	v := m.winSize.Load()
 	w, h := int(v>>32), int(uint32(v))
 	if w < 2 || h < 1 {
 		return 0, 0, false
 	}
-	body := h - 4
-	if body < 3 {
-		body = 3
-	}
-	return w - 1, body - 1, true
+	return w - 1, ui.BodyRows(h) - 1, true
 }
 
 func (t *guiTerminal) ask(ctx context.Context, prompt string, secretIn bool) (promptReply, error) {
@@ -941,27 +1012,28 @@ func (m *model) runKey(k keyInput) (tea.Model, tea.Cmd) {
 	if r.prompt != nil {
 		return m.promptKey(k)
 	}
+	g, d := km.Global, km.Done
+	lists := []key.Binding{g.Commands, g.Inbox, g.Outbox, g.Peers, g.Activity}
 	if !r.done {
-		switch k.name {
-		case "ctrl+c", "esc":
+		switch {
+		case k.is(km.Running.Cancel):
 			if r.cancelling {
 				return m.quit()
 			}
 			r.cancelling = true
 			r.cancel()
 			return m, nil
-		}
-		if m.opts.Desk != nil && len(k.text) == 1 && strings.Contains("12345", k.text) {
+		case m.opts.Desk != nil && k.isAny(lists...):
 			m.deskKey(k) // the lists stay in reach; the command goes on
 			return m, nil
 		}
 		m.scrollKey(k)
 		return m, nil
 	}
-	switch k.name {
-	case "ctrl+c":
+	switch {
+	case k.is(d.Interrupt):
 		return m.askQuit()
-	case "esc", "enter", "backspace", "left":
+	case k.is(d.Leave):
 		m.notice = ""
 		m.leaveRun(false)
 		return m, nil
@@ -969,36 +1041,33 @@ func (m *model) runKey(k keyInput) (tea.Model, tea.Cmd) {
 	// A command that failed may have been about to ask: what is typed for that
 	// question must act as nothing. The first key that means nothing here shows
 	// that somebody is typing, and from then on only enter and esc are keys.
-	if r.err != nil && k.text != "" && (r.ahead || !strings.Contains("qnehor?12345", k.text)) {
+	means := append([]key.Binding{d.Quit, d.Next, d.Edit, d.VimLeave, g.Lists, d.Refuse, d.Help}, lists...)
+	if r.err != nil && k.text != "" && (r.ahead || !k.isAny(means...)) {
 		r.ahead, m.notice = true, "the command failed, and nothing typed was taken: press enter to go on"
 		return m, nil
 	}
 	if m.decideKey(k) {
 		return m, nil
 	}
-	switch k.text {
-	case "q":
+	switch {
+	case k.is(d.Quit):
 		return m.askQuit()
-	case "?":
-		m.help = true
-		return m, nil
-	case "n":
+	case k.is(d.Help):
+		m.openHelp()
+	case k.is(d.Next):
 		m.offerNext(m.run.text())
-		return m, nil
-	case "1", "2", "3", "4", "5", "o": // not s: it would end the session
+	case k.isAny(append(lists, g.Lists)...): // not s: it would end the session
 		if m.opts.Desk != nil {
 			m.leaveRun(false)
 			m.deskKey(k)
 		}
-		return m, nil
-	case "e":
+	case k.is(d.Edit):
 		m.leaveRun(true)
-		return m, nil
-	case "h":
+	case k.is(d.VimLeave):
 		m.leaveRun(false)
-		return m, nil
+	default:
+		m.scrollKey(k)
 	}
-	m.scrollKey(k)
 	return m, nil
 }
 
@@ -1047,43 +1116,33 @@ func (r *runState) readsFromTop() bool {
 func (m *model) scrollKey(k keyInput) {
 	r := m.run
 	r.follow = false
-	switch k.name {
-	case "up":
+	s := km.Scroll
+	switch {
+	case k.isAny(s.Up, s.VimUp):
 		r.scroll--
-	case "down":
+	case k.isAny(s.Down, s.VimDown):
 		r.scroll++
-	case "pgup":
+	case k.is(s.PgUp):
 		r.scroll -= max(r.page-1, 1)
-	case "pgdown", "space":
+	case k.is(s.PgDown):
 		r.scroll += max(r.page-1, 1)
-	case "home":
+	case k.isAny(s.Home, s.VimTop):
 		r.scroll = 0
-	case "end":
+	case k.isAny(s.End, s.VimEnd):
 		r.follow = !r.review || r.unread() == 0
-	default:
-		switch k.text {
-		case "k":
-			r.scroll--
-		case "j":
-			r.scroll++
-		case "g":
-			r.scroll = 0
-		case "G":
-			r.follow = !r.review || r.unread() == 0
-		}
 	}
 }
 
 func (m *model) promptKey(k keyInput) (tea.Model, tea.Cmd) {
 	r := m.run
 	p := r.prompt
-	switch k.name {
-	case "pgup", "pgdown":
+	switch {
+	case k.is(km.Prompt.Scroll):
 		// The pane above the question scrolls while it is open, so that a
 		// block taller than what is left of the pane can still be read whole.
 		m.scrollKey(k)
 		return m, nil
-	case "ctrl+c", "esc":
+	case k.is(km.Prompt.Cancel):
 		// Cancelling a prompt cancels the command: its context ends, the
 		// prompt returns the error, and the command leaves what the same
 		// cancel leaves in the CLI.
@@ -1093,7 +1152,7 @@ func (m *model) promptKey(k keyInput) (tea.Model, tea.Cmd) {
 		r.cancel()
 		p.reply <- promptReply{err: context.Canceled}
 		return m, nil
-	case "enter":
+	case k.is(km.Prompt.Answer):
 		if why, no := r.refusesYes(p); no {
 			m.notice = why
 			return m, nil

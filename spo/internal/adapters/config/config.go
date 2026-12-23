@@ -348,6 +348,12 @@ type TUI struct {
 	// LockedSession says what a locked screen does with a session: "stop" (the
 	// default) or "keep".
 	LockedSession string
+	// Theme is the look of the TUI: "auto" (the default: from the terminal's
+	// background), "dark", "light" or "mono". NO_COLOR makes it mono whatever this says.
+	// Glyphs is "auto" (the default: ASCII when the locale is not UTF-8), "unicode"
+	// or "ascii". Motion is "on" (the default: a spinner while something works)
+	// or "off". The fields are in this order in cli.TUIConfig too.
+	Theme, Glyphs, Motion string
 }
 
 // MaxIdleLockMinutes bounds [tui] idle_lock: a day.
@@ -975,6 +981,10 @@ func parse(data []byte, migrating bool) (Config, error) {
 					if s := c.TUI.LockedSession; s != "stop" && s != "keep" {
 						return Config{}, fmt.Errorf("line %d: [tui] locked_session is \"stop\" or \"keep\"", e.val.line)
 					}
+				case "theme", "glyphs", "motion":
+					if err := c.TUI.setLook(e.key, e.val); err != nil {
+						return Config{}, err
+					}
 				default:
 					return Config{}, fmt.Errorf("line %d: unknown key %q in [tui]", e.val.line, e.key)
 				}
@@ -1140,6 +1150,11 @@ func Marshal(c Config) ([]byte, error) {
 		if t.LockedSession != "" {
 			fmt.Fprintf(&b, "locked_session = %s\n", q.quote("[tui] locked_session", t.LockedSession))
 		}
+		for _, kv := range [][2]string{{"theme", t.Theme}, {"glyphs", t.Glyphs}, {"motion", t.Motion}} {
+			if kv[1] != "" {
+				fmt.Fprintf(&b, "%s = %s\n", kv[0], q.quote("[tui] "+kv[0], kv[1]))
+			}
+		}
 	}
 	if m := c.Mail; m != nil {
 		b.WriteString("\n[mail]\n")
@@ -1292,3 +1307,32 @@ func (c Config) koiosOverride() string {
 // that changes what a reader sees. The set is tomlsubset.ActiveRune, the one the
 // file's parser and writer use.
 func hasActiveChar(s string) bool { return tomlsubset.HasActive(s) }
+
+// tuiLooks are the values of the [tui] keys of the look.
+var tuiLooks = map[string][]string{
+	"theme":  {"auto", "dark", "light", "mono"},
+	"glyphs": {"auto", "unicode", "ascii"},
+	"motion": {"on", "off"},
+}
+
+// setLook sets one of [tui] theme, glyphs and motion, refusing any other value.
+//
+// spec: SPO-Xmail-IF-705
+func (t *TUI) setLook(key string, v value) error {
+	s, err := v.str("tui." + key)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(tuiLooks[key], s) {
+		return fmt.Errorf("line %d: [tui] %s is one of %s", v.line, key, `"`+strings.Join(tuiLooks[key], `", "`)+`"`)
+	}
+	switch key {
+	case "theme":
+		t.Theme = s
+	case "glyphs":
+		t.Glyphs = s
+	default:
+		t.Motion = s
+	}
+	return nil
+}

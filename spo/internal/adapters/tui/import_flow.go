@@ -1,12 +1,15 @@
 package tui
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/mochipool/workbench/spo/internal/adapters/tui/ui"
 )
 
 // The guided import (spec/extensions/Xmulti.md, SPO-Xmulti-IF-003) is a front
@@ -189,12 +192,13 @@ func (m *model) importKey(k keyInput) (tea.Model, tea.Cmd) {
 
 func (m *model) importFoldersKey(k keyInput) {
 	f := m.imp
+	im := km.Import
 	if f.typing {
-		switch k.name {
-		case "esc", "ctrl+c":
+		switch {
+		case k.is(im.Cancel):
 			f.typing = false
 			f.input.reset()
-		case "enter":
+		case k.is(im.Enter):
 			f.addFolder(strings.TrimSpace(f.input.String()))
 			f.typing = false
 			f.input.reset()
@@ -203,43 +207,27 @@ func (m *model) importFoldersKey(k keyInput) {
 		}
 		return
 	}
-	switch k.name {
-	case "esc", "ctrl+c":
+	switch {
+	case k.is(im.Cancel):
 		m.imp = nil
 		m.screen = scForm
-		return
-	case "up":
+	case k.isAny(im.Up, im.VimUp):
 		f.cursor = max(f.cursor-1, 0)
-		return
-	case "down":
+	case k.isAny(im.Down, im.VimDown):
 		f.cursor = min(f.cursor+1, max(len(f.folders)-1, 0))
-		return
-	case "ctrl+o":
+	case k.isAny(im.Pick, im.PickO):
 		m.importPick()
-		return
-	case "enter", "ctrl+r":
+	case k.is(im.Read):
 		m.importDiscover()
-		return
-	case "backspace":
+	case k.isAny(im.Erase, im.Remove):
 		f.removeFolder()
-		return
-	}
-	switch k.text {
-	case "a", "t":
+	case k.is(im.Type):
 		f.typing = true
 		f.notice = ""
-	case "o":
-		m.importPick()
-	case "d", "x":
-		f.removeFolder()
-	case "+", "=":
+	case k.is(im.Deeper):
 		f.depth = min(f.depth+1, importMaxDepth)
-	case "-":
+	case k.is(im.Shallower):
 		f.depth = max(f.depth-1, 0)
-	case "j":
-		f.cursor = min(f.cursor+1, max(len(f.folders)-1, 0))
-	case "k":
-		f.cursor = max(f.cursor-1, 0)
 	}
 }
 
@@ -311,12 +299,13 @@ func parsePlan(out string) (*planJSON, bool) {
 
 func (m *model) importSelectKey(k keyInput) {
 	f := m.imp
+	im := km.Import
 	if f.renamed {
-		switch k.name {
-		case "esc", "ctrl+c":
+		switch {
+		case k.is(im.Cancel):
 			f.renamed = false
 			f.name.reset()
-		case "enter":
+		case k.is(im.Enter):
 			if f.cursor < len(f.owners) {
 				f.owners[f.cursor].newName = strings.TrimSpace(f.name.String())
 			}
@@ -328,45 +317,30 @@ func (m *model) importSelectKey(k keyInput) {
 		return
 	}
 	n := len(f.owners)
-	switch k.name {
-	case "esc", "ctrl+c":
+	switch {
+	case k.is(im.Cancel):
 		f.stage, f.cursor, f.notice = stFolders, 0, ""
-		return
-	case "up":
+	case k.isAny(im.Up, im.VimUp):
 		f.cursor = max(f.cursor-1, 0)
-		return
-	case "down":
+	case k.isAny(im.Down, im.VimDown):
 		f.cursor = min(f.cursor+1, max(n-1, 0))
-		return
-	case "space":
+	case k.isAny(im.Toggle, im.ToggleX):
 		m.importToggle()
-		return
-	case "enter":
+	case k.is(im.Plan):
 		m.importSummarise()
-		return
-	}
-	switch k.text {
-	case "j":
-		f.cursor = min(f.cursor+1, max(n-1, 0))
-	case "k":
-		f.cursor = max(f.cursor-1, 0)
-	case "x":
-		m.importToggle()
-	case "r":
+	case k.is(im.Rename):
 		if f.cursor < n {
 			f.renamed = true
 			f.name.set(f.owners[f.cursor].newName)
 		}
-	case "a":
+	case k.is(im.All):
 		for _, o := range f.owners {
 			o.chosen = o.Status == "would-import"
 		}
-	case "n":
+	case k.is(im.None):
 		for _, o := range f.owners {
 			o.chosen = false
 		}
-	case "c":
-		m.importSummarise()
 	}
 }
 
@@ -432,12 +406,13 @@ func (f *importFlow) screen(m *model, p *planJSON) {
 
 func (m *model) importSummaryKey(k keyInput) {
 	f := m.imp
+	im := km.Import
 	if f.saving {
-		switch k.name {
-		case "esc", "ctrl+c":
+		switch {
+		case k.is(im.Cancel):
 			f.saving = false
 			f.save.reset()
-		case "enter":
+		case k.is(im.Enter):
 			path := strings.TrimSpace(f.save.String())
 			f.saving = false
 			f.save.reset()
@@ -449,35 +424,21 @@ func (m *model) importSummaryKey(k keyInput) {
 		}
 		return
 	}
-	switch k.name {
-	case "esc", "ctrl+c":
+	switch {
+	case k.is(im.Cancel):
 		f.stage, f.notice = stSelect, ""
-		return
-	case "up":
+	case k.isAny(im.Up, im.VimUp):
 		f.scroll = max(f.scroll-1, 0)
-		return
-	case "down":
+	case k.isAny(im.Down, im.VimDown):
 		f.scroll++
-		return
-	case "pgup":
+	case k.is(im.PgUp):
 		f.scroll = max(f.scroll-m.bodyHeight(), 0)
-		return
-	case "pgdown":
+	case k.is(im.PgDown):
 		f.scroll += m.bodyHeight()
-		return
-	case "enter":
+	case k.is(im.Import):
 		m.importRun()
-		return
-	}
-	switch k.text {
-	case "y":
-		m.importRun()
-	case "m":
+	case k.is(im.Manifest):
 		f.saving = true
-	case "k":
-		f.scroll = max(f.scroll-1, 0)
-	case "j":
-		f.scroll++
 	}
 }
 
@@ -505,11 +466,11 @@ func (m *model) importSaveManifest(path string) {
 
 // ---- views ----
 
-func (m *model) importView() ([]string, string) {
+func (m *model) importView() ([]string, keys) {
 	f := m.imp
 	title := "guided import: spo " + f.node.pathString()
-	lines := []string{titleStyle.Render(fit(CleanLine(title), m.w-1))}
-	var help string
+	lines := []string{m.th.Title.Render(fit(CleanLine(title), m.w-1))}
+	var help keys
 	switch f.stage {
 	case stFolders:
 		lines, help = m.importFoldersView(lines)
@@ -519,36 +480,36 @@ func (m *model) importView() ([]string, string) {
 		lines, help = m.importSummaryView(lines)
 	}
 	if f.notice != "" {
-		lines = append(lines, errStyle.Render(fit(CleanLine(f.notice), m.w-1)))
+		lines = append(lines, m.th.Danger.Render(fit(CleanLine(f.notice), m.w-1)))
 	}
 	return lines, help
 }
 
-func (m *model) importFoldersView(lines []string) ([]string, string) {
+func (m *model) importFoldersView(lines []string) ([]string, keys) {
 	f := m.imp
 	lines = append(lines, "Folders to read (nothing in them is changed; symbolic links are not followed):", "")
 	for i, d := range f.folders {
 		line := fit("  "+CleanLine(d), m.w-1)
 		if i == f.cursor && !f.typing {
-			line = selStyle.Render(line)
+			line = m.th.Selected.Render(line)
 		}
 		lines = append(lines, line)
 	}
 	if len(f.folders) == 0 {
-		lines = append(lines, dimStyle.Render("  none yet"))
+		lines = append(lines, m.th.Faint.Render("  none yet"))
 	}
 	if f.typing {
 		lines = append(lines, "", "path: "+f.input.view()+"_")
 	}
 	lines = append(lines, "", fmt.Sprintf("depth %d (sub-folders read below each folder; + and - change it)", f.depth))
-	help := "a type a path · o or ctrl+o pick a folder · d remove · + - depth · enter read the folders · esc back"
+	help := keys{}
 	if f.typing {
-		help = "enter add the path · esc cancel"
+		help = keys{hints: []ui.Hint{hintAs(km.Import.Enter, "add the path"), hintAs(km.Import.Cancel, "cancel")}}
 	}
 	return lines, help
 }
 
-func (m *model) importSelectView(lines []string) ([]string, string) {
+func (m *model) importSelectView(lines []string) ([]string, keys) {
 	f := m.imp
 	lines = append(lines, "Owners found. Space toggles one for import, r gives it another name.", "")
 	rows := m.bodyHeight() - 5
@@ -581,24 +542,24 @@ func (m *model) importSelectView(lines []string) ([]string, string) {
 		}
 		line := fit(CleanLine(fmt.Sprintf("%s %-6s %s%s  (%s)%s", box, o.Kind, o.Name, stored, o.Dir, why)), m.w-1)
 		if i == f.cursor && !f.renamed {
-			line = selStyle.Render(line)
+			line = m.th.Selected.Render(line)
 		}
 		lines = append(lines, line)
 	}
 	if len(f.owners) == 0 {
-		lines = append(lines, dimStyle.Render("  nothing found"))
+		lines = append(lines, m.th.Faint.Render("  nothing found"))
 	}
 	if f.renamed {
 		lines = append(lines, "", "new name: "+f.name.view()+"_")
 	}
-	help := "space toggle · r rename · a select all that can be imported · n none · enter plan the import · esc back"
+	help := keys{}
 	if f.renamed {
-		help = "enter set the name (empty: keep the original) · esc cancel"
+		help = keys{hints: []ui.Hint{hintAs(km.Import.Enter, "set the name (empty: keep the original)"), hintAs(km.Import.Cancel, "cancel")}}
 	}
 	return lines, help
 }
 
-func (m *model) importSummaryView(lines []string) ([]string, string) {
+func (m *model) importSummaryView(lines []string) ([]string, keys) {
 	f := m.imp
 	var body []string
 	body = append(body, "What the import would do (nothing is written yet):", "")
@@ -650,12 +611,12 @@ func (m *model) importSummaryView(lines []string) ([]string, string) {
 	if f.saving {
 		lines = append(lines, "", "save the manifest to (a new file): "+f.save.view()+"_")
 	}
-	help := "enter or y import · m save as a manifest · up/down scroll · esc back"
+	help := keys{}
 	if !f.planOK {
-		help = "this plan would fail: esc back to change it · m save as a manifest · up/down scroll"
+		help = keys{note: "this plan would fail: esc back to change it"}
 	}
 	if f.saving {
-		help = "enter save the manifest (never replaces a file) · esc cancel"
+		help = keys{hints: []ui.Hint{hintAs(km.Import.Enter, "save the manifest (never replaces a file)"), hintAs(km.Import.Cancel, "cancel")}}
 	}
 	return lines, help
 }

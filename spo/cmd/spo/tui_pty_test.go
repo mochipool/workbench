@@ -517,3 +517,23 @@ func TestPTYLeakDetectorFiresOnADeliberatelyEchoingPath(t *testing.T) {
 	q.send(keyCtrlC)
 	q.exited()
 }
+
+// waitRow blocks until the line under the cursor of a list shows the text: after
+// the cursor mark of the look the terminal got, `>` without colour or with ASCII
+// glyphs, the bar `┃` with colour and Unicode glyphs (theme.Glyphs.Cursor).
+func (p *ptyTUI) waitRow(text string) {
+	p.t.Helper()
+	deadline := time.Now().Add(ptyWait)
+	for time.Now().Before(deadline) {
+		s := p.screen()
+		if strings.Contains(s, "> "+text) || strings.Contains(s, "┃ "+text) {
+			return
+		}
+		select {
+		case <-p.exit:
+			p.t.Fatalf("spo exited while waiting for the row %q; the screen was:\n%s", text, p.screen())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	p.t.Fatalf("timed out waiting for the row %q; the screen is:\n%s", text, p.screen())
+}

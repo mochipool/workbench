@@ -67,6 +67,7 @@ session runs. spo without a command opens this UI at a terminal.`,
 				return err
 			}
 			build, desk := sharing(build)
+			look := tuiLook(dir)
 			return tui.Run(cmd.Context(), tui.Options{
 				Desk:     desk,
 				Factory:  tuiFactory(build),
@@ -75,6 +76,9 @@ session runs. spo without a command opens this UI at a terminal.`,
 				StartDir: dir,
 				Lock:     tuiLock(dir),
 				Names:    tuiNames(build, dir, globals),
+				Theme:    look.Theme,
+				Glyphs:   look.Glyphs,
+				Motion:   look.Motion,
 			})
 		},
 	}
@@ -103,6 +107,27 @@ func tuiLock(dir string) *tui.LockOptions {
 		}
 	}
 	l.StopSession = cfg.TUI.LockedSession != "keep"
+	return l
+}
+
+// tuiLook reads the look of [tui] in spo.toml: its theme, glyphs and motion. A
+// file that cannot be read, or none of these keys, gives "auto", "auto", "on".
+//
+// spec: SPO-Xmail-IF-705
+func tuiLook(dir string) cli.TUIConfig {
+	l := cli.TUIConfig{Theme: "auto", Glyphs: "auto", Motion: "on"}
+	cfg, err := loadConfig(dir)
+	if err != nil || cfg.TUI == nil {
+		return l
+	}
+	for _, v := range []struct {
+		to   *string
+		from string
+	}{{&l.Theme, cfg.TUI.Theme}, {&l.Glyphs, cfg.TUI.Glyphs}, {&l.Motion, cfg.TUI.Motion}} {
+		if v.from != "" {
+			*v.to = v.from
+		}
+	}
 	return l
 }
 

@@ -1,0 +1,36 @@
+spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
+[1 Commands]  2 Inbox  3 Outbox  4 Peers  5 Activity
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+commands
+> Start the session (s)  Meet your peers; everything else keeps …  ╭─ Start the session (s) ──────────────────────────╮
+  Inbox (2)              What arrived and what waits for your de…  │ Meet your peers; everything else keeps working   │
+  Outbox (3)             What you sent, and whether they have it   │ beside it                                        │
+  Peers (4)              Who is online, and what is known of the…  │                                                  │
+  Activity (5)           What the session did                      │                                                  │
+  create                 Create                                    │                                                  │
+  greet                  Greet someone                             │                                                  │
+  inbox >                Mail                                      │                                                  │
+  message                Write                                     │                                                  │
+  party >                Parties                                   │                                                  │
+  pool >                 Pools                                     │                                                  │
+  reveal                 Shows a secret once                       │                                                  │
+  session                Meet                                      │                                                  │
+  vault >                Group                                     │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   ╰──────────────────────────────────────────────────╯
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[session off]
+up/down move · enter open · esc back · / search · s session · 2-5 lists · ? help · q quit

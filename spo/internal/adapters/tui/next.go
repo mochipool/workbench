@@ -131,13 +131,13 @@ func (m *model) offerNext(text string) {
 func (m *model) nextKey(k keyInput) (tea.Model, tea.Cmd) {
 	l := m.next
 	switch {
-	case k.name == "ctrl+c" || k.name == "esc" || k.text == "n" || k.text == "q":
+	case k.is(km.Next.Close):
 		m.next = nil
-	case k.name == "up" || k.text == "k":
+	case k.is(km.Next.Up):
 		l.cursor = max(l.cursor-1, 0)
-	case k.name == "down" || k.text == "j":
+	case k.is(km.Next.Down):
 		l.cursor = min(l.cursor+1, len(l.items)-1)
-	case k.name == "enter":
+	case k.is(km.Next.Open):
 		m.next = nil
 		if r := m.run; r != nil && r.done && m.screen == scRun {
 			m.leaveRun(false)
@@ -150,14 +150,14 @@ func (m *model) nextKey(k keyInput) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *model) nextView() ([]string, string) {
-	lines := []string{titleStyle.Render("Next steps named by the text"), ""}
+func (m *model) nextView() ([]string, keys) {
+	lines := []string{m.th.Title.Render("Next steps named by the text"), ""}
 	l := m.next
 	h := max(m.bodyHeight()-len(lines)-2, 1)
 	start := max(l.cursor-h+1, 0)
 	for i := start; i < len(l.items) && i < start+h; i++ {
-		lines = append(lines, row(commandLine(l.items[i]), i == l.cursor, m.w-1))
+		lines = append(lines, m.row(commandLine(l.items[i]), i == l.cursor, m.w-1))
 	}
-	lines = append(lines, "", dimStyle.Render(fit("enter opens the form; nothing runs before you run it.", m.w-1)))
-	return lines, "enter open the form · esc back"
+	lines = append(lines, "", m.th.Faint.Render(fit("enter opens the form; nothing runs before you run it.", m.w-1)))
+	return lines, keys{}
 }

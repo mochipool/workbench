@@ -1,0 +1,24 @@
+spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
+[1 Commands]  2 Inbox  3 Outbox  4 Peers  5 Activity
+commands                                                                       
+> Start the session (s)  Meet your peers; everything else keeps working beside…
+  Inbox (2)              What arrived and what waits for your decision         
+  Outbox (3)             What you sent, and whether they have it               
+  Peers (4)              Who is online, and what is known of their wallets     
+  Activity (5)           What the session did                                  
+  create                 Create                                                
+ ╭─ Search ──────────────────────────────────────────────────────────────────╮ 
+ │ / reg_                                                                    │ 
+ │ 1 found                                                                   │ 
+ │ > pool register  Register                                                 │ 
+ ╰───────────────────────────────────────────────────────────────────────────╯ 
+  reveal                 Shows a secret once                                   
+  session                Meet                                                  
+  vault >                Group                                                 
+                                                                               
+                                                                               
+                                                                               
+                                                                               
+                                                                               
+[session off]
+up/down move · enter open · esc end the search

@@ -143,44 +143,45 @@ func (m *model) pickerKey(k keyInput) {
 		p.dir = filepath.Dir(p.dir)
 		p.load()
 	}
-	switch k.name {
-	case "esc", "ctrl+c":
+	pk := km.Picker
+	switch {
+	case k.is(pk.Cancel):
 		m.picker = nil
 		return
-	case "up":
+	case k.is(pk.Up):
 		move(p.cursor - 1)
 		return
-	case "down":
+	case k.is(pk.Down):
 		move(p.cursor + 1)
 		return
-	case "pgup":
+	case k.is(pk.PgUp):
 		move(p.cursor - 10)
 		return
-	case "pgdown":
+	case k.is(pk.PgDown):
 		move(p.cursor + 10)
 		return
-	case "home":
+	case k.is(pk.Home):
 		move(0)
 		return
-	case "end":
+	case k.is(pk.End):
 		move(n - 1)
 		return
-	case "ctrl+a":
+	case k.is(pk.Hidden):
 		p.hidden = !p.hidden
 		p.load()
 		return
-	case "left":
+	case k.is(pk.Parent):
 		up()
 		return
-	case "backspace":
+	case k.is(pk.Erase):
 		if p.typing() && !p.name.empty() {
 			p.name.handle(k)
 		} else {
 			up()
 		}
 		return
-	case "enter", "right":
-		if k.name == "enter" && p.typing() && !p.name.empty() {
+	case k.is(pk.Open):
+		if k.is(pk.Take) && p.typing() && !p.name.empty() {
 			if n := p.name.String(); n == "." || n == ".." {
 				p.note = "that is not a file name"
 				return
@@ -199,30 +200,33 @@ func (m *model) pickerKey(k keyInput) {
 		}
 		return
 	}
-	switch k.text {
-	case "j":
+	switch {
+	case k.is(pk.VimDown):
 		move(p.cursor + 1)
-	case "k":
+	case k.is(pk.VimUp):
 		move(p.cursor - 1)
-	case "h":
+	case k.is(pk.VimParent):
 		up()
-	case "l":
+	case k.is(pk.VimOpen):
 		if n > 0 {
 			m.pickActivate(p.entries[p.cursor])
 		}
-	case "g":
+	case k.is(pk.VimTop):
 		move(0)
-	case "G":
+	case k.is(pk.VimEnd):
 		move(n - 1)
-	case ".":
+	case k.is(pk.Dot):
 		p.hidden = !p.hidden
 		p.load()
-	case "s":
-		if p.spec.Kind == uihint.KindDir {
+	case k.is(pk.Choose):
+		if p.wantsDir() {
 			m.pickDone(p.dir)
 		}
 	}
 }
+
+// wantsDir reports that the picker chooses a directory.
+func (p *picker) wantsDir() bool { return p.spec.Kind == uihint.KindDir }
 
 // pickActivate descends into a directory, goes up for "..", or chooses a file.
 // A symbolic link is followed or chosen only on the second Enter, after its
@@ -267,7 +271,7 @@ func (m *model) pickDone(path string) {
 }
 
 // pickerView draws the picker in the body.
-func (m *model) pickerView() ([]string, string) {
+func (m *model) pickerView() ([]string, keys) {
 	p := m.picker
 	what := map[uihint.Kind]string{uihint.KindFile: "choose a file", uihint.KindNewFile: "choose or name a file", uihint.KindDir: "choose a directory"}[p.spec.Kind]
 	suffix := ""
@@ -284,7 +288,7 @@ func (m *model) pickerView() ([]string, string) {
 	if cut {
 		dir[0] = '…'
 	}
-	lines := []string{titleStyle.Render(fit(what+": "+string(dir)+suffix, m.w-1))}
+	lines := []string{m.th.Title.Render(fit(what+": "+string(dir)+suffix, m.w-1))}
 	rows := m.bodyHeight() - 3
 	if rows < 1 {
 		rows = 1
@@ -304,12 +308,12 @@ func (m *model) pickerView() ([]string, string) {
 		}
 		line := fit("  "+label, m.w-1)
 		if i == p.cursor {
-			line = selStyle.Render(line)
+			line = m.th.Selected.Render(line)
 		}
 		lines = append(lines, line)
 	}
 	if len(p.entries) == 0 {
-		lines = append(lines, dimStyle.Render("  nothing here"))
+		lines = append(lines, m.th.Faint.Render("  nothing here"))
 	}
 	for len(lines) < rows+1 {
 		lines = append(lines, "")
@@ -318,18 +322,11 @@ func (m *model) pickerView() ([]string, string) {
 		lines = append(lines, "file name: "+p.name.view()+"_")
 	}
 	if p.note != "" {
-		lines = append(lines, errStyle.Render(fit(p.note, m.w-1)))
+		lines = append(lines, m.th.Danger.Render(fit(p.note, m.w-1)))
 	}
 	hidden := "hidden shown"
 	if !p.hidden {
 		hidden = "hidden not shown"
 	}
-	help := "up/down move · enter open or choose · left up · ctrl+a hidden (" + hidden + ") · esc cancel"
-	switch p.spec.Kind {
-	case uihint.KindDir:
-		help = "up/down move · enter open · s choose this directory · left up · . hidden (" + hidden + ") · esc cancel"
-	case uihint.KindFile:
-		help = "up/down move · enter open or choose · left up · . hidden (" + hidden + ") · esc cancel"
-	}
-	return lines, help
+	return lines, keys{note: hidden}
 }

@@ -66,6 +66,9 @@ derp_map_url = "https://controlplane.tailscale.com/derpmap/default"   # DERP map
 [tui]                   # optional; the terminal UI
 idle_lock = 15          # minutes without a key press before the screen locks; 0 = off
 locked_session = "stop" # what a lock does with a session: "stop" or "keep"
+theme = "auto"          # "auto" (from the background), "dark", "light" or "mono"
+glyphs = "auto"         # "auto" (ASCII when the locale is not UTF-8), "unicode" or "ascii"
+motion = "on"           # "off": no spinner
 
 [vault]                 # optional; a Vault Transit unlock factor (workspace slot add-backend)
 address = "https://vault.example:8200"
@@ -137,6 +140,9 @@ timeout_seconds = 30
 | `[tui]` | section | The [terminal UI](./spo-tui.md#screen-lock). |
 | `[tui] idle_lock` | integer | Minutes without a key press before the screen locks, 0 to 1440. Default 15. `0` turns the idle lock off. |
 | `[tui] locked_session` | string | `stop` (default): locking ends the session and the lists. `keep`: the session goes on behind the lock. |
+| `[tui] theme` | string | The [look of the TUI](./spo-tui.md#look). `auto` (default): `light` or `dark` by the background colour the terminal reports when `spo tui` starts, `dark` when it reports none. `dark`, `light`: that theme, and the terminal is asked nothing. `mono`: no colour; bold, faint and reverse video only. `NO_COLOR` set to anything makes it `mono` whatever this says. |
+| `[tui] glyphs` | string | `auto` (default): Unicode where the locale (`LC_ALL`, `LC_CTYPE` or `LANG`, the first that is set) is UTF-8, ASCII otherwise. `unicode`, `ascii`: those. |
+| `[tui] motion` | string | `on` (default): a spinner turns while a command or a session works. `off`: a still mark instead. |
 | `[vault]` | section | A Vault Transit key used as an unlock factor ([how-to](../how-to/unlock-with-vault-or-kms.md)). **Linux and macOS**: on macOS `spo.toml` and the workspace directory must have no access control list (`chmod -N` removes one) and must not be on a volume that ignores ownership. Not supported on the BSDs, where `[vault]` and `[kms]` are never used because access control lists are not read there (the command that needs them refuses and says so), and Windows is not supported at all. `address`, `namespace`, `mount` and `key` are read by `workspace slot add-backend --backend vault`, which stores them in the slot. They stay the authority: the slot's copy is a claim, and every unlock, verify and restore refuses a slot whose backend differs from these before any credential is read or any call is made (SPO-Xunlock-PRE-045). |
 | `[vault] address` | string | `https://host[:port]`. No path, query or credentials. |
 | `[vault] allow_loopback_http`, `[kms] allow_loopback_http` | boolean | `true` allows plain `http` to a loopback IP address (`127.0.0.1`, `[::1]`) for that section's endpoints: a local agent or a test server. Default `false`: TLS always. A slot cannot turn it on. |

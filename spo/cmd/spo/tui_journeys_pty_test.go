@@ -88,7 +88,7 @@ func TestPTYAskAndAnswerInTheTUI(t *testing.T) {
 	a.send("5")
 	a.wait("The collection is comple")
 	a.send("n")
-	a.wait("> spo pool register quartz apay")
+	a.waitRow("spo pool register quartz apay")
 	a.send(keyEnter)
 	a.wait("> [ Run ]")
 	a.wait("$ spo pool register -- quartz apay")
@@ -164,7 +164,7 @@ func TestPTYFirstRunInTheTUI(t *testing.T) {
 	p.send(keyEnter)
 	p.wait("n next step")
 	p.send("n")
-	p.wait("> spo wallet new")
+	p.waitRow("spo wallet new")
 	p.send(keyEnter)
 	p.wait("Create a wallet")
 	p.send(keyEsc)
@@ -179,7 +179,7 @@ func TestPTYFirstRunInTheTUI(t *testing.T) {
 	p.send(keyCtrlR)
 	p.wait("<pool> is required")
 	p.send(keyEsc)
-	p.wait("> Start the session")
+	p.waitRow("Start the session")
 
 	// offline has no session: the whole refusal is read, and the passphrase typed
 	// for a question that never came goes nowhere
@@ -192,7 +192,8 @@ func TestPTYFirstRunInTheTUI(t *testing.T) {
 	}
 	p.send(keyEnter)
 	p.send("?")
-	p.wait("Conversation: type, enter sends")
+	// the help opens on the keys of the screen it is asked on
+	p.wait("This screen: Activity")
 	p.send(keyEsc)
 	p.send("q")
 	p.exited()

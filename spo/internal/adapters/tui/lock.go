@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/tui/ui"
 	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
 )
 
@@ -179,14 +180,15 @@ func (m *model) opened() {
 
 func (m *model) lockKey(k keyInput) (tea.Model, tea.Cmd) {
 	l := &m.lock
+	lk := km.Lock
 	if p := l.prompt; p != nil {
-		switch k.name {
-		case "ctrl+c", "esc":
+		switch {
+		case k.is(lk.Cancel):
 			l.prompt = nil
 			p.mask.clear()
 			l.cancel()
 			p.reply <- promptReply{err: context.Canceled}
-		case "enter":
+		case k.is(lk.Answer):
 			l.prompt = nil
 			ans, _ := p.answer()
 			p.reply <- ans
@@ -199,7 +201,7 @@ func (m *model) lockKey(k keyInput) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	quit := k.name == "ctrl+c" || k.text == "q"
+	quit := k.is(lk.Quit)
 	switch {
 	case quit && m.desk.on() && !l.quit:
 		l.quit = true
@@ -210,47 +212,53 @@ func (m *model) lockKey(k keyInput) (tea.Model, tea.Cmd) {
 			l.cancel()
 		}
 		return m.quit()
-	case k.name == "enter":
+	case k.is(lk.Unlock):
 		l.quit = false
 		m.attempt()
 	}
 	return m, nil
 }
 
+// lockView is the locked screen: a panel in the middle of an empty screen. It
+// shows nothing of the workspace: no path, no network, no list, no count.
+//
+// spec: SPO-Xmail-SEC-702
 func (m *model) lockView() string {
-	l := &m.lock
-	w := max(m.w-1, 4)
-	var lines []string
-	add := func(s string) { lines = append(lines, wrapWords(CleanLine(s), w)...) }
-	lines = append(lines, titleStyle.Render(fit("spo · locked", w)), "")
-	add("Nothing can be read, sent or refused until you unlock with the workspace's credential.")
+	t, l := m.th, &m.lock
+	bw := min(max(m.w-2, 10), 64)
+	inner := bw - 4
+	var body []string
+	add := func(style func(...string) string, s string) {
+		for _, line := range wrapWords(CleanLine(s), inner) {
+			body = append(body, style(line))
+		}
+	}
+	add(t.Text.Render, "Nothing can be read, sent or refused until you unlock with the workspace's credential.")
 	switch {
 	case m.desk.on() && !m.desk.run.cancelling:
-		add("The session keeps running: it receives, and delivers what was queued before.")
+		add(t.Muted.Render, "The session keeps running: it receives, and delivers what was queued before.")
 	case l.stopped:
-		add("The session was stopped. What your peers send waits with them for the next one.")
+		add(t.Muted.Render, "The session was stopped. What your peers send waits with them for the next one.")
 	}
-	lines = append(lines, "")
-	help := "enter unlock · q quit"
+	body = append(body, "")
+	hints := m.shortHelp(ctxLock)
 	switch p := l.prompt; {
 	case p != nil:
-		add(p.text)
+		add(t.Prompt.Render, p.text)
 		typed := p.line.String()
 		if p.secret {
 			typed = p.mask.view()
 		}
-		lines = append(lines, fit("> "+typed, w))
-		help = "enter answer · esc cancel"
+		body = append(body, ui.Truncate(t, "> "+typed+"_", inner))
+		hints = []ui.Hint{bindingHint(km.Lock.Answer), bindingHint(km.Lock.Cancel)}
 	case l.run != 0:
-		add("Checking...")
-		help = "please wait"
+		add(t.Muted.Render, m.th.Glyphs.Busy+" Checking...")
+		hints = []ui.Hint{{Key: "", Desc: "please wait"}}
 	}
 	if l.text != "" {
-		add(l.text)
+		add(t.Notice.Render, l.text)
 	}
-	for len(lines) < m.h-1 {
-		lines = append(lines, "")
-	}
-	lines = lines[:max(m.h-1, 1)]
-	return strings.Join(append(lines, dimStyle.Render(fit(help, w))), "\n")
+	rows := max(m.h-1, 1)
+	screen := ui.Overlay(t, nil, ui.Panel(t, t.Glyphs.Lock+" spo · locked", body, bw), ui.ContentWidth(m.w), rows)
+	return strings.Join(append(screen, ui.KeyHelp(t, "", hints, ui.ContentWidth(m.w))), "\n")
 }
