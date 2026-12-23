@@ -306,7 +306,7 @@ func TestLayoutOpenerEveryCommandIsClassifiedAndTheWritingOnesAreRefused(t *test
 	// the commands that run against a layout are exactly these: a command that writes
 	// must never be added to the list by accident
 	for class, want := range map[string]string{
-		cli.LayoutOpens:  "store slots, workspace checkpoint-key show, workspace policy show, workspace slot list",
+		cli.LayoutOpens:  "status, store slots, workspace checkpoint-key show, workspace policy show, workspace slot list",
 		cli.LayoutOwn:    "store verify",
 		cli.LayoutExempt: "completion bash, completion fish, completion powershell, completion zsh, help, node-keys, relay allow, relay deny, relay init, relay serve, relay show, toolchain check, version",
 	} {

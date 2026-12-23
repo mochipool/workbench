@@ -174,6 +174,7 @@ var flagHints = map[string]map[string]string{
 	"party proof accept":   {"binding": hFile},
 	"party proof revoke":   {"key": hWallet, "of": hParty, "to": hParty},
 	"lost":                 {"peer": hParty},
+	"status":               {"pool": hPool},
 	"message":              {"file": hFile},
 	"party serve":          {"invite": hParty, "outbox": uihint.Dir()},
 	"poll answer":          {"out": uihint.NewFile(".cbor")},

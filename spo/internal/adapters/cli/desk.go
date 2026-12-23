@@ -151,6 +151,7 @@ func (r *partyRun) deskView(ctx context.Context, l *liveDesk, sh *Shared) (uides
 	if n := len(v.Outbox) - maxDeskLines; n > 0 {
 		v.Outbox, v.OutboxMore = v.Outbox[:maxDeskLines], n
 	}
+	v.Glance = l.glance(ctx, sh, now) // status.go: read again only after a command had the handle
 	return v, nil
 }
 

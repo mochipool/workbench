@@ -154,6 +154,58 @@ type View struct {
 	// InboxMore and OutboxMore count the lines that a list leaves out.
 	InboxMore, OutboxMore int
 	At                    time.Time
+	// Glance is what spo status says that the lists do not: the KES keys of the
+	// pools and the transactions that wait. Nil when it could not be read.
+	Glance *Glance
+}
+
+// The severities of a KES key, from good to bad (spo status).
+const (
+	SeverityOK      = "ok"
+	SeveritySoon    = "soon"
+	SeverityUrgent  = "urgent"
+	SeverityUnknown = "unknown" // never good: the end of the key cannot be stated
+	SeverityExpired = "expired"
+)
+
+// Glance is the part of the overview of spo status that a driver shows beside the
+// lists. It holds no mail: the lists carry that.
+type Glance struct {
+	// Pools are the KES rows, by name.
+	Pools []PoolGlance
+	// Worst is the worst severity of the pools, SeverityOK for none.
+	Worst string
+	// Pending counts the transactions that wait for confirmation; PendingOldest is
+	// when the oldest was recorded, zero when none says. Settle applies the
+	// confirmed ones (it asks the chain provider: a driver runs it only when the
+	// operator asks).
+	Pending       int
+	PendingOldest time.Time
+	Settle        *Command
+	// Status is the command that shows the whole overview.
+	Status Command
+	// ReadAt is when the records were read; the severities are of At of the View.
+	ReadAt time.Time
+}
+
+// PoolGlance is the KES row of one pool.
+type PoolGlance struct {
+	Name     string
+	Severity string
+	// Key is the KES key the newest certificate names, -1 for none known.
+	Key int
+	// ExpiresAt is when it can no longer sign, zero when not known; DaysLeft is the
+	// whole days until then, rounded down (negative after). Stored: the time is the
+	// date the record holds, not one computed from the genesis values.
+	ExpiresAt time.Time
+	DaysLeft  int
+	Stored    bool
+	// Why says why the severity is unknown, "" when it is not.
+	Why string
+	// Next moves the rotation on: the generation of the next KES key, or the
+	// certificate of the one that waits. It changes the workspace: a driver opens
+	// its form, filled in, and does not run it.
+	Next *Command
 }
 
 // Counts are the numbers of a status line.

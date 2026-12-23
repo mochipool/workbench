@@ -53,7 +53,7 @@ The shared machinery is `spo pool witness` for a registration and `spo tx witnes
 | `04b` | VRF key | `pool vrf generate` | done | - | - | `TestPoolKeyChainThroughCommands` |
 | `04c` | Next KES key | `pool kes generate` | done | - | - | `TestKesGenerateAndOpcertIssueOnASealedWorkspace` |
 | `04d` | Operational certificate | `pool opcert issue` | done | Refuses a wrong counter, two sources that differ and a provider that is behind. Offline it cannot check: run `pool opcert check` before the node gets it | the cold computer alone | `TestOnlineOpcertIssueNeedsTheProvidersToAgree`<br>`TestHardwareColdKeyAndOpCert` |
-| `04e` | Check the certificate against the chain | `pool opcert check`, `pool opcert counter` | done | No reminder before a KES key expires (upstream has none either) | - | `TestOnlineOpcertCheckUsesTheNodesCounterAndGenesis` |
+| `04e` | Check the certificate against the chain | `pool opcert check`, `pool opcert counter`, `status --check` | done | The KES expiry warning (`spo status --check`, exit 30 soon, 31 urgent, expired or unknown; [Watch KES expiry](../how-to/watch-kes-expiry.md)) reads the workspace only, not the chain: a certificate issued elsewhere is unknown to it. Upstream has no reminder | - | `TestOnlineOpcertCheckUsesTheNodesCounterAndGenesis`, `TestStatusOfASealedWorkspaceShowsTheKesExpiry` |
 | `04f` | BLS key (testnet) | `pool bls generate` | done | - | - | `TestPoolBLSGenerate` |
 | (beyond upstream) | Hand the KES, VRF and certificate to the node | `node export`, `spo node-keys deliver` | done | - | - | `TestNodeExportWritesOnlyCiphertextForTheRecipient`, `TestNodeKeysDeliverOnARealRamfs` |
 

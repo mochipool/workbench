@@ -16,6 +16,9 @@ const (
 	ExitWaitUnknown  = 22
 	ExitWaitDisagree = 23
 	ExitWaitCancel   = 130
+	// spo status --check (SPO-Xcustody-IF-018): the worst KES key of the pools
+	ExitStatusSoon      = 30 // soon
+	ExitStatusAttention = 31 // urgent, expired or unknown
 )
 
 // ExitError is an error that carries the process exit status. The message is

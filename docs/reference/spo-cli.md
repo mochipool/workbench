@@ -76,6 +76,60 @@ Creates the directory if needed, then `spo.toml` and `workspace.spo`. Refuses wh
 
 `spo list` prints the names of what the workspace holds, by kind: wallets, stake accounts, pools, DReps, parties. Nothing else: no key, address or balance, and it asks no chain. A wallet is named without `.payment` and a stake account without `.staking`; every command that takes a key name accepts the short name or the long one. Two things of a kind cannot share a short name, because creating the second is refused.
 
+### `status`
+
+```
+spo status [--check] [--format text|json] [--pool NAME]... [--soon-days N] [--urgent-days N]
+           [--shelley-genesis FILE] [--byron-genesis FILE] [--byron-to-shelley-epochs N]
+```
+
+The operator's overview of the workspace. It reads the records and changes nothing: no chain or provider is asked in any mode, no provider token is read, no audit row is written and no message is marked read. It runs beside an open session (`spo desk`, `party serve`), and on a sealed layout opened read-only (`-C DIR --pin PIN`). [Xcustody](../../spec/extensions/Xcustody.md) IF-017 to IF-019, INV-024, INV-025, MODE-006, OUT-012, SEC-006.
+
+The text output starts with `Needs attention:`, one line for each pool that is not ok (worst first), one for the transactions that wait for confirmation and one for the decisions in the inbox, each with the next command. When nothing needs attention it prints `Nothing needs attention.`. Four sections follow:
+
+* **Pools.** For each pool (a cold key, its device file or its descriptor): the KES key (`key 003`) of the newest operational certificate, its start and expire periods and the current one, the expiry time and the days left, and the severity; the counter of the certificate in use and the next counter; a KES key that was generated and has no certificate yet. The expiry is the start of the expire period, worked out from the network's genesis values (built in for mainnet, preprod and preview; `--shelley-genesis` for a private network). Without them the date that `pool opcert issue` stored is used, and the output says so: that date is the issue time plus the whole span, so it can be up to one KES period (36 hours on mainnet) late.
+* **Waiting for confirmation.** The pending records that `spo tx settle` applies (asset mints and burns, pool registrations and retirements): the count, then up to 20 of them, oldest first, with the kind, the transaction id, what it is for and when it was recorded.
+* **Mail.** The signing requests and other decisions (rotations, proofs, renewals) that wait, the unread messages, and what waits in the outbox with its soonest expiry. Counts only, no text. If the mail cannot be read, this section says why and the rest still shows.
+* **Workspace.** Where it is (a directory, a location, a sealed layout) and how it is held, the unlock policy, the number of slots, whether one of them is a recovery slot, and when the checkpoint of its location was signed, or `not recorded` (a workspace on this computer keeps no checkpoint; no backup time is recorded in the workspace). It also says whether a checkpoint key is enrolled.
+
+Severity of a pool: `expired` when the key has expired, `urgent` within `--urgent-days` (default 3), `soon` within `--soon-days` (default 14), otherwise `ok`. A key exactly at a threshold has the worse severity. `unknown` means the workspace cannot say: there is no `kes.expire` record (no certificate was issued in this workspace) or it cannot be read. Unknown is never ok. Both thresholds are whole days from 1 to 3650 and `--urgent-days` must be less than `--soon-days`; anything else is refused before the workspace is opened. `--pool NAME` (repeatable) shows only these pools; a name the workspace does not hold is an error.
+
+**`--check`.** The exit status reports the worst severity of the pools shown: `0` ok (also when there is no pool), `30` soon, `31` urgent, expired or unknown. `1` means any other failure. The overview is still printed. Pending transactions and mail do not change the exit status. With `--passphrase-fd` nothing is asked at the terminal, so it can run as a scheduled job: see [Watch KES expiry](../how-to/watch-kes-expiry.md).
+
+**`--format json`.** One object. Version 1 has these keys. A later version adds keys but does not remove or rename any, and changes the `version` number for any other change. A value that is not known is `null` and is never left out. Times are RFC 3339 in UTC. Names and other text taken from records are escaped as in the text output.
+
+```json
+{
+  "version": 1,
+  "at": "2027-01-15T08:00:00Z",
+  "worst": "urgent",
+  "thresholds": {"soonDays": 14, "urgentDays": 3},
+  "attention": [
+    {"kind": "pool", "name": "hurry", "severity": "urgent", "text": "key 002, periods 40 to 102 (now 100), ...", "command": ["pool", "kes", "generate", "hurry"]},
+    {"kind": "pending", "text": "1 transaction waits for confirmation, ...", "command": ["tx", "settle"]}
+  ],
+  "pools": [
+    {"name": "hurry", "severity": "urgent", "why": "", "key": 2, "startPeriod": 40, "expirePeriod": 102, "currentPeriod": 100,
+     "expiresAt": "2027-01-17T08:00:00Z", "daysLeft": 2, "expirySource": "genesis",
+     "certCounter": null, "nextCertCounter": 5, "waitingKey": null, "nextKey": 3, "next": ["pool", "kes", "generate", "hurry"]}
+  ],
+  "genesisNote": "...",
+  "pending": {"count": 1, "oldest": "2027-01-15T07:00:00Z", "more": 0, "damaged": [],
+              "items": [{"kind": "pool-registration", "txid": "abab...", "target": "hurry", "action": "", "since": "2027-01-15T07:00:00Z", "queued": false, "validUntil": null}]},
+  "mail": {"read": true, "error": "", "requests": 0, "decisions": 0, "unread": 1, "outboxWaiting": 0, "outboxSoonestExpiry": null},
+  "workspace": {"where": "/srv/pool", "kind": "directory", "access": "on this computer", "policy": "standard", "slots": 2,
+                "recovery": true, "checkpoint": null, "checkpointKey": false, "error": ""}
+}
+```
+
+* `worst`, `severity`: `ok`, `soon`, `urgent`, `unknown` or `expired`. `worst` is `ok` when there is no pool.
+* `attention[].kind`: `pool`, `pending` or `mail`. `command` gives the words after `spo`.
+* `pools[]`: `why` says why a pool is unknown, or why its date is the stored one. `key`, the periods, `expiresAt` and `daysLeft` are `null` when they are not known. `currentPeriod` is `null` without genesis values. `expirySource` is `genesis` or `stored`, and empty when the pool is unknown. `waitingKey` is the KES key that waits for its certificate. `nextKey` is the number the next `pool kes generate` will use. `next` is the command that moves the rotation on: `pool opcert issue NAME` when a key waits, else `pool kes generate NAME`.
+* `genesisNote` (present only when there are pools and no genesis values): why the expiry was not worked out from genesis values.
+* `pending.items[].kind`: `asset`, `pool-registration` or `pool-retirement`. `damaged` names the records that could not be read. `more` counts the items past the first 20.
+* `mail.read` is `false` and `mail.error` is set when the mail could not be read. `outboxSoonestExpiry` is the earliest expiry of the outbox items that wait.
+* `workspace.kind`: `directory`, `location` or `layout`. `checkpoint` is `null` when none is recorded. `error` says what could not be read (the slot table, the checkpoint key).
+
 ### `lost`
 
 `spo lost [--peer NAME]` prints the ordered steps for the loss of your own computer, with this workspace's wallets, pools and peers in the commands: the unlock policy, the wallet proof, telling each peer, the identity, the funds if the passphrase was weak, and restoring from a backup or a bucket. With `--peer`, the steps for when that peer's device is lost: `party revoke`, and what the lost device can still have read. It only prints.
@@ -1570,7 +1624,7 @@ Text that a chain, a provider, a peer or a file chose (anchor URLs, pool tickers
 
 ## Exit status
 
-`0` on success, `1` on any error. The message is on stderr, prefixed `spo:`. `spo tx status` and `--wait` use other non-zero codes for their outcomes, listed under [`tx status`](#tx-status-and---wait-after-a-submission). A check whose verdict is not OK (`pool opcert check`: FALSE or UNKNOWN) is an error, unlike upstream `04e`, which exits `0` after a FALSE verdict.
+`0` on success, `1` on any error. The message is on stderr, prefixed `spo:`. `spo tx status` and `--wait` use other non-zero codes for their outcomes, listed under [`tx status`](#tx-status-and---wait-after-a-submission). `spo status --check` exits `30` when a KES key expires soon and `31` when one is urgent, expired or unknown (see [`status`](#status)). A check whose verdict is not OK (`pool opcert check`: FALSE or UNKNOWN) is an error, unlike upstream `04e`, which exits `0` after a FALSE verdict.
 
 ## Command index
 
@@ -3346,6 +3400,19 @@ Make the vote delegation certificate of a stake account (no transaction)
 - `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
 - `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
 - `--shelley-genesis string`: path of a Shelley genesis file, for a private network (default: the values of the workspace's network, which are built in)
+
+#### `spo status [--check] [--format text|json] [--pool NAME]... [--soon-days N] [--urgent-days N]`
+
+What needs attention: KES keys that expire, transactions that wait for confirmation, mail that waits
+
+- `--byron-genesis string`: path of a Byron genesis file, for a private network
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset)
+- `--check`: exit 30 when the worst pool is soon, 31 when it is urgent, expired or unknown, 0 otherwise
+- `--format string`: text, or json (a stable shape, docs/reference/spo-cli.md) (default `text`)
+- `--pool stringArray`: only this pool (repeat for more); a pool the workspace does not hold is an error
+- `--shelley-genesis string`: path of a Shelley genesis file, for a private network (default: the values of the workspace's network, which are built in)
+- `--soon-days int`: a key with this many days left or fewer is soon (default `14`)
+- `--urgent-days int`: a key with this many days left or fewer is urgent (fewer than --soon-days) (default `3`)
 
 #### `spo store`
 

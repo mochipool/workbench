@@ -40,6 +40,14 @@ type Shared struct {
 	lent    bool // a command has live's handle
 	readers int  // views being read from it
 	handles map[party.Fingerprint]seenHandle
+	lends   uint64 // how often a command was given live's handle back: it may have written
+}
+
+// lendCount is how often a command has given back the handle of the session.
+func (s *Shared) lendCount() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lends
 }
 
 // liveDesk is the workspace a session holds open.
@@ -52,6 +60,9 @@ type liveDesk struct {
 	// flags are the session's own view of the chain, as the review and the approval of
 	// a request take them.
 	flags []string
+	// glanceKept is what the glance of the overview read (status.go).
+	glanceMu   sync.Mutex
+	glanceKept glanceCache
 }
 
 // file is the working file of the open workspace. It changes when the state of a
@@ -142,6 +153,7 @@ func (s *Shared) enter(ctx context.Context, path, class string, note func(string
 				}
 				s.mu.Lock()
 				s.lent = false
+				s.lends++
 				s.signal()
 				s.mu.Unlock()
 			}, nil
