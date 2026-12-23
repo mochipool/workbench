@@ -28,6 +28,16 @@ type Required struct {
 	keys    []custody.RequiredKey
 	members map[custody.Role]map[chain.KeyHash]bool // of the scripts the body names
 	scripts []nativescript.Script                   // all that are beside the body
+	hashes  [][28]byte                              // of each script, in the same order
+}
+
+// OneScript is the hash of the one native script beside the body, when there is
+// exactly one: the shared wallet's of a collection that its members sign.
+func (r Required) OneScript() ([28]byte, bool) {
+	if len(r.hashes) != 1 {
+		return [28]byte{}, false
+	}
+	return r.hashes[0], true
 }
 
 // Unchecked is the answer where no reader of transactions is wired.
@@ -47,6 +57,7 @@ func RequiredBy(keys []custody.RequiredKey, scripts [][]byte) (Required, error) 
 		}
 		r.scripts = append(r.scripts, s)
 		h := nativescript.Hash(0, raw)
+		r.hashes = append(r.hashes, h)
 		for _, k := range keys {
 			if !k.Script || k.Hash != h {
 				continue
@@ -128,10 +139,15 @@ func (r Required) CheckSession(s Session) error {
 		return nil
 	}
 	if len(r.scripts) != 1 || r.scripts[0].Kind != nativescript.AtLeast || s.Needed < 1 || r.scripts[0].Required != uint64(s.Needed) || s.Needed > len(s.Slots) {
-		return fmt.Errorf("%w: it is no payment out of one shared wallet that %d members sign", ErrMalformed, s.Needed)
+		return fmt.Errorf("%w: it is no transaction of one shared wallet that %d members sign", ErrMalformed, s.Needed)
 	}
-	if len(r.keys) > 0 {
-		return fmt.Errorf("%w: a payment out of a shared wallet asks for no other key", ErrMalformed)
+	// What the body names is at most the stake credential of that same script: a stake
+	// action of the wallet (SPO-Xparty-SEC-606). Which shapes are such an action is the
+	// rule that the coordinator applies before it asks, and the signer again.
+	for _, k := range r.keys {
+		if !k.Script || k.Role != custody.RoleStake || k.Hash != r.hashes[0] || k.Optional {
+			return fmt.Errorf("%w: a transaction of a shared wallet asks for no other key", ErrMalformed)
+		}
 	}
 	for _, sl := range s.Slots {
 		in := false

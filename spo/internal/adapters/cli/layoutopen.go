@@ -55,6 +55,9 @@ var layoutAccessTable = func() map[string]string {
 	for _, p := range []string{"store slots", "workspace slot list", "workspace policy show", "workspace checkpoint-key show"} {
 		m[p] = LayoutOpens
 	}
+	// it reads records only; without spo.toml the genesis values come from
+	// --shelley-genesis or not at all, and the stored dates stand in
+	m["status"] = LayoutOpens
 	m["store verify"] = LayoutOwn
 	for _, p := range layoutRefusedCommands {
 		m[p] = LayoutRefused

@@ -61,8 +61,11 @@ var contextOf = map[string]ctx{
 	"internal/app/txconfirm": poolOps, "internal/app/txflow": poolOps, "internal/app/txsettle": poolOps,
 	"internal/app/wallet": poolOps,
 	// the names of wallets, pools, DReps, committee members and policies
-	"internal/app/owners":  poolOps,
-	"internal/app/handles": chainAcc, "internal/app/providerkey": chainAcc,
+	"internal/app/owners": poolOps,
+	// the operator's overview: KES expiry and pending transactions; what mail and the
+	// workspace say of themselves is handed in by the driver
+	"internal/app/overview": poolOps,
+	"internal/app/handles":  chainAcc, "internal/app/providerkey": chainAcc,
 	"internal/app/multisig": collab, "internal/app/freshproof": collab, "internal/app/idrotation": collab, "internal/app/holding": mailCtx,
 	"internal/app/parties": collab, "internal/app/proofsign": collab, "internal/app/ownproof": collab,
 	"internal/app/mail": mailCtx, "internal/app/session": mailCtx,

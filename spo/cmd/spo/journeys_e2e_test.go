@@ -439,6 +439,9 @@ type chainFor struct {
 	down     bool // the provider does not answer about outputs
 	// newcomer: no stake address was ever registered
 	newcomer bool
+	// rewards is what every reward account holds, in lovelace ("" is none), and drep
+	// its vote delegation as Koios gives it ("" is none)
+	rewards, drep string
 	// pool is the pool_info row of quartz once it is on the chain
 	pool []byte
 }
@@ -469,7 +472,14 @@ func (c *chainFor) RoundTrip(req *http.Request) (*http.Response, error) {
 		if c.newcomer {
 			status = "not registered"
 		}
-		return c.respond(200, []byte(`[{"stake_address":"`+q.A[0]+`","status":"`+status+`","delegated_pool":null,"delegated_drep":null,"rewards_available":"0","deposit":"2000000"}]`), req), nil
+		rewards, drep := "0", "null"
+		if c.rewards != "" {
+			rewards = c.rewards
+		}
+		if c.drep != "" {
+			drep = `"` + c.drep + `"`
+		}
+		return c.respond(200, []byte(`[{"stake_address":"`+q.A[0]+`","status":"`+status+`","delegated_pool":null,"delegated_drep":`+drep+`,"rewards_available":"`+rewards+`","deposit":"2000000"}]`), req), nil
 	}
 	if c.pool != nil && req.URL.Host == koiosLoopback && req.URL.Path == "/api/v1/pool_info" {
 		return c.respond(200, c.pool, req), nil

@@ -103,6 +103,7 @@ func (f alertFacts) sharedAlerts() []alert {
 	add := func(short, format string, a ...any) { out = append(out, alert{fmt.Sprintf(format, a...), short}) }
 	s, name := f.flow.Shared, safePlain(f.flow.Shared.Name)
 	add("spends your shared wallet "+name, "it spends the money of your SHARED WALLET %s, %s (%d of %d keys sign; your key is a member)", name, s.Address, s.Required, s.Members)
+	out = append(out, sharedActionAlerts(*s)...)
 	add("", "%s, with the fee of %s", sharedNet(*s), adaText(f.view.Fee))
 	for _, a := range s.NetAssets {
 		q, dir := a.Quantity, "leave"
@@ -123,6 +124,35 @@ func (f alertFacts) sharedAlerts() []alert {
 		default:
 			add("", "%s goes out to %s", outputText(o), escapeUnsafe(o.Address))
 		}
+	}
+	return out
+}
+
+// sharedActionAlerts says in words what a stake action does with the stake part of the
+// shared wallet that is spent: the pool and the DRep it delegates to, the deposit, the
+// rewards and where they go, the end of the registration and where the deposit
+// returns. A payment has none: its outputs say it.
+//
+// spec: SPO-Xparty-PR-608
+func sharedActionAlerts(s party.SharedFlow) []alert {
+	var out []alert
+	add := func(short, format string, a ...any) { out = append(out, alert{fmt.Sprintf(format, a...), short}) }
+	name, d := safePlain(s.Name), s.Does
+	switch d.Action {
+	case party.SharedDelegation:
+		if d.Registers {
+			add("registers the stake of "+name, "it REGISTERS the stake address of your shared wallet %s, and the wallet pays the deposit of %s", name, adaText(d.Deposit))
+		}
+		if d.Pool != nil {
+			add("delegates the stake of "+name, "it DELEGATES all the stake of your shared wallet %s to the pool %s", name, chain.PoolID(*d.Pool).Bech32())
+		}
+		if d.DRep != "" {
+			add("gives away the votes of "+name, "it gives the voting power of your shared wallet %s to %s", name, escapeUnsafe(d.DRep))
+		}
+	case party.SharedWithdrawal:
+		add("withdraws the rewards of "+name, "it WITHDRAWS %s of rewards from %s, the reward account of your shared wallet %s, into the wallet's own address and nowhere else", adaText(d.Rewards), escapeUnsafe(d.Account), name)
+	case party.SharedDeregistration:
+		add("ends the stake registration of "+name, "it ENDS the stake registration of your shared wallet %s, and with it its delegations: it earns nothing any more. The deposit of %s returns to the wallet's own address", name, adaText(d.Refund))
 	}
 	return out
 }

@@ -78,6 +78,8 @@ The X25519 private scalar is kept in guarded memory, but `age` has no constructo
 
 The refusal is enforced twice: the coordinator does not send a cold-key request over a network transport, and a signer refuses one that arrives over a network transport.
 
+*Amended 2026-12-22 (SPO-Xparty-SEC-600, SEC-604, SEC-606):* the "Allowed" of the payment key is narrower than the table says. Over a session a payment key signs only as a member of a shared wallet that is in the signer's own store and that its holder granted the coordinator, and only for one of four bodies of that wallet, which one function decides from the body, the store and the signer's own provider, and refuses by default: a payment out of it; a delegation of its stake to a pool, a DRep or both, with its registration; a withdrawal of its rewards into its own address; the end of its registration, with the deposit back to its address. The holder's own money, the stake slot of the script and every other body of the wallet go by file. The stake action was added because its effect is bounded as a stake key's is: it is undone by another delegation of the same members, the review names the pool and the DRep, and nothing leaves the wallet in it but the fee and a deposit that the deregistration returns. The coordinator holds the body to the same function before it asks, and the wire did not change.
+
 ### The air-gap bundle
 
 *(Withdrawn 2026-12-22 by [ADR 0016](./0016-one-binary-peer-mail.md): the envelope type was never used and is removed. The rules for the transfer file stay.)*

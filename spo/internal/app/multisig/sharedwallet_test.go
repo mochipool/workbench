@@ -44,15 +44,19 @@ type club struct {
 	key    map[string]chain.KeyHash
 	in     txflow.Collecting
 	to, bk *partyrig.Pipe
+	wallet sharedwallet.Wallet
 }
 
-func newClub(t *testing.T) *club {
+func newClub(t *testing.T) *club { t.Helper(); return newClubOf(t, false) }
+
+// newClubOf is the club, with a stake part of its own script when staked.
+func newClubOf(t *testing.T, staked bool) *club {
 	t.Helper()
 	clock := partyrig.NewClock(t0)
 	ch := partyrig.NewChain(clock.Now())
 	c := &club{t: t, C: partyrig.New(t, "coord", clock, ch), member: map[string]*partyrig.Workspace{}, key: map[string]chain.KeyHash{},
 		to: partyrig.NewPipe(envelopeport.ViaNetwork), bk: partyrig.NewPipe(envelopeport.ViaNetwork)}
-	w := sharedwallet.Wallet{Required: 2}
+	w := sharedwallet.Wallet{Required: 2, Staked: staked}
 	names, vkeys := []string{"ann", "bea", "cid"}, [][]byte(nil)
 	for _, n := range names {
 		m := partyrig.New(t, n, clock, ch)
@@ -93,6 +97,7 @@ func newClub(t *testing.T) *club {
 		c.in.Slots = append(c.in.Slots, txflow.Slot{Label: n, Key: custody.KeyRef{Role: custody.RolePayment}, Hash: c.key[n], VKey: vkeys[i]})
 	}
 	c.in.Body = c.body(func(s *txbuild.BodySpec) { s.SpendScripts = [][]byte{w.ScriptJSON()} }, addr)
+	c.wallet = w
 	return c
 }
 

@@ -142,6 +142,11 @@ func printReviewSections(w io.Writer, rv multisig.Review, full bool) (folded int
 		}
 		if s := fl.Shared; s != nil {
 			fmt.Fprintf(w, "  shared wallet    %s, %s: %d input(s), worth %s; %s returns to it (%d of %d members sign)\n", safePlain(s.Name), s.Address, s.Inputs, lov(s.InputLovelace), lov(s.BackLovelace), s.Required, s.Members)
+			// What the body does with it, in words (SPO-Xparty-PR-608).
+			fmt.Fprintf(w, "  what it does     a %s of the shared wallet %s\n", s.Does.Action, safePlain(s.Name))
+			for _, a := range sharedActionAlerts(*s) {
+				fmt.Fprintf(w, "    %s\n", a.text)
+			}
 		}
 		fmt.Fprintf(w, "  other inputs     %d (not spendable by your keys)\n", fl.ForeignInputs)
 	}

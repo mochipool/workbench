@@ -85,7 +85,7 @@ func NewRoot(d Deps) *cobra.Command {
 	})
 	root.AddCommand(tc)
 
-	root.AddCommand(a.initCommand(), a.storeCommand(), a.providerCommand(), a.modeCommand(), a.capabilitiesCommand(), a.listCommand(), a.lostCommand(), a.unlockCheckCommand())
+	root.AddCommand(a.initCommand(), a.storeCommand(), a.providerCommand(), a.modeCommand(), a.capabilitiesCommand(), a.listCommand(), a.lostCommand(), a.statusCommand(), a.unlockCheckCommand())
 
 	poolCmd := &cobra.Command{Use: "pool", Short: "Pool keys, certificates and registration"}
 	poolCmd.AddCommand(a.poolKeysCommand(), a.vrfCommand(), a.kesCommand(), a.opcertCommand(),

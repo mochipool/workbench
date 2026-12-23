@@ -76,6 +76,60 @@ Creates the directory if needed, then `spo.toml` and `workspace.spo`. Refuses wh
 
 `spo list` prints the names of what the workspace holds, by kind: wallets, stake accounts, pools, DReps, parties. Nothing else: no key, address or balance, and it asks no chain. A wallet is named without `.payment` and a stake account without `.staking`; every command that takes a key name accepts the short name or the long one. Two things of a kind cannot share a short name, because creating the second is refused.
 
+### `status`
+
+```
+spo status [--check] [--format text|json] [--pool NAME]... [--soon-days N] [--urgent-days N]
+           [--shelley-genesis FILE] [--byron-genesis FILE] [--byron-to-shelley-epochs N]
+```
+
+The operator's overview of the workspace. It reads the records and changes nothing: no chain or provider is asked in any mode, no provider token is read, no audit row is written and no message is marked read. It runs beside an open session (`spo desk`, `party serve`), and on a sealed layout opened read-only (`-C DIR --pin PIN`). [Xcustody](../../spec/extensions/Xcustody.md) IF-017 to IF-019, INV-024, INV-025, MODE-006, OUT-012, SEC-006.
+
+The text output starts with `Needs attention:`, one line for each pool that is not ok (worst first), one for the transactions that wait for confirmation and one for the decisions in the inbox, each with the next command. When nothing needs attention it prints `Nothing needs attention.`. Four sections follow:
+
+* **Pools.** For each pool (a cold key, its device file or its descriptor): the KES key (`key 003`) of the newest operational certificate, its start and expire periods and the current one, the expiry time and the days left, and the severity; the counter of the certificate in use and the next counter; a KES key that was generated and has no certificate yet. The expiry is the start of the expire period, worked out from the network's genesis values (built in for mainnet, preprod and preview; `--shelley-genesis` for a private network). Without them the date that `pool opcert issue` stored is used, and the output says so: that date is the issue time plus the whole span, so it can be up to one KES period (36 hours on mainnet) late.
+* **Waiting for confirmation.** The pending records that `spo tx settle` applies (asset mints and burns, pool registrations and retirements): the count, then up to 20 of them, oldest first, with the kind, the transaction id, what it is for and when it was recorded.
+* **Mail.** The signing requests and other decisions (rotations, proofs, renewals) that wait, the unread messages, and what waits in the outbox with its soonest expiry. Counts only, no text. If the mail cannot be read, this section says why and the rest still shows.
+* **Workspace.** Where it is (a directory, a location, a sealed layout) and how it is held, the unlock policy, the number of slots, whether one of them is a recovery slot, and when the checkpoint of its location was signed, or `not recorded` (a workspace on this computer keeps no checkpoint; no backup time is recorded in the workspace). It also says whether a checkpoint key is enrolled.
+
+Severity of a pool: `expired` when the key has expired, `urgent` within `--urgent-days` (default 3), `soon` within `--soon-days` (default 14), otherwise `ok`. A key exactly at a threshold has the worse severity. `unknown` means the workspace cannot say: there is no `kes.expire` record (no certificate was issued in this workspace) or it cannot be read. Unknown is never ok. Both thresholds are whole days from 1 to 3650 and `--urgent-days` must be less than `--soon-days`; anything else is refused before the workspace is opened. `--pool NAME` (repeatable) shows only these pools; a name the workspace does not hold is an error.
+
+**`--check`.** The exit status reports the worst severity of the pools shown: `0` ok (also when there is no pool), `30` soon, `31` urgent, expired or unknown. `1` means any other failure. The overview is still printed. Pending transactions and mail do not change the exit status. With `--passphrase-fd` nothing is asked at the terminal, so it can run as a scheduled job: see [Watch KES expiry](../how-to/watch-kes-expiry.md).
+
+**`--format json`.** One object. Version 1 has these keys. A later version adds keys but does not remove or rename any, and changes the `version` number for any other change. A value that is not known is `null` and is never left out. Times are RFC 3339 in UTC. Names and other text taken from records are escaped as in the text output.
+
+```json
+{
+  "version": 1,
+  "at": "2027-01-15T08:00:00Z",
+  "worst": "urgent",
+  "thresholds": {"soonDays": 14, "urgentDays": 3},
+  "attention": [
+    {"kind": "pool", "name": "hurry", "severity": "urgent", "text": "key 002, periods 40 to 102 (now 100), ...", "command": ["pool", "kes", "generate", "hurry"]},
+    {"kind": "pending", "text": "1 transaction waits for confirmation, ...", "command": ["tx", "settle"]}
+  ],
+  "pools": [
+    {"name": "hurry", "severity": "urgent", "why": "", "key": 2, "startPeriod": 40, "expirePeriod": 102, "currentPeriod": 100,
+     "expiresAt": "2027-01-17T08:00:00Z", "daysLeft": 2, "expirySource": "genesis",
+     "certCounter": null, "nextCertCounter": 5, "waitingKey": null, "nextKey": 3, "next": ["pool", "kes", "generate", "hurry"]}
+  ],
+  "genesisNote": "...",
+  "pending": {"count": 1, "oldest": "2027-01-15T07:00:00Z", "more": 0, "damaged": [],
+              "items": [{"kind": "pool-registration", "txid": "abab...", "target": "hurry", "action": "", "since": "2027-01-15T07:00:00Z", "queued": false, "validUntil": null}]},
+  "mail": {"read": true, "error": "", "requests": 0, "decisions": 0, "unread": 1, "outboxWaiting": 0, "outboxSoonestExpiry": null},
+  "workspace": {"where": "/srv/pool", "kind": "directory", "access": "on this computer", "policy": "standard", "slots": 2,
+                "recovery": true, "checkpoint": null, "checkpointKey": false, "error": ""}
+}
+```
+
+* `worst`, `severity`: `ok`, `soon`, `urgent`, `unknown` or `expired`. `worst` is `ok` when there is no pool.
+* `attention[].kind`: `pool`, `pending` or `mail`. `command` gives the words after `spo`.
+* `pools[]`: `why` says why a pool is unknown, or why its date is the stored one. `key`, the periods, `expiresAt` and `daysLeft` are `null` when they are not known. `currentPeriod` is `null` without genesis values. `expirySource` is `genesis` or `stored`, and empty when the pool is unknown. `waitingKey` is the KES key that waits for its certificate. `nextKey` is the number the next `pool kes generate` will use. `next` is the command that moves the rotation on: `pool opcert issue NAME` when a key waits, else `pool kes generate NAME`.
+* `genesisNote` (present only when there are pools and no genesis values): why the expiry was not worked out from genesis values.
+* `pending.items[].kind`: `asset`, `pool-registration` or `pool-retirement`. `damaged` names the records that could not be read. `more` counts the items past the first 20.
+* `mail.read` is `false` and `mail.error` is set when the mail could not be read. `outboxSoonestExpiry` is the earliest expiry of the outbox items that wait.
+* `workspace.kind`: `directory`, `location` or `layout`. `checkpoint` is `null` when none is recorded. `error` says what could not be read (the slot table, the checkpoint key).
+
 ### `lost`
 
 `spo lost [--peer NAME]` prints the ordered steps for the loss of your own computer, with this workspace's wallets, pools and peers in the commands: the unlock policy, the wallet proof, telling each peer, the identity, the funds if the passphrase was weak, and restoring from a backup or a bucket. With `--peer`, the steps for when that peer's device is lost: `party revoke`, and what the lost device can still have read. It only prints.
@@ -594,12 +648,12 @@ spo tx witness clear NAME [--yes]
 | `list`, `status` | What waits, what it does, which signatures are in, and the next step. |
 | `export`, `sign`, `import` | One signature by file. `export` writes the file, `sign` runs on the computer with the key and begins with `BEFORE YOU SIGN`; with a chain provider it says whose money is spent, and offline that this was not resolved; `import` takes the signed file. A signature that does not fit the transaction is refused. |
 | `show` | What the transaction in a witness file does, without signing. |
-| `assign` | Asks an enrolled party for the signature of a **stake key**, or of a **member of the shared wallet** that pays; then `spo party request queue NAME`. `external` goes back to a file. |
+| `assign` | Asks an enrolled party for the signature of a **stake key**, or of a **member of the shared wallet** that pays, delegates, withdraws its rewards or deregisters; then `spo party request queue NAME`. `external` goes back to a file. |
 | `tell` | Sends peers a message that says what the transaction does, worked out from it. It asks for no signature. |
 | `send` | Shows the finished transaction, asks, and submits it, or queues it offline. Nothing is built again. There is no `--yes`. |
 | `clear` | Gives the transaction up. Certificates and vote files stay. |
 
-**Only a stake key, and the payment key of a member of the [shared wallet](#wallet-export-key-wallet-shared-new-show-send-delegate-claim-rewards-deregister) that pays, is asked over a session. Every other key signs by file:** a payment key for its holder's own money, pool cold, DRep, committee cold and hot, policy. Its slot cannot be assigned, and `party request queue` skips it and says so. The files can travel in the offline transfer file: `spo offline witness add NAME`. Except for a payment key, the signature is made only when you name the key with its ending:
+**Only a stake key, and the payment key of a member of the [shared wallet](#wallet-export-key-wallet-shared-new-show-send-delegate-claim-rewards-deregister) that pays or acts with its stake, is asked over a session. Every other key signs by file:** a payment key for its holder's own money, pool cold, DRep, committee cold and hot, policy. Its slot cannot be assigned, and `party request queue` skips it and says so. The files can travel in the offline transfer file: `spo offline witness add NAME`. Except for a payment key, the signature is made only when you name the key with its ending:
 
 | Key | `--key` |
 | --- | --- |
@@ -639,20 +693,20 @@ spo wallet export-key NAME FILE [--overwrite]
 spo wallet shared new NAME --required M --member NAME[=FILE]... [--stake]
 spo wallet shared show NAME [--script FILE]
 spo wallet shared send NAME TO [AMOUNT] [--asset ID=AMOUNT]... [--signer MEMBER]... [--collect NAME] [--message TEXT]...
-spo wallet shared delegate NAME [--pool POOL] [--drep DREP] --signer MEMBER... [--collect NAME] [--single-source]
-spo wallet shared claim-rewards NAME --signer MEMBER... [--collect NAME]
-spo wallet shared deregister NAME --signer MEMBER... [--collect NAME] [--single-source]
+spo wallet shared delegate NAME [--pool POOL] [--drep DREP] [--signer MEMBER]... [--collect NAME] [--single-source]
+spo wallet shared claim-rewards NAME [--signer MEMBER]... [--collect NAME]
+spo wallet shared deregister NAME [--signer MEMBER]... [--collect NAME] [--single-source]
 ```
 
 A shared wallet is an address from which M of N payment keys must sign. Each member writes the public key with `export-key` and gives it to the others; each makes the wallet with `new` from the same keys, in any order. **Compare the whole address over the phone before money goes there.** `--member NAME` is a wallet that is here, `--member NAME=FILE` a public key file.
 
-Anybody pays to it as to any address. `send` pays lovelace or tokens out: name exactly M signers (all sign when M is N). With `--asset` the amount may be left out; the least lovelace that the ledger asks for goes along. If a signer's key is elsewhere, pass `--collect`. For a payment `--signer` then names whom you ask, at least M members, or all without it, and the first M signatures are enough; no other is taken after that.
+Anybody pays to it as to any address. `send` pays lovelace or tokens out: name exactly M signers (all sign when M is N). With `--asset` the amount may be left out; the least lovelace that the ledger asks for goes along. If a signer's key is elsewhere, pass `--collect`. `--signer` then names whom you ask, at least M members, or all without it, and the first M signatures are enough; no other is taken after that. The same holds for `delegate`, `claim-rewards` and `deregister`.
 
-**Over a session:** `spo tx witness assign NAME MEMBER PARTY`, then `spo party request queue NAME`. The party's device signs when its own workspace has the same shared wallet, its key is a member, and the transaction is a payment out of that wallet and nothing else; and it must let you ask for that wallet: `spo party scope YOU --key-role payment --shared-wallet ITS-NAME-FOR-IT`, there (SPO-Xparty-SEC-866). When the device refuses by itself you are not told: its session and its `spo party events` say why. It names the wallet as its owner calls it, what leaves it and where each part goes. A payment of the party's own money is refused over a session. The stake actions below go by file. **By file:** the others sign witness files, whose review says which shared wallet of theirs it is, how many must sign, what goes where and the fee. A signature does not cover the script in the file, so the review warns when the script is not of a shared wallet on that computer: **do not sign then** unless you made the wallet elsewhere and compared the address. `show --script` writes the native script, so that another tool can spend too.
+**Over a session:** `spo tx witness assign NAME MEMBER PARTY`, then `spo party request queue NAME`. The party's device signs when its own workspace has the same shared wallet, its key is a member, and the transaction is one of four things with that wallet and nothing else: a payment out of it; a delegation of its stake to a pool, a DRep or both (with the registration and its deposit first when the stake address is not registered); a withdrawal of its rewards into its own address; or the end of its stake registration, the deposit back into its own address. For the last three every input is the wallet's, every output goes back to its address, there is at least one output, and the fee is at most 2 ada; to pay rewards out, withdraw them and then `send`. The party must let you ask for that wallet: `spo party scope YOU --key-role payment --shared-wallet ITS-NAME-FOR-IT`, there (SPO-Xparty-SEC-866); the grant covers its payments and its stake actions. When the device refuses by itself you are not told: its session and its `spo party events` say why. It names the wallet as its owner calls it, says in words what the transaction does with it (the pool, the DRep, the deposit, the rewards), what leaves it and where each part goes, and shows every certificate and withdrawal whole. A payment of the party's own money is refused over a session. A transaction of a shared wallet that the device would refuse is not sent: `tx witness assign` and `party request queue` say that it signs by witness file, and why. **By file:** the others sign witness files, whose review says which shared wallet of theirs it is, how many must sign, what goes where and the fee. A signature does not cover the script in the file, so the review warns when the script is not of a shared wallet on that computer: **do not sign then** unless you made the wallet elsewhere and compared the address. `show --script` writes the native script, so that another tool can spend too.
 
 **Decide about `--stake` when you make the wallet.** With it the address has a stake part that the same members decide over with the same keys; without it what the wallet holds is delegated to nobody, and the address cannot be changed later. Every member must make the same choice. `delegate` registers the stake address when needed, and delegates to a pool, a DRep or both in one transaction. `claim-rewards` and `deregister` pay to the wallet itself and nowhere else; rewards need a vote delegation first.
 
-SPO-Xparty-PRE-302, OUT-302, SEC-302, SEC-303, SEC-604, INV-605, SEC-862, PRE-603, OUT-601, OUT-602.
+SPO-Xparty-PRE-302, OUT-302, SEC-302, SEC-303, SEC-604, INV-605, SEC-606 to INV-609, SEC-862, PRE-603, OUT-601, OUT-602.
 
 ### Extra parameters
 
@@ -1368,7 +1422,7 @@ The time of a fresh proof is when it was checked; it says nothing about later. W
 
 A party record without a binding loads with none. A stored binding that says something its evidence does not, or a key this version does not know (written by a newer one), refuses the whole registry rather than being read with that key dropped; evidence that no longer verifies is kept, marked, and proves nothing. What the relay client left in a workspace (its list of relays, their sealed addresses, revokes it still owed) is ignored and does no harm (SPO-Xparty-INV-043).
 
-A coordinator's **scope** says what it may ask of this machine: the key roles (`--key-role`: `stake`, `payment`, `pool-cold`, ...), the pools a body may name (`--pool`, pool id `pool1...` or 56 hexadecimal characters), the shared wallets it may ask a payment out of (`--shared-wallet`, your name for it or its script hash, with `--key-role payment`) and `--unscoped`. There is no default: a coordinator is enrolled with at least one key role and a pool, a shared wallet or `--unscoped`. The scope is checked per part of the body, at the signer, when the request arrives and again at approval. Parts that name no pool (a withdrawal, a stake registration, a vote delegation, a DRep or committee certificate, and by file every payment-key request for your own money) need `--unscoped`. Over a session a payment key signs only for a shared wallet of its holder's that the scope names; `--unscoped` does not stand for one (SPO-Xparty-SEC-604, SEC-866).
+A coordinator's **scope** says what it may ask of this machine: the key roles (`--key-role`: `stake`, `payment`, `pool-cold`, ...), the pools a body may name (`--pool`, pool id `pool1...` or 56 hexadecimal characters), the shared wallets it may ask a payment out of (`--shared-wallet`, your name for it or its script hash, with `--key-role payment`) and `--unscoped`. There is no default: a coordinator is enrolled with at least one key role and a pool, a shared wallet or `--unscoped`. The scope is checked per part of the body, at the signer, when the request arrives and again at approval. Parts that name no pool (a withdrawal, a stake registration, a vote delegation, a DRep or committee certificate, and by file every payment-key request for your own money) need `--unscoped`. Over a session a payment key signs only for a shared wallet of its holder's that the scope names: a payment out of it, or a delegation, a withdrawal of its rewards or a deregistration of its stake part; `--unscoped` does not stand for one, and a named wallet needs neither `--unscoped` nor `--pool` for its stake actions (SPO-Xparty-SEC-604, SEC-606, SEC-866).
 
 ### Requests, review and approval (signer)
 
@@ -1490,7 +1544,7 @@ Both identities were made with `--tailcat`, both machines are in light or online
 
 * No command closes a collection to the signers (`CollectionClosed`) when `spo pool register` submits it: the signers' requests stay pending until they expire.
 * Mail between two peers that are never online at the same time (a third peer that holds it for them): it waits and expires, or goes by file.
-* Signatures of a shared wallet over a session: a peer's device refuses inputs that a script guards. They go by file.
+* Signatures of a shared wallet over a session for anything but a payment, a delegation, a withdrawal of its rewards into itself or a deregistration: a peer's device refuses every other body that spends a script, and such a body goes by file (SPO-Xparty-SEC-606). So does a stake action with a fee above 2 ada or with no output back to the wallet (SPO-Xparty-SEC-607).
 * What each upstream task still lacks is in [task coverage](../development/task-coverage.md).
 * A hardware-wallet signer holds keys but is untested on devices (see the device checklist).
 
@@ -1570,7 +1624,7 @@ Text that a chain, a provider, a peer or a file chose (anchor URLs, pool tickers
 
 ## Exit status
 
-`0` on success, `1` on any error. The message is on stderr, prefixed `spo:`. `spo tx status` and `--wait` use other non-zero codes for their outcomes, listed under [`tx status`](#tx-status-and---wait-after-a-submission). A check whose verdict is not OK (`pool opcert check`: FALSE or UNKNOWN) is an error, unlike upstream `04e`, which exits `0` after a FALSE verdict.
+`0` on success, `1` on any error. The message is on stderr, prefixed `spo:`. `spo tx status` and `--wait` use other non-zero codes for their outcomes, listed under [`tx status`](#tx-status-and---wait-after-a-submission). `spo status --check` exits `30` when a KES key expires soon and `31` when one is urgent, expired or unknown (see [`status`](#status)). A check whose verdict is not OK (`pool opcert check`: FALSE or UNKNOWN) is an error, unlike upstream `04e`, which exits `0` after a FALSE verdict.
 
 ## Command index
 
@@ -3347,6 +3401,19 @@ Make the vote delegation certificate of a stake account (no transaction)
 - `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
 - `--shelley-genesis string`: path of a Shelley genesis file, for a private network (default: the values of the workspace's network, which are built in)
 
+#### `spo status [--check] [--format text|json] [--pool NAME]... [--soon-days N] [--urgent-days N]`
+
+What needs attention: KES keys that expire, transactions that wait for confirmation, mail that waits
+
+- `--byron-genesis string`: path of a Byron genesis file, for a private network
+- `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset)
+- `--check`: exit 30 when the worst pool is soon, 31 when it is urgent, expired or unknown, 0 otherwise
+- `--format string`: text, or json (a stable shape, docs/reference/spo-cli.md) (default `text`)
+- `--pool stringArray`: only this pool (repeat for more); a pool the workspace does not hold is an error
+- `--shelley-genesis string`: path of a Shelley genesis file, for a private network (default: the values of the workspace's network, which are built in)
+- `--soon-days int`: a key with this many days left or fewer is soon (default `14`)
+- `--urgent-days int`: a key with this many days left or fewer is urgent (fewer than --soon-days) (default `3`)
+
 #### `spo store`
 
 Check, back up and manage the sealed workspace
@@ -3811,7 +3878,7 @@ Withdraw the rewards of a shared wallet into that wallet
 - `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
 - `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
 - `--shelley-genesis string`: path of a Shelley genesis file, for a private network (default: the values of the workspace's network, which are built in)
-- `--signer stringArray`: a member who signs (repeatable)
+- `--signer stringArray`: a member who signs, or with --collect is asked to (repeatable)
 - `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
 - `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
 - `--wait-confirmations uint64`: with --wait: confirmations to wait for (blocks on top of, and including, the one that holds the transaction) (default `1`)
@@ -3829,7 +3896,7 @@ Delegate the stake of a shared wallet to a pool, a DRep or both
 - `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
 - `--pool string`: the pool: an id or the name of a stored pool
 - `--shelley-genesis string`: path of a Shelley genesis file, for a private network (default: the values of the workspace's network, which are built in)
-- `--signer stringArray`: a member who signs (repeatable)
+- `--signer stringArray`: a member who signs, or with --collect is asked to (repeatable)
 - `--single-source`: accept a read that rests on ONE chain source: the reward balance, the deposit or the pool registration, with no second independent source to corroborate it. A false answer from one provider can cost the deposit or the rewards. The summary says the read rested on a single source
 - `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
 - `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)
@@ -3846,7 +3913,7 @@ End the stake registration of a shared wallet and take the deposit back
 - `--message stringArray`: CIP-20 message line, at most 64 bytes (repeatable)
 - `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
 - `--shelley-genesis string`: path of a Shelley genesis file, for a private network (default: the values of the workspace's network, which are built in)
-- `--signer stringArray`: a member who signs (repeatable)
+- `--signer stringArray`: a member who signs, or with --collect is asked to (repeatable)
 - `--single-source`: accept a read that rests on ONE chain source: the reward balance, the deposit or the pool registration, with no second independent source to corroborate it. A false answer from one provider can cost the deposit or the rewards. The summary says the read rested on a single source
 - `--transfer-file string`: offline transfer file to read UTxOs and parameters from and to queue to (default: offlineTransfer.json in the workspace directory); offline mode only
 - `--wait`: after submitting, wait until the transaction is in a block on every configured provider (light and online mode; never resubmits; Ctrl-C stops waiting, not the transaction)

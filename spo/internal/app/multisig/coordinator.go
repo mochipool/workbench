@@ -129,6 +129,36 @@ func (c Coordinator) bodyOf(coll signing.Session) ([]byte, txview.TxView, []byte
 	return body, v, aux, nil
 }
 
+// ErrSharedByFile: the transaction of a shared wallet is not one that its members are
+// asked for over a session; its slots are signed by witness file.
+var ErrSharedByFile = errors.New("this transaction of a shared wallet is signed by witness file, not over a session")
+
+// memberRule holds a collection whose slots are the members of a shared wallet
+// (Session.Needed) against the rule that each member's device applies: the body is a
+// payment, a delegation, a withdrawal of the rewards or a deregistration of the one
+// wallet whose script it carries, and nothing else (party.SharedBodyOf). What its
+// inputs are this side does not check; the member's own provider does. A body that the
+// rule refuses is not sent to anybody: its slots are signed by file.
+//
+// spec: SPO-Xparty-SEC-604, SPO-Xparty-INV-609
+func (c Coordinator) memberRule(coll signing.Session, view txview.TxView, need signing.Required) error {
+	if coll.Needed == 0 {
+		return nil
+	}
+	h, ok := need.OneScript()
+	if !ok {
+		return fmt.Errorf("%w: it carries no single script", ErrSharedByFile)
+	}
+	addr, err := party.StakedScriptAddress(h, txview.NetworkIDOf(c.NetworkMagic))
+	if err != nil {
+		return err
+	}
+	if _, why := party.SharedBodyOf(view, party.SharedWallet{Name: "that is spent", Address: addr, Script: h}); len(why) > 0 {
+		return fmt.Errorf("%w: %s", ErrSharedByFile, why[0])
+	}
+	return nil
+}
+
 // assignable is SPO-Xparty-PRE-003 for one slot: a slot whose key a remote
 // party holds names an active enrolled signer. What we ask of a signer is
 // limited by the slot assignment and by the signer's own checks; the Scope
@@ -359,7 +389,7 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 		if st := l.coll.StateAtTip(slotNow); st != signing.OpenIncomplete {
 			return notOpen(l.coll, st)
 		}
-		body, _, aux, err := c.bodyOf(l.coll)
+		body, view, aux, err := c.bodyOf(l.coll)
 		if err != nil {
 			return err
 		}
@@ -370,6 +400,7 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 		if err := need.CheckSession(l.coll); err != nil {
 			return err
 		}
+		byFile := c.memberRule(l.coll, view, need)
 		ttlTime, err := c.Chain.SlotTime(ctx, l.coll.TTL)
 		if err != nil {
 			return err
@@ -408,6 +439,15 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 				p, err := assignable(ps, s)
 				if err != nil {
 					r.Status, r.Err = SlotRefused, err
+					break
+				}
+				if s.Member && byFile != nil {
+					r.Status, r.Err = SlotRefused, byFile
+					ev := eventOf(now, "request-not-created", hexColl(id), i, l.coll.Body.ID)
+					ev.Peer, ev.Reason = p.Fingerprint.String(), byFile.Error()
+					if err := appendEvent(w, ev); err != nil {
+						return err
+					}
 					break
 				}
 				if !tr.Kind().IsFile() && coldSlots[s.Name] {

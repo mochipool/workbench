@@ -9,6 +9,7 @@ import (
 	"time"
 
 	appmail "github.com/mochipool/workbench/spo/internal/app/mail"
+	"github.com/mochipool/workbench/spo/internal/app/signings"
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
@@ -73,6 +74,20 @@ func (c Coordinator) Assign(ctx context.Context, ref CollectionRef, slotName, to
 		s := l.coll.Slots[i]
 		if !s.MayAssign() {
 			return fmt.Errorf("%w: %s is the %s key", ErrNotAssignable, slotName, s.Role)
+		}
+		if s.Member && to != AssignedExternal {
+			// A member is asked only for what its device would accept (SPO-Xparty-INV-609).
+			_, view, _, err := c.bodyOf(l.coll)
+			if err != nil {
+				return err
+			}
+			need, err := signings.Required(c.Viewer, l.coll.Body.CBOR)
+			if err != nil {
+				return err
+			}
+			if err := c.memberRule(l.coll, view, need); err != nil {
+				return fmt.Errorf("%w: %w", ErrNotAssignable, err)
+			}
 		}
 		_, ps, err := c.loadParties(w)
 		if err != nil {
