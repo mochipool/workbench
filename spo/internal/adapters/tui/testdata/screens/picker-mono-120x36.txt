@@ -1,0 +1,36 @@
+spo · /home/op/pools/quartz · [preview] · mode online · sealed
+[1 Commands]
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+╭─ choose a file (.json) ─────────────────────────────────────────────────────────────────────────────────────────────╮
+│ / › home › op › pools › quartz                                                                                      │
+│                                                                                                                     │
+│   up    ../                                                                                                         │
+│   dir   keys/                                                                                                       │
+│ > link  archive/ -> /mnt/cold/archive                                                                               │
+│   file  offlineTransfer.json                                                                                        │
+│   file  pool.json                                                                                                   │
+│                                                                                                                     │
+│                                                                                                                     │
+│                                                                                                                     │
+│                                                                                                                     │
+│                                                                                                                     │
+│                                                                                                                     │
+│                                                                                                                     │
+│                                                                                                                     │
+│                                                                                                                     │
+│                                                                                                                     │
+│                                                                                                                     │
+│                                                                                                                     │
+│                                                                                                                     │
+│                                                                                                                     │
+│                                                                                                                     │
+│                                                                                                                     │
+│                                                                                                                     │
+│                                                                                                                     │
+│                                                                                                                     │
+│                                                                                                                     │
+│ ▲ archive is a symbolic link to /mnt/cold/archive: press Enter again to use it                                      │
+╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+hidden not shown · up/down move · enter open or choose · left up · . hidden · esc cancel

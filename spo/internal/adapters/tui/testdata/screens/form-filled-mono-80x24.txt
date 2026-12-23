@@ -1,0 +1,24 @@
+spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
+[1 Commands]  2 Inbox  3 Outbox  4 Peers  5 Activity
+╭─ spo pool register ─────────────────────────────────────────────────────────╮
+│ Register                                                                    │
+│                                                                             │
+│   pool      quartz                                               * required │
+│ > payer     apay_                                                * required │
+│                                                                             │
+│   [ Run ]  enter or ctrl+r runs it                                          │
+╰─────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+── Command ────────────────────────────────────────────────────────────────────
+$ spo pool register -- quartz apay
+[session off]
+tab/down next · up previous · space toggles · enter next or adds · ctrl+r run …

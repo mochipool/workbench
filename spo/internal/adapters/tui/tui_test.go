@@ -288,8 +288,9 @@ func TestRunPassesFlagsPositionalsAndSecretsOnAPipe(t *testing.T) {
 	if strings.Contains(h.m.render(), "s3cret-token") {
 		t.Error("the secret is drawn on screen")
 	}
-	if !strings.Contains(h.m.render(), "••••••••••••") {
-		t.Error("the secret is not masked")
+	// masked, and its length is not shown either (SPO-Xmail-SEC-721)
+	if s := h.m.render(); !strings.Contains(s, hiddenMask) || strings.Contains(s, hiddenMask+"•") {
+		t.Error("the secret is not masked, or its mask tells its length")
 	}
 	if p := fm.preview(); strings.Contains(p, "s3cret") || !strings.Contains(p, "--token-fd=<private pipe>") {
 		t.Errorf("preview = %q", p)
@@ -548,7 +549,8 @@ func testTailWithQuestion(t *testing.T, question string) {
 			t.Fatalf("the view lacks %q:\n%s", want, view)
 		}
 	}
-	for _, want := range []string{"size 79 19 true", "Sign this transaction? [y/N]"} {
+	// 77: the 79 columns of the content less the scroll bar beside the output
+	for _, want := range []string{"size 77 19 true", "Sign this transaction? [y/N]"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("the view lacks %q:\n%s", want, view)
 		}

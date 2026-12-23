@@ -1,0 +1,36 @@
+spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
+1 Commands  2 Inbox  3 Outbox  4 Peers  5 Activity  [6 Run] [failed]
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[failed · exit 1] $ spo vault confirm
+Proceed? [y/N] 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✗ spo: declined: nothing was changed
+e takes you back to the form to run it again, esc goes back
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[session off]
+esc back · n next step · e run again · ? help · q quit

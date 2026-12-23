@@ -31,6 +31,11 @@ type ExitError struct {
 func (e *ExitError) Error() string { return e.Err.Error() }
 func (e *ExitError) Unwrap() error { return e.Err }
 
+// ExitCode is Code, for a driver that runs the commands in-process and says
+// what the command line would exit with (the TUI) without importing this
+// package.
+func (e *ExitError) ExitCode() int { return e.Code }
+
 // ExitCode is the exit status for err: the code of an ExitError in its chain,
 // else 1 for any other error, else 0.
 func ExitCode(err error) int {

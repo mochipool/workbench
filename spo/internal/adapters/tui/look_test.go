@@ -73,7 +73,13 @@ var lookScreens = []struct {
 }{
 	{"menu", false, func(r *deskRig) {}},
 	{"group", false, func(r *deskRig) {
-		r.press("down", "down", "down", "down", "down", "down", "down", "down", "down", "enter")
+		// by its name: the rows above it depend on the state of the workspace
+		for i, e := range r.m.entries() {
+			if e.n != nil && e.n.name() == "party" {
+				r.m.cursors[r.m.cursorKey()] = i
+			}
+		}
+		r.press("enter")
 	}},
 	{"welcome", true, func(r *deskRig) {}},
 	{"palette", false, func(r *deskRig) { r.press("/"); r.typ("reg") }},
@@ -92,6 +98,10 @@ var lookScreens = []struct {
 	{"peers", false, func(r *deskRig) { openSession(r); r.press("4") }},
 	{"activity", false, func(r *deskRig) { openSession(r); r.press("5") }},
 	{"thread", false, func(r *deskRig) { openSession(r); r.press("4", "enter"); r.shows("Conversation with bob") }},
+	{"home", false, func(r *deskRig) { openSessionWith(r, attentionView()); r.press("1") }},
+	{"home-ok", false, func(r *deskRig) { openSessionWith(r, calmView()); r.press("1") }},
+	{"inbox-empty", false, func(r *deskRig) { openSessionWith(r, calmView()); r.press("2") }},
+	{"outbox", false, func(r *deskRig) { openSessionWith(r, attentionView()); r.press("3") }},
 	{"run", false, func(r *deskRig) {
 		r.press("/")
 		r.typ("greet")

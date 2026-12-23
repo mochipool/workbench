@@ -29,7 +29,19 @@ Text that comes from outside (a peer's name and words, an inbox title, a field v
 
 ## Screens
 
-**Menu.** The commands, grouped as in `spo --help`. Entries with `>` (`›` with Unicode glyphs) are groups; the line above the list shows the groups you are in. At 100 columns and more a pane beside the list says what the entry under the cursor is: the usage, the description and the flags of a command, or the commands of a group. In a directory with no workspace the menu opens with a welcome and the ways to a workspace.
+**Home.** The menu at its root opens on a block headed `Needs attention`, above the places and the commands. It is drawn from what the open workspace says (the overview of [`spo status`](spo-cli.md#status)) and from the lists, and has one row for each thing that waits:
+
+* each pool whose KES key is not ok, worst first, with a badge with its word: `EXPIRED`, `UNKNOWN`, `URGENT`, `SOON`. The row names the pool, the key and when it ends (`hurry: KES key 003 expires in 2 days (2026-12-25)`), and says `the stored date` when the date is the one `pool opcert issue` stored rather than one worked out from the genesis values; for an unknown key it says why;
+* `WAITING`: the transactions that wait for confirmation, with the oldest;
+* `TO DECIDE`: the decisions that wait in the inbox; `UNREAD`: the unread messages.
+
+When nothing waits the block is one row, `[OK] Nothing needs attention.`. Without an open workspace it is one row, `[NOT OPEN] Open the workspace: s starts the session, or enter runs spo status`; `spo status` asks for the credential and shows the whole overview. When the overview was read more than ten minutes before, the heading says `as of HH:MM UTC`.
+
+Each row is an entry: move to it and press `enter`. On a pool it opens the form of the next step of its rotation (`pool kes generate NAME`, or `pool opcert issue NAME` when a key waits for its certificate), filled in; on the transactions the form of `spo tx settle`, which asks your chain provider only when you run it. Nothing of these runs until you run it. On the decisions or the mail it shows the inbox; on `OK` or `NOT OPEN` it runs `spo status`, which only reads. What arrives does not move the cursor off the row it is on. From 100 columns the pane beside the menu says the facts of the row (the key, the expiry, the days left, the command enter opens).
+
+A pool whose KES key has expired or is urgent is also a badge in the status bar, next to the session's, on every screen: `KES URGENT: hurry`, `KES EXPIRED: old`.
+
+**Menu.** The commands, grouped as in `spo --help`. Entries with `>` (`›` with Unicode glyphs) are groups; the line above the list shows the groups you are in. At 100 columns and more a pane beside the list says what the entry under the cursor is: the usage, the description and the flags of a command, those a run needs first (`Required flags`), or the commands of a group with their descriptions. In a directory with no workspace the menu opens with a welcome and the ways to a workspace.
 
 | Key | Action |
 | --- | --- |
@@ -46,7 +58,20 @@ Text that comes from outside (a peer's name and words, an inbox title, a field v
 
 **Search.** `/` or `ctrl+k` opens a box over the menu. Type part of a command: its letters in order are enough (`plr` finds `pool register`). A command named what you typed comes first, then those whose name starts with it, then those whose name holds the letters, then those whose description does; letters at the start of a word and letters together count more. The letters that matched are marked. `up` `down` choose, `enter` opens the result and ends the search, `esc` or `backspace` on an empty search closes it.
 
-**Form.** Generated from the command's usage line and flags. Required arguments are marked; flags show their default as a hint and their usage text when focused. The command line the form stands for is shown under it. Only what you change is passed.
+**Form.** Generated from the command's usage line and flags, and drawn as a panel titled with the command and its short text. The required arguments come first, each marked `* required`; the flags follow under a divider that counts them, `Optional (n)`. Flags show their default as a hint. The field with the cursor shows a cursor, its usage text, the flags it goes with or against, and `ctrl+o` when it takes a path. Under the panel, always in sight, is the command line the form stands for (a secret is never in it). `[ Run ]` says in words why it cannot run yet (`cannot run yet: 1 required field is empty`); after a run was refused, each required field that is still empty says `* required: empty`. Only what you change is passed.
+
+```
+╭─ spo pool register ────────────────────────────────────────────╮
+│ Register                                                       │
+│                                                                │
+│   pool      quartz                                  * required │
+│ > payer     apay_                                   * required │
+│                                                                │
+│   [ Run ]  enter or ctrl+r runs it                             │
+╰────────────────────────────────────────────────────────────────╯
+── Command ───────────────────────────────────────────────────────
+$ spo pool register -- quartz apay
+```
 
 | Key | Action |
 | --- | --- |
@@ -63,22 +88,24 @@ A form longer than the terminal scrolls to the field with the cursor and says ho
 
 These are driven by metadata on the commands (see [ADR 0009](../explanation/adr/0009-tui.md)), not by TUI code.
 
-* **Name completion.** A field that names a workspace object (a wallet, pool, stake key, policy, asset, DRep, committee key, voting key, Calidus key or party) shows the matching names under it. `tab` completes to the common prefix, then steps through the candidates; with no candidate or an exact match it moves to the next field. Names only: no record content is read for this. The wallet proofs of a peer (`party show`, `party list`, `party challenge`, `party prove`, `party cosign`) are forms like every other command, and print the same words as the command line.
+* **Name completion.** A field that names a workspace object (a wallet, pool, stake key, policy, asset, DRep, committee key, voting key, Calidus key or party) shows the matching names under it as a short list: the letters you typed are marked, the name `tab` stepped to is in brackets, at most five are shown and the rest counted (`+3 more`). `tab` completes to the common prefix, then steps through the candidates; with no candidate or an exact match it moves to the next field. Names only: no record content is read for this. The wallet proofs of a peer (`party show`, `party list`, `party challenge`, `party prove`, `party cosign`) are forms like every other command, and print the same words as the command line.
 * **Sealed workspaces.** Listing names needs the workspace open. The TUI does not open it to draw a form: with a sealed workspace the field says `names are sealed`, and `ctrl+n` asks for the passphrase once, in a hidden modal, lists the names, closes the workspace and forgets the passphrase. The names stay in memory until a command is run (it may change them) or the TUI ends.
-* **File picker.** `ctrl+o` on a field that takes a path opens a keyboard picker that starts in the directory already typed in the field, else in the workspace directory. `up` `down` `enter` move and open, `left` goes up, `.` (`ctrl+a` when typing a new file name) shows or hides hidden entries, `s` chooses the current directory when a directory is wanted, `esc` cancels. A field that takes a new file also takes a typed name. Where the command names an extension, other files are not listed. A symbolic link is listed with its target (`name -> target`); it is followed or chosen only on a second `enter`, after the target was shown. The picker lists names; it never opens or reads a file.
+* **File picker.** `ctrl+o` on a field that takes a path opens a keyboard picker that starts in the directory already typed in the field, else in the workspace directory. It is a panel titled with what it chooses (`choose a file (.json)`), the directory as a breadcrumb (`/ › home › op › pools`), and each entry with its kind as a word: `up`, `dir`, `file`, `link`. `up` `down` `enter` move and open, `left` goes up, `.` (`ctrl+a` when typing a new file name) shows or hides hidden entries, `s` chooses the current directory when a directory is wanted, `esc` cancels. A field that takes a new file also takes a typed name. Where the command names an extension, other files are not listed. A symbolic link is listed with its target (`name -> target`); it is followed or chosen only on a second `enter`, after the target was shown. The picker lists names; it never opens or reads a file.
 * **Exclusions.** Where a command declares flags mutually exclusive, required together, or one required (cobra's `MarkFlags...`), the form marks the flags: a field that conflicts with one already given is greyed (`not with --x`) and takes no input until the other is cleared, a flag that needs a partner says `needed with --x`, and `Run` is refused with the reason before the command starts. Cobra still validates when the command runs.
 
 ### Guided import
 
-`workspace import` has a guided flow, opened with `ctrl+g` on its form. It builds the same request the command line builds; it holds no import logic (the screens show what the command's own `--dry-run --format json` prints). Spec: [Xmulti](../../spec/extensions/Xmulti.md), IF-003.
+`workspace import` has a guided flow, opened with `ctrl+g` on its form. It builds the same request the command line builds; it holds no import logic (the screens show what the command's own `--dry-run --format json` prints). Each step starts with where it is, `Step 2 of 4: choose what to import`; the fourth step is the import itself, in the run view. Spec: [Xmulti](../../spec/extensions/Xmulti.md), IF-003.
 
 1. **Folders.** `a` types a path, `o` or `ctrl+o` opens the picker (directories only; `s` chooses the folder shown), `d` removes the folder under the cursor, `+` and `-` set the depth (0 to 4), `enter` reads the folders. More than one folder can be added.
-2. **Owners found**, per folder, with their kind and whether they would be imported or why not (`[-]` cannot be selected). Nothing is selected at first. `space` toggles, `a` selects every owner that can be imported, `n` none, `r` gives the owner another name, `enter` asks the command for the plan.
-3. **Summary.** The owners with the name each is stored under, every change to a pool descriptor (pool, field, old to new), and the equivalent `spo workspace import ...` command line. `enter` or `y` runs the import (disabled while the plan would fail), `m` asks for a path and has the command write the manifest of the choices to a new file, `esc` goes back. When two selected owners would be stored under one name the command refuses the selection and the flow asks for a new name for one of them.
+2. **Owners found**, per folder, with their kind and whether they would be imported or, on a row of its own, why not (`[-]` cannot be selected). Nothing is selected at first. `space` toggles, `a` selects every owner that can be imported, `n` none, `r` gives the owner another name, `enter` asks the command for the plan.
+3. **Summary.** The owners with the name each is stored under, every change to a pool descriptor (pool, field, old to new), and, under the panel, the equivalent `spo workspace import ...` command line, broken only where the terminal ends. `enter` or `y` runs the import (disabled while the plan would fail), `m` asks for a path and has the command write the manifest of the choices to a new file, `esc` goes back. When two selected owners would be stored under one name the command refuses the selection and the flow asks for a new name for one of them.
 
 The passphrase, and the password of upstream-encrypted keys, are asked in the same hidden modals as for any command (the passphrase once for the plan and again for the import: each is a separate command run). The two runs do not share an opened workspace: the TUI keeps neither the passphrase nor an open session between commands (the workspace is open only while a command runs), so reusing one would mean the TUI holding the passphrase or the session, which it does not do.
 
-**Run.** The command's output streams into a scrolling pane, with its questions answered in a modal. Long lines break at spaces. When it returns, the pane shows `done` or `spo: <error>`, the whole message the CLI prints.
+**Run.** The command's output streams into a scrolling pane under a head row: the state as a word (`running`, `asks`, `done`, `cancelled`, `failed · exit 1`), the command line after `$`, and which rows are on the screen (`[rows 23-41 of 41]`). Output that does not fit has a scroll bar beside it. Long lines break at spaces. A question of the command is drawn under the output, never over it (see [Prompts and secrets](#prompts-and-secrets)). When it returns, the pane shows `done` or the error in the danger tone, the whole message the CLI prints, every line of it; after a form, it says that `e` runs it again.
+
+While a request under review was not all on the screen, a banner says how much was (`Read to the end before you can approve: 27 of 123 rows seen.`) and a thin bar under it shows the same; once every row was drawn, the banner says `Read to the end: all 123 rows were on the screen.` Neither the head, the banner, the bar nor the question counts as a row read.
 
 | Key | While it runs | When it has finished |
 | --- | --- | --- |
@@ -92,7 +119,7 @@ A second command does not start while one runs. A command that fails may have be
 
 ### Next steps
 
-`spo` names what to do next: `Next: spo wallet new NAME --stake`, `finish it with spo pool register quartz apay`. `n`, on the activity list or on a finished command, lists those commands; `enter` opens the form of one, filled with the names the text gives. Words in capitals are left for you. Nothing runs before you run it. The list is closed: no command that signs on its own, sends money or removes something is offered, and no line that shows a peer's words is read.
+`spo` names what to do next: `Next: spo wallet new NAME --stake`, `finish it with spo pool register quartz apay`. `n`, on the activity list or on a finished command, lists those commands, each with what it does (the short text of the command), the first under the cursor; `enter` opens the form of one, filled with the names the text gives. Words in capitals are left for you. Nothing runs before you run it. The list is closed: no command that signs on its own, sends money or removes something is offered, and no line that shows a peer's words is read.
 
 ## Session
 
@@ -129,7 +156,9 @@ The lock protects a screen and a keyboard. It does not protect against a program
 
 ## Inbox, outbox, peers, activity
 
-`up` and `down` move, `PgUp` `PgDn` `home` `end` jump, `enter` opens, `esc` goes back. The title says where the cursor is (`Inbox  3 of 640`). A list carries at most 5000 lines and says how many more there are. The lists refresh by themselves and only read: a refresh marks nothing as read and asks no provider for anything.
+`up` and `down` move, `PgUp` `PgDn` `home` `end` jump, `enter` opens, `esc` goes back. The title says where the cursor is (`Inbox  3 of 640`), and a scroll bar stands beside the rows when they do not fit. A list carries at most 5000 lines and says how many more there are. The lists refresh by themselves and only read: a refresh marks nothing as read and asks no provider for anything.
+
+The lists are columns under a heading row. The state of a line is a badge with its word, never a colour alone: `! TO DECIDE` and `* UNREAD` in the inbox, with the marks the tab counts with; `DELIVERED`, `WAITING`, `HELD`, `SENT`, `EXPIRED`, `REFUSED`, `WITHDRAWN` or `IN A FILE` in the outbox; `ONLINE` or `offline` for a peer. From 100 columns the list is on the left and a preview of the line under the cursor on the right: a message with its conversation, a peer with what is known of it and the conversation, an item of the outbox with its status and its times, a signing request with its facts. The preview changes nothing: it marks nothing read and opens no review; that is what `enter` does. Below 100 columns the facts of the line are under the list. An empty list says what would fill it and the key that gets there, such as `No mail. Start the session (s) to receive what your peers sent.`
 
 | Screen | Shows | Keys |
 | --- | --- | --- |
@@ -140,20 +169,23 @@ The lock protects a screen and a keyboard. It does not protect against a program
 
 ### Conversation
 
-One peer, both directions, oldest first. What the peer wrote stands behind a `|` bar, so it cannot look like a line of the program. What you sent carries its state: `[waiting]`, `[held]`, `[delivered]`, `[expired]`, `[declined]`, `[withdrawn]`, `[in a file]` or `[sent, not acknowledged]`, and until it is delivered a sentence that says why.
+One peer, both directions, oldest first. Each thing has a label, the peer's name or `you`, with its time; what you sent is set in further than what the peer sent, so the two sides differ by place as well as by name. Every row of a text stands behind a `|` bar, so that it cannot look like a line of the program, and a long one wraps under its own bar. What you sent carries its state: `[waiting]`, `[held]`, `[delivered]`, `[expired]`, `[declined]`, `[withdrawn]`, `[in a file]` or `[sent, not acknowledged]`, and until it is delivered a sentence that says why. What is new from the peer has a `NEW` badge.
 
 ```
 Conversation with bob · ONLINE
-2026-12-22 10:47  you  [delivered]
-  - signing request
-2026-12-22 10:47  you  [delivered]
-  | please look at the request
-2026-12-22 10:49  bob
-  - signature: the signature is in place
-2026-12-22 10:49  you  [waiting]
-  | thanks, submitting it now
-    waiting: bob is online and it is sent next
+        you · 2026-12-22 10:47 [delivered]
+        - signing request
 
+        you · 2026-12-22 10:47 [delivered]
+        | please look at the request
+
+  bob · 2026-12-22 10:49
+  - signature: the signature is in place
+
+        you · 2026-12-22 10:49 [waiting]
+        | thanks, submitting it now
+          waiting: bob is online and it is sent next
+── write to bob · enter sends · esc keeps the line ──────────────
 > _
 ```
 
@@ -176,7 +208,7 @@ again.
 
 ## Prompts and secrets
 
-* A passphrase or confirmation the command asks for appears in a modal with the command's own text, for example `Passphrase: ` or `Sign and submit this transaction? [y/N] `. Typing is hidden for a secret. `enter` answers. A confirmation's default is the command's: an empty answer is its default (no).
+* A passphrase or confirmation the command asks for appears under the output, below a rule titled `Question from the command`, with the command's own text, for example `Passphrase: ` or `Sign and submit this transaction? [y/N] `, broken into as many rows as it needs and never cut. A question that signs or approves names the network on its rule: `MAINNET: real funds` on mainnet, the network's name on any other. For a secret the rule says `Secret · hidden: not shown, not even its length`, and what you type shows as the same six dots whatever its length (in a form's secret field too). `enter` answers. A confirmation's default is the command's: an empty answer is its default (no).
 * `esc` or `ctrl+c` at a prompt cancels the command, with the same effect as the CLI's cancel. While a command runs, they cancel it too; a second `ctrl+c` quits.
 * Options that name a file descriptor of a secret (`--password-fd`, `--mnemonic-in-fd`, `--token-fd`, `--message-passphrase-fd`, `--protection-key-fd`, `--new-passphrase-fd`, `--recovery-key-in-fd`) appear as masked fields. A value you type is sent to the command on a private pipe and wiped; leave it empty and the command asks itself. You never type a descriptor number.
 * Options that write a secret to a descriptor (`--recovery-key-fd`) are not offered. The command shows the secret once instead, and the output is cleared from the screen's memory when you leave it. The pane says so while it is shown.

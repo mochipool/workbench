@@ -49,6 +49,9 @@ type form struct {
 	fields []*field
 	cursor int // the field index; len(fields) is the Run row
 	groups []fieldGroup
+	// tried: a run was asked for and refused by problem, so the form says next
+	// to each required field that is still empty that it is.
+	tried bool
 }
 
 // fieldGroup is a set of flags the command declared to cobra as related
@@ -347,18 +350,54 @@ func (fm *form) sets(flag string) bool {
 // nothing. It only checks what the form itself requires; the command
 // validates the rest and its refusal is shown as it is.
 func (fm *form) problem() string {
+	p := fm.firstProblem()
+	if p != "" {
+		fm.tried = true
+	}
+	return p
+}
+
+func (fm *form) firstProblem() string {
 	if p := fm.groupProblem(); p != "" {
 		return p
 	}
 	for _, f := range fm.fields {
-		if f.kind == kindPositional && f.required && f.text.empty() {
-			return "<" + f.label + "> is required"
-		}
-		if f.kind == kindList && f.flag == "" && f.required && len(f.entries()) == 0 {
+		if fm.missing(f) {
 			return "<" + f.label + "> is required"
 		}
 	}
 	return ""
+}
+
+// missing reports that a field the form requires is empty: the one rule of
+// problem besides the command's declared groups.
+func (fm *form) missing(f *field) bool {
+	switch {
+	case f.kind == kindPositional && f.required && f.text.empty():
+		return true
+	case f.kind == kindList && f.flag == "" && f.required && len(f.entries()) == 0:
+		return true
+	}
+	return false
+}
+
+// runBlocked is why the Run button cannot run yet, in words, "" when it can:
+// what problem would refuse, counted for the required fields. It changes
+// nothing; problem is still what refuses.
+func (fm *form) runBlocked() string {
+	n := 0
+	for _, f := range fm.fields {
+		if fm.missing(f) {
+			n++
+		}
+	}
+	switch {
+	case n == 1:
+		return "1 required field is empty"
+	case n > 1:
+		return fmt.Sprintf("%d required fields are empty", n)
+	}
+	return fm.groupProblem()
 }
 
 // build produces the argument list the CLI would receive. Only what the

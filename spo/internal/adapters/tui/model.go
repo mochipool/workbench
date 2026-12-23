@@ -410,6 +410,7 @@ type entry struct {
 	run   bool          // run n itself (a command that also has subcommands)
 	act   func(*model)  // what an entry that is no command does (n is nil)
 	match *paletteMatch // how it matched the search (palette.go)
+	home  *attention    // a row of the home's block (home.go)
 }
 
 // entries are what the menu lists: the results of the search when one is typed,
@@ -426,7 +427,7 @@ func (m *model) menuEntries() []entry {
 	var out []entry
 	cur := m.current()
 	if len(m.group) == 0 {
-		out = append(append(out, m.welcome()...), m.places()...)
+		out = append(append(append(out, m.welcome()...), m.homeEntries()...), m.places()...)
 	}
 	if len(m.group) > 0 && cur.runnable() {
 		out = append(out, entry{label: "(run " + cur.pathString() + ")", short: cur.cmd.Short, n: cur, run: true})
@@ -968,14 +969,15 @@ func (t *guiTerminal) Size() (int, int, bool) {
 }
 
 // outputArea is the size a command's terminal reports (see guiTerminal.Size):
-// the content width, and the rows of the frame's body less the title of the run.
+// the width of the output (the content less its scroll bar, outputCols), and
+// the rows of the frame's body less the head of the run.
 func (m *model) outputArea() (int, int, bool) {
 	v := m.winSize.Load()
 	w, h := int(v>>32), int(uint32(v))
 	if w < 2 || h < 1 {
 		return 0, 0, false
 	}
-	return w - 1, ui.BodyRows(h) - 1, true
+	return outputCols(w), ui.BodyRows(h) - 1, true
 }
 
 func (t *guiTerminal) ask(ctx context.Context, prompt string, secretIn bool) (promptReply, error) {

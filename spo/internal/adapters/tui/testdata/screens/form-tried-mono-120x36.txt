@@ -1,0 +1,36 @@
+spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
+[1 Commands]  2 Inbox  3 Outbox  4 Peers  5 Activity
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+╭─ spo pool register ──────────────────────────────────────────────────────────────────────────────╮
+│ Register                                                                                         │
+│ ▲ <pool> is required                                                                             │
+│                                                                                                  │
+│   pool                                                                         * required: empty │
+│ > payer     apay_                                                                     * required │
+│                                                                                                  │
+│   [ Run ]  cannot run yet: 1 required field is empty                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+── Command ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+$ spo pool register -- apay
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[session off]
+tab/down next · up previous · space toggles · enter next or adds · ctrl+r run · esc back

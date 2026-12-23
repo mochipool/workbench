@@ -429,7 +429,7 @@ func init() {
 			item("", false, g.Lists).only(hasDesk),
 			item("", false, g.Lock).only(canLockNow),
 		}},
-		{ctx: ctxMenu, title: "Commands", note: "Entries with " + ">" + " are groups.", items: []helpItem{
+		{ctx: ctxMenu, title: "Commands", note: "Entries with " + ">" + " are groups. On a row under Needs attention, enter opens the form of the next step, filled in, and runs nothing but the overview (spo status).", items: []helpItem{
 			itemK("up/down", "move", true, mn.Up, mn.Down, mn.VimUp, mn.VimDown),
 			itemK("pgup/pgdn", "page", false, mn.PgUp, mn.PgDown),
 			itemK("home/end", "first, last", false, mn.Home, mn.End, mn.VimTop, mn.VimEnd),
@@ -496,7 +496,7 @@ func init() {
 			item("", true, km.Done.Help),
 			itemK("q", "quit", true, km.Done.Quit, km.Done.Interrupt),
 		}},
-		{ctx: ctxInbox, title: "Inbox", note: "! waits for your decision, * is unread. Enter on a request shows what would be signed.", items: listItems(
+		{ctx: ctxInbox, title: "Inbox", note: "! TO DECIDE waits for your decision, * UNREAD is new; the tab counts them with the same marks. Enter on a request shows what would be signed; from 100 columns the pane beside the list shows the line, and opens nothing.", items: listItems(
 			itemK("enter", "open", true, km.List.Open),
 			item("", true, km.List.Reply),
 			item("", true, km.List.Delete),
@@ -530,7 +530,7 @@ func init() {
 			item("", true, km.Activity.Later),
 			item("", true, km.Activity.Stop),
 		}},
-		{ctx: ctxThread, title: "Conversation", note: "Type, enter sends. What the peer wrote stands behind a | bar.", items: []helpItem{
+		{ctx: ctxThread, title: "Conversation", note: "Type, enter sends. What the peer wrote stands at the left under their name, what you sent is set in under \"you\"; every row of a text stands behind a | bar.", items: []helpItem{
 			item("", true, km.Thread.Send),
 			itemK("up/down", "read", true, km.Thread.Up, km.Thread.Down),
 			itemK("pgup/pgdn", "page", false, km.Thread.PgUp, km.Thread.PgDown),

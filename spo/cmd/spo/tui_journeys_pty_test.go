@@ -128,6 +128,67 @@ func TestPTYAskAndAnswerInTheTUI(t *testing.T) {
 	}
 }
 
+// From a form to a review that must be read: bob opens the form of party
+// approve, runs it, and on a terminal of 80 by 24 the run says how much of the
+// request he has seen; a yes is refused until he paged to its end, and the
+// banner then says it was all on the screen.
+//
+// spec: SPO-Xmail-SEC-015, SPO-Xmail-SEC-720, SPO-Xmail-IF-720, SPO-Xmail-IF-721, SPO-Xmail-IF-722
+func TestPTYFormToAReviewReadToTheEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: two processes on pseudo-terminals over a relay")
+	}
+	alice, bob, k := coSigners(t)
+	t.Setenv("SPO_PTY_CHAIN", k.funded)
+	ip := ownAddress(t)
+	t.Setenv("NO_PROXY", ip)
+	t.Setenv("no_proxy", ip)
+
+	a := startSpo(t, small, narrow, "-C", alice.dir)
+	a.session(alice.genesis)
+	b := startSpo(t, small, narrow, "-C", bob.dir)
+	b.session(bob.genesis)
+	b.wait("1 TO DECIDE")
+
+	b.send("1")
+	b.send("/")
+	b.typeText("party approve")
+	b.send(keyEnter)
+	b.wait("spo party approve")
+	b.wait("Optional (")
+	b.wait("$ spo party approve")
+	b.send(keyCtrlR)
+	b.wait("Read to the end before you can approve")
+	b.wait("rows seen")
+	b.wait("Question from the command")
+	b.wait("Sign this transact")
+	b.send("y")
+	b.send(keyEnter)
+	b.wait("Read it all first")
+	for range 20 {
+		b.send(keyPgDn)
+		time.Sleep(60 * time.Millisecond) // every page is drawn
+	}
+	b.wait("rows were on the screen")
+	b.send(keyEnter)
+	b.wait("Type the workspace passphrase again")
+	b.wait("not even its length")
+	b.typeText(testPass)
+	b.send(keyEnter)
+	b.wait("Signed. The response")
+	b.wait("e run again") // ended, and it came from a form
+
+	for _, p := range []*ptyTUI{a, b} {
+		p.send(keyEsc)
+		p.send("q")
+		p.wait("Quit? The session ends with it")
+		p.send("y")
+		p.exited()
+		p.checkRestored()
+		p.noSecretAnywhere(testPass)
+	}
+}
+
 var recoveryGroupRE = regexp.MustCompile(`(?m)^ {4}[A-Z0-9]{4}(?:-[A-Z0-9]{4})*-([A-Z0-9]{4})\s*$`)
 
 // Journeys 1 and 2 from an empty directory: the welcome asks what init needs, the
@@ -179,7 +240,9 @@ func TestPTYFirstRunInTheTUI(t *testing.T) {
 	p.send(keyCtrlR)
 	p.wait("<pool> is required")
 	p.send(keyEsc)
-	p.waitRow("Start the session")
+	// back on the home, whose first row says how to open the workspace
+	p.waitRow(" NOT OPEN ")
+	p.wait("Open the workspace: s starts the session")
 
 	// offline has no session: the whole refusal is read, and the passphrase typed
 	// for a question that never came goes nowhere

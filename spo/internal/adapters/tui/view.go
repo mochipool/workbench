@@ -1,13 +1,12 @@
 package tui
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/tui/theme"
@@ -364,11 +363,25 @@ func (m *model) menuRows(es []entry, cur, w int) (rows []string, at []int) {
 	t := m.th
 	width := 0
 	for _, e := range es {
-		width = max(width, ui.Width(CleanLine(e.label)))
+		if e.home == nil {
+			width = max(width, ui.Width(CleanLine(e.label)))
+		}
 	}
 	width = min(width, 34, max(w/2, 8))
 	welcome := len(m.group) == 0 && !m.filtering && m.status.Empty
+	badge := m.badgeWidth(es)
 	for i, e := range es {
+		if e.home != nil { // the block of the home (home.go): its heading, its rows, a gap
+			if i == 0 || es[i-1].home == nil {
+				rows = append(rows, t.Title.Render(m.homeHeading()))
+			}
+			at = append(at, len(rows))
+			rows = append(rows, m.row(m.homeRow(e.home, badge), i == cur, w))
+			if i == len(es)-1 || es[i+1].home == nil {
+				rows = append(rows, "")
+			}
+			continue
+		}
 		if welcome && i == 0 && e.n != nil && e.n.cmd.Annotations[uihint.Welcome] != "" {
 			rows = append(rows, t.Title.Render("Start here"))
 		}
@@ -487,6 +500,9 @@ func (m *model) detail(e entry, w int) (string, []string) {
 		}
 		return out
 	}
+	if e.home != nil {
+		return m.homeDetail(e.home, w)
+	}
 	if e.n == nil {
 		return CleanLine(e.label), para(e.short, t.Text.Render)
 	}
@@ -512,7 +528,8 @@ func (m *model) detail(e entry, w int) (string, []string) {
 		out = append(out, "")
 		out = append(out, para(c.Long, t.Muted.Render)...)
 	}
-	var flags []ui.KV
+	// the flags a run needs first, then the rest, in the order of the command
+	var need, rest []ui.KV
 	c.LocalFlags().VisitAll(func(f *pflag.Flag) {
 		if f.Hidden || f.Name == "help" || isGlobal(f) || secretKind(f) == uihint.SecretOut {
 			return
@@ -521,11 +538,24 @@ func (m *model) detail(e entry, w int) (string, []string) {
 		if tp := f.Value.Type(); tp != "bool" {
 			name += " " + tp
 		}
-		flags = append(flags, ui.KV{Key: CleanLine(name), Value: CleanLine(f.Usage)})
+		kv := ui.KV{Key: CleanLine(name), Value: CleanLine(f.Usage)}
+		if req := f.Annotations[cobra.BashCompOneRequiredFlag]; len(req) > 0 && req[0] == "true" {
+			need = append(need, kv)
+			return
+		}
+		rest = append(rest, kv)
 	})
-	if len(flags) > 0 {
-		out = append(out, "", t.Title.Render("Flags"))
-		out = append(out, ui.KeyValue(t, flags, w)...)
+	if len(need) > 0 {
+		out = append(out, "", t.Title.Render("Required flags"))
+		out = append(out, ui.KeyValue(t, need, w)...)
+	}
+	if len(rest) > 0 {
+		heading := "Flags"
+		if len(need) > 0 {
+			heading = "Other flags"
+		}
+		out = append(out, "", t.Title.Render(heading))
+		out = append(out, ui.KeyValue(t, rest, w)...)
 	}
 	return title, out
 }
@@ -584,287 +614,6 @@ func (m *model) helpBox(w, h int) []string {
 	foot := ui.Position(m.helpTop, len(shown), len(all)) + "  (up/down, pgup/pgdn; any other key goes back)"
 	body := append(append([]string(nil), shown...), t.Faint.Render(ui.Truncate(t, foot, inner)))
 	return ui.Panel(t, "Keys", body, w)
-}
-
-func (m *model) formView() ([]string, keys) {
-	t := m.th
-	fm := m.form
-	c := fm.node.cmd
-	// The head stays; the fields scroll so that the one with the cursor is seen.
-	head := []string{t.Title.Render(fit("spo "+CleanLine(fm.node.pathString()), m.w-1))}
-	if c.Short != "" {
-		head = append(head, fit(CleanLine(c.Short), m.w-1))
-	}
-	if m.notice != "" {
-		for _, l := range wrapWords(CleanLine(m.notice), m.w-1) {
-			head = append(head, t.Notice.Render(l))
-		}
-	}
-	head = append(head, "")
-	var lines []string
-	from, to := 0, 0 // the rows of the focused field
-	for i, f := range fm.fields {
-		focus := i == fm.cursor
-		mark := "  "
-		if focus {
-			mark = "> "
-		}
-		var val string
-		by := fm.blockedBy(f)
-		switch {
-		case by != "":
-			val = t.Faint.Render("(not with " + CleanLine(by) + ")")
-		case f.kind == kindBool:
-			val = "[ ]"
-			if f.on {
-				val = "[x]"
-			}
-		case f.kind == kindSecret:
-			val = f.secret.view()
-			if focus {
-				val += "_"
-			}
-			if val == "" {
-				val = t.Faint.Render("(empty: the command asks when it needs it)")
-			}
-		default:
-			val = f.text.view()
-			if focus {
-				val += "_"
-			}
-			if len(f.values) > 0 {
-				val = strings.Join(cleanAll(f.values), ", ") + "  +  " + val
-			}
-			if f.text.empty() && len(f.values) == 0 && !focus {
-				val = ""
-			}
-			if val == "" || val == "_" {
-				hint := f.usage
-				if f.def != "" {
-					hint = "default " + f.def
-				}
-				if f.kind == kindPositional && f.required {
-					hint = "required"
-				}
-				val += t.Faint.Render(CleanLine(hint))
-				if focus {
-					val = "_ " + t.Faint.Render(CleanLine(hint))
-				}
-			}
-		}
-		if need := fm.neededWith(f); need != "" && !focus {
-			val += " " + t.Faint.Render("(needed with "+CleanLine(need)+")")
-		}
-		line := mark + fmt.Sprintf("%-22s", fit(CleanLine(f.label), 22)) + " " + val
-		if focus {
-			line = t.Title.Render(line)
-			from = len(lines)
-		}
-		lines = append(lines, line)
-		if focus {
-			for _, g := range fm.groupsOf(f) {
-				lines = append(lines, "      "+t.Faint.Render(fit(CleanLine(g), m.w-8)))
-			}
-			if f.hint != nil && f.hint.Kind != uihint.KindName {
-				lines = append(lines, "      "+t.Faint.Render("ctrl+o picks a "+map[uihint.Kind]string{uihint.KindFile: "file", uihint.KindNewFile: "file", uihint.KindDir: "directory"}[f.hint.Kind]))
-			}
-			if nl := m.nameLine(f); nl != "" {
-				lines = append(lines, "      "+t.Faint.Render(fit(nl, m.w-8)))
-			}
-		}
-		if focus && f.usage != "" && f.kind != kindPositional {
-			for _, u := range wrap(CleanLine(f.usage), m.w-8) {
-				lines = append(lines, "      "+t.Faint.Render(u))
-			}
-		}
-		if focus {
-			to = len(lines)
-		}
-	}
-	run := "  [ Run ]"
-	if fm.cursor == len(fm.fields) {
-		run = t.Selected.Render("> [ Run ]")
-	}
-	lines = append(lines, "", run, "", t.Faint.Render(fit("$ "+fm.preview(), m.w-1)))
-	if fm.cursor == len(fm.fields) {
-		from, to = len(lines)-3, len(lines)
-	}
-	if p := fm.groupProblem(); p != "" && m.notice == "" {
-		lines = append(lines, t.Faint.Render(fit(CleanLine(p), m.w-1)))
-	}
-	if h := max(m.bodyHeight()-len(head), 3); len(lines) > h {
-		top := max(min(from-1, len(lines)-h), to-h, 0)
-		top = min(top, from)
-		view := append([]string(nil), lines[top:top+h]...)
-		if top > 0 {
-			view[0] = t.Faint.Render(fmt.Sprintf("  ... %d rows above (up)", top+1))
-		}
-		if rest := len(lines) - top - h; rest > 0 {
-			view[h-1] = t.Faint.Render(fmt.Sprintf("  ... %d rows below (down)", rest+1))
-		}
-		lines = view
-	}
-	return append(head, lines...), keys{}
-}
-
-// guidedForm reports that the form open is the one with a guided flow.
-func (m *model) guidedForm() bool {
-	return m.form != nil && m.form.node.cmd.Annotations[uihint.Guided] == uihint.GuidedImport
-}
-
-func cleanAll(in []string) []string {
-	out := make([]string, len(in))
-	for i, s := range in {
-		out[i] = CleanLine(s)
-	}
-	return out
-}
-
-func (m *model) runView() ([]string, keys) {
-	t := m.th
-	r := m.run
-	var text strings.Builder
-	for _, s := range r.segs {
-		text.Write(s.data)
-	}
-	all := outputRows(Clean(text.String()), m.w-1)
-	if r.quiet && !r.done {
-		all = []string{"working..."}
-	}
-	// the prompt, if any, is the last thing: shown apart from the transcript
-	var modal []string
-	if p := r.prompt; p != nil {
-		all = trimPrompt(all, p.text, m.w-1)
-		ans := ""
-		if p.secret {
-			ans = p.mask.view()
-		} else {
-			ans = p.line.view()
-		}
-		kind := "typed text"
-		if p.secret {
-			kind = "hidden: nothing you type is shown or kept"
-		}
-		// The question is wrapped, never clipped: a question that carries
-		// the net and the request is read whole.
-		for _, l := range wrap(CleanLine(p.text), m.w-1) {
-			modal = append(modal, t.Prompt.Render(l))
-		}
-		modal = append(modal, "> "+ans+"_", t.Faint.Render("("+kind+")"))
-		if m.notice != "" {
-			for _, l := range wrapWords(CleanLine(m.notice), m.w-1) {
-				modal = append(modal, t.Notice.Render(l))
-			}
-		}
-	}
-	var end []string // how it ended, whole
-	if r.done {
-		switch {
-		case r.err == nil:
-			end = append(end, t.OK.Render(t.Glyphs.OK+" done"))
-		default:
-			status := "spo: "
-			if errors.Is(r.err, context.Canceled) {
-				status = "cancelled: "
-			}
-			for _, l := range wrapError(status+r.err.Error(), m.w-1) {
-				end = append(end, t.Danger.Render(l))
-			}
-			end = end[:min(len(end), max(m.bodyHeight()-4, 1))]
-		}
-		if m.notice != "" {
-			end = append(end, t.Notice.Render(fit(CleanLine(m.notice), m.w-1)))
-		}
-	}
-	h := m.bodyHeight() - 1 - len(modal) - len(end)
-	if h < 1 {
-		h = 1
-	}
-	maxScroll := max(len(all)-h, 0)
-	if r.follow || r.scroll > maxScroll {
-		r.scroll = maxScroll
-	}
-	if r.scroll < 0 {
-		r.scroll = 0
-	}
-	shown := min(r.scroll+h, len(all))
-	r.page = h
-	r.saw(r.scroll, shown, len(all), m.w)
-	title := "$ " + r.cmdline
-	if len(all) > h {
-		where := fmt.Sprintf("[rows %d-%d of %d] ", r.scroll+1, shown, len(all))
-		title = where + title
-	}
-	if !r.done {
-		title = m.busyMark() + " " + title
-	}
-	lines := []string{t.Title.Render(fit(title, m.w-1))}
-	lines = append(lines, all[r.scroll:shown]...)
-	for len(lines) < h+1 {
-		lines = append(lines, "")
-	}
-	lines = append(lines, modal...)
-	var ks keys
-	switch {
-	case r.prompt != nil:
-	case !r.done && r.cancelling:
-		ks.note = "cancelling… ctrl+c again quits"
-		ks.hints = []ui.Hint{}
-	case !r.done:
-		ks.note = "running"
-	default:
-		lines = append(lines, end...)
-		if r.sensitive {
-			ks.note = "this output is cleared when you leave"
-		}
-	}
-	return lines, ks
-}
-
-// trimPrompt removes the pending prompt's own text from the end of the
-// transcript lines, so it is drawn once, in the modal.
-func trimPrompt(all []string, prompt string, w int) []string {
-	n := len(wrap(Clean(prompt), w))
-	if n > len(all) {
-		return all
-	}
-	return all[:len(all)-n]
-}
-
-// unlockView is the passphrase modal that lets the names be listed. It
-// replaces the form while it is open, so it is never cut off by a long form.
-func (m *model) unlockView() ([]string, keys) {
-	t := m.th
-	u := m.unlock
-	lines := []string{t.Title.Render(fit("spo "+CleanLine(m.form.node.pathString()), m.w-1)), ""}
-	for _, l := range wrap(CleanLine(u.text), m.w-1) {
-		lines = append(lines, t.Prompt.Render(l))
-	}
-	lines = append(lines, "> "+u.mask.view()+"_", t.Faint.Render("(hidden: nothing you type is shown or kept)"))
-	return lines, keys{}
-}
-
-// wrapError is wrapWords for an error of several lines: each keeps a row of its
-// own, and what continues an item of a list stands under it.
-//
-// spec: SPO-Xmail-OUT-890
-func wrapError(s string, w int) []string {
-	var out []string
-	for _, line := range strings.Split(s, "\n") {
-		text := CleanLine(line)
-		first, rest := "", ""
-		if t, ok := strings.CutPrefix(strings.TrimSpace(text), "- "); ok {
-			text, first, rest = t, "  - ", "    "
-		}
-		for i, l := range wrapWords(text, w-len(rest)) {
-			if i == 0 {
-				out = append(out, first+l)
-				continue
-			}
-			out = append(out, rest+l)
-		}
-	}
-	return out
 }
 
 // wrapWords breaks text at spaces into lines of at most w columns; a word

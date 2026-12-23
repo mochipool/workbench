@@ -1,0 +1,36 @@
+spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
+1 Commands  2 Inbox  3 Outbox  4 Peers  5 Activity  [6 Run …]
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+… [running] $ spo wait                                                                               [rows 13-41 of 41]
+checked block 13 of the epoch                                                                                         │
+checked block 14 of the epoch                                                                                         │
+checked block 15 of the epoch                                                                                         │
+checked block 16 of the epoch                                                                                         │
+checked block 17 of the epoch                                                                                         │
+checked block 18 of the epoch                                                                                         │
+checked block 19 of the epoch                                                                                         │
+checked block 20 of the epoch                                                                                         │
+checked block 21 of the epoch                                                                                         │
+checked block 22 of the epoch                                                                                         ┃
+checked block 23 of the epoch                                                                                         ┃
+checked block 24 of the epoch                                                                                         ┃
+checked block 25 of the epoch                                                                                         ┃
+checked block 26 of the epoch                                                                                         ┃
+checked block 27 of the epoch                                                                                         ┃
+checked block 28 of the epoch                                                                                         ┃
+checked block 29 of the epoch                                                                                         ┃
+checked block 30 of the epoch                                                                                         ┃
+checked block 31 of the epoch                                                                                         ┃
+checked block 32 of the epoch                                                                                         ┃
+checked block 33 of the epoch                                                                                         ┃
+checked block 34 of the epoch                                                                                         ┃
+checked block 35 of the epoch                                                                                         ┃
+checked block 36 of the epoch                                                                                         ┃
+checked block 37 of the epoch                                                                                         ┃
+checked block 38 of the epoch                                                                                         ┃
+checked block 39 of the epoch                                                                                         ┃
+checked block 40 of the epoch                                                                                         ┃
+                                                                                                                      ┃
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[session off]
+running · esc cancel the command (twice: quit) · up/down scroll · 2-5 lists, 6 back
