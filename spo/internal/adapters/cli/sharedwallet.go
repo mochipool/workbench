@@ -288,8 +288,12 @@ func (a *app) printDelivered(res txflow.Result, env *Env, wo WireOptions) {
 const sharedStakeSigners = `
 
 --signer names the members who sign, as in spo wallet shared send, and --collect
-NAME keeps the transaction under NAME until they have signed their witness files.
-The shared wallet pays the fee, and the change returns to it.`
+NAME keeps the transaction under NAME until they have signed: by witness file, or
+over a session (spo tx witness assign NAME MEMBER PARTY, then spo party request
+queue NAME), when the member's device holds the wallet and its holder granted it
+to you (--shared-wallet). With --collect more members than must sign can be
+asked, and the first of them to sign are enough. The shared wallet pays the fee,
+and the change returns to it.`
 
 func (a *app) sharedStakeCommand(action stake.SharedStakeAction) *cobra.Command {
 	var f stakeFlags
@@ -350,7 +354,7 @@ The deposit is a read where a false answer is costly, so it needs a second sourc
 		cmd.Flags().StringVar(&req.Pool, "pool", "", "the pool: an id or the name of a stored pool")
 		cmd.Flags().StringVar(&req.DRep, "drep", "", "who votes: a DRep id, a stored DRep, always-abstain or always-no-confidence")
 	}
-	cmd.Flags().StringArrayVar(&req.Signers, "signer", nil, "a member who signs (repeatable)")
+	cmd.Flags().StringArrayVar(&req.Signers, "signer", nil, "a member who signs, or with --collect is asked to (repeatable)")
 	cmd.Flags().StringVar(&f.collect, "collect", "", collectHelp)
 	cmd.Flags().StringArrayVar(&f.messages, "message", nil, "CIP-20 message line, at most 64 bytes (repeatable)")
 	if action != stake.SharedClaim {

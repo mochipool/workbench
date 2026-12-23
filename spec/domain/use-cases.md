@@ -26,17 +26,17 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | `ConvertKeptKey` | [`Xcustody`](../extensions/Xcustody.md) | 122 |
 | `DiscoverSources` | [`Xmulti`](../extensions/Xmulti.md) | 56 |
 | `EnrolFactor` | [`Xunlock`](../extensions/Xunlock.md) | 127 |
-| `EnrollParty` | [`Xparty`](../extensions/Xparty.md) | 155 |
+| `EnrollParty` | [`Xparty`](../extensions/Xparty.md) | 159 |
 | `ExportNodeKeys` | [`Xcustody`](../extensions/Xcustody.md) | 122 |
 | `ExportWorkspace` | [`Xcustody`](../extensions/Xcustody.md) | 122 |
-| `ImportSigningResponse` | [`Xparty`](../extensions/Xparty.md) | 155 |
+| `ImportSigningResponse` | [`Xparty`](../extensions/Xparty.md) | 159 |
 | `ImportWorkspace` | [`Pfiles`](../upstream/patterns/Pfiles.md), [`Xmulti`](../extensions/Xmulti.md) | 107 |
 | `ProtectSigningKey` | [`01protectKey`](../upstream/scripts/01_protectKey.md) | 29 |
-| `RequestSignatures` | [`Xparty`](../extensions/Xparty.md) | 155 |
+| `RequestSignatures` | [`Xparty`](../extensions/Xparty.md) | 159 |
 | `RestoreFromSink` | [`Xbackup`](../extensions/Xbackup.md) | 69 |
-| `ReviewSigningRequest` | [`Xparty`](../extensions/Xparty.md) | 155 |
-| `RevokeParty` | [`Xparty`](../extensions/Xparty.md) | 155 |
-| `RotateParty` | [`Xparty`](../extensions/Xparty.md) | 155 |
+| `ReviewSigningRequest` | [`Xparty`](../extensions/Xparty.md) | 159 |
+| `RevokeParty` | [`Xparty`](../extensions/Xparty.md) | 159 |
+| `RotateParty` | [`Xparty`](../extensions/Xparty.md) | 159 |
 | `SealKey` | [`Pfiles`](../upstream/patterns/Pfiles.md) | 51 |
 | `SnapshotWorkspace` | [`Xsnapshot`](../extensions/Xsnapshot.md) | 18 |
 | `StoreArtefact` | [`Pfiles`](../upstream/patterns/Pfiles.md) | 51 |
@@ -247,4 +247,4 @@ Every use case the corpus names, grouped by the bounded context of the spec that
 | [`25a_genAction`](../upstream/scripts/25a_genAction.md) | Generate a governance action file | governance | 75 | draft |
 | [`25b_regAction`](../upstream/scripts/25b_regAction.md) | Submit governance actions | governance, transaction-construction | 71 | draft |
 
-Totals: 90 specs, 3515 requirements, 106 use cases.
+Totals: 90 specs, 3519 requirements, 106 use cases.

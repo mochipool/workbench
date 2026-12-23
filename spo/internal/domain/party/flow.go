@@ -437,8 +437,22 @@ func BuildFlow(v txview.TxView, f FlowFacts) (Flow, error) {
 		}
 		fl.PaymentWitnessElsewhere = f.Role != custody.RolePayment && len(fl.OwnInputs) > 0
 		if fl.Shared != nil {
-			fl.ScriptParts = append(fl.ScriptParts, onlyAPayment(v, fl.ForeignInputs, len(fl.OwnInputs))...)
+			w := f.wallet(fl.Shared.Address)
+			does, why := SharedBodyOf(v, w)
+			fl.Shared.Does = does
+			fl.ScriptParts = append(fl.ScriptParts, sharedInputs(fl.ForeignInputs, len(fl.OwnInputs))...)
+			fl.ScriptParts = append(fl.ScriptParts, why...)
 		}
+	}
+	// A part on the stake credential of the shared wallet that is spent was judged by
+	// SharedBodyOf above, which refuses every one that is not in its table; while the
+	// inputs are not resolved, one of a wallet the key is a member of waits for them.
+	judged := func(cred, account string) bool {
+		if fl.Shared != nil {
+			w := f.wallet(fl.Shared.Address)
+			return w.HasOwnStakePart() && (cred != "" && cred == w.StakeCredential() || account != "" && w.IsRewardAccount(account))
+		}
+		return !f.Checked && f.memberStake(cred, account)
 	}
 	for _, o := range v.Outputs {
 		fo := FlowOutput{Address: o.Address, Lovelace: o.Lovelace, Assets: o.Assets}
@@ -500,7 +514,7 @@ func BuildFlow(v txview.TxView, f FlowFacts) (Flow, error) {
 		} else if fl.WithdrawalsOther, err = addU(fl.WithdrawalsOther, w.Lovelace); err != nil {
 			return Flow{}, err
 		}
-		if RewardAccountIsScript(w.Account) || (f.IsScriptReward != nil && f.IsScriptReward(w.Account)) {
+		if (RewardAccountIsScript(w.Account) || (f.IsScriptReward != nil && f.IsScriptReward(w.Account))) && !judged("", w.Account) {
 			fl.ScriptParts = append(fl.ScriptParts, "a withdrawal from the script reward account "+w.Account)
 		}
 	}
@@ -510,7 +524,7 @@ func BuildFlow(v txview.TxView, f FlowFacts) (Flow, error) {
 		}
 	}
 	for _, c := range v.Certificates {
-		if CredentialIsScript(c.Credential) {
+		if CredentialIsScript(c.Credential) && !judged(c.Credential, "") {
 			fl.ScriptParts = append(fl.ScriptParts, "a "+c.Kind+" certificate on the script or unknown credential "+c.Credential)
 		}
 		if CredentialIsScript(c.HotCredential) {

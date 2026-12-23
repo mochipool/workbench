@@ -90,7 +90,14 @@ func (uc SharedStake) Run(ctx context.Context, req SharedStakeRequest) (Result, 
 	if err != nil {
 		return Result{}, err
 	}
-	signers, err := w.Signers(req.Signers)
+	// As a payment out of it: with collected signatures more members can be asked than
+	// must sign, and the first M of them are enough (SPO-Xparty-INV-605). Its members
+	// are asked over a session too (SPO-Xparty-SEC-606).
+	pick := w.Signers
+	if uc.Pipeline.Collect != nil {
+		pick = w.Asked
+	}
+	signers, err := pick(req.Signers)
 	if err != nil {
 		return Result{}, err
 	}
@@ -205,8 +212,8 @@ func (uc SharedStake) Run(ctx context.Context, req SharedStakeRequest) (Result, 
 	if out.Refund, err = draft.Refunds(); err != nil {
 		return Result{}, err
 	}
-	n := uint(len(slots))
-	prep, err := uc.Pipeline.PrepareWith(draft, slots, n, txflow.PrepareOptions{})
+	n := uint(w.Required)
+	prep, err := uc.Pipeline.PrepareWith(draft, slots, n, txflow.PrepareOptions{Needed: n})
 	if err != nil {
 		return Result{}, err
 	}

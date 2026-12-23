@@ -171,9 +171,10 @@ func TestJourneySharedWalletSendsTokens(t *testing.T) {
 }
 
 // A shared wallet with a stake part registers and delegates in one transaction that
-// two of three members sign. Its slots cannot be given to a party.
+// two of three members sign, here by file. A member's slot can be given to a party
+// and back to a file, as for a payment.
 //
-// spec: SPO-Xparty-PRE-603, SPO-Xparty-OUT-602, SPO-Xparty-SEC-600
+// spec: SPO-Xparty-PRE-603, SPO-Xparty-OUT-602, SPO-Xparty-SEC-600, SPO-Xparty-INV-609
 func TestJourneySharedStakeDelegation(t *testing.T) {
 	k := standInsMore(t)
 	alice, bob := newPeers(t, privateDERP(t), "alice")[0], newOperator(t, "bob", "offline")
@@ -184,7 +185,8 @@ func TestJourneySharedStakeDelegation(t *testing.T) {
 	del := alice.g("wallet", "shared", "delegate", "coop", "--drep", "always-abstain", "--signer", "amember", "--signer", "bob")
 	mustHave(t, alice.answer([]string{"y"}, append(del, "--collect", "stk")...), "1 of 2 signed")
 	knows(alice, bob)
-	alice.refused("This one signs by file", alice.g("tx", "witness", "assign", "stk", "bob", "bob")...)
+	alice.do(alice.g("tx", "witness", "assign", "stk", "bob", "bob")...)
+	alice.do(alice.g("tx", "witness", "assign", "stk", "bob", "external")...)
 	shown := signByFile(t, alice, bob, "stk", "bob", "bmember")
 	shows(t, shown, "SHARED WALLET ours", "pays a deposit of 2.000000 ADA", "(your shared wallet ours)", "always-abstain", "goes to your shared wallet ours")
 	mustHave(t, alice.answer([]string{"y"}, alice.g("tx", "witness", "send", "stk")...), "Submitted transaction ")

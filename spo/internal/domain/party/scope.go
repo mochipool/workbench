@@ -207,10 +207,13 @@ func CheckScope(s Scope, role custody.Role, v txview.TxView) error {
 
 // CheckRequest is CheckScope for a request whose flow this signer worked out. A
 // payment key asked for the money of a shared wallet needs that wallet in s.Wallets,
-// and nothing else replaces it. Over a network a payment key signs for nothing but a
-// shared wallet: what is none is left to Flow.Refusal, which refuses it and says why.
-// While the inputs are not resolved nobody knows which wallet it is; then a sender with
-// none at all is refused, and the rest is checked when they are.
+// and nothing else replaces it; the grant covers the stake actions of that wallet too
+// (SPO-Xparty-SEC-606), whose certificates and withdrawal need neither a pool of the
+// scope nor Unscoped: what they may be is the closed table of SharedBodyOf. Over a
+// network a payment key signs for nothing but a shared wallet: what is none is left to
+// Flow.Refusal, which refuses it and says why. While the inputs are not resolved nobody
+// knows which wallet it is; then a sender with none at all is refused, and the rest is
+// checked when they are.
 //
 // spec: SPO-Xparty-INV-010, SPO-Xparty-SEC-866
 func (s Scope) CheckRequest(role custody.Role, v txview.TxView, fl Flow, overNetwork bool) error {
@@ -221,7 +224,7 @@ func (s Scope) CheckRequest(role custody.Role, v txview.TxView, fl Flow, overNet
 	case !slices.Contains(s.KeyRoles, role):
 		return fmt.Errorf("%w: key role %s", ErrOutOfScope, role)
 	case fl.Shared != nil && !slices.Contains(s.Wallets, fl.Shared.Script):
-		return fmt.Errorf("%w: a payment out of the shared wallet %s", ErrOutOfScope, fl.Shared.Name)
+		return fmt.Errorf("%w: a %s of the shared wallet %s", ErrOutOfScope, fl.Shared.Does.Action, fl.Shared.Name)
 	case !fl.Checked && len(s.Wallets) == 0:
 		return fmt.Errorf("%w: no shared wallet", ErrOutOfScope)
 	}

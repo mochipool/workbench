@@ -6,8 +6,8 @@ Every task of the upstream scripts, from the [specification](../../spec/README.m
 
 "Together" means that the signatures come from keys on different computers. *By link* is a request to an enrolled peer over a session, *by file* a witness file. Two rules hold everywhere:
 
-* **The peer link carries requests for stake keys, and for the payment keys of the members of a shared wallet that pays** (SPO-Xparty-SEC-604).
-* **Every other key signs by file only:** a payment key for its holder's own money, pool cold, DRep, committee cold and hot, policy. Nothing for them is queued (SPO-Xparty-SEC-600 has the reasons).
+* **The peer link carries requests for stake keys, and for the payment keys of the members of a shared wallet that pays, delegates, withdraws its rewards into itself or deregisters** (SPO-Xparty-SEC-604, SEC-606).
+* **Every other key signs by file only:** a payment key for its holder's own money, pool cold, DRep, committee cold and hot, policy. Nothing for them is queued (SPO-Xparty-SEC-600 has the reasons). So does a member for any other body of a shared wallet.
 
 The shared machinery is `spo pool witness` for a registration and `spo tx witness` for everything built with `--collect NAME` ([reference](../reference/spo-cli.md)).
 
@@ -21,7 +21,7 @@ The shared machinery is `spo pool witness` for a registration and `spo tx witnes
 | `03a` | Wallet with payment and stake keys, phrase or hardware | `wallet new NAME --stake`, `--mnemonic`, `--hardware [--hybrid]` | done | The gpg `enc` form is replaced by the sealed store | - | `TestWalletNewThroughCommands` |
 | `01_protectKey` | Encrypt or decrypt a key file in place | `key convert`, `workspace export` | out of scope | Signing keys are never plain files; the store seals them. Encrypted upstream files are read | - | `TestEncryptedKeysThroughGPG` |
 | `01_queryAddress` | UTxOs or stake status of an address | `address` | done | Ticker and decimals of tokens are the registry's claim, marked so | - | `TestOnlineAddressQueryReadsTheNode`<br>`TestAddressShowsWhatTheRegistrySaysOfAToken` |
-| (beyond upstream) | Shared wallet: M of N members pay together | `wallet export-key`, `wallet shared new [--stake]`, `show`, `send [--asset]`, `delegate`, `claim-rewards`, `deregister` | done | Payment and stake part are one script, not the two of CIP-1854 | payments by link or file, stake actions by file | `TestJourneySharedWalletOverASession`<br>`TestJourneySharedWalletPayment`<br>`TestJourneySharedWalletSendsTokens`<br>`TestJourneySharedStakeDelegation` |
+| (beyond upstream) | Shared wallet: M of N members pay together | `wallet export-key`, `wallet shared new [--stake]`, `show`, `send [--asset]`, `delegate`, `claim-rewards`, `deregister` | done | Payment and stake part are one script, not the two of CIP-1854 | payments and stake actions by link or file | `TestJourneySharedWalletOverASession`<br>`TestJourneySharedStakeDelegationOverASession`<br>`TestJourneySharedClaimRewardsOverASession`<br>`TestJourneySharedDeregistrationOverASession`<br>`TestJourneySharedWalletPayment`<br>`TestJourneySharedWalletSendsTokens`<br>`TestJourneySharedStakeDelegation` |
 
 ### Payments
 
@@ -118,7 +118,7 @@ The shared machinery is `spo pool witness` for a registration and `spo tx witnes
 
 ## What is left, most valuable first
 
-1. **Stake actions of a shared wallet over the link.** Members sign `delegate`, `claim-rewards` and `deregister` by file; payments go over the link. COL-4 in the [register](./go-reference-implementation-concerns.md) says what is missing.
+Nothing that an upstream task needs is missing. What stays by file, and why, is in COL-4 of the [register](./go-reference-implementation-concerns.md): the combined certificates, a script's own stake key slot, and every body of a shared wallet beyond the four shapes of SPO-Xparty-SEC-606.
 
 ## What a real device must still confirm
 
