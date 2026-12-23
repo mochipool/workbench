@@ -231,6 +231,13 @@ func TestJourneyPool(t *testing.T) {
 	if p, _ := state().Pledge.Get(); p != 100_000_000 {
 		t.Errorf("pledge %d", p)
 	}
+	// The IPv4 relay as the node's ledger holds it, read by cardano-cli: the
+	// address the operator named, not its bytes reversed (register BLK1).
+	onChain := script(t, "cli", "conway", "query", "pool-state", "--stake-pool-id", id)
+	if !strings.Contains(onChain, "192.0.2.7") || strings.Contains(onChain, "7.2.0.192") {
+		t.Errorf("the pool's relay on chain is not 192.0.2.7:\n%s", onChain)
+	}
+	t.Logf("the pool on chain, by cardano-cli:\n%s", onChain)
 	for who, s := range map[string]string{"alice": astake, "bob": bstake} {
 		a, ok := rewards(t, s)
 		if d, _ := a.DelegatedPool.Get(); !ok || d != pid {

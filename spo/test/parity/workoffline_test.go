@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -367,6 +368,13 @@ func TestWorkOfflineRefusesChainActionsOffline(t *testing.T) {
 
 // lightWorkspace is a light-role workspace whose koiosAPI and
 // lightModeParametersURL point at the stand-in server, with the two addresses.
+//
+// Its token registry is a port of this computer where nothing listens. The
+// preset of preview names a host that no longer resolves
+// (metadata.cardano-testnet.iohkdev.io), so upstream's `add` of an address
+// that holds a token gets no answer there either (SPO-01workOffline-EXT-004);
+// left at the preset, the lookup is an attempt to leave this computer, which
+// the network guard of this package refuses.
 func (e env) lightWorkspace(t *testing.T, k *koiosServer) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -377,7 +385,7 @@ func (e env) lightWorkspace(t *testing.T, k *koiosServer) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = f.WriteString("\n[scripts]\nkoiosAPI = \"" + k.KoiosAPI() + "\"\nlightModeParametersURL = \"" + k.ParamsURL() + "\"\n")
+	_, err = f.WriteString("\n[scripts]\nkoiosAPI = \"" + k.KoiosAPI() + "\"\nlightModeParametersURL = \"" + k.ParamsURL() + "\"\ntokenMetaServer = \"" + closedLoopback(t) + "/metadata\"\n")
 	if err == nil {
 		err = f.Close()
 	}
@@ -386,6 +394,21 @@ func (e env) lightWorkspace(t *testing.T, k *koiosServer) string {
 	}
 	writeAddrFiles(t, dir)
 	return dir
+}
+
+// closedLoopback is the address of a port of this computer that was open a
+// moment ago and is closed now: a request to it is refused at once.
+func closedLoopback(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return "http://" + addr
 }
 
 func writeAddrFiles(t *testing.T, dir string) {

@@ -140,14 +140,23 @@ func genesisPools(t *testing.T) (pools []chain.PoolID, stake map[chain.StakeAddr
 	if err != nil {
 		t.Fatal(err)
 	}
+	// cardano-cli up to 11.2 writes them under "staking"; from 11.7 (the ledger
+	// of cardano-node 11.2) that is empty and they are under "extraConfig".
 	var g struct {
 		Staking struct {
 			Pools map[string]json.RawMessage
 			Stake map[string]string
 		}
+		ExtraConfig struct {
+			StakePools       struct{ Data map[string]json.RawMessage }
+			StakeCredentials struct{ Data map[string]string }
+		}
 	}
 	if err := json.Unmarshal(b, &g); err != nil {
 		t.Fatal(err)
+	}
+	if len(g.Staking.Pools) == 0 {
+		g.Staking.Pools, g.Staking.Stake = g.ExtraConfig.StakePools.Data, g.ExtraConfig.StakeCredentials.Data
 	}
 	hash := func(s string) (h [28]byte) {
 		b, err := hex.DecodeString(s)

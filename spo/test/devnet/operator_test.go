@@ -20,10 +20,12 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/test/loopbackbin"
 )
 
 // The real binary on a pseudo-terminal, as an operator runs it: SPO_TEST_BINARY, or
-// one built here once.
+// one built here once. With SPO_TEST_BINARY the journey of a pool stops where the
+// program reads the pool's metadata, which this machine serves.
 
 const (
 	passphrase     = "nine pale otters walk by the river"
@@ -46,7 +48,16 @@ func spoBinary(t *testing.T) string {
 			return
 		}
 		binary = filepath.Join(builtDir, "spo")
-		if out, err := osexec.Command("go", "build", "-o", binary, "../../cmd/spo").CombinedOutput(); err != nil {
+		// The pool's metadata is served from this machine, which the program
+		// as released does not read (spo/test/loopbackbin).
+		args, in, err := loopbackbin.GoBuild("../../cmd/spo", builtDir, binary)
+		if err != nil {
+			buildErr = err
+			return
+		}
+		build := osexec.Command("go", args...)
+		build.Dir = in
+		if out, err := build.CombinedOutput(); err != nil {
 			buildErr = fmt.Errorf("%w\n%s", err, out)
 		}
 	})

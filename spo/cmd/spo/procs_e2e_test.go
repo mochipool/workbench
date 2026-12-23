@@ -30,6 +30,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
+	"github.com/mochipool/workbench/spo/test/loopbackbin"
 )
 
 // The journeys between peers with every operator in a process of its own: the real
@@ -46,6 +47,11 @@ import (
 //
 // Koios is still a stand-in, everything is on the loopback of one machine, and no
 // router is between the peers.
+//
+// The binary built here differs from the program in one variable: its fetcher of
+// pool metadata is the one of the operator's own host (spo/test/loopbackbin says
+// why and how). A binary named by SPO_PROCS_BIN is run as it is: the journeys
+// that publish pool metadata are skipped for it.
 
 var (
 	procsOnce sync.Once
@@ -73,7 +79,14 @@ func builtBinary(t *testing.T) string {
 			return
 		}
 		procsBin = filepath.Join(dir, "spo")
-		if out, err := osexec.Command("go", "build", "-o", procsBin, ".").CombinedOutput(); err != nil {
+		args, in, err := loopbackbin.GoBuild(".", dir, procsBin)
+		if err != nil {
+			procsErr = err
+			return
+		}
+		build := osexec.Command("go", args...)
+		build.Dir = in
+		if out, err := build.CombinedOutput(); err != nil {
 			procsErr = fmt.Errorf("%w\n%s", err, out)
 		}
 	})
@@ -181,7 +194,17 @@ func (w *procWorld) standInForUptimeLive(t *testing.T) {
 	w.lab.serve(t, proxy.Config, proxy.Listener.Addr())
 }
 
-func (w *procWorld) publish(doc string) { w.mu.Lock(); defer w.mu.Unlock(); w.doc = doc }
+// publish puts the pool metadata on the web host of the test. A binary that was
+// not built here cannot read it there, so its journey ends here.
+func (w *procWorld) publish(t *testing.T, doc string) {
+	t.Helper()
+	if w.bin != "" && w.bin == os.Getenv("SPO_PROCS_BIN") {
+		t.Skip("a binary from elsewhere reads pool metadata over https from a public address only (SPO-Xhosts-SEC-994, SPO-Xhosts-SEC-996); this journey publishes on the loopback and needs the binary built here")
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.doc = doc
+}
 
 func (w *procWorld) serveWeb(rw http.ResponseWriter, req *http.Request) {
 	if req.URL.Path == "/p.json" {

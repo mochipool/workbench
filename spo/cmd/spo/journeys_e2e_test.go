@@ -1001,7 +1001,7 @@ func (o *operator) publish() {
 	out := o.do("pool", "metadata", "show", "quartz")
 	doc := out[strings.Index(out, "{"):]
 	if o.procs != nil {
-		o.procs.publish(doc)
+		o.procs.publish(o.t, doc)
 		return
 	}
 	old := metadataFetcher
