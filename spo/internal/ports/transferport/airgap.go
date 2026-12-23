@@ -48,10 +48,12 @@ type FileSink interface {
 // submitted. The descriptive fields are the file writer's claim and are not
 // compared with the transaction (SPO-01workOffline-SEC-002); TxID is computed
 // from the signed transaction when the composition can, and is empty
-// otherwise.
+// otherwise. Fee is read from the signed transaction, and nil when it could
+// not be (Unchecked then says why; SPO-Xchain-PRE-982).
 type ExecuteSummary struct {
 	Entry    transfer.QueuedEntry
 	TxID     string
+	Fee      *chain.Lovelace
 	Source   chain.Source
 	Warnings []string
 	// Checked lists the live checks that passed.

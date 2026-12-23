@@ -11,9 +11,11 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
+	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/internal/ports/poolport"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 	"github.com/mochipool/workbench/spo/internal/ports/transferport"
 	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
@@ -43,6 +45,9 @@ var (
 	// record it. The error carries the transaction id; the entry is still in
 	// the queue and must be cleared by hand, not submitted again.
 	ErrRecordFailed = errors.New("the transaction was submitted but the transfer file could not be updated")
+	// ErrFeeNotRead: nobody is asked to confirm the transaction and its fee
+	// could not be read from it (SPO-Xchain-PRE-982).
+	ErrFeeNotRead = errors.New("the fee of the queued transaction could not be read, and nobody is asked to confirm it")
 )
 
 // UnknownTypeError names the type of an entry that cannot be executed.
@@ -84,6 +89,10 @@ type ExecuteTx struct {
 	OnlineCLI string
 	// TxIDs computes the id shown in the confirmation; optional.
 	TxIDs txport.TxIDCalculator
+	// Viewer decodes the signed transaction, whose fee the summary shows and
+	// the approval policy checks (SPO-Xchain-PRE-982). Without it the fee is
+	// not read, and a run that asks nobody is refused.
+	Viewer reviewport.TxViewer
 	// Pool registrations: the published metadata is downloaded and hashed
 	// (SPO-01workOffline-EXT-010) and the ticker is checked
 	// (SPO-01workOffline-EXT-009). The registration protection key is never
@@ -98,8 +107,11 @@ type ExecuteTx struct {
 type ExecuteResult struct {
 	// Empty is true when the queue was empty: nothing to do, not an error
 	// (SPO-01workOffline-PRE-009).
-	Empty     bool
-	Entry     transfer.QueuedEntry
+	Empty bool
+	Entry transfer.QueuedEntry
+	// Fee is the fee read from the signed transaction, nil when it was not
+	// read (Unchecked then says why).
+	Fee       *chain.Lovelace
 	TxID      chain.TxID
 	Submitted bool
 	// Remaining is the number of entries left in the queue.
@@ -128,7 +140,8 @@ type ExecuteResult struct {
 // spec: SPO-01workOffline-EXT-009, SPO-01workOffline-EXT-010, SPO-01workOffline-EXT-011, SPO-01workOffline-PR-001,
 // spec: SPO-01workOffline-SEC-002, SPO-01workOffline-SEC-003, SPO-01workOffline-MODE-003, SPO-Ptransfer-IF-002,
 // spec: SPO-Ptransfer-PRE-002, SPO-Ptransfer-PRE-003, SPO-Ptransfer-PRE-004, SPO-Ptransfer-PRE-005, SPO-Ptransfer-PRE-006,
-// spec: SPO-Ptransfer-PR-001, SPO-Ptransfer-EXT-001, SPO-Ptransfer-OUT-014, SPO-Ptransfer-INV-001
+// spec: SPO-Ptransfer-PR-001, SPO-Ptransfer-EXT-001, SPO-Ptransfer-OUT-014, SPO-Ptransfer-INV-001,
+// spec: SPO-Xchain-PRE-982, SPO-Xledger-INV-981
 func (uc ExecuteTx) Run(ctx context.Context, position int) (ExecuteResult, error) {
 	if uc.Bundle == nil {
 		return ExecuteResult{}, fmt.Errorf("%w: a bundle is needed", ErrMisconfigured)
@@ -190,6 +203,9 @@ func (uc ExecuteTx) Run(ctx context.Context, position int) (ExecuteResult, error
 		return res, err
 	}
 	res.Checked = append(res.Checked, "the UTxOs of "+entry.FromName+" are as in the snapshot ("+string(uc.Utxos.Source())+")")
+	if refs := transfer.UnstatedReferenceScripts(stored, live); len(refs) > 0 {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%s hold(s) a reference script on the chain, and the snapshot does not say so (written by the upstream scripts or an older spo), so the transaction may spend it: the script would go with it, or the ledger refuses the transaction for too small a fee", strings.Join(refs, ", ")))
+	}
 
 	if entry.Type == transfer.TypeWithdrawal {
 		if uc.Rewards == nil {
@@ -218,9 +234,33 @@ func (uc ExecuteTx) Run(ctx context.Context, position int) (ExecuteResult, error
 		}
 	}
 
+	// The fee is read from the signed transaction itself, which upstream's
+	// scripts may have built: it is said when high, and not paid unasked
+	// (SPO-Xchain-PRE-982).
+	if fee, why := uc.feeOf(txBytes); why != "" {
+		res.Unchecked = append(res.Unchecked, "the fee was not read: "+why)
+	} else {
+		res.Fee = &fee
+		if w := txbuild.HighFeeWarning(fee, false); w != "" {
+			res.Warnings = append(res.Warnings, w)
+		}
+	}
+	approval := uc.Approval
+	if res.acknowledge {
+		approval = ApprovalAsk
+	}
+	if approval == ApprovalSkip {
+		if res.Fee == nil {
+			return res, fmt.Errorf("%w: nothing was submitted. Run the command without --yes to see the summary and decide", ErrFeeNotRead)
+		}
+		if err := txbuild.CheckUnconfirmedFee(*res.Fee); err != nil {
+			return res, err
+		}
+	}
+
 	// The confirmation (SPO-01workOffline-PR-001). The summary shows the
 	// entry's claims and says they are claims.
-	summary := transferport.ExecuteSummary{Entry: entry, Warnings: res.Warnings, Checked: res.Checked,
+	summary := transferport.ExecuteSummary{Entry: entry, Fee: res.Fee, Warnings: res.Warnings, Checked: res.Checked,
 		Unchecked: append(append([]string(nil), res.Unchecked...), "the descriptive fields are the file writer's claim and are not compared with the signed transaction")}
 	if uc.Submitter != nil {
 		summary.Source = uc.Submitter.Source()
@@ -229,10 +269,6 @@ func (uc ExecuteTx) Run(ctx context.Context, position int) (ExecuteResult, error
 		if id, err := uc.TxIDs.TransactionID(txBytes); err == nil {
 			summary.TxID = id.String()
 		}
-	}
-	approval := uc.Approval
-	if res.acknowledge {
-		approval = ApprovalAsk
 	}
 	switch approval {
 	case ApprovalSkip:
@@ -286,6 +322,24 @@ func (uc ExecuteTx) Run(ctx context.Context, position int) (ExecuteResult, error
 		res.Notices = append(res.Notices, "do not de-register the pool's reward address yet: the pool deposit is refunded to it")
 	}
 	return res, nil
+}
+
+// feeOf reads the fee of a signed transaction, or says why it could not.
+//
+// spec: SPO-Xchain-PRE-982
+func (uc ExecuteTx) feeOf(tx []byte) (chain.Lovelace, string) {
+	if uc.Viewer == nil {
+		return 0, "no transaction viewer is wired"
+	}
+	body, err := uc.Viewer.BodyOf(tx)
+	if err != nil {
+		return 0, "the signed transaction could not be decoded (" + err.Error() + ")"
+	}
+	view, err := uc.Viewer.View(body)
+	if err != nil {
+		return 0, "the signed transaction could not be decoded (" + err.Error() + ")"
+	}
+	return chain.Lovelace(view.Fee), ""
 }
 
 // checkTicker asks the ticker list the operator chose. A reservation is a

@@ -312,9 +312,12 @@ func (f *File) ProtocolParameters(context.Context) (chain.ProtocolParameters, er
 
 // Utxos implements chainport.UtxoReader from address."<bech32>".utxoJSON
 // (SPO-Ptransfer-OUT-005). An address that is not in the file is refused.
-// The filters of Pparam are not applied here.
+// The filters of Pparam are not applied here. A UTxO holds a reference script
+// when its entry has cardano-cli's `referenceScript` field, not null, or when
+// the address entry lists it under transfer.KeyReferenceScripts; a file that
+// says neither is taken as written (SPO-Xledger-INV-981).
 //
-// spec: SPO-Ptx-MODE-004
+// spec: SPO-Ptx-MODE-004, SPO-Xledger-INV-981
 func (f *File) Utxos(_ context.Context, addr chain.Address) ([]chain.Utxo, error) {
 	doc, err := f.load()
 	if err != nil {
@@ -324,7 +327,9 @@ func (f *File) Utxos(_ context.Context, addr chain.Address) ([]chain.Utxo, error
 		UtxoJSON map[string]struct {
 			Value     map[string]json.RawMessage `json:"value"`
 			DatumHash *string                    `json:"datumhash"`
+			RefScript json.RawMessage            `json:"referenceScript"`
 		} `json:"utxoJSON"`
+		RefScripts json.RawMessage `json:"spoReferenceScripts"`
 	}
 	if raw, ok := doc.vals["address"]; ok {
 		if err := json.Unmarshal(raw, &addrs); err != nil {
@@ -334,6 +339,10 @@ func (f *File) Utxos(_ context.Context, addr chain.Address) ([]chain.Utxo, error
 	entry, ok := addrs[string(addr)]
 	if !ok || entry.UtxoJSON == nil {
 		return nil, fmt.Errorf("%w: %s", ErrAddressNotInFile, addr)
+	}
+	listed, err := transfer.ReferenceScriptRefs(entry.RefScripts)
+	if err != nil {
+		return nil, fmt.Errorf("%w: address %s: %v", ErrInvalidFile, addr, err)
 	}
 	keys := make([]string, 0, len(entry.UtxoJSON))
 	for k := range entry.UtxoJSON {
@@ -354,7 +363,8 @@ func (f *File) Utxos(_ context.Context, addr chain.Address) ([]chain.Utxo, error
 		if err != nil {
 			return nil, fmt.Errorf("%w: UTxO key %q: bad index", ErrInvalidFile, k)
 		}
-		u := chain.Utxo{TxID: id, Index: uint32(n), HasDatumHash: entry.UtxoJSON[k].DatumHash != nil}
+		u := chain.Utxo{TxID: id, Index: uint32(n), HasDatumHash: entry.UtxoJSON[k].DatumHash != nil,
+			HasReferenceScript: transfer.StatesReferenceScript(entry.UtxoJSON[k].RefScript) || listed[strings.ToLower(k)]}
 		sawLovelace := false
 		names := make([]string, 0, len(entry.UtxoJSON[k].Value))
 		for name := range entry.UtxoJSON[k].Value {

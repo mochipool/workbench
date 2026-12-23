@@ -447,6 +447,9 @@ func printExecuteSummary(w io.Writer, s transferport.ExecuteSummary) {
 	if s.TxID != "" {
 		fmt.Fprintf(w, "  tx id        %s (computed from the signed transaction)\n", shown(s.TxID))
 	}
+	if s.Fee != nil {
+		fmt.Fprintf(w, "  fee          %s, read from the signed transaction\n", lovelaceText(*s.Fee))
+	}
 	if s.Source != "" {
 		fmt.Fprintf(w, "  submit via   %s\n", shown(string(s.Source)))
 	}
@@ -491,7 +494,7 @@ submitted. Light or online mode only.`,
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, o WireOptions) error {
 				uc := airgap.ExecuteTx{Bundle: env.Bundle, Submitter: env.Submitter, Utxos: env.Utxos, Rewards: env.Rewards,
 					Sync: env.Sync, Confirmer: executeConfirmer{a, env}, Clock: env.Clock, OnlineCLI: a.versions(o).CLI,
-					TxIDs: env.TxIDs, Metadata: env.Metadata, Hasher: env.MetadataHasher, Tickers: env.Tickers}
+					TxIDs: env.TxIDs, Viewer: env.TxViewer, Metadata: env.Metadata, Hasher: env.MetadataHasher, Tickers: env.Tickers}
 				if yes {
 					uc.Approval = airgap.ApprovalSkip
 				}
@@ -599,7 +602,7 @@ func (a *app) reportExecute(res airgap.ExecuteResult, err error, o WireOptions, 
 		if res.TxID != (chain.TxID{}) { // zero when a check stopped the command before the id was computed
 			id = res.TxID.String()
 		}
-		printExecuteSummary(w, transferport.ExecuteSummary{Entry: res.Entry, TxID: id, Warnings: res.Warnings, Checked: res.Checked,
+		printExecuteSummary(w, transferport.ExecuteSummary{Entry: res.Entry, TxID: id, Fee: res.Fee, Warnings: res.Warnings, Checked: res.Checked,
 			Unchecked: append(append([]string(nil), res.Unchecked...), descriptiveFieldsNote)})
 	} else if err != nil && !errors.Is(err, airgap.ErrDeclined) {
 		for _, x := range res.Warnings {
