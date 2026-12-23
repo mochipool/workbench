@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/tui/theme"
@@ -364,11 +365,25 @@ func (m *model) menuRows(es []entry, cur, w int) (rows []string, at []int) {
 	t := m.th
 	width := 0
 	for _, e := range es {
-		width = max(width, ui.Width(CleanLine(e.label)))
+		if e.home == nil {
+			width = max(width, ui.Width(CleanLine(e.label)))
+		}
 	}
 	width = min(width, 34, max(w/2, 8))
 	welcome := len(m.group) == 0 && !m.filtering && m.status.Empty
+	badge := m.badgeWidth(es)
 	for i, e := range es {
+		if e.home != nil { // the block of the home (home.go): its heading, its rows, a gap
+			if i == 0 || es[i-1].home == nil {
+				rows = append(rows, t.Title.Render(m.homeHeading()))
+			}
+			at = append(at, len(rows))
+			rows = append(rows, m.row(m.homeRow(e.home, badge), i == cur, w))
+			if i == len(es)-1 || es[i+1].home == nil {
+				rows = append(rows, "")
+			}
+			continue
+		}
 		if welcome && i == 0 && e.n != nil && e.n.cmd.Annotations[uihint.Welcome] != "" {
 			rows = append(rows, t.Title.Render("Start here"))
 		}
@@ -487,6 +502,9 @@ func (m *model) detail(e entry, w int) (string, []string) {
 		}
 		return out
 	}
+	if e.home != nil {
+		return m.homeDetail(e.home, w)
+	}
 	if e.n == nil {
 		return CleanLine(e.label), para(e.short, t.Text.Render)
 	}
@@ -512,7 +530,8 @@ func (m *model) detail(e entry, w int) (string, []string) {
 		out = append(out, "")
 		out = append(out, para(c.Long, t.Muted.Render)...)
 	}
-	var flags []ui.KV
+	// the flags a run needs first, then the rest, in the order of the command
+	var need, rest []ui.KV
 	c.LocalFlags().VisitAll(func(f *pflag.Flag) {
 		if f.Hidden || f.Name == "help" || isGlobal(f) || secretKind(f) == uihint.SecretOut {
 			return
@@ -521,11 +540,24 @@ func (m *model) detail(e entry, w int) (string, []string) {
 		if tp := f.Value.Type(); tp != "bool" {
 			name += " " + tp
 		}
-		flags = append(flags, ui.KV{Key: CleanLine(name), Value: CleanLine(f.Usage)})
+		kv := ui.KV{Key: CleanLine(name), Value: CleanLine(f.Usage)}
+		if req := f.Annotations[cobra.BashCompOneRequiredFlag]; len(req) > 0 && req[0] == "true" {
+			need = append(need, kv)
+			return
+		}
+		rest = append(rest, kv)
 	})
-	if len(flags) > 0 {
-		out = append(out, "", t.Title.Render("Flags"))
-		out = append(out, ui.KeyValue(t, flags, w)...)
+	if len(need) > 0 {
+		out = append(out, "", t.Title.Render("Required flags"))
+		out = append(out, ui.KeyValue(t, need, w)...)
+	}
+	if len(rest) > 0 {
+		heading := "Flags"
+		if len(need) > 0 {
+			heading = "Other flags"
+		}
+		out = append(out, "", t.Title.Render(heading))
+		out = append(out, ui.KeyValue(t, rest, w)...)
 	}
 	return title, out
 }

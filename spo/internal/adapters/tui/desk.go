@@ -9,9 +9,9 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/tui/theme"
 	"github.com/mochipool/workbench/spo/internal/adapters/tui/ui"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
@@ -297,7 +297,7 @@ func (m *model) deskDone(msg doneMsg) bool {
 	cancelled := d.run.cancelling
 	d.had = d.have
 	next := d.next
-	d.run, d.next, d.view, d.have, d.problem = nil, "", uidesk.View{}, false, ""
+	m.keepRootCursor(func() { d.run, d.next, d.view, d.have, d.problem = nil, "", uidesk.View{}, false, "" })
 	m.names.reset()
 	switch {
 	case errors.Is(msg.err, uidesk.ErrStuck):
@@ -354,16 +354,19 @@ func (m *model) reload() {
 func (m *model) viewDone(msg viewMsg) {
 	d := &m.desk
 	d.loading = false
-	switch {
-	case m.lock.on:
+	if m.lock.on {
 		return
-	case !d.on() || errors.Is(msg.err, uidesk.ErrClosed):
-		d.view, d.have = uidesk.View{}, false
-	case msg.err != nil:
-		d.problem = "the lists could not be read: " + msg.err.Error()
-	default:
-		d.view, d.have, d.problem = msg.view, true, ""
 	}
+	m.keepRootCursor(func() { // the home's block may change with the view
+		switch {
+		case !d.on() || errors.Is(msg.err, uidesk.ErrClosed):
+			d.view, d.have = uidesk.View{}, false
+		case msg.err != nil:
+			d.problem = "the lists could not be read: " + msg.err.Error()
+		default:
+			d.view, d.have, d.problem = msg.view, true, ""
+		}
+	})
 	if d.again {
 		d.again = false
 		m.reload()
@@ -923,6 +926,9 @@ func (m *model) statusLine() string {
 	if !d.have && d.on() && !d.run.cancelling {
 		parts[0] = m.busyMark() + " " + parts[0]
 	}
+	if kes := m.kesPill(); kes != "" { // a KES key that ends within days: on every screen
+		parts = append(parts, kes)
+	}
 	if d.deaf && d.on() {
 		parts = append(parts, ui.Pill(t, "RELAY NOT REACHED (5)", toneDanger))
 	}
@@ -982,42 +988,256 @@ func slotText(slot uint64) string {
 	return fmt.Sprintf(", slot %d", slot)
 }
 
-func pad(s string, w int) string {
-	s = fit(CleanLine(s), w)
-	return s + strings.Repeat(" ", max(w-ansi.StringWidth(s), 0))
+// The lists (inbox, outbox, peers): a heading row over real columns, the state of
+// a line as a badge with its word, the place of the cursor and a scroll bar when
+// the rows do not fit; from 100 columns the list on the left and a preview of the
+// line under the cursor on the right, below 100 the facts of the line under it.
+// A preview only draws what the view holds: it marks nothing read and runs
+// nothing, so for a request it shows the facts, not the review.
+//
+// spec: SPO-Xmail-IF-708, SPO-Xmail-SEC-707
+
+// stateTone is the tone of the badge of a state of a thing sent.
+func stateTone(s string) theme.Tone {
+	switch s {
+	case uidesk.StateDelivered:
+		return toneOK
+	case uidesk.StateExpired:
+		return toneDanger
+	case uidesk.StateDeclined:
+		return toneWarn
+	case uidesk.StateWaiting, uidesk.StateHeld, uidesk.StateSent:
+		return toneInfo
+	}
+	return toneNeutral
+}
+
+// stateWord is what the badge of a state says.
+func stateWord(s string) string {
+	switch s {
+	case uidesk.StateSent:
+		return "SENT"
+	case uidesk.StateDeclined:
+		return "REFUSED"
+	}
+	return strings.ToUpper(s)
+}
+
+// outState is the state of a line of the outbox: the word its conversation has
+// for it, else waiting or nothing.
+func (m *model) outState(o uidesk.Out) string {
+	for _, x := range m.desk.view.Msgs {
+		if x.Mine && x.ID == o.ID && x.State != "" {
+			return x.State
+		}
+	}
+	if o.Waiting {
+		return uidesk.StateWaiting
+	}
+	return ""
+}
+
+// listRows are the columns of the list on the screen and the cells of its lines,
+// for a list w columns wide.
+func (m *model) listRows(w int) ([]ui.Col, [][]string) {
+	t, v := m.th, &m.desk.view
+	pill := func(word string, tone theme.Tone) string {
+		if word == "" {
+			return ""
+		}
+		return ui.Pill(t, word, tone)
+	}
+	pw := func(words ...string) int {
+		n := 5
+		for _, s := range words {
+			n = max(n, ui.Width(ui.Pill(t, s, toneNeutral)))
+		}
+		return n
+	}
+	var cols []ui.Col
+	var cells [][]string
+	switch m.screen {
+	case scInbox:
+		// the mark of the tab's counts, then its word
+		state := ui.Col{Title: "State", Width: 2 + pw("TO DECIDE", "UNREAD")}
+		cols = []ui.Col{state, {Title: "When", Width: 16}, {Title: "From", Width: 14}, {Title: "What", Width: 0}}
+		if w < 70 { // the title is what is read
+			cols = []ui.Col{state, {Title: "From", Width: 8}, {Title: "What", Width: 0}}
+		}
+		for _, it := range v.Inbox {
+			state, at := "", when(it.At)
+			switch {
+			case it.NeedsAction():
+				state = "! " + pill("TO DECIDE", toneWarn)
+				if !it.Until.IsZero() {
+					at = left(it.Until, v.At)
+				}
+			case it.Unread:
+				state = "* " + pill("UNREAD", toneInfo)
+			}
+			peer, what := t.Text.Render(CleanLine(it.Peer)), t.Peer.Render(CleanLine(it.Title))
+			if w < 70 {
+				cells = append(cells, []string{state, peer, what})
+				continue
+			}
+			cells = append(cells, []string{state, t.Muted.Render(at), peer, what})
+		}
+	case scOutbox:
+		state := ui.Col{Title: "State", Width: pw("DELIVERED", "WITHDRAWN", "IN A FILE", "REFUSED")}
+		cols = []ui.Col{{Title: "To", Width: 14}, {Title: "What", Width: 18}, state, {Title: "Expires", Width: 13}, {Title: "Status", Width: 0}}
+		switch {
+		case w < 90 && w >= 70: // the whole status is under the list, or beside it
+			cols = cols[:4]
+		case w < 70:
+			cols = []ui.Col{{Title: "To", Width: 8}, state, {Title: "Status", Width: 0}}
+		}
+		for _, o := range v.Outbox {
+			s := m.outState(o)
+			until := ""
+			if o.Waiting {
+				until = left(o.Until, v.At)
+			}
+			to, st := t.Text.Render(CleanLine(o.Peer)), pill(stateWord(s), stateTone(s))
+			if w < 70 {
+				cells = append(cells, []string{to, st, t.Muted.Render(CleanLine(o.Status))})
+				continue
+			}
+			cells = append(cells, []string{to, t.Text.Render(CleanLine(o.What)), st, t.Muted.Render(until), t.Muted.Render(CleanLine(o.Status))})
+		}
+	case scPeers:
+		cols = []ui.Col{{Title: "Name", Width: 14}, {Title: "State", Width: pw("ONLINE", "offline")}, {Title: "Seen", Width: 21}, {Title: "Wallet", Width: 0}}
+		for _, p := range v.Peers {
+			state, seen := pill("offline", toneNeutral), "never online"
+			if p.Online {
+				state, seen = pill("ONLINE", toneOK), ""
+			} else if !p.LastSeen.IsZero() {
+				seen = "seen " + when(p.LastSeen)
+			}
+			cells = append(cells, []string{t.Text.Render(CleanLine(p.Name)), state, t.Muted.Render(seen), t.Text.Render(CleanLine(p.Proof))})
+		}
+	}
+	return cols, cells
+}
+
+// listEmpty is what an empty list says: what would fill it, and the key that
+// leads there.
+func (m *model) listEmpty() (string, string) {
+	switch m.screen {
+	case scInbox:
+		if m.desk.view.Linked {
+			return "No mail.", "What your peers send arrives here while the session runs; nothing waits for a decision of yours."
+		}
+		return "No mail.", "Start the session (s) to receive what your peers sent."
+	case scOutbox:
+		return "Nothing waits to go out, and nothing was sent lately.", "Write to a peer from the peers (4): enter opens the conversation."
+	}
+	return "No peer yet.", "e writes your link card for them; a enrolls them from theirs (party init first, once)."
+}
+
+// preview is what the pane beside a list says of line i, in w columns: what
+// enter would show, as far as it can be drawn from the view without opening
+// anything. A conversation is shown from the view, and nothing is marked read;
+// a request or a form shows its facts, for its review or its form runs or opens
+// only on enter.
+func (m *model) preview(i, w int) (string, []string) {
+	t, v := m.th, &m.desk.view
+	var out []string
+	kv := func(rows ...ui.KV) {
+		var keep []ui.KV
+		for _, r := range rows {
+			if r.Value != "" {
+				keep = append(keep, ui.KV{Key: r.Key, Value: CleanLine(r.Value)})
+			}
+		}
+		out = append(out, ui.KeyValue(t, keep, w)...)
+	}
+	talk := func(peer, name string) {
+		rows := m.convRows(peer, name, w)
+		if len(rows) == 0 {
+			return
+		}
+		out = append(out, "", t.Title.Render("Conversation"))
+		out = append(out, rows[max(len(rows)-12, 0):]...)
+	}
+	switch m.screen {
+	case scInbox:
+		it := v.Inbox[i]
+		until := ""
+		if !it.Until.IsZero() {
+			until = when(it.Until) + " UTC (" + left(it.Until, v.At) + ")" + slotText(it.Slot)
+		}
+		at := ""
+		if !it.At.IsZero() {
+			at = when(it.At) + " UTC"
+		}
+		kv(ui.KV{Key: "From", Value: it.Peer}, ui.KV{Key: "Arrived", Value: at}, ui.KV{Key: "Until", Value: until})
+		out = append(out, "")
+		for _, l := range wrap(CleanLine(it.Title), max(w-2, 4)) {
+			out = append(out, t.Muted.Render("|")+" "+t.Peer.Render(l))
+		}
+		note := ""
+		switch {
+		case it.Kind == uidesk.Request:
+			note = "enter shows what would be signed; you approve or refuse from there. Nothing is signed before you confirm it."
+		case it.Form:
+			note = "enter opens the form that answers it. Nothing happens before you run it."
+		case it.Kind == uidesk.Note && it.Reply != nil && len(it.Reply.Args) == 1:
+			if p, ok := m.peerNamed(it.Reply.Args[0]); ok {
+				note = "enter opens the conversation, and marks what is new in it read."
+				talk(p.ID, p.Name)
+			}
+		}
+		if note != "" {
+			out = append(out, "")
+			for _, l := range ui.Wrap(note, w) {
+				out = append(out, t.Faint.Render(l))
+			}
+		}
+		return "From " + CleanLine(it.Peer), out
+	case scOutbox:
+		o := v.Outbox[i]
+		for _, l := range ui.Wrap(CleanLine(o.Status), w) {
+			out = append(out, t.Text.Render(l))
+		}
+		out = append(out, "")
+		exp, queued := "", ""
+		if o.Waiting {
+			exp = when(o.Until) + " UTC (" + left(o.Until, v.At) + ")" + slotText(o.Slot)
+		}
+		if !o.At.IsZero() {
+			queued = when(o.At) + " UTC"
+		}
+		kv(ui.KV{Key: "To", Value: o.Peer}, ui.KV{Key: "What", Value: o.What}, ui.KV{Key: "Expires", Value: exp},
+			ui.KV{Key: "Queued", Value: queued}, ui.KV{Key: "Id", Value: fmt.Sprintf("%.8s", o.ID)})
+		return "To " + CleanLine(o.Peer), out
+	}
+	p := v.Peers[i]
+	link := p.Reach
+	if link == "" {
+		link = "ready: you can reach each other when both are in a session"
+	}
+	kv(ui.KV{Key: "Wallet", Value: strings.TrimSuffix(p.Proof+"; "+p.Wallet, "; ")}, ui.KV{Key: "ADA Handle", Value: p.Handle},
+		ui.KV{Key: "Link", Value: link}, ui.KV{Key: "Fingerprint", Value: p.Fingerprint})
+	talk(p.ID, p.Name)
+	return CleanLine(p.Name), out
 }
 
 func (m *model) listView() ([]string, keys) {
 	d := &m.desk
 	v := &d.view
-	var title, empty string
-	var rows, detail []string
+	t := m.th
+	w := ui.ContentWidth(m.w)
+	var title string
+	var detail []string
 	cur := m.selected()
 	add := func(label, text string) {
 		if text != "" {
-			detail = append(detail, wrapUnder(CleanLine(label+text), m.w-1)...)
+			detail = append(detail, wrapUnder(CleanLine(label+text), w)...)
 		}
 	}
 	switch m.screen {
 	case scInbox:
-		title, empty = "Inbox", "Nothing has arrived, and nothing waits for a decision of yours."
-		for _, it := range v.Inbox {
-			mark, t := " ", when(it.At)
-			switch {
-			case it.NeedsAction():
-				mark, t = "!", "to decide"
-				if !it.Until.IsZero() {
-					t = left(it.Until, v.At)
-				}
-			case it.Unread:
-				mark = "*"
-			}
-			if m.w < 70 { // the title is what is read
-				rows = append(rows, mark+" "+pad(it.Peer, 8)+" "+m.th.Peer.Render(CleanLine(it.Title)))
-				continue
-			}
-			rows = append(rows, mark+" "+pad(t, 16)+"  "+pad(it.Peer, 14)+"  "+m.th.Peer.Render(CleanLine(it.Title)))
-		}
+		title = "Inbox"
 		if cur >= 0 {
 			it := v.Inbox[cur]
 			add("From "+it.Peer+": ", it.Title)
@@ -1032,18 +1252,7 @@ func (m *model) listView() ([]string, keys) {
 			}
 		}
 	case scOutbox:
-		title, empty = "Outbox", "The outbox is empty."
-		for _, o := range v.Outbox {
-			t := ""
-			if o.Waiting {
-				t = left(o.Until, v.At)
-			}
-			if m.w < 70 {
-				rows = append(rows, pad(o.Peer, 8)+" "+CleanLine(o.Status))
-				continue
-			}
-			rows = append(rows, pad(o.Peer, 14)+"  "+pad(o.What, 18)+"  "+pad(t, 13)+"  "+CleanLine(o.Status))
-		}
+		title = "Outbox"
 		if cur >= 0 {
 			o := v.Outbox[cur]
 			add("", o.Status)
@@ -1055,19 +1264,10 @@ func (m *model) listView() ([]string, keys) {
 			}
 		}
 	case scPeers:
-		title, empty = "Peers", "No peer yet. e writes your link card for them; a enrolls them from theirs. (party init first, once.)"
-		for _, p := range v.Peers {
-			state, seen := "offline", "never online"
-			if p.Online {
-				state, seen = "ONLINE", ""
-			} else if !p.LastSeen.IsZero() {
-				seen = "seen " + when(p.LastSeen)
-			}
-			rows = append(rows, pad(p.Name, 14)+"  "+pad(state, 7)+"  "+pad(seen, 21)+"  "+CleanLine(p.Proof))
-		}
+		title = "Peers"
 		if cur >= 0 {
 			p := v.Peers[cur]
-			add("Wallet: ", p.Proof+"; "+p.Wallet)
+			add("Wallet: ", strings.TrimSuffix(p.Proof+"; "+p.Wallet, "; "))
 			if p.Handle != "" {
 				add("ADA Handle: ", p.Handle)
 			}
@@ -1085,40 +1285,64 @@ func (m *model) listView() ([]string, keys) {
 	case scOutbox:
 		more = v.OutboxMore
 	}
-	if n, _ := m.rows(); n > 0 {
-		title += fmt.Sprintf("  %d of %d", cur+1, n)
+	n, _ := m.rows()
+	head := t.Title.Render(title)
+	if n > 0 {
+		head += "  " + t.Muted.Render(ui.Of(cur, n))
 		if more > 0 {
-			title += fmt.Sprintf(" (%d more not listed: the command %s shows all)", more, strings.ToLower(strings.Fields(title)[0]))
+			head += "  " + t.Faint.Render(fmt.Sprintf("(%d more not listed: the command %s shows all)", more, strings.ToLower(title)))
 		}
 	}
-	lines := []string{m.th.Title.Render(fit(title, m.w-1))}
+	lines := []string{ui.Truncate(t, head, w)}
 	switch {
 	case d.problem != "":
-		lines = append(lines, m.th.Danger.Render(fit(CleanLine(d.problem), m.w-1)))
+		lines = append(lines, t.Danger.Render(fit(CleanLine(d.problem), w)))
 	case !d.on():
-		for _, l := range wrapWords("The workspace is sealed, so there is nothing to show yet. s starts the session with your peers and opens it; o opens it to read these lists only, with no connection.", m.w-1) {
-			lines = append(lines, m.th.Faint.Render(l))
+		for _, l := range wrapWords("The workspace is sealed, so there is nothing to show yet. s starts the session with your peers and opens it; o opens it to read these lists only, with no connection.", w) {
+			lines = append(lines, t.Faint.Render(l))
 		}
 		return lines, keys{}
 	case !d.have:
-		return append(lines, m.th.Faint.Render("opening...")), keys{}
+		return append(lines, t.Faint.Render("opening...")), keys{}
 	}
-	if len(rows) == 0 {
-		return append(lines, m.th.Faint.Render("  "+empty)), keys{}
+	if n == 0 {
+		what, hint := m.listEmpty()
+		return append(lines, ui.Empty(t, what, hint, w)...), keys{}
 	}
-	h := m.bodyHeight() - len(lines)
-	if len(detail) > h/2 {
-		detail = detail[:max(h/2, 1)]
+	wide := m.w >= ui.WideWidth
+	listW := w
+	if wide {
+		listW = w * 3 / 5
 	}
-	h = max(h-len(detail)-1, 1)
+	cols, cells := m.listRows(listW)
+	// the rows leave the last column to the scroll bar
+	rowW := listW - 1
+	list := []string{ui.Header(t, cols, rowW)}
+	h := m.bodyHeight() - len(lines) - 1 // the heading row
+	if !wide {
+		if len(detail) > h/2 {
+			detail = detail[:max(h/2, 1)]
+		}
+		h -= len(detail) + 1
+	}
+	h = max(h, 1)
 	start := max(cur-h+1, 0)
-	for i := start; i < len(rows) && i < start+h; i++ {
-		lines = append(lines, m.row(rows[i], i == cur, m.w-1))
+	var shown []string
+	for i := start; i < n && i < start+h; i++ {
+		shown = append(shown, m.row(ui.Cells(t, cols, cells[i], rowW-2), i == cur, rowW))
 	}
-	for len(lines) < m.bodyHeight()-len(detail) {
-		lines = append(lines, "")
+	list = append(list, ui.Scrolled(t, shown, n, start, listW)...)
+	if !wide {
+		lines = append(lines, list...)
+		for len(lines) < m.bodyHeight()-len(detail) {
+			lines = append(lines, "")
+		}
+		return append(lines, detail...), keys{}
 	}
-	return append(lines, detail...), keys{}
+	pw := w - listW - 2
+	ptitle, pbody := m.preview(cur, pw-4)
+	panel := ui.Panel(t, ptitle, padTo(pbody, m.bodyHeight()-len(lines)-2), pw)
+	return append(lines, ui.Split(t, padTo(list, len(panel)), panel, listW, w)...), keys{}
 }
 
 func (m *model) activityView() ([]string, keys) {

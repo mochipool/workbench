@@ -2,25 +2,25 @@ spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
 [1 Commands]  2 Inbox  3 Outbox  4 Peers  5 Activity
 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 commands
-> Start the session (s)  Meet your peers; everything else keeps …  ╭─ Start the session (s) ──────────────────────────╮
-  Inbox (2)              What arrived and what waits for your de…  │ Meet your peers; everything else keeps working   │
-  Outbox (3)             What you sent, and whether they have it   │ beside it                                        │
-  Peers (4)              Who is online, and what is known of the…  │                                                  │
-  Activity (5)           What the session did                      │                                                  │
-  create                 Create                                    │                                                  │
-  greet                  Greet someone                             │                                                  │
+Needs attention                                                    ╭─ Needs attention ────────────────────────────────╮
+> [NOT OPEN] Open the workspace: s starts the session, or enter …  │ [NOT OPEN]                                       │
+                                                                   │ Open the workspace: s starts the session, or     │
+  Start the session (s)  Meet your peers; everything else keeps …  │ enter runs spo status                            │
+  Inbox (2)              What arrived and what waits for your de…  │                                                  │
+  Outbox (3)             What you sent, and whether they have it   │ The overview needs the workspace open. enter     │
+  Peers (4)              Who is online, and what is known of the…  │ runs spo status, which asks for the credential   │
+  Activity (5)           What the session did                      │ and shows the whole overview; s starts the       │
+  create                 Create                                    │ session, and this block then shows what needs    │
+  greet                  Greet someone                             │ you.                                             │
   inbox >                Mail                                      │                                                  │
   message                Write                                     │                                                  │
   party >                Parties                                   │                                                  │
   pool >                 Pools                                     │                                                  │
   reveal                 Shows a secret once                       │                                                  │
   session                Meet                                      │                                                  │
+  status                 The overview                              │                                                  │
+  tx >                   Transactions                              │                                                  │
   vault >                Group                                     │                                                  │
-                                                                   │                                                  │
-                                                                   │                                                  │
-                                                                   │                                                  │
-                                                                   │                                                  │
-                                                                   │                                                  │
                                                                    │                                                  │
                                                                    │                                                  │
                                                                    │                                                  │

@@ -179,7 +179,9 @@ func TestPTYFirstRunInTheTUI(t *testing.T) {
 	p.send(keyCtrlR)
 	p.wait("<pool> is required")
 	p.send(keyEsc)
-	p.waitRow("Start the session")
+	// back on the home, whose first row says how to open the workspace
+	p.waitRow(" NOT OPEN ")
+	p.wait("Open the workspace: s starts the session")
 
 	// offline has no session: the whole refusal is read, and the passphrase typed
 	// for a question that never came goes nowhere

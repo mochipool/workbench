@@ -17,9 +17,9 @@ Every command                                                      │          
   pool >              Pools                                        │                                                  │
   reveal              Shows a secret once                          │                                                  │
   session             Meet                                         │                                                  │
+  status              The overview                                 │                                                  │
+  tx >                Transactions                                 │                                                  │
   vault >             Group                                        │                                                  │
-                                                                   │                                                  │
-                                                                   │                                                  │
                                                                    │                                                  │
                                                                    │                                                  │
                                                                    │                                                  │

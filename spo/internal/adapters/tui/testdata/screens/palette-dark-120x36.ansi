@@ -2,25 +2,25 @@
 [1;38;2;26;27;38;48;2;122;162;247m 1 Commands [m  [38;2;184;191;204m2 Inbox[m  [38;2;184;191;204m3 Outbox[m  [38;2;184;191;204m4 Peers[m  [38;2;184;191;204m5 Activity[m
 [38;2;86;95;137m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[m
 [38;2;144;153;168mcommands                                                                                                               [m
-[38;2;144;153;168m┃ Start the session (s)  Meet your peers; everything else keeps …  ╭─ Start the session (s) ──────────────────────────╮[m
-[38;2;144;153;168m  Inbox (2)              What arrived and what waits for your de…  │ Meet your peers; everything else keeps working   │[m
-[38;2;144;153;168m  Outbox (3)             What you sent, and whether they have it   │ beside it                                        │[m
-[38;2;144;153;168m  Peers (4)              Who is online, and what is known of the…  │                                                  │[m
-[38;2;144;153;168m  Activity (5)           What the session did                      │                                                  │[m
-[38;2;144;153;168m  create                 Create                                    │                                                  │[m
-[38;2;144;153;168m  greet                  Greet someone                             │                                                  │[m
+[38;2;144;153;168mNeeds attention                                                    ╭─ Needs attention ────────────────────────────────╮[m
+[38;2;144;153;168m┃  NOT OPEN  Open the workspace: s starts the session, or enter …  │  NOT OPEN                                        │[m
+[38;2;144;153;168m                                                                   │ Open the workspace: s starts the session, or     │[m
+[38;2;144;153;168m  Start the session (s)  Meet your peers; everything else keeps …  │ enter runs spo status                            │[m
+[38;2;144;153;168m  Inbox (2)              What arrived and what waits for your de…  │                                                  │[m
+[38;2;144;153;168m  Outbox (3)             What you sent, and whether they have it   │ The overview needs the workspace open. enter     │[m
+[38;2;144;153;168m  Peers (4)              Who is online, and what is known of the…  │ runs spo status, which asks for the credential   │[m
+[38;2;144;153;168m  Activity (5)           What the session did                      │ and shows the whole overview; s starts the       │[m
+[38;2;144;153;168m  create                 Create                                    │ session, and this block then shows what needs    │[m
+[38;2;144;153;168m  greet                  Greet someone                             │ you.                                             │[m
 [38;2;144;153;168m  inbox ›                Mail                                      │                                                  │[m
-[38;2;144;153;168m  message                Write                                     │                                                  │[m
-[38;2;144;153;168m  party ›                Parties                                   │                                                  │[m
-[38;2;144;153;168m  pool ›                 Pools                                     │                                                  │[m
-[38;2;144;153;168m  reveal [38;2;86;95;137m╭─[38;2;230;230;230;1m Search [38;2;86;95;137;22m─────────────────────────────────────────────────────────────────────────────────────────╮[38;2;144;153;168m         │[m
-[38;2;144;153;168m  session[38;2;86;95;137m│[m [38;2;122;162;247;1m/[m [38;2;230;230;230mreg[38;2;122;162;247m_[m                                                                                           [38;2;86;95;137m│[38;2;144;153;168m         │[m
-[38;2;144;153;168m  vault ›[38;2;86;95;137m│[m [38;2;144;153;168m1 found[m                                                                                          [38;2;86;95;137m│[38;2;144;153;168m         │[m
-[38;2;144;153;168m         [38;2;86;95;137m│[m [38;2;122;162;247;1m┃[m [38;2;255;255;255;48;2;36;52;79;1mpool [4mreg[24mister  Register                                                                       [m [38;2;86;95;137m│[38;2;144;153;168m         │[m
-[38;2;144;153;168m         [38;2;86;95;137m╰──────────────────────────────────────────────────────────────────────────────────────────────────╯[38;2;144;153;168m         │[m
-[38;2;144;153;168m                                                                   │                                                  │[m
-[38;2;144;153;168m                                                                   │                                                  │[m
-[38;2;144;153;168m                                                                   │                                                  │[m
+[38;2;144;153;168m  message[38;2;86;95;137m╭─[38;2;230;230;230;1m Search [38;2;86;95;137;22m─────────────────────────────────────────────────────────────────────────────────────────╮[38;2;144;153;168m         │[m
+[38;2;144;153;168m  party ›[38;2;86;95;137m│[m [38;2;122;162;247;1m/[m [38;2;230;230;230mreg[38;2;122;162;247m_[m                                                                                           [38;2;86;95;137m│[38;2;144;153;168m         │[m
+[38;2;144;153;168m  pool › [38;2;86;95;137m│[m [38;2;144;153;168m1 found[m                                                                                          [38;2;86;95;137m│[38;2;144;153;168m         │[m
+[38;2;144;153;168m  reveal [38;2;86;95;137m│[m [38;2;122;162;247;1m┃[m [38;2;255;255;255;48;2;36;52;79;1mpool [4mreg[24mister  Register                                                                       [m [38;2;86;95;137m│[38;2;144;153;168m         │[m
+[38;2;144;153;168m  session[38;2;86;95;137m╰──────────────────────────────────────────────────────────────────────────────────────────────────╯[38;2;144;153;168m         │[m
+[38;2;144;153;168m  status                 The overview                              │                                                  │[m
+[38;2;144;153;168m  tx ›                   Transactions                              │                                                  │[m
+[38;2;144;153;168m  vault ›                Group                                     │                                                  │[m
 [38;2;144;153;168m                                                                   │                                                  │[m
 [38;2;144;153;168m                                                                   │                                                  │[m
 [38;2;144;153;168m                                                                   │                                                  │[m

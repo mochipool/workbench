@@ -1,0 +1,36 @@
+spo · /home/op/pools/quartz · [MAINNET] · mode online · open for writing
+[1 Commands]  2 Inbox [!1] [*1]  3 Outbox [1]  4 Peers [1/2]  5 Activity
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+commands
+Needs attention · as of 08:45 UTC                                  ╭─ Needs attention · as of 08:45 UTC ──────────────╮
+> [EXPIRED]   old: KES key 001 has expired (2026-12-20)            │ [EXPIRED]                                        │
+  [UNKNOWN]   lost: when its KES key ends is not known: no certi…  │ old: KES key 001 has expired (2026-12-20)        │
+  [URGENT]    hurry: KES key 003 expires in 2 days (2026-12-25)    │                                                  │
+  [SOON]      later: KES key 007 expires in 9 days (2027-01-01, …  │ Pool       old                                   │
+  [WAITING]   2 transactions wait for confirmation, the oldest s…  │ Severity   EXPIRED                               │
+  [TO DECIDE] 1 decision waits for you in the inbox.               │ KES key    001                                   │
+  [UNREAD]    1 unread message is in the inbox.                    │ Expires    2026-12-20 09:00 UTC                  │
+                                                                   │ Days left  -3                                    │
+  Stop the session (s)  Peers can no longer reach this device; w…  │ Next       spo pool kes generate old             │
+  Inbox (2)             What arrived and what waits for your dec…  │                                                  │
+  Outbox (3)            What you sent, and whether they have it    │ enter opens the form of spo pool kes generate    │
+  Peers (4)             Who is online, and what is known of thei…  │ old, filled in. Nothing runs until you run it.   │
+  Activity (5)          What the session did                       │                                                  │
+  create                Create                                     │                                                  │
+  greet                 Greet someone                              │                                                  │
+  inbox >               Mail                                       │                                                  │
+  message               Write                                      │                                                  │
+  party >               Parties                                    │                                                  │
+  pool >                Pools                                      │                                                  │
+  reveal                Shows a secret once                        │                                                  │
+  session               Meet                                       │                                                  │
+  status                The overview                               │                                                  │
+  tx >                  Transactions                               │                                                  │
+  vault >               Group                                      │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   ╰──────────────────────────────────────────────────╯
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[session ON] · [KES EXPIRED: old, 1 URGENT] · [1 TO DECIDE] · 1 unread · 1/2 peers online · 1 waiting to go · open ses…
+up/down move · enter open · esc back · / search · s session · 2-5 lists · ? help · q quit

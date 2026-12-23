@@ -16,9 +16,9 @@ Every command
   pool >              Pools
   reveal              Shows a secret once
   session             Meet
+  status              The overview
+  tx >                Transactions
   vault >             Group
-
-
 
 [session off]
 up/down move · enter open · esc back · / search · s session · 2-5 lists …

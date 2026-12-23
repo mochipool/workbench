@@ -5,6 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/tui/ui"
 	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
 )
 
@@ -167,46 +168,7 @@ func (m *model) threadView() ([]string, keys) {
 			lines = append(lines, m.th.Danger.Render(l))
 		}
 	}
-	var rows []string
-	for _, x := range d.view.Msgs {
-		if x.Peer != t.peer {
-			continue
-		}
-		who := t.name
-		if x.Mine {
-			who = "you"
-		}
-		head := when(x.At) + "  " + who
-		if x.Unread {
-			head += "  * new"
-		}
-		if x.Mine {
-			head += "  [" + x.State + "]"
-		}
-		rows = append(rows, m.th.Title.Render(fit(CleanLine(head), w)))
-		if x.Text != "" {
-			// every row of a text behind a bar: nothing a peer writes starts
-			// a row of its own
-			for _, para := range strings.Split(x.Text, "\n") {
-				for _, l := range wrap(CleanLine(para), w-4) {
-					rows = append(rows, "  "+m.th.Muted.Render("|")+" "+m.th.Peer.Render(l))
-				}
-			}
-		} else {
-			for i, l := range outputRows(CleanLine(x.Title), w-4) {
-				lead := "    "
-				if i == 0 {
-					lead = "  - "
-				}
-				rows = append(rows, lead+l)
-			}
-		}
-		if x.Mine && x.State != uidesk.StateDelivered && x.Status != "" {
-			for _, l := range wrap(CleanLine(x.Status), w-4) {
-				rows = append(rows, m.th.Faint.Render("    "+l))
-			}
-		}
-	}
+	rows := m.convRows(t.peer, t.name, w)
 	switch {
 	case !d.on():
 		rows = wrapWords("Nothing is open. esc, then s starts a session with your peers, or o opens the lists.", w)
@@ -225,6 +187,7 @@ func (m *model) threadView() ([]string, keys) {
 	if t.sending != "" {
 		bottom = append(bottom, m.th.Faint.Render("sending..."))
 	}
+	bottom = append(bottom, m.composerRule(t.name, w))
 	// the end of a long line stays in sight
 	input := wrap("> "+typed+"_", w)
 	if len(input) > 3 {
@@ -242,4 +205,78 @@ func (m *model) threadView() ([]string, keys) {
 		lines = append(lines, "")
 	}
 	return append(lines, bottom...), keys{}
+}
+
+// ownIndent sets in what this device sent, so that the two sides are told apart
+// by where they stand as well as by their label.
+const ownIndent = "        "
+
+// convRows are the rows of the conversation with a peer, oldest first, in w
+// columns: each thing with a label (the peer's name, or you), its time, whether
+// it is new and, for what this device sent, how far it got; its text under it
+// behind a bar on every row, so that nothing a peer writes starts a row of its
+// own (SEC-013). It reads the view only: nothing is marked read here.
+//
+// spec: SPO-Xmail-IF-709, SPO-Xmail-SEC-703
+func (m *model) convRows(peer, name string, w int) []string {
+	th := m.th
+	var rows []string
+	for _, x := range m.desk.view.Msgs {
+		if x.Peer != peer {
+			continue
+		}
+		lead, who := "  ", fit(CleanLine(name), 24)
+		if x.Mine {
+			lead, who = ownIndent, "you"
+		}
+		head := th.Title.Render(who)
+		if at := when(x.At); at != "" {
+			head += th.Faint.Render(th.Glyphs.Sep + at)
+		}
+		if x.Unread {
+			head += " " + ui.Pill(th, "NEW", toneInfo)
+		}
+		if x.Mine && x.State != "" {
+			head += " " + th.Tone(stateTone(x.State)).Render("["+CleanLine(x.State)+"]")
+		}
+		if len(rows) > 0 {
+			rows = append(rows, "")
+		}
+		rows = append(rows, ui.Truncate(th, lead+head, w))
+		inner := max(w-len(lead)-2, 4)
+		text := th.Peer
+		if x.Mine {
+			text = th.Text
+		}
+		if x.Text != "" {
+			for _, para := range strings.Split(x.Text, "\n") {
+				for _, l := range wrap(CleanLine(para), inner) {
+					rows = append(rows, lead+th.Muted.Render("|")+" "+text.Render(l))
+				}
+			}
+		} else {
+			for i, l := range outputRows(CleanLine(x.Title), inner) {
+				mark := "  "
+				if i == 0 {
+					mark = "- "
+				}
+				rows = append(rows, lead+mark+l)
+			}
+		}
+		if x.Mine && x.State != uidesk.StateDelivered && x.Status != "" {
+			for _, l := range wrap(CleanLine(x.Status), inner) {
+				rows = append(rows, lead+"  "+th.Faint.Render(l))
+			}
+		}
+	}
+	return rows
+}
+
+// composerRule is the rule over the line being written: who it goes to and the
+// keys that send it and leave it.
+func (m *model) composerRule(name string, w int) string {
+	th := m.th
+	label := " write to " + fit(CleanLine(name), 24) + th.Glyphs.Sep + km.Thread.Send.Help().Key + " sends" + th.Glyphs.Sep + km.Thread.Back.Help().Key + " keeps the line "
+	label = ui.Truncate(th, label, max(w-2, 1))
+	return th.Border.Render(strings.Repeat(th.Glyphs.Rule, 2)) + th.Faint.Render(label) + th.Border.Render(strings.Repeat(th.Glyphs.Rule, max(w-2-ui.Width(label), 0)))
 }

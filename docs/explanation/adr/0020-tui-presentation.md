@@ -1,12 +1,12 @@
 # ADR 0020: The presentation of the TUI
 
-Status: accepted, 2026-12-22. Amends [ADR 0009](./0009-tui.md) where it says the TUI uses no part of `bubbles`; everything else in ADR 0009 holds. Requirements: SPO-Xmail-IF-700 to IF-705 and SEC-700 to SEC-704 in [`spec/extensions/Xmail.md`](../../../spec/extensions/Xmail.md).
+Status: accepted, 2026-12-22. Amends [ADR 0009](./0009-tui.md) where it says the TUI uses no part of `bubbles`; everything else in ADR 0009 holds. Requirements: SPO-Xmail-IF-700 to IF-710 and SEC-700 to SEC-707 in [`spec/extensions/Xmail.md`](../../../spec/extensions/Xmail.md).
 
 ## Context
 
 ADR 0009 made the TUI a second driver of the command tree: a menu, forms and runs generated from cobra metadata, with no workflow of its own. It drew in bold, faint and reverse video only. Its keys were written three times: once in each handler, once in a help line per view, and once in a help text. They drifted apart. Findings T-03 and T-04 of the [journey review](../../development/tui-journey-findings.md) were keys that one place took and another did not mention.
 
-The operators asked for more: a workspace on mainnet that looks different from one on a test network, a search that finds `pool register` from `preg`, a menu that says what a command does before it is opened, and a screen that can be read on a light terminal.
+The owner asked for a TUI with an exceptional experience, built on the charm suite. Four concrete wants are the design goals: a workspace on mainnet that looks different from one on a test network, a search that finds `pool register` from `preg`, a menu that says what a command does before it is opened, and a screen that can be read on a light terminal.
 
 The TUI handles secrets and signing approvals, and it shows text that peers wrote. So the look must not weaken what ADR 0009 and the security reviews hold:
 
@@ -38,6 +38,16 @@ The TUI handles secrets and signing approvals, and it shows text that peers wrot
 10. **Overlays are drawn over nothing that counts.** The palette is drawn over the dimmed menu. The help and the questions are drawn alone on the body. *Why:* drawing a review behind the help would mark its rows as read while they are covered.
 
 11. **The charm modules are confined and listed.** Archtests check four things: charm modules are imported only under `adapters/tui`; only bubbletea, lipgloss, `bubbles/key`, `bubbles/spinner`, x/ansi and colorprofile are imported, and the theme and ui packages import none of bubbletea or bubbles; no clipboard package (`github.com/atotto/clipboard`) and none of the refused components is in the closure of `./cmd/spo`. Each rule has a check that it bites.
+
+12. **The home is a block of menu entries above the commands.** At the root, `Needs attention` lists what the glance of the open workspace (`uidesk.Glance`, the overview of `spo status`) and the counts of the lists say waits: the pools whose KES key is not ok, worst first, the transactions that wait for confirmation, the decisions and the unread mail; or one row that nothing does, or one that says how to open the workspace. Each row is an entry of the menu, so the same cursor and keys reach it at 80 and at 120 columns, and from 100 columns the detail pane says its facts. It is not a pane of its own beside the list: a second focus would need keys of its own, and the cursor always stands on some entry anyway. *Why:* an operator who opens the TUI sees first what needs them, with no screen and no key to learn. (SPO-Xmail-IF-706.)
+
+13. **A row of the home opens; it does not act.** Enter follows what the glance allows: the next step of a KES rotation and `spo tx settle` are opened as forms, filled in, through the same `openCommand` the lists use; only `spo status`, which reads, is run. The cursor of the root is kept on its entry by an identity (the pool, the kind of row, the key of a place, the path of a command) when the rows change with the lists. *Why:* ADR 0009 keeps every decision in the commands, and a row that arrives above the cursor must not put another command under the operator's enter. (SEC-705, SEC-706.)
+
+14. **A KES key that ends within days is in the status bar.** An expired or urgent key is a badge next to the session's on every screen but the lock. *Why:* a key that expires stops the pool from making blocks, and the operator may be on another screen for hours.
+
+15. **Lists are columns with a preview.** The inbox, the outbox and the peers are drawn with `ui.Cells` under a muted `ui.Header`, the state of a line as a badge with its word, a scroll bar from `ui.Scrolled` when the rows do not fit. From 100 columns `ui.Split` puts a preview of the line under the cursor beside the list. The preview draws only what the view holds: a conversation from the messages of the view, a request by its facts. *Why:* opening marks messages read and runs the review of a request; a preview that did either would change state because the cursor moved. (IF-708, SEC-707.)
+
+16. **A conversation tells the sides apart by place and label.** What this device sent is set in further than what the peer sent, each under its label and time, every row of a text behind its own bar; the line being written stands under a rule that names its keys. *Why:* colour alone must not say who wrote a line (SEC-701), and the bar keeps a peer's text from starting a row (SEC-013). (IF-709.)
 
 ## Alternatives
 

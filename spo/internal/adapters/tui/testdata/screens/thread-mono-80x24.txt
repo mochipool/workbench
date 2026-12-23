@@ -3,8 +3,9 @@ spo · /home/op/pools/quartz · [MAINNET] · mode online · open for writing
 Conversation with bob · ONLINE
   bob
   | relay two is ready
-  you  [delivered]
-  | thanks
+
+        you [delivered]
+        | thanks
 
 
 
@@ -17,8 +18,7 @@ Conversation with bob · ONLINE
 
 
 
-
-
+── write to bob · enter sends · esc keeps the line ────────────────────────────
 > _
 [session ON] · 1 unread · 1/2 peers online · open session
 enter send · up/down read · esc back (your line is kept)

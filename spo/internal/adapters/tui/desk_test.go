@@ -111,7 +111,24 @@ func (r *deskRig) tree(t Terminal, out, errw io.Writer) (*cobra.Command, error) 
 		r.note("register " + strings.Join(args, " "))
 		return nil
 	}})
-	root.AddCommand(inbox, pool)
+	// what the home's rows name (home_test.go)
+	kes := &cobra.Command{Use: "kes", Short: "KES keys"}
+	kes.AddCommand(&cobra.Command{Use: "generate NAME", Short: "Generate the next KES key", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
+		r.note("kes generate " + args[0])
+		return nil
+	}})
+	pool.AddCommand(kes)
+	tx := &cobra.Command{Use: "tx", Short: "Transactions"}
+	tx.AddCommand(&cobra.Command{Use: "settle", Short: "Apply the confirmed ones", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
+		r.note("settle")
+		return nil
+	}})
+	status := &cobra.Command{Use: "status", Short: "The overview", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
+		r.note("status")
+		fmt.Fprintln(out, "Nothing needs attention.")
+		return nil
+	}}
+	root.AddCommand(inbox, pool, tx, status)
 	message := &cobra.Command{Use: "message NAME [TEXT]...", Short: "Write", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		if args[0] == "asks" {
 			_, err := t.ReadSecret(cmd.Context(), "Passphrase: ")

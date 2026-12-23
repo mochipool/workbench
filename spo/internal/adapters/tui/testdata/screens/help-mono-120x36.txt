@@ -3,7 +3,8 @@ spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
                  ╭─ Keys ───────────────────────────────────────────────────────────────────────────╮                  
                  │ This screen: Commands                                                            │                  
-                 │ Entries with > are groups.                                                       │                  
+                 │ Entries with > are groups. On a row under Needs attention, enter opens the form  │                  
+                 │ of the next step, filled in, and runs nothing but the overview (spo status).     │                  
                  │   up/down       move                                                             │                  
                  │   pgup/pgdn     page                                                             │                  
                  │   home/end      first, last                                                      │                  
@@ -28,8 +29,7 @@ spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
                  │   up/down       move                                                             │                  
                  │   pgup/pgdn     page                                                             │                  
                  │   home/end      best, last match                                                 │                  
-                 │   enter         open                                                             │                  
-                 │ rows 1-27 of 205  (up/down, pgup/pgdn; any other key goes back)                  │                  
+                 │ rows 1-27 of 208  (up/down, pgup/pgdn; any other key goes back)                  │                  
                  ╰──────────────────────────────────────────────────────────────────────────────────╯                  
 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 [session off]

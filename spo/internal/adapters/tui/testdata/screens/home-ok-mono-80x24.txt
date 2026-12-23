@@ -1,0 +1,24 @@
+spo · /home/op/pools/quartz · [MAINNET] · mode online · open for writing
+[1 Commands]  2 Inbox  3 Outbox  4 Peers [1/1]  5 Activity
+commands
+Needs attention
+> [OK] Nothing needs attention.
+
+  Stop the session (s)  Peers can no longer reach this device; what waits stay…
+  Inbox (2)             What arrived and what waits for your decision
+  Outbox (3)            What you sent, and whether they have it
+  Peers (4)             Who is online, and what is known of their wallets
+  Activity (5)          What the session did
+  create                Create
+  greet                 Greet someone
+  inbox >               Mail
+  message               Write
+  party >               Parties
+  pool >                Pools
+  reveal                Shows a secret once
+  session               Meet
+  status                The overview
+  tx >                  Transactions
+  vault >               Group
+[session ON] · 0 unread · 1/1 peers online · open session
+up/down move · enter open · esc back · / search · s session · 2-5 lists …

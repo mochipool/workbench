@@ -29,7 +29,19 @@ Text that comes from outside (a peer's name and words, an inbox title, a field v
 
 ## Screens
 
-**Menu.** The commands, grouped as in `spo --help`. Entries with `>` (`›` with Unicode glyphs) are groups; the line above the list shows the groups you are in. At 100 columns and more a pane beside the list says what the entry under the cursor is: the usage, the description and the flags of a command, or the commands of a group. In a directory with no workspace the menu opens with a welcome and the ways to a workspace.
+**Home.** The menu at its root opens on a block headed `Needs attention`, above the places and the commands. It is drawn from what the open workspace says (the overview of [`spo status`](spo-cli.md#status)) and from the lists, and has one row for each thing that waits:
+
+* each pool whose KES key is not ok, worst first, with a badge with its word: `EXPIRED`, `UNKNOWN`, `URGENT`, `SOON`. The row names the pool, the key and when it ends (`hurry: KES key 003 expires in 2 days (2026-12-25)`), and says `the stored date` when the date is the one `pool opcert issue` stored rather than one worked out from the genesis values; for an unknown key it says why;
+* `WAITING`: the transactions that wait for confirmation, with the oldest;
+* `TO DECIDE`: the decisions that wait in the inbox; `UNREAD`: the unread messages.
+
+When nothing waits the block is one row, `[OK] Nothing needs attention.`. Without an open workspace it is one row, `[NOT OPEN] Open the workspace: s starts the session, or enter runs spo status`; `spo status` asks for the credential and shows the whole overview. When the overview was read more than ten minutes before, the heading says `as of HH:MM UTC`.
+
+Each row is an entry: move to it and press `enter`. On a pool it opens the form of the next step of its rotation (`pool kes generate NAME`, or `pool opcert issue NAME` when a key waits for its certificate), filled in; on the transactions the form of `spo tx settle`, which asks your chain provider only when you run it. Nothing of these runs until you run it. On the decisions or the mail it shows the inbox; on `OK` or `NOT OPEN` it runs `spo status`, which only reads. What arrives does not move the cursor off the row it is on. From 100 columns the pane beside the menu says the facts of the row (the key, the expiry, the days left, the command enter opens).
+
+A pool whose KES key has expired or is urgent is also a badge in the status bar, next to the session's, on every screen: `KES URGENT: hurry`, `KES EXPIRED: old`.
+
+**Menu.** The commands, grouped as in `spo --help`. Entries with `>` (`›` with Unicode glyphs) are groups; the line above the list shows the groups you are in. At 100 columns and more a pane beside the list says what the entry under the cursor is: the usage, the description and the flags of a command, those a run needs first (`Required flags`), or the commands of a group with their descriptions. In a directory with no workspace the menu opens with a welcome and the ways to a workspace.
 
 | Key | Action |
 | --- | --- |
@@ -129,7 +141,9 @@ The lock protects a screen and a keyboard. It does not protect against a program
 
 ## Inbox, outbox, peers, activity
 
-`up` and `down` move, `PgUp` `PgDn` `home` `end` jump, `enter` opens, `esc` goes back. The title says where the cursor is (`Inbox  3 of 640`). A list carries at most 5000 lines and says how many more there are. The lists refresh by themselves and only read: a refresh marks nothing as read and asks no provider for anything.
+`up` and `down` move, `PgUp` `PgDn` `home` `end` jump, `enter` opens, `esc` goes back. The title says where the cursor is (`Inbox  3 of 640`), and a scroll bar stands beside the rows when they do not fit. A list carries at most 5000 lines and says how many more there are. The lists refresh by themselves and only read: a refresh marks nothing as read and asks no provider for anything.
+
+The lists are columns under a heading row. The state of a line is a badge with its word, never a colour alone: `! TO DECIDE` and `* UNREAD` in the inbox, with the marks the tab counts with; `DELIVERED`, `WAITING`, `HELD`, `SENT`, `EXPIRED`, `REFUSED`, `WITHDRAWN` or `IN A FILE` in the outbox; `ONLINE` or `offline` for a peer. From 100 columns the list is on the left and a preview of the line under the cursor on the right: a message with its conversation, a peer with what is known of it and the conversation, an item of the outbox with its status and its times, a signing request with its facts. The preview changes nothing: it marks nothing read and opens no review; that is what `enter` does. Below 100 columns the facts of the line are under the list. An empty list says what would fill it and the key that gets there, such as `No mail. Start the session (s) to receive what your peers sent.`
 
 | Screen | Shows | Keys |
 | --- | --- | --- |
@@ -140,20 +154,23 @@ The lock protects a screen and a keyboard. It does not protect against a program
 
 ### Conversation
 
-One peer, both directions, oldest first. What the peer wrote stands behind a `|` bar, so it cannot look like a line of the program. What you sent carries its state: `[waiting]`, `[held]`, `[delivered]`, `[expired]`, `[declined]`, `[withdrawn]`, `[in a file]` or `[sent, not acknowledged]`, and until it is delivered a sentence that says why.
+One peer, both directions, oldest first. Each thing has a label, the peer's name or `you`, with its time; what you sent is set in further than what the peer sent, so the two sides differ by place as well as by name. Every row of a text stands behind a `|` bar, so that it cannot look like a line of the program, and a long one wraps under its own bar. What you sent carries its state: `[waiting]`, `[held]`, `[delivered]`, `[expired]`, `[declined]`, `[withdrawn]`, `[in a file]` or `[sent, not acknowledged]`, and until it is delivered a sentence that says why. What is new from the peer has a `NEW` badge.
 
 ```
 Conversation with bob · ONLINE
-2026-12-22 10:47  you  [delivered]
-  - signing request
-2026-12-22 10:47  you  [delivered]
-  | please look at the request
-2026-12-22 10:49  bob
-  - signature: the signature is in place
-2026-12-22 10:49  you  [waiting]
-  | thanks, submitting it now
-    waiting: bob is online and it is sent next
+        you · 2026-12-22 10:47 [delivered]
+        - signing request
 
+        you · 2026-12-22 10:47 [delivered]
+        | please look at the request
+
+  bob · 2026-12-22 10:49
+  - signature: the signature is in place
+
+        you · 2026-12-22 10:49 [waiting]
+        | thanks, submitting it now
+          waiting: bob is online and it is sent next
+── write to bob · enter sends · esc keeps the line ──────────────
 > _
 ```
 
