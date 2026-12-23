@@ -1,0 +1,36 @@
+spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
+1 Commands  2 Inbox  3 Outbox  4 Peers  5 Activity  [6 Run] [asks]
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[asks] $ spo party approve -- aaaa                                                                  [rows 24-47 of 123]
+▲ Read to the end before you can approve: 47 of 123 rows seen. pgdn reads on.
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━────────────────────────────────────────────────────────────── 47 of 123 rows seen
+row 20                                                                                                                │
+row 21                                                                                                                │
+row 22                                                                                                                │
+row 23                                                                                                                │
+row 24                                                                                                                ┃
+row 25                                                                                                                ┃
+row 26                                                                                                                ┃
+row 27                                                                                                                ┃
+row 28                                                                                                                │
+row 29                                                                                                                │
+row 30                                                                                                                │
+row 31                                                                                                                │
+row 32                                                                                                                │
+row 33                                                                                                                │
+row 34                                                                                                                │
+row 35                                                                                                                │
+row 36                                                                                                                │
+row 37                                                                                                                │
+row 38                                                                                                                │
+row 39                                                                                                                │
+row 40                                                                                                                │
+row 41                                                                                                                │
+row 42                                                                                                                │
+row 43                                                                                                                │
+── Question from the command ───────────────────────────────────────────────────────────────── [MAINNET: real funds] ──
+Sign aaaa? [y/N] 
+> _                                                                                           enter answer · esc cancel
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[session off]
+enter answer · pgup/pgdown scroll the output · esc or ctrl+c cancel the command

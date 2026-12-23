@@ -968,14 +968,15 @@ func (t *guiTerminal) Size() (int, int, bool) {
 }
 
 // outputArea is the size a command's terminal reports (see guiTerminal.Size):
-// the content width, and the rows of the frame's body less the title of the run.
+// the width of the output (the content less its scroll bar, outputCols), and
+// the rows of the frame's body less the head of the run.
 func (m *model) outputArea() (int, int, bool) {
 	v := m.winSize.Load()
 	w, h := int(v>>32), int(uint32(v))
 	if w < 2 || h < 1 {
 		return 0, 0, false
 	}
-	return w - 1, ui.BodyRows(h) - 1, true
+	return outputCols(w), ui.BodyRows(h) - 1, true
 }
 
 func (t *guiTerminal) ask(ctx context.Context, prompt string, secretIn bool) (promptReply, error) {

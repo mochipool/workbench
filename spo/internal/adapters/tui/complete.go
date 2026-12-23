@@ -241,4 +241,44 @@ func (m *model) nameLine(f *field) string {
 	return "tab completes: " + strings.Join(parts, "  ")
 }
 
+// nameChoices is the list a focused field that names workspace objects shows
+// under it: the candidates for what was typed (cleaned), the letters of each
+// that matched it, and the one the field holds now while Tab steps through them
+// (-1 when none). Nothing when there are no names to offer.
+func (m *model) nameChoices(f *field) (items []string, at [][]int, current int) {
+	current = -1
+	if f.hint == nil || f.hint.Kind != uihint.KindName || m.opts.Names == nil || m.names.loading || m.names.lists == nil {
+		return nil, nil, current
+	}
+	base := f.text.String()
+	if f.cyc != nil {
+		base, current = f.cyc.base, f.cyc.idx
+	}
+	for _, c := range m.candidates(f, base) {
+		c = CleanLine(c)
+		items = append(items, c)
+		at = append(at, matchAt(c, CleanLine(base)))
+	}
+	return items, at, current
+}
+
+// matchAt is the rune positions of the first place sub is in s, by case, as
+// candidates matches them; nil when it is not there or is empty.
+func matchAt(s, sub string) []int {
+	rs, rsub := []rune(strings.ToLower(s)), []rune(strings.ToLower(sub))
+	if len(rsub) == 0 || len(rs) != len([]rune(s)) {
+		return nil
+	}
+	for i := 0; i+len(rsub) <= len(rs); i++ {
+		if string(rs[i:i+len(rsub)]) == string(rsub) {
+			out := make([]int, len(rsub))
+			for j := range out {
+				out[j] = i + j
+			}
+			return out
+		}
+	}
+	return nil
+}
+
 func itoa(n int) string { return strconv.Itoa(n) }

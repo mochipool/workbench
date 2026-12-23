@@ -1,0 +1,24 @@
+spo · /home/op/pools/quartz · [preview] · mode online · sealed
+[1 Commands]
+╭─ spo send ──────────────────────────────────────────────────────────────────╮
+│ send                                                                        │
+│                                                                             │
+│ > from      alice_                                               * required │
+│     tab completes: [alice]                                                  │
+│                    alpha                                                    │
+│   to                                                             * required │
+│                                                                             │
+│ ── Optional (3) ─────────────────────────────────────────────────────────── │
+│   --dir     directory                                                       │
+│   --in      input json                                                      │
+│   --out     output file                                                     │
+│                                                                             │
+│   [ Run ]  cannot run yet: 1 required field is empty                        │
+╰─────────────────────────────────────────────────────────────────────────────╯
+
+
+
+── Command ────────────────────────────────────────────────────────────────────
+$ spo send -- alice
+
+tab completes the name · tab/down next · up previous · space toggles …

@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/tui/theme"
 	"github.com/mochipool/workbench/spo/internal/adapters/tui/ui"
 )
 
@@ -466,62 +467,93 @@ func (m *model) importSaveManifest(path string) {
 
 // ---- views ----
 
+// The flow is drawn in the language of a form: a panel titled with the command,
+// where the flow is as its first row (Step 2 of 4: choose what to import), the
+// step's list, and under the panel the command line the choices stand for.
+// Step 4 is the import itself, which runs in the run view.
+//
+// spec: SPO-Xmail-IF-725
+const importSteps = 4
+
 func (m *model) importView() ([]string, keys) {
+	t := m.th
 	f := m.imp
-	title := "guided import: spo " + f.node.pathString()
-	lines := []string{m.th.Title.Render(fit(CleanLine(title), m.w-1))}
-	var help keys
+	w := min(ui.ContentWidth(m.w), formMaxWidth)
+	inner := w - 4
+	var (
+		step  int
+		what  string
+		help  keys
+		rows  []string
+		focus int // the row that must be in view
+		after []string
+	)
 	switch f.stage {
 	case stFolders:
-		lines, help = m.importFoldersView(lines)
+		step, what = 1, "choose the folders to read"
+		rows, focus, after, help = m.importFoldersView(inner)
 	case stSelect:
-		lines, help = m.importSelectView(lines)
+		step, what = 2, "choose what to import"
+		rows, focus, after, help = m.importSelectView(inner)
 	default:
-		lines, help = m.importSummaryView(lines)
+		step, what = 3, "check the plan"
+		rows, focus, after, help = m.importSummaryView(inner)
 	}
 	if f.notice != "" {
-		lines = append(lines, m.th.Danger.Render(fit(CleanLine(f.notice), m.w-1)))
+		after = append(after, ui.Banner(t, theme.Danger, CleanLine(f.notice), inner)...)
 	}
-	return lines, help
+	var foot []string
+	if f.stage == stSummary {
+		foot = m.commandSection("The same import on the command line", m.importCommandLine(f.flags(true)))
+	}
+	head := []string{ui.Steps(t, step, importSteps, what, inner), ""}
+	room := max(m.bodyHeight()-len(foot)-2-len(head)-len(after), 1)
+	if f.stage == stSummary {
+		maxScroll := max(len(rows)-room, 0)
+		f.scroll = min(f.scroll, maxScroll)
+		rows = rows[f.scroll:min(f.scroll+room, len(rows))]
+	} else if len(rows) > room {
+		top := min(max(focus-room+1, 0), len(rows)-room)
+		rows = rows[top : top+room]
+	}
+	panel := ui.Panel(t, "Guided import: spo "+CleanLine(f.node.pathString()), append(append(head, rows...), after...), w)
+	return append(padRows(panel, m.bodyHeight()-len(foot)), foot...), help
 }
 
-func (m *model) importFoldersView(lines []string) ([]string, keys) {
+func (m *model) importFoldersView(w int) (rows []string, focus int, after []string, help keys) {
+	t := m.th
 	f := m.imp
-	lines = append(lines, "Folders to read (nothing in them is changed; symbolic links are not followed):", "")
+	for _, l := range ui.Wrap("Folders to read: nothing in them is changed; symbolic links are not followed.", w) {
+		rows = append(rows, t.Muted.Render(l))
+	}
+	rows = append(rows, "")
 	for i, d := range f.folders {
-		line := fit("  "+CleanLine(d), m.w-1)
-		if i == f.cursor && !f.typing {
-			line = m.th.Selected.Render(line)
+		if i == f.cursor {
+			focus = len(rows)
 		}
-		lines = append(lines, line)
+		rows = append(rows, ui.ListRow(t, "dir   "+CleanLine(d), i == f.cursor && !f.typing, w))
 	}
 	if len(f.folders) == 0 {
-		lines = append(lines, m.th.Faint.Render("  none yet"))
+		rows = append(rows, t.Faint.Render("  none yet: a types a path, o opens the picker"))
 	}
 	if f.typing {
-		lines = append(lines, "", "path: "+f.input.view()+"_")
+		after = append(after, "", "path: "+f.input.view()+ui.Cursor(t))
 	}
-	lines = append(lines, "", fmt.Sprintf("depth %d (sub-folders read below each folder; + and - change it)", f.depth))
-	help := keys{}
+	after = append(after, "", ui.Truncate(t, fmt.Sprintf("depth %d (sub-folders read below each folder; + and - change it)", f.depth), w))
 	if f.typing {
 		help = keys{hints: []ui.Hint{hintAs(km.Import.Enter, "add the path"), hintAs(km.Import.Cancel, "cancel")}}
 	}
-	return lines, help
+	return rows, focus, after, help
 }
 
-func (m *model) importSelectView(lines []string) ([]string, keys) {
+func (m *model) importSelectView(w int) (rows []string, focus int, after []string, help keys) {
+	t := m.th
 	f := m.imp
-	lines = append(lines, "Owners found. Space toggles one for import, r gives it another name.", "")
-	rows := m.bodyHeight() - 5
-	if f.renamed {
-		rows -= 2
+	for _, l := range ui.Wrap("Owners found. space toggles one for import, r gives it another name; [-] cannot be imported.", w) {
+		rows = append(rows, t.Muted.Render(l))
 	}
-	start := 0
-	if f.cursor >= rows {
-		start = f.cursor - rows + 1
-	}
-	for i := start; i < len(f.owners) && i < start+max(rows, 1); i++ {
-		o := f.owners[i]
+	rows = append(rows, "")
+	for i, o := range f.owners {
 		box := "[ ]"
 		switch {
 		case o.chosen:
@@ -533,53 +565,57 @@ func (m *model) importSelectView(lines []string) ([]string, keys) {
 		if o.newName != "" {
 			stored = " -> " + o.newName
 		}
-		why := ""
+		if i == f.cursor {
+			focus = len(rows)
+		}
+		rows = append(rows, ui.ListRow(t, CleanLine(fmt.Sprintf("%s %-6s %s%s  (%s)", box, o.Kind, o.Name, stored, o.Dir)), i == f.cursor && !f.renamed, w))
 		if o.Status != "would-import" {
-			why = "  " + o.Status
+			why := o.Status
 			if o.Reason != "" {
 				why += ": " + o.Reason
 			}
+			for _, l := range ui.Wrap(CleanLine(why), w-6) {
+				rows = append(rows, "      "+t.Muted.Render(l))
+			}
 		}
-		line := fit(CleanLine(fmt.Sprintf("%s %-6s %s%s  (%s)%s", box, o.Kind, o.Name, stored, o.Dir, why)), m.w-1)
-		if i == f.cursor && !f.renamed {
-			line = m.th.Selected.Render(line)
-		}
-		lines = append(lines, line)
 	}
 	if len(f.owners) == 0 {
-		lines = append(lines, m.th.Faint.Render("  nothing found"))
+		rows = append(rows, t.Faint.Render("  nothing found"))
 	}
 	if f.renamed {
-		lines = append(lines, "", "new name: "+f.name.view()+"_")
-	}
-	help := keys{}
-	if f.renamed {
+		after = append(after, "", "new name: "+f.name.view()+ui.Cursor(t))
 		help = keys{hints: []ui.Hint{hintAs(km.Import.Enter, "set the name (empty: keep the original)"), hintAs(km.Import.Cancel, "cancel")}}
 	}
-	return lines, help
+	return rows, focus, after, help
 }
 
-func (m *model) importSummaryView(lines []string) ([]string, keys) {
+func (m *model) importSummaryView(w int) (rows []string, focus int, after []string, help keys) {
+	t := m.th
 	f := m.imp
-	var body []string
-	body = append(body, "What the import would do (nothing is written yet):", "")
+	rows = append(rows, t.Muted.Render(ui.Truncate(t, "What the import would do (nothing is written yet):", w)), "")
 	if f.plan != nil {
 		for _, o := range f.plan.Owners {
 			if o.Status == "not-selected" {
 				continue
 			}
-			mark := "ok  "
+			mark := t.OK.Render("ok  ")
 			if o.Status != "would-import" {
-				mark = "NO  "
+				mark = t.Danger.Render("NO  ")
 			}
-			s := fmt.Sprintf("%s%s %s -> %s  (%s)", mark, o.Kind, o.Name, o.Stored, o.Dir)
+			s := fmt.Sprintf("%s %s -> %s  (%s)", o.Kind, o.Name, o.Stored, o.Dir)
 			if o.Reason != "" {
 				s += "  " + o.Reason
 			}
-			body = append(body, wrap(CleanLine(s), m.w-1)...)
+			for i, l := range wrap(CleanLine(s), w-4) {
+				if i == 0 {
+					rows = append(rows, mark+l)
+					continue
+				}
+				rows = append(rows, "    "+l)
+			}
 			for _, a := range o.Artefacts {
 				if a.Reason != "" && o.Status != "would-import" {
-					body = append(body, wrap("      "+CleanLine(a.Name+": "+a.Reason), m.w-1)...)
+					rows = append(rows, wrap("      "+CleanLine(a.Name+": "+a.Reason), w)...)
 				}
 			}
 		}
@@ -588,35 +624,25 @@ func (m *model) importSummaryView(lines []string) ([]string, keys) {
 			rewrites += len(o.Rewrites)
 		}
 		if rewrites > 0 {
-			body = append(body, "", "Changes to pool descriptors (pool, field, old -> new):")
+			rows = append(rows, "", ui.Divider(t, "Changes to pool descriptors (pool, field, old -> new)", w))
 			for _, o := range f.plan.Owners {
 				for _, r := range o.Rewrites {
-					body = append(body, wrap(CleanLine(fmt.Sprintf("  %s: %s: %q -> %q", r.Pool, r.Field, r.Old, r.New)), m.w-1)...)
+					rows = append(rows, wrap(CleanLine(fmt.Sprintf("  %s: %s: %q -> %q", r.Pool, r.Field, r.Old, r.New)), w)...)
 				}
 			}
 		}
-		for _, w := range f.plan.Warnings {
-			body = append(body, wrap("warning: "+CleanLine(w), m.w-1)...)
+		for _, x := range f.plan.Warnings {
+			rows = append(rows, ui.Banner(t, theme.Warn, "warning: "+CleanLine(x), w)...)
 		}
 	}
-	body = append(body, "", "The same import on the command line:")
-	body = append(body, wrap("  "+m.importCommandLine(f.flags(true)), m.w-1)...)
-	rows := max(m.bodyHeight()-1, 1)
 	if f.saving {
-		rows -= 2
+		after = append(after, "", "save the manifest to (a new file): "+f.save.view()+ui.Cursor(t))
 	}
-	maxScroll := max(len(body)-rows, 0)
-	f.scroll = min(f.scroll, maxScroll)
-	lines = append(lines, body[f.scroll:min(f.scroll+rows, len(body))]...)
-	if f.saving {
-		lines = append(lines, "", "save the manifest to (a new file): "+f.save.view()+"_")
-	}
-	help := keys{}
 	if !f.planOK {
 		help = keys{note: "this plan would fail: esc back to change it"}
 	}
 	if f.saving {
 		help = keys{hints: []ui.Hint{hintAs(km.Import.Enter, "save the manifest (never replaces a file)"), hintAs(km.Import.Cancel, "cancel")}}
 	}
-	return lines, help
+	return rows, focus, after, help
 }

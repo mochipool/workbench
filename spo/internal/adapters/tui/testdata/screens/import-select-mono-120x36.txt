@@ -1,0 +1,36 @@
+spo · /ws
+[1 Commands]
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+╭─ Guided import: spo workspace import ────────────────────────────────────────────────────────────╮
+│ Step 2 of 4: choose what to import  ●●○○                                                         │
+│                                                                                                  │
+│ Owners found. space toggles one for import, r gives it another name; [-] cannot be imported.     │
+│                                                                                                  │
+│ > [x] pool   mypool  (/w/pool)                                                                   │
+│   [ ] wallet w  (/w/wallets)                                                                     │
+│   [ ] wallet w  (/w/other)                                                                       │
+│       refused: it would be stored as w; rename one                                               │
+│   [-] wallet bad  (/w/wallets)                                                                   │
+│       refused: the signing key does not belong to the verification key file                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+space toggle · r rename · a select all that can be imported · n none · enter plan the import · esc back

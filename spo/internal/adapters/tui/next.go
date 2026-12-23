@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/tui/ui"
 	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
 )
 
@@ -150,14 +152,44 @@ func (m *model) nextKey(k keyInput) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// nextView is the list of next steps in a panel: each command line as the text
+// gave it, what the command does (its own short text) beside it or under it, the
+// first one under the cursor when the list opens.
+//
+// spec: SPO-Xmail-IF-726
 func (m *model) nextView() ([]string, keys) {
-	lines := []string{m.th.Title.Render("Next steps named by the text"), ""}
+	t := m.th
 	l := m.next
-	h := max(m.bodyHeight()-len(lines)-2, 1)
-	start := max(l.cursor-h+1, 0)
-	for i := start; i < len(l.items) && i < start+h; i++ {
-		lines = append(lines, m.row(commandLine(l.items[i]), i == l.cursor, m.w-1))
+	w := min(ui.ContentWidth(m.w), formMaxWidth)
+	inner := w - 4
+	cmdW := 0
+	for _, c := range l.items {
+		cmdW = max(cmdW, ui.Width(CleanLine(commandLine(c))))
 	}
-	lines = append(lines, "", m.th.Faint.Render(fit("enter opens the form; nothing runs before you run it.", m.w-1)))
-	return lines, keys{}
+	beside := cmdW+4+24 <= inner // room for what it does on the same row
+	per := 1
+	if !beside {
+		per = 2
+	}
+	h := max((m.bodyHeight()-2-3)/per, 1)
+	start := max(l.cursor-h+1, 0)
+	var body []string
+	for i := start; i < len(l.items) && i < start+h; i++ {
+		c := l.items[i]
+		cmd, does := CleanLine(commandLine(c)), ""
+		if n := m.top.find(c.Path); n != nil {
+			does = CleanLine(n.cmd.Short)
+		}
+		if beside {
+			body = append(body, ui.ListRow(t, ui.Pad(cmd, cmdW)+"  "+t.Muted.Render(does), i == l.cursor, inner))
+			continue
+		}
+		body = append(body, ui.ListRow(t, cmd, i == l.cursor, inner))
+		if does != "" {
+			body = append(body, "    "+t.Muted.Render(ui.Truncate(t, does, inner-4)))
+		}
+	}
+	body = append(body, "", t.Faint.Render(ui.Truncate(t, "enter opens the form, filled in; nothing runs before you run it.", inner)))
+	title := fmt.Sprintf("Next steps named by the text (%d)", len(l.items))
+	return ui.Panel(t, title, body, w), keys{}
 }
