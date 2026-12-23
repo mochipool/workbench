@@ -49,7 +49,7 @@ The first run downloads the tools and genesis files, so it takes a while. When t
 workbench-doctor --no-device
 ```
 
-`--no-device` skips the hardware wallet check, so you do not need a wallet for this tutorial. The command lists each tool with its version. A line such as `OK    cardano-node 11.1.3 (required >= 11.0.0)` means the tool meets the scripts' requirements. On Linux it also reports whether Ledger udev rules are installed. A `WARN` for missing udev rules is expected on a fresh machine and does not fail the check. The command ends with `All checks passed` and exits with status 0.
+`--no-device` skips the hardware wallet check, so you do not need a wallet for this tutorial. The command lists each tool with its version. A line such as `OK    cardano-node 11.2.4 (required >= 11.0.0)` means the tool meets the scripts' requirements. On Linux it also reports whether Ledger udev rules are installed. A `WARN` for missing udev rules is expected on a fresh machine and does not fail the check. The command ends with `All checks passed` and exits with status 0.
 
 ## 6. Run one SPO script
 

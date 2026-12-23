@@ -7,13 +7,13 @@
     extra-substituters = [
       "https://cache.iog.io"
     ];
-    # Two keys: in December 2026 IOG's cache signs what it serves with the second
-    # and not with the first, so with the first alone Nix
-    # ignores the cache and builds GHC and cardano-node from source. The second
-    # is the one the flakes of cardano-node and cardano-cli name on their main
-    # branches. The first stays for paths signed before the change.
+    # The key IOG's cache signs with since December 2026. It is the one, and the
+    # only one, that the flake of the pinned cardano-node release names
+    # (cardano-node 11.2.4, a signed tag), and every path of the pinned
+    # cardano-node, cardano-cli and bech32 in the cache carries its signature.
+    # The older key (hydra.iohk.io:f/Ea+s+dFdN+...) signs nothing this flake
+    # pins and is no longer trusted here (issue 84).
     extra-trusted-public-keys = [
-      "hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ="
       "cache.iog.io:WRJe6Seo/cztEAe2f1vTQw26eX+7A37tnps9jdUsgJA="
     ];
     allow-import-from-derivation = true;
@@ -37,14 +37,18 @@
     # for the three systems. Back to `?ref=nixos-unstable` once that has it.
     nixpkgs-go.url = "github:nixos/nixpkgs/f252d7632ac559a171be4eb64e0c6a3d1e6d8032";
     cardano-node = {
-      url = "github:IntersectMBO/cardano-node?ref=11.1.3";
+      url = "github:IntersectMBO/cardano-node?ref=11.2.4";
       flake = true;
     };
-    # CLI is kept in its own repo and updates async from cardano-node
-    cardano-cli = {
-      url = "github:IntersectMBO/cardano-cli?ref=cardano-cli-11.2.3.0";
-      flake = true;
-    };
+    # cardano-cli has no input of its own: it is the one the cardano-node
+    # release builds (cardano-node.packages.<system>.cardano-cli), which is the
+    # version the release notes of the node list. IOG's cache keeps the builds
+    # of a node release and drops those of the cardano-cli repository: on
+    # 2026-12-23 it had no cardano-cli 11.2.3.0, 11.2.3.1 or 11.7.0.0 built
+    # from that repository, and had the cardano-cli 11.7.0.0 of cardano-node
+    # 11.2.4 for x86_64-linux and aarch64-darwin (issue 83). The release of
+    # cardano-cli 11.2.3.0 from its own repository also wrote an IPv4 pool
+    # relay byte-reversed (issue 81).
     # StakePool Operator Scripts (plain source tree, not a flake)
     spo-scripts = {
       url = "github:gitmachtl/scripts?ref=Update-2026-04";
@@ -52,7 +56,7 @@
     };
   };
 
-  outputs = { self, nixpkgs, nixpkgs-go, cardano-node, cardano-cli, spo-scripts, ... }@inputs:
+  outputs = { self, nixpkgs, nixpkgs-go, cardano-node, spo-scripts, ... }@inputs:
     let
       inherit (nixpkgs) lib;
 
@@ -66,7 +70,20 @@
 
           # Cardano Packages
           cardano-node-pkgs = cardano-node.packages.${system};
-          cardano-cli-pkgs = cardano-cli.legacyPackages.${system};
+          # The cardano-cli of the node release. versions.nix names its version
+          # for the scripts' bounds, the doctor and the readme; this refuses a
+          # node release that ships another one. It is evaluated only where
+          # cardano-cli is used, so the cheap checks stay cheap.
+          cardano-cli-pkgs = {
+            cardano-cli =
+              let
+                cli = cardano-node-pkgs.cardano-cli;
+                declared = versions.tools.cardano-cli.version;
+              in
+              assert lib.assertMsg (lib.getVersion cli == declared)
+                "cardano-node ${versions.tools.cardano-node.version} builds cardano-cli ${lib.getVersion cli}, but versions.nix declares ${declared}";
+              cli;
+          };
 
           # Cardano HW CLI (prebuilt release binaries)
           cardano-hw-cli = import ./tools/cardano-hw-cli.nix {
@@ -191,7 +208,9 @@
           ''
         );
 
-      # Drift detection between flake.lock and versions.nix.
+      # Drift detection between flake.lock and versions.nix. cardano-cli is not
+      # an input: its version is held where it is used (cardano-cli-pkgs above)
+      # and by the doctor in a development shell.
       manifestFailures = lib.concatLists (map
         (name:
           let
@@ -199,7 +218,7 @@
             locked = inputs.${name}.rev or "unknown";
           in lib.optional (declared != locked)
             "flake input ${name} is locked to ${locked} but versions.nix declares ${declared}")
-        [ "cardano-node" "cardano-cli" "spo-scripts" ]);
+        [ "cardano-node" "spo-scripts" ]);
 
       # SPO scripts' own runtime version requirements, checked at eval time.
       spoCompat = import ./tools/spo-compat.nix {

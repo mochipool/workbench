@@ -48,7 +48,7 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
             extra-substituters = https://cache.iog.io
-            extra-trusted-public-keys = hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ= cache.iog.io:WRJe6Seo/cztEAe2f1vTQw26eX+7A37tnps9jdUsgJA=
+            extra-trusted-public-keys = cache.iog.io:WRJe6Seo/cztEAe2f1vTQw26eX+7A37tnps9jdUsgJA=
             allow-import-from-derivation = true
 
       # The spo tests run under bubblewrap inside the Nix sandbox (tools/spo.nix
@@ -145,7 +145,7 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
             extra-substituters = https://cache.iog.io
-            extra-trusted-public-keys = hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ= cache.iog.io:WRJe6Seo/cztEAe2f1vTQw26eX+7A37tnps9jdUsgJA=
+            extra-trusted-public-keys = cache.iog.io:WRJe6Seo/cztEAe2f1vTQw26eX+7A37tnps9jdUsgJA=
             allow-import-from-derivation = true
 
       # As in the checks job: spo is built here again, with its tests.
@@ -156,9 +156,10 @@ jobs:
       # The Cardano tools come from IOG's binary cache, built there from the
       # revisions flake.nix pins. The cache drops old builds. Without them Nix
       # builds some 190 Haskell packages from source, which does not fit in CI
-      # (on 2026-12-23 cardano-node 11.1.3 was there and cardano-cli 11.2.3.0
-      # was not). This step says so in a few minutes and ends the job, where
-      # the next one would run into the time limit on every runner.
+      # (on 2026-12-23 cardano-node 11.1.3 was there and cardano-cli 11.2.3.0,
+      # then an input of its own, was not; since then cardano-cli is the one
+      # the node release builds). This step says so in a few minutes and ends
+      # the job, where the next one would run into the time limit on every runner.
       - name: The pinned Cardano tools are in the binary cache
         run: |
           missing=0

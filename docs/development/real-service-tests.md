@@ -227,6 +227,16 @@ cd spo && go test -count=1 -v -timeout 60m ./test/devnet/
 
 The script takes the node, cardano-cli and Ogmios from one Docker Hub image by the authors of Ogmios, pinned by digest. Where Docker Hub refuses (HTTP 429, a rate limit), `DEVNET_IMAGE` names another image with `cardano-node`, `cardano-cli`, `ogmios`, `jq` and a shell, and the public networks' files in `/config`; the runs below used one put together from the two GitHub release archives. Nothing is built from source.
 
+The default image has cardano-node 11.0.1. For the node and the cardano-cli of the [release set](../reference/release-set.md), put the two binaries of the cardano-node release archive (checked against the checksum file of the release) over those of the default image, and name the result in `DEVNET_IMAGE`:
+
+```dockerfile
+FROM cardanosolutions/cardano-node-ogmios:v7.0.0_11.0.1@sha256:4f5f5cd36634a0c52d40514621f8362a549dbae5e00e589a36628f63adf248e8
+COPY --chmod=0755 bin/cardano-node /usr/local/bin/cardano-node
+COPY --chmod=0755 bin/cardano-cli /usr/local/bin/cardano-cli
+```
+
+The journeys build their `spo` with one variable set otherwise (`spo/test/loopbackbin`): the pool's metadata is served from this machine, and the program as released reads it over https from a public address only. With `SPO_TEST_BINARY` the pool journey therefore stops at the registration.
+
 The guardrails journey needs a network that can foresee the 100000 slots a transaction is given: `DEVNET_K=20000 tools/devnet.sh up DIR`, with `SPO_TEST_GUARDRAILS=1`. With the default network it is skipped, and with that one no rewards are paid, so the pool journey needs the default.
 
 ### Against Demeter
@@ -256,6 +266,26 @@ cardano-node 11.0.1 (`97036a66`), cardano-cli of the same release, Ogmios v7.0.0
 | `TestJourneyGovernance` | passed | A DRep registers, votes, is counted and retires; information and no-confidence actions |
 | `TestJourneyGuardrails` | passed, on a network of its own (`DEVNET_K=20000`) | A treasury withdrawal and a parameter change with a Plutus guardrails script that always succeeds, evaluated by Ogmios |
 | `TestRollback` | passed | The network is cut in two; a transaction with 2 confirmations is rolled back, and both adapters then say that they do not know it |
+
+### Results, 2026-12-23, with the node of the release set
+
+cardano-node 11.2.4 and its cardano-cli 11.7.0.0, from the release archive of cardano-node (the checksum its release publishes), over the default image; Ogmios v7.0.0 (`b3a830a1`) as before; protocol version 10.0. In one microVM with 2 CPUs and 8 GiB. Three runs: the whole package twice, then three journeys again.
+
+| Test | Result |
+| --- | --- |
+| `TestTheAdaptersReadTheChain`, `TestOgmiosFollows`, `TestASecondSubmissionIsNotARejection` | passed in both whole runs |
+| `TestTheAdaptersAgree` | passed, once the test read the genesis of this cardano-cli (below) |
+| `TestJourneyMoney` | passed in two runs of three, node and Ogmios. In one run the node half lost a transaction (below); the Ogmios half passed |
+| `TestJourneyRewards`, `TestJourneyGovernance` | passed |
+| `TestJourneyPool` | passed twice, once the binary could read the metadata (below). The pool is registered with the relay `IP:192.0.2.7:3001`, and cardano-cli reads `"IPv4": "192.0.2.7"` back from the node's ledger: the address is on chain in network order (register BLK1) |
+| `TestRollback` | passed in two runs of three; in one the two halves did not become one chain within 3 minutes, after the half with the transaction had won four times |
+| `TestJourneyGuardrails` | not run with this node |
+
+What the runs found, all in the tests and none in the program:
+
+* **cardano-cli 11.7.0.0 writes the pools and the stake of a new genesis elsewhere**: `staking` is empty, and they are under `extraConfig.stakePools` and `extraConfig.stakeCredentials`. The tests read both places. `spo` reads neither.
+* **The pool journey could not register**: since review nine the program reads pool metadata over https from a public address only, and the journey serves it from this machine. The journeys' binary is built with that one variable set otherwise (`spo/test/loopbackbin`).
+* **A transaction can be lost on this network, and a journey that sent it then fails.** Both producers made a block in slot 28; the node that had the transaction in its block switched to the other's, which did not hold it, and a node does not put the transactions of a block it leaves back into its mempool. `spo` said what was true ("in the mempool, in no block yet", then "has not seen it") and ended its wait after 5 minutes. With two producers and an active-slot coefficient of 0.5, both lead the same slot about once in twelve. Seen once in three runs; whether it is more frequent than with cardano-node 11.0.1 was not measured. Run the journey again.
 
 ### On a real ledger, only on stand-ins, not tried
 

@@ -50,7 +50,7 @@ Where to read on: [spo CLI](./docs/reference/spo-cli.md), [first collaboration](
 | Tool | Purpose | Source |
 | --- | --- | --- |
 | [cardano-node](https://github.com/IntersectMBO/cardano-node) + `bech32` | Node & utilities | nix flake (IOG cache) |
-| [cardano-cli](https://github.com/IntersectMBO/cardano-cli) | Command-line interface | nix flake (IOG cache) |
+| [cardano-cli](https://github.com/IntersectMBO/cardano-cli) | Command-line interface | the one the cardano-node release builds (IOG cache) |
 | [SPO Scripts](https://github.com/gitmachtl/scripts) | Operator script collection | locked flake input |
 | [cardano-hw-cli](https://github.com/vacuumlabs/cardano-hw-cli) | Ledger/Trezor/Keystone signing | official release binaries |
 | [cardano-signer](https://github.com/gitmachtl/cardano-signer) | CIP-8/CIP-36 signing & verification | official release binaries |
@@ -70,8 +70,8 @@ Pinned versions and the minimum/maximum versions the SPO scripts (`Update-2026-0
 
 | Tool | Pinned | Required min | Required max |
 | --- | --- | --- | --- |
-| cardano-node | 11.1.3 | ≥ 11.0.0 | — |
-| cardano-cli | 11.2.3.0 | ≥ 11.0.0 | — |
+| cardano-node | 11.2.4 | ≥ 11.0.0 | — |
+| cardano-cli | 11.7.0.0 | ≥ 11.0.0 | — |
 | cardano-hw-cli | 1.20.0 | ≥ 1.20.0 | — |
 | cardano-signer | 1.35.0 | ≥ 1.35.0 | — |
 

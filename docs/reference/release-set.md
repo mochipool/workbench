@@ -20,7 +20,11 @@ A list of Nix system strings. Currently `x86_64-linux`, `aarch64-linux`, `aarch6
 
 ### tools.cardano-cli
 
-Same fields as `cardano-node`. The `ref` has the form `cardano-cli-<version>`.
+| Field | Meaning |
+| --- | --- |
+| `version` | Version string, checked against the scripts' CLI requirements, by the doctor, and against the cardano-cli that the pinned cardano-node release builds. |
+
+cardano-cli is not a flake input and has no `ref` or `rev`: the flake takes it from the cardano-node input (`cardano-node.packages.<system>.cardano-cli`), which is the version the node's release notes list. IOG's binary cache keeps that build for as long as it keeps the node release; it does not keep the builds of the cardano-cli repository for long.
 
 ### tools.spo-scripts
 
@@ -64,7 +68,9 @@ All three exist for every supported system as `checks.<system>.<name>`.
 
 ### version-manifest
 
-For `cardano-node`, `cardano-cli` and `spo-scripts`, compares `tools.<name>.rev` with the revision the flake input is locked to. Any difference is reported as `flake input <name> is locked to <rev> but versions.nix declares <rev>`.
+For `cardano-node` and `spo-scripts`, compares `tools.<name>.rev` with the revision the flake input is locked to. Any difference is reported as `flake input <name> is locked to <rev> but versions.nix declares <rev>`.
+
+`tools.cardano-cli.version` is held elsewhere, because reading it from the node input evaluates the Haskell packages. Every output that uses cardano-cli (the development shells, `spo`, the parity check) fails to evaluate with `cardano-node <version> builds cardano-cli <version>, but versions.nix declares <version>` when the two differ, and `workbench-doctor` compares the version the binary prints.
 
 ### spo-compat
 

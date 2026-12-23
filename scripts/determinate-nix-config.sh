@@ -2,10 +2,10 @@
 set -eu
 
 IOG_CACHE="https://cache.iog.io"
-# Two keys: in December 2026 the cache signs with the second; the first is for
-# paths signed before that. With the first alone Nix ignores the cache and builds
-# everything from source.
-IOG_KEY="hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ= cache.iog.io:WRJe6Seo/cztEAe2f1vTQw26eX+7A37tnps9jdUsgJA="
+# The key the cache signs with since December 2026, and the only one the pinned
+# cardano-node release names. The older hydra.iohk.io key signs nothing the
+# flake pins; a line with it is removed below and not written again.
+IOG_KEY="cache.iog.io:WRJe6Seo/cztEAe2f1vTQw26eX+7A37tnps9jdUsgJA="
 
 SYSTEM_CONF="/etc/nix/nix.custom.conf"
 USER_CONF="$HOME/.config/nix/nix.conf"
@@ -64,9 +64,6 @@ grep -q '^allow-import-from-derivation = true' "$USER_CONF" 2>/dev/null \
   || printf '%s\n' 'allow-import-from-derivation = true' >> "$USER_CONF"
 
 echo "==> Verifying active config"
-nix config show trusted-public-keys | grep -q 'hydra.iohk.io:' \
-  || { echo "ERROR: hydra.iohk.io key is still missing from trusted-public-keys" >&2; exit 1; }
-
 nix config show trusted-public-keys | grep -q 'cache.iog.io:WRJe6Seo' \
   || { echo "ERROR: the cache.iog.io key is still missing from trusted-public-keys" >&2; exit 1; }
 
