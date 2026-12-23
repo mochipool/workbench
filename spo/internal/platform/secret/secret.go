@@ -46,7 +46,9 @@ var ErrDestroyed = errors.New("secret: buffer destroyed")
 // process's locked-memory budget.
 var ErrMemoryLimit = errors.New("secret: locked-memory limit reached (destroy unused secrets or raise RLIMIT_MEMLOCK)")
 
-// reservePages is kept free for pages memguard locks for its own use.
+// reservePages is kept free for pages memguard locks for its own use (its key,
+// if an enclave is ever used) and for pages anything else in the process locks
+// after the budget was set.
 const reservePages = 8
 
 // Stats is a snapshot of the locked-memory budget.
@@ -74,12 +76,13 @@ var acct struct {
 //     of two of maxSecret+4 bytes, and the payload copied out of it (for 1 MiB
 //     that is 2 MiB and 1 MiB);
 //   - the reserve for pages memguard locks for itself (reservePages);
-//   - on macOS, the pages the system counts against the limit that this
-//     process did not lock (systemSharePages).
+//   - on macOS, what the limit lacks before this package locks anything
+//     (systemShare bytes, in whole pages).
 //
 // With 4 KiB pages and maxSecret = 1 MiB that is 14 pages plus 3 MiB:
 // 3,203,072 bytes. With 64 KiB pages it is 4,063,232. On macOS, with 16 KiB
-// pages, it is 30 pages plus 3 MiB: 3,637,248. The limit most systems
+// pages, it is 30 pages plus 3 MiB: 3,637,248 (with 4 KiB pages, on Intel,
+// where nothing was measured, 78 pages plus 3 MiB). The limit most systems
 // grant an ordinary user is far above this (typically 8 MiB or more), but
 // containers and some service managers set it to 64 KiB, which is too little:
 // raise it (LimitMEMLOCK=, ulimit -l) or the store reports ErrMemoryLimit.
@@ -91,7 +94,7 @@ func MinimumBudget(maxSecret int) uint64 {
 	for framed < maxSecret+4 {
 		framed <<= 1
 	}
-	return (6+reservePages+systemSharePages)*ps + pagesFor(framed) + pagesFor(maxSecret)
+	return (6+reservePages)*ps + pagesFor(systemShare) + pagesFor(framed) + pagesFor(maxSecret)
 }
 
 // The share of the system is measured for limits up to measureUpTo, and looked
@@ -103,13 +106,16 @@ const (
 
 // measuredLimit is how much of a limit of limit bytes the system will really
 // lock for this process: the largest whole number of pages, at most
-// measurePages below the limit, that ask accepts in one piece. A refusal costs
-// nothing, because a system checks its limit before it locks a page, and the
-// one acceptance locks that many bytes for a moment. So a limit above
-// measureUpTo is not measured: measurePages pages are taken off it, which is
-// little of that much. The same when every question is refused, since then
-// something other than this limit refuses, and each buffer's own question
-// (reserve) will say so.
+// measurePages below the limit, that ask accepts in one piece. It is used on
+// macOS, whose kernel compares the size with the limit before it locks a page
+// (as its published source reads), so a refusal locks nothing, and the one
+// acceptance locks that many bytes for a moment. So a limit above measureUpTo
+// is not measured: measurePages pages are taken off it, which is little of
+// that much. The same when every question is refused: that is a guess and can
+// be too high, and then each buffer's own question (reserve) gives
+// ErrMemoryLimit. A refusal that passes (macOS also has a limit for all
+// processes together) can make the answer up to measurePages pages too low for
+// the life of the process.
 func measuredLimit(limit, ps uint64, ask func(int) error) uint64 {
 	limit -= limit % ps
 	unmeasured := uint64(0)
@@ -220,9 +226,11 @@ var lockable = lockableBySystem
 // not called. The question and memguard's own lock are one step for this
 // process (guarded holds makeMu over both), so two goroutines cannot both be
 // told yes for the last page. Another process can still take the last of a
-// system-wide limit in between, and memguard's own buffers (its key, which it
-// renews in the background) are made outside the lock; the reserve of the
-// budget is for those.
+// system-wide limit in between, and memguard makes buffers of its own outside
+// the lock: its key, four pages, made the first time an enclave is used. This
+// package uses no enclave (memguard 0.23.0 makes the key for nothing else, and
+// renewing it locks nothing), so the reserve of the budget is spare today, and
+// it is what a library that locks pages of its own would take from.
 func reserve(n int) (cost, epoch uint64, err error) {
 	cost, epoch, err = charge(n)
 	if err != nil || cost == 0 {

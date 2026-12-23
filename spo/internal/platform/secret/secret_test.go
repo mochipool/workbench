@@ -299,11 +299,11 @@ func TestTryReadNeverLocksBeyondTheBudget(t *testing.T) {
 func TestMinimumBudget(t *testing.T) {
 	ps := uint64(os.Getpagesize())
 	got := MinimumBudget(1 << 20)
-	want := (14+systemSharePages)*ps + 3<<20
+	want := 14*ps + pagesFor(systemShare) + 3<<20
 	if got != want {
 		t.Errorf("MinimumBudget(1 MiB) = %d, want %d", got, want)
 	}
-	if ps == 4096 && systemSharePages == 0 && got != 3203072 {
+	if ps == 4096 && systemShare == 0 && got != 3203072 {
 		t.Errorf("the documented figure for 4 KiB pages is 3,203,072; got %d", got)
 	}
 }

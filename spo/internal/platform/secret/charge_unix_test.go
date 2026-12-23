@@ -29,22 +29,36 @@ const (
 // it can lock, how many pages inside a mapping of three with the outer two
 // closed (the shape of a guarded buffer), the same again after everything was
 // released, whether half the limit can be locked in one piece, and what
-// measuredLimit finds. Linux charges the locked pages and nothing else. macOS
-// takes some pages off the limit first (systemSharePages says how many are
-// allowed for), which is why the budget there starts from the measured limit.
+// measuredLimit finds. On Linux all of the limit can be locked. On macOS some
+// of it cannot (systemShare says how much is allowed for), which is why the
+// budget there starts from the measured limit. A limit the user may not set is
+// left out, and so is everything for a user who is not held to limits.
 func TestTheSystemChargesTheLockedPagesOnly(t *testing.T) {
 	ps := os.Getpagesize()
 	if os.Getenv(chargeChild) != "" {
-		measureCharge(ps, chargeWide)
-		measureCharge(ps, chargePages)
+		var rl unix.Rlimit
+		if err := unix.Getrlimit(unix.RLIMIT_MEMLOCK, &rl); err != nil {
+			fmt.Println("getrlimit:", err)
+			os.Exit(1)
+		}
+		for _, pages := range []int{chargeWide, chargePages} {
+			if uint64(rl.Max) < uint64(pages*ps) {
+				fmt.Printf("charge: a limit of %d pages is above the hard limit of %d bytes\n", pages, uint64(rl.Max))
+				continue
+			}
+			measureCharge(ps, pages)
+		}
 		os.Exit(0)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestTheSystemChargesTheLockedPagesOnly$", "-test.count=1")
 	cmd.Env = append(os.Environ(), chargeChild+"=1")
 	out, err := cmd.CombinedOutput()
 	ms := regexp.MustCompile(`charge: limit=(\d+) single=(\d+) shaped=(\d+) again=(\d+) big=(\d) measured=(\d+)`).FindAllSubmatch(out, -1)
-	if err != nil || len(ms) != 2 {
+	if err != nil {
 		t.Fatalf("the measuring child: %v\n%s", err, out)
+	}
+	if len(ms) == 0 {
+		t.Skipf("the hard limit of this user is below %d pages, so no limit can be set to measure under:\n%s", chargePages, out)
 	}
 	for _, m := range ms {
 		n := func(i int) int { v, _ := strconv.Atoi(string(m[i])); return v }
@@ -57,8 +71,8 @@ func TestTheSystemChargesTheLockedPagesOnly(t *testing.T) {
 		if shaped != single || again != single || !big {
 			t.Errorf("limit %d: the system does not charge what the budget counts: %d single pages, so want %d, %d and true", limit, single, single, single)
 		}
-		if taken := limit - single; taken < 0 || taken > systemSharePages {
-			t.Errorf("limit %d: the system takes %d pages of the limit for itself, and MinimumBudget allows for %d", limit, taken, systemSharePages)
+		if missing := (limit - single) * ps; missing < 0 || missing > systemShare {
+			t.Errorf("limit %d: %d bytes of the limit cannot be locked, and MinimumBudget allows for %d", limit, missing, systemShare)
 		}
 		if measured != single {
 			t.Errorf("limit %d: measuredLimit says %d pages, and %d single pages could be locked", limit, measured, single)
