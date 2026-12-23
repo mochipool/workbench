@@ -52,7 +52,7 @@ type CounterMismatchError struct {
 }
 
 func (e *CounterMismatchError) Error() string {
-	return fmt.Sprintf("the chain requires operational certificate counter %d, not %d; nothing was written; run again with counter %d",
+	return fmt.Sprintf("the chain requires operational certificate counter %d, not %d; nothing was written; run again with --counter %d",
 		e.Required, e.Issued, e.Required)
 }
 

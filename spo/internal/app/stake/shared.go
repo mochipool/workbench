@@ -271,7 +271,10 @@ func poolOfWord(r ports.NamedReader, s string) (chain.PoolID, error) {
 	}
 	cold, err := get(r, ports.NamedRef{Name: word.Name, Kind: ports.NodeVKey})
 	if err != nil {
-		return chain.PoolID{}, fmt.Errorf("the pool word %q is neither a pool id nor a stored pool: %w", s, err)
+		// A pool imported without its keys has a name here and no cold key, so
+		// the refusal says how such a pool is named (SPO-05b-IF-003 knows a
+		// name only by its cold verification key).
+		return chain.PoolID{}, fmt.Errorf("the pool word %q is neither a pool id nor a pool whose cold verification key is stored here; a pool that is here without its keys is named by its id, which `spo pool status %s` prints: %w", s, word.Name, err)
 	}
 	env, err := keyfile.ParseEnvelope(cold)
 	if err != nil {

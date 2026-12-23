@@ -322,7 +322,7 @@ What to know, and no fault of `spo`:
 
 ## Koios, live, on preprod
 
-The first run of the released binary against the public Koios of a public network: by hand, 2026-12-23, in a container with 2 CPUs and 4 GiB, a workspace in light mode with throw-away keys. No node. **No transaction was sent**: the address had no funds yet, so everything below is a read, a key or a file.
+The first run of the released binary against the public Koios of a public network: by hand, 2026-12-23, in a container with 2 CPUs and 4 GiB, a workspace in light mode with throw-away keys. No node. It had two parts: reads, keys and files while the address had no funds, and then [transactions](#transactions-on-preprod) once the faucet had paid it.
 
 | What | Result |
 | --- | --- |
@@ -341,7 +341,38 @@ What it found, both fixed with a recorded answer and a test:
 * **A new stake key could not be registered in light mode.** Koios answers `[]` for a stake address that was never in a transaction, and one element with `"status":"not registered"` only for one the chain has seen. The answers recorded on preview in November were of the second kind, the upstream note said the first never happens, and the reader took `[]` for "Koios gave no answer": `stake register` refused unless `--allow-unverified` was passed. `[]` is now "not registered", as upstream reads it (SPO-Clight-OUT-007).
 * **`pool status` through Koios said "not stated by the source" for pledge and cost**, and showed no margin, reward address or metadata, though Koios states them. They are read now, for display.
 
-Still not done on a public network: any transaction (payment, stake, pool, governance) through Koios' submit endpoint, the wait for it, script evaluation, and Calidus.
+### Transactions on preprod
+
+The same day, from a microVM with 2 CPUs and 4 GiB, with the binary that has the two fixes. Thirteen transactions, each built natively, signed in the workspace, sent through Koios' submit endpoint and waited for with `--wait`; every one was in a block within two minutes, and the state was read back from Koios afterwards. Ids are of preprod.
+
+| Command | Transaction | Read back |
+| --- | --- | --- |
+| `wallet send owner pay 25000000 --message …` | `5b579205…7f10ed` | 25 ADA at the destination |
+| `stake register owner owner` | `ff96f0fb…0061b2` | registered, deposit 2 ADA |
+| `drep register soakdrep owner --first-registration` | `b9e2083e…e49ea6` | registered, deposit 500 ADA, expires epoch 353 |
+| `stake delegate owner POOL-ID --single-source` | `3f874670…20aec9` | delegated to the live pool |
+| `stake vote-delegate owner DREP-ID` | `7da8b360…b5bbb9` | vote delegated to the DRep |
+| `vote submit owner FILE` (DRep, yes, on an open info action) | `a221fd8e…948e4a` | Koios lists the vote |
+| `pool register soak owner --first-registration --single-source` | `ba086816…274354` | registered: pledge, cost, margin, reward address, metadata URL and hash as sent |
+| `stake register pay pay`, then `stake deregister pay pay --single-source` | `662e3196…c5d51d`, `5aff1419…e99ea3` | not registered; the deposit is back |
+| `vote submit owner FILE` (the pool, no, same action; signed by the cold key) | `c26cd610…428ca0` | in a block |
+| `pool register soak owner --single-source` (margin 0.03 to 0.05) | `201a0939…78cc0f` | re-registration, no deposit |
+| `pool retire soak owner` | `0fd50c4b…1d6f60` | retiring at epoch 334 |
+| `drep retire soakdrep owner --single-source` | `00822881…e7837a` | not registered; 500 ADA back |
+
+Between them: `pool opcert check` gave OK against the chain (no block made, so counter 0), and a KES rotation issued a second certificate with the counter the chain requires.
+
+The pool's metadata was 155 bytes on a public paste service; the registration fetched it and compared its hash before anything was signed. Pool registration and retirement take no `--yes` and are asked at a terminal, so they ran on a pseudo-terminal that answered the questions.
+
+What the transactions showed:
+
+* **Koios lists a new pool late.** `/pool_updates` has the registration as soon as its block is in, but `/pool_info` and `/pool_list` answered `[]` for between six and nine and a half minutes after it. In that time `pool status`, `pool opcert counter` and `pool opcert check` say "unknown: koios does not know this pool", which is true and reads like a failure. Not changed.
+* **A pool imported without its keys is not accepted by name in `stake delegate`**: the pool word is an id or a pool whose cold verification key is here (SPO-05b-IF-003). The refusal used to name a missing file; it now says that such a pool is named by its id.
+* **The counter refusal** "the chain requires operational certificate counter 0, not 1" now names `--counter`.
+* **Every command that rests on one provider asks for `--single-source`**, and `drep register` asks for `--first-registration`, since Koios cannot tell a DRep that never existed from one it does not know. With only Koios configured that is one refusal per command before it goes through. A second provider would remove it.
+* `status` lists an imported pool that has no keys here under "Needs attention", with `pool kes generate` as the next step. That is advice for a pool one operates; for one that is only watched it is noise. Not changed.
+
+Still not done on a public network: a rewards claim (nothing was earned yet), the return of a pool deposit at the epoch boundary, a multi-party or hardware-wallet signature, tokens, a governance action of one's own, script evaluation, and Calidus. Nothing was done on mainnet.
 
 ## Networks
 
