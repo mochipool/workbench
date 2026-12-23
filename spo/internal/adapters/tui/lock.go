@@ -247,7 +247,9 @@ func (m *model) lockView() string {
 		add(t.Prompt.Render, p.text)
 		typed := p.line.String()
 		if p.secret {
-			typed = p.mask.view()
+			// the locked screen is the one a passer-by sees: not even the length
+			// of what is typed (SPO-Xmail-SEC-721)
+			typed = p.mask.hidden()
 		}
 		body = append(body, ui.Truncate(t, "> "+typed+"_", inner))
 		hints = []ui.Hint{bindingHint(km.Lock.Answer), bindingHint(km.Lock.Cancel)}

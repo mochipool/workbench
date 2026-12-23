@@ -1355,7 +1355,7 @@ func (m *model) activityView() ([]string, keys) {
 		}
 		ans, kind := p.line.view(), "typed text"
 		if p.secret {
-			ans, kind = p.mask.view(), "hidden: nothing you type is shown or kept"
+			ans, kind = p.mask.hidden(), hiddenWords // SPO-Xmail-SEC-721
 		}
 		modal = append(modal, "> "+ans+"_", m.th.Faint.Render("("+kind+")"))
 	}

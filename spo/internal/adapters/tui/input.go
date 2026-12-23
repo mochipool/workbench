@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"strings"
 	"unicode/utf8"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
@@ -114,4 +113,5 @@ func (m *maskedInput) take() *secret.Buffer {
 	return secret.Take(b)
 }
 
-func (m *maskedInput) view() string { return strings.Repeat("•", m.n()) }
+// A masked input has no view of its own: every screen draws hidden()
+// (view_dialogs.go), the same mask whatever was typed (SPO-Xmail-SEC-721).

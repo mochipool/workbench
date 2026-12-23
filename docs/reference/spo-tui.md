@@ -196,15 +196,18 @@ Type a line and press `enter`: it runs `spo message`. `up` `down` `PgUp` `PgDn` 
 `enter` on a signing request runs `party review` and shows it from the top, where `BEFORE YOU SIGN` and the `!!` lines are. `a` runs `party approve` for that request, `r` opens the form of `party refuse`, which asks for a reason. The approval shows the review again, from its top, and takes `yes` only after every row has been on the screen: page down to the question. Then it asks for the passphrase or the authenticator, and that prompt is the approval. So a small terminal can approve: 80 by 24 is enough. What arrives meanwhile changes only the lists and the status line.
 
 ```
-[rows 1-15 of 107] $ spo party approve -- 10ef4e29...
-BEFORE YOU SIGN
-...
+[asks] $ spo party approve -- 10ef4e29...                    [rows 1-14 of 107]
+▲ Read to the end before you can approve: 14 of 107 rows seen. pgdn reads on.
+━━━━━━━━─────────────────────────────────────────────────── 14 of 107 rows seen
+BEFORE YOU SIGN                                                               ┃
+...                                                                           │
+── Question from the command ───────────────────────── [MAINNET: real funds] ──
 NET 0.000000 ADA leaves you; request 10ef4e29 body 8dca14ef. Sign this
-  transaction? [y/N]
-> y_
-Read it all first: 88 rows below were not on the screen yet (pgdn). Then answer
-again.
+transaction? [y/N]
+> y_                                                  enter answer · esc cancel
 ```
+
+The first row says how the run stands (`asks`), the command line, and which rows are in view. The banner and the bar under it say how much of the review was on the screen; they turn to "all 107 rows were on the screen. You can answer." at the end. An answer given before that is not passed on: the screen says how many rows are still below. The question's title carries the network, on mainnet with the words `real funds`.
 
 ## Prompts and secrets
 
