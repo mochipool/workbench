@@ -153,6 +153,29 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
+      # The Cardano tools come from IOG's binary cache, built there from the
+      # revisions flake.nix pins. The cache drops old builds. Without them Nix
+      # builds some 190 Haskell packages from source, which does not fit in CI
+      # (on 2026-12-23 cardano-node 11.1.3 was there and cardano-cli 11.2.3.0
+      # was not). This step says so in a few minutes and ends the job, where
+      # the next one would run into the time limit on every runner.
+      - name: The pinned Cardano tools are in the binary cache
+        run: |
+          missing=0
+          for tool in cardano-node cardano-cli; do
+            if ! path=$(nix eval --accept-flake-config --raw ".#packages.${{ matrix.system }}.$tool.outPath"); then
+              echo "::warning::$tool could not be evaluated; the next step says why"
+              continue
+            fi
+            if nix path-info --store https://cache.iog.io "$path" > /dev/null 2>&1; then
+              echo "$tool: $path is in cache.iog.io"
+            else
+              echo "::error::$tool of the pinned revision ($path) is not in cache.iog.io and would be built from source. Move the pin (versions.nix, flake.nix) to a release the cache has."
+              missing=1
+            fi
+          done
+          exit $missing
+
       - name: Validate ${{ matrix.network }} environment
         run: |
           nix develop --accept-flake-config .#${{ matrix.network }} --command bash 00_common.sh
