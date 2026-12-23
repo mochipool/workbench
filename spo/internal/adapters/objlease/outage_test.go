@@ -347,7 +347,11 @@ func TestATakeKeepsTryingThrough503(t *testing.T) {
 	e.srv.Inject(slowDown(s3stand.OpPut))
 	a, pl, _ := e.logged(nil)
 	done := background(ctxT(t, 10*time.Second), a)
-	waitFor(t, "two takes", func() bool { return pl.count() >= 2 })
+	// A take is counted when it is sent, and the takes follow one another: when
+	// the third is sent the first two have been answered, and both got the 503.
+	// Waiting for two only was a race, lost once on a slow macOS runner: the
+	// second was still on its way when the fault was cleared, and it landed.
+	waitFor(t, "three takes", func() bool { return pl.count() >= 3 })
 	if !quiet(done) || held(a) {
 		t.Fatal("a take answered 503 ended Acquire or held")
 	}
