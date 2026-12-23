@@ -19,15 +19,17 @@ var _ chainport.CalidusKeyReader = (*Client)(nil)
 // for the subject (SPO-15-EXT-007, SPO-15-INV-007). Light mode reads Koios
 // for `query` (SPO-15-MODE-002).
 //
-// UNCONFIRMED: the shape of the answer is taken from the Koios API
-// documentation (members pool_id_bech32, pool_status, calidus_nonce,
-// calidus_pub_key, calidus_id_bech32, tx_hash, epoch_no, block_height,
-// block_time), not from a recorded response of the public API. The decoder is
-// strict about the members the use case shows (a member of the wrong type is an
-// error) and tolerant of absent ones, which are shown as missing
-// (SPO-15-OUT-005). The testdata file is written by hand to that shape.
-// Check it against a live answer (docs/development/hardware-device-checklist.md
-// is for devices; the Koios check is recorded in the handoff).
+// The shape of the answer was first taken from the Koios API documentation
+// (members pool_id_bech32, pool_status, calidus_nonce, calidus_pub_key,
+// calidus_id_bech32, tx_hash, epoch_no, block_height, block_time) and was
+// confirmed against the public Koios of preprod on 2026-12-23, which adds two
+// members, registered and bytes (testdata/pool_calidus_keys_registered.json).
+// The decoder is strict about the members the use case shows (a member of the
+// wrong type is an error) and tolerant of absent ones, which are shown as
+// missing (SPO-15-OUT-005).
+//
+// The filter on pool_status is upstream's, and it leaves out the key of a pool
+// that is retiring: Koios lists it with pool_status "retiring".
 //
 // A full page of rows may be truncated: it is refused with the advice to name a
 // subject, never returned as the whole list.

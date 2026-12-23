@@ -372,7 +372,25 @@ What the transactions showed:
 * **Every command that rests on one provider asks for `--single-source`**, and `drep register` asks for `--first-registration`, since Koios cannot tell a DRep that never existed from one it does not know. With only Koios configured that is one refusal per command before it goes through. A second provider would remove it.
 * `status` lists an imported pool that has no keys here under "Needs attention", with `pool kes generate` as the next step. That is advice for a pool one operates; for one that is only watched it is noise. Not changed.
 
-Still not done on a public network: a rewards claim (nothing was earned yet), the return of a pool deposit at the epoch boundary, a multi-party or hardware-wallet signature, tokens, a governance action of one's own, script evaluation, and Calidus. Nothing was done on mainnet.
+### Two operators, Calidus, an action and tokens on preprod
+
+Later the same day, in the same microVM, eight more transactions. A second workspace stood for a second operator; files went between the two by hand, as they would on a carried medium. A tailnet session between two machines was not part of it ([Networks](#networks) covers that).
+
+| What | Transaction | Read back |
+| --- | --- | --- |
+| **A signature from another operator.** The first workspace took in the second's public stake key (`stake import-key`, the four groups typed at the terminal), built `stake register carol owner --collect`, wrote the witness file; the second showed and signed it (`tx witness sign`, asked at the terminal); the first imported the witness and sent | `46d727d4…3cae50` | the second operator's stake key is registered |
+| **A shared wallet, 2 of 2**, of one key in each workspace: paid into, then `wallet shared send --collect`, the second member's witness by file, `tx witness send` | `862fdd29…4bc0cd` (in), `f9233665…44bb77` (out) | 5 ADA at the destination |
+| **Calidus**: `pool calidus new`, `pool calidus register-metadata` signed by the pool's cold key, on chain with `wallet send … --metadata-record` | `68337d2d…811bb7` | Koios lists the key for the pool |
+| **A governance action of one's own**: `action create info` with an anchor document on a paste service, `action submit` (deposit 1000 ADA) | `aeeaa6e8…a5716f` | the action is open until epoch 339; the stake account shows its deposit |
+| **Tokens**: `policy new`, `asset mint` of 1000, `wallet send-assets` of 250, `asset burn` of 750 | `d123af4c…17dd98`, `31201f1c…438b86`, `5cb79f5e…0b2bc5` | 250 at the destination, the record says mint 1000 and burn 750 |
+
+What these showed:
+
+* **The Koios `pool_calidus_keys` answer has the shape its reader was written to** from the documentation, with two more members (`registered`, `bytes`). A live row is recorded and tested; the reader is no longer unconfirmed.
+* `pool calidus status POOL` says "no Calidus key is registered" for a pool that is **retiring**: the filter `pool_status=eq.registered` is upstream's (SPO-15-EXT-007), and Koios lists such a pool as `retiring`. The key was on chain and Koios had it. Not changed.
+* Importing another operator's public key, signing a carried transaction, sending a collected one, and a payment out of a shared wallet are asked at a terminal and take no `--yes`, like pool registration.
+
+Still not done on a public network: a rewards claim (nothing was earned yet), the return of a pool deposit and of an action's deposit, a hardware-wallet signature, a signature collected over a tailnet session, a governance action with a guardrails script (script evaluation), and a token-registry entry. Nothing was done on mainnet.
 
 ## Networks
 
