@@ -15,8 +15,16 @@ const (
 	MaxTxFeePerByte Lovelace = 10_000
 	// MaxTxFeeFixed is the most minFeeB may be, 10 ADA (mainnet: 155381).
 	MaxTxFeeFixed Lovelace = 10_000_000
-	// MaxCoinsPerUTxOByte is the most coinsPerUTxOByte may be (mainnet: 4310).
-	MaxCoinsPerUTxOByte Lovelace = 100_000
+	// MaxCoinsPerUTxOByte is the most coinsPerUTxOByte may be (mainnet: 4310),
+	// about 4.6 times mainnet's price. It is tighter than the other bounds
+	// because it is not a fee: an output that carries a token to somebody else
+	// is given the minimum it must hold, so a provider that lies inside the bound
+	// hands that recipient the operator's ADA and no fee rule sees it. At this
+	// bound an output of one token holds 4.74 ADA, under 5
+	// (TestAOneTokenOutputAtTheBoundHoldsUnderFiveADA in adapters/native); at
+	// 100 000, the bound before, it held 23.7. A governance change of the price
+	// beyond the bound needs a release of this program that raises it.
+	MaxCoinsPerUTxOByte Lovelace = 20_000
 	// MinMaxTxSize and MaxMaxTxSize bound maxTxSize (mainnet: 16384).
 	MinMaxTxSize uint64 = 1_000
 	MaxMaxTxSize uint64 = 1 << 20
@@ -45,7 +53,7 @@ func CheckParameters(p ProtocolParameters, src Source) error {
 	case p.TxFeeFixed > MaxTxFeeFixed:
 		return refuse("the fixed fee (minFeeB)", fmt.Sprintf("%d lovelace", p.TxFeeFixed), fmt.Sprintf("above the bound of %d lovelace, 10 ADA (mainnet: 155381)", MaxTxFeeFixed))
 	case p.CoinsPerUTxOByte > MaxCoinsPerUTxOByte:
-		return refuse("the price of a UTxO byte (coinsPerUTxOByte)", fmt.Sprintf("%d lovelace", p.CoinsPerUTxOByte), fmt.Sprintf("above the bound of %d lovelace (mainnet: 4310)", MaxCoinsPerUTxOByte))
+		return refuse("the price of a UTxO byte (coinsPerUTxOByte)", fmt.Sprintf("%d lovelace", p.CoinsPerUTxOByte), fmt.Sprintf("above the bound of %d lovelace (mainnet: 4310; a token output to somebody else holds the minimum this price sets, so a price beyond the bound needs a release of this program that raises it)", MaxCoinsPerUTxOByte))
 	case p.MaxTxSize < MinMaxTxSize || p.MaxTxSize > MaxMaxTxSize:
 		return refuse("the maximum transaction size (maxTxSize)", fmt.Sprintf("%d bytes", p.MaxTxSize), fmt.Sprintf("outside the bounds of %d to %d bytes (mainnet: 16384)", MinMaxTxSize, MaxMaxTxSize))
 	}

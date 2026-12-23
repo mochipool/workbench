@@ -44,7 +44,8 @@ func TestProtocolParametersOutsideTheirBoundsAreRefused(t *testing.T) {
 	}{
 		"fixed fee":      {func(p *ProtocolParameters) { p.TxFeeFixed = 4_000_000_000 }, "minFeeB) from ogmios is 4000000000 lovelace, above the bound of 10000000"},
 		"fee per byte":   {func(p *ProtocolParameters) { p.TxFeePerByte = MaxTxFeePerByte + 1 }, "minFeeA) from ogmios is 10001 lovelace"},
-		"utxo byte":      {func(p *ProtocolParameters) { p.CoinsPerUTxOByte = MaxCoinsPerUTxOByte + 1 }, "coinsPerUTxOByte) from ogmios is 100001"},
+		"utxo byte":      {func(p *ProtocolParameters) { p.CoinsPerUTxOByte = MaxCoinsPerUTxOByte + 1 }, "coinsPerUTxOByte) from ogmios is 20001 lovelace, above the bound of 20000"},
+		"mainnet x 5":    {func(p *ProtocolParameters) { p.CoinsPerUTxOByte = 5 * 4310 }, "needs a release of this program that raises it"},
 		"small size":     {func(p *ProtocolParameters) { p.MaxTxSize = MinMaxTxSize - 1 }, "maxTxSize) from ogmios is 999 bytes, outside the bounds"},
 		"large size":     {func(p *ProtocolParameters) { p.MaxTxSize = MaxMaxTxSize + 1 }, "is 1048577 bytes"},
 		"script price":   {scriptPrice(3*MaxRefScriptCostPerByte+1, 3), "minFeeRefScriptCostPerByte) from ogmios is 30001/3"},

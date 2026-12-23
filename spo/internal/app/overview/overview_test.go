@@ -207,6 +207,67 @@ func TestTheStoredDateWithoutGenesis(t *testing.T) {
 	}
 }
 
+// A kes-expire record (imported from upstream's files, or edited) whose expiry
+// period is beyond its start period plus the evolutions of the genesis values, or
+// whose start is after its expiry, is not believed: the pool is unknown, which
+// --check reports as 31, and the reason gives the numbers. It is not clamped to
+// the life of the key. A record that agrees exactly, and one that ends early, are
+// judged as before; without genesis values the stored date is used.
+//
+// spec: SPO-Xcustody-INV-026
+func TestARecordThatOutlivesItsKeyIsNotBelieved(t *testing.T) {
+	judgeRecord := func(t *testing.T, start, exp uint64, g *chain.Genesis) Pool {
+		t.Helper()
+		b := []byte(fmt.Sprintf(`{"latestKESfileindex": "001", "currentKESperiod": "%d", "expireKESperiod": "%d", "expireKESdate": "Thu Jan  1 00:00:00 UTC 2099"}`, start, exp))
+		e, known, err := pool.ParseKesExpiry(b, time.UTC)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := Input{Facts: Facts{Pools: []PoolFacts{{Name: "p", Expiry: &e, DateKnown: known}}}, Genesis: g, Now: t0, Thresholds: pool.DefaultKesThresholds()}
+		if g == nil {
+			in.GenesisWhy = "no genesis values"
+		}
+		ov, err := Compose(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := ov.Pools[0]; p.Severity != ov.Worst {
+			t.Fatalf("worst %s, pool %s", ov.Worst, p.Severity)
+		}
+		return ov.Pools[0]
+	}
+	now := periodAt(t0)
+	start := now - 200 // a key issued 200 periods ago ended 138 periods ago
+	g := testGenesis
+	for name, c := range map[string]struct {
+		start, exp uint64
+		says       string
+	}{
+		"beyond the key's life": {start, start + 300, fmt.Sprintf("its expiry period %d is beyond its start period %d plus the 62 periods a key lives (maxKESEvolutions), %d", start+300, start, start+62)},
+		"one period too many":   {now - 10, now - 10 + 63, "plus the 62 periods"},
+		"start after expiry":    {now + 5, now + 1, fmt.Sprintf("its start period %d is after its expiry period %d", now+5, now+1)},
+	} {
+		p := judgeRecord(t, c.start, c.exp, &g)
+		if p.Severity != pool.KesUnknown || !p.ExpiresAt.IsZero() || !strings.Contains(p.Why, "does not agree with the genesis values") || !strings.Contains(p.Why, c.says) {
+			t.Errorf("%s: %s, expires %s, why %q", name, p.Severity, p.ExpiresAt, p.Why)
+		}
+		if p.ExpirePeriod == nil || *p.ExpirePeriod != c.exp || p.CurrentPeriod == nil || *p.CurrentPeriod != now {
+			t.Errorf("%s: the periods are not shown: %+v", name, p)
+		}
+	}
+	if p := judgeRecord(t, now-10, now-10+62, &g); p.Severity != pool.KesOK || p.Source != FromGenesis {
+		t.Errorf("a record as 04d writes it: %+v", p)
+	}
+	if p := judgeRecord(t, now-10, now+40, &g); p.Severity != pool.KesOK || p.Source != FromGenesis {
+		t.Errorf("a record that ends before the key could: %+v", p)
+	}
+	// Without genesis values the periods cannot be held against anything: the
+	// stored date stands in, and is said to be the stored one.
+	if p := judgeRecord(t, start, start+300, nil); p.Severity != pool.KesOK || p.Source != FromStored {
+		t.Errorf("no genesis values: %+v", p)
+	}
+}
+
 // A KES key that was generated and not certified yet is named, and the next step is
 // the certificate.
 func TestAKeyThatWaitsForItsCertificate(t *testing.T) {

@@ -436,6 +436,20 @@ func judge(f PoolFacts, in Input) Pool {
 		key, start, exp := e.LatestKESFileIndex, e.CurrentKESPeriod, e.ExpireKESPeriod
 		p.Key, p.StartPeriod, p.ExpirePeriod = &key, &start, &exp
 		var why string
+		if g := in.Genesis; g != nil && g.MaxKESEvolutions > 0 && (start > exp || exp-start > g.MaxKESEvolutions) {
+			// A record that does not agree with the genesis values is not believed,
+			// and not clamped either: neither its periods nor its stored date say
+			// when the key ends (SPO-Xcustody-INV-026).
+			if start > exp {
+				notes = append(notes, fmt.Sprintf("the KES expiry record does not agree with the genesis values: its start period %d is after its expiry period %d", start, exp))
+			} else {
+				notes = append(notes, fmt.Sprintf("the KES expiry record does not agree with the genesis values: its expiry period %d is beyond its start period %d plus the %d periods a key lives (maxKESEvolutions), %d", exp, start, g.MaxKESEvolutions, start+g.MaxKESEvolutions))
+			}
+			if cur, err := pool.KesPeriodAt(*g, in.Now); err == nil {
+				p.CurrentPeriod = &cur
+			}
+			break
+		}
 		if g := in.Genesis; g != nil {
 			if at, err := pool.KesExpiryTime(*g, exp); err == nil {
 				p.ExpiresAt, p.Source = at, FromGenesis

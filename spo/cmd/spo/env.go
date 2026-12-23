@@ -107,18 +107,20 @@ const noDRepCross = "there is no second independent DRep-state source besides th
 var wallClock ports.Clock = systemclock.Clock{}
 
 // metadataFetcher reads published pool metadata from the host the descriptor names;
-// a test answers in its place. https only (SPO-Xhosts-SEC-994).
+// a test answers in its place. https only, to public addresses only
+// (SPO-Xhosts-SEC-994, SPO-Xhosts-SEC-996).
 var metadataFetcher chainport.MetadataFetcher = httpfetch.Fetcher{Limit: pool.MaxMetadataBytes}
 
-// anchorFetcher reads anchor documents at the URLs the chain names: https only
-// (SPO-Xhosts-SEC-994). A test that serves a document on the loopback answers in
-// its place.
+// anchorFetcher reads anchor documents at the URLs the chain names: https only,
+// to public addresses only (SPO-Xhosts-SEC-994, SPO-Xhosts-SEC-996). A test that
+// serves a document on the loopback answers in its place.
 var anchorFetcher chainport.MetadataFetcher = httpfetch.Fetcher{Limit: anchorLimit}
 
 // gatewayFetcher reads through the IPFS gateway the operator named in spo.toml:
 // that host is typed by the operator, so plain http to the loopback (a local
-// IPFS node) is allowed there and nowhere else.
-var gatewayFetcher chainport.MetadataFetcher = httpfetch.Fetcher{Limit: anchorLimit, LoopbackHTTP: true}
+// IPFS node) and an address of the operator's own network are allowed there and
+// nowhere else.
+var gatewayFetcher chainport.MetadataFetcher = httpfetch.Fetcher{Limit: anchorLimit, OperatorHost: true}
 
 // wire builds the Env of a command: the local capabilities every mode has,
 // then the chain capabilities the mode and provider can supply. What a mode
