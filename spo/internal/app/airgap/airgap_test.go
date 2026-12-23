@@ -609,7 +609,8 @@ func (r *rig) executor() (ExecuteTx, *submitter, *confirmer) {
 	u, rw := r.snapshotReaders()
 	sub := &submitter{src: "koios submit", id: chain.TxID{0xab, 0xcd}}
 	conf := &confirmer{answer: true}
-	return ExecuteTx{Bundle: r.file, Submitter: sub, Utxos: u, Rewards: rw, Confirmer: conf, Clock: r.clock, OnlineCLI: "11.2.3.0"}, sub, conf
+	return ExecuteTx{Bundle: r.file, Submitter: sub, Utxos: u, Rewards: rw, Confirmer: conf, Clock: r.clock, OnlineCLI: "11.2.3.0",
+		Viewer: feeViewer{fee: 170_000}}, sub, conf
 }
 
 func prepared(t *testing.T) *rig {
