@@ -320,6 +320,29 @@ What to know, and no fault of `spo`:
 * It hangs up on bytes it cannot decode, so the outcome of such a submission is "not known".
 
 
+## Koios, live, on preprod
+
+The first run of the released binary against the public Koios of a public network: by hand, 2026-12-23, in a container with 2 CPUs and 4 GiB, a workspace in light mode with throw-away keys. No node. **No transaction was sent**: the address had no funds yet, so everything below is a read, a key or a file.
+
+| What | Result |
+| --- | --- |
+| `init --network preprod --mode light`, two wallets with stake keys, a pool's cold, VRF and KES keys, DRep keys | made |
+| `pool opcert issue` for the new pool | refused in light mode: Koios does not know a pool that is not registered. Issued with `--offline` (counter 0, KES period 1098, which is the slot of that hour divided by 129600). The refusal now names that way |
+| `pool import NAME POOL-ID --single-source` of a live pool | read from Koios; its metadata fetched over https from the host its registration names |
+| `pool status`, `pool opcert counter` of a live pool | read (counter 6, next 7) |
+| `stake status` of a live account | registered, deposit, rewards, pool, vote delegation |
+| `drep status`, `vote tally` of an open info action, `tx status` of a transaction in a block | read; the tally shows an info action as upstream does (SPO-24c-INV-005) |
+| `vote create` on an open action | the anchor document came from an IPFS gateway, its hash matched, and it is unsigned: refused, then written with `--anchor-unverified` |
+| `pool descriptor new`, `stake delegation-cert`, `pool cert generate` | written |
+| `wallet send`, `stake register` with no funds | refused: no funds on the source address |
+
+What it found, both fixed with a recorded answer and a test:
+
+* **A new stake key could not be registered in light mode.** Koios answers `[]` for a stake address that was never in a transaction, and one element with `"status":"not registered"` only for one the chain has seen. The answers recorded on preview in November were of the second kind, the upstream note said the first never happens, and the reader took `[]` for "Koios gave no answer": `stake register` refused unless `--allow-unverified` was passed. `[]` is now "not registered", as upstream reads it (SPO-Clight-OUT-007).
+* **`pool status` through Koios said "not stated by the source" for pledge and cost**, and showed no margin, reward address or metadata, though Koios states them. They are read now, for display.
+
+Still not done on a public network: any transaction (payment, stake, pool, governance) through Koios' submit endpoint, the wait for it, script evaluation, and Calidus.
+
 ## Networks
 
 `tools/netlab.sh up` builds a small internet of Linux network namespaces on one machine, and `TestNetlab…` runs the real binary in it: each operator on a host of their own, with their own home and workspace, and the group's own [private relay](../how-to/run-a-private-relay.md) on a public address. This is **verified against network namespaces, not between machines** (issue #44).

@@ -293,9 +293,15 @@ func (c *Client) Utxos(ctx context.Context, addr chain.Address) ([]chain.Utxo, e
 // with {"_stake_addresses":[addr]} (SPO-Clight-EXT-005).
 //
 // status "registered" gives Value, "not registered" gives None (SPO-Clight-
-// OUT-007: upstream prints [] for a non-registered account). An empty
-// array, several rows, a row for another address, or any other status is
-// Unknown. Unlike upstream, a missing deposit is not defaulted to 2000000
+// OUT-007: upstream prints [] for a non-registered account). An empty array
+// gives None too: it is what Koios answers for a stake address that was never
+// in a transaction (recorded on preprod, testdata/account_info_never_seen.json),
+// which is every new one, and upstream reads it the same way. The answer is a
+// successful one that parsed; a failure, another shape, several rows, a row for
+// another address, or any other status is Unknown. A None that is wrong, from a
+// Koios behind the chain, makes a registration the ledger refuses and nothing
+// worse: every other use needs the account to be registered.
+// Unlike upstream, a missing deposit is not defaulted to 2000000
 // (SPO-Clight-OUT-011) and a missing balance is not defaulted to 0
 // (SPO-Clight-OUT-010): a guessed number would look like an answer.
 // Open-proposal deposits come from a second request, see govActionDeposits
@@ -324,6 +330,12 @@ func (c *Client) RewardAccount(ctx context.Context, stake chain.StakeAddress) (c
 	}
 	if err := strictUnmarshal(body, &rows); err != nil {
 		return unknown("account_info answer is not a JSON array of accounts: " + prefix([]byte(err.Error())))
+	}
+	if rows == nil {
+		return unknown("account_info answered null, not an array of accounts")
+	}
+	if len(rows) == 0 {
+		return chain.None[chain.RewardAccount](), nil
 	}
 	if len(rows) != 1 {
 		return unknown(fmt.Sprintf("koios returned %d accounts for one address", len(rows)))

@@ -124,6 +124,22 @@ func TestPoolStateRecordedFields(t *testing.T) {
 	if string(f.calls[0].body) != `{"_pool_bech32_ids":["`+poolRegistered+`"]}` {
 		t.Fatalf("body %s", f.calls[0].body)
 	}
+	// what the registration says, as recorded: amounts are strings, the margin a number
+	pledge, _ := ps.Pledge.Get()
+	cost, _ := ps.Cost.Get()
+	if pledge != 100000000000 || cost != 340000000 || ps.Margin != "0.1" ||
+		ps.RewardAddress != "stake_test1uqd2nz8ugrn6kwkflvmt9he8dr966dszfmm5lt66qdmn28qt4wff9" ||
+		ps.MetaURL != "https://apexpool.info/preview/poolmetadata.json" ||
+		ps.MetaHash != "a207f23a6255eeb0b508945e5170b169eb5c3220109d7fa17a7d88d462c8a199" {
+		t.Fatalf("the registration: %+v", ps)
+	}
+	// one of them in another shape is left out and the state is still read
+	f = newFake().on("POST /api/v1/pool_info", ok(strings.NewReplacer(`"pledge":"100000000000"`, `"pledge":{"x":1}`,
+		`"margin":0.1`, `"margin":"a tenth"`, `"meta_url":"https://apexpool.info/preview/poolmetadata.json"`, `"meta_url":7`).Replace(fixture(t, "pool_info_registered.json"))))
+	r, _ = f.client(t).PoolState(context.Background(), poolID(t, poolRegistered))
+	if ps, has := r.Get(); !has || !ps.Pledge.IsUnknown() || ps.Margin != "" || ps.MetaURL != "" || ps.Ticker != "APEX" {
+		t.Fatalf("%+v", r)
+	}
 	// a meta_json of the wrong shape only blanks the display fields
 	f = newFake().on("POST /api/v1/pool_info", ok(strings.Replace(fixture(t, "pool_info_registered.json"),
 		`"meta_json":{"name": "Apex Cardano Pool", "ticker": "APEX"`, `"meta_json":{"name": 5, "ticker": "APEX"`, 1)))

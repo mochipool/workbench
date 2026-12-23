@@ -285,7 +285,10 @@ func (uc IssueOperationalCertificate) checkChain(ctx context.Context, coldVKey [
 		if uc.AllowUnverified {
 			return false, "", false, nil
 		}
-		return false, "", false, fmt.Errorf("%w: %s", ErrChainUnverified, reading.Why())
+		// A provider that cannot tell an unregistered pool from one of another
+		// network (Koios answers [] for both) says "unknown" for a new pool, so
+		// the way to its first certificate is named here.
+		return false, "", false, fmt.Errorf("%w: %s. A pool that is not registered yet has no counter on the chain: issue its first certificate with --offline", ErrChainUnverified, reading.Why())
 	}
 	if uc.Cross == nil {
 		if !uc.SingleSource {

@@ -16,7 +16,8 @@ fake `http.RoundTripper`; no test touches the network.
 | `pool_info_registered.json` | the same for `pool1a7h89sr6...`: registered, counter 17 |
 | `pool_info_unknown.json` | the same for a valid but never-registered pool id (`pool1qypqxpq9...`, bytes 1..28): Koios answers `[]` |
 | `account_info_registered.json` | `POST /account_info` for a registered, delegated stake address |
-| `account_info_unregistered.json` | the same for an unregistered one: Koios answers an element with `"status":"not registered"`, not `[]` |
+| `account_info_unregistered.json` | the same for an unregistered one that the chain has seen: Koios answers an element with `"status":"not registered"`, not `[]` |
+| `account_info_never_seen.json` | the same for a stake address that was never in a transaction (a new key): Koios answers `[]`. Recorded 2026-12-23 from the public Koios **preprod** API, for `/account_info` and `/account_info_cached` alike |
 | `pool_info_retiring.json` | `POST /pool_info` for `pool1pazw8u9t...` (found with `GET /pool_list?pool_status=eq.retiring&limit=2`): `pool_status` `retiring`, `retiring_epoch` 1484 (recorded 2026-11-16, epoch 1483) |
 | `drep_info_registered.json` | `POST /drep_info` `{"_drep_ids":["drep1ygqqupvw653m83jgv5yftq83vp8px9u0thetaefcuxukyqcdjrjaa"]}` (found with `GET /drep_list?limit=5`): `drep_status` `registered`, deposit `"500000000"` |
 | `drep_info_script.json` | the same for the script DRep `drep1yvps7mh8xnnnpw2m3nx695uysjey56xl9ysrel6uy3lq32cgwk0xs` (`has_script` true; found in `GET /drep_list?limit=2000`) |
