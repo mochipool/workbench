@@ -10,6 +10,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // ExportWorkspace writes the artefacts of the sealed store into a directory in
@@ -34,8 +35,8 @@ type ExportWorkspace struct {
 	// Encryptor makes upstream's encrypted form; required.
 	// Decryptor, when set, checks that each encrypted key opens again with
 	// the password before it is written (SPO-01protectKey-INV-001).
-	Encryptor ports.KeyEncryptor
-	Decryptor ports.KeyDecryptor
+	Encryptor keyport.KeyEncryptor
+	Decryptor keyport.KeyDecryptor
 	// Auditor records the operation; required.
 	Auditor ports.WorkspaceAuditor
 }
@@ -250,7 +251,7 @@ func (u ExportWorkspace) commit(ctx context.Context, plan []planned, overwrite b
 // encryptEnvelope encrypts the cborHex of a plain envelope and returns the
 // encrypted envelope in guarded memory. With a decryptor it verifies the round
 // trip first.
-func encryptEnvelope(ctx context.Context, enc ports.KeyEncryptor, dec ports.KeyDecryptor, plain *ports.Secret, info keyfile.Info, pw *ports.Secret) (*ports.Secret, error) {
+func encryptEnvelope(ctx context.Context, enc keyport.KeyEncryptor, dec keyport.KeyDecryptor, plain *ports.Secret, info keyfile.Info, pw *ports.Secret) (*ports.Secret, error) {
 	var cbor *ports.Secret
 	err := plain.Use(func(d []byte) error {
 		span, err := keyfile.CborHexSpan(d)

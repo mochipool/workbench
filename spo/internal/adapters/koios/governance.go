@@ -12,31 +12,32 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
 )
 
 var (
-	_ ports.EpochReader          = (*Client)(nil)
-	_ ports.EraReader            = (*Client)(nil)
-	_ ports.CommitteeStateReader = (*Client)(nil)
-	_ ports.GovActionReader      = (*Client)(nil)
-	_ ports.VotingSummaryReader  = (*Client)(nil)
+	_ governanceport.EpochReader          = (*Client)(nil)
+	_ chainport.EraReader                 = (*Client)(nil)
+	_ governanceport.CommitteeStateReader = (*Client)(nil)
+	_ governanceport.GovActionReader      = (*Client)(nil)
+	_ governanceport.VotingSummaryReader  = (*Client)(nil)
 
 	// The light-mode parameters document is where upstream's light mode takes
 	// the constitution and the last enacted action ids from (SPO-25a-IN-002,
 	// SPO-25a-MODE-002).
-	_ ports.ConstitutionReader = (*LightParameters)(nil)
-	_ ports.LastEnactedReader  = (*LightParameters)(nil)
+	_ governanceport.ConstitutionReader = (*LightParameters)(nil)
+	_ governanceport.LastEnactedReader  = (*LightParameters)(nil)
 )
 
-// Not implemented for Koios, on purpose: ports.StakeDistributionReader.
+// Not implemented for Koios, on purpose: governanceport.StakeDistributionReader.
 // Upstream's light mode computes no tally from stake distributions: it takes
 // the three percentages from the proposal voting summary (SPO-24c-MODE-005,
 // SPO-Clight-EXT-011), which is what VotingSummary reads. A DRep or pool stake
 // distribution from Koios would be an endpoint upstream does not use in light
 // mode, so none is invented here and the capability stays absent.
 
-// Epoch implements ports.EpochReader: the epoch of GET /tip, the same
+// Epoch implements governanceport.EpochReader: the epoch of GET /tip, the same
 // request upstream's get_currentEpoch makes in light mode (SPO-Cchain-OUT-001,
 // SPO-Clight-OUT-017).
 func (c *Client) Epoch(ctx context.Context) (uint64, error) {
@@ -49,7 +50,7 @@ func (c *Client) Epoch(ctx context.Context) (uint64, error) {
 
 var eraName = regexp.MustCompile(`^[A-Za-z]{3,20}$`)
 
-// Era implements ports.EraReader: the `era` of GET /tip (recorded: "Conway"),
+// Era implements chainport.EraReader: the `era` of GET /tip (recorded: "Conway"),
 // in lower case (SPO-Ptransfer-OUT-003). An answer with no era, or one that is
 // not a plain word, is an error: there is no default era.
 func (c *Client) Era(ctx context.Context) (string, error) {
@@ -192,7 +193,7 @@ func (c *Client) findMember(ctx context.Context, want governance.Credential, byH
 	return chain.None[governance.CommitteeMember](), nil
 }
 
-// CommitteeMember implements ports.CommitteeStateReader: GET /committee_info
+// CommitteeMember implements governanceport.CommitteeStateReader: GET /committee_info
 // (SPO-Clight-EXT-008), no parameters.
 //
 //   - a member whose cold credential (hash and script flag) is the one: Value
@@ -215,7 +216,7 @@ func (c *Client) CommitteeMember(ctx context.Context, cold governance.Credential
 	return c.findMember(ctx, cold, false)
 }
 
-// CommitteeMemberByHot implements ports.CommitteeStateReader by the
+// CommitteeMemberByHot implements governanceport.CommitteeStateReader by the
 // authorised hot credential of the same committee list (SPO-Clight-IN-003:
 // upstream keeps the members whose cold or hot hex is the filter).
 //
@@ -224,7 +225,7 @@ func (c *Client) CommitteeMemberByHot(ctx context.Context, hot governance.Creden
 	return c.findMember(ctx, hot, true)
 }
 
-// CommitteeThreshold implements ports.VotingSummaryReader: the committee's
+// CommitteeThreshold implements governanceport.VotingSummaryReader: the committee's
 // quorum fraction from the same committee_info, exact (upstream truncates to
 // two decimals, SPO-Clight-OUT-018; the tally truncates). An absent number is
 // Unknown: it is not a positive statement of the no-confidence state.
@@ -353,7 +354,7 @@ func (r proposalRow) state(id governance.ActionID) (governance.ActionState, erro
 	return a, nil
 }
 
-// GovActions implements ports.GovActionReader: GET /proposal_list with the
+// GovActions implements governanceport.GovActionReader: GET /proposal_list with the
 // open filter (SPO-Clight-EXT-009, without a voter id), narrowed to the action
 // id locally (SPO-Clight-IN-004), then GET /proposal_votes for each action
 // kept (SPO-Clight-EXT-010, SPO-Clight-MODE-004 of 24c).
@@ -560,7 +561,7 @@ type summaryRow struct {
 	PoolAbstain      *uintVal `json:"pool_active_abstain_vote_power"`
 }
 
-// VotingSummary implements ports.VotingSummaryReader: GET
+// VotingSummary implements governanceport.VotingSummaryReader: GET
 // /proposal_voting_summary?_proposal_id=<gov_action id> (SPO-Clight-EXT-011).
 // Light mode takes the three yes percentages (drep_yes_pct, pool_yes_pct,
 // committee_yes_pct) and the eight powers of SPO-24c-MODE-005 from it.
@@ -645,7 +646,7 @@ type constitutionDoc struct {
 	Script optional[string] `json:"script"`
 }
 
-// Constitution implements ports.ConstitutionReader from the hosted light-mode
+// Constitution implements governanceport.ConstitutionReader from the hosted light-mode
 // parameters document, where upstream takes `constitution` from in light mode
 // (SPO-25a-MODE-002, SPO-25a-IN-002). The document goes through the same
 // refusals as the protocol parameters (status 200, JSON, fresh, right magic).
@@ -702,7 +703,7 @@ func (l *LightParameters) Constitution(ctx context.Context) (chain.Reading[gover
 	return chain.Value(out), nil
 }
 
-// LastEnacted implements ports.LastEnactedReader from `prevActionIDs` of the
+// LastEnacted implements governanceport.LastEnactedReader from `prevActionIDs` of the
 // light-mode parameters document (SPO-25a-MODE-002, SPO-25a-IN-002): an object
 // with a txId and govActionIx is Value, an explicit null is None (the chain
 // has no enacted action of the purpose), anything else, including an absent

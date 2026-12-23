@@ -1,10 +1,10 @@
 // Package nodefiles is the node-delivery exception to the rule that the release
 // binary writes no secret unencrypted (ADR 0011 decisions 1 and 2; spec
-// SPO-Xcustody-INV-006 to INV-009). cardano-node reads kes.skey, vrf.skey and
+// SPO-Xcustody-INV-007 to INV-009, INV-620). cardano-node reads kes.skey, vrf.skey and
 // the operational certificate from files in clear, so a block producer cannot
 // be run without them. This package is the only writer of a signing key in
 // clear, and it belongs to the block producer's start-up helper
-// (cmd/spo-node-keys), a separate binary that cannot open a workspace.
+// (cmd/spo/nodekeys, `spo node-keys`), which cannot open a workspace.
 //
 // It is narrow by construction:
 //
@@ -29,18 +29,22 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/nodeport"
 )
 
-// Writer implements ports.NodeFiles. The zero value is the release rule.
+// Writer implements nodeport.NodeFiles. The zero value is the release rule.
 type Writer struct {
 	// allowFS replaces the file-system rule (ramfs only). It is unexported and
 	// set only from export_test.go: no build outside this package's tests can
 	// relax the rule.
 	allowFS func(fsType int64) bool
+	// euid replaces the effective uid the root refusal of Deliver looks at, so
+	// that a test run as root can reach the rest of the helper (and one run as
+	// another user can reach the refusal). Set only from export_test.go.
+	euid func() int
 }
 
-var _ ports.NodeFiles = Writer{}
+var _ nodeport.NodeFiles = Writer{}
 
 // ErrNotHot is the refusal of an envelope that is not a hot file of its kind.
 var ErrNotHot = pool.ErrNotHot
@@ -51,9 +55,9 @@ var ErrDirectory = errors.New("nodefiles: the directory is not acceptable for a 
 // ErrExists: a file of that name is already there; a delivery never replaces one.
 var ErrExists = errors.New("nodefiles: the file already exists; it is never replaced")
 
-// WriteHot implements ports.NodeFiles: it opens dir, writes one file and
+// WriteHot implements nodeport.NodeFiles: it opens dir, writes one file and
 // closes it.
-func (w Writer) WriteHot(dir string, kind ports.HotFileKind, envelope *secret.Buffer) (string, error) {
+func (w Writer) WriteHot(dir string, kind nodeport.HotFileKind, envelope *secret.Buffer) (string, error) {
 	d, err := w.OpenDir(dir)
 	if err != nil {
 		return "", err

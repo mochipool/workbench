@@ -39,4 +39,4 @@ workbench-doctor
 
 ## Configure the cache
 
-NixOS does not use Determinate's configuration file. The flake's `nixConfig` adds the IOG cache when you pass `--accept-flake-config`. To make it permanent, add `https://cache.iog.io` and the key `hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ=` to `nix.settings.substituters` and `nix.settings.trusted-public-keys`. If you run Determinate Nix on NixOS, see [Configure Determinate Nix](./configure-determinate-nix.md).
+NixOS does not use Determinate's configuration file. The flake's `nixConfig` adds the IOG cache when you pass `--accept-flake-config`. To make it permanent, add `https://cache.iog.io` to `nix.settings.substituters` and the key `cache.iog.io:WRJe6Seo/cztEAe2f1vTQw26eX+7A37tnps9jdUsgJA=` to `nix.settings.trusted-public-keys` (the cache signs with it since December 2026; the older `hydra.iohk.io:` key is not needed for anything the flake pins). If you run Determinate Nix on NixOS, see [Configure Determinate Nix](./configure-determinate-nix.md).

@@ -65,6 +65,15 @@ func (m *model) loadNames() {
 		return
 	}
 	m.names.tried = true
+	if m.desk.on() { // the open workspace is read: not on the goroutine that draws
+		m.names.loading = true
+		lister, send := m.opts.Names, m.send
+		go func() {
+			lists, err := lister(context.Background(), nil)
+			send(namesMsg{lists: lists, err: err})
+		}()
+		return
+	}
 	lists, err := m.opts.Names(context.Background(), nil)
 	switch {
 	case errors.Is(err, ErrLocked):
@@ -156,11 +165,11 @@ func (m *model) askUnlock() {
 // unlockKey handles keys while the passphrase modal is open.
 func (m *model) unlockKey(k keyInput) {
 	p := m.unlock
-	switch k.name {
-	case "esc", "ctrl+c":
+	switch {
+	case k.is(km.Unlock.Cancel):
 		p.mask.clear()
 		m.unlock = nil
-	case "enter":
+	case k.is(km.Unlock.Answer):
 		buf := p.mask.take()
 		m.unlock = nil
 		if buf == nil {
@@ -181,6 +190,10 @@ func (m *model) unlockKey(k keyInput) {
 
 func (m *model) namesDone(msg namesMsg) {
 	m.names.loading = false
+	if errors.Is(msg.err, ErrLocked) {
+		m.names.locked = true
+		return
+	}
 	if msg.err != nil {
 		m.notice = "could not list names: " + CleanLine(msg.err.Error())
 		return
@@ -226,6 +239,46 @@ func (m *model) nameLine(f *field) string {
 		parts = append(parts, c)
 	}
 	return "tab completes: " + strings.Join(parts, "  ")
+}
+
+// nameChoices is the list a focused field that names workspace objects shows
+// under it: the candidates for what was typed (cleaned), the letters of each
+// that matched it, and the one the field holds now while Tab steps through them
+// (-1 when none). Nothing when there are no names to offer.
+func (m *model) nameChoices(f *field) (items []string, at [][]int, current int) {
+	current = -1
+	if f.hint == nil || f.hint.Kind != uihint.KindName || m.opts.Names == nil || m.names.loading || m.names.lists == nil {
+		return nil, nil, current
+	}
+	base := f.text.String()
+	if f.cyc != nil {
+		base, current = f.cyc.base, f.cyc.idx
+	}
+	for _, c := range m.candidates(f, base) {
+		c = CleanLine(c)
+		items = append(items, c)
+		at = append(at, matchAt(c, CleanLine(base)))
+	}
+	return items, at, current
+}
+
+// matchAt is the rune positions of the first place sub is in s, by case, as
+// candidates matches them; nil when it is not there or is empty.
+func matchAt(s, sub string) []int {
+	rs, rsub := []rune(strings.ToLower(s)), []rune(strings.ToLower(sub))
+	if len(rsub) == 0 || len(rs) != len([]rune(s)) {
+		return nil
+	}
+	for i := 0; i+len(rsub) <= len(rs); i++ {
+		if string(rs[i:i+len(rsub)]) == string(rsub) {
+			out := make([]int, len(rsub))
+			for j := range out {
+				out[j] = i + j
+			}
+			return out
+		}
+	}
+	return nil
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }

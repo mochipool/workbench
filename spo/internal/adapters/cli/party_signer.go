@@ -14,11 +14,12 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
 
@@ -75,7 +76,7 @@ func loadStoreKeys(ctx context.Context, store ports.NamedStore) (*storeKeyDirect
 			if err != nil {
 				continue
 			}
-			env, err := pool.ParseEnvelope(raw)
+			env, err := keyfile.ParseEnvelope(raw)
 			if err != nil {
 				continue
 			}
@@ -398,9 +399,13 @@ func (r *partyRun) signer(ctx context.Context, snapshot string, d partyDirs) (mu
 	// The role history of an identity, from the stored key records, until the
 	// workspace's role-history record exists (ADR 0010 decision 1).
 	history := func(ctx context.Context, id identity.Ref) (custody.RoleHistory, bool, error) {
-		return ports.RoleHistoryOf(ctx, idx, id)
+		return keyport.RoleHistoryOf(ctx, idx, id)
 	}
-	sg := multisig.Signer{Node: r.node(), Signers: r.env.Signers, Keys: dir, History: history, NetworkMagic: magic, Owned: dir.Owned(), Addresses: k.Addresses,
+	shared, err := r.sharedWallets(ctx, magic)
+	if err != nil {
+		return multisig.Signer{}, "", err
+	}
+	sg := multisig.Signer{Node: r.node(), Shared: shared, Signers: r.env.Signers, Keys: dir, History: history, NetworkMagic: magic, Owned: dir.Owned(), Addresses: k.Addresses,
 		Gate: passphraseGate{a: r.a, s: r.s, note: func() string { return r.gateNote }}}
 	// Obligation 3: the resolver is the operator's own provider or a snapshot
 	// the operator named, and nothing else.

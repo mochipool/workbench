@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,12 +15,18 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"tailscale.com/net/tshttpproxy"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/sqlitestore"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
+	_ "github.com/mochipool/workbench/spo/test/cheapkdf" // keeps the package's run time down
+	"github.com/mochipool/workbench/spo/test/leakguard"
+	"github.com/mochipool/workbench/spo/test/netguard"
 )
 
 // These tests run the real command tree on the real adapters (sealed store,
@@ -175,20 +183,59 @@ func template(t *testing.T) (dir, recoveryKey string) {
 	return tmplDir, tmplKey
 }
 
+// ownRelays are the addresses of the relays that run in this process (the tunnel asks
+// for a proxy by host, without the port). A link card may
+// not name one at a loopback address, so they listen on another address of this
+// computer (privateDERP), which netguard's proxy refuses as it refuses every other.
+var ownRelays sync.Map
+
+// relayProxy is the tunnel's choice of a proxy: none for a relay of this process,
+// and the guard's, which refuses, for everything else.
+func relayProxy(u *url.URL) (*url.URL, error) {
+	if _, ok := ownRelays.Load(u.Hostname()); ok {
+		return nil, nil
+	}
+	return http.ProxyFromEnvironment(&http.Request{URL: u})
+}
+
 // testMemoryLimit is the soft limit of the Go heap of this test binary, and of the
-// copy of it that the PTY tests run as spo. Every passphrase unlock allocates the
-// 256 MiB of Argon2id memory the real workspace uses, so without a limit the heap
+// copy of it that the PTY tests run as spo. Workspaces made here use the weakest
+// Argon2id parameters the binary accepts (test/cheapkdf), but every unlock still
+// allocates their 64 MiB, and some tests use the default 256 MiB: without a limit the heap
 // of a package that unlocks hundreds of times sits at 600 to 900 MiB (garbage the
 // runtime has not yet returned) and, with a child that does the same, the package
 // peaked at about 1.7 GiB. The limit only makes the runtime return memory sooner: no
 // parameter, check or code path of the program under test changes.
 const testMemoryLimit = 512 << 20
 
+// A session of this test binary, and of the copy of it that the PTY tests run as
+// spo, looks for what another command queued ten times a second: most of the time of
+// a journey was the program's three seconds between two looks. The tests with a real
+// process per operator (SPO_PROCS=1) keep the program's own time. (This init runs
+// before the one of tui_pty_test.go, which is the program of that copy: the files of a
+// package are initialised in the order of their names.)
+func init() { outboxPoll = 100 * time.Millisecond }
+
+// testSecret is a secret a test makes for itself: it is destroyed when the test
+// ends, so that TestMain's count of locked buffers (test/leakguard) is zero
+// unless the code under test kept one.
+func testSecret(t testing.TB, b []byte) *secret.Buffer {
+	t.Helper()
+	s := secret.Take(b)
+	t.Cleanup(s.Destroy)
+	return s
+}
+
 func TestMain(m *testing.M) {
 	if os.Getenv("GOMEMLIMIT") == "" {
 		debug.SetMemoryLimit(testMemoryLimit)
 	}
-	code := m.Run()
+	// no test reaches the network: a live host fails the run
+	if err := tshttpproxy.SetProxyFunc(relayProxy); err != nil {
+		panic(err)
+	}
+	code := leakguard.Run(func() int { return netguard.Run(m) })
+	removeRealBinary()
 	if tmplDir != "" {
 		os.RemoveAll(tmplDir)
 	}
@@ -385,13 +432,13 @@ func TestKesGenerateAndOpcertIssueOnASealedWorkspace(t *testing.T) {
 	coldHex := hex.EncodeToString(seed)
 	pf, _ := fdIn(t, "")
 	pf.Close()
-	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	err = labels.Named(st).Update(context.Background(), func(w ports.NamedWriter) error {
 		if err := w.PutSecret(ports.NamedRef{Name: poolName, Kind: ports.NodeSKey},
-			secret.Take([]byte(`{"type":"StakePoolSigningKey_ed25519","description":"","cborHex":"5820`+coldHex+`"}`))); err != nil {
+			testSecret(t, []byte(`{"type":"StakePoolSigningKey_ed25519","description":"","cborHex":"5820`+coldHex+`"}`))); err != nil {
 			return err
 		}
 		return w.Put(ports.NamedRef{Name: poolName, Kind: ports.NodeVKey},
@@ -425,7 +472,7 @@ func TestKesGenerateAndOpcertIssueOnASealedWorkspace(t *testing.T) {
 	step("store", "verify")
 
 	// The KES signing key, read back through the vault, as hex to look for.
-	st, err = openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err = openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}

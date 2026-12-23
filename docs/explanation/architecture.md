@@ -1,6 +1,6 @@
 # Architecture
 
-This page explains how the flake is assembled and why it is structured the way it is.
+This page explains how the flake is assembled and why it is structured the way it is. The design of the `spo` program inside it is on [its own page](./spo-architecture.md).
 
 ## One function per system
 

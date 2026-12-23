@@ -19,6 +19,9 @@ import (
 //
 // spec: SPO-Xidentity-IF-003, SPO-Xidentity-IF-005
 func TestMigrateCommandAndRenameOnAnOldWorkspace(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: the committed old workspace unlocks at the real cost of its key derivation")
+	}
 	const pass = "legacy fixture passphrase"
 	src, err := os.ReadFile(filepath.Join("..", "..", "internal", "adapters", "sqlitestore", "testdata", "legacy-v1", "store.db"))
 	if err != nil {
@@ -60,6 +63,9 @@ func TestMigrateCommandAndRenameOnAnOldWorkspace(t *testing.T) {
 	}
 	if _, err = withPass(t, dir, pass, "wallet", "rename", "alice", "again"); err == nil {
 		t.Error("a name that no longer exists was renamed")
+	}
+	if out, err = withPass(t, dir, pass, "wallet", "rename", "nosuch", "nosuch"); err == nil {
+		t.Errorf("a name that no wallet has was renamed to itself:\n%s", out)
 	}
 	if _, err = withPass(t, dir, pass, "wallet", "rename", "bob", "alicia"); err == nil {
 		t.Error("a name another wallet has was taken")
@@ -158,6 +164,9 @@ func TestMergeAndRenameCommands(t *testing.T) {
 //
 // spec: SPO-Xunlock-OUT-008
 func TestMigrateRemoveCopies(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: the committed old workspace unlocks at the real cost of its key derivation")
+	}
 	const pass = "legacy fixture passphrase"
 	src, err := os.ReadFile(filepath.Join("..", "..", "internal", "adapters", "sqlitestore", "testdata", "legacy-v2", "store.db"))
 	if err != nil {

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/objstore/s3client"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
+	"github.com/mochipool/workbench/spo/internal/ports/leaseport"
 	"github.com/mochipool/workbench/spo/test/s3stand"
 )
 
@@ -54,7 +54,7 @@ func held(l *Lease) bool { _, ok := l.Until(); return ok }
 
 func wantLost(t *testing.T, l *Lease, err error, what string) {
 	t.Helper()
-	if !errors.Is(err, relayport.ErrAuthorityLost) {
+	if !errors.Is(err, leaseport.ErrAuthorityLost) {
 		t.Fatalf("%s: %v, want ErrAuthorityLost", what, err)
 	}
 	if !isClosed(l.Lost()) || held(l) {
@@ -142,6 +142,9 @@ func TestRaceForTheInitialRecord(t *testing.T) {
 //
 // spec: SPO-Xobjstore-IF-103, SPO-Xobjstore-PRE-101, SPO-Xobjstore-INV-102
 func TestRaceForALapsedLease(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: six rounds of a race between three holders")
+	}
 	times := DefaultTimes()
 	for round := range 6 {
 		e := newInitEnv(t, round%2 == 1)
@@ -157,7 +160,9 @@ func TestRaceForALapsedLease(t *testing.T) {
 			t.Fatalf("round %d: taken before the take-after time", round)
 		}
 		e.clock.Advance(time.Second)
-		waitFor(t, "a take", func() bool { h := e.stored().Holder; return h == b.holder || h == c.holder })
+		// The store holds the take before its answer has reached the taker, so
+		// wait for the taker itself.
+		waitFor(t, "a take", func() bool { return b.draining.Load() || c.draining.Load() })
 		if n := heldBy(a, b, c); n != 1 {
 			t.Fatalf("round %d: %d hold the lease at the take", round, n)
 		}
@@ -250,7 +255,7 @@ func TestRenewalUnderFaults(t *testing.T) {
 						t.Fatalf("%s: %v, held %v; want held", what, err, held(a))
 					}
 				case "error":
-					if err == nil || errors.Is(err, relayport.ErrAuthorityLost) || !held(a) {
+					if err == nil || errors.Is(err, leaseport.ErrAuthorityLost) || !held(a) {
 						t.Fatalf("%s: %v, held %v; want a failed renewal that leaves the lease held", what, err, held(a))
 					}
 				case "lost":
@@ -398,7 +403,7 @@ func pausedHolder(t *testing.T, renewFirst bool) {
 	done := background(ctxT(t, 10*time.Second), b)
 	waitFor(t, "the waiter's first look", func() bool { return b.looks.Load() >= 1 })
 	e.clock.Advance(times.TakeAfter())
-	waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+	waitDraining(t, b)
 	e.clock.Advance(times.Drain)
 	arrives(t, done, "the taker")
 	before := len(e.requests(aid))
@@ -408,7 +413,7 @@ func pausedHolder(t *testing.T, renewFirst bool) {
 	if held(a) {
 		t.Fatal("the paused holder still holds by its wall clock")
 	}
-	if _, _, err := relayport.RequestContext(t.Context(), a, frozen.Now(), time.Second); !errors.Is(err, relayport.ErrAuthorityLost) {
+	if _, _, err := leaseport.RequestContext(t.Context(), a, frozen.Now(), time.Second); !errors.Is(err, leaseport.ErrAuthorityLost) {
 		t.Fatalf("a request of the paused holder: %v", err)
 	}
 	wantLost(t, a, a.Renew(t.Context()), "the paused holder's renewal")
@@ -439,7 +444,7 @@ func TestAPausedHolderWithBothClocksStoppedIsRefused(t *testing.T) {
 	done := background(ctxT(t, 10*time.Second), b)
 	waitFor(t, "the waiter's first look", func() bool { return b.looks.Load() >= 1 })
 	e.clock.Advance(times.TakeAfter())
-	waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+	waitDraining(t, b)
 	e.clock.Advance(times.Drain)
 	arrives(t, done, "the taker")
 	before := len(e.requests(aid))
@@ -469,7 +474,7 @@ func TestTheDrainOfALapsedLease(t *testing.T) {
 	done := background(ctxT(t, 10*time.Second), b)
 	waitFor(t, "the first look", func() bool { return b.looks.Load() >= 1 })
 	e.clock.Advance(times.TakeAfter())
-	waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+	waitDraining(t, b)
 	takenAt := e.clock.Now()
 	n := len(e.requests(bid))
 	renewalsAt := func() int {
@@ -516,7 +521,7 @@ func TestAcquireCancelledDuringTheDrain(t *testing.T) {
 	done := background(ctx, b)
 	waitFor(t, "the first look", func() bool { return b.looks.Load() >= 1 })
 	e.clock.Advance(times.TakeAfter())
-	waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+	waitDraining(t, b)
 	n := len(e.requests(bid))
 	cancel()
 	select {
@@ -606,7 +611,7 @@ func TestAReleaseWhoseOutcomeIsUnknownLapses(t *testing.T) {
 		t.Fatal("a waiter took a lease whose release is not known before it lapsed")
 	}
 	e.clock.Advance(time.Second)
-	waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+	waitDraining(t, b)
 	if !quiet(done) {
 		t.Fatal("no drain after the take of a lease whose release is not known")
 	}
@@ -646,7 +651,7 @@ func TestAHolderThatCannotRenewStopsAtItsEnd(t *testing.T) {
 	term := DefaultTimes().Term()
 	for range 3 {
 		e.clock.Advance(term / 4)
-		if err := a.Renew(ctxT(t, 5*time.Second)); err == nil || errors.Is(err, relayport.ErrAuthorityLost) {
+		if err := a.Renew(ctxT(t, 5*time.Second)); err == nil || errors.Is(err, leaseport.ErrAuthorityLost) {
 			t.Fatalf("a refused renewal: %v", err)
 		}
 		if !held(a) {
@@ -679,7 +684,7 @@ func TestARenewalEndsAtTheLeaseEnd(t *testing.T) {
 	if took := time.Since(start); took > 2*time.Second {
 		t.Fatalf("the renewal took %v, past the lease end", took)
 	}
-	if err == nil || errors.Is(err, relayport.ErrAuthorityLost) || !held(a) {
+	if err == nil || errors.Is(err, leaseport.ErrAuthorityLost) || !held(a) {
 		t.Fatalf("a renewal that stalled: %v, held %v; want pending", err, held(a))
 	}
 	e.clock.Advance(200 * time.Millisecond)
@@ -735,13 +740,13 @@ func TestStaleReadsNeverTakeALiveLease(t *testing.T) {
 	}
 }
 
-// A lease object that is not a record this relay reads refuses the start: it
+// A lease object that is not a record this version reads refuses the start: it
 // is not taken over blindly, nothing is written, the object stays.
 //
 // spec: SPO-Xobjstore-PRE-102
 func TestAnUnreadableLeaseRefusesTheStart(t *testing.T) {
 	valid := func(mod func(*Record)) []byte {
-		r := Record{Node: nodeKey, Holder: "00112233445566778899aabbccddeeff", Generation: 3, Counter: 7, Duration: 30 * time.Second, Margin: 10 * time.Second, State: StateHeld}
+		r := Record{Workspace: wsID, Device: NoDevice, Holder: "00112233445566778899aabbccddeeff", Generation: 3, Counter: 7, Duration: 30 * time.Second, Margin: 10 * time.Second, State: StateHeld}
 		mod(&r)
 		b, err := Encode(r)
 		if err != nil {
@@ -749,7 +754,7 @@ func TestAnUnreadableLeaseRefusesTheStart(t *testing.T) {
 		}
 		return b
 	}
-	other := "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	other := "fedcba9876543210fedcba9876543210"
 	cases := []struct {
 		name string
 		body []byte
@@ -759,8 +764,8 @@ func TestAnUnreadableLeaseRefusesTheStart(t *testing.T) {
 		{"oversized", make([]byte, MaxRecordBytes+1), ErrUnreadable},
 		{"a newer version", append([]byte("spo-lease 2"), valid(func(*Record) {})[len("spo-lease 1"):]...), ErrUnreadable},
 		{"an unknown field", append(valid(func(*Record) {}), []byte("extra 1\n")...), ErrUnreadable},
-		{"another node key", valid(func(r *Record) { r.Node = other }), ErrForeignLease},
-		{"another node key, released", valid(func(r *Record) { r.Node = other; r.State = StateReleased }), ErrForeignLease},
+		{"another workspace", valid(func(r *Record) { r.Workspace = other }), ErrForeignLease},
+		{"another workspace, released", valid(func(r *Record) { r.Workspace = other; r.State = StateReleased }), ErrForeignLease},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -813,7 +818,7 @@ func TestNoUnconditionalWriteAndOneCreate(t *testing.T) {
 	done = background(ctxT(t, 10*time.Second), c)
 	waitFor(t, "c's first look", func() bool { return c.looks.Load() >= 1 })
 	e.clock.Advance(times.TakeAfter())
-	waitFor(t, "c's take", func() bool { return e.stored().Holder == c.holder })
+	waitDraining(t, c)
 	e.clock.Advance(times.Drain)
 	arrives(t, done, "c")
 	creates, puts := 0, 0
@@ -854,7 +859,7 @@ func TestUnchangedCountsFromTheAnswer(t *testing.T) {
 		t.Fatal("taken before the lease was unchanged for the take-after time since the answer")
 	}
 	e.clock.Advance(time.Second)
-	waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+	waitDraining(t, b)
 	e.clock.Advance(times.Drain)
 	arrives(t, done, "the taker")
 }
@@ -909,12 +914,12 @@ func TestAWaiterHonoursALongerRecordedDuration(t *testing.T) {
 		t.Fatal("taken a second before the record's take-after time")
 	}
 	e.clock.Advance(time.Second)
-	waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+	waitDraining(t, b)
 	e.clock.Advance(DefaultTimes().Drain)
 	arrives(t, done, "the taker")
 	logMu.Lock()
 	defer logMu.Unlock()
-	if len(logged) != 1 || !strings.Contains(logged[0], "duration 1m0s and margin 20s exceed this relay's 30s and 10s") {
+	if len(logged) != 1 || !strings.Contains(logged[0], "duration 1m0s and margin 20s exceed this process's 30s and 10s") {
 		t.Fatalf("the log: %q", logged)
 	}
 }
@@ -951,7 +956,7 @@ func TestATakeWhoseOutcomeIsUnknown(t *testing.T) {
 		e.srv.Inject(s3stand.Fault{Kind: s3stand.FaultApplyLate, Op: s3stand.OpPut, Key: leaseKey, Delay: 400 * time.Millisecond, Count: 1})
 		from := len(e.requests(bid))
 		e.clock.Advance(times.TakeAfter())
-		waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+		waitDraining(t, b)
 		if !quiet(done) || heldBy(a, b) > 1 {
 			t.Fatal("Acquire returned before the drain, or both hold")
 		}
@@ -982,7 +987,8 @@ func TestATakeWhoseOutcomeIsUnknown(t *testing.T) {
 	})
 }
 
-// The configuration is checked: a store, a node key of 64 lower-case hex, a
+// The configuration is checked: a store, an object name, a
+// workspace id of 32 lower-case hex, a device label, a
 // clock, and times whose relations the safety argument needs. Each lease has
 // its own random holder id.
 //
@@ -990,13 +996,18 @@ func TestATakeWhoseOutcomeIsUnknown(t *testing.T) {
 func TestTheConfigurationIsChecked(t *testing.T) {
 	e := newEnv(t, false)
 	c, _ := e.client("")
-	ok := func() Config { return Config{Store: c, NodeKey: nodeKey, Clock: e.clock, Wall: e.clock.Now} }
+	ok := func() Config {
+		return Config{Store: c, Key: leaseKey, Workspace: wsID, Clock: e.clock, Wall: e.clock.Now}
+	}
 	bad := map[string]func(*Config){
 		"no store":                      func(c *Config) { c.Store = nil },
 		"no clock":                      func(c *Config) { c.Clock = nil },
 		"no wall, no monotonic reading": func(c *Config) { c.Wall = nil },
-		"a short node key":              func(c *Config) { c.NodeKey = nodeKey[:62] },
-		"an upper-case node key":        func(c *Config) { c.NodeKey = "A" + nodeKey[1:] },
+		"no object name":                func(c *Config) { c.Key = "" },
+		"a short workspace id":          func(c *Config) { c.Workspace = wsID[:30] },
+		"an upper-case workspace id":    func(c *Config) { c.Workspace = "A" + wsID[1:] },
+		"a device label with an escape": func(c *Config) { c.Device = "lap\x1btop" },
+		"a device label over the bound": func(c *Config) { c.Device = strings.Repeat("a", MaxDevice+1) },
 		"a negative tick":               func(c *Config) { c.Tick = -1 },
 		"a tick over a second":          func(c *Config) { c.Tick = 2 * time.Second },
 		"a duration under a second":     func(c *Config) { c.Times = DefaultTimes(); c.Times.Duration = 999 * time.Millisecond },
@@ -1053,8 +1064,8 @@ func TestTheConfigurationIsChecked(t *testing.T) {
 	if l1.times != DefaultTimes() || l1.tick != DefaultTick {
 		t.Fatalf("the defaults: %+v %v", l1.times, l1.tick)
 	}
-	if Key(nodeKey) != leaseKey {
-		t.Fatalf("the key %q", Key(nodeKey))
+	if Key("stake/store") != leaseKey || Key("") != "lease" {
+		t.Fatalf("the keys %q %q", Key("stake/store"), Key(""))
 	}
 	d := DefaultTimes()
 	if d.Duration != 30*time.Second || d.Margin != 10*time.Second || d.Drain != 15*time.Second || d.Poll != 5*time.Second || d.RequestTimeout != 10*time.Second {

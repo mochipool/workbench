@@ -12,11 +12,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
-func viewOf(t *testing.T, spec txbuild.BodySpec) (party.TxView, txbuild.TxBody) {
+func viewOf(t *testing.T, spec txbuild.BodySpec) (txview.TxView, txbuild.TxBody) {
 	t.Helper()
 	b, err := Ledger{}.BuildBody(spec)
 	if err != nil {
@@ -59,7 +61,7 @@ func TestViewSend(t *testing.T) {
 	if v.AuxDataHash == nil || len(v.Certificates)+len(v.Withdrawals)+len(v.Mint) != 0 {
 		t.Errorf("aux %v", v.AuxDataHash)
 	}
-	f := v.Features()
+	f := party.FeaturesOf(v)
 	if _, ok := f[custody.FeatMultiAssetOutput]; !ok {
 		t.Error("no multi-asset feature")
 	}
@@ -88,7 +90,7 @@ func TestViewStakeCertificatesAndWithdrawal(t *testing.T) {
 		certs = append(certs, c)
 	}
 	spec.Certificates = certs
-	rew, err := Ledger{}.BuildStakeAddress(0, txbuild.KeyHash(stk))
+	rew, err := Ledger{}.BuildStakeAddress(0, chain.KeyHash(stk))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,16 +100,16 @@ func TestViewStakeCertificatesAndWithdrawal(t *testing.T) {
 		t.Fatalf("certificates %+v", v.Certificates)
 	}
 	c := v.Certificates
-	if c[0].Kind != party.CertStakeRegistration || c[0].Deposit == nil || *c[0].Deposit != 2_000_000 || c[0].Credential == "" {
+	if c[0].Kind != txview.CertStakeRegistration || c[0].Deposit == nil || *c[0].Deposit != 2_000_000 || c[0].Credential == "" {
 		t.Errorf("registration %+v", c[0])
 	}
-	if c[1].Kind != party.CertStakeDelegation || !c[1].HasPool || c[1].Pool != [28]byte{9} {
+	if c[1].Kind != txview.CertStakeDelegation || !c[1].HasPool || c[1].Pool != [28]byte{9} {
 		t.Errorf("delegation %+v", c[1])
 	}
-	if c[2].Kind != party.CertVoteDelegation || c[2].DRep != "always-abstain" {
+	if c[2].Kind != txview.CertVoteDelegation || c[2].DRep != "always-abstain" {
 		t.Errorf("vote delegation %+v", c[2])
 	}
-	if c[3].Kind != party.CertStakeDeregistration || *c[3].Deposit != 2_000_000 {
+	if c[3].Kind != txview.CertStakeDeregistration || *c[3].Deposit != 2_000_000 {
 		t.Errorf("deregistration %+v", c[3])
 	}
 	if len(v.Withdrawals) != 1 || v.Withdrawals[0].Account != string(rew) || v.Withdrawals[0].Lovelace != 777 {
@@ -141,7 +143,7 @@ func TestViewPoolRegistrationAndRetirement(t *testing.T) {
 	if len(p.Owners) != 3 || !p.HasMeta || p.MetaURL != "https://x.org/p.json" || p.MetaHash[0] != 0xee || p.RewardAccount == "" {
 		t.Errorf("owners/meta %+v", p)
 	}
-	want := []party.ViewRelay{{Kind: "ipv4", Host: "203.0.113.7", Port: 3001, HasPort: true}, {Kind: "ipv6", Host: "2001:db8::1", Port: 6000, HasPort: true},
+	want := []txview.ViewRelay{{Kind: "ipv4", Host: "203.0.113.7", Port: 3001, HasPort: true}, {Kind: "ipv6", Host: "2001:db8::1", Port: 6000, HasPort: true},
 		{Kind: "dns", Host: "r.example.org", Port: 1, HasPort: true}, {Kind: "srv", Host: "_c._tcp.example.org"}}
 	if len(p.Relays) != 4 {
 		t.Fatalf("relays %+v", p.Relays)
@@ -152,20 +154,20 @@ func TestViewPoolRegistrationAndRetirement(t *testing.T) {
 		}
 	}
 	r := v.Certificates[1]
-	if r.Kind != party.CertPoolRetirement || r.Pool != [28]byte(rs.Operator) || r.Epoch == nil || *r.Epoch != 77 {
+	if r.Kind != txview.CertPoolRetirement || r.Pool != [28]byte(rs.Operator) || r.Epoch == nil || *r.Epoch != 77 {
 		t.Errorf("retirement %+v", r)
 	}
 	if sp := party.ScopePartsOf(custody.RoleStake, v); len(sp.Pools) != 1 || sp.Pools[0] != chain.PoolID(rs.Operator).Bech32() || len(sp.Unscoped) != 0 {
 		t.Errorf("the parts that name a pool: %+v", sp)
 	}
-	f := v.FeaturesFor(custody.RolePoolCold)
+	f := party.FeaturesFor(v, custody.RolePoolCold)
 	if _, ok := f[custody.FeatPoolRegistrationOwner]; ok {
 		t.Error("the cold key is asked for the owner mode")
 	}
 	if _, ok := f[custody.FeatPoolRegistrationOper]; !ok {
 		t.Error("the cold key is not asked for the operator mode")
 	}
-	if _, ok := v.FeaturesFor(custody.RoleStake)[custody.FeatPoolRegistrationOper]; ok {
+	if _, ok := party.FeaturesFor(v, custody.RoleStake)[custody.FeatPoolRegistrationOper]; ok {
 		t.Error("a stake key is asked for the operator mode")
 	}
 }
@@ -256,10 +258,9 @@ func goodBody(t *testing.T) []byte {
 }
 
 // ORACLE: the relay addresses of a registration built by the native builder
-// (byte-equal to cardano-cli in the parity suite) are shown as the addresses
-// that were put in. The wire bytes are checked against constants worked out
-// from cardano-cli's output, not from this package's own code: 1.2.3.4 is
-// 04030201 and 2001:db8::1 is b80d0120 00000000 00000000 01000000.
+// are shown as the addresses that were put in. The wire bytes are checked
+// against constants worked out from the output of the cardano-cli inside
+// cardano-node 11.1.3, not from this package's own code: 1.2.3.4 is 01020304 and 2001:db8::1 is b80d0120 00000000 00000000 01000000.
 // spec: SPO-Xparty-PR-002
 func TestViewRelayAddressOracle(t *testing.T) {
 	rs := sampleSpec()
@@ -277,8 +278,8 @@ func TestViewRelayAddressOracle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(b.CBOR, []byte{0x44, 0x04, 0x03, 0x02, 0x01}) {
-		t.Error("the builder does not write 1.2.3.4 as 04030201")
+	if !bytes.Contains(b.CBOR, []byte{0x44, 0x01, 0x02, 0x03, 0x04}) {
+		t.Error("the builder does not write 1.2.3.4 as 01020304")
 	}
 	v6, _ := hex.DecodeString("50b80d01200000000000000000" + "01000000")
 	if !bytes.Contains(b.CBOR, v6) {
@@ -409,7 +410,7 @@ func TestViewAuxData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := party.CheckAuxData(v, aux); err != nil {
+	if err := signing.CheckAuxData(v, aux); err != nil {
 		t.Fatalf("the hash of the carried auxiliary data is not the body's: %v", err)
 	}
 	av, err := TxViewer{}.ViewAux(aux)
@@ -443,7 +444,7 @@ func TestViewAuxData(t *testing.T) {
 	// A mismatch is the domain's to refuse.
 	other := append([]byte(nil), aux...)
 	other[len(other)-1] ^= 1
-	if party.CheckAuxData(v, other) == nil || party.CheckAuxData(v, nil) == nil {
+	if signing.CheckAuxData(v, other) == nil || signing.CheckAuxData(v, nil) == nil {
 		t.Error("a wrong or missing auxiliary data matched the body's hash")
 	}
 }

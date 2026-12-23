@@ -92,6 +92,7 @@ func (b *bg) waitFor(t *testing.T, text string) {
 		}
 		select {
 		case err := <-b.done:
+			b.done <- err // the cleanup waits for it too
 			t.Fatalf("the command ended (%v) before %q:\n%s", err, text, b.out.String())
 		case <-time.After(20 * time.Millisecond):
 		}
@@ -263,7 +264,8 @@ func TestFileTransportTwoOwnerRegistrationEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	mustHave(t, out, "1 request(s) are waiting for you")
+	// spec: SPO-Xmail-OUT-883
+	mustHave(t, out, "1 request(s) are waiting for you", `from coord is pending`)
 	reqs := mustParty(t, w.bob, nil, nil, "party", "requests", "--shelley-genesis", w.r.genesis)
 	mustHave(t, reqs, `from "coord"`, "stake key", "arrived by file")
 	id := reqIDRE.FindStringSubmatch(reqs)[1]
@@ -295,6 +297,9 @@ func TestFileTransportTwoOwnerRegistrationEndToEnd(t *testing.T) {
 		t.Fatalf("approve: %v\n%s", err, out)
 	}
 	notLeaked(t, out, testPass, secretHex(t, w.bob, ports.NamedRef{Name: "second", Kind: ports.StakingSKey}))
+	// answered: its inbox entry no longer says that nothing is signed yet
+	// spec: SPO-Xmail-OUT-888
+	mustHave(t, mustParty(t, w.bob, nil, nil, "inbox"), "asked for your signature: it does not wait for you any more")
 	out = mustParty(t, w.bob, nil, nil, "party", "outbox", "export", exportDir)
 	mustHave(t, out, "1 envelope(s) of 1 waiting written")
 	resp, _ := filepath.Glob(filepath.Join(exportDir, "SigningResponse-*-*.spo"))
@@ -304,7 +309,15 @@ func TestFileTransportTwoOwnerRegistrationEndToEnd(t *testing.T) {
 
 	// The coordinator takes the response in; the collection is complete.
 	out = w.coord(nil, "party", "inbox", "import", resp[0])
-	mustHave(t, out, "SigningResponse from", "filled", "The collection is complete")
+	mustHave(t, out, "signature from bob", "filled", "The collection is complete")
+	// the inbox says what finishes it, beside the returned signature
+	// spec: SPO-Xmail-OUT-880
+	mustHave(t, mustParty(t, w.r.dir, nil, nil, "inbox"), "no signature is missing: finish it with spo pool register p ")
+	answer := regexp.MustCompile(`(?m)^\* ([0-9a-f]{8}) .* signature from bob`).FindStringSubmatch(mustParty(t, w.r.dir, nil, nil, "inbox"))
+	if answer == nil {
+		t.Fatalf("no entry:\n%s", mustParty(t, w.r.dir, nil, nil, "inbox"))
+	}
+	mustHave(t, mustParty(t, w.r.dir, nil, nil, "inbox", "read", answer[1], "--keep-unread"), "finish it with spo pool register p ")
 	// Importing the same file again is a duplicate, acknowledged without effect.
 	if out := w.coord(nil, "party", "inbox", "import", resp[0]); strings.Contains(out, "refused") {
 		t.Errorf("a duplicate response was refused:\n%s", out)
@@ -363,6 +376,9 @@ func TestRequestForAPoolOutsideTheScopeIsRefusedInSilence(t *testing.T) {
 // spec: SPO-Xparty-IF-005, SPO-Xparty-IF-006, SPO-Xparty-SEC-001, SPO-Xparty-INV-017, SPO-Xparty-INV-018,
 // spec: SPO-Xparty-INV-021, SPO-Xparty-PRE-007, SPO-Xparty-INV-016, SPO-Xparty-OUT-005
 func TestTailcatTwoOwnerRegistrationEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a whole journey of two operators, from their first command to the last")
+	}
 	dm := integration.RunDERPAndSTUN(t, func(string, ...any) {}, "127.0.0.1")
 	var region *tailcfg.DERPRegion = dm.Regions[1]
 	if region == nil {
@@ -401,7 +417,7 @@ func TestTailcatTwoOwnerRegistrationEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	mustHave(t, out, "Invite from", "invite")
+	mustHave(t, out, "invitation from coord")
 
 	conn := startBg(t, w.bob, "party", "connect", "coord", "--own-snapshot", w.snapshot, "--shelley-genesis", w.r.genesis)
 	conn.waitFor(t, "is pending")
@@ -457,7 +473,7 @@ func TestOwnSnapshotPathsAndTheOfflineTransferFileAreNeverTheChainView(t *testin
 	}
 	// The same through the command: no provider of its own.
 	out := mustParty(t, w.bob, nil, nil, "party", "inbox", "import", t.TempDir(), "--shelley-genesis", w.r.genesis)
-	mustHave(t, out, "this machine's own chain view: none: this workspace's mode has no provider of its own")
+	mustHave(t, out, "this machine's own chain view, for a signing request: none: this workspace's mode has no provider of its own to ask")
 }
 
 func reflectName(v any) string { return fmt.Sprintf("%T", v) }

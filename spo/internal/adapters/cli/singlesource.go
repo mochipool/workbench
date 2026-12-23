@@ -7,13 +7,14 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // SingleSourceOperation is the audit operation of a read that rested on one
 // chain source because the operator gave --single-source (ADR 0006).
 const SingleSourceOperation = "single-source-read"
 
-// singleSourceHook is the ports.SingleSourceHook of a command: the use case
+// singleSourceHook is the chainport.SingleSourceHook of a command: the use case
 // calls it at the point where it accepts one chain source, before anything is
 // signed, submitted, queued or written, and it appends the record ADR 0006
 // promises: the command, what was read, the one provider it rested on, and that
@@ -24,7 +25,7 @@ const SingleSourceOperation = "single-source-read"
 // sealed store's MAC-chained log). When it cannot be written the hook fails and the
 // use case stops with nothing done: an acknowledgement that cannot be recorded
 // is not accepted.
-func (a *app) singleSourceHook(s *session, command string) ports.SingleSourceHook {
+func (a *app) singleSourceHook(s *session, command string) chainport.SingleSourceHook {
 	return func(ctx context.Context, read, source string) error {
 		return a.auditSingleSource(ctx, s, command, read, source)
 	}

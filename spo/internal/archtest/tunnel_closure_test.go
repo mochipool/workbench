@@ -10,58 +10,47 @@ import (
 	"testing"
 )
 
-// The relay links a tunnel library (tailcat, tailscale, gVisor, WireGuard) that
+// The transports link a tunnel library (tailcat, tailscale, gVisor, WireGuard) that
 // carries its own transport crypto: key agreement, key derivation, AEAD. That
 // crypto is not envelope crypto and must not be confused with it, and nothing
-// else in the relay may use it. The rule has four parts, each a pure function
+// else among them may use it. The rule has four parts, each a pure function
 // over an import graph so that a synthetic graph can show it bites:
 //
-//  1. Hard bans over the FULL closure of every relay-side package, the tunnel
+//  1. Hard bans over the FULL closure of every transport package, the tunnel
 //     adapter included: the age library, the envelope adapter, the sqlite
 //     driver and store, the secret buffers, memguard, the unlock domain.
-//  2. Primitive bans over the import WALK from the relay-side roots that does
+//  2. Primitive bans over the import WALK from the transport roots that does
 //     not descend into the tunnel adapter: tunnel transport crypto is allowed
 //     below the tunnel adapter's import path and nowhere else. The walk is
 //     made from the import lists, not from a difference of two closures: a
-//     difference hides a relay package that imports a primitive directly when
+//     difference hides a package that imports a primitive directly when
 //     the tunnel adapter reaches the same primitive.
 //  3. An explicit allow-list of the tunnel adapter's direct imports.
 //  4. The first-party importers of the tunnel libraries are an explicit list.
 //
-// spec: SPO-Xmailbox-SEC-009
+// spec: SPO-Xpeerlink-SEC-009
 
-// tunnelPkg is the tunnel adapter of the relay (ADR 0013 work package 5).
+// tunnelPkg is the stream adapter over the tunnel library (ADR 0013 work
+// package 5).
 const tunnelPkg = module + "/internal/adapters/tailcat/stream"
 
-// relayRoots are the relay-side packages. The relay main (cmd/spo-relay, a later
-// work package) is one more line here.
-var relayRoots = []string{
-	module + "/internal/app/relay",
-	module + "/internal/adapters/mailboxstore",
-	module + "/internal/adapters/bindingstore",
-	module + "/internal/adapters/relayconfig",
-	module + "/internal/ports/relayport",
-	module + "/internal/domain/mailbox",
-	module + "/internal/domain/relayregistry",
-	module + "/internal/domain/relayconf",
-	module + "/internal/app/relayhost",
+// transportRoots are the packages that carry bytes or hold a store lease and
+// never see a plaintext. Each is listed, so that a rename cannot leave one
+// unchecked.
+var transportRoots = []string{
 	tunnelPkg,
-	module + "/cmd/spo-relay",
-	// the object store (ADR 0015 work packages 2 and 6 to 10): reached from
-	// cmd/spo-relay, listed so that a rename cannot leave them unchecked
+	module + "/internal/ports/streamport",
+	module + "/internal/ports/leaseport",
 	module + "/internal/adapters/objstore/s3client",
 	module + "/internal/platform/sigv4",
 	module + "/internal/adapters/objlease",
-	module + "/internal/adapters/objmailbox",
-	module + "/internal/adapters/objregistry",
-	module + "/internal/adapters/webidentity",
 	module + "/internal/platform/stsweb",
 	module + "/internal/platform/mountfile",
 }
 
-// relayHardBans are the import-path fragments that nothing in the closure of a
-// relay-side package, the tunnel adapter included, may be.
-var relayHardBans = []string{
+// hardBans are the import-path fragments that nothing in the closure of a
+// transport package, the tunnel adapter included, may be.
+var hardBans = []string{
 	"filippo.io/age",
 	"/internal/adapters/envelope",
 	"/internal/adapters/sqlitestore",
@@ -71,11 +60,11 @@ var relayHardBans = []string{
 	"/internal/domain/unlock",
 }
 
-// relayPrimitiveBans are the key agreement, key encapsulation, key derivation
+// primitiveBans are the key agreement, key encapsulation, key derivation
 // and authenticated encryption packages: what an envelope is opened with, and
 // what the tunnel is keyed with. Only the tunnel adapter's own subtree may
 // reach them.
-var relayPrimitiveBans = []string{
+var primitiveBans = []string{
 	"crypto/ecdh",
 	"crypto/hpke",
 	"crypto/mlkem",
@@ -174,14 +163,14 @@ func missingRoots(g importGraph, roots []string) []string {
 // hardBanViolations is part 1: the full closure of every root.
 func hardBanViolations(g importGraph, roots []string) []string {
 	out := missingRoots(g, roots)
-	return append(out, banViolations(walkImports(g, roots, ""), relayHardBans)...)
+	return append(out, banViolations(walkImports(g, roots, ""), hardBans)...)
 }
 
 // primitiveBanViolations is part 2: the walk from the roots that does not
 // descend into the tunnel adapter, nor (since ADR 0015 work package 10,
 // concern S22) into the standard library's TLS stack, crypto/tls and
 // crypto/x509 (tlsStack), which the store client links for its connection to
-// the object store and STS. Every package the walk reaches, each relay
+// the object store and STS. Every package the walk reaches, each
 // package's own direct imports included, is still checked: only what lies
 // below those three packages and is reached through them alone is let through.
 //
@@ -189,14 +178,14 @@ func hardBanViolations(g importGraph, roots []string) []string {
 // imports, and values cross packages without one. crypto/x509 hands out values
 // of crypto/ecdh's types (ParsePKIXPublicKey returns an *ecdh.PublicKey for an
 // X25519 key; from memory of the standard library, not checked here), and
-// relay code could call their methods through an interface or reflect with no
+// transport code could call their methods through an interface or reflect with no
 // import of crypto/ecdh, which this walk cannot tell from the TLS stack's own
-// use. crypto/cipher and crypto/aes were never in relayPrimitiveBans (the list
+// use. crypto/cipher and crypto/aes were never in primitiveBans (the list
 // is key agreement, HPKE, ML-KEM, HKDF and x/crypto's curve25519,
-// chacha20poly1305 and nacl), so an AES-GCM in relay code is not caught here
+// chacha20poly1305 and nacl), so an AES-GCM in transport code is not caught here
 // either.
 // Neither is checked by a cheaper honest rule (banning reflect is not one: the
-// standard library uses it everywhere); review and SPO-Xmailbox-SEC-009 part 1
+// standard library uses it everywhere); review and SPO-Xpeerlink-SEC-009 part 1
 // (no age anywhere) cover them.
 func primitiveBanViolations(g importGraph, roots []string, tunnel string) []string {
 	out := missingRoots(g, roots)
@@ -204,7 +193,7 @@ func primitiveBanViolations(g importGraph, roots []string, tunnel string) []stri
 	for p := range tlsStack {
 		stops[p] = true
 	}
-	return append(out, banViolations(walkStops(g, roots, stops), relayPrimitiveBans)...)
+	return append(out, banViolations(walkStops(g, roots, stops), primitiveBans)...)
 }
 
 // walkStops is walkImports with a set of packages it neither enters nor
@@ -238,7 +227,7 @@ func walkStops(g importGraph, roots []string, stops map[string]bool) map[string]
 // also forbids age, the envelope adapter and the secret buffers by construction.
 var tunnelDirectImports = []string{
 	// standard library
-	"context", "crypto/rand", "errors", "fmt", "io", "net", "os", "reflect",
+	"context", "crypto/rand", "errors", "fmt", "io", "net", "net/netip", "os", "reflect",
 	"slices", "strings", "sync", "sync/atomic", "time", "unsafe",
 	// the tunnel library and the packages of it the adapter uses
 	"github.com/tailscale/tailcat",
@@ -252,10 +241,10 @@ var tunnelDirectImports = []string{
 	"tailscale.com/types/key",
 	"tailscale.com/wgengine/filter",
 	// this module
+	module + "/internal/adapters/tailcat/admit",
 	module + "/internal/domain/party",
-	module + "/internal/domain/relayconf",
 	module + "/internal/platform/tunnelenv",
-	module + "/internal/ports/relayport",
+	module + "/internal/ports/streamport",
 }
 
 // allowListViolations compares imports with an exact allow-list: an import that
@@ -300,9 +289,16 @@ func isTunnelLibrary(imp string) bool {
 var tunnelImporters = map[string][]string{
 	module + "/internal/adapters/tailcat":        {"*"},
 	module + "/internal/adapters/tailcat/stream": {"*"},
+	// The allow-list of a listening engine, shared by the two above.
+	module + "/internal/adapters/tailcat/admit": {"github.com/tailscale/tailcat", "tailscale.com/types/key"},
+	// The group's own DERP server: the server code. It
+	// never sees a tunnel engine.
+	module + "/internal/adapters/tailcat/relay": {
+		"tailscale.com/derp/derpserver", "tailscale.com/net/stunserver", "tailscale.com/tailcfg", "tailscale.com/types/key",
+	},
 	// Existing gap, not moved yet: cmd/spo/party.go imports tailscale.com/tailcfg
 	// to type its test hook `var derpRegion *tailcfg.DERPRegion` (the DERP region
-	// of an in-process relay). It needs that one type and nothing else; any
+	// of an in-process DERP relay). It needs that one type and nothing else; any
 	// further import, or any other importer, fails.
 	module + "/cmd/spo": {"tailscale.com/tailcfg"},
 }
@@ -332,8 +328,8 @@ var (
 	graphCache importGraph
 )
 
-// realRelayGraph lists the non-test import graph below the relay-side roots.
-func realRelayGraph(t *testing.T) importGraph {
+// realTransportGraph lists the non-test import graph below the transport roots.
+func realTransportGraph(t *testing.T) importGraph {
 	t.Helper()
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("the go tool is absent")
@@ -347,7 +343,7 @@ func realRelayGraph(t *testing.T) importGraph {
 	if buildTags != "" {
 		args = append(args, "-tags", buildTags)
 	}
-	out, err := exec.Command("go", append(args, relayRoots...)...).Output()
+	out, err := exec.Command("go", append(args, transportRoots...)...).Output()
 	if err != nil {
 		t.Fatalf("go list failed, so the rule cannot be checked (this is a failure, not a skip): %v", err)
 	}
@@ -370,33 +366,33 @@ func realRelayGraph(t *testing.T) importGraph {
 
 // Part 1 on the real tree.
 //
-// spec: SPO-Xmailbox-SEC-009
-func TestRelaySideReachesNoHardBannedPackage(t *testing.T) {
-	g := realRelayGraph(t)
-	for _, v := range hardBanViolations(g, relayRoots) {
+// spec: SPO-Xpeerlink-SEC-009
+func TestTransportsReachNoHardBannedPackage(t *testing.T) {
+	g := realTransportGraph(t)
+	for _, v := range hardBanViolations(g, transportRoots) {
 		t.Error(v)
 	}
 }
 
-// Part 2 on the real tree. Since ADR 0015 work package 10 the relay binary
-// reaches crypto/tls through its store client, and the TLS stack's own key
+// Part 2 on the real tree. The object-store client
+// reaches crypto/tls, and the TLS stack's own key
 // agreement and AEAD are what the stop set lets through: without it the walk
 // fails (the bite check below).
 //
-// spec: SPO-Xmailbox-SEC-009
-func TestRelaySideUsesNoPrimitiveOutsideTheTunnelAdapter(t *testing.T) {
-	g := realRelayGraph(t)
-	for _, v := range primitiveBanViolations(g, relayRoots, tunnelPkg) {
+// spec: SPO-Xpeerlink-SEC-009
+func TestTransportsUseNoPrimitiveOutsideTheTunnelAdapter(t *testing.T) {
+	g := realTransportGraph(t)
+	for _, v := range primitiveBanViolations(g, transportRoots, tunnelPkg) {
 		t.Error(v)
 	}
-	if v := banViolations(walkImports(g, relayRoots, tunnelPkg), relayPrimitiveBans); len(v) == 0 {
+	if v := banViolations(walkImports(g, transportRoots, tunnelPkg), primitiveBans); len(v) == 0 {
 		t.Error("the bite check: the walk without the TLS stop reaches no primitive, so the stop set is untested")
 	}
 }
 
 // Part 3 on the real tree.
 //
-// spec: SPO-Xmailbox-SEC-009
+// spec: SPO-Xpeerlink-SEC-009
 func TestTunnelAdapterDirectImportsAreAllowListed(t *testing.T) {
 	n := 0
 	for _, p := range load(t) {
@@ -415,7 +411,7 @@ func TestTunnelAdapterDirectImportsAreAllowListed(t *testing.T) {
 
 // Part 4 on the real tree.
 //
-// spec: SPO-Xmailbox-SEC-009
+// spec: SPO-Xpeerlink-SEC-009
 func TestTunnelLibrariesHaveTwoImporters(t *testing.T) {
 	pkgs := load(t)
 	if len(pkgs) < 20 {
@@ -436,7 +432,7 @@ func syntheticGraph() importGraph {
 // Each part of the rule bites on a synthetic graph, and the walk catches what a
 // difference of closures would hide.
 //
-// spec: SPO-Xmailbox-SEC-009
+// spec: SPO-Xpeerlink-SEC-009
 func TestTunnelRuleBitesOnSyntheticGraphs(t *testing.T) {
 	const R, T = "R", "T"
 	t.Run("a clean graph passes", func(t *testing.T) {
@@ -448,21 +444,21 @@ func TestTunnelRuleBitesOnSyntheticGraphs(t *testing.T) {
 			t.Errorf("primitive: %v", v)
 		}
 	})
-	t.Run("every hard ban bites, in a relay package and in the tunnel adapter", func(t *testing.T) {
+	t.Run("every hard ban bites, in a transport package and in the tunnel adapter", func(t *testing.T) {
 		for _, b := range []string{
 			"filippo.io/age", "filippo.io/age/armor", module + "/internal/adapters/envelope",
 			module + "/internal/adapters/sqlitestore", "modernc.org/sqlite", "modernc.org/sqlite/lib",
 			module + "/internal/platform/secret", "github.com/awnumar/memguard", module + "/internal/domain/unlock",
 		} {
-			viaRelay := importGraph{R: {"mid"}, "mid": {b}, b: nil, T: nil}
-			if v := hardBanViolations(viaRelay, []string{R, T}); len(v) == 0 {
-				t.Errorf("%s reached from a relay package passes", b)
+			viaRoot := importGraph{R: {"mid"}, "mid": {b}, b: nil, T: nil}
+			if v := hardBanViolations(viaRoot, []string{R, T}); len(v) == 0 {
+				t.Errorf("%s reached from a transport package passes", b)
 			}
 			inTunnel := importGraph{R: nil, T: {"mid"}, "mid": {b}, b: nil}
 			if v := hardBanViolations(inTunnel, []string{R, T}); len(v) == 0 {
 				t.Errorf("%s reached from the tunnel adapter passes", b)
 			}
-			// and through the tunnel adapter from a relay package that imports it
+			// and through the tunnel adapter from a transport package that imports it
 			throughTunnel := importGraph{R: {T}, T: {b}, b: nil}
 			if v := hardBanViolations(throughTunnel, []string{R}); len(v) == 0 {
 				t.Errorf("%s reached through the tunnel adapter passes", b)
@@ -475,15 +471,15 @@ func TestTunnelRuleBitesOnSyntheticGraphs(t *testing.T) {
 		"golang.org/x/crypto/nacl/box", "golang.org/x/crypto/nacl/secretbox", "golang.org/x/crypto/nacl/sign",
 		"vendor/golang.org/x/crypto/chacha20poly1305",
 	}
-	t.Run("every primitive ban bites in a relay package", func(t *testing.T) {
+	t.Run("every primitive ban bites in a transport package", func(t *testing.T) {
 		for _, b := range primitives {
 			direct := importGraph{R: {b}, b: nil, T: nil}
 			if v := primitiveBanViolations(direct, []string{R, T}, T); len(v) == 0 {
-				t.Errorf("%s imported by a relay package passes", b)
+				t.Errorf("%s imported by a transport package passes", b)
 			}
 			deep := importGraph{R: {"mid"}, "mid": {b}, b: nil, T: nil}
 			if v := primitiveBanViolations(deep, []string{R, T}, T); len(v) == 0 {
-				t.Errorf("%s below a relay package passes", b)
+				t.Errorf("%s below a transport package passes", b)
 			}
 		}
 	})
@@ -500,12 +496,12 @@ func TestTunnelRuleBitesOnSyntheticGraphs(t *testing.T) {
 		if v := primitiveBanViolations(g, []string{R, T}, T); len(v) != 1 {
 			t.Fatalf("the walk reported %v, want exactly the import of crypto/ecdh by R", v)
 		}
-		// The mistake this rule avoids: closure(relay) minus closure(tunnel) is empty
+		// The mistake this rule avoids: closure(R) minus closure(tunnel) is empty
 		// here, so a check built on the difference would pass.
 		diff := 0
 		inTunnel := walkImports(g, []string{T}, "")
 		for p := range walkImports(g, []string{R}, "") {
-			if _, ok := inTunnel[p]; !ok && banOf(p, relayPrimitiveBans) != "" {
+			if _, ok := inTunnel[p]; !ok && banOf(p, primitiveBans) != "" {
 				diff++
 			}
 		}
@@ -513,7 +509,7 @@ func TestTunnelRuleBitesOnSyntheticGraphs(t *testing.T) {
 			t.Fatalf("the set difference reports %d, so this graph does not show the mistake", diff)
 		}
 	})
-	t.Run("a package shared with the tunnel adapter is caught when a relay package imports it", func(t *testing.T) {
+	t.Run("a package shared with the tunnel adapter is caught when a transport package imports it", func(t *testing.T) {
 		g := importGraph{R: {T}, "R2": {"shared"}, T: {"shared"}, "shared": {"golang.org/x/crypto/curve25519"}, "golang.org/x/crypto/curve25519": nil}
 		if v := primitiveBanViolations(g, []string{R, "R2", T}, T); len(v) != 1 {
 			t.Fatalf("got %v, want one violation through R2", v)
@@ -523,7 +519,7 @@ func TestTunnelRuleBitesOnSyntheticGraphs(t *testing.T) {
 			t.Fatalf("with R2 not importing it the walk reported %v", v)
 		}
 	})
-	t.Run("what the relay needs is not banned", func(t *testing.T) {
+	t.Run("what a transport needs is not banned", func(t *testing.T) {
 		g := importGraph{R: {"crypto/ed25519", "golang.org/x/crypto/blake2b", "crypto/rand", "crypto/sha256"}}
 		for _, d := range g[R] {
 			g[d] = nil
@@ -549,12 +545,12 @@ func TestTunnelRuleBitesOnSyntheticGraphs(t *testing.T) {
 	})
 	t.Run("a direct use of a primitive is caught beside crypto/tls", func(t *testing.T) {
 		for _, b := range primitives {
-			// the relay package imports TLS and the primitive itself
+			// the package imports TLS and the primitive itself
 			g := importGraph{R: {"crypto/tls", b}, "crypto/tls": {b}, b: nil, T: nil}
 			if v := primitiveBanViolations(g, []string{R, T}, T); len(v) != 1 {
 				t.Errorf("%s imported directly next to crypto/tls: %v", b, v)
 			}
-			// a package of the relay that reaches it other than through TLS
+			// a package that reaches it other than through TLS
 			g = importGraph{R: {"crypto/tls", "mid"}, "crypto/tls": {"mid"}, "mid": {b}, b: nil, T: nil}
 			if v := primitiveBanViolations(g, []string{R, T}, T); len(v) != 1 {
 				t.Errorf("%s through a package that TLS shares: %v", b, v)
@@ -596,7 +592,7 @@ func TestTunnelRuleBitesOnSyntheticGraphs(t *testing.T) {
 // Part 3 bites: a new import, a first-party one in particular, fails, and so does
 // a stale entry.
 //
-// spec: SPO-Xmailbox-SEC-009
+// spec: SPO-Xpeerlink-SEC-009
 func TestTunnelAllowListBitesOnSyntheticImports(t *testing.T) {
 	if v := allowListViolations(tunnelDirectImports, tunnelDirectImports); len(v) != 0 {
 		t.Fatalf("the list does not match itself: %v", v)
@@ -620,7 +616,7 @@ func TestTunnelAllowListBitesOnSyntheticImports(t *testing.T) {
 // Part 4 bites: any further importer fails, a lookalike prefix included, and
 // cmd/spo may import the one type it needs and nothing else.
 //
-// spec: SPO-Xmailbox-SEC-009
+// spec: SPO-Xpeerlink-SEC-009
 func TestTunnelImporterRuleBitesOnSyntheticPackages(t *testing.T) {
 	ok := []pkg{
 		{ImportPath: module + "/internal/adapters/tailcat", Imports: []string{"github.com/tailscale/tailcat", "tailscale.com/types/key", "gvisor.dev/gvisor/pkg/tcpip"}},
@@ -632,11 +628,11 @@ func TestTunnelImporterRuleBitesOnSyntheticPackages(t *testing.T) {
 		t.Fatalf("a legal graph reported %v", v)
 	}
 	for _, bad := range []pkg{
-		{ImportPath: module + "/internal/adapters/mailbox", Imports: []string{"github.com/tailscale/tailcat"}},
-		{ImportPath: module + "/internal/app/relay", Imports: []string{"tailscale.com/types/key"}},
+		{ImportPath: module + "/internal/adapters/objlease", Imports: []string{"github.com/tailscale/tailcat"}},
+		{ImportPath: module + "/internal/app/multisig", Imports: []string{"tailscale.com/types/key"}},
 		{ImportPath: module + "/internal/adapters/tailcatx", Imports: []string{"gvisor.dev/gvisor/pkg/tcpip"}},
 		{ImportPath: module + "/internal/adapters/tailcat/other", Imports: []string{"github.com/tailscale/tailcat"}},
-		{ImportPath: module + "/cmd/spo-relay", Imports: []string{"golang.zx2c4.com/wireguard/device"}},
+		{ImportPath: module + "/cmd/spo/nodekeys", Imports: []string{"golang.zx2c4.com/wireguard/device"}},
 		{ImportPath: module + "/cmd/spo", Imports: []string{"tailscale.com/types/key"}},
 		{ImportPath: module + "/cmd/spo", Imports: []string{"github.com/tailscale/tailcat"}},
 		{ImportPath: module + "/internal/adapters/x", Imports: []string{"github.com/tailscale/wireguard-go/device"}},

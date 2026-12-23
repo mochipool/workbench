@@ -14,7 +14,7 @@ import (
 // key (ADR 0010 decision 3): no package under internal/app names a holder type,
 // a holder constant or a holder field. Which signer answers is decided by the
 // signer directory at planning time; a use case states a demand, and where it
-// must know that a signer is a device it asks for the capability (hwkeys.IsHardware),
+// must know that a signer is a device it asks for the capability (txport.IsHardware),
 // never for where the key sits.
 //
 // spec: SPO-Xidentity-INV-016

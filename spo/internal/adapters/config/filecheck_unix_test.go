@@ -98,6 +98,13 @@ func TestLoadMarksAConfigFileOfAnotherUserAsUntrusted(t *testing.T) {
 	saved := processUID
 	t.Cleanup(func() { processUID = saved })
 	processUID = func() int { return os.Getuid() + 1 }
+	// Root's files are trusted whoever runs the tool, so as root the file has
+	// to be given to another user for the rule to have something to refuse.
+	if os.Getuid() == 0 {
+		if err := os.Chown(Path(dir), 65534, -1); err != nil {
+			t.Skipf("running as root and the file cannot be given to another user (uid not mapped?): %v", err)
+		}
+	}
 	c, err := Load(dir)
 	if err != nil {
 		t.Fatal(err)

@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
+	"github.com/mochipool/workbench/spo/internal/ports/scratchport"
 )
 
 // DefaultMaxObjectSize is the largest object Fetch downloads unless told
@@ -139,23 +141,25 @@ func stage(err error, note string) error {
 // only the capabilities it needs (PushInput, FetchInput, List), so a missing
 // capability is a compile-time fact for that operation.
 type Sink struct {
-	Kind   ports.SinkKind
-	Writer ports.ObjectWriter
-	Reader ports.ObjectReader
-	Lister ports.ObjectLister
-	Ranger ports.ObjectRangeReader
-	Probe  ports.SinkProbe
+	Kind   objectport.SinkKind
+	Writer objectport.ObjectWriter
+	Reader objectport.ObjectReader
+	Lister objectport.ObjectLister
+	Ranger objectport.ObjectRangeReader
+	Probe  objectport.SinkProbe
 }
 
 // PushInput is what Push needs. Backup, Verify and Inspect are the existing
 // backup, verification and keyless inspection of a backup file.
 type PushInput struct {
-	Kind   ports.SinkKind
-	Writer ports.ObjectWriter
-	Reader ports.ObjectReader
-	Probe  ports.SinkProbe
+	Kind   objectport.SinkKind
+	Writer objectport.ObjectWriter
+	Reader objectport.ObjectReader
+	Probe  objectport.SinkProbe
 	// Scratch is private space in the workspace directory for the temporary copy.
-	Scratch ports.Scratch
+	Scratch scratchport.Scratch
+	// Clock tells how old the leftovers of a crashed run are.
+	Clock ports.Clock
 
 	Policy      string
 	WorkspaceID []byte
@@ -195,8 +199,8 @@ var errNoStandardS3 = errors.New("this workspace has the standard policy, which 
 // RefuseStandardS3 is the first rule: an S3 sink is refused for a standard
 // workspace. It needs no network, so a command applies it before it asks for
 // anything.
-func RefuseStandardS3(kind ports.SinkKind, policy string) error {
-	if kind == ports.SinkS3 && policy == "standard" {
+func RefuseStandardS3(kind objectport.SinkKind, policy string) error {
+	if kind == objectport.SinkS3 && policy == "standard" {
 		return stage(errNoStandardS3, noteRefused)
 	}
 	return nil
@@ -206,11 +210,11 @@ func RefuseStandardS3(kind ports.SinkKind, policy string) error {
 // policy of the workspace against the kind of sink and, for S3, what the bucket
 // and the credentials are. A command runs it before it asks for any
 // passphrase, PIN or touch.
-func CheckSink(ctx context.Context, kind ports.SinkKind, policy string, probe ports.SinkProbe) error {
+func CheckSink(ctx context.Context, kind objectport.SinkKind, policy string, probe objectport.SinkProbe) error {
 	switch kind {
-	case ports.SinkDir:
+	case objectport.SinkDir:
 		return nil
-	case ports.SinkS3:
+	case objectport.SinkS3:
 	default:
 		return fmt.Errorf("unknown sink kind %q", kind)
 	}
@@ -226,7 +230,7 @@ func CheckSink(ctx context.Context, kind ports.SinkKind, policy string, probe po
 	}
 	var bad []string
 	if !props.ShortLivedCredentials {
-		bad = append(bad, "the credentials are not short-lived: they must expire within 12 hours and carry a session token, and static access keys are not accepted; use AWS SSO, IAM Roles Anywhere, IRSA or Workload Identity")
+		bad = append(bad, "the credentials are not short-lived: they must expire within 12 hours and carry a session token, and static access keys are not accepted; use AWS SSO, IAM Roles Anywhere, IRSA or Workload Identity. The supported sources are the environment (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN and AWS_CREDENTIAL_EXPIRATION, as aws configure export-credentials --format env writes them) and a web identity (AWS_ROLE_ARN and AWS_WEB_IDENTITY_TOKEN_FILE)")
 	}
 	if !props.Versioning {
 		bad = append(bad, "bucket versioning is not enabled")
@@ -272,8 +276,8 @@ func (c ctxReader) Read(p []byte) (int, error) {
 }
 
 // readBack downloads name and checks it is the size and SHA-256 given.
-func readBack(ctx context.Context, r ports.ObjectReader, name string, size int64, sum []byte) error {
-	rc, err := r.Get(ports.WithExpectedSize(ctx, size), name)
+func readBack(ctx context.Context, r objectport.ObjectReader, name string, size int64, sum []byte) error {
+	rc, err := r.Get(objectport.WithExpectedSize(ctx, size), name)
 	if err != nil {
 		return err
 	}
@@ -291,6 +295,8 @@ func readBack(ctx context.Context, r ports.ObjectReader, name string, size int64
 
 var errMismatch = errors.New("the object read back from the sink differs from the file that was uploaded")
 
+var errNoClock = errors.New("backupsink: no clock was given")
+
 // Sweep ages: only an entry of the exact own pattern, a regular file or a
 // directory of this user (never a symbolic link), older than StaleAge is removed.
 const StaleAge = time.Hour
@@ -299,18 +305,18 @@ var backupDirRE = regexp.MustCompile(`^\.spo-backup-[0-9]+$`)
 
 // sweep removes the leftovers of a crashed run. A partial download of the pin in
 // keep is not touched.
-func sweep(sc ports.Scratch, keep string) {
+func sweep(sc scratchport.Scratch, clock ports.Clock, keep string) {
 	ents, err := sc.Entries()
 	if err != nil {
 		return
 	}
 	for _, e := range ents {
-		if !e.Owned || time.Since(e.ModTime) < StaleAge || e.Name == keep {
+		if !e.Owned || clock.Now().Sub(e.ModTime) < StaleAge || e.Name == keep {
 			continue
 		}
 		switch {
-		case backupDirRE.MatchString(e.Name) && e.Kind == ports.ScratchDirectory,
-			partialRE.MatchString(e.Name) && e.Kind == ports.ScratchRegular:
+		case backupDirRE.MatchString(e.Name) && e.Kind == scratchport.ScratchDirectory,
+			partialRE.MatchString(e.Name) && e.Kind == scratchport.ScratchRegular:
 			sc.Remove(e.Name)
 		}
 	}
@@ -326,12 +332,15 @@ func Push(ctx context.Context, in PushInput) (res PushResult, err error) {
 			err = stage(err, note)
 		}
 	}()
+	if in.Clock == nil {
+		return PushResult{}, errNoClock
+	}
 	if err = CheckSink(ctx, in.Kind, in.Policy, in.Probe); err != nil {
 		return PushResult{}, err
 	}
 	note = noteBefore
-	res.StandardWarning = in.Kind == ports.SinkDir && in.Policy == "standard"
-	sweep(in.Scratch, "")
+	res.StandardWarning = in.Kind == objectport.SinkDir && in.Policy == "standard"
+	sweep(in.Scratch, in.Clock, "")
 
 	tmp, err := in.Scratch.MakeDir(".spo-backup-")
 	if err != nil {
@@ -392,7 +401,7 @@ func Push(ctx context.Context, in PushInput) (res PushResult, err error) {
 			return PushResult{}, err
 		}
 		if err := in.Writer.Put(ctx, name, f, size); err != nil {
-			if errors.Is(err, ports.ErrObjectExists) {
+			if errors.Is(err, objectport.ErrObjectExists) {
 				note = noteExists
 			}
 			return PushResult{}, err
@@ -402,7 +411,7 @@ func Push(ctx context.Context, in PushInput) (res PushResult, err error) {
 	note = noteUnverify
 	if err := readBack(ctx, in.Reader, name, size, sum); err != nil {
 		switch {
-		case !res.Uploaded && (errors.Is(err, ports.ErrObjectNotFound) || errors.Is(err, errMismatch)):
+		case !res.Uploaded && (errors.Is(err, objectport.ErrObjectNotFound) || errors.Is(err, errMismatch)):
 			// the sink said the object exists and cannot return it, or returns other
 			// bytes under a name that is their hash: not a transfer to repeat
 			note = noteFaulty
@@ -443,7 +452,7 @@ type ListResult struct {
 }
 
 // List lists the backups of the workspace id in the sink.
-func List(ctx context.Context, l ports.ObjectLister, ws []byte) (ListResult, error) {
+func List(ctx context.Context, l objectport.ObjectLister, ws []byte) (ListResult, error) {
 	infos, err := l.List(ctx, workspacePrefix(ws))
 	if err != nil {
 		return ListResult{}, err
@@ -486,9 +495,10 @@ func List(ctx context.Context, l ports.ObjectLister, ws []byte) (ListResult, err
 // keeps every refusal it has; it is handed the path of the verified download and
 // its SHA-256, which the restore checks again on its own private copy.
 type FetchInput struct {
-	Reader  ports.ObjectReader
-	Ranger  ports.ObjectRangeReader
-	Scratch ports.Scratch // the workspace directory: the partial download lives there
+	Reader  objectport.ObjectReader
+	Ranger  objectport.ObjectRangeReader
+	Scratch scratchport.Scratch // the workspace directory: the partial download lives there
+	Clock   ports.Clock         // how old the leftovers of a crashed run are
 	Pin     Pin
 	Name    string // optional; default: the object the pin names
 	MaxSize int64  // 0: DefaultMaxObjectSize
@@ -543,6 +553,9 @@ func Fetch(ctx context.Context, in FetchInput) (err error) {
 			err = stage(err, note)
 		}
 	}()
+	if in.Clock == nil {
+		return errNoClock
+	}
 	max := in.MaxSize
 	if max <= 0 {
 		max = DefaultMaxObjectSize
@@ -553,12 +566,12 @@ func Fetch(ctx context.Context, in FetchInput) (err error) {
 	} else if ws, _, _, ok := ParseName(name); !ok || !bytes.Equal(ws, in.Pin.WorkspaceID) {
 		return errors.New("the object name is not a backup of the pinned workspace")
 	}
-	sweep(in.Scratch, own)
+	sweep(in.Scratch, in.Clock, own)
 	// a partial file of another pin is not ours to keep (exact pattern, regular
 	// file of this user; a link or another type is left alone)
 	if ents, derr := in.Scratch.Entries(); derr == nil {
 		for _, e := range ents {
-			if e.Name != own && e.Owned && e.Kind == ports.ScratchRegular && partialRE.MatchString(e.Name) {
+			if e.Name != own && e.Owned && e.Kind == scratchport.ScratchRegular && partialRE.MatchString(e.Name) {
 				in.Scratch.Remove(e.Name)
 			}
 		}
@@ -593,8 +606,8 @@ func Fetch(ctx context.Context, in FetchInput) (err error) {
 	if !complete {
 		var rc io.ReadCloser
 		if have > 0 {
-			rc, err = in.Ranger.GetRange(ports.WithExpectedSize(ctx, max-have), name, have)
-			if errors.Is(err, ports.ErrRangeNotSatisfiable) {
+			rc, err = in.Ranger.GetRange(objectport.WithExpectedSize(ctx, max-have), name, have)
+			if errors.Is(err, objectport.ErrRangeNotSatisfiable) {
 				rc, err, have = nil, nil, 0 // a stale partial longer than the object: start again
 			}
 		}
@@ -606,7 +619,7 @@ func Fetch(ctx context.Context, in FetchInput) (err error) {
 				return err
 			}
 			have = 0
-			if rc, err = in.Reader.Get(ports.WithExpectedSize(ctx, max), name); err != nil {
+			if rc, err = in.Reader.Get(objectport.WithExpectedSize(ctx, max), name); err != nil {
 				return err
 			}
 		}

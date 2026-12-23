@@ -122,13 +122,18 @@ func TestASaveRefusesEveryUntrustedFileAndSavesAPrivateOne(t *testing.T) {
 //
 // spec: SPO-Xunlock-PRE-050, SPO-Xunlock-PRE-051
 func TestAPlatformThatCannotSeeAccessListsFailsClosedForABackendOnly(t *testing.T) {
-	saved := modeBitsBoundAccess
-	t.Cleanup(func() { modeBitsBoundAccess = saved })
-	modeBitsBoundAccess = false
+	saved := beyondModeBits
+	t.Cleanup(func() { beyondModeBits = saved })
+	beyondModeBits = func(_, _ *os.File, _ string) error { return unreadAccessLists() }
 	dir := writeConfig(t, 0o700, 0o600)
 	c, err := Load(dir)
 	if err != nil || !errors.Is(c.Untrusted, ErrUntrustedFile) || !strings.Contains(c.Untrusted.Error(), "access control list") {
 		t.Fatalf("untrusted = %v (%v)", c.Untrusted, err)
+	}
+	for _, want := range []string{"Vault and KMS unlock and [store] location are not supported on the BSDs", "--unlock passphrase or fido2", "from a Linux or macOS machine", "--store or SPO_STORE"} {
+		if !strings.Contains(c.Untrusted.Error(), want) {
+			t.Errorf("the refusal does not say %q: %v", want, c.Untrusted)
+		}
 	}
 	if c.RewriteRefusal() != nil {
 		t.Fatalf("a platform reason refused the rewrite: %v", c.RewriteRefusal())

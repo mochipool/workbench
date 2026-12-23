@@ -24,8 +24,8 @@ func (s srcPools) PoolState(context.Context, chain.PoolID) (chain.Reading[chain.
 
 // One provider cannot be both ends of a cross-check: the Env is refused.
 func TestCheckIndependentSources(t *testing.T) {
-	e := &Env{Rewards: srcRewards{"koios preview"}, CrossCheck: srcRewards{"blockfrost preview"},
-		Pools: srcPools{"koios preview"}, PoolCross: srcPools{"blockfrost preview"}}
+	e := &Env{Rewards: srcRewards{"koios preview"}, CrossCheck: srcRewards{"ogmios preview"},
+		Pools: srcPools{"koios preview"}, PoolCross: srcPools{"ogmios preview"}}
 	if err := e.CheckIndependentSources(); err != nil {
 		t.Fatal(err)
 	}
@@ -39,8 +39,8 @@ func TestCheckIndependentSources(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	// The pair is reported on the capability list.
-	e = &Env{CrossCheck: srcRewards{"blockfrost preview"}, PoolCross: srcPools{"blockfrost preview"}}
-	if !e.Has(CapCrossCheck) || !e.Has(CapPoolCross) || e.Source(CapPoolCross) != "blockfrost preview" {
+	e = &Env{CrossCheck: srcRewards{"ogmios preview"}, PoolCross: srcPools{"ogmios preview"}}
+	if !e.Has(CapCrossCheck) || !e.Has(CapPoolCross) || e.Source(CapPoolCross) != "ogmios preview" {
 		t.Fatal("capabilities")
 	}
 }
@@ -49,8 +49,8 @@ func TestCheckIndependentSources(t *testing.T) {
 // names; same_host_ok switches that off.
 func TestCheckIndependentSourcesByHost(t *testing.T) {
 	mk := func(a, b string) *Env {
-		return &Env{Rewards: srcRewards{"koios preview"}, CrossCheck: srcRewards{"blockfrost preview"},
-			Endpoints: map[string]string{"koios preview": a, "blockfrost preview": b}}
+		return &Env{Rewards: srcRewards{"koios preview"}, CrossCheck: srcRewards{"ogmios preview"},
+			Endpoints: map[string]string{"koios preview": a, "ogmios preview": b}}
 	}
 	for _, c := range []struct{ a, b string }{
 		{"https://proxy.example/koios/api/v1", "https://proxy.example/bf/api/v0"},
@@ -67,7 +67,7 @@ func TestCheckIndependentSourcesByHost(t *testing.T) {
 			t.Errorf("acknowledged: %v", err)
 		}
 	}
-	if err := mk("https://preview.koios.rest/api/v1", "https://cardano-preview.blockfrost.io/api/v0").CheckIndependentSources(); err != nil {
+	if err := mk("https://preview.koios.rest/api/v1", "https://ogmios.example/").CheckIndependentSources(); err != nil {
 		t.Fatal(err)
 	}
 }

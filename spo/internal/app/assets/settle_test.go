@@ -14,10 +14,12 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/transferfile"
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -66,7 +68,7 @@ func complete(t *testing.T, f *transferfile.File, id chain.TxID) {
 func confirm(t *testing.T, f *transferfile.File, id chain.TxID) {
 	t.Helper()
 	err := f.MutateBundle(context.Background(), func(nb *transfer.Bundle) error {
-		_, err := nb.RecordOutcome(transfer.Outcome{TxID: id.String(), Depth: 3, Sources: []string{"koios", "blockfrost"}}, "date", "confirmed")
+		_, err := nb.RecordOutcome(transfer.Outcome{TxID: id.String(), Depth: 3, Sources: []string{"koios", "ogmios"}}, "date", "confirmed")
 		return err
 	})
 	if err != nil {
@@ -326,7 +328,7 @@ func TestUpdateHook(t *testing.T) {
 	copy(polID[:], pol)
 	nm, _ := hex.DecodeString(carried.NameHex)
 	mintOf := func(q int64) mintViewer {
-		return mintViewer{view: party.TxView{Mint: []party.ViewAsset{{Policy: polID, Name: nm, Quantity: q}}}}
+		return mintViewer{view: txview.TxView{Mint: []txview.ViewAsset{{Policy: polID, Name: nm, Quantity: q}}}}
 	}
 	hook := func(v mintViewer) UpdateHook {
 		return UpdateHook{Store: w.store, Clock: w.clock, Tx: tx, TxIDs: idCalc{}, Viewer: v}
@@ -339,7 +341,7 @@ func TestUpdateHook(t *testing.T) {
 		"the amount differs from the mint field": {hook(mintOf(101)), update},
 		"another transaction id":                 {hook(mintOf(100)), strings.Replace(update, r.TxID.String(), strings.Repeat("0", 64), 1)},
 		"no way to check":                        {UpdateHook{Store: w.store, Clock: w.clock}, update},
-		"another asset name":                     {hook(mintViewer{view: party.TxView{Mint: []party.ViewAsset{{Policy: polID, Name: []byte("other"), Quantity: 100}}}}), update},
+		"another asset name":                     {hook(mintViewer{view: txview.TxView{Mint: []txview.ViewAsset{{Policy: polID, Name: []byte("other"), Quantity: 100}}}}), update},
 	} {
 		if err := c.hook.OnConfirmedUpdate(ctx, r.TxID, c.update); !errors.Is(err, ErrCarriedUpdateRefused) {
 			t.Errorf("%s: %v", name, err)
@@ -361,12 +363,17 @@ type idCalc struct{}
 func (idCalc) TransactionID(tx []byte) (chain.TxID, error) { return txIDOf(tx), nil }
 
 // mintViewer is a TxViewer whose decoded body is fixed.
-type mintViewer struct{ view party.TxView }
+type mintViewer struct{ view txview.TxView }
 
-func (mintViewer) BodyOf(tx []byte) ([]byte, error)      { return tx, nil }
-func (m mintViewer) View([]byte) (party.TxView, error)   { return m.view, nil }
-func (mintViewer) AuxOf([]byte) ([]byte, error)          { return nil, nil }
-func (mintViewer) ViewAux([]byte) (party.AuxView, error) { return party.AuxView{}, nil }
+func (mintViewer) BodyOf(tx []byte) ([]byte, error)              { return tx, nil }
+func (m mintViewer) View([]byte) (txview.TxView, error)          { return m.view, nil }
+func (mintViewer) ScriptsOf([]byte) ([][]byte, error)            { return nil, nil }
+func (mintViewer) ActionsOf([]byte) ([]governance.Action, error) { return nil, nil }
+func (mintViewer) PlutusOf([]byte) (txbuild.PlutusWitness, error) {
+	return txbuild.PlutusWitness{}, nil
+}
+func (mintViewer) AuxOf([]byte) ([]byte, error)           { return nil, nil }
+func (mintViewer) ViewAux([]byte) (txview.AuxView, error) { return txview.AuxView{}, nil }
 
 func listNames(es []os.DirEntry) string {
 	var b strings.Builder
@@ -395,8 +402,8 @@ func TestSettleFromBundleRoutesByKind(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Enqueue(ctx, ports.QueuedTx{Type: transfer.TypePoolRegistration, FromName: "w", FromAddr: "a", ToName: "w", ToAddr: "a",
-		Tx: txbuild.SignedTx{CBOR: []byte{0x44}, ID: id}, Description: "d", Extra: []ports.QueuedField{{Key: transfer.KeyAssetPending, Value: compact.String()}}}); err != nil {
+	if err := f.Enqueue(ctx, txport.QueuedTx{Type: transfer.TypePoolRegistration, FromName: "w", FromAddr: "a", ToName: "w", ToAddr: "a",
+		Tx: txbuild.SignedTx{CBOR: []byte{0x44}, ID: id}, Description: "d", Extra: []txport.QueuedField{{Key: transfer.KeyAssetPending, Value: compact.String()}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.MutateBundle(ctx, func(nb *transfer.Bundle) error { return nb.CompleteSubmit("44", id.String(), "date") }); err != nil {

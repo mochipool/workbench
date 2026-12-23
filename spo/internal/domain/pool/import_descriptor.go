@@ -7,7 +7,8 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 )
 
 // ImportMarker is the text of the `---` member of a descriptor (05a).
@@ -160,7 +161,7 @@ func (d *Descriptor) MapRefs(f func(place, old string) (string, error)) (changed
 		if len(trim) > 2 && trim[0] == '{' {
 			o, perr := parseODoc(trim)
 			if perr != nil {
-				return changed, fmt.Errorf("%w: %v", ErrBadCollection, perr)
+				return changed, fmt.Errorf("%w: %v", signing.ErrMalformed, perr)
 			}
 			if pay, _ := o.text("regPayName"); pay != "" {
 				np, err := f(RefPayer, pay)
@@ -182,7 +183,7 @@ func (d *Descriptor) MapRefs(f func(place, old string) (string, error)) (changed
 // slots of an open registration to fingerprints (Collection.ResolveLegacyParties)
 // and writes the collection back. lost lists the names that no longer resolve:
 // their slots stay unassigned. It reports whether a slot carried a name.
-func (d *Descriptor) MigrateParties(idOf func(cbor []byte) (chain.TxID, error), byName func(string) (party.Fingerprint, bool)) (changed bool, lost []string, err error) {
+func (d *Descriptor) MigrateParties(idOf func(cbor []byte) (chain.TxID, error), byName func(string) (identity.Fingerprint, bool)) (changed bool, lost []string, err error) {
 	c, err := d.Collection(idOf)
 	if err != nil || c == nil {
 		return false, nil, err

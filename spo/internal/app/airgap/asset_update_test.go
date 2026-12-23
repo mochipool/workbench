@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 const carried = `{"txid":"0000","record":"p.tok","policy":"aa","nameHex":"746f6b","hexTyped":false,"delta":"100","validBefore":"unlimited","action":"mint 100 (only Offline proof)"}`
@@ -18,8 +18,8 @@ func TestExecuteReportsAnAssetUpdateInTheHistory(t *testing.T) {
 	if _, err := r.add().Run(bg, "w"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.file.Enqueue(bg, ports.QueuedTx{Type: transfer.TypeAssetMinting, FromName: "w", FromAddr: payAddr, ToName: "w", ToAddr: payAddr,
-		Tx: txOf(cborA), Description: "minted 100 'tok' on 'w'", Extra: []ports.QueuedField{{Key: transfer.KeyAssetPending, Value: carried}}}); err != nil {
+	if err := r.file.Enqueue(bg, txport.QueuedTx{Type: transfer.TypeAssetMinting, FromName: "w", FromAddr: payAddr, ToName: "w", ToAddr: payAddr,
+		Tx: txOf(cborA), Description: "minted 100 'tok' on 'w'", Extra: []txport.QueuedField{{Key: transfer.KeyAssetPending, Value: carried}}}); err != nil {
 		t.Fatal(err)
 	}
 	uc, _, _ := r.executor()

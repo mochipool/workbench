@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package main
 
 import (
@@ -12,10 +14,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/hwcli"
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
+	"github.com/mochipool/workbench/spo/internal/adapters/toolchain"
 	"github.com/mochipool/workbench/spo/internal/app/handles"
 	"github.com/mochipool/workbench/spo/internal/domain/handle"
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // waitHint is what a device that does not answer is waiting for. The words are
@@ -25,14 +30,14 @@ const waitHint = "Connect and unlock your device and open the Cardano app"
 // wireHardware gives the Env the hardware wallet: one lazily opened session of
 // the pinned cardano-hw-cli, as exporter, canonicalizer and policy-id asker,
 // and returns it as the signer of hardware keys (nil when there is none, so the
-// signer directory refuses a hardware key with ports.ErrNoHardwareSigner). The
+// signer directory refuses a hardware key with keyport.ErrNoHardwareSigner). The
 // device is not opened here, not even to describe the environment: the first
 // call that needs it (a command's plan) opens it.
-func wireHardware(env *cli.Env, store ports.Store, o cli.WireOptions, errw io.Writer) ports.Signer {
+func wireHardware(env *cli.Env, store ports.Store, o cli.WireOptions, errw io.Writer) keyport.Signer {
 	why := ""
 	switch {
 	case o.Toolchain == nil || len(o.Tools) == 0:
-		why = "this binary runs without a toolchain manifest, so it cannot locate cardano-hw-cli: run the packaged binary (nix run .#spo)"
+		why = noManifestFor(ports.CardanoHWCLI)
 	case !hasTool(o.Tools, ports.CardanoHWCLI):
 		why = "the release set of this binary has no cardano-hw-cli, so no hardware wallet can be used"
 	case !o.HaveConfig:
@@ -53,7 +58,7 @@ func wireHardware(env *cli.Env, store ports.Store, o cli.WireOptions, errw io.Wr
 		return nil
 	}
 	cfg := hwcli.Config{
-		Toolchain: o.Toolchain, Runner: execx.OS{}, TxID: native.Ledger{}.TransactionID, PolicyID: native.Ledger{}.PolicyID, Network: network,
+		Toolchain: o.Toolchain, Runner: execx.OS{}, TxID: native.Ledger{}.TransactionID, PolicyID: native.Ledger{}.PolicyID, BodyKeys: native.TxViewer{}.BodyKeys, Network: network,
 		OnWait: func(w hwcli.Wait) {
 			fmt.Fprintf(errw, "%s (waited %s, giving up in %s)\n", waitHint, w.Elapsed.Round(time.Second), w.Remaining.Round(time.Second))
 		},
@@ -75,6 +80,11 @@ func wireHardware(env *cli.Env, store ports.Store, o cli.WireOptions, errw io.Wr
 	lazy := hwcli.NewLazy(ctx, cfg)
 	env.Hardware, env.Canonicalizer, env.PolicyIDer = lazy, lazy, lazy
 	return lazy
+}
+
+// noManifestFor says how to give this binary an external tool it needs.
+func noManifestFor(t ports.ToolName) string {
+	return fmt.Sprintf("this binary runs without a toolchain manifest, so it cannot locate %s, a program of its own that spo does not contain: name it in a manifest file and that file in %s (docs/how-to/install-spo.md, \"The external tools\"), or run the packaged binary (nix run .#spo)", t, toolchain.EnvVar)
 }
 
 func hasTool(tools []ports.ToolName, t ports.ToolName) bool {
@@ -102,10 +112,10 @@ func handlePolicy(o cli.WireOptions) [28]byte {
 // holds the handle's asset, and the Handle API (a third party, whose word is
 // checked against the chain) answers sub-handles. There is no sync gate in
 // light mode (SPO-Caddr-MODE-001): that is for the node's own mode.
-func wireHandles(env *cli.Env, o cli.WireOptions, src any, addrs ports.AddressInspector) {
-	holders, ok1 := src.(ports.AssetHolderReader)
-	datums, ok2 := src.(ports.AssetDatumReader)
-	utxos, ok3 := src.(ports.UtxoReader)
+func wireHandles(env *cli.Env, o cli.WireOptions, src any, addrs chainport.AddressInspector) {
+	holders, ok1 := src.(chainport.AssetHolderReader)
+	datums, ok2 := src.(chainport.AssetDatumReader)
+	utxos, ok3 := src.(chainport.UtxoReader)
 	if !ok1 || !ok2 || !ok3 {
 		env.Absent(cli.CapAdaHandle, "the chain provider cannot say who holds an asset")
 		return
@@ -116,6 +126,9 @@ func wireHandles(env *cli.Env, o cli.WireOptions, src any, addrs ports.AddressIn
 	if o.Config.Handles != nil && o.Config.Handles.URL != "" {
 		url = o.Config.Handles.URL
 	}
+	if url == cli.HostOff { // the chain provider still answers for root handles
+		url = ""
+	}
 	if url != "" {
 		d, err := adahandle.New(adahandle.Config{BaseURL: url, Network: o.Config.Network})
 		if err != nil {
@@ -124,6 +137,7 @@ func wireHandles(env *cli.Env, o cli.WireOptions, src any, addrs ports.AddressIn
 		}
 		r.Directory = d
 		env.Endpoints[string(d.Source())] = url
+		env.Hosts = append(env.Hosts, cli.HostUse{URL: url, For: "ADA Handles you type, and --handles", Setting: "[handles] url", Chosen: o.Config.Handles != nil && o.Config.Handles.URL != ""})
 	}
 	env.Handles = r
 }
@@ -142,6 +156,8 @@ func mapError(err error) error {
 		msg = err.Error() + "\nYou declined on the device, so nothing was signed, submitted or stored. Run the command again and approve on the device only after checking what it shows"
 	case errors.Is(err, hwcli.ErrDisconnected):
 		msg = err.Error() + "\nThe device went away during the action. Reconnect it, unlock it, open the Cardano app and run the command again. Nothing was submitted; a key generated on the device was not stored"
+	case errors.Is(err, hwcli.ErrColdKeyNeeded):
+		msg = err.Error() + "\nPay from an address whose key is in the workspace, or from the device that holds the pool's cold key. Nothing was signed, submitted or stored"
 	case errors.Is(err, hwcli.ErrExpertModeRequired):
 		msg = err.Error() + "\nEnable expert mode in the device's Cardano app, then run the command again with --allow-unrestricted (you are asked to confirm; the flag alone allows nothing). Nothing was signed, submitted or stored"
 	case errors.Is(err, hwcli.ErrToolUnavailable):

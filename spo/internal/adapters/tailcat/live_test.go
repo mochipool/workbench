@@ -22,7 +22,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/envelope"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
 )
 
@@ -117,7 +117,7 @@ func TestContract(t *testing.T) {
 		// the real check is tested below.
 		s := startServer(t, reg, []party.NodeKey{pub}, admitAll)
 		c := clientFor(t, s, node, coord)
-		return porttest.Pair{Sender: c, Receiver: s, To: coord, Via: ports.ViaNetwork, Hello: stubHello}
+		return porttest.Pair{Sender: c, Receiver: s, To: coord, Via: envelopeport.ViaNetwork, Hello: stubHello}
 	})
 }
 
@@ -185,14 +185,14 @@ func TestEnvelopesOverTailcat(t *testing.T) {
 	// The first frame of the connection is the client's own fresh Hello, the
 	// second what was sent.
 	first, err := s.Receive(ctx)
-	if err != nil || first.Via() != ports.ViaNetwork {
+	if err != nil || first.Via() != envelopeport.ViaNetwork {
 		t.Fatalf("Receive = %v, %v", first.Via(), err)
 	}
 	if h, err := envelope.Open(coordID, first.Envelope, lookup, time.Now()); err != nil || h.Type() != party.TypeHello || hellos != 1 {
 		t.Fatalf("the first frame is not the client's Hello: %v, %v, %d built", h, err, hellos)
 	}
 	gotR, err := s.Receive(ctx)
-	if err != nil || gotR.Via() != ports.ViaNetwork {
+	if err != nil || gotR.Via() != envelopeport.ViaNetwork {
 		t.Fatalf("Receive = %v, %v", gotR.Via(), err)
 	}
 	got := gotR.Envelope
@@ -213,7 +213,7 @@ func TestEnvelopesOverTailcat(t *testing.T) {
 	}
 	backR, err := c.Receive(ctx)
 	back := backR.Envelope
-	if err != nil || backR.Via() != ports.ViaNetwork || !bytes.Equal(back, reply) {
+	if err != nil || backR.Via() != envelopeport.ViaNetwork || !bytes.Equal(back, reply) {
 		t.Fatalf("client Receive = %v, %v", backR.Via(), err)
 	}
 	coordParty := mkParty(coordID, "coord", party.RoleCoordinator)
@@ -298,7 +298,7 @@ func TestEnrolledKeyBadFirstFrameAndOtherPorts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteFrame(conn, []byte("this is not an envelope")); err != nil {
+	if err := sayHello(conn, []byte("this is not an envelope")); err != nil {
 		t.Fatal(err)
 	}
 	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
@@ -464,5 +464,41 @@ func TestClientRefusesToConnectWithoutAHello(t *testing.T) {
 	}
 	if st := s.Stats(); st.Frames != 0 {
 		t.Fatalf("%d frames reached the server", st.Frames)
+	}
+}
+
+// The running coordinator engine has an admission hook and a list that is not
+// empty, even after its only signer is revoked; then it admits nobody.
+//
+// spec: SPO-Xpeerlink-SEC-203
+func TestTheRunningCoordinatorNeverHasAnEmptyOrNilAllowList(t *testing.T) {
+	t.Parallel()
+	reg := relay(t)
+	node, pub := nodeKey(t)
+	s := startServer(t, reg, []party.NodeKey{pub}, admitAll)
+	stranger := key.NewNode().Public()
+	check := func() {
+		t.Helper()
+		if s.ts.AllowClient == nil {
+			t.Fatal("the engine runs without an admission hook: tailcat admits everyone")
+		}
+		if s.admit.Empty() {
+			t.Fatal("the engine runs with an empty allow-list")
+		}
+		if s.ts.AllowClient(stranger) {
+			t.Fatal("the hook admits a stranger")
+		}
+	}
+	check()
+	s.Revoke(pub)
+	check()
+	if s.ts.AllowClient(nodePublic(pub)) {
+		t.Fatal("the revoked key is still admitted")
+	}
+	c := clientFor(t, s, node, party.Fingerprint{0xc0})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.Connect(ctx); err == nil {
+		t.Fatal("the revoked signer connected")
 	}
 }

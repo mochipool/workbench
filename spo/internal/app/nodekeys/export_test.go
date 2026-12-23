@@ -9,6 +9,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 
@@ -17,9 +18,11 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/nodekeys"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // A workspace in memory: the use case runs against real keys, the real
@@ -74,7 +77,7 @@ type rig struct {
 
 func raw(t *testing.T, env []byte) []byte {
 	t.Helper()
-	e, err := pool.ParseEnvelope(env)
+	e, err := keyfile.ParseEnvelope(env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,10 +124,10 @@ func newRig(t *testing.T) *rig {
 	kp.SKey.Use(func(b []byte) error { r.kesS = append([]byte(nil), b...); return nil })
 	vp.SKey.Use(func(b []byte) error { r.vrfS = append([]byte(nil), b...); return nil })
 	r.opcert = opcertFor(raw(t, kp.VKey))
-	if r.kesID, err = ports.IdentityOfVKey(custody.RoleKES, r.kesV); err != nil {
+	if r.kesID, err = keyport.IdentityOfVKey(custody.RoleKES, r.kesV); err != nil {
 		t.Fatal(err)
 	}
-	if r.vrfID, err = ports.IdentityOfVKey(custody.RoleVRF, r.vrfV); err != nil {
+	if r.vrfID, err = keyport.IdentityOfVKey(custody.RoleVRF, r.vrfV); err != nil {
 		t.Fatal(err)
 	}
 	for id, role := range map[identity.Ref]custody.Role{r.kesID: custody.RoleKES, r.vrfID: custody.RoleVRF} {
@@ -155,7 +158,7 @@ func (r *rig) build() {
 
 func (r *rig) uc() nodekeys.Export {
 	return nodekeys.Export{
-		Store: r.st, Vault: r.st, Derive: native.HotKeyDeriver{}, Sealer: nodeage.Sealer{}, Auditor: r.audit,
+		Store: r.st, Vault: r.st, Derive: native.HotKeyDeriver{}, Sealer: nodeage.Sealer{}, Auditor: r.audit, Clock: ports.ClockFunc(time.Now),
 		History: func(_ context.Context, id identity.Ref) (custody.RoleHistory, bool, error) {
 			if r.histErr != nil {
 				return custody.RoleHistory{}, false, r.histErr
@@ -239,7 +242,7 @@ func TestExportRefusals(t *testing.T) {
 		{"a VRF key recorded in a cold role", func(r *rig) { r.hist[r.vrfID], _ = r.hist[r.vrfID].With(custody.RoleCommitteeCold) }, nodekeys.ErrColdRole},
 		{"no history for the KES key", func(r *rig) { delete(r.hist, r.kesID) }, nodekeys.ErrNoHistory},
 		{"no history for the VRF key", func(r *rig) { delete(r.hist, r.vrfID) }, nodekeys.ErrNoHistory},
-		{"a history that cannot be read", func(r *rig) { r.histErr = errors.New("corrupt") }, ports.ErrUnreadableRecords},
+		{"a history that cannot be read", func(r *rig) { r.histErr = errors.New("corrupt") }, keyport.ErrUnreadableRecords},
 		{"a KES key whose history lacks the hot role", func(r *rig) { r.hist[r.kesID], _ = custody.NewRoleHistory(r.kesID, custody.RoleVRF) }, nodekeys.ErrWrongRole},
 		{"a KES signing key of another pair", func(r *rig) {
 			o, _ := native.KeyGen{}.GenerateKES(ctx)

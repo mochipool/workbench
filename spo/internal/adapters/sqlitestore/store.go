@@ -191,12 +191,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 
 	_ "modernc.org/sqlite" // driver name "sqlite"
 )
 
-// kdfForNewSlots is what new passphrase slots use. Tests may lower it to the
-// accepted minimum (seal.MinKDF) but never below: seal refuses weaker values.
+// kdfForNewSlots is what new passphrase slots use. Tests lower it (test/cheapkdf);
+// seal refuses what is below its floor.
 var kdfForNewSlots = seal.DefaultKDF()
 
 // busyTimeoutMS is how long a writer waits for the write lock. Tests lower it.
@@ -245,11 +246,19 @@ type Store struct {
 	schemaV int         // schema version the database was last checked against
 	known   *chainKnown // what the audit chain says every record is; nil until built (verify.go)
 
-	mu       sync.Mutex // guards head, notices, closed, lockLost
+	mu       sync.Mutex // guards head, notices, closed, lockLost, unpublished, turns
 	head     Head
 	notices  []string
 	closed   bool
 	lockLost bool // a lock upgrade or downgrade failed; see ErrLockLost
+	// publish is OpenOptions.Publish; unpublished is set, and never cleared, when
+	// it did not confirm a commit: the file is then ahead of the workspace's
+	// published state, and every later operation refuses.
+	publish     PublishFunc
+	unpublished error
+	turns       Turns // set by TakeTurns
+
+	turn atomic.Int32 // turns under way (inTurn)
 }
 
 var (
@@ -269,11 +278,15 @@ func (s *Store) enter(ctx context.Context) (release func(), err error) {
 	select {
 	case s.gate <- struct{}{}:
 		s.mu.Lock()
-		lost := s.lockLost
+		lost, unpublished := s.lockLost, s.unpublished
 		s.mu.Unlock()
 		if lost {
 			<-s.gate
 			return nil, ErrLockLost
+		}
+		if unpublished != nil {
+			<-s.gate
+			return nil, fmt.Errorf("%w; open the workspace again", unpublished)
 		}
 		return func() { <-s.gate }, nil
 	case <-ctx.Done():
@@ -296,10 +309,11 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.mu.Lock()
-	lost := s.lockLost
+	lost := s.lockLost || s.unpublished != nil || s.turns != nil // nobody would publish a cleanup
 	s.mu.Unlock()
 	if !s.ro && !lost {
 		s.retryCleanup(context.Background())
+		foldWAL(s.db, s.path) // another handle may keep the log open past this one
 	}
 	s.keys.Destroy()
 	s.master.Destroy()
@@ -309,6 +323,9 @@ func (s *Store) Close() error {
 	}
 	err := s.db.Close()
 	if s.lock != nil {
+		if !lost {
+			dropSides(s.path, s.lock)
+		}
 		s.lock.Close()
 	}
 	return err
@@ -648,9 +665,10 @@ type credential struct {
 // credFactors is the credential kind of OpenWithFactors.
 const credFactors = "factors"
 
-// credMaster is the credential kind of a read-only open of a sealed layout: buf is
-// the master key one unlock of the layout's slot table already derived and checked
-// against its key epoch (LayoutUnlock). It never comes from outside this package.
+// credMaster is the credential kind of a read-only open of a sealed layout and of
+// Adopt: buf is the master key an earlier unlock of the same workspace derived and
+// checked against its key epoch (LayoutUnlock, Store). It never comes from outside
+// this package.
 const credMaster = "master"
 
 // OpenOptions are the choices of OpenWithOptions.
@@ -669,6 +687,14 @@ type OpenOptions struct {
 	// back inside the file is then not noticed until Verify is called.
 	// AcceptRollback is independent: it only governs the head-file check.
 	SkipVerify bool
+	// ReadOnly opens the workspace without the ability to change it: nothing is
+	// written to the file or its head file, a cold-role key is opened without
+	// rotating its wrap, and every write is refused.
+	ReadOnly bool
+	// Publish, when set, is called after every commit that extends the audit
+	// chain and before the operation reports success (see PublishFunc). The
+	// file is then a working copy of a workspace whose state is elsewhere.
+	Publish PublishFunc
 
 	// legacy opens a store of format 1 for the migration (Migrate), which is the
 	// only code that reads one; every other open refuses it with ErrLegacyFormat.
@@ -730,16 +756,18 @@ func lockShared(ctx context.Context, path string) (*os.File, error) {
 // connection. When nobody holds the file and, with the exclusive lock held, no
 // -wal waits to be replayed, the lock stays exclusive and the connection is
 // immutable, so the file cannot change between the checks and the reopening;
-// otherwise the lock is shared (waited for). The store never removes -wal or
-// -shm itself.
+// otherwise the lock is shared (waited for).
 type stage struct {
+	path      string
 	lock      *os.File
 	db        *sql.DB
 	exclusive bool
+	// lift ends the bound on what a row may hold (limitRows).
+	lift func() error
 }
 
 func openStage(ctx context.Context, abs string) (*stage, error) {
-	g := &stage{}
+	g := &stage{path: abs}
 	if l, err := lockFile(abs, true); err == nil {
 		if hasWAL(abs) {
 			if err := downgradeLock(l); err != nil {
@@ -764,12 +792,17 @@ func openStage(ctx context.Context, abs string) (*stage, error) {
 		return nil, err
 	}
 	g.db = db
+	if g.lift, err = limitRows(ctx, db); err != nil {
+		g.close()
+		return nil, err
+	}
 	return g, nil
 }
 
 // close ends the stage.
 func (g *stage) close() {
 	g.db.Close()
+	dropSides(g.path, g.lock)
 	g.lock.Close()
 }
 
@@ -841,6 +874,7 @@ func confirmReopen(ctx context.Context, abs string, lock *os.File, db dbq, want 
 // write (unless the handle is read-only) for the migration, the head file and
 // the cleanup retry.
 func open(path string, cred credential, readOnly bool, o OpenOptions) (*Store, error) {
+	readOnly = readOnly || o.ReadOnly
 	st, err := openFile(path, cred, readOnly, o)
 	if err != nil {
 		return nil, err
@@ -936,7 +970,7 @@ func openFile(path string, cred credential, readOnly bool, o OpenOptions) (st *S
 	if err != nil {
 		return nil, err
 	}
-	st = &Store{legacy: o.legacy || o.legacy2, legacy2: o.legacy2, policy: tbl.policy, db: db, path: abs, ws: m.ws, epoch: m.epoch, master: master, keys: keys, slotID: used, viaRecovery: cred.kind == seal.SlotRecovery, ro: readOnly, now: time.Now,
+	st = &Store{publish: o.Publish, legacy: o.legacy || o.legacy2, legacy2: o.legacy2, policy: tbl.policy, db: db, path: abs, ws: m.ws, epoch: m.epoch, master: master, keys: keys, slotID: used, viaRecovery: cred.kind == seal.SlotRecovery, ro: readOnly, now: time.Now,
 		lock: g.lock, gate: make(chan struct{}, 1), head: head, notices: notices, schemaV: v}
 	if cred.kind == seal.SlotRecovery && cred.buf != nil {
 		if cp, cerr := copySecret(cred.buf); cerr == nil {
@@ -954,6 +988,9 @@ func openFile(path string, cred credential, readOnly bool, o OpenOptions) (st *S
 	// The full verification, still on the read-only connection. (With
 	// SkipVerify the handle builds the same knowledge at its first use.)
 	if !o.SkipVerify {
+		if err := g.lift(); err != nil {
+			return nil, err
+		}
 		res, err := st.verifyLocked(ctx, false)
 		if err != nil {
 			return nil, err
@@ -1233,7 +1270,7 @@ type FactorInfo struct {
 	Touch uint8
 	// Backend is the public reference of a Vault or KMS factor (zero for any
 	// other kind). It holds no credential.
-	Backend ports.BackendRef
+	Backend wrapport.BackendRef
 }
 
 // SlotInfo describes a key slot. Kind and id are structural data.

@@ -11,6 +11,7 @@ import (
 	dassets "github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/tokenmeta"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
 )
 
 // Refusals of CheckTokenMetadata.
@@ -32,10 +33,10 @@ var (
 // the store and the registry, and writes nothing.
 type CheckTokenMetadata struct {
 	Store    ports.NamedStore
-	Registry ports.TokenRegistryReader
+	Registry assetport.TokenRegistryReader
 	// Logos reads the file the record's metaLogoPNG names, to compare it with
 	// the registry's logo; nil leaves the logo uncompared.
-	Logos ports.LogoFileReader
+	Logos assetport.LogoFileReader
 }
 
 // CheckRequest is the one argument of the command: `<policy>.<asset>` (a
@@ -169,14 +170,14 @@ func (uc CheckTokenMetadata) Run(ctx context.Context, req CheckRequest) (Checked
 
 	entry, err := uc.Registry.TokenMetadata(ctx, res.Subject)
 	switch {
-	case errors.Is(err, ports.ErrTokenNotFound):
+	case errors.Is(err, assetport.ErrTokenNotFound):
 		res.Status = StatusNotFound
 		return res, nil
 	case err != nil:
 		return Checked{}, err
 	}
 	if !strings.EqualFold(entry.Subject, res.Subject) {
-		return Checked{}, fmt.Errorf("%w: the answer is for subject %s", ports.ErrRegistryAnswer, entry.Subject)
+		return Checked{}, fmt.Errorf("%w: the answer is for subject %s", assetport.ErrRegistryAnswer, entry.Subject)
 	}
 	res.Found, res.Entry = true, entry
 	res.RegistrySequence, _ = entry.Sequence()

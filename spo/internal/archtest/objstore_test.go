@@ -12,10 +12,10 @@ import (
 	"testing"
 )
 
-// ADR 0015 work package 2: the narrow S3 client is linkable by the relay. Its
-// closure holds nothing the relay binary may not link (relayBinaryBans, among
-// them internal/ports, platform/secret and the AWS SDK's home adapter), nothing
-// relayBanned names (age, the envelope adapter, sqlite, memguard, the key
+// ADR 0015 work package 2: the narrow S3 client links only what a store
+// client needs. Its closure holds nothing of storeClientBans (among them
+// internal/ports, platform/secret and the backup sink), nothing
+// transportBanned names (age, the envelope adapter, sqlite, memguard, the key
 // agreement and AEAD primitives), and no AWS SDK module; its direct imports and
 // those of the shared Signature Version 4 are exact allow-lists.
 //
@@ -39,7 +39,7 @@ var sigv4DirectImports = []string{"crypto/hmac", "crypto/sha256", "encoding/hex"
 // the tunnel library is the tunnel's. Its key agreement, key derivation and
 // AEAD (crypto/ecdh, crypto/hkdf, crypto/mlkem, crypto/hpke, the vendored
 // chacha20poly1305) are allowed below it only, as the tunnel's are below the
-// tunnel adapter (SPO-Xmailbox-SEC-009, part 2). The client itself, and every
+// tunnel adapter (SPO-Xpeerlink-SEC-009, part 2). The client itself, and every
 // package it reaches other than through these two, may not import them.
 var tlsStack = map[string]bool{"crypto/tls": true, "crypto/x509": true}
 
@@ -83,8 +83,8 @@ func graphFor(t *testing.T, roots ...string) importGraph {
 	return graphOf(pkgs)
 }
 
-// s3clientViolations applies the relay rules to the graph below roots: the
-// relay binary's bans and the hard bans over the full closure, the primitive
+// s3clientViolations applies the store-client rules to the graph below roots: the
+// store-client bans and the hard bans over the full closure, the primitive
 // bans over the walk that does not enter the TLS stack.
 func s3clientViolations(g importGraph, roots []string) []string {
 	out := missingRoots(g, roots)
@@ -94,24 +94,15 @@ func s3clientViolations(g importGraph, roots []string) []string {
 		set[p] = true
 	}
 	out = append(out, s3clientClosureViolations(set)...)
-	out = append(out, banViolations(full, relayHardBans)...)
-	return append(out, banViolations(walkExcept(g, roots, tlsStack), relayPrimitiveBans)...)
+	out = append(out, banViolations(full, hardBans)...)
+	return append(out, banViolations(walkExcept(g, roots, tlsStack), primitiveBans)...)
 }
 
 func s3clientClosureViolations(set map[string]bool) []string {
 	var out []string
 	for dep := range set {
-		for _, b := range relayBinaryBans {
-			hit := strings.Contains(dep, b)
-			if b == "/internal/ports" {
-				hit = dep == module+"/internal/ports"
-			}
-			if b == "/internal/adapters/mailbox" {
-				hit = dep == module+"/internal/adapters/mailbox"
-			}
-			if hit {
-				out = append(out, dep+" (banned for the relay binary: "+b+")")
-			}
+		if b := storeClientBan(dep); b != "" {
+			out = append(out, dep+" (banned for a store client: "+b+")")
 		}
 		if strings.HasPrefix(dep, "github.com/aws/") || dep == module+"/internal/adapters/objstore/s3" || strings.HasPrefix(dep, module+"/test/") {
 			out = append(out, dep+" (the SDK, the backup sink or a test package)")
@@ -120,7 +111,7 @@ func s3clientClosureViolations(set map[string]bool) []string {
 	return out
 }
 
-func TestS3ClientIsLinkableByTheRelay(t *testing.T) {
+func TestS3ClientLinksOnlyAStoreClient(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("the go tool is absent")
 	}
@@ -134,13 +125,13 @@ func TestS3ClientIsLinkableByTheRelay(t *testing.T) {
 	}
 	// the TLS stack does reach the primitives, so the stop set is what lets the
 	// client pass: without it the rule fails
-	if v := banViolations(walkImports(g, roots, ""), relayPrimitiveBans); len(v) == 0 {
+	if v := banViolations(walkImports(g, roots, ""), primitiveBans); len(v) == 0 {
 		t.Error("the bite check: the full closure reaches no primitive, so the stop set is untested")
 	}
-	// the check bites: the backup sink reaches the SDK and the workspace ports
+	// the check bites: the backup sink reaches the workspace ports
 	sink := module + "/internal/adapters/objstore/s3"
 	if v := s3clientViolations(graphFor(t, sink), []string{sink}); len(v) == 0 {
-		t.Error("the bite check: the backup sink's closure passes the relay rule")
+		t.Error("the bite check: the backup sink's closure passes the store-client rule")
 	}
 	// and a client that imported a primitive itself would fail
 	bad := importGraph{s3clientPkg: {"crypto/tls", "crypto/ecdh"}, "crypto/tls": {"crypto/ecdh"}, "crypto/ecdh": nil}
@@ -181,8 +172,8 @@ func testImportViolation(rel, imp string) bool {
 	return strings.HasPrefix(imp, module+"/test/") && !strings.HasSuffix(rel, "_test.go") && !strings.HasPrefix(rel, "test/")
 }
 
-// ADR 0015 work package 3: the S3 stand-in is test-only. No release binary
-// (cmd/spo, cmd/spo-relay) contains it, and only _test.go files and packages
+// ADR 0015 work package 3: the S3 stand-in is test-only. The release binary
+// (cmd/spo, with the helper cmd/spo/nodekeys) does not contain it, and only _test.go files and packages
 // under spo/test/ import it or any other package under spo/test/. The file walk
 // parses every .go file whatever its build constraints (go/parser ignores
 // them), so a file behind a build tag the default listing skips is checked too.
@@ -203,7 +194,7 @@ func TestNoReleaseBinaryLinksTheS3StandIn(t *testing.T) {
 			t.Errorf("%s importing %s is refused", rel, imp)
 		}
 	}
-	for _, root := range []string{module + "/cmd/spo", module + "/cmd/spo-relay"} {
+	for _, root := range []string{module + "/cmd/spo", module + "/cmd/spo/nodekeys"} {
 		set := depsOf(t, root)
 		if !set[root] || len(set) < 20 {
 			t.Fatalf("a closure of %d packages is not a listing", len(set))
@@ -271,60 +262,5 @@ func TestNoReleaseBinaryLinksTheS3StandIn(t *testing.T) {
 	}
 	if clientFiles == 0 {
 		t.Error("the bite check: no file of the S3 client was seen")
-	}
-}
-
-// ---- ADR 0015 work package 8: the object-store registry adapter ----
-
-// The registry adapter over the object store (adapters/objregistry) is
-// linkable by the relay under the same rule as the S3 client: its closure
-// holds nothing the relay binary may not link and nothing relay-banned, the
-// key agreement and AEAD packages only below the TLS stack, no AWS SDK and no
-// test package; its direct imports are an exact allow-list.
-//
-// spec: SPO-Xobjstore-INV-801
-var objregistryPkg = module + "/internal/adapters/objregistry"
-
-var objregistryDirectImports = []string{
-	"bytes", "cmp", "context", "encoding/binary", "encoding/hex", "errors", "fmt", "regexp", "slices", "strings", "sync", "time",
-	s3clientPkg,
-	module + "/internal/domain/mailbox",
-	module + "/internal/domain/party",
-	module + "/internal/domain/relaybind",
-	module + "/internal/domain/relayregistry",
-	module + "/internal/ports/relayport",
-}
-
-func TestObjectRegistryIsLinkableByTheRelay(t *testing.T) {
-	if _, err := exec.LookPath("go"); err != nil {
-		t.Skip("the go tool is absent")
-	}
-	roots := []string{objregistryPkg}
-	g := graphFor(t, roots...)
-	if len(g) < 20 {
-		t.Fatalf("a graph of %d packages is not a listing", len(g))
-	}
-	for _, v := range s3clientViolations(g, roots) {
-		t.Error(v)
-	}
-	// the bite check: an adapter that reached the workspace ports or the stand-in fails
-	for _, bad := range []string{module + "/internal/ports", s3standPkg} {
-		syn := importGraph{objregistryPkg: {bad}, bad: nil}
-		if v := s3clientViolations(syn, roots); len(v) != 1 {
-			t.Errorf("the bite check: an import of %s gave %v", bad, v)
-		}
-	}
-	seen := 0
-	for _, p := range load(t) {
-		if p.ImportPath != objregistryPkg {
-			continue
-		}
-		seen++
-		for _, v := range allowListViolations(p.Imports, objregistryDirectImports) {
-			t.Errorf("%s %s", p.ImportPath, v)
-		}
-	}
-	if seen != 1 {
-		t.Fatalf("found %d of the object registry package", seen)
 	}
 }

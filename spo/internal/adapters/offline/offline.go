@@ -10,6 +10,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // Source is the name of this provider.
@@ -20,14 +21,14 @@ const Source chain.Source = "offline clock"
 // the Shelley system start is also the start of slot 0.
 type Tip struct {
 	Clock   ports.Clock
-	Genesis ports.GenesisReader
+	Genesis chainport.GenesisReader
 	Byron   *chain.ByronEra
 }
 
-// Source implements ports.ChainSource.
+// Source implements chainport.ChainSource.
 func (Tip) Source() chain.Source { return Source }
 
-// Tip implements ports.TipReader.
+// Tip implements chainport.TipReader.
 //
 // spec: SPO-Cchain-INV-008, SPO-04d-EXT-002, SPO-04d-MODE-005
 func (t Tip) Tip(ctx context.Context) (chain.Tip, error) {
@@ -70,15 +71,15 @@ func (t Tip) Tip(ctx context.Context) (chain.Tip, error) {
 // Counters reports that the chain was not consulted. It never answers None.
 type Counters struct{}
 
-// Source implements ports.ChainSource.
+// Source implements chainport.ChainSource.
 func (Counters) Source() chain.Source { return Source }
 
-// OpCertCounter implements ports.OpCertCounterReader.
+// OpCertCounter implements chainport.OpCertCounterReader.
 func (Counters) OpCertCounter(context.Context, chain.PoolID) (chain.Reading[uint64], error) {
 	return chain.Unknown[uint64]("offline: the chain was not consulted"), nil
 }
 
 var (
-	_ ports.TipReader           = Tip{}
-	_ ports.OpCertCounterReader = Counters{}
+	_ chainport.TipReader           = Tip{}
+	_ chainport.OpCertCounterReader = Counters{}
 )

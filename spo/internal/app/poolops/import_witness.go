@@ -4,10 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
+	"github.com/mochipool/workbench/spo/internal/app/signings"
+	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
-	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/signingport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // ErrNotSigned: the transfer file carries no witness.
@@ -20,13 +27,13 @@ var ErrNoCollection = errors.New("the pool has no witness collection")
 // collection (upstream 05d `add`; the sign side is not in scope). Unlike
 // upstream, which compares text and trusts the witness (SPO-05d-INV-006), the
 // witness is verified: the signature over the stored body hash and the key
-// hash of the slot (Collection.Fill), the same path a remote response and a
+// hash of the slot (Session.Import), the same path a remote response and a
 // local signer take. The slot records that the witness arrived without an
 // authenticated party (SPO-Xparty-IF-007).
 type ImportWitness struct {
 	Store ports.NamedStore
-	Tip   ports.TipReader
-	TxIDs ports.TxIDCalculator
+	Tip   chainport.TipReader
+	TxIDs txport.TxIDCalculator
 }
 
 // ImportRequest carries the transfer file's content.
@@ -40,9 +47,11 @@ type ImportRequest struct {
 // ImportResult is the collection after the import.
 type ImportResult struct {
 	Slot            string
-	State           pool.CollectionState
+	State           signing.State
 	Missing         []string
 	Unauthenticated bool
+	// Unchanged: the slot held this very witness already.
+	Unchanged bool
 }
 
 // Run imports the witness. The read, the verification and the write are one
@@ -70,12 +79,11 @@ func (uc ImportWitness) Run(ctx context.Context, req ImportRequest) (ImportResul
 		if err != nil {
 			return err
 		}
-		coll, err := d.Collection(uc.TxIDs.TransactionID)
+		ref := signing.Ref{Kind: signing.KindPool, Name: name}
+		sessions := signings.In(w, uc.TxIDs)
+		coll, err := loadSession(sessions, name)
 		if err != nil {
 			return err
-		}
-		if coll == nil {
-			return ErrNoCollection
 		}
 		if !tf.Signed() {
 			return ErrNotSigned
@@ -83,70 +91,91 @@ func (uc ImportWitness) Run(ctx context.Context, req ImportRequest) (ImportResul
 		if tf.PoolMetaTicker != d.Text(pool.FieldMetaTicker) {
 			return fmt.Errorf("%w: ticker %q, the descriptor has %q", pool.ErrCollectionMismatch, tf.PoolMetaTicker, d.Text(pool.FieldMetaTicker))
 		}
-		if err := tf.Matches(*coll); err != nil {
+		if err := tf.Matches(coll); err != nil {
 			return err
 		}
-		if err := bindFromStore(w, name, coll); err != nil {
+		if coll, err = bindFromStore(w, name, coll); err != nil {
 			return err
 		}
 		wit, err := pool.ParseWitnessEnvelope(tf.SignedWitness)
 		if err != nil {
 			return err
 		}
-		next, err := coll.Fill(pool.Fill{Slot: tf.SigningName, Witness: wit, ExpectVersion: coll.Version, Overwrite: req.Overwrite, Unauthenticated: true}, tip.Slot)
+		next, changed, err := coll.Import(signing.Fill{Slot: tf.SigningName, Witness: wit, ExpectVersion: coll.Version, Overwrite: req.Overwrite}, tip.Slot)
 		if err != nil {
 			return err
 		}
-		d.SetCollection(next)
-		if err := w.Put(ports.NamedRef{Name: name, Kind: ports.PoolDescriptor}, d.Render()); err != nil {
-			return err
-		}
-		// The request file goes once the witness is stored (SPO-05d-INV-004).
-		ref := ports.NamedRef{Name: tf.Name(), Kind: ports.PoolWitnessFile}
-		if ok, err := w.Exists(ref); err != nil {
-			return err
-		} else if ok {
-			if err := w.Delete(ref); err != nil {
+		if changed {
+			if err := sessions.Save(ref, signingport.Record{Session: next}, coll.Version); err != nil {
 				return err
 			}
 		}
-		out = ImportResult{Slot: tf.SigningName, State: next.State(tip.Slot), Missing: next.Missing(), Unauthenticated: true}
+		// The request file goes once the witness is stored (SPO-05d-INV-004).
+		file := ports.NamedRef{Name: tf.Name(), Kind: ports.PoolWitnessFile}
+		if ok, err := w.Exists(file); err != nil {
+			return err
+		} else if ok {
+			if err := w.Delete(file); err != nil {
+				return err
+			}
+		}
+		out = ImportResult{Slot: tf.SigningName, State: next.State(tip.Slot), Missing: next.Missing(), Unauthenticated: true, Unchanged: !changed}
 		return nil
 	})
 	return out, err
 }
 
-// bindFromStore gives every slot of a collection read from a descriptor its
-// key hash from the verification key in the store, so a collection made by
-// the upstream script (which stores none) can verify. A hash that is stored
+// vkeyOfSlot is where the verification key of a slot is stored.
+func vkeyOfSlot(poolN, slot string) ports.NamedRef {
+	if slot == poolN+".node" {
+		return ports.NamedRef{Name: poolN, Kind: ports.NodeVKey}
+	}
+	if owner, ok := strings.CutSuffix(slot, ".staking"); ok && owner != "" {
+		return ports.NamedRef{Name: owner, Kind: ports.StakingVKey}
+	}
+	return ports.NamedRef{Name: slot, Kind: ports.AddrVKey}
+}
+
+// roleOfSlot is the role of a slot that names none, by the names upstream gives them
+// (SPO-05c-INV-005).
+func roleOfSlot(poolN, slot string) custody.Role {
+	switch vkeyOfSlot(poolN, slot).Kind {
+	case ports.NodeVKey:
+		return custody.RolePoolCold
+	case ports.StakingVKey:
+		return custody.RoleStake
+	}
+	return custody.RolePayment
+}
+
+// loadSession reads the signing session of a pool.
+func loadSession(from signingport.Reader, poolN string) (signing.Session, error) {
+	rec, err := from.Load(signing.Ref{Kind: signing.KindPool, Name: poolN})
+	if errors.Is(err, signingport.ErrNone) {
+		return signing.Session{}, ErrNoCollection
+	}
+	return rec.Session, err
+}
+
+// bindFromStore gives every slot of a session the key that is in the store, so one
+// made by the upstream script (which names none) can verify. A key that is stored
 // and differs from the store's is an error.
-func bindFromStore(r ports.NamedReader, poolN string, c *pool.Collection) error {
-	for i, s := range c.Slots {
-		var ref ports.NamedRef
-		switch {
-		case s.Name == poolN+".node":
-			ref = ports.NamedRef{Name: poolN, Kind: ports.NodeVKey}
-		case len(s.Name) > len(".staking") && s.Name[len(s.Name)-len(".staking"):] == ".staking":
-			ref = ports.NamedRef{Name: s.Name[:len(s.Name)-len(".staking")], Kind: ports.StakingVKey}
-		default:
-			ref = ports.NamedRef{Name: s.Name, Kind: ports.AddrVKey}
-		}
-		env, err := r.Get(ref)
+func bindFromStore(r ports.NamedReader, poolN string, c signing.Session) (signing.Session, error) {
+	for _, s := range c.Slots {
+		env, err := r.Get(vkeyOfSlot(poolN, s.Name))
 		if err != nil {
-			if s.KeyHash != (txbuild.KeyHash{}) {
+			if s.KeyHash != (chain.KeyHash{}) {
 				continue // bound already; the key file is not on this machine
 			}
-			return fmt.Errorf("the key of slot %q: %w", s.Name, err)
+			return c, fmt.Errorf("the key of slot %q: %w", s.Name, err)
 		}
 		_, h, err := keyOf(env)
 		if err != nil {
-			return fmt.Errorf("the key of slot %q: %w", s.Name, err)
+			return c, fmt.Errorf("the key of slot %q: %w", s.Name, err)
 		}
-		if s.KeyHash == (txbuild.KeyHash{}) {
-			c.Slots[i].KeyHash = h
-		} else if s.KeyHash != h {
-			return fmt.Errorf("%w: slot %q is bound to another key than the one in the store", pool.ErrBadCollection, s.Name)
+		if c, err = c.Bind(s.Name, signing.Key{Role: roleOfSlot(poolN, s.Name), KeyHash: h}); err != nil {
+			return c, err
 		}
 	}
-	return nil
+	return c, nil
 }

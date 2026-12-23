@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // A pool id and a stake address as the cardano-cli output carries them.
@@ -142,7 +142,7 @@ func TestEnqueueWritesTheExtraFields(t *testing.T) {
 	f := write(t, snapshot)
 	q := queuedTx()
 	q.Type = "Withdrawal"
-	q.Extra = []ports.QueuedField{{Key: "stakeAddr", Value: "w.staking"}, {Key: "stakingAddr", Value: "stake_test1x"}}
+	q.Extra = []txport.QueuedField{{Key: "stakeAddr", Value: "w.staking"}, {Key: "stakingAddr", Value: "stake_test1x"}}
 	if err := f.Enqueue(context.Background(), q); err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestEnqueueCarriesTheAssetUpdate(t *testing.T) {
 	q := queuedTx()
 	q.Type = "Asset-Minting"
 	update := `{"txid":"ab","record":"p.tok","delta":"100"}`
-	q.Extra = []ports.QueuedField{{Key: "spoAssetPending", Value: update}}
+	q.Extra = []txport.QueuedField{{Key: "spoAssetPending", Value: update}}
 	if err := f.Enqueue(context.Background(), q); err != nil {
 		t.Fatal(err)
 	}

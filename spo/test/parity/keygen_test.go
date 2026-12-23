@@ -8,6 +8,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 type envelope struct {
@@ -30,7 +31,7 @@ func TestNativeKeysMatchCardanoCLI(t *testing.T) {
 	}
 	cases := []struct {
 		name         string
-		generate     func(context.Context) (ports.KeyPair, error)
+		generate     func(context.Context) (keyport.KeyPair, error)
 		vType, sType string
 		vDesc, sDesc string
 	}{

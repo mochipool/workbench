@@ -5,11 +5,12 @@ package cli
 import (
 	"context"
 	"fmt"
-	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"runtime"
 	"sort"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -37,6 +38,7 @@ func NewRoot(d Deps) *cobra.Command {
 	root.SetErr(d.Err)
 
 	root.PersistentFlags().StringVarP(&a.workspace, "workspace", "C", ".", "workspace directory (holds "+WorkspaceFile+" and "+configFile+")")
+	root.PersistentFlags().StringVar(&a.storeFlag, "store", "", "where the sealed workspace is, when not in the workspace directory: s3://bucket/prefix, or a directory (default: the variable SPO_STORE, then [store] location in "+configFile+"); the settings stay in the workspace directory")
 	// The plain-directory workspace exists only in a build that wires it
 	// (tag plainlayout) and in tests; the release binary has no such flag.
 	if d.OpenUpstream != nil {
@@ -61,10 +63,13 @@ func NewRoot(d Deps) *cobra.Command {
 
 	root.AddCommand(&cobra.Command{
 		Use:   "version",
-		Short: "Print the binary version and release set",
+		Short: "Print the version, release set, commit, Go version and build tags",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			fmt.Fprintf(d.Out, "spo %s (release set %s)\n", d.Version, d.Release)
+			fmt.Fprintf(d.Out, "commit: %s\n", valueOr(d.Commit, "unknown"))
+			fmt.Fprintf(d.Out, "go: %s %s/%s\n", runtime.Version(), runtime.GOOS, runtime.GOARCH)
+			fmt.Fprintf(d.Out, "build tags: %s\n", valueOr(d.BuildTags, "none"))
 			return nil
 		},
 	})
@@ -80,37 +85,56 @@ func NewRoot(d Deps) *cobra.Command {
 	})
 	root.AddCommand(tc)
 
-	root.AddCommand(a.initCommand(), a.storeCommand(), a.providerCommand(), a.modeCommand(), a.capabilitiesCommand())
+	root.AddCommand(a.initCommand(), a.storeCommand(), a.providerCommand(), a.modeCommand(), a.capabilitiesCommand(), a.listCommand(), a.lostCommand(), a.statusCommand(), a.unlockCheckCommand())
 
 	poolCmd := &cobra.Command{Use: "pool", Short: "Pool keys, certificates and registration"}
 	poolCmd.AddCommand(a.poolKeysCommand(), a.vrfCommand(), a.kesCommand(), a.opcertCommand(),
 		a.poolDescriptorCommand(), a.poolCertCommand(), a.poolMetadataCommand(), a.poolRegisterCommand(), a.poolWitnessCommand(),
 		a.poolBLSCommand(), a.poolStatusCommand(), a.poolRetireCertCommand(), a.poolRetireCommand(), a.poolCalidusCommand(),
-		a.poolImportCommand(), a.poolExportInfoCommand(),
+		a.poolImportCommand(), a.poolExportInfoCommand(), a.poolExportKeyCommand(), a.poolImportKeyCommand(),
 		a.renameCommand(identity.OwnerPool, "pool"), a.mergeCommand(identity.OwnerPool, "pool"))
 	root.AddCommand(poolCmd)
 	root.AddCommand(a.walletCommand(), a.stakeCommand(), a.offlineCommand(), a.addressCommand(), a.txCommand())
 	root.AddCommand(a.drepCommand(), a.committeeCommand(), a.voteCommand(), a.actionCommand())
 	assetCmd := a.assetCommand()
 	assetCmd.AddCommand(a.assetMetaCommand())
-	root.AddCommand(a.policyCommand(), assetCmd, a.workspaceCommand(), a.keyCommand(), a.catalystCommand(), a.pollCommand(), a.partyCommand(), a.nodeCommand())
-	mapErr := d.MapError
-	explainAll(root, func(err error) error {
-		if mapErr != nil {
-			err = mapErr(err)
-		}
-		return a.explainOwnSession(err)
-	})
+	root.AddCommand(a.policyCommand(), assetCmd, a.workspaceCommand(), a.keyCommand(), a.catalystCommand(), a.pollCommand(), a.partyCommand(), a.nodeCommand(), nodeKeysCommand())
+	root.AddCommand(a.sessionCommand(), a.serveCommand(), a.inboxCommand(), a.outboxCommand(), a.messageCommand(), a.relayCommand())
+	if d.Shared != nil {
+		root.AddCommand(a.deskCommand())
+	}
+	root.SetUsageTemplate(shortUsage(root.UsageTemplate()))
+	explainAll(root, d.MapError)
 	a.cleanupAfterEveryCommand(root)
 	return root
 }
+
+func valueOr(v, or string) string {
+	if v == "" {
+		return or
+	}
+	return v
+}
+
+// noToolsText is what a binary without a manifest can and cannot do. The list is
+// the only external programs spo runs (SPO-Xrelease-IN-642).
+const noToolsText = `No tool manifest is named (SPO_TOOLCHAIN), and most work needs none: keys, transactions,
+signing, peers and the genesis values of the public networks are built in.
+These need programs of their own, named in a manifest (docs/how-to/install-spo.md):
+  cardano-hw-cli                        a Ledger, Trezor or Keystone
+  fido2-token, fido2-cred, fido2-assert a security key that unlocks the workspace or signs checkpoints
+  gpg                                   signing keys that upstream's scripts encrypted, read or written`
 
 func checkToolchain(ctx context.Context, d Deps) error {
 	names := append([]ports.ToolName(nil), d.Tools...)
 	sort.Slice(names, func(i, j int) bool { return names[i] < names[j] })
 	if len(names) == 0 {
-		// No manifest: ask for any tool so the caller sees why.
-		_, err := d.Toolchain.Tool(ctx, ports.CardanoCLI)
+		if d.NoManifest {
+			fmt.Fprintln(d.Out, noToolsText)
+			return nil
+		}
+		// The manifest named cannot be used: ask for any tool so the caller sees why.
+		_, err := d.Toolchain.Tool(ctx, ports.CardanoHWCLI)
 		return err
 	}
 	failed := 0

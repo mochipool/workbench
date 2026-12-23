@@ -13,7 +13,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/tunnelenv"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
+	"github.com/mochipool/workbench/spo/internal/ports/streamport"
 
 	tc "github.com/tailscale/tailcat"
 )
@@ -40,18 +40,18 @@ var errTunnelRetired = errors.New("tailcat stream: the tunnel was replaced while
 // DialerConfig configures the client side. There is no listener on the client
 // side: the dialer never accepts a stream.
 type DialerConfig struct {
-	// Address is the relay's tailcat address (it contains the pre-shared key; a
+	// Address is the listener's tailcat address (it contains the pre-shared key; a
 	// Secret), as text.
 	Address SecretReader
 	// NodeKey is this party's persistent node private key (32 bytes), whose
-	// public half the relay's access list names.
+	// public half the listener's access list names.
 	NodeKey SecretReader
-	// ExpectServerKey is the relay's node key, pinned from the enrolment. It is
+	// ExpectServerKey is the listener's node key, pinned from the enrolment. It is
 	// required and not zero.
 	ExpectServerKey party.NodeKey
-	// Port is the relay's served port; zero means DefaultPort.
+	// Port is the listener's served port; zero means DefaultPort.
 	Port uint16
-	// DERPMapURL is used when the address does not embed the relay's region.
+	// DERPMapURL is used when the address does not embed the listener's region.
 	DERPMapURL string
 	// DialTimeout bounds one Dial; zero means DefaultDialTimeout.
 	DialTimeout time.Duration
@@ -78,7 +78,7 @@ type DialerConfig struct {
 	OnTeardownStuck func(error)
 }
 
-// tunnel is one tailcat client: one engine, one registration with the relay.
+// tunnel is one tailcat client: one engine, one registration with the listener.
 type tunnel struct {
 	c       *tc.Client
 	users   sync.WaitGroup // dials that took it and have not finished
@@ -86,9 +86,9 @@ type tunnel struct {
 	worked  bool           // a dial through it succeeded
 }
 
-// Dialer implements relayport.StreamDialer for one relay. It owns one tailcat
+// Dialer implements streamport.StreamDialer for one listener. It owns one tailcat
 // client at a time (one tunnel, one node key); there is only ever one live
-// tunnel for the node key, because tailcat's relay service allows one
+// tunnel for the node key, because tailcat allows one
 // connection per node key.
 type Dialer struct {
 	addr       tc.Addr
@@ -115,6 +115,7 @@ type Dialer struct {
 	closed      bool
 	pending     int // dials that reserved a place among the streams
 	live        map[*Stream]struct{}
+	ended       time.Time // when the last stream was released
 	lastRebuild time.Time
 	retired     sync.WaitGroup // tunnels being torn down
 	torn        chan struct{}
@@ -126,22 +127,22 @@ type Dialer struct {
 	rebuilds              atomic.Int64     // tunnels replaced after a failed dial
 }
 
-var _ relayport.StreamDialer = (*Dialer)(nil)
+var _ streamport.StreamDialer = (*Dialer)(nil)
 
 // NewDialer checks the configuration, including that the address leads to the
-// pinned relay key, and builds the tailcat client. It does not dial and sends
+// pinned server key, and builds the tailcat client. It does not dial and sends
 // no packet.
 func NewDialer(cfg DialerConfig) (*Dialer, error) {
-	// no tunnel library debug knob, and its global log goes nowhere (SPO-Xmailbox-SEC-085)
+	// no tunnel library debug knob, and its global log goes nowhere (SPO-Xpeerlink-SEC-085)
 	if err := tunnelenv.Prepare(); err != nil {
 		return nil, fmt.Errorf("tailcat stream: %w", err)
 	}
 	if cfg.ExpectServerKey == (party.NodeKey{}) {
-		return nil, errors.New("tailcat stream: the relay's node key is required")
+		return nil, errors.New("tailcat stream: the listener's node key is required")
 	}
 	var addr tc.Addr
 	if cfg.Address == nil {
-		return nil, errors.New("tailcat stream: the relay's address is required")
+		return nil, errors.New("tailcat stream: the listener's address is required")
 	}
 	if err := cfg.Address(func(b []byte) error { addr = tc.Addr(string(b)); return nil }); err != nil {
 		return nil, err
@@ -214,7 +215,7 @@ func (d *Dialer) newTunnel() *tunnel {
 	return &tunnel{c: &tc.Client{Server: d.addr, Key: d.priv, Logf: d.logf, DERPMapURL: d.derpURL}}
 }
 
-// NodeKey is this side's node public key: what the relay's list must name.
+// NodeKey is this side's node public key: what the listener's list must name.
 func (d *Dialer) NodeKey() party.NodeKey { return d.pub }
 
 // Done is closed when Close has finished tearing the tunnel down. It may never
@@ -236,19 +237,19 @@ func (d *Dialer) CloseWithin(w time.Duration) error {
 	}
 }
 
-// Dial opens a stream to the relay, starting the tunnel on first use. The key it
-// returns is the pinned relay key itself: the binding between that key and the
+// Dial opens a stream to the listener, starting the tunnel on first use. The key it
+// returns is the pinned server key itself: the binding between that key and the
 // stream is the tunnel's handshake to it, which fails when the peer does not
 // hold the key (the address names the key; WireGuard authenticates it). It
 // honours ctx and DialTimeout (one budget for the whole call), and Close, which
-// cancels it. A node key that the relay does not list fails here, at the
-// tunnel, when the budget ends: the relay never answers it. It returns
+// cancels it. A node key that the listener does not list fails here, at the
+// tunnel, when the budget ends: the listener never answers it. It returns
 // ErrTooManyStreams at the dialer's cap of open streams.
 //
-// tailcat registers a client with the relay once, at its first dial, and then
-// trusts the relay to remember it, and it believes any acknowledgment, whoever
-// sent it. So a tunnel can be left unable to reach a relay that it believes it
-// is registered with: a relay that restarted (measured: the dial times out), a
+// tailcat registers a client with the listener once, at its first dial, and then
+// trusts the listener to remember it, and it believes any acknowledgment, whoever
+// sent it. So a tunnel can be left unable to reach a listener that it believes it
+// is registered with: a listener that restarted (measured: the dial times out), a
 // forged acknowledgment from anyone who knows the party's public key, or a
 // restart between the acknowledgment and the first dial. After any dial that
 // fails (except one the caller cancelled), with no live stream of this dialer to
@@ -256,7 +257,7 @@ func (d *Dialer) CloseWithin(w time.Duration) error {
 // MinRebuildInterval. A tunnel that worked before, when it fails fast, is also
 // replaced inside the same Dial, which tries once more with what is left of the
 // budget.
-func (d *Dialer) Dial(ctx context.Context) (relayport.Stream, party.NodeKey, error) {
+func (d *Dialer) Dial(ctx context.Context) (streamport.Stream, party.NodeKey, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, party.NodeKey{}, err
 	}
@@ -369,7 +370,7 @@ func (d *Dialer) take() (*tunnel, bool, error) {
 	return tun, tun.worked, nil
 }
 
-// dialOnce dials the port, registering with the relay first (tailcat's "meow",
+// dialOnce dials the port, registering with the listener first (tailcat's "meow",
 // on the client's first dial), within budget and ctx.
 func dialOnce(ctx context.Context, c *tc.Client, port uint16, budget time.Duration) (net.Conn, error) {
 	dctx, cancel := context.WithTimeout(ctx, budget)
@@ -380,10 +381,11 @@ func dialOnce(ctx context.Context, c *tc.Client, port uint16, budget time.Durati
 // register records a new stream. It closes the connection and fails when the
 // dialer was closed meanwhile, and when the tunnel was replaced meanwhile (its
 // engine is about to be closed: a stream on it would die at once).
-func (d *Dialer) register(tun *tunnel, c net.Conn) (relayport.Stream, party.NodeKey, error) {
+func (d *Dialer) register(tun *tunnel, c net.Conn) (streamport.Stream, party.NodeKey, error) {
 	var s *Stream
 	s = newStream(c, func() {
 		d.mu.Lock()
+		d.ended = time.Now()
 		delete(d.live, s)
 		d.mu.Unlock()
 	})
@@ -436,10 +438,11 @@ func (d *Dialer) retire(tun *tunnel) bool {
 func (d *Dialer) teardown(tun *tunnel, streams []*Stream) {
 	tun.users.Wait()
 	awaitOrAbort(streams, d.drain)
-	if len(streams) > 0 {
-		time.Sleep(min(d.drain, rstFlush)) // the resets leave the engine first
-	}
-	if tun.started { // tailcat's DrainTCP dereferences state that a first dial creates
+	d.mu.Lock()
+	ended := d.ended
+	d.mu.Unlock()
+	flushResets(ended, d.drain) // also of a stream that its user reset just before
+	if tun.started {            // tailcat's DrainTCP dereferences state that a first dial creates
 		drainSafely(tun.c, d.drain)
 	}
 	if d.testBeforeEngineClose != nil {
@@ -449,7 +452,7 @@ func (d *Dialer) teardown(tun *tunnel, streams []*Stream) {
 	// the engine is closed: the copies this package handed the client are
 	// dropped. The key is a value and is cleared; the address is a Go string
 	// and can only be dropped. What tailcat copied from them inside the engine
-	// stays until the garbage collector takes it (SPO-Xmailbox-SEC-083).
+	// stays until the garbage collector takes it (SPO-Xpeerlink-SEC-083).
 	clearPriv(&tun.c.Key)
 	tun.c.Server = ""
 }

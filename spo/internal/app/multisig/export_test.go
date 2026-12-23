@@ -14,5 +14,5 @@ func (n Node) EnqueueForTest(w ports.NamedWriter, now time.Time, sealer party.Fi
 }
 
 func (n Node) EnqueueRotationForTest(w ports.NamedWriter, now time.Time, old party.Fingerprint, add ...OutItem) error {
-	return n.enqueueRotation(w, now, old, add...)
+	return n.enqueueRotation(w, now, old, nil, add...)
 }

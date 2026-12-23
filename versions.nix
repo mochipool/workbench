@@ -2,7 +2,8 @@
 #
 # Every tool version listed here has been verified compatible with the others:
 #
-#   cardano-node 11.1.3 ships cardano-cli 11.2.3.0 (release-notes dependency table)
+#   cardano-node 11.2.4 ships cardano-cli 11.7.0.0 (release-notes dependency table),
+#     and that build is the one used: cardano-cli comes from the node input
 #   spo-scripts Update-2026-04 enforces: cli >= 11.0.0, node >= 11.0.0,
 #     cardano-hw-cli >= 1.20.0, cardano-signer >= 1.35.0 (00_common.sh)
 #   cardano-hw-cli 1.20.0 and cardano-signer 1.35.0 are the latest stable
@@ -34,19 +35,19 @@
 
   tools = {
     cardano-node = {
-      version = "11.1.3";
-      ref = "11.1.3";
-      rev = "938cba990357ae7c4b7f95c8f75dd9d31174bbeb";
+      version = "11.2.4";
+      ref = "11.2.4";
+      rev = "206291115de9cc2c6661827e60748468062f421b";
     };
 
-    # Kept in its own input because the CLI releases async from the node.
-    # Policy: pin the version listed in the cardano-node release notes'
-    # dependency table; only diverge to a newer CLI when the SPO scripts
-    # require it and the node release notes do not forbid it.
+    # Not a flake input: it is the cardano-cli that the cardano-node release
+    # above builds (cardano-node.packages.<system>.cardano-cli), so it has no
+    # ref and no rev of its own. This is the version the node's release notes
+    # list; flake.nix refuses a node release that builds another one. A newer
+    # CLI than the node ships would need an input of its own again, and IOG's
+    # cache does not keep those builds for long (issue 83).
     cardano-cli = {
-      version = "11.2.3.0";
-      ref = "cardano-cli-11.2.3.0";
-      rev = "eac27b8b0437a80cea2152917850aadea5749d90";
+      version = "11.7.0.0";
     };
 
     # Martin Lang's StakePool Operator Scripts.

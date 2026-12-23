@@ -2,16 +2,21 @@ package partystore
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 )
 
 // memStore is a transactional ports.NamedStore in memory. The real stores' kind
@@ -178,7 +183,7 @@ func TestReplayLog(t *testing.T) {
 	if seen(exp.Add(time.Second)) {
 		t.Fatal("expired id still seen")
 	}
-	if err := s.Update(ctx, func(w ports.NamedWriter) error { return log.Record(w, snd, id, exp, t0) }); !errors.Is(err, ports.ErrReplay) {
+	if err := s.Update(ctx, func(w ports.NamedWriter) error { return log.Record(w, snd, id, exp, t0) }); !errors.Is(err, partyport.ErrReplay) {
 		t.Fatalf("second record: %v", err)
 	}
 	// Expired entries are dropped by the next write; the id may be recorded
@@ -227,7 +232,7 @@ func TestReplayAtomicWithEffect(t *testing.T) {
 		}
 		return w.Put(effect, []byte("2"))
 	})
-	if ok != nil || !errors.Is(dup, ports.ErrReplay) {
+	if ok != nil || !errors.Is(dup, partyport.ErrReplay) {
 		t.Fatal(ok, dup)
 	}
 	s.View(ctx, func(r ports.NamedReader) error {
@@ -242,8 +247,8 @@ func TestReplayFullAndCorrupt(t *testing.T) {
 	ctx := context.Background()
 	s, log := newMem(), Replay{}
 	big := []byte(replayMagic)
-	big = append(big, make([]byte, MaxReplayEntries*entryLen)...)
-	for i := 0; i < MaxReplayEntries; i++ {
+	big = append(big, make([]byte, party.MaxReplayEntries*entryLen)...)
+	for i := 0; i < party.MaxReplayEntries; i++ {
 		o := len(replayMagic) + i*entryLen
 		big[o] = byte(i) // a different sender every 256 entries: no quota is hit
 		big[o+1] = byte(i >> 8)
@@ -257,7 +262,7 @@ func TestReplayFullAndCorrupt(t *testing.T) {
 	err := s.Update(ctx, func(w ports.NamedWriter) error {
 		return log.Record(w, snd, party.MessageID{0xee}, t0.Add(time.Hour), t0)
 	})
-	if !errors.Is(err, ports.ErrReplayFull) {
+	if !errors.Is(err, partyport.ErrReplayFull) {
 		t.Fatalf("err = %v", err)
 	}
 	s.data[replayRef] = []byte(replayMagic + "\x01\x02\x03")
@@ -280,7 +285,7 @@ func TestReplayQuotaIsPerSender(t *testing.T) {
 		}
 	}
 	err := s.Update(ctx, func(w ports.NamedWriter) error { return log.Record(w, snd, party.MessageID{0xff, 0xff, 2}, far, t0) })
-	if !errors.Is(err, ports.ErrReplayFull) {
+	if !errors.Is(err, partyport.ErrReplayFull) {
 		t.Fatalf("over quota: %v", err)
 	}
 	other := party.Fingerprint{0xbb}
@@ -317,7 +322,7 @@ func TestOldRecordReadsAsEmptyScope(t *testing.T) {
 	if len(got.Scope.KeyRoles) != 0 || len(got.Scope.Pools) != 0 || got.Scope.Unscoped {
 		t.Fatalf("scope = %+v", got.Scope)
 	}
-	if party.CheckScope(got.Scope, custody.RoleStake, party.TxView{Certificates: []party.ViewCert{{Kind: party.CertStakeDelegation, HasPool: true}}}) == nil {
+	if party.CheckScope(got.Scope, custody.RoleStake, txview.TxView{Certificates: []txview.ViewCert{{Kind: txview.CertStakeDelegation, HasPool: true}}}) == nil {
 		t.Fatal("an old record's coordinator may ask for something")
 	}
 }
@@ -382,13 +387,13 @@ func TestRegistryRotateIsOneWrite(t *testing.T) {
 	// a refusal (the new identity's name is bob's) writes nothing
 	clash := next
 	clash.Name = "bob"
-	if err := s.Update(ctx, func(w ports.NamedWriter) error { return reg.Rotate(w, a.Fingerprint, retired, clash) }); !errors.Is(err, party.ErrNameTaken) {
+	if err := s.Update(ctx, func(w ports.NamedWriter) error { return replace(w, reg, a.Fingerprint, retired, clash) }); !errors.Is(err, party.ErrNameTaken) {
 		t.Fatalf("a name in use: %v", err)
 	}
-	if err := s.Update(ctx, func(w ports.NamedWriter) error { return reg.Rotate(w, party.Fingerprint{9}, retired, next) }); !errors.Is(err, ports.ErrNotFound) {
+	if err := s.Update(ctx, func(w ports.NamedWriter) error { return replace(w, reg, party.Fingerprint{9}, retired, next) }); !errors.Is(err, party.ErrUnknownParty) {
 		t.Fatalf("an old identity that is not there: %v", err)
 	}
-	if err := s.Update(ctx, func(w ports.NamedWriter) error { return reg.Rotate(w, a.Fingerprint, a, next) }); err == nil {
+	if err := s.Update(ctx, func(w ports.NamedWriter) error { return replace(w, reg, a.Fingerprint, a, next) }); err == nil {
 		t.Fatal("an old record that is still active was accepted as retired")
 	}
 	s.View(ctx, func(r ports.NamedReader) error {
@@ -398,7 +403,7 @@ func TestRegistryRotateIsOneWrite(t *testing.T) {
 		}
 		return nil
 	})
-	if err := s.Update(ctx, func(w ports.NamedWriter) error { return reg.Rotate(w, a.Fingerprint, retired, next) }); err != nil {
+	if err := s.Update(ctx, func(w ports.NamedWriter) error { return replace(w, reg, a.Fingerprint, retired, next) }); err != nil {
 		t.Fatal(err)
 	}
 	s.View(ctx, func(r ports.NamedReader) error {
@@ -437,7 +442,7 @@ func TestRegistryNodeKeyIsHeldByActiveRecordsOnly(t *testing.T) {
 	rotate := func(from, to party.Party) error {
 		retired := from
 		retired.State, retired.Name = party.StateRevoked, party.RetiredName("alice", from.Fingerprint)
-		return s.Update(ctx, func(w ports.NamedWriter) error { return reg.Rotate(w, from.Fingerprint, retired, to) })
+		return s.Update(ctx, func(w ports.NamedWriter) error { return replace(w, reg, from.Fingerprint, retired, to) })
 	}
 	if err := rotate(a, b); err != nil {
 		t.Fatalf("A to B: %v", err)
@@ -463,4 +468,64 @@ func TestRegistryNodeKeyIsHeldByActiveRecordsOnly(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// replace is what an accepted rotation does to the registry: the root's Replace between
+// Load and Save (party.Registry.Rotate calls it after the check of the statement).
+func replace(w ports.NamedWriter, reg Registry, old party.Fingerprint, retired, next party.Party) error {
+	g, err := reg.Load(w)
+	if err != nil {
+		return err
+	}
+	if err := g.Replace(old, retired, next); err != nil {
+		return err
+	}
+	return reg.Save(w, g)
+}
+
+// testdata/replay-before-domain.txt was written by the code before the rules of the
+// log were in the domain: a log of three ids of two senders, and the same log after
+// a fourth was recorded 90 minutes later. It loads, and the same record writes the
+// same bytes. The older form, without senders, loads too and is written anew.
+//
+// spec: SPO-Xparty-INV-007, SPO-Xparty-INV-022
+func TestAReplayLogOfTheCodeBeforeIsKeptByteForByte(t *testing.T) {
+	ctx := context.Background()
+	text, err := os.ReadFile("testdata/replay-before-domain.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Fields(string(text))
+	before, _ := hex.DecodeString(lines[0])
+	later := t0.Add(90 * time.Minute)
+	record := func(old []byte) (string, error) {
+		s := newMem()
+		s.data[replayRef] = old
+		for i, want := range []bool{true, true, true, false} {
+			s.View(ctx, func(r ports.NamedReader) error {
+				if got, err := (Replay{}).Seen(r, party.MessageID{byte(i + 1), 2}, t0); err != nil || got != want {
+					t.Errorf("id %d: seen %v, %v", i+1, got, err)
+				}
+				return nil
+			})
+		}
+		err := s.Update(ctx, func(w ports.NamedWriter) error {
+			return Replay{}.Record(w, party.Fingerprint{0xbb, 1}, party.MessageID{4, 2}, t0.Add(5*time.Hour), later)
+		})
+		return hex.EncodeToString(s.data[replayRef]), err
+	}
+	if got, err := record(before); err != nil || got != lines[1] {
+		t.Errorf("%v\n got %s\nwant %s", err, got, lines[1])
+	}
+	var legacy []byte
+	for b := before[len(replayMagic):]; len(b) > 0; b = b[entryLen:] {
+		legacy = append(legacy, b[20:entryLen]...)
+	}
+	want, _ := hex.DecodeString(lines[1])
+	for i := range 2 { // the two old ones have no sender
+		clear(want[len(replayMagic)+i*entryLen:][:20])
+	}
+	if got, err := record(legacy); err != nil || got != hex.EncodeToString(want) {
+		t.Errorf("the older form: %v\n got %s\nwant %x", err, got, want)
+	}
 }

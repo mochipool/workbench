@@ -7,9 +7,11 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/cose"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/relaybind"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Lazy is the hardware signer a command wires: it opens the session the first
@@ -43,7 +45,7 @@ func (l *Lazy) Session(ctx context.Context) (*Session, error) {
 // Err is the error of opening the session, nil before it is tried and after it worked.
 func (l *Lazy) Err() error { return l.err }
 
-// Profile implements ports.Signer. It opens the session.
+// Profile implements keyport.Signer. It opens the session.
 func (l *Lazy) Profile() custody.Profile {
 	s, err := l.Session(l.ctx)
 	if err != nil {
@@ -52,15 +54,15 @@ func (l *Lazy) Profile() custody.Profile {
 	return s.Profile()
 }
 
-func (l *Lazy) ExportHardwareKey(ctx context.Context, key custody.KeyRef, path string) (ports.HardwareKey, error) {
+func (l *Lazy) ExportHardwareKey(ctx context.Context, key custody.KeyRef, path string) (keyport.HardwareKey, error) {
 	s, err := l.Session(ctx)
 	if err != nil {
-		return ports.HardwareKey{}, err
+		return keyport.HardwareKey{}, err
 	}
 	return s.ExportHardwareKey(ctx, key, path)
 }
 
-func (l *Lazy) IssueOpCert(ctx context.Context, cold custody.Key[custody.PoolCold], req ports.OpCertRequest) ([]byte, error) {
+func (l *Lazy) IssueOpCert(ctx context.Context, cold custody.Key[custody.PoolCold], req signatureport.OpCertRequest) ([]byte, error) {
 	s, err := l.Session(ctx)
 	if err != nil {
 		return nil, err
@@ -69,10 +71,10 @@ func (l *Lazy) IssueOpCert(ctx context.Context, cold custody.Key[custody.PoolCol
 }
 
 func (l *Lazy) Witness(ctx context.Context, key custody.KeyRef, body txbuild.TxBody) (txbuild.Witness, error) {
-	return l.WitnessWith(ctx, key, body, ports.HardwareTxOptions{})
+	return l.WitnessWith(ctx, key, body, txport.HardwareTxOptions{})
 }
 
-func (l *Lazy) WitnessWith(ctx context.Context, key custody.KeyRef, body txbuild.TxBody, opt ports.HardwareTxOptions) (txbuild.Witness, error) {
+func (l *Lazy) WitnessWith(ctx context.Context, key custody.KeyRef, body txbuild.TxBody, opt txport.HardwareTxOptions) (txbuild.Witness, error) {
 	s, err := l.Session(ctx)
 	if err != nil {
 		return txbuild.Witness{}, err
@@ -80,7 +82,7 @@ func (l *Lazy) WitnessWith(ctx context.Context, key custody.KeyRef, body txbuild
 	return s.WitnessWith(ctx, key, body, opt)
 }
 
-func (l *Lazy) Canonicalize(ctx context.Context, body txbuild.TxBody, opt ports.HardwareTxOptions) (txbuild.TxBody, bool, error) {
+func (l *Lazy) Canonicalize(ctx context.Context, body txbuild.TxBody, opt txport.HardwareTxOptions) (txbuild.TxBody, bool, error) {
 	s, err := l.Session(ctx)
 	if err != nil {
 		return txbuild.TxBody{}, false, err
@@ -89,43 +91,43 @@ func (l *Lazy) Canonicalize(ctx context.Context, body txbuild.TxBody, opt ports.
 }
 
 // SignMessage refuses a reserved payload (`spo-`, `spo/`) before the session is
-// opened, so the device is not even looked for (SPO-Xrelaybind-SEC-016).
-func (l *Lazy) SignMessage(ctx context.Context, req ports.MessageRequest) (ports.SignedMessage, error) {
-	if relaybind.IsReserved(req.Payload) {
-		return ports.SignedMessage{}, relaybind.ErrReservedPayload
+// opened, so the device is not even looked for (SPO-Xwalletproof-SEC-016).
+func (l *Lazy) SignMessage(ctx context.Context, req signatureport.MessageRequest) (signatureport.SignedMessage, error) {
+	if cose.IsReserved(req.Payload) {
+		return signatureport.SignedMessage{}, walletproof.ErrReservedPayload
 	}
 	s, err := l.Session(ctx)
 	if err != nil {
-		return ports.SignedMessage{}, err
+		return signatureport.SignedMessage{}, err
 	}
 	return s.SignMessage(ctx, req)
 }
 
-func (l *Lazy) SignCip36(ctx context.Context, key custody.Key[custody.Stake], reg cose.Cip36) (ports.Registration, error) {
+func (l *Lazy) SignCip36(ctx context.Context, key custody.Key[custody.Stake], reg cose.Cip36) (signatureport.Registration, error) {
 	s, err := l.Session(ctx)
 	if err != nil {
-		return ports.Registration{}, err
+		return signatureport.Registration{}, err
 	}
 	return s.SignCip36(ctx, key, reg)
 }
 
-func (l *Lazy) SignCip36With(ctx context.Context, key custody.Key[custody.Stake], reg cose.Cip36, opt ports.Cip36HardwareOptions) (ports.Registration, error) {
+func (l *Lazy) SignCip36With(ctx context.Context, key custody.Key[custody.Stake], reg cose.Cip36, opt signatureport.Cip36HardwareOptions) (signatureport.Registration, error) {
 	s, err := l.Session(ctx)
 	if err != nil {
-		return ports.Registration{}, err
+		return signatureport.Registration{}, err
 	}
 	return s.SignCip36With(ctx, key, reg, opt)
 }
 
-func (l *Lazy) SignCip88(ctx context.Context, key custody.Key[custody.PoolCold], reg cose.Cip88) (ports.Registration, error) {
+func (l *Lazy) SignCip88(ctx context.Context, key custody.Key[custody.PoolCold], reg cose.Cip88) (signatureport.Registration, error) {
 	s, err := l.Session(ctx)
 	if err != nil {
-		return ports.Registration{}, err
+		return signatureport.Registration{}, err
 	}
 	return s.SignCip88(ctx, key, reg)
 }
 
-func (l *Lazy) WitnessMany(ctx context.Context, keys []custody.KeyRef, body txbuild.TxBody, opt ports.HardwareTxOptions) ([]txbuild.Witness, error) {
+func (l *Lazy) WitnessMany(ctx context.Context, keys []custody.KeyRef, body txbuild.TxBody, opt txport.HardwareTxOptions) ([]txbuild.Witness, error) {
 	s, err := l.Session(ctx)
 	if err != nil {
 		return nil, err
@@ -142,15 +144,15 @@ func (l *Lazy) PolicyID(ctx context.Context, key custody.Key[custody.Policy], sc
 }
 
 var (
-	_ ports.Signer                 = (*Lazy)(nil)
-	_ ports.HardwareKeyExporter    = (*Lazy)(nil)
-	_ ports.OpCertIssuer           = (*Lazy)(nil)
-	_ ports.HardwareWitnesser      = (*Lazy)(nil)
-	_ ports.HardwareCanonicalizer  = (*Lazy)(nil)
-	_ ports.HardwarePolicyIDer     = (*Lazy)(nil)
-	_ ports.MessageSigner          = (*Lazy)(nil)
-	_ ports.Cip36Signer            = (*Lazy)(nil)
-	_ ports.HardwareCip36Signer    = (*Lazy)(nil)
-	_ ports.Cip88Signer            = (*Lazy)(nil)
-	_ ports.HardwareMultiWitnesser = (*Lazy)(nil)
+	_ keyport.Signer                    = (*Lazy)(nil)
+	_ keyport.HardwareKeyExporter       = (*Lazy)(nil)
+	_ signatureport.OpCertIssuer        = (*Lazy)(nil)
+	_ txport.HardwareWitnesser          = (*Lazy)(nil)
+	_ txport.HardwareCanonicalizer      = (*Lazy)(nil)
+	_ keyport.HardwarePolicyIDer        = (*Lazy)(nil)
+	_ signatureport.MessageSigner       = (*Lazy)(nil)
+	_ signatureport.Cip36Signer         = (*Lazy)(nil)
+	_ signatureport.HardwareCip36Signer = (*Lazy)(nil)
+	_ signatureport.Cip88Signer         = (*Lazy)(nil)
+	_ txport.HardwareMultiWitnesser     = (*Lazy)(nil)
 )

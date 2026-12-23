@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/ports/nodeport"
 	"os"
 
 	"golang.org/x/sys/unix"
@@ -17,7 +18,6 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/nodeage"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 // IdentityCredential is the name of the systemd credential that holds the
@@ -38,7 +38,7 @@ type DeliverConfig struct {
 	CredentialsDir string
 	// Derive checks the KES key against the certificate and the VRF key against
 	// itself.
-	Derive ports.HotVKeyDeriver
+	Derive nodeport.HotVKeyDeriver
 }
 
 // ErrRoot: the helper writes files for the user it runs as, so it refuses to
@@ -57,7 +57,11 @@ var ErrRoot = errors.New("the start-up helper runs as the node's own user, not a
 //
 // spec: SPO-Xcustody-INV-007, SPO-Xcustody-INV-008, SPO-Xcustody-PR-002, SPO-Xcustody-MODE-001, SPO-Xcustody-MODE-002, SPO-Xcustody-PRE-012, SPO-Xcustody-PRE-013, SPO-Xcustody-PRE-014
 func (w Writer) Deliver(ctx context.Context, cfg DeliverConfig) ([]string, error) {
-	if os.Geteuid() == 0 {
+	euid := os.Geteuid
+	if w.euid != nil {
+		euid = w.euid
+	}
+	if euid() == 0 {
 		return nil, ErrRoot
 	}
 	if cfg.Derive == nil {
@@ -140,7 +144,7 @@ func (w Writer) Deliver(ctx context.Context, cfg DeliverConfig) ([]string, error
 	}
 	defer d.Close()
 	var written []string
-	var kinds []ports.HotFileKind
+	var kinds []nodeport.HotFileKind
 	for _, k := range pool.HotKinds() {
 		p, err := d.Write(k, plain[k])
 		if err != nil {
@@ -157,7 +161,7 @@ func (w Writer) Deliver(ctx context.Context, cfg DeliverConfig) ([]string, error
 
 // checkPair: the KES key derives the verification key the certificate names, and
 // the VRF key is whole.
-func checkPair(ctx context.Context, d ports.HotVKeyDeriver, plain map[pool.HotKind]*secret.Buffer, h pool.DeliveryHeader) error {
+func checkPair(ctx context.Context, d nodeport.HotVKeyDeriver, plain map[pool.HotKind]*secret.Buffer, h pool.DeliveryHeader) error {
 	var oc pool.OpCert
 	if err := plain[pool.HotOpCert].Use(func(b []byte) error {
 		var e error

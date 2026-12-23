@@ -17,7 +17,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	dpoll "github.com/mochipool/workbench/spo/internal/domain/poll"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/test/world"
 )
 
@@ -40,7 +40,7 @@ func account(t *testing.T, w *world.World, name string, holder custody.Placement
 func sender(w *world.World) wallet.SendLovelaces {
 	return wallet.SendLovelaces{Store: w.Store, Signers: w.Signers(), Utxos: w.Chain, Params: w.Chain, Tip: w.Chain,
 		Addresses: w.Ledger, Min: w.Ledger, Fees: w.Ledger, Bodies: w.Bodies, Assembler: w.Ledger, Confirmer: w.Conf,
-		Submitter: w.Chain, NetworkID: w.Network, Canonicalizer: w.Canonicalizer()}
+		Submitter: w.Chain, NetworkID: w.Network, Canonicalizer: w.Canonicalizer(), Viewer: native.TxViewer{}}
 }
 
 // A payment from a hardware wallet: the body is brought to hardware form BEFORE
@@ -151,12 +151,12 @@ func TestStakeRegistrationAndDelegationOnLedger(t *testing.T) {
 	if err != nil || len(ws) != 2 {
 		t.Fatalf("witnesses %d %v", len(ws), err)
 	}
-	if w.HW.Count("transaction", "transform") < 1 || w.HW.Count("transaction", "witness") < 2 {
+	if w.HW.Count("transaction", "transform") < 1 || w.HW.Count("transaction", "witness") != 1 {
 		t.Errorf("device calls: %v", w.HW.Calls())
 	}
 	_ = res
 	_ = hex.EncodeToString
-	_ = ports.NetworkTestnet
+	_ = chainport.NetworkTestnet
 }
 
 // A poll answer with a hardware payment key and a key-file cold key is allowed

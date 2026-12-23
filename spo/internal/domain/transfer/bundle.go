@@ -104,8 +104,12 @@ type Bundle struct{ root *Object }
 func Empty() *Bundle { return &Bundle{root: NewObject()} }
 
 // Parse reads a transfer file. Blank content is an empty bundle; anything
-// that is not a JSON object is ErrNotJSON.
+// that is not a JSON object is ErrNotJSON, and a file over the bounds of
+// CheckLimits is ErrOverLimit.
 func Parse(raw []byte) (*Bundle, error) {
+	if err := CheckLimits(raw); err != nil {
+		return nil, err
+	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return Empty(), nil
 	}
@@ -419,6 +423,10 @@ type StoredOutput struct {
 	Lovelace  uint64
 	Assets    []AssetQuantity
 	DatumHash string // hex; empty when the output carries none
+	// ReferenceScript is true when the output holds a reference script. A
+	// snapshot that does not say so (one of upstream's, or of an older spo)
+	// gives false (SPO-Xledger-INV-981).
+	ReferenceScript bool
 }
 
 // Ref is `<txhash>#<index>`.
@@ -488,6 +496,10 @@ func (b *Bundle) putAddress(addr string, fields [][2]string, raws map[string]jso
 		return err
 	}
 	for _, f := range fields {
+		if raws[f[0]] == nil {
+			e.Delete(f[0])
+			continue
+		}
 		e.Set(f[0], raws[f[0]])
 	}
 	all.Set(addr, e.Compact())
@@ -499,6 +511,9 @@ func (b *Bundle) putAddress(addr string, fields [][2]string, raws map[string]jso
 // totalassetscnt, date, used = "no", type and utxoJSON, and appends the
 // history entry (SPO-Ptransfer-OUT-005, SPO-01workOffline-OUT-009). An
 // address with no UTxO is refused and nothing changes (SPO-01workOffline-INV-003).
+// The outputs that hold a reference script are listed in KeyReferenceScripts,
+// which is left out, and removed from an earlier snapshot, when none does
+// (SPO-Xledger-INV-981).
 func (b *Bundle) PutPayment(e PaymentEntry, date string) error {
 	if len(e.Outputs) == 0 {
 		return ErrNoFunds
@@ -507,8 +522,9 @@ func (b *Bundle) PutPayment(e PaymentEntry, date string) error {
 	raws := map[string]json.RawMessage{
 		"name": Str(e.Name), "totalamount": Num(total), "totalassetscnt": Num(uint64(assets)),
 		"date": Str(date), "used": Str("no"), "type": Str("payment"), "utxoJSON": utxo,
+		KeyReferenceScripts: ReferenceScriptsJSON(e.Outputs),
 	}
-	if err := b.putAddress(e.Address, [][2]string{{"name"}, {"totalamount"}, {"totalassetscnt"}, {"date"}, {"used"}, {"type"}, {"utxoJSON"}}, raws); err != nil {
+	if err := b.putAddress(e.Address, [][2]string{{"name"}, {"totalamount"}, {"totalassetscnt"}, {"date"}, {"used"}, {"type"}, {"utxoJSON"}, {KeyReferenceScripts}}, raws); err != nil {
 		return err
 	}
 	return b.AddHistory(date, "added utxo-info for '"+e.Name+"'")
@@ -596,6 +612,11 @@ func (b *Bundle) StoredUtxos(addr string) ([]StoredOutput, error) {
 	if err != nil {
 		return nil, fmt.Errorf("address %s: utxoJSON: %w", addr, err)
 	}
+	listed, _ := e.Get(KeyReferenceScripts)
+	refScripts, err := ReferenceScriptRefs(listed)
+	if err != nil {
+		return nil, fmt.Errorf("address %s: %w", addr, err)
+	}
 	var out []StoredOutput
 	for _, k := range uo.keys {
 		hash, idx, ok := strings.Cut(k, "#")
@@ -606,11 +627,13 @@ func (b *Bundle) StoredUtxos(addr string) ([]StoredOutput, error) {
 		var item struct {
 			Value     map[string]json.RawMessage `json:"value"`
 			DatumHash string                     `json:"datumhash"`
+			RefScript json.RawMessage            `json:"referenceScript"`
 		}
 		if err := json.Unmarshal(uo.vals[k], &item); err != nil {
 			return nil, fmt.Errorf("address %s: UTxO %s: %w", addr, k, err)
 		}
-		so := StoredOutput{TxHash: strings.ToLower(hash), Index: uint32(n), DatumHash: item.DatumHash}
+		so := StoredOutput{TxHash: strings.ToLower(hash), Index: uint32(n), DatumHash: item.DatumHash,
+			ReferenceScript: StatesReferenceScript(item.RefScript) || refScripts[strings.ToLower(k)]}
 		names := make([]string, 0, len(item.Value))
 		for name := range item.Value {
 			names = append(names, name)
@@ -737,7 +760,69 @@ const (
 	// update only on KeyConfirmed.
 	KeyConfirmed = "spoConfirmed"
 	KeyExpired   = "spoExpired"
+	// KeyReferenceScripts is the field of a payment address entry, next to its
+	// utxoJSON: the `<txhash>#<index>` of each UTxO of the snapshot that holds
+	// a reference script. It stands beside utxoJSON and not in it, because
+	// upstream's execute compares utxoJSON with its own live rendering as text
+	// (SPO-Ptransfer-PRE-004), which never names a reference script
+	// (SPO-Cutxo-IN-005). An output never changes, so a listed reference stays
+	// true when upstream's `add` rewrites the utxoJSON and leaves this field
+	// (SPO-Xledger-INV-981).
+	KeyReferenceScripts = "spoReferenceScripts"
 )
+
+// ReferenceScriptsJSON is the value of KeyReferenceScripts for outs: the
+// references of the outputs that hold a reference script, sorted, or nil when
+// none does (the field is then left out).
+//
+// spec: SPO-Xledger-INV-981
+func ReferenceScriptsJSON(outs []StoredOutput) json.RawMessage {
+	var refs []string
+	for _, o := range outs {
+		if o.ReferenceScript {
+			refs = append(refs, o.Ref())
+		}
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	sort.Strings(refs)
+	items := make([]json.RawMessage, 0, len(refs))
+	for _, r := range refs {
+		items = append(items, Str(r))
+	}
+	return joinArray(items)
+}
+
+// ReferenceScriptRefs reads the value of KeyReferenceScripts: the set of the
+// references it lists, lower-cased. An absent field (nil or null) is the
+// empty set; anything but a list of strings is an error.
+//
+// spec: SPO-Xledger-INV-981
+func ReferenceScriptRefs(raw json.RawMessage) (map[string]bool, error) {
+	out := map[string]bool{}
+	if !StatesReferenceScript(raw) {
+		return out, nil
+	}
+	var refs []string
+	if err := json.Unmarshal(raw, &refs); err != nil {
+		return nil, fmt.Errorf("%s is not a list of UTxO references: %w", KeyReferenceScripts, err)
+	}
+	for _, r := range refs {
+		out[strings.ToLower(r)] = true
+	}
+	return out, nil
+}
+
+// StatesReferenceScript says whether the `referenceScript` field of a UTxO
+// entry, as `cardano-cli query utxo --output-json` writes it, names a script:
+// present and not null.
+//
+// spec: SPO-Xledger-INV-981
+func StatesReferenceScript(raw json.RawMessage) bool {
+	t := bytes.TrimSpace(raw)
+	return len(t) > 0 && string(t) != "null"
+}
 
 // Queue lists the queued transactions in order.
 func (b *Bundle) Queue() ([]QueuedEntry, error) {

@@ -71,8 +71,9 @@ var (
 	ledgerKeystone   = []Vendor{VendorLedger, VendorKeystone}
 	ledgerOnly       = []Vendor{VendorLedger}
 	exportOnly       = []Operation{OpExportVKey}
-	featsFundedTx    = []Feature{FeatMultiAssetOutput, FeatMetadata, FeatWithdrawal, FeatMint, FeatStakeRegistration, FeatStakeDeregistration, FeatStakeDelegation, FeatVoteDelegation, FeatPoolRegistrationOwner, FeatPoolRegistrationOper, FeatPoolRetirement}
+	featsFundedTx    = []Feature{FeatMultiAssetOutput, FeatMetadata, FeatWithdrawal, FeatMint, FeatStakeRegistration, FeatStakeDeregistration, FeatStakeDelegation, FeatVoteDelegation}
 	featsStakeTx     = []Feature{FeatMultiAssetOutput, FeatMetadata, FeatWithdrawal, FeatStakeRegistration, FeatStakeDeregistration, FeatStakeDelegation, FeatVoteDelegation, FeatPoolRegistrationOwner}
+	featsPoolPayer   = []Feature{FeatPoolRegistrationOwner, FeatPoolRegistrationOper, FeatPoolRetirement}
 	featsGovernance  = []Feature{FeatDRepRegistration, FeatDRepUpdate, FeatDRepRetirement, FeatCommitteeAuthorize, FeatCommitteeResign}
 	featsPoolColdTx  = []Feature{FeatPoolRegistrationOper, FeatPoolRegistrationOwner, FeatPoolRetirement}
 	featsCommitteeTx = []Feature{FeatCommitteeAuthorize, FeatCommitteeResign}
@@ -109,6 +110,19 @@ var HardwareTable = []HardwareRow{
 			{Role: RoleDRep, Ops: exportOnly},
 			{Role: RoleCommitteeCold, Ops: exportOnly},
 			{Role: RoleCommitteeHot, Ops: exportOnly},
+		},
+	},
+	{
+		// The wallet proof (ADR 0016 decision 5) uses the same `message sign` as the row
+		// above, with a payment or stake key. NOT CONFIRMED on a real device: it rests on
+		// the tool's own help and on the stand-in of test/hardware, and the output is
+		// verified strictly before anything is made of it. Trezor is left out:
+		// cardano-hw-cli's message signing is documented for the other two only.
+		Source:  "SPO-Xwalletproof-PRE-021, SPO-15-EXT-004",
+		Vendors: ledgerKeystone,
+		Grants: []HardwareGrant{
+			{Role: RolePayment, Ops: []Operation{OpSignWalletProof}},
+			{Role: RoleStake, Ops: []Operation{OpSignWalletProof}},
 		},
 	},
 	{
@@ -150,6 +164,11 @@ var HardwareTable = []HardwareRow{
 			{Role: RoleDRep, TxFeatures: []Feature{FeatDRepRegistration, FeatDRepUpdate, FeatDRepRetirement}},
 			{Role: RoleCommitteeCold, TxFeatures: featsCommitteeTx},
 			{Role: RolePayment, TxFeatures: featsGovernance},
+			// Not on a Trezor: the tool answers "Trezor does not support signing pool
+			// registration certificate as operator", and refuses a retirement as a
+			// certificate no hardware wallet supports (cardano-hw-cli 1.20.0,
+			// trezorCryptoProvider.ts). spec: SPO-Xcustody-INV-764
+			{Role: RolePayment, TxFeatures: featsPoolPayer},
 		},
 	},
 	{
@@ -265,6 +284,27 @@ func HardwarePath(role Role, account, index uint32, multisig bool) (string, erro
 		return fmt.Sprintf("1694H/1815H/%dH/0/%d", account, index), nil
 	}
 	return "", fmt.Errorf("custody: no hardware derivation path is specified for a %s key", role)
+}
+
+// walletPathRE are the paths of a wallet's payment keys (external and internal
+// chain, the shared-wallet purpose 1854H included) and of its stake keys.
+var (
+	paymentPathRE = regexp.MustCompile(`^185[24]H/1815H/[0-9]{1,10}H/[01]/[0-9]{1,10}$`)
+	stakePathRE   = regexp.MustCompile(`^185[24]H/1815H/[0-9]{1,10}H/2/[0-9]{1,10}$`)
+)
+
+// IsWalletPath reports that a derivation path is that of a wallet's key of the
+// role, payment or stake, and so of no pool cold key (1853H), no DRep, committee
+// or policy key. It is what stops a device from signing a wallet proof with a
+// signing file that was labelled wrongly (ADR 0014 decision 4).
+func IsWalletPath(role Role, path string) bool {
+	switch role {
+	case RolePayment:
+		return ValidHardwarePath(path) && paymentPathRE.MatchString(path)
+	case RoleStake:
+		return ValidHardwarePath(path) && stakePathRE.MatchString(path)
+	}
+	return false
 }
 
 var hardwarePathRE = regexp.MustCompile(`^[0-9]{1,10}H?(/[0-9]{1,10}H?)*$`)

@@ -1,6 +1,6 @@
 // Package n2c is the node-to-client chain adapter: the "online" provider of
 // ADR 0006 without cardano-cli. It speaks the Ouroboros node-to-client
-// mini-protocols (local-state-query, local-tx-submission, local-tx-monitor)
+// mini-protocols (local-state-query, local-tx-submission, local-tx-monitor, chain-sync)
 // through gouroboros to a cardano-node UNIX socket, or to that socket
 // forwarded over TCP.
 //
@@ -35,6 +35,11 @@ import (
 // DefaultTimeout bounds one operation (one port call, which may be several
 // queries against one acquired ledger state).
 const DefaultTimeout = 30 * time.Second
+
+// DefaultScanTimeout bounds one reading of recent blocks. The first one of a
+// command reads every block since the node's immutable tip, 2160 on mainnet:
+// some tens of megabytes over the socket.
+const DefaultScanTimeout = 2 * time.Minute
 
 // DefaultSyncTolerance is how far behind the wall clock the node's tip may be
 // for Synced to say true.
@@ -75,6 +80,9 @@ type Config struct {
 	Timeout time.Duration
 	// Clock is the wall clock of the sync check; nil means the system time.
 	Clock ports.Clock
+	// ScanTimeout bounds one reading of recent blocks (follow.go); zero means
+	// DefaultScanTimeout.
+	ScanTimeout time.Duration
 	// SyncTolerance is how far the tip may lag; zero means DefaultSyncTolerance.
 	SyncTolerance time.Duration
 	// DialContext replaces the dialer; nil dials Address. Tests use it to put a
@@ -100,7 +108,15 @@ type Client struct {
 	addr    string
 	dialErr error
 
-	mu     sync.Mutex // serialises operations
+	mu sync.Mutex // serialises operations
+
+	followM sync.Mutex // guards recent, and makes one scan at a time
+	// recent is the run of blocks the depths are read from (follow.go).
+	recent *chain.RecentBlocks
+	// fromImmutable: recent starts at the node's immutable tip, so it holds
+	// every block a rollback can still remove.
+	fromImmutable bool
+
 	stateM sync.Mutex // guards closed and why
 	closed bool
 	why    error
@@ -204,14 +220,11 @@ func newClient(cfg Config) (*Client, error) {
 	return c, nil
 }
 
-// connect dials and runs the handshake. It is called with no lock held by Dial
-// and with c.mu held by run.
-func (c *Client) connect(ctx context.Context) error {
+// open dials and runs the handshake, with extra options of the caller. The
+// returned channel carries what goes wrong on the connection and is closed when
+// it ends.
+func (c *Client) open(ctx context.Context, extra ...ouroboros.ConnectionOptionFunc) (*ouroboros.Connection, chan error, error) {
 	cfg, timeout := c.cfg, c.timeout
-	// The library's own per-message timeouts are a backstop one second behind
-	// the operation timer of run, so a slow node is reported as ErrTimeout by
-	// run and not, depending on which timer fires first, as a closed connection.
-	libTimeout := timeout + time.Second
 	dial := cfg.DialContext
 	if dial == nil {
 		d := net.Dialer{Timeout: timeout}
@@ -219,9 +232,9 @@ func (c *Client) connect(ctx context.Context) error {
 	}
 	dctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	raw, err := dial(dctx, c.network, c.addr)
+	socket, err := dial(dctx, c.network, c.addr)
 	if err != nil {
-		return fmt.Errorf("n2c: cannot reach the node at %s: %w", cfg.Address, err)
+		return nil, nil, fmt.Errorf("n2c: cannot reach the node at %s: %w", cfg.Address, err)
 	}
 
 	errCh := make(chan error, 16)
@@ -231,38 +244,53 @@ func (c *Client) connect(ctx context.Context) error {
 	}
 	res := make(chan result, 1)
 	go func() {
-		conn, err := ouroboros.NewConnection(
-			ouroboros.WithConnection(raw),
+		conn, err := ouroboros.NewConnection(append([]ouroboros.ConnectionOptionFunc{
+			ouroboros.WithConnection(socket),
 			ouroboros.WithNetworkMagic(cfg.NetworkMagic),
 			ouroboros.WithNodeToNode(false),
 			ouroboros.WithKeepAlive(false),
 			ouroboros.WithErrorChan(errCh),
 			ouroboros.WithHandshakeTimeout(timeout),
-			ouroboros.WithLocalStateQueryConfig(localstatequery.NewConfig(
-				localstatequery.WithAcquireTimeout(libTimeout),
-				localstatequery.WithQueryTimeout(libTimeout),
-			)),
-			ouroboros.WithLocalTxSubmissionConfig(localtxsubmission.NewConfig(
-				localtxsubmission.WithTimeout(libTimeout),
-			)),
-			ouroboros.WithLocalTxMonitorConfig(localtxmonitor.NewConfig(
-				localtxmonitor.WithAcquireTimeout(libTimeout),
-				localtxmonitor.WithQueryTimeout(libTimeout),
-			)),
-		)
+		}, extra...)...)
 		res <- result{conn, err}
 	}()
 	select {
 	case r := <-res:
 		if r.err != nil {
-			_ = raw.Close()
-			return fmt.Errorf("n2c: handshake with the node failed (is the network magic %d right?): %w", cfg.NetworkMagic, r.err)
+			_ = socket.Close()
+			return nil, nil, fmt.Errorf("n2c: handshake with the node failed (is the network magic %d right?): %w", cfg.NetworkMagic, r.err)
 		}
-		c.conn = r.conn
+		return r.conn, errCh, nil
 	case <-dctx.Done():
-		_ = raw.Close()
-		return fmt.Errorf("n2c: handshake with the node at %s did not finish in %s: %w", cfg.Address, timeout, dctx.Err())
+		_ = socket.Close()
+		return nil, nil, fmt.Errorf("n2c: handshake with the node at %s did not finish in %s: %w", cfg.Address, timeout, dctx.Err())
 	}
+}
+
+// connect makes the client's connection. It is called with no lock held by Dial
+// and with c.mu held by run.
+func (c *Client) connect(ctx context.Context) error {
+	// The library's own per-message timeouts are a backstop one second behind
+	// the operation timer of run, so a slow node is reported as ErrTimeout by
+	// run and not, depending on which timer fires first, as a closed connection.
+	libTimeout := c.timeout + time.Second
+	conn, errCh, err := c.open(ctx,
+		ouroboros.WithLocalStateQueryConfig(localstatequery.NewConfig(
+			localstatequery.WithAcquireTimeout(libTimeout),
+			localstatequery.WithQueryTimeout(libTimeout),
+		)),
+		ouroboros.WithLocalTxSubmissionConfig(localtxsubmission.NewConfig(
+			localtxsubmission.WithTimeout(libTimeout),
+		)),
+		ouroboros.WithLocalTxMonitorConfig(localtxmonitor.NewConfig(
+			localtxmonitor.WithAcquireTimeout(libTimeout),
+			localtxmonitor.WithQueryTimeout(libTimeout),
+		)),
+	)
+	if err != nil {
+		return err
+	}
+	c.conn = conn
 	// Mark the client unusable when the connection reports an error or is
 	// closed (the channel is closed on shutdown).
 	go func() {
@@ -274,7 +302,7 @@ func (c *Client) connect(ctx context.Context) error {
 	return nil
 }
 
-// Source implements ports.ChainSource.
+// Source implements chainport.ChainSource.
 func (c *Client) Source() chain.Source { return c.source }
 
 // Close ends the session and closes the connection. It is safe to call more
@@ -287,7 +315,15 @@ func (c *Client) Close() error {
 	if conn == nil {
 		return nil
 	}
-	return conn.Close()
+	return closeConn(conn, c.timeout)
+}
+
+// closeConn closes the connection and waits for its goroutines, at most for
+// the given time: shutdown goes on after it, and a peer cannot hold a caller.
+func closeConn(conn *ouroboros.Connection, wait time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	return conn.Close(ctx)
 }
 
 func (c *Client) fail(err error) {
@@ -308,13 +344,18 @@ func (c *Client) usable() error {
 }
 
 // do runs one operation against the state-query client, with the per-operation
-// timeout. The ledger state is acquired by the first query and released when
-// the operation ends, so every operation sees one consistent state and the next
-// one sees a fresh one. A timeout closes the connection: the protocol is then
+// timeout. The volatile tip is acquired before the first query and released
+// when the operation ends, so every operation sees one consistent state and the
+// next one sees a fresh one. The acquisition is explicit: since gouroboros v0.227
+// a state a query acquires by itself is released after that one query, and two
+// queries of an operation could then answer for two points of the chain. A timeout closes the connection: the protocol is then
 // in an unknown state.
 func (c *Client) do(ctx context.Context, op string, fn func(q *localstatequery.Client) error) error {
 	return c.run(ctx, op, func() error {
 		q := c.conn.LocalStateQuery().Client
+		if err := q.AcquireVolatileTip(); err != nil {
+			return err
+		}
 		err := fn(q)
 		if rerr := q.Release(); rerr != nil && err == nil {
 			err = rerr
@@ -371,7 +412,7 @@ func (c *Client) run(ctx context.Context, op string, fn func() error) error {
 		return nil
 	case <-octx.Done():
 		c.fail(ErrTimeout)
-		go func() { _ = c.conn.Close() }()
+		go func() { _ = closeConn(c.conn, c.timeout) }()
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

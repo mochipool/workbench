@@ -12,8 +12,11 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
+// spec: SPO-Cconf-INV-012
 // spec: SPO-Chw-EXT-002, SPO-Chw-EXT-003, SPO-Chw-IN-001, SPO-Chw-IN-002, SPO-Chw-PRE-004, SPO-Chw-OUT-001
 func TestOpenReadsVendorAndVersionAndAppliesTheMinimum(t *testing.T) {
 	cases := []struct {
@@ -44,10 +47,10 @@ func TestOpenReadsVendorAndVersionAndAppliesTheMinimum(t *testing.T) {
 		if !strings.EqualFold(string(s.Vendor), c.vendor) || s.Version != c.app {
 			t.Errorf("%s %s: read %s %s", c.vendor, c.app, s.Vendor, s.Version)
 		}
-		if err := ports.CheckSigner(s); err != nil {
+		if err := txport.CheckSigner(s); err != nil {
 			t.Error(err)
 		}
-		if err := ports.CheckSignatureSigner(s); err != nil {
+		if err := signatureport.CheckSignatureSigner(s); err != nil {
 			t.Error(err)
 		}
 	}

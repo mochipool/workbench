@@ -140,6 +140,11 @@ type Bucket struct {
 	// or a simple delete replaces the version whose id is "null" (memory).
 	Suspended  bool
 	ObjectLock bool // needs Versioned and not Suspended, as in S3; AddBucket panics otherwise
+	// DefaultMode ("COMPLIANCE" or "GOVERNANCE") and DefaultDays are the default
+	// retention rule GetObjectLockConfiguration reports; no rule when the mode is
+	// empty. It is reported only: a put gets no retention from it.
+	DefaultMode string
+	DefaultDays int
 	// OpaqueETag gives each write an ETag that is not the MD5 of the body and
 	// differs per write, as SSE-KMS does (memory).
 	OpaqueETag bool
@@ -151,16 +156,28 @@ type Bucket struct {
 	RequireConditionalPut bool
 
 	// The properties of a store the allow-list would refuse, each a way to fail
-	// the self-test: IgnoreConditional ignores If-None-Match and If-Match;
+	// the self-test: IgnoreConditional ignores If-None-Match and If-Match (Garage
+	// 2.1.0 does); IgnoreIfNoneMatch ignores that one alone;
 	// ConstantETag gives every object the same ETag; IgnoreRetention lets a
 	// locked version be deleted; HideRetention does not report retention on a
 	// head or a get; ReportVersioningOff and ReportLockOff misreport the bucket.
 	IgnoreConditional   bool
+	IgnoreIfNoneMatch   bool
 	ConstantETag        bool
 	IgnoreRetention     bool
 	HideRetention       bool
 	ReportVersioningOff bool
 	ReportLockOff       bool
+
+	// MinIOVersions makes the version listing MinIO's (RELEASE.2025-10-15): a
+	// delete marker has an empty ETag and the size 0, and the key marker of the
+	// next page carries a hint.
+	MinIOVersions bool
+
+	// CloseAfterRefusal ends the connection after a refused put without saying so
+	// (no "Connection: close"), as MinIO does: a client that sends its next request
+	// there gets no answer to it.
+	CloseAfterRefusal bool
 
 	objects map[string]*history
 }
@@ -228,6 +245,9 @@ const (
 	FaultRedirect
 	// FaultStaleList answers a listing from the snapshot of the last Snapshot call.
 	FaultStaleList
+	// FaultStaleGet answers a GET from the snapshot of the last Snapshot call: an
+	// old object with its own old ETag, while writes see the current one.
+	FaultStaleGet
 	// FaultOmitKey leaves out of a listing the keys that start with Key.
 	FaultOmitKey
 	// FaultRepeatKey starts every listing page after the first with the last key
@@ -246,6 +266,11 @@ const (
 	FaultWrongChecksum
 	// FaultLieIsLatest marks every entry of a version listing IsLatest.
 	FaultLieIsLatest
+	// FaultDrop closes the connection and applies nothing.
+	FaultDrop
+	// FaultSlowChunked sends the body without a Content-Length, one byte every
+	// Delay.
+	FaultSlowChunked
 )
 
 // Fault is one hostile behaviour for the requests it matches.
@@ -254,6 +279,7 @@ type Fault struct {
 	Op       string // "" matches every operation
 	Key      string // a key prefix ("" matches every key); for FaultOmitKey, the keys left out
 	Count    int    // times it fires; 0 is for ever
+	Skip     int    // the matching requests let through before it fires
 	Status   int
 	Code     string
 	Delay    time.Duration
@@ -261,6 +287,7 @@ type Fault struct {
 	Body     []byte
 	Size     int64
 	fired    int
+	passed   int
 }
 
 // Record is one request as the stand-in saw it.
@@ -279,6 +306,8 @@ type Record struct {
 	Bypass         bool
 	Status         int
 	Fault          FaultKind
+	Authorization  string // the header as sent
+	Range          string
 }
 
 // Conditional reports whether a put carried If-None-Match or If-Match.
@@ -364,8 +393,8 @@ func (s *Server) Do(f func()) {
 func (s *Server) Inject(f Fault) *Fault {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if f.Kind == FaultStaleList && s.snapshot == nil {
-		panic("s3stand: FaultStaleList needs a Snapshot first")
+	if (f.Kind == FaultStaleList || f.Kind == FaultStaleGet) && s.snapshot == nil {
+		panic("s3stand: FaultStaleList and FaultStaleGet need a Snapshot first")
 	}
 	p := &f
 	s.faults = append(s.faults, p)
@@ -386,7 +415,8 @@ func (s *Server) Fired(f *Fault) int {
 	return f.fired
 }
 
-// Snapshot keeps the current state of every bucket for FaultStaleList.
+// Snapshot keeps the current state of every bucket for FaultStaleList and
+// FaultStaleGet.
 func (s *Server) Snapshot() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -629,6 +659,10 @@ func (s *Server) take(op, key string) *Fault {
 			continue // listing modes are looked up by listFaults
 		}
 		if (f.Op == "" || f.Op == op) && strings.HasPrefix(key, f.Key) && (f.Count == 0 || f.fired < f.Count) {
+			if f.passed < f.Skip {
+				f.passed++
+				continue
+			}
 			f.fired++
 			return f
 		}
@@ -696,7 +730,7 @@ func (s *Server) serve(rw http.ResponseWriter, r *http.Request) {
 	rec := &Record{Op: op, Bucket: bucketName, Key: key, VersionID: r.URL.Query().Get("versionId"), Query: r.URL.RawQuery,
 		IfMatch: r.Header.Get("If-Match"), IfNoneMatch: r.Header.Get("If-None-Match"),
 		LockMode: r.Header.Get("X-Amz-Object-Lock-Mode"), LockUntil: r.Header.Get("X-Amz-Object-Lock-Retain-Until-Date"),
-		ChecksumSHA256: r.Header.Get("X-Amz-Checksum-Sha256"), Bypass: r.Header.Get("X-Amz-Bypass-Governance-Retention") == "true"}
+		ChecksumSHA256: r.Header.Get("X-Amz-Checksum-Sha256"), Authorization: r.Header.Get("Authorization"), Range: r.Header.Get("Range"), Bypass: r.Header.Get("X-Amz-Bypass-Governance-Retention") == "true"}
 	s.mu.Lock()
 	s.seq++
 	rec.Seq = s.seq
@@ -723,6 +757,14 @@ func (s *Server) serve(rw http.ResponseWriter, r *http.Request) {
 		switch f.Kind {
 		case FaultStatus:
 			writeError(w, f.Status, f.Code)
+			return
+		case FaultDrop:
+			if hj, ok := rw.(http.Hijacker); ok {
+				if c, _, err := hj.Hijack(); err == nil {
+					_ = c.Close()
+					w.status = -1
+				}
+			}
 			return
 		case FaultRedirect:
 			w.Header().Set("Location", f.Location)
@@ -762,7 +804,18 @@ func (s *Server) serve(rw http.ResponseWriter, r *http.Request) {
 	default:
 		out = s.dispatchLocked(b, op, key, r, body, f, p)
 	}
+	hangUp := b != nil && b.CloseAfterRefusal && op == OpPut && out.status/100 == 4
 	s.mu.Unlock()
+	if hj, ok := rw.(http.Hijacker); ok && hangUp {
+		if c, _, err := hj.Hijack(); err == nil {
+			defer c.Close()
+			w.status = out.status
+			doc := "<Error><Code>" + esc(out.code) + "</Code></Error>"
+			fmt.Fprintf(c, "HTTP/1.1 %d %s\r\nContent-Type: application/xml\r\nContent-Length: %d\r\n\r\n%s", out.status, http.StatusText(out.status), len(doc), doc)
+			_, _ = c.Read(make([]byte, 1)) // until the client uses it again, or drops it
+			return
+		}
+	}
 	s.write(w, rw, r, out, f)
 }
 
@@ -774,6 +827,11 @@ func (s *Server) dispatchLocked(b *Bucket, op, key string, r *http.Request, body
 			s.commitLocked(b, key, &version{body: bytes.Clone(body)})
 		}
 	case OpGet, OpHead:
+		if f != nil && f.Kind == FaultStaleGet {
+			old := *b
+			old.objects = s.snapshot[b.Name]
+			b = &old
+		}
 		out = s.getLocked(b, key, r, op == OpHead, p)
 	case OpDelete, OpDeleteVersion:
 		out = s.deleteLocked(b, key, r, p)
@@ -794,7 +852,11 @@ func (s *Server) dispatchLocked(b *Bucket, op, key string, r *http.Request, body
 		if !b.ObjectLock || b.ReportLockOff {
 			out = response{status: http.StatusNotFound, code: "ObjectLockConfigurationNotFoundError"}
 		} else {
-			out = response{status: http.StatusOK, body: []byte(`<?xml version="1.0" encoding="UTF-8"?><ObjectLockConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><ObjectLockEnabled>Enabled</ObjectLockEnabled></ObjectLockConfiguration>`)}
+			rule := ""
+			if b.DefaultMode != "" {
+				rule = "<Rule><DefaultRetention><Mode>" + b.DefaultMode + "</Mode><Days>" + strconv.Itoa(b.DefaultDays) + "</Days></DefaultRetention></Rule>"
+			}
+			out = response{status: http.StatusOK, body: []byte(`<?xml version="1.0" encoding="UTF-8"?><ObjectLockConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><ObjectLockEnabled>Enabled</ObjectLockEnabled>` + rule + `</ObjectLockConfiguration>`)}
 		}
 	default:
 		out = response{status: http.StatusNotImplemented, code: "NotImplemented"}
@@ -902,8 +964,10 @@ func (s *Server) write(w *statusWriter, raw http.ResponseWriter, r *http.Request
 			}
 		}
 		return
-	case FaultSlowBody:
-		w.Header().Set("Content-Length", strconv.Itoa(len(out.body)))
+	case FaultSlowBody, FaultSlowChunked:
+		if kind == FaultSlowBody {
+			w.Header().Set("Content-Length", strconv.Itoa(len(out.body)))
+		}
 		w.WriteHeader(out.status)
 		for i := range out.body {
 			if _, err := w.Write(out.body[i : i+1]); err != nil {
@@ -976,7 +1040,7 @@ func (s *Server) putLocked(b *Bucket, key string, r *http.Request, body []byte, 
 	live := b.objects[key].live()
 	inm, im := r.Header.Get("If-None-Match"), r.Header.Get("If-Match")
 	if !b.IgnoreConditional {
-		if inm != "" {
+		if inm != "" && !b.IgnoreIfNoneMatch {
 			if inm != "*" {
 				return response{status: http.StatusNotImplemented, code: "NotImplemented"}
 			}
@@ -1079,6 +1143,19 @@ func (s *Server) getLocked(b *Bucket, key string, r *http.Request, head bool, p 
 	if head {
 		hd["Content-Length"] = strconv.Itoa(len(v.body))
 		return response{status: http.StatusOK, header: hd, head: true}
+	}
+	// only the open-ended form the client sends (RFC 9110 section 14: an offset
+	// at or beyond the end is 416 InvalidRange)
+	if rg := r.Header.Get("Range"); rg != "" {
+		off, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(rg, "bytes="), "-"))
+		if err != nil || off < 0 {
+			return response{status: http.StatusBadRequest, code: "InvalidArgument"}
+		}
+		if off >= len(v.body) {
+			return response{status: http.StatusRequestedRangeNotSatisfiable, code: "InvalidRange"}
+		}
+		hd["Content-Range"] = fmt.Sprintf("bytes %d-%d/%d", off, len(v.body)-1, len(v.body))
+		return response{status: http.StatusPartialContent, header: hd, body: v.body[off:]}
 	}
 	return response{status: http.StatusOK, header: hd, body: v.body}
 }
@@ -1282,12 +1359,20 @@ func (s *Server) listVersionsLocked(b *Bucket, r *http.Request) response {
 	fmt.Fprintf(&x, "<MaxKeys>%d</MaxKeys><IsTruncated>%t</IsTruncated>", n, truncated)
 	if truncated && len(page) > 0 {
 		last := page[len(page)-1]
-		x.WriteString("<NextKeyMarker>" + esc(last.key) + "</NextKeyMarker><NextVersionIdMarker>" + esc(last.v.id) + "</NextVersionIdMarker>")
+		hint := ""
+		if b.MinIOVersions {
+			hint = "[minio_cache:v2,return:]"
+		}
+		x.WriteString("<NextKeyMarker>" + esc(last.key+hint) + "</NextKeyMarker><NextVersionIdMarker>" + esc(last.v.id) + "</NextVersionIdMarker>")
 	}
 	for _, e := range page {
 		lm := e.v.modified.UTC().Format("2006-01-02T15:04:05.000Z")
 		if e.v.marker {
-			fmt.Fprintf(&x, "<DeleteMarker><Key>%s</Key><VersionId>%s</VersionId><IsLatest>%t</IsLatest><LastModified>%s</LastModified></DeleteMarker>", esc(e.key), esc(e.v.id), e.cur, lm)
+			more := ""
+			if b.MinIOVersions {
+				more = "<ETag></ETag><Size>0</Size>"
+			}
+			fmt.Fprintf(&x, "<DeleteMarker><Key>%s</Key><VersionId>%s</VersionId><IsLatest>%t</IsLatest><LastModified>%s</LastModified>%s</DeleteMarker>", esc(e.key), esc(e.v.id), e.cur, lm, more)
 			continue
 		}
 		fmt.Fprintf(&x, "<Version><Key>%s</Key><VersionId>%s</VersionId><IsLatest>%t</IsLatest><LastModified>%s</LastModified><ETag>%s</ETag><Size>%d</Size><StorageClass>STANDARD</StorageClass></Version>",

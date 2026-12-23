@@ -130,6 +130,22 @@ func tokenFile(t *testing.T, content string) string {
 	return strconv.Itoa(int(f.Fd()))
 }
 
+// A key is bound to an origin, and the same endpoint written in another way has
+// the same one.
+//
+// spec: SPO-Xcustody-SEC-101
+func TestReviewATokenRecordNamesItsEndpoint(t *testing.T) {
+	origin, err := endpointOrigin("HTTPS://Api.Koios.Example:443/api/v1")
+	if err != nil || origin != "https://api.koios.example" {
+		t.Fatalf("%q %v", origin, err)
+	}
+	for _, other := range []string{"http://api.koios.example/api/v1", "https://api.koios.example:8443", "https://api.koios.example.evil.example"} {
+		if o, _ := endpointOrigin(other); o == origin {
+			t.Errorf("%s has the origin of %s", other, origin)
+		}
+	}
+}
+
 // The token commands and the light-mode loading. The token reaches the wiring
 // and never the output.
 func TestProviderTokenStoreAndUse(t *testing.T) {
@@ -191,10 +207,23 @@ func TestProviderTokenStoreAndUse(t *testing.T) {
 		t.Errorf("token printed:\n%s", out.String())
 	}
 
-	if err := run("-C", dir, "provider", "token", "clear", "koios"); err != nil {
-		t.Fatal(err)
+	// A record of an earlier version is not sent, and the operator is told.
+	for ref := range tokens {
+		tokens[ref] = []byte(tok)
 	}
-	if err := run("-C", dir, "provider", "token", "clear", "koios"); err != nil {
-		t.Errorf("second clear: %v", err)
+	// The command may fail later (the KES key is used); it was wired first.
+	seen = ""
+	errOut := &bytes.Buffer{}
+	d.Err = errOut
+	_ = run("-C", dir, "pool", "opcert", "issue", "p", "--single-source")
+	if seen != "" || !strings.Contains(errOut.String(), "stored by an earlier version") || !strings.Contains(errOut.String(), "spo provider token set koios") {
+		t.Errorf("an unbound key: wiring saw %q, stderr %q", seen, errOut)
+	}
+
+	for _, want := range []string{"The Koios API token was removed.\n", "No token was stored.\n"} {
+		out.Reset()
+		if err := run("-C", dir, "provider", "token", "clear", "koios"); err != nil || out.String() != want {
+			t.Errorf("clear: %v, %q, want %q", err, out.String(), want)
+		}
 	}
 }

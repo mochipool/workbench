@@ -5,9 +5,18 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mochipool/workbench/spo/internal/app/proofsign"
+	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/proofkey"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
+	"github.com/mochipool/workbench/spo/internal/ports/mailport"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
+	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
 // PartyKit is the multi-party stack as the composition root builds it
@@ -15,25 +24,28 @@ import (
 // replay log, the file transport and the tailcat transport. This package
 // imports none of the adapters; cmd/spo supplies them.
 type PartyKit struct {
-	Kit      ports.IdentityKit
-	Registry ports.PartyRegistry
-	// SetScope changes the scope recorded for a party inside the Update the
-	// caller runs (partystore.Registry.SetScope).
-	SetScope func(w ports.NamedWriter, name string, scope party.Scope) (party.Party, error)
-	// SetRelay changes the relay identity recorded for a party inside the
-	// caller's Update (partystore.Registry.SetRelay). Nil refuses `party relay
-	// peer`.
-	SetRelay func(w ports.NamedWriter, name string, r *party.RelayIdentity) (party.Party, error)
-	// Relay is this device's relay-identity stack (ADR 0014 work package 8).
-	Relay  RelayOps
-	Replay ports.ReplayLog
+	Kit      partyport.IdentityKit
+	Registry partyport.PartyRegistry
+	// SetProof replaces or clears the wallet proof recorded for a party
+	// (partystore.Registry.SetProof).
+	SetProof func(w ports.NamedWriter, name string, r *party.WalletProof) (party.Party, error)
+	Replay   partyport.ReplayLog
+	// Outboxes is the repository of the outbox.
+	Outboxes mailport.Outboxes
+	// Signing is the use case that signs this device's wallet proofs, built over
+	// this workspace's vault and the attached device with the clock and the role-history source given
+	// (ADR 0014 decision 3). Nil refuses to sign with a stored key.
+	Signing func(clock ports.Clock, history func(context.Context, identity.Ref) (custody.RoleHistory, bool, error)) proofsign.Service
+	// KeyOnDevice reports that a wallet key is on a hardware device: what a proof
+	// signed with it says of itself. Nil states nothing.
+	KeyOnDevice func(ctx context.Context, key proofkey.WalletKey) (bool, error)
 	// Addresses is the ledger's address inspector, always: a signer's
 	// classification of inputs and outputs by credential depends on it. It is
 	// NOT taken from Env.AddressInspector, so a build that leaves the
 	// environment's inspector out cannot turn the signer's off. Nil makes
 	// every signer command refuse with a configuration error (ADR 0005,
 	// obligation 1).
-	Addresses ports.AddressInspector
+	Addresses chainport.AddressInspector
 
 	// OpenInbox opens the file transport on an INBOX directory: the adapter
 	// refuses a directory that is a link, not owned by the operator or
@@ -48,6 +60,7 @@ type PartyKit struct {
 	CheckAncestors func(path string) error
 
 	Tailcat TailcatOps
+	Link    LinkOps
 }
 
 // BagRejection is a file the file transport refused to deliver.
@@ -55,9 +68,9 @@ type BagRejection struct{ Name, Reason string }
 
 // FileBag is the file transport on one directory.
 type FileBag interface {
-	ports.EnvelopeAcker
+	envelopeport.EnvelopeAcker
 	// Transport is the bag as the sending side of multisig; its kind is a file.
-	Transport() ports.Transport
+	Transport() envelopeport.Transport
 	Write(name string, envelope []byte) error
 	// SetNamer gives the files of Send the spec's names.
 	SetNamer(func(envelope []byte) string)
@@ -80,15 +93,16 @@ type TailcatServerConfig struct {
 	NodeKey, PSK *secret.Buffer
 	Allowed      []party.NodeKey
 	Admit        func(envelope []byte, peer party.NodeKey) (party.Fingerprint, error)
+	Fault        func(error) // what the operator should know of a peer that cannot connect
 	Port         uint16
 	DERPMapURL   string
 }
 
 // TailcatServer is the coordinator side (tailcat.Server).
 type TailcatServer interface {
-	ports.EnvelopeSender
-	ports.EnvelopeReceiver
-	Transport() ports.Transport
+	envelopeport.EnvelopeSender
+	envelopeport.EnvelopeReceiver
+	Transport() envelopeport.Transport
 	Start(ctx context.Context) error
 	Address() (*secret.Buffer, error)
 	Keys() (nodeKey, psk *secret.Buffer)
@@ -112,8 +126,8 @@ type TailcatClientConfig struct {
 
 // TailcatClient is the signer side (tailcat.Client).
 type TailcatClient interface {
-	ports.EnvelopeReceiver
-	Transport() ports.Transport
+	envelopeport.EnvelopeReceiver
+	Transport() envelopeport.Transport
 	Connect(ctx context.Context) error
 	Disconnect()
 	Close() error
@@ -124,8 +138,35 @@ type TailcatClient interface {
 // live connections and stops serving its node key at once. A server started in
 // another process notices the change when it next reads the registry.
 var live struct {
-	mu sync.Mutex
-	s  map[TailcatServer]struct{}
+	mu    sync.Mutex
+	s     map[TailcatServer]struct{}
+	links map[*peerport.Link]struct{} // by address: a Link may not be comparable
+}
+
+// registerLink notes a running peer link, for refreshLinks.
+func registerLink(l peerport.Link) (unregister func()) {
+	live.mu.Lock()
+	if live.links == nil {
+		live.links = map[*peerport.Link]struct{}{}
+	}
+	live.links[&l] = struct{}{}
+	live.mu.Unlock()
+	return func() { live.mu.Lock(); delete(live.links, &l); live.mu.Unlock() }
+}
+
+// refreshLinks makes the peer links of this process read the registry now, after
+// a change of it was committed: when it returns, the connections of a revoked
+// party are closed. A link of another process reads it within seconds by itself.
+func refreshLinks(ctx context.Context) {
+	live.mu.Lock()
+	var ls []peerport.Link
+	for l := range live.links {
+		ls = append(ls, *l)
+	}
+	live.mu.Unlock()
+	for _, l := range ls {
+		_ = l.Refresh(ctx) // it reports its own faults, and tries again by itself
+	}
 }
 
 func registerLive(s TailcatServer) (unregister func()) {

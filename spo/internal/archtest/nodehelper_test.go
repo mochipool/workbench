@@ -2,35 +2,53 @@ package archtest
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
+	"go/printer"
 	"go/token"
 	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 )
 
-// The node-delivery exception (ADR 0011 decisions 1 and 2). The one writer of a
-// signing key in clear, adapters/nodefiles, belongs to the block producer's
-// start-up helper (cmd/spo-node-keys), a program that cannot open a workspace;
-// the workspace-opening binary (cmd/spo) contains no plaintext writer.
+// The node-delivery exception (ADR 0011 decisions 1 and 2, amendment "One
+// binary"). The one writer of a signing key in clear, adapters/nodefiles, belongs
+// to the block producer's start-up helper, the package cmd/spo/nodekeys, which
+// cannot open a workspace. The binary links both, so what a second program gave
+// is held here by three rules about packages: nothing but the helper imports the
+// writer; nothing but main imports the helper, and main calls it before anything
+// else; the helper imports nothing that opens a workspace.
 
 const (
 	nodefilesPkg = module + "/internal/adapters/nodefiles"
-	helperPkg    = module + "/cmd/spo-node-keys"
+	helperPkg    = module + "/cmd/spo/nodekeys"
 )
 
-// closureOf lists the import paths a build of pkg contains, with the tags given.
-func closureOf(t *testing.T, tags, pkg string) map[string]bool {
+// closureOf lists the import paths a build of the packages contains, with the tags given.
+func closureOf(t *testing.T, tags string, pkgs ...string) map[string]bool {
+	t.Helper()
+	return closureOn(t, "", tags, pkgs...)
+}
+
+// closureOn is closureOf for a build for the operating system goos (this one's
+// when it is empty).
+func closureOn(t *testing.T, goos, tags string, pkgs ...string) map[string]bool {
 	t.Helper()
 	args := []string{"list", "-deps", "-test=false", "-json=ImportPath"}
 	if tags != "" {
 		args = append(args, "-tags", tags)
 	}
-	out, err := exec.Command("go", append(args, pkg)...).Output()
+	cmd := exec.Command("go", append(args, pkgs...)...)
+	if goos != "" {
+		cmd.Env = append(os.Environ(), "GOOS="+goos)
+	}
+	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("go list failed, so the rule cannot be checked (this is a failure, not a skip): %v", err)
 	}
@@ -70,29 +88,84 @@ func nonTestGoFiles(t *testing.T, dir string) []string {
 	return out
 }
 
-// Only the start-up helper imports the plaintext writer, and the workspace-opening
-// binary, in the release and the plainlayout build alike, does not contain it.
+// writerImportViolation reports a non-test file that may not import imp: the
+// writer is for the helper's package, and the helper is for main.go of cmd/spo.
+func writerImportViolation(rel, imp string) string {
+	switch {
+	case imp == nodefilesPkg && !(strings.HasPrefix(rel, "cmd/spo/nodekeys/") && strings.Count(rel, "/") == 3):
+		return rel + " imports " + imp + ": the writer of a key in clear is for the start-up helper, which cannot open a workspace"
+	case (imp == helperPkg || strings.HasPrefix(imp, helperPkg+"/")) && rel != "cmd/spo/main.go":
+		return rel + " imports " + imp + ": only cmd/spo/main.go may, to give it the process"
+	}
+	return ""
+}
+
+// The writer is imported by the helper's package alone, and that package by the
+// main file alone, over every non-test file whatever its build constraints. So the
+// command tree, with every package it is made of, holds no writer: checked again
+// from the closure of everything cmd/spo imports beside the helper, in the release
+// and the plainlayout build. No file reaches past the imports with go:linkname.
 //
-// spec: SPO-Xcustody-INV-006, SPO-Xcustody-INV-007
+// spec: SPO-Xcustody-INV-620
 func TestOnlyTheStartUpHelperImportsThePlaintextWriter(t *testing.T) {
+	for rel, imp := range map[string]string{
+		"internal/adapters/cli/a.go": nodefilesPkg, "cmd/spo/main.go": nodefilesPkg, "cmd/spo/party.go": helperPkg,
+		"cmd/spo/nodekeys/sub/a.go": nodefilesPkg, "internal/adapters/tui/a.go": helperPkg, "cmd/other/main.go": helperPkg,
+	} {
+		if writerImportViolation(rel, imp) == "" {
+			t.Errorf("the bite check: %s importing %s passes", rel, imp)
+		}
+	}
 	root := moduleDir(t)
 	fset := token.NewFileSet()
+	writer, helper := 0, 0
 	for _, path := range nonTestGoFiles(t, root) {
 		rel, _ := filepath.Rel(root, path)
-		f, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+		rel = filepath.ToSlash(rel)
+		f, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
 		if err != nil {
 			t.Errorf("%s: %v", rel, err)
 			continue
 		}
 		for _, imp := range f.Imports {
-			if strings.Trim(imp.Path.Value, `"`) == nodefilesPkg && !strings.HasPrefix(rel, "cmd/spo-node-keys/") {
-				t.Errorf("%s imports %s: the plaintext writer is for the start-up helper, which does not open a workspace", rel, nodefilesPkg)
+			p := strings.Trim(imp.Path.Value, `"`)
+			if v := writerImportViolation(rel, p); v != "" {
+				t.Error(v)
+			}
+			switch p {
+			case nodefilesPkg:
+				writer++
+			case helperPkg:
+				helper++
+			}
+		}
+		for _, cg := range f.Comments {
+			for _, c := range cg.List {
+				// spo/test/ is in no release build (objstore_test.go)
+				if strings.HasPrefix(c.Text, "//go:linkname") && !strings.HasPrefix(rel, "test/") {
+					t.Errorf("%s: go:linkname reaches a function without importing its package, which the rules here cannot see", fset.Position(c.Pos()))
+				}
 			}
 		}
 	}
+	if writer == 0 || helper != 1 {
+		t.Errorf("the writer has %d importers and the helper %d: the check above proves nothing", writer, helper)
+	}
 	for _, tags := range []string{"", "plainlayout"} {
-		if closureOf(t, tags, cmdPkg)[nodefilesPkg] {
-			t.Errorf("the workspace-opening binary (tags %q) contains %s", tags, nodefilesPkg)
+		var rest []string
+		for _, imp := range directImports(t, tags, cmdPkg) {
+			if strings.HasPrefix(imp, module+"/") && imp != helperPkg {
+				rest = append(rest, imp)
+			}
+		}
+		got := closureOf(t, tags, rest...)
+		if !got[module+"/internal/adapters/cli"] || !got[module+"/internal/adapters/tui"] || !got[module+"/internal/adapters/sqlitestore"] {
+			t.Errorf("tags %q: the closure of the command tree lacks its own packages", tags)
+		}
+		for _, p := range []string{nodefilesPkg, helperPkg} {
+			if got[p] {
+				t.Errorf("the command tree (tags %q) contains %s", tags, p)
+			}
 		}
 	}
 	if !closureOf(t, "", helperPkg)[nodefilesPkg] {
@@ -100,43 +173,237 @@ func TestOnlyTheStartUpHelperImportsThePlaintextWriter(t *testing.T) {
 	}
 }
 
-// The start-up helper cannot open a workspace: its import closure holds no
-// workspace store, no slot or key-wrapping code, no factor source and no vault.
+func directImports(t *testing.T, tags, pkg string) []string {
+	t.Helper()
+	out, err := exec.Command("go", "list", "-tags", tags, "-f", `{{join .Imports "\n"}}`, pkg).Output()
+	if err != nil {
+		t.Fatalf("go list failed, so the rule cannot be checked (this is a failure, not a skip): %v", err)
+	}
+	return strings.Fields(string(out))
+}
+
+// dispatchViolations checks the files of package main of cmd/spo: func main is
+// exactly "if code, mine := nodekeys.Main(os.Args[1:]); mine { os.Exit(code) }"
+// and then the command tree, nothing else names the helper's package, and the
+// files start nothing of their own before main that reads the arguments.
+func dispatchViolations(files map[string]string) (out []string) {
+	const want = `{
+	if code, mine := nodekeys.Main(os.Args[1:]); mine {
+		os.Exit(code)
+	}
+	os.Exit(run())
+}`
+	uses, mains := 0, 0
+	for name, src := range files {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, name, src, 0)
+		if err != nil {
+			return []string{err.Error()}
+		}
+		for _, imp := range f.Imports {
+			if strings.Trim(imp.Path.Value, `"`) == helperPkg && imp.Name != nil {
+				out = append(out, name+" renames the import of the helper")
+			}
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				if x, ok := sel.X.(*ast.Ident); ok && x.Name == "nodekeys" {
+					uses++
+				}
+			}
+			return true
+		})
+		for _, d := range f.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok || fn.Recv != nil || fn.Name.Name != "main" {
+				continue
+			}
+			mains++
+			var b strings.Builder
+			if err := printer.Fprint(&b, fset, fn.Body); err != nil {
+				return []string{err.Error()}
+			}
+			if b.String() != want {
+				out = append(out, name+": func main is not the pinned one, which gives the process to the helper first:\n"+b.String())
+			}
+		}
+	}
+	if mains != 1 {
+		out = append(out, fmt.Sprintf("%d func main, want 1", mains))
+	}
+	if uses != 1 {
+		out = append(out, fmt.Sprintf("the helper's package is named %d times, want once, in func main", uses))
+	}
+	return out
+}
+
+// The helper is run by the first statement of main, before the process has done
+// anything, and by nothing else. It offers one function, and takes the arguments
+// only through it.
+//
+// spec: SPO-Xcustody-INV-621
+func TestMainGivesTheProcessToTheHelperFirst(t *testing.T) {
+	root := moduleDir(t)
+	files := map[string]string{}
+	paths, _ := filepath.Glob(filepath.Join(root, "cmd/spo/*.go"))
+	for _, p := range paths {
+		if strings.HasSuffix(p, "_test.go") || filepath.Base(p) == "unsupported.go" { // the stub of other platforms is the whole program there
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[filepath.Base(p)] = string(b)
+	}
+	for _, v := range dispatchViolations(files) {
+		t.Error(v)
+	}
+	main := files["main.go"]
+	const first = "\tif code, mine := nodekeys.Main(os.Args[1:]); mine {"
+	for what, bad := range map[string]string{
+		"a statement before it": strings.Replace(main, first, "\tloadConfig()\n"+first, 1),
+		"a second use":          main + "\nfunc other() { nodekeys.Main(nil) }\n",
+		"a use as a value":      main + "\nvar other = nodekeys.Main\n",
+	} {
+		if v := dispatchViolations(map[string]string{"main.go": bad}); len(v) != 1 {
+			t.Errorf("the bite check: %s gives %v", what, v)
+		}
+	}
+
+	var exported []string
+	for _, path := range nonTestGoFiles(t, filepath.Join(root, "cmd/spo/nodekeys")) {
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				if d.Name.IsExported() || d.Name.Name == "init" {
+					exported = append(exported, d.Name.Name)
+				}
+			case *ast.GenDecl:
+				for _, s := range d.Specs {
+					switch s := s.(type) {
+					case *ast.TypeSpec:
+						if s.Name.IsExported() {
+							exported = append(exported, s.Name.Name)
+						}
+					case *ast.ValueSpec:
+						for _, n := range s.Names {
+							if n.IsExported() || d.Tok == token.VAR {
+								exported = append(exported, n.Name)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	sort.Strings(exported)
+	if got := strings.Join(exported, " "); got != "Command Main" {
+		t.Errorf("the helper's package offers %q, want the word and one function", got)
+	}
+}
+
+// The start-up helper cannot open a workspace: of this module its import closure
+// holds the domain (but for the parts that know a workspace) and the few packages
+// named here, not even the ports of the workspace's records. No store, no slot or key-wrapping code, no factor
+// source, no configuration, no use case, no command tree, and no HTTP client and no
+// way to start a program either.
 //
 // spec: SPO-Xcustody-INV-007
 func TestStartUpHelperCannotOpenAWorkspace(t *testing.T) {
-	forbidden := []string{
-		module + "/internal/adapters/sqlitestore",
-		module + "/internal/platform/seal",
-		module + "/internal/adapters/vaultkms",
-		module + "/internal/adapters/fido2cli",
-		module + "/internal/adapters/cli",
-		module + "/internal/adapters/tui",
-		module + "/internal/adapters/partystore",
-		module + "/internal/adapters/exportdir",
-		module + "/internal/adapters/upstreamdir",
-		module + "/internal/adapters/envelope",
-		module + "/internal/domain/unlock",
-		"modernc.org/sqlite",
-		"golang.org/x/crypto/argon2",
+	const domain = module + "/internal/domain/"
+	allowed := map[string]bool{
+		helperPkg: true, nodefilesPkg: true,
+		module + "/internal/adapters/nodeage":        true,
+		module + "/internal/adapters/native/hotkeys": true, // never adapters/native itself
+		module + "/internal/platform/secret":         true,
+		module + "/internal/ports/nodeport":          true,
 	}
-	got := closureOf(t, "", helperPkg)
-	for _, f := range forbidden {
-		for p := range got {
+	forbiddenDomain := []string{"unlock", "wsstate", "layout", "checkpoint"}
+	forbiddenOther := []string{"modernc.org/sqlite", "golang.org/x/crypto/argon2", "net/http", "os/exec", "plugin",
+		"github.com/spf13/cobra", "github.com/tailscale/tailcat", "tailscale.com"}
+	violation := func(p string) bool {
+		for _, f := range forbiddenOther {
 			if p == f || strings.HasPrefix(p, f+"/") {
+				return true
+			}
+		}
+		if d, ok := strings.CutPrefix(p, domain); ok {
+			top, _, _ := strings.Cut(d, "/")
+			return slices.Contains(forbiddenDomain, top)
+		}
+		return strings.HasPrefix(p, module+"/") && !allowed[p]
+	}
+	for _, p := range []string{
+		module + "/internal/adapters/sqlitestore", module + "/internal/platform/seal", module + "/internal/adapters/native",
+		module + "/internal/adapters/cli", module + "/internal/adapters/config", module + "/internal/adapters/objstate",
+		module + "/internal/app/nodekeys", module + "/internal/domain/unlock", module + "/internal/ports", module + "/internal/ports/labels", module + "/internal/ports/keyport", "modernc.org/sqlite/lib",
+	} {
+		if !violation(p) {
+			t.Errorf("the bite check: %s passes", p)
+		}
+	}
+	// The helper writes keys on Linux only (elsewhere it refuses), so the build
+	// for Linux is the one that is listed, on every machine the test runs on;
+	// this machine's own build is held to the same rule.
+	got := closureOn(t, "linux", "", helperPkg)
+	for _, set := range []map[string]bool{got, closureOf(t, "", helperPkg)} {
+		for p := range set {
+			if violation(p) {
 				t.Errorf("the start-up helper contains %s: it must not be able to open a workspace", p)
 			}
 		}
 	}
-	// the helper imports the small hotkeys package, never native itself
-	if got[module+"/internal/adapters/native"] {
-		t.Error("the start-up helper contains adapters/native: it may import adapters/native/hotkeys only")
+	for p := range allowed {
+		if !got[p] {
+			t.Errorf("the start-up helper no longer contains %s: take it off the list, or the check above proves nothing", p)
+		}
 	}
-	if !got[module+"/internal/adapters/native/hotkeys"] {
-		t.Error("the helper no longer uses the hotkeys package: the check above proves nothing")
-	}
-	if len(got) < 20 || !got[module+"/internal/platform/secret"] {
+	if len(got) < 20 {
 		t.Errorf("the helper's closure looks wrong (%d packages)", len(got))
+	}
+}
+
+// No package of this module that the helper contains reads the environment or the
+// standard input, but the helper's own, which takes one variable and drops the rest.
+//
+// spec: SPO-Xcustody-SEC-622
+func TestStartUpHelperReadsOneVariable(t *testing.T) {
+	root := moduleDir(t)
+	var reads []string
+	for p := range closureOf(t, "", helperPkg) {
+		rel, ok := strings.CutPrefix(p, module+"/")
+		if !ok {
+			continue
+		}
+		paths, _ := filepath.Glob(filepath.Join(root, rel, "*.go"))
+		for _, path := range paths {
+			if strings.HasSuffix(path, "_test.go") {
+				continue
+			}
+			f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ast.Inspect(f, func(n ast.Node) bool {
+				sel, ok := n.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				switch sel.Sel.Name {
+				case "Getenv", "LookupEnv", "Environ", "ExpandEnv", "Stdin":
+					reads = append(reads, rel+" "+sel.Sel.Name)
+				}
+				return true
+			})
+		}
+	}
+	if len(reads) != 1 || reads[0] != "cmd/spo/nodekeys Getenv" {
+		t.Errorf("the helper reads its surroundings in %q, want one Getenv in its own package", reads)
 	}
 }
 

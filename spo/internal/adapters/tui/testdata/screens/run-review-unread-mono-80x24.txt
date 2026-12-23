@@ -1,0 +1,24 @@
+spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
+1 Commands  2 Inbox  3 Outbox  4 Peers  5 Activity  [6 Run] [asks]
+[asks] $ spo party approve -- aaaa                          [rows 14-27 of 123]
+▲ Read to the end before you can approve: 27 of 123 rows seen. pgdn reads on.
+━━━━━━━━━━━━─────────────────────────────────────────────── 27 of 123 rows seen
+row 10                                                                        │
+row 11                                                                        ┃
+row 12                                                                        │
+row 13                                                                        │
+row 14                                                                        │
+row 15                                                                        │
+row 16                                                                        │
+row 17                                                                        │
+row 18                                                                        │
+row 19                                                                        │
+row 20                                                                        │
+row 21                                                                        │
+row 22                                                                        │
+row 23                                                                        │
+── Question from the command ───────────────────────── [MAINNET: real funds] ──
+Sign aaaa? [y/N] 
+> _                                                   enter answer · esc cancel
+[session off]
+enter answer · pgup/pgdown scroll the output · esc or ctrl+c cancel the command

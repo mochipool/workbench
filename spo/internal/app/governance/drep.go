@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mochipool/workbench/spo/internal/app/hwkeys"
 	"github.com/mochipool/workbench/spo/internal/app/keyring"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
@@ -16,6 +15,11 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/poolport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // ErrNoDRepDeposit: the protocol parameters carry no dRepDeposit.
@@ -25,16 +29,19 @@ var ErrNoDRepDeposit = errors.New("the protocol parameters carry no dRepDeposit"
 // one on chain.
 var ErrAnchorWouldBeCleared = errors.New("the update has no anchor but the DRep has one on chain: the update would replace it with none; give the anchor, or allow clearing it")
 
+// ErrDRepNotFirst refuses FirstRegistration where a source says otherwise.
+var ErrDRepNotFirst = errors.New("this is not the first registration of the DRep")
+
 // drepReads reads a DRep's state. A read of the harmful class (the deposit a
 // retirement refunds) needs the second source to agree or the single source
 // to be acknowledged (ADR 0006).
 type drepReads struct {
-	Primary    ports.DRepStateReader
-	CrossCheck ports.DRepStateReader
+	Primary    chainport.DRepStateReader
+	CrossCheck chainport.DRepStateReader
 	Policy     SourcePolicy
 	// OnSingle records an acknowledged single source before the use case goes
 	// on (ADR 0006). Nil with Policy SingleSourceAcknowledged refuses.
-	OnSingle ports.SingleSourceHook
+	OnSingle chainport.SingleSourceHook
 }
 
 type drepAnswer struct {
@@ -118,9 +125,12 @@ type drepInputs struct {
 	name string
 	hash stake.KeyHash
 	key  custody.KeyRef
+	vkey []byte
 }
 
-func readDRep(r ports.NamedReader, nm string) (drepInputs, error) {
+// readDRep reads the key of a DRep; with elsewhere its signing key may be on another
+// computer.
+func readDRep(r ports.NamedReader, nm string, elsewhere bool) (drepInputs, error) {
 	vk, err := get(r, ports.NamedRef{Name: nm, Kind: ports.DRepVKey})
 	if err != nil {
 		return drepInputs{}, err
@@ -129,23 +139,23 @@ func readDRep(r ports.NamedReader, nm string) (drepInputs, error) {
 	if err != nil {
 		return drepInputs{}, fmt.Errorf("%s.drep.vkey: %w", nm, err)
 	}
-	key, err := keyring.Held(r, custody.RoleDRep, nm, ErrNoSigningKey)
+	key, err := keyring.HeldOrElsewhere(r, custody.RoleDRep, nm, ErrNoSigningKey, elsewhere)
 	if err != nil {
 		return drepInputs{}, err
 	}
-	return drepInputs{name: nm, hash: stake.KeyHash(h), key: key}, nil
+	return drepInputs{name: nm, hash: stake.KeyHash(h), key: key, vkey: vk}, nil
 }
 
 func (d drepInputs) slot() txflow.Slot {
-	return txflow.Slot{Label: "drep", Key: d.key, Hash: txbuild.KeyHash(d.hash)}
+	return txflow.Slot{Label: "drep", Name: d.name + custody.RoleDRep.SlotSuffix(), Key: d.key, Hash: chain.KeyHash(d.hash), VKey: d.vkey}
 }
 
 func (d drepInputs) chainID() chain.DRepID { return chain.DRepID{Hash: d.hash} }
 
-func queuedDRep(typ, verb string, pay payer, nm string) ports.QueuedTx {
-	return ports.QueuedTx{Type: typ, FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
+func queuedDRep(typ, verb string, pay payer, nm string) txport.QueuedTx {
+	return txport.QueuedTx{Type: typ, FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
 		Description: fmt.Sprintf("signed drep-id %s transaction for '%s', payment via '%s'", verb, nm, pay.name),
-		Extra:       []ports.QueuedField{{Key: "drepName", Value: nm}}}
+		Extra:       []txport.QueuedField{{Key: "drepName", Value: nm}}}
 }
 
 // ---- 21b --------------------------------------------------------------------------------
@@ -161,16 +171,20 @@ func queuedDRep(typ, verb string, pay payer, nm string) ports.QueuedTx {
 // submitted or queued: a run that is refused or declined leaves no file.
 type RegisterDRep struct {
 	Base
-	Certs ports.CertificateBuilder
+	Certs poolport.CertificateBuilder
 	// DReps reads the DRep's state (required).
-	DReps ports.DRepStateReader
+	DReps chainport.DRepStateReader
+	// CrossCheck is asked when DReps gives no answer; optional. Only its "not
+	// registered" counts here.
+	CrossCheck chainport.DRepStateReader
 	// Anchors fetches and hashes the anchor document; a zero value has no
 	// fetcher and takes the given hash (offline composition).
 	Anchors AnchorSource
-	// Verifier checks the CIP-119 document. Optional by policy: with an anchor
-	// and no verifier the run is refused unless AnchorUnverifiedAcknowledged,
-	// and the decision is recorded in the result.
-	Verifier                     ports.AnchorVerifier
+	// Verifier checks the author signatures of the CIP-119 document. With an
+	// anchor that does not verify, or that nothing can check, the run is refused
+	// unless AnchorUnverifiedAcknowledged, and the decision is recorded in the
+	// result. A document without authors is accepted (CIP-119 needs none).
+	Verifier                     governanceport.AnchorVerifier
 	AnchorUnverifiedAcknowledged bool
 }
 
@@ -193,6 +207,42 @@ type RegisterDRepRequest struct {
 	// AllowAnchorClear lets an update without an anchor replace the anchor a
 	// registered DRep has with none (SPO-21b-INV-003; port note).
 	AllowAnchorClear bool
+	// FirstRegistration is the operator's word that this DRep was never registered,
+	// for the case that no source can say it. It answers nothing else.
+	FirstRegistration bool
+}
+
+// state reads whether the DRep is registered. Koios gives one answer for a DRep that
+// never was registered and for one it does not know, so that stays unknown: a second
+// source that reads the state of the ledger settles it, or the operator's word does.
+// Both are safe: the ledger refuses the registration of a DRep that is registered, and
+// nothing is paid. The second result says what was not checked.
+//
+// spec: SPO-Xparty-MODE-600
+func (uc RegisterDRep) state(ctx context.Context, id chain.DRepID, first bool) (drepAnswer, []string, error) {
+	ans, err := drepReads{Primary: uc.DReps}.read(ctx, id, false)
+	if errors.Is(err, governance.ErrDRepUnknown) && uc.CrossCheck != nil {
+		second, err2 := drepReads{Primary: uc.CrossCheck}.read(ctx, id, false)
+		switch {
+		case err2 == nil && second.State.IsNone():
+			ans, err = second, nil
+		case err2 == nil && first:
+			ans, err = second, nil // refused below
+		case err2 == nil:
+			return drepAnswer{}, nil, fmt.Errorf("%w; %s says %s", err, uc.CrossCheck.Source(), describeDRep(second.State))
+		case !errors.Is(err2, governance.ErrDRepUnknown):
+			return drepAnswer{}, nil, err2
+		}
+	}
+	switch {
+	case errors.Is(err, governance.ErrDRepUnknown) && first:
+		return drepAnswer{State: chain.None[chain.DRepState]()}, []string{"that this DRep was never registered, which you said: " + err.Error()}, nil
+	case err != nil:
+		return drepAnswer{}, nil, err
+	case first && !ans.State.IsNone():
+		return drepAnswer{}, nil, fmt.Errorf("%w: %s says %s", ErrDRepNotFirst, ans.Sources[0], describeDRep(ans.State))
+	}
+	return ans, nil, nil
 }
 
 // Run registers or updates the DRep.
@@ -209,7 +259,8 @@ func (uc RegisterDRep) Run(ctx context.Context, req RegisterDRepRequest) (Result
 	if err := txbuild.ValidateMessage(req.Message); err != nil {
 		return Result{}, err
 	}
-	if err := gateAnchor(uc.Verifier, uc.AnchorUnverifiedAcknowledged, req.URL); err != nil {
+	rule := anchorRule{Anchors: uc.Anchors, Verifier: uc.Verifier, Ack: uc.AnchorUnverifiedAcknowledged, UnsignedOK: true}
+	if err := rule.gate(req.URL, req.Hash); err != nil {
 		return Result{}, err
 	}
 	dn, err := drepName(req.DRep)
@@ -224,7 +275,7 @@ func (uc RegisterDRep) Run(ctx context.Context, req RegisterDRepRequest) (Result
 	var pay payer
 	if err := uc.Store.View(ctx, func(r ports.NamedReader) error {
 		var err error
-		if dr, err = readDRep(r, dn); err != nil {
+		if dr, err = readDRep(r, dn, uc.Pipeline.Collect != nil); err != nil {
 			return err
 		}
 		pay, err = uc.readPayer(r, pn)
@@ -250,18 +301,16 @@ func (uc RegisterDRep) Run(ctx context.Context, req RegisterDRepRequest) (Result
 	if params.DRepDeposit == 0 {
 		return Result{}, ErrNoDRepDeposit
 	}
-	anchor, err := uc.Anchors.Resolve(ctx, req.URL, req.Hash)
+	anchor, err := rule.resolve(ctx, req.URL, req.Hash)
 	if err != nil {
 		return Result{}, err
 	}
-	decisions, err := anchorDecisions(ctx, uc.Verifier, ports.AnchorCIP119, anchor)
+	decisions := anchor.Decisions
+	ans, unchecked, err := uc.state(ctx, dr.chainID(), req.FirstRegistration)
 	if err != nil {
 		return Result{}, err
 	}
-	ans, err := drepReads{Primary: uc.DReps}.read(ctx, dr.chainID(), false)
-	if err != nil {
-		return Result{}, err
-	}
+	unchecked = append(unchecked, anchor.Unchecked...)
 	kind, err := governance.DecideDRepKind(ans.State)
 	if err != nil {
 		return Result{}, err
@@ -278,9 +327,6 @@ func (uc RegisterDRep) Run(ctx context.Context, req RegisterDRepRequest) (Result
 			decisions = append(decisions, "the update clears the anchor "+st.AnchorURL+" (allowed)")
 		}
 	}
-	if anchor.GivenHashDiffered {
-		decisions = append(decisions, "the given anchor hash differed from the document's and was replaced")
-	}
 	cert, err := uc.Certs.BuildCertificate(spec)
 	if err != nil {
 		return Result{}, err
@@ -290,18 +336,16 @@ func (uc RegisterDRep) Run(ctx context.Context, req RegisterDRepRequest) (Result
 		kindName = "DRep update"
 	}
 	run.certs, run.params = []stake.Certificate{cert}, params
-	run.summary = ports.TxSummary{Kind: kindName, Account: dn, Sources: ans.Sources}
+	run.summary = txport.TxSummary{Kind: kindName, Account: dn, Sources: ans.Sources, Anchor: anchor.Lines, Unchecked: unchecked}
 	run.queued = queuedDRep(typ, "registration", pay, dn)
 	res, sum, err := uc.execute(ctx, run)
 	if err != nil {
 		return Result{}, err
 	}
-	if err := uc.Store.Update(ctx, func(w ports.NamedWriter) error {
-		return w.Put(ports.NamedRef{Name: dn, Kind: ports.DRepRegCert}, cert.Envelope)
-	}); err != nil {
-		return Result{}, fmt.Errorf("the transaction was sent, but the certificate file could not be stored: %w", err)
+	if err := uc.keepSentCert(ctx, res, ports.NamedRef{Name: dn, Kind: ports.DRepRegCert}, cert.Envelope); err != nil {
+		return Result{}, err
 	}
-	return Result{Result: res, Summary: sum, Certificate: cert, Deposit: spec.Deposit, Sources: ans.Sources, Decisions: decisions}, nil
+	return Result{Result: res, Summary: sum, Certificate: cert, Deposit: spec.Deposit, Sources: ans.Sources, Decisions: decisions, Unchecked: unchecked}, nil
 }
 
 // ---- 21d --------------------------------------------------------------------------------
@@ -313,14 +357,14 @@ func (uc RegisterDRep) Run(ctx context.Context, req RegisterDRepRequest) (Result
 // acknowledged (ADR 0006). "Not registered" is an error, not exit 0.
 type RetireDRep struct {
 	Base
-	Certs ports.CertificateBuilder
+	Certs poolport.CertificateBuilder
 	// DReps is the DRep state source; CrossCheck an optional second one.
-	DReps      ports.DRepStateReader
-	CrossCheck ports.DRepStateReader
+	DReps      chainport.DRepStateReader
+	CrossCheck chainport.DRepStateReader
 	Sources    SourcePolicy
 	// OnSingle records an acknowledged single source before anything is
 	// signed or queued; required when Sources is SingleSourceAcknowledged.
-	OnSingle ports.SingleSourceHook
+	OnSingle chainport.SingleSourceHook
 }
 
 // RetireDRepRequest names the DRep and the paying address as typed.
@@ -364,7 +408,7 @@ func (uc RetireDRep) Run(ctx context.Context, req RetireDRepRequest) (Result, er
 	var pay payer
 	if err := uc.Store.View(ctx, func(r ports.NamedReader) error {
 		var err error
-		if dr, err = readDRep(r, dn); err != nil {
+		if dr, err = readDRep(r, dn, uc.Pipeline.Collect != nil); err != nil {
 			return err
 		}
 		pay, err = uc.readPayer(r, pn)
@@ -397,16 +441,14 @@ func (uc RetireDRep) Run(ctx context.Context, req RetireDRepRequest) (Result, er
 		return Result{}, err
 	}
 	run.certs, run.params = []stake.Certificate{cert}, params
-	run.summary = ports.TxSummary{Kind: "DRep retirement", Account: dn, Sources: ans.Sources, SingleSource: ans.Single}
+	run.summary = txport.TxSummary{Kind: "DRep retirement", Account: dn, Sources: ans.Sources, SingleSource: ans.Single}
 	run.queued = queuedDRep("DRepIDRetirement", "retirement", pay, dn)
 	res, sum, err := uc.execute(ctx, run)
 	if err != nil {
 		return Result{}, err
 	}
-	if err := uc.Store.Update(ctx, func(w ports.NamedWriter) error {
-		return w.Put(ports.NamedRef{Name: dn, Kind: ports.DRepRetCert}, cert.Envelope)
-	}); err != nil {
-		return Result{}, fmt.Errorf("the transaction was sent, but the certificate file could not be stored: %w", err)
+	if err := uc.keepSentCert(ctx, res, ports.NamedRef{Name: dn, Kind: ports.DRepRetCert}, cert.Envelope); err != nil {
+		return Result{}, err
 	}
 	return Result{Result: res, Summary: sum, Certificate: cert, Refund: refund, Sources: ans.Sources, SingleSource: ans.Single}, nil
 }
@@ -423,19 +465,19 @@ func (uc RetireDRep) Run(ctx context.Context, req RetireDRepRequest) (Result, er
 // A failed or unknown state is an error.
 type CheckDRep struct {
 	Store ports.NamedStore
-	DReps ports.DRepStateReader
+	DReps chainport.DRepStateReader
 	// Epoch gives the current epoch for the expiry test. Optional: without an
 	// epoch source (or when it fails) registration, deposit and anchor are
 	// still reported, and the expiry is Unknown with the reason
 	// (DRepReport.EpochWhy).
-	Epoch ports.EpochReader
+	Epoch governanceport.EpochReader
 	// Anchors fetches the registered anchor document; a zero value (no fetcher)
 	// skips the check (offline, SPO-21c-MODE-001).
 	Anchors AnchorSource
 	// Verifier checks the CIP-100/119 structure and author signatures. It is
 	// optional by policy: when the DRep has an anchor, a fetcher is wired and
 	// no verifier is, the check is refused unless AnchorUnverifiedAcknowledged.
-	Verifier                     ports.AnchorVerifier
+	Verifier                     governanceport.AnchorVerifier
 	AnchorUnverifiedAcknowledged bool
 }
 
@@ -456,16 +498,6 @@ type DRepReport struct {
 	// done with it.
 	Anchor      governance.Anchor
 	AnchorCheck AnchorCheck
-}
-
-// AnchorCheck is the outcome of the display-only anchor check.
-type AnchorCheck struct {
-	Checked   bool
-	Reason    string // why it was not checked, or what failed
-	HashMatch bool
-	Verdict   *ports.AnchorVerdict
-	// Unverified records the decision to go on without a verifier.
-	Unverified string
 }
 
 // Run resolves the word to a DRep credential and reads its state.
@@ -525,38 +557,14 @@ func (uc CheckDRep) Run(ctx context.Context, word string) (DRepReport, error) {
 		} else {
 			rep.Anchor = a
 		}
-		rep.AnchorCheck, err = uc.checkAnchor(ctx, st)
+		rep.AnchorCheck, err = uc.Anchors.check(ctx, uc.Verifier, uc.AnchorUnverifiedAcknowledged, st.AnchorURL, func(h [32]byte) bool {
+			return strings.EqualFold(fmt.Sprintf("%x", h), st.AnchorHash)
+		})
 		if err != nil {
 			return DRepReport{}, err
 		}
 	}
 	return rep, nil
-}
-
-func (uc CheckDRep) checkAnchor(ctx context.Context, st chain.DRepState) (AnchorCheck, error) {
-	if uc.Anchors.Fetcher == nil {
-		return AnchorCheck{Reason: "not checked: no fetcher in this mode"}, nil
-	}
-	if uc.Verifier == nil && !uc.AnchorUnverifiedAcknowledged {
-		return AnchorCheck{}, ErrAnchorVerifierMissing
-	}
-	doc, err := uc.Anchors.Fetcher.Fetch(ctx, governance.FetchURL(st.AnchorURL, uc.Anchors.IPFSGateway))
-	if err != nil {
-		return AnchorCheck{Checked: true, Reason: "the document could not be fetched: " + err.Error()}, nil
-	}
-	h := governance.HashDocument(doc)
-	out := AnchorCheck{Checked: true, HashMatch: strings.EqualFold(fmt.Sprintf("%x", h), st.AnchorHash)}
-	if !out.HashMatch {
-		out.Reason = "the document does not hash to the registered anchor hash"
-		return out, nil
-	}
-	// The author signatures are checked only when the content hash matches.
-	vd, dec, err := verifyAnchor(ctx, uc.Verifier, uc.AnchorUnverifiedAcknowledged, ports.AnchorCIP119, doc)
-	if err != nil {
-		return AnchorCheck{}, err
-	}
-	out.Verdict, out.Unverified = vd, dec
-	return out, nil
 }
 
 // resolve follows SPO-21c-IN-001: a `<name>.drep.id` file, 56 hex digits, a
@@ -619,8 +627,8 @@ func (uc CheckDRep) resolve(ctx context.Context, word string) (governance.Creden
 // key files, key-file payer with a hardware DRep) the mode is not used.
 //
 // spec: SPO-21b-PR-001, SPO-21b-SEC-003, SPO-21b-INV-006, SPO-21d-INV-004
-func drepUnrestricted(dir ports.SignerDirectory, run *txRun, pay payer, dr drepInputs) error {
-	needs := hwkeys.OnDevice(dir, pay.key) && !hwkeys.OnDevice(dir, dr.key)
+func drepUnrestricted(dir keyport.SignerDirectory, run *txRun, pay payer, dr drepInputs) error {
+	needs := txport.OnDevice(dir, pay.key) && !txport.OnDevice(dir, dr.key)
 	if needs && !run.unrestricted {
 		return ErrUnrestrictedNeeded
 	}

@@ -1,0 +1,48 @@
+{
+ "jsonrpc": "2.0",
+ "method": "queryLedgerState/delegateRepresentatives",
+ "result": [
+  {
+   "type": "noConfidence",
+   "stake": {
+    "ada": {
+     "lovelace": 1
+    }
+   },
+   "delegators": []
+  },
+  {
+   "type": "registered",
+   "id": "000e058ed523b3c64865089580f1604e13178f5df2bee538e1b96203",
+   "from": "verificationKey",
+   "mandate": {
+    "epoch": 1068
+   },
+   "metadata": {
+    "hash": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+    "url": "https://drep.example/m.json"
+   },
+   "deposit": {
+    "ada": {
+     "lovelace": 500000000
+    }
+   },
+   "stake": {
+    "ada": {
+     "lovelace": 296313592949
+    }
+   },
+   "delegators": []
+  },
+  {
+   "type": "abstain",
+   "stake": {
+    "ada": {
+     "lovelace": 2
+    }
+   },
+   "delegators": []
+  }
+ ],
+ "id": null
+}

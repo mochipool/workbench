@@ -1,6 +1,6 @@
 # n2c: the node-to-client chain adapter
 
-Upstream's "online" mode without cardano-cli. The package talks the Ouroboros node-to-client mini-protocols (local-state-query, local-tx-submission, local-tx-monitor) through `gouroboros` v0.219.0 to a cardano-node UNIX socket, or to that socket forwarded over TCP. It is the third adapter of [ADR 0006](../../../../../docs/explanation/adr/0006-chain-access-providers.md) and follows [ADR 0008](../../../../../docs/explanation/adr/0008-capability-typed-ports.md): it implements the narrow reader ports below and nothing else.
+Upstream's "online" mode without cardano-cli. The package talks the Ouroboros node-to-client mini-protocols (local-state-query, local-tx-submission, local-tx-monitor) through `gouroboros` v0.227.3 to a cardano-node UNIX socket, or to that socket forwarded over TCP. It is the third adapter of [ADR 0006](../../../../../docs/explanation/adr/0006-chain-access-providers.md) and follows [ADR 0008](../../../../../docs/explanation/adr/0008-capability-typed-ports.md): it implements the narrow reader ports below and nothing else.
 
 ## Use
 
@@ -16,7 +16,7 @@ defer c.Close()
 ```
 
 * `n2c.DialLazy(cfg)` returns a `Client` that connects on its first operation (under the operation lock), once; a failed connection is remembered and returned by every later operation, so a command waits for an unreachable node once. `cmd/spo/online.go` uses it, so a command that reads nothing from the chain never connects. `Close` is harmless on a client that never connected.
-* `OpCertCounterEnforced()` marks the opcert counter as the node's enforced one (`ports.OpCertCounterEnforcer`); the two-provider cross-check reads it (`chain.CompareOpCertCounters`).
+* `OpCertCounterEnforced()` marks the opcert counter as the node's enforced one (`chainport.OpCertCounterEnforcer`); the two-provider cross-check reads it (`chain.CompareOpCertCounters`).
 * One `Client` is one connection, reused for a whole command. Operations run one at a time. Each operation acquires the ledger state at the node's tip, runs its queries against that one state, and releases it, so the next operation sees a fresh state.
 * The handshake carries the configured network magic; a node on another network refuses it and `Dial` fails.
 * A timeout closes the connection (the protocol state is then unknown). Later calls return `ErrClosed`. A reader that cannot ask returns Unknown, never None.
@@ -26,7 +26,7 @@ defer c.Close()
 
 ## Capabilities
 
-"Bytes" says where the reply bytes of the test come from. **hand** means written by hand from the shape the library documents or the ledger CDDL, then decoded by the library; **library** means encoded by the library's own server types, so only a round trip; **captured** means bytes sent by a real node. No test uses a live node, and none exists for this project. The package is wired into the binary (online mode, ADR 0006) and its end-to-end tests in `cmd/spo` use the in-process node of `n2ctest`, which is test support built on the same library and does not make any reply more real.
+"Bytes" says where the reply bytes of the test come from. **hand** means written by hand from the shape the library documents or the ledger CDDL, then decoded by the library; **library** means encoded by the library's own server types, so only a round trip; **captured** means bytes sent by a real node. The tests of this package use no live node. The package is wired into the binary (online mode, ADR 0006) and its end-to-end tests in `cmd/spo` use the in-process node of `n2ctest`, which is test support built on the same library and does not make any reply more real.
 
 | Port | Query | Bytes in tests |
 | --- | --- | --- |
@@ -55,8 +55,8 @@ Not implemented, because the node cannot answer them: `AssetHolderReader`, `Hand
 
 ## Unverified against a node
 
-* Only one reply of the tests was captured from a real node: `GetDRepState`, copied from the gouroboros tests, which state it came from cardano-cli 11.0.0.0 on a devnet. Everything else rests on the library's decoders and on hand-written bytes. A round trip through the library's server proves little.
-* `GetConstitution`, `GetCommitteeMembersState` and `GetRatifyState` are decoded by the library as bare structures, where the other Shelley-era queries are decoded from the one-element array a node wraps results in. If a real node wraps them, those three reads return Unknown (a test pins that); they never return a wrong value.
+* Captured from a real node: `GetDRepState`, copied from the gouroboros tests, and `GetConstitution`, `GetCommitteeMembersState`, `GetRatifyState`, `GetProposals` and `GetGovState`, from a cardano-node 11.0.1 on a private network (`testdata/node-11.0.1-*.hex`). Everything else in the default suite rests on the library's decoders and on hand-written bytes; `test/devnet` asks a real node ([real-service tests](../../../../../docs/development/real-service-tests.md#chain)).
+* `GetConstitution`, `GetCommitteeMembersState`, `GetRatifyState` and `GetGovState` are decoded by the library, which refuses a shape it does not know: the answer is then Unknown. `GetProposals` is a snapshot of the epoch's start, so actions, votes and returning deposits are read from `GetGovState`; when that fails the snapshot is used and the reading says so (`Limits`).
 * The previous-action ids layout (four optional ids in the order parameter update, hard fork, committee, constitution) is recalled from the ledger, not checked. Another shape gives Unknown.
 * The parameter-update key names and the security group (maxBlockBodySize, maxTxSize, maxBlockHeaderSize, maxValueSize, maxBlockExecutionUnits, txFeePerByte, txFeeFixed, utxoCostPerByte, govActionDeposit, minFeeRefScriptCostPerByte) are from the key table of the library's `ConwayProtocolParameterUpdate` and CIP-1694. A key without a name leaves the security group Unknown.
 * The slot length of the era history is read as milliseconds and bound times as picoseconds. The era-history tests encode them that way themselves.

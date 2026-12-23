@@ -11,13 +11,15 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/sys/unix"
 
 	"github.com/mochipool/workbench/spo/internal/app/catalyst"
 	"github.com/mochipool/workbench/spo/internal/app/poolkey"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
+	"github.com/mochipool/workbench/spo/internal/platform/tty"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 )
 
 // The Calidus pool key (CIP-151, upstream 15_calidusPoolKey) and Catalyst
@@ -171,7 +173,7 @@ to a payment of yours to put it on the chain:
 			}
 			needs := []Need{CapSigners, CapSignatures, CapClock}
 			return a.withEnv(cmd, envSpec{flags: &cf, needs: needs}, func(ctx context.Context, s *session, env *Env, _ WireOptions) error {
-				if nonce == 0 && env.Tip == nil && env.NetworkID != ports.NetworkMainnet {
+				if nonce == 0 && env.Tip == nil && env.NetworkID != chainport.NetworkMainnet {
 					return errors.New("this mode has no current slot to take the nonce from, and the default nonce is the mainnet slot: give --nonce N")
 				}
 				uc := poolkey.GenerateCalidusRegistration{Store: s.Store, Signers: env.Signers, Clock: env.Clock}
@@ -266,11 +268,11 @@ print the Calidus id, the public key and the signature in hex. The signature is
 a plain Ed25519 signature over the bytes of the text, not a CIP-8 message. A
 Calidus key on a hardware wallet does not exist (see calidus new), so there is no
 device variant. Nothing is written. Data that is not valid UTF-8 text, or that
-is the signing input of a relay statement, is refused.`,
+is the signing input of a wallet binding, is refused.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// refused before the workspace is unlocked (SPO-Xidentity-SEC-008)
-			if err := ports.CheckSignableText([]byte(args[1])); err != nil {
+			if err := signatureport.CheckSignableText([]byte(args[1])); err != nil {
 				return err
 			}
 			return a.withEnv(cmd, envSpec{flags: &cf, needs: []Need{CapSigners, CapSignatures}}, func(ctx context.Context, s *session, env *Env, _ WireOptions) error {
@@ -290,10 +292,10 @@ is the signing input of a relay statement, is refused.`,
 // ---- catalyst ----------------------------------------------------------------------------
 
 func (a *app) catalystCommand() *cobra.Command {
-	c := &cobra.Command{Use: "catalyst", Short: "Project Catalyst voting keys and CIP-36 registration"}
+	c := &cobra.Command{Use: "catalyst", Short: "Project Catalyst voting keys, CIP-36 registration and voting power"}
 	key := &cobra.Command{Use: "key", Short: "Catalyst voting keys"}
 	key.AddCommand(a.catalystKeyNewCommand(), a.catalystKeyQRCommand())
-	c.AddCommand(key, a.catalystRegisterCommand())
+	c.AddCommand(key, a.catalystRegisterCommand(), a.catalystStatusCommand())
 	return c
 }
 
@@ -481,8 +483,7 @@ var stdoutIsTerminal = func(w io.Writer) bool {
 	if !ok {
 		return false
 	}
-	_, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS)
-	return err == nil
+	return tty.IsTerminal(int(f.Fd()))
 }
 
 // delegationWords turns `NAME[:WEIGHT]` flags into the delegation text of
@@ -523,7 +524,7 @@ func (a *app) catalystRegisterCommand() *cobra.Command {
 given with --vote-key, and sign the registration with the stake key. A voting key
 is the name of a stored key (spo catalyst key new), a public key in hex or a
 cvote_vk text; WEIGHT defaults to 1. <rewards> is the payment address (or the
-name of a stored address) that receives the Catalyst rewards.
+name of a stored address, or an ADA Handle) that receives the Catalyst rewards.
 
 The registration is stored in the workspace as <stake>_<time>.vote-registration.cbor
 and nothing is submitted. A stake key on a Ledger (app 6.0.3 or newer; Keystone
@@ -557,6 +558,9 @@ The QR code of a voting key is made by spo catalyst key qrcode. ` + hardwareUnte
 				if env.Tip != nil {
 					uc.Tip = env.Tip
 				}
+				if env.Handles != nil {
+					uc.Handles = env.Handles
+				}
 				res, err := uc.Run(ctx, catalyst.RegistrationRequest{Delegation: words, Stake: args[0], Rewards: args[1], Nonce: nonce, Purpose: purpose})
 				if err != nil {
 					if errors.Is(err, catalyst.ErrNoNonce) {
@@ -567,6 +571,9 @@ The QR code of a voting key is made by spo catalyst key qrcode. ` + hardwareUnte
 				w := a.d.Out
 				name := recordFileName(res.Ref)
 				fmt.Fprintf(w, "Signed the Catalyst registration.\n  nonce        %d\n  rewards to   %s\n", res.Nonce, res.Rewards)
+				if res.Handle != "" {
+					fmt.Fprintf(w, "  (the address of %s now: the registration keeps it if the handle moves)\n", shown(res.Handle))
+				}
 				for _, k := range res.Keys {
 					fmt.Fprintf(w, "  vote key     %s  weight %d  (%s)\n", hex.EncodeToString(k.PublicKey[:]), k.Weight, shown(fmt.Sprint(k.Source)))
 				}

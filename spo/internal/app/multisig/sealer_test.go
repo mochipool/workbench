@@ -10,17 +10,18 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
 // hookKit loads the real local identity and then runs a callback before it
 // returns: the world changes between "keys loaded" and "transaction".
 type hookKit struct {
-	ports.IdentityKit
+	partyport.IdentityKit
 	after func()
 }
 
-func (k hookKit) Local(ctx context.Context) (ports.LocalIdentity, error) {
+func (k hookKit) Local(ctx context.Context) (partyport.LocalIdentity, error) {
 	l, err := k.IdentityKit.Local(ctx)
 	if err == nil && k.after != nil {
 		f := k.after

@@ -1,0 +1,261 @@
+{
+ "jsonrpc": "2.0",
+ "method": "queryLedgerState/governanceProposals",
+ "result": [
+  {
+   "proposal": {
+    "transaction": {
+     "id": "ecc605e03b9d0d4d193a462ebfb5c7603fbe9b36ef606932ab345d45dd5db7cc"
+    },
+    "index": 1
+   },
+   "deposit": {
+    "ada": {
+     "lovelace": 100000000000
+    }
+   },
+   "returnAccount": "stake_test1uql3k3v9d63vzefax89fsprzqe2lexlyn6ssffv66nyx8scrth5g8",
+   "metadata": {
+    "hash": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+    "url": "https://ga.example/1"
+   },
+   "action": {
+    "type": "protocolParametersUpdate",
+    "ancestor": null,
+    "parameters": {
+     "maxTransactionSize": {
+      "bytes": 32768
+     },
+     "desiredNumberOfStakePools": 600
+    },
+    "guardrails": null
+   },
+   "since": {
+    "epoch": 1470
+   },
+   "until": {
+    "epoch": 1500
+   },
+   "votes": []
+  },
+  {
+   "proposal": {
+    "transaction": {
+     "id": "ecc605e03b9d0d4d193a462ebfb5c7603fbe9b36ef606932ab345d45dd5db7cc"
+    },
+    "index": 0
+   },
+   "deposit": {
+    "ada": {
+     "lovelace": 100000000000
+    }
+   },
+   "returnAccount": "stake_test1uql3k3v9d63vzefax89fsprzqe2lexlyn6ssffv66nyx8scrth5g8",
+   "metadata": {
+    "hash": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+    "url": "https://ga.example/0"
+   },
+   "action": {
+    "type": "information"
+   },
+   "since": {
+    "epoch": 1470
+   },
+   "until": {
+    "epoch": 1500
+   },
+   "votes": [
+    {
+     "issuer": {
+      "role": "delegateRepresentative",
+      "id": "000e058ed523b3c64865089580f1604e13178f5df2bee538e1b96203",
+      "from": "verificationKey"
+     },
+     "vote": "yes"
+    },
+    {
+     "issuer": {
+      "role": "constitutionalCommittee",
+      "id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "from": "verificationKey"
+     },
+     "vote": "no"
+    },
+    {
+     "issuer": {
+      "role": "stakePoolOperator",
+      "id": "pool1a7h89sr6ymj9g2a9tm6e6dddghl64tp39pj78f6cah5ewgd4px0"
+     },
+     "vote": "abstain"
+    }
+   ]
+  },
+  {
+   "proposal": {
+    "transaction": {
+     "id": "ecc605e03b9d0d4d193a462ebfb5c7603fbe9b36ef606932ab345d45dd5db7cc"
+    },
+    "index": 2
+   },
+   "deposit": {
+    "ada": {
+     "lovelace": 100000000000
+    }
+   },
+   "returnAccount": "stake_test1uql3k3v9d63vzefax89fsprzqe2lexlyn6ssffv66nyx8scrth5g8",
+   "metadata": {
+    "hash": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+    "url": "https://ga.example/2"
+   },
+   "action": {
+    "type": "treasuryWithdrawals",
+    "withdrawals": {
+     "stake_test1uql3k3v9d63vzefax89fsprzqe2lexlyn6ssffv66nyx8scrth5g8": {
+      "ada": {
+       "lovelace": 5
+      }
+     }
+    },
+    "guardrails": null
+   },
+   "since": {
+    "epoch": 1470
+   },
+   "until": {
+    "epoch": 1500
+   },
+   "votes": []
+  },
+  {
+   "proposal": {
+    "transaction": {
+     "id": "ecc605e03b9d0d4d193a462ebfb5c7603fbe9b36ef606932ab345d45dd5db7cc"
+    },
+    "index": 3
+   },
+   "deposit": {
+    "ada": {
+     "lovelace": 100000000000
+    }
+   },
+   "returnAccount": "stake_test1uql3k3v9d63vzefax89fsprzqe2lexlyn6ssffv66nyx8scrth5g8",
+   "metadata": {
+    "hash": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+    "url": "https://ga.example/3"
+   },
+   "action": {
+    "type": "hardForkInitiation",
+    "ancestor": null,
+    "version": {
+     "major": 11,
+     "minor": 0
+    }
+   },
+   "since": {
+    "epoch": 1470
+   },
+   "until": {
+    "epoch": 1500
+   },
+   "votes": []
+  },
+  {
+   "proposal": {
+    "transaction": {
+     "id": "ecc605e03b9d0d4d193a462ebfb5c7603fbe9b36ef606932ab345d45dd5db7cc"
+    },
+    "index": 4
+   },
+   "deposit": {
+    "ada": {
+     "lovelace": 100000000000
+    }
+   },
+   "returnAccount": "stake_test1uql3k3v9d63vzefax89fsprzqe2lexlyn6ssffv66nyx8scrth5g8",
+   "metadata": {
+    "hash": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+    "url": "https://ga.example/4"
+   },
+   "action": {
+    "type": "constitutionalCommittee",
+    "ancestor": null,
+    "members": {
+     "added": [],
+     "removed": []
+    },
+    "quorum": "2/3"
+   },
+   "since": {
+    "epoch": 1470
+   },
+   "until": {
+    "epoch": 1500
+   },
+   "votes": []
+  },
+  {
+   "proposal": {
+    "transaction": {
+     "id": "ecc605e03b9d0d4d193a462ebfb5c7603fbe9b36ef606932ab345d45dd5db7cc"
+    },
+    "index": 5
+   },
+   "deposit": {
+    "ada": {
+     "lovelace": 100000000000
+    }
+   },
+   "returnAccount": "stake_test1uql3k3v9d63vzefax89fsprzqe2lexlyn6ssffv66nyx8scrth5g8",
+   "metadata": {
+    "hash": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+    "url": "https://ga.example/5"
+   },
+   "action": {
+    "type": "constitution",
+    "ancestor": null,
+    "guardrails": null,
+    "metadata": {
+     "hash": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+     "url": "https://c.example"
+    }
+   },
+   "since": {
+    "epoch": 1470
+   },
+   "until": {
+    "epoch": 1500
+   },
+   "votes": []
+  },
+  {
+   "proposal": {
+    "transaction": {
+     "id": "ecc605e03b9d0d4d193a462ebfb5c7603fbe9b36ef606932ab345d45dd5db7cc"
+    },
+    "index": 6
+   },
+   "deposit": {
+    "ada": {
+     "lovelace": 100000000000
+    }
+   },
+   "returnAccount": "stake_test1uql3k3v9d63vzefax89fsprzqe2lexlyn6ssffv66nyx8scrth5g8",
+   "metadata": {
+    "hash": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+    "url": "https://ga.example/6"
+   },
+   "action": {
+    "type": "noConfidence",
+    "ancestor": null
+   },
+   "since": {
+    "epoch": 1470
+   },
+   "until": {
+    "epoch": 1500
+   },
+   "votes": []
+  }
+ ],
+ "id": null
+}

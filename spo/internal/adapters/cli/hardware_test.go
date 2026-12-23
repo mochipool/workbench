@@ -13,9 +13,12 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/governance"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 var errDevice = errors.New("fake device went away")
@@ -36,22 +39,22 @@ func (f *fakeHW) Profile() custody.Profile {
 // hwKeys counts the keys exported by every fake device: each is its own key.
 var hwKeys int
 
-func (f *fakeHW) ExportHardwareKey(_ context.Context, key custody.KeyRef, path string) (ports.HardwareKey, error) {
+func (f *fakeHW) ExportHardwareKey(_ context.Context, key custody.KeyRef, path string) (keyport.HardwareKey, error) {
 	f.keys = append(f.keys, key)
 	f.paths = append(f.paths, path)
 	if f.fail != nil {
-		return ports.HardwareKey{}, f.fail
+		return keyport.HardwareKey{}, f.fail
 	}
 	// each exported key is its own key: the store gives an identity to one owner only
 	hwKeys++
 	vk := genVKeyHex[:len(genVKeyHex)-2] + fmt.Sprintf("%02x", 0x40+hwKeys)
-	return ports.HardwareKey{
+	return keyport.HardwareKey{
 		VKey:        []byte(`{"type":"PaymentVerificationKeyShelley_ed25519","description":"Payment Hardware Verification Key","cborHex":"` + vk + `"}`),
 		SigningFile: []byte(`{"type":"PaymentHWSigningFileShelley_ed25519","description":"Payment Hardware Signing File","path":["1852H"],"cborXPubKeyHex":"5840` + strings.Repeat("00", 64) + `"}`),
 	}, nil
 }
 
-func hwDeps(out *bytes.Buffer, g *genFake, hw ports.HardwareKeyExporter) Deps {
+func hwDeps(out *bytes.Buffer, g *genFake, hw keyport.HardwareKeyExporter) Deps {
 	d := genDeps(out, g)
 	wire := d.Wire
 	d.Wire = func(st ports.Store, o WireOptions) (*Env, error) {
@@ -177,9 +180,9 @@ func TestDeviceErrorsAreMapped(t *testing.T) {
 		err  error
 		want string
 	}{
-		{&ports.ErrNotHardwareCanonical{}, "fault in spo"},
+		{&txport.ErrNotHardwareCanonical{}, "fault in spo"},
 		{txflow.ErrNoCanonicalizer, "release set has no cardano-hw-cli"},
-		{ports.ErrNoHardwareSigner, "release set has no cardano-hw-cli"},
+		{keyport.ErrNoHardwareSigner, "release set has no cardano-hw-cli"},
 		{txflow.ErrMixedHolders, "same device"},
 		{governance.ErrUnrestrictedNeeded, "--allow-unrestricted"},
 	} {
@@ -249,10 +252,10 @@ func TestTxViewIsShownInFull(t *testing.T) {
 	a := newApp(Deps{Terminal: &scriptTerm{t: t, lines: []string{"n"}}, Out: &out, Err: &out})
 	ttl := uint64(99)
 	dep := uint64(2_000_000)
-	v := party.TxView{Fee: 170000, TTL: &ttl,
-		Outputs:      []party.ViewOutput{{Address: "addr_test1qexample", Lovelace: 5_000_000}},
-		Certificates: []party.ViewCert{{Kind: party.CertStakeDeregistration, Credential: "key:abcd", Deposit: &dep}}}
-	ok, err := terminalApprover{a}.ApproveSigning(context.Background(), "owner.staking", v)
+	v := txview.TxView{Fee: 170000, TTL: &ttl,
+		Outputs:      []txview.ViewOutput{{Address: "addr_test1qexample", Lovelace: 5_000_000}},
+		Certificates: []txview.ViewCert{{Kind: txview.CertStakeDeregistration, Credential: "key:abcd", Deposit: &dep}}}
+	ok, err := terminalApprover{a: a}.ApproveSigning(context.Background(), reviewport.SigningAsk{Slot: "owner.staking", View: v})
 	if ok || err != nil {
 		t.Fatalf("%v %v", ok, err)
 	}
@@ -263,15 +266,15 @@ func TestTxViewIsShownInFull(t *testing.T) {
 	}
 	// No terminal: never signs unseen, and an empty answer is No.
 	a2 := newApp(Deps{Terminal: &scriptTerm{t: t}, Out: &out, Err: &out})
-	if ok, err := (terminalApprover{a2}).ApproveSigning(context.Background(), "x", v); ok || err == nil {
+	if ok, err := (terminalApprover{a: a2}).ApproveSigning(context.Background(), reviewport.SigningAsk{Slot: "x", View: v}); ok || err == nil {
 		t.Errorf("%v %v", ok, err)
 	}
 	a3 := newApp(Deps{Terminal: &scriptTerm{t: t, lines: []string{""}}, Out: &out, Err: &out})
-	if ok, _ := (terminalApprover{a3}).ApproveSigning(context.Background(), "x", v); ok {
+	if ok, _ := (terminalApprover{a: a3}).ApproveSigning(context.Background(), reviewport.SigningAsk{Slot: "x", View: v}); ok {
 		t.Error("an empty answer signed")
 	}
 	a4 := newApp(Deps{Terminal: &scriptTerm{t: t, lines: []string{"Y"}}, Out: &out, Err: &out})
-	if ok, _ := (terminalApprover{a4}).ApproveSigning(context.Background(), "x", v); !ok {
+	if ok, _ := (terminalApprover{a: a4}).ApproveSigning(context.Background(), reviewport.SigningAsk{Slot: "x", View: v}); !ok {
 		t.Error("yes did not sign")
 	}
 }
@@ -286,9 +289,9 @@ func TestWitnessSignNeedsAKey(t *testing.T) {
 
 type fakeBLS struct{ calls int }
 
-func (f *fakeBLS) GenerateBLS(context.Context) (ports.KeyPair, error) {
+func (f *fakeBLS) GenerateBLS(context.Context) (keyport.KeyPair, error) {
 	f.calls++
-	return ports.KeyPair{VKey: []byte(`{"type":"Bls","description":"","cborHex":"5860` + strings.Repeat("11", 96) + `"}`),
+	return keyport.KeyPair{VKey: []byte(`{"type":"Bls","description":"","cborHex":"5860` + strings.Repeat("11", 96) + `"}`),
 		SKey: secret.Take([]byte(`{"type":"BlsSk","description":"","cborHex":"5820` + strings.Repeat("22", 32) + `"}`))}, nil
 }
 
@@ -324,5 +327,44 @@ func TestBLSGenerate(t *testing.T) {
 		if err := runGen(t, d, dir, "pool", "bls", "generate", "p"); err == nil || !strings.Contains(err.Error(), "already exist") {
 			t.Errorf("second generate: %v", err)
 		}
+	}
+}
+
+// A witness file on the computer that holds the key: what is dangerous is named
+// again right above the question, however long the transaction is, the metadata and
+// the anchor of a vote are shown, and text that somebody chose stays one word.
+//
+// spec: SPO-Xparty-SEC-201
+func TestWitnessFileKeepsTheWarningsAtTheQuestion(t *testing.T) {
+	var out bytes.Buffer
+	a := newApp(Deps{Terminal: &scriptTerm{t: t, lines: []string{"n"}}, Out: &out, Err: &out})
+	ttl, epoch := uint64(99), uint64(500)
+	host := "relay.example" + strings.Repeat(" ", 60) + "rewards to   stake1yours"
+	v := txview.TxView{TTL: &ttl, Certificates: []txview.ViewCert{
+		{Kind: txview.CertPoolRetirement, HasPool: true, Epoch: &epoch},
+		{Kind: txview.CertPoolRegistration, HasPool: true, PoolReg: &txview.ViewPoolRegistration{Relays: []txview.ViewRelay{{Kind: "dns", Host: host}}}}},
+		Votes: []txview.ViewVote{{Voter: "drep-key:ab", Vote: "yes", Anchor: &txview.ViewAnchor{URL: "https://why.example"}}}}
+	for range 200 {
+		v.Outputs = append(v.Outputs, txview.ViewOutput{Address: "addr_test1qexample", Lovelace: 5_000_000})
+	}
+	aux := &txview.AuxView{Labels: []txview.AuxLabel{{Label: 61284, Value: `{1: "x"}`}}}
+	if ok, err := (terminalApprover{a: a}).ApproveSigning(context.Background(), reviewport.SigningAsk{Slot: "p.node", Role: custody.RolePoolCold, View: v, Aux: aux}); ok || err != nil {
+		t.Fatalf("%v %v", ok, err)
+	}
+	all := out.String()
+	lines := strings.Split(strings.TrimRight(all, "\n"), "\n")
+	last := strings.Join(strings.Fields(strings.Join(lines[len(lines)-12:], " ")), " ")
+	for _, want := range []string{"RETIRES a pool", "registers a voting key", "votes"} {
+		if !strings.Contains(last, want) {
+			t.Errorf("%q is not said again at the question:\n%s", want, strings.Join(lines[len(lines)-12:], "\n"))
+		}
+	}
+	for _, want := range []string{"https://why.example", "label 61284"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("%q is not shown", want)
+		}
+	}
+	if strings.Contains(all, host) {
+		t.Error("a relay name with spaces is written as it is")
 	}
 }

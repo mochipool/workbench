@@ -9,7 +9,7 @@ import (
 // A transaction is valid for DefaultTTL slots after the tip, 100000 (a little
 // over a day at one-second slots), upstream's defTTL. The other constants of
 // the group are the address kinds `payment` and `stake`, which the port
-// carries as ports.AddrBase/AddrEnterprise/AddrPointer and AddrReward, and the
+// carries as chainport.AddrBase/AddrEnterprise/AddrPointer and AddrReward, and the
 // era `latest` for era-independent commands, which the native ledger has no
 // need of.
 //

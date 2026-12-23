@@ -1,12 +1,23 @@
 name: Validate Nix Flake & SPO Scripts
 
+# Runner time is scarce: the checks run for a pull request to main and nowhere
+# else. A pushed version tag is the one other trigger: it builds and publishes
+# the release (the `if:` of those jobs).
 on:
   push:
-    branches: [main, develop]
     tags:
-      - "v*" # Trigger workflow for version tags
+      - "v*"
   pull_request:
-    branches: [main, develop]
+    branches: [main]
+
+# One run for each pull request: a newer push stops the older run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# Jobs that need more say so themselves.
+permissions:
+  contents: read
 
 jobs:
   # Cheap validation on every supported system: release-set consistency
@@ -27,16 +38,26 @@ jobs:
             system: aarch64-darwin
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
       - name: Set up Nix with flakes
-        uses: cachix/install-nix-action@v31
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
             extra-substituters = https://cache.iog.io
-            extra-trusted-public-keys = hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ=
+            extra-trusted-public-keys = cache.iog.io:WRJe6Seo/cztEAe2f1vTQw26eX+7A37tnps9jdUsgJA=
             allow-import-from-derivation = true
+
+      # The spo tests run under bubblewrap inside the Nix sandbox (tools/spo.nix
+      # says why). Ubuntu 24.04 lets only programs with an AppArmor profile make
+      # a user namespace, so bubblewrap ends there with "setting up uid map:
+      # Permission denied". The runner is thrown away after the job.
+      - name: Let the build sandbox make user namespaces
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Release-set consistency checks
         run: |
@@ -55,13 +76,11 @@ jobs:
             .#checks.${{ matrix.system }}.workbench-tests \
             .#checks.${{ matrix.system }}.spo-tests
 
-      # Needs the vulnerability database, so it cannot be a sandboxed check.
-      - name: govulncheck (spo)
+      # The result does not depend on the host, so one runner does it.
+      - name: spo cross-compile (linux, darwin, windows refusal)
         if: matrix.system == 'x86_64-linux'
-        working-directory: spo
         run: |
-          nix shell --accept-flake-config --inputs-from .. nixpkgs-go#go nixpkgs-go#govulncheck \
-            --command govulncheck ./...
+          nix build --accept-flake-config --no-link -L .#checks.${{ matrix.system }}.spo-cross
 
       - name: Build binary tools and scripts
         run: |
@@ -80,6 +99,17 @@ jobs:
             .#packages.${{ matrix.system }}.trezorctl \
             --command sh -c 'cardano-hw-cli version && cardano-signer version && trezorctl --version'
 
+      # Needs the vulnerability database, so it cannot be a sandboxed check. It is
+      # the last step: a new advisory against the Go release that nixpkgs-go pins
+      # fails it until the pin is moved, and the steps above should still say what
+      # they find meanwhile.
+      - name: govulncheck (spo)
+        if: matrix.system == 'x86_64-linux'
+        working-directory: spo
+        run: |
+          nix shell --accept-flake-config --inputs-from .. nixpkgs-go#go nixpkgs-go#govulncheck \
+            --command govulncheck ./...
+
   # Full devShell validation. Runs only on systems where the IOG binary
   # cache carries native cardano-node/cardano-cli builds; aarch64-linux is
   # excluded because upstream has no native builders for cardano-cli there
@@ -88,6 +118,11 @@ jobs:
     name: devshell (${{ matrix.system }}, ${{ matrix.network }})
     runs-on: ${{ matrix.os }}
     needs: checks
+    # This job took two to six minutes when everything it needs was in the
+    # binary caches. On 2026-12-22 its first step ran for more than half an hour
+    # on three runners at once, which is a build from source. The limit ends
+    # that, and the log of the ended job says what was being built.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -100,16 +135,47 @@ jobs:
             system: aarch64-darwin
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
       - name: Set up Nix with flakes
-        uses: cachix/install-nix-action@v31
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
             extra-substituters = https://cache.iog.io
-            extra-trusted-public-keys = hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ=
+            extra-trusted-public-keys = cache.iog.io:WRJe6Seo/cztEAe2f1vTQw26eX+7A37tnps9jdUsgJA=
             allow-import-from-derivation = true
+
+      # As in the checks job: spo is built here again, with its tests.
+      - name: Let the build sandbox make user namespaces
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # The Cardano tools come from IOG's binary cache, built there from the
+      # revisions flake.nix pins. The cache drops old builds. Without them Nix
+      # builds some 190 Haskell packages from source, which does not fit in CI
+      # (on 2026-12-23 cardano-node 11.1.3 was there and cardano-cli 11.2.3.0,
+      # then an input of its own, was not; since then cardano-cli is the one
+      # the node release builds). This step says so in a few minutes and ends
+      # the job, where the next one would run into the time limit on every runner.
+      - name: The pinned Cardano tools are in the binary cache
+        run: |
+          missing=0
+          for tool in cardano-node cardano-cli; do
+            if ! path=$(nix eval --accept-flake-config --raw ".#packages.${{ matrix.system }}.$tool.outPath"); then
+              echo "::warning::$tool could not be evaluated; the next step says why"
+              continue
+            fi
+            if nix path-info --store https://cache.iog.io "$path" > /dev/null 2>&1; then
+              echo "$tool: $path is in cache.iog.io"
+            else
+              echo "::error::$tool of the pinned revision ($path) is not in cache.iog.io and would be built from source. Move the pin (versions.nix, flake.nix) to a release the cache has."
+              missing=1
+            fi
+          done
+          exit $missing
 
       - name: Validate ${{ matrix.network }} environment
         run: |
@@ -128,18 +194,68 @@ jobs:
         run: |
           nix develop --accept-flake-config .#${{ matrix.network }} --command workbench-doctor --no-device
 
+  go:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    uses: ./.github/workflows/go.yml
+
+  # The binaries of the release, their checksums and a build provenance
+  # attestation for each. Built without a cache: nothing but the commit and the
+  # pinned Go version goes into them (tools/build-release.sh).
+  artifacts:
+    runs-on: ubuntu-24.04
+    needs: [checks, devshell, go]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # A release is of a commit of main; a tag anywhere else publishes nothing.
+      - name: The tag is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - name: Build
+        env:
+          TAG: ${{ github.ref_name }}
+        run: VERSION="${TAG#v}" COMMIT="$GITHUB_SHA" tools/build-release.sh --verify dist
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@96278af6caaf10aea03fd8d33a09a777ca52d62f # v3.2.0
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: spo-release
+          path: dist/
+          if-no-files-found: error
+
   publish_release:
     runs-on: ubuntu-latest
-    needs: [checks, devshell]
-    if: github.ref_type == 'tag'
+    needs: [artifacts]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     permissions:
       contents: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: spo-release
+          path: dist
 
       - name: Set up Nix with flakes
-        uses: cachix/install-nix-action@v31
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
@@ -163,10 +279,14 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ github.ref_name }}
           name: Release ${{ github.ref_name }}
           body: ${{ steps.release_set.outputs.body }}
+          files: |
+            dist/spo-*
+            dist/SHA256SUMS
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

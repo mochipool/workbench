@@ -20,6 +20,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/poolport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // ErrRetirementWindow: the retirement epoch of the certificate is not after
@@ -32,9 +35,9 @@ var ErrRetirementWindow = errors.New("the retirement epoch of the certificate is
 // the window current+1 .. current+eMax, and the result says so.
 type GenerateRetirementCertificate struct {
 	Store  ports.NamedStore
-	Params ports.ProtocolParametersReader
-	Tip    ports.TipReader
-	Certs  ports.PoolCertificateBuilder
+	Params chainport.ProtocolParametersReader
+	Tip    chainport.TipReader
+	Certs  poolport.PoolCertificateBuilder
 	Clock  ports.Clock
 }
 
@@ -135,20 +138,20 @@ func (uc GenerateRetirementCertificate) Run(ctx context.Context, req RetirementR
 // holder without a signer refuses up front.
 type RetirePool struct {
 	Store     ports.NamedStore
-	Addresses ports.AddressInspector
-	Params    ports.ProtocolParametersReader
-	Tip       ports.TipReader
-	Utxos     ports.UtxoReader
+	Addresses chainport.AddressInspector
+	Params    chainport.ProtocolParametersReader
+	Tip       chainport.TipReader
+	Utxos     chainport.UtxoReader
 	Pipeline  txflow.Pipeline
-	PoolCerts ports.PoolCertificateDecoder
+	PoolCerts poolport.PoolCertificateDecoder
 	Clock     ports.Clock
 	NetworkID uint8
 	DefTTL    uint64
 	Selection txbuild.SelectionStrategy
 	// Files and Encrypter are needed only by a request with Extras that name
 	// metadata files or ask for message encryption.
-	Files     ports.MetadataFileReader
-	Encrypter ports.MessageEncrypter
+	Files     txport.MetadataFileReader
+	Encrypter txport.MessageEncrypter
 }
 
 // RetireRequest names the pool and the paying address.
@@ -239,18 +242,18 @@ func (uc RetirePool) Run(ctx context.Context, req RetireRequest) (RetireResult, 
 		if cert.Retirement == nil || cert.Retirement.Pool != id {
 			return fmt.Errorf("%w: it is not a retirement of %s", ErrCertificateMismatch, id.Bech32())
 		}
-		if cold, err = keyring.Held(r, custody.RolePoolCold, name, ErrNoSigningKey); err != nil {
+		if cold, err = keyring.HeldOrElsewhere(r, custody.RolePoolCold, name, ErrNoSigningKey, uc.Pipeline.Collect != nil); err != nil {
 			return fmt.Errorf("%w: %v", ErrNoColdSigner, err)
 		}
-		pay, err = readPayer(r, uc.Addresses, uc.NetworkID, pn)
+		pay, err = readPayer(r, uc.Addresses, uc.NetworkID, pn, uc.Pipeline.Collect != nil)
 		return err
 	}); err != nil {
 		return RetireResult{}, err
 	}
 	att := cert.Attachment(0)
 	slots := []txflow.Slot{
-		{Label: "payment", Key: pay.key, Hash: pay.hash},
-		{Label: "pool cold key", Key: cold, Hash: txbuild.KeyHash(id)},
+		{Label: "payment", Name: pay.name, Key: pay.key, Hash: pay.hash},
+		{Label: "pool cold key", Name: name + ".node", Key: cold, Hash: chain.KeyHash(id)},
 	}
 	// Refuse a holder no signer serves before any chain read (SPO-07b-INV-004),
 	// and a hardware key mixed with a key-file key: "only a hardware cold key can
@@ -299,6 +302,7 @@ func (uc RetirePool) Run(ctx context.Context, req RetireRequest) (RetireResult, 
 	if err != nil {
 		return RetireResult{}, err
 	}
+	draft.HeldBack = txbuild.HeldBack(utxos)
 	if req.Extras != nil {
 		if draft, err = meta.Attach(draft); err != nil {
 			return RetireResult{}, err
@@ -313,14 +317,14 @@ func (uc RetirePool) Run(ctx context.Context, req RetireRequest) (RetireResult, 
 		return RetireResult{}, err
 	}
 	ticker := d.Text(pool.FieldMetaTicker)
-	sum := ports.TxSummary{Kind: "pool retirement", Stage: "submit", Pool: id.Bech32(), Source: pay.name, SourceAddr: pay.addr, Account: name,
+	sum := txport.TxSummary{Kind: "pool retirement", Stage: "submit", Pool: id.Bech32(), Source: pay.name, SourceAddr: pay.addr, Account: name,
 		Attachments: draft.AttachmentLines()}
 	// The retirement record (deregSubmitted) waits until the transaction is
 	// confirmed: Stage keeps it as a pending record under the transaction's id
 	// before the transaction leaves, and `spo tx settle` or the wait of this
 	// command applies it (hazard H9, SPO-Xconfirm-PR-002).
 	var pref ports.NamedRef
-	stage := func(ctx context.Context, id chain.TxID, validUntil uint64, queued bool) ([]ports.QueuedField, error) {
+	stage := func(ctx context.Context, id chain.TxID, validUntil uint64, queued bool) ([]txport.QueuedField, error) {
 		stamp := rfc5322(uc.Clock.Now())
 		if queued {
 			stamp += " (only offline, no proof)"
@@ -342,12 +346,12 @@ func (uc RetirePool) Run(ctx context.Context, req RetireRequest) (RetireResult, 
 		if err := json.Compact(&compact, pb); err != nil {
 			return nil, err
 		}
-		return []ports.QueuedField{{Key: transfer.KeyAssetPending, Value: compact.String()}}, nil
+		return []txport.QueuedField{{Key: transfer.KeyAssetPending, Value: compact.String()}}, nil
 	}
-	res, err := pl.Execute(ctx, txflow.Input{Stage: stage, Draft: draft, Params: params, TTL: ttl, Prepared: prep, Witnesses: retireWitnesses, Summary: sum, HardwareChangeKeys: hwChangeKeys(slots[0].Key),
-		Queued: ports.QueuedTx{Type: "PoolRetirement", FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
+	res, err := pl.Execute(ctx, txflow.Input{Stage: stage, Consumes: []ports.NamedRef{{Name: name, Kind: ports.PoolDeregCert}}, Draft: draft, Params: params, TTL: ttl, Prepared: prep, Witnesses: retireWitnesses, Summary: sum, HardwareChangeKeys: hwChangeKeys(slots[0].Key),
+		Queued: txport.QueuedTx{Type: "PoolRetirement", FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
 			Description: fmt.Sprintf("signed pool retirement transaction for '%s', payment via '%s'", ticker, pay.name),
-			Extra:       []ports.QueuedField{{Key: "poolMetaTicker", Value: ticker}}}})
+			Extra:       []txport.QueuedField{{Key: "poolMetaTicker", Value: ticker}}}})
 	if err != nil {
 		switch {
 		case pref.Name == "":
@@ -358,6 +362,9 @@ func (uc RetirePool) Run(ctx context.Context, req RetireRequest) (RetireResult, 
 			_ = uc.Store.Update(ctx, func(w ports.NamedWriter) error { return w.Delete(pref) })
 		}
 		return RetireResult{}, err
+	}
+	if res.Collecting {
+		return RetireResult{Result: res, Epoch: cert.Retirement.Epoch}, nil
 	}
 	// The consumption of the certificate follows the pending record (SPO-07b-OUT-003:
 	// upstream leaves the certificate reusable).

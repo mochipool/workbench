@@ -1,315 +1,20 @@
 package cli
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mochipool/workbench/spo/internal/app/poolops"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
-// The pool descriptor commands edit `<pool>.pool.json`, the file 05a reads.
-// The domain Descriptor can parse and validate a descriptor but has no
-// constructor and no setter, so this file builds and edits it as an ordered
-// list of fields and parses the result through pool.ParseDescriptor: the
-// domain check (Check) applies to what is written.
-
-// placeholder marks a template value the operator must replace.
-const placeholder = "CHANGE-ME"
-
-// operatorFields are the fields of SPO-Pfiles-OUT-017 the operator edits, in
-// the order of the template. The scripts write every other field.
-var operatorFields = []string{
-	pool.FieldName, pool.FieldOwner, pool.FieldRewards, pool.FieldPledge, pool.FieldCost, pool.FieldMargin, pool.FieldRelays,
-	pool.FieldMetaName, pool.FieldMetaDesc, pool.FieldMetaTicker, pool.FieldMetaHomepage, pool.FieldMetaURL, pool.FieldExtendedURL,
-}
-
-// editableFields are the operator fields `descriptor set` changes. The name
-// is the pool's and is not edited.
-var editableFields = operatorFields[1:]
-
-// marker is the line the template ends its operator part with.
-const marker = "---"
-const markerText = "DO NOT EDIT OR DELETE BELOW THIS LINE"
-
-type field struct {
-	key string
-	val json.RawMessage
-}
-
-func marshalNoEscape(v any) json.RawMessage {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(v)
-	return bytes.TrimRight(b.Bytes(), "\n")
-}
-
-// fieldsOf reads a descriptor's rendering back as ordered fields.
-func fieldsOf(d *pool.Descriptor) ([]field, error) {
-	dec := json.NewDecoder(bytes.NewReader(d.Render()))
-	if _, err := dec.Token(); err != nil {
-		return nil, err
-	}
-	var out []field
-	for dec.More() {
-		kt, err := dec.Token()
-		if err != nil {
-			return nil, err
-		}
-		var v json.RawMessage
-		if err := dec.Decode(&v); err != nil {
-			return nil, err
-		}
-		out = append(out, field{kt.(string), v})
-	}
-	return out, nil
-}
-
-// descriptorOf parses ordered fields through the domain type, which also
-// normalises the rendering.
-func descriptorOf(fs []field) (*pool.Descriptor, error) {
-	var b bytes.Buffer
-	b.WriteByte('{')
-	for i, f := range fs {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		b.Write(marshalNoEscape(f.key))
-		b.WriteByte(':')
-		b.Write(f.val)
-	}
-	b.WriteByte('}')
-	return pool.ParseDescriptor(b.Bytes())
-}
-
-// withField returns the fields with key set: in place when it exists, else
-// before the marker line, else last.
-func withField(fs []field, key string, val json.RawMessage) []field {
-	for i := range fs {
-		if fs[i].key == key {
-			out := append([]field(nil), fs...)
-			out[i].val = val
-			return out
-		}
-	}
-	for i := range fs {
-		if fs[i].key == marker {
-			out := append([]field(nil), fs[:i]...)
-			out = append(out, field{key, val})
-			return append(out, fs[i:]...)
-		}
-	}
-	return append(append([]field(nil), fs...), field{key, val})
-}
-
-func plainName(kind, s string) error {
-	if s == "" || strings.ContainsAny(s, "/\\:, ") {
-		return fmt.Errorf("%s %q must be a plain name (no directory part, colon, comma or space)", kind, s)
-	}
-	return nil
-}
-
-func urlField(name, v string, empty bool) error {
-	if v == "" && empty {
-		return nil
-	}
-	if !strings.HasPrefix(v, "https://") && !strings.HasPrefix(v, "http://") {
-		return fmt.Errorf("%s must be an http(s) URL", name)
-	}
-	if utf8.RuneCountInString(v) > pool.MaxMetaURL {
-		return fmt.Errorf("%s is longer than %d characters", name, pool.MaxMetaURL)
-	}
-	return nil
-}
-
-// parseOwners reads `NAME[:WITNESS],...`; the witness is "local" unless
-// another word is given, conventionally "external" (SPO-05a-OUT-005).
-func parseOwners(v string) (json.RawMessage, error) {
-	type owner struct {
-		Name    string `json:"ownerName"`
-		Witness string `json:"ownerWitness"`
-	}
-	var out []owner
-	seen := map[string]bool{}
-	for _, e := range strings.Split(v, ",") {
-		name, wit, _ := strings.Cut(strings.TrimSpace(e), ":")
-		if err := plainName("an owner name", name); err != nil {
-			return nil, err
-		}
-		if seen[name] {
-			return nil, fmt.Errorf("the owner %q is listed twice", name)
-		}
-		seen[name] = true
-		if wit == "" {
-			wit = "local"
-		}
-		if err := plainName("an owner witness", wit); err != nil {
-			return nil, err
-		}
-		out = append(out, owner{name, wit})
-	}
-	return marshalNoEscape(out), nil
-}
-
-// parseRelay reads `TYPE:ENTRY:PORT`. The entry may itself hold colons (an
-// IPv6 address): the type is up to the first colon, the port after the last.
-// SRV relays carry no port: `SRV:ENTRY`.
-func parseRelay(v string) (pool.DescriptorRelay, error) {
-	t, rest, ok := strings.Cut(strings.TrimSpace(v), ":")
-	if !ok || t == "" || rest == "" {
-		return pool.DescriptorRelay{}, fmt.Errorf("a relay is TYPE:ENTRY:PORT (SRV: TYPE:ENTRY), got %q", v)
-	}
-	r := pool.DescriptorRelay{Type: t, Entry: rest}
-	if u := strings.ToUpper(t); u != "SRV" && u != "MULTISRV" {
-		i := strings.LastIndex(rest, ":")
-		if i < 0 {
-			return pool.DescriptorRelay{}, fmt.Errorf("a %s relay needs a port: %s:ENTRY:PORT", t, t)
-		}
-		r.Entry, r.Port = rest[:i], rest[i+1:]
-	}
-	if _, err := pool.ParseRelay(r); err != nil {
-		return pool.DescriptorRelay{}, err
-	}
-	return r, nil
-}
-
-func relaysJSON(rs []pool.DescriptorRelay) (json.RawMessage, error) {
-	var parsed []pool.Relay
-	type relay struct {
-		Type  string `json:"relayType"`
-		Entry string `json:"relayEntry"`
-		Port  string `json:"relayPort"`
-	}
-	var out []relay
-	for _, r := range rs {
-		p, err := pool.ParseRelay(r)
-		if err != nil {
-			return nil, err
-		}
-		parsed = append(parsed, p)
-		out = append(out, relay{r.Type, r.Entry, r.Port})
-	}
-	if err := pool.CheckRelays(parsed); err != nil {
-		return nil, err
-	}
-	return marshalNoEscape(out), nil
-}
-
-func parseRelays(v string) (json.RawMessage, error) {
-	var rs []pool.DescriptorRelay
-	for _, e := range strings.Split(v, ",") {
-		r, err := parseRelay(e)
-		if err != nil {
-			return nil, err
-		}
-		rs = append(rs, r)
-	}
-	return relaysJSON(rs)
-}
-
-// fieldValue validates one operator field and returns its JSON value.
-func fieldValue(key, v string) (json.RawMessage, error) {
-	switch key {
-	case pool.FieldOwner:
-		return parseOwners(v)
-	case pool.FieldRelays:
-		return parseRelays(v)
-	case pool.FieldRewards:
-		if err := plainName("the reward account", v); err != nil {
-			return nil, err
-		}
-	case pool.FieldPledge, pool.FieldCost:
-		if _, err := pool.ParseLovelace(v); err != nil {
-			return nil, fmt.Errorf("%s: %w", key, err)
-		}
-	case pool.FieldMargin:
-		if _, err := pool.ParseMargin(v); err != nil {
-			return nil, fmt.Errorf("%s: %w", key, err)
-		}
-	case pool.FieldMetaName:
-		if n := utf8.RuneCountInString(v); n == 0 || n > pool.MaxMetaName {
-			return nil, fmt.Errorf("%s must be 1 to %d characters", key, pool.MaxMetaName)
-		}
-	case pool.FieldMetaDesc:
-		if n := utf8.RuneCountInString(v); n == 0 || n > pool.MaxMetaDescription {
-			return nil, fmt.Errorf("%s must be 1 to %d characters", key, pool.MaxMetaDescription)
-		}
-	case pool.FieldMetaTicker:
-		if n := utf8.RuneCountInString(v); n < 3 || n > 5 || pool.SanitizeTicker(v) != v {
-			return nil, fmt.Errorf("%s must be 3 to 5 letters or digits", key)
-		}
-	case pool.FieldMetaHomepage, pool.FieldMetaURL:
-		if err := urlField(key, v, false); err != nil {
-			return nil, err
-		}
-	case pool.FieldExtendedURL:
-		if err := urlField(key, v, true); err != nil {
-			return nil, err
-		}
-	default:
-		return nil, fmt.Errorf("%q is not a field you set; the operator fields are: %s", key, strings.Join(editableFields, ", "))
-	}
-	return marshalNoEscape(v), nil
-}
-
-// template is the descriptor SPO-05a-IF-003 writes: the placeholders of the
-// operator fields and the marker line.
-func template(name string) []field {
-	s := func(v string) json.RawMessage { return marshalNoEscape(v) }
-	return []field{
-		{pool.FieldName, s(name)},
-		{pool.FieldOwner, marshalNoEscape([]map[string]string{{"ownerName": placeholder + "-owner", "ownerWitness": "local"}})},
-		{pool.FieldRewards, s(placeholder + "-reward")},
-		{pool.FieldPledge, s("100000000000")},
-		{pool.FieldCost, s("10000000000")},
-		{pool.FieldMargin, s("0.10")},
-		{pool.FieldRelays, marshalNoEscape([]map[string]string{{"relayType": "DNS", "relayEntry": "relay." + placeholder + ".example", "relayPort": "3001"}})},
-		{pool.FieldMetaName, s(placeholder + " pool name")},
-		{pool.FieldMetaDesc, s(placeholder + " pool description")},
-		{pool.FieldMetaTicker, s(placeholder)},
-		{pool.FieldMetaHomepage, s("https://" + placeholder + ".example/")},
-		{pool.FieldMetaURL, s("https://" + placeholder + ".example/" + name + ".metadata.json")},
-		{pool.FieldExtendedURL, s("")},
-		{marker, s(markerText)},
-	}
-}
-
-// placeholderFields names the operator fields that still hold a template
-// placeholder.
-func placeholderFields(d *pool.Descriptor) []string {
-	fs, err := fieldsOf(d)
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, f := range fs {
-		for _, k := range operatorFields {
-			if f.key == k && bytes.Contains(f.val, []byte(placeholder)) {
-				out = append(out, k)
-			}
-		}
-	}
-	return out
-}
-
-// validateWhole runs the domain check on a descriptor with no placeholder
-// left. The minimum pool cost is a chain parameter, so it is not checked here
-// (certificate generation does).
-func validateWhole(d *pool.Descriptor) error {
-	if len(placeholderFields(d)) > 0 {
-		return nil
-	}
-	_, err := d.Check(0, pool.Choices{})
-	return err
-}
+// The pool descriptor commands print and change `<pool>.pool.json`, the file 05a
+// reads. What a field may hold is a rule of domain/pool.
 
 func poolArg(s string) (string, error) {
 	s = strings.TrimPrefix(s, "./")
@@ -356,9 +61,13 @@ from the flags. A field you do not give keeps a CHANGE-ME placeholder (owner, re
 account, relay, metadata) or the template default (pledge, cost, margin); the output
 lists both. Certificate generation refuses a descriptor that still holds a placeholder.
 
---owner is NAME or NAME:WITNESS (repeatable). The witness is "local" (this machine
-signs) unless another word is given, conventionally "external": the owner's stake key
-then signs elsewhere and its slot stays open until its witness is imported.
+--owner is NAME or NAME:WITNESS (repeatable). WITNESS says who signs for the owner:
+  local     this workspace (the default)
+  PARTY     the enrolled party of that name (spo party enroll): the request goes to
+            their device with spo party request queue or export
+  external  anybody else: the signature comes back as a witness file
+The public stake key of an owner who signs elsewhere is taken in with
+spo stake import-key NAME FILE.
 --relay is TYPE:ENTRY:PORT (repeatable); TYPE is IP, IP6, DNS or SRV (SRV has no port).`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -367,60 +76,36 @@ then signs elsewhere and its slot stays open until its witness is imported.
 				if err != nil {
 					return err
 				}
-				fs := template(name)
+				var edits []poolops.FieldEdit
 				var defaulted []string
-				set := func(key, v string) error {
-					val, err := fieldValue(key, v)
-					if err != nil {
-						return err
-					}
-					fs = withField(fs, key, val)
-					return nil
-				}
 				if len(f.owners) > 0 {
-					if err := set(pool.FieldOwner, strings.Join(f.owners, ",")); err != nil {
-						return err
-					}
+					edits = append(edits, poolops.FieldEdit{Field: pool.FieldOwner, Value: strings.Join(f.owners, ",")})
 				}
 				if len(f.relays) > 0 {
-					if err := set(pool.FieldRelays, strings.Join(f.relays, ",")); err != nil {
-						return err
-					}
+					edits = append(edits, poolops.FieldEdit{Field: pool.FieldRelays, Value: strings.Join(f.relays, ",")})
 				}
-				for _, e := range []struct{ key, v string }{
-					{pool.FieldRewards, f.reward}, {pool.FieldPledge, f.pledge}, {pool.FieldCost, f.cost}, {pool.FieldMargin, f.margin},
-					{pool.FieldMetaName, f.metaName}, {pool.FieldMetaDesc, f.metaDesc}, {pool.FieldMetaTicker, f.metaTicker},
-					{pool.FieldMetaHomepage, f.metaHomepage}, {pool.FieldMetaURL, f.metaURL}, {pool.FieldExtendedURL, f.extendedMeta},
+				for _, e := range []poolops.FieldEdit{
+					{Field: pool.FieldRewards, Value: f.reward}, {Field: pool.FieldPledge, Value: f.pledge}, {Field: pool.FieldCost, Value: f.cost},
+					{Field: pool.FieldMargin, Value: f.margin}, {Field: pool.FieldMetaName, Value: f.metaName}, {Field: pool.FieldMetaDesc, Value: f.metaDesc},
+					{Field: pool.FieldMetaTicker, Value: f.metaTicker}, {Field: pool.FieldMetaHomepage, Value: f.metaHomepage},
+					{Field: pool.FieldMetaURL, Value: f.metaURL}, {Field: pool.FieldExtendedURL, Value: f.extendedMeta},
 				} {
 					switch {
-					case e.v != "" || (e.key == pool.FieldExtendedURL && cmd.Flags().Changed("extended-meta-url")):
-						if err := set(e.key, e.v); err != nil {
-							return err
-						}
-					case e.key == pool.FieldPledge || e.key == pool.FieldCost || e.key == pool.FieldMargin:
-						defaulted = append(defaulted, e.key)
+					case e.Value != "" || (e.Field == pool.FieldExtendedURL && cmd.Flags().Changed("extended-meta-url")):
+						edits = append(edits, e)
+					case e.Field == pool.FieldPledge || e.Field == pool.FieldCost || e.Field == pool.FieldMargin:
+						defaulted = append(defaulted, e.Field)
 					}
 				}
-				d, err := descriptorOf(fs)
+				d, err := poolops.NewDescriptor{Store: s.Store}.Run(ctx, name, edits)
+				if errors.Is(err, poolops.ErrDescriptorExists) {
+					return fmt.Errorf("%w. Change it with `spo pool descriptor set`", err)
+				}
 				if err != nil {
 					return err
 				}
-				if err := validateWhole(d); err != nil {
-					return err
-				}
-				ref := ports.NamedRef{Name: name, Kind: ports.PoolDescriptor}
-				if err := s.Store.Update(ctx, func(w ports.NamedWriter) error {
-					if ok, err := w.Exists(ref); err != nil {
-						return err
-					} else if ok {
-						return fmt.Errorf("the descriptor of pool %s already exists: change it with `spo pool descriptor set`; nothing was written", name)
-					}
-					return w.Put(ref, d.Render())
-				}); err != nil {
-					return err
-				}
 				fmt.Fprintf(a.d.Out, "Stored %s.pool.json.\n", name)
-				if ph := placeholderFields(d); len(ph) > 0 {
+				if ph := d.Placeholders(); len(ph) > 0 {
 					fmt.Fprintf(a.d.Out, "Still placeholders (replace with `spo pool descriptor set %s KEY=VALUE`): %s\n", name, strings.Join(ph, ", "))
 				}
 				if len(defaulted) > 0 {
@@ -458,24 +143,8 @@ then signs elsewhere and its slot stays open until its witness is imported.
 				if err != nil {
 					return err
 				}
-				fs, err := fieldsOf(d)
-				if err != nil {
-					return err
-				}
-				var keep []field
-				hidden := false
-				for _, f := range fs {
-					if f.key == pool.FieldRegProtection {
-						hidden = true
-						continue
-					}
-					keep = append(keep, f)
-				}
-				out, err := descriptorOf(keep)
-				if err != nil {
-					return err
-				}
-				a.d.Out.Write(out.Render())
+				hidden := d.Text(pool.FieldRegProtection) != ""
+				a.d.Out.Write(d.Without(pool.FieldRegProtection).Render())
 				a.printPoolPending(ctx, a.d.Err, s, name)
 				if hidden {
 					fmt.Fprintf(a.d.Err, "%s is set and is not shown.\n", pool.FieldRegProtection)
@@ -488,9 +157,10 @@ then signs elsewhere and its slot stays open until its witness is imported.
 	setCmd := &cobra.Command{
 		Use:   "set <pool> KEY=VALUE...",
 		Short: "Change operator fields of the pool descriptor",
-		Long: `Change operator fields: ` + strings.Join(editableFields, ", ") + `.
+		Long: `Change operator fields: ` + strings.Join(pool.EditableFields(), ", ") + `.
 Each value is validated as certificate generation would. poolOwner takes
-NAME[:WITNESS],... and poolRelays takes TYPE:ENTRY:PORT,... (comma separated).
+NAME[:WITNESS],... (WITNESS: local, the name of an enrolled party, or external;
+see spo pool descriptor new --help) and poolRelays takes TYPE:ENTRY:PORT,... (comma separated).
 Fields the scripts write (ids, hashes, certificate and registration records) are
 refused, and so is any change while a witness collection is open.`,
 		Args: cobra.MinimumNArgs(2),
@@ -500,53 +170,23 @@ refused, and so is any change while a witness collection is open.`,
 				if err != nil {
 					return err
 				}
-				var certMade bool
-				err = s.Store.Update(ctx, func(w ports.NamedWriter) error {
-					ref := ports.NamedRef{Name: name, Kind: ports.PoolDescriptor}
-					b, err := w.Get(ref)
-					if errors.Is(err, ports.ErrNotFound) {
-						return fmt.Errorf("%w (pool %s)", errNoDescriptor, name)
+				var edits []poolops.FieldEdit
+				for _, kv := range args[1:] {
+					key, v, ok := strings.Cut(kv, "=")
+					if !ok {
+						return fmt.Errorf("%q is not KEY=VALUE", kv)
 					}
-					if err != nil {
-						return err
-					}
-					d, err := pool.ParseDescriptor(b)
-					if err != nil {
-						return err
-					}
-					if d.Has(pool.FieldRegWitness) {
-						return errors.New("a witness collection is open for this pool: its transaction is fixed, so the descriptor is not changed now; nothing was written")
-					}
-					fs, err := fieldsOf(d)
-					if err != nil {
-						return err
-					}
-					for _, kv := range args[1:] {
-						key, v, ok := strings.Cut(kv, "=")
-						if !ok {
-							return fmt.Errorf("%q is not KEY=VALUE", kv)
-						}
-						val, err := fieldValue(key, v)
-						if err != nil {
-							return err
-						}
-						fs = withField(fs, key, val)
-					}
-					nd, err := descriptorOf(fs)
-					if err != nil {
-						return err
-					}
-					if err := validateWhole(nd); err != nil {
-						return err
-					}
-					certMade = nd.Has(pool.FieldRegCertFile)
-					return w.Put(ref, nd.Render())
-				})
+					edits = append(edits, poolops.FieldEdit{Field: key, Value: v})
+				}
+				d, err := poolops.EditDescriptor{Store: s.Store}.Run(ctx, name, edits)
+				if errors.Is(err, poolops.ErrNoDescriptor) {
+					return fmt.Errorf("%w (pool %s)", errNoDescriptor, name)
+				}
 				if err != nil {
 					return err
 				}
 				fmt.Fprintf(a.d.Out, "Updated %s.pool.json.\n", name)
-				if certMade {
+				if d.Has(pool.FieldRegCertFile) {
 					fmt.Fprintf(a.d.Out, "The certificate was generated before this change: run `spo pool cert generate %s` again, or it still carries the old values.\n", name)
 				}
 				return nil

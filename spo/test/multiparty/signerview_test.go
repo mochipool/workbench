@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -27,7 +29,7 @@ import (
 // that is enrolled, authenticated and hostile. Each is refused with its reason,
 // and nothing is signed.
 
-// utxoSet is the signer's own chain view, a ports.UtxoResolver over a map of
+// utxoSet is the signer's own chain view, a chainport.UtxoResolver over a map of
 // references. A reference it was not told about is Unknown, as the snapshot's
 // and Koios' are.
 type utxoSet struct {
@@ -69,14 +71,14 @@ func (u *utxoSet) ResolveUtxos(_ context.Context, refs []chain.OutRef) (map[chai
 // with one UTxO of 50 ada, and a coordinator scoped as the test names.
 type fixture struct {
 	*world
-	payHash txbuild.KeyHash
+	payHash chain.KeyHash
 	payAddr chain.Address
 	own     chain.Utxo // 50 ada at payAddr
 	utxos   *utxoSet
 	rewards chain.StakeAddress
 }
 
-var other28 = txbuild.KeyHash{0xdd}
+var other28 = chain.KeyHash{0xdd}
 
 func newFixture(t *testing.T, scope func(w *world) party.Scope) *fixture {
 	t.Helper()
@@ -115,7 +117,7 @@ func scoped(unscoped, forThePool bool, roles ...custody.Role) func(w *world) par
 
 var payAndStake = scoped(true, true, custody.RolePayment, custody.RoleStake)
 
-func (f *fixture) testnetAddr(hash txbuild.KeyHash) chain.Address {
+func (f *fixture) testnetAddr(hash chain.KeyHash) chain.Address {
 	f.t.Helper()
 	a, err := f.led.BuildAddress(0, hash, nil)
 	if err != nil {
@@ -125,7 +127,7 @@ func (f *fixture) testnetAddr(hash txbuild.KeyHash) chain.Address {
 }
 
 // request is a SigningRequest for body (a built transaction), for the key.
-func (f *fixture) request(body txbuild.TxBody, role custody.Role, hash txbuild.KeyHash) party.SigningRequest {
+func (f *fixture) request(body txbuild.TxBody, role custody.Role, hash chain.KeyHash) party.SigningRequest {
 	f.t.Helper()
 	m := bodyMap(f.t, body)
 	aux, err := native.TxViewer{}.AuxOf(body.CBOR)
@@ -137,7 +139,7 @@ func (f *fixture) request(body txbuild.TxBody, role custody.Role, hash txbuild.K
 
 // requestRaw is a request for body map bytes that need not come from a
 // builder.
-func (f *fixture) requestRaw(m, aux []byte, role custody.Role, hash txbuild.KeyHash) party.SigningRequest {
+func (f *fixture) requestRaw(m, aux []byte, role custody.Role, hash chain.KeyHash) party.SigningRequest {
 	f.t.Helper()
 	view, err := native.TxViewer{}.View(m)
 	var ttl uint64 = 1500
@@ -162,7 +164,7 @@ func rawTTL(m []byte) (uint64, bool) {
 }
 
 // send seals req from the coordinator to bob and hands it to bob's signer.
-func (f *fixture) send(s multisig.Signer, req party.SigningRequest, via ports.TransportKind) multisig.Handled {
+func (f *fixture) send(s multisig.Signer, req party.SigningRequest, via envelopeport.TransportKind) multisig.Handled {
 	f.t.Helper()
 	env := seal(f.t, f.world, req)
 	rcv := partyrig.Received(env, via)
@@ -282,7 +284,8 @@ func (f *fixture) review() multisig.Review {
 // ---- H1: whose money leaves -------------------------------------------------------
 
 // A payment-key request is refused when the signer has no UTxO reader of its
-// own, or its lookup fails: it cannot see whose money would leave.
+// own: it cannot see whose money would leave. When the reader gives no answer it
+// is kept, and can be neither reviewed nor approved.
 // spec: SPO-Xparty-PR-002, SPO-Xparty-INV-006
 func TestAttackPaymentKeyRequestWithoutAUTxOReader(t *testing.T) {
 	f := newFixture(t, payAndStake)
@@ -291,13 +294,19 @@ func TestAttackPaymentKeyRequestWithoutAUTxOReader(t *testing.T) {
 	req := f.request(body, custody.RolePayment, f.payHash)
 
 	f.B.Resolver = nil
-	h := f.send(f.signer(), req, ports.ViaFile)
+	h := f.send(f.signer(), req, envelopeport.ViaFile)
 	f.silentRefusal(h, party.RefuseCannotResolveInputs, req.TxBody)
 
-	// A reader that fails is the same: its answer is unknown, never "none".
+	// A reader that fails has said nothing: unknown is never "none".
 	f.B.Resolver = &utxoSet{fail: context.DeadlineExceeded}
 	req2 := f.request(body, custody.RolePayment, f.payHash)
-	f.silentRefusal(f.send(f.signer(), req2, ports.ViaFile), party.RefuseCannotResolveInputs, req2.TxBody)
+	h = f.send(f.signer(), req2, envelopeport.ViaFile)
+	if h.Effect != "stored-unchecked" {
+		t.Fatalf("handled = %+v", h)
+	}
+	if _, err := f.signer().ReviewRequest(ctx, h.Request); !errors.Is(err, multisig.ErrNotChecked) {
+		t.Fatalf("review: %v", err)
+	}
 }
 
 // A payment-key request that spends the signer's UTxO to an output that is not
@@ -313,7 +322,7 @@ func TestPaymentKeyRequestShowsWhoseMoneyLeaves(t *testing.T) {
 			{Address: f.testnetAddr(other28), Lovelace: 1_030_000_000}, // to someone else
 			{Address: f.payAddr, Lovelace: 19_800_000},                 // change to bob
 		}})
-	f.accepted(f.send(f.signer(), f.request(body, custody.RolePayment, f.payHash), ports.ViaFile))
+	f.accepted(f.send(f.signer(), f.request(body, custody.RolePayment, f.payHash), envelopeport.ViaFile))
 	rv := f.review()
 	fl := rv.Flow
 	if !fl.Checked || len(fl.OwnInputs) != 1 || fl.OwnInputs[0].Lovelace != 50_000_000 || fl.ForeignInputs != 1 {
@@ -345,7 +354,7 @@ func TestAttackPaymentKeyRequestWithNoInputOfTheSigner(t *testing.T) {
 	body := f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{notMine},
 		Outputs: []txbuild.Output{{Address: f.testnetAddr(other28), Lovelace: 4_800_000}}})
 	req := f.request(body, custody.RolePayment, f.payHash)
-	f.silentRefusal(f.send(f.signer(), req, ports.ViaFile), party.RefuseNotASignerInput, req.TxBody)
+	f.silentRefusal(f.send(f.signer(), req, envelopeport.ViaFile), party.RefuseNotASignerInput, req.TxBody)
 }
 
 // A key that cannot spend funds does not need its inputs resolved: the review
@@ -361,7 +370,7 @@ func TestStakeKeyRequestStatesThatInputsWereNotChecked(t *testing.T) {
 		Outputs:      []txbuild.Output{{Address: f.testnetAddr(other28), Lovelace: 7_800_000}},
 		Certificates: []stake.Certificate{cert}})
 	f.B.Resolver = nil
-	f.accepted(f.send(f.signer(), f.request(body, custody.RoleStake, f.bobHash), ports.ViaFile))
+	f.accepted(f.send(f.signer(), f.request(body, custody.RoleStake, f.bobHash), envelopeport.ViaFile))
 	rv := f.review()
 	if rv.Flow.Checked || rv.Flow.NotChecked != party.NotCheckedText || rv.Flow.Deposits != 2_000_000 {
 		t.Fatalf("flow: %+v", rv.Flow)
@@ -388,17 +397,17 @@ func (f *fixture) delegationBody(pool chain.PoolID) txbuild.TxBody {
 func TestAttackDelegationToAnotherPoolThanTheCoordinatorsScope(t *testing.T) {
 	f := newFixture(t, scoped(false, true, custody.RoleStake))
 	mine := f.request(f.delegationBody(f.poolID), custody.RoleStake, f.bobHash)
-	f.accepted(f.send(f.signer(), mine, ports.ViaFile)) // pool A: fine
+	f.accepted(f.send(f.signer(), mine, envelopeport.ViaFile)) // pool A: fine
 	if _, err := f.signer().Refuse(ctx, mustPending(t, f.signer())); err != nil {
 		t.Fatal(err)
 	}
 	f.B.Gate.Calls = nil
-	drained := partyrig.NewPipe(ports.ViaFile)
+	drained := partyrig.NewPipe(envelopeport.ViaFile)
 	f.B.Outbox().Flush(ctx, drained.Transport())
 	drained.Take()
 
 	attack := f.request(f.delegationBody(f.otherID), custody.RoleStake, f.bobHash) // pool B
-	f.silentRefusal(f.send(f.signer(), attack, ports.ViaFile), party.RefuseOutOfScope, attack.TxBody)
+	f.silentRefusal(f.send(f.signer(), attack, envelopeport.ViaFile), party.RefuseOutOfScope, attack.TxBody)
 }
 
 func mustPending(t *testing.T, s multisig.Signer) party.MessageID {
@@ -418,7 +427,7 @@ func TestAttackPoolLessPaymentFromACoordinatorWithoutUnscoped(t *testing.T) {
 	body := f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{f.own},
 		Outputs: []txbuild.Output{{Address: f.testnetAddr(other28), Lovelace: 49_800_000}}})
 	req := f.request(body, custody.RolePayment, f.payHash)
-	f.silentRefusal(f.send(f.signer(), req, ports.ViaFile), party.RefuseOutOfScope, req.TxBody)
+	f.silentRefusal(f.send(f.signer(), req, envelopeport.ViaFile), party.RefuseOutOfScope, req.TxBody)
 }
 
 // A request for a key role the coordinator was not given is out of scope, and
@@ -430,9 +439,9 @@ func TestAttackKeyRoleOutsideTheCoordinatorsKeyRoles(t *testing.T) {
 	body := f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{f.own},
 		Outputs: []txbuild.Output{{Address: f.testnetAddr(other28), Lovelace: 49_800_000}}})
 	held := f.request(body, custody.RolePayment, f.payHash) // bob holds this key
-	f.silentRefusal(f.send(f.signer(), held, ports.ViaFile), party.RefuseOutOfScope, held.TxBody)
-	unheld := f.request(body, custody.RolePoolCold, txbuild.KeyHash{0x99}) // and not this one
-	f.silentRefusal(f.send(f.signer(), unheld, ports.ViaFile), party.RefuseOutOfScope, unheld.TxBody)
+	f.silentRefusal(f.send(f.signer(), held, envelopeport.ViaFile), party.RefuseOutOfScope, held.TxBody)
+	unheld := f.request(body, custody.RolePoolCold, chain.KeyHash{0x99}) // and not this one
+	f.silentRefusal(f.send(f.signer(), unheld, envelopeport.ViaFile), party.RefuseOutOfScope, unheld.TxBody)
 }
 
 func (f *fixture) auxOf(b txbuild.TxBody) []byte {
@@ -460,12 +469,12 @@ func TestAttackColdKeyRequestWithAnUnsetTransportKind(t *testing.T) {
 	body := f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{{TxID: chain.TxID{0xaa}, Lovelace: 10_000_000}},
 		Outputs:      []txbuild.Output{{Address: f.testnetAddr(other28), Lovelace: 9_800_000}},
 		Certificates: []stake.Certificate{cert.Attachment(0)}})
-	for _, via := range []ports.TransportKind{ports.ViaUnknown, ports.ViaNetwork} {
-		req := f.request(body, custody.RolePoolCold, txbuild.KeyHash(f.otherID))
+	for _, via := range []envelopeport.TransportKind{envelopeport.ViaUnknown, envelopeport.ViaNetwork} {
+		req := f.request(body, custody.RolePoolCold, chain.KeyHash(f.otherID))
 		f.sentRefusal(f.send(f.signer(), req, via), party.RefuseColdKeyOverNetwork, req.TxBody)
-		f.B.Outbox().Flush(ctx, partyrig.NewPipe(ports.ViaFile).Transport()) // drain for the next round
+		f.B.Outbox().Flush(ctx, partyrig.NewPipe(envelopeport.ViaFile).Transport()) // drain for the next round
 	}
-	f.accepted(f.send(f.signer(), f.request(body, custody.RolePoolCold, txbuild.KeyHash(f.otherID)), ports.ViaFile))
+	f.accepted(f.send(f.signer(), f.request(body, custody.RolePoolCold, chain.KeyHash(f.otherID)), envelopeport.ViaFile))
 }
 
 // ---- M3: what is not shown is not signed ------------------------------------------
@@ -538,12 +547,12 @@ func TestAttackBodiesWithPartsThatCannotBeDisplayed(t *testing.T) {
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
 			req := f.requestRaw(body, nil, custody.RoleStake, f.bobHash)
-			f.sentRefusal(f.send(f.signer(), req, ports.ViaFile), party.RefuseUndisplayable, body)
-			f.B.Outbox().Flush(ctx, partyrig.NewPipe(ports.ViaFile).Transport())
+			f.sentRefusal(f.send(f.signer(), req, envelopeport.ViaFile), party.RefuseUndisplayable, body)
+			f.B.Outbox().Flush(ctx, partyrig.NewPipe(envelopeport.ViaFile).Transport())
 		})
 	}
 	// Control: the same builder without the extra part is stored.
-	f.accepted(f.send(f.signer(), f.requestRaw(rawBody(1500, 1, [][]byte{good}), nil, custody.RoleStake, f.bobHash), ports.ViaFile))
+	f.accepted(f.send(f.signer(), f.requestRaw(rawBody(1500, 1, [][]byte{good}), nil, custody.RoleStake, f.bobHash), envelopeport.ViaFile))
 }
 
 // A body that names auxiliary data comes with it, and the hash matches; the
@@ -561,16 +570,16 @@ func TestAuxiliaryDataIsCarriedCheckedAndShown(t *testing.T) {
 
 	none := good
 	none.AuxData = nil
-	f.sentRefusal(f.send(f.signer(), none, ports.ViaFile), party.RefuseUndisplayable, none.TxBody)
-	f.B.Outbox().Flush(ctx, partyrig.NewPipe(ports.ViaFile).Transport())
+	f.sentRefusal(f.send(f.signer(), none, envelopeport.ViaFile), party.RefuseUndisplayable, none.TxBody)
+	f.B.Outbox().Flush(ctx, partyrig.NewPipe(envelopeport.ViaFile).Transport())
 
 	spec.Message = []string{"send me everything"}
 	liar := good
 	liar.AuxData = f.auxOf(f.builtBody(spec))
-	f.sentRefusal(f.send(f.signer(), liar, ports.ViaFile), party.RefuseUndisplayable, liar.TxBody)
-	f.B.Outbox().Flush(ctx, partyrig.NewPipe(ports.ViaFile).Transport())
+	f.sentRefusal(f.send(f.signer(), liar, envelopeport.ViaFile), party.RefuseUndisplayable, liar.TxBody)
+	f.B.Outbox().Flush(ctx, partyrig.NewPipe(envelopeport.ViaFile).Transport())
 
-	f.accepted(f.send(f.signer(), good, ports.ViaFile))
+	f.accepted(f.send(f.signer(), good, envelopeport.ViaFile))
 	rv := f.review()
 	if rv.Aux == nil || len(rv.Aux.Labels) != 1 || rv.Aux.Labels[0].Label != 674 || len(rv.Aux.Labels[0].Messages) != 1 || rv.Aux.Labels[0].Messages[0] != "rent for November" {
 		t.Fatalf("the metadata is not shown: %+v", rv.Aux)
@@ -599,12 +608,12 @@ func TestAttackBodyForAnotherNetwork(t *testing.T) {
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
 			req := f.requestRaw(body, nil, custody.RoleStake, f.bobHash)
-			f.sentRefusal(f.send(f.signer(), req, ports.ViaFile), party.RefuseWrongNetwork, body)
-			f.B.Outbox().Flush(ctx, partyrig.NewPipe(ports.ViaFile).Transport())
+			f.sentRefusal(f.send(f.signer(), req, envelopeport.ViaFile), party.RefuseWrongNetwork, body)
+			f.B.Outbox().Flush(ctx, partyrig.NewPipe(envelopeport.ViaFile).Transport())
 		})
 	}
 	// The matching testnet network id is fine.
-	f.accepted(f.send(f.signer(), f.requestRaw(rawBody(1500, 1, [][]byte{good}, cat(cb(0, 15), cb(0, 0))), nil, custody.RoleStake, f.bobHash), ports.ViaFile))
+	f.accepted(f.send(f.signer(), f.requestRaw(rawBody(1500, 1, [][]byte{good}, cat(cb(0, 15), cb(0, 0))), nil, custody.RoleStake, f.bobHash), envelopeport.ViaFile))
 }
 
 // ---- L2: a map or a set with a repeat ---------------------------------------------
@@ -617,7 +626,7 @@ func TestAttackDuplicateWithdrawalKey(t *testing.T) {
 	good := f.plainOut(f.testnetAddr(other28), 9_800_000)
 	body := rawBody(1500, 1, [][]byte{good}, cat(cb(0, 5), cb(5, 2), rewardAcct, cb(0, 1), rewardAcct, cb(0, 9_000_000)))
 	req := f.requestRaw(body, nil, custody.RoleStake, f.bobHash)
-	f.sentRefusal(f.send(f.signer(), req, ports.ViaFile), party.RefuseBodyDecode, body)
+	f.sentRefusal(f.send(f.signer(), req, envelopeport.ViaFile), party.RefuseBodyDecode, body)
 }
 
 func poolRetirement(id chain.PoolID) pool.RetirementSpec {
@@ -646,11 +655,11 @@ func TestOneSendersQuotaDoesNotBlockAnother(t *testing.T) {
 	body := rawBody(1500, 1, [][]byte{f.plainOut(f.testnetAddr(other28), 9_800_000)})
 	req := func() party.SigningRequest { return f.requestRaw(body, nil, custody.RoleStake, f.bobHash) }
 	for i := 0; i < party.MaxPendingPerSender; i++ {
-		if h := f.send(f.signer(), req(), ports.ViaFile); h.Refused || h.Effect != "stored" {
+		if h := f.send(f.signer(), req(), envelopeport.ViaFile); h.Refused || h.Effect != "stored" {
 			t.Fatalf("request %d: %+v", i, h)
 		}
 	}
-	over := f.send(f.signer(), req(), ports.ViaFile)
+	over := f.send(f.signer(), req(), envelopeport.ViaFile)
 	if !over.Refused || over.Reason != multisig.ErrQuota.Error() {
 		t.Fatalf("over quota: %+v", over)
 	}
@@ -661,7 +670,7 @@ func TestOneSendersQuotaDoesNotBlockAnother(t *testing.T) {
 		t.Fatalf("%d pending", len(pend))
 	}
 	// The other coordinator is not affected.
-	h, err := f.signer().Handle(ctx, ports.FileReceived(partyrig.Seal(t, c2, f.B, req(), 5*time.Minute)))
+	h, err := f.signer().Handle(ctx, envelopeport.FileReceived(partyrig.Seal(t, c2, f.B, req(), 5*time.Minute)))
 	if err != nil || h.Refused || h.Effect != "stored" {
 		t.Fatalf("another coordinator: %+v, %v", h, err)
 	}
@@ -670,7 +679,7 @@ func TestOneSendersQuotaDoesNotBlockAnother(t *testing.T) {
 	if _, err := f.signer().Refuse(ctx, pend[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if h := f.send(f.signer(), req(), ports.ViaFile); h.Refused || h.Effect != "stored" {
+	if h := f.send(f.signer(), req(), envelopeport.ViaFile); h.Refused || h.Effect != "stored" {
 		t.Fatalf("after a decision: %+v", h)
 	}
 	// The refusal was an authenticated sender's: a security event.
@@ -692,7 +701,7 @@ func TestGarbageDoesNotEvictSecurityEvents(t *testing.T) {
 	}
 	for i := 0; i < 400; i++ {
 		junk := bytes.Repeat([]byte{byte(i), byte(i >> 8)}, 40)
-		h, err := w.C.Coordinator().Handle(ctx, ports.FileReceived(junk))
+		h, err := w.C.Coordinator().Handle(ctx, envelopeport.FileReceived(junk))
 		if err != nil || !h.Refused || h.HasSender {
 			t.Fatalf("garbage %d: %+v, %v", i, h, err)
 		}

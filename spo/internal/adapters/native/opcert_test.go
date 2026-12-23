@@ -15,8 +15,10 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -77,15 +79,15 @@ func TestVaultSignerIssuesAVerifiableCertificate(t *testing.T) {
 	skey := `{"type":"StakePoolSigningKey_ed25519","description":"x","cborHex":"5820` + hex.EncodeToString(seed) + `"}`
 	s := VaultSigner{Vault: vaultWith(t, skey).Anchor()}
 
-	out, err := s.IssueOpCert(context.Background(), coldKey(t), ports.OpCertRequest{KesVKey: kes, Counter: 300, KesPeriod: 988})
+	out, err := s.IssueOpCert(context.Background(), coldKey(t), signatureport.OpCertRequest{KesVKey: kes, Counter: 300, KesPeriod: 988})
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := pool.ParseEnvelope(out)
+	env, err := keyfile.ParseEnvelope(out)
 	if err != nil || env.Type != "NodeOperationalCertificate" || env.Description != "" {
 		t.Fatalf("envelope %+v %v", env, err)
 	}
-	if string(out) != string(pool.MarshalEnvelope(env)) {
+	if string(out) != string(keyfile.MarshalEnvelope(env)) {
 		t.Error("formatting differs from cardano-cli's (four-space indent, trailing newline)")
 	}
 	raw, _ := hex.DecodeString(env.CborHex)
@@ -108,13 +110,13 @@ func TestVaultSignerRefusesWhatItCannotSign(t *testing.T) {
 		"not json":     `nope`,
 	} {
 		s := VaultSigner{Vault: vaultWith(t, skey).Anchor()}
-		if _, err := s.IssueOpCert(context.Background(), coldKey(t), ports.OpCertRequest{KesVKey: make([]byte, 32)}); err == nil {
+		if _, err := s.IssueOpCert(context.Background(), coldKey(t), signatureport.OpCertRequest{KesVKey: make([]byte, 32)}); err == nil {
 			t.Errorf("%s accepted", name)
 		}
 	}
 	// No key in the vault.
 	st, _ := plainstore.OpenTestnet(t.TempDir())
-	if _, err := (VaultSigner{Vault: st.Anchor()}).IssueOpCert(context.Background(), coldKey(t), ports.OpCertRequest{KesVKey: make([]byte, 32)}); err == nil {
+	if _, err := (VaultSigner{Vault: st.Anchor()}).IssueOpCert(context.Background(), coldKey(t), signatureport.OpCertRequest{KesVKey: make([]byte, 32)}); err == nil {
 		t.Error("missing key accepted")
 	}
 }
@@ -125,7 +127,7 @@ func TestVaultSignerRefusesWhatItCannotSign(t *testing.T) {
 // spec: SPO-Xidentity-IF-001
 func TestSignerConformanceAndDirectory(t *testing.T) {
 	st := vaultWith(t, `{"type":"StakePoolSigningKey_ed25519","description":"x","cborHex":"5820`+hex.EncodeToString(seedOf(100))+`"}`)
-	if err := ports.CheckSigner(VaultSigner{Vault: st.Anchor()}); err != nil {
+	if err := txport.CheckSigner(VaultSigner{Vault: st.Anchor()}); err != nil {
 		t.Fatal(err)
 	}
 	d := Signers{Vault: st.Anchor()}
@@ -134,33 +136,33 @@ func TestSignerConformanceAndDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ports.CheckSigner(sg); err != nil {
+	if err := txport.CheckSigner(sg); err != nil {
 		t.Fatal(err)
 	}
 	// A key the vault does not hold, and the same key under a role it is not
 	// stored in, have no signer: the answer depends on the identity, not on a
 	// holder the reference does not carry.
 	other, _ := identity.KeyHashOf(make([]byte, 32))
-	if _, err := d.SignerFor(custody.KeyRef{Role: custody.RolePoolCold, Identity: other}); !errors.Is(err, ports.ErrNoSignerFor) {
+	if _, err := d.SignerFor(custody.KeyRef{Role: custody.RolePoolCold, Identity: other}); !errors.Is(err, keyport.ErrNoSignerFor) {
 		t.Errorf("a key nobody holds: %v", err)
 	}
-	if _, err := d.SignerFor(custody.KeyRef{Role: custody.RolePayment, Identity: cold.Identity}); !errors.Is(err, ports.ErrNoSignerFor) {
+	if _, err := d.SignerFor(custody.KeyRef{Role: custody.RolePayment, Identity: cold.Identity}); !errors.Is(err, keyport.ErrNoSignerFor) {
 		t.Errorf("the key under another role: %v", err)
 	}
-	if conn, err := d.Connected(cold); err != nil || len(conn) != 1 || conn[0].Kind != ports.SignerLocal || conn[0].Deferred {
+	if conn, err := d.Connected(cold); err != nil || len(conn) != 1 || conn[0].Kind != keyport.SignerLocal || conn[0].Deferred {
 		t.Errorf("connected: %+v %v", conn, err)
 	}
 	// A plan for a pool cold key in the vault passes; a payment key that is not
 	// there is refused with the same error users see today for an unavailable
 	// holder; a VRF key is not offered.
-	_, err = ports.PlanSignatures(d, []custody.Slot{{
+	_, err = keyport.PlanSignatures(d, []custody.Slot{{
 		Label: "opcert", Key: cold,
 		Demand: custody.Demand{Role: custody.RolePoolCold, Operation: custody.OpIssueOpCert},
 	}})
 	if err != nil {
 		t.Errorf("plan: %v", err)
 	}
-	_, err = ports.PlanSignatures(d, []custody.Slot{{
+	_, err = keyport.PlanSignatures(d, []custody.Slot{{
 		Label: "tx", Key: custody.KeyRef{Role: custody.RoleVRF, Identity: cold.Identity},
 		Demand: custody.Demand{Role: custody.RoleVRF, Operation: custody.OpWitnessTx},
 	}})

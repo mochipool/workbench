@@ -1,0 +1,21 @@
+{
+ "jsonrpc": "2.0",
+ "method": "queryLedgerState/rewardAccountSummaries",
+ "result": [
+  {
+   "from": "verificationKey",
+   "credential": "33916328baa83c42dbdcde825122ccf024ca3599c19ca6fb1697dc93",
+   "rewards": {
+    "ada": {
+     "lovelace": 0
+    }
+   },
+   "deposit": {
+    "ada": {
+     "lovelace": 2000000
+    }
+   }
+  }
+ ],
+ "id": null
+}

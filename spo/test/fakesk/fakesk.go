@@ -1,5 +1,5 @@
 // Package fakesk is an in-memory FIDO2 signing authenticator for tests: it
-// implements ports.SignatureFactor with real P-256 keys, so what it signs
+// implements factorport.SignatureFactor with real P-256 keys, so what it signs
 // verifies with the Go standard library and with ssh-keygen. It is not a
 // stand-in for a device's behaviour beyond that (the e2e tests drive the libfido2
 // adapter against test/hardware/fakefido).
@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 )
 
 // Source is the authenticator set: devices by path, each with a PIN.
@@ -47,52 +48,52 @@ func New(pins map[string]string) *Source {
 	return &Source{PINs: pins, keys: map[string]*ecdsa.PrivateKey{}, cred: map[string]string{}}
 }
 
-var _ ports.SignatureFactor = (*Source)(nil)
+var _ factorport.SignatureFactor = (*Source)(nil)
 
 func (s *Source) checkPIN(dev string, pin *ports.Secret) error {
 	want, ok := s.PINs[dev]
 	if !ok {
-		return ports.ErrFactorNoDevice
+		return factorport.ErrFactorNoDevice
 	}
 	var got string
 	if pin != nil {
 		_ = pin.Use(func(b []byte) error { got = string(b); return nil })
 	}
 	if got != want {
-		return ports.ErrFactorPIN
+		return factorport.ErrFactorPIN
 	}
 	return nil
 }
 
-// EnrolSigner implements ports.SignatureFactor.
-func (s *Source) EnrolSigner(_ context.Context, req ports.SignerEnrolRequest) (ports.SignerEnrolment, error) {
+// EnrolSigner implements factorport.SignatureFactor.
+func (s *Source) EnrolSigner(_ context.Context, req factorport.SignerEnrolRequest) (factorport.SignerEnrolment, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.Enrols++
 	s.LastDevice = req.Device
 	if err := s.checkPIN(req.Device, req.PIN); err != nil {
-		return ports.SignerEnrolment{}, err
+		return factorport.SignerEnrolment{}, err
 	}
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return ports.SignerEnrolment{}, err
+		return factorport.SignerEnrolment{}, err
 	}
 	id := make([]byte, 48)
 	if _, err := rand.Read(id); err != nil {
-		return ports.SignerEnrolment{}, err
+		return factorport.SignerEnrolment{}, err
 	}
 	s.keys[string(id)] = k
 	s.cred[string(id)] = req.Device
 	s.LastCredential = id
 	pub, err := k.PublicKey.Bytes()
 	if err != nil {
-		return ports.SignerEnrolment{}, err
+		return factorport.SignerEnrolment{}, err
 	}
-	return ports.SignerEnrolment{CredentialID: id, PublicKey: pub, Versions: []string{"FIDO_2_1"}}, nil
+	return factorport.SignerEnrolment{CredentialID: id, PublicKey: pub, Versions: []string{"FIDO_2_1"}}, nil
 }
 
-// SignAssert implements ports.SignatureFactor.
-func (s *Source) SignAssert(_ context.Context, req ports.SignRequest) (ports.SignAssertion, error) {
+// SignAssert implements factorport.SignatureFactor.
+func (s *Source) SignAssert(_ context.Context, req factorport.SignRequest) (factorport.SignAssertion, error) {
 	if s.OnSign != nil {
 		s.OnSign()
 	}
@@ -101,17 +102,17 @@ func (s *Source) SignAssert(_ context.Context, req ports.SignRequest) (ports.Sig
 	s.Signs++
 	s.LastDevice = req.Device
 	if s.FailSign != nil {
-		return ports.SignAssertion{}, s.FailSign
+		return factorport.SignAssertion{}, s.FailSign
 	}
 	if err := s.checkPIN(req.Device, req.PIN); err != nil {
-		return ports.SignAssertion{}, err
+		return factorport.SignAssertion{}, err
 	}
 	k, ok := s.keys[string(req.CredentialID)]
 	if !ok || s.cred[string(req.CredentialID)] != req.Device {
-		return ports.SignAssertion{}, ports.ErrFactorNoCredential
+		return factorport.SignAssertion{}, factorport.ErrFactorNoCredential
 	}
 	if len(req.ClientDataHash) != 32 {
-		return ports.SignAssertion{}, errors.New("fakesk: the client data hash is not 32 bytes")
+		return factorport.SignAssertion{}, errors.New("fakesk: the client data hash is not 32 bytes")
 	}
 	flags := byte(0x01 | 0x04)
 	if s.DropUP {
@@ -129,7 +130,7 @@ func (s *Source) SignAssert(_ context.Context, req ports.SignRequest) (ports.Sig
 	digest := sha256.Sum256(data)
 	sig, err := ecdsa.SignASN1(rand.Reader, k, digest[:])
 	if err != nil {
-		return ports.SignAssertion{}, err
+		return factorport.SignAssertion{}, err
 	}
-	return ports.SignAssertion{Flags: flags, Counter: s.Counter, Signature: sig}, nil
+	return factorport.SignAssertion{Flags: flags, Counter: s.Counter, Signature: sig}, nil
 }

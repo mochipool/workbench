@@ -8,17 +8,23 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/crypto/blake2b"
-
+	appmail "github.com/mochipool/workbench/spo/internal/app/mail"
+	"github.com/mochipool/workbench/spo/internal/app/signings"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Coordinator is the party that builds a transaction and collects the
@@ -26,7 +32,7 @@ import (
 type Coordinator struct {
 	Node
 	// TxIDs recomputes the body hash of a stored body: it is never trusted.
-	TxIDs ports.TxIDCalculator
+	TxIDs txport.TxIDCalculator
 	// NetworkMagic is the workspace's network, put in every request.
 	NetworkMagic uint32
 	// MaxTxSize is the protocol's maxTxSize; zero takes the upper bound
@@ -40,7 +46,7 @@ type Coordinator struct {
 	// package does not depend on the pool use cases; nil leaves a complete
 	// collection for the operator to finish.
 	Complete func(ctx context.Context, ref CollectionRef) (Completion, error)
-	// History returns the recorded roles of a key identity (ports.RoleHistoryOf
+	// History returns the recorded roles of a key identity (keyport.RoleHistoryOf
 	// over the workspace's index until the role-history record exists). A request
 	// for a key identity that was ever recorded in a cold role is not created for
 	// a network transport, whatever role the slot names (ADR 0010 decision 3).
@@ -74,6 +80,8 @@ var (
 	ErrBodyHash = errors.New("the stored body does not hash to the collection's body id")
 	// ErrCollectionExists: a standalone collection of that name is stored.
 	ErrCollectionExists = errors.New("a witness collection of that name already exists")
+	// ErrPoolOfThatName: a stored pool has the name.
+	ErrPoolOfThatName = errors.New("a pool of that name is stored here: give the collection another name")
 )
 
 // bodyOf returns the body map of a collection's transaction, checks that its
@@ -81,44 +89,74 @@ var (
 // it with the signer's own viewer: the coordinator never sends a body that a
 // signer, running the same decoder and the same rules, would refuse to
 // display. It also returns the auxiliary data the request must carry.
-func (c Coordinator) bodyOf(coll pool.Collection) ([]byte, party.TxView, []byte, error) {
+func (c Coordinator) bodyOf(coll signing.Session) ([]byte, txview.TxView, []byte, error) {
 	body, err := c.Viewer.BodyOf(coll.Body.CBOR)
 	if err != nil {
-		return nil, party.TxView{}, nil, err
+		return nil, txview.TxView{}, nil, err
 	}
-	if h := blake2b.Sum256(body); h != [32]byte(coll.Body.ID) {
-		return nil, party.TxView{}, nil, ErrBodyHash
+	if signing.BodyID(body) != coll.Body.ID {
+		return nil, txview.TxView{}, nil, ErrBodyHash
 	}
 	v, err := c.Viewer.View(body)
 	if err != nil {
-		return nil, party.TxView{}, nil, err
+		return nil, txview.TxView{}, nil, err
 	}
 	if u := v.Undisplayable(); len(u) > 0 {
-		return nil, party.TxView{}, nil, fmt.Errorf("%w: %s", ErrUndisplayable, strings.Join(u, "; "))
+		return nil, txview.TxView{}, nil, fmt.Errorf("%w: %s", ErrUndisplayable, strings.Join(u, "; "))
 	}
-	if err := v.CheckNetwork(party.NetworkIDOf(c.NetworkMagic)); err != nil {
-		return nil, party.TxView{}, nil, err
+	if err := v.CheckNetwork(txview.NetworkIDOf(c.NetworkMagic)); err != nil {
+		return nil, txview.TxView{}, nil, err
 	}
 	aux, err := c.Viewer.AuxOf(coll.Body.CBOR)
 	if err != nil {
-		return nil, party.TxView{}, nil, err
+		return nil, txview.TxView{}, nil, err
 	}
-	if err := party.CheckAuxData(v, aux); err != nil {
-		return nil, party.TxView{}, nil, err
+	if err := signing.CheckAuxData(v, aux); err != nil {
+		return nil, txview.TxView{}, nil, err
 	}
 	limit := party.DefaultMaxTxSize
 	if c.MaxTxSize > 0 {
 		limit = min(c.MaxTxSize, limit)
 	}
 	if err := party.CheckTxSize(len(body), len(aux), limit); err != nil {
-		return nil, party.TxView{}, nil, err
+		return nil, txview.TxView{}, nil, err
 	}
 	if len(aux) > 0 {
 		if _, err := c.Viewer.ViewAux(aux); err != nil {
-			return nil, party.TxView{}, nil, err
+			return nil, txview.TxView{}, nil, err
 		}
 	}
 	return body, v, aux, nil
+}
+
+// ErrSharedByFile: the transaction of a shared wallet is not one that its members are
+// asked for over a session; its slots are signed by witness file.
+var ErrSharedByFile = errors.New("this transaction of a shared wallet is signed by witness file, not over a session")
+
+// memberRule holds a collection whose slots are the members of a shared wallet
+// (Session.Needed) against the rule that each member's device applies: the body is a
+// payment, a delegation, a withdrawal of the rewards or a deregistration of the one
+// wallet whose script it carries, and nothing else (party.SharedBodyOf). What its
+// inputs are this side does not check; the member's own provider does. A body that the
+// rule refuses is not sent to anybody: its slots are signed by file.
+//
+// spec: SPO-Xparty-SEC-604, SPO-Xparty-INV-609
+func (c Coordinator) memberRule(coll signing.Session, view txview.TxView, need signing.Required) error {
+	if coll.Needed == 0 {
+		return nil
+	}
+	h, ok := need.OneScript()
+	if !ok {
+		return fmt.Errorf("%w: it carries no single script", ErrSharedByFile)
+	}
+	addr, err := party.StakedScriptAddress(h, txview.NetworkIDOf(c.NetworkMagic))
+	if err != nil {
+		return err
+	}
+	if _, why := party.SharedBodyOf(view, party.SharedWallet{Name: "that is spent", Address: addr, Script: h}); len(why) > 0 {
+		return fmt.Errorf("%w: %s", ErrSharedByFile, why[0])
+	}
+	return nil
 }
 
 // assignable is SPO-Xparty-PRE-003 for one slot: a slot whose key a remote
@@ -126,7 +164,7 @@ func (c Coordinator) bodyOf(coll pool.Collection) ([]byte, party.TxView, []byte,
 // limited by the slot assignment and by the signer's own checks; the Scope
 // recorded for a party is what it may ask of us (SPO-Xparty-INV-010) and is
 // not read here.
-func assignable(ps []party.Party, s pool.Slot) (party.Party, error) {
+func assignable(ps []party.Party, s signing.Slot) (party.Party, error) {
 	if !s.Assigned() {
 		return party.Party{}, fmt.Errorf("%w: %s", ErrUnassigned, s.Name)
 	}
@@ -153,11 +191,16 @@ type OpenRequest struct {
 	Body txbuild.TxBody
 	TTL  uint64
 	// Slots in order, none filled. A remote slot names its party.
-	Slots []pool.Slot
+	Slots []signing.Slot
 	// Local signs the slots whose holder this machine has; they are filled
 	// through the same verification a remote response takes. A Prepared
 	// with no slots is fine when every slot is remote.
 	Local txflow.Prepared
+	// ByFile lets a slot be open that no party is assigned to: its signature comes
+	// as a witness file, or a party is assigned later.
+	ByFile bool
+	// About is what is kept beside the collection to send it later.
+	About signing.Collected
 }
 
 // Open stores a new standalone collection, fills the local slots, and starts
@@ -165,7 +208,7 @@ type OpenRequest struct {
 // enrolled signer (SPO-Xparty-PRE-003) and a body that does not hash to its
 // id or that a signer could not display.
 //
-// spec: SPO-Xparty-PRE-003, SPO-Xparty-INV-012, SPO-Xparty-INV-013, SPO-Xparty-OUT-004
+// spec: SPO-Xparty-PRE-003, SPO-Xparty-INV-012, SPO-Xparty-INV-013, SPO-Xparty-OUT-004, SPO-Xparty-PRE-301
 func (c Coordinator) Open(ctx context.Context, req OpenRequest) (CollectionRef, error) {
 	ref := CollectionRef{Kind: KindStandalone, Name: req.Name}
 	if _, err := c.collectionRef(ref); err != nil {
@@ -182,6 +225,10 @@ func (c Coordinator) Open(ctx context.Context, req OpenRequest) (CollectionRef, 
 	if err != nil {
 		return ref, err
 	}
+	need, err := signings.Required(c.Viewer, req.Body.CBOR)
+	if err != nil {
+		return ref, err
+	}
 	// The local witnesses are made before the transaction: a vault or a
 	// device is not touched while the store is locked.
 	sws, err := req.Local.Sign(ctx, req.Body)
@@ -195,8 +242,14 @@ func (c Coordinator) Open(ctx context.Context, req OpenRequest) (CollectionRef, 
 		} else if ok {
 			return ErrCollectionExists
 		}
-		coll, err := pool.OpenCollection(pool.Collection{ID: uint64(now.Unix()), Type: pool.GenericTransaction, TTL: req.TTL,
-			Body: req.Body, Slots: req.Slots})
+		// One word names a pool or a collection wherever signatures are asked for.
+		if ok, err := w.Exists(ports.NamedRef{Name: req.Name, Kind: ports.PoolDescriptor}); err != nil {
+			return err
+		} else if ok {
+			return ErrPoolOfThatName
+		}
+		coll, err := signing.Open(signing.Session{ID: uint64(now.Unix()), Type: signing.GenericTransaction, TTL: req.TTL,
+			Body: req.Body, Slots: req.Slots, Needed: req.About.Needed}, need)
 		if err != nil {
 			return err
 		}
@@ -215,22 +268,21 @@ func (c Coordinator) Open(ctx context.Context, req OpenRequest) (CollectionRef, 
 			localDone[sw.Slot.Label] = true
 		}
 		for _, s := range coll.Slots {
-			if !localDone[s.Name] {
+			if !localDone[s.Name] && (s.Assigned() || !req.ByFile) {
 				if _, err := assignable(ps, s); err != nil {
 					return err
 				}
 			}
 		}
 		for _, sw := range sws {
-			if coll, err = coll.Fill(pool.Fill{Slot: sw.Slot.Label, Witness: sw.Witness, ExpectVersion: coll.Version}, slotNow); err != nil {
+			if coll.Enough() {
+				break
+			}
+			if coll, err = coll.Fill(signing.Fill{Slot: sw.Slot.Label, Witness: sw.Witness, ExpectVersion: coll.Version}, slotNow); err != nil {
 				return err
 			}
 		}
-		d, err := newStandalone()
-		if err != nil {
-			return err
-		}
-		l := loaded{ref: ref, coll: coll, desc: d}
+		l := loaded{ref: ref, coll: coll, about: &req.About}
 		if err := c.saveCollection(w, l); err != nil {
 			return err
 		}
@@ -239,13 +291,21 @@ func (c Coordinator) Open(ctx context.Context, req OpenRequest) (CollectionRef, 
 			return err
 		}
 		id := collectionID(ref, coll)
-		st.track(id, ref)
+		st.Track(hexColl(id), ref)
 		if err := writeJSON(w, coordRef, st); err != nil {
 			return err
 		}
 		return appendEvent(w, eventOf(now, "collection-opened", hexColl(id), 0, coll.Body.ID))
 	})
 	return ref, err
+}
+
+// notOpen is the refusal of a session that takes no signature in its state.
+func notOpen(s signing.Session, st signing.State) error {
+	if st == signing.OpenComplete && s.Enough() {
+		return fmt.Errorf("%w (%d). Send it", signing.ErrEnough, s.Needed)
+	}
+	return fmt.Errorf("%w: it is %s", ErrNotOpen, st)
 }
 
 // ---- requesting ---------------------------------------------------------------
@@ -268,9 +328,12 @@ type SlotStatus string
 const (
 	SlotRequested        SlotStatus = "requested"
 	SlotAlreadyRequested SlotStatus = "already-requested"
-	SlotFilled           SlotStatus = "filled"
-	SlotLocal            SlotStatus = "local" // the key is on this machine: not for a request
-	SlotRefused          SlotStatus = "refused"
+	// SlotByFile: the open slot of a cold key that no party holds: no request is made
+	// for it, by any transport, and its witness file is signed instead.
+	SlotByFile  SlotStatus = "by-file"
+	SlotFilled  SlotStatus = "filled"
+	SlotLocal   SlotStatus = "local" // the key is on this machine: not for a request
+	SlotRefused SlotStatus = "refused"
 )
 
 // SlotResult is the outcome for one slot. Err explains a refusal.
@@ -296,7 +359,7 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 	if tr.Sender() != nil && !tr.Kind().Known() {
 		return nil, ErrTransportKind
 	}
-	if c.Offline && tr.Kind() == ports.ViaNetwork {
+	if c.Offline && tr.Kind() == envelopeport.ViaNetwork {
 		return nil, ErrOffline
 	}
 	local, err := c.Kit.Local(ctx)
@@ -323,13 +386,21 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 		if err != nil {
 			return err
 		}
-		if st := l.coll.StateAtTip(slotNow); st != pool.CollectionOpenIncomplete {
-			return fmt.Errorf("%w: it is %s", ErrNotOpen, st)
+		if st := l.coll.StateAtTip(slotNow); st != signing.OpenIncomplete {
+			return notOpen(l.coll, st)
 		}
-		body, _, aux, err := c.bodyOf(l.coll)
+		body, view, aux, err := c.bodyOf(l.coll)
 		if err != nil {
 			return err
 		}
+		need, err := signings.Required(c.Viewer, l.coll.Body.CBOR)
+		if err != nil {
+			return err
+		}
+		if err := need.CheckSession(l.coll); err != nil {
+			return err
+		}
+		byFile := c.memberRule(l.coll, view, need)
 		ttlTime, err := c.Chain.SlotTime(ctx, l.coll.TTL)
 		if err != nil {
 			return err
@@ -353,7 +424,7 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 			return err
 		}
 		id := collectionID(in.Ref, l.coll)
-		cs := st.track(id, in.Ref)
+		cs := st.Track(hexColl(id), in.Ref)
 		cs.Body = hexHash([32]byte(l.coll.Body.ID))
 		var items []OutItem
 		for i, s := range l.coll.Slots {
@@ -361,10 +432,22 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 			switch {
 			case s.Filled():
 				r.Status = SlotFilled
+			case s.Role.IsCold() && !s.Assigned():
+				// Its holder has a file, not a session (SPO-Xparty-PRE-202).
+				r.Status = SlotByFile
 			default:
 				p, err := assignable(ps, s)
 				if err != nil {
 					r.Status, r.Err = SlotRefused, err
+					break
+				}
+				if s.Member && byFile != nil {
+					r.Status, r.Err = SlotRefused, byFile
+					ev := eventOf(now, "request-not-created", hexColl(id), i, l.coll.Body.ID)
+					ev.Peer, ev.Reason = p.Fingerprint.String(), byFile.Error()
+					if err := appendEvent(w, ev); err != nil {
+						return err
+					}
 					break
 				}
 				if !tr.Kind().IsFile() && coldSlots[s.Name] {
@@ -376,8 +459,7 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 					}
 					break
 				}
-				ss := cs.Slots[i]
-				if ss.LastRequest != "" && !in.Renew && ss.To == hexFP(p.Fingerprint) && ss.Expires > now.Unix() {
+				if !in.Renew && cs.Slots[i].WaitsFor(hexFP(p.Fingerprint), now) {
 					r.Status = SlotAlreadyRequested
 					break
 				}
@@ -392,9 +474,9 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 					r.Status, r.Err = SlotRefused, err
 					break
 				}
-				cs.Slots[i] = slotState{LastRequest: hexMsg(mid), RequestedAt: now.Unix(), Expires: expires.Unix(), To: hexFP(p.Fingerprint)}
+				cs.Ask(i, hexMsg(mid), hexFP(p.Fingerprint), now, expires)
 				items = append(items, OutItem{ID: hexMsg(mid), To: hexFP(p.Fingerprint), Type: string(party.TypeSigningRequest),
-					Collection: hexColl(id), Slot: i, Expires: expires.Unix(), Envelope: env, ColdKey: coldSlots[s.Name]})
+					Collection: hexColl(id), Slot: i, Expires: expires.Unix(), TTL: l.coll.TTL, Envelope: env, ColdKey: coldSlots[s.Name]})
 				ev := eventOf(now, "request-sealed", hexColl(id), i, l.coll.Body.ID)
 				ev.Peer, ev.Detail = p.Fingerprint.String(), hexMsg(mid)
 				if err := appendEvent(w, ev); err != nil {
@@ -425,7 +507,7 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 // authorise is step 8 of SPO-Xparty-PRE-002 for the coordinator: only the
 // messages a coordinator receives, from a party the role rules allow, with a
 // slot signer taken from the store and never from the message.
-func (c Coordinator) authorise(r ports.NamedReader, st coordState, ps []party.Party, o ports.OpenedEnvelope, sender party.Party, t party.Type, b party.Body) error {
+func (c Coordinator) authorise(r ports.NamedReader, st signing.Asked, ps []party.Party, o partyport.OpenedEnvelope, sender party.Party, t party.Type, b party.Body) error {
 	var concern party.Concern
 	switch m := b.(type) {
 	case party.SigningResponse:
@@ -443,7 +525,10 @@ func (c Coordinator) authorise(r ports.NamedReader, st coordState, ps []party.Pa
 			return err
 		}
 	case party.RotationAnnouncement:
-		return c.authoriseRotation(c.Clock.Now(), sender, m)
+		return c.rotation().Authorise(c.Clock.Now(), sender, m)
+	case party.ProofChallenge, party.ProofAnswer, party.Note, party.WalletBinding, party.WalletRevoke,
+		party.DeviceRevoke, party.ProofRenewal,
+		party.HoldTerms, party.HoldAnswer, party.HoldReceipt:
 	default:
 		return fmt.Errorf("%w: a coordinator does not receive a %s", party.ErrNotAuthorised, t)
 	}
@@ -451,8 +536,8 @@ func (c Coordinator) authorise(r ports.NamedReader, st coordState, ps []party.Pa
 }
 
 // slotConcern finds, in our own state, who signs the slot a response names.
-func (c Coordinator) slotConcern(r ports.NamedReader, st coordState, ps []party.Party, cid party.CollectionID, slot party.SlotID) party.Concern {
-	cs := st.find(cid)
+func (c Coordinator) slotConcern(r ports.NamedReader, st signing.Asked, ps []party.Party, cid party.CollectionID, slot party.SlotID) party.Concern {
+	cs := st.Find(hexColl(cid))
 	if cs == nil {
 		return party.Concern{}
 	}
@@ -475,13 +560,16 @@ func (c Coordinator) slotConcern(r ports.NamedReader, st coordState, ps []party.
 // another) and the sender is the recorded signer of that slot. Such a message is
 // not an impersonation, and the "not the signer of that slot" refusal is
 // kept for a live collection and for any other sender (SPO-Xparty-INV-041).
-func (c Coordinator) lateSigner(r ports.NamedReader, st coordState, cid party.CollectionID, slot party.SlotID, sender party.Party) bool {
-	cs := st.find(cid)
+func (c Coordinator) lateSigner(r ports.NamedReader, st signing.Asked, cid party.CollectionID, slot party.SlotID, sender party.Party) bool {
+	cs := st.Find(hexColl(cid))
 	if cs == nil {
 		return false
 	}
-	ss, ok := cs.Slots[int(slot)]
-	if !ok || ss.LastRequest == "" || ss.To != hexFP(sender.Fingerprint) {
+	who := hexFP(sender.Fingerprint)
+	if cs.TookBackFrom(int(slot), who) {
+		return true // the request was taken back (SPO-Xparty-INV-203)
+	}
+	if !cs.AskedOf(int(slot), who) {
 		return false
 	}
 	if cs.Closed != "" {
@@ -493,13 +581,6 @@ func (c Coordinator) lateSigner(r ports.NamedReader, st coordState, cid party.Co
 	l, err := c.loadCollection(r, c.TxIDs, cs.Ref)
 	return errors.Is(err, ErrNoCollection) || (err == nil && collectionID(cs.Ref, l.coll) != cid)
 }
-
-// refusal is a refusal found inside a transaction: it rolls the transaction
-// back and is recorded afterwards.
-type refusal struct{ err error }
-
-func (r *refusal) Error() string { return r.err.Error() }
-func (r *refusal) Unwrap() error { return r.err }
 
 // Handle takes one envelope that arrived by file or over a network and runs
 // the whole of SPO-Xparty-PRE-002 (decrypt, version, sender, signature,
@@ -517,7 +598,7 @@ func (r *refusal) Unwrap() error { return r.err }
 // effect and without a security event (SPO-Xparty-INV-017).
 //
 // spec: SPO-Xparty-PRE-002, SPO-Xparty-PRE-005, SPO-Xparty-INV-006, SPO-Xparty-INV-007, SPO-Xparty-INV-010, SPO-Xparty-INV-014, SPO-Xparty-INV-015, SPO-Xparty-INV-017, SPO-Xparty-INV-021, SPO-Xparty-INV-024, SPO-Xparty-SEC-002, SPO-Xparty-OUT-004, SPO-Xparty-OUT-005
-func (c Coordinator) Handle(ctx context.Context, rcv ports.Received) (Handled, error) {
+func (c Coordinator) Handle(ctx context.Context, rcv envelopeport.Received) (Handled, error) {
 	raw, via := rcv.Envelope, rcv.Via()
 	if c.Offline && !via.IsFile() {
 		return Handled{}, ErrOffline
@@ -532,7 +613,7 @@ func (c Coordinator) Handle(ctx context.Context, rcv ports.Received) (Handled, e
 	if err != nil {
 		return Handled{}, err
 	}
-	var o ports.OpenedEnvelope
+	var o partyport.OpenedEnvelope
 	var body party.Body
 	var answered, dup, late bool // dup: the id is that of an accepted answer; answered: it is that slot's; late: see lateSigner
 	err = c.Store.View(ctx, func(r ports.NamedReader) error {
@@ -548,7 +629,7 @@ func (c Coordinator) Handle(ctx context.Context, rcv ports.Received) (Handled, e
 			return err
 		}
 		body, err = o.Admit(func(id party.MessageID) (bool, error) {
-			if st.isAnswer(hexMsg(id)) {
+			if st.IsAnswer(hexMsg(id)) {
 				dup = true
 				return false, nil // INV-017: acknowledged below, if it names its own slot
 			}
@@ -583,9 +664,9 @@ func (c Coordinator) Handle(ctx context.Context, rcv ports.Received) (Handled, e
 			}
 			switch m := body.(type) {
 			case party.SigningResponse:
-				answered = st.answeredBy(m.Collection, m.Slot, hexMsg(o.ID()))
+				answered = st.AnsweredBy(hexColl(m.Collection), int(m.Slot), hexMsg(o.ID()))
 			case party.SigningRefusal:
-				answered = st.answeredBy(m.Collection, m.Slot, hexMsg(o.ID()))
+				answered = st.AnsweredBy(hexColl(m.Collection), int(m.Slot), hexMsg(o.ID()))
 			}
 			return nil
 		})
@@ -596,10 +677,13 @@ func (c Coordinator) Handle(ctx context.Context, rcv ports.Received) (Handled, e
 			h.Effect, h.Reason = "acknowledged", "duplicate of an accepted answer"
 			return h, nil
 		}
-		return c.refuse(ctx, o, ports.ErrReplay, now)
+		return c.refuse(ctx, o, partyport.ErrReplay, now)
 	}
 	if late {
 		return c.onLate(ctx, o, body, now)
+	}
+	if isCommon(body) {
+		return c.handleCommon(ctx, o, body, via, now)
 	}
 	err = c.Store.Update(ctx, func(w ports.NamedWriter) error {
 		var err error
@@ -610,16 +694,14 @@ func (c Coordinator) Handle(ctx context.Context, rcv ports.Received) (Handled, e
 			h, err = c.onRefusal(w, o, m, now)
 		case party.Hello:
 			h, err = c.onHello(w, o, now)
-		case party.RotationAnnouncement:
-			h, err = c.onRotation(w, o, m, via, now)
 		}
 		return err
 	})
-	var rf *refusal
+	var rf *appmail.Refusal
 	if errors.As(err, &rf) {
 		// The refusal was found while applying the effect: nothing of the
 		// effect was kept; the reason is recorded on its own.
-		return c.refuse(ctx, o, rf.err, now)
+		return c.refuse(ctx, o, rf.Err, now)
 	}
 	if err != nil {
 		return Handled{}, err
@@ -632,17 +714,6 @@ func (c Coordinator) Handle(ctx context.Context, rcv ports.Received) (Handled, e
 	return h, nil
 }
 
-// refuse records the refusal of an authenticated sender's message, coalesced
-// per sender and reason (SPO-Xparty-INV-023), and returns the Handled for it.
-func (c Coordinator) refuse(ctx context.Context, o ports.OpenedEnvelope, why error, now time.Time) (Handled, error) {
-	ev := eventOf(now, "message-refused", "", 0, [32]byte{})
-	ev.Peer, ev.Reason, ev.Detail = o.Sender().Fingerprint.String(), why.Error(), string(o.Type())
-	if uerr := c.Store.Update(ctx, func(w ports.NamedWriter) error { return appendRefusal(w, ev) }); uerr != nil {
-		return Handled{}, uerr
-	}
-	return Handled{Type: o.Type(), Sender: o.Sender().Fingerprint, HasSender: true, Refused: true, Reason: why.Error()}, nil
-}
-
 // onLate takes a response or a refusal that reached a closed collection from the
 // party its request was sealed to, and whose id was not accepted before. It has
 // no effect on the collection. Its id is recorded in the replay log, so that
@@ -650,7 +721,7 @@ func (c Coordinator) refuse(ctx context.Context, o ports.OpenedEnvelope, why err
 // by the replay check, and not as an impersonation), and one event of its own
 // kind records it: not a refusal, and not coalesced into one
 // (SPO-Xparty-INV-041).
-func (c Coordinator) onLate(ctx context.Context, o ports.OpenedEnvelope, body party.Body, now time.Time) (Handled, error) {
+func (c Coordinator) onLate(ctx context.Context, o partyport.OpenedEnvelope, body party.Body, now time.Time) (Handled, error) {
 	var cid party.CollectionID
 	var slot party.SlotID
 	switch m := body.(type) {
@@ -659,33 +730,33 @@ func (c Coordinator) onLate(ctx context.Context, o ports.OpenedEnvelope, body pa
 	case party.SigningRefusal:
 		cid, slot = m.Collection, m.Slot
 	}
-	h := Handled{Type: o.Type(), Sender: o.Sender().Fingerprint, HasSender: true, Effect: "late-response", Reason: "the collection was already closed"}
+	h := Handled{Type: o.Type(), Sender: o.Sender().Fingerprint, HasSender: true, Effect: "late-response", Reason: "the collection was already closed, or the request was withdrawn"}
 	err := c.Store.Update(ctx, func(w ports.NamedWriter) error {
-		if err := c.Replay.Record(w, o.Sender().Fingerprint, o.ID(), o.Expires(), now); err != nil {
-			return &refusal{err}
+		if err := c.accept(w, o, now, "it came after the collection was closed or the request withdrawn: it has no effect"); err != nil {
+			return err
 		}
 		ev := eventOf(now, "late-response", hexColl(cid), int(slot), [32]byte{})
 		ev.Peer, ev.Reason, ev.Detail = o.Sender().Fingerprint.String(), h.Reason, string(o.Type())
 		return appendEvent(w, ev)
 	})
-	var rf *refusal
+	var rf *appmail.Refusal
 	if errors.As(err, &rf) {
-		return c.refuse(ctx, o, rf.err, now)
+		return c.refuse(ctx, o, rf.Err, now)
 	}
 	return h, err
 }
 
-func (c Coordinator) onHello(w ports.NamedWriter, o ports.OpenedEnvelope, now time.Time) (Handled, error) {
+func (c Coordinator) onHello(w ports.NamedWriter, o partyport.OpenedEnvelope, now time.Time) (Handled, error) {
 	// A Hello authenticates the connection, and it is how the coordinator
 	// learns that a signer is connected: every request of that signer that
 	// has no answer yet is sent again, with the same message id, until its slot
 	// is filled or it expires (SPO-Xparty-INV-017, INV-021). The Hello's id is
 	// kept until its expiry, at most five minutes.
 	if err := c.Replay.Record(w, o.Sender().Fingerprint, o.ID(), o.Expires(), now); err != nil {
-		return Handled{}, &refusal{err}
+		return Handled{}, appmail.Refused(err)
 	}
 	from := o.Sender().Fingerprint
-	if err := rearm(w, &from); err != nil {
+	if err := c.settle(w, func(b *mail.Outbox) { b.RearmRequests(&from) }); err != nil {
 		return Handled{}, err
 	}
 	ev := eventOf(now, "hello", "", 0, [32]byte{})
@@ -693,30 +764,31 @@ func (c Coordinator) onHello(w ports.NamedWriter, o ports.OpenedEnvelope, now ti
 	return Handled{Type: party.TypeHello, Sender: o.Sender().Fingerprint, HasSender: true, Effect: "hello"}, appendEvent(w, ev)
 }
 
-func (c Coordinator) onRefusal(w ports.NamedWriter, o ports.OpenedEnvelope, m party.SigningRefusal, now time.Time) (Handled, error) {
+func (c Coordinator) onRefusal(w ports.NamedWriter, o partyport.OpenedEnvelope, m party.SigningRefusal, now time.Time) (Handled, error) {
 	st, err := readCoord(w)
 	if err != nil {
 		return Handled{}, err
 	}
-	cs := st.find(m.Collection)
+	cs := st.Find(hexColl(m.Collection))
 	if cs == nil {
-		return Handled{}, &refusal{ErrNoCollection}
+		return Handled{}, appmail.Refused(ErrNoCollection)
 	}
 	ss := cs.Slots[int(m.Slot)]
 	if ss.LastRequest != hexMsg(m.Request) {
-		return Handled{}, &refusal{party.ErrStaleRequest}
+		return Handled{}, appmail.Refused(party.ErrStaleRequest)
 	}
-	ss.Refusal = m.Reason.String()
-	ss.Answered = hexMsg(o.ID())
-	cs.Slots[int(m.Slot)] = ss
+	if m.Reason == party.NoticeNotChecked {
+		return c.onNotChecked(w, o, m, st, cs, now)
+	}
+	cs.Refused(int(m.Slot), hexMsg(o.ID()), m.Reason.String())
 	if err := writeJSON(w, coordRef, st); err != nil {
 		return Handled{}, err
 	}
-	if err := settleRequest(w, ss.LastRequest); err != nil { // the answer arrived: stop re-sending the request
+	if err := c.settle(w, func(b *mail.Outbox) { b.Answered(ss.LastRequest, m.Reason.String(), now) }); err != nil { // the answer arrived: stop re-sending the request
 		return Handled{}, err
 	}
-	if err := c.Replay.Record(w, o.Sender().Fingerprint, o.ID(), o.Expires(), now); err != nil {
-		return Handled{}, &refusal{err}
+	if err := c.accept(w, o, now, "refused: "+m.Reason.String()); err != nil {
+		return Handled{}, err
 	}
 	ev := eventOf(now, "request-refused-by-signer", hexColl(m.Collection), int(m.Slot), [32]byte{})
 	ev.Peer, ev.Reason = o.Sender().Fingerprint.String(), m.Reason.String()
@@ -724,27 +796,50 @@ func (c Coordinator) onRefusal(w ports.NamedWriter, o ports.OpenedEnvelope, m pa
 		appendEvent(w, ev)
 }
 
+// onNotChecked records that the signer's device has the request and could not look
+// at the chain to check it. It is not an answer: the slot goes on waiting for one,
+// and the request that was sent stays the one it must name.
+//
+// spec: SPO-Xparty-INV-201
+func (c Coordinator) onNotChecked(w ports.NamedWriter, o partyport.OpenedEnvelope, m party.SigningRefusal, st signing.Asked, cs *signing.AskedSession, now time.Time) (Handled, error) {
+	if cs.NotChecked(int(m.Slot), now) {
+		if err := writeJSON(w, coordRef, st); err != nil {
+			return Handled{}, err
+		}
+		if err := c.settle(w, func(b *mail.Outbox) { b.Unchecked(hexMsg(m.Request), now) }); err != nil {
+			return Handled{}, err
+		}
+	}
+	if err := c.accept(w, o, now, "not a refusal: "+m.Reason.String()+". It is kept there and checked again"); err != nil {
+		return Handled{}, err
+	}
+	ev := eventOf(now, "request-not-checked-by-signer", hexColl(m.Collection), int(m.Slot), [32]byte{})
+	ev.Peer, ev.Reason = o.Sender().Fingerprint.String(), m.Reason.String()
+	return Handled{Type: party.TypeSigningRefusal, Sender: o.Sender().Fingerprint, HasSender: true, Effect: "not-checked", Reason: m.Reason.String()},
+		appendEvent(w, ev)
+}
+
 // onResponse is SPO-Xparty-PRE-005 and INV-014, in one transaction with the
 // replay entry.
-func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m party.SigningResponse, slotNow uint64, now time.Time) (Handled, error) {
+func (c Coordinator) onResponse(w ports.NamedWriter, o partyport.OpenedEnvelope, m party.SigningResponse, slotNow uint64, now time.Time) (Handled, error) {
 	h := Handled{Type: party.TypeSigningResponse, Sender: o.Sender().Fingerprint, HasSender: true}
 	st, err := readCoord(w)
 	if err != nil {
 		return h, err
 	}
-	cs := st.find(m.Collection)
+	cs := st.Find(hexColl(m.Collection))
 	if cs == nil {
-		return h, &refusal{ErrNoCollection}
+		return h, appmail.Refused(ErrNoCollection)
 	}
 	l, err := c.loadCollection(w, c.TxIDs, cs.Ref)
 	if err != nil {
-		return h, &refusal{err}
+		return h, appmail.Refused(err)
 	}
 	if collectionID(cs.Ref, l.coll) != m.Collection {
-		return h, &refusal{fmt.Errorf("%w: it was replaced by another", ErrNoCollection)}
+		return h, appmail.Refused(fmt.Errorf("%w: it was replaced by another", ErrNoCollection))
 	}
 	if int(m.Slot) >= len(l.coll.Slots) {
-		return h, &refusal{party.ErrWrongSlot}
+		return h, appmail.Refused(party.ErrWrongSlot)
 	}
 	slot := l.coll.Slots[m.Slot]
 	_, ps, err := c.loadParties(w)
@@ -759,11 +854,11 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m p
 	}
 	vkey, sig, err := party.DecodeWitness(m.Witness)
 	if err != nil {
-		return h, &refusal{err}
+		return h, appmail.Refused(err)
 	}
 	ss := cs.Slots[int(m.Slot)]
 	if ss.LastRequest == "" {
-		return h, &refusal{party.ErrStaleRequest} // no request was sent for the slot
+		return h, appmail.Refused(party.ErrStaleRequest) // no request was sent for the slot
 	}
 	last, err := msgOfHex(ss.LastRequest)
 	if err != nil {
@@ -774,7 +869,8 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m p
 	// completed the collection (INV-014): the duplicate of the response that
 	// completed it is not a refusal.
 	state := l.coll.StateAtTip(slotNow)
-	open := state == pool.CollectionOpenIncomplete || (state == pool.CollectionOpenComplete && slot.Filled())
+	// So is the good answer of a member who was asked and is not needed any more.
+	open := state == signing.OpenIncomplete || (state == signing.OpenComplete && (slot.Filled() || l.coll.Enough()))
 	err = party.AcceptResponse(party.SlotState{Collection: m.Collection, Slot: m.Slot,
 		CollectionOpen: open, Filled: slot.Filled(), AssignedSigner: assigned,
 		LastRequest: last, BodyHash: [32]byte(l.coll.Body.ID), KeyHash: [28]byte(slot.KeyHash)}, o.Sender().Fingerprint, m, vkey, sig)
@@ -784,44 +880,62 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o ports.OpenedEnvelope, m p
 	case errors.Is(err, party.ErrSlotFilled):
 		// INV-014: of two valid responses one is stored; the other is
 		// acknowledged without effect.
-		if err := c.Replay.Record(w, o.Sender().Fingerprint, o.ID(), o.Expires(), now); err != nil {
-			return h, &refusal{err}
+		if err := c.accept(w, o, now, "the slot was filled already: it has no effect"); err != nil {
+			return h, err
 		}
 		ev.Kind, ev.Detail = "response-acknowledged", "slot already filled: no effect"
 		h.Effect = "acknowledged"
 		return h, appendEvent(w, ev)
 	case err != nil:
-		return h, &refusal{err}
+		return h, appmail.Refused(err)
+	case l.coll.Enough():
+		if err := c.accept(w, o, now, "the shared wallet has its signatures already: it has no effect"); err != nil {
+			return h, err
+		}
+		cs.Accept(int(m.Slot), hexMsg(o.ID()))
+		if err := writeJSON(w, coordRef, st); err != nil {
+			return h, err
+		}
+		if err := c.settle(w, func(b *mail.Outbox) { b.Answered(ss.LastRequest, "", now) }); err != nil {
+			return h, err
+		}
+		ev.Kind, ev.Detail = "response-acknowledged", "the script has its signatures already: no effect"
+		h.Effect, h.Reason = "acknowledged", signing.ErrEnough.Error()
+		return h, appendEvent(w, ev)
 	}
-	if err := c.Replay.Record(w, o.Sender().Fingerprint, o.ID(), o.Expires(), now); err != nil {
-		return h, &refusal{err}
+	if err := c.accept(w, o, now, "the signature is in place"); err != nil {
+		return h, err
 	}
 	// Fill verifies the witness once more over the stored body and the
 	// slot's key hash, and is the compare-and-set on the collection version.
 	// A witness that arrives in an envelope is authenticated: not marked
 	// Unauthenticated, as an imported 05c file is (IF-007).
-	next, err := l.coll.Fill(pool.Fill{Slot: slot.Name, Witness: txbuild.Witness{VKey: vkey, Signature: sig}, ExpectVersion: l.coll.Version}, slotNow)
+	next, err := l.coll.Fill(signing.Fill{Slot: slot.Name, Witness: txbuild.Witness{VKey: vkey, Signature: sig}, ExpectVersion: l.coll.Version}, slotNow)
 	if err != nil {
-		return h, &refusal{err}
+		return h, appmail.Refused(err)
 	}
 	l.coll = next
 	if err := c.saveCollection(w, l); err != nil {
 		return h, err
 	}
-	ss.Answered = hexMsg(o.ID())
-	cs.Slots[int(m.Slot)] = ss
+	cs.Accept(int(m.Slot), hexMsg(o.ID()))
 	if err := writeJSON(w, coordRef, st); err != nil {
 		return h, err
 	}
-	if err := settleRequest(w, ss.LastRequest); err != nil { // the answer arrived: stop re-sending the request
+	if err := c.settle(w, func(b *mail.Outbox) { b.Answered(ss.LastRequest, "", now) }); err != nil { // the answer arrived: stop re-sending the request
 		return h, err
 	}
 	h.Effect = "filled"
-	h.Complete = next.StateAtTip(slotNow) == pool.CollectionOpenComplete
+	h.Complete = next.StateAtTip(slotNow) == signing.OpenComplete
 	if err := appendEvent(w, ev); err != nil {
 		return h, err
 	}
 	if h.Complete {
+		if cs.Ref.Kind == KindPool {
+			h.Pool, h.Payer = cs.Ref.Name, next.PayName
+		} else {
+			h.Collection = cs.Ref.Name
+		}
 		if err := appendEvent(w, eventOf(now, "collection-complete", hexColl(m.Collection), 0, [32]byte(next.Body.ID))); err != nil {
 			return h, err
 		}
@@ -838,7 +952,7 @@ func (c Coordinator) finish(ctx context.Context, cid party.CollectionID) error {
 		if err != nil {
 			return err
 		}
-		cs := st.find(cid)
+		cs := st.Find(hexColl(cid))
 		if cs == nil {
 			return ErrNoCollection
 		}
@@ -898,9 +1012,8 @@ func (c Coordinator) Close(ctx context.Context, ref CollectionRef, outcome party
 			return err
 		}
 		var items []OutItem
-		for i := range st.Collections {
-			cs := &st.Collections[i]
-			if cs.Ref != ref || cs.Closed != "" {
+		for cs := range st.Open() {
+			if cs.Ref != ref {
 				continue
 			}
 			cid, err := hexCollOf(cs.ID)
@@ -908,28 +1021,23 @@ func (c Coordinator) Close(ctx context.Context, ref CollectionRef, outcome party
 				return err
 			}
 			body.Collection = cid
-			sent := map[string]bool{}
-			for _, ss := range cs.Slots {
-				if ss.To == "" || sent[ss.To] {
-					continue
-				}
-				sent[ss.To] = true
+			for _, to := range cs.Recipients() {
 				for _, p := range ps {
-					if hexFP(p.Fingerprint) != ss.To || !p.Active() {
+					if hexFP(p.Fingerprint) != to || !p.Active() {
 						continue
 					}
 					env, mid, err := local.Seal(p.Identity, body, now, now.Add(24*time.Hour))
 					if err != nil {
 						return err
 					}
-					items = append(items, OutItem{ID: hexMsg(mid), To: ss.To, Type: string(party.TypeCollectionClosed),
+					items = append(items, OutItem{ID: hexMsg(mid), To: to, Type: string(party.TypeCollectionClosed),
 						Collection: cs.ID, Expires: now.Add(24 * time.Hour).Unix(), Envelope: env})
 				}
 			}
-			cs.Closed = string(outcome)
+			cs.Close(string(outcome))
 			// A closed collection asks for nothing more: its requests are not
 			// sent again when the signer connects.
-			if err := settleCollection(w, cs.ID); err != nil {
+			if err := c.settle(w, func(b *mail.Outbox) { b.CloseCollection(cs.ID, now) }); err != nil {
 				return err
 			}
 			ev := eventOf(now, "collection-"+string(outcome), cs.ID, 0, [32]byte{})
@@ -970,10 +1078,7 @@ func (c Coordinator) Sweep(ctx context.Context) ([]CollectionRef, error) {
 		if err != nil {
 			return err
 		}
-		for _, cs := range st.Collections {
-			if cs.Closed != "" {
-				continue
-			}
+		for cs := range st.Open() {
 			cid, err := hexCollOf(cs.ID)
 			if err != nil {
 				return err
@@ -991,7 +1096,7 @@ func (c Coordinator) Sweep(ctx context.Context) ([]CollectionRef, error) {
 				ds = append(ds, d)
 			case err != nil:
 				return err
-			case haveSlot && l.coll.StateAtTip(slotNow) == pool.CollectionExpired:
+			case haveSlot && l.coll.StateAtTip(slotNow) == signing.Expired:
 				ds = append(ds, decision{ref: cs.Ref, outcome: party.OutcomeExpired})
 			}
 		}
@@ -1018,7 +1123,7 @@ func (c Coordinator) Sweep(ctx context.Context) ([]CollectionRef, error) {
 // request carried. A collection whose body was not recorded, a submission whose
 // recorded transaction id is not that body's, and a record that cannot be read,
 // are a discard (SPO-Xparty-INV-035).
-func (c Coordinator) submittedAfterRequest(r ports.NamedReader, cs collState) (id chain.TxID, queued, ok bool) {
+func (c Coordinator) submittedAfterRequest(r ports.NamedReader, cs *signing.AskedSession) (id chain.TxID, queued, ok bool) {
 	if cs.Ref.Kind != KindPool || cs.Body == "" {
 		return id, false, false
 	}
@@ -1035,12 +1140,7 @@ func (c Coordinator) submittedAfterRequest(r ports.NamedReader, cs collState) (i
 			return id, p.Queued, true
 		}
 	}
-	first := int64(0)
-	for _, ss := range cs.Slots {
-		if ss.RequestedAt != 0 && (first == 0 || ss.RequestedAt < first) {
-			first = ss.RequestedAt
-		}
-	}
+	first := cs.FirstAsked()
 	sref, err := c.collectionRef(cs.Ref)
 	if err != nil || first == 0 {
 		return id, false, false
@@ -1084,10 +1184,7 @@ func (c Coordinator) OnRevoke(w ports.NamedWriter, revoked party.Party) error {
 		return err
 	}
 	now := c.Clock.Now()
-	for _, cs := range st.Collections {
-		if cs.Closed != "" {
-			continue
-		}
+	for cs := range st.Open() {
 		l, err := c.loadCollection(w, c.TxIDs, cs.Ref)
 		if errors.Is(err, ErrNoCollection) {
 			continue
@@ -1116,7 +1213,7 @@ func (c Coordinator) OnRevoke(w ports.NamedWriter, revoked party.Party) error {
 			}
 		}
 	}
-	_, err = dropTo(w, revoked.Fingerprint)
+	_, err = c.dropTo(w, revoked.Fingerprint)
 	return err
 }
 
@@ -1124,7 +1221,7 @@ func (c Coordinator) OnRevoke(w ports.NamedWriter, revoked party.Party) error {
 // over a network. It fails closed: a history that cannot be read for certain
 // counts as cold.
 func (c Coordinator) coldSlots(ctx context.Context, ref CollectionRef) map[string]bool {
-	var slots []pool.Slot
+	var slots []signing.Slot
 	_ = c.Store.View(ctx, func(r ports.NamedReader) error {
 		if l, err := c.loadCollection(r, c.TxIDs, ref); err == nil {
 			slots = l.coll.Slots
@@ -1138,22 +1235,20 @@ func (c Coordinator) coldSlots(ctx context.Context, ref CollectionRef) map[strin
 	return out
 }
 
-// coldKey is the cold-key rule for one slot: a cold role (pool cold or committee
+// coldKey is the cold-key rule for one slot (signing.Slot.NeverOverNetwork): a cold
+// role (pool cold or committee
 // cold) named by the slot, or an identity ever recorded in one. An error reading
 // the history refuses (fails closed).
-func (c Coordinator) coldKey(ctx context.Context, s pool.Slot) bool {
-	if s.Role.IsCold() {
-		return true
-	}
-	if c.History == nil {
-		return false
+func (c Coordinator) coldKey(ctx context.Context, s signing.Slot) bool {
+	if s.NeverOverNetwork(false) || c.History == nil {
+		return s.NeverOverNetwork(false)
 	}
 	id, err := identity.NewRef(identity.KindKeyHash, s.KeyHash[:])
 	if err != nil {
 		return false // not a key hash: there is no history of keys to consult
 	}
 	h, known, err := c.History(ctx, id)
-	return err != nil || (known && h.HasColdRole())
+	return s.NeverOverNetwork(err != nil || (known && h.HasColdRole()))
 }
 
 // OnRotate is the hook for Node.AcceptRotation (SPO-Xparty-INV-032): inside the
@@ -1165,10 +1260,7 @@ func (c Coordinator) OnRotate(w ports.NamedWriter, retired, next party.Party) er
 	if err != nil {
 		return err
 	}
-	for _, cs := range st.Collections {
-		if cs.Closed != "" {
-			continue
-		}
+	for cs := range st.Open() {
 		l, err := c.loadCollection(w, c.TxIDs, cs.Ref)
 		if errors.Is(err, ErrNoCollection) {
 			continue
@@ -1198,7 +1290,7 @@ func (c Coordinator) SendInvite(ctx context.Context, partyName string, inv party
 	if tr.Sender() != nil && !tr.Kind().Known() {
 		return ErrTransportKind
 	}
-	if c.Offline && tr.Kind() == ports.ViaNetwork {
+	if c.Offline && tr.Kind() == envelopeport.ViaNetwork {
 		return ErrOffline
 	}
 	local, err := c.Kit.Local(ctx)

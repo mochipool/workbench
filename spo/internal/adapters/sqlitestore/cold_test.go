@@ -15,6 +15,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
 
@@ -57,7 +59,7 @@ func idOfKey(t *testing.T, s *Store, ref ports.Ref) identity.Ref {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := ports.IdentityOfVKey(role, b)
+	id, err := keyport.IdentityOfVKey(role, b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +252,7 @@ func idOfSeed(t *testing.T, w ports.Writer, ref ports.Ref) identity.Ref {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := ports.IdentityOfVKey(role, b)
+	id, err := keyport.IdentityOfVKey(role, b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,12 +449,12 @@ func TestHardwareColdRecordAsksTheAuthenticatorOncePerOperation(t *testing.T) {
 	}
 	// a source that cannot do two-salt assertions: refused before the PIN
 	weak := *f
-	weak.profile = &ports.FactorProfile{HMACSecret: true, CredProtect3: true, UserVerification: true, CTAP21: true}
+	weak.profile = &factorport.FactorProfile{HMACSecret: true, CredProtect3: true, UserVerification: true, CTAP21: true}
 	pins := 0
 	in := weak.inputs("devA", pinA)
 	in.PIN = func(context.Context) (*secret.Buffer, error) { pins++; return secret.Take([]byte(pinA)), nil }
 	s.SetColdSource(&ColdSource{Factors: &in})
-	if _, err := s.Open(ctx, coldRef); !errors.Is(err, ports.ErrFactorCapability) || pins != 0 {
+	if _, err := s.Open(ctx, coldRef); !errors.Is(err, factorport.ErrFactorCapability) || pins != 0 {
 		t.Fatalf("weak source: %v (pins %d)", err, pins)
 	}
 	// an impostor authenticator

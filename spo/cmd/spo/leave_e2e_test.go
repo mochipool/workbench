@@ -9,7 +9,6 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
-	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
@@ -23,7 +22,7 @@ func keptEncryptedColdWorkspace(t *testing.T) string {
 	if out, err := withPass(t, dir, testPass, "pool", "keys", "generate", poolName); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +31,7 @@ func keptEncryptedColdWorkspace(t *testing.T) string {
 		if err := w.Delete(ports.NamedRef{Name: poolName, Kind: ports.NodeSKey}); err != nil {
 			return err
 		}
-		return w.PutSecret(ports.NamedRef{Name: poolName + ".node", Kind: ports.UpstreamEncryptedSKey}, secret.Take(append([]byte(nil), enc...)))
+		return w.PutSecret(ports.NamedRef{Name: poolName + ".node", Kind: ports.UpstreamEncryptedSKey}, testSecret(t, append([]byte(nil), enc...)))
 	})
 	st.Close()
 	if err != nil {

@@ -28,6 +28,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // State is what settling decided for one transaction.
@@ -90,9 +94,9 @@ type Item struct {
 type Settler struct {
 	Settle   assets.Settle
 	Lister   ports.SourceLister
-	Watchers []ports.TxWatcher
+	Watchers []chainport.TxWatcher
 	Sleep    func(ctx context.Context, d time.Duration) error
-	Now      func() time.Time
+	Clock    ports.Clock
 	// Depth is the confirmation depth that counts as confirmed (0 is 1).
 	Depth uint64
 	// DryRun decides and writes nothing.
@@ -102,8 +106,8 @@ type Settler struct {
 	// TxIDs and Viewer derive the transaction id and the validity bound from
 	// the signed transaction a transfer file carries (RecordInTransferFile);
 	// without them nothing is recorded from a transfer file.
-	TxIDs  ports.TxIDCalculator
-	Viewer ports.TxViewer
+	TxIDs  txport.TxIDCalculator
+	Viewer reviewport.TxViewer
 }
 
 // ErrNoLister: the workspace cannot list its pending updates.
@@ -113,7 +117,7 @@ var ErrNoLister = errors.New("this workspace cannot list its pending updates; na
 const probeTimeout = 30 * time.Second
 
 func (s Settler) waiter() txconfirm.Waiter {
-	return txconfirm.Waiter{Watchers: s.Watchers, Sleep: s.Sleep, Now: s.Now, Probe: true, PollBudget: s.PollBudget}
+	return txconfirm.Waiter{Watchers: s.Watchers, Sleep: s.Sleep, Clock: s.Clock, Probe: true, PollBudget: s.PollBudget}
 }
 
 // Check asks the providers about one transaction as a probe: at most two polls,
@@ -285,7 +289,7 @@ func LeastDepth(answers []chain.ProviderAnswer) (least uint64, all bool) {
 // (assets.SettleFromBundle).
 //
 // spec: SPO-Xconfirm-PR-022
-func (s Settler) RecordInTransferFile(ctx context.Context, bundle ports.BundleStore) ([]Item, error) {
+func (s Settler) RecordInTransferFile(ctx context.Context, bundle transferport.BundleStore) ([]Item, error) {
 	if bundle == nil {
 		return nil, errors.New("txsettle: a transfer file is needed")
 	}
@@ -349,7 +353,7 @@ func (s Settler) RecordInTransferFile(ctx context.Context, bundle ports.BundleSt
 			if oc.Expired {
 				text = fmt.Sprintf("transaction %s expired: it can no longer be included", p.TxID)
 			}
-			date := s.Now().Format(time.RFC1123Z)
+			date := s.Clock.Now().Format(time.RFC1123Z)
 			err := bundle.MutateBundle(ctx, func(nb *transfer.Bundle) error {
 				_, err := nb.RecordOutcome(oc, date, text)
 				return err

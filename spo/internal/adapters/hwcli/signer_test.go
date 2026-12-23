@@ -16,15 +16,18 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/cose"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
-func envelopeOf(t *testing.T, b []byte) pool.Envelope {
+func envelopeOf(t *testing.T, b []byte) keyfile.Envelope {
 	t.Helper()
-	e, err := pool.ParseEnvelope(b)
+	e, err := keyfile.ParseEnvelope(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,14 +188,14 @@ func TestIssueOpCertMatchesTheVaultSigner(t *testing.T) {
 	kes := bytes.Repeat([]byte{0x42}, 32)
 	cold, _ := custody.As[custody.PoolCold](hwKey(custody.RolePoolCold, "mypool"))
 
-	got, err := s.IssueOpCert(context.Background(), cold, ports.OpCertRequest{KesVKey: kes, Counter: 7, KesPeriod: 300})
+	got, err := s.IssueOpCert(context.Background(), cold, signatureport.OpCertRequest{KesVKey: kes, Counter: 7, KesPeriod: 300})
 	if err != nil {
 		t.Fatal(err)
 	}
 	vault := vaultWithSeed(t, "mypool.node.skey", "StakePoolSigningKey_ed25519", fakeSeed(path))
 	want, err := native.VaultSigner{Vault: vault.Anchor()}.IssueOpCert(context.Background(),
 		cold,
-		ports.OpCertRequest{KesVKey: kes, Counter: 7, KesPeriod: 300})
+		signatureport.OpCertRequest{KesVKey: kes, Counter: 7, KesPeriod: 300})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +216,7 @@ func TestIssueOpCertMatchesTheVaultSigner(t *testing.T) {
 		t.Error("the counter copy survived")
 	}
 	// A second issue with another counter gives another certificate: nothing carries over.
-	got2, err := s.IssueOpCert(context.Background(), cold, ports.OpCertRequest{KesVKey: kes, Counter: 7, KesPeriod: 300})
+	got2, err := s.IssueOpCert(context.Background(), cold, signatureport.OpCertRequest{KesVKey: kes, Counter: 7, KesPeriod: 300})
 	if err != nil || !bytes.Equal(got, got2) {
 		t.Errorf("an issue with the same counter is not repeatable: %v", err)
 	}
@@ -221,15 +224,15 @@ func TestIssueOpCertMatchesTheVaultSigner(t *testing.T) {
 	// A failed issue returns nothing.
 	r.fake.Action = "rejected"
 	r.writeFake()
-	if out, err := s.IssueOpCert(context.Background(), cold, ports.OpCertRequest{KesVKey: kes, Counter: 8, KesPeriod: 300}); !errors.Is(err, hwcli.ErrRejected) || out != nil {
+	if out, err := s.IssueOpCert(context.Background(), cold, signatureport.OpCertRequest{KesVKey: kes, Counter: 8, KesPeriod: 300}); !errors.Is(err, hwcli.ErrRejected) || out != nil {
 		t.Errorf("rejected: %v %v", out, err)
 	}
 	// Refused for a Trezor.
 	tr := newRig(t, "Trezor", "2.7.2").open()
-	if _, err := tr.IssueOpCert(context.Background(), cold, ports.OpCertRequest{KesVKey: kes}); !errors.Is(err, hwcli.ErrNotSupported) {
+	if _, err := tr.IssueOpCert(context.Background(), cold, signatureport.OpCertRequest{KesVKey: kes}); !errors.Is(err, hwcli.ErrNotSupported) {
 		t.Errorf("trezor: %v", err)
 	}
-	if _, err := s.IssueOpCert(context.Background(), cold, ports.OpCertRequest{KesVKey: kes[:5]}); err == nil {
+	if _, err := s.IssueOpCert(context.Background(), cold, signatureport.OpCertRequest{KesVKey: kes[:5]}); err == nil {
 		t.Error("a short KES key was accepted")
 	}
 }
@@ -278,7 +281,7 @@ func TestWitnessMatchesTheVaultSignerAndDeclaresTheChangeKeys(t *testing.T) {
 	}
 
 	// The change output keys are declared (SPO-Ptx-INV-009).
-	if _, err := s.WitnessWith(context.Background(), pay, body, ports.HardwareTxOptions{ChangeKeys: []custody.KeyRef{pay, hwKey(custody.RoleStake, "w")}}); err != nil {
+	if _, err := s.WitnessWith(context.Background(), pay, body, txport.HardwareTxOptions{ChangeKeys: []custody.KeyRef{pay, hwKey(custody.RoleStake, "w")}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := flagValues(r.lastCall("transaction", "witness"), "--change-output-key-file"); len(got) != 2 {
@@ -341,7 +344,7 @@ func TestANonCanonicalBodyIsRefusedAndCanonicalizeFixesItBeforeSigning(t *testin
 	marked := legacyBody(t, "marked")
 	want := realBody(t, "marked") // the same body with the inputs as a tag-258 set
 	_, err := s.Witness(context.Background(), pay, marked)
-	var nc *ports.ErrNotHardwareCanonical
+	var nc *txport.ErrNotHardwareCanonical
 	if !errors.As(err, &nc) {
 		t.Fatalf("%v", err)
 	}
@@ -352,7 +355,7 @@ func TestANonCanonicalBodyIsRefusedAndCanonicalizeFixesItBeforeSigning(t *testin
 		t.Error("the device was asked to witness a body that is not canonical")
 	}
 
-	canon, changed, err := s.Canonicalize(context.Background(), marked, ports.HardwareTxOptions{})
+	canon, changed, err := s.Canonicalize(context.Background(), marked, txport.HardwareTxOptions{})
 	if err != nil || !changed {
 		t.Fatalf("%v %v", changed, err)
 	}
@@ -364,7 +367,7 @@ func TestANonCanonicalBodyIsRefusedAndCanonicalizeFixesItBeforeSigning(t *testin
 		t.Errorf("transform argv %v", a)
 	}
 	// Canonicalising a canonical body changes nothing.
-	again, changed, err := s.Canonicalize(context.Background(), canon, ports.HardwareTxOptions{})
+	again, changed, err := s.Canonicalize(context.Background(), canon, txport.HardwareTxOptions{})
 	if err != nil || changed || again.ID != canon.ID {
 		t.Errorf("%v %v", changed, err)
 	}
@@ -388,10 +391,10 @@ func TestANonCanonicalBodyIsRefusedAndCanonicalizeFixesItBeforeSigning(t *testin
 	rr.writeFake()
 	// transform does not gate on the action, so ask for the unrestricted-only body.
 	needs := unrestrictedBody(t)
-	if _, _, err := s2.Canonicalize(context.Background(), needs, ports.HardwareTxOptions{}); !errors.Is(err, hwcli.ErrExpertModeRequired) {
+	if _, _, err := s2.Canonicalize(context.Background(), needs, txport.HardwareTxOptions{}); !errors.Is(err, hwcli.ErrExpertModeRequired) {
 		t.Errorf("SECURITY from transform: %v", err)
 	}
-	if _, _, err := s2.Canonicalize(context.Background(), needs, ports.HardwareTxOptions{Unrestricted: true}); err != nil {
+	if _, _, err := s2.Canonicalize(context.Background(), needs, txport.HardwareTxOptions{Unrestricted: true}); err != nil {
 		t.Errorf("unrestricted: %v", err)
 	}
 }
@@ -402,19 +405,19 @@ func TestATransformThatBreaksTheAuxiliaryDataHashIsRefused(t *testing.T) {
 	// without the hash the body carries of it.
 	r := newRig(t, "Ledger", "8.0.8", func(f *fakeCfg, _ *hwcli.Config) { f.Misbehave = "stale-aux" })
 	s := r.open()
-	if _, _, err := s.Canonicalize(context.Background(), legacyBody(t, "metadata"), ports.HardwareTxOptions{}); !errors.Is(err, hwcli.ErrAuxDataHashStale) {
+	if _, _, err := s.Canonicalize(context.Background(), legacyBody(t, "metadata"), txport.HardwareTxOptions{}); !errors.Is(err, hwcli.ErrAuxDataHashStale) {
 		t.Errorf("%v", err)
 	}
 	// With no auxiliary data nothing is stale, as upstream: only the inputs change.
 	ok := newRig(t, "Ledger", "8.0.8").open()
-	canon, changed, err := ok.Canonicalize(context.Background(), legacyBody(t), ports.HardwareTxOptions{})
+	canon, changed, err := ok.Canonicalize(context.Background(), legacyBody(t), txport.HardwareTxOptions{})
 	if err != nil || !changed || canon.ID != realBody(t).ID {
 		t.Errorf("%v %v", changed, err)
 	}
 }
 
 // spec: SPO-Chw-INV-002
-// Exercised, still waived until a use case enables the hardware path: SPO-Ptx-PRE-005, SPO-21b-PRE-009
+// Exercised, still waived until a use case enables the hardware path: SPO-Ptx-PRE-005
 func TestDeviceOutputIsClassifiedAsTheSpecsSay(t *testing.T) {
 	var warned []string
 	r := newRig(t, "Ledger", "8.0.8", func(_ *fakeCfg, c *hwcli.Config) { c.OnWarning = func(s string) { warned = append(warned, s) } })
@@ -448,7 +451,7 @@ func TestDeviceOutputIsClassifiedAsTheSpecsSay(t *testing.T) {
 }
 
 // spec: SPO-21b-INV-006
-// Exercised, still waived until a use case enables the hardware path: SPO-21b-PR-001, SPO-21b-SEC-003, SPO-21b-PRE-009, SPO-24b-PR-001, SPO-Ptx-PR-001
+// Exercised, still waived until a use case enables the hardware path: SPO-21b-PR-001, SPO-21b-SEC-003, SPO-24b-PR-001, SPO-Ptx-PR-001
 func TestUnrestrictedModeIsNeverImplied(t *testing.T) {
 	r := newRig(t, "Ledger", "8.0.8")
 	s := r.open()
@@ -466,7 +469,7 @@ func TestUnrestrictedModeIsNeverImplied(t *testing.T) {
 		}
 	}
 	// With the explicit option the flag goes to transform and to witness.
-	if _, err := s.WitnessWith(context.Background(), pay, needs, ports.HardwareTxOptions{Unrestricted: true}); err != nil {
+	if _, err := s.WitnessWith(context.Background(), pay, needs, txport.HardwareTxOptions{Unrestricted: true}); err != nil {
 		t.Fatal(err)
 	}
 	if !contains(r.lastCall("transaction", "witness"), "--allow-unrestricted-mode") || !contains(r.lastCall("transaction", "transform"), "--allow-unrestricted-mode") {
@@ -477,7 +480,7 @@ func TestUnrestrictedModeIsNeverImplied(t *testing.T) {
 	if got := ks.Profile().Check(custody.Demand{Role: custody.RolePayment, Operation: custody.OpWitnessTx, Features: custody.NewFeatures(custody.FeatUnrestricted)}); got == "" {
 		t.Error("a Keystone has unrestricted mode")
 	}
-	if _, err := ks.WitnessWith(context.Background(), pay, needs, ports.HardwareTxOptions{Unrestricted: true}); !errors.Is(err, hwcli.ErrNotSupported) {
+	if _, err := ks.WitnessWith(context.Background(), pay, needs, txport.HardwareTxOptions{Unrestricted: true}); !errors.Is(err, hwcli.ErrNotSupported) {
 		t.Errorf("keystone: %v", err)
 	}
 	old := newRig(t, "Ledger", "7.9.9", func(_ *fakeCfg, c *hwcli.Config) { c.MinLedger = "6.0.3" }).open()
@@ -497,7 +500,7 @@ func TestMessageSigningAndPolicyIDThroughTheDevice(t *testing.T) {
 	const path = "1853H/1815H/0H/0H"
 	r.export(s, custody.RolePoolCold, "mypool", path)
 	payload := bytes.Repeat([]byte{7}, 32)
-	got, err := s.SignMessage(context.Background(), ports.MessageRequest{Key: hwKey(custody.RolePoolCold, "mypool"), Payload: payload})
+	got, err := s.SignMessage(context.Background(), signatureport.MessageRequest{Key: hwKey(custody.RolePoolCold, "mypool"), Payload: payload})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -512,10 +515,10 @@ func TestMessageSigningAndPolicyIDThroughTheDevice(t *testing.T) {
 	if len(flagValues(argv, "--message-hex")) != 1 || contains(argv, "--hashed") {
 		t.Errorf("argv %v", argv)
 	}
-	if _, err := s.SignMessage(context.Background(), ports.MessageRequest{Key: hwKey(custody.RolePoolCold, "mypool"), Payload: payload, Address: []byte{1}}); !errors.Is(err, hwcli.ErrNotSupported) {
+	if _, err := s.SignMessage(context.Background(), signatureport.MessageRequest{Key: hwKey(custody.RolePoolCold, "mypool"), Payload: payload, Address: []byte{1}}); !errors.Is(err, hwcli.ErrNotSupported) {
 		t.Errorf("raw address: %v", err)
 	}
-	if _, err := s.SignMessage(context.Background(), ports.MessageRequest{Key: hwKey(custody.RolePayment, "w"), Payload: payload}); !errors.Is(err, hwcli.ErrNotSupported) {
+	if _, err := s.SignMessage(context.Background(), signatureport.MessageRequest{Key: hwKey(custody.RolePayment, "w"), Payload: payload}); !errors.Is(err, hwcli.ErrNotSupported) {
 		t.Errorf("payment message: %v", err)
 	}
 
@@ -595,7 +598,7 @@ func TestSigningFilesComeFromTheStoreNotFromAnOperatorPath(t *testing.T) {
 	r.cfg.Files = hwcli.StoreFiles{Store: st.Anchor()}
 	sess := r.open()
 	cold := mustAs[custody.PoolCold](t, hwKey(custody.RolePoolCold, "mypool"))
-	if _, err := sess.IssueOpCert(context.Background(), cold, ports.OpCertRequest{KesVKey: bytes.Repeat([]byte{1}, 32), Counter: 1, KesPeriod: 1}); err != nil {
+	if _, err := sess.IssueOpCert(context.Background(), cold, signatureport.OpCertRequest{KesVKey: bytes.Repeat([]byte{1}, 32), Counter: 1, KesPeriod: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := (hwcli.StoreFiles{Store: st.Anchor()}).HardwareSigningFile(context.Background(), hwKey(custody.RoleKES, "x")); err == nil {
@@ -705,7 +708,7 @@ func TestCip36RewardsKeyOnTheSameDevice(t *testing.T) {
 	reg.Address = append(append([]byte{0x00}, h[:]...), bytes.Repeat([]byte{5}, 28)...)
 	stake := mustAs[custody.Stake](t, hwKey(custody.RoleStake, "w"))
 	pay := hwKey(custody.RolePayment, "w")
-	if _, err := s.SignCip36With(context.Background(), stake, reg, ports.Cip36HardwareOptions{RewardsKey: &pay}); err != nil {
+	if _, err := s.SignCip36With(context.Background(), stake, reg, signatureport.Cip36HardwareOptions{RewardsKey: &pay}); err != nil {
 		t.Fatal(err)
 	}
 	argv := r.lastCall("vote", "registration-metadata")
@@ -723,11 +726,11 @@ func TestCip36RewardsKeyOnTheSameDevice(t *testing.T) {
 	r.export(s, custody.RolePayment, "x", "1852H/1815H/0H/0/9")
 	x := hwKey(custody.RolePayment, "x")
 	n := r.called("vote")
-	if _, err := s.SignCip36With(context.Background(), stake, reg, ports.Cip36HardwareOptions{RewardsKey: &x}); err == nil {
+	if _, err := s.SignCip36With(context.Background(), stake, reg, signatureport.Cip36HardwareOptions{RewardsKey: &x}); err == nil {
 		t.Error("a foreign payment key accepted")
 	}
 	st := hwKey(custody.RoleStake, "w")
-	if _, err := s.SignCip36With(context.Background(), stake, reg, ports.Cip36HardwareOptions{RewardsKey: &st}); err == nil {
+	if _, err := s.SignCip36With(context.Background(), stake, reg, signatureport.Cip36HardwareOptions{RewardsKey: &st}); err == nil {
 		t.Error("a stake key accepted as rewards key")
 	}
 	if r.called("vote") != n {
@@ -760,9 +763,9 @@ func TestWitnessManyIsOneCallWithOneWitnessPerKey(t *testing.T) {
 	s := r.open()
 	r.export(s, custody.RolePoolCold, "p", "1853H/1815H/0H/0H")
 	r.export(s, custody.RolePayment, "p", "1852H/1815H/0H/0/0")
-	body := realBody(t, "combined")
+	body := retirementBody(t)
 	keys := []custody.KeyRef{hwKey(custody.RolePoolCold, "p"), hwKey(custody.RolePayment, "p")}
-	ws, err := s.WitnessMany(context.Background(), keys, body, ports.HardwareTxOptions{})
+	ws, err := s.WitnessMany(context.Background(), keys, body, txport.HardwareTxOptions{})
 	if err != nil || len(ws) != 2 {
 		t.Fatalf("%v %v", ws, err)
 	}
@@ -775,16 +778,16 @@ func TestWitnessManyIsOneCallWithOneWitnessPerKey(t *testing.T) {
 	if len(flagValues(argv, "--hw-signing-file")) != 2 || len(flagValues(argv, "--out-file")) != 2 || r.called("transaction", "witness") != 1 {
 		t.Errorf("argv %v", argv)
 	}
-	if _, err := s.WitnessMany(context.Background(), []custody.KeyRef{keys[0], keys[0]}, body, ports.HardwareTxOptions{}); err == nil {
+	if _, err := s.WitnessMany(context.Background(), []custody.KeyRef{keys[0], keys[0]}, body, txport.HardwareTxOptions{}); err == nil {
 		t.Error("the same key twice")
 	}
-	if _, err := s.WitnessMany(context.Background(), nil, body, ports.HardwareTxOptions{}); err == nil {
+	if _, err := s.WitnessMany(context.Background(), nil, body, txport.HardwareTxOptions{}); err == nil {
 		t.Error("no key")
 	}
 	for _, m := range []string{"wrongkey", "badsig", "truncated"} {
 		r.fake.Misbehave = m
 		r.writeFake()
-		if _, err := s.WitnessMany(context.Background(), keys, body, ports.HardwareTxOptions{}); err == nil {
+		if _, err := s.WitnessMany(context.Background(), keys, body, txport.HardwareTxOptions{}); err == nil {
 			t.Errorf("%s: accepted", m)
 		}
 	}

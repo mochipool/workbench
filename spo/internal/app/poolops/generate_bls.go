@@ -7,6 +7,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // ErrBLSKeyExists means a BLS key of the pool is already stored
@@ -27,7 +28,7 @@ var ErrBLSHolder = errors.New("a BLS key can only be generated into the local st
 // decision as 04c): the signing key goes into the sealed store.
 type GenerateBLSKeys struct {
 	Store  ports.NamedStore
-	KeyGen ports.BLSKeyGenerator
+	KeyGen keyport.BLSKeyGenerator
 }
 
 // GenerateBLSKeysRequest names the pool and who holds the signing key.

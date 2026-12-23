@@ -16,7 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/sqlitestore"
 	"github.com/mochipool/workbench/spo/internal/domain/layout"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 )
 
 // ADR 0012 stage 3, work packages 4 and 5, through the real command tree: `store
@@ -43,9 +43,11 @@ func tempLeftovers(t *testing.T) int {
 	return len(m)
 }
 
-func snapshotOf(t *testing.T, dir string) ports.Snapshot {
+func snapshotOf(t *testing.T, dir string) layoutport.Snapshot {
 	t.Helper()
-	snap, _, err := sqlitestore.ReadSnapshot(context.Background(), filepath.Join(dir, "workspace.spo"), sqlitestore.SnapshotCredential{Passphrase: pass(testPass)})
+	p := pass(testPass)
+	defer p.Destroy()
+	snap, _, err := sqlitestore.ReadSnapshot(context.Background(), filepath.Join(dir, "workspace.spo"), sqlitestore.SnapshotCredential{Passphrase: p})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +64,7 @@ func pass(s string) *secret.Buffer {
 
 // spec: SPO-Xlayout-IF-002, SPO-Xlayout-PRE-020, SPO-Xlayout-OUT-020, SPO-Xlayout-OUT-021, SPO-Xlayout-OUT-022, SPO-Xlayout-INV-016
 func TestStoreVerifyLayoutStandard(t *testing.T) {
+	isolateTmp(t)
 	dir := copyWorkspace(t)
 	root := filepath.Join(t.TempDir(), "layout")
 	pin := exportLayout(t, dir, root)

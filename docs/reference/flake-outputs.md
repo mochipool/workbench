@@ -24,7 +24,7 @@ Refs in `flake.nix` must match `versions.nix`; see [Release set](./release-set.m
 | Setting | Value |
 | --- | --- |
 | `extra-substituters` | `https://cache.iog.io` |
-| `extra-trusted-public-keys` | `hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ=` |
+| `extra-trusted-public-keys` | `cache.iog.io:WRJe6Seo/cztEAe2f1vTQw26eX+7A37tnps9jdUsgJA=`, the key IOG's cache signs with since December 2026 and the one the pinned cardano-node release names. The older `hydra.iohk.io:` key is not trusted: it signs nothing this flake pins. |
 | `allow-import-from-derivation` | `true` |
 | `lazy-trees` | `false` |
 

@@ -13,8 +13,11 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/poolops"
 	"github.com/mochipool/workbench/spo/internal/app/wallet"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
@@ -93,26 +96,14 @@ func TestAWrongAccountHardwareAnswerIsRefused(t *testing.T) {
 	}
 }
 
-// fakeParties resolves a party name to a fingerprint; it implements only ByName.
-type fakeParties map[string]party.Fingerprint
-
-func (f fakeParties) ByName(_ ports.NamedReader, name string) (party.Party, error) {
-	if fp, ok := f[name]; ok {
-		return party.Party{Name: name, Fingerprint: fp}, nil
+// fakeParties resolves party names to fingerprints.
+func fakeParties(m map[string]identity.Fingerprint) func(ports.NamedReader, string) (identity.Fingerprint, error) {
+	return func(_ ports.NamedReader, name string) (identity.Fingerprint, error) {
+		if fp, ok := m[name]; ok {
+			return fp, nil
+		}
+		return identity.Fingerprint{}, ports.ErrNotFound
 	}
-	return party.Party{}, ports.ErrNotFound
-}
-func (fakeParties) ByFingerprint(ports.NamedReader, party.Fingerprint) (party.Party, error) {
-	return party.Party{}, ports.ErrNotFound
-}
-func (fakeParties) List(ports.NamedReader) ([]party.Party, error) { return nil, nil }
-func (fakeParties) Put(ports.NamedWriter, party.Party) error      { return nil }
-func (fakeParties) SetScope(ports.NamedWriter, string, party.Scope) (party.Party, error) {
-	return party.Party{}, nil
-}
-func (fakeParties) Revoke(ports.NamedWriter, string) (party.Party, error) { return party.Party{}, nil }
-func (fakeParties) Rotate(ports.NamedWriter, party.Fingerprint, party.Party, party.Party) error {
-	return nil
 }
 
 const mixedDescriptor = `{
@@ -170,7 +161,7 @@ func TestOneRegistrationRunsThroughTheSamePlanningForVaultDeviceAndRemote(t *tes
 		t.Fatal(err)
 	}
 	for name, vk := range map[string][]byte{"hw": hwAcc.StakeVKey, "va": vaultAcc.StakeVKey, "rem": remAcc.StakeVKey} {
-		env, err := pool.ParseEnvelope(vk)
+		env, err := keyfile.ParseEnvelope(vk)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -199,7 +190,7 @@ func TestOneRegistrationRunsThroughTheSamePlanningForVaultDeviceAndRemote(t *tes
 	uc := poolops.RegisterPool{Store: w.Store, Addresses: w.Ledger, Params: w.Chain, Tip: w.Chain, Utxos: w.Chain, Pipeline: w.Pipeline(),
 		PoolCerts: w.Ledger, StakeCerts: w.Ledger, TxIDs: w.Ledger, Hasher: w.Ledger, Clock: fixedClock{},
 		Pools: noPools{}, Sources: poolops.SingleSourceAcknowledged, OnSingle: noopSingle, AllowPending: true,
-		Parties: fakeParties{"bobparty": fp}}
+		Parties: fakeParties(map[string]identity.Fingerprint{"bobparty": fp})}
 	res, err := uc.Run(ctx, poolops.RegisterRequest{Pool: "mypool", Payer: "hw.payment"})
 	if err != nil {
 		t.Fatal(err)
@@ -207,7 +198,7 @@ func TestOneRegistrationRunsThroughTheSamePlanningForVaultDeviceAndRemote(t *tes
 	// With AllowPending a slot on a device is left for the operator's later run (as
 	// before), the remote one for its co-signer, and the vault answers the owner
 	// va in this run.
-	if res.State != pool.CollectionOpenIncomplete || len(res.Missing) != 4 {
+	if res.State != signing.OpenIncomplete || len(res.Missing) != 4 {
 		t.Fatalf("%+v", res)
 	}
 	if n := w.HW.Count("transaction", "witness"); n != 0 {

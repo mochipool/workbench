@@ -1,6 +1,8 @@
 package fido2cli
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
+
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
@@ -8,14 +10,14 @@ import (
 	"fmt"
 
 	"github.com/fxamacker/cbor/v2"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 // Flags of the authenticator data (WebAuthn level 2, section 6.1).
 const (
 	flagUP = 1 << 0
 	flagUV = 1 << 2
+	flagBE = 1 << 3 // backup eligible: the credential may be copied off the device
+	flagBS = 1 << 4 // backed up: it has been
 	flagAT = 1 << 6
 	flagED = 1 << 7
 )
@@ -29,7 +31,7 @@ var dec = func() cbor.DecMode {
 }()
 
 func malformed(format string, a ...any) error {
-	return fmt.Errorf("%w: %s", ports.ErrFactorMalformed, fmt.Sprintf(format, a...))
+	return fmt.Errorf("%w: %s", factorport.ErrFactorMalformed, fmt.Sprintf(format, a...))
 }
 
 func decodeB64(s string) ([]byte, error) {
@@ -191,4 +193,15 @@ func parseCredAuthData(ad []byte, rpID string) (credAuthData, error) {
 		out.credProtect = int(v)
 	}
 	return out, nil
+}
+
+// deviceBound refuses a credential that says it may be, or was, copied to other
+// devices. It is what the authenticator says of itself: nothing here attests it.
+//
+// spec: SPO-Xunlock-PRE-052
+func deviceBound(ad credAuthData) error {
+	if ad.flags&(flagBE|flagBS) != 0 {
+		return factorport.ErrFactorSynced
+	}
+	return nil
 }

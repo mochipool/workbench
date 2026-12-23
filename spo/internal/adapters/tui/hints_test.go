@@ -377,8 +377,9 @@ func TestFilePickerShowsALinkTargetAndFollowsOnlyOnASecondEnter(t *testing.T) {
 		t.Fatalf("a link was followed on the first Enter: dir %s note %q", p.dir, p.note)
 	}
 	h.press("enter")
-	if p.dir != outside {
-		t.Errorf("second Enter did not follow: %s", p.dir)
+	// the directory the link leads to, resolved (on macOS the temporary directory is under a link)
+	if target, err := filepath.EvalSymlinks(outside); err != nil || p.dir != target {
+		t.Errorf("second Enter did not follow: %s (%v)", p.dir, err)
 	}
 	// A file link is chosen only after the same confirmation.
 	p.dir = d

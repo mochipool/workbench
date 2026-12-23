@@ -1,13 +1,13 @@
 package scratchdir
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/scratchport"
+
 	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 func newScratch(t *testing.T) (*Dir, string) {
@@ -81,7 +81,7 @@ func TestOpenRefusesAHardLinkedOrNonRegularFile(t *testing.T) {
 	if err := os.Link(other, filepath.Join(root, "linked")); err != nil {
 		t.Skip("hard links not available:", err)
 	}
-	if _, err := d.Open("linked"); !errors.Is(err, ports.ErrScratchUnsafe) {
+	if _, err := d.Open("linked"); !errors.Is(err, scratchport.ErrScratchUnsafe) {
 		t.Errorf("a file with two links: %v", err)
 	}
 	os.Mkdir(filepath.Join(root, "adir"), 0o700)
@@ -117,7 +117,7 @@ func TestEntriesRemoveAndSymlinkParent(t *testing.T) {
 	dir, _ := d.MakeDir(".spo-backup-")
 	os.WriteFile(filepath.Join(root, "f"), []byte("x"), 0o600)
 	os.Symlink("/nonexistent", filepath.Join(root, "l"))
-	got := map[string]ports.ScratchKind{}
+	got := map[string]scratchport.ScratchKind{}
 	owned := map[string]bool{}
 	ents, err := d.Entries()
 	if err != nil {
@@ -126,7 +126,7 @@ func TestEntriesRemoveAndSymlinkParent(t *testing.T) {
 	for _, e := range ents {
 		got[e.Name], owned[e.Name] = e.Kind, e.Owned
 	}
-	if got[dir] != ports.ScratchDirectory || got["f"] != ports.ScratchRegular || got["l"] != ports.ScratchSymlink || !owned["f"] {
+	if got[dir] != scratchport.ScratchDirectory || got["f"] != scratchport.ScratchRegular || got["l"] != scratchport.ScratchSymlink || !owned["f"] {
 		t.Fatalf("%v %v", got, owned)
 	}
 	// a directory named like a scratch directory but really a symlink to elsewhere

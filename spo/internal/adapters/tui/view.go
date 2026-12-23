@@ -1,24 +1,34 @@
 package tui
 
 import (
-	tea "charm.land/bubbletea/v2"
-	"context"
-	"errors"
 	"fmt"
 	"strings"
 
-	"charm.land/lipgloss/v2"
-	"github.com/mattn/go-runewidth"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/tui/theme"
+	"github.com/mochipool/workbench/spo/internal/adapters/tui/ui"
 	"github.com/mochipool/workbench/spo/internal/platform/uihint"
 )
 
-var (
-	titleStyle  = lipgloss.NewStyle().Bold(true)
-	dimStyle    = lipgloss.NewStyle().Faint(true)
-	selStyle    = lipgloss.NewStyle().Reverse(true)
-	errStyle    = lipgloss.NewStyle().Bold(true)
-	promptStyle = lipgloss.NewStyle().Bold(true)
+// Every screen is drawn in one frame (ui.Frame): the header (the workspace, its
+// network as a badge, its mode and how it is open), the tab bar of the places,
+// the body, the status bar and the line of keys. The styles are the theme's
+// tokens (m.th), and a style is applied only to text that was cleaned first.
+//
+// spec: SPO-Xmail-IF-701, SPO-Xmail-SEC-703
+
+// The tones, by their names here.
+const (
+	toneNeutral = theme.Neutral
+	toneAccent  = theme.Accent
+	toneOK      = theme.OK
+	toneWarn    = theme.Warn
+	toneDanger  = theme.Danger
+	toneInfo    = theme.Info
 )
 
 // fit cuts a plain line to w columns.
@@ -26,7 +36,7 @@ func fit(s string, w int) string {
 	if w < 4 {
 		w = 4
 	}
-	return runewidth.Truncate(s, w, "…")
+	return ansi.Truncate(s, w, "…")
 }
 
 // wrap breaks a plain text into lines of at most w columns.
@@ -43,7 +53,7 @@ func wrap(s string, w int) []string {
 		var cur strings.Builder
 		width := 0
 		for _, r := range line {
-			rw := runewidth.RuneWidth(r)
+			rw := ansi.StringWidth(string(r))
 			if width+rw > w {
 				out = append(out, cur.String())
 				cur.Reset()
@@ -57,12 +67,26 @@ func wrap(s string, w int) []string {
 	return out
 }
 
-func (m *model) bodyHeight() int {
-	if h := m.h - 4; h > 3 {
-		return h
+// wrapUnder is wrap with every row after the first of a line set in, so that a long
+// text a peer chose cannot start a row that looks like a line of this program.
+//
+// spec: SPO-Xmail-SEC-013
+func wrapUnder(s string, w int) []string {
+	const in = "      "
+	first := wrap(s, w)
+	if len(first) < 2 {
+		return first
 	}
-	return 3
+	out := first[:1:1]
+	for _, l := range wrap(strings.TrimPrefix(s, first[0]), w-len(in)) {
+		out = append(out, in+l)
+	}
+	return out
 }
+
+// bodyHeight is the rows of the frame's body: what every screen lays out for,
+// and what the review counts as seen.
+func (m *model) bodyHeight() int { return ui.BodyRows(m.h) }
 
 // View is the screen: on the alternate screen, with no mouse reporting.
 func (m *model) View() tea.View {
@@ -75,324 +99,521 @@ func (m *model) View() tea.View {
 // notice is drawn: a prompt is still answered (keys work) and a typed secret
 // is still never drawn.
 const (
-	minCols = 40
-	minRows = 10
+	minCols = ui.MinWidth
+	minRows = ui.MinHeight
 )
+
+// keys is what a screen says on the line of keys: a note about its state, and
+// the hints when they are not the short help of its context.
+type keys struct {
+	note  string
+	hints []ui.Hint
+}
 
 func (m *model) render() string {
 	if m.w < minCols || m.h < minRows {
 		msg := fmt.Sprintf("spo: the terminal is %dx%d; this screen needs at least %dx%d. Make it larger, or press ctrl+c to cancel or quit.", m.w, m.h, minCols, minRows)
-		return strings.Join(wrapWords(msg, max(m.w-1, 4)), "\n")
+		return ui.Notice(m.th, msg, m.w)
 	}
+	if m.lock.on {
+		return m.lockView()
+	}
+	w, h := ui.ContentWidth(m.w), m.bodyHeight()
+	ctx := m.context()
 	var body []string
-	var help string
+	var ks keys
 	switch {
-	case m.unlock != nil:
-		body, help = m.unlockView()
-	case m.picker != nil:
-		body, help = m.pickerView()
-	case m.screen == scImport:
-		body, help = m.importView()
-	case m.screen == scForm:
-		body, help = m.formView()
-	case m.screen == scRun:
-		body, help = m.runView()
-	case m.screen == scSession:
-		body, help = m.sessionView()
+	case m.help && m.ask == nil:
+		// Alone on the body: a screen drawn under the help would count as read
+		// (the review of a signing request) while the operator cannot see it.
+		body = ui.Overlay(m.th, nil, m.helpBox(min(w, 84), h), w, h)
+	case m.screen == scMenu && m.filtering && m.ask == nil && m.unlock == nil && m.picker == nil && m.next == nil:
+		under, _ := m.menuView()
+		body = ui.Overlay(m.th, under, m.paletteBox(min(w-2, 100), h), w, h)
 	default:
-		body, help = m.menuView()
+		body, ks = m.bodyView()
 	}
-	h := m.bodyHeight()
-	for len(body) < h {
-		body = append(body, "")
-	}
-	body = body[:h]
-	var b strings.Builder
-	b.WriteString(m.header() + "\n\n")
-	b.WriteString(strings.Join(body, "\n"))
-	b.WriteString("\n\n" + dimStyle.Render(fit(help, m.w-1)))
-	return b.String()
+	return ui.Frame{
+		Header: m.header(),
+		Tabs:   m.tabBar(),
+		Body:   body,
+		Status: m.statusLine(),
+		Keys:   m.keyLine(ctx, ks),
+	}.Render(m.th, m.w, m.h)
 }
 
+// bodyView is the body of the screen and what its line of keys says.
+func (m *model) bodyView() ([]string, keys) {
+	switch {
+	case m.ask != nil:
+		return m.askView()
+	case m.unlock != nil:
+		return m.unlockView()
+	case m.picker != nil:
+		return m.pickerView()
+	case m.next != nil:
+		return m.nextView()
+	case m.screen == scImport:
+		return m.importView()
+	case m.screen == scForm:
+		return m.formView()
+	case m.screen == scRun:
+		return m.runView()
+	case m.screen == scInbox || m.screen == scOutbox || m.screen == scPeers:
+		return m.listView()
+	case m.screen == scActivity:
+		return m.activityView()
+	case m.screen == scThread:
+		return m.threadView()
+	}
+	return m.menuView()
+}
+
+// context is what the keys mean now, for the line of keys and the help.
+func (m *model) context() keyCtx {
+	switch {
+	case m.lock.on:
+		return ctxLock
+	case m.ask != nil:
+		return ctxAsk
+	case m.unlock != nil:
+		return ctxUnlock
+	case m.picker != nil:
+		return ctxPicker
+	case m.next != nil:
+		return ctxNext
+	case m.help:
+		return ctxHelp
+	}
+	switch m.screen {
+	case scImport:
+		if m.imp != nil {
+			switch m.imp.stage {
+			case stFolders:
+				return ctxImportFolders
+			case stSelect:
+				return ctxImportSelect
+			}
+		}
+		return ctxImportSummary
+	case scForm:
+		return ctxForm
+	case scRun:
+		switch r := m.run; {
+		case r == nil, r.done:
+			return ctxDone
+		case r.prompt != nil:
+			return ctxPrompt
+		}
+		return ctxRunning
+	case scInbox:
+		return ctxInbox
+	case scOutbox:
+		return ctxOutbox
+	case scPeers:
+		return ctxPeers
+	case scActivity:
+		if m.desk.prompt() != nil {
+			return ctxActivityPrompt
+		}
+		return ctxActivity
+	case scThread:
+		return ctxThread
+	}
+	if m.filtering {
+		return ctxPalette
+	}
+	return ctxMenu
+}
+
+// keyLine is the line of keys: the screen's note, then its hints.
+func (m *model) keyLine(c keyCtx, ks keys) string {
+	hints := ks.hints
+	if hints == nil {
+		hints = m.shortHelp(c)
+	}
+	return ui.KeyHelp(m.th, ks.note, hints, ui.ContentWidth(m.w))
+}
+
+// header names the workspace, its network and mode, and how it is open. When
+// that does not fit, the path of the workspace is shortened from the left: how
+// it is open (read-only, open for writing) matters more than where it is.
+//
+// spec: SPO-Xmail-IF-047, SPO-Xmail-SEC-702
 func (m *model) header() string {
-	s := m.status
-	parts := []string{"spo"}
-	// first after the name, so a narrow terminal cuts something else
-	if r := m.reviewsLine(); r != "" {
-		parts = append(parts, r)
-	}
-	if s.Workspace != "" {
-		parts = append(parts, "workspace "+s.Workspace)
-	}
+	s, t := m.status, m.th
+	var rest []string
 	if s.Network != "" {
-		parts = append(parts, "network "+s.Network)
+		rest = append(rest, ui.NetworkBadge(t, CleanLine(s.Network)))
 	}
 	if s.Mode != "" {
-		parts = append(parts, "mode "+s.Mode)
+		rest = append(rest, t.Muted.Render("mode "+CleanLine(s.Mode)))
 	}
-	if s.State != "" {
-		parts = append(parts, s.State)
+	switch {
+	case m.desk.have && m.desk.view.State != "":
+		rest = append(rest, t.Text.Render(CleanLine(m.desk.view.State)))
+	case s.State != "":
+		rest = append(rest, t.Text.Render(CleanLine(s.State)))
 	}
-	if m.loginNode != nil && (m.sess.phase != sessNone || m.sess.message != "") {
-		parts = append(parts, m.summary())
+	sep := t.Faint.Render(t.Glyphs.Sep)
+	// shortest is what is kept of a path: its last part, mostly
+	const shortest = 12
+	brand := t.Brand.Render("spo")
+	line := func(path string, facts ...string) string {
+		parts := []string{brand}
+		if path != "" {
+			parts = append(parts, t.Muted.Render(path))
+		}
+		return strings.Join(append(parts, facts...), sep)
 	}
-	return titleStyle.Render(fit(CleanLine(strings.Join(parts, "  ·  ")), m.w-1))
+	path, width := CleanLine(s.Workspace), ui.ContentWidth(m.w)
+	if over := ui.Width(line(path, rest...)) - width; over > 0 {
+		have := ui.Width(path)
+		if keep := max(have-over, shortest); keep < have {
+			path = ui.TruncateLeft(t, path, keep)
+		}
+	}
+	full := line(path, rest...)
+	if ui.Width(full) > width && len(rest) > 0 {
+		// still too long: how it is open goes first, and the rest is cut
+		full = strings.Join(append([]string{brand, rest[len(rest)-1], t.Muted.Render(path)}, rest[:len(rest)-1]...), sep)
+	}
+	return ui.Truncate(t, full, width)
 }
 
-func (m *model) menuView() ([]string, string) {
-	es := m.entries()
-	cur := m.cursor()
-	where := "commands"
-	if len(m.group) > 0 {
-		where = m.current().pathString()
+// tabOf is the tab of a screen.
+func (m *model) tabOf(s screen) string {
+	switch s {
+	case scInbox:
+		return "2"
+	case scOutbox:
+		return "3"
+	case scPeers:
+		return "4"
+	case scActivity:
+		return "5"
+	case scRun:
+		return "6"
+	case scThread:
+		if t := m.desk.thread; t != nil && t.back != scThread {
+			return m.tabOf(t.back)
+		}
+		return "4"
+	case scForm, scImport:
+		if m.from != s && m.from != scForm && m.from != scImport {
+			return m.tabOf(m.from)
+		}
 	}
-	var lines []string
-	title := where
-	if m.filtering {
-		title = "search: " + m.filter.view() + "_"
+	return "1"
+}
+
+// tabBar is the places, with what waits in them.
+//
+// spec: SPO-Xmail-IF-701
+func (m *model) tabBar() string {
+	t := m.th
+	active := m.tabOf(m.screen)
+	tabs := []ui.Tab{{Key: "1", Label: "Commands"}}
+	d := &m.desk
+	if m.opts.Desk != nil {
+		inbox, outbox, peers, act := ui.Tab{Key: "2", Label: "Inbox"}, ui.Tab{Key: "3", Label: "Outbox"}, ui.Tab{Key: "4", Label: "Peers"}, ui.Tab{Key: "5", Label: "Activity"}
+		if d.have {
+			online, unread, decide, waiting := d.view.Counts()
+			if decide > 0 {
+				inbox.Counts = append(inbox.Counts, ui.Count{Text: fmt.Sprintf("!%d", decide), Tone: toneWarn})
+			}
+			if unread > 0 {
+				inbox.Counts = append(inbox.Counts, ui.Count{Text: fmt.Sprintf("*%d", unread), Tone: toneInfo})
+			}
+			if waiting > 0 {
+				outbox.Counts = append(outbox.Counts, ui.Count{Text: fmt.Sprint(waiting), Tone: toneNeutral})
+			}
+			if len(d.view.Peers) > 0 {
+				peers.Counts = append(peers.Counts, ui.Count{Text: fmt.Sprintf("%d/%d", online, len(d.view.Peers)), Tone: toneNeutral})
+			}
+		}
+		if d.prompt() != nil {
+			act.Counts = append(act.Counts, ui.Count{Text: "asks", Tone: toneWarn})
+		}
+		tabs = append(tabs, inbox, outbox, peers, act)
 	}
-	lines = append(lines, titleStyle.Render(fit(CleanLine(title), m.w-1)))
-	h := m.bodyHeight() - 1
-	if m.notice != "" {
-		// the relay session's outcome (logged out, tunnel did not stop)
-		lines = append(lines, errStyle.Render(fit(CleanLine(m.notice), m.w-1)))
-		h--
+	if r := m.run; r != nil {
+		run := ui.Tab{Key: "6", Label: "Run"}
+		switch {
+		case r.prompt != nil:
+			run.Counts = []ui.Count{{Text: "asks", Tone: toneWarn}}
+		case !r.done:
+			run.Mark = m.busyMark()
+		case r.err != nil:
+			run.Counts = []ui.Count{{Text: "failed", Tone: toneDanger}}
+		default:
+			run.Counts = []ui.Count{{Text: "done", Tone: toneOK}}
+		}
+		tabs = append(tabs, run)
 	}
-	start := 0
-	if cur >= h {
-		start = cur - h + 1
+	for i := range tabs {
+		tabs[i].Active = tabs[i].Key == active
 	}
+	return ui.Tabs(t, tabs, ui.ContentWidth(m.w))
+}
+
+// menuEntryRows lays the entries out as rows of a list w columns wide, with the
+// headings of the welcome; at is the row of each entry.
+func (m *model) menuRows(es []entry, cur, w int) (rows []string, at []int) {
+	t := m.th
 	width := 0
 	for _, e := range es {
-		width = max(width, runewidth.StringWidth(CleanLine(e.label)))
-	}
-	width = min(width, 34)
-	for i := start; i < len(es) && i < start+h; i++ {
-		e := es[i]
-		label := fit(CleanLine(e.label), width)
-		pad := strings.Repeat(" ", max(width-runewidth.StringWidth(label), 0))
-		line := "  " + label + pad + "  " + CleanLine(e.short)
-		line = fit(line, m.w-1)
-		if i == cur {
-			line = selStyle.Render(line)
+		if e.home == nil {
+			width = max(width, ui.Width(CleanLine(e.label)))
 		}
-		lines = append(lines, line)
 	}
-	if len(es) == 0 {
-		lines = append(lines, dimStyle.Render("  nothing matches"))
+	width = min(width, 34, max(w/2, 8))
+	welcome := len(m.group) == 0 && !m.filtering && m.status.Empty
+	badge := m.badgeWidth(es)
+	for i, e := range es {
+		if e.home != nil { // the block of the home (home.go): its heading, its rows, a gap
+			if i == 0 || es[i-1].home == nil {
+				rows = append(rows, t.Title.Render(m.homeHeading()))
+			}
+			at = append(at, len(rows))
+			rows = append(rows, m.row(m.homeRow(e.home, badge), i == cur, w))
+			if i == len(es)-1 || es[i+1].home == nil {
+				rows = append(rows, "")
+			}
+			continue
+		}
+		if welcome && i == 0 && e.n != nil && e.n.cmd.Annotations[uihint.Welcome] != "" {
+			rows = append(rows, t.Title.Render("Start here"))
+		}
+		if welcome && i > 0 && es[i-1].n != nil && es[i-1].n.cmd.Annotations[uihint.Welcome] != "" && (e.n == nil || e.n.cmd.Annotations[uihint.Welcome] == "") {
+			rows = append(rows, "", t.Title.Render("Every command"))
+		}
+		label := CleanLine(e.label)
+		if g, ok := strings.CutSuffix(label, " >"); ok && len(m.group) >= 0 {
+			label = g + " " + t.Glyphs.Group
+		}
+		label = fit(label, width)
+		padding := strings.Repeat(" ", max(width-ui.Width(label), 0))
+		at = append(at, len(rows))
+		rows = append(rows, m.row(label+padding+"  "+CleanLine(e.short), i == cur, w))
 	}
-	return lines, "up/down move · enter open · esc back · / search · q quit"
+	return rows, at
 }
 
-func (m *model) formView() ([]string, string) {
-	fm := m.form
-	c := fm.node.cmd
-	var lines []string
-	lines = append(lines, titleStyle.Render(fit("spo "+CleanLine(fm.node.pathString()), m.w-1)))
-	if c.Short != "" {
-		lines = append(lines, CleanLine(c.Short))
-	}
-	lines = append(lines, "")
-	for i, f := range fm.fields {
-		focus := i == fm.cursor
-		mark := "  "
-		if focus {
-			mark = "> "
-		}
-		var val string
-		by := fm.blockedBy(f)
-		switch {
-		case by != "":
-			val = dimStyle.Render("(not with " + CleanLine(by) + ")")
-		case f.kind == kindBool:
-			val = "[ ]"
-			if f.on {
-				val = "[x]"
-			}
-		case f.kind == kindSecret:
-			val = f.secret.view()
-			if focus {
-				val += "_"
-			}
-			if val == "" {
-				val = dimStyle.Render("(empty: the command asks when it needs it)")
-			}
-		default:
-			val = f.text.view()
-			if focus {
-				val += "_"
-			}
-			if len(f.values) > 0 {
-				val = strings.Join(cleanAll(f.values), ", ") + "  +  " + val
-			}
-			if f.text.empty() && len(f.values) == 0 && !focus {
-				val = ""
-			}
-			if val == "" || val == "_" {
-				hint := f.usage
-				if f.def != "" {
-					hint = "default " + f.def
-				}
-				if f.kind == kindPositional && f.required {
-					hint = "required"
-				}
-				val += dimStyle.Render(CleanLine(hint))
-				if focus {
-					val = "_ " + dimStyle.Render(CleanLine(hint))
-				}
-			}
-		}
-		if need := fm.neededWith(f); need != "" && !focus {
-			val += " " + dimStyle.Render("(needed with "+CleanLine(need)+")")
-		}
-		line := mark + fmt.Sprintf("%-22s", fit(CleanLine(f.label), 22)) + " " + val
-		if focus {
-			line = titleStyle.Render(line)
-		}
-		lines = append(lines, line)
-		if focus {
-			for _, g := range fm.groupsOf(f) {
-				lines = append(lines, "      "+dimStyle.Render(fit(CleanLine(g), m.w-8)))
-			}
-			if f.hint != nil && f.hint.Kind != uihint.KindName {
-				lines = append(lines, "      "+dimStyle.Render("ctrl+o picks a "+map[uihint.Kind]string{uihint.KindFile: "file", uihint.KindNewFile: "file", uihint.KindDir: "directory"}[f.hint.Kind]))
-			}
-			if nl := m.nameLine(f); nl != "" {
-				lines = append(lines, "      "+dimStyle.Render(fit(nl, m.w-8)))
-			}
-		}
-		if focus && f.usage != "" && f.kind != kindPositional {
-			for _, u := range wrap(CleanLine(f.usage), m.w-8) {
-				lines = append(lines, "      "+dimStyle.Render(u))
-			}
-		}
-	}
-	run := "  [ Run ]"
-	if fm.cursor == len(fm.fields) {
-		run = selStyle.Render("> [ Run ]")
-	}
-	lines = append(lines, "", run, "", dimStyle.Render(fit("$ "+fm.preview(), m.w-1)))
-	if p := fm.groupProblem(); p != "" && m.notice == "" {
-		lines = append(lines, dimStyle.Render(fit(CleanLine(p), m.w-1)))
-	}
-	if m.notice != "" {
-		lines = append(lines, errStyle.Render(fit(CleanLine(m.notice), m.w-1)))
-	}
-	help := "tab/down next · up prev · space toggles · enter next or adds · ctrl+r run · esc back"
-	if c.Annotations[uihint.Guided] == uihint.GuidedImport {
-		help = "ctrl+g guided import · " + help
-	}
-	return lines, help
-}
+// row is a line of a list: the one the cursor is on has a mark as well as being
+// drawn in the selection style, which a terminal without attributes does not show.
+func (m *model) row(s string, selected bool, w int) string { return ui.ListRow(m.th, s, selected, w) }
 
-func cleanAll(in []string) []string {
-	out := make([]string, len(in))
-	for i, s := range in {
-		out[i] = CleanLine(s)
+// menuView is the tree of commands: where it is (a breadcrumb), the entries,
+// and on a wide terminal what the entry under the cursor is.
+//
+// spec: SPO-Xmail-IF-704
+func (m *model) menuView() ([]string, keys) {
+	t := m.th
+	es := m.menuEntries()
+	key := m.current().pathString()
+	cur := min(max(m.cursors[key], 0), max(len(es)-1, 0))
+	if !m.filtering {
+		es, cur = m.entries(), m.cursor()
 	}
-	return out
-}
-
-func (m *model) runView() ([]string, string) {
-	r := m.run
-	var text strings.Builder
-	for _, s := range r.segs {
-		text.Write(s.data)
+	w := ui.ContentWidth(m.w)
+	crumbs := []string{"commands"}
+	for _, g := range m.group {
+		crumbs = append(crumbs, CleanLine(g.name()))
 	}
-	all := wrap(Clean(text.String()), m.w-1)
-	if r.quiet && !r.done {
-		all = []string{"working..."}
-	}
-	// the prompt, if any, is the last thing: shown apart from the transcript
-	var modal []string
-	if p := r.prompt; p != nil {
-		all = trimPrompt(all, p.text, m.w-1)
-		ans := ""
-		if p.secret {
-			ans = p.mask.view()
-		} else {
-			ans = p.line.view()
+	lines := []string{ui.Breadcrumb(t, crumbs, w)}
+	h := m.bodyHeight() - 1
+	if len(m.group) == 0 && !m.filtering && m.status.Empty {
+		intro := "Welcome. There is no workspace in this directory yet. A workspace is one sealed file with your pool's keys and records; start with one of these."
+		for _, l := range ui.Wrap(intro, w) {
+			lines = append(lines, t.Muted.Render(l))
+			h--
 		}
-		kind := "typed text"
-		if p.secret {
-			kind = "hidden: nothing you type is shown or kept"
-		}
-		// The question is wrapped, never clipped: a question that carries
-		// the net and the request is read whole.
-		for _, l := range wrap(CleanLine(p.text), m.w-1) {
-			modal = append(modal, promptStyle.Render(l))
-		}
-		modal = append(modal, "> "+ans+"_", dimStyle.Render("("+kind+")"))
-	}
-	title := titleStyle.Render(fit("$ "+r.cmdline, m.w-1))
-	h := m.bodyHeight() - 1 - len(modal)
-	if r.done {
+		lines = append(lines, "")
 		h--
 	}
-	if h < 1 {
-		h = 1
+	if m.notice != "" {
+		for _, l := range ui.Banner(t, toneWarn, CleanLine(m.notice), w) {
+			lines = append(lines, l)
+			h--
+		}
 	}
-	maxScroll := max(len(all)-h, 0)
-	if r.follow || r.scroll > maxScroll {
-		r.scroll = maxScroll
+	listW, detailW := w, 0
+	if m.w >= ui.WideWidth && len(es) > 0 {
+		listW = w * 11 / 20
+		detailW = w - listW - 2
 	}
-	if r.scroll < 0 {
-		r.scroll = 0
+	rows, at := m.menuRows(es, cur, listW)
+	if len(es) == 0 {
+		rows = []string{t.Muted.Render("  nothing matches")}
+		at = []int{0}
 	}
-	lines := []string{title}
-	lines = append(lines, all[r.scroll:min(r.scroll+h, len(all))]...)
-	for len(lines) < h+1 {
+	h = max(h, 1)
+	start := 0
+	if c := at[min(cur, len(at)-1)]; c >= h {
+		start = c - h + 1
+	}
+	shown := rows[start:min(start+h, len(rows))]
+	if detailW == 0 {
+		return append(lines, shown...), keys{}
+	}
+	title, detail := m.detail(es[cur], detailW-4)
+	panel := ui.Panel(t, title, padTo(detail, h-2), detailW)
+	for i := range h {
+		left := ""
+		if i < len(shown) {
+			left = shown[i]
+		}
+		right := ""
+		if i < len(panel) {
+			right = panel[i]
+		}
+		lines = append(lines, ui.Pad(ui.Truncate(t, left, listW), listW)+"  "+right)
+	}
+	return lines, keys{}
+}
+
+func padTo(lines []string, n int) []string {
+	if len(lines) > n {
+		return lines[:max(n, 0)]
+	}
+	for len(lines) < n {
 		lines = append(lines, "")
 	}
-	lines = append(lines, modal...)
-	help := ""
-	switch {
-	case r.prompt != nil:
-		help = "enter answer · pgup/pgdown scroll the output · esc or ctrl+c cancel the command"
-	case !r.done && r.cancelling:
-		help = "cancelling… ctrl+c again quits"
-	case !r.done:
-		help = "running · esc or ctrl+c cancel · up/down scroll"
-	default:
-		status := "done"
-		if r.err != nil {
-			if errors.Is(r.err, context.Canceled) {
-				status = "cancelled: " + CleanLine(r.err.Error())
-			} else {
-				status = "spo: " + CleanLine(r.err.Error())
+	return lines
+}
+
+// detail is what the detail pane says of an entry, from the command's own
+// metadata (its usage line, Short, Long and flags), cleaned. The TUI keeps no
+// copy of what a command says of itself.
+func (m *model) detail(e entry, w int) (string, []string) {
+	t := m.th
+	para := func(s string, style func(...string) string) []string {
+		var out []string
+		for _, p := range strings.Split(strings.TrimSpace(s), "\n\n") {
+			if out != nil {
+				out = append(out, "")
 			}
-			lines = append(lines, errStyle.Render(fit(status, m.w-1)))
-		} else {
-			lines = append(lines, dimStyle.Render("done"))
+			for _, l := range ui.Wrap(CleanLine(p), w) {
+				out = append(out, style(l))
+			}
 		}
-		help = "esc back · e edit and run again · up/down scroll · q quit"
-		if r.sensitive {
-			help = "this output is cleared when you leave · " + help
-		}
+		return out
 	}
-	return lines, help
+	if e.home != nil {
+		return m.homeDetail(e.home, w)
+	}
+	if e.n == nil {
+		return CleanLine(e.label), para(e.short, t.Text.Render)
+	}
+	c := e.n.cmd
+	title := "spo " + CleanLine(e.n.pathString())
+	var out []string
+	if len(e.n.children) > 0 && !e.run {
+		out = append(out, para(c.Short, t.Text.Render)...)
+		out = append(out, "", t.Title.Render("Commands"))
+		var kv []ui.KV
+		for _, ch := range e.n.children {
+			if len(ch.children) == 0 && !ch.runnable() {
+				continue
+			}
+			kv = append(kv, ui.KV{Key: CleanLine(ch.name()), Value: CleanLine(ch.cmd.Short)})
+		}
+		return title, append(out, ui.KeyValue(t, kv, w)...)
+	}
+	out = append(out, ui.KeyValue(t, []ui.KV{{Key: "Usage", Value: CleanLine(c.UseLine())}}, w)...)
+	out = append(out, "")
+	out = append(out, para(c.Short, t.Title.Render)...)
+	if c.Long != "" {
+		out = append(out, "")
+		out = append(out, para(c.Long, t.Muted.Render)...)
+	}
+	// the flags a run needs first, then the rest, in the order of the command
+	var need, rest []ui.KV
+	c.LocalFlags().VisitAll(func(f *pflag.Flag) {
+		if f.Hidden || f.Name == "help" || isGlobal(f) || secretKind(f) == uihint.SecretOut {
+			return
+		}
+		name := "--" + f.Name
+		if tp := f.Value.Type(); tp != "bool" {
+			name += " " + tp
+		}
+		kv := ui.KV{Key: CleanLine(name), Value: CleanLine(f.Usage)}
+		if req := f.Annotations[cobra.BashCompOneRequiredFlag]; len(req) > 0 && req[0] == "true" {
+			need = append(need, kv)
+			return
+		}
+		rest = append(rest, kv)
+	})
+	if len(need) > 0 {
+		out = append(out, "", t.Title.Render("Required flags"))
+		out = append(out, ui.KeyValue(t, need, w)...)
+	}
+	if len(rest) > 0 {
+		heading := "Flags"
+		if len(need) > 0 {
+			heading = "Other flags"
+		}
+		out = append(out, "", t.Title.Render(heading))
+		out = append(out, ui.KeyValue(t, rest, w)...)
+	}
+	return title, out
 }
 
-// trimPrompt removes the pending prompt's own text from the end of the
-// transcript lines, so it is drawn once, in the modal.
-func trimPrompt(all []string, prompt string, w int) []string {
-	n := len(wrap(Clean(prompt), w))
-	if n > len(all) {
-		return all
+// helpBox is the help (?): the keys of this screen first, then those of every
+// screen, as a dialog of w columns and h rows that scrolls.
+//
+// spec: SPO-Xmail-IF-702
+func (m *model) helpBox(w, h int) []string {
+	t := m.th
+	inner := max(w-4, 10)
+	here := m.helpContext
+	order := []keyCtx{here}
+	if here != ctxGlobal {
+		order = append(order, ctxGlobal)
 	}
-	return all[:len(all)-n]
-}
-
-// unlockView is the passphrase modal that lets the names be listed. It
-// replaces the form while it is open, so it is never cut off by a long form.
-func (m *model) unlockView() ([]string, string) {
-	u := m.unlock
-	lines := []string{titleStyle.Render(fit("spo "+CleanLine(m.form.node.pathString()), m.w-1)), ""}
-	for _, l := range wrap(CleanLine(u.text), m.w-1) {
-		lines = append(lines, promptStyle.Render(l))
+	for _, kh := range keyHelps {
+		if kh.ctx != here && kh.ctx != ctxGlobal && kh.ctx != ctxHelp {
+			order = append(order, kh.ctx)
+		}
 	}
-	lines = append(lines, "> "+u.mask.view()+"_", dimStyle.Render("(hidden: nothing you type is shown or kept)"))
-	return lines, "enter list the names · esc cancel"
+	var all []string
+	for i, c := range order {
+		kh := helpOf(c)
+		title := kh.title
+		if i == 0 {
+			title = "This screen: " + title
+		}
+		if i > 0 {
+			all = append(all, "")
+		}
+		all = append(all, t.Title.Render(ui.Truncate(t, title, inner)))
+		if kh.note != "" {
+			for _, l := range ui.Wrap(kh.note, inner) {
+				all = append(all, t.Faint.Render(l))
+			}
+		}
+		kw := 14
+		for _, it := range kh.items {
+			if it.when != nil && !it.when(m) {
+				continue
+			}
+			hn := it.hint()
+			for j, l := range ui.Wrap(hn.Desc, max(inner-kw-2, 8)) {
+				k := ""
+				if j == 0 {
+					k = hn.Key
+				}
+				all = append(all, "  "+t.Key.Render(ui.Pad(ui.Truncate(t, k, kw), kw))+t.Text.Render(l))
+			}
+		}
+	}
+	rows := max(h-3, 1)
+	m.helpTop = min(max(m.helpTop, 0), max(len(all)-rows, 0))
+	shown := all[m.helpTop:min(m.helpTop+rows, len(all))]
+	foot := ui.Position(m.helpTop, len(shown), len(all)) + "  (up/down, pgup/pgdn; any other key goes back)"
+	body := append(append([]string(nil), shown...), t.Faint.Render(ui.Truncate(t, foot, inner)))
+	return ui.Panel(t, "Keys", body, w)
 }
 
 // wrapWords breaks text at spaces into lines of at most w columns; a word
@@ -401,17 +622,17 @@ func wrapWords(s string, w int) []string {
 	var out []string
 	cur := ""
 	for _, word := range strings.Fields(s) {
-		for runewidth.StringWidth(word) > w {
+		for ansi.StringWidth(word) > w {
 			if cur != "" {
 				out, cur = append(out, cur), ""
 			}
-			head := runewidth.Truncate(word, w, "")
+			head := ansi.Truncate(word, w, "")
 			out, word = append(out, head), word[len(head):]
 		}
 		switch {
 		case cur == "":
 			cur = word
-		case runewidth.StringWidth(cur)+1+runewidth.StringWidth(word) <= w:
+		case ansi.StringWidth(cur)+1+ansi.StringWidth(word) <= w:
 			cur += " " + word
 		default:
 			out, cur = append(out, cur), word

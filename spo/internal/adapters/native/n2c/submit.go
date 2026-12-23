@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"sync/atomic"
 
 	"github.com/blinklabs-io/gouroboros/cbor"
 	lcommon "github.com/blinklabs-io/gouroboros/ledger/common"
@@ -11,10 +13,10 @@ import (
 	"github.com/blinklabs-io/gouroboros/protocol/localtxsubmission"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
-var _ ports.TxSubmitter = (*Client)(nil)
+var _ chainport.TxSubmitter = (*Client)(nil)
 
 // RejectedError: the node's mempool refused the transaction. Reason is the
 // node's text of the ledger rule failures when the library could decode them;
@@ -59,15 +61,47 @@ func (c *Client) Submit(ctx context.Context, signedTx []byte) (chain.TxID, error
 	}); err != nil {
 		return chain.TxID{}, err
 	}
-	sent := false
+	var sent atomic.Bool // read here while a timed-out exchange may still be running
 	err = c.run(ctx, "submit", func() error {
-		sent = true
+		sent.Store(true)
 		return c.conn.LocalTxSubmission().Client.SubmitTx(uint16(era), signedTx)
 	})
 	if err != nil {
-		return chain.TxID{}, submitError(err, sent)
+		return chain.TxID{}, submitError(err, sent.Load())
 	}
 	return id, nil
+}
+
+// errInputsSpent is the node's answer to a transaction it has already, in the
+// mempool or in a block, and to one whose inputs another transaction took. Whoever
+// reads "rejected" there builds the payment again and may pay twice.
+//
+// spec: SPO-Xchain-INV-753
+var errInputsSpent = chain.NewOutcomeUnknown("n2c: every input of the transaction is spent: it is most likely in the node's mempool or in a block already, or another transaction took its inputs")
+
+// mempoolFailure is the text of a Conway mempool failure, [[6, [[7, text]]]],
+// which the library does not decode; empty for any other reason.
+func mempoolFailure(raw []byte) string {
+	var outer []struct {
+		cbor.StructAsArray
+		Era      uint64
+		Failures []cbor.RawMessage
+	}
+	if _, err := cbor.Decode(raw, &outer); err != nil || len(outer) != 1 || outer[0].Era != 6 || len(outer[0].Failures) != 1 {
+		return ""
+	}
+	var f struct {
+		cbor.StructAsArray
+		Tag  uint64
+		Text string
+	}
+	if _, err := cbor.Decode(outer[0].Failures[0], &f); err != nil || f.Tag != 7 {
+		return ""
+	}
+	if len(f.Text) > 500 {
+		f.Text = strings.ToValidUTF8(f.Text[:500], "") + "..."
+	}
+	return f.Text
 }
 
 // submitError classifies a failure of the submission exchange: a rejection is
@@ -76,6 +110,11 @@ func (c *Client) Submit(ctx context.Context, signedTx []byte) (chain.TxID, error
 func submitError(err error, sent bool) error {
 	var rej localtxsubmission.TransactionRejectedError
 	if errors.As(err, &rej) {
+		if why := mempoolFailure(rej.ReasonCbor); strings.HasPrefix(why, "All inputs are spent") {
+			return fmt.Errorf("%w (%s)", errInputsSpent, why)
+		} else if why != "" {
+			return &RejectedError{Reason: why, CBOR: rej.ReasonCbor}
+		}
 		return &RejectedError{Reason: rej.Error(), CBOR: rej.ReasonCbor}
 	}
 	if sent { // once the bytes may have left, no failure but a rejection says the transaction was not taken

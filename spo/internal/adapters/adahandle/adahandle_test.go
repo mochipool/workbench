@@ -1,14 +1,14 @@
 package adahandle
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+
 	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 func serve(t *testing.T, status int, body string, seen *http.Request) *Client {
@@ -53,10 +53,10 @@ func TestResolveRecorded(t *testing.T) {
 //
 // spec: SPO-Caddr-PRE-008, SPO-Caddr-INV-005
 func TestStatuses(t *testing.T) {
-	if _, err := serve(t, 202, `{}`, nil).ResolveHandle(context.Background(), "a"); !errors.Is(err, ports.ErrHandleDirectoryBehind) {
+	if _, err := serve(t, 202, `{}`, nil).ResolveHandle(context.Background(), "a"); !errors.Is(err, chainport.ErrHandleDirectoryBehind) {
 		t.Errorf("202: %v", err)
 	}
-	if _, err := serve(t, 404, `{"message":"nope"}`, nil).ResolveHandle(context.Background(), "a"); !errors.Is(err, ports.ErrHandleNotFound) {
+	if _, err := serve(t, 404, `{"message":"nope"}`, nil).ResolveHandle(context.Background(), "a"); !errors.Is(err, chainport.ErrHandleNotFound) {
 		t.Errorf("404: %v", err)
 	}
 	if _, err := serve(t, 500, `{"message":"boom"}`, nil).ResolveHandle(context.Background(), "a"); err == nil || !contains(err.Error(), "500") || !contains(err.Error(), "boom") {

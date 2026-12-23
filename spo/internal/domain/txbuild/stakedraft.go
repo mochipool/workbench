@@ -10,10 +10,12 @@ import (
 
 // Withdrawal takes the whole reward balance of one stake address into a
 // transaction. Credential is the stake key hash of Reward: the ledger
-// requires that key's witness.
+// requires that key's witness. With Script it is the hash of a native script, whose
+// file is among the draft's SpendScripts and whose keys witness.
 type Withdrawal struct {
 	Reward     chain.StakeAddress
 	Credential stake.KeyHash
+	Script     bool
 	Amount     chain.Lovelace
 }
 
@@ -144,7 +146,8 @@ func (d Draft) Withdrawn() (chain.Lovelace, error) {
 
 // RequiredStakeKeys lists the stake key hashes whose witnesses the ledger
 // requires, once each, in the order the attachments name them
-// (certificates first, then withdrawals).
+// (certificates first, then withdrawals). The keys of a script credential are for the
+// workflow that knows the script to plan.
 //
 // spec: SPO-Ptx-INV-006
 func (d Draft) RequiredStakeKeys() []stake.KeyHash {
@@ -157,18 +160,30 @@ func (d Draft) RequiredStakeKeys() []stake.KeyHash {
 		}
 	}
 	for _, c := range d.Certificates {
-		if !c.IsPool() && !c.IsGovernance() { // a pool or governance certificate names no stake credential
+		if !c.IsPool() && !c.IsGovernance() && !c.Script { // a pool or governance certificate names no stake credential
 			add(c.Stake)
 		}
 	}
 	for _, w := range d.Withdrawals {
-		add(w.Credential)
+		if !w.Script {
+			add(w.Credential)
+		}
 	}
 	return out
 }
 
-// Summary describes the attachments for the operator, one line each.
-func (d Draft) AttachmentLines() []string {
+// AttachmentLines describes the attachments for the operator, one line each. names
+// are the accounts of the stake keys that the workspace knows, for the lines that
+// would otherwise be the same for each of them.
+func (d Draft) AttachmentLines(names ...map[stake.KeyHash]string) []string {
+	of := func(k stake.KeyHash) string {
+		for _, m := range names {
+			if n := m[k]; n != "" {
+				return " of " + n
+			}
+		}
+		return ""
+	}
 	var out []string
 	for _, c := range d.Certificates {
 		switch c.Kind {
@@ -177,7 +192,7 @@ func (d Draft) AttachmentLines() []string {
 		case stake.CertDeregistration:
 			out = append(out, fmt.Sprintf("stake deregistration, refund %d lovelace", c.Deposit))
 		case stake.CertPoolDelegation:
-			out = append(out, "delegation to pool "+c.Pool.Bech32())
+			out = append(out, "delegation"+of(c.Stake)+" to pool "+c.Pool.Bech32())
 		case stake.CertVoteDelegation:
 			out = append(out, "vote delegation to "+c.DRep.String())
 		case stake.CertPoolRegistration:

@@ -44,7 +44,6 @@ const (
 
 	// cold sub-key of a composite: outputs 0x55*32 then 0x44*32 (passphrase, fido2)
 	// IKM = be32(32) || 0x55*32 || be32(32) || 0x44*32, same salt and info
-	vecColdComposite = "6c0a1753e436175f9eb945233bda9376d9bc5a3841f005f57637aa970f65d2b4"
 
 	vecColdSubKey = "e65d8505699c3825ed1e5e292603b08277c03c15283509ef7dafac1fae486914"
 )
@@ -388,51 +387,6 @@ func TestFactorSlotRoundTripAndPassphraseFactor(t *testing.T) {
 func TestOlderSlotKindsAreUnchanged(t *testing.T) {
 	t.Run("regenerated vectors equal the committed file", TestVectors)
 	t.Run("committed slots open", TestCommittedVectorsOpen)
-}
-
-// spec: SPO-Xunlock-OUT-007
-func TestColdSubKeyCompositeVector(t *testing.T) {
-	refs := []FactorRef{{FactorPassphrase, rep(0x01, 16)}, {FactorFIDO2, rep(0xaa, 32)}}
-	o := outs(rep(0x55, 32), rep(0x44, 32))
-	defer destroy(o)
-	k, err := DeriveColdSubKeyComposite(refs, o, rep(0x11, 16), 2, rep(0x66, 28))
-	if got := keyHex(t, k, err); got != vecColdComposite {
-		t.Fatalf("got %s", got)
-	}
-	// Each input is keyed: order, a factor output, the nonce, the identity.
-	rev := outs(rep(0x44, 32), rep(0x55, 32))
-	defer destroy(rev)
-	other := outs(rep(0x55, 32), rep(0x45, 32))
-	defer destroy(other)
-	flipped := rep(0x66, 28)
-	flipped[0] ^= 1
-	for name, f := range map[string]func() (*secret.Buffer, error){
-		"outputs swapped": func() (*secret.Buffer, error) {
-			return DeriveColdSubKeyComposite(refs, rev, rep(0x11, 16), 2, rep(0x66, 28))
-		},
-		"another output": func() (*secret.Buffer, error) {
-			return DeriveColdSubKeyComposite(refs, other, rep(0x11, 16), 2, rep(0x66, 28))
-		},
-		"another nonce": func() (*secret.Buffer, error) {
-			return DeriveColdSubKeyComposite(refs, o, rep(0x12, 16), 2, rep(0x66, 28))
-		},
-		"another identity": func() (*secret.Buffer, error) { return DeriveColdSubKeyComposite(refs, o, rep(0x11, 16), 2, flipped) },
-		"another version": func() (*secret.Buffer, error) {
-			return DeriveColdSubKeyComposite(refs, o, rep(0x11, 16), 3, rep(0x66, 28))
-		},
-	} {
-		k, err := f()
-		if keyHex(t, k, err) == vecColdComposite {
-			t.Errorf("%s gives the same sub-key", name)
-		}
-	}
-	// A single factor is not a composite, and the list must be canonical.
-	if _, err := DeriveColdSubKeyComposite(refs[:1], o[:1], rep(0x11, 16), 2, rep(0x66, 28)); !errors.Is(err, ErrFormat) {
-		t.Fatalf("one factor: %v", err)
-	}
-	if _, err := DeriveColdSubKeyComposite([]FactorRef{refs[1], refs[0]}, o, rep(0x11, 16), 2, rep(0x66, 28)); !errors.Is(err, ErrFormat) {
-		t.Fatalf("not canonical: %v", err)
-	}
 }
 
 // A strict workspace has no recovery key: its slots bind an empty hash and

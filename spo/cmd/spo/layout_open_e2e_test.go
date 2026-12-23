@@ -58,6 +58,11 @@ func treeFingerprint(t *testing.T, root string) string {
 	return strings.Join(lines, "\n")
 }
 
+// sharedTmp is where the tools that all tests share are built: the temporary directory
+// of the process, not the one of the test that happens to need a tool first, which
+// goes away with it (isolateTmp).
+var sharedTmp = os.TempDir()
+
 // isolateTmp points TMPDIR at a directory of this test, so that the count of scratch
 // directories is not disturbed by a leftover of an earlier or a concurrent run. The
 // shared template workspace is made first, outside it.
@@ -301,9 +306,9 @@ func TestLayoutOpenerEveryCommandIsClassifiedAndTheWritingOnesAreRefused(t *test
 	// the commands that run against a layout are exactly these: a command that writes
 	// must never be added to the list by accident
 	for class, want := range map[string]string{
-		cli.LayoutOpens:  "store slots, workspace checkpoint-key show, workspace policy show, workspace slot list",
+		cli.LayoutOpens:  "status, store slots, workspace checkpoint-key show, workspace policy show, workspace slot list",
 		cli.LayoutOwn:    "store verify",
-		cli.LayoutExempt: "completion bash, completion fish, completion powershell, completion zsh, help, toolchain check, version",
+		cli.LayoutExempt: "completion bash, completion fish, completion powershell, completion zsh, help, node-keys, relay allow, relay deny, relay init, relay serve, relay show, toolchain check, version",
 	} {
 		got := byClass[class]
 		sort.Strings(got)

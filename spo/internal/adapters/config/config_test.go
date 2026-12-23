@@ -4,9 +4,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
-	"time"
 )
 
 // spec: SPO-Cconf-INV-004, SPO-Cconf-INV-006, SPO-Cconf-INV-011
@@ -14,9 +14,9 @@ import (
 // The presets are the values the spec states.
 func TestPresetsMatchTheSpec(t *testing.T) {
 	want := map[string]Preset{
-		"mainnet": {Magic: "mainnet", ByronToShelleyEpochs: 208, KoiosURL: "https://api.koios.rest/api/v1", HandleURL: "https://api.handle.me",
+		"mainnet": {Magic: "mainnet", ByronToShelleyEpochs: 208, KoiosURL: "https://api.koios.rest/api/v1", HandleURL: "https://api.handle.me", CatalystURL: "https://api.projectcatalyst.io/api/v1",
 			LightParametersURL: "https://uptime.live/data/cardano/parms/mainnet-parameters.json", AddressPrefix: "addr"},
-		"preprod": {Magic: "1", ByronToShelleyEpochs: 4, KoiosURL: "https://preprod.koios.rest/api/v1", HandleURL: "https://preprod.api.handle.me",
+		"preprod": {Magic: "1", ByronToShelleyEpochs: 4, KoiosURL: "https://preprod.koios.rest/api/v1", HandleURL: "https://preprod.api.handle.me", CatalystURL: "https://api.testnet.projectcatalyst.io/api/v1",
 			LightParametersURL: "https://uptime.live/data/cardano/parms/preprod-parameters.json", AddressPrefix: "addr_test"},
 		"preview": {Magic: "2", ByronToShelleyEpochs: 0, KoiosURL: "https://preview.koios.rest/api/v1", HandleURL: "https://preview.api.handle.me",
 			LightParametersURL: "https://uptime.live/data/cardano/parms/preview-parameters.json", AddressPrefix: "addr_test"},
@@ -101,7 +101,7 @@ func TestStrictSchema(t *testing.T) {
 	cases := []struct{ name, text, want string }{
 		{"unknown key", "network = \"preview\"\nmode = \"offline\"\ncolour = \"red\"\n", `unknown key "colour"`},
 		{"unknown key in section", "network = \"preview\"\nmode = \"light\"\n[koios]\ntoken = \"abc\"\n", `unknown key "token" in [koios]`},
-		{"unknown section", "network = \"preview\"\nmode = \"offline\"\n[ogmios]\n", "unknown section [ogmios]"},
+		{"unknown section", "network = \"preview\"\nmode = \"offline\"\n[dolos]\n", "unknown section [dolos]"},
 		{"missing network", "mode = \"offline\"\n", `missing key "network"`},
 		{"missing mode", "network = \"preview\"\n", `missing key "mode"`},
 		{"bad network", "network = \"sancho\"\nmode = \"offline\"\n", `network "sancho"`},
@@ -190,57 +190,31 @@ func TestKoiosURL(t *testing.T) {
 	}
 }
 
-// relay_login_max in [party] is a duration from 1 minute to 168 hours, read
-// back as written; anything else refuses the configuration naming the key.
+// relay_login_max was a key of the relay session that ADR 0016 removed: a file
+// that has it, whatever its value, still loads, and the next write leaves it out.
 //
-// spec: SPO-Xmailbox-PRE-066, SPO-Xmailbox-IF-028
-func TestRelayLoginMax(t *testing.T) {
-	base := "network = \"preview\"\nmode = \"offline\"\n[party]\n"
-	for in, want := range map[string]time.Duration{`"12h"`: 12 * time.Hour, `"90m"`: 90 * time.Minute, `"1m"`: time.Minute, `"168h"`: 168 * time.Hour} {
-		c, err := Parse([]byte(base + "relay_login_max = " + in + "\n"))
+// spec: SPO-Xparty-INV-043
+func TestRetiredRelayLoginMaxIsIgnored(t *testing.T) {
+	for _, v := range []string{`"12h"`, `"nonsense"`, "7"} {
+		c, err := Parse([]byte("network = \"mainnet\"\nmode = \"online\"\n[party]\ninbox = \"in\"\nrelay_login_max = " + v + "\n"))
 		if err != nil {
-			t.Fatalf("%s: %v", in, err)
+			t.Fatalf("%s: %v", v, err)
 		}
-		got, err := ParseRelayLoginMax(c.Party.RelayLoginMax)
-		if err != nil || got != want {
-			t.Fatalf("%s: %v %v", in, got, err)
+		if c.Party == nil || c.Party.Inbox != "in" {
+			t.Fatalf("%s: party = %+v", v, c.Party)
 		}
-		b, err := Marshal(c)
+		dir := t.TempDir()
+		if err := Create(dir, c); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, FileName))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if c2, err := Parse(b); err != nil || *c2.Party != *c.Party {
-			t.Fatalf("round trip of %s: %v %+v", in, err, c2.Party)
+		if strings.Contains(string(raw), "relay_login_max") {
+			t.Fatalf("written again:\n%s", raw)
 		}
 	}
-	for _, bad := range []string{`"59s"`, `"0s"`, `"-1h"`, `"168h0m1s"`, `"169h"`, `"12"`, `"twelve hours"`, `720`, `""`} {
-		_, err := Parse([]byte(base + "relay_login_max = " + bad + "\n"))
-		if err == nil || !strings.Contains(err.Error(), "relay_login_max") {
-			t.Errorf("relay_login_max = %s: %v", bad, err)
-		}
-	}
-	if DefaultRelayLoginMax != 12*time.Hour {
-		t.Fatalf("the default is %v, the ADR says 12 hours", DefaultRelayLoginMax)
-	}
-	if d, err := ParseRelayLoginMax(""); err != nil || d != DefaultRelayLoginMax {
-		t.Fatalf("unset: %v %v", d, err)
-	}
-}
-
-// The parser of relay_login_max never accepts a value outside its range.
-func FuzzParseRelayLoginMax(f *testing.F) {
-	for _, s := range []string{"12h", "1m", "168h", "59s", "-1h", "1e9h", "9223372036854775807ns", "1h1h1h", "0"} {
-		f.Add(s)
-	}
-	f.Fuzz(func(t *testing.T, s string) {
-		d, err := ParseRelayLoginMax(s)
-		if err != nil {
-			return
-		}
-		if s != "" && (d < time.Minute || d > 168*time.Hour) {
-			t.Fatalf("%q gave %v", s, d)
-		}
-	})
 }
 
 // [party] and [tailcat] are optional, strict and round-trip; the secrets of the
@@ -263,6 +237,116 @@ func TestPartyAndTailcatSections(t *testing.T) {
 	for _, bad := range []string{"[tailcat]\nport = 0\n", "[tailcat]\nport = 70000\n", "[tailcat]\npsk = \"x\"\n", "[tailcat]\nport = \"9\"\n", "[party]\nsync = \"x\"\n"} {
 		if _, err := Parse([]byte("network = \"preview\"\nmode = \"offline\"\n" + bad)); err == nil {
 			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
+// spec: SPO-Xmail-IF-046
+func TestTUISection(t *testing.T) {
+	base := "network = \"preview\"\nmode = \"offline\"\n"
+	c, err := Parse([]byte(base + "\n[tui]\nidle_lock = 0\nlocked_session = \"keep\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.TUI == nil || c.TUI.IdleLock == nil || *c.TUI.IdleLock != 0 || c.TUI.LockedSession != "keep" {
+		t.Fatalf("tui = %+v", c.TUI)
+	}
+	out, err := Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := Parse(out)
+	if err != nil || !reflect.DeepEqual(again.TUI, c.TUI) {
+		t.Fatalf("round trip: %v %+v\n%s", err, again.TUI, out)
+	}
+	for _, bad := range []string{"idle_lock = -1", "idle_lock = 1441", "idle_lock = \"5\"", "locked_session = \"close\"", "idle = 1"} {
+		if _, err := Parse([]byte(base + "\n[tui]\n" + bad + "\n")); err == nil {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+}
+
+// spec: SPO-Xcatalyst-IF-561
+func TestTheCatalystSection(t *testing.T) {
+	for _, tc := range []struct {
+		c    Config
+		want string
+	}{
+		{Config{Network: "mainnet"}, "https://api.projectcatalyst.io/api/v1"},
+		{Config{Network: "preview"}, ""},
+		{Config{Network: "mainnet", Catalyst: &Catalyst{URL: Off}}, ""},
+		{Config{Network: "preview", Catalyst: &Catalyst{URL: "https://c.example/api/v1"}}, "https://c.example/api/v1"},
+	} {
+		tc.c.Mode = ModeOffline
+		b, err := Marshal(tc.c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := Parse(b)
+		if err != nil || got.CatalystURL() != tc.want {
+			t.Errorf("%s: %q %v, want %q", b, got.CatalystURL(), err, tc.want)
+		}
+	}
+	for _, u := range []string{"http://c.example/api", "https://u:p@c.example/api", "https://c.example/api?x=1"} {
+		if _, err := Parse([]byte("network = \"preview\"\nmode = \"light\"\n[catalyst]\nurl = \"" + u + "\"\n")); err == nil {
+			t.Errorf("%s accepted", u)
+		}
+	}
+}
+
+// spec: SPO-Xmail-SEC-021
+func TestMailSection(t *testing.T) {
+	const base = "network = \"preprod\"\nmode = \"offline\"\n"
+	for text, want := range map[string]*bool{"": nil, "hold_padding = true": new(bool), "hold_padding = false": new(bool)} {
+		if want != nil {
+			*want = strings.HasSuffix(text, "true")
+		}
+		c, err := Parse([]byte(base + "\n[mail]\n" + text + "\n"))
+		if err != nil || c.Mail == nil || (c.Mail.HoldPadding == nil) != (want == nil) || (want != nil && *c.Mail.HoldPadding != *want) {
+			t.Fatalf("%q: %+v %v", text, c.Mail, err)
+		}
+		out, err := Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again, err := Parse(out); err != nil || again.Mail == nil || (want != nil && *again.Mail.HoldPadding != *want) {
+			t.Errorf("%q is not written back: %v\n%s", text, err, out)
+		}
+	}
+	for _, bad := range []string{"hold_padding = 1", "hold_padding = \"no\"", "padding = true"} {
+		if _, err := Parse([]byte(base + "\n[mail]\n" + bad + "\n")); err == nil {
+			t.Errorf("taken: %s", bad)
+		}
+	}
+}
+
+// The keys of the look: each takes its words only, and is written back as read.
+//
+// spec: SPO-Xmail-IF-705
+func TestTUILook(t *testing.T) {
+	base := "network = \"preview\"\nmode = \"offline\"\n"
+	c, err := Parse([]byte(base + "\n[tui]\ntheme = \"light\"\nglyphs = \"ascii\"\nmotion = \"off\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.TUI == nil || c.TUI.Theme != "light" || c.TUI.Glyphs != "ascii" || c.TUI.Motion != "off" {
+		t.Fatalf("tui = %+v", c.TUI)
+	}
+	out, err := Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := Parse(out); err != nil || !reflect.DeepEqual(again.TUI, c.TUI) {
+		t.Fatalf("round trip: %v %+v\n%s", err, again.TUI, out)
+	}
+	for _, good := range []string{"theme = \"auto\"", "theme = \"dark\"", "theme = \"mono\"", "glyphs = \"auto\"", "glyphs = \"unicode\"", "motion = \"on\""} {
+		if _, err := Parse([]byte(base + "\n[tui]\n" + good + "\n")); err != nil {
+			t.Errorf("%s: %v", good, err)
+		}
+	}
+	for _, bad := range []string{"theme = \"solarized\"", "theme = \"\"", "theme = \"Dark\"", "theme = 1", "glyphs = \"emoji\"", "motion = true", "motion = \"no\""} {
+		if _, err := Parse([]byte(base + "\n[tui]\n" + bad + "\n")); err == nil {
+			t.Errorf("%s was accepted", bad)
 		}
 	}
 }

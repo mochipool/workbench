@@ -255,7 +255,7 @@ func TestCostModelLengthChange(t *testing.T) {
 		t.Errorf("a shorter model: %v", err)
 	}
 	// Nothing to compare with fails closed: no document, a language the
-	// document lacks, or the models keyed by name (the shape a Blockfrost-style
+	// document lacks, or the models keyed by name (the shape another
 	// provider serves) cannot be checked, so the update is refused unless the
 	// length change is allowed, and the summary lists what was not checked.
 	byName := json.RawMessage(`{"cost_models":{"PlutusV3":{"a0":1,"a1":2,"a2":3}}}`)

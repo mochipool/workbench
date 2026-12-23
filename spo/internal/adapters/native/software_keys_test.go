@@ -16,7 +16,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 type env3 struct{ Type, Description, CborHex string }
@@ -67,7 +68,7 @@ func TestRandomKeysAreWellFormed(t *testing.T) {
 	k := SoftwareKeys{}
 	cases := []struct {
 		name         string
-		gen          func(context.Context) (ports.KeyPair, error)
+		gen          func(context.Context) (keyport.KeyPair, error)
 		vType, sType string
 	}{
 		{"cold", k.GenerateCold, coldVType, coldSType},
@@ -141,7 +142,7 @@ func TestDeriveWalletRecordedVectors(t *testing.T) {
 	// addr1vyqt0pru382hy9vjlsxv3ye02z50sfvt8xunscg5pgden7czra7te.
 	v := parse(t, keys.Payment.VKey)
 	raw, _ := hex.DecodeString(v.CborHex[4:])
-	addr, err := Ledger{}.BuildAddress(ports.NetworkMainnet, txbuild.HashKey(raw), nil)
+	addr, err := Ledger{}.BuildAddress(chainport.NetworkMainnet, txbuild.HashKey(raw), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +166,7 @@ func TestDeriveWalletRecordedVectors(t *testing.T) {
 	defer keys2.Stake.SKey.Destroy()
 	sv := parse(t, keys2.Stake.VKey)
 	sraw, _ := hex.DecodeString(sv.CborHex[4:])
-	reward, err := Ledger{}.BuildStakeAddress(ports.NetworkMainnet, txbuild.HashKey(sraw))
+	reward, err := Ledger{}.BuildStakeAddress(chainport.NetworkMainnet, txbuild.HashKey(sraw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,26 +183,26 @@ func TestDeriveWalletRefusesABadPhraseWithoutEchoingIt(t *testing.T) {
 	m := secret.Take([]byte(bad))
 	defer m.Destroy()
 	_, err := SoftwareKeys{}.DeriveWallet(context.Background(), m, 0, 0)
-	if !errors.Is(err, ports.ErrInvalidMnemonic) || strings.Contains(err.Error(), "abandon") {
+	if !errors.Is(err, keyport.ErrInvalidMnemonic) || strings.Contains(err.Error(), "abandon") {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestBuildAddressKinds(t *testing.T) {
-	var h, s txbuild.KeyHash
+	var h, s chain.KeyHash
 	for i := range h {
 		h[i], s[i] = byte(i), byte(100+i)
 	}
-	ent, _ := Ledger{}.BuildAddress(ports.NetworkTestnet, h, nil)
-	base, _ := Ledger{}.BuildAddress(ports.NetworkMainnet, h, &s)
-	rew, _ := Ledger{}.BuildStakeAddress(ports.NetworkTestnet, s)
+	ent, _ := Ledger{}.BuildAddress(chainport.NetworkTestnet, h, nil)
+	base, _ := Ledger{}.BuildAddress(chainport.NetworkMainnet, h, &s)
+	rew, _ := Ledger{}.BuildStakeAddress(chainport.NetworkTestnet, s)
 	for addr, prefix := range map[string]string{string(ent): "addr_test1v", string(base): "addr1q", string(rew): "stake_test1u"} {
 		if !strings.HasPrefix(addr, prefix) {
 			t.Errorf("%s lacks prefix %s", addr, prefix)
 		}
 	}
 	info, err := Ledger{}.InspectAddress(chain.Address(base))
-	if err != nil || info.Kind != ports.AddrBase || *info.PaymentKeyHash != h || *info.StakeKeyHash != s {
+	if err != nil || info.Kind != chainport.AddrBase || *info.PaymentKeyHash != h || *info.StakeKeyHash != s {
 		t.Fatalf("base round trip: %+v %v", info, err)
 	}
 	if _, err := (Ledger{}).BuildAddress(7, h, nil); err == nil {

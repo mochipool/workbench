@@ -13,6 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/tokenmeta"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
 )
 
 // dirLogos reads logo files relative to a directory, as the composition root's
@@ -44,7 +45,7 @@ func (f *fakeRegistry) TokenMetadata(_ context.Context, subject string) (tokenme
 // wires: the vault registry signer, the logo reader and, when reg is not nil, a
 // registry reader (light mode). Without one the reader is absent with the
 // reason offline mode gives.
-func withRegistry(f *sendFixture, reg ports.TokenRegistryReader) {
+func withRegistry(f *sendFixture, reg assetport.TokenRegistryReader) {
 	withExtras(f)
 	old := f.deps.Wire
 	f.deps.Wire = func(st ports.Store, o WireOptions) (*Env, error) {
@@ -248,7 +249,7 @@ func TestAssetMetaCheck(t *testing.T) {
 
 	// Not found is a result, not an error, and the registry was asked for the record's subject.
 	f.out.Reset()
-	reg.err = ports.ErrTokenNotFound
+	reg.err = assetport.ErrTokenNotFound
 	if err := run("asset", "meta", "check", "p.tok"); err != nil {
 		t.Fatalf("not found: %v\n%s", err, f.out.String())
 	}

@@ -15,12 +15,12 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 )
 
 // RAW SNAPSHOTS (ADR 0012 stage 3, spec/extensions/Xsnapshot.md).
 //
-// ReadSnapshot moves the rows of a verified store file into a ports.Snapshot
+// ReadSnapshot moves the rows of a verified store file into a layoutport.Snapshot
 // and WriteSnapshotFile builds a new file from one, neither decrypting a
 // record. Both verify through the presented credential (a passphrase, the
 // printed recovery key, or FIDO2 factors, whichever the file's policy takes),
@@ -98,7 +98,7 @@ type SnapshotFacts struct {
 }
 
 // FactsOf computes the SnapshotFacts of a snapshot from its rows.
-func FactsOf(snap ports.Snapshot) (SnapshotFacts, error) {
+func FactsOf(snap layoutport.Snapshot) (SnapshotFacts, error) {
 	f := SnapshotFacts{WorkspaceID: append([]byte(nil), snap.Meta.WorkspaceID...), Head: Head{MAC: zeroMAC}}
 	if n := len(snap.Audit); n > 0 {
 		f.Head = Head{Seq: uint64(snap.Audit[n-1].Seq), MAC: append([]byte(nil), snap.Audit[n-1].MAC...)}
@@ -166,14 +166,14 @@ func snapSideFiles(abs string) error {
 // lock, during the copy, can still make the copy differ from any state the
 // workspace had; the copy then fails verification unless the writer can also
 // forge the audit chain, which needs the workspace key.
-func ReadSnapshot(ctx context.Context, path string, c SnapshotCredential) (ports.Snapshot, SnapshotFacts, error) {
+func ReadSnapshot(ctx context.Context, path string, c SnapshotCredential) (layoutport.Snapshot, SnapshotFacts, error) {
 	return readSnapshot(ctx, path, c, nil)
 }
 
 // readSnapshot is ReadSnapshot with a hook that runs on the verified copy while
 // its store is still open (see TakeExport).
-func readSnapshot(ctx context.Context, path string, c SnapshotCredential, then func(*Store) error) (ports.Snapshot, SnapshotFacts, error) {
-	var zero ports.Snapshot
+func readSnapshot(ctx context.Context, path string, c SnapshotCredential, then func(*Store) error) (layoutport.Snapshot, SnapshotFacts, error) {
+	var zero layoutport.Snapshot
 	if !snapshotLocking {
 		return zero, SnapshotFacts{}, ErrSnapshotPlatform
 	}
@@ -198,7 +198,10 @@ func readSnapshot(ctx context.Context, path string, c SnapshotCredential, then f
 	}
 	defer lock.Close()
 	if err := upgradeLock(lock); err != nil {
-		return zero, SnapshotFacts{}, fmt.Errorf("%w: another handle has the file open", err)
+		if errors.Is(err, ErrLocked) {
+			err = fmt.Errorf("%w: another handle has the file open", err)
+		}
+		return zero, SnapshotFacts{}, err
 	}
 	if err := snapSideFiles(abs); err != nil {
 		return zero, SnapshotFacts{}, err
@@ -234,7 +237,7 @@ func readSnapshot(ctx context.Context, path string, c SnapshotCredential, then f
 	if err := same(); err != nil {
 		return zero, SnapshotFacts{}, err
 	}
-	var snap ports.Snapshot
+	var snap layoutport.Snapshot
 	var facts SnapshotFacts
 	err = withReadOnly(cp, func(db *sql.DB) error {
 		var err error
@@ -341,8 +344,8 @@ func checkSnapshotBindings(ctx context.Context, q dbq) error {
 }
 
 // readSnapshotRows reads the four tables. The caller has checked the file.
-func readSnapshotRows(ctx context.Context, db dbq) (ports.Snapshot, error) {
-	var s ports.Snapshot
+func readSnapshotRows(ctx context.Context, db dbq) (layoutport.Snapshot, error) {
+	var s layoutport.Snapshot
 	v, err := checkDeclared(ctx, db, true)
 	if err != nil {
 		return s, err
@@ -356,16 +359,16 @@ func readSnapshotRows(ctx context.Context, db dbq) (ports.Snapshot, error) {
 		max         int
 		bytes       string
 	}{
-		{"keyslots", "key slots", ports.SnapshotMaxSlots, `coalesce(sum(length(id)+length(salt)+length(key_commit)+length(nonce)+length(wrapped_key)+length(rec_hash)+length(factors)),0)`},
-		{"records", "records", ports.SnapshotMaxRecords, `coalesce(sum(length(id)+length(lookup_tag)+length(nonce)+length(wrapped_key)+length(owner_sealed)+length(ciphertext)),0)`},
-		{"audit", "audit rows", ports.SnapshotMaxAudit, `coalesce(sum(length(event)+length(touched)+length(slotset)+length(mac)+length(prev_mac)),0)`},
+		{"keyslots", "key slots", layoutport.SnapshotMaxSlots, `coalesce(sum(length(id)+length(salt)+length(key_commit)+length(nonce)+length(wrapped_key)+length(rec_hash)+length(factors)),0)`},
+		{"records", "records", layoutport.SnapshotMaxRecords, `coalesce(sum(length(id)+length(lookup_tag)+length(nonce)+length(wrapped_key)+length(owner_sealed)+length(ciphertext)),0)`},
+		{"audit", "audit rows", layoutport.SnapshotMaxAudit, `coalesce(sum(length(event)+length(touched)+length(slotset)+length(mac)+length(prev_mac)),0)`},
 	} {
 		var n, size int64
 		if err := db.QueryRowContext(ctx, `SELECT count(*), `+q.bytes+` FROM `+q.table).Scan(&n, &size); err != nil {
 			return s, err
 		}
-		if n > int64(q.max) || size > ports.SnapshotMaxBytes {
-			return s, fmt.Errorf("%w: the file holds %d %s and %d bytes in them (limits %d and %d)", ports.ErrSnapshot, n, q.what, size, q.max, ports.SnapshotMaxBytes)
+		if n > int64(q.max) || size > layoutport.SnapshotMaxBytes {
+			return s, fmt.Errorf("%w: the file holds %d %s and %d bytes in them (limits %d and %d)", layoutport.ErrSnapshot, n, q.what, size, q.max, layoutport.SnapshotMaxBytes)
 		}
 	}
 	var nm int
@@ -391,7 +394,7 @@ func readSnapshotRows(ctx context.Context, db dbq) (ports.Snapshot, error) {
 		return s, err
 	}
 	for rows.Next() {
-		var r ports.SnapshotSlot
+		var r layoutport.SnapshotSlot
 		var mem, passes, lanes, salt, rh, fac any
 		if err := rows.Scan(&r.ID, &r.Kind, &mem, &passes, &lanes, &salt, &r.KeyCommit, &r.Nonce, &r.WrappedKey, &r.Bound, &rh, &fac); err != nil {
 			rows.Close()
@@ -428,7 +431,7 @@ func readSnapshotRows(ctx context.Context, db dbq) (ports.Snapshot, error) {
 		return s, err
 	}
 	for rows.Next() {
-		var r ports.SnapshotRecord
+		var r layoutport.SnapshotRecord
 		if err := rows.Scan(&r.ID, &r.LookupTag, &r.Kind, &r.Version, &r.Nonce, &r.WrappedKey, &r.OwnerSealed, &r.Ciphertext, &r.UpdatedAt); err != nil {
 			rows.Close()
 			return s, err
@@ -446,7 +449,7 @@ func readSnapshotRows(ctx context.Context, db dbq) (ports.Snapshot, error) {
 		return s, err
 	}
 	for rows.Next() {
-		var r ports.SnapshotAudit
+		var r layoutport.SnapshotAudit
 		if err := rows.Scan(&r.Seq, &r.At, &r.Kind, &r.Event, &r.Touched, &r.SlotSet, &r.MAC, &r.PrevMAC); err != nil {
 			rows.Close()
 			return s, err
@@ -485,7 +488,7 @@ func nullBlob(v any) ([]byte, error) {
 
 // canonSnapshot makes a NOT NULL blob that is empty a non-nil empty slice, so
 // that a snapshot has one form per file.
-func canonSnapshot(s *ports.Snapshot) {
+func canonSnapshot(s *layoutport.Snapshot) {
 	fix := func(p *[]byte) {
 		if *p == nil {
 			*p = []byte{}
@@ -547,7 +550,7 @@ var afterSnapshotBuild, afterSnapshotLink func() error
 // existing workspace writes the snapshot to a new file here and then installs
 // it with RestoreWithFactors (or RestoreWithOptions), which applies the policy,
 // rollback and counter rules of a restore.
-func WriteSnapshotFile(ctx context.Context, path string, snap ports.Snapshot, c SnapshotCredential) (err error) {
+func WriteSnapshotFile(ctx context.Context, path string, snap layoutport.Snapshot, c SnapshotCredential) (err error) {
 	if !snapshotLocking {
 		return ErrSnapshotPlatform
 	}
@@ -555,7 +558,7 @@ func WriteSnapshotFile(ctx context.Context, path string, snap ports.Snapshot, c 
 		return err
 	}
 	if snap.Meta.SchemaVersion != int64(len(migrations)) {
-		return fmt.Errorf("%w: schema version %d (this binary writes %d)", ports.ErrSnapshot, snap.Meta.SchemaVersion, len(migrations))
+		return fmt.Errorf("%w: schema version %d (this binary writes %d)", layoutport.ErrSnapshot, snap.Meta.SchemaVersion, len(migrations))
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -623,7 +626,7 @@ func WriteSnapshotFile(ctx context.Context, path string, snap ports.Snapshot, c 
 	if beforeSnapshotReadback != nil {
 		beforeSnapshotReadback(tmp)
 	}
-	var back ports.Snapshot
+	var back layoutport.Snapshot
 	if err = withReadOnly(tmp, func(db *sql.DB) error {
 		var err error
 		back, err = readSnapshotRows(ctx, db)
@@ -672,7 +675,7 @@ func WriteSnapshotFile(ctx context.Context, path string, snap ports.Snapshot, c 
 
 // buildSnapshotFile creates the schema in the empty file at path and inserts
 // every row of snap.
-func buildSnapshotFile(ctx context.Context, path string, snap ports.Snapshot) error {
+func buildSnapshotFile(ctx context.Context, path string, snap layoutport.Snapshot) error {
 	db, err := openDB(path, false, false)
 	if err != nil {
 		return err

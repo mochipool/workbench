@@ -14,6 +14,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
 // The classifiers below read the kind of a credential from the bytes the view
@@ -144,6 +145,11 @@ type Flow struct {
 	// NOT part of the digest: an error message that differs between two
 	// attempts must not make a review stale (SPO-Xparty-INV-026).
 	NotCheckedDetail string `json:"-"`
+	// Unknown is set when the inputs were not checked because the chain view gave
+	// no answer (the provider failed, or could not say), and not because of what
+	// it answered. Nothing was found against the body: the check has not been made
+	// yet (ADR 0006: unknown is never "none"). Not part of the digest.
+	Unknown bool `json:"-"`
 	// NetExcludesInputs: NetLovelace and NetAssets leave out the own inputs
 	// because the inputs were not resolved. A display must say so.
 	NetExcludesInputs bool
@@ -161,6 +167,10 @@ type Flow struct {
 	// spendable by the signer's keys, so their value does not matter to it.
 	OwnInputs     []FlowInput
 	ForeignInputs int
+	// Shared is the shared wallet of this signer that the body spends from, when the
+	// key asked for is a member's (SPO-Xparty-SEC-604). Its inputs are not among the
+	// ScriptInputs.
+	Shared *SharedFlow `json:",omitempty"`
 	// Outputs are all outputs, each marked Own or not (OwnedKeys.OutputOwnership).
 	Outputs []FlowOutput
 	// The terms of the net outflow, per lovelace: own inputs, own withdrawals,
@@ -194,9 +204,9 @@ type Flow struct {
 
 // FlowInput is an input of the body that the signer owns.
 type FlowInput struct {
-	Input    ViewInput
+	Input    txview.ViewInput
 	Lovelace uint64
-	Assets   []ViewAsset
+	Assets   []txview.ViewAsset
 }
 
 // FlowOutput is an output with the signer's ownership mark. Note says why an
@@ -204,9 +214,11 @@ type FlowInput struct {
 type FlowOutput struct {
 	Address  string
 	Lovelace uint64
-	Assets   []ViewAsset
+	Assets   []txview.ViewAsset
 	Own      bool
 	Note     string
+	// Back: it returns to the shared wallet that is spent (Flow.Shared).
+	Back bool `json:",omitempty"`
 }
 
 // NetAsset is the net movement of one asset.
@@ -221,20 +233,25 @@ type NetAsset struct {
 type ResolvedInput struct {
 	Own bool
 	// Script: the payment credential of the address is a script.
-	Script   bool
+	Script bool
+	// Address is where the output is.
+	Address  string
 	Lovelace uint64
-	Assets   []ViewAsset
+	Assets   []txview.ViewAsset
 }
 
 // FlowFacts is what the signer knows on its own side.
 type FlowFacts struct {
-	// Role is the key role asked for.
+	// Role is the key role asked for, and Key its hash.
 	Role custody.Role
+	Key  [28]byte
+	// Shared are the shared wallets that this signer has stored.
+	Shared []SharedWallet
 	// Checked and NotChecked: whether every input was resolved.
 	Checked    bool
 	NotChecked string
 	// Inputs has an entry for every input of the body when Checked.
-	Inputs map[ViewInput]ResolvedInput
+	Inputs map[txview.ViewInput]ResolvedInput
 	// OutputOwnership says whether an output address is the signer's, and
 	// why not when it is its payment key with someone else's stake
 	// credential. IsOwnReward and IsOwnCredential decide a reward account
@@ -246,6 +263,8 @@ type FlowFacts struct {
 	IsScriptReward func(account string) bool
 	// NotCheckedDetail is provider error text, kept out of the digest.
 	NotCheckedDetail string
+	// Unknown: see Flow.Unknown.
+	Unknown bool
 }
 
 // ErrAmount: an amount in the body is beyond any possible supply, or a sum
@@ -287,21 +306,77 @@ type assetKey struct {
 	name   string
 }
 
-// BuildFlow works out the flow of v for a signer with the given facts. Every
-// sum is checked: an overflow returns ErrAmount.
-func BuildFlow(v TxView, f FlowFacts) (Flow, error) {
-	fl := Flow{Checked: f.Checked, NotChecked: f.NotChecked, NotCheckedDetail: f.NotCheckedDetail, NetExcludesInputs: !f.Checked, Fee: v.Fee}
-	net := map[assetKey]int64{}
-	var order []assetKey
-	bump := func(k assetKey, n int64) error {
-		cur, seen := net[k]
-		if !seen {
-			order = append(order, k)
+// assetNet sums the net movement of each asset.
+type assetNet map[assetKey]int64
+
+func (m assetNet) add(k assetKey, n int64) (err error) {
+	m[k], err = addAmount(m[k], n)
+	return err
+}
+
+func (m assetNet) list() []NetAsset {
+	var out []NetAsset
+	for k, n := range m {
+		if n != 0 {
+			out = append(out, NetAsset{Policy: k.policy, Name: []byte(k.name), Quantity: n})
 		}
-		var err error
-		net[k], err = addAmount(cur, n)
+	}
+	slices.SortFunc(out, func(a, b NetAsset) int {
+		return cmp.Or(slices.Compare(a.Policy[:], b.Policy[:]), slices.Compare(a.Name, b.Name))
+	})
+	return out
+}
+
+// spendShared counts an input of the shared wallet, and returnShared an output back to it.
+func (fl *Flow) spendShared(r ResolvedInput, bump func(assetKey, int64) error) error {
+	s := fl.Shared
+	x, err := amount(r.Lovelace)
+	if err != nil {
 		return err
 	}
+	s.Inputs++
+	if s.InputLovelace, err = addU(s.InputLovelace, r.Lovelace); err != nil {
+		return err
+	}
+	if s.NetLovelace, err = addAmount(s.NetLovelace, x); err != nil {
+		return err
+	}
+	return bumpAll(r.Assets, 1, bump)
+}
+
+func (fl *Flow) returnShared(o txview.ViewOutput, bump func(assetKey, int64) error) error {
+	s := fl.Shared
+	x, err := amount(o.Lovelace)
+	if err != nil {
+		return err
+	}
+	if s.BackLovelace, err = addU(s.BackLovelace, o.Lovelace); err != nil {
+		return err
+	}
+	if s.NetLovelace, err = addAmount(s.NetLovelace, -x); err != nil {
+		return err
+	}
+	return bumpAll(o.Assets, -1, bump)
+}
+
+func bumpAll(as []txview.ViewAsset, sign int64, bump func(assetKey, int64) error) error {
+	for _, a := range as {
+		if a.Quantity < 0 || a.Quantity > maxAmount {
+			return ErrAmount
+		}
+		if err := bump(assetKey{a.Policy, string(a.Name)}, sign*a.Quantity); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// BuildFlow works out the flow of v for a signer with the given facts. Every
+// sum is checked: an overflow returns ErrAmount.
+func BuildFlow(v txview.TxView, f FlowFacts) (Flow, error) {
+	fl := Flow{Checked: f.Checked, NotChecked: f.NotChecked, NotCheckedDetail: f.NotCheckedDetail, Unknown: !f.Checked && f.Unknown, NetExcludesInputs: !f.Checked, Fee: v.Fee}
+	own, shared := assetNet{}, assetNet{}
+	bump, bumpShared := own.add, shared.add
 	var err error
 	// credit and debit change the net lovelace.
 	credit := func(n uint64) error {
@@ -327,7 +402,17 @@ func BuildFlow(v TxView, f FlowFacts) (Flow, error) {
 				return Flow{}, fmt.Errorf("%w: %x#%d", ErrUnresolved, in.TxID, in.Index)
 			}
 			if r.Script {
-				fl.ScriptInputs++
+				w := f.sharedWallet(r)
+				if w == nil || (fl.Shared != nil && fl.Shared.Address != w.Address) {
+					fl.ScriptInputs++
+					continue
+				}
+				if fl.Shared == nil {
+					fl.Shared = &SharedFlow{Name: w.Name, Address: w.Address, Script: w.Script, Required: w.Required, Members: len(w.Members)}
+				}
+				if err := fl.spendShared(r, bumpShared); err != nil {
+					return Flow{}, err
+				}
 				continue
 			}
 			if !r.Own {
@@ -351,15 +436,44 @@ func BuildFlow(v TxView, f FlowFacts) (Flow, error) {
 			fl.OwnInputs = append(fl.OwnInputs, FlowInput{Input: in, Lovelace: r.Lovelace, Assets: r.Assets})
 		}
 		fl.PaymentWitnessElsewhere = f.Role != custody.RolePayment && len(fl.OwnInputs) > 0
+		if fl.Shared != nil {
+			w := f.wallet(fl.Shared.Address)
+			does, why := SharedBodyOf(v, w)
+			fl.Shared.Does = does
+			fl.ScriptParts = append(fl.ScriptParts, sharedInputs(fl.ForeignInputs, len(fl.OwnInputs))...)
+			fl.ScriptParts = append(fl.ScriptParts, why...)
+		}
+	}
+	// A part on the stake credential of the shared wallet that is spent was judged by
+	// SharedBodyOf above, which refuses every one that is not in its table; while the
+	// inputs are not resolved, one of a wallet the key is a member of waits for them.
+	judged := func(cred, account string) bool {
+		if fl.Shared != nil {
+			w := f.wallet(fl.Shared.Address)
+			return w.HasOwnStakePart() && (cred != "" && cred == w.StakeCredential() || account != "" && w.IsRewardAccount(account))
+		}
+		return !f.Checked && f.memberStake(cred, account)
 	}
 	for _, o := range v.Outputs {
 		fo := FlowOutput{Address: o.Address, Lovelace: o.Lovelace, Assets: o.Assets}
 		if f.OutputOwnership != nil {
 			fo.Own, fo.Note = f.OutputOwnership(o.Address)
 		}
+		if fl.Shared != nil {
+			fo.Back = o.Address == fl.Shared.Address
+			if h, ok := AddressScript(o.Address); ok && !fo.Back && h == fl.Shared.Script && !f.isSharedAddress(o.Address) {
+				fo.Note = "the script of your shared wallet, but a stake part that is not the wallet's: its rewards and delegation belong to someone else"
+			}
+		}
 		fl.Outputs = append(fl.Outputs, fo)
 		if _, err := amount(o.Lovelace); err != nil {
 			return Flow{}, err
+		}
+		if fo.Back {
+			if err := fl.returnShared(o, bumpShared); err != nil {
+				return Flow{}, err
+			}
+			continue
 		}
 		if !fo.Own {
 			if fl.ToOthersLovelace, err = addU(fl.ToOthersLovelace, o.Lovelace); err != nil {
@@ -382,14 +496,10 @@ func BuildFlow(v TxView, f FlowFacts) (Flow, error) {
 			}
 		}
 	}
-	for _, k := range order {
-		if net[k] != 0 {
-			fl.NetAssets = append(fl.NetAssets, NetAsset{Policy: k.policy, Name: []byte(k.name), Quantity: net[k]})
-		}
+	fl.NetAssets = own.list()
+	if fl.Shared != nil {
+		fl.Shared.NetAssets = shared.list()
 	}
-	slices.SortFunc(fl.NetAssets, func(a, b NetAsset) int {
-		return cmp.Or(slices.Compare(a.Policy[:], b.Policy[:]), slices.Compare(a.Name, b.Name))
-	})
 	for _, w := range v.Withdrawals {
 		if _, err := amount(w.Lovelace); err != nil {
 			return Flow{}, err
@@ -404,7 +514,7 @@ func BuildFlow(v TxView, f FlowFacts) (Flow, error) {
 		} else if fl.WithdrawalsOther, err = addU(fl.WithdrawalsOther, w.Lovelace); err != nil {
 			return Flow{}, err
 		}
-		if RewardAccountIsScript(w.Account) || (f.IsScriptReward != nil && f.IsScriptReward(w.Account)) {
+		if (RewardAccountIsScript(w.Account) || (f.IsScriptReward != nil && f.IsScriptReward(w.Account))) && !judged("", w.Account) {
 			fl.ScriptParts = append(fl.ScriptParts, "a withdrawal from the script reward account "+w.Account)
 		}
 	}
@@ -414,7 +524,7 @@ func BuildFlow(v TxView, f FlowFacts) (Flow, error) {
 		}
 	}
 	for _, c := range v.Certificates {
-		if CredentialIsScript(c.Credential) {
+		if CredentialIsScript(c.Credential) && !judged(c.Credential, "") {
 			fl.ScriptParts = append(fl.ScriptParts, "a "+c.Kind+" certificate on the script or unknown credential "+c.Credential)
 		}
 		if CredentialIsScript(c.HotCredential) {
@@ -422,11 +532,11 @@ func BuildFlow(v TxView, f FlowFacts) (Flow, error) {
 		}
 		own := f.IsOwnCredential != nil && f.IsOwnCredential(c.Credential)
 		switch c.Kind {
-		case CertStakeRegistration, CertStakeRegDelegation, CertVoteRegDelegation, CertStakeVoteRegDeleg, CertDRepRegistration:
-			err = fl.addDeposit(&fl.Deposits, &fl.DepositsOwn, own && c.Kind != CertDRepRegistration, c, debit)
-		case CertStakeDeregistration, CertDRepDeregistration:
-			err = fl.addDeposit(&fl.Refunds, &fl.RefundsOwn, own && c.Kind != CertDRepDeregistration, c, credit)
-		case CertPoolRegistration:
+		case txview.CertStakeRegistration, txview.CertStakeRegDelegation, txview.CertVoteRegDelegation, txview.CertStakeVoteRegDeleg, txview.CertDRepRegistration:
+			err = fl.addDeposit(&fl.Deposits, &fl.DepositsOwn, own && c.Kind != txview.CertDRepRegistration, c, debit)
+		case txview.CertStakeDeregistration, txview.CertDRepDeregistration:
+			err = fl.addDeposit(&fl.Refunds, &fl.RefundsOwn, own && c.Kind != txview.CertDRepDeregistration, c, credit)
+		case txview.CertPoolRegistration:
 			fl.UnstatedDeposits++
 		}
 		if err != nil {
@@ -439,7 +549,7 @@ func BuildFlow(v TxView, f FlowFacts) (Flow, error) {
 // addDeposit counts a stated deposit or refund in the total and, when the
 // credential is the signer's own, in its own sum and in the net (apply: a
 // deposit is not an outflow of the signer's money, a refund is an inflow).
-func (fl *Flow) addDeposit(total, ownSum *uint64, own bool, c ViewCert, apply func(uint64) error) error {
+func (fl *Flow) addDeposit(total, ownSum *uint64, own bool, c txview.ViewCert, apply func(uint64) error) error {
 	if c.Deposit == nil {
 		fl.UnstatedDeposits++
 		return nil
@@ -482,7 +592,10 @@ func (fl Flow) Digest() [32]byte {
 // an unknown one. Such a request is refused for every role unless every input
 // was resolved by the signer's own resolver and its address inspected
 // (SPO-Xparty-PRE-007): a network peer must not be able to make a signer
-// sign blind.
+// sign blind. A payment key signs such a request only as a member of the shared
+// wallet that the body spends from; every other body for it comes by file.
+//
+// spec: SPO-Xparty-SEC-604
 func (fl Flow) Refusal(role custody.Role, overNetwork bool) (RefusalReason, bool) {
 	if fl.ScriptInputs > 0 || len(fl.ScriptParts) > 0 {
 		return RefuseScriptInput, true
@@ -496,10 +609,23 @@ func (fl Flow) Refusal(role custody.Role, overNetwork bool) (RefusalReason, bool
 	switch {
 	case !fl.Checked:
 		return RefuseCannotResolveInputs, true
+	case fl.Shared != nil:
+		return 0, false
+	case overNetwork:
+		// A key that spends its holder's own money signs by file (SPO-Xparty-SEC-600).
+		return RefusePaymentByFile, true
 	case len(fl.OwnInputs) == 0:
 		return RefuseNotASignerInput, true
 	}
 	return 0, false
+}
+
+// Undecided reports that the only thing in the way of the rule Refusal applies is
+// a chain view that gave no answer: nothing definite failed. Such a request is
+// neither reviewable nor refused; it is checked again (SPO-Xparty-PRE-007).
+func (fl Flow) Undecided(role custody.Role, overNetwork bool) bool {
+	reason, bad := fl.Refusal(role, overNetwork)
+	return bad && reason == RefuseCannotResolveInputs && fl.Unknown
 }
 
 // NotCheckedText is what the review says when the inputs were not resolved

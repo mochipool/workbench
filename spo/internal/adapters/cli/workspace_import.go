@@ -19,7 +19,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/platform/uihint"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
 
@@ -69,6 +69,12 @@ source and its owner is not imported (decrypt it with the default, or keep
 using the upstream scripts for that owner). An existing artefact
 is kept and its owner refused unless --overwrite.
 
+The folders are your own. The public stake key of a co-owner does not belong in them:
+an import does not ask whose key it is, and a wrong one makes somebody else an owner of
+your pool. Take it in with spo stake import-key NAME FILE, which asks for four groups
+that the co-owner reads to you. A NAME.staking.vkey with no signing key beside it is
+imported with a warning that names the file.
+
 The result is a table of owner, artefact, status and reason; it never shows key
 material. The exit status is not zero when any owner failed or, with --dry-run,
 would fail.`,
@@ -99,9 +105,9 @@ would fail.`,
 				idx := labels.NewIndex(s.Anchored)
 				uc := workspace.ImportWorkspace{Dest: s.Store, Decryptor: env.KeyDecryptor, Deriver: env.VKeyDeriver, Addresses: env.AddressInspector, HotDeriver: a.d.HotDeriver,
 					History: func(ctx context.Context, id identity.Ref) (custody.RoleHistory, bool, error) {
-						return ports.RoleHistoryOf(ctx, idx, id)
+						return keyport.RoleHistoryOf(ctx, idx, id)
 					},
-					Homes: func(ctx context.Context, id identity.Ref) ([]ports.KeyHome, error) { return idx.Homes(ctx, id) },
+					Homes: func(ctx context.Context, id identity.Ref) ([]keyport.KeyHome, error) { return idx.Homes(ctx, id) },
 					Open: func(dir string) (workspace.Source, error) {
 						if sameDir(dir, a.workspace) {
 							return nil, fmt.Errorf("%s is the workspace itself", dir)

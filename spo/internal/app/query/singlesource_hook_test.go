@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // pool opcert check and counter: an acknowledged single source (the second
@@ -48,7 +48,7 @@ func TestOpCertCheckAndCounterRecordTheSingleSource(t *testing.T) {
 	}
 	// No hook with the acknowledgement: refused.
 	chk.OnSingle = nil
-	if _, err := chk.Run(bg, OpCertCheck{OpCert: opcert(4, 5), Check: CheckCurrent}); !errors.Is(err, ports.ErrNoSingleSourceHook) {
+	if _, err := chk.Run(bg, OpCertCheck{OpCert: opcert(4, 5), Check: CheckCurrent}); !errors.Is(err, chainport.ErrNoSingleSourceHook) {
 		t.Errorf("check without a hook: %v", err)
 	}
 

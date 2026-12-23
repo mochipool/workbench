@@ -11,7 +11,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
 )
 
 // ---- B1: an action asks only for the readers its kind needs ------------------------
@@ -166,7 +166,7 @@ func (failingEpoch) Epoch(context.Context) (uint64, error) { return 0, errors.Ne
 // spec: SPO-21c-PRE-004, SPO-21c-INV-003, SPO-21c-OUT-001
 func TestCheckDRepWithoutEpoch(t *testing.T) {
 	ctx := context.Background()
-	for name, ep := range map[string]ports.EpochReader{"no epoch reader": nil, "a failing epoch reader": failingEpoch{}} {
+	for name, ep := range map[string]governanceport.EpochReader{"no epoch reader": nil, "a failing epoch reader": failingEpoch{}} {
 		r := newRig(t)
 		state := registeredDRep(500_000_000, "https://x.org/a.json")
 		st, _ := state.Get()

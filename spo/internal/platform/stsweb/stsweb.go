@@ -2,7 +2,7 @@
 // exchange (ADR 0012 decision 4, ADR 0015 decision 10): the public endpoint of
 // a region, the checks of a role ARN and a session name, the form of the
 // request and the strict reading of the answer. It holds no network code and no
-// secret buffer type, so the relay (which may not link platform/secret) and the
+// secret buffer type, so a store client (which may not link platform/secret) and the
 // unlock backends (adapters/vaultkms, which keep the secrets in guarded memory)
 // both use it.
 //

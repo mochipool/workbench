@@ -36,7 +36,7 @@ func buildFakeFido(t *testing.T) string {
 			fidoErr = err
 			return
 		}
-		dir, err := os.MkdirTemp("", "fakefido-e2e-")
+		dir, err := os.MkdirTemp(sharedTmp, "fakefido-e2e-")
 		if err != nil {
 			fidoErr = err
 			return
@@ -55,7 +55,7 @@ func buildFakeFido(t *testing.T) string {
 		fidoDir = dir
 	})
 	if fidoErr != nil {
-		t.Skipf("the stand-in cannot be built: %v", fidoErr)
+		t.Fatalf("the stand-in cannot be built (a failure, not a skip: the tests that need it would all pass unrun): %v", fidoErr)
 	}
 	return fidoDir
 }
@@ -143,6 +143,13 @@ func toHardware(t *testing.T, rig *fidoRig) (dir, recovery string) {
 func rotateToHardware(t *testing.T, rig *fidoRig, dir string) (recovery string) {
 	t.Helper()
 	_, oldRec := template(t)
+	return rotateToHardwareWith(t, rig, dir, oldRec)
+}
+
+// rotateToHardwareWith is rotateToHardware for a workspace with a recovery key of
+// its own.
+func rotateToHardwareWith(t *testing.T, rig *fidoRig, dir, oldRec string) (recovery string) {
+	t.Helper()
 	pin, pinFD := fdIn(t, fidoPIN+"\n")
 	rpin, rpinFD := fdIn(t, fidoPIN2+"\n")
 	pf, pfd := fdIn(t, testPass+"\n")

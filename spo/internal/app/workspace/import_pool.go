@@ -17,6 +17,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/poolport"
 )
 
 // Refusals of the import of a pool (upstream 0x_importHelper).
@@ -66,22 +69,22 @@ var (
 type ImportPoolFromChain struct {
 	PoolInfoAcquirer
 	Store     ports.NamedStore
-	VKeys     ports.VKeyEnvelopeDeriver
-	VRF       ports.VrfVKeyDeriver
-	Addresses ports.AddressBuilder
-	Certs     ports.CertificateBuilder
+	VKeys     keyport.VKeyEnvelopeDeriver
+	VRF       keyport.VrfVKeyDeriver
+	Addresses chainport.AddressBuilder
+	Certs     poolport.CertificateBuilder
 	// Params gives the stake address deposit; needed only when an account has
 	// both its keys. Offline mode wires the transfer file's parameters.
-	Params ports.ProtocolParametersReader
+	Params chainport.ProtocolParametersReader
 	// Cross is an optional second, independent reader of the pool's
 	// registration. When the info comes from the chain, the fields both
 	// providers state must agree; without it (or when it does not answer) the
 	// request must acknowledge a single source (ADR 0006, F3).
-	Cross ports.PoolInfoReader
+	Cross chainport.PoolInfoReader
 	// OnSingle records an acknowledged single source before anything is
 	// written; required when the data rests on one provider (ADR 0006). A dry
 	// run writes nothing and records nothing.
-	OnSingle  ports.SingleSourceHook
+	OnSingle  chainport.SingleSourceHook
 	NetworkID uint8
 	// Zone is the zone of regSubmitted; nil is UTC (upstream's `date -R` uses the
 	// machine's zone).
@@ -233,7 +236,7 @@ func (u ImportPoolFromChain) keyEnvelope(s *ports.Secret, what string) error {
 }
 
 func vkeyRaw(env []byte) ([]byte, error) {
-	e, err := pool.ParseEnvelope(env)
+	e, err := keyfile.ParseEnvelope(env)
 	if err != nil {
 		return nil, err
 	}

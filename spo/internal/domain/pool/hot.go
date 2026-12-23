@@ -1,6 +1,8 @@
 package pool
 
 import (
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
+
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
@@ -77,7 +79,7 @@ func ValidateHot(k HotKind, data []byte) error {
 	if len(members) != 3 || !members["type"] || !members["description"] || !members["cborHex"] {
 		return fmt.Errorf("%w: the members are not exactly type, description and cborHex", ErrNotHot)
 	}
-	var e Envelope
+	var e keyfile.Envelope
 	if err := json.Unmarshal(data, &e); err != nil {
 		return fmt.Errorf("%w: the members are not strings", ErrNotHot)
 	}
@@ -116,7 +118,7 @@ func HotKeyBytes(k HotKind, data []byte) ([]byte, error) {
 	if err := ValidateHot(k, data); err != nil {
 		return nil, err
 	}
-	var e Envelope
+	var e keyfile.Envelope
 	if err := json.Unmarshal(data, &e); err != nil {
 		return nil, ErrNotHot
 	}

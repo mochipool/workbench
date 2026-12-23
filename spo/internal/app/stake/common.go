@@ -16,16 +16,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/mochipool/workbench/spo/internal/app/keyring"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	stk "github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Refusals of the stake use cases, beyond those of domain/stake and
@@ -104,10 +107,10 @@ const (
 // the signing and ledger ports and exactly one of Submitter and Queue.
 type Base struct {
 	Store     ports.NamedStore
-	Addresses ports.AddressInspector
-	Params    ports.ProtocolParametersReader
-	Tip       ports.TipReader
-	Utxos     ports.UtxoReader
+	Addresses chainport.AddressInspector
+	Params    chainport.ProtocolParametersReader
+	Tip       chainport.TipReader
+	Utxos     chainport.UtxoReader
 	Pipeline  txflow.Pipeline
 
 	// NetworkID is the network the addresses must belong to.
@@ -118,8 +121,8 @@ type Base struct {
 	Selection txbuild.SelectionStrategy
 	// Files and Encrypter are needed only by a request with Extras that name
 	// metadata files or ask for message encryption.
-	Files     ports.MetadataFileReader
-	Encrypter ports.MessageEncrypter
+	Files     txport.MetadataFileReader
+	Encrypter txport.MessageEncrypter
 }
 
 // Result is what a transaction use case did. Nothing in it is secret.
@@ -179,14 +182,14 @@ func get(r ports.NamedReader, ref ports.NamedRef) ([]byte, error) {
 }
 
 // vkeyHash reads the key hash of a verification key envelope.
-func vkeyHash(env []byte) (txbuild.KeyHash, error) {
-	e, err := pool.ParseEnvelope(env)
+func vkeyHash(env []byte) (chain.KeyHash, error) {
+	e, err := keyfile.ParseEnvelope(env)
 	if err != nil {
-		return txbuild.KeyHash{}, err
+		return chain.KeyHash{}, err
 	}
 	raw, err := e.Key32()
 	if err != nil {
-		return txbuild.KeyHash{}, err
+		return chain.KeyHash{}, err
 	}
 	return txbuild.HashKey(raw), nil
 }
@@ -195,7 +198,7 @@ func vkeyHash(env []byte) (txbuild.KeyHash, error) {
 type payer struct {
 	name string
 	addr chain.Address
-	hash txbuild.KeyHash
+	hash chain.KeyHash
 	key  custody.KeyRef
 }
 
@@ -205,7 +208,7 @@ func (b Base) readPayer(r ports.NamedReader, name string) (payer, error) {
 	if err != nil {
 		return payer{}, err
 	}
-	key, err := keyring.Held(r, custody.RolePayment, name, ErrNoSigningKey)
+	key, err := keyring.HeldOrElsewhere(r, custody.RolePayment, name, ErrNoSigningKey, b.Pipeline.Collect != nil)
 	if err != nil {
 		return payer{}, err
 	}
@@ -233,7 +236,7 @@ func (b Base) checkStakeAddress(addr chain.StakeAddress) (stk.KeyHash, error) {
 	if err != nil {
 		return stk.KeyHash{}, fmt.Errorf("%w: %v", ErrNotStakeAddress, err)
 	}
-	if info.Kind != ports.AddrReward || info.StakeKeyHash == nil {
+	if info.Kind != chainport.AddrReward || info.StakeKeyHash == nil {
 		return stk.KeyHash{}, fmt.Errorf("%w: %s", ErrNotStakeAddress, addr)
 	}
 	if info.NetworkID != b.NetworkID {
@@ -249,12 +252,12 @@ func (b Base) checkStakeAddress(addr chain.StakeAddress) (stk.KeyHash, error) {
 // harmful class (ADR 0006) needs them to agree, or the policy to
 // acknowledge the single source.
 type accountReads struct {
-	Primary    ports.RewardAccountReader
-	CrossCheck ports.RewardAccountReader
+	Primary    chainport.RewardAccountReader
+	CrossCheck chainport.RewardAccountReader
 	Policy     SourcePolicy
 	// OnSingle records an acknowledged single source before the use case goes
 	// on (ADR 0006). Nil with Policy SingleSourceAcknowledged refuses.
-	OnSingle ports.SingleSourceHook
+	OnSingle chainport.SingleSourceHook
 }
 
 type accountAnswer struct {
@@ -263,9 +266,24 @@ type accountAnswer struct {
 	Sources []chain.Source
 	Single  bool
 	// Notes say what the answer rests on one source for although two agreed:
-	// a figure the second source does not state (the deposit of a Blockfrost
+	// a figure the second source does not state (such as the deposit of the
 	// account), which the summary must show.
 	Notes []string
+	// GovLimits is set when no source had a live list of the governance actions
+	// whose deposits return to the account.
+	GovLimits string
+}
+
+// deregisterNotes are the notes of a deregistration. An account that is gone when
+// an action pays back loses that deposit to the treasury, so a list that lacks the
+// actions of this epoch is said to.
+//
+// spec: SPO-Xchain-OUT-752
+func (a accountAnswer) deregisterNotes() []string {
+	if a.GovLimits == "" {
+		return a.Notes
+	}
+	return append(slices.Clone(a.Notes), "whether a governance action submitted in this epoch returns its deposit to this account ("+a.GovLimits+"): if you submitted one, wait until it is finished, or its deposit is lost")
 }
 
 // read answers what the chain says about a stake address. Unknown is an
@@ -286,6 +304,9 @@ func (a accountReads) read(ctx context.Context, addr chain.StakeAddress, harmful
 		return accountAnswer{}, fmt.Errorf("%s: %w", a.Primary.Source(), err)
 	}
 	out := accountAnswer{Account: acc, Known: known, Sources: []chain.Source{a.Primary.Source()}}
+	if v, ok := r.Get(); ok {
+		out.GovLimits = v.GovActionDeposits.Limits()
+	}
 	if !harmful {
 		return out, nil
 	}
@@ -301,6 +322,9 @@ func (a accountReads) read(ctx context.Context, addr chain.StakeAddress, harmful
 					a.Primary.Source(), describeAccount(r), a.CrossCheck.Source(), describeAccount(r2), diff)
 			}
 			corroborated = true
+			if v, ok := r2.Get(); ok && !v.GovActionDeposits.IsUnknown() && v.GovActionDeposits.Limits() == "" {
+				out.GovLimits = ""
+			}
 			out.Sources = append(out.Sources, a.CrossCheck.Source())
 			out.Notes = append(out.Notes, depositNote(r, r2, a.Primary.Source(), a.CrossCheck.Source())...)
 		} else if a.Policy != SingleSourceAcknowledged {

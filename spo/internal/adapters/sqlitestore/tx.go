@@ -906,6 +906,20 @@ func (s *Store) extend(ctx context.Context, q dbq) error {
 // valid only if the change took effect.
 var ErrOutcomeUnknown = errors.New("sqlitestore: a commit returned an error and whether it took effect could not be determined; check the workspace before repeating the operation")
 
+// ErrNotPublished: a change was made in the working copy of a workspace whose
+// state is elsewhere, and it did not become that state. The handle refuses every
+// later operation; the working copy is thrown away by whoever made it.
+var ErrNotPublished = errors.New("sqlitestore: the change was not stored: nothing of it is part of the workspace")
+
+// PublishFunc makes the state that ends at head the workspace's state where it
+// lives. copyTo writes a consistent sealed copy of the file at that head to a
+// path that must not exist (what Backup makes). Nil means the state is
+// published. An error that matches ErrOutcomeUnknown means nobody knows; any
+// other error means it is not and never will be. The call is made with the
+// handle's gate held, after the commit and without the caller's cancellation,
+// so it must bound its own time and must not use the handle.
+type PublishFunc func(ctx context.Context, head Head, copyTo func(ctx context.Context, dest string) error) error
+
 // afterWriteConnect is a test hook: called with a write connection after it has
 // been opened, before its transaction begins.
 var afterWriteConnect func(*sql.Conn)
@@ -993,6 +1007,10 @@ func (s *Store) withWriteTx(ctx context.Context, body func(q dbq) (*Head, error)
 // shows: a COMMIT that failed on fsync may have left its frame in the WAL,
 // where a crash can make it take effect.
 func (s *Store) withWriteTxMode(ctx context.Context, strict bool, body func(q dbq) (*Head, error), confirm func(context.Context, dbq) (bool, error)) (committed bool, err error) {
+	shared := s.sharing() != nil
+	if shared && s.turn.Load() == 0 {
+		return false, ErrNoTurn
+	}
 	conn, closeConn, err := s.writeConn(ctx)
 	if err != nil {
 		return false, err
@@ -1036,6 +1054,25 @@ func (s *Store) withWriteTxMode(ctx context.Context, strict bool, body func(q db
 			return false, mapErr(cerr)
 		}
 		s.notice("a commit reported an error (" + cerr.Error() + ") but the file shows it took effect; it was treated as committed")
+	}
+	if head != nil && s.publish != nil && !shared { // a turn publishes at its end
+		// Committed in the working copy only. Until the publisher confirms it, it
+		// is not the workspace's state, and this handle must not build on it.
+		if perr := s.publish(nc, *head, func(ctx context.Context, dest string) error {
+			got, err := s.copyTo(ctx, dest)
+			if err == nil && !got.equal(*head) {
+				err = errors.New("sqlitestore: the working copy moved on while it was copied")
+			}
+			return err
+		}); perr != nil {
+			if !errors.Is(perr, ErrOutcomeUnknown) {
+				perr = fmt.Errorf("%w: %w", ErrNotPublished, perr)
+			}
+			s.mu.Lock()
+			s.unpublished = perr
+			s.mu.Unlock()
+			return false, perr
+		}
 	}
 	committed = true
 	if head != nil {
@@ -1105,9 +1142,13 @@ func (s *Store) updateExtra(ctx context.Context, fn func(ports.Writer) error, ex
 	if err := s.writable(); err != nil {
 		return err
 	}
+	return s.inTurn(ctx, func() (bool, error) { return s.updateNow(ctx, fn, extra) })
+}
+
+func (s *Store) updateNow(ctx context.Context, fn func(ports.Writer) error, extra [][]any) (committed bool, err error) {
 	release, err := s.enter(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer release()
 	// The cold factor is never asked for while a write transaction is open. The
@@ -1119,7 +1160,6 @@ func (s *Store) updateExtra(ctx context.Context, fn func(ports.Writer) error, ex
 	var prep *coldPrep
 	defer func() { prep.destroy() }()
 	resealed := false
-	var committed bool
 	for {
 		need := 0
 		committed, err = s.withWriteTx(ctx, func(q dbq) (*Head, error) {
@@ -1141,7 +1181,7 @@ func (s *Store) updateExtra(ctx context.Context, fn func(ports.Writer) error, ex
 		}, nil)
 		if errors.Is(err, errNeedColdFactor) {
 			if prep, err = s.gatherColdCreate(ctx, need); err != nil {
-				return err
+				return false, err
 			}
 			continue
 		}
@@ -1155,7 +1195,7 @@ func (s *Store) updateExtra(ctx context.Context, fn func(ports.Writer) error, ex
 			s.notice("the write-ahead log could not be truncated after a key gained a cold role: the hot versions of its records may stay in the -wal file until it is checkpointed")
 		}
 	}
-	return err
+	return committed, err
 }
 
 // Open implements ports.Vault: it returns the secret in guarded memory.

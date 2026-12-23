@@ -20,6 +20,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -78,7 +81,7 @@ type ogSubmitter struct {
 
 func (s *ogSubmitter) Submit(_ context.Context, tx []byte) (chain.TxID, error) {
 	s.sent = append(s.sent, tx)
-	return chain.TxID{0xab, 0xcd}, nil
+	return native.Ledger{}.TransactionID(tx)
 }
 
 // ogFixture is an upstream-layout workspace with a wallet address, and a Wire
@@ -113,10 +116,10 @@ func newOgFixture(t *testing.T, mode string) *ogFixture {
 		OpenUpstream: plainstore.Upstream,
 		Wire: func(_ ports.Store, o WireOptions) (*Env, error) {
 			led := native.Ledger{}
-			env := &Env{Mode: o.Mode, NetworkID: ports.NetworkTestnet, Clock: cliClock{}, AddressInspector: led, TxIDs: led,
+			env := &Env{Mode: o.Mode, NetworkID: chainport.NetworkTestnet, Clock: cliClock{}, AddressInspector: led, TxIDs: led,
 				TxViewer: native.TxViewer{}, Genesis: cliGenesis{}, Tip: cliTip{}, MetadataHasher: led,
 				Bundle: &transferfile.File{Path: o.TransferFile},
-				Sinks:  func(dir string) (ports.FileSink, error) { return transferfile.DirSink{Dir: dir}, nil }}
+				Sinks:  func(dir string) (transferport.FileSink, error) { return transferfile.DirSink{Dir: dir}, nil }}
 			switch o.Mode {
 			case ModeLight:
 				env.Params, env.Sync = ogParams{"fake params"}, ogSync{"fake koios"}
@@ -171,11 +174,15 @@ func (f *ogFixture) read() string {
 }
 
 // queue puts one signed transaction in the queue the way the offline writers do.
+// queuedTxHex is a transaction the decoder reads: one input, no output, a fee
+// of 170000 lovelace, no witness.
+const queuedTxHex = "84a300818258206b028c5a3457dae4b2f0985af724de07ed05f4721bb20f2389fa87e89792e08c000180021a00029810a0f5f6"
+
 func (f *ogFixture) queue() {
 	f.t.Helper()
-	b, _ := hex.DecodeString("84a40081825820aa00")
+	b, _ := hex.DecodeString(queuedTxHex)
 	file := &transferfile.File{Path: f.tf(), OfflineCLI: "spo test"}
-	if err := file.Enqueue(context.Background(), ports.QueuedTx{Type: transfer.TypeTransaction, FromName: "w", FromAddr: ogPay,
+	if err := file.Enqueue(context.Background(), txport.QueuedTx{Type: transfer.TypeTransaction, FromName: "w", FromAddr: ogPay,
 		ToName: "d", ToAddr: ogDest, Description: "queued", Tx: txbuild.SignedTx{CBOR: b}}); err != nil {
 		f.t.Fatal(err)
 	}
@@ -358,6 +365,7 @@ func TestExecuteDeclinedLeavesTheQueueUntouched(t *testing.T) {
 	}
 }
 
+// spec: SPO-Xchain-PRE-982
 func TestExecuteYesSkipsTheQuestionButPrintsTheSummary(t *testing.T) {
 	f := preparedOg(t)
 	term := &scriptTerm{t: t}
@@ -372,7 +380,7 @@ func TestExecuteYesSkipsTheQuestionButPrintsTheSummary(t *testing.T) {
 		t.Fatalf("submitted %d", len(f.sub.sent))
 	}
 	out := f.out.String()
-	for _, want := range []string{"Queued transaction 1", "checked      the UTxOs of w", "NOT CHECKED", "The confirmation was skipped (--yes)", "Submitted transaction abcd", "0 transaction(s) remain"} {
+	for _, want := range []string{"Queued transaction 1", "fee          0.170000 ADA (170000 lovelace), read from the signed transaction", "checked      the UTxOs of w", "NOT CHECKED", "The confirmation was skipped (--yes)", "Submitted transaction d2a807338e6b", "0 transaction(s) remain"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -524,7 +532,7 @@ func ogOpCert(counter, period byte) []byte {
 		cold[i] = byte(i + 1)
 	}
 	b = append(b, cold...)
-	return pool.MarshalEnvelope(pool.Envelope{Type: pool.TypeOpCert, CborHex: hex.EncodeToString(b)})
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: pool.TypeOpCert, CborHex: hex.EncodeToString(b)})
 }
 
 // Upstream exits 0 after a FALSE verdict; here only OK is success.

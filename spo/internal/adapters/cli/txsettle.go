@@ -166,7 +166,7 @@ expired; 20 something is waiting; 22 no usable answer; 23 the providers disagree
 func (a *app) runTxSettle(ctx context.Context, s *session, env *Env, o WireOptions, f *chainFlags, dry, tfGiven bool) error {
 	w := a.d.Out
 	st := txsettle.Settler{Settle: appassets.Settle{Store: s.Store, Clock: env.Clock, Appliers: settleAppliers()},
-		Lister: pendingLister(s), Watchers: env.TxWatchers, Sleep: a.sleeper(), Now: a.clock(), Depth: f.waitDepth, DryRun: dry, PollBudget: waitMargin, TxIDs: env.TxIDs, Viewer: env.TxViewer}
+		Lister: pendingLister(s), Watchers: env.TxWatchers, Sleep: a.sleeper(), Clock: a.clock(), Depth: f.waitDepth, DryRun: dry, PollBudget: waitMargin, TxIDs: env.TxIDs, Viewer: env.TxViewer}
 	items, err := st.Run(ctx)
 	var errs []error
 	if err != nil && !errors.Is(err, txsettle.ErrNoLister) {
@@ -360,7 +360,7 @@ func (a *app) pendingIDs(ctx context.Context, s *session, want bool) map[string]
 // (SPO-Xconfirm-IF-006).
 //
 // A transaction that is submitted always has a provider to wait on: in light
-// mode the submitter is the Koios or Blockfrost client and in online mode the
+// mode the submitter is the Koios or Ogmios client and in online mode the
 // node, and each of them is also a configured provider that can say where a
 // transaction is, so the wiring (cmd/spo) leaves no submitter without a
 // watcher. Without a provider, then, nothing is submitted that could be waited

@@ -10,7 +10,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/layoutexport"
 	"github.com/mochipool/workbench/spo/internal/domain/layout"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 )
 
 // ---- helpers ----
@@ -250,7 +250,7 @@ func TestPlantedHeadsAreNotChainedOnto(t *testing.T) {
 	p.mustRun()
 	p.change(0)
 	p.mustRun()
-	p.pins.pin = &ports.LayoutPin{Sequence: 1, HeadHash: bytes.Repeat([]byte{3}, 32)}
+	p.pins.pin = &layoutport.LayoutPin{Sequence: 1, HeadHash: bytes.Repeat([]byte{3}, 32)}
 	wantRefusal(t, p, "a pinned head that was replaced", "pin")
 
 	// with a key enrolled, an unsigned head above the pin is not chained onto
@@ -336,7 +336,7 @@ func TestAnExistingUnsignedHeadIsSignedOnlyWhenItIsWhatTheWorkspaceWouldGet(t *t
 		w := newWorld(t, "standard", 3)
 		w.mustRun()
 		h := w.plantHead(1, c.mutate)
-		w.pins = &memPins{pin: &ports.LayoutPin{Sequence: 1, HeadHash: h}}
+		w.pins = &memPins{pin: &layoutport.LayoutPin{Sequence: 1, HeadHash: h}}
 		w.withKey()
 		wantRefusal(t, w, name, c.want)
 		if w.sk.Signs != 0 {

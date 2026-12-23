@@ -8,6 +8,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
 )
 
 // InspectBundle shows the bundle (upstream `01_workOffline info` and
@@ -15,7 +16,7 @@ import (
 // balances, the queued transactions, the history and the attached files by
 // name and size. It never writes, and runs in every mode.
 type InspectBundle struct {
-	Bundle ports.BundleReader
+	Bundle transferport.BundleReader
 }
 
 // InfoResult is the read model.
@@ -65,7 +66,7 @@ func (uc InspectBundle) Run(ctx context.Context) (InfoResult, error) {
 // parameters (SPO-Coffline-PRE-001 to SPO-Coffline-PRE-004). The offline
 // use cases that serve the snapshot call it through their reader; `attach`
 // calls it here.
-func RequireUsable(ctx context.Context, r ports.BundleReader) error {
+func RequireUsable(ctx context.Context, r transferport.BundleReader) error {
 	b, found, err := r.ReadBundle(ctx)
 	if err != nil {
 		return err
@@ -94,7 +95,7 @@ const (
 // whatever the file contains and on a missing file, which then holds only
 // the history entry (SPO-Ptransfer-IN-002).
 type Clear struct {
-	Bundle ports.BundleMutator
+	Bundle transferport.BundleMutator
 	Clock  ports.Clock
 }
 
@@ -143,7 +144,7 @@ var ErrSecretAttachment = errors.New("the file is a secret and is not attached t
 // any form, a hardware signing file, a mnemonic word list, upstream's
 // encrypted-key envelope. The transfer file is plain text that travels.
 type Attach struct {
-	Bundle   ports.BundleStore
+	Bundle   transferport.BundleStore
 	Clock    ports.Clock
 	MaxBytes int
 }
@@ -230,8 +231,8 @@ var ErrExtractIncomplete = errors.New("some attached files were not extracted")
 // Overwrite is set. The entry is removed from the bundle and the bundle
 // rewritten after each file, so an interrupted run loses nothing.
 type Extract struct {
-	Bundle ports.BundleStore
-	Sink   ports.FileSink
+	Bundle transferport.BundleStore
+	Sink   transferport.FileSink
 	Clock  ports.Clock
 	// Overwrite replaces an existing regular file. It is explicit; upstream
 	// has no such option.

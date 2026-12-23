@@ -2,7 +2,7 @@
 
 Reference: [`spo-cli.md`](../reference/spo-cli.md#store-backup). Background: [ADR 0012](../explanation/adr/0012-server-backup-and-deployment.md), decisions 4, 9 and 13, stages 1 and 2. Spec: [Xbackup](../../spec/extensions/Xbackup.md).
 
-**Nothing here has been run against a real bucket or a real authenticator.** The S3 adapter was tested only against an in-process fake on 127.0.0.1, and the checkpoint key only against a stand-in for the libfido2 tools. Treat the first real upload, and the first real checkpoint signature, as a test: do it with a throw-away workspace, then restore it.
+**Nothing here has been run against AWS or a real authenticator** (issues #13 and #17). The S3 adapter and its hand-written signing passed on other S3 servers ([results](../development/real-service-tests.md)); the web identity exchange was tested only against an in-process stand-in, and the checkpoint key only against a stand-in for the libfido2 tools. Treat the first real upload, and the first real checkpoint signature, as a test: do it with a throw-away workspace, then restore it.
 
 The file that goes to the sink is the sealed backup `spo store backup` already makes. The tool adds no encryption. A sink holder sees the workspace id, the file size, the object name and the time, and can try to open the file only with what unlocks the workspace.
 
@@ -28,29 +28,52 @@ The tool reads these properties before it sends anything and refuses the bucket 
 Set these too. **The tool cannot check them:**
 
 * The bucket is in a **separate AWS account** from anything the workspace's machine can administer. Otherwise a compromised machine can reach the bucket's settings.
-* The **bucket policy denies deletes** (`s3:DeleteObject`, `s3:DeleteObjectVersion`) and `s3:PutBucketObjectLockConfiguration` changes to the principal the operator uses, and allows `s3:PutObject`, `s3:GetObject`, `s3:ListBucket` and `s3:GetBucketVersioning`, `s3:GetBucketObjectLockConfiguration` only. Compliance-mode locks stop deletes before the retention ends, but a policy keeps the day-to-day principal from shortening anything else.
+* The **bucket policy denies deletes** (`s3:DeleteObject`, `s3:DeleteObjectVersion`) and `s3:PutBucketObjectLockConfiguration` changes to the principal the operator uses, and allows `s3:PutObject`, `s3:GetObject`, `s3:ListBucket`, `s3:GetBucketVersioning` and `s3:GetBucketObjectLockConfiguration` only. Compliance-mode locks stop deletes before the retention ends, but a policy keeps the day-to-day principal from shortening anything else.
 * Server-side encryption is optional. The objects are already sealed; SSE-KMS adds a key policy, not confidentiality this design relies on.
-* **S3-compatible stores other than AWS are unconfirmed.** The tool relies on `If-None-Match: *` on `PutObject` to refuse overwrites. AWS documents it; MinIO, Ceph and R2 may or may not. A store that ignores the header would overwrite an object. The tool reads every object back and compares it, so a changed object is noticed after the fact, not prevented. Use AWS S3 unless you have tested the store.
+* **No cloud provider's store has been tested, AWS included.** Backup and restore passed on SeaweedFS 4.59 and LocalStack 4.14 ([results](../development/real-service-tests.md)). The tool relies on `If-None-Match: *` on `PutObject` to refuse overwrites. AWS documents it; Garage 2.1.0 ignores it; others may or may not honour it. A store that ignores the header would overwrite an object. The tool reads every object back and compares it, so a changed object is noticed after the fact, not prevented. Use AWS S3 unless you have tested the store.
 * Access logs are another observer of who wrote what and when. Send them to a bucket you control.
 
 Compliance-mode objects cannot be deleted by anyone, including you, until the retention ends. Choose the period with that in mind, and note each backup stays and is billed until then.
 
 ## Credentials
 
-Credentials come only from the AWS SDK's default chain. The tool **refuses** credentials that cannot expire, have no session token, or expire more than **12 hours** ahead (a `credential_process` can assert any expiry, so a far-future one is no better than a static key). It says so before it contacts the bucket, and before the workspace is unlocked.
+The tool reads credentials from two sources only. It **refuses** credentials that have no session token, have no expiry, or expire more than **12 hours** ahead. It says so before it contacts the bucket, and before the workspace is unlocked.
 
-| Source | Accepted | Note |
-| --- | --- | --- |
-| AWS IAM Identity Center (SSO), `aws sso login` | Yes | The SSO token cache under `~/.aws/sso/cache` is a **long-lived file on disk**; anyone who can read it can use the session until it expires. Keep the session short and run `aws sso logout` afterwards. |
-| `credential_process` that returns an `Expiration` (for example the IAM Roles Anywhere signing helper) | Yes, up to 12 hours | The output must include `SessionToken` and an `Expiration` no more than 12 hours ahead. Without `Expiration`, or with a later one, it is refused. |
-| Web identity (IRSA, or Workload Identity federation) | Yes | For a server in a cluster, later stages. |
-| Container or instance role credentials | Yes | They expire and carry a session token. |
-| `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in the environment | **No** | Refused even with `AWS_SESSION_TOKEN`: the SDK cannot tell when they expire. |
-| Keys in `~/.aws/credentials` or the shared config | **No** | Static access keys. |
+**1. The environment.** All four are needed:
 
-The SDK configuration is the only place to override the endpoint (`AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_S3`, a config-file setting). **The endpoint must be https**; a plain-http endpoint is refused. Set `AWS_REGION` or a region in the profile. No credential is printed by this tool.
+| Variable | What it is |
+| --- | --- |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The temporary key pair |
+| `AWS_SESSION_TOKEN` | Its session token |
+| `AWS_CREDENTIAL_EXPIRATION` | When it expires (RFC 3339) |
 
-**A CA bundle is an operator trust decision.** `AWS_CA_BUNDLE`, or `ca_bundle` in a profile, makes the tool trust that CA for the endpoint: a proxy that holds it sees the sealed bytes and can fake a read-back. The sealed file stays sealed, and restore integrity rests on the pin, not on the read-back. The timeouts of the tool apply with a CA bundle too.
+For a session of AWS IAM Identity Center (SSO), IAM Roles Anywhere, an assumed role or any other profile, let the AWS CLI write all four:
+
+```
+aws sso login --profile backup        # only for an SSO profile
+eval "$(aws configure export-credentials --profile backup --format env)"
+spo -C ws store backup --sink s3://my-backup-bucket/mainnet
+```
+
+A long-term key has no token and no expiry, so it is refused however it is exported. The tool believes the expiry written there; it is AWS that enforces the real one. The variables stay in that shell until it ends; the SSO token cache under `~/.aws/sso/cache` is a **long-lived file on disk**, so keep the session short and run `aws sso logout` afterwards.
+
+**2. A web identity** (IRSA, or Workload Identity federation): `AWS_ROLE_ARN` and `AWS_WEB_IDENTITY_TOKEN_FILE` (an absolute path), optionally `AWS_ROLE_SESSION_NAME`. The token is exchanged at STS for one hour of credentials. The token file must be owned by root or by you and not writable by group or others (the layout Kubernetes mounts is accepted).
+
+A key pair in the environment comes first: if one is set, the web identity is not used.
+
+**Not read, and therefore no longer supported:** `~/.aws/credentials` and `~/.aws/config` (so no `AWS_PROFILE`, `credential_process` or SSO profile directly), the SSO token cache, **ECS and EKS Pod Identity** container credentials and **EC2 instance roles**. Earlier builds accepted these through the AWS SDK. For a profile use `export-credentials` as above; on EKS use IRSA.
+
+## Region, endpoint and network
+
+Set `AWS_REGION` (or `AWS_DEFAULT_REGION`); a region in a profile is not read. The endpoint is the region's public S3 one. `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` names another; it is a scheme and host with no path, and **must be https**. A custom endpoint is addressed path-style. `AWS_USE_FIPS_ENDPOINT` and `AWS_USE_DUALSTACK_ENDPOINT` are refused: name that endpoint instead. `HTTPS_PROXY` and `NO_PROXY` are honoured. Redirects are never followed, so a wrong region fails instead of being corrected. A wrong clock is not corrected either: the store refuses the request and the message says so.
+
+With a web identity, the token goes to STS only: `AWS_ENDPOINT_URL_STS`, else the region's public STS. If `AWS_ENDPOINT_URL` is set and `AWS_ENDPOINT_URL_STS` is not, the command is refused and nothing is sent: set the STS variable, or name the store with `AWS_ENDPOINT_URL_S3` instead.
+
+The bucket name is 3 to 63 of `a-z`, `0-9`, `.` and `-`. The prefix may hold only letters, digits, `.`, `_`, `-` and `/`.
+
+No credential is printed by this tool.
+
+**A CA bundle is an operator trust decision.** `AWS_CA_BUNDLE` (a `ca_bundle` in a profile is not read) makes the tool trust the CA in that file, **instead of** the system's, for S3 and STS: a proxy that holds it sees the sealed bytes and can fake a read-back. The sealed file stays sealed, and restore integrity rests on the pin, not on the read-back. The timeouts of the tool apply with a CA bundle too.
 
 Versioning and Object Lock are **reported by the endpoint itself**. The tool reads them to catch a misconfigured bucket; they do not protect against a hostile or lying store. Whatever the endpoint is, it can also lie about whether an object exists: if a sink says an object exists and cannot return it, the tool says the sink is faulty or hostile and stops.
 
@@ -182,7 +205,8 @@ Every failure leaves the sink and the workspace as they were and says so in its 
 | The sink says the object exists but cannot return it | Nothing uploaded; exit status non-zero | The sink is faulty or hostile; do not rely on it until checked. Running again will not help |
 | Another object of the same head is in the sink under a different hash | Nothing special: only the object that this file's hash names is looked at, so a second object is made | None; list the sink to see both. Two backups of an unchanged workspace were byte-identical in a test, which is not guaranteed |
 | A name is already taken by different bytes | Nothing changed | Names carry the file's hash, so this means the sink was altered; investigate before backing up again |
-| Expired credentials | Nothing changed | Re-authenticate (for example `aws sso login`) and run again |
+| Expired credentials | Nothing changed | Re-authenticate (for example `aws sso login`), export the credentials again and run again |
+| A write that got no answer | The object may or may not be in the sink; the command fails and prints no pin | Run again |
 | A transfer that stalls | Abandoned after one minute without data; at most three attempts per request | Check the network and run again |
 | A restore download is cut | The workspace is unchanged; a private partial file `.spo-fetch-<sha256>.partial` (mode 0600) stays in the workspace directory | Run the same command with the same pin: it resumes from the partial file's length |
 | The finished download does not match the pin | The partial file is deleted; the workspace is unchanged | Check the pin; it may be for another backup, or the object was changed |

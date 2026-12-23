@@ -17,15 +17,17 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
+	"github.com/mochipool/workbench/spo/internal/ports/scratchport"
 )
 
 // memSink is an in-memory sink that counts what is written.
 type memSink struct {
-	kind      ports.SinkKind
+	kind      objectport.SinkKind
 	objs      map[string][]byte
 	puts      int
 	probes    int
-	props     ports.SinkProperties
+	props     objectport.SinkProperties
 	probeErr  error
 	overwrite bool // a store that lets a put replace silently
 	putErr    error
@@ -40,9 +42,9 @@ type memSink struct {
 	getLog    []string // names of every Get
 }
 
-func newMem(kind ports.SinkKind) *memSink {
+func newMem(kind objectport.SinkKind) *memSink {
 	m := &memSink{kind: kind, objs: map[string][]byte{}}
-	m.props = ports.SinkProperties{Kind: kind, Versioning: true, ObjectLockMode: "COMPLIANCE", ObjectLockDefaultRetention: true, ShortLivedCredentials: true}
+	m.props = objectport.SinkProperties{Kind: kind, Versioning: true, ObjectLockMode: "COMPLIANCE", ObjectLockDefaultRetention: true, ShortLivedCredentials: true}
 	return m
 }
 
@@ -69,7 +71,7 @@ func (m *memSink) Put(_ context.Context, name string, r io.Reader, size int64) e
 		if bytes.Equal(old, b) {
 			return nil
 		}
-		return ports.ErrObjectExists
+		return objectport.ErrObjectExists
 	}
 	if m.corrupt {
 		b = append([]byte("x"), b[1:]...)
@@ -87,7 +89,7 @@ func (m *memSink) Get(_ context.Context, name string) (io.ReadCloser, error) {
 	}
 	b, ok := m.objs[name]
 	if !ok {
-		return nil, ports.ErrObjectNotFound
+		return nil, objectport.ErrObjectNotFound
 	}
 	return m.reader(b), nil
 }
@@ -106,11 +108,11 @@ func (e errReader) Read([]byte) (int, error) { return 0, e.err }
 func (m *memSink) GetRange(_ context.Context, name string, off int64) (io.ReadCloser, error) {
 	b, ok := m.objs[name]
 	if !ok {
-		return nil, ports.ErrObjectNotFound
+		return nil, objectport.ErrObjectNotFound
 	}
 	m.ranges = append(m.ranges, off)
 	if off >= int64(len(b)) {
-		return nil, ports.ErrRangeNotSatisfiable
+		return nil, objectport.ErrRangeNotSatisfiable
 	}
 	return m.reader(b[off:]), nil
 }
@@ -120,19 +122,19 @@ func (m *memSink) Has(_ context.Context, name string) (bool, error) {
 	return ok || m.hasLies, nil
 }
 
-func (m *memSink) List(_ context.Context, prefix string) ([]ports.ObjectInfo, error) {
+func (m *memSink) List(_ context.Context, prefix string) ([]objectport.ObjectInfo, error) {
 	m.lists++
-	var out []ports.ObjectInfo
+	var out []objectport.ObjectInfo
 	for n, b := range m.objs {
 		if strings.HasPrefix(n, prefix) {
-			out = append(out, ports.ObjectInfo{Name: n, Size: int64(len(b))})
+			out = append(out, objectport.ObjectInfo{Name: n, Size: int64(len(b))})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
 
-func (m *memSink) Check(context.Context) (ports.SinkProperties, error) {
+func (m *memSink) Check(context.Context) (objectport.SinkProperties, error) {
 	m.probes++
 	return m.props, m.probeErr
 }
@@ -179,7 +181,7 @@ type rig struct {
 	cp *CheckpointPush
 }
 
-func newRig(t *testing.T, kind ports.SinkKind, policy string) *rig {
+func newRig(t *testing.T, kind objectport.SinkKind, policy string) *rig {
 	t.Helper()
 	dir := t.TempDir()
 	return &rig{t: t, dir: dir, scratch: &tScratch{root: dir, notOwned: map[string]bool{}}, sink: newMem(kind), policy: policy, content: fakeFile(wsHex, 7, macHex, "payload")}
@@ -187,7 +189,7 @@ func newRig(t *testing.T, kind ports.SinkKind, policy string) *rig {
 
 func (r *rig) push() (PushResult, error) {
 	id, _ := hex.DecodeString(wsHex)
-	return Push(context.Background(), PushInput{
+	return Push(context.Background(), PushInput{Clock: ports.ClockFunc(time.Now),
 		Kind: r.sink.kind, Writer: r.sink, Reader: r.sink, Probe: r.sink, Scratch: r.scratch,
 		Policy: r.policy, WorkspaceID: id,
 		Backup: func(_ context.Context, dest string) (Head, error) {
@@ -287,7 +289,7 @@ func TestPushRefusalsSendNothing(t *testing.T) {
 		{"unknown policy", "", nil, []string{"hardware"}},
 	}
 	for _, c := range cases {
-		r := newRig(t, ports.SinkS3, c.policy)
+		r := newRig(t, objectport.SinkS3, c.policy)
 		if c.mod != nil {
 			c.mod(r.sink)
 		}
@@ -315,7 +317,7 @@ func TestPushRefusalsSendNothing(t *testing.T) {
 }
 
 func TestPushProbeFailureSendsNothing(t *testing.T) {
-	r := newRig(t, ports.SinkS3, "hardware")
+	r := newRig(t, objectport.SinkS3, "hardware")
 	r.sink.probeErr = errors.New("no route")
 	if _, err := r.push(); err == nil || r.sink.puts != 0 {
 		t.Fatalf("%v %d", err, r.sink.puts)
@@ -325,8 +327,8 @@ func TestPushProbeFailureSendsNothing(t *testing.T) {
 // spec: SPO-Xbackup-PRE-003
 func TestPushToADirectoryIsAllowedForEveryPolicy(t *testing.T) {
 	for _, pol := range []string{"standard", "hardware", "strict"} {
-		r := newRig(t, ports.SinkDir, pol)
-		r.sink.props = ports.SinkProperties{Kind: ports.SinkDir}
+		r := newRig(t, objectport.SinkDir, pol)
+		r.sink.props = objectport.SinkProperties{Kind: objectport.SinkDir}
 		res, err := r.push()
 		if err != nil {
 			t.Fatalf("%s: %v", pol, err)
@@ -340,7 +342,7 @@ func TestPushToADirectoryIsAllowedForEveryPolicy(t *testing.T) {
 
 // spec: SPO-Xbackup-OUT-001, SPO-Xbackup-OUT-002, SPO-Xbackup-OUT-003
 func TestPushNamesVerifiesPutsAndReadsBack(t *testing.T) {
-	r := newRig(t, ports.SinkS3, "hardware")
+	r := newRig(t, objectport.SinkS3, "hardware")
 	res, err := r.push()
 	if err != nil {
 		t.Fatal(err)
@@ -369,21 +371,21 @@ func TestPushNamesVerifiesPutsAndReadsBack(t *testing.T) {
 // spec: SPO-Xbackup-PRE-004
 func TestPushStopsOnFailureAndLeavesNoTemporaryFile(t *testing.T) {
 	// the copy fails verification: nothing is sent
-	r := newRig(t, ports.SinkDir, "hardware")
+	r := newRig(t, objectport.SinkDir, "hardware")
 	r.verify = errors.New("bad copy")
 	if _, err := r.push(); err == nil || !strings.Contains(err.Error(), "FAILED verification") || r.sink.puts != 0 {
 		t.Fatalf("%v %d", err, r.sink.puts)
 	}
 	r.noTemp()
 	// the sink keeps different bytes than it was given: caught by the read-back
-	r = newRig(t, ports.SinkDir, "hardware")
+	r = newRig(t, objectport.SinkDir, "hardware")
 	r.sink.corrupt = true
 	if _, err := r.push(); err == nil || !strings.Contains(err.Error(), "read back") {
 		t.Fatalf("read-back did not catch it: %v", err)
 	}
 	r.noTemp()
 	// a store that overwrites silently: a name taken by other bytes is caught
-	r = newRig(t, ports.SinkDir, "hardware")
+	r = newRig(t, objectport.SinkDir, "hardware")
 	r.sink.overwrite = true
 	name := "backups/" + wsHex + "/00000000000000000007-" + sum(r.content) + ".spo"
 	r.sink.objs[name] = []byte("older")
@@ -392,23 +394,23 @@ func TestPushStopsOnFailureAndLeavesNoTemporaryFile(t *testing.T) {
 	}
 	r.noTemp()
 	// the name is taken by other bytes: ErrObjectExists
-	r = newRig(t, ports.SinkDir, "hardware")
+	r = newRig(t, objectport.SinkDir, "hardware")
 	r.sink.objs[name] = []byte("older")
 	if _, err := r.push(); err == nil || !strings.Contains(err.Error(), "faulty or hostile") || r.sink.puts != 0 {
 		t.Fatalf("%v", err)
 	}
 	r.noTemp()
 	// the sink refuses the put because the name holds other content
-	r = newRig(t, ports.SinkDir, "hardware")
-	r.sink.putErr = ports.ErrObjectExists
-	if _, err := r.push(); !errors.Is(err, ports.ErrObjectExists) {
+	r = newRig(t, objectport.SinkDir, "hardware")
+	r.sink.putErr = objectport.ErrObjectExists
+	if _, err := r.push(); !errors.Is(err, objectport.ErrObjectExists) {
 		t.Fatalf("%v", err)
 	}
 	r.noTemp()
 	// the inspection disagrees with the backup call
-	r = newRig(t, ports.SinkDir, "hardware")
+	r = newRig(t, objectport.SinkDir, "hardware")
 	id, _ := hex.DecodeString(wsHex)
-	_, err := Push(context.Background(), PushInput{Kind: ports.SinkDir, Writer: r.sink, Reader: r.sink, Probe: r.sink, Scratch: r.scratch, Policy: "hardware", WorkspaceID: id,
+	_, err := Push(context.Background(), PushInput{Clock: ports.ClockFunc(time.Now), Kind: objectport.SinkDir, Writer: r.sink, Reader: r.sink, Probe: r.sink, Scratch: r.scratch, Policy: "hardware", WorkspaceID: id,
 		Backup: func(_ context.Context, d string) (Head, error) {
 			os.WriteFile(d, r.content, 0o600)
 			return Head{Seq: 99}, nil
@@ -420,7 +422,7 @@ func TestPushStopsOnFailureAndLeavesNoTemporaryFile(t *testing.T) {
 	}
 	r.noTemp()
 	// the file names another workspace
-	r = newRig(t, ports.SinkDir, "hardware")
+	r = newRig(t, objectport.SinkDir, "hardware")
 	r.content = fakeFile("00112233", 7, "01", "p")
 	if _, err := r.push(); err == nil || r.sink.puts != 0 {
 		t.Fatalf("%v", err)
@@ -430,7 +432,7 @@ func TestPushStopsOnFailureAndLeavesNoTemporaryFile(t *testing.T) {
 
 // spec: SPO-Xbackup-OUT-004
 func TestListIsNewestFirstAndNeverTrustsAnUnparsedName(t *testing.T) {
-	m := newMem(ports.SinkDir)
+	m := newMem(objectport.SinkDir)
 	other := "ffff" + wsHex[4:]
 	for _, seq := range []uint64{3, 11, 7} {
 		c := []byte{byte(seq)}
@@ -462,7 +464,7 @@ func TestListIsNewestFirstAndNeverTrustsAnUnparsedName(t *testing.T) {
 
 func (r *rig) fetch(pin Pin, name string, max int64) error {
 	r.restored = nil
-	return Fetch(context.Background(), FetchInput{
+	return Fetch(context.Background(), FetchInput{Clock: ports.ClockFunc(time.Now),
 		Reader: r.sink, Ranger: r.ranger(), Pin: pin, Name: name, Scratch: r.scratch, MaxSize: max, Inspect: inspectFake,
 		Restore: func(path string, _ []byte) error {
 			b, _ := os.ReadFile(path)
@@ -479,7 +481,7 @@ func pinOf(content []byte) Pin {
 
 // spec: SPO-Xbackup-OUT-005
 func TestPushThenFetchRoundTrip(t *testing.T) {
-	r := newRig(t, ports.SinkS3, "hardware")
+	r := newRig(t, objectport.SinkS3, "hardware")
 	res, err := r.push()
 	if err != nil {
 		t.Fatal(err)
@@ -500,7 +502,7 @@ func TestPushThenFetchRoundTrip(t *testing.T) {
 
 // spec: SPO-Xbackup-PRE-005, SPO-Xbackup-PRE-006
 func TestFetchRefusesWhatThePinDoesNotDescribe(t *testing.T) {
-	r := newRig(t, ports.SinkS3, "hardware")
+	r := newRig(t, objectport.SinkS3, "hardware")
 	res, _ := r.push()
 	good := res.Pin
 	name := res.Name
@@ -537,7 +539,7 @@ func TestFetchRefusesWhatThePinDoesNotDescribe(t *testing.T) {
 
 // spec: SPO-Xbackup-PRE-005
 func TestFetchRefusesATamperedObject(t *testing.T) {
-	r := newRig(t, ports.SinkS3, "hardware")
+	r := newRig(t, objectport.SinkS3, "hardware")
 	res, _ := r.push()
 	b := append([]byte(nil), r.sink.objs[res.Name]...)
 	b[len(b)-1] ^= 1
@@ -552,7 +554,7 @@ func TestFetchRefusesATamperedObject(t *testing.T) {
 //
 // spec: SPO-Xbackup-PRE-005
 func TestFetchRefusesAnOlderObjectUnderThePinnedName(t *testing.T) {
-	r := newRig(t, ports.SinkS3, "hardware")
+	r := newRig(t, objectport.SinkS3, "hardware")
 	res, _ := r.push()
 	older := fakeFile(wsHex, 3, "0a0b", "payload-old")
 	r.sink.objs[res.Name] = older
@@ -562,7 +564,7 @@ func TestFetchRefusesAnOlderObjectUnderThePinnedName(t *testing.T) {
 	r.noTemp()
 	// and one whose hash is made to match the pin cannot exist, but a file that
 	// says another head than the pin does is refused even then
-	r = newRig(t, ports.SinkS3, "hardware")
+	r = newRig(t, objectport.SinkS3, "hardware")
 	content := fakeFile(wsHex, 3, "0a0b", "payload-old")
 	p := Pin{WorkspaceID: mustHex(wsHex), Seq: 7, HeadMAC: mustHex(macHex), SHA256: mustHex(sum(content))}
 	r.sink.objs[ObjectName(p.WorkspaceID, p.Seq, p.SHA256)] = content
@@ -574,7 +576,7 @@ func TestFetchRefusesAnOlderObjectUnderThePinnedName(t *testing.T) {
 
 // spec: SPO-Xbackup-SEC-005
 func TestFetchRefusesAnOversizeObject(t *testing.T) {
-	r := newRig(t, ports.SinkS3, "hardware")
+	r := newRig(t, objectport.SinkS3, "hardware")
 	res, _ := r.push()
 	if err := r.fetch(res.Pin, "", int64(len(r.content))-1); err == nil || !strings.Contains(err.Error(), "larger") {
 		t.Fatalf("%v", err)
@@ -598,7 +600,7 @@ func TestFetchRefusesAnOversizeObject(t *testing.T) {
 
 // spec: SPO-Xbackup-PRE-006
 func TestFetchPassesTheRestoreRefusalOnAndRemovesTheFile(t *testing.T) {
-	r := newRig(t, ports.SinkS3, "hardware")
+	r := newRig(t, objectport.SinkS3, "hardware")
 	res, _ := r.push()
 	r.restore = errors.New("backup older than the workspace")
 	err := r.fetch(res.Pin, "", 1<<20)
@@ -609,8 +611,8 @@ func TestFetchPassesTheRestoreRefusalOnAndRemovesTheFile(t *testing.T) {
 }
 
 func TestFetchMissingObject(t *testing.T) {
-	r := newRig(t, ports.SinkS3, "hardware")
-	if err := r.fetch(pinOf(r.content), "", 1<<20); !errors.Is(err, ports.ErrObjectNotFound) {
+	r := newRig(t, objectport.SinkS3, "hardware")
+	if err := r.fetch(pinOf(r.content), "", 1<<20); !errors.Is(err, objectport.ErrObjectNotFound) {
 		t.Fatalf("%v", err)
 	}
 	r.noTemp()
@@ -620,10 +622,10 @@ func TestFetchMissingObject(t *testing.T) {
 type noRange struct{ *memSink }
 
 func (noRange) GetRange(context.Context, string, int64) (io.ReadCloser, error) {
-	return nil, ports.ErrRangeNotSatisfiable
+	return nil, objectport.ErrRangeNotSatisfiable
 }
 
-func (r *rig) ranger() ports.ObjectRangeReader {
+func (r *rig) ranger() objectport.ObjectRangeReader {
 	if r.noRange {
 		return noRange{r.sink}
 	}
@@ -655,30 +657,30 @@ func endsWithState(t *testing.T, what string, err error) {
 //
 // spec: SPO-Xbackup-OUT-006
 func TestEveryFailureEndsWithTheStateSentence(t *testing.T) {
-	r := newRig(t, ports.SinkS3, "standard")
+	r := newRig(t, objectport.SinkS3, "standard")
 	_, err := r.push()
 	endsWithState(t, "refusal", err)
-	r = newRig(t, ports.SinkDir, "hardware")
+	r = newRig(t, objectport.SinkDir, "hardware")
 	r.verify = errors.New("bad")
 	_, err = r.push()
 	endsWithState(t, "verify", err)
-	r = newRig(t, ports.SinkDir, "hardware")
+	r = newRig(t, objectport.SinkDir, "hardware")
 	r.sink.putErr = errors.New("connection reset")
 	_, err = r.push()
 	endsWithState(t, "put", err)
-	r = newRig(t, ports.SinkDir, "hardware")
-	r.sink.putErr = ports.ErrObjectExists
+	r = newRig(t, objectport.SinkDir, "hardware")
+	r.sink.putErr = objectport.ErrObjectExists
 	_, err = r.push()
 	endsWithState(t, "exists", err)
-	r = newRig(t, ports.SinkDir, "hardware")
+	r = newRig(t, objectport.SinkDir, "hardware")
 	r.sink.getErrs = 1
 	_, err = r.push()
 	endsWithState(t, "readback", err)
-	r = newRig(t, ports.SinkDir, "hardware")
+	r = newRig(t, objectport.SinkDir, "hardware")
 	r.sink.corrupt = true
 	_, err = r.push()
 	endsWithState(t, "mismatch", err)
-	r = newRig(t, ports.SinkDir, "hardware")
+	r = newRig(t, objectport.SinkDir, "hardware")
 	endsWithState(t, "fetch missing", r.fetch(pinOf(r.content), "", 1<<20))
 	res, _ := r.push()
 	r.restore = errors.New("backup older than the workspace")
@@ -693,7 +695,7 @@ func TestEveryFailureEndsWithTheStateSentence(t *testing.T) {
 //
 // spec: SPO-Xbackup-OUT-007
 func TestPushReadBackInterruptedThenRerunVerifiesWithoutUploading(t *testing.T) {
-	r := newRig(t, ports.SinkS3, "hardware")
+	r := newRig(t, objectport.SinkS3, "hardware")
 	r.sink.getErrs = 1
 	_, err := r.push()
 	if err == nil || !strings.Contains(err.Error(), "uploaded but not verified") || !strings.Contains(err.Error(), "without uploading it again") {
@@ -716,10 +718,10 @@ func TestPushReadBackInterruptedThenRerunVerifiesWithoutUploading(t *testing.T) 
 //
 // spec: SPO-Xbackup-OUT-006
 func TestCancelledContextBehavesLikeAFailure(t *testing.T) {
-	r := newRig(t, ports.SinkS3, "hardware")
+	r := newRig(t, objectport.SinkS3, "hardware")
 	ctx, cancel := context.WithCancel(context.Background())
 	id, _ := hex.DecodeString(wsHex)
-	_, err := Push(ctx, PushInput{Kind: ports.SinkS3, Writer: r.sink, Reader: r.sink, Probe: r.sink, Scratch: r.scratch, Policy: "hardware", WorkspaceID: id,
+	_, err := Push(ctx, PushInput{Clock: ports.ClockFunc(time.Now), Kind: objectport.SinkS3, Writer: r.sink, Reader: r.sink, Probe: r.sink, Scratch: r.scratch, Policy: "hardware", WorkspaceID: id,
 		Backup: func(c context.Context, d string) (Head, error) {
 			os.WriteFile(d, r.content, 0o600)
 			cancel()
@@ -736,11 +738,11 @@ func TestCancelledContextBehavesLikeAFailure(t *testing.T) {
 	}
 	r.noTemp()
 	// cancelled during the download of a fetch: the partial file stays
-	r = newRig(t, ports.SinkS3, "hardware")
+	r = newRig(t, objectport.SinkS3, "hardware")
 	res, _ := r.push()
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	cancel2()
-	err = Fetch(ctx2, FetchInput{Reader: r.sink, Ranger: r.sink, Pin: res.Pin, Scratch: r.scratch, Inspect: inspectFake, Restore: func(string, []byte) error { t.Fatal("restore ran"); return nil }})
+	err = Fetch(ctx2, FetchInput{Clock: ports.ClockFunc(time.Now), Reader: r.sink, Ranger: r.sink, Pin: res.Pin, Scratch: r.scratch, Inspect: inspectFake, Restore: func(string, []byte) error { t.Fatal("restore ran"); return nil }})
 	endsWithState(t, "fetch cancel", err)
 }
 
@@ -751,7 +753,7 @@ func partialPath(r *rig, p Pin) string { return r.dir + "/" + PartialName(p.SHA2
 //
 // spec: SPO-Xbackup-OUT-009, SPO-Xbackup-SEC-008
 func TestFetchResumesAPartialDownload(t *testing.T) {
-	r := newRig(t, ports.SinkS3, "hardware")
+	r := newRig(t, objectport.SinkS3, "hardware")
 	r.content = fakeFile(wsHex, 7, macHex, strings.Repeat("p", 200))
 	res, _ := r.push()
 	r.sink.cutAfter = 40
@@ -790,7 +792,7 @@ func TestFetchResumesAPartialDownload(t *testing.T) {
 //
 // spec: SPO-Xbackup-SEC-008
 func TestFetchPartialFileIsNeverTrusted(t *testing.T) {
-	r := newRig(t, ports.SinkS3, "hardware")
+	r := newRig(t, objectport.SinkS3, "hardware")
 	r.content = fakeFile(wsHex, 7, macHex, strings.Repeat("p", 200))
 	res, _ := r.push()
 	// wrong bytes of the right length so far
@@ -835,7 +837,7 @@ func (s *tScratch) MakeDir(prefix string) (string, error) {
 	return strings.TrimPrefix(p, s.root+"/"), nil
 }
 func (s *tScratch) Path(n string) string { return s.root + "/" + n }
-func (s *tScratch) Open(n string) (ports.ScratchFile, error) {
+func (s *tScratch) Open(n string) (scratchport.ScratchFile, error) {
 	f, err := os.OpenFile(s.Path(n), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, err
@@ -843,27 +845,27 @@ func (s *tScratch) Open(n string) (ports.ScratchFile, error) {
 	return f, nil
 }
 func (s *tScratch) Remove(n string) error { return os.RemoveAll(s.Path(n)) }
-func (s *tScratch) Entries() ([]ports.ScratchEntry, error) {
+func (s *tScratch) Entries() ([]scratchport.ScratchEntry, error) {
 	ents, err := os.ReadDir(s.root)
 	if err != nil {
 		return nil, err
 	}
-	var out []ports.ScratchEntry
+	var out []scratchport.ScratchEntry
 	for _, e := range ents {
 		st, err := os.Lstat(s.Path(e.Name()))
 		if err != nil {
 			continue
 		}
-		en := ports.ScratchEntry{Name: e.Name(), ModTime: st.ModTime(), Owned: !s.notOwned[e.Name()]}
+		en := scratchport.ScratchEntry{Name: e.Name(), ModTime: st.ModTime(), Owned: !s.notOwned[e.Name()]}
 		switch m := st.Mode(); {
 		case m&os.ModeSymlink != 0:
-			en.Kind = ports.ScratchSymlink
+			en.Kind = scratchport.ScratchSymlink
 		case m.IsDir():
-			en.Kind = ports.ScratchDirectory
+			en.Kind = scratchport.ScratchDirectory
 		case m.IsRegular():
-			en.Kind = ports.ScratchRegular
+			en.Kind = scratchport.ScratchRegular
 		default:
-			en.Kind = ports.ScratchOther
+			en.Kind = scratchport.ScratchOther
 		}
 		out = append(out, en)
 	}
@@ -875,7 +877,7 @@ func (s *tScratch) Entries() ([]ports.ScratchEntry, error) {
 //
 // spec: SPO-Xbackup-OUT-008
 func TestPushNeverDownloadsObjectsItDidNotNameItself(t *testing.T) {
-	r := newRig(t, ports.SinkS3, "hardware")
+	r := newRig(t, objectport.SinkS3, "hardware")
 	for i := 0; i < 20; i++ {
 		c := []byte(fmt.Sprintf("planted-%d", i))
 		r.sink.objs[ObjectName(mustHex(wsHex), 7, mustHex(sum(c)))] = c
@@ -909,7 +911,7 @@ func TestPushNeverDownloadsObjectsItDidNotNameItself(t *testing.T) {
 //
 // spec: SPO-Xbackup-OUT-007
 func TestPushDistinguishesASinkThatLiesAboutHas(t *testing.T) {
-	r := newRig(t, ports.SinkS3, "hardware")
+	r := newRig(t, objectport.SinkS3, "hardware")
 	r.sink.hasLies = true
 	_, err := r.push()
 	if err == nil || !strings.Contains(err.Error(), "faulty or hostile") || !strings.Contains(err.Error(), "cannot return") || r.sink.puts != 0 {
@@ -952,7 +954,7 @@ func TestPinHasOneSpelling(t *testing.T) {
 // spec: SPO-Xbackup-SEC-007
 func TestStaleLeftoversAreSweptOnlyByPatternAgeTypeAndOwner(t *testing.T) {
 	for _, op := range []string{"push", "fetch"} {
-		r := newRig(t, ports.SinkS3, "hardware")
+		r := newRig(t, objectport.SinkS3, "hardware")
 		res, _ := r.push() // makes an object to fetch; also sweeps nothing yet
 		old := time.Now().Add(-2 * time.Hour)
 		recent := time.Now().Add(-5 * time.Minute)
@@ -1011,7 +1013,7 @@ func TestStaleLeftoversAreSweptOnlyByPatternAgeTypeAndOwner(t *testing.T) {
 //
 // spec: SPO-Xbackup-OUT-010
 func TestFetchKeepsAVerifiedFileOnlyForRefusalsNotAboutIt(t *testing.T) {
-	r := newRig(t, ports.SinkS3, "hardware")
+	r := newRig(t, objectport.SinkS3, "hardware")
 	res, _ := r.push()
 	r.sink.gets = 0
 	r.restore = NotAboutTheFile(errors.New("wrong passphrase"))

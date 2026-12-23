@@ -29,11 +29,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Refusals of the governance use cases, beyond those of domain/governance and
@@ -62,6 +64,10 @@ var (
 	// anchor, no verifier is wired, and the operator did not acknowledge the
 	// unverified anchor (ADR 0008: a dependency is optional only by explicit policy).
 	ErrAnchorVerifierMissing = errors.New("no anchor document verifier is wired: acknowledge that the anchor is not verified, or wire one")
+	// ErrAnchorNotVerified: the author signatures of an anchor document do not
+	// verify, do not cover it, or could not be checked, and the operator did not
+	// acknowledge that.
+	ErrAnchorNotVerified = errors.New("the anchor document is not verified")
 	// ErrSingleSource: a read of the "harmful if false" class rests on one source.
 	ErrSingleSource = errors.New("this read rests on a single chain source: give a second independent source, or acknowledge the single source explicitly")
 	// ErrSourcesDisagree: two independent sources gave different answers.
@@ -155,14 +161,14 @@ func refuseExisting(r ports.NamedReader, refs ...ports.NamedRef) error {
 	return nil
 }
 
-func vkeyHash(env []byte) (txbuild.KeyHash, error) {
-	e, err := pool.ParseEnvelope(env)
+func vkeyHash(env []byte) (chain.KeyHash, error) {
+	e, err := keyfile.ParseEnvelope(env)
 	if err != nil {
-		return txbuild.KeyHash{}, err
+		return chain.KeyHash{}, err
 	}
 	raw, err := e.Key32()
 	if err != nil {
-		return txbuild.KeyHash{}, err
+		return chain.KeyHash{}, err
 	}
 	return txbuild.HashKey(raw), nil
 }
@@ -173,10 +179,10 @@ func vkeyHash(env []byte) (txbuild.KeyHash, error) {
 // the signing and ledger ports and exactly one of Submitter and Queue.
 type Base struct {
 	Store     ports.NamedStore
-	Addresses ports.AddressInspector
-	Params    ports.ProtocolParametersReader
-	Tip       ports.TipReader
-	Utxos     ports.UtxoReader
+	Addresses chainport.AddressInspector
+	Params    chainport.ProtocolParametersReader
+	Tip       chainport.TipReader
+	Utxos     chainport.UtxoReader
 	Pipeline  txflow.Pipeline
 
 	// NetworkID is the network the addresses must belong to.
@@ -187,8 +193,8 @@ type Base struct {
 	Selection txbuild.SelectionStrategy
 	// Files and Encrypter are needed only by a request with Extras that name
 	// metadata files or ask for message encryption.
-	Files     ports.MetadataFileReader
-	Encrypter ports.MessageEncrypter
+	Files     txport.MetadataFileReader
+	Encrypter txport.MessageEncrypter
 }
 
 // Result is what a transaction use case did. Nothing in it is secret.
@@ -210,7 +216,7 @@ type Result struct {
 	// interactive confirmation shows it; a caller that skipped the confirmation
 	// (--yes) prints the same one from here (Fee, TTL, Size and TxID are the
 	// result's).
-	Summary ports.TxSummary
+	Summary txport.TxSummary
 	// Decisions records the explicit operator decisions that shaped the
 	// transaction (an acknowledged unverified anchor, a cleared anchor).
 	Decisions []string
@@ -219,16 +225,29 @@ type Result struct {
 type payer struct {
 	name string
 	addr chain.Address
-	hash txbuild.KeyHash
+	hash chain.KeyHash
 	key  custody.KeyRef
 }
 
+// keepSentCert stores the certificate of a transaction that left this machine. A
+// collection has sent nothing, and may never: its certificate is in its transaction.
+func (b Base) keepSentCert(ctx context.Context, res txflow.Result, ref ports.NamedRef, envelope []byte) error {
+	if res.Collecting {
+		return nil
+	}
+	if err := b.Store.Update(ctx, func(w ports.NamedWriter) error { return w.Put(ref, envelope) }); err != nil {
+		return fmt.Errorf("the transaction was sent, but the certificate file could not be stored: %w", err)
+	}
+	return nil
+}
+
+// readPayer reads the paying address of a transaction with its key.
 func (b Base) readPayer(r ports.NamedReader, pn string) (payer, error) {
 	ab, err := get(r, ports.NamedRef{Name: pn, Kind: ports.AddrFile})
 	if err != nil {
 		return payer{}, err
 	}
-	key, err := keyring.Held(r, custody.RolePayment, pn, ErrNoSigningKey)
+	key, err := keyring.HeldOrElsewhere(r, custody.RolePayment, pn, ErrNoSigningKey, b.Pipeline.Collect != nil)
 	if err != nil {
 		return payer{}, err
 	}
@@ -276,8 +295,8 @@ type txRun struct {
 	extras  *txparam.Extras
 	pass    *ports.Secret
 	params  chain.ProtocolParameters
-	summary ports.TxSummary
-	queued  ports.QueuedTx
+	summary txport.TxSummary
+	queued  txport.QueuedTx
 	// ttl overrides the default validity (25b: tip + 25000), zero keeps it.
 	ttl uint64
 	// refuseMixed refuses a hardware key together with a key-file key
@@ -321,7 +340,7 @@ func (b Base) changeKeys(ctx context.Context, r txRun) []custody.KeyRef {
 }
 
 func (b Base) slots(r txRun) []txflow.Slot {
-	pay := txflow.Slot{Label: "payment", Key: r.payer.key, Hash: r.payer.hash}
+	pay := txflow.Slot{Label: "payment", Name: r.payer.name, Key: r.payer.key, Hash: r.payer.hash}
 	return append([]txflow.Slot{pay}, r.signers...)
 }
 
@@ -343,20 +362,20 @@ func (b Base) early(r txRun) error {
 //
 // spec: SPO-Ptx-MODE-001, SPO-Ptx-MODE-002, SPO-Ptx-MODE-003, SPO-Ptx-MODE-004, SPO-Ptx-PRE-001, SPO-Ptx-INV-001, SPO-Ptx-INV-002,
 // spec: SPO-Ptx-INV-006, SPO-Ptx-INV-010
-func (b Base) execute(ctx context.Context, r txRun) (txflow.Result, ports.TxSummary, error) {
+func (b Base) execute(ctx context.Context, r txRun) (txflow.Result, txport.TxSummary, error) {
 	if err := b.Pipeline.Check(); err != nil {
-		return txflow.Result{}, ports.TxSummary{}, err
+		return txflow.Result{}, txport.TxSummary{}, err
 	}
 	// The extra parameters are resolved before any network access.
 	//
 	// spec: SPO-Pparam-IF-010, SPO-Pparam-IF-016
 	meta, err := txflow.ResolveExtras(txflow.ExtrasPorts{Files: b.Files, Encrypter: b.Encrypter}, r.extras, r.message, r.pass)
 	if err != nil {
-		return txflow.Result{}, ports.TxSummary{}, err
+		return txflow.Result{}, txport.TxSummary{}, err
 	}
 	tip, err := b.Tip.Tip(ctx)
 	if err != nil {
-		return txflow.Result{}, ports.TxSummary{}, fmt.Errorf("current slot: %w", err)
+		return txflow.Result{}, txport.TxSummary{}, fmt.Errorf("current slot: %w", err)
 	}
 	def := b.DefTTL
 	if r.ttl != 0 {
@@ -364,11 +383,11 @@ func (b Base) execute(ctx context.Context, r txRun) (txflow.Result, ports.TxSumm
 	}
 	ttl, err := txbuild.TTL(tip, def)
 	if err != nil {
-		return txflow.Result{}, ports.TxSummary{}, err
+		return txflow.Result{}, txport.TxSummary{}, err
 	}
 	utxos, err := b.Utxos.Utxos(ctx, r.payer.addr)
 	if err != nil {
-		return txflow.Result{}, ports.TxSummary{}, fmt.Errorf("the UTxOs of %s: %w", r.payer.name, err)
+		return txflow.Result{}, txport.TxSummary{}, fmt.Errorf("the UTxOs of %s: %w", r.payer.name, err)
 	}
 	var collateral []chain.Utxo
 	if r.plutus != nil {
@@ -376,7 +395,7 @@ func (b Base) execute(ctx context.Context, r txRun) (txflow.Result, ports.TxSumm
 		// (SPO-25b-INV-005, SPO-25b-INV-007).
 		col, rest, err := txbuild.PickCollateral(utxos)
 		if err != nil {
-			return txflow.Result{}, ports.TxSummary{}, fmt.Errorf("%s: %w (send 5 to 10 ADA, with no tokens, to the paying address)", r.payer.name, err)
+			return txflow.Result{}, txport.TxSummary{}, fmt.Errorf("%s: %w (send 5 to 10 ADA, with no tokens, to the paying address)", r.payer.name, err)
 		}
 		collateral, utxos = []chain.Utxo{col}, rest
 	}
@@ -386,7 +405,7 @@ func (b Base) execute(ctx context.Context, r txRun) (txflow.Result, ports.TxSumm
 	}
 	inputs, err := strategy.Select(utxos)
 	if err != nil {
-		return txflow.Result{}, ports.TxSummary{}, fmt.Errorf("%s: %w", r.payer.name, err)
+		return txflow.Result{}, txport.TxSummary{}, fmt.Errorf("%s: %w", r.payer.name, err)
 	}
 	var draft txbuild.Draft
 	switch {
@@ -398,31 +417,32 @@ func (b Base) execute(ctx context.Context, r txRun) (txflow.Result, ports.TxSumm
 		draft, err = txbuild.NewProposalDraft(r.payer.addr, inputs, r.props, r.message)
 	}
 	if err != nil {
-		return txflow.Result{}, ports.TxSummary{}, err
+		return txflow.Result{}, txport.TxSummary{}, err
 	}
+	draft.HeldBack = txbuild.HeldBack(utxos)
 	if r.extras != nil {
 		if draft, err = meta.Attach(draft); err != nil {
-			return txflow.Result{}, ports.TxSummary{}, err
+			return txflow.Result{}, txport.TxSummary{}, err
 		}
 	}
 	if r.plutus != nil {
 		if draft, err = r.plutus.attach(draft, collateral); err != nil {
-			return txflow.Result{}, ports.TxSummary{}, err
+			return txflow.Result{}, txport.TxSummary{}, err
 		}
 	}
 	witnesses := uint(1 + len(r.signers))
 	prep, err := b.Pipeline.PrepareWith(draft, b.slots(r), witnesses, r.prepareOptions())
 	if err != nil {
-		return txflow.Result{}, ports.TxSummary{}, err
+		return txflow.Result{}, txport.TxSummary{}, err
 	}
 	sum := r.summary
 	sum.SourceAddr, sum.Source = r.payer.addr, r.payer.name
 	sum.Attachments = draft.AttachmentLines()
 	if sum.Deposit, err = draft.Deposits(); err != nil {
-		return txflow.Result{}, ports.TxSummary{}, err
+		return txflow.Result{}, txport.TxSummary{}, err
 	}
 	if sum.Refund, err = draft.Refunds(); err != nil {
-		return txflow.Result{}, ports.TxSummary{}, err
+		return txflow.Result{}, txport.TxSummary{}, err
 	}
 	in := txflow.Input{Draft: draft, Params: r.params, TTL: ttl, Prepared: prep, Witnesses: witnesses,
 		Summary: sum, Queued: r.queued, HardwareChangeKeys: b.changeKeys(ctx, r)}
@@ -444,11 +464,10 @@ func (b Base) execute(ctx context.Context, r txRun) (txflow.Result, ports.TxSumm
 // the document, requires JSON, and computes the blake2b-256 hash of the
 // downloaded bytes, which always wins over a given hash. With no Fetcher (an
 // offline composition) the given hash is used and both words are required
-// together (SPO-21b-MODE-001).
+// together (SPO-21b-MODE-001). The Fetcher is asked for the anchor's own URL, an
+// ipfs:// one included: which gateway serves that is the adapter's setting.
 type AnchorSource struct {
-	Fetcher ports.MetadataFetcher
-	// IPFSGateway replaces the default gateway for ipfs:// URLs.
-	IPFSGateway string
+	Fetcher chainport.MetadataFetcher
 }
 
 // ResolvedAnchor is the outcome.
@@ -489,7 +508,7 @@ func (s AnchorSource) Resolve(ctx context.Context, url, hash string) (ResolvedAn
 		}
 		return ResolvedAnchor{Anchor: governance.Anchor{URL: u, Hash: given}}, nil
 	}
-	doc, err := s.Fetcher.Fetch(ctx, governance.FetchURL(u, s.IPFSGateway))
+	doc, err := s.Fetcher.Fetch(ctx, u)
 	if err != nil {
 		return ResolvedAnchor{}, fmt.Errorf("%w: %s: %v", ErrAnchorFetch, u, err)
 	}
@@ -500,50 +519,4 @@ func (s AnchorSource) Resolve(ctx context.Context, url, hash string) (ResolvedAn
 	}
 	h := governance.HashDocument(doc)
 	return ResolvedAnchor{Anchor: governance.Anchor{URL: u, Hash: h}, Doc: doc, Fetched: true, GivenHashDiffered: haveGiven && given != h}, nil
-}
-
-// verifyAnchor applies the optional-by-policy rule for the use cases that
-// upstream gates on the CIP-100 verifier: with a verifier it verifies; without
-// one it refuses unless the unverified anchor is acknowledged, and then it
-// records the decision.
-func verifyAnchor(ctx context.Context, v ports.AnchorVerifier, ack bool, kind ports.AnchorDocKind, doc []byte) (verdict *ports.AnchorVerdict, decision string, err error) {
-	if v == nil {
-		if !ack {
-			return nil, "", ErrAnchorVerifierMissing
-		}
-		return nil, "the anchor document was not verified (no verifier wired, acknowledged)", nil
-	}
-	vd, err := v.VerifyAnchor(ctx, kind, doc)
-	if err != nil {
-		return nil, "", fmt.Errorf("verify the anchor document: %w", err)
-	}
-	return &vd, "", nil
-}
-
-// gateAnchor is the first half of the optional-by-policy rule for the use
-// cases that write an anchor: an anchor given (a URL) with no verifier wired
-// and no acknowledgement is refused, before anything is read or fetched.
-func gateAnchor(v ports.AnchorVerifier, ack bool, url string) error {
-	if url != "" && v == nil && !ack {
-		return ErrAnchorVerifierMissing
-	}
-	return nil
-}
-
-// anchorDecisions is the second half: with the anchor resolved, a verifier
-// checks a fetched document, and without one the acknowledged decision is
-// recorded. An absent anchor has nothing to verify.
-func anchorDecisions(ctx context.Context, v ports.AnchorVerifier, kind ports.AnchorDocKind, a ResolvedAnchor) ([]string, error) {
-	if a.Anchor.IsZero() {
-		return nil, nil
-	}
-	if v == nil {
-		return []string{"the anchor document was not verified (no verifier wired, acknowledged)"}, nil
-	}
-	if a.Fetched {
-		if _, _, err := verifyAnchor(ctx, v, false, kind, a.Doc); err != nil {
-			return nil, err
-		}
-	}
-	return nil, nil
 }

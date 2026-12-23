@@ -36,8 +36,18 @@ func (s *Store) BackupWithHead(ctx context.Context, destPath string) (Head, erro
 		return Head{}, err
 	}
 	defer release()
+	if err := s.checkEpochNow(ctx); err != nil {
+		return Head{}, err
+	}
+	return s.copyTo(ctx, destPath)
+}
+
+// copyTo is BackupWithHead for a caller that holds the gate. It does not check
+// the key epoch: a rekey publishes its commit before the handle takes the new
+// keys over, and the caller compares the head of the copy.
+func (s *Store) copyTo(ctx context.Context, destPath string) (Head, error) {
 	// A schema with a trigger or view in it would be copied into the backup.
-	if err := s.checkSchemaNow(ctx); err != nil {
+	if err := checkSchema(ctx, s.db, s.schemaV); err != nil {
 		return Head{}, err
 	}
 	abs, err := filepath.Abs(destPath)
@@ -59,7 +69,7 @@ func (s *Store) BackupWithHead(ctx context.Context, destPath string) (Head, erro
 		}
 	}()
 	// VACUUM INTO accepts an empty existing file.
-	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, abs); err != nil {
+	if err := s.vacuumInto(ctx, abs); err != nil {
 		return Head{}, err
 	}
 	if err := os.Chmod(abs, 0o600); err != nil {
@@ -74,6 +84,29 @@ func (s *Store) BackupWithHead(ctx context.Context, destPath string) (Head, erro
 	}
 	ok = true
 	return h, nil
+}
+
+// vacuumInto runs VACUUM INTO. A read-only handle has query_only set, which
+// refuses it although it does not write the source: the pragma is lifted for this
+// one statement. The connection itself is still opened read-only (mode=ro).
+func (s *Store) vacuumInto(ctx context.Context, dest string) (err error) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if s.ro {
+		if _, err := conn.ExecContext(ctx, `PRAGMA query_only = 0`); err != nil {
+			return err
+		}
+		defer func() {
+			if _, rerr := conn.ExecContext(context.WithoutCancel(ctx), `PRAGMA query_only = 1`); err == nil {
+				err = rerr
+			}
+		}()
+	}
+	_, err = conn.ExecContext(ctx, `VACUUM INTO ?`, dest)
+	return err
 }
 
 func syncFile(path string) error {
@@ -109,7 +142,7 @@ func withReadOnly(path string, fn func(db *sql.DB) error) error {
 // inspectFile reads the workspace id and the chain head of a file without a
 // key (both are structural data).
 func inspectFile(ctx context.Context, path string) (ws []byte, h Head, err error) {
-	err = withReadOnly(path, func(db *sql.DB) error {
+	err = withStructure(ctx, path, func(db *sql.DB) error {
 		m, err := loadMeta(ctx, db)
 		if err != nil {
 			return err
@@ -129,6 +162,21 @@ func InspectHead(path string) (ws []byte, h Head, err error) {
 		return nil, Head{}, err
 	}
 	return inspectFile(context.Background(), abs)
+}
+
+// FileContains reports whether the audit chain written in the file at path has the
+// head h. It needs no key, is read-only and verifies nothing: opening the file
+// verifies the chain.
+func FileContains(path string, h Head) (ok bool, err error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return false, err
+	}
+	err = withStructure(context.Background(), abs, func(db *sql.DB) error {
+		ok, err = chainContains(context.Background(), db, h)
+		return err
+	})
+	return ok, err
 }
 
 // RestoreOptions are the choices of RestoreWithOptions.

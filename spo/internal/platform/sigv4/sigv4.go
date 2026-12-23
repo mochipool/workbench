@@ -1,11 +1,11 @@
 // Package sigv4 is AWS Signature Version 4, by hand on the standard library
 // (no AWS SDK). It is shared by the unlock backends (adapters/vaultkms, AWS KMS)
-// and the narrow S3 client (adapters/objstore/s3client) that the relay links.
+// and the narrow S3 client (adapters/objstore/s3client) for an object store.
 //
 // It imports no secret buffer type: the secret access key is lent to Sign for
 // the one HMAC that needs it by a function the caller supplies (vaultkms passes
 // a guarded buffer's Use; the S3 client passes a copy it wipes). That is what
-// lets the relay link it without linking platform/secret (SPO-Xmailbox-SEC-078).
+// lets a store client link it without linking platform/secret (SPO-Xpeerlink-SEC-078).
 //
 // The steps are the published ones: the canonical request, the string to sign
 // over its SHA-256, the signing key by an HMAC-SHA-256 chain over "AWS4" +

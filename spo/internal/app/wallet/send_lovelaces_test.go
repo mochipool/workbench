@@ -12,10 +12,13 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // ---- fakes -----------------------------------------------------------------
@@ -76,22 +79,22 @@ func (s *memStore) Update(context.Context, func(ports.NamedWriter) error) error 
 // Fake addresses: "addr_test_<name>" is a payment address of the testnet,
 // "addr_main_<name>" of the mainnet, "stake_test_<name>" a reward address.
 // The key hash of "addr_test_src" is that of the fake key.
-type fakeInspector struct{ srcHash txbuild.KeyHash }
+type fakeInspector struct{ srcHash chain.KeyHash }
 
-func (f fakeInspector) InspectAddress(a chain.Address) (ports.AddressInfo, error) {
+func (f fakeInspector) InspectAddress(a chain.Address) (chainport.AddressInfo, error) {
 	s := string(a)
-	var info ports.AddressInfo
+	var info chainport.AddressInfo
 	switch {
 	case strings.HasPrefix(s, "addr_test_"):
-		info = ports.AddressInfo{Kind: ports.AddrEnterprise, NetworkID: ports.NetworkTestnet}
+		info = chainport.AddressInfo{Kind: chainport.AddrEnterprise, NetworkID: chainport.NetworkTestnet}
 	case strings.HasPrefix(s, "addr_main_"):
-		info = ports.AddressInfo{Kind: ports.AddrEnterprise, NetworkID: ports.NetworkMainnet}
+		info = chainport.AddressInfo{Kind: chainport.AddrEnterprise, NetworkID: chainport.NetworkMainnet}
 	case strings.HasPrefix(s, "stake_test_"):
-		return ports.AddressInfo{Kind: ports.AddrReward, NetworkID: ports.NetworkTestnet}, nil
+		return chainport.AddressInfo{Kind: chainport.AddrReward, NetworkID: chainport.NetworkTestnet}, nil
 	case strings.HasPrefix(s, "addr_script_"):
-		return ports.AddressInfo{Kind: ports.AddrEnterprise, PaymentIsScript: true}, nil
+		return chainport.AddressInfo{Kind: chainport.AddrEnterprise, PaymentIsScript: true}, nil
 	default:
-		return ports.AddressInfo{}, errors.New("not an address")
+		return chainport.AddressInfo{}, errors.New("not an address")
 	}
 	h := f.srcHash
 	if s != "addr_test_src" {
@@ -158,11 +161,11 @@ func (s *fakeSigner) Witness(_ context.Context, key custody.KeyRef, body txbuild
 
 // vkeyEnv is a verification key envelope of a fake key.
 func vkeyEnv(typ string, pub ed25519.PublicKey) []byte {
-	return pool.MarshalEnvelope(pool.Envelope{Type: typ, Description: "fake", CborHex: "5820" + fmt.Sprintf("%x", []byte(pub))})
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: typ, Description: "fake", CborHex: "5820" + fmt.Sprintf("%x", []byte(pub))})
 }
 
 // fakeDir serves one signer for the keys whose signing key the store holds.
-func fakeDir(st ports.NamedStore, s ports.Signer) ports.SignerDirectory {
+func fakeDir(st ports.NamedStore, s keyport.Signer) keyport.SignerDirectory {
 	return porttest.VaultOnly(st, s)
 }
 
@@ -194,10 +197,10 @@ type fakeConfirmer struct {
 	l   *log
 	yes bool
 	err error
-	got ports.TxSummary
+	got txport.TxSummary
 }
 
-func (c *fakeConfirmer) Confirm(_ context.Context, s ports.TxSummary) (bool, error) {
+func (c *fakeConfirmer) Confirm(_ context.Context, s txport.TxSummary) (bool, error) {
 	c.l.add("confirm")
 	c.got = s
 	return c.yes, c.err
@@ -227,10 +230,10 @@ func (s *fakeSubmitter) Submit(_ context.Context, tx []byte) (chain.TxID, error)
 type fakeQueue struct {
 	l   *log
 	err error
-	got []ports.QueuedTx
+	got []txport.QueuedTx
 }
 
-func (q *fakeQueue) Enqueue(_ context.Context, tx ports.QueuedTx) error {
+func (q *fakeQueue) Enqueue(_ context.Context, tx txport.QueuedTx) error {
 	q.l.add("enqueue")
 	q.got = append(q.got, tx)
 	return q.err
@@ -281,7 +284,7 @@ func newRig(t *testing.T) *rig {
 	r.uc = SendLovelaces{
 		Store: r.store, Signers: fakeDir(r.store, r.signer), Utxos: r.chain, Params: r.chain, Tip: r.chain,
 		Addresses: fakeInspector{srcHash: txbuild.HashKey(pub)}, Min: r.ledger, Fees: r.ledger, Bodies: r.ledger, Assembler: r.ledger,
-		Confirmer: r.conf, Queue: r.queue, NetworkID: ports.NetworkTestnet,
+		Confirmer: r.conf, Queue: r.queue, NetworkID: chainport.NetworkTestnet,
 	}
 	return r
 }
@@ -362,7 +365,7 @@ func TestSendSubmits(t *testing.T) {
 	r.uc.Queue, r.uc.Submitter = nil, r.submit
 	// The fake chain returns the id the body has: fake it from the summary.
 	r.submit.id = new(chain.TxID)
-	r.uc.Confirmer = confirmerFunc(func(s ports.TxSummary) { *r.submit.id = s.TxID })
+	r.uc.Confirmer = confirmerFunc(func(s txport.TxSummary) { *r.submit.id = s.TxID })
 	res, err := r.run("5000000")
 	if err != nil || !res.Submitted || res.Queued {
 		t.Fatalf("%+v %v", res, err)
@@ -389,9 +392,9 @@ func TestSendSubmits(t *testing.T) {
 	}
 }
 
-type confirmerFunc func(ports.TxSummary)
+type confirmerFunc func(txport.TxSummary)
 
-func (f confirmerFunc) Confirm(_ context.Context, s ports.TxSummary) (bool, error) {
+func (f confirmerFunc) Confirm(_ context.Context, s txport.TxSummary) (bool, error) {
 	f(s)
 	return true, nil
 }
@@ -661,7 +664,7 @@ func TestNetworkMismatch(t *testing.T) {
 		t.Errorf("destination: %v", err)
 	}
 	r = newRig(t)
-	r.uc.NetworkID = ports.NetworkMainnet
+	r.uc.NetworkID = chainport.NetworkMainnet
 	if _, err := r.run("5000000"); !errors.Is(err, ErrNetworkMismatch) {
 		t.Errorf("source: %v", err)
 	}

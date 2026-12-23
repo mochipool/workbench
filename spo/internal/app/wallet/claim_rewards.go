@@ -14,6 +14,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Refusals of ClaimRewards beyond those of SendLovelaces.
@@ -49,22 +53,22 @@ var (
 // an earlier run can be picked up.
 type ClaimRewards struct {
 	Store     ports.NamedStore
-	Signers   ports.SignerDirectory
-	Utxos     ports.UtxoReader
-	Params    ports.ProtocolParametersReader
-	Tip       ports.TipReader
-	Addresses ports.AddressInspector
-	Min       ports.MinOutputCalculator
-	Fees      ports.FeeEstimator
-	Bodies    ports.TxBodyBuilder
-	Assembler ports.TxAssembler
-	Confirmer ports.Confirmer
+	Signers   keyport.SignerDirectory
+	Utxos     chainport.UtxoReader
+	Params    chainport.ProtocolParametersReader
+	Tip       chainport.TipReader
+	Addresses chainport.AddressInspector
+	Min       txport.MinOutputCalculator
+	Fees      txport.FeeEstimator
+	Bodies    txport.TxBodyBuilder
+	Assembler txport.TxAssembler
+	Confirmer txport.Confirmer
 	// Rewards reads the reward state: the node, Koios or the snapshot.
-	Rewards ports.RewardAccountReader
+	Rewards chainport.RewardAccountReader
 
 	// Exactly one of Submitter and Queue is set.
-	Submitter ports.TxSubmitter
-	Queue     ports.TxQueue
+	Submitter chainport.TxSubmitter
+	Queue     txport.TxQueue
 
 	NetworkID uint8
 	Approval  ApprovalPolicy
@@ -72,11 +76,15 @@ type ClaimRewards struct {
 	Selection txbuild.SelectionStrategy
 	// Files and Encrypter are needed only by a request with Extras that name
 	// metadata files or ask for message encryption.
-	Files     ports.MetadataFileReader
-	Encrypter ports.MessageEncrypter
+	Files     txport.MetadataFileReader
+	Encrypter txport.MessageEncrypter
 	// Canonicalizer brings the body to hardware form when a key is held by a
 	// hardware wallet; nil refuses a hardware plan (txflow.ErrNoCanonicalizer).
-	Canonicalizer ports.HardwareCanonicalizer
+	Canonicalizer txport.HardwareCanonicalizer
+	// Viewer holds the canonical body to the built one (txflow.Pipeline.Viewer).
+	Viewer reviewport.TxViewer
+	// Collect opens a witness collection in place of the delivery (txflow.Pipeline).
+	Collect txflow.Collector
 	// Handles resolves an ADA Handle destination; nil refuses handles.
 	Handles HandleResolver
 }
@@ -90,7 +98,7 @@ type ClaimRequest struct {
 	Payer       string
 	Message     []string
 	// Extras are the parsed extra parameters (txparam.Parse with
-	// txparam.ForCertificate); Passphrase the `pass:` of Extras. Optional.
+	// txparam.ForSendLovelaces); Passphrase the `pass:` of Extras. Optional.
 	Extras     *txparam.Extras
 	Passphrase *ports.Secret
 }
@@ -159,13 +167,8 @@ func (uc ClaimRewards) Run(ctx context.Context, req ClaimRequest) (ClaimResult, 
 			return err
 		}
 		stakeAddr = chain.StakeAddress(strings.TrimSpace(firstLineOf(b)))
-		var held bool
-		stakeKey, held, err = keyring.ResolveHeld(r, custody.RoleStake, sn)
-		if err != nil {
+		if stakeKey, err = keyring.HeldOrElsewhere(r, custody.RoleStake, sn, ErrNoStakeKey, uc.Collect != nil); err != nil {
 			return err
-		}
-		if !held {
-			return fmt.Errorf("%w: %s", ErrNoStakeKey, sn)
 		}
 		// The destination follows the grammar of 01_sendLovelaces.
 		dst, err = SendLovelaces{Addresses: uc.Addresses, Handles: uc.Handles}.resolveDestination(r, req.Destination)
@@ -199,14 +202,8 @@ func (uc ClaimRewards) Run(ctx context.Context, req ClaimRequest) (ClaimResult, 
 		default:
 			return ErrNoFeePayer
 		}
-		payKey, held, err = keyring.ResolveHeld(r, custody.RolePayment, pay.name)
-		if err != nil {
-			return err
-		}
-		if !held {
-			return fmt.Errorf("%w: %s", ErrNoSigningKey, pay.name)
-		}
-		return nil
+		payKey, err = keyring.HeldOrElsewhere(r, custody.RolePayment, pay.name, ErrNoSigningKey, uc.Collect != nil)
+		return err
 	}); err != nil {
 		return ClaimResult{}, err
 	}
@@ -219,7 +216,7 @@ func (uc ClaimRewards) Run(ctx context.Context, req ClaimRequest) (ClaimResult, 
 
 	// Addresses.
 	sInfo, err := uc.Addresses.InspectAddress(chain.Address(stakeAddr))
-	if err != nil || sInfo.Kind != ports.AddrReward || sInfo.StakeKeyHash == nil || sInfo.NetworkID != uc.NetworkID {
+	if err != nil || sInfo.Kind != chainport.AddrReward || sInfo.StakeKeyHash == nil || sInfo.NetworkID != uc.NetworkID {
 		return ClaimResult{}, fmt.Errorf("%w: %s", ErrNotStakeAddress, stakeAddr)
 	}
 	pInfo, err := uc.Addresses.InspectAddress(pay.addr)
@@ -243,10 +240,10 @@ func (uc ClaimRewards) Run(ctx context.Context, req ClaimRequest) (ClaimResult, 
 	stakeHash := stake.KeyHash(*sInfo.StakeKeyHash)
 	pipe := txflow.Pipeline{Signers: uc.Signers, Min: uc.Min, Fees: uc.Fees, Bodies: uc.Bodies, Assembler: uc.Assembler,
 		Confirmer: uc.Confirmer, Submitter: uc.Submitter, Queue: uc.Queue, Approval: txflow.ApprovalPolicy(uc.Approval),
-		Canonicalizer: uc.Canonicalizer}
+		Canonicalizer: uc.Canonicalizer, Viewer: uc.Viewer, Collect: uc.Collect}
 	slots := []txflow.Slot{
-		{Label: "payment", Key: payKey, Hash: *pInfo.PaymentKeyHash},
-		{Label: "stake", Key: stakeKey, Hash: txbuild.KeyHash(stakeHash)},
+		{Label: "payment", Name: pay.name, Key: payKey, Hash: *pInfo.PaymentKeyHash},
+		{Label: "stake", Name: sn + ".staking", Key: stakeKey, Hash: chain.KeyHash(stakeHash)},
 	}
 	// A hardware holder the plan cannot serve, and a hardware key mixed with a
 	// key-file key (SPO-Ptx-PRE-006), are refused before anything is read from the chain.
@@ -309,7 +306,8 @@ func (uc ClaimRewards) Run(ctx context.Context, req ClaimRequest) (ClaimResult, 
 	if strategy == "" {
 		strategy = txbuild.SelectAll
 	}
-	inputs, err := strategy.Select(utxos)
+	candidates := txflow.FilterCandidates(req.Extras, utxos)
+	inputs, err := strategy.Select(candidates)
 	if err != nil {
 		return ClaimResult{}, fmt.Errorf("%s: %w", pay.name, err)
 	}
@@ -318,6 +316,7 @@ func (uc ClaimRewards) Run(ctx context.Context, req ClaimRequest) (ClaimResult, 
 	if err != nil {
 		return ClaimResult{}, err
 	}
+	draft.HeldBack = txbuild.HeldBack(candidates)
 	if req.Extras != nil {
 		if draft, err = meta.Attach(draft); err != nil {
 			return ClaimResult{}, err
@@ -331,12 +330,12 @@ func (uc ClaimRewards) Run(ctx context.Context, req ClaimRequest) (ClaimResult, 
 	res, err := pipe.Execute(ctx, txflow.Input{
 		Draft: draft, Params: params, TTL: ttl, Prepared: prep, Witnesses: stake.StakeWitnesses,
 		HardwareChangeKeys: hardwareChangeKeys(ctx, uc.Store, pay.name, slots[0].Key),
-		Summary: ports.TxSummary{Kind: "rewards withdrawal", Source: pay.name, SourceAddr: pay.addr, Destination: dst.name, DestAddr: dst.addr,
+		Summary: txport.TxSummary{Kind: "rewards withdrawal", Source: pay.name, SourceAddr: pay.addr, Destination: dst.name, DestAddr: dst.addr,
 			Amount: fmt.Sprintf("%d", acct.Withdrawable), Account: sn, StakeAddr: stakeAddr, Withdrawal: acct.Withdrawable,
 			Attachments: draft.AttachmentLines(), Sources: []chain.Source{uc.Rewards.Source()}},
-		Queued: ports.QueuedTx{Type: "Withdrawal", FromName: pay.name, FromAddr: pay.addr, ToName: dst.name, ToAddr: dst.addr,
+		Queued: txport.QueuedTx{Type: "Withdrawal", FromName: pay.name, FromAddr: pay.addr, ToName: dst.name, ToAddr: dst.addr,
 			Description: fmt.Sprintf("signed rewards withdrawal from '%s.staking' to '%s', payment via '%s'", sn, dst.name, pay.name),
-			Extra:       []ports.QueuedField{{Key: "stakeAddr", Value: sn + ".staking"}, {Key: "stakingAddr", Value: string(stakeAddr)}}},
+			Extra:       []txport.QueuedField{{Key: "stakeAddr", Value: sn + ".staking"}, {Key: "stakingAddr", Value: string(stakeAddr)}}},
 	})
 	if err != nil {
 		return ClaimResult{}, mapPipelineErr(err)

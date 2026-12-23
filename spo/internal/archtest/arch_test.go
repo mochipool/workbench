@@ -85,6 +85,15 @@ func TestLayering(t *testing.T) {
 			if strings.HasPrefix(imp, module+"/test/") {
 				continue
 			}
+			// The binary holds the start-up helper, a composition of its own that only
+			// main may start (nodehelper_test.go).
+			if p.ImportPath == cmdPkg && imp == helperPkg {
+				continue
+			}
+			// The TUI draws with its own theme and ui packages (ADR 0020).
+			if inTUI(p.ImportPath) && inTUI(imp) && imp != tuiPkg {
+				continue
+			}
 			to := layer(imp)
 			permitted := false
 			for _, a := range ok {
@@ -108,12 +117,12 @@ func TestConfinedImports(t *testing.T) {
 		"modernc.org/sqlite":          module + "/internal/adapters/sqlitestore",
 		// The QR code encoder: only the qrcode adapter draws a QR code.
 		"rsc.io/qr": module + "/internal/adapters/qrcode",
-		// The terminal UI library and its text-width helper (ADR 0009).
-		"github.com/charmbracelet":      module + "/internal/adapters/tui",
-		"github.com/mattn/go-runewidth": module + "/internal/adapters/tui",
-		// The AWS SDK: only the S3 backup sink adapter (ADR 0012 stage 1).
-		"github.com/aws/aws-sdk-go-v2": module + "/internal/adapters/objstore/s3",
-		"github.com/aws/smithy-go":     module + "/internal/adapters/objstore/s3",
+		// The terminal UI library, its text-width helper (x/ansi) included
+		// (ADR 0009), in the TUI and its theme and ui packages (ADR 0020); which
+		// of its packages each may import is tui_test.go's.
+		"github.com/charmbracelet": module + "/internal/adapters/tui",
+		// Its second version has moved to this path.
+		"charm.land": module + "/internal/adapters/tui",
 	}
 	for _, p := range load(t) {
 		for _, imp := range p.Imports {
@@ -121,7 +130,8 @@ func TestConfinedImports(t *testing.T) {
 				// Blink Labs libraries are confined to adapters/native and its
 				// subpackages (adapters/native/n2c, the node-to-client adapter).
 				inHome := p.ImportPath == home ||
-					(target == "github.com/blinklabs-io" && strings.HasPrefix(p.ImportPath, home+"/"))
+					(target == "github.com/blinklabs-io" && strings.HasPrefix(p.ImportPath, home+"/")) ||
+					((target == "github.com/charmbracelet" || target == "charm.land") && strings.HasPrefix(p.ImportPath, home+"/"))
 				if (imp == target || strings.HasPrefix(imp, target+"/")) && !inHome {
 					t.Errorf("%s imports %s; only %s may", p.ImportPath, imp, home)
 				}
@@ -139,17 +149,20 @@ func TestTUIIsDrivenThroughTheCommandTreeOnly(t *testing.T) {
 	for _, p := range load(t) {
 		for _, imp := range p.Imports {
 			switch {
-			case p.ImportPath == tui && (imp == module+"/internal/adapters/cli" || (strings.HasPrefix(imp, module+"/internal/adapters/") && imp != tui)):
+			case (p.ImportPath == tui || strings.HasPrefix(p.ImportPath, tui+"/")) && strings.HasPrefix(imp, module+"/internal/adapters/") && imp != tui && !strings.HasPrefix(imp, tui+"/"):
 				t.Errorf("%s imports %s: the TUI reaches commands only through the cobra tree it is handed", p.ImportPath, imp)
 			case imp == tui && !strings.HasPrefix(p.ImportPath, module+"/cmd/"):
 				t.Errorf("%s imports the TUI; only the composition root may", p.ImportPath)
+			case strings.HasPrefix(imp, tui+"/") && p.ImportPath != tui && !strings.HasPrefix(p.ImportPath, tui+"/"):
+				t.Errorf("%s imports %s; only the TUI draws with its theme and ui packages", p.ImportPath, imp)
 			}
 		}
 	}
 }
 
 // ADR 0012 stage 1: the backup use case reaches a sink only through the object
-// ports, and the AWS modules are imported only by the S3 adapter.
+// ports, and no package of the module imports an AWS module: the S3 sink and the
+// web identity are on the standard library.
 //
 // spec: SPO-Xbackup-INV-002
 func TestBackupSinkUseCaseImportsNoAdapter(t *testing.T) {
@@ -169,20 +182,18 @@ func TestBackupSinkUseCaseImportsNoAdapter(t *testing.T) {
 	if !seen {
 		t.Fatal("the backupsink package was not found")
 	}
-	// and no package but the S3 adapter reaches the AWS modules, with or without
-	// the confinement table
-	s3 := module + "/internal/adapters/objstore/s3"
+	// and no package imports an AWS module
 	for _, p := range load(t) {
 		for _, imp := range p.Imports {
-			if strings.HasPrefix(imp, "github.com/aws/") && p.ImportPath != s3 {
-				t.Errorf("%s imports %s; only %s may", p.ImportPath, imp, s3)
+			if strings.HasPrefix(imp, "github.com/aws/") {
+				t.Errorf("%s imports %s; the module uses no AWS SDK", p.ImportPath, imp)
 			}
 		}
 	}
 }
 
 // ADR 0012 stage 1 (F14): a use case does not touch the file system. It gets
-// scratch space through ports.Scratch. No non-test package under internal/app
+// scratch space through scratchport.Scratch. No non-test package under internal/app
 // imports "os".
 //
 // spec: SPO-Xbackup-INV-002

@@ -1,6 +1,7 @@
 package native
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 )
@@ -30,7 +31,8 @@ var errCBOR = errors.New("the transaction is not well-formed definite-length CBO
 
 type cborReader struct{ items int }
 
-func (r *cborReader) head(b []byte) (major byte, arg uint64, n int, err error) {
+// ghead reads the head of an item of definite length.
+func ghead(b []byte) (major byte, arg uint64, n int, err error) {
 	if len(b) == 0 {
 		return 0, 0, 0, errCBOR
 	}
@@ -59,7 +61,7 @@ func (r *cborReader) parse(b []byte, depth int) (cborItem, []byte, error) {
 	if r.items++; r.items > cborMaxItems {
 		return cborItem{}, nil, fmt.Errorf("%w: too many items", errCBOR)
 	}
-	major, arg, n, err := r.head(b)
+	major, arg, n, err := ghead(b)
 	if err != nil {
 		return cborItem{}, nil, err
 	}
@@ -96,10 +98,11 @@ func (r *cborReader) parse(b []byte, depth int) (cborItem, []byte, error) {
 			// A map with a repeated key is read differently by different
 			// decoders (first wins, last wins): every map, at every depth,
 			// is refused (SPO-Xparty-PR-002).
-			if seen[string(k.raw)] {
+			id := k.identity()
+			if seen[id] {
 				return cborItem{}, nil, fmt.Errorf("%w: a map has a key twice", errCBOR)
 			}
-			seen[string(k.raw)] = true
+			seen[id] = true
 			if v, rest, err = r.parse(rest, depth+1); err != nil {
 				return cborItem{}, nil, err
 			}
@@ -118,6 +121,31 @@ func (r *cborReader) parse(b []byte, depth int) (cborItem, []byte, error) {
 	}
 	it.raw = b[:len(b)-len(rest)]
 	return it, rest, nil
+}
+
+// identity is the value of an item whatever length its integers and string
+// lengths were written with: what a map key or a set member is compared by, so
+// that a second encoding of one value is not taken for a second value.
+func (it cborItem) identity() string { return string(it.appendIdentity(nil)) }
+
+func (it cborItem) appendIdentity(b []byte) []byte {
+	arg := it.u
+	switch it.major {
+	case 2, 3:
+		arg = uint64(len(it.b))
+	}
+	b = binary.BigEndian.AppendUint64(append(b, it.major), arg)
+	b = append(b, it.b...)
+	for _, e := range it.arr {
+		b = e.appendIdentity(b)
+	}
+	for i := range it.keys {
+		b = it.vals[i].appendIdentity(it.keys[i].appendIdentity(b))
+	}
+	if it.inner != nil {
+		b = it.inner.appendIdentity(b)
+	}
+	return b
 }
 
 // parseOne reads exactly one item and refuses trailing bytes.

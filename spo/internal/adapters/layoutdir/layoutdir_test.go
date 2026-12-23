@@ -1,6 +1,8 @@
 package layoutdir
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
+
 	"bytes"
 	"context"
 	"errors"
@@ -13,8 +15,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 func setup(t *testing.T) (ws, root string) {
@@ -97,7 +97,7 @@ func TestTheLockRefusesASecondExporterAndNoticesAReplacedDirectory(t *testing.T)
 		t.Fatal(err)
 	}
 	d2, _ := Open(root, wsFile)
-	if _, err := d2.Lock(context.Background()); !errors.Is(err, ports.ErrLayoutLocked) {
+	if _, err := d2.Lock(context.Background()); !errors.Is(err, layoutport.ErrLayoutLocked) {
 		t.Fatalf("a second lock: %v", err)
 	}
 	if err := l1.Check(); err != nil {
@@ -122,7 +122,7 @@ func TestTheLockRefusesASecondExporterAndNoticesAReplacedDirectory(t *testing.T)
 	if err := os.Symlink(other, root); err != nil {
 		t.Fatal(err)
 	}
-	if err := l3.Check(); !errors.Is(err, ports.ErrLayoutMoved) {
+	if err := l3.Check(); !errors.Is(err, layoutport.ErrLayoutMoved) {
 		t.Fatalf("a directory replaced by a link: %v", err)
 	}
 	l3.Release()
@@ -135,7 +135,7 @@ func TestTheLockRefusesASecondExporterAndNoticesAReplacedDirectory(t *testing.T)
 	}
 	os.Rename(root, root+".old")
 	os.Mkdir(root, 0o700)
-	if err := l4.Check(); !errors.Is(err, ports.ErrLayoutMoved) {
+	if err := l4.Check(); !errors.Is(err, layoutport.ErrLayoutMoved) {
 		t.Fatalf("a directory replaced by another: %v", err)
 	}
 	l4.Release()
@@ -148,14 +148,23 @@ func TestThePinAdvancesOnlyIsAtomicAndAReplacedFileIsReported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(d.PinPath(), filepath.Dir(wsFile)) || strings.HasPrefix(d.PinPath(), root) {
+	// resolved, as the pin's path is (on macOS the temporary directory is under a link)
+	beside, err := filepath.EvalSymlinks(filepath.Dir(wsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inside, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(d.PinPath(), beside) || strings.HasPrefix(d.PinPath(), inside) {
 		t.Fatalf("the pin is not beside the workspace file: %s", d.PinPath())
 	}
 	if _, found, err := d.Load(); found || err != nil {
 		t.Fatalf("%v %v", found, err)
 	}
 	h := func(b byte) []byte { return bytes.Repeat([]byte{b}, 32) }
-	if err := d.Advance(ports.LayoutPin{Sequence: 1, HeadHash: h(1)}); err != nil {
+	if err := d.Advance(layoutport.LayoutPin{Sequence: 1, HeadHash: h(1)}); err != nil {
 		t.Fatal(err)
 	}
 	fi1, _ := os.Stat(d.PinPath())
@@ -164,7 +173,7 @@ func TestThePinAdvancesOnlyIsAtomicAndAReplacedFileIsReported(t *testing.T) {
 	}
 	time.Sleep(20 * time.Millisecond)
 	// the same pin again does not rewrite the file
-	if err := d.Advance(ports.LayoutPin{Sequence: 1, HeadHash: h(1)}); err != nil {
+	if err := d.Advance(layoutport.LayoutPin{Sequence: 1, HeadHash: h(1)}); err != nil {
 		t.Fatal(err)
 	}
 	fi2, _ := os.Stat(d.PinPath())
@@ -172,15 +181,15 @@ func TestThePinAdvancesOnlyIsAtomicAndAReplacedFileIsReported(t *testing.T) {
 		t.Error("an unchanged pin was rewritten")
 	}
 	// forward only
-	for name, p := range map[string]ports.LayoutPin{"the same sequence, another hash": {Sequence: 1, HeadHash: h(2)}, "an older one": {Sequence: 0, HeadHash: h(1)}} {
+	for name, p := range map[string]layoutport.LayoutPin{"the same sequence, another hash": {Sequence: 1, HeadHash: h(2)}, "an older one": {Sequence: 0, HeadHash: h(1)}} {
 		if err := d.Advance(p); err == nil {
 			t.Errorf("%s was accepted", name)
 		}
 	}
-	if err := d.Advance(ports.LayoutPin{Sequence: 3, HeadHash: h(3)}); err != nil {
+	if err := d.Advance(layoutport.LayoutPin{Sequence: 3, HeadHash: h(3)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Advance(ports.LayoutPin{Sequence: 2, HeadHash: h(2)}); !errors.Is(err, ports.ErrLayoutPinBackwards) {
+	if err := d.Advance(layoutport.LayoutPin{Sequence: 2, HeadHash: h(2)}); !errors.Is(err, layoutport.ErrLayoutPinBackwards) {
 		t.Fatalf("backwards: %v", err)
 	}
 	got, found, err := d.Load()
@@ -199,10 +208,10 @@ func TestThePinAdvancesOnlyIsAtomicAndAReplacedFileIsReported(t *testing.T) {
 		if err := os.WriteFile(d.PinPath(), []byte(bad), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := d.Load(); !errors.Is(err, ports.ErrLayoutPinCorrupt) {
+		if _, _, err := d.Load(); !errors.Is(err, layoutport.ErrLayoutPinCorrupt) {
 			t.Errorf("%q: %v", bad, err)
 		}
-		if err := d.Advance(ports.LayoutPin{Sequence: 9, HeadHash: h(9)}); !errors.Is(err, ports.ErrLayoutPinCorrupt) {
+		if err := d.Advance(layoutport.LayoutPin{Sequence: 9, HeadHash: h(9)}); !errors.Is(err, layoutport.ErrLayoutPinCorrupt) {
 			t.Errorf("%q: an advance over a corrupt file: %v", bad, err)
 		}
 		if b, _ := os.ReadFile(d.PinPath()); string(b) != bad {
@@ -212,7 +221,7 @@ func TestThePinAdvancesOnlyIsAtomicAndAReplacedFileIsReported(t *testing.T) {
 	// a link in place of the file is reported too
 	os.Remove(d.PinPath())
 	os.Symlink("/etc/passwd", d.PinPath())
-	if _, _, err := d.Load(); !errors.Is(err, ports.ErrLayoutPinCorrupt) {
+	if _, _, err := d.Load(); !errors.Is(err, layoutport.ErrLayoutPinCorrupt) {
 		t.Errorf("a link: %v", err)
 	}
 	// two directories have two pins
@@ -429,12 +438,12 @@ func TestAFifoInPlaceOfThePinFileDoesNotHangTheLoad(t *testing.T) {
 		t.Skip(err)
 	}
 	within(t, "Load", func() {
-		if _, _, err := d.Load(); !errors.Is(err, ports.ErrLayoutPinCorrupt) {
+		if _, _, err := d.Load(); !errors.Is(err, layoutport.ErrLayoutPinCorrupt) {
 			t.Errorf("%v", err)
 		}
 	})
 	within(t, "Advance", func() {
-		if err := d.Advance(ports.LayoutPin{Sequence: 1, HeadHash: bytes.Repeat([]byte{1}, 32)}); err == nil {
+		if err := d.Advance(layoutport.LayoutPin{Sequence: 1, HeadHash: bytes.Repeat([]byte{1}, 32)}); err == nil {
 			t.Error("an advance over a FIFO")
 		}
 	})

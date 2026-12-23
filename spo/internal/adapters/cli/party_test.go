@@ -11,6 +11,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/adapters/partystore"
 	"github.com/mochipool/workbench/spo/internal/app/parties"
+	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
@@ -263,5 +264,27 @@ func TestScopeNarrowsAtOnceAndWideningAsks(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(names, "\n"), "party-scope-changed") {
 		t.Errorf("no audit event for the scope change: %v", names)
+	}
+}
+
+// The operator agrees to the change that was shown. When the scope is another by
+// then, nothing is changed: what was asked may no longer be what it does.
+//
+// spec: SPO-Xparty-INV-402
+func TestAScopeThatMovedWhileTheOperatorDecidedIsNotOverwritten(t *testing.T) {
+	s := newPscene(t)
+	f := s.bob
+	moved := party.Scope{KeyRoles: []custody.Role{custody.RoleDRep}, Pools: []string{s.bech}}
+	term := f.term("y")
+	term.onLine = func(string) { s.B.SetScope("coord", moved) }
+	if _, err := f.run(term, "party", "scope", "coord", "--key-role", "stake", "--key-role", "payment", "--pool", s.bech); !errors.Is(err, parties.ErrScopeMoved) {
+		t.Fatalf("%v", err)
+	}
+	var p party.Party
+	if err := f.st.View(context.Background(), func(r ports.NamedReader) (err error) { p, err = partystore.Registry{}.ByName(r, "coord"); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if !p.Scope.Equal(moved) {
+		t.Errorf("the scope is %+v", p.Scope)
 	}
 }

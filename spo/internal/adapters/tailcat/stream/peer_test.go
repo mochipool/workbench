@@ -23,7 +23,7 @@ func (c nilAddrConn) RemoteAddr() net.Addr { return c.remote }
 // remote.String()), which crashed the relay process under the race detector in
 // a rebuild test. Such a connection is unidentified and closed, never a panic.
 //
-// spec: SPO-Xmailbox-SEC-086
+// spec: SPO-Xpeerlink-SEC-086
 func TestAConnectionWithoutAnAddressIsUnidentified(t *testing.T) {
 	env := func(local, remote net.Addr) []string {
 		return []string{"TAILCAT_REMOTE_ADDR=" + remote.String(), "TAILCAT_LOCAL_ADDR=" + local.String()} // panics on nil, as tailcat does
@@ -54,7 +54,7 @@ func TestAConnectionWithoutAnAddressIsUnidentified(t *testing.T) {
 // Unidentified), the connection is closed unserved, and the first such panic
 // of the process is logged once; the listener goes on.
 //
-// spec: SPO-Xmailbox-SEC-086
+// spec: SPO-Xpeerlink-SEC-086
 func TestAPeerLookupPanicIsCountedAndLoggedOnceAtTheRelay(t *testing.T) {
 	peerPanicsTotal.Store(0)
 	t.Cleanup(func() { peerPanicsTotal.Store(0) })

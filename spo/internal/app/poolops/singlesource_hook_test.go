@@ -9,12 +9,12 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // noopHook accepts every single-source read without recording it, for tests
 // that are about something else.
-var noopHook ports.SingleSourceHook = func(context.Context, string, string) error { return nil }
+var noopHook chainport.SingleSourceHook = func(context.Context, string, string) error { return nil }
 
 // The audit record of an acknowledged single source is made before the pool
 // registration is confirmed, signed or submitted; a failing hook stops it; with
@@ -22,14 +22,14 @@ var noopHook ports.SingleSourceHook = func(context.Context, string, string) erro
 //
 // spec: ADR 0006 (single source is written to the audit log before the effect)
 func TestPoolRegisterRecordsTheSingleSourceFirst(t *testing.T) {
-	setup := func(r *prig, hook ports.SingleSourceHook, policy SourcePolicy) RegisterPool {
+	setup := func(r *prig, hook chainport.SingleSourceHook, policy SourcePolicy) RegisterPool {
 		return r.register(false, func(uc *RegisterPool) {
 			uc.Pools = &ppools{c: r.calls, src: "koios", r: chain.None[chain.PoolState]()}
 			uc.Sources = policy
 			uc.OnSingle = hook
 		})
 	}
-	rec := func(r *prig, err error) ports.SingleSourceHook {
+	rec := func(r *prig, err error) chainport.SingleSourceHook {
 		return func(_ context.Context, read, source string) error {
 			r.calls.add("single-source " + read + " [" + source + "]")
 			return err
@@ -55,12 +55,15 @@ func TestPoolRegisterRecordsTheSingleSourceFirst(t *testing.T) {
 	}
 	// A hook that is missing is a misconfiguration, not a silent skip.
 	r = ready(t)
-	if _, err := r.run(setup(r, nil, SingleSourceAcknowledged)); !errors.Is(err, ports.ErrNoSingleSourceHook) || r.calls.count("submit") != 0 {
+	if _, err := r.run(setup(r, nil, SingleSourceAcknowledged)); !errors.Is(err, chainport.ErrNoSingleSourceHook) || r.calls.count("submit") != 0 {
 		t.Fatalf("%v %v", err, r.calls.l)
 	}
 	// (c) without the acknowledgement: refused, no record.
 	r = ready(t)
-	if _, err := r.run(setup(r, rec(r, nil), RequireCorroboration)); !errors.Is(err, ErrSingleSource) || r.calls.count("single-source") != 0 {
+	// (a "never registered" from the ledger's state needs none: SPO-Xparty-MODE-201)
+	registeredOnly := setup(r, rec(r, nil), RequireCorroboration)
+	registeredOnly.Pools = &ppools{c: r.calls, src: "koios", r: registered(chain.PoolRegistered)}
+	if _, err := r.run(registeredOnly); !errors.Is(err, ErrSingleSource) || r.calls.count("single-source") != 0 {
 		t.Fatalf("%v %v", err, r.calls.l)
 	}
 }
@@ -102,7 +105,7 @@ func TestOpCertIssueRecordsTheSingleSourceBeforeSigning(t *testing.T) {
 	// No hook with the acknowledgement: refused before signing.
 	g := newIssueEnv(t, 5, chain.Value(uint64(4)))
 	g.uc.OnSingle = nil
-	if _, err := g.uc.Run(context.Background(), "mypool", IssueOptions{CounterOverride: u64(5)}); !errors.Is(err, ports.ErrNoSingleSourceHook) || len(g.signer.calls) != 0 {
+	if _, err := g.uc.Run(context.Background(), "mypool", IssueOptions{CounterOverride: u64(5)}); !errors.Is(err, chainport.ErrNoSingleSourceHook) || len(g.signer.calls) != 0 {
 		t.Fatalf("%v", err)
 	}
 	// A refused run (the counter is wrong) records nothing; neither does a run

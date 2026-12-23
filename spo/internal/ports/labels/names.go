@@ -13,6 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // ErrNoSibling means an upstream-encrypted signing key has no verification key
@@ -243,7 +244,7 @@ func (t *txn) encryptedRef(ref ports.NamedRef) (ports.Ref, error) {
 	if !ok {
 		return ports.Ref{}, fmt.Errorf("%w: %s", ErrNoSibling, ref.Name)
 	}
-	id, err := ports.IdentityOfVKey(role, raw)
+	id, err := keyport.IdentityOfVKey(role, raw)
 	if err != nil {
 		return ports.Ref{}, fmt.Errorf("%w: %s: %v", ErrNoSibling, ref.Name, err)
 	}
@@ -875,7 +876,7 @@ func (t *txn) recordNamedKeyRole(kind ports.Kind, data []byte) error {
 	default:
 		return nil
 	}
-	id, err := ports.IdentityOfVKey(role, data)
+	id, err := keyport.IdentityOfVKey(role, data)
 	if err != nil {
 		return nil // an unreadable key file has no identity; the signing key beside it is refused by the store
 	}

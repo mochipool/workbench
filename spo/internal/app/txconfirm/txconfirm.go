@@ -12,6 +12,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // ErrNoProvider: there is no provider to ask.
@@ -21,7 +22,7 @@ var ErrNoProvider = errors.New("no chain provider can say where a transaction is
 // order given. A cancelled context is the only error.
 //
 // spec: SPO-Xconfirm-IF-001, SPO-Xconfirm-INV-002
-func Status(ctx context.Context, watchers []ports.TxWatcher, q ports.TxStatusQuery) ([]chain.ProviderAnswer, error) {
+func Status(ctx context.Context, watchers []chainport.TxWatcher, q chainport.TxStatusQuery) ([]chain.ProviderAnswer, error) {
 	if len(watchers) == 0 {
 		return nil, ErrNoProvider
 	}
@@ -66,7 +67,7 @@ const (
 // Request is what to wait for.
 type Request struct {
 	ID      chain.TxID
-	Outputs int            // output count when known (ports.TxStatusQuery)
+	Outputs int            // output count when known (chainport.TxStatusQuery)
 	Inputs  []chain.OutRef // inputs when known and the transaction has no collateral
 	// ValidUntil is the transaction's validity upper bound (a slot), when it
 	// has one and it is known. The transaction is valid in slots before it.
@@ -92,9 +93,9 @@ type Result struct {
 
 // Waiter polls. Sleep and Now are injected so a test needs no real time.
 type Waiter struct {
-	Watchers []ports.TxWatcher
+	Watchers []chainport.TxWatcher
 	Sleep    func(ctx context.Context, d time.Duration) error
-	Now      func() time.Time
+	Clock    ports.Clock
 	// Interval is the first pause between polls and MaxInterval the longest;
 	// each pause is 1.5 times the one before. Zero values are 5s and 30s.
 	Interval, MaxInterval time.Duration
@@ -152,8 +153,8 @@ func (w Waiter) Wait(ctx context.Context, r Request) (Result, error) {
 	if len(w.Watchers) == 0 {
 		return Result{}, ErrNoProvider
 	}
-	if w.Sleep == nil || w.Now == nil {
-		return Result{}, errors.New("txconfirm: a Waiter needs Sleep and Now")
+	if w.Sleep == nil || w.Clock == nil {
+		return Result{}, errors.New("txconfirm: a Waiter needs Sleep and Clock")
 	}
 	depth := r.Depth
 	if depth == 0 {
@@ -170,14 +171,14 @@ func (w Waiter) Wait(ctx context.Context, r Request) (Result, error) {
 	if slack == 0 {
 		slack = DefaultExpirySlack
 	}
-	start := w.Now()
+	start := w.Clock.Now()
 	res := Result{ValidUntil: r.ValidUntil, Depth: depth}
 	usable := false
 	expiredRun := 0
 	for {
 		pollCtx, cancel := ctx, context.CancelFunc(func() {})
 		if w.PollBudget > 0 && r.Timeout > 0 {
-			left := r.Timeout - w.Now().Sub(start)
+			left := r.Timeout - w.Clock.Now().Sub(start)
 			if left < 0 {
 				left = 0
 			}
@@ -186,7 +187,7 @@ func (w Waiter) Wait(ctx context.Context, r Request) (Result, error) {
 		answers, tips, err := w.poll(ctx, pollCtx, r)
 		cancel()
 		res.Polls++
-		res.Elapsed = w.Now().Sub(start)
+		res.Elapsed = w.Clock.Now().Sub(start)
 		if err != nil || ctx.Err() != nil {
 			res.Outcome = OutcomeCancelled
 			return res, nil
@@ -238,7 +239,7 @@ func (w Waiter) Wait(ctx context.Context, r Request) (Result, error) {
 		}
 		if err := w.Sleep(ctx, pause); err != nil {
 			res.Outcome = OutcomeCancelled
-			res.Elapsed = w.Now().Sub(start)
+			res.Elapsed = w.Clock.Now().Sub(start)
 			return res, nil
 		}
 		if interval = interval * 3 / 2; interval > max {
@@ -253,13 +254,16 @@ type tipRead struct {
 	ok   bool
 }
 
+// want is the depth to ask a provider for: 0 in a request means 1.
+func want(depth uint64) uint64 { return max(depth, 1) }
+
 // poll asks every watcher once. When the request has a validity bound it reads
 // each provider's tip first and then that same provider's status, so a status
 // is never paired with a tip read after it or by another provider. parent is
 // the wait's context and ctx the poll's, bounded by the remaining time; only a
 // cancelled parent is an error.
 func (w Waiter) poll(parent, ctx context.Context, r Request) ([]chain.ProviderAnswer, []tipRead, error) {
-	q := ports.TxStatusQuery{ID: r.ID, Outputs: r.Outputs, Inputs: r.Inputs}
+	q := chainport.TxStatusQuery{ID: r.ID, Outputs: r.Outputs, Inputs: r.Inputs, Depth: want(r.Depth)}
 	answers := make([]chain.ProviderAnswer, 0, len(w.Watchers))
 	tips := make([]tipRead, len(w.Watchers))
 	for i, wt := range w.Watchers {

@@ -10,9 +10,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mochipool/workbench/spo/internal/app/backupsink"
+	"github.com/mochipool/workbench/spo/internal/app/checkpointkey"
 	"github.com/mochipool/workbench/spo/internal/domain/checkpoint"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
+	"github.com/mochipool/workbench/spo/internal/ports/scratchport"
 )
 
 const pinAdvice = "Keep this pin somewhere other than the sink (a note, another host): a restore needs it, and it is what shows that the sink was not rolled back or tampered with."
@@ -43,7 +45,7 @@ func (a *app) openSink(ctx context.Context, url string) (backupsink.Sink, error)
 	return sink, safeError(err)
 }
 
-func (a *app) openScratch() (ports.Scratch, error) {
+func (a *app) openScratch() (scratchport.Scratch, error) {
 	if a.d.OpenScratch == nil {
 		return nil, errors.New("this build has no scratch space for a sink transfer")
 	}
@@ -54,7 +56,7 @@ func (a *app) openScratch() (ports.Scratch, error) {
 // verified file is kept so that a re-run does not download it again.
 func keepsDownload(err error) bool {
 	for _, k := range []error{ErrWrongPassphrase, ErrWrongRecoveryKey, ErrBadRecoveryKey, ErrLocked, ErrNoTerminal, ErrCountersNeedCredential, context.Canceled,
-		ports.ErrFactorNoDevice, ports.ErrFactorNoCredential, ports.ErrFactorPIN, ports.ErrFactorPINBlocked, ports.ErrFactorTimeout, ports.ErrFactorUPRefused} {
+		factorport.ErrFactorNoDevice, factorport.ErrFactorNoCredential, factorport.ErrFactorPIN, factorport.ErrFactorPINBlocked, factorport.ErrFactorTimeout, factorport.ErrFactorUPRefused} {
 		if errors.Is(err, k) {
 			return true
 		}
@@ -81,7 +83,7 @@ func (a *app) workspaceInfo() (WorkspaceInfo, error) {
 		return WorkspaceInfo{}, errors.New("this build cannot read the policy of a workspace without opening it")
 	}
 	if !exists(a.workspaceFile()) {
-		return WorkspaceInfo{}, fmt.Errorf("no workspace in %s (%s not found)", a.workspace, WorkspaceFile)
+		return WorkspaceInfo{}, a.noWorkspaceFile()
 	}
 	return a.d.Sealed.Describe(a.workspaceFile())
 }
@@ -127,7 +129,8 @@ func (a *app) backupToSink(cmd *cobra.Command, url string, noCheckpoint bool, cf
 		}
 	}
 	in := backupsink.PushInput{
-		Kind: sink.Kind, Writer: sink.Writer, Reader: sink.Reader, Probe: sink.Probe, Scratch: scratch,
+		Clock: a.clock(),
+		Kind:  sink.Kind, Writer: sink.Writer, Reader: sink.Reader, Probe: sink.Probe, Scratch: scratch,
 		Policy: info.Policy, WorkspaceID: info.ID, SlotTable: a.slotTableFn(),
 		Backup: func(ctx context.Context, dest string) (backupsink.Head, error) {
 			h, err := s.Sealed.BackupWithHead(ctx, dest)
@@ -171,7 +174,7 @@ func (a *app) backupToSink(cmd *cobra.Command, url string, noCheckpoint bool, cf
 	case res.Checkpoint != nil:
 		fmt.Fprintf(a.d.Out, "Checkpoint signed and put: %s\n", safe(res.Checkpoint.Name))
 	case noCheckpoint && sg == nil:
-		if rec, lerr := (ckRecords{s.Store}).Load(ctx); lerr == nil && rec != nil {
+		if rec, lerr := (checkpointkey.StoreRecords{Store: s.Store}).Load(ctx); lerr == nil && rec != nil {
 			fmt.Fprintln(a.d.Out, "No checkpoint was made (--no-checkpoint).")
 		}
 	}
@@ -300,7 +303,7 @@ func (a *app) restoreFromSink(cmd *cobra.Command, url, pinText string, below *ui
 	}
 	name := backupsink.ObjectName(pin.WorkspaceID, pin.Seq, pin.SHA256)
 	return safeError(backupsink.Fetch(cmd.Context(), backupsink.FetchInput{
-		Reader: sink.Reader, Ranger: sink.Ranger, Scratch: scratch, Pin: pin,
+		Reader: sink.Reader, Ranger: sink.Ranger, Scratch: scratch, Clock: a.clock(), Pin: pin,
 		Inspect: a.inspectFn(),
 		Restore: func(path string, sha []byte) error {
 			err := run(path, "the sink object "+name, sha)
@@ -334,7 +337,7 @@ func (a *app) restoreLatestFromSink(cmd *cobra.Command, url, pinText string, bel
 		return errors.New("this build cannot read the slot table of a backup")
 	}
 	in := backupsink.LatestInput{
-		Reader: sink.Reader, Ranger: sink.Ranger, Lister: sink.Lister, Scratch: scratch, Pin: pin,
+		Reader: sink.Reader, Ranger: sink.Ranger, Lister: sink.Lister, Scratch: scratch, Clock: a.clock(), Pin: pin,
 		Inspect: a.inspectFn(),
 		Facts: func(path string) (backupsink.Facts, error) {
 			f, err := a.d.Sealed.InspectFacts(path)

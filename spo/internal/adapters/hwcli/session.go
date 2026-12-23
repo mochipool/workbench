@@ -26,6 +26,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
 	"github.com/mochipool/workbench/spo/internal/platform/version"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // Default minimum app and firmware versions (spec: SPO-Chw-IN-002).
@@ -83,6 +84,11 @@ type Config struct {
 	// When it is set, the id the device prints is checked against it.
 	PolicyID func(scriptJSON []byte) ([28]byte, error)
 	Network  Network
+	// BodyKeys reads the keys a transaction names (native.TxViewer.BodyKeys), so that
+	// the signing file of every one this device holds goes into the call. Nil passes the
+	// files of the demanded keys only, which a device refuses for most transactions with
+	// a certificate, a withdrawal or a vote.
+	BodyKeys func(cbor []byte) (custody.BodyKeys, error)
 
 	// Timeout bounds the wait for the device (default 60s); Poll is the pause
 	// between attempts (default 6s, as upstream); Attempt bounds one `device
@@ -140,7 +146,7 @@ func (c Config) withDefaults() Config {
 }
 
 // Session is an open hardware wallet: a located tool and a device that answered
-// and passed the version gates. It is a signer (ports.Signer) with the profile
+// and passed the version gates. It is a signer (keyport.Signer) with the profile
 // of that vendor and version, and it implements the capabilities of the profile.
 type Session struct {
 	cfg     Config
@@ -168,7 +174,7 @@ type canonKey struct {
 func Open(ctx context.Context, cfg Config) (*Session, error) {
 	cfg = cfg.withDefaults()
 	if cfg.Toolchain == nil || cfg.Runner == nil {
-		return nil, fmt.Errorf("%w: no toolchain or runner configured", ports.ErrNoHardwareSigner)
+		return nil, fmt.Errorf("%w: no toolchain or runner configured", keyport.ErrNoHardwareSigner)
 	}
 	if _, err := cfg.Network.args(); err != nil {
 		return nil, err
@@ -203,7 +209,7 @@ func Open(ctx context.Context, cfg Config) (*Session, error) {
 	return s, nil
 }
 
-// Profile implements ports.Signer.
+// Profile implements keyport.Signer.
 func (s *Session) Profile() custody.Profile { return s.profile }
 
 // Tool returns the located cardano-hw-cli.

@@ -11,24 +11,26 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
 )
 
 type fakeActionFiles struct{ unsupported bool }
 
-func (f fakeActionFiles) BuildActionFile(a governance.Action) (ports.ActionFile, error) {
+func (f fakeActionFiles) BuildActionFile(a governance.Action) (governanceport.ActionFile, error) {
 	b, _ := json.Marshal(a)
-	return ports.ActionFile{Action: a, CBOR: b, Envelope: append([]byte("action:"), b...)}, nil
+	return governanceport.ActionFile{Action: a, CBOR: b, Envelope: append([]byte("action:"), b...)}, nil
 }
-func (fakeActionFiles) DecodeActionFile(env []byte) (ports.ActionFile, error) {
+func (fakeActionFiles) DecodeActionFile(env []byte) (governanceport.ActionFile, error) {
 	b, ok := strings.CutPrefix(string(env), "action:")
 	if !ok {
-		return ports.ActionFile{}, errors.New("not an action file")
+		return governanceport.ActionFile{}, errors.New("not an action file")
 	}
 	var a governance.Action
 	if err := json.Unmarshal([]byte(b), &a); err != nil {
-		return ports.ActionFile{}, err
+		return governanceport.ActionFile{}, err
 	}
-	return ports.ActionFile{Action: a, CBOR: []byte(b), Envelope: env}, nil
+	return governanceport.ActionFile{Action: a, CBOR: []byte(b), Envelope: env}, nil
 }
 
 type fakeConstitution struct {
@@ -71,7 +73,7 @@ func (r *rig) generateAction() (GenerateAction, *fakeLastEnacted) {
 	r.chain.params.Raw = json.RawMessage(`{"committeeMaxTermLength": 146}`)
 	r.store.files[ports.NamedRef{Name: "owner", Kind: ports.StakingAddr}] = []byte(stakeTest + "\n")
 	return GenerateAction{Store: r.store, Actions: fakeActionFiles{}, Params: r.chain, Epoch: r.chain, Constitution: fakeConstitution{chain.None[governance.Constitution]()},
-		LastEnacted: le, Clock: fixedClock{time.Date(2025, 3, 4, 5, 6, 7, 0, time.Local)}, NetworkID: ports.NetworkTestnet,
+		LastEnacted: le, Clock: fixedClock{time.Date(2025, 3, 4, 5, 6, 7, 0, time.Local)}, NetworkID: chainport.NetworkTestnet,
 		Anchors: AnchorSource{}, AnchorUnverifiedAcknowledged: true}, le
 }
 
@@ -259,7 +261,7 @@ func TestGenerateActionNewConstitution(t *testing.T) {
 	}
 	text := []byte("We the people")
 	uc.Anchors = AnchorSource{Fetcher: &fakeFetcher{docs: map[string][]byte{"https://x.org/const.txt": text, "https://x.org/a": []byte(`{}`)}}}
-	uc.Verifier = &fakeVerifier{v: ports.AnchorVerdict{StructureOK: true}}
+	uc.Verifier = &fakeVerifier{v: governanceport.AnchorVerdict{Status: governanceport.AnchorVerified}}
 	res, err = uc.Run(context.Background(), req)
 	if err != nil || res.Action.Constitution.Hash != governance.HashDocument(text) || len(res.Decisions) == 0 {
 		t.Fatalf("online: %+v %v", res, err)
@@ -357,7 +359,7 @@ func TestRegisterAction(t *testing.T) {
 // spec: SPO-25b-IN-003, SPO-25b-IN-005, SPO-25b-PRE-003, SPO-25b-PRE-010, SPO-25b-PR-001, SPO-25b-PRE-015, SPO-25b-INV-019, SPO-25b-INV-020
 // spec: SPO-25b-IF-005, SPO-25b-IF-006, SPO-25b-PRE-002, SPO-25b-PRE-004, SPO-25b-PRE-005, SPO-25b-PRE-006, SPO-25b-PRE-007, SPO-25b-PRE-008
 func TestRegisterActionRefusals(t *testing.T) {
-	run := func(r *rig, rd ports.RewardAccountReader, allow bool, files ...string) error {
+	run := func(r *rig, rd chainport.RewardAccountReader, allow bool, files ...string) error {
 		_, err := RegisterAction{Base: r.base, Actions: fakeActionFiles{}, Rewards: rd, AllowUnverified: allow}.Run(context.Background(), RegisterActionRequest{Payer: "w.payment", Files: files})
 		return err
 	}

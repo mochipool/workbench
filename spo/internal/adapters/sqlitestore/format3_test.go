@@ -15,7 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/unlock"
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 )
 
 // A stand-in authenticator in memory: a credential id starts with the id byte of
@@ -32,11 +32,11 @@ type fakeAuth struct {
 type fakeSource struct {
 	auths       map[string]*fakeAuth
 	credProtect int
-	profile     *ports.FactorProfile
+	profile     *factorport.FactorProfile
 	enrols      int
 	asserts     int
 	profiles    int
-	touch       ports.TouchProbe
+	touch       factorport.TouchProbe
 	pinChecks   int
 	// corruptNext, when set, makes the output for the NEXT salt of an assertion
 	// wrong (a faulty authenticator that answers the first salt rightly and the
@@ -69,20 +69,20 @@ func newFake() *fakeSource {
 func (f *fakeSource) auth(dev string) (*fakeAuth, error) {
 	a, ok := f.auths[dev]
 	if !ok {
-		return nil, ports.ErrFactorNoDevice
+		return nil, factorport.ErrFactorNoDevice
 	}
 	return a, nil
 }
 
-func (f *fakeSource) Profile(ctx context.Context, dev string) (ports.FactorProfile, error) {
+func (f *fakeSource) Profile(ctx context.Context, dev string) (factorport.FactorProfile, error) {
 	f.profiles++
 	if _, err := f.auth(dev); err != nil {
-		return ports.FactorProfile{}, err
+		return factorport.FactorProfile{}, err
 	}
 	if f.profile != nil {
 		return *f.profile, nil
 	}
-	return ports.FactorProfile{HMACSecret: true, TwoSalts: true, CredProtect3: true, UserVerification: true, CTAP21: true, ClientPIN: true}, nil
+	return factorport.FactorProfile{HMACSecret: true, TwoSalts: true, CredProtect3: true, UserVerification: true, CTAP21: true, ClientPIN: true}, nil
 }
 
 func (a *fakeAuth) checkPIN(pin *secret.Buffer) error {
@@ -92,7 +92,7 @@ func (a *fakeAuth) checkPIN(pin *secret.Buffer) error {
 	var got string
 	pin.Use(func(b []byte) error { got = string(b); return nil })
 	if got != a.pin {
-		return ports.ErrFactorPIN
+		return factorport.ErrFactorPIN
 	}
 	return nil
 }
@@ -103,21 +103,21 @@ func (a *fakeAuth) secretFor(cred []byte) []byte {
 	return m.Sum(nil)
 }
 
-func (f *fakeSource) Enrol(ctx context.Context, req ports.EnrolRequest) (ports.Enrolment, error) {
+func (f *fakeSource) Enrol(ctx context.Context, req factorport.EnrolRequest) (factorport.Enrolment, error) {
 	f.enrols++
 	a, err := f.auth(req.Device)
 	if err != nil {
-		return ports.Enrolment{}, err
+		return factorport.Enrolment{}, err
 	}
 	if err := a.checkPIN(req.PIN); err != nil {
-		return ports.Enrolment{}, err
+		return factorport.Enrolment{}, err
 	}
 	h := sha256.Sum256([]byte(a.seed + req.RPID + string(rune(f.enrols))))
 	cred := append([]byte{a.id}, h[:31]...)
-	return ports.Enrolment{CredentialID: cred, CredProtect: f.credProtect, Versions: []string{"FIDO_2_1"}, FactorID: ports.FactorIDOf(cred), Touch: f.touch}, nil
+	return factorport.Enrolment{CredentialID: cred, CredProtect: f.credProtect, Versions: []string{"FIDO_2_1"}, FactorID: factorport.FactorIDOf(cred), Touch: f.touch}, nil
 }
 
-// CheckPIN is the PIN check without a credential (ports.PINChecker).
+// CheckPIN is the PIN check without a credential (factorport.PINChecker).
 func (f *fakeSource) CheckPIN(ctx context.Context, dev string, pin *secret.Buffer) error {
 	f.pinChecks++
 	a, err := f.auth(dev)
@@ -127,17 +127,17 @@ func (f *fakeSource) CheckPIN(ctx context.Context, dev string, pin *secret.Buffe
 	return a.checkPIN(pin)
 }
 
-func (f *fakeSource) Assert(ctx context.Context, req ports.AssertRequest) (ports.Assertion, error) {
+func (f *fakeSource) Assert(ctx context.Context, req factorport.AssertRequest) (factorport.Assertion, error) {
 	f.asserts++
 	a, err := f.auth(req.Device)
 	if err != nil {
-		return ports.Assertion{}, err
+		return factorport.Assertion{}, err
 	}
 	if len(req.CredentialID) == 0 || req.CredentialID[0] != a.id {
-		return ports.Assertion{}, ports.ErrFactorNoCredential
+		return factorport.Assertion{}, factorport.ErrFactorNoCredential
 	}
 	if err := a.checkPIN(req.PIN); err != nil {
-		return ports.Assertion{}, err
+		return factorport.Assertion{}, err
 	}
 	m := hmac.New(sha256.New, a.secretFor(req.CredentialID))
 	m.Write([]byte(req.RPID))
@@ -147,7 +147,7 @@ func (f *fakeSource) Assert(ctx context.Context, req ports.AssertRequest) (ports
 		o1[0] ^= 0xff
 		f.corruptOnce = false
 	}
-	out := ports.Assertion{Output: secret.Take(o1), UP: true, UV: true}
+	out := factorport.Assertion{Output: secret.Take(o1), UP: true, UV: true}
 	if req.NextSalt != nil {
 		m2 := hmac.New(sha256.New, a.secretFor(req.CredentialID))
 		m2.Write([]byte(req.RPID))
@@ -483,16 +483,16 @@ func TestOpenThroughAFido2Slot(t *testing.T) {
 		t.Errorf("wrong authenticator: %v", err)
 	}
 	// a wrong PIN stops the open at once (no retry through another slot)
-	if _, err := openHW(path, f, "devA", pinWrong); !errors.Is(err, ports.ErrFactorPIN) {
+	if _, err := openHW(path, f, "devA", pinWrong); !errors.Is(err, factorport.ErrFactorPIN) {
 		t.Errorf("wrong PIN: %v", err)
 	}
 	// a source without a capability is refused before the PIN is asked
-	f.profile = &ports.FactorProfile{HMACSecret: true}
+	f.profile = &factorport.FactorProfile{HMACSecret: true}
 	asked := false
 	in := f.inputs("devA", pinA)
 	in.PIN = func(context.Context) (*secret.Buffer, error) { asked = true; return secret.Take([]byte(pinA)), nil }
 	asserts := f.asserts
-	if _, err := OpenWithFactors(path, in, OpenOptions{}); !errors.Is(err, ports.ErrFactorCapability) {
+	if _, err := OpenWithFactors(path, in, OpenOptions{}); !errors.Is(err, factorport.ErrFactorCapability) {
 		t.Errorf("a source that lacks credProtect 3: %v", err)
 	}
 	if asked || f.asserts != asserts {

@@ -7,7 +7,7 @@
 //
 // The package is pure. A certificate's CBOR and its cardano-cli text
 // envelope are opaque bytes produced by the ledger adapter
-// (ports.CertificateBuilder); nothing here encodes or decodes them.
+// (poolport.CertificateBuilder); nothing here encodes or decodes them.
 package stake
 
 import (
@@ -105,6 +105,10 @@ func (d DRep) String() string {
 type Spec struct {
 	Kind  CertKind
 	Stake KeyHash
+	// Script is set when Stake is the hash of a native script (a shared wallet's
+	// stake part): the script's keys witness the certificate, not a stake key.
+	// Only the four stake certificates may have one.
+	Script bool
 	// Deposit is the key deposit a registration pays and the amount a
 	// deregistration refunds. It is zero for the delegations.
 	Deposit chain.Lovelace
@@ -125,6 +129,9 @@ var ErrBadSpec = errors.New("invalid certificate")
 // certificate. A deregistration or registration with no deposit is a
 // pre-Conway certificate and is not issued.
 func (s Spec) Validate() error {
+	if s.Script && (s.IsPool() || s.IsGovernance()) {
+		return fmt.Errorf("%w: a %s certificate of a script", ErrBadSpec, s.Kind)
+	}
 	switch s.Kind {
 	case CertRegistration, CertDeregistration:
 		if s.Deposit == 0 {

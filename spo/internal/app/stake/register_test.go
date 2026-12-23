@@ -11,6 +11,7 @@ import (
 	stk "github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 var bg = context.Background()
@@ -20,7 +21,7 @@ func (r *rig) register() RegisterStakeAddress {
 }
 
 // bodyOf reads the fake body back.
-func bodyOf(t *testing.T, tx ports.QueuedTx) txbuild.BodySpec {
+func bodyOf(t *testing.T, tx txport.QueuedTx) txbuild.BodySpec {
 	t.Helper()
 	i := strings.Index(string(tx.Tx.CBOR), `}`+"\x00")
 	_ = i
@@ -64,7 +65,7 @@ func TestRegisterStakeAddress(t *testing.T) {
 		}
 		q := r.queue.got[0]
 		if q.Type != "StakeKeyRegistration" || q.FromName != "w.payment" || q.ToName != "w.payment" || q.ToAddr != q.FromAddr ||
-			len(q.Extra) != 1 || q.Extra[0] != (ports.QueuedField{Key: "stakeAddr", Value: "w.staking"}) ||
+			len(q.Extra) != 1 || q.Extra[0] != (txport.QueuedField{Key: "stakeAddr", Value: "w.staking"}) ||
 			q.Description != "signed staking key registration transaction for 'w.staking', payment via 'w.payment'" {
 			t.Errorf("queue entry %+v", q)
 		}

@@ -14,7 +14,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/poll"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // Refusals.
@@ -42,7 +42,7 @@ type View struct {
 
 // ShowPoll reads the question of the poll published by a transaction.
 type ShowPoll struct {
-	Questions ports.PollQuestionReader // nil in offline mode
+	Questions chainport.PollQuestionReader // nil in offline mode
 	Offline   bool
 }
 

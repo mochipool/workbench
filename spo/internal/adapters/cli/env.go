@@ -9,6 +9,15 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/handles"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
+	"github.com/mochipool/workbench/spo/internal/ports/catalystport"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/poolport"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Cap names one capability of an Env. The names are what `spo capabilities`
@@ -113,6 +122,9 @@ const (
 	CapVotingKeys  Cap = "voting-keygen"
 	CapSignatures  Cap = "registration-signing"
 	CapCalidusRead Cap = "calidus-registrations"
+	// CapCatalystStatus asks the Catalyst service for voting power (09a
+	// `query`); never in offline mode.
+	CapCatalystStatus Cap = "catalyst-status"
 	// CapVotingQR makes the QR code of a voting key (09a `qrcode`): a vault that
 	// builds the PIN-encrypted payload and a renderer.
 	CapVotingQR Cap = "voting-key-qr"
@@ -163,9 +175,9 @@ type HandleResolver interface {
 }
 
 // FileSinkFactory opens a sink that writes files into one directory and
-// nowhere else (ports.FileSink). The composition root supplies it, so this
+// nowhere else (transferport.FileSink). The composition root supplies it, so this
 // package imports no file adapter.
-type FileSinkFactory func(dir string) (ports.FileSink, error)
+type FileSinkFactory func(dir string) (transferport.FileSink, error)
 
 // Env is everything a command may use, resolved once when the command
 // starts (ADR 0008). Every field is typed by the narrow port the command
@@ -173,157 +185,163 @@ type FileSinkFactory func(dir string) (ports.FileSink, error)
 // supply it; a command states its needs with Require before it prompts or
 // changes anything, and never nil-checks a field itself.
 type Env struct {
-	Signers ports.SignerDirectory
+	Signers keyport.SignerDirectory
 	// SignerKinds are the signers Signers can return, for display. Each has
-	// passed ports.CheckSigner.
-	SignerKinds []ports.Signer
-	KesKeys     ports.KesKeyGenerator
-	VrfKeys     ports.VrfKeyGenerator
-	ColdKeys    ports.ColdKeyGenerator
-	PaymentKeys ports.PaymentKeyGenerator
-	StakeKeys   ports.StakeKeyGenerator
-	Mnemonics   ports.MnemonicGenerator
+	// passed txport.CheckSigner.
+	SignerKinds []keyport.Signer
+	KesKeys     keyport.KesKeyGenerator
+	VrfKeys     keyport.VrfKeyGenerator
+	ColdKeys    keyport.ColdKeyGenerator
+	PaymentKeys keyport.PaymentKeyGenerator
+	StakeKeys   keyport.StakeKeyGenerator
+	Mnemonics   keyport.MnemonicGenerator
 	// WalletDeriver derives a wallet account from a mnemonic.
-	WalletDeriver ports.WalletDeriver
+	WalletDeriver keyport.WalletDeriver
 	// Addresses builds addresses from key hashes.
-	Addresses ports.AddressBuilder
+	Addresses chainport.AddressBuilder
 	Clock     ports.Clock
-	Genesis   ports.GenesisReader
-	// NetworkID is ports.NetworkMainnet or ports.NetworkTestnet.
+	Timers    ports.Timers
+	Genesis   chainport.GenesisReader
+	// NetworkID is chainport.NetworkMainnet or chainport.NetworkTestnet.
 	NetworkID uint8
 
-	AddressInspector    ports.AddressInspector
-	MinOutputCalculator ports.MinOutputCalculator
-	FeeEstimator        ports.FeeEstimator
-	TxBodyBuilder       ports.TxBodyBuilder
-	TxAssembler         ports.TxAssembler
+	AddressInspector    chainport.AddressInspector
+	MinOutputCalculator txport.MinOutputCalculator
+	FeeEstimator        txport.FeeEstimator
+	TxBodyBuilder       txport.TxBodyBuilder
+	TxAssembler         txport.TxAssembler
 	// Certs builds certificates; CertDecoder reads certificate files back.
-	Certs       ports.CertificateBuilder
-	CertDecoder ports.CertificateDecoder
+	Certs       poolport.CertificateBuilder
+	CertDecoder poolport.CertificateDecoder
 	// PoolCerts builds and PoolCertDecoder reads the pool certificates;
 	// MetadataHasher hashes the pool metadata; TxIDs gives the id of a body.
-	PoolCerts       ports.PoolCertificateBuilder
-	PoolCertDecoder ports.PoolCertificateDecoder
-	MetadataHasher  ports.PoolMetadataHasher
-	TxIDs           ports.TxIDCalculator
+	PoolCerts       poolport.PoolCertificateBuilder
+	PoolCertDecoder poolport.PoolCertificateDecoder
+	MetadataHasher  poolport.PoolMetadataHasher
+	TxIDs           txport.TxIDCalculator
 	// Attach stores files in the offline transfer file (offline only).
-	Attach ports.TransferAttacher
+	Attach transferport.TransferAttacher
 	// Metadata downloads the published pool metadata (light and online
-	// only). Tickers is the opt-in ticker-protection lookup: it is built in
-	// no mode (hazard H6).
-	Metadata ports.MetadataFetcher
-	Tickers  ports.TickerProtectionChecker
+	// only). Tickers is the ticker-protection list the operator chose (light and
+	// online, [tickers] url; nil otherwise).
+	Metadata chainport.MetadataFetcher
+	Tickers  chainport.TickerProtectionChecker
 
-	Tip            ports.TipReader
-	Sync           ports.SyncChecker
-	OpCertCounters ports.OpCertCounterReader
-	Params         ports.ProtocolParametersReader
-	Utxos          ports.UtxoReader
-	Rewards        ports.RewardAccountReader
+	Tip            chainport.TipReader
+	Sync           chainport.SyncChecker
+	OpCertCounters chainport.OpCertCounterReader
+	Params         chainport.ProtocolParametersReader
+	Utxos          chainport.UtxoReader
+	Rewards        chainport.RewardAccountReader
 	// Pools and DReps read the registration of a pool and of a DRep.
-	Pools ports.PoolStateReader
-	DReps ports.DRepStateReader
+	Pools chainport.PoolStateReader
+	DReps chainport.DRepStateReader
 	// CrossCheck is a second reward-account source, independent of Rewards.
 	// Reads of the "harmful if false" class (ADR 0006) need it, or the
 	// operator's explicit --single-source.
-	CrossCheck ports.RewardAccountReader
+	CrossCheck chainport.RewardAccountReader
 	// PoolCross is the second source of the pool registration state, as
 	// CrossCheck is of the reward account and DRepCross of the DRep state.
-	PoolCross ports.PoolStateReader
+	PoolCross chainport.PoolStateReader
 	// OpCertCross is the second source of the operational certificate counter
 	// (OpCertCounters is the answering one). The two may mean different
 	// numbers (chain.CompareOpCertCounters says when they agree).
-	OpCertCross ports.OpCertCounterReader
-	Submitter   ports.TxSubmitter
-	Queue       ports.TxQueue
+	OpCertCross chainport.OpCertCounterReader
+	Submitter   chainport.TxSubmitter
+	Queue       txport.TxQueue
 	// TxWatchers are the configured providers as the confirmation code uses
 	// them: a status reader each, and a guarded tip where the provider has one
 	// (spec/extensions/Xconfirm.md). Empty where no provider can say.
-	TxWatchers []ports.TxWatcher
+	TxWatchers []chainport.TxWatcher
 
 	// Bundle is the air-gap transfer file at WireOptions.TransferFile, read
 	// and changed through the narrow bundle ports. It is present in every
 	// mode (`offline new` creates the file); whether the file exists is for
 	// the use case to find out.
-	Bundle ports.BundleStore
+	Bundle transferport.BundleStore
 	// Eras reads the era of the transfer file (offline); nil in light mode,
 	// where the era comes from the light-mode parameters document.
-	Eras ports.EraReader
+	Eras chainport.EraReader
 	// Sinks opens the directory `offline extract` writes into.
 	Sinks FileSinkFactory
 	// TxViewer decodes a queued transaction for display.
-	TxViewer ports.TxViewer
+	TxViewer reviewport.TxViewer
 
 	// MetadataFiles reads the user metadata files (.json, .cbor) of the extra
 	// parameters; MsgEncrypter does the CIP-83 `basic` encryption of the
 	// message lines; PolicyIDs gives the id of a native script. All are local.
-	MetadataFiles ports.MetadataFileReader
-	MsgEncrypter  ports.MessageEncrypter
-	PolicyIDs     ports.PolicyIDCalculator
+	MetadataFiles txport.MetadataFileReader
+	MsgEncrypter  txport.MessageEncrypter
+	PolicyIDs     assetport.PolicyIDCalculator
 	// KeyEncryptor and KeyDecryptor make and open upstream's gpg-encrypted
 	// signing key envelopes. They are nil where gpg is not available.
-	KeyEncryptor ports.KeyEncryptor
-	KeyDecryptor ports.KeyDecryptor
+	KeyEncryptor keyport.KeyEncryptor
+	KeyDecryptor keyport.KeyDecryptor
 	// VKeyDeriver derives a verification key from a signing key (local).
-	VKeyDeriver ports.VerificationKeyDeriver
+	VKeyDeriver keyport.VerificationKeyDeriver
 
 	// The governance ports (21a to 25b). Key generators, the deriver and the
 	// vote and action file builders are local. AnchorFetcher downloads anchor
-	// documents (not in offline mode); AnchorVerifier checks them as
-	// CIP-100/108/119 and is absent in every mode until an adapter exists:
-	// a command that would verify refuses without its policy flag.
-	DRepKeys       ports.DRepKeyGenerator
-	ComColdKeys    ports.CommitteeColdKeyGenerator
-	ComHotKeys     ports.CommitteeHotKeyGenerator
-	GovDeriver     ports.GovernanceDeriver
-	VoteFiles      ports.VoteFileBuilder
-	ActionFiles    ports.ActionFileBuilder
-	AnchorFetcher  ports.MetadataFetcher
-	AnchorVerifier ports.AnchorVerifier
+	// documents (not in offline mode); AnchorVerifier checks the
+	// author signatures in them and contacts nothing: a command that finds a
+	// document not verified refuses without its policy flag.
+	DRepKeys       governanceport.DRepKeyGenerator
+	ComColdKeys    governanceport.CommitteeColdKeyGenerator
+	ComHotKeys     governanceport.CommitteeHotKeyGenerator
+	GovDeriver     governanceport.GovernanceDeriver
+	VoteFiles      governanceport.VoteFileBuilder
+	ActionFiles    governanceport.ActionFileBuilder
+	AnchorFetcher  chainport.MetadataFetcher
+	AnchorVerifier governanceport.AnchorVerifier
 	// The governance chain readers; each is nil until an adapter of the
 	// mode implements the port.
-	Committee    ports.CommitteeStateReader
-	GovActions   ports.GovActionReader
-	Constitution ports.ConstitutionReader
-	LastEnacted  ports.LastEnactedReader
-	StakeDists   ports.StakeDistributionReader
-	Epochs       ports.EpochReader
+	Committee    governanceport.CommitteeStateReader
+	GovActions   governanceport.GovActionReader
+	Constitution governanceport.ConstitutionReader
+	LastEnacted  governanceport.LastEnactedReader
+	StakeDists   governanceport.StakeDistributionReader
+	Epochs       governanceport.EpochReader
 	// Summaries is the provider's voting summary and committee threshold, the
 	// light-mode source of a tally; DRepCross is a second DRep-state source,
 	// independent of DReps. Neither exists in every mode.
-	Summaries ports.VotingSummaryReader
-	DRepCross ports.DRepStateReader
+	Summaries governanceport.VotingSummaryReader
+	DRepCross chainport.DRepStateReader
 
 	// CalidusKeys and VotingKeys derive the Calidus and the Catalyst voting
 	// key from a mnemonic (local). SignatureSigner is a signer of the vault
-	// that also signs messages, CIP-36 and CIP-88 registrations (ports.CheckSigner
-	// and ports.CheckSignatureSigner passed); Signers hands it out for a
+	// that also signs messages, CIP-36 and CIP-88 registrations (txport.CheckSigner
+	// and signatureport.CheckSignatureSigner passed); Signers hands it out for a
 	// vault-held key. CalidusReader reads the registered Calidus keys.
-	CalidusKeys     ports.CalidusKeyDeriver
-	VotingKeys      ports.VotingKeyDeriver
-	SignatureSigner ports.Signer
-	CalidusReader   ports.CalidusKeyReader
+	CalidusKeys     keyport.CalidusKeyDeriver
+	VotingKeys      keyport.VotingKeyDeriver
+	SignatureSigner keyport.Signer
+	CalidusReader   chainport.CalidusKeyReader
 	// VotingQR builds the payload of a voting key's QR code from the vault;
 	// QRCodes draws it (CapVotingQR needs both).
-	VotingQR ports.VotingKeyQRSource
-	QRCodes  ports.QRCodeRenderer
+	VotingQR catalystport.VotingKeyQRSource
+	QRCodes  catalystport.QRCodeRenderer
 
 	// Hardware exports the keys of a hardware wallet, Canonicalizer brings a
 	// transaction body to the form a device accepts and PolicyIDer asks the
 	// device for a policy id. They are one lazily opened session: nothing
 	// touches a device until a command's plan needs it. All three are nil when
 	// the release set has no cardano-hw-cli.
-	Hardware      ports.HardwareKeyExporter
-	Canonicalizer ports.HardwareCanonicalizer
-	PolicyIDer    ports.HardwarePolicyIDer
+	Hardware      keyport.HardwareKeyExporter
+	Canonicalizer txport.HardwareCanonicalizer
+	PolicyIDer    keyport.HardwarePolicyIDer
 	// Handles resolves an ADA Handle to the address that holds it, verified
 	// against the chain; nil where no provider can (the offline mode keeps a
 	// resolver that refuses, so the refusal says why).
 	Handles HandleResolver
+	// HandlePolicy is the network's ADA Handle policy id. UtxoCross is a second,
+	// independent reader of the outputs at an address, or nil: the handle shown
+	// beside a peer is compared between the two.
+	HandlePolicy [28]byte
+	UtxoCross    chainport.UtxoReader
 	// Polls reads the question of an SPO poll (light mode).
-	Polls ports.PollQuestionReader
+	Polls chainport.PollQuestionReader
 	// BLSKeys generates the pool BLS key pair (local).
-	BLSKeys ports.BLSKeyGenerator
+	BLSKeys keyport.BLSKeyGenerator
 
 	// Party is the multi-party stack (party identities, envelopes, the file
 	// and tailcat transports). OwnUtxos is the signer's OWN chain provider as
@@ -333,29 +351,31 @@ type Env struct {
 	// another party (ADR 0005, obligation 3). SnapshotResolver reads an
 	// offline snapshot at a path the operator names with --own-snapshot.
 	Party            *PartyKit
-	OwnUtxos         ports.UtxoResolver
-	SnapshotResolver func(path string) ports.UtxoResolver
+	OwnUtxos         chainport.UtxoResolver
+	SnapshotResolver func(path string) chainport.UtxoResolver
 
 	// Registry reads a token-registry server (light mode, a server configured
 	// or the network's public one). RegistrySigner is the vault signer that also
 	// signs registry entries; Signers hands it out for a vault-held policy key,
 	// and a hardware key has none. Logos reads the logo file a record names.
-	Registry       ports.TokenRegistryReader
-	RegistrySigner ports.Signer
-	Logos          ports.LogoFileReader
+	Registry assetport.TokenRegistryReader
+	// Catalyst reads the Catalyst service (light and online mode).
+	Catalyst       catalystport.CatalystReader
+	RegistrySigner keyport.Signer
+	Logos          assetport.LogoFileReader
 	// PoolInfos and PoolUpdates read the registration of a pool and its latest
 	// update (light mode); VKeyEnvelopes and VrfVKeys derive the verification
 	// key envelopes of the signing keys of an imported pool (local).
-	PoolInfos   ports.PoolInfoReader
-	PoolUpdates ports.PoolUpdateReader
+	PoolInfos   chainport.PoolInfoReader
+	PoolUpdates chainport.PoolUpdateReader
 	// PoolInfoCross is the optional second, independent reader of a pool's
 	// registration, against which the pool import corroborates (ADR 0006).
-	PoolInfoCross ports.PoolInfoReader
-	VKeyEnvelopes ports.VKeyEnvelopeDeriver
-	VrfVKeys      ports.VrfVKeyDeriver
+	PoolInfoCross chainport.PoolInfoReader
+	VKeyEnvelopes keyport.VKeyEnvelopeDeriver
+	VrfVKeys      keyport.VrfVKeyDeriver
 	// TxEvaluator evaluates the Plutus scripts of a transaction (light mode,
 	// where the provider does; nil elsewhere).
-	TxEvaluator ports.TxEvaluator
+	TxEvaluator txport.TxEvaluator
 
 	// AllowUnverified is true only when the chain is not consulted.
 	AllowUnverified bool
@@ -364,6 +384,9 @@ type Env struct {
 	Mode string
 	// Endpoints names the endpoint of a provider, by its Source name.
 	Endpoints map[string]string
+	// Hosts is every host a command run in this environment can contact, but for
+	// those that a chain record or a peer's card names (SPO-Xhosts-OUT-001).
+	Hosts []HostUse
 	// SameHostOK is [provider] same_host_ok: the operator states that two
 	// sources of a cross-check that share a host are independent all the same.
 	// It weakens the check, and is why CheckIndependentSources skips the host
@@ -377,6 +400,15 @@ type Env struct {
 	// closers release what the wiring opened lazily (a node connection). A
 	// command's Env is closed when the command ends.
 	closers []func()
+}
+
+// HostUse is one host this environment can contact.
+type HostUse struct {
+	URL, For string
+	// Setting is what names it, as "[section] key" of spo.toml. Chosen is false
+	// for a default the operator did not name.
+	Setting string
+	Chosen  bool
 }
 
 // OnClose registers a function Close calls: the wiring uses it for a
@@ -423,6 +455,16 @@ func (e *Env) Reason(c Cap) string {
 		return "no mode is configured for this workspace (no " + configFile + "); pass --offline or create the workspace with: spo init"
 	}
 	return fmt.Sprintf("%s mode cannot supply it", e.Mode)
+}
+
+// GuardParameters applies the plausibility bounds of the protocol parameters to
+// whatever reader of them is wired (SPO-Xchain-PRE-990): the composition calls
+// it once it has chosen the source, and the parameters file of a command is
+// guarded the same way.
+func (e *Env) GuardParameters() {
+	if !isNil(e.Params) {
+		e.Params = chainport.Plausible(e.Params)
+	}
 }
 
 func isNil(v any) bool {
@@ -600,6 +642,8 @@ func (e *Env) has(c Cap) bool {
 		v = e.Party
 	case CapTokenRegistry:
 		v = e.Registry
+	case CapCatalystStatus:
+		v = e.Catalyst
 	case CapRegistrySigning:
 		v = e.RegistrySigner
 	case CapLogoFiles:
@@ -695,7 +739,7 @@ func (e *Env) Source(c Cap) string {
 	if isNil(v) {
 		return ""
 	}
-	if s, ok := v.(ports.ChainSource); ok {
+	if s, ok := v.(chainport.ChainSource); ok {
 		return string(s.Source())
 	}
 	return ""
@@ -768,7 +812,7 @@ type WireOptions struct {
 	// does not own it.
 	Token *secret.Buffer
 	// Tokens are the stored tokens of the other configured providers, by
-	// provider kind ("blockfrost": the project id). Nil entries are absent.
+	// provider kind ("ogmios": the API key). Nil entries are absent.
 	Tokens map[string]*secret.Buffer
 	// TransferFile is the offline transfer file to read and queue to.
 	// Whether it exists is for the wiring to find out.
@@ -781,7 +825,8 @@ type WireOptions struct {
 }
 
 // GenesisOverrides are the genesis files and the Byron epoch count in
-// effect: the flags, else the bundled files and the network's preset.
+// effect: the flags, else the bundled files and the network's preset. Without a
+// file the wiring uses the built-in values of Config.Network.
 type GenesisOverrides struct {
 	Shelley     string
 	Byron       string

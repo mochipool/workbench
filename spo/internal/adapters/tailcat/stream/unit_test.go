@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
+	"github.com/mochipool/workbench/spo/internal/ports/streamport"
 )
 
 type fakeLn struct {
@@ -109,7 +109,7 @@ func expectClosedPeer(t *testing.T, far net.Conn, what string) {
 	}
 }
 
-func acceptWithin(t *testing.T, l *Listener, d time.Duration) (relayport.Stream, party.NodeKey, error) {
+func acceptWithin(t *testing.T, l *Listener, d time.Duration) (streamport.Stream, party.NodeKey, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
@@ -119,12 +119,12 @@ func acceptWithin(t *testing.T, l *Listener, d time.Duration) (relayport.Stream,
 // A failure of tailcat's accept is retryable, the end of the listener is not,
 // and the listener goes on after the first.
 //
-// spec: SPO-Xmailbox-IF-013
+// spec: SPO-Xpeerlink-IF-013
 func TestAcceptErrorClassification(t *testing.T) {
 	r := newUnitRig(t, 4, nk(1))
 	r.ln.errs <- errors.New("boom")
 	_, _, err := acceptWithin(t, r.l, 3*time.Second)
-	if !errors.Is(err, relayport.ErrAcceptRetry) || errors.Is(err, relayport.ErrListenerClosed) {
+	if !errors.Is(err, streamport.ErrAcceptRetry) || errors.Is(err, streamport.ErrListenerClosed) {
 		t.Fatalf("a failed accept = %v, want ErrAcceptRetry and not ErrListenerClosed", err)
 	}
 	far := r.feed(nk(1), true)
@@ -137,7 +137,7 @@ func TestAcceptErrorClassification(t *testing.T) {
 	// the end of tailcat's listener, without our Close, is the end of ours
 	r.ln.Close()
 	_, _, err = acceptWithin(t, r.l, 3*time.Second)
-	if !errors.Is(err, relayport.ErrListenerClosed) || errors.Is(err, relayport.ErrAcceptRetry) {
+	if !errors.Is(err, streamport.ErrListenerClosed) || errors.Is(err, streamport.ErrAcceptRetry) {
 		t.Fatalf("Accept after tailcat's listener ended = %v, want ErrListenerClosed", err)
 	}
 }
@@ -145,7 +145,7 @@ func TestAcceptErrorClassification(t *testing.T) {
 // Accept after our Close is ErrListenerClosed at once and a context that has
 // ended is its error.
 //
-// spec: SPO-Xmailbox-IF-013
+// spec: SPO-Xpeerlink-IF-013
 func TestAcceptAfterCloseAndContext(t *testing.T) {
 	r := newUnitRig(t, 4, nk(1))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -157,7 +157,7 @@ func TestAcceptAfterCloseAndContext(t *testing.T) {
 		t.Fatalf("Accept with nothing to accept = %v", err)
 	}
 	r.l.Close()
-	if res := within(t, 0, "Accept after Close", func() accRes { s, k, err := r.l.Accept(context.Background()); return accRes{s, k, err} }); !errors.Is(res.err, relayport.ErrListenerClosed) {
+	if res := within(t, 0, "Accept after Close", func() accRes { s, k, err := r.l.Accept(context.Background()); return accRes{s, k, err} }); !errors.Is(res.err, streamport.ErrListenerClosed) {
 		t.Fatalf("Accept after Close = %v", res.err)
 	}
 	r.l.Close()
@@ -165,7 +165,7 @@ func TestAcceptAfterCloseAndContext(t *testing.T) {
 
 // A connection for which the tunnel names no key is closed unserved.
 //
-// spec: SPO-Xmailbox-SEC-032
+// spec: SPO-Xpeerlink-SEC-032
 func TestUnidentifiedPeerIsClosed(t *testing.T) {
 	r := newUnitRig(t, 4, nk(1))
 	far := r.feed(nk(1), false)
@@ -181,7 +181,7 @@ func TestUnidentifiedPeerIsClosed(t *testing.T) {
 // Our own accept enforces the allow-list: a connection of a key that is not
 // listed is closed unserved, whatever the tunnel admitted.
 //
-// spec: SPO-Xmailbox-SEC-032
+// spec: SPO-Xpeerlink-SEC-032
 func TestAllowListEnforcedAtOurAccept(t *testing.T) {
 	r := newUnitRig(t, 4, nk(1))
 	bad := r.feed(nk(9), true)
@@ -205,7 +205,7 @@ func TestAllowListEnforcedAtOurAccept(t *testing.T) {
 // SetAllowed adds to the tunnel only the keys it has not added, never removes,
 // closes the live streams of a removed key and of no other.
 //
-// spec: SPO-Xmailbox-SEC-033
+// spec: SPO-Xpeerlink-SEC-033
 func TestSetAllowedBookkeeping(t *testing.T) {
 	r := newUnitRig(t, 4, nk(1), nk(2))
 	f1, f2 := r.feed(nk(1), true), r.feed(nk(2), true)
@@ -260,7 +260,7 @@ func TestSetAllowedBookkeeping(t *testing.T) {
 
 // Streams that the backlog cannot hold are closed, not queued without bound.
 //
-// spec: SPO-Xmailbox-INV-021
+// spec: SPO-Xpeerlink-INV-021
 func TestBacklogIsBounded(t *testing.T) {
 	r := newUnitRig(t, 2, nk(1))
 	var fars []net.Conn
@@ -293,7 +293,7 @@ func TestBacklogIsBounded(t *testing.T) {
 
 // A stream that is closed leaves no record in the listener.
 //
-// spec: SPO-Xmailbox-INV-023
+// spec: SPO-Xpeerlink-INV-023
 func TestClosedStreamsAreForgotten(t *testing.T) {
 	r := newUnitRig(t, 8, nk(1))
 	for range 5 {
@@ -333,7 +333,7 @@ func (timeoutConn) SetWriteDeadline(time.Time) error { return nil }
 // A timeout of the connection is os.ErrDeadlineExceeded; a clean end of stream
 // is io.EOF; after our Close everything is net.ErrClosed.
 //
-// spec: SPO-Xmailbox-IF-012
+// spec: SPO-Xpeerlink-IF-012
 func TestStreamErrorMapping(t *testing.T) {
 	s := newStream(timeoutConn{}, nil)
 	if _, err := s.Read(nil); !errors.Is(err, os.ErrDeadlineExceeded) {
@@ -371,7 +371,7 @@ func TestStreamErrorMapping(t *testing.T) {
 
 // The configuration is checked before any network is touched.
 //
-// spec: SPO-Xmailbox-PRE-026
+// spec: SPO-Xpeerlink-PRE-026
 func TestListenerConfigIsChecked(t *testing.T) {
 	good, _ := RandomKey()
 	psk, _ := RandomKey()
@@ -398,7 +398,7 @@ func TestListenerConfigIsChecked(t *testing.T) {
 // A tunnel is rebuilt only when it carries no live stream of the dialer, only
 // once for the tunnel that failed, and never after Close.
 //
-// spec: SPO-Xmailbox-INV-024
+// spec: SPO-Xpeerlink-INV-024
 func TestRetireRebuildsOnlyAnIdleCurrentTunnel(t *testing.T) {
 	// a real address, never dialled: the tunnel is not started
 	nkey, _ := RandomKey()
@@ -453,7 +453,7 @@ func TestRetireRebuildsOnlyAnIdleCurrentTunnel(t *testing.T) {
 // A dialer that is closed refuses to dial and a dial on a cancelled context
 // fails without touching the network.
 //
-// spec: SPO-Xmailbox-PRE-026
+// spec: SPO-Xpeerlink-PRE-026
 func TestDialerClosedAndCancelled(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)

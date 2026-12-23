@@ -18,7 +18,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/koios"
 	"github.com/mochipool/workbench/spo/internal/app/query"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -121,7 +121,7 @@ func copyPoolFiles(t *testing.T, from, to, name string) {
 // it as `<name>.pool.id-bech`, which 05a does in a real workspace.
 func writePoolIDFile(t *testing.T, dir, name string) {
 	t.Helper()
-	env, err := pool.ParseEnvelope([]byte(readFile(t, dir, name+".node.vkey")))
+	env, err := keyfile.ParseEnvelope([]byte(readFile(t, dir, name+".node.vkey")))
 	if err != nil {
 		t.Fatal(err)
 	}

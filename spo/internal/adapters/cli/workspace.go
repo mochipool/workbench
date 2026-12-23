@@ -78,7 +78,7 @@ are, and leaves that pool unusable until you fix it.`,
 			}
 			ctx := cmd.Context()
 			if !exists(a.workspaceFile()) {
-				return fmt.Errorf("no workspace in %s (%s not found)", a.workspace, WorkspaceFile)
+				return a.noWorkspaceFile()
 			}
 			pass, err := a.readPassphrase(ctx)
 			if err != nil {

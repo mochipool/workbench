@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package main
 
 import (
@@ -25,22 +27,28 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
+	"github.com/mochipool/workbench/spo/internal/ports/scratchport"
 )
 
 // newDeps wires the adapters to the command tree. term may be nil (stdin).
 func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
+	places := newStatePlaces()
 	return cli.Deps{
-		Version: version, Release: "none", Out: out, Err: errw, Terminal: term,
-		Toolchain: noToolchain{},
-		StoreGone: storeGone,
-		RelayLock: relayLock,
-		KeyWrap:   keyWrap,
+		State:   places.ops(),
+		Relay:   relayOps(),
+		Version: version, Commit: commit, BuildTags: buildTags(), Release: "none", Out: out, Err: errw, Terminal: term,
+		Toolchain:      noToolchain{},
+		KeyWrap:        keyWrap,
+		ParametersFile: parametersFile,
 		Config: cli.ConfigOps{
-			Load:     loadConfig,
-			Create:   func(dir string, c cli.WorkspaceConfig) error { return config.Create(dir, toConfig(c)) },
-			Save:     func(dir string, c cli.WorkspaceConfig) error { return config.Save(dir, toConfig(c)) },
-			Preset:   presetFor,
-			Networks: config.Networks,
+			Load:          loadConfig,
+			LoadMigrating: func(dir string) (cli.WorkspaceConfig, error) { return loadWith(config.LoadMigrating, dir) },
+			Create:        func(dir string, c cli.WorkspaceConfig) error { return config.Create(dir, toConfig(c)) },
+			Save:          func(dir string, c cli.WorkspaceConfig) error { return config.Save(dir, toConfig(c)) },
+			Preset:        presetFor,
+			Networks:      config.Networks,
 		},
 		NodeAddressWarning: func(addr string) string {
 			if n2c.IsPlainTCP(addr) {
@@ -49,7 +57,7 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 			return ""
 		},
 		OpenSink:    openSink,
-		OpenScratch: func(dir string) (ports.Scratch, error) { return scratchdir.Open(dir) },
+		OpenScratch: func(dir string) (scratchport.Scratch, error) { return scratchdir.Open(dir) },
 		OpenLayoutDir: func(dir, workspaceFile string) (layoutexport.Dir, error) {
 			d, err := layoutdir.Open(dir, workspaceFile)
 			if err != nil {
@@ -66,7 +74,7 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 				return cli.LayoutDir{Reader: d, Pins: d, Close: d.Close}, nil
 			},
 			Tables: layoutTables{},
-			Credential: func(pass *secret.Buffer, factors *cli.FactorOpen) (ports.LayoutKeyOpener, ports.SnapshotFileWriter) {
+			Credential: func(pass *secret.Buffer, factors *cli.FactorOpen) (layoutport.LayoutKeyOpener, layoutport.SnapshotFileWriter) {
 				var c sqlitestore.SnapshotCredential
 				if factors != nil {
 					in := factorInputs(*factors)
@@ -93,18 +101,18 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 				return k, mapStoreErr(err)
 			},
 			Open: func(path string, pass *secret.Buffer, o cli.OpenOptions) (cli.SealedStore, error) {
-				s, err := sqlitestore.OpenWithOptions(path, pass, sqlitestore.OpenOptions{AcceptRollback: o.AcceptRollback})
+				s, err := sqlitestore.OpenWithOptions(path, pass, places.openOptions(path, o))
 				if err != nil {
 					return nil, mapStoreErr(err)
 				}
-				return sealedStore{s}, nil
+				return places.opened(path, s)
 			},
 			OpenRecovery: func(path string, rec *secret.Buffer, o cli.OpenOptions) (cli.SealedStore, error) {
-				s, err := sqlitestore.OpenWithRecoveryOptions(path, rec, sqlitestore.OpenOptions{AcceptRollback: o.AcceptRollback})
+				s, err := sqlitestore.OpenWithRecoveryOptions(path, rec, places.openOptions(path, o))
 				if err != nil {
 					return nil, mapRecoveryErr(err)
 				}
-				return sealedStore{s}, nil
+				return places.opened(path, s)
 			},
 			VerifyFile: func(path string, pass *secret.Buffer) (cli.VerifyReport, error) {
 				r, err := sqlitestore.VerifyFileDetailed(path, pass)
@@ -119,12 +127,17 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 				id, h, err := sqlitestore.InspectHead(path)
 				return id, toHead(h), mapStoreErr(err)
 			},
+			Contains: func(path string, h cli.Head) (bool, error) {
+				ok, err := sqlitestore.FileContains(path, sqlitestore.Head(h))
+				return ok, mapStoreErr(err)
+			},
 			InspectFacts: func(path string) (cli.BackupFacts, error) {
 				f, err := sqlitestore.InspectBackupFacts(path)
 				return cli.BackupFacts{WorkspaceID: f.WorkspaceID, Head: toHead(f.Head), SlotTable: f.SlotTable}, mapStoreErr(err)
 			},
-			OpenFactors:       openFactors,
-			ExportMaterial:    exportMaterial,
+			OpenFactors: func(path string, in cli.FactorOpen, o cli.OpenOptions) (cli.SealedStore, error) {
+				return openFactors(places, path, in, o)
+			},
 			VerifyFileFactors: verifyFileFactors,
 			Migrate: func(path string, pass *secret.Buffer, o cli.MigrateOptions) (cli.MigrateReport, error) {
 				s, err := sqlitestore.OpenLegacy(path, pass)
@@ -167,6 +180,7 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 				return err
 			},
 		},
+		ExportMaterial: exportMaterial,
 		// A plain-directory workspace is wired only by a build with the
 		// plainlayout tag (wiring_plain.go) and by tests; nil here.
 		OpenUpstream: openPlain,
@@ -222,6 +236,9 @@ func mapStoreErr(err error) error {
 		return cli.ErrLayoutReadOnly
 	case errors.Is(err, sqlitestore.ErrLayoutColdRecord):
 		return cli.ErrLayoutColdRecord
+	case errors.Is(err, sqlitestore.ErrNotPublished):
+		_, why, _ := strings.Cut(err.Error(), sqlitestore.ErrNotPublished.Error()+": ")
+		return cli.NotStored(why, err)
 	case errors.Is(err, sqlitestore.ErrOutcomeUnknown):
 		return fmt.Errorf("%w (%v)", cli.ErrOutcomeUnknown, err)
 	}
@@ -238,50 +255,60 @@ func mapRecoveryErr(err error) error {
 	return mapStoreErr(err)
 }
 
-// storeGone is cli.Deps.StoreGone: the errors of a handle that can no longer be
-// used (SPO-Xmailbox-OUT-118).
-func storeGone(err error) bool {
-	return errors.Is(err, sqlitestore.ErrStaleHandle) || errors.Is(err, sqlitestore.ErrLockLost)
-}
+func loadConfig(dir string) (cli.WorkspaceConfig, error) { return loadWith(config.Load, dir) }
 
-func loadConfig(dir string) (cli.WorkspaceConfig, error) {
-	c, err := config.Load(dir)
+func loadWith(load func(string) (config.Config, error), dir string) (cli.WorkspaceConfig, error) {
+	c, err := load(dir)
 	if err != nil {
 		return cli.WorkspaceConfig{}, err
 	}
-	out := cli.WorkspaceConfig{Network: c.Network, Mode: c.Mode, BackendRefusal: c.Untrusted, RewriteRefusal: c.RewriteRefusal()}
+	out := cli.WorkspaceConfig{Network: c.Network, Mode: c.Mode, BackendRefusal: c.Untrusted, RewriteRefusal: c.RewriteRefusal(), RemovedProvider: c.RemovedProvider}
 	if c.Koios != nil {
-		out.Koios = &cli.KoiosConfig{URL: c.Koios.URL}
+		out.Koios = &cli.KoiosConfig{URL: c.Koios.URL, ParametersURL: c.Koios.ParametersURL}
 	}
-	if c.Blockfrost != nil {
-		out.Blockfrost = &cli.BlockfrostConfig{URL: c.Blockfrost.URL, TokenRecord: c.Blockfrost.TokenRecord}
+	if c.Ogmios != nil {
+		out.Ogmios = &cli.OgmiosConfig{URL: c.Ogmios.URL, TokenRecord: c.Ogmios.TokenRecord}
 	}
 	if c.Node != nil {
 		out.Node = &cli.NodeConfig{Address: c.Node.Address, TimeoutSeconds: c.Node.TimeoutSeconds}
 	}
 	out.Order = c.Order
 	out.SameHostOK = c.SameHostOK
+	if t := c.TUI; t != nil {
+		x := cli.TUIConfig(*t)
+		out.TUI = &x
+	}
 	if h := c.Hardware; h != nil {
 		out.Hardware = &cli.HardwareConfig{WaitSeconds: h.WaitSeconds, MinLedger: h.MinLedger, MinTrezor: h.MinTrezor, MinKeystone: h.MinKeystone}
 	}
 	if c.Handles != nil {
 		out.Handles = &cli.HandlesConfig{URL: c.Handles.URL}
 	}
+	if c.IPFS != nil {
+		out.IPFS = &cli.IPFSConfig{Gateway: c.IPFS.Gateway}
+	}
 	if c.Registry != nil {
 		out.Registry = &cli.RegistryConfig{URL: c.Registry.URL}
 	}
+	if c.Catalyst != nil {
+		out.Catalyst = &cli.CatalystConfig{URL: c.Catalyst.URL}
+	}
+	if c.Tickers != nil {
+		out.Tickers = &cli.TickersConfig{URL: c.Tickers.URL}
+	}
 	if c.Party != nil {
-		max, err := config.ParseRelayLoginMax(c.Party.RelayLoginMax)
-		if err != nil {
-			return cli.WorkspaceConfig{}, err
-		}
-		if c.Party.RelayLoginMax == "" {
-			max = 0
-		}
-		out.Party = &cli.PartyConfig{Inbox: c.Party.Inbox, Outbox: c.Party.Outbox, RelayLoginMax: max}
+		out.Party = &cli.PartyConfig{Inbox: c.Party.Inbox, Outbox: c.Party.Outbox}
+	}
+	if m := c.Mail; m != nil {
+		x := cli.MailConfig(*m)
+		out.Mail = &x
 	}
 	if c.Tailcat != nil {
-		out.Tailcat = &cli.TailcatConfig{Port: c.Tailcat.Port, DERPMapURL: c.Tailcat.DERPMapURL}
+		out.Tailcat = &cli.TailcatConfig{Port: c.Tailcat.Port, DERPMapURL: c.Tailcat.DERPMapURL, Relay: c.Tailcat.Relay}
+	}
+	if s := c.Store; s != nil {
+		x := cli.StoreConfig(*s)
+		out.Store = &x
 	}
 	if v := c.Vault; v != nil {
 		x := cli.VaultConfig(*v)
@@ -297,33 +324,51 @@ func loadConfig(dir string) (cli.WorkspaceConfig, error) {
 func toConfig(c cli.WorkspaceConfig) config.Config {
 	out := config.Config{Network: c.Network, Mode: c.Mode}
 	if c.Koios != nil {
-		out.Koios = &config.Koios{URL: c.Koios.URL}
+		out.Koios = &config.Koios{URL: c.Koios.URL, ParametersURL: c.Koios.ParametersURL}
 	}
-	if c.Blockfrost != nil {
-		out.Blockfrost = &config.Blockfrost{URL: c.Blockfrost.URL, TokenRecord: c.Blockfrost.TokenRecord}
+	if c.Ogmios != nil {
+		out.Ogmios = &config.Ogmios{URL: c.Ogmios.URL, TokenRecord: c.Ogmios.TokenRecord}
 	}
 	if c.Node != nil {
 		out.Node = &config.Node{Address: c.Node.Address, TimeoutSeconds: c.Node.TimeoutSeconds}
 	}
 	out.Order = c.Order
 	out.SameHostOK = c.SameHostOK
+	if t := c.TUI; t != nil {
+		x := config.TUI(*t)
+		out.TUI = &x
+	}
 	if h := c.Hardware; h != nil {
 		out.Hardware = &config.Hardware{WaitSeconds: h.WaitSeconds, MinLedger: h.MinLedger, MinTrezor: h.MinTrezor, MinKeystone: h.MinKeystone}
 	}
 	if c.Handles != nil {
 		out.Handles = &config.Handles{URL: c.Handles.URL}
 	}
+	if c.IPFS != nil {
+		out.IPFS = &config.IPFS{Gateway: c.IPFS.Gateway}
+	}
 	if c.Registry != nil {
 		out.Registry = &config.Registry{URL: c.Registry.URL}
 	}
+	if c.Catalyst != nil {
+		out.Catalyst = &config.Catalyst{URL: c.Catalyst.URL}
+	}
+	if c.Tickers != nil {
+		out.Tickers = &config.Tickers{URL: c.Tickers.URL}
+	}
 	if c.Party != nil {
 		out.Party = &config.Party{Inbox: c.Party.Inbox, Outbox: c.Party.Outbox}
-		if c.Party.RelayLoginMax != 0 {
-			out.Party.RelayLoginMax = c.Party.RelayLoginMax.String()
-		}
+	}
+	if m := c.Mail; m != nil {
+		x := config.Mail(*m)
+		out.Mail = &x
 	}
 	if c.Tailcat != nil {
-		out.Tailcat = &config.Tailcat{Port: c.Tailcat.Port, DERPMapURL: c.Tailcat.DERPMapURL}
+		out.Tailcat = &config.Tailcat{Port: c.Tailcat.Port, DERPMapURL: c.Tailcat.DERPMapURL, Relay: c.Tailcat.Relay}
+	}
+	if s := c.Store; s != nil {
+		x := config.Store(*s)
+		out.Store = &x
 	}
 	if v := c.Vault; v != nil {
 		x := config.Vault(*v)
@@ -468,14 +513,14 @@ func openSink(ctx context.Context, url string) (backupsink.Sink, error) {
 		if err != nil {
 			return backupsink.Sink{}, err
 		}
-		return backupsink.Sink{Kind: ports.SinkDir, Writer: d, Reader: d, Lister: d, Ranger: d, Probe: d}, nil
+		return backupsink.Sink{Kind: objectport.SinkDir, Writer: d, Reader: d, Lister: d, Ranger: d, Probe: d}, nil
 	case strings.HasPrefix(url, "s3://"):
 		bucket, prefix, _ := strings.Cut(strings.TrimPrefix(url, "s3://"), "/")
 		s, err := objs3.New(ctx, bucket, prefix)
 		if err != nil {
 			return backupsink.Sink{}, err
 		}
-		return backupsink.Sink{Kind: ports.SinkS3, Writer: s, Reader: s, Lister: s, Ranger: s, Probe: s}, nil
+		return backupsink.Sink{Kind: objectport.SinkS3, Writer: s, Reader: s, Lister: s, Ranger: s, Probe: s}, nil
 	}
 	return backupsink.Sink{}, errors.New("a sink is s3://bucket/prefix or dir:/absolute/path")
 }
@@ -483,7 +528,7 @@ func openSink(ctx context.Context, url string) (backupsink.Sink, error) {
 // layoutTables is the store's unlock-policy check on the slot table of a layout.
 type layoutTables struct{}
 
-func (layoutTables) CheckSlotTable(m ports.SnapshotMeta, s []ports.SnapshotSlot) error {
+func (layoutTables) CheckSlotTable(m layoutport.SnapshotMeta, s []layoutport.SnapshotSlot) error {
 	return mapStoreErr(sqlitestore.CheckLayoutSlotTable(m, s))
 }
 
@@ -493,7 +538,7 @@ type layoutCred struct {
 	c sqlitestore.SnapshotCredential
 }
 
-func (l layoutCred) OpenLayoutKeys(ctx context.Context, m ports.SnapshotMeta, s []ports.SnapshotSlot) (ports.ObjectOpener, error) {
+func (l layoutCred) OpenLayoutKeys(ctx context.Context, m layoutport.SnapshotMeta, s []layoutport.SnapshotSlot) (layoutport.ObjectOpener, error) {
 	o, err := sqlitestore.OpenLayoutKeys(ctx, m, s, l.c)
 	if err != nil {
 		if errors.Is(err, sqlitestore.ErrNoFactorSlot) {
@@ -504,7 +549,7 @@ func (l layoutCred) OpenLayoutKeys(ctx context.Context, m ports.SnapshotMeta, s 
 	return o, nil
 }
 
-func (l layoutCred) WriteSnapshotFile(ctx context.Context, path string, snap ports.Snapshot) error {
+func (l layoutCred) WriteSnapshotFile(ctx context.Context, path string, snap layoutport.Snapshot) error {
 	err := sqlitestore.WriteLayoutFile(ctx, path, snap, l.c)
 	if errors.Is(err, sqlitestore.ErrNoFactorSlot) {
 		return cli.ErrWrongPassphrase
@@ -520,7 +565,7 @@ type layoutSession struct {
 	u *sqlitestore.LayoutUnlock
 }
 
-func (l *layoutSession) OpenLayoutKeys(ctx context.Context, m ports.SnapshotMeta, s []ports.SnapshotSlot) (ports.ObjectOpener, error) {
+func (l *layoutSession) OpenLayoutKeys(ctx context.Context, m layoutport.SnapshotMeta, s []layoutport.SnapshotSlot) (layoutport.ObjectOpener, error) {
 	o, u, err := sqlitestore.UnlockLayout(ctx, m, s, l.c)
 	if err != nil {
 		if errors.Is(err, sqlitestore.ErrNoFactorSlot) {
@@ -532,7 +577,7 @@ func (l *layoutSession) OpenLayoutKeys(ctx context.Context, m ports.SnapshotMeta
 	return o, nil
 }
 
-func (l *layoutSession) WriteSnapshotFile(ctx context.Context, path string, snap ports.Snapshot) error {
+func (l *layoutSession) WriteSnapshotFile(ctx context.Context, path string, snap layoutport.Snapshot) error {
 	if l.u == nil {
 		return errors.New("the layout was not unlocked")
 	}

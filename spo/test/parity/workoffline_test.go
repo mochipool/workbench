@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -23,6 +24,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/airgap"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -155,7 +157,7 @@ func TestWorkOfflineFileActionsMatchUpstream(t *testing.T) {
 			}
 		}
 		up("attach", name)
-		if err := (airgap.Attach{Bundle: file}).Run(ctx, name, content); err != nil {
+		if err := (airgap.Attach{Clock: ports.ClockFunc(time.Now), Bundle: file}).Run(ctx, name, content); err != nil {
 			t.Fatalf("port attach %s: %v", name, err)
 		}
 	}
@@ -182,7 +184,7 @@ func TestWorkOfflineFileActionsMatchUpstream(t *testing.T) {
 		}
 	}
 	up("extract")
-	res, err := (airgap.Extract{Bundle: file, Sink: transferfile.DirSink{Dir: portDir}}).Run(ctx)
+	res, err := (airgap.Extract{Clock: ports.ClockFunc(time.Now), Bundle: file, Sink: transferfile.DirSink{Dir: portDir}}).Run(ctx)
 	if err != nil || res.Remaining != 0 || len(res.Entries) != 3 {
 		t.Fatalf("port extract: %+v %v", res, err)
 	}
@@ -199,24 +201,24 @@ func TestWorkOfflineFileActionsMatchUpstream(t *testing.T) {
 	// extract with a file in the way: both skip it and keep the entry.
 	attach("keep.txt", []byte("from the bundle"))
 	up("extract") // keep.txt exists in both directories: skipped
-	if _, err := (airgap.Extract{Bundle: file, Sink: transferfile.DirSink{Dir: portDir}}).Run(ctx); err != nil {
+	if _, err := (airgap.Extract{Clock: ports.ClockFunc(time.Now), Bundle: file, Sink: transferfile.DirSink{Dir: portDir}}).Run(ctx); err != nil {
 		t.Fatalf("port extract: %v", err)
 	}
 	step("after an extract that skips")
 
 	// cleartx, clearfiles, clearhistory.
 	up("cleartx")
-	if err := (airgap.Clear{Bundle: file}).Run(ctx, airgap.ClearTransactions); err != nil {
+	if err := (airgap.Clear{Clock: ports.ClockFunc(time.Now), Bundle: file}).Run(ctx, airgap.ClearTransactions); err != nil {
 		t.Fatal(err)
 	}
 	step("after cleartx")
 	up("clearfiles")
-	if err := (airgap.Clear{Bundle: file}).Run(ctx, airgap.ClearFiles); err != nil {
+	if err := (airgap.Clear{Clock: ports.ClockFunc(time.Now), Bundle: file}).Run(ctx, airgap.ClearFiles); err != nil {
 		t.Fatal(err)
 	}
 	step("after clearfiles")
 	up("clearhistory")
-	if err := (airgap.Clear{Bundle: file}).Run(ctx, airgap.ClearHistory); err != nil {
+	if err := (airgap.Clear{Clock: ports.ClockFunc(time.Now), Bundle: file}).Run(ctx, airgap.ClearHistory); err != nil {
 		t.Fatal(err)
 	}
 	step("after clearhistory")
@@ -247,11 +249,11 @@ func TestWorkOfflineFileActionsMatchUpstream(t *testing.T) {
 			t.Fatalf("upstream %s on a missing file exited %d\n%s", tc.arg, code, out)
 		}
 		pf := &transferfile.File{Path: filepath.Join(pd, "offlineTransfer.json")}
-		if err := (airgap.Clear{Bundle: pf}).Run(ctx, tc.part); err != nil {
+		if err := (airgap.Clear{Clock: ports.ClockFunc(time.Now), Bundle: pf}).Run(ctx, tc.part); err != nil {
 			t.Fatal(err)
 		}
 		sameText(t, tc.arg+" on a missing file", bundleText(t, ud), bundleText(t, pd))
-		if err := (airgap.Attach{Bundle: pf}).Run(ctx, "x.txt", []byte("x")); !errors.Is(err, transfer.ErrNoParameters) {
+		if err := (airgap.Attach{Clock: ports.ClockFunc(time.Now), Bundle: pf}).Run(ctx, "x.txt", []byte("x")); !errors.Is(err, transfer.ErrNoParameters) {
 			t.Errorf("port attach on a file without parameters: %v", err)
 		}
 		if err := os.WriteFile(filepath.Join(ud, "x.txt"), []byte("x"), 0o644); err != nil {
@@ -262,7 +264,7 @@ func TestWorkOfflineFileActionsMatchUpstream(t *testing.T) {
 		}
 	}
 	nf := &transferfile.File{Path: filepath.Join(t.TempDir(), "offlineTransfer.json")}
-	if err := (airgap.Attach{Bundle: nf}).Run(ctx, "x.txt", []byte("x")); !errors.Is(err, transfer.ErrNoFile) {
+	if err := (airgap.Attach{Clock: ports.ClockFunc(time.Now), Bundle: nf}).Run(ctx, "x.txt", []byte("x")); !errors.Is(err, transfer.ErrNoFile) {
 		t.Errorf("port attach with no file: %v", err)
 	}
 	empty := t.TempDir()
@@ -313,7 +315,7 @@ func TestExtractFixesThePathTraversal(t *testing.T) {
 	}
 
 	file := &transferfile.File{Path: filepath.Join(portDir, "offlineTransfer.json")}
-	res, err := (airgap.Extract{Bundle: file, Sink: transferfile.DirSink{Dir: portDir}}).Run(ctx)
+	res, err := (airgap.Extract{Clock: ports.ClockFunc(time.Now), Bundle: file, Sink: transferfile.DirSink{Dir: portDir}}).Run(ctx)
 	if !errors.Is(err, airgap.ErrExtractIncomplete) || !errors.Is(err, transfer.ErrUnsafeName) {
 		t.Errorf("port extract: %v", err)
 	}
@@ -351,13 +353,13 @@ func TestWorkOfflineRefusesChainActionsOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := &transferfile.File{Path: filepath.Join(dir, "offlineTransfer.json")}
-	if _, err := (airgap.NewSnapshot{Bundle: file, WorkMode: "light"}).Run(ctx); !errors.Is(err, airgap.ErrNoChain) {
+	if _, err := (airgap.NewSnapshot{Clock: ports.ClockFunc(time.Now), Bundle: file, WorkMode: "light"}).Run(ctx); !errors.Is(err, airgap.ErrNoChain) {
 		t.Errorf("port new: %v", err)
 	}
-	if _, err := (airgap.AddAddress{Bundle: file, Store: store, Addresses: native.Ledger{}}).Run(ctx, "no-such-name"); !errors.Is(err, airgap.ErrNoChain) {
+	if _, err := (airgap.AddAddress{Clock: ports.ClockFunc(time.Now), Bundle: file, Store: store, Addresses: native.Ledger{}}).Run(ctx, "no-such-name"); !errors.Is(err, airgap.ErrNoChain) {
 		t.Errorf("port add with a bad name: %v", err)
 	}
-	if _, err := (airgap.ExecuteTx{Bundle: file}).Run(ctx, 1); !errors.Is(err, airgap.ErrNoChain) {
+	if _, err := (airgap.ExecuteTx{Clock: ports.ClockFunc(time.Now), Bundle: file}).Run(ctx, 1); !errors.Is(err, airgap.ErrNoChain) {
 		t.Errorf("port execute: %v", err)
 	}
 }
@@ -366,6 +368,13 @@ func TestWorkOfflineRefusesChainActionsOffline(t *testing.T) {
 
 // lightWorkspace is a light-role workspace whose koiosAPI and
 // lightModeParametersURL point at the stand-in server, with the two addresses.
+//
+// Its token registry is a port of this computer where nothing listens. The
+// preset of preview names a host that no longer resolves
+// (metadata.cardano-testnet.iohkdev.io), so upstream's `add` of an address
+// that holds a token gets no answer there either (SPO-01workOffline-EXT-004);
+// left at the preset, the lookup is an attempt to leave this computer, which
+// the network guard of this package refuses.
 func (e env) lightWorkspace(t *testing.T, k *koiosServer) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -376,7 +385,7 @@ func (e env) lightWorkspace(t *testing.T, k *koiosServer) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = f.WriteString("\n[scripts]\nkoiosAPI = \"" + k.KoiosAPI() + "\"\nlightModeParametersURL = \"" + k.ParamsURL() + "\"\n")
+	_, err = f.WriteString("\n[scripts]\nkoiosAPI = \"" + k.KoiosAPI() + "\"\nlightModeParametersURL = \"" + k.ParamsURL() + "\"\ntokenMetaServer = \"" + closedLoopback(t) + "/metadata\"\n")
 	if err == nil {
 		err = f.Close()
 	}
@@ -385,6 +394,21 @@ func (e env) lightWorkspace(t *testing.T, k *koiosServer) string {
 	}
 	writeAddrFiles(t, dir)
 	return dir
+}
+
+// closedLoopback is the address of a port of this computer that was open a
+// moment ago and is closed now: a request to it is refused at once.
+func closedLoopback(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return "http://" + addr
 }
 
 func writeAddrFiles(t *testing.T, dir string) {
@@ -414,8 +438,8 @@ func goAirgap(t *testing.T, k *koiosServer, dir, cliVersion string, now func() t
 	}
 	file := &transferfile.File{Path: filepath.Join(dir, "offlineTransfer.json")}
 	v := airgap.Versions{CLI: cliVersion, Node: "light"}
-	return airgap.NewSnapshot{Bundle: file, Params: params, Sync: client, Versions: v, WorkMode: "light"},
-		airgap.AddAddress{Bundle: file, Store: store, Addresses: native.Ledger{}, Params: params, Utxos: client, Rewards: client, Sync: client, Versions: v},
+	return airgap.NewSnapshot{Clock: ports.ClockFunc(time.Now), Bundle: file, Params: params, Sync: client, Versions: v, WorkMode: "light"},
+		airgap.AddAddress{Clock: ports.ClockFunc(time.Now), Bundle: file, Store: store, Addresses: native.Ledger{}, Params: params, Utxos: client, Rewards: client, Sync: client, Versions: v},
 		file
 }
 
@@ -665,7 +689,7 @@ func koiosForExecute(k *koiosServer, addr string, utxos func() []fxUtxo, log *su
 
 type fakeConfirm struct{ answer bool }
 
-func (f fakeConfirm) ConfirmExecute(context.Context, ports.ExecuteSummary) (bool, error) {
+func (f fakeConfirm) ConfirmExecute(context.Context, transferport.ExecuteSummary) (bool, error) {
 	return f.answer, nil
 }
 
@@ -734,7 +758,7 @@ func TestWorkOfflineExecuteMatchesUpstream(t *testing.T) {
 			t.Fatal(err)
 		}
 		portFile = &transferfile.File{Path: filepath.Join(portDir, "offlineTransfer.json")}
-		return upDir, airgap.ExecuteTx{Bundle: portFile, Submitter: client, Utxos: client, Rewards: client, Sync: client, OnlineCLI: cli.Version, TxIDs: native.Ledger{},
+		return upDir, airgap.ExecuteTx{Clock: ports.ClockFunc(time.Now), Bundle: portFile, Submitter: client, Utxos: client, Rewards: client, Sync: client, OnlineCLI: cli.Version, TxIDs: native.Ledger{},
 			Confirmer: fakeConfirm{true}}, portFile, portDir
 	}
 	upExec := func(dir, keys string, args ...string) int {

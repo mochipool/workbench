@@ -2,16 +2,19 @@ package main
 
 import (
 	"bytes"
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mochipool/workbench/spo/internal/app/backupsink"
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
-	"github.com/mochipool/workbench/spo/test/fakes3"
+	"github.com/mochipool/workbench/spo/test/s3stand"
 )
 
 var pinRE = regexp.MustCompile(`(?m)^Pin: (\S+)$`)
@@ -25,29 +28,51 @@ func pinOf(t *testing.T, out string) string {
 	return m[1]
 }
 
-// sinkEnv points the SDK's own configuration at a fake S3 on 127.0.0.1 with
-// short-lived credentials from a credential_process (a source the adapter
-// accepts), and returns the fake.
-func sinkEnv(t *testing.T) *fakes3.Server {
+const sinkKeyID, sinkSecret, sinkToken = "ASIAFAKETEST00000000", "fake-secret", "fake-token"
+
+// sinkEnv points the adapter's variables at the S3 stand-in on 127.0.0.1 with
+// short-lived credentials in the environment, and returns the stand-in and its
+// bucket.
+func sinkEnv(t *testing.T) (*s3stand.Server, *s3stand.Bucket) {
 	t.Helper()
-	srv := fakes3.New("bk")
+	srv := s3stand.New()
 	t.Cleanup(srv.Close)
-	tmp := t.TempDir()
-	ca, err := srv.CABundle(tmp) // the fake is https with a throw-away certificate
-	if err != nil {
+	bkt := srv.AddBucket(&s3stand.Bucket{Name: "bkt", Versioned: true, ObjectLock: true, DefaultMode: "COMPLIANCE", DefaultDays: 30, RequireConditionalPut: true})
+	srv.AddPrincipal(&s3stand.Principal{AccessKeyID: sinkKeyID, Secret: sinkSecret, Token: sinkToken})
+	ca := filepath.Join(t.TempDir(), "ca.pem") // the stand-in is https with a test certificate
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	script := filepath.Join(tmp, "creds.sh")
-	os.WriteFile(script, []byte("#!/bin/sh\necho '{\"Version\":1,\"AccessKeyId\":\"AKIAFAKETEST\",\"SecretAccessKey\":\"fake-secret\",\"SessionToken\":\"fake-token\",\"Expiration\":\"'$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)'\"}'\n"), 0o700)
-	cfg := filepath.Join(tmp, "config")
-	os.WriteFile(cfg, []byte("[default]\nregion = us-test-1\ncredential_process = "+script+"\n"), 0o600)
 	for k, v := range map[string]string{
-		"AWS_CONFIG_FILE": cfg, "AWS_SHARED_CREDENTIALS_FILE": "/dev/null", "AWS_ENDPOINT_URL": srv.URL, "AWS_CA_BUNDLE": ca,
-		"AWS_EC2_METADATA_DISABLED": "true", "AWS_ACCESS_KEY_ID": "", "AWS_SECRET_ACCESS_KEY": "", "AWS_SESSION_TOKEN": "", "AWS_PROFILE": "", "AWS_REGION": "",
+		"AWS_REGION": s3stand.Region, "AWS_ENDPOINT_URL": srv.URL, "AWS_ENDPOINT_URL_S3": "", "AWS_CA_BUNDLE": ca,
+		"AWS_ACCESS_KEY_ID": sinkKeyID, "AWS_SECRET_ACCESS_KEY": sinkSecret, "AWS_SESSION_TOKEN": sinkToken,
+		"AWS_CREDENTIAL_EXPIRATION":   time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+		"AWS_WEB_IDENTITY_TOKEN_FILE": "", "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "", "AWS_USE_FIPS_ENDPOINT": "", "AWS_USE_DUALSTACK_ENDPOINT": "",
 	} {
 		t.Setenv(k, v)
 	}
-	return srv
+	return srv, bkt
+}
+
+// keysOf are the keys the stand-in was asked to put and holds.
+func keysOf(srv *s3stand.Server) []string {
+	var out []string
+	for _, r := range srv.Records() {
+		if _, ok := srv.Current("bkt", r.Key); r.Op == s3stand.OpPut && ok && !slices.Contains(out, r.Key) {
+			out = append(out, r.Key)
+		}
+	}
+	return out
+}
+
+func opsOf(srv *s3stand.Server, op string) int {
+	n := 0
+	for _, r := range srv.Records() {
+		if r.Op == op {
+			n++
+		}
+	}
+	return n
 }
 
 func noLeftovers(t *testing.T, dir string) {
@@ -180,26 +205,26 @@ func TestRestoreFromSinkAllowOlderNeverLowersTheOpCertCounter(t *testing.T) {
 //
 // spec: SPO-Xbackup-PRE-001
 func TestStandardWorkspaceToS3IsRefusedBeforeAnyRequest(t *testing.T) {
-	srv := sinkEnv(t)
+	srv, _ := sinkEnv(t)
 	dir := copyWorkspace(t)
-	out, err := exec(t, nil, "-C", dir, "store", "backup", "--sink", "s3://bk/pfx") // no passphrase offered
+	out, err := exec(t, nil, "-C", dir, "store", "backup", "--sink", "s3://bkt/pfx") // no passphrase offered
 	if err == nil || !strings.Contains(err.Error(), "spo workspace rotate --policy hardware") || !strings.Contains(err.Error(), "directory") {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if n := len(srv.Requests()); n != 0 || srv.Puts() != 0 {
-		t.Fatalf("%d requests reached the bucket: %v", n, srv.Requests())
+	if n := len(srv.Records()); n != 0 {
+		t.Fatalf("%d requests reached the bucket: %+v", n, srv.Records())
 	}
 }
 
 // A hardware workspace, with the repository's FIDO2 fake: to a directory sink,
-// and to a fake S3 through the SDK's real credential chain (a credential_process
-// with an expiry); fetched back into a fresh directory.
+// and to the S3 stand-in with credentials from the environment; fetched back
+// into a fresh directory.
 //
 // spec: SPO-Xbackup-PRE-002, SPO-Xbackup-PRE-003, SPO-Xbackup-OUT-003, SPO-Xbackup-OUT-005
 func TestBackupSinkHardwareDirAndS3RoundTrip(t *testing.T) {
 	rig := newFidoRig(t, "seed-sink", "")
 	dir, _ := toHardware(t, rig)
-	srv := sinkEnv(t)
+	srv, _ := sinkEnv(t)
 	sinkDir := filepath.Join(t.TempDir(), "sink")
 	run := func(d string, args ...string) (string, error) {
 		f, fd := fdIn(t, fidoPIN+"\n")
@@ -213,23 +238,23 @@ func TestBackupSinkHardwareDirAndS3RoundTrip(t *testing.T) {
 	if strings.Contains(outDir, "standard policy") {
 		t.Error("a hardware backup printed the standard warning")
 	}
-	outS3, err := run(dir, "store", "backup", "--sink", "s3://bk/pfx")
+	outS3, err := run(dir, "store", "backup", "--sink", "s3://bkt/pfx")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, outS3)
 	}
 	pinS3 := pinOf(t, outS3)
-	if len(srv.Keys()) != 1 || !strings.HasPrefix(srv.Keys()[0], "pfx/backups/") {
-		t.Fatalf("keys %v", srv.Keys())
+	if k := keysOf(srv); len(k) != 1 || !strings.HasPrefix(k[0], "pfx/backups/") {
+		t.Fatalf("keys %v", k)
 	}
-	if srv.UnconditionalPuts() != 0 {
+	if len(srv.UnconditionalPuts()) != 0 {
 		t.Error("a put without If-None-Match")
 	}
-	if l, err := exec(t, nil, "-C", dir, "store", "backups", "--sink", "s3://bk/pfx"); err != nil || !strings.Contains(l, "sequence") {
+	if l, err := exec(t, nil, "-C", dir, "store", "backups", "--sink", "s3://bkt/pfx"); err != nil || !strings.Contains(l, "sequence") {
 		t.Fatalf("%v\n%s", err, l)
 	}
 	noLeftovers(t, dir)
 
-	for name, c := range map[string][2]string{"dir": {"dir:" + sinkDir, pinOf(t, outDir)}, "s3": {"s3://bk/pfx", pinS3}} {
+	for name, c := range map[string][2]string{"dir": {"dir:" + sinkDir, pinOf(t, outDir)}, "s3": {"s3://bkt/pfx", pinS3}} {
 		fresh := t.TempDir()
 		if out, err := run(fresh, "store", "restore", "--sink", c[0], "--pin", c[1], "--network", "preview"); err != nil {
 			t.Fatalf("%s: %v\n%s", name, err, out)
@@ -250,35 +275,35 @@ func TestBackupSinkHardwareDirAndS3RoundTrip(t *testing.T) {
 func TestBackupSinkInterruptionsThroughTheCommands(t *testing.T) {
 	rig := newFidoRig(t, "seed-sink-faults", "")
 	dir, _ := toHardware(t, rig)
-	srv := sinkEnv(t)
+	srv, _ := sinkEnv(t)
 	run := func(d string, args ...string) (string, error) {
 		f, fd := fdIn(t, fidoPIN+"\n")
 		defer f.Close()
 		return runFido(t, rig, nil, append([]string{"-C", d, "--fido2-device", dev0, "--fido2-pin-fd", fd}, args...)...)
 	}
-	srv.Inject(fakes3.FaultGetBeforeResponse, 50)
-	out, err := run(dir, "store", "backup", "--sink", "s3://bk/pfx")
+	srv.Inject(s3stand.Fault{Kind: s3stand.FaultDrop, Op: s3stand.OpGet})
+	out, err := run(dir, "store", "backup", "--sink", "s3://bkt/pfx")
 	if err == nil || !strings.Contains(err.Error(), "uploaded but not verified") || !strings.Contains(err.Error(), "without uploading it again") {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if len(srv.Keys()) != 1 || srv.Puts() != 1 {
-		t.Fatalf("%v %d", srv.Keys(), srv.Puts())
+	if len(keysOf(srv)) != 1 || opsOf(srv, s3stand.OpPut) != 1 {
+		t.Fatalf("%+v", srv.Records())
 	}
 	noLeftovers(t, dir)
-	srv.Inject(fakes3.FaultGetBeforeResponse, 0)
-	out, err = run(dir, "store", "backup", "--sink", "s3://bk/pfx")
+	srv.ClearFaults()
+	out, err = run(dir, "store", "backup", "--sink", "s3://bkt/pfx")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if srv.Puts() != 1 || len(srv.Keys()) != 1 {
-		t.Fatalf("the re-run uploaded again: %d puts, %v", srv.Puts(), srv.Keys())
+	if opsOf(srv, s3stand.OpPut) != 1 || len(keysOf(srv)) != 1 {
+		t.Fatalf("the re-run uploaded again: %+v", srv.Records())
 	}
 	pin := pinOf(t, out)
 
 	// a download cut in the middle
 	fresh := t.TempDir()
-	srv.Inject(fakes3.FaultMidDownload, 1)
-	out, err = run(fresh, "store", "restore", "--sink", "s3://bk/pfx", "--pin", pin, "--network", "preview")
+	srv.Inject(s3stand.Fault{Kind: s3stand.FaultTruncateBody, Op: s3stand.OpGet, Count: 1})
+	out, err = run(fresh, "store", "restore", "--sink", "s3://bkt/pfx", "--pin", pin, "--network", "preview")
 	if err == nil || !strings.Contains(err.Error(), "can be run again") {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -292,17 +317,44 @@ func TestBackupSinkInterruptionsThroughTheCommands(t *testing.T) {
 	if st, _ := os.Stat(partials[0]); st.Mode().Perm() != 0o600 {
 		t.Errorf("partial file mode %o", st.Mode().Perm())
 	}
-	out, err = run(fresh, "store", "restore", "--sink", "s3://bk/pfx", "--pin", pin, "--network", "preview")
+	out, err = run(fresh, "store", "restore", "--sink", "s3://bkt/pfx", "--pin", pin, "--network", "preview")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	noLeftovers(t, fresh)
 	var ranged bool
-	for _, r := range srv.Requests() {
-		ranged = ranged || strings.HasPrefix(r, "GET /bk/pfx/backups/")
+	for _, r := range srv.Records() {
+		ranged = ranged || (r.Op == s3stand.OpGet && strings.HasPrefix(r.Key, "pfx/backups/") && r.Range != "")
 	}
 	if !ranged {
-		t.Error("no download request seen")
+		t.Error("the download was not resumed with a range request")
+	}
+}
+
+// A store that does not answer the write: the command fails, prints no pin and
+// does not say the backup was made.
+//
+// spec: SPO-Xbackup-INV-001
+func TestBackupSinkUnansweredWriteIsNotReportedDone(t *testing.T) {
+	rig := newFidoRig(t, "seed-unanswered", "")
+	dir, _ := toHardware(t, rig)
+	for name, kind := range map[string]s3stand.FaultKind{"dropped": s3stand.FaultDrop, "kept, answer lost": s3stand.FaultLoseResponse} {
+		srv, _ := sinkEnv(t)
+		srv.Inject(s3stand.Fault{Kind: kind, Op: s3stand.OpPut})
+		if kind == s3stand.FaultLoseResponse {
+			// the retry's 412 leads to a read-back, which gets no answer either
+			srv.Inject(s3stand.Fault{Kind: s3stand.FaultDrop, Op: s3stand.OpGet})
+		}
+		f, fd := fdIn(t, fidoPIN+"\n")
+		out, err := runFido(t, rig, nil, "-C", dir, "--fido2-device", dev0, "--fido2-pin-fd", fd, "store", "backup", "--sink", "s3://bkt/pfx")
+		f.Close()
+		if err == nil || !strings.Contains(err.Error(), "can be run again") {
+			t.Fatalf("%s: %v\n%s", name, err, out)
+		}
+		if pinRE.MatchString(out) {
+			t.Fatalf("%s: a pin was printed:\n%s", name, out)
+		}
+		noLeftovers(t, dir)
 	}
 }
 
@@ -324,10 +376,10 @@ func TestTwoBackupsOfAnUnchangedWorkspace(t *testing.T) {
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 
-func getsOf(srv *fakes3.Server) int {
+func getsOf(srv *s3stand.Server) int {
 	n := 0
-	for _, r := range srv.Requests() {
-		if strings.HasPrefix(r, "GET /bk/pfx/backups/") {
+	for _, r := range srv.Records() {
+		if r.Op == s3stand.OpGet && strings.HasPrefix(r.Key, "pfx/backups/") {
 			n++
 		}
 	}
@@ -342,28 +394,32 @@ func getsOf(srv *fakes3.Server) int {
 func TestSinkRefusalsComeBeforeAnyUnlock(t *testing.T) {
 	cases := []struct {
 		name string
-		set  func(srv *fakes3.Server)
+		set  func(b *s3stand.Bucket)
 		want string
 	}{
-		{"unversioned", func(s *fakes3.Server) { s.Versioning = "" }, "versioning"},
-		{"no object lock", func(s *fakes3.Server) { s.LockOff = true }, "Object Lock"},
-		{"governance", func(s *fakes3.Server) { s.LockMode = "GOVERNANCE" }, "COMPLIANCE"},
-		{"static credentials", func(s *fakes3.Server) {
-			t.Setenv("AWS_CONFIG_FILE", "/dev/null")
+		{"unversioned", func(b *s3stand.Bucket) { b.ReportVersioningOff = true }, "versioning"},
+		{"no object lock", func(b *s3stand.Bucket) { b.ReportLockOff = true }, "Object Lock"},
+		{"governance", func(b *s3stand.Bucket) { b.DefaultMode = "GOVERNANCE" }, "COMPLIANCE"},
+		{"static credentials", func(*s3stand.Bucket) {
 			t.Setenv("AWS_ACCESS_KEY_ID", "AKIASTATICKEY")
 			t.Setenv("AWS_SECRET_ACCESS_KEY", "static-secret")
-			t.Setenv("AWS_REGION", "us-test-1")
+			t.Setenv("AWS_SESSION_TOKEN", "")
+			t.Setenv("AWS_CREDENTIAL_EXPIRATION", "")
 		}, "short-lived"},
+		{"no credentials", func(*s3stand.Bucket) {
+			t.Setenv("AWS_ACCESS_KEY_ID", "")
+			t.Setenv("AWS_SECRET_ACCESS_KEY", "")
+		}, "supported sources"},
 	}
 	for _, c := range cases {
 		rig := newFidoRig(t, "seed-refusal-"+c.name, "")
 		dir, _ := toHardware(t, rig)
-		srv := sinkEnv(t)
-		c.set(srv)
+		srv, bkt := sinkEnv(t)
+		srv.Do(func() { c.set(bkt) })
 		callsBefore := rig.calls()
 		f, fd := fdIn(t, fidoPIN+"\n")
 		term := &fakeTerm{}
-		out, err := runFido(t, rig, term, "-C", dir, "--fido2-device", dev0, "--fido2-pin-fd", fd, "store", "backup", "--sink", "s3://bk/pfx")
+		out, err := runFido(t, rig, term, "-C", dir, "--fido2-device", dev0, "--fido2-pin-fd", fd, "store", "backup", "--sink", "s3://bkt/pfx")
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Fatalf("%s: %v\n%s", c.name, err, out)
 		}
@@ -376,7 +432,7 @@ func TestSinkRefusalsComeBeforeAnyUnlock(t *testing.T) {
 		if pos, _ := f.Seek(0, 1); pos != 0 {
 			t.Errorf("%s: the PIN descriptor was read (offset %d)", c.name, pos)
 		}
-		if srv.Puts() != 0 {
+		if opsOf(srv, s3stand.OpPut) != 0 {
 			t.Errorf("%s: a write reached the bucket", c.name)
 		}
 		f.Close()
@@ -446,13 +502,13 @@ func TestFetchReplacesAPlantedPartialSymlink(t *testing.T) {
 func TestRestoreFromSinkChecksFlagsFirstAndKeepsAVerifiedFileForWrongPIN(t *testing.T) {
 	rig := newFidoRig(t, "seed-keep", "")
 	dir, _ := toHardware(t, rig)
-	srv := sinkEnv(t)
+	srv, _ := sinkEnv(t)
 	run := func(d, pinText string, args ...string) (string, error) {
 		f, fd := fdIn(t, pinText+"\n")
 		defer f.Close()
 		return runFido(t, rig, nil, append([]string{"-C", d, "--fido2-device", dev0, "--fido2-pin-fd", fd}, args...)...)
 	}
-	out, err := run(dir, fidoPIN, "store", "backup", "--sink", "s3://bk/pfx")
+	out, err := run(dir, fidoPIN, "store", "backup", "--sink", "s3://bkt/pfx")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -460,18 +516,18 @@ func TestRestoreFromSinkChecksFlagsFirstAndKeepsAVerifiedFileForWrongPIN(t *test
 	sha := strings.Split(pin, ":")[3]
 	// before any download
 	before := getsOf(srv)
-	if _, err := run(dir, fidoPIN, "store", "restore", "--sink", "s3://bk/pfx", "--pin", pin); err == nil || !strings.Contains(err.Error(), "--force") {
+	if _, err := run(dir, fidoPIN, "store", "restore", "--sink", "s3://bkt/pfx", "--pin", pin); err == nil || !strings.Contains(err.Error(), "--force") {
 		t.Fatalf("an existing workspace without --force: %v", err)
 	}
 	fresh := t.TempDir()
-	if _, err := run(fresh, fidoPIN, "store", "restore", "--sink", "s3://bk/pfx", "--pin", pin, "--allow-weaker-policy", "--network", "preview"); err == nil || !strings.Contains(err.Error(), "--force") {
+	if _, err := run(fresh, fidoPIN, "store", "restore", "--sink", "s3://bkt/pfx", "--pin", pin, "--allow-weaker-policy", "--network", "preview"); err == nil || !strings.Contains(err.Error(), "--force") {
 		t.Fatalf("--allow-weaker-policy without --force: %v", err)
 	}
 	if getsOf(srv) != before {
 		t.Fatalf("a download happened before the flags were checked")
 	}
 	// a wrong PIN after the download: refused, the verified file is kept
-	if _, err := run(fresh, "000000", "store", "restore", "--sink", "s3://bk/pfx", "--pin", pin, "--network", "preview"); err == nil {
+	if _, err := run(fresh, "000000", "store", "restore", "--sink", "s3://bkt/pfx", "--pin", pin, "--network", "preview"); err == nil {
 		t.Fatal("a wrong PIN restored")
 	}
 	partial := filepath.Join(fresh, ".spo-fetch-"+sha+".partial")
@@ -479,7 +535,7 @@ func TestRestoreFromSinkChecksFlagsFirstAndKeepsAVerifiedFileForWrongPIN(t *test
 		t.Fatal("the verified download was not kept after a refusal that is not about the file")
 	}
 	gets := getsOf(srv)
-	if _, err := run(fresh, fidoPIN, "store", "restore", "--sink", "s3://bk/pfx", "--pin", pin, "--network", "preview"); err != nil {
+	if _, err := run(fresh, fidoPIN, "store", "restore", "--sink", "s3://bkt/pfx", "--pin", pin, "--network", "preview"); err != nil {
 		t.Fatal(err)
 	}
 	if getsOf(srv) != gets {

@@ -9,7 +9,6 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -37,7 +36,7 @@ type MigrationOptions struct {
 	Quarantine map[string]bool
 	// Party resolves a party name to its fingerprint through the party registry
 	// of the store being migrated.
-	Party func(name string) (party.Fingerprint, bool)
+	Party func(name string) (identity.Fingerprint, bool)
 	// Same says whether two legacy records, by index, hold the same bytes. A
 	// secret has no Data here, so the store compares them.
 	Same func(a, b int) bool
@@ -358,7 +357,7 @@ func (plan *MigrationPlan) migrateDescriptor(d *Derived, i int, r LegacyRecord, 
 		copy(id[:], identity.TxIDOf(cbor).Hash())
 		return id, nil
 	}
-	byName := func(string) (party.Fingerprint, bool) { return party.Fingerprint{}, false }
+	byName := func(string) (identity.Fingerprint, bool) { return identity.Fingerprint{}, false }
 	if o.Party != nil {
 		byName = o.Party
 	}

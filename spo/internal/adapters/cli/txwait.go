@@ -14,6 +14,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/txconfirm"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // submitRecorder wraps the Env's submitter for the whole command. It records
@@ -23,8 +25,8 @@ import (
 // Submit returns), and it adds the way to check the transaction to an error
 // that leaves the outcome unknown (SPO-Xconfirm-PRE-005).
 type submitRecorder struct {
-	inner ports.TxSubmitter
-	ids   ports.TxIDCalculator
+	inner chainport.TxSubmitter
+	ids   txport.TxIDCalculator
 
 	// onConfirmed run, in order, for a transaction whose wait ended confirmed;
 	// onUnsettled for one whose wait ended any other way. They apply or keep
@@ -53,10 +55,10 @@ func recordSubmits(env *Env) *submitRecorder {
 	return r
 }
 
-// Source implements ports.ChainSource.
+// Source implements chainport.ChainSource.
 func (r *submitRecorder) Source() chain.Source { return r.inner.Source() }
 
-// Submit implements ports.TxSubmitter.
+// Submit implements chainport.TxSubmitter.
 func (r *submitRecorder) Submit(ctx context.Context, tx []byte) (chain.TxID, error) {
 	id, err := r.inner.Submit(ctx, tx)
 	switch {
@@ -126,11 +128,12 @@ func (a *app) sleeper() func(context.Context, time.Duration) error {
 	}
 }
 
-func (a *app) clock() func() time.Time {
+// clock is the clock of the use cases a command runs without an Env.
+func (a *app) clock() ports.Clock {
 	if a.d.Now != nil {
-		return a.d.Now
+		return ports.ClockFunc(a.d.Now)
 	}
-	return time.Now
+	return ports.ClockFunc(time.Now)
 }
 
 // waitMargin is how far past --wait-timeout a wait may run: the requests of
@@ -236,7 +239,7 @@ func (a *app) waitOne(ctx context.Context, env *Env, f *chainFlags, s submittedT
 		fmt.Fprintln(w, "Its validity bound is not known here, so it cannot be called expired.")
 	}
 	last := ""
-	waiter := txconfirm.Waiter{Watchers: env.TxWatchers, Sleep: a.sleeper(), Now: a.clock(), PollBudget: waitMargin,
+	waiter := txconfirm.Waiter{Watchers: env.TxWatchers, Sleep: a.sleeper(), Clock: a.clock(), PollBudget: waitMargin,
 		OnPoll: func(_ int, v chain.Verdict, answers []chain.ProviderAnswer) {
 			if line := answerLines(answers); line != last {
 				last = line
@@ -292,6 +295,54 @@ func leastDepth(answers []chain.ProviderAnswer) (least uint64, all bool) {
 	return least, all
 }
 
+// checkDepth refuses a confirmation count that can never be met: every
+// configured provider must state the depth asked. Ogmios reads the blocks only as
+// they arrive (watching: a wait that polls), so a single look states none.
+//
+// spec: SPO-Xconfirm-PRE-101
+func checkDepth(flag string, depth uint64, watching bool, watchers []chainport.TxWatcher) error {
+	if depth <= 1 {
+		return nil
+	}
+	var cannot, can []string
+	hint := ""
+	for _, w := range watchers {
+		if w.NoDepth || (w.DepthByWatching && !watching) {
+			cannot = append(cannot, string(w.Status.Source()))
+		} else {
+			can = append(can, string(w.Status.Source()))
+		}
+		if w.DepthByWatching && !watching {
+			hint = fmt.Sprintf("; %s counts confirmations only while a command waits (--wait --wait-confirmations N)", shown(string(w.Status.Source())))
+		}
+	}
+	if len(cannot) == 0 {
+		return nil
+	}
+	answers := "none is configured here; Koios and the node socket can (spo provider set koios, spo provider set node)"
+	if len(can) > 0 {
+		answers = "here only " + strings.Join(can, " and ") + " can"
+	}
+	return fmt.Errorf("%s %d can never be met: %s cannot say how deep a transaction is, and every configured provider must. Providers that can: %s. Use %s 1, or a workspace whose providers all state a depth%s", flag, depth, shown(strings.Join(cannot, " and ")), shown(answers), flag, hint)
+}
+
+// startFollowing makes the providers that count confirmations only from where they
+// began to look begin now, before anything is built; one that cannot be followed
+// makes the count unreachable.
+//
+// spec: SPO-Xconfirm-PRE-740
+func startFollowing(ctx context.Context, flag string, depth uint64, watchers []chainport.TxWatcher) error {
+	for _, w := range watchers {
+		if w.Follow == nil {
+			continue
+		}
+		if err := w.Follow(ctx); err != nil {
+			return fmt.Errorf("%s %d can never be met: %s cannot be followed, so it cannot say how deep a transaction is (%s). Nothing was built. Use %s 1, or a provider that states a depth", flag, depth, shown(string(w.Status.Source())), shown(err.Error()), flag)
+		}
+	}
+	return nil
+}
+
 func exitErr(code int, format string, args ...any) error {
 	return &ExitError{Code: code, Err: fmt.Errorf(format, args...)}
 }
@@ -333,7 +384,7 @@ func (a *app) waitOutcome(w io.Writer, id chain.TxID, res txconfirm.Result) erro
 
 func (a *app) txCommand() *cobra.Command {
 	c := &cobra.Command{Use: "tx", Short: "Transactions already on their way"}
-	c.AddCommand(a.txStatusCommand(), a.txSettleCommand())
+	c.AddCommand(a.txStatusCommand(), a.txSettleCommand(), a.txWitnessCommand())
 	return c
 }
 
@@ -343,16 +394,22 @@ func (a *app) txStatusCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status TXID",
 		Short: "Say whether a transaction is in a block, asking every configured provider",
-		Long: `Asks every configured provider (Koios, Blockfrost, the node socket) once where
+		Long: `Asks every configured provider (Koios, Ogmios, the node socket) once where
 the transaction is and prints each answer, then a verdict. "confirmed" is said
 only when every provider has it in a block at the depth asked (--confirmations,
 default 1); when providers disagree both answers are printed. A provider that
 fails, is stale (a web provider whose tip is older than ten minutes) or is not
-synced (a node) is "unknown", never "not seen". The node can only prove that a
-transaction is present, never that it is absent, so on its own it never says
-"not seen".
+synced (a node) is "unknown", never "not seen". The node and Ogmios can only
+prove that a transaction is present, never that it is absent, so for an id alone
+they never say "not seen".
 
 A confirmation is not final: a rollback is possible while the block is shallow.
+
+Koios states a depth, and so does the node socket: it reads the blocks since the
+newest one no rollback can remove (2160 blocks on mainnet), and says which holds
+the transaction, or that none of them does. Ogmios counts confirmations only
+while --wait follows the chain, so --confirmations above 1 is refused when it
+would be asked.
 
 Exit status: 0 confirmed; 10 seen but pending (in a mempool, or not yet that
 deep); 11 not seen by any provider; 12 unknown, or seen by one provider and the
@@ -367,7 +424,10 @@ others gave no answer; 13 the providers disagree; 1 any other failure.`,
 				return errors.New("--confirmations must be at least 1")
 			}
 			return a.withEnv(cmd, envSpec{flags: &f, config: true, needs: []Need{CapTxStatus}}, func(ctx context.Context, _ *session, env *Env, _ WireOptions) error {
-				answers, err := txconfirm.Status(ctx, env.TxWatchers, ports.TxStatusQuery{ID: id})
+				if err := checkDepth("--confirmations", depth, false, env.TxWatchers); err != nil {
+					return err
+				}
+				answers, err := txconfirm.Status(ctx, env.TxWatchers, chainport.TxStatusQuery{ID: id})
 				if err != nil {
 					return err
 				}

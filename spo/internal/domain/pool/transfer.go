@@ -3,10 +3,16 @@ package pool
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"path"
 	"strings"
 )
+
+// ErrCollectionMismatch: a transfer file does not belong to the collection.
+var ErrCollectionMismatch = errors.New("the witness transfer file does not belong to this collection")
 
 // TransferFile is the upstream witness transfer file
 // `<pool>_<slot>_<id>.witness` (SPO-Pfiles-OUT-023, SPO-05c-OUT-003): the
@@ -16,7 +22,7 @@ type TransferFile struct {
 	ID                uint64
 	DateCreated       string
 	TTL               uint64
-	Type              RegistrationType
+	Type              signing.Type
 	MetadataFilesList string
 	PoolFile          string
 	PoolMetaTicker    string
@@ -40,13 +46,13 @@ func TransferFileName(poolFile, slot string, id uint64) string {
 // vkeyEnvelope is the content of `<slot>.vkey`.
 //
 // spec: SPO-05c-OUT-003, SPO-Pfiles-OUT-023
-func NewTransferFile(c Collection, slot, poolFile, ticker, dateCreated string, vkeyEnvelope []byte) (TransferFile, error) {
+func NewTransferFile(c signing.Session, slot, poolFile, ticker, dateCreated string, vkeyEnvelope []byte) (TransferFile, error) {
 	if _, ok := c.Slot(slot); !ok {
-		return TransferFile{}, fmt.Errorf("%w: %q", ErrUnknownSlot, slot)
+		return TransferFile{}, fmt.Errorf("%w: %q", signing.ErrUnknownSlot, slot)
 	}
 	vk, err := parseODoc(vkeyEnvelope)
 	if err != nil {
-		return TransferFile{}, fmt.Errorf("%s.vkey: %w", slot, ErrBadEnvelope)
+		return TransferFile{}, fmt.Errorf("%s.vkey: %w", slot, keyfile.ErrBadEnvelope)
 	}
 	body, _ := parseODoc(TxEnvelope(c.Body.CBOR))
 	return TransferFile{ID: c.ID, DateCreated: dateCreated, TTL: c.TTL, Type: c.Type, MetadataFilesList: c.MetadataFiles,
@@ -96,14 +102,14 @@ func ParseTransferFile(b []byte) (TransferFile, error) {
 	}
 	var t TransferFile
 	if err := json.Unmarshal(o.vals["id"], &t.ID); err != nil || t.ID == 0 {
-		return TransferFile{}, fmt.Errorf("%w: id", ErrBadCollection)
+		return TransferFile{}, fmt.Errorf("%w: id", signing.ErrMalformed)
 	}
 	t.DateCreated, _ = o.text("date-created")
 	if err := json.Unmarshal(o.vals["ttl"], &t.TTL); err != nil {
-		return TransferFile{}, fmt.Errorf("%w: ttl", ErrBadCollection)
+		return TransferFile{}, fmt.Errorf("%w: ttl", signing.ErrMalformed)
 	}
 	ty, _ := o.text("type")
-	t.Type = RegistrationType(ty)
+	t.Type = signing.Type(ty)
 	t.MetadataFilesList, _ = o.text("metadataFilesList")
 	t.PoolFile, _ = o.text("poolFile")
 	t.PoolMetaTicker, _ = o.text("poolMetaTicker")
@@ -113,7 +119,7 @@ func ParseTransferFile(b []byte) (TransferFile, error) {
 	t.SignedWitness = o.vals["signedWitness"]
 	t.DateSigned, _ = o.text("date-signed")
 	if t.SigningName == "" || len(t.TxBody) == 0 {
-		return TransferFile{}, fmt.Errorf("%w: signing-name or txBody", ErrBadCollection)
+		return TransferFile{}, fmt.Errorf("%w: signing-name or txBody", signing.ErrMalformed)
 	}
 	return t, nil
 }
@@ -122,7 +128,7 @@ func ParseTransferFile(b []byte) (TransferFile, error) {
 // little more: the id, the type and the whole body are equal, and the slot
 // exists. It does not look at the witness; Collection.Fill verifies that
 // (SPO-05d-INV-005, SPO-05d-PRE-010, SPO-05d-PRE-011).
-func (t TransferFile) Matches(c Collection) error {
+func (t TransferFile) Matches(c signing.Session) error {
 	if t.ID != c.ID {
 		return fmt.Errorf("%w: id %d, the collection is %d", ErrCollectionMismatch, t.ID, c.ID)
 	}
@@ -134,7 +140,7 @@ func (t TransferFile) Matches(c Collection) error {
 		return fmt.Errorf("%w: the transaction body differs", ErrCollectionMismatch)
 	}
 	if _, ok := c.Slot(t.SigningName); !ok {
-		return fmt.Errorf("%w: %q", ErrUnknownSlot, t.SigningName)
+		return fmt.Errorf("%w: %q", signing.ErrUnknownSlot, t.SigningName)
 	}
 	return nil
 }

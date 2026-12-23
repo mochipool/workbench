@@ -16,8 +16,11 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/catalyst"
 	domcat "github.com/mochipool/workbench/spo/internal/domain/catalyst"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/domain/relaybind"
+	"github.com/mochipool/workbench/spo/internal/domain/cose"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -32,28 +35,28 @@ type recDeriver struct {
 	calls [][2]uint32
 }
 
-func (r *recDeriver) DeriveCalidus(ctx context.Context, m *ports.Secret, a, i uint32) (ports.KeyPair, error) {
+func (r *recDeriver) DeriveCalidus(ctx context.Context, m *ports.Secret, a, i uint32) (keyport.KeyPair, error) {
 	r.calls = append(r.calls, [2]uint32{a, i})
 	return r.SoftwareKeys.DeriveCalidus(ctx, m, a, i)
 }
 
-func (r *recDeriver) DeriveVoting(ctx context.Context, m *ports.Secret, a, i uint32) (ports.KeyPair, string, error) {
+func (r *recDeriver) DeriveVoting(ctx context.Context, m *ports.Secret, a, i uint32) (keyport.KeyPair, string, error) {
 	r.calls = append(r.calls, [2]uint32{a, i})
 	return r.SoftwareKeys.DeriveVoting(ctx, m, a, i)
 }
 
-type fakeCalidusReader struct{ f ports.CalidusFilter }
+type fakeCalidusReader struct{ f chainport.CalidusFilter }
 
 func (*fakeCalidusReader) Source() chain.Source { return "fake registrations" }
-func (r *fakeCalidusReader) CalidusKeys(_ context.Context, f ports.CalidusFilter) ([]ports.CalidusEntry, error) {
+func (r *fakeCalidusReader) CalidusKeys(_ context.Context, f chainport.CalidusFilter) ([]chainport.CalidusEntry, error) {
 	r.f = f
-	return []ports.CalidusEntry{{PoolBech: "pool1abc", IDBech: calidusOfIt, PubKeyHex: strings.Repeat("ab", 32), Nonce: 9, HasNonce: true,
+	return []chainport.CalidusEntry{{PoolBech: "pool1abc", IDBech: calidusOfIt, PubKeyHex: strings.Repeat("ab", 32), Nonce: 9, HasNonce: true,
 		Epoch: 5, HasEpoch: true, TxHash: strings.Repeat("cd", 32), BlockTime: time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)}}, nil
 }
 
 // withRegistrations gives the fixture the capabilities of the Calidus and
 // Catalyst commands, with a recording deriver.
-func withRegistrations(f *stakeFix, d *recDeriver, reader ports.CalidusKeyReader) {
+func withRegistrations(f *stakeFix, d *recDeriver, reader chainport.CalidusKeyReader) {
 	old := f.deps.Wire
 	f.deps.Wire = func(st ports.Store, o WireOptions) (*Env, error) {
 		env, err := old(st, o)
@@ -141,16 +144,16 @@ func TestCalidusAndCatalystStateTheirNeedsFirst(t *testing.T) {
 // statement in the command itself: before the capabilities are checked and
 // before anything is asked of the operator.
 //
-// spec: SPO-Xidentity-SEC-008, SPO-Xrelaybind-SEC-018
+// spec: SPO-Xidentity-SEC-008, SPO-Xwalletproof-SEC-018
 func TestCalidusSignRefusesRawStatementInputInTheCommand(t *testing.T) {
 	f := newStakeFix(t) // no signing capability: only the command's own guard can answer first
 	for name, tc := range map[string]struct {
 		text string
 		want error
 	}{
-		"Sig_structure": {"\x84\x6aSignature1\x58\x1c", ports.ErrNotText},
-		"not utf-8":     {"a\xffb", ports.ErrNotText},
-		"reserved":      {"spo-relay-binding-v1 device x", relaybind.ErrRawStatementInput},
+		"Sig_structure": {"\x84\x6aSignature1\x58\x1c", signatureport.ErrNotText},
+		"not utf-8":     {"a\xffb", signatureport.ErrNotText},
+		"reserved":      {"spo-relay-binding-v1 device x", cose.ErrRawStatementInput},
 	} {
 		term := &scriptTerm{t: t}
 		err := f.run(t, term, "pool", "calidus", "sign", "c", tc.text)
@@ -253,7 +256,7 @@ func TestCalidusRegisterMetadata(t *testing.T) {
 	}
 	before := regList(t, f.dir)
 	err := f.run(t, &scriptTerm{t: t}, "pool", "calidus", "register-metadata", "c", "h", "--nonce", "5")
-	if err == nil || !errors.Is(err, ports.ErrNoHardwareSigner) && !strings.Contains(err.Error(), "hardware") {
+	if err == nil || !errors.Is(err, keyport.ErrNoHardwareSigner) && !strings.Contains(err.Error(), "hardware") {
 		t.Errorf("a hardware cold key: %v", err)
 	}
 	if after := regList(t, f.dir); len(after) != len(before) {
@@ -408,9 +411,9 @@ func TestClaimRewardsTakesTheExtras(t *testing.T) {
 	if !bytes.Contains(f.queue.got[0].Tx.CBOR, []byte("claim-demo")) || !bytes.Contains(f.queue.got[0].Tx.CBOR, []byte("thanks")) {
 		t.Error("the metadata file or the message is not in the claim")
 	}
-	// The payment filters are not a claim's flags.
-	if err := f.run(t, &scriptTerm{t: t}, "wallet", "claim-rewards", "s", "s.payment", "--utxo-limit", "2"); err == nil || !strings.Contains(err.Error(), "unknown flag") {
-		t.Errorf("%v", err)
+	// The payment filters narrow what the fee payer spends (SPO-01claimRewards-IF-006).
+	if err := f.run(t, &scriptTerm{t: t}, "wallet", "claim-rewards", "s", "s.payment", "--yes", "--only-utxo-with-asset", strings.Repeat("ff", 28)); err == nil || strings.Contains(err.Error(), "unknown flag") {
+		t.Errorf("a filter that leaves no input: %v", err)
 	}
 }
 

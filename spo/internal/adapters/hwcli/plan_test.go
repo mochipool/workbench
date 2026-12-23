@@ -15,7 +15,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // spec: SPO-Pfiles-OUT-004, SPO-Chw-IN-001, SPO-Ptx-SEC-001
@@ -53,11 +55,11 @@ func TestTheToolSeesNoSecretsAndTheWorkingDirectoryIsPrivateAndRemoved(t *testin
 	r.export(s, custody.RolePoolCold, "p", "1853H/1815H/0H/0H")
 	r.export(s, custody.RolePayment, "w", "1852H/1815H/0H/0/0")
 	cold := mustAs[custody.PoolCold](t, hwKey(custody.RolePoolCold, "p"))
-	if _, err := s.IssueOpCert(context.Background(), cold, ports.OpCertRequest{KesVKey: bytes.Repeat([]byte{3}, 32), Counter: 1, KesPeriod: 2}); err != nil {
+	if _, err := s.IssueOpCert(context.Background(), cold, signatureport.OpCertRequest{KesVKey: bytes.Repeat([]byte{3}, 32), Counter: 1, KesPeriod: 2}); err != nil {
 		t.Fatal(err)
 	}
 	body := realBody(t)
-	if _, err := s.WitnessWith(context.Background(), hwKey(custody.RolePayment, "w"), body, ports.HardwareTxOptions{ChangeKeys: []custody.KeyRef{hwKey(custody.RolePayment, "w")}}); err != nil {
+	if _, err := s.WitnessWith(context.Background(), hwKey(custody.RolePayment, "w"), body, txport.HardwareTxOptions{ChangeKeys: []custody.KeyRef{hwKey(custody.RolePayment, "w")}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Witness(context.Background(), hwKey(custody.RolePayment, "w"), legacyBody(t, "x")); err == nil {
@@ -142,11 +144,17 @@ func TestPlansAreRefusedOrAcceptedByTheDevicesProfile(t *testing.T) {
 		{"Trezor", "2.7.2", slot(custody.RoleDRep, W, custody.FeatDRepRegistration), false},
 		{"Trezor", "2.7.2", slot(custody.RoleDRep, W, custody.FeatDRepUpdate), false},
 		{"Trezor", "2.7.2", slot(custody.RolePayment, W, custody.FeatVote), false},
+		// As the source of cardano-hw-cli 1.20.0 says (SPO-Xcustody-INV-764): an owner only.
+		{"Trezor", "2.7.2", slot(custody.RoleStake, W, custody.FeatPoolRegistrationOwner), true},
+		{"Trezor", "2.7.2", slot(custody.RolePayment, W, custody.FeatPoolRegistrationOper), false},
+		{"Trezor", "2.7.2", slot(custody.RolePayment, W, custody.FeatPoolRetirement), false},
+		{"Ledger", "8.0.8", slot(custody.RolePayment, W, custody.FeatPoolRegistrationOper), true},
+		{"Keystone", "1.7.7", slot(custody.RolePayment, W, custody.FeatPoolRetirement), true},
 		{"Trezor", "2.7.2", slot(custody.RolePayment, W, custody.FeatDRepRegistration), false},
 	} {
 		r := newRig(t, c.vendor, c.app)
 		dir := native.Signers{Keys: hwIndex{}, Hardware: lazyFor(r)}
-		_, err := ports.PlanSignatures(dir, []custody.Slot{c.slot})
+		_, err := keyport.PlanSignatures(dir, []custody.Slot{c.slot})
 		var ue *custody.UnsupportedError
 		switch {
 		case c.ok && err != nil:
@@ -165,7 +173,7 @@ func TestTheDirectoryOpensTheSessionOnceAtPlanTimeAndNeverForSoftwareKeys(t *tes
 
 	// A key no device holds has no signer, and asking never touches the device.
 	nobody, _ := identity.KeyHashOf(make([]byte, 32))
-	if _, err := dir.SignerFor(custody.KeyRef{Role: custody.RolePayment, Identity: nobody}); !errors.Is(err, ports.ErrNoSignerFor) {
+	if _, err := dir.SignerFor(custody.KeyRef{Role: custody.RolePayment, Identity: nobody}); !errors.Is(err, keyport.ErrNoSignerFor) {
 		t.Fatalf("a key no device holds: %v", err)
 	}
 	if r.called("device", "version") != 0 {
@@ -184,23 +192,23 @@ func TestTheDirectoryOpensTheSessionOnceAtPlanTimeAndNeverForSoftwareKeys(t *tes
 	if n := r.called("device", "version"); n != 1 {
 		t.Errorf("the session was opened %d times", n)
 	}
-	if err := ports.CheckSigner(sg); err != nil {
+	if err := txport.CheckSigner(sg); err != nil {
 		t.Error(err)
 	}
-	if err := ports.CheckSignatureSigner(sg); err != nil {
+	if err := signatureport.CheckSignatureSigner(sg); err != nil {
 		t.Error(err)
 	}
 
 	// Without a hardware signer wired the error names what is missing.
 	_, err = native.Signers{Keys: hwIndex{}}.SignerFor(hwKey(custody.RolePayment, "w"))
-	if !errors.Is(err, ports.ErrNoHardwareSigner) || !strings.Contains(err.Error(), "cardano-hw-cli") || !strings.Contains(err.Error(), "device") {
+	if !errors.Is(err, keyport.ErrNoHardwareSigner) || !strings.Contains(err.Error(), "cardano-hw-cli") || !strings.Contains(err.Error(), "device") {
 		t.Errorf("%v", err)
 	}
 
 	// With no device the plan says why.
 	nr := newRig(t, "Ledger", "8.0.8", func(f *fakeCfg, c *hwcli.Config) { f.Device = "nodevice"; c.Timeout = 100 * time.Millisecond })
 	nl := lazyFor(nr)
-	_, err = ports.PlanSignatures(native.Signers{Keys: hwIndex{}, Hardware: nl}, []custody.Slot{{Label: "witness", Key: hwKey(custody.RolePayment, "w"),
+	_, err = keyport.PlanSignatures(native.Signers{Keys: hwIndex{}, Hardware: nl}, []custody.Slot{{Label: "witness", Key: hwKey(custody.RolePayment, "w"),
 		Demand: custody.Demand{Role: custody.RolePayment, Operation: custody.OpWitnessTx}}})
 	if err == nil || !strings.Contains(err.Error(), "unavailable") || !errors.Is(nl.Err(), hwcli.ErrNoDevice) {
 		t.Errorf("%v / %v", err, nl.Err())

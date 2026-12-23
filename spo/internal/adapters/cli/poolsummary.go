@@ -7,13 +7,16 @@ import (
 	"io"
 	"strings"
 
-	"github.com/mochipool/workbench/spo/internal/app/hwkeys"
 	"github.com/mochipool/workbench/spo/internal/app/keyring"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // poolConfirmer is the terminal confirmer of the pool commands. A pool
@@ -25,7 +28,7 @@ import (
 type poolConfirmer struct {
 	a     *app
 	store ports.NamedStore
-	ids   ports.TxIDCalculator
+	ids   txport.TxIDCalculator
 	// labels names a co-signer party by its fingerprint for display (nil: the
 	// fingerprint is shown). Display only: nothing is routed by a label.
 	labels partyLabeler
@@ -35,15 +38,27 @@ func isPoolKind(kind string) bool {
 	return kind == "pool registration" || kind == "pool re-registration" || kind == "pool retirement"
 }
 
-func (c poolConfirmer) Confirm(ctx context.Context, sum ports.TxSummary) (bool, error) {
+func (c poolConfirmer) Confirm(ctx context.Context, sum txport.TxSummary) (bool, error) {
 	if !isPoolKind(sum.Kind) {
 		return terminalConfirmer{c.a}.Confirm(ctx, sum)
 	}
 	printPoolSummary(ctx, c.a.d.Out, c.store, c.ids, sum, c.labels)
+	// spec: SPO-Xhosts-OUT-540
+	if sum.TickerReserved {
+		ok, err := c.ask(ctx, "The ticker protection list does not clear this ticker (see above). The chain does not enforce tickers. Go on with it all the same? [y/N] ")
+		if err != nil || !ok {
+			return false, err
+		}
+	}
 	q := "Sign and " + routeVerb(sum.Route) + " this transaction? [y/N] "
 	if sum.Stage == "body" {
 		q = "Build this transaction and collect its witnesses? Nothing is signed or sent yet. [y/N] "
 	}
+	return c.ask(ctx, q)
+}
+
+// ask is one question of a pool command; the default answer is No.
+func (c poolConfirmer) ask(ctx context.Context, q string) (bool, error) {
 	ans, err := c.a.term.ReadLine(ctx, q)
 	if errors.Is(err, ErrNoTerminal) {
 		return false, errors.New("no terminal to ask on; this command is always asked and has no --yes")
@@ -58,6 +73,10 @@ func (c poolConfirmer) Confirm(ctx context.Context, sum ports.TxSummary) (bool, 
 // slotInfo is one signature of a pool transaction as the operator sees it.
 type slotInfo struct {
 	name, role, holder string
+	// witness is who the descriptor says signs elsewhere; party is set when the
+	// slot is assigned to an enrolled party.
+	witness string
+	party   bool
 	// signed is nil when no collection says.
 	signed *bool
 	// key is the key the slot demands, resolved from the stored verification key,
@@ -96,7 +115,7 @@ func holderText(r ports.NamedReader, name string, skey, hws ports.Kind) string {
 // poolSlots lists the signatures of a registration (cold key, payer, every
 // owner: SPO-05c-INV-005) or of a retirement (payer, cold key), with who
 // holds each.
-func poolSlots(r ports.NamedReader, d *pool.Descriptor, poolN, payer string, retire bool, coll *pool.Collection, labels ...partyLabeler) []slotInfo {
+func poolSlots(r ports.NamedReader, d *pool.Descriptor, poolN, payer string, retire bool, coll *signing.Session, labels ...partyLabeler) []slotInfo {
 	cold := slotInfo{name: poolN + ".node", role: string(custody.RolePoolCold), holder: holderText(r, poolN, ports.NodeSKey, ports.NodeHwsFile)}.withKey(r, custody.RolePoolCold, poolN)
 	pay := slotInfo{name: payer, role: string(custody.RolePayment), holder: holderText(r, payer, ports.AddrSKey, ports.AddrHwsFile)}.withKey(r, custody.RolePayment, payer)
 	if retire {
@@ -111,6 +130,7 @@ func poolSlots(r ports.NamedReader, d *pool.Descriptor, poolN, payer string, ret
 				s = s.withKey(r, custody.RoleStake, o.Name)
 			} else {
 				s.holder = "signs elsewhere (" + o.Witness + ")"
+				s.witness = o.Witness
 			}
 			out = append(out, s)
 		}
@@ -125,12 +145,59 @@ func poolSlots(r ports.NamedReader, d *pool.Descriptor, poolN, payer string, ret
 					if len(labels) > 0 {
 						lab = labels[0]
 					}
+					out[i].party = true
 					out[i].holder = "remote party " + lab.label(r, sl.PartyFingerprint)
 				}
 			}
 		}
 	}
 	return out
+}
+
+// printOpenSlotSteps says how each kind of open slot is signed.
+//
+// spec: SPO-Xparty-OUT-008
+func printOpenSlotSteps(w io.Writer, name string, slots []slotInfo) {
+	var parties, files []slotInfo
+	for _, s := range slots {
+		switch {
+		case s.party:
+			parties = append(parties, s)
+		default:
+			files = append(files, s)
+		}
+	}
+	fmt.Fprintln(w, "Next:")
+	if len(parties) > 0 {
+		fmt.Fprintf(w, "  Ask the enrolled part%s: spo party request queue %s (over a session), or spo party request export %s --out DIR (by file).\n", map[bool]string{true: "y", false: "ies"}[len(parties) == 1], name, name)
+	}
+	if len(files) > 0 || len(slots) == 0 {
+		fmt.Fprintf(w, "  Have the witness file of each %sslot signed, and import it: spo pool witness import %s <file>\n", map[bool]string{true: "other "}[len(parties) > 0], name)
+	}
+	for _, s := range files {
+		if s.role == string(custody.RolePoolCold) {
+			fmt.Fprintf(w, "    the cold key: %s\n", coldFileHint(name))
+			continue
+		}
+		fmt.Fprintf(w, "    %s: spo pool witness export %s %s FILE\n", s.name, name, s.name)
+		if s.witness != "" {
+			fmt.Fprintf(w, "    %s belongs to no enrolled party (the descriptor says %q). %s\n", s.name, s.witness, toPartyHint(name, s.name))
+		}
+	}
+	fmt.Fprintln(w, "  Then run this command again.")
+}
+
+// coldFileHint is the way of a signature by a cold key on another computer.
+//
+// spec: SPO-Xparty-PRE-202
+func coldFileHint(name string) string {
+	return fmt.Sprintf("spo pool witness export %[1]s %[1]s.node FILE, carry FILE to the computer with the cold key, there: spo pool witness sign FILE --key %[1]s.node, carry it back", name)
+}
+
+// toPartyHint says how a slot is given to an enrolled party.
+func toPartyHint(poolName, slot string) string {
+	owner := strings.TrimSuffix(slot, ".staking")
+	return fmt.Sprintf("To ask a party over a session: enroll it, then spo pool witness assign %s %s PARTY with the name you enrolled it under. The transaction and the signatures collected so far stay.", poolName, owner)
 }
 
 func printSlots(w io.Writer, slots []slotInfo) {
@@ -150,7 +217,7 @@ func printSlots(w io.Writer, slots []slotInfo) {
 // printPoolSummary writes the summary of a pool registration or retirement.
 // It holds names, ids, amounts, URLs and hashes and no key material, and
 // never the registration protection key.
-func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, ids ports.TxIDCalculator, s ports.TxSummary, labels ...partyLabeler) {
+func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, ids txport.TxIDCalculator, s txport.TxSummary, labels ...partyLabeler) {
 	title := map[string]string{
 		"pool registration":    "Pool registration: first registration (pays the pool deposit)",
 		"pool re-registration": "Pool re-registration: an update of a registered pool (no deposit)",
@@ -158,6 +225,11 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 	}[s.Kind]
 	if s.Stage == "body" {
 		title += ", before the witnesses are collected"
+	}
+	tc := summaryClaims(ctx, s)
+	recorded := ""
+	if s.Recorded {
+		recorded = ", as recorded when it was built"
 	}
 	fmt.Fprintf(w, "\n%s\n", title)
 	fmt.Fprintf(w, "  pool         %s\n", shown(s.Account))
@@ -174,7 +246,7 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 				d = nil
 				return nil
 			}
-			var coll *pool.Collection
+			var coll *signing.Session
 			if ids != nil {
 				coll, _ = d.Collection(ids.TransactionID)
 			}
@@ -220,9 +292,18 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 			fmt.Fprintf(w, "  meta hash    %s\n", shown(d.Text(pool.FieldMetaHash)))
 		}
 		if s.Deposit > 0 {
-			fmt.Fprintf(w, "  deposit      %s (paid)\n", lovelaceText(s.Deposit))
+			fmt.Fprintf(w, "  deposit      %s (paid%s)\n", lovelaceText(s.Deposit), recorded)
 		} else {
-			fmt.Fprintf(w, "  deposit      none\n")
+			switch {
+			case s.Kind == "pool registration":
+				// The body was built by an earlier run, or is a stored collection's:
+				// "none" would be false, because the ledger takes the deposit.
+				//
+				// spec: SPO-Xparty-OUT-008
+				fmt.Fprintf(w, "  deposit      PAID by this transaction: the pool deposit of the network (the amount is not known here)\n")
+			default:
+				fmt.Fprintf(w, "  deposit      none\n")
+			}
 		}
 	}
 	if s.Source != "" {
@@ -242,14 +323,31 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 			label = "change"
 		}
 		fmt.Fprintf(w, "  %-12s %s  %s\n", label, shown(string(o.Address)), lovelaceText(o.Lovelace))
+		for _, as := range o.Assets {
+			fmt.Fprintf(w, "  %-12s   + %d %s\n", "", as.Quantity, assetText(as.Asset))
+			tc.under(w, "                   ", as.Asset, as.Quantity, false)
+		}
 	}
+	tc.printNote(w)
 	if s.Fee > 0 {
 		fmt.Fprintf(w, "  fee          %s\n", lovelaceText(s.Fee))
 	} else {
-		fmt.Fprintf(w, "  fee          (shown with the final transaction)\n")
+		fmt.Fprintf(w, "  fee          (fixed in the transaction)\n")
+	}
+	printWarnings(w, s)
+	if s.Leaving > 0 {
+		who := s.Source
+		if who == "" {
+			who = "the paying address"
+		}
+		fmt.Fprintf(w, "  LEAVES       %s leaves %s in all%s\n", lovelaceText(s.Leaving), shown(who), recorded)
 	}
 	if s.TTL > 0 {
-		fmt.Fprintf(w, "  valid until  slot %d\n", s.TTL)
+		end := fmt.Sprintf("slot %d", s.TTL)
+		if !s.ValidUntil.IsZero() {
+			end = validText(s.TTL, s.ValidUntil, s.ValidUntil.Add(-s.ValidFor))
+		}
+		fmt.Fprintf(w, "  valid until  %s\n", end)
 	}
 	for _, m := range s.Message {
 		fmt.Fprintf(w, "  message      %s\n", shown(m))
@@ -276,6 +374,13 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 	if s.Kind != "pool retirement" {
 		fmt.Fprintf(w, "  WARNING      the pledge must stay in the owners' delegated stake while the pool is registered, and the deposit comes back only when the pool retires\n")
 	}
+	if s.TickerCheck != "" {
+		label := "ticker list"
+		if s.TickerReserved {
+			label = "WARNING"
+		}
+		fmt.Fprintf(w, "  %-12s %s\n", label, shown(s.TickerCheck))
+	}
 	for _, u := range s.Unchecked {
 		fmt.Fprintf(w, "  NOT CHECKED  %s\n", shown(u))
 	}
@@ -290,8 +395,8 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 // registry) is shown as the fingerprint. It is display only; a slot is routed
 // by the fingerprint, never by a label (ADR 0010 decision 4).
 type partyLabeler struct {
-	reg     ports.PartyRegistry
-	signers ports.SignerDirectory
+	reg     partyport.PartyRegistry
+	signers keyport.SignerDirectory
 }
 
 func (l partyLabeler) label(r ports.NamedReader, fp party.Fingerprint) string {
@@ -334,11 +439,11 @@ func (l partyLabeler) describe(ctx context.Context, nstore ports.NamedStore, slo
 		switch {
 		case err != nil:
 			text = "NOT signable here: " + err.Error()
-		case len(conn) == 0 && hwkeys.OnDevice(l.signers, s.key):
+		case len(conn) == 0 && txport.OnDevice(l.signers, s.key):
 			text = "hardware wallet (none connected)"
 		case len(conn) == 0:
 			text = "NOT in this workspace"
-		case hwkeys.IsHardware(conn[0].Signer):
+		case txport.IsHardware(conn[0].Signer):
 			text = "hardware wallet"
 		case conn[0].Deferred:
 			text = "signs elsewhere (a co-signer)"

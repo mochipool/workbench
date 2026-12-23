@@ -6,13 +6,13 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // recHook writes "single-source <read>" to the rig's call log, so a test can
 // compare its position with the signer, the queue and the store; err makes it
 // fail.
-func (r *rig) recHook(err error) ports.SingleSourceHook {
+func (r *rig) recHook(err error) chainport.SingleSourceHook {
 	return func(_ context.Context, read, source string) error {
 		r.l.add("single-source " + read + " [" + source + "]")
 		return err
@@ -59,7 +59,7 @@ func TestSingleSourceWithoutAHookIsRefused(t *testing.T) {
 	r := newRig(t)
 	uc := r.dereg(2_000_000)
 	uc.OnSingle = nil
-	if _, err := uc.Run(bg, deregReq); !errors.Is(err, ports.ErrNoSingleSourceHook) {
+	if _, err := uc.Run(bg, deregReq); !errors.Is(err, chainport.ErrNoSingleSourceHook) {
 		t.Fatalf("%v", err)
 	}
 	if r.l.count("witness") != 0 || r.l.count("enqueue") != 0 {
@@ -68,7 +68,7 @@ func TestSingleSourceWithoutAHookIsRefused(t *testing.T) {
 	g := newRig(t)
 	gen := g.gen08a()
 	gen.OnSingle = nil
-	if _, err := gen.Run(bg, "w"); !errors.Is(err, ports.ErrNoSingleSourceHook) || g.store.writes != 0 {
+	if _, err := gen.Run(bg, "w"); !errors.Is(err, chainport.ErrNoSingleSourceHook) || g.store.writes != 0 {
 		t.Fatalf("%v, %d writes", err, g.store.writes)
 	}
 }
@@ -122,7 +122,7 @@ func TestGenerateDeregistrationRecordsBeforeWriting(t *testing.T) {
 // The delegation's pool read records before anything is signed or queued, and a
 // failing hook stops it.
 func TestDelegationRecordsThePoolSingleSourceFirst(t *testing.T) {
-	down := &namedPools{src: "blockfrost", r: chain.Unknown[chain.PoolState]("HTTP 503")}
+	down := &namedPools{src: "ogmios", r: chain.Unknown[chain.PoolState]("HTTP 503")}
 	run := func(hookErr error) *rig {
 		r := newRig(t)
 		r.rewards.r = registered(nil)
@@ -148,4 +148,4 @@ func TestDelegationRecordsThePoolSingleSourceFirst(t *testing.T) {
 
 // noopHook accepts every single-source read without recording it, for tests
 // that are about something else.
-var noopHook ports.SingleSourceHook = func(context.Context, string, string) error { return nil }
+var noopHook chainport.SingleSourceHook = func(context.Context, string, string) error { return nil }

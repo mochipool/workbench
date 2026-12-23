@@ -1,3 +1,5 @@
+//go:build unix
+
 // Package secretfd is the one place a secret is written to an inherited file
 // descriptor. The release binary must be unable to put a signing key or other
 // secret on persistent storage unencrypted, so a descriptor that could be a
@@ -39,7 +41,9 @@ func Check(flag string, fd int) error {
 		}
 		break
 	}
-	switch st.Mode & unix.S_IFMT {
+	// Mode is 16 bits wide on darwin.
+	mode := uint32(st.Mode) & unix.S_IFMT
+	switch mode {
 	case unix.S_IFIFO:
 	case unix.S_IFSOCK:
 		// Only a Unix-domain socket: a TCP or other network socket would send
@@ -52,7 +56,7 @@ func Check(flag string, fd int) error {
 			return fmt.Errorf("%w: --%s %d is a network socket, not a Unix socket; %s", ErrNotAPipe, flag, fd, tail(flag))
 		}
 	default:
-		return fmt.Errorf("%w: --%s %d is %s; %s", ErrNotAPipe, flag, fd, kind(st.Mode&unix.S_IFMT), tail(flag))
+		return fmt.Errorf("%w: --%s %d is %s; %s", ErrNotAPipe, flag, fd, kind(mode), tail(flag))
 	}
 	fl, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
 	if err != nil {

@@ -15,6 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	stk "github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Help text of the two policy flags. They never default to on: each one
@@ -37,6 +38,8 @@ type stakeFlags struct {
 	extra extraFlags
 	yes   bool
 	payer string
+	// collect names a witness collection to open in place of sending.
+	collect string
 	// stored makes a delegation use the certificate already stored.
 	stored bool
 
@@ -50,6 +53,7 @@ type stakeFlags struct {
 func (f *stakeFlags) add(cmd *cobra.Command, payer, allow, single bool) {
 	cmd.Flags().StringArrayVar(&f.messages, "message", nil, "CIP-20 message line, at most 64 bytes (repeatable)")
 	cmd.Flags().BoolVar(&f.yes, "yes", false, "approve without asking (the summary is still printed)")
+	cmd.Flags().StringVar(&f.collect, "collect", "", collectHelp)
 	if payer {
 		cmd.Flags().StringVar(&f.payer, "payer", "", "name of the stored address that pays the fee")
 	}
@@ -85,6 +89,8 @@ func (f *stakeFlags) hint(err error) error {
 		h = "pass --single-source to go on with one source: a false answer from one provider can cost the deposit or the rewards; the summary will say so"
 	case f.hasAllow && !f.allowUnverified && (errors.Is(err, stake.ErrNoChainReader) || errors.Is(err, stake.ErrUnverified) || errors.Is(err, stk.ErrUnknown)):
 		h = "pass --allow-unverified to go on without that check (an unchecked answer only makes the ledger reject the transaction); the summary lists every check that was skipped"
+	case f.collect == "" && (errors.Is(err, stake.ErrNoSigningKey) || errors.Is(err, wallet.ErrNoStakeKey) || errors.Is(err, wallet.ErrNoSigningKey)):
+		h = collectHint
 	default:
 		return err
 	}
@@ -106,7 +112,7 @@ func (a *app) pipeline(s *session, env *Env, yes bool) txflow.Pipeline {
 	p := txflow.Pipeline{
 		Signers: env.Signers, Min: env.MinOutputCalculator, Fees: env.FeeEstimator, Bodies: env.TxBodyBuilder,
 		Assembler: env.TxAssembler, Confirmer: terminalConfirmer{a}, Submitter: env.Submitter, Queue: env.Queue,
-		Canonicalizer: env.Canonicalizer,
+		Canonicalizer: env.Canonicalizer, Viewer: env.TxViewer,
 	}
 	if n := env.SharedHostNote(); n != "" {
 		p.SourceNotes = []string{n}
@@ -126,6 +132,13 @@ func (a *app) stakeBase(s *session, env *Env, yes bool) stake.Base {
 		Pipeline: a.pipeline(s, env, yes), NetworkID: env.NetworkID,
 		Files: env.MetadataFiles, Encrypter: env.MsgEncrypter,
 	}
+}
+
+// stakeTxBase is stakeBase for a command that takes --collect.
+func (a *app) stakeTxBase(s *session, env *Env, f *stakeFlags, wo WireOptions) stake.Base {
+	b := a.stakeBase(s, env, f.yes)
+	b.Pipeline.Collect = a.collector(s, env, wo, f.collect)
+	return b
 }
 
 // outcome is what a stake transaction command reports.
@@ -152,9 +165,9 @@ func artefact(r ports.NamedRef) string { return r.Name + "." + string(r.Kind) }
 func (a *app) report(o outcome, f *stakeFlags, env *Env, wo WireOptions) {
 	w := a.d.Out
 	if o.ApprovalSkipped {
-		sum := ports.TxSummary{
+		sum := txport.TxSummary{
 			Kind: o.kind, Account: o.account, Source: o.payer, Inputs: o.Inputs, Outputs: o.Outputs, Fee: o.Fee, TTL: o.TTL, Message: f.messages,
-			Size: o.Size, TxID: o.TxID, Route: routeName(o.Queued), Deposit: o.Deposit, Refund: o.Refund,
+			Size: o.Size, TxID: o.TxID, Route: collectRoute(o.Collecting, o.Queued), Deposit: o.Deposit, Refund: o.Refund,
 			Sources: o.Sources, SingleSource: o.SingleSource, Unchecked: o.Unchecked,
 		}
 		if n := env.SharedHostNote(); n != "" && len(o.Sources) >= 2 {
@@ -173,6 +186,13 @@ func (a *app) report(o outcome, f *stakeFlags, env *Env, wo WireOptions) {
 	}
 }
 
+func collectRoute(collecting, queued bool) string {
+	if collecting {
+		return txflow.RouteCollect
+	}
+	return routeName(queued)
+}
+
 func routeName(queued bool) string {
 	if queued {
 		return "queue"
@@ -183,7 +203,8 @@ func routeName(queued bool) string {
 // printStakeSummary writes what a stake operation does: the account, the
 // attachments, the money that moves, and what the facts rest on. It holds
 // names, addresses and amounts, and no key material.
-func printStakeSummary(w io.Writer, s ports.TxSummary) {
+func printStakeSummary(w io.Writer, s txport.TxSummary, claims ...*tokenClaims) {
+	tc := claimOf(claims)
 	title := s.Kind
 	if title != "" {
 		title = strings.ToUpper(title[:1]) + title[1:]
@@ -210,11 +231,12 @@ func printStakeSummary(w io.Writer, s ports.TxSummary) {
 		}
 	}
 	if s.Amount != "" {
-		fmt.Fprintf(w, "  amount       %s\n", shownAny(s.Amount))
+		fmt.Fprintf(w, "  amount       %s\n", amountText(shownAny(s.Amount)))
 	}
 	for _, at := range s.Attachments {
 		fmt.Fprintf(w, "  attaches     %s\n", shown(at))
 	}
+	printAnchor(w, "anchor doc   ", s.Anchor)
 	if s.Withdrawal > 0 {
 		fmt.Fprintf(w, "  withdrawal   %s\n", lovelaceText(s.Withdrawal))
 	}
@@ -227,6 +249,15 @@ func printStakeSummary(w io.Writer, s ports.TxSummary) {
 	if s.Inputs > 0 {
 		fmt.Fprintf(w, "  inputs       %d\n", s.Inputs)
 	}
+	for _, m := range s.Minted {
+		q, neg := magnitude(m.Quantity)
+		label, sign := "mints", "+"
+		if neg {
+			label, sign = "burns", "-"
+		}
+		fmt.Fprintf(w, "  %-12s %s%d %s\n", label, sign, q, assetText(m.Asset))
+		tc.under(w, "               ", m.Asset, q, neg)
+	}
 	for i, o := range s.Outputs {
 		label := "output"
 		if i == len(s.Outputs)-1 {
@@ -235,9 +266,12 @@ func printStakeSummary(w io.Writer, s ports.TxSummary) {
 		fmt.Fprintf(w, "  %-12s %s  %s\n", label, shownAny(o.Address), lovelaceText(o.Lovelace))
 		for _, as := range o.Assets {
 			fmt.Fprintf(w, "  %-12s   + %d %s\n", "", as.Quantity, assetText(as.Asset))
+			tc.under(w, "                   ", as.Asset, as.Quantity, false)
 		}
 	}
+	tc.printNote(w)
 	fmt.Fprintf(w, "  fee          %s\n", lovelaceText(s.Fee))
+	printWarnings(w, s)
 	if s.TTL > 0 {
 		fmt.Fprintf(w, "  valid until  slot %d\n", s.TTL)
 	}
@@ -272,7 +306,7 @@ func printStakeSummary(w io.Writer, s ports.TxSummary) {
 
 func (a *app) stakeCommand() *cobra.Command {
 	st := &cobra.Command{Use: "stake", Short: "Stake addresses: register, delegate, vote-delegate, deregister, status"}
-	st.AddCommand(a.stakeRegisterCommand(), a.stakeDelegationCertCommand(), a.stakeDelegateCommand(),
+	st.AddCommand(a.stakeRegisterCommand(), a.stakeExportKeyCommand(), a.stakeImportKeyCommand(), a.stakeDelegationCertCommand(), a.stakeDelegateCommand(),
 		a.stakeVoteCertCommand(), a.stakeVoteDelegateCommand(), a.stakeDeregisterCommand(), a.stakeStatusCommand())
 	return st
 }
@@ -300,8 +334,9 @@ was made, so the answer is unknown and the command refuses until you pass
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			spec := envSpec{flags: &f.chain, config: true, needs: stakeTxNeeds(CapCerts), extras: &f.extra}
+			spec = collectSpec(spec, f.collect)
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, wo WireOptions) error {
-				uc := stake.RegisterStakeAddress{Base: a.stakeBase(s, env, f.yes), Certs: env.Certs, Rewards: env.Rewards, AllowUnverified: f.allowUnverified}
+				uc := stake.RegisterStakeAddress{Base: a.stakeTxBase(s, env, &f, wo), Certs: env.Certs, Rewards: env.Rewards, AllowUnverified: f.allowUnverified}
 				res, err := uc.Run(ctx, stake.RegisterRequest{Stake: args[0], Payer: args[1], Message: f.messages, Extras: f.extra.ex, Passphrase: f.extra.pass})
 				if err != nil {
 					return f.hint(err)
@@ -373,6 +408,7 @@ second source or --single-source; a mode that cannot read pools at all needs
 				needs = append(needs, CapCerts)
 			}
 			spec := envSpec{flags: &f.chain, config: true, needs: needs, extras: &f.extra}
+			spec = collectSpec(spec, f.collect)
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, wo WireOptions) error {
 				var stored []ports.NamedRef
 				if !f.stored {
@@ -383,7 +419,7 @@ second source or --single-source; a mode that cannot read pools at all needs
 					stored = append(stored, gen.Ref)
 				}
 				uc := stake.RegisterPoolDelegation{
-					Base: a.stakeBase(s, env, f.yes), Certs: env.CertDecoder, Builder: env.Addresses,
+					Base: a.stakeTxBase(s, env, &f, wo), Certs: env.CertDecoder, Builder: env.Addresses,
 					Pools: env.Pools, PoolCross: env.PoolCross, Rewards: env.Rewards, Sources: f.policy(), OnSingle: a.singleSourceHook(s, "spo stake delegate"), AllowUnverified: f.allowUnverified,
 				}
 				res, err := uc.Run(ctx, stake.DelegationRegisterRequest{Delegator: args[0], Payer: payerOr(f.payer, args[0]), Message: f.messages, Extras: f.extra.ex, Passphrase: f.extra.pass})
@@ -466,6 +502,7 @@ the summary lists each check that was not made.`,
 				needs = append(needs, CapCerts)
 			}
 			spec := envSpec{flags: &f.chain, config: true, needs: needs, extras: &f.extra}
+			spec = collectSpec(spec, f.collect)
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, wo WireOptions) error {
 				var stored []ports.NamedRef
 				if !f.stored {
@@ -477,7 +514,7 @@ the summary lists each check that was not made.`,
 					stored = append(stored, gen.Ref)
 				}
 				uc := stake.RegisterVoteDelegation{
-					Base: a.stakeBase(s, env, f.yes), Certs: env.CertDecoder, Builder: env.Addresses,
+					Base: a.stakeTxBase(s, env, &f, wo), Certs: env.CertDecoder, Builder: env.Addresses,
 					DReps: env.DReps, Rewards: env.Rewards, AllowUnverified: f.allowUnverified,
 				}
 				res, err := uc.Run(ctx, stake.DelegationRegisterRequest{Delegator: args[0], Payer: payerOr(f.payer, args[0]), Message: f.messages, Extras: f.extra.ex, Passphrase: f.extra.pass})
@@ -509,12 +546,13 @@ deposit open.
 
 The reward balance and the refund rest on one read of the account, where a
 false answer can cost the deposit or the rewards. It needs a second
-independent provider to agree (spo provider set blockfrost), or --single-source
-to go on with one. Providers that disagree are refused whatever the flag. The
+independent provider to agree (spo provider set demeter or ogmios), or
+--single-source to go on with one. Providers that disagree are refused whatever the flag. The
 summary names the sources and says when it was one.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			spec := envSpec{flags: &f.chain, config: true, needs: stakeTxNeeds(CapCerts, CapCertDecode, CapRewards), extras: &f.extra}
+			spec = collectSpec(spec, f.collect)
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, wo WireOptions) error {
 				gen, err := stake.GenerateDeregistrationCertificate{
 					Store: s.Store, Addresses: env.AddressInspector, Certs: env.Certs, Account: env.Rewards, CrossCheck: env.CrossCheck,
@@ -524,7 +562,7 @@ summary names the sources and says when it was one.`,
 					return f.hint(err)
 				}
 				uc := stake.DeregisterStakeAddress{
-					Base: a.stakeBase(s, env, f.yes), Certs: env.CertDecoder, Account: env.Rewards, CrossCheck: env.CrossCheck, Sources: f.policy(),
+					Base: a.stakeTxBase(s, env, &f, wo), Certs: env.CertDecoder, Account: env.Rewards, CrossCheck: env.CrossCheck, Sources: f.policy(),
 					OnSingle: a.singleSourceHook(s, "spo stake deregister"),
 				}
 				res, err := uc.Run(ctx, stake.RegisterRequest{Stake: args[0], Payer: args[1], Message: f.messages, Extras: f.extra.ex, Passphrase: f.extra.pass})
@@ -638,18 +676,20 @@ sign. The balance is the one read at the start of the run; a stale balance
 only makes the ledger reject the transaction, so one source is enough.
 
 Offline, the balance comes from the transfer file, which must hold the stake
-address (01_workOffline add).`,
+address (spo offline add).`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			spec := envSpec{flags: &f.chain, config: true, needs: stakeTxNeeds(CapRewards), extras: &f.extra}
+			spec = collectSpec(spec, f.collect)
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, wo WireOptions) error {
 				p := a.pipeline(s, env, f.yes)
 				uc := wallet.ClaimRewards{
 					Store: s.Store, Signers: env.Signers, Utxos: env.Utxos, Params: env.Params, Tip: env.Tip, Addresses: env.AddressInspector,
 					Min: env.MinOutputCalculator, Fees: env.FeeEstimator, Bodies: env.TxBodyBuilder, Assembler: env.TxAssembler,
 					Confirmer: p.Confirmer, Rewards: env.Rewards, Submitter: p.Submitter, Queue: p.Queue, NetworkID: env.NetworkID,
-					Files: env.MetadataFiles, Encrypter: env.MsgEncrypter, Canonicalizer: env.Canonicalizer, Handles: env.Handles,
+					Files: env.MetadataFiles, Encrypter: env.MsgEncrypter, Canonicalizer: env.Canonicalizer, Viewer: env.TxViewer, Handles: env.Handles,
 				}
+				uc.Collect = a.collector(s, env, wo, f.collect)
 				if f.yes {
 					uc.Approval = wallet.ApprovalSkip
 				}
@@ -659,10 +699,10 @@ address (01_workOffline add).`,
 					return f.hint(err)
 				}
 				if res.ApprovalSkipped {
-					printStakeSummary(a.d.Out, ports.TxSummary{
+					printStakeSummary(a.d.Out, txport.TxSummary{
 						Kind: "rewards withdrawal", Account: args[0], Source: res.Payer, Destination: res.Destination, Withdrawal: res.Withdrawn,
 						Inputs: res.Inputs, Outputs: res.Outputs, Fee: res.Fee, TTL: res.TTL, Message: f.messages, Size: res.Size,
-						TxID: res.TxID, Route: routeName(res.Queued), Sources: []chain.Source{res.Source},
+						TxID: res.TxID, Route: collectRoute(res.Collecting, res.Queued), Sources: []chain.Source{res.Source},
 					})
 				}
 				switch {
@@ -676,6 +716,6 @@ address (01_workOffline add).`,
 		},
 	}
 	f.add(cmd, true, false, false)
-	f.extra.add(cmd, &f.messages, extraCert)
+	f.extra.add(cmd, &f.messages, extraSend)
 	return cmd
 }

@@ -95,6 +95,10 @@ type TxStatus struct {
 	// them leaves HaveConfirmations false.
 	Confirmations     uint64
 	HaveConfirmations bool
+	// AtLeast: Confirmations is a lower bound. The provider cannot name the
+	// block that holds the transaction and counts from a block that is at or
+	// after it (SPO-Xconfirm-INV-101 to the node's reader).
+	AtLeast bool
 }
 
 // Depth is the number of confirmations of a transaction in a block, and
@@ -129,7 +133,9 @@ func (s TxStatus) Text() string {
 		if len(parts) > 0 {
 			out += " (" + strings.Join(parts, ", ") + ")"
 		}
-		if s.HaveConfirmations {
+		if s.HaveConfirmations && s.AtLeast {
+			out += fmt.Sprintf(", at least %d confirmation(s)", s.Confirmations)
+		} else if s.HaveConfirmations {
 			out += fmt.Sprintf(", %d confirmation(s)", s.Confirmations)
 		} else {
 			out += ", depth not stated"
@@ -160,8 +166,8 @@ const (
 	// VerdictConfirmed: every provider says it is in a block, at the depth
 	// asked.
 	VerdictConfirmed
-	// VerdictDisagree: one provider has it in a block or a mempool and another
-	// says it has not seen it.
+	// VerdictDisagree: one provider has it in a block and another says it has
+	// not seen it.
 	VerdictDisagree
 	// VerdictPartial: at least one provider has seen it and the others gave no
 	// usable answer. Never reported as confirmed.
@@ -200,6 +206,8 @@ func Assess(answers []ProviderAnswer, want uint64) Verdict {
 			return VerdictUnknown // a silent provider keeps "not seen" from being said
 		}
 		return VerdictNotSeen
+	case none > 0 && mempool == seen:
+		return VerdictPending // in a mempool here and in no block there: no contradiction
 	case none > 0:
 		return VerdictDisagree
 	case unknown > 0:

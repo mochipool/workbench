@@ -33,35 +33,59 @@ import (
 	"fmt"
 	"time"
 
+	appmail "github.com/mochipool/workbench/spo/internal/app/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
+	"github.com/mochipool/workbench/spo/internal/ports/mailport"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
 // Node is what both roles need.
 type Node struct {
 	Store   ports.NamedStore
-	Parties ports.PartyRegistry
-	Replay  ports.ReplayLog
-	Kit     ports.IdentityKit
-	Viewer  ports.TxViewer
-	Clock   ports.Clock
-	Chain   Chain
+	Parties partyport.PartyRegistry
+	// Boxes is the repository of the outbox, which is the Mail context's.
+	Boxes  mailport.Outboxes
+	Replay partyport.ReplayLog
+	Kit    partyport.IdentityKit
+	Viewer reviewport.TxViewer
+	Clock  ports.Clock
+	Chain  Chain
 	// Offline is a coordinator in offline mode: it has no network transport
 	// and exchanges envelopes by file only (SPO-Xparty-MODE-001). A network
 	// transport is refused on the way out and on the way in.
 	Offline bool
+	// HoldUnpadded gives holders the envelopes at their own length ([mail]
+	// hold_padding = false in spo.toml).
+	HoldUnpadded bool
+	// Proofs is what the fresh wallet proof needs (SPO-Xparty-INV-101). The zero
+	// value refuses to ask, to answer and to take an answer.
+	Proofs ProofKit
+	// Link moves the peer link to a node key that a rotation puts in place of
+	// another. Without it no such rotation is accepted.
+	Link partyport.PeerMover
+	// broughtBy is the holder that handed over the envelope in hand, zero when its
+	// sender did. Only Desk.inside sets it, on a copy.
+	broughtBy party.Fingerprint
 }
 
-// ErrOffline: a network transport was offered in offline mode
-// (SPO-Xparty-MODE-001).
-var ErrOffline = errors.New("offline mode has no network transport: envelopes are exchanged by file only")
+// intake is what takes the envelopes of this node.
+func (n Node) intake() appmail.Intake {
+	return appmail.Intake{Outbox: n.Outbox(), Replay: n.Replay, BroughtBy: n.broughtBy}
+}
+
+// ErrOffline is app/mail's.
+var ErrOffline = appmail.ErrOffline
 
 // Chain gives the current slot and the wall-clock time of a slot. The slot
 // is the chain tip's when a tip is available and the clock's otherwise
 // (SPO-Xparty-INV-015); the clock needs the genesis.
 type Chain struct {
-	Tip     ports.TipReader // may be nil: the clock decides
-	Genesis ports.GenesisReader
+	Tip     chainport.TipReader // may be nil: the clock decides
+	Genesis chainport.GenesisReader
 }
 
 // ErrNoChainTime: neither a tip nor a genesis is available, so neither expiry
@@ -82,10 +106,7 @@ func (c Chain) Slot(ctx context.Context, now time.Time) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if g.SlotLength <= 0 || now.Before(g.SystemStart) {
-		return 0, nil
-	}
-	return uint64(now.Sub(g.SystemStart) / g.SlotLength), nil
+	return g.SlotAt(now)
 }
 
 // slotTimer fetches the genesis once and returns the function that turns a
@@ -98,20 +119,14 @@ func (c Chain) slotTimer(ctx context.Context) func(uint64) (time.Time, error) {
 	}
 	g, err := c.Genesis.Genesis(ctx)
 	return func(slot uint64) (time.Time, error) {
-		switch {
-		case err != nil:
+		if err != nil {
 			return time.Time{}, err
-		case g.SlotLength <= 0:
-			return time.Time{}, errors.New("the genesis has no slot length")
-		case slot > uint64((1<<62)/g.SlotLength):
-			return time.Time{}, errors.New("the slot is beyond any time")
 		}
-		return g.SystemStart.Add(time.Duration(slot) * g.SlotLength), nil
+		return g.SlotTime(slot)
 	}
 }
 
-// SlotTime is the wall-clock time at the start of a slot, measured from the
-// genesis' system start at its slot length.
+// SlotTime is the wall-clock time at the start of a slot (chain.Genesis.SlotTime).
 func (c Chain) SlotTime(ctx context.Context, slot uint64) (time.Time, error) {
 	if c.Genesis == nil {
 		return time.Time{}, ErrNoChainTime
@@ -120,13 +135,7 @@ func (c Chain) SlotTime(ctx context.Context, slot uint64) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	if g.SlotLength <= 0 {
-		return time.Time{}, errors.New("the genesis has no slot length")
-	}
-	if slot > uint64((1<<62)/g.SlotLength) {
-		return time.Time{}, errors.New("the slot is beyond any time")
-	}
-	return g.SystemStart.Add(time.Duration(slot) * g.SlotLength), nil
+	return g.SlotTime(slot)
 }
 
 // Transport says how envelopes leave: the sender and what it is. The cold-key
@@ -135,33 +144,10 @@ func (c Chain) SlotTime(ctx context.Context, slot uint64) (time.Time, error) {
 // tailcat.Client.Transport make one, and a call site cannot set it by hand.
 // The zero Transport is of unknown kind, which every cold-key check treats as
 // a network.
-type Transport = ports.Transport
+type Transport = envelopeport.Transport
 
-// ErrTransportKind: a transport of unknown kind was offered where the kind
-// must be stated.
-var ErrTransportKind = errors.New("the transport's kind is not stated: it is neither the file nor a network transport")
-
-// Handled is what one incoming envelope did. A refusal is a normal outcome,
-// not an error: it is recorded and nothing goes back to the sender
-// (SPO-Xparty-INV-006). An error is a failure of the machinery.
-type Handled struct {
-	Type      party.Type
-	Sender    party.Fingerprint // set when HasSender: the party the signature verified for
-	HasSender bool
-	Refused   bool
-	Reason    string // the audit reason of a refusal, or why an effect was none
-	Effect    string // what happened when not refused: "filled", "acknowledged", "refusal-recorded", "hello", ...
-	// Complete: the collection this response filled is now complete
-	// (SPO-Xparty-OUT-005).
-	Complete bool
-	// Request is the stored request a signer now holds, or answered again.
-	Request party.MessageID
-}
-
-// Outward is the one response a sender gets for a refusal: nothing
-// (SPO-Xparty-INV-006). It exists so a transport loop has a single place to
-// ask, and tests can assert it.
-func (h Handled) Outward() []byte { return nil }
+// ErrTransportKind is app/mail's.
+var ErrTransportKind = appmail.ErrTransportKind
 
 func hexFP(f party.Fingerprint) string { return hex.EncodeToString(f[:]) }
 
@@ -186,49 +172,27 @@ func msgOfHex(s string) (m party.MessageID, err error) {
 	return m, nil
 }
 
+func hexCollOf(s string) (c party.CollectionID, err error) {
+	b, err := hex.DecodeString(s)
+	if err != nil || len(b) != len(c) {
+		return c, fmt.Errorf("collection id %q", s)
+	}
+	copy(c[:], b)
+	return c, nil
+}
+
 func hexColl(c party.CollectionID) string { return hex.EncodeToString(c[:]) }
 
 func hexHash(h [32]byte) string { return hex.EncodeToString(h[:]) }
 
-// loadParties reads the registry once for an Open: a lookup over the slice
-// cannot fail half way.
+// loadParties is Intake.Lookup.
 func (n Node) loadParties(r ports.NamedReader) (func(party.Fingerprint) (party.Party, bool), []party.Party, error) {
-	ps, err := n.Parties.List(r)
-	if err != nil {
-		return nil, nil, err
-	}
-	return func(fp party.Fingerprint) (party.Party, bool) {
-		for _, p := range ps {
-			if p.Fingerprint == fp {
-				return p, true
-			}
-		}
-		return party.Party{}, false
-	}, ps, nil
+	return n.intake().Lookup(r)
 }
 
-// refusalEvent records a refused envelope: the reason and, when the
-// signature verified, the sender (SPO-Xparty-INV-006). A refusal from an
-// authenticated sender is a security event; one that failed before the
-// signature step is noise, kept in its own small ring and counter where it
-// cannot push a security event out (SPO-Xparty-INV-023).
-func (n Node) refusalEvent(ctx context.Context, local ports.EnvelopeOpener, err error, via ports.TransportKind) (Handled, error) {
-	reason, sender, known := local.Audit(err)
-	h := Handled{Refused: true, Reason: reason, Sender: sender, HasSender: known}
-	ev := eventOf(n.Clock.Now(), "envelope-refused", "", 0, [32]byte{})
-	ev.Reason, ev.Detail = reason, "via "+via.String()
-	if known {
-		ev.Peer = sender.String()
-	}
-	if uerr := n.Store.Update(ctx, func(w ports.NamedWriter) error {
-		if !known {
-			return appendNoise(w, ev)
-		}
-		return appendRefusal(w, ev)
-	}); uerr != nil {
-		return h, uerr
-	}
-	return h, nil
+// refusalEvent is Intake.RefusalEvent.
+func (n Node) refusalEvent(ctx context.Context, local partyport.EnvelopeOpener, err error, via envelopeport.TransportKind) (Handled, error) {
+	return n.intake().RefusalEvent(ctx, local, err, via)
 }
 
 // ErrFirstFrame: the first frame of a network connection is not what
@@ -334,7 +298,7 @@ func (n Node) Admit(ctx context.Context, raw []byte, peer party.NodeKey) (party.
 	}
 	if err != nil {
 		if local.IsRefusal(err) {
-			if _, rerr := n.refusalEvent(ctx, local, err, ports.ViaNetwork); rerr != nil {
+			if _, rerr := n.refusalEvent(ctx, local, err, envelopeport.ViaNetwork); rerr != nil {
 				return party.Fingerprint{}, rerr
 			}
 		}

@@ -4,16 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"sync"
 	"time"
 
 	tc "github.com/tailscale/tailcat"
+	"google.golang.org/grpc"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/grpcwire"
+	pb "github.com/mochipool/workbench/spo/internal/adapters/grpcwire/coordinatorv1"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/tunnelenv"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 )
+
+// DefaultDERPMapURL is where the tunnel library reads its relay map from when
+// [tailcat] derp_map_url is not set: a third party's host, named by the library.
+const DefaultDERPMapURL = tc.DefaultDERPMapURL
 
 // ClientConfig configures the signer side (SPO-Xparty-IF-006).
 type ClientConfig struct {
@@ -27,8 +35,8 @@ type ClientConfig struct {
 	// recipient.
 	Coordinator party.Fingerprint
 	// Hello builds a fresh Hello for the coordinator: a new message id and a
-	// five-minute expiry on every call. The client sends one as the first
-	// frame of EVERY connection, so no connection starts with an envelope
+	// five-minute expiry on every call. The client says one first on
+	// EVERY connection, so no connection starts with an envelope
 	// that is in the coordinator's replay log, and the coordinator learns
 	// that this signer is connected (SPO-Xparty-INV-018, INV-021). The wiring
 	// supplies it (multisig.Signer.NewHello): this adapter holds no identity
@@ -47,11 +55,11 @@ type ClientConfig struct {
 	Logf        func(format string, args ...any)
 }
 
-// Client is the signer side. It implements ports.EnvelopeSender and
-// ports.EnvelopeReceiver over one connection to the coordinator, dialled on
+// Client is the signer side. It implements envelopeport.EnvelopeSender and
+// envelopeport.EnvelopeReceiver over one connection to the coordinator, dialled on
 // first use and again after it drops. Every connection begins with a fresh
 // Hello that the client itself sends (ClientConfig.Hello): the coordinator
-// closes a connection whose first frame is anything else.
+// closes a connection that begins with anything else.
 type Client struct {
 	cfg  ClientConfig
 	idle time.Duration
@@ -63,19 +71,19 @@ type Client struct {
 	once  sync.Once
 
 	mu      sync.Mutex
-	conn    *peerConn
+	conn    *clientConn
 	started bool // the tailcat client came up (first dial); DrainTCP panics before
 }
 
 var (
-	_ ports.EnvelopeSender   = (*Client)(nil)
-	_ ports.EnvelopeReceiver = (*Client)(nil)
+	_ envelopeport.EnvelopeSender   = (*Client)(nil)
+	_ envelopeport.EnvelopeReceiver = (*Client)(nil)
 )
 
 // NewClient checks the configuration and builds the tailcat client. It does
 // not dial.
 func NewClient(cfg ClientConfig) (*Client, error) {
-	// no tunnel library debug knob, and its global log goes nowhere (SPO-Xmailbox-SEC-085)
+	// no tunnel library debug knob, and its global log goes nowhere (SPO-Xpeerlink-SEC-085)
 	if err := tunnelenv.Prepare(); err != nil {
 		return nil, fmt.Errorf("tailcat: %w", err)
 	}
@@ -121,7 +129,7 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 
 // Transport is the client as the sending side of multisig: its kind is a
 // network.
-func (c *Client) Transport() ports.Transport { return ports.NetworkTransport(c) }
+func (c *Client) Transport() envelopeport.Transport { return envelopeport.NetworkTransport(c) }
 
 // PublicKey is the node public key the coordinator must have enrolled.
 func (c *Client) PublicKey() party.NodeKey { return party.NodeKey(c.tc.PublicKey().Raw32()) }
@@ -133,15 +141,29 @@ func (c *Client) Connect(ctx context.Context) error {
 	return err
 }
 
-func (c *Client) connection(ctx context.Context) (*peerConn, error) {
+// clientConn is one connection to the coordinator.
+type clientConn struct {
+	w    *grpcwire.Conn
+	rpc  pb.CoordinatorClient
+	stop func() // ends the calls and gives up what gRPC holds
+	mu   sync.Mutex
+	sent int // frames, the hello included
+}
+
+func (cc *clientConn) close() {
+	cc.w.Close()
+	cc.stop()
+}
+
+func (c *Client) connection(ctx context.Context) (*clientConn, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	select {
 	case <-c.done:
-		return nil, ports.ErrClosed
+		return nil, envelopeport.ErrClosed
 	default:
 	}
-	if c.conn != nil {
+	if c.conn != nil && c.conn.w.Cause() == nil {
 		return c.conn, nil
 	}
 	dctx, cancel := context.WithTimeout(ctx, c.cfg.DialTimeout)
@@ -151,84 +173,127 @@ func (c *Client) connection(ctx context.Context) (*peerConn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tailcat: dial: %w", err)
 	}
-	pc := &peerConn{c: nc}
-	// The first frame of every connection is a fresh Hello. A caller cannot
-	// skip it and cannot send anything before it: the connection is not handed
-	// out until it is written.
-	hello, err := c.cfg.Hello(dctx)
-	if err == nil && (len(hello) == 0 || len(hello) > MaxFrame) {
-		err = ports.ErrEnvelopeSize
-	}
-	if err == nil {
-		err = writeWithContext(dctx, pc, c.idle, hello)
-	}
+	cc, err := c.open(dctx, nc)
 	if err != nil {
-		nc.Close()
 		return nil, fmt.Errorf("tailcat: hello: %w", err)
 	}
-	c.conn = pc
-	go c.read(pc)
-	return pc, nil
+	c.conn = cc
+	return cc, nil
 }
 
-func (c *Client) drop(pc *peerConn) {
-	pc.c.Close()
+// open says hello on nc and calls Collect. A fresh Hello is the first thing of every
+// connection: a caller cannot skip it and cannot send anything before it, for the
+// connection is not handed out until it is written. It returns when the coordinator
+// has answered in HTTP/2, which it does only after it accepted the hello.
+func (c *Client) open(ctx context.Context, nc net.Conn) (*clientConn, error) {
+	w := grpcwire.NewConn(nc, 0, c.idle, nil)
+	defer context.AfterFunc(ctx, func() { w.Abort(ctx.Err()) })()
+	hello, err := c.cfg.Hello(ctx)
+	if err == nil && (len(hello) == 0 || len(hello) > grpcwire.MaxHello) {
+		err = envelopeport.ErrEnvelopeSize
+	}
+	if err == nil {
+		err = grpcwire.WriteHello(w, serviceName, hello)
+	}
+	if err != nil {
+		w.Abort(err)
+		return nil, err
+	}
+	opts := grpcwire.DialOptions(wireLimits(Limits{Idle: c.idle}), creds{client: func() (*peerConn, error) { return &peerConn{w: w}, nil }})
+	g, err := grpcwire.Client(w, opts...)
+	if err != nil {
+		w.Abort(err)
+		return nil, err
+	}
+	// the coordinator ends the connection at its lifetime; this side does not wait for ever
+	life, cancel := context.WithTimeout(context.Background(), MaxConnLifetime+c.idle)
+	cc := &clientConn{w: w, rpc: pb.NewCoordinatorClient(g), sent: 1, stop: func() { cancel(); g.Close() }}
+	in, err := cc.rpc.Collect(life, &pb.CollectRequest{})
+	if err != nil {
+		err = grpcwire.Reason(w, err)
+		w.Abort(err)
+		cc.stop()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("the coordinator did not accept it (is this device still enrolled there, and does it run this version of spo? One from before gRPC does not answer: update it): %w", err)
+	}
+	go c.read(cc, in)
+	return cc, nil
+}
+
+func (c *Client) drop(cc *clientConn) {
 	c.mu.Lock()
-	if c.conn == pc {
+	if c.conn == cc {
 		c.conn = nil
 	}
 	c.mu.Unlock()
+	cc.close()
 }
 
 // read passes frames from the coordinator to Receive until the connection
 // ends, which drops it so the next Send dials again.
-func (c *Client) read(pc *peerConn) {
-	defer c.drop(pc)
+func (c *Client) read(cc *clientConn, in grpc.ServerStreamingClient[pb.CollectResponse]) {
+	defer c.drop(cc)
 	for n := 0; n < MaxFramesPerConn; n++ {
-		env, err := ReadFrame(pc.c)
-		if err != nil {
+		m, err := in.Recv()
+		if err != nil || len(m.GetSealed()) == 0 {
 			return
 		}
 		select {
-		case c.inbox <- env:
+		case c.inbox <- m.GetSealed():
 		case <-c.done:
 			return
 		}
 	}
 }
 
-// Send writes one frame to the coordinator, dialling first if needed. A
-// failed write drops the connection, so the next Send starts afresh.
+// Send gives one envelope to the coordinator, dialling first if needed, and returns
+// when its program has it. A failure drops the connection, so the next Send starts
+// afresh; so does the last envelope that one connection may carry.
 func (c *Client) Send(ctx context.Context, to party.Fingerprint, envelope []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if len(envelope) == 0 || len(envelope) > MaxFrame {
-		return ports.ErrEnvelopeSize
+		return envelopeport.ErrEnvelopeSize
 	}
 	if to != c.cfg.Coordinator {
-		return ports.ErrNoRoute
+		return envelopeport.ErrNoRoute
 	}
-	pc, err := c.connection(ctx)
+	cc, err := c.connection(ctx)
 	if err != nil {
 		return err
 	}
-	if err := writeWithContext(ctx, pc, c.idle, envelope); err != nil {
-		c.drop(pc)
-		return err
+	// one after another, so that they arrive in the order of the calls
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+	// its writing and the coordinator's taking it have the idle time each
+	sctx, cancel := context.WithTimeout(ctx, 2*c.idle)
+	defer cancel()
+	if _, err := cc.rpc.Submit(sctx, &pb.SubmitRequest{Sealed: envelope}); err != nil {
+		err = grpcwire.Reason(cc.w, err)
+		c.drop(cc)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("tailcat: sending: %w", err)
+	}
+	if cc.sent++; cc.sent >= MaxFramesPerConn {
+		c.drop(cc)
 	}
 	return nil
 }
 
 // Receive returns the next frame from the coordinator, as a network delivery.
-func (c *Client) Receive(ctx context.Context) (ports.Received, error) {
+func (c *Client) Receive(ctx context.Context) (envelopeport.Received, error) {
 	select {
 	case env := <-c.inbox:
-		return ports.NetworkReceived(env), nil
+		return envelopeport.NetworkReceived(env), nil
 	case <-ctx.Done():
-		return ports.Received{}, ctx.Err()
+		return envelopeport.Received{}, ctx.Err()
 	case <-c.done:
-		return ports.Received{}, ports.ErrClosed
+		return envelopeport.Received{}, envelopeport.ErrClosed
 	}
 }
 
@@ -238,11 +303,11 @@ func (c *Client) Receive(ctx context.Context) (ports.Received, error) {
 // coordinator closes it.
 func (c *Client) Disconnect() {
 	c.mu.Lock()
-	pc := c.conn
+	cc := c.conn
 	c.conn = nil
 	c.mu.Unlock()
-	if pc != nil {
-		pc.c.Close()
+	if cc != nil {
+		cc.close()
 	}
 }
 
@@ -253,11 +318,11 @@ func (c *Client) Close() error {
 	c.once.Do(func() {
 		close(c.done)
 		c.mu.Lock()
-		pc, started := c.conn, c.started
+		cc, started := c.conn, c.started
 		c.conn = nil
 		c.mu.Unlock()
-		if pc != nil {
-			pc.c.Close()
+		if cc != nil {
+			cc.close()
 		}
 		if started { // tailcat's DrainTCP dereferences state a first dial creates
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

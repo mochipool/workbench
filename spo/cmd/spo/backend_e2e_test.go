@@ -163,6 +163,51 @@ func TestVaultSlotThroughTheCommandLayer(t *testing.T) {
 	}
 }
 
+// A cold key made and used in a workspace that a Vault slot opened: the backend is
+// asked for the unlock and for nothing more, and the cold passphrase opens the key.
+//
+// spec: SPO-Xunlock-SEC-015
+func TestUsingAColdKeyAsksNoBackend(t *testing.T) {
+	v, srv := newE2EVault(t)
+	dir := copyWorkspace(t)
+	toml := filepath.Join(dir, "spo.toml")
+	b, err := os.ReadFile(toml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toml, append(b, []byte(vaultTOML(srv.URL))...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("VAULT_TOKEN", v.token)
+	_, pfd := fdIn(t, testPass+"\n")
+	_, npfd := fdIn(t, compositePassE2E+"\n")
+	if out, err := exec(t, nil, "-C", dir, "--passphrase-fd", pfd, "workspace", "slot", "add-backend", "--backend", "vault", "--with", "passphrase", "--new-passphrase-fd", npfd); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	const cold = "a passphrase for the cold keys only"
+	calls := func(args ...string) int32 {
+		t.Helper()
+		_, fd := fdIn(t, compositePassE2E+"\n")
+		_, cfd := fdIn(t, cold+"\n")
+		before := v.calls.Load()
+		if out, err := exec(t, nil, append([]string{"-C", dir, "--unlock", "backend", "--passphrase-fd", fd, "--cold-passphrase-fd", cfd}, args...)...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		return v.calls.Load() - before
+	}
+	unlock := calls("pool", "vrf", "generate", poolName)
+	if unlock == 0 {
+		t.Fatal("the backend was not asked for the unlock")
+	}
+	if n := calls("pool", "keys", "generate", poolName); n != unlock {
+		t.Errorf("making a cold key: %d calls, the unlock alone %d", n, unlock)
+	}
+	calls("pool", "kes", "generate", poolName)
+	if n := calls("pool", "opcert", "issue", poolName, "--offline", "--shelley-genesis", writeGenesis(t)); n != unlock {
+		t.Errorf("signing with a cold key: %d calls, the unlock alone %d", n, unlock)
+	}
+}
+
 // add-backend --with fido2 checks every refusal of the store before the
 // authenticator is asked to make a credential (or asked anything) and before the
 // backend is called: a workspace migrated from format 2 binds no recovery public

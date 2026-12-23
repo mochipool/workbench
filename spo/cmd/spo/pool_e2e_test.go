@@ -15,9 +15,9 @@ import (
 	"golang.org/x/crypto/blake2b"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
@@ -54,7 +54,7 @@ func poolSnapshot(t *testing.T, path string, addrs ...string) {
 // storeOf opens the sealed workspace of dir by name (the label resolver over the store).
 func storeOf(t *testing.T, dir string) *labels.Store {
 	t.Helper()
-	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func vkeyOf(t *testing.T, dir string, ref ports.NamedRef) []byte {
 		if err != nil {
 			return err
 		}
-		e, err := pool.ParseEnvelope(b)
+		e, err := keyfile.ParseEnvelope(b)
 		if err != nil {
 			return err
 		}
@@ -416,9 +416,7 @@ func TestPoolRegistrationWithAnOwnerSigningElsewhere(t *testing.T) {
 
 	out = r.mustG(t, nil, "pool", "witness", "import", "p", file)
 	mustHave(t, out, "Imported the witness of slot second.staking", "no authenticated sender", "Collection is OpenComplete", "Every slot is signed")
-	if out, err = exec2(t, r.dir, nil, "pool", "witness", "import", "p", file, "--shelley-genesis", r.genesis); err == nil || !strings.Contains(err.Error(), "--overwrite") {
-		t.Fatalf("a second import: %v\n%s", err, out)
-	}
+	mustHave(t, r.mustG(t, nil, "pool", "witness", "import", "p", file), "holds this witness already", "Every slot is signed")
 
 	// Resumed: one question, then the transaction with four witnesses.
 	out = r.must(t, []string{"y"}, "pool", "register", "p", "quartz-owner.payment")

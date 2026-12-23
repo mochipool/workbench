@@ -7,9 +7,12 @@ import (
 	"strings"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // ownerData is what the checks see of one owner: the non-secret artefacts by
@@ -21,8 +24,8 @@ type ownerData struct {
 }
 
 type checker struct {
-	deriver   ports.VerificationKeyDeriver
-	addresses ports.AddressInspector
+	deriver   keyport.VerificationKeyDeriver
+	addresses chainport.AddressInspector
 }
 
 // check runs the consistency checks of an owner. It returns, per artefact, a
@@ -44,7 +47,7 @@ func rawVKey(d ownerData, ref ports.NamedRef) ([]byte, bool) {
 	if !ok {
 		return nil, false
 	}
-	env, err := pool.ParseEnvelope(data)
+	env, err := keyfile.ParseEnvelope(data)
 	if err != nil {
 		return nil, false
 	}
@@ -74,14 +77,14 @@ func (c checker) checkKeyPairs(ctx context.Context, d ownerData, fail, notes map
 		}
 		raw, err := c.deriver.DeriveVerificationKey(ctx, sk)
 		switch {
-		case errors.Is(err, ports.ErrKeyTypeUnsupported):
+		case errors.Is(err, keyport.ErrKeyTypeUnsupported):
 			notes[ref] = "verification key not derivable for this key type: not checked"
 			continue
 		case err != nil:
 			fail[ref] = "the verification key could not be derived from the signing key"
 			continue
 		}
-		env, perr := pool.ParseEnvelope(vdata)
+		env, perr := keyfile.ParseEnvelope(vdata)
 		stored, kerr := env.Key32()
 		if perr != nil || kerr != nil {
 			notes[ref] = "the verification key file is not a 32-byte key: not checked"

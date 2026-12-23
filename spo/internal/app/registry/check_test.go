@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/tokenmeta"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
 )
 
 type fakeRegistry struct {
@@ -49,7 +49,7 @@ func published(t *testing.T) (*world, *fakeRegistry, Generated) {
 	return w, &fakeRegistry{entry: e}, g
 }
 
-func (w *world) check(reg ports.TokenRegistryReader) CheckTokenMetadata {
+func (w *world) check(reg assetport.TokenRegistryReader) CheckTokenMetadata {
 	return CheckTokenMetadata{Store: w.store, Registry: reg, Logos: w.logos}
 }
 
@@ -139,7 +139,7 @@ func TestNoRegistryRefusesFirst(t *testing.T) {
 // spec: SPO-12b-PRE-002, SPO-12b-EXT-001
 func TestNotFoundBehindAheadAndFailure(t *testing.T) {
 	w, reg, g := published(t)
-	nf := &fakeRegistry{err: ports.ErrTokenNotFound}
+	nf := &fakeRegistry{err: assetport.ErrTokenNotFound}
 	res, err := w.check(nf).Run(context.Background(), CheckRequest{Argument: "tok.MYTOKEN"})
 	if err != nil || res.Status != StatusNotFound || res.Found {
 		t.Errorf("not found: %v %+v", err, res)
@@ -173,13 +173,13 @@ func TestNotFoundBehindAheadAndFailure(t *testing.T) {
 	}
 	// A failure is an error, never "not found".
 	down := &fakeRegistry{err: errors.New("connection refused")}
-	if _, err := w.check(down).Run(context.Background(), CheckRequest{Argument: "tok.MYTOKEN"}); err == nil || errors.Is(err, ports.ErrTokenNotFound) {
+	if _, err := w.check(down).Run(context.Background(), CheckRequest{Argument: "tok.MYTOKEN"}); err == nil || errors.Is(err, assetport.ErrTokenNotFound) {
 		t.Errorf("failure: %v", err)
 	}
 	// An answer for another subject is refused.
 	other := reg.entry
 	other.Subject = strings.Repeat("cd", 28)
-	if _, err := w.check(&fakeRegistry{entry: other}).Run(context.Background(), CheckRequest{Argument: "tok.MYTOKEN"}); !errors.Is(err, ports.ErrRegistryAnswer) {
+	if _, err := w.check(&fakeRegistry{entry: other}).Run(context.Background(), CheckRequest{Argument: "tok.MYTOKEN"}); !errors.Is(err, assetport.ErrRegistryAnswer) {
 		t.Errorf("other subject: %v", err)
 	}
 	_ = g

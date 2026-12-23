@@ -11,11 +11,11 @@ import (
 	"github.com/blinklabs-io/bursa"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // VRFDeriver derives the verification key of a VRF signing key envelope
-// (ports.VrfVKeyDeriver). A VRF signing key is 64 bytes, the seed and the
+// (keyport.VrfVKeyDeriver). A VRF signing key is 64 bytes, the seed and the
 // public key; the public key is recomputed from the seed and compared with the
 // stored half, so a file whose halves disagree is refused. The envelope of the
 // verification key is the one GenerateVRF writes.
@@ -24,7 +24,7 @@ type VRFDeriver struct{}
 // ErrBadVRFKey is returned for a VRF signing key envelope that cannot be read.
 var ErrBadVRFKey = errors.New("the VRF signing key envelope is malformed")
 
-// DeriveVrfVKey implements ports.VrfVKeyDeriver.
+// DeriveVrfVKey implements keyport.VrfVKeyDeriver.
 func (VRFDeriver) DeriveVrfVKey(_ context.Context, skeyEnvelope *secret.Buffer) ([]byte, error) {
 	var out []byte
 	err := skeyEnvelope.Use(func(b []byte) error {
@@ -62,5 +62,5 @@ func (VRFDeriver) DeriveVrfVKey(_ context.Context, skeyEnvelope *secret.Buffer) 
 	return out, err
 }
 
-var _ ports.VrfVKeyDeriver = VRFDeriver{}
-var _ ports.VKeyEnvelopeDeriver = VKeyDeriver{}
+var _ keyport.VrfVKeyDeriver = VRFDeriver{}
+var _ keyport.VKeyEnvelopeDeriver = VKeyDeriver{}

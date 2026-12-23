@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/mochipool/workbench/spo/internal/platform/endpoint"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // CheckIndependentSources refuses an Env in which a harmful-if-false read
@@ -20,8 +20,8 @@ func (e *Env) CheckIndependentSources() error {
 		if isNil(primary) || isNil(second) {
 			return
 		}
-		p, ok1 := primary.(ports.ChainSource)
-		s, ok2 := second.(ports.ChainSource)
+		p, ok1 := primary.(chainport.ChainSource)
+		s, ok2 := second.(chainport.ChainSource)
 		if ok1 && ok2 && p.Source() == s.Source() {
 			bad = append(bad, fmt.Sprintf("%s is read from %s and cross-checked against %s", name, p.Source(), s.Source()))
 			return
@@ -42,6 +42,7 @@ func (e *Env) CheckIndependentSources() error {
 	pair("the pool registration", e.Pools, e.PoolCross)
 	pair("the DRep state", e.DReps, e.DRepCross)
 	pair("the operational certificate counter", e.OpCertCounters, e.OpCertCross)
+	pair("the assets at an address", e.Utxos, e.UtxoCross)
 	if len(bad) == 0 {
 		return nil
 	}

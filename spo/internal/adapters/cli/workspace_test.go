@@ -19,6 +19,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -104,16 +106,16 @@ func (fakeCrypt) Encrypt(_ context.Context, cbor, pass *ports.Secret) ([]byte, e
 func (fakeCrypt) Decrypt(_ context.Context, encrHex []byte, pass *ports.Secret) (*ports.Secret, error) {
 	raw, err := hex.DecodeString(string(encrHex))
 	if err != nil || len(raw) < cryptPadLen || !strings.HasPrefix(string(raw), "\xc3\x0d\x04\x09\x03") {
-		return nil, ports.ErrMalformedCiphertext
+		return nil, keyport.ErrMalformedCiphertext
 	}
 	pw, cbor, ok := strings.Cut(string(raw[cryptPadLen:]), "\x00")
 	if !ok {
-		return nil, ports.ErrMalformedCiphertext
+		return nil, keyport.ErrMalformedCiphertext
 	}
 	good := false
 	_ = pass.Use(func(p []byte) error { good = string(p) == pw; return nil })
 	if !good {
-		return nil, ports.ErrWrongPassphrase
+		return nil, keyport.ErrWrongPassphrase
 	}
 	return secret.Take([]byte(cbor)), nil
 }
@@ -152,7 +154,7 @@ func newWsFix(t *testing.T) *wsFix {
 		},
 		Wire: func(st ports.Store, o WireOptions) (*Env, error) {
 			led := native.Ledger{}
-			env := &Env{Mode: o.Mode, NetworkID: ports.NetworkTestnet, AddressInspector: led, VKeyDeriver: native.VKeyDeriver{}}
+			env := &Env{Mode: o.Mode, NetworkID: chainport.NetworkTestnet, AddressInspector: led, VKeyDeriver: native.VKeyDeriver{}}
 			if f.gpg {
 				env.KeyEncryptor, env.KeyDecryptor = fakeCrypt{}, fakeCrypt{}
 			}
@@ -368,9 +370,11 @@ func TestExportGeneratePassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (fakeCrypt{}).Decrypt(context.Background(), enc.EncrHex, secret.Take([]byte(pw))); err != nil {
+	clear, err := (fakeCrypt{}).Decrypt(context.Background(), enc.EncrHex, testSecret(t, pw))
+	if err != nil {
 		t.Errorf("the key was not encrypted with the generated password: %v", err)
 	}
+	clear.Destroy()
 	// On a terminal: shown once in the output.
 	defer func(o func(io.Writer) bool) { stdoutIsTerminal = o }(stdoutIsTerminal)
 	stdoutIsTerminal = func(io.Writer) bool { return true }
@@ -435,7 +439,7 @@ func TestKeyConvertMakesASealedKey(t *testing.T) {
 	os.WriteFile(filepath.Join(f.ws, "w.vkey"), []byte(vkeyText(f.seed)), 0o600)
 	pw := "Str0ng-Password!-And-Long"
 	cbor := "5820" + hex.EncodeToString(f.seed)
-	encr, err := fakeCrypt{}.Encrypt(context.Background(), secret.Take([]byte(cbor)), secret.Take([]byte(pw)))
+	encr, err := fakeCrypt{}.Encrypt(context.Background(), testSecret(t, cbor), testSecret(t, pw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,4 +464,12 @@ func TestKeyConvertMakesASealedKey(t *testing.T) {
 	if out := f.out.String(); strings.Contains(out, cbor) || strings.Contains(out, hex.EncodeToString(f.seed)) {
 		t.Errorf("the output shows the key:\n%s", out)
 	}
+}
+
+// testSecret is a secret the test owns and releases.
+func testSecret(t *testing.T, text string) *secret.Buffer {
+	t.Helper()
+	b := secret.Take([]byte(text))
+	t.Cleanup(b.Destroy)
+	return b
 }

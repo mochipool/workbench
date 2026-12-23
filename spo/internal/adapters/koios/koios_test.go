@@ -319,6 +319,8 @@ func TestOpCertCounterTable(t *testing.T) {
 
 // The recorded retired pool still has a counter, and the request is the
 // documented one.
+//
+// spec: SPO-04d-MODE-002
 func TestOpCertCounterRequestShape(t *testing.T) {
 	f := newFake().on("POST /api/v1/pool_info", ok(fixture(t, "pool_info_retired.json")))
 	got, err := f.client(t).OpCertCounter(context.Background(), poolID(t, poolRetired))
@@ -559,10 +561,22 @@ func TestRewardAccountNotRegisteredIsNone(t *testing.T) {
 	}
 }
 
+// A stake address that was never in a transaction: Koios answers an empty
+// array, and that is "not registered", or nobody could register a new one.
+// Recorded on preprod, 2026-12-23 (testdata/README.md).
+func TestRewardAccountNeverSeenIsNone(t *testing.T) {
+	f := newFake().on("POST /api/v1/account_info", ok(fixture(t, "account_info_never_seen.json")))
+	r, err := f.client(t).RewardAccount(context.Background(), stakeUnreg)
+	if err != nil || !r.IsNone() {
+		t.Fatalf("%+v %v", r, err)
+	}
+}
+
 func TestRewardAccountUnknownCases(t *testing.T) {
 	reg := fixture(t, "account_info_registered.json")
 	for name, r := range map[string]reply{
-		"empty array":      ok("[]"),
+		"empty body":       ok(""),
+		"null":             ok("null"),
 		"two rows":         ok(`[` + strings.Trim(reg, "[]") + `,` + strings.Trim(reg, "[]") + `]`),
 		"other address":    ok(strings.Replace(reg, stakeReg, stakeUnreg, 1)),
 		"odd status":       ok(strings.Replace(reg, `"registered"`, `"deregistering"`, 1)),

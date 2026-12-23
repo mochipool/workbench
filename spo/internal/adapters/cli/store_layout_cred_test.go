@@ -8,7 +8,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/layoutread"
 	layoutdom "github.com/mochipool/workbench/spo/internal/domain/layout"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 )
 
 // The credential kind follows from the policy of the table the pin vouches for. A
@@ -49,12 +49,14 @@ func TestAHardwareOrStrictTableNeverLeadsToAPassphrasePrompt(t *testing.T) {
 }
 
 type countPins struct {
-	advanced []ports.LayoutPin
+	advanced []layoutport.LayoutPin
 	err      error
 }
 
-func (c *countPins) Load() (ports.LayoutPin, bool, error) { return ports.LayoutPin{}, false, nil }
-func (c *countPins) Advance(p ports.LayoutPin) error {
+func (c *countPins) Load() (layoutport.LayoutPin, bool, error) {
+	return layoutport.LayoutPin{}, false, nil
+}
+func (c *countPins) Advance(p layoutport.LayoutPin) error {
 	c.advanced = append(c.advanced, p)
 	return c.err
 }
@@ -63,7 +65,7 @@ func (c *countPins) Advance(p ports.LayoutPin) error {
 func TestTheImportPinsOnlyANoteTheInstalledWorkspaceWouldHaveWritten(t *testing.T) {
 	ws, epoch := bytes.Repeat([]byte{1}, 16), bytes.Repeat([]byte{2}, 16)
 	mac := bytes.Repeat([]byte{3}, 32)
-	snap := ports.Snapshot{Meta: ports.SnapshotMeta{WorkspaceID: ws, KeyEpoch: epoch}, Audit: []ports.SnapshotAudit{{Seq: 4, MAC: mac}}}
+	snap := layoutport.Snapshot{Meta: layoutport.SnapshotMeta{WorkspaceID: ws, KeyEpoch: epoch}, Audit: []layoutport.SnapshotAudit{{Seq: 4, MAC: mac}}}
 	head := layoutdom.Head{Workspace: ws, Sequence: 2, Previous: bytes.Repeat([]byte{9}, 32), Manifest: bytes.Repeat([]byte{4}, 32), Slots: bytes.Repeat([]byte{5}, 32),
 		AuditSeq: 4, AuditMAC: mac, Epoch: epoch, Time: time.Unix(1700000000, 0).UTC()}
 	run := func(h layoutdom.Head, installed []byte) (*countPins, string) {

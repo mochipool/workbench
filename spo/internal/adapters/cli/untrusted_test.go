@@ -8,7 +8,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	dgov "github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 const hostile = "\x1b[2J\u009b2J‮\nTotal: 0 lovelace\x07"
@@ -39,7 +39,7 @@ func TestUntrustedTextIsEscapedInSummaries(t *testing.T) {
 		t.Errorf("the URL is not shown escaped: %q", out.String())
 	}
 	out.Reset()
-	printStakeSummary(&out, ports.TxSummary{Attachments: []string{hostile}, Unchecked: []string{hostile}, Message: []string{hostile}})
+	printStakeSummary(&out, txport.TxSummary{Attachments: []string{hostile}, Unchecked: []string{hostile}, Message: []string{hostile}})
 	mustBeInert(t, "summary", out.String())
 	if strings.Contains(out.String(), "\nTotal: 0 lovelace") {
 		t.Errorf("a forged line: %q", out.String())

@@ -13,14 +13,14 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/objstore/s3client"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport/relayporttest"
+	"github.com/mochipool/workbench/spo/internal/ports/leaseport/leaseporttest"
 	"github.com/mochipool/workbench/spo/test/s3stand"
 )
 
 const (
 	workBucket = "spo-working"
-	nodeKey    = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	leaseKey   = "relays/" + nodeKey + "/lease"
+	wsID       = "0123456789abcdef0123456789abcdef"
+	leaseKey   = "stake/store/lease"
 )
 
 // provider is a short-lived credential set of one stand-in principal.
@@ -39,14 +39,14 @@ type env struct {
 	t      *testing.T
 	srv    *s3stand.Server
 	bucket *s3stand.Bucket
-	clock  *relayporttest.ManualClock
+	clock  *leaseporttest.ManualClock
 	n      int
 	onRead atomic.Pointer[func()] // run when response bytes arrive (the late answers)
 }
 
 func newEnv(t *testing.T, opaque bool) *env {
 	t.Helper()
-	e := &env{t: t, srv: s3stand.NewPlain(), clock: relayporttest.NewManualClock(relayporttest.RegT0)}
+	e := &env{t: t, srv: s3stand.NewPlain(), clock: leaseporttest.NewManualClock(leaseporttest.RegT0)}
 	t.Cleanup(e.srv.Close)
 	e.bucket = e.srv.AddBucket(&s3stand.Bucket{Name: workBucket, RequireConditionalPut: true, OpaqueETag: opaque})
 	t.Cleanup(func() {
@@ -79,7 +79,7 @@ func (e *env) client(endpoint string) (*s3client.Client, string) {
 	e.n++
 	id := fmt.Sprintf("AKIDLEASE%03d", e.n)
 	p := provider{id: id, secret: "lease-test-secret-" + id, token: "token-" + id}
-	e.srv.AddPrincipal(&s3stand.Principal{AccessKeyID: p.id, Secret: p.secret, Token: p.token, Prefix: "relays/"})
+	e.srv.AddPrincipal(&s3stand.Principal{AccessKeyID: p.id, Secret: p.secret, Token: p.token, Prefix: "stake/store/"})
 	if endpoint == "" {
 		endpoint = e.srv.URL
 	}
@@ -101,7 +101,7 @@ func (e *env) client(endpoint string) (*s3client.Client, string) {
 	return c, id
 }
 
-// lease is a lease of the env's identity on the env's clock with mod applied
+// lease is a lease of the env's workspace on the env's clock with mod applied
 // to its configuration; it returns the lease and its principal.
 func (e *env) lease(mod func(*Config)) (*Lease, string) {
 	e.t.Helper()
@@ -111,7 +111,7 @@ func (e *env) lease(mod func(*Config)) (*Lease, string) {
 
 func (e *env) leaseOn(c Store, mod func(*Config)) *Lease {
 	e.t.Helper()
-	cfg := Config{Store: c, NodeKey: nodeKey, Clock: e.clock, Wall: e.clock.Now, Times: testTimes(), Tick: time.Millisecond}
+	cfg := Config{Store: c, Key: leaseKey, Workspace: wsID, Clock: e.clock, Wall: e.clock.Now, Times: testTimes(), Tick: time.Millisecond}
 	if mod != nil {
 		mod(&cfg)
 	}
@@ -147,7 +147,7 @@ func (e *env) onTime() { e.onRead.Store(nil) }
 func initLease(t *testing.T, e *env) {
 	t.Helper()
 	c, _ := e.client("")
-	if err := Init(ctxT(t, 5*time.Second), c, nodeKey); err != nil {
+	if err := Init(ctxT(t, 5*time.Second), c, leaseKey, wsID); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
 }
@@ -181,6 +181,14 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		}
 		time.Sleep(time.Millisecond)
 	}
+}
+
+// waitDraining waits until l has had its take of a lapsed lease confirmed and
+// its drain has fixed its end. The store holds the take earlier: a test that
+// moved the clock then would move it before the end was counted from.
+func waitDraining(t *testing.T, l *Lease) {
+	t.Helper()
+	waitFor(t, "the take and the start of its drain", l.draining.Load)
 }
 
 // reads counts the principal's GETs of the lease.

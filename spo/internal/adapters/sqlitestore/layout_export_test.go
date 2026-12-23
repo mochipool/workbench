@@ -17,12 +17,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 )
 
 // exportFixture exports the closed workspace f to a new directory with the real
 // store, the real directory adapter and the use case, and returns the directory,
 // the result and a copy of the snapshot that was exported.
-func exportFixture(t *testing.T, f snapFix) (*layoutdir.Dir, string, layoutexport.Result, ports.Snapshot) {
+func exportFixture(t *testing.T, f snapFix) (*layoutdir.Dir, string, layoutexport.Result, layoutport.Snapshot) {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "layout")
 	d, err := layoutdir.Open(root, f.path)
@@ -36,7 +37,7 @@ func exportFixture(t *testing.T, f snapFix) (*layoutdir.Dir, string, layoutexpor
 	res, err := layoutexport.Run(context.Background(), layoutexport.Input{
 		Dir:         layoutexport.Dir{Writer: d, Reader: d, Lister: d, Locker: d, Pins: d},
 		WorkspaceID: ref.Meta.WorkspaceID,
-		Now:         func() time.Time { return time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC) },
+		Clock:       ports.ClockFunc(func() time.Time { return time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC) }),
 		Unlock: func(ctx context.Context) (layoutexport.Material, error) {
 			m, err := TakeExport(ctx, f.path, f.cred())
 			if err != nil {
@@ -88,6 +89,9 @@ func classRule(kind string) (string, bool) {
 //
 // spec: SPO-Xlayout-INV-010, SPO-Xlayout-INV-011, SPO-Xlayout-INV-007, SPO-Xlayout-INV-008, SPO-Xlayout-INV-009, SPO-Xlayout-SEC-007, SPO-Xlayout-SEC-006, SPO-Xlayout-OUT-014, SPO-Xlayout-OUT-015, SPO-Xlayout-IF-001
 func TestExportOfEveryFixtureFamilyWithTheRealStore(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: opens the committed fixtures, whose slots carry the real key-derivation cost")
+	}
 	for _, b := range snapBuilders() {
 		t.Run(b.name, func(t *testing.T) {
 			f := b.build(t)
@@ -100,7 +104,7 @@ func TestExportOfEveryFixtureFamilyWithTheRealStore(t *testing.T) {
 			ws := want.Meta.WorkspaceID
 			epoch := want.Meta.KeyEpoch
 
-			byID := map[string]ports.SnapshotRecord{}
+			byID := map[string]layoutport.SnapshotRecord{}
 			for _, r := range want.Records {
 				byID[string(r.ID)] = r
 			}
@@ -265,7 +269,7 @@ func TestExportOfEveryFixtureFamilyWithTheRealStore(t *testing.T) {
 			// a second run: nothing is put, no head, the pin does not move
 			before := readTree(t, root)
 			res2, err := layoutexport.Run(context.Background(), layoutexport.Input{
-				Dir: layoutexport.Dir{Writer: d, Reader: d, Lister: d, Locker: d, Pins: d}, WorkspaceID: ws,
+				Dir: layoutexport.Dir{Writer: d, Reader: d, Lister: d, Locker: d, Pins: d}, WorkspaceID: ws, Clock: ports.ClockFunc(time.Now),
 				Unlock: func(ctx context.Context) (layoutexport.Material, error) {
 					s.Close() // the store handle of this test holds the file
 					m, err := TakeExport(ctx, f.path, f.cred())

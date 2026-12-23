@@ -1,0 +1,596 @@
+//go:build linux || darwin
+
+package main
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/mochipool/workbench/spo/internal/adapters/cli"
+	"github.com/mochipool/workbench/spo/internal/adapters/config"
+	"github.com/mochipool/workbench/spo/internal/adapters/location"
+	"github.com/mochipool/workbench/spo/internal/adapters/objlease"
+	"github.com/mochipool/workbench/spo/internal/adapters/objstate"
+	objs3 "github.com/mochipool/workbench/spo/internal/adapters/objstore/s3"
+	"github.com/mochipool/workbench/spo/internal/adapters/scratchdir"
+	"github.com/mochipool/workbench/spo/internal/adapters/sqlitestore"
+	"github.com/mochipool/workbench/spo/internal/adapters/systemclock"
+	"github.com/mochipool/workbench/spo/internal/app/workstate"
+	"github.com/mochipool/workbench/spo/internal/domain/wsstate"
+	"github.com/mochipool/workbench/spo/internal/ports/stateport"
+)
+
+// This file is the only code that chooses where a workspace's sealed state is kept
+// (ADR 0016 decision 6): the directory (adapters/location) or the bucket
+// (adapters/objstate). It joins the sealed store and the use cases of app/workstate
+// to the one that was chosen.
+
+// The variables that name the location and the device, after --store and before
+// spo.toml.
+const (
+	envStore  = "SPO_STORE"
+	envDevice = "SPO_DEVICE"
+)
+
+// statePlaces keeps the sessions of one command tree by the path of their
+// working copy, so that opening that file opens the state it stands for.
+type statePlaces struct {
+	mu       sync.Mutex
+	sessions map[string]*workstate.Session
+	// newPlace makes the place of a bucket location; times are the lease's.
+	times objlease.Times
+}
+
+func newStatePlaces() *statePlaces {
+	return &statePlaces{sessions: map[string]*workstate.Session{}, times: leaseTimes}
+}
+
+// leaseTimes are the lease's times; tests shorten them.
+var leaseTimes objlease.Times
+
+func (p *statePlaces) ops() cli.StateOps {
+	return cli.StateOps{Resolve: p.resolve, Parse: p.parse, Step: moveStep,
+		RemoveRetired: func(file, workspace string, h cli.Head) ([]string, error) {
+			ws, err := hex.DecodeString(workspace)
+			if err != nil {
+				return nil, err
+			}
+			return sqlitestore.RemoveRetired(file, ws, sqlitestore.Head(h))
+		}}
+}
+
+// moveStep, when set, is called between the steps of a move: a test kills the
+// process there.
+var moveStep func(name string)
+
+// resolve implements cli.StateOps: --store, then SPO_STORE, then spo.toml, then
+// the workspace directory (nil).
+func (p *statePlaces) resolve(flag, dir string) (cli.StatePlace, error) {
+	text, base := flag, ""
+	if text == "" {
+		text = os.Getenv(envStore)
+	}
+	device := os.Getenv(envDevice)
+	cfg, err := config.Load(dir)
+	if err == nil && cfg.Store != nil {
+		if device == "" {
+			device = cfg.Store.Device
+		}
+		if text == "" {
+			// the file decides where the sealed workspace is sent and which bucket
+			// is believed: another user must not (as for [vault] and [kms])
+			if cfg.Untrusted != nil {
+				return nil, fmt.Errorf("[store] location is not used: %w", cfg.Untrusted)
+			}
+			text, base = cfg.Store.Location, dir
+		}
+	}
+	if text == "" {
+		// A spo.toml that cannot be read may name a location: using the file in the
+		// directory instead could open a workspace that was moved away. Without such
+		// a file there is nothing to mix up, and the command reports the problem of
+		// spo.toml itself.
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			if _, serr := os.Lstat(filepath.Join(dir, cli.WorkspaceFile)); serr != nil {
+				return nil, err
+			}
+		}
+		return nil, nil
+	}
+	pl, loc, err := p.place(text, base, dir, device)
+	if err != nil || loc == "" {
+		return nil, err // "" is the workspace directory itself
+	}
+	return pl, nil
+}
+
+// parse implements cli.StateOps.
+func (p *statePlaces) parse(text, dir string) (cli.StatePlace, string, error) {
+	device := os.Getenv(envDevice)
+	if cfg, err := config.Load(dir); err == nil && cfg.Store != nil && device == "" {
+		device = cfg.Store.Device
+	}
+	return p.place(text, "", dir, device)
+}
+
+func (p *statePlaces) place(text, base, dir, device string) (cli.StatePlace, string, error) {
+	loc, err := location.Parse(text, base)
+	if err != nil {
+		return nil, "", err
+	}
+	home, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	if loc.Dir != "" {
+		if location.SameDirectory(loc.Dir, home) {
+			return &localPlace{dir: home}, "", nil
+		}
+		return &localPlace{dir: loc.Dir}, loc.Dir, nil
+	}
+	if device != "" && !objlease.ValidDevice(device) {
+		return nil, "", fmt.Errorf("the device name must be 1 to %d of A-Z, a-z, 0-9, '.', '_' and '-'", objlease.MaxDevice)
+	}
+	return &bucketPlace{p: p, loc: loc, home: home, device: device}, loc.String(), nil
+}
+
+// ---- opening the sealed store on a working copy ----
+
+func (p *statePlaces) session(path string) *workstate.Session {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.sessions[path]
+}
+
+// openOptions joins an open of a working copy to its session: read-only for a
+// reader, and every commit published before it succeeds for a writer.
+func (p *statePlaces) openOptions(path string, o cli.OpenOptions) sqlitestore.OpenOptions {
+	so := sqlitestore.OpenOptions{AcceptRollback: o.AcceptRollback}
+	s := p.session(path)
+	if s == nil {
+		return so
+	}
+	if !s.Writable() {
+		so.ReadOnly = true
+		return so
+	}
+	so.Publish = func(ctx context.Context, h sqlitestore.Head, copyTo func(context.Context, string) error) error {
+		err := s.Publish(ctx, stateport.Head(h), copyTo)
+		if errors.Is(err, stateport.ErrOutcomeUnknown) {
+			return fmt.Errorf("%w: %w", sqlitestore.ErrOutcomeUnknown, err)
+		}
+		return err
+	}
+	return so
+}
+
+// opened tells the session of a working copy that it unlocked and verified.
+func (p *statePlaces) opened(path string, st *sqlitestore.Store) (cli.SealedStore, error) {
+	if s := p.session(path); s != nil {
+		seq, mac := st.Head()
+		if err := s.Opened(context.Background(), stateport.Head{Seq: seq, MAC: mac}); err != nil {
+			st.Close()
+			return nil, fmt.Errorf("this computer could not record the state it saw, so it would not notice an older one later: %w", err)
+		}
+	}
+	return sealedStore{st}, nil
+}
+
+// ---- a directory of this computer ----
+
+type localPlace struct{ dir string }
+
+func (l *localPlace) String() string { return l.dir }
+func (l *localPlace) file() string   { return filepath.Join(l.dir, cli.WorkspaceFile) }
+func (l *localPlace) OnThisComputer() (string, bool) {
+	return l.file(), true
+}
+
+func (l *localPlace) Report(context.Context) (cli.StateReport, error) {
+	return cli.StateReport{}, errors.New("the workspace is a file of this computer")
+}
+
+type localSession struct {
+	l *localPlace
+	w *location.WorkDir
+}
+
+func (l *localPlace) Open(_ context.Context, r cli.StateRequest) (cli.StateSession, error) {
+	if r.Known != nil || r.Pin != nil {
+		return nil, errors.New("--head and --pin are for a workspace that is not on this computer")
+	}
+	return &localSession{l: l}, nil
+}
+
+func (s *localSession) File() string { return s.l.file() }
+func (s *localSession) Scratch() string {
+	if s.w == nil {
+		w, err := location.NewWorkDir()
+		if err != nil {
+			return filepath.Join(os.DevNull, "scratch") // every use of it fails
+		}
+		s.w = w
+	}
+	return s.w.Dir
+}
+
+func (s *localSession) Close(context.Context) error {
+	if s.w == nil {
+		return nil
+	}
+	w := s.w
+	s.w = nil
+	return w.Remove()
+}
+
+func (l *localPlace) CheckArrival(_ context.Context, file string) error {
+	return location.CheckArrival(l.file(), file)
+}
+
+func (l *localPlace) Arrive(ctx context.Context, file string, from cli.StateSession) error {
+	return move(ctx, file, from, location.NewDest(l.dir, cli.WorkspaceFile, file))
+}
+
+// move closes from, whatever happens, after the workspace was moved.
+func move(ctx context.Context, file string, from cli.StateSession, dst workstate.Destination) (err error) {
+	defer func() {
+		if cerr := from.Close(context.WithoutCancel(ctx)); err == nil && cerr != nil {
+			err = fmt.Errorf("the workspace was moved, but the old place could not be left cleanly: %w", cerr)
+		}
+	}()
+	f, err := location.SealedFiles{}.Facts(file)
+	if err != nil {
+		return err
+	}
+	var src workstate.Source
+	switch s := from.(type) {
+	case *localSession:
+		src = location.RetireFile{Path: s.l.file()}
+	case *bucketSession:
+		src = workstate.From(s.s)
+	default:
+		return errors.New("internal error: an unknown kind of place")
+	}
+	if moveStep != nil {
+		src = steppedSource{src}
+	}
+	return workstate.Move(ctx, filepath.Base(file), f, src, dst)
+}
+
+// steppedSource calls moveStep when the workspace has arrived and is still at the
+// old place.
+type steppedSource struct{ workstate.Source }
+
+func (s steppedSource) Retire(ctx context.Context, f stateport.Facts) error {
+	moveStep("arrived")
+	return s.Source.Retire(ctx, f)
+}
+
+// ---- a bucket ----
+
+type bucketPlace struct {
+	p      *statePlaces
+	loc    location.Location
+	home   string
+	device string
+	made   *objstate.Place
+}
+
+func (b *bucketPlace) String() string                 { return b.loc.String() }
+func (b *bucketPlace) OnThisComputer() (string, bool) { return "", false }
+
+// place makes the adapter; the credentials are the backup sink's: short-lived,
+// from the environment or a web identity.
+func (b *bucketPlace) place(ctx context.Context) (*objstate.Place, error) {
+	if b.made != nil {
+		return b.made, nil
+	}
+	s, err := objs3.New(ctx, b.loc.Bucket, b.loc.Prefix)
+	if err != nil {
+		return nil, err
+	}
+	b.made, err = objstate.New(objstate.Config{Client: s.Client(), Objects: s, Prefix: s.Prefix(), Times: b.p.times})
+	return b.made, err
+}
+
+type bucketSession struct {
+	p *statePlaces
+	s *workstate.Session
+	w *location.WorkDir
+	c workstate.Config
+	// place is the place of the workspace's one session, for a command that runs
+	// one; elsewhere is why it was not taken.
+	place     *workstate.SessionPlace
+	elsewhere error
+	turns     *workstate.Turns // once the command shares the workspace
+}
+
+// turnTimes are the times of a session's turns; tests shorten them.
+var turnTimes = workstate.DefaultTurnTimes()
+
+func (b *bucketPlace) Open(ctx context.Context, r cli.StateRequest) (_ cli.StateSession, err error) {
+	pl, err := b.place(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if r.Try || r.Session {
+		// a session takes its place by conditions alone, and before any claim tries them
+		if err := pl.CheckConditionalWrites(ctx); errors.Is(err, objstate.ErrMayNotWrite) && !r.Session {
+			r.Note("this computer's credential may not write there, so it could not be tried whether the location keeps two writers apart, and commands that change the workspace will not work from here")
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	w, err := location.NewWorkDir()
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			w.Remove()
+		}
+	}()
+	sc, err := scratchdir.Open(w.Dir)
+	if err != nil {
+		return nil, err
+	}
+	c := workstate.Config{Place: pl, Files: location.SealedFiles{}, Memory: location.MemoryOf(b.home, b.loc), Scratch: sc, Clock: systemclock.Clock{}, Timers: systemclock.Clock{}, IDs: systemclock.IDs{},
+		Device: b.device, AcceptRollback: r.AcceptRollback, Known: (*stateport.Head)(r.Known), Pin: r.Pin, Note: r.Note}
+	out := &bucketSession{p: b.p, w: w, c: c}
+	if r.Session {
+		// before the workspace is taken and before a credential is asked
+		out.place, err = workstate.TakeSession(ctx, c)
+		if errors.Is(err, workstate.ErrSessionElsewhere) && r.SessionMayBeElsewhere {
+			out.elsewhere, err = elsewhere{err}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			if err != nil && out.place != nil {
+				out.place.Close(context.WithoutCancel(ctx))
+			}
+		}()
+	}
+	open := workstate.Read
+	if r.Write {
+		open = workstate.Write
+	}
+	s, err := open(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	out.s = s
+	b.p.mu.Lock()
+	b.p.sessions[s.Path()] = s
+	b.p.mu.Unlock()
+	return out, nil
+}
+
+func (s *bucketSession) File() string {
+	if s.turns != nil {
+		return s.turns.Path()
+	}
+	return s.s.Path()
+}
+func (s *bucketSession) Scratch() string { return s.w.Dir }
+
+func (s *bucketSession) Close(ctx context.Context) error {
+	s.p.mu.Lock()
+	delete(s.p.sessions, s.s.Path())
+	s.p.mu.Unlock()
+	var err error
+	if s.turns != nil {
+		s.stopTurns(ctx)
+	} else {
+		err = s.s.Close(ctx)
+	}
+	if s.place != nil {
+		if perr := s.place.Close(ctx); perr != nil {
+			err = errors.Join(err, fmt.Errorf("the place of the session could not be given back; the next session waits about a minute for it: %w", perr))
+		}
+	}
+	if rerr := s.w.Remove(); rerr != nil {
+		err = errors.Join(err, fmt.Errorf("the working copy (sealed) could not be removed: %w", rerr))
+	}
+	return err
+}
+
+func toCheckpoint(c *workstate.Checkpoint) *cli.StateCheckpoint {
+	if c == nil {
+		return nil
+	}
+	return &cli.StateCheckpoint{Head: cli.Head{Seq: c.Seq, MAC: c.HeadMAC}, Time: c.Time, KeyHash: c.KeyHash}
+}
+
+// Checkpoint and StoreCheckpoint implement cli.CheckpointedState.
+func (s *bucketSession) Checkpoint() *cli.StateCheckpoint { return toCheckpoint(s.s.Checkpoint()) }
+
+func (s *bucketSession) StoreCheckpoint(ctx context.Context, obj []byte) error {
+	return s.s.StoreCheckpoint(ctx, obj)
+}
+
+// SessionElsewhere implements cli.SharedState.
+func (s *bucketSession) SessionElsewhere() error { return s.elsewhere }
+
+// Share implements cli.SharedState: from here on the open workspace is written in
+// turns, and is nobody's between them.
+//
+// spec: SPO-Xstate-INV-010, SPO-Xstate-INV-011
+func (s *bucketSession) Share(ctx context.Context, st cli.SealedStore) (cli.Turns, error) {
+	w, ok := st.(sealedStore)
+	if !ok {
+		return nil, errors.New("internal error: an unknown kind of store")
+	}
+	if s.turns != nil || !s.s.Writable() {
+		return nil, errors.New("internal error: the workspace is shared already, or open to be read")
+	}
+	turns, start := workstate.Share(ctx, s.s, storeHandle{w.s}, turnTimes)
+	if err := w.s.TakeTurns(ctx, storeTurns{turns}); err != nil {
+		return nil, mapStoreErr(err)
+	}
+	s.turns = turns
+	if err := start(); err != nil {
+		s.c.Note(err.Error())
+	}
+	return sharedTurns{turns, s}, nil
+}
+
+func (s *bucketSession) stopTurns(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	s.turns.Close(ctx)
+}
+
+// sharedTurns ends with the workspace's turns or with the place of its session,
+// whichever is lost first.
+type sharedTurns struct {
+	*workstate.Turns
+	s *bucketSession
+}
+
+func (t sharedTurns) Stop(ctx context.Context) { t.s.stopTurns(ctx) }
+
+func (t sharedTurns) Watch(ctx context.Context) error {
+	var other <-chan struct{}
+	if t.s.place != nil {
+		other = t.s.place.Lost()
+	}
+	select {
+	case <-t.Lost():
+		return t.Err()
+	case <-other:
+		return t.s.place.Err()
+	case <-ctx.Done():
+		return nil
+	}
+}
+
+// storeHandle is the sealed store as workstate.Handle.
+type storeHandle struct{ s *sqlitestore.Store }
+
+func (h storeHandle) Adopt(ctx context.Context, path string) error {
+	err := h.s.Adopt(ctx, path)
+	if errors.Is(err, sqlitestore.ErrStaleHandle) {
+		return fmt.Errorf("%w (%w)", workstate.ErrKeysChanged, err)
+	}
+	return mapStoreErr(err)
+}
+
+func (h storeHandle) Copy(ctx context.Context, dest string) (stateport.Head, error) {
+	hd, err := h.s.BackupWithHead(ctx, dest)
+	return stateport.Head(hd), err
+}
+
+func (h storeHandle) Head() stateport.Head {
+	seq, mac := h.s.Head()
+	return stateport.Head{Seq: seq, MAC: mac}
+}
+
+func (h storeHandle) Suspend(why error) { h.s.Suspend(why) }
+
+// storeTurns is workstate.Turns as sqlitestore.Turns: a commit whose batch failed is
+// one that was not published.
+type storeTurns struct{ t *workstate.Turns }
+
+func (t storeTurns) Begin(ctx context.Context) (func(bool, error) error, error) {
+	end, err := t.t.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return func(committed bool, err error) error {
+		if errors.Is(err, sqlitestore.ErrOutcomeUnknown) {
+			err = fmt.Errorf("%w: %w", stateport.ErrOutcomeUnknown, err)
+		}
+		werr := end(committed, err)
+		if werr == nil || err != nil {
+			return werr
+		}
+		return notPublished(werr)
+	}, nil
+}
+
+func notPublished(err error) error {
+	if errors.Is(err, stateport.ErrOutcomeUnknown) {
+		return fmt.Errorf("%w: %w", sqlitestore.ErrOutcomeUnknown, err)
+	}
+	return fmt.Errorf("%w: %w", sqlitestore.ErrNotPublished, err)
+}
+
+func (b *bucketPlace) Report(ctx context.Context) (cli.StateReport, error) {
+	pl, err := b.place(ctx)
+	if err != nil {
+		return cli.StateReport{}, err
+	}
+	st, _, err := pl.Load(ctx)
+	if err != nil {
+		return cli.StateReport{}, err
+	}
+	r := cli.StateReport{Workspace: st.Workspace, Retired: st.Status == wsstate.Retired}
+	if o, found, err := pl.Peek(ctx, st.Workspace); err != nil {
+		return r, err
+	} else if found && o.Held {
+		r.Holder = workstate.Who(o)
+	}
+	if o, found, err := pl.PeekSession(ctx, st.Workspace); err == nil && found && o.Held {
+		r.Session = workstate.Who(o)
+	}
+	ck, err := workstate.PeekCheckpoint(ctx, pl, st.Workspace)
+	if err != nil {
+		return r, err
+	}
+	r.Checkpoint = toCheckpoint(ck)
+	ws, h, found, err := location.MemoryOf(b.home, b.loc).Load()
+	if err != nil {
+		return r, err
+	}
+	if found && ws != st.Workspace {
+		return r, fmt.Errorf("%w: this computer knows this location as another workspace", wsstate.ErrForeign)
+	}
+	if found {
+		x := cli.Head(h)
+		r.Newest = &x
+	}
+	return r, nil
+}
+
+func (b *bucketPlace) CheckArrival(ctx context.Context, file string) error {
+	f, err := location.SealedFiles{}.Facts(file)
+	if err != nil {
+		return err
+	}
+	if f.Policy != "hardware" && f.Policy != "strict" {
+		return workstate.ErrStandardPolicy // before the bucket or its credentials are looked at
+	}
+	pl, err := b.place(ctx)
+	if err != nil {
+		return err
+	}
+	return workstate.At(pl, nil, nil).Check(ctx, f)
+}
+
+func (b *bucketPlace) Arrive(ctx context.Context, file string, from cli.StateSession) error {
+	pl, err := b.place(ctx)
+	if err != nil {
+		return errors.Join(err, from.Close(context.WithoutCancel(ctx)))
+	}
+	sc, err := scratchdir.Open(filepath.Dir(file))
+	if err != nil {
+		return errors.Join(err, from.Close(context.WithoutCancel(ctx)))
+	}
+	f, err := location.SealedFiles{}.Facts(file)
+	if err != nil {
+		return errors.Join(err, from.Close(context.WithoutCancel(ctx)))
+	}
+	// first, so that nothing is left to fail once the workspace has moved
+	if err := location.MemoryOf(b.home, b.loc).Replace(f.Workspace, f.Head); err != nil {
+		return errors.Join(err, from.Close(context.WithoutCancel(ctx)))
+	}
+	return move(ctx, file, from, workstate.At(pl, sc, systemclock.IDs{}))
+}

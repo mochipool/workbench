@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // Refusals of ConvertKey.
@@ -34,8 +34,8 @@ var (
 type ConvertKey struct {
 	Store     ports.NamedStore
 	Vault     ports.NamedVault
-	Decryptor ports.KeyDecryptor
-	Deriver   ports.VerificationKeyDeriver
+	Decryptor keyport.KeyDecryptor
+	Deriver   keyport.VerificationKeyDeriver
 }
 
 // Run converts the record named by name: the stem of the key file, with or
@@ -118,13 +118,13 @@ func (u ConvertKey) Run(ctx context.Context, name string, password *ports.Secret
 		return ports.NamedRef{}, ErrConvertNoVKey
 	}
 	raw, err := u.Deriver.DeriveVerificationKey(ctx, plain)
-	if errors.Is(err, ports.ErrKeyTypeUnsupported) {
+	if errors.Is(err, keyport.ErrKeyTypeUnsupported) {
 		return ports.NamedRef{}, ErrConvertType
 	}
 	if err != nil {
 		return ports.NamedRef{}, ErrConvertUnverified
 	}
-	env, perr := pool.ParseEnvelope(vdata)
+	env, perr := keyfile.ParseEnvelope(vdata)
 	stored, kerr := env.Key32()
 	if perr != nil || kerr != nil {
 		return ports.NamedRef{}, ErrConvertUnverified

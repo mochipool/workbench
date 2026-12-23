@@ -3,9 +3,11 @@ package pool
 import (
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 )
 
 // Envelope types and descriptions cardano-cli writes.
@@ -39,10 +41,24 @@ func KesPeriod(g chain.Genesis, slot uint64) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
+	per, err := kesPeriodSlots(g, secs)
+	if err != nil {
+		return 0, err
+	}
+	return slot / per, nil
+}
+
+// kesPeriodSlots is slotsPerKESPeriod * slotLength, the divisor of KesPeriod.
+// The values are a genesis file's: a product that does not fit is refused, so
+// that it cannot wrap to a small number or to zero.
+func kesPeriodSlots(g chain.Genesis, secs uint64) (uint64, error) {
 	if g.SlotsPerKESPeriod == 0 {
 		return 0, errors.New("the genesis slotsPerKESPeriod is zero")
 	}
-	return slot / (g.SlotsPerKESPeriod * secs), nil
+	if secs == 0 || g.SlotsPerKESPeriod > math.MaxUint64/secs {
+		return 0, errors.New("the genesis slotsPerKESPeriod is beyond any slot")
+	}
+	return g.SlotsPerKESPeriod * secs, nil
 }
 
 // KesExpiry is the content of <pool>.kes-expire.json (SPO-Pfiles-OUT-015).
@@ -110,7 +126,7 @@ func (c IssueCounter) Envelope() []byte {
 	b = appendHead(b, 0, c.Next)
 	b = appendHead(b, 2, 32)
 	b = append(b, c.ColdVKey[:]...)
-	return MarshalEnvelope(Envelope{
+	return keyfile.MarshalEnvelope(keyfile.Envelope{
 		Type:        TypeIssueCounter,
 		Description: fmt.Sprintf("Next certificate issue number: %d", c.Next),
 		CborHex:     hexOf(b),
@@ -119,7 +135,7 @@ func (c IssueCounter) Envelope() []byte {
 
 // ParseIssueCounter reads a counter file.
 func ParseIssueCounter(file []byte) (IssueCounter, error) {
-	e, err := ParseEnvelope(file)
+	e, err := keyfile.ParseEnvelope(file)
 	if err != nil || e.Type != TypeIssueCounter {
 		return IssueCounter{}, ErrBadIssueCounter
 	}

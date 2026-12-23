@@ -1,0 +1,24 @@
+spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
+1 Commands  2 Inbox  3 Outbox  4 Peers  5 Activity  [6 Run] [asks]
+[asks] $ spo party approve -- aaaa                        [rows 110-123 of 123]
+✓ Read to the end: all 123 rows were on the screen. You can answer.
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 123 of 123 rows seen
+row 106                                                                       │
+row 107                                                                       │
+row 108                                                                       │
+row 109                                                                       │
+row 110                                                                       │
+row 111                                                                       │
+row 112                                                                       │
+row 113                                                                       │
+row 114                                                                       │
+row 115                                                                       │
+row 116                                                                       │
+row 117                                                                       │
+row 118                                                                       │
+row 119                                                                       ┃
+── Question from the command ───────────────────────── [MAINNET: real funds] ──
+Sign aaaa? [y/N] 
+> _                                                   enter answer · esc cancel
+[session off]
+enter answer · pgup/pgdown scroll the output · esc or ctrl+c cancel the command

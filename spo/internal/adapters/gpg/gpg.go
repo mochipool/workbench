@@ -1,4 +1,4 @@
-// Package gpg implements ports.KeyEncryptor and ports.KeyDecryptor with the
+// Package gpg implements keyport.KeyEncryptor and keyport.KeyDecryptor with the
 // pinned gpg, in the symmetric mode upstream's encrypt_skeyJSON and
 // decrypt_skeyJSON use, so envelopes interoperate in both directions
 // (SPO-Ckey-INV-003). It exists for compatibility only (concern X5): no
@@ -32,6 +32,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // GPG runs the pinned gpg.
@@ -41,8 +42,8 @@ type GPG struct {
 }
 
 var (
-	_ ports.KeyEncryptor = GPG{}
-	_ ports.KeyDecryptor = GPG{}
+	_ keyport.KeyEncryptor = GPG{}
+	_ keyport.KeyDecryptor = GPG{}
 )
 
 // commonArgs are the options of both directions. `--pinentry-mode loopback`
@@ -85,11 +86,11 @@ func (g GPG) withHome(ctx context.Context, gpgPath string, fn func(env []string)
 // passphrase is refused here so it never reaches gpg's prompt logic).
 func checkPassphrase(p *secret.Buffer) error {
 	if p.Len() == 0 {
-		return ports.ErrBadPassphraseText
+		return keyport.ErrBadPassphraseText
 	}
 	return p.Use(func(b []byte) error {
 		if len(b) == 0 || strings.ContainsAny(string(b), "\r\n\x00") {
-			return ports.ErrBadPassphraseText
+			return keyport.ErrBadPassphraseText
 		}
 		return nil
 	})
@@ -129,7 +130,7 @@ func (w withNewline) WriteTo(dst io.Writer) (int64, error) {
 // transport form (SPO-Xcustody-SEC-003).
 var ExportCipherArgs = []string{"--cipher-algo", "AES256", "--s2k-mode", "3", "--s2k-digest-algo", "SHA512", "--s2k-count", "65011712", "--force-mdc"}
 
-// Encrypt implements ports.KeyEncryptor.
+// Encrypt implements keyport.KeyEncryptor.
 //
 // The command is
 //
@@ -148,7 +149,7 @@ func (g GPG) Encrypt(ctx context.Context, plaintextCborHex, passphrase *ports.Se
 	}
 	if err := plaintextCborHex.Use(func(b []byte) error {
 		if !isHexText(b) {
-			return ports.ErrBadPlaintext
+			return keyport.ErrBadPlaintext
 		}
 		return nil
 	}); err != nil {
@@ -176,7 +177,7 @@ func (g GPG) Encrypt(ctx context.Context, plaintextCborHex, passphrase *ports.Se
 	return out, err
 }
 
-// Decrypt implements ports.KeyDecryptor.
+// Decrypt implements keyport.KeyDecryptor.
 //
 // The command is
 //
@@ -194,7 +195,7 @@ func (g GPG) Decrypt(ctx context.Context, encrHex []byte, passphrase *ports.Secr
 	}
 	msg, err := hex.DecodeString(strings.TrimSpace(string(encrHex)))
 	if err != nil || len(msg) == 0 {
-		return nil, ports.ErrMalformedCiphertext
+		return nil, keyport.ErrMalformedCiphertext
 	}
 	tool, err := g.Tools.Tool(ctx, ports.GPG)
 	if err != nil {
@@ -214,7 +215,7 @@ func (g GPG) Decrypt(ctx context.Context, encrHex []byte, passphrase *ports.Secr
 		defer captured.Destroy()
 		if captured.Len() == 0 {
 			// gpg exits 0 on some truncated messages and writes nothing.
-			return ports.ErrMalformedCiphertext
+			return keyport.ErrMalformedCiphertext
 		}
 		p, perr := trimHex(captured)
 		if perr != nil {
@@ -236,7 +237,7 @@ func trimHex(c *secret.Buffer) (*secret.Buffer, error) {
 			n--
 		}
 		if !isHexText(b[:n]) {
-			return ports.ErrBadPlaintext
+			return keyport.ErrBadPlaintext
 		}
 		return nil
 	})
@@ -260,11 +261,11 @@ func classify(res execx.Result, err error) error {
 	switch {
 	case strings.Contains(s, "Bad session key"), strings.Contains(s, "bad passphrase"),
 		strings.Contains(s, "decryption failed"), strings.Contains(s, "bad key"), strings.Contains(s, "manipulated"):
-		return ports.ErrWrongPassphrase
+		return keyport.ErrWrongPassphrase
 	case strings.Contains(s, "no valid OpenPGP data"), strings.Contains(s, "invalid packet"),
 		strings.Contains(s, "unknown packet"), strings.Contains(s, "premature EOF"), strings.Contains(s, "invalid armor"),
 		strings.Contains(s, "decrypt_message failed"), strings.Contains(s, "Unexpected error"):
-		return ports.ErrMalformedCiphertext
+		return keyport.ErrMalformedCiphertext
 	}
 	return fmt.Errorf("gpg could not decrypt the key (exit %d)", res.ExitCode)
 }

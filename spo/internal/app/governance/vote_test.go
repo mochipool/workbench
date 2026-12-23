@@ -11,29 +11,30 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
 )
 
 // fakeVotes: the CBOR is the JSON of the vote; the envelope carries the description.
 type fakeVotes struct{}
 
-func (fakeVotes) BuildVoteFile(v governance.Vote, desc string) (ports.VoteFile, error) {
+func (fakeVotes) BuildVoteFile(v governance.Vote, desc string) (governanceport.VoteFile, error) {
 	b, _ := json.Marshal(v)
 	env, _ := json.Marshal(map[string]any{"vote": json.RawMessage(b), "description": desc})
-	return ports.VoteFile{Vote: v, CBOR: b, Envelope: env, Description: desc}, nil
+	return governanceport.VoteFile{Vote: v, CBOR: b, Envelope: env, Description: desc}, nil
 }
-func (fakeVotes) DecodeVoteFile(env []byte) (ports.VoteFile, error) {
+func (fakeVotes) DecodeVoteFile(env []byte) (governanceport.VoteFile, error) {
 	var d struct {
 		Vote        json.RawMessage
 		Description string
 	}
 	if err := json.Unmarshal(env, &d); err != nil || len(d.Vote) == 0 {
-		return ports.VoteFile{}, errors.New("not a vote file")
+		return governanceport.VoteFile{}, errors.New("not a vote file")
 	}
 	var v governance.Vote
 	if err := json.Unmarshal(d.Vote, &v); err != nil {
-		return ports.VoteFile{}, err
+		return governanceport.VoteFile{}, err
 	}
-	return ports.VoteFile{Vote: v, CBOR: d.Vote, Envelope: env, Description: d.Description}, nil
+	return governanceport.VoteFile{Vote: v, CBOR: d.Vote, Envelope: env, Description: d.Description}, nil
 }
 
 type fakeActions struct {
@@ -222,7 +223,7 @@ func TestGenerateVoteDescriptionAndAnchorPolicy(t *testing.T) {
 	act.Anchor = governance.Anchor{URL: "https://x.org/act.json", Hash: governance.HashDocument(doc)}
 	act.Votes = map[governance.Voter]governance.Decision{{Role: governance.RoleDRep, Cred: governance.Credential{Hash: r.drep}}: governance.No}
 	f := &fakeFetcher{docs: map[string][]byte{"https://x.org/act.json": doc}}
-	mk := func(v ports.AnchorVerifier, ack bool) GenerateVote {
+	mk := func(v governanceport.AnchorVerifier, ack bool) GenerateVote {
 		uc, _ := r.generateVote([]governance.ActionState{act}, &scripted{answers: []Choice{{Decision: governance.Yes}}})
 		uc.Anchors, uc.Verifier, uc.AnchorUnverifiedAcknowledged = AnchorSource{Fetcher: f}, v, ack
 		return uc
@@ -234,7 +235,7 @@ func TestGenerateVoteDescriptionAndAnchorPolicy(t *testing.T) {
 	if err != nil || res.Files[0].Description != "" || len(res.Decisions) == 0 {
 		t.Fatalf("acknowledged: %+v %v", res, err)
 	}
-	v := &fakeVerifier{v: ports.AnchorVerdict{StructureOK: true, Title: `Fund "X" <now> ✓`}}
+	v := &fakeVerifier{v: governanceport.AnchorVerdict{Status: governanceport.AnchorVerified, Title: `Fund "X" <now> ✓`}}
 	uc := mk(v, false)
 	ch := &scripted{answers: []Choice{{Decision: governance.Yes}}}
 	uc.Chooser = ch
@@ -261,8 +262,8 @@ func (r *rig) voteFile(t *testing.T, name string, role governance.Role, hash [28
 	t.Helper()
 	v := governance.Vote{Voter: governance.Voter{Role: role, Cred: governance.Credential{Hash: hash}}, Action: governance.ActionID{TxID: chain.TxID{action}, Index: uint32(action)}, Decision: d}
 	vf, _ := fakeVotes{}.BuildVoteFile(v, "")
-	r.store.files[ports.NamedRef{Name: name, Kind: ports.VoteFileKind(role)}] = vf.Envelope
-	return name + "." + string(ports.VoteFileKind(role))
+	r.store.files[ports.NamedRef{Name: name, Kind: governanceport.VoteFileKind(role)}] = vf.Envelope
+	return name + "." + string(governanceport.VoteFileKind(role))
 }
 
 // Two vote files of one voter are carried by one transaction signed by the voter's
@@ -366,12 +367,12 @@ func TestGenerateVoteAnchor(t *testing.T) {
 	r := newRig(t)
 	doc := []byte(`{"body":{"comment":"c"}}`)
 	f := &fakeFetcher{docs: map[string][]byte{"https://x.org/v.json": doc}}
-	v := &fakeVerifier{v: ports.AnchorVerdict{StructureOK: true}}
+	v := &fakeVerifier{v: governanceport.AnchorVerdict{Status: governanceport.AnchorVerified}}
 	acts := []governance.ActionState{actionState(1, governance.InfoAction, 600)}
 	uc, _ := r.generateVote(acts, &scripted{answers: []Choice{{Decision: governance.Yes}}})
 	uc.Anchors, uc.Verifier = AnchorSource{Fetcher: f}, v
 	res, err := uc.Run(context.Background(), GenerateVoteRequest{Voter: "d", Action: "all", URL: "https://x.org/v.json", Hash: strings.Repeat("11", 32)})
-	if err != nil || res.Files[0].Vote.Anchor.Hash != governance.HashDocument(doc) || len(res.Decisions) != 1 || len(v.got) != 1 || v.got[0] != ports.AnchorCIP100 {
+	if err != nil || res.Files[0].Vote.Anchor.Hash != governance.HashDocument(doc) || len(res.Decisions) != 1 || len(v.got) != 1 || len(res.Anchor) == 0 {
 		t.Fatalf("anchor: %+v %v verifier=%v", res, err, v.got)
 	}
 	uc, _ = r.generateVote(acts, &scripted{answers: []Choice{{Decision: governance.Yes}}})

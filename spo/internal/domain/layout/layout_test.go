@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/layout"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
 )
 
 func pat(start byte, n int) []byte {
@@ -59,7 +59,7 @@ func TestObjectNameIsBlake2b256OfTheStoredBytes(t *testing.T) {
 	if err != nil || p != "objects/bd/"+name {
 		t.Fatalf("path %q %v", p, err)
 	}
-	if err := ports.ValidObjectName(p); err != nil {
+	if err := objectport.ValidObjectName(p); err != nil {
 		t.Fatalf("not a valid object name: %v", err)
 	}
 	for _, bad := range []string{"", "BDDD813C634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319", name[:62], name + "00", strings.Repeat("g", 64), "../" + name[:61]} {

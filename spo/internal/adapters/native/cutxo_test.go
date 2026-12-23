@@ -20,6 +20,41 @@ func TestMinOutputRefusesAnUndecodableAddress(t *testing.T) {
 	}
 }
 
+// The minimum an output that carries a token must hold is not a fee, so no fee
+// rule sees it: a provider that states the highest price of a UTxO byte inside
+// the bound makes a token payment hand the recipient that minimum. At the bound
+// an output of one token (a five-letter name, quantity 1) to a base address
+// holds 4.74 ADA (mainnet's price: 1.02 ADA), and must stay under 5 ADA. The
+// longest asset name (32 bytes) and the largest quantity add 35 bytes, 0.7 ADA
+// at the bound.
+//
+// spec: SPO-Xchain-PRE-990
+func TestAOneTokenOutputAtTheBoundHoldsUnderFiveADA(t *testing.T) {
+	mainnet := chain.ProtocolParameters{TxFeePerByte: 44, TxFeeFixed: 155381, CoinsPerUTxOByte: 4310, MaxTxSize: 16384}
+	worst := chain.ProtocolParameters{TxFeePerByte: chain.MaxTxFeePerByte, TxFeeFixed: chain.MaxTxFeeFixed, CoinsPerUTxOByte: chain.MaxCoinsPerUTxOByte, MaxTxSize: chain.MaxMaxTxSize}
+	if err := chain.CheckParameters(worst, "test"); err != nil {
+		t.Fatalf("the highest parameters inside the bounds are refused: %v", err)
+	}
+	var pol [28]byte
+	pol[0] = 0xaa
+	out := txbuild.Output{Address: testAddr, Assets: []chain.AssetAmount{{Asset: chain.AssetID{Policy: pol, Name: []byte("TOKEN")}, Quantity: 1}}}
+	at, err := (Ledger{}).MinOutput(mainnet, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	high, err := (Ledger{}).MinOutput(worst, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("a token output's minimum: %d lovelace at mainnet's price, %d lovelace at the bound", at, high)
+	if high != 4_740_000 {
+		t.Errorf("the minimum at the bound is %d lovelace, not 4740000: the size rule or the bound changed; check this comment's numbers", high)
+	}
+	if high > 5_000_000 {
+		t.Errorf("at the bound of the price of a UTxO byte a token output holds %d lovelace, more than 5 ADA", high)
+	}
+}
+
 // The minimum comes from structured values with exact integers, and an
 // output with assets needs more than one without; the parameter that
 // decides is coinsPerUTxOByte (SPO-Cutxo-IN-008: the only key the Koios

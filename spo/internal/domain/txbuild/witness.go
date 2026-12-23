@@ -35,13 +35,9 @@ type SignedTx struct {
 	ID   chain.TxID
 }
 
-// KeyHash is the blake2b-224 hash of a verification key: the credential an
-// address carries.
-type KeyHash [28]byte
-
 // HashKey returns the key hash of a raw 32-byte verification key.
-func HashKey(vkey []byte) KeyHash {
-	var out KeyHash
+func HashKey(vkey []byte) chain.KeyHash {
+	var out chain.KeyHash
 	h, _ := blake2b.New(len(out), nil)
 	h.Write(vkey)
 	copy(out[:], h.Sum(nil))
@@ -60,14 +56,14 @@ var (
 // signer was supposed to hold. A signer that returns another key's
 // witness, or a corrupt one, is caught here and not by the node. It is
 // custody.VerifyTxWitness with the credential as an identity.
-func VerifyWitness(body TxBody, w Witness, want KeyHash) error {
+func VerifyWitness(body TxBody, w Witness, want chain.KeyHash) error {
 	return custody.VerifyTxWitness(body.ID, w.VKey, w.Signature, mustKeyIdentity(want))
 }
 
-func mustKeyIdentity(h KeyHash) identity.Ref {
+func mustKeyIdentity(h chain.KeyHash) identity.Ref {
 	r, err := identity.NewRef(identity.KindKeyHash, h[:])
 	if err != nil {
-		panic(err) // a KeyHash is always 28 bytes
+		panic(err) // a chain.KeyHash is always 28 bytes
 	}
 	return r
 }

@@ -1,13 +1,15 @@
 package tui
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
-	"github.com/mattn/go-runewidth"
+	"github.com/mochipool/workbench/spo/internal/adapters/tui/theme"
+	"github.com/mochipool/workbench/spo/internal/adapters/tui/ui"
 	"github.com/mochipool/workbench/spo/internal/platform/uihint"
 )
 
@@ -43,6 +45,21 @@ func newPicker(f *field, start string) *picker {
 	p := &picker{spec: *f.hint, dir: start, field: f}
 	p.load()
 	return p
+}
+
+// typedDir is where the picker of a field starts: the directory already typed
+// there, else start.
+func typedDir(typed, start string) string {
+	if !filepath.IsAbs(typed) {
+		return start
+	}
+	if fi, err := os.Stat(typed); err == nil && fi.IsDir() {
+		return typed
+	}
+	if fi, err := os.Stat(filepath.Dir(typed)); err == nil && fi.IsDir() {
+		return filepath.Dir(typed)
+	}
+	return start
 }
 
 // newDirPicker starts a picker that chooses a directory and hands it to done.
@@ -128,44 +145,45 @@ func (m *model) pickerKey(k keyInput) {
 		p.dir = filepath.Dir(p.dir)
 		p.load()
 	}
-	switch k.name {
-	case "esc", "ctrl+c":
+	pk := km.Picker
+	switch {
+	case k.is(pk.Cancel):
 		m.picker = nil
 		return
-	case "up":
+	case k.is(pk.Up):
 		move(p.cursor - 1)
 		return
-	case "down":
+	case k.is(pk.Down):
 		move(p.cursor + 1)
 		return
-	case "pgup":
+	case k.is(pk.PgUp):
 		move(p.cursor - 10)
 		return
-	case "pgdown":
+	case k.is(pk.PgDown):
 		move(p.cursor + 10)
 		return
-	case "home":
+	case k.is(pk.Home):
 		move(0)
 		return
-	case "end":
+	case k.is(pk.End):
 		move(n - 1)
 		return
-	case "ctrl+a":
+	case k.is(pk.Hidden):
 		p.hidden = !p.hidden
 		p.load()
 		return
-	case "left":
+	case k.is(pk.Parent):
 		up()
 		return
-	case "backspace":
+	case k.is(pk.Erase):
 		if p.typing() && !p.name.empty() {
 			p.name.handle(k)
 		} else {
 			up()
 		}
 		return
-	case "enter", "right":
-		if k.name == "enter" && p.typing() && !p.name.empty() {
+	case k.is(pk.Open):
+		if k.is(pk.Take) && p.typing() && !p.name.empty() {
 			if n := p.name.String(); n == "." || n == ".." {
 				p.note = "that is not a file name"
 				return
@@ -184,30 +202,33 @@ func (m *model) pickerKey(k keyInput) {
 		}
 		return
 	}
-	switch k.text {
-	case "j":
+	switch {
+	case k.is(pk.VimDown):
 		move(p.cursor + 1)
-	case "k":
+	case k.is(pk.VimUp):
 		move(p.cursor - 1)
-	case "h":
+	case k.is(pk.VimParent):
 		up()
-	case "l":
+	case k.is(pk.VimOpen):
 		if n > 0 {
 			m.pickActivate(p.entries[p.cursor])
 		}
-	case "g":
+	case k.is(pk.VimTop):
 		move(0)
-	case "G":
+	case k.is(pk.VimEnd):
 		move(n - 1)
-	case ".":
+	case k.is(pk.Dot):
 		p.hidden = !p.hidden
 		p.load()
-	case "s":
-		if p.spec.Kind == uihint.KindDir {
+	case k.is(pk.Choose):
+		if p.wantsDir() {
 			m.pickDone(p.dir)
 		}
 	}
 }
+
+// wantsDir reports that the picker chooses a directory.
+func (p *picker) wantsDir() bool { return p.spec.Kind == uihint.KindDir }
 
 // pickActivate descends into a directory, goes up for "..", or chooses a file.
 // A symbolic link is followed or chosen only on the second Enter, after its
@@ -251,70 +272,98 @@ func (m *model) pickDone(path string) {
 	p.field.cyc = nil
 }
 
-// pickerView draws the picker in the body.
-func (m *model) pickerView() ([]string, string) {
+// pickerView draws the picker in the body: a panel titled with what it chooses,
+// the directory as a breadcrumb (its first parts go when it is long: the end
+// says where it is), and the entries, each with its kind as a word (dir, file,
+// link) and a directory with its "/", the one under the cursor with the cursor
+// mark. A link shows its target; a note (a link waiting for its second enter,
+// a directory that cannot be read) is a banner under the list.
+//
+// spec: SPO-Xmail-IF-724
+func (m *model) pickerView() ([]string, keys) {
+	t := m.th
 	p := m.picker
 	what := map[uihint.Kind]string{uihint.KindFile: "choose a file", uihint.KindNewFile: "choose or name a file", uihint.KindDir: "choose a directory"}[p.spec.Kind]
-	suffix := ""
 	if len(p.spec.Exts) > 0 {
-		suffix = "   (" + CleanLine(strings.Join(p.spec.Exts, " ")) + ")"
+		what += " (" + CleanLine(strings.Join(p.spec.Exts, " ")) + ")"
 	}
-	// A long directory is cut at its start: the end is what tells where we are.
-	room := m.w - 1 - runewidth.StringWidth(what+": "+suffix)
-	dir := []rune(CleanLine(p.dir))
-	cut := false
-	for len(dir) > 1 && runewidth.StringWidth(string(dir)) > max(room, 8) {
-		dir, cut = dir[1:], true
-	}
-	if cut {
-		dir[0] = '…'
-	}
-	lines := []string{titleStyle.Render(fit(what+": "+string(dir)+suffix, m.w-1))}
-	rows := m.bodyHeight() - 3
-	if rows < 1 {
-		rows = 1
-	}
-	start := 0
-	if p.cursor >= rows {
-		start = p.cursor - rows + 1
-	}
-	for i := start; i < len(p.entries) && i < start+rows; i++ {
-		e := p.entries[i]
-		label := CleanLine(e.name)
-		if e.dir {
-			label += "/"
-		}
-		if e.link != "" {
-			label += " -> " + CleanLine(e.link)
-		}
-		line := fit("  "+label, m.w-1)
-		if i == p.cursor {
-			line = selStyle.Render(line)
-		}
-		lines = append(lines, line)
-	}
-	if len(p.entries) == 0 {
-		lines = append(lines, dimStyle.Render("  nothing here"))
-	}
-	for len(lines) < rows+1 {
-		lines = append(lines, "")
-	}
+	w := ui.ContentWidth(m.w)
+	inner := w - 4
+	var foot []string
 	if p.typing() {
-		lines = append(lines, "file name: "+p.name.view()+"_")
+		foot = append(foot, "", "file name: "+p.name.view()+ui.Cursor(t))
 	}
 	if p.note != "" {
-		lines = append(lines, errStyle.Render(fit(p.note, m.w-1)))
+		tone := theme.Danger
+		if p.confirm != "" {
+			tone = theme.Warn
+		}
+		foot = append(foot, ui.Banner(t, tone, CleanLine(p.note), inner)...)
 	}
+	head := []string{ui.Breadcrumb(t, pathParts(CleanLine(p.dir)), inner), ""}
+	rows := max(m.bodyHeight()-2-len(head)-len(foot), 1)
+	view := rows
+	if len(p.entries) > rows {
+		view = max(rows-1, 1) // a row for where the view is
+	}
+	start := 0
+	if p.cursor >= view {
+		start = p.cursor - view + 1
+	}
+	var list []string
+	for i := start; i < len(p.entries) && i < start+view; i++ {
+		list = append(list, ui.ListRow(t, pickerLabel(p.entries[i]), i == p.cursor, inner))
+	}
+	if len(p.entries) == 0 {
+		list = append(list, t.Faint.Render("  nothing here"))
+	}
+	if len(p.entries) > rows {
+		list = append(list, t.Faint.Render("  "+ui.Position(start, len(list), len(p.entries))))
+	}
+	body := append(append(head, padRows(list, rows)...), foot...)
 	hidden := "hidden shown"
 	if !p.hidden {
 		hidden = "hidden not shown"
 	}
-	help := "up/down move · enter open or choose · left up · ctrl+a hidden (" + hidden + ") · esc cancel"
-	switch p.spec.Kind {
-	case uihint.KindDir:
-		help = "up/down move · enter open · s choose this directory · left up · . hidden (" + hidden + ") · esc cancel"
-	case uihint.KindFile:
-		help = "up/down move · enter open or choose · left up · . hidden (" + hidden + ") · esc cancel"
+	return ui.Panel(t, what, body, w), keys{note: hidden}
+}
+
+// pickerLabel is an entry of the picker: its kind as a word, its name (a
+// directory with "/") and, for a link, where it points.
+func pickerLabel(e pentry) string {
+	kind := "file"
+	switch {
+	case e.parent:
+		kind = "up"
+	case e.link != "":
+		kind = "link"
+	case e.dir:
+		kind = "dir"
 	}
-	return lines, help
+	label := CleanLine(e.name)
+	if e.dir {
+		label += "/"
+	}
+	if e.link != "" {
+		label += " -> " + CleanLine(e.link)
+	}
+	return fmt.Sprintf("%-4s  %s", kind, label)
+}
+
+// pathParts are the levels of a path for a breadcrumb: "/" and then each
+// directory.
+func pathParts(p string) []string {
+	var out []string
+	if filepath.IsAbs(p) {
+		out = append(out, string(filepath.Separator))
+	}
+	for _, s := range strings.Split(p, string(filepath.Separator)) {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	if len(out) == 0 {
+		out = []string{p}
+	}
+	return out
 }

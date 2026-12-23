@@ -26,6 +26,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 )
 
 // The stand-in is test/hardware/fakefido, built once with the go tool and linked
@@ -66,7 +67,9 @@ func buildFake(t *testing.T) string {
 		fakeDir = dir
 	})
 	if fakeErr != nil {
-		t.Skipf("the stand-in cannot be built: %v", fakeErr)
+		// a failure, not a skip: without the stand-in nearly every test of
+		// this package would be skipped and the package would pass
+		t.Fatalf("the stand-in cannot be built: %v", fakeErr)
 	}
 	return fakeDir
 }
@@ -224,11 +227,11 @@ func secretBytes(t *testing.T, s *secret.Buffer) []byte {
 	return b
 }
 
-func enrol(t *testing.T, r *rig) ports.Enrolment {
+func enrol(t *testing.T, r *rig) factorport.Enrolment {
 	t.Helper()
 	p := pin(goodPIN)
 	defer p.Destroy()
-	en, err := r.src.Enrol(context.Background(), ports.EnrolRequest{RPID: rp, PIN: p})
+	en, err := r.src.Enrol(context.Background(), factorport.EnrolRequest{RPID: rp, PIN: p})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,8 +240,8 @@ func enrol(t *testing.T, r *rig) ports.Enrolment {
 
 func salt(b byte) []byte { return bytes.Repeat([]byte{b}, 32) }
 
-func assertReq(en ports.Enrolment, p *secret.Buffer) ports.AssertRequest {
-	return ports.AssertRequest{
+func assertReq(en factorport.Enrolment, p *secret.Buffer) factorport.AssertRequest {
+	return factorport.AssertRequest{
 		CredentialID: en.CredentialID, RPID: rp, Salt: salt(1), PIN: p,
 		UserPresence: true,
 	}
@@ -251,13 +254,13 @@ func TestEnrolReadsTheCredentialAndKeepsTheSecretsOutOfArgv(t *testing.T) {
 	if len(en.CredentialID) != 48 || en.CredProtect != 3 {
 		t.Fatalf("credential id %d bytes, credProtect %d", len(en.CredentialID), en.CredProtect)
 	}
-	if !bytes.Equal(en.FactorID, ports.FactorIDOf(en.CredentialID)) || len(en.FactorID) != ports.FactorIDSize {
+	if !bytes.Equal(en.FactorID, factorport.FactorIDOf(en.CredentialID)) || len(en.FactorID) != factorport.FactorIDSize {
 		t.Fatal("the factor id is not derived from the credential id")
 	}
 	if strings.Join(en.Versions, ",") != "U2F_V2,FIDO_2_0,FIDO_2_1" {
 		t.Fatalf("versions %v", en.Versions)
 	}
-	if en.Touch != ports.TouchEnforced {
+	if en.Touch != factorport.TouchEnforced {
 		t.Fatalf("the probe says %v; the stand-in enforces the touch", en.Touch)
 	}
 	cs := r.calls(t)
@@ -307,18 +310,18 @@ func TestTouchProbeDistinguishesEnforcedNotEnforcedAndUnknown(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		mis  string
-		want ports.TouchProbe
+		want factorport.TouchProbe
 	}{
-		{"a named refusal", "", ports.TouchEnforced},
-		{"an output without a touch", "noTouch", ports.TouchNotEnforced},
-		{"an output without a touch, flags wrong too", "noTouch,noUVFlag,noUPFlag", ports.TouchNotEnforced},
-		{"a deadline is not a refusal", "probeTimeout", ports.TouchUnknown},
+		{"a named refusal", "", factorport.TouchEnforced},
+		{"an output without a touch", "noTouch", factorport.TouchNotEnforced},
+		{"an output without a touch, flags wrong too", "noTouch,noUVFlag,noUPFlag", factorport.TouchNotEnforced},
+		{"a deadline is not a refusal", "probeTimeout", factorport.TouchUnknown},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, func(f *fakeCfg) { f.Misbehave = c.mis })
 			p := pin(goodPIN)
 			defer p.Destroy()
-			en, err := r.src.Enrol(context.Background(), ports.EnrolRequest{RPID: rp, PIN: p})
+			en, err := r.src.Enrol(context.Background(), factorport.EnrolRequest{RPID: rp, PIN: p})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -332,7 +335,7 @@ func TestTouchProbeDistinguishesEnforcedNotEnforcedAndUnknown(t *testing.T) {
 	// the result with the factor, so an enrolment with no PIN must not leave it
 	// unknown. (Earlier the probe ran only with a PIN.)
 	r := newRig(t, func(c *fakeCfg) { c.PIN = ""; c.Options = []string{"rk", "up", "uv"} })
-	en, err := r.src.Enrol(context.Background(), ports.EnrolRequest{RPID: rp})
+	en, err := r.src.Enrol(context.Background(), factorport.EnrolRequest{RPID: rp})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +347,7 @@ func TestTouchProbeDistinguishesEnforcedNotEnforcedAndUnknown(t *testing.T) {
 	if last := cs[len(cs)-1].Argv; !contains(last, "up=false") || !contains(last, "uv=true") {
 		t.Fatalf("the probe did not run with built-in verification: %v", last)
 	}
-	if en.Touch != ports.TouchEnforced {
+	if en.Touch != factorport.TouchEnforced {
 		t.Fatalf("the probe result is %v", en.Touch)
 	}
 }
@@ -360,7 +363,7 @@ func TestCheckPINVerifiesWithoutACredential(t *testing.T) {
 	if err := r.src.CheckPIN(context.Background(), "", good); err != nil {
 		t.Fatalf("a right PIN: %v", err)
 	}
-	if err := r.src.CheckPIN(context.Background(), "", bad); !errors.Is(err, ports.ErrFactorPIN) {
+	if err := r.src.CheckPIN(context.Background(), "", bad); !errors.Is(err, factorport.ErrFactorPIN) {
 		t.Fatalf("a wrong PIN: %v", err)
 	}
 	for _, c := range r.calls(t) {
@@ -388,8 +391,8 @@ func TestEnrolRefusesWhatCannotBeAFactor(t *testing.T) {
 			r := newRig(t, c)
 			p := pin(goodPIN)
 			defer p.Destroy()
-			_, err := r.src.Enrol(context.Background(), ports.EnrolRequest{RPID: rp, PIN: p})
-			if !errors.Is(err, ports.ErrFactorCapability) {
+			_, err := r.src.Enrol(context.Background(), factorport.EnrolRequest{RPID: rp, PIN: p})
+			if !errors.Is(err, factorport.ErrFactorCapability) {
 				t.Fatalf("got %v", err)
 			}
 			for _, call := range r.calls(t) {
@@ -405,17 +408,17 @@ func TestEnrolRefusesWhatCannotBeAFactor(t *testing.T) {
 		mut  func(*fakeCfg)
 		want error
 	}{
-		"credProtect not 3 confirmed":    {func(c *fakeCfg) { c.Misbehave = "credProtect" }, ports.ErrFactorUnsupported},
-		"configured credProtect 1":       {func(c *fakeCfg) { c.CredProtect = &one }, ports.ErrFactorUnsupported},
-		"credential without hmac":        {func(c *fakeCfg) { c.Misbehave = "noEnrolHMAC" }, ports.ErrFactorUnsupported},
-		"UV flag clear":                  {func(c *fakeCfg) { c.Misbehave = "noUVFlagEnrol" }, ports.ErrFactorFlags},
-		"attestation none: output error": {func(c *fakeCfg) { c.Misbehave = "noneAttestation" }, ports.ErrFactorMalformed},
+		"credProtect not 3 confirmed":    {func(c *fakeCfg) { c.Misbehave = "credProtect" }, factorport.ErrFactorUnsupported},
+		"configured credProtect 1":       {func(c *fakeCfg) { c.CredProtect = &one }, factorport.ErrFactorUnsupported},
+		"credential without hmac":        {func(c *fakeCfg) { c.Misbehave = "noEnrolHMAC" }, factorport.ErrFactorUnsupported},
+		"UV flag clear":                  {func(c *fakeCfg) { c.Misbehave = "noUVFlagEnrol" }, factorport.ErrFactorFlags},
+		"attestation none: output error": {func(c *fakeCfg) { c.Misbehave = "noneAttestation" }, factorport.ErrFactorMalformed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t, c.mut)
 			p := pin(goodPIN)
 			defer p.Destroy()
-			_, err := r.src.Enrol(context.Background(), ports.EnrolRequest{RPID: rp, PIN: p})
+			_, err := r.src.Enrol(context.Background(), factorport.EnrolRequest{RPID: rp, PIN: p})
 			if !errors.Is(err, c.want) {
 				t.Fatalf("got %v", err)
 			}
@@ -443,7 +446,7 @@ func TestEnrolChoosesTheVerificationPathFromGetInfo(t *testing.T) {
 	}
 	// A device with a PIN and no PIN given: refused unless the tool may prompt.
 	r = newRig(t, nil)
-	if _, err := r.src.Enrol(context.Background(), ports.EnrolRequest{RPID: rp}); !errors.Is(err, ports.ErrFactorUnsupported) {
+	if _, err := r.src.Enrol(context.Background(), factorport.EnrolRequest{RPID: rp}); !errors.Is(err, factorport.ErrFactorUnsupported) {
 		t.Fatalf("no PIN given: %v", err)
 	}
 	for _, c := range r.calls(t) {
@@ -455,7 +458,7 @@ func TestEnrolChoosesTheVerificationPathFromGetInfo(t *testing.T) {
 	r = newRig(t, func(c *fakeCfg) { c.Options = []string{"rk", "up", "uv"} })
 	p := pin(goodPIN)
 	defer p.Destroy()
-	if _, err := r.src.Enrol(context.Background(), ports.EnrolRequest{RPID: rp, PIN: p}); !errors.Is(err, ports.ErrFactorUnsupported) {
+	if _, err := r.src.Enrol(context.Background(), factorport.EnrolRequest{RPID: rp, PIN: p}); !errors.Is(err, factorport.ErrFactorUnsupported) {
 		t.Fatalf("a PIN for a device with none: %v", err)
 	}
 	// The stand-in reproduces the failure the choice avoids: -v on a PIN-only device.
@@ -479,7 +482,7 @@ func TestToolOutputIsBounded(t *testing.T) {
 	defer p.Destroy()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	if _, err := r.src.Enrol(ctx, ports.EnrolRequest{RPID: rp, PIN: p}); !errors.Is(err, ports.ErrFactorMalformed) {
+	if _, err := r.src.Enrol(ctx, factorport.EnrolRequest{RPID: rp, PIN: p}); !errors.Is(err, factorport.ErrFactorMalformed) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -530,7 +533,7 @@ func TestAssertGivesTheHMACOfEachSalt(t *testing.T) {
 // goes on stdin).
 func TestAssertWithBuiltinVerificationSendsNoPIN(t *testing.T) {
 	r := newRig(t, func(c *fakeCfg) { c.PIN = ""; c.Options = []string{"rk", "up", "uv"} })
-	en, err := r.src.Enrol(context.Background(), ports.EnrolRequest{RPID: rp})
+	en, err := r.src.Enrol(context.Background(), factorport.EnrolRequest{RPID: rp})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -555,7 +558,7 @@ func TestAssertRefusesAMissingUserVerificationOrPresenceFlag(t *testing.T) {
 	for _, mode := range []string{"noUVFlag", "noUPFlag"} {
 		r := newRig(t, func(c *fakeCfg) { c.Misbehave = mode })
 		_, err := r.src.Assert(context.Background(), assertReq(en, p))
-		if !errors.Is(err, ports.ErrFactorFlags) {
+		if !errors.Is(err, factorport.ErrFactorFlags) {
 			t.Fatalf("%s: got %v", mode, err)
 		}
 	}
@@ -632,17 +635,17 @@ func TestAssertRefusalsAreTypedAndCarryNoToolOutput(t *testing.T) {
 	cases := []struct {
 		name string
 		mut  func(*fakeCfg)
-		req  func() ports.AssertRequest
+		req  func() factorport.AssertRequest
 		want error
 	}{
-		{"wrong credential mode", func(c *fakeCfg) { c.Misbehave = "wrongCredential" }, func() ports.AssertRequest { return assertReq(en, p) }, ports.ErrFactorNoCredential},
-		{"a credential the device does not hold", nil, func() ports.AssertRequest { r := assertReq(en, p); r.CredentialID = other; return r }, ports.ErrFactorNoCredential},
-		{"another relying party", nil, func() ports.AssertRequest { r := assertReq(en, p); r.RPID = "spo.other"; return r }, ports.ErrFactorNoCredential},
-		{"no extension in the answer", func(c *fakeCfg) { c.Misbehave = "noExtension" }, func() ports.AssertRequest { return assertReq(en, p) }, ports.ErrFactorMalformed},
-		{"output one byte short", func(c *fakeCfg) { c.Misbehave = "shortOutput" }, func() ports.AssertRequest { return assertReq(en, p) }, ports.ErrFactorMalformed},
-		{"two salts, equal outputs", func(c *fakeCfg) { c.Misbehave = "sameOutputs" }, func() ports.AssertRequest { r := assertReq(en, p); r.NextSalt = salt(2); return r }, ports.ErrFactorMalformed},
-		{"touch timeout", func(c *fakeCfg) { c.Misbehave = "timeout" }, func() ports.AssertRequest { return assertReq(en, p) }, ports.ErrFactorTimeout},
-		{"wrong PIN", nil, func() ports.AssertRequest { return assertReq(en, wrongPIN) }, ports.ErrFactorPIN},
+		{"wrong credential mode", func(c *fakeCfg) { c.Misbehave = "wrongCredential" }, func() factorport.AssertRequest { return assertReq(en, p) }, factorport.ErrFactorNoCredential},
+		{"a credential the device does not hold", nil, func() factorport.AssertRequest { r := assertReq(en, p); r.CredentialID = other; return r }, factorport.ErrFactorNoCredential},
+		{"another relying party", nil, func() factorport.AssertRequest { r := assertReq(en, p); r.RPID = "spo.other"; return r }, factorport.ErrFactorNoCredential},
+		{"no extension in the answer", func(c *fakeCfg) { c.Misbehave = "noExtension" }, func() factorport.AssertRequest { return assertReq(en, p) }, factorport.ErrFactorMalformed},
+		{"output one byte short", func(c *fakeCfg) { c.Misbehave = "shortOutput" }, func() factorport.AssertRequest { return assertReq(en, p) }, factorport.ErrFactorMalformed},
+		{"two salts, equal outputs", func(c *fakeCfg) { c.Misbehave = "sameOutputs" }, func() factorport.AssertRequest { r := assertReq(en, p); r.NextSalt = salt(2); return r }, factorport.ErrFactorMalformed},
+		{"touch timeout", func(c *fakeCfg) { c.Misbehave = "timeout" }, func() factorport.AssertRequest { return assertReq(en, p) }, factorport.ErrFactorTimeout},
+		{"wrong PIN", nil, func() factorport.AssertRequest { return assertReq(en, wrongPIN) }, factorport.ErrFactorPIN},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -668,7 +671,7 @@ func TestAHangingToolIsStoppedByTheDeadline(t *testing.T) {
 	defer cancel()
 	start := time.Now()
 	_, err := r.src.Assert(ctx, assertReq(en, p))
-	if !errors.Is(err, ports.ErrFactorTimeout) || time.Since(start) > 10*time.Second {
+	if !errors.Is(err, factorport.ErrFactorTimeout) || time.Since(start) > 10*time.Second {
 		t.Fatalf("got %v after %v", err, time.Since(start))
 	}
 }
@@ -688,9 +691,9 @@ func TestDeviceSelection(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t, func(f *fakeCfg) { f.Devices = c.devices })
-			_, err := r.src.Enrol(context.Background(), ports.EnrolRequest{RPID: rp, PIN: p})
+			_, err := r.src.Enrol(context.Background(), factorport.EnrolRequest{RPID: rp, PIN: p})
 			if c.err {
-				if !errors.Is(err, ports.ErrFactorNoDevice) {
+				if !errors.Is(err, factorport.ErrFactorNoDevice) {
 					t.Fatalf("got %v", err)
 				}
 				return
@@ -705,13 +708,13 @@ func TestDeviceSelection(t *testing.T) {
 		})
 	}
 	r := newRig(t, func(f *fakeCfg) { f.Devices = []string{"/dev/fake-a", "/dev/fake-b"} })
-	if _, err := r.src.Enrol(context.Background(), ports.EnrolRequest{Device: "/dev/fake-b", RPID: rp, PIN: p}); err != nil {
+	if _, err := r.src.Enrol(context.Background(), factorport.EnrolRequest{Device: "/dev/fake-b", RPID: rp, PIN: p}); err != nil {
 		t.Fatalf("a named device: %v", err)
 	}
-	if _, err := r.src.Enrol(context.Background(), ports.EnrolRequest{Device: "-d", RPID: rp, PIN: p}); err == nil {
+	if _, err := r.src.Enrol(context.Background(), factorport.EnrolRequest{Device: "-d", RPID: rp, PIN: p}); err == nil {
 		t.Fatal("a device selector that looks like an option was accepted")
 	}
-	if _, err := r.src.Enrol(context.Background(), ports.EnrolRequest{Device: "/dev/fake-b", RPID: "a\nb", PIN: p}); err == nil {
+	if _, err := r.src.Enrol(context.Background(), factorport.EnrolRequest{Device: "/dev/fake-b", RPID: "a\nb", PIN: p}); err == nil {
 		t.Fatal("a relying-party id with a line break was accepted")
 	}
 }
@@ -726,7 +729,7 @@ func TestProfileMeetsTheNeedsOfASlotAndTheColdSubKey(t *testing.T) {
 	if !prof.ClientPIN || prof.BuiltinUV || !prof.TwoSalts || !prof.CTAP21 {
 		t.Fatalf("profile %+v", prof)
 	}
-	if err := ports.CheckFactorProfile(prof, ports.NeedsOfColdSubKey); err != nil {
+	if err := factorport.CheckFactorProfile(prof, factorport.NeedsOfColdSubKey); err != nil {
 		t.Fatal(err)
 	}
 	// A device without credProtect or hmac-secret reports a profile that refuses.
@@ -736,7 +739,7 @@ func TestProfileMeetsTheNeedsOfASlotAndTheColdSubKey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := ports.CheckFactorProfile(prof, ports.NeedsOfColdSubKey); !errors.Is(err, ports.ErrFactorCapability) {
+		if err := factorport.CheckFactorProfile(prof, factorport.NeedsOfColdSubKey); !errors.Is(err, factorport.ErrFactorCapability) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
@@ -786,11 +789,11 @@ func TestAFIDO2SlotFromTheAdapterOpensWithTheSameFactor(t *testing.T) {
 
 const signRP = "ssh:spo-checkpoint"
 
-func enrolSigner(t *testing.T, r *rig) ports.SignerEnrolment {
+func enrolSigner(t *testing.T, r *rig) factorport.SignerEnrolment {
 	t.Helper()
 	p := pin(goodPIN)
 	defer p.Destroy()
-	en, err := r.src.EnrolSigner(context.Background(), ports.SignerEnrolRequest{RPID: signRP, PIN: p})
+	en, err := r.src.EnrolSigner(context.Background(), factorport.SignerEnrolRequest{RPID: signRP, PIN: p})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -812,7 +815,7 @@ func TestSignerEnrolmentAndAssertionVerifyWithTheStandardLibrary(t *testing.T) {
 	cdh := sha256.Sum256([]byte("the message"))
 	p := pin(goodPIN)
 	defer p.Destroy()
-	a, err := r.src.SignAssert(context.Background(), ports.SignRequest{RPID: signRP, CredentialID: en.CredentialID, ClientDataHash: cdh[:], PIN: p})
+	a, err := r.src.SignAssert(context.Background(), factorport.SignRequest{RPID: signRP, CredentialID: en.CredentialID, ClientDataHash: cdh[:], PIN: p})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -851,18 +854,18 @@ func TestSignAssertRefusals(t *testing.T) {
 		mis  string
 		want error
 	}{
-		"no user presence flag":     {"noUPFlag", ports.ErrFactorFlags},
-		"no user verification flag": {"noUVFlag", ports.ErrFactorFlags},
+		"no user presence flag":     {"noUPFlag", factorport.ErrFactorFlags},
+		"no user verification flag": {"noUVFlag", factorport.ErrFactorFlags},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t, func(c2 *fakeCfg) { c2.Misbehave = c.mis })
 			p2 := pin(goodPIN)
 			defer p2.Destroy()
-			en, err := r.src.EnrolSigner(context.Background(), ports.SignerEnrolRequest{RPID: signRP, PIN: p2})
+			en, err := r.src.EnrolSigner(context.Background(), factorport.SignerEnrolRequest{RPID: signRP, PIN: p2})
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = r.src.SignAssert(context.Background(), ports.SignRequest{RPID: signRP, CredentialID: en.CredentialID, ClientDataHash: cdh, PIN: p2})
+			_, err = r.src.SignAssert(context.Background(), factorport.SignRequest{RPID: signRP, CredentialID: en.CredentialID, ClientDataHash: cdh, PIN: p2})
 			if !errors.Is(err, c.want) {
 				t.Fatalf("%v", err)
 			}
@@ -870,15 +873,15 @@ func TestSignAssertRefusals(t *testing.T) {
 	}
 	r := newRig(t, nil)
 	en := enrolSigner(t, r)
-	if _, err := r.src.SignAssert(context.Background(), ports.SignRequest{RPID: signRP, CredentialID: en.CredentialID, ClientDataHash: cdh[:5], PIN: p}); err == nil {
+	if _, err := r.src.SignAssert(context.Background(), factorport.SignRequest{RPID: signRP, CredentialID: en.CredentialID, ClientDataHash: cdh[:5], PIN: p}); err == nil {
 		t.Error("a short client data hash was sent")
 	}
-	if _, err := r.src.SignAssert(context.Background(), ports.SignRequest{RPID: "ssh:other", CredentialID: en.CredentialID, ClientDataHash: cdh, PIN: p}); !errors.Is(err, ports.ErrFactorNoCredential) {
+	if _, err := r.src.SignAssert(context.Background(), factorport.SignRequest{RPID: "ssh:other", CredentialID: en.CredentialID, ClientDataHash: cdh, PIN: p}); !errors.Is(err, factorport.ErrFactorNoCredential) {
 		t.Errorf("another relying party: %v", err)
 	}
 	bad := pin("000000")
 	defer bad.Destroy()
-	if _, err := r.src.SignAssert(context.Background(), ports.SignRequest{RPID: signRP, CredentialID: en.CredentialID, ClientDataHash: cdh, PIN: bad}); !errors.Is(err, ports.ErrFactorPIN) {
+	if _, err := r.src.SignAssert(context.Background(), factorport.SignRequest{RPID: signRP, CredentialID: en.CredentialID, ClientDataHash: cdh, PIN: bad}); !errors.Is(err, factorport.ErrFactorPIN) {
 		t.Errorf("a wrong PIN: %v", err)
 	}
 }
@@ -891,12 +894,12 @@ func TestSignerEnrolmentRequiresCredProtect3(t *testing.T) {
 	r := newRig(t, func(c *fakeCfg) { c.Misbehave = "credProtect" })
 	p := pin(goodPIN)
 	defer p.Destroy()
-	_, err := r.src.EnrolSigner(context.Background(), ports.SignerEnrolRequest{RPID: signRP, PIN: p})
-	if !errors.Is(err, ports.ErrFactorUnsupported) {
+	_, err := r.src.EnrolSigner(context.Background(), factorport.SignerEnrolRequest{RPID: signRP, PIN: p})
+	if !errors.Is(err, factorport.ErrFactorUnsupported) {
 		t.Fatalf("an authenticator that confirms credProtect 1: %v", err)
 	}
 	r2 := newRig(t, func(c *fakeCfg) { c.Extensions = []string{"hmac-secret"} })
-	if _, err := r2.src.EnrolSigner(context.Background(), ports.SignerEnrolRequest{RPID: signRP, PIN: p}); !errors.Is(err, ports.ErrFactorCapability) {
+	if _, err := r2.src.EnrolSigner(context.Background(), factorport.SignerEnrolRequest{RPID: signRP, PIN: p}); !errors.Is(err, factorport.ErrFactorCapability) {
 		t.Fatalf("an authenticator without credProtect: %v", err)
 	}
 }
@@ -914,10 +917,28 @@ func TestSignAssertRefusesMalformedAnswers(t *testing.T) {
 			r.run.extra = []string{"FAKEFIDO_SIGN_MISBEHAVE=" + mode}
 			p := pin(goodPIN)
 			defer p.Destroy()
-			_, err := r.src.SignAssert(context.Background(), ports.SignRequest{RPID: signRP, CredentialID: en.CredentialID, ClientDataHash: bytes.Repeat([]byte{7}, 32), PIN: p})
-			if !errors.Is(err, ports.ErrFactorMalformed) {
+			_, err := r.src.SignAssert(context.Background(), factorport.SignRequest{RPID: signRP, CredentialID: en.CredentialID, ClientDataHash: bytes.Repeat([]byte{7}, 32), PIN: p})
+			if !errors.Is(err, factorport.ErrFactorMalformed) {
 				t.Fatalf("%s: %v", mode, err)
 			}
 		})
+	}
+}
+
+// A passkey that says it may be copied to other devices serves neither as a factor
+// nor as a signing key.
+//
+// spec: SPO-Xunlock-PRE-052
+func TestAPasskeyThatCanBeSyncedIsRefused(t *testing.T) {
+	for _, how := range []string{"synced", "syncable"} {
+		r := newRig(t, func(c *fakeCfg) { c.Misbehave = how })
+		p := pin(goodPIN)
+		defer p.Destroy()
+		if _, err := r.src.Enrol(context.Background(), factorport.EnrolRequest{RPID: rp, PIN: p}); !errors.Is(err, factorport.ErrFactorSynced) {
+			t.Errorf("%s, a slot: %v", how, err)
+		}
+		if _, err := r.src.EnrolSigner(context.Background(), factorport.SignerEnrolRequest{RPID: signRP, PIN: p}); !errors.Is(err, factorport.ErrFactorSynced) {
+			t.Errorf("%s, a signing key: %v", how, err)
+		}
 	}
 }

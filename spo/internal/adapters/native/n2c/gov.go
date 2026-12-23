@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 
 	"github.com/blinklabs-io/gouroboros/cbor"
@@ -13,15 +14,15 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
 )
 
 var (
-	_ ports.CommitteeStateReader    = (*Client)(nil)
-	_ ports.GovActionReader         = (*Client)(nil)
-	_ ports.ConstitutionReader      = (*Client)(nil)
-	_ ports.LastEnactedReader       = (*Client)(nil)
-	_ ports.StakeDistributionReader = (*Client)(nil)
+	_ governanceport.CommitteeStateReader    = (*Client)(nil)
+	_ governanceport.GovActionReader         = (*Client)(nil)
+	_ governanceport.ConstitutionReader      = (*Client)(nil)
+	_ governanceport.LastEnactedReader       = (*Client)(nil)
+	_ governanceport.StakeDistributionReader = (*Client)(nil)
 )
 
 // proposal is a proposal procedure as a ledger state carries it:
@@ -183,31 +184,52 @@ func toActionState(g localstatequery.GovActionState) (governance.ActionState, er
 	return a, nil
 }
 
-// GovActions lists the open proposals (GetProposals), or the one named by id
-// (an id the node does not list gives an empty list). A proposal that does not
-// decode makes the whole answer Unknown.
-func (c *Client) GovActions(ctx context.Context, id *governance.ActionID) (chain.Reading[[]governance.ActionState], error) {
-	var out []governance.ActionState
-	err := c.do(ctx, "governance proposals", func(q *localstatequery.Client) error {
-		ps, err := q.GetProposals()
-		if err != nil {
-			return err
-		}
-		out = []governance.ActionState{}
-		for _, g := range *ps {
-			a, err := toActionState(g)
-			if err != nil {
-				return fmt.Errorf("proposal %x#%d: %w", g.Id.TransactionId[:], g.Id.GovActionIdx, err)
-			}
-			if id != nil && a.ID != *id {
-				continue
-			}
-			out = append(out, a)
-		}
-		return nil
-	})
+// proposals are the open actions the node has. They are read from the live
+// governance state (GetGovState), as upstream's `query gov-state` does.
+// GetProposals answers from the snapshot the ledger took at the last epoch
+// boundary: an action of this epoch is not in it, nor a vote of this epoch. It is
+// asked only when the live state cannot be read (that reply is large on a public
+// network); limits then says so, and whoever shows the list says it too.
+//
+// spec: SPO-Xchain-INV-746, SPO-Xchain-OUT-751
+func proposals(q *localstatequery.Client) (ps []localstatequery.GovActionState, limits string, err error) {
+	state, live := q.GetGovState()
+	if live == nil {
+		return state.Proposals, "", nil
+	}
+	r, err := q.GetProposals()
 	if err != nil {
+		return nil, "", errors.Join(live, err)
+	}
+	return *r, "the live governance state could not be read (" + live.Error() + "); this is the node's list of the start of the epoch", nil
+}
+
+// GovActions lists the open proposals, or the one named by id (an id the node
+// does not list gives an empty list). A proposal that does not decode makes the
+// whole answer Unknown. A list of the start of the epoch is limited, and an action
+// it lacks is Unknown, never absent.
+func (c *Client) GovActions(ctx context.Context, id *governance.ActionID) (chain.Reading[[]governance.ActionState], error) {
+	var ps []localstatequery.GovActionState
+	var limits string
+	if err := c.do(ctx, "governance proposals", func(q *localstatequery.Client) (err error) {
+		ps, limits, err = proposals(q)
+		return err
+	}); err != nil {
 		return unknown[[]governance.ActionState](ctx, err)
+	}
+	out := []governance.ActionState{}
+	for _, g := range ps {
+		a, err := toActionState(g)
+		if err != nil {
+			return unknown[[]governance.ActionState](ctx, fmt.Errorf("proposal %x#%d: %w", g.Id.TransactionId[:], g.Id.GovActionIdx, err))
+		}
+		if id != nil && a.ID != *id {
+			continue
+		}
+		out = append(out, a)
+	}
+	if limits != "" && id != nil && len(out) == 0 {
+		return chain.Unknown[[]governance.ActionState](limits + ", without the actions submitted since"), nil
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if c := compareTx(out[i].ID.TxID, out[j].ID.TxID); c != 0 {
@@ -215,7 +237,7 @@ func (c *Client) GovActions(ctx context.Context, id *governance.ActionID) (chain
 		}
 		return out[i].ID.Index < out[j].ID.Index
 	})
-	return chain.Value(out), nil
+	return chain.Value(out).Limited(limits), nil
 }
 
 func (c *Client) committeeMember(ctx context.Context, cold, hot *governance.Credential) (chain.Reading[governance.CommitteeMember], error) {
@@ -252,6 +274,9 @@ func (c *Client) committeeMember(ctx context.Context, cold, hot *governance.Cred
 		if err != nil {
 			return chain.Unknown[governance.CommitteeMember](err.Error()), nil
 		}
+		if (cold != nil && m.Cold != *cold) || (hot != nil && m.Hot != *hot) {
+			return chain.Unknown[governance.CommitteeMember]("the node answered about another member"), nil
+		}
 		return chain.Value(m), nil
 	}
 	return chain.None[governance.CommitteeMember](), nil
@@ -283,10 +308,9 @@ func toMember(sc localstatequery.StakeCredential, ms localstatequery.CommitteeMe
 	default:
 		return m, fmt.Errorf("unknown member status %d", ms.Status)
 	}
-	if ms.Expiry != nil {
+	m.Expiry = chain.Unknown[uint64]("the node did not state the member's term")
+	if ms.Expiry != nil && *ms.Expiry != math.MaxUint64 { // the genesis can give a term without an end
 		m.Expiry = chain.Value(*ms.Expiry)
-	} else {
-		m.Expiry = chain.Unknown[uint64]("the node did not state the member's term")
 	}
 	switch ms.NextEpochChange.Change {
 	case localstatequery.NextEpochNoChange:
@@ -317,7 +341,7 @@ func (c *Client) CommitteeMemberByHot(ctx context.Context, hot governance.Creden
 }
 
 // Constitution reads the constitution's anchor and guardrails script hash
-// (GetConstitution, decoded as the library does: a bare two-element array). A
+// (GetConstitution). A
 // reply that does not decode, or whose script hash is not 28 bytes, is Unknown.
 // There is no None: every Conway chain has a constitution.
 func (c *Client) Constitution(ctx context.Context) (chain.Reading[governance.Constitution], error) {

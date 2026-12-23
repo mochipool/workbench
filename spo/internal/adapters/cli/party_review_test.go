@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"unicode"
@@ -16,6 +17,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
@@ -207,6 +209,42 @@ func TestRefuseSendsOnlyDeclinedAndKeepsTheReasonLocal(t *testing.T) {
 	}
 }
 
+// noNote is a store that cannot write the operator's note on a declined request.
+type noNote struct{ SealedStore }
+
+type noNoteWriter struct{ ports.Writer }
+
+var errDiskFull = errors.New("the disk is full")
+
+func (s noNote) Update(ctx context.Context, f func(ports.Writer) error) error {
+	return s.SealedStore.Update(ctx, func(w ports.Writer) error { return f(noNoteWriter{w}) })
+}
+
+func (w noNoteWriter) Put(ref ports.Ref, b []byte) error {
+	if strings.Contains(string(b), "request-decline-note") {
+		return errDiskFull
+	}
+	return w.Writer.Put(ref, b)
+}
+
+// A reason that could not be written is not passed over in silence, and the
+// operator is told that the request itself is declined.
+//
+// spec: SPO-Xparty-INV-401
+func TestALostDeclineNoteIsReported(t *testing.T) {
+	s := newPscene(t)
+	id := s.imported("register mypool")
+	f := s.bob
+	f.wrapSealed = func(st SealedStore) SealedStore { return noNote{st} }
+	out, err := f.run(f.term(), "party", "refuse", id, "--reason", "risky")
+	if !errors.Is(err, errDiskFull) || !strings.Contains(err.Error(), "the request is declined") || !strings.Contains(out, "Declined request") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if items := f.outbox(); len(items) != 1 || items[0].Type != string(party.TypeSigningRefusal) {
+		t.Errorf("outbox %+v", items)
+	}
+}
+
 // The response goes back by file under the spec's name and the coordinator
 // accepts it.
 //
@@ -240,7 +278,8 @@ func TestOutboxExportCarriesTheResponseBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	h, err := s.C.Coordinator().Handle(context.Background(), rcv)
-	if err != nil || h.Refused || h.Effect != "filled" || !h.Complete {
+	// not complete: the pool's cold key has still to sign
+	if err != nil || h.Refused || h.Effect != "filled" || h.Complete {
 		t.Fatalf("coordinator: %+v %v", h, err)
 	}
 }
@@ -333,7 +372,7 @@ func TestHostileTextIsQuotedEverywhereItIsShown(t *testing.T) {
 	rv := multisig.Review{Coordinator: hostile, Via: "file", ClaimedPurpose: hostile, Role: custody.RoleStake,
 		Flow: party.Flow{Checked: false, NotChecked: party.NotCheckedText, NotCheckedDetail: hostile,
 			Outputs: []party.FlowOutput{{Address: "addr_test1x", Lovelace: 1, Note: hostile}}},
-		Aux: &party.AuxView{Labels: []party.AuxLabel{{Label: 674, Value: "{\"msg\": [\"" + hostile + "\"]}", Messages: []string{hostile}}}}}
+		Aux: &txview.AuxView{Labels: []txview.AuxLabel{{Label: 674, Value: "{\"msg\": [\"" + hostile + "\"]}", Messages: []string{hostile}}}}}
 	printReview(&b, rv, true)
 	printSummary(&b, rv, true, summaryOpts{cols: 80, label: "ab"})
 	printEvent(&b, parties.Event{Kind: hostile, Peer: hostile, Collection: hostile, Reason: hostile, Detail: hostile})
@@ -398,7 +437,7 @@ func TestObligation6NoApproveWithoutReview(t *testing.T) {
 	}
 }
 
-// Obligation 4: nothing here builds a ports.Received; the signer and the
+// Obligation 4: nothing here builds a envelopeport.Received; the signer and the
 // coordinator are fed from the transports' own Receive.
 //
 // spec: SPO-Xparty-INV-024
@@ -409,7 +448,7 @@ func TestObligation4HandleIsFedOnlyFromATransport(t *testing.T) {
 			continue
 		}
 		src, _ := os.ReadFile(name)
-		for _, bad := range []string{"FileReceived(", "NetworkReceived(", "ports.Received{", "Received{Envelope"} {
+		for _, bad := range []string{"FileReceived(", "NetworkReceived(", "envelopeport.Received{", "Received{Envelope"} {
 			if strings.Contains(string(src), bad) {
 				t.Errorf("%s contains %q", name, bad)
 			}
@@ -424,3 +463,70 @@ func TestObligation4HandleIsFedOnlyFromATransport(t *testing.T) {
 
 var _ = hex.EncodeToString
 var _ ports.NamedReader
+
+// A notice about a collection this device was not asked about is no alarm, and a
+// complete collection names the command that sends it.
+//
+// spec: SPO-Xparty-OUT-005, SPO-Xparty-INV-036
+func TestHandledTextNamesWhatToDo(t *testing.T) {
+	got := handledText(multisig.Handled{Type: party.TypeCollectionClosed, Refused: true, Reason: multisig.ErrNotAsked.Error()}, "alice")
+	if strings.Contains(got, "refused") || !strings.Contains(got, "from alice") || !strings.Contains(got, "nothing for you to do") {
+		t.Error(got)
+	}
+	got = handledText(multisig.Handled{Type: party.TypeSigningResponse, Effect: "filled", Complete: true, Pool: "quartz", Payer: "apay"}, "bob")
+	if !strings.HasSuffix(got, "finish it with spo pool register quartz apay") {
+		t.Error(got)
+	}
+}
+
+// Several requests in one run: the workspace is opened once, and each request has a
+// review, a question and a passphrase of its own.
+//
+// spec: SPO-Xparty-INV-204
+func TestApproveSeveralOpensOnceAndConfirmsEach(t *testing.T) {
+	s := newPscene(t)
+	f := s.bob
+	if out := f.must(f.term(), "party", "approve"); !strings.Contains(out, "No request is waiting") {
+		t.Error(out)
+	}
+	first := s.imported("the first")
+	s.imported("the second")
+	ids := regexp.MustCompile(`(?m)^[0-9a-f]{32}  from`).FindAllString(f.must(f.term(), "party", "requests"), -1)
+	if len(ids) != 2 {
+		t.Fatalf("%d requests wait", len(ids))
+	}
+	// no to one, yes to the other: one opening and one confirmation
+	term := f.term("n", "y")
+	out, err := f.run(term, "party", "approve")
+	if err != nil || term.secretsAsked != 2 || strings.Count(out, "Whose money moves") != 2 || strings.Count(out, "Not signed.") != 1 || strings.Count(out, "\nSigned.") != 1 {
+		t.Fatalf("%v, %d passphrases\n%s", err, term.secretsAsked, out)
+	}
+	if n := len(f.outbox()); n != 1 {
+		t.Fatalf("%d responses", n)
+	}
+	// a request that was decided is passed over, and a wrong passphrase ends the run
+	left := f.must(f.term(), "party", "requests")[:32]
+	done := first
+	if left == first {
+		done = ids[0][:32]
+		if done == first {
+			done = ids[1][:32]
+		}
+	}
+	term = f.term("y")
+	term.secrets = []string{ptPass, "not the passphrase"}
+	out, err = f.run(term, "party", "approve", done, left, left[:12])
+	if err == nil || !strings.Contains(out, "Passed over, nothing was asked") || !strings.Contains(err.Error(), "at request 2 of 2") || !strings.Contains(err.Error(), "not this workspace's passphrase") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if n := len(f.outbox()); n != 1 {
+		t.Fatalf("%d responses after a wrong passphrase", n)
+	}
+	term = f.term("y")
+	if out, err = f.run(term, "party", "approve", done, left); err == nil || !strings.Contains(err.Error(), "1 of 2 requests could not be reviewed") || strings.Count(out, "\nSigned.") != 1 || term.secretsAsked != 2 {
+		t.Fatalf("%v, %d passphrases\n%s", err, term.secretsAsked, out)
+	}
+	if _, err := f.run(f.term("y"), "party", "approve", "ffffffffff"); err == nil {
+		t.Error("an unknown id was taken")
+	}
+}

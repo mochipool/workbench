@@ -19,13 +19,13 @@ import (
 	"filippo.io/age"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/nodeport"
 )
 
-// Sealer implements ports.HotSealer.
+// Sealer implements nodeport.HotSealer.
 type Sealer struct{}
 
-var _ ports.HotSealer = Sealer{}
+var _ nodeport.HotSealer = Sealer{}
 
 // ErrRecipient is the refusal of a recipient that is not an age X25519 public key.
 var ErrRecipient = errors.New("the recipient is not an age X25519 public key (age1...)")
@@ -53,10 +53,10 @@ func ParseRecipientFile(data []byte) (string, error) {
 	return found, nil
 }
 
-// ParseRecipientFile implements ports.HotSealer.
+// ParseRecipientFile implements nodeport.HotSealer.
 func (Sealer) ParseRecipientFile(data []byte) (string, error) { return ParseRecipientFile(data) }
 
-// CheckRecipient implements ports.HotSealer.
+// CheckRecipient implements nodeport.HotSealer.
 func (Sealer) CheckRecipient(recipient string) (string, error) {
 	if _, err := age.ParseX25519Recipient(recipient); err != nil {
 		return "", ErrRecipient
@@ -65,7 +65,7 @@ func (Sealer) CheckRecipient(recipient string) (string, error) {
 	return hex.EncodeToString(sum[:8]), nil
 }
 
-// Seal implements ports.HotSealer.
+// Seal implements nodeport.HotSealer.
 func (Sealer) Seal(_ context.Context, recipient string, plaintext *secret.Buffer) ([]byte, error) {
 	r, err := age.ParseX25519Recipient(recipient)
 	if err != nil {

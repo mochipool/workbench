@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mochipool/workbench/spo/internal/app/backupsink"
+	appcustody "github.com/mochipool/workbench/spo/internal/app/custody"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
 )
@@ -87,7 +88,7 @@ func (a *app) deliverUnknownRekey(ctx context.Context, key *secret.Buffer, fd in
 
 func (a *app) storeCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "store", Short: "Check, back up and manage the sealed workspace"}
-	cmd.AddCommand(a.storeVerify(), a.storeBackup(), a.storeBackups(), a.storeRestore(), a.storeConvert(), a.storeSlots(), a.storePassphrase(), a.storeRecoveryKey(), a.storeRecover())
+	cmd.AddCommand(a.storeVerify(), a.storeBackup(), a.storeBackups(), a.storeRestore(), a.storeConvert(), a.storeSlots(), a.storePassphrase(), a.storeRecoveryKey(), a.storeRecover(), a.storeLocation(), a.storeCheckpoint(), a.storeAttach(), a.storeMove(), a.storePurgeRetired())
 	return cmd
 }
 
@@ -96,7 +97,7 @@ func (a *app) storeCommand() *cobra.Command {
 const errLockedWithDeep = "--locked asks for no credential and --deep decrypts every record; give one of them"
 
 func (a *app) storeVerify() *cobra.Command {
-	var backupFile, checkpointFile, checkpointPin string
+	var backupFile, checkpointFile, checkpointPin, known string
 	var deep, withCold bool
 	var layoutDir string
 	var layoutAt uint64
@@ -116,6 +117,11 @@ with a cold role is opened only as far as the workspace key goes (its outer laye
 authenticates); its payload needs the cold sub-key factor, which --with-cold-factor
 presents once per cold-role record (a touch, or the cold-key passphrase), without
 writing anything.
+
+With --head SEQUENCE:MAC the audit chain must also contain that head. This is how two
+computers find out whether a location shows them the same history: give each the
+head the other prints. One of the two contains the other's; if neither does, they
+were shown different ones.
 
 With --backup FILE --checkpoint FILE.checkpoint --pin <workspace id>:ck:<key hash>
 only the pair is checked, with no passphrase: the checkpoint's SSH signature
@@ -148,6 +154,9 @@ cannot.
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if a.upstream {
 				return errors.New(errUpstreamStore)
+			}
+			if known != "" && (layoutDir != "" || a.inLayout() || checkpointFile != "" || checkpointPin != "") {
+				return errors.New("--head goes with the workspace or with --backup FILE; a sealed layout and a checkpoint have --pin")
 			}
 			if layoutDir == "" && a.inLayout() {
 				// -C names a sealed layout: it is checked, with the pin of --pin
@@ -182,11 +191,25 @@ cannot.
 			if checkpointFile != "" || checkpointPin != "" {
 				return a.verifyCheckpointPair(backupFile, checkpointFile, checkpointPin)
 			}
+			var head *Head
+			if known != "" {
+				var err error
+				if head, err = parseHead(known); err != nil {
+					return err
+				}
+				if a.d.Sealed.Contains == nil {
+					return errors.New("--head is not available in this build")
+				}
+			}
 			target := a.workspaceFile()
 			if backupFile != "" {
 				target = backupFile
 			} else if !exists(target) {
-				return fmt.Errorf("no workspace in %s (%s not found)", a.workspace, WorkspaceFile)
+				return a.noWorkspaceFile()
+			}
+			name := target
+			if a.place != nil && backupFile == "" {
+				name = safe(a.place.String()) // not the working copy
 			}
 			if deep && a.d.Sealed.VerifyFileDeep == nil {
 				return errors.New("--deep is not available in this build")
@@ -218,9 +241,9 @@ cannot.
 				rep, err = check(target, pass)
 			}
 			if err != nil {
-				return fmt.Errorf("%s failed verification: %w", target, err)
+				return fmt.Errorf("%s failed verification: %w", name, err)
 			}
-			fmt.Fprintf(a.d.Out, "%s verified: the stored bytes of every record match the authenticated audit chain.\n", target)
+			fmt.Fprintf(a.d.Out, "%s verified: the stored bytes of every record match the authenticated audit chain.\n", name)
 			if deep {
 				fmt.Fprintln(a.d.Out, "Every record was also decrypted under the current keys.")
 			} else {
@@ -229,6 +252,16 @@ cannot.
 			fmt.Fprintf(a.d.Out, "Chain head: %s\n", headLine(rep.Head))
 			for _, n := range rep.Notices {
 				fmt.Fprintln(a.d.Out, "note: "+n)
+			}
+			if head != nil { // after the chain was authenticated
+				ok, err := a.d.Sealed.Contains(target, *head)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return fmt.Errorf("%s does NOT contain sequence %d with the MAC given: it is older than that state, or parted from it. If the head is from another computer that is newer than this one, run there: spo store verify --head %d:%s. If neither contains the other, the two were given different histories: stop changing the workspace, and find out what happened to the location before you go on", name, head.Seq, rep.Head.Seq, hex.EncodeToString(rep.Head.MAC))
+				}
+				fmt.Fprintf(a.d.Out, "It contains the head you gave (sequence %d).\n", head.Seq)
 			}
 			if withCold {
 				if backupFile != "" {
@@ -269,6 +302,7 @@ cannot.
 	verify.Flags().StringVar(&layoutDir, "layout", "", "check the sealed object layout in this local directory (needs --pin); nothing is changed")
 	verify.Flags().Uint64Var(&layoutAt, "at", 0, "with --layout: use this head instead of the newest one that verifies (it must satisfy the pin)")
 	verify.Flags().BoolVar(&layoutLockedOnly, "locked", false, "with --layout: only the checks that need no credential (the pins, heads, signatures, slots object and manifest root)")
+	verify.Flags().StringVar(&known, "head", "", "SEQUENCE:MAC another computer or your notes show; the check fails unless the audit chain contains it")
 	verify.Flags().BoolVar(&deep, "deep", false, "also decrypt every record under the current keys")
 	verify.Flags().BoolVar(&withCold, "with-cold-factor", false, "also open every cold-role record with a fresh factor presentation (a touch, or the cold-key passphrase), read-only")
 	return verify
@@ -306,6 +340,9 @@ non-zero status; run the command again to sign without uploading again.
 A backup made before a passphrase change or a new recovery key still opens
 with the passphrase and the recovery key of its own time.
 
+With one computer and no backup, nothing can be recovered when that computer is
+lost or broken: keep the copy somewhere else (spo lost says what to do then).
+
 ` + headAdvice,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
@@ -335,13 +372,12 @@ with the passphrase and the recovery key of its own time.
 				return fmt.Errorf("the backup %s was written but FAILED verification (%w); do not rely on it", args[0], err)
 			}
 			fmt.Fprintf(a.d.Out, "Backup written to %s and verified.\n", args[0])
-			if adm, ok := s.Sealed.(SlotAdmin); ok {
-				if pol, perr := adm.Policy(cmd.Context()); perr == nil && pol == "standard" {
-					fmt.Fprintln(a.d.Err, standardBackupWarning)
-				}
+			if pol, ok := appcustody.Policy(cmd.Context(), s.Sealed); ok && pol == "standard" {
+				fmt.Fprintln(a.d.Err, standardBackupWarning)
 			}
 			fmt.Fprintf(a.d.Out, "Backup head: %s\n", headLine(head))
 			fmt.Fprintln(a.d.Out, headAdvice)
+			fmt.Fprintln(a.d.Out, backupWhere)
 			if sg != nil {
 				if err := a.writeLocalCheckpoint(cmd.Context(), args[0], sg); err != nil {
 					return err
@@ -467,7 +503,7 @@ func (a *app) restoreRun(ctx context.Context, rf *restoreFlags, su restoreSetup,
 	var pass *secret.Buffer
 	if byFactors {
 		if a.d.Factors == nil || a.d.Sealed.RestoreFactors == nil {
-			return errors.New("the backup is of a workspace that unlocks through FIDO2 factors, and this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest): nothing was asked")
+			return errors.New("the backup is of a workspace that unlocks through FIDO2 factors, and this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
 		}
 	} else if held != nil {
 		pass = held
@@ -715,14 +751,8 @@ func (a *app) storeSlots() *cobra.Command {
 					}
 				}
 			}
-			if cc, ok := s.Sealed.(ColdWrapCounter); ok {
-				pol, perr := "", error(nil)
-				if adm, ok := s.Sealed.(SlotAdmin); ok {
-					pol, perr = adm.Policy(cmd.Context())
-				}
-				if _, without, cerr := cc.ColdWithoutWrap(cmd.Context()); cerr == nil && without > 0 && perr == nil && pol != "strict" {
-					fmt.Fprintln(a.d.Out, coldNoWrapLine(without))
-				}
+			if n := appcustody.OutOfRecoverysReach(cmd.Context(), s.Sealed); n > 0 {
+				fmt.Fprintln(a.d.Out, coldNoWrapLine(n))
 			}
 			return nil
 		},
@@ -761,28 +791,14 @@ key. Make a new backup after changing.`,
 			if s.factorSession {
 				return errors.New("a passphrase change needs the passphrase session of the workspace and its recovery key; this session was unlocked through FIDO2 factors. Use --unlock passphrase")
 			}
-			ra, ok := s.Sealed.(RecoveryAdmin)
-			if !ok {
-				return errors.New("this workspace handle cannot check the recovery key")
-			}
-			if err := a.retypeOldPassphrase(cmd.Context(), s, oldFD); err != nil {
-				return err
-			}
-			text, err := a.currentRecoveryText(cmd.Context(), recInFD)
-			if err != nil {
-				return err
-			}
-			defer text.Destroy()
-			if err := ra.PresentRecovery(cmd.Context(), FactorOpen{Recovery: copyOf(text)}); err != nil {
-				return err
-			}
-			defer discardRecovery(s.Sealed) // an abort before the guarded operation leaves no presentation
-			np, err := a.newPassphrase(cmd.Context(), newFD, "--new-passphrase-fd")
-			if err != nil {
-				return err
-			}
-			defer np.Destroy()
-			if err := ra.ChangePassphraseKeepRecovery(cmd.Context(), np, text); err != nil {
+			if err := (appcustody.ChangePassphrase{
+				Store:    s.Sealed,
+				Old:      func(ctx context.Context) error { return a.retypeOldPassphrase(ctx, s, oldFD) },
+				Recovery: func(ctx context.Context) (*secret.Buffer, error) { return a.currentRecoveryText(ctx, recInFD) },
+				New: func(ctx context.Context) (*secret.Buffer, error) {
+					return a.newPassphrase(ctx, newFD, "--new-passphrase-fd")
+				},
+			}).Run(cmd.Context()); err != nil {
 				return err
 			}
 			fmt.Fprintln(a.d.Out, "The passphrase was changed. The old passphrase no longer opens the workspace. The recovery key is unchanged.")
@@ -836,7 +852,7 @@ func (a *app) currentRecoveryText(ctx context.Context, fd int) (*secret.Buffer, 
 	if errors.Is(err, ErrNoTerminal) {
 		return nil, errors.New("no terminal to ask for the current recovery key on; give it on a file descriptor with --recovery-key-in-fd N")
 	}
-	return t, err
+	return typed(t, err, "current recovery key")
 }
 
 func copyOf(b *secret.Buffer) func(context.Context) (*secret.Buffer, error) {
@@ -873,20 +889,9 @@ recovery key of their time.`,
 			if s.factorSession || s.Pass == nil {
 				return errors.New("a new recovery key keeps the passphrase of the workspace, and this session was unlocked through FIDO2 factors, which have none. Under hardware or strict the recovery path is replaced by a rotation: spo workspace rotate --policy ...; on a standard workspace use --unlock passphrase")
 			}
-			ra, ok := s.Sealed.(RecoveryAdmin)
-			if !ok {
-				return errors.New("this workspace handle cannot check the recovery key")
-			}
-			text, err := a.currentRecoveryText(cmd.Context(), recInFD)
-			if err != nil {
-				return err
-			}
-			defer text.Destroy()
-			if err := ra.PresentRecovery(cmd.Context(), FactorOpen{Recovery: copyOf(text)}); err != nil {
-				return err
-			}
-			defer discardRecovery(s.Sealed) // an abort before the guarded operation leaves no presentation
-			key, err := s.Sealed.RekeyKeepPassphrase(cmd.Context(), s.Pass)
+			key, err := appcustody.NewRecoveryKey{Store: s.Sealed, Recovery: func(ctx context.Context) (*secret.Buffer, error) {
+				return a.currentRecoveryText(ctx, recInFD)
+			}}.Run(cmd.Context(), s.Pass)
 			if err != nil {
 				if key != nil && errors.Is(err, ErrOutcomeUnknown) {
 					return a.deliverUnknownRekey(cmd.Context(), key, rkFD, "recovery key", err)
@@ -934,16 +939,15 @@ apply here.`,
 				return err
 			}
 			if !exists(a.workspaceFile()) {
-				return fmt.Errorf("no workspace in %s (%s not found)", a.workspace, WorkspaceFile)
+				return a.noWorkspaceFile()
 			}
 			if a.d.Sealed.Describe != nil {
 				// a hardware or strict workspace has no passphrase and its recovery credential
 				// is a composite: this command would fail with a message about the key
-				if info, derr := a.d.Sealed.Describe(a.workspaceFile()); derr == nil && info.Policy != "standard" {
-					if info.Policy == "strict" {
-						return errors.New("this workspace is under the strict policy: it has no recovery path, so `store recover` does not apply (a lost authenticator loses the workspace)")
+				if info, derr := a.d.Sealed.Describe(a.workspaceFile()); derr == nil {
+					if err := appcustody.CheckRecoverable(info.Policy); err != nil {
+						return err
 					}
-					return fmt.Errorf("this workspace is under the %s policy: it has no passphrase to replace, so `store recover` does not apply. To recover after a lost daily authenticator, open a session with the recovery composite and rotate: spo --unlock recovery-composite --fido2-device RECOVERY-DEVICE workspace rotate --policy %s --new-fido2-device NEW-DAILY --recovery-device NEW-RECOVERY (docs/how-to/slots-policy-and-rotation.md)", info.Policy, info.Policy)
 				}
 			}
 			var rec *secret.Buffer
@@ -975,19 +979,12 @@ apply here.`,
 			log := noticeLog{a: a, st: st}
 			defer log.close(&err)
 			log.flush()
-			np, err := a.newPassphrase(ctx, newFD, "--new-passphrase-fd")
-			if err != nil {
-				return err
-			}
-			defer np.Destroy()
-			var key *secret.Buffer
-			if rc, ok := st.(ColdRecoverer); ok {
-				// the cold records are re-established under a NEW cold factor (the new
-				// cold passphrase, asked only if some record needs it)
-				key, err = rc.ChangePassphraseRekeyCold(ctx, np, ColdOpen{Passphrase: a.newColdPassphrase, LeaveUnreachable: leave})
-			} else {
-				key, err = st.ChangePassphraseRekey(ctx, np)
-			}
+			// the cold records are re-established under a NEW cold factor (the new cold
+			// passphrase, asked only if some record needs it)
+			key, err := appcustody.Recover{Store: st, Cold: ColdOpen{Passphrase: a.newColdPassphrase, LeaveUnreachable: leave},
+				New: func(ctx context.Context) (*secret.Buffer, error) {
+					return a.newPassphrase(ctx, newFD, "--new-passphrase-fd")
+				}}.Run(ctx)
 			if err != nil {
 				if key != nil && errors.Is(err, ErrOutcomeUnknown) {
 					return a.deliverUnknownRekey(ctx, key, rkFD, "recover", err)
@@ -996,10 +993,8 @@ apply here.`,
 			}
 			defer key.Destroy()
 			fmt.Fprintln(a.d.Out, "The workspace was opened with the recovery key and given the new passphrase. The old passphrase no longer works.")
-			if cc, ok := st.(ColdWrapCounter); ok {
-				if _, without, cerr := cc.ColdWithoutWrap(ctx); cerr == nil && without > 0 {
-					fmt.Fprintln(a.d.Out, coldNoWrapLine(without))
-				}
+			if n := appcustody.OutOfRecoverysReach(ctx, st); n > 0 {
+				fmt.Fprintln(a.d.Out, coldNoWrapLine(n))
 			}
 			return a.deliverRekeyed(ctx, st, &log, key, rkFD)
 		},

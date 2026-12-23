@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package main
 
 import (
@@ -6,14 +8,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"golang.org/x/sys/unix"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/tui"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
+	"github.com/mochipool/workbench/spo/internal/platform/tty"
 )
 
 // depsBuilder makes the dependencies of one command tree with the given
@@ -47,8 +51,12 @@ questions (passphrase, confirmations) in a modal, exactly as the command
 phrases them. The TUI has no behaviour of its own: whatever a command refuses,
 confirms or records is what you get on the command line.
 
-The global flags (-C DIR, --accept-rollback) apply to the
-whole session. The workspace is not opened until a command needs it.`,
+A session with your peers (spo session) can run in the background while you work:
+s starts and stops it, and the inbox, the outbox and the peers have a screen each.
+
+The global flags (-C DIR, --accept-rollback) apply to everything you do in it.
+The workspace is not opened until a command needs it, and stays open while a
+session runs. spo without a command opens this UI at a terminal.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !isTerminal(int(os.Stdin.Fd())) || !isTerminal(int(os.Stdout.Fd())) {
@@ -58,15 +66,80 @@ whole session. The workspace is not opened until a command needs it.`,
 			if err != nil {
 				return err
 			}
+			build, desk := sharing(build)
+			look := tuiLook(dir)
 			return tui.Run(cmd.Context(), tui.Options{
+				Desk:     desk,
 				Factory:  tuiFactory(build),
 				Globals:  globals,
 				Status:   func() tui.Status { return workspaceStatus(dir, globals) },
 				StartDir: dir,
+				Lock:     tuiLock(dir),
 				Names:    tuiNames(build, dir, globals),
+				Theme:    look.Theme,
+				Glyphs:   look.Glyphs,
+				Motion:   look.Motion,
 			})
 		},
 	}
+}
+
+// defaultIdleLock is how long the TUI waits for a key before it locks.
+const defaultIdleLock = 15 * time.Minute
+
+// idleLockOff warns that the screen never locks on its own.
+const idleLockOff = "the idle lock is OFF ([tui] idle_lock = 0): whoever sits down here can read and send. ctrl+l locks now"
+
+// tuiLock reads [tui] of spo.toml. A file that cannot be read gives the
+// defaults: the lock is on.
+//
+// spec: SPO-Xmail-IF-046
+func tuiLock(dir string) *tui.LockOptions {
+	l := &tui.LockOptions{After: defaultIdleLock, StopSession: true, Command: []string{"unlock-check"}}
+	cfg, err := loadConfig(dir)
+	if err != nil || cfg.TUI == nil {
+		return l
+	}
+	if n := cfg.TUI.IdleLock; n != nil {
+		l.After = time.Duration(*n) * time.Minute
+		if *n == 0 {
+			l.Notice = idleLockOff
+		}
+	}
+	l.StopSession = cfg.TUI.LockedSession != "keep"
+	return l
+}
+
+// tuiLook reads the look of [tui] in spo.toml: its theme, glyphs and motion. A
+// file that cannot be read, or none of these keys, gives "auto", "auto", "on".
+//
+// spec: SPO-Xmail-IF-705
+func tuiLook(dir string) cli.TUIConfig {
+	l := cli.TUIConfig{Theme: "auto", Glyphs: "auto", Motion: "on"}
+	cfg, err := loadConfig(dir)
+	if err != nil || cfg.TUI == nil {
+		return l
+	}
+	for _, v := range []struct {
+		to   *string
+		from string
+	}{{&l.Theme, cfg.TUI.Theme}, {&l.Glyphs, cfg.TUI.Glyphs}, {&l.Motion, cfg.TUI.Motion}} {
+		if v.from != "" {
+			*v.to = v.from
+		}
+	}
+	return l
+}
+
+// sharing makes every command tree of one program run use the same open workspace
+// (cli.Shared), and returns where its lists are read.
+func sharing(build depsBuilder) (depsBuilder, *cli.Shared) {
+	shared := cli.NewShared()
+	return func(out, errw io.Writer, term cli.Terminal) (cli.Deps, error) {
+		deps, err := build(out, errw, term)
+		deps.Shared = shared
+		return deps, err
+	}, shared
 }
 
 // tuiNames is how the TUI learns the names the workspace holds, for
@@ -83,12 +156,13 @@ func tuiNames(build depsBuilder, dir string, globals []string) tui.NameLister {
 		return false
 	}
 	upstream, rollback := has("--upstream-layout"), has("--accept-rollback")
+	store := storeFlagOf(globals)
 	return func(ctx context.Context, pass *secret.Buffer) (map[string][]string, error) {
 		deps, err := build(io.Discard, io.Discard, nil)
 		if err != nil {
 			return nil, err
 		}
-		names, err := cli.WorkspaceNames(ctx, deps, dir, upstream, rollback, pass)
+		names, err := cli.WorkspaceNames(ctx, deps, dir, store, upstream, rollback, pass)
 		if errors.Is(err, cli.ErrSealed) {
 			return nil, tui.ErrLocked
 		}
@@ -96,9 +170,18 @@ func tuiNames(build depsBuilder, dir string, globals []string) tui.NameLister {
 	}
 }
 
+// storeFlagOf is --store among the session's global flags.
+func storeFlagOf(globals []string) string {
+	for _, g := range globals {
+		if v, ok := strings.CutPrefix(g, "--store="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
 func isTerminal(fd int) bool {
-	_, err := unix.IoctlGetTermios(fd, unix.TCGETS)
-	return err == nil
+	return tty.IsTerminal(fd)
 }
 
 // sessionFlags turns the global flags given on the command line into the
@@ -129,6 +212,7 @@ func workspaceStatus(dir string, globals []string) tui.Status {
 	for _, g := range globals {
 		if g == "--upstream-layout=true" {
 			s.State = "upstream layout (keys unsealed)"
+			s.NoCredential = true
 		}
 	}
 	cfg, err := loadConfig(dir)
@@ -136,13 +220,23 @@ func workspaceStatus(dir string, globals []string) tui.Status {
 	case err == nil:
 		s.Network, s.Mode = cfg.Network, cfg.Mode
 	case errors.Is(err, os.ErrNotExist):
-		s.State = "no workspace here: run init"
+		s.State, s.Empty = "no workspace here: run init", true
 	default:
 		s.State = "spo.toml: " + err.Error()
 	}
+	if pl, err := newStatePlaces().resolve(storeFlagOf(globals), dir); err != nil {
+		s.State = "store: " + err.Error()
+	} else if pl != nil {
+		s.Empty = false
+		if _, here := pl.OnThisComputer(); !here {
+			// nothing is asked of the location for a header
+			s.State = "sealed, at " + pl.String() + ": fetched while a command runs"
+		}
+	}
 	if s.State == "" || s.State == "no workspace here: run init" {
 		if _, err := os.Lstat(filepath.Join(dir, cli.WorkspaceFile)); err == nil {
-			s.State = "sealed: opened only while a command runs"
+			s.Empty = false
+			s.State = "sealed, closed between commands"
 		}
 	}
 	return s

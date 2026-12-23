@@ -1,47 +1,10 @@
 package pool
 
 import (
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
+
 	"encoding/hex"
-	"encoding/json"
-	"errors"
-	"fmt"
 )
-
-// Envelope is a cardano-cli text envelope.
-type Envelope struct {
-	Type        string `json:"type"`
-	Description string `json:"description"`
-	CborHex     string `json:"cborHex"`
-}
-
-// ErrBadEnvelope means a file is not the text envelope it should be.
-var ErrBadEnvelope = errors.New("malformed text envelope")
-
-// ParseEnvelope reads a text envelope.
-func ParseEnvelope(b []byte) (Envelope, error) {
-	var e Envelope
-	if err := json.Unmarshal(b, &e); err != nil || e.Type == "" || e.CborHex == "" {
-		return Envelope{}, ErrBadEnvelope
-	}
-	return e, nil
-}
-
-// MarshalEnvelope renders an envelope the way cardano-cli writes one: three
-// fields, four-space indent, trailing newline.
-func MarshalEnvelope(e Envelope) []byte {
-	b, _ := json.MarshalIndent(e, "", "    ")
-	return append(b, '\n')
-}
-
-// Key32 returns the 32 raw bytes of a key envelope whose cborHex is a CBOR
-// byte string of length 32 ("5820" + 64 hex digits).
-func (e Envelope) Key32() ([]byte, error) {
-	raw, err := hex.DecodeString(e.CborHex)
-	if err != nil || len(raw) != 34 || raw[0] != 0x58 || raw[1] != 0x20 {
-		return nil, fmt.Errorf("%w: %s is not a 32-byte key", ErrBadEnvelope, e.Type)
-	}
-	return raw[2:], nil
-}
 
 // Tiny CBOR writer and reader for the shapes in this package: unsigned
 // integers, byte strings and a 2-element array.
@@ -65,7 +28,7 @@ func appendHead(b []byte, major byte, n uint64) []byte {
 
 func readHead(b []byte) (major byte, n uint64, rest []byte, err error) {
 	if len(b) == 0 {
-		return 0, 0, nil, ErrBadEnvelope
+		return 0, 0, nil, keyfile.ErrBadEnvelope
 	}
 	major, info := b[0]>>5, b[0]&0x1f
 	b = b[1:]
@@ -82,10 +45,10 @@ func readHead(b []byte) (major byte, n uint64, rest []byte, err error) {
 	case info == 27:
 		size = 8
 	default:
-		return 0, 0, nil, ErrBadEnvelope
+		return 0, 0, nil, keyfile.ErrBadEnvelope
 	}
 	if len(b) < size {
-		return 0, 0, nil, ErrBadEnvelope
+		return 0, 0, nil, keyfile.ErrBadEnvelope
 	}
 	for _, c := range b[:size] {
 		n = n<<8 | uint64(c)

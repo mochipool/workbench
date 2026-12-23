@@ -12,9 +12,11 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/keyring"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // Refusals shared by the pool registration use cases.
@@ -98,14 +100,14 @@ func get(r ports.NamedReader, ref ports.NamedRef) ([]byte, error) {
 }
 
 // keyOf reads a verification key envelope: the raw key and its hash.
-func keyOf(env []byte) ([]byte, txbuild.KeyHash, error) {
-	e, err := pool.ParseEnvelope(env)
+func keyOf(env []byte) ([]byte, chain.KeyHash, error) {
+	e, err := keyfile.ParseEnvelope(env)
 	if err != nil {
-		return nil, txbuild.KeyHash{}, err
+		return nil, chain.KeyHash{}, err
 	}
 	raw, err := e.Key32()
 	if err != nil {
-		return nil, txbuild.KeyHash{}, err
+		return nil, chain.KeyHash{}, err
 	}
 	return raw, txbuild.HashKey(raw), nil
 }
@@ -114,16 +116,16 @@ func keyOf(env []byte) ([]byte, txbuild.KeyHash, error) {
 type payer struct {
 	name string
 	addr chain.Address
-	hash txbuild.KeyHash
+	hash chain.KeyHash
 	key  custody.KeyRef
 }
 
-func readPayer(r ports.NamedReader, ins ports.AddressInspector, network uint8, name string) (payer, error) {
+func readPayer(r ports.NamedReader, ins chainport.AddressInspector, network uint8, name string, elsewhere bool) (payer, error) {
 	ab, err := get(r, ports.NamedRef{Name: name, Kind: ports.AddrFile})
 	if err != nil {
 		return payer{}, err
 	}
-	key, err := keyring.Held(r, custody.RolePayment, name, ErrNoSigningKey)
+	key, err := keyring.HeldOrElsewhere(r, custody.RolePayment, name, ErrNoSigningKey, elsewhere)
 	if err != nil {
 		return payer{}, err
 	}

@@ -9,7 +9,7 @@ import (
 	"fmt"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // Result is a corroborated reading.
@@ -26,8 +26,8 @@ type Result struct {
 }
 
 // Kind is what a reader's counter means.
-func Kind(r ports.OpCertCounterReader) chain.OpCertCounterKind {
-	if e, ok := r.(ports.OpCertCounterEnforcer); ok && e.OpCertCounterEnforced() {
+func Kind(r chainport.OpCertCounterReader) chain.OpCertCounterKind {
+	if e, ok := r.(chainport.OpCertCounterEnforcer); ok && e.OpCertCounterEnforced() {
 		return chain.EnforcedCounter
 	}
 	return chain.LastBlockCounter
@@ -38,7 +38,7 @@ func Kind(r ports.OpCertCounterReader) chain.OpCertCounterKind {
 // second source existed). An Unknown first stays Unknown. When the second
 // source does not answer the reading is Unknown, unless singleSource
 // acknowledges it; a disagreement is Unknown whatever singleSource says.
-func Corroborate(ctx context.Context, primary, second ports.OpCertCounterReader, pool chain.PoolID,
+func Corroborate(ctx context.Context, primary, second chainport.OpCertCounterReader, pool chain.PoolID,
 	first chain.Reading[uint64], singleSource bool) Result {
 	res := Result{Reading: first, Source: primary.Source()}
 	if second == nil || first.IsUnknown() {

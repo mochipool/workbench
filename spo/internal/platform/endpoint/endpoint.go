@@ -12,6 +12,8 @@
 package endpoint
 
 import (
+	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"strconv"
@@ -42,6 +44,21 @@ func Host(raw string) (host string, loopback bool) {
 		return normalise(h)
 	}
 	return normalise(u.Hostname())
+}
+
+// PlainHTTP reports whether a URL's host may be reached without TLS: the name
+// localhost, or a loopback address written as one. It takes less than Host's
+// loopback, which answers another question (are two hosts one): a name under
+// .localhost, a name with a trailing dot or a legacy number is given to the
+// resolver, so somebody on the network may be the one who answers for it.
+func PlainHTTP(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	h := u.Hostname()
+	ip := net.ParseIP(h)
+	return strings.EqualFold(h, "localhost") || ip != nil && ip.IsLoopback()
 }
 
 func normalise(h string) (string, bool) {
@@ -123,4 +140,34 @@ func Same(a, b string) bool {
 	ha, _ := Host(a)
 	hb, _ := Host(b)
 	return ha != "" && ha == hb
+}
+
+// HasDemeterKey reports a URL in Demeter's form with the API key as the first
+// label of the host name (https://dmtr_....host). Such a URL is a secret, and a
+// host name is seen by every resolver on the way; the key belongs in a header.
+func HasDemeterKey(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	return err == nil && strings.HasPrefix(strings.ToLower(u.Hostname()), "dmtr_")
+}
+
+// CheckNode says whether a node address is of a form that can be dialled: a socket
+// path, unix:PATH or tcp://host:port.
+func CheckNode(addr string) error {
+	switch {
+	case addr == "":
+		return errors.New("the node address is empty")
+	case strings.ContainsAny(addr, "\r\n\x00"):
+		return errors.New("the node address has a control character")
+	case strings.HasPrefix(addr, "tcp://"):
+		if _, _, err := net.SplitHostPort(strings.TrimPrefix(addr, "tcp://")); err != nil {
+			return fmt.Errorf("tcp address %q: want tcp://host:port", addr)
+		}
+	case strings.HasPrefix(addr, "unix:"):
+		if strings.TrimLeft(strings.TrimPrefix(strings.TrimPrefix(addr, "unix:"), "//"), "/") == "" {
+			return fmt.Errorf("unix address %q names no path", addr)
+		}
+	case strings.Contains(addr, "://"):
+		return fmt.Errorf("address scheme in %q is not supported; use a socket path or tcp://host:port", addr)
+	}
+	return nil
 }

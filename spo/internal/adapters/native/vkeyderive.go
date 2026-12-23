@@ -12,11 +12,11 @@ import (
 	"github.com/blinklabs-io/bursa/bip32"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // VKeyDeriver derives the verification key of an Ed25519 signing key
-// envelope (ports.VerificationKeyDeriver). A normal key is the 32-byte seed;
+// envelope (keyport.VerificationKeyDeriver). A normal key is the 32-byte seed;
 // an extended key is 128 bytes (key 64, public 32, chain code 32) and carries
 // its public key, which is checked against the private half.
 //
@@ -100,7 +100,7 @@ func (VKeyDeriver) derive(env *secret.Buffer) (pub []byte, form vkeyForm, err er
 		f, ok := vkeyForms[e.Type]
 		if !ok {
 			// KES, VRF, BLS and anything else this adapter does not know.
-			return ports.ErrKeyTypeUnsupported
+			return keyport.ErrKeyTypeUnsupported
 		}
 		// A policy key made by cardano-cli is a payment key; bursa's derived
 		// policy key keeps the payment type and says "Policy" in the description.
@@ -145,7 +145,7 @@ func (VKeyDeriver) derive(env *secret.Buffer) (pub []byte, form vkeyForm, err er
 	return pub, form, err
 }
 
-// DeriveVerificationKey implements ports.VerificationKeyDeriver: the raw
+// DeriveVerificationKey implements keyport.VerificationKeyDeriver: the raw
 // 32-byte verification key.
 //
 // A KES signing key (the Sum6 root key) and a VRF signing key (the public half)
@@ -201,4 +201,4 @@ func renderEnvelope(typ, desc, cborHex, indent string) ([]byte, error) {
 	return append(b, '\n'), nil
 }
 
-var _ ports.VerificationKeyDeriver = VKeyDeriver{}
+var _ keyport.VerificationKeyDeriver = VKeyDeriver{}

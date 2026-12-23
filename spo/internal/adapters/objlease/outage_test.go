@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/objstore/s3client"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
+	"github.com/mochipool/workbench/spo/internal/ports/leaseport"
 	"github.com/mochipool/workbench/spo/test/s3stand"
 )
 
@@ -133,7 +133,7 @@ func slowDown(op string) s3stand.Fault {
 
 func wantPending(t *testing.T, l *Lease, err error, what string) {
 	t.Helper()
-	if err == nil || errors.Is(err, relayport.ErrAuthorityLost) || !held(l) || isClosed(l.Lost()) {
+	if err == nil || errors.Is(err, leaseport.ErrAuthorityLost) || !held(l) || isClosed(l.Lost()) {
 		t.Fatalf("%s: %v, held %v; want a failed renewal that leaves the lease held", what, err, held(l))
 	}
 }
@@ -305,7 +305,7 @@ func TestATakeOverDuringAPendingRenewalIsALoss(t *testing.T) {
 			e.srv.Inject(slowDown(""))
 			e.clock.Advance(time.Second)
 			wantPending(t, a, a.Renew(ctxT(t, 5*time.Second)), "a renewal in a 503 outage")
-			other, err := Encode(Record{Node: nodeKey, Holder: strings.Repeat("e", 32), Generation: 9, Counter: 9, Duration: 30 * time.Second, Margin: 10 * time.Second, State: StateHeld})
+			other, err := Encode(Record{Workspace: wsID, Device: NoDevice, Holder: strings.Repeat("e", 32), Generation: 9, Counter: 9, Duration: 30 * time.Second, Margin: 10 * time.Second, State: StateHeld})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -347,7 +347,11 @@ func TestATakeKeepsTryingThrough503(t *testing.T) {
 	e.srv.Inject(slowDown(s3stand.OpPut))
 	a, pl, _ := e.logged(nil)
 	done := background(ctxT(t, 10*time.Second), a)
-	waitFor(t, "two takes", func() bool { return pl.count() >= 2 })
+	// A take is counted when it is sent, and the takes follow one another: when
+	// the third is sent the first two have been answered, and both got the 503.
+	// Waiting for two only was a race, lost once on a slow macOS runner: the
+	// second was still on its way when the fault was cleared, and it landed.
+	waitFor(t, "three takes", func() bool { return pl.count() >= 3 })
 	if !quiet(done) || held(a) {
 		t.Fatal("a take answered 503 ended Acquire or held")
 	}

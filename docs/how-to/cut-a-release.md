@@ -11,7 +11,7 @@ This guide shows how to update the release set, verify it and publish a workbenc
 ## Choose compatible versions
 
 1. cardano-node: pick the release recommended for mainnet in its [release notes](https://github.com/IntersectMBO/cardano-node/releases).
-2. cardano-cli: use the version in the node release notes' dependency table. Diverge to a newer CLI only when the SPO scripts require it and the node release notes do not forbid it.
+2. cardano-cli: write the version in the node release notes' dependency table into `versions.nix`. The flake takes that cardano-cli from the cardano-node input, so there is nothing else to pin, and the flake refuses a `versions.nix` that names another version. A newer CLI than the node ships would need a flake input of its own again; do that only when the SPO scripts require it and the node release notes do not forbid it, and check first that IOG's binary cache has it (the `devshell` jobs of CI ask the cache before anything else).
 3. spo-scripts: pick the newest `Update-*` tag whose minimum node and CLI versions in `cardano/mainnet/00_common.sh` the pins above satisfy.
 4. cardano-hw-cli and cardano-signer: the newest stable releases that satisfy the scripts' minimums. Skip betas and pre-releases.
 5. trezorctl: bump `versions.nix` and refresh the hash:
@@ -41,7 +41,7 @@ Tags are `vMAJOR.MINOR.PATCH`.
 2. Re-lock the changed inputs:
 
    ```sh
-   nix flake update cardano-node cardano-cli spo-scripts
+   nix flake update cardano-node spo-scripts
    ```
 
 3. Regenerate the requirements table in `readme.md`:
@@ -72,7 +72,22 @@ Tags are `vMAJOR.MINOR.PATCH`.
    git push origin vX.Y.Z
    ```
 
-CI re-runs the consistency checks on every supported system. For tags it also publishes a GitHub release whose notes contain a release-set table (tool and version) generated from `versions.nix`.
+CI re-runs the consistency checks on every supported system. For tags, which must be on `main`, it also runs the plain Go checks (`.github/workflows/go.yml`), builds the `spo` binaries, attests their build provenance and publishes a GitHub release with the binaries and `SHA256SUMS`; its notes contain a release-set table (tool and version) generated from `versions.nix`.
+
+## Build the binaries yourself
+
+`tools/build-release.sh --verify` writes to `dist/`:
+
+| File | Platforms |
+| --- | --- |
+| `spo-VERSION-OS-ARCH` | linux and darwin, amd64 and arm64 |
+| `SHA256SUMS` | of all of them |
+
+The build needs no network once the Go modules are downloaded and no C compiler (`CGO_ENABLED=0`; nothing in `spo` needs cgo). The linux binaries are static. A darwin binary links the system library, which macOS does not let a program avoid. The bytes depend on the sources, `VERSION`, `COMMIT` and the Go version only, so to reproduce a published binary use Go 1.27.5 and run, on the tagged commit:
+
+```sh
+VERSION=X.Y.Z COMMIT=<full commit id> tools/build-release.sh
+```
 
 ## If a check fails
 

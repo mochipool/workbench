@@ -12,7 +12,7 @@ import (
 // return in a comment would hide the next key from a person reading the file
 // while the parser read it as a line of its own.
 //
-// spec: SPO-Xmailbox-SEC-019
+// spec: SPO-Xpeerlink-SEC-019
 func TestControlCharactersAreRefused(t *testing.T) {
 	ok := "network = \"preview\"\nmode = \"offline\"\n"
 	for name, text := range map[string]string{
@@ -41,7 +41,7 @@ func TestControlCharactersAreRefused(t *testing.T) {
 // the value and says which field. A file the tool saved is always one it can
 // load.
 //
-// spec: SPO-Xmailbox-SEC-019
+// spec: SPO-Xpeerlink-SEC-019
 func TestMarshalNeverWritesWhatParseRefuses(t *testing.T) {
 	alphabet := []rune{'a', 'Z', '0', ' ', '"', '\\', '#', '=', '[', '\n', '\t', '\r', 0, 0x1b, 0x7f, 0x80, 0x85, 0x9f,
 		0xa0, 0xe9, 0x061c, 0x200b, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202e, 0x2066, 0x2069, 0xfeff, 0x1f600, utf8.RuneError}
@@ -56,7 +56,7 @@ func TestMarshalNeverWritesWhatParseRefuses(t *testing.T) {
 		{"registry url", func(c *Config, v string) { c.Registry = &Registry{URL: v} }, func(c Config) string { return c.Registry.URL }},
 		{"handles url", func(c *Config, v string) { c.Handles = &Handles{URL: v} }, func(c Config) string { return c.Handles.URL }},
 		{"koios url", func(c *Config, v string) { c.Koios = &Koios{URL: v} }, func(c Config) string { return c.Koios.URL }},
-		{"blockfrost url", func(c *Config, v string) { c.Blockfrost = &Blockfrost{URL: v} }, func(c Config) string { return c.Blockfrost.URL }},
+		{"ogmios url", func(c *Config, v string) { c.Ogmios = &Ogmios{URL: v} }, func(c Config) string { return c.Ogmios.URL }},
 		{"node address", func(c *Config, v string) { c.Node = &Node{Address: v} }, func(c Config) string { return c.Node.Address }},
 	}
 	rng := rand.New(rand.NewPCG(1, 2))
@@ -96,7 +96,7 @@ func TestMarshalNeverWritesWhatParseRefuses(t *testing.T) {
 // A value that cannot be written is refused with a message that names the
 // field, for every class of character the reader refuses.
 //
-// spec: SPO-Xmailbox-SEC-019
+// spec: SPO-Xpeerlink-SEC-019
 func TestMarshalNamesTheFieldItRefuses(t *testing.T) {
 	for _, r := range []rune{'\r', 0, 0x7f, 0x85, 0x061c, 0x200e, 0x200f, 0x202a, 0x202e, 0x2066, 0x2069, 0x2028, 0x2029} {
 		c := Config{Network: "preview", Mode: ModeOffline, Party: &Party{Inbox: "a" + string(r) + "b"}}

@@ -1,6 +1,21 @@
 # Upstream reports for tailcat: drafts
 
-**These are drafts. None has been sent, filed or shared anywhere.** They describe behaviour of `github.com/tailscale/tailcat` v0.7.0 and `tailscale.com` as read in source and reproduced in process. Line numbers refer to those versions. Check each against the current upstream before filing. They contain no detail of this project.
+**These are drafts. None has been sent, filed or shared anywhere.** They describe behaviour of `github.com/tailscale/tailcat` and `tailscale.com` as read in source and reproduced in process. The drafts below were written against v0.7.0 and their line numbers are v0.7.0's; the re-check says what holds in the version this repository now builds with. Check each against the current upstream before filing. They contain no detail of this project.
+
+## Re-check against v0.8.0, as built (2026-12-22)
+
+`github.com/tailscale/tailcat` v0.8.0 with `tailscale.com` v1.105.0-pre.0.20261118173401-6a92f86aceb2, the versions in `spo/go.mod`. Line numbers in this section are v0.8.0.
+
+| Report | Status | Checked how | Evidence |
+| --- | --- | --- | --- |
+| U1 forged "meowed" | **Still present.** | source | The client's `onDERPRecv` (tailcat.go 2152 to 2164) takes `src` and never reads it; any packet for which `IsMeowedPacket` holds runs `onMeowed` (2156). `Client.up` returns at once once `upDone` is set (2297), so registration is never repeated. |
+| U2 `Close` hangs | **Fixed.** | run | 700 connections from one client, held open: `Server.Close` and `Client.Close` each returned in under 10 ms (in-process DERP, loopback). `netstack.Impl.Close` now calls `linkEP.Close()` before `ipstack.Close()` (netstack.go 480 to 486), and a full outbound queue returns `ErrNoBufferSpace` instead of blocking (link_endpoint.go 79 to 84). `spo` keeps its stream caps and its bound on `Close` (concern T9). |
+| U3 registration without the pre-shared key | **Partly addressed.** | source | New: `Server.AllowClient` (a hook, asked without the lock) and `Server.DisconnectClient` / `removeClientLocked` (1046, 1909), so a server can bound and drop clients. Unchanged: the meow ping carries no proof of the pre-shared key; a nil hook admits everyone; a listed client keeps the first disco key seen for it; the "meowed" answer is still a membership oracle; `peerByIP` scans linearly (1591); every registration still starts `advertiseEndpoints` (1871). New, see below: a race between the hook and `DisconnectClient`. |
+| U4 `TS_DEBUG_ADDR` prints the pre-shared key | **Still present.** | run (a line appears in the global log); content from source | `debugAddr` (1079) and `log.Printf` of the whole connection info (1097) and of the address (1146, 1147), through the global logger. `TS_DEBUG_USE_DERP_HTTP` still exists (derphttp_client.go 253). `spo` refuses to start with any `TS_DEBUG_*` variable. |
+
+Before filing: drop U2, reword U3's fix to what is still missing (the proof of the pre-shared key and the indexed lookup), and add the race.
+
+**Addition to U3 (not reproduced, read in source).** `onMeow` (tailcat.go 1817 to 1872) releases the lock to ask `AllowClient`, takes it again and adds the client without asking anew. A caller that revokes as the documentation says (make the hook reject the key, then `DisconnectClient`) can lose: the hook answered yes before the change, `DisconnectClient` runs while the client is not yet in the table and does nothing, and `onMeow` then adds it. The revoked key stays a connected peer until the server is replaced, and is never asked about again. Suggested fix: have `DisconnectClient` mark a pending admission of that key as void. `spo` is not exposed past the tunnel: it closes every connection of a revoked key at its own accept.
 
 ## U1. A client accepts a forged "meowed" acknowledgment
 

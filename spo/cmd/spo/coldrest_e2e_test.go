@@ -13,7 +13,6 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/sqlitestore"
 	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
-	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
@@ -104,7 +103,7 @@ func TestKeyConvertOfAKeptEncryptedColdRecordNeedsTheColdFactor(t *testing.T) {
 	}
 	// the signing key is replaced by a kept-encrypted record of the same stem (the
 	// shape an import with the removed --keep-encrypted left)
-	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +112,7 @@ func TestKeyConvertOfAKeptEncryptedColdRecordNeedsTheColdFactor(t *testing.T) {
 		if err := w.Delete(ports.NamedRef{Name: poolName, Kind: ports.NodeSKey}); err != nil {
 			return err
 		}
-		return w.PutSecret(ports.NamedRef{Name: poolName + ".node", Kind: ports.UpstreamEncryptedSKey}, secret.Take(append([]byte(nil), enc...)))
+		return w.PutSecret(ports.NamedRef{Name: poolName + ".node", Kind: ports.UpstreamEncryptedSKey}, testSecret(t, append([]byte(nil), enc...)))
 	})
 	st.Close()
 	if err != nil {
@@ -169,7 +168,7 @@ func TestImportOfACommitteeColdMnemonicsSealsItCold(t *testing.T) {
 	}
 	ref := ports.NamedRef{Name: "cm", Kind: ports.CCColdMnemonics}
 	// the workspace key alone does not open it
-	plain, err := sqlitestore.Open(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	plain, err := sqlitestore.Open(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +178,7 @@ func TestImportOfACommitteeColdMnemonicsSealsItCold(t *testing.T) {
 		t.Fatal("the committee cold mnemonics opened without the cold factor")
 	}
 	// with the factor they open
-	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,6 +272,9 @@ func TestMigrationWarnsThatColdKeysHaveNoRecoveryPathUntilARekey(t *testing.T) {
 //
 // spec: SPO-Xcustody-PR-005
 func TestMigrateRemoveCopiesNeedsTheColdKeyToBeReadAgain(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: the committed old workspace unlocks at the real cost of its key derivation")
+	}
 	const pass = "legacy fixture passphrase"
 	src, err := os.ReadFile(filepath.Join("..", "..", "internal", "adapters", "sqlitestore", "testdata", "legacy-v2", "store.db"))
 	if err != nil {

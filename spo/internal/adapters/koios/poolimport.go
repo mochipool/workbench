@@ -7,15 +7,15 @@ import (
 	"net/url"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 var (
-	_ ports.PoolInfoReader   = (*Client)(nil)
-	_ ports.PoolUpdateReader = (*Client)(nil)
+	_ chainport.PoolInfoReader   = (*Client)(nil)
+	_ chainport.PoolUpdateReader = (*Client)(nil)
 )
 
-// PoolInfo implements ports.PoolInfoReader: POST /pool_info with
+// PoolInfo implements chainport.PoolInfoReader: POST /pool_info with
 // {"_pool_bech32_ids":["pool1..."]} (SPO-0x-EXT-001), the whole row decoded
 // into chain.PoolInfo.
 //
@@ -64,7 +64,7 @@ func (c *Client) PoolInfo(ctx context.Context, pool chain.PoolID) (chain.Reading
 	return chain.Value(info), nil
 }
 
-// LatestPoolUpdate implements ports.PoolUpdateReader: GET
+// LatestPoolUpdate implements chainport.PoolUpdateReader: GET
 // /pool_updates?_pool_bech32=<id> (SPO-0x-EXT-002). Upstream takes the first
 // element; Koios answers newest first (recorded 2026-11-16, nine updates of one
 // preview pool), and this takes the row with the highest block_time, so an

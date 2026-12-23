@@ -10,14 +10,16 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/mochipool/workbench/spo/internal/app/hwkeys"
-	"github.com/mochipool/workbench/spo/internal/app/keyring"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Refusals of SendLovelaces. Every failure is a returned error: where
@@ -72,24 +74,24 @@ const (
 // queued for an online machine, and which signer holds the paying key.
 type SendLovelaces struct {
 	Store     ports.NamedStore
-	Signers   ports.SignerDirectory
-	Utxos     ports.UtxoReader
-	Params    ports.ProtocolParametersReader
-	Tip       ports.TipReader
-	Addresses ports.AddressInspector
-	Min       ports.MinOutputCalculator
-	Fees      ports.FeeEstimator
-	Bodies    ports.TxBodyBuilder
-	Assembler ports.TxAssembler
-	Confirmer ports.Confirmer
+	Signers   keyport.SignerDirectory
+	Utxos     chainport.UtxoReader
+	Params    chainport.ProtocolParametersReader
+	Tip       chainport.TipReader
+	Addresses chainport.AddressInspector
+	Min       txport.MinOutputCalculator
+	Fees      txport.FeeEstimator
+	Bodies    txport.TxBodyBuilder
+	Assembler txport.TxAssembler
+	Confirmer txport.Confirmer
 
 	// Exactly one of Submitter and Queue is set: online and light
 	// compositions submit, the offline composition queues.
-	Submitter ports.TxSubmitter
-	Queue     ports.TxQueue
+	Submitter chainport.TxSubmitter
+	Queue     txport.TxQueue
 
 	// NetworkID is the network the addresses must belong to
-	// (ports.NetworkTestnet or ports.NetworkMainnet).
+	// (chainport.NetworkTestnet or chainport.NetworkMainnet).
 	NetworkID uint8
 	Approval  ApprovalPolicy
 	// DefTTL is the number of slots of validity; zero means the default.
@@ -98,15 +100,20 @@ type SendLovelaces struct {
 	Selection txbuild.SelectionStrategy
 	// Files and Encrypter are needed only by a request with Extras that name
 	// metadata files or ask for message encryption.
-	Files     ports.MetadataFileReader
-	Encrypter ports.MessageEncrypter
+	Files     txport.MetadataFileReader
+	Encrypter txport.MessageEncrypter
 	// Canonicalizer brings the body to the form a hardware wallet accepts. It is
 	// needed exactly when the paying key is held by a hardware wallet; nil with
 	// a hardware payer refuses upfront (txflow.ErrNoCanonicalizer). Handles
 	// resolves an ADA Handle destination (Caddr/resolveAdahandle); nil keeps the
 	// refusal of ErrAdaHandleUnsupported.
-	Canonicalizer ports.HardwareCanonicalizer
+	Canonicalizer txport.HardwareCanonicalizer
 	Handles       HandleResolver
+	// Viewer holds the canonical body to the built one (txflow.SameTransaction).
+	Viewer reviewport.TxViewer
+	// Collect opens a witness collection in place of the delivery (txflow.Pipeline):
+	// the paying key may then be on another computer. It takes no CoSign.
+	Collect txflow.Collector
 }
 
 // SendRequest is one payment. Source and Destination are as the operator
@@ -138,7 +145,7 @@ type CoSigner struct {
 	Label string
 	Key   custody.KeyRef
 	// Hash is the key hash the witness must prove.
-	Hash txbuild.KeyHash
+	Hash chain.KeyHash
 	// RequiredSigner lists Hash in the body's required signers (body key 14,
 	// `--required-signer-hash`).
 	RequiredSigner bool
@@ -155,6 +162,8 @@ type SendResult struct {
 	SignedTx  []byte
 	Submitted bool // sent to the chain
 	Queued    bool // appended to the offline queue
+	// Collecting: nothing was sent, a witness collection was opened.
+	Collecting bool
 	// ApprovalSkipped is true when the confirmation was skipped by policy.
 	ApprovalSkipped bool
 	Destination     string // the name or address the money was sent to; for an ADA Handle, the handle
@@ -218,6 +227,9 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 	if (uc.Submitter == nil) == (uc.Queue == nil) {
 		return SendResult{}, fmt.Errorf("%w: exactly one of Submitter and Queue must be set", ErrMisconfigured)
 	}
+	if uc.Collect != nil && req.CoSign != nil {
+		return SendResult{}, fmt.Errorf("%w: a co-signed payment is not collected", ErrMisconfigured)
+	}
 
 	// Stage 1: prepare. The amount and the message are checked before any
 	// file or network access.
@@ -260,12 +272,8 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 			return fmt.Errorf("%w: %s.addr", ErrNoSourceAddress, srcName)
 		}
 		src = resolved{name: srcName, addr: addr}
-		var held bool
-		if payKey, held, err = keyring.ResolveHeld(r, custody.RolePayment, srcName); err != nil {
+		if payKey, err = payingKey(r, srcName, uc.Collect != nil); err != nil {
 			return err
-		}
-		if !held {
-			return fmt.Errorf("%w: %s", ErrNoSigningKey, srcName)
 		}
 		dst, err = uc.resolveDestination(r, req.Destination)
 		return err
@@ -335,7 +343,8 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 	// work mode; the strategy then chooses among them (hazard H4).
 	//
 	// spec: SPO-01sendLovelaces-MODE-002, SPO-Pparam-IF-019, SPO-Pparam-IF-020, SPO-Pparam-IF-022
-	inputs, err := strategy.Select(txflow.FilterCandidates(req.Extras, utxos))
+	candidates := txflow.FilterCandidates(req.Extras, utxos)
+	inputs, err := strategy.Select(candidates)
 	if err != nil {
 		return SendResult{}, fmt.Errorf("%s: %w", src.name, err)
 	}
@@ -343,11 +352,21 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 	if err != nil {
 		return SendResult{}, err
 	}
+	draft.HeldBack = txbuild.HeldBack(candidates)
 	if draft, err = meta.Attach(draft); err != nil {
 		return SendResult{}, err
 	}
 	if req.CoSign != nil && req.CoSign.RequiredSigner {
-		draft.RequiredSigners = []txbuild.KeyHash{req.CoSign.Hash}
+		draft.RequiredSigners = []chain.KeyHash{req.CoSign.Hash}
+	}
+
+	if uc.Collect != nil {
+		res, err := uc.collect(ctx, draft, params, ttl, src, dst, txflow.Slot{Label: "payment", Name: src.name, Key: payKey, Hash: *srcInfo.PaymentKeyHash}, amount)
+		res.Destination, res.Handle, res.Encrypted = dst.name, dst.handle, meta.Encryption != ""
+		for _, f := range meta.Files {
+			res.MetadataFiles = append(res.MetadataFiles, f.Name)
+		}
+		return res, err
 	}
 
 	// The signing plan is made from the draft's features before the body is
@@ -363,7 +382,7 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 		Demand: custody.Demand{Role: custody.RolePayment, Operation: custody.OpWitnessTx, Features: feats},
 	}}
 	// witnessHash is the key hash each planned witness must prove.
-	witnessHash := map[custody.KeyRef]txbuild.KeyHash{keyRef: *srcInfo.PaymentKeyHash}
+	witnessHash := map[custody.KeyRef]chain.KeyHash{keyRef: *srcInfo.PaymentKeyHash}
 	nWit := txbuild.SendWitnesses
 	if req.CoSign != nil {
 		// A second signature, whose key hash 13b lists in the body's required
@@ -373,23 +392,23 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 		witnessHash[req.CoSign.Key] = req.CoSign.Hash
 		nWit++
 	}
-	plan, err := ports.PlanSignatures(uc.Signers, slots)
+	plan, err := keyport.PlanSignatures(uc.Signers, slots)
 	if err != nil {
 		return SendResult{}, err
 	}
-	witnessers := map[custody.KeyRef]ports.TxWitnesser{}
+	witnessers := map[custody.KeyRef]txport.TxWitnesser{}
 	hardware := false
 	for _, sl := range plan.Slots() {
 		signer, err := uc.Signers.SignerFor(sl.Key)
 		if err != nil {
 			return SendResult{}, err
 		}
-		wt, ok := signer.(ports.TxWitnesser)
+		wt, ok := signer.(txport.TxWitnesser)
 		if !ok {
 			return SendResult{}, ErrNoSigner
 		}
 		witnessers[sl.Key] = wt
-		hardware = hardware || hwkeys.IsHardware(signer)
+		hardware = hardware || txport.IsHardware(signer)
 	}
 	if hardware && uc.Canonicalizer == nil {
 		return SendResult{}, txflow.ErrNoCanonicalizer
@@ -408,7 +427,7 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 	// (SPO-Xparty-INV-012, SPO-Ctx-EXT-001, SPO-Ptx-EXT-005).
 	build := uc.Bodies.BuildBody
 	if hardware {
-		build = txflow.CanonicalBodies(ctx, uc.Canonicalizer, build, ports.HardwareTxOptions{})
+		build = txflow.CanonicalBodies(ctx, uc.Canonicalizer, uc.Viewer, build, txport.HardwareTxOptions{})
 	}
 	bal, err := draft.Balance(ttl, txbuild.Ledger{
 		MinOutput: func(o txbuild.Output) (chain.Lovelace, error) { return uc.Min.MinOutput(params, o) },
@@ -436,18 +455,24 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 	if uc.Queue != nil {
 		route = "queue"
 	}
+	//
+	// spec: SPO-Xchain-PR-991, SPO-Xchain-PRE-992, SPO-Xledger-OUT-997
 	skipped := false
 	switch uc.Approval {
 	case ApprovalSkip:
+		if err := txbuild.CheckUnconfirmedFee(bal.Spec.Fee); err != nil {
+			return SendResult{}, err
+		}
 		skipped = true
 	case ApprovalAsk:
 		if uc.Confirmer == nil {
 			return SendResult{}, ErrNoConfirmer
 		}
-		yes, err := uc.Confirmer.Confirm(ctx, ports.TxSummary{
+		yes, err := uc.Confirmer.Confirm(ctx, txport.TxSummary{
 			Kind: "payment", Source: src.name, SourceAddr: src.addr, Destination: dst.name, DestAddr: dst.addr,
 			Amount: amount.String(), Inputs: len(bal.Spec.Inputs), Outputs: bal.Spec.Outputs, Fee: bal.Spec.Fee,
 			TTL: bal.Spec.TTL, Message: bal.Spec.Message, Size: est, TxID: bal.Body.ID, Route: route,
+			Warnings: txflow.Warnings(nil, draft, bal.Spec),
 		})
 		if err != nil {
 			return SendResult{}, fmt.Errorf("confirmation: %w", err)
@@ -474,14 +499,14 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 		var w txbuild.Witness
 		var err error
 		witnesser := witnessers[slot.Key]
-		if hw, isHW := witnesser.(ports.HardwareWitnesser); isHW {
+		if hw, isHW := witnesser.(txport.HardwareWitnesser); isHW {
 			// The change keys let the device recognise the change output when the
 			// body has two outputs (SPO-01sendLovelaces-EXT-002).
 			var change []custody.KeyRef
 			if len(bal.Spec.Outputs) == 2 {
 				change = hardwareChangeKeys(ctx, uc.Store, src.name, slot.Key)
 			}
-			w, err = hw.WitnessWith(ctx, slot.Key, bal.Body, ports.HardwareTxOptions{ChangeKeys: change})
+			w, err = hw.WitnessWith(ctx, slot.Key, bal.Body, txport.HardwareTxOptions{ChangeKeys: change})
 		} else {
 			w, err = witnesser.Witness(ctx, slot.Key, bal.Body)
 		}
@@ -513,7 +538,7 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 	}
 	if uc.Queue != nil {
 		toName := dst.name
-		if err := uc.Queue.Enqueue(ctx, ports.QueuedTx{Type: "Transaction", FromName: src.name, FromAddr: src.addr,
+		if err := uc.Queue.Enqueue(ctx, txport.QueuedTx{Type: "Transaction", FromName: src.name, FromAddr: src.addr,
 			ToName: toName, ToAddr: dst.addr, Tx: signed,
 			Description: fmt.Sprintf("signed utxo-transaction from '%s' to '%s'", src.name, toName)}); err != nil {
 			return SendResult{}, fmt.Errorf("queue the transaction: %w", err)
@@ -530,6 +555,28 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 	}
 	res.Submitted = true
 	return res, nil
+}
+
+// collect builds and confirms the payment and opens its witness collection.
+//
+// spec: SPO-Xparty-PRE-600
+func (uc SendLovelaces) collect(ctx context.Context, draft txbuild.Draft, params chain.ProtocolParameters, ttl uint64, src, dst resolved, slot txflow.Slot, amount txbuild.Amount) (SendResult, error) {
+	pipe := txflow.Pipeline{Signers: uc.Signers, Min: uc.Min, Fees: uc.Fees, Bodies: uc.Bodies, Assembler: uc.Assembler,
+		Confirmer: uc.Confirmer, Submitter: uc.Submitter, Queue: uc.Queue, Approval: txflow.ApprovalPolicy(uc.Approval),
+		Canonicalizer: uc.Canonicalizer, Viewer: uc.Viewer, Collect: uc.Collect}
+	prep, err := pipe.Prepare(draft, []txflow.Slot{slot}, txbuild.SendWitnesses)
+	if err != nil {
+		return SendResult{}, wrapPipeline(err)
+	}
+	res, err := pipe.Execute(ctx, txflow.Input{Draft: draft, Params: params, TTL: ttl, Prepared: prep, Witnesses: txbuild.SendWitnesses,
+		Summary: txport.TxSummary{Kind: "payment", Source: src.name, SourceAddr: src.addr, Destination: dst.name, DestAddr: dst.addr, Amount: amount.String()},
+		Queued: txport.QueuedTx{Type: "Transaction", FromName: src.name, FromAddr: src.addr, ToName: dst.name, ToAddr: dst.addr,
+			Description: fmt.Sprintf("signed utxo-transaction from '%s' to '%s'", src.name, dst.name)}})
+	if err != nil {
+		return SendResult{}, wrapPipeline(err)
+	}
+	return SendResult{TxID: res.TxID, Fee: res.Fee, TTL: res.TTL, Outputs: res.Outputs, Inputs: res.Inputs, Size: res.Size,
+		Collecting: res.Collecting, ApprovalSkipped: res.ApprovalSkipped}, nil
 }
 
 // resolveDestination tries the three forms in order and the first match

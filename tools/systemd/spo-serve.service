@@ -1,0 +1,69 @@
+# spo serve under systemd. See docs/how-to/run-as-a-service.md.
+# Install: this file in /etc/systemd/system/, spo.sysusers.conf in
+# /etc/sysusers.d/spo.conf, the binary at /usr/local/bin/spo.
+[Unit]
+Description=spo peer mail
+Documentation=https://github.com/mochipool/workbench/blob/main/docs/how-to/run-as-a-service.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=spo
+Group=spo
+# The workspace and the small records spo keeps of it: /var/lib/spo, this user's only.
+StateDirectory=spo
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/spo
+Environment=HOME=/var/lib/spo
+UMask=0077
+# Only for a workspace that a security key unlocks: where the fido2-* tools are
+# (docs/how-to/install-spo.md). The Nix package sets this itself.
+# Environment=SPO_TOOLCHAIN=/etc/spo/toolchain.json
+
+# Fail before anybody is asked for a passphrase. Add the chain flags of the
+# serve line here too.
+ExecStartPre=/usr/local/bin/spo -C /var/lib/spo serve --check
+# Only this shell runs as root ("!" sets User= aside; the restrictions below still
+# apply): it asks an operator for the passphrase, which travels in a pipe to spo and
+# is never in a file, an argument or the environment. spo itself runs as user spo,
+# with no capability.
+ExecStart=!/bin/bash -c 'exec 3< <(exec systemd-ask-password --timeout=0 "Passphrase of the spo workspace:"); exec setpriv --reuid=spo --regid=spo --init-groups --inh-caps=-all /usr/local/bin/spo -C /var/lib/spo --passphrase-fd 3 serve'
+# A restart could not open the workspace by itself.
+Restart=no
+TimeoutStopSec=30
+
+# Secrets live in locked memory and never in a core dump.
+LimitMEMLOCK=64M
+LimitCORE=0
+
+# What setpriv needs to drop to user spo, and nothing else.
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID
+NoNewPrivileges=yes
+ProtectSystem=strict
+# systemd-ask-password puts its question here.
+ReadWritePaths=/run/systemd/ask-password
+ProtectHome=yes
+PrivateTmp=yes
+# Remove this line for a workspace that a security key unlocks (--unlock fido2).
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

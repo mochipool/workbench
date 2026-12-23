@@ -19,17 +19,18 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	dgov "github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/test/world"
 )
 
 // storedKeyHash is the key hash of the verification key the workspace holds
 // for a name: the key the operator expects to sign.
-func storedKeyHash(t *testing.T, w *world.World, name string, kind ports.Kind) txbuild.KeyHash {
+func storedKeyHash(t *testing.T, w *world.World, name string, kind ports.Kind) chain.KeyHash {
 	t.Helper()
-	env, err := pool.ParseEnvelope(get(t, w, name, kind))
+	env, err := keyfile.ParseEnvelope(get(t, w, name, kind))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +47,7 @@ func storedKeyHash(t *testing.T, w *world.World, name string, kind ports.Kind) t
 // of the submitted transaction and of the result, and the transaction carries
 // exactly one witness for each of the expected keys, every one an Ed25519
 // signature over that shown id. It returns the number of witnesses.
-func verifyAgainstShown(t *testing.T, w *world.World, i int, result chain.TxID, want ...txbuild.KeyHash) int {
+func verifyAgainstShown(t *testing.T, w *world.World, i int, result chain.TxID, want ...chain.KeyHash) int {
 	t.Helper()
 	if len(w.Conf.Seen) == 0 {
 		t.Fatal("the operator was shown nothing")
@@ -64,7 +65,7 @@ func verifyAgainstShown(t *testing.T, w *world.World, i int, result chain.TxID, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	left := map[txbuild.KeyHash]int{}
+	left := map[chain.KeyHash]int{}
 	for _, k := range want {
 		left[k]++
 	}
@@ -318,7 +319,7 @@ func TestMintWithLedgerPolicyKey(t *testing.T) {
 	}
 	uc := assets.MintAsset{Base: assets.Base{Store: w.Store, Signers: w.Signers(), Utxos: w.Chain, Params: w.Chain, Tip: w.Chain, Addresses: w.Ledger,
 		Policies: w.Ledger, Min: w.Ledger, Fees: w.Ledger, Bodies: w.Bodies, Assembler: w.Ledger, Confirmer: w.Conf, Submitter: w.Chain,
-		Clock: fixedClock{}, NetworkID: w.Network, Canonicalizer: w.Canonicalizer()}}
+		Clock: fixedClock{}, NetworkID: w.Network, Canonicalizer: w.Canonicalizer(), Viewer: native.TxViewer{}}}
 	refusedWhenMisbehaving(t, w, witnessMisbehaviour, func() error {
 		_, err := uc.Run(ctx, assets.Request{Asset: "pol.token", Amount: "10", Payer: "hw.payment"})
 		return err
@@ -352,7 +353,7 @@ func TestSendAssetsFromLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	uc := wallet.SendAssets{Store: w.Store, Signers: w.Signers(), Utxos: w.Chain, Params: w.Chain, Tip: w.Chain, Addresses: w.Ledger, Min: w.Ledger, Fees: w.Ledger,
-		Bodies: w.Bodies, Assembler: w.Ledger, Confirmer: w.Conf, Submitter: w.Chain, NetworkID: w.Network, Canonicalizer: w.Canonicalizer()}
+		Bodies: w.Bodies, Assembler: w.Ledger, Confirmer: w.Conf, Submitter: w.Chain, NetworkID: w.Network, Canonicalizer: w.Canonicalizer(), Viewer: native.TxViewer{}}
 	req := wallet.SendAssetsRequest{Source: "hw.payment", Destination: "dst.payment", Selections: sels}
 	refusedWhenMisbehaving(t, w, witnessMisbehaviour, func() error { _, err := uc.Run(ctx, req); return err })
 	res, err := uc.Run(ctx, req)
@@ -375,7 +376,7 @@ func TestClaimRewardsOnLedger(t *testing.T) {
 	account(t, w, "hw", custody.PlaceHardware, 50_000_000)
 	uc := wallet.ClaimRewards{Store: w.Store, Signers: w.Signers(), Utxos: w.Chain, Params: w.Chain, Tip: w.Chain, Addresses: w.Ledger, Min: w.Ledger, Fees: w.Ledger,
 		Bodies: w.Bodies, Assembler: w.Ledger, Confirmer: w.Conf, Rewards: accountReader{deposit: 2_000_000, withdraw: 7_000_000, voteDeleg: true}, Submitter: w.Chain,
-		NetworkID: w.Network, Canonicalizer: w.Canonicalizer()}
+		NetworkID: w.Network, Canonicalizer: w.Canonicalizer(), Viewer: native.TxViewer{}}
 	req := wallet.ClaimRequest{Stake: "hw", Destination: "hw.payment", Payer: "hw.payment"}
 	refusedWhenMisbehaving(t, w, witnessMisbehaviour, func() error { _, err := uc.Run(ctx, req); return err })
 	res, err := uc.Run(ctx, req)
@@ -386,5 +387,5 @@ func TestClaimRewardsOnLedger(t *testing.T) {
 		t.Errorf("%d witnesses", n)
 	}
 	_ = strings.Contains
-	_ = ports.NetworkTestnet
+	_ = chainport.NetworkTestnet
 }

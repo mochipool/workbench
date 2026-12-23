@@ -42,24 +42,26 @@ type Party struct {
 	Scope      Scope
 	State      State
 	EnrolledAt time.Time
-	// Relay is the party's relay identity (SPO-Xparty-OUT-007, ADR 0014
-	// decision 2), nil when it has none: it is then reachable by file or a direct
-	// connection only. It is the address of a put at a relay and grants nothing.
-	Relay *RelayIdentity
+	// Proof is the party's standing wallet proof (SPO-Xparty-OUT-007, ADR 0016
+	// decision 5), nil when it gave none. It labels the party and grants nothing.
+	Proof *WalletProof
+	// Link is what the party's link card said (SPO-Xpeerlink-OUT-201), nil when
+	// it gave none: it is then no peer of the link that could dial this device.
+	Link *LinkIdentity
 }
 
 // WalletKeySize is the size of a wallet key hash (Blake2b-224).
 const WalletKeySize = 28
 
-// WalletKey is the key hash K of the payment or stake key a party's device is
-// bound to at relays (ADR 0014 decision 2).
+// WalletKey is the key hash K of the payment or stake key that vouches for a
+// party's device (ADR 0014 decision 2, ADR 0016 decision 5).
 type WalletKey [WalletKeySize]byte
 
-// RelayIdentity is a party's relay identity: the wallet key, the device it is
+// WalletProof is a party's wallet proof: the wallet key, the device it is
 // bound to (the party's own fingerprint, so one party has one wallet key) and
 // the binding it came from, kept as evidence exactly as given. The caller
-// verified the binding (domain/relaypeer); this package only holds it.
-type RelayIdentity struct {
+// verified the binding (domain/peerproof); this package only holds it.
+type WalletProof struct {
 	WalletKey WalletKey
 	Device    Fingerprint
 	// From and Until are the binding's window, unix seconds.
@@ -68,35 +70,35 @@ type RelayIdentity struct {
 	Statement, Key []byte
 	// Unverified is why the stored evidence no longer verifies under the current
 	// policy (empty when it does). It is set by the registry at load, never
-	// stored: such a relay identity is kept, bytes and all, until the operator
-	// replaces or clears it, and it is no route (SPO-Xparty-OUT-007).
+	// stored: such a wallet proof is kept, bytes and all, until the operator
+	// replaces or clears it, and it is never shown as proven (SPO-Xparty-OUT-007).
 	Unverified string
 }
 
-// ErrRelayIdentity: a relay identity that cannot belong to the party.
-var ErrRelayIdentity = errors.New("party: the relay identity is not this party's")
+// ErrWalletProof: a wallet proof that cannot belong to the party.
+var ErrWalletProof = errors.New("party: the wallet proof is not this party's")
 
-// CheckRelay reports whether r can be the relay identity of the identity with
+// CheckWalletProof reports whether r can be the wallet proof of the identity with
 // fingerprint fp: the device it names is fp, the window is ordered and the
-// evidence is present (SPO-Xparty-OUT-007). nil is no relay identity and passes.
-func CheckRelay(r *RelayIdentity, fp Fingerprint) error {
+// evidence is present (SPO-Xparty-OUT-007). nil is no wallet proof and passes.
+func CheckWalletProof(r *WalletProof, fp Fingerprint) error {
 	switch {
 	case r == nil:
 		return nil
 	case r.Device != fp:
-		return fmt.Errorf("%w: it names another device", ErrRelayIdentity)
+		return fmt.Errorf("%w: it names another device", ErrWalletProof)
 	case r.WalletKey == WalletKey{}:
-		return fmt.Errorf("%w: no wallet key", ErrRelayIdentity)
+		return fmt.Errorf("%w: no wallet key", ErrWalletProof)
 	case r.From < 0 || r.Until <= r.From:
-		return fmt.Errorf("%w: its window is not ordered", ErrRelayIdentity)
+		return fmt.Errorf("%w: its window is not ordered", ErrWalletProof)
 	case len(r.Statement) == 0 || len(r.Key) == 0:
-		return fmt.Errorf("%w: no evidence", ErrRelayIdentity)
+		return fmt.Errorf("%w: no evidence", ErrWalletProof)
 	}
 	return nil
 }
 
 // Clone is a deep copy (nil stays nil).
-func (r *RelayIdentity) Clone() *RelayIdentity {
+func (r *WalletProof) Clone() *WalletProof {
 	if r == nil {
 		return nil
 	}
@@ -109,6 +111,16 @@ func (r *RelayIdentity) Clone() *RelayIdentity {
 // Active reports whether the party's envelopes may be accepted
 // (SPO-Xparty-INV-005).
 func (p Party) Active() bool { return p.State == StateActive }
+
+// FindActive is the active party of ps with that fingerprint, nil for none.
+func FindActive(ps []Party, fp Fingerprint) *Party {
+	for i := range ps {
+		if ps[i].Fingerprint == fp && ps[i].Active() {
+			return &ps[i]
+		}
+	}
+	return nil
+}
 
 // HasRole reports whether p was enrolled with r.
 func (p Party) HasRole(r Role) bool { return slices.Contains(p.Roles, r) }
@@ -142,11 +154,11 @@ type Enrollment struct {
 	// limited by it.
 	Scope        Scope
 	Confirmation string // the first four fingerprint groups, as typed (PR-001)
-	// Relay is the party's relay identity from the binding it gave, already
-	// verified by the caller (domain/relaypeer); nil for none. It must name the
+	// Proof is the party's wallet proof from the binding it gave, already
+	// verified by the caller (domain/peerproof); nil for none. It must name the
 	// document's fingerprint (SPO-Xparty-PRE-008). It never replaces the typed
 	// check (SPO-Xparty-PR-007).
-	Relay *RelayIdentity
+	Proof *WalletProof
 }
 
 // Enroll builds the party record for an enrollment, or refuses. The checks
@@ -175,33 +187,28 @@ func Enroll(e Enrollment, existing []Party, now time.Time) (Party, error) {
 			return Party{}, fmt.Errorf("%w: role %q", ErrInvalidEnrollment, r)
 		}
 	}
-	scope, err := e.Scope.normalised()
+	scope, err := scopeFor(roles, e.Scope)
 	if err != nil {
 		return Party{}, err
-	}
-	if slices.Contains(roles, RoleCoordinator) && scope.Empty() {
-		return Party{}, fmt.Errorf("%w: a coordinator needs a scope: key roles, and pools or unscoped", ErrInvalidEnrollment)
 	}
 	fp := id.Fingerprint()
 	if !ConfirmPrefix(fp, e.Confirmation) {
 		return Party{}, ErrConfirmation
 	}
-	if err := CheckRelay(e.Relay, fp); err != nil {
+	if err := CheckWalletProof(e.Proof, fp); err != nil {
 		return Party{}, err
 	}
-	for _, q := range existing {
-		if q.Fingerprint == fp {
-			return Party{}, ErrAlreadyEnrolled
-		}
-		if q.Name == e.Name {
-			return Party{}, ErrNameTaken
-		}
-		if q.Active() && id.Node != nil && q.Identity.Node != nil && *id.Node == *q.Identity.Node {
-			return Party{}, fmt.Errorf("%w: %s", ErrNodeKeyInUse, q.Name)
-		}
+	p := Party{Identity: id, Fingerprint: fp, Name: e.Name, Roles: roles, Scope: scope,
+		State: StateActive, EnrolledAt: now.UTC().Truncate(time.Second), Proof: e.Proof.Clone()}
+	if err := fits(p, existing); err != nil {
+		return Party{}, err
 	}
-	return Party{Identity: id, Fingerprint: fp, Name: e.Name, Roles: roles, Scope: scope,
-		State: StateActive, EnrolledAt: now.UTC().Truncate(time.Second), Relay: e.Relay.Clone()}, nil
+	return p, nil
+}
+
+// holdsNodeKey reports whether k is p's listen key or its dial key.
+func (p Party) holdsNodeKey(k NodeKey) bool {
+	return (p.Identity.Node != nil && *p.Identity.Node == k) || (p.Link != nil && p.Link.Dial == k)
 }
 
 // Revoke returns p revoked (SPO-Xparty-IF-003). From the moment the revoked
@@ -238,8 +245,10 @@ type Concern struct {
 //   - SigningResponse and SigningRefusal need the signer role and that the
 //     sender is the signer assigned to the slot.
 //   - Hello needs the signer role (SPO-Xparty-INV-021).
-//   - Bundle needs the machine role.
 //   - Rotation needs only that the sender is active (SPO-Xparty-INV-031).
+//   - LinkCard and LinkHello need only that the sender is active: every enrolled
+//     party may be a peer of the link, and neither grants more than a connection
+//     (SPO-Xpeerlink-SEC-202).
 //
 // An inactive sender is never authorised.
 func Authorise(sender Party, t Type, c Concern) error {
@@ -266,10 +275,20 @@ func Authorise(sender Party, t Type, c Concern) error {
 		// Any enrolled, active party may announce that it changed its own
 		// identity; what the announcement causes is only a pending record
 		// (SPO-Xparty-INV-031), never a registry change.
-	case TypeBundle:
-		if !sender.HasRole(RoleMachine) {
-			return fmt.Errorf("%w: not a machine party", ErrNotAuthorised)
-		}
+	case TypeProofChallenge, TypeProofAnswer:
+		// Any enrolled, active party may ask for a wallet proof and answer one: a
+		// challenge is only listed for the operator, and an answer counts only
+		// for a challenge this machine sent to that same party
+		// (SPO-Xparty-INV-101). Neither gives authority.
+	case TypeLinkCard, TypeLinkHello:
+	case TypeNote, TypeWalletBinding, TypeWalletRevoke, TypeDeviceRevoke, TypeProofRenewal:
+		// Any enrolled, active party may write a note, offer a newer binding of its
+		// own device and deliver a wallet-signed revoke. A note is only shown, an
+		// offered binding waits for the operator, and a revoke only takes trust
+		// away (SPO-Xmail-SEC-003).
+	case TypeHoldTerms, TypeHoldCarry, TypeHoldAnswer, TypeHoldHandover, TypeHoldReceipt, TypeHoldPadded:
+		// Holding mail is not a matter of roles: the grants of the three operators
+		// decide, and the use case checks them (SPO-Xmail-SEC-006).
 	default:
 		return fmt.Errorf("%w: unknown message type", ErrNotAuthorised)
 	}

@@ -15,7 +15,6 @@ import (
 	"golang.org/x/crypto/blake2b"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
-	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
@@ -92,7 +91,7 @@ func walletKey() (seed []byte, addr string) {
 func importWallet(t *testing.T, dir string) (seed []byte, addr string) {
 	t.Helper()
 	seed, addr = walletKey()
-	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +105,7 @@ func importWallet(t *testing.T, dir string) (seed []byte, addr string) {
 			return err
 		}
 		if err := w.PutSecret(ports.NamedRef{Name: walletName, Kind: ports.AddrSKey},
-			secret.Take([]byte(`{"type":"PaymentSigningKeyShelley_ed25519","description":"","cborHex":"5820`+hex.EncodeToString(seed)+`"}`))); err != nil {
+			testSecret(t, []byte(`{"type":"PaymentSigningKeyShelley_ed25519","description":"","cborHex":"5820`+hex.EncodeToString(seed)+`"}`))); err != nil {
 			return err
 		}
 		return w.Put(ports.NamedRef{Name: walletName, Kind: ports.AddrFile}, []byte(addr+"\n"))
@@ -257,7 +256,7 @@ func TestWalletSendListsEveryMissingCapability(t *testing.T) {
 		t.Fatal("ran without its needs")
 	}
 	msg := err.Error()
-	for _, want := range []string{"utxo", "protocol-parameters", "tip", "genesis", "one of tx-submit, tx-queue",
+	for _, want := range []string{"utxo", "protocol-parameters", "one of tx-submit, tx-queue",
 		"offline transfer file", "no transaction submitter; queue to a transfer file instead"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("missing %q:\n%s", want, msg)

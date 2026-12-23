@@ -19,6 +19,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/tokenmeta"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -453,11 +455,11 @@ func TestAttestationFromAnotherKeyIsRefused(t *testing.T) {
 
 type impostorDir struct{}
 
-func (impostorDir) SignerFor(custody.KeyRef) (ports.Signer, error) { return impostor{}, nil }
+func (impostorDir) SignerFor(custody.KeyRef) (keyport.Signer, error) { return impostor{}, nil }
 
-// Connected implements ports.SignerDirectory.
-func (d impostorDir) Connected(k custody.KeyRef) ([]ports.ConnectedSigner, error) {
-	return ports.ConnectedVia(d, k)
+// Connected implements keyport.SignerDirectory.
+func (d impostorDir) Connected(k custody.KeyRef) ([]keyport.ConnectedSigner, error) {
+	return keyport.ConnectedVia(d, k)
 }
 
 type impostor struct{}
@@ -466,9 +468,9 @@ func (impostor) Profile() custody.Profile {
 	return custody.NewProfile("impostor").Allow(custody.RolePolicy, custody.OpSignRegistryEntry)
 }
 
-func (impostor) SignRegistryMessages(_ context.Context, _ custody.Key[custody.Policy], msgs [][32]byte) ([]ports.RegistryAttestation, error) {
+func (impostor) SignRegistryMessages(_ context.Context, _ custody.Key[custody.Policy], msgs [][32]byte) ([]assetport.RegistryAttestation, error) {
 	pub, priv, _ := ed25519.GenerateKey(nil)
-	out := make([]ports.RegistryAttestation, len(msgs))
+	out := make([]assetport.RegistryAttestation, len(msgs))
 	for i, m := range msgs {
 		copy(out[i].PublicKey[:], pub)
 		copy(out[i].Signature[:], ed25519.Sign(priv, m[:]))

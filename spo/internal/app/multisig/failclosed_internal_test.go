@@ -15,8 +15,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 type fcRes struct {
@@ -39,8 +39,8 @@ func (r fcRes) ResolveUtxos(_ context.Context, refs []chain.OutRef) (map[chain.O
 // failingInspector reads nothing.
 type failingInspector struct{}
 
-func (failingInspector) InspectAddress(chain.Address) (ports.AddressInfo, error) {
-	return ports.AddressInfo{}, errors.New("cannot inspect")
+func (failingInspector) InspectAddress(chain.Address) (chainport.AddressInfo, error) {
+	return chainport.AddressInfo{}, errors.New("cannot inspect")
 }
 
 func fcAddr(t *testing.T, hrp string, hdr byte, rest ...byte) string {
@@ -52,11 +52,11 @@ func fcAddr(t *testing.T, hrp string, hdr byte, rest ...byte) string {
 	return s
 }
 
-func fcView(addr string) party.TxView {
-	return party.TxView{Inputs: []party.ViewInput{{TxID: [32]byte{1}}}, Fee: 200000}
+func fcView(addr string) txview.TxView {
+	return txview.TxView{Inputs: []txview.ViewInput{{TxID: [32]byte{1}}}, Fee: 200000}
 }
 
-func fcSigner(addr string, insp ports.AddressInspector) Signer {
+func fcSigner(addr string, insp chainport.AddressInspector) Signer {
 	s := Signer{Addresses: insp}
 	if addr != "" {
 		s.Resolver = OwnProvider(fcRes{map[chain.OutRef]chain.Reading[chain.ResolvedUtxo]{
@@ -68,7 +68,7 @@ func fcSigner(addr string, insp ports.AddressInspector) Signer {
 // A signer without an inspector cannot work out a flow at all.
 // spec: SPO-Xparty-PR-004
 func TestResolveFlowWithoutAnInspectorIsAConfigurationError(t *testing.T) {
-	_, err := Signer{}.resolveFlow(context.Background(), party.TxView{}, custody.RoleStake, false)
+	_, err := Signer{}.resolveFlow(context.Background(), txview.TxView{}, custody.RoleStake, [28]byte{}, false)
 	if !errors.Is(err, ErrNoAddressInspector) {
 		t.Fatalf("err = %v", err)
 	}
@@ -85,8 +85,8 @@ func TestUninspectableIsTreatedAsScript(t *testing.T) {
 	// is still key: the inspector failing must not make it a script by
 	// itself only when the header says script).
 	v := fcView(good)
-	v.Withdrawals = []party.ViewWithdrawal{{Account: fcAddr(t, "stake_test", 0xe0, k...), Lovelace: 1}}
-	fl, err := fcSigner(good, failingInspector{}).resolveFlow(context.Background(), v, custody.RoleStake, false)
+	v.Withdrawals = []txview.ViewWithdrawal{{Account: fcAddr(t, "stake_test", 0xe0, k...), Lovelace: 1}}
+	fl, err := fcSigner(good, failingInspector{}).resolveFlow(context.Background(), v, custody.RoleStake, [28]byte{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestUninspectableIsTreatedAsScript(t *testing.T) {
 		t.Fatalf("file: %v %v (%+v)", r, bad, fl)
 	}
 	// Over a network an unreadable input address is an unresolved input.
-	fl, err = fcSigner(good, failingInspector{}).resolveFlow(context.Background(), fcView(good), custody.RoleStake, true)
+	fl, err = fcSigner(good, failingInspector{}).resolveFlow(context.Background(), fcView(good), custody.RoleStake, [28]byte{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestHeaderOverridesALyingInspector(t *testing.T) {
 	scriptIn := fcAddr(t, "addr_test", 0x70, k...)
 	s := fcSigner(scriptIn, keyOnly{native.Ledger{}})
 	s.Owned = party.OwnedKeys{Payment: [][28]byte{[28]byte(k)}}
-	fl, err := s.resolveFlow(context.Background(), fcView(scriptIn), custody.RolePayment, false)
+	fl, err := s.resolveFlow(context.Background(), fcView(scriptIn), custody.RolePayment, [28]byte{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,13 +123,13 @@ func TestHeaderOverridesALyingInspector(t *testing.T) {
 
 // keyOnly is an inspector that reports every payment credential as a key, as
 // a buggy or hostile one would.
-type keyOnly struct{ ports.AddressInspector }
+type keyOnly struct{ chainport.AddressInspector }
 
-func (k keyOnly) InspectAddress(a chain.Address) (ports.AddressInfo, error) {
+func (k keyOnly) InspectAddress(a chain.Address) (chainport.AddressInfo, error) {
 	i, err := k.AddressInspector.InspectAddress(a)
 	if err == nil && i.PaymentIsScript {
 		_, b, _ := chain.Bech32Decode(string(a))
-		kh := txbuild.KeyHash(b[1:29])
+		kh := chain.KeyHash(b[1:29])
 		i.PaymentIsScript, i.PaymentKeyHash = false, &kh
 	}
 	return i, err
@@ -138,8 +138,8 @@ func (k keyOnly) InspectAddress(a chain.Address) (ports.AddressInfo, error) {
 // A transfer bundle that arrived from another party cannot become an
 // OwnResolver through any exported path of this package or of the party
 // domain: the only ways to make an OwnResolver are OwnProvider and OwnSnapshot,
-// each taking one ports.UtxoResolver and nothing else (not a party.Bundle, an
-// attachment, a received envelope or bytes); OwnResolver has no exported
+// each taking one chainport.UtxoResolver and nothing else (not a
+// received envelope or bytes); OwnResolver has no exported
 // field to set; and no other exported function or method of the two packages
 // returns a UtxoResolver or an OwnResolver. What a caller passes to
 // OwnSnapshot is the wiring's to guard (SPO-Xparty-PR-005): a path the
@@ -185,8 +185,8 @@ func TestReceivedBundleCannotBecomeAnOwnSnapshotSource(t *testing.T) {
 						}
 						seenMakers = append(seenMakers, d.Name.Name)
 						ps := d.Type.Params.List
-						if len(ps) != 1 || typeText(ps[0].Type) != "ports.UtxoResolver" {
-							t.Errorf("%s: %s must take exactly one ports.UtxoResolver", name, d.Name.Name)
+						if len(ps) != 1 || typeText(ps[0].Type) != "chainport.UtxoResolver" {
+							t.Errorf("%s: %s must take exactly one chainport.UtxoResolver", name, d.Name.Name)
 						}
 					}
 				case *ast.GenDecl:

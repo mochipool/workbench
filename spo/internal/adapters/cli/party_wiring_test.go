@@ -18,6 +18,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -243,14 +244,14 @@ type fakeServer struct {
 	allowed []party.NodeKey
 	revoked []party.NodeKey
 	sent    [][]byte
-	frames  chan ports.Received
+	frames  chan envelopeport.Received
 	started bool
 	closed  bool
 	peers   []party.Fingerprint
 }
 
 func newFakeServer(cfg TailcatServerConfig) *fakeServer {
-	return &fakeServer{cfg: cfg, frames: make(chan ports.Received, 16)}
+	return &fakeServer{cfg: cfg, frames: make(chan envelopeport.Received, 16)}
 }
 
 func (s *fakeServer) Send(_ context.Context, to party.Fingerprint, env []byte) error {
@@ -262,17 +263,17 @@ func (s *fakeServer) Send(_ context.Context, to party.Fingerprint, env []byte) e
 			return nil
 		}
 	}
-	return ports.ErrNoRoute
+	return envelopeport.ErrNoRoute
 }
-func (s *fakeServer) Receive(ctx context.Context) (ports.Received, error) {
+func (s *fakeServer) Receive(ctx context.Context) (envelopeport.Received, error) {
 	select {
 	case r := <-s.frames:
 		return r, nil
 	case <-ctx.Done():
-		return ports.Received{}, ctx.Err()
+		return envelopeport.Received{}, ctx.Err()
 	}
 }
-func (s *fakeServer) Transport() ports.Transport { return ports.NetworkTransport(s) }
+func (s *fakeServer) Transport() envelopeport.Transport { return envelopeport.NetworkTransport(s) }
 func (s *fakeServer) Start(context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -294,10 +295,20 @@ func (s *fakeServer) Revoke(k party.NodeKey) {
 	s.mu.Unlock()
 }
 func (s *fakeServer) Peers() []party.Fingerprint { return s.peers }
-func (s *fakeServer) Close() error               { s.mu.Lock(); s.closed = true; s.mu.Unlock(); return nil }
-func (n *netScene) srv() *fakeServer             { n.smu.Lock(); defer n.smu.Unlock(); return n.server }
-func (s *fakeServer) isStarted() bool            { s.mu.Lock(); defer s.mu.Unlock(); return s.started }
-func (s *fakeServer) isClosed() bool             { s.mu.Lock(); defer s.mu.Unlock(); return s.closed }
+
+// Close releases the keys, as the real server does: they are the server's from
+// NewServer on.
+func (s *fakeServer) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	s.cfg.NodeKey.Destroy()
+	s.cfg.PSK.Destroy()
+	return nil
+}
+func (n *netScene) srv() *fakeServer  { n.smu.Lock(); defer n.smu.Unlock(); return n.server }
+func (s *fakeServer) isStarted() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.started }
+func (s *fakeServer) isClosed() bool  { s.mu.Lock(); defer s.mu.Unlock(); return s.closed }
 func (s *fakeServer) revokedKeys() []party.NodeKey {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -312,17 +323,17 @@ type fakeClient struct {
 	onConnect func() error
 	connects  int
 	attempts  int
-	frames    chan ports.Received
+	frames    chan envelopeport.Received
 	closed    bool
 	sent      [][]byte
 }
 
-func (c *fakeClient) Receive(ctx context.Context) (ports.Received, error) {
+func (c *fakeClient) Receive(ctx context.Context) (envelopeport.Received, error) {
 	select {
 	case r := <-c.frames:
 		return r, nil
 	case <-ctx.Done():
-		return ports.Received{}, ctx.Err()
+		return envelopeport.Received{}, ctx.Err()
 	}
 }
 func (c *fakeClient) Send(_ context.Context, _ party.Fingerprint, env []byte) error {
@@ -331,8 +342,8 @@ func (c *fakeClient) Send(_ context.Context, _ party.Fingerprint, env []byte) er
 	c.mu.Unlock()
 	return nil
 }
-func (c *fakeClient) sentCount() int             { c.mu.Lock(); defer c.mu.Unlock(); return len(c.sent) }
-func (c *fakeClient) Transport() ports.Transport { return ports.NetworkTransport(c) }
+func (c *fakeClient) sentCount() int                    { c.mu.Lock(); defer c.mu.Unlock(); return len(c.sent) }
+func (c *fakeClient) Transport() envelopeport.Transport { return envelopeport.NetworkTransport(c) }
 func (c *fakeClient) Connect(context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -354,8 +365,17 @@ func (c *fakeClient) Connect(context.Context) error {
 	c.connects++
 	return nil
 }
-func (c *fakeClient) Disconnect()  {}
-func (c *fakeClient) Close() error { c.mu.Lock(); c.closed = true; c.mu.Unlock(); return nil }
+func (c *fakeClient) Disconnect() {}
+
+// Close releases the address and the node key, as the real client does.
+func (c *fakeClient) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+	c.cfg.Address.Destroy()
+	c.cfg.NodeKey.Destroy()
+	return nil
+}
 func (c *fakeClient) counts() (attempts, connects int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -365,26 +385,27 @@ func (c *fakeClient) counts() (attempts, connects int) {
 // A network scene: the coordinator (the command tree runs on its machine) and
 // bob, both with tailcat node keys that are published in their identities.
 type netScene struct {
-	t       *testing.T
-	clock   *partyrig.Clock
-	ch      *partyrig.Chain
-	C, B    *partyrig.Workspace
-	cNode   party.NodeKey
-	bNode   party.NodeKey
-	coord   *pfix
-	bob     *pfix
-	smu     sync.Mutex
-	server  *fakeServer
-	client  *fakeClient
-	bech    string
-	hash    [28]byte
-	request func() []byte
+	badRelay error // what CheckAddress of bob's link says
+	t        *testing.T
+	clock    *partyrig.Clock
+	ch       *partyrig.Chain
+	C, B     *partyrig.Workspace
+	cNode    party.NodeKey
+	bNode    party.NodeKey
+	coord    *pfix
+	bob      *pfix
+	smu      sync.Mutex
+	server   *fakeServer
+	client   *fakeClient
+	bech     string
+	hash     [28]byte
+	request  func() []byte
 }
 
 func tailcatNewKey() (*secret.Buffer, error)                { return tailcat.NewKey() }
 func tailcatPublic(b *secret.Buffer) (party.NodeKey, error) { return tailcat.PublicKey(b) }
 func openBagForTest(dir string) (*filebag.Bag, error)       { return filebag.Open(dir) }
-func partyrigReceived(b []byte) ports.Received              { return ports.NetworkReceived(b) }
+func partyrigReceived(b []byte) envelopeport.Received       { return envelopeport.NetworkReceived(b) }
 
 func newNetScene(t *testing.T, mode string) *netScene {
 	t.Helper()
@@ -415,6 +436,7 @@ func newNetScene(t *testing.T, mode string) *netScene {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		x.k.Destroy() // the store keeps its own copy
 	}
 	hash := s.B.AddKey(custody.RoleStake, "bob")
 	s.hash = [28]byte(hash)
@@ -432,6 +454,7 @@ func newNetScene(t *testing.T, mode string) *netScene {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	addr.Destroy()
 	s.coord, s.bob = newPfixOf(t, s.C), newPfixOf(t, s.B)
 	s.coord.mode, s.bob.mode = mode, mode
 	s.server = nil
@@ -445,9 +468,10 @@ func newNetScene(t *testing.T, mode string) *netScene {
 			return fs, nil
 		}
 	}
-	s.client = &fakeClient{frames: make(chan ports.Received, 16)}
+	s.client = &fakeClient{frames: make(chan envelopeport.Received, 16)}
 	s.bob.edit = func(env *Env, k *PartyKit) {
 		k.Tailcat.NewClient = func(c TailcatClientConfig) (TailcatClient, error) { s.client.cfg = c; return s.client, nil }
+		k.Link.CheckAddress = func(string, []byte, party.NodeKey) error { return s.badRelay }
 	}
 	return s
 }
@@ -602,7 +626,7 @@ func TestRevokeReachesARunningServer(t *testing.T) {
 	}
 }
 
-func receivedFromFile(t *testing.T, path string) ports.Received {
+func receivedFromFile(t *testing.T, path string) envelopeport.Received {
 	t.Helper()
 	dir := filepath.Dir(path)
 	b, err := openBagForTest(dir)
@@ -630,7 +654,7 @@ func TestConnectReconnectsReceivesAndNeverApprovesByItself(t *testing.T) {
 	n.client.failures = []error{errors.New("no route"), errors.New("no route")}
 	// The coordinator's request, sealed for a network, delivered as a frame.
 	ref := n.openCollection()
-	pipe := partyrig.NewPipe(ports.ViaNetwork)
+	pipe := partyrig.NewPipe(envelopeport.ViaNetwork)
 	if _, err := n.C.Coordinator().RequestSignatures(context.Background(), multisig.RequestInput{Ref: ref, Purpose: "register mypool"}, pipe.Transport()); err != nil {
 		t.Fatal(err)
 	}
@@ -672,6 +696,22 @@ func TestConnectReconnectsReceivesAndNeverApprovesByItself(t *testing.T) {
 	}
 }
 
+// The older command applies the peer link's rule to the relay that an invitation
+// names: nothing is dialled at a refused address.
+//
+// spec: SPO-Xpeerlink-SEC-206
+func TestConnectRefusesTheRelayTheLinkWouldRefuse(t *testing.T) {
+	n := newNetScene(t, ModeLight)
+	n.badRelay = errors.New("the address names this computer as its relay server")
+	_, err := n.bob.run(n.bob.term(), "party", "connect", "coord")
+	if err == nil || !strings.Contains(err.Error(), "the address in the invitation of coord is not used: the address names this computer") {
+		t.Fatalf("%v", err)
+	}
+	if n.client.cfg.Address != nil {
+		t.Error("a client was built for the refused address")
+	}
+}
+
 // No chain view of its own: the startup says every request will be refused
 // and why, and one that arrives is refused in silence and listed in the log.
 //
@@ -682,7 +722,7 @@ func TestConnectWithoutAResolverSaysEveryRequestWillBeRefused(t *testing.T) {
 	n := newNetScene(t, ModeLight)
 	n.bob.own = nil
 	ref := n.openCollection()
-	pipe := partyrig.NewPipe(ports.ViaNetwork)
+	pipe := partyrig.NewPipe(envelopeport.ViaNetwork)
 	if _, err := n.C.Coordinator().RequestSignatures(context.Background(), multisig.RequestInput{Ref: ref, Purpose: "register mypool"}, pipe.Transport()); err != nil {
 		t.Fatal(err)
 	}
@@ -724,7 +764,7 @@ func TestConnectRefusesAPoolColdKeyRequestOverTailcat(t *testing.T) {
 	n.B.SetScope("coord", party.Scope{KeyRoles: []custody.Role{custody.RoleStake, custody.RolePoolCold}, Pools: []string{poolID.Bech32()}})
 	ref := n.openColdCollection(poolID)
 	// Sealed for a file, which the coordinator allows ...
-	pipe := partyrig.NewPipe(ports.ViaFile)
+	pipe := partyrig.NewPipe(envelopeport.ViaFile)
 	if _, err := n.C.Coordinator().RequestSignatures(context.Background(), multisig.RequestInput{Ref: ref, Purpose: "register"}, pipe.Transport()); err != nil {
 		t.Fatal(err)
 	}
@@ -760,7 +800,7 @@ func TestConnectInteractiveAsksTheSameQuestionsDefaultNo(t *testing.T) {
 	t.Cleanup(func() { connectBackoffBase = time.Second })
 	n := newNetScene(t, ModeLight)
 	ref := n.openCollection()
-	pipe := partyrig.NewPipe(ports.ViaNetwork)
+	pipe := partyrig.NewPipe(envelopeport.ViaNetwork)
 	if _, err := n.C.Coordinator().RequestSignatures(context.Background(), multisig.RequestInput{Ref: ref, Purpose: "register mypool"}, pipe.Transport()); err != nil {
 		t.Fatal(err)
 	}

@@ -12,16 +12,15 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/governance"
 	dgov "github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // What the two governance-only policy flags give up. Neither is ever set by a
 // mode: the operator names it on the command line.
 const (
-	anchorUnverifiedHelp = "go on although the anchor document was not checked against CIP-100/108/119 (this build has no verifier): " +
-		"the hash is recorded as given. A document that does not match its hash or its schema is accepted by the chain " +
-		"and may make the vote or proposal unreadable to the voters. The summary says the anchor was not checked"
-	anchorUnverifiedNote = "the anchor document was not checked against CIP-100/108/119 (--anchor-unverified); the hash is recorded as given"
-	singleSourceGovHelp  = "accept a read that rests on ONE chain source: the deposit a DRep refund is computed from, or the committee state a resignation rests on, " +
+	anchorUnverifiedHelp = "go on although the author signatures (CIP-100) of the anchor document do not verify, do not cover all of it, or could not be checked: " +
+		"nothing then says who wrote the document. The output says why it is not verified"
+	singleSourceGovHelp = "accept a read that rests on ONE chain source: the deposit a DRep refund is computed from, or the committee state a resignation rests on, " +
 		"with no second independent source to corroborate it. A false answer from one provider can cost the deposit. " +
 		"The summary says the read rested on a single source"
 	allowUnverifiedGovHelp = "go on when the registration of the deposit-return stake address cannot be checked (no reader in this mode, " +
@@ -49,6 +48,7 @@ type govFlags struct {
 
 	messages         []string
 	extra            extraFlags
+	collect          string
 	yes              bool
 	anchorURL        string
 	anchorHash       string
@@ -56,6 +56,7 @@ type govFlags struct {
 	singleSource     bool
 	allowUnverified  bool
 	allowAnchorClear bool
+	first            bool // --first-registration, with anchorClear
 	unrestricted     bool
 }
 
@@ -65,6 +66,7 @@ func (f *govFlags) add(cmd *cobra.Command, o govOpts) {
 	if o.tx {
 		fl.StringArrayVar(&f.messages, "message", nil, "CIP-20 message line, at most 64 bytes (repeatable)")
 		fl.BoolVar(&f.yes, "yes", false, "approve without asking (the summary is still printed)")
+		fl.StringVar(&f.collect, "collect", "", collectHelp)
 		f.extra.add(cmd, &f.messages, extraCert)
 	}
 	if o.anchor {
@@ -77,6 +79,7 @@ func (f *govFlags) add(cmd *cobra.Command, o govOpts) {
 	}
 	if o.anchorClear {
 		fl.BoolVar(&f.allowAnchorClear, "allow-anchor-clear", false, "let an update without an anchor replace the anchor the DRep has on chain with none")
+		fl.BoolVar(&f.first, "first-registration", false, "you say that this DRep was never registered. Asked for when no chain source can say it (Koios cannot); refused when one says that it is")
 	}
 	if o.unrestricted {
 		fl.BoolVar(&f.unrestricted, "allow-unrestricted", false, unrestrictedHelp)
@@ -117,14 +120,18 @@ func (f *govFlags) hint(err error) error {
 		return fmt.Errorf("%w: nothing was signed, submitted or queued", err)
 	case f.opts.single && !f.singleSource && errors.Is(err, governance.ErrSingleSource):
 		h = "pass --single-source to go on with one source: a false answer from one provider can cost the deposit; the summary will say so"
-	case f.opts.unverified && !f.anchorUnverified && errors.Is(err, governance.ErrAnchorVerifierMissing):
-		h = "pass --anchor-unverified to go on: the anchor document was not checked against CIP-100/108/119; the hash is recorded as given"
+	case f.opts.unverified && !f.anchorUnverified && (errors.Is(err, governance.ErrAnchorVerifierMissing) || errors.Is(err, governance.ErrAnchorNotVerified)):
+		h = "pass --anchor-unverified to go on: nothing then says who wrote the document"
 	case f.opts.allow && !f.allowUnverified && (errors.Is(err, governance.ErrNoChainReader) || errors.Is(err, governance.ErrUnverified)):
 		h = "pass --allow-unverified to go on without that check (an unchecked answer only makes the ledger reject the transaction); the summary lists the check that was skipped"
+	case f.opts.anchorClear && !f.first && errors.Is(err, dgov.ErrDRepUnknown):
+		h = "Was this DRep never registered? Pass --first-registration: it answers this one question. Koios cannot tell a DRep that does not exist from one it does not know; Ogmios and a node can, and need no flag. Were it wrong, the network refuses the transaction and nothing is paid"
 	case f.opts.anchorClear && !f.allowAnchorClear && errors.Is(err, governance.ErrAnchorWouldBeCleared):
 		h = "pass --allow-anchor-clear to replace the anchor with none, or give --anchor-url and --anchor-hash"
 	case f.opts.anchor && (errors.Is(err, governance.ErrAnchorNotChecked) || errors.Is(err, dgov.ErrAnchorPair)):
 		h = "give both --anchor-url and --anchor-hash: the document cannot be fetched in this mode, so the hash is taken as given"
+	case f.opts.tx && f.collect == "" && errors.Is(err, governance.ErrNoSigningKey):
+		h = collectHint
 	case errors.Is(err, governance.ErrOfflineUnsupported):
 		h = "this workflow reads the chain: run it in light mode (spo mode set light), not offline"
 	default:
@@ -146,9 +153,9 @@ type govConfirmer struct {
 	notes   []string
 }
 
-func (c govConfirmer) Confirm(ctx context.Context, sum ports.TxSummary) (bool, error) {
+func (c govConfirmer) Confirm(ctx context.Context, sum txport.TxSummary) (bool, error) {
 	sum.Unchecked = append(append([]string(nil), sum.Unchecked...), c.notes...)
-	printStakeSummary(c.a.d.Out, sum)
+	printStakeSummary(c.a.d.Out, sum, summaryClaims(ctx, sum))
 	printDetails(c.a.d.Out, c.details)
 	ans, err := c.a.term.ReadLine(ctx, "Sign and "+routeVerb(sum.Route)+" this transaction? [y/N] ")
 	if errors.Is(err, ErrNoTerminal) {
@@ -173,8 +180,9 @@ func printDetails(w io.Writer, lines []string) {
 }
 
 // govBase is the shared base of the governance transaction use cases.
-func (a *app) govBase(s *session, env *Env, f *govFlags, conf govConfirmer) governance.Base {
+func (a *app) govBase(s *session, env *Env, f *govFlags, conf govConfirmer, wo WireOptions) governance.Base {
 	p := a.pipeline(s, env, f.yes)
+	p.Collect = a.collector(s, env, wo, f.collect)
 	p.Confirmer = conf
 	return governance.Base{
 		Store: s.Store, Addresses: env.AddressInspector, Params: env.Params, Tip: env.Tip, Utxos: env.Utxos,
@@ -209,7 +217,7 @@ func (a *app) govReport(o govOutcome, f *govFlags, env *Env, wo WireOptions) {
 		sum := o.res.Summary
 		sum.Kind, sum.Account, sum.Source = o.kind, o.account, o.payer
 		sum.Inputs, sum.Outputs, sum.Fee, sum.TTL = o.res.Inputs, o.res.Outputs, o.res.Fee, o.res.TTL
-		sum.Message, sum.Size, sum.TxID, sum.Route = f.messages, o.res.Size, o.res.TxID, routeName(o.res.Queued)
+		sum.Message, sum.Size, sum.TxID, sum.Route = f.messages, o.res.Size, o.res.TxID, collectRoute(o.res.Collecting, o.res.Queued)
 		sum.Sources, sum.SingleSource = o.res.Sources, o.res.SingleSource
 		sum.Unchecked = append(append([]string(nil), o.res.Unchecked...), o.notes...)
 		if o.res.Deposit != 0 || sum.Deposit == 0 {
@@ -233,8 +241,19 @@ func (a *app) govReport(o govOutcome, f *govFlags, env *Env, wo WireOptions) {
 	for _, l := range o.extra {
 		fmt.Fprintln(w, shown(l))
 	}
+	if o.res.Collecting {
+		return // the certificate is stored when a transaction was sent, and none was
+	}
 	for _, r := range o.stored {
 		fmt.Fprintf(w, "Stored %s.\n", artefact(r))
+	}
+}
+
+// printAnchor prints who signed an anchor document, one fact a line. The names and
+// field names in it are the document's own.
+func printAnchor(w io.Writer, label string, lines []string) {
+	for _, l := range lines {
+		fmt.Fprintf(w, "  %s%s\n", label, shown(l))
 	}
 }
 

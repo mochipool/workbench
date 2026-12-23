@@ -11,6 +11,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // KeySource says where a governance key comes from. It replaces the key type
@@ -53,8 +56,8 @@ type keyKit struct {
 	role                         custody.Role
 	vkey, skey, hws, aux, mnemos ports.Kind
 	// gen makes a random pair; derive a mnemonic one.
-	gen    func(context.Context) (ports.KeyPair, error)
-	derive func(context.Context, *ports.Secret, uint32, uint32) (ports.KeyPair, error)
+	gen    func(context.Context) (keyport.KeyPair, error)
+	derive func(context.Context, *ports.Secret, uint32, uint32) (keyport.KeyPair, error)
 	// auxFile makes the content of the id or hash file; ids of the pair.
 	auxFile func(hash [28]byte) ([]byte, error)
 	// existing are the artefacts whose presence refuses the generation.
@@ -62,7 +65,7 @@ type keyKit struct {
 	// replaceable: the hot key may be replaced on request.
 	replaceable bool
 	// hw exports the key of a hardware holder; nil keeps the upfront refusal.
-	hw ports.HardwareKeyExporter
+	hw keyport.HardwareKeyExporter
 }
 
 type keysGenerated struct {
@@ -73,7 +76,7 @@ type keysGenerated struct {
 	auxContent     []byte
 }
 
-func (kit keyKit) run(ctx context.Context, st ports.NamedStore, mn ports.MnemonicGenerator, params ports.ProtocolParametersReader, req GenerateKeysRequest, nm string) (keysGenerated, error) {
+func (kit keyKit) run(ctx context.Context, st ports.NamedStore, mn keyport.MnemonicGenerator, params chainport.ProtocolParametersReader, req GenerateKeysRequest, nm string) (keysGenerated, error) {
 	var res keysGenerated
 	if req.Account > MaxDerivationIndex || req.Index > MaxDerivationIndex {
 		return res, ErrDerivationRange
@@ -149,7 +152,7 @@ func (kit keyKit) run(ctx context.Context, st ports.NamedStore, mn ports.Mnemoni
 		return res, err
 	}
 
-	var pair ports.KeyPair
+	var pair keyport.KeyPair
 	var words *ports.Secret
 	defer func() {
 		pair.SKey.Destroy()
@@ -172,7 +175,7 @@ func (kit keyKit) run(ctx context.Context, st ports.NamedStore, mn ports.Mnemoni
 		if req.Mnemonic == nil {
 			words, err = mn.GenerateMnemonic(ctx)
 		} else {
-			words, err = ports.NormalizeMnemonic(req.Mnemonic)
+			words, err = keyport.NormalizeMnemonic(req.Mnemonic)
 		}
 		if err != nil {
 			return res, err
@@ -194,9 +197,9 @@ func (kit keyKit) run(ctx context.Context, st ports.NamedStore, mn ports.Mnemoni
 		if kit.mnemos == ports.CCColdMnemonics && (req.Account != 0 || req.Index != 0) {
 			// the cold mnemonic records the path it was derived at, so a recovery can
 			// check the recovered words against the key identity
-			file, err = ports.MnemonicFileWithDerivation(words, req.Account, req.Index)
+			file, err = keyport.MnemonicFileWithDerivation(words, req.Account, req.Index)
 		} else {
-			file, err = ports.MnemonicFile(words)
+			file, err = keyport.MnemonicFile(words)
 		}
 		if err != nil {
 			return res, err
@@ -263,14 +266,14 @@ func check2(w ports.NamedWriter, kit keyKit, nm string, replace bool, _ func(por
 // mnemonic is stored as a secret and never returned.
 type GenerateDRepKeys struct {
 	Store     ports.NamedStore
-	Keys      ports.DRepKeyGenerator  // KeysRandom
-	Deriver   ports.GovernanceDeriver // KeysMnemonic
-	Mnemonics ports.MnemonicGenerator // KeysMnemonic without given words
+	Keys      governanceport.DRepKeyGenerator  // KeysRandom
+	Deriver   governanceport.GovernanceDeriver // KeysMnemonic
+	Mnemonics keyport.MnemonicGenerator        // KeysMnemonic without given words
 	// Params gives the era gate (SPO-21a-PRE-003); nil skips it. A pre-Conway
 	// era is an error here, where upstream exits 0 and creates nothing.
-	Params ports.ProtocolParametersReader
+	Params chainport.ProtocolParametersReader
 	// Hardware exports the key of a hardware holder; nil keeps the upfront refusal.
-	Hardware ports.HardwareKeyExporter
+	Hardware keyport.HardwareKeyExporter
 }
 
 // DRepKeysGenerated is the result. It carries no signing key and no mnemonic.
@@ -337,12 +340,12 @@ func hashFile(h [28]byte) ([]byte, error) { return []byte(hex.EncodeToString(h[:
 // and, for a mnemonic key, `.mnemonics` (path role 4).
 type GenerateCommitteeColdKeys struct {
 	Store     ports.NamedStore
-	Keys      ports.CommitteeColdKeyGenerator
-	Deriver   ports.GovernanceDeriver
-	Mnemonics ports.MnemonicGenerator
-	Params    ports.ProtocolParametersReader
+	Keys      governanceport.CommitteeColdKeyGenerator
+	Deriver   governanceport.GovernanceDeriver
+	Mnemonics keyport.MnemonicGenerator
+	Params    chainport.ProtocolParametersReader
 	// Hardware exports the key of a hardware holder; nil keeps the upfront refusal.
-	Hardware ports.HardwareKeyExporter
+	Hardware keyport.HardwareKeyExporter
 }
 
 // Run generates the cold key.
@@ -377,12 +380,12 @@ func (uc GenerateCommitteeColdKeys) Run(ctx context.Context, req GenerateKeysReq
 // the replacement removes the signing key too.
 type GenerateCommitteeHotKeys struct {
 	Store     ports.NamedStore
-	Keys      ports.CommitteeHotKeyGenerator
-	Deriver   ports.GovernanceDeriver
-	Mnemonics ports.MnemonicGenerator
-	Params    ports.ProtocolParametersReader
+	Keys      governanceport.CommitteeHotKeyGenerator
+	Deriver   governanceport.GovernanceDeriver
+	Mnemonics keyport.MnemonicGenerator
+	Params    chainport.ProtocolParametersReader
 	// Hardware exports the key of a hardware holder; nil keeps the upfront refusal.
-	Hardware ports.HardwareKeyExporter
+	Hardware keyport.HardwareKeyExporter
 }
 
 // Run generates the hot key.

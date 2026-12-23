@@ -13,6 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // Class says how a store kind is keyed.
@@ -165,9 +166,9 @@ func MemberVKeyKind(o identity.OwnerKind, role string) (ports.Kind, bool) {
 func IdentityOfMemberVKey(k ports.Kind, envelope []byte) (identity.Ref, error) {
 	m, ok := members[k]
 	if !ok {
-		return identity.Ref{}, ports.ErrNoVerificationKey
+		return identity.Ref{}, keyport.ErrNoVerificationKey
 	}
-	return ports.IdentityOfVKey(m.custody, envelope)
+	return keyport.IdentityOfVKey(m.custody, envelope)
 }
 
 // RoleOfMember is the role a manifest member of an owner is recorded in.

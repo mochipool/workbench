@@ -8,6 +8,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // changing answers one way the first time it is asked and another way after,
@@ -113,7 +114,7 @@ func TestImportRecordsTheSingleSourceBeforeWriting(t *testing.T) {
 	// Missing hook with the acknowledgement: refused.
 	uc3 := pools.uc(meta, newMem())
 	uc3.Cross = nil
-	if _, err := uc3.Run(context.Background(), ImportPoolRequest{Name: "apex", Source: src, SingleSource: true}); !errors.Is(err, ports.ErrNoSingleSourceHook) {
+	if _, err := uc3.Run(context.Background(), ImportPoolRequest{Name: "apex", Source: src, SingleSource: true}); !errors.Is(err, chainport.ErrNoSingleSourceHook) {
 		t.Fatalf("%v", err)
 	}
 	// Two agreeing sources: no record, no hook needed.

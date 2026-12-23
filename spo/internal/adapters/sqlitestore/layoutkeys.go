@@ -10,7 +10,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/unlock"
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 )
 
 // THE LAYOUT READER'S SIDE OF THE STORE (ADR 0012 stage 3; spec/extensions/Xlayout.md,
@@ -28,7 +28,7 @@ import (
 // tableOfSnapshot parses the slot table of a snapshot's meta and slots as a file
 // reader parses the keyslots rows (buildTSlot). The meta must be of the current
 // store format.
-func tableOfSnapshot(meta ports.SnapshotMeta, slots []ports.SnapshotSlot) (*table, error) {
+func tableOfSnapshot(meta layoutport.SnapshotMeta, slots []layoutport.SnapshotSlot) (*table, error) {
 	if meta.FormatVersion != int64(seal.StoreFormat) {
 		return nil, fmt.Errorf("sqlitestore: store format %d is not the current store format (%d)", meta.FormatVersion, seal.StoreFormat)
 	}
@@ -62,7 +62,7 @@ func tableOfSnapshot(meta ports.SnapshotMeta, slots []ports.SnapshotSlot) (*tabl
 // the slot table of a layout, as every open of a workspace does before any
 // factor is asked for. It needs no secret. A table that breaks its policy is
 // ErrPolicyViolated.
-func CheckLayoutSlotTable(meta ports.SnapshotMeta, slots []ports.SnapshotSlot) error {
+func CheckLayoutSlotTable(meta layoutport.SnapshotMeta, slots []layoutport.SnapshotSlot) error {
 	t, err := tableOfSnapshot(meta, slots)
 	if err != nil {
 		return err
@@ -97,7 +97,7 @@ type layoutOpener struct {
 	ws     []byte
 }
 
-var _ ports.ObjectOpener = (*layoutOpener)(nil)
+var _ layoutport.ObjectOpener = (*layoutOpener)(nil)
 
 func (o *layoutOpener) Epoch() []byte       { return append([]byte(nil), o.epoch...) }
 func (o *layoutOpener) WorkspaceID() []byte { return append([]byte(nil), o.ws...) }
@@ -128,13 +128,13 @@ func (o *layoutOpener) Close() {
 // belongs to the key epoch of meta (its epoch MAC). A hardware or strict table
 // opens only through factors. The master key is destroyed as soon as the keys are
 // derived. The caller closes the opener.
-func OpenLayoutKeys(ctx context.Context, meta ports.SnapshotMeta, slots []ports.SnapshotSlot, c SnapshotCredential) (ports.ObjectOpener, error) {
+func OpenLayoutKeys(ctx context.Context, meta layoutport.SnapshotMeta, slots []layoutport.SnapshotSlot, c SnapshotCredential) (layoutport.ObjectOpener, error) {
 	return openLayoutKeys(ctx, meta, slots, c, nil)
 }
 
 // openLayoutKeys is OpenLayoutKeys; with keep set, a copy of the master key is
 // handed back in *keep (the caller destroys it).
-func openLayoutKeys(ctx context.Context, meta ports.SnapshotMeta, slots []ports.SnapshotSlot, c SnapshotCredential, keep **secret.Buffer) (ports.ObjectOpener, error) {
+func openLayoutKeys(ctx context.Context, meta layoutport.SnapshotMeta, slots []layoutport.SnapshotSlot, c SnapshotCredential, keep **secret.Buffer) (layoutport.ObjectOpener, error) {
 	t, err := tableOfSnapshot(meta, slots)
 	if err != nil {
 		return nil, err
@@ -187,7 +187,7 @@ func openLayoutKeys(ctx context.Context, meta ports.SnapshotMeta, slots []ports.
 // chain, the record hashes and the policy, and a read-back) with the schema
 // version of this binary, which the layout does not carry. It never replaces
 // anything.
-func WriteLayoutFile(ctx context.Context, path string, snap ports.Snapshot, c SnapshotCredential) error {
+func WriteLayoutFile(ctx context.Context, path string, snap layoutport.Snapshot, c SnapshotCredential) error {
 	snap.Meta.SchemaVersion = int64(len(migrations))
 	return WriteSnapshotFile(ctx, path, snap, c)
 }
@@ -216,7 +216,7 @@ type LayoutUnlock struct {
 
 // UnlockLayout is OpenLayoutKeys that also keeps the master key for WriteFile and
 // OpenReadOnly. The caller closes both the opener and the LayoutUnlock.
-func UnlockLayout(ctx context.Context, meta ports.SnapshotMeta, slots []ports.SnapshotSlot, c SnapshotCredential) (ports.ObjectOpener, *LayoutUnlock, error) {
+func UnlockLayout(ctx context.Context, meta layoutport.SnapshotMeta, slots []layoutport.SnapshotSlot, c SnapshotCredential) (layoutport.ObjectOpener, *LayoutUnlock, error) {
 	var kept *secret.Buffer
 	op, err := openLayoutKeys(ctx, meta, slots, c, &kept)
 	if err != nil {
@@ -228,7 +228,7 @@ func UnlockLayout(ctx context.Context, meta ports.SnapshotMeta, slots []ports.Sn
 // WriteFile is WriteLayoutFile through the kept master key: the file is verified
 // by the store's own verification, and the audit chain, the record hashes and the
 // policy are checked as ever.
-func (u *LayoutUnlock) WriteFile(ctx context.Context, path string, snap ports.Snapshot) error {
+func (u *LayoutUnlock) WriteFile(ctx context.Context, path string, snap layoutport.Snapshot) error {
 	if u == nil || u.master == nil {
 		return errors.New("sqlitestore: the layout unlock is closed")
 	}

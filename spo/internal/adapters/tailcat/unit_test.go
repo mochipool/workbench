@@ -1,63 +1,24 @@
 package tailcat
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"io"
 	"net"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
-)
+	"google.golang.org/protobuf/proto"
 
-// spec: SPO-Xparty-INV-018
-func TestFrames(t *testing.T) {
-	var buf bytes.Buffer
-	for _, n := range []int{1, 100, MaxFrame} {
-		buf.Reset()
-		e := bytes.Repeat([]byte{byte(n)}, n)
-		if err := WriteFrame(&buf, e); err != nil {
-			t.Fatal(err)
-		}
-		if binary.BigEndian.Uint32(buf.Bytes()) != uint32(n) || buf.Len() != 4+n {
-			t.Fatalf("frame layout for %d", n)
-		}
-		got, err := ReadFrame(&buf)
-		if err != nil || !bytes.Equal(got, e) {
-			t.Fatalf("round trip %d: %v", n, err)
-		}
-	}
-	if err := WriteFrame(io.Discard, nil); !errors.Is(err, ErrFrameSize) {
-		t.Fatal(err)
-	}
-	if err := WriteFrame(io.Discard, make([]byte, MaxFrame+1)); !errors.Is(err, ErrFrameSize) {
-		t.Fatal(err)
-	}
-	// A bad length is refused from the header alone: the reader holds no
-	// body at all, and nothing is allocated for it.
-	for _, n := range []uint32{0, MaxFrame + 1, 1 << 31, 0xffffffff} {
-		var hdr [4]byte
-		binary.BigEndian.PutUint32(hdr[:], n)
-		if _, err := ReadFrame(bytes.NewReader(hdr[:])); !errors.Is(err, ErrFrameSize) {
-			t.Fatalf("length %d: %v", n, err)
-		}
-	}
-	// A short body, a short header, nothing.
-	if _, err := ReadFrame(bytes.NewReader([]byte{0, 0, 0, 5, 1, 2})); !errors.Is(err, io.ErrUnexpectedEOF) {
-		t.Fatal(err)
-	}
-	if _, err := ReadFrame(bytes.NewReader([]byte{0, 0})); err == nil {
-		t.Fatal("short header read")
-	}
-	if _, err := ReadFrame(bytes.NewReader(nil)); !errors.Is(err, io.EOF) {
-		t.Fatal(err)
-	}
-}
+	"github.com/mochipool/workbench/spo/internal/adapters/grpcwire"
+	pb "github.com/mochipool/workbench/spo/internal/adapters/grpcwire/coordinatorv1"
+	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
+	"github.com/mochipool/workbench/spo/test/h2raw"
+)
 
 // spec: SPO-Xparty-INV-019
 func TestSpecLimits(t *testing.T) {
@@ -164,12 +125,30 @@ func (h *pipeHarness) closed(t *testing.T) {
 	}
 }
 
-func writeRaw(t *testing.T, c net.Conn, b []byte) {
+// sayHello begins the connection with a hello and no more. It may block: a server
+// that refuses does not read.
+func sayHello(c net.Conn, sealed []byte) error { return grpcwire.WriteHello(c, serviceName, sealed) }
+
+// open is a client's whole connection on the other end of the pipe.
+func (h *pipeHarness) open(t *testing.T, hello string) (*Client, *clientConn) {
 	t.Helper()
-	c.SetWriteDeadline(time.Now().Add(2 * time.Second))
-	if _, err := c.Write(b); err != nil {
-		t.Fatalf("write: %v", err)
+	c := &Client{cfg: ClientConfig{Hello: func(context.Context) ([]byte, error) { return []byte(hello), nil }}, idle: 5 * time.Second,
+		inbox: make(chan []byte, MaxFramesPerConn), done: make(chan struct{})}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cc, err := c.open(ctx, h.remote)
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(cc.close)
+	return c, cc
+}
+
+func (cc *clientConn) submit(b string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := cc.rpc.Submit(ctx, &pb.SubmitRequest{Sealed: []byte(b)})
+	return err
 }
 
 func recvOne(t *testing.T, s *Server) []byte {
@@ -177,7 +156,7 @@ func recvOne(t *testing.T, s *Server) []byte {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	got, err := s.Receive(ctx)
-	if err != nil || got.Via() != ports.ViaNetwork {
+	if err != nil || got.Via() != envelopeport.ViaNetwork {
 		t.Fatalf("Receive = %v, %v", got.Via(), err)
 	}
 	return got.Envelope
@@ -193,7 +172,7 @@ func TestUnenrolledKeyGetsNothing(t *testing.T) {
 		known bool
 	}{"other key": {key2, true}, "no key at all": {party.NodeKey{}, false}, "enrolled but unknown to tailcat": {key1, false}} {
 		h := dial(s, tc.peer, tc.known)
-		go WriteFrame(h.remote, []byte("hello")) // may block: the server never reads
+		go sayHello(h.remote, []byte("hello")) // may block: the server never reads
 		h.closed(t)
 		if called {
 			t.Fatalf("%s: Admit was called", name)
@@ -208,7 +187,7 @@ func TestUnenrolledKeyGetsNothing(t *testing.T) {
 // spec: SPO-Xparty-INV-018
 func TestFirstFrame(t *testing.T) {
 	bad := errors.New("not an envelope from an enrolled party")
-	s := testServer(t, ServerConfig{Admit: func(e []byte, _ party.NodeKey) (party.Fingerprint, error) {
+	s := testServer(t, ServerConfig{Allowed: []party.NodeKey{key1, key2}, Admit: func(e []byte, _ party.NodeKey) (party.Fingerprint, error) {
 		if string(e) != "good" {
 			return party.Fingerprint{}, bad
 		}
@@ -216,11 +195,12 @@ func TestFirstFrame(t *testing.T) {
 	}})
 	// Garbage first frame.
 	h := dial(s, key1, true)
-	go WriteFrame(h.remote, []byte("garbage"))
+	go sayHello(h.remote, []byte("garbage"))
 	h.closed(t)
 	// Bad lengths as the first thing on the wire.
-	for _, hdr := range [][]byte{{0, 0, 0, 0}, {0, 0x10, 0, 1}, {0xff, 0xff, 0xff, 0xff}} {
-		h := dial(s, key1, true)
+	long := []byte("SPO-HELLO/1\n\xff\xff\xff\x7f")
+	for _, hdr := range [][]byte{{0, 0, 0, 5, 1}, {0xff, 0xff, 0xff, 0xff}, []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"), []byte("SPO-HELLO/2\n"), long} {
+		h := dial(s, key2, true)
 		go h.remote.Write(hdr)
 		h.closed(t)
 	}
@@ -233,12 +213,9 @@ func TestFirstFrame(t *testing.T) {
 	}
 	// A good first frame is delivered and the party becomes reachable.
 	h = dial(s, key1, true)
-	go WriteFrame(h.remote, []byte("good"))
+	cl, cc := h.open(t, "good")
 	if got := recvOne(t, s); string(got) != "good" {
 		t.Fatalf("got %q", got)
-	}
-	if h.srv.bytes() != 0 {
-		t.Fatal("the server wrote before the application asked it to")
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for len(s.Peers()) == 0 && time.Now().Before(deadline) {
@@ -248,22 +225,31 @@ func TestFirstFrame(t *testing.T) {
 		t.Fatalf("peers = %v", p)
 	}
 	// Later frames are delivered without another Admit.
-	go WriteFrame(h.remote, []byte("second"))
+	var sent sync.WaitGroup // the end of the test closes the connection under a sender that waits for its answer
+	sent.Add(2)
+	go func() {
+		defer sent.Done()
+		if err := cc.submit("second"); err != nil {
+			t.Error(err)
+		}
+	}()
 	if got := recvOne(t, s); string(got) != "second" {
 		t.Fatalf("got %q", got)
 	}
 	// And Send reaches that party, as a frame.
 	go func() {
+		defer sent.Done()
 		if err := s.Send(context.Background(), party.Fingerprint{7}, []byte("reply")); err != nil {
 			t.Error(err)
 		}
 	}()
-	h.remote.SetReadDeadline(time.Now().Add(2 * time.Second))
-	got, err := ReadFrame(h.remote)
-	if err != nil || string(got) != "reply" {
-		t.Fatalf("reply = %q, %v", got, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if got, err := cl.Receive(ctx); err != nil || string(got.Envelope) != "reply" {
+		t.Fatalf("reply = %q, %v", got.Envelope, err)
 	}
-	if err := s.Send(context.Background(), party.Fingerprint{8}, []byte("x")); !errors.Is(err, ports.ErrNoRoute) {
+	sent.Wait()
+	if err := s.Send(context.Background(), party.Fingerprint{8}, []byte("x")); !errors.Is(err, envelopeport.ErrNoRoute) {
 		t.Fatalf("Send to nobody = %v", err)
 	}
 	h.remote.Close()
@@ -282,8 +268,9 @@ func TestFrameLimit(t *testing.T) {
 	s := testServer(t, ServerConfig{Limits: Limits{MaxFrames: 3}})
 	h := dial(s, key1, true)
 	go func() {
-		for i := 0; i < 5; i++ {
-			if WriteFrame(h.remote, []byte{byte(i + 1)}) != nil {
+		_, cc := h.open(t, "\x01")
+		for i := 1; i < 5; i++ {
+			if cc.submit(string([]byte{byte(i + 1)})) != nil {
 				return
 			}
 		}
@@ -317,16 +304,35 @@ func TestIdleTimeout(t *testing.T) {
 	}
 	// Silent after a good frame.
 	h = dial(s, key1, true)
-	go WriteFrame(h.remote, []byte("x"))
+	go sayHello(h.remote, []byte("x"))
 	recvOne(t, s)
 	select {
 	case <-h.done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("idle connection stayed open")
 	}
-	// A frame that stalls half way is cut too.
+	// A hello that stalls half way is cut too, and so is an envelope, whatever else
+	// the peer sends to look alive.
 	h = dial(s, key1, true)
-	go h.remote.Write([]byte{0, 0, 0, 10, 1, 2})
+	go h.remote.Write([]byte("SPO-HELLO/1\n\x0a12"))
+	select {
+	case <-h.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stalled hello stayed open")
+	}
+	h = dial(s, key1, true)
+	go func() {
+		sayHello(h.remote, []byte("x"))
+		h.remote.Write(slices.Concat(h2raw.Preface(), h2raw.Call(1, pb.Coordinator_Submit_FullMethodName), h2raw.Prefixed(1, 0, 100, []byte("half"))))
+		for {
+			if _, err := h.remote.Write(h2raw.Frame(h2raw.Ping, 0, 0, make([]byte, 8))); err != nil {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	go io.Copy(io.Discard, h.remote)
+	recvOne(t, s)
 	select {
 	case <-h.done:
 	case <-time.After(3 * time.Second):
@@ -354,7 +360,7 @@ func TestConcurrentConnectionCap(t *testing.T) {
 	h1.remote.Close()
 	<-h1.done
 	h4 := dial(s, party.NodeKey{4}, true) // a slot is free again
-	go WriteFrame(h4.remote, []byte("ok"))
+	go sayHello(h4.remote, []byte("ok"))
 	if got := recvOne(t, s); string(got) != "ok" {
 		t.Fatal(got)
 	}
@@ -369,7 +375,7 @@ func TestPerKeyRate(t *testing.T) {
 	s.now = func() time.Time { return now }
 	connect := func(k party.NodeKey) bool {
 		h := dial(s, k, true)
-		go WriteFrame(h.remote, []byte("x"))
+		go sayHello(h.remote, []byte("x"))
 		ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
 		defer cancel()
 		_, err := s.Receive(ctx)
@@ -399,13 +405,34 @@ func TestRevokedNodeKey(t *testing.T) {
 	s := testServer(t, ServerConfig{})
 	s.Revoke(key1)
 	h := dial(s, key1, true)
-	go WriteFrame(h.remote, []byte("x"))
+	go sayHello(h.remote, []byte("x"))
 	h.closed(t)
 	s.Allow(key1)
 	h = dial(s, key1, true)
-	go WriteFrame(h.remote, []byte("x"))
+	go sayHello(h.remote, []byte("x"))
 	recvOne(t, s)
 	h.remote.Close()
+}
+
+// The admission hook follows the list: tailcat admits everyone when the hook
+// is nil, so the server always sets one, and it answers for the current list.
+// The list is never empty, even when the last enrolled key is revoked.
+func TestAdmissionHookFollowsTheAllowList(t *testing.T) {
+	s := testServer(t, ServerConfig{})
+	allowed := func(k party.NodeKey) bool { return s.admit.Contains(nodePublic(k)) }
+	other := party.NodeKey{9}
+	if !allowed(key1) || allowed(other) {
+		t.Fatal("the hook does not answer for the configured list")
+	}
+	s.Allow(other)
+	s.Revoke(key1)
+	if !allowed(other) || allowed(key1) {
+		t.Fatal("the hook does not follow Allow and Revoke")
+	}
+	s.Revoke(other)
+	if s.admit.Empty() || allowed(other) || allowed(key1) {
+		t.Fatal("after the last key is revoked the list is empty or admits it")
+	}
 }
 
 // The allow-list is checked in the same critical section that reserves the
@@ -440,7 +467,7 @@ func TestServerCloseUnblocksReceiveAndConnections(t *testing.T) {
 	go func() { _, err := s.Receive(context.Background()); errc <- err }()
 	time.Sleep(50 * time.Millisecond)
 	s.Close()
-	if err := <-errc; !errors.Is(err, ports.ErrClosed) {
+	if err := <-errc; !errors.Is(err, envelopeport.ErrClosed) {
 		t.Fatalf("Receive = %v", err)
 	}
 	select {
@@ -460,7 +487,7 @@ func TestAdmitReceivesThePeerKey(t *testing.T) {
 		return party.Fingerprint{9}, nil
 	}})
 	h := dial(s, key2, true)
-	go WriteFrame(h.remote, []byte("x"))
+	go sayHello(h.remote, []byte("x"))
 	recvOne(t, s)
 	if peer := <-got; peer != key2 {
 		t.Fatalf("Admit saw peer %v", peer)
@@ -492,7 +519,7 @@ func TestLiveConnectionsPerKey(t *testing.T) {
 	h3 := dial(s, key1, true)
 	h3.closed(t) // the key's third
 	h4 := dial(s, key2, true)
-	go WriteFrame(h4.remote, []byte("ok"))
+	go sayHello(h4.remote, []byte("ok"))
 	recvOne(t, s)
 	h1.remote.Close()
 	<-h1.done
@@ -511,12 +538,13 @@ func TestConnectionLifetime(t *testing.T) {
 	h := dial(s, key1, true)
 	stop := make(chan struct{})
 	go func() {
-		for i := 0; ; i++ {
+		_, cc := h.open(t, "x")
+		for {
 			select {
 			case <-stop:
 				return
-			case <-time.After(50 * time.Millisecond):
-				WriteFrame(h.remote, []byte("x"))
+			case <-time.After(20 * time.Millisecond):
+				cc.submit("x")
 			}
 		}
 	}()
@@ -541,7 +569,7 @@ func TestRevokeClosesLiveConnections(t *testing.T) {
 	s := testServer(t, ServerConfig{Allowed: []party.NodeKey{key1, key2}})
 	h := dial(s, key1, true)
 	other := dial(s, key2, true)
-	go WriteFrame(h.remote, []byte("x"))
+	go sayHello(h.remote, []byte("x"))
 	recvOne(t, s)
 	s.Revoke(key1)
 	select {
@@ -549,7 +577,7 @@ func TestRevokeClosesLiveConnections(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("a revoked key's connection stayed open")
 	}
-	go WriteFrame(other.remote, []byte("y"))
+	go sayHello(other.remote, []byte("y"))
 	recvOne(t, s) // another key is untouched
 	other.remote.Close()
 }
@@ -558,11 +586,180 @@ func TestRevokeClosesLiveConnections(t *testing.T) {
 // spec: SPO-Xparty-PRE-004, SPO-Xparty-INV-024
 func TestTransportsStateTheirKind(t *testing.T) {
 	s := testServer(t, ServerConfig{})
-	if s.Transport().Kind() != ports.ViaNetwork || s.Transport().Sender() == nil {
+	if s.Transport().Kind() != envelopeport.ViaNetwork || s.Transport().Sender() == nil {
 		t.Fatal("the server is not a network transport")
 	}
 	c := &Client{}
-	if c.Transport().Kind() != ports.ViaNetwork {
+	if c.Transport().Kind() != envelopeport.ViaNetwork {
 		t.Fatal("the client is not a network transport")
+	}
+}
+
+// Whatever the contract does not have ends the connection, after a good hello too.
+//
+// spec: SPO-Xparty-INV-019, SPO-Xpeerlink-SEC-903, SPO-Xpeerlink-SEC-905, SPO-Xpeerlink-SEC-906
+func TestWhatTheContractDoesNotHaveEndsTheConnection(t *testing.T) {
+	submit := pb.Coordinator_Submit_FullMethodName
+	sealed := func(n int) []byte { b, _ := proto.Marshal(&pb.SubmitRequest{Sealed: make([]byte, n)}); return b }
+	var resets []byte
+	for i := range uint32(100) {
+		resets = slices.Concat(resets, h2raw.Call(2*i+1, submit), h2raw.Frame(h2raw.RST, 0, 2*i+1, []byte{0, 0, 0, 8}))
+	}
+	collect := func(id uint32) []byte {
+		return slices.Concat(h2raw.Call(id, pb.Coordinator_Collect_FullMethodName), h2raw.Message(id, nil), h2raw.Frame(h2raw.Data, h2raw.EndStream, id, nil))
+	}
+	for name, sent := range map[string][]byte{
+		"another service":        h2raw.Call(1, "/spo.peerlink.v1.PeerMail/Deliver"),
+		"an unknown method":      h2raw.Call(1, "/spo.coordinator.v1.Coordinator/Stop"),
+		"reflection":             h2raw.Call(1, "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo"),
+		"no deadline":            append(h2raw.Call(1, submit, "grpc-timeout", ""), h2raw.Message(1, sealed(1))...),
+		"an empty envelope":      append(h2raw.Call(1, submit), h2raw.Message(1, nil)...),
+		"a second Collect":       append(collect(1), collect(3)...),
+		"calls opened and reset": resets,
+		"no HTTP/2":              []byte(strings.Repeat("GET / HTTP/1.1\r\n\r\n", 10)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := testServer(t, ServerConfig{})
+			h := dial(s, key1, true)
+			go io.Copy(io.Discard, h.remote)
+			go func() {
+				sayHello(h.remote, []byte("hello"))
+				h.remote.Write(append(h2raw.Preface(), sent...))
+				if strings.HasPrefix(name, "an empty") || strings.HasPrefix(name, "no deadline") {
+					h.remote.Write(h2raw.Frame(h2raw.Data, h2raw.EndStream, 1, nil))
+				}
+			}()
+			recvOne(t, s)
+			select {
+			case <-h.done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the connection is still open")
+			}
+			if st := s.Stats(); st.Frames != 1 {
+				t.Errorf("%d frames were passed on", st.Frames)
+			}
+		})
+	}
+}
+
+// An envelope over the limit is refused by its length, and is not passed on.
+//
+// spec: SPO-Xpeerlink-SEC-905
+func TestAnEnvelopeOverTheLimitIsNotTaken(t *testing.T) {
+	s := testServer(t, ServerConfig{})
+	h := dial(s, key1, true)
+	go func() {
+		sayHello(h.remote, []byte("hello"))
+		h.remote.Write(slices.Concat(h2raw.Preface(), h2raw.Call(1, pb.Coordinator_Submit_FullMethodName), h2raw.Prefixed(1, 0, 1<<32-1, nil)))
+	}()
+	recvOne(t, s)
+	for {
+		typ, flags, id, _, err := h2raw.Read(h.remote)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if typ == h2raw.Headers && id == 1 && flags&h2raw.EndStream != 0 {
+			break // refused without a byte of it
+		}
+	}
+	if st := s.Stats(); st.Frames != 1 {
+		t.Errorf("%d frames were passed on", st.Frames)
+	}
+	h.remote.Close()
+}
+
+// A peer of another version is told of once; the client says that its coordinator may
+// be old.
+//
+// spec: SPO-Xpeerlink-IF-901
+func TestAnotherVersionIsSaid(t *testing.T) {
+	faults := make(chan error, 4)
+	s := testServer(t, ServerConfig{Fault: func(err error) { faults <- err }})
+	for range 2 {
+		h := dial(s, key1, true)
+		go h.remote.Write([]byte{0, 0, 0, 5, 'h', 'e', 'l', 'l', 'o'})
+		h.closed(t)
+	}
+	if err := <-faults; !errors.Is(err, grpcwire.ErrOldPeer) || len(faults) != 0 {
+		t.Errorf("%v, and %d more", err, len(faults))
+	}
+	a, b := net.Pipe()
+	go func() { b.Read(make([]byte, 4)); b.Close() }() // reads a length that is too big, and closes
+	c := &Client{cfg: ClientConfig{Hello: stubHelloFn}, idle: time.Second}
+	if _, err := c.open(context.Background(), a); err == nil {
+		t.Error("connected to an old coordinator")
+	}
+}
+
+// One connection carries at most its number of envelopes, and the client goes on over
+// another before the server would refuse.
+//
+// spec: SPO-Xparty-INV-019
+func TestTheClientCountsWhatOneConnectionCarries(t *testing.T) {
+	s := testServer(t, ServerConfig{})
+	h := dial(s, key1, true)
+	c, cc := h.open(t, "hello")
+	c.conn, c.cfg.Coordinator = cc, party.Fingerprint{9}
+	for i := 1; i < MaxFramesPerConn; i++ {
+		if err := c.Send(context.Background(), party.Fingerprint{9}, []byte("x")); err != nil {
+			t.Fatalf("envelope %d: %v", i, err)
+		}
+		recvOne(t, s)
+	}
+	if c.conn != nil {
+		t.Error("the connection is used further")
+	}
+	<-h.done
+}
+
+// A signer that says hello and never collects has no route, and does not hold the
+// program for the idle time.
+//
+// spec: SPO-Xparty-INV-019
+func TestASignerThatDoesNotCollectHoldsNobody(t *testing.T) {
+	s := testServer(t, ServerConfig{Admit: func([]byte, party.NodeKey) (party.Fingerprint, error) { return party.Fingerprint{7}, nil }})
+	h := dial(s, key1, true)
+	go sayHello(h.remote, []byte("hello"))
+	recvOne(t, s)
+	start := time.Now()
+	if err := s.Send(context.Background(), party.Fingerprint{7}, []byte("x")); !errors.Is(err, envelopeport.ErrNoRoute) {
+		t.Errorf("%v", err)
+	}
+	if took := time.Since(start); took > 3*collectWait {
+		t.Errorf("Send took %s", took)
+	}
+	h.remote.Close()
+}
+
+// A connection that ended while Admit was asked is not the party's: it does not end
+// the newer one, and it is not kept.
+//
+// spec: SPO-Xparty-INV-022
+func TestAConnectionThatEndedDuringItsHelloReplacesNothing(t *testing.T) {
+	asked, answer := make(chan struct{}), make(chan struct{})
+	s := testServer(t, ServerConfig{Limits: Limits{Lifetime: 2 * time.Second}, Admit: func(e []byte, _ party.NodeKey) (party.Fingerprint, error) {
+		if string(e) == "slow" {
+			close(asked)
+			<-answer
+		}
+		return party.Fingerprint{7}, nil
+	}})
+	old := dial(s, key1, true)
+	go sayHello(old.remote, []byte("slow"))
+	<-asked
+	<-old.done // its lifetime is over, and Admit still runs
+	fresh := dial(s, key1, true)
+	_, cc := fresh.open(t, "good")
+	recvOne(t, s)
+	close(answer)
+	time.Sleep(100 * time.Millisecond)
+	go cc.submit("still here")
+	if got := recvOne(t, s); string(got) != "still here" {
+		t.Errorf("got %q", got)
+	}
+	fresh.remote.Close()
+	<-fresh.done
+	if p := s.Peers(); len(p) != 0 {
+		t.Errorf("peers = %v", p)
 	}
 }

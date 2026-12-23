@@ -114,7 +114,7 @@ func newHarness(t *testing.T) *harness {
 
 var specialKeys = map[string]bool{"enter": true, "esc": true, "tab": true, "down": true, "up": true, "ctrl+c": true,
 	"ctrl+r": true, "pgup": true, "pgdown": true, "backspace": true, "right": true, "left": true, "space": true, "shift+tab": true,
-	"ctrl+n": true, "ctrl+o": true, "ctrl+a": true, "ctrl+g": true, "home": true, "end": true}
+	"ctrl+n": true, "ctrl+o": true, "ctrl+l": true, "ctrl+a": true, "ctrl+g": true, "home": true, "end": true}
 
 func (h *harness) press(keys ...string) {
 	for _, k := range keys {
@@ -223,9 +223,9 @@ func TestParseUse(t *testing.T) {
 		"vote <txhash> [index]":                                 "txhash [index]",
 		"init --network <mainnet|preprod|preview> [--mode a|b]": "",
 		"show": "",
-		"enroll FILE --as NAME --role ROLE... [--key-role R]... [--pool P]... [--unscoped]": "FILE",
-		"import FILE|DIR... [--as coordinator|signer]":                                      "FILE|DIR...",
-		"request export POOL [--out DIR] [--purpose TEXT]":                                  "POOL",
+		"enroll FILE --as NAME --role ROLE... [--key-role R]... [--pool P]... [--shared-wallet W]... [--unscoped]": "FILE",
+		"import FILE|DIR... [--as coordinator|signer]":                                                             "FILE|DIR...",
+		"request export POOL [--out DIR] [--purpose TEXT]":                                                         "POOL",
 		"add <name> <file>...": "name file...",
 		"restore <backup> [--force] [--allow-older] [--network N]": "backup",
 	} {
@@ -288,8 +288,9 @@ func TestRunPassesFlagsPositionalsAndSecretsOnAPipe(t *testing.T) {
 	if strings.Contains(h.m.render(), "s3cret-token") {
 		t.Error("the secret is drawn on screen")
 	}
-	if !strings.Contains(h.m.render(), "••••••••••••") {
-		t.Error("the secret is not masked")
+	// masked, and its length is not shown either (SPO-Xmail-SEC-721)
+	if s := h.m.render(); !strings.Contains(s, hiddenMask) || strings.Contains(s, hiddenMask+"•") {
+		t.Error("the secret is not masked, or its mask tells its length")
 	}
 	if p := fm.preview(); strings.Contains(p, "s3cret") || !strings.Contains(p, "--token-fd=<private pipe>") {
 		t.Errorf("preview = %q", p)
@@ -548,7 +549,8 @@ func testTailWithQuestion(t *testing.T, question string) {
 			t.Fatalf("the view lacks %q:\n%s", want, view)
 		}
 	}
-	for _, want := range []string{"size 79 19 true", "Sign this transaction? [y/N]"} {
+	// 77: the 79 columns of the content less the scroll bar beside the output
+	for _, want := range []string{"size 77 19 true", "Sign this transaction? [y/N]"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("the view lacks %q:\n%s", want, view)
 		}

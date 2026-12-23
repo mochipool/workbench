@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
 )
 
@@ -60,14 +61,27 @@ func (t ttyTerminal) Size() (int, int, bool) {
 	return int(ws.Col), int(ws.Row), true
 }
 
+// pager is a terminal that keeps everything printed and does not take a yes
+// until the operator had all of it on the screen: the review in the TUI. No
+// block can scroll away unread there, so the rows do not limit it.
+//
+// spec: SPO-Xmail-SEC-015
+type pager interface{ Pages() bool }
+
+const pagedRows = 1 << 20
+
 // geometry is the size the block is laid out for.
 func geometry(t Terminal) (cols, rows int) {
+	cols, rows = defaultCols, defaultRows
 	if s, ok := t.(sizer); ok {
 		if c, r, ok := s.Size(); ok && c > 0 && r > 0 {
-			return c, r
+			cols, rows = c, r
 		}
 	}
-	return defaultCols, defaultRows
+	if p, ok := t.(pager); ok && p.Pages() {
+		rows = pagedRows
+	}
+	return cols, rows
 }
 
 // summary is a laid-out block: every line fits the width it was built for, so
@@ -88,6 +102,8 @@ type summaryOpts struct {
 	// owned is every payment and stake key of this workspace, so a credential
 	// is marked against all of them and not only against the key asked for.
 	owned party.OwnedKeys
+	// alerts are the warnings printed at the top of the review.
+	alerts []alert
 	// promptRows is how many rows the question takes in this terminal; 0 means
 	// the usual two.
 	promptRows int
@@ -316,6 +332,9 @@ func buildSummary(rv multisig.Review, firstTime bool, o summaryOpts) summary {
 	}
 	add("from ", "     ", fmt.Sprintf("%s via %s%s", safeText(rv.Coordinator), rv.Via, first))
 	add("key  ", "     ", fmt.Sprintf("%s %s", rv.Role, key))
+	if l := alertLine(o.alerts); l != "" {
+		add("!! ", "   ", l)
+	}
 	add("NET  ", "     ", netShort(fl))
 
 	bounded("net assets", len(fl.NetAssets), sumMaxNetAssets, func(i int) {
@@ -330,7 +349,7 @@ func buildSummary(rv multisig.Review, firstTime bool, o summaryOpts) summary {
 	// outputs that are not the signer's
 	var others []party.FlowOutput
 	for _, out := range fl.Outputs {
-		if !out.Own {
+		if !out.Own && !out.Back {
 			others = append(others, out)
 		}
 	}
@@ -362,7 +381,7 @@ func buildSummary(rv multisig.Review, firstTime bool, o summaryOpts) summary {
 
 	ttl := "ttl none (valid with no upper limit)"
 	if v.TTL != nil {
-		ttl = fmt.Sprintf("ttl slot %d", *v.TTL)
+		ttl = "valid until " + validText(*v.TTL, rv.ValidUntil, rv.At)
 	}
 	add("fee  ", "     ", adaText(v.Fee)+"; "+ttl)
 	if rv.Aux != nil {
@@ -422,20 +441,20 @@ func buildSummary(rv multisig.Review, firstTime bool, o summaryOpts) summary {
 
 // addAnchor is a certificate's or a vote's anchor: its URL quoted whole and
 // its hash whole.
-func addAnchor(add func(prefix, cont, text string), a *party.ViewAnchor) {
+func addAnchor(add func(prefix, cont, text string), a *txview.ViewAnchor) {
 	if a != nil {
 		add("  anchor ", "  ", fmt.Sprintf("%s hash %x", quoted(a.URL), a.Hash[:]))
 	}
 }
 
-func addCert(add func(prefix, cont, text string), bounded func(string, int, int, func(int)), me owner, n int, c party.ViewCert) {
+func addCert(add func(prefix, cont, text string), bounded func(string, int, int, func(int)), me owner, n int, c txview.ViewCert) {
 	var p []string
 	if c.Credential != "" {
 		p = append(p, "on "+me.credential(c.Credential))
 	}
 	if c.HasPool && c.PoolReg == nil { // a registration names its pool as the operator, below
 		t := "pool " + chain.PoolID(c.Pool).Bech32()
-		if c.Kind == party.CertPoolRetirement || c.Kind == party.CertPoolRegistration {
+		if c.Kind == txview.CertPoolRetirement || c.Kind == txview.CertPoolRegistration {
 			t += me.thisKey(c.Pool[:])
 		}
 		p = append(p, t)
@@ -456,7 +475,7 @@ func addCert(add func(prefix, cont, text string), bounded func(string, int, int,
 	switch {
 	case c.Deposit != nil:
 		verb := "deposit"
-		if c.Kind == party.CertStakeDeregistration || c.Kind == party.CertDRepDeregistration {
+		if c.Kind == txview.CertStakeDeregistration || c.Kind == txview.CertDRepDeregistration {
 			verb = "refund"
 		}
 		p = append(p, verb+" "+adaText(*c.Deposit))
@@ -508,6 +527,9 @@ func netShort(fl party.Flow) string {
 	}
 	if n := len(fl.NetAssets); n > 0 {
 		t += fmt.Sprintf(" + %d net %s", n, plural(n, "asset", "assets"))
+	}
+	if fl.Shared != nil {
+		t = sharedNet(*fl.Shared) + "; " + t
 	}
 	return t
 }

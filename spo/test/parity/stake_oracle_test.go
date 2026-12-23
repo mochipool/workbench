@@ -13,7 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
@@ -28,7 +28,7 @@ func (e env) fileKeyHash(t *testing.T, path string) [28]byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := pool.ParseEnvelope(b)
+	env, err := keyfile.ParseEnvelope(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func rawKey(t *testing.T, path string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := pool.ParseEnvelope(b)
+	env, err := keyfile.ParseEnvelope(b)
 	if err != nil {
 		t.Fatal(err)
 	}

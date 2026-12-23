@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
 
 func textOf(t *testing.T, b *secret.Buffer) string {
@@ -53,7 +53,7 @@ func TestTheBackendGateAsksTheTerminalNotTheDescriptor(t *testing.T) {
 	reauthT = t
 	term := &secretTerm{secrets: []string{"typed at the gate"}}
 	var errOut bytes.Buffer
-	a := newApp(Deps{Err: &errOut, Out: &errOut, Terminal: term, KeyWrap: func(ports.BackendRef, *VaultConfig, *KMSConfig) (ports.KeyWrapBackend, error) {
+	a := newApp(Deps{Err: &errOut, Out: &errOut, Terminal: term, KeyWrap: func(wrapport.BackendRef, *VaultConfig, *KMSConfig) (wrapport.KeyWrapBackend, error) {
 		return nil, nil
 	}})
 	a.unlock = "backend"
@@ -111,19 +111,19 @@ func TestBackendCheckAgainstSpoToml(t *testing.T) {
 		KMS:   &KMSConfig{KeyARN: arn}}
 	built := 0
 	a := newApp(Deps{Err: &bytes.Buffer{}, Config: memConfig(map[string]WorkspaceConfig{"/ws": cfg}),
-		KeyWrap: func(ports.BackendRef, *VaultConfig, *KMSConfig) (ports.KeyWrapBackend, error) {
+		KeyWrap: func(wrapport.BackendRef, *VaultConfig, *KMSConfig) (wrapport.KeyWrapBackend, error) {
 			built++
 			return nil, nil
 		}})
 	a.workspace = "/ws"
-	vault := ports.BackendRef{Kind: ports.BackendVaultTransit, Address: "https://vault.example:8200", Namespace: "ops", Key: "transit/spo"}
-	kms := ports.BackendRef{Kind: ports.BackendAWSKMS, Address: "https://kms.eu-west-1.amazonaws.com", Key: arn}
-	for _, ok := range []ports.BackendRef{vault, kms} {
+	vault := wrapport.BackendRef{Kind: wrapport.BackendVaultTransit, Address: "https://vault.example:8200", Namespace: "ops", Key: "transit/spo"}
+	kms := wrapport.BackendRef{Kind: wrapport.BackendAWSKMS, Address: "https://kms.eu-west-1.amazonaws.com", Key: arn}
+	for _, ok := range []wrapport.BackendRef{vault, kms} {
 		if err := a.backendCheck(ok); err != nil {
 			t.Errorf("%s: %v", ok, err)
 		}
 	}
-	bad := map[string]ports.BackendRef{}
+	bad := map[string]wrapport.BackendRef{}
 	r := vault
 	r.Address = "https://attacker.example"
 	bad["address"] = r
@@ -139,10 +139,10 @@ func TestBackendCheckAgainstSpoToml(t *testing.T) {
 	r = kms
 	r.Key = strings.Replace(arn, "1234abcd", "ffffffff", 1)
 	bad["kms key"] = r
-	bad["unknown kind"] = ports.BackendRef{Kind: "gcp-kms", Address: "https://x", Key: "k"}
+	bad["unknown kind"] = wrapport.BackendRef{Kind: "gcp-kms", Address: "https://x", Key: "k"}
 	for name, ref := range bad {
 		err := a.backendCheck(ref)
-		if !errors.Is(err, ports.ErrBackendMismatch) {
+		if !errors.Is(err, wrapport.ErrBackendMismatch) {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
@@ -159,7 +159,7 @@ func TestBackendCheckAgainstSpoToml(t *testing.T) {
 	// no section for the kind the slot names
 	cfg.KMS = nil
 	a.d.Config = memConfig(map[string]WorkspaceConfig{"/ws": cfg})
-	if err := a.backendCheck(kms); !errors.Is(err, ports.ErrBackendMismatch) || !strings.Contains(err.Error(), "[kms]") {
+	if err := a.backendCheck(kms); !errors.Is(err, wrapport.ErrBackendMismatch) || !strings.Contains(err.Error(), "[kms]") {
 		t.Errorf("no [kms]: %v", err)
 	}
 	// a private endpoint is the configured address
@@ -170,7 +170,7 @@ func TestBackendCheckAgainstSpoToml(t *testing.T) {
 	if err := a.backendCheck(r); err != nil {
 		t.Errorf("the private endpoint: %v", err)
 	}
-	if err := a.backendCheck(kms); !errors.Is(err, ports.ErrBackendMismatch) {
+	if err := a.backendCheck(kms); !errors.Is(err, wrapport.ErrBackendMismatch) {
 		t.Errorf("the public endpoint while spo.toml names a private one: %v", err)
 	}
 }

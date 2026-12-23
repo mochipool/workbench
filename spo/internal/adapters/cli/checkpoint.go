@@ -14,55 +14,24 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/backupsink"
 	"github.com/mochipool/workbench/spo/internal/app/checkpointkey"
+	appcustody "github.com/mochipool/workbench/spo/internal/app/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/checkpoint"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 )
 
 // The checkpoint key of a workspace (ADR 0012 stage 2): enrolled, shown and
 // removed here, used by `store backup`, `store restore` and `store verify`.
 
-var checkpointRef = ports.NamedRef{Name: "checkpoint", Kind: ports.CheckpointKey}
-
-// ckRecords keeps the one record in the sealed store.
-type ckRecords struct{ st ports.NamedStore }
-
-func (r ckRecords) Load(ctx context.Context) (*checkpoint.KeyRecord, error) {
-	var rec *checkpoint.KeyRecord
-	err := r.st.View(ctx, func(rd ports.NamedReader) error {
-		b, err := rd.Get(checkpointRef)
-		if errors.Is(err, ports.ErrNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		k, perr := checkpoint.ParseKeyRecord(b)
-		if perr != nil {
-			return fmt.Errorf("the checkpoint key record of this workspace is damaged: %w", perr)
-		}
-		rec = &k
-		return nil
-	})
-	return rec, err
-}
-
-func (r ckRecords) Save(ctx context.Context, k checkpoint.KeyRecord) error {
-	return r.st.Update(ctx, func(w ports.NamedWriter) error { return w.Put(checkpointRef, k.Encode()) })
-}
-
-func (r ckRecords) Delete(ctx context.Context) error {
-	return r.st.Update(ctx, func(w ports.NamedWriter) error { return w.Delete(checkpointRef) })
-}
-
 // signer is the signing capability, or an error that says why there is none.
-func (a *app) signer() (ports.SignatureFactor, error) {
+func (a *app) signer() (factorport.SignatureFactor, error) {
 	if a.d.Signer != nil {
 		return a.d.Signer, nil
 	}
-	if sf, ok := a.d.Factors.(ports.SignatureFactor); ok && a.d.Factors != nil {
+	if sf, ok := a.d.Factors.(factorport.SignatureFactor); ok && a.d.Factors != nil {
 		return sf, nil
 	}
-	return nil, errors.New("this binary has no FIDO2 signing support (the libfido2 tools fido2-token, fido2-cred and fido2-assert must be in the toolchain manifest): nothing was asked")
+	return nil, errors.New("this binary has no FIDO2 signing support (the libfido2 tools fido2-token, fido2-cred and fido2-assert must be in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
 }
 
 // checkpointFlags are the flags that name the checkpoint authenticator.
@@ -87,7 +56,7 @@ func (a *app) ckPIN(role string, device *string, fd *int) func(context.Context) 
 }
 
 func (a *app) checkpointEnv(ctx context.Context, s *session, info WorkspaceInfo, recDevice string, recPinFD, recKeyInFD int) (checkpointkey.Env, error) {
-	env := checkpointkey.Env{WorkspaceID: info.ID, Policy: info.Policy, Records: ckRecords{s.Store}}
+	env := checkpointkey.Env{WorkspaceID: info.ID, Policy: info.Policy, Records: checkpointkey.StoreRecords{Store: s.Store}, Clock: a.clock()}
 	if sf, err := a.signer(); err == nil {
 		env.Signer = sf
 	}
@@ -97,7 +66,7 @@ func (a *app) checkpointEnv(ctx context.Context, s *session, info WorkspaceInfo,
 		return env, errors.New("this workspace handle cannot list its daily credentials")
 	}
 	if info.Policy != "strict" {
-		ra, ok := s.Sealed.(RecoveryAdmin)
+		prove, ok := appcustody.RecoveryProof(s.Sealed)
 		if !ok {
 			return env, errors.New("this workspace handle cannot check the recovery credential")
 		}
@@ -106,10 +75,7 @@ func (a *app) checkpointEnv(ctx context.Context, s *session, info WorkspaceInfo,
 				return errors.New("this workspace is under hardware: give --recovery-device, the authenticator of its recovery composite (nothing was changed)")
 			}
 			_, cur := a.recoveryOpens(info.Policy, recDevice, recDevice, recPinFD, -1, recKeyInFD)
-			if err := ra.PresentRecovery(ctx, cur); err != nil {
-				return err
-			}
-			return nil
+			return prove(ctx, cur)
 		}
 	}
 	return env, nil
@@ -180,7 +146,7 @@ long-lived pin names; keep it somewhere other than the sink.`,
 			if err != nil {
 				return err
 			}
-			defer discardRecovery(s.Sealed)
+			defer appcustody.DiscardRecovery(s.Sealed)
 			in := checkpointkey.EnrolInput{
 				Device: f.device, PIN: a.ckPIN("checkpoint", &f.device, &f.pinFD),
 				Notify: func(m string) { fmt.Fprintln(a.d.Err, m) }, SessionDevice: a.fido2Device, FactorSession: s.factorSession,
@@ -246,14 +212,11 @@ checks a checkpoint's signature (see the how-to).`,
 				return err
 			}
 			defer s.closeInto(&err)
-			rec, err := ckRecords{s.Store}.Load(cmd.Context())
+			rec, err := checkpointkey.Show(cmd.Context(), checkpointkey.Env{Records: checkpointkey.StoreRecords{Store: s.Store}})
 			if err != nil {
 				return err
 			}
-			if rec == nil {
-				return checkpointkey.ErrNoKey
-			}
-			a.printCheckpointKey(*rec, info.ID)
+			a.printCheckpointKey(rec, info.ID)
 			return nil
 		},
 	}
@@ -282,7 +245,7 @@ already signed keep verifying under their pin.`,
 			if err != nil {
 				return err
 			}
-			defer discardRecovery(s.Sealed)
+			defer appcustody.DiscardRecovery(s.Sealed)
 			var old *checkpointkey.OldKey
 			if info.Policy == "strict" && f.oldDevice != "" {
 				old = &checkpointkey.OldKey{Device: f.oldDevice, PIN: a.ckPIN("old-checkpoint", &f.oldDevice, &f.oldPinFD), Notify: func(m string) { fmt.Fprintln(a.d.Err, m) }}
@@ -306,7 +269,7 @@ already signed keep verifying under their pin.`,
 // signingFor builds the signing of this command's backups from the key record, or
 // nil when no key is enrolled.
 func (a *app) signingFor(ctx context.Context, s *session, f *checkpointFlags) (*backupsink.Signing, error) {
-	rec, err := ckRecords{s.Store}.Load(ctx)
+	rec, err := checkpointkey.StoreRecords{Store: s.Store}.Load(ctx)
 	if err != nil || rec == nil {
 		return nil, err
 	}
@@ -320,7 +283,7 @@ func (a *app) signingWith(rec *checkpoint.KeyRecord, f *checkpointFlags) (*backu
 		return nil, fmt.Errorf("this workspace has a checkpoint key but %w (use --no-checkpoint to back up without a checkpoint)", err)
 	}
 	return &backupsink.Signing{
-		Record: *rec, Source: sf, Device: f.device, PIN: a.ckPIN("checkpoint", &f.device, &f.pinFD),
+		Record: *rec, Source: sf, Device: f.device, Clock: a.clock(), PIN: a.ckPIN("checkpoint", &f.device, &f.pinFD),
 		Notify: func(m string) { fmt.Fprintln(a.d.Err, m) },
 	}, nil
 }
@@ -414,46 +377,13 @@ func (a *app) verifyCheckpointPair(backupFile, checkpointFile, pinText string) e
 	if err != nil {
 		return err
 	}
-	st, err := os.Stat(checkpointFile)
+	stmt, res, err := backupsink.VerifyPair{Backup: backupFile, Checkpoint: checkpointFile, Files: backupsink.PairFiles{
+		Checkpoint: func() ([]byte, error) { return readCheckpointFile(checkpointFile) },
+		Hash:       func() ([]byte, uint64, error) { return hashLocalFile(backupFile) },
+		Facts:      func() (backupsink.Facts, error) { return a.factsWithHash(backupFile, nil, 0) },
+	}}.Run(pin)
 	if err != nil {
 		return err
-	}
-	if !st.Mode().IsRegular() || st.Size() > checkpoint.MaxObjectSize {
-		return fmt.Errorf("%s is not a regular file of at most %d bytes", checkpointFile, checkpoint.MaxObjectSize)
-	}
-	obj, err := os.ReadFile(checkpointFile)
-	if err != nil {
-		return err
-	}
-	sg, err := checkpoint.ParseObject(obj)
-	if err != nil {
-		return fmt.Errorf("%s is not a checkpoint: %w", checkpointFile, err)
-	}
-	stmt, res, err := sg.Verify(pin.KeyHash)
-	if err != nil {
-		return fmt.Errorf("the checkpoint does not verify against the pinned key: %w", err)
-	}
-	if !bytesEqual(stmt.WorkspaceID, pin.WorkspaceID) {
-		return errors.New("the checkpoint names another workspace than the pin")
-	}
-	if pin.HasMin && stmt.Seq < pin.MinSeq {
-		return fmt.Errorf("the checkpoint's sequence %d is below the pin's minimum %d", stmt.Seq, pin.MinSeq)
-	}
-	// the signature and the file's hash and size come first: nothing of the file is
-	// parsed until both match what the key signed
-	sum, size, err := hashLocalFile(backupFile)
-	if err != nil {
-		return err
-	}
-	if !bytesEqual(sum, stmt.SHA256) || size != stmt.Size {
-		return fmt.Errorf("%s does not match its checkpoint: the file's SHA-256 is not the one in the checkpoint, or its size is not", backupFile)
-	}
-	facts, err := a.factsWithHash(backupFile, sum, size)
-	if err != nil {
-		return err
-	}
-	if err := backupsink.VerifyFile(stmt, facts); err != nil {
-		return fmt.Errorf("%s does not match its checkpoint: %w", backupFile, err)
 	}
 	fmt.Fprintf(a.d.Out, "%s matches the checkpoint %s.\n", backupFile, checkpointFile)
 	fmt.Fprintf(a.d.Out, "Signed %s by key %s (user presence and verification set, counter %d): workspace %s, head sequence %d, %d bytes.\n",
@@ -462,6 +392,18 @@ func (a *app) verifyCheckpointPair(backupFile, checkpointFile, pinText string) e
 		fmt.Fprintln(a.d.Out, "The pin has no sequence: this proves the pair is authentic, not that it is the newest backup.")
 	}
 	return nil
+}
+
+// readCheckpointFile reads a checkpoint object, bounded.
+func readCheckpointFile(path string) ([]byte, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() || st.Size() > checkpoint.MaxObjectSize {
+		return nil, fmt.Errorf("%s is not a regular file of at most %d bytes", path, checkpoint.MaxObjectSize)
+	}
+	return os.ReadFile(path)
 }
 
 // noCheckpointKeyNotice is the line init and migrate print for a workspace of a
@@ -484,4 +426,71 @@ func pinKeyLine(pinHash, restored []byte) (line string, ok bool) {
 		return fmt.Sprintf("warning: the restored workspace's checkpoint key hash %s is not the pin's %s: new backups from it will be signed by another key and do not verify against this pin.", hex.EncodeToString(restored), hex.EncodeToString(pinHash)), false
 	}
 	return "The restored workspace's checkpoint key hash is the pin's: new backups from it verify against this pin.", true
+}
+
+// storeCheckpoint signs the state of a workspace that is kept elsewhere.
+//
+// spec: SPO-Xstate-IF-006
+func (a *app) storeCheckpoint() *cobra.Command {
+	var f checkpointFlags
+	cmd := &cobra.Command{
+		Use:   "checkpoint --checkpoint-device DEV [--checkpoint-pin-fd N]",
+		Short: "Sign the workspace's current state at its location with the checkpoint key",
+		Long: `For a workspace in a bucket: sign its current state (head, slot table, hash and size
+of the sealed copy) with the workspace's checkpoint key and store the signed
+checkpoint beside the state. It takes the place of the one before.
+
+From then on every computer refuses a state at that location that does not contain
+the checkpoint, one that never saw the workspace too. A new computer that is given
+the key's long-lived pin (store attach --pin) also knows that the checkpoint is
+yours. A checkpoint covers what was there when it was signed: sign again after
+changes that matter, for example a rotation or a new certificate counter. A
+location that puts back both the state and an older checkpoint is noticed by the
+computers that saw the newer state, by a pin with a minimum sequence, and by
+comparing heads (store verify --head).
+
+The workspace itself is not changed, so this works while a session or another
+computer has it. The key is made with: spo workspace checkpoint-key enroll.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) (err error) {
+			st, ok := a.state.(CheckpointedState)
+			if !ok {
+				return errors.New("this workspace is on this computer, so there is no location to keep a checkpoint at. A backup is signed when it is made: spo store backup --sink <URL>")
+			}
+			s, info, err := a.ckSession(cmd)
+			if err != nil {
+				return err
+			}
+			defer s.closeInto(&err)
+			defer a.destroyPINs()
+			sg, err := a.signingFor(cmd.Context(), s, &f)
+			if err != nil {
+				return err
+			}
+			if sg == nil {
+				return fmt.Errorf("%w. Make one first: spo workspace checkpoint-key enroll --checkpoint-device <device>", checkpointkey.ErrNoKey)
+			}
+			head := s.Sealed.Head()
+			pin := checkpoint.LongPin{WorkspaceID: info.ID, KeyHash: sg.Record.Hash()}
+			uc := backupsink.SignState{Signing: *sg, Facts: func() (backupsink.Facts, error) { return a.fileFacts(st.File()) },
+				Store: func(ctx context.Context, object []byte) error { return safeError(st.StoreCheckpoint(ctx, object)) }}
+			if c := st.Checkpoint(); c != nil {
+				uc.Last = &backupsink.SignedState{Head: backupsink.Head(c.Head), KeyHash: c.KeyHash}
+			}
+			already, err := uc.Run(cmd.Context(), backupsink.Head(head))
+			if err != nil {
+				return err
+			}
+			if already {
+				fmt.Fprintf(a.d.Out, "The checkpoint at %s is of this state already: %s\nLong-lived pin: %s\n", safe(a.place.String()), headLine(head), pin)
+				return nil
+			}
+			fmt.Fprintf(a.d.Out, "Signed the state at %s: %s\nLong-lived pin: %s\n", safe(a.place.String()), headLine(head), pin)
+			fmt.Fprintf(a.d.Out, "On a new computer: spo store attach %s --network <name> --pin %s\n", safe(a.place.String()), pin.WithMin(head.Seq))
+			fmt.Fprintln(a.d.Out, recordPinAdvice)
+			return nil
+		},
+	}
+	f.add(cmd, true, false)
+	return cmd
 }

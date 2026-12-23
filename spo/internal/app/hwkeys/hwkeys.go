@@ -12,11 +12,10 @@ package hwkeys
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // Options select the derivation path of one key (custody.HardwarePath).
@@ -36,49 +35,26 @@ type Options struct {
 // message of custody.PlanGeneration.
 //
 // spec: SPO-Chw-PRE-001, SPO-Chw-PRE-003
-func Plan(hw ports.HardwareKeyExporter, place custody.Placement, roles ...custody.Role) (custody.Plan, error) {
+func Plan(hw keyport.HardwareKeyExporter, place custody.Placement, roles ...custody.Role) (custody.Plan, error) {
 	if hw == nil {
 		return custody.PlanGeneration(place, roles...)
 	}
 	return custody.PlanGenerationWith(func(custody.Placement) (custody.Profile, error) { return hw.Profile(), nil }, place, roles...)
 }
 
-// IsHardware reports whether a connected signer is a hardware wallet. It asks
-// for the capability (the signer takes the options of a device witness), not
-// for where the signer sits: no use case branches on a holder.
-func IsHardware(s ports.Signer) bool {
-	_, ok := s.(ports.HardwareWitnesser)
-	return ok
-}
-
 // Export makes the key on the device. The caller has planned it with Plan.
-func Export(ctx context.Context, hw ports.HardwareKeyExporter, role custody.Role, opt Options) (ports.HardwareKey, error) {
+func Export(ctx context.Context, hw keyport.HardwareKeyExporter, role custody.Role, opt Options) (keyport.HardwareKey, error) {
 	key := custody.KeyRef{Role: role} // a key being made has no identity yet
 	if hw == nil {
-		return ports.HardwareKey{}, ports.ErrNoHardwareSigner
+		return keyport.HardwareKey{}, keyport.ErrNoHardwareSigner
 	}
 	path, err := custody.HardwarePath(key.Role, opt.Account, opt.Index, opt.Multisig)
 	if err != nil {
-		return ports.HardwareKey{}, err
+		return keyport.HardwareKey{}, err
 	}
 	hk, err := hw.ExportHardwareKey(ctx, key, path)
 	if err != nil {
-		return ports.HardwareKey{}, fmt.Errorf("export the %s key from the hardware wallet: %w", key.Role, err)
+		return keyport.HardwareKey{}, fmt.Errorf("export the %s key from the hardware wallet: %w", key.Role, err)
 	}
 	return hk, nil
-}
-
-// OnDevice reports whether the signer the directory connects for the key is a
-// hardware wallet; no connected signer is "no". It asks the directory, as a
-// signer does, so the answer is the one the plan will see.
-func OnDevice(dir ports.SignerDirectory, k custody.KeyRef) bool {
-	if dir == nil {
-		return false
-	}
-	s, err := dir.SignerFor(k)
-	if err != nil {
-		// The directory knows the key is held on a device but none is connected.
-		return errors.Is(err, ports.ErrNoHardwareSigner)
-	}
-	return IsHardware(s)
 }

@@ -37,7 +37,8 @@ func TestAssessCombinesEveryProvider(t *testing.T) {
 		"seen and not seen":            {[]ProviderAnswer{ans("a", inBlock(5)), ans("b", none)}, 1, VerdictDisagree},
 		"seen and silent is partial":   {[]ProviderAnswer{ans("a", inBlock(5)), ans("b", unk)}, 1, VerdictPartial},
 		"seen, not seen and silent":    {[]ProviderAnswer{ans("a", inBlock(5)), ans("b", none), ans("c", unk)}, 1, VerdictDisagree},
-		"mempool and not seen":         {[]ProviderAnswer{ans("a", mem), ans("b", none)}, 1, VerdictDisagree},
+		"mempool and in no block":      {[]ProviderAnswer{ans("a", mem), ans("b", none)}, 1, VerdictPending},
+		"block, mempool, not seen":     {[]ProviderAnswer{ans("a", inBlock(5)), ans("b", mem), ans("c", none)}, 1, VerdictDisagree},
 		"zero confirmations, want one": {[]ProviderAnswer{ans("a", inBlock(0))}, 1, VerdictPending},
 	} {
 		t.Run(name, func(t *testing.T) {

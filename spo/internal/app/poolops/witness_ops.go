@@ -9,13 +9,19 @@ import (
 	"path"
 	"strings"
 
-	"github.com/mochipool/workbench/spo/internal/app/hwkeys"
 	"github.com/mochipool/workbench/spo/internal/app/keyring"
+	"github.com/mochipool/workbench/spo/internal/app/signings"
+	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Refusals of the witness subcommands.
@@ -39,7 +45,8 @@ var (
 )
 
 // SignWitnessFile signs a witness transfer file with the owner's staking key
-// (upstream 05d `sign`). It runs on the signer's machine with only the file
+// (upstream 05d `sign`), or with the pool's cold key or the paying key when the file asks for it
+// and the operator names it (SPO-Xparty-PRE-202). It runs on the signer's machine with only the file
 // and the signer's keys: no descriptor is read or written
 // (SPO-05d-OUT-002). Unlike upstream it decodes the transaction body
 // through the viewer, refuses a body it cannot display in full, and signs
@@ -47,12 +54,12 @@ var (
 // SPO-05d-SEC-002).
 type SignWitnessFile struct {
 	Store    ports.NamedStore
-	Tip      ports.TipReader
+	Tip      chainport.TipReader
 	Clock    ports.Clock
-	Viewer   ports.TxViewer
-	TxIDs    ports.TxIDCalculator
-	Signers  ports.SignerDirectory
-	Approver ports.SigningApprover
+	Viewer   reviewport.TxViewer
+	TxIDs    txport.TxIDCalculator
+	Signers  keyport.SignerDirectory
+	Approver reviewport.SigningApprover
 	// NetworkMagic is the network the signer works on: a body for another
 	// network is refused.
 	NetworkMagic uint32
@@ -62,7 +69,7 @@ type SignWitnessFile struct {
 type SignRequest struct {
 	File []byte
 	// Key is the signing key name; `.staking` is appended unless it is there
-	// (SPO-05d-IF-003).
+	// (SPO-05d-IF-003). POOL.node names the cold key.
 	Key string
 }
 
@@ -72,7 +79,7 @@ type SignResult struct {
 	// set, to be written back in place.
 	File []byte
 	// View is the decoded body.
-	View party.TxView
+	View txview.TxView
 	// Tip is the slot the window was checked against.
 	Tip uint64
 	// NameMismatch is set when the file's signing-name differs from the key
@@ -118,27 +125,37 @@ func (uc SignWitnessFile) Run(ctx context.Context, req SignRequest) (SignResult,
 	if tf.Signed() {
 		return SignResult{}, ErrAlreadySigned
 	}
-	keyName := SigningKeyName(req.Key)
-	owner := strings.TrimSuffix(keyName, ".staking")
+	role, vkeyKind, keyName, owner, err := signingKey(tf, req.Key)
+	if err != nil {
+		return SignResult{}, err
+	}
 	if owner == "" || strings.ContainsAny(owner, "/\\") {
 		return SignResult{}, fmt.Errorf("%w: %q", ErrBadPoolName, req.Key)
 	}
 	res := SignResult{Tip: tip.Slot, NameMismatch: tf.SigningName != keyName}
 
-	vkeyRef := ports.NamedRef{Name: owner, Kind: ports.StakingVKey}
+	vkeyRef := ports.NamedRef{Name: owner, Kind: vkeyKind}
 	var vkey []byte
 	var key custody.KeyRef
 	if err := uc.Store.View(ctx, func(r ports.NamedReader) error {
 		var err error
-		if vkey, err = r.Get(vkeyRef); err != nil {
+		vkey, err = r.Get(vkeyRef)
+		if role == custody.RolePayment && errors.Is(err, ports.ErrNotFound) {
+			return fmt.Errorf("%w: it asks for the paying key: --key %q", ErrWrongSigningKey, tf.SigningName)
+		}
+		if err != nil {
 			return fmt.Errorf("%s: %w", vkeyRef, err)
 		}
-		key, err = keyring.Held(r, custody.RoleStake, owner, ErrNoSigningKey)
+		key, err = keyring.Held(r, role, owner, ErrNoSigningKey)
 		return err
 	}); err != nil {
 		return SignResult{}, err
 	}
-	if !sameJSON(vkey, tf.SigningVKey) {
+	_, keyHash, err := keyOf(vkey)
+	if err != nil {
+		return SignResult{}, fmt.Errorf("%s: %w", vkeyRef, err)
+	}
+	if !sameJSON(vkey, tf.SigningVKey) && !sameKey(role, keyHash, tf.SigningVKey) {
 		return SignResult{}, ErrWrongSigningKey
 	}
 	// Which signer answers is the directory's decision, taken now: a key
@@ -148,11 +165,11 @@ func (uc SignWitnessFile) Run(ctx context.Context, req SignRequest) (SignResult,
 	if err != nil {
 		return SignResult{}, err
 	}
-	w, ok := s.(ports.TxWitnesser)
+	w, ok := s.(txport.TxWitnesser)
 	if !ok {
 		return SignResult{}, fmt.Errorf("the signer of %s cannot make witnesses", key)
 	}
-	res.Hardware = hwkeys.IsHardware(s)
+	res.Hardware = txport.IsHardware(s)
 
 	// Decode and show the body: the signer never approves what it cannot read.
 	cbor, err := pool.ParseTxEnvelope(tf.TxBody)
@@ -163,28 +180,21 @@ func (uc SignWitnessFile) Run(ctx context.Context, req SignRequest) (SignResult,
 	if err != nil {
 		return SignResult{}, fmt.Errorf("the transaction body: %w", err)
 	}
-	body, err := uc.Viewer.BodyOf(cbor)
+	view, aux, parts, err := ReadFileTx(uc.Viewer, cbor, txview.NetworkIDOf(uc.NetworkMagic))
 	if err != nil {
-		return SignResult{}, fmt.Errorf("the transaction body: %w", err)
-	}
-	view, err := uc.Viewer.View(body)
-	if err != nil {
-		return SignResult{}, fmt.Errorf("%w: %v", ErrBodyNotDisplayable, err)
+		return SignResult{}, err
 	}
 	if view.TTL == nil || *view.TTL != tf.TTL {
 		return SignResult{}, fmt.Errorf("%w: the file's ttl is not the body's", ErrBodyNotDisplayable)
 	}
-	if err := view.CheckNetwork(party.NetworkIDOf(uc.NetworkMagic)); err != nil {
+	if err := parts.CheckNeeded(view, role, keyHash); err != nil {
 		return SignResult{}, err
-	}
-	if u := view.Undisplayable(); len(u) > 0 {
-		return SignResult{}, fmt.Errorf("%w: %s", ErrBodyNotDisplayable, strings.Join(u, "; "))
 	}
 	res.View = view
 	if uc.Approver == nil {
 		return SignResult{}, ErrNoApprover
 	}
-	ok, err = uc.Approver.ApproveSigning(ctx, tf.SigningName, view)
+	ok, err = uc.Approver.ApproveSigning(ctx, reviewport.SigningAsk{Slot: tf.SigningName, Role: role, Key: keyHash, View: view, Aux: aux, Scripts: parts.Scripts, Parts: parts})
 	if err != nil {
 		return SignResult{}, err
 	}
@@ -207,6 +217,59 @@ func (uc SignWitnessFile) Run(ctx context.Context, req SignRequest) (SignResult,
 	return res, nil
 }
 
+// auxViewOf reads the metadata of a transaction for the signer: some of it acts on
+// the chain (a voting key, a Calidus key), and it is signed with the body.
+//
+// spec: SPO-Xparty-SEC-301
+func auxViewOf(v reviewport.TxViewer, tx []byte, view txview.TxView) (*txview.AuxView, error) {
+	raw, err := v.AuxOf(tx)
+	if err != nil {
+		return nil, err
+	}
+	if err := signing.CheckAuxData(view, raw); err != nil || len(raw) == 0 {
+		return nil, err
+	}
+	a, err := v.ViewAux(raw)
+	return &a, err
+}
+
+// sameKey compares the key alone: a collection keeps the key of a member and not the
+// text beside it. The pool's keys are compared with their text, as upstream does.
+func sameKey(role custody.Role, want chain.KeyHash, file []byte) bool {
+	_, h, err := keyOf(file)
+	return role != custody.RolePoolCold && err == nil && h == want
+}
+
+// signingKey says which stored key a file asks for. The file names it by its slot, and
+// it is untrusted: every key but a stake key and a paying key is used only when the
+// operator names it with the same ending, so that a file cannot have a cold key, a
+// DRep key or a policy key signed with by a word that means another key.
+//
+// spec: SPO-Xparty-PRE-202, SPO-Xparty-SEC-602
+func signingKey(tf pool.TransferFile, key string) (role custody.Role, kind ports.Kind, name, owner string, err error) {
+	word := strings.TrimPrefix(key, "./")
+	role = pool.RoleOfSlot(tf.SigningName)
+	if role == custody.RolePoolCold && tf.SigningName != tf.PoolFile+".node" {
+		role = custody.RolePayment // a payer of that name: only the pool's own slot is its cold key
+	}
+	switch role {
+	case custody.RoleStake:
+		name = SigningKeyName(key)
+	case custody.RolePayment:
+		name = word
+	default:
+		if !strings.HasSuffix(word, role.SlotSuffix()) {
+			return role, kind, "", "", fmt.Errorf("%w: it asks for the %s, which signs only when you name it: --key %q", ErrWrongSigningKey, roleWords[role], tf.SigningName)
+		}
+		name = word
+	}
+	kinds, _ := keyport.KeyKindsOf(role)
+	return role, kinds.VKey, name, strings.TrimSuffix(name, role.SlotSuffix()), nil
+}
+
+var roleWords = map[custody.Role]string{custody.RolePoolCold: "cold key of the pool", custody.RoleDRep: "DRep key", custody.RoleCommitteeCold: "committee cold key",
+	custody.RoleCommitteeHot: "committee hot key", custody.RolePolicy: "policy key"}
+
 func sameJSON(a, b []byte) bool {
 	var x, y any
 	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
@@ -222,8 +285,8 @@ func sameJSON(a, b []byte) bool {
 // WitnessInfo reports the collection of a pool (upstream 05d `info`).
 type WitnessInfo struct {
 	Store ports.NamedStore
-	Tip   ports.TipReader
-	TxIDs ports.TxIDCalculator
+	Tip   chainport.TipReader
+	TxIDs txport.TxIDCalculator
 }
 
 // SlotInfo is one slot of the report.
@@ -242,12 +305,12 @@ type InfoResult struct {
 	// witnesses", exit 0).
 	Present       bool
 	ID            uint64
-	Type          pool.RegistrationType
+	Type          signing.Type
 	TTL, Tip      uint64
 	Ticker        string
 	PayName       string
 	MetadataFiles string
-	State         pool.CollectionState
+	State         signing.State
 	Slots         []SlotInfo
 }
 
@@ -264,19 +327,20 @@ func (uc WitnessInfo) Run(ctx context.Context, poolArg string) (InfoResult, erro
 		return InfoResult{}, err
 	}
 	var d *pool.Descriptor
-	if err := uc.Store.View(ctx, func(r ports.NamedReader) error {
+	var coll signing.Session
+	err = uc.Store.View(ctx, func(r ports.NamedReader) error {
 		var err error
-		d, err = readDescriptor(r, name)
+		if d, err = readDescriptor(r, name); err != nil {
+			return err
+		}
+		coll, err = loadSession(signings.From(r, uc.TxIDs), name)
 		return err
-	}); err != nil {
-		return InfoResult{}, err
+	})
+	if errors.Is(err, ErrNoCollection) {
+		return InfoResult{}, nil
 	}
-	coll, err := d.Collection(uc.TxIDs.TransactionID)
 	if err != nil {
 		return InfoResult{}, err
-	}
-	if coll == nil {
-		return InfoResult{}, nil
 	}
 	tip, err := uc.Tip.Tip(ctx)
 	if err != nil {
@@ -291,7 +355,7 @@ func (uc WitnessInfo) Run(ctx context.Context, poolArg string) (InfoResult, erro
 		}
 		res.Slots = append(res.Slots, si)
 	}
-	if res.State == pool.CollectionExpired {
+	if res.State == signing.Expired {
 		return res, fmt.Errorf("%w: ttl %d, tip %d", ErrWitnessExpired, coll.TTL, tip.Slot)
 	}
 	return res, nil
@@ -302,7 +366,7 @@ func (uc WitnessInfo) Run(ctx context.Context, poolArg string) (InfoResult, erro
 // ClearWitnesses discards the collection of a pool (upstream 05d `clear`).
 type ClearWitnesses struct {
 	Store ports.NamedStore
-	TxIDs ports.TxIDCalculator
+	TxIDs txport.TxIDCalculator
 }
 
 // ClearRequest names the pool and says whether the operator confirmed.
@@ -335,24 +399,21 @@ func (uc ClearWitnesses) Run(ctx context.Context, req ClearRequest) (ClearResult
 	}
 	var res ClearResult
 	err = uc.Store.Update(ctx, func(w ports.NamedWriter) error {
-		d, err := readDescriptor(w, name)
-		if err != nil {
+		if _, err := readDescriptor(w, name); err != nil {
 			return err
 		}
-		coll, err := d.Collection(uc.TxIDs.TransactionID)
-		if err != nil {
-			return err
-		}
-		if coll == nil {
+		sessions := signings.In(w, uc.TxIDs)
+		if _, err := loadSession(sessions, name); errors.Is(err, ErrNoCollection) {
 			return nil
+		} else if err != nil {
+			return err
 		}
 		res.Present = true
 		if !req.Confirmed {
 			return nil
 		}
-		d.ClearCollection()
 		res.Cleared = true
-		return w.Put(ports.NamedRef{Name: name, Kind: ports.PoolDescriptor}, d.Render())
+		return sessions.Clear(signing.Ref{Kind: signing.KindPool, Name: name})
 	})
 	return res, err
 }

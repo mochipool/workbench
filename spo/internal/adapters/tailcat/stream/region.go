@@ -12,12 +12,10 @@ import (
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 
-	"github.com/mochipool/workbench/spo/internal/domain/relayconf"
-
 	tc "github.com/tailscale/tailcat"
 )
 
-// The DERP region of the relay (ADR 0015 decision 7, SPO-Xmailbox-OUT-122).
+// The DERP region of a listener (ADR 0015 decision 7, SPO-Xpeerlink-OUT-122).
 //
 // tailcat's address embeds a full DERP region and no region id
 // (tailcat.ConnInfo.Addr zeroes RegionID, RegionCode, RegionName and a node's
@@ -33,8 +31,11 @@ import (
 var ErrRegionNotInMap = errors.New("tailcat stream: the DERP map has no region of the pinned id")
 
 // ErrRegionBadNode is what Listen returns when the region of the fetched map has
-// a node that a configured [[derp_node]] could not be (relayconf.DERPNode.Check).
+// a node that a RegionPin could not hold (RegionNode.Check).
 var ErrRegionBadNode = errors.New("tailcat stream: the DERP map's region has a node the configuration could not name")
+
+// ErrMap: the map of relays could not be fetched. NewAddress and Listen return it.
+var ErrMap = errors.New("tailcat stream: the DERP map cannot be fetched")
 
 // ErrRegionUnreachable is what Listen returns when no DERP node of the pinned
 // region completed a verified TLS and DERP handshake before the start's context
@@ -45,9 +46,8 @@ var ErrRegionUnreachable = errors.New("tailcat stream: the pinned DERP region ca
 // tunnel's address is not the encoding of the pinned region.
 var ErrRegionMismatch = errors.New("tailcat stream: the tunnel's address does not embed the pinned DERP region")
 
-// RegionPin is a full DERP region, as an operator configures it (cmd/spo-relay
-// copies relayconf.DERPRegion here). It has no InsecureForTests: a pinned region
-// is always reached over verified TLS.
+// RegionPin is a full DERP region, as an operator configures it. It has no
+// InsecureForTests: a pinned region is always reached over verified TLS.
 type RegionPin struct {
 	ID    int
 	Code  string
@@ -64,14 +64,11 @@ type RegionNode struct {
 
 // region is the pin as tailcat's type.
 func (p *RegionPin) region() (*tailcfg.DERPRegion, error) {
-	if p.ID <= 0 || len(p.Nodes) == 0 {
-		return nil, errors.New("tailcat stream: a pinned region needs an id and at least one node")
+	if err := p.Check(); err != nil {
+		return nil, err
 	}
 	r := &tailcfg.DERPRegion{RegionID: tailcfg.DERPRegionID(p.ID), RegionCode: p.Code}
 	for _, n := range p.Nodes {
-		if n.HostName == "" {
-			return nil, errors.New("tailcat stream: a node of the pinned region has no host name")
-		}
 		r.Nodes = append(r.Nodes, &tailcfg.DERPNode{
 			Name: n.Name, RegionID: r.RegionID, HostName: n.HostName, CertName: n.CertName,
 			IPv4: n.IPv4, IPv6: n.IPv6, STUNPort: n.STUNPort, DERPPort: n.DERPPort,
@@ -122,22 +119,22 @@ func regionOfMap(ctx context.Context, id int, url string) (*tailcfg.DERPRegion, 
 	}
 	dm, err := tc.FetchDERPMap(ctx, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("tailcat stream: fetching the DERP map for the pinned region %d: %w", id, err)
+		return nil, fmt.Errorf("%w for the pinned region %d: %w", ErrMap, id, err)
 	}
 	r := dm.Regions[tailcfg.DERPRegionID(id)]
 	if r == nil || len(r.Nodes) == 0 {
 		return nil, fmt.Errorf("%w: region %d is not in the map at %s (or has no node); no other region is used", ErrRegionNotInMap, id, where)
 	}
 	out := &tailcfg.DERPRegion{RegionID: tailcfg.DERPRegionID(id), RegionCode: r.RegionCode, RegionName: r.RegionName}
-	if len(r.Nodes) > relayconf.MaxDERPNodes {
-		return nil, fmt.Errorf("%w: region %d of the map at %s has %d nodes; at most %d", ErrRegionBadNode, id, where, len(r.Nodes), relayconf.MaxDERPNodes)
+	if len(r.Nodes) > maxDERPNodes {
+		return nil, fmt.Errorf("%w: region %d of the map at %s has %d nodes; at most %d", ErrRegionBadNode, id, where, len(r.Nodes), maxDERPNodes)
 	}
 	seen := map[string]bool{}
 	for _, n := range r.Nodes {
 		if n == nil {
 			continue
 		}
-		// the same rules as a configured [[derp_node]] (SPO-Xmailbox-PRE-068): a
+		// the same rules as a pinned node (SPO-Xpeerlink-PRE-068): a
 		// map's node that the configuration could not say refuses the region
 		if err := mapNodeCheck(n); err != nil {
 			return nil, fmt.Errorf("%w: region %d of the map at %s: %v; no other region is used", ErrRegionBadNode, id, where, err)
@@ -157,22 +154,18 @@ func regionOfMap(ctx context.Context, id int, url string) (*tailcfg.DERPRegion, 
 	return out, nil
 }
 
-// mapNodeCheck runs relayconf's check of a configured node on a node of a
-// fetched map, with its ports in range.
+// mapNodeCheck runs the check of a pinned node on a node of a fetched map.
 func mapNodeCheck(n *tailcfg.DERPNode) error {
-	if n.STUNPort < -1 || n.STUNPort > 65535 || n.DERPPort < 0 || n.DERPPort > 65535 {
-		return fmt.Errorf("the node %q has a port out of range", n.Name)
-	}
 	stun := n.STUNPort
-	if stun < 0 {
+	if stun == -1 {
 		stun = 0 // -1: STUN off, which a map may say; the address carries it as given
 	}
-	return relayconf.DERPNode{Name: n.Name, HostName: n.HostName, CertName: n.CertName, IPv4: n.IPv4, IPv6: n.IPv6,
-		STUNPort: uint16(stun), DERPPort: uint16(n.DERPPort)}.Check()
+	return RegionNode{Name: n.Name, HostName: n.HostName, CertName: n.CertName, IPv4: n.IPv4, IPv6: n.IPv6,
+		STUNPort: stun, DERPPort: n.DERPPort}.Check()
 }
 
 // probeRegion makes an authenticated contact with the pinned region, bounded by
-// ctx (SPO-Xmailbox-PRE-069): a DERP connection to one of its DERP nodes, in
+// ctx (SPO-Xpeerlink-PRE-069): a DERP connection to one of its DERP nodes, in
 // the region's order, over TLS verified by the node's rules (cert_name: the
 // name the certificate must carry, or "sha256-raw:" and its hash; a probed
 // region is a pin or a map's region copied without its test-only fields),

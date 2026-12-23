@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +21,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
 )
 
 // ExtractDirName is the directory `offline extract` writes into by default:
@@ -52,10 +53,13 @@ machine, the signed transactions queued there back to the online one, and small
 files in both directions.
 
 On the ONLINE (or LIGHT) machine: new, add, add-drep, execute.
-On any machine: info, attach, extract, clear.`,
+On any machine: info, attach, extract, clear.
+
+Signatures that are missing travel in it too: witness add, list, sign, import.`,
 	}
 	c.AddCommand(a.offlineNewCommand(), a.offlineAddCommand(), a.offlineAddDRepCommand(), a.offlineInfoCommand(),
-		a.offlineExecuteCommand(), a.offlineAttachCommand(), a.offlineExtractCommand(), a.offlineClearCommand())
+		a.offlineExecuteCommand(), a.offlineAttachCommand(), a.offlineExtractCommand(), a.offlineClearCommand(),
+		a.offlineWitnessCommand())
 	return c
 }
 
@@ -67,27 +71,38 @@ func chainNeeds(extra ...Need) []Need {
 }
 
 func (a *app) offlineNewCommand() *cobra.Command {
-	var tf string
+	var tf, params string
 	var yes bool
 	cmd := &cobra.Command{
-		Use:   "new [--transfer-file PATH] [--yes]",
+		Use:   "new [--transfer-file PATH] [--parameters FILE] [--yes]",
 		Short: "Start a new transfer file from the chain's protocol parameters",
 		Long: `Write a new transfer file: the protocol parameters and the era, no addresses,
 an empty queue. An existing file is replaced; when it holds queued transactions
 or attached files you are asked first (the default answer is No; --yes
-approves). Light or online mode only: the offline machine has no chain.`,
+approves). Light or online mode only: the offline machine has no chain.
+
+In light mode with Koios the parameters come from the file that the upstream scripts
+use (uptime.live), not from Koios: the transfer file holds that document as it is, and
+upstream's cardano-cli reads it there. spo capabilities names each source. When the
+host cannot be reached from this computer, fetch the file where it can be and give it
+with --parameters FILE; it is checked as the fetched one is (network, at most six
+hours old). Ogmios and the node name no era, and Ogmios gives no document the offline
+machine can read: with them alone, give --parameters too.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			f := chainFlags{transfer: tf}
 			spec := envSpec{flags: &f, config: true, needs: chainNeeds()}
 			return a.withEnv(cmd, spec, func(ctx context.Context, _ *session, env *Env, o WireOptions) error {
+				if err := a.useParametersFile(env, o, params); err != nil {
+					return err
+				}
 				if err := a.confirmReplace(ctx, env, o.TransferFile, yes); err != nil {
 					return err
 				}
 				res, err := airgap.NewSnapshot{Bundle: env.Bundle, Params: env.Params, Eras: env.Eras, Sync: env.Sync,
 					Clock: env.Clock, Versions: a.versions(o), WorkMode: o.Mode}.Run(ctx)
 				if err != nil {
-					return err
+					return adviseSnapshot(err)
 				}
 				fmt.Fprintf(a.d.Out, "Created %s: era %s, protocol parameters from %s, %s.\n", o.TransferFile, shown(res.Era), shown(string(res.Source)), shown(res.Date))
 				fmt.Fprintln(a.d.Out, "Add addresses with: spo offline add <name>")
@@ -97,7 +112,42 @@ approves). Light or online mode only: the offline machine has no chain.`,
 	}
 	addTransferFlag(cmd, &tf)
 	cmd.Flags().BoolVar(&yes, "yes", false, "replace a file that holds queued transactions or files without asking")
+	addParametersFlag(cmd, &params)
 	return cmd
+}
+
+func addParametersFlag(cmd *cobra.Command, v *string) {
+	cmd.Flags().StringVar(v, "parameters", "", "read the protocol parameters from this copy of the hosted light-mode document instead of from the chain provider")
+}
+
+// useParametersFile replaces the parameters reader of this command with the
+// document the operator gave.
+func (a *app) useParametersFile(env *Env, o WireOptions, path string) error {
+	if path == "" {
+		return nil
+	}
+	if a.d.ParametersFile == nil {
+		return errors.New("this build cannot read a parameters file")
+	}
+	r, err := a.d.ParametersFile(o.Preset, path)
+	if err != nil {
+		return err
+	}
+	env.Params = r
+	env.GuardParameters()
+	return nil
+}
+
+// adviseSnapshot adds the way out to the one refusal of a snapshot that the
+// operator can repair from here.
+func adviseSnapshot(err error) error {
+	switch {
+	case errors.Is(err, airgap.ErrNoEra):
+		return Explain(err, err.Error()+": Ogmios and the node name no era. Add Koios (spo provider set koios), or give the hosted parameters document, which records it, with --parameters FILE. Nothing was written")
+	case errors.Is(err, airgap.ErrParameters):
+		return Explain(err, err.Error()+". The offline machine reads cardano-cli's names, which the hosted parameters document has: give it with --parameters FILE, or add Koios. Nothing was written")
+	}
+	return err
 }
 
 // confirmReplace asks before `new` drops queued work.
@@ -136,47 +186,62 @@ func printAdd(w io.Writer, res airgap.AddResult, path string) {
 }
 
 func (a *app) offlineAddCommand() *cobra.Command {
-	var tf string
+	var tf, given, params string
 	cmd := &cobra.Command{
-		Use:   "add <name> [--transfer-file PATH]",
+		Use:   "add <name> [--address ADDR] [--transfer-file PATH] [--parameters FILE]",
 		Short: "Add the chain state of a stored address to the transfer file",
 		Long: `Read the UTxOs of a stored payment address (<name>), or the reward account of a
 stored stake address (<name>.staking), from the chain and record them in the
-transfer file, refreshing its protocol parameters. Light or online mode only.`,
+transfer file, refreshing its protocol parameters. Light or online mode only.
+
+When the keys were made on the offline machine, this workspace does not hold the
+address. Give it with --address (spo wallet new prints it there), under the name
+it has on the offline machine: spo offline add owner.payment --address addr1...`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			f := chainFlags{transfer: tf}
 			spec := envSpec{flags: &f, config: true, needs: chainNeeds(CapAddress, CapUtxos, CapRewards)}
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, o WireOptions) error {
+				if err := a.useParametersFile(env, o, params); err != nil {
+					return err
+				}
 				res, err := airgap.AddAddress{Bundle: env.Bundle, Store: s.Store, Addresses: env.AddressInspector,
 					Params: env.Params, Utxos: env.Utxos, Rewards: env.Rewards, Eras: env.Eras, Sync: env.Sync,
-					Clock: env.Clock, Versions: a.versions(o)}.Run(ctx, args[0])
+					Clock: env.Clock, Versions: a.versions(o), Given: given, NetworkID: env.NetworkID}.Run(ctx, args[0])
+				if errors.Is(err, airgap.ErrNoAddressFile) {
+					return fmt.Errorf("%w. For an address whose keys are on the offline machine, add: --address ADDR", err)
+				}
 				if err != nil {
-					return err
+					return adviseSnapshot(err)
 				}
 				printAdd(a.d.Out, res, o.TransferFile)
 				return nil
 			})
 		},
 	}
+	cmd.Flags().StringVar(&given, "address", "", "the address itself (bech32), when its keys are on the offline machine and this workspace does not hold it")
 	addTransferFlag(cmd, &tf)
+	addParametersFlag(cmd, &params)
 	return cmd
 }
 
 func (a *app) offlineAddDRepCommand() *cobra.Command {
-	var tf string
+	var tf, params string
 	cmd := &cobra.Command{
-		Use:   "add-drep <name> <drep-id> [--transfer-file PATH]",
+		Use:   "add-drep <name> <drep-id> [--transfer-file PATH] [--parameters FILE]",
 		Short: "Add the state of a DRep to the transfer file",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			f := chainFlags{transfer: tf}
 			spec := envSpec{flags: &f, config: true, needs: chainNeeds(CapDReps)}
 			return a.withEnv(cmd, spec, func(ctx context.Context, _ *session, env *Env, o WireOptions) error {
+				if err := a.useParametersFile(env, o, params); err != nil {
+					return err
+				}
 				res, err := airgap.AddDRep{Bundle: env.Bundle, DReps: env.DReps, Params: env.Params, Eras: env.Eras,
 					Sync: env.Sync, Clock: env.Clock, Versions: a.versions(o)}.Run(ctx, args[0], args[1])
 				if err != nil {
-					return err
+					return adviseSnapshot(err)
 				}
 				printAdd(a.d.Out, res, o.TransferFile)
 				return nil
@@ -184,6 +249,7 @@ func (a *app) offlineAddDRepCommand() *cobra.Command {
 		},
 	}
 	addTransferFlag(cmd, &tf)
+	addParametersFlag(cmd, &params)
 	return cmd
 }
 
@@ -301,6 +367,9 @@ func printInfo(w io.Writer, path string, res airgap.InfoResult, env *Env) {
 	for _, f := range res.Files {
 		fmt.Fprintf(w, "  %-24s %s, %s\n", shown(f.Key), sizeText(f.Size), shown(f.Date))
 	}
+	if slices.ContainsFunc(res.Files, func(f transfer.FileInfo) bool { return strings.HasSuffix(f.Key, transfer.WitnessSuffix) }) {
+		fmt.Fprintln(w, "  Signing requests are among them: spo offline witness list")
+	}
 }
 
 // txFacts decodes the fee and computes the id of a queued transaction, or
@@ -335,12 +404,16 @@ func txFacts(env *Env, t transfer.QueuedEntry) (fee, id string) {
 
 // ---- execute ----
 
-// executeConfirmer implements ports.ExecuteConfirmer on the terminal: it
+// executeConfirmer implements transferport.ExecuteConfirmer on the terminal: it
 // shows the summary the use case provides and asks, default No.
-type executeConfirmer struct{ a *app }
+type executeConfirmer struct {
+	a   *app
+	env *Env
+}
 
-func (c executeConfirmer) ConfirmExecute(ctx context.Context, s ports.ExecuteSummary) (bool, error) {
+func (c executeConfirmer) ConfirmExecute(ctx context.Context, s transferport.ExecuteSummary) (bool, error) {
 	printExecuteSummary(c.a.d.Out, s)
+	printQueuedTokens(ctx, c.a.d.Out, c.env, s.Entry)
 	ans, err := c.a.term.ReadLine(ctx, "Submit this transaction? [y/N] ")
 	if errors.Is(err, ErrNoTerminal) {
 		return false, errors.New("no terminal to ask on; pass --yes to approve without asking")
@@ -352,7 +425,7 @@ func (c executeConfirmer) ConfirmExecute(ctx context.Context, s ports.ExecuteSum
 	return ans == "y" || ans == "yes", nil
 }
 
-func printExecuteSummary(w io.Writer, s ports.ExecuteSummary) {
+func printExecuteSummary(w io.Writer, s transferport.ExecuteSummary) {
 	e := s.Entry
 	fmt.Fprintf(w, "\nQueued transaction %d: %s, era %s, queued %s\n", e.Position, orUnknown(e.Type), orUnknown(e.Era), shown(e.Date))
 	fmt.Fprintf(w, "  from         %s (%s)\n", shown(e.FromName), shown(e.FromAddr))
@@ -373,6 +446,9 @@ func printExecuteSummary(w io.Writer, s ports.ExecuteSummary) {
 	}
 	if s.TxID != "" {
 		fmt.Fprintf(w, "  tx id        %s (computed from the signed transaction)\n", shown(s.TxID))
+	}
+	if s.Fee != nil {
+		fmt.Fprintf(w, "  fee          %s, read from the signed transaction\n", lovelaceText(*s.Fee))
 	}
 	if s.Source != "" {
 		fmt.Fprintf(w, "  submit via   %s\n", shown(string(s.Source)))
@@ -417,13 +493,16 @@ submitted. Light or online mode only.`,
 			spec := envSpec{flags: &f, config: true, needs: []Need{CapBundle, CapClock, CapSubmit, CapUtxos, CapRewards, CapTxID}, settlesIfPending: true}
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, o WireOptions) error {
 				uc := airgap.ExecuteTx{Bundle: env.Bundle, Submitter: env.Submitter, Utxos: env.Utxos, Rewards: env.Rewards,
-					Sync: env.Sync, Confirmer: executeConfirmer{a}, Clock: env.Clock, OnlineCLI: a.versions(o).CLI,
-					TxIDs: env.TxIDs, Metadata: env.Metadata, Hasher: env.MetadataHasher, Tickers: env.Tickers}
+					Sync: env.Sync, Confirmer: executeConfirmer{a, env}, Clock: env.Clock, OnlineCLI: a.versions(o).CLI,
+					TxIDs: env.TxIDs, Viewer: env.TxViewer, Metadata: env.Metadata, Hasher: env.MetadataHasher, Tickers: env.Tickers}
 				if yes {
 					uc.Approval = airgap.ApprovalSkip
 				}
 				res, err := uc.Run(ctx, pos)
 				rerr := a.reportExecute(res, err, o, yes)
+				if errors.Is(err, airgap.ErrMetadataMismatch) && rerr != nil {
+					rerr = &explained{msg: rerr.Error() + "\n" + metadataHint, err: rerr}
+				}
 				if err == nil && res.Submitted && res.Entry.AssetPending != "" {
 					a.executeSettling(s, env, o, &f, res)
 				}
@@ -518,8 +597,12 @@ func (a *app) reportExecute(res airgap.ExecuteResult, err error, o WireOptions, 
 	}
 	// With --yes nothing was shown before the submit: show what was checked
 	// now, also when the run failed, so the operator sees what held.
-	if yes && res.Entry.Type != "" {
-		printExecuteSummary(w, ports.ExecuteSummary{Entry: res.Entry, TxID: res.TxID.String(), Warnings: res.Warnings, Checked: res.Checked,
+	if yes && !res.Asked && res.Entry.Type != "" {
+		id := ""
+		if res.TxID != (chain.TxID{}) { // zero when a check stopped the command before the id was computed
+			id = res.TxID.String()
+		}
+		printExecuteSummary(w, transferport.ExecuteSummary{Entry: res.Entry, TxID: id, Fee: res.Fee, Warnings: res.Warnings, Checked: res.Checked,
 			Unchecked: append(append([]string(nil), res.Unchecked...), descriptiveFieldsNote)})
 	} else if err != nil && !errors.Is(err, airgap.ErrDeclined) {
 		for _, x := range res.Warnings {

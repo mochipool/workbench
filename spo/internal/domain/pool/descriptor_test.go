@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 )
 
 const goodDescriptor = `{
@@ -391,18 +392,18 @@ func TestRegistrationTypeDecision(t *testing.T) {
 	cases := []struct {
 		name string
 		in   TypeInput
-		want RegistrationType
+		want signing.Type
 		err  error
 	}{
-		{"forced registration wins over the chain", TypeInput{Forced: PoolRegistration, Chain: val(chain.PoolRegistered)}, PoolRegistration, nil},
-		{"forced re-registration after a retirement", TypeInput{Forced: PoolReRegistration, DeregSubmitted: true}, PoolReRegistration, nil},
+		{"forced registration wins over the chain", TypeInput{Forced: signing.PoolRegistration, Chain: val(chain.PoolRegistered)}, signing.PoolRegistration, nil},
+		{"forced re-registration after a retirement", TypeInput{Forced: signing.PoolReRegistration, DeregSubmitted: true}, signing.PoolReRegistration, nil},
 		{"retired before without a choice", TypeInput{DeregSubmitted: true, Chain: val(chain.PoolRegistered)}, "", ErrChooseType},
-		{"registered on chain", TypeInput{Chain: val(chain.PoolRegistered)}, PoolReRegistration, nil},
-		{"retiring on chain", TypeInput{Chain: val(chain.PoolRetiring)}, PoolReRegistration, nil},
-		{"retired on chain", TypeInput{Chain: val(chain.PoolRetired)}, PoolRegistration, nil},
-		{"never registered", TypeInput{Chain: &none}, PoolRegistration, nil},
-		{"offline, never queued", TypeInput{}, PoolRegistration, nil},
-		{"offline, queued before", TypeInput{DescriptorRegistered: true}, PoolReRegistration, nil},
+		{"registered on chain", TypeInput{Chain: val(chain.PoolRegistered)}, signing.PoolReRegistration, nil},
+		{"retiring on chain", TypeInput{Chain: val(chain.PoolRetiring)}, signing.PoolReRegistration, nil},
+		{"retired on chain", TypeInput{Chain: val(chain.PoolRetired)}, signing.PoolRegistration, nil},
+		{"never registered", TypeInput{Chain: &none}, signing.PoolRegistration, nil},
+		{"offline, never queued", TypeInput{}, signing.PoolRegistration, nil},
+		{"offline, queued before", TypeInput{DescriptorRegistered: true}, signing.PoolReRegistration, nil},
 	}
 	for _, c := range cases {
 		got, err := DecideType(c.in)

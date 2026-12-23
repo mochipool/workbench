@@ -15,9 +15,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/txconfirm"
 	domassets "github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
+	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -185,28 +189,33 @@ func TestRecorderTiesTheIDToTheBytesSent(t *testing.T) {
 	}
 }
 
-type stubViewer struct{ view party.TxView }
+type stubViewer struct{ view txview.TxView }
 
-func (stubViewer) BodyOf(tx []byte) ([]byte, error)      { return tx, nil }
-func (v stubViewer) View([]byte) (party.TxView, error)   { return v.view, nil }
-func (stubViewer) AuxOf([]byte) ([]byte, error)          { return nil, nil }
-func (stubViewer) ViewAux([]byte) (party.AuxView, error) { return party.AuxView{}, nil }
+func (stubViewer) BodyOf(tx []byte) ([]byte, error)              { return tx, nil }
+func (v stubViewer) View([]byte) (txview.TxView, error)          { return v.view, nil }
+func (stubViewer) ScriptsOf([]byte) ([][]byte, error)            { return nil, nil }
+func (stubViewer) ActionsOf([]byte) ([]governance.Action, error) { return nil, nil }
+func (stubViewer) PlutusOf([]byte) (txbuild.PlutusWitness, error) {
+	return txbuild.PlutusWitness{}, nil
+}
+func (stubViewer) AuxOf([]byte) ([]byte, error)           { return nil, nil }
+func (stubViewer) ViewAux([]byte) (txview.AuxView, error) { return txview.AuxView{}, nil }
 
-var _ ports.TxViewer = stubViewer{}
+var _ reviewport.TxViewer = stubViewer{}
 
 // A transaction with collateral is never given inputs to the node's
 // absence proof: one that failed phase 2 is in a block with its inputs unspent.
 //
 // spec: SPO-Xconfirm-INV-006
 func TestRequestForKeepsTransactionsWithCollateralOutOfTheInputsProof(t *testing.T) {
-	in := party.ViewInput{TxID: [32]byte{5}, Index: 1}
+	in := txview.ViewInput{TxID: [32]byte{5}, Index: 1}
 	ttl := uint64(77)
-	plain := &Env{TxViewer: stubViewer{party.TxView{Inputs: []party.ViewInput{in}, TTL: &ttl}}}
+	plain := &Env{TxViewer: stubViewer{txview.TxView{Inputs: []txview.ViewInput{in}, TTL: &ttl}}}
 	req, known := requestFor(plain, submittedTx{ID: chain.TxID{1}, CBOR: []byte{1}})
 	if len(req.Inputs) != 1 || req.Inputs[0].Index != 1 || !known || *req.ValidUntil != 77 {
 		t.Fatalf("%+v %v", req, known)
 	}
-	withCol := &Env{TxViewer: stubViewer{party.TxView{Inputs: []party.ViewInput{in}, CollateralInputs: []party.ViewInput{{TxID: [32]byte{6}}}}}}
+	withCol := &Env{TxViewer: stubViewer{txview.TxView{Inputs: []txview.ViewInput{in}, CollateralInputs: []txview.ViewInput{{TxID: [32]byte{6}}}}}}
 	req, _ = requestFor(withCol, submittedTx{ID: chain.TxID{1}, CBOR: []byte{1}})
 	if len(req.Inputs) != 0 {
 		t.Fatalf("inputs %v were offered for a transaction with collateral", req.Inputs)
@@ -219,7 +228,7 @@ type fixedStatus struct {
 }
 
 func (f fixedStatus) Source() chain.Source { return chain.Source(f.src) }
-func (f fixedStatus) TxStatus(context.Context, ports.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
+func (f fixedStatus) TxStatus(context.Context, chainport.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
 	return f.r, nil
 }
 
@@ -232,7 +241,7 @@ func TestWaitReportsEveryTransactionAndExitsWithTheWorst(t *testing.T) {
 	a := &app{d: Deps{Out: &out, Now: func() time.Time { return now },
 		Sleep: func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil }}}
 	st := fixedStatus{"p", chain.Unknown[chain.TxStatus]("down")} // every transaction: unknown (22)
-	env := &Env{TxWatchers: []ports.TxWatcher{{Status: st}}}
+	env := &Env{TxWatchers: []chainport.TxWatcher{{Status: st}}}
 	env.Submitter = stubSubmitter{}
 	rec := &submitRecorder{subs: []submittedTx{{ID: chain.TxID{1}}, {ID: chain.TxID{2}}, {ID: chain.TxID{3}}}}
 	err := a.waitAfterSubmit(context.Background(), env, &chainFlags{waitDepth: 1, waitTimeout: time.Minute}, rec)
@@ -254,7 +263,7 @@ func TestWaitReportsEveryTransactionAndExitsWithTheWorst(t *testing.T) {
 type silentStatus struct{}
 
 func (silentStatus) Source() chain.Source { return "stub" }
-func (silentStatus) TxStatus(context.Context, ports.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
+func (silentStatus) TxStatus(context.Context, chainport.TxStatusQuery) (chain.Reading[chain.TxStatus], error) {
 	return chain.None[chain.TxStatus](), nil
 }
 
@@ -281,7 +290,7 @@ func TestOfflineExecuteRecordsAnExpiredWait(t *testing.T) {
 			var out bytes.Buffer
 			a := &app{d: Deps{Out: &out}}
 			s := &session{rec: &submitRecorder{}}
-			env := &Env{Clock: cliClock{}, Bundle: f, TxWatchers: []ports.TxWatcher{{Status: silentStatus{}}}}
+			env := &Env{Clock: cliClock{}, Bundle: f, TxWatchers: []chainport.TxWatcher{{Status: silentStatus{}}}}
 			a.executeSettling(s, env, WireOptions{TransferFile: path}, &chainFlags{}, airgap.ExecuteResult{TxID: id, Submitted: true,
 				Entry: transfer.QueuedEntry{AssetPending: `{"txid":"` + id.String() + `"}`}})
 			if len(s.rec.onUnsettled) == 0 {

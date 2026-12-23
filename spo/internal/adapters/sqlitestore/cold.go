@@ -17,6 +17,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
 
@@ -89,13 +91,13 @@ type ColdSource struct {
 	Factors *FactorInputs
 	// Deriver derives a verification key from a signing key. The recovery path
 	// uses it to check that a recovered key belongs to its record's identity.
-	Deriver ports.VerificationKeyDeriver
+	Deriver keyport.VerificationKeyDeriver
 	// Mnemonic derives the verification key of a cold mnemonic record (the
 	// generator's derivation, account 0 and index 0), so the recovery path can check
 	// a recovered mnemonic against the identity of the signing key beside it. With
 	// none, a mnemonic cannot be checked and is re-established only through the old
 	// factor.
-	Mnemonic ports.ColdMnemonicVKeyDeriver
+	Mnemonic keyport.ColdMnemonicVKeyDeriver
 	// LeaveUnreachable names the cold-role records (as `store verify` and the
 	// refusal name them: kind/label) that a rotation or recovery may leave under
 	// their old cold factor. Without a name here a change of the cold factor that
@@ -249,7 +251,7 @@ func (c *coldSession) readyFor(ctx context.Context, kind seal.ColdKind) error {
 	if err != nil {
 		return err
 	}
-	return ports.CheckFactorProfile(prof, ports.NeedsOfColdSubKey)
+	return factorport.CheckFactorProfile(prof, factorport.NeedsOfColdSubKey)
 }
 
 func (c *coldSession) passphrase(ctx context.Context, create bool, check func(*secret.Buffer) error) (*secret.Buffer, error) {
@@ -294,17 +296,17 @@ func (c *coldSession) assert(ctx context.Context, cred []byte, rpid string, salt
 	if in.Notify != nil {
 		in.Notify("touch the authenticator to open the cold key")
 	}
-	a, err := in.Source.Assert(ctx, ports.AssertRequest{Device: in.Device, CredentialID: cred, RPID: rpid, Salt: salt, NextSalt: next, UserPresence: true, PIN: pin})
+	a, err := in.Source.Assert(ctx, factorport.AssertRequest{Device: in.Device, CredentialID: cred, RPID: rpid, Salt: salt, NextSalt: next, UserPresence: true, PIN: pin})
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := a.Require(ports.Requirement{UserPresence: true, UserVerification: true}); err != nil {
+	if err := a.Require(factorport.Requirement{UserPresence: true, UserVerification: true}); err != nil {
 		a.Destroy()
 		return nil, nil, err
 	}
 	if next != nil && a.NextOutput == nil {
 		a.Destroy()
-		return nil, nil, fmt.Errorf("%w: no output for the next salt", ports.ErrFactorMalformed)
+		return nil, nil, fmt.Errorf("%w: no output for the next salt", factorport.ErrFactorMalformed)
 	}
 	return a.Output, a.NextOutput, nil
 }
@@ -404,6 +406,10 @@ func (c *coldSession) openKey(ctx context.Context, oc *seal.ColdOuter, ident []b
 			next = h.Next
 		}
 		out, nout, err := c.assert(ctx, h.Credential, c.rpid(), h.Salt, next)
+		if errors.Is(err, factorport.ErrFactorNoCredential) {
+			// spec: SPO-Xunlock-OUT-024
+			return nil, nil, fmt.Errorf("a cold key opens only with the authenticator that was in use when it was sealed, and this is another one; when that one is lost, remove its slot (spo workspace slot remove), which seals the cold keys to the authenticator in use: %w", err)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -508,7 +514,7 @@ func (c *coldSession) openKey(ctx context.Context, oc *seal.ColdOuter, ident []b
 func isFactorError(err error) bool {
 	for _, e := range []error{ErrColdFactorWrong, ErrColdFactorRequired, ErrColdWrapRaced, ErrColdNotGathered, ErrColdAnswerInconsistent,
 		ErrRecoveryNotPresented, ErrColdPassphraseReuse, ErrColdPassphraseDiffers, ErrColdViaRecovery,
-		ports.ErrFactorNoDevice, ports.ErrFactorNoCredential, ports.ErrFactorPIN, ports.ErrFactorPINBlocked, ports.ErrFactorTimeout, ports.ErrFactorUPRefused, ports.ErrFactorUnsupported, ports.ErrFactorFlags, ports.ErrFactorCapability, ports.ErrFactorMalformed} {
+		factorport.ErrFactorNoDevice, factorport.ErrFactorNoCredential, factorport.ErrFactorPIN, factorport.ErrFactorPINBlocked, factorport.ErrFactorTimeout, factorport.ErrFactorUPRefused, factorport.ErrFactorUnsupported, factorport.ErrFactorFlags, factorport.ErrFactorCapability, factorport.ErrFactorMalformed} {
 		if errors.Is(err, e) {
 			return true
 		}
@@ -526,7 +532,7 @@ func equalBuffers(a, b *secret.Buffer) bool {
 }
 
 func freshSalt() ([]byte, error) {
-	b := make([]byte, ports.FactorSaltSize)
+	b := make([]byte, factorport.FactorSaltSize)
 	_, err := rand.Read(b)
 	return b, err
 }
@@ -703,7 +709,7 @@ func (t *txn) coldPrepare() (*coldWork, error) {
 		// sealed class never disagrees with the role history (fail closed)
 		if !labels.IdentityUncheckable(ref.Kind) {
 			var terr error
-			o.secret.Use(func(b []byte) error { terr = ports.CheckEnvelopeKind(ref.Kind, b); return nil })
+			o.secret.Use(func(b []byte) error { terr = keyport.CheckEnvelopeKind(ref.Kind, b); return nil })
 			if terr != nil {
 				return nil, &RefError{ref, terr}
 			}
@@ -1093,7 +1099,25 @@ func probeSub(policy unlock.Policy, cred *seal.FactorParams) (*secret.Buffer, se
 // its version changed meanwhile, the whole open is repeated once (a second change
 // is ErrColdRaced). The secret is returned only after the rewrite committed; a
 // read-only handle opens the record without rotating its salt and writes nothing.
-func (s *Store) openCold(ctx context.Context, ref ports.Ref) (*secret.Buffer, error) {
+func (s *Store) openCold(ctx context.Context, ref ports.Ref) (out *secret.Buffer, err error) {
+	if s.ro {
+		return s.openColdNow(ctx, ref)
+	}
+	err = s.inTurn(ctx, func() (bool, error) {
+		before, _ := s.Head()
+		var err error
+		out, err = s.openColdNow(ctx, ref)
+		after, _ := s.Head()
+		return after != before, err
+	})
+	if err != nil {
+		out.Destroy() // not released before the rewrite is part of the workspace
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Store) openColdNow(ctx context.Context, ref ports.Ref) (*secret.Buffer, error) {
 	release, err := s.enter(ctx)
 	if err != nil {
 		return nil, err
@@ -1104,7 +1128,7 @@ func (s *Store) openCold(ctx context.Context, ref ports.Ref) (*secret.Buffer, er
 		if !raced {
 			if err == nil && labels.IsColdMnemonic(ref.Kind) {
 				// the derivation line is for the recovery check; a reader sees the words
-				stripped, serr := ports.StripDerivation(out)
+				stripped, serr := keyport.StripDerivation(out)
 				out.Destroy()
 				return stripped, serr
 			}
@@ -1318,9 +1342,9 @@ func (c *coldRekey) destroy() {
 
 // coldDerivers are the derivers the recovery path checks identities with: the ones
 // of the handle's own cold source, else those of src.
-func (s *Store) coldDerivers(src *ColdSource) (ports.VerificationKeyDeriver, ports.ColdMnemonicVKeyDeriver) {
-	var vk ports.VerificationKeyDeriver
-	var mn ports.ColdMnemonicVKeyDeriver
+func (s *Store) coldDerivers(src *ColdSource) (keyport.VerificationKeyDeriver, keyport.ColdMnemonicVKeyDeriver) {
+	var vk keyport.VerificationKeyDeriver
+	var mn keyport.ColdMnemonicVKeyDeriver
 	for _, cs := range []*ColdSource{s.coldSource(), src} {
 		if cs == nil {
 			continue
@@ -2013,7 +2037,7 @@ var errLeftOnRequest = errors.New("left under its old cold factor on request")
 // its key identity with the derivers wired: an upstream-encrypted key never (the
 // plaintext is a key still wrapped by gpg), a cold mnemonic only when a mnemonic
 // deriver is wired.
-func coldCheckable(kind ports.Kind, vk ports.VerificationKeyDeriver, mn ports.ColdMnemonicVKeyDeriver) bool {
+func coldCheckable(kind ports.Kind, vk keyport.VerificationKeyDeriver, mn keyport.ColdMnemonicVKeyDeriver) bool {
 	switch {
 	case kind == ports.UpstreamEncryptedSKey:
 		return false
@@ -2029,7 +2053,7 @@ func coldCheckable(kind ports.Kind, vk ports.VerificationKeyDeriver, mn ports.Co
 // public key, so anyone who can write the file can plant a record and a matching wrap
 // of a key of their choice; this is what stops it. A failure of the check is
 // ErrRecoveredIdentity, wrapped with the record's name.
-func recoverChecked(ctx context.Context, c wrapCand, priv *ecdh.PrivateKey, vk ports.VerificationKeyDeriver, mn ports.ColdMnemonicVKeyDeriver) (*secret.Buffer, error) {
+func recoverChecked(ctx context.Context, c wrapCand, priv *ecdh.PrivateKey, vk keyport.VerificationKeyDeriver, mn keyport.ColdMnemonicVKeyDeriver) (*secret.Buffer, error) {
 	dk, err := c.oc.RecoverDataKey(priv, c.ident)
 	if err != nil {
 		return nil, err
@@ -2055,7 +2079,7 @@ func recoverChecked(ctx context.Context, c wrapCand, priv *ecdh.PrivateKey, vk p
 // records (the generator records them when they are not 0; a record without them is
 // checked at 0, 0). A legacy mnemonic made with another path therefore mismatches and
 // is re-established through the old factor, or named and refused.
-func checkRecoveredIdentity(ctx context.Context, pt *secret.Buffer, want identity.Ref, kind ports.Kind, vkd ports.VerificationKeyDeriver, mnd ports.ColdMnemonicVKeyDeriver) error {
+func checkRecoveredIdentity(ctx context.Context, pt *secret.Buffer, want identity.Ref, kind ports.Kind, vkd keyport.VerificationKeyDeriver, mnd keyport.ColdMnemonicVKeyDeriver) error {
 	if labels.IsColdMnemonic(kind) {
 		if mnd == nil || !want.Is(identity.KindKeyHash) {
 			return fmt.Errorf("%w: no way to derive the identity of this mnemonic", ErrRecoveredIdentity)
@@ -2065,7 +2089,7 @@ func checkRecoveredIdentity(ctx context.Context, pt *secret.Buffer, want identit
 			return fmt.Errorf("%w: %v", ErrRecoveredIdentity, err)
 		}
 		role, _ := labels.RoleOfKind(kind)
-		got, err := ports.IdentityOfVKey(role, env)
+		got, err := keyport.IdentityOfVKey(role, env)
 		if err != nil || got != want {
 			return ErrRecoveredIdentity
 		}

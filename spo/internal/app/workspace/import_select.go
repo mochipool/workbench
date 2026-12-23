@@ -10,6 +10,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/importport"
 )
 
 // OwnerKind classifies a discovered owner by the artefacts it has.
@@ -29,7 +30,7 @@ type Source interface {
 	ports.NamedReadStore
 	ports.NamedVault
 	ports.SourceLister
-	ports.SourceTree
+	importport.SourceTree
 }
 
 type srcDir struct {
@@ -37,7 +38,7 @@ type srcDir struct {
 	store  ports.NamedReadStore
 	vault  ports.NamedVault
 	lister ports.SourceLister
-	tree   ports.SourceTree
+	tree   importport.SourceTree
 }
 
 // Bounds of a discovery (SPO-Xmulti-IN-002, SPO-Xmulti-SEC-002).
@@ -289,7 +290,35 @@ func (u ImportWorkspace) Import(ctx context.Context, req ImportRequest) (*Report
 	if err != nil {
 		return nil, err
 	}
-	return u.importRepeating(ctx, req, srcs)
+	rep, err := u.importRepeating(ctx, req, srcs)
+	loneStakeKeys(rep)
+	return rep, err
+}
+
+// loneStakeKeys warns of every public stake key with neither a signing key nor a
+// hardware signing file beside it. The operator's own directory may hold one (the
+// signing key is on an offline machine). A co-owner's key looks the same, and an
+// import cannot tell: the four groups that `stake import-key` asks for are what
+// proves whose key it is.
+//
+// spec: SPO-Xmulti-SEC-005
+func loneStakeKeys(rep *Report) {
+	if rep == nil {
+		return
+	}
+	for _, o := range rep.Owners {
+		have := map[ports.NamedRef]bool{}
+		for _, a := range o.Artefacts {
+			have[a.Ref] = true
+		}
+		for _, a := range o.Artefacts {
+			n := a.Ref.Name
+			if a.Ref.Kind != ports.StakingVKey || have[ports.NamedRef{Name: n, Kind: ports.StakingSKey}] || have[ports.NamedRef{Name: n, Kind: ports.StakingHwsFile}] {
+				continue
+			}
+			rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s.staking.vkey has no signing key beside it, and an import does not ask whose key it is. If it is a co-owner's and not your own, do not use it: take the file out of the folder, and take the key in with spo stake import-key NAME FILE, which asks for four groups that the co-owner reads to you", n))
+		}
+	}
 }
 
 // importRepeating is importFrom, and in the plain form an owner named twice is

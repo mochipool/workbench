@@ -8,9 +8,11 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/hwkeys"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // Refusals of the key generation use cases.
@@ -35,11 +37,11 @@ var (
 // by the generation plan before any effect (ADR 0008).
 type GeneratePaymentAccount struct {
 	Store     ports.NamedStore
-	KeyGen    ports.PaymentKeyGenerator
-	Addresses ports.AddressBuilder
-	NetworkID uint8 // the workspace's network (ports.NetworkMainnet or NetworkTestnet)
+	KeyGen    keyport.PaymentKeyGenerator
+	Addresses chainport.AddressBuilder
+	NetworkID uint8 // the workspace's network (chainport.NetworkMainnet or NetworkTestnet)
 	// Hardware exports the key of a hardware holder; nil keeps the upfront refusal.
-	Hardware ports.HardwareKeyExporter
+	Hardware keyport.HardwareKeyExporter
 }
 
 // GeneratePaymentRequest names the account. Name takes the forms of
@@ -86,7 +88,7 @@ func (uc GeneratePaymentAccount) Run(ctx context.Context, req GeneratePaymentReq
 	if err := uc.Store.View(ctx, check); err != nil {
 		return PaymentAccountGenerated{}, err
 	}
-	var pair ports.KeyPair
+	var pair keyport.KeyPair
 	var hwsfile []byte
 	if onDevice {
 		hk, err := hwkeys.Export(ctx, uc.Hardware, custody.RolePayment, hwkeys.Options{Account: req.Account, Index: req.Index, Multisig: req.Multisig})
@@ -159,14 +161,14 @@ func refuseRefs(r ports.NamedReader, sentinel error, refs ...ports.NamedRef) err
 }
 
 // vkeyHash is the credential of a verification key envelope.
-func vkeyHash(vkeyEnvelope []byte) (txbuild.KeyHash, error) {
-	env, err := pool.ParseEnvelope(vkeyEnvelope)
+func vkeyHash(vkeyEnvelope []byte) (chain.KeyHash, error) {
+	env, err := keyfile.ParseEnvelope(vkeyEnvelope)
 	if err != nil {
-		return txbuild.KeyHash{}, err
+		return chain.KeyHash{}, err
 	}
 	raw, err := env.Key32()
 	if err != nil {
-		return txbuild.KeyHash{}, err
+		return chain.KeyHash{}, err
 	}
 	return txbuild.HashKey(raw), nil
 }

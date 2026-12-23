@@ -48,13 +48,16 @@ const layoutAnnotation = "spo/layout-access"
 // refused (it fails closed), and a test walks the tree to see that none is missing.
 var layoutAccessTable = func() map[string]string {
 	m := map[string]string{}
-	// help and completion print text the binary carries: they use no directory
-	for _, p := range []string{"version", "toolchain check", "help", "completion bash", "completion fish", "completion powershell", "completion zsh"} {
+	// help, completion and node-keys (a refusal) print text the binary carries: they use no directory
+	for _, p := range []string{"version", "node-keys", "toolchain check", "help", "relay init", "relay show", "relay allow", "relay deny", "relay serve", "completion bash", "completion fish", "completion powershell", "completion zsh"} {
 		m[p] = LayoutExempt
 	}
 	for _, p := range []string{"store slots", "workspace slot list", "workspace policy show", "workspace checkpoint-key show"} {
 		m[p] = LayoutOpens
 	}
+	// it reads records only; without spo.toml the genesis values come from
+	// --shelley-genesis or not at all, and the stored dates stand in
+	m["status"] = LayoutOpens
 	m["store verify"] = LayoutOwn
 	for _, p := range layoutRefusedCommands {
 		m[p] = LayoutRefused
@@ -70,25 +73,34 @@ var layoutRefusedCommands = []string{
 	"address",
 	"asset burn", "asset meta check", "asset meta generate", "asset mint", "asset settle", "asset show",
 	"capabilities",
-	"catalyst key new", "catalyst key qrcode", "catalyst register",
-	"committee authorize", "committee keys generate-cold", "committee keys generate-hot", "committee merge", "committee rename", "committee resign", "committee status",
-	"drep keys generate", "drep merge", "drep register", "drep rename", "drep retire", "drep status",
+	"catalyst key new", "catalyst key qrcode", "catalyst register", "catalyst status",
+	"committee authorize", "committee keys export-key-cold", "committee keys export-key-hot", "committee keys generate-cold", "committee keys generate-hot", "committee keys import-key-cold", "committee keys import-key-hot", "committee merge", "committee rename", "committee resign", "committee status",
+	"drep export-key", "drep import-key", "drep keys generate", "drep merge", "drep register", "drep rename", "drep retire", "drep status",
+	"inbox", "inbox delete", "inbox import", "inbox list", "inbox read",
 	"init",
 	"key convert",
+	"list",
+	"lost",
+	"message",
 	"mode set",
 	"node export",
 	"offline add", "offline add-drep", "offline attach", "offline clear", "offline execute", "offline extract", "offline info", "offline new",
-	"party approve", "party connect", "party enroll", "party events", "party export", "party inbox import", "party init", "party list", "party outbox export", "party outbox retry", "party outbox status", "party refuse", "party relay add", "party relay bind", "party relay drop-revoke", "party relay forget", "party relay list", "party relay login", "party relay peer", "party relay remove", "party relay revoke", "party relay send-revokes", "party relay status", "party request export", "party request queue", "party requests", "party review", "party revoke", "party rotate", "party rotation accept", "party rotation list", "party rotation reject", "party scope", "party serve", "party show",
-	"policy merge", "policy new", "policy rename",
+	"offline witness add", "offline witness import", "offline witness list", "offline witness sign",
+	"outbox", "outbox export", "outbox list", "outbox remove", "outbox retry",
+	"party approve", "party bind", "party card export", "party card import", "party card list", "party challenge", "party connect", "party cosign", "party enroll", "party events", "party export", "party hold allow", "party hold deny", "party hold list", "party hold offer", "party hold withdraw", "party inbox import", "party init", "party list", "party outbox export", "party outbox retry", "party outbox status", "party proof accept", "party proof ask", "party proof reject", "party proof revoke", "party proof send", "party prove", "party refuse", "party request export", "party request queue", "party requests", "party review", "party revoke", "party rotate", "party rotation accept", "party rotation list", "party rotation reject", "party scope", "party serve", "party show",
+	"policy export-key", "policy import-key", "policy merge", "policy new", "policy rename",
 	"poll answer", "poll show", "poll submit",
-	"pool bls generate", "pool calidus new", "pool calidus register-metadata", "pool calidus sign", "pool calidus status", "pool cert generate", "pool descriptor new", "pool descriptor set", "pool descriptor show", "pool export-info", "pool import", "pool kes generate", "pool keys generate", "pool merge", "pool metadata show", "pool opcert check", "pool opcert counter", "pool opcert issue", "pool opcert new-counter", "pool register", "pool rename", "pool retire", "pool retire-cert", "pool status", "pool vrf generate", "pool witness clear", "pool witness import", "pool witness info", "pool witness sign", "pool witness status",
+	"pool bls generate", "pool calidus new", "pool calidus register-metadata", "pool calidus sign", "pool calidus status", "pool cert generate", "pool descriptor new", "pool descriptor set", "pool descriptor show", "pool export-info", "pool export-key", "pool import", "pool import-key", "pool kes generate", "pool keys generate", "pool merge", "pool metadata show", "pool opcert check", "pool opcert counter", "pool opcert issue", "pool opcert new-counter", "pool register", "pool rename", "pool retire", "pool retire-cert", "pool status", "pool vrf generate", "pool witness assign", "pool witness clear", "pool witness export", "pool witness import", "pool witness info", "pool witness sign", "pool witness status",
 	"provider order", "provider set", "provider token clear", "provider token set",
-	"stake delegate", "stake delegation-cert", "stake deregister", "stake register", "stake status", "stake vote-delegate", "stake vote-delegation-cert",
-	"store backup", "store backups", "store convert", "store passphrase change", "store recover", "store recovery-key new", "store restore",
+	"relay pass", "relay check",
+	"serve", "session",
+	"stake delegate", "stake delegation-cert", "stake deregister", "stake export-key", "stake import-key", "stake register", "stake status", "stake vote-delegate", "stake vote-delegation-cert",
+	"store attach", "store backup", "store backups", "store checkpoint", "store convert", "store location", "store move", "store passphrase change", "store purge-retired", "store recover", "store recovery-key new", "store restore",
 	"tui", // a session that runs any command, and shows what the layout does not hold
-	"tx settle", "tx status",
+	"tx settle", "tx status", "tx witness assign", "tx witness clear", "tx witness export", "tx witness import", "tx witness list", "tx witness send", "tx witness show", "tx witness sign", "tx witness status", "tx witness tell",
+	"unlock-check", // the TUI's, and the TUI is not opened over a layout
 	"vote create", "vote submit", "vote tally",
-	"wallet claim-rewards", "wallet merge", "wallet new", "wallet rename", "wallet send", "wallet send-assets",
+	"wallet claim-rewards", "wallet export-key", "wallet import-key", "wallet merge", "wallet new", "wallet rename", "wallet send", "wallet send-assets", "wallet shared claim-rewards", "wallet shared delegate", "wallet shared deregister", "wallet shared new", "wallet shared send", "wallet shared show",
 	"workspace checkpoint-key enroll", "workspace checkpoint-key remove", "workspace export", "workspace import", "workspace migrate", "workspace policy set", "workspace rotate", "workspace slot add-backend", "workspace slot add-fido2", "workspace slot remove",
 }
 

@@ -12,8 +12,11 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/poolops"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 type poolParams struct{}
@@ -45,7 +48,7 @@ func newPoolFix(t *testing.T) *poolFix {
 		f.wired++
 		led := native.Ledger{}
 		soft := native.SoftwareKeys{}
-		env := &Env{Mode: o.Mode, NetworkID: ports.NetworkTestnet, Clock: cliClock{},
+		env := &Env{Mode: o.Mode, NetworkID: chainport.NetworkTestnet, Clock: cliClock{},
 			AddressInspector: led, MinOutputCalculator: led, FeeEstimator: led, TxBodyBuilder: led, TxAssembler: led,
 			Addresses: led, Certs: led, CertDecoder: led, PaymentKeys: soft, StakeKeys: soft, ColdKeys: soft, VrfKeys: native.KeyGen{},
 			PoolCerts: led, PoolCertDecoder: led, MetadataHasher: led, TxIDs: led,
@@ -179,7 +182,7 @@ func TestPoolDescriptorNewShowSet(t *testing.T) {
 		`"relayType": "SRV"`, `"---": "DO NOT EDIT OR DELETE BELOW THIS LINE"`)
 	// The order is the upstream template's.
 	last := -1
-	for _, k := range operatorFields {
+	for _, k := range pool.OperatorFields() {
 		i := strings.Index(show, `"`+k+`"`)
 		if i < last {
 			t.Errorf("%s is out of order in:\n%s", k, show)
@@ -298,7 +301,7 @@ func TestPoolSummaryShowsThePoolAndNoKeyMaterial(t *testing.T) {
 	}
 	var id chain.TxID
 	id[0] = 0xcd
-	sum := ports.TxSummary{Kind: "pool registration", Stage: "submit", Account: "p", Pool: "pool1abc", Pledge: 100_000_000, Deposit: 500_000_000, Fee: 190_000, TTL: 999,
+	sum := txport.TxSummary{Kind: "pool registration", Stage: "submit", Account: "p", Pool: "pool1abc", Pledge: 100_000_000, Deposit: 500_000_000, Fee: 190_000, TTL: 999,
 		Source: "w.payment", TxID: id, Route: "queue", Unchecked: []string{"the registration type comes from the descriptor"}}
 	printPoolSummary(context.Background(), &buf, labels.Named(st), native.Ledger{}, sum)
 	out := buf.String()
@@ -312,10 +315,10 @@ func TestPoolSummaryShowsThePoolAndNoKeyMaterial(t *testing.T) {
 	}
 	// The re-registration and the retirement are named as such.
 	buf.Reset()
-	printPoolSummary(context.Background(), &buf, labels.Named(st), nil, ports.TxSummary{Kind: "pool re-registration", Account: "p", Pool: "pool1abc", Stage: "body"})
+	printPoolSummary(context.Background(), &buf, labels.Named(st), nil, txport.TxSummary{Kind: "pool re-registration", Account: "p", Pool: "pool1abc", Stage: "body"})
 	mustContain(t, buf.String(), "re-registration", "before the witnesses are collected")
 	buf.Reset()
-	printPoolSummary(context.Background(), &buf, labels.Named(st), nil, ports.TxSummary{Kind: "pool retirement", Account: "p", Pool: "pool1abc", Stage: "submit", Source: "w.payment"})
+	printPoolSummary(context.Background(), &buf, labels.Named(st), nil, txport.TxSummary{Kind: "pool retirement", Account: "p", Pool: "pool1abc", Stage: "submit", Source: "w.payment"})
 	mustContain(t, buf.String(), "retirement certificate only", "deposit moves", "p.node")
 	if strings.Contains(buf.String(), "pledge") {
 		t.Error("a retirement shows a pledge")
@@ -335,7 +338,7 @@ func TestRegisterReportsTheSlotsItWaitsFor(t *testing.T) {
 	}
 	a := newApp(f.deps)
 	s := &session{Store: labels.Named(st), Anchored: st}
-	res := poolops.RegisterResult{CollectionID: 77, Type: pool.PoolRegistration, Missing: []string{"second.staking"}, TransferFiles: []string{"p_second_77"}}
+	res := poolops.RegisterResult{CollectionID: 77, Type: signing.PoolRegistration, Missing: []string{"second.staking"}, TransferFiles: []string{"p_second_77"}}
 
 	f.out.Reset()
 	if err := a.reportRegister(context.Background(), s, &Env{TxIDs: native.Ledger{}}, WireOptions{}, []string{"p", "w.payment"}, res, true); err != nil {
@@ -371,7 +374,7 @@ func TestRegisterHintsAndTypeFlag(t *testing.T) {
 	if got := g.hint(poolops.ErrSingleSource); strings.Contains(got.Error(), "pass --single-source") {
 		t.Errorf("suggested a flag that was given: %v", got)
 	}
-	for in, want := range map[string]pool.RegistrationType{"": "", "reg": pool.PoolRegistration, "REREG": pool.PoolReRegistration} {
+	for in, want := range map[string]signing.Type{"": "", "reg": signing.PoolRegistration, "REREG": signing.PoolReRegistration} {
 		if got, err := parseRegType(in); err != nil || got != want {
 			t.Errorf("%q: %v %v", in, got, err)
 		}

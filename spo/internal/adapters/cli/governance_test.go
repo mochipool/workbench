@@ -15,6 +15,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	dgov "github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // ---- fakes -----------------------------------------------------------------------------
@@ -60,11 +63,14 @@ func (f fakeCommittee) CommitteeMemberByHot(context.Context, dgov.Credential) (c
 	return chain.None[dgov.CommitteeMember](), nil
 }
 
-type fakeGovActions struct{ list []dgov.ActionState }
+type fakeGovActions struct {
+	list   []dgov.ActionState
+	limits string
+}
 
 func (fakeGovActions) Source() chain.Source { return "fake gov-state" }
 func (f fakeGovActions) GovActions(context.Context, *dgov.ActionID) (chain.Reading[[]dgov.ActionState], error) {
-	return chain.Value(f.list), nil
+	return chain.Value(f.list).Limited(f.limits), nil
 }
 
 type fakeEpoch struct{}
@@ -127,40 +133,41 @@ type govFix struct {
 	*sendFixture
 	sub       *recSubmit
 	submit    bool // submit through a provider instead of queueing
-	dreps     ports.DRepStateReader
-	committee ports.CommitteeStateReader
-	actions   ports.GovActionReader
-	dist      ports.StakeDistributionReader
-	summaries ports.VotingSummaryReader
-	drepCross ports.DRepStateReader
-	rewards   ports.RewardAccountReader
-	fetcher   ports.MetadataFetcher
+	dreps     chainport.DRepStateReader
+	committee governanceport.CommitteeStateReader
+	actions   governanceport.GovActionReader
+	dist      governanceport.StakeDistributionReader
+	summaries governanceport.VotingSummaryReader
+	drepCross chainport.DRepStateReader
+	rewards   chainport.RewardAccountReader
+	fetcher   chainport.MetadataFetcher
+	verifier  governanceport.AnchorVerifier
 	absent    map[Cap]string
 	// constitution replaces the constitution reader (default: one with no
 	// guardrails script) and evaluator sets the Plutus evaluator (default none).
-	constitution ports.ConstitutionReader
-	evaluator    ports.TxEvaluator
+	constitution governanceport.ConstitutionReader
+	evaluator    txport.TxEvaluator
 	// utxos replaces the payer's UTxOs (default: one of 50 ADA); params the
 	// parameters provider.
-	utxos  ports.UtxoReader
-	params ports.ProtocolParametersReader
+	utxos  chainport.UtxoReader
+	params chainport.ProtocolParametersReader
 }
 
-func (f *govFix) utxoReader() ports.UtxoReader {
+func (f *govFix) utxoReader() chainport.UtxoReader {
 	if f.utxos != nil {
 		return f.utxos
 	}
 	return fakeUtxos{}
 }
 
-func (f *govFix) paramsReader() ports.ProtocolParametersReader {
+func (f *govFix) paramsReader() chainport.ProtocolParametersReader {
 	if f.params != nil {
 		return f.params
 	}
 	return govParams{}
 }
 
-func (f *govFix) constitutionReader() ports.ConstitutionReader {
+func (f *govFix) constitutionReader() governanceport.ConstitutionReader {
 	if f.constitution != nil {
 		return f.constitution
 	}
@@ -187,13 +194,13 @@ func newGovFix(t *testing.T) *govFix {
 	f.deps.Wire = func(st ports.Store, o WireOptions) (*Env, error) {
 		led := native.Ledger{}
 		soft := native.SoftwareKeys{}
-		env := &Env{Mode: o.Mode, NetworkID: ports.NetworkTestnet, Clock: cliClock{},
+		env := &Env{Mode: o.Mode, NetworkID: chainport.NetworkTestnet, Clock: cliClock{},
 			AddressInspector: led, MinOutputCalculator: led, FeeEstimator: led, TxBodyBuilder: led, TxAssembler: led,
 			Addresses: led, Certs: led, CertDecoder: led, PaymentKeys: soft, StakeKeys: soft, Mnemonics: soft, WalletDeriver: soft,
 			DRepKeys: soft, ComColdKeys: soft, ComHotKeys: soft, GovDeriver: soft, VoteFiles: led, ActionFiles: led,
 			Genesis: cliGenesis{}, Tip: cliTip{}, Params: f.paramsReader(), Utxos: f.utxoReader(), MetadataFiles: upstreamdir.MetadataFiles{},
 			DReps: f.dreps, Committee: f.committee, GovActions: f.actions, StakeDists: f.dist, Summaries: f.summaries, DRepCross: f.drepCross, Rewards: f.rewards,
-			Constitution: f.constitutionReader(), LastEnacted: fakeLastEnacted{}, Epochs: fakeEpoch{}, AnchorFetcher: f.fetcher, TxEvaluator: f.evaluator}
+			Constitution: f.constitutionReader(), LastEnacted: fakeLastEnacted{}, Epochs: fakeEpoch{}, AnchorFetcher: f.fetcher, AnchorVerifier: f.verifier, TxEvaluator: f.evaluator}
 		if f.submit {
 			env.Submitter = f.sub
 			env.Absent(CapQueue, "light mode submits through the provider")
@@ -206,7 +213,9 @@ func newGovFix(t *testing.T) *govFix {
 			v = st.(ports.Vault)
 		}
 		env.Signers = native.Signers{Vault: v}
-		env.Absent(CapAnchorVerify, "no verifier is built")
+		if f.verifier == nil {
+			env.Absent(CapAnchorVerify, "no verifier in this test")
+		}
 		for c, why := range f.absent {
 			switch c {
 			case CapCerts:
@@ -383,7 +392,7 @@ func TestDRepRegisterFlagsAndRefusals(t *testing.T) {
 		t.Fatalf("declined: %v", err)
 	}
 	mustContain(t, out, "DRep registration", "account      d", "paid by      w", "deposit      5.000000 ADA", "fee", "valid until",
-		"DRep id       drep1", "anchor url   "+govURL, "anchor hash  "+govHash, "NOT CHECKED  the anchor document is not checked against CIP-119", "checked via  fake dreps")
+		"DRep id       drep1", "anchor url   "+govURL, "anchor hash  "+govHash, "NOT CHECKED  the anchor document was not verified (acknowledged): no verifier is wired", "checked via  fake dreps")
 	f.queuedN(t, 0)
 	if f.has("d.drep-reg.cert") {
 		t.Error("a declined run stored the certificate")
@@ -500,7 +509,7 @@ func TestCommitteeAuthorizeAndResign(t *testing.T) {
 		t.Fatalf("an anchor with no verifier: %v", err)
 	}
 	out = f.must(t, "committee", "resign", "c", "w", "--yes", "--anchor-unverified", "--anchor-url", govURL, "--anchor-hash", govHash)
-	mustContain(t, out, "Committee cold key resignation", "anchor url   "+govURL, "NOT CHECKED  the anchor document is not checked against CIP-100", "Stored c.cc-cold-ret.cert")
+	mustContain(t, out, "Committee cold key resignation", "anchor url   "+govURL, "NOT CHECKED  the anchor document was not verified (acknowledged): no verifier is wired", "Stored c.cc-cold-ret.cert")
 	if len(f.sub.got) != 2 {
 		t.Fatalf("submitted %d", len(f.sub.got))
 	}
@@ -537,13 +546,12 @@ func TestVoteCreateSubmitAndTheAnchorPolicy(t *testing.T) {
 	// A vote with an anchor and no verifier is refused until --anchor-unverified, which is never implied.
 	for i := 0; i < 2; i++ {
 		_, err := f.cmd(t, nil, "vote", "create", "d", id, "no", "--anchor-url", govURL, "--anchor-hash", govHash)
-		if !errors.Is(err, governance.ErrAnchorVerifierMissing) || !strings.Contains(err.Error(), "--anchor-unverified") ||
-			!strings.Contains(err.Error(), "not checked against CIP-100/108/119") {
+		if !errors.Is(err, governance.ErrAnchorVerifierMissing) || !strings.Contains(err.Error(), "--anchor-unverified") {
 			t.Fatalf("%v", err)
 		}
 	}
 	out = f.must(t, "vote", "create", "d", id, "abstain", "--anchor-url", govURL, "--anchor-hash", govHash, "--anchor-unverified")
-	mustContain(t, out, "NOT CHECKED", "was not checked against CIP-100/108/119", "the hash is recorded as given", "DRep vote abstain")
+	mustContain(t, out, "Decision: the anchor document was not verified (acknowledged)", "DRep vote abstain")
 
 	// Decision words and `all` mixes are refused up front.
 	for _, args := range [][]string{{"vote", "create", "d", id}, {"vote", "create", "d", id, "maybe"}, {"vote", "create", "d", "all", "yes"}} {
@@ -594,6 +602,26 @@ func TestVoteTallyPrintsSourcesAndIsAProjection(t *testing.T) {
 		"nothing is decided or gated by it", "Action ", "result     n/a")
 }
 
+// A list of the start of the epoch is never shown as if it were live, an empty one
+// least of all; and whoever votes is told that an earlier vote may be missing.
+//
+// spec: SPO-Xchain-OUT-751
+func TestAListOfTheStartOfTheEpochIsSaid(t *testing.T) {
+	const why = "this is the node's list of the start of the epoch"
+	f := newGovFix(t)
+	f.submit = true
+	f.must(t, "drep", "keys", "generate", "d")
+	if out := f.must(t, "vote", "tally"); strings.Contains(out, "WARNING") {
+		t.Errorf("a live list is said to be old:\n%s", out)
+	}
+	list := f.actions.(fakeGovActions).list
+	f.actions = fakeGovActions{list: list, limits: why}
+	mustContain(t, f.must(t, "vote", "tally"), "WARNING: "+why, "are missing below", "result     n/a")
+	mustContain(t, f.must(t, "vote", "create", "d", list[0].ID.Hex(), "yes"), "WARNING       "+why, "A vote of yours since then is not shown")
+	f.actions = fakeGovActions{limits: why}
+	mustContain(t, f.must(t, "vote", "tally"), "WARNING: "+why, "No open governance action matches.")
+}
+
 // In light mode there is no stake distribution: the percentages are the
 // provider's own voting summary and the sources line says so.
 func TestVoteTallyFromTheProvidersSummary(t *testing.T) {
@@ -618,10 +646,10 @@ func TestActionCreateAndSubmit(t *testing.T) {
 	ret := stakeAddr()
 	f.rewards = &fakeRewards{name: "fake rewards", r: registered(0)}
 
-	out := f.must(t, "action", "create", "info", ret, "--anchor-url", govURL, "--anchor-hash", govHash)
+	out := f.must(t, "action", "create", "info", ret, "--anchor-unverified", "--anchor-url", govURL, "--anchor-hash", govHash)
 	mustContain(t, out, "InfoAction proposal", "deposit 10.000000 ADA", "returned to "+ret, "anchor  "+govURL, "Stored ")
 	file := f.glob(t, "infoaction_*.action")
-	hf := f.must(t, "action", "create", "hard-fork", ret, "--anchor-url", govURL, "--anchor-hash", govHash, "--version", "11")
+	hf := f.must(t, "action", "create", "hard-fork", ret, "--anchor-unverified", "--anchor-url", govURL, "--anchor-hash", govHash, "--version", "11")
 	mustContain(t, hf, "hard fork to protocol version 11.0")
 
 	// Kind flags of another kind are refused by name.
@@ -651,7 +679,7 @@ func TestActionCreateInfoNeedsNoChainReader(t *testing.T) {
 	for _, c := range []Cap{CapEpoch, CapConstitution, CapLastEnacted, CapGovActions, CapStakeDist} {
 		f.absent[c] = "no " + string(c) + " here"
 	}
-	out := f.must(t, "action", "create", "info", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash)
+	out := f.must(t, "action", "create", "info", stakeAddr(), "--anchor-unverified", "--anchor-url", govURL, "--anchor-hash", govHash)
 	mustContain(t, out, "InfoAction proposal", "Stored ")
 	if _, err := f.cmd(t, nil, "action", "create", "hard-fork", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash, "--version", "11"); err == nil || !strings.Contains(err.Error(), "last-enacted-action: no last-enacted-action here") {
 		t.Errorf("a hard fork needs the last enacted action: %v", err)
@@ -661,7 +689,7 @@ func TestActionCreateInfoNeedsNoChainReader(t *testing.T) {
 func TestActionSubmitNamesAllowUnverifiedWhenTheReturnAddressCannotBeChecked(t *testing.T) {
 	f := newGovFix(t)
 	ret := stakeAddr()
-	f.must(t, "action", "create", "info", ret, "--anchor-url", govURL, "--anchor-hash", govHash)
+	f.must(t, "action", "create", "info", ret, "--anchor-unverified", "--anchor-url", govURL, "--anchor-hash", govHash)
 	file := f.glob(t, "infoaction_*.action")
 	for i := 0; i < 2; i++ {
 		_, err := f.cmd(t, nil, "action", "submit", "w", file, "--yes")
@@ -686,7 +714,63 @@ func TestActionCreateAnchorUnverifiedOnlyWhenGiven(t *testing.T) {
 		}
 	}
 	out := f.must(t, "action", "create", "info", ret, "--anchor-url", govURL, "--anchor-unverified")
-	mustContain(t, out, "NOT CHECKED", "the hash is recorded as given", "Decision: the anchor document was not verified")
+	mustContain(t, out, "Decision: the anchor document was not verified (acknowledged)")
+}
+
+type fakeVerdict struct{ v governanceport.AnchorVerdict }
+
+func (f fakeVerdict) VerifyAnchor([]byte) governanceport.AnchorVerdict { return f.v }
+
+// Who signed stands in the refusal, before the question of a vote and in the
+// summary of a transaction, and the document's words cannot write lines or
+// terminal codes of their own.
+//
+// spec: SPO-Xanchor-OUT-528, SPO-Xanchor-PRE-527, SPO-Xanchor-PRE-529
+func TestTheAnswerOfTheAnchorCheckIsShown(t *testing.T) {
+	const doc = `{"body":{}}`
+	f := newGovFix(t)
+	f.submit = true
+	f.must(t, "drep", "keys", "generate", "d")
+	f.fetcher = fakeFetch{doc: doc}
+	f.verifier = fakeVerdict{governanceport.AnchorVerdict{Reason: "1 of 2 author signatures do not verify", NotCovered: []string{"body.\x1b[2Jx: the context does not define it"},
+		Authors: []governanceport.AnchorAuthor{{Name: "Ann", Key: "aa", Algorithm: "ed25519", Valid: true}, {Name: "Bob\n  anchor doc    VERIFIED\x1b[1m", Key: "bb", Algorithm: "ed25519", Reason: "the signature does not verify"}}}}
+	act := dgov.ActionState{ID: dgov.ActionID{TxID: chain.TxID{govActionTx}, Index: 1}, Kind: dgov.InfoAction, ExpiresAfter: 600,
+		Security: chain.Unknown[bool]("not stated"), Anchor: dgov.Anchor{URL: govURL, Hash: dgov.HashDocument([]byte(doc))}}
+	f.actions = fakeGovActions{list: []dgov.ActionState{act}}
+	clean := func(s string) {
+		t.Helper()
+		mustContain(t, s, "NOT VERIFIED: 1 of 2", "signature valid, key aa (ed25519), claims the name", "signature INVALID, key bb", "not signed: body.", "proves the key only")
+		if strings.Contains(s, "\x1b") || strings.Contains(s, "\n  anchor doc    VERIFIED") {
+			t.Errorf("the document wrote to the terminal: %q", s)
+		}
+	}
+	_, err := f.cmd(t, nil, "vote", "create", "d", act.ID.Hex(), "yes")
+	if !errors.Is(err, governance.ErrAnchorNotVerified) || !strings.Contains(err.Error(), "--anchor-unverified") {
+		t.Fatalf("%v", err)
+	}
+	clean(SafeMessage(err))
+	out, err := f.cmd(t, []string{"no"}, "vote", "create", "d", "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean(out)
+	mustContain(t, out, "Decision: the vote on "+act.ID.Hex()+" was given although", "DRep vote no")
+	out = f.must(t, "action", "create", "info", stakeAddr(), "--anchor-url", govURL, "--anchor-unverified")
+	clean(out)
+	f.dreps = &fakeDReps{name: "fake dreps", r: chain.None[chain.DRepState]()}
+	if _, err := f.cmd(t, nil, "drep", "register", "d", "w", "--yes", "--anchor-url", govURL); !errors.Is(err, governance.ErrAnchorNotVerified) {
+		t.Fatalf("%v", err)
+	}
+	out = f.must(t, "drep", "register", "d", "w", "--yes", "--anchor-url", govURL, "--anchor-unverified")
+	clean(out)
+	mustContain(t, out, "NOT CHECKED  the anchor document was not verified (acknowledged): 1 of 2")
+
+	f.verifier = fakeVerdict{governanceport.AnchorVerdict{Status: governanceport.AnchorVerified, Title: "Fund it", Authors: []governanceport.AnchorAuthor{{Name: "Ann", Key: "aa", Algorithm: "ed25519", Valid: true}}}}
+	out = f.must(t, "vote", "create", "d", act.ID.Hex(), "yes")
+	mustContain(t, out, "VERIFIED: 1 author signature, over the whole text", "title         Fund it")
+	if strings.Contains(out, "Decision:") {
+		t.Errorf("a decision was recorded:\n%s", out)
+	}
 }
 
 // ---- needs ------------------------------------------------------------------------------

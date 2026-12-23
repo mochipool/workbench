@@ -11,6 +11,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // Refusals of the opcert checks.
@@ -19,7 +20,7 @@ var (
 	// which is how offline mode shows here (SPO-04e-PRE-001).
 	ErrNoChain = errors.New("this check needs access to the chain: use the online or the light mode, not the offline mode")
 	// ErrNotSynced: the provider has not caught up (SPO-04e-PRE-002).
-	ErrNotSynced = errors.New("the node or the provider is not synced with the chain")
+	ErrNotSynced = chainport.ErrNotSynced
 	// ErrNoOpCert: the pool has no operational certificate stored.
 	ErrNoOpCert = errors.New("the pool has no operational certificate (.node-NNN.opcert); create one with the KES key and certificate commands")
 	// ErrPoolUnresolved: the reference names no pool id (SPO-04e-IF-005).
@@ -129,21 +130,21 @@ type CheckOpCert struct {
 	Store ports.NamedStore
 	// Tip, Genesis and Counters are nil in offline mode, which refuses
 	// (SPO-04e-PRE-001).
-	Tip      ports.TipReader
-	Genesis  ports.GenesisReader
-	Counters ports.OpCertCounterReader
+	Tip      chainport.TipReader
+	Genesis  chainport.GenesisReader
+	Counters chainport.OpCertCounterReader
 	// Cross is an optional second, independent source of the counter; the
 	// counter is then the corroborated one (opcounter.Corroborate), and a
 	// disagreement or a silent second source is an UNKNOWN verdict that says
 	// so. SingleSource acknowledges a second source that does not answer.
-	Cross        ports.OpCertCounterReader
+	Cross        chainport.OpCertCounterReader
 	SingleSource bool
 	// OnSingle records an accepted single source (ADR 0006); required when
 	// SingleSource is true.
-	OnSingle ports.SingleSourceHook
+	OnSingle chainport.SingleSourceHook
 	// Sync is optional: full online mode checks it (SPO-04e-PRE-002); the
 	// light mode has no sync check.
-	Sync ports.SyncChecker
+	Sync chainport.SyncChecker
 }
 
 // Run reads the certificate, the tip, the genesis and the on-chain counter and
@@ -325,15 +326,15 @@ func readInt(r ports.NamedReader, ref ports.NamedRef) (int, error) {
 // 04e_checkNodeOpCert with one argument).
 type QueryOpCertCounter struct {
 	Store    ports.NamedStore
-	Counters ports.OpCertCounterReader
+	Counters chainport.OpCertCounterReader
 	// Pools adds the pool's name and ticker; optional.
-	Pools ports.PoolStateReader
+	Pools chainport.PoolStateReader
 	// Cross and SingleSource are as in CheckOpCert.
-	Cross        ports.OpCertCounterReader
+	Cross        chainport.OpCertCounterReader
 	SingleSource bool
 	// OnSingle records an accepted single source (ADR 0006); required when
 	// SingleSource is true.
-	OnSingle ports.SingleSourceHook
+	OnSingle chainport.SingleSourceHook
 }
 
 // CounterReport is the answer.

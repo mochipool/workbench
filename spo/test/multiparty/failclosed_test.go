@@ -12,7 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -73,7 +73,7 @@ func TestFileScriptInputInEveryAddressFormIsRefused(t *testing.T) {
 						Outputs: []txbuild.Output{{Address: f.testnetAddr(other28), Lovelace: 149_800_000}}})
 				}
 				req := f.request(body, role, hash)
-				f.silentRefusal(f.send(f.signer(), req, ports.ViaFile), party.RefuseScriptInput, req.TxBody)
+				f.silentRefusal(f.send(f.signer(), req, envelopeport.ViaFile), party.RefuseScriptInput, req.TxBody)
 			})
 		}
 	}
@@ -89,7 +89,7 @@ func TestKeyPaymentScriptStakeInputIsOwnOutputIsNot(t *testing.T) {
 	in := chain.Utxo{TxID: chain.TxID{0x2a}, Lovelace: 40_000_000}
 	f.utxos.put(addr, in)
 	body := f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{in}, Outputs: []txbuild.Output{{Address: addr, Lovelace: 39_800_000}}})
-	f.accepted(f.send(f.signer(), f.request(body, custody.RolePayment, f.payHash), ports.ViaFile))
+	f.accepted(f.send(f.signer(), f.request(body, custody.RolePayment, f.payHash), envelopeport.ViaFile))
 	fl := f.review().Flow
 	if len(fl.OwnInputs) != 1 || fl.OwnInputs[0].Lovelace != 40_000_000 {
 		t.Fatalf("the input is the signer's: %+v", fl)
@@ -108,7 +108,7 @@ func TestSignerWithoutAnAddressInspectorRefusesEveryRequest(t *testing.T) {
 	f.B.Addresses = nil
 	f.utxos.put(f.testnetAddr(other28), chain.Utxo{TxID: chain.TxID{0xaa}, Lovelace: 10_000_000})
 	env := seal(t, f.world, f.request(body, custody.RoleStake, f.bobHash))
-	for _, via := range []ports.TransportKind{ports.ViaFile, ports.ViaNetwork} {
+	for _, via := range []envelopeport.TransportKind{envelopeport.ViaFile, envelopeport.ViaNetwork} {
 		if _, err := f.signer().Handle(context.Background(), partyrig.Received(env, via)); !errors.Is(err, multisig.ErrNoAddressInspector) {
 			t.Fatalf("%v: err = %v, want ErrNoAddressInspector", via, err)
 		}
@@ -118,9 +118,10 @@ func TestSignerWithoutAnAddressInspectorRefusesEveryRequest(t *testing.T) {
 	}
 }
 
-// A request over a network is refused, silently, for EVERY role unless the
-// signer has its own chain view, every input resolves and every input address
-// reads. The same body by file is shown with the not-checked warning.
+// A request over a network is refused, silently, for EVERY role when the signer
+// has no chain view of its own, an input is spent or an input address does not
+// read. (An input the provider gives no answer for is another matter:
+// TestUncheckedRequest*.) The same body by file is shown with the not-checked warning.
 // spec: SPO-Xparty-PRE-007, SPO-Xparty-PR-004
 func TestNetworkRequestNeedsEveryInputResolvedAndRead(t *testing.T) {
 	setup := func(t *testing.T) (*fixture, chain.Utxo) {
@@ -132,12 +133,10 @@ func TestNetworkRequestNeedsEveryInputResolvedAndRead(t *testing.T) {
 		arrange func(f *fixture, in chain.Utxo)
 	}{
 		{"no resolver", func(f *fixture, in chain.Utxo) { f.B.Resolver = nil }},
-		{"the input is unknown to the provider", func(f *fixture, in chain.Utxo) {}},
 		{"the input is spent", func(f *fixture, in chain.Utxo) {
 			f.utxos.put(f.testnetAddr(other28), in)
 			f.utxos.spend(in)
 		}},
-		{"the provider fails", func(f *fixture, in chain.Utxo) { f.utxos.fail = context.DeadlineExceeded }},
 		{"the input address cannot be read", func(f *fixture, in chain.Utxo) { f.utxos.put("not an address", in) }},
 	}
 	for _, tc := range cases {
@@ -145,7 +144,7 @@ func TestNetworkRequestNeedsEveryInputResolvedAndRead(t *testing.T) {
 			f, in := setup(t)
 			tc.arrange(f, in)
 			body := f.stakeBody(in)
-			for _, via := range []ports.TransportKind{ports.ViaNetwork, ports.ViaUnknown} {
+			for _, via := range []envelopeport.TransportKind{envelopeport.ViaNetwork, envelopeport.ViaUnknown} {
 				req := f.request(body, custody.RoleStake, f.bobHash)
 				f.silentRefusal(f.send(f.signer(), req, via), party.RefuseCannotResolveInputs, req.TxBody)
 			}
@@ -154,12 +153,12 @@ func TestNetworkRequestNeedsEveryInputResolvedAndRead(t *testing.T) {
 	t.Run("everything resolves", func(t *testing.T) {
 		f, in := setup(t)
 		f.utxos.put(f.testnetAddr(other28), in)
-		f.accepted(f.send(f.signer(), f.request(f.stakeBody(in), custody.RoleStake, f.bobHash), ports.ViaNetwork))
+		f.accepted(f.send(f.signer(), f.request(f.stakeBody(in), custody.RoleStake, f.bobHash), envelopeport.ViaNetwork))
 	})
 	t.Run("by file the same body is warned, not refused", func(t *testing.T) {
 		f, in := setup(t)
 		f.B.Resolver = nil
-		f.accepted(f.send(f.signer(), f.request(f.stakeBody(in), custody.RoleStake, f.bobHash), ports.ViaFile))
+		f.accepted(f.send(f.signer(), f.request(f.stakeBody(in), custody.RoleStake, f.bobHash), envelopeport.ViaFile))
 		if fl := f.review().Flow; fl.Checked || fl.NotChecked != party.NotCheckedText {
 			t.Fatalf("flow: %+v", fl)
 		}
@@ -174,7 +173,7 @@ func TestFileInputAtAnUnreadableAddressIsRefusedAsAScript(t *testing.T) {
 	in := chain.Utxo{TxID: chain.TxID{0xab}, Lovelace: 10_000_000}
 	f.utxos.put("not an address", in)
 	req := f.request(f.stakeBody(in), custody.RoleStake, f.bobHash)
-	f.silentRefusal(f.send(f.signer(), req, ports.ViaFile), party.RefuseScriptInput, req.TxBody)
+	f.silentRefusal(f.send(f.signer(), req, envelopeport.ViaFile), party.RefuseScriptInput, req.TxBody)
 }
 
 // The network rule is applied again at review, from the stored transport: a
@@ -185,7 +184,7 @@ func TestNetworkRuleIsAppliedAgainAtReview(t *testing.T) {
 	f := newFixture(t, payAndStake)
 	in := chain.Utxo{TxID: chain.TxID{0xac}, Lovelace: 10_000_000}
 	f.utxos.put(f.testnetAddr(other28), in)
-	f.accepted(f.send(f.signer(), f.request(f.stakeBody(in), custody.RoleStake, f.bobHash), ports.ViaNetwork))
+	f.accepted(f.send(f.signer(), f.request(f.stakeBody(in), custody.RoleStake, f.bobHash), envelopeport.ViaNetwork))
 	f.B.Resolver = nil
 	pend, _ := f.signer().Pending(ctx)
 	if _, err := f.signer().ReviewRequest(ctx, pend[0].ID); !errors.Is(err, multisig.ErrCannotReview) {

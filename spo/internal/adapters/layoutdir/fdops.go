@@ -3,6 +3,8 @@
 package layoutdir
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
+
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -17,8 +19,6 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 // Every operation below is relative to the directory descriptor opened by Open
@@ -58,7 +58,7 @@ func (d *Dir) openDir(parts []string, create bool) (int, error) {
 		}
 		if err != nil {
 			if errors.Is(err, unix.ENOENT) {
-				return -1, ports.ErrObjectNotFound
+				return -1, objectport.ErrObjectNotFound
 			}
 			if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
 				return -1, fmt.Errorf("%q passes through a link or a file", strings.Join(parts, "/"))
@@ -74,7 +74,7 @@ func (d *Dir) openDir(parts []string, create bool) (int, error) {
 }
 
 func split(name string) (dir []string, base string, err error) {
-	if err := ports.ValidObjectName(name); err != nil {
+	if err := objectport.ValidObjectName(name); err != nil {
 		return nil, "", err
 	}
 	parts := strings.Split(name, "/")
@@ -86,7 +86,7 @@ func openRegularAt(dfd int, name string) (*os.File, error) {
 	fd, err := unix.Openat(dfd, name, fileFlags, 0)
 	if err != nil {
 		if errors.Is(err, unix.ENOENT) {
-			return nil, ports.ErrObjectNotFound
+			return nil, objectport.ErrObjectNotFound
 		}
 		if errors.Is(err, unix.ELOOP) {
 			return nil, errNotRegular
@@ -119,7 +119,7 @@ func (c *ctxReader) Read(p []byte) (int, error) {
 	return c.r.Read(p)
 }
 
-// Put creates the object name (ports.ObjectWriter): create-if-absent, never an
+// Put creates the object name (objectport.ObjectWriter): create-if-absent, never an
 // overwrite. The bytes go to a temporary file in the directory, are synced, and
 // are linked into place with linkat, which fails when the name exists.
 func (d *Dir) Put(ctx context.Context, name string, r io.Reader, size int64) error {
@@ -171,7 +171,7 @@ func sameContentAt(dfd int, base string, size int64, sum []byte) error {
 	f, err := openRegularAt(dfd, base)
 	if err != nil {
 		if errors.Is(err, errNotRegular) {
-			return fmt.Errorf("%w (the name holds something that is not a regular file)", ports.ErrObjectExists)
+			return fmt.Errorf("%w (the name holds something that is not a regular file)", objectport.ErrObjectExists)
 		}
 		return err
 	}
@@ -181,19 +181,19 @@ func sameContentAt(dfd int, base string, size int64, sum []byte) error {
 		return err
 	}
 	if st.Size() != size {
-		return ports.ErrObjectExists
+		return objectport.ErrObjectExists
 	}
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return err
 	}
 	if hex.EncodeToString(h.Sum(nil)) != hex.EncodeToString(sum) {
-		return ports.ErrObjectExists
+		return objectport.ErrObjectExists
 	}
 	return nil
 }
 
-// Get opens the object name (ports.ObjectReader).
+// Get opens the object name (objectport.ObjectReader).
 func (d *Dir) Get(_ context.Context, name string) (io.ReadCloser, error) {
 	dirParts, base, err := split(name)
 	if err != nil {
@@ -214,7 +214,7 @@ func (d *Dir) Get(_ context.Context, name string) (io.ReadCloser, error) {
 	return f, nil
 }
 
-// GetRange opens the object name at offset (ports.ObjectRangeReader).
+// GetRange opens the object name at offset (objectport.ObjectRangeReader).
 func (d *Dir) GetRange(ctx context.Context, name string, offset int64) (io.ReadCloser, error) {
 	rc, err := d.Get(ctx, name)
 	if err != nil {
@@ -228,7 +228,7 @@ func (d *Dir) GetRange(ctx context.Context, name string, offset int64) (io.ReadC
 	}
 	if offset < 0 || offset >= st.Size() {
 		f.Close()
-		return nil, ports.ErrRangeNotSatisfiable
+		return nil, objectport.ErrRangeNotSatisfiable
 	}
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
 		f.Close()
@@ -240,7 +240,7 @@ func (d *Dir) GetRange(ctx context.Context, name string, offset int64) (io.ReadC
 // Has reports whether the object name exists.
 func (d *Dir) Has(ctx context.Context, name string) (bool, error) {
 	r, err := d.Get(ctx, name)
-	if errors.Is(err, ports.ErrObjectNotFound) {
+	if errors.Is(err, objectport.ErrObjectNotFound) {
 		return false, nil
 	}
 	if err != nil {
@@ -292,7 +292,7 @@ func (d *Dir) walk(ctx context.Context, visit func(entry) error) error {
 				if err := unix.Fstatat(fd, n, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 					return err
 				}
-				e := entry{rel: rel + n, mode: st.Mode & unix.S_IFMT, size: st.Size}
+				e := entry{rel: rel + n, mode: uint32(st.Mode) & unix.S_IFMT, size: st.Size}
 				if err := visit(e); err != nil {
 					return err
 				}
@@ -321,19 +321,19 @@ func (d *Dir) walk(ctx context.Context, visit func(entry) error) error {
 
 // List returns the regular files whose names start with prefix, sorted by name.
 // Temporary files and everything that is not a regular file are not listed.
-func (d *Dir) List(ctx context.Context, prefix string) ([]ports.ObjectInfo, error) {
+func (d *Dir) List(ctx context.Context, prefix string) ([]objectport.ObjectInfo, error) {
 	if prefix != "" {
 		if trial := strings.TrimSuffix(prefix, "/"); trial != "" {
-			if err := ports.ValidObjectName(trial); err != nil {
+			if err := objectport.ValidObjectName(trial); err != nil {
 				return nil, err
 			}
 		}
 	}
-	var out []ports.ObjectInfo
+	var out []objectport.ObjectInfo
 	err := d.walk(ctx, func(e entry) error {
 		base := e.rel[strings.LastIndex(e.rel, "/")+1:]
 		if e.mode == unix.S_IFREG && !strings.HasPrefix(base, tmpPrefix) && strings.HasPrefix(e.rel, prefix) {
-			out = append(out, ports.ObjectInfo{Name: e.rel, Size: e.size})
+			out = append(out, objectport.ObjectInfo{Name: e.rel, Size: e.size})
 		}
 		return nil
 	})

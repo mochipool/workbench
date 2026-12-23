@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
+	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
 	"github.com/mochipool/workbench/spo/internal/platform/uihint"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
@@ -42,13 +43,29 @@ var nameClasses = map[string][]ports.Kind{
 // upstream layout has no passphrase and is listed directly. A directory with
 // no workspace has no names (nil, nil). The workspace is closed again before
 // the function returns, and the caller keeps ownership of pass.
-func WorkspaceNames(ctx context.Context, d Deps, dir string, upstream, acceptRollback bool, pass *secret.Buffer) (map[string][]string, error) {
+func WorkspaceNames(ctx context.Context, d Deps, dir, store string, upstream, acceptRollback bool, pass *secret.Buffer) (map[string][]string, error) {
 	a := newApp(d)
 	a.workspace, a.upstream = dir, upstream
+	if d.Shared != nil && !upstream {
+		var names map[string][]string
+		err := d.Shared.use(func(l *liveDesk) error {
+			var err error
+			names, err = namesIn(ctx, d, a, l.r.s.Store, l.r.s.Anchored)
+			return err
+		})
+		if !errors.Is(err, uidesk.ErrClosed) {
+			return names, err
+		}
+		release, ok := d.Shared.tryTurn("the list of names")
+		if !ok {
+			return nil, ErrSealed
+		}
+		defer release()
+	}
+	file := a.workspaceFile()
 	var (
 		st       ports.NamedStore
 		anchored ports.Store
-		lister   ports.SourceLister
 	)
 	if upstream {
 		if exists(a.workspaceFile()) || d.OpenUpstream == nil {
@@ -60,19 +77,39 @@ func WorkspaceNames(ctx context.Context, d Deps, dir string, upstream, acceptRol
 		}
 		st, anchored = labels.Named(s), s
 	} else {
-		if !exists(a.workspaceFile()) {
+		if d.State.Resolve != nil {
+			// names are listed from a file on this computer only: a listing must
+			// not fetch the workspace
+			pl, err := d.State.Resolve(store, dir)
+			if err != nil {
+				return nil, err
+			}
+			if pl != nil {
+				f, ok := pl.OnThisComputer()
+				if !ok {
+					return nil, nil
+				}
+				file = f
+			}
+		}
+		if !exists(file) {
 			return nil, nil
 		}
 		if pass == nil {
 			return nil, ErrSealed
 		}
-		s, err := d.Sealed.Open(a.workspaceFile(), pass, OpenOptions{AcceptRollback: acceptRollback})
+		s, err := d.Sealed.Open(file, pass, OpenOptions{AcceptRollback: acceptRollback})
 		if err != nil {
 			return nil, err
 		}
 		defer s.Close()
 		st, anchored = labels.Named(s), s
 	}
+	return namesIn(ctx, d, a, st, anchored)
+}
+
+// namesIn lists the names of an open workspace.
+func namesIn(ctx context.Context, d Deps, a *app, st ports.NamedStore, anchored ports.Store) (map[string][]string, error) {
 	lister, ok := st.(ports.SourceLister)
 	if !ok {
 		return nil, errors.New("this workspace's store cannot list its names")
@@ -146,7 +183,8 @@ func AttachCompletion(root *cobra.Command, d Deps) {
 	names := func(cmd *cobra.Command, class string) []string {
 		dir, _ := cmd.Flags().GetString("workspace")
 		upstream, _ := cmd.Flags().GetBool("upstream-layout")
-		all, err := WorkspaceNames(cmd.Context(), d, dir, upstream, false, nil)
+		store, _ := cmd.Flags().GetString("store")
+		all, err := WorkspaceNames(cmd.Context(), d, dir, store, upstream, false, nil)
 		if err != nil {
 			return nil
 		}

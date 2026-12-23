@@ -14,6 +14,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // SendAssets sends native assets, with the lovelace they need, from a payment
@@ -22,32 +26,36 @@ import (
 // selection of assets and the layout of the two outputs.
 type SendAssets struct {
 	Store     ports.NamedStore
-	Signers   ports.SignerDirectory
-	Utxos     ports.UtxoReader
-	Params    ports.ProtocolParametersReader
-	Tip       ports.TipReader
-	Addresses ports.AddressInspector
-	Min       ports.MinOutputCalculator
-	Fees      ports.FeeEstimator
-	Bodies    ports.TxBodyBuilder
-	Assembler ports.TxAssembler
-	Confirmer ports.Confirmer
+	Signers   keyport.SignerDirectory
+	Utxos     chainport.UtxoReader
+	Params    chainport.ProtocolParametersReader
+	Tip       chainport.TipReader
+	Addresses chainport.AddressInspector
+	Min       txport.MinOutputCalculator
+	Fees      txport.FeeEstimator
+	Bodies    txport.TxBodyBuilder
+	Assembler txport.TxAssembler
+	Confirmer txport.Confirmer
 
 	// Exactly one of Submitter and Queue is set.
-	Submitter ports.TxSubmitter
-	Queue     ports.TxQueue
+	Submitter chainport.TxSubmitter
+	Queue     txport.TxQueue
 
 	NetworkID uint8
 	Approval  ApprovalPolicy
 	DefTTL    uint64
 	Selection txbuild.SelectionStrategy
-	Files     ports.MetadataFileReader
-	Encrypter ports.MessageEncrypter
+	Files     txport.MetadataFileReader
+	Encrypter txport.MessageEncrypter
 	// Canonicalizer brings the body to hardware form when the paying key is held
 	// by a hardware wallet; nil refuses a hardware plan.
-	Canonicalizer ports.HardwareCanonicalizer
+	Canonicalizer txport.HardwareCanonicalizer
+	// Viewer holds the canonical body to the built one (txflow.Pipeline.Viewer).
+	Viewer reviewport.TxViewer
 	// Handles resolves an ADA Handle destination; nil refuses handles.
 	Handles HandleResolver
+	// Collect opens a witness collection in place of the delivery (txflow.Pipeline).
+	Collect txflow.Collector
 }
 
 // SendAssetsRequest is one send. Selections come from assets.ParseSelections;
@@ -87,7 +95,7 @@ type SendAssetsResult struct {
 func (uc SendAssets) Run(ctx context.Context, req SendAssetsRequest) (SendAssetsResult, error) {
 	pipe := txflow.Pipeline{Signers: uc.Signers, Min: uc.Min, Fees: uc.Fees, Bodies: uc.Bodies, Assembler: uc.Assembler,
 		Confirmer: uc.Confirmer, Submitter: uc.Submitter, Queue: uc.Queue, Approval: txflow.ApprovalPolicy(uc.Approval),
-		Canonicalizer: uc.Canonicalizer}
+		Canonicalizer: uc.Canonicalizer, Viewer: uc.Viewer, Collect: uc.Collect}
 	if err := pipe.Check(); err != nil {
 		return SendAssetsResult{}, err
 	}
@@ -125,12 +133,8 @@ func (uc SendAssets) Run(ctx context.Context, req SendAssetsRequest) (SendAssets
 			return fmt.Errorf("%w: %s.addr", ErrNoSourceAddress, srcName)
 		}
 		src = resolved{name: srcName, addr: addr}
-		var held bool
-		if payKey, held, err = keyring.ResolveHeld(r, custody.RolePayment, srcName); err != nil {
+		if payKey, err = payingKey(r, srcName, uc.Collect != nil); err != nil {
 			return err
-		}
-		if !held {
-			return fmt.Errorf("%w: %s", ErrNoSigningKey, srcName)
 		}
 		if dst, err = (SendLovelaces{Addresses: uc.Addresses, Handles: uc.Handles}).resolveDestination(r, req.Destination); err != nil {
 			return err
@@ -203,7 +207,8 @@ func (uc SendAssets) Run(ctx context.Context, req SendAssetsRequest) (SendAssets
 	if strategy == "" {
 		strategy = txbuild.SelectAll
 	}
-	inputs, err := strategy.Select(txflow.FilterCandidates(req.Extras, utxos))
+	candidates := txflow.FilterCandidates(req.Extras, utxos)
+	inputs, err := strategy.Select(candidates)
 	if err != nil {
 		return SendAssetsResult{}, fmt.Errorf("%s: %w", src.name, err)
 	}
@@ -222,11 +227,12 @@ func (uc SendAssets) Run(ctx context.Context, req SendAssetsRequest) (SendAssets
 	if err != nil {
 		return SendAssetsResult{}, err
 	}
+	draft.HeldBack = txbuild.HeldBack(candidates)
 	if draft, err = meta.Attach(draft); err != nil {
 		return SendAssetsResult{}, err
 	}
 
-	prep, err := pipe.Prepare(draft, []txflow.Slot{{Label: "payment",
+	prep, err := pipe.Prepare(draft, []txflow.Slot{{Label: "payment", Name: src.name,
 		Key:  payKey,
 		Hash: *srcInfo.PaymentKeyHash}}, txbuild.SendWitnesses)
 	if err != nil {
@@ -234,20 +240,30 @@ func (uc SendAssets) Run(ctx context.Context, req SendAssetsRequest) (SendAssets
 	}
 	res, err := pipe.Execute(ctx, txflow.Input{Draft: draft, Params: params, TTL: ttl, Prepared: prep, Witnesses: txbuild.SendWitnesses,
 		HardwareChangeKeys: hardwareChangeKeys(ctx, uc.Store, src.name, payKey),
-		Summary: ports.TxSummary{Kind: "asset payment", Source: src.name, SourceAddr: src.addr, Destination: dst.name, DestAddr: dst.addr,
+		Summary: txport.TxSummary{Kind: "asset payment", Source: src.name, SourceAddr: src.addr, Destination: dst.name, DestAddr: dst.addr,
 			Amount: fmt.Sprintf("%d asset type(s)", len(plan.Send))},
-		Queued: ports.QueuedTx{Type: "Transaction", FromName: src.name, FromAddr: src.addr, ToName: dst.name, ToAddr: dst.addr,
+		Queued: txport.QueuedTx{Type: "Transaction", FromName: src.name, FromAddr: src.addr, ToName: dst.name, ToAddr: dst.addr,
 			Description: fmt.Sprintf("generated and signed utxo-token-transaction from '%s' to '%s'", src.name, dst.name)}})
 	if err != nil {
 		return SendAssetsResult{}, wrapPipeline(err)
 	}
 	out := SendAssetsResult{SendResult: SendResult{TxID: res.TxID, Fee: res.Fee, TTL: res.TTL, Outputs: res.Outputs, Inputs: res.Inputs,
-		Size: res.Size, SignedTx: res.SignedTx, Submitted: res.Submitted, Queued: res.Queued, ApprovalSkipped: res.ApprovalSkipped,
+		Size: res.Size, SignedTx: res.SignedTx, Submitted: res.Submitted, Queued: res.Queued, Collecting: res.Collecting, ApprovalSkipped: res.ApprovalSkipped,
 		Destination: dst.name, Handle: dst.handle, Encrypted: meta.Encryption != ""}, Sent: plan.Send, Warnings: plan.Warnings}
 	for _, f := range meta.Files {
 		out.MetadataFiles = append(out.MetadataFiles, f.Name)
 	}
 	return out, nil
+}
+
+// payingKey is the key of the paying address; with elsewhere its signing key may be on
+// another computer.
+func payingKey(r ports.NamedReader, name string, elsewhere bool) (custody.KeyRef, error) {
+	key, err := keyring.HeldOrElsewhere(r, custody.RolePayment, name, ErrNoSigningKey, elsewhere)
+	if errors.Is(err, ErrNoSigningKey) {
+		return key, fmt.Errorf("%w: %s", ErrNoSigningKey, name)
+	}
+	return key, err
 }
 
 func hasForceAda(sels []assets.Selection) bool {

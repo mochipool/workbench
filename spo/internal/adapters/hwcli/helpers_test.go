@@ -24,6 +24,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/execx"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -59,7 +60,7 @@ func buildFake(t *testing.T) string {
 		}
 	})
 	if fakeErr != nil {
-		t.Skipf("the fake cardano-hw-cli cannot be built: %v", fakeErr)
+		t.Fatalf("the fake cardano-hw-cli cannot be built (a failure, not a skip: the tests that need it would all pass unrun): %v", fakeErr)
 	}
 	return fakePath
 }
@@ -80,6 +81,7 @@ type fakeCfg struct {
 	DeviceText  string `json:"deviceText"`
 	Action      string `json:"action"`
 	Misbehave   string `json:"misbehave"`
+	Expert      string `json:"expert,omitempty"`
 	Seed        string `json:"seed"`
 	Log         string `json:"log"`
 }
@@ -117,7 +119,7 @@ func (m mapFiles) HardwareSigningFile(_ context.Context, k custody.KeyRef) ([]by
 	name, _ := hwNames.Load(k)
 	b, ok := m[string(k.Role)+"/"+fmt.Sprint(name)]
 	if !ok {
-		return nil, fmt.Errorf("no signing file for %s", k)
+		return nil, fmt.Errorf("%w: no signing file for %s", ports.ErrNotFound, k)
 	}
 	return b, nil
 }
@@ -149,6 +151,7 @@ func newRig(t *testing.T, vendor, app string, mutate ...func(*fakeCfg, *hwcli.Co
 		Files:     r.files,
 		TxID:      bodyID,
 		PolicyID:  native.Ledger{}.PolicyID,
+		BodyKeys:  native.TxViewer{}.BodyKeys,
 		Network:   hwcli.Network{Magic: 2},
 		Timeout:   2 * time.Second,
 		Poll:      20 * time.Millisecond,
@@ -226,7 +229,7 @@ func flagValues(argv []string, flag string) []string {
 }
 
 // export makes a hardware key at a path with the session and stores its signing file.
-func (r *rig) export(s *hwcli.Session, role custody.Role, owner, path string) ports.HardwareKey {
+func (r *rig) export(s *hwcli.Session, role custody.Role, owner, path string) keyport.HardwareKey {
 	r.t.Helper()
 	hk, err := s.ExportHardwareKey(context.Background(), custody.KeyRef{Role: role}, path)
 	if err != nil {
@@ -235,7 +238,7 @@ func (r *rig) export(s *hwcli.Session, role custody.Role, owner, path string) po
 	r.files[string(role)+"/"+owner] = hk.SigningFile
 	// From here on the key of this name has the identity of the key the device
 	// made, so what the device answers is verified against it.
-	if id, err := ports.IdentityOfVKey(role, hk.VKey); err == nil {
+	if id, err := keyport.IdentityOfVKey(role, hk.VKey); err == nil {
 		hwIDs.Store(string(role)+"/"+owner, id)
 		hwNames.Store(custody.KeyRef{Role: role, Identity: id}, owner)
 	}
@@ -246,11 +249,11 @@ func (r *rig) export(s *hwcli.Session, role custody.Role, owner, path string) po
 // export have a hardware signing file, and nothing else is held.
 type hwIndex struct{}
 
-func (hwIndex) Homes(_ context.Context, id identity.Ref) ([]ports.KeyHome, error) {
-	var out []ports.KeyHome
+func (hwIndex) Homes(_ context.Context, id identity.Ref) ([]keyport.KeyHome, error) {
+	var out []keyport.KeyHome
 	for _, role := range custody.Roles() {
 		if _, ok := hwNames.Load(custody.KeyRef{Role: role, Identity: id}); ok {
-			out = append(out, ports.KeyHome{Role: role, Identity: id, HasHardware: true})
+			out = append(out, keyport.KeyHome{Role: role, Identity: id, HasHardware: true})
 		}
 	}
 	return out, nil
@@ -342,7 +345,7 @@ func vaultWithSeed(t *testing.T, file string, envType string, seed []byte) *plai
 	return st
 }
 
-// RoleHistory implements ports.KeyIndex: the test index records none.
+// RoleHistory implements keyport.KeyIndex: the test index records none.
 func (hwIndex) RoleHistory(context.Context, identity.Ref) (custody.RoleHistory, bool, error) {
 	return custody.RoleHistory{}, false, nil
 }

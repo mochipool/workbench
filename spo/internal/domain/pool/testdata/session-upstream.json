@@ -1,0 +1,72 @@
+{
+  "poolName": "p",
+  "poolOwner": [
+    {
+      "ownerName": "a",
+      "ownerWitness": "local"
+    },
+    {
+      "ownerName": "b",
+      "ownerWitness": "external"
+    }
+  ],
+  "poolRewards": "w",
+  "poolPledge": "5",
+  "poolCost": "300000000",
+  "poolMargin": "0.03",
+  "poolRelays": [
+    {
+      "relayType": "IP6",
+      "relayEntry": "2001:db8::1",
+      "relayPort": "3001"
+    },
+    {
+      "relayType": "SRV",
+      "relayEntry": "_cardano._tcp.example.org",
+      "relayPort": ""
+    }
+  ],
+  "poolMetaName": "A <b> & \"c\"",
+  "poolMetaDescription": "Test",
+  "poolMetaTicker": "QRTZ",
+  "poolMetaHomepage": "https://example.org",
+  "poolMetaUrl": "https://example.org/p.json",
+  "poolExtendedMetaUrl": "https://example.org/ext.json",
+  "---": "DO NOT EDIT OR DELETE BELOW THIS LINE",
+  "poolID": "00ff",
+  "myNote": {
+    "b": [
+      1,
+      2.50
+    ],
+    "a": "<x>"
+  },
+  "regEpoch": 512,
+  "regProtectionKey": "k",
+  "regWitness": {
+    "id": 1700000000,
+    "type": "PoolRegistration",
+    "ttl": 1000,
+    "regPayName": "pay",
+    "txBody": {
+      "type": "Tx ConwayEra",
+      "description": "Ledger Cddl Format",
+      "cborHex": "746865206279746573206f662061207472616e73616374696f6e"
+    },
+    "witnesses": {
+      "mypool.node": {
+        "witness": {}
+      },
+      "pay": {
+        "witness": {}
+      },
+      "bob.staking": {
+        "witness": {}
+      }
+    },
+    "regPayAmount": 505000000,
+    "regPayReturn": 100,
+    "hardwareWalletIncluded": "no",
+    "metadataFilesList": "mypool.metadata.json"
+  }
+}

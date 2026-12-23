@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/objstore/s3client"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
+	"github.com/mochipool/workbench/spo/internal/ports/leaseport"
 	"github.com/mochipool/workbench/spo/test/s3stand"
 )
 
@@ -69,7 +69,7 @@ func TestARemovedLeaseIsLapsed(t *testing.T) {
 				e.clock.Advance(step)
 				if renews && i%5 == 0 && held(a) {
 					err := a.Renew(ctxT(t, 5*time.Second))
-					if err != nil && !errors.Is(err, relayport.ErrAuthorityLost) {
+					if err != nil && !errors.Is(err, leaseport.ErrAuthorityLost) {
 						t.Fatalf("the holder's renewal: %v", err)
 					}
 				}
@@ -141,7 +141,7 @@ func TestASlowTakeIsHeldAfterTheDrain(t *testing.T) {
 	done := background(ctxT(t, 10*time.Second), b)
 	waitFor(t, "the waiter's first look", func() bool { return b.looks.Load() >= 1 })
 	e.clock.Advance(times.TakeAfter())
-	waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+	waitDraining(t, b)
 	for range 15 {
 		e.clock.Advance(time.Second)
 		time.Sleep(10 * time.Millisecond)
@@ -171,7 +171,7 @@ func TestA429DuringTheDrainIsSurvived(t *testing.T) {
 	done := background(ctxT(t, 10*time.Second), b)
 	waitFor(t, "the waiter's first look", func() bool { return b.looks.Load() >= 1 })
 	e.clock.Advance(times.TakeAfter())
-	waitFor(t, "the take", func() bool { return e.stored().Holder == b.holder })
+	waitDraining(t, b)
 	for range 15 {
 		e.clock.Advance(time.Second)
 		time.Sleep(10 * time.Millisecond)
@@ -190,7 +190,7 @@ func TestA429DuringTheDrainIsSurvived(t *testing.T) {
 
 // M1. The lease reports its term.
 //
-// spec: SPO-Xobjstore-IF-102, SPO-Xmailbox-IF-031
+// spec: SPO-Xobjstore-IF-102, SPO-Xobjstore-IF-031
 func TestTheLeaseReportsItsTerm(t *testing.T) {
 	e := newEnv(t, false)
 	a, _ := e.lease(nil)
@@ -214,13 +214,13 @@ func TestAMarginUnderAThirdIsRefused(t *testing.T) {
 	for _, m := range []time.Duration{0, 9999 * time.Millisecond} {
 		tm := DefaultTimes()
 		tm.Margin = m
-		if _, err := New(Config{Store: c, NodeKey: nodeKey, Clock: e.clock, Wall: e.clock.Now, Times: tm}); !errors.Is(err, ErrInvalidConfig) {
+		if _, err := New(Config{Store: c, Key: leaseKey, Workspace: wsID, Clock: e.clock, Wall: e.clock.Now, Times: tm}); !errors.Is(err, ErrInvalidConfig) {
 			t.Errorf("margin %v: %v", m, err)
 		}
 	}
 	tm := DefaultTimes()
 	tm.Margin = 10 * time.Second
-	if _, err := New(Config{Store: c, NodeKey: nodeKey, Clock: e.clock, Wall: e.clock.Now, Times: tm}); err != nil {
+	if _, err := New(Config{Store: c, Key: leaseKey, Workspace: wsID, Clock: e.clock, Wall: e.clock.Now, Times: tm}); err != nil {
 		t.Fatalf("a margin of exactly a third: %v", err)
 	}
 	for _, m := range []string{"0", "9999"} {
@@ -251,7 +251,7 @@ func TestARecordedDurationIsCapped(t *testing.T) {
 func TestAClockWithoutAMonotonicReadingNeedsAWall(t *testing.T) {
 	e := newEnv(t, false)
 	c, _ := e.client("")
-	if _, err := New(Config{Store: c, NodeKey: nodeKey, Clock: e.clock}); !errors.Is(err, ErrInvalidConfig) {
+	if _, err := New(Config{Store: c, Key: leaseKey, Workspace: wsID, Clock: e.clock}); !errors.Is(err, ErrInvalidConfig) {
 		t.Fatalf("a manual clock without a wall clock: %v", err)
 	}
 }
@@ -259,7 +259,7 @@ func TestAClockWithoutAMonotonicReadingNeedsAWall(t *testing.T) {
 // L4. Lose ends the lease: Until is not held, Lost is closed, a renewal is a
 // loss and sends nothing.
 //
-// spec: SPO-Xmailbox-IF-031, SPO-Xobjstore-IF-104
+// spec: SPO-Xobjstore-IF-031, SPO-Xobjstore-IF-104
 func TestLoseEndsTheLease(t *testing.T) {
 	e := newEnv(t, false)
 	initLease(t, e)
@@ -275,15 +275,15 @@ func TestLoseEndsTheLease(t *testing.T) {
 	if len(e.requests(aid)) != n {
 		t.Fatal("a renewal after Lose was sent")
 	}
-	if _, _, err := relayport.RequestContext(t.Context(), a, e.clock.Now(), time.Second); !errors.Is(err, relayport.ErrAuthorityLost) {
+	if _, _, err := leaseport.RequestContext(t.Context(), a, e.clock.Now(), time.Second); !errors.Is(err, leaseport.ErrAuthorityLost) {
 		t.Fatalf("a request after Lose: %v", err)
 	}
 }
 
-// L4. A renewal in flight when the relay declares the loss (Lose) cannot
+// L4. A renewal in flight when the holder declares the loss (Lose) cannot
 // extend the lease, even when the store confirms it afterwards.
 //
-// spec: SPO-Xmailbox-IF-031, SPO-Xobjstore-IF-104
+// spec: SPO-Xobjstore-IF-031, SPO-Xobjstore-IF-104
 func TestARenewalAbandonedByLoseDoesNotExtendTheLease(t *testing.T) {
 	e := newInitEnv(t, false)
 	a, _ := e.lease(nil)
@@ -307,7 +307,7 @@ func TestARenewalAbandonedByLoseDoesNotExtendTheLease(t *testing.T) {
 // L4. A lease lost (Lose) while its Acquire still waits never holds: its take
 // is not confirmed, and Acquire returns the loss.
 //
-// spec: SPO-Xmailbox-IF-031, SPO-Xobjstore-IF-103
+// spec: SPO-Xobjstore-IF-031, SPO-Xobjstore-IF-103
 func TestALeaseLostWhileWaitingNeverHolds(t *testing.T) {
 	e := newInitEnv(t, false)
 	a, _ := e.lease(nil)
@@ -349,7 +349,7 @@ func TestTheDefaultWallClock(t *testing.T) {
 		t.Fatal("the wrapper has no monotonic reading")
 	}
 	c, aid := e.client("")
-	a, err := New(Config{Store: c, NodeKey: nodeKey, Clock: mc, Times: testTimes(), Tick: time.Millisecond})
+	a, err := New(Config{Store: c, Key: leaseKey, Workspace: wsID, Clock: mc, Times: testTimes(), Tick: time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,18 +380,18 @@ func TestInit(t *testing.T) {
 	t.Run("an empty store", func(t *testing.T) {
 		e := newEnv(t, false)
 		c, id := e.client("")
-		if err := Init(ctxT(t, 5*time.Second), c, nodeKey); err != nil {
+		if err := Init(ctxT(t, 5*time.Second), c, leaseKey, wsID); err != nil {
 			t.Fatal(err)
 		}
-		if got := e.stored(); got != InitRecord(nodeKey) || got.State != StateReleased || got.Holder != InitHolder {
+		if got := e.stored(); got != InitRecord(wsID) || got.State != StateReleased || got.Holder != InitHolder {
 			t.Fatalf("stored %+v", got)
 		}
 		reqs := e.requests(id)
-		if len(reqs) != 1 || reqs[0].Op != s3stand.OpPut || reqs[0].IfNoneMatch != "*" {
-			t.Fatalf("Init sent %+v, want one create", reqs)
+		if len(reqs) != 2 || reqs[0].Op != s3stand.OpGet || reqs[1].Op != s3stand.OpPut || reqs[1].IfNoneMatch != "*" {
+			t.Fatalf("Init sent %+v, want a look and a create", reqs)
 		}
-		// a second Init: refused by the store (412), the record read and left
-		if err := Init(context.Background(), c, nodeKey); err != nil {
+		// a second Init: the record is read and left
+		if err := Init(context.Background(), c, leaseKey, wsID); err != nil {
 			t.Fatalf("a second Init: %v", err)
 		}
 		if v := e.srv.Versions(workBucket, leaseKey); len(v) != 1 {
@@ -403,37 +403,54 @@ func TestInit(t *testing.T) {
 		if got := e.stored(); got.Generation != 2 || got.Counter != 2 || got.Holder != l.holder {
 			t.Fatalf("the first take stored %+v", got)
 		}
-		if err := Init(ctxT(t, 5*time.Second), c, nodeKey); err != nil {
+		if err := Init(ctxT(t, 5*time.Second), c, leaseKey, wsID); err != nil {
 			t.Fatalf("Init over a held record: %v", err)
 		}
 		if e.stored().Holder != l.holder {
 			t.Fatal("Init changed a held record")
 		}
 	})
+	t.Run("a store that ignores If-None-Match", func(t *testing.T) {
+		// spec: SPO-Xobjstore-INV-700
+		e := newEnv(t, false)
+		c, _ := e.client("")
+		if err := Init(ctxT(t, 5*time.Second), c, leaseKey, wsID); err != nil {
+			t.Fatal(err)
+		}
+		l, _ := e.lease(nil)
+		acquire(t, l)
+		e.srv.Do(func() { e.bucket.IgnoreIfNoneMatch = true })
+		if err := Init(ctxT(t, 5*time.Second), c, leaseKey, wsID); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.stored(); got.Holder != l.holder || got.State != StateHeld {
+			t.Fatalf("Init took the lease from its holder: %+v", got)
+		}
+	})
 	t.Run("a lost answer", func(t *testing.T) {
 		e := newEnv(t, true)
 		e.srv.Inject(s3stand.Fault{Kind: s3stand.FaultLoseResponse, Op: s3stand.OpPut, Key: leaseKey, Count: 1})
 		c, _ := e.client("")
-		if err := Init(ctxT(t, 5*time.Second), c, nodeKey); err != nil {
+		if err := Init(ctxT(t, 5*time.Second), c, leaseKey, wsID); err != nil {
 			t.Fatal(err)
 		}
-		if got := e.stored(); got != InitRecord(nodeKey) {
+		if got := e.stored(); got != InitRecord(wsID) {
 			t.Fatalf("stored %+v", got)
 		}
 	})
-	other := "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	other := "fedcba9876543210fedcba9876543210"
 	for name, tc := range map[string]struct {
 		body []byte
 		want error
 	}{
-		"garbage":          {[]byte("hello\n"), ErrUnreadable},
-		"another node key": {func() []byte { b, _ := Encode(InitRecord(other)); return b }(), ErrForeignLease},
+		"garbage":           {[]byte("hello\n"), ErrUnreadable},
+		"another workspace": {func() []byte { b, _ := Encode(InitRecord(other)); return b }(), ErrForeignLease},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, false)
 			e.srv.AdminPutVersion(workBucket, leaseKey, tc.body)
 			c, _ := e.client("")
-			if err := Init(ctxT(t, 5*time.Second), c, nodeKey); !errors.Is(err, tc.want) {
+			if err := Init(ctxT(t, 5*time.Second), c, leaseKey, wsID); !errors.Is(err, tc.want) {
 				t.Fatalf("Init: %v, want %v", err, tc.want)
 			}
 			if b, _ := e.srv.Current(workBucket, leaseKey); string(b) != string(tc.body) {
@@ -441,13 +458,13 @@ func TestInit(t *testing.T) {
 			}
 		})
 	}
-	if err := Init(context.Background(), nil, nodeKey); !errors.Is(err, ErrInvalidConfig) {
+	if err := Init(context.Background(), nil, leaseKey, wsID); !errors.Is(err, ErrInvalidConfig) {
 		t.Fatalf("Init without a store: %v", err)
 	}
 }
 
 // PRE-102. The refusal of an unreadable object tells the operator to
-// overwrite it with a released record with the store tool, never to remove
+// overwrite it with a released record, never to remove
 // it (a removed object is lapsed, and the wait would be spent for nothing).
 //
 // spec: SPO-Xobjstore-PRE-102
@@ -456,7 +473,7 @@ func TestTheRefusalSaysOverwriteNotRemove(t *testing.T) {
 	e.srv.AdminPutVersion(workBucket, leaseKey, []byte("hello\n"))
 	l, _ := e.lease(nil)
 	err := l.Acquire(ctxT(t, 5*time.Second))
-	if !errors.Is(err, ErrUnreadable) || !strings.Contains(err.Error(), "overwrite "+leaseKey+" with a released record with the store tool") || strings.Contains(err.Error(), "before removing") {
+	if !errors.Is(err, ErrUnreadable) || !strings.Contains(err.Error(), "overwrite "+leaseKey+" with a released record") || strings.Contains(err.Error(), "before removing") {
 		t.Fatalf("the refusal: %v", err)
 	}
 }
@@ -469,6 +486,9 @@ func TestTheRefusalSaysOverwriteNotRemove(t *testing.T) {
 //
 // spec: SPO-Xobjstore-IF-103, SPO-Xobjstore-INV-102
 func TestRaceForAnAbsentLease(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: repeated rounds of a race between holders")
+	}
 	times := DefaultTimes()
 	for round := range 4 {
 		e := newEnv(t, round%2 == 1)
@@ -714,7 +734,7 @@ func TestARenewalOfUnknownOutcomeIsResentWithTheSameBytes(t *testing.T) {
 	})
 	t.Run("late apply after another holder took over", func(t *testing.T) {
 		e, a, dp, id := setup(t)
-		other, err := Encode(Record{Node: nodeKey, Holder: strings.Repeat("e", 32), Generation: 9, Counter: 9, Duration: 30 * time.Second, Margin: 10 * time.Second, State: StateHeld})
+		other, err := Encode(Record{Workspace: wsID, Device: NoDevice, Holder: strings.Repeat("e", 32), Generation: 9, Counter: 9, Duration: 30 * time.Second, Margin: 10 * time.Second, State: StateHeld})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -733,4 +753,35 @@ func TestARenewalOfUnknownOutcomeIsResentWithTheSameBytes(t *testing.T) {
 			t.Fatal("the lost holder sent requests")
 		}
 	})
+}
+
+// Peek names the holder and its device without writing, an absent object is
+// said to be absent, and Writer is what the record in the store names.
+//
+// spec: SPO-Xobjstore-IF-107
+func TestPeekNamesTheHolder(t *testing.T) {
+	e := newInitEnv(t, false)
+	a, _ := e.lease(func(c *Config) { c.Device = "office-laptop" })
+	if id, gen := a.Writer(); id == "" || gen != 0 {
+		t.Fatalf("before the take: %q %d", id, gen)
+	}
+	acquire(t, a)
+	c, pid := e.client("")
+	r, found, err := Peek(ctxT(t, 5*time.Second), c, leaseKey, wsID)
+	id, gen := a.Writer()
+	if err != nil || !found || r.Device != "office-laptop" || r.State != StateHeld || r.Holder != id || r.Generation != gen || gen == 0 {
+		t.Fatalf("%+v %v %v; the holder is %s generation %d", r, found, err, id, gen)
+	}
+	if _, _, err := Peek(ctxT(t, 5*time.Second), c, leaseKey, strings.Repeat("e", 32)); !errors.Is(err, ErrForeignLease) {
+		t.Fatalf("another workspace: %v", err)
+	}
+	e.srv.AdminDeleteMarker(workBucket, leaseKey)
+	if _, found, err := Peek(ctxT(t, 5*time.Second), c, leaseKey, wsID); err != nil || found {
+		t.Fatalf("absent: %v %v", found, err)
+	}
+	for _, q := range e.requests(pid) {
+		if q.Op != s3stand.OpGet {
+			t.Fatalf("Peek sent %+v", q)
+		}
+	}
 }

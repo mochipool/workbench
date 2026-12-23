@@ -23,6 +23,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -48,11 +50,11 @@ func (f *fakeChain) ProtocolParameters(context.Context) (chain.ProtocolParameter
 }
 
 type fakeQueue struct {
-	got []ports.QueuedTx
+	got []txport.QueuedTx
 	err error
 }
 
-func (q *fakeQueue) Enqueue(_ context.Context, tx ports.QueuedTx) error {
+func (q *fakeQueue) Enqueue(_ context.Context, tx txport.QueuedTx) error {
 	if q.err != nil {
 		return q.err
 	}
@@ -117,7 +119,7 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	led := native.Ledger{}
-	acc, err := wallet.GeneratePaymentAccount{Store: store, KeyGen: native.SoftwareKeys{}, Addresses: led, NetworkID: ports.NetworkTestnet}.
+	acc, err := wallet.GeneratePaymentAccount{Store: store, KeyGen: native.SoftwareKeys{}, Addresses: led, NetworkID: chainport.NetworkTestnet}.
 		Run(context.Background(), wallet.GeneratePaymentRequest{Name: "w"})
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +143,7 @@ func (w *world) policy(name string, lifetime uint64) PolicyGenerated {
 func (w *world) base(queue bool) Base {
 	led := native.Ledger{}
 	b := Base{Store: w.store, Signers: native.Signers{Vault: w.store.Anchor()}, Utxos: w.chain, Params: w.chain, Tip: w.chain, Addresses: led,
-		Policies: led, Min: led, Fees: led, Bodies: led, Assembler: led, Clock: w.clock, NetworkID: ports.NetworkTestnet, Approval: txflow.ApprovalSkip}
+		Policies: led, Min: led, Fees: led, Bodies: led, Assembler: led, Clock: w.clock, NetworkID: chainport.NetworkTestnet, Approval: txflow.ApprovalSkip}
 	if queue {
 		b.Queue = w.queue
 	} else {

@@ -13,6 +13,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/nodeport"
 )
 
 // ImportWorkspace reads an upstream script directory and writes what it
@@ -41,11 +44,11 @@ type ImportWorkspace struct {
 	Dest ports.NamedStore
 	// Decryptor opens upstream-encrypted keys (the gpg adapter). May be nil
 	// when the directory has none.
-	Decryptor ports.KeyDecryptor
+	Decryptor keyport.KeyDecryptor
 	// Deriver and Addresses enable the consistency checks (native
 	// adapters). When nil the checks are skipped and the report says so.
-	Deriver   ports.VerificationKeyDeriver
-	Addresses ports.AddressInspector
+	Deriver   keyport.VerificationKeyDeriver
+	Addresses chainport.AddressInspector
 	// Open opens a source directory by path for a selective import
 	// (Import). Run does not use it.
 	Open func(dir string) (Source, error)
@@ -58,9 +61,9 @@ type ImportWorkspace struct {
 	// check looks at the key the signing key really holds and not only at the
 	// root the verification key file declares. May be nil (the check then covers
 	// the declared key only).
-	HotDeriver ports.HotVKeyDeriver
+	HotDeriver nodeport.HotVKeyDeriver
 	History    func(ctx context.Context, id identity.Ref) (custody.RoleHistory, bool, error)
-	Homes      func(ctx context.Context, id identity.Ref) ([]ports.KeyHome, error)
+	Homes      func(ctx context.Context, id identity.Ref) ([]keyport.KeyHome, error)
 }
 
 // ErrRelabelledHotKey means a verification key imported as a VRF or KES key is
@@ -70,7 +73,7 @@ var ErrRelabelledHotKey = errors.New("the public key of this hot key is also a r
 // checkHotRelabel refuses the verification key envelope b of a VRF or KES key
 // when its Ed25519 identity has a role history or a non-hot home.
 func (u ImportWorkspace) checkHotRelabel(ctx context.Context, b []byte) error {
-	env, err := pool.ParseEnvelope(b)
+	env, err := keyfile.ParseEnvelope(b)
 	if err != nil {
 		return nil // malformed content is refused elsewhere
 	}
@@ -97,7 +100,7 @@ func (u ImportWorkspace) checkRelabelPub(ctx context.Context, pub []byte, coldOn
 		h, ok, herr := u.History(ctx, eid)
 		switch {
 		case herr != nil:
-			return fmt.Errorf("%w: %v", ports.ErrUnreadableRecords, herr)
+			return fmt.Errorf("%w: %v", keyport.ErrUnreadableRecords, herr)
 		case ok && !coldOnly && len(h.Roles()) > 0:
 			return fmt.Errorf("%w: the workspace records it with roles", ErrRelabelledHotKey)
 		case ok && coldOnly && h.HasColdRole():
@@ -107,7 +110,7 @@ func (u ImportWorkspace) checkRelabelPub(ctx context.Context, pub []byte, coldOn
 	if u.Homes != nil {
 		hs, herr := u.Homes(ctx, eid)
 		if herr != nil {
-			return fmt.Errorf("%w: %v", ports.ErrUnreadableRecords, herr)
+			return fmt.Errorf("%w: %v", keyport.ErrUnreadableRecords, herr)
 		}
 		for _, h := range hs {
 			if coldOnly && h.Role.IsCold() || !coldOnly && h.Role != custody.RoleKES && h.Role != custody.RoleVRF {
@@ -156,7 +159,9 @@ func (u ImportWorkspace) Run(ctx context.Context, opts ImportOptions) (*Report, 
 		req.Only = append(req.Only, Selector{Name: o})
 	}
 	req.All = len(opts.Owners) == 0
-	return u.importRepeating(ctx, req, []srcDir{{dir: "/", store: u.Source, vault: u.SourceVault, lister: u.Lister}})
+	rep, err := u.importRepeating(ctx, req, []srcDir{{dir: "/", store: u.Source, vault: u.SourceVault, lister: u.Lister}})
+	loneStakeKeys(rep)
+	return rep, err
 }
 
 // prepared is one owner after the plan phase: every check that can refuse it
@@ -274,7 +279,7 @@ func (u ImportWorkspace) prepareOwner(ctx context.Context, src srcDir, owner str
 				fail(r, "not a signing key envelope")
 			case info.Form == keyfile.FormPlain:
 				var kerr error
-				_ = buf.Use(func(b []byte) error { kerr = ports.CheckEnvelopeKind(r.Kind, b); return nil })
+				_ = buf.Use(func(b []byte) error { kerr = keyport.CheckEnvelopeKind(r.Kind, b); return nil })
 				if kerr != nil {
 					fail(r, "the key's envelope type does not match its file kind: it would be sealed under the wrong class")
 					break
@@ -333,7 +338,7 @@ func (u ImportWorkspace) prepareOwner(ctx context.Context, src srcDir, owner str
 			}
 			// a Calidus or Catalyst voting key that is a known cold key
 			if p.sec == nil && (p.dst.Kind == ports.CalidusVKey || p.dst.Kind == ports.VotingVKey) {
-				if env, perr := pool.ParseEnvelope(p.data); perr == nil {
+				if env, perr := keyfile.ParseEnvelope(p.data); perr == nil {
 					if pub, kerr := identity.PublicKeyOfCborHex(env.CborHex); kerr == nil {
 						if err := u.checkRelabelPub(ctx, pub, true); err != nil {
 							fail(p.src, err.Error())
@@ -437,7 +442,7 @@ func coldKeyNotes(ws *wsSnapshot, final string, plan []planned, verb string) map
 	out := map[ports.NamedRef]string{}
 	cold := func(get func(ports.NamedRef) ([]byte, bool), name string) []byte {
 		if b, ok := get(ports.NamedRef{Name: name, Kind: ports.NodeVKey}); ok {
-			if env, err := pool.ParseEnvelope(b); err == nil {
+			if env, err := keyfile.ParseEnvelope(b); err == nil {
 				if k, err := env.Key32(); err == nil {
 					return k
 				}
@@ -614,9 +619,9 @@ func (u ImportWorkspace) openEncrypted(ctx context.Context, r ports.NamedRef, bu
 	}
 	cbor, err := pw.open(ctx, u.Decryptor, enc.EncrHex)
 	switch {
-	case errors.Is(err, ports.ErrWrongPassphrase):
+	case errors.Is(err, keyport.ErrWrongPassphrase):
 		return nil, "the password does not open this key"
-	case errors.Is(err, ports.ErrMalformedCiphertext):
+	case errors.Is(err, keyport.ErrMalformedCiphertext):
 		return nil, "the encrypted key is not a valid gpg message"
 	case err != nil:
 		return nil, "the key could not be decrypted"

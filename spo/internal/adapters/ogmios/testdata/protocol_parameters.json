@@ -1,0 +1,86 @@
+{
+ "jsonrpc": "2.0",
+ "method": "queryLedgerState/protocolParameters",
+ "result": {
+  "minFeeCoefficient": 44,
+  "minFeeConstant": {
+   "ada": {
+    "lovelace": 155381
+   }
+  },
+  "minFeeReferenceScripts": {
+   "range": 25600,
+   "base": 15,
+   "multiplier": 1.2
+  },
+  "minUtxoDepositCoefficient": 4310,
+  "minUtxoDepositConstant": {
+   "ada": {
+    "lovelace": 0
+   }
+  },
+  "maxBlockBodySize": {
+   "bytes": 90112
+  },
+  "maxBlockHeaderSize": {
+   "bytes": 1100
+  },
+  "maxTransactionSize": {
+   "bytes": 16384
+  },
+  "maxValueSize": {
+   "bytes": 5000
+  },
+  "stakeCredentialDeposit": {
+   "ada": {
+    "lovelace": 2000000
+   }
+  },
+  "stakePoolDeposit": {
+   "ada": {
+    "lovelace": 500000000
+   }
+  },
+  "stakePoolRetirementEpochBound": 18,
+  "stakePoolPledgeInfluence": "3/10",
+  "minStakePoolCost": {
+   "ada": {
+    "lovelace": 170000000
+   }
+  },
+  "desiredNumberOfStakePools": 500,
+  "monetaryExpansion": "3/1000",
+  "treasuryExpansion": "1/5",
+  "collateralPercentage": 150,
+  "maxCollateralInputs": 3,
+  "scriptExecutionPrices": {
+   "memory": "577/10000",
+   "cpu": "721/10000000"
+  },
+  "maxExecutionUnitsPerTransaction": {
+   "memory": 16500000,
+   "cpu": 10000000000
+  },
+  "maxExecutionUnitsPerBlock": {
+   "memory": 72000000,
+   "cpu": 20000000000
+  },
+  "governanceActionLifetime": 30,
+  "governanceActionDeposit": {
+   "ada": {
+    "lovelace": 100000000000
+   }
+  },
+  "delegateRepresentativeDeposit": {
+   "ada": {
+    "lovelace": 500000000
+   }
+  },
+  "delegateRepresentativeMaxIdleTime": 31,
+  "version": {
+   "major": 10,
+   "minor": 2
+  }
+ },
+ "id": null
+}

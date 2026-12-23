@@ -14,9 +14,12 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -32,18 +35,18 @@ const (
 // fakeIssuer is a signer: it records what it was asked and returns a marker
 // instead of a certificate.
 type fakeIssuer struct {
-	calls []ports.OpCertRequest
+	calls []signatureport.OpCertRequest
 	err   error
 	hook  func()
 	// wrong, when set, builds the answer instead of a correct certificate.
-	wrong func(ports.OpCertRequest) []byte
+	wrong func(signatureport.OpCertRequest) []byte
 }
 
 func (f *fakeIssuer) Profile() custody.Profile {
 	return custody.NewProfile("fake").Allow(custody.RolePoolCold, custody.OpIssueOpCert)
 }
 
-func (f *fakeIssuer) IssueOpCert(_ context.Context, _ custody.Key[custody.PoolCold], req ports.OpCertRequest) ([]byte, error) {
+func (f *fakeIssuer) IssueOpCert(_ context.Context, _ custody.Key[custody.PoolCold], req signatureport.OpCertRequest) ([]byte, error) {
 	f.calls = append(f.calls, req)
 	if f.hook != nil {
 		f.hook()
@@ -81,17 +84,17 @@ func signedOpCert(priv ed25519.PrivateKey, kes []byte, counter, period uint64) [
 	b = append(b, cborHead(0, period)...)
 	b = append(append(b, cborHead(2, 64)...), sig...)
 	b = append(append(b, cborHead(2, 32)...), priv.Public().(ed25519.PublicKey)...)
-	return pool.MarshalEnvelope(pool.Envelope{Type: pool.TypeOpCert, CborHex: hex.EncodeToString(b)})
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: pool.TypeOpCert, CborHex: hex.EncodeToString(b)})
 }
 
 // directory has a signer for the vault keys only, like the real build with no
 // device: a key with only a hardware file has no signer.
 type directory struct {
-	vault ports.Signer
+	vault keyport.Signer
 	store ports.NamedStore
 }
 
-func (d directory) SignerFor(k custody.KeyRef) (ports.Signer, error) {
+func (d directory) SignerFor(k custody.KeyRef) (keyport.Signer, error) {
 	anchored, ok := labels.AnchorOf(d.store)
 	if !ok {
 		return nil, errors.New("the test store has no anchor level")
@@ -101,15 +104,15 @@ func (d directory) SignerFor(k custody.KeyRef) (ports.Signer, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := ports.SecretHome(homes, k.Role); ok {
+	if _, ok := keyport.SecretHome(homes, k.Role); ok {
 		return d.vault, nil
 	}
 	return nil, errors.New("no hardware signer is configured")
 }
 
-// Connected implements ports.SignerDirectory.
-func (d directory) Connected(k custody.KeyRef) ([]ports.ConnectedSigner, error) {
-	return ports.ConnectedVia(d, k)
+// Connected implements keyport.SignerDirectory.
+func (d directory) Connected(k custody.KeyRef) ([]keyport.ConnectedSigner, error) {
+	return keyport.ConnectedVia(d, k)
 }
 
 type fakeTip struct {
@@ -331,7 +334,29 @@ func TestColdKeyHolderSelection(t *testing.T) {
 }
 
 // spec: SPO-04d-IF-002, SPO-04d-PR-001, SPO-04d-OUT-005
+type syncState bool
+
+func (s syncState) Source() chain.Source                 { return "test" }
+func (s syncState) Synced(context.Context) (bool, error) { return bool(s), nil }
+
+// A provider that is behind gives an old counter: nothing is signed or written.
 //
+// spec: SPO-04d-PRE-001
+func TestIssueRefusesAProviderThatIsNotSynced(t *testing.T) {
+	e := newIssueEnv(t, 5, chain.Value[uint64](4))
+	e.uc.Sync = syncState(false)
+	if _, err := e.uc.Run(context.Background(), "mypool", IssueOptions{}); !errors.Is(err, ErrProviderNotSynced) {
+		t.Fatalf("%v", err)
+	}
+	if len(e.signer.calls) != 0 || e.counterFile(t).Next != 5 {
+		t.Error("something was signed or written")
+	}
+	e.uc.Sync = syncState(true)
+	if _, err := e.uc.Run(context.Background(), "mypool", IssueOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Decision (PR-001): the "use the given counter?" prompt becomes the
 // explicit option CounterOverride; passing it is the confirmation. The
 // stored counter file is replaced, so after the issue it holds override + 1.
@@ -557,16 +582,22 @@ func mustOC(t *testing.T, b []byte) pool.OpCert {
 func TestAnOpCertNotMadeByTheDemandedKeyOrNotOverTheDemandedFieldsIsRefused(t *testing.T) {
 	other := ed25519.NewKeyFromSeed([]byte("fedcba9876543210fedcba9876543210"))
 	for name, c := range map[string]struct {
-		build func(ports.OpCertRequest) []byte
+		build func(signatureport.OpCertRequest) []byte
 		want  error
 	}{
-		"another cold key": {func(r ports.OpCertRequest) []byte { return signedOpCert(other, r.KesVKey, r.Counter, r.KesPeriod) }, custody.ErrOpCertKey},
-		"another counter":  {func(r ports.OpCertRequest) []byte { return signedOpCert(coldPriv, r.KesVKey, r.Counter+1, r.KesPeriod) }, custody.ErrOpCertField},
-		"another period":   {func(r ports.OpCertRequest) []byte { return signedOpCert(coldPriv, r.KesVKey, r.Counter, r.KesPeriod+1) }, custody.ErrOpCertField},
-		"another KES key": {func(r ports.OpCertRequest) []byte {
+		"another cold key": {func(r signatureport.OpCertRequest) []byte {
+			return signedOpCert(other, r.KesVKey, r.Counter, r.KesPeriod)
+		}, custody.ErrOpCertKey},
+		"another counter": {func(r signatureport.OpCertRequest) []byte {
+			return signedOpCert(coldPriv, r.KesVKey, r.Counter+1, r.KesPeriod)
+		}, custody.ErrOpCertField},
+		"another period": {func(r signatureport.OpCertRequest) []byte {
+			return signedOpCert(coldPriv, r.KesVKey, r.Counter, r.KesPeriod+1)
+		}, custody.ErrOpCertField},
+		"another KES key": {func(r signatureport.OpCertRequest) []byte {
 			return signedOpCert(coldPriv, append([]byte{0xff}, r.KesVKey[1:]...), r.Counter, r.KesPeriod)
 		}, custody.ErrOpCertField},
-		"not a certificate": {func(ports.OpCertRequest) []byte { return []byte("opcert") }, pool.ErrBadOpCert},
+		"not a certificate": {func(signatureport.OpCertRequest) []byte { return []byte("opcert") }, pool.ErrBadOpCert},
 	} {
 		e := newIssueEnv(t, 5, chain.Value[uint64](4))
 		e.signer.wrong = c.build

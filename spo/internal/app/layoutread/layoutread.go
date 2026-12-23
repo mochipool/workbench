@@ -9,7 +9,8 @@ import (
 	"errors"
 
 	"github.com/mochipool/workbench/spo/internal/domain/layout"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
 )
 
 // Refusals. Each wraps a message that names what failed.
@@ -85,9 +86,9 @@ type Locked struct {
 
 // LockedInput is what the locked pass needs.
 type LockedInput struct {
-	Reader ports.ObjectReader
+	Reader objectport.ObjectReader
 	Pin    Pin
 	Opt    Options
 	// Tables is the store's unlock-policy check on the slot table.
-	Tables ports.SlotTableChecker
+	Tables layoutport.SlotTableChecker
 }

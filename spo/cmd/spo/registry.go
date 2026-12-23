@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package main
 
 import (
@@ -17,6 +19,9 @@ import (
 // upstream testnet host no longer resolves (adapters/tokenregistry), so the
 // operator names a server of their own.
 func registryURL(o cli.WireOptions) string {
+	if o.Config.Registry != nil && o.Config.Registry.URL == cli.HostOff {
+		return ""
+	}
 	if o.Config.Registry != nil && o.Config.Registry.URL != "" {
 		return o.Config.Registry.URL
 	}
@@ -30,6 +35,10 @@ func registryURL(o cli.WireOptions) string {
 // there is none. Offline mode makes no request and sets none.
 func wireRegistry(env *cli.Env, o cli.WireOptions) {
 	url := registryURL(o)
+	if o.Config.Registry != nil && o.Config.Registry.URL == cli.HostOff {
+		env.Absent(cli.CapTokenRegistry, "the token registry is switched off ([registry] url in spo.toml is \"off\")")
+		return
+	}
 	if url == "" {
 		env.Absent(cli.CapTokenRegistry, fmt.Sprintf("the %s network has no working token-registry server (the upstream testnet host no longer resolves): set url in the [registry] section of spo.toml", o.Config.Network))
 		return
@@ -41,6 +50,7 @@ func wireRegistry(env *cli.Env, o cli.WireOptions) {
 	}
 	env.Registry = c
 	env.Endpoints[c.Registry()] = url
+	env.Hosts = append(env.Hosts, cli.HostUse{URL: url, For: "token registry (asset meta check, token names in confirmations)", Setting: "[registry] url", Chosen: o.Config.Registry != nil && o.Config.Registry.URL != ""})
 }
 
 // logoFiles reads the PNG a record's metaLogoPNG names. A relative path is

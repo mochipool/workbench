@@ -1,7 +1,9 @@
 package koios
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -11,7 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 )
 
-// PoolState implements ports.PoolStateReader: POST /pool_info with
+// PoolState implements chainport.PoolStateReader: POST /pool_info with
 // {"_pool_bech32_ids":["pool1..."]}, the request OpCertCounter makes. The
 // corpus has no requirement id for pool_info registration (upstream's light
 // mode reads only the opcert counter from it), so this read is specified by
@@ -34,7 +36,9 @@ import (
 //     non-negative integer: Unknown with the reason.
 //
 // Name and ticker come from meta_json when it is an object with string
-// fields; they are display only, so anything else leaves them empty.
+// fields; they are display only, so anything else leaves them empty. The same
+// holds for pledge, fixed_cost, margin, reward_addr, meta_url and meta_hash:
+// what the pool's latest registration says, shown by `spo pool status`.
 func (c *Client) PoolState(ctx context.Context, pool chain.PoolID) (chain.Reading[chain.PoolState], error) {
 	unknown := func(why string) (chain.Reading[chain.PoolState], error) {
 		return chain.Unknown[chain.PoolState](why), nil
@@ -52,6 +56,15 @@ func (c *Client) PoolState(ctx context.Context, pool chain.PoolID) (chain.Readin
 		Status   optional[string]      `json:"pool_status"`
 		Retiring optional[uintVal]     `json:"retiring_epoch"`
 		Meta     optional[metaDisplay] `json:"meta_json"`
+		// What the registration says, for display only: a member of another
+		// shape than the recorded one (testdata/README.md) is left out and does
+		// not fail the answer, as with meta_json.
+		Pledge   json.RawMessage `json:"pledge"`
+		Cost     json.RawMessage `json:"fixed_cost"`
+		Margin   json.RawMessage `json:"margin"`
+		Reward   json.RawMessage `json:"reward_addr"`
+		MetaURL  json.RawMessage `json:"meta_url"`
+		MetaHash json.RawMessage `json:"meta_hash"`
 	}
 	if err := strictUnmarshal(body, &rows); err != nil {
 		return unknown("pool_info answer is not a JSON array of pools: " + prefix([]byte(err.Error())))
@@ -85,11 +98,45 @@ func (c *Client) PoolState(ctx context.Context, pool chain.PoolID) (chain.Readin
 	default:
 		return unknown(fmt.Sprintf("unrecognised pool_status %q", prefix([]byte(row.Status.val))))
 	}
-	ps := chain.PoolState{ID: pool, Status: status, RetiringEpoch: retEpoch}
+	ps := chain.PoolState{ID: pool, Status: status, RetiringEpoch: retEpoch,
+		Pledge: lovelaceOf(row.Pledge, "pledge"), Cost: lovelaceOf(row.Cost, "fixed_cost"),
+		Margin: numberText(row.Margin), RewardAddress: stringOf(row.Reward), MetaURL: stringOf(row.MetaURL), MetaHash: stringOf(row.MetaHash)}
 	if row.Meta.present && !row.Meta.null {
 		ps.Name, ps.Ticker = row.Meta.val.Name, row.Meta.val.Ticker
 	}
 	return chain.Value(ps), nil
+}
+
+// lovelaceOf is an amount of pool_info as a reading: anything but a
+// non-negative integer (absent, null, another shape) is unknown, with the
+// member's name as the reason.
+func lovelaceOf(raw json.RawMessage, member string) chain.Reading[chain.Lovelace] {
+	var v uintVal
+	if len(raw) == 0 || v.UnmarshalJSON(raw) != nil {
+		return chain.Unknown[chain.Lovelace]("pool_info has no " + member)
+	}
+	return chain.Value(chain.Lovelace(v))
+}
+
+// stringOf is a JSON string, or nothing for anything else.
+func stringOf(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return s
+}
+
+// numberText is a JSON number as its own digits (Koios states the margin as
+// 0.01), or nothing for anything else.
+func numberText(raw json.RawMessage) string {
+	var n json.Number
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if len(raw) == 0 || raw[0] == '"' || dec.Decode(&n) != nil {
+		return ""
+	}
+	return n.String()
 }
 
 // metaDisplay reads name and ticker leniently: a meta_json of another shape
@@ -119,7 +166,7 @@ func drepBech32(id chain.DRepID) string {
 	return s
 }
 
-// DRepState implements ports.DRepStateReader: POST /drep_info with
+// DRepState implements chainport.DRepStateReader: POST /drep_info with
 // {"_drep_ids":["<CIP-129 drep id>"]} (SPO-Clight-EXT-007).
 //
 //   - drep_status "registered" gives Value with the deposit, which must be a

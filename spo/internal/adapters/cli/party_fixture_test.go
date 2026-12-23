@@ -11,6 +11,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/adapters/envelope"
 	"github.com/mochipool/workbench/spo/internal/adapters/filebag"
+	"github.com/mochipool/workbench/spo/internal/adapters/mailstore"
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/adapters/partystore"
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat"
@@ -20,11 +21,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
-	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
+	"github.com/mochipool/workbench/spo/internal/ports/porttest"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
@@ -109,19 +112,15 @@ type pfix struct {
 	cfg   WorkspaceConfig
 	// own is Env.OwnUtxos; the default is a chain view in which every input
 	// exists at somebody else's address.
-	own ports.UtxoResolver
+	own chainport.UtxoResolver
 	// edit changes the Env and the kit after the fixture built them.
 	edit      func(*Env, *PartyKit)
 	snapshots []string
 	// snapshotData is what the file of each snapshot reader held when it was built.
 	snapshotData [][]byte
 	absent       map[Cap]string
-	// wrapSealed, when set, wraps the store every command opens; storeGone is
-	// Deps.StoreGone.
+	// wrapSealed, when set, wraps the store every command opens.
 	wrapSealed func(SealedStore) SealedStore
-	storeGone  func(error) bool
-	// relayLock is Deps.RelayLock (nil: no lock).
-	relayLock func(path string) (func() error, error)
 }
 
 func newPfixDir(t *testing.T, dir string, st *plainstore.Store, clock *partyrig.Clock, ch *partyrig.Chain) *pfix {
@@ -177,7 +176,7 @@ func realKit(st ports.NamedStore) *PartyKit {
 		v, _ = st.(ports.NamedVault)
 	}
 	reg := partystore.Registry{}
-	return &PartyKit{Kit: envelope.Kit{Store: st, Vault: v}, Registry: reg, SetScope: reg.SetScope, SetRelay: reg.SetRelay, Replay: partystore.Replay{}, Addresses: native.Ledger{},
+	return &PartyKit{Kit: envelope.Kit{Store: st, Vault: v}, Registry: reg, SetProof: reg.SetProof, Replay: partystore.Replay{}, Outboxes: mailstore.Outboxes{}, Addresses: native.Ledger{},
 		CheckAncestors: filebag.CheckAncestors, OpenInbox: bagOpener(filebag.Open), OpenOutput: bagOpener(filebag.OpenOutput),
 		Tailcat: TailcatOps{NewNodeKey: tailcat.NewKey, NodePublic: tailcat.PublicKey}}
 }
@@ -188,7 +187,7 @@ func (f *pfix) deps(term Terminal) Deps {
 		cfgs[f.dir] = WorkspaceConfig{Network: "preview", Mode: f.mode}
 	}
 	return Deps{
-		Out: &f.out, Err: &f.err, Terminal: term, Config: memConfig(cfgs), StoreGone: f.storeGone, RelayLock: f.relayLock,
+		Out: &f.out, Err: &f.err, Terminal: term, Config: memConfig(cfgs),
 		Sealed: SealedOps{Open: func(string, *secret.Buffer, OpenOptions) (SealedStore, error) {
 			var st SealedStore = fakeSealed{Anchored: f.st.Anchor(), tokens: map[ports.Ref][]byte{}}
 			if f.wrapSealed != nil {
@@ -199,9 +198,9 @@ func (f *pfix) deps(term Terminal) Deps {
 		OpenUpstream: plainstore.Upstream,
 		Wire: func(st ports.Store, o WireOptions) (*Env, error) {
 			led := native.Ledger{}
-			env := &Env{Mode: o.Mode, NetworkID: ports.NetworkTestnet, Clock: f.clock, Genesis: f.ch, Tip: f.ch,
+			env := &Env{Mode: o.Mode, NetworkID: chainport.NetworkTestnet, Clock: f.clock, Timers: porttest.RealTimers{}, Genesis: f.ch, Tip: f.ch,
 				AddressInspector: led, TxIDs: led, TxViewer: native.TxViewer{}, OwnUtxos: f.own,
-				SnapshotResolver: func(p string) ports.UtxoResolver {
+				SnapshotResolver: func(p string) chainport.UtxoResolver {
 					f.snapshots = append(f.snapshots, p)
 					b, _ := os.ReadFile(p)
 					f.snapshotData = append(f.snapshotData, b)
@@ -213,7 +212,7 @@ func (f *pfix) deps(term Terminal) Deps {
 			}
 			env.Signers = native.Signers{Vault: v}
 			env.Party = realKit(labels.Named(st))
-			env.Party.Relay = testRelayOps(v)
+			env.Party.Signing = testSigning(v)
 			if f.edit != nil {
 				f.edit(env, env.Party)
 			}
@@ -291,7 +290,7 @@ func (f *pfix) events() []string {
 
 func (f *pfix) outbox() []multisig.OutItem {
 	f.t.Helper()
-	items, err := (multisig.Outbox{Store: f.st, Clock: f.clock, Parties: realKit(f.st).Registry, Kit: realKit(f.st).Kit}).Pending(context.Background())
+	items, err := (multisig.Outbox{Store: f.st, Boxes: mailstore.Outboxes{}, Clock: f.clock, Parties: realKit(f.st).Registry, Kit: realKit(f.st).Kit}).Pending(context.Background())
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -310,7 +309,7 @@ type pscene struct {
 	C, B   *partyrig.Workspace
 	bob    *pfix
 	bech   string
-	hash   txbuild.KeyHash
+	hash   chain.KeyHash
 	ref    multisig.CollectionRef
 	bodyID chain.TxID
 }
@@ -343,8 +342,9 @@ func newPsceneMeta(t *testing.T, metaURL string) *pscene {
 	ttl := uint64(1500)
 	body := partyrig.Body(t, ttl, cert.Attachment(500_000_000))
 	s.bodyID = body.ID
-	slots := []pool.Slot{{Name: "bob.staking", Role: custody.RoleStake, KeyHash: s.hash, PartyFingerprint: s.C.FingerprintOf("bob")}}
-	s.ref, err = s.C.Coordinator().Open(context.Background(), multisig.OpenRequest{Name: "reg1", Body: body, TTL: ttl, Slots: slots, Local: txflow.Prepared{}})
+	slots := []signing.Slot{{Name: "bob.staking", Role: custody.RoleStake, KeyHash: s.hash, PartyFingerprint: s.C.FingerprintOf("bob")},
+		{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: chain.KeyHash(poolID)}} // nobody is asked for it here
+	s.ref, err = s.C.Coordinator().Open(context.Background(), multisig.OpenRequest{Name: "reg1", Body: body, TTL: ttl, Slots: slots, Local: txflow.Prepared{}, ByFile: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +366,7 @@ func (s *pscene) request(purpose string) string {
 	}
 	defer bag.Close()
 	res, err := s.C.Coordinator().RequestSignatures(context.Background(), multisig.RequestInput{Ref: s.ref, Purpose: purpose, Renew: true}, bag.Transport())
-	if err != nil || len(res) != 1 || res[0].Status != multisig.SlotRequested {
+	if err != nil || len(res) != 2 || res[0].Status != multisig.SlotRequested || res[1].Status != multisig.SlotByFile {
 		s.t.Fatalf("request: %+v %v", res, err)
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "*.spo"))
@@ -391,7 +391,8 @@ func (s *pscene) imported(purpose string) string {
 
 // openRegistration opens a standalone collection on the coordinator c for a
 // pool registration whose owner is bob (his stake key hash); with cold set the
-// only open slot is the pool cold key, held by bob, whose hash is the pool id.
+// slot given to bob is the pool cold key, whose hash is the pool id. The other
+// signature the body asks for has a slot that is given to nobody.
 func openRegistration(t *testing.T, c *partyrig.Workspace, poolID chain.PoolID, bob [28]byte, cold bool, nameAndParty ...string) multisig.CollectionRef {
 	t.Helper()
 	cert, err := native.Ledger{}.BuildPoolRegistration(pool.RegistrationSpec{Operator: poolID, VrfKeyHash: [32]byte{7}, Pledge: 1_000_000,
@@ -403,16 +404,18 @@ func openRegistration(t *testing.T, c *partyrig.Workspace, poolID chain.PoolID, 
 	}
 	ttl := uint64(1500)
 	body := partyrig.Body(t, ttl, cert.Attachment(500_000_000))
-	slot := pool.Slot{Name: "bob.staking", Role: custody.RoleStake, KeyHash: txbuild.KeyHash(bob), PartyFingerprint: c.FingerprintOf("bob")}
+	other := signing.Slot{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: chain.KeyHash(poolID)}
+	slot := signing.Slot{Name: "bob.staking", Role: custody.RoleStake, KeyHash: chain.KeyHash(bob), PartyFingerprint: c.FingerprintOf("bob")}
 	if cold {
-		slot = pool.Slot{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: txbuild.KeyHash(poolID), PartyFingerprint: c.FingerprintOf("bob")}
+		other = signing.Slot{Name: "bob.staking", Role: custody.RoleStake, KeyHash: chain.KeyHash(bob)}
+		slot = signing.Slot{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: chain.KeyHash(poolID), PartyFingerprint: c.FingerprintOf("bob")}
 	}
 	name := "reg1"
 	if len(nameAndParty) == 2 {
 		name, slot.PartyFingerprint = nameAndParty[0], c.FingerprintOf(nameAndParty[1])
 		slot.Name = nameAndParty[1] + ".staking"
 	}
-	ref, err := c.Coordinator().Open(context.Background(), multisig.OpenRequest{Name: name, Body: body, TTL: ttl, Slots: []pool.Slot{slot}, Local: txflow.Prepared{}})
+	ref, err := c.Coordinator().Open(context.Background(), multisig.OpenRequest{Name: name, Body: body, TTL: ttl, Slots: []signing.Slot{slot, other}, Local: txflow.Prepared{}, ByFile: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,12 +1,12 @@
 package vaultkms
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
+
 	"encoding/json"
 	"errors"
 	"testing"
 	"time"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 // The response parsers never panic, never return a secret with an error, and
@@ -22,11 +22,11 @@ func FuzzParseVaultDecrypt(f *testing.F) {
 	f.Fuzz(func(t *testing.T, b []byte) {
 		out, err := parseVaultDecrypt(append([]byte(nil), b...))
 		if err == nil {
-			if out.Len() != ports.BackendSecretSize {
+			if out.Len() != wrapport.BackendSecretSize {
 				t.Fatalf("a secret of %d bytes", out.Len())
 			}
 			out.Destroy()
-		} else if out != nil || !errors.Is(err, ports.ErrBackendResponse) {
+		} else if out != nil || !errors.Is(err, wrapport.ErrBackendResponse) {
 			t.Fatalf("%v with %v", err, out)
 		}
 	})
@@ -36,7 +36,7 @@ func FuzzParseVaultOther(f *testing.F) {
 	f.Add([]byte(`{"data":{"ciphertext":"vault:v1:AAAA","type":"aes256-gcm96","derived":false}}`))
 	f.Add([]byte(`{"auth":{"client_token":"hvs.x"}}`))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		if blob, err := parseVaultEncrypt(b); err == nil && (len(blob) == 0 || len(blob) > ports.MaxWrappedBlob || !vaultCT.Match(blob)) {
+		if blob, err := parseVaultEncrypt(b); err == nil && (len(blob) == 0 || len(blob) > wrapport.MaxWrappedBlob || !vaultCT.Match(blob)) {
 			t.Fatalf("blob %q", blob)
 		}
 		_, _, _ = parseVaultKey(b)
@@ -58,12 +58,12 @@ func FuzzParseKMS(f *testing.F) {
 	f.Add([]byte(`{"__type":"x#InvalidCiphertextException"}`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		if out, err := parseKMSDecrypt(append([]byte(nil), b...), testARN); err == nil {
-			if out.Len() != ports.BackendSecretSize {
+			if out.Len() != wrapport.BackendSecretSize {
 				t.Fatalf("a secret of %d bytes", out.Len())
 			}
 			out.Destroy()
 		}
-		if blob, err := parseKMSEncrypt(b, testARN); err == nil && (len(blob) == 0 || len(blob) > ports.MaxWrappedBlob) {
+		if blob, err := parseKMSEncrypt(b, testARN); err == nil && (len(blob) == 0 || len(blob) > wrapport.MaxWrappedBlob) {
 			t.Fatalf("blob of %d bytes", len(blob))
 		}
 		if err := kmsStatusErr(400, b); err == nil {

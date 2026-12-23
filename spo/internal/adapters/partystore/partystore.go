@@ -1,4 +1,4 @@
-// Package partystore implements ports.PartyRegistry and ports.ReplayLog over
+// Package partystore implements partyport.PartyRegistry and partyport.ReplayLog over
 // ports.NamedStore records. It keeps no state of its own: every method takes the
 // Reader or Writer of the caller's transaction, so a registry change or a
 // replay entry commits together with the effect it belongs to
@@ -7,7 +7,9 @@
 // Both are one blob each (kinds PartyRecords and PartyReplay, name "all" and
 // "log"), because the Store port has no listing and one blob commits
 // atomically. The registry is read whole, which is fine for the tens of
-// parties an operator enrols; the replay log is capped (MaxReplayEntries).
+// parties an operator enrols; the replay log is capped (party.MaxReplayEntries).
+// What each may hold is decided in the domain, by party.Registry and
+// party.AcceptedIDs; this package only reads and writes them.
 package partystore
 
 import (
@@ -22,10 +24,11 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/relaybind"
-	"github.com/mochipool/workbench/spo/internal/domain/relaypeer"
+	"github.com/mochipool/workbench/spo/internal/domain/peerproof"
+	"github.com/mochipool/workbench/spo/internal/domain/walletproof"
 	"github.com/mochipool/workbench/spo/internal/platform/strictjson"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/partyport"
 )
 
 var (
@@ -39,7 +42,7 @@ var ErrCorrupt = errors.New("partystore: stored record is corrupt")
 // Registry is the party registry over Store records.
 type Registry struct{}
 
-var _ ports.PartyRegistry = Registry{}
+var _ partyport.PartyRegistry = Registry{}
 
 // partyJSON is the stored form of one party. Keys are hex.
 type partyJSON struct {
@@ -57,17 +60,20 @@ type partyJSON struct {
 	Scope      *scopeJSON `json:"scope,omitempty"`
 	State      string     `json:"state"`
 	EnrolledAt int64      `json:"enrolled_at"`
-	// Relay is the party's relay identity (SPO-Xparty-OUT-007); absent for none,
-	// and in every record written before relay identities existed.
-	Relay *relayJSON `json:"relay,omitempty"`
+	// Proof is the party's wallet proof (SPO-Xparty-OUT-007); absent for none,
+	// and in every record written before wallet proofs existed.
+	Proof *proofJSON `json:"relay,omitempty"`
+	// Link is what the party's link card said (SPO-Xpeerlink-OUT-201); absent for
+	// none, and in every record written before the link existed.
+	Link *linkJSON `json:"link,omitempty"`
 	// Pools is the list of the records before scopes. It is known so that such a
 	// record is not refused as unknown, and it is never read or written.
 	Pools json.RawMessage `json:"pools,omitempty"`
 }
 
-// relayJSON is the stored relay identity: hex in lower case, the times in unix
+// proofJSON is the stored wallet proof: hex in lower case, the times in unix
 // seconds. Every field is required.
-type relayJSON struct {
+type proofJSON struct {
 	WalletKey string `json:"wallet_key"`
 	Device    string `json:"device"`
 	From      int64  `json:"from"`
@@ -76,10 +82,17 @@ type relayJSON struct {
 	COSEKey   string `json:"cose_key"`
 }
 
+type linkJSON struct {
+	Dial   string `json:"dial"`
+	Carded int64  `json:"carded"`
+}
+
 type scopeJSON struct {
 	KeyRoles []string `json:"key_roles"`
 	Pools    []string `json:"pools"`
 	Unscoped bool     `json:"unscoped"`
+	// Wallets are script hashes, in hexadecimal.
+	Wallets []string `json:"shared_wallets,omitempty"`
 }
 
 func toJSON(p party.Party) partyJSON {
@@ -96,10 +109,16 @@ func toJSON(p party.Party) partyJSON {
 	for _, r := range p.Scope.KeyRoles {
 		sc.KeyRoles = append(sc.KeyRoles, string(r))
 	}
+	for _, w := range p.Scope.Wallets {
+		sc.Wallets = append(sc.Wallets, hex.EncodeToString(w[:]))
+	}
 	j.Scope = sc
-	if r := p.Relay; r != nil {
-		j.Relay = &relayJSON{WalletKey: hex.EncodeToString(r.WalletKey[:]), Device: hex.EncodeToString(r.Device[:]), From: r.From, Until: r.Until,
+	if r := p.Proof; r != nil {
+		j.Proof = &proofJSON{WalletKey: hex.EncodeToString(r.WalletKey[:]), Device: hex.EncodeToString(r.Device[:]), From: r.From, Until: r.Until,
 			Statement: hex.EncodeToString(r.Statement), COSEKey: hex.EncodeToString(r.Key)}
+	}
+	if l := p.Link; l != nil {
+		j.Link = &linkJSON{Dial: hex.EncodeToString(l.Dial[:]), Carded: l.Carded.Unix()}
 	}
 	return j
 }
@@ -126,24 +145,24 @@ func canonHex(s string, max int) ([]byte, error) {
 	return b, nil
 }
 
-// relayOf reads the stored relay identity of the party with fingerprint fp and
+// proofOf reads the stored wallet proof of the party with fingerprint fp and
 // verifies it again: the evidence must say what the record says, for fp
 // (SPO-Xparty-OUT-007).
-func relayOf(j *relayJSON, fp party.Fingerprint) (*party.RelayIdentity, error) {
-	r := &party.RelayIdentity{From: j.From, Until: j.Until}
+func proofOf(j *proofJSON, fp party.Fingerprint) (*party.WalletProof, error) {
+	r := &party.WalletProof{From: j.From, Until: j.Until}
 	if err := errors.Join(unhexCanon(r.WalletKey[:], j.WalletKey), unhexCanon(r.Device[:], j.Device)); err != nil {
-		return nil, fmt.Errorf("%w: relay identity", ErrCorrupt)
+		return nil, fmt.Errorf("%w: wallet proof", ErrCorrupt)
 	}
 	var err error
-	if r.Statement, err = canonHex(j.Statement, relaybind.MaxSign1Bytes); err != nil {
-		return nil, fmt.Errorf("%w: relay statement", ErrCorrupt)
+	if r.Statement, err = canonHex(j.Statement, walletproof.MaxSign1Bytes); err != nil {
+		return nil, fmt.Errorf("%w: wallet proof statement", ErrCorrupt)
 	}
-	if r.Key, err = canonHex(j.COSEKey, relaybind.MaxKeyBytes); err != nil {
-		return nil, fmt.Errorf("%w: relay key", ErrCorrupt)
+	if r.Key, err = canonHex(j.COSEKey, walletproof.MaxKeyBytes); err != nil {
+		return nil, fmt.Errorf("%w: wallet proof key", ErrCorrupt)
 	}
-	why, err := relaypeer.Recheck(*r, fp)
+	why, err := peerproof.Recheck(*r, fp)
 	if err != nil {
-		return nil, fmt.Errorf("%w: relay identity: %v", ErrCorrupt, err)
+		return nil, fmt.Errorf("%w: wallet proof: %v", ErrCorrupt, err)
 	}
 	// Evidence that is intact as a record but no longer verifies does not lock
 	// the registry: the party loads without a route, the bytes stay as they are
@@ -191,16 +210,29 @@ func fromJSON(j partyJSON) (party.Party, error) {
 		for _, r := range j.Scope.KeyRoles {
 			p.Scope.KeyRoles = append(p.Scope.KeyRoles, custody.Role(r))
 		}
+		for _, w := range j.Scope.Wallets {
+			var h [28]byte
+			if err := unhex(h[:], w); err != nil {
+				return party.Party{}, err
+			}
+			p.Scope.Wallets = append(p.Scope.Wallets, h)
+		}
 	}
 	if p.State != party.StateActive && p.State != party.StateRevoked {
 		return party.Party{}, fmt.Errorf("%w: state %q", ErrCorrupt, j.State)
 	}
-	if j.Relay != nil {
-		r, err := relayOf(j.Relay, fp)
+	if j.Proof != nil {
+		r, err := proofOf(j.Proof, fp)
 		if err != nil {
 			return party.Party{}, err
 		}
-		p.Relay = r
+		p.Proof = r
+	}
+	if j.Link != nil {
+		p.Link = &party.LinkIdentity{Carded: time.Unix(j.Link.Carded, 0).UTC()}
+		if err := unhexCanon(p.Link.Dial[:], j.Link.Dial); err != nil || p.Link.Dial == (party.NodeKey{}) {
+			return party.Party{}, fmt.Errorf("%w: link identity", ErrCorrupt)
+		}
 	}
 	return p, nil
 }
@@ -279,127 +311,63 @@ func (Registry) ByName(r ports.NamedReader, name string) (party.Party, error) {
 	return party.Party{}, ports.ErrNotFound
 }
 
-// Put adds p. It refuses a name or fingerprint already present, so enrolling
-// the same identity twice or reusing a name changes nothing.
-func (Registry) Put(w ports.NamedWriter, p party.Party) error {
-	ps, err := load(w)
+// Load implements partyport.PartyWriter.
+func (Registry) Load(r ports.NamedReader) (*party.Registry, error) {
+	ps, err := load(r)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, q := range ps {
-		if q.Fingerprint == p.Fingerprint {
-			return party.ErrAlreadyEnrolled
-		}
-		if q.Name == p.Name {
-			return party.ErrNameTaken
-		}
-		if q.Active() && p.Identity.Node != nil && q.Identity.Node != nil && *p.Identity.Node == *q.Identity.Node {
-			return party.ErrNodeKeyInUse
-		}
-	}
-	return store(w, append(ps, p))
+	return party.NewRegistry(ps), nil
 }
 
-// SetScope changes what the named party may ask of us as a coordinator
-// (SPO-Xparty-INV-010) and returns the party. A request already received is
-// checked against the scope as it is when the operator approves it, not as it
-// was when the request arrived (SPO-Xparty-INV-016).
-func (Registry) SetScope(w ports.NamedWriter, name string, scope party.Scope) (party.Party, error) {
-	ps, err := load(w)
+// Save implements partyport.PartyWriter.
+func (Registry) Save(w ports.NamedWriter, g *party.Registry) error { return store(w, g.Parties()) }
+
+// change is one change of the root between a Load and a Save. A refused change
+// writes nothing.
+func (reg Registry) change(w ports.NamedWriter, f func(*party.Registry) (party.Party, error)) (party.Party, error) {
+	g, err := reg.Load(w)
 	if err != nil {
 		return party.Party{}, err
 	}
-	for i, p := range ps {
-		if p.Name != name {
-			continue
-		}
-		ps[i].Scope = scope
-		return ps[i], store(w, ps)
+	p, err := f(g)
+	if errors.Is(err, party.ErrUnknownParty) {
+		return p, ports.ErrNotFound
 	}
-	return party.Party{}, ports.ErrNotFound
-}
-
-// SetRelay replaces the relay identity of the named party (nil clears it) and
-// returns the party. The caller checked the evidence (domain/relaypeer); a relay
-// identity that names another device than the party is refused here too
-// (SPO-Xparty-OUT-007).
-func (Registry) SetRelay(w ports.NamedWriter, name string, r *party.RelayIdentity) (party.Party, error) {
-	ps, err := load(w)
 	if err != nil {
-		return party.Party{}, err
+		return p, err
 	}
-	for i, p := range ps {
-		if p.Name != name {
-			continue
-		}
-		if err := party.CheckRelay(r, p.Fingerprint); err != nil {
-			return p, err
-		}
-		ps[i].Relay = r.Clone()
-		return ps[i], store(w, ps)
-	}
-	return party.Party{}, ports.ErrNotFound
+	return p, reg.Save(w, g)
 }
 
-// Revoke sets the named party to revoked and returns it.
-func (Registry) Revoke(w ports.NamedWriter, name string) (party.Party, error) {
-	ps, err := load(w)
-	if err != nil {
-		return party.Party{}, err
-	}
-	for i, p := range ps {
-		if p.Name != name {
-			continue
-		}
-		r, err := party.Revoke(p)
-		if err != nil {
-			return p, err
-		}
-		ps[i] = r
-		return r, store(w, ps)
-	}
-	return party.Party{}, ports.ErrNotFound
+// The methods below are the root's, each with its own Load and Save, for callers
+// that make one change and have no other use for the registry.
+
+// Put is party.Registry.Add.
+func (reg Registry) Put(w ports.NamedWriter, p party.Party) error {
+	_, err := reg.change(w, func(g *party.Registry) (party.Party, error) { return p, g.Add(p) })
+	return err
 }
 
-// Rotate replaces the record of old by retired and adds next, in one write: no
-// state of the store has both active, and none has neither (SPO-Xparty-INV-032).
-func (Registry) Rotate(w ports.NamedWriter, old party.Fingerprint, retired, next party.Party) error {
-	ps, err := load(w)
-	if err != nil {
-		return err
-	}
-	at := slices.IndexFunc(ps, func(p party.Party) bool { return p.Fingerprint == old })
-	if at < 0 {
-		return ports.ErrNotFound
-	}
-	if retired.Fingerprint != old || retired.Active() {
-		return fmt.Errorf("partystore: the retired record must be the old identity, revoked")
-	}
-	if !next.Active() {
-		return fmt.Errorf("partystore: the new record must be active")
-	}
-	ps[at] = retired
-	for i, q := range ps {
-		if i == at {
-			continue
-		}
-		switch {
-		case q.Fingerprint == next.Fingerprint:
-			return party.ErrAlreadyEnrolled
-		case q.Name == next.Name || q.Name == retired.Name:
-			return party.ErrNameTaken
-		case q.Active() && next.Identity.Node != nil && q.Identity.Node != nil && *next.Identity.Node == *q.Identity.Node:
-			return party.ErrNodeKeyInUse
-		}
-	}
-	return store(w, append(ps, next))
+// SetScope is party.Registry.ChangeScope.
+func (reg Registry) SetScope(w ports.NamedWriter, name string, scope party.Scope) (party.Party, error) {
+	return reg.change(w, func(g *party.Registry) (party.Party, error) { return g.ChangeScope(name, scope) })
 }
 
-// MaxReplayEntries caps the whole replay log (44 bytes each, about 1.4 MB). A
-// full log refuses new messages, never forgets an unexpired id. One sender
-// holds at most party.MaxReplayPerSender live entries: over that, that
-// sender's messages are refused and no other sender's (SPO-Xparty-INV-022).
-const MaxReplayEntries = 32768
+// SetProof is party.Registry.RecordProof.
+func (reg Registry) SetProof(w ports.NamedWriter, name string, r *party.WalletProof) (party.Party, error) {
+	return reg.change(w, func(g *party.Registry) (party.Party, error) { return g.RecordProof(name, r) })
+}
+
+// SetLink is party.Registry.RecordLink.
+func (reg Registry) SetLink(w ports.NamedWriter, name string, l party.LinkIdentity, own *party.NodeKey) (party.Party, error) {
+	return reg.change(w, func(g *party.Registry) (party.Party, error) { return g.RecordLink(name, l, own) })
+}
+
+// Revoke is party.Registry.Revoke.
+func (reg Registry) Revoke(w ports.NamedWriter, name string) (party.Party, error) {
+	return reg.change(w, func(g *party.Registry) (party.Party, error) { return g.Revoke(name) })
+}
 
 // The log is the magic and then entries of sender, id and expiry. A log
 // without the magic is the older form, entries of id and expiry only, read
@@ -413,89 +381,56 @@ const (
 // Replay is the replay log over Store records.
 type Replay struct{}
 
-var _ ports.ReplayLog = Replay{}
+var _ partyport.ReplayLog = Replay{}
 
-type entry struct {
-	sender  party.Fingerprint
-	id      party.MessageID
-	expires int64
-}
-
-func loadReplay(r ports.NamedReader, now time.Time) ([]entry, error) {
+// load reads the log; what may stay in it is party.AcceptedIDs' to say.
+func (Replay) load(r ports.NamedReader, now time.Time) (*party.AcceptedIDs, error) {
 	b, err := r.Get(replayRef)
 	if errors.Is(err, ports.ErrNotFound) {
-		return nil, nil
+		return party.NewAcceptedIDs(nil, now), nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	var out []entry
-	keep := func(e entry) {
-		if e.expires >= now.Unix() { // an id is kept until its expiry has passed
-			out = append(out, e)
-		}
-	}
+	size, sender := legacyLen, 0
 	if rest, ok := bytes.CutPrefix(b, []byte(replayMagic)); ok {
-		if len(rest)%entryLen != 0 {
-			return nil, fmt.Errorf("%w: replay log length", ErrCorrupt)
-		}
-		for ; len(rest) > 0; rest = rest[entryLen:] {
-			e := entry{expires: int64(binary.BigEndian.Uint64(rest[36:entryLen]))}
-			copy(e.sender[:], rest[:20])
-			copy(e.id[:], rest[20:36])
-			keep(e)
-		}
-		return out, nil
+		b, size, sender = rest, entryLen, 20
 	}
-	if len(b)%legacyLen != 0 {
+	if len(b)%size != 0 {
 		return nil, fmt.Errorf("%w: replay log length", ErrCorrupt)
 	}
-	for ; len(b) > 0; b = b[legacyLen:] {
-		e := entry{expires: int64(binary.BigEndian.Uint64(b[16:legacyLen]))}
-		copy(e.id[:], b[:16])
-		keep(e)
+	stored := make([]party.AcceptedID, 0, len(b)/size)
+	for ; len(b) > 0; b = b[size:] {
+		e := party.AcceptedID{Expires: int64(binary.BigEndian.Uint64(b[sender+16 : size]))}
+		copy(e.Sender[:sender], b)
+		copy(e.ID[:], b[sender:sender+16])
+		stored = append(stored, e)
 	}
-	return out, nil
+	return party.NewAcceptedIDs(stored, now), nil
 }
 
-func (Replay) Seen(r ports.NamedReader, id party.MessageID, now time.Time) (bool, error) {
-	es, err := loadReplay(r, now)
-	if err != nil {
-		return false, err
-	}
-	for _, e := range es {
-		if e.id == id {
-			return true, nil
-		}
-	}
-	return false, nil
+// Seen is party.AcceptedIDs.Seen.
+func (l Replay) Seen(r ports.NamedReader, id party.MessageID, now time.Time) (bool, error) {
+	a, err := l.load(r, now)
+	return err == nil && a.Seen(id), err
 }
 
-// Record adds id until expires and drops expired entries in the same write.
-func (Replay) Record(w ports.NamedWriter, sender party.Fingerprint, id party.MessageID, expires, now time.Time) error {
-	es, err := loadReplay(w, now)
+// Record is party.AcceptedIDs.Accept. What expired is dropped in the same write.
+func (l Replay) Record(w ports.NamedWriter, sender party.Fingerprint, id party.MessageID, expires, now time.Time) error {
+	a, err := l.load(w, now)
 	if err != nil {
 		return err
 	}
-	own := 0
-	for _, e := range es {
-		if e.id == id {
-			return ports.ErrReplay
-		}
-		if e.sender == sender {
-			own++
-		}
+	if err := a.Accept(sender, id, expires); err != nil {
+		return err
 	}
-	if own >= party.MaxReplayPerSender || len(es) >= MaxReplayEntries {
-		return ports.ErrReplayFull
-	}
-	es = append(es, entry{sender: sender, id: id, expires: expires.Unix()})
+	es := a.Entries()
 	b := make([]byte, 0, len(replayMagic)+len(es)*entryLen)
 	b = append(b, replayMagic...)
 	for _, e := range es {
-		b = append(b, e.sender[:]...)
-		b = append(b, e.id[:]...)
-		b = binary.BigEndian.AppendUint64(b, uint64(e.expires))
+		b = append(b, e.Sender[:]...)
+		b = append(b, e.ID[:]...)
+		b = binary.BigEndian.AppendUint64(b, uint64(e.Expires))
 	}
 	return w.Put(replayRef, b)
 }

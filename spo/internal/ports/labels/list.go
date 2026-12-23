@@ -10,6 +10,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // internalKind reports the kinds that belong to the identity layer itself: they
@@ -233,17 +234,17 @@ func LabelOfReader(r ports.Reader, anchor identity.Ref) (Label, bool, error) {
 // an identity and answers with that owner's anchor.
 type Index struct{ S ports.Store }
 
-var _ ports.KeyIndex = Index{}
+var _ keyport.KeyIndex = Index{}
 
 // NewIndex returns the KeyIndex of a store.
 func NewIndex(s ports.Store) Index { return Index{S: s} }
 
-// Homes implements ports.KeyIndex.
-func (x Index) Homes(ctx context.Context, id identity.Ref) ([]ports.KeyHome, error) {
+// Homes implements keyport.KeyIndex.
+func (x Index) Homes(ctx context.Context, id identity.Ref) ([]keyport.KeyHome, error) {
 	if x.S == nil {
 		return nil, nil
 	}
-	var out []ports.KeyHome
+	var out []keyport.KeyHome
 	err := x.S.View(ctx, func(r ports.Reader) error {
 		tb, err := load(r)
 		if err != nil {
@@ -266,11 +267,11 @@ func (x Index) Homes(ctx context.Context, id identity.Ref) ([]ports.KeyHome, err
 			if !ok {
 				continue
 			}
-			kk, ok := ports.KeyKindsOf(role)
+			kk, ok := keyport.KeyKindsOf(role)
 			if !ok {
 				continue // a KES key has no secret or hardware kind of its own here
 			}
-			h := ports.KeyHome{Role: role, Identity: id, Anchor: a, Num: int(m.Num)}
+			h := keyport.KeyHome{Role: role, Identity: id, Anchor: a, Num: int(m.Num)}
 			if h.HasSecret, err = r.Exists(h.SecretRef()); err != nil {
 				return err
 			}
@@ -280,8 +281,8 @@ func (x Index) Homes(ctx context.Context, id identity.Ref) ([]ports.KeyHome, err
 				}
 				if h.HasHardware {
 					if b, err := r.Get(h.HardwareRef()); err == nil {
-						if pub, ok := ports.HwsPubKey(b); ok && role != custody.RoleVRF {
-							if got, err := ports.IdentityOfVKey(role, []byte(`{"type":"x","description":"","cborHex":"5820`+hexOf(pub)+`"}`)); err == nil && got != id {
+						if pub, ok := keyport.HwsPubKey(b); ok && role != custody.RoleVRF {
+							if got, err := keyport.IdentityOfVKey(role, []byte(`{"type":"x","description":"","cborHex":"5820`+hexOf(pub)+`"}`)); err == nil && got != id {
 								h.HasHardware, h.WrongHardwareFile = false, true
 							}
 						}
@@ -299,13 +300,13 @@ func (x Index) Homes(ctx context.Context, id identity.Ref) ([]ports.KeyHome, err
 // voting key belong to no owner, and a key of an owner that has no anchoring key
 // yet (a policy whose id is not written) waits under a provisional anchor. Their
 // verification keys are read.
-func (x Index) namedHomes(r ports.Reader, id identity.Ref, out *[]ports.KeyHome) error {
+func (x Index) namedHomes(r ports.Reader, id identity.Ref, out *[]keyport.KeyHome) error {
 	l, err := lister(r)
 	if err != nil {
 		return err
 	}
 	for _, role := range custody.Roles() {
-		kk, ok := ports.KeyKindsOf(role)
+		kk, ok := keyport.KeyKindsOf(role)
 		if !ok {
 			continue
 		}
@@ -322,11 +323,11 @@ func (x Index) namedHomes(r ports.Reader, id identity.Ref, out *[]ports.KeyHome)
 			if err != nil {
 				continue
 			}
-			got, err := ports.IdentityOfVKey(role, raw)
+			got, err := keyport.IdentityOfVKey(role, raw)
 			if err != nil || got != id {
 				continue
 			}
-			h := ports.KeyHome{Role: role, Identity: id, Anchor: ref.Anchor, Num: ref.Num}
+			h := keyport.KeyHome{Role: role, Identity: id, Anchor: ref.Anchor, Num: ref.Num}
 			if h.HasSecret, err = r.Exists(h.SecretRef()); err != nil {
 				return err
 			}
@@ -341,7 +342,7 @@ func (x Index) namedHomes(r ports.Reader, id identity.Ref, out *[]ports.KeyHome)
 	return nil
 }
 
-// RoleHistory implements ports.KeyIndex: the stored record.
+// RoleHistory implements keyport.KeyIndex: the stored record.
 func (x Index) RoleHistory(ctx context.Context, id identity.Ref) (custody.RoleHistory, bool, error) {
 	var h custody.RoleHistory
 	var ok bool
@@ -363,7 +364,7 @@ func (x Index) RoleHistory(ctx context.Context, id identity.Ref) (custody.RoleHi
 		return nil
 	})
 	if err != nil {
-		return custody.RoleHistory{}, false, fmt.Errorf("%w: %v", ports.ErrUnreadableRecords, err)
+		return custody.RoleHistory{}, false, fmt.Errorf("%w: %v", keyport.ErrUnreadableRecords, err)
 	}
 	return h, ok, err
 }
@@ -382,9 +383,6 @@ func hexOf(b []byte) string {
 // other record is touched (ADR 0010 decision 2). It refuses a new name that
 // another owner has.
 func Rename(w ports.Writer, kind identity.OwnerKind, from, to string) error {
-	if from == to {
-		return nil
-	}
 	t := &txn{r: w, w: w}
 	old, ok, err := t.labelRecord(string(kind), from)
 	if err != nil {
@@ -392,6 +390,9 @@ func Rename(w ports.Writer, kind identity.OwnerKind, from, to string) error {
 	}
 	if !ok {
 		return fmt.Errorf("%w: there is no %s named %q", ports.ErrNotFound, kind, from)
+	}
+	if from == to {
+		return nil
 	}
 	if err := CheckLabelName(to); err != nil {
 		return err

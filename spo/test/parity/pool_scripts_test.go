@@ -21,7 +21,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -66,7 +69,7 @@ func (f epochTip) Tip(context.Context) (chain.Tip, error) {
 
 type yes struct{}
 
-func (yes) Confirm(context.Context, ports.TxSummary) (bool, error) { return true, nil }
+func (yes) Confirm(context.Context, txport.TxSummary) (bool, error) { return true, nil }
 
 type clockAt struct{ t time.Time }
 
@@ -193,7 +196,7 @@ func (e env) poolKit(t *testing.T, dir string, slot, epoch uint64, at time.Time)
 func (e env) goGenerate(t *testing.T, dir string, req poolops.GenerateRequest, c pool.Choices) (poolops.GeneratedPool, error) {
 	t.Helper()
 	store, file, led, _, _ := e.poolKit(t, dir, 0, 0, time.Now())
-	return poolops.GeneratePoolCertificate{Store: store, Params: file, Certs: led, Hasher: led, Clock: clockAt{time.Now()}, NetworkID: ports.NetworkTestnet, Choices: c}.Run(bg, req)
+	return poolops.GeneratePoolCertificate{Store: store, Params: file, Certs: led, Hasher: led, Clock: clockAt{time.Now()}, NetworkID: chainport.NetworkTestnet, Choices: c}.Run(bg, req)
 }
 
 // 05a: the certificate, the id files, the metadata and the updated descriptor
@@ -383,7 +386,7 @@ func (r poolRun) goRegister(t *testing.T, slot, epoch uint64, at time.Time, opts
 	store, file, led, tip, clock := r.e.poolKit(t, r.port, slot, epoch, at)
 	uc := poolops.RegisterPool{Store: store, Addresses: led, Params: file, Tip: tip, Utxos: file,
 		Pipeline:  txflow.Pipeline{Signers: native.Signers{Vault: store.Anchor()}, Min: led, Fees: led, Bodies: led, Assembler: led, Queue: file, Confirmer: yes{}, Approval: txflow.ApprovalSkip},
-		PoolCerts: led, StakeCerts: led, TxIDs: led, Hasher: led, Clock: clock, Attach: file, NetworkID: ports.NetworkTestnet}
+		PoolCerts: led, StakeCerts: led, TxIDs: led, Hasher: led, Clock: clock, Attach: file, NetworkID: chainport.NetworkTestnet}
 	for _, o := range opts {
 		o(&uc)
 	}
@@ -482,12 +485,12 @@ func TestPoolRegistrationMatchesUpstream(t *testing.T) {
 	cases := []struct {
 		name string
 		desc string
-		typ  pool.RegistrationType
+		typ  signing.Type
 	}{
-		{"a first registration, one owner", poolDescriptor([]string{"own1"}, nil, ""), pool.PoolRegistration},
+		{"a first registration, one owner", poolDescriptor([]string{"own1"}, nil, ""), signing.PoolRegistration},
 		{"a re-registration: the descriptor records an earlier one", strings.Replace(poolDescriptor([]string{"own1"}, nil, ""),
-			`"---"`, `"regSubmitted": "Mon, 16 Nov 2026 09:00:00 +0000 (only offline, no proof)", "---"`, 1), pool.PoolReRegistration},
-		{"two owners that both sign locally", poolDescriptor([]string{"own1", "own2"}, nil, ""), pool.PoolRegistration},
+			`"---"`, `"regSubmitted": "Mon, 16 Nov 2026 09:00:00 +0000 (only offline, no proof)", "---"`, 1), signing.PoolReRegistration},
+		{"two owners that both sign locally", poolDescriptor([]string{"own1", "own2"}, nil, ""), signing.PoolRegistration},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -582,7 +585,7 @@ func TestPoolWitnessTransferMatchesUpstream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.State != pool.CollectionOpenIncomplete || len(res.Missing) != 1 || res.Missing[0] != "own2.staking" || len(res.TransferFiles) != 1 || res.TransferFiles[0]+".witness" != name {
+	if res.State != signing.OpenIncomplete || len(res.Missing) != 1 || res.Missing[0] != "own2.staking" || len(res.TransferFiles) != 1 || res.TransferFiles[0]+".witness" != name {
 		t.Fatalf("%+v (upstream file %s)", res, name)
 	}
 	upFile, portFile := readFile(t, r.up, name), readFile(t, r.port, name)
@@ -653,7 +656,7 @@ func TestPoolWitnessTransferMatchesUpstream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if imported.State != pool.CollectionOpenComplete || len(imported.Missing) != 0 {
+	if imported.State != signing.OpenComplete || len(imported.Missing) != 0 {
 		t.Fatalf("%+v", imported)
 	}
 	if _, err := os.Stat(filepath.Join(r.port, name)); err == nil {
@@ -671,7 +674,7 @@ func TestPoolWitnessTransferMatchesUpstream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !fin.Queued || fin.State != pool.CollectionSubmitted {
+	if !fin.Queued || fin.State != signing.Submitted {
 		t.Fatalf("%+v", fin)
 	}
 	queuedEntryEqual(t, r.up, r.port)
@@ -750,7 +753,7 @@ func TestPoolRetirementMatchesUpstream(t *testing.T) {
 		store, file, led, _, clock := e.poolKit(t, port, 0, 0, time.Now())
 		uc := poolops.RetirePool{Store: store, Addresses: led, Params: file, Tip: epochTip{upTTL - 100000, cur}, Utxos: file,
 			Pipeline:  txflow.Pipeline{Signers: native.Signers{Vault: store.Anchor()}, Min: led, Fees: led, Bodies: led, Assembler: led, Queue: file, Confirmer: yes{}},
-			PoolCerts: led, Clock: clock, NetworkID: ports.NetworkTestnet}
+			PoolCerts: led, Clock: clock, NetworkID: chainport.NetworkTestnet}
 		res, err := uc.Run(bg, poolops.RetireRequest{Pool: "mypool", Payer: "w.payment"})
 		if err != nil {
 			t.Fatal(err)

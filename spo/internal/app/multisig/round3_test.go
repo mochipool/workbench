@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -42,7 +43,7 @@ func TestFloodOfRefusedRequestsLeavesBoundedState(t *testing.T) {
 	s := newScene(t, sceneOpt{ttl: 100000})
 	for range 40 {
 		env := s.forgedRequest(func(r *party.SigningRequest) { r.KeyHash = [28]byte{0xee} }) // a key bob does not hold: refused in silence
-		h, err := s.B.Signer().Handle(ctx, ports.FileReceived(env))
+		h, err := s.B.Signer().Handle(ctx, envelopeport.FileReceived(env))
 		if err != nil || h.Effect != "refused" {
 			t.Fatalf("handled = %+v, %v", h, err)
 		}
@@ -58,7 +59,7 @@ func TestFloodOfRefusedRequestsLeavesBoundedState(t *testing.T) {
 // refuse is refused at the door (N5).
 // spec: SPO-Xparty-INV-018, SPO-Xparty-INV-021, SPO-Xparty-INV-027
 func TestAdmitRefusesAHelloThatHandleWouldRefuse(t *testing.T) {
-	s := newScene(t, sceneOpt{kind: ports.ViaNetwork, bobNode: true})
+	s := newScene(t, sceneOpt{kind: envelopeport.ViaNetwork, bobNode: true})
 	// A signer's Hello of the allowed lifetime is admitted.
 	good := s.sealFrom(s.B, s.C, party.Hello{}, s.clock.Now(), s.clock.Now().Add(time.Minute))
 	if _, err := s.C.Coordinator().Admit(ctx, good, bobNodeKey); err != nil {

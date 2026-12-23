@@ -76,9 +76,27 @@ type app struct {
 	layMode layoutMode
 	lay     *layoutOpen
 	layHome string
+	// storeFlag is --store. place is where the state is when it is not in the
+	// workspace directory, and state the session on it while a command runs
+	// (state.go).
+	storeFlag string
+	place     StatePlace
+	state     StateSession
+	// stateClass is the class the state was opened for.
+	stateClass string
+	// sharing: the state is written in turns with other computers (share).
+	sharing bool
+	// loan is the open workspace of a session in the same program, lent to this
+	// command (shared.go); loanQuiet says that the command asks for no credential to
+	// use it.
+	loan      *liveDesk
+	loanQuiet bool
 }
 
 func newApp(d Deps) *app {
+	if d.Shared != nil {
+		d.Sealed = d.Shared.guard(d.Sealed)
+	}
 	a := &app{d: d, term: d.Terminal, recoveryFD: -1, passFD: -1, fido2PinFD: -1, coldFD: -1, newColdFD: -1}
 	if a.term == nil {
 		a.term = NewTerminal(0, d.Err)
@@ -89,6 +107,15 @@ func newApp(d Deps) *app {
 func (a *app) workspaceFile() string {
 	if a.lay != nil {
 		return a.lay.file // the verified scratch store file of a layout opened read-only
+	}
+	if a.loan != nil {
+		return a.loan.file()
+	}
+	if a.state != nil {
+		return a.state.File()
+	}
+	if a.place != nil {
+		return noStateFile
 	}
 	return filepath.Join(a.workspace, WorkspaceFile)
 }
@@ -111,7 +138,17 @@ func (a *app) readPassphrase(ctx context.Context) (*secret.Buffer, error) {
 	if errors.Is(err, ErrNoTerminal) {
 		return nil, errors.New("no terminal to ask for the passphrase on; give it on a file descriptor with --passphrase-fd N")
 	}
-	return p, err
+	return typed(p, err, "passphrase")
+}
+
+// typed refuses an empty answer to a prompt that opens something, in words: an
+// empty secret cannot be kept or used.
+func typed(p *secret.Buffer, err error, what string) (*secret.Buffer, error) {
+	if err != nil || p.Len() > 0 {
+		return p, err
+	}
+	p.Destroy()
+	return nil, fmt.Errorf("the %s is empty, so nothing was opened or changed: run the command again and type it", what)
 }
 
 // newPassphrase returns a passphrase to set. fd < 0 means prompt (twice).
@@ -185,6 +222,8 @@ type noticeLog struct {
 	a     *app
 	st    SealedStore
 	shown int
+	// keep: the store belongs to the session that lent it, and close leaves it open.
+	keep bool
 }
 
 func (l *noticeLog) flush() {
@@ -197,6 +236,10 @@ func (l *noticeLog) flush() {
 // close closes the store and prints what Close noted. A close error becomes
 // *errp unless a more specific error is already there.
 func (l *noticeLog) close(errp *error) {
+	if l.keep {
+		l.flush()
+		return
+	}
 	cerr := l.st.Close()
 	l.flush()
 	if cerr != nil && *errp == nil {
@@ -275,6 +318,9 @@ func (a *app) open(ctx context.Context) (*session, error) {
 	case modeLayout:
 		return nil, fmt.Errorf("%w (internal error: the layout was not opened for this command; nothing was opened)", ErrLayoutReadOnly)
 	}
+	if a.loan != nil {
+		return a.openLoan(ctx)
+	}
 	if a.upstream {
 		if exists(a.workspaceFile()) {
 			return nil, fmt.Errorf("%s holds a sealed workspace (%s); --upstream-layout works on a plain directory only. Drop the flag, or use another directory", a.workspace, WorkspaceFile)
@@ -291,8 +337,8 @@ func (a *app) open(ctx context.Context) (*session, error) {
 		}
 		return &session{Store: labels.Named(st), Anchored: st}, nil
 	}
-	if !exists(a.workspaceFile()) {
-		return nil, fmt.Errorf("no workspace in %s (%s not found); create one with: spo init --network <name>. To bring in a directory in the upstream file layout, run: spo workspace import <dir>", a.workspace, WorkspaceFile)
+	if err := a.requireWorkspace(); err != nil {
+		return nil, err
 	}
 	o := OpenOptions{AcceptRollback: a.acceptRollback}
 	factors, err := a.useFactors()
@@ -315,9 +361,9 @@ func (a *app) open(ctx context.Context) (*session, error) {
 				if a.unlock == "backend" {
 					return nil, errors.New("the factors presented do not open a Vault or KMS composite slot of this workspace: the composite's passphrase (or authenticator) is wrong, or the backend gave back a secret that is not this slot's")
 				}
-				return nil, errors.New("the authenticator presented does not open this workspace: it holds no credential of any slot, or its PIN or touch was refused")
+				return nil, a.withNextStep(errAuthenticatorHasNoSlot)
 			}
-			return nil, err
+			return nil, a.withNextStep(err)
 		}
 		// A factor session has no passphrase: Pass stays nil, and the code that
 		// needs "the passphrase of this session" branches on factorSession.
@@ -330,7 +376,7 @@ func (a *app) open(ctx context.Context) (*session, error) {
 		}
 		if st, err = a.d.Sealed.Open(a.workspaceFile(), pass, o); err != nil {
 			pass.Destroy()
-			return nil, err
+			return nil, a.withNextStep(err)
 		}
 	}
 	if cf, ok := st.(ColdFactors); ok {
@@ -339,6 +385,30 @@ func (a *app) open(ctx context.Context) (*session, error) {
 	s := &session{Store: labels.Named(st), Anchored: st, Sealed: st, Pass: pass, factorSession: factors, log: noticeLog{a: a, st: st}}
 	s.log.flush()
 	return s, nil
+}
+
+// noWorkspaceFile is the error of a command that needs a file which is not there.
+func (a *app) noWorkspaceFile() error {
+	if hint := a.moveHint(); hint != "" {
+		return fmt.Errorf("no workspace in %s: %s", a.workspace, hint)
+	}
+	return fmt.Errorf("no workspace in %s (%s not found)", a.workspace, WorkspaceFile)
+}
+
+// requireWorkspace says what to do when there is no workspace here. A command asks
+// it before it says what else it needs: a first user must hear this first.
+//
+// spec: SPO-Xcustody-IF-010
+func (a *app) requireWorkspace() error {
+	switch {
+	case a.lay != nil || a.layMode == modeLayout || a.upstream || exists(a.workspaceFile()):
+		return nil
+	case a.moveHint() != "":
+		return a.noWorkspaceFile()
+	case a.place != nil:
+		return fmt.Errorf("no workspace at %s; move one there with: spo store move", safe(a.place.String()))
+	}
+	return fmt.Errorf("no workspace in %s (%s not found); create one with: spo init --network <name>. To use one that is kept in a bucket, on this computer too: spo store attach <url>. To bring in a directory in the upstream file layout, run: spo workspace import <dir>", a.workspace, WorkspaceFile)
 }
 
 // openSealed is open for commands that only make sense on a sealed workspace.
@@ -350,8 +420,10 @@ func (a *app) openSealed(ctx context.Context) (*session, error) {
 }
 
 // loadConfig reads spo.toml; absent is reported with a hint.
-func (a *app) loadConfig() (WorkspaceConfig, error) {
-	c, err := a.d.Config.Load(a.workspace)
+func (a *app) loadConfig() (WorkspaceConfig, error) { return a.loadConfigWith(a.d.Config.Load) }
+
+func (a *app) loadConfigWith(load func(string) (WorkspaceConfig, error)) (WorkspaceConfig, error) {
+	c, err := load(a.workspace)
 	if errors.Is(err, os.ErrNotExist) {
 		return WorkspaceConfig{}, fmt.Errorf("%s has no %s; create the workspace with: spo init --network <name>", a.workspace, configFile)
 	}

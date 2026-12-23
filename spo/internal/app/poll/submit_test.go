@@ -98,7 +98,7 @@ func TestAnswerIsSignedByThePayerAndThePoolColdKey(t *testing.T) {
 		t.Fatalf("witnesses %d %v", len(ws), err)
 	}
 	payHash := hashOfKey(t, r.w.Ledger, r.pay.Address)
-	got := map[txbuild.KeyHash]bool{}
+	got := map[chain.KeyHash]bool{}
 	for _, w := range ws {
 		got[txbuild.HashKey(w.VKey[:])] = true
 		if err := txbuild.VerifyWitness(txbuild.TxBody{ID: res.TxID}, w, txbuild.HashKey(w.VKey[:])); err != nil {
@@ -174,18 +174,18 @@ func TestAnswerRefusals(t *testing.T) {
 	}
 }
 
-func hashOf(vkeyEnvelope []byte) (txbuild.KeyHash, error) {
+func hashOf(vkeyEnvelope []byte) (chain.KeyHash, error) {
 	var env struct {
 		CborHex string `json:"cborHex"`
 	}
 	if err := json.Unmarshal(vkeyEnvelope, &env); err != nil {
-		return txbuild.KeyHash{}, err
+		return chain.KeyHash{}, err
 	}
 	raw, err := hex.DecodeString(env.CborHex[4:])
 	return txbuild.HashKey(raw), err
 }
 
-func hashOfKey(t *testing.T, l native.Ledger, a chain.Address) txbuild.KeyHash {
+func hashOfKey(t *testing.T, l native.Ledger, a chain.Address) chain.KeyHash {
 	t.Helper()
 	info, err := l.InspectAddress(a)
 	if err != nil || info.PaymentKeyHash == nil {

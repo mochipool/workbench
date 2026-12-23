@@ -15,6 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/wallet"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 type fakeHandles struct {
@@ -103,14 +104,14 @@ type fakePolls struct {
 }
 
 func (f *fakePolls) Source() chain.Source { return "fake koios" }
-func (f *fakePolls) PollQuestion(context.Context, chain.TxID) (ports.PollQuestion, error) {
+func (f *fakePolls) PollQuestion(context.Context, chain.TxID) (chainport.PollQuestion, error) {
 	f.calls++
-	return ports.PollQuestion{Lines: []string{"Should the pool raise its margin?"}, Options: [][]string{{"Yes"}, {"No"}}}, nil
+	return chainport.PollQuestion{Lines: []string{"Should the pool raise its margin?"}, Options: [][]string{{"Yes"}, {"No"}}}, nil
 }
 
 var pollTx = strings.Repeat("ab", 32)
 
-func withPolls(f *sendFixture, pr ports.PollQuestionReader) {
+func withPolls(f *sendFixture, pr chainport.PollQuestionReader) {
 	f.deps.Config = memConfig(map[string]WorkspaceConfig{f.dir: {Network: "preview", Mode: ModeLight, Koios: &KoiosConfig{}}})
 	wire := f.deps.Wire
 	f.deps.Wire = func(st ports.Store, o WireOptions) (*Env, error) {

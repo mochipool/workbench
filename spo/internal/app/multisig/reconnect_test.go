@@ -6,7 +6,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -22,7 +22,7 @@ func (s *scene) connect() multisig.Handled {
 	if _, err := s.C.Coordinator().Admit(ctx, hello, bobNodeKey); err != nil {
 		s.t.Fatalf("the first frame of a connection was refused: %v", err)
 	}
-	h, err := s.C.Coordinator().Handle(ctx, ports.NetworkReceived(hello))
+	h, err := s.C.Coordinator().Handle(ctx, envelopeport.NetworkReceived(hello))
 	if err != nil || h.Effect != "hello" {
 		s.t.Fatalf("hello = %+v, %v", h, err)
 	}
@@ -55,7 +55,7 @@ func noRefusals(t *testing.T, w *partyrig.Workspace) {
 // a refusal.
 // spec: SPO-Xparty-INV-017, SPO-Xparty-INV-018
 func TestSecondConnectionAfterAnAcceptedResponse(t *testing.T) {
-	s := newScene(t, sceneOpt{kind: ports.ViaNetwork, bobNode: true})
+	s := newScene(t, sceneOpt{kind: envelopeport.ViaNetwork, bobNode: true})
 	s.connect()
 	s.request()
 	s.bobHandles()
@@ -85,14 +85,14 @@ func TestSecondConnectionAfterAnAcceptedResponse(t *testing.T) {
 // stored response without signing again, and the coordinator fills the slot.
 // spec: SPO-Xparty-INV-017
 func TestALostResponseIsRecoveredByTheResentRequest(t *testing.T) {
-	s := newScene(t, sceneOpt{kind: ports.ViaNetwork, bobNode: true})
+	s := newScene(t, sceneOpt{kind: envelopeport.ViaNetwork, bobNode: true})
 	s.connect()
 	s.request()
 	first := s.cb.Take()
 	if len(first) != 1 {
 		t.Fatalf("%d requests sent", len(first))
 	}
-	if h, _ := s.B.Signer().Handle(ctx, ports.NetworkReceived(first[0])); h.Effect != "stored" {
+	if h, _ := s.B.Signer().Handle(ctx, envelopeport.NetworkReceived(first[0])); h.Effect != "stored" {
 		t.Fatalf("request: %+v", h)
 	}
 	s.bobApproves()
@@ -113,7 +113,7 @@ func TestALostResponseIsRecoveredByTheResentRequest(t *testing.T) {
 	if string(again[0]) != string(first[0]) {
 		t.Fatal("the re-sent request is not the same envelope, with the same message id")
 	}
-	h, err := s.B.Signer().Handle(ctx, ports.NetworkReceived(again[0]))
+	h, err := s.B.Signer().Handle(ctx, envelopeport.NetworkReceived(again[0]))
 	if err != nil || h.Effect != "response-resent" {
 		t.Fatalf("duplicate = %+v, %v", h, err)
 	}
@@ -133,12 +133,12 @@ func TestALostResponseIsRecoveredByTheResentRequest(t *testing.T) {
 // with no effect and no security event; and it can still be answered.
 // spec: SPO-Xparty-INV-017
 func TestAWaitingRequestIsResentOnEveryConnection(t *testing.T) {
-	s := newScene(t, sceneOpt{kind: ports.ViaNetwork, bobNode: true})
+	s := newScene(t, sceneOpt{kind: envelopeport.ViaNetwork, bobNode: true})
 	s.connect()
 	s.request()
 	var sent [][]byte
 	sent = append(sent, s.cb.Take()...)
-	if h, _ := s.B.Signer().Handle(ctx, ports.NetworkReceived(sent[0])); h.Effect != "stored" {
+	if h, _ := s.B.Signer().Handle(ctx, envelopeport.NetworkReceived(sent[0])); h.Effect != "stored" {
 		t.Fatal("not stored")
 	}
 	before := len(events(s.B))
@@ -151,7 +151,7 @@ func TestAWaitingRequestIsResentOnEveryConnection(t *testing.T) {
 		if string(dup[0]) != string(sent[0]) {
 			t.Fatal("not the same request")
 		}
-		h, err := s.B.Signer().Handle(ctx, ports.NetworkReceived(dup[0]))
+		h, err := s.B.Signer().Handle(ctx, envelopeport.NetworkReceived(dup[0]))
 		if err != nil || h.Refused || h.Effect != "duplicate" {
 			t.Fatalf("duplicate = %+v, %v", h, err)
 		}
@@ -174,7 +174,7 @@ func TestAWaitingRequestIsResentOnEveryConnection(t *testing.T) {
 // delivered by its write.
 // spec: SPO-Xparty-INV-017
 func TestOnlyRequestsAreRearmed(t *testing.T) {
-	s := newScene(t, sceneOpt{kind: ports.ViaNetwork, bobNode: true})
+	s := newScene(t, sceneOpt{kind: envelopeport.ViaNetwork, bobNode: true})
 	s.connect()
 	s.request()
 	s.bobHandles()

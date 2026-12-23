@@ -33,19 +33,22 @@ const (
 	// one or more folders (`workspace import`).
 	GuidedImport = "import-folders"
 
+	// Desk marks the two commands that hold the workspace open while the operator
+	// works on in the same program (package uidesk). Such a driver runs them in the
+	// background. DeskSession is the peer session, DeskLists the same lists with no
+	// connection.
+	Desk        = "spo.ui/desk"
+	DeskSession = "session"
+	DeskLists   = "lists"
+
+	// Welcome marks a command that a driver offers first where there is no
+	// workspace yet; its value is the line it is offered with.
+	Welcome = "spo.ui/welcome"
+
 	// Global marks a persistent flag of the root that the driver fixes for
 	// its whole session (the workspace directory, the layout), so it is not
 	// offered again in each command's form.
 	Global = "spo.ui/global"
-
-	// RelaySession marks a command that the TUI's relay session needs to know
-	// (ADR 0014 decision 9): RelayLogin is the login the TUI runs as its
-	// background session, RelayForget is run after a logout, and RelayOutbox
-	// only queues mail that the session sends (SPO-Xmailbox-IF-029).
-	RelaySession = "spo.ui/relay-session"
-	RelayLogin   = "login"
-	RelayForget  = "forget"
-	RelayOutbox  = "outbox"
 )
 
 // What a flag or a positional argument holds, for a driver that helps fill

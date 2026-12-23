@@ -14,7 +14,7 @@ import (
 	"github.com/blinklabs-io/go-bip39"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // Envelope types and descriptions of the plain keys, as cardano-cli 11.2.3.0
@@ -35,18 +35,18 @@ const (
 // writes itself: bursa does not generate them.
 type SoftwareKeys struct{}
 
-// GenerateCold implements ports.ColdKeyGenerator.
-func (SoftwareKeys) GenerateCold(context.Context) (ports.KeyPair, error) {
+// GenerateCold implements keyport.ColdKeyGenerator.
+func (SoftwareKeys) GenerateCold(context.Context) (keyport.KeyPair, error) {
 	return randomEd25519(coldVType, coldVDesc, coldSType, coldSDesc)
 }
 
-// GeneratePayment implements ports.PaymentKeyGenerator.
-func (SoftwareKeys) GeneratePayment(context.Context) (ports.KeyPair, error) {
+// GeneratePayment implements keyport.PaymentKeyGenerator.
+func (SoftwareKeys) GeneratePayment(context.Context) (keyport.KeyPair, error) {
 	return randomEd25519(payVType, payVDesc, paySType, paySDesc)
 }
 
-// GenerateStake implements ports.StakeKeyGenerator.
-func (SoftwareKeys) GenerateStake(context.Context) (ports.KeyPair, error) {
+// GenerateStake implements keyport.StakeKeyGenerator.
+func (SoftwareKeys) GenerateStake(context.Context) (keyport.KeyPair, error) {
 	return randomEd25519(stkVType, stkVDesc, stkSType, stkSDesc)
 }
 
@@ -58,13 +58,13 @@ func (SoftwareKeys) GenerateStake(context.Context) (ports.KeyPair, error) {
 // runtime may have moved or copied it first, which this code cannot
 // prevent), and the hex of the seed is written straight into the guarded
 // envelope buffer, never into a string.
-func randomEd25519(vType, vDesc, sType, sDesc string) (ports.KeyPair, error) {
+func randomEd25519(vType, vDesc, sType, sDesc string) (keyport.KeyPair, error) {
 	seed, err := secret.Fill(ed25519.SeedSize, func(b []byte) error {
 		_, err := rand.Read(b)
 		return err
 	})
 	if err != nil {
-		return ports.KeyPair{}, err
+		return keyport.KeyPair{}, err
 	}
 	defer seed.Destroy()
 
@@ -79,21 +79,21 @@ func randomEd25519(vType, vDesc, sType, sDesc string) (ports.KeyPair, error) {
 		return ferr
 	})
 	if err != nil {
-		return ports.KeyPair{}, err
+		return keyport.KeyPair{}, err
 	}
 	vjson, err := envelope(bursa.KeyFile{Type: vType, Description: vDesc, CborHex: "5820" + hex.EncodeToString(pub)})
 	if err != nil {
 		skey.Destroy()
-		return ports.KeyPair{}, err
+		return keyport.KeyPair{}, err
 	}
-	return ports.KeyPair{VKey: vjson, SKey: skey}, nil
+	return keyport.KeyPair{VKey: vjson, SKey: skey}, nil
 }
 
 // secretEnvelope writes a text envelope whose cborHex is the CBOR byte
 // string of key, directly into guarded memory. The bytes are those envelope()
 // renders (compared in the tests).
 func secretEnvelope(typ, desc string, key []byte) (*secret.Buffer, error) {
-	head := cborBytesHead(len(key))
+	head := cborHead(nil, 2, uint64(len(key)))
 	prefix := "{\n    \"type\": \"" + typ + "\",\n    \"description\": \"" + desc + "\",\n    \"cborHex\": \""
 	const suffix = "\"\n}\n"
 	n := len(prefix) + 2*(len(head)+len(key)) + len(suffix)
@@ -106,19 +106,7 @@ func secretEnvelope(typ, desc string, key []byte) (*secret.Buffer, error) {
 	})
 }
 
-// cborBytesHead is the CBOR head of a byte string of n bytes (n < 65536).
-func cborBytesHead(n int) []byte {
-	switch {
-	case n < 24:
-		return []byte{0x40 | byte(n)}
-	case n < 256:
-		return []byte{0x58, byte(n)}
-	default:
-		return []byte{0x59, byte(n >> 8), byte(n)}
-	}
-}
-
-// GenerateMnemonic implements ports.MnemonicGenerator: 256 bits of entropy
+// GenerateMnemonic implements keyport.MnemonicGenerator: 256 bits of entropy
 // from crypto/rand and the BIP-39 checksum give 24 words, written into
 // guarded memory without passing through a string. Only go-bip39's word list
 // is used.
@@ -164,7 +152,7 @@ func (SoftwareKeys) GenerateMnemonic(context.Context) (*secret.Buffer, error) {
 	})
 }
 
-// DeriveWallet implements ports.WalletDeriver with bursa's CIP-1852
+// DeriveWallet implements keyport.WalletDeriver with bursa's CIP-1852
 // derivation (Icarus master key, empty passphrase): payment
 // 1852H/1815H/<account>H/0/<index>, stake 1852H/1815H/<account>H/2/<index>.
 // The signing keys are extended keys (key, public key, chain code: 128
@@ -175,7 +163,7 @@ func (SoftwareKeys) GenerateMnemonic(context.Context) (*secret.Buffer, error) {
 // slices (wiped here when done), and its KeyFile values hold the signing key
 // hex in a string, which cannot be wiped; the strings are dropped when this
 // function returns and wait for the garbage collector.
-func (SoftwareKeys) DeriveWallet(_ context.Context, mnemonic *secret.Buffer, account, index uint32) (ports.WalletKeys, error) {
+func (SoftwareKeys) DeriveWallet(_ context.Context, mnemonic *secret.Buffer, account, index uint32) (keyport.WalletKeys, error) {
 	var root, acct, payKey, stakeKey bip32.XPrv
 	defer func() {
 		for _, k := range []bip32.XPrv{root, acct, payKey, stakeKey} {
@@ -189,62 +177,62 @@ func (SoftwareKeys) DeriveWallet(_ context.Context, mnemonic *secret.Buffer, acc
 	})
 	if err != nil {
 		if errors.Is(err, secret.ErrDestroyed) {
-			return ports.WalletKeys{}, err
+			return keyport.WalletKeys{}, err
 		}
 		// bursa's own message could say more about the phrase than this does.
-		return ports.WalletKeys{}, ports.ErrInvalidMnemonic
+		return keyport.WalletKeys{}, keyport.ErrInvalidMnemonic
 	}
 	if acct, err = bursa.GetAccountKey(root, account); err != nil {
-		return ports.WalletKeys{}, fmt.Errorf("account %d: %w", account, err)
+		return keyport.WalletKeys{}, fmt.Errorf("account %d: %w", account, err)
 	}
 	if payKey, err = bursa.GetPaymentKey(acct, index); err != nil {
-		return ports.WalletKeys{}, fmt.Errorf("payment index %d: %w", index, err)
+		return keyport.WalletKeys{}, fmt.Errorf("payment index %d: %w", index, err)
 	}
 	if stakeKey, err = bursa.GetStakeKey(acct, index); err != nil {
-		return ports.WalletKeys{}, fmt.Errorf("stake index %d: %w", index, err)
+		return keyport.WalletKeys{}, fmt.Errorf("stake index %d: %w", index, err)
 	}
 
 	pay, err := extendedPair(payKey, bursa.GetPaymentVKey, bursa.GetPaymentExtendedSKey, "Payment Signing Key")
 	if err != nil {
-		return ports.WalletKeys{}, err
+		return keyport.WalletKeys{}, err
 	}
 	stake, err := extendedPair(stakeKey, bursa.GetStakeVKey, bursa.GetStakeExtendedSKey, "Stake Signing Key")
 	if err != nil {
 		pay.SKey.Destroy()
-		return ports.WalletKeys{}, err
+		return keyport.WalletKeys{}, err
 	}
-	return ports.WalletKeys{Payment: pay, Stake: stake}, nil
+	return keyport.WalletKeys{Payment: pay, Stake: stake}, nil
 }
 
 // extendedPair renders a derived key as the pair 03a stores: the extended
 // signing key, with the description cardano-signer writes (bursa's differs),
 // and the non-extended verification key. Both are indented by two spaces,
 // as upstream's files are (cardano-signer and jq write them).
-func extendedPair(k bip32.XPrv, vkey, skey func(bip32.XPrv) (bursa.KeyFile, error), sDesc string) (ports.KeyPair, error) {
+func extendedPair(k bip32.XPrv, vkey, skey func(bip32.XPrv) (bursa.KeyFile, error), sDesc string) (keyport.KeyPair, error) {
 	v, err := vkey(k)
 	if err != nil {
-		return ports.KeyPair{}, err
+		return keyport.KeyPair{}, err
 	}
 	s, err := skey(k)
 	if err != nil {
-		return ports.KeyPair{}, err
+		return keyport.KeyPair{}, err
 	}
 	s.Description = sDesc
 	vjson, err := envelopeIndent(v, "  ")
 	if err != nil {
-		return ports.KeyPair{}, err
+		return keyport.KeyPair{}, err
 	}
 	sjson, err := envelopeIndent(s, "  ")
 	if err != nil {
-		return ports.KeyPair{}, err
+		return keyport.KeyPair{}, err
 	}
-	return ports.KeyPair{VKey: vjson, SKey: secret.Take(sjson)}, nil
+	return keyport.KeyPair{VKey: vjson, SKey: secret.Take(sjson)}, nil
 }
 
 var (
-	_ ports.ColdKeyGenerator    = SoftwareKeys{}
-	_ ports.PaymentKeyGenerator = SoftwareKeys{}
-	_ ports.StakeKeyGenerator   = SoftwareKeys{}
-	_ ports.MnemonicGenerator   = SoftwareKeys{}
-	_ ports.WalletDeriver       = SoftwareKeys{}
+	_ keyport.ColdKeyGenerator    = SoftwareKeys{}
+	_ keyport.PaymentKeyGenerator = SoftwareKeys{}
+	_ keyport.StakeKeyGenerator   = SoftwareKeys{}
+	_ keyport.MnemonicGenerator   = SoftwareKeys{}
+	_ keyport.WalletDeriver       = SoftwareKeys{}
 )

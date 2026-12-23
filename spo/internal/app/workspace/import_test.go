@@ -223,7 +223,7 @@ func TestImportConsistencyChecksRefuseTheWholeOwner(t *testing.T) {
 		},
 		"node counter of another cold key": func(s *memStore, k map[string]keyPair) {
 			var vk [32]byte
-			env, _ := pool.ParseEnvelope(other.vkey)
+			env, _ := keyfile.ParseEnvelope(other.vkey)
 			kb, _ := env.Key32()
 			copy(vk[:], kb)
 			s.put(ref("mypool", ports.NodeCounter), pool.IssueCounter{Next: 1, ColdVKey: vk}.Envelope())
@@ -391,5 +391,25 @@ func TestStemsRoundTrip(t *testing.T) {
 		if !ok || !ok2 || back != r {
 			t.Errorf("%v -> %q -> %v", r, stem, back)
 		}
+	}
+}
+
+// A public stake key without its signing key is named in a warning, because an
+// import cannot tell a co-owner's key from the operator's own. One with a signing key
+// or a hardware signing file is not.
+//
+// spec: SPO-Xmulti-SEC-005
+func TestImportWarnsOfAPublicStakeKeyAlone(t *testing.T) {
+	src := newMem()
+	for _, r := range []ports.NamedRef{ref("coowner", ports.StakingVKey), ref("own", ports.StakingVKey), ref("own", ports.StakingSKey), ref("ledger", ports.StakingVKey), ref("ledger", ports.StakingHwsFile)} {
+		src.put(r, []byte("{}"))
+	}
+	rep, err := importer(src, newMem(), &fakeGPG{}).Run(context.Background(), ImportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(rep.Warnings, "|")
+	if strings.Count(all, "has no signing key beside it") != 1 || !strings.Contains(all, "coowner.staking.vkey") || !strings.Contains(all, "spo stake import-key NAME FILE") {
+		t.Errorf("%q", rep.Warnings)
 	}
 }

@@ -147,6 +147,30 @@ func SelfTest(ctx context.Context, c *Client, o SelfTestOptions) error {
 	return retentionChecks(ctx, c, key+"-r", &Retention{Mode: o.Mode, Until: now().Add(24 * time.Hour).UTC().Truncate(time.Second)})
 }
 
+// CheckConditionalWrites is the part of SelfTest a single-writer object needs, in
+// any bucket: what the store must do with If-None-Match and If-Match, distinct
+// ETags, and reads and listings that show a write at once. The one test object,
+// <prefix>selftest/<16 hex> (prefix is empty or ends in a slash), is deleted
+// again; a versioned bucket keeps its old versions.
+func CheckConditionalWrites(ctx context.Context, c *Client, prefix string) error {
+	var id [8]byte
+	if _, err := io.ReadFull(rand.Reader, id[:]); err != nil {
+		return err
+	}
+	key := prefix + "selftest/" + hex.EncodeToString(id[:])
+	var vids []string
+	if err := conditionalChecks(ctx, c, key, &vids); err != nil {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), selfTestCleanup)
+		removeAll(cctx, c, key, false, vids)
+		cancel()
+		return err
+	}
+	if err := remove(ctx, c, key, false, vids); err != nil {
+		return &SelfTestError{PropCleanup, err}
+	}
+	return nil
+}
+
 // denySimpleDelete checks that a simple delete under registry/tombstones/ is
 // refused. The name parses as no tombstone. Without the deny the delete adds a
 // delete marker, which is removed again by its version id (the role may delete
@@ -171,22 +195,22 @@ func denySimpleDelete(ctx context.Context, c *Client, key string) error {
 func conditionalChecks(ctx context.Context, c *Client, key string, vids *[]string) error {
 	a := []byte("spo selftest a " + key)
 	b := []byte("spo selftest b " + key)
-	first, err := c.Put(ctx, PutInput{Key: key, Body: a, IfNoneMatch: true, Checksum: true})
+	first, err := putSettled(ctx, c, PutInput{Key: key, Body: a, IfNoneMatch: true, Checksum: true})
 	if err != nil {
 		return &SelfTestError{PropCreateOnly, fmt.Errorf("the first create failed: %w", err)}
 	}
 	*vids = append(*vids, first.VersionID)
-	if _, err := c.Put(ctx, PutInput{Key: key, Body: b, IfNoneMatch: true, Checksum: true}); !errors.Is(err, ErrPreconditionFailed) || errors.Is(err, ErrOutcomeUnknown) {
+	if err, ok := refused(ctx, c, PutInput{Key: key, Body: b, IfNoneMatch: true, Checksum: true}, a); !ok {
 		return &SelfTestError{PropCreateOnly, err}
 	}
 	wrong := `"00000000000000000000000000000000"`
 	if wrong == first.ETag {
 		wrong = `"11111111111111111111111111111111"`
 	}
-	if _, err := c.Put(ctx, PutInput{Key: key, Body: b, IfMatch: wrong, Checksum: true}); !errors.Is(err, ErrPreconditionFailed) || errors.Is(err, ErrOutcomeUnknown) {
+	if err, ok := refused(ctx, c, PutInput{Key: key, Body: b, IfMatch: wrong, Checksum: true}, a); !ok {
 		return &SelfTestError{PropWrongIfMatch, err}
 	}
-	second, err := c.Put(ctx, PutInput{Key: key, Body: b, IfMatch: first.ETag, Checksum: true})
+	second, err := putSettled(ctx, c, PutInput{Key: key, Body: b, IfMatch: first.ETag, Checksum: true})
 	if err != nil {
 		return &SelfTestError{PropDistinctETags, fmt.Errorf("the overwrite with the right If-Match failed: %w", err)}
 	}
@@ -209,6 +233,35 @@ func conditionalChecks(ctx context.Context, c *Client, key string, vids *[]strin
 		return &SelfTestError{Property: PropListAfterWrite}
 	}
 	return nil
+}
+
+// putSettled is a put whose lost answer is made up for: the object is the test's
+// alone, so when it holds these bytes, this put wrote them.
+func putSettled(ctx context.Context, c *Client, in PutInput) (PutResult, error) {
+	p, err := c.Put(ctx, in)
+	if !errors.Is(err, ErrOutcomeUnknown) {
+		return p, err
+	}
+	o, gerr := c.Get(ctx, GetInput{Key: in.Key, MaxBytes: int64(len(in.Body)) + 1})
+	if gerr != nil || string(o.Body) != string(in.Body) {
+		return p, err
+	}
+	return PutResult{ETag: o.Info.ETag, VersionID: o.Info.VersionID}, nil
+}
+
+// refused reports that the store refused the put with 412 and that the object still
+// holds was. After a lost answer the 412 is that of a later attempt, and the object
+// says whether the first was refused too.
+func refused(ctx context.Context, c *Client, in PutInput, was []byte) (error, bool) {
+	_, err := c.Put(ctx, in)
+	if !errors.Is(err, ErrPreconditionFailed) {
+		return err, false
+	}
+	if !errors.Is(err, ErrOutcomeUnknown) {
+		return nil, true
+	}
+	o, gerr := c.Get(ctx, GetInput{Key: in.Key, MaxBytes: int64(len(was)) + 1})
+	return err, gerr == nil && string(o.Body) == string(was)
 }
 
 // remove deletes the test object: by name in the working bucket, each version

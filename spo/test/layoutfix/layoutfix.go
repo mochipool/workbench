@@ -29,6 +29,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/sshsig"
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
 	"github.com/mochipool/workbench/spo/test/fakesk"
 )
 
@@ -49,7 +52,7 @@ type MemDir struct {
 func NewMemDir() *MemDir { return &MemDir{Objs: map[string][]byte{}, GetErr: map[string]error{}} }
 
 func (d *MemDir) Put(ctx context.Context, name string, r io.Reader, size int64) error {
-	if err := ports.ValidObjectName(name); err != nil {
+	if err := objectport.ValidObjectName(name); err != nil {
 		return err
 	}
 	b, err := io.ReadAll(r)
@@ -60,7 +63,7 @@ func (d *MemDir) Put(ctx context.Context, name string, r io.Reader, size int64) 
 	defer d.mu.Unlock()
 	if old, ok := d.Objs[name]; ok {
 		if !bytes.Equal(old, b) {
-			return ports.ErrObjectExists
+			return objectport.ErrObjectExists
 		}
 		return nil
 	}
@@ -102,7 +105,7 @@ func (d *MemDir) Get(_ context.Context, name string) (io.ReadCloser, error) {
 		if gerr != nil {
 			return nil, gerr
 		}
-		return nil, ports.ErrObjectNotFound
+		return nil, objectport.ErrObjectNotFound
 	}
 	if hook != nil {
 		b = hook(name, append([]byte(nil), b...))
@@ -117,13 +120,13 @@ func (d *MemDir) Has(_ context.Context, name string) (bool, error) {
 	return ok, nil
 }
 
-func (d *MemDir) List(_ context.Context, prefix string) ([]ports.ObjectInfo, error) {
+func (d *MemDir) List(_ context.Context, prefix string) ([]objectport.ObjectInfo, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	var out []ports.ObjectInfo
+	var out []objectport.ObjectInfo
 	for n, b := range d.Objs {
 		if strings.HasPrefix(n, prefix) {
-			out = append(out, ports.ObjectInfo{Name: n, Size: int64(len(b))})
+			out = append(out, objectport.ObjectInfo{Name: n, Size: int64(len(b))})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -176,11 +179,11 @@ type Lock struct {
 }
 type heldLock struct{ l *Lock }
 
-func (l *Lock) Lock(context.Context) (ports.LayoutLock, error) {
+func (l *Lock) Lock(context.Context) (layoutport.LayoutLock, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.held {
-		return nil, ports.ErrLayoutLocked
+		return nil, layoutport.ErrLayoutLocked
 	}
 	l.held = true
 	return heldLock{l}, nil
@@ -195,18 +198,18 @@ func (h heldLock) Release() error {
 
 type Pins struct {
 	mu  sync.Mutex
-	Pin *ports.LayoutPin
+	Pin *layoutport.LayoutPin
 }
 
-func (p *Pins) Load() (ports.LayoutPin, bool, error) {
+func (p *Pins) Load() (layoutport.LayoutPin, bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.Pin == nil {
-		return ports.LayoutPin{}, false, nil
+		return layoutport.LayoutPin{}, false, nil
 	}
 	return *p.Pin, true, nil
 }
-func (p *Pins) Advance(pin ports.LayoutPin) error {
+func (p *Pins) Advance(pin layoutport.LayoutPin) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.Pin != nil {
@@ -214,7 +217,7 @@ func (p *Pins) Advance(pin ports.LayoutPin) error {
 			return nil
 		}
 		if p.Pin.Sequence >= pin.Sequence {
-			return ports.ErrLayoutPinBackwards
+			return layoutport.ErrLayoutPinBackwards
 		}
 	}
 	c := pin
@@ -276,11 +279,11 @@ type World struct {
 	Epoch  []byte
 	Keys   *seal.Keys
 
-	Records []ports.SnapshotRecord
-	Refs    []ports.RecordRef
-	Audit   []ports.SnapshotAudit
-	Slots   []ports.SnapshotSlot
-	Meta    ports.SnapshotMeta
+	Records []layoutport.SnapshotRecord
+	Refs    []layoutport.RecordRef
+	Audit   []layoutport.SnapshotAudit
+	Slots   []layoutport.SnapshotSlot
+	Meta    layoutport.SnapshotMeta
 
 	Dir   *MemDir
 	Lock  *Lock
@@ -320,22 +323,22 @@ func NewWorld(t *testing.T, policy string, nrec int) *World {
 
 func (w *World) buildSlots() {
 	pub := Pat(0x90, 32)
-	w.Meta = ports.SnapshotMeta{SchemaVersion: 3, WorkspaceID: w.WS, FormatVersion: 3, CreatedAt: 1700000000, KeyEpoch: w.Epoch,
+	w.Meta = layoutport.SnapshotMeta{SchemaVersion: 3, WorkspaceID: w.WS, FormatVersion: 3, CreatedAt: 1700000000, KeyEpoch: w.Epoch,
 		EpochMAC: w.EpochMAC(), Policy: w.Policy, RecoveryPub: pub}
 	switch w.Policy {
 	case "standard":
-		w.Slots = []ports.SnapshotSlot{
+		w.Slots = []layoutport.SnapshotSlot{
 			{ID: Pat(0x30, 16), Kind: "passphrase", KDFMemoryKiB: i64(65536), KDFPasses: i64(3), KDFLanes: i64(1), Salt: Pat(0x70, 16), KeyCommit: Pat(1, 32), Nonce: Pat(2, 24), WrappedKey: Pat(3, 48), Bound: 1, RecHash: sha(pub)},
 			{ID: Pat(0x40, 16), Kind: "recovery", Salt: []byte{}, KeyCommit: Pat(4, 32), Nonce: Pat(5, 24), WrappedKey: Pat(6, 48), Bound: 1, RecHash: sha(pub)},
 		}
 	case "hardware":
-		w.Slots = []ports.SnapshotSlot{
+		w.Slots = []layoutport.SnapshotSlot{
 			{ID: Pat(0x31, 16), Kind: "fido2-hmac", KeyCommit: Pat(1, 32), Nonce: Pat(2, 24), WrappedKey: Pat(3, 48), Bound: 1, RecHash: sha(pub), Factors: Pat(0xc0, 120)},
 			{ID: Pat(0x41, 16), Kind: "composite", KeyCommit: Pat(4, 32), Nonce: Pat(5, 24), WrappedKey: Pat(6, 48), Bound: 1, RecHash: sha(pub), Factors: Pat(0xd0, 300)},
 		}
 	default:
 		w.Meta.RecoveryPub = nil
-		w.Slots = []ports.SnapshotSlot{
+		w.Slots = []layoutport.SnapshotSlot{
 			{ID: Pat(0x32, 16), Kind: "fido2-hmac", KeyCommit: Pat(1, 32), Nonce: Pat(2, 24), WrappedKey: Pat(3, 48), Bound: 1, Factors: Pat(0xc0, 120)},
 			{ID: Pat(0x33, 16), Kind: "fido2-hmac", KeyCommit: Pat(7, 32), Nonce: Pat(8, 24), WrappedKey: Pat(9, 48), Bound: 1, Factors: Pat(0xc8, 120)},
 		}
@@ -376,13 +379,13 @@ func (w *World) AddRecord(i int, kind string) {
 	class, _ := Rule(kind)
 	anchor := append([]byte{0}, Pat(byte(50+i), 28)...)
 	id := RecID(i)
-	r := ports.SnapshotRecord{
+	r := layoutport.SnapshotRecord{
 		ID: id, LookupTag: lookupTag(anchor, kind, uint64(i)), Kind: kind, Version: 1,
 		Nonce: Pat(byte(10+i), 24), WrappedKey: Pat(byte(20+i), 72), OwnerSealed: ownerBlob(w.WS, id, kind, anchor, uint64(i)),
 		Ciphertext: Pat(byte(40+i), 300+i), UpdatedAt: 1700000000 + int64(i),
 	}
 	w.Records = append(w.Records, r)
-	w.Refs = append(w.Refs, ports.RecordRef{Anchor: anchor, Num: uint64(i), Class: class})
+	w.Refs = append(w.Refs, layoutport.RecordRef{Anchor: anchor, Num: uint64(i), Class: class})
 }
 
 func (w *World) appendAudit(kind string) {
@@ -391,7 +394,7 @@ func (w *World) appendAudit(kind string) {
 	if n := len(w.Audit); n > 0 {
 		prev = w.Audit[n-1].MAC
 	}
-	a := ports.SnapshotAudit{Seq: seq, At: 1700000000 + seq, Kind: kind, Event: Pat(byte(seq), 80), Touched: Pat(byte(seq+1), 40), SlotSet: []byte{}, MAC: sha(prev, []byte{byte(seq), byte(seq >> 8)}), PrevMAC: prev}
+	a := layoutport.SnapshotAudit{Seq: seq, At: 1700000000 + seq, Kind: kind, Event: Pat(byte(seq), 80), Touched: Pat(byte(seq+1), 40), SlotSet: []byte{}, MAC: sha(prev, []byte{byte(seq), byte(seq >> 8)}), PrevMAC: prev}
 	if kind == "slots" || kind == "rollover" {
 		a.SlotSet = w.SlotSet()
 	}
@@ -434,14 +437,14 @@ func (w *World) Change(i int) {
 	w.appendAudit("update")
 }
 
-func (w *World) copySnapshot() (ports.Snapshot, []ports.RecordRef) {
+func (w *World) copySnapshot() (layoutport.Snapshot, []layoutport.RecordRef) {
 	cp := func(b []byte) []byte {
 		if b == nil {
 			return nil
 		}
 		return append([]byte{}, b...)
 	}
-	snap := ports.Snapshot{Meta: w.Meta}
+	snap := layoutport.Snapshot{Meta: w.Meta}
 	snap.Meta.WorkspaceID, snap.Meta.KeyEpoch, snap.Meta.EpochMAC, snap.Meta.RecoveryPub = cp(w.Meta.WorkspaceID), cp(w.Meta.KeyEpoch), cp(w.Meta.EpochMAC), cp(w.Meta.RecoveryPub)
 	for _, s := range w.Slots {
 		s.ID, s.Salt, s.KeyCommit, s.Nonce, s.WrappedKey, s.RecHash, s.Factors = cp(s.ID), cp(s.Salt), cp(s.KeyCommit), cp(s.Nonce), cp(s.WrappedKey), cp(s.RecHash), cp(s.Factors)
@@ -455,15 +458,15 @@ func (w *World) copySnapshot() (ports.Snapshot, []ports.RecordRef) {
 		a.Event, a.Touched, a.SlotSet, a.MAC, a.PrevMAC = cp(a.Event), cp(a.Touched), cp(a.SlotSet), cp(a.MAC), cp(a.PrevMAC)
 		snap.Audit = append(snap.Audit, a)
 	}
-	refs := append([]ports.RecordRef(nil), w.Refs...)
+	refs := append([]layoutport.RecordRef(nil), w.Refs...)
 	return snap, refs
 }
 
 // Snapshot is a copy of the rows of the workspace.
-func (w *World) Snapshot() ports.Snapshot { s, _ := w.copySnapshot(); return s }
+func (w *World) Snapshot() layoutport.Snapshot { s, _ := w.copySnapshot(); return s }
 
 // Sealer makes a sealer for the workspace's keys.
-func (w *World) Sealer() ports.ObjectSealer {
+func (w *World) Sealer() layoutport.ObjectSealer {
 	s, err := w.Keys.ObjectSealer()
 	if err != nil {
 		w.T.Fatal(err)
@@ -475,7 +478,7 @@ func (w *World) Sealer() ports.ObjectSealer {
 func (w *World) ExportInput() layoutexport.Input {
 	return layoutexport.Input{
 		Dir: layoutexport.Dir{Writer: w.Dir, Reader: w.Dir, Lister: w.Dir, Locker: w.Lock, Pins: w.Pins}, WorkspaceID: w.WS,
-		Now: func() time.Time { return w.Clock },
+		Clock: w.clock(),
 		Unlock: func(context.Context) (layoutexport.Material, error) {
 			snap, refs := w.copySnapshot()
 			s := w.Sealer()
@@ -505,13 +508,13 @@ func (w *World) WithKey() {
 	const dev, pin = "/dev/sk0", "2468"
 	w.SK = fakesk.New(map[string]string{dev: pin})
 	p, _ := ports.TakeSecret([]byte(pin))
-	en, err := w.SK.EnrolSigner(context.Background(), ports.SignerEnrolRequest{Device: dev, RPID: checkpoint.Application, PIN: p})
+	en, err := w.SK.EnrolSigner(context.Background(), factorport.SignerEnrolRequest{Device: dev, RPID: checkpoint.Application, PIN: p})
 	if err != nil {
 		w.T.Fatal(err)
 	}
 	rec := checkpoint.KeyRecord{Key: sshsig.Key{Q: en.PublicKey, Application: checkpoint.Application}, CredentialID: en.CredentialID, Enrolled: w.Clock}
 	w.KeyRec = &rec
-	w.Signing = &backupsink.Signing{Record: rec, Source: w.SK, Device: dev,
+	w.Signing = &backupsink.Signing{Record: rec, Source: w.SK, Device: dev, Clock: w.clock(),
 		PIN: func(context.Context) (*ports.Secret, error) { return ports.TakeSecret([]byte(pin)) }}
 }
 
@@ -628,7 +631,7 @@ type Opener struct {
 	WrongEpoch, WrongWorkspace bool
 }
 
-var _ ports.LayoutKeyOpener = (*Opener)(nil)
+var _ layoutport.LayoutKeyOpener = (*Opener)(nil)
 
 func (w *World) Opener() *Opener { return &Opener{W: w} }
 
@@ -637,7 +640,7 @@ type opener struct {
 	s *seal.ObjectSealer
 }
 
-func (o *Opener) OpenLayoutKeys(_ context.Context, meta ports.SnapshotMeta, _ []ports.SnapshotSlot) (ports.ObjectOpener, error) {
+func (o *Opener) OpenLayoutKeys(_ context.Context, meta layoutport.SnapshotMeta, _ []layoutport.SnapshotSlot) (layoutport.ObjectOpener, error) {
 	o.Opens.Add(1)
 	if o.Err != nil {
 		return nil, o.Err
@@ -695,10 +698,10 @@ type Tables struct {
 	Calls atomic.Int32
 	// Reject, when set, makes the check refuse a table it returns true for (the
 	// store's own checks, such as the RP id of a FIDO2 slot).
-	Reject func(slots []ports.SnapshotSlot) bool
+	Reject func(slots []layoutport.SnapshotSlot) bool
 }
 
-func (t *Tables) CheckSlotTable(_ ports.SnapshotMeta, slots []ports.SnapshotSlot) error {
+func (t *Tables) CheckSlotTable(_ layoutport.SnapshotMeta, slots []layoutport.SnapshotSlot) error {
 	t.Calls.Add(1)
 	if t.Reject != nil && t.Reject(slots) {
 		return errors.New("the store refuses the slot table")
@@ -819,3 +822,5 @@ func (w *World) SealRaw(cbor []byte) []byte {
 	}
 	return w.PutObject(stored)
 }
+
+func (w *World) clock() ports.Clock { return ports.ClockFunc(func() time.Time { return w.Clock }) }

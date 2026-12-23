@@ -11,6 +11,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 func (r *rig) registerDRep(dreps *fakeDReps) RegisterDRep {
@@ -42,7 +44,7 @@ func TestRegisterDRepRegistration(t *testing.T) {
 		t.Errorf("the fee is estimated for two witnesses: %v", r.l.calls)
 	}
 	q := r.queue.got[0]
-	if q.Type != "DRepIDRegistration" || len(q.Extra) != 1 || q.Extra[0] != (ports.QueuedField{Key: "drepName", Value: "d"}) {
+	if q.Type != "DRepIDRegistration" || len(q.Extra) != 1 || q.Extra[0] != (txport.QueuedField{Key: "drepName", Value: "d"}) {
 		t.Errorf("queue entry %+v", q)
 	}
 	if string(r.store.files[ports.NamedRef{Name: "d", Kind: ports.DRepRegCert}]) != string(res.Certificate.Envelope) {
@@ -91,6 +93,61 @@ func TestRegisterDRepUnknownStateRefused(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 	r.nothingWritten(t)
+}
+
+// The first registration through a source that cannot say "never registered" (Koios): a
+// second source that can settles it, or the operator's word does, which is listed as not
+// checked. A source that says "registered" refuses the word, and nothing else than a
+// definite "not registered" passes without it.
+//
+// spec: SPO-Xparty-MODE-600
+func TestAFirstDRepRegistration(t *testing.T) {
+	unknown, none, there := chain.Unknown[chain.DRepState]("does not know this DRep"), chain.None[chain.DRepState](), registeredDRep(500_000_000, "")
+	for _, c := range []struct {
+		name      string
+		one       chain.Reading[chain.DRepState]
+		two       *chain.Reading[chain.DRepState]
+		first     bool
+		want      error
+		source    chain.Source // "" for none
+		unchecked bool
+	}{
+		{"koios alone", unknown, nil, false, governance.ErrDRepUnknown, "", false},
+		{"koios alone, with the word", unknown, nil, true, nil, "", true},
+		{"a second source knows", unknown, &none, false, nil, "ogmios", false},
+		{"a second source knows, with the word", unknown, &none, true, nil, "ogmios", false},
+		{"no source knows", unknown, &unknown, false, governance.ErrDRepUnknown, "", false},
+		{"no source knows, with the word", unknown, &unknown, true, nil, "", true},
+		{"the second says registered", unknown, &there, false, governance.ErrDRepUnknown, "", false},
+		{"the second says registered, against the word", unknown, &there, true, ErrDRepNotFirst, "", false},
+		{"the first says registered, against the word", there, nil, true, ErrDRepNotFirst, "", false},
+		{"the word was not needed", none, nil, true, nil, "koios", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			uc := r.registerDRep(&fakeDReps{src: "koios", l: r.l, r: c.one})
+			if c.two != nil {
+				uc.CrossCheck = &fakeDReps{src: "ogmios", l: r.l, r: *c.two}
+			}
+			res, err := uc.Run(context.Background(), RegisterDRepRequest{DRep: "d", Payer: "w.payment", FirstRegistration: c.first})
+			if !errors.Is(err, c.want) {
+				t.Fatalf("got %v, want %v", err, c.want)
+			}
+			if c.want != nil {
+				r.nothingWritten(t)
+				return
+			}
+			if res.Certificate.Kind != stake.CertDRepRegistration || res.Deposit != 500_000_000 {
+				t.Errorf("%+v", res)
+			}
+			if said := strings.Contains(strings.Join(r.conf.got.Unchecked, "|"), "never registered, which you said"); said != c.unchecked || said != (len(res.Unchecked) == 1) {
+				t.Errorf("not checked: %q and %q", r.conf.got.Unchecked, res.Unchecked)
+			}
+			if got := res.Sources; c.source == "" && len(got) != 0 || c.source != "" && (len(got) != 1 || got[0] != c.source) {
+				t.Errorf("sources %v", got)
+			}
+		})
+	}
 }
 
 // An update without an anchor of a DRep that has one on chain is refused
@@ -250,13 +307,13 @@ func (f *fakeFetcher) Fetch(_ context.Context, url string) ([]byte, error) {
 }
 
 type fakeVerifier struct {
-	v   ports.AnchorVerdict
-	got []ports.AnchorDocKind
+	v   governanceport.AnchorVerdict
+	got []string
 }
 
-func (f *fakeVerifier) VerifyAnchor(_ context.Context, k ports.AnchorDocKind, _ []byte) (ports.AnchorVerdict, error) {
-	f.got = append(f.got, k)
-	return f.v, nil
+func (f *fakeVerifier) VerifyAnchor(doc []byte) governanceport.AnchorVerdict {
+	f.got = append(f.got, string(doc))
+	return f.v
 }
 
 // The check reports registered, expired and not registered as three
@@ -321,10 +378,10 @@ func TestCheckDRepAnchorPolicy(t *testing.T) {
 	if err != nil || !rep.AnchorCheck.HashMatch || rep.AnchorCheck.Unverified == "" {
 		t.Fatalf("acknowledged: %+v %v", rep.AnchorCheck, err)
 	}
-	v := &fakeVerifier{v: ports.AnchorVerdict{StructureOK: true, Authors: []ports.AnchorAuthor{{Name: "a", Valid: true}}}}
+	v := &fakeVerifier{v: governanceport.AnchorVerdict{Status: governanceport.AnchorVerified, Authors: []governanceport.AnchorAuthor{{Name: "a", Valid: true}}}}
 	base.Verifier, base.AnchorUnverifiedAcknowledged = v, false
 	rep, err = base.Run(context.Background(), "d")
-	if err != nil || rep.AnchorCheck.Verdict == nil || len(v.got) != 1 || v.got[0] != ports.AnchorCIP119 {
+	if err != nil || rep.AnchorCheck.Verdict == nil || len(v.got) != 1 || !rep.AnchorCheck.Verified() {
 		t.Fatalf("verified: %+v %v", rep.AnchorCheck, err)
 	}
 	// A different document: the hash differs, no verification.
@@ -333,6 +390,13 @@ func TestCheckDRepAnchorPolicy(t *testing.T) {
 	rep, err = base.Run(context.Background(), "d")
 	if err != nil || rep.AnchorCheck.HashMatch || len(v.got) != 0 || rep.AnchorCheck.Reason == "" {
 		t.Fatalf("mismatch: %+v %v", rep.AnchorCheck, err)
+	}
+	// A document that does not verify is reported, never refused: it is a display.
+	f.docs["https://x.org/a.json"] = doc
+	v.v = governanceport.AnchorVerdict{Reason: "1 of 1 author signatures do not verify", Authors: []governanceport.AnchorAuthor{{Name: "a", Reason: "bad"}}}
+	rep, err = base.Run(context.Background(), "d")
+	if err != nil || !rep.AnchorCheck.HashMatch || rep.AnchorCheck.Verified() || !strings.Contains(strings.Join(rep.AnchorCheck.Lines(), "|"), "signature INVALID") {
+		t.Fatalf("not verified: %+v %v", rep.AnchorCheck, err)
 	}
 	// Offline (no fetcher): the anchor is shown, not checked, no verifier needed.
 	off := CheckDRep{Store: r.store, DReps: &fakeDReps{src: "snapshot", l: r.l, r: state}, Epoch: fakeEpoch{500}}
@@ -344,13 +408,13 @@ func TestCheckDRepAnchorPolicy(t *testing.T) {
 }
 
 // The anchor source: the computed hash wins over a given one, a body that is
-// not JSON is refused, ipfs:// URLs go through the gateway and stay ipfs:// in
+// not JSON is refused, the fetcher is asked for an ipfs:// URL as it is, which stays in
 // the anchor, and with no fetcher the given hash is used.
 //
 // spec: SPO-21b-EXT-002, SPO-21b-EXT-003, SPO-21b-INV-001, SPO-21b-PRE-004, SPO-21b-PRE-005, SPO-21b-MODE-001, SPO-25a-INV-002, SPO-25a-PRE-008
 func TestAnchorSource(t *testing.T) {
 	doc := []byte(`{"a":1}`)
-	f := &fakeFetcher{docs: map[string][]byte{"https://ipfs.io/ipfs/Qm1": doc, "https://x.org/bad": []byte("not json")}}
+	f := &fakeFetcher{docs: map[string][]byte{"ipfs://Qm1": doc, "https://x.org/bad": []byte("not json")}}
 	s := AnchorSource{Fetcher: f}
 	got, err := s.Resolve(context.Background(), "ipfs://Qm1", strings.Repeat("11", 32))
 	if err != nil || got.Anchor.URL != "ipfs://Qm1" || got.Anchor.Hash != governance.HashDocument(doc) || !got.GivenHashDiffered {
@@ -415,8 +479,10 @@ func TestGovernanceTransactionsRefuseSmallFunds(t *testing.T) {
 
 // An anchor with no verifier wired is refused unless the operator acknowledged
 // that it is not verified, before anything is read; the acknowledgement is
-// recorded as a decision; with a verifier the fetched document is verified as CIP-119.
+// recorded as a decision; with a verifier the fetched document is verified, and
+// a document without authors is accepted, as CIP-119 has it.
 //
+// spec: SPO-Xanchor-PRE-527
 // spec: SPO-21b-EXT-003, SPO-21b-INV-001
 func TestRegisterDRepAnchorPolicy(t *testing.T) {
 	req := RegisterDRepRequest{DRep: "d", Payer: "w.payment", URL: "https://x.org/a.json", Hash: strings.Repeat("ab", 32)}
@@ -444,15 +510,15 @@ func TestRegisterDRepAnchorPolicy(t *testing.T) {
 	// a verifier verifies the fetched document as CIP-119 and no decision is recorded
 	r = newRig(t)
 	dr = &fakeDReps{src: "koios", l: r.l, r: chain.None[chain.DRepState]()}
-	v := &fakeVerifier{v: ports.AnchorVerdict{StructureOK: true}}
+	v := &fakeVerifier{v: governanceport.AnchorVerdict{Status: governanceport.AnchorUnsigned, Reason: "no author"}}
 	f := &fakeFetcher{docs: map[string][]byte{"https://x.org/a.json": []byte(`{}`)}}
 	res, err = RegisterDRep{Base: r.base, Certs: r.certs, DReps: dr, Anchors: AnchorSource{Fetcher: f}, Verifier: v}.Run(context.Background(), RegisterDRepRequest{DRep: "d", Payer: "w.payment", URL: "https://x.org/a.json"})
-	if err != nil || len(res.Decisions) != 0 || len(v.got) != 1 || v.got[0] != ports.AnchorCIP119 {
+	if err != nil || len(res.Decisions) != 0 || len(v.got) != 1 || len(res.Unchecked) != 0 || !strings.Contains(strings.Join(res.Summary.Anchor, "|"), "UNSIGNED") {
 		t.Fatalf("%+v %v %v", res.Decisions, err, v.got)
 	}
 }
 
-// A second source that does not state the deposit (Blockfrost) corroborates the
+// A second source that does not state the deposit corroborates the
 // registration; a refund is never computed from it, and a second source that
 // does not answer is refused naming both sources unless acknowledged.
 //
@@ -460,7 +526,7 @@ func TestRegisterDRepAnchorPolicy(t *testing.T) {
 func TestRetireDRepCrossCheckWithASourceThatStatesNoDeposit(t *testing.T) {
 	r := newRig(t)
 	uc := RetireDRep{Base: r.base, Certs: r.certs, DReps: &fakeDReps{src: "koios", l: r.l, r: registeredDRep(500_000_000, "")}}
-	uc.CrossCheck = &fakeDReps{src: "blockfrost", l: r.l, r: chain.Value(chain.DRepState{DepositUnstated: true})}
+	uc.CrossCheck = &fakeDReps{src: "ogmios", l: r.l, r: chain.Value(chain.DRepState{DepositUnstated: true})}
 	res, err := uc.Run(context.Background(), RetireDRepRequest{DRep: "d", Payer: "w.payment"})
 	if err != nil || res.SingleSource || len(res.Sources) != 2 || res.Refund != 500_000_000 {
 		t.Fatalf("%+v %v", res, err)
@@ -468,15 +534,15 @@ func TestRetireDRepCrossCheckWithASourceThatStatesNoDeposit(t *testing.T) {
 	// It says "not registered" while the primary says registered.
 	r = newRig(t)
 	uc = RetireDRep{Base: r.base, Certs: r.certs, DReps: &fakeDReps{src: "koios", l: r.l, r: registeredDRep(500_000_000, "")},
-		CrossCheck: &fakeDReps{src: "blockfrost", l: r.l, r: chain.None[chain.DRepState]()}}
+		CrossCheck: &fakeDReps{src: "ogmios", l: r.l, r: chain.None[chain.DRepState]()}}
 	_, err = uc.Run(context.Background(), RetireDRepRequest{DRep: "d", Payer: "w.payment"})
-	if !errors.Is(err, ErrSourcesDisagree) || !strings.Contains(err.Error(), "koios says registered, deposit 500000000 lovelace") || !strings.Contains(err.Error(), "blockfrost says not registered") {
+	if !errors.Is(err, ErrSourcesDisagree) || !strings.Contains(err.Error(), "koios says registered, deposit 500000000 lovelace") || !strings.Contains(err.Error(), "ogmios says not registered") {
 		t.Fatalf("%v", err)
 	}
 	// It is down.
-	uc.CrossCheck = &fakeDReps{src: "blockfrost", l: r.l, r: chain.Unknown[chain.DRepState]("HTTP 503")}
+	uc.CrossCheck = &fakeDReps{src: "ogmios", l: r.l, r: chain.Unknown[chain.DRepState]("HTTP 503")}
 	_, err = uc.Run(context.Background(), RetireDRepRequest{DRep: "d", Payer: "w.payment"})
-	if !errors.Is(err, ErrSingleSource) || !strings.Contains(err.Error(), "blockfrost did not answer: HTTP 503") {
+	if !errors.Is(err, ErrSingleSource) || !strings.Contains(err.Error(), "ogmios did not answer: HTTP 503") {
 		t.Fatalf("%v", err)
 	}
 	uc.Sources = SingleSourceAcknowledged
@@ -487,7 +553,7 @@ func TestRetireDRepCrossCheckWithASourceThatStatesNoDeposit(t *testing.T) {
 	// A source that states no deposit is never the one a refund rests on.
 	r = newRig(t)
 	only := RetireDRep{Base: r.base, Certs: r.certs, Sources: SingleSourceAcknowledged, OnSingle: noopHook,
-		DReps: &fakeDReps{src: "blockfrost", l: r.l, r: chain.Value(chain.DRepState{DepositUnstated: true})}}
+		DReps: &fakeDReps{src: "ogmios", l: r.l, r: chain.Value(chain.DRepState{DepositUnstated: true})}}
 	if _, err := only.Run(context.Background(), RetireDRepRequest{DRep: "d", Payer: "w.payment"}); !errors.Is(err, governance.ErrDRepDeposit) {
 		t.Fatalf("%v", err)
 	}

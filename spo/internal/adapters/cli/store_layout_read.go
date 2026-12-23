@@ -12,7 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/layoutread"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 )
 
 // THE LAYOUT READER ON THE COMMAND LINE (ADR 0012 stage 3, work packages 4 and 5;
@@ -89,7 +89,7 @@ func layoutCredKind(unlockFlag, vouched, used string, haveFactors bool) (byFacto
 	case !byFactors && unlockFlag == "fido2":
 		return false, fmt.Errorf("the layout's workspace has the policy %s: it is opened with its passphrase, not an authenticator (nothing was asked)", used)
 	case byFactors && !haveFactors:
-		return false, errors.New("this layout's workspace unlocks through a FIDO2 authenticator, and this binary has no FIDO2 factor source (the libfido2 tools fido2-token, fido2-cred and fido2-assert must be in the toolchain manifest): nothing was asked")
+		return false, errors.New("this layout's workspace unlocks through a FIDO2 authenticator, and this binary has no FIDO2 factor source (the libfido2 tools fido2-token, fido2-cred and fido2-assert must be in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
 	}
 	return byFactors, nil
 }
@@ -342,16 +342,16 @@ func (a *app) convertFromLayout(ctx context.Context, dirArg, pinText string, at 
 // manifest root binds the head's sequence, previous head, slots object and audit
 // head, not its checkpoint key or its time, and an export must never chain onto a
 // note it did not write. Otherwise no pin is recorded and the operator is told.
-func (a *app) recordLayoutPin(dir LayoutDir, path string, lr *layoutread.Locked, snap ports.Snapshot) {
+func (a *app) recordLayoutPin(dir LayoutDir, path string, lr *layoutread.Locked, snap layoutport.Snapshot) {
 	if err := layoutread.NoteMatchesSnapshot(lr.Used.Head, snap, a.restoredKeyHash); err != nil {
 		fmt.Fprintf(a.d.Err, "warning: no layout pin was recorded: the note of head %d is not one the installed workspace would have written (%s). The next \"store convert --to-layout %s\" needs a fresh directory, or --adopt-layout when the workspace has no checkpoint key.\n", lr.Used.Head.Sequence, textsafe.Text(err.Error()), textsafe.Quote(path))
 		return
 	}
-	pin := ports.LayoutPin{Sequence: lr.Used.Head.Sequence, HeadHash: lr.Used.Hash}
+	pin := layoutport.LayoutPin{Sequence: lr.Used.Head.Sequence, HeadHash: lr.Used.Hash}
 	switch perr := dir.Pins.Advance(pin); {
 	case perr == nil:
 		fmt.Fprintf(a.d.Out, "Layout pin recorded beside the workspace file: the next \"store convert --to-layout %s\" continues the chain from head %d.\n", textsafe.Quote(path), pin.Sequence)
-	case errors.Is(perr, ports.ErrLayoutPinBackwards):
+	case errors.Is(perr, layoutport.ErrLayoutPinBackwards):
 		fmt.Fprintf(a.d.Err, "warning: this machine already holds a pin for this directory that is not behind head %d; it was left as it is, and the next export to the directory will say so if the directory is behind it.\n", pin.Sequence)
 	default:
 		fmt.Fprintf(a.d.Err, "warning: the layout pin could not be recorded: %s. The import itself is complete.\n", textsafe.Text(perr.Error()))

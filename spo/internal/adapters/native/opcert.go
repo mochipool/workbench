@@ -9,11 +9,14 @@ import (
 	"fmt"
 
 	"github.com/blinklabs-io/bursa"
+	"github.com/blinklabs-io/gouroboros/cbor"
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 )
 
 // VaultSigner signs with keys that sit in the vault. It issues operational
@@ -23,10 +26,10 @@ type VaultSigner struct {
 	Vault ports.Vault
 	// Keys finds the signing keys of the vault by identity. When nil, the
 	// vault is used as the index if it is a store that can list its artefacts.
-	Keys ports.KeyIndex
+	Keys keyport.KeyIndex
 }
 
-// Profile implements ports.Signer.
+// Profile implements keyport.Signer.
 func (VaultSigner) Profile() custody.Profile {
 	return custody.NewProfile("vault").
 		Allow(custody.RolePoolCold, custody.OpIssueOpCert, custody.OpWitnessTx).
@@ -74,10 +77,10 @@ func coldSeed(env *secret.Buffer) (*secret.Buffer, error) {
 	return seed, err
 }
 
-// IssueOpCert implements ports.OpCertIssuer.
+// IssueOpCert implements signatureport.OpCertIssuer.
 //
 // spec: SPO-04d-EXT-003, SPO-04d-INV-005
-func (v VaultSigner) IssueOpCert(ctx context.Context, cold custody.Key[custody.PoolCold], req ports.OpCertRequest) ([]byte, error) {
+func (v VaultSigner) IssueOpCert(ctx context.Context, cold custody.Key[custody.PoolCold], req signatureport.OpCertRequest) ([]byte, error) {
 	ref, err := v.secretRef(ctx, cold.Ref())
 	if err != nil {
 		return nil, err
@@ -109,42 +112,18 @@ func (v VaultSigner) IssueOpCert(ctx context.Context, cold custody.Key[custody.P
 	if err := checkIdentity(cold.Ref(), oc.ColdVkey); err != nil {
 		return nil, err
 	}
-	return envelope(bursa.KeyFile{
-		Type:    pool.TypeOpCert,
-		CborHex: hex.EncodeToString(opCertCBOR(oc)),
-	})
-}
-
-// opCertCBOR encodes [[kes_vkey, counter, period, cold_signature], cold_vkey],
-// the shape cardano-cli writes.
-func opCertCBOR(oc *bursa.OperationalCertificate) []byte {
-	b := []byte{0x82, 0x84}
-	b = cborBytes(b, oc.KesVkey)
-	b = cborUint(b, oc.IssueNumber)
-	b = cborUint(b, oc.KesPeriod)
-	b = cborBytes(b, oc.ColdSignature)
-	return cborBytes(b, oc.ColdVkey)
-}
-
-func cborUint(b []byte, n uint64) []byte { return cborHead(b, 0, n) }
-
-func cborBytes(b []byte, p []byte) []byte { return append(cborHead(b, 2, uint64(len(p))), p...) }
-
-func cborHead(b []byte, major byte, n uint64) []byte {
-	m := major << 5
-	switch {
-	case n < 24:
-		return append(b, m|byte(n))
-	case n < 1<<8:
-		return append(b, m|24, byte(n))
-	case n < 1<<16:
-		return append(b, m|25, byte(n>>8), byte(n))
-	case n < 1<<32:
-		return append(b, m|26, byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
-	default:
-		return append(b, m|27, byte(n>>56), byte(n>>48), byte(n>>40), byte(n>>32),
-			byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
+	raw, err := encodeOpCert(oc)
+	if err != nil {
+		return nil, err
 	}
+	return envelope(bursa.KeyFile{Type: pool.TypeOpCert, CborHex: hex.EncodeToString(raw)})
 }
 
-var _ ports.OpCertIssuer = VaultSigner{}
+// encodeOpCert encodes [[kes_vkey, counter, period, cold_signature], cold_vkey],
+// the shape cardano-cli writes. bursa decodes this form (DecodeOpCert) but has no
+// encoder for it.
+func encodeOpCert(oc *bursa.OperationalCertificate) ([]byte, error) {
+	return cbor.Encode([]any{[]any{oc.KesVkey, oc.IssueNumber, oc.KesPeriod, oc.ColdSignature}, oc.ColdVkey})
+}
+
+var _ signatureport.OpCertIssuer = VaultSigner{}

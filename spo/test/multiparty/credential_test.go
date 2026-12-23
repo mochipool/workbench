@@ -10,10 +10,11 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -50,7 +51,7 @@ func TestInputsAreOwnedByCredentialAtAnyAddressForm(t *testing.T) {
 			{Address: f.testnetAddr(other28), Lovelace: 1_336_800_000},
 			{Address: f.payAddr, Lovelace: 20_000_000},
 		}})
-	f.accepted(f.send(f.signer(), f.request(body, custody.RolePayment, f.payHash), ports.ViaFile))
+	f.accepted(f.send(f.signer(), f.request(body, custody.RolePayment, f.payHash), envelopeport.ViaFile))
 	fl := f.review().Flow
 	if !fl.Checked || len(fl.OwnInputs) != 3 || fl.ForeignInputs != 1 {
 		t.Fatalf("own inputs %d, foreign %d: %+v", len(fl.OwnInputs), fl.ForeignInputs, fl)
@@ -63,28 +64,28 @@ func TestInputsAreOwnedByCredentialAtAnyAddressForm(t *testing.T) {
 	}
 }
 
-// A payment-key request needs every input resolved: one the provider does not
-// know, one it says is spent, a failing provider and a signer with no
-// provider are each a silent refusal, and nothing is signed.
+// A payment-key request needs every input resolved: one the provider says is
+// spent is a silent refusal, and nothing is signed. One it gives no answer for is
+// kept unchecked (TestUncheckedRequest*), also by file, and cannot be reviewed.
 // spec: SPO-Xparty-PR-002, SPO-Xparty-INV-006
 func TestPaymentRequestWithAnUnresolvableInputIsRefusedInSilence(t *testing.T) {
 	f := newFixture(t, payAndStake)
-	unknown := chain.Utxo{TxID: chain.TxID{0xcc}, Lovelace: 5_000_000} // the provider was never told of it
+	unknown := chain.Utxo{TxID: chain.TxID{0xcc}, Lovelace: 5_000_000}
 	spent := chain.Utxo{TxID: chain.TxID{0xcd}, Lovelace: 5_000_000}
 	f.utxos.put(f.testnetAddr(other28), spent)
 	f.utxos.spend(spent)
-	for name, in := range map[string]chain.Utxo{"unknown": unknown, "spent": spent} {
+	for name, in := range map[string]chain.Utxo{"spent": spent} {
 		body := f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{f.own, in},
 			Outputs: []txbuild.Output{{Address: f.testnetAddr(other28), Lovelace: 54_800_000}}})
 		req := f.request(body, custody.RolePayment, f.payHash)
-		h := f.send(f.signer(), req, ports.ViaFile)
+		h := f.send(f.signer(), req, envelopeport.ViaFile)
 		t.Run(name, func(t *testing.T) { f.silentRefusal(h, party.RefuseCannotResolveInputs, req.TxBody) })
 	}
 	// The same body with its inputs resolved is accepted.
 	f.utxos.put(f.testnetAddr(other28), unknown)
 	body := f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{f.own, unknown},
 		Outputs: []txbuild.Output{{Address: f.testnetAddr(other28), Lovelace: 54_800_000}}})
-	f.accepted(f.send(f.signer(), f.request(body, custody.RolePayment, f.payHash), ports.ViaFile))
+	f.accepted(f.send(f.signer(), f.request(body, custody.RolePayment, f.payHash), envelopeport.ViaFile))
 }
 
 // A body that delegates to the in-scope pool, withdraws bob's rewards to an
@@ -111,11 +112,11 @@ func TestScopeIsPerPartAndTheWithdrawalIsInTheNet(t *testing.T) {
 	// Scoped to the pool, stake role, not unscoped: the pool-less parts are out.
 	f := newFixture(t, scoped(false, true, custody.RoleStake))
 	req := f.request(build(f), custody.RoleStake, f.bobHash)
-	f.silentRefusal(f.send(f.signer(), req, ports.ViaFile), party.RefuseOutOfScope, req.TxBody)
+	f.silentRefusal(f.send(f.signer(), req, envelopeport.ViaFile), party.RefuseOutOfScope, req.TxBody)
 
 	// Unscoped and for the pool: shown. 50 own input + 500 own withdrawal.
 	f = newFixture(t, scoped(true, true, custody.RoleStake))
-	f.accepted(f.send(f.signer(), f.request(build(f), custody.RoleStake, f.bobHash), ports.ViaFile))
+	f.accepted(f.send(f.signer(), f.request(build(f), custody.RoleStake, f.bobHash), envelopeport.ViaFile))
 	fl := f.review().Flow
 	if !fl.Checked || fl.WithdrawalsOwn != 500_000_000 || fl.WithdrawalsOther != 0 || fl.OwnInputLovelace != 50_000_000 {
 		t.Fatalf("terms: %+v", fl)
@@ -146,7 +147,7 @@ func TestOutputToTheSignersKeyWithAForeignStakeCredentialIsNotOwn(t *testing.T) 
 	}
 	body := f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{f.own},
 		Outputs: []txbuild.Output{{Address: toForeignStake, Lovelace: 30_000_000}, {Address: toOwnStake, Lovelace: 19_800_000}}})
-	f.accepted(f.send(f.signer(), f.request(body, custody.RolePayment, f.payHash), ports.ViaFile))
+	f.accepted(f.send(f.signer(), f.request(body, custody.RolePayment, f.payHash), envelopeport.ViaFile))
 	fl := f.review().Flow
 	if len(fl.Outputs) != 2 || fl.Outputs[0].Own || fl.Outputs[0].Note == "" || !fl.Outputs[1].Own {
 		t.Fatalf("output marks %+v", fl.Outputs)
@@ -169,7 +170,7 @@ func TestRefundOfAnOwnCredentialIsInTheNet(t *testing.T) {
 	body := f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{{TxID: chain.TxID{0xaa}, Lovelace: 10_000_000}},
 		Outputs:      []txbuild.Output{{Address: f.testnetAddr(other28), Lovelace: 11_800_000}},
 		Certificates: []stake.Certificate{dereg}})
-	f.accepted(f.send(f.signer(), f.request(body, custody.RoleStake, f.bobHash), ports.ViaFile))
+	f.accepted(f.send(f.signer(), f.request(body, custody.RoleStake, f.bobHash), envelopeport.ViaFile))
 	fl := f.review().Flow
 	// The 10 ada input is not his (unresolved: not checked); the refund is his.
 	if fl.Checked || fl.RefundsOwn != 2_000_000 || fl.Refunds != 2_000_000 {
@@ -179,7 +180,7 @@ func TestRefundOfAnOwnCredentialIsInTheNet(t *testing.T) {
 	// refund shows as money that arrives to him and leaves to the outputs.
 	f.utxos.put(f.testnetAddr(other28), chain.Utxo{TxID: chain.TxID{0xaa}, Lovelace: 10_000_000})
 	f.refuseAll()
-	f.accepted(f.send(f.signer(), f.request(body, custody.RoleStake, f.bobHash), ports.ViaFile))
+	f.accepted(f.send(f.signer(), f.request(body, custody.RoleStake, f.bobHash), envelopeport.ViaFile))
 	fl = f.review().Flow
 	if !fl.Checked || fl.NetLovelace != 2_000_000 || fl.RefundsOwn != 2_000_000 {
 		t.Fatalf("net %d: %+v", fl.NetLovelace, fl)
@@ -195,7 +196,7 @@ func (f *fixture) refuseAll() {
 			f.t.Fatal(err)
 		}
 	}
-	f.B.Outbox().Flush(ctx, partyrig.NewPipe(ports.ViaFile).Transport())
+	f.B.Outbox().Flush(ctx, partyrig.NewPipe(envelopeport.ViaFile).Transport())
 }
 
 // The approval is claimed against what the signer sees then: an own UTxO that
@@ -213,7 +214,7 @@ func TestApproveRefusesAFlowThatChangedSinceTheReview(t *testing.T) {
 			f := newFixture(t, payAndStake)
 			body := f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{f.own},
 				Outputs: []txbuild.Output{{Address: f.testnetAddr(other28), Lovelace: 49_800_000}}})
-			f.accepted(f.send(f.signer(), f.request(body, custody.RolePayment, f.payHash), ports.ViaFile))
+			f.accepted(f.send(f.signer(), f.request(body, custody.RolePayment, f.payHash), envelopeport.ViaFile))
 			a, err := f.review().Approval()
 			if err != nil {
 				t.Fatal(err)
@@ -277,7 +278,7 @@ func TestOversizedAuxiliaryDataIsRefusedBothEnds(t *testing.T) {
 	if len(req.TxBody) > party.DefaultMaxTxSize || len(req.AuxData) > party.DefaultMaxTxSize || len(req.TxBody)+len(req.AuxData) <= party.DefaultMaxTxSize {
 		t.Fatalf("the fixture: body %d, aux %d: want each within and together over %d", len(req.TxBody), len(req.AuxData), party.DefaultMaxTxSize)
 	}
-	h := f.send(f.signer(), req, ports.ViaFile)
+	h := f.send(f.signer(), req, envelopeport.ViaFile)
 	if !h.Refused || !strings.Contains(h.Reason, "together exceed maxTxSize") {
 		t.Fatalf("on receipt: %+v", h)
 	}
@@ -285,9 +286,16 @@ func TestOversizedAuxiliaryDataIsRefusedBothEnds(t *testing.T) {
 		t.Fatal("it waits for a decision")
 	}
 	// The coordinator: a collection of this body is not sealed into a request.
+	// It delegates bob's stake, so that his key is one that the body asks for.
+	deleg, err := f.led.BuildCertificate(stake.Spec{Kind: stake.CertPoolDelegation, Stake: stake.KeyHash(f.bobHash), Pool: f.poolID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = f.builtBody(txbuild.BodySpec{Inputs: []chain.Utxo{f.own}, Message: lines, Certificates: []stake.Certificate{deleg},
+		Outputs: []txbuild.Output{{Address: f.testnetAddr(other28), Lovelace: 49_800_000}}})
 	c := f.C.Coordinator()
-	_, err := c.Open(ctx, multisig.OpenRequest{Name: "big", Body: body, TTL: 1500, Slots: []pool.Slot{{Name: "pay", Role: custody.RolePayment,
-		KeyHash: f.payHash, PartyFingerprint: f.C.FingerprintOf("bobparty")}}})
+	_, err = c.Open(ctx, multisig.OpenRequest{Name: "big", Body: body, TTL: 1500, Slots: []signing.Slot{{Name: "bob.staking", Role: custody.RoleStake,
+		KeyHash: f.bobHash, PartyFingerprint: f.C.FingerprintOf("bobparty")}}})
 	if err == nil || !strings.Contains(err.Error(), "maxTxSize") {
 		t.Fatalf("a collection with an oversized transaction: %v", err)
 	}

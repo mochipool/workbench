@@ -10,6 +10,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/poolport"
 )
 
 // Refusals of GeneratePoolCertificate beyond those of domain/pool.
@@ -34,9 +36,9 @@ var (
 // SPO-05a-OUT-001).
 type GeneratePoolCertificate struct {
 	Store  ports.NamedStore
-	Params ports.ProtocolParametersReader
-	Certs  ports.PoolCertificateBuilder
-	Hasher ports.PoolMetadataHasher
+	Params chainport.ProtocolParametersReader
+	Certs  poolport.PoolCertificateBuilder
+	Hasher poolport.PoolMetadataHasher
 	Clock  ports.Clock
 	// NetworkID goes into the reward account of the certificate.
 	NetworkID uint8

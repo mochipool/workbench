@@ -11,7 +11,13 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
+	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/poolport"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Refusals of ExecuteTx. Where upstream ends with exit 0 (a failed query, a
@@ -32,9 +38,6 @@ var (
 	// ErrChecksUnavailable: the pool registration checks need ports the
 	// composition did not wire, and are not silently skipped.
 	ErrChecksUnavailable = errors.New("a pool registration needs the metadata download and hash check, and they are not wired")
-	// ErrTickerProtected: the ticker service refused the ticker
-	// (SPO-01workOffline-EXT-009).
-	ErrTickerProtected = errors.New("the ticker is protected by the ticker-protection service")
 	// ErrMetadataMismatch: the published metadata does not hash to the hash
 	// the registration used (SPO-01workOffline-EXT-010).
 	ErrMetadataMismatch = errors.New("the published pool metadata does not match the registered metadata hash")
@@ -42,6 +45,9 @@ var (
 	// record it. The error carries the transaction id; the entry is still in
 	// the queue and must be cleared by hand, not submitted again.
 	ErrRecordFailed = errors.New("the transaction was submitted but the transfer file could not be updated")
+	// ErrFeeNotRead: nobody is asked to confirm the transaction and its fee
+	// could not be read from it (SPO-Xchain-PRE-982).
+	ErrFeeNotRead = errors.New("the fee of the queued transaction could not be read, and nobody is asked to confirm it")
 )
 
 // UnknownTypeError names the type of an entry that cannot be executed.
@@ -62,19 +68,19 @@ func (e *UnknownTypeError) Unwrap() error { return ErrUnknownType }
 // transaction when the bundle is updated, not by its position: the position
 // shifts, and a second writer may have changed the queue.
 type ExecuteTx struct {
-	Bundle ports.BundleStore
+	Bundle transferport.BundleStore
 	// Submitter sends the transaction; nil in offline mode, which refuses
 	// (SPO-01workOffline-PRE-001).
-	Submitter ports.TxSubmitter
+	Submitter chainport.TxSubmitter
 	// Utxos re-reads the paying address (SPO-01workOffline-EXT-007); Rewards
 	// re-reads the stake address of a withdrawal (SPO-01workOffline-EXT-008).
-	Utxos   ports.UtxoReader
-	Rewards ports.RewardAccountReader
+	Utxos   chainport.UtxoReader
+	Rewards chainport.RewardAccountReader
 	// Sync is optional (SPO-01workOffline-PRE-002).
-	Sync ports.SyncChecker
+	Sync chainport.SyncChecker
 	// Confirmer asks the operator. The approval policy decides whether it is
 	// asked.
-	Confirmer ports.ExecuteConfirmer
+	Confirmer transferport.ExecuteConfirmer
 	Approval  ApprovalPolicy
 	Clock     ports.Clock
 	// OnlineCLI is the local cardano-cli version, compared with the version
@@ -82,23 +88,30 @@ type ExecuteTx struct {
 	// SPO-01workOffline-PRE-011).
 	OnlineCLI string
 	// TxIDs computes the id shown in the confirmation; optional.
-	TxIDs ports.TxIDCalculator
+	TxIDs txport.TxIDCalculator
+	// Viewer decodes the signed transaction, whose fee the summary shows and
+	// the approval policy checks (SPO-Xchain-PRE-982). Without it the fee is
+	// not read, and a run that asks nobody is refused.
+	Viewer reviewport.TxViewer
 	// Pool registrations: the published metadata is downloaded and hashed
 	// (SPO-01workOffline-EXT-010) and the ticker is checked
 	// (SPO-01workOffline-EXT-009). The registration protection key is never
 	// sent to the ticker service (hazard H6), so the service sees only the
 	// ticker.
-	Metadata ports.MetadataFetcher
-	Hasher   ports.PoolMetadataHasher
-	Tickers  ports.TickerProtectionChecker
+	Metadata chainport.MetadataFetcher
+	Hasher   poolport.PoolMetadataHasher
+	Tickers  chainport.TickerProtectionChecker
 }
 
 // ExecuteResult says what happened. Nothing in it is secret.
 type ExecuteResult struct {
 	// Empty is true when the queue was empty: nothing to do, not an error
 	// (SPO-01workOffline-PRE-009).
-	Empty     bool
-	Entry     transfer.QueuedEntry
+	Empty bool
+	Entry transfer.QueuedEntry
+	// Fee is the fee read from the signed transaction, nil when it was not
+	// read (Unchecked then says why).
+	Fee       *chain.Lovelace
 	TxID      chain.TxID
 	Submitted bool
 	// Remaining is the number of entries left in the queue.
@@ -107,6 +120,10 @@ type ExecuteResult struct {
 	// the audited replacement of an environment switch that upstream ignores.
 	ApprovalSkipped bool
 	Warnings        []string
+	// acknowledge: a warning must be answered, whatever the approval policy.
+	// Asked: the operator was asked, and saw the summary.
+	acknowledge bool
+	Asked       bool
 	// Notices are advice after a successful submit (SPO-01workOffline-OUT-017).
 	Notices []string
 	// Checked and Unchecked say which live checks were made.
@@ -123,7 +140,8 @@ type ExecuteResult struct {
 // spec: SPO-01workOffline-EXT-009, SPO-01workOffline-EXT-010, SPO-01workOffline-EXT-011, SPO-01workOffline-PR-001,
 // spec: SPO-01workOffline-SEC-002, SPO-01workOffline-SEC-003, SPO-01workOffline-MODE-003, SPO-Ptransfer-IF-002,
 // spec: SPO-Ptransfer-PRE-002, SPO-Ptransfer-PRE-003, SPO-Ptransfer-PRE-004, SPO-Ptransfer-PRE-005, SPO-Ptransfer-PRE-006,
-// spec: SPO-Ptransfer-PR-001, SPO-Ptransfer-EXT-001, SPO-Ptransfer-OUT-014, SPO-Ptransfer-INV-001
+// spec: SPO-Ptransfer-PR-001, SPO-Ptransfer-EXT-001, SPO-Ptransfer-OUT-014, SPO-Ptransfer-INV-001,
+// spec: SPO-Xchain-PRE-982, SPO-Xledger-INV-981
 func (uc ExecuteTx) Run(ctx context.Context, position int) (ExecuteResult, error) {
 	if uc.Bundle == nil {
 		return ExecuteResult{}, fmt.Errorf("%w: a bundle is needed", ErrMisconfigured)
@@ -185,6 +203,9 @@ func (uc ExecuteTx) Run(ctx context.Context, position int) (ExecuteResult, error
 		return res, err
 	}
 	res.Checked = append(res.Checked, "the UTxOs of "+entry.FromName+" are as in the snapshot ("+string(uc.Utxos.Source())+")")
+	if refs := transfer.UnstatedReferenceScripts(stored, live); len(refs) > 0 {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%s hold(s) a reference script on the chain, and the snapshot does not say so (written by the upstream scripts or an older spo), so the transaction may spend it: the script would go with it, or the ledger refuses the transaction for too small a fee", strings.Join(refs, ", ")))
+	}
 
 	if entry.Type == transfer.TypeWithdrawal {
 		if uc.Rewards == nil {
@@ -213,9 +234,33 @@ func (uc ExecuteTx) Run(ctx context.Context, position int) (ExecuteResult, error
 		}
 	}
 
+	// The fee is read from the signed transaction itself, which upstream's
+	// scripts may have built: it is said when high, and not paid unasked
+	// (SPO-Xchain-PRE-982).
+	if fee, why := uc.feeOf(txBytes); why != "" {
+		res.Unchecked = append(res.Unchecked, "the fee was not read: "+why)
+	} else {
+		res.Fee = &fee
+		if w := txbuild.HighFeeWarning(fee, false); w != "" {
+			res.Warnings = append(res.Warnings, w)
+		}
+	}
+	approval := uc.Approval
+	if res.acknowledge {
+		approval = ApprovalAsk
+	}
+	if approval == ApprovalSkip {
+		if res.Fee == nil {
+			return res, fmt.Errorf("%w: nothing was submitted. Run the command without --yes to see the summary and decide", ErrFeeNotRead)
+		}
+		if err := txbuild.CheckUnconfirmedFee(*res.Fee); err != nil {
+			return res, err
+		}
+	}
+
 	// The confirmation (SPO-01workOffline-PR-001). The summary shows the
 	// entry's claims and says they are claims.
-	summary := ports.ExecuteSummary{Entry: entry, Warnings: res.Warnings, Checked: res.Checked,
+	summary := transferport.ExecuteSummary{Entry: entry, Fee: res.Fee, Warnings: res.Warnings, Checked: res.Checked,
 		Unchecked: append(append([]string(nil), res.Unchecked...), "the descriptive fields are the file writer's claim and are not compared with the signed transaction")}
 	if uc.Submitter != nil {
 		summary.Source = uc.Submitter.Source()
@@ -225,13 +270,14 @@ func (uc ExecuteTx) Run(ctx context.Context, position int) (ExecuteResult, error
 			summary.TxID = id.String()
 		}
 	}
-	switch uc.Approval {
+	switch approval {
 	case ApprovalSkip:
 		res.ApprovalSkipped = true
 	default:
 		if uc.Confirmer == nil {
 			return res, ErrNoConfirmer
 		}
+		res.Asked = true
 		ok, err := uc.Confirmer.ConfirmExecute(ctx, summary)
 		if err != nil {
 			return res, fmt.Errorf("confirmation: %w", err)
@@ -278,25 +324,57 @@ func (uc ExecuteTx) Run(ctx context.Context, position int) (ExecuteResult, error
 	return res, nil
 }
 
+// feeOf reads the fee of a signed transaction, or says why it could not.
+//
+// spec: SPO-Xchain-PRE-982
+func (uc ExecuteTx) feeOf(tx []byte) (chain.Lovelace, string) {
+	if uc.Viewer == nil {
+		return 0, "no transaction viewer is wired"
+	}
+	body, err := uc.Viewer.BodyOf(tx)
+	if err != nil {
+		return 0, "the signed transaction could not be decoded (" + err.Error() + ")"
+	}
+	view, err := uc.Viewer.View(body)
+	if err != nil {
+		return 0, "the signed transaction could not be decoded (" + err.Error() + ")"
+	}
+	return chain.Lovelace(view.Fee), ""
+}
+
+// checkTicker asks the ticker list the operator chose. A reservation is a
+// warning, and the entry is then asked about even with --yes; the chain does not
+// enforce tickers, and a silent service never stops the submit.
+//
+// spec: SPO-01workOffline-EXT-009, SPO-Xhosts-INV-541
+func (uc ExecuteTx) checkTicker(ctx context.Context, e transfer.QueuedEntry, res *ExecuteResult) {
+	unchecked := "the ticker " + e.PoolTicker + " was not checked against a protection list: "
+	if uc.Tickers == nil {
+		res.Unchecked = append(res.Unchecked, unchecked+"none is configured ([tickers] url in spo.toml)")
+		return
+	}
+	host := uc.Tickers.Service()
+	a, err := uc.Tickers.CheckTicker(ctx, e.PoolTicker)
+	switch {
+	case err != nil:
+		res.Unchecked = append(res.Unchecked, unchecked+fmt.Sprintf("the service did not answer: %v", err))
+		return
+	case !a.Reserved:
+		res.Checked = append(res.Checked, "the ticker "+e.PoolTicker+" is free (the list at "+host+")")
+		return
+	case a.Pool != "":
+		res.Warnings = append(res.Warnings, fmt.Sprintf("the ticker %s is registered to pool %s (the list at %s); if that is not your pool, answer no", e.PoolTicker, a.Pool, host))
+	default:
+		res.Warnings = append(res.Warnings, fmt.Sprintf("the ticker %s is not confirmed free: the list at %s answers %q", e.PoolTicker, host, a.Said))
+	}
+	res.acknowledge = true
+}
+
 func (uc ExecuteTx) poolChecks(ctx context.Context, e transfer.QueuedEntry, res *ExecuteResult) error {
 	if uc.Metadata == nil || uc.Hasher == nil {
 		return ErrChecksUnavailable
 	}
-	if uc.Tickers != nil {
-		v, err := uc.Tickers.CheckTicker(ctx, e.PoolTicker)
-		switch {
-		case err != nil || v == ports.TickerUnchecked:
-			// An unreachable service lets the registration go on, as upstream
-			// does (SPO-01workOffline-EXT-009); the result says it was not checked.
-			res.Unchecked = append(res.Unchecked, "the ticker "+e.PoolTicker+" was not checked: the service did not answer")
-		case v == ports.TickerProtected:
-			return fmt.Errorf("%w: %s", ErrTickerProtected, e.PoolTicker)
-		default:
-			res.Checked = append(res.Checked, "the ticker "+e.PoolTicker+" is allowed")
-		}
-	} else {
-		res.Unchecked = append(res.Unchecked, "the ticker "+e.PoolTicker+" was not checked: no ticker service is wired")
-	}
+	uc.checkTicker(ctx, e, res)
 	doc, err := uc.Metadata.Fetch(ctx, e.PoolMetaURL)
 	if err != nil {
 		return fmt.Errorf("download %s: %w", e.PoolMetaURL, err)

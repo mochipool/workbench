@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -12,9 +13,13 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // ErrAuxDataHashStale means the transformed body carries an auxiliary data hash
@@ -25,7 +30,7 @@ var ErrAuxDataHashStale = fmt.Errorf("%w: the transformed body's auxiliary data 
 
 const kesVKeyType = "KesVerificationKey_ed25519_kes_2^6"
 
-// IssueOpCert implements ports.OpCertIssuer with `node issue-op-cert`. The
+// IssueOpCert implements signatureport.OpCertIssuer with `node issue-op-cert`. The
 // counter is the caller's: cardano-hw-cli reads and advances a counter file, so
 // it gets a private temporary file set to req.Counter, and the file is thrown
 // away with the directory: nothing is consumed by a failed issue, and the
@@ -34,7 +39,7 @@ const kesVKeyType = "KesVerificationKey_ed25519_kes_2^6"
 // key before it is returned.
 //
 // spec: SPO-04d-EXT-004, SPO-04d-OUT-002, SPO-04d-PR-003
-func (s *Session) IssueOpCert(ctx context.Context, cold custody.Key[custody.PoolCold], req ports.OpCertRequest) ([]byte, error) {
+func (s *Session) IssueOpCert(ctx context.Context, cold custody.Key[custody.PoolCold], req signatureport.OpCertRequest) ([]byte, error) {
 	if err := s.has(custody.RolePoolCold, custody.OpIssueOpCert); err != nil {
 		return nil, err
 	}
@@ -54,7 +59,7 @@ func (s *Session) IssueOpCert(ctx context.Context, cold custody.Key[custody.Pool
 	if !ok {
 		return nil, fmt.Errorf("%w: the pool's hardware signing file has no public key", ErrBadDeviceOutput)
 	}
-	kes, err := sc.put("kes.vkey", pool.MarshalEnvelope(pool.Envelope{Type: kesVKeyType, Description: "", CborHex: "5820" + hex.EncodeToString(req.KesVKey)}))
+	kes, err := sc.put("kes.vkey", keyfile.MarshalEnvelope(keyfile.Envelope{Type: kesVKeyType, Description: "", CborHex: "5820" + hex.EncodeToString(req.KesVKey)}))
 	if err != nil {
 		return nil, err
 	}
@@ -90,25 +95,25 @@ func (s *Session) IssueOpCert(ctx context.Context, cold custody.Key[custody.Pool
 		&custody.OpCertAsk{KesVKey: req.KesVKey, Counter: req.Counter, KesPeriod: req.KesPeriod}, coldID); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrBadDeviceOutput, err)
 	}
-	env, _ := pool.ParseEnvelope(raw)
-	return pool.MarshalEnvelope(env), nil
+	env, _ := keyfile.ParseEnvelope(raw)
+	return keyfile.MarshalEnvelope(env), nil
 }
 
-// Witness implements ports.TxWitnesser with no options.
+// Witness implements txport.TxWitnesser with no options.
 func (s *Session) Witness(ctx context.Context, key custody.KeyRef, body txbuild.TxBody) (txbuild.Witness, error) {
-	return s.WitnessWith(ctx, key, body, ports.HardwareTxOptions{})
+	return s.WitnessWith(ctx, key, body, txport.HardwareTxOptions{})
 }
 
-// WitnessWith implements ports.HardwareWitnesser: `transaction witness` with
+// WitnessWith implements txport.HardwareWitnesser: `transaction witness` with
 // the key's signing file, after the body has been checked to be in hardware
 // form. A body that `transaction transform` would change is refused with
-// *ports.ErrNotHardwareCanonical, because a witness is over THIS body: the
-// caller canonicalises first (ports.HardwareCanonicalizer), before the body is
+// *txport.ErrNotHardwareCanonical, because a witness is over THIS body: the
+// caller canonicalises first (txport.HardwareCanonicalizer), before the body is
 // fixed and shown. The witness is verified against the signing file's public
 // key and the body's id before it is returned.
 //
 // spec: SPO-Ptx-EXT-005, SPO-Ptx-INV-009, SPO-Ptx-PRE-005, SPO-01sendLovelaces-EXT-002, SPO-21b-PRE-009, SPO-21b-SEC-003
-func (s *Session) WitnessWith(ctx context.Context, key custody.KeyRef, body txbuild.TxBody, opt ports.HardwareTxOptions) (txbuild.Witness, error) {
+func (s *Session) WitnessWith(ctx context.Context, key custody.KeyRef, body txbuild.TxBody, opt txport.HardwareTxOptions) (txbuild.Witness, error) {
 	ws, err := s.WitnessMany(ctx, []custody.KeyRef{key}, body, opt)
 	if err != nil {
 		return txbuild.Witness{}, err
@@ -116,15 +121,16 @@ func (s *Session) WitnessWith(ctx context.Context, key custody.KeyRef, body txbu
 	return ws[0], nil
 }
 
-// WitnessMany implements ports.HardwareMultiWitnesser: one `transaction
-// witness` call with one `--hw-signing-file` and one `--out-file` per key, the
-// combined witness of 05c (SPO-05c-EXT-004). Every witness is verified against
+// WitnessMany implements txport.HardwareMultiWitnesser: `transaction witness`
+// with one `--hw-signing-file` and one `--out-file` per key, in the calls the
+// device accepts (custody.DeviceCalls: one, except for the owners of a pool
+// registration), the combined witness of 05c (SPO-05c-EXT-004). Every witness is verified against
 // the body id and the public key of ITS signing file, in the order of the keys,
 // so a tool that swaps or repeats a witness is refused. The same key twice is
 // refused up front: the device would be asked to sign twice for nothing.
 //
-// spec: SPO-05c-EXT-004, SPO-Ptx-EXT-005
-func (s *Session) WitnessMany(ctx context.Context, keys []custody.KeyRef, body txbuild.TxBody, opt ports.HardwareTxOptions) ([]txbuild.Witness, error) {
+// spec: SPO-05c-EXT-004, SPO-Ptx-EXT-005, SPO-Xcustody-INV-762
+func (s *Session) WitnessMany(ctx context.Context, keys []custody.KeyRef, body txbuild.TxBody, opt txport.HardwareTxOptions) ([]txbuild.Witness, error) {
 	if len(keys) == 0 {
 		return nil, fmt.Errorf("no key to witness with")
 	}
@@ -141,7 +147,7 @@ func (s *Session) WitnessMany(ctx context.Context, keys []custody.KeyRef, body t
 	return s.witnessKeys(ctx, keys, body, opt)
 }
 
-func (s *Session) witnessKeys(ctx context.Context, keys []custody.KeyRef, body txbuild.TxBody, opt ports.HardwareTxOptions) ([]txbuild.Witness, error) {
+func (s *Session) witnessKeys(ctx context.Context, keys []custody.KeyRef, body txbuild.TxBody, opt txport.HardwareTxOptions) ([]txbuild.Witness, error) {
 	if opt.Unrestricted {
 		for _, key := range keys {
 			if why := s.profile.Check(custody.Demand{Role: key.Role, Operation: custody.OpWitnessTx, Features: custody.NewFeatures(custody.FeatUnrestricted)}); why != "" {
@@ -162,6 +168,12 @@ func (s *Session) witnessKeys(ctx context.Context, keys []custody.KeyRef, body t
 			return nil, fmt.Errorf("the body's id %s is not the id of its bytes (%s)", body.ID, id)
 		}
 	}
+	var named custody.BodyKeys
+	if s.cfg.BodyKeys != nil {
+		if named, err = s.cfg.BodyKeys(body.CBOR); err != nil {
+			return nil, fmt.Errorf("read the keys the transaction names: %w", err)
+		}
+	}
 	sc, err := s.scratch()
 	if err != nil {
 		return nil, err
@@ -173,15 +185,13 @@ func (s *Session) witnessKeys(ctx context.Context, keys []custody.KeyRef, body t
 	}
 	// The signing files are read, and checked to hold the demanded keys, before
 	// the device is asked anything (a wrong account is refused with no prompt).
-	args := []string{"transaction", "witness", "--tx-file", txFile}
-	contents := make([][]byte, len(keys))
+	files := make([]deviceFile, len(keys))
 	for i, key := range keys {
-		hws, content, err := s.signingFile(ctx, sc, key)
+		path, content, err := s.signingFile(ctx, sc, key)
 		if err != nil {
 			return nil, err
 		}
-		contents[i] = content
-		args = append(args, "--hw-signing-file", hws)
+		files[i] = deviceFile{path: path, content: content}
 	}
 	// Conversion is checked once per body per session: the same body witnessed
 	// by a payment and a stake key asks the tool to transform it once. Only a
@@ -193,57 +203,136 @@ func (s *Session) witnessKeys(ctx context.Context, keys []custody.KeyRef, body t
 			return nil, err
 		}
 		if !bytes.Equal(canon, body.CBOR) {
-			return nil, &ports.ErrNotHardwareCanonical{Canonical: canon}
+			return nil, &txport.ErrNotHardwareCanonical{Canonical: canon}
 		}
 		s.markCanonical(ck)
 	}
+	tail := []string{}
 	for _, ck := range opt.ChangeKeys {
 		p, _, err := s.signingFile(ctx, sc, ck)
 		if err != nil {
 			return nil, err
 		}
-		args = append(args, "--change-output-key-file", p)
+		tail = append(tail, "--change-output-key-file", p)
 	}
 	if opt.Unrestricted {
-		args = append(args, "--allow-unrestricted-mode")
+		tail = append(tail, "--allow-unrestricted-mode")
 	}
-	outs := make([]string, len(keys))
-	for i := range keys {
-		outs[i] = sc.path(fmt.Sprintf("body%d.witness", i))
-	}
-	args = append(args, net...)
-	for _, o := range outs {
-		args = append(args, "--out-file", o)
-	}
-	if _, err := s.run(ctx, args...); err != nil {
-		return nil, err
-	}
+	tail = append(tail, net...)
 	ws := make([]txbuild.Witness, len(keys))
-	for i := range keys {
-		raw, err := os.ReadFile(outs[i])
-		if err != nil {
-			return nil, fmt.Errorf("%w: no witness was written for the %s", ErrBadDeviceOutput, keys[i])
+	for _, call := range custody.DeviceCalls(named, keys, func(i int) bool { return files[i].multisig() }) {
+		args := []string{"transaction", "witness", "--tx-file", txFile}
+		var outs []string
+		for _, i := range call {
+			args = append(args, "--hw-signing-file", files[i].path)
+			sc.n++
+			outs = append(outs, sc.path(fmt.Sprintf("body%d.witness", sc.n)))
 		}
-		w, err := pool.ParseWitnessEnvelope(raw)
+		companions, err := s.companions(ctx, sc, named, keys, call, files, opt.ForPeer)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrBadDeviceOutput, err)
+			return nil, err
 		}
-		if pub, ok := hwsfilePubKey(contents[i]); ok {
-			if _, err := wantID(keys[i], pub); err != nil {
+		for _, p := range companions {
+			args = append(args, "--hw-signing-file", p)
+			sc.n++
+			outs = append(outs, sc.path(fmt.Sprintf("unasked%d.witness", sc.n)))
+		}
+		args = append(args, tail...)
+		for _, o := range outs {
+			args = append(args, "--out-file", o)
+		}
+		if _, err := s.run(ctx, args...); err != nil {
+			return nil, err
+		}
+		for n, i := range call {
+			if ws[i], err = readWitness(outs[n], keys[i], files[i].content, body); err != nil {
 				return nil, err
 			}
-			if err := txbuild.VerifyWitness(body, w, txbuild.HashKey(pub)); err != nil {
-				return nil, fmt.Errorf("%w: %s: %v", ErrBadDeviceOutput, keys[i], err)
-			}
-		} else {
-			// The adapter knows the key it asked for only through its signing
-			// file's public key. With none, the witness cannot be checked
-			// against the demanded identity, so it is not accepted.
-			return nil, fmt.Errorf("%w: the signing file of %s has no public key, so its witness cannot be checked against the key demanded", ErrBadDeviceOutput, keys[i])
 		}
-		ws[i] = w
 	}
 	return ws, nil
+}
+
+// deviceFile is a signing file copied for one call.
+type deviceFile struct {
+	path    string
+	content []byte
+}
+
+// multisig reports whether the key is one of a multi-signature account (1854H).
+func (f deviceFile) multisig() bool {
+	return strings.HasPrefix(signingFilePath(f.content), "1854H/")
+}
+
+// companions are the signing files of other keys of this device that the body names. The
+// tool gives the device a credential as its own key only when that key's file is in the
+// call, and the device's ordinary mode refuses a certificate, a withdrawal or a vote of a
+// key it is not shown to hold. The caller that wants one witness (a slot signed by file)
+// would otherwise be refused although the device holds everything. The device also signs
+// with the companion; that witness was not asked for and is dropped with the directory.
+//
+// For a peer's request the companion must be a key that a peer may ask for: otherwise
+// the body a peer wrote would make a pool's cold key sign, although nobody here named it.
+// The device then refuses the body, and the signature is made by witness file.
+//
+// spec: SPO-Xcustody-INV-760, SPO-Xcustody-INV-761, SPO-Xcustody-INV-763, SPO-Xparty-SEC-863
+func (s *Session) companions(ctx context.Context, sc *scratch, named custody.BodyKeys, keys []custody.KeyRef, call []int, files []deviceFile, forPeer bool) ([]string, error) {
+	in := map[custody.KeyRef]bool{}
+	pays := false
+	for _, i := range call {
+		if files[i].multisig() {
+			return nil, nil
+		}
+		in[keys[i]] = true
+		pays = pays || keys[i].Role == custody.RolePayment
+	}
+	if named.PoolRegistration && !pays {
+		return nil, nil // an owner alone, or the cold key itself
+	}
+	var out []string
+	for _, k := range named.Named {
+		if in[k] || forPeer && !k.Role.SignsOverSession() {
+			continue
+		}
+		p, content, err := s.signingFile(ctx, sc, k)
+		if errors.Is(err, ports.ErrNotFound) {
+			continue // another holder's key: the tool decides
+		}
+		if err != nil {
+			return nil, err
+		}
+		if (deviceFile{content: content}).multisig() {
+			continue // never in a call with an ordinary key
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// readWitness reads the witness of one key and verifies it over the body.
+func readWitness(path string, key custody.KeyRef, signingFile []byte, body txbuild.TxBody) (txbuild.Witness, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return txbuild.Witness{}, fmt.Errorf("%w: no witness was written for the %s", ErrBadDeviceOutput, key)
+	}
+	w, err := pool.ParseWitnessEnvelope(raw)
+	if err != nil {
+		return txbuild.Witness{}, fmt.Errorf("%w: %v", ErrBadDeviceOutput, err)
+	}
+	pub, ok := hwsfilePubKey(signingFile)
+	if !ok {
+		// The adapter knows the key it asked for only through its signing
+		// file's public key. With none, the witness cannot be checked
+		// against the demanded identity, so it is not accepted.
+		return txbuild.Witness{}, fmt.Errorf("%w: the signing file of %s has no public key, so its witness cannot be checked against the key demanded", ErrBadDeviceOutput, key)
+	}
+	if _, err := wantID(key, pub); err != nil {
+		return txbuild.Witness{}, err
+	}
+	if err := txbuild.VerifyWitness(body, w, txbuild.HashKey(pub)); err != nil {
+		return txbuild.Witness{}, fmt.Errorf("%w: %s: %v", ErrBadDeviceOutput, key, err)
+	}
+	return w, nil
 }
 
 func (s *Session) knownCanonical(k canonKey) bool {
@@ -286,13 +375,13 @@ func (s *Session) transform(ctx context.Context, sc *scratch, txFile string, unr
 	return cbor, nil
 }
 
-// Canonicalize implements ports.HardwareCanonicalizer with `transaction
+// Canonicalize implements txport.HardwareCanonicalizer with `transaction
 // transform`. It needs no device. The new body's id is computed from its bytes
 // (Config.TxID). When the body's auxiliary data is re-serialised so that the
 // hash the body carries no longer matches, it is refused (ErrAuxDataHashStale).
 //
 // spec: SPO-Ctx-IF-001, SPO-Ctx-IF-002, SPO-Ctx-PRE-001, SPO-Ctx-PRE-002, SPO-Ctx-PRE-003, SPO-Ctx-PRE-004, SPO-Ctx-PRE-005, SPO-Ctx-EXT-001, SPO-Ctx-OUT-001, SPO-Ctx-OUT-002, SPO-Ctx-OUT-004, SPO-Ctx-IN-001, SPO-Ctx-IN-002, SPO-Ptx-EXT-005, SPO-Xparty-INV-012
-func (s *Session) Canonicalize(ctx context.Context, body txbuild.TxBody, opt ports.HardwareTxOptions) (txbuild.TxBody, bool, error) {
+func (s *Session) Canonicalize(ctx context.Context, body txbuild.TxBody, opt txport.HardwareTxOptions) (txbuild.TxBody, bool, error) {
 	if s.cfg.TxID == nil {
 		return txbuild.TxBody{}, false, fmt.Errorf("%w: no transaction id function is configured", ErrBadDeviceOutput)
 	}
@@ -344,7 +433,7 @@ func auxHashStale(cbor []byte) bool {
 	return !bytes.Contains(cbor[:i], h[:])
 }
 
-// PolicyID implements ports.HardwarePolicyIDer with `transaction policyid`; the
+// PolicyID implements keyport.HardwarePolicyIDer with `transaction policyid`; the
 // device shows the script's expiry slot (SPO-10-EXT-005).
 //
 // spec: SPO-10-EXT-005
@@ -386,10 +475,10 @@ func (s *Session) PolicyID(ctx context.Context, key custody.Key[custody.Policy],
 }
 
 var (
-	_ ports.HardwareKeyExporter    = (*Session)(nil)
-	_ ports.OpCertIssuer           = (*Session)(nil)
-	_ ports.HardwareWitnesser      = (*Session)(nil)
-	_ ports.HardwareMultiWitnesser = (*Session)(nil)
-	_ ports.HardwareCanonicalizer  = (*Session)(nil)
-	_ ports.HardwarePolicyIDer     = (*Session)(nil)
+	_ keyport.HardwareKeyExporter   = (*Session)(nil)
+	_ signatureport.OpCertIssuer    = (*Session)(nil)
+	_ txport.HardwareWitnesser      = (*Session)(nil)
+	_ txport.HardwareMultiWitnesser = (*Session)(nil)
+	_ txport.HardwareCanonicalizer  = (*Session)(nil)
+	_ keyport.HardwarePolicyIDer    = (*Session)(nil)
 )

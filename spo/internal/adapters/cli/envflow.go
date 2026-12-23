@@ -99,8 +99,8 @@ func (f *chainFlags) checkWaitFlags(cmd *cobra.Command, settles bool) error {
 
 func addChainFlags(cmd *cobra.Command, f *chainFlags, transfer bool) {
 	cmd.Flags().BoolVar(&f.offline, "offline", false, "do not consult the chain, whatever the workspace mode; the current slot comes from the clock")
-	cmd.Flags().StringVar(&f.shelley, "shelley-genesis", "", "path of the Shelley genesis file (default: the one bundled for the workspace's network)")
-	cmd.Flags().StringVar(&f.byron, "byron-genesis", "", "path of the Byron genesis file (default: the one bundled for the workspace's network)")
+	cmd.Flags().StringVar(&f.shelley, "shelley-genesis", "", "path of a Shelley genesis file, for a private network (default: the values of the workspace's network, which are built in)")
+	cmd.Flags().StringVar(&f.byron, "byron-genesis", "", "path of a Byron genesis file, for a private network (default: the values of the workspace's network, which are built in)")
 	cmd.Flags().Uint64Var(&f.byronEpochs, "byron-to-shelley-epochs", 0, "Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)")
 	if transfer {
 		cmd.Flags().StringVar(&f.transfer, "transfer-file", "", "offline transfer file to read UTxOs and parameters from and to queue to (default: "+TransferFileName+" in the workspace directory); offline mode only")
@@ -147,10 +147,11 @@ func (a *app) wireOptions(cmd *cobra.Command, f *chainFlags, needConfig bool) (W
 		}
 	}
 	if o.Genesis.Shelley == "" {
+		// Only said when the wiring has no built-in values either.
 		if haveCfg {
-			genesisWhy = fmt.Sprintf("no Shelley genesis for %s: this binary has no bundled genesis (it runs without a toolchain manifest); pass --shelley-genesis FILE", cfg.Network)
+			genesisWhy = fmt.Sprintf("no Shelley genesis for %s: this binary has no values of it built in; pass --shelley-genesis FILE", cfg.Network)
 		} else {
-			genesisWhy = "--shelley-genesis is required: there is no configured network to take a bundled genesis from"
+			genesisWhy = "--shelley-genesis is required: there is no configured network to take the genesis values of"
 		}
 	}
 	o.Genesis.ByronEpochs = f.byronEpochs
@@ -225,6 +226,11 @@ func (a *app) withEnv(cmd *cobra.Command, spec envSpec, fn func(ctx context.Cont
 	if err != nil {
 		return err
 	}
+	if !spec.local {
+		if err := a.requireWorkspace(); err != nil {
+			return err
+		}
+	}
 	probe, err := a.d.Wire(nil, o)
 	if err != nil {
 		return err
@@ -248,9 +254,19 @@ func (a *app) withEnv(cmd *cobra.Command, spec envSpec, fn func(ctx context.Cont
 	if err := probe.Require(spec.needs...); err != nil {
 		return err
 	}
+	// Before anything is built: --wait-confirmations (and tx settle's
+	// --confirmations, which sets the same depth) must be reachable.
+	// A settle looks at most twice and follows no chain.
+	depthFlag, watching := "--wait-confirmations", true
+	if cmd.Flags().Lookup("wait-confirmations") == nil {
+		depthFlag, watching = "--confirmations", false
+	}
+	if err := checkDepth(depthFlag, flags.waitDepth, watching, probe.TxWatchers); err != nil {
+		return err
+	}
 
 	if spec.local {
-		return fn(ctx, &session{}, probe, o)
+		return fn(withTokenSource(ctx, probe), &session{}, probe, o)
 	}
 	s, err := a.open(ctx)
 	if err != nil {
@@ -258,26 +274,28 @@ func (a *app) withEnv(cmd *cobra.Command, spec envSpec, fn func(ctx context.Cont
 	}
 	defer s.Close()
 	if (o.Mode == ModeLight || o.Mode == ModeOnline) && s.Sealed != nil {
-		tok, err := a.loadToken(cmd, s, "koios")
-		if err != nil {
-			return err
-		}
-		if tok != nil {
-			defer tok.Destroy()
-			o.Token = tok
-		}
-		if o.Config.Blockfrost != nil {
-			rec := o.Config.Blockfrost.TokenRecord
-			if rec == "" {
-				rec = "blockfrost"
-			}
-			btok, err := a.loadToken(cmd, s, rec)
+		if o.Config.Koios != nil {
+			tok, err := a.keyFor(cmd, s, o, "koios", "koios")
 			if err != nil {
 				return err
 			}
-			if btok != nil {
-				defer btok.Destroy()
-				o.Tokens = map[string]*secret.Buffer{"blockfrost": btok}
+			if tok != nil {
+				defer tok.Destroy()
+				o.Token = tok
+			}
+		}
+		if o.Config.Ogmios != nil {
+			rec := o.Config.Ogmios.TokenRecord
+			if rec == "" {
+				rec = "ogmios"
+			}
+			otok, err := a.keyFor(cmd, s, o, "ogmios", rec)
+			if err != nil {
+				return err
+			}
+			if otok != nil {
+				defer otok.Destroy()
+				o.Tokens = map[string]*secret.Buffer{"ogmios": otok}
 			}
 		}
 	}
@@ -289,6 +307,11 @@ func (a *app) withEnv(cmd *cobra.Command, spec envSpec, fn func(ctx context.Cont
 	env.Absent(CapGenesis, genesisWhy)
 	if err := env.Require(spec.needs...); err != nil {
 		return err
+	}
+	if watching && flags.waitDepth > 1 {
+		if err := startFollowing(ctx, depthFlag, flags.waitDepth, env.TxWatchers); err != nil {
+			return err
+		}
 	}
 	if spec.extras != nil && len(spec.extras.records) > 0 {
 		mf, err := newRecordFiles(s.Store, spec.extras.records, env.MetadataFiles)
@@ -314,7 +337,7 @@ func (a *app) withEnv(cmd *cobra.Command, spec envSpec, fn func(ctx context.Cont
 	}
 	a.settleHooks(rec, s, env)
 	before := a.pendingIDs(ctx, s, notWaiting != "")
-	if err := fn(ctx, s, env, o); err != nil {
+	if err := fn(withTokenSource(ctx, env), s, env, o); err != nil {
 		return err
 	}
 	if notWaiting != "" {

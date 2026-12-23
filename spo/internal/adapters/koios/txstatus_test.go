@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // The answers below are written from the public Koios OpenAPI document
@@ -45,7 +45,7 @@ func statusClient(t *testing.T, status int, body string, seen *string) *Client {
 func TestTxStatusNumberIsInBlockWithConfirmations(t *testing.T) {
 	var sent string
 	c := statusClient(t, 200, `[{"tx_hash":"`+txStatusID.String()+`","num_confirmations":17}]`, &sent)
-	r, err := c.TxStatus(context.Background(), ports.TxStatusQuery{ID: txStatusID})
+	r, err := c.TxStatus(context.Background(), chainport.TxStatusQuery{ID: txStatusID})
 	st, ok := r.Get()
 	if err != nil || !ok || st.State != chain.TxInBlock || !st.HaveConfirmations || st.Confirmations != 17 {
 		t.Fatalf("%+v %v", r, err)
@@ -58,7 +58,7 @@ func TestTxStatusNumberIsInBlockWithConfirmations(t *testing.T) {
 // spec: SPO-Xconfirm-IF-002
 func TestTxStatusExplicitNullIsNotSeen(t *testing.T) {
 	c := statusClient(t, 200, `[{"tx_hash":"`+txStatusID.String()+`","num_confirmations":null}]`, nil)
-	r, err := c.TxStatus(context.Background(), ports.TxStatusQuery{ID: txStatusID})
+	r, err := c.TxStatus(context.Background(), chainport.TxStatusQuery{ID: txStatusID})
 	if err != nil || !r.IsNone() {
 		t.Fatalf("%+v %v", r, err)
 	}
@@ -88,7 +88,7 @@ func TestTxStatusFailuresAreUnknownNeverNone(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := statusClient(t, tc.status, tc.body, nil)
-			r, err := c.TxStatus(context.Background(), ports.TxStatusQuery{ID: txStatusID})
+			r, err := c.TxStatus(context.Background(), chainport.TxStatusQuery{ID: txStatusID})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -103,7 +103,7 @@ func TestTxStatusCancelledContextIsAnError(t *testing.T) {
 	c := statusClient(t, 200, `[]`, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := c.TxStatus(ctx, ports.TxStatusQuery{ID: txStatusID}); err == nil {
+	if _, err := c.TxStatus(ctx, chainport.TxStatusQuery{ID: txStatusID}); err == nil {
 		t.Fatal("a cancelled context must not become a reading")
 	}
 }
@@ -114,11 +114,11 @@ func TestTxStatusCancelledContextIsAnError(t *testing.T) {
 func TestTxStatusConfirmationBound(t *testing.T) {
 	id := txStatusID.String()
 	c := statusClient(t, 200, fmt.Sprintf(`[{"tx_hash":"%s","num_confirmations":%d}]`, id, chain.MaxConfirmations), nil)
-	if r, _ := c.TxStatus(context.Background(), ports.TxStatusQuery{ID: txStatusID}); r.IsUnknown() || r.IsNone() {
+	if r, _ := c.TxStatus(context.Background(), chainport.TxStatusQuery{ID: txStatusID}); r.IsUnknown() || r.IsNone() {
 		t.Fatalf("%+v", r)
 	}
 	c = statusClient(t, 200, fmt.Sprintf(`[{"tx_hash":"%s","num_confirmations":%d}]`, id, chain.MaxConfirmations+1), nil)
-	if r, _ := c.TxStatus(context.Background(), ports.TxStatusQuery{ID: txStatusID}); !r.IsUnknown() {
+	if r, _ := c.TxStatus(context.Background(), chainport.TxStatusQuery{ID: txStatusID}); !r.IsUnknown() {
 		t.Fatalf("%+v", r)
 	}
 }

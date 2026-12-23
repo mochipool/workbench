@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/importport"
 )
 
 // File names and modes of the artefact families that other files of this
@@ -49,10 +50,16 @@ var notUpstream = map[ports.Kind]bool{
 	ports.TailcatNodeKey: true, ports.TailcatPSK: true, ports.TailcatAddr: true,
 	ports.CheckpointKey:       true,
 	ports.MultisigCoordinator: true, ports.MultisigSigner: true, ports.MultisigOutbox: true,
-	ports.MultisigEvents: true, ports.MultisigCollection: true, ports.MultisigSubmitted: true,
-	ports.RelayOwn:              true,
-	ports.RelayList:             true,
-	ports.RelayAddr:             true,
+	ports.MultisigEvents: true, ports.MultisigCollection: true, ports.SharedWallet: true, ports.MultisigSubmitted: true,
+	ports.OwnProof:              true,
+	ports.PeerProofs:            true,
+	ports.MailInbox:             true,
+	ports.MailRoutes:            true,
+	ports.MailHolds:             true,
+	ports.MailHeld:              true,
+	ports.MailHeldItem:          true,
+	ports.RetiredRelayList:      true,
+	ports.RetiredRelayAddr:      true,
 	ports.UpstreamEncryptedSKey: false,
 }
 
@@ -229,7 +236,7 @@ func FileName(r ports.NamedRef) (string, error) {
 
 var _ ports.SourceLister = (*Source)(nil)
 
-// Subdirs implements ports.SourceTree: the real (not symbolic link)
+// Subdirs implements importport.SourceTree: the real (not symbolic link)
 // directories inside the directory, hidden ones left out, sorted by name.
 //
 // spec: SPO-Xmulti-SEC-001
@@ -255,4 +262,4 @@ func (s *Source) Subdirs(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-var _ ports.SourceTree = (*Source)(nil)
+var _ importport.SourceTree = (*Source)(nil)

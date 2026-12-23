@@ -16,12 +16,14 @@ import (
 // transaction was built from (SPO-Ptransfer-PRE-004, SPO-Ptransfer-PRE-005).
 var ErrStale = errors.New("the snapshot in the transfer file is stale: the chain has changed since it was taken")
 
-// OutputsFromChain converts what a UTxO reader returned. The order is kept;
-// UtxoJSON sorts.
+// OutputsFromChain converts what a UTxO reader returned, with the fact that
+// an output holds a reference script (SPO-Xledger-INV-981). The order is
+// kept; UtxoJSON sorts.
 func OutputsFromChain(us []chain.Utxo) []StoredOutput {
 	out := make([]StoredOutput, 0, len(us))
 	for _, u := range us {
-		o := StoredOutput{TxHash: u.TxID.String(), Index: u.Index, Lovelace: uint64(u.Lovelace), DatumHash: u.DatumHash}
+		o := StoredOutput{TxHash: u.TxID.String(), Index: u.Index, Lovelace: uint64(u.Lovelace), DatumHash: u.DatumHash,
+			ReferenceScript: u.HasReferenceScript}
 		for _, a := range u.Assets {
 			o.Assets = append(o.Assets, AssetQuantity{Policy: hex.EncodeToString(a.Asset.Policy[:]), Name: hex.EncodeToString(a.Asset.Name), Quantity: a.Quantity})
 		}
@@ -33,8 +35,11 @@ func OutputsFromChain(us []chain.Utxo) []StoredOutput {
 // SameUtxoSet compares a stored UTxO set with the live one structurally:
 // the same outputs, each with the same lovelace and the same assets. A datum
 // hash is compared only when both sides state one, because the light mode of
-// upstream never stores it (SPO-Clight-OUT-005). The comparison is not a text
-// equality of two renderings (SPO-Ptransfer-PRE-004's port note).
+// upstream never stores it (SPO-Clight-OUT-005). A reference script is
+// compared only where the snapshot names one: a snapshot of upstream's or of
+// an older spo cannot say, and is taken as written (SPO-Xledger-INV-981). The
+// comparison is not a text equality of two renderings (SPO-Ptransfer-PRE-004's
+// port note).
 func SameUtxoSet(stored []StoredOutput, live []chain.Utxo) error {
 	want := map[string]StoredOutput{}
 	for _, o := range stored {
@@ -68,9 +73,30 @@ func SameUtxoSet(stored []StoredOutput, live []chain.Utxo) error {
 			return fmt.Errorf("%w: the assets of %s differ", ErrStale, r)
 		case w.DatumHash != "" && g.DatumHash != "" && w.DatumHash != g.DatumHash:
 			return fmt.Errorf("%w: the datum hash of %s differs", ErrStale, r)
+		case w.ReferenceScript && !g.ReferenceScript:
+			return fmt.Errorf("%w: the snapshot says %s holds a reference script, the chain does not", ErrStale, r)
 		}
 	}
 	return nil
+}
+
+// UnstatedReferenceScripts lists, sorted, the references of the live UTxOs
+// that hold a reference script where the stored snapshot does not say so: a
+// snapshot of upstream's or of an older spo, from which the offline machine
+// may have spent them (SPO-Xledger-INV-981).
+func UnstatedReferenceScripts(stored []StoredOutput, live []chain.Utxo) []string {
+	said := map[string]bool{}
+	for _, o := range stored {
+		said[o.Ref()] = o.ReferenceScript
+	}
+	var out []string
+	for _, o := range OutputsFromChain(live) {
+		if s, ok := said[o.Ref()]; ok && o.ReferenceScript && !s {
+			out = append(out, o.Ref())
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func sameAssets(a, b []AssetQuantity) bool {
@@ -236,4 +262,18 @@ func EraFromLightDocument(raw json.RawMessage) (string, bool) {
 		return "", false
 	}
 	return strings.ToLower(d.Meta.LastTip.Era), true
+}
+
+// MissingParameters names what shows that raw is not a protocol-parameters
+// document in cardano-cli's names, which the offline machine reads
+// (SPO-Ptransfer-OUT-002): the fee per byte, the name every such document has
+// and no other form (Ogmios') does. A transfer file holding another form
+// cannot be used.
+func MissingParameters(raw json.RawMessage) []string {
+	var d map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &d)
+	if v, ok := d["txFeePerByte"]; !ok || string(v) == "null" {
+		return []string{"txFeePerByte"}
+	}
+	return nil
 }

@@ -17,6 +17,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/catalystport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 )
 
 // Envelope types of the Calidus and voting keys as cardano-signer 1.35.0
@@ -32,17 +35,17 @@ const (
 	votingPrefix = "cvote_vk"
 )
 
-// DeriveCalidus implements ports.CalidusKeyDeriver: 1852H/1815H/<account>H/0/<index>,
+// DeriveCalidus implements keyport.CalidusKeyDeriver: 1852H/1815H/<account>H/0/<index>,
 // the path of cardano-signer's `calidus` alias (observed to equal the payment
 // key of the same account and index), Icarus master key, empty passphrase.
-func (SoftwareKeys) DeriveCalidus(_ context.Context, m *secret.Buffer, account, index uint32) (ports.KeyPair, error) {
+func (SoftwareKeys) DeriveCalidus(_ context.Context, m *secret.Buffer, account, index uint32) (keyport.KeyPair, error) {
 	return deriveGov(m, account, index, bursa.GetPaymentKey, bursa.GetPaymentVKey, bursa.GetPaymentExtendedSKey, calidusVDesc, calidusSDesc)
 }
 
-// DeriveVoting implements ports.VotingKeyDeriver: 1694H/1815H/<account>H/0/<index>
+// DeriveVoting implements keyport.VotingKeyDeriver: 1694H/1815H/<account>H/0/<index>
 // (CIP-36), Icarus master key, empty passphrase. The second result is the
 // bech32 `cvote_vk` public key.
-func (SoftwareKeys) DeriveVoting(_ context.Context, mnemonic *secret.Buffer, account, index uint32) (ports.KeyPair, string, error) {
+func (SoftwareKeys) DeriveVoting(_ context.Context, mnemonic *secret.Buffer, account, index uint32) (keyport.KeyPair, string, error) {
 	var root, key bip32.XPrv
 	steps := []bip32.XPrv{}
 	defer func() {
@@ -58,9 +61,9 @@ func (SoftwareKeys) DeriveVoting(_ context.Context, mnemonic *secret.Buffer, acc
 	})
 	if err != nil {
 		if errors.Is(err, secret.ErrDestroyed) {
-			return ports.KeyPair{}, "", err
+			return keyport.KeyPair{}, "", err
 		}
-		return ports.KeyPair{}, "", ports.ErrInvalidMnemonic
+		return keyport.KeyPair{}, "", keyport.ErrInvalidMnemonic
 	}
 	key = root
 	for _, i := range []uint32{bip32.HardenedIndex(1694), bip32.HardenedIndex(1815), bip32.HardenedIndex(account), 0, index} {
@@ -69,36 +72,36 @@ func (SoftwareKeys) DeriveVoting(_ context.Context, mnemonic *secret.Buffer, acc
 	}
 	v, err := bursa.GetPaymentVKey(key)
 	if err != nil {
-		return ports.KeyPair{}, "", err
+		return keyport.KeyPair{}, "", err
 	}
 	v.Type, v.Description = votingVType, votingVDesc
 	s, err := bursa.GetPaymentExtendedSKey(key)
 	if err != nil {
-		return ports.KeyPair{}, "", err
+		return keyport.KeyPair{}, "", err
 	}
 	s.Type, s.Description = votingSType, votingSDesc
 	vjson, err := envelopeIndent(v, "  ")
 	if err != nil {
-		return ports.KeyPair{}, "", err
+		return keyport.KeyPair{}, "", err
 	}
 	sjson, err := envelopeIndent(s, "  ")
 	if err != nil {
-		return ports.KeyPair{}, "", err
+		return keyport.KeyPair{}, "", err
 	}
 	pkey, err := chain.Bech32Encode(votingPrefix, key.PublicKey())
 	if err != nil {
 		secret.Take(sjson).Destroy()
-		return ports.KeyPair{}, "", fmt.Errorf("encode the voting public key: %w", err)
+		return keyport.KeyPair{}, "", fmt.Errorf("encode the voting public key: %w", err)
 	}
-	return ports.KeyPair{VKey: vjson, SKey: secret.Take(sjson)}, pkey, nil
+	return keyport.KeyPair{VKey: vjson, SKey: secret.Take(sjson)}, pkey, nil
 }
 
 var (
-	_ ports.CalidusKeyDeriver = SoftwareKeys{}
-	_ ports.VotingKeyDeriver  = SoftwareKeys{}
+	_ keyport.CalidusKeyDeriver = SoftwareKeys{}
+	_ keyport.VotingKeyDeriver  = SoftwareKeys{}
 )
 
-// VotingKeyQR implements ports.VotingKeyQRSource: it opens the voting signing
+// VotingKeyQR implements catalystport.VotingKeyQRSource: it opens the voting signing
 // key of the vault, takes its 64-byte extended secret (the first 64 bytes of
 // the 128 of the envelope, spec SPO-09a-EXT-005) and encrypts it with the PIN
 // (domain/catalyst). The key bytes are wiped; the payload is the caller's.
@@ -109,7 +112,7 @@ type VotingKeyQR struct {
 	Random io.Reader
 }
 
-// VotingKeyQRPayload implements ports.VotingKeyQRSource.
+// VotingKeyQRPayload implements catalystport.VotingKeyQRSource.
 func (v VotingKeyQR) VotingKeyQRPayload(ctx context.Context, name string, pin domcat.PIN) ([]byte, error) {
 	if v.Vault == nil {
 		return nil, errors.New("the store cannot release signing keys")
@@ -161,16 +164,16 @@ func (v VotingKeyQR) VotingKeyQRPayload(ctx context.Context, name string, pin do
 	return domcat.Encode(key, pin, rnd)
 }
 
-var _ ports.VotingKeyQRSource = VotingKeyQR{}
+var _ catalystport.VotingKeyQRSource = VotingKeyQR{}
 
-// SignText implements ports.TextSigner: a plain Ed25519 signature over the
+// SignText implements signatureport.TextSigner: a plain Ed25519 signature over the
 // text with the Calidus signing key of the vault (cardano-signer `sign
 // --data-text`, SPO-15-EXT-006). The key is a payment-type extended key.
-func (v VaultSignatures) SignText(ctx context.Context, key custody.Key[custody.Calidus], text []byte) (ports.TextSignature, error) {
-	var out ports.TextSignature
+func (v VaultSignatures) SignText(ctx context.Context, key custody.Key[custody.Calidus], text []byte) (signatureport.TextSignature, error) {
+	var out signatureport.TextSignature
 	// A Calidus key is payment key 0/0 of its mnemonic: raw bytes that are the
 	// signing input of a relay statement are refused before any key is opened.
-	if err := ports.CheckSignableText(text); err != nil {
+	if err := signatureport.CheckSignableText(text); err != nil {
 		return out, err
 	}
 	if v.Vault == nil {
@@ -202,4 +205,4 @@ func (v VaultSignatures) SignText(ctx context.Context, key custody.Key[custody.C
 	return out, nil
 }
 
-var _ ports.TextSigner = VaultSignatures{}
+var _ signatureport.TextSigner = VaultSignatures{}

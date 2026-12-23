@@ -13,6 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // the policy of the asset the rig's second UTxO holds: 0x09 then zeros
@@ -40,7 +41,7 @@ func (f *fakeEncrypter) EncryptMessages(lines []string, pass *ports.Secret) ([]s
 func (r *rig) assetsUC() SendAssets {
 	return SendAssets{Store: r.store, Signers: r.uc.Signers, Utxos: r.chain, Params: r.chain, Tip: r.chain,
 		Addresses: r.uc.Addresses, Min: r.ledger, Fees: r.ledger, Bodies: r.ledger, Assembler: r.ledger,
-		Confirmer: r.conf, Queue: r.queue, NetworkID: ports.NetworkTestnet}
+		Confirmer: r.conf, Queue: r.queue, NetworkID: chainport.NetworkTestnet}
 }
 
 func (r *rig) sendAssets(t *testing.T, uc SendAssets, word string, ex *txparam.Extras) (SendAssetsResult, error) {

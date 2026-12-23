@@ -1,6 +1,8 @@
 package koios
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+
 	"context"
 	"encoding/json"
 	"fmt"
@@ -8,13 +10,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
-var _ ports.CalidusKeyReader = (*Client)(nil)
+var _ chainport.CalidusKeyReader = (*Client)(nil)
 
-// CalidusKeys implements ports.CalidusKeyReader: GET /pool_calidus_keys with
+// CalidusKeys implements chainport.CalidusKeyReader: GET /pool_calidus_keys with
 // pool_status=eq.registered and order=block_time.asc, plus one equality filter
 // for the subject (SPO-15-EXT-007, SPO-15-INV-007). Light mode reads Koios
 // for `query` (SPO-15-MODE-002).
@@ -31,7 +31,7 @@ var _ ports.CalidusKeyReader = (*Client)(nil)
 //
 // A full page of rows may be truncated: it is refused with the advice to name a
 // subject, never returned as the whole list.
-func (c *Client) CalidusKeys(ctx context.Context, f ports.CalidusFilter) ([]ports.CalidusEntry, error) {
+func (c *Client) CalidusKeys(ctx context.Context, f chainport.CalidusFilter) ([]chainport.CalidusEntry, error) {
 	q := "pool_status=eq.registered&order=block_time.asc"
 	switch {
 	case f.IDBech != "":
@@ -61,12 +61,12 @@ func (c *Client) CalidusKeys(ctx context.Context, f ports.CalidusFilter) ([]port
 	if len(rows) >= koiosListLimit {
 		return nil, fmt.Errorf("koios pool_calidus_keys: %d rows is Koios' row limit and the list may be truncated; name a pool, a key or a Calidus id", len(rows))
 	}
-	out := make([]ports.CalidusEntry, 0, len(rows))
+	out := make([]chainport.CalidusEntry, 0, len(rows))
 	for i, r := range rows {
 		if r.ID == nil || *r.ID == "" || r.Pub == nil || r.Pool == nil {
 			return nil, fmt.Errorf("koios pool_calidus_keys: row %d lacks pool_id_bech32, calidus_id_bech32 or calidus_pub_key", i)
 		}
-		e := ports.CalidusEntry{PoolBech: *r.Pool, IDBech: *r.ID, PubKeyHex: *r.Pub}
+		e := chainport.CalidusEntry{PoolBech: *r.Pool, IDBech: *r.ID, PubKeyHex: *r.Pub}
 		if r.Tx != nil {
 			e.TxHash = *r.Tx
 		}

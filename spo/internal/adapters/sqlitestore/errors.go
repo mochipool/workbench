@@ -75,6 +75,11 @@ var (
 	// conflicts (a restore and a rekey need it exclusively: every other handle,
 	// in this process or another, must be closed).
 	ErrLocked = errors.New("sqlitestore: the workspace is open elsewhere or is being replaced")
+	// ErrNotWritable: the workspace file cannot be opened for writing (its mode,
+	// or a flag that makes it unchangeable), and the lock that a change needs
+	// is one only a writable descriptor can take (macOS; lock_darwin.go).
+	// Nothing was taken or lost.
+	ErrNotWritable = errors.New("sqlitestore: the workspace file cannot be opened for writing, so it cannot be locked for a change")
 	// ErrOtherWorkspace: a restore would replace a workspace with a backup of
 	// a different workspace.
 	ErrOtherWorkspace = errors.New("sqlitestore: the backup is of a different workspace than the destination")

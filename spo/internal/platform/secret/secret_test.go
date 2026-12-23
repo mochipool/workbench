@@ -299,12 +299,54 @@ func TestTryReadNeverLocksBeyondTheBudget(t *testing.T) {
 func TestMinimumBudget(t *testing.T) {
 	ps := uint64(os.Getpagesize())
 	got := MinimumBudget(1 << 20)
-	want := (14)*ps + 3<<20
+	want := 14*ps + pagesFor(systemShare) + 3<<20
 	if got != want {
 		t.Errorf("MinimumBudget(1 MiB) = %d, want %d", got, want)
 	}
-	if ps == 4096 && got != 3203072 {
+	if ps == 4096 && systemShare == 0 && got != 3203072 {
 		t.Errorf("the documented figure for 4 KiB pages is 3,203,072; got %d", got)
+	}
+}
+
+// The limit that is measured is the largest piece the system accepts, looked
+// for from the limit downwards, with one acceptance at most.
+func TestTheLimitIsMeasuredFromTheTopDown(t *testing.T) {
+	const ps = 16384
+	systemTakes := func(pages uint64) (func(int) error, *[]int) {
+		var accepted []int
+		return func(n int) error {
+			if uint64(n)+pages*ps > 206*ps {
+				return errors.New("refused")
+			}
+			accepted = append(accepted, n)
+			return nil
+		}, &accepted
+	}
+	for _, takes := range []uint64{0, 1, 9, measurePages - 1} {
+		ask, accepted := systemTakes(takes)
+		if got, want := measuredLimit(206*ps+5, ps, ask), (206-takes)*ps; got != want {
+			t.Errorf("the system takes %d pages: measured %d, want %d", takes, got, want)
+		}
+		if len(*accepted) != 1 {
+			t.Errorf("the system takes %d pages: %d pieces were locked, want 1", takes, len(*accepted))
+		}
+	}
+	// A system that refuses everything: the limit less the pages looked at.
+	never := func(int) error { return errors.New("refused") }
+	if got, want := measuredLimit(206*ps, ps, never), uint64((206-measurePages)*ps); got != want {
+		t.Errorf("everything refused: %d, want %d", got, want)
+	}
+	if got := measuredLimit(4*ps, ps, never); got != 0 {
+		t.Errorf("everything refused under a limit of four pages: %d, want 0", got)
+	}
+	// A limit too large to lock for a measurement is not asked about.
+	asked := 0
+	count := func(int) error { asked++; return nil }
+	if got, want := measuredLimit(measureUpTo+ps, ps, count), uint64(measureUpTo+ps-measurePages*ps); got != want || asked != 0 {
+		t.Errorf("a limit above %d: %d with %d questions, want %d with none", measureUpTo, got, asked, want)
+	}
+	if got := measuredLimit(0, ps, count); got != 0 {
+		t.Errorf("no limit at all: %d", got)
 	}
 }
 
@@ -357,3 +399,87 @@ func TestTryReadReleasesTheBufferWhenTheReaderPanics(t *testing.T) {
 type panicReader struct{}
 
 func (panicReader) Read([]byte) (int, error) { panic("boom") }
+
+// A system that refuses to lock more memory, for a reason the budget does not
+// show, is ErrMemoryLimit from every constructor: memguard is not called (it
+// would wipe every buffer and panic), the charge is given back, and what is
+// already held stays whole.
+func TestASystemRefusalIsAnErrorFromEveryConstructor(t *testing.T) {
+	held, err := TryTake([]byte("kept"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Destroy()
+	before := Budget()
+	saved := lockable
+	t.Cleanup(func() { lockable = saved })
+	var asked []int
+	refusing := true
+	lockable = func(size int) error {
+		asked = append(asked, size)
+		return errors.New("resource temporarily unavailable")
+	}
+	makers := map[string]func() (*Buffer, error){
+		"TryNew":  func() (*Buffer, error) { return TryNew(32) },
+		"TryTake": func() (*Buffer, error) { return TryTake([]byte("abcdef")) },
+		"Fill": func() (*Buffer, error) {
+			return Fill(32, func([]byte) error {
+				if refusing {
+					t.Error("Fill ran its function")
+				}
+				return nil
+			})
+		},
+		"TryRead": func() (*Buffer, error) { return TryRead(strings.NewReader("abcdef")) },
+	}
+	for name, mk := range makers {
+		b, err := mk()
+		if b != nil || !errors.Is(err, ErrMemoryLimit) || !strings.Contains(err.Error(), "the system refused to lock") {
+			t.Errorf("%s: %v, %v", name, b, err)
+		}
+	}
+	if len(asked) != len(makers) {
+		t.Errorf("the system was asked %d times for %d constructors", len(asked), len(makers))
+	}
+	for _, size := range asked {
+		if size <= 0 || size%os.Getpagesize() != 0 {
+			t.Errorf("the system was asked for %d bytes, not whole pages", size)
+		}
+	}
+	if after := Budget(); after.Used != before.Used || after.Live != before.Live {
+		t.Errorf("the budget after the refusals: %+v, before: %+v", after, before)
+	}
+	if err := held.Use(func(b []byte) error {
+		if string(b) != "kept" {
+			t.Errorf("the held secret reads %q", b)
+		}
+		return nil
+	}); err != nil {
+		t.Errorf("the held secret: %v", err)
+	}
+	// and with the system willing again, the same calls work
+	lockable, refusing = saved, false
+	for name, mk := range makers {
+		b, err := mk()
+		if err != nil {
+			t.Errorf("%s after the refusal ended: %v", name, err)
+			continue
+		}
+		b.Destroy()
+	}
+}
+
+// The question put to the system is answered by the system: a size it can lock
+// is accepted and leaves nothing locked or mapped behind that the budget would
+// miss, and a size no system has is refused.
+func TestTheSystemIsReallyAsked(t *testing.T) {
+	if err := lockableBySystem(os.Getpagesize()); err != nil {
+		t.Fatalf("one page: %v", err)
+	}
+	// root may lock past the limit, so there is nothing a system would refuse
+	if b := Budget(); !b.Unlimited && os.Geteuid() != 0 {
+		if err := lockableBySystem(int(b.Limit) + 64*os.Getpagesize()); err == nil {
+			t.Errorf("more than the limit of %d bytes was locked", b.Limit)
+		}
+	}
+}

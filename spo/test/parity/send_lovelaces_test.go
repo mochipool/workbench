@@ -19,6 +19,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/wallet"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -162,7 +163,7 @@ func (e env) goSend(t *testing.T, dir string, req wallet.SendRequest, slot uint6
 	uc := wallet.SendLovelaces{
 		Store: store, Signers: native.Signers{Vault: store.Anchor()}, Utxos: file, Params: file, Tip: fixedTip{slot},
 		Addresses: led, Min: led, Fees: led, Bodies: led, Assembler: led, Queue: file,
-		NetworkID: ports.NetworkTestnet, Approval: wallet.ApprovalSkip,
+		NetworkID: chainport.NetworkTestnet, Approval: wallet.ApprovalSkip,
 	}
 	return uc.Run(context.Background(), req)
 }

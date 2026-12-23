@@ -20,18 +20,20 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/tokenmeta"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
 
 // storeFile reads one artefact of the sealed workspace through the store.
 func storeFile(t *testing.T, dir string, ref ports.NamedRef) ([]byte, bool) {
 	t.Helper()
-	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +59,7 @@ func storeFile(t *testing.T, dir string, ref ports.NamedRef) ([]byte, bool) {
 // storeHas says whether the workspace holds an artefact, secret or not.
 func storeHas(t *testing.T, dir string, ref ports.NamedRef) bool {
 	t.Helper()
-	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+	st, err := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +234,7 @@ func newE2EPool(t *testing.T, metaURL string) *e2ePool {
 	write("pay", pay.SKey)
 	write("stk", stk.SKey)
 	raw := func(env []byte) []byte {
-		e, err := pool.ParseEnvelope(env)
+		e, err := keyfile.ParseEnvelope(env)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -241,7 +243,7 @@ func newE2EPool(t *testing.T, metaURL string) *e2ePool {
 	}
 	p.poolID, _ = chain.PoolIDOf(raw(c.VKey))
 	vh := pool.VrfHash(raw(v.VKey))
-	sa, err := native.Ledger{}.BuildStakeAddress(ports.NetworkTestnet, txbuild.HashKey(raw(stk.VKey)))
+	sa, err := native.Ledger{}.BuildStakeAddress(chainport.NetworkTestnet, txbuild.HashKey(raw(stk.VKey)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,6 +300,7 @@ func (s poolStandIn) RoundTrip(req *http.Request) (*http.Response, error) {
 // `pool opcert issue` works with the imported cold key at the chain's counter
 // plus one.
 func TestPoolImportFromTheChainThenIssueAnOpcert(t *testing.T) {
+	loopbackFetches(t)
 	metaDoc, err := os.ReadFile("../../internal/app/workspace/testdata/pool_metadata_apex_preview.json")
 	if err != nil {
 		t.Fatal(err)

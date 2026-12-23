@@ -16,7 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/app/parties"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/platform/uihint"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -79,7 +79,11 @@ func netText(fl party.Flow) string {
 	if fl.NetExcludesInputs {
 		return fmt.Sprintf("%s %s, EXCLUDING your own inputs, which were not resolved: value leaving through them is NOT in this number", lov(uint64(net)), dir)
 	}
-	return fmt.Sprintf("%s %s", lov(uint64(net)), dir)
+	t := fmt.Sprintf("%s %s", lov(uint64(net)), dir)
+	if fl.Shared != nil {
+		t = sharedNet(*fl.Shared) + "; " + t
+	}
+	return t
 }
 
 // printReview writes everything the operator reads before a signature: how
@@ -108,6 +112,9 @@ func printReviewSections(w io.Writer, rv multisig.Review, full bool) (folded int
 	fmt.Fprintf(w, "  from          %s (an enrolled coordinator)\n", safeText(rv.Coordinator))
 	fmt.Fprintf(w, "  asks for      the %s key with hash %x\n", rv.Role, rv.KeyHash[:])
 	fmt.Fprintf(w, "  body hash     %x\n", rv.BodyHash[:])
+	if rv.View.TTL != nil {
+		fmt.Fprintf(w, "  valid until   %s\n", validText(*rv.View.TTL, rv.ValidUntil, rv.At))
+	}
 	fmt.Fprintf(w, "  the coordinator says this is for (its claim only; nothing below comes from it): %s\n\n", clip(safeText(rv.ClaimedPurpose), full))
 
 	fl := rv.Flow
@@ -133,6 +140,14 @@ func printReviewSections(w io.Writer, rv multisig.Review, full bool) (folded int
 				fmt.Fprintf(w, "      + %d %x.%x\n", a.Quantity, a.Policy[:], a.Name)
 			}
 		}
+		if s := fl.Shared; s != nil {
+			fmt.Fprintf(w, "  shared wallet    %s, %s: %d input(s), worth %s; %s returns to it (%d of %d members sign)\n", safePlain(s.Name), s.Address, s.Inputs, lov(s.InputLovelace), lov(s.BackLovelace), s.Required, s.Members)
+			// What the body does with it, in words (SPO-Xparty-PR-608).
+			fmt.Fprintf(w, "  what it does     a %s of the shared wallet %s\n", s.Does.Action, safePlain(s.Name))
+			for _, a := range sharedActionAlerts(*s) {
+				fmt.Fprintf(w, "    %s\n", a.text)
+			}
+		}
 		fmt.Fprintf(w, "  other inputs     %d (not spendable by your keys)\n", fl.ForeignInputs)
 	}
 	fmt.Fprintf(w, "  outputs\n")
@@ -144,6 +159,9 @@ func printReviewSections(w io.Writer, rv multisig.Review, full bool) (folded int
 		who := "NOT yours"
 		if o.Own {
 			who = "yours"
+		}
+		if o.Back {
+			who = "back to the shared wallet " + safePlain(fl.Shared.Name)
 		}
 		fmt.Fprintf(w, "    %s  %s  %s\n", escapeUnsafe(o.Address), lov(o.Lovelace), who)
 		if o.Note != "" {
@@ -179,6 +197,10 @@ func printReviewSections(w io.Writer, rv multisig.Review, full bool) (folded int
 	fmt.Fprintln(w)
 
 	sp := party.ScopePartsOf(rv.Role, rv.View)
+	if fl.Shared != nil {
+		// it needs that wallet in the scope, and nothing unscoped (SPO-Xparty-SEC-866)
+		sp.Unscoped = nil
+	}
 	fmt.Fprintf(w, "What the coordinator's scope covers for this request\n  pools named      %s\n", clip(listOrNone(sp.Pools), full))
 	fmt.Fprintf(w, "  parts naming no pool (need an unscoped coordinator)  %s\n\n", clip(listOrNone(sp.Unscoped), full))
 
@@ -210,8 +232,8 @@ func printReviewSections(w io.Writer, rv multisig.Review, full bool) (folded int
 		fmt.Fprintln(w, clip(l, full))
 	}
 	for _, c := range authorityCategories {
-		if hit[c.name] {
-			sections = append(sections, c.name)
+		if hit[c.Name] {
+			sections = append(sections, c.Name)
 		}
 	}
 	if rv.Aux != nil {
@@ -235,34 +257,16 @@ func printReviewSections(w io.Writer, rv multisig.Review, full bool) (folded int
 	return folded, sections
 }
 
-// authorityCategory is one part of a body that decides a signature and is
-// printed before the long tail of the review. The table is the single list:
-// the refusal that names what can be folded, the review's closing warning and
-// the attribution of a folded line to its part are all read from it, and a
-// test fails when a line of the authority region belongs to no row, so a new
-// category cannot be added to the display and forgotten here.
-type authorityCategory struct {
-	name string
-	// only is a view that holds this category of v and nothing else.
-	only func(v party.TxView) party.TxView
-}
-
-// authorityCategories is in the order txViewLines prints them.
-var authorityCategories = []authorityCategory{
-	{"certificates", func(v party.TxView) party.TxView { return party.TxView{Certificates: v.Certificates} }},
-	{"votes", func(v party.TxView) party.TxView { return party.TxView{Votes: v.Votes} }},
-	{"withdrawals", func(v party.TxView) party.TxView { return party.TxView{Withdrawals: v.Withdrawals} }},
-	{"mint", func(v party.TxView) party.TxView { return party.TxView{Mint: v.Mint} }},
-	{"required signers", func(v party.TxView) party.TxView { return party.TxView{RequiredSigners: v.RequiredSigners} }},
-	{"treasury", func(v party.TxView) party.TxView { return party.TxView{TreasuryValue: v.TreasuryValue} }},
-	{"donation", func(v party.TxView) party.TxView { return party.TxView{Donation: v.Donation} }},
-}
+// authorityCategories are the parts of a body that decide a signature, in the order
+// txViewLines prints them. A test fails when a line of the authority region belongs to
+// none.
+var authorityCategories = party.AuthorityParts()
 
 // authorityNames is the categories as prose: "a, b and c".
 func authorityNames() string {
 	var n []string
 	for _, c := range authorityCategories {
-		n = append(n, c.name)
+		n = append(n, c.Name)
 	}
 	return strings.Join(n[:len(n)-1], ", ") + " and " + n[len(n)-1]
 }
@@ -270,11 +274,11 @@ func authorityNames() string {
 // authorityCounts is the number of lines of the head (what precedes the first
 // category) and of each category, measured by rendering the view with only
 // that category, so the counts follow the renderer.
-func authorityCounts(v party.TxView) (head int, counts []int) {
-	nv := party.TxView{NetworkID: v.NetworkID}
+func authorityCounts(v txview.TxView) (head int, counts []int) {
+	nv := txview.TxView{NetworkID: v.NetworkID}
 	_, head = txViewLines(nv, true)
 	for _, c := range authorityCategories {
-		o := c.only(v)
+		o := c.Only(v)
 		o.NetworkID = v.NetworkID
 		_, n := txViewLines(o, true)
 		counts = append(counts, n-head)
@@ -284,7 +288,7 @@ func authorityCounts(v party.TxView) (head int, counts []int) {
 
 // authorityOwners names, for each line of the authority region, the category
 // it belongs to ("" for the head).
-func authorityOwners(v party.TxView, authority int) []string {
+func authorityOwners(v txview.TxView, authority int) []string {
 	head, counts := authorityCounts(v)
 	owner := make([]string, 0, authority)
 	for i := 0; i < head; i++ {
@@ -292,7 +296,7 @@ func authorityOwners(v party.TxView, authority int) []string {
 	}
 	for i, c := range authorityCategories {
 		for j := 0; j < counts[i]; j++ {
-			owner = append(owner, c.name)
+			owner = append(owner, c.Name)
 		}
 	}
 	return owner
@@ -303,8 +307,8 @@ func authorityOwners(v party.TxView, authority int) []string {
 // form, so that the review body shows it as the summary does: one word, with
 // no control character, escape sequence, bidirectional override, line
 // separator or newline left raw. The input is not changed.
-func quotedView(v party.TxView) party.TxView {
-	anchor := func(a *party.ViewAnchor) *party.ViewAnchor {
+func quotedView(v txview.TxView) txview.TxView {
+	anchor := func(a *txview.ViewAnchor) *txview.ViewAnchor {
 		if a == nil {
 			return nil
 		}
@@ -489,8 +493,11 @@ not listed: it is in spo party events.`,
 					fmt.Fprintln(w, "No request is waiting for you.")
 				}
 				for _, p := range pending {
-					fmt.Fprintf(w, "%x  from %s  %s key  collection %.8s slot %d  arrived by %s  expires %s\n", p.ID[:], safeText(p.From), p.Role,
-						p.Collection, p.Slot, p.Via, p.Expires.UTC().Format("2006-01-02 15:04 MST"))
+					fmt.Fprintf(w, "%x  from %s  %s key  collection %.8s slot %d  arrived by %s  valid until %s\n", p.ID[:], safeText(p.From), p.Role,
+						p.Collection, p.Slot, p.Via, validText(p.TTL, p.Expires, r.env.Clock.Now()))
+					if p.Unchecked {
+						fmt.Fprintf(w, "    %s: your chain provider gave no answer (%s). It is kept, and reviewing it checks it again\n", uncheckedText, safeText(p.UncheckedWhy))
+					}
 				}
 				if len(pending) > 0 {
 					fmt.Fprintln(w, "Read one with: spo party review ID")
@@ -542,13 +549,18 @@ spo party approve then needs --full.`,
 				if err != nil {
 					return reviewErr(err, args[0])
 				}
+				facts := factsOf(rv, sg.Owned)
+				r.readPools(ctx, &facts)
+				alerts := reviewAlerts(facts)
+				cols, _ := geometry(a.term)
+				printAlerts(a.d.Out, alerts, cols)
 				_, folded := printReviewSections(a.d.Out, rv, f.full)
+				printReviewTokens(ctx, a.d.Out, rv)
 				n, err := r.reviewCount(ctx, rv.BodyHash)
 				if err != nil {
 					return err
 				}
-				cols, _ := geometry(a.term)
-				printSummary(a.d.Out, rv, n <= 1, summaryOpts{cols: cols, full: f.full, label: fmt.Sprintf("%.8x", rv.RequestID[:]), owned: sg.Owned})
+				printSummary(a.d.Out, rv, n <= 1, summaryOpts{cols: cols, full: f.full, label: fmt.Sprintf("%.8x", rv.RequestID[:]), owned: sg.Owned, alerts: alerts})
 				// Last, where it cannot scroll away above the summary: what the
 				// fold hid, and that approve will not ask until it was read.
 				if len(folded) > 0 {
@@ -571,6 +583,10 @@ func reviewErr(err error, id string) error {
 	switch {
 	case errors.Is(err, multisig.ErrRequestClosed):
 		return fmt.Errorf("%w. See: spo party requests", err)
+	case errors.Is(err, multisig.ErrNotChecked):
+		return fmt.Errorf("%w. Try again when it answers: spo party review %s. With a snapshot you took yourself: --own-snapshot FILE. To decline it unread: spo party refuse %s", err, id, id)
+	case errors.Is(err, multisig.ErrRefusedNow):
+		return fmt.Errorf("%w. Its sender is not told: tell them. They can ask again with: spo party request queue POOL --renew", err)
 	case errors.Is(err, multisig.ErrCannotReview):
 		return fmt.Errorf("%w. You can still decline it: spo party refuse %s", err, id)
 	case errors.Is(err, multisig.ErrNotPending), errors.Is(err, multisig.ErrUnknownRequest):
@@ -583,9 +599,8 @@ func (a *app) partyApproveCommand() *cobra.Command {
 	var f signerFlags
 	var yes bool
 	cmd := &cobra.Command{
-		Use:         "approve ID",
-		Annotations: map[string]string{uihint.RelaySession: uihint.RelayOutbox},
-		Short:       "Review a signing request again, answer yes or no, and sign it",
+		Use:   "approve [ID]...",
+		Short: "Review a signing request again, answer yes or no, and sign it",
 		Long: `Show the review of the request again, then ask: sign it? The default is No. No
 flag answers that question (there is no --yes), and without a terminal the
 command refuses. It also refuses, before printing, when the summary does not fit
@@ -595,19 +610,29 @@ and only then does the key sign. If anything the review depended on changed
 since you read it (the coordinator was revoked, its scope narrowed, your own
 UTxOs changed) nothing is signed and you are told to review it again.
 
-The response is queued: carry it with spo party outbox export DIR (file) or
-it goes out by spo party connect (tailcat).`,
-		Args: cobra.ExactArgs(1),
+With several IDs, or with none for every request that waits, they are shown one
+after the other, each with its own review, its own question and its own
+passphrase, but the workspace is opened once. A request that cannot be reviewed
+is named and passed over. A question that is not answered, or a wrong
+passphrase, ends the command: what was signed before stays signed.
+
+The response is queued: carry it with spo outbox export DIR (file) or
+it goes out in a session (spo session, spo serve).`,
+		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if yes {
 				return errors.New(approveYesWhy)
 			}
 			return a.party(cmd, &f.chain, signerNeeds, func(ctx context.Context, r *partyRun) error {
-				sg, id, err := r.signerFor(ctx, &f, args[0])
+				sg, ids, err := r.toApprove(ctx, &f, args)
 				if err != nil {
 					return err
 				}
-				return a.reviewAndApprove(ctx, r, sg, id, args[0], f.full)
+				if len(ids) == 0 {
+					fmt.Fprintln(a.d.Out, "No request is waiting for you.")
+					return nil
+				}
+				return a.approveEach(ctx, r, sg, ids, f.full)
 			})
 		},
 	}
@@ -617,6 +642,71 @@ it goes out by spo party connect (tailcat).`,
 	f.addFull(cmd)
 	return cmd
 }
+
+// toApprove is the requests the operator named, each once, or every pending one
+// when none is named. An ID that names nothing refuses before anything is shown.
+func (r *partyRun) toApprove(ctx context.Context, f *signerFlags, args []string) (multisig.Signer, []party.MessageID, error) {
+	sg, _, err := r.signer(ctx, f.snapshot, r.dirs(f.inbox, f.outbox))
+	if err != nil {
+		return sg, nil, err
+	}
+	var ids []party.MessageID
+	if len(args) == 0 {
+		pending, err := sg.Pending(ctx)
+		for _, p := range pending {
+			ids = append(ids, p.ID)
+		}
+		return sg, ids, err
+	}
+	all, err := r.allRequestIDs(ctx, sg)
+	if err != nil {
+		return sg, nil, err
+	}
+	for _, a := range args {
+		id, err := requestID(all, a)
+		if err != nil {
+			return sg, nil, err
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return sg, ids, nil
+}
+
+// approveEach walks requests in one opening of the workspace. Each goes the whole
+// of reviewAndApprove, its credential included: one answer never covers two.
+//
+// spec: SPO-Xparty-INV-204
+func (a *app) approveEach(ctx context.Context, r *partyRun, sg multisig.Signer, ids []party.MessageID, full bool) error {
+	if len(ids) == 1 {
+		return a.reviewAndApprove(ctx, r, sg, ids[0], fmt.Sprintf("%.8x", ids[0][:]), full)
+	}
+	passed := 0
+	for i, id := range ids {
+		short := fmt.Sprintf("%.8x", id[:])
+		fmt.Fprintf(a.d.Out, "\n==== request %d of %d: %s ====\n", i+1, len(ids), short)
+		err := a.reviewAndApprove(ctx, r, sg, id, short, full)
+		var no *notAsked
+		switch {
+		case err == nil:
+		case errors.As(err, &no) && ctx.Err() == nil:
+			passed++
+			fmt.Fprintf(a.d.Out, "Passed over, nothing was asked: %v\n", err)
+		default:
+			return fmt.Errorf("at request %d of %d (%s), and the command ends here: %w", i+1, len(ids), short, err)
+		}
+	}
+	if passed > 0 {
+		return fmt.Errorf("%d of %d requests could not be reviewed: see above", passed, len(ids))
+	}
+	return nil
+}
+
+// notAsked is a refusal of reviewAndApprove from before its question.
+type notAsked struct{ error }
+
+func (e *notAsked) Unwrap() error { return e.error }
 
 // reviewAndApprove is the only road to a signature: it reviews, shows the
 // review, asks yes or no with default No, and only then makes the Approval
@@ -628,30 +718,35 @@ it goes out by spo party connect (tailcat).`,
 func (a *app) reviewAndApprove(ctx context.Context, r *partyRun, sg multisig.Signer, id party.MessageID, label string, full bool) error {
 	rv, err := sg.ReviewRequest(ctx, id)
 	if err != nil {
-		return reviewErr(err, label)
+		return &notAsked{reviewErr(err, label)}
 	}
 	n, err := r.reviewCount(ctx, rv.BodyHash)
 	if err != nil {
-		return err
+		return &notAsked{err}
 	}
 	// The block is laid out for this terminal and checked BEFORE anything is
 	// printed: it is never shown with its top scrolled away, and a category it
 	// cannot list in full sends the operator through --full.
 	cols, rows := geometry(a.term)
 	short := fmt.Sprintf("%.8x", rv.RequestID[:])
-	sum := buildSummary(rv, n <= 1, summaryOpts{cols: cols, full: full, label: short, owned: sg.Owned,
+	facts := factsOf(rv, sg.Owned)
+	r.readPools(ctx, &facts)
+	alerts := reviewAlerts(facts)
+	sum := buildSummary(rv, n <= 1, summaryOpts{cols: cols, full: full, label: short, owned: sg.Owned, alerts: alerts,
 		promptRows: promptRowsFor(approvePrompt(rv)+" [y/N] ", cols)})
 	if err := sum.budgetError(cols, rows, full, short); err != nil {
-		return err
+		return &notAsked{err}
 	}
 	// The review is rendered first and checked: when the default fold hid or
 	// clipped any line of the certificates, votes, withdrawals, mint, required
 	// signers, treasury or donation, the operator is not asked on a review that
 	// did not show them whole.
 	var shown strings.Builder
+	printAlerts(&shown, alerts, cols)
 	if folded := printReview(&shown, rv, full); folded > 0 {
-		return foldedError(folded, short)
+		return &notAsked{foldedError(folded, short)}
 	}
+	printReviewTokens(ctx, &shown, rv)
 	io.WriteString(a.d.Out, shown.String())
 	for _, l := range sum.lines { // last, immediately before the question
 		fmt.Fprintln(a.d.Out, l)
@@ -663,7 +758,7 @@ func (a *app) reviewAndApprove(ctx context.Context, r *partyRun, sg multisig.Sig
 	// longer fits is refused with nothing asked (SPO-Xparty-PR-002).
 	atQuestion := geometryOf(a.term)
 	if err := sum.stillFits(atQuestion, cols, rv, full, short); err != nil {
-		return err
+		return &notAsked{err}
 	}
 	ok, err := a.askYes(ctx, approvePrompt(rv))
 	if err != nil {
@@ -685,13 +780,18 @@ func (a *app) reviewAndApprove(ctx context.Context, r *partyRun, sg multisig.Sig
 	if err != nil {
 		return err
 	}
+	// The shared wallets are read again: one that was changed or removed while the
+	// operator read voids the approval (SPO-Xparty-SEC-604).
+	if sg.Shared, err = r.sharedWallets(ctx, sg.NetworkMagic); err != nil {
+		return err
+	}
 	if _, err := sg.Approve(ctx, ap); err != nil {
 		if errors.Is(err, multisig.ErrReviewStale) {
 			return fmt.Errorf("%w\nNothing was signed. Read it again with: spo party review %s", err, label)
 		}
-		return mapSignerErr(err)
+		return reviewErr(err, label)
 	}
-	fmt.Fprintf(a.d.Out, "Signed. The response to %s is queued for the coordinator: spo party outbox export DIR (file), or spo party connect (tailcat).\n", safeText(rv.Coordinator))
+	fmt.Fprintf(a.d.Out, "Signed. The response to %s is queued for the coordinator: it goes in a session (spo session, spo serve), or by file with spo outbox export DIR.\n", safeText(rv.Coordinator))
 	return nil
 }
 
@@ -706,9 +806,8 @@ func (a *app) partyRefuseCommand() *cobra.Command {
 	var f signerFlags
 	var reason string
 	cmd := &cobra.Command{
-		Use:         "refuse ID [--reason TEXT]",
-		Annotations: map[string]string{uihint.RelaySession: uihint.RelayOutbox},
-		Short:       "Decline a signing request",
+		Use:   "refuse ID [--reason TEXT]",
+		Short: "Decline a signing request",
 		Long: `Decline the request. The coordinator is told only that you declined; the
 reason you give is kept in your own log and never sent, because it would let
 a coordinator probe this machine. Declining needs no review: it signs nothing.`,
@@ -724,12 +823,12 @@ a coordinator probe this machine. Declining needs no review: it signs nothing.`,
 					return reviewErr(err, args[0])
 				}
 				if reason != "" {
-					_ = r.s.Store.Update(ctx, func(w ports.NamedWriter) error {
-						return parties.AppendEvent(w, parties.Event{At: r.env.Clock.Now(), Kind: "request-decline-note", Peer: h.Sender.String(),
-							Detail: reason})
-					})
+					err = parties.NoteDecline{Store: r.s.Store, Clock: r.env.Clock}.Run(ctx, h.Sender, reason)
 				}
 				fmt.Fprintf(a.d.Out, "Declined request %x. The coordinator is told that you declined, and nothing else.\n", id[:])
+				if err != nil {
+					return fmt.Errorf("the request is declined, but your reason was not written to the log: %w", err)
+				}
 				return nil
 			})
 		},

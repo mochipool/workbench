@@ -8,6 +8,8 @@
 package dir
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
+
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -23,24 +25,22 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 const tmpPrefix = ".tmp-"
 
-// Store is a directory sink. It implements ports.ObjectWriter, ObjectReader,
+// Store is a directory sink. It implements objectport.ObjectWriter, ObjectReader,
 // ObjectLister and SinkProbe.
 type Store struct {
 	root string
 }
 
 var (
-	_ ports.ObjectWriter      = (*Store)(nil)
-	_ ports.ObjectReader      = (*Store)(nil)
-	_ ports.ObjectLister      = (*Store)(nil)
-	_ ports.ObjectRangeReader = (*Store)(nil)
-	_ ports.SinkProbe         = (*Store)(nil)
+	_ objectport.ObjectWriter      = (*Store)(nil)
+	_ objectport.ObjectReader      = (*Store)(nil)
+	_ objectport.ObjectLister      = (*Store)(nil)
+	_ objectport.ObjectRangeReader = (*Store)(nil)
+	_ objectport.SinkProbe         = (*Store)(nil)
 )
 
 // Open opens the sink directory at the absolute path root, creating it (mode
@@ -74,15 +74,15 @@ func Open(root string) (*Store, error) {
 }
 
 // Check reports a directory sink: no versioning, no lock, no credentials.
-func (s *Store) Check(context.Context) (ports.SinkProperties, error) {
-	return ports.SinkProperties{Kind: ports.SinkDir}, nil
+func (s *Store) Check(context.Context) (objectport.SinkProperties, error) {
+	return objectport.SinkProperties{Kind: objectport.SinkDir}, nil
 }
 
 // walk resolves name below the root, refusing a symlink at any component. With
 // create it makes the missing directories (0700). It returns the directory of
 // the object and the full path.
 func (s *Store) walk(name string, create bool) (dirPath, full string, err error) {
-	if err := ports.ValidObjectName(name); err != nil {
+	if err := objectport.ValidObjectName(name); err != nil {
 		return "", "", err
 	}
 	parts := strings.Split(name, "/")
@@ -97,7 +97,7 @@ func (s *Store) walk(name string, create bool) (dirPath, full string, err error)
 				return cur, next, nil
 			}
 			if !create {
-				return "", "", ports.ErrObjectNotFound
+				return "", "", objectport.ErrObjectNotFound
 			}
 			if err := os.Mkdir(next, 0o700); err != nil {
 				return "", "", err
@@ -128,7 +128,7 @@ func syncDir(p string) error {
 	return d.Sync()
 }
 
-// Put creates the object name. See ports.ObjectWriter.
+// Put creates the object name. See objectport.ObjectWriter.
 func (s *Store) Put(ctx context.Context, name string, r io.Reader, size int64) error {
 	dirPath, full, err := s.walk(name, true)
 	if err != nil {
@@ -205,7 +205,7 @@ func sameContent(path string, size int64, sum []byte) error {
 	f, err := openRegular(path)
 	if err != nil {
 		if errors.Is(err, errNotRegular) {
-			return fmt.Errorf("%w (the name holds something that is not a regular file)", ports.ErrObjectExists)
+			return fmt.Errorf("%w (the name holds something that is not a regular file)", objectport.ErrObjectExists)
 		}
 		return err
 	}
@@ -215,14 +215,14 @@ func sameContent(path string, size int64, sum []byte) error {
 		return err
 	}
 	if st.Size() != size {
-		return ports.ErrObjectExists
+		return objectport.ErrObjectExists
 	}
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return err
 	}
 	if hex.EncodeToString(h.Sum(nil)) != hex.EncodeToString(sum) {
-		return ports.ErrObjectExists
+		return objectport.ErrObjectExists
 	}
 	return nil
 }
@@ -235,7 +235,7 @@ func (s *Store) Get(_ context.Context, name string) (io.ReadCloser, error) {
 	}
 	f, err := openRegular(full)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, ports.ErrObjectNotFound
+		return nil, objectport.ErrObjectNotFound
 	}
 	if errors.Is(err, errNotRegular) {
 		return nil, fmt.Errorf("%q is not a regular file", name)
@@ -273,7 +273,7 @@ func openRegular(path string) (*os.File, error) {
 }
 
 // GetRange opens the object name at offset. An offset at or beyond its end is
-// ports.ErrRangeNotSatisfiable.
+// objectport.ErrRangeNotSatisfiable.
 func (s *Store) GetRange(ctx context.Context, name string, offset int64) (io.ReadCloser, error) {
 	rc, err := s.Get(ctx, name)
 	if err != nil {
@@ -287,7 +287,7 @@ func (s *Store) GetRange(ctx context.Context, name string, offset int64) (io.Rea
 	}
 	if offset < 0 || offset >= st.Size() {
 		f.Close()
-		return nil, ports.ErrRangeNotSatisfiable
+		return nil, objectport.ErrRangeNotSatisfiable
 	}
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
 		f.Close()
@@ -299,7 +299,7 @@ func (s *Store) GetRange(ctx context.Context, name string, offset int64) (io.Rea
 // Has reports whether the object name exists.
 func (s *Store) Has(ctx context.Context, name string) (bool, error) {
 	r, err := s.Get(ctx, name)
-	if errors.Is(err, ports.ErrObjectNotFound) {
+	if errors.Is(err, objectport.ErrObjectNotFound) {
 		return false, nil
 	}
 	if err != nil {
@@ -311,16 +311,16 @@ func (s *Store) Has(ctx context.Context, name string) (bool, error) {
 
 // List returns the regular files whose names start with prefix, sorted by name.
 // Temporary files and symbolic links are not listed.
-func (s *Store) List(ctx context.Context, prefix string) ([]ports.ObjectInfo, error) {
+func (s *Store) List(ctx context.Context, prefix string) ([]objectport.ObjectInfo, error) {
 	if prefix != "" {
 		trial := strings.TrimSuffix(prefix, "/")
 		if trial != "" {
-			if err := ports.ValidObjectName(trial); err != nil {
+			if err := objectport.ValidObjectName(trial); err != nil {
 				return nil, err
 			}
 		}
 	}
-	var out []ports.ObjectInfo
+	var out []objectport.ObjectInfo
 	start := s.root
 	if i := strings.LastIndex(prefix, "/"); i >= 0 {
 		start = filepath.Join(s.root, filepath.FromSlash(prefix[:i]))
@@ -359,7 +359,7 @@ func (s *Store) List(ctx context.Context, prefix string) ([]ports.ObjectInfo, er
 		if ierr != nil {
 			return ierr
 		}
-		out = append(out, ports.ObjectInfo{Name: rel, Size: info.Size()})
+		out = append(out, objectport.ObjectInfo{Name: rel, Size: info.Size()})
 		return nil
 	})
 	if err != nil {

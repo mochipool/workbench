@@ -5,17 +5,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 
-	"github.com/mochipool/workbench/spo/internal/app/relayloop"
+	"github.com/mochipool/workbench/spo/internal/adapters/tui/theme"
+	"github.com/mochipool/workbench/spo/internal/adapters/tui/ui"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
+	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
 	"github.com/mochipool/workbench/spo/internal/platform/uihint"
 )
 
@@ -38,6 +45,11 @@ type Status struct {
 	Network   string
 	Mode      string
 	State     string // "sealed", "upstream layout", "no workspace"...
+	// Empty: there is no workspace here yet, so the menu starts with how to get one.
+	Empty bool
+	// NoCredential: nothing opens this workspace (the upstream layout), so the
+	// screen cannot be locked.
+	NoCredential bool
 }
 
 // Options configure Run.
@@ -51,19 +63,23 @@ type Options struct {
 	// Names lists the names of the workspace's objects for completion in the
 	// form; nil turns completion off. See NameLister.
 	Names NameLister
+	// Desk reads the lists of the workspace a session holds open; nil leaves the
+	// session, the inbox, the outbox and the peers out.
+	Desk uidesk.Source
 	// StartDir is where the file picker starts: the workspace directory.
 	StartDir string
+	// Lock is the screen lock; nil is none.
+	Lock *LockOptions
+	// Theme, Glyphs and Motion are the [tui] settings of the look: auto, dark,
+	// light or mono; auto, unicode or ascii; on or off. When all three are empty
+	// the look is mono with Unicode glyphs and no motion, and the terminal is
+	// asked nothing (tests). Getenv reads NO_COLOR and the locale (os.Getenv when
+	// nil).
+	Theme, Glyphs, Motion string
+	Getenv                func(string) string
 	// Input and Output replace the terminal (tests).
 	Input  io.Reader
 	Output io.Writer
-	// Now is the clock of the relay session's logout bound (default time.Now,
-	// whose differences are monotonic); LogoutBound is that bound (default
-	// DefaultLogoutBound). Tests give both.
-	Now         func() time.Time
-	LogoutBound time.Duration
-	// Notice is where the end of the program says what it waits for, after the
-	// screen is restored (default standard error).
-	Notice io.Writer
 }
 
 type screen int
@@ -73,7 +89,11 @@ const (
 	scForm
 	scRun
 	scImport
-	scSession
+	scInbox
+	scOutbox
+	scPeers
+	scActivity
+	scThread
 )
 
 type segKind int
@@ -123,12 +143,15 @@ type runState struct {
 	quiet   bool
 	onDone  func(*model, *runState)
 	onLeave func(*model)
-	// detached: the run is the relay session and went on in the background.
-	// waiting: the run has not started; start starts it (it waits for a
-	// session job, or for the logout before a forget).
-	detached bool
-	waiting  bool
-	start    func()
+	// item is the signing request this run reviews. It is fixed when the run starts:
+	// what arrives later cannot change what the run's keys approve or refuse.
+	item *uidesk.Item
+	// review: the run shows a signing request (review.go). seen and total are
+	// rows of its output, at width; page is how many fit.
+	review             bool
+	ahead              bool // keys are typed for a question that is not there
+	seen, total, width int
+	page               int
 }
 
 type (
@@ -170,33 +193,80 @@ type model struct {
 
 	run    *runState
 	runSeq int
+	quiet  map[int]*quietRun
+	next   *nextList // the next steps a text names, when listed
+	help   bool
+
+	// from is the screen a form was opened from, and where its run goes back to.
+	from screen
+	desk deskState
+	ask  *question
+
+	// running counts the commands' goroutines, so that the program can wait for the
+	// session and the workspace to be closed before it ends.
+	running sync.WaitGroup
+	// stuck is a tunnel that did not stop, kept outside the messages: a program that
+	// is quitting handles none, and must still end with the failure.
+	stuck atomic.Pointer[error]
 
 	w, h int
 	// winSize is w and h as the commands' goroutines may read them
 	// (w<<32 | h): a Terminal reports it, and the model alone writes it.
 	winSize atomic.Uint64
 
-	// The relay session (session.go): its state, the executor of its store
-	// steps, a foreground run that waits for a job, whether it is logged in as
-	// the commands' goroutines may read it, the login command of the tree, and
-	// the channel that closes when the program ends.
-	sess session
-	exec struct {
-		queue   []*job
-		running *job
+	quitted bool // the program was asked to end
+
+	// lock is the screen lock (lock.go); last is the last key press.
+	lock lockState
+	last time.Time
+	now  func() time.Time
+
+	// th is the look (theme.go): what look was chosen, and the colours the
+	// terminal can show. spin turns while something works in the background,
+	// and only then (spinning).
+	th       theme.Theme
+	look     theme.Choice
+	profile  colorprofile.Profile
+	spin     spinner.Model
+	spinning bool
+	// helpContext is the screen the help (?) was opened on, helpTop how far it
+	// is scrolled.
+	helpContext keyCtx
+	helpTop     int
+}
+
+// setLook builds the theme from the choice and what the terminal can show.
+//
+// spec: SPO-Xmail-IF-700
+func (m *model) setLook() {
+	m.th = theme.New(m.look.Theme, m.profile, m.look.ASCII, m.look.Motion)
+	frames := m.th.Glyphs.Spinner
+	if len(frames) == 0 {
+		frames = []string{m.th.Glyphs.Busy}
 	}
-	pending    *runState
-	live       atomic.Bool
-	busy       atomic.Bool                       // a session is in any phase but logged out
-	revokes    atomic.Pointer[relayloop.Revokes] // what a logged-in session lends
-	loginNode  *node
-	hostClosed chan struct{}
-	exitErr    error
-	quitted    bool // the program was asked to end
-	// inUpdate is set while Update runs; offUpdate counts changes of the
-	// session made outside it (there must be none).
-	inUpdate  atomic.Int32
-	offUpdate atomic.Int64
+	m.spin.Spinner = spinner.Spinner{Frames: frames, FPS: time.Second / 10}
+	m.spin.Style = m.th.Accent
+}
+
+// busy reports that something works in the background: a command, or a session
+// that starts.
+func (m *model) busy() bool {
+	if m.lock.on {
+		return false
+	}
+	if r := m.run; r != nil && !r.done && r.prompt == nil {
+		return true
+	}
+	d := &m.desk
+	return d.on() && (!d.have || d.run.cancelling) && d.prompt() == nil
+}
+
+// busyMark is the spinner, or its still glyph when motion is off.
+func (m *model) busyMark() string {
+	if m.th.Motion && len(m.th.Glyphs.Spinner) > 0 {
+		return m.spin.View()
+	}
+	return m.th.Accent.Render(m.th.Glyphs.Busy)
 }
 
 func newModel(o Options, send func(tea.Msg)) (*model, error) {
@@ -204,9 +274,25 @@ func newModel(o Options, send func(tea.Msg)) (*model, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &model{opts: o, send: send, top: buildTree(root), cursors: map[string]int{}, w: 80, h: 24, hostClosed: make(chan struct{})}
-	m.loginNode = findLogin(m.top)
+	m := &model{opts: o, send: send, top: buildTree(root), cursors: map[string]int{}, w: 80, h: 24}
+	m.desk.init(root)
 	m.refreshStatus()
+	m.now = wallNow
+	m.last = m.now()
+	if o.Lock != nil {
+		m.notice = o.Lock.Notice
+	}
+	m.profile = colorprofile.TrueColor
+	m.look = theme.Choice{Theme: theme.Mono}
+	if o.Theme != "" || o.Glyphs != "" || o.Motion != "" {
+		getenv := o.Getenv
+		if getenv == nil {
+			getenv = os.Getenv
+		}
+		m.look = theme.Resolve(theme.Settings{Theme: o.Theme, Glyphs: o.Glyphs, Motion: o.Motion}, getenv)
+	}
+	m.spin = spinner.New()
+	m.setLook()
 	return m, nil
 }
 
@@ -226,12 +312,57 @@ func (nopTerminal) ReadSecret(context.Context, string) (*secret.Buffer, error) {
 }
 func (nopTerminal) ReadLine(context.Context, string) (string, error) { return "", errNoPrompt }
 
-func (m *model) Init() tea.Cmd { return nil }
+// Init starts the idle lock and, for the theme auto, asks the terminal its
+// background colour: once, here, when the TUI starts, and never for another
+// command. With no answer the theme stays dark.
+//
+// spec: SPO-Xmail-SEC-700
+func (m *model) Init() tea.Cmd {
+	if m.look.Ask {
+		return tea.Batch(m.lockTick(), tea.RequestBackgroundColor)
+	}
+	return m.lockTick()
+}
+
+// Update is update, with the spinner turned only while something is busy.
+func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.BackgroundColorMsg:
+		if m.look.Ask {
+			m.look.Ask, m.look.Theme = false, theme.ForBackground(msg.IsDark())
+			m.setLook()
+		}
+		return m, nil
+	case tea.ColorProfileMsg:
+		m.profile = msg.Profile
+		m.setLook()
+		return m, nil
+	case spinner.TickMsg:
+		if !m.busy() || !m.th.Motion {
+			m.spinning = false
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.spin, cmd = m.spin.Update(msg)
+		return m, cmd
+	}
+	mod, cmd := m.update(msg)
+	if !m.spinning && m.th.Motion && len(m.th.Glyphs.Spinner) > 0 && m.busy() && !m.quitted {
+		m.spinning = true
+		cmd = tea.Batch(cmd, m.spin.Tick)
+	}
+	return mod, cmd
+}
 
 // paste puts pasted text into the focused input, as if typed. Control
 // characters, newlines included, are dropped.
 func (m *model) paste(s string) {
 	switch {
+	case m.lock.on:
+		if p := m.lock.prompt; p != nil {
+			p.insert(s)
+		}
+	case m.ask != nil:
 	case m.unlock != nil:
 		m.unlock.mask.insert(s)
 	case m.picker != nil:
@@ -254,11 +385,11 @@ func (m *model) paste(s string) {
 			f.text.insert(s)
 		}
 	case m.screen == scRun && m.run != nil && m.run.prompt != nil:
-		if p := m.run.prompt; p.secret {
-			p.mask.insert(s)
-		} else {
-			p.line.insert(s)
-		}
+		m.run.prompt.insert(s)
+	case m.screen == scActivity && m.desk.prompt() != nil:
+		m.desk.prompt().insert(s)
+	case m.screen == scThread && m.desk.thread != nil:
+		m.desk.thread.line.insert(strings.ReplaceAll(s, "\n", " "))
 	case m.screen == scMenu && m.filtering:
 		m.filter.insert(s)
 	}
@@ -276,42 +407,28 @@ type entry struct {
 	label string
 	short string
 	n     *node
-	run   bool // run n itself (a command that also has subcommands)
-	// act is an entry of the TUI's own: the relay session's (ADR 0014
-	// decision 9). n is nil.
-	act func(*model) tea.Cmd
+	run   bool          // run n itself (a command that also has subcommands)
+	act   func(*model)  // what an entry that is no command does (n is nil)
+	match *paletteMatch // how it matched the search (palette.go)
+	home  *attention    // a row of the home's block (home.go)
 }
 
-// sessionEntries are the relay session's entries of the root menu: its state,
-// and "Log out of relays" while a session runs (SPO-Xmailbox-IF-029).
-func (m *model) sessionEntries() []entry {
-	if m.loginNode == nil {
-		return nil
-	}
-	out := []entry{{label: "Relay session", short: m.summary(), act: func(m *model) tea.Cmd { m.screen = scSession; return nil }}}
-	switch {
-	case m.sess.live():
-		out = append(out, entry{label: "Log out of relays", short: "End the relay session; the TUI stays open", act: func(m *model) tea.Cmd { return m.logout() }})
-	case m.sess.phase == sessLoggingOut || m.sess.phase == sessStuck:
-		// the logout runs already, or did not end: the entry shows where it
-		// stands and what to do (SPO-Xmailbox-IF-029)
-		out = append(out, entry{label: "Log out of relays", short: "The logout runs or did not end: see where it stands", act: func(m *model) tea.Cmd { m.screen = scSession; return nil }})
-	}
-	return out
-}
-
+// entries are what the menu lists: the results of the search when one is typed,
+// else the entries of the group.
 func (m *model) entries() []entry {
-	var out []entry
 	if m.filtering && !m.filter.empty() {
-		q := strings.ToLower(m.filter.String())
-		for _, l := range m.top.leaves() {
-			if strings.Contains(strings.ToLower(l.pathString()+" "+l.cmd.Short), q) {
-				out = append(out, entry{label: l.pathString(), short: l.cmd.Short, n: l, run: true})
-			}
-		}
-		return out
+		return m.searchEntries()
 	}
+	return m.menuEntries()
+}
+
+// menuEntries are the entries of the group the menu is in.
+func (m *model) menuEntries() []entry {
+	var out []entry
 	cur := m.current()
+	if len(m.group) == 0 {
+		out = append(append(append(out, m.welcome()...), m.homeEntries()...), m.places()...)
+	}
 	if len(m.group) > 0 && cur.runnable() {
 		out = append(out, entry{label: "(run " + cur.pathString() + ")", short: cur.cmd.Short, n: cur, run: true})
 	}
@@ -324,9 +441,6 @@ func (m *model) entries() []entry {
 			label += " >"
 		}
 		out = append(out, entry{label: label, short: c.cmd.Short, n: c, run: len(c.children) == 0})
-	}
-	if len(m.group) == 0 {
-		out = append(out, m.sessionEntries()...)
 	}
 	return out
 }
@@ -350,107 +464,108 @@ func (m *model) cursor() int {
 	return c
 }
 
-func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	m.inUpdate.Add(1)
-	defer m.inUpdate.Add(-1)
-	defer m.publish()
+func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.lockMsg(msg) || m.quietMsg(msg) {
+		return m, nil
+	}
 	switch msg := msg.(type) {
+	case lockTickMsg:
+		if m.idleExpired() {
+			m.engage()
+		}
+		return m, m.lockTick()
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 		m.winSize.Store(uint64(uint32(msg.Width))<<32 | uint64(uint32(msg.Height)))
+	case viewMsg:
+		m.viewDone(msg)
+	case tickMsg:
+		m.tick(msg)
 	case outMsg:
-		session := m.sess.phase != sessNone && msg.run == m.sess.run
-		if session {
-			m.sessionLog(msg.data)
+		if m.deskOut(msg) {
+			return m, nil
 		}
-		if r := m.run; r != nil && r.id == msg.run && !(session && r.detached) {
+		if r := m.run; r != nil && r.id == msg.run {
 			r.segs = append(r.segs, seg{msg.kind, msg.data})
-			r.follow = true
+			r.follow = !r.review // a review stays at its warnings
 		} else {
 			wipe(msg.data)
 		}
 	case promptMsg:
-		if m.sess.phase != sessNone && msg.run == m.sess.run && m.sess.detached {
-			// the background session asks nothing (SPO-Xmailbox-SEC-083)
-			msg.state.reply <- promptReply{err: errBackgroundPrompt}
-			break
+		if m.deskPrompt(msg) {
+			return m, nil
 		}
 		if r := m.run; r != nil && r.id == msg.run && !r.cancelling {
 			r.prompt = msg.state
 			r.segs = append(r.segs, seg{segPrompt, []byte(msg.state.text)})
-			r.follow = true
+			r.follow = r.follow || !r.review || msg.state.secret
 		}
 	case doneMsg:
-		var cmd tea.Cmd
+		if m.deskDone(msg) {
+			return m, nil
+		}
 		if r := m.run; r != nil && r.id == msg.run {
 			r.done, r.err, r.prompt = true, msg.err, nil
 			r.cancel()
-			r.follow = true
+			r.follow = !r.review || r.seen >= r.total
+			if r.readsFromTop() {
+				r.follow, r.scroll = false, 0
+			}
 			m.closeFDs(r)
 			if r.onDone != nil {
 				r.onDone(m, r)
 			}
-			if sessionKind(r.node) == uihint.RelayOutbox && msg.err == nil && m.loginNode != nil {
-				r.segs = append(r.segs, seg{segOut, []byte(m.outboxNote())})
-			}
+			m.refreshStatus()
+			m.reload()
 		}
-		if m.sess.phase != sessNone && msg.run == m.sess.run {
-			cmd = m.ended(msg.err)
-		}
-		m.dispatch()
-		return m, cmd
-	case jobMsg:
-		m.exec.queue = append(m.exec.queue, msg.j)
-		m.dispatch()
-	case jobDoneMsg:
-		if m.exec.running == msg.j {
-			m.exec.running = nil
-		}
-		m.dispatch()
-	case reportMsg:
-		return m, m.report(msg)
-	case stuckMsg:
-		m.foregroundStuck(msg.why)
-	case tickMsg:
-		return m, m.tick()
-	case logoutMsg:
-		return m, m.logout()
 	case namesMsg:
 		m.namesDone(msg)
 	case tea.KeyPressMsg:
+		// a key that comes after the idle time (a computer that slept) locks
+		// and does nothing else
+		if m.idleExpired() {
+			m.engage()
+			return m, nil
+		}
+		m.last = m.now()
 		return m.key(keyOf(msg))
 	case tea.PasteMsg:
+		if m.idleExpired() {
+			m.engage()
+			return m, nil
+		}
+		m.last = m.now()
 		m.paste(msg.Content)
 	}
 	return m, nil
 }
 
-// quit ends the program. A relay session is logged out first, within the
-// bound; a second quit while it logs out does not wait (SPO-Xmailbox-OUT-118).
+// quit ends the program.
 func (m *model) quit() (tea.Model, tea.Cmd) {
-	s := &m.sess
-	switch {
-	case s.busy() && !s.quitting:
-		m.mark()
-		s.quitting = true
-		m.notice = "Logging out of the relays before quitting…"
-		if s.phase == sessLoggingOut {
-			return m, m.tickCmd()
-		}
-		return m, m.logout()
-	case s.busy(), s.phase == sessStuck:
-		m.exitErr = ErrSessionStuck
-	}
-	return m, m.quitNow()
+	m.quitted = true
+	m.Wipe()
+	return m, tea.Quit
 }
 
 // Wipe clears everything secret the model holds: typed secrets, the output
 // of the run and any prompt. It runs when the program ends.
 func (m *model) Wipe() {
+	if m.lock.cancel != nil {
+		m.lock.cancel()
+	}
+	if p := m.lock.prompt; p != nil {
+		p.mask.clear()
+		m.lock.prompt = nil
+	}
 	if m.unlock != nil {
 		m.unlock.mask.clear()
 		m.unlock = nil
 	}
+	m.ask, m.next, m.help = nil, nil, false
+	for _, q := range m.quiet {
+		q.cancel()
+	}
+	m.desk.wipe()
 	m.names.reset()
 	m.picker = nil
 	m.imp = nil
@@ -467,12 +582,27 @@ func (m *model) Wipe() {
 
 func (m *model) key(k keyInput) (tea.Model, tea.Cmd) {
 	switch {
+	case m.lock.on:
+		return m.lockKey(k)
+	case k.is(km.Global.Lock) && m.opts.Lock != nil:
+		if m.canLock() {
+			m.engage()
+		} else {
+			m.notice = "there is no credential to unlock with here, so the screen is not locked"
+		}
+		return m, nil
+	case m.ask != nil:
+		return m.askKey(k)
 	case m.unlock != nil:
 		m.unlockKey(k)
 		return m, nil
 	case m.picker != nil:
 		m.pickerKey(k)
 		return m, nil
+	case m.next != nil:
+		return m.nextKey(k)
+	case m.help:
+		return m.helpKey(k)
 	}
 	switch m.screen {
 	case scForm:
@@ -481,13 +611,20 @@ func (m *model) key(k keyInput) (tea.Model, tea.Cmd) {
 		return m.importKey(k)
 	case scRun:
 		return m.runKey(k)
-	case scSession:
-		return m.sessionKey(k)
+	case scInbox, scOutbox, scPeers:
+		return m.listKey(k)
+	case scActivity:
+		return m.activityKey(k)
+	case scThread:
+		return m.threadKey(k)
 	}
 	return m.menuKey(k)
 }
 
 func (m *model) menuKey(k keyInput) (tea.Model, tea.Cmd) {
+	if m.filtering {
+		return m.paletteKey(k)
+	}
 	es := m.entries()
 	cur := m.cursor()
 	set := func(c int) {
@@ -495,86 +632,70 @@ func (m *model) menuKey(k keyInput) (tea.Model, tea.Cmd) {
 			m.cursors[m.cursorKey()] = c
 		}
 	}
-	switch k.name {
-	case "ctrl+c":
-		return m.quit()
-	case "up":
+	mn := km.Menu
+	switch {
+	case k.is(mn.Interrupt):
+		return m.askQuit()
+	case k.isAny(mn.Up, mn.VimUp):
 		set(cur - 1)
-		return m, nil
-	case "down":
+	case k.isAny(mn.Down, mn.VimDown):
 		set(cur + 1)
-		return m, nil
-	case "pgup":
+	case k.is(mn.PgUp):
 		set(max(cur-10, 0))
-		return m, nil
-	case "pgdown":
+	case k.is(mn.PgDown):
 		set(min(cur+10, len(es)-1))
-		return m, nil
-	case "home":
+	case k.isAny(mn.Home, mn.VimTop):
 		set(0)
-		return m, nil
-	case "end":
+	case k.isAny(mn.End, mn.VimEnd):
 		set(len(es) - 1)
-		return m, nil
-	case "esc":
-		if m.filtering {
-			m.filtering = false
-			m.filter.reset()
-		} else {
-			m.up()
-		}
-		return m, nil
-	case "left":
-		if !m.filtering {
-			m.up()
-		}
-		return m, nil
-	case "enter", "right":
-		if k.name == "right" && m.filtering {
-			return m, nil
-		}
-		if len(es) > 0 {
-			return m, m.open(es[cur])
-		}
-		return m, nil
-	case "backspace":
-		if m.filtering {
-			if m.filter.empty() {
-				m.filtering = false
-			} else {
-				m.filter.handle(k)
-			}
-		} else {
-			m.up()
-		}
-		return m, nil
-	}
-	if m.filtering {
-		m.filter.handle(k)
-		m.cursors[m.cursorKey()] = 0
-		return m, nil
-	}
-	switch k.text {
-	case "q":
-		return m.quit()
-	case "j":
-		set(cur + 1)
-	case "k":
-		set(cur - 1)
-	case "h":
+	case k.isAny(mn.Back, mn.Left, mn.Backspace, mn.VimBack):
 		m.up()
-	case "l":
+	case k.isAny(mn.Open, mn.VimOpen):
 		if len(es) > 0 {
 			return m, m.open(es[cur])
 		}
-	case "g":
-		set(0)
-	case "G":
-		set(len(es) - 1)
-	case "/":
-		m.filtering = true
-		m.filter.reset()
-		m.cursors[m.cursorKey()] = 0
+	case k.isAny(mn.Search, mn.Palette):
+		m.openPalette()
+	case m.deskKey(k):
+	case k.is(mn.Quit):
+		return m.askQuit()
+	case k.is(mn.Help):
+		m.openHelp()
+	}
+	return m, nil
+}
+
+// openPalette opens the search.
+func (m *model) openPalette() {
+	m.screen = scMenu
+	m.filtering = true
+	m.filter.reset()
+	m.cursors[m.cursorKey()] = 0
+}
+
+// openHelp opens the help (?) of the screen.
+func (m *model) openHelp() {
+	m.helpContext, m.helpTop = m.context(), 0
+	m.help = true
+}
+
+// helpKey scrolls the help; any other key closes it.
+func (m *model) helpKey(k keyInput) (tea.Model, tea.Cmd) {
+	hv := km.HelpView
+	page := max(m.bodyHeight()-5, 1)
+	switch {
+	case k.is(hv.Interrupt):
+		return m.askQuit()
+	case k.is(hv.Up):
+		m.helpTop = max(m.helpTop-1, 0)
+	case k.is(hv.Down):
+		m.helpTop++
+	case k.is(hv.PgUp):
+		m.helpTop = max(m.helpTop-page, 0)
+	case k.is(hv.PgDown):
+		m.helpTop += page
+	default:
+		m.help = false
 	}
 	return m, nil
 }
@@ -588,8 +709,10 @@ func (m *model) up() {
 func (m *model) open(e entry) tea.Cmd {
 	m.notice = ""
 	if e.act != nil {
-		return e.act(m)
+		e.act(m)
+		return nil
 	}
+	m.from = scMenu
 	if !e.run {
 		m.group = append(m.group, e.n)
 		m.filtering = false
@@ -598,6 +721,8 @@ func (m *model) open(e entry) tea.Cmd {
 	}
 	m.form = newForm(e.n)
 	m.screen = scForm
+	m.filtering = false // what is typed next must not land in the search
+	m.filter.reset()
 	m.loadNames()
 	return nil
 }
@@ -605,43 +730,44 @@ func (m *model) open(e entry) tea.Cmd {
 func (m *model) formKey(k keyInput) (tea.Model, tea.Cmd) {
 	fm := m.form
 	last := len(fm.fields) // the Run row
-	switch k.name {
-	case "ctrl+c", "esc":
+	f := km.Form
+	switch {
+	case k.is(f.Back):
 		fm.wipe()
 		m.form = nil
-		m.screen = scMenu
+		m.screen = m.from
 		m.notice = ""
 		return m, nil
-	case "tab":
+	case k.is(f.Tab):
 		if fm.cursor < last && m.complete(fm.fields[fm.cursor]) {
 			return m, nil
 		}
 		fm.cursor = (fm.cursor + 1) % (last + 1)
 		return m, nil
-	case "down":
+	case k.is(f.Down):
 		fm.cursor = (fm.cursor + 1) % (last + 1)
 		return m, nil
-	case "ctrl+n":
+	case k.is(f.Names):
 		m.askUnlock()
 		return m, nil
-	case "ctrl+o":
+	case k.is(f.Pick):
 		if fm.cursor < last {
 			if f := fm.fields[fm.cursor]; f.hint != nil && f.hint.Kind != uihint.KindName && fm.blockedBy(f) == "" {
-				m.picker = newPicker(f, m.opts.StartDir)
+				m.picker = newPicker(f, typedDir(f.text.String(), m.opts.StartDir))
 			}
 		}
 		return m, nil
-	case "shift+tab", "up":
+	case k.is(f.Prev):
 		fm.cursor = (fm.cursor + last) % (last + 1)
 		return m, nil
-	case "ctrl+r":
+	case k.is(f.Run):
 		return m.startRun()
-	case "ctrl+g":
-		if fm.node.cmd.Annotations[uihint.Guided] == uihint.GuidedImport {
+	case k.is(f.Guided):
+		if m.guidedForm() {
 			m.openImport(fm.node)
 		}
 		return m, nil
-	case "enter":
+	case k.is(f.Enter):
 		if fm.cursor == last {
 			return m.startRun()
 		}
@@ -673,18 +799,8 @@ func (m *model) startRun() (tea.Model, tea.Cmd) {
 		m.notice = p
 		return m, nil
 	}
-	kind := sessionKind(fm.node)
-	if kind == uihint.RelayForget && fm.sets("lost") {
-		// forget --lost revokes another device and sends the revoke: through the
-		// logged-in session, so the session need not log out (SPO-Xmailbox-OUT-119)
-		kind = ""
-	}
-	switch {
-	case kind == uihint.RelayLogin && m.loginRefusal() != "":
-		m.notice = m.loginRefusal()
-		return m, nil
-	case kind == uihint.RelayForget && (m.sess.phase == sessStuck || m.sess.phase == sessLoggingOut):
-		m.notice = "tunnel did not stop, or the relay session is still logging out: forget cannot run until it has ended"
+	if r := m.run; r != nil && !r.done && fm.node.cmd.Annotations[uihint.Desk] == "" {
+		m.notice = "another command is still running: 6 goes back to it"
 		return m, nil
 	}
 	m.names.reset() // the command may change the workspace's names
@@ -720,61 +836,27 @@ func (m *model) startRun() (tea.Model, tea.Cmd) {
 		args = append(append(args, "--"), pos...)
 	}
 
-	r := m.launch(fm.node, kind, cmdline, args, fds)
-	if kind == uihint.RelayForget && m.sess.live() && r.waiting {
-		// forget this device: the session logs out first, then the command runs
-		// (SPO-Xmailbox-OUT-119)
-		return m, m.logout()
+	if kind := fm.node.cmd.Annotations[uihint.Desk]; kind != "" && m.opts.Desk != nil {
+		m.form = nil
+		m.startDesk(kind, args, fds)
+		return m, nil
 	}
+	m.launch(fm.node, cmdline, args, fds)
 	return m, nil
 }
 
 // launch runs a command of the tree in its own goroutine and shows the run.
-// The login command becomes the relay session; a command waits while a store
-// step of the session runs, and forget waits for the session's logout.
-func (m *model) launch(n *node, kind, cmdline string, args []string, fds []int) *runState {
+func (m *model) launch(n *node, cmdline string, args []string, fds []int) *runState {
+	m.dropRun() // a finished one that was never gone back to
 	m.runSeq++
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &runState{id: m.runSeq, node: n, cmdline: cmdline, cancel: cancel, follow: true, fds: fds,
+	r := &runState{review: reviewRun(n), id: m.runSeq, node: n, cmdline: cmdline, cancel: cancel, follow: !reviewRun(n), fds: fds,
 		sensitive: n.cmd.Annotations[uihint.SensitiveOutput] == "true"}
 	m.run = r
 	m.screen = scRun
 	m.notice = ""
-	var done chan struct{}
-	var reported *atomic.Value
-	if kind == uihint.RelayLogin {
-		done, reported = make(chan struct{}), new(atomic.Value)
-		m.startSession(r, cancel, done, reported)
-	}
-	id := r.id
-	r.start = func() { go m.execute(ctx, id, args, done, reported) }
-	switch {
-	case kind == uihint.RelayForget && m.sess.live():
-		r.waiting = true
-		r.segs = append(r.segs, seg{segOut, []byte("Logging out of the relays first…\n")})
-		m.sess.after = func(m *model) {
-			if m.run == r && r.waiting {
-				r.waiting = false
-				if m.exec.running != nil {
-					r.waiting, m.pending = true, r
-					return
-				}
-				r.start()
-			}
-		}
-		m.sess.refused = func(m *model, why string) {
-			if m.run == r && r.waiting {
-				r.waiting, r.done, r.err = false, true, errors.New(why+" Forget was not run.")
-				m.closeFDs(r)
-			}
-		}
-	case m.exec.running != nil:
-		r.waiting = true
-		m.pending = r
-		r.segs = append(r.segs, seg{segOut, []byte("Waiting for a step of the relay session to finish…\n")})
-	default:
-		r.start()
-	}
+	m.running.Add(1)
+	go m.execute(ctx, r.id, args, r.review)
 	return r
 }
 
@@ -827,29 +909,20 @@ func (m *model) closeFDs(r *runState) {
 
 // execute runs the command in its own goroutine. Everything it shows the
 // operator goes back to the program as a message.
-func (m *model) execute(ctx context.Context, id int, args []string, done chan struct{}, reported *atomic.Value) {
+func (m *model) execute(ctx context.Context, id int, args []string, pages ...bool) {
 	var err error
+	defer m.running.Done()
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("internal error: %v", p)
 		}
-		if done != nil {
-			close(done)
+		if errors.Is(err, uidesk.ErrStuck) {
+			m.stuck.Store(&err)
 		}
 		m.send(doneMsg{run: id, err: err})
 	}()
-	g := &guiTerminal{send: m.send, run: id, size: m.outputArea, live: m.live.Load, busy: m.busy.Load,
-		revokes: func() relayloop.Revokes {
-			if p := m.revokes.Load(); p != nil {
-				return *p
-			}
-			return nil
-		}}
-	var t Terminal = g
-	if reported != nil { // the login: the TUI's relay session
-		t = sessTerminal{guiTerminal: g, h: host{send: m.send, run: id, closed: m.hostClosed, reported: reported, lent: &m.revokes}}
-	}
-	root, ferr := m.opts.Factory(t, writer{m.send, id, segOut}, writer{m.send, id, segErr})
+	g := &guiTerminal{send: m.send, run: id, size: m.outputArea, pages: len(pages) > 0 && pages[0]}
+	root, ferr := m.opts.Factory(g, writer{m.send, id, segOut}, writer{m.send, id, segErr})
 	if ferr != nil {
 		err = ferr
 		return
@@ -872,12 +945,10 @@ func (w writer) Write(p []byte) (int, error) {
 // guiTerminal turns a command's prompts into modals. Every prompt carries
 // the command's own text, verbatim.
 type guiTerminal struct {
-	send    func(tea.Msg)
-	run     int
-	size    func() (cols, rows int, ok bool)
-	live    func() bool              // a relay session is logged in
-	busy    func() bool              // a relay session is in any phase but logged out
-	revokes func() relayloop.Revokes // what the logged-in session lends
+	pages bool // see Pages
+	send  func(tea.Msg)
+	run   int
+	size  func() (cols, rows int, ok bool)
 }
 
 // Size is the area a command's output and its question are drawn in, which
@@ -897,18 +968,16 @@ func (t *guiTerminal) Size() (int, int, bool) {
 	return t.size()
 }
 
-// outputArea is the size a command's terminal reports (see guiTerminal.Size).
+// outputArea is the size a command's terminal reports (see guiTerminal.Size):
+// the width of the output (the content less its scroll bar, outputCols), and
+// the rows of the frame's body less the head of the run.
 func (m *model) outputArea() (int, int, bool) {
 	v := m.winSize.Load()
 	w, h := int(v>>32), int(uint32(v))
 	if w < 2 || h < 1 {
 		return 0, 0, false
 	}
-	body := h - 4
-	if body < 3 {
-		body = 3
-	}
-	return w - 1, body - 1, true
+	return outputCols(w), ui.BodyRows(h) - 1, true
 }
 
 func (t *guiTerminal) ask(ctx context.Context, prompt string, secretIn bool) (promptReply, error) {
@@ -945,50 +1014,62 @@ func (m *model) runKey(k keyInput) (tea.Model, tea.Cmd) {
 	if r.prompt != nil {
 		return m.promptKey(k)
 	}
-	if !r.done && !r.detached {
-		switch k.name {
-		case "ctrl+c", "esc":
-			if r.waiting {
-				// it never started: nothing to cancel but the wait
-				if m.pending == r {
-					m.pending = nil
-				}
-				r.waiting, r.done, r.err = false, true, context.Canceled
-				r.cancel()
-				m.closeFDs(r)
-				return m, nil
-			}
+	g, d := km.Global, km.Done
+	lists := []key.Binding{g.Commands, g.Inbox, g.Outbox, g.Peers, g.Activity}
+	if !r.done {
+		switch {
+		case k.is(km.Running.Cancel):
 			if r.cancelling {
 				return m.quit()
 			}
 			r.cancelling = true
-			if m.sess.live() && r.id == m.sess.run {
-				return m, m.logout() // a login cancelled: the bounded logout
-			}
 			r.cancel()
+			return m, nil
+		case m.opts.Desk != nil && k.isAny(lists...):
+			m.deskKey(k) // the lists stay in reach; the command goes on
 			return m, nil
 		}
 		m.scrollKey(k)
 		return m, nil
 	}
-	switch k.name {
-	case "ctrl+c":
-		return m.quit()
-	case "esc", "enter", "backspace", "left":
+	switch {
+	case k.is(d.Interrupt):
+		return m.askQuit()
+	case k.is(d.Leave):
+		m.notice = ""
 		m.leaveRun(false)
 		return m, nil
 	}
-	switch k.text {
-	case "q":
-		return m.quit()
-	case "e":
+	// A command that failed may have been about to ask: what is typed for that
+	// question must act as nothing. The first key that means nothing here shows
+	// that somebody is typing, and from then on only enter and esc are keys.
+	means := append([]key.Binding{d.Quit, d.Next, d.Edit, d.VimLeave, g.Lists, d.Refuse, d.Help}, lists...)
+	if r.err != nil && k.text != "" && (r.ahead || !k.isAny(means...)) {
+		r.ahead, m.notice = true, "the command failed, and nothing typed was taken: press enter to go on"
+		return m, nil
+	}
+	if m.decideKey(k) {
+		return m, nil
+	}
+	switch {
+	case k.is(d.Quit):
+		return m.askQuit()
+	case k.is(d.Help):
+		m.openHelp()
+	case k.is(d.Next):
+		m.offerNext(m.run.text())
+	case k.isAny(append(lists, g.Lists)...): // not s: it would end the session
+		if m.opts.Desk != nil {
+			m.leaveRun(false)
+			m.deskKey(k)
+		}
+	case k.is(d.Edit):
 		m.leaveRun(true)
-		return m, nil
-	case "h":
+	case k.is(d.VimLeave):
 		m.leaveRun(false)
-		return m, nil
+	default:
+		m.scrollKey(k)
 	}
-	m.scrollKey(k)
 	return m, nil
 }
 
@@ -1002,7 +1083,7 @@ func (m *model) leaveRun(toForm bool) {
 		return
 	}
 	m.dropRun()
-	m.screen = scMenu
+	m.screen = m.from
 	if toForm {
 		m.screen = scForm
 		return
@@ -1025,46 +1106,45 @@ func (m *model) dropRun() {
 	m.run = nil
 }
 
+// readsFromTop reports that a finished run is to be read from its first line: it
+// is one of the commands whose output is a list of instructions (spo lost), and
+// it succeeded. Every other output ends with what came of it, and stays at the end.
+//
+// spec: SPO-Xmail-OUT-882
+func (r *runState) readsFromTop() bool {
+	return r.err == nil && r.node != nil && r.node.pathString() == "lost"
+}
+
 func (m *model) scrollKey(k keyInput) {
 	r := m.run
 	r.follow = false
-	switch k.name {
-	case "up":
+	s := km.Scroll
+	switch {
+	case k.isAny(s.Up, s.VimUp):
 		r.scroll--
-	case "down":
+	case k.isAny(s.Down, s.VimDown):
 		r.scroll++
-	case "pgup":
-		r.scroll -= m.bodyHeight() - 1
-	case "pgdown", "space":
-		r.scroll += m.bodyHeight() - 1
-	case "home":
+	case k.is(s.PgUp):
+		r.scroll -= max(r.page-1, 1)
+	case k.is(s.PgDown):
+		r.scroll += max(r.page-1, 1)
+	case k.isAny(s.Home, s.VimTop):
 		r.scroll = 0
-	case "end":
-		r.follow = true
-	default:
-		switch k.text {
-		case "k":
-			r.scroll--
-		case "j":
-			r.scroll++
-		case "g":
-			r.scroll = 0
-		case "G":
-			r.follow = true
-		}
+	case k.isAny(s.End, s.VimEnd):
+		r.follow = !r.review || r.unread() == 0
 	}
 }
 
 func (m *model) promptKey(k keyInput) (tea.Model, tea.Cmd) {
 	r := m.run
 	p := r.prompt
-	switch k.name {
-	case "pgup", "pgdown":
+	switch {
+	case k.is(km.Prompt.Scroll):
 		// The pane above the question scrolls while it is open, so that a
 		// block taller than what is left of the pane can still be read whole.
 		m.scrollKey(k)
 		return m, nil
-	case "ctrl+c", "esc":
+	case k.is(km.Prompt.Cancel):
 		// Cancelling a prompt cancels the command: its context ends, the
 		// prompt returns the error, and the command leaves what the same
 		// cancel leaves in the CLI.
@@ -1074,20 +1154,20 @@ func (m *model) promptKey(k keyInput) (tea.Model, tea.Cmd) {
 		r.cancel()
 		p.reply <- promptReply{err: context.Canceled}
 		return m, nil
-	case "enter":
-		r.prompt = nil
-		if p.secret {
-			buf := p.mask.take()
-			if buf == nil {
-				buf = secret.Take([]byte{})
-			}
-			p.reply <- promptReply{buf: buf}
-			r.segs = append(r.segs, seg{segPrompt, []byte("(hidden)\n")})
-		} else {
-			ans := strings.TrimSpace(p.line.String())
-			p.reply <- promptReply{line: ans}
-			r.segs = append(r.segs, seg{segPrompt, []byte(ans + "\n")})
+	case k.is(km.Prompt.Answer):
+		if why, no := r.refusesYes(p); no {
+			m.notice = why
+			return m, nil
 		}
+		m.notice = ""
+		if r.review && !p.secret {
+			// the question is answered: from here the end is what matters
+			r.follow, r.review = true, false
+		}
+		r.prompt = nil
+		ans, shown := p.answer()
+		p.reply <- ans
+		r.segs = append(r.segs, seg{segPrompt, []byte(shown + "\n")})
 		return m, nil
 	}
 	if p.secret {
@@ -1105,6 +1185,18 @@ func (r *runState) outText() string {
 		if s.kind == segOut {
 			b.Write(s.data)
 		}
+	}
+	return b.String()
+}
+
+// text is all the run printed, its errors included.
+func (r *runState) text() string {
+	var b strings.Builder
+	for _, s := range r.segs {
+		b.Write(s.data)
+	}
+	if r.err != nil {
+		b.WriteString("\n" + r.err.Error())
 	}
 	return b.String()
 }

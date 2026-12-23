@@ -9,7 +9,6 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/storeaudit"
-	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
@@ -22,7 +21,7 @@ func singleSourceEvents(t *testing.T, dir string) []storeaudit.Event {
 	var evs []storeaudit.Event
 	var err error
 	if _, serr := os.Stat(filepath.Join(dir, cli.WorkspaceFile)); serr == nil {
-		st, oerr := openCold(filepath.Join(dir, cli.WorkspaceFile), secret.Take([]byte(testPass)))
+		st, oerr := openCold(filepath.Join(dir, cli.WorkspaceFile), testSecret(t, []byte(testPass)))
 		if oerr != nil {
 			t.Fatal(oerr)
 		}
@@ -66,10 +65,10 @@ func TestProductionDepsRecordSingleSource(t *testing.T) {
 	}
 }
 
-// F5: Koios and Blockfrost URLs on one host (here the loopback) are not two
+// F5: Koios and Ogmios URLs on one host (here the loopback) are not two
 // independent sources; the Env is refused unless same_host_ok is set.
 func TestSameHostProvidersAreRefusedAtEnvBuild(t *testing.T) {
-	plain := "network = \"preview\"\nmode = \"light\"\n[koios]\nurl = \"http://" + koiosLoopback + "/api/v1\"\n[blockfrost]\nurl = \"http://" + blockfrostLoopback + "/api/v0\"\n"
+	plain := "network = \"preview\"\nmode = \"light\"\n[koios]\nurl = \"http://" + koiosLoopback + "/api/v1\"\n[ogmios]\nurl = \"http://" + ogmiosLoopback + "\"\n"
 	r := newCrossRig(t, plain)
 	out, err := r.dereg()
 	if err == nil || !strings.Contains(err.Error(), "both are on the host") || !strings.Contains(err.Error(), "same_host_ok") {

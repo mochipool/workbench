@@ -1,4 +1,4 @@
-// Package fakenet is an in-process fake tunnel for the relay's stream ports
+// Package fakenet is an in-process fake tunnel for the stream ports
 // (ADR 0013, work package 2). It has named nodes with node keys, a listener
 // per node with an allow-list, dial and accept, and deterministic fault
 // injection. There are no sockets and no goroutines of its own: a blocked
@@ -16,7 +16,7 @@ import (
 	"sync"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
+	"github.com/mochipool/workbench/spo/internal/ports/streamport"
 )
 
 // Errors.
@@ -24,10 +24,10 @@ var (
 	ErrRefused        = errors.New("fakenet: connection refused")
 	ErrNotAllowed     = errors.New("fakenet: the dialer's node key is not in the listener's allow-list")
 	ErrNoListener     = errors.New("fakenet: no listener on that node")
-	ErrListenerClosed = fmt.Errorf("fakenet: listener closed: %w", relayport.ErrListenerClosed)
-	// ErrTemporary is a retryable accept failure (relayport.ErrAcceptRetry): what
+	ErrListenerClosed = fmt.Errorf("fakenet: listener closed: %w", streamport.ErrListenerClosed)
+	// ErrTemporary is a retryable accept failure (streamport.ErrAcceptRetry): what
 	// FailAccept injects.
-	ErrTemporary = fmt.Errorf("fakenet: accept failed: %w", relayport.ErrAcceptRetry)
+	ErrTemporary = fmt.Errorf("fakenet: accept failed: %w", streamport.ErrAcceptRetry)
 	ErrCut       = errors.New("fakenet: connection cut")
 	ErrClosed    = errors.New("fakenet: stream closed")
 )
@@ -79,9 +79,9 @@ func (n *Net) Node(name string) *Node {
 }
 
 var (
-	_ relayport.StreamListener = (*Listener)(nil)
-	_ relayport.StreamDialer   = (*Dialer)(nil)
-	_ relayport.Stream         = (*Conn)(nil)
+	_ streamport.StreamListener = (*Listener)(nil)
+	_ streamport.StreamDialer   = (*Dialer)(nil)
+	_ streamport.Stream         = (*Conn)(nil)
 )
 
 // Listener is the accepting end on one node.
@@ -162,8 +162,8 @@ func (l *Listener) isClosed() bool {
 	return l.closed
 }
 
-// Accept implements relayport.StreamListener.
-func (l *Listener) Accept(ctx context.Context) (relayport.Stream, party.NodeKey, error) {
+// Accept implements streamport.StreamListener.
+func (l *Listener) Accept(ctx context.Context) (streamport.Stream, party.NodeKey, error) {
 	if l.isClosed() {
 		return nil, party.NodeKey{}, ErrListenerClosed
 	}

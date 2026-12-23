@@ -12,7 +12,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -68,10 +71,10 @@ func TestCalidusAndVotingDerivationVectors(t *testing.T) {
 	other.SKey.Destroy()
 	bad := secret.Take([]byte("not a phrase"))
 	defer bad.Destroy()
-	if _, _, err := (SoftwareKeys{}).DeriveVoting(context.Background(), bad, 0, 0); err != ports.ErrInvalidMnemonic {
+	if _, _, err := (SoftwareKeys{}).DeriveVoting(context.Background(), bad, 0, 0); err != keyport.ErrInvalidMnemonic {
 		t.Errorf("bad phrase: %v", err)
 	}
-	if _, err := (SoftwareKeys{}).DeriveCalidus(context.Background(), bad, 0, 0); err != ports.ErrInvalidMnemonic {
+	if _, err := (SoftwareKeys{}).DeriveCalidus(context.Background(), bad, 0, 0); err != keyport.ErrInvalidMnemonic {
 		t.Errorf("bad phrase: %v", err)
 	}
 }
@@ -82,10 +85,10 @@ func TestCalidusAndVotingDerivationVectors(t *testing.T) {
 func TestVaultSignaturesProfile(t *testing.T) {
 	st, _ := plainstore.OpenTestnet(t.TempDir())
 	s := VaultSignatures{VaultSigner{Vault: st.Anchor()}}
-	if err := ports.CheckSignatureSigner(s); err != nil {
+	if err := signatureport.CheckSignatureSigner(s); err != nil {
 		t.Fatal(err)
 	}
-	if err := ports.CheckSigner(s); err != nil {
+	if err := txport.CheckSigner(s); err != nil {
 		t.Fatal(err)
 	}
 	p := s.Profile()
@@ -110,7 +113,7 @@ func TestVaultSignaturesProfile(t *testing.T) {
 		}
 	}
 	// A profile that claims more than the code does is caught.
-	if err := ports.CheckSignatureSigner(onlyClaims{}); err == nil {
+	if err := signatureport.CheckSignatureSigner(onlyClaims{}); err == nil {
 		t.Error("a signer claiming OpSignCip88 without the interface passed")
 	}
 	// The directory answers for the keys the vault holds and for no other.
@@ -153,7 +156,7 @@ func TestVaultSignaturesSignMessage(t *testing.T) {
 	s := VaultSignatures{VaultSigner{Vault: st.Anchor()}}
 	ref := porttest.Key(t, st, custody.RoleStake, "w")
 	for _, hashed := range []bool{false, true} {
-		sm, err := s.SignMessage(context.Background(), ports.MessageRequest{Key: ref, Address: reward, Payload: []byte("hi"), Hashed: hashed})
+		sm, err := s.SignMessage(context.Background(), signatureport.MessageRequest{Key: ref, Address: reward, Payload: []byte("hi"), Hashed: hashed})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -166,16 +169,16 @@ func TestVaultSignaturesSignMessage(t *testing.T) {
 		}
 	}
 	otherAddr := append([]byte{0xe0}, make([]byte, 28)...)
-	if _, err := s.SignMessage(context.Background(), ports.MessageRequest{Key: ref, Address: otherAddr, Payload: []byte("hi")}); err != cose.ErrAddressMismatch {
+	if _, err := s.SignMessage(context.Background(), signatureport.MessageRequest{Key: ref, Address: otherAddr, Payload: []byte("hi")}); err != cose.ErrAddressMismatch {
 		t.Errorf("foreign address: %v", err)
 	}
-	if _, err := s.SignMessage(context.Background(), ports.MessageRequest{Key: custody.KeyRef{Role: custody.RoleDRep, Identity: ref.Identity}, Address: reward}); err == nil {
+	if _, err := s.SignMessage(context.Background(), signatureport.MessageRequest{Key: custody.KeyRef{Role: custody.RoleDRep, Identity: ref.Identity}, Address: reward}); err == nil {
 		t.Error("a drep key signed a message")
 	}
-	if _, err := s.SignMessage(context.Background(), ports.MessageRequest{Key: ref, Payload: []byte("hi")}); err == nil {
+	if _, err := s.SignMessage(context.Background(), signatureport.MessageRequest{Key: ref, Payload: []byte("hi")}); err == nil {
 		t.Error("a message without an address")
 	}
-	if _, err := s.SignMessage(context.Background(), ports.MessageRequest{Key: custody.KeyRef{Role: custody.RoleStake, Identity: nobodyID(t)}, Address: reward}); err == nil {
+	if _, err := s.SignMessage(context.Background(), signatureport.MessageRequest{Key: custody.KeyRef{Role: custody.RoleStake, Identity: nobodyID(t)}, Address: reward}); err == nil {
 		t.Error("a missing key signed")
 	}
 	// A registration is not signed with the wrong key.

@@ -17,7 +17,7 @@ type rec struct {
 // A strict record has one meaning: duplicate keys at any depth, unknown keys,
 // trailing data and deep nesting are refused.
 //
-// spec: SPO-Xparty-OUT-007, SPO-Xmailbox-OUT-097
+// spec: SPO-Xparty-OUT-007, SPO-Xwalletproof-OUT-097
 func TestUnmarshalIsStrict(t *testing.T) {
 	var r rec
 	if err := Unmarshal([]byte(`{"a":1,"b":{"x":2},"c":[{"a":3}]}`), &r); err != nil || r.A != 1 || r.C[0].A != 3 {
@@ -53,7 +53,7 @@ type stmt struct {
 // (long s) would both fill "statement", the last one winning. The reviewer's
 // inputs, at the top and nested in a pointer and a slice.
 //
-// spec: SPO-Xparty-OUT-007, SPO-Xmailbox-OUT-097, SPO-Xparty-IF-009
+// spec: SPO-Xparty-OUT-007, SPO-Xwalletproof-OUT-097, SPO-Xparty-IF-009
 func TestKeysAreComparedExactly(t *testing.T) {
 	for name, in := range map[string]string{
 		"three spellings":    `{"v":1,"statement":"aa","Statement":"bb","ſtatement":"cc"}`,
@@ -78,7 +78,7 @@ func TestKeysAreComparedExactly(t *testing.T) {
 // Accepted input has the meaning of its re-encoding and holds no key outside
 // the exact names of the target.
 //
-// spec: SPO-Xparty-OUT-007, SPO-Xmailbox-OUT-097
+// spec: SPO-Xparty-OUT-007, SPO-Xwalletproof-OUT-097
 func FuzzCheck(f *testing.F) {
 	f.Add([]byte(`{"a":1,"b":{"x":2},"c":[{"a":3}]}`))
 	f.Add([]byte(`{"a":1,"a":2}`))

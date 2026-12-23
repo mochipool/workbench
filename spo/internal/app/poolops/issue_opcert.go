@@ -10,8 +10,12 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 )
 
 // Refusals of IssueOperationalCertificate.
@@ -48,7 +52,7 @@ type CounterMismatchError struct {
 }
 
 func (e *CounterMismatchError) Error() string {
-	return fmt.Sprintf("the chain requires operational certificate counter %d, not %d; nothing was written; run again with counter %d",
+	return fmt.Sprintf("the chain requires operational certificate counter %d, not %d; nothing was written; run again with --counter %d",
 		e.Required, e.Issued, e.Required)
 }
 
@@ -57,26 +61,32 @@ func (e *CounterMismatchError) Error() string {
 // key is in the vault or on a device is the signer's business (ADR 0008).
 type IssueOperationalCertificate struct {
 	Store   ports.NamedStore
-	Signers ports.SignerDirectory
-	Tip     ports.TipReader
-	Genesis ports.GenesisReader
+	Signers keyport.SignerDirectory
+	Tip     chainport.TipReader
+	Genesis chainport.GenesisReader
 	// Counters reads the counter the chain has seen for the pool.
-	Counters ports.OpCertCounterReader
+	Counters chainport.OpCertCounterReader
 	// Cross is an optional second, independent source of the counter (ADR
 	// 0006). When set, the counter is used only if it agrees with Counters
 	// (opcounter.Corroborate); SingleSource acknowledges a second source that
 	// does not answer.
-	Cross        ports.OpCertCounterReader
+	Cross        chainport.OpCertCounterReader
 	SingleSource bool
 	// OnSingle records an accepted single source before the certificate is
 	// signed or any file written; required when SingleSource is true.
-	OnSingle ports.SingleSourceHook
+	OnSingle chainport.SingleSourceHook
 	Clock    ports.Clock
 	// AllowUnverified lets the issue proceed when the chain was not
 	// consulted (Unknown). It is the offline mode: the caller states that no
 	// chain check is possible. Unknown is never read as "no blocks".
 	AllowUnverified bool
+	// Sync is the sync state of the provider the slot and the counter are read
+	// from; nil where there is none (offline).
+	Sync chainport.SyncChecker
 }
+
+// ErrProviderNotSynced: the provider is behind the chain, so its slot and counter are old.
+var ErrProviderNotSynced = errors.New("the node or the provider is not synced with the chain, so its counter may be old; nothing was written")
 
 // IssueOptions are the optional inputs.
 type IssueOptions struct {
@@ -151,22 +161,31 @@ func (uc IssueOperationalCertificate) Run(ctx context.Context, poolName string, 
 	if err != nil {
 		return OpCertIssued{}, err
 	}
-	if _, err := ports.PlanSignatures(uc.Signers, []custody.Slot{{
+	if _, err := keyport.PlanSignatures(uc.Signers, []custody.Slot{{
 		Label:  "operational certificate",
 		Key:    ref,
 		Demand: custody.Demand{Role: custody.RolePoolCold, Operation: custody.OpIssueOpCert},
 	}}); err != nil {
 		return OpCertIssued{}, err
 	}
-	signer, err := ports.SignerForOperation(uc.Signers, ref, custody.OpIssueOpCert)
+	signer, err := keyport.SignerForOperation(uc.Signers, ref, custody.OpIssueOpCert)
 	if err != nil {
 		return OpCertIssued{}, err
 	}
-	issuer, ok := signer.(ports.OpCertIssuer)
+	issuer, ok := signer.(signatureport.OpCertIssuer)
 	if !ok {
 		return OpCertIssued{}, ErrNoSigner
 	}
 
+	if uc.Sync != nil {
+		ok, err := uc.Sync.Synced(ctx)
+		if err != nil {
+			return OpCertIssued{}, fmt.Errorf("the sync state from %s: %w", uc.Sync.Source(), err)
+		}
+		if !ok {
+			return OpCertIssued{}, fmt.Errorf("%w: %s", ErrProviderNotSynced, uc.Sync.Source())
+		}
+	}
 	tip, err := uc.Tip.Tip(ctx)
 	if err != nil {
 		return OpCertIssued{}, fmt.Errorf("current slot: %w", err)
@@ -192,7 +211,7 @@ func (uc IssueOperationalCertificate) Run(ctx context.Context, poolName string, 
 		return OpCertIssued{}, err
 	}
 
-	cert, err := issuer.IssueOpCert(ctx, cold, ports.OpCertRequest{KesVKey: snap.kesVKey, Counter: counter, KesPeriod: period})
+	cert, err := issuer.IssueOpCert(ctx, cold, signatureport.OpCertRequest{KesVKey: snap.kesVKey, Counter: counter, KesPeriod: period})
 	if err != nil {
 		return OpCertIssued{}, fmt.Errorf("issue operational certificate: %w", err)
 	}
@@ -266,7 +285,10 @@ func (uc IssueOperationalCertificate) checkChain(ctx context.Context, coldVKey [
 		if uc.AllowUnverified {
 			return false, "", false, nil
 		}
-		return false, "", false, fmt.Errorf("%w: %s", ErrChainUnverified, reading.Why())
+		// A provider that cannot tell an unregistered pool from one of another
+		// network (Koios answers [] for both) says "unknown" for a new pool, so
+		// the way to its first certificate is named here.
+		return false, "", false, fmt.Errorf("%w: %s. A pool that is not registered yet has no counter on the chain: issue its first certificate with --offline", ErrChainUnverified, reading.Why())
 	}
 	if uc.Cross == nil {
 		if !uc.SingleSource {
@@ -312,7 +334,7 @@ func loadIssueSnapshot(r ports.NamedReader, poolName string) (issueSnapshot, err
 	if err != nil {
 		return s, err
 	}
-	env, err := pool.ParseEnvelope(vkeyFile)
+	env, err := keyfile.ParseEnvelope(vkeyFile)
 	if err == nil {
 		s.coldVKey, err = env.Key32()
 	}
@@ -341,7 +363,7 @@ func loadIssueSnapshot(r ports.NamedReader, poolName string) (issueSnapshot, err
 	if err != nil {
 		return s, err
 	}
-	kenv, err := pool.ParseEnvelope(kesFile)
+	kenv, err := keyfile.ParseEnvelope(kesFile)
 	if err == nil {
 		s.kesVKey, err = kenv.Key32()
 	}
@@ -383,7 +405,7 @@ func (uc CreateIssueCounter) Run(ctx context.Context, poolName string, value uin
 		if err != nil {
 			return err
 		}
-		env, err := pool.ParseEnvelope(b)
+		env, err := keyfile.ParseEnvelope(b)
 		var raw []byte
 		if err == nil {
 			raw, err = env.Key32()

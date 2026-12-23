@@ -11,14 +11,17 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
+	"github.com/mochipool/workbench/spo/internal/app/signings"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -40,7 +43,7 @@ type scene struct {
 	C, B, X *partyrig.Workspace
 	poolID  chain.PoolID
 	bech    string
-	bobHash txbuild.KeyHash
+	bobHash chain.KeyHash
 	ref     multisig.CollectionRef
 	body    txbuild.TxBody
 	ttl     uint64
@@ -49,7 +52,7 @@ type scene struct {
 
 type sceneOpt struct {
 	cold bool
-	kind ports.TransportKind
+	kind envelopeport.TransportKind
 	ttl  uint64 // slots after the tip; 0 means 500
 	// bobNode gives bob's identity a tailcat node key, bobNode, which the
 	// coordinator has enrolled.
@@ -79,7 +82,7 @@ func (s *scene) fp(name string) party.Fingerprint {
 func newScene(t *testing.T, o sceneOpt) *scene {
 	t.Helper()
 	if o.kind == 0 {
-		o.kind = ports.ViaFile
+		o.kind = envelopeport.ViaFile
 	}
 	if o.ttl == 0 {
 		o.ttl = 500
@@ -97,9 +100,7 @@ func newScene(t *testing.T, o sceneOpt) *scene {
 	if o.cold {
 		s.poolID = chain.PoolID(s.B.AddKey(custody.RolePoolCold, "mypool"))
 	} else {
-		for i := range s.poolID {
-			s.poolID[i] = byte(i + 1)
-		}
+		s.poolID = chain.PoolID(s.C.AddKey(custody.RolePoolCold, "mypool"))
 	}
 	s.bech = s.poolID.Bech32()
 	s.fps = map[string]party.Fingerprint{}
@@ -117,13 +118,18 @@ func newScene(t *testing.T, o sceneOpt) *scene {
 	}
 	s.ttl = 1000 + o.ttl
 	s.body = partyrig.Body(t, s.ttl, cert.Attachment(500_000_000))
-	slots := []pool.Slot{{Name: "bob.staking", Role: custody.RoleStake, KeyHash: s.bobHash, PartyFingerprint: s.fp("bob")}}
-	if o.cold {
-		slots = append(slots, pool.Slot{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: txbuild.KeyHash(s.poolID), PartyFingerprint: s.fp("bob")})
+	slots := []signing.Slot{{Name: "bob.staking", Role: custody.RoleStake, KeyHash: s.bobHash, PartyFingerprint: s.fp("bob")}}
+	if !o.cold {
+		slots = append(slots, s.coldSlot())
+	} else {
+		slots = append(slots, signing.Slot{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: chain.KeyHash(s.poolID), PartyFingerprint: s.fp("bob")})
 	}
-	s.ref, err = s.C.Coordinator().Open(ctx, multisig.OpenRequest{Name: "reg1", Body: s.body, TTL: s.ttl, Slots: slots, Local: txflow.Prepared{}})
+	s.ref, err = s.C.Coordinator().Open(ctx, multisig.OpenRequest{Name: "reg1", Body: s.body, TTL: s.ttl, Slots: slots, Local: txflow.Prepared{}, ByFile: true})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !o.cold {
+		s.signCold()
 	}
 	s.cb, s.bc = partyrig.NewPipe(o.kind), partyrig.NewPipe(o.kind)
 	return s
@@ -140,6 +146,12 @@ func (s *scene) request(opts ...func(*multisig.RequestInput)) []multisig.SlotRes
 		s.t.Fatal(err)
 	}
 	return res
+}
+
+// onlyFirstAsked says that a request concerned the first slot alone: the
+// scene's other slot, the coordinator's own cold key, is already signed.
+func onlyFirstAsked(res []multisig.SlotResult) bool {
+	return len(res) == 2 && res[1].Name == "mypool.node" && res[1].Status == multisig.SlotFilled
 }
 
 // bobHandles gives every envelope waiting for bob to his signer role.
@@ -198,10 +210,47 @@ func (s *scene) bobApproves() multisig.Review {
 	return rv
 }
 
-// collection reads the stored collection.
-func (s *scene) collection() pool.Collection {
+// coldSlot is the slot of the pool's cold key.
+func (s *scene) coldSlot() signing.Slot {
+	return signing.Slot{Name: "mypool.node", Role: custody.RolePoolCold, KeyHash: chain.KeyHash(s.poolID)}
+}
+
+// signCold signs the slot of the coordinator's own cold key.
+func (s *scene) signCold() {
 	s.t.Helper()
-	var c pool.Collection
+	witness := s.C.SignID(custody.RolePoolCold, "mypool", s.body.ID) // reads the store: outside the transaction
+	if err := s.C.Store.Update(ctx, func(w ports.NamedWriter) error {
+		sessions := signings.In(w, native.Ledger{})
+		rec, err := sessions.Load(s.ref)
+		if err != nil {
+			return err
+		}
+		from := rec.Session.Version
+		rec.Session, err = rec.Session.Fill(signing.Fill{Slot: "mypool.node", ExpectVersion: from,
+			Witness: witness}, 0)
+		if err != nil {
+			return err
+		}
+		return sessions.Save(s.ref, rec, from)
+	}); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// delegation is a transaction that only bob's stake key has to sign.
+func (s *scene) delegation(ttl uint64) txbuild.TxBody {
+	s.t.Helper()
+	cert, err := native.Ledger{}.BuildCertificate(stake.Spec{Kind: stake.CertPoolDelegation, Stake: stake.KeyHash(s.bobHash), Pool: s.poolID})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return partyrig.Body(s.t, ttl, cert)
+}
+
+// collection reads the stored collection.
+func (s *scene) collection() signing.Session {
+	s.t.Helper()
+	var c signing.Session
 	err := s.C.Store.View(ctx, func(r ports.NamedReader) error {
 		raw, err := r.Get(ports.NamedRef{Name: s.ref.Name, Kind: ports.MultisigCollection})
 		if err != nil {

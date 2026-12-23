@@ -1,14 +1,14 @@
 # Deliver keys to a block producer
 
-This guide moves a pool's hot keys (the KES signing key, the VRF signing key and the operational certificate) from the sealed workspace to a block producer. There are two ways: `spo node export` with the start-up helper `spo-node-keys` ([ADR 0011](../explanation/adr/0011-key-custody-and-unlock.md) decision 2), which this guide describes first, and the older gpg way at the end, which needs no helper on the producer.
+This guide moves a pool's hot keys (the KES signing key, the VRF signing key and the operational certificate) from the sealed workspace to a block producer. There are two ways: `spo node export` with the start-up helper `spo node-keys` ([ADR 0011](../explanation/adr/0011-key-custody-and-unlock.md) decision 2), which this guide describes first, and the older gpg way at the end, which needs no helper on the producer.
 
 `cardano-node` reads these three files in clear. That is a requirement of the node, not of `spo`: the files are plaintext on the block producer for as long as the node runs. The operational certificate is public. The cold key must never reach a block producer.
 
 ## With `spo node export` and the start-up helper
 
-`node export` writes only `age` ciphertext, sealed to one recipient key that belongs to the block producer. The helper `spo-node-keys` runs on the producer, decrypts the three files into a `ramfs` directory for the node, mode 0400, and does nothing else. It is a separate program that cannot open a workspace, and `spo` cannot write a plaintext key.
+`node export` writes only `age` ciphertext, sealed to one recipient key that belongs to the block producer. The helper `spo node-keys` runs on the producer, decrypts the three files into a `ramfs` directory for the node, mode 0400, and does nothing else. It is the same program file as on your own computer, but `node-keys` as the first argument starts only the helper: it cannot open a workspace, and no other command can write a plaintext key.
 
-**On the block producer, once.**
+**On the block producer, once.** [Install `spo`](./install-spo.md) there first: the release file as `/usr/local/bin/spo`, owned by root. No workspace, no `spo.toml` and no `SPO_TOOLCHAIN` belong on this host. With Nix, the package `spo-unwrapped` is the same program without the Cardano tools.
 
 1. Make an age identity and keep it out of reach of the disk. With `age-keygen` (from the `age` package) and `systemd-creds`:
 
@@ -23,8 +23,10 @@ This guide moves a pool's hot keys (the KES signing key, the VRF signing key and
 2. Mount a `ramfs` for the keys, owned by the node's user. A `tmpfs` is accepted only when its mount has the `noswap` option (Linux 6.4 and later; the helper finds the mount in `/proc/self/mountinfo` and refuses otherwise), because an ordinary tmpfs can be swapped to disk:
 
    ```sh
-   mkdir /run/spo-keys && mount -t ramfs -o mode=0700,uid=cardano,gid=cardano ramfs /run/spo-keys
+   mkdir /run/spo-keys && mount -t ramfs -o mode=0700 ramfs /run/spo-keys && chown cardano:cardano /run/spo-keys
    ```
+
+   The `chown` is needed: `ramfs` ignores the mount options `uid=` and `gid=` without a word, and the helper refuses a directory that its user does not own.
 
 3. Run the helper as the node's user from a unit that loads the identity as a credential, before `cardano-node` starts. A sketch:
 
@@ -32,13 +34,41 @@ This guide moves a pool's hot keys (the KES signing key, the VRF signing key and
    [Service]
    User=cardano
    LoadCredentialEncrypted=spo-node-age-identity:/etc/credstore.encrypted/spo-node-age-identity
-   ExecStartPre=/usr/bin/spo-node-keys deliver --from /var/lib/spo/delivery --to /run/spo-keys
+   ExecStartPre=/usr/local/bin/spo node-keys deliver --from /var/lib/spo/delivery --to /run/spo-keys
    ExecStopPost=/bin/rm -f /run/spo-keys/kes.skey /run/spo-keys/vrf.skey /run/spo-keys/node.cert
    ```
 
    The helper never replaces a file, so the output directory must hold none of the three names at start. The `ExecStopPost` line removes them when the service stops (also after a crash), so a restart delivers again; the alternative is a fresh mount of the `ramfs` for each start. Do not use `RuntimeDirectory=` for this: it lives on `/run`, an ordinary `tmpfs` that the helper refuses unless that mount has `noswap`. The helper does not remember earlier deliveries: it cannot refuse an older complete set that someone put into the delivery directory (see the handoff).
 
    The helper reads the identity from `$CREDENTIALS_DIRECTORY`; it refuses to run as root, and it refuses a credentials directory or an output directory that is not on `ramfs` (whether systemd's credentials directory is always `ramfs` is unconfirmed: the helper checks, so a `tmpfs` one without `noswap` stops the delivery with a message). The credential file must be owned by the service user or root with no access for others; group read is accepted only for the helper's own primary group, so a `0440 root:root` credential is refused unless the service runs with group root. Whether systemd creates credentials that way is unverified on a real host. Point the node at `/run/spo-keys/kes.skey`, `vrf.skey` and `node.cert`.
+
+   The helper needs no network. To hold it to that, give it a unit of its own in place of the `ExecStartPre=` and `ExecStopPost=` lines, because the sandbox options of a unit would apply to the node too. A sketch, not run on a real host:
+
+   ```ini
+   # /etc/systemd/system/spo-node-keys.service
+   [Unit]
+   Before=cardano-node.service
+   PartOf=cardano-node.service
+
+   [Service]
+   Type=oneshot
+   RemainAfterExit=yes
+   User=cardano
+   LoadCredentialEncrypted=spo-node-age-identity:/etc/credstore.encrypted/spo-node-age-identity
+   ExecStart=/usr/local/bin/spo node-keys deliver --from /var/lib/spo/delivery --to /run/spo-keys
+   ExecStopPost=/bin/rm -f /run/spo-keys/kes.skey /run/spo-keys/vrf.skey /run/spo-keys/node.cert
+   PrivateNetwork=yes
+   RestrictAddressFamilies=AF_UNIX
+   NoNewPrivileges=yes
+   ProtectSystem=strict
+   ProtectHome=yes
+   ReadWritePaths=/run/spo-keys
+
+   [Install]
+   RequiredBy=cardano-node.service
+   ```
+
+   Why it is worth it: the file also holds the operator's program and its libraries, whose initialisation runs before the helper does ([ADR 0011](../explanation/adr/0011-key-custody-and-unlock.md#amendment-one-binary)).
 
 **On the machine with the workspace, for each delivery (a new KES key, a new certificate):**
 

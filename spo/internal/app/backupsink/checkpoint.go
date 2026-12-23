@@ -22,6 +22,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/checkpoint"
 	"github.com/mochipool/workbench/spo/internal/domain/sshsig"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
+	"github.com/mochipool/workbench/spo/internal/ports/scratchport"
 )
 
 // Limits on what a restore asks a sink for while it looks for a checkpoint.
@@ -39,11 +42,11 @@ const (
 // statement. It is the one place that touches the authenticator.
 type Signing struct {
 	Record  checkpoint.KeyRecord
-	Source  ports.SignatureFactor
+	Source  factorport.SignatureFactor
 	Device  string
 	PIN     func(ctx context.Context) (*ports.Secret, error)
 	Notify  func(msg string)
-	Now     func() time.Time
+	Clock   ports.Clock
 	MaxWait time.Duration
 }
 
@@ -68,7 +71,7 @@ func (s Signing) Sign(ctx context.Context, namespace string, text []byte) ([]byt
 	if s.Notify != nil {
 		s.Notify("touch the checkpoint authenticator to sign")
 	}
-	a, err := s.Source.SignAssert(ctx, ports.SignRequest{
+	a, err := s.Source.SignAssert(ctx, factorport.SignRequest{
 		Device: s.Device, RPID: checkpoint.Application, CredentialID: s.Record.CredentialID,
 		ClientDataHash: sshsig.ClientDataHash(signed), PIN: pin,
 	})
@@ -104,11 +107,10 @@ func StatementFor(f Facts, keyHash []byte, now time.Time) checkpoint.Statement {
 
 // SignFacts is the signed checkpoint object of a backup file.
 func (s Signing) SignFacts(ctx context.Context, f Facts) (checkpoint.Signed, error) {
-	now := time.Now
-	if s.Now != nil {
-		now = s.Now
+	if s.Clock == nil {
+		return checkpoint.Signed{}, errNoClock
 	}
-	text := StatementFor(f, s.Record.Hash(), now()).Encode()
+	text := StatementFor(f, s.Record.Hash(), s.Clock.Now()).Encode()
 	armored, err := s.Sign(ctx, checkpoint.TagCheckpoint, text)
 	if err != nil {
 		return checkpoint.Signed{}, err
@@ -128,8 +130,8 @@ func matchesFacts(st checkpoint.Statement, f Facts) bool {
 }
 
 // readBounded reads an object of at most max bytes; a longer one is an error.
-func readBounded(ctx context.Context, r ports.ObjectReader, name string, max int64) ([]byte, error) {
-	rc, err := r.Get(ports.WithExpectedSize(ctx, max), name)
+func readBounded(ctx context.Context, r objectport.ObjectReader, name string, max int64) ([]byte, error) {
+	rc, err := r.Get(objectport.WithExpectedSize(ctx, max), name)
 	if err != nil {
 		return nil, err
 	}
@@ -155,8 +157,8 @@ const noteNotSigned = "The backup object is in the sink and was verified, but it
 // re-run after the answer was lost), and refuses a checkpoint under that name
 // that is not. The put is create-if-absent and is read back.
 type CheckpointPush struct {
-	Writer  ports.ObjectWriter
-	Reader  ports.ObjectReader
+	Writer  objectport.ObjectWriter
+	Reader  objectport.ObjectReader
 	Signing Signing
 }
 
@@ -288,7 +290,7 @@ type CheckpointStatus struct {
 // CheckPinned reads the checkpoints of up to MaxCandidates of the listed
 // backups (newest first) and verifies each against the pin. It reads at most
 // MaxCheckpointBytes in all.
-func CheckPinned(ctx context.Context, r ports.ObjectReader, list ListResult, pin checkpoint.LongPin) map[string]CheckpointStatus {
+func CheckPinned(ctx context.Context, r objectport.ObjectReader, list ListResult, pin checkpoint.LongPin) map[string]CheckpointStatus {
 	out := map[string]CheckpointStatus{}
 	var budget int64 = MaxCheckpointBytes
 	n := 0
@@ -324,10 +326,11 @@ func CheckPinned(ctx context.Context, r ports.ObjectReader, list ListResult, pin
 // LatestInput is what FetchLatest needs: Fetch's, with a long-lived pin in
 // place of the exact one.
 type LatestInput struct {
-	Reader  ports.ObjectReader
-	Ranger  ports.ObjectRangeReader
-	Lister  ports.ObjectLister
-	Scratch ports.Scratch
+	Reader  objectport.ObjectReader
+	Ranger  objectport.ObjectRangeReader
+	Lister  objectport.ObjectLister
+	Scratch scratchport.Scratch
+	Clock   ports.Clock
 	Pin     checkpoint.LongPin
 
 	// Facts reads the workspace id, head and slot-table hash of the downloaded file.
@@ -431,7 +434,7 @@ func FetchLatest(ctx context.Context, in LatestInput) (LatestResult, error) {
 		obj, rerr := readBounded(ctx, in.Reader, cpName, max)
 		budget -= int64(len(obj))
 		if rerr != nil {
-			if ctx.Err() != nil || errors.Is(rerr, ports.ErrObjectNotFound) {
+			if ctx.Err() != nil || errors.Is(rerr, objectport.ErrObjectNotFound) {
 				if ctx.Err() != nil {
 					return res, stage(rerr, noteFetchBefore)
 				}
@@ -460,7 +463,7 @@ func FetchLatest(ctx context.Context, in LatestInput) (LatestResult, error) {
 		}
 		var restoreErr error
 		err := Fetch(ctx, FetchInput{
-			Reader: in.Reader, Ranger: in.Ranger, Scratch: in.Scratch, Name: b.Name,
+			Reader: in.Reader, Ranger: in.Ranger, Scratch: in.Scratch, Clock: in.Clock, Name: b.Name,
 			Pin:     Pin{WorkspaceID: st.WorkspaceID, Seq: st.Seq, HeadMAC: st.HeadMAC, SHA256: st.SHA256},
 			MaxSize: int64(st.Size), ExpectedSize: int64(st.Size), HasExpectedSize: true,
 			Inspect: in.Inspect,
@@ -486,7 +489,7 @@ func FetchLatest(ctx context.Context, in LatestInput) (LatestResult, error) {
 		case restoreErr == nil && errors.As(err, &bad):
 			report(b.Name, "the object does not match its checkpoint: "+bad.Err.Error())
 			return res, floor("did not match it (" + bad.Err.Error() + ")")
-		case restoreErr == nil && errors.Is(err, ports.ErrObjectNotFound):
+		case restoreErr == nil && errors.Is(err, objectport.ErrObjectNotFound):
 			return res, floor("could not be obtained (the sink does not return it)")
 		}
 		return res, err

@@ -12,9 +12,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
+	"github.com/mochipool/workbench/spo/internal/app/peerlink"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
 // Timings of the long-running commands. Variables so that a test can shorten
@@ -41,17 +43,30 @@ type needNetwork struct{}
 
 func (needNetwork) missing(e *Env) string {
 	if e.Mode == ModeOffline {
-		return "tailcat: offline mode has no network transport; exchange envelopes by file (spo party request export, spo party inbox import)"
+		return "tailcat: offline mode has no network transport; exchange envelopes by file (spo outbox export, spo inbox import)"
 	}
 	return ""
 }
 
-// tailcatSettings is [tailcat] of spo.toml.
+// tailcatSettings is [tailcat] of spo.toml. derp is the address of the group's own
+// relay when it has one, else that of a map, else "".
 func (r *partyRun) tailcatSettings() (port uint16, derp string) {
 	if t := r.o.Config.Tailcat; t != nil {
+		if t.Relay != "" {
+			return uint16(t.Port), t.Relay
+		}
 		return uint16(t.Port), t.DERPMapURL
 	}
 	return 0, ""
+}
+
+// noOwnRelay refuses the two older commands in a group with a relay of its own:
+// they know only maps, and would go to a public one.
+func (r *partyRun) noOwnRelay() error {
+	if t := r.o.Config.Tailcat; t != nil && t.Relay != "" {
+		return errors.New("spo.toml names a relay of your own ([tailcat] relay), which this older command cannot use: use spo session or spo serve")
+	}
+	return nil
 }
 
 // openLocalSecret opens one of this workspace's own secret records.
@@ -63,17 +78,30 @@ func (r *partyRun) openSecret(ctx context.Context, ref ports.NamedRef) (*secret.
 	return v.Open(ctx, ref)
 }
 
+// serveOld says what replaces the two older commands (SPO-Xmail-IF-023).
+const serveOld = `Deprecated: use spo session, or spo serve on a machine that stays on. They carry
+everything two parties send each other, both ways, tell you whether the peer's
+device has it, and need no coordinator that is always up. This command remains only
+for a peer whose invitation, from before link cards (spo party card), is still
+in use; it carries signing requests and their answers.`
+
+// deprecated tells the operator, each time, which command is the supported one.
+func (a *app) deprecated(name string) {
+	fmt.Fprintf(a.d.Err, "NOTE: spo party %s is deprecated and stays only for invitations made before link cards. Use spo session (or spo serve) and exchange link cards: spo party card --help\n", name)
+}
+
 func (a *app) partyServeCommand() *cobra.Command {
 	var (
-		invites   []string
-		outbox    string
-		cf        chainFlags
-		transport string
+		invites []string
+		outbox  string
+		cf      chainFlags
 	)
 	cmd := &cobra.Command{
-		Use:   "serve [--invite NAME]... [--outbox DIR] [--transport tailcat|mailbox]",
-		Short: "Coordinator: serve signing requests to signers over tailcat",
-		Long: `Listen on the tailcat port, admit only enrolled signers (an empty allow-list is
+		Use:   "serve [--invite NAME]... [--outbox DIR]",
+		Short: "Deprecated, use spo session or spo serve: serve requests to signers that hold an invitation",
+		Long: serveOld + `
+
+Listen on the tailcat port, admit only enrolled signers (an empty allow-list is
 refused: tailcat would admit everyone), send each connected signer its open
 requests and take its responses in, until you stop it. A signer that connects
 says Hello; its unanswered requests are sent again with the same message id.
@@ -83,45 +111,20 @@ The server's node key and pre-shared key are sealed records, so the address is
 the same on every start. It is never printed: a signer gets it only inside an
 invitation sealed to that signer. --invite NAME writes that invitation, as a
 file, into --outbox (default: the party outbox); carry it to the signer, who
-reads it with spo party inbox import. Do that once per signer, and again if
+reads it with spo inbox import. Do that once per signer, and again if
 the port or relay settings change.
 
 A response that completes a collection does not submit anything: finish it
 with spo pool register POOL PAYER. A party revoked while this runs (here, or in
 another process) is refused within seconds and its connections are closed.
-Needs the identity made with --tailcat. Not available in offline mode.
-
-With --transport mailbox the coordinator does not serve: it sends its requests
-to every relay of spo party relay list and fetches the responses from all of
-them (ADR 0014), with this device's relay binding (spo party relay bind).
-Stopping the command logs out of the relays. --invite is for tailcat only.`,
+Needs the identity made with --tailcat. Not available in offline mode.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			a.deprecated("serve")
 			needs := append([]Need{CapTxID, needNetwork{}}, signerNeeds...)
-			switch transport {
-			case "tailcat":
-			case "mailbox":
-				if len(invites) > 0 {
-					return errors.New("--invite writes a tailcat invitation; it does not go with --transport mailbox")
-				}
-				return a.party(cmd, &cf, needs, func(ctx context.Context, r *partyRun) error {
-					co, err := r.coordinator()
-					if err != nil {
-						return err
-					}
-					return r.relayExchange(ctx, co.Handle, func(h multisig.Handled) {
-						if h.Effect != "hello" && h.Effect != "acknowledged" {
-							printHandled(a.d.Out, h)
-						}
-					}, exchangeOpts{})
-				})
-			default:
-				return fmt.Errorf("--transport is tailcat or mailbox, not %q", transport)
-			}
 			return a.party(cmd, &cf, needs, func(ctx context.Context, r *partyRun) error { return r.serve(ctx, invites, outbox) })
 		},
 	}
-	cmd.Flags().StringVar(&transport, "transport", "tailcat", "tailcat (serve signers directly) or mailbox (exchange through the listed relays)")
 	cmd.Flags().StringArrayVar(&invites, "invite", nil, "write an invitation (the sealed tailcat address) for this enrolled signer (repeatable)")
 	cmd.Flags().StringVar(&outbox, "outbox", "", "where invitations are written (default: [party] outbox, else party/outbox in the workspace)")
 	addChainFlags(cmd, &cf, false)
@@ -134,6 +137,9 @@ func (r *partyRun) serve(ctx context.Context, invites []string, outboxDir string
 	if tc.NewServer == nil || tc.NodePublic == nil {
 		return errors.New("this build has no tailcat transport")
 	}
+	if err := r.noOwnRelay(); err != nil {
+		return err
+	}
 	l, err := r.kit().Kit.Local(ctx)
 	if err != nil {
 		return partyIdentityErr(err)
@@ -141,7 +147,7 @@ func (r *partyRun) serve(ctx context.Context, invites []string, outboxDir string
 	id := l.Identity()
 	l.Destroy()
 	if id.Node == nil {
-		return errors.New("this identity has no tailcat node key (it was made without --tailcat), so no signer can be told to expect it: a coordinator that serves needs an identity made with: spo party init --tailcat")
+		return errors.New("this identity has no tailcat node key (it was made without --tailcat), so no signer can be told to expect it: a coordinator that serves needs an identity with one: spo party rotate --tailcat adds it")
 	}
 	pub, err := r.nodeKey(ctx, false)
 	if err != nil {
@@ -159,40 +165,30 @@ func (r *partyRun) serve(ctx context.Context, invites []string, outboxDir string
 		return err
 	}
 	if len(allowed) == 0 {
-		return errors.New("no enrolled signer has a tailcat node key, so nobody could be admitted. tailcat admits every client when its allow-list is empty, so spo refuses to start. Enroll a signer whose identity has a node key (spo party init --tailcat)")
+		return errors.New("no enrolled signer has a tailcat node key, so nobody could be admitted. tailcat admits every client when its allow-list is empty, so spo refuses to start. Enroll a signer whose identity has a node key (they add one with spo party rotate --tailcat, and you accept their new identity)")
 	}
-	nodeRef, pskRef := ports.NamedRef{Name: "local", Kind: ports.TailcatNodeKey}, ports.NamedRef{Name: "local", Kind: ports.TailcatPSK}
-	var have bool
-	if err := r.s.Store.View(ctx, func(rd ports.NamedReader) error {
-		var err error
-		have, err = rd.Exists(pskRef)
-		return err
-	}); err != nil {
+	if err := r.ensureLinkKeys(ctx, peerlink.LinkKeysRequest{PSK: true}); err != nil {
 		return err
 	}
-	if !have {
-		k, err := tc.NewNodeKey() // 32 random bytes: a pre-shared key is one too
-		if err != nil {
-			return err
-		}
-		err = r.s.Store.Update(ctx, func(w ports.NamedWriter) error { return w.PutSecret(pskRef, k) })
-		k.Destroy()
-		if err != nil {
-			return err
-		}
-	}
-	nodeKey, err := r.openSecret(ctx, nodeRef)
+	nodeKey, err := r.openSecret(ctx, peerport.OwnNodeKey)
 	if err != nil {
 		return err
 	}
-	psk, err := r.openSecret(ctx, pskRef)
+	psk, err := r.openSecret(ctx, peerport.OwnPSK)
 	if err != nil {
 		nodeKey.Destroy()
 		return err
 	}
 	port, derp := r.tailcatSettings()
+	faults := make(chan error, 8)
 	srv, err := tc.NewServer(TailcatServerConfig{NodeKey: nodeKey, PSK: psk, Allowed: allowed, Port: port, DERPMapURL: derp,
-		Admit: func(env []byte, peer party.NodeKey) (party.Fingerprint, error) { return co.Admit(ctx, env, peer) }})
+		Admit: func(env []byte, peer party.NodeKey) (party.Fingerprint, error) { return co.Admit(ctx, env, peer) },
+		Fault: func(err error) {
+			select {
+			case faults <- err:
+			default:
+			}
+		}})
 	if err != nil {
 		nodeKey.Destroy()
 		psk.Destroy()
@@ -230,7 +226,7 @@ func (r *partyRun) serve(ctx context.Context, invites []string, outboxDir string
 		if pending, err := r.node().Outbox().Pending(ctx); err != nil {
 			return stopped(err, invites)
 		} else if len(pending) > 0 {
-			return fmt.Errorf("the outbox holds %d envelope(s) that writing an invitation by file would carry away too (requests meant for tailcat would be delivered as files and never sent over it): write the invitations first, with nothing queued (spo party serve --invite NAME), then queue requests; or empty the outbox with spo party outbox export DIR", len(pending))
+			return fmt.Errorf("the outbox holds %d envelope(s) that writing an invitation by file would carry away too (requests meant for tailcat would be delivered as files and never sent over it): write the invitations first, with nothing queued (spo party serve --invite NAME), then queue requests; or empty the outbox with spo outbox export DIR", len(pending))
 		}
 		d := r.dirs("", outboxDir)
 		if err := ensureDir(d.outbox); err != nil {
@@ -266,10 +262,14 @@ func (r *partyRun) serve(ctx context.Context, invites []string, outboxDir string
 	tr := srv.Transport()
 	synced := time.Now()
 	r.sweepNotices(ctx)
-	told := false
 	for ctx.Err() == nil {
 		if _, err := ob.Flush(ctx, tr); err != nil && ctx.Err() == nil {
-			flushNote(a.d.Err, "sending", err, &told)
+			fmt.Fprintf(a.d.Err, "sending: %v\n", err)
+		}
+		select {
+		case err := <-faults:
+			fmt.Fprintf(a.d.Err, "%v\n", err)
+		default:
 		}
 		rctx, cancelR := context.WithTimeout(ctx, 700*time.Millisecond)
 		rcv, err := srv.Receive(rctx)
@@ -281,7 +281,8 @@ func (r *partyRun) serve(ctx context.Context, invites []string, outboxDir string
 				fmt.Fprintf(a.d.Err, "handling an envelope: %v\n", herr)
 			case h.Effect == "hello" || h.Effect == "acknowledged":
 			default:
-				printHandled(w, h)
+				names, _ := r.peerNames(ctx) // without them a sender is named by fingerprint
+				printHandledBy(w, h, names)
 			}
 		}
 		if time.Since(synced) > serveSyncEvery {
@@ -337,11 +338,12 @@ func followRegistry(srv TailcatServer, known, now map[party.NodeKey]party.Finger
 func (a *app) partyConnectCommand() *cobra.Command {
 	var f signerFlags
 	var interactive bool
-	var transport string
 	cmd := &cobra.Command{
-		Use:   "connect [COORDINATOR] [--interactive] [--transport tailcat|mailbox]",
-		Short: "Signer: stay connected to a coordinator over tailcat and receive its requests",
-		Long: `Dial the coordinator named COORDINATOR (an enrolled coordinator whose invitation
+		Use:   "connect COORDINATOR [--interactive]",
+		Short: "Deprecated, use spo session or spo serve: connect to a coordinator whose invitation you hold",
+		Long: serveOld + `
+
+Dial the coordinator named COORDINATOR (an enrolled coordinator whose invitation
 you imported), say Hello, send your queued responses and receive its requests
 into the same pending list spo party requests shows. The server drops an idle
 connection after 30 seconds; this reconnects with a fresh Hello and a backoff
@@ -356,30 +358,14 @@ A request that arrives over tailcat is refused automatically and in silence
 unless this signer has a chain view of its own that resolves EVERY input: the
 provider of light mode, or --own-snapshot PATH. A network peer must not be able
 to make a signer sign blind (SPO-Xparty-PRE-007). A request for the pool cold
-key never travels over tailcat. Not available in offline mode.
-
-With --transport mailbox and no COORDINATOR, the signer fetches requests from
-every relay of spo party relay list and sends its responses to all of them
-(ADR 0014), with this device's relay binding. The same rules hold: nothing is
-signed on arrival, and a request for the pool cold key never travels over a
-relay. Stopping the command logs out of the relays.`,
-		Args: cobra.RangeArgs(0, 1),
+key never travels over tailcat. Not available in offline mode.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			a.deprecated("connect")
 			needs := append([]Need{needNetwork{}}, signerNeeds...)
-			switch {
-			case transport == "mailbox" && len(args) == 0:
-				return a.party(cmd, &f.chain, needs, func(ctx context.Context, r *partyRun) error { return r.connectRelays(ctx, &f, interactive) })
-			case transport == "mailbox":
-				return errors.New("--transport mailbox takes no COORDINATOR: requests come from every relay of spo party relay list")
-			case transport != "tailcat":
-				return fmt.Errorf("--transport is tailcat or mailbox, not %q", transport)
-			case len(args) != 1:
-				return errors.New("name the COORDINATOR to connect to over tailcat")
-			}
 			return a.party(cmd, &f.chain, needs, func(ctx context.Context, r *partyRun) error { return r.connect(ctx, args[0], &f, interactive) })
 		},
 	}
-	cmd.Flags().StringVar(&transport, "transport", "tailcat", "tailcat (dial the coordinator directly) or mailbox (exchange through the listed relays)")
 	cmd.Flags().BoolVar(&interactive, "interactive", false, "review and ask for approval here, as each request arrives (the same prompts as spo party approve)")
 	f.add(cmd)
 	f.addFull(cmd)
@@ -398,8 +384,11 @@ func sleepCtx(ctx context.Context, d time.Duration) {
 func (r *partyRun) connect(ctx context.Context, coordName string, f *signerFlags, interactive bool) error {
 	a := r.a
 	tc := r.kit().Tailcat
-	if tc.NewClient == nil || tc.NodePublic == nil {
+	if tc.NewClient == nil || tc.NodePublic == nil || r.kit().Link.CheckAddress == nil {
 		return errors.New("this build has no tailcat transport")
+	}
+	if err := r.noOwnRelay(); err != nil {
+		return err
 	}
 	coord, err := r.byName(ctx, coordName)
 	if err != nil {
@@ -420,17 +409,23 @@ func (r *partyRun) connect(ctx context.Context, coordName string, f *signerFlags
 	}
 	addr, err := r.openSecret(ctx, ports.NamedRef{Name: coord.Name, Kind: ports.TailcatAddr})
 	if errors.Is(err, ports.ErrNotFound) {
-		return fmt.Errorf("there is no invitation from %s: ask its operator for one (spo party serve --invite %s) and import the file with spo party inbox import", coordName, "NAME")
+		return fmt.Errorf("there is no invitation from %s: ask its operator for one (spo party serve --invite %s) and import the file with spo inbox import", coordName, "NAME")
 	}
 	if err != nil {
 		return err
 	}
-	nodeKey, err := r.openSecret(ctx, ports.NamedRef{Name: "local", Kind: ports.TailcatNodeKey})
+	nodeKey, err := r.openSecret(ctx, peerport.OwnNodeKey)
 	if err != nil {
 		addr.Destroy()
 		return err
 	}
 	port, derp := r.tailcatSettings()
+	// the rule of the peer link for the relay an address names (concern T12)
+	if err := addr.Use(func(b []byte) error { return r.kit().Link.CheckAddress(derp, b, *coord.Identity.Node) }); err != nil {
+		addr.Destroy()
+		nodeKey.Destroy()
+		return fmt.Errorf("the address in the invitation of %s is not used: %w", coord.Name, err)
+	}
 	var hellos atomic.Int64
 	client, err := tc.NewClient(TailcatClientConfig{Address: addr, NodeKey: nodeKey, Coordinator: coord.Fingerprint, Port: port, DERPMapURL: derp,
 		ExpectServerKey: *coord.Identity.Node,
@@ -456,7 +451,6 @@ func (r *partyRun) connect(ctx context.Context, coordName string, f *signerFlags
 	up := false
 	var seenHellos int64
 	var framesOnConn, silent int
-	toldRefused := false
 	for ctx.Err() == nil {
 		if err := client.Connect(ctx); err != nil {
 			up = false
@@ -485,7 +479,7 @@ func (r *partyRun) connect(ctx context.Context, coordName string, f *signerFlags
 			fmt.Fprintf(w, "Connected to %s.\n", coord.Name)
 		}
 		if _, err := ob.Flush(ctx, client.Transport()); err != nil && ctx.Err() == nil {
-			flushNote(a.d.Err, "sending (reconnecting)", err, &toldRefused)
+			fmt.Fprintf(a.d.Err, "sending (reconnecting): %v\n", err)
 			client.Disconnect()
 			up = false
 			sleepCtx(ctx, backoff)
@@ -505,7 +499,8 @@ func (r *partyRun) connect(ctx context.Context, coordName string, f *signerFlags
 			fmt.Fprintf(a.d.Err, "handling an envelope: %v\n", mapSignerErr(herr))
 		case h.Effect == "duplicate":
 		default:
-			printHandled(w, h)
+			names, _ := r.peerNames(ctx)
+			printHandledBy(w, h, names)
 			if interactive && !h.Refused && h.Effect == "stored" {
 				if err := a.reviewAndApprove(ctx, r, sg, h.Request, fmt.Sprintf("%x", h.Request[:4]), f.full); err != nil {
 					fmt.Fprintf(a.d.Err, "not approved: %v\n", err)

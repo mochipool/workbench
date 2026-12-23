@@ -37,7 +37,7 @@ import (
 	"tailscale.com/util/eventbus"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
+	"github.com/mochipool/workbench/spo/internal/ports/streamport"
 
 	tc "github.com/tailscale/tailcat"
 )
@@ -60,7 +60,7 @@ func within[T any](t *testing.T, d time.Duration, what string, fn func() T) T {
 
 // readErr reads one byte from s under a deadline and returns the error; it
 // fails the test if the read outlives the deadline by 2 s.
-func readErr(t *testing.T, s relayport.Stream, d time.Duration) error {
+func readErr(t *testing.T, s streamport.Stream, d time.Duration) error {
 	t.Helper()
 	s.SetReadDeadline(time.Now().Add(d))
 	return within(t, d, "Read", func() error { _, err := s.Read(make([]byte, 1)); return err })
@@ -208,8 +208,11 @@ func settledInt(d time.Duration, limit int, get func() int) int {
 // be left running after Done: no engine, no UDP socket, no goroutine, and the
 // device is not connected to the DERP relay. A later Dial fails.
 //
-// spec: SPO-Xmailbox-INV-025
+// spec: SPO-Xpeerlink-INV-025
 func TestCloseRacingTheFirstDialStartsNothing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: waits until every goroutine of the engines is gone")
+	}
 	t.Run("BeforeTheCancelCheck", func(t *testing.T) { raceCloseAgainstDial(t, false) })
 	// Close lands after the dial passed its check: the engine is built by the
 	// library's first use of the client, and only the teardown waiting for the
@@ -264,8 +267,7 @@ func raceCloseAgainstDial(t *testing.T, afterCheck bool) {
 		t.Errorf("the raced Dial = %v, want ErrDialerClosed", err)
 	}
 	waitClosed(t, d.Done(), 10*time.Second, "the dialer's teardown")
-	_, udp1 := allSockets(t)
-	if ns := newSockets(udp0, udp1); len(ns) != 0 {
+	if ns := leftUDP(t, udp0); len(ns) != 0 {
 		t.Errorf("%d UDP sockets are open after Done: an engine was started after Close and nothing closes it: %+v", len(ns), ns)
 	}
 	if g := settled(10*time.Second, baseG+2, func() int { return runtime.NumGoroutine() }); g > baseG+2 {
@@ -288,7 +290,7 @@ func listenFresh(t *testing.T, reg *tailcfg.DERPRegion, mod func(*ListenerConfig
 // Close cancels a Dial that is stalled: it returns at once, not after the dial
 // budget.
 //
-// spec: SPO-Xmailbox-INV-025
+// spec: SPO-Xpeerlink-INV-025
 func TestCloseCancelsAStalledDial(t *testing.T) {
 	reg := relayRegion(t)
 	l := startListener(t, reg, newNode(t).pub) // the dialer's key is not listed: nobody answers
@@ -321,8 +323,11 @@ func TestCloseCancelsAStalledDial(t *testing.T) {
 // A dialer that dialed, and is closed, leaves nothing: no goroutine, no socket,
 // and the relay's DERP server sees the device gone.
 //
-// spec: SPO-Xmailbox-INV-025
+// spec: SPO-Xpeerlink-INV-025
 func TestDialerTeardownLeavesNothing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: waits until every goroutine of the dialers is gone")
+	}
 	dr := startDERP(t)
 	warm := newNode(t)
 	lw := listenFresh(t, dr.reg, nil, warm.pub)
@@ -344,8 +349,7 @@ func TestDialerTeardownLeavesNothing(t *testing.T) {
 	if err := d.CloseWithin(10 * time.Second); err != nil {
 		t.Fatal(err)
 	}
-	_, udp1 := allSockets(t)
-	if ns := newSockets(udp0, udp1); len(ns) != 0 {
+	if ns := leftUDP(t, udp0); len(ns) != 0 {
 		t.Errorf("%d UDP sockets open after Done: %+v", len(ns), ns)
 	}
 	if g := settled(10*time.Second, baseG+2, func() int { return runtime.NumGoroutine() }); g > baseG+2 {
@@ -368,7 +372,7 @@ func TestDialerTeardownLeavesNothing(t *testing.T) {
 // believes it is registered; the relay comes back with the same keys and
 // knows nobody. The dialer must recover within a bounded number of attempts.
 //
-// spec: SPO-Xmailbox-INV-026
+// spec: SPO-Xpeerlink-INV-026
 func TestForgedAckWedgeIsRecovered(t *testing.T) {
 	dr := startDERP(t)
 	n := newNode(t)
@@ -438,7 +442,7 @@ func TestForgedAckWedgeIsRecovered(t *testing.T) {
 // The same wedge without an attacker: the relay restarts between the first
 // acknowledgment and the first successful TCP dial.
 //
-// spec: SPO-Xmailbox-INV-026
+// spec: SPO-Xpeerlink-INV-026
 func TestRelayRestartBetweenTheAckAndTheFirstDial(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)
@@ -476,7 +480,7 @@ func TestRelayRestartBetweenTheAckAndTheFirstDial(t *testing.T) {
 // Rebuilds are bounded: one per failed dial and no more often than the
 // interval, by an injected clock.
 //
-// spec: SPO-Xmailbox-INV-026
+// spec: SPO-Xpeerlink-INV-026
 func TestRebuildsAreRateLimited(t *testing.T) {
 	reg := relayRegion(t)
 	l := startListener(t, reg, newNode(t).pub) // the dialer's key is not listed: every dial fails
@@ -517,7 +521,7 @@ func TestRebuildsAreRateLimited(t *testing.T) {
 // acceptAll accepts streams until the listener closes and keeps them open.
 type acceptAll struct {
 	mu sync.Mutex
-	ss []relayport.Stream
+	ss []streamport.Stream
 }
 
 func (a *acceptAll) run(l *Listener) {
@@ -525,7 +529,7 @@ func (a *acceptAll) run(l *Listener) {
 		for {
 			s, _, err := l.Accept(context.Background())
 			if err != nil {
-				if errors.Is(err, relayport.ErrListenerClosed) {
+				if errors.Is(err, streamport.ErrListenerClosed) {
 					return
 				}
 				continue
@@ -557,7 +561,7 @@ func isReset(err error) bool {
 // shed at least as many connections as there were reset dials. A retry would
 // only be shed again.
 //
-// spec: SPO-Xmailbox-INV-027
+// spec: SPO-Xpeerlink-INV-027
 func TestTeardownCompletesWithManyOpenConnections(t *testing.T) {
 	for _, sz := range []struct {
 		name string
@@ -573,7 +577,7 @@ func TestTeardownCompletesWithManyOpenConnections(t *testing.T) {
 			acc.run(l)
 			ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 			defer cancel()
-			var held []relayport.Stream
+			var held []streamport.Stream
 			resets := 0
 			for i := 0; i < sz.n; i++ {
 				s, _, err := d.Dial(ctx)
@@ -620,15 +624,16 @@ func TestTeardownCompletesWithManyOpenConnections(t *testing.T) {
 
 // The dialer caps its open streams.
 //
-// spec: SPO-Xmailbox-INV-027
+// spec: SPO-Xpeerlink-INV-027
 func TestDialerStreamCap(t *testing.T) {
+	t.Parallel()
 	reg := relayRegion(t)
 	n := newNode(t)
 	l := startListener(t, reg, n.pub)
 	d := dialerCfg(t, l, n, func(c *DialerConfig) { c.MaxStreams = 2 })
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	var ss []relayport.Stream
+	var ss []streamport.Stream
 	for i := 0; i < 2; i++ {
 		s, _, err := d.Dial(ctx)
 		if err != nil {
@@ -659,7 +664,7 @@ func TestDialerStreamCap(t *testing.T) {
 // and as an event, and Done stays open: the caller (the relay process) can
 // exit instead of waiting.
 //
-// spec: SPO-Xmailbox-INV-027
+// spec: SPO-Xpeerlink-INV-027
 func TestStuckTeardownIsReportedWithinTheBound(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)
@@ -767,7 +772,7 @@ func expectAborted(t *testing.T, lc *tcpLike, what string) {
 // Refused, unidentified, over-the-cap and over-the-backlog connections are
 // closed abortively: the endpoint is gone at once.
 //
-// spec: SPO-Xmailbox-SEC-035
+// spec: SPO-Xpeerlink-SEC-035
 func TestRefusedShedAndUnidentifiedConnectionsAreAborted(t *testing.T) {
 	r := newUnitRigWith(t, 1, func(l *Listener) { l.maxStreams = 2 }, nk(1))
 	bad, farBad := r.feedL(nk(9), true)
@@ -810,7 +815,7 @@ func TestRefusedShedAndUnidentifiedConnectionsAreAborted(t *testing.T) {
 // The stream cap counts the streams waiting and handed out, and a stream that
 // is closed frees its place.
 //
-// spec: SPO-Xmailbox-INV-027
+// spec: SPO-Xpeerlink-INV-027
 func TestListenerStreamCapIsEnforced(t *testing.T) {
 	r := newUnitRigWith(t, 8, func(l *Listener) { l.maxStreams = 3 }, nk(1))
 	var fars []net.Conn
@@ -820,7 +825,7 @@ func TestListenerStreamCapIsEnforced(t *testing.T) {
 		ncs = append(ncs, lc)
 		fars = append(fars, far)
 	}
-	var held []relayport.Stream
+	var held []streamport.Stream
 	for range 3 {
 		s, _, err := acceptWithin(t, r.l, 3*time.Second)
 		if err != nil {
@@ -838,7 +843,7 @@ func TestListenerStreamCapIsEnforced(t *testing.T) {
 	if st := r.l.Stats(); st.Shed != 1 {
 		t.Fatalf("stats %+v, want one shed", st)
 	}
-	relayport.Abort(held[0])
+	streamport.Abort(held[0])
 	// the place is free: the next one is accepted
 	again, farAgain := r.feedL(nk(1), true)
 	defer farAgain.Close()
@@ -856,7 +861,7 @@ func TestListenerStreamCapIsEnforced(t *testing.T) {
 // connections and keeps its end open. None lingers on the relay, and memory
 // does not grow over three rounds.
 //
-// spec: SPO-Xmailbox-SEC-035
+// spec: SPO-Xpeerlink-SEC-035
 func TestRemovedKeyFloodLeavesNoEndpoints(t *testing.T) {
 	reg := relayRegion(t)
 	a, b := newNode(t), newNode(t)
@@ -873,20 +878,30 @@ func TestRemovedKeyFloodLeavesNoEndpoints(t *testing.T) {
 	defer cancel()
 	var heap []uint64
 	for round := 1; round <= 3; round++ {
-		var held []relayport.Stream
+		var held []streamport.Stream
+		refusedInDial := 0
 		for i := 0; i < 300; i++ {
 			s, _, err := da.Dial(ctx)
+			if err != nil && strings.Contains(err.Error(), "connection reset by peer") {
+				// the relay's reset overtook the dialer's connect: the
+				// same refusal, seen one step earlier
+				refusedInDial++
+				continue
+			}
 			if err != nil {
 				t.Fatalf("round %d dial %d: %v", round, i, err)
 			}
 			held = append(held, s) // the peer keeps its end open
+		}
+		if refusedInDial > 150 {
+			t.Fatalf("round %d: %d of 300 dials were reset before they returned: too few streams were held to show anything", round, refusedInDial)
 		}
 		n := settledInt(3*time.Second, base+5, func() int { return tcpEndpoints(t, l.server()) })
 		if n > base+5 {
 			t.Fatalf("round %d: %d endpoints linger on the relay after 300 refused connections (baseline %d): each costs ~13 KiB for 60 s", round, n, base)
 		}
 		for _, s := range held {
-			relayport.Abort(s)
+			streamport.Abort(s)
 		}
 		runtime.GC()
 		var ms runtime.MemStats
@@ -904,8 +919,12 @@ func TestRemovedKeyFloodLeavesNoEndpoints(t *testing.T) {
 // recover through the dialer's rebuild, the address is unchanged and a key
 // listed again connects.
 //
-// spec: SPO-Xmailbox-SEC-035
+// spec: SPO-Xpeerlink-SEC-035
 func TestRemovalRebuildsTheTunnel(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a rebuilt tunnel, and a dial that must run into its time limit")
+	}
+	t.Parallel()
 	reg := relayRegion(t)
 	a, b := newNode(t), newNode(t)
 	nk, psk := randKeys(t)
@@ -993,7 +1012,7 @@ func TestRemovalRebuildsTheTunnel(t *testing.T) {
 // Abort on a real stream is a reset: the peer sees a connection error, not a
 // clean end, and the relay's endpoint is gone at once.
 //
-// spec: SPO-Xmailbox-SEC-035
+// spec: SPO-Xpeerlink-SEC-035
 func TestAbortSendsAReset(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)
@@ -1005,7 +1024,7 @@ func TestAbortSendsAReset(t *testing.T) {
 	if got := tcpEndpoints(t, l.server()); got != 1 {
 		t.Logf("endpoints before Abort: %d", got)
 	}
-	relayport.Abort(s)
+	streamport.Abort(s)
 	err := readErr(t, c, 5*time.Second)
 	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("the peer of an aborted stream read %v, want a connection reset", err)
@@ -1018,7 +1037,7 @@ func TestAbortSendsAReset(t *testing.T) {
 // Rebuilds are spaced by RebuildGap and merged: two removals in a row cause
 // one rebuild at once and the second no earlier than the gap later.
 //
-// spec: SPO-Xmailbox-SEC-035
+// spec: SPO-Xpeerlink-SEC-035
 func TestListenerRebuildsAreSpacedByTheGap(t *testing.T) {
 	reg := relayRegion(t)
 	a, b, c := newNode(t), newNode(t), newNode(t)
@@ -1060,7 +1079,7 @@ func newLingerStream(c net.Conn, d time.Duration, max int) *Stream {
 // Close returns at once, sends FIN (CloseWrite) first, discards inbound data
 // until the peer's end, and only then closes the connection.
 //
-// spec: SPO-Xmailbox-INV-022
+// spec: SPO-Xpeerlink-INV-022
 func TestCloseLingersUntilThePeerEnds(t *testing.T) {
 	near, far := net.Pipe()
 	lc := newTCPLike(near)
@@ -1095,7 +1114,7 @@ func TestCloseLingersUntilThePeerEnds(t *testing.T) {
 
 // The linger is bounded in time: a peer that never ends is cut off.
 //
-// spec: SPO-Xmailbox-INV-022
+// spec: SPO-Xpeerlink-INV-022
 func TestLingerIsBoundedInTime(t *testing.T) {
 	near, far := net.Pipe()
 	defer far.Close()
@@ -1123,7 +1142,7 @@ func TestLingerIsBoundedInTime(t *testing.T) {
 // The number of lingering closers is bounded: beyond it a stream is closed
 // abortively.
 //
-// spec: SPO-Xmailbox-INV-022
+// spec: SPO-Xpeerlink-INV-022
 func TestLingeringClosersAreBounded(t *testing.T) {
 	var lcs []*tcpLike
 	var fars []net.Conn
@@ -1159,7 +1178,7 @@ func TestLingeringClosersAreBounded(t *testing.T) {
 
 // Abort resets at once, also a stream that is already lingering.
 //
-// spec: SPO-Xmailbox-INV-022
+// spec: SPO-Xpeerlink-INV-022
 func TestAbortIsImmediateAndEndsALinger(t *testing.T) {
 	near, far := net.Pipe()
 	defer far.Close()
@@ -1177,7 +1196,7 @@ func TestAbortIsImmediateAndEndsALinger(t *testing.T) {
 // ---- F8 ----
 
 type accRes struct {
-	s   relayport.Stream
+	s   streamport.Stream
 	k   party.NodeKey
 	err error
 }
@@ -1185,7 +1204,7 @@ type accRes struct {
 // Accept never returns a stream with a nil error once the listener is closed:
 // the closed state is checked again after a stream was taken.
 //
-// spec: SPO-Xmailbox-IF-013
+// spec: SPO-Xpeerlink-IF-013
 func TestAcceptNeverReturnsAStreamOfAClosedListener(t *testing.T) {
 	for i := range 100 {
 		r := newUnitRig(t, 4, nk(1))
@@ -1202,7 +1221,7 @@ func TestAcceptNeverReturnsAStreamOfAClosedListener(t *testing.T) {
 		if res.err == nil {
 			t.Fatalf("iteration %d: Accept returned a stream (%v) with a nil error after Close", i, res.s != nil)
 		}
-		if !errors.Is(res.err, relayport.ErrListenerClosed) {
+		if !errors.Is(res.err, streamport.ErrListenerClosed) {
 			t.Fatalf("iteration %d: Accept = %v, want ErrListenerClosed", i, res.err)
 		}
 		far.Close()
@@ -1212,7 +1231,7 @@ func TestAcceptNeverReturnsAStreamOfAClosedListener(t *testing.T) {
 // The window of Close: the listener is marked closed and its streams have not
 // been reset yet. A stream taken in that window is not handed out.
 //
-// spec: SPO-Xmailbox-IF-013
+// spec: SPO-Xpeerlink-IF-013
 func TestAcceptNeverReturnsAStreamInTheWindowOfClose(t *testing.T) {
 	for i := range 50 {
 		r := newUnitRig(t, 4, nk(1))
@@ -1242,7 +1261,7 @@ func TestAcceptNeverReturnsAStreamInTheWindowOfClose(t *testing.T) {
 // A dial that succeeds on a tunnel that was retired meanwhile does not hand
 // out a stream that is about to die.
 //
-// spec: SPO-Xmailbox-INV-026
+// spec: SPO-Xpeerlink-INV-026
 func TestStreamFromARetiredTunnelIsNotHandedOut(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)
@@ -1269,8 +1288,12 @@ func TestStreamFromARetiredTunnelIsNotHandedOut(t *testing.T) {
 // registered does not fail: the stream is closed and the dial goes once more on
 // the new tunnel, and what it returns works.
 //
-// spec: SPO-Xmailbox-INV-026
+// spec: SPO-Xpeerlink-INV-026
 func TestDialOnATunnelRetiredMidDialIsRetried(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("long: waits for a retired tunnel to give up")
+	}
 	reg := relayRegion(t)
 	n := newNode(t)
 	l := startListener(t, reg, n.pub)
@@ -1314,7 +1337,7 @@ func TestDialOnATunnelRetiredMidDialIsRetried(t *testing.T) {
 // The private key the dialer holds for its lifetime is cleared when the
 // dialer is closed.
 //
-// spec: SPO-Xmailbox-INV-023
+// spec: SPO-Xpeerlink-INV-023
 func TestDialerClearsItsNodeKeyOnClose(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)
@@ -1339,7 +1362,7 @@ func TestDialerClearsItsNodeKeyOnClose(t *testing.T) {
 	// the copies this package made for the tunnel library: the client's key (a
 	// value it can clear once the engine is closed) and the address string
 	// (dropped, not wiped: a Go string cannot be); the library's own copies are
-	// out of reach (SPO-Xmailbox-SEC-083)
+	// out of reach (SPO-Xpeerlink-SEC-083)
 	if !tun.c.Key.IsZero() || tun.c.Server != "" || d.addr != "" {
 		t.Fatal("the tunnel client's key or the relay address is still held after Close")
 	}
@@ -1348,7 +1371,7 @@ func TestDialerClearsItsNodeKeyOnClose(t *testing.T) {
 // A dial that finishes after Close does not hand out its stream: the connection
 // is reset and the dialer is closed.
 //
-// spec: SPO-Xmailbox-INV-025
+// spec: SPO-Xpeerlink-INV-025
 func TestStreamOfADialFinishingAfterCloseIsNotHandedOut(t *testing.T) {
 	reg := relayRegion(t)
 	n := newNode(t)
@@ -1371,7 +1394,7 @@ func TestStreamOfADialFinishingAfterCloseIsNotHandedOut(t *testing.T) {
 // A stream that SetAllowed revoked while it waited in the backlog is not handed
 // out by Accept.
 //
-// spec: SPO-Xmailbox-SEC-033
+// spec: SPO-Xpeerlink-SEC-033
 func TestAcceptSkipsAStreamRevokedWhileItWaited(t *testing.T) {
 	r := newUnitRig(t, 4, nk(1), nk(2))
 	_, far1 := r.feedL(nk(1), true)
@@ -1395,7 +1418,7 @@ func TestAcceptSkipsAStreamRevokedWhileItWaited(t *testing.T) {
 // After Close or Abort a deadline is refused, so that it cannot undo the
 // deadline that unblocked a pending operation.
 //
-// spec: SPO-Xmailbox-INV-022
+// spec: SPO-Xpeerlink-INV-022
 func TestDeadlineAfterCloseIsNotApplied(t *testing.T) {
 	near, far := net.Pipe()
 	defer far.Close()
@@ -1413,3 +1436,63 @@ func TestDeadlineAfterCloseIsNotApplied(t *testing.T) {
 }
 
 var _ atomic.Int64
+
+// A stream that its user resets just before the engine is closed, or rebuilt without the
+// peer's key, is seen to end at the other side at once. (The peer link does so with a
+// revoked party. The engine used to close before the reset had left it, and the peer
+// took the connection for live until its own keep-alive ended, 45 s later.) Whether an
+// early close loses the reset is a race, won most times on a loopback; so the test also
+// looks at what decides it, the time that the engine stays up after the reset.
+//
+// spec: SPO-Xpeerlink-SEC-204, SPO-Xpeerlink-OUT-780
+func TestAResetJustBeforeTheEngineEndsReachesThePeer(t *testing.T) {
+	reg := relayRegion(t)
+	for name, end := range map[string]func(l *Listener, d *Dialer, near, far streamport.Stream) streamport.Stream{
+		"the listener closes": func(l *Listener, _ *Dialer, near, far streamport.Stream) streamport.Stream {
+			streamport.Abort(near)
+			l.Close()
+			return far
+		},
+		"the listener is rebuilt": func(l *Listener, _ *Dialer, near, far streamport.Stream) streamport.Stream {
+			streamport.Abort(near)
+			l.SetAllowed(nil)
+			return far
+		},
+		"the dialer closes": func(_ *Listener, d *Dialer, near, far streamport.Stream) streamport.Stream {
+			streamport.Abort(far)
+			d.Close()
+			return near
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := newNode(t)
+			l := listenFresh(t, reg, func(c *ListenerConfig) { c.DrainTimeout = DefaultDrain }, n.pub)
+			d := dialerFor(t, l, n)
+			d.drain = DefaultDrain
+			c, s, _, _ := connect(t, l, d)
+			if err := roundTrip(c, s); err != nil {
+				t.Fatal(err)
+			}
+			closing := make(chan time.Time, 2)
+			hook := func() { closing <- time.Now() }
+			if name == "the dialer closes" {
+				d.testBeforeEngineClose = hook
+			} else {
+				l.testBeforeEngineClose = hook
+			}
+			reset := time.Now()
+			far := end(l, d, s, c)
+			select {
+			case at := <-closing:
+				if up := at.Sub(reset); up < rstFlush {
+					t.Errorf("the engine closed %v after the reset, which may not have left it", up)
+				}
+			case <-time.After(10 * time.Second):
+				t.Error("the engine was not closed")
+			}
+			if err := readErr(t, far, 5*time.Second); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Errorf("the peer still takes the stream for open: %v", err)
+			}
+		})
+	}
+}

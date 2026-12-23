@@ -27,7 +27,7 @@ R1 requires that a wallet plugged into this machine, and the same wallet attache
 
 | Object | Identity | Hash and encoding |
 | --- | --- | --- |
-| Payment, stake, pool cold, DRep, committee cold and hot, policy (verification-key) key | key hash | Blake2b-224 of the 32-byte Ed25519 verification key. This is the ledger's credential hash (`txbuild.KeyHash`, `domain/txbuild/witness.go`); the pool id is the cold key's hash; DRep and committee ids follow CIP-0129 (a header byte before the hash in the bech32 form only; the status of CIP-0129 is unconfirmed) |
+| Payment, stake, pool cold, DRep, committee cold and hot, policy (verification-key) key | key hash | Blake2b-224 of the 32-byte Ed25519 verification key. This is the ledger's credential hash (`chain.KeyHash`, `domain/txbuild/witness.go`); the pool id is the cold key's hash; DRep and committee ids follow CIP-0129 (a header byte before the hash in the bech32 form only; the status of CIP-0129 is unconfirmed) |
 | Native-script policy | script hash | Blake2b-224 of the tag byte `0x00` and the script CBOR, as the ledger defines it (unconfirmed against the ledger specification; the code computes the Plutus form in `txbuild/plutus.go`) |
 | VRF key | VRF key hash | Blake2b-256 of the 32-byte VRF verification key, as in a pool registration certificate (unconfirmed against the ledger specification) |
 | KES, BLS, Catalyst voting, Calidus key | key hash by project rule | Blake2b-224 of the verification key where the ledger or CIP defines a credential hash; otherwise Blake2b-256 of the raw verification key. The Calidus id of CIP-88 is unconfirmed. A KES key also has a number; the number is a property, not part of the identity |
@@ -86,7 +86,7 @@ Names remain at the adapter edge. Reading an upstream directory resolves each `o
 
 `custody.KeyRef` becomes `{Role, Identity}`: it loses `Holder`, `Owner` (the operator's name for a pool, wallet or DRep), `Device` and `Party`. Where a name is needed to show a key, the adapter at the edge resolves it from the `label` records; `KeyRef.String()` prints the role and the identity. What `Device` narrowed (a hardware vendor profile) is known to the hardware signer once its session is open and is not part of the reference. A demand is `(key identity, role, operation, payload)`. The payload is the full input of the operation, not a hash of it: for a transaction the body CBOR with its auxiliary data, for an operational certificate the KES key, counter and period, for a CIP-36, CIP-88 or CIP-8 message the message itself. The signer rebuilds the exact message to sign from the payload and the operation, and never signs a hash that was handed to it. ADR 0005's request already carries the body; this makes it the rule for every operation. The plan of ADR 0008 is built from the signers connected now.
 
-**SignerDirectory.** Removing `Holder` from the reference requires something that says who can answer. That is `ports.SignerDirectory`, a port local to each client (it is not stored in the workspace and not shared): it maps a key identity to the signers currently able to answer for it, namely the local vault, each attached hardware device with its Profile, and each connected remote. `KeyRef{Role, Identity}` and the SignerDirectory ship in the same change; neither is built without the other.
+**SignerDirectory.** Removing `Holder` from the reference requires something that says who can answer. That is `keyport.SignerDirectory`, a port local to each client (it is not stored in the workspace and not shared): it maps a key identity to the signers currently able to answer for it, namely the local vault, each attached hardware device with its Profile, and each connected remote. `KeyRef{Role, Identity}` and the SignerDirectory ship in the same change; neither is built without the other.
 
 **Two kinds of remote peer, kept apart.**
 
@@ -122,7 +122,7 @@ What the server can still infer: how many distinct handles exist; which handles 
 
 ### 6. Staging
 
-Build now: ADR 0011 decisions 1-2 (plaintext paths removed, plain store test-only, release check, `key convert`); `ports.FactorSource` with a stand-in (with flags and factor id); the identity table with the `[tag, value]` rule, the canonical check and the per-operation witness verifiers; `KeyRef{Role, Identity}` together with the local SignerDirectory. After the owner approves 0010: owner records and manifests, label index, records keyed by anchor, the store migration. After the owner approves 0011: slot kinds and policies on disk, the cold-role sub-key, rotation. Server, object store and S3 wait for ADR 0012.
+Build now: ADR 0011 decisions 1-2 (plaintext paths removed, plain store test-only, release check, `key convert`); `factorport.FactorSource` with a stand-in (with flags and factor id); the identity table with the `[tag, value]` rule, the canonical check and the per-operation witness verifiers; `KeyRef{Role, Identity}` together with the local SignerDirectory. After the owner approves 0010: owner records and manifests, label index, records keyed by anchor, the store migration. After the owner approves 0011: slot kinds and policies on disk, the cold-role sub-key, rotation. Server, object store and S3 wait for ADR 0012.
 
 Handles (decision 5) and remote announcements (decision 3) are built with the server stage named above.
 

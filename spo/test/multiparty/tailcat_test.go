@@ -17,14 +17,17 @@ import (
 	tc "github.com/tailscale/tailcat"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/envelope"
+	"github.com/mochipool/workbench/spo/internal/adapters/grpcwire"
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat"
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
+	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
-	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -169,23 +172,23 @@ func newNetWorldWide(t *testing.T, wide bool) *netWorld {
 	return nw
 }
 
-func (n *netWorld) coordReceive(t *testing.T) ports.Received {
+func (n *netWorld) coordReceive(t *testing.T) envelopeport.Received {
 	t.Helper()
 	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	got, err := n.server.Receive(rctx)
-	if err != nil || got.Via() != ports.ViaNetwork {
+	if err != nil || got.Via() != envelopeport.ViaNetwork {
 		t.Fatalf("coordinator Receive = %v, %v", got.Via(), err)
 	}
 	return got
 }
 
-func (n *netWorld) bobReceive(t *testing.T) ports.Received {
+func (n *netWorld) bobReceive(t *testing.T) envelopeport.Received {
 	t.Helper()
 	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	got, err := n.client.Receive(rctx)
-	if err != nil || got.Via() != ports.ViaNetwork {
+	if err != nil || got.Via() != envelopeport.ViaNetwork {
 		t.Fatalf("bob Receive = %v, %v", got.Via(), err)
 	}
 	return got
@@ -392,7 +395,7 @@ func TestTailcatLostResponseIsRecoveredByTheResentRequest(t *testing.T) {
 	w.reviewAndApprove(n.bob)
 	// The write is lost.
 	drop := &lossy{}
-	if sent, err := w.B.Outbox().Flush(ctx, ports.NetworkTransport(drop)); err != nil || sent != 1 {
+	if sent, err := w.B.Outbox().Flush(ctx, envelopeport.NetworkTransport(drop)); err != nil || sent != 1 {
 		t.Fatalf("flush = %d, %v", sent, err)
 	}
 	if items, _ := w.B.Outbox().Pending(ctx); len(items) != 0 {
@@ -448,8 +451,8 @@ func TestTailcatColdKeyRequestIsRefusedByBothEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := partyrig.Body(t, 1000+500, cert.Attachment(0))
-	ref, err := coord.Open(ctx, multisig.OpenRequest{Name: "retire-other", Body: body, TTL: 1500, Slots: []pool.Slot{{Name: "otherpool.node", Role: custody.RolePoolCold,
-		KeyHash: txbuild.KeyHash(w.otherID), PartyFingerprint: w.C.FingerprintOf("bobparty")}}})
+	ref, err := coord.Open(ctx, multisig.OpenRequest{Name: "retire-other", Body: body, TTL: 1500, Slots: []signing.Slot{{Name: "otherpool.node", Role: custody.RolePoolCold,
+		KeyHash: chain.KeyHash(w.otherID), PartyFingerprint: w.C.FingerprintOf("bobparty")}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +496,7 @@ func TestTailcatColdKeyRequestIsRefusedByBothEnds(t *testing.T) {
 	// The same request by file is not refused for the transport (ADR 0005).
 	forged.Collection = party.CollectionID{8}
 	env2 := partyrig.Seal(t, w.C, w.B, forged, 5*time.Minute)
-	if h, err := n.bob.Handle(ctx, ports.FileReceived(env2)); err != nil || h.Refused || h.Effect != "stored" {
+	if h, err := n.bob.Handle(ctx, envelopeport.FileReceived(env2)); err != nil || h.Refused || h.Effect != "stored" {
 		t.Fatalf("by file = %+v, %v", h, err)
 	}
 }
@@ -504,6 +507,10 @@ func TestTailcatColdKeyRequestIsRefusedByBothEnds(t *testing.T) {
 //
 // spec: SPO-Xparty-IF-005, SPO-Xparty-INV-018, SPO-Xparty-INV-004, SPO-Xparty-INV-006
 func TestTailcatUnenrolledNodeKeyAndUnenrolledIdentity(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: a dial that must run into its time limit")
+	}
+	t.Parallel()
 	n := newNetWorld(t)
 	w := n.world
 	addr, err := n.server.Address()
@@ -565,7 +572,7 @@ func TestTailcatUnenrolledNodeKeyAndUnenrolledIdentity(t *testing.T) {
 }
 
 // rawFirstFrame dials the coordinator with the library's own client and the
-// node key given, and writes env as the very first frame: no Hello of its own,
+// node key given, and says env as the hello of the connection: not one of its own,
 // as an enrolled but hostile peer would. tailcat.Client cannot do this: it
 // always opens with a fresh Hello.
 // It returns the function that closes the connection and the client: one node
@@ -603,7 +610,7 @@ func (n *netWorld) rawFirstFrame(t *testing.T, node *secret.Buffer, env []byte) 
 	if err2 != nil {
 		t.Fatal(err2)
 	}
-	if err := tailcat.WriteFrame(conn, env); err != nil {
+	if err := grpcwire.WriteHello(conn, "spo.coordinator.v1", env); err != nil {
 		t.Fatal(err)
 	}
 	return closeIt
@@ -628,6 +635,7 @@ func waitEvent(t *testing.T, w *partyrig.Workspace, kind string) {
 //
 // spec: SPO-Xparty-INV-018, SPO-Xparty-INV-006, SPO-Xparty-SEC-002
 func TestTailcatFirstFrameIsBoundToTheTunnelPeer(t *testing.T) {
+	t.Parallel()
 	n := newNetWorld(t)
 	w := n.world
 	w.open()
@@ -662,7 +670,7 @@ func TestTailcatFirstFrameIsBoundToTheTunnelPeer(t *testing.T) {
 	if peers := n.server.Peers(); len(peers) != 0 {
 		t.Fatalf("carol took over a route: %v", peers)
 	}
-	if err := n.server.Send(ctx, w.B.Identity.Fingerprint, []byte("for bob")); !errors.Is(err, ports.ErrNoRoute) {
+	if err := n.server.Send(ctx, w.B.Identity.Fingerprint, []byte("for bob")); !errors.Is(err, envelopeport.ErrNoRoute) {
 		t.Fatalf("bob's route: %v", err)
 	}
 	for _, e := range w.C.Events() {
@@ -768,6 +776,7 @@ func TestTailcatAllowListFollowsTheRegistry(t *testing.T) {
 // at the first frame, over the real transport, and leaves no route (N5).
 // spec: SPO-Xparty-INV-018, SPO-Xparty-INV-021, SPO-Xparty-INV-027
 func TestTailcatFirstFrameWithALongHelloLeavesNoRoute(t *testing.T) {
+	t.Parallel()
 	n := newNetWorld(t)
 	w := n.world
 	long := partyrig.Seal(t, w.B, w.C, party.Hello{}, 30*time.Minute)
@@ -780,7 +789,7 @@ func TestTailcatFirstFrameWithALongHelloLeavesNoRoute(t *testing.T) {
 	if peers := n.server.Peers(); len(peers) != 0 {
 		t.Fatalf("a refused Hello got a route: %v", peers)
 	}
-	if err := n.server.Send(ctx, w.B.Identity.Fingerprint, []byte("for bob")); !errors.Is(err, ports.ErrNoRoute) {
+	if err := n.server.Send(ctx, w.B.Identity.Fingerprint, []byte("for bob")); !errors.Is(err, envelopeport.ErrNoRoute) {
 		t.Fatalf("bob's route: %v", err)
 	}
 }

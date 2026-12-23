@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -299,11 +300,13 @@ func parseVersionPage(body []byte, maxKeys int) (VersionPage, error) {
 			case "IsLatest":
 				cur.IsLatest, err = parseBool(e.text)
 			case "Size":
-				if cur.DeleteMarker {
+				if cur.Size, err = parseSize(e.text); err == nil && cur.DeleteMarker && cur.Size != 0 {
 					return fmt.Errorf("%w: a delete marker with a size", ErrBadResponse)
 				}
-				cur.Size, err = parseSize(e.text)
 			case "ETag":
+				if cur.DeleteMarker && e.text == "" {
+					return nil // MinIO gives a marker an empty ETag and the size 0
+				}
 				cur.ETag, err = e.text, checkETag(e.text)
 			case "LastModified":
 				cur.LastModified, err = parseTime(e.text)
@@ -341,14 +344,28 @@ func parseVersioning(body []byte) (string, error) {
 	return st, err
 }
 
-// parseObjectLock reads whether ObjectLockEnabled is Enabled.
-func parseObjectLock(body []byte) (bool, error) {
-	on := false
+// parseObjectLock reads ObjectLockEnabled and the default retention rule.
+func parseObjectLock(body []byte) (ObjectLock, error) {
+	var l ObjectLock
 	err := walkXML(body, "ObjectLockConfiguration", 32, func(e xmlEvent) error {
-		if e.end && len(e.path) == 2 && e.path[1] == "ObjectLockEnabled" {
-			on = e.text == "Enabled"
+		if !e.end {
+			return nil
 		}
-		return nil
+		var err error
+		switch strings.Join(e.path[1:], "/") {
+		case "ObjectLockEnabled":
+			l.Enabled = e.text == "Enabled"
+		case "Rule/DefaultRetention/Mode":
+			l.DefaultMode = e.text
+		case "Rule/DefaultRetention/Days":
+			l.DefaultDays, err = parseSize(e.text)
+		case "Rule/DefaultRetention/Years":
+			l.DefaultYears, err = parseSize(e.text)
+		}
+		return err
 	})
-	return on, err
+	if err != nil {
+		return ObjectLock{}, err
+	}
+	return l, nil
 }

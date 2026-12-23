@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -136,7 +135,7 @@ func (a *app) convertToLayout(ctx context.Context, toLayout string, noCheckpoint
 	if err != nil {
 		return err
 	}
-	if a.d.OpenLayoutDir == nil || a.d.Sealed.ExportMaterial == nil {
+	if a.d.OpenLayoutDir == nil || a.d.ExportMaterial == nil {
 		return errors.New("this build cannot write a sealed layout")
 	}
 	info, err := a.workspaceInfo()
@@ -152,9 +151,8 @@ func (a *app) convertToLayout(ctx context.Context, toLayout string, noCheckpoint
 		return err
 	}
 	defer a.destroyPINs()
-	now := time.Now
 	in := layoutexport.Input{
-		Dir: dir, WorkspaceID: info.ID, Now: now, AdoptLayout: adopt,
+		Dir: dir, WorkspaceID: info.ID, Clock: a.clock(), AdoptLayout: adopt,
 		Notify: func(m string) { fmt.Fprintln(a.d.Err, "note: "+textsafe.Text(m)) },
 		Unlock: func(ctx context.Context) (layoutexport.Material, error) {
 			var pass *secret.Buffer
@@ -168,7 +166,7 @@ func (a *app) convertToLayout(ctx context.Context, toLayout string, noCheckpoint
 				}
 				defer pass.Destroy()
 			}
-			taken, err := a.d.Sealed.ExportMaterial(ctx, a.workspaceFile(), pass, fo)
+			taken, err := a.d.ExportMaterial(ctx, a.workspaceFile(), pass, fo)
 			if err != nil {
 				return layoutexport.Material{}, a.exportUnlockError(err, factors)
 			}

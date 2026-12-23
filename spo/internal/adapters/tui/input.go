@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"strings"
 	"unicode/utf8"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
@@ -26,12 +25,12 @@ func (l *lineInput) handle(k keyInput) bool {
 	case k.text != "":
 		l.insert(k.text)
 		return true
-	case k.name == "backspace":
+	case k.is(km.Edit.Erase):
 		if n := len(l.runes); n > 0 {
 			l.runes = l.runes[:n-1]
 		}
 		return true
-	case k.name == "ctrl+u":
+	case k.is(km.Edit.Clear):
 		l.runes = nil
 		return true
 	}
@@ -65,7 +64,7 @@ func (m *maskedInput) handle(k keyInput) bool {
 	case k.text != "":
 		m.insert(k.text)
 		return true
-	case k.name == "backspace":
+	case k.is(km.Edit.Erase):
 		if len(m.buf) > 0 {
 			_, size := utf8.DecodeLastRune(m.buf)
 			for i := len(m.buf) - size; i < len(m.buf); i++ {
@@ -74,7 +73,7 @@ func (m *maskedInput) handle(k keyInput) bool {
 			m.buf = m.buf[:len(m.buf)-size]
 		}
 		return true
-	case k.name == "ctrl+u":
+	case k.is(km.Edit.Clear):
 		m.clear()
 		return true
 	}
@@ -114,4 +113,5 @@ func (m *maskedInput) take() *secret.Buffer {
 	return secret.Take(b)
 }
 
-func (m *maskedInput) view() string { return strings.Repeat("•", m.n()) }
+// A masked input has no view of its own: every screen draws hidden()
+// (view_dialogs.go), the same mask whatever was typed (SPO-Xmail-SEC-721).

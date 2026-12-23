@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // Refusals shared by the use cases.
@@ -62,14 +63,9 @@ type Versions struct {
 // Dates are `date -R`.
 func rfc5322(t time.Time) string { return t.Format(time.RFC1123Z) }
 
-func now(c ports.Clock) string {
-	if c == nil {
-		return rfc5322(time.Now())
-	}
-	return rfc5322(c.Now())
-}
+func now(c ports.Clock) string { return rfc5322(c.Now()) }
 
-func checkSync(ctx context.Context, s ports.SyncChecker) error {
+func checkSync(ctx context.Context, s chainport.SyncChecker) error {
 	if s == nil {
 		return nil
 	}

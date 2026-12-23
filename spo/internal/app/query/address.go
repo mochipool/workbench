@@ -20,6 +20,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
 )
 
 // Refusals of QueryAddress.
@@ -59,19 +61,19 @@ type QueryAddress struct {
 	// Store resolves a name to its `<name>.addr` or `<name>.staking.addr`;
 	// nil means only literal addresses are accepted.
 	Store     ports.NamedStore
-	Addresses ports.AddressInspector
-	Utxos     ports.UtxoReader
-	Rewards   ports.RewardAccountReader
+	Addresses chainport.AddressInspector
+	Utxos     chainport.UtxoReader
+	Rewards   chainport.RewardAccountReader
 	// Pools adds the delegated pool's name and ticker to a stake report
 	// (SPO-01queryAddress-EXT-004); optional, a failure shows nothing.
-	Pools ports.PoolStateReader
+	Pools chainport.PoolStateReader
 	// Snapshot is set in offline mode: the report then carries the date of
 	// the snapshot and its `used` flag, since the data may be stale (the
 	// port note of 01_queryAddress).
-	Snapshot ports.BundleReader
+	Snapshot transferport.BundleReader
 	// Sync is set in the full online mode: a payment query needs a synced
 	// node (SPO-01queryAddress-PRE-002). The light mode has no sync check.
-	Sync ports.SyncChecker
+	Sync chainport.SyncChecker
 	// Handles resolves an ADA Handle argument to the address that holds it,
 	// verified against the chain (satisfied by handles.Resolver). Nil keeps the
 	// refusal with ErrAdaHandleUnsupported.
@@ -181,7 +183,7 @@ func (uc QueryAddress) Run(ctx context.Context, word string) (AddressReport, err
 	switch {
 	case info.Kind.IsPayment():
 		err = uc.payment(ctx, &rep)
-	case info.Kind == ports.AddrReward:
+	case info.Kind == chainport.AddrReward:
 		err = uc.stake(ctx, &rep)
 	default:
 		return AddressReport{}, ErrAddressType
@@ -223,7 +225,7 @@ func (uc QueryAddress) resolve(ctx context.Context, word string) (name, addr str
 			return n, strings.TrimSpace(addr), nil, nil
 		}
 	}
-	if info, ierr := uc.Addresses.InspectAddress(chain.Address(word)); ierr == nil && (info.Kind.IsPayment() || info.Kind == ports.AddrReward) {
+	if info, ierr := uc.Addresses.InspectAddress(chain.Address(word)); ierr == nil && (info.Kind.IsPayment() || info.Kind == chainport.AddrReward) {
 		return "", word, nil, nil
 	}
 	if handleRoot.MatchString(strings.ToLower(word)) || handleSub.MatchString(strings.ToLower(word)) {

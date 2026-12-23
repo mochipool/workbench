@@ -15,6 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -32,12 +33,12 @@ type fakeColdGen struct {
 	err   error
 }
 
-func (f *fakeColdGen) GenerateCold(context.Context) (ports.KeyPair, error) {
+func (f *fakeColdGen) GenerateCold(context.Context) (keyport.KeyPair, error) {
 	f.calls++
 	if f.err != nil {
-		return ports.KeyPair{}, f.err
+		return keyport.KeyPair{}, f.err
 	}
-	return ports.KeyPair{
+	return keyport.KeyPair{
 		VKey: []byte(fakeEnv("StakePoolVerificationKey_ed25519", "Stake Pool Operator Verification Key", coldPubHex)),
 		SKey: secret.Take([]byte(fakeEnv("StakePoolSigningKey_ed25519", "Stake Pool Operator Signing Key", coldSeedHex))),
 	}, nil
@@ -45,9 +46,9 @@ func (f *fakeColdGen) GenerateCold(context.Context) (ports.KeyPair, error) {
 
 type fakeVrfGen struct{ calls int }
 
-func (f *fakeVrfGen) GenerateVRF(context.Context) (ports.KeyPair, error) {
+func (f *fakeVrfGen) GenerateVRF(context.Context) (keyport.KeyPair, error) {
 	f.calls++
-	return ports.KeyPair{
+	return keyport.KeyPair{
 		VKey: []byte(fakeEnv("VrfVerificationKey_PraosVRF", "VRF Verification Key", coldPubHex)),
 		SKey: secret.Take([]byte(fakeEnv("VrfSigningKey_PraosVRF", "VRF Signing Key", coldSeedHex))),
 	}, nil

@@ -1,10 +1,12 @@
 package registry
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +21,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/tokenmeta"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // Refusals of the registry use cases.
@@ -35,6 +39,8 @@ var (
 	ErrNoLogoSource = errors.New("the asset record names a logo file, and no file reader is wired")
 	// ErrLogoFile: the logo file cannot be read (SPO-12a-PRE-006).
 	ErrLogoFile = errors.New("the logo file cannot be read")
+	// ErrRecordChanged: the asset record is not the one the entry was signed from.
+	ErrRecordChanged = fmt.Errorf("%w: the asset record changed while its registry entry was made, and the entry was not stored; run the command again", ports.ErrConflict)
 )
 
 // GenerateTokenMetadata builds the CIP-26 registry entry of an asset, signs it
@@ -49,21 +55,39 @@ var (
 // signer holds is signed in the signer.
 type GenerateTokenMetadata struct {
 	Store   ports.NamedStore
-	Signers ports.SignerDirectory
+	Signers keyport.SignerDirectory
 	Clock   ports.Clock
 	// Logos reads the file `metaLogoPNG` names; nil refuses a record that
 	// names one.
-	Logos ports.LogoFileReader
+	Logos assetport.LogoFileReader
 }
 
 // GenerateRequest names the asset: `<policy>.<asset>`, a trailing `.asset`
 // dropped (SPO-12a-IF-001).
 type GenerateRequest struct {
 	Asset string
+	// Set gives fields of the record (Fields) new values before the entry is
+	// signed; the record is created first when there is none.
+	Set map[string]string
+}
+
+// Fields are the keys of the asset record that the operator edits and the
+// registry entry is built from (SPO-12a-OUT-001), in the record's order.
+func Fields() []string {
+	return []string{"metaName", "metaDescription", "metaDecimals", "metaTicker", "metaUrl", "metaLogoPNG"}
+}
+
+// Edit is what GenerateRequest.Set did to the record.
+type Edit struct {
+	// Done: the fields are stored; Created: in a new record.
+	Done, Created bool
 }
 
 // Generated is the result. Nothing in it is secret.
 type Generated struct {
+	// Edit is set, with Record and Subject, also beside an error that came after
+	// the fields were stored.
+	Edit Edit
 	// Created: the record did not exist, it was created and nothing else was
 	// done (SPO-12a-OUT-001). The operator fills in the meta fields and runs
 	// again.
@@ -142,19 +166,116 @@ func (uc GenerateTokenMetadata) Run(ctx context.Context, req GenerateRequest) (G
 	if uc.Store == nil || uc.Signers == nil || uc.Clock == nil {
 		return Generated{}, fmt.Errorf("%w: a store, a signer directory and a clock are needed", ErrMisconfigured)
 	}
-	ref, err := dassets.ParseRef(req.Asset)
+	if len(req.Set) == 0 {
+		return uc.generate(ctx, req.Asset)
+	}
+	res, err := uc.edit(ctx, req.Asset, req.Set)
 	if err != nil {
 		return Generated{}, err
+	}
+	signed, err := uc.generate(ctx, req.Asset)
+	if err != nil {
+		return res, err
+	}
+	signed.Edit = res.Edit
+	return signed, nil
+}
+
+func recordRef(ref dassets.Ref) ports.NamedRef {
+	return ports.NamedRef{Name: dassets.RecordName(ref.Policy, ref.Asset), Kind: ports.AssetFile}
+}
+
+// edit stores the fields, in a new record when there is none. The record is
+// looked for in the transaction that writes, so one that appeared since the
+// first look is edited and not replaced. The values are the operator's own
+// words; they are validated when the entry is built.
+//
+// spec: SPO-Xconfirm-INV-803
+func (uc GenerateTokenMetadata) edit(ctx context.Context, asset string, set map[string]string) (Generated, error) {
+	for k, v := range set {
+		if !slices.Contains(Fields(), k) || strings.ContainsAny(v, "\r\n") {
+			return Generated{}, fmt.Errorf("%s is not a field of the registry entry, or its value is not one line", k)
+		}
+	}
+	ref, err := dassets.ParseRef(asset)
+	if err != nil {
+		return Generated{}, err
+	}
+	res := Generated{Record: recordRef(ref)}
+	var have bool
+	if err := uc.Store.View(ctx, func(r ports.NamedReader) (err error) { have, err = r.Exists(res.Record); return err }); err != nil {
+		return Generated{}, err
+	}
+	var fresh dassets.Record
+	if !have {
+		// a record is made for a policy that can sign, and for no other
+		p, err := uc.look(ctx, asset)
+		if err != nil {
+			return Generated{}, err
+		}
+		fresh, res.Subject = p.first(), dassets.Subject(p.asset)
+	}
+	if err := uc.Store.Update(ctx, func(w ports.NamedWriter) error {
+		res.Edit = Edit{}
+		rec := fresh
+		b, err := w.Get(res.Record)
+		switch {
+		case errors.Is(err, ports.ErrNotFound) && !have:
+			res.Edit.Created = true
+		case err != nil:
+			return err
+		default:
+			if rec, err = dassets.ParseRecord(b); err != nil {
+				return fmt.Errorf("%s: %w", res.Record, err)
+			}
+		}
+		for _, f := range Fields() {
+			if v, ok := set[f]; ok {
+				rec.Set(f, v)
+			}
+		}
+		res.Edit.Done = true
+		return w.Put(res.Record, rec.Marshal())
+	}); err != nil {
+		return Generated{}, err
+	}
+	return res, nil
+}
+
+// looked is what the store says of an asset before anything is written.
+type looked struct {
+	asset    chain.AssetID
+	name     dassets.Name
+	record   ports.NamedRef
+	recBytes []byte
+	haveRec  bool
+	script   []byte
+	key      custody.KeyRef
+	vkey     [32]byte
+	hasVKey  bool
+	now      time.Time
+}
+
+func (l looked) first() dassets.Record {
+	return firstRun(l.asset, l.name, dassets.ValidBefore(dassets.Expiry(l.script)), l.now)
+}
+
+// look reads the policy and the record, and has the signing plan refuse a key
+// that cannot sign.
+func (uc GenerateTokenMetadata) look(ctx context.Context, assetArg string) (looked, error) {
+	ref, err := dassets.ParseRef(assetArg)
+	if err != nil {
+		return looked{}, err
 	}
 	name, err := dassets.ParseName(ref.Asset)
 	if err != nil {
-		return Generated{}, err
+		return looked{}, err
 	}
 	policyName, err := assets.PolicyName(ref.Policy)
 	if err != nil {
-		return Generated{}, err
+		return looked{}, err
 	}
-	recRef := ports.NamedRef{Name: dassets.RecordName(ref.Policy, ref.Asset), Kind: ports.AssetFile}
+	recRef := recordRef(ref)
 
 	var script []byte
 	var idHex string
@@ -207,29 +328,37 @@ func (uc GenerateTokenMetadata) Run(ctx context.Context, req GenerateRequest) (G
 		}
 		return err
 	}); err != nil {
-		return Generated{}, err
+		return looked{}, err
 	}
 
-	if _, err := ports.PlanSignatures(uc.Signers, []custody.Slot{{
+	if _, err := keyport.PlanSignatures(uc.Signers, []custody.Slot{{
 		Label: "sign the token-registry entry", Key: keyRef,
 		Demand: custody.Demand{Role: custody.RolePolicy, Operation: custody.OpSignRegistryEntry},
 	}}); err != nil {
-		return Generated{}, err
+		return looked{}, err
 	}
 
 	var asset chain.AssetID
 	pid, err := hex.DecodeString(idHex)
 	if err != nil || len(pid) != 28 {
-		return Generated{}, fmt.Errorf("%w: %s.policy.id is not a 56-digit policy id", ErrPolicyFiles, policyName)
+		return looked{}, fmt.Errorf("%w: %s.policy.id is not a 56-digit policy id", ErrPolicyFiles, policyName)
 	}
 	copy(asset.Policy[:], pid)
 	asset.Name = name.Bytes
-	now := uc.Clock.Now()
+	return looked{asset: asset, name: name, record: recRef, recBytes: recBytes, haveRec: haveRec,
+		script: script, key: keyRef, vkey: policyVKey, hasVKey: hasVKey, now: uc.Clock.Now()}, nil
+}
+
+func (uc GenerateTokenMetadata) generate(ctx context.Context, assetArg string) (Generated, error) {
+	l, err := uc.look(ctx, assetArg)
+	if err != nil {
+		return Generated{}, err
+	}
+	recRef, asset, now, keyRef, script := l.record, l.asset, l.now, l.key, l.script
 
 	// First run: create the record and stop (SPO-12a-OUT-001).
-	if !haveRec {
-		validBefore := dassets.ValidBefore(dassets.Expiry(script))
-		rec := firstRun(asset, name, validBefore, now)
+	if !l.haveRec {
+		rec := l.first()
 		if err := uc.Store.Update(ctx, func(w ports.NamedWriter) error {
 			if ok, err := w.Exists(recRef); err != nil || ok {
 				if err == nil {
@@ -244,7 +373,7 @@ func (uc GenerateTokenMetadata) Run(ctx context.Context, req GenerateRequest) (G
 		return Generated{Created: true, Record: recRef, Subject: dassets.Subject(asset)}, nil
 	}
 
-	rec, err := dassets.ParseRecord(recBytes)
+	rec, err := dassets.ParseRecord(l.recBytes)
 	if err != nil {
 		return Generated{}, fmt.Errorf("%s: %w", recRef, err)
 	}
@@ -287,7 +416,7 @@ func (uc GenerateTokenMetadata) Run(ctx context.Context, req GenerateRequest) (G
 	if err != nil {
 		return Generated{}, err
 	}
-	signer, ok := sg.(ports.RegistrySigner)
+	signer, ok := sg.(assetport.RegistrySigner)
 	if !ok {
 		return Generated{}, ErrNoSigner
 	}
@@ -295,11 +424,11 @@ func (uc GenerateTokenMetadata) Run(ctx context.Context, req GenerateRequest) (G
 	if err != nil {
 		return Generated{}, err
 	}
-	demanded, err := demandedPolicyKeys(hasVKey, policyVKey, script)
+	demanded, err := demandedPolicyKeys(l.hasVKey, l.vkey, script)
 	if err != nil {
 		return Generated{}, err
 	}
-	entry, err := tokenmeta.Build(ctx, subject, script, f, seq, func(ctx context.Context, msgs [][32]byte) ([]tokenmeta.Attestation, error) {
+	entry, err := tokenmeta.Build(subject, script, f, seq, func(msgs [][32]byte) ([]tokenmeta.Attestation, error) {
 		got, err := signer.SignRegistryMessages(ctx, key, msgs)
 		if err != nil {
 			return nil, fmt.Errorf("sign the registry entry: %w", err)
@@ -324,7 +453,19 @@ func (uc GenerateTokenMetadata) Run(ctx context.Context, req GenerateRequest) (G
 	rec.Set("lastUpdate", now.Format(time.RFC1123Z))
 	rec.Set("lastAction", "created Token-Registry-JSON")
 	file := ports.NamedRef{Name: subject, Kind: ports.TokenRegistration}
+	// The signature was made outside of a transaction. A record that changed in the
+	// meantime (a settled mint, another run) is not written over: the entry was
+	// made from other fields, or has a sequence number that is taken.
+	//
+	// spec: SPO-Xconfirm-INV-803
 	if err := uc.Store.Update(ctx, func(w ports.NamedWriter) error {
+		cur, err := w.Get(recRef)
+		if err != nil && !errors.Is(err, ports.ErrNotFound) {
+			return err
+		}
+		if err != nil || !bytes.Equal(cur, l.recBytes) {
+			return fmt.Errorf("%w (%s)", ErrRecordChanged, recRef)
+		}
 		if err := w.Put(recRef, rec.Marshal()); err != nil {
 			return err
 		}
@@ -360,7 +501,7 @@ func demandedPolicyKeys(hasVKey bool, vkey [32]byte, script []byte) ([]identity.
 
 // verifyAttestation accepts an attestation only through custody's verifier,
 // against one of the demanded identities.
-func verifyAttestation(msg [32]byte, a ports.RegistryAttestation, demanded []identity.Ref) error {
+func verifyAttestation(msg [32]byte, a assetport.RegistryAttestation, demanded []identity.Ref) error {
 	err := custody.ErrMessageKey
 	for _, want := range demanded {
 		if err = custody.VerifyRegistryAttestation(msg, a.PublicKey, a.Signature, want); err == nil {

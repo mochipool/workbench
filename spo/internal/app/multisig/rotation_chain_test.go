@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/envelope"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 
+	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
@@ -30,7 +32,7 @@ func (s *scene) bobRotatesAndCoordAccepts() party.Fingerprint {
 		s.t.Fatal(err)
 	}
 	s.bc.Take()
-	if h, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, ports.ViaFile)); err != nil || h.Effect != "rotation-pending" {
+	if h, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, envelopeport.ViaFile)); err != nil || h.Effect != "rotation-pending" {
 		s.t.Fatalf("announcement: %+v, %v", h, err)
 	}
 	if _, err := s.C.Node().AcceptRotation(ctx, "bob", s.coordTyped(done.New), s.C.Coordinator().OnRotate); err != nil {
@@ -74,12 +76,12 @@ func TestAPartyWithANodeKeyCanRotateTwiceAndBeEnrolledAgain(t *testing.T) {
 	}
 }
 
-// The node key is not rotated: a statement whose new identity has another node
-// key than the sender's enrolled one is refused when it arrives and never stored
-// as pending.
+// A statement whose new identity has lost the node key is refused when it arrives. One
+// with another node key waits for the operator like any rotation, marked as replacing
+// it, and changes nothing by itself.
 //
-// spec: SPO-Xparty-INV-030, SPO-Xparty-INV-031
-func TestRotationToAnotherNodeKeyIsRefusedAtReceipt(t *testing.T) {
+// spec: SPO-Xparty-INV-030, SPO-Xparty-INV-031, SPO-Xparty-INV-107
+func TestRotationAndTheNodeKeyAtReceipt(t *testing.T) {
 	s := newScene(t, sceneOpt{})
 	oldNode, newNode := party.NodeKey{0xd, 1}, party.NodeKey{0xd, 2}
 	old, err := envelope.Generate("rogue", &oldNode, s.clock.Now(), rand.Reader)
@@ -87,11 +89,6 @@ func TestRotationToAnotherNodeKeyIsRefusedAtReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer old.Destroy()
-	next, err := envelope.Generate("rogue", &newNode, s.clock.Now(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer next.Destroy()
 	doc, err := envelope.EncodeDocument(old)
 	if err != nil {
 		t.Fatal(err)
@@ -111,26 +108,46 @@ func TestRotationToAnotherNodeKeyIsRefusedAtReceipt(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	stmt, err := envelope.NewRotation(old, next, s.clock.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
 	local, err := s.C.Kit.Local(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	to := local.Identity()
 	local.Destroy()
-	env, _, err := envelope.Seal(old, to, party.RotationAnnouncement{Statement: stmt}, s.clock.Now(), s.clock.Now().Add(time.Hour), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
+	announce := func(node *party.NodeKey) multisig.Handled {
+		t.Helper()
+		next, err := envelope.Generate("rogue", node, s.clock.Now(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer next.Destroy()
+		stmt, err := envelope.NewRotation(old, next, s.clock.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		env, _, err := envelope.Seal(old, to, party.RotationAnnouncement{Statement: stmt}, s.clock.Now(), s.clock.Now().Add(time.Hour), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, envelopeport.ViaFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
 	}
-	h, err := s.C.Coordinator().Handle(ctx, partyrig.Received(env, ports.ViaFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustRefuse(t, h, "node key")
+	mustRefuse(t, announce(nil), "node key")
 	if pend, _ := s.C.Node().PendingRotations(ctx); len(pend) != 0 {
-		t.Fatalf("a statement that changes the node key is pending: %+v", pend)
+		t.Fatalf("a statement that takes the node key away is pending: %+v", pend)
+	}
+	if h := announce(&newNode); h.Refused || h.Effect != "rotation-pending" {
+		t.Fatalf("%+v", h)
+	}
+	if pend, _ := s.C.Node().PendingRotations(ctx); len(pend) != 1 || !pend[0].NewNode {
+		t.Fatalf("pending: %+v", pend)
+	}
+	for _, p := range registry(t, s.C) {
+		if p.Name == "rogue" && (p.Fingerprint != old.Fingerprint() || *p.Identity.Node != oldNode) {
+			t.Error("the announcement changed the registry")
+		}
 	}
 }

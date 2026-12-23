@@ -12,13 +12,13 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 // LightParameters reads the hosted "light-mode parameters" file that upstream
 // fetches from lightModeParametersURL (SPO-Clight-EXT-001, SPO-Cconf-EXT-001).
 //
-// It is a second constructor behind the same ports.ProtocolParametersReader,
+// It is a second constructor behind the same chainport.ProtocolParametersReader,
 // not part of Client, because it is a different provider: a third-party file
 // host with no Koios token (SPO-Clight-INV-004), a different document shape
 // (cardano-cli camelCase JSON plus a "sposcriptsLightMode" metadata object,
@@ -30,9 +30,12 @@ type LightParameters struct {
 	cli     string
 	now     func() time.Time
 	rawHost string
+	// file, when set, is a copy of the document the operator fetched. It is
+	// read instead of the host and checked by the same rules.
+	file []byte
 }
 
-var _ ports.ProtocolParametersReader = (*LightParameters)(nil)
+var _ chainport.ProtocolParametersReader = (*LightParameters)(nil)
 
 // LightConfig builds a LightParameters.
 type LightConfig struct {
@@ -47,6 +50,31 @@ type LightConfig struct {
 
 // MaxLightAge is how old lastUpdate may be (SPO-Cconf-PRE-006: 6 hours).
 const MaxLightAge = 6 * time.Hour
+
+// NewLightParametersFile reads the document from a copy the operator fetched,
+// for when the host cannot be reached from this computer. Everything the
+// fetched document is checked for is checked: size, form, lastUpdate (six
+// hours), network magic and, with LocalCLI, the cardano-cli version
+// (SPO-Xparams-INV-001). cfg.URL is not used; name names the file in messages and
+// as the source.
+func NewLightParametersFile(name string, data []byte, cfg LightConfig) (*LightParameters, error) {
+	if cfg.Magic == "" {
+		return nil, errors.New("koios light parameters: expected network magic is required")
+	}
+	max := cfg.MaxBody
+	if max <= 0 {
+		max = defaultMaxBody
+	}
+	if int64(len(data)) > max {
+		return nil, fmt.Errorf("the parameters file is larger than %d bytes", max)
+	}
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
+	return &LightParameters{c: &Client{source: chain.Source("parameters file " + name)},
+		magic: cfg.Magic, cli: cfg.LocalCLI, now: now, file: append([]byte{}, data...)}, nil
+}
 
 // NewLightParameters validates the configuration.
 func NewLightParameters(cfg LightConfig) (*LightParameters, error) {
@@ -78,7 +106,7 @@ func NewLightParameters(cfg LightConfig) (*LightParameters, error) {
 	return &LightParameters{c: c, magic: cfg.Magic, cli: cfg.LocalCLI, now: now}, nil
 }
 
-// Source implements ports.ChainSource.
+// Source implements chainport.ChainSource.
 func (l *LightParameters) Source() chain.Source { return l.c.source }
 
 type lightDoc struct {
@@ -116,6 +144,9 @@ type lightDoc struct {
 // versionCLI (SPO-Cconf-PRE-008). Upstream's unspecified behaviour for a
 // missing or unparsable lastUpdate (Cconf open question) is a refusal here.
 func (l *LightParameters) fetch(ctx context.Context) ([]byte, lightDoc, error) {
+	if l.file != nil {
+		return l.parse(l.file)
+	}
 	// SPO-Clight-EXT-001: cache-buster rnd=<unix seconds>, no-cache header,
 	// no Koios authorization (auth false). Compression is negotiated by the
 	// Go transport.
@@ -131,6 +162,11 @@ func (l *LightParameters) fetch(ctx context.Context) ([]byte, lightDoc, error) {
 		return nil, lightDoc{}, fmt.Errorf("koios light parameters: %s%s answered HTTP %d",
 			l.c.base.Host, l.c.base.Path, status)
 	}
+	return l.parse(body)
+}
+
+// parse checks a document, fetched or given.
+func (l *LightParameters) parse(body []byte) ([]byte, lightDoc, error) {
 	var d lightDoc
 	if err := strictUnmarshal(body, &d); err != nil {
 		return nil, lightDoc{}, fmt.Errorf("koios light parameters: not a JSON parameters document: %w", err)

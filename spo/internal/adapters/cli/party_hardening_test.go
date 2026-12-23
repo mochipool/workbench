@@ -17,8 +17,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
@@ -32,16 +33,16 @@ func lastLines(s string, n int) string {
 func paddedReview() multisig.Review {
 	fl := party.Flow{Checked: false, NotChecked: party.NotCheckedText, NetExcludesInputs: true, PaymentWitnessElsewhere: true,
 		NetLovelace: 7_000_000, ToOthersLovelace: 123_000_000, UnstatedDeposits: 1}
-	var view party.TxView
+	var view txview.TxView
 	for i := 0; i < 5000; i++ {
 		addr := fmt.Sprintf("addr_test1pad%05d", i)
 		fl.Outputs = append(fl.Outputs, party.FlowOutput{Address: addr, Lovelace: uint64(1_000_000 + i)})
-		view.Outputs = append(view.Outputs, party.ViewOutput{Address: addr, Lovelace: uint64(1_000_000 + i)})
-		view.Inputs = append(view.Inputs, party.ViewInput{Index: uint32(i)})
+		view.Outputs = append(view.Outputs, txview.ViewOutput{Address: addr, Lovelace: uint64(1_000_000 + i)})
+		view.Inputs = append(view.Inputs, txview.ViewInput{Index: uint32(i)})
 	}
-	aux := &party.AuxView{}
+	aux := &txview.AuxView{}
 	for i := 0; i < 3000; i++ {
-		aux.Labels = append(aux.Labels, party.AuxLabel{Label: uint64(i), Value: strings.Repeat("x", 5000), Messages: []string{"m", "n", "o", "p", "q"}})
+		aux.Labels = append(aux.Labels, txview.AuxLabel{Label: uint64(i), Value: strings.Repeat("x", 5000), Messages: []string{"m", "n", "o", "p", "q"}})
 	}
 	rv := multisig.Review{Coordinator: "coord", Via: "file", Role: custody.RoleStake, Flow: fl, View: view, Aux: aux, ClaimedPurpose: strings.Repeat("pad ", 5000)}
 	rv.RequestID[0], rv.BodyHash[0] = 0xab, 0xcd
@@ -278,7 +279,7 @@ func TestConnectResetsTheBackoffAfterAFrame(t *testing.T) {
 		case 3:
 			n.client.cfg.Hello(context.Background())
 			ref := n.openCollection()
-			pipe := partyrig.NewPipe(ports.ViaNetwork)
+			pipe := partyrig.NewPipe(envelopeport.ViaNetwork)
 			if _, err := n.C.Coordinator().RequestSignatures(context.Background(), multisig.RequestInput{Ref: ref, Purpose: "x"}, pipe.Transport()); err != nil {
 				return err
 			}
@@ -315,7 +316,7 @@ func TestOnlyTheRequestsOfOneCollectionAreFlushed(t *testing.T) {
 	ref2 := openRegistrationFor(t, s.C, "reg2", "carol", [28]byte(chash))
 	ctx := context.Background()
 	for _, ref := range []multisig.CollectionRef{s.ref, ref2} {
-		if _, err := s.C.Coordinator().RequestSignatures(ctx, multisig.RequestInput{Ref: ref, Renew: true}, ports.FileTransport(nil)); err != nil {
+		if _, err := s.C.Coordinator().RequestSignatures(ctx, multisig.RequestInput{Ref: ref, Renew: true}, envelopeport.FileTransport(nil)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -334,7 +335,7 @@ func TestOnlyTheRequestsOfOneCollectionAreFlushed(t *testing.T) {
 	defer bag.Close()
 	only := onlyCollection{ob: ob, collection: want}
 	narrowed := bag.Transport().Only(only.allow)
-	if narrowed.Kind() != ports.ViaFile {
+	if narrowed.Kind() != envelopeport.ViaFile {
 		t.Fatalf("narrowing changed the kind to %v", narrowed.Kind())
 	}
 	n, err := ob.Flush(ctx, narrowed)
@@ -370,7 +371,7 @@ func TestOutboxExportListsRecipientsAndAsksWhenThereAreSeveral(t *testing.T) {
 	ref2 := openRegistrationFor(t, s.C, "reg2", "carol", [28]byte(chash))
 	ctx := context.Background()
 	for _, ref := range []multisig.CollectionRef{s.ref, ref2} {
-		if _, err := s.C.Coordinator().RequestSignatures(ctx, multisig.RequestInput{Ref: ref, Renew: true}, ports.FileTransport(nil)); err != nil {
+		if _, err := s.C.Coordinator().RequestSignatures(ctx, multisig.RequestInput{Ref: ref, Renew: true}, envelopeport.FileTransport(nil)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -413,7 +414,7 @@ func mustGlob(t *testing.T, pat string) []string {
 	return m
 }
 
-var _ = pool.Slot{}
+var _ = signing.Slot{}
 
 // request export hands the transport only the sender that is limited to its
 // collection (the command-level behaviour is covered end to end in cmd/spo,

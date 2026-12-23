@@ -8,7 +8,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/governance"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Explain wraps err so that it prints as msg and still unwraps to err. The
@@ -52,6 +53,9 @@ func explain(err error) error {
 	if errors.As(err, &ex) {
 		return err // already has its own advice
 	}
+	if msg, ok := explainState(err); ok {
+		return &explained{msg: msg, err: err}
+	}
 	var msg string
 	switch {
 	case errors.Is(err, ErrOutcomeUnknown):
@@ -82,11 +86,13 @@ func explain(err error) error {
 // declare into what to do next. The ones the hardware adapter declares are
 // mapped in the composition root (Deps.MapError).
 func explainHardware(err error) error {
-	var notCanon *ports.ErrNotHardwareCanonical
+	var notCanon *txport.ErrNotHardwareCanonical
 	var msg string
 	switch {
-	case errors.Is(err, txflow.ErrNoCanonicalizer), errors.Is(err, ports.ErrNoHardwareSigner):
+	case errors.Is(err, txflow.ErrNoCanonicalizer), errors.Is(err, keyport.ErrNoHardwareSigner):
 		msg = err.Error() + "\nThis build cannot drive a hardware wallet: its release set has no cardano-hw-cli (see `spo capabilities`, hardware-wallet). Run the packaged binary (nix run .#spo), or use keys held in the workspace. Nothing was signed, submitted or queued"
+	case errors.Is(err, txflow.ErrDevicePayer):
+		msg = err.Error() + "\nNothing was signed, submitted or queued"
 	case errors.Is(err, txflow.ErrMixedHolders):
 		msg = err.Error() + "\nUse a paying address whose key is on the same device, or keep every key of this transaction in the workspace. Nothing was signed, submitted or queued"
 	case errors.Is(err, governance.ErrUnrestrictedNeeded):

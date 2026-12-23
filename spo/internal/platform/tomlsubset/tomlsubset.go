@@ -1,8 +1,7 @@
 // Package tomlsubset parses the small subset of TOML that the workspace file
-// (adapters/config) and the relay's configuration file (adapters/relayconfig)
-// are written in. It is a pure helper with no I/O, in the platform layer so
-// that two adapters can share it. The standard library has no TOML parser and
-// the files need nothing more.
+// (adapters/config) is written in. It is a pure helper with no I/O, in the
+// platform layer so that adapters can share it. The standard library has no
+// TOML parser and the file needs nothing more.
 //
 // Supported:
 //
@@ -19,7 +18,7 @@
 // integers, arrays of anything but strings, a key that occurs twice in a table,
 // a plain table that occurs twice.
 //
-// Control characters (SPO-Xmailbox-SEC-019): every control character other
+// Control characters (SPO-Xpeerlink-SEC-019): every control character other
 // than tab is refused anywhere in a line, comments included. A carriage return
 // is accepted only as the CR of a CRLF line ending. A bare CR would hide the
 // text after it from a person reading the file on a terminal while the parser

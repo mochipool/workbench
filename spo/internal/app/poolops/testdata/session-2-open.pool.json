@@ -1,0 +1,88 @@
+{
+  "---": "--- DO NOT EDIT OR DELETE BELOW THIS LINE ---",
+  "poolCost": "340000000",
+  "poolExtendedMetaUrl": "",
+  "poolID": "a643218ea4d687541135f2f229c43ee51f05753a33356889fcf331f8",
+  "poolIDbech": "pool15epjrr4y66r4gyf47tezn3p7u50s2af6xv6k3z0u7vclscgy7n0",
+  "poolMargin": "0.10",
+  "poolMetaDescription": "A pool for tests",
+  "poolMetaHash": "0cef21e38a29cbf1a0b72c937cb321cc9716faf8792c003e53fec27e194f565b",
+  "poolMetaHomepage": "https://example.org",
+  "poolMetaName": "My Pool",
+  "poolMetaTicker": "MYPL",
+  "poolMetaUrl": "https://example.org/mypool.metadata.json",
+  "poolName": "mypool",
+  "poolOwner": [
+    {
+      "ownerName": "alice",
+      "ownerWitness": "local"
+    },
+    {
+      "ownerName": "bob",
+      "ownerWitness": "external"
+    }
+  ],
+  "poolPledge": "100000000000",
+  "poolRelays": [
+    {
+      "relayEntry": "relay.example.org",
+      "relayPort": "3001",
+      "relayType": "dns"
+    }
+  ],
+  "poolRewards": "alice",
+  "regCertCreated": "Mon, 16 Nov 2026 12:00:00 +0000",
+  "regCertFile": "mypool.pool.cert",
+  "regWitness": {
+    "id": 1794830400,
+    "type": "PoolRegistration",
+    "ttl": 101000,
+    "regPayName": "pay",
+    "txBody": {
+      "type": "Tx ConwayEra",
+      "description": "Ledger Cddl Format",
+      "cborHex": "84a500d9010282825820010000000000000000000000000000000000000000000000000000000000000000825820020000000000000000000000000000000000000000000000000000000000000001018182581d6018e7a99488677f39a343cc71104017813e3de401e7397cad05e987191a3b97c6e7021a00030319031a00018a8804d90102838a03581ca643218ea4d687541135f2f229c43ee51f05753a33356889fcf331f85820809c959a7e83194490d6a06e8a7b8692d87670505f188721bbcad01e829247451b000000174876e8001a1443fd00d81e82010a581de01714d9d200c61f53f840cc33a2c62afdfbddcd9f8f4135c81c0ea3e6d9010282581c04bf6a25aaf816590ab7187c0db050af0a81e49c4d58b3c18a59229c581c1714d9d200c61f53f840cc33a2c62afdfbddcd9f8f4135c81c0ea3e6818301190bb97172656c61792e6578616d706c652e6f726782782868747470733a2f2f6578616d706c652e6f72672f6d79706f6f6c2e6d657461646174612e6a736f6e58200cef21e38a29cbf1a0b72c937cb321cc9716faf8792c003e53fec27e194f565b83028200581c1714d9d200c61f53f840cc33a2c62afdfbddcd9f8f4135c81c0ea3e6581ca643218ea4d687541135f2f229c43ee51f05753a33356889fcf331f883028200581c04bf6a25aaf816590ab7187c0db050af0a81e49c4d58b3c18a59229c581ca643218ea4d687541135f2f229c43ee51f05753a33356889fcf331f8a0f5f6"
+    },
+    "witnesses": {
+      "mypool.node": {
+        "witness": {
+          "type": "TxWitness ConwayEra",
+          "description": "Key Witness ShelleyEra",
+          "cborHex": "825820604b77091875fe29fdf914a27175118b6daa1202f3ed5be5e697dec654ccd7c5584064e1492e60d16dcae7b73d6b39eb790e46cf9e3b7a9999948efbaa2ba955a5ce91ef0a4757b0ec271a59d1e186a90482deadf685ef6a44e9b30df29084bfcf0b"
+        },
+        "role": "pool-cold",
+        "keyHash": "a643218ea4d687541135f2f229c43ee51f05753a33356889fcf331f8"
+      },
+      "pay": {
+        "witness": {
+          "type": "TxWitness ConwayEra",
+          "description": "Key Witness ShelleyEra",
+          "cborHex": "82582029bd0cfd86670d508c8b8f28877d3d4a08acc32dcbb8ed73e105d0e93c7833f75840c222d3deda88ab8e48e18f87ccd467372a6b3109672cacd0b051a17a0681d952b7cbfd4ee643c6a043ae91ca79026d75cfae5870c85853eb19a5994c47525702"
+        },
+        "role": "payment",
+        "keyHash": "18e7a99488677f39a343cc71104017813e3de401e7397cad05e98719"
+      },
+      "alice.staking": {
+        "witness": {
+          "type": "TxWitness ConwayEra",
+          "description": "Key Witness ShelleyEra",
+          "cborHex": "82582034afd90a2b3277fd302ce7694055784785e1580fe76e8ef3df8362c68b0520845840c24a43a30f083e17893afb9c0f86806ea99694bc87e8a063d8ae013f4e794b9933538ba15d96b9cdd337abe39d9836089cc3be80023e8ba21c82c13ae8717609"
+        },
+        "role": "stake",
+        "keyHash": "1714d9d200c61f53f840cc33a2c62afdfbddcd9f8f4135c81c0ea3e6"
+      },
+      "bob.staking": {
+        "witness": {},
+        "role": "stake",
+        "keyHash": "04bf6a25aaf816590ab7187c0db050af0a81e49c4d58b3c18a59229c",
+        "partyFingerprint": "e1e2000000000000000000000000000000000000"
+      }
+    },
+    "regPayAmount": 500197401,
+    "regPayReturn": 999802599,
+    "hardwareWalletIncluded": "no",
+    "metadataFilesList": "",
+    "version": 4,
+    "bodyHash": "d6358e38e74ad02ed1c6bc27b11e73d841c84c5c46da9f70c8a130656ae379df"
+  }
+}

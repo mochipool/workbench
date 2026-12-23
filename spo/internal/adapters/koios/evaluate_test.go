@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // The evaluator sends one JSON-RPC `evaluateTransaction` request to /ogmios
@@ -33,7 +33,7 @@ func TestEvaluateTxReadsTheBudgetOfEachRedeemer(t *testing.T) {
 	if !ok || len(got) != 2 {
 		t.Fatalf("reading %+v", rd)
 	}
-	want := []ports.EvaluatedRedeemer{
+	want := []txport.EvaluatedRedeemer{
 		{Tag: txbuild.RedeemProposing, Index: 0, Units: txbuild.ExUnits{Mem: 1234, Steps: 5678}},
 		{Tag: txbuild.RedeemProposing, Index: 1, Units: txbuild.ExUnits{Mem: 2_000_000, Steps: 3_000_000_000}},
 	}
@@ -72,7 +72,7 @@ func TestEvaluateTxReadsTheBudgetOfEachRedeemer(t *testing.T) {
 func TestEvaluateTxReportsAScriptFailure(t *testing.T) {
 	f := newFake().on("POST /api/v1/ogmios", ok(`{"jsonrpc":"2.0","method":"evaluateTransaction","error":{"code":3010,"message":"Some scripts of the transactions terminated with error(s).","data":[{"validator":{"index":0,"purpose":"propose"},"error":{"code":3012}}]},"id":null}`))
 	_, err := f.client(t).EvaluateTx(context.Background(), []byte{1})
-	if !errors.Is(err, ports.ErrScriptFailed) || !strings.Contains(err.Error(), "terminated with error") {
+	if !errors.Is(err, txport.ErrScriptFailed) || !strings.Contains(err.Error(), "terminated with error") {
 		t.Fatalf("%v", err)
 	}
 }

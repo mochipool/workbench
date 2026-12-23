@@ -7,7 +7,7 @@ import (
 	"fmt"
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
 )
 
 // VaultRegistry is the vault signer with the token-registry attestation added:
@@ -18,14 +18,14 @@ type VaultRegistry struct {
 	VaultSignatures
 }
 
-// Profile implements ports.Signer.
+// Profile implements keyport.Signer.
 func (v VaultRegistry) Profile() custody.Profile {
 	return v.VaultSignatures.Profile().Allow(custody.RolePolicy, custody.OpSignRegistryEntry)
 }
 
-// SignRegistryMessages implements ports.RegistrySigner. The key is opened in
+// SignRegistryMessages implements assetport.RegistrySigner. The key is opened in
 // guarded memory, used for the messages and wiped.
-func (v VaultRegistry) SignRegistryMessages(ctx context.Context, key custody.Key[custody.Policy], msgs [][32]byte) ([]ports.RegistryAttestation, error) {
+func (v VaultRegistry) SignRegistryMessages(ctx context.Context, key custody.Key[custody.Policy], msgs [][32]byte) ([]assetport.RegistryAttestation, error) {
 	ref := key.Ref()
 	if ref.Role != custody.RolePolicy {
 		return nil, fmt.Errorf("a registry entry is signed with a policy key, not a %s key", ref.Role)
@@ -38,7 +38,7 @@ func (v VaultRegistry) SignRegistryMessages(ctx context.Context, key custody.Key
 	if len(lk.VKey) != ed25519.PublicKeySize {
 		return nil, errors.New("the policy key has no 32-byte verification key")
 	}
-	out := make([]ports.RegistryAttestation, len(msgs))
+	out := make([]assetport.RegistryAttestation, len(msgs))
 	for i, m := range msgs {
 		sig, err := signWith(lk, m[:]) // a plain or an extended (mnemonic-derived) key
 		if err != nil || len(sig) != ed25519.SignatureSize {

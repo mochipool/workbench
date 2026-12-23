@@ -9,14 +9,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mochipool/workbench/spo/internal/app/hwkeys"
 	"github.com/mochipool/workbench/spo/internal/app/keyring"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
+	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // Refusals of the vote use cases.
@@ -118,6 +121,9 @@ type ActionView struct {
 	Title string
 	// Anchor is what was done with the on-chain anchor.
 	Anchor AnchorCheck
+	// Limits is what the list of actions and votes does not cover, empty when it is
+	// live: Earlier may then be missing or old.
+	Limits string
 }
 
 // Chooser asks the operator for a decision per action (SPO-24a-PR-001). The
@@ -138,19 +144,21 @@ type Chooser interface {
 // (SPO-24a-INV-006).
 type GenerateVote struct {
 	Store   ports.NamedStore
-	Votes   ports.VoteFileBuilder
-	Actions ports.GovActionReader
-	Params  ports.ProtocolParametersReader
-	Epoch   ports.EpochReader
+	Votes   governanceport.VoteFileBuilder
+	Actions governanceport.GovActionReader
+	Params  chainport.ProtocolParametersReader
+	Epoch   governanceport.EpochReader
 	Clock   ports.Clock
 	Chooser Chooser
 	// Anchors fetches the anchor of the vote and the on-chain anchors of the
 	// actions; a zero value has no fetcher.
 	Anchors AnchorSource
-	// Verifier checks the CIP-100/108 documents. It is optional by policy: with
-	// an anchor to process and no verifier the run is refused unless
-	// AnchorUnverifiedAcknowledged (SPO-24a-IN-002), and the decision is recorded.
-	Verifier                     ports.AnchorVerifier
+	// Verifier checks the author signatures of the CIP-100/108 documents. Without
+	// AnchorUnverifiedAcknowledged the run is refused when there is no verifier
+	// (SPO-24a-IN-002), when the vote's own document does not verify, and when the
+	// document of the one action named does not. With `all` the operator is shown
+	// the result and asked. The decision is recorded.
+	Verifier                     governanceport.AnchorVerifier
 	AnchorUnverifiedAcknowledged bool
 	// Offline composes the use case with a snapshot that cannot answer.
 	Offline bool
@@ -172,6 +180,8 @@ type VoteWritten struct {
 
 // VotesGenerated is the result.
 type VotesGenerated struct {
+	// Anchor says who signed the vote's own anchor document (VerdictLines).
+	Anchor    []string
 	Files     []VoteWritten
 	Skipped   int
 	Cancelled bool
@@ -221,20 +231,15 @@ func (uc GenerateVote) Run(ctx context.Context, req GenerateVoteRequest) (VotesG
 	if processesAnchors && uc.Verifier == nil && !uc.AnchorUnverifiedAcknowledged {
 		return res, ErrAnchorVerifierMissing
 	}
-	anchor, err := uc.Anchors.Resolve(ctx, req.URL, req.Hash)
+	rule := anchorRule{Anchors: uc.Anchors, Verifier: uc.Verifier, Ack: uc.AnchorUnverifiedAcknowledged}
+	if err := rule.gate(req.URL, req.Hash); err != nil {
+		return res, err
+	}
+	anchor, err := rule.resolve(ctx, req.URL, req.Hash)
 	if err != nil {
 		return res, err
 	}
-	if anchor.GivenHashDiffered {
-		res.Decisions = append(res.Decisions, "the given anchor hash differed from the document's and was replaced")
-	}
-	if anchor.Fetched && uc.Verifier != nil {
-		if _, _, err := verifyAnchor(ctx, uc.Verifier, false, ports.AnchorCIP100, anchor.Doc); err != nil {
-			return res, err
-		}
-	} else if anchor.Fetched {
-		res.Decisions = append(res.Decisions, "the vote's anchor document was not verified (no verifier wired, acknowledged)")
-	}
+	res.Anchor, res.Decisions = anchor.Lines, append(res.Decisions, anchor.Decisions...)
 
 	params, err := uc.Params.ProtocolParameters(ctx)
 	if err != nil {
@@ -272,14 +277,18 @@ func (uc GenerateVote) Run(ctx context.Context, req GenerateVoteRequest) (VotesG
 		if err := governance.CheckCanVote(voter.Role, a.Kind, params.ProtocolMajor, a.Security); err != nil {
 			return res, fmt.Errorf("%s: %w", a.ID.Hex(), err)
 		}
-		view := ActionView{State: a, Voter: voter, Earlier: a.Votes[voter]}
-		if !a.Anchor.IsZero() && uc.Anchors.Fetcher != nil {
-			view.Anchor, view.Title, err = uc.checkActionAnchor(ctx, a)
+		view := ActionView{State: a, Voter: voter, Earlier: a.Votes[voter], Limits: rd.Limits()}
+		if !a.Anchor.IsZero() {
+			view.Anchor, err = uc.Anchors.check(ctx, uc.Verifier, uc.AnchorUnverifiedAcknowledged, a.Anchor.URL, func(h [32]byte) bool { return h == a.Anchor.Hash })
 			if err != nil {
 				return res, err
 			}
-			if view.Anchor.Unverified != "" {
-				res.Decisions = append(res.Decisions, view.Anchor.Unverified)
+			if view.Anchor.Verified() {
+				view.Title = view.Anchor.Verdict.Title
+			} else if want != nil && !uc.AnchorUnverifiedAcknowledged {
+				// The decision for one named action was given before anybody
+				// could see this; with `all` the operator is asked below.
+				return res, fmt.Errorf("the action %s: %w", a.ID.Hex(), notVerified(view.Anchor.Why(), view.Anchor.Lines()))
 			}
 		}
 		ch, err := uc.Chooser.Choose(ctx, view)
@@ -297,6 +306,9 @@ func (uc GenerateVote) Run(ctx context.Context, req GenerateVoteRequest) (VotesG
 		vote := governance.Vote{Voter: voter, Action: a.ID, Decision: ch.Decision, Anchor: anchor.Anchor}
 		if err := vote.Validate(); err != nil {
 			return res, err
+		}
+		if !a.Anchor.IsZero() && !view.Anchor.Verified() {
+			res.Decisions = append(res.Decisions, "the vote on "+a.ID.Hex()+" was given although its anchor document is not verified: "+view.Anchor.Why())
 		}
 		desc := describe(view)
 		vf, err := uc.Votes.BuildVoteFile(vote, desc)
@@ -316,7 +328,7 @@ func (uc GenerateVote) Run(ctx context.Context, req GenerateVoteRequest) (VotesG
 // outside the fixed set removed; empty with no verified title; `-` for a
 // verified document without a title.
 func describe(v ActionView) string {
-	if v.Anchor.Verdict == nil {
+	if !v.Anchor.Verified() {
 		return ""
 	}
 	if v.Title == "" {
@@ -325,31 +337,9 @@ func describe(v ActionView) string {
 	return governance.SanitizeDescription(v.Title)
 }
 
-func (uc GenerateVote) checkActionAnchor(ctx context.Context, a governance.ActionState) (AnchorCheck, string, error) {
-	doc, err := uc.Anchors.Fetcher.Fetch(ctx, governance.FetchURL(a.Anchor.URL, uc.Anchors.IPFSGateway))
-	if err != nil {
-		return AnchorCheck{Checked: true, Reason: "the document could not be fetched: " + err.Error()}, "", nil
-	}
-	out := AnchorCheck{Checked: true, HashMatch: governance.HashDocument(doc) == a.Anchor.Hash}
-	if !out.HashMatch {
-		out.Reason = "the document does not hash to the registered anchor hash"
-		return out, "", nil
-	}
-	vd, dec, err := verifyAnchor(ctx, uc.Verifier, uc.AnchorUnverifiedAcknowledged, ports.AnchorCIP108, doc)
-	if err != nil {
-		return AnchorCheck{}, "", err
-	}
-	out.Verdict, out.Unverified = vd, dec
-	if vd != nil && vd.StructureOK {
-		return out, vd.Title, nil
-	}
-	out.Verdict = nil // the title counts only when the check succeeded
-	return out, "", nil
-}
-
 // write stores the vote file under the first free `<name>_<stamp>` of the local time.
 func (uc GenerateVote) write(ctx context.Context, nm string, role governance.Role, env []byte) (ports.NamedRef, error) {
-	kind := ports.VoteFileKind(role)
+	kind := governanceport.VoteFileKind(role)
 	t := uc.Clock.Now()
 	var ref ports.NamedRef
 	err := uc.Store.Update(ctx, func(w ports.NamedWriter) error {
@@ -382,7 +372,7 @@ func (uc GenerateVote) write(ctx context.Context, nm string, role governance.Rol
 // builds a plain transaction.
 type RegisterVote struct {
 	Base
-	Votes ports.VoteFileBuilder
+	Votes governanceport.VoteFileBuilder
 }
 
 // RegisterVoteRequest names the paying address and the vote files by their
@@ -463,7 +453,7 @@ func (uc RegisterVote) Run(ctx context.Context, req RegisterVoteRequest) (Result
 			if err != nil {
 				return fmt.Errorf("%s: %w: %v", f, ErrVoteFile, err)
 			}
-			if ports.VoteFileKind(vf.Vote.Voter.Role) != ref.Kind {
+			if governanceport.VoteFileKind(vf.Vote.Voter.Role) != ref.Kind {
 				return fmt.Errorf("%s: %w: the voter in the file is a %s", f, ErrVoteFile, vf.Vote.Voter.Role)
 			}
 			if len(atts) > 0 && atts[0].Vote.Voter != vf.Vote.Voter {
@@ -479,7 +469,7 @@ func (uc RegisterVote) Run(ctx context.Context, req RegisterVoteRequest) (Result
 		// the files. The name is the override as typed, else the stem of each
 		// file name before its time stamp (SPO-24a-OUT-001 names the file
 		// `<voter>_<stamp>`).
-		role, want := atts[0].Vote.Voter.Role, txbuild.KeyHash(atts[0].Vote.Voter.Cred.Hash)
+		role, want := atts[0].Vote.Voter.Role, chain.KeyHash(atts[0].Vote.Voter.Cred.Hash)
 		for _, kd := range voterKinds {
 			if kd.role != role {
 				continue
@@ -519,12 +509,15 @@ func (uc RegisterVote) Run(ctx context.Context, req RegisterVoteRequest) (Result
 					mismatch = stem
 					continue
 				}
-				vkey, err := keyring.Held(r, kd.custody, stem, ErrNoSigningKey)
+				vkey, err := keyring.HeldOrElsewhere(r, kd.custody, stem, ErrNoSigningKey, uc.Pipeline.Collect != nil)
 				if err != nil {
 					return err
 				}
 				vk = voterKeys{name: stem, role: kd.role, hash: h}
-				signer = txflow.Slot{Label: string(kd.role) + " key", Key: vkey, Hash: h}
+				signer = txflow.Slot{Label: string(kd.role) + " key", Name: stem + kd.suffix, Key: vkey, Hash: h}
+				if kd.custody != custody.RolePoolCold { // the coordinator finds the pool's own key
+					signer.VKey = b
+				}
 				return nil
 			}
 			switch {
@@ -546,8 +539,8 @@ func (uc RegisterVote) Run(ctx context.Context, req RegisterVoteRequest) (Result
 	// spec: SPO-24b-PRE-009 (payment hardware with a key-file voter is refused,
 	// SPO-Ptx-PRE-006; a key-file payer with a hardware voter is allowed),
 	// SPO-24b-PR-001 (unrestricted mode for several votes, never implied).
-	signerHW := hwkeys.OnDevice(uc.Pipeline.Signers, signer.Key)
-	payHW := hwkeys.OnDevice(uc.Pipeline.Signers, pay.key)
+	signerHW := txport.OnDevice(uc.Pipeline.Signers, signer.Key)
+	payHW := txport.OnDevice(uc.Pipeline.Signers, pay.key)
 	if payHW && !signerHW {
 		return Result{}, txflow.ErrMixedHolders
 	}
@@ -565,9 +558,9 @@ func (uc RegisterVote) Run(ctx context.Context, req RegisterVoteRequest) (Result
 		return Result{}, err
 	}
 	run.params = params
-	run.summary = ports.TxSummary{Kind: "vote", Account: vk.name}
+	run.summary = txport.TxSummary{Kind: "vote", Account: vk.name}
 	// Upstream's history line prints an unset variable: "to ''" (SPO-24b-MODE-003).
-	run.queued = ports.QueuedTx{Type: "Transaction", FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
+	run.queued = txport.QueuedTx{Type: "Transaction", FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
 		Description: fmt.Sprintf("signed utxo-transaction from '%s' to ''", pay.name)}
 	res, sum, err := uc.execute(ctx, run)
 	if err != nil {

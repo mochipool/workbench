@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -9,8 +10,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	appcustody "github.com/mochipool/workbench/spo/internal/app/custody"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
+	"github.com/mochipool/workbench/spo/internal/ports/factorport"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
 
 // useFactors decides, from the slot table alone (no key), whether this command
@@ -50,9 +54,55 @@ func (a *app) useFactorsFor(path string) (bool, error) {
 		return false, fmt.Errorf("this workspace has the policy %s and no passphrase slot: nothing opens from a passphrase alone; use --unlock fido2", info.Policy)
 	}
 	if want && a.d.Factors == nil {
-		return false, errors.New("this workspace unlocks through a FIDO2 authenticator, and this binary has no FIDO2 factor source (the libfido2 tools fido2-token, fido2-cred and fido2-assert must be in the toolchain manifest): nothing was asked")
+		return false, errors.New("this workspace unlocks through a FIDO2 authenticator, and this binary has no FIDO2 factor source (the libfido2 tools fido2-token, fido2-cred and fido2-assert must be in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
 	}
 	return want, nil
+}
+
+var errAuthenticatorHasNoSlot = errors.New("the authenticator presented does not open this workspace: it holds no credential of any slot")
+
+// recoverHardware opens a hardware workspace whose daily authenticator is gone.
+const recoverHardware = "spo --unlock recovery-composite --fido2-device RECOVERY-DEVICE workspace rotate --policy hardware --new-fido2-device NEW-DAILY --recovery-device NEW-RECOVERY"
+
+// withNextStep adds to an unlock that was refused what to do next, by the policy
+// of the workspace: what to try again, and what opens it when the passphrase or
+// the authenticator is gone.
+//
+// spec: SPO-Xunlock-OUT-025
+func (a *app) withNextStep(err error) error {
+	info := WorkspaceInfo{}
+	if a.d.Sealed.Describe != nil {
+		info, _ = a.d.Sealed.Describe(a.workspaceFile())
+	}
+	gone := ""
+	if a.unlock != "recovery-composite" && a.unlock != "backend" {
+		switch info.Policy {
+		case "standard":
+			gone = " If it is lost, open the workspace with the passphrase: --unlock passphrase."
+		case "hardware":
+			gone = " If it is lost, use another one that has a slot, or the recovery key with the recovery authenticator: " + recoverHardware
+		case "strict":
+			gone = " If it is lost, only another one that has a slot opens the workspace: strict has no recovery key."
+		}
+	}
+	next := ""
+	switch {
+	case errors.Is(err, ErrWrongPassphrase):
+		next = "If it is lost, the recovery key sets a new one: spo store recover"
+	case errors.Is(err, errAuthenticatorHasNoSlot):
+		next = "Plug in the one that has a slot (spo workspace slot list)." + gone
+	case errors.Is(err, factorport.ErrFactorNoDevice):
+		next = "Plug the security key of this workspace into this computer; with more than one connected, name it with --fido2-device (fido2-token -L lists them)." + gone
+	case errors.Is(err, factorport.ErrFactorPINBlocked):
+		next = "Unplug the key, plug it in again and try once more. If it stays blocked, only a reset frees it, and a reset destroys the passkeys on it." + gone
+	case errors.Is(err, factorport.ErrFactorPIN):
+		next = "Try again with care: the key allows only a few wrong PINs before it blocks itself."
+	case errors.Is(err, factorport.ErrFactorTimeout):
+		next = "Run the command again and touch the key when it blinks."
+	default:
+		return err
+	}
+	return &explained{err: err, msg: textsafe.Text(err.Error()) + ". " + next}
 }
 
 // destroyPINs wipes every authenticator PIN this command read.
@@ -170,7 +220,7 @@ func (a *app) factorOpenFor(fresh bool) FactorOpen {
 // address, namespace or key differs, or whose kind has no section, is refused
 // with both values shown, before any credential is loaded, any other factor is
 // asked for, or any call is made.
-func (a *app) backendCheck(claim ports.BackendRef) error {
+func (a *app) backendCheck(claim wrapport.BackendRef) error {
 	cfg, err := a.backendConfig()
 	if err != nil {
 		return err
@@ -192,24 +242,24 @@ func (a *app) backendConfig() (WorkspaceConfig, error) {
 
 // checkClaim compares the backend a slot claims with what cfg names. A file
 // that cannot name a backend (SPO-Xunlock-PRE-050) refuses every claim.
-func checkClaim(claim ports.BackendRef, cfg WorkspaceConfig) error {
+func checkClaim(claim wrapport.BackendRef, cfg WorkspaceConfig) error {
 	if cfg.BackendRefusal != nil {
 		return cfg.BackendRefusal
 	}
 	kind := ""
 	switch claim.Kind {
-	case ports.BackendVaultTransit:
+	case wrapport.BackendVaultTransit:
 		kind = "vault"
-	case ports.BackendAWSKMS:
+	case wrapport.BackendAWSKMS:
 		kind = "kms"
 	default:
-		return fmt.Errorf("%w: the slot names a backend of kind %q, which spo.toml cannot name", ports.ErrBackendMismatch, claim.Kind)
+		return fmt.Errorf("%w: the slot names a backend of kind %q, which spo.toml cannot name", wrapport.ErrBackendMismatch, claim.Kind)
 	}
 	local, err := backendRefFromConfig(kind, cfg)
 	if err != nil {
-		return fmt.Errorf("%w: the slot names %s, and %v", ports.ErrBackendMismatch, claim, err)
+		return fmt.Errorf("%w: the slot names %s, and %v", wrapport.ErrBackendMismatch, claim, err)
 	}
-	return ports.CheckBackendClaim(claim, local)
+	return wrapport.CheckBackendClaim(claim, local)
 }
 
 // checkBackendUnlock refuses --unlock backend before any prompt when the binary
@@ -258,7 +308,7 @@ func (a *app) compositePassphraseFor(fresh bool) func(context.Context) (*secret.
 			}
 			return nil, errors.New("no terminal to ask for the passphrase on; give it on a file descriptor with --passphrase-fd N")
 		}
-		return p, err
+		return typed(p, err, "passphrase of the composite slot")
 	}
 }
 
@@ -268,11 +318,11 @@ func (a *app) compositePassphraseFor(fresh bool) func(context.Context) (*secret.
 // spo.toml again here (the store checks it before it asks for any factor), so
 // no client is ever built for a backend the file does not name. A missing
 // spo.toml names no backend.
-func (a *app) backendResolver() func(ctx context.Context, ref ports.BackendRef) (ports.KeyWrapBackend, error) {
+func (a *app) backendResolver() func(ctx context.Context, ref wrapport.BackendRef) (wrapport.KeyWrapBackend, error) {
 	if a.d.KeyWrap == nil {
 		return nil
 	}
-	return func(ctx context.Context, ref ports.BackendRef) (ports.KeyWrapBackend, error) {
+	return func(ctx context.Context, ref wrapport.BackendRef) (wrapport.KeyWrapBackend, error) {
 		// one read of the file: the client is built from the settings checked
 		cfg, err := a.backendConfig()
 		if err != nil {
@@ -293,7 +343,7 @@ func (a *app) backendResolver() func(ctx context.Context, ref ports.BackendRef) 
 // built from (SPO-Xunlock-OUT-023): the notice before the unwrap shows it.
 // Close reaches the client's own, which ends the credential's life.
 type fingerprinted struct {
-	ports.KeyWrapBackend
+	wrapport.KeyWrapBackend
 	fp string
 }
 
@@ -310,11 +360,11 @@ func (f fingerprinted) Close() {
 // (a path, not the file's contents), in a fixed order; a setting at its default
 // is left out. The timeouts and role_session_name are not among them; the
 // address, namespace, mount, key and the KMS endpoint are in the reference.
-func backendSettings(kind ports.BackendKind, c WorkspaceConfig) []ports.BackendSetting {
-	var out []ports.BackendSetting
+func backendSettings(kind wrapport.BackendKind, c WorkspaceConfig) []wrapport.BackendSetting {
+	var out []wrapport.BackendSetting
 	add := func(name, value string) {
 		if value != "" {
-			out = append(out, ports.BackendSetting{Name: name, Value: value})
+			out = append(out, wrapport.BackendSetting{Name: name, Value: value})
 		}
 	}
 	flag := func(name string, on bool) {
@@ -323,7 +373,7 @@ func backendSettings(kind ports.BackendKind, c WorkspaceConfig) []ports.BackendS
 		}
 	}
 	switch {
-	case kind == ports.BackendVaultTransit && c.Vault != nil:
+	case kind == wrapport.BackendVaultTransit && c.Vault != nil:
 		v := c.Vault
 		add("ca_file", v.CAFile)
 		if v.Auth != "token" {
@@ -334,7 +384,7 @@ func backendSettings(kind ports.BackendKind, c WorkspaceConfig) []ports.BackendS
 		add("jwt_role", v.JWTRole)
 		add("jwt_file", v.JWTFile)
 		flag("allow_loopback_http", v.AllowLoopbackHTTP)
-	case kind == ports.BackendAWSKMS && c.KMS != nil:
+	case kind == wrapport.BackendAWSKMS && c.KMS != nil:
 		k := c.KMS
 		add("private_ca_file", k.PrivateCAFile)
 		add("private_sts_endpoint", k.PrivateSTSEndpoint)
@@ -347,47 +397,47 @@ func backendSettings(kind ports.BackendKind, c WorkspaceConfig) []ports.BackendS
 }
 
 // backendFingerprint is the fingerprint of ref with spo.toml's client settings.
-func backendFingerprint(ref ports.BackendRef, c WorkspaceConfig) string {
+func backendFingerprint(ref wrapport.BackendRef, c WorkspaceConfig) string {
 	return ref.ClientFingerprint(backendSettings(ref.Kind, c))
 }
 
 // enrolmentLine is what add-backend prints for a new slot.
-func enrolmentLine(id []byte, ref ports.BackendRef, fp, with string) string {
+func enrolmentLine(id []byte, ref wrapport.BackendRef, fp, with string) string {
 	return fmt.Sprintf("added composite slot %x: %s (fingerprint %s) AND a %s factor. Unlock with --unlock backend.\nNote the fingerprint: slot list and every unlock through this slot show it; it changes when the backend or a client setting of [vault] or [kms] changes.\n", id, ref, fp, with)
 }
 
 // backendRefFromConfig is the backend [vault] or [kms] names, for a new slot.
 // A file that cannot name a backend (SPO-Xunlock-PRE-050) names none.
-func backendRefFromConfig(kind string, c WorkspaceConfig) (ports.BackendRef, error) {
+func backendRefFromConfig(kind string, c WorkspaceConfig) (wrapport.BackendRef, error) {
 	if c.BackendRefusal != nil && (kind == "vault" || kind == "kms") {
-		return ports.BackendRef{}, c.BackendRefusal
+		return wrapport.BackendRef{}, c.BackendRefusal
 	}
 	switch kind {
 	case "vault":
 		v := c.Vault
 		if v == nil || v.Address == "" || v.Key == "" {
-			return ports.BackendRef{}, fmt.Errorf("spo.toml has no [vault] section with address and key: add one (see docs/how-to/unlock-with-vault-or-kms.md)")
+			return wrapport.BackendRef{}, fmt.Errorf("spo.toml has no [vault] section with address and key: add one (see docs/how-to/unlock-with-vault-or-kms.md)")
 		}
 		mount := v.Mount
 		if mount == "" {
 			mount = "transit"
 		}
-		return ports.BackendRef{Kind: ports.BackendVaultTransit, Address: v.Address, Namespace: v.Namespace, Key: mount + "/" + v.Key}, nil
+		return wrapport.BackendRef{Kind: wrapport.BackendVaultTransit, Address: v.Address, Namespace: v.Namespace, Key: mount + "/" + v.Key}, nil
 	case "kms":
 		k := c.KMS
 		if k == nil || k.KeyARN == "" {
-			return ports.BackendRef{}, fmt.Errorf("spo.toml has no [kms] section with key_arn: add one (see docs/how-to/unlock-with-vault-or-kms.md)")
+			return wrapport.BackendRef{}, fmt.Errorf("spo.toml has no [kms] section with key_arn: add one (see docs/how-to/unlock-with-vault-or-kms.md)")
 		}
 		ep := k.PrivateEndpoint // an opt-in for a private endpoint only
 		if ep == "" {
 			var err error
 			if ep, err = defaultKMSEndpoint(k.KeyARN); err != nil {
-				return ports.BackendRef{}, err
+				return wrapport.BackendRef{}, err
 			}
 		}
-		return ports.BackendRef{Kind: ports.BackendAWSKMS, Address: ep, Key: k.KeyARN}, nil
+		return wrapport.BackendRef{Kind: wrapport.BackendAWSKMS, Address: ep, Key: k.KeyARN}, nil
 	}
-	return ports.BackendRef{}, fmt.Errorf("--backend %q: use vault or kms", kind)
+	return wrapport.BackendRef{}, fmt.Errorf("--backend %q: use vault or kms", kind)
 }
 
 // defaultKMSEndpoint is the public KMS endpoint of the region in a key ARN
@@ -445,7 +495,7 @@ so this slot adds a way in, not strength. Remove it with workspace slot remove.`
 			case "passphrase":
 			case "fido2":
 				if a.d.Factors == nil {
-					return errors.New("--with fido2: this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest): nothing was asked")
+					return errors.New("--with fido2: this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
 				}
 			default:
 				return errors.New("--with is required: passphrase or fido2")
@@ -462,8 +512,10 @@ so this slot adds a way in, not strength. Remove it with workspace slot remove.`
 				return err
 			}
 			if a.d.Sealed.Describe != nil {
-				if info, derr := a.d.Sealed.Describe(a.workspaceFile()); derr == nil && info.Policy != "standard" && with == "passphrase" {
-					return fmt.Errorf("this workspace has the policy %s: a Vault or KMS factor there needs a FIDO2 factor beside it (--with fido2); a backend with a passphrase is not hardware: nothing was asked", info.Policy)
+				if info, derr := a.d.Sealed.Describe(a.workspaceFile()); derr == nil {
+					if err := appcustody.CheckBackendFactor(info.Policy, with == "passphrase"); err != nil {
+						return err
+					}
 				}
 			}
 			client, err := a.d.KeyWrap(ref, cfg.Vault, cfg.KMS)
@@ -475,22 +527,17 @@ so this slot adds a way in, not strength. Remove it with workspace slot remove.`
 				return err
 			}
 			defer s.closeInto(&err)
-			adm, ok := s.Sealed.(BackendSlotAdmin)
-			if !ok {
-				return errors.New("this workspace handle cannot add a backend slot")
-			}
-			req := AddBackendRequest{Client: client}
+			uc := appcustody.AddBackend{Store: s.Sealed}
 			if with == "passphrase" {
-				if req.Passphrase, err = a.newPassphrase(cmd.Context(), newPassFD, "--new-passphrase-fd"); err != nil {
-					return err
+				uc.New = func(ctx context.Context) (*secret.Buffer, error) {
+					return a.newPassphrase(ctx, newPassFD, "--new-passphrase-fd")
 				}
-				defer req.Passphrase.Destroy()
 			} else {
 				f := a.factorOpen()
 				f.Backend = nil
-				req.FIDO2 = &f
+				uc.FIDO2 = &f
 			}
-			id, err := adm.AddBackendSlot(cmd.Context(), req)
+			id, err := uc.Run(cmd.Context(), client)
 			if err != nil {
 				return err
 			}
@@ -520,7 +567,7 @@ func (a *app) workspaceSlotCommand() *cobra.Command {
 
 // slotDetail is a slot's line of slot list. fp gives the fingerprint shown with
 // a backend factor's reference (SPO-Xunlock-OUT-023).
-func slotDetail(s Slot, fp func(ports.BackendRef) string) string {
+func slotDetail(s Slot, fp func(wrapport.BackendRef) string) string {
 	d := ""
 	for i, f := range s.Factors {
 		if i > 0 {
@@ -563,7 +610,7 @@ func (a *app) slotList() *cobra.Command {
 			// the fingerprint with spo.toml's client settings when spo.toml names
 			// the slot's backend; the reference's own, and a note, when it does not
 			cfg, cerr := a.backendConfig()
-			fp := func(ref ports.BackendRef) string {
+			fp := func(ref wrapport.BackendRef) string {
 				if cerr == nil && checkClaim(ref, cfg) == nil {
 					return backendFingerprint(ref, cfg)
 				}
@@ -583,39 +630,78 @@ func (a *app) slotList() *cobra.Command {
 }
 
 func (a *app) slotAddFIDO2() *cobra.Command {
-	return &cobra.Command{
-		Use:   "add-fido2",
-		Short: "Enrol an authenticator and add a fido2-hmac slot (--fido2-device, --fido2-pin-fd)",
-		Long: `Opens the workspace with its current factors, makes a FIDO2 credential on the
-authenticator (credProtect 3, hmac-secret, user verification) and wraps the
-workspace key under it. Under standard this is a convenience, not a
-strengthening. A workspace migrated from format 2 needs a rekey first (it binds no
-recovery public key yet). Removing a slot is a rotation: spo workspace rotate.`,
+	var newDevice string
+	newPinFD := -1
+	cmd := &cobra.Command{
+		Use:   "add-fido2 [--new-fido2-device DEV] [--new-fido2-pin-fd N]",
+		Short: "Add a passkey on a security key as a way to open the workspace (a fido2-hmac slot)",
+		Long: `Opens the workspace with its current factors, makes a passkey (a FIDO2 credential)
+on the authenticator and wraps the workspace key under a secret that only this
+authenticator gives, and only after its PIN or fingerprint and a touch
+(hmac-secret, which browsers call prf, with credProtect 3). Each authenticator has
+a slot of its own; one that has a slot already is refused.
+
+The new authenticator is --new-fido2-device; without it --fido2-device, or the only
+one connected. In a workspace that already opens with an authenticator, that one is
+--fido2-device, so name the new one: both are needed, plugged in together.
+
+Only a passkey that stays on its authenticator is accepted. One that can be synced
+to other devices (a phone, a password manager, a browser profile) is refused:
+whoever holds the account that syncs it could open a copy of the workspace.
+
+Under standard this is a convenience, not a strengthening: the passphrase and the
+recovery key go on opening the workspace alone. To open it with authenticators
+only: spo workspace rotate --policy hardware (two authenticators and a recovery
+key). A workspace migrated from format 2 needs a rekey first (it binds no recovery
+public key yet). Removing a slot is a rotation: spo workspace slot remove.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (err error) {
 			if a.d.Factors == nil {
-				return errors.New("this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest): nothing was asked")
+				return errors.New("this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
+			}
+			info := WorkspaceInfo{}
+			if a.d.Sealed.Describe != nil {
+				if info, err = a.d.Sealed.Describe(a.workspaceFile()); err != nil {
+					return err
+				}
 			}
 			s, err := a.openSealed(cmd.Context())
 			if err != nil {
 				return err
 			}
 			defer s.closeInto(&err)
-			adm, ok := s.Sealed.(SlotAdmin)
-			if !ok {
-				return errors.New("this workspace handle cannot change its slots")
+			defer a.destroyPINs()
+			in := a.factorOpen()
+			if newDevice != "" || newPinFD >= 0 {
+				in.Device = newDevice
+				in.PIN = a.pinCallback("new-daily", func() string { return newDevice }, func() int { return newPinFD }, false)
 			}
-			id, err := adm.AddFIDO2Slot(cmd.Context(), a.factorOpen())
+			id, err := appcustody.AddAuthenticator{Store: s.Sealed}.Run(cmd.Context(), in)
+			if errors.Is(err, factorport.ErrFactorHasSlot) {
+				return &explained{err: err, msg: textsafe.Text(err.Error()) + ". A second slot on it would not help when it is lost. Plug the other authenticator in and name it with --new-fido2-device (fido2-token -L lists them; --fido2-device stays the one that opens the workspace)"}
+			}
 			if err != nil {
 				return err
 			}
 			fmt.Fprintf(a.d.Out, "added fido2-hmac slot %x\n", id)
+			fmt.Fprintln(a.d.Out, "This authenticator now opens the workspace, with its PIN or fingerprint and a touch: --unlock fido2 --fido2-device <its path>. The passkey does not leave it: there is no copy to restore when it is lost.")
+			switch info.Policy {
+			case "standard":
+				fmt.Fprintln(a.d.Out, "The passphrase and the recovery key still open the workspace alone. When the authenticator is lost, use one of them, then: spo workspace slot remove "+hex.EncodeToString(id)[:8])
+			case "hardware":
+				fmt.Fprintln(a.d.Out, "When one authenticator is lost, open the workspace with another and remove the slot of the lost one: spo workspace slot remove <id>. Cold keys open only with the authenticator they were made with; the recovery key and the recovery authenticator bring them back.")
+			case "strict":
+				fmt.Fprintln(a.d.Out, "There is no recovery key: when every authenticator is lost, so is the workspace. Cold keys open only with the authenticator they were made with.")
+			}
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&newDevice, "new-fido2-device", "", "the authenticator to add, when it is not --fido2-device")
+	cmd.Flags().IntVar(&newPinFD, "new-fido2-pin-fd", -1, "read the PIN of the authenticator to add from this file descriptor instead of prompting")
+	return cmd
 }
 
-var _ = ports.NeedsOfSlot
+var _ = factorport.NeedsOfSlot
 
 func (a *app) workspacePolicyCommand() *cobra.Command {
 	c := &cobra.Command{Use: "policy", Short: "The unlock policy (standard, hardware or strict); a change is a rotation: spo workspace rotate"}
@@ -712,94 +798,39 @@ payment, stake and cold keys cannot be rotated without moving funds.`,
 			if err != nil {
 				return err
 			}
-			if (policy != "standard" || info.Policy == "hardware") && a.d.Factors == nil {
-				return errors.New("this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest): nothing was asked")
-			}
-			if info.Policy == "strict" && policy != "strict" {
-				return errors.New("a strict workspace has no recovery credential to authorise a weaker policy, and this tool does not loosen it: nothing was asked")
+			if appcustody.NeedsAuthenticator(info.Policy, policy) && a.d.Factors == nil {
+				return errors.New("this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
 			}
 			recSession := a.unlock == "recovery-composite"
 			a.keepRecovery = recSession
 			a.recoveryFD = recKeyInFD
-			// The new daily authenticator: --new-fido2-device, else the session device. In a
-			// recovery-composite session the session device is the recovery token, which is
-			// never a daily authenticator, so it must be named.
-			newDaily := newDevice
-			if newDaily == "" && !recSession {
-				newDaily = a.fido2Device
+			plan, err := appcustody.Rotation{Now: info, Policy: policy, RecoverySession: recSession, SessionDevice: a.fido2Device,
+				NewDaily: newDevice, NewRecovery: recDevice, CurrentRecovery: curRecDevice, YesStrict: yes, YesRemove: yesRemove}.Plan()
+			for _, sl := range plan.Removes {
+				fmt.Fprintf(a.d.Err, "warning: this rotation removes %s slot %x and every authenticator in it\n", sl.Kind, sl.ID)
 			}
-			if policy != "standard" && recSession && newDaily == "" {
-				return errors.New("in a recovery-composite session --fido2-device is the CURRENT recovery authenticator; name the new daily authenticator with --new-fido2-device (a device path as fido2-token -L prints it): nothing was asked")
-			}
-			if policy == "hardware" && recDevice == "" {
-				return errors.New("hardware needs a second authenticator for the recovery composite: give --recovery-device (the device path of fido2-token -L), and --new-fido2-device (or --fido2-device) for the daily one")
-			}
-			if policy == "hardware" && recDevice == newDaily {
-				return errors.New("the recovery authenticator must be a different device from the daily authenticator (the check is by device path and credential only: use two physically separate tokens)")
-			}
-			if policy == "strict" && !yes {
-				return errors.New("strict has no recovery key: if the authenticator is lost the workspace is lost. Add --yes-strict to go on")
-			}
-			if info.Policy == "strict" {
-				// One daily factor rewrites a strict table: every slot it replaces may be
-				// another holder's authenticator, so each is named and confirmed.
-				have := map[string]bool{}
-				for _, id := range yesRemove {
-					have[strings.ToLower(id)] = true
-				}
-				for _, sl := range info.Slots {
-					fmt.Fprintf(a.d.Err, "warning: this rotation removes %s slot %x and every authenticator in it\n", sl.Kind, sl.ID)
-					if !have[fmt.Sprintf("%x", sl.ID)] {
-						return fmt.Errorf("a strict rotation removes every existing slot; confirm each with --yes-remove %x (slot %s). Nothing was changed", sl.ID, sl.Kind)
-					}
-				}
-			}
-			if info.Policy == "hardware" && recSession {
-				// the session device is the recovery authenticator the proof presents
-				if curRecDevice != "" && curRecDevice != a.fido2Device {
-					return errors.New("in a recovery-composite session --fido2-device is the current recovery authenticator; --current-recovery-device must not name another")
-				}
-				curRecDevice = a.fido2Device
-			}
-			if info.Policy == "hardware" && curRecDevice == "" {
-				curRecDevice = recDevice
-			}
-			if info.Policy == "hardware" && curRecDevice == "" {
-				return errors.New("this workspace is under hardware: give --current-recovery-device (or --recovery-device), the authenticator of its recovery composite")
-			}
-			if info.Policy == "hardware" && !recSession && curRecDevice == a.fido2Device {
-				return errors.New("the current recovery authenticator must be a different device from the daily authenticator")
-			}
-			if info.Policy == "hardware" && policy != "standard" && newDaily == curRecDevice {
-				return errors.New("the new daily authenticator is the device of the current recovery composite: the recovery authenticator is kept apart from the daily one; name another device with --new-fido2-device")
+			if err != nil {
+				return err
 			}
 			s, err := a.openSealed(cmd.Context())
 			if err != nil {
 				return err
 			}
 			defer s.closeInto(&err)
-			adm, ok := s.Sealed.(SlotAdmin)
-			if !ok {
-				return errors.New("this workspace handle cannot change its slots")
-			}
 			req := RotateRequest{Policy: policy, Daily: a.factorOpen(), KeepCopy: keepCopy, YesRemove: yesRemove, ColdPassphrase: a.newColdPassphrase, LeaveUnreachable: leave}
-			if newDaily != "" && (recSession || newDaily != a.fido2Device) {
+			if plan.DailyIsNew {
 				// a new daily authenticator other than the session device: its own device and PIN
-				req.Daily.Device = newDaily
-				req.Daily.PIN = a.pinCallback("new-daily", func() string { return newDaily }, func() int { return newPinFD }, false)
+				req.Daily.Device = plan.Daily
+				req.Daily.PIN = a.pinCallback("new-daily", func() string { return plan.Daily }, func() int { return newPinFD }, false)
 			}
-			req.Recovery, req.CurrentRecovery = a.recoveryOpens(info.Policy, recDevice, curRecDevice, recPinFD, curRecPinFD, recKeyInFD)
-			if recSession && info.Policy == "hardware" {
+			req.Recovery, req.CurrentRecovery = a.recoveryOpens(info.Policy, recDevice, plan.CurrentRecovery, recPinFD, curRecPinFD, recKeyInFD)
+			if plan.SessionIsRecovery {
 				// the session already asked this authenticator's PIN: the proof reuses it
 				req.CurrentRecovery.PIN = a.pinCallback("daily", func() string { return a.fido2Device }, func() int { return a.fido2PinFD }, false)
 			}
-			if policy == "standard" {
-				if req.Passphrase, err = a.newPassphrase(cmd.Context(), newPassFD, "--new-passphrase-fd"); err != nil {
-					return err
-				}
-				defer req.Passphrase.Destroy()
-			}
-			rec, copyPath, err := adm.Rotate(cmd.Context(), req)
+			rec, copyPath, err := appcustody.Rotate{Store: s.Sealed, New: func(ctx context.Context) (*secret.Buffer, error) {
+				return a.newPassphrase(ctx, newPassFD, "--new-passphrase-fd")
+			}}.Run(cmd.Context(), req)
 			if rec != nil {
 				defer rec.Destroy()
 			}
@@ -868,7 +899,7 @@ func (a *app) recoveryOpens(curPolicy, recDevice, curRecDevice string, recPinFD,
 			if errors.Is(err, ErrNoTerminal) {
 				return nil, errors.New("no terminal to ask for the current recovery key on; give it on a file descriptor with --recovery-key-in-fd N")
 			}
-			return t, err
+			return typed(t, err, "current recovery key")
 		}}
 	if curRecDevice == recDevice {
 		cur.PIN = recPin
@@ -876,23 +907,6 @@ func (a *app) recoveryOpens(curPolicy, recDevice, curRecDevice string, recPinFD,
 		cur.PIN = a.pinCallback("current-recovery", func() string { return curRecDevice }, func() int { return curRecPinFD }, false)
 	}
 	return newRec, cur
-}
-
-// slotByPrefix finds the one slot whose id starts with the hex text given.
-func slotByPrefix(info WorkspaceInfo, prefix string) (Slot, error) {
-	var found []Slot
-	for _, s := range info.Slots {
-		if prefix != "" && strings.HasPrefix(fmt.Sprintf("%x", s.ID), strings.ToLower(prefix)) {
-			found = append(found, s)
-		}
-	}
-	switch len(found) {
-	case 1:
-		return found[0], nil
-	case 0:
-		return Slot{}, fmt.Errorf("no slot has an id starting with %q; see: spo workspace slot list", prefix)
-	}
-	return Slot{}, fmt.Errorf("%d slots have an id starting with %q; give more of it", len(found), prefix)
 }
 
 func (a *app) slotRemove() *cobra.Command {
@@ -922,25 +936,15 @@ copy the removed factor's holder already has.`,
 			if err != nil {
 				return err
 			}
-			slot, err := slotByPrefix(info, args[0])
+			slot, curRec, err := appcustody.Removal{Now: info, Prefix: args[0], NewRecovery: recDevice, CurrentRecovery: curRecDevice}.Plan()
 			if err != nil {
 				return err
-			}
-			if info.Policy == "hardware" && curRecDevice == "" {
-				curRecDevice = recDevice
-			}
-			if info.Policy == "hardware" && curRecDevice == "" {
-				return errors.New("this workspace is under hardware: give --recovery-device, the authenticator of its recovery composite")
 			}
 			s, err := a.openSealed(cmd.Context())
 			if err != nil {
 				return err
 			}
 			defer s.closeInto(&err)
-			adm, ok := s.Sealed.(SlotAdmin)
-			if !ok {
-				return errors.New("this workspace handle cannot change its slots")
-			}
 			req := RemoveSlotRequest{ID: slot.ID, Daily: a.factorOpen(), KeepCopy: keepCopy}
 			if !s.factorSession && s.Pass != nil {
 				pass := s.Pass
@@ -948,8 +952,8 @@ copy the removed factor's holder already has.`,
 					return secret.Fill(pass.Len(), func(dst []byte) error { return pass.Use(func(b []byte) error { copy(dst, b); return nil }) })
 				}
 			}
-			_, req.CurrentRecovery = a.recoveryOpens(info.Policy, recDevice, curRecDevice, recPinFD, curRecPinFD, recKeyInFD)
-			rec, copyPath, err := adm.RemoveSlot(cmd.Context(), req)
+			_, req.CurrentRecovery = a.recoveryOpens(info.Policy, recDevice, curRec, recPinFD, curRecPinFD, recKeyInFD)
+			rec, copyPath, err := appcustody.RemoveSlot{Store: s.Sealed}.Run(cmd.Context(), req)
 			if rec != nil {
 				defer rec.Destroy()
 			}
@@ -1016,6 +1020,7 @@ func (a *app) factorRecovery() func(context.Context) (*secret.Buffer, error) {
 			if errors.Is(err, ErrNoTerminal) {
 				err = errors.New("no terminal to ask for the recovery key on; give it on a file descriptor with --recovery-key-in-fd N")
 			}
+			t, err = typed(t, err, "recovery key")
 		}
 		if err != nil {
 			return nil, err
@@ -1047,7 +1052,7 @@ const recoveryCompositeAnnotation = "spo/recovery-composite"
 const recoveryCompositeCommands = "workspace rotate, workspace policy set, store slots"
 
 // checkUnlockScope refuses --unlock recovery-composite for a command that does not need
-// it, before any prompt: a long-running command (party serve) would otherwise hold the
+// it, before any prompt: a long-running command (session, serve) would otherwise hold the
 // recovery key for its lifetime.
 func (a *app) checkUnlockScope(cmd *cobra.Command) error {
 	if a.unlock != "recovery-composite" || cmd.Annotations[recoveryCompositeAnnotation] == "true" {
@@ -1070,13 +1075,22 @@ func (a *app) cleanupAfterEveryCommand(root *cobra.Command) {
 	var walk func(c *cobra.Command)
 	walk = func(c *cobra.Command) {
 		if run := c.RunE; run != nil {
-			c.RunE = func(cmd *cobra.Command, args []string) error {
+			c.RunE = func(cmd *cobra.Command, args []string) (err error) {
+				release, err := a.takeTurn(cmd)
+				if err != nil {
+					return err
+				}
+				defer release() // last: the state is closed before another command opens it
+				defer func() { a.closeState(cmd.Context(), &err) }()
 				defer a.destroyPINs()
 				defer a.closeLayout() // the scratch store file of a layout opened read-only, on every exit
 				if a.inLayout() && LayoutAccess(cmd) == LayoutOpens {
 					if err := a.layoutSetup(cmd.Context()); err != nil {
 						return err
 					}
+				}
+				if err := a.stateSetup(cmd); err != nil {
+					return explain(safeError(err))
 				}
 				return run(cmd, args)
 			}

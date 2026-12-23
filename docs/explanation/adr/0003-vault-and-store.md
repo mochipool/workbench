@@ -86,6 +86,7 @@ Changing the passphrase, replacing the recovery key or recovering with the recov
 ### Rollback
 
 * The head file records the newest audit sequence and MAC. It only moves forward. On open, a store that does not contain the recorded head is refused as rolled back, unless the operator passes `--accept-rollback` after a deliberate restore.
+* A workspace kept at another location ([ADR 0016](./0016-one-binary-peer-mail.md) decision 6) is worked on as a private copy whose head file is set from this computer's own record of the newest state it saw. Every commit is then stored at the location before it counts (`OpenOptions.Publish`).
 * The head file is not authenticated. **Someone who replaces the store and its head file together with an older pair is not detected from the files.** `spo store verify` and `spo store backup` print the head so the operator can record it off the machine.
 
 ### Backup and recovery

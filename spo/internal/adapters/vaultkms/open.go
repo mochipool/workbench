@@ -1,9 +1,9 @@
 package vaultkms
 
 import (
-	"fmt"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"fmt"
 )
 
 // Options are the client-side settings of both backends.
@@ -17,12 +17,12 @@ type Options struct {
 // slot's stored reference is only a claim); the options say how to
 // authenticate, which CA to trust, and whether plain http to loopback or a
 // private KMS or STS endpoint is allowed, which a reference alone never is.
-func Open(ref ports.BackendRef, o Options) (ports.KeyWrapBackend, error) {
+func Open(ref wrapport.BackendRef, o Options) (wrapport.KeyWrapBackend, error) {
 	switch ref.Kind {
-	case ports.BackendVaultTransit:
+	case wrapport.BackendVaultTransit:
 		return NewVault(ref, o.Vault)
-	case ports.BackendAWSKMS:
+	case wrapport.BackendAWSKMS:
 		return NewKMS(ref, o.KMS)
 	}
-	return nil, fmt.Errorf("%w: unknown backend kind %q", ports.ErrBackendConfig, ref.Kind)
+	return nil, fmt.Errorf("%w: unknown backend kind %q", wrapport.ErrBackendConfig, ref.Kind)
 }

@@ -9,11 +9,12 @@ import (
 )
 
 // The lease object's encoding (SPO-Xobjstore-IF-101). It is a fixed sequence of
-// eight lines, each "name value\n", in this order and no other:
+// nine lines, each "name value\n", in this order and no other:
 //
 //	spo-lease 1
-//	node <64 lower-case hex: the relay's node public key>
+//	workspace <32 lower-case hex: the id of the workspace the lease is for>
 //	holder <32 lower-case hex: the random id of the holding process>
+//	device <1 to 32 of A-Za-z0-9._-: the label its operator chose for the holder's computer, - when none>
 //	generation <decimal, at least 1: raised at each take>
 //	counter <decimal, at least 1: raised at every write, renewals included>
 //	duration-ms <decimal: the holder's lease duration in milliseconds>
@@ -26,7 +27,7 @@ import (
 // anything is read for it.
 const (
 	// MaxRecordBytes bounds the lease object. The largest well-formed record is
-	// 12+70+40+32+29+19+17+15 = 234 bytes.
+	// 12+43+40+40+32+29+19+17+15 = 247 bytes.
 	MaxRecordBytes = 256
 	// RecordVersion is the version this package writes and reads.
 	RecordVersion = 1
@@ -46,12 +47,13 @@ const (
 // ErrUnreadable matches a lease object that is not a record this package can
 // read: too large, malformed, or of another version. Acquire refuses to start
 // on one (SPO-Xobjstore-PRE-102): it cannot tell who holds it or for how long.
-var ErrUnreadable = errors.New("the lease object is not a lease record this relay can read")
+var ErrUnreadable = errors.New("the lease object is not a lease record this version can read")
 
 // Record is the decoded lease object.
 type Record struct {
-	Node       string // 64 lower-case hex
+	Workspace  string // 32 lower-case hex
 	Holder     string // 32 lower-case hex
+	Device     string // the holder's label, NoDevice when its operator chose none
 	Generation uint64
 	Counter    uint64
 	Duration   time.Duration // whole milliseconds, MinDuration..MaxDuration
@@ -59,7 +61,7 @@ type Record struct {
 	State      string        // StateHeld or StateReleased
 }
 
-var fieldNames = [...]string{"spo-lease", "node", "holder", "generation", "counter", "duration-ms", "margin-ms", "state"}
+var fieldNames = [...]string{"spo-lease", "workspace", "holder", "device", "generation", "counter", "duration-ms", "margin-ms", "state"}
 
 // Encode returns the record's bytes. It refuses a record Decode would refuse,
 // so a holder never writes what a waiter cannot read.
@@ -69,7 +71,7 @@ func Encode(r Record) ([]byte, error) {
 	}
 	var b bytes.Buffer
 	vals := [...]string{
-		strconv.Itoa(RecordVersion), r.Node, r.Holder,
+		strconv.Itoa(RecordVersion), r.Workspace, r.Holder, r.Device,
 		strconv.FormatUint(r.Generation, 10), strconv.FormatUint(r.Counter, 10),
 		strconv.FormatInt(r.Duration.Milliseconds(), 10), strconv.FormatInt(r.Margin.Milliseconds(), 10),
 		r.State,
@@ -102,31 +104,31 @@ func Decode(b []byte) (Record, error) {
 			return Record{}, fmt.Errorf("%w: line %d is not %q", ErrUnreadable, i+1, n)
 		}
 		// each value is then compared exactly (the version, the state), checked
-		// as lower-case hex (node, holder) or as a decimal: nothing else passes
+		// as lower-case hex (workspace, holder), as a label (device) or as a decimal: nothing else passes
 		vals[i] = string(val)
 	}
 	if len(rest) != 0 {
 		return Record{}, fmt.Errorf("%w: bytes after the last line", ErrUnreadable)
 	}
 	if vals[0] != strconv.Itoa(RecordVersion) {
-		return Record{}, fmt.Errorf("%w: version %q, this relay reads version %d", ErrUnreadable, vals[0], RecordVersion)
+		return Record{}, fmt.Errorf("%w: version %q, this version reads version %d", ErrUnreadable, vals[0], RecordVersion)
 	}
 	var r Record
 	var err error
-	r.Node, r.Holder, r.State = vals[1], vals[2], vals[7]
-	if r.Generation, err = decimal(vals[3]); err != nil {
+	r.Workspace, r.Holder, r.Device, r.State = vals[1], vals[2], vals[3], vals[8]
+	if r.Generation, err = decimal(vals[4]); err != nil {
 		return Record{}, fmt.Errorf("%w: generation: %v", ErrUnreadable, err)
 	}
-	if r.Counter, err = decimal(vals[4]); err != nil {
+	if r.Counter, err = decimal(vals[5]); err != nil {
 		return Record{}, fmt.Errorf("%w: counter: %v", ErrUnreadable, err)
 	}
-	d, err := decimal(vals[5])
+	d, err := decimal(vals[6])
 	if err != nil || d > uint64(MaxDuration.Milliseconds()) {
-		return Record{}, fmt.Errorf("%w: duration-ms %q", ErrUnreadable, vals[5])
+		return Record{}, fmt.Errorf("%w: duration-ms %q", ErrUnreadable, vals[6])
 	}
-	m, err := decimal(vals[6])
+	m, err := decimal(vals[7])
 	if err != nil || m > uint64(MaxDuration.Milliseconds()) {
-		return Record{}, fmt.Errorf("%w: margin-ms %q", ErrUnreadable, vals[6])
+		return Record{}, fmt.Errorf("%w: margin-ms %q", ErrUnreadable, vals[7])
 	}
 	r.Duration, r.Margin = time.Duration(d)*time.Millisecond, time.Duration(m)*time.Millisecond
 	if err := r.check(); err != nil {
@@ -137,10 +139,12 @@ func Decode(b []byte) (Record, error) {
 
 func (r Record) check() error {
 	switch {
-	case !lowerHex(r.Node, 64):
-		return fmt.Errorf("%w: the node key is not 64 lower-case hex", ErrUnreadable)
+	case !lowerHex(r.Workspace, 32):
+		return fmt.Errorf("%w: the workspace id is not 32 lower-case hex", ErrUnreadable)
 	case !lowerHex(r.Holder, 32):
 		return fmt.Errorf("%w: the holder id is not 32 lower-case hex", ErrUnreadable)
+	case !ValidDevice(r.Device):
+		return fmt.Errorf("%w: the device label is not 1 to %d of A-Z, a-z, 0-9, '.', '_' and '-'", ErrUnreadable, MaxDevice)
 	case r.Generation == 0 || r.Counter == 0:
 		return fmt.Errorf("%w: the generation and the counter start at 1", ErrUnreadable)
 	case r.Duration < MinDuration || r.Duration > MaxDuration || r.Duration%time.Millisecond != 0:
@@ -148,12 +152,34 @@ func (r Record) check() error {
 	case r.Margin < 0 || r.Margin >= r.Duration || r.Margin%time.Millisecond != 0 || 3*r.Margin < r.Duration:
 		// a margin under a third of the duration would let a waiter take the
 		// lease while its holder still holds it at a clock-rate ratio under 2
-		// (SPO-Xobjstore-INV-102): the record is not one this relay can read
+		// (SPO-Xobjstore-INV-102): the record is not one this version can read
 		return fmt.Errorf("%w: the margin %v is not whole milliseconds, at least a third of the duration %v and below it", ErrUnreadable, r.Margin, r.Duration)
 	case r.State != StateHeld && r.State != StateReleased:
 		return fmt.Errorf("%w: the state %q is neither %q nor %q", ErrUnreadable, r.State, StateHeld, StateReleased)
 	}
 	return nil
+}
+
+// NoDevice is the device label of a holder whose operator chose none: nothing
+// about the computer (its host name included) is sent unless it is chosen.
+const NoDevice = "-"
+
+// MaxDevice is the longest device label.
+const MaxDevice = 32
+
+// ValidDevice reports whether s is a device label: it is shown to other
+// operators, so no other character is accepted.
+func ValidDevice(s string) bool {
+	if s == "" || len(s) > MaxDevice {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 // decimal parses an unsigned decimal without a sign or a leading zero.

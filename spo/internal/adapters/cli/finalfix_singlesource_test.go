@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	dgov "github.com/mochipool/workbench/spo/internal/domain/governance"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,7 +40,7 @@ type queueSeeing struct {
 	seen  int
 }
 
-func (q *queueSeeing) Enqueue(ctx context.Context, t ports.QueuedTx) error {
+func (q *queueSeeing) Enqueue(ctx context.Context, t txport.QueuedTx) error {
 	q.rec.mu.Lock()
 	for _, e := range q.rec.ev {
 		if e.Operation == SingleSourceOperation {
@@ -181,7 +182,7 @@ func TestPoolImportReadsTheChainOnce(t *testing.T) {
 }
 
 // byNameParams serves protocol parameters whose cost models are keyed by name,
-// the shape a Blockfrost-style provider gives.
+// the shape another provider gives.
 type byNameParams struct{ govParams }
 
 func (byNameParams) ProtocolParameters(ctx context.Context) (chain.ProtocolParameters, error) {
@@ -206,7 +207,7 @@ func TestActionCreateCostModelLengthFailsClosedWhenTheCurrentModelIsNotAnArray(t
 	if err := os.WriteFile(filepath.Join(f.dir, "cm.json"), []byte(`{"PlutusV3":[100,2,-300]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"action", "create", "parameter-change", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash, "--cost-model-file", filepath.Join(f.dir, "cm.json")}
+	args := []string{"action", "create", "parameter-change", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash, "--anchor-unverified", "--cost-model-file", filepath.Join(f.dir, "cm.json")}
 	out, err := f.cmd(t, nil, args...)
 	if !errors.Is(err, dgov.ErrCostModelUnchecked) || !strings.Contains(err.Error(), "--allow-cost-model-length-change") {
 		t.Fatalf("%v\n%s", err, out)

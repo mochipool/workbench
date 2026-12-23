@@ -15,6 +15,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
+	"github.com/mochipool/workbench/spo/internal/ports/poolport"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // ErrHashFileMismatch: a `.hash` file does not hold the hash of the verification key beside it.
@@ -25,6 +28,7 @@ type coldInputs struct {
 	name string
 	hash stake.KeyHash
 	key  custody.KeyRef
+	vkey []byte
 }
 
 func hashOfFile(r ports.NamedReader, nm string, vk, hf ports.Kind) (stake.KeyHash, error) {
@@ -50,27 +54,37 @@ func hashOfFile(r ports.NamedReader, nm string, vk, hf ports.Kind) (stake.KeyHas
 	return stake.KeyHash(vh), nil
 }
 
-func readCold(r ports.NamedReader, nm string) (coldInputs, error) {
+// readCold reads a committee cold key; with elsewhere its signing key may be on another
+// computer, where it belongs.
+func readCold(r ports.NamedReader, nm string, elsewhere bool) (coldInputs, error) {
 	h, err := hashOfFile(r, nm, ports.CCColdVKey, ports.CCColdHash)
 	if err != nil {
 		return coldInputs{}, err
 	}
-	key, err := keyring.Held(r, custody.RoleCommitteeCold, nm, ErrNoSigningKey)
+	key, err := keyring.HeldOrElsewhere(r, custody.RoleCommitteeCold, nm, ErrNoSigningKey, elsewhere)
 	if err != nil {
 		return coldInputs{}, err
 	}
-	return coldInputs{name: nm, hash: h, key: key}, nil
+	vk, err := get(r, ports.NamedRef{Name: nm, Kind: ports.CCColdVKey})
+	return coldInputs{name: nm, hash: h, key: key, vkey: vk}, err
 }
 
 func (c coldInputs) slot() txflow.Slot {
-	return txflow.Slot{Label: "committee cold key", Key: c.key, Hash: txbuild.KeyHash(c.hash)}
+	return txflow.Slot{Label: "committee cold key", Name: c.name + custody.RoleCommitteeCold.SlotSuffix(), Key: c.key, Hash: chain.KeyHash(c.hash), VKey: c.vkey}
+}
+
+// queuedCommittee is the entry that a collection keeps: a committee transaction is
+// never queued for another machine, but when its signatures are in it is sent by it.
+func queuedCommittee(kind string, pay payer, nm string) txport.QueuedTx {
+	return txport.QueuedTx{Type: "Transaction", FromName: pay.name, FromAddr: pay.addr, ToName: pay.name, ToAddr: pay.addr,
+		Description: fmt.Sprintf("%s of '%s', payment via '%s'", kind, nm, pay.name)}
 }
 
 func (c coldInputs) cred() governance.Credential { return governance.Credential{Hash: c.hash} }
 
 // committeeState reads one member by its cold credential. A failed reader
 // is an error; Unknown stays Unknown for the domain rule to refuse.
-func committeeState(ctx context.Context, rd ports.CommitteeStateReader, cold governance.Credential) (chain.Reading[governance.CommitteeMember], error) {
+func committeeState(ctx context.Context, rd governanceport.CommitteeStateReader, cold governance.Credential) (chain.Reading[governance.CommitteeMember], error) {
 	if rd == nil {
 		return chain.Reading[governance.CommitteeMember]{}, fmt.Errorf("the committee state: %w", ErrNoChainReader)
 	}
@@ -94,9 +108,9 @@ func committeeState(ctx context.Context, rd ports.CommitteeStateReader, cold gov
 // transaction was submitted.
 type AuthorizeCommitteeHotKey struct {
 	Base
-	Certs ports.CertificateBuilder
+	Certs poolport.CertificateBuilder
 	// Committee reads the member's state (required).
-	Committee ports.CommitteeStateReader
+	Committee governanceport.CommitteeStateReader
 }
 
 // AuthorizeRequest names the cold and hot members and the paying address.
@@ -141,7 +155,7 @@ func (uc AuthorizeCommitteeHotKey) Run(ctx context.Context, req AuthorizeRequest
 	var pay payer
 	if err := uc.Store.View(ctx, func(r ports.NamedReader) error {
 		var err error
-		if cold, err = readCold(r, cn); err != nil {
+		if cold, err = readCold(r, cn, uc.Pipeline.Collect != nil); err != nil {
 			return err
 		}
 		if hot, err = hashOfFile(r, hn, ports.CCHotVKey, ports.CCHotHash); err != nil {
@@ -173,15 +187,14 @@ func (uc AuthorizeCommitteeHotKey) Run(ctx context.Context, req AuthorizeRequest
 		return Result{}, err
 	}
 	run.certs, run.params = []stake.Certificate{cert}, params
-	run.summary = ports.TxSummary{Kind: "committee hot key authorisation", Account: cn, Sources: []chain.Source{uc.Committee.Source()}}
+	run.summary = txport.TxSummary{Kind: "committee hot key authorisation", Account: cn, Sources: []chain.Source{uc.Committee.Source()}}
+	run.queued = queuedCommittee(run.summary.Kind, pay, cn)
 	res, sum, err := uc.execute(ctx, run)
 	if err != nil {
 		return Result{}, err
 	}
-	if err := uc.Store.Update(ctx, func(w ports.NamedWriter) error {
-		return w.Put(ports.NamedRef{Name: hn, Kind: ports.CCHotCert}, cert.Envelope)
-	}); err != nil {
-		return Result{}, fmt.Errorf("the transaction was sent, but the certificate file could not be stored: %w", err)
+	if err := uc.keepSentCert(ctx, res, ports.NamedRef{Name: hn, Kind: ports.CCHotCert}, cert.Envelope); err != nil {
+		return Result{}, err
 	}
 	return Result{Result: res, Summary: sum, Certificate: cert, Sources: run.summary.Sources}, nil
 }
@@ -194,13 +207,13 @@ func (uc AuthorizeCommitteeHotKey) Run(ctx context.Context, req AuthorizeRequest
 // upstream does (SPO-23e-INV-001). Offline is refused (SPO-23e-MODE-001).
 type ResignCommitteeColdKey struct {
 	Base
-	Certs     ports.CertificateBuilder
-	Committee ports.CommitteeStateReader
+	Certs     poolport.CertificateBuilder
+	Committee governanceport.CommitteeStateReader
 	Anchors   AnchorSource
-	// Verifier checks the CIP-100 document. Optional by policy: with an anchor
-	// and no verifier the run is refused unless AnchorUnverifiedAcknowledged,
-	// and the decision is recorded in the result.
-	Verifier                     ports.AnchorVerifier
+	// Verifier checks the author signatures of the CIP-100 document. With an
+	// anchor that does not verify, or that nothing can check, the run is refused
+	// unless AnchorUnverifiedAcknowledged, and the decision is recorded.
+	Verifier                     governanceport.AnchorVerifier
 	AnchorUnverifiedAcknowledged bool
 }
 
@@ -231,7 +244,8 @@ func (uc ResignCommitteeColdKey) Run(ctx context.Context, req ResignRequest) (Re
 	if err := txbuild.ValidateMessage(req.Message); err != nil {
 		return Result{}, err
 	}
-	if err := gateAnchor(uc.Verifier, uc.AnchorUnverifiedAcknowledged, req.URL); err != nil {
+	rule := anchorRule{Anchors: uc.Anchors, Verifier: uc.Verifier, Ack: uc.AnchorUnverifiedAcknowledged}
+	if err := rule.gate(req.URL, req.Hash); err != nil {
 		return Result{}, err
 	}
 	cn, err := coldName(req.Cold)
@@ -246,7 +260,7 @@ func (uc ResignCommitteeColdKey) Run(ctx context.Context, req ResignRequest) (Re
 	var pay payer
 	if err := uc.Store.View(ctx, func(r ports.NamedReader) error {
 		var err error
-		if cold, err = readCold(r, cn); err != nil {
+		if cold, err = readCold(r, cn, uc.Pipeline.Collect != nil); err != nil {
 			return err
 		}
 		pay, err = uc.readPayer(r, pn)
@@ -270,17 +284,11 @@ func (uc ResignCommitteeColdKey) Run(ctx context.Context, req ResignRequest) (Re
 	if err := governance.CheckResign(state); err != nil {
 		return Result{}, err
 	}
-	anchor, err := uc.Anchors.Resolve(ctx, req.URL, req.Hash)
+	anchor, err := rule.resolve(ctx, req.URL, req.Hash)
 	if err != nil {
 		return Result{}, err
 	}
-	decisions, err := anchorDecisions(ctx, uc.Verifier, ports.AnchorCIP100, anchor)
-	if err != nil {
-		return Result{}, err
-	}
-	if anchor.GivenHashDiffered {
-		decisions = append(decisions, "the given anchor hash differed from the document's and was replaced")
-	}
+	decisions := anchor.Decisions
 	if m, ok := state.Get(); ok && m.Auth == governance.HotResigned {
 		decisions = append(decisions, "the key had already resigned: a second resignation is submitted, as upstream does")
 	}
@@ -289,17 +297,16 @@ func (uc ResignCommitteeColdKey) Run(ctx context.Context, req ResignRequest) (Re
 		return Result{}, err
 	}
 	run.certs, run.params = []stake.Certificate{cert}, params
-	run.summary = ports.TxSummary{Kind: "committee cold key resignation", Account: cn, Sources: []chain.Source{uc.Committee.Source()}}
+	run.summary = txport.TxSummary{Kind: "committee cold key resignation", Account: cn, Sources: []chain.Source{uc.Committee.Source()}, Anchor: anchor.Lines, Unchecked: anchor.Unchecked}
+	run.queued = queuedCommittee(run.summary.Kind, pay, cn)
 	res, sum, err := uc.execute(ctx, run)
 	if err != nil {
 		return Result{}, err
 	}
-	if err := uc.Store.Update(ctx, func(w ports.NamedWriter) error {
-		return w.Put(ports.NamedRef{Name: cn, Kind: ports.CCColdRetCert}, cert.Envelope)
-	}); err != nil {
-		return Result{}, fmt.Errorf("the transaction was sent, but the certificate file could not be stored: %w", err)
+	if err := uc.keepSentCert(ctx, res, ports.NamedRef{Name: cn, Kind: ports.CCColdRetCert}, cert.Envelope); err != nil {
+		return Result{}, err
 	}
-	return Result{Result: res, Summary: sum, Certificate: cert, Sources: run.summary.Sources, Decisions: decisions}, nil
+	return Result{Result: res, Summary: sum, Certificate: cert, Sources: run.summary.Sources, Decisions: decisions, Unchecked: anchor.Unchecked}, nil
 }
 
 // ---- 23d --------------------------------------------------------------------------------
@@ -310,7 +317,7 @@ func (uc ResignCommitteeColdKey) Run(ctx context.Context, req ResignRequest) (Re
 // light only: offline is refused (SPO-23d-PRE-002).
 type CheckCommittee struct {
 	Store     ports.NamedStore
-	Committee ports.CommitteeStateReader
+	Committee governanceport.CommitteeStateReader
 	// Offline composes the use case with a snapshot that cannot answer.
 	Offline bool
 }

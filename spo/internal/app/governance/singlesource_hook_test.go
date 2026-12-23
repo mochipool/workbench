@@ -1,31 +1,31 @@
 package governance
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+
 	"context"
 	"errors"
 	"strings"
 	"testing"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 // noopHook accepts every single-source read without recording it, for tests
 // that are about something else.
-var noopHook ports.SingleSourceHook = func(context.Context, string, string) error { return nil }
+var noopHook chainport.SingleSourceHook = func(context.Context, string, string) error { return nil }
 
 // drep retire records the acknowledged single source before anything is
 // signed or queued; a failing hook stops it; no flag, no record.
 //
 // spec: ADR 0006 (single source is written to the audit log before the effect)
 func TestRetireDRepRecordsTheSingleSourceFirst(t *testing.T) {
-	run := func(policy SourcePolicy, hook ports.SingleSourceHook) (*rig, error) {
+	run := func(policy SourcePolicy, hook chainport.SingleSourceHook) (*rig, error) {
 		r := newRig(t)
 		dr := &fakeDReps{src: "koios", l: r.l, r: registeredDRep(123_000_000, "")}
 		_, err := RetireDRep{Base: r.base, Certs: r.certs, DReps: dr, Sources: policy, OnSingle: hook}.Run(context.Background(), RetireDRepRequest{DRep: "d", Payer: "w.payment"})
 		return r, err
 	}
 	var r *rig
-	rec := func(err error) ports.SingleSourceHook {
+	rec := func(err error) chainport.SingleSourceHook {
 		return func(_ context.Context, read, source string) error {
 			r.l.add("single-source " + read + " [" + source + "]")
 			return err
@@ -41,7 +41,7 @@ func TestRetireDRepRecordsTheSingleSourceFirst(t *testing.T) {
 	}
 	// (a) before any witness or queueing; once.
 	r2, err := run(SingleSourceAcknowledged, nil)
-	if !errors.Is(err, ports.ErrNoSingleSourceHook) || r2.l.count("witness") != 0 || r2.l.count("enqueue") != 0 {
+	if !errors.Is(err, chainport.ErrNoSingleSourceHook) || r2.l.count("witness") != 0 || r2.l.count("enqueue") != 0 {
 		t.Fatalf("no hook: %v %v", err, r2.l.calls)
 	}
 	rr := newRig(t)

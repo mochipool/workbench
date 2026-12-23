@@ -1,6 +1,6 @@
 // Package filebag is the file transport (SPO-Xparty-IF-004, MODE-001): an
-// envelope per file in one directory. It implements ports.EnvelopeSender and
-// ports.EnvelopeReceiver and reports every envelope it reads as arriving by
+// envelope per file in one directory. It implements envelopeport.EnvelopeSender and
+// envelopeport.EnvelopeReceiver and reports every envelope it reads as arriving by
 // file.
 //
 // Hazards (SPO-Ptransfer-SEC-001). Upstream's import trusts names found in a
@@ -14,7 +14,7 @@
 // party.MaxEnvelopeBytes.
 //
 // A file is marked read (renamed with ".read") only after its caller has
-// handled it: Receive delivers, Ack marks (ports.EnvelopeAcker). A file that
+// handled it: Receive delivers, Ack marks (envelopeport.EnvelopeAcker). A file that
 // was delivered and not acknowledged stays where it is and is delivered again
 // after a restart; the replay log makes that harmless.
 //
@@ -54,7 +54,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
 )
 
 // Ext is the extension of an envelope file.
@@ -94,13 +94,13 @@ type Bag struct {
 }
 
 var (
-	_ ports.EnvelopeSender = (*Bag)(nil)
-	_ ports.EnvelopeAcker  = (*Bag)(nil)
+	_ envelopeport.EnvelopeSender = (*Bag)(nil)
+	_ envelopeport.EnvelopeAcker  = (*Bag)(nil)
 )
 
 // Transport is the bag as the sending side of multisig: its kind is the file
 // transport, so a cold-key request may go through it (SPO-Xparty-PRE-004).
-func (b *Bag) Transport() ports.Transport { return ports.FileTransport(b) }
+func (b *Bag) Transport() envelopeport.Transport { return envelopeport.FileTransport(b) }
 
 // ErrInbox: the directory is not one a signer may take envelopes from.
 var ErrInbox = errors.New("filebag: the inbox is not a local directory owned by the operator that nobody else can write to")
@@ -207,7 +207,7 @@ func (b *Bag) Rejected() []Rejection {
 
 func checkSize(envelope []byte) error {
 	if len(envelope) == 0 || len(envelope) > party.MaxEnvelopeBytes {
-		return ports.ErrEnvelopeSize
+		return envelopeport.ErrEnvelopeSize
 	}
 	return nil
 }
@@ -279,23 +279,23 @@ func (b *Bag) Write(name string, envelope []byte) (err error) {
 // polling, until one exists or ctx ends. A file that is not a regular file,
 // is too large or cannot be read is renamed with ".rejected", noted in
 // Rejected, and skipped.
-func (b *Bag) Receive(ctx context.Context) (ports.Received, error) {
+func (b *Bag) Receive(ctx context.Context) (envelopeport.Received, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for {
 		if err := ctx.Err(); err != nil {
-			return ports.Received{}, err
+			return envelopeport.Received{}, err
 		}
 		data, found, err := b.next()
 		if err != nil {
-			return ports.Received{}, err
+			return envelopeport.Received{}, err
 		}
 		if found {
-			return ports.FileReceived(data), nil
+			return envelopeport.FileReceived(data), nil
 		}
 		select {
 		case <-ctx.Done():
-			return ports.Received{}, ctx.Err()
+			return envelopeport.Received{}, ctx.Err()
 		case <-time.After(b.poll):
 		}
 	}

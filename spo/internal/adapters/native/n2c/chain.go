@@ -8,19 +8,21 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/blinklabs-io/gouroboros/cbor"
 	"github.com/blinklabs-io/gouroboros/ledger/conway"
 	"github.com/blinklabs-io/gouroboros/protocol/localstatequery"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/governanceport"
 )
 
 var (
-	_ ports.TipReader                = (*Client)(nil)
-	_ ports.SyncChecker              = (*Client)(nil)
-	_ ports.EpochReader              = (*Client)(nil)
-	_ ports.GenesisReader            = (*Client)(nil)
-	_ ports.ProtocolParametersReader = (*Client)(nil)
+	_ chainport.TipReader                = (*Client)(nil)
+	_ chainport.SyncChecker              = (*Client)(nil)
+	_ governanceport.EpochReader         = (*Client)(nil)
+	_ chainport.GenesisReader            = (*Client)(nil)
+	_ chainport.ProtocolParametersReader = (*Client)(nil)
 )
 
 // Tip reads the slot of the node's tip and the current epoch. A node whose
@@ -45,7 +47,7 @@ func (c *Client) Tip(ctx context.Context) (chain.Tip, error) {
 	return t, err
 }
 
-// Epoch implements ports.EpochReader: the node's current epoch.
+// Epoch implements governanceport.EpochReader: the node's current epoch.
 func (c *Client) Epoch(ctx context.Context) (uint64, error) {
 	t, err := c.Tip(ctx)
 	return t.Epoch, err
@@ -265,8 +267,10 @@ func (c *Client) Genesis(ctx context.Context) (chain.Genesis, error) {
 			return errors.New("the node's genesis has no KES values")
 		}
 		last := h.Eras[len(h.Eras)-1]
+		begin := h.SystemStart.Add(last.Start)
 		g = chain.Genesis{
 			SystemStart:       h.SystemStart,
+			SlotOrigin:        begin.Add(-time.Duration(last.StartSlot) * last.SlotLength),
 			SlotLength:        last.SlotLength,
 			EpochLength:       last.EpochSlots,
 			SlotsPerKESPeriod: uint64(gc.SlotsPerKESPeriod),
@@ -338,8 +342,39 @@ func fromConway(p *conway.ConwayProtocolParameters) chain.ProtocolParameters {
 		"poolRetireMaxEpoch":  out.PoolRetireMaxEpoch,
 		"protocolVersion":     map[string]uint64{"major": out.ProtocolMajor, "minor": out.ProtocolMinor},
 	}
+	// What a transaction that runs a script needs (a guardrails script).
+	models := map[string][]int64{}
+	for k, name := range map[uint]string{0: "PlutusV1", 1: "PlutusV2", 2: "PlutusV3"} {
+		if m := p.CostModels[k]; len(m) > 0 {
+			models[name] = m
+		}
+	}
+	if len(models) > 0 {
+		doc["costModels"] = models
+	}
+	if mem, steps := decimal(p.ExecutionCosts.MemPrice), decimal(p.ExecutionCosts.StepPrice); mem != nil && steps != nil {
+		doc["executionUnitPrices"] = map[string]any{"priceMemory": mem, "priceSteps": steps}
+	}
+	if u := p.MaxTxExUnits; u.Memory > 0 && u.Steps > 0 {
+		doc["maxTxExecutionUnits"] = map[string]int64{"memory": u.Memory, "steps": u.Steps}
+	}
+	if p.CollateralPercentage > 0 {
+		doc["collateralPercentage"], doc["maxCollateralInputs"] = p.CollateralPercentage, p.MaxCollateralInputs
+	}
 	if b, err := json.Marshal(doc); err == nil {
 		out.Raw = b
 	}
 	return out
+}
+
+// decimal is an exact number for a JSON document: a decimal where the fraction
+// has one, as cardano-cli prints, and the text of the fraction otherwise.
+func decimal(r *cbor.Rat) any {
+	if r == nil || r.Rat == nil {
+		return nil
+	}
+	if n, exact := r.FloatPrec(); exact {
+		return json.Number(r.FloatString(n))
+	}
+	return r.RatString()
 }

@@ -8,8 +8,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/hwkeys"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 )
 
 // ErrColdKeyExists means a cold key artefact of the pool is already stored
@@ -31,10 +33,10 @@ var ErrVrfKeyExists = errors.New("VRF key artefacts already exist for this pool"
 // it is refused up front by the generation plan.
 type GenerateColdKeys struct {
 	Store  ports.NamedStore
-	KeyGen ports.ColdKeyGenerator
+	KeyGen keyport.ColdKeyGenerator
 	// Hardware exports the cold key of a hardware holder; nil keeps the
 	// upfront refusal.
-	Hardware ports.HardwareKeyExporter
+	Hardware keyport.HardwareKeyExporter
 }
 
 // GenerateColdKeysRequest names the pool and who holds the signing key.
@@ -72,7 +74,7 @@ func (uc GenerateColdKeys) Run(ctx context.Context, req GenerateColdKeysRequest)
 	if err := uc.Store.View(ctx, func(r ports.NamedReader) error { return coldPlan(r, req.Pool) }); err != nil {
 		return ColdKeysGenerated{}, err
 	}
-	var pair ports.KeyPair
+	var pair keyport.KeyPair
 	var hwsfile []byte
 	if onDevice {
 		hk, err := hwkeys.Export(ctx, uc.Hardware, custody.RolePoolCold, hwkeys.Options{Index: req.Index})
@@ -88,7 +90,7 @@ func (uc GenerateColdKeys) Run(ctx context.Context, req GenerateColdKeysRequest)
 		defer pair.SKey.Destroy()
 	}
 
-	env, err := pool.ParseEnvelope(pair.VKey)
+	env, err := keyfile.ParseEnvelope(pair.VKey)
 	if err != nil {
 		return ColdKeysGenerated{}, err
 	}

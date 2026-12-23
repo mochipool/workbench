@@ -19,6 +19,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	stk "github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
 
@@ -170,7 +171,7 @@ func (e env) newKit(t *testing.T, dir string, slot uint64, cliVersion string) ki
 		t.Fatal(err)
 	}
 	k := kit{store: store, file: &transferfile.File{Path: filepath.Join(dir, "offlineTransfer.json"), OfflineCLI: cliVersion}}
-	k.base = stake.Base{Store: store, Addresses: k.led, Params: k.file, Tip: fixedTip{slot}, Utxos: k.file, NetworkID: ports.NetworkTestnet,
+	k.base = stake.Base{Store: store, Addresses: k.led, Params: k.file, Tip: fixedTip{slot}, Utxos: k.file, NetworkID: chainport.NetworkTestnet,
 		Pipeline: txflow.Pipeline{Signers: native.Signers{Vault: store.Anchor()}, Min: k.led, Fees: k.led, Bodies: k.led, Assembler: k.led, Queue: k.file,
 			Approval: txflow.ApprovalSkip}}
 	return k
@@ -290,7 +291,7 @@ func TestCertificateFilesMatchUpstream(t *testing.T) {
 				t.Fatalf("upstream exited %d", code)
 			}
 			k := e.newKit(t, port, 0, "")
-			uc := stake.GenerateDeregistrationCertificate{Store: k.store, Addresses: k.led, Certs: k.led, Account: k.file, Sources: stake.SingleSourceAcknowledged, OnSingle: noopSingle, NetworkID: ports.NetworkTestnet}
+			uc := stake.GenerateDeregistrationCertificate{Store: k.store, Addresses: k.led, Certs: k.led, Account: k.file, Sources: stake.SingleSourceAcknowledged, OnSingle: noopSingle, NetworkID: chainport.NetworkTestnet}
 			res, err := uc.Run(bg, "w.staking")
 			if err != nil {
 				t.Fatal(err)
@@ -311,7 +312,7 @@ func TestCertificateFilesMatchUpstream(t *testing.T) {
 			up, port := twoWorkspaces(t, b, s)
 			upCode := e.upstream(t, up, "exec", "08a_genStakingAddrRetireCert.sh", "w")
 			k := e.newKit(t, port, 0, "")
-			uc := stake.GenerateDeregistrationCertificate{Store: k.store, Addresses: k.led, Certs: k.led, Account: k.file, Sources: stake.SingleSourceAcknowledged, OnSingle: noopSingle, NetworkID: ports.NetworkTestnet}
+			uc := stake.GenerateDeregistrationCertificate{Store: k.store, Addresses: k.led, Certs: k.led, Account: k.file, Sources: stake.SingleSourceAcknowledged, OnSingle: noopSingle, NetworkID: chainport.NetworkTestnet}
 			_, err := uc.Run(bg, "w")
 			if upCode != 1 || err == nil {
 				t.Errorf("%s: upstream exit %d, port %v", name, upCode, err)
@@ -329,7 +330,7 @@ func TestCertificateFilesMatchUpstream(t *testing.T) {
 			t.Errorf("upstream exited %d", code)
 		}
 		k := e.newKit(t, port, 0, "")
-		uc := stake.GenerateDeregistrationCertificate{Store: k.store, Addresses: k.led, Certs: k.led, Account: k.file, Sources: stake.SingleSourceAcknowledged, OnSingle: noopSingle, NetworkID: ports.NetworkTestnet}
+		uc := stake.GenerateDeregistrationCertificate{Store: k.store, Addresses: k.led, Certs: k.led, Account: k.file, Sources: stake.SingleSourceAcknowledged, OnSingle: noopSingle, NetworkID: chainport.NetworkTestnet}
 		if _, err := uc.Run(bg, "w"); !errors.Is(err, stk.ErrUnknown) {
 			t.Errorf("%v", err)
 		}
@@ -484,7 +485,7 @@ func TestStakeTransactionsMatchUpstream(t *testing.T) {
 	claim := func(dest, payer string) func(*testing.T, kit) (txflow.Result, error) {
 		return func(t *testing.T, k kit) (txflow.Result, error) {
 			uc := wallet.ClaimRewards{Store: k.store, Signers: k.base.Pipeline.Signers, Utxos: k.file, Params: k.file, Tip: k.base.Tip, Addresses: k.led, Min: k.led,
-				Fees: k.led, Bodies: k.led, Assembler: k.led, Rewards: k.file, Queue: k.file, NetworkID: ports.NetworkTestnet, Approval: wallet.ApprovalSkip}
+				Fees: k.led, Bodies: k.led, Assembler: k.led, Rewards: k.file, Queue: k.file, NetworkID: chainport.NetworkTestnet, Approval: wallet.ApprovalSkip}
 			res, err := uc.Run(bg, wallet.ClaimRequest{Stake: "w", Destination: dest, Payer: payer})
 			return res.Result, err
 		}
@@ -531,7 +532,7 @@ func TestStakeDivergencesFromUpstream(t *testing.T) {
 	queueLen := func(dir string) int { _, txs := readQueue(t, dir); return len(txs) }
 	claimUC := func(k kit) wallet.ClaimRewards {
 		return wallet.ClaimRewards{Store: k.store, Signers: k.base.Pipeline.Signers, Utxos: k.file, Params: k.file, Tip: k.base.Tip, Addresses: k.led, Min: k.led,
-			Fees: k.led, Bodies: k.led, Assembler: k.led, Rewards: k.file, Queue: k.file, NetworkID: ports.NetworkTestnet, Approval: wallet.ApprovalSkip}
+			Fees: k.led, Bodies: k.led, Assembler: k.led, Rewards: k.file, Queue: k.file, NetworkID: chainport.NetworkTestnet, Approval: wallet.ApprovalSkip}
 	}
 
 	// 03b offline skips the registration check (SPO-03b-MODE-001): with the

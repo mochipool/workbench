@@ -31,6 +31,8 @@
 // Misbehaviour, set by "misbehave":
 //
 //	noUVFlag        user verification happens but the UV flag is clear
+//	synced          the credential says it may be copied and was (BE and BS)
+//	syncable        it says it may be copied (BE)
 //	noUVFlagEnrol   the credential is made but its UV flag is clear
 //	noUPFlag        the answer to a request for presence has the UP flag clear
 //	otherSecret     the output is the one of the non-verified secret
@@ -461,6 +463,12 @@ func cred(args []string) {
 	if uv {
 		flags |= flagUV
 	}
+	if mis("synced") {
+		flags |= 0x08 | 0x10 // backup eligible, backed up
+	}
+	if mis("syncable") {
+		flags |= 0x08
+	}
 	ext := map[string]any{}
 	if o.flags['c'] {
 		ext["credProtect"] = cfg.credProtect()
@@ -629,16 +637,4 @@ func assert(args []string) {
 		}
 		fmt.Fprintf(w, "%s\n", b64(res))
 	}
-}
-
-// sessionLeader reports whether this process leads its own session, which is
-// what a child started without a controlling terminal is (Linux: /proc).
-func sessionLeader() bool {
-	b, err := os.ReadFile("/proc/self/stat")
-	if err != nil {
-		return false
-	}
-	f := strings.Fields(string(b[strings.LastIndexByte(string(b), ')')+1:]))
-	// after the command name: state ppid pgrp session ...
-	return len(f) > 3 && f[3] == fmt.Sprint(os.Getpid())
 }

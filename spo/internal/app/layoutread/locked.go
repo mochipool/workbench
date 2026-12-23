@@ -10,7 +10,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/layout"
 	"github.com/mochipool/workbench/spo/internal/domain/sshsig"
 	"github.com/mochipool/workbench/spo/internal/domain/unlock"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/objectport"
 )
 
 // ChainError names the head that stopped the check. Heads below it may still be
@@ -110,14 +110,14 @@ func (c *chain) walk(ctx context.Context) error {
 		}
 		if count >= MaxHeads {
 			// a head past the limit exists only if it can be read
-			if _, err := readAll(ctx, c.in.Reader, layout.HeadPath(seq), layout.MaxHeadSize); err == nil || !errors.Is(err, ports.ErrObjectNotFound) {
+			if _, err := readAll(ctx, c.in.Reader, layout.HeadPath(seq), layout.MaxHeadSize); err == nil || !errors.Is(err, objectport.ErrObjectNotFound) {
 				return fmt.Errorf("%w: more than %d heads from sequence %d; a layout of this tool's holds far fewer. Use --at to name a head, or a pin of a later head", ErrLimit, MaxHeads, start)
 			}
 			c.lr.Newest = true
 			break
 		}
 		hi, err := c.readHead(ctx, seq)
-		if errors.Is(err, ports.ErrObjectNotFound) {
+		if errors.Is(err, objectport.ErrObjectNotFound) {
 			if prev == nil {
 				return fmt.Errorf("%w: the directory has no %s, the head the pin names (or its first head): the directory was rolled back or replaced, or it is not this workspace's layout", ErrRolledBack, layout.HeadPath(seq))
 			}
@@ -176,7 +176,7 @@ func terr(is error, f string, a ...any) error {
 func (c *chain) readHead(ctx context.Context, seq uint64) (*HeadInfo, error) {
 	b, err := readAll(ctx, c.in.Reader, layout.HeadPath(seq), layout.MaxHeadSize)
 	if err != nil {
-		if errors.Is(err, ports.ErrObjectNotFound) {
+		if errors.Is(err, objectport.ErrObjectNotFound) {
 			return nil, err
 		}
 		return nil, terr(ErrChain, "it could not be read: %v", err)
@@ -278,7 +278,7 @@ func (c *chain) wantKey(h layout.Head, prev *HeadInfo) []byte {
 // and the file is not counted). No file is (false, nil, nil).
 func (c *chain) signature(ctx context.Context, hi *HeadInfo, want []byte) (bool, []byte, error) {
 	b, err := readAll(ctx, c.in.Reader, layout.HeadPath(hi.Head.Sequence)+".sig", maxSigBytes)
-	if errors.Is(err, ports.ErrObjectNotFound) {
+	if errors.Is(err, objectport.ErrObjectNotFound) {
 		return false, nil, nil
 	}
 	if err != nil {

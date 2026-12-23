@@ -2,15 +2,24 @@ package cli
 
 import (
 	"context"
+	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/filebag"
+	"github.com/mochipool/workbench/spo/internal/adapters/partystore"
+	"github.com/mochipool/workbench/spo/internal/adapters/tailcat"
+	"github.com/mochipool/workbench/spo/internal/adapters/tailcat/peertunnel"
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/peerport"
+	"github.com/mochipool/workbench/spo/test/multiparty/partyrig"
 )
 
 // carryOutbox writes what a workspace's outbox holds into a new directory as
@@ -165,7 +174,7 @@ func TestRotationAcceptNeedsTheTypedGroupsAndTheScopeAnswer(t *testing.T) {
 	typedRight := done.New.String()[:19]
 	term := f.term("aaaa-aaaa-aaaa-aaaa")
 	aout, err := f.run(term, "party", "rotation", "accept", "coord")
-	if err == nil || !strings.Contains(err.Error(), "not the first four groups") {
+	if err == nil || !strings.Contains(err.Error(), "not the first four groups") || !strings.Contains(err.Error(), "spo party revoke coord") {
 		t.Fatalf("a wrong confirmation: %v", err)
 	}
 	if strings.Contains(aout, typedRight) {
@@ -318,7 +327,181 @@ func TestForgedClosingNoticeIsDroppedAndRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := f.must(f.term(), "party", "inbox", "import", d2)
-	if !strings.Contains(out, "refused CollectionClosed") || !strings.Contains(out, "no request of that coordinator is for that collection") {
+	if !strings.Contains(out, "something this device was not asked about") || !strings.Contains(out, "1 envelope(s) were refused and recorded") {
 		t.Fatalf("a notice about an unknown collection:\n%s", out)
 	}
+}
+
+// `party rotate --tailcat` on an identity that has a node key replaces it with the
+// shared key and the address, not beside a running tunnel. The peer whose card is
+// here gets the new address with the announcement and needs no card; another peer is
+// named as needing one, and is not told the address. Without the network the keys are
+// replaced all the same.
+//
+// spec: SPO-Xparty-INV-107, SPO-Xpeerlink-INV-208
+func TestRotateReplacesTheNodeKey(t *testing.T) {
+	ctx := context.Background()
+	refs := []ports.NamedRef{{Name: "local", Kind: ports.TailcatNodeKey}, {Name: "local", Kind: ports.TailcatPSK}, peerport.OwnAddress}
+	type scene struct {
+		a, b, c *pfix
+		wa      *partyrig.Workspace
+		link    *LinkOps // alice's
+	}
+	open := func(t *testing.T, w *partyrig.Workspace, ref ports.NamedRef) string {
+		t.Helper()
+		b, err := w.Store.Open(ctx, ref)
+		if errors.Is(err, ports.ErrNotFound) {
+			return ""
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer b.Destroy()
+		return use(t, b)
+	}
+	build := func(t *testing.T) scene {
+		clock := partyrig.NewClock(partyT0)
+		chain := partyrig.NewChain(clock.Now())
+		device := func(name string) (*partyrig.Workspace, *pfix, *LinkOps) {
+			k, err := tailcat.NewKey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer k.Destroy()
+			pub, err := tailcat.PublicKey(k)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := partyrig.NewWithNode(t, name, clock, chain, &pub)
+			if err := w.Store.Update(ctx, func(wr ports.NamedWriter) error {
+				for _, ref := range refs {
+					if err := wr.PutSecret(ref, k); err != nil { // the old ones: any bytes will do
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			tun := peertunnel.New(peertunnel.Config{Vault: w.Store})
+			ops := &LinkOps{Registry: partystore.Registry{}, OutboxPoll: 50 * time.Millisecond, PeerDialKey: tun.PeerDialKey,
+				PeerDialKeyWith: func(n *secret.Buffer, p party.NodeKey) (party.NodeKey, error) { return tun.WithNode(n).PeerDialKey(p) },
+				CheckAddress: func(_ string, a []byte, n party.NodeKey) error {
+					if string(a) != "tc"+hex.EncodeToString(n[:4]) {
+						return errors.New("it leads elsewhere")
+					}
+					return nil
+				},
+				NewAddress: func(_ context.Context, _ string, node, _ *secret.Buffer) (*secret.Buffer, error) {
+					pub, err := tailcat.PublicKey(node)
+					if err != nil {
+						return nil, err
+					}
+					return secret.TryTake([]byte("tc" + hex.EncodeToString(pub[:4])))
+				}}
+			f := newPfixOf(t, w)
+			f.mode = ModeLight
+			f.edit = func(_ *Env, k *PartyKit) { k.Link = *ops }
+			return w, f, ops
+		}
+		wa, a, ops := device("alice")
+		wb, b, _ := device("bob")
+		wc, c, _ := device("carol")
+		both := []party.Role{party.RoleSigner, party.RoleCoordinator}
+		wa.Enroll(wb, "bob", both, nil)
+		wa.Enroll(wc, "carol", both, nil)
+		wb.Enroll(wa, "alice", both, nil)
+		wc.Enroll(wa, "alice", both, nil)
+		if err := wa.Store.Update(ctx, func(w ports.NamedWriter) error {
+			_, err := wa.Registry.SetLink(w, "bob", party.LinkIdentity{Dial: party.NodeKey{9}, Carded: partyT0}, nil)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return scene{a, b, c, wa, ops}
+	}
+	deliver := func(t *testing.T, s scene) {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), "out")
+		s.a.must(s.a.term(), "outbox", "export", dir, "--yes")
+		var in []string
+		if err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				in = append(in, p)
+			}
+			return err
+		}); err != nil || len(in) != 2 {
+			t.Fatalf("%v %v", in, err)
+		}
+		for _, f := range []*pfix{s.b, s.c} {
+			for _, p := range in {
+				_, _ = f.run(f.term(), "inbox", "import", p) // one of the two is for the other
+			}
+		}
+	}
+	newFp := func(s scene) string { return fingerprintOf(t, s.a.must(s.a.term(), "party", "show"))[:19] }
+
+	t.Run("replaced", func(t *testing.T) {
+		s := build(t)
+		held := 0
+		s.link.Hold = func() (func(), error) { held++; return func() { held-- }, nil }
+		before := []string{open(t, s.wa, refs[0]), open(t, s.wa, refs[1]), open(t, s.wa, refs[2])}
+		wantText(t, "rotate", s.a.must(s.a.term("y"), "party", "rotate", "--tailcat"),
+			"REPLACES the tailcat node key, the shared key and the address", "(replaced:", `to "bob": no new link card is needed`, `--for NAME ("carol")`)
+		for i, ref := range refs {
+			if now := open(t, s.wa, ref); now == "" || now == before[i] {
+				t.Errorf("%s was not replaced", ref.Name+"."+string(ref.Kind))
+			}
+		}
+		if held != 0 {
+			t.Errorf("the tunnel lock is held %d times", held)
+		}
+		if err := s.wa.Store.View(ctx, func(r ports.NamedReader) error {
+			p, err := s.wa.Registry.ByName(r, "bob")
+			if err == nil && (p.Link == nil || p.Link.Dial == party.NodeKey{9}) {
+				t.Error("bob's dial key is still the old one")
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		deliver(t, s)
+		wantText(t, "bob", s.b.must(s.b.term(newFp(s), "n"), "party", "rotation", "accept", "alice"), "replaces its tailcat node key", "no new link card is needed")
+		wantText(t, "carol", s.c.must(s.c.term(newFp(s), "n"), "party", "rotation", "accept", "alice"), "replaces its tailcat node key", "you need its new link card")
+	})
+	t.Run("with a relay of the group", func(t *testing.T) {
+		s := build(t)
+		for _, f := range []*pfix{s.a, s.b} {
+			f.cfg = WorkspaceConfig{Network: "preview", Mode: f.mode, Tailcat: &TailcatConfig{Relay: "spo-relay://relay.example:443?stun=3478&cert=" + strings.Repeat("ab", 32)}}
+		}
+		wantText(t, "rotate", s.a.must(s.a.term("y"), "party", "rotate", "--tailcat"), "still admits the OLD key", "spo relay pass FILE --overwrite")
+		deliver(t, s)
+		wantText(t, "bob", s.b.must(s.b.term(newFp(s), "n"), "party", "rotation", "accept", "alice"), "does not admit the new calls of alice", "spo relay pass FILE --overwrite")
+		if out := s.c.must(s.c.term(newFp(s), "n"), "party", "rotation", "accept", "alice"); strings.Contains(out, "relay of your group") {
+			t.Errorf("carol has no relay: %s", out)
+		}
+	})
+	t.Run("beside a session", func(t *testing.T) {
+		s := build(t)
+		s.link.Hold = func() (func(), error) { return nil, errors.New("a session runs") }
+		before, node := fingerprintOf(t, s.a.must(s.a.term(), "party", "show")), open(t, s.wa, refs[0])
+		if _, err := s.a.run(s.a.term("y"), "party", "rotate", "--tailcat"); err == nil || !strings.Contains(err.Error(), "a session runs") {
+			t.Errorf("%v", err)
+		}
+		if fingerprintOf(t, s.a.must(s.a.term(), "party", "show")) != before || open(t, s.wa, refs[0]) != node {
+			t.Error("something changed")
+		}
+	})
+	t.Run("no network", func(t *testing.T) {
+		s := build(t)
+		s.link.NewAddress = func(context.Context, string, *secret.Buffer, *secret.Buffer) (*secret.Buffer, error) {
+			return nil, errors.New("no relay answers")
+		}
+		wantText(t, "rotate", s.a.must(s.a.term("y"), "party", "rotate", "--tailcat"), "no relay answers", "your peers will need a new link card", `("bob", "carol")`)
+		if open(t, s.wa, refs[2]) != "" {
+			t.Error("the address of the replaced key is kept")
+		}
+		deliver(t, s)
+		wantText(t, "bob", s.b.must(s.b.term(newFp(s), "n"), "party", "rotation", "accept", "alice"), "you need its new link card")
+	})
 }

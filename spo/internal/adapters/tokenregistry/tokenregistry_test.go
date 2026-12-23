@@ -1,6 +1,8 @@
 package tokenregistry
 
 import (
+	"github.com/mochipool/workbench/spo/internal/ports/assetport"
+
 	"context"
 	"errors"
 	"net/http"
@@ -8,8 +10,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-
-	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
 const hosky = "a0028f350aaabe0545fdcb56b039bfb08e4bb4d8c4d7c3c7d481c235484f534b59"
@@ -67,7 +67,7 @@ func TestNotFoundIsTypedAndFailureIsNot(t *testing.T) {
 		"404 plain text (older servers)":             status(404, "Not Found"),
 		"200 blank body":                             status(200, " \n"),
 	} {
-		if _, err := c.TokenMetadata(context.Background(), hosky); !errors.Is(err, ports.ErrTokenNotFound) {
+		if _, err := c.TokenMetadata(context.Background(), hosky); !errors.Is(err, assetport.ErrTokenNotFound) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -76,13 +76,13 @@ func TestNotFoundIsTypedAndFailureIsNot(t *testing.T) {
 		"redirect without target": status(302, ""),
 	} {
 		_, err := c.TokenMetadata(context.Background(), hosky)
-		if err == nil || errors.Is(err, ports.ErrTokenNotFound) {
+		if err == nil || errors.Is(err, assetport.ErrTokenNotFound) {
 			t.Errorf("%s: %v (a failure must not read as not found)", name, err)
 		}
 	}
 	// A server that is not there.
 	c, _ := New(Config{BaseURL: "http://127.0.0.1:1/metadata"})
-	if _, err := c.TokenMetadata(context.Background(), hosky); err == nil || errors.Is(err, ports.ErrTokenNotFound) {
+	if _, err := c.TokenMetadata(context.Background(), hosky); err == nil || errors.Is(err, assetport.ErrTokenNotFound) {
 		t.Errorf("unreachable: %v", err)
 	}
 }
@@ -100,12 +100,12 @@ func TestUnusableAnswers(t *testing.T) {
 	for name, body := range cases {
 		b := body
 		c := serve(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(b)) }, 0)
-		if _, err := c.TokenMetadata(context.Background(), hosky); !errors.Is(err, ports.ErrRegistryAnswer) {
+		if _, err := c.TokenMetadata(context.Background(), hosky); !errors.Is(err, assetport.ErrRegistryAnswer) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	big := serve(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(strings.Repeat("x", 5000))) }, 1000)
-	if _, err := big.TokenMetadata(context.Background(), hosky); !errors.Is(err, ports.ErrRegistryAnswer) {
+	if _, err := big.TokenMetadata(context.Background(), hosky); !errors.Is(err, assetport.ErrRegistryAnswer) {
 		t.Errorf("oversize: %v", err)
 	}
 }

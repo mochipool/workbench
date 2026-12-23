@@ -14,7 +14,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	dgov "github.com/mochipool/workbench/spo/internal/domain/governance"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // A PlutusV3 script that is not the constitution's; the hash of this file is
@@ -38,15 +38,15 @@ type fakeEvaluator struct {
 }
 
 func (*fakeEvaluator) Source() chain.Source { return "fake evaluator" }
-func (e *fakeEvaluator) EvaluateTx(_ context.Context, tx []byte) (chain.Reading[[]ports.EvaluatedRedeemer], error) {
+func (e *fakeEvaluator) EvaluateTx(_ context.Context, tx []byte) (chain.Reading[[]txport.EvaluatedRedeemer], error) {
 	e.calls = append(e.calls, tx)
 	switch {
 	case e.failure != nil:
-		return chain.Unknown[[]ports.EvaluatedRedeemer]("failed"), e.failure
+		return chain.Unknown[[]txport.EvaluatedRedeemer]("failed"), e.failure
 	case e.unknown != "":
-		return chain.Unknown[[]ports.EvaluatedRedeemer](e.unknown), nil
+		return chain.Unknown[[]txport.EvaluatedRedeemer](e.unknown), nil
 	}
-	return chain.Value([]ports.EvaluatedRedeemer{{Tag: txbuild.RedeemProposing, Index: 0, Units: e.units}}), nil
+	return chain.Value([]txport.EvaluatedRedeemer{{Tag: txbuild.RedeemProposing, Index: 0, Units: e.units}}), nil
 }
 
 type listUtxos []chain.Utxo
@@ -82,7 +82,7 @@ func guardrailsFix(t *testing.T) (*govFix, *fakeEvaluator, string) {
 	if err := os.WriteFile(filepath.Join(f.dir, "g.plutus"), []byte(plutusTestScript), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f.must(t, "action", "create", "parameter-change", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash,
+	f.must(t, "action", "create", "parameter-change", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash, "--anchor-unverified",
 		"--param", "max-tx-size=20000", "--param", "collateral-percent=170")
 	return f, ev, f.glob(t, "parameterchange_*.action")
 }
@@ -94,7 +94,7 @@ func guardrailsFix(t *testing.T) (*govFix, *fakeEvaluator, string) {
 // spec: SPO-25a-EXT-013, SPO-25a-IF-021, SPO-25a-IF-022, SPO-25a-OUT-003
 func TestActionCreateParameterChange(t *testing.T) {
 	f, _, file := guardrailsFix(t)
-	out := f.must(t, "action", "create", "parameter-change", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash,
+	out := f.must(t, "action", "create", "parameter-change", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash, "--anchor-unverified",
 		"--param", "max-tx-size=20000", "--param", "collateral-percent=170", "--param", "price-execution-memory=0.0577", "--param", "price-execution-steps=0.0000721")
 	mustContain(t, out, "ParameterChange proposal", "changes 4 protocol parameter(s):", "max-tx-size: 16384 -> 20000",
 		"price-execution-memory: 0.0577, unchanged", "price-execution-steps: 0.0000721, unchanged",
@@ -107,7 +107,7 @@ func TestActionCreateParameterChange(t *testing.T) {
 		t.Errorf("the file holds %+v", af.Action)
 	}
 	// A parameter whose current value the document does not give is listed with the reason, not left out.
-	out = f.must(t, "action", "create", "parameter-change", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash, "--param", "drep-activity=22")
+	out = f.must(t, "action", "create", "parameter-change", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash, "--anchor-unverified", "--param", "drep-activity=22")
 	mustContain(t, out, "drep-activity: now 22 (current value unknown: the parameter document has no drep-activity)")
 }
 
@@ -127,7 +127,7 @@ func readFile(t *testing.T, p string) []byte {
 func TestActionCreateParameterChangeRefusals(t *testing.T) {
 	f := newGovFix(t)
 	create := func(args ...string) error {
-		_, err := f.cmd(t, nil, append([]string{"action", "create", "parameter-change", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash}, args...)...)
+		_, err := f.cmd(t, nil, append([]string{"action", "create", "parameter-change", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash, "--anchor-unverified"}, args...)...)
 		return err
 	}
 	for name, tc := range map[string]struct {
@@ -160,7 +160,7 @@ func TestActionCreateParameterChangeRefusals(t *testing.T) {
 	if err := create("--param", "ref-script-cost-per-byte=15"); err != nil {
 		t.Errorf("ref-script-cost-per-byte=15: %v", err)
 	}
-	if _, err := f.cmd(t, nil, "action", "create", "info", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash, "--cost-model-file", "x.json"); err == nil || !strings.Contains(err.Error(), "--cost-model-file does not apply") {
+	if _, err := f.cmd(t, nil, "action", "create", "info", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash, "--anchor-unverified", "--cost-model-file", "x.json"); err == nil || !strings.Contains(err.Error(), "--cost-model-file does not apply") {
 		t.Errorf("%v", err)
 	}
 }
@@ -174,7 +174,7 @@ func TestActionCreateParameterChangeCostModelsAndUnitLimits(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.dir, "cm.json"), []byte(`{"PlutusV3":[100,2,-300]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out := f.must(t, "action", "create", "parameter-change", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash,
+	out := f.must(t, "action", "create", "parameter-change", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash, "--anchor-unverified",
 		"--cost-model-file", filepath.Join(f.dir, "cm.json"), "--param", "max-tx-execution-units=(10000000000,14000000)")
 	mustContain(t, out, "cost-models: PlutusV3 (3 values) -> PlutusV3 (3 values, current 3; 1 differ: [1] 200 -> 2)",
 		"max-tx-execution-units: (10000000000,14000000), unchanged")
@@ -306,8 +306,8 @@ func TestActionSubmitGuardrailsRefusals(t *testing.T) {
 		}, "has no guardrails script", governance.ErrScriptMismatch, nil},
 		"the provider cannot say": {func(_ *govFix, ev *fakeEvaluator) { ev.unknown = "ogmios error 3005: Unknown input" }, "could not be determined", governance.ErrEvaluationUnknown, nil},
 		"the script fails": {func(_ *govFix, ev *fakeEvaluator) {
-			ev.failure = fmt.Errorf("%w: the guardrails script rejected the proposal", ports.ErrScriptFailed)
-		}, "nothing was signed", ports.ErrScriptFailed, nil},
+			ev.failure = fmt.Errorf("%w: the guardrails script rejected the proposal", txport.ErrScriptFailed)
+		}, "nothing was signed", txport.ErrScriptFailed, nil},
 		"no collateral candidate": {func(f *govFix, _ *fakeEvaluator) { f.utxos = listUtxos{utxoOf(0xaa, 0, 500_000_000)} }, "5 to 10 ADA", txbuild.ErrNoCollateral, nil},
 		"a candidate with tokens": {func(f *govFix, _ *fakeEvaluator) {
 			c := utxoOf(0xbb, 1, 6_000_000)
@@ -340,7 +340,7 @@ func TestActionSubmitGuardrailsRefusals(t *testing.T) {
 	// the constitution had no script): refused, and told to write it again.
 	f, _, _ := guardrailsFix(t)
 	f.constitution = scriptConstitution{}
-	f.must(t, "action", "create", "parameter-change", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash, "--param", "drep-activity=22")
+	f.must(t, "action", "create", "parameter-change", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash, "--anchor-unverified", "--param", "drep-activity=22")
 	var bare string
 	m, _ := filepath.Glob(filepath.Join(f.dir, "parameterchange_*.action"))
 	for _, p := range m {
@@ -401,7 +401,7 @@ func TestActionCreateRefusesACostModelOfAnotherLength(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.dir, "cm.json"), []byte(`{"PlutusV3":[100,2,-300,7]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"action", "create", "parameter-change", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash, "--cost-model-file", filepath.Join(f.dir, "cm.json")}
+	args := []string{"action", "create", "parameter-change", stakeAddr(), "--anchor-url", govURL, "--anchor-hash", govHash, "--anchor-unverified", "--cost-model-file", filepath.Join(f.dir, "cm.json")}
 	out, err := f.cmd(t, nil, args...)
 	if !errors.Is(err, dgov.ErrCostModelLength) || !strings.Contains(err.Error(), "--allow-cost-model-length-change") {
 		t.Fatalf("%v\n%s", err, out)

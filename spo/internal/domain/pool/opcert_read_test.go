@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 )
 
 func testOpCert(counter, period uint64) ([]byte, OpCert) {
@@ -28,7 +29,7 @@ func testOpCert(counter, period uint64) ([]byte, OpCert) {
 	b = append(b, oc.Signature[:]...)
 	b = appendHead(b, 2, 32)
 	b = append(b, oc.ColdVKey[:]...)
-	return MarshalEnvelope(Envelope{Type: TypeOpCert, Description: "", CborHex: hexOf(b)}), oc
+	return keyfile.MarshalEnvelope(keyfile.Envelope{Type: TypeOpCert, Description: "", CborHex: hexOf(b)}), oc
 }
 
 // spec: SPO-04e-MODE-003, SPO-04e-MODE-004

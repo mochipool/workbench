@@ -33,7 +33,7 @@
 //     effective user and not writable by its group or others. A link that
 //     leaves the layout is refused.
 //   - The file is owned by root or by the effective user and is not writable by
-//     its group or others. Key (a relay key) is stricter: a file of the
+//     its group or others. Key (a private key) is stricter: a file of the
 //     effective user has no group or other bit at all; a file of root is
 //     accepted only as kubelet mounts a Secret volume (reached through the
 //     "<name> -> ..data/<name>" link; a plain root-owned file on a host, or a
@@ -131,7 +131,7 @@ func trustedDir(path string, st fs.FileInfo, sticky bool) error {
 	case !st.IsDir():
 		return refused(path, "is not a directory")
 	case !ok || !ours(uid):
-		return refused(path, "is owned by uid %d, neither root nor the user running the relay", uid)
+		return refused(path, "is owned by uid %d, neither root nor the user running this program", uid)
 	case st.Mode().Perm()&0o022 == 0:
 		return nil
 	case sticky && st.Mode()&os.ModeSticky != 0 && isRoot(uid):
@@ -187,7 +187,7 @@ func resolveDir(dir string) (string, error) {
 			continue
 		}
 		if uid, _, ok := owner(lst); !ok || !ours(uid) {
-			return "", refused(next, "is a link owned by uid %d, neither root nor the user running the relay", uid)
+			return "", refused(next, "is a link owned by uid %d, neither root nor the user running this program", uid)
 		}
 		if links++; links > maxLinks {
 			return "", refused(abs, "has more than %d links on its way", maxLinks)
@@ -225,7 +225,7 @@ func read(path string, r Rule) ([]byte, error) {
 	real, linked := path, lst.Mode()&os.ModeSymlink != 0
 	if linked {
 		if uid, _, ok := owner(lst); !ok || !ours(uid) {
-			return nil, refused(shown, "is a link owned by uid %d, neither root nor the user running the relay", uid)
+			return nil, refused(shown, "is a link owned by uid %d, neither root nor the user running this program", uid)
 		}
 		real, err = filepath.EvalSymlinks(path)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -290,20 +290,20 @@ func (r Rule) check(path string, st fs.FileInfo, linked bool) error {
 	case !st.Mode().IsRegular():
 		return refused(path, "is not a regular file")
 	case !ok || !ours(uid):
-		return refused(path, "is owned by uid %d, neither root nor the user running the relay", uid)
+		return refused(path, "is owned by uid %d, neither root nor the user running this program", uid)
 	case perm&0o022 != 0:
 		return refused(path, "is writable by its group or others (mode %o)", perm)
 	}
 	if r.key {
 		switch {
 		case uid == euid() && !isRoot(uid) && perm&0o077 != 0:
-			return refused(path, "has group or other permission bits (mode %o); a key of the user running the relay must be readable by it alone (chmod 600)", perm)
+			return refused(path, "has group or other permission bits (mode %o); a key of the user running this program must be readable by it alone (chmod 600)", perm)
 		case isRoot(uid) && !linked:
-			return refused(path, "is root's but is not a Secret volume as kubelet mounts it (<name> -> ..data/<name>); on a host the key must be the relay user's: chown it to that user and chmod 400 (or 600). A Secret mounted with subPath is not supported: mount the whole volume")
+			return refused(path, "is root's but is not a Secret volume as kubelet mounts it (<name> -> ..data/<name>); on a host the key must belong to the user running this program: chown it to that user and chmod 400 (or 600). A Secret mounted with subPath is not supported: mount the whole volume")
 		case isRoot(uid) && perm&^0o440 != 0:
 			return refused(path, "is root's with mode %o; a root-owned key may have only the read bits of its owner and group (0400 or 0440, the Secret's defaultMode)", perm)
 		case isRoot(uid) && perm&0o040 != 0 && gid != egid():
-			return refused(path, "is readable by group %d, which is not the effective group of the relay's process (a supplementary group, such as the pod's fsGroup alone, does not count: set the pod's runAsGroup to its fsGroup)", gid)
+			return refused(path, "is readable by group %d, which is not the effective group of this process (a supplementary group, such as the pod's fsGroup alone, does not count: set the pod's runAsGroup to its fsGroup)", gid)
 		}
 	}
 	switch {

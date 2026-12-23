@@ -1,6 +1,6 @@
 // Package n2ctest is an in-process cardano-node for tests: it serves the server
 // side of the node-to-client mini-protocols (local-state-query,
-// local-tx-submission, local-tx-monitor) on a UNIX socket, with replies a test
+// local-tx-submission, local-tx-monitor, chain-sync) on a UNIX socket, with replies a test
 // registers by query name. It is test support: nothing outside _test.go files
 // imports it, and a reply is only as true as the bytes the test gives it (see
 // the n2c README for which are hand-written and which are the library's own
@@ -11,6 +11,7 @@
 package n2ctest
 
 import (
+	"context"
 	"encoding/hex"
 	"fmt"
 	"net"
@@ -50,7 +51,10 @@ type Node struct {
 	mempool  []ltm.TxAndEraId
 	conns    []*ouroboros.Connection
 	accepted int
-	errs     []string // errors the fake's side of the protocol reported
+	acquire  func(target lsq.AcquireTarget) error
+	acquired lsq.AcquireTarget // of the ledger state the queries answer from
+	chain    []Block           // chain.go
+	errs     []string          // errors the fake's side of the protocol reported
 }
 
 // Hold makes every query wait until ch is closed (nil stops holding).
@@ -136,7 +140,7 @@ func (n *Node) Stop() {
 	conns := n.conns
 	n.mu.Unlock()
 	for _, c := range conns {
-		_ = c.Close()
+		_ = c.Close(context.Background())
 	}
 }
 
@@ -169,7 +173,19 @@ func (n *Node) serve(raw net.Conn) {
 		ouroboros.WithServer(true),
 		ouroboros.WithNodeToNode(false),
 		ouroboros.WithLocalStateQueryConfig(lsq.NewConfig(
-			lsq.WithAcquireFunc(func(lsq.CallbackContext, lsq.AcquireTarget, bool) error { return nil }),
+			lsq.WithAcquireFunc(func(_ lsq.CallbackContext, target lsq.AcquireTarget, _ bool) error {
+				n.mu.Lock()
+				f := n.acquire
+				n.acquired = target
+				n.mu.Unlock()
+				if err := n.refusesPoint(target); err != nil {
+					return err
+				}
+				if f == nil {
+					return nil
+				}
+				return f(target)
+			}),
 			lsq.WithQueryFunc(n.query),
 			lsq.WithReleaseFunc(func(lsq.CallbackContext) error {
 				n.mu.Lock()
@@ -189,6 +205,7 @@ func (n *Node) serve(raw net.Conn) {
 				return f(tx)
 			}),
 		)),
+		ouroboros.WithChainSyncConfig(n.chainSync()),
 		ouroboros.WithLocalTxMonitorConfig(ltm.NewConfig(
 			ltm.WithGetMempoolFunc(func(ltm.CallbackContext) (uint64, uint32, []ltm.TxAndEraId, error) {
 				n.mu.Lock()
@@ -203,6 +220,14 @@ func (n *Node) serve(raw net.Conn) {
 	}
 	n.mu.Lock()
 	n.conns = append(n.conns, conn)
+	n.mu.Unlock()
+}
+
+// OnAcquire sets what the node answers the acquisition of a ledger state: nil
+// accepts. A test refuses a specific point to stand for a rollback.
+func (n *Node) OnAcquire(f func(target lsq.AcquireTarget) error) {
+	n.mu.Lock()
+	n.acquire = f
 	n.mu.Unlock()
 }
 
@@ -303,6 +328,8 @@ func shelleyName(q any) string {
 		return "committee-members"
 	case *lsq.ShelleyConstitutionQuery:
 		return "constitution"
+	case *lsq.ShelleyGovStateQuery:
+		return "gov-state"
 	case *lsq.ShelleyGetProposalsQuery:
 		return "proposals"
 	case *lsq.ShelleyGetRatifyStateQuery:
@@ -317,9 +344,21 @@ func shelleyName(q any) string {
 
 func (n *Node) query(_ lsq.CallbackContext, w lsq.QueryWrapper) (any, error) {
 	name := queryName(w.Query)
+	if name == "chain-point" {
+		if p, ok := n.acquiredPoint(); ok {
+			return p, nil
+		}
+	}
 	n.mu.Lock()
 	n.asked = append(n.asked, name)
 	r, ok := n.replies[name]
+	if ps, set := n.replies["proposals"].value.(cbor.RawMessage); name == "gov-state" && !ok && set && ps[0] == 0x81 {
+		// The same proposals in the live state, where a test registers no other.
+		b := append([]byte{0x81, 0x87, 0x82, 0x84, 0x80, 0x80, 0x80, 0x80}, ps[1:]...)
+		b = append(b, 0x80, 0x82, 0x82, 0x60, 0x58, 0x20) // no committee; a constitution with an empty anchor
+		b = append(append(b, make([]byte, 32)...), 0xf6)
+		r, ok = reply{value: cbor.RawMessage(append(b, 0, 0, 0, 0)), raw: true}, true
+	}
 	hold := n.hold
 	n.mu.Unlock()
 	if hold != nil {
@@ -332,7 +371,11 @@ func (n *Node) query(_ lsq.CallbackContext, w lsq.QueryWrapper) (any, error) {
 		return nil, r.err
 	}
 	if r.fn != nil {
-		if b, ok := r.fn(w.Query.(*lsq.BlockQuery).Query.(*lsq.ShelleyQuery).Query).(string); ok {
+		arg := w.Query
+		if b, ok := arg.(*lsq.BlockQuery); ok {
+			arg = b.Query.(*lsq.ShelleyQuery).Query
+		}
+		if b, ok := r.fn(arg).(string); ok {
 			raw, err := hex.DecodeString(b)
 			if err != nil {
 				return nil, err
@@ -345,7 +388,7 @@ func (n *Node) query(_ lsq.CallbackContext, w lsq.QueryWrapper) (any, error) {
 		return r.value, nil
 	}
 	switch name {
-	case "system-start", "chain-point", "current-era", "era-history":
+	case "system-start", "chain-point", "chain-block-no", "current-era", "era-history":
 		return r.value, nil
 	}
 	return []any{r.value}, nil

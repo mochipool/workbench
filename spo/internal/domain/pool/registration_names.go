@@ -3,6 +3,7 @@ package pool
 import (
 	"bytes"
 	"fmt"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 )
 
 // RegistrationNames is every name an open registration (`regWitness`) holds:
@@ -28,7 +29,7 @@ func (o *odoc) registrationNames() (RegistrationNames, error) {
 	if raw, ok := o.vals["witnesses"]; ok {
 		ws, err := parseODoc(raw)
 		if err != nil {
-			return RegistrationNames{}, fmt.Errorf("%w: witnesses", ErrBadCollection)
+			return RegistrationNames{}, fmt.Errorf("%w: witnesses", signing.ErrMalformed)
 		}
 		rn.Slots = append(rn.Slots, ws.keys...)
 	}
@@ -49,7 +50,7 @@ func (d *Descriptor) RegistrationNames() (RegistrationNames, error) {
 	}
 	o, err := parseODoc(raw)
 	if err != nil {
-		return RegistrationNames{}, fmt.Errorf("%w: %v", ErrBadCollection, err)
+		return RegistrationNames{}, fmt.Errorf("%w: %v", signing.ErrMalformed, err)
 	}
 	return o.registrationNames()
 }

@@ -10,6 +10,8 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/stake"
 	"github.com/mochipool/workbench/spo/internal/domain/transfer"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/transferport"
 )
 
 // Refusals of the snapshot use cases.
@@ -22,14 +24,17 @@ var (
 	// ErrBadDRepID: the DRep id is not a valid bech32 DRep id
 	// (SPO-01workOffline-PRE-007).
 	ErrBadDRepID = errors.New("the DRep id is not valid bech32")
+	// ErrParameters: the parameters document is not one the offline machine can
+	// read (SPO-Xparams-INV-002).
+	ErrParameters = errors.New("the protocol parameters document cannot be used offline")
 )
 
 // contextReaders is what `new` and every `add` refresh: the protocol
 // parameters, the era and the versions.
 type contextReaders struct {
-	Params   ports.ProtocolParametersReader
-	Eras     ports.EraReader
-	Sync     ports.SyncChecker
+	Params   chainport.ProtocolParametersReader
+	Eras     chainport.EraReader
+	Sync     chainport.SyncChecker
 	Versions Versions
 }
 
@@ -60,6 +65,9 @@ func (c contextReaders) read(ctx context.Context) (transfer.Context, chain.Sourc
 	if era == "" {
 		return transfer.Context{}, "", ErrNoEra
 	}
+	if missing := transfer.MissingParameters(pp.Raw); len(missing) > 0 {
+		return transfer.Context{}, "", fmt.Errorf("%w: the one from %s lacks %s", ErrParameters, c.Params.Source(), strings.Join(missing, ", "))
+	}
 	return transfer.Context{OnlineCLI: c.Versions.CLI, OnlineNode: c.Versions.Node, Parameters: pp.Raw, Era: strings.ToLower(era)}, c.Params.Source(), nil
 }
 
@@ -75,14 +83,14 @@ func (c contextReaders) read(ctx context.Context) (transfer.Context, chain.Sourc
 // state and era history of a full node (SPO-01workOffline-EXT-001) belongs
 // to the node adapter, which does not exist yet.
 type NewSnapshot struct {
-	Bundle ports.BundleMutator
+	Bundle transferport.BundleMutator
 	// Params is nil in offline mode, which refuses (SPO-01workOffline-PRE-001).
-	Params ports.ProtocolParametersReader
+	Params chainport.ProtocolParametersReader
 	// Eras is optional; without it the era comes from the light-mode document.
-	Eras ports.EraReader
+	Eras chainport.EraReader
 	// Sync is optional; a provider that is not synced refuses
 	// (SPO-01workOffline-PRE-002).
-	Sync     ports.SyncChecker
+	Sync     chainport.SyncChecker
 	Clock    ports.Clock
 	Versions Versions
 	// WorkMode is "online" or "light"; it appears in the history entry.
@@ -128,20 +136,29 @@ func (uc NewSnapshot) Run(ctx context.Context) (SnapshotResult, error) {
 // An asset-registry lookup (SPO-01workOffline-EXT-004) is not made: there is
 // no registry port.
 type AddAddress struct {
-	Bundle ports.BundleMutator
+	Bundle transferport.BundleMutator
 	Store  ports.NamedStore
 	// Addresses classifies the address (payment or stake).
-	Addresses ports.AddressInspector
+	Addresses chainport.AddressInspector
 	// The chain readers; nil in offline mode, which refuses.
-	Params  ports.ProtocolParametersReader
-	Utxos   ports.UtxoReader
-	Rewards ports.RewardAccountReader
+	Params  chainport.ProtocolParametersReader
+	Utxos   chainport.UtxoReader
+	Rewards chainport.RewardAccountReader
 	// Eras, Sync and Versions as in NewSnapshot.
-	Eras     ports.EraReader
-	Sync     ports.SyncChecker
+	Eras     chainport.EraReader
+	Sync     chainport.SyncChecker
 	Clock    ports.Clock
 	Versions Versions
+	// Given is an address that this workspace does not hold, as typed: the keys
+	// are on the offline machine, and only the address came from there. Empty
+	// means the stored address of the name.
+	Given string
+	// NetworkID is the network a Given address must be on.
+	NetworkID uint8
 }
+
+// ErrGivenAddress means the typed address does not fit.
+var ErrGivenAddress = errors.New("the address does not fit")
 
 // AddResult says what was stored.
 type AddResult struct {
@@ -195,8 +212,19 @@ func (uc AddAddress) Run(ctx context.Context, name string) (AddResult, error) {
 	if b, ok := strings.CutSuffix(addrName, ".staking"); ok && b != "" {
 		kind, base = ports.StakingAddr, b
 	}
-	var addrText string
-	if err := uc.Store.View(ctx, func(r ports.NamedReader) error {
+	addrText := strings.TrimSpace(uc.Given)
+	if addrText != "" {
+		// spec: SPO-Xcustody-IF-011
+		in, err := uc.Addresses.InspectAddress(chain.Address(addrText))
+		switch {
+		case err != nil:
+			return AddResult{}, fmt.Errorf("%w: %v", ErrGivenAddress, err)
+		case in.NetworkID != uc.NetworkID:
+			return AddResult{}, fmt.Errorf("%w: it is on another network than this workspace", ErrGivenAddress)
+		case in.Kind.IsPayment() != (kind == ports.AddrFile):
+			return AddResult{}, fmt.Errorf("%w: a stake address needs a name that ends in .staking, and a payment address one that does not", ErrGivenAddress)
+		}
+	} else if err := uc.Store.View(ctx, func(r ports.NamedReader) error {
 		b, err := r.Get(ports.NamedRef{Name: base, Kind: kind})
 		if errors.Is(err, ports.ErrNotFound) || errors.Is(err, ports.ErrInvalidRef) {
 			return fmt.Errorf("%w: %s", ErrNoAddressFile, addrName)
@@ -237,7 +265,7 @@ func (uc AddAddress) Run(ctx context.Context, name string) (AddResult, error) {
 		})
 		return res, err
 
-	case info.Kind == ports.AddrReward:
+	case info.Kind == chainport.AddrReward:
 		if uc.Rewards == nil {
 			return AddResult{}, ErrNoChain
 		}
@@ -273,13 +301,13 @@ func (uc AddAddress) Run(ctx context.Context, name string) (AddResult, error) {
 // AddDRep adds the state of a DRep to the bundle (upstream
 // `01_workOffline add <name>.drep`).
 type AddDRep struct {
-	Bundle ports.BundleMutator
+	Bundle transferport.BundleMutator
 	// DReps reads the registration; nil in offline mode, which refuses.
-	DReps ports.DRepStateReader
+	DReps chainport.DRepStateReader
 	// Params, Eras, Sync and Versions as in NewSnapshot.
-	Params   ports.ProtocolParametersReader
-	Eras     ports.EraReader
-	Sync     ports.SyncChecker
+	Params   chainport.ProtocolParametersReader
+	Eras     chainport.EraReader
+	Sync     chainport.SyncChecker
 	Clock    ports.Clock
 	Versions Versions
 }

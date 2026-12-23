@@ -10,12 +10,15 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
-	"time"
 
+	"github.com/mochipool/workbench/spo/internal/domain/relay"
+	"github.com/mochipool/workbench/spo/internal/platform/endpoint"
 	"github.com/mochipool/workbench/spo/internal/platform/tomlsubset"
 )
 
@@ -34,15 +37,38 @@ const (
 // optional override of the network's public endpoint.
 type Koios struct {
 	URL string
+	// ParametersURL is where light mode reads the protocol parameters document
+	// (SPO-Xhosts-IF-001): empty for the network's hosted document, as upstream;
+	// FromProvider for the chain provider's own answer; else the URL of another
+	// copy of the document.
+	ParametersURL string
 }
 
-// Blockfrost configures a Blockfrost-compatible chain provider (ADR 0006): the
-// service itself or a self-hosted Dingo. The section's presence is the
-// operator's choice. URL is an optional override of the public endpoint of the
-// network. TokenRecord names the Secret record that holds the project id (the
-// project id itself is never in spo.toml); empty means the record named after
-// the provider, "blockfrost".
-type Blockfrost struct {
+// FromProvider is the value of [koios] parameters_url that reads the protocol
+// parameters from the configured chain provider and contacts no other host.
+const FromProvider = "provider"
+
+// Off is the value of a host setting that switches the host off: [handles] url,
+// [registry] url, [catalyst] url, [ipfs] gateway and [tickers] url.
+const Off = "off"
+
+// DefaultIPFSGateway is the gateway an ipfs:// document is read through when
+// [ipfs] gateway is not set: the one the upstream scripts name (SPO-21b-EXT-002).
+const DefaultIPFSGateway = "https://ipfs.io/ipfs/"
+
+// IPFS names the gateway that serves ipfs:// documents ([ipfs]).
+type IPFS struct {
+	// Gateway is the root that the path of an ipfs:// URL is appended to, or Off.
+	Gateway string
+}
+
+// Ogmios configures an Ogmios endpoint as chain provider (ADR 0006, ADR 0016
+// decision 7): one hosted by Demeter, or a self-hosted one. The section's
+// presence is the operator's choice. URL is required: there is no public
+// endpoint. TokenRecord names the Secret record that holds the API key (the key
+// itself is never in spo.toml); empty means the record named after the provider,
+// "ogmios".
+type Ogmios struct {
 	URL         string
 	TokenRecord string
 }
@@ -64,18 +90,24 @@ const MaxNodeTimeoutSeconds = 600
 // Provider kinds. Each has a section of the same name (the node's kind, "node",
 // is the section [node] and the adapter n2c).
 const (
-	KindNode       = "node"
-	KindKoios      = "koios"
-	KindBlockfrost = "blockfrost"
+	KindNode   = "node"
+	KindKoios  = "koios"
+	KindOgmios = "ogmios"
 )
 
 // kinds are the provider kinds in their default order of preference. A node
 // the operator configured is asked first: it is the operator's own.
-var kinds = []string{KindNode, KindKoios, KindBlockfrost}
+var kinds = []string{KindNode, KindKoios, KindOgmios}
+
+// kindRemoved is the provider kind this program no longer has (ADR 0016).
+const kindRemoved = "blockfrost"
+
+// errRemoved is the answer to a spo.toml that still names it.
+var errRemoved = errors.New("Blockfrost support was removed from spo: the service has shut down (ADR 0016). Name its replacement with: spo provider set demeter --url <your Demeter Ogmios endpoint> (or spo provider set ogmios --url URL for your own); that also removes the [blockfrost] section and its place in the order")
 
 // IsWebKind reports whether the kind is a third-party HTTP provider, which
 // learns the addresses it is asked about (the node does not).
-func IsWebKind(kind string) bool { return kind == KindKoios || kind == KindBlockfrost }
+func IsWebKind(kind string) bool { return kind == KindKoios || kind == KindOgmios }
 
 // Hardware tunes the hardware wallet signer ([hardware]). Every zero value
 // keeps the adapter's default.
@@ -87,15 +119,29 @@ type Hardware struct {
 	MinLedger, MinTrezor, MinKeystone string
 }
 
-// Handles overrides the ADA Handle API root of the network ([handles]).
+// Handles overrides the ADA Handle API root of the network ([handles]); the URL
+// Off asks no Handle API.
 type Handles struct {
 	URL string
 }
 
 // Registry names the token-registry server ([registry]): the root a subject is
-// appended to (CIP-26). Without it mainnet uses the public server and the test
+// appended to (CIP-26), or Off. Without it mainnet uses the public server and the test
 // networks have none.
 type Registry struct {
+	URL string
+}
+
+// Catalyst names the Catalyst API ([catalyst]): the root the registration
+// paths are appended to, or Off. Without it mainnet and preprod use the one
+// upstream uses and preview has none.
+type Catalyst struct {
+	URL string
+}
+
+// Tickers names the ticker-protection service ([tickers]) that is asked before a
+// pool registration. There is no default: absent, or Off, no service is asked.
+type Tickers struct {
 	URL string
 }
 
@@ -105,26 +151,12 @@ type Registry struct {
 // never a synced folder (ADR 0005, obligation 5).
 type Party struct {
 	Inbox, Outbox string
-	// RelayLoginMax is relay_login_max as written ("12h"; "" is the default),
-	// checked by ParseRelayLoginMax when the file is read.
-	RelayLoginMax string
 }
 
-// DefaultRelayLoginMax is the login limit of a relay session when
-// relay_login_max is not set (ADR 0014 decision 9).
-const DefaultRelayLoginMax = 12 * time.Hour
-
-// ParseRelayLoginMax reads relay_login_max: Go's duration form, from 1 minute
-// to 168 hours; "" is DefaultRelayLoginMax (SPO-Xmailbox-PRE-066).
-func ParseRelayLoginMax(s string) (time.Duration, error) {
-	if s == "" {
-		return DefaultRelayLoginMax, nil
-	}
-	d, err := time.ParseDuration(s)
-	if err != nil || d < time.Minute || d > 168*time.Hour {
-		return 0, fmt.Errorf("[party] relay_login_max must be a duration from 1m to 168h (such as \"12h\" or \"90m\"), not %q", s)
-	}
-	return d, nil
+// Mail is the [mail] section. HoldPadding false gives a holder peer the envelopes at
+// their own length; unset is true (SPO-Xmail-SEC-021).
+type Mail struct {
+	HoldPadding *bool
 }
 
 // Tailcat tunes the tailcat transport ([tailcat]). The node key, the
@@ -134,9 +166,34 @@ type Tailcat struct {
 	// Port is the one TCP port a coordinator serves and a signer dials; zero
 	// keeps the adapter's default, 7345 (adapters/tailcat.DefaultPort).
 	Port int
-	// DERPMapURL overrides where tailcat fetches its relay map from (https
+	// DERPMapURL overrides where tailcat fetches its DERP map from (https
 	// only, or a loopback host).
 	DERPMapURL string
+	// Relay is the address of the group's own relay (domain/relay), in place of a
+	// map.
+	Relay string
+}
+
+func (t Tailcat) check() error {
+	if t.Relay != "" {
+		if t.DERPMapURL != "" {
+			return errors.New("[tailcat] has a relay and a derp_map_url: keep one")
+		}
+		if _, err := relay.Parse(t.Relay); err != nil {
+			return fmt.Errorf("[tailcat] relay: %w", err)
+		}
+	}
+	if t.DERPMapURL == "" {
+		return nil
+	}
+	// whoever answers for the map chooses the relay: not anybody on the way
+	u, err := url.Parse(t.DERPMapURL)
+	if err == nil && u.Hostname() != "" {
+		if u.Scheme == "https" || u.Scheme == "http" && endpoint.PlainHTTP(t.DERPMapURL) {
+			return nil
+		}
+	}
+	return errors.New("[tailcat] derp_map_url must be an https URL (http only on this computer)")
 }
 
 // Vault is the [vault] section: the Vault Transit key of a backend unlock
@@ -257,14 +314,62 @@ func marshalFields(b *strings.Builder, q *quoter, section string, fields [][2]an
 	}
 }
 
+// Store is the [store] section: where the workspace's sealed state is. The file
+// itself stays on each computer, so the state can never choose the settings
+// (an unlock backend's address among them) it is opened with.
+type Store struct {
+	// Location is not interpreted here: the composition root does.
+	Location string
+	// Device is the label other computers see while this one holds the
+	// workspace; empty for none.
+	Device string
+}
+
+// MaxLocation bounds [store] location.
+const MaxLocation = 1024
+
+func (s *Store) validate() error {
+	if s.Location == "" || len(s.Location) > MaxLocation || hasActiveChar(s.Location) {
+		return errors.New("[store] needs a location: 1 to 1024 characters, none of them a control or bidirectional character (remove the section for a workspace in this directory)")
+	}
+	if s.Device != "" && !deviceText.MatchString(s.Device) {
+		return errors.New("[store] device must be 1 to 32 of A-Z, a-z, 0-9, '.', '_' and '-'")
+	}
+	return nil
+}
+
+var deviceText = regexp.MustCompile(`^[A-Za-z0-9._-]{1,32}$`)
+
+// TUI is the [tui] section.
+type TUI struct {
+	// IdleLock is the idle time in minutes after which the screen locks; nil is
+	// the default, 0 turns the idle lock off.
+	IdleLock *int
+	// LockedSession says what a locked screen does with a session: "stop" (the
+	// default) or "keep".
+	LockedSession string
+	// Theme is the look of the TUI: "auto" (the default: from the terminal's
+	// background), "dark", "light" or "mono". NO_COLOR makes it mono whatever this says.
+	// Glyphs is "auto" (the default: ASCII when the locale is not UTF-8), "unicode"
+	// or "ascii". Motion is "on" (the default: a spinner while something works)
+	// or "off". The fields are in this order in cli.TUIConfig too.
+	Theme, Glyphs, Motion string
+}
+
+// MaxIdleLockMinutes bounds [tui] idle_lock: a day.
+const MaxIdleLockMinutes = 24 * 60
+
 // Config is the content of spo.toml.
 type Config struct {
 	Network string
 	Mode    string
 	// Koios is nil when no Koios provider is configured.
 	Koios *Koios
-	// Blockfrost is nil when no Blockfrost provider is configured.
-	Blockfrost *Blockfrost
+	// Ogmios is nil when no Ogmios provider is configured.
+	Ogmios *Ogmios
+	// RemovedProvider: LoadMigrating dropped the settings of a provider this
+	// program no longer has.
+	RemovedProvider bool
 	// Node is nil when no node provider is configured.
 	Node *Node
 	// Order is the operator's order of preference among the configured
@@ -273,6 +378,8 @@ type Config struct {
 	// need corroboration. Empty means the default order. Use Providers for
 	// the effective list.
 	Order []string
+	// TUI is the optional [tui] section; nil keeps every default.
+	TUI *TUI
 	// SameHostOK is [provider] same_host_ok = true: the operator states that
 	// two providers that share a host are independent all the same (for
 	// example two operators behind one reverse proxy). It switches off the
@@ -282,14 +389,24 @@ type Config struct {
 	// Hardware and Handles are nil when the file has no such section.
 	Hardware *Hardware
 	Handles  *Handles
+	// IPFS is nil when the file has no [ipfs] section.
+	IPFS *IPFS
 	// Party and Tailcat are nil when the file has no such section.
 	Party   *Party
+	Mail    *Mail
 	Tailcat *Tailcat
 	// Registry is nil when the file has no [registry] section.
 	Registry *Registry
+	// Catalyst is nil when the file has no [catalyst] section.
+	Catalyst *Catalyst
+	// Tickers is nil when the file has no [tickers] section.
+	Tickers *Tickers
 	// Vault and KMS are nil when the file has no [vault] or [kms] section.
 	Vault *Vault
 	KMS   *KMS
+	// Store is nil when the file has no [store] section: the workspace is in the
+	// directory of this file.
+	Store *Store
 	// Untrusted is set by Load when the file it read cannot be the authority
 	// for a Vault or KMS backend (SPO-Xunlock-PRE-050): it wraps
 	// ErrUntrustedFile and names the file, the reason and the remedy. Every
@@ -304,8 +421,8 @@ type Config struct {
 var ErrUntrustedFile = errors.New("spo.toml cannot name a Vault or KMS backend")
 
 // ErrPlatformUnchecked is the reason of an untrusted file that this platform
-// cannot check at all (no Unix owner, or an access control list the standard
-// library cannot read). Such a file names no backend, but its rewrite is not
+// cannot check at all (no Unix owner, or, on the BSDs, an access control list
+// nothing here reads). Such a file names no backend, but its rewrite is not
 // refused: the new file is just as unchecked here, so a save trusts nothing.
 var ErrPlatformUnchecked = errors.New("this platform cannot check who can change the file")
 
@@ -343,8 +460,11 @@ func (h *Hardware) validate() error {
 }
 
 // HandleURL is the ADA Handle API root in effect: the override, else the
-// preset's ("" where the network has none).
+// preset's; "" where the network has none or the operator switched it off.
 func (c Config) HandleURL() string {
+	if c.Handles != nil && c.Handles.URL == Off {
+		return ""
+	}
 	if c.Handles != nil && c.Handles.URL != "" {
 		return c.Handles.URL
 	}
@@ -367,13 +487,102 @@ func (c Config) KoiosURL() string {
 	return p.KoiosURL
 }
 
+// ParametersURL is the light-mode parameters document in effect, "" where the
+// chain provider answers for them itself (FromProvider, or no Koios).
+func (c Config) ParametersURL() string {
+	switch {
+	case c.Koios == nil || c.Koios.ParametersURL == FromProvider:
+		return ""
+	case c.Koios.ParametersURL != "":
+		return c.Koios.ParametersURL
+	}
+	p, _ := PresetFor(c.Network)
+	return p.LightParametersURL
+}
+
+// CatalystURL is the Catalyst API root in effect: the override, else the
+// preset's; "" where the network has none or the operator switched it off.
+func (c Config) CatalystURL() string {
+	if c.Catalyst != nil && c.Catalyst.URL == Off {
+		return ""
+	}
+	if c.Catalyst != nil && c.Catalyst.URL != "" {
+		return c.Catalyst.URL
+	}
+	p, _ := PresetFor(c.Network)
+	return p.CatalystURL
+}
+
+// IPFSGateway is the gateway in effect, "" when the operator switched it off.
+func (c Config) IPFSGateway() string {
+	switch {
+	case c.IPFS == nil || c.IPFS.Gateway == "":
+		return DefaultIPFSGateway
+	case c.IPFS.Gateway == Off:
+		return ""
+	}
+	return c.IPFS.Gateway
+}
+
+// checkHostURL judges the URL of a host the operator names: https, or http to
+// this computer, with no credentials.
+func checkHostURL(key, raw string) error {
+	if hasActiveChar(raw) {
+		return fmt.Errorf("%s has a control or bidirectional character", key)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return fmt.Errorf("%s is not a URL such as https://host/path", key)
+	}
+	if u.User != nil {
+		return fmt.Errorf("%s has a user name or password in it: no secret belongs in spo.toml", key)
+	}
+	if u.Scheme != "https" && (u.Scheme != "http" || !endpoint.PlainHTTP(raw)) {
+		return fmt.Errorf("%s must be https (http only to this computer)", key)
+	}
+	return nil
+}
+
+func (c Config) validateHosts() error {
+	if t := c.Tickers; t != nil && t.URL != "" && t.URL != Off {
+		if err := checkHostURL("[tickers] url", t.URL); err != nil {
+			return fmt.Errorf(`%w; or "off"`, err)
+		}
+		if strings.Contains(t.URL, "#") {
+			return errors.New("[tickers] url has no fragment")
+		}
+	}
+	if k := c.Koios; k != nil && k.ParametersURL != "" && k.ParametersURL != FromProvider {
+		if err := checkHostURL("[koios] parameters_url", k.ParametersURL); err != nil {
+			return fmt.Errorf(`%w; or "provider"`, err)
+		}
+	}
+	if k := c.Catalyst; k != nil && k.URL != "" && k.URL != Off {
+		if err := checkHostURL("[catalyst] url", k.URL); err != nil {
+			return fmt.Errorf(`%w; or "off"`, err)
+		}
+		if strings.ContainsAny(k.URL, "?#") {
+			return errors.New("[catalyst] url is a root that a path is appended to: it has no query and no fragment")
+		}
+	}
+	if i := c.IPFS; i != nil && i.Gateway != "" && i.Gateway != Off {
+		if err := checkHostURL("[ipfs] gateway", i.Gateway); err != nil {
+			return fmt.Errorf(`%w; or "off"`, err)
+		}
+		if strings.ContainsAny(i.Gateway, "?#") {
+			return errors.New("[ipfs] gateway is a root that a path is appended to: it has no query and no fragment")
+		}
+	}
+	return nil
+}
+
 // Configured reports whether the provider kind has a section.
 func (c Config) Configured(kind string) bool {
 	switch kind {
 	case KindKoios:
 		return c.Koios != nil
-	case KindBlockfrost:
-		return c.Blockfrost != nil
+	case KindOgmios:
+		return c.Ogmios != nil
 	case KindNode:
 		return c.Node != nil
 	}
@@ -397,26 +606,18 @@ func (c Config) Providers() []string {
 // TokenRecord is the name of the Secret record that holds the provider's
 // token: the configured name, else the provider kind.
 func (c Config) TokenRecord(kind string) string {
-	if kind == KindBlockfrost && c.Blockfrost != nil && c.Blockfrost.TokenRecord != "" {
-		return c.Blockfrost.TokenRecord
+	if kind == KindOgmios && c.Ogmios != nil && c.Ogmios.TokenRecord != "" {
+		return c.Ogmios.TokenRecord
 	}
 	return kind
 }
 
-// BlockfrostURL is the Blockfrost endpoint in effect: the override, else the
-// public one of the network ("" where there is none or no section).
-func (c Config) BlockfrostURL() string {
-	if c.Blockfrost == nil {
+// OgmiosURL is the Ogmios endpoint ("" without the section).
+func (c Config) OgmiosURL() string {
+	if c.Ogmios == nil {
 		return ""
 	}
-	if c.Blockfrost.URL != "" {
-		return c.Blockfrost.URL
-	}
-	switch c.Network {
-	case "mainnet", "preprod", "preview":
-		return "https://cardano-" + c.Network + ".blockfrost.io/api/v0"
-	}
-	return ""
+	return c.Ogmios.URL
 }
 
 var recordName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -425,9 +626,11 @@ func (c Config) validateProviders() error {
 	seen := map[string]bool{}
 	for _, k := range c.Order {
 		switch {
-		case !c.Configured(k) && (k == KindKoios || k == KindBlockfrost || k == KindNode):
+		case k == kindRemoved:
+			return fmt.Errorf("[provider] order names %s: %w", k, errRemoved)
+		case !c.Configured(k) && (k == KindKoios || k == KindOgmios || k == KindNode):
 			return fmt.Errorf("[provider] order names %s, which has no [%s] section", k, k)
-		case k != KindKoios && k != KindBlockfrost && k != KindNode:
+		case k != KindKoios && k != KindOgmios && k != KindNode:
 			return fmt.Errorf("[provider] order names %q, which is not one of %s", k, strings.Join(kinds, ", "))
 		case seen[k]:
 			return fmt.Errorf("[provider] order names %s twice: a second source must be a different provider", k)
@@ -435,14 +638,22 @@ func (c Config) validateProviders() error {
 		seen[k] = true
 	}
 	for _, u := range []struct{ name, v string }{
-		{"[koios] url", c.koiosOverride()}, {"[blockfrost] url", c.blockfrostOverride()},
+		{"[koios] url", c.koiosOverride()}, {"[ogmios] url", c.OgmiosURL()},
 	} {
 		if hasActiveChar(u.v) {
 			return fmt.Errorf("%s has a control or bidirectional character", u.name)
 		}
 	}
-	if b := c.Blockfrost; b != nil && b.TokenRecord != "" && !recordName.MatchString(b.TokenRecord) {
-		return fmt.Errorf("[blockfrost] token_record %q is not a record name (lower-case letters, digits, '-' and '_')", b.TokenRecord)
+	if o := c.Ogmios; o != nil {
+		if o.URL == "" {
+			return errors.New("[ogmios] needs a url: there is no public Ogmios endpoint (run: spo provider set demeter --url URL, or spo provider set ogmios --url URL)")
+		}
+		if endpoint.HasDemeterKey(o.URL) {
+			return errors.New("[ogmios] url has a Demeter API key in its host name: no secret belongs in spo.toml. Use the endpoint without the key and store the key with: spo provider token set demeter")
+		}
+		if o.TokenRecord != "" && !recordName.MatchString(o.TokenRecord) {
+			return fmt.Errorf("[ogmios] token_record %q is not a record name (lower-case letters, digits, '-' and '_')", o.TokenRecord)
+		}
 	}
 	if n := c.Node; n != nil {
 		if strings.TrimSpace(n.Address) == "" {
@@ -468,10 +679,13 @@ func (c Config) Validate() error {
 	default:
 		return fmt.Errorf("mode %q is not one of online, light, offline", c.Mode)
 	}
-	if c.Mode == ModeLight && c.Koios == nil && c.Blockfrost == nil && c.Node == nil {
-		return errors.New("mode light needs a [koios] or [blockfrost] section: light mode asks a third-party provider, and the workspace must name it (run: spo provider set koios)")
+	if c.Mode == ModeLight && c.Koios == nil && c.Ogmios == nil && c.Node == nil {
+		return errors.New("mode light needs a [koios], [ogmios] or [node] section: light mode asks a third-party provider, and the workspace must name it (run: spo provider set koios)")
 	}
 	if err := c.validateProviders(); err != nil {
+		return err
+	}
+	if err := c.validateHosts(); err != nil {
 		return err
 	}
 	if c.Hardware != nil {
@@ -479,8 +693,18 @@ func (c Config) Validate() error {
 			return err
 		}
 	}
-	if t := c.Tailcat; t != nil && (t.Port < 0 || t.Port > 65535) {
-		return errors.New("[tailcat] port must be 1 to 65535")
+	if c.Store != nil {
+		if err := c.Store.validate(); err != nil {
+			return err
+		}
+	}
+	if t := c.Tailcat; t != nil {
+		if t.Port < 0 || t.Port > 65535 {
+			return errors.New("[tailcat] port must be 1 to 65535")
+		}
+		if err := t.check(); err != nil {
+			return err
+		}
 	}
 	if v := c.Vault; v != nil {
 		if err := validateFields("vault", v.fields()); err != nil {
@@ -511,7 +735,12 @@ func (c Config) Validate() error {
 }
 
 // Parse reads configuration text.
-func Parse(data []byte) (Config, error) {
+func Parse(data []byte) (Config, error) { return parse(data, false) }
+
+// parse is Parse; with migrating, what is left of the removed provider is
+// dropped and RemovedProvider says so. What remains can then be invalid (light
+// mode without a provider), so it is checked when it is saved, not here.
+func parse(data []byte, migrating bool) (Config, error) {
 	doc, err := parseDocument(data)
 	if err != nil {
 		return Config{}, err
@@ -545,26 +774,35 @@ func Parse(data []byte) (Config, error) {
 					if c.Koios.URL, err = e.val.str("koios.url"); err != nil {
 						return Config{}, err
 					}
+				case "parameters_url":
+					if c.Koios.ParametersURL, err = e.val.str("koios.parameters_url"); err != nil {
+						return Config{}, err
+					}
 				default:
 					return Config{}, fmt.Errorf("line %d: unknown key %q in [koios]", e.val.line, e.key)
 				}
 			}
-		case "blockfrost":
-			c.Blockfrost = &Blockfrost{}
+		case "ogmios":
+			c.Ogmios = &Ogmios{}
 			for _, e := range sec.entries {
 				switch e.key {
 				case "url":
-					if c.Blockfrost.URL, err = e.val.str("blockfrost.url"); err != nil {
+					if c.Ogmios.URL, err = e.val.str("ogmios.url"); err != nil {
 						return Config{}, err
 					}
 				case "token_record":
-					if c.Blockfrost.TokenRecord, err = e.val.str("blockfrost.token_record"); err != nil {
+					if c.Ogmios.TokenRecord, err = e.val.str("ogmios.token_record"); err != nil {
 						return Config{}, err
 					}
 				default:
-					return Config{}, fmt.Errorf("line %d: unknown key %q in [blockfrost]", e.val.line, e.key)
+					return Config{}, fmt.Errorf("line %d: unknown key %q in [ogmios]", e.val.line, e.key)
 				}
 			}
+		case kindRemoved:
+			if !migrating {
+				return Config{}, fmt.Errorf("[%s]: %w", kindRemoved, errRemoved)
+			}
+			c.RemovedProvider = true
 		case "node":
 			c.Node = &Node{}
 			for _, e := range sec.entries {
@@ -646,6 +884,30 @@ func Parse(data []byte) (Config, error) {
 					return Config{}, fmt.Errorf("line %d: unknown key %q in [handles]", e.val.line, e.key)
 				}
 			}
+		case "ipfs":
+			c.IPFS = &IPFS{}
+			for _, e := range sec.entries {
+				switch e.key {
+				case "gateway":
+					if c.IPFS.Gateway, err = e.val.str("ipfs.gateway"); err != nil {
+						return Config{}, err
+					}
+				default:
+					return Config{}, fmt.Errorf("line %d: unknown key %q in [ipfs]", e.val.line, e.key)
+				}
+			}
+		case "catalyst":
+			c.Catalyst = &Catalyst{}
+			for _, e := range sec.entries {
+				switch e.key {
+				case "url":
+					if c.Catalyst.URL, err = e.val.str("catalyst.url"); err != nil {
+						return Config{}, err
+					}
+				default:
+					return Config{}, fmt.Errorf("line %d: unknown key %q in [catalyst]", e.val.line, e.key)
+				}
+			}
 		case "registry":
 			c.Registry = &Registry{}
 			for _, e := range sec.entries {
@@ -656,6 +918,18 @@ func Parse(data []byte) (Config, error) {
 					}
 				default:
 					return Config{}, fmt.Errorf("line %d: unknown key %q in [registry]", e.val.line, e.key)
+				}
+			}
+		case "tickers":
+			c.Tickers = &Tickers{}
+			for _, e := range sec.entries {
+				switch e.key {
+				case "url":
+					if c.Tickers.URL, err = e.val.str("tickers.url"); err != nil {
+						return Config{}, err
+					}
+				default:
+					return Config{}, fmt.Errorf("line %d: unknown key %q in [tickers]", e.val.line, e.key)
 				}
 			}
 		case "party":
@@ -671,14 +945,48 @@ func Parse(data []byte) (Config, error) {
 						return Config{}, err
 					}
 				case "relay_login_max":
-					if c.Party.RelayLoginMax, err = e.val.str("party.relay_login_max"); err != nil {
-						return Config{}, err
-					}
-					if _, err := ParseRelayLoginMax(c.Party.RelayLoginMax); err != nil || c.Party.RelayLoginMax == "" {
-						return Config{}, fmt.Errorf("line %d: [party] relay_login_max must be a duration from 1m to 168h (such as \"12h\" or \"90m\")", e.val.line)
-					}
+					// A key of the relay session that ADR 0016 removed. It is accepted
+					// and ignored, so that a spo.toml written before still loads; the
+					// next write drops it (SPO-Xparty-INV-043).
 				default:
 					return Config{}, fmt.Errorf("line %d: unknown key %q in [party]", e.val.line, e.key)
+				}
+			}
+		case "mail":
+			c.Mail = &Mail{}
+			for _, e := range sec.entries {
+				if e.key != "hold_padding" {
+					return Config{}, fmt.Errorf("line %d: unknown key %q in [mail]", e.val.line, e.key)
+				}
+				if e.val.kind != kindBool {
+					return Config{}, fmt.Errorf("line %d: [mail] hold_padding is true or false", e.val.line)
+				}
+				on := e.val.b
+				c.Mail.HoldPadding = &on
+			}
+		case "tui":
+			c.TUI = &TUI{}
+			for _, e := range sec.entries {
+				switch e.key {
+				case "idle_lock":
+					if e.val.kind != kindInt || e.val.i < 0 || e.val.i > MaxIdleLockMinutes {
+						return Config{}, fmt.Errorf("line %d: [tui] idle_lock is a whole number of minutes, 0 (off) to %d", e.val.line, MaxIdleLockMinutes)
+					}
+					n := int(e.val.i)
+					c.TUI.IdleLock = &n
+				case "locked_session":
+					if c.TUI.LockedSession, err = e.val.str("tui.locked_session"); err != nil {
+						return Config{}, err
+					}
+					if s := c.TUI.LockedSession; s != "stop" && s != "keep" {
+						return Config{}, fmt.Errorf("line %d: [tui] locked_session is \"stop\" or \"keep\"", e.val.line)
+					}
+				case "theme", "glyphs", "motion":
+					if err := c.TUI.setLook(e.key, e.val); err != nil {
+						return Config{}, err
+					}
+				default:
+					return Config{}, fmt.Errorf("line %d: unknown key %q in [tui]", e.val.line, e.key)
 				}
 			}
 		case "tailcat":
@@ -697,8 +1005,31 @@ func Parse(data []byte) (Config, error) {
 					if c.Tailcat.DERPMapURL, err = e.val.str("tailcat.derp_map_url"); err != nil {
 						return Config{}, err
 					}
+				case "relay":
+					if c.Tailcat.Relay, err = e.val.str("tailcat.relay"); err != nil {
+						return Config{}, err
+					}
+					if c.Tailcat.Relay == "" {
+						return Config{}, fmt.Errorf("line %d: [tailcat] relay is empty", e.val.line)
+					}
 				default:
 					return Config{}, fmt.Errorf("line %d: unknown key %q in [tailcat]", e.val.line, e.key)
+				}
+			}
+		case "store":
+			c.Store = &Store{}
+			for _, e := range sec.entries {
+				switch e.key {
+				case "location":
+					if c.Store.Location, err = e.val.str("store.location"); err != nil {
+						return Config{}, err
+					}
+				case "device":
+					if c.Store.Device, err = e.val.str("store.device"); err != nil {
+						return Config{}, err
+					}
+				default:
+					return Config{}, fmt.Errorf("line %d: unknown key %q in [store]", e.val.line, e.key)
 				}
 			}
 		case "vault":
@@ -720,6 +1051,14 @@ func Parse(data []byte) (Config, error) {
 	}
 	if !haveMode {
 		return Config{}, errors.New("missing key \"mode\"")
+	}
+	if migrating {
+		kept := slices.DeleteFunc(c.Order, func(k string) bool { return k == kindRemoved })
+		c.RemovedProvider = c.RemovedProvider || len(kept) < len(c.Order)
+		c.Order = kept
+	}
+	if c.RemovedProvider {
+		return c, nil
 	}
 	if err := c.Validate(); err != nil {
 		return Config{}, err
@@ -743,19 +1082,28 @@ func Marshal(c Config) ([]byte, error) {
 	var q quoter
 	b.WriteString("# spo workspace configuration. No secrets belong here.\n")
 	fmt.Fprintf(&b, "network = %s\nmode = %s\n", q.quote("network", c.Network), q.quote("mode", c.Mode))
+	if s := c.Store; s != nil {
+		fmt.Fprintf(&b, "\n[store]\nlocation = %s\n", q.quote("[store] location", s.Location))
+		if s.Device != "" {
+			fmt.Fprintf(&b, "device = %s\n", q.quote("[store] device", s.Device))
+		}
+	}
 	if c.Koios != nil {
 		b.WriteString("\n[koios]\n")
 		if c.Koios.URL != "" {
 			fmt.Fprintf(&b, "url = %s\n", q.quote("[koios] url", c.Koios.URL))
 		}
-	}
-	if c.Blockfrost != nil {
-		b.WriteString("\n[blockfrost]\n")
-		if c.Blockfrost.URL != "" {
-			fmt.Fprintf(&b, "url = %s\n", q.quote("[blockfrost] url", c.Blockfrost.URL))
+		if c.Koios.ParametersURL != "" {
+			fmt.Fprintf(&b, "parameters_url = %s\n", q.quote("[koios] parameters_url", c.Koios.ParametersURL))
 		}
-		if c.Blockfrost.TokenRecord != "" {
-			fmt.Fprintf(&b, "token_record = %s\n", q.quote("[blockfrost] token_record", c.Blockfrost.TokenRecord))
+	}
+	if c.Ogmios != nil {
+		b.WriteString("\n[ogmios]\n")
+		if c.Ogmios.URL != "" {
+			fmt.Fprintf(&b, "url = %s\n", q.quote("[ogmios] url", c.Ogmios.URL))
+		}
+		if c.Ogmios.TokenRecord != "" {
+			fmt.Fprintf(&b, "token_record = %s\n", q.quote("[ogmios] token_record", c.Ogmios.TokenRecord))
 		}
 	}
 	if n := c.Node; n != nil {
@@ -793,8 +1141,25 @@ func Marshal(c Config) ([]byte, error) {
 		if p.Outbox != "" {
 			fmt.Fprintf(&b, "outbox = %s\n", q.quote("[party] outbox", p.Outbox))
 		}
-		if p.RelayLoginMax != "" {
-			fmt.Fprintf(&b, "relay_login_max = %s\n", q.quote("[party] relay_login_max", p.RelayLoginMax))
+	}
+	if t := c.TUI; t != nil {
+		b.WriteString("\n[tui]\n")
+		if t.IdleLock != nil {
+			fmt.Fprintf(&b, "idle_lock = %d\n", *t.IdleLock)
+		}
+		if t.LockedSession != "" {
+			fmt.Fprintf(&b, "locked_session = %s\n", q.quote("[tui] locked_session", t.LockedSession))
+		}
+		for _, kv := range [][2]string{{"theme", t.Theme}, {"glyphs", t.Glyphs}, {"motion", t.Motion}} {
+			if kv[1] != "" {
+				fmt.Fprintf(&b, "%s = %s\n", kv[0], q.quote("[tui] "+kv[0], kv[1]))
+			}
+		}
+	}
+	if m := c.Mail; m != nil {
+		b.WriteString("\n[mail]\n")
+		if m.HoldPadding != nil {
+			fmt.Fprintf(&b, "hold_padding = %t\n", *m.HoldPadding)
 		}
 	}
 	if t := c.Tailcat; t != nil {
@@ -805,6 +1170,9 @@ func Marshal(c Config) ([]byte, error) {
 		if t.DERPMapURL != "" {
 			fmt.Fprintf(&b, "derp_map_url = %s\n", q.quote("[tailcat] derp_map_url", t.DERPMapURL))
 		}
+		if t.Relay != "" {
+			fmt.Fprintf(&b, "relay = %s\n", q.quote("[tailcat] relay", t.Relay))
+		}
 	}
 	if c.Registry != nil {
 		b.WriteString("\n[registry]\n")
@@ -812,10 +1180,28 @@ func Marshal(c Config) ([]byte, error) {
 			fmt.Fprintf(&b, "url = %s\n", q.quote("[registry] url", c.Registry.URL))
 		}
 	}
+	if c.Catalyst != nil {
+		b.WriteString("\n[catalyst]\n")
+		if c.Catalyst.URL != "" {
+			fmt.Fprintf(&b, "url = %s\n", q.quote("[catalyst] url", c.Catalyst.URL))
+		}
+	}
+	if c.Tickers != nil {
+		b.WriteString("\n[tickers]\n")
+		if c.Tickers.URL != "" {
+			fmt.Fprintf(&b, "url = %s\n", q.quote("[tickers] url", c.Tickers.URL))
+		}
+	}
 	if c.Handles != nil {
 		b.WriteString("\n[handles]\n")
 		if c.Handles.URL != "" {
 			fmt.Fprintf(&b, "url = %s\n", q.quote("[handles] url", c.Handles.URL))
+		}
+	}
+	if c.IPFS != nil {
+		b.WriteString("\n[ipfs]\n")
+		if c.IPFS.Gateway != "" {
+			fmt.Fprintf(&b, "gateway = %s\n", q.quote("[ipfs] gateway", c.IPFS.Gateway))
 		}
 	}
 	if c.Vault != nil {
@@ -834,12 +1220,19 @@ func Marshal(c Config) ([]byte, error) {
 // returns an error satisfying errors.Is(err, os.ErrNotExist). Errors name the
 // file. The file is read through one checked descriptor, and Untrusted says
 // whether it may name a Vault or KMS backend (SPO-Xunlock-PRE-050).
-func Load(dir string) (Config, error) {
+func Load(dir string) (Config, error) { return load(dir, false) }
+
+// LoadMigrating is Load for the command that names a provider: it accepts a file
+// that still configures the removed provider and leaves that out
+// (Config.RemovedProvider). Every other command gets the error of Load.
+func LoadMigrating(dir string) (Config, error) { return load(dir, true) }
+
+func load(dir string, migrating bool) (Config, error) {
 	data, untrusted, err := readFile(dir)
 	if err != nil {
 		return Config{}, err
 	}
-	c, err := Parse(data)
+	c, err := parse(data, migrating)
 	if err != nil {
 		return Config{}, fmt.Errorf("%s: %w", Path(dir), err)
 	}
@@ -910,14 +1303,36 @@ func (c Config) koiosOverride() string {
 	return c.Koios.URL
 }
 
-func (c Config) blockfrostOverride() string {
-	if c.Blockfrost == nil {
-		return ""
-	}
-	return c.Blockfrost.URL
-}
-
 // hasActiveChar is true for a string with a character a terminal acts on or
 // that changes what a reader sees. The set is tomlsubset.ActiveRune, the one the
 // file's parser and writer use.
 func hasActiveChar(s string) bool { return tomlsubset.HasActive(s) }
+
+// tuiLooks are the values of the [tui] keys of the look.
+var tuiLooks = map[string][]string{
+	"theme":  {"auto", "dark", "light", "mono"},
+	"glyphs": {"auto", "unicode", "ascii"},
+	"motion": {"on", "off"},
+}
+
+// setLook sets one of [tui] theme, glyphs and motion, refusing any other value.
+//
+// spec: SPO-Xmail-IF-705
+func (t *TUI) setLook(key string, v value) error {
+	s, err := v.str("tui." + key)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(tuiLooks[key], s) {
+		return fmt.Errorf("line %d: [tui] %s is one of %s", v.line, key, `"`+strings.Join(tuiLooks[key], `", "`)+`"`)
+	}
+	switch key {
+	case "theme":
+		t.Theme = s
+	case "glyphs":
+		t.Glyphs = s
+	default:
+		t.Motion = s
+	}
+	return nil
+}

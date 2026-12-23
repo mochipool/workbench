@@ -8,7 +8,7 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/governance"
-	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 )
 
 type fakeDists struct {
@@ -175,7 +175,7 @@ func TestQueryVoteFailuresAreErrors(t *testing.T) {
 		t.Fatalf("empty: %+v %v %v", rep, err, r.l.calls)
 	}
 	_ = d
-	_ = ports.NetworkTestnet
+	_ = chainport.NetworkTestnet
 }
 
 // Passed2 is governance.Passed under a name this file can use next to the

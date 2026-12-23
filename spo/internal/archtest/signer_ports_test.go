@@ -10,24 +10,20 @@ import (
 	"testing"
 )
 
-// The two narrow signing ports of ADR 0014 are named by few packages: a package
-// that names them can hold or build one, and the point of making them separate
-// from ports.MessageSigner and ports.LocalIdentity is that nothing else can reach
+// The narrow signing port of ADR 0014 is named by few packages: a package that
+// names it can hold or build one, and the point of making it separate from
+// signatureport.MessageSigner is that nothing else can reach
 // the power to sign a binding or a revoke. The scan is over the identifiers of the
 // non-test Go files of the module, so a comment or a string does not count.
 //
-//	RelayStatementSigner: its definition (ports/signatures.go), the use case
-//	  app/relaybinding, the software vault adapter adapters/native, and the
-//	  composition root cmd/spo.
-//	DeviceRevokeSigner:   its definition (ports/relayport/devicerevoke.go), the
-//	  use case app/relaybinding, its implementation adapters/envelope, and the
-//	  composition root cmd/spo.
+//	ProofSigner: its definition (ports/proofport), the use case
+//	  app/proofsign, the software vault adapter adapters/native, the device
+//	  type of its own in adapters/hwcli/proof.go, and the composition root cmd/spo.
 //
-// spec: SPO-Xrelaybind-SEC-022
-func TestOnlyTheUseCaseTheAdaptersAndTheRootNameTheNarrowSigningPorts(t *testing.T) {
+// spec: SPO-Xwalletproof-SEC-022
+func TestOnlyTheUseCaseTheAdaptersAndTheRootNameTheNarrowSigningPort(t *testing.T) {
 	allowed := map[string][]string{
-		"RelayStatementSigner": {"internal/ports/signatures.go", "internal/app/relaybinding/", "internal/adapters/native/", "cmd/spo/"},
-		"DeviceRevokeSigner":   {"internal/ports/relayport/devicerevoke.go", "internal/app/relaybinding/", "internal/adapters/envelope/", "cmd/spo/"},
+		"ProofSigner": {"internal/ports/proofport/proof.go", "internal/app/proofsign/", "internal/adapters/native/", "internal/adapters/hwcli/proof.go", "cmd/spo/"},
 	}
 	root, err := filepath.Abs("../..")
 	if err != nil {
@@ -80,7 +76,7 @@ func TestOnlyTheUseCaseTheAdaptersAndTheRootNameTheNarrowSigningPorts(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	// the scan found the definitions and the use case, so it looked at the right tree
+	// the scan found the definition and the use case, so it looked at the right tree
 	for name := range allowed {
 		if seen[name] < 2 {
 			t.Errorf("%s was seen %d times: the scan is not looking at the module", name, seen[name])

@@ -8,6 +8,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txparam"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
 // ExtrasPorts are the ports the extra parameters need: the reader of user
@@ -15,8 +16,8 @@ import (
 // composition never receives a request that needs it; a request that does is
 // then refused with ErrMisconfigured, not skipped.
 type ExtrasPorts struct {
-	Files     ports.MetadataFileReader
-	Encrypter ports.MessageEncrypter
+	Files     txport.MetadataFileReader
+	Encrypter txport.MessageEncrypter
 }
 
 // ResolvedExtras is the metadata of the extra parameters, ready for a draft:

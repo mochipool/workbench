@@ -14,14 +14,14 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
-	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/porttest"
+	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
 
-var wcA = ports.WrapContext{GenesisNonce: bytes.Repeat([]byte{1}, 16), SlotID: bytes.Repeat([]byte{2}, 16)}
+var wcA = wrapport.WrapContext{GenesisNonce: bytes.Repeat([]byte{1}, 16), SlotID: bytes.Repeat([]byte{2}, 16)}
 
-func vaultRef(addr string) ports.BackendRef {
-	return ports.BackendRef{Kind: ports.BackendVaultTransit, Address: addr, Key: "transit/k"}
+func vaultRef(addr string) wrapport.BackendRef {
+	return wrapport.BackendRef{Kind: wrapport.BackendVaultTransit, Address: addr, Key: "transit/k"}
 }
 
 func newB(t *testing.T) *secret.Buffer {
@@ -127,7 +127,7 @@ func TestVaultRefusesAKeyWithoutAssociatedDataOrADerivedKey(t *testing.T) {
 		b := newB(t)
 		_, err = v.Wrap(context.Background(), b, wcA)
 		b.Destroy()
-		if !errors.Is(err, ports.ErrBackendConfig) && !errors.Is(err, ports.ErrBackendResponse) {
+		if !errors.Is(err, wrapport.ErrBackendConfig) && !errors.Is(err, wrapport.ErrBackendResponse) {
 			t.Errorf("%s: wrap %v", name, err)
 		}
 		if _, err := v.Unwrap(context.Background(), []byte("vault:v1:AAAA"), wcA); err == nil {
@@ -151,7 +151,7 @@ func TestVaultRefusesAKeyWithoutAssociatedDataOrADerivedKey(t *testing.T) {
 func TestVaultNeedsTLSExceptToLoopback(t *testing.T) {
 	for _, a := range []string{"http://vault.example:8200", "http://localhost:8200", "http://10.0.0.1:8200", "ftp://x", "https://user:pw@vault.example", "https://vault.example/v1", "https://vault.example?x=1", "vault.example:8200", "https://"} {
 		// the loopback opt-in does not open plain http to anything but a loopback IP
-		if _, err := NewVault(vaultRef(a), VaultOptions{Getenv: env(), AllowLoopbackHTTP: true}); !errors.Is(err, ports.ErrBackendConfig) {
+		if _, err := NewVault(vaultRef(a), VaultOptions{Getenv: env(), AllowLoopbackHTTP: true}); !errors.Is(err, wrapport.ErrBackendConfig) {
 			t.Errorf("%s: %v", a, err)
 		}
 	}
@@ -175,13 +175,13 @@ func TestVaultNeedsTLSExceptToLoopback(t *testing.T) {
 	}
 	b := newB(t)
 	defer b.Destroy()
-	if _, err := v.Wrap(context.Background(), b, wcA); !errors.Is(err, ports.ErrBackendUnavailable) || strings.Contains(err.Error(), f.token) {
+	if _, err := v.Wrap(context.Background(), b, wcA); !errors.Is(err, wrapport.ErrBackendUnavailable) || strings.Contains(err.Error(), f.token) {
 		t.Errorf("untrusted certificate: %v", err)
 	}
 	// A CA file that holds no certificate is refused at construction.
 	bad := filepath.Join(t.TempDir(), "ca.pem")
 	_ = os.WriteFile(bad, []byte("not a pem"), 0o600)
-	if _, err := NewVault(vaultRef(srv.URL), VaultOptions{CAFile: bad, Getenv: env()}); !errors.Is(err, ports.ErrBackendConfig) {
+	if _, err := NewVault(vaultRef(srv.URL), VaultOptions{CAFile: bad, Getenv: env()}); !errors.Is(err, wrapport.ErrBackendConfig) {
 		t.Errorf("bad CA file: %v", err)
 	}
 }
@@ -216,16 +216,16 @@ func TestVaultCredentialSources(t *testing.T) {
 	if err := os.Chmod(filepath.Join(home, ".vault-token"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := try(VaultOptions{Getenv: env("HOME", home)}); !errors.Is(err, ports.ErrBackendCredential) || strings.Contains(err.Error(), f.token) {
+	if err := try(VaultOptions{Getenv: env("HOME", home)}); !errors.Is(err, wrapport.ErrBackendCredential) || strings.Contains(err.Error(), f.token) {
 		t.Errorf("a token file others can read: %v", err)
 	}
-	if err := try(VaultOptions{Getenv: env("HOME", t.TempDir())}); !errors.Is(err, ports.ErrBackendCredential) {
+	if err := try(VaultOptions{Getenv: env("HOME", t.TempDir())}); !errors.Is(err, wrapport.ErrBackendCredential) {
 		t.Errorf("no token: %v", err)
 	}
-	if err := try(VaultOptions{Getenv: env("VAULT_TOKEN", "bad token")}); !errors.Is(err, ports.ErrBackendCredential) || strings.Contains(err.Error(), "bad token") {
+	if err := try(VaultOptions{Getenv: env("VAULT_TOKEN", "bad token")}); !errors.Is(err, wrapport.ErrBackendCredential) || strings.Contains(err.Error(), "bad token") {
 		t.Errorf("a token with a space: %v", err)
 	}
-	if err := try(VaultOptions{Getenv: env("VAULT_TOKEN", "hvs.wrong")}); !errors.Is(err, ports.ErrBackendCredential) || strings.Contains(err.Error(), "hvs.wrong") {
+	if err := try(VaultOptions{Getenv: env("VAULT_TOKEN", "hvs.wrong")}); !errors.Is(err, wrapport.ErrBackendCredential) || strings.Contains(err.Error(), "hvs.wrong") {
 		t.Errorf("a token Vault refuses: %v", err)
 	}
 	jwtFile := filepath.Join(t.TempDir(), "jwt")
@@ -233,13 +233,13 @@ func TestVaultCredentialSources(t *testing.T) {
 	if err := try(VaultOptions{Auth: "jwt", JWTMount: "jwt", JWTRole: "spo", JWTFile: jwtFile, Getenv: env()}); err != nil {
 		t.Errorf("jwt login: %v", err)
 	}
-	if err := try(VaultOptions{Auth: "jwt", JWTMount: "jwt", JWTRole: "other", JWTFile: jwtFile, Getenv: env()}); !errors.Is(err, ports.ErrBackendCredential) || strings.Contains(err.Error(), f.jwt) {
+	if err := try(VaultOptions{Auth: "jwt", JWTMount: "jwt", JWTRole: "other", JWTFile: jwtFile, Getenv: env()}); !errors.Is(err, wrapport.ErrBackendCredential) || strings.Contains(err.Error(), f.jwt) {
 		t.Errorf("a refused jwt login: %v", err)
 	}
-	if _, err := NewVault(vaultRef(srv.URL), VaultOptions{Auth: "jwt", Getenv: env()}); !errors.Is(err, ports.ErrBackendConfig) {
+	if _, err := NewVault(vaultRef(srv.URL), VaultOptions{Auth: "jwt", Getenv: env()}); !errors.Is(err, wrapport.ErrBackendConfig) {
 		t.Errorf("jwt without role and file: %v", err)
 	}
-	if _, err := NewVault(vaultRef(srv.URL), VaultOptions{Auth: "approle", Getenv: env()}); !errors.Is(err, ports.ErrBackendConfig) {
+	if _, err := NewVault(vaultRef(srv.URL), VaultOptions{Auth: "approle", Getenv: env()}); !errors.Is(err, wrapport.ErrBackendConfig) {
 		t.Errorf("unknown auth: %v", err)
 	}
 }
@@ -271,41 +271,41 @@ func TestVaultTreatsTheAnswerAsHostile(t *testing.T) {
 		}
 	}
 	cases := []tc{
-		{"plaintext of 31 bytes", onDecrypt(`{"data":{"plaintext":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}`), ports.ErrBackendResponse},
-		{"plaintext of 33 bytes", onDecrypt(`{"data":{"plaintext":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}`), ports.ErrBackendResponse},
-		{"plaintext a number", onDecrypt(`{"data":{"plaintext":12}}`), ports.ErrBackendResponse},
-		{"plaintext with an escape", onDecrypt(`{"data":{"plaintext":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}`), ports.ErrBackendResponse},
-		{"data missing", onDecrypt(`{"warnings":null}`), ports.ErrBackendResponse},
-		{"data an array", onDecrypt(`{"data":[1]}`), ports.ErrBackendResponse},
-		{"not json", onDecrypt(`<html>`), ports.ErrBackendResponse},
-		{"trailing garbage", onDecrypt(`{"data":{"plaintext":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="}} {}`), ports.ErrBackendResponse},
+		{"plaintext of 31 bytes", onDecrypt(`{"data":{"plaintext":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}`), wrapport.ErrBackendResponse},
+		{"plaintext of 33 bytes", onDecrypt(`{"data":{"plaintext":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}`), wrapport.ErrBackendResponse},
+		{"plaintext a number", onDecrypt(`{"data":{"plaintext":12}}`), wrapport.ErrBackendResponse},
+		{"plaintext with an escape", onDecrypt(`{"data":{"plaintext":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}`), wrapport.ErrBackendResponse},
+		{"data missing", onDecrypt(`{"warnings":null}`), wrapport.ErrBackendResponse},
+		{"data an array", onDecrypt(`{"data":[1]}`), wrapport.ErrBackendResponse},
+		{"not json", onDecrypt(`<html>`), wrapport.ErrBackendResponse},
+		{"trailing garbage", onDecrypt(`{"data":{"plaintext":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="}} {}`), wrapport.ErrBackendResponse},
 		{"oversized", func(w http.ResponseWriter, r *http.Request) bool {
 			if keyOK(w, r) {
 				return true
 			}
 			stream(w, 4<<20)
 			return true
-		}, ports.ErrBackendResponse},
+		}, wrapport.ErrBackendResponse},
 		{"length claimed large", func(w http.ResponseWriter, r *http.Request) bool {
 			w.Header().Set("Content-Length", "1073741824")
 			w.WriteHeader(200)
 			_, _ = w.Write([]byte("{}"))
 			return true
-		}, ports.ErrBackendResponse},
+		}, wrapport.ErrBackendResponse},
 		{"redirect", func(w http.ResponseWriter, r *http.Request) bool {
 			http.Redirect(w, r, "https://example.invalid/steal", http.StatusTemporaryRedirect)
 			return true
-		}, ports.ErrBackendResponse},
-		{"server error", func(w http.ResponseWriter, r *http.Request) bool { vaultErr(w, 503, "sealed"); return true }, ports.ErrBackendUnavailable},
-		{"rate limited", func(w http.ResponseWriter, r *http.Request) bool { vaultErr(w, 429, "slow down"); return true }, ports.ErrBackendUnavailable},
-		{"a teapot", func(w http.ResponseWriter, r *http.Request) bool { vaultErr(w, 418, "?"); return true }, ports.ErrBackendResponse},
+		}, wrapport.ErrBackendResponse},
+		{"server error", func(w http.ResponseWriter, r *http.Request) bool { vaultErr(w, 503, "sealed"); return true }, wrapport.ErrBackendUnavailable},
+		{"rate limited", func(w http.ResponseWriter, r *http.Request) bool { vaultErr(w, 429, "slow down"); return true }, wrapport.ErrBackendUnavailable},
+		{"a teapot", func(w http.ResponseWriter, r *http.Request) bool { vaultErr(w, 418, "?"); return true }, wrapport.ErrBackendResponse},
 		{"refused decrypt", func(w http.ResponseWriter, r *http.Request) bool {
 			if keyOK(w, r) {
 				return true
 			}
 			vaultErr(w, 400, "cipher: message authentication failed "+strings.Repeat("Z", 50))
 			return true
-		}, ports.ErrBackendRefused},
+		}, wrapport.ErrBackendRefused},
 	}
 	for _, c := range cases {
 		f := newFakeVault()
@@ -340,7 +340,7 @@ func TestVaultTreatsTheAnswerAsHostile(t *testing.T) {
 		srv, o := tlsVault(t, f)
 		v, _ := NewVault(vaultRef(srv.URL), o)
 		b := newB(t)
-		if _, err := v.Wrap(context.Background(), b, wcA); !errors.Is(err, ports.ErrBackendResponse) {
+		if _, err := v.Wrap(context.Background(), b, wcA); !errors.Is(err, wrapport.ErrBackendResponse) {
 			t.Errorf("wrap answer %.40s: %v", body, err)
 		}
 		b.Destroy()
@@ -363,7 +363,7 @@ func TestVaultFollowsNoRedirect(t *testing.T) {
 	v, _ := NewVault(vaultRef(srv.URL), o)
 	b := newB(t)
 	defer b.Destroy()
-	if _, err := v.Wrap(context.Background(), b, wcA); !errors.Is(err, ports.ErrBackendResponse) {
+	if _, err := v.Wrap(context.Background(), b, wcA); !errors.Is(err, wrapport.ErrBackendResponse) {
 		t.Errorf("redirect: %v", err)
 	}
 	if other.hits.Load() != 0 {
@@ -390,7 +390,7 @@ func TestVaultCallHasADeadline(t *testing.T) {
 	defer b.Destroy()
 	start := time.Now()
 	_, err := v.Wrap(context.Background(), b, wcA)
-	if !errors.Is(err, ports.ErrBackendUnavailable) || time.Since(start) > 5*time.Second {
+	if !errors.Is(err, wrapport.ErrBackendUnavailable) || time.Since(start) > 5*time.Second {
 		t.Errorf("stall: %v after %v", err, time.Since(start))
 	}
 }
@@ -412,7 +412,7 @@ func TestVaultBoundsTheAnswerBeforeAllocating(t *testing.T) {
 	defer b.Destroy()
 	var werr error
 	n := allocated(func() { _, werr = v.Wrap(context.Background(), b, wcA) })
-	if !errors.Is(werr, ports.ErrBackendResponse) {
+	if !errors.Is(werr, wrapport.ErrBackendResponse) {
 		t.Fatalf("oversized: %v", werr)
 	}
 	if n > 1<<20 {

@@ -34,7 +34,7 @@ func testCertHash(t *testing.T) string {
 }
 
 // rigPin is the in-process region as a configured full region: what
-// cmd/spo-relay hands over from [derp_region], TLS verified by the cert hash.
+// a caller hands over, TLS verified by the cert hash.
 func rigPin(t *testing.T) *RegionPin {
 	t.Helper()
 	n := relayRegion(t).Nodes[0]
@@ -83,7 +83,7 @@ func twoKeys(t *testing.T) (nk, psk [32]byte) {
 // one after the other, as two processes) and across a rebuild after a removal,
 // and the rebuilt tunnel still serves.
 //
-// spec: SPO-Xmailbox-OUT-122
+// spec: SPO-Xpeerlink-OUT-122
 func TestAPinnedRegionGivesOneAddress(t *testing.T) {
 	pin := rigPin(t)
 	nk, psk := twoKeys(t)
@@ -143,7 +143,7 @@ func nodePriv(t *testing.T, nk [32]byte) key.NodePrivate {
 // name) are not in the address (tailcat's ConnInfo.Addr drops them), so they do
 // not; the same inputs give the same bytes.
 //
-// spec: SPO-Xmailbox-OUT-122
+// spec: SPO-Xpeerlink-OUT-122
 func TestThePinnedAddressFollowsEveryEncodedField(t *testing.T) {
 	nk, psk := twoKeys(t)
 	priv := nodePriv(t, nk)
@@ -209,7 +209,7 @@ func mustRegion(t *testing.T, p *RegionPin) *tailcfg.DERPRegion {
 // address of the same key in another region, with another node or another port,
 // is refused.
 //
-// spec: SPO-Xmailbox-OUT-122
+// spec: SPO-Xpeerlink-OUT-122
 func TestTheAddressCheckComparesTheEncodedRegion(t *testing.T) {
 	nk, psk := twoKeys(t)
 	priv := nodePriv(t, nk)
@@ -227,7 +227,7 @@ func TestTheAddressCheckComparesTheEncodedRegion(t *testing.T) {
 // A pinned region that cannot be reached fails the start, within the start's
 // context, and no other region is used.
 //
-// spec: SPO-Xmailbox-PRE-069
+// spec: SPO-Xpeerlink-PRE-069
 func TestAnUnreachablePinnedRegionFailsTheStart(t *testing.T) {
 	dead := closedPorts(t)
 	nk, psk := twoKeys(t)
@@ -251,10 +251,10 @@ func TestAnUnreachablePinnedRegionFailsTheStart(t *testing.T) {
 
 // A STUN answer is not a usable DERP server: with the region's STUN port up and
 // its certificate hash wrong, or its DERP port down, the start is refused with
-// ErrRegionUnreachable (spo-relay exits with status 1), not served at an
+// ErrRegionUnreachable, not served at an
 // address nobody can use. The same region with the right hash starts.
 //
-// spec: SPO-Xmailbox-PRE-069
+// spec: SPO-Xpeerlink-PRE-069
 func TestOnlyAVerifiedDERPContactStartsAPinnedRelay(t *testing.T) {
 	good := rigPin(t)
 	nk, psk := twoKeys(t)
@@ -287,7 +287,7 @@ func TestOnlyAVerifiedDERPContactStartsAPinnedRelay(t *testing.T) {
 // The probe itself: a DERP server whose certificate the node's rules accept
 // passes; the same server under another certificate name fails.
 //
-// spec: SPO-Xmailbox-PRE-069
+// spec: SPO-Xpeerlink-PRE-069
 func TestTheRegionProbeNeedsTheCertificateTheNodeNames(t *testing.T) {
 	reg := mustRegion(t, rigPin(t))
 	if err := probeRegion(ctxFor(t, 15*time.Second), reg); err != nil {
@@ -305,7 +305,7 @@ func TestTheRegionProbeNeedsTheCertificateTheNodeNames(t *testing.T) {
 // upper-case host, a bad certificate name, both address families off, a name
 // used twice) refuses the start, and no other region is used.
 //
-// spec: SPO-Xmailbox-PRE-068, SPO-Xmailbox-PRE-069
+// spec: SPO-Xpeerlink-PRE-068, SPO-Xpeerlink-PRE-069
 func TestAMapRegionWithABadNodeIsRefused(t *testing.T) {
 	nk, psk := twoKeys(t)
 	ok := func() *tailcfg.DERPNode {
@@ -372,7 +372,7 @@ func mapServer(t *testing.T, regions map[tailcfg.DERPRegionID]*tailcfg.DERPRegio
 // encoding; a rebuild keeps the region and the address. An id the map lacks
 // fails the start and names the id; no other region is used.
 //
-// spec: SPO-Xmailbox-OUT-122, SPO-Xmailbox-PRE-069, SPO-Xmailbox-SEC-085
+// spec: SPO-Xpeerlink-OUT-122, SPO-Xpeerlink-PRE-069, SPO-Xpeerlink-SEC-085
 func TestARegionIDIsTakenFromTheMap(t *testing.T) {
 	rig := relayRegion(t).Clone()
 	rig.RegionID = 7
@@ -424,7 +424,7 @@ func TestARegionIDIsTakenFromTheMap(t *testing.T) {
 
 // At most one form of region: two are refused before the network is touched.
 //
-// spec: SPO-Xmailbox-OUT-122
+// spec: SPO-Xpeerlink-OUT-122
 func TestOneFormOfRegion(t *testing.T) {
 	nk, psk := twoKeys(t)
 	pin := &RegionPin{ID: 1, Nodes: []RegionNode{{Name: "a", HostName: "derp.example.org"}}}

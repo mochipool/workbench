@@ -10,17 +10,17 @@ import (
 	"time"
 
 	"tailscale.com/tailcfg"
-	"tailscale.com/types/key"
 	"tailscale.com/wgengine/filter"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/tailcat/admit"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/platform/tunnelenv"
-	"github.com/mochipool/workbench/spo/internal/ports/relayport"
+	"github.com/mochipool/workbench/spo/internal/ports/streamport"
 
 	tc "github.com/tailscale/tailcat"
 )
 
-// DefaultPort is the TCP port the relay serves inside the tunnel when the
+// DefaultPort is the TCP port the listener serves inside the tunnel when the
 // configuration gives none. It is distinct from the envelope transport's
 // (adapters/tailcat DefaultPort, 7345). It is a port of the virtual tunnel
 // address, not of the host.
@@ -34,21 +34,29 @@ const DefaultBacklog = 16
 // segments at teardown.
 const DefaultDrain = 2 * time.Second
 
-// rstFlush is how long a teardown waits, after it reset the streams, for the
-// resets to leave the engine before the engine is closed.
+// rstFlush is how long after the end of its last stream an engine stays up, for the
+// reset to leave it: a peer whose reset is lost takes the connection for live until
+// its own keep-alive ends.
 const rstFlush = 200 * time.Millisecond
+
+// flushResets waits for the rest of rstFlush since ended, at most bound.
+func flushResets(ended time.Time, bound time.Duration) {
+	if !ended.IsZero() {
+		time.Sleep(min(bound, rstFlush-time.Since(ended)))
+	}
+}
 
 // maxRebuildTries bounds the attempts to start a new tunnel server after a
 // removal; after them the listener reports a permanent error.
 const maxRebuildTries = 3
 
-// ListenerConfig configures the relay side. It holds no operating-system
+// ListenerConfig configures the listening side. It holds no operating-system
 // address and no state directory: tailcat keeps its state in memory (a
 // mem.Store) and the keys come from the caller.
 type ListenerConfig struct {
-	// NodeKey and PSK are the relay's persistent node private key and
+	// NodeKey and PSK are the listener's persistent node private key and
 	// pre-shared key, 32 bytes each, from Secret records (SecretReader over a
-	// platform/secret Buffer's Use). Both are required: a relay whose address
+	// platform/secret Buffer's Use). Both are required: a listener whose address
 	// changed at each start could not be pinned. The listener keeps the readers
 	// (not the bytes) to rebuild the tunnel after a removal.
 	NodeKey, PSK SecretReader
@@ -101,7 +109,7 @@ type ListenerConfig struct {
 	RebuildGap time.Duration
 	Now        func() time.Time
 	// TeardownTimeout is how long a teardown may run before OnTeardownStuck is
-	// called with ErrTeardownStuck; zero means DefaultTeardownTimeout. The relay
+	// called with ErrTeardownStuck; zero means DefaultTeardownTimeout. The listener
 	// process must exit when it is called (see the package comment).
 	TeardownTimeout time.Duration
 	OnTeardownStuck func(error)
@@ -140,6 +148,7 @@ type engine struct {
 	ln      net.Listener
 	peerKey func(net.Conn) (party.NodeKey, bool)
 	addKey  func(party.NodeKey) // adds a key to the tunnel's allow-list
+	admit   *admit.List         // that list, ts.AllowClient's; nil over a bare net.Listener
 	// panics counts the lookups of this engine that panicked; only its pump
 	// names peers, so a change across one lookup is that connection's
 	panics atomic.Int64
@@ -152,7 +161,7 @@ func (e *engine) notePanic() { e.panics.Add(1) }
 // library that a peer lookup swallowed; only the first is logged.
 var peerPanicsTotal atomic.Int64
 
-// Listener implements relayport.StreamListener over one tailcat server.
+// Listener implements streamport.StreamListener over one tailcat server.
 type Listener struct {
 	nodeKey, psk SecretReader
 	port         uint16
@@ -177,6 +186,7 @@ type Listener struct {
 	tunnel      map[party.NodeKey]bool // keys in the current engine's list: not removable from it
 	live        map[party.NodeKey]map[*Stream]struct{}
 	nlive       int
+	ended       time.Time // when the last stream was released
 	closed      bool
 	rebuilding  bool
 	dirty       bool
@@ -195,7 +205,7 @@ type Listener struct {
 	testAcceptRace        func() // test seam: Accept calls it between its two selects
 }
 
-var _ relayport.StreamListener = (*Listener)(nil)
+var _ streamport.StreamListener = (*Listener)(nil)
 
 func newListener(ln net.Listener, peerKey func(net.Conn) (party.NodeKey, bool), addKey func(party.NodeKey), allowed []party.NodeKey, backlog int) *Listener {
 	if backlog <= 0 {
@@ -230,11 +240,12 @@ func checkKeys(keys []party.NodeKey) error {
 // encoding the built address is not, fails it (ErrRegionNotInMap,
 // ErrRegionUnreachable, ErrRegionMismatch).
 //
-// The tunnel's allow-list is cfg.Allowed plus one key that nobody holds (a
-// fresh random node key, discarded). tailcat admits every client when its list
-// is empty, so without that key an empty Allowed would admit everyone.
+// The tunnel's allow-list is cfg.Allowed, held in an admit.List: that also
+// holds one key that nobody holds, so the list is never empty and an empty
+// Allowed admits no one. (A server with no AllowClient hook admits everyone,
+// so the hook is always set.)
 func Listen(ctx context.Context, cfg ListenerConfig) (*Listener, error) {
-	// no tunnel library debug knob, and its global log goes nowhere (SPO-Xmailbox-SEC-085)
+	// no tunnel library debug knob, and its global log goes nowhere (SPO-Xpeerlink-SEC-085)
 	if err := tunnelenv.Prepare(); err != nil {
 		return nil, fmt.Errorf("tailcat stream: %w", err)
 	}
@@ -339,21 +350,20 @@ func (l *Listener) build(ctx context.Context, allowed []party.NodeKey) (*engine,
 	if psk.IsZero() {
 		return nil, errors.New("tailcat stream: the pre-shared key is all zero")
 	}
-	clients := make([]key.NodePublic, 0, len(allowed)+1)
+	clients := admit.New() // never empty; a nil hook would admit everyone
 	for _, k := range allowed {
-		clients = append(clients, nodePublic(k))
+		clients.Add(nodePublic(k))
 	}
-	clients = append(clients, key.NewNode().Public()) // nobody holds its private half
 	var want string
 	if l.region != nil {
 		want = pinnedAddr(priv, psk, l.region)
 	}
 	ts := &tc.Server{
-		Key:            priv,
-		PresharedKey:   psk,
-		Region:         l.region.Clone(), // tailcat keeps it: every build gets its own copy
-		DERPMapURL:     l.derpURL,
-		AllowedClients: clients,
+		Key:          priv,
+		PresharedKey: psk,
+		Region:       l.region.Clone(), // tailcat keeps it: every build gets its own copy
+		DERPMapURL:   l.derpURL,
+		AllowClient:  clients.Contains, // never nil or empty (internal/archtest)
 		// An empty, non-nil list: the packet filter admits only the port that
 		// Listen below serves. (Nil would admit every port to a handler that
 		// answers with a reset.)
@@ -365,7 +375,7 @@ func (l *Listener) build(ctx context.Context, allowed []party.NodeKey) (*engine,
 		ts.Close()
 		return nil, fmt.Errorf("tailcat stream: listen: %w", err)
 	}
-	e := &engine{ts: ts, want: want, ln: tl, addKey: func(k party.NodeKey) { ts.AddAllowedClient(nodePublic(k)) }}
+	e := &engine{ts: ts, want: want, ln: tl, admit: clients, addKey: func(k party.NodeKey) { clients.Add(nodePublic(k)) }}
 	e.peerKey = peerFunc(ts.PeerEnv, e.notePanic)
 	return e, nil
 }
@@ -374,9 +384,9 @@ func (l *Listener) build(ctx context.Context, allowed []party.NodeKey) (*engine,
 // PeerEnv. A connection that was reset before it got here has no address
 // (gonet's RemoteAddr returns nil once the endpoint is gone), and PeerEnv
 // dereferences it, so such a connection is unidentified and never reaches
-// PeerEnv (SPO-Xmailbox-SEC-086). The lookup runs on untrusted input on the
+// PeerEnv (SPO-Xpeerlink-SEC-086). The lookup runs on untrusted input on the
 // accept path, so a panic inside the library is also an unidentified
-// connection, never the end of the relay: onPanic (if not nil) is called, and
+// connection, never the end of the listener: onPanic (if not nil) is called, and
 // the listener counts it apart (Stats.PeerPanics).
 func peerFunc(env func(local, remote net.Addr) []string, onPanic func()) func(net.Conn) (party.NodeKey, bool) {
 	return func(c net.Conn) (k party.NodeKey, ok bool) {
@@ -401,7 +411,7 @@ func peerFunc(env func(local, remote net.Addr) []string, onPanic func()) func(ne
 	}
 }
 
-// NodeKey is the relay's node public key: what clients pin.
+// NodeKey is the listener's node public key: what clients pin.
 func (l *Listener) NodeKey() party.NodeKey { return l.pub }
 
 // Address is the tailcat address clients dial. It contains the pre-shared key:
@@ -438,7 +448,7 @@ func (l *Listener) Done() <-chan struct{} { return l.torn }
 
 // CloseWithin closes the listener and waits up to d for the teardown. It
 // returns ErrTeardownStuck when the teardown has not finished by then: the
-// tunnel engine may still be up, and the relay process must exit.
+// tunnel engine may still be up, and the listening process must exit.
 func (l *Listener) CloseWithin(d time.Duration) error {
 	l.Close()
 	t := time.NewTimer(d)
@@ -452,8 +462,8 @@ func (l *Listener) CloseWithin(d time.Duration) error {
 }
 
 // SetAllowed replaces the allow-list. A key that is new is added to the
-// tunnel's list. tailcat cannot remove a key from its list while a server
-// runs, so when a key that the tunnel admits is removed, the tunnel server is
+// tunnel's list. This package does not drop a connected client from a running
+// server, so when a key that the tunnel admits is removed, the tunnel server is
 // rebuilt with the same identity and the remaining keys, at most once per
 // RebuildGap (the streams of every party end; the others reconnect through the
 // dialer). Until the new server is up, and when KeepTunnelOnRemoval is set,
@@ -631,7 +641,7 @@ func (l *Listener) install(ne *engine, built []party.NodeKey) bool {
 	if got := string(ne.ts.TailcatAddr()); got != l.addr || (ne.want != "" && checkPinnedAddr(got, ne.want) != nil) {
 		l.mu.Unlock()
 		l.teardown(ne, nil)
-		l.fail(errors.New("tailcat stream: the rebuilt tunnel has another address: the pinned relay address no longer works"))
+		l.fail(errors.New("tailcat stream: the rebuilt tunnel has another address: the pinned listener address no longer works"))
 		return false
 	}
 	l.eng = ne
@@ -670,9 +680,10 @@ func (l *Listener) teardown(e *engine, streams []*Stream) {
 	if e.ts == nil {
 		return
 	}
-	if len(streams) > 0 {
-		time.Sleep(min(l.drain, rstFlush))
-	}
+	l.mu.Lock()
+	ended := l.ended
+	l.mu.Unlock()
+	flushResets(ended, l.drain) // also of a stream that its user reset just before
 	ctx, cancel := context.WithTimeout(context.Background(), l.drain)
 	e.ts.DrainTCP(ctx) // a peer that is gone never acknowledges: bounded, error ignored
 	cancel()
@@ -714,12 +725,12 @@ func (l *Listener) pumpEngine(e *engine) {
 		if err != nil {
 			if l.isClosed() || errors.Is(err, net.ErrClosed) {
 				if l.isClosed() || l.currentEngine() == e {
-					l.fail(fmt.Errorf("tailcat stream: %w", relayport.ErrListenerClosed))
+					l.fail(fmt.Errorf("tailcat stream: %w", streamport.ErrListenerClosed))
 				}
 				return // else: this engine was replaced
 			}
 			// not known to be fatal: report one retryable failure and go on
-			l.fail(fmt.Errorf("tailcat stream: accept: %v: %w", err, relayport.ErrAcceptRetry))
+			l.fail(fmt.Errorf("tailcat stream: accept: %v: %w", err, streamport.ErrAcceptRetry))
 			delay = min(max(2*delay, 5*time.Millisecond), time.Second)
 			select {
 			case <-time.After(delay):
@@ -806,6 +817,7 @@ func (l *Listener) admit(e *engine, c net.Conn) {
 
 func (l *Listener) forget(k party.NodeKey, s *Stream) {
 	l.mu.Lock()
+	l.ended = time.Now()
 	if m := l.live[k]; m != nil {
 		if _, ok := m[s]; ok {
 			delete(m, s)
@@ -821,19 +833,19 @@ func (l *Listener) forget(k party.NodeKey, s *Stream) {
 // Accept returns the next established stream and the node key the tunnel
 // authenticated for it. It waits for no peer: a connection is handed over only
 // once the tunnel has established it. It returns an error wrapping
-// relayport.ErrListenerClosed after Close, one wrapping relayport.ErrAcceptRetry
+// streamport.ErrListenerClosed after Close, one wrapping streamport.ErrAcceptRetry
 // for a failure of tailcat's accept that is not known to be fatal, and the
 // context's error when ctx ends. It never returns a stream with a nil error
 // once the listener is closed, nor one that was closed (revoked) before it was
 // returned.
-func (l *Listener) Accept(ctx context.Context) (relayport.Stream, party.NodeKey, error) {
+func (l *Listener) Accept(ctx context.Context) (streamport.Stream, party.NodeKey, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, party.NodeKey{}, err
 	}
 	for {
 		select {
 		case <-l.done:
-			return nil, party.NodeKey{}, fmt.Errorf("tailcat stream: %w", relayport.ErrListenerClosed)
+			return nil, party.NodeKey{}, fmt.Errorf("tailcat stream: %w", streamport.ErrListenerClosed)
 		default:
 		}
 		if l.testAcceptRace != nil {
@@ -843,7 +855,7 @@ func (l *Listener) Accept(ctx context.Context) (relayport.Stream, party.NodeKey,
 		case a := <-l.backlog:
 			if l.isClosed() {
 				a.s.Abort()
-				return nil, party.NodeKey{}, fmt.Errorf("tailcat stream: %w", relayport.ErrListenerClosed)
+				return nil, party.NodeKey{}, fmt.Errorf("tailcat stream: %w", streamport.ErrListenerClosed)
 			}
 			if a.s.closed.Load() { // revoked while it waited
 				continue
@@ -855,7 +867,7 @@ func (l *Listener) Accept(ctx context.Context) (relayport.Stream, party.NodeKey,
 		case <-ctx.Done():
 			return nil, party.NodeKey{}, ctx.Err()
 		case <-l.done:
-			return nil, party.NodeKey{}, fmt.Errorf("tailcat stream: %w", relayport.ErrListenerClosed)
+			return nil, party.NodeKey{}, fmt.Errorf("tailcat stream: %w", streamport.ErrListenerClosed)
 		}
 	}
 }

@@ -234,11 +234,14 @@ func (a PlutusAttachment) ValidateBody() error {
 // with no total-collateral field and no return is taken whole when the
 // script fails.
 //
-// spec: SPO-25b-SEC-001
+// spec: SPO-25b-SEC-001, SPO-Xledger-INV-999
 func CheckCollateral(c []chain.Utxo, fee chain.Lovelace, collateralPercent uint64) error {
 	var have chain.Lovelace
 	for _, u := range c {
-		have += u.Lovelace
+		var err error
+		if have, err = addL(have, u.Lovelace); err != nil {
+			return fmt.Errorf("%w: the collateral: %w", ErrBadPlutus, err)
+		}
 	}
 	need, err := RequiredCollateral(fee, collateralPercent)
 	if err != nil || have < need {
@@ -384,4 +387,20 @@ func cborByteString(b []byte) ([]byte, bool) {
 		return nil, false
 	}
 	return b[off:], true
+}
+
+// PlutusWitness is the Plutus part of a transaction's witness set as somebody else
+// built it, read for a signer.
+type PlutusWitness struct {
+	// Scripts are the hashes of the scripts carried.
+	Scripts [][28]byte
+	// Redeemers say what each script run is for; their Data is not kept.
+	Redeemers []Redeemer
+	// Unknown names the parts of the witness set that a signer is not shown.
+	Unknown []string
+}
+
+// Empty reports a transaction without a Plutus part.
+func (w PlutusWitness) Empty() bool {
+	return len(w.Scripts) == 0 && len(w.Redeemers) == 0 && len(w.Unknown) == 0
 }

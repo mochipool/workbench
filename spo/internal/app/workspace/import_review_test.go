@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mochipool/workbench/spo/internal/domain/keyfile"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
@@ -299,7 +300,7 @@ func TestXmultiRenameOntoWorkspaceOwner(t *testing.T) {
 		}
 		// the workspace holds q with a hardware file and a counter of another cold key
 		var vk [32]byte
-		env, _ := pool.ParseEnvelope(cold(5).vkey)
+		env, _ := keyfile.ParseEnvelope(cold(5).vkey)
 		kb, _ := env.Key32()
 		copy(vk[:], kb)
 		dst.put(ref("q", ports.NodeHwsFile), []byte(`{"type":"x"}`))

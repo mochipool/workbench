@@ -14,6 +14,10 @@
 // ErrMemoryLimit in the message. The count covers buffers made through this
 // package; pages locked by memguard itself (its internal key) are covered by
 // a fixed reserve.
+//
+// The count is of this process's own limit. Before each buffer the package
+// also asks the system whether it will lock that much (reserve), so a refusal
+// for any other reason is ErrMemoryLimit as well and not memguard's panic.
 package secret
 
 import (
@@ -42,7 +46,9 @@ var ErrDestroyed = errors.New("secret: buffer destroyed")
 // process's locked-memory budget.
 var ErrMemoryLimit = errors.New("secret: locked-memory limit reached (destroy unused secrets or raise RLIMIT_MEMLOCK)")
 
-// reservePages is kept free for pages memguard locks for its own use.
+// reservePages is kept free for pages memguard locks for its own use (its key,
+// if an enclave is ever used) and for pages anything else in the process locks
+// after the budget was set.
 const reservePages = 8
 
 // Stats is a snapshot of the locked-memory budget.
@@ -69,10 +75,14 @@ var acct struct {
 //   - the padded plaintext, which the seal framing rounds up to the next power
 //     of two of maxSecret+4 bytes, and the payload copied out of it (for 1 MiB
 //     that is 2 MiB and 1 MiB);
-//   - the reserve for pages memguard locks for itself (reservePages).
+//   - the reserve for pages memguard locks for itself (reservePages);
+//   - on macOS, what the limit lacks before this package locks anything
+//     (systemShare bytes, in whole pages).
 //
 // With 4 KiB pages and maxSecret = 1 MiB that is 14 pages plus 3 MiB:
-// 3,203,072 bytes. With 64 KiB pages it is 4,063,232. The limit most systems
+// 3,203,072 bytes. With 64 KiB pages it is 4,063,232. On macOS, with 16 KiB
+// pages, it is 30 pages plus 3 MiB: 3,637,248 (with 4 KiB pages, on Intel,
+// where nothing was measured, 78 pages plus 3 MiB). The limit most systems
 // grant an ordinary user is far above this (typically 8 MiB or more), but
 // containers and some service managers set it to 64 KiB, which is too little:
 // raise it (LimitMEMLOCK=, ulimit -l) or the store reports ErrMemoryLimit.
@@ -84,7 +94,43 @@ func MinimumBudget(maxSecret int) uint64 {
 	for framed < maxSecret+4 {
 		framed <<= 1
 	}
-	return (6+reservePages)*ps + pagesFor(framed) + pagesFor(maxSecret)
+	return (6+reservePages)*ps + pagesFor(systemShare) + pagesFor(framed) + pagesFor(maxSecret)
+}
+
+// The share of the system is measured for limits up to measureUpTo, and looked
+// for within measurePages pages below the limit.
+const (
+	measureUpTo  = 64 << 20
+	measurePages = 64
+)
+
+// measuredLimit is how much of a limit of limit bytes the system will really
+// lock for this process: the largest whole number of pages, at most
+// measurePages below the limit, that ask accepts in one piece. It is used on
+// macOS, whose kernel compares the size with the limit before it locks a page
+// (as its published source reads), so a refusal locks nothing, and the one
+// acceptance locks that many bytes for a moment. So a limit above measureUpTo
+// is not measured: measurePages pages are taken off it, which is little of
+// that much. The same when every question is refused: that is a guess and can
+// be too high, and then each buffer's own question (reserve) gives
+// ErrMemoryLimit. A refusal that passes (macOS also has a limit for all
+// processes together) can make the answer up to measurePages pages too low for
+// the life of the process.
+func measuredLimit(limit, ps uint64, ask func(int) error) uint64 {
+	limit -= limit % ps
+	unmeasured := uint64(0)
+	if limit > measurePages*ps {
+		unmeasured = limit - measurePages*ps
+	}
+	if limit > measureUpTo {
+		return unmeasured
+	}
+	for n := limit; n > unmeasured; n -= ps {
+		if ask(int(n)) == nil {
+			return n
+		}
+	}
+	return unmeasured
 }
 
 // Init reads RLIMIT_MEMLOCK, raises the soft limit to the hard limit, and
@@ -105,6 +151,7 @@ func initLocked() error {
 	acct.done = true
 	limit, unlimited, err := raiseMemlock()
 	if !unlimited {
+		limit = lockableLimit(limit)
 		reserve := uint64(reservePages * os.Getpagesize())
 		if limit > reserve {
 			limit -= reserve
@@ -151,6 +198,51 @@ func charge(n int) (cost, epoch uint64, err error) {
 	return cost, acct.epoch, nil
 }
 
+// makeMu makes the question to the system and memguard's constructor one step.
+var makeMu sync.Mutex
+
+// guarded reserves n bytes and, if the budget and the system allow them, runs
+// mk, memguard's constructor of the buffer.
+func guarded(n int, mk func() *memguard.LockedBuffer) (*memguard.LockedBuffer, uint64, uint64, error) {
+	makeMu.Lock()
+	defer makeMu.Unlock()
+	cost, epoch, err := reserve(n)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	return mk(), cost, epoch, nil
+}
+
+// lockable asks the system whether it will lock size more bytes. A test's seam.
+var lockable = lockableBySystem
+
+// reserve is what every constructor does before it calls memguard: it charges
+// the budget for n bytes, and then asks the system itself whether it will lock
+// that much (it maps and locks the bytes, and lets them go). The budget knows
+// this process's limit only. A system can refuse for reasons the count does not
+// show (a limit for all processes together, a limit of its own on one process),
+// and memguard answers a refusal by wiping every live buffer and panicking. So
+// a refusal here is ErrMemoryLimit, with the charge given back, and memguard is
+// not called. The question and memguard's own lock are one step for this
+// process (guarded holds makeMu over both), so two goroutines cannot both be
+// told yes for the last page. Another process can still take the last of a
+// system-wide limit in between, and memguard makes buffers of its own outside
+// the lock: its key, four pages, made the first time an enclave is used. This
+// package uses no enclave (memguard 0.23.0 makes the key for nothing else, and
+// renewing it locks nothing), so the reserve of the budget is spare today, and
+// it is what a library that locks pages of its own would take from.
+func reserve(n int) (cost, epoch uint64, err error) {
+	cost, epoch, err = charge(n)
+	if err != nil || cost == 0 {
+		return cost, epoch, err
+	}
+	if perr := lockable(int(cost)); perr != nil {
+		uncharge(cost, epoch)
+		return 0, 0, fmt.Errorf("%w: the system refused to lock %d more bytes: %v", ErrMemoryLimit, cost, perr)
+	}
+	return cost, epoch, nil
+}
+
 func uncharge(cost, epoch uint64) {
 	acct.mu.Lock()
 	defer acct.mu.Unlock()
@@ -167,11 +259,11 @@ func wrap(b *memguard.LockedBuffer, cost, epoch uint64) *Buffer {
 
 // TryNew returns a buffer of n random bytes, or ErrMemoryLimit.
 func TryNew(n int) (*Buffer, error) {
-	cost, epoch, err := charge(n)
+	b, cost, epoch, err := guarded(n, func() *memguard.LockedBuffer { return memguard.NewBufferRandom(n) })
 	if err != nil {
 		return nil, err
 	}
-	return wrap(memguard.NewBufferRandom(n), cost, epoch), nil
+	return wrap(b, cost, epoch), nil
 }
 
 // New is TryNew that panics with ErrMemoryLimit when the budget is exhausted.
@@ -186,12 +278,12 @@ func New(n int) *Buffer {
 // TryTake moves src into guarded memory and wipes src. It wipes src also when
 // it fails, so a refused secret does not linger in the caller's slice.
 func TryTake(src []byte) (*Buffer, error) {
-	cost, epoch, err := charge(len(src))
+	b, cost, epoch, err := guarded(len(src), func() *memguard.LockedBuffer { return memguard.NewBufferFromBytes(src) })
 	if err != nil {
 		clear(src)
 		return nil, err
 	}
-	return wrap(memguard.NewBufferFromBytes(src), cost, epoch), nil
+	return wrap(b, cost, epoch), nil
 }
 
 // Take is TryTake that panics with ErrMemoryLimit when the budget is
@@ -210,11 +302,10 @@ func Take(src []byte) *Buffer {
 // fails or panics. It returns ErrMemoryLimit, without calling fn, when the
 // budget is exhausted.
 func Fill(n int, fn func(b []byte) error) (*Buffer, error) {
-	cost, epoch, err := charge(n)
+	b, cost, epoch, err := alloc(n)
 	if err != nil {
 		return nil, err
 	}
-	b := memguard.NewBuffer(n)
 	ok := false
 	defer func() {
 		if !ok {
@@ -232,11 +323,7 @@ func Fill(n int, fn func(b []byte) error) (*Buffer, error) {
 
 // alloc charges the budget for n bytes and then allocates a zeroed buffer.
 func alloc(n int) (*memguard.LockedBuffer, uint64, uint64, error) {
-	cost, epoch, err := charge(n)
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	return memguard.NewBuffer(n), cost, epoch, nil
+	return guarded(n, func() *memguard.LockedBuffer { return memguard.NewBuffer(n) })
 }
 
 func drop(b *memguard.LockedBuffer, cost, epoch uint64) {

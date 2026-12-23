@@ -11,14 +11,15 @@ import (
 
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/app/poolops"
-	"github.com/mochipool/workbench/spo/internal/domain/party"
-	"github.com/mochipool/workbench/spo/internal/domain/pool"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 )
 
-type yesApprover struct{ shown []party.TxView }
+type yesApprover struct{ shown []txview.TxView }
 
-func (a *yesApprover) ApproveSigning(_ context.Context, _ string, v party.TxView) (bool, error) {
-	a.shown = append(a.shown, v)
+func (a *yesApprover) ApproveSigning(_ context.Context, ask reviewport.SigningAsk) (bool, error) {
+	a.shown = append(a.shown, ask.View)
 	return true, nil
 }
 
@@ -114,7 +115,7 @@ func TestPoolWitnessSignInfoClearMatchUpstream(t *testing.T) {
 
 	// info of the port (the collection is incomplete: one open slot)
 	info, err := poolops.WitnessInfo{Store: store, Tip: tip, TxIDs: led}.Run(bg, "mypool")
-	if err != nil || info.State != pool.CollectionOpenIncomplete || len(info.Slots) != 4 {
+	if err != nil || info.State != signing.OpenIncomplete || len(info.Slots) != 4 {
 		t.Fatalf("%+v %v", info, err)
 	}
 
