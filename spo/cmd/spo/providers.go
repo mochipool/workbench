@@ -5,7 +5,6 @@ package main
 import (
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/config"
-	"github.com/mochipool/workbench/spo/internal/adapters/httpfetch"
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/adapters/ogmios"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
@@ -84,7 +83,7 @@ func wireOgmiosOnly(env *cli.Env, o cli.WireOptions, og *ogmios.Client) {
 	env.Tip, env.Sync, env.Params = og, og, og
 	env.Utxos, env.OwnUtxos, env.Submitter = og, og, og
 	env.Rewards, env.Pools, env.DReps, env.OpCertCounters = og, og, og, og
-	env.AnchorFetcher = httpfetch.Fetcher{Limit: anchorLimit}
+	env.AnchorFetcher = anchorFetcher
 	env.Metadata = metadataFetcher
 	const second = "only one provider is configured, so reads that need corroboration are refused unless the command is given --single-source" + addKoios
 	env.Absent(cli.CapCrossCheck, second)

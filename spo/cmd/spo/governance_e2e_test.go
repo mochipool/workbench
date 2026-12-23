@@ -447,6 +447,7 @@ func getPublic(t *testing.T, dir string, ref ports.NamedRef) []byte {
 //   - `vote tally` takes the percentages from the provider's voting summary;
 //   - `action create info` runs offline from the snapshot's parameters.
 func TestGovernanceLightModeAgainstALoopbackKoios(t *testing.T) {
+	loopbackFetches(t)
 	// A document for the info action's anchor, served on the loopback.
 	// It is that of a mainnet info action, signed by its author.
 	doc, err := os.ReadFile("../../internal/adapters/cip100/testdata/anchors/2024-11-19-hard-fork-info.jsonld")

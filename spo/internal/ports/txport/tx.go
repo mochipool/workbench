@@ -69,6 +69,11 @@ type TxSummary struct {
 	// Notes are statements the command makes about what the summary rests on
 	// (two sources that share a host and were declared independent).
 	Notes []string
+	// Warnings are what the pipeline found wrong with the transaction it built,
+	// each shown on a line of its own: a fee above txbuild.HighFee
+	// (SPO-Xchain-PR-991), UTxOs left out because they hold a reference script
+	// (SPO-Xledger-OUT-997).
+	Warnings []string
 
 	// What the pool use cases add (Kind is "pool registration",
 	// "pool re-registration" or "pool retirement"). Stage says which of the

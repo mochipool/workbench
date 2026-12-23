@@ -16,6 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
@@ -49,6 +50,8 @@ type SendAssets struct {
 	// Canonicalizer brings the body to hardware form when the paying key is held
 	// by a hardware wallet; nil refuses a hardware plan.
 	Canonicalizer txport.HardwareCanonicalizer
+	// Viewer holds the canonical body to the built one (txflow.Pipeline.Viewer).
+	Viewer reviewport.TxViewer
 	// Handles resolves an ADA Handle destination; nil refuses handles.
 	Handles HandleResolver
 	// Collect opens a witness collection in place of the delivery (txflow.Pipeline).
@@ -92,7 +95,7 @@ type SendAssetsResult struct {
 func (uc SendAssets) Run(ctx context.Context, req SendAssetsRequest) (SendAssetsResult, error) {
 	pipe := txflow.Pipeline{Signers: uc.Signers, Min: uc.Min, Fees: uc.Fees, Bodies: uc.Bodies, Assembler: uc.Assembler,
 		Confirmer: uc.Confirmer, Submitter: uc.Submitter, Queue: uc.Queue, Approval: txflow.ApprovalPolicy(uc.Approval),
-		Canonicalizer: uc.Canonicalizer, Collect: uc.Collect}
+		Canonicalizer: uc.Canonicalizer, Viewer: uc.Viewer, Collect: uc.Collect}
 	if err := pipe.Check(); err != nil {
 		return SendAssetsResult{}, err
 	}
@@ -204,7 +207,8 @@ func (uc SendAssets) Run(ctx context.Context, req SendAssetsRequest) (SendAssets
 	if strategy == "" {
 		strategy = txbuild.SelectAll
 	}
-	inputs, err := strategy.Select(txflow.FilterCandidates(req.Extras, utxos))
+	candidates := txflow.FilterCandidates(req.Extras, utxos)
+	inputs, err := strategy.Select(candidates)
 	if err != nil {
 		return SendAssetsResult{}, fmt.Errorf("%s: %w", src.name, err)
 	}
@@ -223,6 +227,7 @@ func (uc SendAssets) Run(ctx context.Context, req SendAssetsRequest) (SendAssets
 	if err != nil {
 		return SendAssetsResult{}, err
 	}
+	draft.HeldBack = txbuild.HeldBack(candidates)
 	if draft, err = meta.Attach(draft); err != nil {
 		return SendAssetsResult{}, err
 	}

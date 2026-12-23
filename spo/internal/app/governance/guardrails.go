@@ -216,12 +216,20 @@ type scriptFees struct {
 	extra chain.Lovelace
 }
 
+// EstimateFee is the fee of the size plus the price of the units; a sum that
+// does not fit is refused, never wrapped.
+//
+// spec: SPO-Xledger-INV-999
 func (s scriptFees) EstimateFee(p chain.ProtocolParameters, body txbuild.TxBody, witnesses uint) (chain.Lovelace, error) {
 	f, err := s.FeeEstimator.EstimateFee(p, body, witnesses)
 	if err != nil {
 		return 0, err
 	}
-	return f + s.extra, nil
+	sum, carry := addU64(uint64(f), uint64(s.extra))
+	if carry {
+		return 0, fmt.Errorf("%w: the fee of the size %d and the price of the execution units %d", txbuild.ErrOverflow, f, s.extra)
+	}
+	return chain.Lovelace(sum), nil
 }
 
 // executeScripted is Pipeline.Execute for a draft with a Plutus attachment.

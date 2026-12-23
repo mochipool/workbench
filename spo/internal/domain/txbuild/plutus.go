@@ -234,11 +234,14 @@ func (a PlutusAttachment) ValidateBody() error {
 // with no total-collateral field and no return is taken whole when the
 // script fails.
 //
-// spec: SPO-25b-SEC-001
+// spec: SPO-25b-SEC-001, SPO-Xledger-INV-999
 func CheckCollateral(c []chain.Utxo, fee chain.Lovelace, collateralPercent uint64) error {
 	var have chain.Lovelace
 	for _, u := range c {
-		have += u.Lovelace
+		var err error
+		if have, err = addL(have, u.Lovelace); err != nil {
+			return fmt.Errorf("%w: the collateral: %w", ErrBadPlutus, err)
+		}
 	}
 	need, err := RequiredCollateral(fee, collateralPercent)
 	if err != nil || have < need {

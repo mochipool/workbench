@@ -15,6 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/nativescript"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/sharedwallet"
+	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 	"github.com/mochipool/workbench/spo/internal/domain/txview"
 )
 
@@ -24,8 +25,9 @@ import (
 // to what the maker of the file says it is.
 
 // highFee is the fee above which the signer is warned: a transaction of the largest
-// size pays less without a Plutus script.
-const highFee = 2_000_000
+// size pays less without a Plutus script. A transaction built here is held to the
+// same limit (txbuild.HighFee, SPO-Xchain-PR-991).
+const highFee = uint64(txbuild.HighFee)
 
 // collectionCoordinator is coordinator with the reader of the witness files, for
 // opening and sending a collection. The one that asks enrolled parties keeps the
@@ -191,9 +193,7 @@ func (r fileReview) alerts() []alert {
 		}
 		add("", "the fee is %s", adaText(r.view.Fee))
 	}
-	if r.view.Fee > highFee {
-		add("a high fee", "the fee of %s is far more than a transaction needs without a Plutus script, and nobody gets it back", adaText(r.view.Fee))
-	}
+	// reviewAlerts says a high fee, for a witness file as for a request of a session
 	return out
 }
 

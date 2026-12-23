@@ -16,7 +16,6 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/chainguard"
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/config"
-	"github.com/mochipool/workbench/spo/internal/adapters/httpfetch"
 	"github.com/mochipool/workbench/spo/internal/adapters/native/n2c"
 	"github.com/mochipool/workbench/spo/internal/adapters/systemclock"
 )
@@ -192,7 +191,7 @@ func wireNodeFirst(env *cli.Env, o cli.WireOptions, cfg config.Config, errw io.W
 	if env.Genesis == nil {
 		env.Genesis = chainguard.Genesis(n)
 	}
-	env.AnchorFetcher = httpfetch.Fetcher{Limit: anchorLimit}
+	env.AnchorFetcher = anchorFetcher
 	env.Metadata = metadataFetcher
 	env.Absent(cli.CapVotingSummary, nodeLacks[cli.CapVotingSummary])
 	env.Absent(cli.CapEras, nodeLacks[cli.CapEras])

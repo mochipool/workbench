@@ -18,6 +18,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
@@ -108,6 +109,8 @@ type SendLovelaces struct {
 	// refusal of ErrAdaHandleUnsupported.
 	Canonicalizer txport.HardwareCanonicalizer
 	Handles       HandleResolver
+	// Viewer holds the canonical body to the built one (txflow.SameTransaction).
+	Viewer reviewport.TxViewer
 	// Collect opens a witness collection in place of the delivery (txflow.Pipeline):
 	// the paying key may then be on another computer. It takes no CoSign.
 	Collect txflow.Collector
@@ -340,7 +343,8 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 	// work mode; the strategy then chooses among them (hazard H4).
 	//
 	// spec: SPO-01sendLovelaces-MODE-002, SPO-Pparam-IF-019, SPO-Pparam-IF-020, SPO-Pparam-IF-022
-	inputs, err := strategy.Select(txflow.FilterCandidates(req.Extras, utxos))
+	candidates := txflow.FilterCandidates(req.Extras, utxos)
+	inputs, err := strategy.Select(candidates)
 	if err != nil {
 		return SendResult{}, fmt.Errorf("%s: %w", src.name, err)
 	}
@@ -348,6 +352,7 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 	if err != nil {
 		return SendResult{}, err
 	}
+	draft.HeldBack = txbuild.HeldBack(candidates)
 	if draft, err = meta.Attach(draft); err != nil {
 		return SendResult{}, err
 	}
@@ -422,7 +427,7 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 	// (SPO-Xparty-INV-012, SPO-Ctx-EXT-001, SPO-Ptx-EXT-005).
 	build := uc.Bodies.BuildBody
 	if hardware {
-		build = txflow.CanonicalBodies(ctx, uc.Canonicalizer, build, txport.HardwareTxOptions{})
+		build = txflow.CanonicalBodies(ctx, uc.Canonicalizer, uc.Viewer, build, txport.HardwareTxOptions{})
 	}
 	bal, err := draft.Balance(ttl, txbuild.Ledger{
 		MinOutput: func(o txbuild.Output) (chain.Lovelace, error) { return uc.Min.MinOutput(params, o) },
@@ -450,9 +455,14 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 	if uc.Queue != nil {
 		route = "queue"
 	}
+	//
+	// spec: SPO-Xchain-PR-991, SPO-Xchain-PRE-992, SPO-Xledger-OUT-997
 	skipped := false
 	switch uc.Approval {
 	case ApprovalSkip:
+		if err := txbuild.CheckUnconfirmedFee(bal.Spec.Fee); err != nil {
+			return SendResult{}, err
+		}
 		skipped = true
 	case ApprovalAsk:
 		if uc.Confirmer == nil {
@@ -462,6 +472,7 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 			Kind: "payment", Source: src.name, SourceAddr: src.addr, Destination: dst.name, DestAddr: dst.addr,
 			Amount: amount.String(), Inputs: len(bal.Spec.Inputs), Outputs: bal.Spec.Outputs, Fee: bal.Spec.Fee,
 			TTL: bal.Spec.TTL, Message: bal.Spec.Message, Size: est, TxID: bal.Body.ID, Route: route,
+			Warnings: txflow.Warnings(nil, draft, bal.Spec),
 		})
 		if err != nil {
 			return SendResult{}, fmt.Errorf("confirmation: %w", err)
@@ -552,7 +563,7 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 func (uc SendLovelaces) collect(ctx context.Context, draft txbuild.Draft, params chain.ProtocolParameters, ttl uint64, src, dst resolved, slot txflow.Slot, amount txbuild.Amount) (SendResult, error) {
 	pipe := txflow.Pipeline{Signers: uc.Signers, Min: uc.Min, Fees: uc.Fees, Bodies: uc.Bodies, Assembler: uc.Assembler,
 		Confirmer: uc.Confirmer, Submitter: uc.Submitter, Queue: uc.Queue, Approval: txflow.ApprovalPolicy(uc.Approval),
-		Canonicalizer: uc.Canonicalizer, Collect: uc.Collect}
+		Canonicalizer: uc.Canonicalizer, Viewer: uc.Viewer, Collect: uc.Collect}
 	prep, err := pipe.Prepare(draft, []txflow.Slot{slot}, txbuild.SendWitnesses)
 	if err != nil {
 		return SendResult{}, wrapPipeline(err)

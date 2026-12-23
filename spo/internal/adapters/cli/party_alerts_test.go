@@ -206,3 +206,17 @@ func TestAPurposeTextCannotTouchTheWarnings(t *testing.T) {
 		}
 	}
 }
+
+// A requester sets the fee, and nobody gets it back: the review of a request of a
+// session warns of a high one, as the review of a witness file does.
+//
+// spec: SPO-Xchain-PR-991
+func TestTheReviewOfARequestWarnsOfAHighFee(t *testing.T) {
+	rv := func(fee uint64) alertFacts {
+		fl := party.Flow{Checked: true, Fee: fee}
+		return alertFacts{view: txview.TxView{Fee: fee}, flow: &fl, role: custody.RolePayment, key: [28]byte{8}}
+	}
+	wantAlerts(t, rv(80_000_000), "the fee of 80.000000 ADA is far more than a transaction needs")
+	noAlert(t, rv(highFee), "far more than a transaction needs")
+	wantAlerts(t, rv(highFee+1), "far more than a transaction needs")
+}

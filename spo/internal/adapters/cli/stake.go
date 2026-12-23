@@ -112,7 +112,7 @@ func (a *app) pipeline(s *session, env *Env, yes bool) txflow.Pipeline {
 	p := txflow.Pipeline{
 		Signers: env.Signers, Min: env.MinOutputCalculator, Fees: env.FeeEstimator, Bodies: env.TxBodyBuilder,
 		Assembler: env.TxAssembler, Confirmer: terminalConfirmer{a}, Submitter: env.Submitter, Queue: env.Queue,
-		Canonicalizer: env.Canonicalizer,
+		Canonicalizer: env.Canonicalizer, Viewer: env.TxViewer,
 	}
 	if n := env.SharedHostNote(); n != "" {
 		p.SourceNotes = []string{n}
@@ -271,6 +271,7 @@ func printStakeSummary(w io.Writer, s txport.TxSummary, claims ...*tokenClaims) 
 	}
 	tc.printNote(w)
 	fmt.Fprintf(w, "  fee          %s\n", lovelaceText(s.Fee))
+	printWarnings(w, s)
 	if s.TTL > 0 {
 		fmt.Fprintf(w, "  valid until  slot %d\n", s.TTL)
 	}
@@ -686,7 +687,7 @@ address (spo offline add).`,
 					Store: s.Store, Signers: env.Signers, Utxos: env.Utxos, Params: env.Params, Tip: env.Tip, Addresses: env.AddressInspector,
 					Min: env.MinOutputCalculator, Fees: env.FeeEstimator, Bodies: env.TxBodyBuilder, Assembler: env.TxAssembler,
 					Confirmer: p.Confirmer, Rewards: env.Rewards, Submitter: p.Submitter, Queue: p.Queue, NetworkID: env.NetworkID,
-					Files: env.MetadataFiles, Encrypter: env.MsgEncrypter, Canonicalizer: env.Canonicalizer, Handles: env.Handles,
+					Files: env.MetadataFiles, Encrypter: env.MsgEncrypter, Canonicalizer: env.Canonicalizer, Viewer: env.TxViewer, Handles: env.Handles,
 				}
 				uc.Collect = a.collector(s, env, wo, f.collect)
 				if f.yes {

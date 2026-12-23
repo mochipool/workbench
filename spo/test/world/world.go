@@ -137,7 +137,7 @@ func (w *World) Signers() keyport.SignerDirectory {
 // wired only with a hardware tool, as the binary will wire it.
 func (w *World) Pipeline() txflow.Pipeline {
 	p := txflow.Pipeline{Signers: w.Signers(), Min: w.Ledger, Fees: w.Ledger, Bodies: w.Bodies, Assembler: w.Ledger,
-		Confirmer: w.Conf, Submitter: w.Chain}
+		Confirmer: w.Conf, Submitter: w.Chain, Viewer: native.TxViewer{}}
 	if w.HW != nil {
 		p.Canonicalizer = w.HW.Lazy
 	}

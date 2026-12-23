@@ -396,7 +396,10 @@ func (Ledger) EstimateSize(body txbuild.TxBody, witnesses uint) (int, error) {
 	return bursa.EstimateWitnessedTxSize(body.CBOR, witnesses, 0)
 }
 
-// EstimateFee implements txport.FeeEstimator.
+// EstimateFee implements txport.FeeEstimator. It charges no reference-script
+// bytes (minFeeRefScriptCostPerByte): no body built here spends a UTxO that
+// holds a reference script (the selection leaves them out, SPO-Xledger-PRE-996)
+// or has reference inputs.
 //
 // spec: SPO-Ptx-EXT-002
 func (l Ledger) EstimateFee(p chain.ProtocolParameters, body txbuild.TxBody, witnesses uint) (chain.Lovelace, error) {

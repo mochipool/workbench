@@ -300,6 +300,7 @@ func (s poolStandIn) RoundTrip(req *http.Request) (*http.Response, error) {
 // `pool opcert issue` works with the imported cold key at the chain's counter
 // plus one.
 func TestPoolImportFromTheChainThenIssueAnOpcert(t *testing.T) {
+	loopbackFetches(t)
 	metaDoc, err := os.ReadFile("../../internal/app/workspace/testdata/pool_metadata_apex_preview.json")
 	if err != nil {
 		t.Fatal(err)

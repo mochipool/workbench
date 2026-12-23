@@ -107,8 +107,18 @@ const noDRepCross = "there is no second independent DRep-state source besides th
 var wallClock ports.Clock = systemclock.Clock{}
 
 // metadataFetcher reads published pool metadata from the host the descriptor names;
-// a test answers in its place.
+// a test answers in its place. https only (SPO-Xhosts-SEC-994).
 var metadataFetcher chainport.MetadataFetcher = httpfetch.Fetcher{Limit: pool.MaxMetadataBytes}
+
+// anchorFetcher reads anchor documents at the URLs the chain names: https only
+// (SPO-Xhosts-SEC-994). A test that serves a document on the loopback answers in
+// its place.
+var anchorFetcher chainport.MetadataFetcher = httpfetch.Fetcher{Limit: anchorLimit}
+
+// gatewayFetcher reads through the IPFS gateway the operator named in spo.toml:
+// that host is typed by the operator, so plain http to the loopback (a local
+// IPFS node) is allowed there and nowhere else.
+var gatewayFetcher chainport.MetadataFetcher = httpfetch.Fetcher{Limit: anchorLimit, LoopbackHTTP: true}
 
 // wire builds the Env of a command: the local capabilities every mode has,
 // then the chain capabilities the mode and provider can supply. What a mode
@@ -247,6 +257,10 @@ func wireTo(errw io.Writer, store ports.Store, o cli.WireOptions) (*cli.Env, err
 	env.Absent(cli.CapAnchorFetch, "this mode downloads no anchor documents: give the anchor hash with the URL; it is recorded as given, and the document is not verified")
 	env.Absent(cli.CapMetaFetch, "this mode does not download the published pool metadata: the hash of poolMetaUrl is compared when the registration runs where it can")
 	env.Absent(cli.CapAttach, "this mode queues no transaction, so there is no transfer file to attach the metadata files to")
+	// Every source of protocol parameters is held to the same bounds, here once
+	// (SPO-Xchain-PRE-990); a parameters file of a command is guarded where it
+	// replaces this reader.
+	env.GuardParameters()
 	return env, nil
 }
 
@@ -381,7 +395,7 @@ func wireLight(env *cli.Env, o cli.WireOptions) error {
 	env.DReps, _ = any(k).(chainport.DRepStateReader)
 	// The era is the one of the Koios tip (the air-gap commands need it).
 	env.Eras, _ = any(k).(chainport.EraReader)
-	env.AnchorFetcher = httpfetch.Fetcher{Limit: anchorLimit}
+	env.AnchorFetcher = anchorFetcher
 	// The published pool metadata is the one thing fetched from a server the
 	// operator does not choose: https only, 512 bytes at most.
 	env.Metadata = metadataFetcher

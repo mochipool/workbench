@@ -334,6 +334,7 @@ func printPoolSummary(ctx context.Context, w io.Writer, store ports.NamedStore, 
 	} else {
 		fmt.Fprintf(w, "  fee          (fixed in the transaction)\n")
 	}
+	printWarnings(w, s)
 	if s.Leaving > 0 {
 		who := s.Source
 		if who == "" {

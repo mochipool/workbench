@@ -1,9 +1,11 @@
-// Package httpfetch downloads the published pool metadata with the standard
-// library only. It is the one adapter that talks to a server the operator
-// does not run, so it is narrow on purpose: HTTPS (plain HTTP only to the
-// loopback), GET, no credentials, no cookies, a short redirect chain that
-// stays on HTTPS, a total time limit, a size limit on what it reads and a
-// fixed generic User-Agent that names no version, host or user.
+// Package httpfetch downloads the published pool metadata and anchor documents
+// with the standard library only. It talks to servers the operator does not
+// run, at URLs the chain chose, so it is narrow on purpose: HTTPS only (plain
+// HTTP to the loopback only for a Fetcher built with LoopbackHTTP), GET, no
+// credentials, no cookies, a short redirect chain that stays on HTTPS, a total
+// time limit, a size limit on what it reads, no text of an answer that is not
+// 200 in an error, and a fixed generic User-Agent that names no version, host
+// or user.
 package httpfetch
 
 import (
@@ -18,7 +20,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-	"unicode"
 )
 
 // Limits of a fetch.
@@ -29,14 +30,13 @@ const (
 	MaxRedirects = 3
 	// Timeout is the total time of one fetch, redirects included.
 	Timeout = 20 * time.Second
-	// bodyPrefix is how much of an error response may appear in an error.
-	bodyPrefix = 64
 )
 
 // Refusals.
 var (
-	// ErrScheme: the URL is not https (or http to the loopback).
-	ErrScheme = errors.New("only https URLs are fetched (http only to the loopback)")
+	// ErrScheme: the URL is not https (or, for a Fetcher with LoopbackHTTP,
+	// http to the loopback).
+	ErrScheme = errors.New("only https URLs are fetched")
 	// ErrCredentials: the URL carries a user name or password.
 	ErrCredentials = errors.New("the URL carries credentials; none are sent")
 	// ErrTooLarge: the response is longer than the limit.
@@ -53,6 +53,12 @@ type Fetcher struct {
 	// Transport replaces the default transport; tests use it to trust a
 	// local certificate. Nil means a plain transport with no proxy.
 	Transport http.RoundTripper
+	// LoopbackHTTP allows plain http on the first hop to localhost or a loopback
+	// address. It is off by default: a URL that the chain or a provider chose
+	// must not reach the services of the operator's own machine
+	// (SPO-Xhosts-SEC-994). Only a URL the operator typed (the IPFS gateway of
+	// spo.toml) and tests set it.
+	LoopbackHTTP bool
 }
 
 var _ chainport.MetadataFetcher = Fetcher{}
@@ -65,7 +71,11 @@ func loopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func check(u *url.URL, first bool) error {
+// check refuses a URL that is not https; plain http only on the first hop to the
+// loopback, and only when the Fetcher allows it.
+//
+// spec: SPO-Xhosts-SEC-994
+func (f Fetcher) check(u *url.URL, first bool) error {
 	if u.User != nil {
 		return ErrCredentials
 	}
@@ -74,7 +84,7 @@ func check(u *url.URL, first bool) error {
 	case "https":
 		ok = true
 	case "http":
-		ok = first && loopback(u.Hostname())
+		ok = f.LoopbackHTTP && first && loopback(u.Hostname())
 	}
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrScheme, u.Scheme+"://"+u.Host)
@@ -94,7 +104,7 @@ func (f Fetcher) Fetch(ctx context.Context, rawURL string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the URL is not valid: %w", errors.Unwrap(err))
 	}
-	if err := check(u, true); err != nil {
+	if err := f.check(u, true); err != nil {
 		return nil, err
 	}
 	tr := f.Transport
@@ -112,7 +122,7 @@ func (f Fetcher) Fetch(ctx context.Context, rawURL string) ([]byte, error) {
 			if req.URL.Scheme != "https" {
 				return fmt.Errorf("%w: to %s", ErrRedirect, req.URL.Scheme+"://"+req.URL.Host)
 			}
-			return check(req.URL, false)
+			return f.check(req.URL, false)
 		},
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
@@ -131,8 +141,11 @@ func (f Fetcher) Fetch(ctx context.Context, rawURL string) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		head, _ := io.ReadAll(io.LimitReader(resp.Body, bodyPrefix))
-		return nil, fmt.Errorf("the server answered %s%s", resp.Status, printable(head))
+		// Only the status code: the body of the answer, and the reason phrase the
+		// server chose, are never quoted, so a fetch at a URL the chain chose
+		// cannot carry an answer of a private service to the terminal
+		// (SPO-Xhosts-SEC-995).
+		return nil, errors.New(strings.TrimSpace(fmt.Sprintf("the server answered %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))))
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, f.Limit+1))
 	if err != nil {
@@ -142,22 +155,4 @@ func (f Fetcher) Fetch(ctx context.Context, rawURL string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: more than %d bytes", ErrTooLarge, f.Limit)
 	}
 	return body, nil
-}
-
-// printable renders a short prefix of a response for an error: printable
-// characters only, in quotes, or nothing.
-func printable(b []byte) string {
-	var sb strings.Builder
-	for _, r := range string(b) {
-		if unicode.IsPrint(r) {
-			sb.WriteRune(r)
-		} else {
-			sb.WriteByte(' ')
-		}
-	}
-	s := strings.TrimSpace(sb.String())
-	if s == "" {
-		return ""
-	}
-	return fmt.Sprintf(": %q", s)
 }
