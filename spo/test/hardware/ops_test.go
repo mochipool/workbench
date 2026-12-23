@@ -319,7 +319,7 @@ func TestMintWithLedgerPolicyKey(t *testing.T) {
 	}
 	uc := assets.MintAsset{Base: assets.Base{Store: w.Store, Signers: w.Signers(), Utxos: w.Chain, Params: w.Chain, Tip: w.Chain, Addresses: w.Ledger,
 		Policies: w.Ledger, Min: w.Ledger, Fees: w.Ledger, Bodies: w.Bodies, Assembler: w.Ledger, Confirmer: w.Conf, Submitter: w.Chain,
-		Clock: fixedClock{}, NetworkID: w.Network, Canonicalizer: w.Canonicalizer()}}
+		Clock: fixedClock{}, NetworkID: w.Network, Canonicalizer: w.Canonicalizer(), Viewer: native.TxViewer{}}}
 	refusedWhenMisbehaving(t, w, witnessMisbehaviour, func() error {
 		_, err := uc.Run(ctx, assets.Request{Asset: "pol.token", Amount: "10", Payer: "hw.payment"})
 		return err
@@ -353,7 +353,7 @@ func TestSendAssetsFromLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	uc := wallet.SendAssets{Store: w.Store, Signers: w.Signers(), Utxos: w.Chain, Params: w.Chain, Tip: w.Chain, Addresses: w.Ledger, Min: w.Ledger, Fees: w.Ledger,
-		Bodies: w.Bodies, Assembler: w.Ledger, Confirmer: w.Conf, Submitter: w.Chain, NetworkID: w.Network, Canonicalizer: w.Canonicalizer()}
+		Bodies: w.Bodies, Assembler: w.Ledger, Confirmer: w.Conf, Submitter: w.Chain, NetworkID: w.Network, Canonicalizer: w.Canonicalizer(), Viewer: native.TxViewer{}}
 	req := wallet.SendAssetsRequest{Source: "hw.payment", Destination: "dst.payment", Selections: sels}
 	refusedWhenMisbehaving(t, w, witnessMisbehaviour, func() error { _, err := uc.Run(ctx, req); return err })
 	res, err := uc.Run(ctx, req)
@@ -376,7 +376,7 @@ func TestClaimRewardsOnLedger(t *testing.T) {
 	account(t, w, "hw", custody.PlaceHardware, 50_000_000)
 	uc := wallet.ClaimRewards{Store: w.Store, Signers: w.Signers(), Utxos: w.Chain, Params: w.Chain, Tip: w.Chain, Addresses: w.Ledger, Min: w.Ledger, Fees: w.Ledger,
 		Bodies: w.Bodies, Assembler: w.Ledger, Confirmer: w.Conf, Rewards: accountReader{deposit: 2_000_000, withdraw: 7_000_000, voteDeleg: true}, Submitter: w.Chain,
-		NetworkID: w.Network, Canonicalizer: w.Canonicalizer()}
+		NetworkID: w.Network, Canonicalizer: w.Canonicalizer(), Viewer: native.TxViewer{}}
 	req := wallet.ClaimRequest{Stake: "hw", Destination: "hw.payment", Payer: "hw.payment"}
 	refusedWhenMisbehaving(t, w, witnessMisbehaviour, func() error { _, err := uc.Run(ctx, req); return err })
 	res, err := uc.Run(ctx, req)

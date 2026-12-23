@@ -19,9 +19,11 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
+	"github.com/mochipool/workbench/spo/internal/domain/txview"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
@@ -85,6 +87,10 @@ type Pipeline struct {
 	// hardware slot is refused by Prepare (ErrNoCanonicalizer). It is never
 	// called for a plan of software keys.
 	Canonicalizer txport.HardwareCanonicalizer
+	// Viewer decodes the built and the canonical body, which must be the same
+	// transaction (SameTransaction). A canonical body that differs from the built
+	// one is refused without it.
+	Viewer reviewport.TxViewer
 	// Collect, when set, opens a witness collection in place of the delivery: see
 	// collect.go. The route stays wired, because the collection is sent by it later.
 	Collect Collector
@@ -369,8 +375,12 @@ func (p Pipeline) PrepareWith(draft txbuild.Draft, slots []Slot, witnesses uint,
 // CanonicalBodies wraps a body builder so that every body it builds is brought
 // to the form a hardware wallet accepts (the Canonicalizer runs after the
 // builder, inside the fee loop, so the fee is estimated for the canonical body
-// and its id is the one displayed and signed).
-func CanonicalBodies(ctx context.Context, c txport.HardwareCanonicalizer, build txbuild.BodyFunc, opt txport.HardwareTxOptions) txbuild.BodyFunc {
+// and its id is the one displayed and signed). A canonical body that differs
+// from the built one is decoded with the viewer and must be the same
+// transaction (SameTransaction): the confirmation shows the built one.
+//
+// spec: SPO-Xcustody-SEC-993
+func CanonicalBodies(ctx context.Context, c txport.HardwareCanonicalizer, v reviewport.TxViewer, build txbuild.BodyFunc, opt txport.HardwareTxOptions) txbuild.BodyFunc {
 	return func(spec txbuild.BodySpec) (txbuild.TxBody, error) {
 		b, err := build(spec)
 		if err != nil {
@@ -381,10 +391,47 @@ func CanonicalBodies(ctx context.Context, c txport.HardwareCanonicalizer, build 
 			return txbuild.TxBody{}, fmt.Errorf("bring the transaction body to hardware form: %w", err)
 		}
 		if changed {
+			if err := SameTransaction(v, b, canon); err != nil {
+				return txbuild.TxBody{}, err
+			}
 			return canon, nil
 		}
 		return b, nil
 	}
+}
+
+// ErrCanonicalDiffers: the device tool answered the request for the canonical
+// form with a body that is not the transaction that was built.
+var ErrCanonicalDiffers = errors.New("the device tool returned a different transaction from the one that was built; nothing was signed")
+
+// SameTransaction decodes the built and the canonical transaction with the
+// viewer and refuses when they differ in any field of the view
+// (txview.Differs), or when the canonical one cannot be read.
+//
+// spec: SPO-Xcustody-SEC-993
+func SameTransaction(v reviewport.TxViewer, built, canon txbuild.TxBody) error {
+	if v == nil {
+		return fmt.Errorf("%w: no transaction viewer to compare the device tool's body with the built one", ErrMisconfigured)
+	}
+	view := func(tx []byte) (txview.TxView, error) {
+		body, err := v.BodyOf(tx)
+		if err != nil {
+			return txview.TxView{}, err
+		}
+		return v.View(body)
+	}
+	want, err := view(built.CBOR)
+	if err != nil {
+		return fmt.Errorf("read the built transaction to compare it with the device tool's: %w", err)
+	}
+	got, err := view(canon.CBOR)
+	if err != nil {
+		return fmt.Errorf("%w (its body cannot be read: %v)", ErrCanonicalDiffers, err)
+	}
+	if d := txview.Differs(want, got); d != "" {
+		return fmt.Errorf("%w (the %s differ)", ErrCanonicalDiffers, d)
+	}
+	return nil
 }
 
 // withFeature returns a copy of the features with one more.
@@ -585,7 +632,7 @@ func (p Pipeline) BuildCtx(ctx context.Context, in Input) (Built, error) {
 		if p.Canonicalizer == nil {
 			return Built{}, ErrNoCanonicalizer
 		}
-		build = CanonicalBodies(ctx, p.Canonicalizer, build, txport.HardwareTxOptions{Unrestricted: in.Prepared.unrestricted})
+		build = CanonicalBodies(ctx, p.Canonicalizer, p.Viewer, build, txport.HardwareTxOptions{Unrestricted: in.Prepared.unrestricted})
 	}
 	bal, err := in.Draft.Balance(in.TTL, txbuild.Ledger{
 		MinOutput: func(o txbuild.Output) (chain.Lovelace, error) { return p.Min.MinOutput(in.Params, o) },
@@ -611,11 +658,16 @@ func (p Pipeline) BuildCtx(ctx context.Context, in Input) (Built, error) {
 
 // Confirm asks for the approval of the built body (stage 11), or records
 // that the policy skips it. It returns whether the confirmation was skipped.
+// A fee above txbuild.HighFee is said in the summary when the transaction has
+// no Plutus script, and refused when nobody is asked.
 //
-// spec: SPO-Ptx-PR-002, SPO-Ptx-PR-003
+// spec: SPO-Ptx-PR-002, SPO-Ptx-PR-003, SPO-Xchain-PR-991, SPO-Xchain-PRE-992, SPO-Xledger-OUT-997
 func (p Pipeline) Confirm(ctx context.Context, in Input, b Built) (skipped bool, err error) {
 	switch p.Approval {
 	case ApprovalSkip:
+		if err := txbuild.CheckUnconfirmedFee(b.Balanced.Spec.Fee); err != nil {
+			return false, err
+		}
 		return true, nil
 	case ApprovalAsk:
 		if p.Confirmer == nil {
@@ -628,6 +680,7 @@ func (p Pipeline) Confirm(ctx context.Context, in Input, b Built) (skipped bool,
 		if len(sum.Sources) >= 2 {
 			sum.Notes = append(append([]string(nil), sum.Notes...), p.SourceNotes...)
 		}
+		sum.Warnings = Warnings(sum.Warnings, in.Draft, bal.Spec)
 		yes, err := p.Confirmer.Confirm(ctx, sum)
 		if err != nil {
 			return false, fmt.Errorf("confirmation: %w", err)
@@ -638,6 +691,21 @@ func (p Pipeline) Confirm(ctx context.Context, in Input, b Built) (skipped bool,
 		return false, nil
 	}
 	return false, fmt.Errorf("%w: unknown approval policy %d", ErrMisconfigured, p.Approval)
+}
+
+// Warnings is have with the warnings of a built body added, in a new slice: a
+// fee above txbuild.HighFee without a Plutus script (SPO-Xchain-PR-991), and the
+// UTxOs of the payer the selection left out because they hold a reference script
+// (SPO-Xledger-OUT-997).
+func Warnings(have []string, draft txbuild.Draft, spec txbuild.BodySpec) []string {
+	out := append([]string(nil), have...)
+	if w := txbuild.HighFeeWarning(spec.Fee, spec.Plutus != nil); w != "" {
+		out = append(out, w)
+	}
+	if w := txbuild.HeldBackNote(draft.HeldBack); w != "" {
+		out = append(out, w)
+	}
+	return out
 }
 
 // Deliver assembles the body with the witnesses it is given, checks the

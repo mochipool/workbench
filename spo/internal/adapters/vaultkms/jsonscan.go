@@ -4,6 +4,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 
 	"fmt"
+	"strings"
 )
 
 // The answers are read by a scanner of this package, not by encoding/json or
@@ -22,7 +23,9 @@ import (
 // What strictjson guarantees and matters here the scanner does too: valid JSON
 // only, no duplicate key in any object, no escape in a key (so two spellings of
 // one key cannot both pass), bounded nesting and key count, nothing after the
-// value. The wanted values are then checked for their exact type.
+// value. A key with a dot on the way to a wanted value is refused too: the
+// paths are dot-joined keys, and such a key would be a second spelling of a
+// nested one. The wanted values are then checked for their exact type.
 
 const (
 	maxJSONDepth = 16
@@ -189,6 +192,11 @@ func (s *jsonScan) object(path string, depth int) error {
 		if path != "" {
 			child = path + "." + key
 		}
+		if strings.Contains(key, ".") && s.reaches(child) {
+			// A path joins keys with dots, so this key would be read as the nested
+			// value of the same spelling (SPO-Xunlock-SEC-998).
+			return scanErr("a dot in an object key")
+		}
 		if err := s.value(child, depth+1); err != nil {
 			return err
 		}
@@ -206,6 +214,18 @@ func (s *jsonScan) object(path string, depth int) error {
 			return scanErr("no comma between members")
 		}
 	}
+}
+
+// reaches reports whether path is a wanted path or leads to one. Only there can
+// a key with a dot stand for another; elsewhere (the metadata of a token, which
+// its maker chooses) such a key is read past like any other.
+func (s *jsonScan) reaches(path string) bool {
+	for p := range s.want {
+		if p == path || strings.HasPrefix(p, path+".") {
+			return true
+		}
+	}
+	return false
 }
 
 // array scans an array. At a wanted path it returns where its elements are.

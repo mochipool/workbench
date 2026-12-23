@@ -54,16 +54,25 @@ var (
 // value of the draft instead of a fact baked into the pipeline (hazard H4).
 type SelectionStrategy string
 
-// SelectAll spends every UTxO of the paying address. A wallet with many
-// UTxOs yields a large transaction that the size check may refuse.
+// SelectAll spends every UTxO of the paying address but those that hold a
+// reference script (SPO-Xledger-PRE-996). A wallet with many UTxOs yields a
+// large transaction that the size check may refuse.
 //
 // spec: SPO-Ptx-INV-002
 const SelectAll SelectionStrategy = "all"
 
+// ErrOnlyReferenceScripts: every UTxO that could be spent holds a reference
+// script.
+var ErrOnlyReferenceScripts = errors.New("every UTxO that could be spent holds a reference script")
+
 // Select returns the UTxOs the strategy spends, or ErrNoFunds when there
-// are none. The candidates are the set after any input filters.
+// are none. The candidates are the set after any input filters. A UTxO that
+// holds a reference script is never spent: the script would go with it, and
+// the fee computed here does not pay for it, so the ledger would refuse the
+// transaction (upstream computes the fee with `--reference-script-size 0`,
+// SPO-Ptx-EXT-002). When nothing else is left the selection refuses.
 //
-// spec: SPO-Ptx-INV-002, SPO-Ptx-PRE-001
+// spec: SPO-Ptx-INV-002, SPO-Ptx-PRE-001, SPO-Xledger-PRE-996
 func (s SelectionStrategy) Select(candidates []chain.Utxo) ([]chain.Utxo, error) {
 	if s != SelectAll {
 		return nil, fmt.Errorf("%w: %q", ErrStrategyUnsupported, string(s))
@@ -71,7 +80,41 @@ func (s SelectionStrategy) Select(candidates []chain.Utxo) ([]chain.Utxo, error)
 	if len(candidates) == 0 {
 		return nil, ErrNoFunds
 	}
-	return append([]chain.Utxo(nil), candidates...), nil
+	var out []chain.Utxo
+	for _, u := range candidates {
+		if !u.HasReferenceScript {
+			out = append(out, u)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%w: %d UTxO(s), and spending one would destroy its script while the fee computed here does not pay for it, so the ledger would refuse the transaction. Nothing was built; move the script's UTxO with a tool that handles reference scripts, or pay from another address", ErrOnlyReferenceScripts, len(candidates))
+	}
+	return out, nil
+}
+
+// HeldBack is how many of the candidates the selection leaves out because they
+// hold a reference script.
+//
+// spec: SPO-Xledger-OUT-997
+func HeldBack(candidates []chain.Utxo) int {
+	n := 0
+	for _, u := range candidates {
+		if u.HasReferenceScript {
+			n++
+		}
+	}
+	return n
+}
+
+// HeldBackNote is the line that says how many UTxOs were left out, or "" for
+// none.
+//
+// spec: SPO-Xledger-OUT-997
+func HeldBackNote(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d UTxO(s) of the paying address hold a reference script and are not spent, so the script stays where it is", n)
 }
 
 // Draft is what a transaction is for. Today that is a payment: the inputs
@@ -118,6 +161,10 @@ type Draft struct {
 	// Plutus is the script witness, redeemers and collateral of a transaction
 	// that carries a Plutus script (see PlutusAttachment); nil for none.
 	Plutus *PlutusAttachment
+	// HeldBack is how many UTxOs of the payer the selection left out because
+	// they hold a reference script (HeldBack, SPO-Xledger-OUT-997); the
+	// confirmation says so.
+	HeldBack int
 
 	mode layoutMode
 }

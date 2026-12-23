@@ -144,6 +144,11 @@ func reviewAlerts(f alertFacts) []alert {
 			}
 		}
 	}
+	// Said for a request of a session as for a witness file: a fee is money that
+	// nobody gets back, and a requester can set it as high as the inputs allow.
+	if f.view.Fee > highFee {
+		add("a high fee", "the fee of %s is far more than a transaction needs without a Plutus script, and nobody gets it back", adaText(f.view.Fee))
+	}
 	return out
 }
 

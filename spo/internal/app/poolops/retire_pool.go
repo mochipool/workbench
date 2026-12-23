@@ -302,6 +302,7 @@ func (uc RetirePool) Run(ctx context.Context, req RetireRequest) (RetireResult, 
 	if err != nil {
 		return RetireResult{}, err
 	}
+	draft.HeldBack = txbuild.HeldBack(utxos)
 	if req.Extras != nil {
 		if draft, err = meta.Attach(draft); err != nil {
 			return RetireResult{}, err

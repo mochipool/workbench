@@ -40,7 +40,7 @@ func account(t *testing.T, w *world.World, name string, holder custody.Placement
 func sender(w *world.World) wallet.SendLovelaces {
 	return wallet.SendLovelaces{Store: w.Store, Signers: w.Signers(), Utxos: w.Chain, Params: w.Chain, Tip: w.Chain,
 		Addresses: w.Ledger, Min: w.Ledger, Fees: w.Ledger, Bodies: w.Bodies, Assembler: w.Ledger, Confirmer: w.Conf,
-		Submitter: w.Chain, NetworkID: w.Network, Canonicalizer: w.Canonicalizer()}
+		Submitter: w.Chain, NetworkID: w.Network, Canonicalizer: w.Canonicalizer(), Viewer: native.TxViewer{}}
 }
 
 // A payment from a hardware wallet: the body is brought to hardware form BEFORE

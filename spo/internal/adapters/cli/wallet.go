@@ -109,6 +109,7 @@ func printTxSummary(w io.Writer, s txport.TxSummary, claims ...*tokenClaims) {
 	}
 	tc.printNote(w)
 	fmt.Fprintf(w, "  fee          %s\n", lovelaceText(s.Fee))
+	printWarnings(w, s)
 	fmt.Fprintf(w, "  valid until  slot %d\n", s.TTL)
 	for _, m := range s.Message {
 		fmt.Fprintf(w, "  message      %s\n", shownAny(m))
@@ -121,6 +122,14 @@ func printTxSummary(w io.Writer, s txport.TxSummary, claims ...*tokenClaims) {
 		fmt.Fprintf(w, "  route        %s\n", shownAny(s.Route))
 	}
 	fmt.Fprintln(w)
+}
+
+// printWarnings writes the warnings of the pipeline, one line each
+// (SPO-Xchain-PR-991, SPO-Xledger-OUT-997).
+func printWarnings(w io.Writer, s txport.TxSummary) {
+	for _, x := range s.Warnings {
+		fmt.Fprintf(w, "  WARNING      %s\n", shown(x))
+	}
 }
 
 func (a *app) walletCommand() *cobra.Command {
@@ -215,7 +224,7 @@ func (a *app) sendLovelaces(s *session, env *Env, yes bool) wallet.SendLovelaces
 		Bodies: env.TxBodyBuilder, Assembler: env.TxAssembler, Confirmer: terminalConfirmer{a},
 		Submitter: env.Submitter, Queue: env.Queue, NetworkID: env.NetworkID,
 		Files: env.MetadataFiles, Encrypter: env.MsgEncrypter,
-		Canonicalizer: env.Canonicalizer, Handles: env.Handles,
+		Canonicalizer: env.Canonicalizer, Viewer: env.TxViewer, Handles: env.Handles,
 	}
 	if env.Submitter != nil && env.Queue != nil {
 		uc.Queue = nil

@@ -134,6 +134,7 @@ func (a *app) useParametersFile(env *Env, o WireOptions, path string) error {
 		return err
 	}
 	env.Params = r
+	env.GuardParameters()
 	return nil
 }
 

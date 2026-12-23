@@ -457,6 +457,16 @@ func (e *Env) Reason(c Cap) string {
 	return fmt.Sprintf("%s mode cannot supply it", e.Mode)
 }
 
+// GuardParameters applies the plausibility bounds of the protocol parameters to
+// whatever reader of them is wired (SPO-Xchain-PRE-990): the composition calls
+// it once it has chosen the source, and the parameters file of a command is
+// guarded the same way.
+func (e *Env) GuardParameters() {
+	if !isNil(e.Params) {
+		e.Params = chainport.Plausible(e.Params)
+	}
+}
+
 func isNil(v any) bool {
 	if v == nil {
 		return true

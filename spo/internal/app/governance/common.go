@@ -419,6 +419,7 @@ func (b Base) execute(ctx context.Context, r txRun) (txflow.Result, txport.TxSum
 	if err != nil {
 		return txflow.Result{}, txport.TxSummary{}, err
 	}
+	draft.HeldBack = txbuild.HeldBack(utxos)
 	if r.extras != nil {
 		if draft, err = meta.Attach(draft); err != nil {
 			return txflow.Result{}, txport.TxSummary{}, err

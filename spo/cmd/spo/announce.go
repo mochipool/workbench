@@ -59,8 +59,12 @@ func announceFetches(env *cli.Env, o cli.WireOptions, w io.Writer) {
 	if env.AnchorFetcher != nil {
 		gw := toConfig(o.Config).IPFSGateway()
 		h, _ := endpoint.Host(gw)
+		// The gateway is the operator's own choice, so its fetcher may reach a
+		// local IPFS node over http; every URL the chain names is https only
+		// (SPO-Xhosts-SEC-994).
 		env.AnchorFetcher = httpfetch.IPFS{Gateway: gw,
-			Inner: &announcing{inner: env.AnchorFetcher, w: w, what: "an anchor document", gateway: h}}
+			Inner:   &announcing{inner: env.AnchorFetcher, w: w, what: "an anchor document", gateway: h},
+			Through: &announcing{inner: gatewayFetcher, w: w, what: "an anchor document", gateway: h}}
 		if gw != "" {
 			env.Hosts = append(env.Hosts, cli.HostUse{URL: gw, For: "anchor documents at ipfs://", Setting: "[ipfs] gateway", Chosen: o.Config.IPFS != nil && o.Config.IPFS.Gateway != ""})
 		}

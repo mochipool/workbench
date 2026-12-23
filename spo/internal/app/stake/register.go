@@ -101,6 +101,7 @@ func (b Base) execute(ctx context.Context, r txRun) (txflow.Result, error) {
 	if err != nil {
 		return txflow.Result{}, err
 	}
+	draft.HeldBack = txbuild.HeldBack(utxos)
 	if r.extras != nil {
 		if draft, err = meta.Attach(draft); err != nil {
 			return txflow.Result{}, err

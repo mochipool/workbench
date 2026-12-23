@@ -384,6 +384,7 @@ func (uc RegisterPool) Run(ctx context.Context, req RegisterRequest) (RegisterRe
 		if err != nil {
 			return RegisterResult{}, err
 		}
+		draft.HeldBack = txbuild.HeldBack(utxos)
 		if req.Extras != nil {
 			if draft, err = meta.Attach(draft); err != nil {
 				return RegisterResult{}, err

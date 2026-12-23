@@ -206,6 +206,7 @@ func (uc SharedStake) Run(ctx context.Context, req SharedStakeRequest) (Result, 
 		return Result{}, err
 	}
 	draft.SpendScripts = [][]byte{w.ScriptJSON()}
+	draft.HeldBack = txbuild.HeldBack(utxos)
 	if out.Deposit, err = draft.Deposits(); err != nil {
 		return Result{}, err
 	}

@@ -65,6 +65,17 @@ func TestCheckCollateral(t *testing.T) {
 	}
 }
 
+// A collateral whose sum does not fit in 64 bits is refused; it is not wrapped
+// to a small sum that may happen to cover the fee.
+//
+// spec: SPO-Xledger-INV-999
+func TestCheckCollateralDoesNotWrap(t *testing.T) {
+	c := []chain.Utxo{lovelaceUtxo(1, 0, ^chain.Lovelace(0)), lovelaceUtxo(2, 0, 2_000_000)}
+	if err := CheckCollateral(c, 1_000_000, 150); !errors.Is(err, ErrOverflow) {
+		t.Fatalf("%v", err)
+	}
+}
+
 // The price of the units is rounded up to whole lovelace.
 //
 // spec: SPO-25b-EXT-005

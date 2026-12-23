@@ -23,6 +23,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/ports/assetport"
 	"github.com/mochipool/workbench/spo/internal/ports/chainport"
 	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/reviewport"
 	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
 
@@ -77,6 +78,8 @@ type Base struct {
 	// Canonicalizer brings the body to hardware form when the policy or paying
 	// key is held by a hardware wallet; nil refuses a hardware plan.
 	Canonicalizer txport.HardwareCanonicalizer
+	// Viewer holds the canonical body to the built one (txflow.Pipeline.Viewer).
+	Viewer reviewport.TxViewer
 	// Collect opens a witness collection in place of the delivery (txflow.Pipeline):
 	// the policy key, the paying key or both may then be on other computers.
 	Collect txflow.Collector
@@ -143,7 +146,7 @@ type payerInfo struct {
 func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 	pipe := txflow.Pipeline{Signers: b.Signers, Min: b.Min, Fees: b.Fees, Bodies: b.Bodies, Assembler: b.Assembler,
 		Confirmer: b.Confirmer, Submitter: b.Submitter, Queue: b.Queue, Approval: b.Approval,
-		Canonicalizer: b.Canonicalizer, Collect: b.Collect}
+		Canonicalizer: b.Canonicalizer, Viewer: b.Viewer, Collect: b.Collect}
 	if err := pipe.Check(); err != nil {
 		return Result{}, err
 	}
@@ -308,7 +311,8 @@ func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 	if strategy == "" {
 		strategy = txbuild.SelectAll
 	}
-	inputs, err := strategy.Select(txflow.FilterCandidates(req.Extras, utxos))
+	candidates := txflow.FilterCandidates(req.Extras, utxos)
+	inputs, err := strategy.Select(candidates)
 	if err != nil {
 		return Result{}, fmt.Errorf("%s: %w", payer.name, err)
 	}
@@ -338,6 +342,7 @@ func (b Base) run(ctx context.Context, req Request, burn bool) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	draft.HeldBack = txbuild.HeldBack(candidates)
 	if draft, err = meta.Attach(draft); err != nil {
 		return Result{}, err
 	}

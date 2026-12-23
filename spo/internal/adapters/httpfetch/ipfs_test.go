@@ -34,3 +34,20 @@ func TestIPFSGoesThroughTheGateway(t *testing.T) {
 		t.Errorf("off: asked %v, %v", a, err)
 	}
 }
+
+// The gateway, which the operator typed, is asked through its own fetcher (the
+// one that may reach a local IPFS node over http); a URL the chain names never is.
+//
+// spec: SPO-Xhosts-SEC-994
+func TestTheGatewayHasAFetcherOfItsOwn(t *testing.T) {
+	var inner, through asked
+	f := IPFS{Inner: &inner, Through: &through, Gateway: "http://127.0.0.1:8080/ipfs/"}
+	for _, u := range []string{"ipfs://Qm1/x", "http://127.0.0.1:8080/ipfs/Qm2"} {
+		if _, err := f.Fetch(context.Background(), u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(through) != 1 || through[0] != "http://127.0.0.1:8080/ipfs/Qm1/x" || len(inner) != 1 || inner[0] != "http://127.0.0.1:8080/ipfs/Qm2" {
+		t.Fatalf("through %v, inner %v", through, inner)
+	}
+}

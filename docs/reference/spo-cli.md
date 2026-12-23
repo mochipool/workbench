@@ -531,6 +531,13 @@ Needs: signers, genesis, tip, protocol-parameters, utxo, the ledger capabilities
 
 The summary (source, destination, outputs with assets, fee, valid-until slot, change, message, size, tx id, route) is shown and `Sign and queue/submit this transaction? [y/N]` asked; the default is No, and a decline signs, submits and queues nothing. With no terminal and no `--yes` the command refuses. `--yes` skips the question; the summary is then printed after signing, because the use case produces it only for the question. Nothing printed contains key material.
 
+Checks on what was built, for every transaction command:
+
+* **Protocol parameters no network has are refused** before anything is built, from any source (a provider, the light-mode document, `--parameters FILE`, the transfer file): a fee per byte above 10 000 lovelace, a fixed fee above 10 ADA, a UTxO byte price above 100 000 lovelace, a reference-script byte price above 10 000 lovelace, or a maximum transaction size outside 1 000 bytes to 1 MiB. The error names the parameter, its value, the bound and the source (SPO-Xchain-PRE-990).
+* **A fee above 2 ADA** is shown with a `WARNING` line under the fee when the transaction carries no Plutus script, because no such transaction costs that much at the real prices. With `--yes` a fee above 2 ADA is refused, Plutus script or not, and nothing is signed: run the command without `--yes`, read the summary and decide (SPO-Xchain-PR-991, PRE-992).
+* **A UTxO that holds a reference script is not spent**: spending it would destroy the script, and the fee is computed without it, so the ledger would refuse the transaction. The summary says in a `WARNING` line how many were left out. When the paying address has nothing else, the command refuses: move the script's UTxO with a tool that handles reference scripts, or pay from another address (SPO-Xledger-PRE-996, OUT-997).
+* **A hardware wallet's canonical body** (from `cardano-hw-cli transaction transform`) must be the transaction that was built, field by field; otherwise the command refuses, names the field, and nothing is signed (SPO-Xcustody-SEC-993).
+
 | Mode | What happens |
 | --- | --- |
 | `offline` | UTxOs and protocol parameters come from the transfer file; the signed transaction is appended to it for an online machine to submit. The output names the tx id and the file. |
@@ -961,7 +968,7 @@ Five policy flags exist, never on by default and never implied by a mode. A refu
 | `--first-registration` | `drep register` | A chain source saying that the DRep was never registered, when none can (Koios cannot). |
 | `--allow-unrestricted` | `drep register`, `drep retire`, `vote submit` | Starts the question that allows a hardware wallet's unrestricted signing mode; see [Hardware wallets](#hardware-wallets). The flag allows nothing by itself. |
 
-An anchor is `--anchor-url URL` (https or ipfs, at most 128 characters) with `--anchor-hash HEX`. Where the mode downloads documents (light) the document is hashed and its own hash replaces `--anchor-hash`. Where it does not (offline) both are required together and the hash is recorded as given. 
+An anchor is `--anchor-url URL` (https or ipfs, at most 128 characters) with `--anchor-hash HEX`. Where the mode downloads documents (light) the document is hashed and its own hash replaces `--anchor-hash`. Where it does not (offline) both are required together and the hash is recorded as given. Anchor documents and pool metadata are fetched over https only: an `http://` URL is refused before any request, also to this machine; only the `[ipfs] gateway` you configure may be plain http to the loopback (a local IPFS node). A server that answers with an error is reported by its status code alone, never by the text it sent (SPO-Xhosts-SEC-994, SEC-995).
 
 The author signatures in an anchor document (CIP-100, and CIP-108, CIP-119, CIP-136 and CIP-169 that extend it) are checked in the program, with no request to anybody. The output, and the summary of a transaction, show:
 

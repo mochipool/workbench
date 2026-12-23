@@ -1,6 +1,6 @@
 # Security review, December 2026
 
-This page holds seven reviews. [Round two](#round-two-the-peer-link-the-mail-and-the-workspace-state) covers the peer link, the mail and the workspace state in a bucket. [Round three](#round-three-holder-peers-and-the-session-in-the-tui) covers holder peers and the session inside the TUI. [Round four](#round-four-one-card-meeting-turns-on-a-bucket-and-the-co-owner-registration) covers the cards and the new dial key, sessions on a bucket, and the registration with a co-owner. [Round five](#round-five-checkpoints-the-relay-shared-wallets-hosts-the-tui-and-the-release) covers signed checkpoints, a second security key, `spo relay`, collected signatures and shared wallets, the hosts, the TUI and the release. [Round six](#round-six-the-new-node-key-withdrawn-proofs-holders-the-outbox-and-several-approvals) covers what was merged beside round five. [Round seven](#round-seven-signatures-collected-by-file-one-device-call-and-governance-documents) covers `--collect`, witness files in the transfer file, one call to a hardware wallet and the author signatures of governance documents.
+This page holds nine reviews. [Round two](#round-two-the-peer-link-the-mail-and-the-workspace-state) covers the peer link, the mail and the workspace state in a bucket. [Round three](#round-three-holder-peers-and-the-session-in-the-tui) covers holder peers and the session inside the TUI. [Round four](#round-four-one-card-meeting-turns-on-a-bucket-and-the-co-owner-registration) covers the cards and the new dial key, sessions on a bucket, and the registration with a co-owner. [Round five](#round-five-checkpoints-the-relay-shared-wallets-hosts-the-tui-and-the-release) covers signed checkpoints, a second security key, `spo relay`, collected signatures and shared wallets, the hosts, the TUI and the release. [Round six](#round-six-the-new-node-key-withdrawn-proofs-holders-the-outbox-and-several-approvals) covers what was merged beside round five. [Round seven](#round-seven-signatures-collected-by-file-one-device-call-and-governance-documents) covers `--collect`, witness files in the transfer file, one call to a hardware wallet and the author signatures of governance documents. [Round nine](#round-nine-the-transaction-builder-the-vault-and-kms-adapters-and-the-koios-adapter) covers the construction of transactions, the Vault and KMS adapters and the Koios adapter.
 
 A review of the work merged for [ADR 0016](../explanation/adr/0016-one-binary-peer-mail.md): the wallet proof between peers, the ADA Handle lookup, the Ogmios adapter, the backup sink on the standard library's HTTP client, and what the removal of the relay left. It covers the changes `dfdba116..84e738f8`. The reviewer did not write the code. It was read and tested in process, against stand-ins: no real device, Ogmios, Koios, S3 or STS was used.
 
@@ -61,9 +61,9 @@ A cold key of a pool that neither workspace knows still cannot be recognised. Th
 * Real devices and live services: what a Ledger or Keystone shows and signs, a Demeter or Ogmios endpoint, AWS and STS.
 * The tailcat library, and the peer link below the changes of this range.
 * The terminal interface after the session code was removed, beyond a look at the added lines.
-* The Vault and KMS adapters. R6 concerns the S3 sink only; whether KMS takes a long-term key with an invented token was not checked.
+* Of the Vault and KMS adapters, `sigv4.go` and `stsweb` (round nine read the rest). R6 concerns the S3 sink only; whether KMS takes a long-term key with an invented token was not checked.
 * ADRs 0005, 0006 and 0014 were read in part, so agreement with every decision in them is not claimed.
-* The Koios adapter, except how it is used for handles.
+* Of the Koios adapter, the parsing of proposals and vote tallies (round nine read the rest).
 
 # Round two: the peer link, the mail and the workspace state
 
@@ -294,7 +294,7 @@ By reading, with the existing tests, unless a test is named.
 * Real networks, buckets, security keys, and the services started by systemd or launchd.
 * The code of the DERP server and of the tunnel beyond how they are called.
 * What was merged at the same time: the renewal of proofs, shares at a holder, `outbox remove`, the new node key of `party rotate --tailcat`, and several approvals in one unlock. Round six covers them.
-* The construction of the transactions, and the wording of the guides.
+* The wording of the guides. (Round nine covers the construction of the transactions.)
 
 # Round six: the new node key, withdrawn proofs, holders, the outbox and several approvals
 
@@ -342,7 +342,7 @@ By reading, with the existing tests, unless a test is named.
 ## Not reviewed in round six
 
 * Real networks, a private relay between machines, and three devices with a holder.
-* The construction of transactions, and `pool witness` beyond the review of a witness file, which were being changed.
+* `pool witness` beyond the review of a witness file, which was being changed. (Round nine covers the construction of transactions.)
 * The code of the tunnel library, beyond how it is called.
 
 # Round seven: signatures collected by file, one device call and governance documents
@@ -397,7 +397,6 @@ Left open: a member's own provider that lies together with the proposer can have
 
 ## Not reviewed in round seven
 
-* The transaction builder on the types of gouroboros.
 * gRPC over a real network (GRPC-1), and the code of the gRPC library beyond the server's reading of frames.
 
 * A real device. That it refuses a body when a key is left out is known from the device tool, not tried here.
@@ -436,3 +435,32 @@ A reviewer that had not seen the comparison above read both refactors again, wit
 * SPO-Xcustody-INV-007 still named `internal/ports` itself, `strictjson` and `textsafe` as allowed in the start-up helper, where the test now allows `ports/nodeport` alone. **Fixed**: the requirement says what the test holds.
 * `readCoord` and `readSigner` returned the record and the result of reading it in one statement, and Go leaves open which of the two is read first. No compiler was seen to read the record first. **Fixed**: the read is a statement of its own.
 * The closing notices and the events of voided requests follow the slot number, where they followed Go's map order. No effect.
+
+# Round nine: the transaction builder, the Vault and KMS adapters and the Koios adapter
+
+A ninth review, of what rounds one to seven left out: the construction of transactions on the types of gouroboros (`domain/txbuild`, `adapters/native`, `app/txflow` and the use cases that call it), the Vault and KMS adapters but for `sigv4.go` and `stsweb`, and the Koios adapter but for the parsing of proposals and vote tallies. Four findings came with a test that showed them; each test is now a regression test of the fix.
+
+## Findings of round nine
+
+No finding is critical or high.
+
+| Id | Severity | Area | What can happen | State | Test |
+| --- | --- | --- | --- | --- | --- |
+| F1 | medium | Protocol parameters | Nothing bounded the parameters a provider, the light-mode document, a `--parameters` file or the transfer file gave. A fee per byte or a fixed fee a thousand times the real one made a transaction pay it, and with `--yes` nobody saw the fee. The 2 ADA warning existed only in the review of a witness file. | **fixed**: the reader the composition wires (`cli.Env.GuardParameters`, called at the end of `wireTo` and after `--parameters`) refuses values outside bounds no network has, naming the parameter, value, bound and source (SPO-Xchain-PRE-990). A fee above 2 ADA (`txbuild.HighFee`, shared with the witness review) gets a `WARNING` line when no Plutus script is carried (PR-991), and is refused under `--yes` (PRE-992) | `TestProtocolParametersOutsideTheirBoundsAreRefused`, `TestAbsurdProtocolParametersOfKoiosAreRefused`, `TestTheWiredParametersReaderRefusesAnAbsurdFee`, `TestAHighFeeIsSaidAndNotPaidUnasked`, `TestAPaymentWithAHighFeeIsSaidAndNotPaidUnasked` |
+| F2 | low | Hardware canonical form | `txflow.CanonicalBodies` took the body that `cardano-hw-cli transaction transform` returned without comparing it with the one built. A device tool that was replaced could have another transaction signed, which the device shows but the summary did not. | **fixed**: both bodies are decoded through the `TxViewer` port and compared field by field, sets in any order; a difference refuses before signing (SPO-Xcustody-SEC-993) | `TestACanonicalBodyMustBeTheBuiltTransaction`, `TestTwoViewsAreTheSameTransactionOnlyWhenEveryFieldIs` |
+| F3 | low | `httpfetch` | Pool metadata and anchor URLs, chosen by the chain, could be plain http to the loopback, so a URL on chain reached the operator's own services; the first 64 bytes of an error answer were printed. | **fixed**: https only, unless the Fetcher has `LoopbackHTTP` (only the operator's `[ipfs] gateway`, and tests); an error answer is reported by its status code alone (SPO-Xhosts-SEC-994, SEC-995) | `TestPlainHTTPToTheLoopbackIsRefusedByDefault`, `TestAnErrorCarriesNothingOfTheAnswer`, `TestTheGatewayHasAFetcherOfItsOwn` |
+| F4 | note | Reference scripts | The selection spent a UTxO that holds a reference script, as upstream does (its fee uses `--reference-script-size 0`). The script is destroyed, and the fee is short, so the ledger refuses. | **fixed**: such a UTxO is left out with a `WARNING` line, and a payer with nothing else is refused (SPO-Xledger-PRE-996, OUT-997) | `TestAReferenceScriptIsNeverSpent`, `TestAPaymentWithAHighFeeIsSaidAndNotPaidUnasked` |
+| F5 | note | `vaultkms/jsonscan.go` | Paths are keys joined with dots, so `{"data.ciphertext": …}` read as `{"data": {"ciphertext": …}}`. | **fixed**: a dotted key on the way to a wanted value is refused; elsewhere, as in token metadata, it is skipped as before (SPO-Xunlock-SEC-998) | `TestADottedKeyCannotStandForANestedOne` |
+| F6 | note | Sums | `CheckCollateral` and the fee of a Plutus transaction (`scriptFees.EstimateFee`) added amounts without a check. No reachable input wrapped. | **fixed**: checked addition, an overflow is refused (SPO-Xledger-INV-999) | `TestCheckCollateralDoesNotWrap`, `TestTheScriptFeeDoesNotWrap` |
+
+The property test of balancing (`TestBalanceConservesValueInEveryLayout`, fixed seed, 1000 cases) found no case where value is not conserved.
+
+## Checked and found sound in round nine
+
+**The Koios answer of `utxo_info` at a remote signer.** Only rows that were asked for are taken, once each, and a missing or doubtful row is unknown, not spent. A lying provider of the signer cannot change what comes from the body (outputs, fee, certificates, mint). It can move an own input to a foreign address or change its value and assets, so that the review shows less of the signer's money spent than is spent; or say an input is spent or unknown, which refuses a payment key. Nothing checks the resolved inputs against the outputs and the fee. The review says only "worked out here, from your own keys and your own view of the chain" and does not say that the figures rest on one provider. This is SPO-Xparty-SEC-604, left open in round seven.
+
+## Not reviewed in round nine
+
+* `sigv4.go` and `stsweb` of the KMS adapter, and the Koios parsing of proposals and vote tallies.
+* The execution-unit prices of Plutus scripts are not bounded: they are not modelled in the parameters.
+* Real devices and services.

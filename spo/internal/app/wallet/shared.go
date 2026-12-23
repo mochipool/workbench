@@ -248,6 +248,7 @@ func (uc SendShared) Run(ctx context.Context, req SharedRequest) (txflow.Result,
 		return txflow.Result{}, err
 	}
 	draft.SpendScripts = [][]byte{w.ScriptJSON()}
+	draft.HeldBack = txbuild.HeldBack(utxos)
 	n := uint(w.Required)
 	prep, err := uc.Pipeline.PrepareWith(draft, slots, n, txflow.PrepareOptions{Needed: n})
 	if err != nil {

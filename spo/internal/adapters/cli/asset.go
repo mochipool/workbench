@@ -87,7 +87,7 @@ file, and spo tx witness send NAME sends.`,
 					Addresses: env.AddressInspector, Min: env.MinOutputCalculator, Fees: env.FeeEstimator,
 					Bodies: env.TxBodyBuilder, Assembler: env.TxAssembler, Confirmer: terminalConfirmer{a},
 					Submitter: env.Submitter, Queue: env.Queue, NetworkID: env.NetworkID,
-					Files: env.MetadataFiles, Encrypter: env.MsgEncrypter, Canonicalizer: env.Canonicalizer, Handles: env.Handles,
+					Files: env.MetadataFiles, Encrypter: env.MsgEncrypter, Canonicalizer: env.Canonicalizer, Viewer: env.TxViewer, Handles: env.Handles,
 				}
 				if env.Submitter != nil && env.Queue != nil {
 					uc.Queue = nil
@@ -265,7 +265,7 @@ for that transaction like for any other.`,
 					Addresses: env.AddressInspector, Policies: env.PolicyIDs, Min: env.MinOutputCalculator, Fees: env.FeeEstimator,
 					Bodies: env.TxBodyBuilder, Assembler: env.TxAssembler, Confirmer: terminalConfirmer{a},
 					Submitter: env.Submitter, Queue: env.Queue, Clock: env.Clock, NetworkID: env.NetworkID,
-					Files: env.MetadataFiles, Encrypter: env.MsgEncrypter, Canonicalizer: env.Canonicalizer,
+					Files: env.MetadataFiles, Encrypter: env.MsgEncrypter, Canonicalizer: env.Canonicalizer, Viewer: env.TxViewer,
 				}
 				if env.Submitter != nil && env.Queue != nil {
 					base.Queue = nil
