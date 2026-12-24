@@ -91,7 +91,7 @@ Judgements on the open questions:
 | Collaboration | Party registry (`party.Registry`) | Fingerprint, name and node key are unique; one successor for a rotated identity | D | One; whole list, good |
 | Collaboration | Signing session (`signing.Session`, and `signing.AskedSession` for what was asked of whom) | One witness for a slot, verified; body final; answer belongs to its request | D | Two records in one transaction; good |
 | Collaboration | Signer's request (`signing.Request` in a `signing.Inbox`, message id) | Approved from *pending* only; never signs twice | D: typed states (`signing.RequestState`), changed only by its methods | Good |
-| Mail | Outbox (`mail.Outbox` of `mail.OutItem`, message id) | Delivered only by the word of the recipient's device, once; nothing lost silently; retry wait; a cold-key request never over a network or through a holder; only the current identity seals | D | Whole list in one record |
+| Mail | Outbox (`mail.Outbox` of `mail.OutItem`, message id) | Delivered only by the word of the recipient's device, once; nothing lost silently; retry wait; an item queued with `NeverOverNetwork` (what is for a cold key) never over a network or through a holder; only the current identity seals, but for `SealedByOldIdentity`; what an item is about is a `Subject` it does not read | D | Whole list in one record, which has a version |
 | Mail | Inbox (`mail.Entry`, message id) | Once for each id; bounded for each party | U (`app/mail.Add`) | With the replay entry; good |
 | Mail | Hold book (`mail.HoldBook`) | Three consents; quotas | D; the model to copy | Good |
 | Peer link | Session (`peerlink.Session`, pair) | One connection for each pair; who dials | D | In memory |
@@ -216,6 +216,7 @@ Added to `spo/internal/archtest`; each has a check that it bites, and all pass w
 | `TestOnlyTheCompositionRootWiresAdapters` | Only `cmd/` imports driven adapters, but for the 12 edges listed |
 | `TestTheInnerLayersArePure` | Third-party imports of domain, ports and use cases are an exact list, and so no library type is in their signatures; no I/O, network, log or random package |
 | `TestHeldMailGoesThroughOnePlace` | The names that move an envelope through a holder, that make an outbox of items (`mail.RestoreOutbox`) and that name its record are used in the listed files only |
+| `TestTheMailDoesNotNameWhatAnEnvelopeIsAbout` | No field of `domain/mail`, in Go or in the stored form, names a collection, a slot, a cold key or a rotation, and nothing there fills or reads such a field of an audit entry |
 | `TestUseCasesAskThePortForTheTime` | Direct uses of the clock, counted for each package |
 | `TestTheCLIOpensNoNewTransaction` | Calls of `Store.Update` in a command, counted for each file |
 | `TestTheDrivingAdaptersHoldNoTechnology` | No HTTP client, database, ledger or envelope encoding, or cryptography in the CLI and the TUI |
@@ -242,9 +243,9 @@ A counted list fails when it grows and only logs when it shrinks, so that a work
 
 In order. Each step is for one worker and leaves stored records and envelopes byte for byte as they are; none needs a migration. **Every step starts by adding a test that reads a record written by the current code**, because most of these types are their own JSON. Names of record kinds (`multisig.outbox`, `relay.own`) stay, since they are stored; only Go names change. The three most valuable are marked ★.
 
-**1. ★ The outbox becomes Mail's aggregate.** *Done, but for its second point: collection, slot, cold-key and rotation facts are still fields of the item. `OutItem` kept its name, and `testdata/outbox.json` in `app/multisig` is a record of the code before.* Packages: `domain/mail`, `app/mail`, `app/multisig`, `app/session`, `adapters/cli` (type names).
+**1. ★ The outbox becomes Mail's aggregate.** *Done. `OutItem` kept its name, and `testdata/outbox.json` in `app/multisig` is a record of the code before. The second point is the one change of this plan to a stored form: `adapters/mailstore` reads the old list and writes an object with a version at the next save, and an older `spo` refuses that object.* Packages: `domain/mail`, `app/mail`, `app/multisig`, `app/session`, `adapters/cli` (type names).
    1. Add `mail.Outgoing` to the domain with the transitions `Queue`, `Handed`, `Acknowledged`, `Failed`, `Expire`, `Withdraw`, `Decline`, `HeldBy`, `Rearm`, and `Outbox` as the collection with `Due`, `Sweep` and the bounds. Move the bodies of `OutItem.State`, `Mail`, `waiting`, `reset` and `tidy` into it.
-   2. Collection, slot, cold-key and rotation facts become one opaque `Subject` and three flags given when queued (`NeverOverNetwork`, `SealedByOldIdentity`, `AnswerSettles`).
+   2. Collection, slot, cold-key and rotation facts become one opaque `Subject` and three flags given when queued (`NeverOverNetwork`, `SealedByOldIdentity`, `AnswerSettles`). `domain/signing` makes and reads the subject; the audit log keeps its collection and slot through a function that `multisig` gives to the outbox.
    3. Move the record and the `Outbox` and `Pump` use cases to `app/mail`; `multisig` queues through it with the same writer, so the transaction is unchanged. `app/session` then drops `multisig`.
    * Risk: high, since it touches delivery. Do it in those three commits.
    * Proof: `app/multisig` and `app/session` suites unchanged but for names; `mail_e2e_test.go`; a table test of every (state, transition) pair; the record round-trip test. D2 goes.

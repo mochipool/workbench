@@ -215,12 +215,10 @@ func outboxNamer(ctx context.Context, ob multisig.Outbox) func([]byte) string {
 	load := func() { items, _ = ob.Pending(ctx) }
 	find := func(env []byte) string {
 		for _, it := range items {
-			if bytes.Equal(it.Envelope, env) && it.Collection != "" {
-				b, err := hex.DecodeString(it.Collection)
-				if err != nil || len(b) != len(party.CollectionID{}) {
-					return ""
+			if bytes.Equal(it.Envelope, env) {
+				if name, ok := multisig.ItemFileName(it); ok {
+					return name
 				}
-				return party.FileName(party.Type(it.Type), party.CollectionID(b), party.SlotID(it.Slot))
 			}
 		}
 		return ""
@@ -248,7 +246,7 @@ func (o onlyCollection) allow(ctx context.Context, _ party.Fingerprint, env []by
 		return false, err
 	}
 	for _, it := range items {
-		if bytes.Equal(it.Envelope, env) && it.Collection == o.collection && it.Type == string(party.TypeSigningRequest) {
+		if bytes.Equal(it.Envelope, env) && multisig.IsRequestOf(it, o.collection) {
 			return true, nil
 		}
 	}

@@ -34,12 +34,15 @@ import (
 // testdata/outbox.json is a record with an item in every state and with every field;
 // testdata/outbox-steps.json is what each operation made of it: the hash of the
 // record it wrote, the items that differ, the events and the result. Both were made by
-// the earlier code (-update-outbox writes them again) and hold for every later one.
+// the earlier code and hold for every later one, so nothing writes them any more. The
+// record has another form since (oldForm): the steps are compared in the old one, and
+// are run from a record of each form. testdata/outbox-2.json is the same outbox in the
+// form that is written now (-update-outbox writes it).
 // The steps were written again once, for SPO-Xmail-INV-860: "leaving" was added to what
 // a delivery, a flush and a holder's copy record, and nothing else changed.
 //
-// spec: SPO-Xmail-OUT-001, SPO-Xmail-INV-002, SPO-Xmail-IF-063
-var updateOutbox = flag.Bool("update-outbox", false, "write testdata/outbox*.json from the code as it is")
+// spec: SPO-Xmail-OUT-001, SPO-Xmail-INV-002, SPO-Xmail-IF-063, SPO-Xmail-INV-870
+var updateOutbox = flag.Bool("update-outbox", false, "write testdata/outbox-2.json from the code as it is")
 
 const goldenNow = 1_800_000_000
 
@@ -143,64 +146,64 @@ func gitem(n byte) string { return hexMsg(party.MessageID{n, n, n}) }
 var gcoll = [2]string{strings.Repeat("c1", 32), strings.Repeat("c2", 32)}
 
 // goldenItems has every state, every field and every type that a rule names.
-func goldenItems() []OutItem {
+func goldenItems() []oldItem {
 	const day = 86400
 	me, bob, carol, dave := hexFP(gfp(gMe)), hexFP(gfp(gBob)), hexFP(gfp(gCarol)), hexFP(gfp(gDave))
 	req, resp, refusal, closed, note := string(party.TypeSigningRequest), string(party.TypeSigningResponse), string(party.TypeSigningRefusal), string(party.TypeCollectionClosed), string(party.TypeNote)
-	it := func(n byte, to, typ string, f func(*OutItem)) OutItem {
-		o := OutItem{ID: gitem(n), To: to, Type: typ, From: me, Expires: goldenNow + 3*day, Envelope: []byte{'e', n}, QueuedAt: goldenNow - int64(n)*60}
+	it := func(n byte, to, typ string, f func(*oldItem)) oldItem {
+		o := oldItem{ID: gitem(n), To: to, Type: typ, From: me, Expires: goldenNow + 3*day, Envelope: []byte{'e', n}, QueuedAt: goldenNow - int64(n)*60}
 		if f != nil {
 			f(&o)
 		}
 		return o
 	}
-	done := func(o *OutItem) { o.Sent, o.Delivered = true, true }
-	return []OutItem{
-		it(1, bob, req, func(o *OutItem) { o.Collection, o.Slot, o.TTL = gcoll[0], 1, 4242 }),
-		it(2, bob, req, func(o *OutItem) {
+	done := func(o *oldItem) { o.Sent, o.Delivered = true, true }
+	return []oldItem{
+		it(1, bob, req, func(o *oldItem) { o.Collection, o.Slot, o.TTL = gcoll[0], 1, 4242 }),
+		it(2, bob, req, func(o *oldItem) {
 			o.Collection, o.Slot, o.TTL, o.Sent, o.SentAt = gcoll[0], 2, 4242, true, goldenNow-500
 		}),
-		it(3, carol, req, func(o *OutItem) {
+		it(3, carol, req, func(o *oldItem) {
 			o.Collection, o.Slot = gcoll[0], 3
 			o.Refused = &OutRefusal{At: goldenNow - 100, Via: "network", Reason: "too large"}
 		}),
-		it(4, bob, req, func(o *OutItem) { o.Collection, o.ColdKey = gcoll[0], true }),
-		it(5, carol, req, func(o *OutItem) {
+		it(4, bob, req, func(o *oldItem) { o.Collection, o.ColdKey = gcoll[0], true }),
+		it(5, carol, req, func(o *oldItem) {
 			o.Collection, o.Slot, o.UncheckedAt, o.LastTry, o.Tries = gcoll[0], 5, goldenNow-300, goldenNow-200, 3
 		}),
-		it(6, bob, note, func(o *OutItem) {
+		it(6, bob, note, func(o *oldItem) {
 			o.Text, o.Padded = "hello", []byte("padded")
 			o.Holders = []ItemHolder{{Keeper: carol, AskedAt: goldenNow - 900, HeldAt: goldenNow - 800}, {Keeper: dave, AskedAt: goldenNow - 700}}
 		}),
-		it(7, bob, note, func(o *OutItem) { done(o); o.Text, o.WrittenAt = "in a file", goldenNow-400 }),
-		it(8, carol, note, func(o *OutItem) { done(o); o.AckedAt, o.Envelope = goldenNow-400, nil }),
-		it(9, bob, resp, func(o *OutItem) { o.Collection, o.Slot = gcoll[1], 1 }),
-		it(10, bob, refusal, func(o *OutItem) { o.Collection, o.Slot, o.Notice = gcoll[1], 2, true }),
-		it(11, bob, refusal, func(o *OutItem) { o.Collection, o.Slot, o.LastTry, o.Tries = gcoll[1], 3, goldenNow-20, 1 }),
-		it(12, carol, req, func(o *OutItem) {
+		it(7, bob, note, func(o *oldItem) { done(o); o.Text, o.WrittenAt = "in a file", goldenNow-400 }),
+		it(8, carol, note, func(o *oldItem) { done(o); o.AckedAt, o.Envelope = goldenNow-400, nil }),
+		it(9, bob, resp, func(o *oldItem) { o.Collection, o.Slot = gcoll[1], 1 }),
+		it(10, bob, refusal, func(o *oldItem) { o.Collection, o.Slot, o.Notice = gcoll[1], 2, true }),
+		it(11, bob, refusal, func(o *oldItem) { o.Collection, o.Slot, o.LastTry, o.Tries = gcoll[1], 3, goldenNow-20, 1 }),
+		it(12, carol, req, func(o *oldItem) {
 			done(o)
 			o.Collection, o.Slot, o.AckedAt, o.DeclinedAt, o.DeclineReason, o.Envelope = gcoll[0], 6, goldenNow-600, goldenNow-600, "not mine", nil
 		}),
-		it(13, bob, req, func(o *OutItem) {
+		it(13, bob, req, func(o *oldItem) {
 			o.Collection, o.Slot, o.Delivered, o.WithdrawnAt, o.ByOperator, o.LeftBefore, o.Envelope = gcoll[0], 7, true, goldenNow-600, true, true, nil
 			o.Holders = []ItemHolder{{Keeper: carol, HeldAt: goldenNow - 900, Ended: true}}
 		}),
-		it(14, bob, note, func(o *OutItem) { o.Expires, o.LastTry = goldenNow-10, goldenNow-3600 }),
-		it(15, bob, note, func(o *OutItem) { o.Expires, o.Expired, o.Envelope = goldenNow-31*day, true, nil }),
-		it(16, bob, string(party.TypeRotation), func(o *OutItem) { done(o); o.Rotation, o.From, o.WrittenAt = true, dave, goldenNow-50 }),
+		it(14, bob, note, func(o *oldItem) { o.Expires, o.LastTry = goldenNow-10, goldenNow-3600 }),
+		it(15, bob, note, func(o *oldItem) { o.Expires, o.Expired, o.Envelope = goldenNow-31*day, true, nil }),
+		it(16, bob, string(party.TypeRotation), func(o *oldItem) { done(o); o.Rotation, o.From, o.WrittenAt = true, dave, goldenNow-50 }),
 		it(17, bob, string(party.TypeHoldTerms), nil),
-		it(18, carol, string(party.TypeHoldAnswer), func(o *OutItem) { o.About = "h1" }),
-		it(19, bob, string(party.TypeHoldReceipt), func(o *OutItem) { o.About = gitem(99) }),
-		it(20, bob, req, func(o *OutItem) {
+		it(18, carol, string(party.TypeHoldAnswer), func(o *oldItem) { o.About = "h1" }),
+		it(19, bob, string(party.TypeHoldReceipt), func(o *oldItem) { o.About = gitem(99) }),
+		it(20, bob, req, func(o *oldItem) {
 			o.Collection, o.Slot, o.Delivered, o.QueuedAt, o.Envelope = gcoll[1], 9, true, 0, nil
 		}),
-		it(21, bob, closed, func(o *OutItem) { o.Collection = gcoll[0] }),
+		it(21, bob, closed, func(o *oldItem) { o.Collection = gcoll[0] }),
 		it(22, bob, string(party.TypeProofRenewal), nil),
 		it(23, hexFP(gfp(gGone)), note, nil),
-		it(24, carol, note, func(o *OutItem) { o.From = dave }),
-		it(25, dave, string(party.TypeInvite), func(o *OutItem) { done(o); o.SentAt = goldenNow - 40 }),
-		it(26, bob, string(party.TypeHoldReceipt), func(o *OutItem) { o.Expires = goldenNow - 5 }),
-		it(27, bob, note, func(o *OutItem) { done(o); o.AckedAt, o.Expires, o.Envelope = goldenNow-31*day, goldenNow-30*day, nil }),
+		it(24, carol, note, func(o *oldItem) { o.From = dave }),
+		it(25, dave, string(party.TypeInvite), func(o *oldItem) { done(o); o.SentAt = goldenNow - 40 }),
+		it(26, bob, string(party.TypeHoldReceipt), func(o *oldItem) { o.Expires = goldenNow - 5 }),
+		it(27, bob, note, func(o *oldItem) { done(o); o.AckedAt, o.Expires, o.Envelope = goldenNow-31*day, goldenNow-30*day, nil }),
 	}
 }
 
@@ -355,7 +358,7 @@ func goldenSteps() (names []string, at map[string]int64, do map[string]func(*gru
 		})
 		add("give to a holder "+id[:2], func(r *grun) (any, error) {
 			to, holder := gfp(gBob), gfp(gDave)
-			if i := slices.IndexFunc(goldenItems(), func(o OutItem) bool { return o.ID == id }); goldenItems()[i].To == hexFP(gfp(gCarol)) {
+			if i := slices.IndexFunc(goldenItems(), func(o oldItem) bool { return o.ID == id }); goldenItems()[i].To == hexFP(gfp(gCarol)) {
 				to = gfp(gCarol)
 			}
 			var sent string
@@ -364,7 +367,7 @@ func goldenSteps() (names []string, at map[string]int64, do map[string]func(*gru
 		})
 		add("receipt "+id[:2], func(r *grun) (any, error) {
 			from := byte(gBob)
-			if i := slices.IndexFunc(goldenItems(), func(o OutItem) bool { return o.ID == id }); goldenItems()[i].To == hexFP(gfp(gCarol)) {
+			if i := slices.IndexFunc(goldenItems(), func(o oldItem) bool { return o.ID == id }); goldenItems()[i].To == hexFP(gfp(gCarol)) {
 				from = gCarol
 			}
 			h, err := r.node.holding().Take(ctx, gopened{from: from, id: n, at: goldenNow - 90}, party.HoldReceipt{Message: party.MessageID{n, n, n}}, r.now)
@@ -397,7 +400,7 @@ func hash8(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h
 
 func (r *grun) outcome(t *testing.T, before []byte, res any, err error) gstep {
 	t.Helper()
-	after := r.store.m[goldenOutbox]
+	before, after := oldForm(t, before), oldForm(t, r.store.m[goldenOutbox])
 	s := gstep{Result: res, Record: hash8(after), Coord: hash8(r.store.m[coordRef]), Signer: hash8(r.store.m[signerRef])}
 	if err != nil {
 		s.Error = err.Error()
@@ -448,16 +451,48 @@ func (r *grun) outcome(t *testing.T, before []byte, res any, err error) gstep {
 }
 
 func TestTheOutboxOfEarlierVersions(t *testing.T) {
-	type state struct{ State, Status, File string }
-	var states []state
-	for _, it := range goldenItems() {
-		now := time.Unix(goldenNow, 0)
-		name, _ := it.FileName()
-		states = append(states, state{string(it.State(now)), mail.Status(it.Mail(now), "bob", mail.Route{}, now), fmt.Sprintf("%s left=%v held=%d", name, it.MayHaveLeft(), len(it.HeldBy(now)))})
-	}
 	record, err := json.Marshal(goldenItems())
 	if err != nil {
 		t.Fatal(err)
+	}
+	old, err := os.ReadFile("testdata/outbox.json")
+	if err != nil || string(old) != string(record)+"\n" {
+		t.Fatalf("the record is not the one of the earlier code: %v", err)
+	}
+	// Loaded from the file and stored again it says the same.
+	written := recordOf(t, boxOf(t, old))
+	if again := oldForm(t, written); string(again) != string(record) {
+		t.Errorf("the record does not survive being read: %s", again)
+	}
+	if *updateOutbox {
+		if err := os.WriteFile("testdata/outbox-2.json", append(bytes.Clone(written), '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	new, err := os.ReadFile("testdata/outbox-2.json")
+	if err != nil || string(new) != string(written)+"\n" {
+		t.Fatalf("the record is written otherwise than before: %v", err)
+	}
+	if again := recordOf(t, boxOf(t, new)); !bytes.Equal(again, written) {
+		t.Errorf("the new form does not survive being read: %s", again)
+	}
+	t.Run("old form", func(t *testing.T) { goldenOutcomes(t, func(b []byte) []byte { return b }) })
+	t.Run("new form", func(t *testing.T) { goldenOutcomes(t, func(b []byte) []byte { return recordOf(t, boxOf(t, b)) }) })
+}
+
+// goldenOutcomes runs every step from the records in one form and compares.
+func goldenOutcomes(t *testing.T, form func(old []byte) []byte) {
+	type state struct{ State, Status, File string }
+	var states []state
+	record, err := json.Marshal(goldenItems())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record = form(record)
+	for _, it := range boxOf(t, record).Items() {
+		now := time.Unix(goldenNow, 0)
+		name, _ := ItemFileName(it)
+		states = append(states, state{string(it.State(now)), mail.Status(it.Mail(now), "bob", mail.Route{}, now), fmt.Sprintf("%s left=%v held=%d", name, it.MayHaveLeft(), len(it.HeldBy(now)))})
 	}
 	names, at, do := goldenSteps()
 	got := map[string]any{"states": states}
@@ -473,12 +508,13 @@ func TestTheOutboxOfEarlierVersions(t *testing.T) {
 	}
 	many := goldenItems()
 	for n := range 2 * mail.MaxDone { // more that is done than is kept
-		many = append(many, OutItem{ID: fmt.Sprintf("aa%030x", n), To: hexFP(gfp(gBob)), Type: "Note", Expires: goldenNow + 9, Delivered: true, AckedAt: goldenNow - 9})
+		many = append(many, oldItem{ID: fmt.Sprintf("aa%030x", n), To: hexFP(gfp(gBob)), Type: "Note", Expires: goldenNow + 9, Delivered: true, AckedAt: goldenNow - 9})
 	}
 	full, err := json.Marshal(many)
 	if err != nil {
 		t.Fatal(err)
 	}
+	full = form(full)
 	r := goldenRun(t, full, goldenNow)
 	res, err := do["all+0d"](r)
 	s := r.outcome(t, full, res, err)
@@ -487,24 +523,6 @@ func TestTheOutboxOfEarlierVersions(t *testing.T) {
 	b, err := json.MarshalIndent(got, "", " ")
 	if err != nil {
 		t.Fatal(err)
-	}
-	if *updateOutbox {
-		if err := errors.Join(os.WriteFile("testdata/outbox.json", append(record, '\n'), 0o644), os.WriteFile("testdata/outbox-steps.json", append(b, '\n'), 0o644)); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	old, err := os.ReadFile("testdata/outbox.json")
-	if err != nil || string(old) != string(record)+"\n" {
-		t.Fatalf("the record is written otherwise than before: %v", err)
-	}
-	// Loaded from the file and stored again it is the same bytes.
-	var items []OutItem
-	if err := json.Unmarshal(old, &items); err != nil {
-		t.Fatal(err)
-	}
-	if again, err := json.Marshal(items); err != nil || string(again) != string(record) {
-		t.Errorf("the record does not survive being read: %v", err)
 	}
 	steps, err := os.ReadFile("testdata/outbox-steps.json")
 	if err != nil {

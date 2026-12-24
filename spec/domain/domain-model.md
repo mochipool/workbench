@@ -135,7 +135,7 @@ Invariants:
 
 ### Mail
 
-**`Outbox`** (root), of `OutItem`s identified by the message id: a sealed envelope on its way to one peer.
+**`Outbox`** (root), of `OutItem`s identified by the message id: a sealed envelope on its way to one peer. What it is about is a `Subject` that Mail compares and never reads; how it may go are three rules given when it is queued: `NeverOverNetwork`, `SealedByOldIdentity`, `AnswerSettles` (SPO-Xmail-INV-871).
 
 | State | Entered by |
 | --- | --- |

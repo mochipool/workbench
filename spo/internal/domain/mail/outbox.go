@@ -56,24 +56,36 @@ const (
 	MaxHoldWordsPerPeer = 64
 )
 
+// Subject is what an envelope is about, in words of the context that queued it, ""
+// for nothing. The mail keeps it, compares it, and gives it back with what happened;
+// it never reads it. Who made it can (for a signature, domain/signing).
+type Subject string
+
 // OutItem is a sealed envelope of the outbox. It is ciphertext: it reveals nothing a
-// transport would not see anyway. The tags are those of the stored record, which
-// earlier versions wrote; a copy is all that Outbox gives away.
+// transport would not see anyway. The tags are those of the stored record; the form of
+// earlier versions is known to the repository only. A copy is all that Outbox gives
+// away.
 type OutItem struct {
 	ID   string `json:"id"`   // hex message id
 	To   string `json:"to"`   // hex fingerprint of the recipient
 	Type string `json:"type"` // message type
 	// From is the hex fingerprint of the identity that sealed the envelope. An
 	// item whose sealing identity is not this machine's current one is not sent,
-	// except a rotation announcement (Rotation), which the replaced identity
-	// seals by design.
-	From string `json:"from,omitempty"`
-	// Rotation is set by Outbox.Announce alone: the item is an announcement of
-	// this machine's own rotation, sealed by the identity it replaced.
-	Rotation   bool   `json:"rotation,omitempty"`
-	Collection string `json:"collection,omitempty"`
-	Slot       int    `json:"slot,omitempty"`
-	Expires    int64  `json:"expires"`
+	// except one that says SealedByOldIdentity.
+	From    string  `json:"from,omitempty"`
+	Subject Subject `json:"subject,omitempty"`
+
+	// The rules of its way, given when it is queued and never changed afterwards.
+	// NeverOverNetwork: only a file carries it (SPO-Xparty-PRE-004).
+	NeverOverNetwork bool `json:"neverOverNetwork,omitempty"`
+	// SealedByOldIdentity: the identity that this device replaced sealed it by design,
+	// and it cannot be made again. Outbox.Announce alone sets it (SPO-Xparty-INV-038).
+	SealedByOldIdentity bool `json:"sealedByOldIdentity,omitempty"`
+	// AnswerSettles: over a connection without acknowledgement it stays waiting, and
+	// goes out again, until its answer arrives (SPO-Xparty-INV-017).
+	AnswerSettles bool `json:"answerSettles,omitempty"`
+
+	Expires int64 `json:"expires"`
 	// TTL is the slot a signing request's transaction is valid until.
 	TTL      uint64 `json:"ttl,omitempty"`
 	Envelope []byte `json:"envelope"`
@@ -85,12 +97,9 @@ type OutItem struct {
 	Padded []byte `json:"padded,omitempty"`
 	// Sent: handed to a transport. Delivered: done, nothing more to send.
 	// Over a file the two go together; over a network an item is Sent and
-	// not Delivered until the answer it asks for arrives (SPO-Xparty-INV-017).
+	// not Delivered until the answer it asks for arrives, if it says AnswerSettles.
 	Sent      bool `json:"sent,omitempty"`
 	Delivered bool `json:"delivered,omitempty"`
-	// ColdKey marks a request for a pool cold key, which no network
-	// transport carries (SPO-Xparty-PRE-004).
-	ColdKey bool `json:"coldKey,omitempty"`
 	// Refused is set when a transport refused the item for good
 	// (SPO-Xparty-INV-040). The item stays unsent and is not offered to
 	// a transport of the same kind again until RefusedRetryAfter has passed or
@@ -113,7 +122,7 @@ type OutItem struct {
 	// Leaving counts the sends that began and are not known to have ended with
 	// nothing sent (Outbox.Leave): a copy may be outside this device.
 	Leaving int `json:"leaving,omitempty"`
-	// WithdrawnAt: the collection it belongs to was closed first. DeclinedAt: the
+	// WithdrawnAt: what it is about ended first. DeclinedAt: the
 	// answer was a refusal, with its reason. Expired: its time ran out first.
 	// ByOperator: the operator took it out (Outbox.Withdraw); LeftBefore: a copy may have
 	// been outside this device by then.
@@ -202,7 +211,7 @@ func (o OutItem) Mail(now time.Time) Item {
 		}
 		return time.Unix(sec, 0).UTC()
 	}
-	i := Item{State: o.State(now), Expires: at(o.Expires), FileOnly: o.ColdKey, Rotation: o.Rotation, LastTry: at(o.LastTry), Reason: o.DeclineReason, UncheckedAt: at(o.UncheckedAt), HeldAt: at(o.heldAt(now)), ByYou: o.ByOperator, MayHave: o.LeftBefore}
+	i := Item{State: o.State(now), Expires: at(o.Expires), FileOnly: o.NeverOverNetwork, SealedByOldIdentity: o.SealedByOldIdentity, LastTry: at(o.LastTry), Reason: o.DeclineReason, UncheckedAt: at(o.UncheckedAt), HeldAt: at(o.heldAt(now)), ByYou: o.ByOperator, MayHave: o.LeftBefore}
 	if o.Refused != nil {
 		i.Refused = o.Refused.Reason
 	}
@@ -225,18 +234,6 @@ func (o OutItem) Mail(now time.Time) Item {
 // a holder, in a file or lost on the way.
 func (o OutItem) MayHaveLeft() bool {
 	return o.Sent || o.AckedAt != 0 || o.WrittenAt != 0 || o.LastTry != 0 || o.Leaving != 0 || len(o.Holders) > 0 || (o.Delivered && o.WithdrawnAt == 0)
-}
-
-// FileName is the name the file transport gives the item
-// (SPO-Xparty-IF-004).
-func (o OutItem) FileName() (string, bool) {
-	var c party.CollectionID
-	b, err := hex.DecodeString(o.Collection)
-	if err != nil || len(b) != len(c) {
-		return "", false
-	}
-	copy(c[:], b)
-	return party.FileName(party.Type(o.Type), c, party.SlotID(o.Slot)), true
 }
 
 // HeldBy lists the parties that said they hold, or for an item that is over held,
@@ -290,8 +287,9 @@ func (o *OutItem) holder(fp party.Fingerprint) *ItemHolder {
 	return &o.Holders[i]
 }
 
-// MayCarry is every rule about the item itself for a holder. That an item for a pool
-// cold key is not carried is checked here and not left to the list of due items.
+// MayCarry is every rule about the item itself for a holder. A holder is reached over a
+// network, so what may never go over one is refused here and not left to the list of due
+// items.
 // unpadded: this device gives holders the envelopes at their own length.
 //
 // spec: SPO-Xmail-SEC-007
@@ -300,7 +298,7 @@ func (o OutItem) MayCarry(unpadded bool, now time.Time) bool {
 	if unpadded {
 		limit = party.MaxHeldEnvelopeBytes
 	}
-	return !o.ColdKey && !o.Rotation && CanCarry(party.Type(o.Type)) && o.Open(now) &&
+	return !o.NeverOverNetwork && !o.SealedByOldIdentity && CanCarry(party.Type(o.Type)) && o.Open(now) &&
 		len(o.Envelope) > 0 && len(o.Envelope) <= limit
 }
 
@@ -309,18 +307,17 @@ func (o OutItem) MayCarry(unpadded bool, now time.Time) bool {
 // such record.
 func (o OutItem) Marked() bool {
 	t := party.Type(o.Type)
-	return !Housekeeping(t) && t != party.TypeRotation && t != party.TypeCollectionClosed
+	return !Housekeeping(t) && !o.SealedByOldIdentity && !o.tellsTheEnd()
 }
 
 // removable says why the operator may not take the item out.
 func (o OutItem) removable(now time.Time) error {
-	left := o.Expires >= now.Unix()
 	switch t := party.Type(o.Type); {
 	case Housekeeping(t):
 		return ErrKeepHousekeeping
-	case t == party.TypeRotation && left:
+	case o.SealedByOldIdentity && o.Expires >= now.Unix():
 		return ErrKeepRotation
-	case t == party.TypeCollectionClosed && o.Open(now):
+	case o.tellsTheEnd() && o.Open(now):
 		return ErrKeepNotice
 	case (t == party.TypeSigningResponse || t == party.TypeSigningRefusal) && o.Open(now) && o.MayHaveLeft():
 		return ErrAnswerLeft
@@ -387,12 +384,33 @@ func (o OutItem) givenAs(hash [32]byte) bool {
 // done and still listed.
 type Outbox struct {
 	items  []OutItem
-	events []party.Event
+	events []Event
+}
+
+// Event is what the audit log is to say of an item, with the item's subject: what that
+// is in the words of the log, its owner says.
+type Event struct {
+	party.Event
+	Subject Subject
 }
 
 // RestoreOutbox is the outbox as it was stored. Only its repository calls it
 // (ports/mailport.Outboxes); a test of the module's sources holds that.
-func RestoreOutbox(items []OutItem) *Outbox { return &Outbox{items: items} }
+//
+// The mark SealedByOldIdentity exempts an item from the rule that this device's
+// identity sealed what it sends. It is believed only of what Announce lets in: on
+// anything else a record does not carry it past this point.
+//
+// spec: SPO-Xparty-INV-038
+func RestoreOutbox(items []OutItem) *Outbox {
+	for i := range items {
+		items[i].SealedByOldIdentity = items[i].SealedByOldIdentity && announces(items[i].Type)
+	}
+	return &Outbox{items: items}
+}
+
+// announces reports the one type that the replaced identity seals by design.
+func announces(itemType string) bool { return itemType == string(party.TypeRotation) }
 
 // Items are copies of all of them, in the order they were queued.
 func (b *Outbox) Items() []OutItem {
@@ -414,14 +432,14 @@ func (b *Outbox) those(f func(OutItem) bool) []OutItem {
 
 // Events are what the audit log is to say of the changes since the last call. Who
 // saves the outbox records them in the same transaction.
-func (b *Outbox) Events() []party.Event {
+func (b *Outbox) Events() []Event {
 	ev := b.events
 	b.events = nil
 	return ev
 }
 
 func (b *Outbox) event(now time.Time, kind string, it OutItem, reason, more string) {
-	b.events = append(b.events, party.Event{At: now, Kind: kind, Collection: it.Collection, Slot: it.Slot, Peer: it.To, Reason: reason, Detail: it.Type + " " + it.ID + more})
+	b.events = append(b.events, Event{Event: party.Event{At: now, Kind: kind, Peer: it.To, Reason: reason, Detail: it.Type + " " + it.ID + more}, Subject: it.Subject})
 }
 
 func (b *Outbox) byID(id string) *OutItem {
@@ -460,8 +478,8 @@ func (b *Outbox) starting(prefix string) (int, error) {
 
 // tidy marks what ran out as expired, with an event for each, and bounds what is
 // kept of the items that are done: 30 days after their end, MaxDone in all,
-// and without the envelope, which nothing sends again. An announcement of a
-// rotation keeps its envelope until it expires (RearmAnnouncements), and so does what
+// and without the envelope, which nothing sends again. What the replaced identity
+// sealed keeps its envelope until it expires (RearmAnnouncements), and so does what
 // was only written to a file. An expired item is therefore shown, and is not
 // dropped in silence.
 //
@@ -482,7 +500,7 @@ func (b *Outbox) tidy(now time.Time) {
 			if it.endedAt()+int64(KeepDone/time.Second) < now.Unix() {
 				continue
 			}
-			if it.Expires < now.Unix() || (it.Type != string(party.TypeRotation) && it.WrittenAt == 0) {
+			if it.Expires < now.Unix() || (!it.SealedByOldIdentity && it.WrittenAt == 0) {
 				it.Envelope = nil
 			}
 			done++
@@ -504,9 +522,11 @@ func (b *Outbox) tidy(now time.Time) {
 // ---- what enters ------------------------------------------------------------------
 
 // draft is an item with the facts of its making and nothing about its way.
-func draft(it OutItem, sealer party.Fingerprint, announcement bool, now time.Time) OutItem {
-	return OutItem{ID: it.ID, To: it.To, Type: it.Type, From: hexFP(sealer), Rotation: announcement, Collection: it.Collection, Slot: it.Slot,
-		Expires: it.Expires, TTL: it.TTL, Envelope: it.Envelope, Text: it.Text, ColdKey: it.ColdKey, Notice: it.Notice, About: it.About, QueuedAt: now.Unix()}
+// oldIdentity is the caller's word and not the item's.
+func draft(it OutItem, sealer party.Fingerprint, oldIdentity bool, now time.Time) OutItem {
+	return OutItem{ID: it.ID, To: it.To, Type: it.Type, From: hexFP(sealer), Subject: it.Subject,
+		NeverOverNetwork: it.NeverOverNetwork, SealedByOldIdentity: oldIdentity, AnswerSettles: it.AnswerSettles,
+		Expires: it.Expires, TTL: it.TTL, Envelope: it.Envelope, Text: it.Text, Notice: it.Notice, About: it.About, QueuedAt: now.Unix()}
 }
 
 // Queue puts sealed envelopes in the outbox, rotation announcements aside
@@ -533,7 +553,7 @@ func (b *Outbox) Queue(now time.Time, own, sealer party.Fingerprint, add ...OutI
 // of those that the recipient's device acknowledged before the identity changed.
 func (b *Outbox) Announce(now time.Time, old party.Fingerprint, acked func(id string) bool, add ...OutItem) error {
 	for _, it := range add {
-		if it.Type != string(party.TypeRotation) {
+		if !announces(it.Type) {
 			return fmt.Errorf("an item of type %q is not a rotation announcement", it.Type)
 		}
 	}
@@ -646,9 +666,9 @@ func (b *Outbox) Sweep(now time.Time, bad Bad) error {
 }
 
 // SealedBy says whether the item may leave a device whose identity is own: it was
-// sealed by that one, or it is an announcement, which the replaced one seals.
+// sealed by that one, or by the replaced one by design.
 func (o OutItem) SealedBy(own party.Fingerprint) bool {
-	return o.Rotation && o.Type == string(party.TypeRotation) || o.From == hexFP(own)
+	return o.SealedByOldIdentity || o.From == hexFP(own)
 }
 
 // ---- what a transport may be given ------------------------------------------------
@@ -659,13 +679,13 @@ func (b *Outbox) Pending(now time.Time) []OutItem {
 }
 
 // Due are, in the order they were queued, the items the peer link may carry: they
-// wait, their time has not run out, and the cold-key rule does not keep them for a
-// file. What an older transport only wrote to a connection was never
-// acknowledged, so it is due if it still waits for its answer.
+// wait, their time has not run out, and they may go over a network. What an older
+// transport only wrote to a connection was never acknowledged, so it is due if it still
+// waits for its answer.
 //
 // spec: SPO-Xmail-INV-003, SPO-Xmail-SEC-001
 func (b *Outbox) Due(now time.Time) []OutItem {
-	return b.those(func(it OutItem) bool { return it.Open(now) && !it.ColdKey && len(it.Envelope) > 0 })
+	return b.those(func(it OutItem) bool { return it.Open(now) && !it.NeverOverNetwork && len(it.Envelope) > 0 })
 }
 
 // Via is the kind of transport an item was handed to.
@@ -678,11 +698,11 @@ const (
 )
 
 // Offered are the items that a transport of that kind is given now: they were not
-// handed over yet, none for a pool cold key goes anywhere but into a file
+// handed over yet, one that may never go over a network goes nowhere but into a file
 // (SPO-Xparty-PRE-004), and one that such a transport refused rests a while.
 func (b *Outbox) Offered(via Via, now time.Time) []OutItem {
 	return b.those(func(it OutItem) bool {
-		if !it.Open(now) || it.Sent || (it.ColdKey && via != ByFile) {
+		if !it.Open(now) || it.Sent || (it.NeverOverNetwork && via != ByFile) {
 			return false
 		}
 		r := it.Refused
@@ -691,8 +711,8 @@ func (b *Outbox) Offered(via Via, now time.Time) []OutItem {
 }
 
 // Handed records that a transport took the envelope. In a file it is done. Over a
-// connection without acknowledgement everything but a signing request is sent once,
-// and a request goes on waiting for its answer (SPO-Xparty-INV-017). It is not
+// connection without acknowledgement an item is sent once, unless its answer settles
+// it: that one goes on waiting for the answer (SPO-Xparty-INV-017). It is not
 // delivered: nobody said so.
 func (b *Outbox) Handed(id string, via Via, now time.Time) {
 	it := b.byID(id)
@@ -700,7 +720,7 @@ func (b *Outbox) Handed(id string, via Via, now time.Time) {
 		return
 	}
 	it.Sent, it.Refused = true, nil
-	it.Delivered = via == ByFile || it.Type != string(party.TypeSigningRequest) || it.WithdrawnAt != 0
+	it.Delivered = via == ByFile || !it.AnswerSettles || it.WithdrawnAt != 0
 	if via == ByFile {
 		it.WrittenAt = now.Unix()
 	} else {
@@ -731,22 +751,22 @@ func (b *Outbox) RetryRefused() (n int) {
 	return n
 }
 
-// RearmRequests makes the signing requests that were sent over a connection without
-// acknowledgement and not answered go out again: those for one party when to is not
+// RearmUnanswered makes the items that wait for an answer, and were sent over a
+// connection without acknowledgement, go out again: those for one party when to is not
 // nil. Nothing else is sent twice.
-func (b *Outbox) RearmRequests(to *party.Fingerprint) {
+func (b *Outbox) RearmUnanswered(to *party.Fingerprint) {
 	for i := range b.items {
-		if it := &b.items[i]; !it.Delivered && it.Type == string(party.TypeSigningRequest) && (to == nil || it.To == hexFP(*to)) {
+		if it := &b.items[i]; !it.Delivered && it.AnswerSettles && (to == nil || it.To == hexFP(*to)) {
 			it.Sent = false
 		}
 	}
 }
 
-// RearmAnnouncements makes the rotation announcements that were handed over, and
-// have not expired, wait again.
+// RearmAnnouncements makes what the replaced identity sealed, was handed over and has
+// not expired wait again.
 func (b *Outbox) RearmAnnouncements(now time.Time) (n int) {
 	for i := range b.items {
-		if it := &b.items[i]; it.Type == string(party.TypeRotation) && it.Delivered && it.Expires >= now.Unix() && len(it.Envelope) > 0 {
+		if it := &b.items[i]; it.SealedByOldIdentity && it.Delivered && it.Expires >= now.Unix() && len(it.Envelope) > 0 {
 			it.reset()
 			n++
 		}
@@ -885,12 +905,16 @@ func (b *Outbox) Unchecked(id string, now time.Time) {
 
 // ---- what ended before it arrived -------------------------------------------------
 
-// CloseCollection marks every envelope of a collection done, its closing notices
-// aside: it was closed. What had not been sent by then is withdrawn.
-func (b *Outbox) CloseCollection(collection string, now time.Time) {
+// tellsTheEnd reports the notice that something ended. It is not ended by the end that
+// it tells of, and its operator does not take it out.
+func (o OutItem) tellsTheEnd() bool { return o.Type == string(party.TypeCollectionClosed) }
+
+// CloseSubjects marks every envelope about the subjects that ended says are over done,
+// the notices of the end aside. What had not been sent by then is withdrawn.
+func (b *Outbox) CloseSubjects(ended func(Subject) bool, now time.Time) {
 	for i := range b.items {
 		it := &b.items[i]
-		if it.Collection == collection && it.Type != string(party.TypeCollectionClosed) && !it.Expired {
+		if ended(it.Subject) && !it.tellsTheEnd() && !it.Expired {
 			if !it.Delivered && !it.Sent {
 				it.WithdrawnAt = now.Unix()
 			}
@@ -899,12 +923,12 @@ func (b *Outbox) CloseCollection(collection string, now time.Time) {
 	}
 }
 
-// WithdrawSlot ends what waits for one slot of a collection. It says whether
-// something of it had left this device.
-func (b *Outbox) WithdrawSlot(collection string, slot int, now time.Time) (left bool) {
+// WithdrawSubject ends what waits about one subject, the notices of its end aside. It
+// says whether something of it had left this device.
+func (b *Outbox) WithdrawSubject(s Subject, now time.Time) (left bool) {
 	for i := range b.items {
 		it := &b.items[i]
-		if it.Collection != collection || it.Slot != slot || it.Type == string(party.TypeCollectionClosed) {
+		if it.Subject != s || it.tellsTheEnd() {
 			continue
 		}
 		left = left || it.MayHaveLeft()
@@ -968,10 +992,10 @@ func (b *Outbox) Forsake(to party.Fingerprint) (dropped int, changed bool) {
 	return dropped, changed || dropped > 0
 }
 
-// Undelivered counts the announcements of a rotation that still wait.
+// Undelivered counts what the replaced identity sealed and still waits.
 func (b *Outbox) Undelivered(now time.Time) (n int) {
 	for _, it := range b.items {
-		if it.Type == string(party.TypeRotation) && !it.Delivered && it.Expires >= now.Unix() {
+		if it.SealedByOldIdentity && !it.Delivered && it.Expires >= now.Unix() {
 			n++
 		}
 	}
@@ -989,7 +1013,7 @@ func (b *Outbox) ReplaceIdentity() (dropped int) {
 		switch {
 		case !it.Delivered && !it.Expired:
 			dropped++
-		case it.Type != string(party.TypeRotation):
+		case !it.SealedByOldIdentity:
 			kept = append(kept, it)
 		}
 	}

@@ -499,7 +499,7 @@ func (s *Session) round(ctx context.Context, wg *sync.WaitGroup) error {
 				s.emit(Event{Kind: Expired, Peer: to, Item: it})
 			}
 		case mail.Waiting, mail.Sent:
-			if !it.Delivered && !it.ColdKey {
+			if !it.Delivered && !it.NeverOverNetwork {
 				mine[to] = append(mine[to], it)
 			}
 		}

@@ -134,9 +134,9 @@ type Item struct {
 	Expires time.Time
 	// FileOnly: the pool cold key rule keeps it off every network.
 	FileOnly bool
-	// Rotation: it announces this device's new identity, which a peer that has not
-	// accepted it cannot connect to.
-	Rotation bool
+	// SealedByOldIdentity: it announces this device's new identity, which a peer that
+	// has not accepted it cannot connect to.
+	SealedByOldIdentity bool
 	// LastTry is when a delivery failed last, zero when none did.
 	LastTry time.Time
 	// Reason is why it was declined.
@@ -216,7 +216,7 @@ func Status(i Item, name string, r Route, now time.Time) string {
 	switch {
 	case i.FileOnly:
 		return "waiting for a file: anything for a pool cold key never goes over a network (spo outbox export DIR)"
-	case i.Rotation:
+	case i.SealedByOldIdentity:
 		return fmt.Sprintf("waiting for a file: %s knows this device by its old identity until it has this, so the peer link cannot carry it (spo outbox export DIR)", name)
 	case i.Refused != "":
 		return "waiting: a transport refused it: " + i.Refused

@@ -15,7 +15,6 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
-	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
@@ -325,7 +324,7 @@ func (s Signer) Handle(ctx context.Context, rcv envelopeport.Received) (Handled,
 			if err := writeJSON(w, signerRef, st); err != nil {
 				return err
 			}
-			if err := s.settle(w, func(b *mail.Outbox) { b.CloseCollection(coll, now) }); err != nil { // nothing more to send for it
+			if err := s.closeInOutbox(w, coll, now); err != nil {
 				return err
 			}
 			ev := eventOf(now, "collection-closed", coll, 0, [32]byte{})
@@ -372,8 +371,8 @@ func (s Signer) resend(ctx context.Context, sealer party.Fingerprint, o partypor
 	}
 	cold := s.coldAnswer(ctx, *q)
 	err = s.Store.Update(ctx, func(w ports.NamedWriter) error {
-		if err := s.enqueue(w, now, sealer, OutItem{ID: q.ResponseID, To: q.From, Type: responseType(*q), Collection: q.Collection, Slot: q.Slot,
-			Expires: q.Expires, Envelope: q.Response, ColdKey: cold}); err != nil {
+		if err := s.enqueue(w, now, sealer, OutItem{ID: q.ResponseID, To: q.From, Type: responseType(*q), Subject: aboutSlot(q.Collection, q.Slot),
+			Expires: q.Expires, Envelope: q.Response, NeverOverNetwork: cold}); err != nil {
 			return err
 		}
 		ev := eventOf(now, "response-resent", q.Collection, q.Slot, [32]byte{})
@@ -739,8 +738,8 @@ func (s Signer) onRequest(ctx context.Context, local partyport.LocalIdentity, o 
 			}
 		}
 		if notice {
-			if err := s.enqueue(w, now, local.Identity().Fingerprint(), OutItem{ID: hexMsg(rid), To: q.From, Type: string(party.TypeSigningRefusal), Collection: q.Collection,
-				Slot: q.Slot, Expires: q.Expires, Envelope: env, Notice: true}); err != nil {
+			if err := s.enqueue(w, now, local.Identity().Fingerprint(), OutItem{ID: hexMsg(rid), To: q.From, Type: string(party.TypeSigningRefusal),
+				Subject: aboutSlot(q.Collection, q.Slot), Expires: q.Expires, Envelope: env, Notice: true}); err != nil {
 				return err
 			}
 		}
@@ -758,8 +757,8 @@ func (s Signer) onRequest(ctx context.Context, local partyport.LocalIdentity, o 
 		if q.Silent {
 			return nil
 		}
-		return s.enqueue(w, now, local.Identity().Fingerprint(), OutItem{ID: q.ResponseID, To: q.From, Type: string(party.TypeSigningRefusal), Collection: q.Collection,
-			Slot: q.Slot, Expires: q.Expires, Envelope: env})
+		return s.enqueue(w, now, local.Identity().Fingerprint(), OutItem{ID: q.ResponseID, To: q.From, Type: string(party.TypeSigningRefusal),
+			Subject: aboutSlot(q.Collection, q.Slot), Expires: q.Expires, Envelope: env})
 	})
 	var rf *appmail.Refusal
 	if errors.As(err, &rf) {
@@ -1387,8 +1386,8 @@ func (s Signer) Approve(ctx context.Context, a Approval) (Handled, error) {
 		if err := appendEvent(w, ev); err != nil {
 			return err
 		}
-		return s.enqueue(w, now, sealedBy, OutItem{ID: hexMsg(rid), To: q.From, Type: string(party.TypeSigningResponse), Collection: q.Collection,
-			Slot: q.Slot, Expires: q.Expires, Envelope: env, ColdKey: cold})
+		return s.enqueue(w, now, sealedBy, OutItem{ID: hexMsg(rid), To: q.From, Type: string(party.TypeSigningResponse),
+			Subject: aboutSlot(q.Collection, q.Slot), Expires: q.Expires, Envelope: env, NeverOverNetwork: cold})
 	})
 	if err != nil {
 		return Handled{}, err
@@ -1564,8 +1563,8 @@ func (s Signer) Refuse(ctx context.Context, id party.MessageID) (Handled, error)
 			return err
 		}
 		out = Handled{Type: party.TypeSigningRequest, Sender: coord.Fingerprint, HasSender: true, Effect: "declined", Request: id}
-		return s.enqueue(w, now, local.Identity().Fingerprint(), OutItem{ID: q.ResponseID, To: q.From, Type: string(party.TypeSigningRefusal), Collection: q.Collection,
-			Slot: q.Slot, Expires: q.Expires, Envelope: env})
+		return s.enqueue(w, now, local.Identity().Fingerprint(), OutItem{ID: q.ResponseID, To: q.From, Type: string(party.TypeSigningRefusal),
+			Subject: aboutSlot(q.Collection, q.Slot), Expires: q.Expires, Envelope: env})
 	})
 	return out, err
 }

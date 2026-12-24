@@ -325,7 +325,7 @@ func TestOnlyTheRequestsOfOneCollectionAreFlushed(t *testing.T) {
 	if len(items) != 2 {
 		t.Fatalf("%d items sealed", len(items))
 	}
-	want := items[0].Collection // the first collection, sealed first
+	want, _ := multisig.ItemSlot(items[0]) // the first collection, sealed first
 	dir := filepath.Join(t.TempDir(), "o")
 	os.Mkdir(dir, 0o700)
 	bag, err := filebag.OpenOutput(dir)
@@ -343,7 +343,10 @@ func TestOnlyTheRequestsOfOneCollectionAreFlushed(t *testing.T) {
 		t.Fatalf("flushed %d: %v", n, err)
 	}
 	left, _ := ob.Pending(ctx)
-	if len(left) != 1 || left[0].Collection == want {
+	if len(left) != 1 {
+		t.Fatalf("%d items are left: %+v", len(left), left)
+	}
+	if other, _ := multisig.ItemSlot(left[0]); other == want {
 		t.Fatalf("the other collection's request was not left queued: %+v", left)
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "*.spo"))

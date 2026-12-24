@@ -102,7 +102,7 @@ func TestOutboxItemFileName(t *testing.T) {
 	if err != nil || len(items) != 1 {
 		t.Fatalf("%v %v", items, err)
 	}
-	name, ok := items[0].FileName()
+	name, ok := multisig.ItemFileName(items[0])
 	cid := s.cid()
 	want := fmt.Sprintf("SigningRequest-%x-0.spo", cid[:4])
 	if !ok || name != want {
@@ -624,7 +624,7 @@ func TestColdKeyRequestIsNeverSentOverNetwork(t *testing.T) {
 	items, _ := s.C.Outbox().Pending(ctx)
 	var cold []multisig.OutItem
 	for _, it := range items {
-		if it.ColdKey {
+		if it.NeverOverNetwork {
 			cold = append(cold, it)
 		}
 	}
@@ -790,7 +790,7 @@ func TestARequestForAKeyWithAColdHistoryIsNotCreatedForANetwork(t *testing.T) {
 	// names a stake role; the history is cold), so a relay session's flush
 	// sends nothing of it (review of work package 9, L6).
 	items, err := s.C.Outbox().Pending(ctx)
-	if err != nil || len(items) != 1 || !items[0].ColdKey {
+	if err != nil || len(items) != 1 || !items[0].NeverOverNetwork {
 		t.Fatalf("the outbox item of a cold-history slot: %+v %v", items, err)
 	}
 	net := partyrig.NewPipe(envelopeport.ViaNetwork)

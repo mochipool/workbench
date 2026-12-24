@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"io/fs"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -80,6 +81,83 @@ var holdOnly = map[string][]string{
 var outboxOnly = map[string][]string{
 	"RestoreOutbox":  {"internal/domain/mail/outbox.go", "internal/adapters/mailstore/mailstore.go"},
 	"MultisigOutbox": {"internal/adapters/mailstore/mailstore.go", "internal/ports/partykinds.go", "internal/ports/workspace.go", "internal/adapters/upstreamdir/layout.go", "internal/adapters/upstreamdir/list.go"},
+}
+
+// meaning are the words that say what an envelope is about. The mail between parties
+// does not know: an item of the outbox has a Subject that it cannot read, and three
+// flags that say how it goes.
+var meaning = regexp.MustCompile(`(?i)collection|slot|cold|rotat`)
+
+// meaningViolations are the fields of the mail's domain that name what an envelope is
+// about, in Go or in the stored form, and the places where it fills or reads such a
+// field of the audit log.
+//
+// spec: SPO-Xmail-INV-871
+func meaningViolations(path string, f *ast.File) (out []string) {
+	bad := func(name string) {
+		if meaning.MatchString(name) {
+			out = append(out, path+" has the field "+name)
+		}
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.StructType:
+			for _, field := range n.Fields.List {
+				for _, name := range field.Names {
+					bad(name.Name)
+				}
+				if len(field.Names) == 0 { // embedded: its name is its type's
+					ast.Inspect(field.Type, func(n ast.Node) bool {
+						if id, ok := n.(*ast.Ident); ok {
+							bad(id.Name)
+						}
+						return true
+					})
+				}
+				if field.Tag != nil {
+					bad(field.Tag.Value)
+				}
+			}
+		case *ast.SelectorExpr:
+			if n.Sel.Name == "Collection" || n.Sel.Name == "Slot" {
+				bad(n.Sel.Name)
+			}
+		case *ast.KeyValueExpr:
+			if id, ok := n.Key.(*ast.Ident); ok && (id.Name == "Collection" || id.Name == "Slot") {
+				bad(id.Name)
+			}
+		}
+		return true
+	})
+	return out
+}
+
+func TestTheMailDoesNotNameWhatAnEnvelopeIsAbout(t *testing.T) {
+	items := 0
+	for _, f := range parseNonTest(t, filepath.Join("..", "domain", "mail")) {
+		for _, v := range meaningViolations("internal/domain/mail", f) {
+			t.Error(v)
+		}
+		if f.Scope.Lookup("OutItem") != nil {
+			items++
+		}
+	}
+	if items != 1 {
+		t.Errorf("the outbox item was found %d times", items)
+	}
+	for _, bad := range []string{
+		"type OutItem struct { Collection string }", "type OutItem struct { ID, Slot string }", "type OutItem struct { ColdKey bool }", "type OutItem struct { Rotation bool }",
+		"type OutItem struct { About string `json:\"slot\"` }", "type OutItem struct { signing.Collection }",
+		"var _ = party.Event{Slot: 1}", "func f(e party.Event) { e.Collection = \"\" }",
+	} {
+		f, err := parser.ParseFile(token.NewFileSet(), "x.go", "package x\n"+bad+"\n", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(meaningViolations("x.go", f)) == 0 {
+			t.Errorf("the rule does not bite on %s", bad)
+		}
+	}
 }
 
 func holdViolations(path string, f *ast.File) (out []string) {

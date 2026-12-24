@@ -3,12 +3,13 @@ package multisig_test
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"testing"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/mailstore"
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/envelopeport"
@@ -29,14 +30,12 @@ func rawOutbox(t *testing.T, w *partyrig.Workspace) []multisig.OutItem {
 	t.Helper()
 	var items []multisig.OutItem
 	err := w.Store.View(ctx, func(r ports.NamedReader) error {
-		b, err := r.Get(ports.NamedRef{Name: "all", Kind: ports.MultisigOutbox})
-		if errors.Is(err, ports.ErrNotFound) {
-			return nil
-		}
+		b, err := mailstore.Outboxes{}.Load(r)
 		if err != nil {
 			return err
 		}
-		return json.Unmarshal(b, &items)
+		items = b.Items()
+		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -163,10 +162,9 @@ func TestOutboxDropsWhatMustNotLeave(t *testing.T) {
 		item("ff", stranger, stranger, string(party.TypeRotation)),     // ... but still for an enrolled party
 		item("gg", coord, stranger, string(party.TypeRotation)),        // a Rotation type alone is no exemption
 	}
-	items[4].Rotation, items[5].Rotation = true, true // as enqueueRotation marks them
+	items[4].SealedByOldIdentity, items[5].SealedByOldIdentity = true, true // as enqueueRotation marks them
 	if err := s.B.Store.Update(ctx, func(w ports.NamedWriter) error {
-		b, _ := json.Marshal(items)
-		return w.Put(ports.NamedRef{Name: "all", Kind: ports.MultisigOutbox}, b)
+		return mailstore.Outboxes{}.Save(w, mail.RestoreOutbox(items))
 	}); err != nil {
 		t.Fatal(err)
 	}
