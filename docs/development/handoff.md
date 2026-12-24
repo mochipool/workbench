@@ -2,7 +2,52 @@
 
 Read this before changing `spo/`, `orchestrator/`, `tools/` or `docs/`. It records what exists, how to prove it still works, what is unfinished, and what we learned that the code relies on. Choices left to the owner are in [owner decisions](./owner-decisions.md).
 
-Last updated: 2026-12-23.
+Last updated: 2026-12-24.
+
+## Where the work stands
+
+As of 2026-12-24. Read this section first. The sections below it are the detail; some were written earlier, and where they disagree with this one, this one is right.
+
+**`main` holds everything.** No pull request is open and no change waits to be merged. The buildout of `spo` is finished: the binary, the terminal interface, ten rounds of security review, the release set, and a round on a public test network.
+
+**Every open issue waits for the owner** (label `needs-owner`). None is work an agent can finish alone.
+
+| Issue | What it waits for |
+| --- | --- |
+| #18, #20 | A Ledger or Keystone, and a FIDO2 authenticator: the [device checklist](./hardware-device-checklist.md) and the [check list below](#real-device-checks-fido2-tpm-systemd) |
+| #73 | A person who runs the journeys on a Mac (CI passes there) |
+| #31, #87, #88, #89, #90 | The owner reads four reports for other projects and sends them |
+
+**Reports for other projects are sent by the owner, never by an agent.** Do not open an issue, a comment or a pull request in another project's repository. Each of the four reports has a fix on a branch of the owner's fork of that project, with a review page (an issue in the fork) that holds the fault, the steps to reproduce it with versions and output, the checks that ran, and a text for the pull request. The branches and pages are listed in [Blink Labs](./blinklabs-upstream.md) and [tailcat](./upstream-tailcat-reports.md); the programs and logs of the walk-throughs are in [upstream-proofs](./upstream-proofs/README.md). If the owner asks for a change to one of the fixes:
+
+* work in a clone of the fork and push to the fork only. `gh pr create` in such a clone proposes the change to the other project, so do not run it there;
+* keep the commit as the other project wants it (each review page says what that is), and keep this project and its people out of the commit and the page;
+* in this repository's issues, comments and commit messages, do not link the forks or the other projects' issues: GitHub shows a reference back on their page. A file in `docs/` may link them.
+
+**What met the real thing since the lists below were written.** [Tests against real services](./real-service-tests.md) has the record.
+
+| What | Against what | Issues closed on it |
+| --- | --- | --- |
+| Reads, keys and more than twenty transactions (pool, stake, a second operator's signature by file, a shared wallet, Calidus, an info action, tokens) | Preprod through the public Koios, with throw-away keys; no node | |
+| The peer link and mail between two machines | Two hosted CI runners through the default relay map ([`two-machines.yml`](../../.github/workflows/two-machines.yml)) | #44 |
+| The node adapter and the Ogmios adapter | cardano-node 11.2.4 and Ogmios 7.0.0 on a private network (`tools/devnet.sh`) | #42 |
+| The S3 client, lease, workspace in a bucket and backup | SeaweedFS and LocalStack | #13, #17 |
+| Vault and KMS unlock | Vault, OpenBao and KMS emulators | #16 |
+
+Not met by anything real, still: Demeter, AWS itself, a node socket on a public network, a signature collected over a tailnet session on a public network, a rewards claim and the return of a deposit, the devices, and a person at a Mac. Nothing was done on mainnet.
+
+**What an agent can pick up without the owner**, in this order: items 2 to 4 of the [backlog](#backlog); the three items under "Still open after it" in [the section on 2026-12-23](#built-on-2026-12-23-the-look-of-the-tui-the-overview-shared-stake-actions-over-a-session-review-nine); the list "Still not done on a public network" in [Tests against real services](./real-service-tests.md#two-operators-calidus-an-action-and-tokens-on-preprod), for the entries that need no device. The questions in [owner decisions](./owner-decisions.md#still-open) are the owner's; each has a recommendation.
+
+**Rules of this project**, which hold for subagents too (put them in every brief, word for word where they are about what may run):
+
+* Nothing is built, tested or run on the developer's computer itself. Use a container or a VM with limits on CPU and memory; 2 CPUs and 4 GiB are enough, with `go test -p 2`. Version control (`jj`, `git`) and `gh` are the exception. The Nix checks have [a script for it](../how-to/run-nix-checks-in-a-container.md). The computer is shared: remove a container, VM or cache when the work that needed it ends, and stop nothing you did not start.
+* A change reaches `main` through a pull request, because CI runs only there. Merge your own when the jobs the change touches are green. Never force-push.
+* A public network means preprod through Koios, with throw-away keys. No node is run for it, and nothing goes to mainnet.
+* Nothing that leaves the repository (a paste, a report, a fork page) names this project or a person.
+* Titles of issues and milestones are short and plain: no ADR numbers, no package names.
+* What the owner reads starts with one or two plain sentences that say what the thing is, before what is wrong with it.
+
+The branches `claude/w-*` on the remote are left from worker runs of 2026-12-22. Twenty are in `main`. Three are not by their commits (`w-arch69`, `w-catalyst`, `w-nix`), and what was looked at of them is in `main` through other commits (the split of `internal/ports`, for one). Take them as history: do not merge from them without comparing with `main`.
 
 ## Current state
 
@@ -72,6 +117,7 @@ The e2e test drives the real pinned scripts and cardano-cli in offline mode on p
 * `GOOS=darwin` builds and vets only here; the macOS job of `go.yml` runs the tests; its first run (2026-12-22) had 100 failures, and it passes since 2026-12-23, as does the `aarch64-darwin` check. What differs on macOS, each with a test that runs there: the store's file lock (`sqlitestore/lock_darwin.go`: an open-file-description lock on one byte, because a `flock` conflicts with SQLite's own locks there; `lock_flock.go` is Linux and the BSDs; `lock_contract_test.go`), access control lists in the trust of `spo.toml` (`config/filecheck_darwin.go` reads them with `fgetattrlist` by its system call number, the only raw system call in the module; `accesslist.go` parses the answer and is tested everywhere; `filecheck_darwin_test.go` sets real lists with `chmod +a`; a volume that ignores ownership is refused first, `fstatfs`, since owners mean nothing there), the helper for node keys, which refuses off Linux (`nodefiles/nodefiles_other_test.go`; `nodefiles_test.go` is for Linux), and the locked-memory budget (`secret/share_darwin.go`): on macOS 26.7 a process under a limit of 64 pages of 16 KiB could lock 55 (measured; the kernel counts only what a process locked itself, so something loaded into it probably locks the other 9 first, and what is not known), so the budget there starts from what the system accepts when asked (`measuredLimit`, tested everywhere), and `secret.MinimumBudget` allows 256 KiB for it. Intel Macs were not measured. `TestTheSystemChargesTheLockedPagesOnly` measures this on each system and logs the numbers. To try the macOS lock on Linux, build `lock_darwin.go` for Linux with `fOFDSetLk = unix.F_OFD_SETLK` and leave `lock_flock.go` out: the same kind of lock exists there. The temporary directory is under a link on macOS (`/var`), so a test that compares paths resolves them first; `TMPDIR` behind a link shows such a test on Linux.
 * **The terminal tests read a screen of their own.** The `TestPTY` journeys of `cmd/spo` run the real binary on a pty and read it through a small emulator (`tui_pty_screen_test.go`), because the renderer writes only the cells that changed. It must do what xterm does for every sequence the renderer writes: on 2026-12-23 a reverse index it took for a cursor move made the approval journey fail about one run in seven, with a garbled row no real terminal showed. With `SPO_PTY_CAPTURE=<dir>` a failed journey keeps the bytes it read, and `SPO_VT_REPLAY=<file> go test -run TestVTReplayFile ./cmd/spo/` replays them; compare with a real emulator (tmux in a detached pane of the same size) before blaming either side.
 * **The binary of the separate-process journeys has one variable set otherwise.** The program reads pool metadata over https from a public address only, through no proxy (SPO-Xhosts-SEC-994, SEC-996), and one machine has no such address. So the binary that `TestProcs…`, the network-lab journeys and the private-network journeys (`spo/test/devnet`) build takes one more file through `go build -overlay` (`spo/test/loopbackbin`), which gives its pool-metadata fetcher what `loopbackFetches` gives the tests of one process. No source file of the program knows of it. With `SPO_PROCS_BIN` (a released binary) the journeys that publish metadata skip. Run `SPO_PROCS=1 … -run TestProcs` after a change to what the program fetches: on 2026-12-23 the https-only rule of review nine had broken `TestProcsAskAndAnswer`, and only CI showed it.
+* **A test that fails once in a few hundred runs may be drawing a random value.** On 2026-12-24 `TestRestoreCrashForgedSidecarDoesNotSuppressTheRollbackError` failed in one Nix job of a change to documents only: it forged "another workspace" by setting the first byte of the identifier to `0xff`, and an identifier is random, so one run in 256 forged nothing. The program was right. Run such a test with `-count=800` before and after a fix.
 * A Nix build needs `git add -N` (or a jj snapshot) for new files, and a new `vendorHash` in `tools/spo.nix` after any change to `go.mod` or `go.sum` ([the command](../how-to/run-nix-checks-in-a-container.md#after-a-change-to-the-go-dependencies)).
 * The `nixpkgs-go` entry of `flake.lock` (Go 1.27.5, a commit of nixpkgs `staging-next`; [owner-decisions.md](./owner-decisions.md) says why) is built and checked by Nix. [What ran under Nix](#what-ran-under-nix) says what did not.
 
@@ -109,7 +155,7 @@ Nix 2.34.6 on x86_64-linux, sandbox on (`sandbox-fallback` off), on 2026-12-22. 
 
 ## Not confirmed against anything real
 
-Everything below was built and tested against stand-ins, loopback servers or an in-process relay.
+Everything below was built and tested against stand-ins, loopback servers or an in-process relay. Since this table was written some of it ran against more than that, and the issues it names are closed on those runs: see [where the work stands](#where-the-work-stands). A row stays here until the real thing it names was met.
 
 | What | Where the list is |
 | --- | --- |
@@ -120,7 +166,7 @@ Everything below was built and tested against stand-ins, loopback servers or an 
 | Ledger and Keystone | [device checklist](./hardware-device-checklist.md) |
 | A FIDO2 authenticator, a TPM host, systemd | [the check list](#real-device-checks-fido2-tpm-systemd) |
 | Vault, OpenBao, AWS KMS and STS | the backend section below |
-| The whole `nix flake check` (needs `cache.iog.io`); a Mac | [in a container](../how-to/run-nix-checks-in-a-container.md); issue #53 |
+| The whole `nix flake check` in one run (needs `cache.iog.io`; CI builds the checks by name for each system); a person at a Mac | [in a container](../how-to/run-nix-checks-in-a-container.md); issue #73 |
 
 ## The `spo` code, by area
 
@@ -518,7 +564,7 @@ Still open after it:
 
 Ordered by value.
 
-1. **Run it for real** (the table above): the whole `nix flake check` in the container first (with `cache.iog.io`), then two machines with `spo session`, then a preview node, a live Demeter endpoint, a throw-away bucket and the devices. Record what differs.
+1. **Run it for real** (the table above). Done since: preprod through Koios, two machines in CI, a node and Ogmios on a private network, S3 servers and Vault ([where the work stands](#where-the-work-stands)). Left, and each needs something of the owner's: two people's computers with `spo session`, a node on a public network, a live Demeter endpoint, a bucket at a cloud provider, and the devices. Record what differs.
 2. **Independent review** of what was built since the last one: the node's confirmation depth, the fetched parameters file (`offline new --parameters`), the replacement of the node key (`party rotate --tailcat`), the padding and shares of a holder. The multi-party library stack and the sealed store have their own review history below; change them only with a regression test.
 3. **Orchestrator**: no second reviewer has read `orchestrator/`; `claim-rewards`, `send-ada` and `pool-update` have only been run against stand-ins; `enc` and hardware-wallet paths are untested. Do this only if the orchestrator is still to be used.
 4. **Small leftovers**: `scripts/determinate-nix-config.sh` reads a `TARGET` argument it never uses; `packages.spo-scripts-testnet` is built with network `PreProd`; the dev shell's EXIT trap does not fire under `nix develop --command`; a `koiosApiToken` in `workbench.toml` is plaintext (mode 0600).
@@ -547,10 +593,10 @@ A new command goes in `stateAccessTable` (`cli/state.go`), `layoutAccessTable` (
 
 ## Conventions
 
-* VCS: jj colocated with git. Develop on a change on top of `main`, `jj bookmark create <topic> -r @`, then `jj new main <topic> -m "merge: ..."` and `jj bookmark set main -r @`. Commit; leave pushing to the user.
+* VCS: jj colocated with git. Develop on a change on top of `main`, `jj bookmark create <topic> -r @`, `jj git push --bookmark <topic>`, a pull request to `main`, and merge it when CI is green (owner, 2026-12-23: push and merge your own work without asking). Then `jj git fetch` and `jj new main`. Never force-push.
 * The orchestrator's runtime code is Python standard library only; `pytest` exists only in the test derivation. Adding a runtime dependency is a decision to record in [Orchestrator design](../explanation/orchestrator-design.md).
 * Docs follow Diataxis; keep facts in one place. `docs/reference/` is the single source for CLI, config, workflow and state formats. Update it in the same change as the code.
-* Subagents: pass an explicit `model` on every dispatch: `sonnet` for work, `opus` for review.
+* Subagents: pass an explicit `model` on every dispatch: `opus` for coding work and for review, `sonnet` only for a very small, narrow job. Give each the rules in [where the work stands](#where-the-work-stands).
 
 **Layout verifier and importer (stage 3, work packages 4 and 5).** `spo store verify --layout` and `spo store convert --from-layout` ([how-to](../how-to/convert-to-a-sealed-layout.md), [reference](../reference/spo-cli.md#store-convert), spec [Xlayout](../../spec/extensions/Xlayout.md) "The verifier and the importer"). Code map: use case `spo/internal/app/layoutread` (`pin.go`, `locked.go`, `unlocked.go`, `scratch.go`; ports only, an architecture test keeps it free of `os` and adapters); ports `spo/internal/ports/layoutport/layoutread.go`; store side `spo/internal/adapters/sqlitestore/layoutkeys.go` (`CheckLayoutSlotTable`, `OpenLayoutKeys`, `WriteLayoutFile`); `layoutdir.OpenExisting`; commands `cli/store_layout_read.go`, with the restore split into `restoreFlags`/`restorePrecheck`/`restoreRun` in `cli/store.go`; fixtures `spo/test/layoutfix`. Tests: `layoutread/*_test.go` (fakes, hostile directories, mutation-checked), `sqlitestore/layout_read_test.go` (real store: every fixture family round trip, forged manifests stopped by the scratch file's verification, cold payloads stay closed), `cmd/spo/layout_import_e2e_test.go`.
 
