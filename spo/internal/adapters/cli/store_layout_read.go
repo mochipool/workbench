@@ -71,32 +71,9 @@ func (a *app) layoutPinOf(text string, dir LayoutDir) (layoutread.Pin, error) {
 	return layoutread.PinFromLocal(info.ID, lp), nil
 }
 
-// layoutCredKind decides, from the policy of the table the pin vouches for
-// (vouched) and the policy of the table the check will unlock (used), and before
-// anything is asked, whether the layout is unlocked through factors or by a
-// passphrase. A hardware or strict table is never unlocked by a passphrase: the
-// guard looks at both policies, so a table that is not the vouched one cannot lead
-// to a passphrase prompt even if the check above it failed to refuse it. The
-// recovery composite is never used.
-func layoutCredKind(unlockFlag, vouched, used string, haveFactors bool) (byFactors bool, err error) {
-	strong := func(p string) bool { return p == "hardware" || p == "strict" }
-	byFactors = strong(vouched) || strong(used)
-	switch {
-	case unlockFlag != "" && unlockFlag != "passphrase" && unlockFlag != "fido2":
-		return false, fmt.Errorf("--unlock %q: use passphrase or fido2", unlockFlag)
-	case byFactors && unlockFlag == "passphrase":
-		return false, fmt.Errorf("the layout's workspace has the policy %s: no passphrase opens it; use --unlock fido2 (nothing was asked)", vouched)
-	case !byFactors && unlockFlag == "fido2":
-		return false, fmt.Errorf("the layout's workspace has the policy %s: it is opened with its passphrase, not an authenticator (nothing was asked)", used)
-	case byFactors && !haveFactors:
-		return false, errors.New("this layout's workspace unlocks through a FIDO2 authenticator, and this binary has no FIDO2 factor source (the libfido2 tools fido2-token, fido2-cred and fido2-assert must be in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
-	}
-	return byFactors, nil
-}
-
 // layoutCredential reads the credential the policy of the vouched table asks for.
 func (a *app) layoutCredential(ctx context.Context, lr *layoutread.Locked) (pass *secret.Buffer, fo *FactorOpen, err error) {
-	byFactors, err := layoutCredKind(a.unlock, lr.Vouched, lr.Slots.Meta.Policy, a.d.Factors != nil)
+	byFactors, err := a.choice().ForLayout(lr.Vouched, lr.Slots.Meta.Policy)
 	if err != nil {
 		return nil, nil, err
 	}

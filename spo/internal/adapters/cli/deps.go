@@ -13,12 +13,14 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/custodyport"
 	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 	"github.com/mochipool/workbench/spo/internal/ports/importport"
 	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 	"github.com/mochipool/workbench/spo/internal/ports/nodeport"
 	"github.com/mochipool/workbench/spo/internal/ports/objectport"
+	"github.com/mochipool/workbench/spo/internal/ports/providerport"
 	"github.com/mochipool/workbench/spo/internal/ports/scratchport"
 	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
@@ -84,11 +86,12 @@ type Deps struct {
 	// is plain TCP to a non-loopback host, "" otherwise. Nil: no warning.
 	NodeAddressWarning func(address string) string
 	Sealed             SealedOps
-	// ExportMaterial verifies the workspace file through the credential (the
-	// passphrase, or the factors when factors is not nil) and takes its raw
-	// snapshot, an object sealer and the record references, for `store convert
-	// --to-layout`. Nil where it is not available.
-	ExportMaterial func(ctx context.Context, path string, pass *secret.Buffer, factors *FactorOpen) (ExportTaken, error)
+	// InitFiles are the files of a workspace that init makes in a directory. Nil
+	// where the binary makes none.
+	InitFiles func(dir string) custodyport.NewWorkspaceFiles
+	// ExportSource takes the workspace that `store convert --to-layout` writes out.
+	// Nil where it is not available.
+	ExportSource layoutport.WorkspaceTaker
 	// Shared is the workspace that is open in this program, for a driver that runs
 	// several commands over it (shared.go). Nil on the command line.
 	Shared *Shared
@@ -165,9 +168,6 @@ type WorkspaceConfig struct {
 	Koios   *KoiosConfig // nil: no Koios provider configured
 	// Ogmios is the optional [ogmios] section: a second provider kind.
 	Ogmios *OgmiosConfig
-	// RemovedProvider: LoadMigrating dropped the settings of a provider this
-	// program no longer has.
-	RemovedProvider bool
 	// Node is the optional [node] section: a node socket (node-to-client).
 	Node *NodeConfig
 	// Order is [provider] order, the operator's order of preference among the
@@ -339,14 +339,13 @@ type NetworkPreset struct {
 // ConfigOps reads and writes spo.toml. Load's error satisfies
 // errors.Is(err, os.ErrNotExist) when the file is absent.
 type ConfigOps struct {
-	Load func(dir string) (WorkspaceConfig, error)
-	// LoadMigrating is Load for "provider set": it accepts a file that still
-	// names a removed provider and leaves that out. Nil: Load.
-	LoadMigrating func(dir string) (WorkspaceConfig, error)
-	Create        func(dir string, c WorkspaceConfig) error
-	Save          func(dir string, c WorkspaceConfig) error
-	Preset        func(network string) (NetworkPreset, bool)
-	Networks      func() []string
+	Load     func(dir string) (WorkspaceConfig, error)
+	Create   func(dir string, c WorkspaceConfig) error
+	Save     func(dir string, c WorkspaceConfig) error
+	Preset   func(network string) (NetworkPreset, bool)
+	Networks func() []string
+	// Providers are the provider settings of the file in dir.
+	Providers func(dir string) providerport.Settings
 }
 
 // Sentinel errors the composition root maps the sealed store's errors to.
@@ -422,14 +421,6 @@ type LayoutDir struct {
 	Reader objectport.ObjectReader
 	Pins   layoutport.LayoutPins
 	Close  func() error
-}
-
-// ExportTaken is what ExportMaterial returns: the material of the exporter
-// (without its signing, which the command builds) and the checkpoint key record
-// as stored, nil when the workspace has none.
-type ExportTaken struct {
-	Material      layoutexport.Material
-	CheckpointKey []byte
 }
 
 // signerProfile renders a profile for display: role and operations.

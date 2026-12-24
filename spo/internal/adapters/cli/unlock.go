@@ -17,46 +17,9 @@ import (
 	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
 
-// useFactors decides, from the slot table alone (no key), whether this command
-// unlocks through FIDO2 factors, and refuses before any prompt when it must and
-// the binary cannot reach a factor source (ADR 0008 capability typing).
-func (a *app) useFactors() (bool, error) { return a.useFactorsFor(a.workspaceFile()) }
-
-// useFactorsFor is useFactors for the workspace or backup file at path: the
-// file's own slot table decides.
-func (a *app) useFactorsFor(path string) (bool, error) {
-	switch a.unlock {
-	case "", "passphrase", "fido2", "recovery-composite", "backend":
-	default:
-		return false, fmt.Errorf("--unlock %q: use passphrase, fido2, backend or recovery-composite", a.unlock)
-	}
-	if a.d.Sealed.Describe == nil {
-		if a.unlock == "fido2" || a.unlock == "recovery-composite" || a.unlock == "backend" {
-			return false, fmt.Errorf("--unlock %s is not available in this build", a.unlock)
-		}
-		return false, nil
-	}
-	info, err := a.d.Sealed.Describe(path)
-	if err != nil {
-		return false, err
-	}
-	if a.unlock == "backend" {
-		return true, a.checkBackendUnlock(info)
-	}
-	hasPass := false
-	for _, s := range info.Slots {
-		if s.Kind == "passphrase" {
-			hasPass = true
-		}
-	}
-	want := a.unlock == "fido2" || a.unlock == "recovery-composite" || (a.unlock == "" && !hasPass)
-	if a.unlock == "passphrase" && !hasPass {
-		return false, fmt.Errorf("this workspace has the policy %s and no passphrase slot: nothing opens from a passphrase alone; use --unlock fido2", info.Policy)
-	}
-	if want && a.d.Factors == nil {
-		return false, errors.New("this workspace unlocks through a FIDO2 authenticator, and this binary has no FIDO2 factor source (the libfido2 tools fido2-token, fido2-cred and fido2-assert must be in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
-	}
-	return want, nil
+// choice is the credential that this command line and this binary allow.
+func (a *app) choice() appcustody.Choice {
+	return appcustody.Choice{Describe: a.d.Sealed.Describe, Unlock: a.unlock, HasFactors: a.d.Factors != nil, HasBackend: a.d.KeyWrap != nil}
 }
 
 var errAuthenticatorHasNoSlot = errors.New("the authenticator presented does not open this workspace: it holds no credential of any slot")
@@ -260,22 +223,6 @@ func checkClaim(claim wrapport.BackendRef, cfg WorkspaceConfig) error {
 		return fmt.Errorf("%w: the slot names %s, and %v", wrapport.ErrBackendMismatch, claim, err)
 	}
 	return wrapport.CheckBackendClaim(claim, local)
-}
-
-// checkBackendUnlock refuses --unlock backend before any prompt when the binary
-// has no backend client or no slot of the table has a backend factor.
-func (a *app) checkBackendUnlock(info WorkspaceInfo) error {
-	if a.d.KeyWrap == nil {
-		return errors.New("--unlock backend: this binary has no Vault or KMS client: nothing was asked")
-	}
-	for _, s := range info.Slots {
-		for _, f := range s.Factors {
-			if f == "backend" {
-				return nil
-			}
-		}
-	}
-	return errors.New("--unlock backend: no slot of this workspace has a Vault or KMS factor (see: spo workspace slot list): nothing was asked")
 }
 
 // compositePassphraseFor reads the passphrase of a backend composite. For an

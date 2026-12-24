@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mochipool/workbench/spo/internal/app/backupsink"
 	"github.com/mochipool/workbench/spo/internal/app/layoutexport"
 	"github.com/mochipool/workbench/spo/internal/domain/checkpoint"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
@@ -135,8 +136,8 @@ func (a *app) convertToLayout(ctx context.Context, toLayout string, noCheckpoint
 	if err != nil {
 		return err
 	}
-	if a.d.OpenLayoutDir == nil || a.d.ExportMaterial == nil {
-		return errors.New("this build cannot write a sealed layout")
+	if a.d.OpenLayoutDir == nil || a.d.ExportSource == nil {
+		return layoutexport.ErrCannotTake
 	}
 	info, err := a.workspaceInfo()
 	if err != nil {
@@ -146,11 +147,15 @@ func (a *app) convertToLayout(ctx context.Context, toLayout string, noCheckpoint
 	if err != nil {
 		return safeError(err)
 	}
-	factors, err := a.useFactors()
+	factors, err := a.choice().ForFile(a.workspaceFile())
 	if err != nil {
 		return err
 	}
 	defer a.destroyPINs()
+	take := layoutexport.Take{Workspace: a.d.ExportSource}
+	if !noCheckpoint {
+		take.Sign = func(rec *checkpoint.KeyRecord) (*backupsink.Signing, error) { return a.signingWith(rec, cf) }
+	}
 	in := layoutexport.Input{
 		Dir: dir, WorkspaceID: info.ID, Clock: a.clock(), AdoptLayout: adopt,
 		Notify: func(m string) { fmt.Fprintln(a.d.Err, "note: "+textsafe.Text(m)) },
@@ -166,28 +171,8 @@ func (a *app) convertToLayout(ctx context.Context, toLayout string, noCheckpoint
 				}
 				defer pass.Destroy()
 			}
-			taken, err := a.d.ExportMaterial(ctx, a.workspaceFile(), pass, fo)
-			if err != nil {
-				return layoutexport.Material{}, a.exportUnlockError(err, factors)
-			}
-			m := taken.Material
-			if len(taken.CheckpointKey) > 0 {
-				rec, perr := checkpoint.ParseKeyRecord(taken.CheckpointKey)
-				if perr != nil {
-					m.Close()
-					return layoutexport.Material{}, fmt.Errorf("the checkpoint key record of this workspace is damaged: %w", perr)
-				}
-				m.KeyRecord = &rec
-				if !noCheckpoint {
-					sg, serr := a.signingWith(&rec, cf)
-					if serr != nil {
-						m.Close()
-						return layoutexport.Material{}, serr
-					}
-					m.Signing = sg
-				}
-			}
-			return m, nil
+			m, err := take.Run(ctx, a.workspaceFile(), pass, fo)
+			return m, a.exportUnlockError(err, factors)
 		},
 	}
 	res, err := layoutexport.Run(ctx, in)

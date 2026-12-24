@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/config"
 	"github.com/mochipool/workbench/spo/internal/adapters/exportdir"
+	"github.com/mochipool/workbench/spo/internal/adapters/initfiles"
 	"github.com/mochipool/workbench/spo/internal/adapters/layoutdir"
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/adapters/native/n2c"
@@ -27,8 +28,10 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/custodyport"
 	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 	"github.com/mochipool/workbench/spo/internal/ports/objectport"
+	"github.com/mochipool/workbench/spo/internal/ports/providerport"
 	"github.com/mochipool/workbench/spo/internal/ports/scratchport"
 )
 
@@ -43,12 +46,12 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 		KeyWrap:        keyWrap,
 		ParametersFile: parametersFile,
 		Config: cli.ConfigOps{
-			Load:          loadConfig,
-			LoadMigrating: func(dir string) (cli.WorkspaceConfig, error) { return loadWith(config.LoadMigrating, dir) },
-			Create:        func(dir string, c cli.WorkspaceConfig) error { return config.Create(dir, toConfig(c)) },
-			Save:          func(dir string, c cli.WorkspaceConfig) error { return config.Save(dir, toConfig(c)) },
-			Preset:        presetFor,
-			Networks:      config.Networks,
+			Load:      loadConfig,
+			Providers: func(dir string) providerport.Settings { return config.ProviderSettings(dir) },
+			Create:    func(dir string, c cli.WorkspaceConfig) error { return config.Create(dir, toConfig(c)) },
+			Save:      func(dir string, c cli.WorkspaceConfig) error { return config.Save(dir, toConfig(c)) },
+			Preset:    presetFor,
+			Networks:  config.Networks,
 		},
 		NodeAddressWarning: func(addr string) string {
 			if n2c.IsPlainTCP(addr) {
@@ -180,7 +183,8 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 				return err
 			},
 		},
-		ExportMaterial: exportMaterial,
+		InitFiles:    func(dir string) custodyport.NewWorkspaceFiles { return initfiles.Dir(dir) },
+		ExportSource: exportSource{},
 		// A plain-directory workspace is wired only by a build with the
 		// plainlayout tag (wiring_plain.go) and by tests; nil here.
 		OpenUpstream: openPlain,
@@ -255,14 +259,12 @@ func mapRecoveryErr(err error) error {
 	return mapStoreErr(err)
 }
 
-func loadConfig(dir string) (cli.WorkspaceConfig, error) { return loadWith(config.Load, dir) }
-
-func loadWith(load func(string) (config.Config, error), dir string) (cli.WorkspaceConfig, error) {
-	c, err := load(dir)
+func loadConfig(dir string) (cli.WorkspaceConfig, error) {
+	c, err := config.Load(dir)
 	if err != nil {
 		return cli.WorkspaceConfig{}, err
 	}
-	out := cli.WorkspaceConfig{Network: c.Network, Mode: c.Mode, BackendRefusal: c.Untrusted, RewriteRefusal: c.RewriteRefusal(), RemovedProvider: c.RemovedProvider}
+	out := cli.WorkspaceConfig{Network: c.Network, Mode: c.Mode, BackendRefusal: c.Untrusted, RewriteRefusal: c.RewriteRefusal()}
 	if c.Koios != nil {
 		out.Koios = &cli.KoiosConfig{URL: c.Koios.URL, ParametersURL: c.Koios.ParametersURL}
 	}
