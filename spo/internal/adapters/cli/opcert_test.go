@@ -18,6 +18,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/keyport"
+	"github.com/mochipool/workbench/spo/internal/ports/providerport"
 	"github.com/mochipool/workbench/spo/internal/ports/signatureport"
 	"github.com/mochipool/workbench/spo/test/plainstore"
 )
@@ -103,7 +104,32 @@ func memConfig(cfgs map[string]WorkspaceConfig) ConfigOps {
 		Save:     func(dir string, c WorkspaceConfig) error { cfgs[dir] = c; return nil },
 		Preset:   func(n string) (NetworkPreset, bool) { p, ok := presets[n]; return p, ok },
 		Networks: func() []string { return []string{"preprod", "preview"} },
+		Providers: func(dir string) providerport.Settings {
+			return memProviders{cfgs, dir}
+		},
 	}
+}
+
+// memProviders are the provider settings of memConfig. It writes whatever it is given:
+// what must not be written is the use case's to refuse.
+type memProviders struct {
+	cfgs map[string]WorkspaceConfig
+	dir  string
+}
+
+func (m memProviders) Edit(_ bool, change func(*providerport.Providers) error) error {
+	c, ok := m.cfgs[m.dir]
+	if !ok {
+		return providerport.ErrNoSettings
+	}
+	p := providerport.Providers{Koios: (*providerport.Koios)(c.Koios), Ogmios: (*providerport.Ogmios)(c.Ogmios), Node: (*providerport.Node)(c.Node),
+		Order: c.Order, Network: c.Network, Mode: c.Mode, Refusal: c.RewriteRefusal}
+	if err := change(&p); err != nil {
+		return err
+	}
+	c.Koios, c.Ogmios, c.Node, c.Order = (*KoiosConfig)(p.Koios), (*OgmiosConfig)(p.Ogmios), (*NodeConfig)(p.Node), p.Order
+	m.cfgs[m.dir] = c
+	return nil
 }
 
 type wired struct {

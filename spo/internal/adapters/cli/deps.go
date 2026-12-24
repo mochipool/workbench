@@ -20,6 +20,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 	"github.com/mochipool/workbench/spo/internal/ports/nodeport"
 	"github.com/mochipool/workbench/spo/internal/ports/objectport"
+	"github.com/mochipool/workbench/spo/internal/ports/providerport"
 	"github.com/mochipool/workbench/spo/internal/ports/scratchport"
 	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
@@ -167,9 +168,6 @@ type WorkspaceConfig struct {
 	Koios   *KoiosConfig // nil: no Koios provider configured
 	// Ogmios is the optional [ogmios] section: a second provider kind.
 	Ogmios *OgmiosConfig
-	// RemovedProvider: LoadMigrating dropped the settings of a provider this
-	// program no longer has.
-	RemovedProvider bool
 	// Node is the optional [node] section: a node socket (node-to-client).
 	Node *NodeConfig
 	// Order is [provider] order, the operator's order of preference among the
@@ -341,14 +339,13 @@ type NetworkPreset struct {
 // ConfigOps reads and writes spo.toml. Load's error satisfies
 // errors.Is(err, os.ErrNotExist) when the file is absent.
 type ConfigOps struct {
-	Load func(dir string) (WorkspaceConfig, error)
-	// LoadMigrating is Load for "provider set": it accepts a file that still
-	// names a removed provider and leaves that out. Nil: Load.
-	LoadMigrating func(dir string) (WorkspaceConfig, error)
-	Create        func(dir string, c WorkspaceConfig) error
-	Save          func(dir string, c WorkspaceConfig) error
-	Preset        func(network string) (NetworkPreset, bool)
-	Networks      func() []string
+	Load     func(dir string) (WorkspaceConfig, error)
+	Create   func(dir string, c WorkspaceConfig) error
+	Save     func(dir string, c WorkspaceConfig) error
+	Preset   func(network string) (NetworkPreset, bool)
+	Networks func() []string
+	// Providers are the provider settings of the file in dir.
+	Providers func(dir string) providerport.Settings
 }
 
 // Sentinel errors the composition root maps the sealed store's errors to.

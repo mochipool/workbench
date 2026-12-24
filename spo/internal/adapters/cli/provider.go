@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/providerkey"
 	"github.com/mochipool/workbench/spo/internal/platform/endpoint"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
+	"github.com/mochipool/workbench/spo/internal/ports/providerport"
 )
 
 func (a *app) providerCommand() *cobra.Command {
@@ -70,49 +72,22 @@ providers.`,
 			if len(args) != 1 {
 				return fmt.Errorf("%s takes no address; give its endpoint with --url", args[0])
 			}
-			if err := providerkey.CheckEndpoint(args[0], readEndpoint(ep)); err != nil {
-				return err
-			}
-			cfg, err := a.loadConfigToSetProvider()
+			target, after, err := providerkey.Name{
+				Settings: a.d.Config.Providers(a.workspace),
+				Koios: func(network string) (string, error) {
+					preset, err := a.requirePreset(network)
+					return preset.KoiosURL, err
+				},
+				Confirm: func(_ context.Context, url string) (bool, error) { return a.confirmProvider(cmd, args[0], url, yes) },
+			}.Run(cmd.Context(), args[0], ep, readEndpoint(ep))
 			if err != nil {
-				return err
-			}
-			preset, err := a.requirePreset(cfg.Network)
-			if err != nil {
-				return err
-			}
-			target := preset.KoiosURL
-			if ep != "" {
-				target = strings.TrimSuffix(ep, "/")
-			}
-			ok, err := a.confirmProvider(cmd, args[0], target, yes)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return errors.New("not confirmed; nothing was changed")
-			}
-			if kind == "ogmios" {
-				og := &OgmiosConfig{URL: target}
-				if cfg.Ogmios != nil {
-					og.TokenRecord = cfg.Ogmios.TokenRecord
-				}
-				cfg.Ogmios = og
-			} else {
-				k := &KoiosConfig{URL: target}
-				if cfg.Koios != nil {
-					k.ParametersURL = cfg.Koios.ParametersURL
-				}
-				cfg.Koios = k
-			}
-			if err := a.saveConfig(cfg); err != nil {
-				return err
+				return a.noSettings(err)
 			}
 			fmt.Fprintf(a.d.Out, "%s (%s) is a chain provider of this workspace.\n", args[0], target)
 			if kind == "ogmios" {
 				fmt.Fprintf(a.d.Out, "A stored API key is sent only to the endpoint it was stored for. Store one for this endpoint with: spo provider token set %s\n", args[0])
 			}
-			a.noteRemovedProvider(cfg)
+			a.noteRemovedProvider(after)
 			return nil
 		},
 	}
@@ -135,18 +110,11 @@ cannot (asset holders, metadata) and is the second source of the reads that
 need corroboration. Without the name, no address leaves the machine.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := a.loadConfig()
+			after, err := providerkey.SetOrder(a.d.Config.Providers(a.workspace), args)
 			if err != nil {
-				return err
+				return a.noSettings(err)
 			}
-			cfg.Order = make([]string, len(args))
-			for i, k := range args {
-				cfg.Order[i] = providerkey.Kind(k)
-			}
-			if err := a.saveConfig(cfg); err != nil {
-				return err
-			}
-			fmt.Fprintf(a.d.Out, "Order of preference: %s.\n", strings.Join(cfg.Order, ", "))
+			fmt.Fprintf(a.d.Out, "Order of preference: %s.\n", strings.Join(after.Order, ", "))
 			return nil
 		},
 	}
@@ -254,23 +222,19 @@ func (a *app) setNodeProvider(cmd *cobra.Command, args []string, timeout int) er
 	if timeout < 0 || timeout > 600 {
 		return errors.New("--timeout-seconds is 1 to 600")
 	}
-	cfg, err := a.loadConfigToSetProvider()
+	after, err := providerkey.NameNode(a.d.Config.Providers(a.workspace), providerport.Node{Address: addr, TimeoutSeconds: timeout})
 	if err != nil {
-		return err
-	}
-	cfg.Node = &NodeConfig{Address: addr, TimeoutSeconds: timeout}
-	if err := a.saveConfig(cfg); err != nil {
-		return err
+		return a.noSettings(err)
 	}
 	fmt.Fprintf(a.d.Out, "The node at %s is a chain provider of this workspace. It is not contacted until a command reads the chain.\n", addr)
-	a.noteRemovedProvider(cfg)
+	a.noteRemovedProvider(after)
 	if a.d.NodeAddressWarning != nil {
 		if w := a.d.NodeAddressWarning(addr); w != "" {
 			fmt.Fprintln(a.d.Err, w)
 		}
 	}
-	if cfg.Mode != ModeOnline {
-		fmt.Fprintf(a.d.Out, "The workspace mode is %s; spo mode set online makes the node the only source of chain reads.\n", cfg.Mode)
+	if after.Mode != ModeOnline {
+		fmt.Fprintf(a.d.Out, "The workspace mode is %s; spo mode set online makes the node the only source of chain reads.\n", after.Mode)
 	}
 	return nil
 }
@@ -308,19 +272,8 @@ func readEndpoint(raw string) providerkey.Endpoint {
 		Local: endpoint.PlainHTTP(raw), KeyInHost: endpoint.HasDemeterKey(raw), Extra: u.User != nil || u.RawQuery != "" || u.Fragment != ""}
 }
 
-// loadConfigToSetProvider is loadConfig for the command that names a provider:
-// a file that still names the removed provider is accepted, and loses it when
-// the command writes.
-func (a *app) loadConfigToSetProvider() (WorkspaceConfig, error) {
-	load := a.d.Config.LoadMigrating
-	if load == nil {
-		load = a.d.Config.Load
-	}
-	return a.loadConfigWith(load)
-}
-
-func (a *app) noteRemovedProvider(cfg WorkspaceConfig) {
-	if cfg.RemovedProvider {
+func (a *app) noteRemovedProvider(p providerport.Providers) {
+	if p.Removed {
 		fmt.Fprintf(a.d.Out, "The settings of Blockfrost, which spo no longer supports, were removed from %s. If its token is stored in the workspace, remove it with: spo provider token clear %s\n", configFile, removedProvider)
 	}
 }

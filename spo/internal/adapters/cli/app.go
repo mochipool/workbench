@@ -16,6 +16,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/custodyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
+	"github.com/mochipool/workbench/spo/internal/ports/providerport"
 )
 
 // Files of a workspace directory.
@@ -421,20 +422,28 @@ func (a *app) openSealed(ctx context.Context) (*session, error) {
 }
 
 // loadConfig reads spo.toml; absent is reported with a hint.
-func (a *app) loadConfig() (WorkspaceConfig, error) { return a.loadConfigWith(a.d.Config.Load) }
-
-func (a *app) loadConfigWith(load func(string) (WorkspaceConfig, error)) (WorkspaceConfig, error) {
-	c, err := load(a.workspace)
+func (a *app) loadConfig() (WorkspaceConfig, error) {
+	c, err := a.d.Config.Load(a.workspace)
 	if errors.Is(err, os.ErrNotExist) {
-		return WorkspaceConfig{}, fmt.Errorf("%s has no %s; create the workspace with: spo init --network <name>", a.workspace, configFile)
+		return WorkspaceConfig{}, a.noSettings(providerport.ErrNoSettings)
 	}
 	return c, err
 }
 
+// noSettings says how the workspace gets the settings file that is not there; any other
+// error stays as it is.
+func (a *app) noSettings(err error) error {
+	if errors.Is(err, providerport.ErrNoSettings) {
+		return fmt.Errorf("%s has no %s; create the workspace with: spo init --network <name>", a.workspace, configFile)
+	}
+	return err
+}
+
 // saveConfig writes spo.toml back. Every command that rewrites the file goes
-// through here: settings read from a file that was untrusted for a reason of
-// its own are refused and nothing is written (SPO-Xunlock-PRE-051). The
-// adapter's Save checks the file on disk again.
+// through here, but for the ones that name providers, which app/providerkey holds
+// to the same rule: settings read from a file that was untrusted for a reason of
+// its own are refused and nothing is written (SPO-Xunlock-PRE-051). The adapter's
+// Save checks the file on disk again.
 func (a *app) saveConfig(cfg WorkspaceConfig) error {
 	if cfg.RewriteRefusal != nil {
 		return cfg.RewriteRefusal

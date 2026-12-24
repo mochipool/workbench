@@ -81,6 +81,7 @@ var contextOf = map[string]ctx{
 
 	// ports
 	"internal/ports": portsBook, "internal/ports/labels": portsBook, "internal/ports/porttest": portsBook,
+	"internal/ports/providerport": chainAcc,
 	// questions to the chain in the words of domain/chain; the anti-corruption layer that answers them is chainAcc
 	"internal/ports/chainport": portsBook,
 	"internal/ports/keyport":   custody, "internal/ports/signatureport": custody, "internal/ports/factorport": custody, "internal/ports/wrapport": custody,
