@@ -1,0 +1,561 @@
+== koios, its own endpoint: provider set koios --yes
+Provider: koios at https://preview.koios.rest/api/v1
+
+This is a third-party service, not run by you. With it configured, every
+query tells it which pools, addresses and stake addresses you are interested
+in, every transaction you submit through it, and the network address your
+requests come from. It never receives your keys or your passphrase.
+
+Its answers cannot be checked here. The tool treats a failed or unreadable
+answer as "unknown", never as "nothing found", and stops where a wrong answer
+could do harm.
+koios (https://preview.koios.rest/api/v1) is a chain provider of this workspace.
+error: none
+files: spo.toml ----------
+-- spo.toml
+# spo workspace configuration. No secrets belong here.
+network = "preview"
+mode = "offline"
+
+[koios]
+url = "https://preview.koios.rest/api/v1"
+
+== koios, another endpoint, asked: provider set koios --url https://k.example/api/v1/
+Provider: koios at https://k.example/api/v1
+
+This is a third-party service, not run by you. With it configured, every
+query tells it which pools, addresses and stake addresses you are interested
+in, every transaction you submit through it, and the network address your
+requests come from. It never receives your keys or your passphrase.
+
+Its answers cannot be checked here. The tool treats a failed or unreadable
+answer as "unknown", never as "nothing found", and stops where a wrong answer
+could do harm.
+koios (https://k.example/api/v1) is a chain provider of this workspace.
+error: none
+files: spo.toml ----------
+-- spo.toml
+# spo workspace configuration. No secrets belong here.
+network = "preview"
+mode = "offline"
+
+[koios]
+url = "https://k.example/api/v1"
+
+== koios, refused: provider set koios
+Provider: koios at https://preview.koios.rest/api/v1
+
+This is a third-party service, not run by you. With it configured, every
+query tells it which pools, addresses and stake addresses you are interested
+in, every transaction you submit through it, and the network address your
+requests come from. It never receives your keys or your passphrase.
+
+Its answers cannot be checked here. The tool treats a failed or unreadable
+answer as "unknown", never as "nothing found", and stops where a wrong answer
+could do harm.
+error: not confirmed; nothing was changed
+files: spo.toml ----------
+-- spo.toml
+as it was
+
+== koios, nobody to ask: provider set koios
+Provider: koios at https://preview.koios.rest/api/v1
+
+This is a third-party service, not run by you. With it configured, every
+query tells it which pools, addresses and stake addresses you are interested
+in, every transaction you submit through it, and the network address your
+requests come from. It never receives your keys or your passphrase.
+
+Its answers cannot be checked here. The tool treats a failed or unreadable
+answer as "unknown", never as "nothing found", and stops where a wrong answer
+could do harm.
+error: no terminal to ask on; pass --yes to confirm
+files: spo.toml ----------
+-- spo.toml
+as it was
+
+== koios, in a full file: provider set koios --url https://k.example --yes
+Provider: koios at https://k.example
+
+This is a third-party service, not run by you. With it configured, every
+query tells it which pools, addresses and stake addresses you are interested
+in, every transaction you submit through it, and the network address your
+requests come from. It never receives your keys or your passphrase.
+
+Its answers cannot be checked here. The tool treats a failed or unreadable
+answer as "unknown", never as "nothing found", and stops where a wrong answer
+could do harm.
+koios (https://k.example) is a chain provider of this workspace.
+error: none
+files: spo.toml ----------
+-- spo.toml
+# spo workspace configuration. No secrets belong here.
+network = "preview"
+mode = "light"
+
+[koios]
+url = "https://k.example"
+parameters_url = "provider"
+
+[ogmios]
+url = "https://old.example"
+token_record = "mine"
+
+[node]
+address = "/run/node.socket"
+timeout_seconds = 7
+
+[provider]
+order = "koios,ogmios"
+same_host_ok = true
+
+[hardware]
+wait_seconds = 20
+
+[party]
+inbox = "in"
+outbox = "out"
+
+[tui]
+idle_lock = 5
+
+[mail]
+hold_padding = false
+
+[tailcat]
+port = 4000
+
+[ipfs]
+gateway = "https://gw.example/ipfs/"
+
+[vault]
+address = "https://vault.example:8200"
+key = "spo"
+auth = "token"
+
+== koios, a bad endpoint: provider set koios --url ftp://k.example --yes
+error: --url must be an absolute http(s) URL
+files: spo.toml ----------
+-- spo.toml
+as it was
+
+== koios, plain http: provider set koios --url http://k.example --yes
+Provider: koios at http://k.example
+
+This is a third-party service, not run by you. With it configured, every
+query tells it which pools, addresses and stake addresses you are interested
+in, every transaction you submit through it, and the network address your
+requests come from. It never receives your keys or your passphrase.
+
+Its answers cannot be checked here. The tool treats a failed or unreadable
+answer as "unknown", never as "nothing found", and stops where a wrong answer
+could do harm.
+koios (http://k.example) is a chain provider of this workspace.
+error: none
+files: spo.toml ----------
+-- spo.toml
+# spo workspace configuration. No secrets belong here.
+network = "preview"
+mode = "light"
+
+[koios]
+url = "http://k.example"
+parameters_url = "provider"
+
+[ogmios]
+url = "https://old.example"
+token_record = "mine"
+
+[node]
+address = "/run/node.socket"
+timeout_seconds = 7
+
+[provider]
+order = "koios,ogmios"
+same_host_ok = true
+
+[hardware]
+wait_seconds = 20
+
+[party]
+inbox = "in"
+outbox = "out"
+
+[tui]
+idle_lock = 5
+
+[mail]
+hold_padding = false
+
+[tailcat]
+port = 4000
+
+[ipfs]
+gateway = "https://gw.example/ipfs/"
+
+[vault]
+address = "https://vault.example:8200"
+key = "spo"
+auth = "token"
+
+== koios, a word too many: provider set koios x
+error: koios takes no address; give its endpoint with --url
+files: spo.toml ----------
+-- spo.toml
+as it was
+
+== demeter: provider set demeter --url https://d.example/ --yes
+Provider: demeter at https://d.example
+
+This is a third-party service, not run by you. With it configured, every
+query tells it which pools, addresses and stake addresses you are interested
+in, every transaction you submit through it, and the network address your
+requests come from. It never receives your keys or your passphrase.
+
+Its answers cannot be checked here. The tool treats a failed or unreadable
+answer as "unknown", never as "nothing found", and stops where a wrong answer
+could do harm.
+demeter (https://d.example) is a chain provider of this workspace.
+A stored API key is sent only to the endpoint it was stored for. Store one for this endpoint with: spo provider token set demeter
+error: none
+files: spo.toml ----------
+-- spo.toml
+# spo workspace configuration. No secrets belong here.
+network = "preview"
+mode = "offline"
+
+[ogmios]
+url = "https://d.example"
+
+== demeter, no endpoint: provider set demeter --yes
+error: demeter has no default endpoint: give yours with: spo provider set demeter --url URL
+files: spo.toml ----------
+-- spo.toml
+as it was
+
+== ogmios, in a full file: provider set ogmios --url http://127.0.0.1:1337 --yes
+Provider: ogmios at http://127.0.0.1:1337
+
+This is a third-party service, not run by you. With it configured, every
+query tells it which pools, addresses and stake addresses you are interested
+in, every transaction you submit through it, and the network address your
+requests come from. It never receives your keys or your passphrase.
+
+Its answers cannot be checked here. The tool treats a failed or unreadable
+answer as "unknown", never as "nothing found", and stops where a wrong answer
+could do harm.
+ogmios (http://127.0.0.1:1337) is a chain provider of this workspace.
+A stored API key is sent only to the endpoint it was stored for. Store one for this endpoint with: spo provider token set ogmios
+error: none
+files: spo.toml ----------
+-- spo.toml
+# spo workspace configuration. No secrets belong here.
+network = "preview"
+mode = "light"
+
+[koios]
+url = "https://koios.example/api/v1"
+parameters_url = "provider"
+
+[ogmios]
+url = "http://127.0.0.1:1337"
+token_record = "mine"
+
+[node]
+address = "/run/node.socket"
+timeout_seconds = 7
+
+[provider]
+order = "koios,ogmios"
+same_host_ok = true
+
+[hardware]
+wait_seconds = 20
+
+[party]
+inbox = "in"
+outbox = "out"
+
+[tui]
+idle_lock = 5
+
+[mail]
+hold_padding = false
+
+[tailcat]
+port = 4000
+
+[ipfs]
+gateway = "https://gw.example/ipfs/"
+
+[vault]
+address = "https://vault.example:8200"
+key = "spo"
+auth = "token"
+
+== node: provider set node /run/n.socket
+The node at /run/n.socket is a chain provider of this workspace. It is not contacted until a command reads the chain.
+The workspace mode is offline; spo mode set online makes the node the only source of chain reads.
+error: none
+files: spo.toml ----------
+-- spo.toml
+# spo workspace configuration. No secrets belong here.
+network = "preview"
+mode = "offline"
+
+[node]
+address = "/run/n.socket"
+
+== node, in a full file: provider set node tcp://10.0.0.1:3001 --timeout-seconds 60
+The node at tcp://10.0.0.1:3001 is a chain provider of this workspace. It is not contacted until a command reads the chain.
+warning: the node address is plain TCP to a non-loopback host. Node-to-client has no authentication and no encryption; use an SSH or VPN tunnel and give a loopback address.
+The workspace mode is light; spo mode set online makes the node the only source of chain reads.
+error: none
+files: spo.toml ----------
+-- spo.toml
+# spo workspace configuration. No secrets belong here.
+network = "preview"
+mode = "light"
+
+[koios]
+url = "https://koios.example/api/v1"
+parameters_url = "provider"
+
+[ogmios]
+url = "https://old.example"
+token_record = "mine"
+
+[node]
+address = "tcp://10.0.0.1:3001"
+timeout_seconds = 60
+
+[provider]
+order = "koios,ogmios"
+same_host_ok = true
+
+[hardware]
+wait_seconds = 20
+
+[party]
+inbox = "in"
+outbox = "out"
+
+[tui]
+idle_lock = 5
+
+[mail]
+hold_padding = false
+
+[tailcat]
+port = 4000
+
+[ipfs]
+gateway = "https://gw.example/ipfs/"
+
+[vault]
+address = "https://vault.example:8200"
+key = "spo"
+auth = "token"
+
+== node, no address: provider set node
+error: name the node's socket: spo provider set node <socket path | unix:PATH | tcp://host:port>
+files: spo.toml ----------
+-- spo.toml
+as it was
+
+== node, a bad address: provider set node http://x
+error: address scheme in "http://x" is not supported; use a socket path or tcp://host:port
+files: spo.toml ----------
+-- spo.toml
+as it was
+
+== node, a bad time: provider set node /run/n.socket --timeout-seconds 601
+error: --timeout-seconds is 1 to 600
+files: spo.toml ----------
+-- spo.toml
+as it was
+
+== unknown: provider set other
+error: unknown provider "other"; the chain providers are node, koios and ogmios (demeter: an Ogmios hosted by Demeter)
+files: spo.toml ----------
+-- spo.toml
+as it was
+
+== blockfrost: provider set blockfrost
+error: Blockfrost support was removed from spo: the service has shut down; use: spo provider set demeter --url URL
+files: spo.toml ----------
+-- spo.toml
+as it was
+
+== order: provider order node demeter koios
+Order of preference: node, ogmios, koios.
+error: none
+files: spo.toml ----------
+-- spo.toml
+# spo workspace configuration. No secrets belong here.
+network = "preview"
+mode = "light"
+
+[koios]
+url = "https://koios.example/api/v1"
+parameters_url = "provider"
+
+[ogmios]
+url = "https://old.example"
+token_record = "mine"
+
+[node]
+address = "/run/node.socket"
+timeout_seconds = 7
+
+[provider]
+order = "node,ogmios,koios"
+same_host_ok = true
+
+[hardware]
+wait_seconds = 20
+
+[party]
+inbox = "in"
+outbox = "out"
+
+[tui]
+idle_lock = 5
+
+[mail]
+hold_padding = false
+
+[tailcat]
+port = 4000
+
+[ipfs]
+gateway = "https://gw.example/ipfs/"
+
+[vault]
+address = "https://vault.example:8200"
+key = "spo"
+auth = "token"
+
+== order, twice the same: provider order ogmios demeter
+error: [provider] order names ogmios twice: a second source must be a different provider
+files: spo.toml ----------
+-- spo.toml
+as it was
+
+== order, one that is not configured: provider order koios
+error: [provider] order names koios, which has no [koios] section
+files: spo.toml ----------
+-- spo.toml
+as it was
+
+== order, an unknown one: provider order other
+error: [provider] order names "other", which is not one of node, koios, ogmios
+files: spo.toml ----------
+-- spo.toml
+as it was
+
+== a removed provider: set koios: provider set koios --yes
+Provider: koios at https://preview.koios.rest/api/v1
+
+This is a third-party service, not run by you. With it configured, every
+query tells it which pools, addresses and stake addresses you are interested
+in, every transaction you submit through it, and the network address your
+requests come from. It never receives your keys or your passphrase.
+
+Its answers cannot be checked here. The tool treats a failed or unreadable
+answer as "unknown", never as "nothing found", and stops where a wrong answer
+could do harm.
+koios (https://preview.koios.rest/api/v1) is a chain provider of this workspace.
+The settings of Blockfrost, which spo no longer supports, were removed from spo.toml. If its token is stored in the workspace, remove it with: spo provider token clear blockfrost
+error: none
+files: spo.toml ----------
+-- spo.toml
+# spo workspace configuration. No secrets belong here.
+network = "preview"
+mode = "light"
+
+[koios]
+url = "https://preview.koios.rest/api/v1"
+
+[provider]
+order = "koios"
+same_host_ok = true
+
+== a removed provider: set node: provider set node /run/n.socket
+The node at /run/n.socket is a chain provider of this workspace. It is not contacted until a command reads the chain.
+The settings of Blockfrost, which spo no longer supports, were removed from spo.toml. If its token is stored in the workspace, remove it with: spo provider token clear blockfrost
+The workspace mode is light; spo mode set online makes the node the only source of chain reads.
+error: none
+files: spo.toml ----------
+-- spo.toml
+# spo workspace configuration. No secrets belong here.
+network = "preview"
+mode = "light"
+
+[koios]
+
+[node]
+address = "/run/n.socket"
+
+[provider]
+order = "koios"
+same_host_ok = true
+
+== a removed provider: order: provider order koios
+error: WS/spo.toml: [blockfrost]: Blockfrost support was removed from spo: the service has shut down (ADR 0016). Name its replacement with: spo provider set demeter --url <your Demeter Ogmios endpoint> (or spo provider set ogmios --url URL for your own); that also removes the [blockfrost] section and its place in the order
+files: spo.toml ----------
+-- spo.toml
+as it was
+
+== an unknown key: set: provider set koios --yes
+error: WS/spo.toml: line 4: unknown key "x"
+files: spo.toml ----------
+-- spo.toml
+as it was
+
+== an unknown key: order: provider order koios
+error: WS/spo.toml: line 45: unknown key "x" in [mail]
+files: spo.toml ----------
+-- spo.toml
+as it was
+
+== no file: set: provider set koios --yes
+error: WS has no spo.toml; create the workspace with: spo init --network <name>
+files: 
+-- spo.toml
+no file
+
+== no file: order: provider order koios
+error: WS has no spo.toml; create the workspace with: spo init --network <name>
+files: 
+-- spo.toml
+no file
+
+== a link: set: provider set koios --yes
+Provider: koios at https://preview.koios.rest/api/v1
+
+This is a third-party service, not run by you. With it configured, every
+query tells it which pools, addresses and stake addresses you are interested
+in, every transaction you submit through it, and the network address your
+requests come from. It never receives your keys or your passphrase.
+
+Its answers cannot be checked here. The tool treats a failed or unreadable
+answer as "unknown", never as "nothing found", and stops where a wrong answer
+could do harm.
+error: spo.toml cannot name a Vault or KMS backend: WS/spo.toml is a symbolic link (the file itself must be in the workspace directory). Inspect it (above all [vault] and [kms]: they decide where a Vault token or an AWS identity goes), then recreate it: write a new file in the workspace directory, owned by you and writable by you only (mode 0600), and rename it over WS/spo.toml; keep the workspace directory yours and closed to group and others (chmod 700 or 755). chmod 600 alone does not undo a link, a second name or another owner. The file is not rewritten: a rewrite would make its settings trusted; nothing was changed
+files: spo.toml L---------, spo.toml.real ----------
+-- spo.toml
+as it was
+
+== a link: node: provider set node /run/n.socket
+error: spo.toml cannot name a Vault or KMS backend: WS/spo.toml is a symbolic link (the file itself must be in the workspace directory). Inspect it (above all [vault] and [kms]: they decide where a Vault token or an AWS identity goes), then recreate it: write a new file in the workspace directory, owned by you and writable by you only (mode 0600), and rename it over WS/spo.toml; keep the workspace directory yours and closed to group and others (chmod 700 or 755). chmod 600 alone does not undo a link, a second name or another owner. The file is not rewritten: a rewrite would make its settings trusted; nothing was changed
+files: spo.toml L---------, spo.toml.real ----------
+-- spo.toml
+as it was
+
+== a link: order: provider order koios
+error: spo.toml cannot name a Vault or KMS backend: WS/spo.toml is a symbolic link (the file itself must be in the workspace directory). Inspect it (above all [vault] and [kms]: they decide where a Vault token or an AWS identity goes), then recreate it: write a new file in the workspace directory, owned by you and writable by you only (mode 0600), and rename it over WS/spo.toml; keep the workspace directory yours and closed to group and others (chmod 700 or 755). chmod 600 alone does not undo a link, a second name or another owner. The file is not rewritten: a rewrite would make its settings trusted; nothing was changed
+files: spo.toml L---------, spo.toml.real ----------
+-- spo.toml
+as it was
+

@@ -1,0 +1,1179 @@
+== standard: finished
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+output:
+  Created workspace in WS: network preview, mode offline.
+  The recovery key was written to file descriptor FD.
+
+  Next:
+    spo -C WS wallet new NAME --stake       a wallet with a stake key
+    spo -C WS pool keys generate POOL       the cold keys of a new pool
+    spo -C WS store backup FILE             a sealed copy, to keep somewhere else
+  This workspace is offline: it never uses the network, so it cannot open a session
+  with a peer (it exchanges files). To change that: spo -C WS mode set light
+  With one computer and no backup, NOTHING can be recovered if it is lost.
+error: none
+left:
+  spo.toml: settings of this run
+  workspace.spo: sealed
+  workspace.spo-journal: sealed
+  workspace.spo-shm: sealed
+  workspace.spo-wal: sealed
+  workspace.spo.head: sealed
+  workspace.spo.head.lock: sealed
+delivered: AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-FRST
+
+== standard: the recovery key cannot be delivered to its descriptor
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  remove workspace.spo
+  remove workspace.spo.head
+  remove workspace.spo.head.lock
+  remove workspace.spo-wal
+  remove workspace.spo-shm
+  remove workspace.spo-journal
+  remove spo.toml
+output:
+  Created workspace in WS: network preview, mode offline.
+error: cannot write to file descriptor FD: broken pipe. The workspace created by this run was removed because its recovery key was not delivered; run init again
+left:
+
+== standard: the recovery key would go to a file
+output:
+
+error: secret output descriptor refused: --recovery-key-fd FD is a regular file; a secret is never written to a file: pass the write end of a pipe (to a password manager, or to the process that consumes the secret), or omit --recovery-key-fd to have it shown once on the terminal
+left:
+
+== standard: the recovery key is shown and not confirmed
+  ask: New passphrase: 
+  ask: Repeat the passphrase: 
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  ask: To confirm, type the LAST group of the recovery key (4 characters): 
+  ask: To confirm, type the LAST group of the recovery key (4 characters): 
+  ask: To confirm, type the LAST group of the recovery key (4 characters): 
+output:
+  Created workspace in WS: network preview, mode offline.
+
+  RECOVERY KEY. Write it down on paper now and keep it somewhere safe and
+  separate from this machine. It is shown only once. It opens this workspace if
+  the passphrase is lost (spo store recover), and nothing else can.
+
+      AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-FRST
+
+  That is not the last group. Try again.
+  That is not the last group. Try again.
+  That is not the last group. Try again.
+error: the recovery key was not confirmed; it is the valid key of the workspace but you did not show it was written down. If you did not write it down, make a new one with: spo store recovery-key new
+left:
+  spo.toml: settings of this run
+  workspace.spo: sealed
+  workspace.spo-journal: sealed
+  workspace.spo-shm: sealed
+  workspace.spo-wal: sealed
+  workspace.spo.head: sealed
+  workspace.spo.head.lock: sealed
+
+== standard: the store cannot be made
+  make spo.toml
+  store: init WS/workspace.spo
+  remove spo.toml
+output:
+
+error: no space left on device
+left:
+delivered: 
+
+== standard: a workspace is there
+output:
+
+error: WS already holds a workspace (workspace.spo or spo.toml exists); init never replaces one
+left:
+  spo.toml: old settings
+  workspace.spo: throwaway
+  workspace.spo-journal: throwaway
+  workspace.spo-shm: throwaway
+  workspace.spo-wal: throwaway
+  workspace.spo.head: throwaway
+  workspace.spo.head.lock: throwaway
+delivered: 
+
+== standard: a sealed file with no settings is there
+output:
+
+error: WS already holds a workspace (workspace.spo or spo.toml exists); init never replaces one
+left:
+  workspace.spo: throwaway
+delivered: 
+
+== standard: settings alone are there
+output:
+
+error: WS already holds a workspace (workspace.spo or spo.toml exists); init never replaces one
+left:
+  spo.toml: old settings
+delivered: 
+
+== standard: side files alone are there
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+output:
+  Created workspace in WS: network preview, mode offline.
+  The recovery key was written to file descriptor FD.
+
+  Next:
+    spo -C WS wallet new NAME --stake       a wallet with a stake key
+    spo -C WS pool keys generate POOL       the cold keys of a new pool
+    spo -C WS store backup FILE             a sealed copy, to keep somewhere else
+  This workspace is offline: it never uses the network, so it cannot open a session
+  with a peer (it exchanges files). To change that: spo -C WS mode set light
+  With one computer and no backup, NOTHING can be recovered if it is lost.
+error: none
+left:
+  spo.toml: settings of this run
+  workspace.spo: sealed
+  workspace.spo-journal: sealed
+  workspace.spo-shm: sealed
+  workspace.spo-wal: sealed
+  workspace.spo.head: sealed
+  workspace.spo.head.lock: sealed
+delivered: AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-FRST
+
+== standard: the sealed file is a dangling link
+output:
+
+error: WS already holds a workspace (workspace.spo or spo.toml exists); init never replaces one
+left:
+  workspace.spo -> none
+delivered: 
+
+== standard: the settings are a link
+output:
+
+error: WS already holds a workspace (workspace.spo or spo.toml exists); init never replaces one
+left:
+  spo.toml -> spo.toml
+delivered: 
+
+== policy: finished
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  store: describe WS/workspace.spo
+  make workspace.spo.init-pending
+  store: open WS/workspace.spo
+  store: rotate to hardware
+  store: close
+  remove workspace.spo.init-pending
+output:
+  Created workspace in WS: network preview, mode offline, policy hardware.
+  No checkpoint key is enrolled: backups to a sink are not signed and a long-lived pin cannot restore them. Enroll one with: spo workspace checkpoint-key enroll --checkpoint-device DEVICE
+  The recovery key was written to file descriptor FD.
+
+  Next:
+    spo -C WS wallet new NAME --stake       a wallet with a stake key
+    spo -C WS pool keys generate POOL       the cold keys of a new pool
+    spo -C WS store backup FILE             a sealed copy, to keep somewhere else
+  This workspace is offline: it never uses the network, so it cannot open a session
+  with a peer (it exchanges files). To change that: spo -C WS mode set light
+  With one computer and no backup, NOTHING can be recovered if it is lost.
+error: none
+left:
+  spo.toml: settings of this run
+  workspace.spo: sealed
+  workspace.spo-journal: sealed
+  workspace.spo-shm: sealed
+  workspace.spo-wal: sealed
+  workspace.spo.head: sealed
+  workspace.spo.head.lock: sealed
+delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
+
+== policy: the store cannot be made
+  make spo.toml
+  store: init WS/workspace.spo
+  remove spo.toml
+output:
+
+error: no space left on device
+left:
+delivered: 
+
+== policy: the first file cannot be read, so it is not marked
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  store: describe WS/workspace.spo
+  remove workspace.spo
+  remove workspace.spo.head
+  remove workspace.spo.head.lock
+  remove workspace.spo-wal
+  remove workspace.spo-shm
+  remove workspace.spo-journal
+  remove spo.toml
+output:
+
+error: cannot be read
+left:
+delivered: 
+
+== policy: another marker appears before this run's
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  make workspace.spo.init-pending
+  store: describe WS/workspace.spo
+  remove workspace.spo
+  remove workspace.spo.head
+  remove workspace.spo.head.lock
+  remove workspace.spo-wal
+  remove workspace.spo-shm
+  remove workspace.spo-journal
+  remove spo.toml
+output:
+
+error: open WS/workspace.spo.init-pending: file exists
+left:
+  workspace.spo.init-pending: of another run
+delivered: 
+
+== policy: the first file does not open
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  store: describe WS/workspace.spo
+  make workspace.spo.init-pending
+  store: open WS/workspace.spo
+  remove workspace.spo
+  remove workspace.spo.head
+  remove workspace.spo.head.lock
+  remove workspace.spo-wal
+  remove workspace.spo-shm
+  remove workspace.spo-journal
+  remove spo.toml
+  remove workspace.spo.init-pending
+output:
+
+error: cannot be opened. The workspace created by this run was removed
+left:
+delivered: 
+
+== policy: the rotation fails
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  store: describe WS/workspace.spo
+  make workspace.spo.init-pending
+  store: open WS/workspace.spo
+  store: rotate to hardware
+  store: close
+  remove workspace.spo
+  remove workspace.spo.head
+  remove workspace.spo.head.lock
+  remove workspace.spo-wal
+  remove workspace.spo-shm
+  remove workspace.spo-journal
+  remove spo.toml
+  remove workspace.spo.init-pending
+output:
+
+error: the authenticator was removed. The workspace created by this run was removed
+left:
+delivered: 
+
+== policy: unknown outcome, it took effect
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  store: describe WS/workspace.spo
+  make workspace.spo.init-pending
+  store: open WS/workspace.spo
+  store: rotate to hardware
+  store: close
+  store: describe WS/workspace.spo
+  remove workspace.spo.init-pending
+output:
+  Created workspace in WS: network preview, mode offline, policy hardware.
+  No checkpoint key is enrolled: backups to a sink are not signed and a long-lived pin cannot restore them. Enroll one with: spo workspace checkpoint-key enroll --checkpoint-device DEVICE
+  The recovery key was written to file descriptor FD.
+
+  Next:
+    spo -C WS wallet new NAME --stake       a wallet with a stake key
+    spo -C WS pool keys generate POOL       the cold keys of a new pool
+    spo -C WS store backup FILE             a sealed copy, to keep somewhere else
+  This workspace is offline: it never uses the network, so it cannot open a session
+  with a peer (it exchanges files). To change that: spo -C WS mode set light
+  With one computer and no backup, NOTHING can be recovered if it is lost.
+error: none
+left:
+  spo.toml: settings of this run
+  workspace.spo: sealed
+  workspace.spo-journal: sealed
+  workspace.spo-shm: sealed
+  workspace.spo-wal: sealed
+  workspace.spo.head: sealed
+  workspace.spo.head.lock: sealed
+delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
+
+== policy: unknown outcome, it did not take effect
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  store: describe WS/workspace.spo
+  make workspace.spo.init-pending
+  store: open WS/workspace.spo
+  store: rotate to hardware
+  store: close
+  store: describe WS/workspace.spo
+  remove workspace.spo
+  remove workspace.spo.head
+  remove workspace.spo.head.lock
+  remove workspace.spo-wal
+  remove workspace.spo-shm
+  remove workspace.spo-journal
+  remove spo.toml
+  remove workspace.spo.init-pending
+output:
+
+error: the rotation to hardware did not take effect (its outcome was unknown, and the file is still standard); the workspace created by this run was removed: run init again
+left:
+delivered: 
+
+== policy: unknown outcome, the file cannot be read
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  store: describe WS/workspace.spo
+  make workspace.spo.init-pending
+  store: open WS/workspace.spo
+  store: rotate to hardware
+  store: close
+  store: describe WS/workspace.spo
+output:
+  WARNING: the workspace could not confirm whether the policy change was stored. The recovery key below is valid ONLY IF it took effect.
+  The recovery key was written to file descriptor FD.
+error: the outcome of creating the workspace under policy hardware is unknown, and the file was kept (with workspace.spo.init-pending). Run `spo workspace policy show`: if it says hardware, the workspace is complete and the key just shown is its recovery key; if it says standard, run init again and confirm the removal of the unfinished file [an outcome that is unknown]
+left:
+  spo.toml: settings of this run
+  workspace.spo: sealed
+  workspace.spo-journal: sealed
+  workspace.spo-shm: sealed
+  workspace.spo-wal: sealed
+  workspace.spo.head: sealed
+  workspace.spo.head.lock: sealed
+  workspace.spo.init-pending: a marker of this run
+delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
+
+== policy: unknown outcome, the file cannot be read, the key cannot be delivered
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  store: describe WS/workspace.spo
+  make workspace.spo.init-pending
+  store: open WS/workspace.spo
+  store: rotate to hardware
+  store: close
+  store: describe WS/workspace.spo
+output:
+  WARNING: the workspace could not confirm whether the policy change was stored. The recovery key below is valid ONLY IF it took effect.
+error: the outcome of creating the workspace under policy hardware is unknown, and the file was kept (with workspace.spo.init-pending). Run `spo workspace policy show`: if it says hardware, the workspace is complete and the key just shown is its recovery key; if it says standard, run init again and confirm the removal of the unfinished file (cannot write to file descriptor FD: broken pipe) [an outcome that is unknown]
+left:
+  spo.toml: settings of this run
+  workspace.spo: sealed
+  workspace.spo-journal: sealed
+  workspace.spo-shm: sealed
+  workspace.spo-wal: sealed
+  workspace.spo.head: sealed
+  workspace.spo.head.lock: sealed
+  workspace.spo.init-pending: a marker of this run
+
+== policy: finished, the recovery key cannot be delivered
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  store: describe WS/workspace.spo
+  make workspace.spo.init-pending
+  store: open WS/workspace.spo
+  store: rotate to hardware
+  store: close
+  remove workspace.spo.init-pending
+  remove workspace.spo
+  remove workspace.spo.head
+  remove workspace.spo.head.lock
+  remove workspace.spo-wal
+  remove workspace.spo-shm
+  remove workspace.spo-journal
+  remove spo.toml
+output:
+  Created workspace in WS: network preview, mode offline, policy hardware.
+  No checkpoint key is enrolled: backups to a sink are not signed and a long-lived pin cannot restore them. Enroll one with: spo workspace checkpoint-key enroll --checkpoint-device DEVICE
+error: cannot write to file descriptor FD: broken pipe. The workspace created by this run was removed because its recovery key was not delivered; run init again
+left:
+
+== policy: finished, the recovery key is shown and not confirmed
+  ask: Mode [offline/light/online]: 
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  store: describe WS/workspace.spo
+  make workspace.spo.init-pending
+  store: open WS/workspace.spo
+  store: rotate to hardware
+  store: close
+  remove workspace.spo.init-pending
+  ask: To confirm, type the LAST group of the recovery key (4 characters): 
+  ask: To confirm, type the LAST group of the recovery key (4 characters): 
+  ask: To confirm, type the LAST group of the recovery key (4 characters): 
+  remove workspace.spo
+  remove workspace.spo.head
+  remove workspace.spo.head.lock
+  remove workspace.spo-wal
+  remove workspace.spo-shm
+  remove workspace.spo-journal
+  remove spo.toml
+output:
+  Which mode? It can be changed later with: spo mode set
+    1  offline  for an air-gapped computer: nothing is ever sent over a network, so
+                there are no sessions with peers (you exchange files)
+    2  light    asks a public provider (Koios; or Demeter) about the chain; sessions
+                with peers work
+    3  online   asks your own Cardano node; sessions with peers work
+  Created workspace in WS: network preview, mode offline, policy hardware.
+  No checkpoint key is enrolled: backups to a sink are not signed and a long-lived pin cannot restore them. Enroll one with: spo workspace checkpoint-key enroll --checkpoint-device DEVICE
+
+  RECOVERY KEY. Write it down on paper now and keep it somewhere safe and
+  separate from this machine. It is shown only once. It opens this workspace if
+  the passphrase is lost (spo store recover), and nothing else can.
+
+      BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
+
+  That is not the last group. Try again.
+  That is not the last group. Try again.
+  That is not the last group. Try again.
+error: the recovery key was not confirmed; it is the valid key of the workspace but you did not show it was written down. If you did not write it down, make a new one with: spo store recovery-key new. The workspace created by this run was removed because its recovery key was not delivered; run init again
+left:
+
+== policy: the rotation fails and a side file cannot be removed
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  store: describe WS/workspace.spo
+  make workspace.spo.init-pending
+  store: open WS/workspace.spo
+  store: rotate to hardware
+  remove workspace.spo-wal
+  make workspace.spo-wal
+  store: close
+  remove workspace.spo
+  remove workspace.spo.head
+  remove workspace.spo.head.lock
+  remove workspace.spo-shm
+  remove workspace.spo-journal
+  remove spo.toml
+  remove workspace.spo.init-pending
+output:
+
+error: the authenticator was removed. The workspace created by this run was removed
+left:
+  workspace.spo-wal: d---------
+  workspace.spo-wal/file: in the way
+delivered: 
+
+== unfinished: no answer can be asked for
+  store: describe WS/workspace.spo
+  ask: An earlier `init --policy hardware|strict` in WS was interrupted before it finished: workspace.spo is its unfinished first workspace, made with a random passphrase that no longer exists, so nothing can open it and it holds no keys. Remove it and start again? [y/N] 
+output:
+
+error: no terminal to ask on; pass --yes to confirm (an interrupted init left workspace.spo; to remove it pass --remove-unfinished)
+left:
+  spo.toml: old settings
+  workspace.spo: throwaway
+  workspace.spo-journal: throwaway
+  workspace.spo-shm: throwaway
+  workspace.spo-wal: throwaway
+  workspace.spo.head: throwaway
+  workspace.spo.head.lock: throwaway
+  workspace.spo.init-pending: {"policy":"hardware","started":"2026-12-01T00:00:00Z","id":"01020304"}
+delivered: 
+
+== unfinished: the answer is no
+  store: describe WS/workspace.spo
+  ask: An earlier `init --policy hardware|strict` in WS was interrupted before it finished: workspace.spo is its unfinished first workspace, made with a random passphrase that no longer exists, so nothing can open it and it holds no keys. Remove it and start again? [y/N] 
+output:
+
+error: an interrupted init left an unfinished workspace.spo in WS; nothing was removed
+left:
+  spo.toml: old settings
+  workspace.spo: throwaway
+  workspace.spo-journal: throwaway
+  workspace.spo-shm: throwaway
+  workspace.spo-wal: throwaway
+  workspace.spo.head: throwaway
+  workspace.spo.head.lock: throwaway
+  workspace.spo.init-pending: {"policy":"hardware","started":"2026-12-01T00:00:00Z","id":"01020304"}
+delivered: 
+
+== unfinished: the answer is yes
+  store: describe WS/workspace.spo
+  ask: An earlier `init --policy hardware|strict` in WS was interrupted before it finished: workspace.spo is its unfinished first workspace, made with a random passphrase that no longer exists, so nothing can open it and it holds no keys. Remove it and start again? [y/N] 
+  remove workspace.spo
+  remove workspace.spo.head
+  remove workspace.spo.head.lock
+  remove workspace.spo-wal
+  remove workspace.spo-shm
+  remove workspace.spo-journal
+  remove spo.toml
+  remove workspace.spo.init-pending
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  store: describe WS/workspace.spo
+  make workspace.spo.init-pending
+  store: open WS/workspace.spo
+  store: rotate to hardware
+  store: close
+  remove workspace.spo.init-pending
+output:
+  Created workspace in WS: network preview, mode offline, policy hardware.
+  No checkpoint key is enrolled: backups to a sink are not signed and a long-lived pin cannot restore them. Enroll one with: spo workspace checkpoint-key enroll --checkpoint-device DEVICE
+  The recovery key was written to file descriptor FD.
+
+  Next:
+    spo -C WS wallet new NAME --stake       a wallet with a stake key
+    spo -C WS pool keys generate POOL       the cold keys of a new pool
+    spo -C WS store backup FILE             a sealed copy, to keep somewhere else
+  This workspace is offline: it never uses the network, so it cannot open a session
+  with a peer (it exchanges files). To change that: spo -C WS mode set light
+  With one computer and no backup, NOTHING can be recovered if it is lost.
+error: none
+left:
+  spo.toml: settings of this run
+  workspace.spo: sealed
+  workspace.spo-journal: sealed
+  workspace.spo-shm: sealed
+  workspace.spo-wal: sealed
+  workspace.spo.head: sealed
+  workspace.spo.head.lock: sealed
+delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
+
+== unfinished: confirmed by flag
+  store: describe WS/workspace.spo
+  remove workspace.spo
+  remove workspace.spo.head
+  remove workspace.spo.head.lock
+  remove workspace.spo-wal
+  remove workspace.spo-shm
+  remove workspace.spo-journal
+  remove spo.toml
+  remove workspace.spo.init-pending
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  store: describe WS/workspace.spo
+  make workspace.spo.init-pending
+  store: open WS/workspace.spo
+  store: rotate to hardware
+  store: close
+  remove workspace.spo.init-pending
+output:
+  Created workspace in WS: network preview, mode offline, policy hardware.
+  No checkpoint key is enrolled: backups to a sink are not signed and a long-lived pin cannot restore them. Enroll one with: spo workspace checkpoint-key enroll --checkpoint-device DEVICE
+  The recovery key was written to file descriptor FD.
+
+  Next:
+    spo -C WS wallet new NAME --stake       a wallet with a stake key
+    spo -C WS pool keys generate POOL       the cold keys of a new pool
+    spo -C WS store backup FILE             a sealed copy, to keep somewhere else
+  This workspace is offline: it never uses the network, so it cannot open a session
+  with a peer (it exchanges files). To change that: spo -C WS mode set light
+  With one computer and no backup, NOTHING can be recovered if it is lost.
+error: none
+left:
+  spo.toml: settings of this run
+  workspace.spo: sealed
+  workspace.spo-journal: sealed
+  workspace.spo-shm: sealed
+  workspace.spo-wal: sealed
+  workspace.spo.head: sealed
+  workspace.spo.head.lock: sealed
+delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
+
+== unfinished: confirmed by flag, no side files
+  store: describe WS/workspace.spo
+  remove workspace.spo
+  remove workspace.spo.init-pending
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  store: describe WS/workspace.spo
+  make workspace.spo.init-pending
+  store: open WS/workspace.spo
+  store: rotate to hardware
+  store: close
+  remove workspace.spo.init-pending
+output:
+  Created workspace in WS: network preview, mode offline, policy hardware.
+  No checkpoint key is enrolled: backups to a sink are not signed and a long-lived pin cannot restore them. Enroll one with: spo workspace checkpoint-key enroll --checkpoint-device DEVICE
+  The recovery key was written to file descriptor FD.
+
+  Next:
+    spo -C WS wallet new NAME --stake       a wallet with a stake key
+    spo -C WS pool keys generate POOL       the cold keys of a new pool
+    spo -C WS store backup FILE             a sealed copy, to keep somewhere else
+  This workspace is offline: it never uses the network, so it cannot open a session
+  with a peer (it exchanges files). To change that: spo -C WS mode set light
+  With one computer and no backup, NOTHING can be recovered if it is lost.
+error: none
+left:
+  spo.toml: settings of this run
+  workspace.spo: sealed
+  workspace.spo-journal: sealed
+  workspace.spo-shm: sealed
+  workspace.spo-wal: sealed
+  workspace.spo.head: sealed
+  workspace.spo.head.lock: sealed
+delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
+
+== unfinished: found by a standard init
+  store: describe WS/workspace.spo
+  remove workspace.spo
+  remove workspace.spo.head
+  remove workspace.spo.head.lock
+  remove workspace.spo-wal
+  remove workspace.spo-shm
+  remove workspace.spo-journal
+  remove spo.toml
+  remove workspace.spo.init-pending
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+output:
+  Created workspace in WS: network preview, mode offline.
+  The recovery key was written to file descriptor FD.
+
+  Next:
+    spo -C WS wallet new NAME --stake       a wallet with a stake key
+    spo -C WS pool keys generate POOL       the cold keys of a new pool
+    spo -C WS store backup FILE             a sealed copy, to keep somewhere else
+  This workspace is offline: it never uses the network, so it cannot open a session
+  with a peer (it exchanges files). To change that: spo -C WS mode set light
+  With one computer and no backup, NOTHING can be recovered if it is lost.
+error: none
+left:
+  spo.toml: settings of this run
+  workspace.spo: sealed
+  workspace.spo-journal: sealed
+  workspace.spo-shm: sealed
+  workspace.spo-wal: sealed
+  workspace.spo.head: sealed
+  workspace.spo.head.lock: sealed
+delivered: AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-FRST
+
+== unfinished: the files are links
+  store: describe WS/workspace.spo
+  remove workspace.spo
+  remove workspace.spo.head
+  remove workspace.spo.head.lock
+  remove workspace.spo-wal
+  remove workspace.spo-shm
+  remove workspace.spo-journal
+  remove spo.toml
+  remove workspace.spo.init-pending
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  store: describe WS/workspace.spo
+  make workspace.spo.init-pending
+  store: open WS/workspace.spo
+  store: rotate to hardware
+  store: close
+  remove workspace.spo.init-pending
+output:
+  Created workspace in WS: network preview, mode offline, policy hardware.
+  No checkpoint key is enrolled: backups to a sink are not signed and a long-lived pin cannot restore them. Enroll one with: spo workspace checkpoint-key enroll --checkpoint-device DEVICE
+  The recovery key was written to file descriptor FD.
+
+  Next:
+    spo -C WS wallet new NAME --stake       a wallet with a stake key
+    spo -C WS pool keys generate POOL       the cold keys of a new pool
+    spo -C WS store backup FILE             a sealed copy, to keep somewhere else
+  This workspace is offline: it never uses the network, so it cannot open a session
+  with a peer (it exchanges files). To change that: spo -C WS mode set light
+  With one computer and no backup, NOTHING can be recovered if it is lost.
+error: none
+left:
+  spo.toml: settings of this run
+  workspace.spo: sealed
+  workspace.spo-journal: sealed
+  workspace.spo-shm: sealed
+  workspace.spo-wal: sealed
+  workspace.spo.head: sealed
+  workspace.spo.head.lock: sealed
+delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
+
+== unfinished: an empty directory in the place of a side file
+  store: describe WS/workspace.spo
+  remove workspace.spo
+  remove workspace.spo.head
+  remove workspace.spo.head.lock
+  remove workspace.spo-wal
+  remove workspace.spo-shm
+  remove workspace.spo-journal
+  remove spo.toml
+  remove workspace.spo.init-pending
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  store: describe WS/workspace.spo
+  make workspace.spo.init-pending
+  store: open WS/workspace.spo
+  store: rotate to hardware
+  store: close
+  remove workspace.spo.init-pending
+output:
+  Created workspace in WS: network preview, mode offline, policy hardware.
+  No checkpoint key is enrolled: backups to a sink are not signed and a long-lived pin cannot restore them. Enroll one with: spo workspace checkpoint-key enroll --checkpoint-device DEVICE
+  The recovery key was written to file descriptor FD.
+
+  Next:
+    spo -C WS wallet new NAME --stake       a wallet with a stake key
+    spo -C WS pool keys generate POOL       the cold keys of a new pool
+    spo -C WS store backup FILE             a sealed copy, to keep somewhere else
+  This workspace is offline: it never uses the network, so it cannot open a session
+  with a peer (it exchanges files). To change that: spo -C WS mode set light
+  With one computer and no backup, NOTHING can be recovered if it is lost.
+error: none
+left:
+  spo.toml: settings of this run
+  workspace.spo: sealed
+  workspace.spo-journal: sealed
+  workspace.spo-shm: sealed
+  workspace.spo-wal: sealed
+  workspace.spo.head: sealed
+  workspace.spo.head.lock: sealed
+delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
+
+== unfinished: a side file that cannot be removed
+  store: describe WS/workspace.spo
+  remove workspace.spo
+  remove workspace.spo.head
+  remove workspace.spo.head.lock
+  remove workspace.spo-wal
+  remove workspace.spo-journal
+  remove spo.toml
+  remove workspace.spo.init-pending
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-journal
+  store: describe WS/workspace.spo
+  make workspace.spo.init-pending
+  store: open WS/workspace.spo
+  store: rotate to hardware
+  store: close
+  remove workspace.spo.init-pending
+output:
+  Created workspace in WS: network preview, mode offline, policy hardware.
+  No checkpoint key is enrolled: backups to a sink are not signed and a long-lived pin cannot restore them. Enroll one with: spo workspace checkpoint-key enroll --checkpoint-device DEVICE
+  The recovery key was written to file descriptor FD.
+
+  Next:
+    spo -C WS wallet new NAME --stake       a wallet with a stake key
+    spo -C WS pool keys generate POOL       the cold keys of a new pool
+    spo -C WS store backup FILE             a sealed copy, to keep somewhere else
+  This workspace is offline: it never uses the network, so it cannot open a session
+  with a peer (it exchanges files). To change that: spo -C WS mode set light
+  With one computer and no backup, NOTHING can be recovered if it is lost.
+error: none
+left:
+  spo.toml: settings of this run
+  workspace.spo: sealed
+  workspace.spo-journal: sealed
+  workspace.spo-shm: d---------
+  workspace.spo-shm/file: in the way
+  workspace.spo-wal: sealed
+  workspace.spo.head: sealed
+  workspace.spo.head.lock: sealed
+delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
+
+== unfinished: the sealed file cannot be removed
+  store: describe WS/workspace.spo
+  remove workspace.spo.head
+  remove workspace.spo.head.lock
+  remove workspace.spo-wal
+  remove workspace.spo-shm
+  remove workspace.spo-journal
+  remove spo.toml
+  remove workspace.spo.init-pending
+output:
+
+error: WS already holds a workspace (workspace.spo or spo.toml exists); init never replaces one
+left:
+  workspace.spo: d---------
+  workspace.spo/file: in the way
+delivered: 
+
+== unfinished: the sealed file goes while the question waits
+  store: describe WS/workspace.spo
+  ask: An earlier `init --policy hardware|strict` in WS was interrupted before it finished: workspace.spo is its unfinished first workspace, made with a random passphrase that no longer exists, so nothing can open it and it holds no keys. Remove it and start again? [y/N] 
+  remove workspace.spo
+  remove workspace.spo.init-pending
+output:
+
+error: WS already holds a workspace (workspace.spo or spo.toml exists); init never replaces one
+left:
+  spo.toml: old settings
+  workspace.spo-journal: throwaway
+  workspace.spo-shm: throwaway
+  workspace.spo-wal: throwaway
+  workspace.spo.head: throwaway
+  workspace.spo.head.lock: throwaway
+delivered: 
+
+== a marker alone
+  remove workspace.spo.init-pending
+  make spo.toml
+  store: init WS/workspace.spo
+  make workspace.spo
+  make workspace.spo.head
+  make workspace.spo.head.lock
+  make workspace.spo-wal
+  make workspace.spo-shm
+  make workspace.spo-journal
+  store: describe WS/workspace.spo
+  make workspace.spo.init-pending
+  store: open WS/workspace.spo
+  store: rotate to hardware
+  store: close
+  remove workspace.spo.init-pending
+output:
+  Created workspace in WS: network preview, mode offline, policy hardware.
+  No checkpoint key is enrolled: backups to a sink are not signed and a long-lived pin cannot restore them. Enroll one with: spo workspace checkpoint-key enroll --checkpoint-device DEVICE
+  The recovery key was written to file descriptor FD.
+
+  Next:
+    spo -C WS wallet new NAME --stake       a wallet with a stake key
+    spo -C WS pool keys generate POOL       the cold keys of a new pool
+    spo -C WS store backup FILE             a sealed copy, to keep somewhere else
+  This workspace is offline: it never uses the network, so it cannot open a session
+  with a peer (it exchanges files). To change that: spo -C WS mode set light
+  With one computer and no backup, NOTHING can be recovered if it is lost.
+error: none
+left:
+  spo.toml: settings of this run
+  workspace.spo: sealed
+  workspace.spo-journal: sealed
+  workspace.spo-shm: sealed
+  workspace.spo-wal: sealed
+  workspace.spo.head: sealed
+  workspace.spo.head.lock: sealed
+delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
+
+== a marker beside settings alone
+  remove workspace.spo.init-pending
+output:
+
+error: WS already holds a workspace (workspace.spo or spo.toml exists); init never replaces one
+left:
+  spo.toml: old settings
+delivered: 
+
+== marker: beside a finished hardware workspace
+  store: describe WS/workspace.spo
+  remove workspace.spo.init-pending
+output:
+
+error: workspace.spo is a complete workspace (policy hardware); the stale marker workspace.spo.init-pending was removed and nothing else was touched. init never replaces a workspace
+left:
+  spo.toml: old settings
+  workspace.spo: throwaway
+  workspace.spo-journal: throwaway
+  workspace.spo-shm: throwaway
+  workspace.spo-wal: throwaway
+  workspace.spo.head: throwaway
+  workspace.spo.head.lock: throwaway
+delivered: 
+
+== marker: beside a finished strict workspace
+  store: describe WS/workspace.spo
+  remove workspace.spo.init-pending
+output:
+
+error: workspace.spo is a complete workspace (policy strict); the stale marker workspace.spo.init-pending was removed and nothing else was touched. init never replaces a workspace
+left:
+  spo.toml: old settings
+  workspace.spo: throwaway
+  workspace.spo-journal: throwaway
+  workspace.spo-shm: throwaway
+  workspace.spo-wal: throwaway
+  workspace.spo.head: throwaway
+  workspace.spo.head.lock: throwaway
+delivered: 
+
+== marker: the file cannot be read
+  store: describe WS/workspace.spo
+output:
+
+error: workspace.spo exists beside workspace.spo.init-pending, and it cannot be read (not a workspace): nothing was removed. Delete workspace.spo.init-pending by hand if it is stale
+left:
+  spo.toml: old settings
+  workspace.spo: throwaway
+  workspace.spo-journal: throwaway
+  workspace.spo-shm: throwaway
+  workspace.spo-wal: throwaway
+  workspace.spo.head: throwaway
+  workspace.spo.head.lock: throwaway
+  workspace.spo.init-pending: {"policy":"hardware","started":"2026-12-01T00:00:00Z","id":"01020304"}
+delivered: 
+
+== marker: another workspace id
+  store: describe WS/workspace.spo
+output:
+
+error: workspace.spo is not the unfinished workspace the marker workspace.spo.init-pending names (another workspace id, or it holds records, more history or other slots than a new one): nothing was removed. Delete workspace.spo.init-pending by hand if it is stale
+left:
+  spo.toml: old settings
+  workspace.spo: throwaway
+  workspace.spo-journal: throwaway
+  workspace.spo-shm: throwaway
+  workspace.spo-wal: throwaway
+  workspace.spo.head: throwaway
+  workspace.spo.head.lock: throwaway
+  workspace.spo.init-pending: {"policy":"hardware","started":"2026-12-01T00:00:00Z","id":"01020304"}
+delivered: 
+
+== marker: the workspace holds a record
+  store: describe WS/workspace.spo
+output:
+
+error: workspace.spo is not the unfinished workspace the marker workspace.spo.init-pending names (another workspace id, or it holds records, more history or other slots than a new one): nothing was removed. Delete workspace.spo.init-pending by hand if it is stale
+left:
+  spo.toml: old settings
+  workspace.spo: throwaway
+  workspace.spo-journal: throwaway
+  workspace.spo-shm: throwaway
+  workspace.spo-wal: throwaway
+  workspace.spo.head: throwaway
+  workspace.spo.head.lock: throwaway
+  workspace.spo.init-pending: {"policy":"hardware","started":"2026-12-01T00:00:00Z","id":"01020304"}
+delivered: 
+
+== marker: the workspace has a history
+  store: describe WS/workspace.spo
+output:
+
+error: workspace.spo is not the unfinished workspace the marker workspace.spo.init-pending names (another workspace id, or it holds records, more history or other slots than a new one): nothing was removed. Delete workspace.spo.init-pending by hand if it is stale
+left:
+  spo.toml: old settings
+  workspace.spo: throwaway
+  workspace.spo-journal: throwaway
+  workspace.spo-shm: throwaway
+  workspace.spo-wal: throwaway
+  workspace.spo.head: throwaway
+  workspace.spo.head.lock: throwaway
+  workspace.spo.init-pending: {"policy":"hardware","started":"2026-12-01T00:00:00Z","id":"01020304"}
+delivered: 
+
+== marker: the workspace has a third slot
+  store: describe WS/workspace.spo
+output:
+
+error: workspace.spo is not the unfinished workspace the marker workspace.spo.init-pending names (another workspace id, or it holds records, more history or other slots than a new one): nothing was removed. Delete workspace.spo.init-pending by hand if it is stale
+left:
+  spo.toml: old settings
+  workspace.spo: throwaway
+  workspace.spo-journal: throwaway
+  workspace.spo-shm: throwaway
+  workspace.spo-wal: throwaway
+  workspace.spo.head: throwaway
+  workspace.spo.head.lock: throwaway
+  workspace.spo.init-pending: {"policy":"hardware","started":"2026-12-01T00:00:00Z","id":"01020304"}
+delivered: 
+
+== marker: two slots of other kinds
+  store: describe WS/workspace.spo
+output:
+
+error: workspace.spo is not the unfinished workspace the marker workspace.spo.init-pending names (another workspace id, or it holds records, more history or other slots than a new one): nothing was removed. Delete workspace.spo.init-pending by hand if it is stale
+left:
+  spo.toml: old settings
+  workspace.spo: throwaway
+  workspace.spo-journal: throwaway
+  workspace.spo-shm: throwaway
+  workspace.spo-wal: throwaway
+  workspace.spo.head: throwaway
+  workspace.spo.head.lock: throwaway
+  workspace.spo.init-pending: {"policy":"hardware","started":"2026-12-01T00:00:00Z","id":"01020304"}
+delivered: 
+
+== marker: it names nothing
+output:
+
+error: workspace.spo.init-pending exists beside workspace.spo but does not name that file: nothing was removed. If workspace.spo is not a workspace you want, delete workspace.spo.init-pending by hand
+left:
+  spo.toml: old settings
+  workspace.spo: throwaway
+  workspace.spo-journal: throwaway
+  workspace.spo-shm: throwaway
+  workspace.spo-wal: throwaway
+  workspace.spo.head: throwaway
+  workspace.spo.head.lock: throwaway
+  workspace.spo.init-pending: {"policy":"hardware"}
+delivered: 
+
+== marker: it does not parse
+output:
+
+error: workspace.spo.init-pending exists beside workspace.spo but does not name that file: nothing was removed. If workspace.spo is not a workspace you want, delete workspace.spo.init-pending by hand
+left:
+  spo.toml: old settings
+  workspace.spo: throwaway
+  workspace.spo-journal: throwaway
+  workspace.spo-shm: throwaway
+  workspace.spo-wal: throwaway
+  workspace.spo.head: throwaway
+  workspace.spo.head.lock: throwaway
+  workspace.spo.init-pending: 01020304
+delivered: 
+
+== marker: it is a directory
+output:
+
+error: workspace.spo.init-pending exists beside workspace.spo but does not name that file: nothing was removed. If workspace.spo is not a workspace you want, delete workspace.spo.init-pending by hand
+left:
+  spo.toml: old settings
+  workspace.spo: throwaway
+  workspace.spo-journal: throwaway
+  workspace.spo-shm: throwaway
+  workspace.spo-wal: throwaway
+  workspace.spo.head: throwaway
+  workspace.spo.head.lock: throwaway
+  workspace.spo.init-pending: d---------
+delivered: 
+
+== marker: it is a dangling link
+output:
+
+error: workspace.spo.init-pending exists beside workspace.spo but does not name that file: nothing was removed. If workspace.spo is not a workspace you want, delete workspace.spo.init-pending by hand
+left:
+  spo.toml: old settings
+  workspace.spo: throwaway
+  workspace.spo-journal: throwaway
+  workspace.spo-shm: throwaway
+  workspace.spo-wal: throwaway
+  workspace.spo.head: throwaway
+  workspace.spo.head.lock: throwaway
+  workspace.spo.init-pending -> nowhere
+delivered: 
+
