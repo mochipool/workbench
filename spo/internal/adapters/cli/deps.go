@@ -84,11 +84,9 @@ type Deps struct {
 	// is plain TCP to a non-loopback host, "" otherwise. Nil: no warning.
 	NodeAddressWarning func(address string) string
 	Sealed             SealedOps
-	// ExportMaterial verifies the workspace file through the credential (the
-	// passphrase, or the factors when factors is not nil) and takes its raw
-	// snapshot, an object sealer and the record references, for `store convert
-	// --to-layout`. Nil where it is not available.
-	ExportMaterial func(ctx context.Context, path string, pass *secret.Buffer, factors *FactorOpen) (ExportTaken, error)
+	// ExportSource takes the workspace that `store convert --to-layout` writes out.
+	// Nil where it is not available.
+	ExportSource layoutport.WorkspaceTaker
 	// Shared is the workspace that is open in this program, for a driver that runs
 	// several commands over it (shared.go). Nil on the command line.
 	Shared *Shared
@@ -422,14 +420,6 @@ type LayoutDir struct {
 	Reader objectport.ObjectReader
 	Pins   layoutport.LayoutPins
 	Close  func() error
-}
-
-// ExportTaken is what ExportMaterial returns: the material of the exporter
-// (without its signing, which the command builds) and the checkpoint key record
-// as stored, nil when the workspace has none.
-type ExportTaken struct {
-	Material      layoutexport.Material
-	CheckpointKey []byte
 }
 
 // signerProfile renders a profile for display: role and operations.

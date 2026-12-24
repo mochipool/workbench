@@ -12,11 +12,11 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/adapters/sqlitestore"
 	"github.com/mochipool/workbench/spo/internal/adapters/vaultkms"
-	"github.com/mochipool/workbench/spo/internal/app/layoutexport"
 	"github.com/mochipool/workbench/spo/internal/domain/unlock"
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports/factorport"
+	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
 
@@ -365,10 +365,10 @@ func cachedRecovery(f func(context.Context) (*secret.Buffer, error)) (func(conte
 	}
 }
 
-// exportMaterial verifies the workspace file through the credential and takes
-// the raw snapshot, an object sealer and the record references for `store
-// convert --to-layout`.
-func exportMaterial(ctx context.Context, path string, pass *secret.Buffer, factors *cli.FactorOpen) (cli.ExportTaken, error) {
+// exportSource is layoutport.WorkspaceTaker over the sealed file.
+type exportSource struct{}
+
+func (exportSource) TakeWorkspace(ctx context.Context, path string, pass *secret.Buffer, factors *cli.FactorOpen) (layoutport.TakenWorkspace, error) {
 	var c sqlitestore.SnapshotCredential
 	if factors != nil {
 		in := factorInputs(*factors)
@@ -379,14 +379,9 @@ func exportMaterial(ctx context.Context, path string, pass *secret.Buffer, facto
 	m, err := sqlitestore.TakeExport(ctx, path, c)
 	if err != nil {
 		if errors.Is(err, sqlitestore.ErrNoFactorSlot) {
-			return cli.ExportTaken{}, cli.ErrWrongPassphrase
+			return layoutport.TakenWorkspace{}, cli.ErrWrongPassphrase
 		}
-		return cli.ExportTaken{}, mapStoreErr(err)
+		return layoutport.TakenWorkspace{}, mapStoreErr(err)
 	}
-	return cli.ExportTaken{
-		Material: layoutexport.Material{
-			Snapshot: m.Snapshot, Refs: m.Refs, Sealer: m.Sealer, Notices: m.Facts.Notices, Close: m.Sealer.Close,
-		},
-		CheckpointKey: m.CheckpointKey,
-	}, nil
+	return layoutport.TakenWorkspace{Snapshot: m.Snapshot, Refs: m.Refs, Sealer: m.Sealer, Notices: m.Facts.Notices, CheckpointKey: m.CheckpointKey}, nil
 }

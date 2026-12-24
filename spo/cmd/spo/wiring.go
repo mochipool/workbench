@@ -180,7 +180,7 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 				return err
 			},
 		},
-		ExportMaterial: exportMaterial,
+		ExportSource: exportSource{},
 		// A plain-directory workspace is wired only by a build with the
 		// plainlayout tag (wiring_plain.go) and by tests; nil here.
 		OpenUpstream: openPlain,
