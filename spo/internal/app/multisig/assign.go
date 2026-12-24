@@ -180,7 +180,7 @@ func (c Coordinator) withdrawRequest(w ports.NamedWriter, local partyport.LocalI
 	if err != nil || !sent {
 		return false, err
 	}
-	return c.Outbox().TakeBack(w, local, OutItem{ID: ss.LastRequest, To: ss.To, Collection: hexColl(id), Slot: slot}, now)
+	return c.takeBack(w, local, ss.LastRequest, ss.To, hexColl(id), slot, now)
 }
 
 // withdrawSlot ends what waits in the outbox for one slot of a collection. It says

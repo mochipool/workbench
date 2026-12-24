@@ -102,7 +102,7 @@ func TestOutboxItemFileName(t *testing.T) {
 	if err != nil || len(items) != 1 {
 		t.Fatalf("%v %v", items, err)
 	}
-	name, ok := items[0].FileName()
+	name, ok := multisig.ItemFileName(items[0])
 	cid := s.cid()
 	want := fmt.Sprintf("SigningRequest-%x-0.spo", cid[:4])
 	if !ok || name != want {

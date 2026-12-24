@@ -173,7 +173,7 @@ func (c combination) check(t *testing.T, record []byte) {
 	}
 	b := boxOf(t, record)
 	it := item(b)
-	if name, ok := it.FileName(); name != c.file || ok != (c.file != "") {
+	if name, ok := ItemFileName(it); name != c.file || ok != (c.file != "") {
 		t.Errorf("the file is %q, want %q", name, c.file)
 	}
 	var ways []string

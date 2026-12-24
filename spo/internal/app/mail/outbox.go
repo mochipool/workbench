@@ -2,9 +2,7 @@ package mail
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -22,7 +20,7 @@ import (
 // aggregate mail.Outbox. A transport loop
 // calls Flush; nothing here is held in a connection (SPO-Xparty-SEC-003).
 //
-// Queue, Announce, Change and TakeBack run inside the transaction of a caller of
+// Queue, Announce and Change run inside the transaction of a caller of
 // another context, because an envelope enters the outbox with what caused it.
 type Outbox struct {
 	Store ports.NamedStore
@@ -115,43 +113,6 @@ func (o Outbox) Queue(w ports.NamedWriter, now time.Time, sealer party.Fingerpri
 // it. acked are those that arrived before the identity changed; nil for none.
 func (o Outbox) Announce(w ports.NamedWriter, now time.Time, old party.Fingerprint, acked func(id string) bool, add ...mail.OutItem) error {
 	return o.Change(w, func(b *mail.Outbox) (bool, error) { return true, b.Announce(now, old, acked, add...) })
-}
-
-// TakeBack queues the notice that one signing request is taken back, for the party it
-// was sealed to. told is false when that party is not active any more.
-//
-// spec: SPO-Xparty-INV-203, SPO-Xmail-IF-063
-func (o Outbox) TakeBack(w ports.NamedWriter, local partyport.EnvelopeSealer, it mail.OutItem, now time.Time) (told bool, err error) {
-	var coll party.CollectionID
-	var request party.MessageID
-	if b, err := hex.DecodeString(it.Collection); err != nil || copy(coll[:], b) != len(b) || len(b) != len(coll) {
-		return false, fmt.Errorf("collection id %q", it.Collection)
-	}
-	if b, err := hex.DecodeString(it.ID); err != nil || copy(request[:], b) != len(b) || len(b) != len(request) {
-		return false, fmt.Errorf("stored message id %q", it.ID)
-	}
-	to, err := it.Recipient()
-	if err != nil {
-		return false, err
-	}
-	if o.Parties == nil {
-		return false, fmt.Errorf("%w: no registry", ErrOutboxNotWired)
-	}
-	ps, err := o.Parties.List(w)
-	if err != nil {
-		return false, err
-	}
-	i := slices.IndexFunc(ps, func(p party.Party) bool { return p.Fingerprint == to && p.Active() })
-	if i < 0 {
-		return false, nil
-	}
-	expires := now.Add(party.MaxRequestLifetime).Truncate(time.Second)
-	env, id, err := local.Seal(ps[i].Identity, party.CollectionClosed{Collection: coll, Outcome: party.OutcomeWithdrawn, Request: request}, now, expires)
-	if err != nil {
-		return false, err
-	}
-	return true, o.Queue(w, now, local.Identity().Fingerprint(), mail.OutItem{ID: hexOf(id[:]), To: it.To, Type: string(party.TypeCollectionClosed),
-		Collection: it.Collection, Slot: it.Slot, Expires: expires.Unix(), Envelope: env})
 }
 
 // ---- reading ------------------------------------------------------------------------

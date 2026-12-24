@@ -227,18 +227,6 @@ func (o OutItem) MayHaveLeft() bool {
 	return o.Sent || o.AckedAt != 0 || o.WrittenAt != 0 || o.LastTry != 0 || o.Leaving != 0 || len(o.Holders) > 0 || (o.Delivered && o.WithdrawnAt == 0)
 }
 
-// FileName is the name the file transport gives the item
-// (SPO-Xparty-IF-004).
-func (o OutItem) FileName() (string, bool) {
-	var c party.CollectionID
-	b, err := hex.DecodeString(o.Collection)
-	if err != nil || len(b) != len(c) {
-		return "", false
-	}
-	copy(c[:], b)
-	return party.FileName(party.Type(o.Type), c, party.SlotID(o.Slot)), true
-}
-
 // HeldBy lists the parties that said they hold, or for an item that is over held,
 // the item.
 func (o OutItem) HeldBy(now time.Time) (out []party.Fingerprint) {

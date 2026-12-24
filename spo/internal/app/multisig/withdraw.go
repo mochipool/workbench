@@ -92,7 +92,7 @@ func (n Node) Remove(ctx context.Context, prefix string) (Removal, error) {
 		}); err != nil || !told {
 			return err
 		}
-		out.Told, err = n.Outbox().TakeBack(w, local, out.Item, now)
+		out.Told, err = n.takeBack(w, local, out.Item.ID, out.Item.To, out.Item.Collection, out.Item.Slot, now)
 		return err
 	})
 	return out, err

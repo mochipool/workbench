@@ -456,7 +456,7 @@ func TestTheOutboxOfEarlierVersions(t *testing.T) {
 	}
 	for _, it := range boxOf(t, record).Items() {
 		now := time.Unix(goldenNow, 0)
-		name, _ := it.FileName()
+		name, _ := ItemFileName(it)
 		states = append(states, state{string(it.State(now)), mail.Status(it.Mail(now), "bob", mail.Route{}, now), fmt.Sprintf("%s left=%v held=%d", name, it.MayHaveLeft(), len(it.HeldBy(now)))})
 	}
 	names, at, do := goldenSteps()
