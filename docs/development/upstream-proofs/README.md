@@ -11,6 +11,8 @@ Nothing here needs a key, a wallet or funds. Everything was run in a container o
 | bursa reads an operational certificate in several encodings and cannot write one | issue 89 | [blinklabs](./blinklabs) | Yes |
 | tailcat prints a pre-shared key when a debug switch is set | issue 90 | [tailcat](./tailcat) | No |
 
+A fix for each of the four is written on a branch of the owner's fork of the library, with a page there that walks through the problem and the fix. The two report files above list the branches.
+
 ## Versions
 
 | Tool | Version |
@@ -220,7 +222,7 @@ An operational certificate is never part of a transaction. The block producer re
 go test -count=1 -run TestVerifyHashedMessage -v .
 ```
 
-The test is [hashed_test.go](./blinklabs/hashed_test.go). The control is a message bursa signed itself. The other is the same key and message in the hashed form, with a valid signature; whatever is given as the expected message, bursa says the signature is not valid, and gives no error:
+The test is [hashed_test.go](./blinklabs/hashed_test.go). The control is a message bursa signed itself. The other is the same key and message in the hashed form that `cardano-signer` writes (the hash in the payload field; the standard does not say what that field holds, and bursa's own hardware-wallet path writes the message there), with a valid signature; whatever is given as the expected message, bursa says the signature is not valid, and gives no error:
 
 ```
 control, hashed=false, written by SignDataWith: ok = true, err = <nil>

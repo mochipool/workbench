@@ -17,6 +17,16 @@ Each reproduction below was run in a virtual machine against the versions this r
 
 **To walk through each one:** [upstream-proofs](./upstream-proofs/README.md) has the commands, the versions and the output of every step, and the two proofs on preprod: for B1 the transactions the network refused and the ones it accepted (ids and bytes), for B3 and B4 the certificate of a pool registered there. The transaction ids are left out of the bodies below; they lead to the wallet that paid for the test, so add them only if that is wanted.
 
+**A fix for each, ready to review:** each change is written to upstream's own rules on a branch of the owner's fork, and an issue in the fork holds the problem, the steps to reproduce it with versions and output, the checks that were run and the text for a pull request. Nothing has been sent upstream: the owner reviews and opens the pull requests.
+
+| Report | Branch (commit) | Review page |
+| --- | --- | --- |
+| B1 | [`fix/native-script-integer-fields`](https://github.com/rezarajan/gouroboros/tree/fix/native-script-integer-fields) (`58a2cdc3`) | [gouroboros fork, issue 1](https://github.com/rezarajan/gouroboros/issues/1) |
+| B2 | [`fix/verify-hashed-payload-as-hash`](https://github.com/rezarajan/bursa/tree/fix/verify-hashed-payload-as-hash) (`7860e44`) | [bursa fork, issue 1](https://github.com/rezarajan/bursa/issues/1) |
+| B3 and B4 | [`feat/export-opcert-encoder`](https://github.com/rezarajan/bursa/tree/feat/export-opcert-encoder) (`d126b64`) | [bursa fork, issue 2](https://github.com/rezarajan/bursa/issues/2) |
+
+The fork pages name no project and no wallet. Their reproduction for B1 uses a made-up transaction, so the preprod transaction ids of the earlier proof are not in them. Keep links to the fork out of issues, comments and commit messages of this repository: GitHub would show a back-reference with this repository's name on the fork's page. Links in files such as this one leave no trace there.
+
 Both repositories take private vulnerability reports. None of these needs that way: B1 and B3 are a decoder that is more lenient than the ledger, B2 is two programs that do not understand each other, B4 is a request.
 
 ## B1: issue for gouroboros
@@ -99,9 +109,9 @@ cbor.Decode(e5) into uint64: value 5, err = <nil>
 
 **Body:**
 
-> CIP-8 lets a signer put the blake2b-224 hash of the message in the payload field and say so with `"hashed": true` in the unprotected header; the signature is then over the `Sig_structure` with that hash. `cardano-signer sign --cip8 --hashed` writes such messages.
+> With `"hashed": true`, a CIP-8 signer signs a `Sig_structure` that holds the blake2b-224 hash of the message. CIP-8 does not say what the payload field of the COSE_Sign1 holds then, and signers differ: bursa's hardware-wallet path (`ui/web/src/hw/cose.ts`) writes the message there, `cardano-signer sign --cip8 --hashed` (1.35.0) writes the hash.
 >
-> `VerifyDataWithAddress` reads `hashed`, but treats the payload field as the whole message and hashes it before it builds the `Sig_structure` (`payloadToVerify`). For a message written as above it therefore verifies against the hash of the hash, and it compares the payload field with the expected message before that. No argument makes such a message verify:
+> `VerifyDataWithAddress` reads `hashed`, but treats the payload field as the whole message and hashes it before it builds the `Sig_structure` (`payloadToVerify`). For a message with the hash in the field it therefore verifies against the hash of the hash, and it compares the payload field with the expected message before that. No argument makes such a message verify:
 >
 > | `expectedPayload` | Result |
 > | --- | --- |
@@ -109,11 +119,13 @@ cbor.Decode(e5) into uint64: value 5, err = <nil>
 > | its hash | `false, nil` (hash of the hash) |
 > | nil | `false, nil` (hash of the hash) |
 >
-> `SignData` always writes `"hashed": false`, so bursa agrees with itself.
+> `SignData` in Go always writes `"hashed": false`, and the hardware-wallet path writes the form the verifier expects, so bursa agrees with itself.
 >
 > Same result on v0.32.0 and `main` at `2cb9ab36a2`.
 >
-> Suggestion: with `hashed` true, take the payload field as the hash: compare it with blake2b-224 of `expectedPayload` when one is given, and put it in the `Sig_structure` as it is. An option for `SignData` to write the hashed form would make the pair complete.
+> Suggestion: with `hashed` true, read the payload field both ways. When it equals `expectedPayload`, check the signature over its hash, as today. When it is 28 bytes and equals blake2b-224 of `expectedPayload`, check the signature over the field as it is. `expectedPayload` stays the message in both.
+
+An earlier draft of this report said that CIP-8 defines the hash-in-the-field form and proposed to switch to it. That was wrong on both counts and would have broken the signatures bursa's own hardware-wallet path writes (`TestVerifyData_HashedPayload` asserts that form).
 
 <details><summary>Reproduction (a Go test)</summary>
 
