@@ -147,7 +147,7 @@ func (a *app) convertToLayout(ctx context.Context, toLayout string, noCheckpoint
 	if err != nil {
 		return safeError(err)
 	}
-	factors, err := a.useFactors()
+	factors, err := a.choice().ForFile(a.workspaceFile())
 	if err != nil {
 		return err
 	}

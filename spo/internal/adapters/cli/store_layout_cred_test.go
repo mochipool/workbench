@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	appcustody "github.com/mochipool/workbench/spo/internal/app/custody"
 	"github.com/mochipool/workbench/spo/internal/app/layoutread"
 	layoutdom "github.com/mochipool/workbench/spo/internal/domain/layout"
 	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
@@ -35,7 +36,7 @@ func TestAHardwareOrStrictTableNeverLeadsToAPassphrasePrompt(t *testing.T) {
 		{"a value that is none", "bogus", "standard", "standard", true, false, "use passphrase or fido2"},
 	}
 	for _, c := range cases {
-		got, err := layoutCredKind(c.flag, c.vouched, c.used, c.factors)
+		got, err := appcustody.Choice{Unlock: c.flag, HasFactors: c.factors}.ForLayout(c.vouched, c.used)
 		if c.wantErr != "" {
 			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
 				t.Errorf("%s: %v", c.name, err)

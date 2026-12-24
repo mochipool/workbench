@@ -214,7 +214,7 @@ cannot.
 			if deep && a.d.Sealed.VerifyFileDeep == nil {
 				return errors.New("--deep is not available in this build")
 			}
-			factors, err := a.useFactorsFor(target)
+			factors, err := a.choice().ForFile(target)
 			if err != nil {
 				return err
 			}
@@ -471,13 +471,9 @@ func (a *app) restorePrecheck(rf *restoreFlags) (restoreSetup, error) {
 // caller already read (a standard workspace); it is not destroyed here.
 func (a *app) restoreRun(ctx context.Context, rf *restoreFlags, su restoreSetup, backupPath, label string, sha []byte, held *secret.Buffer) error {
 	replacing := exists(a.workspaceFile())
-	byFactors := false
-	if a.d.Sealed.Describe != nil {
-		bi, err := a.d.Sealed.Describe(backupPath)
-		if err != nil {
-			return fmt.Errorf("the backup cannot be read as a workspace: %w", err)
-		}
-		byFactors = bi.Policy == "hardware" || bi.Policy == "strict"
+	byFactors, err := a.choice().ForBackup(backupPath)
+	if err != nil {
+		return err
 	}
 	var report RestoreReport
 	ropts := RestoreOptions{Report: &report, AcceptLowerCounters: rf.acceptLower, ExpectedSHA256: sha, Overwrite: rf.force, AllowOlder: rf.older, AllowOtherWorkspace: rf.other, AllowWeakerPolicy: rf.weaker}
@@ -503,12 +499,11 @@ func (a *app) restoreRun(ctx context.Context, rf *restoreFlags, su restoreSetup,
 	var pass *secret.Buffer
 	if byFactors {
 		if a.d.Factors == nil || a.d.Sealed.RestoreFactors == nil {
-			return errors.New("the backup is of a workspace that unlocks through FIDO2 factors, and this binary has no FIDO2 factor source (the libfido2 tools are not in the toolchain manifest that SPO_TOOLCHAIN names, see docs/how-to/install-spo.md): nothing was asked")
+			return appcustody.ErrBackupNeedsFactors
 		}
 	} else if held != nil {
 		pass = held
 	} else {
-		var err error
 		if pass, err = a.readPassphrase(ctx); err != nil {
 			return err
 		}

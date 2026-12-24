@@ -81,7 +81,7 @@ func (a *app) checkCredential(ctx context.Context) error {
 	if !exists(path) {
 		return errors.New("there is no workspace here to check the credential against")
 	}
-	factors, err := a.useFactorsFor(path)
+	factors, err := a.choice().ForFile(path)
 	if err != nil {
 		return err
 	}

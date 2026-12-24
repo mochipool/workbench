@@ -342,7 +342,7 @@ func (a *app) open(ctx context.Context) (*session, error) {
 		return nil, err
 	}
 	o := OpenOptions{AcceptRollback: a.acceptRollback}
-	factors, err := a.useFactors()
+	factors, err := a.choice().ForFile(a.workspaceFile())
 	if err != nil {
 		return nil, err
 	}
