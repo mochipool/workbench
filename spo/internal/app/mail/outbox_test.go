@@ -16,6 +16,8 @@ import (
 // The mail hands an item's subject, unread, to the one who can put it into the audit
 // log. Without that one the change is refused as a whole, and no entry loses what it
 // is about in silence.
+//
+// spec: SPO-Xmail-INV-871
 func TestTheAuditLogIsToldWhatAnItemIsAbout(t *testing.T) {
 	st := open(t)
 	update(t, st, func(w ports.NamedWriter) error {

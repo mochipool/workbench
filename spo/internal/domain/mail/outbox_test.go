@@ -113,7 +113,7 @@ func TestNoItemIsDeliveredEarly(t *testing.T) {
 // The subject and the rules of its way are given when an item is queued, and nothing
 // that happens to it changes them.
 //
-// spec: SPO-Xparty-PRE-004, SPO-Xparty-INV-017, SPO-Xparty-INV-038
+// spec: SPO-Xmail-INV-871, SPO-Xparty-PRE-004, SPO-Xparty-INV-017, SPO-Xparty-INV-038
 func TestTheRulesOfItsWayStay(t *testing.T) {
 	for i := range 8 {
 		in := sealedItem(party.TypeRotation)
