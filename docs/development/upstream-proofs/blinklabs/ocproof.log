@@ -1,0 +1,15 @@
+run at 2026-12-24 07:26:54Z
+file              NodeOperationalCertificate, 140 bytes of CBOR, sha256 5649f60edefbbc673b7979cc0bf781a843c69c8fc0792dc4e5026d5ed38adbde
+bursa reads it    counter 0, KES period 1098, KES key 43915ce20bbf…, cold key 8161a7210ead…
+cold signature    valid: true
+pool id           d2b4ea42c38050d461b7f5f8b8640ccb7621bc79960fc5f263200feb (blake2b-224 of the cold key in the certificate)
+preprod (Koios)   pool1626w5skrspgdgcdh7hutseqvedmzr0rejc8utunryq87k5kzads is retiring, id d2b4ea42c38050d461b7f5f8b8640ccb7621bc79960fc5f263200feb: same pool: true
+
+written by hand   the parts bursa returned, encoded by the caller, are the file's bytes: true
+
+encoding                 bytes  same bytes bursa      same fields signature
+as in the file           140    true       reads it   true        valid: true
+counter in 8 bytes       148    false      reads it   true        valid: true
+KES period in 8 bytes    146    false      reads it   true        valid: true
+indefinite outer array   141    false      reads it   true        valid: true
+indefinite inner array   141    false      reads it   true        valid: true

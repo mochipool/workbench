@@ -1,0 +1,44 @@
+2026-12-24 07:35Z
+$ go run ./nsproof send tx/1-slot-as-simple-value.hex
+file           tx/1-slot-as-simple-value.hex, 273 bytes
+gouroboros     whole transaction: err = <nil>
+transaction    ff90b42eb58db63d7f8e3a41c5f6a44a796ff5974fe95070453f690841c96b2d
+native script  8204e5, decoded as *common.NativeScriptInvalidBefore
+preprod        HTTP 400: {"contents":{"contents":["DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 4, but found 3.\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 4, but found 3.\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 4, but found 3.\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 42 \"expected list len or indef\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 270 \"expected word\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 270 \"expected word\")"],"tag":"TxCmdTxReadError"},"tag":"TxSubmitFail"}
+
+$ go run ./nsproof send tx/2-control-slot-5.hex
+file           tx/2-control-slot-5.hex, 307 bytes
+gouroboros     whole transaction: err = <nil>
+transaction    7d563a4348cc9a8266ab525c7969cf0790f79b7b3e2997c1e5931d7eca920265
+native script  820405, decoded as *common.NativeScriptInvalidBefore
+preprod        HTTP 400: {"contents":{"contents":{"contents":{"era":"ShelleyBasedEraConway","error":["ConwayMempoolFailure \"All inputs are spent. Transaction has probably already been included\""],"kind":"ShelleyTxValidationError"},"tag":"TxValidationErrorInCardanoMode"},"tag":"TxCmdTxSubmitValidationError"},"tag":"TxSubmitFail"}
+
+$ go run ./nsproof send tx/3-slot-inside-tag.hex
+file           tx/3-slot-inside-tag.hex, 277 bytes
+gouroboros     whole transaction: err = <nil>
+transaction    5d453a07941f4f6b337f47c4b2ba1f620ebc2643d7919210709eaf145fe7a3dd
+native script  8204d9010018fa, decoded as *common.NativeScriptInvalidBefore
+preprod        HTTP 400: {"contents":{"contents":["DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 4, but found 3.\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 4, but found 3.\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 4, but found 3.\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 42 \"expected list len or indef\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 270 \"expected word\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 270 \"expected word\")"],"tag":"TxCmdTxReadError"},"tag":"TxSubmitFail"}
+
+$ go run ./nsproof send tx/4-control-slot-250.hex
+file           tx/4-control-slot-250.hex, 274 bytes
+gouroboros     whole transaction: err = <nil>
+transaction    1c5ba6677a69c09ce1471288a4f91d978de138eabcec230fecb664f203938bec
+native script  820418fa, decoded as *common.NativeScriptInvalidBefore
+   preprod        the service could not reach its node (try 1); again in 15 s
+preprod        HTTP 400: {"contents":{"contents":{"contents":{"era":"ShelleyBasedEraConway","error":["ConwayMempoolFailure \"All inputs are spent. Transaction has probably already been included\""],"kind":"ShelleyTxValidationError"},"tag":"TxValidationErrorInCardanoMode"},"tag":"TxCmdTxSubmitValidationError"},"tag":"TxSubmitFail"}
+
+$ go run ./nsproof send tx/5-type-as-simple-value.hex
+file           tx/5-type-as-simple-value.hex, 336 bytes
+gouroboros     whole transaction: err = <nil>
+transaction    b962333b2baa5379ef28753ef338f76ff088a827605633c1369b840dbdf6cfa6
+native script  82e0581cf2e7cbd5c6666c4291cd92a413945f86a8745478deba54ac232769e1, decoded as *common.NativeScriptPubkey
+preprod        HTTP 400: {"contents":{"contents":["DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 4, but found 3.\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 4, but found 3.\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 4, but found 3.\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 42 \"expected list len or indef\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 303 \"expected word\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 303 \"expected word\")"],"tag":"TxCmdTxReadError"},"tag":"TxSubmitFail"}
+
+$ go run ./nsproof send tx/6-control-type-0.hex
+file           tx/6-control-type-0.hex, 370 bytes
+gouroboros     whole transaction: err = <nil>
+transaction    ee15ac4736cadfe5aa392f3a1bd287fece8153010a3d01bbdb9c68a37c2cdfbe
+native script  8200581cf2e7cbd5c6666c4291cd92a413945f86a8745478deba54ac232769e1, decoded as *common.NativeScriptPubkey
+preprod        HTTP 400: {"contents":{"contents":{"contents":{"era":"ShelleyBasedEraConway","error":["ConwayMempoolFailure \"All inputs are spent. Transaction has probably already been included\""],"kind":"ShelleyTxValidationError"},"tag":"TxValidationErrorInCardanoMode"},"tag":"TxCmdTxSubmitValidationError"},"tag":"TxSubmitFail"}
+

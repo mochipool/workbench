@@ -15,6 +15,8 @@ Checked against upstream `main` at `4b79d11c` (2026-12-12; `tailscale.com` v1.10
 
 Upstream's `SECURITY.md` asks that security issues go to Tailscale's security contact (`https://tailscale.com/.well-known/security.txt`), and says that tailcat's threat model has so far not included an adversary. U4 is a request about a debug variable and fits the public tracker. U1 as a forgery is a denial of service by a stranger who knows a client's public node key; it is public already as a reliability fault in #159 and #209, so a comment there discloses nothing new. The maintainer wrote on #223 that many reports of that finding arrived at once and that their severity was overstated: keep whatever is sent short, with a reproduction and no severity score.
 
+**To walk through U4 and U1:** [upstream-proofs](./upstream-proofs/README.md#issue-90-the-debug-switch-of-tailcat) has the test as a file, the commands, the versions and the output.
+
 `spo` does not depend on any of this being fixed: it builds a new client after a failed dial (U1), admits only listed keys and closes a revoked key's connections at its own accept (U3), and refuses to start with any `TS_DEBUG_*` variable set (U4).
 
 ## U4: issue to file

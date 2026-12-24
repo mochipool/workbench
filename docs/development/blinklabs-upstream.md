@@ -15,6 +15,8 @@ Each reproduction below was run in a virtual machine against the versions this r
 | B3 bursa: `DecodeOpCert` reads non-canonical encodings | **Present** (run) | With B4, [one issue](#b3-and-b4-issue-for-bursa) |
 | B4 bursa: no exported encoder for an operational certificate | **Present** (source) | With B3 |
 
+**To walk through each one:** [upstream-proofs](./upstream-proofs/README.md) has the commands, the versions and the output of every step, and the two proofs on preprod: for B1 the transactions the network refused and the ones it accepted (ids and bytes), for B3 and B4 the certificate of a pool registered there. The transaction ids are left out of the bodies below; they lead to the wallet that paid for the test, so add them only if that is wanted.
+
 Both repositories take private vulnerability reports. None of these needs that way: B1 and B3 are a decoder that is more lenient than the ledger, B2 is two programs that do not understand each other, B4 is a request.
 
 ## B1: issue for gouroboros
@@ -35,7 +37,9 @@ Both repositories take private vulnerability reports. None of these needs that w
 >
 > Same result on v0.227.3, v0.229.0 and `main` at `ffff016ab1`.
 >
-> Why it matters: a program that decodes a script it was given and shows it to a person shows a script that, as far as I can tell, no node accepts in that encoding, and the script hash is over the original bytes. I have read the ledger's side only in source (its decoders for these fields are `decodeWord` and `decodeInt`, which take an integer and neither a simple value nor a tag); I have not submitted such a script to a node.
+> Why it matters: a program that decodes a script it was given and shows it to a person shows a script that the network does not accept in that encoding, and the script hash is over the original bytes.
+>
+> What a node says: I put each of the three into the witness set of a transaction that mints one token under it and submitted that to preprod through a public submit endpoint (2026-12-24). `conway.NewConwayTransactionFromCbor` reads each transaction without an error. The network refuses each while it reads it (`TxCmdTxReadError`), with `DeserialiseFailure 270 "expected word"` (303 for the first), which is the offset of the simple value or of the tag. The same three transactions with the integer written as an integer were accepted and are in blocks. The ledger's decoders for these fields are `decodeWord` and `decodeInt`, which take an integer and neither a simple value nor a tag.
 >
 > Suggestion: require major type 0 for the type and the slots, as is done for the threshold, or have the decoder refuse simple values and tags where an integer is asked for.
 
@@ -195,7 +199,7 @@ hashed=true, expected = nil:          ok = false, err = <nil>
 > Two small things about operational certificates for callers of the library.
 >
 > 1. `CreateOperationalCertificate` returns the parts, and `DecodeOpCert` reads the CBOR, but the function that writes it, `encodeOpCertCBOR`, is in `internal/cli`. A caller of the library writes the nested array itself. An exported `Encode` next to `DecodeOpCert` would save that and keep the two in step.
-> 2. `DecodeOpCert` reads integers in a longer form than needed (the counter 5 as `18 05`, the period 10 as `19 00 0a`) and indefinite-length arrays, outer and inner. That may be meant, since the ledger reads them too. A caller that shows the certificate and passes the original bytes on is not affected; one that decodes, encodes again and compares, or that takes two files with the same content for the same bytes, is. A sentence in the documentation, or a strict variant, would settle it.
+> 2. `DecodeOpCert` reads integers in a longer form than needed (the counter 5 as `18 05`, the period 10 as `19 00 0a`) and indefinite-length arrays, outer and inner. That may be meant; I have not checked what `cardano-node` or `cardano-cli` does with such a file. With the certificate of a pool registered on preprod, the five encodings are five different files, `DecodeOpCert` returns the same parts for each, and the cold key's signature is valid for each, since it covers the parts and not the bytes. A caller that shows the certificate and passes the original bytes on is not affected; one that decodes, encodes again and compares, or that takes two files with the same content for the same bytes, is. A sentence in the documentation, or a strict variant, would settle it.
 >
 > Seen on v0.32.0 and `main` at `2cb9ab36a2`.
 
