@@ -255,3 +255,31 @@ func TestWhatMayEnterAndLeaveTheOutbox(t *testing.T) {
 		t.Errorf("%d wait", len(b.Items()))
 	}
 }
+
+// A stored record cannot exempt an item from the sealing rule by carrying the mark on
+// something that Announce would not have let in.
+//
+// spec: SPO-Xparty-INV-038
+func TestAStoredMarkIsBelievedOfAnAnnouncementOnly(t *testing.T) {
+	stored := func(typ party.Type) OutItem {
+		it := sealedItem(typ)
+		it.From, it.SealedByOldIdentity = hexFP(keeper), true
+		return it
+	}
+	for _, typ := range []party.Type{party.TypeSigningResponse, party.TypeSigningRequest, party.TypeHoldAnswer, party.TypeCollectionClosed} {
+		it, _ := RestoreOutbox([]OutItem{stored(typ)}).Item(outID)
+		if it.SealedByOldIdentity || it.SealedBy(me) {
+			t.Errorf("a stored %s that another identity sealed is taken for an announcement", typ)
+		}
+		if err := it.removable(outNow); errors.Is(err, ErrKeepRotation) {
+			t.Errorf("a stored %s is kept as an announcement", typ)
+		}
+	}
+	b := RestoreOutbox([]OutItem{stored(party.TypeRotation)})
+	if it, _ := b.Item(outID); !it.SealedByOldIdentity || !it.SealedBy(me) {
+		t.Error("a stored announcement lost its mark")
+	}
+	if b.Undelivered(outNow) != 1 {
+		t.Error("a stored announcement does not wait")
+	}
+}

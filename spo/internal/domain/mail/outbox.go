@@ -396,7 +396,21 @@ type Event struct {
 
 // RestoreOutbox is the outbox as it was stored. Only its repository calls it
 // (ports/mailport.Outboxes); a test of the module's sources holds that.
-func RestoreOutbox(items []OutItem) *Outbox { return &Outbox{items: items} }
+//
+// The mark SealedByOldIdentity exempts an item from the rule that this device's
+// identity sealed what it sends. It is believed only of what Announce lets in: on
+// anything else a record does not carry it past this point.
+//
+// spec: SPO-Xparty-INV-038
+func RestoreOutbox(items []OutItem) *Outbox {
+	for i := range items {
+		items[i].SealedByOldIdentity = items[i].SealedByOldIdentity && announces(items[i].Type)
+	}
+	return &Outbox{items: items}
+}
+
+// announces reports the one type that the replaced identity seals by design.
+func announces(itemType string) bool { return itemType == string(party.TypeRotation) }
 
 // Items are copies of all of them, in the order they were queued.
 func (b *Outbox) Items() []OutItem {
@@ -539,7 +553,7 @@ func (b *Outbox) Queue(now time.Time, own, sealer party.Fingerprint, add ...OutI
 // of those that the recipient's device acknowledged before the identity changed.
 func (b *Outbox) Announce(now time.Time, old party.Fingerprint, acked func(id string) bool, add ...OutItem) error {
 	for _, it := range add {
-		if it.Type != string(party.TypeRotation) {
+		if !announces(it.Type) {
 			return fmt.Errorf("an item of type %q is not a rotation announcement", it.Type)
 		}
 	}
