@@ -1,79 +1,293 @@
-# Upstream reports for tailcat: drafts
+# Upstream reports for tailcat
 
-**These are drafts. None has been sent, filed or shared anywhere.** They describe behaviour of `github.com/tailscale/tailcat` and `tailscale.com` as read in source and reproduced in process. The drafts below were written against v0.7.0 and their line numbers are v0.7.0's; the re-check says what holds in the version this repository now builds with. Check each against the current upstream before filing. They contain no detail of this project.
+**Nothing here has been sent, filed or shared anywhere.** These are findings about `github.com/tailscale/tailcat` and `tailscale.com`, read in source and reproduced in process. They contain no detail of this project. The owner sends what is to be sent ([owner decisions](./owner-decisions.md)); issue #31 tracks it.
 
-## Re-check against v0.8.0, as built (2026-12-22)
+## Where each stands (2026-12-24)
 
-`github.com/tailscale/tailcat` v0.8.0 with `tailscale.com` v1.105.0-pre.0.20261118173401-6a92f86aceb2, the versions in `spo/go.mod`. Line numbers in this section are v0.8.0.
+Checked against upstream `main` at `4b79d11c` (2026-12-12; `tailscale.com` v1.107.0-pre.0.20261201224323-cd4f62139953) and against v0.8.0, which this repository builds with. "Run" means the reproduction below was run against that commit, in a virtual machine, with an in-process DERP relay on the loopback interface.
 
-| Report | Status | Checked how | Evidence |
+| Report | In upstream's code now | Known upstream | Left to send |
 | --- | --- | --- | --- |
-| U1 forged "meowed" | **Still present.** | source | The client's `onDERPRecv` (tailcat.go 2152 to 2164) takes `src` and never reads it; any packet for which `IsMeowedPacket` holds runs `onMeowed` (2156). `Client.up` returns at once once `upDone` is set (2297), so registration is never repeated. |
-| U2 `Close` hangs | **Fixed.** | run | 700 connections from one client, held open: `Server.Close` and `Client.Close` each returned in under 10 ms (in-process DERP, loopback). `netstack.Impl.Close` now calls `linkEP.Close()` before `ipstack.Close()` (netstack.go 480 to 486), and a full outbound queue returns `ErrNoBufferSpace` instead of blocking (link_endpoint.go 79 to 84). `spo` keeps its stream caps and its bound on `Close` (concern T9). |
-| U3 registration without the pre-shared key | **Partly addressed.** | source | New: `Server.AllowClient` (a hook, asked without the lock) and `Server.DisconnectClient` / `removeClientLocked` (1046, 1909), so a server can bound and drop clients. Unchanged: the meow ping carries no proof of the pre-shared key; a nil hook admits everyone; a listed client keeps the first disco key seen for it; the "meowed" answer is still a membership oracle; `peerByIP` scans linearly (1591); every registration still starts `advertiseEndpoints` (1871). New, see below: a race between the hook and `DisconnectClient`. |
-| U4 `TS_DEBUG_ADDR` prints the pre-shared key | **Still present.** | run (a line appears in the global log); content from source | `debugAddr` (1079) and `log.Printf` of the whole connection info (1097) and of the address (1146, 1147), through the global logger. `TS_DEBUG_USE_DERP_HTTP` still exists (derphttp_client.go 253). `spo` refuses to start with any `TS_DEBUG_*` variable. |
+| U1 forged "meowed" | **Present** (run) | Half of it. Issue [#159](https://github.com/tailscale/tailcat/issues/159) reports that a client registers once and never again. Its fix, the open pull request [#209](https://github.com/tailscale/tailcat/pull/209) (not merged since 2026-12-02), also makes the client take "meowed" from its server's key only, which closes the forgery. Nobody has said in public that the acknowledgment can be forged. | At most [a comment](#u1-comment-for-pull-request-209) that says so, with the reproduction, so that the check is not dropped in review. |
+| U2 `Close` hangs | **Fixed** in v0.8.0 (run, 2026-12-22) | | Nothing. |
+| U3 registration without the pre-shared key | **Present** (source) | Yes, by others. Issue [#223](https://github.com/tailscale/tailcat/issues/223) (2026-12-15) reports the unbounded registrations and their cost; the maintainer answered that fixes are coming. Issue [#219](https://github.com/tailscale/tailcat/issues/219) (2026-12-11) reports the race between the hook and `DisconnectClient`. Two points of the draft are in neither: [the oracle and the first disco key](#u3-what-the-open-issues-do-not-say). | Nothing now. Read the fix when it lands; if registration still carries no proof of the pre-shared key, the two points are worth one comment on #223. |
+| U4 `TS_DEBUG_ADDR` | **Present** (run) | No | [One issue](#u4-issue-to-file), a small request. |
 
-Before filing: drop U2, reword U3's fix to what is still missing (the proof of the pre-shared key and the indexed lookup), and add the race.
+Upstream's `SECURITY.md` asks that security issues go to Tailscale's security contact (`https://tailscale.com/.well-known/security.txt`), and says that tailcat's threat model has so far not included an adversary. U4 is a request about a debug variable and fits the public tracker. U1 as a forgery is a denial of service by a stranger who knows a client's public node key; it is public already as a reliability fault in #159 and #209, so a comment there discloses nothing new. The maintainer wrote on #223 that many reports of that finding arrived at once and that their severity was overstated: keep whatever is sent short, with a reproduction and no severity score.
 
-**Addition to U3 (not reproduced, read in source).** `onMeow` (tailcat.go 1817 to 1872) releases the lock to ask `AllowClient`, takes it again and adds the client without asking anew. A caller that revokes as the documentation says (make the hook reject the key, then `DisconnectClient`) can lose: the hook answered yes before the change, `DisconnectClient` runs while the client is not yet in the table and does nothing, and `onMeow` then adds it. The revoked key stays a connected peer until the server is replaced, and is never asked about again. Suggested fix: have `DisconnectClient` mark a pending admission of that key as void. `spo` is not exposed past the tunnel: it closes every connection of a revoked key at its own accept.
+`spo` does not depend on any of this being fixed: it builds a new client after a failed dial (U1), admits only listed keys and closes a revoked key's connections at its own accept (U3), and refuses to start with any `TS_DEBUG_*` variable set (U4).
 
-## U1. A client accepts a forged "meowed" acknowledgment
+## U4: issue to file
 
-**Description.** `Client.initLocked` installs a DERP receive hook (`lb.onDERPRecv`, tailcat.go around lines 1935 to 1941). For any packet for which `IsMeowedPacket(pkt)` holds it runs `onMeowed`, which closes `meowWait` and treats the client as registered with the server. The hook never looks at the sender (`src`). Any DERP client that knows a victim client's public node key and the DERP region can send an `EncodeMeowed()` packet to it. The victim then believes the server registered it, `upDone` stays true (`Client.up` never registers again), and every `DialTCPPort` times out, because the server never added the client as a peer.
+**Title:** `TS_DEBUG_ADDR` writes the address through the global logger, not the server's `Logf`
 
-The same wedge happens without an attacker when the server restarts between the acknowledgment and the first successful dial, and, more generally, whenever a client that registered once talks to a server that has lost its client table: registration happens once and is never repeated.
+**Body:**
 
-**Minimal reproduction.**
+> With `TS_DEBUG_ADDR` set, `locoBackend.tailcatAddr` and `ConnInfo.Addr` print the connection info and the encoded address with `log.Printf` (tailcat.go 1106, 1155 and 1156 at `4b79d11c`). The address contains the pre-shared key, and the output goes to the standard logger, not to the `Logf` the caller gave the `Server`.
+>
+> For the command that is fine: it prints the address anyway. For a program that embeds a `Server`, keeps the address out of its logs and gives the server a `Logf` to control what is written, it is a surprise: one variable in the environment of the process puts the pre-shared key on standard error (or wherever the standard logger goes), and the program's `Logf` never sees the line.
+>
+> Reproduction: a `Server` with a `Logf` that collects, `log.SetOutput` to a buffer, `TS_DEBUG_ADDR=1`, then `Server.TailcatAddr()`. The buffer of the standard logger has three lines starting `tailcat address:`, among them the bytes of the pre-shared key in hex; the server's `Logf` has none of it.
+>
+> Suggestion: write these lines through the backend's `logf`. Listing the `TS_DEBUG_*` variables that change what is secret or what is encrypted (`TS_DEBUG_USE_DERP_HTTP` is another) in the documentation would help embedders decide whether to refuse them.
 
-1. Run a DERP server and a tailcat `Server` with an allow-list that names client A.
-2. Start client A (a `tailcat.Client` for that server) in the same process or another.
-3. From a third DERP client that knows A's public node key and the region, send `EncodeMeowed()` to A every 20 ms.
-4. Keep the server down while this runs, then start it with the same keys.
-5. `A.DialTCPPort` never succeeds; without the forged packets and with the server started before A's first dial it succeeds at once.
+<details><summary>Reproduction (a Go test)</summary>
 
-**Suggested fix.**
+```go
+// TS_DEBUG_ADDR=1 go test -run TestDebugAddr -v .
+package repro
 
-* In `onDERPRecv`, accept a meowed packet only when `src` is the server's public key (`lb.serverPub`).
-* Re-run the registration handshake (`upDone.Store(false)`) when a dial through an up client fails by timeout, or after a WireGuard handshake failure towards the server, so that a restarted server is found again.
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/hex"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"sync"
+	"testing"
+	"time"
 
-Until then a caller can only work around it by discarding the client and building a new one after a failed dial.
+	"github.com/tailscale/tailcat"
+	"tailscale.com/derp/derpserver"
+	"tailscale.com/net/stun/stuntest"
+	"tailscale.com/tailcfg"
+	"tailscale.com/types/key"
+	"tailscale.com/types/nettype"
+)
 
-## U2. `Server.Close` and `Client.Close` never return with about 512 or more TCP endpoints
+func quiet(string, ...any) {}
 
-**Description.** `wgengine/netstack.Impl.Close` (netstack.go around lines 445 to 454) first cancels the injection goroutines (`ns.ctxCancel()`) and then calls `ipstack.Close()`. gVisor's `Stack.Close` (stack.go around lines 2064 to 2067) aborts every registered endpoint, and each abort writes a reset into the link endpoint's outbound queue. That queue has 512 slots (`newLinkEndpoint(512, ...)`, netstack.go around line 408) and nothing drains it any more, because the goroutines that did were just cancelled. When the stack holds more endpoints than the queue has slots, the write blocks and `Close` never returns. The engine, its UDP sockets and its DERP connection stay up for the life of the process.
+// startDERP runs a DERP relay and a STUN server on 127.0.0.1.
+func startDERP(t *testing.T) *tailcfg.DERPRegion {
+	t.Helper()
+	d := derpserver.New(key.NewNode(), quiet)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := httptest.NewUnstartedServer(derpserver.Handler(d))
+	hs.Listener.Close()
+	hs.Listener = ln
+	hs.Config.TLSNextProto = make(map[string]func(*http.Server, *tls.Conn, http.Handler))
+	hs.StartTLS()
+	stunAddr, stunCleanup := stuntest.ServeWithPacketListener(t, nettype.Std{})
+	t.Cleanup(func() {
+		hs.CloseClientConnections()
+		hs.Close()
+		d.Close()
+		stunCleanup()
+	})
+	return &tailcfg.DERPRegion{RegionID: 1, RegionCode: "test", Nodes: []*tailcfg.DERPNode{{
+		Name: "t1", RegionID: 1, HostName: "127.0.0.1", IPv4: "127.0.0.1", IPv6: "none",
+		STUNPort: stunAddr.Port, DERPPort: ln.Addr().(*net.TCPAddr).Port, InsecureForTests: true, STUNTestIP: "127.0.0.1",
+	}}}
+}
 
-**Minimal reproduction.**
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
 
-1. A tailcat `Server` with a TCP listener on one port (accepting nothing, or accepting and holding).
-2. 600 clients, or 600 connections from one client, dialled and held open.
-3. Call `Server.Close()`. It does not return; the same happens with `Client.Close()` on the dialling side.
+func (s *syncBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
 
-**Suggested fix.** Drain or discard the outbound queue while closing: cancel the injection goroutines only after `ipstack.Close()` has returned, or make the queue write non-blocking once closing has started. Document that `Close` aborts connections. Until it is fixed, callers must keep the endpoint count well below 512 and bound their wait for `Close`.
+func (s *syncBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
 
-## U3. With an empty allow-list anyone who knows the server's key and region can register, and registrations are permanent
+func TestDebugAddr(t *testing.T) {
+	if os.Getenv("TS_DEBUG_ADDR") == "" {
+		t.Skip("run with TS_DEBUG_ADDR=1")
+	}
+	var global, mine syncBuf
+	log.SetOutput(&global)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	logf := func(format string, a ...any) { fmt.Fprintf(&mine, format+"\n", a...) }
 
-**Description.** The registration ("meow") ping carries only the sender's node key and disco key (`EncodeMeowPing`, `ParseMeowPing`, disco.go around lines 30 to 65). `onMeow` (tailcat.go around lines 1670 to 1730) checks only the allow-list (`b.allowedClients != nil && !b.allowedClients[src]`), never the pre-shared key; the pre-shared key is applied later, in `peerConfig`, for the WireGuard handshake. When the allow-list is empty, `allowedClients` is nil and every sender is admitted.
+	var psk tailcat.PresharedKey
+	if _, err := rand.Read(psk[:]); err != nil {
+		t.Fatal(err)
+	}
+	s := &tailcat.Server{Key: key.NewNode(), PresharedKey: psk, Region: startDERP(t), Logf: logf}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := s.Listen(ctx, "tcp", ":7"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	addr := string(s.TailcatAddr())
 
-Each admitted registration is permanent: `onMeow` adds the client to `b.clients`, nothing in tailcat.go ever deletes from it, and `AddAllowedClient` only inserts. Each registration also costs work that grows with the number of clients:
+	pskHex := hex.EncodeToString(psk[:])
+	t.Logf("standard logger: %d lines starting \"tailcat address:\"; pre-shared key in hex present: %v",
+		bytes.Count([]byte(global.String()), []byte("tailcat address:")), bytes.Contains([]byte(global.String()), []byte(pskHex)))
+	t.Logf("the server's Logf: pre-shared key or address present: %v",
+		bytes.Contains([]byte(mine.String()), []byte(pskHex)) || bytes.Contains([]byte(mine.String()), []byte(addr)))
+}
+```
 
-* the whole network map is rebuilt and sorted (around lines 1710 to 1716), then `SetNetworkMap` and `UpdateNetstackIPs` run (around lines 1722 to 1725);
-* `go b.advertiseEndpoints()` starts for every registration (around line 1730) and sends a sealed CallMeMaybe to every peer (around lines 1521 to 1556); N registrations send N(N+1)/2 messages;
-* `peerByIP` scans `b.clients` linearly, under the lock, for every outbound packet (around lines 1458 to 1462), because it is installed as the engine's `SetPeerByIPPacketFunc` (around line 1642) and WireGuard calls it instead of its allowed-IPs trie.
+Output at `4b79d11c`:
 
-A server in this mode therefore degrades without bound under registrations from anyone who knows its public key and DERP region.
+```
+standard logger: 3 lines starting "tailcat address:"; pre-shared key in hex present: true
+the server's Logf: pre-shared key or address present: false
+```
 
-**Minimal reproduction.**
+</details>
 
-1. A `Server` with no `AllowedClients`.
-2. From many fresh node keys, send a registration ping through the DERP region, without the pre-shared key.
-3. Observe `len(b.clients)` grow, never shrink, and the time of each registration and of each outbound packet grow with it.
+## U1: comment for pull request 209
 
-**Suggested fix.** Make registration require proof of the pre-shared key (for example a MAC of the registration ping under the key), so that a stranger cannot add clients. Let the server drop clients (`delete(b.clients, k)` with a network-map update), bound their number, and replace the linear `peerByIP` scan by an indexed lookup.
+Only if the owner wants it said. The pull request already has the check.
 
-**The same applies to the DERP server's operator, with an allow-list.** The DERP server labels each packet with its sender's node key, so its operator can send a registration ping in the name of any node key it has seen. `onMeow` answers "meowed" only to a listed key, which tells the operator whether a key is on the server's allow-list (a membership oracle), and it keeps the first disco key it receives for a key (`if _, ok := b.clients[src]; ok { return true }`), so a forged ping sent before the real client's binds that client to a disco key of the operator's choosing until the server is rebuilt. A MAC of the ping under the pre-shared key would close both.
+> A note for review, since the description does not mention it: the new check of `src` in the client's `onDERPRecv` also closes a forgery. Before it, any DERP client that knows a tailcat client's public node key and its region can send it `EncodeMeowed()`. The client takes that for its server's acknowledgment: `Client.Ping` returns nil with no server running, `upDone` is set, and once the real server is up `DialTCPPort` times out for the life of the client, because it never registers. Reproduced on `main` at `4b79d11c` with a third `derphttp` client sending the packet every 20 ms: without it `Ping` fails with `context deadline exceeded` and the dial works once the server is up; with it `Ping` returns nil and the dial fails with `context deadline exceeded`. I can post the test if it is of use.
 
-## U4. `TS_DEBUG_ADDR` prints the address, with the pre-shared key, through the global logger
+<details><summary>Reproduction (a Go test; uses <code>startDERP</code> and <code>quiet</code> of the test above)</summary>
 
-**Description.** `tailcat.go` reads `envknob.Bool("TS_DEBUG_ADDR")` at package initialisation (around line 1011). When it is set, `locoBackend.tailcatAddr` and `ConnInfo.Addr` (around lines 1027 and 1071 to 1073) print the whole connection info, the pre-shared key included, with `log.Printf`, the global logger, not the `Logf` the caller gave the server. A program that filters its logs cannot catch the line. `TS_DEBUG_USE_DERP_HTTP` (derphttp) turns TLS to DERP off for the whole process in the same way.
+```go
+// go test -run TestForgedMeowed -v .
+// more imports: "tailscale.com/derp/derphttp", "tailscale.com/net/netmon", "tailscale.com/util/eventbus"
 
-**Suggested fix.** Write debug output through the caller's `Logf`, never print the pre-shared key (print its hash), and document the debug variables that weaken security. Until then a caller can refuse to start when any `TS_DEBUG_*` variable is set and send the global logger's output nowhere.
+func TestForgedMeowed(t *testing.T) {
+	for _, forged := range []bool{false, true} {
+		t.Run(fmt.Sprintf("forged=%v", forged), func(t *testing.T) {
+			reg := startDERP(t)
+			serverKey, clientKey := key.NewNode(), key.NewNode()
+			var psk tailcat.PresharedKey
+			if _, err := rand.Read(psk[:]); err != nil {
+				t.Fatal(err)
+			}
+			ci := tailcat.ConnInfo{
+				ServerPublic:      tailcat.NodePublic{NodePublic: serverKey.Public()},
+				ServerDiscoPublic: tailcat.DiscoPublicForNode(serverKey),
+				PresharedKey:      psk,
+				Region:            []*tailcfg.DERPRegion{reg.Clone()},
+			}
+			c := &tailcat.Client{Server: ci.Addr(), Key: clientKey, Logf: quiet}
+			t.Cleanup(func() { c.Close() })
+
+			stop, stopped := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			stopSending := func() { once.Do(func() { close(stop) }); <-stopped }
+			if forged {
+				mon, err := netmon.New(eventbus.New(), quiet)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { mon.Close() })
+				third := derphttp.NewRegionClient(key.NewNode(), quiet, mon, func() *tailcfg.DERPRegion { return reg })
+				cctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				if err := third.Connect(cctx); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { third.Close() })
+				go func() {
+					defer close(stopped)
+					for {
+						select {
+						case <-stop:
+							return
+						case <-time.After(20 * time.Millisecond):
+							third.Send(clientKey.Public(), tailcat.EncodeMeowed())
+						}
+					}
+				}()
+			} else {
+				close(stopped)
+			}
+			t.Cleanup(stopSending)
+
+			// No server is running.
+			pctx, pcancel := context.WithTimeout(context.Background(), 15*time.Second)
+			_, pingErr := c.Ping(pctx)
+			pcancel()
+			t.Logf("Ping with no server running: err = %v", pingErr)
+			stopSending()
+
+			// The real server starts, with the keys of the address.
+			s := &tailcat.Server{Key: serverKey, PresharedKey: psk, Region: reg.Clone(), Logf: quiet}
+			lctx, lcancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer lcancel()
+			ln, err := s.Listen(lctx, "tcp", ":7")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { s.Close() })
+			go func() {
+				for {
+					conn, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					conn.Close()
+				}
+			}()
+			dctx, dcancel := context.WithTimeout(context.Background(), 15*time.Second)
+			conn, dialErr := c.DialTCPPort(dctx, 7)
+			dcancel()
+			t.Logf("DialTCPPort once the server is up: err = %v", dialErr)
+			if dialErr == nil {
+				conn.Close()
+			}
+		})
+	}
+}
+```
+
+Output at `4b79d11c`:
+
+```
+forged=false  Ping with no server running: err = context deadline exceeded
+              DialTCPPort once the server is up: err = <nil>
+forged=true   Ping with no server running: err = <nil>
+              DialTCPPort once the server is up: err = context deadline exceeded
+```
+
+</details>
+
+## U3: what the open issues do not say
+
+Read in source, not reproduced. Both follow from the registration ping carrying no proof of the pre-shared key, and both need the DERP server's operator (or whoever can send in a node key's name through it), not a stranger:
+
+* `onMeow` answers "meowed" only to a key the server admits, which tells the sender whether a node key is on the server's allow-list.
+* The server keeps the first disco key it receives for a node key. A forged ping sent before the real client's binds that client to a disco key of the sender's choosing until the client is disconnected or the server replaced.
+
+A MAC of the ping under the pre-shared key would close both, and the flood of #223 with them.
+
+## The findings, as first written
+
+Written against v0.7.0, whose line numbers these are. Kept because the code, the concerns list and the decision records point here.
+
+### U1. A client accepts a forged "meowed" acknowledgment
+
+`Client.initLocked` installs a DERP receive hook (`lb.onDERPRecv`, tailcat.go around lines 1935 to 1941; 2200 to 2210 at `4b79d11c`). For any packet for which `IsMeowedPacket(pkt)` holds it runs `onMeowed`, which closes `meowWait` and treats the client as registered with the server. The hook never looks at the sender (`src`). Any DERP client that knows a victim client's public node key and the DERP region can send an `EncodeMeowed()` packet to it. The victim then believes the server registered it, `upDone` stays true (`Client.up` never registers again), and every `DialTCPPort` times out, because the server never added the client as a peer.
+
+The same wedge happens without an attacker when the server restarts between the acknowledgment and the first successful dial, and whenever a client that registered once talks to a server that has lost its client table: registration happens once and is never repeated.
+
+Fix: accept a meowed packet only when `src` is the server's public key, and register again when a dial through an up client times out. Until then a caller can only discard the client and build a new one after a failed dial.
+
+### U2. `Server.Close` and `Client.Close` never return with about 512 or more TCP endpoints
+
+Fixed in v0.8.0: `netstack.Impl.Close` closes the link endpoint before the stack (netstack.go 480 to 486), and a full outbound queue returns `ErrNoBufferSpace` instead of blocking (link_endpoint.go 79 to 84). With 700 connections from one client held open, `Server.Close` and `Client.Close` each returned in under 10 ms. `spo` keeps its stream caps and its bound on `Close` (concern T9).
+
+In v0.7.0 `Close` first cancelled the goroutines that drain the link endpoint's outbound queue (512 slots) and then closed the stack, which writes a reset for every endpoint into that queue: with more endpoints than slots the write blocked and `Close` never returned.
+
+### U3. With an empty allow-list anyone who knows the server's key and region can register, and registrations are permanent
+
+The registration ("meow") ping carries only the sender's node key and disco key. `onMeow` checks the allow-list, or since v0.8.0 the `AllowClient` hook, and never the pre-shared key, which is applied later for the WireGuard handshake. With no list and no hook every sender is admitted. In v0.7.0 nothing removed a client; v0.8.0 added `Server.DisconnectClient`. Each registration rebuilds and sorts the network map, starts `advertiseEndpoints`, which sends a sealed CallMeMaybe to every peer, and lengthens the linear scan of `peerByIP`, which runs under the lock for every outbound packet.
+
+In v0.8.0 `onMeow` releases the lock to ask `AllowClient`, takes it again and adds the client without asking anew, so a revocation in that window is lost (upstream issue #219). `spo` is not exposed past the tunnel: it closes every connection of a revoked key at its own accept.
+
+### U4. `TS_DEBUG_ADDR` prints the address, with the pre-shared key, through the global logger
+
+`tailcat.go` reads `envknob.Bool("TS_DEBUG_ADDR")` at package initialisation. When it is set, `locoBackend.tailcatAddr` and `ConnInfo.Addr` print the whole connection info, the pre-shared key included, with `log.Printf`, the global logger, not the `Logf` the caller gave the server. A program that filters its logs cannot catch the line. `TS_DEBUG_USE_DERP_HTTP` (derphttp) turns TLS to DERP off for the whole process in the same way. `spo` refuses to start with any `TS_DEBUG_*` variable.
