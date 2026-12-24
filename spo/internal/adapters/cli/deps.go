@@ -13,6 +13,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/chainport"
+	"github.com/mochipool/workbench/spo/internal/ports/custodyport"
 	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 	"github.com/mochipool/workbench/spo/internal/ports/importport"
 	"github.com/mochipool/workbench/spo/internal/ports/keyport"
@@ -84,6 +85,9 @@ type Deps struct {
 	// is plain TCP to a non-loopback host, "" otherwise. Nil: no warning.
 	NodeAddressWarning func(address string) string
 	Sealed             SealedOps
+	// InitFiles are the files of a workspace that init makes in a directory. Nil
+	// where the binary makes none.
+	InitFiles func(dir string) custodyport.NewWorkspaceFiles
 	// ExportSource takes the workspace that `store convert --to-layout` writes out.
 	// Nil where it is not available.
 	ExportSource layoutport.WorkspaceTaker

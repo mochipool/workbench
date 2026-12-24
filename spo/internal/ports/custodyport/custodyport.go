@@ -8,12 +8,17 @@ package custodyport
 
 import (
 	"context"
+	"errors"
 
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
 )
+
+// ErrOutcomeUnknown: a write may or may not have been stored (the sealed store
+// could not read the file back after a failed COMMIT).
+var ErrOutcomeUnknown = errors.New("the outcome of the write is unknown")
 
 // SealedOps are the operations on the sealed workspace file.
 type SealedOps struct {

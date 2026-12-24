@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/initfiles"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
+	"github.com/mochipool/workbench/spo/internal/ports/custodyport"
 	"github.com/mochipool/workbench/spo/internal/ports/factorport"
 )
 
@@ -70,6 +72,7 @@ func initRun(t *testing.T, dir string, f *initFake, args ...string) (out string,
 	}
 	root := NewRoot(Deps{
 		Out: &o, Err: &e, Config: cfg, Factors: nilFactors{},
+		InitFiles: func(dir string) custodyport.NewWorkspaceFiles { return initfiles.Dir(dir) },
 		Sealed: SealedOps{
 			Init: func(path string, _ *secret.Buffer) (*secret.Buffer, error) {
 				if err := os.WriteFile(path, []byte("sealed"), 0o600); err != nil {

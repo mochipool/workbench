@@ -8,6 +8,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/app/governance"
 	"github.com/mochipool/workbench/spo/internal/app/txflow"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
+	"github.com/mochipool/workbench/spo/internal/ports/custodyport"
 	"github.com/mochipool/workbench/spo/internal/ports/keyport"
 	"github.com/mochipool/workbench/spo/internal/ports/txport"
 )
@@ -38,7 +39,7 @@ func (e *explained) Unwrap() error { return e.err }
 
 // ErrOutcomeUnknown: a write may or may not have been stored (the sealed store
 // could not read the file back after a failed COMMIT).
-var ErrOutcomeUnknown = errors.New("the outcome of the write is unknown")
+var ErrOutcomeUnknown = custodyport.ErrOutcomeUnknown
 
 // MemlockAdvice is the one message for a locked-memory shortage, used by the
 // command tree and by main.

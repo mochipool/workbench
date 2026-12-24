@@ -14,13 +14,14 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/secretfd"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/custodyport"
 	"github.com/mochipool/workbench/spo/internal/ports/labels"
 )
 
 // Files of a workspace directory.
 const (
-	WorkspaceFile = "workspace.spo"
-	configFile    = "spo.toml"
+	WorkspaceFile = string(custodyport.SealedFile)
+	configFile    = string(custodyport.SettingsFile)
 )
 
 // MinPassphraseLen is the shortest passphrase accepted for a new workspace

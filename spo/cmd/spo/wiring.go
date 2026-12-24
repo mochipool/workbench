@@ -12,6 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/config"
 	"github.com/mochipool/workbench/spo/internal/adapters/exportdir"
+	"github.com/mochipool/workbench/spo/internal/adapters/initfiles"
 	"github.com/mochipool/workbench/spo/internal/adapters/layoutdir"
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/adapters/native/n2c"
@@ -27,6 +28,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/seal"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/ports"
+	"github.com/mochipool/workbench/spo/internal/ports/custodyport"
 	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 	"github.com/mochipool/workbench/spo/internal/ports/objectport"
 	"github.com/mochipool/workbench/spo/internal/ports/scratchport"
@@ -180,6 +182,7 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 				return err
 			},
 		},
+		InitFiles:    func(dir string) custodyport.NewWorkspaceFiles { return initfiles.Dir(dir) },
 		ExportSource: exportSource{},
 		// A plain-directory workspace is wired only by a build with the
 		// plainlayout tag (wiring_plain.go) and by tests; nil here.

@@ -98,6 +98,7 @@ var contextOf = map[string]ctx{
 	"internal/ports/stateport": wsState, "internal/ports/leaseport": wsState, "internal/ports/leaseport/leaseporttest": wsState,
 
 	// driven adapters
+	"internal/adapters/initfiles":   custody,
 	"internal/adapters/sqlitestore": custody, "internal/adapters/vaultkms": custody, "internal/adapters/fido2cli": custody,
 	"internal/adapters/gpg": custody, "internal/adapters/storeaudit": custody,
 	"internal/adapters/koios": chainAcc, "internal/adapters/ogmios": chainAcc, "internal/adapters/native/n2c": chainAcc,
