@@ -98,6 +98,49 @@ func TestAWorkspaceIsRemovedOnlyWhenItIsUnfinishedAndTheOperatorAgrees(t *testin
 	}
 }
 
+// The question can wait for minutes. A workspace that became a finished one meanwhile,
+// by another run in the same directory, is not removed on the answer to a question
+// that was about another file.
+//
+// spec: SPO-Xunlock-PRE-035
+func TestWhatChangedWhileTheQuestionWaitedIsKept(t *testing.T) {
+	fresh := custodyport.WorkspaceInfo{ID: []byte{1, 2}, Policy: "standard", AuditRows: 1, Slots: []custodyport.Slot{{Kind: "passphrase"}, {Kind: "recovery"}}}
+	for name, c := range map[string]struct {
+		now        custodyport.WorkspaceInfo
+		unreadable error
+		keepMarker bool
+	}{
+		"finished under its policy": {now: custodyport.WorkspaceInfo{ID: []byte{1, 2}, Policy: "hardware", Records: 7, AuditRows: 3, Slots: []custodyport.Slot{{Kind: "fido2-hmac"}, {Kind: "recovery"}}}},
+		"another workspace":         {now: custodyport.WorkspaceInfo{ID: []byte{9}, Policy: "standard", AuditRows: 1, Slots: fresh.Slots}, keepMarker: true},
+		"it has a record":           {now: custodyport.WorkspaceInfo{ID: []byte{1, 2}, Policy: "standard", Records: 1, AuditRows: 1, Slots: fresh.Slots}, keepMarker: true},
+		"it cannot be read":         {now: fresh, unreadable: errors.New("locked"), keepMarker: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &files{s: &store{t: t}, id: "0102", has: map[custodyport.WorkspaceFile]bool{sealed: true, settings: true, marker: true}}
+			info, unreadable := fresh, error(nil)
+			err := Create{Files: f, Dir: "/ws", File: "/ws/f", Sealed: custodyport.SealedOps{Describe: func(string) (custodyport.WorkspaceInfo, error) {
+				return info, unreadable
+			}}}.MakeRoom(ctx, func(context.Context) (bool, error) {
+				info, unreadable = c.now, c.unreadable // while the operator reads the question
+				return true, nil
+			})
+			if err == nil || !f.has[sealed] || !f.has[settings] || slices.Contains(f.removed, sealed) || slices.Contains(f.removed, settings) {
+				t.Fatalf("err %v, removed %v", err, f.removed)
+			}
+			if f.has[marker] != c.keepMarker {
+				t.Errorf("the marker is there: %v", f.has[marker])
+			}
+		})
+	}
+	// and what did not change is removed as before
+	f := &files{s: &store{t: t}, id: "0102", has: map[custodyport.WorkspaceFile]bool{sealed: true, settings: true, marker: true}}
+	err := Create{Files: f, Dir: "/ws", File: "/ws/f", Sealed: custodyport.SealedOps{Describe: func(string) (custodyport.WorkspaceInfo, error) { return fresh, nil }}}.
+		MakeRoom(ctx, func(context.Context) (bool, error) { return true, nil })
+	if err != nil || len(f.has) != 0 {
+		t.Fatalf("err %v, left %v", err, f.has)
+	}
+}
+
 func TestMakeRoomWithoutAWayToReadTheFile(t *testing.T) {
 	f := &files{s: &store{t: t}, id: "0102", has: map[custodyport.WorkspaceFile]bool{sealed: true, marker: true}}
 	if err := (Create{Files: f}).MakeRoom(ctx, nil); !errors.Is(err, errNoSlotTable) || len(f.removed) != 0 {

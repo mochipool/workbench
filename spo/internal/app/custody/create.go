@@ -56,6 +56,14 @@ func (uc Create) clearUnfinished(ctx context.Context, confirm func(context.Conte
 		if !ok {
 			return fmt.Errorf("an interrupted init left an unfinished %s in %s; nothing was removed", sealed, uc.Dir)
 		}
+		// The answer may have taken minutes. What is removed is what is there now:
+		// a workspace that another run finished, or put there, while the question
+		// waited is looked at again and kept.
+		if uc.Files.Has(sealed) {
+			if err := uc.checkUnfinished(); err != nil {
+				return err
+			}
+		}
 	}
 	if !uc.Files.Has(sealed) {
 		// a marker with no file beside it is stale: only the marker goes

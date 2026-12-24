@@ -594,6 +594,7 @@ delivered:
 == unfinished: the answer is yes
   store: describe WS/workspace.spo
   ask: An earlier `init --policy hardware|strict` in WS was interrupted before it finished: workspace.spo is its unfinished first workspace, made with a random passphrase that no longer exists, so nothing can open it and it holds no keys. Remove it and start again? [y/N] 
+  store: describe WS/workspace.spo
   remove workspace.spo
   remove workspace.spo.head
   remove workspace.spo.head.lock
@@ -640,6 +641,7 @@ left:
 delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
 
 == unfinished: confirmed by flag
+  store: describe WS/workspace.spo
   store: describe WS/workspace.spo
   remove workspace.spo
   remove workspace.spo.head
@@ -688,6 +690,7 @@ delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
 
 == unfinished: confirmed by flag, no side files
   store: describe WS/workspace.spo
+  store: describe WS/workspace.spo
   remove workspace.spo
   remove workspace.spo.init-pending
   make spo.toml
@@ -729,6 +732,7 @@ delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
 
 == unfinished: found by a standard init
   store: describe WS/workspace.spo
+  store: describe WS/workspace.spo
   remove workspace.spo
   remove workspace.spo.head
   remove workspace.spo.head.lock
@@ -768,6 +772,7 @@ left:
 delivered: AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-FRST
 
 == unfinished: the files are links
+  store: describe WS/workspace.spo
   store: describe WS/workspace.spo
   remove workspace.spo
   remove workspace.spo.head
@@ -816,6 +821,7 @@ delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
 
 == unfinished: an empty directory in the place of a side file
   store: describe WS/workspace.spo
+  store: describe WS/workspace.spo
   remove workspace.spo
   remove workspace.spo.head
   remove workspace.spo.head.lock
@@ -863,6 +869,7 @@ delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
 
 == unfinished: a side file that cannot be removed
   store: describe WS/workspace.spo
+  store: describe WS/workspace.spo
   remove workspace.spo
   remove workspace.spo.head
   remove workspace.spo.head.lock
@@ -908,6 +915,7 @@ left:
 delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
 
 == unfinished: the sealed file cannot be removed
+  store: describe WS/workspace.spo
   store: describe WS/workspace.spo
   remove workspace.spo.head
   remove workspace.spo.head.lock

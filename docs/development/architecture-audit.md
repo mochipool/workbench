@@ -306,7 +306,7 @@ In order. Each step is for one worker and leaves stored records and envelopes by
      | The order of the checks of `store verify --checkpoint`; "this state is signed already" | `backupsink.VerifyPair`, `SignState` |
      | Which endpoint a provider may have | `providerkey.CheckEndpoint` (SPO-Xcustody-PRE-804); the form of a node address is `platform/endpoint.CheckNode` |
 
-   * *Done.* What was carried from there. The golden tests of `cmd/spo` (`init-files.golden`, `provider-settings.golden`) were taken from the code before, and did not change:
+   * *Done.* What was carried from there. The golden tests of `cmd/spo` (`init-files.golden`, `provider-settings.golden`) were taken from the code before and did not change with the move; `init-files.golden` then gained one line in each case that removes an unfinished workspace, the second look described below:
 
      | Was | Now |
      | --- | --- |
@@ -316,7 +316,7 @@ In order. Each step is for one worker and leaves stored records and envelopes by
      | `provider set` and `provider order` edited `spo.toml` | `providerkey.Name`, `NameNode` and `SetOrder` over `providerport.Settings`, Chain access; `adapters/config` writes the file (SPO-Xunlock-PRE-051) |
 
    * *Decided.* `printReviewSections` attributes a folded line to its part by rendering the view with that part alone, so it belongs to the renderer and stays there.
-   * *Found and left as it was*, since a fix changes what the operator sees: `init` looks at the unfinished workspace before it asks whether to remove it, and not again after the answer. When another `init` finishes that workspace while the question waits, the answer `y` removes a finished workspace.
+   * *Found by this step and closed with it*: `init` looked at the unfinished workspace before it asked whether to remove it, and not again after the answer, so when another `init` finished that workspace while the question waited, the answer `y` removed a finished workspace. `custody.Create` now reads the file again after the answer and removes only what is still the unfinished one (`TestWhatChangedWhileTheQuestionWaitedIsKept`). A change between that second look and the removal is still possible; it is a matter of microseconds and no longer of the minutes an operator takes to answer.
 
 **8. Every host is the operator's.** *Done.* Packages: `adapters/config`, `cmd/spo`, `domain/governance`, `docs/reference`.
    * Settings `[koios] parameters_url` (with the value `provider` to read them from the provider itself) and `[ipfs] gateway`; the literal leaves the domain; `off` for `[handles]`; the DERP map's host is said when the link starts, as `announce.go` does for others. Risk: low.
