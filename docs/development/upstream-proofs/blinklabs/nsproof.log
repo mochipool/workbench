@@ -1,0 +1,79 @@
+run at 2026-12-24 07:22:20Z
+address   addr_test1vrew0j74cenxcs53ekf2gyu5t7r2saz50r0t549vyvnkncgqkvq7t
+start     8635ae34b581f3189b900e7b0290d18e804fc52fd905874d74924ff8f6ce223d#0, 12000000 lovelace
+
+== slot 5 as simple value 5: [4, simple(5)]
+   script bytes   8204e5
+   policy id      eace9ed582690f3a5b0ae76d6d182a9ad107b55eaf1b645fbb3606dc
+   gouroboros     script: err = <nil>; whole transaction: err = <nil>
+   transaction    ff90b42eb58db63d7f8e3a41c5f6a44a796ff5974fe95070453f690841c96b2d (273 bytes)
+   preprod        HTTP 400: {"contents":{"contents":["DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 4, but found 3.\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 4, but found 3.\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 4, but found 3.\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 42 \"expected list len or indef\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 270 \"expected word\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 270 \"expected word\")"],"tag":"TxCmdTxReadError"},"tag":"TxSubmitFail"}
+   result         REFUSED by the network
+
+== control, slot 5 as an integer: [4, 5]
+   script bytes   820405
+   policy id      7789659c6184299a248e40ed68e6329d09f3839c556f546c42f042d6
+   gouroboros     script: err = <nil>; whole transaction: err = <nil>
+   transaction    90da9b9077995d3a0110f552aeeb74cea785f51ceeeb2cf1da0d4abffc36c1a0 (273 bytes)
+   preprod        HTTP 400: {"contents":{"contents":"Network.Socket.connect: <socket: 14>: does not exist (No such file or directory)","tag":"TxCmdTxSubmitConnectionError"},"tag":"TxSubmitFail"}
+   result         REFUSED by the network
+
+== slot 250 inside tag 256: [4, 256(250)]
+   script bytes   8204d9010018fa
+   policy id      b4f3616876133b08673902d1cec921d40f21d14ce1560368352c7d41
+   gouroboros     script: err = <nil>; whole transaction: err = <nil>
+   transaction    5d453a07941f4f6b337f47c4b2ba1f620ebc2643d7919210709eaf145fe7a3dd (277 bytes)
+   preprod        HTTP 400: {"contents":{"contents":["DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 4, but found 3.\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 4, but found 3.\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 4, but found 3.\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 42 \"expected list len or indef\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 270 \"expected word\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 270 \"expected word\")"],"tag":"TxCmdTxReadError"},"tag":"TxSubmitFail"}
+   result         REFUSED by the network
+
+== control, slot 250 as an integer: [4, 250]
+   script bytes   820418fa
+   policy id      5e0f1f91920ae9d34b2fb07a46666a84e081ff90e9ab961cd66f990c
+   gouroboros     script: err = <nil>; whole transaction: err = <nil>
+   transaction    1c5ba6677a69c09ce1471288a4f91d978de138eabcec230fecb664f203938bec (274 bytes)
+   preprod        HTTP 202: "1c5ba6677a69c09ce1471288a4f91d978de138eabcec230fecb664f203938bec"
+   result         ACCEPTED; waiting for a block.. in a block
+
+== type 0 as simple value 0: [simple(0), key hash]
+   script bytes   82e0581cf2e7cbd5c6666c4291cd92a413945f86a8745478deba54ac232769e1
+   policy id      5596cfdb73c676c0b87747c55760e5e52fd4f78cff3a8326aaf3e3d7
+   gouroboros     script: err = <nil>; whole transaction: err = <nil>
+   transaction    b962333b2baa5379ef28753ef338f76ff088a827605633c1369b840dbdf6cfa6 (336 bytes)
+   preprod        HTTP 400: {"contents":{"contents":["DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 4, but found 3.\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 4, but found 3.\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 1 \"Size mismatch when decoding Record RecD.\\nExpected 4, but found 3.\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 42 \"expected list len or indef\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 303 \"expected word\")","DecoderErrorDeserialiseFailure \"Shelley Tx\" (DeserialiseFailure 303 \"expected word\")"],"tag":"TxCmdTxReadError"},"tag":"TxSubmitFail"}
+   result         REFUSED by the network
+
+== control, type 0 as an integer: [0, key hash]
+   script bytes   8200581cf2e7cbd5c6666c4291cd92a413945f86a8745478deba54ac232769e1
+   policy id      c56aee57404a83dc514e9ea9372481ec099b7bfc22b55cbb50b76511
+   gouroboros     script: err = <nil>; whole transaction: err = <nil>
+   transaction    9dca8c4d0aadec1265549254a6709f66250b743421997888701b4499c734ee81 (336 bytes)
+   preprod        HTTP 400: {"contents":{"contents":"Network.Socket.connect: <socket: 14>: does not exist (No such file or directory)","tag":"TxCmdTxSubmitConnectionError"},"tag":"TxSubmitFail"}
+   result         REFUSED by the network
+
+second run at 2026-12-24 07:23:06Z, cases 2 and 6
+addr_test1vrew0j74cenxcs53ekf2gyu5t7r2saz50r0t549vyvnkncgqkvq7t has 0 UTxOs, want 1
+second run at 2026-12-24 07:23:58Z, cases 2 and 6
+addr_test1vrew0j74cenxcs53ekf2gyu5t7r2saz50r0t549vyvnkncgqkvq7t has 0 UTxOs, want 1
+second run at 2026-12-24 07:24:14Z, cases 2 and 6
+addr_test1vrew0j74cenxcs53ekf2gyu5t7r2saz50r0t549vyvnkncgqkvq7t has 0 UTxOs, want 1
+second run at 2026-12-24 07:24:37Z, cases 2 and 6
+address   addr_test1vrew0j74cenxcs53ekf2gyu5t7r2saz50r0t549vyvnkncgqkvq7t
+start     1c5ba6677a69c09ce1471288a4f91d978de138eabcec230fecb664f203938bec#0, 11750000 lovelace
+
+== control, slot 5 as an integer: [4, 5]
+   script bytes   820405
+   policy id      7789659c6184299a248e40ed68e6329d09f3839c556f546c42f042d6
+   gouroboros     script: err = <nil>; whole transaction: err = <nil>
+   transaction    7d563a4348cc9a8266ab525c7969cf0790f79b7b3e2997c1e5931d7eca920265 (307 bytes)
+   preprod        the service could not reach its node (try 1); again in 15 s
+   preprod        HTTP 202: "7d563a4348cc9a8266ab525c7969cf0790f79b7b3e2997c1e5931d7eca920265"
+   result         ACCEPTED; waiting for a block.. in a block
+
+== control, type 0 as an integer: [0, key hash]
+   script bytes   8200581cf2e7cbd5c6666c4291cd92a413945f86a8745478deba54ac232769e1
+   policy id      c56aee57404a83dc514e9ea9372481ec099b7bfc22b55cbb50b76511
+   gouroboros     script: err = <nil>; whole transaction: err = <nil>
+   transaction    ee15ac4736cadfe5aa392f3a1bd287fece8153010a3d01bbdb9c68a37c2cdfbe (370 bytes)
+   preprod        HTTP 202: "ee15ac4736cadfe5aa392f3a1bd287fece8153010a3d01bbdb9c68a37c2cdfbe"
+   result         ACCEPTED; waiting for a block. in a block
+
