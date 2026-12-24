@@ -632,7 +632,7 @@ func TestMailTakenOutOfTheOutbox(t *testing.T) {
 	if r, err := w.C.Node().Remove(ctx, itemOf(t, w.C, party.TypeSigningRequest).ID); err != nil || !r.Forgotten || r.Told {
 		t.Errorf("%+v %v", r, err)
 	}
-	if n := w.collection(); !n.Slots[r.Item.Slot].Filled() {
+	if _, slot := multisig.ItemSlot(r.Item); !w.collection().Slots[slot].Filled() {
 		t.Error("the signature is gone")
 	}
 }

@@ -21,13 +21,17 @@ var (
 const outID = "11110000000000000000000000000000"
 
 func sealedItem(t party.Type) OutItem {
-	return OutItem{ID: outID, To: hexFP(peer), Type: string(t), Expires: outNow.Unix() + 3600, Envelope: []byte("sealed"), Collection: "c", Slot: 1}
+	return OutItem{ID: outID, To: hexFP(peer), Type: string(t), Expires: outNow.Unix() + 3600, Envelope: []byte("sealed"), Subject: "c 1", AnswerSettles: t == party.TypeSigningRequest}
 }
 
 func outboxWith(t *testing.T, typ party.Type) *Outbox {
 	t.Helper()
 	b := RestoreOutbox(nil)
-	if err := b.Queue(outNow, me, me, sealedItem(typ)); err != nil {
+	queue := func() error { return b.Queue(outNow, me, me, sealedItem(typ)) }
+	if typ == party.TypeRotation { // the one way in that marks it
+		queue = func() error { return b.Announce(outNow, keeper, nil, sealedItem(typ)) }
+	}
+	if err := queue(); err != nil {
 		t.Fatal(err)
 	}
 	return b
@@ -54,8 +58,8 @@ var outMoves = map[string]func(b *Outbox, now time.Time){
 	"answered":           func(b *Outbox, now time.Time) { b.Answered(outID, "", now) },
 	"declined":           func(b *Outbox, now time.Time) { b.Answered(outID, "no", now) },
 	"unchecked":          func(b *Outbox, now time.Time) { b.Unchecked(outID, now) },
-	"closed":             func(b *Outbox, now time.Time) { b.CloseCollection("c", now) },
-	"slot withdrawn":     func(b *Outbox, now time.Time) { b.WithdrawSlot("c", 1, now) },
+	"closed":             func(b *Outbox, now time.Time) { b.CloseSubjects(func(s Subject) bool { return s == "c 1" }, now) },
+	"slot withdrawn":     func(b *Outbox, now time.Time) { b.WithdrawSubject("c 1", now) },
 	"removed":            func(b *Outbox, now time.Time) { _, _ = b.Remove(outID, true, now) },
 	"given":              func(b *Outbox, now time.Time) { b.Given(outID, keeper, now) },
 	"held": func(b *Outbox, now time.Time) {
@@ -65,7 +69,7 @@ var outMoves = map[string]func(b *Outbox, now time.Time){
 		_, _ = b.EndHolders(func(_, _ party.Fingerprint) bool { return false })
 	},
 	"again":    func(b *Outbox, now time.Time) { _, _ = b.Again(outID, now) },
-	"rearmed":  func(b *Outbox, now time.Time) { b.RearmRequests(nil); b.RearmAnnouncements(now); b.RetryRefused() },
+	"rearmed":  func(b *Outbox, now time.Time) { b.RearmUnanswered(nil); b.RearmAnnouncements(now); b.RetryRefused() },
 	"tidied":   func(b *Outbox, now time.Time) { b.tidy(now) },
 	"ran out":  func(b *Outbox, now time.Time) { b.tidy(now.Add(2 * time.Hour)) },
 	"forsaken": func(b *Outbox, now time.Time) { b.Forsake(peer) },
@@ -106,6 +110,58 @@ func TestNoItemIsDeliveredEarly(t *testing.T) {
 	}
 }
 
+// The subject and the rules of its way are given when an item is queued, and nothing
+// that happens to it changes them.
+//
+// spec: SPO-Xparty-PRE-004, SPO-Xparty-INV-017, SPO-Xparty-INV-038
+func TestTheRulesOfItsWayStay(t *testing.T) {
+	for i := range 8 {
+		in := sealedItem(party.TypeRotation)
+		in.NeverOverNetwork, in.AnswerSettles = i&1 != 0, i&2 != 0
+		announced := i&4 != 0
+		for name, move := range outMoves {
+			b := RestoreOutbox(nil)
+			err := errors.New("not queued")
+			if announced {
+				err = b.Announce(outNow, keeper, nil, in)
+			} else {
+				err = b.Queue(outNow, me, me, in)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			move(b, outNow.Add(time.Second))
+			if it, ok := b.Item(outID); ok && (it.Subject != in.Subject || it.NeverOverNetwork != in.NeverOverNetwork || it.AnswerSettles != in.AnswerSettles || it.SealedByOldIdentity != announced) {
+				t.Errorf("%s: %+v", name, it)
+			}
+		}
+	}
+}
+
+// Whether an item waits for its answer after an older connection took it is said when
+// it is queued, and its type decides nothing.
+//
+// spec: SPO-Xparty-INV-017
+func TestAnAnswerSettlesWhatSaysSo(t *testing.T) {
+	for _, typ := range []party.Type{party.TypeSigningRequest, party.TypeNote} {
+		for _, settles := range []bool{true, false} {
+			b, in := RestoreOutbox(nil), sealedItem(typ)
+			in.AnswerSettles = settles
+			if err := b.Queue(outNow, me, me, in); err != nil {
+				t.Fatal(err)
+			}
+			b.Handed(outID, ByNetwork, outNow)
+			if len(b.Pending(outNow)) == 1 != settles || len(b.Offered(ByNetwork, outNow)) != 0 {
+				t.Errorf("%s, %v: sent", typ, settles)
+			}
+			b.RearmUnanswered(&peer)
+			if len(b.Offered(ByNetwork, outNow)) == 1 != settles {
+				t.Errorf("%s, %v: armed again", typ, settles)
+			}
+		}
+	}
+}
+
 // The recipient's receipt counts once, not before the item was queued and not later
 // than now, whatever the time it states.
 //
@@ -136,14 +192,14 @@ func TestAReceiptCountsOnce(t *testing.T) {
 func TestTheOutboxIsChangedByItsRootOnly(t *testing.T) {
 	b := RestoreOutbox(nil)
 	in := sealedItem(party.TypeNote)
-	in.Sent, in.Delivered, in.AckedAt, in.DeclinedAt, in.WithdrawnAt, in.Rotation, in.From = true, true, 5, 5, 5, true, hexFP(keeper)
+	in.Sent, in.Delivered, in.AckedAt, in.DeclinedAt, in.WithdrawnAt, in.SealedByOldIdentity, in.From = true, true, 5, 5, 5, true, hexFP(keeper)
 	in.Holders, in.Refused, in.Padded = []ItemHolder{{HeldAt: 5}}, &OutRefusal{}, []byte("x")
 	if err := b.Queue(outNow, me, me, in); err != nil {
 		t.Fatal(err)
 	}
 	in.Envelope[0] = 'X'
 	it, _ := b.Item(outID)
-	if it.State(outNow) != Waiting || it.Rotation || it.From != hexFP(me) || it.Holders != nil || it.Refused != nil || it.Padded != nil || string(it.Envelope) != "sealed" {
+	if it.State(outNow) != Waiting || it.SealedByOldIdentity || it.From != hexFP(me) || it.Holders != nil || it.Refused != nil || it.Padded != nil || string(it.Envelope) != "sealed" {
 		t.Errorf("%+v", it)
 	}
 	b.Given(outID, keeper, outNow)
@@ -169,7 +225,7 @@ func TestWhatMayEnterAndLeaveTheOutbox(t *testing.T) {
 		t.Error("a note entered as an announcement")
 	}
 	cold := sealedItem(party.TypeSigningRequest)
-	cold.ColdKey = true
+	cold.NeverOverNetwork = true
 	if err := b.Queue(outNow, me, me, cold); err != nil {
 		t.Fatal(err)
 	}

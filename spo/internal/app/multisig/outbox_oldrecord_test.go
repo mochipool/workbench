@@ -56,8 +56,35 @@ type oldItem struct {
 	About         string       `json:"about,omitempty"`
 }
 
-// oldForm is a record of the outbox in that form.
-func oldForm(_ *testing.T, record []byte) []byte { return record }
+// oldForm is a record of the outbox, in whichever form, written in that one, so that
+// what the earlier code made of a record can be compared with what is made of it now.
+func oldForm(t *testing.T, record []byte) []byte {
+	t.Helper()
+	if record == nil {
+		return nil
+	}
+	var old []oldItem
+	if items := boxOf(t, record).Items(); items != nil {
+		old = make([]oldItem, 0, len(items))
+		for _, it := range items {
+			if it.AnswerSettles != (it.Type == string(party.TypeSigningRequest)) {
+				t.Errorf("a %s that its answer settles: %v", it.Type, it.AnswerSettles)
+			}
+			collection, slot := ItemSlot(it)
+			old = append(old, oldItem{ID: it.ID, To: it.To, Type: it.Type, From: it.From, Rotation: it.SealedByOldIdentity, Collection: collection, Slot: slot,
+				Expires: it.Expires, TTL: it.TTL, Envelope: it.Envelope, Text: it.Text, Padded: it.Padded, Sent: it.Sent, Delivered: it.Delivered,
+				ColdKey: it.NeverOverNetwork, Refused: it.Refused, QueuedAt: it.QueuedAt, SentAt: it.SentAt, WrittenAt: it.WrittenAt, AckedAt: it.AckedAt,
+				LastTry: it.LastTry, Tries: it.Tries, Leaving: it.Leaving, WithdrawnAt: it.WithdrawnAt, ByOperator: it.ByOperator, LeftBefore: it.LeftBefore,
+				DeclinedAt: it.DeclinedAt, DeclineReason: it.DeclineReason, Expired: it.Expired, UncheckedAt: it.UncheckedAt, Notice: it.Notice,
+				Holders: it.Holders, About: it.About})
+		}
+	}
+	b, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
 
 func boxOf(t *testing.T, record []byte) *mail.Outbox {
 	t.Helper()
@@ -142,11 +169,6 @@ func TestEveryCombinationOfAnOldItem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *updateOutbox {
-		if err := os.WriteFile("testdata/outbox-combinations.json", append(record, '\n'), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
 	old, err := os.ReadFile("testdata/outbox-combinations.json")
 	if err != nil || string(old) != string(record)+"\n" {
 		t.Fatalf("the record is not the one that the earlier code wrote: %v", err)
@@ -156,6 +178,7 @@ func TestEveryCombinationOfAnOldItem(t *testing.T) {
 	}
 	for _, c := range combinations() {
 		t.Run(c.name, func(t *testing.T) { c.check(t, old) })
+		t.Run(c.name+", written again", func(t *testing.T) { c.check(t, recordOf(t, boxOf(t, old))) })
 	}
 }
 
@@ -196,7 +219,7 @@ func (c combination) check(t *testing.T, record []byte) {
 	if got := !item(b).Delivered; got != c.waits {
 		t.Errorf("handed to a connection, it waits for its answer: %v", got)
 	}
-	b.RearmRequests(nil)
+	b.RearmUnanswered(nil)
 	if got := !item(b).Sent; got != c.waits {
 		t.Errorf("it goes out again: %v", got)
 	}
@@ -210,7 +233,7 @@ func (c combination) check(t *testing.T, record []byte) {
 		return item(boxOf(t, r.store.m[goldenOutbox])).WithdrawnAt != 0
 	}
 	if got := ended(func(n Node, w ports.NamedWriter) error {
-		return n.settle(w, func(b *mail.Outbox) { b.CloseCollection(gcoll[0][:32], now) })
+		return n.closeInOutbox(w, gcoll[0][:32], now)
 	}); got != c.closed {
 		t.Errorf("withdrawn with its collection: %v", got)
 	}

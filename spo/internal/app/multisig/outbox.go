@@ -46,7 +46,7 @@ var (
 
 // Outbox is the outbox of this node.
 func (n Node) Outbox() Outbox {
-	return Outbox{Store: n.Store, Boxes: n.Boxes, Clock: n.Clock, Offline: n.Offline, Parties: n.Parties, Kit: n.Kit}
+	return Outbox{Store: n.Store, Boxes: n.Boxes, Clock: n.Clock, Offline: n.Offline, Parties: n.Parties, Kit: n.Kit, Audited: auditSubject}
 }
 
 // enqueue is Outbox.Queue.

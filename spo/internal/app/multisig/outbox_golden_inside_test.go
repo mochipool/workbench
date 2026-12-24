@@ -10,7 +10,7 @@ import (
 // them, called the way the collections and the requests call them.
 func goldenInside(add func(string, func(*grun) (any, error)), in func(func(*grun, ports.NamedWriter) (any, error)) func(*grun) (any, error)) {
 	fresh := func(n byte) OutItem {
-		return OutItem{ID: gitem(n), To: hexFP(gfp(gBob)), Type: string(party.TypeSigningResponse), Collection: gcoll[1], Slot: 1, Expires: goldenNow + 99, Envelope: []byte("new"), Rotation: true}
+		return OutItem{ID: gitem(n), To: hexFP(gfp(gBob)), Type: string(party.TypeSigningResponse), Subject: aboutSlot(gcoll[1], 1), Expires: goldenNow + 99, Envelope: []byte("new"), SealedByOldIdentity: true}
 	}
 	announcement := OutItem{ID: gitem(51), To: hexFP(gfp(gBob)), Type: string(party.TypeRotation), Expires: goldenNow + 99, Envelope: []byte("new")}
 	add("enqueue", in(func(r *grun, w ports.NamedWriter) (any, error) {
@@ -27,10 +27,10 @@ func goldenInside(add func(string, func(*grun) (any, error)), in func(func(*grun
 	}))
 	bob := gfp(gBob)
 	add("rearm bob", in(func(r *grun, w ports.NamedWriter) (any, error) {
-		return nil, r.node.settle(w, func(b *mail.Outbox) { b.RearmRequests(&bob) })
+		return nil, r.node.settle(w, func(b *mail.Outbox) { b.RearmUnanswered(&bob) })
 	}))
 	add("close collection", in(func(r *grun, w ports.NamedWriter) (any, error) {
-		return nil, r.node.settle(w, func(b *mail.Outbox) { b.CloseCollection(gcoll[0], r.now) })
+		return nil, r.node.closeInOutbox(w, gcoll[0], r.now)
 	}))
 	for slot := range 8 {
 		add("withdraw slot "+string(rune('0'+slot)), in(func(r *grun, w ports.NamedWriter) (any, error) { return r.node.withdrawSlot(w, gcoll[0], slot, r.now) }))

@@ -92,7 +92,8 @@ func (n Node) Remove(ctx context.Context, prefix string) (Removal, error) {
 		}); err != nil || !told {
 			return err
 		}
-		out.Told, err = n.takeBack(w, local, out.Item.ID, out.Item.To, out.Item.Collection, out.Item.Slot, now)
+		collection, slot := ItemSlot(out.Item)
+		out.Told, err = n.takeBack(w, local, out.Item.ID, out.Item.To, collection, slot, now)
 		return err
 	})
 	return out, err
@@ -102,7 +103,8 @@ func (n Node) Remove(ctx context.Context, prefix string) (Removal, error) {
 // it was this item that asked and there is no answer. open is false when there is
 // nothing to take back.
 func (n Node) forgetRequest(w ports.NamedWriter, it OutItem, now time.Time) (open bool, err error) {
-	id, err := hexCollOf(it.Collection)
+	collection, slot := ItemSlot(it)
+	id, err := hexCollOf(collection)
 	if err != nil {
 		return false, err
 	}
@@ -117,10 +119,10 @@ func (n Node) forgetRequest(w ports.NamedWriter, it OutItem, now time.Time) (ope
 	if cs == nil || cs.Closed != "" {
 		return it.Open(now), nil
 	}
-	if cs.Slots[it.Slot].LastRequest != it.ID { // a later one asks: this one has no effect any more
+	if cs.Slots[slot].LastRequest != it.ID { // a later one asks: this one has no effect any more
 		return true, nil
 	}
-	if !cs.Forget(it.Slot, it.To) { // it has its answer
+	if !cs.Forget(slot, it.To) { // it has its answer
 		return false, nil
 	}
 	return true, writeJSON(w, coordRef, st)

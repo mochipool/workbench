@@ -35,7 +35,14 @@ type Outbox struct {
 	// without them refuses to list or flush.
 	Parties partyport.PartyReader
 	Kit     partyport.IdentityKit
+	// Audited puts an item's subject into an entry of the audit log, in the words of
+	// the context that made the subject. Change calls it inside the transaction, for
+	// an item that has one; without it such an entry is refused, and the change with it.
+	Audited func(e party.Event, about mail.Subject) party.Event
 }
+
+// ErrSubjectNotWired: an Outbox was built without Audited.
+var ErrSubjectNotWired = errors.New("the outbox cannot say in the audit log what an item is about: nothing was changed")
 
 var (
 	// ErrOutboxNotWired: an Outbox was built without the repository, the registry or
@@ -85,7 +92,14 @@ func (o Outbox) Change(w ports.NamedWriter, f func(*mail.Outbox) (changed bool, 
 	if err != nil || !changed {
 		return err
 	}
-	for _, e := range b.Events() {
+	for _, happened := range b.Events() {
+		e := happened.Event
+		if happened.Subject != "" {
+			if o.Audited == nil {
+				return ErrSubjectNotWired
+			}
+			e = o.Audited(e, happened.Subject)
+		}
 		if err := partylog.Append(w, e); err != nil {
 			return err
 		}
@@ -213,21 +227,21 @@ func (o Outbox) Due(ctx context.Context) ([]mail.OutItem, error) {
 
 // Flush hands every pending envelope that has not been handed over yet to the
 // transport. A recipient with no route now (envelopeport.ErrNoRoute) keeps its
-// envelope for the next Flush. Over a network transport an envelope of a pool
-// cold key request is never sent, whatever sealed it (SPO-Xparty-PRE-004).
-// It returns how many were handed over now.
+// envelope for the next Flush. Over a network transport an item that says
+// NeverOverNetwork (what is for a pool cold key) is never sent, whatever sealed it
+// (SPO-Xparty-PRE-004). It returns how many were handed over now.
 //
-// What happens to a handed-over envelope depends on its type and the
-// transport. A file written is delivered: the item is done. Over a network,
-// a message that is not a SigningRequest (a response, a refusal, a
+// What happens to a handed-over envelope depends on what was said when it was
+// queued and on the transport. A file written is delivered: the item is done. Over a
+// network, an item without AnswerSettles (a response, a refusal, a
 // CollectionClosed, an Invite) is sent ONCE: it is delivered when the write
 // succeeds and is never sent again spontaneously; a response whose write was
 // lost is recovered by the coordinator re-sending its request, which the
-// signer answers from its stored response. A SigningRequest stays Sent and
-// goes out again, with the same message id, when its signer connects again
-// (Rearm, or the coordinator's handling of that signer's Hello), until the
-// answer it asks for arrives, the collection closes, or it expires
-// (SPO-Xparty-INV-017).
+// signer answers from its stored response. An item with AnswerSettles (a
+// SigningRequest) stays Sent and goes out again, with the same message id, when its
+// recipient connects again (Rearm, or the coordinator's handling of that signer's
+// Hello), until the answer it asks for arrives, what it is about closes, or it
+// expires (SPO-Xparty-INV-017).
 //
 // A transport that answers envelopeport.ErrRefusedByTransport for an item (the relay
 // said refused, too large or bad hash) does not stop the others and is not
@@ -420,7 +434,7 @@ func (o Outbox) RetryRefused(ctx context.Context) (int, error) {
 // was delivered when it was written.
 func (o Outbox) Rearm(ctx context.Context) error {
 	return o.Store.Update(ctx, func(w ports.NamedWriter) error {
-		return o.Change(w, func(b *mail.Outbox) (bool, error) { b.RearmRequests(nil); return true, nil })
+		return o.Change(w, func(b *mail.Outbox) (bool, error) { b.RearmUnanswered(nil); return true, nil })
 	})
 }
 

@@ -34,12 +34,15 @@ import (
 // testdata/outbox.json is a record with an item in every state and with every field;
 // testdata/outbox-steps.json is what each operation made of it: the hash of the
 // record it wrote, the items that differ, the events and the result. Both were made by
-// the earlier code (-update-outbox writes them again) and hold for every later one.
+// the earlier code and hold for every later one, so nothing writes them any more. The
+// record has another form since (oldForm): the steps are compared in the old one, and
+// are run from a record of each form. testdata/outbox-2.json is the same outbox in the
+// form that is written now (-update-outbox writes it).
 // The steps were written again once, for SPO-Xmail-INV-860: "leaving" was added to what
 // a delivery, a flush and a holder's copy record, and nothing else changed.
 //
-// spec: SPO-Xmail-OUT-001, SPO-Xmail-INV-002, SPO-Xmail-IF-063
-var updateOutbox = flag.Bool("update-outbox", false, "write testdata/outbox*.json from the code as it is")
+// spec: SPO-Xmail-OUT-001, SPO-Xmail-INV-002, SPO-Xmail-IF-063, SPO-Xmail-INV-870
+var updateOutbox = flag.Bool("update-outbox", false, "write testdata/outbox-2.json from the code as it is")
 
 const goldenNow = 1_800_000_000
 
@@ -448,12 +451,44 @@ func (r *grun) outcome(t *testing.T, before []byte, res any, err error) gstep {
 }
 
 func TestTheOutboxOfEarlierVersions(t *testing.T) {
+	record, err := json.Marshal(goldenItems())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.ReadFile("testdata/outbox.json")
+	if err != nil || string(old) != string(record)+"\n" {
+		t.Fatalf("the record is not the one of the earlier code: %v", err)
+	}
+	// Loaded from the file and stored again it says the same.
+	written := recordOf(t, boxOf(t, old))
+	if again := oldForm(t, written); string(again) != string(record) {
+		t.Errorf("the record does not survive being read: %s", again)
+	}
+	if *updateOutbox {
+		if err := os.WriteFile("testdata/outbox-2.json", append(bytes.Clone(written), '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	new, err := os.ReadFile("testdata/outbox-2.json")
+	if err != nil || string(new) != string(written)+"\n" {
+		t.Fatalf("the record is written otherwise than before: %v", err)
+	}
+	if again := recordOf(t, boxOf(t, new)); !bytes.Equal(again, written) {
+		t.Errorf("the new form does not survive being read: %s", again)
+	}
+	t.Run("old form", func(t *testing.T) { goldenOutcomes(t, func(b []byte) []byte { return b }) })
+	t.Run("new form", func(t *testing.T) { goldenOutcomes(t, func(b []byte) []byte { return recordOf(t, boxOf(t, b)) }) })
+}
+
+// goldenOutcomes runs every step from the records in one form and compares.
+func goldenOutcomes(t *testing.T, form func(old []byte) []byte) {
 	type state struct{ State, Status, File string }
 	var states []state
 	record, err := json.Marshal(goldenItems())
 	if err != nil {
 		t.Fatal(err)
 	}
+	record = form(record)
 	for _, it := range boxOf(t, record).Items() {
 		now := time.Unix(goldenNow, 0)
 		name, _ := ItemFileName(it)
@@ -479,6 +514,7 @@ func TestTheOutboxOfEarlierVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	full = form(full)
 	r := goldenRun(t, full, goldenNow)
 	res, err := do["all+0d"](r)
 	s := r.outcome(t, full, res, err)
@@ -487,20 +523,6 @@ func TestTheOutboxOfEarlierVersions(t *testing.T) {
 	b, err := json.MarshalIndent(got, "", " ")
 	if err != nil {
 		t.Fatal(err)
-	}
-	if *updateOutbox {
-		if err := errors.Join(os.WriteFile("testdata/outbox.json", append(record, '\n'), 0o644), os.WriteFile("testdata/outbox-steps.json", append(b, '\n'), 0o644)); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	old, err := os.ReadFile("testdata/outbox.json")
-	if err != nil || string(old) != string(record)+"\n" {
-		t.Fatalf("the record is written otherwise than before: %v", err)
-	}
-	// Loaded from the file and stored again it is the same bytes.
-	if again := oldForm(t, recordOf(t, boxOf(t, old))); string(again) != string(record) {
-		t.Errorf("the record does not survive being read: %s", again)
 	}
 	steps, err := os.ReadFile("testdata/outbox-steps.json")
 	if err != nil {

@@ -147,13 +147,13 @@ func TestEnqueueHasNoRotationExemption(t *testing.T) {
 	// A caller cannot set the announcement mark through the plain enqueue.
 	cur := s.B.Identity.Fingerprint
 	marked := item(string(party.TypeRotation))
-	marked.Rotation = true
+	marked.SealedByOldIdentity = true
 	if err := node.Store.Update(ctx, func(w ports.NamedWriter) error {
 		return node.EnqueueForTest(w, s.clock.Now(), cur, marked)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := rawOutbox(t, s.B); len(got) != 1 || got[0].Rotation {
+	if got := rawOutbox(t, s.B); len(got) != 1 || got[0].SealedByOldIdentity {
 		t.Errorf("%+v", got)
 	}
 	// The rotation's own queueing takes only Rotation items, and marks them.

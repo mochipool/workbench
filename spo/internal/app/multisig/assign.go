@@ -10,7 +10,6 @@ import (
 
 	appmail "github.com/mochipool/workbench/spo/internal/app/mail"
 	"github.com/mochipool/workbench/spo/internal/app/signings"
-	"github.com/mochipool/workbench/spo/internal/domain/mail"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/domain/signing"
@@ -181,12 +180,6 @@ func (c Coordinator) withdrawRequest(w ports.NamedWriter, local partyport.LocalI
 		return false, err
 	}
 	return c.takeBack(w, local, ss.LastRequest, ss.To, hexColl(id), slot, now)
-}
-
-// withdrawSlot ends what waits in the outbox for one slot of a collection. It says
-// whether something of it had left this device.
-func (n Node) withdrawSlot(w ports.NamedWriter, collection string, slot int, now time.Time) (left bool, err error) {
-	return left, n.settle(w, func(b *mail.Outbox) { left = b.WithdrawSlot(collection, slot, now) })
 }
 
 // withdrawn applies the notice that one request is taken back.

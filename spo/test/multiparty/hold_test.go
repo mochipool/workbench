@@ -770,7 +770,7 @@ func TestHoldNeverCarriesForAColdKey(t *testing.T) {
 	send(t, h.C, "bobparty", "a message goes", mail.DefaultTTL)
 	h.hank()
 	c := h.carl()
-	if e := c.await("the message is given", kind(session.GivenToHolder)); e.Item.ColdKey || e.Item.Type != string(party.TypeNote) {
+	if e := c.await("the message is given", kind(session.GivenToHolder)); e.Item.NeverOverNetwork || e.Item.Type != string(party.TypeNote) {
 		t.Errorf("%+v", e.Item)
 	}
 	time.Sleep(100 * time.Millisecond)
@@ -783,7 +783,7 @@ func TestHoldNeverCarriesForAColdKey(t *testing.T) {
 	}
 	cold := 0
 	for _, it := range items {
-		if !it.ColdKey {
+		if !it.NeverOverNetwork {
 			continue
 		}
 		cold++

@@ -197,7 +197,7 @@ func TestAnswerOfAColdKeyIsNotDueForTheLink(t *testing.T) {
 	cold()
 	s.bobApproves()
 	items, err := s.B.Outbox().All(ctx)
-	if err != nil || len(items) != 1 || !items[0].ColdKey || items[0].Type != string(party.TypeSigningResponse) {
+	if err != nil || len(items) != 1 || !items[0].NeverOverNetwork || items[0].Type != string(party.TypeSigningResponse) {
 		t.Fatalf("%+v %v", items, err)
 	}
 	if due, err := s.B.Outbox().Due(ctx); err != nil || len(due) != 0 {

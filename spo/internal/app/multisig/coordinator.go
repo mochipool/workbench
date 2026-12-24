@@ -476,7 +476,8 @@ func (c Coordinator) RequestSignatures(ctx context.Context, in RequestInput, tr 
 				}
 				cs.Ask(i, hexMsg(mid), hexFP(p.Fingerprint), now, expires)
 				items = append(items, OutItem{ID: hexMsg(mid), To: hexFP(p.Fingerprint), Type: string(party.TypeSigningRequest),
-					Collection: hexColl(id), Slot: i, Expires: expires.Unix(), TTL: l.coll.TTL, Envelope: env, ColdKey: coldSlots[s.Name]})
+					Subject: aboutSlot(hexColl(id), i), NeverOverNetwork: coldSlots[s.Name], AnswerSettles: true,
+					Expires: expires.Unix(), TTL: l.coll.TTL, Envelope: env})
 				ev := eventOf(now, "request-sealed", hexColl(id), i, l.coll.Body.ID)
 				ev.Peer, ev.Detail = p.Fingerprint.String(), hexMsg(mid)
 				if err := appendEvent(w, ev); err != nil {
@@ -756,7 +757,7 @@ func (c Coordinator) onHello(w ports.NamedWriter, o partyport.OpenedEnvelope, no
 		return Handled{}, appmail.Refused(err)
 	}
 	from := o.Sender().Fingerprint
-	if err := c.settle(w, func(b *mail.Outbox) { b.RearmRequests(&from) }); err != nil {
+	if err := c.settle(w, func(b *mail.Outbox) { b.RearmUnanswered(&from) }); err != nil {
 		return Handled{}, err
 	}
 	ev := eventOf(now, "hello", "", 0, [32]byte{})
@@ -1031,13 +1032,13 @@ func (c Coordinator) Close(ctx context.Context, ref CollectionRef, outcome party
 						return err
 					}
 					items = append(items, OutItem{ID: hexMsg(mid), To: to, Type: string(party.TypeCollectionClosed),
-						Collection: cs.ID, Expires: now.Add(24 * time.Hour).Unix(), Envelope: env})
+						Subject: aboutSlot(cs.ID, 0), Expires: now.Add(24 * time.Hour).Unix(), Envelope: env})
 				}
 			}
 			cs.Close(string(outcome))
 			// A closed collection asks for nothing more: its requests are not
 			// sent again when the signer connects.
-			if err := c.settle(w, func(b *mail.Outbox) { b.CloseCollection(cs.ID, now) }); err != nil {
+			if err := c.closeInOutbox(w, cs.ID, now); err != nil {
 				return err
 			}
 			ev := eventOf(now, "collection-"+string(outcome), cs.ID, 0, [32]byte{})

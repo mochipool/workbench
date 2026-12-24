@@ -66,7 +66,7 @@ func outboxOfThree(t *testing.T) (s *scene, stake1, stake2, cold multisig.OutIte
 	items := outboxOf(t, s.C)
 	var stakes []multisig.OutItem
 	for _, it := range items {
-		if it.ColdKey {
+		if it.NeverOverNetwork {
 			cold = it
 		} else {
 			stakes = append(stakes, it)
