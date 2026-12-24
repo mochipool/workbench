@@ -24,9 +24,9 @@ ADR 0016 names six contexts. Three more words are needed to give every package a
 
 | Context | Domain | Use cases | Ports and adapters |
 | --- | --- | --- | --- |
-| Custody | `custody`, `unlock` | `hwkeys`, `keyring` | `ports/custodyport`, `keyport`, `signatureport`, `factorport`, `wrapport`; `sqlitestore`, `vaultkms`, `fido2cli`, `gpg`, `storeaudit` |
+| Custody | `custody`, `unlock` | `custody`, `hwkeys`, `keyring` | `ports/custodyport`, `keyport`, `signatureport`, `factorport`, `wrapport`; `sqlitestore`, `initfiles`, `vaultkms`, `fido2cli`, `gpg`, `storeaudit` |
 | Pool operations | `pool`, `stake`, `sharedwallet`, `governance`, `assets`, `catalyst`, `poll`, `tokenmeta`, `transfer`, `txbuild`, `txparam` | `poolops`, `poolkey`, `nodekeys`, `opcounter`, `stake`, `wallet`, `assets`, `registry`, `governance`, `catalyst`, `poll`, `query`, `airgap`, `txflow`, `txconfirm`, `txsettle`, `owners` | `ports/signingport`, `txport`, `poolport`, `governanceport`, `assetport`, `catalystport`, `transferport`, `nodeport`; `transferfile`, `qrcode`, `nodeage`, `nodefiles`, `native/hotkeys`, `cmd/spo/nodekeys` |
-| Chain access | `handle` | `handles`, `providerkey` | `koios`, `ogmios`, `native/n2c`, `offline`, `genesisfile`, `adahandle`, `httpfetch`, `tokenregistry` |
+| Chain access | `handle` | `handles`, `providerkey` | `ports/providerport`; `koios`, `ogmios`, `native/n2c`, `offline`, `genesisfile`, `adahandle`, `httpfetch`, `tokenregistry` |
 | Collaboration | `party`, `walletproof`, `proofkey`, `peerproof` | `multisig`, `parties`, `freshproof`, `idrotation`, `proofsign`, `ownproof` | `ports/partyport`, `envelopeport`, `proofport`; `partystore`, `envelope` |
 | Mail | `mail` | `mail`, `holding`, `session` | `ports/mailport`, `mailstore`, `filebag` |
 | Peer link | `peerlink`, `relay` | `peerlink`, `relayadmin` | `ports/peerport`, `ports/streamport`, `ports/relayport`, `peerlink`, `relayfile`, `tailcat` and its four parts |
@@ -60,7 +60,7 @@ Judgements on the open questions:
 * `adapters/cli`: imports 31 of 32 use-case packages and 21 of 29 domain packages. Size alone is not the fault of a driving adapter; the rules in it are (F3).
 * `adapters/sqlitestore` (13,321): slots, rekey, cold records, restore, migration. The unlock policy itself is `unlock.Check` in the domain, called from here, which is right. `restore_counters.go` compares pool counters, which is a rule of Pool operations.
 * `app/mail` was a thin table gateway and is now the outbox's use cases as well; the inbox's one rule is in it and not in `domain/mail`.
-* Custody has no use-case package for its largest acts (init, unlock, slots, rekey, rotate, restore). `cli.SealedOps`, `SlotAdmin` and `RecoveryAdmin` are application ports that the CLI owns.
+* Custody has no use-case package for its largest acts (init, unlock, slots, rekey, rotate, restore). `cli.SealedOps`, `SlotAdmin` and `RecoveryAdmin` are application ports that the CLI owns. *Now `app/custody` over `ports/custodyport` (step 7): it makes a workspace, changes its slots, and chooses the credential. Restore is still a command over the store's own operation.*
 
 ### One concept, several words
 
@@ -142,7 +142,7 @@ Handling an envelope writes the replay entry, the effect, the outbox and the eve
 | Head record of a remote store (`headMemory`) | Workspace directory | Only memory of the newest state seen; without it an old copy cannot be told from the current one | Needed. A new computer starts without it and says so (SPO-Xstate-SEC-002) |
 | Sealed working copy | `$TMPDIR/spo-state-*` | SQLite needs a file | Sealed, locked and swept by the next run. A crash leaves ciphertext |
 | `workspace.spo.link.lock` | Workspace directory | One tunnel for each node key on this computer | Right. With a remote store, two computers are kept apart by the session lease |
-| Marker of an unfinished `init` | Workspace directory | Lets a second run clean up | Right |
+| Marker of an unfinished `init` | Workspace directory | Lets a second run clean up | Right. Its port is `custodyport.NewWorkspaceFiles`, and `custody.Create` decides what it allows |
 | `party/inbox`, `party/outbox` | Workspace directory or `[party]` | Envelopes carried by hand | Exchange, not state |
 | `offlineTransfer.json` | Path given | The air-gap bundle, with a queue of signed transactions | State the operator carries, in upstream's format. Not covered by the remote store |
 | Pin file of a layout directory (`.layout-*.pin`) | Workspace directory | Detects a replaced layout | Right |
@@ -221,6 +221,10 @@ Added to `spo/internal/archtest`; each has a check that it bites, and all pass w
 | `TestTheCLIOpensNoNewTransaction` | Calls of `Store.Update` in a command, counted for each file |
 | `TestTheDrivingAdaptersHoldNoTechnology` | No HTTP client, database, ledger or envelope encoding, or cryptography in the CLI and the TUI |
 | `TestEveryBuiltInHostIsKnown` | A host named as a whole URL in the code is in the list. It does not see hosts put together from parts (AWS) or named by a library (tailcat) |
+| `TestNoCommandRemovesAWorkspaceItself` | A command names no file that `init` makes, and removes or renames files of its own only, counted for each file |
+| `TestOnlyCustodyChoosesBetweenPassphraseAndFactors` | A command that uses factors has asked `custody.Choice` or its open session; none looks at a slot kind or a policy to choose |
+| `TestNoFieldOfTheCommandsIsAnOperationWithACredential` | No field of `cli.Deps` is a function that takes or gives a credential |
+| `TestTheProviderSettingsAreWrittenThroughTheirPort` | Writes of the whole `spo.toml` by a command, counted for each file; the provider commands have none |
 | `TestConfinedImports` (repaired) | The terminal UI library moved to `charm.land`, and the old rule no longer matched it |
 
 A counted list fails when it grows and only logs when it shrinks, so that a worker who pays a debt is not blocked by another's merge. Lower the number in the same change.
@@ -276,7 +280,7 @@ In order. Each step is for one worker and leaves stored records and envelopes by
    * Pure moves, one package in each commit, `Node` cut down to what each needs. The typed audit vocabulary moves to `domain/party`; `app/peerlink` then needs no `app/parties`. `TestHeldMailGoesThroughOnePlace` and `mailImports` name files and must be changed in the same commit.
    * Risk: medium, by size only. Proof: tests move with their code; no assertion changes. D3 goes.
 
-**7. Custody and housekeeping use cases.** *Done, but for what is listed as carried below.* Packages: `app/custody`, `ports/custodyport`, `adapters/cli` (`init.go`, `unlock.go`, `store*.go`, `provider.go`, `checkpoint.go`, `rename.go`, `assetmeta.go`, `party_review.go`).
+**7. Custody and housekeeping use cases.** *Done.* Packages: `app/custody`, `ports/custodyport`, `adapters/cli` (`init.go`, `unlock.go`, `store*.go`, `provider.go`, `checkpoint.go`, `rename.go`, `assetmeta.go`, `party_review.go`).
    * Move `SealedOps`, `SlotAdmin` and `RecoveryAdmin` to a port of the application, then one use case at a time. The review rules (`authorityCategories`) go to `domain/party`. Risk: medium: secrets change hands, so each move keeps who destroys the buffer.
    * Proof: `unlock_e2e_test.go`, `cold_e2e_test.go`, `restore_*_e2e_test.go`; the counter of D4 falls with each.
    * *Done.* Each command now calls a use case that looks and writes in one transaction. Where an answer of the operator or a signature comes between the look and the write, the write compares again:
@@ -302,12 +306,17 @@ In order. Each step is for one worker and leaves stored records and envelopes by
      | The order of the checks of `store verify --checkpoint`; "this state is signed already" | `backupsink.VerifyPair`, `SignState` |
      | Which endpoint a provider may have | `providerkey.CheckEndpoint` (SPO-Xcustody-PRE-804); the form of a node address is `platform/endpoint.CheckNode` |
 
-   * *Carried.* None of it writes to the store from a command, and no stored format or wire form changed.
-     * `ExportMaterial` is a field of `cli.Deps`, not of `SealedOps`: its result is Workspace state's (`layoutexport.Material`), which a port of Custody may not import.
-     * `init.go`: settling a policy change whose outcome is unknown, and removing an unfinished workspace, are mixed with files (`spo.toml`, the pending marker, the SQLite side files) for which there is no port. A mistake there deletes a workspace, so it wants a step of its own.
-     * `store.go`: `store verify` and `store restore` still choose between the passphrase and the factors themselves, as `openSealed` does.
-     * `printReviewSections` attributes a folded line to its part by rendering the view with that part alone, so it stays with the renderer.
-     * The edits of `spo.toml` by `provider set` and `provider order`: a file of the operator, with no store transaction.
+   * *Done.* What was carried from there. The golden tests of `cmd/spo` (`init-files.golden`, `provider-settings.golden`) were taken from the code before, and did not change:
+
+     | Was | Now |
+     | --- | --- |
+     | `ExportMaterial`, a function in `cli.Deps` | The port `layoutport.WorkspaceTaker` and the use case `layoutexport.Take`, Workspace state |
+     | `init` settled an unknown outcome and removed files itself | `custody.Create` over `custodyport.NewWorkspaceFiles`, Custody, since the slots, the policy and the id decide; `adapters/initfiles` has the paths (SPO-Xunlock-PRE-035) |
+     | `store verify`, `store restore`, the ordinary open, `store convert` and the layout commands chose the credential by three rules in three places | `custody.Choice`, with a method for each rule: a file that is read, a backup that is restored, a layout |
+     | `provider set` and `provider order` edited `spo.toml` | `providerkey.Name`, `NameNode` and `SetOrder` over `providerport.Settings`, Chain access; `adapters/config` writes the file (SPO-Xunlock-PRE-051) |
+
+   * *Decided.* `printReviewSections` attributes a folded line to its part by rendering the view with that part alone, so it belongs to the renderer and stays there.
+   * *Found and left as it was*, since a fix changes what the operator sees: `init` looks at the unfinished workspace before it asks whether to remove it, and not again after the answer. When another `init` finishes that workspace while the question waits, the answer `y` removes a finished workspace.
 
 **8. Every host is the operator's.** *Done.* Packages: `adapters/config`, `cmd/spo`, `domain/governance`, `docs/reference`.
    * Settings `[koios] parameters_url` (with the value `provider` to read them from the provider itself) and `[ipfs] gateway`; the literal leaves the domain; `off` for `[handles]`; the DERP map's host is said when the link starts, as `announce.go` does for others. Risk: low.
