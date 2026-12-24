@@ -179,11 +179,12 @@ func TestRestoreCrashForgedSidecarDoesNotSuppressTheRollbackError(t *testing.T) 
 		t.Fatal(err)
 	}
 	ws, own, _ := InspectHead(path)
+	// The first byte of the other workspace is turned over, not set: an identifier
+	// is random, and one that begins with 0xff would give the file's own head
+	// (one run in 256).
 	for name, forged := range map[string][]byte{
 		"another head":      encodeHead(ws, Head{Seq: own.Seq + 5, MAC: own.MAC}),
 		"another mac":       encodeHead(ws, Head{Seq: own.Seq, MAC: []byte("not the mac of the file at all.")}),
-		// the first byte is turned over, not set: an identifier is random, and one
-		// that begins with 0xff would give the file's own head (one run in 256)
 		"another workspace": encodeHead(append([]byte{ws[0] ^ 0xff}, ws[1:]...), own),
 		"garbage":           []byte("garbage"),
 	} {
