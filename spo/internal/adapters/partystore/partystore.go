@@ -40,7 +40,10 @@ var (
 var ErrCorrupt = errors.New("partystore: stored record is corrupt")
 
 // Registry is the party registry over Store records.
-type Registry struct{}
+type Registry struct {
+	// Now ends temporary enrollments (SPO-Xparty-INV-404); nil is the system clock.
+	Now func() time.Time
+}
 
 var _ partyport.PartyRegistry = Registry{}
 
@@ -60,6 +63,8 @@ type partyJSON struct {
 	Scope      *scopeJSON `json:"scope,omitempty"`
 	State      string     `json:"state"`
 	EnrolledAt int64      `json:"enrolled_at"`
+	// Until ends a temporary enrollment; absent for one with no end.
+	Until int64 `json:"until,omitempty"`
 	// Proof is the party's wallet proof (SPO-Xparty-OUT-007); absent for none,
 	// and in every record written before wallet proofs existed.
 	Proof *proofJSON `json:"relay,omitempty"`
@@ -99,6 +104,12 @@ func toJSON(p party.Party) partyJSON {
 	j := partyJSON{Name: p.Name, Label: p.Identity.Label, Ed25519: hex.EncodeToString(p.Identity.Ed25519[:]),
 		X25519: hex.EncodeToString(p.Identity.X25519[:]), Created: p.Identity.Created.Unix(),
 		Fingerprint: hex.EncodeToString(p.Fingerprint[:]), State: string(p.State), EnrolledAt: p.EnrolledAt.Unix()}
+	if !p.Until.IsZero() {
+		j.Until = p.Until.Unix()
+	}
+	if p.State == party.StateEnded { // worked out from until, not stored
+		j.State = string(party.StateActive)
+	}
 	if p.Identity.Node != nil {
 		j.Node = hex.EncodeToString(p.Identity.Node[:])
 	}
@@ -221,6 +232,12 @@ func fromJSON(j partyJSON) (party.Party, error) {
 	if p.State != party.StateActive && p.State != party.StateRevoked {
 		return party.Party{}, fmt.Errorf("%w: state %q", ErrCorrupt, j.State)
 	}
+	if j.Until < 0 {
+		return party.Party{}, fmt.Errorf("%w: end", ErrCorrupt)
+	}
+	if j.Until > 0 {
+		p.Until = time.Unix(j.Until, 0).UTC()
+	}
 	if j.Proof != nil {
 		r, err := proofOf(j.Proof, fp)
 		if err != nil {
@@ -237,7 +254,11 @@ func fromJSON(j partyJSON) (party.Party, error) {
 	return p, nil
 }
 
-func load(r ports.NamedReader) ([]party.Party, error) {
+func (reg Registry) load(r ports.NamedReader) ([]party.Party, error) {
+	now := time.Now
+	if reg.Now != nil {
+		now = reg.Now
+	}
 	b, err := r.Get(recordsRef)
 	if errors.Is(err, ports.ErrNotFound) {
 		return nil, nil
@@ -257,7 +278,7 @@ func load(r ports.NamedReader) ([]party.Party, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, p)
+		out = append(out, p.At(now()))
 	}
 	return out, nil
 }
@@ -283,10 +304,10 @@ func store(w ports.NamedWriter, ps []party.Party) error {
 	return w.Put(recordsRef, b)
 }
 
-func (Registry) List(r ports.NamedReader) ([]party.Party, error) { return load(r) }
+func (reg Registry) List(r ports.NamedReader) ([]party.Party, error) { return reg.load(r) }
 
-func (Registry) ByFingerprint(r ports.NamedReader, fp party.Fingerprint) (party.Party, error) {
-	ps, err := load(r)
+func (reg Registry) ByFingerprint(r ports.NamedReader, fp party.Fingerprint) (party.Party, error) {
+	ps, err := reg.load(r)
 	if err != nil {
 		return party.Party{}, err
 	}
@@ -298,8 +319,8 @@ func (Registry) ByFingerprint(r ports.NamedReader, fp party.Fingerprint) (party.
 	return party.Party{}, ports.ErrNotFound
 }
 
-func (Registry) ByName(r ports.NamedReader, name string) (party.Party, error) {
-	ps, err := load(r)
+func (reg Registry) ByName(r ports.NamedReader, name string) (party.Party, error) {
+	ps, err := reg.load(r)
 	if err != nil {
 		return party.Party{}, err
 	}
@@ -312,8 +333,8 @@ func (Registry) ByName(r ports.NamedReader, name string) (party.Party, error) {
 }
 
 // Load implements partyport.PartyWriter.
-func (Registry) Load(r ports.NamedReader) (*party.Registry, error) {
-	ps, err := load(r)
+func (reg Registry) Load(r ports.NamedReader) (*party.Registry, error) {
+	ps, err := reg.load(r)
 	if err != nil {
 		return nil, err
 	}

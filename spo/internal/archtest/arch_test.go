@@ -117,6 +117,8 @@ func TestConfinedImports(t *testing.T) {
 		"modernc.org/sqlite":          module + "/internal/adapters/sqlitestore",
 		// The QR code encoder: only the qrcode adapter draws a QR code.
 		"rsc.io/qr": module + "/internal/adapters/qrcode",
+		// The one reader of QR codes, which is given pictures of strangers.
+		"github.com/makiuchi-d/gozxing": module + "/internal/adapters/linkcard",
 		// The terminal UI library, its text-width helper (x/ansi) included
 		// (ADR 0009), in the TUI and its theme and ui packages (ADR 0020); which
 		// of its packages each may import is tui_test.go's.

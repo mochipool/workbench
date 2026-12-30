@@ -182,6 +182,7 @@ var stateAccessTable = func() map[string]string {
 			"version", "toolchain check", "help", "completion bash", "completion fish", "completion powershell", "completion zsh",
 			"tui",                                                                  // each command it runs is a command of its own
 			"tx witness show",                                                      // it reads a file, not the workspace
+			"party card scan",                                                      // it writes a file, and checks nothing against the workspace
 			"node-keys",                                                            // it only says that the word must come first
 			"unlock-check",                                                         // the lock screen: it opens what it needs itself
 			"relay init", "relay show", "relay allow", "relay deny", "relay serve", // a directory of its own, and no workspace
@@ -210,7 +211,7 @@ var stateAccessTable = func() map[string]string {
 			"committee authorize", "committee keys generate-cold", "committee keys generate-hot", "committee keys import-key-cold", "committee keys import-key-hot", "committee merge", "committee rename", "committee resign",
 			"drep import-key", "drep keys generate", "drep merge", "drep register", "drep rename", "drep retire",
 			"key convert", "node export", "offline execute", "offline witness add", "offline witness import", "offline witness sign",
-			"party approve", "party bind", "party card export", "party card import", "party card list", "party challenge", "party connect", "party cosign", "party enroll", "party export", "party inbox import", "party init", "party outbox export", "party prove",
+			"party access", "party approve", "party bind", "party card access", "party card export", "party card import", "party card list", "party challenge", "party connect", "party cosign", "party enroll", "party export", "party inbox import", "party init", "party outbox export", "party prove",
 			"party outbox retry", "party outbox status", "party refuse", "party request export", "party request queue", "party requests", "party review",
 			"party revoke", "party rotate", "party rotation accept", "party rotation list", "party rotation reject", "party scope", "party serve", "party show",
 			"policy import-key", "policy merge", "policy new", "policy rename", "poll answer", "poll submit",

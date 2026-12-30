@@ -117,7 +117,7 @@ operators compare fingerprints over another channel. See docs/reference/spo-cli.
 All of it needs a sealed workspace.`,
 	}
 	c.AddCommand(a.partyInitCommand(), a.partyShowCommand(), a.partyExportCommand(), a.partyEnrollCommand(), a.partyListCommand(),
-		a.partyRevokeCommand(), a.partyScopeCommand(), a.partyEventsCommand(), a.partyRotateCommand(), a.partyRotationCommand(),
+		a.partyRevokeCommand(), a.partyAccessCommand(), a.partyScopeCommand(), a.partyEventsCommand(), a.partyRotateCommand(), a.partyRotationCommand(),
 		a.partyRequestCommand(), a.partyInboxCommand(), a.partyOutboxCommand(),
 		a.partyRequestsCommand(), a.partyReviewCommand(), a.partyApproveCommand(), a.partyRefuseCommand(),
 		a.partyServeCommand(), a.partyConnectCommand(), a.partyBindCommand(),
@@ -488,8 +488,9 @@ func (a *app) partyEnrollCommand() *cobra.Command {
 		sf          scopeFlags
 		bindingFile string
 	)
+	var life string
 	cmd := &cobra.Command{
-		Use:   "enroll FILE --as NAME --role ROLE... [--key-role R]... [--pool P]... [--shared-wallet W]... [--unscoped] [--binding BFILE]",
+		Use:   "enroll FILE --as NAME --role ROLE... [--key-role R]... [--pool P]... [--shared-wallet W]... [--unscoped] [--binding BFILE] [--valid-for TIME]",
 		Short: "Enroll another party from its identity document",
 		Long: `Record another party. The document is verified (it must be signed by the key it
 contains), then you are shown its label, the roles you give it and the LAST
@@ -517,7 +518,12 @@ checked again at every approval.
 Enrollment is not mutual by itself: the other operator enrolls you the same
 way.
 
-FILE may be a link card (spo party card export): it holds the identity document,
+--valid-for TIME (45m, 4h, 30d; at most 90 days) enrolls the party for a time: after it
+nothing of theirs is taken, and spo party access gives them more. A party enrolled from
+an access card is enrolled until that card's end at the latest.
+
+FILE may be a link card (spo party card export), or a picture of one (SVG, PNG, JPEG or
+GIF): it holds the identity document,
 so one file meets a peer. The card's link address is taken in the same step, and a
 wallet proof in it is checked and shown as with --binding. A public stake key in
 it is taken in only by spo stake import-key.
@@ -542,7 +548,7 @@ dates. It does not replace the groups you type.`,
 			if slices.Contains(rs, party.RoleCoordinator) && (len(krs) == 0 || (len(sf.pools) == 0 && len(sf.wallets) == 0 && !sf.unscoped)) {
 				return errors.New("a coordinator is enrolled with a scope: give --key-role (at least one) and --pool, --shared-wallet and/or --unscoped. There is no default")
 			}
-			raw, err := readCardFile(args[0])
+			raw, err := a.readCardFile(args[0])
 			if err != nil {
 				return err
 			}
@@ -587,6 +593,13 @@ dates. It does not replace the groups you type.`,
 						ev = &parties.BindingEvidence{Statement: st, Key: key}
 					}
 				}
+				until, err := accessEnd(life, r.env.Clock.Now())
+				if err != nil {
+					return err
+				}
+				if end := content.AccessUntil; !end.IsZero() && (until.IsZero() || end.Before(until)) {
+					until = end
+				}
 				var view parties.BindingView
 				if ev != nil {
 					// the evidence is checked before anything is shown or typed
@@ -601,6 +614,9 @@ dates. It does not replace the groups you type.`,
 				}
 				if content.Version == 2 {
 					printCardContent(w, content)
+				}
+				if !until.IsZero() {
+					fmt.Fprintf(w, "  access      until %s, and not after\n", until.Format(dayTime))
 				}
 				if slices.Contains(rs, party.RoleCoordinator) {
 					fmt.Fprintf(w, "  scope       key roles %v, pools %v, unscoped %v\n", krs, sf.pools, sf.unscoped)
@@ -627,7 +643,7 @@ dates. It does not replace the groups you type.`,
 				if err != nil {
 					return err
 				}
-				p, err := uc.Run(ctx, parties.EnrollRequest{Document: raw, Name: name, Roles: rs, KeyRoles: krs, Pools: sf.pools, Unscoped: sf.unscoped, Wallets: scripts, Confirmation: typed, Binding: ev})
+				p, err := uc.Run(ctx, parties.EnrollRequest{Document: raw, Name: name, Roles: rs, KeyRoles: krs, Pools: sf.pools, Unscoped: sf.unscoped, Wallets: scripts, Confirmation: typed, Binding: ev, Until: until})
 				if err != nil {
 					if errors.Is(err, party.ErrConfirmation) {
 						return errors.New("the groups you typed are not the first four groups of that identity's fingerprint: nothing was enrolled. If the other operator read them out correctly, this document is not theirs")
@@ -636,6 +652,9 @@ dates. It does not replace the groups you type.`,
 				}
 				allowLive(p)
 				fmt.Fprintf(w, "Enrolled %s.\n  fingerprint  %s\n", p.Name, p.Fingerprint)
+				if t := untilText(p); t != "" {
+					fmt.Fprintf(w, "  %s; more with: spo party access %s\n", t, p.Name)
+				}
 				if p.Proof != nil {
 					fmt.Fprintf(w, "  wallet key   %x (it vouches for this device)\n", p.Proof.WalletKey[:])
 				}
@@ -662,6 +681,7 @@ dates. It does not replace the groups you type.`,
 	cmd.Flags().StringVar(&name, "as", "", "the local name for this party (letters, digits, - and _)")
 	cmd.Flags().StringArrayVar(&roles, "role", nil, "coordinator, signer or machine (repeatable)")
 	cmd.Flags().StringVar(&bindingFile, "binding", "", "the party's wallet binding file, given with its document")
+	cmd.Flags().StringVar(&life, "valid-for", "", "enroll for a time: 45m, 4h or 30d (default: with no end)")
 	sf.add(cmd)
 	return cmd
 }

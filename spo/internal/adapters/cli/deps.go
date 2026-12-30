@@ -20,6 +20,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 	"github.com/mochipool/workbench/spo/internal/ports/nodeport"
 	"github.com/mochipool/workbench/spo/internal/ports/objectport"
+	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 	"github.com/mochipool/workbench/spo/internal/ports/providerport"
 	"github.com/mochipool/workbench/spo/internal/ports/scratchport"
 	"github.com/mochipool/workbench/spo/internal/ports/wrapport"
@@ -45,6 +46,11 @@ type Deps struct {
 	NoManifest bool
 	Out        io.Writer
 	Err        io.Writer
+
+	// Cards draws link cards and reads pictures of them, Camera scans one. Nil where
+	// the binary has none: a card is then a card file only.
+	Cards  peerport.CardPictures
+	Camera peerport.Camera
 
 	// Terminal prompts the operator. Nil means stdin (fd 0), prompting on Err.
 	Terminal Terminal

@@ -109,7 +109,7 @@ var contextOf = map[string]ctx{
 	"internal/adapters/cip100": poolOps, "internal/adapters/catalystapi": poolOps, "internal/adapters/transferfile": poolOps, "internal/adapters/qrcode": poolOps, "internal/adapters/nodeage": poolOps,
 	"internal/adapters/nodefiles": poolOps, "internal/adapters/native/hotkeys": poolOps,
 	"internal/adapters/partystore": collab, "internal/adapters/envelope": collab, "internal/adapters/filebag": mailCtx, "internal/adapters/mailstore": mailCtx,
-	"internal/adapters/peerlink": peerLink, "internal/adapters/tailcat": peerLink, "internal/adapters/tailcat/admit": peerLink,
+	"internal/adapters/peerlink": peerLink, "internal/adapters/linkcard": peerLink, "internal/adapters/camera": peerLink, "internal/adapters/tailcat": peerLink, "internal/adapters/tailcat/admit": peerLink,
 	"internal/adapters/tailcat/stream": peerLink, "internal/adapters/tailcat/peertunnel": peerLink,
 	// gRPC between two spo processes (ADR 0018), and the code generated from spo/api
 	"internal/adapters/grpcwire": peerLink, "internal/adapters/grpcwire/hellov1": peerLink, "internal/adapters/grpcwire/peerlinkv1": peerLink,

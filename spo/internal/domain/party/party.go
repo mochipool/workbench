@@ -28,6 +28,9 @@ type State string
 const (
 	StateActive  State = "active"
 	StateRevoked State = "revoked"
+	// StateEnded: the party was enrolled for a time and that is over. It is worked
+	// out from Until when the registry is read, and never stored.
+	StateEnded State = "ended"
 )
 
 // Party is an enrolled party record, Sensitive (SPO-Xparty-OUT-001).
@@ -42,6 +45,8 @@ type Party struct {
 	Scope      Scope
 	State      State
 	EnrolledAt time.Time
+	// Until ends a temporary enrollment; zero is no end (SPO-Xparty-INV-404).
+	Until time.Time
 	// Proof is the party's standing wallet proof (SPO-Xparty-OUT-007, ADR 0016
 	// decision 5), nil when it gave none. It labels the party and grants nothing.
 	Proof *WalletProof
@@ -112,6 +117,36 @@ func (r *WalletProof) Clone() *WalletProof {
 // (SPO-Xparty-INV-005).
 func (p Party) Active() bool { return p.State == StateActive }
 
+// MaxAccess is the longest that a temporary enrollment lasts from now.
+const MaxAccess = 90 * 24 * time.Hour
+
+// ErrUntil: an end of a temporary enrollment that cannot be.
+var ErrUntil = errors.New("party: temporary access lasts from one minute to 90 days")
+
+// CheckUntil checks the end of a temporary enrollment; zero is no end and passes.
+//
+// spec: SPO-Xparty-INV-404
+func CheckUntil(until, now time.Time) error {
+	if d := until.Sub(now); !until.IsZero() && (d < time.Minute || d > MaxAccess) {
+		return ErrUntil
+	}
+	return nil
+}
+
+// At is the party as it stands at that time: an active one whose time is over is
+// ended, and nothing of it is taken any more.
+//
+// spec: SPO-Xparty-INV-404
+func (p Party) At(now time.Time) Party {
+	switch {
+	case p.State == StateActive && !p.Until.IsZero() && !now.Before(p.Until):
+		p.State = StateEnded
+	case p.State == StateEnded && (p.Until.IsZero() || now.Before(p.Until)):
+		p.State = StateActive
+	}
+	return p
+}
+
 // FindActive is the active party of ps with that fingerprint, nil for none.
 func FindActive(ps []Party, fp Fingerprint) *Party {
 	for i := range ps {
@@ -159,6 +194,8 @@ type Enrollment struct {
 	// document's fingerprint (SPO-Xparty-PRE-008). It never replaces the typed
 	// check (SPO-Xparty-PR-007).
 	Proof *WalletProof
+	// Until ends the enrollment by itself; zero is no end (SPO-Xparty-INV-404).
+	Until time.Time
 }
 
 // Enroll builds the party record for an enrollment, or refuses. The checks
@@ -198,8 +235,14 @@ func Enroll(e Enrollment, existing []Party, now time.Time) (Party, error) {
 	if err := CheckWalletProof(e.Proof, fp); err != nil {
 		return Party{}, err
 	}
+	if err := CheckUntil(e.Until, now); err != nil {
+		return Party{}, err
+	}
 	p := Party{Identity: id, Fingerprint: fp, Name: e.Name, Roles: roles, Scope: scope,
-		State: StateActive, EnrolledAt: now.UTC().Truncate(time.Second), Proof: e.Proof.Clone()}
+		State: StateActive, EnrolledAt: now.UTC().Truncate(time.Second), Proof: e.Proof.Clone(), Until: e.Until.UTC().Truncate(time.Second)}
+	if e.Until.IsZero() {
+		p.Until = time.Time{}
+	}
 	if err := fits(p, existing); err != nil {
 		return Party{}, err
 	}

@@ -33,6 +33,12 @@ const (
 	// one or more folders (`workspace import`).
 	GuidedImport = "import-folders"
 
+	// Frames marks a command that shows moving pictures (the scan of a card): each one
+	// begins with FrameStart, which on a terminal clears the screen. A driver that
+	// collects the output forgets what came before it.
+	Frames     = "spo.ui/frames"
+	FrameStart = "\x1b[H\x1b[2J"
+
 	// Desk marks the two commands that hold the workspace open while the operator
 	// works on in the same program (package uidesk). Such a driver runs them in the
 	// background. DeskSession is the peer session, DeskLists the same lists with no
