@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/custody"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
@@ -195,6 +196,8 @@ type EnrollRequest struct {
 	// Binding is the party's binding, given with the document; nil enrolls it
 	// with no wallet proof.
 	Binding *BindingEvidence
+	// Until ends the enrollment by itself; zero is no end.
+	Until time.Time
 }
 
 // Run enrolls the party and records the audit event in one transaction.
@@ -232,7 +235,7 @@ func (uc Enroll) Run(ctx context.Context, req EnrollRequest) (party.Party, error
 		if err != nil {
 			return err
 		}
-		e := party.Enrollment{Document: doc, Name: req.Name, Roles: req.Roles, Scope: scope, Confirmation: req.Confirmation}
+		e := party.Enrollment{Document: doc, Name: req.Name, Roles: req.Roles, Scope: scope, Confirmation: req.Confirmation, Until: req.Until}
 		if req.Binding != nil {
 			e.Proof = &pre.Proof
 		}
@@ -260,10 +263,47 @@ func (uc Enroll) Run(ctx context.Context, req EnrollRequest) (party.Party, error
 		if len(p.Scope.Wallets) > 0 {
 			detail += fmt.Sprintf(" shared wallets=%x", p.Scope.Wallets)
 		}
+		if !p.Until.IsZero() {
+			detail += fmt.Sprintf(" until=%d", p.Until.Unix())
+		}
 		if p.Proof != nil {
 			detail += fmt.Sprintf(" wallet key=%x until=%d", p.Proof.WalletKey[:], p.Proof.Until)
 		}
 		return AppendEvent(w, Event{At: now, Kind: "party-enrolled", Peer: p.Fingerprint.String(), Detail: detail})
+	})
+	return out, err
+}
+
+// Access says until when an enrolled party is let in (SPO-Xparty-INV-404).
+type Access struct {
+	Store    ports.NamedStore
+	Registry partyport.PartyRegistry
+	Clock    ports.Clock
+}
+
+// Run gives the named party access until that time, zero for no end.
+//
+// spec: SPO-Xparty-INV-404
+func (uc Access) Run(ctx context.Context, name string, until time.Time) (out party.Party, err error) {
+	err = uc.Store.Update(ctx, func(w ports.NamedWriter) error {
+		reg, err := uc.Registry.Load(w)
+		if err != nil {
+			return err
+		}
+		now := uc.Clock.Now()
+		p, err := reg.SetUntil(name, until, now)
+		if err != nil {
+			return notFound(err)
+		}
+		if err := uc.Registry.Save(w, reg); err != nil {
+			return err
+		}
+		out = p
+		detail := p.Name + " with no end"
+		if !p.Until.IsZero() {
+			detail = fmt.Sprintf("%s until=%d", p.Name, p.Until.Unix())
+		}
+		return AppendEvent(w, Event{At: now, Kind: "party-access", Peer: p.Fingerprint.String(), Detail: detail})
 	})
 	return out, err
 }

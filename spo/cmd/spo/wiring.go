@@ -9,11 +9,13 @@ import (
 	"io"
 	"strings"
 
+	"github.com/mochipool/workbench/spo/internal/adapters/camera"
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
 	"github.com/mochipool/workbench/spo/internal/adapters/config"
 	"github.com/mochipool/workbench/spo/internal/adapters/exportdir"
 	"github.com/mochipool/workbench/spo/internal/adapters/initfiles"
 	"github.com/mochipool/workbench/spo/internal/adapters/layoutdir"
+	"github.com/mochipool/workbench/spo/internal/adapters/linkcard"
 	"github.com/mochipool/workbench/spo/internal/adapters/native"
 	"github.com/mochipool/workbench/spo/internal/adapters/native/n2c"
 	"github.com/mochipool/workbench/spo/internal/adapters/nodeage"
@@ -31,11 +33,15 @@ import (
 	"github.com/mochipool/workbench/spo/internal/ports/custodyport"
 	"github.com/mochipool/workbench/spo/internal/ports/layoutport"
 	"github.com/mochipool/workbench/spo/internal/ports/objectport"
+	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 	"github.com/mochipool/workbench/spo/internal/ports/providerport"
 	"github.com/mochipool/workbench/spo/internal/ports/scratchport"
 )
 
 // newDeps wires the adapters to the command tree. term may be nil (stdin).
+// scanCamera is what spo party card scan looks through; a test puts a picture there.
+var scanCamera peerport.Camera = camera.Camera{}
+
 func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 	places := newStatePlaces()
 	return cli.Deps{
@@ -43,6 +49,8 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 		Relay:   relayOps(),
 		Version: version, Commit: commit, BuildTags: buildTags(), Release: "none", Out: out, Err: errw, Terminal: term,
 		Toolchain:      noToolchain{},
+		Cards:          linkcard.Pictures{},
+		Camera:         scanCamera,
 		KeyWrap:        keyWrap,
 		ParametersFile: parametersFile,
 		Config: cli.ConfigOps{

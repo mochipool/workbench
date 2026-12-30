@@ -88,7 +88,7 @@ the stake address that the owner reads to you over the phone (spo stake export-k
 spo party card export print them there). There is no flag for them.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			raw, err := readBounded(args[1], peerlink.MaxCardFile)
+			raw, err := a.readCardFile(args[1])
 			if err != nil {
 				return err
 			}

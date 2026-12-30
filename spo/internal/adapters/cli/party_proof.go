@@ -806,6 +806,9 @@ func (v peerView) lookupHandle(ctx context.Context, addr []byte) string {
 // printPeer writes one party with everything known of it.
 func (v peerView) printPeer(ctx context.Context, w, errw io.Writer, p party.Party) {
 	fmt.Fprintf(w, "%s  %s  roles %v\n  label %s  fingerprint %s\n", p.Name, p.State, p.Roles, safeText(p.Identity.Label), p.Fingerprint)
+	if t := untilText(p); t != "" {
+		fmt.Fprintf(w, "  %s\n", t)
+	}
 	if p.HasRole(party.RoleCoordinator) {
 		fmt.Fprintf(w, "  scope: %s\n", scopeText(p.Scope))
 	}

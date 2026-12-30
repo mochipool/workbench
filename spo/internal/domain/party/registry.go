@@ -129,6 +129,35 @@ func (g *Registry) ChangeScope(name string, s Scope) (Party, error) {
 	return g.parties[i], nil
 }
 
+// SetUntil gives the named party access until that time, or, for zero, with no end. A
+// party whose time was over is active again: its fingerprint was compared when it was
+// enrolled. A revoked one stays revoked.
+//
+// spec: SPO-Xparty-INV-404
+func (g *Registry) SetUntil(name string, until, now time.Time) (Party, error) {
+	i, err := g.named(name)
+	if err != nil {
+		return Party{}, err
+	}
+	p := g.parties[i]
+	if p.State == StateRevoked {
+		return p, ErrAlreadyRevoked
+	}
+	if err := CheckUntil(until, now); err != nil {
+		return p, err
+	}
+	p.State, p.Until = StateActive, time.Time{}
+	if !until.IsZero() {
+		p.Until = until.UTC().Truncate(time.Second)
+	}
+	others := slices.Delete(slices.Clone(g.parties), i, i+1)
+	if err := fits(p, others); err != nil {
+		return g.parties[i], err // another party took its node key meanwhile
+	}
+	g.parties[i] = p
+	return p, nil
+}
+
 // RecordProof replaces the wallet proof of the named party; nil clears it. The
 // caller verified the evidence and the claim on the wallet key (package
 // peerproof); that the proof is of this party's device is checked here.

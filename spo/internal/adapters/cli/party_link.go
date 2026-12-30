@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -172,6 +170,14 @@ Meeting a peer, one file each way:
 
 Then spo session on both. Enrolment takes the card in the same step.
 
+As a picture, to hand out or to show to a camera:
+
+  spo party card export me.svg --title "Quartz pool"
+  spo party card scan their.card                       (then spo party enroll)
+
+For a session with somebody you will not work with again: enroll them for a time, and
+give them an access card, spo party card access.
+
 A card made like this is not encrypted: whoever carries it reads where your
 device can be called (its relay region and the key of the tunnel) and, if
 included, your wallet proof. They still cannot connect: only the parties you
@@ -186,7 +192,7 @@ Both identities need a tailcat node key to connect: spo party init makes one,
 except in offline mode or with --tailcat=false; spo party rotate --tailcat adds
 one later.`,
 	}
-	c.AddCommand(a.partyCardExportCommand(), a.partyCardImportCommand(), a.partyCardListCommand())
+	c.AddCommand(a.partyCardExportCommand(), a.partyCardImportCommand(), a.partyCardListCommand(), a.partyCardScanCommand(), a.partyCardAccessCommand())
 	return c
 }
 
@@ -219,16 +225,24 @@ func (r *partyRun) standingProof(ctx context.Context) (file []byte, why string, 
 }
 
 func (a *app) partyCardExportCommand() *cobra.Command {
-	var name string
+	var name, title, life string
 	var stakeKeys []string
 	var renew, overwrite, noProof bool
 	cmd := &cobra.Command{
-		Use:   "export FILE [--for NAME] [--stake-key NAME]... [--no-proof] [--new-address] [--overwrite]",
+		Use:   "export FILE [--for NAME] [--stake-key NAME]... [--no-proof] [--title TEXT] [--valid-for TIME] [--new-address] [--overwrite]",
 		Short: "Write this device's link card, to meet a peer",
 		Long: `Write this device's link card to FILE: the public identity, the link address,
 the standing wallet proof (spo party bind), and the public key of each
 --stake-key. The other operator takes it in within 7 days with spo party enroll
 FILE, typing the first four groups of your fingerprint that you read to them.
+
+A FILE whose name ends in .svg is drawn as a picture with a QR code, to hand out like
+a business card: your name, --title under it, and the link. It is of you and not of a
+wallet: no address is on it, so it stays good when your wallets change. It is taken for
+a year (--valid-for says otherwise), and holds no wallet proof: that is sent once you are
+connected (spo party proof send). The others scan it (spo party card scan) or give the
+picture to spo party enroll. Your fingerprint is not printed on it, because they must
+hear it from you.
 
 Without --for the card is not encrypted, so that two operators who have nothing
 of each other need one file each. With --for NAME, a party enrolled already, the
@@ -250,6 +264,22 @@ carries no address.`,
 			if len(stakeKeys) > party.MaxCardStakeKeys {
 				return fmt.Errorf("a card holds at most %d stake keys", party.MaxCardStakeKeys)
 			}
+			o := cardExport{file: args[0], name: name, title: title, stakeKeys: stakeKeys, renew: renew, overwrite: overwrite, noProof: noProof || isPicture(args[0])}
+			if err := checkTitle(title); err != nil {
+				return err
+			}
+			if title != "" && !isPicture(args[0]) {
+				return errors.New("--title is printed on a picture: name the file like me.svg")
+			}
+			if life != "" {
+				d, err := lifetime(life)
+				if err != nil {
+					return err
+				}
+				o.validFor = d
+			} else if isPicture(args[0]) && name == "" {
+				o.validFor = pictureLife
+			}
 			needs := []Need{CapClock}
 			if name != "" {
 				needs = append(needs, needNetwork{})
@@ -257,133 +287,141 @@ carries no address.`,
 			if len(stakeKeys) > 0 {
 				needs = append(needs, CapAddressMake)
 			}
-			return a.party(cmd, nil, needs, func(ctx context.Context, r *partyRun) error {
-				svc, err := r.linkService()
-				if err != nil {
-					return err
-				}
-				l, err := r.kit().Kit.Local(ctx)
-				if err != nil {
-					return partyIdentityErr(err)
-				}
-				id := l.Identity()
-				l.Destroy()
-				var content peerlink.CardContent
-				var to *party.Party
-				var dial party.NodeKey
-				if name != "" {
-					p, err := svc.Peer(ctx, name)
-					if err != nil {
-						return partyIdentityErr(err)
-					}
-					to = &p
-				}
-				isNew := false
-				noAddress := ""
-				switch {
-				case to != nil:
-				case id.Node == nil:
-					noAddress = "this identity has no tailcat node key. " + addNodeHint
-				case r.o.Mode == ModeOffline:
-					noAddress = "this workspace is offline (spo mode set light or online)"
-				}
-				if noAddress == "" {
-					var addr *secret.Buffer
-					if addr, isNew, err = r.ownLinkAddress(ctx, renew); err != nil {
-						return err
-					}
-					defer addr.Destroy()
-					content.Address = addr
-				}
-				if to != nil {
-					if dial, err = r.kit().Link.DialKey(*to.Identity.Node); err != nil {
-						return err
-					}
-				}
-				noProofWhy := "left out (--no-proof)"
-				if !noProof {
-					if content.Proof, noProofWhy, err = r.standingProof(ctx); err != nil {
-						return err
-					}
-				}
-				var shared []string
-				for _, n := range stakeKeys {
-					k, err := stake.PublicKeys{Store: r.s.Store, Addresses: r.env.Addresses, NetworkID: r.env.NetworkID}.Export(ctx, n)
-					if err != nil {
-						return err
-					}
-					content.Stake = append(content.Stake, peerlink.StakeOffer{Name: k.Name, Key: k.Envelope})
-					shared = append(shared, fmt.Sprintf("    %s  %s\n      four groups to read out: %s", k.Name, k.Address, k.Groups()))
-				}
-				b, err := svc.ExportCard(ctx, to, content, dial)
-				if err != nil {
-					return err
-				}
-				flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
-				if overwrite {
-					flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
-				}
-				f, err := os.OpenFile(args[0], flags, 0o600)
-				if err != nil {
-					return fmt.Errorf("%w (use --overwrite to replace it)", err)
-				}
-				if _, err = f.Write(b); err != nil {
-					f.Close()
-					return err
-				}
-				if err := f.Close(); err != nil {
-					return err
-				}
-				w := a.d.Out
-				fmt.Fprintf(w, "Wrote your link card to %s. It holds no secret key, and is taken for 7 days. In it:\n", args[0])
-				fmt.Fprintf(w, "  identity       %s, fingerprint %s\n", strconv.Quote(id.Label), id.Fingerprint())
-				switch {
-				case content.Address == nil:
-					fmt.Fprintf(w, "  link address   NONE: %s\n", noAddress)
-				case to != nil:
-					fmt.Fprintf(w, "  link address   sealed: only %s can open it\n", to.Name)
-				default:
-					fmt.Fprintln(w, "  link address   NOT sealed: whoever carries the file can read it, but only parties you enrol are admitted")
-				}
-				if content.Proof != nil {
-					fmt.Fprintln(w, "  wallet proof   yes (it names your wallet key)")
-				} else {
-					fmt.Fprintf(w, "  wallet proof   none: %s\n", noProofWhy)
-				}
-				if len(shared) > 0 {
-					fmt.Fprintf(w, "  public stake keys (whoever takes one in types its four groups, which you read to them on the call)\n%s\n", strings.Join(shared, "\n"))
-				}
-				if isNew && renew {
-					fmt.Fprintln(w, "This device has a new address and a new shared key: every party that holds an older card or an invitation of it needs a new card. Until then a party is reached when this device calls it. Start a running session again.")
-				}
-				fmt.Fprintln(w, "\nSend the file. Then, on a call (not in the same message), read them the FIRST FOUR groups of the fingerprint.\nThey take the card in with: spo party enroll FILE --as NAME --role ROLE (spo party card import FILE if they enrolled you already).")
-				if to != nil && to.Link == nil {
-					fmt.Fprintf(w, "There is no card from %s here yet: ask for one, and import it with: spo party card import FILE\n", to.Name)
-				}
-				return nil
-			})
+			return a.party(cmd, nil, needs, func(ctx context.Context, r *partyRun) error { return r.exportCard(ctx, o) })
 		},
 	}
 	cmd.Flags().StringVar(&name, "for", "", "seal the card to this enrolled party")
 	cmd.Flags().StringArrayVar(&stakeKeys, "stake-key", nil, "share the public stake key of this stake account (repeatable)")
+	cmd.Flags().StringVar(&title, "title", "", "a line under your name on a picture, such as your pool or your ADA Handle")
+	cmd.Flags().StringVar(&life, "valid-for", "", "how long the card is taken: 4h or 30d (default 7 days, a picture 365d)")
 	cmd.Flags().BoolVar(&noProof, "no-proof", false, "leave the standing wallet proof out")
 	cmd.Flags().BoolVar(&renew, "new-address", false, "make another address: a new relay region and a new shared key")
 	cmd.Flags().BoolVar(&overwrite, "overwrite", false, "replace FILE")
 	return cmd
 }
 
-// readCardFile reads a card file (or an identity document) with a bound.
-func readCardFile(path string) ([]byte, error) {
-	f, err := os.Open(path)
+// cardExport is what a card is made with.
+type cardExport struct {
+	file, name, title         string
+	stakeKeys                 []string
+	renew, overwrite, noProof bool
+	validFor                  time.Duration
+	access                    time.Time // the end of an access card
+}
+
+// exportCard makes a card and writes it, as a picture when the name of the file asks for
+// one.
+func (r *partyRun) exportCard(ctx context.Context, o cardExport) error {
+	svc, err := r.linkService()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, peerlink.MaxCardFile+1))
-	if err == nil && len(b) > peerlink.MaxCardFile {
-		err = fmt.Errorf("%s is larger than a link card may be", path)
+	l, err := r.kit().Kit.Local(ctx)
+	if err != nil {
+		return partyIdentityErr(err)
 	}
-	return b, err
+	id := l.Identity()
+	l.Destroy()
+	content := peerlink.CardContent{ValidFor: o.validFor, AccessUntil: o.access}
+	var to *party.Party
+	var dial party.NodeKey
+	if o.name != "" {
+		p, err := svc.Peer(ctx, o.name)
+		if err != nil {
+			return partyIdentityErr(err)
+		}
+		to = &p
+	}
+	isNew := false
+	noAddress := ""
+	switch {
+	case to != nil:
+	case id.Node == nil:
+		noAddress = "this identity has no tailcat node key. " + addNodeHint
+	case r.o.Mode == ModeOffline:
+		noAddress = "this workspace is offline (spo mode set light or online)"
+	}
+	if noAddress == "" {
+		var addr *secret.Buffer
+		if addr, isNew, err = r.ownLinkAddress(ctx, o.renew); err != nil {
+			return err
+		}
+		defer addr.Destroy()
+		content.Address = addr
+	}
+	if to != nil {
+		if dial, err = r.kit().Link.DialKey(*to.Identity.Node); err != nil {
+			return err
+		}
+	}
+	noProofWhy := "left out (--no-proof)"
+	if isPicture(o.file) {
+		noProofWhy = "not in a picture. No address of yours is on the card, so it stays good when your wallets change; once you are connected: spo party proof send"
+	}
+	if !o.noProof {
+		if content.Proof, noProofWhy, err = r.standingProof(ctx); err != nil {
+			return err
+		}
+	}
+	var shared []string
+	for _, n := range o.stakeKeys {
+		k, err := stake.PublicKeys{Store: r.s.Store, Addresses: r.env.Addresses, NetworkID: r.env.NetworkID}.Export(ctx, n)
+		if err != nil {
+			return err
+		}
+		content.Stake = append(content.Stake, peerlink.StakeOffer{Name: k.Name, Key: k.Envelope})
+		shared = append(shared, fmt.Sprintf("    %s  %s\n      four groups to read out: %s", k.Name, k.Address, k.Groups()))
+	}
+	b, err := svc.ExportCard(ctx, to, content, dial)
+	if err != nil {
+		return err
+	}
+	card, err := r.reread(b)
+	if err != nil {
+		return fmt.Errorf("the card that was made does not read back: %w", err)
+	}
+	if isPicture(o.file) {
+		whom := ""
+		if to != nil {
+			whom = safePlain(to.Identity.Label) // their own name for themselves: ours for them stays here
+		}
+		if b, err = r.a.drawCard(b, card, o.title, whom); err != nil {
+			return err
+		}
+	}
+	if err := writeCard(o.file, b, o.overwrite); err != nil {
+		return err
+	}
+	w := r.a.d.Out
+	fmt.Fprintf(w, "Wrote your link card to %s. It holds no secret key, and is taken until %s. In it:\n", o.file, card.ValidUntil.Format(dayTime))
+	fmt.Fprintf(w, "  identity       %s, fingerprint %s\n", strconv.Quote(id.Label), id.Fingerprint())
+	switch {
+	case content.Address == nil:
+		fmt.Fprintf(w, "  link address   NONE: %s\n", noAddress)
+	case to != nil:
+		fmt.Fprintf(w, "  link address   sealed: only %s can open it\n", to.Name)
+	default:
+		fmt.Fprintln(w, "  link address   NOT sealed: whoever carries the file can read it, but only parties you enrol are admitted")
+	}
+	if content.Proof != nil {
+		fmt.Fprintln(w, "  wallet proof   yes (it names your wallet key)")
+	} else {
+		fmt.Fprintf(w, "  wallet proof   none: %s\n", noProofWhy)
+	}
+	if len(shared) > 0 {
+		fmt.Fprintf(w, "  public stake keys (whoever takes one in types its four groups, which you read to them on the call)\n%s\n", strings.Join(shared, "\n"))
+	}
+	if isNew && o.renew {
+		fmt.Fprintln(w, "This device has a new address and a new shared key: every party that holds an older card or an invitation of it needs a new card. Until then a party is reached when this device calls it. Start a running session again.")
+	}
+	if !o.access.IsZero() {
+		fmt.Fprintf(w, "\nThis device lets %s in until %s, and ends it then by itself. To end it now: spo party revoke %s\n", to.Name, o.access.Format(dayTime), to.Name)
+	}
+	fmt.Fprintln(w, "\nSend the file. Then, on a call (not in the same message), read them the FIRST FOUR groups of the fingerprint.\nThey take the card in with: spo party enroll FILE --as NAME --role ROLE (spo party card import FILE if they enrolled you already).")
+	if to != nil && to.Link == nil && o.access.IsZero() {
+		fmt.Fprintf(w, "There is no card from %s here yet: ask for one, and import it with: spo party card import FILE\n", to.Name)
+	}
+	return nil
 }
 
 // importCard imports a card and says what follows from it.
@@ -394,7 +432,7 @@ func (r *partyRun) importCard(ctx context.Context, file []byte) error {
 	}
 	p, err := svc.ImportCard(ctx, file)
 	switch {
-	case errors.Is(err, peerlink.ErrCardNoAddress) || errors.Is(err, peerlink.ErrCardExpired) || errors.Is(err, party.ErrCardSignature):
+	case errors.Is(err, peerlink.ErrCardNoAddress) || errors.Is(err, peerlink.ErrCardExpired) || errors.Is(err, peerlink.ErrCardOver) || errors.Is(err, party.ErrCardSignature):
 		return err
 	case errors.Is(err, party.ErrOldCard):
 		return errors.New("this card, or a newer one of the same party, was imported before: nothing was changed")
@@ -412,14 +450,15 @@ func (a *app) partyCardImportCommand() *cobra.Command {
 		Use:   "import FILE",
 		Short: "Import the link card of an enrolled party",
 		Long: `Import the link card of a party that is enrolled here (spo party card export on
-the other device, with or without --for). The address in it becomes a sealed
+the other device, with or without --for). FILE is the card, or a picture of it (SVG,
+PNG, JPEG or GIF). The address in it becomes a sealed
 record and is never shown. A card that is older than the one imported last is
 refused. A party that is not enrolled yet is met with: spo party enroll FILE.
 A wallet proof or a stake key in the card is not taken here: see spo party proof
 send and spo stake import-key.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			raw, err := readCardFile(args[0])
+			raw, err := a.readCardFile(args[0])
 			if err != nil {
 				return err
 			}

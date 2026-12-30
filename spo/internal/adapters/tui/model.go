@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -136,7 +137,9 @@ type runState struct {
 	scroll     int
 	follow     bool
 	sensitive  bool
-	fds        []int
+	// frames: the output is pictures, each in the place of the one before.
+	frames bool
+	fds    []int
 	// quiet hides the output while the run is going (the guided import reads
 	// it as data); onDone runs when the command returns; onLeave replaces
 	// "back to the menu" when the operator leaves the finished run.
@@ -486,6 +489,12 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if r := m.run; r != nil && r.id == msg.run {
+			if r.frames && bytes.HasPrefix(msg.data, []byte(uihint.FrameStart)) { // the next picture takes the place of the last
+				for _, s := range r.segs {
+					wipe(s.data)
+				}
+				r.segs = nil
+			}
 			r.segs = append(r.segs, seg{msg.kind, msg.data})
 			r.follow = !r.review // a review stays at its warnings
 		} else {
@@ -851,7 +860,8 @@ func (m *model) launch(n *node, cmdline string, args []string, fds []int) *runSt
 	m.runSeq++
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &runState{review: reviewRun(n), id: m.runSeq, node: n, cmdline: cmdline, cancel: cancel, follow: !reviewRun(n), fds: fds,
-		sensitive: n.cmd.Annotations[uihint.SensitiveOutput] == "true"}
+		sensitive: n.cmd.Annotations[uihint.SensitiveOutput] == "true",
+		frames:    n.cmd.Annotations[uihint.Frames] == "true"}
 	m.run = r
 	m.screen = scRun
 	m.notice = ""

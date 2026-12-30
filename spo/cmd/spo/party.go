@@ -95,7 +95,7 @@ func wireParty(env *cli.Env, store ports.Store, o cli.WireOptions, errw io.Write
 			vault = ns
 		}
 	}
-	reg := partystore.Registry{}
+	reg := partystore.Registry{Now: func() time.Time { return wallClock.Now() }}
 	var keys ports.Vault
 	if store != nil {
 		keys, _ = store.(ports.Vault)

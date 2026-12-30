@@ -1482,8 +1482,11 @@ A request that arrived by file is answered again only by file: a duplicate of th
 | `party request queue POOL [--purpose TEXT] [--renew]` | Like `request export`, but the requests stay in the outbox for a session to deliver. Refuses a pool cold key slot. Both print until when the transaction is valid, with a warning when that is less than 48 hours. |
 | `party connect COORDINATOR [--interactive]` | **Deprecated: use `spo session`.** Signer. Dials the coordinator named in an invitation you imported, says Hello, sends queued responses and receives requests into the pending list. The server drops an idle connection after 30 seconds: it reconnects with a fresh Hello and a backoff (1 s doubling to 30 s). The backoff is reset only when a frame was received on a connection; after 5 connections in a row that close before any frame it prints the likely causes (revoked by the coordinator, clocks more than five minutes apart, wrong coordinator) and keeps backing off to the cap. Receiving never signs: approval is `party review` and `party approve` in another terminal, or `--interactive`, which runs the same review and the same prompts (default No, then the passphrase) in this process. At startup a signer with no chain view of its own says that every request that arrives over tailcat will be refused automatically and in silence (SPO-Xparty-PRE-007). |
 
-| `party card export FILE [--for NAME] [--stake-key NAME]... [--no-proof] [--new-address] [--overwrite]` | Writes this device's link card: the identity document, the link address, the standing wallet proof unless `--no-proof`, and the public stake key of each `--stake-key`, whose four groups are printed for you to read out; signed. Without `--for` it is not encrypted, so one file meets a peer who has nothing of yours yet (whoever sees it learns the address, which admits nobody: SPO-Xpeerlink-OUT-205). With `--for NAME` the address and dial key are sealed to that enrolled party. Take it in within 7 days. The first card chooses the relay region; it then stays. `--new-address` chooses again and replaces the tunnel's shared key, for example after a revocation: every party then needs a new card, and until it has one it is reached only when this device calls it (SPO-Xpeerlink-IF-203). |
-| `party card import FILE` | Imports a card made for this device by an enrolled party. `party enroll FILE` takes a card file too and imports the card in the same step. A card not newer than the last one is refused. A card is untrusted input: it is at most 64 KiB, its signature is checked before anything in it is used, and what it says is cleaned before it is shown. |
+| `party card export FILE [--for NAME] [--stake-key NAME]... [--no-proof] [--title TEXT] [--valid-for TIME] [--new-address] [--overwrite]` | Writes this device's link card: the identity document, the link address, the standing wallet proof unless `--no-proof`, and the public stake key of each `--stake-key`, whose four groups are printed for you to read out; signed. Without `--for` it is not encrypted, so one file meets a peer who has nothing of yours yet (whoever sees it learns the address, which admits nobody: SPO-Xpeerlink-OUT-205). With `--for NAME` the address and dial key are sealed to that enrolled party. Take it in within 7 days. The first card chooses the relay region; it then stays. `--new-address` chooses again and replaces the tunnel's shared key, for example after a revocation: every party then needs a new card, and until it has one it is reached only when this device calls it (SPO-Xpeerlink-IF-203). A FILE ending in `.svg` is drawn as a picture with a QR code, to hand out: your name, `--title`, no wallet address, no wallet proof and no fingerprint, taken for a year unless `--valid-for` says otherwise (SPO-Xpeerlink-OUT-210). |
+| `party card access NAME FILE --valid-for TIME [--overwrite]` | An access card: gives an enrolled party access until then, and writes a card sealed to it, which ends at the same time on its device (SPO-Xpeerlink-OUT-211). Refused for a party that has access with no end. |
+| `party card scan FILE [--camera DEVICE] [--overwrite]` | Shows what the camera sees and writes the card to FILE when its QR code is read. Enrolls nobody. Linux only; elsewhere give the picture to `party enroll` (SPO-Xpeerlink-IF-210). |
+| `party access NAME (--valid-for TIME \| --always) [--yes]` | Until when an enrolled party is let in, at most 90 days, or with no end. When it is over the party is refused, and a running session drops its connection (SPO-Xparty-INV-404). |
+| `party card import FILE` | Imports a card made for this device by an enrolled party. `party enroll FILE` takes a card file too and imports the card in the same step. A card not newer than the last one is refused. A card is untrusted input: it is at most 64 KiB, its signature is checked before anything in it is used, and what it says is cleaned before it is shown. FILE may also be a picture of the card: the SVG, or a PNG, JPEG or GIF of at most 32 MiB with the QR code in it. |
 | `party card list` | Which enrolled parties' cards are here, and which have an old invitation only. |
 
 Two devices connect only when both run a version of `spo` that speaks the same protocol (gRPC since [ADR 0018](../explanation/adr/0018-grpc-between-spo-processes.md)). When the peer's is another, the command says that both need the same version; mail waits in the outbox until then.
@@ -2352,6 +2355,14 @@ Send something again: a file that was lost, or what a transport refused
 
 Multi-party signing: identities, enrollment and signing requests
 
+#### `spo party access NAME (--valid-for TIME | --always) [--yes]`
+
+Say until when an enrolled party is let in
+
+- `--always`: with no end
+- `--valid-for string`: how long, from now: 45m, 4h or 30d
+- `--yes`: do not ask
+
 #### `spo party approve [ID]...`
 
 Review a signing request again, answer yes or no, and sign it
@@ -2382,7 +2393,14 @@ Prove your wallet in advance: a wallet key signs that this device is yours
 
 Link cards: meet a peer with one file each, and let your two devices reach each other
 
-#### `spo party card export FILE [--for NAME] [--stake-key NAME]... [--no-proof] [--new-address] [--overwrite]`
+#### `spo party card access NAME FILE --valid-for TIME [--overwrite]`
+
+Make an access card: it lets one party in for a time
+
+- `--overwrite`: replace FILE
+- `--valid-for string`: how long, from now: 45m, 4h or 30d
+
+#### `spo party card export FILE [--for NAME] [--stake-key NAME]... [--no-proof] [--title TEXT] [--valid-for TIME] [--new-address] [--overwrite]`
 
 Write this device's link card, to meet a peer
 
@@ -2391,6 +2409,8 @@ Write this device's link card, to meet a peer
 - `--no-proof`: leave the standing wallet proof out
 - `--overwrite`: replace FILE
 - `--stake-key stringArray`: share the public stake key of this stake account (repeatable)
+- `--title string`: a line under your name on a picture, such as your pool or your ADA Handle
+- `--valid-for string`: how long the card is taken: 4h or 30d (default 7 days, a picture 365d)
 
 #### `spo party card import FILE`
 
@@ -2399,6 +2419,13 @@ Import the link card of an enrolled party
 #### `spo party card list`
 
 Show with which enrolled parties link cards were exchanged
+
+#### `spo party card scan FILE [--camera DEVICE] [--overwrite]`
+
+Scan a link card with the camera, and keep it in FILE
+
+- `--camera string`: the camera, such as /dev/video2 (default: the first that works)
+- `--overwrite`: replace FILE
 
 #### `spo party challenge NAME [--hours N]`
 
@@ -2428,7 +2455,7 @@ Sign another member's proof of a shared wallet
 - `--role string`: the role of --key: payment or stake (default `payment`)
 - `--script string`: your own copy of the wallet's native script
 
-#### `spo party enroll FILE --as NAME --role ROLE... [--key-role R]... [--pool P]... [--shared-wallet W]... [--unscoped] [--binding BFILE]`
+#### `spo party enroll FILE --as NAME --role ROLE... [--key-role R]... [--pool P]... [--shared-wallet W]... [--unscoped] [--binding BFILE] [--valid-for TIME]`
 
 Enroll another party from its identity document
 
@@ -2439,6 +2466,7 @@ Enroll another party from its identity document
 - `--role stringArray`: coordinator, signer or machine (repeatable)
 - `--shared-wallet stringArray`: a shared wallet of yours that this coordinator may ask your payment key for, by name or script hash; needs --key-role payment (repeatable)
 - `--unscoped`: also allow the parts of a body that name no pool: withdrawals, stake and vote delegations, DRep and committee certificates, and by file every payment-key request
+- `--valid-for string`: enroll for a time: 45m, 4h or 30d (default: with no end)
 
 #### `spo party events [--noise] [--limit N]`
 

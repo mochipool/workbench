@@ -40,6 +40,8 @@ const (
 var (
 	// ErrCardExpired: a card is taken for MaxCardLifetime after it was made.
 	ErrCardExpired = errors.New("the card is older than 7 days (or dated in the future): ask for a new one")
+	// ErrCardOver: the end that the card itself names has passed.
+	ErrCardOver = errors.New("the time of this card is over: ask for a new one")
 	// ErrCardNoAddress: the card holds no link address.
 	ErrCardNoAddress = errors.New("the card holds no link address (its maker was offline, or has no node key): ask for a card made where they can connect")
 )
@@ -69,6 +71,12 @@ type cardBody struct {
 	// Sealed is the SHA-256 of the envelope, so that the signed content and the
 	// sealed card cannot be taken apart.
 	Sealed string `json:"sealed,omitempty"`
+	// ValidUntil is the last time the card is taken, of a card that was made for
+	// longer or shorter than MaxCardLifetime (SPO-Xpeerlink-INV-210).
+	ValidUntil int64 `json:"validUntil,omitempty"`
+	// AccessUntil makes it an access card: its maker lets the party it is sealed to in
+	// until then (SPO-Xpeerlink-OUT-211).
+	AccessUntil int64 `json:"accessUntil,omitempty"`
 }
 
 // Card is a card file that was read and verified.
@@ -85,6 +93,10 @@ type Card struct {
 	Address string // of an open card; a sealed one keeps it in the envelope
 	Proof   []byte // a binding file (SPO-Xparty-IF-009)
 	Stake   []StakeOffer
+	// ValidUntil is the last time the card is taken.
+	ValidUntil time.Time
+	// AccessUntil is the end of the access an access card grants, zero for any other.
+	AccessUntil time.Time
 }
 
 // Sealed reports that only one party can open the card.
@@ -154,8 +166,22 @@ func ReadCard(kit partyport.IdentityKit, file []byte, now time.Time) (Card, erro
 		return Card{}, party.ErrCardSignature
 	}
 	c.Created = time.Unix(b.Created, 0).UTC()
-	if now.Sub(c.Created) > party.MaxCardLifetime || c.Created.Sub(now) > party.ClockSkew {
-		return Card{}, ErrCardExpired
+	c.ValidUntil = c.Created.Add(party.MaxCardLifetime)
+	if b.ValidUntil != 0 {
+		c.ValidUntil = time.Unix(b.ValidUntil, 0).UTC()
+	}
+	if b.AccessUntil != 0 {
+		c.AccessUntil = time.Unix(b.AccessUntil, 0).UTC()
+	}
+	life := c.ValidUntil.Sub(c.Created)
+	if life < 0 || life > party.MaxPictureLifetime || (b.AccessUntil != 0 && (sealed == "" || !c.AccessUntil.Equal(c.ValidUntil))) {
+		return Card{}, fmt.Errorf("%w: its dates cannot be", ErrNotCard)
+	}
+	if now.After(c.ValidUntil) || c.Created.Sub(now) > party.ClockSkew {
+		if b.ValidUntil == 0 || now.Before(c.ValidUntil) { // made in the future: a clock is wrong
+			return Card{}, ErrCardExpired
+		}
+		return Card{}, fmt.Errorf("%w (until %s)", ErrCardOver, c.ValidUntil.Format("2006-01-02 15:04 MST"))
 	}
 	if len(b.Address) > party.MaxAddressBytes || len(b.Proof) > maxCardProof || len(b.Stake) > party.MaxCardStakeKeys {
 		return Card{}, fmt.Errorf("%w: a part of it is too large", ErrNotCard)
@@ -178,6 +204,10 @@ type CardContent struct {
 	Address *ports.Secret
 	Proof   []byte
 	Stake   []StakeOffer
+	// ValidFor is how long the card is taken; zero is MaxCardLifetime.
+	ValidFor time.Duration
+	// AccessUntil makes a sealed card an access card that ends then.
+	AccessUntil time.Time
 }
 
 // ExportCard makes this device's card. With to, the address and the key this
@@ -206,6 +236,25 @@ func (s Service) ExportCard(ctx context.Context, to *party.Party, c CardContent,
 	now := s.Clock.Now()
 	f := cardFile{Version: 2, Identity: doc}
 	b := cardBody{Created: now.Unix(), Proof: c.Proof, Stake: c.Stake}
+	seal := party.MaxCardLifetime
+	if !c.AccessUntil.IsZero() {
+		if to == nil {
+			return nil, errors.New("an access card is for one party")
+		}
+		if err := party.CheckUntil(c.AccessUntil, now); err != nil {
+			return nil, err
+		}
+		b.AccessUntil, b.ValidUntil = c.AccessUntil.Unix(), c.AccessUntil.Unix()
+		seal = min(seal, c.AccessUntil.Sub(now))
+	} else if c.ValidFor != 0 {
+		if c.ValidFor < time.Minute || c.ValidFor > party.MaxPictureLifetime {
+			return nil, errors.New("a card is valid for one minute to 366 days")
+		}
+		if to != nil && c.ValidFor > party.MaxCardLifetime {
+			return nil, errors.New("a card sealed to one party is taken for 7 days at most")
+		}
+		b.ValidUntil = now.Add(c.ValidFor).Unix()
+	}
 	var address string
 	if c.Address != nil {
 		if err := c.Address.Use(func(a []byte) error { address = string(a); return nil }); err != nil {
@@ -214,7 +263,7 @@ func (s Service) ExportCard(ctx context.Context, to *party.Party, c CardContent,
 	}
 	ev := party.Event{At: now, Kind: "link-card-made", Detail: "not sealed to anybody"}
 	if to != nil {
-		env, _, err := local.Seal(to.Identity, party.LinkCard{Address: address, Node: *id.Node, Dial: dial}, now, now.Add(party.MaxCardLifetime))
+		env, _, err := local.Seal(to.Identity, party.LinkCard{Address: address, Node: *id.Node, Dial: dial}, now, now.Add(seal))
 		if err != nil {
 			return nil, err
 		}

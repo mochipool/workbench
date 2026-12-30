@@ -86,6 +86,10 @@ func (m LinkCard) GoString() string { return m.String() }
 // MaxCardLifetime is how long a link card may be imported after it was made.
 const MaxCardLifetime = 7 * 24 * time.Hour
 
+// MaxPictureLifetime is the longest a card may name for itself: a picture that is
+// handed out like a business card is used for longer than a week.
+const MaxPictureLifetime = 366 * 24 * time.Hour
+
 // LinkHello opens a connection of the link, once from each side
 // (SPO-Xpeerlink-SEC-202). [listener, dial node key, listen node key, answered
 // message id]. It is signed by the party's identity and names both keys of the

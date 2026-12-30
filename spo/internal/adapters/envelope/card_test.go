@@ -2,6 +2,8 @@ package envelope
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -88,6 +90,58 @@ func TestLinkCardFilesAreUntrustedInput(t *testing.T) {
 	} {
 		if err := read(b); err == nil {
 			t.Errorf("%s was taken", name)
+		}
+	}
+}
+
+// A card says how long it is good; dates that cannot be, and an access card that is
+// sealed to nobody, are refused whoever signed them.
+//
+// spec: SPO-Xpeerlink-INV-210, SPO-Xpeerlink-OUT-211
+func TestTheDatesOfACard(t *testing.T) {
+	now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	p, err := Generate("alice", nil, now, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Destroy()
+	doc, err := EncodeDocument(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(d time.Duration) int64 { return now.Add(d).Unix() }
+	const day = 24 * time.Hour
+	for name, c := range map[string]struct {
+		body   map[string]any
+		sealed bool
+		want   error
+	}{
+		"a picture half a year on":    {map[string]any{"created": at(-180 * day), "validUntil": at(185 * day)}, false, nil},
+		"a picture after its year":    {map[string]any{"created": at(-366 * day), "validUntil": at(-day)}, false, peerlink.ErrCardOver},
+		"a plain card after 8 days":   {map[string]any{"created": at(-8 * day)}, false, peerlink.ErrCardExpired},
+		"longer than a year":          {map[string]any{"created": at(0), "validUntil": at(400 * day)}, false, peerlink.ErrNotCard},
+		"over before it began":        {map[string]any{"created": at(0), "validUntil": at(-day)}, false, peerlink.ErrNotCard},
+		"made in the future":          {map[string]any{"created": at(day), "validUntil": at(9 * day)}, false, peerlink.ErrCardExpired},
+		"an access card":              {map[string]any{"created": at(0), "validUntil": at(time.Hour), "accessUntil": at(time.Hour)}, true, nil},
+		"an access card that is over": {map[string]any{"created": at(-2 * time.Hour), "validUntil": at(-time.Hour), "accessUntil": at(-time.Hour)}, true, peerlink.ErrCardOver},
+		"access that is not sealed":   {map[string]any{"created": at(0), "validUntil": at(time.Hour), "accessUntil": at(time.Hour)}, false, peerlink.ErrNotCard},
+		"access longer than its card": {map[string]any{"created": at(0), "validUntil": at(time.Hour), "accessUntil": at(day)}, true, peerlink.ErrNotCard},
+	} {
+		file := map[string]any{"spoLinkCard": 2, "identity": doc}
+		if c.sealed {
+			env := []byte("sealed")
+			sum := sha256.Sum256(env)
+			file["card"], c.body["sealed"] = env, hex.EncodeToString(sum[:])
+		}
+		b, _ := json.Marshal(c.body)
+		sig, err := (&Local{p: p}).SignCard(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file["body"], file["sig"] = b, sig[:]
+		raw, _ := json.Marshal(file)
+		if _, err := peerlink.ReadCard(Kit{}, raw, now); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
 		}
 	}
 }
