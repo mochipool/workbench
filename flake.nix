@@ -294,7 +294,7 @@
             name = "spo-sandbox-env";
             paths = (with wb.pkgs; [
               bashInteractive coreutils findutils gnugrep gnused gawk gnutar gzip
-              diffutils gitMinimal openssh procps python3 util-linux which
+              diffutils gitMinimal openssh procps python3 util-linux which iproute2
             ]) ++ [
               # The main nixpkgs has a gVisor that cannot limit the disk.
               nixpkgs-go.legacyPackages.${system}.gvisor

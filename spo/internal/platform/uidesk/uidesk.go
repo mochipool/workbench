@@ -202,6 +202,10 @@ type PoolGlance struct {
 	Stored    bool
 	// Why says why the severity is unknown, "" when it is not.
 	Why string
+	// Elsewhere: the signing key is not in this workspace (a KES agent holds it).
+	// First is what the operator does there before Next, "" for nothing.
+	Elsewhere bool
+	First     string
 	// Next moves the rotation on: the generation of the next KES key, or the
 	// certificate of the one that waits. It changes the workspace: a driver opens
 	// its form, filled in, and does not run it.
