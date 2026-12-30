@@ -40,6 +40,13 @@ func init() {
 		if a := os.Getenv("SPO_PTY_CHAIN"); a != "" { // the chain stand-in, holding one output at this address
 			http.DefaultTransport = &chainFor{koiosStandIn: &koiosStandIn{t: new(testing.T)}, others: http.DefaultTransport, funded: a}
 		}
+		if f := os.Getenv("SPO_PTY_METADATA"); f != "" { // the pool metadata, as the web server of the operator has it
+			b, err := os.ReadFile(f)
+			if err != nil {
+				panic(err)
+			}
+			metadataFetcher = webHost(b)
+		}
 		os.Exit(run())
 	}
 }

@@ -75,6 +75,8 @@ json.dump({
 P
   runsc_ --network=none --ignore-cgroups --overlay2="root:dir=$box/fs,size=10g" run --detach --bundle "$box/bundle" spo \
     >"$box/run.log" 2>&1 </dev/null || { cat "$box/run.log" >&2; die "it did not start"; }
+  # An address that only the sandbox has: the tests of peers want one besides the loopback's.
+  runsc_ exec --cap CAP_NET_ADMIN spo "$env/bin/ip" address add 10.77.0.1/32 dev lo
   )
   echo "up: 2 CPUs, 2 GiB, 10 GiB"
   ;;

@@ -209,7 +209,11 @@ func poolFacts(p uidesk.PoolGlance) []ui.KV {
 	word, _ := severityBadge(p.Severity)
 	out := []ui.KV{{Key: "Pool", Value: CleanLine(p.Name)}, {Key: "Severity", Value: word}}
 	if p.Key >= 0 {
-		out = append(out, ui.KV{Key: "KES key", Value: fmt.Sprintf("%03d", p.Key)})
+		key := fmt.Sprintf("%03d", p.Key)
+		if p.Elsewhere {
+			key += " (held elsewhere)"
+		}
+		out = append(out, ui.KV{Key: "KES key", Value: key})
 	}
 	if !p.ExpiresAt.IsZero() {
 		out = append(out, ui.KV{Key: "Expires", Value: when(p.ExpiresAt) + " UTC"}, ui.KV{Key: "Days left", Value: fmt.Sprint(p.DaysLeft)})
@@ -219,6 +223,9 @@ func poolFacts(p uidesk.PoolGlance) []ui.KV {
 	}
 	if p.Why != "" {
 		out = append(out, ui.KV{Key: "Why", Value: CleanLine(p.Why)})
+	}
+	if p.First != "" {
+		out = append(out, ui.KV{Key: "First", Value: CleanLine(p.First)})
 	}
 	if p.Next != nil {
 		out = append(out, ui.KV{Key: "Next", Value: CleanLine(commandLine(*p.Next))})

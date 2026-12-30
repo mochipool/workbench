@@ -674,7 +674,10 @@ func glanceOf(ov overview.Overview, readAt time.Time) *uidesk.Glance {
 	}
 	for _, p := range ov.Pools {
 		x := uidesk.PoolGlance{Name: safePlain(p.Name), Severity: string(p.Severity), Key: -1, ExpiresAt: p.ExpiresAt,
-			Stored: p.Source == overview.FromStored, Why: safePlain(cut(p.Why, 200)), Next: command(nextPath(p), p.Name)}
+			Stored: p.Source == overview.FromStored, Why: safePlain(cut(p.Why, 200)), Next: command(nextPath(p), p.Name), Elsewhere: p.KeyElsewhere}
+		if p.Next == overview.StepElsewhere {
+			x.First = makeKeyElsewhere
+		}
 		if p.Key != nil {
 			x.Key = *p.Key
 		}

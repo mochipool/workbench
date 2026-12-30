@@ -19,32 +19,7 @@ import (
 //
 // spec: SPO-Xmail-IF-706, SPO-Xmail-IF-707
 func TestPTYTheHomeShowsAnUrgentKESKey(t *testing.T) {
-	dir := copyWorkspace(t)
-	mustParty(t, dir, nil, nil, "party", "init", "--label", "desk")
-	// key 003 of hurry ends at the start of the KES period after the next one, by
-	// the genesis values of preview: between a day and a half and three days on
-	const name, period = "hurry", 129600 * time.Second
-	start := time.Date(2022, 10, 25, 0, 0, 0, 0, time.UTC)
-	expire := uint64(time.Since(start)/period) + 2
-	e := pool.KesExpiry{LatestKESFileIndex: 3, CurrentKESPeriod: expire - 62, ExpireKESPeriod: expire, ExpireKESDate: start.Add(time.Duration(expire) * period)}
-	st := storeOf(t, dir)
-	if err := st.Update(context.Background(), func(w ports.NamedWriter) error {
-		for r, b := range map[ports.NamedRef][]byte{
-			{Name: name, Kind: ports.NodeVKey}:       []byte("vkey"),
-			{Name: name, Kind: ports.KesExpire}:      e.JSON(),
-			{Name: name, Kind: ports.KesCounter}:     pool.FormatCounter(3),
-			{Name: name, Kind: ports.KesCounterNext}: pool.FormatCounter(4),
-			{Name: name, Kind: ports.NodeCounter}:    pool.IssueCounter{Next: 6}.Envelope(),
-		} {
-			if err := w.Put(r, b); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
+	dir := urgentPool(t, nil)
 
 	p := startTUI(t, dir, small, narrow)
 	p.wait("session off")
@@ -68,4 +43,42 @@ func TestPTYTheHomeShowsAnUrgentKESKey(t *testing.T) {
 	p.exited()
 	p.checkRestored()
 	p.noSecretAnywhere(testPass)
+}
+
+// urgentPool is a workspace whose pool hurry has a KES key that ends within days, and
+// the records of more.
+func urgentPool(t *testing.T, more map[ports.NamedRef][]byte) string {
+	t.Helper()
+	dir := copyWorkspace(t)
+	mustParty(t, dir, nil, nil, "party", "init", "--label", "desk")
+	// key 003 of hurry ends at the start of the KES period after the next one, by
+	// the genesis values of preview: between a day and a half and three days on
+	const name, period = "hurry", 129600 * time.Second
+	start := time.Date(2022, 10, 25, 0, 0, 0, 0, time.UTC)
+	expire := uint64(time.Since(start)/period) + 2
+	e := pool.KesExpiry{LatestKESFileIndex: 3, CurrentKESPeriod: expire - 62, ExpireKESPeriod: expire, ExpireKESDate: start.Add(time.Duration(expire) * period)}
+	st := storeOf(t, dir)
+	if err := st.Update(context.Background(), func(w ports.NamedWriter) error {
+		for r, b := range map[ports.NamedRef][]byte{
+			{Name: name, Kind: ports.NodeVKey}:       []byte("vkey"),
+			{Name: name, Kind: ports.KesExpire}:      e.JSON(),
+			{Name: name, Kind: ports.KesCounter}:     pool.FormatCounter(3),
+			{Name: name, Kind: ports.KesCounterNext}: pool.FormatCounter(4),
+			{Name: name, Kind: ports.NodeCounter}:    pool.IssueCounter{Next: 6}.Envelope(),
+		} {
+			if err := w.Put(r, b); err != nil {
+				return err
+			}
+		}
+		for r, b := range more {
+			if err := w.Put(r, b); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	return dir
 }

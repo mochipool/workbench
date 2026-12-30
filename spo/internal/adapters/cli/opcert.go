@@ -100,6 +100,9 @@ period in the certificate is the chain's.`,
 					Counters: env.OpCertCounters, Cross: env.OpCertCross, SingleSource: single, OnSingle: a.singleSourceHook(s, "spo pool opcert issue"),
 					Clock: env.Clock, AllowUnverified: env.AllowUnverified, Sync: env.Sync,
 				}.Run(ctx, args[0], iopts)
+				if errors.Is(err, pool.ErrNoKesKeyWaiting) {
+					return fmt.Errorf("%w. Make a key with spo pool kes generate %s, or, if a KES agent makes it, name its verification key file with --kes-vkey-file, and --out", err, shown(args[0]))
+				}
 				if err != nil {
 					return err
 				}
