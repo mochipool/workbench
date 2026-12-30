@@ -42,7 +42,11 @@ func (m *memStore) Get(r ports.NamedRef) ([]byte, error) {
 	}
 	return nil, ports.ErrNotFound
 }
-func (m *memStore) Exists(r ports.NamedRef) (bool, error) { _, ok := m.files[r]; return ok, nil }
+func (m *memStore) Exists(r ports.NamedRef) (bool, error) {
+	_, file := m.files[r]
+	_, sec := m.secrets[r]
+	return file || sec, nil
+}
 func (m *memStore) Open(_ context.Context, r ports.NamedRef) (*secret.Buffer, error) {
 	if b, ok := m.secrets[r]; ok {
 		return secret.Take(append([]byte(nil), b...)), nil
@@ -305,6 +309,19 @@ func TestExportRefusals(t *testing.T) {
 		if res != nil || len(r.audit.events) != 0 {
 			t.Errorf("%s: the refusal returned ciphertext or wrote an audit event", c.name)
 		}
+	}
+}
+
+// A KES key that a KES agent holds is not delivered, and the refusal says where its
+// certificate goes; the workspace has nothing to seal for it.
+//
+// spec: SPO-Xcustody-PRE-038
+func TestExportOfAKesKeyHeldElsewhere(t *testing.T) {
+	r := newRig(t)
+	delete(r.st.secrets, ports.NamedRef{Name: "p", Kind: ports.KesSKey})
+	res, err := r.uc().Run(context.Background(), r.req())
+	if !errors.Is(err, nodekeys.ErrKesElsewhere) || !strings.Contains(err.Error(), "KES key 000") || res != nil || len(r.audit.events) != 0 {
+		t.Errorf("%+v %v", res, err)
 	}
 }
 

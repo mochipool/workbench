@@ -33,6 +33,7 @@ var (
 	ErrMismatch      = errors.New("the signing key does not derive the verification key stored with it")
 	ErrWrongOpCert   = errors.New("the operational certificate does not name this KES key")
 	ErrNoKesNumber   = errors.New("no KES key number could be determined: name one with --kes")
+	ErrKesElsewhere  = errors.New("the workspace holds no KES signing key of this number, so there is none to deliver: a key that a KES agent made stays with the agent, which needs its operational certificate only (kes-agent-control install-key)")
 	ErrMissing       = errors.New("an artefact the delivery needs is missing")
 	ErrOpCertInvalid = errors.New("the operational certificate is not valid for this pool: its cold signature does not verify, its cold key is not the pool's, its period is not sane, or it is not the newest certificate the issue counter has made")
 )
@@ -101,7 +102,7 @@ func (r *Result) Record(ctx context.Context) error {
 // before anything is sealed. The delivery is recorded by Result.Record, which the
 // caller calls after the files exist under temporary names.
 //
-// spec: SPO-Xcustody-IF-005, SPO-Xcustody-PRE-007, SPO-Xcustody-PRE-008, SPO-Xcustody-PRE-009, SPO-Xcustody-PRE-010, SPO-Xcustody-PRE-011, SPO-Xcustody-OUT-006, SPO-Xcustody-OUT-007
+// spec: SPO-Xcustody-IF-005, SPO-Xcustody-PRE-007, SPO-Xcustody-PRE-008, SPO-Xcustody-PRE-009, SPO-Xcustody-PRE-010, SPO-Xcustody-PRE-011, SPO-Xcustody-PRE-038, SPO-Xcustody-OUT-006, SPO-Xcustody-OUT-007
 func (u Export) Run(ctx context.Context, req Request) (*Result, error) {
 	if u.Store == nil || u.Vault == nil || u.History == nil || u.Derive == nil || u.Sealer == nil || u.Auditor == nil {
 		return nil, ErrNotConfigured
@@ -143,7 +144,13 @@ func (u Export) Run(ctx context.Context, req Request) (*Result, error) {
 		if coldV, verr = get(ports.NodeVKey, 0); verr != nil {
 			return verr
 		}
-		counterFile, verr = get(ports.NodeCounter, 0)
+		if counterFile, verr = get(ports.NodeCounter, 0); verr != nil {
+			return verr
+		}
+		held, verr := r.Exists(ports.NamedRef{Name: req.Pool, Kind: ports.KesSKey, Num: num})
+		if verr == nil && !held {
+			verr = fmt.Errorf("%w (KES key %03d)", ErrKesElsewhere, num)
+		}
 		return verr
 	})
 	if err != nil {

@@ -182,6 +182,7 @@ var flagHints = map[string]map[string]string{
 	"pool descriptor new":  {"owner": hStake, "reward": hStake},
 	"pool import":          {"cold": hFile, "vrf": hFile},
 	"pool opcert check":    {"opcert-file": hFile},
+	"pool opcert issue":    {"kes-vkey-file": hFile, "out": uihint.NewFile()},
 	"offline witness sign": {"key": hStake},
 	"pool witness sign":    {"key": hStake},
 	"tx witness sign":      {"key": hStake},

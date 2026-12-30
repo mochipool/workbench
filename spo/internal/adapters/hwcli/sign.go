@@ -28,8 +28,6 @@ import (
 // the body is refused instead, because patching text in CBOR is not safe.
 var ErrAuxDataHashStale = fmt.Errorf("%w: the transformed body's auxiliary data hash does not match its auxiliary data", ErrBadDeviceOutput)
 
-const kesVKeyType = "KesVerificationKey_ed25519_kes_2^6"
-
 // IssueOpCert implements signatureport.OpCertIssuer with `node issue-op-cert`. The
 // counter is the caller's: cardano-hw-cli reads and advances a counter file, so
 // it gets a private temporary file set to req.Counter, and the file is thrown
@@ -59,7 +57,7 @@ func (s *Session) IssueOpCert(ctx context.Context, cold custody.Key[custody.Pool
 	if !ok {
 		return nil, fmt.Errorf("%w: the pool's hardware signing file has no public key", ErrBadDeviceOutput)
 	}
-	kes, err := sc.put("kes.vkey", keyfile.MarshalEnvelope(keyfile.Envelope{Type: kesVKeyType, Description: "", CborHex: "5820" + hex.EncodeToString(req.KesVKey)}))
+	kes, err := sc.put("kes.vkey", keyfile.MarshalEnvelope(keyfile.Envelope{Type: pool.TypeKesVKey, Description: "", CborHex: "5820" + hex.EncodeToString(req.KesVKey)}))
 	if err != nil {
 		return nil, err
 	}

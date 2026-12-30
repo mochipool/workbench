@@ -260,6 +260,78 @@ func TestOpcertIssueOfflineAndNewCounter(t *testing.T) {
 	}
 }
 
+// The certificate for a KES agent's key is written to a new file; nothing that is
+// refused leaves a file, asks for anything or shows what a wrong file held.
+//
+// spec: SPO-Xcustody-IF-020, SPO-Xcustody-PRE-036
+func TestOpcertIssueForAKesAgent(t *testing.T) {
+	var out bytes.Buffer
+	dir, files := t.TempDir(), t.TempDir()
+	seedPool(t, dir)
+	d := opcertDeps(&out, map[string]WorkspaceConfig{}, &wired{})
+	at := func(n string) string { return filepath.Join(files, n) }
+	write := func(n string, b []byte) string {
+		if err := os.WriteFile(at(n), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return at(n)
+	}
+	vkey := write("kes.vkey", pool.KesVKeyEnvelope(bytes.Repeat([]byte{7}, 32)))
+	skey := write("kes.skey", []byte(`{"type":"KesSigningKey_ed25519_kes_2^6","description":"","cborHex":"590260`+strings.Repeat("cd", 608)+`"}`))
+	old := write("old.opcert", []byte("old"))
+	issue := func(more ...string) error {
+		out.Reset()
+		return runWith(t, d, append([]string{"-C", dir, "pool", "opcert", "issue", "p", "--offline", "--shelley-genesis", "g.json"}, more...)...)
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--kes-vkey-file", vkey}, "out"},
+		{[]string{"--out", at("a")}, "kes-vkey-file"},
+		{[]string{"--kes-vkey-file", "", "--out", at("a")}, "both name a file"},
+		{[]string{"--kes-vkey-file", skey, "--out", at("a")}, "SIGNING key"},
+		{[]string{"--kes-vkey-file", old, "--out", at("a")}, "not a KES verification key"},
+		{[]string{"--kes-vkey-file", vkey, "--out", old}, "exists"},
+		{[]string{"--kes-vkey-file", vkey, "--out", at("a")}, "issue counter"}, // the pool has none yet
+	} {
+		err := issue(c.args...)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%v: %v", c.args, err)
+		}
+		if err != nil && strings.Contains(err.Error()+out.String(), "cdcd") {
+			t.Errorf("%v: the signing key is shown", c.args)
+		}
+		if _, serr := os.Stat(at("a")); !os.IsNotExist(serr) {
+			t.Errorf("%v: a refusal left the certificate file", c.args)
+		}
+	}
+	if b, _ := os.ReadFile(old); string(b) != "old" {
+		t.Error("a file that was there is changed")
+	}
+	if err := runWith(t, d, "-C", dir, "pool", "opcert", "new-counter", "p"); err != nil {
+		t.Fatal(err)
+	}
+	if err := issue("--kes-vkey-file", vkey, "--out", at("node.opcert")); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"p.node-001.opcert with counter 0 for KES period 5", "KES key 000 of this workspace waited", "held elsewhere", "install-key --opcert-file " + at("node.opcert")} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the report lacks %q:\n%s", want, out.String())
+		}
+	}
+	b, err := os.ReadFile(at("node.opcert"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oc, err := pool.ParseOpCert(b); err != nil || oc.KesVKey != [32]byte(bytes.Repeat([]byte{7}, 32)) {
+		t.Errorf("%+v %v", oc, err)
+	}
+	if stored, _ := os.ReadFile(filepath.Join(dir, "p.node-001.opcert")); !bytes.Equal(stored, b) {
+		t.Error("the file is not the stored certificate")
+	}
+}
+
 // Light mode enforces the chain check; the genesis comes from the bundle
 // unless a flag overrides it; the preset gives the Byron epochs.
 func TestOpcertIssueLightMode(t *testing.T) {

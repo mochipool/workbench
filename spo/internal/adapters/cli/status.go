@@ -255,13 +255,27 @@ func statusExit(ov overview.Overview) error {
 	return exitErr(ExitStatusAttention, "a KES key needs attention now (%s): %s", ov.Worst, strings.Join(names, ", "))
 }
 
-// nextStep is the command that moves a pool's rotation on, as words after spo.
-func nextStep(p overview.Pool) []string {
-	if p.Next == overview.StepIssue {
-		return []string{"pool", "opcert", "issue", p.Name}
+// nextPath is the command that moves a pool's rotation on, without the pool.
+func nextPath(p overview.Pool) []string {
+	if p.Next == overview.StepGenerate {
+		return []string{"pool", "kes", "generate"}
 	}
-	return []string{"pool", "kes", "generate", p.Name}
+	return []string{"pool", "opcert", "issue"}
 }
+
+// nextStep is that command as words after spo. For a key held elsewhere the files
+// are the operator's to name.
+func nextStep(p overview.Pool) []string {
+	w := append(nextPath(p), p.Name)
+	if p.Next == overview.StepElsewhere {
+		w = append(w, "--kes-vkey-file", "FILE", "--out", "FILE")
+	}
+	return w
+}
+
+// makeKeyElsewhere is what an operator does before nextStep when a KES agent holds
+// the key.
+const makeKeyElsewhere = "make the next key where this one is held (kes-agent-control gen-staged-key)"
 
 func daysText(left time.Duration) string {
 	if left <= 0 {
@@ -278,7 +292,11 @@ func keyText(p overview.Pool) string {
 	if p.Key == nil {
 		return shown(p.Why)
 	}
-	s := fmt.Sprintf("key %03d, periods %d to %d", *p.Key, *p.StartPeriod, *p.ExpirePeriod)
+	s := fmt.Sprintf("key %03d", *p.Key)
+	if p.KeyElsewhere {
+		s += " (held elsewhere)"
+	}
+	s += fmt.Sprintf(", periods %d to %d", *p.StartPeriod, *p.ExpirePeriod)
 	if p.CurrentPeriod != nil {
 		s += fmt.Sprintf(" (now %d)", *p.CurrentPeriod)
 	}
@@ -321,7 +339,11 @@ func attention(ov overview.Overview) []attentionJSON {
 			if p.Severity != rank {
 				continue
 			}
-			out = append(out, attentionJSON{Kind: "pool", Name: shown(p.Name), Severity: string(p.Severity), Text: keyText(p), Command: shownWords(nextStep(p))})
+			text := keyText(p)
+			if p.Next == overview.StepElsewhere {
+				text += "; " + makeKeyElsewhere
+			}
+			out = append(out, attentionJSON{Kind: "pool", Name: shown(p.Name), Severity: string(p.Severity), Text: text, Command: shownWords(nextStep(p))})
 		}
 	}
 	if n := ov.Pending.Count; n > 0 {
@@ -489,6 +511,7 @@ type poolJSON struct {
 	Severity        string   `json:"severity"`
 	Why             string   `json:"why,omitempty"`
 	Key             *int     `json:"key"`
+	KeyElsewhere    bool     `json:"keyElsewhere"`
 	StartPeriod     *uint64  `json:"startPeriod"`
 	ExpirePeriod    *uint64  `json:"expirePeriod"`
 	CurrentPeriod   *uint64  `json:"currentPeriod"`
@@ -565,7 +588,7 @@ func printStatusJSON(w io.Writer, ov overview.Overview, mailErr error) error {
 		j.GenesisNote = shown(ov.GenesisWhy)
 	}
 	for _, p := range ov.Pools {
-		x := poolJSON{Name: shown(p.Name), Severity: string(p.Severity), Why: shown(p.Why), Key: p.Key, StartPeriod: p.StartPeriod, ExpirePeriod: p.ExpirePeriod,
+		x := poolJSON{Name: shown(p.Name), Severity: string(p.Severity), Why: shown(p.Why), Key: p.Key, KeyElsewhere: p.KeyElsewhere, StartPeriod: p.StartPeriod, ExpirePeriod: p.ExpirePeriod,
 			CurrentPeriod: p.CurrentPeriod, ExpiresAt: jsonTime(p.ExpiresAt), ExpirySource: string(p.Source), CertCounter: p.CertCounter,
 			NextCertCounter: p.NextCertCounter, WaitingKey: p.Waiting, NextKey: p.NextKey, Next: shownWords(nextStep(p))}
 		if !p.ExpiresAt.IsZero() {
@@ -650,9 +673,8 @@ func glanceOf(ov overview.Overview, readAt time.Time) *uidesk.Glance {
 		g.Settle = command([]string{"tx", "settle"})
 	}
 	for _, p := range ov.Pools {
-		next := nextStep(p)
 		x := uidesk.PoolGlance{Name: safePlain(p.Name), Severity: string(p.Severity), Key: -1, ExpiresAt: p.ExpiresAt,
-			Stored: p.Source == overview.FromStored, Why: safePlain(cut(p.Why, 200)), Next: command(next[:len(next)-1], p.Name)}
+			Stored: p.Source == overview.FromStored, Why: safePlain(cut(p.Why, 200)), Next: command(nextPath(p), p.Name)}
 		if p.Key != nil {
 			x.Key = *p.Key
 		}

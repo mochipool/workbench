@@ -1,6 +1,7 @@
 package poolops
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -39,6 +40,8 @@ var (
 	// issued from a wrong counter gets the pool's blocks rejected, so one
 	// unchecked answer is not enough (ADR 0006, N7).
 	ErrOpCertSingleSource = errors.New("the operational certificate counter rests on a single provider: configure a second independent provider, or acknowledge the single source with --single-source")
+	// ErrKesVKeyKnown: the KES key made elsewhere already has a number in the pool.
+	ErrKesVKeyKnown = errors.New("the pool already has this KES key")
 	// ErrNoSigner: the signer for the cold key cannot issue certificates.
 	ErrNoSigner = errors.New("the signer for the cold key cannot issue operational certificates")
 )
@@ -94,6 +97,11 @@ type IssueOptions struct {
 	// is upstream's second argument and its correction prompt, as an
 	// explicit option instead of a question.
 	CounterOverride *uint64
+	// KesVKeyFile, when set, is the verification key file of a KES key that was
+	// made outside the workspace, by a KES agent that never gives out the signing
+	// key. The certificate is issued for it in place of a key that waits, and only
+	// its verification key is stored.
+	KesVKeyFile []byte
 }
 
 // OpCertIssued is the result. Nothing in it is secret.
@@ -104,6 +112,11 @@ type OpCertIssued struct {
 	KesPeriod uint64
 	Expiry    pool.KesExpiry
 	OpCert    []byte // the text envelope as stored
+	// KesElsewhere: the KES signing key is not in the workspace.
+	KesElsewhere bool
+	// PassedOver is the number of a KES key of the workspace that waited for its
+	// certificate and will not get one, nil for none.
+	PassedOver *int
 	// Verified is false when the chain was not consulted. The operator must
 	// check the certificate against the chain before it is used.
 	Verified bool
@@ -117,8 +130,9 @@ type OpCertIssued struct {
 
 // snapshot is what the issue was planned from; the commit re-reads it.
 type issueSnapshot struct {
-	state    pool.KesState
 	number   int
+	after    pool.KesState // the KES counters once the certificate exists
+	passed   *int
 	coldVKey []byte
 	kesVKey  []byte
 	counter  []byte // raw counter file; nil when absent
@@ -127,11 +141,20 @@ type issueSnapshot struct {
 
 // Run issues the certificate and, only when everything succeeded, stores it
 // together with the advanced counters.
+//
+// spec: SPO-Xcustody-IF-020
 func (uc IssueOperationalCertificate) Run(ctx context.Context, poolName string, opts IssueOptions) (OpCertIssued, error) {
+	var elsewhere []byte
+	if opts.KesVKeyFile != nil {
+		var err error
+		if elsewhere, err = pool.ParseKesVKey(opts.KesVKeyFile); err != nil {
+			return OpCertIssued{}, err
+		}
+	}
 	var snap issueSnapshot
 	if err := uc.Store.View(ctx, func(r ports.NamedReader) error {
 		var err error
-		snap, err = loadIssueSnapshot(r, poolName)
+		snap, err = loadIssueSnapshot(r, poolName, elsewhere)
 		return err
 	}); err != nil {
 		return OpCertIssued{}, err
@@ -228,16 +251,20 @@ func (uc IssueOperationalCertificate) Run(ctx context.Context, poolName string, 
 	err = uc.Store.Update(ctx, func(w ports.NamedWriter) error {
 		// The state may have moved while the signer and the chain were
 		// consulted.
-		now, err := loadIssueSnapshot(w, poolName)
+		now, err := loadIssueSnapshot(w, poolName, elsewhere)
 		if err != nil {
 			return err
 		}
 		if now.number != snap.number || string(now.counter) != string(snap.counter) {
 			return ports.ErrConflict
 		}
-		state, _, err := now.state.Issue()
-		if err != nil {
-			return err
+		if elsewhere != nil {
+			if err := w.Put(ports.NamedRef{Name: poolName, Kind: ports.KesVKey, Num: snap.number}, pool.KesVKeyEnvelope(elsewhere)); err != nil {
+				return err
+			}
+			if err := w.Put(ports.NamedRef{Name: poolName, Kind: ports.KesCounter}, pool.FormatCounter(snap.number)); err != nil {
+				return err
+			}
 		}
 		if err := w.Put(ports.NamedRef{Name: poolName, Kind: ports.OpCert, Num: snap.number}, cert); err != nil {
 			return err
@@ -248,13 +275,13 @@ func (uc IssueOperationalCertificate) Run(ctx context.Context, poolName string, 
 		if err := w.Put(ports.NamedRef{Name: poolName, Kind: ports.KesExpire}, expiry.JSON()); err != nil {
 			return err
 		}
-		return w.Put(ports.NamedRef{Name: poolName, Kind: ports.KesCounterNext}, pool.FormatCounter(state.NextNumber()))
+		return w.Put(ports.NamedRef{Name: poolName, Kind: ports.KesCounterNext}, pool.FormatCounter(now.after.NextNumber()))
 	})
 	if err != nil {
 		return OpCertIssued{}, err
 	}
 	return OpCertIssued{Pool: poolName, KesNumber: snap.number, Counter: counter, KesPeriod: period,
-		Expiry: expiry, OpCert: cert, Verified: verified, Source: src, SingleSource: single}, nil
+		Expiry: expiry, OpCert: cert, KesElsewhere: elsewhere != nil, PassedOver: snap.passed, Verified: verified, Source: src, SingleSource: single}, nil
 }
 
 // checkChain compares the counter used with what the chain requires. It
@@ -307,7 +334,10 @@ func (uc IssueOperationalCertificate) checkChain(ctx context.Context, coldVKey [
 	return true, res.Source, single, nil
 }
 
-func loadIssueSnapshot(r ports.NamedReader, poolName string) (issueSnapshot, error) {
+// loadIssueSnapshot reads what the issue is planned from. elsewhere is the
+// verification key of a KES key made outside the workspace, nil for the key that
+// waits in it.
+func loadIssueSnapshot(r ports.NamedReader, poolName string, elsewhere []byte) (issueSnapshot, error) {
 	var s issueSnapshot
 	has := func(k ports.Kind) (bool, error) { return r.Exists(ports.NamedRef{Name: poolName, Kind: k}) }
 
@@ -350,25 +380,20 @@ func loadIssueSnapshot(r ports.NamedReader, poolName string) (issueSnapshot, err
 	if err != nil {
 		return s, err
 	}
-	s.state = pool.NewKesState(current, next)
-	_, s.number, err = s.state.Issue() // refuses; the state itself stays as stored
-	if err != nil {
-		return s, err
-	}
-
-	kesFile, err := r.Get(ports.NamedRef{Name: poolName, Kind: ports.KesVKey, Num: s.number})
-	if errors.Is(err, ports.ErrNotFound) {
-		return s, fmt.Errorf("%w: number %03d", ErrNoKesVKey, s.number)
-	}
-	if err != nil {
-		return s, err
-	}
-	kenv, err := keyfile.ParseEnvelope(kesFile)
-	if err == nil {
-		s.kesVKey, err = kenv.Key32()
-	}
-	if err != nil {
-		return s, fmt.Errorf("KES verification key %03d: %w", s.number, err)
+	state := pool.NewKesState(current, next)
+	if elsewhere != nil {
+		s.after, s.number, s.passed = state.IssueElsewhere()
+		s.kesVKey = elsewhere
+		if err := checkNewKesVKey(r, poolName, s.number, elsewhere); err != nil {
+			return s, err
+		}
+	} else {
+		if s.after, s.number, err = state.Issue(); err != nil {
+			return s, err
+		}
+		if s.kesVKey, err = readKesVKey(r, poolName, s.number); err != nil {
+			return s, err
+		}
 	}
 
 	s.counter, err = r.Get(ports.NamedRef{Name: poolName, Kind: ports.NodeCounter})
@@ -377,6 +402,56 @@ func loadIssueSnapshot(r ports.NamedReader, poolName string) (issueSnapshot, err
 		return s, nil
 	}
 	return s, err
+}
+
+// readKesVKey is the stored KES verification key of a number.
+func readKesVKey(r ports.NamedReader, poolName string, number int) ([]byte, error) {
+	kesFile, err := r.Get(ports.NamedRef{Name: poolName, Kind: ports.KesVKey, Num: number})
+	if errors.Is(err, ports.ErrNotFound) {
+		return nil, fmt.Errorf("%w: number %03d", ErrNoKesVKey, number)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var key []byte
+	env, err := keyfile.ParseEnvelope(kesFile)
+	if err == nil {
+		key, err = env.Key32()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("KES verification key %03d: %w", number, err)
+	}
+	return key, nil
+}
+
+// checkNewKesVKey refuses a KES key made elsewhere that the pool already has, and
+// a number that is taken although the counters say it is free. A record that is
+// not there is skipped: the numbers of an imported pool do not start at 0.
+//
+// spec: SPO-Xcustody-PRE-037
+func checkNewKesVKey(r ports.NamedReader, poolName string, number int, key []byte) error {
+	for _, k := range []ports.Kind{ports.KesVKey, ports.KesSKey, ports.OpCert} {
+		exists, err := r.Exists(ports.NamedRef{Name: poolName, Kind: k, Num: number})
+		if err != nil {
+			return err
+		}
+		if exists {
+			return fmt.Errorf("%w: number %03d", ErrKesKeyExists, number)
+		}
+	}
+	for n := number - 1; n >= 0; n-- {
+		have, err := readKesVKey(r, poolName, n)
+		if errors.Is(err, ErrNoKesVKey) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if bytes.Equal(have, key) {
+			return fmt.Errorf("%w, as number %03d: make a new one where the key is held (kes-agent-control gen-staged-key) and give its verification key", ErrKesVKeyKnown, n)
+		}
+	}
+	return nil
 }
 
 // CreateIssueCounter creates the cold issue counter of a pool that has none

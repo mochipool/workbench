@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/spf13/cobra"
 
@@ -39,18 +40,58 @@ func (a *app) opcertCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "opcert", Short: "Operational certificates"}
 
 	var (
-		counter uint64
-		flags   chainFlags
-		single  bool
+		counter  uint64
+		flags    chainFlags
+		single   bool
+		vkeyFile string
+		out      string
 	)
 	issue := &cobra.Command{
 		Use:   "issue <pool>",
-		Short: "Issue the operational certificate for the waiting KES key",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		Short: "Issue the operational certificate for the waiting KES key, or for one a KES agent holds",
+		Long: `Sign the pool's KES key with its cold key: the key that "pool kes generate" made
+and that waits, or, with --kes-vkey-file, a key that was made elsewhere.
+
+A KES agent (kes-agent) makes the KES key itself and never gives it out. Rotate so:
+
+  kes-agent-control gen-staged-key --kes-verification-key-file kes.vkey    (on the producer)
+  spo pool opcert issue POOL --kes-vkey-file kes.vkey --out node.opcert    (here)
+  kes-agent-control install-key --opcert-file node.opcert                  (on the producer)
+
+--kes-vkey-file takes the verification key only and refuses a signing key. The
+counter rules, the chain check and the cold key are the same either way, and "spo
+status" warns before the key expires. "spo node export" has no KES key to deliver for it.
+
+Look at "kes-agent-control info" after install-key. kes-agent 1.4.0.0 counts the KES
+period too high on a network that has a Byron era (mainnet, preprod): it can drop a
+good key as expired although install-key reports success (kes-agent issue 109). The
+period in the certificate is the chain's.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) (err error) {
+			var iopts poolops.IssueOptions
+			var dest *os.File
+			if vkeyFile != "" || out != "" {
+				// What needs no workspace is refused before any prompt.
+				if vkeyFile == "" || out == "" {
+					return errors.New("--kes-vkey-file and --out both name a file")
+				}
+				if iopts.KesVKeyFile, err = readKesVKeyFile(vkeyFile); err != nil {
+					return err
+				}
+				// The file is made before anything is signed: a certificate that is
+				// stored has used up its counter.
+				if dest, err = os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644); err != nil {
+					return fmt.Errorf("--out: %w", err)
+				}
+				defer func() {
+					dest.Close()
+					if err != nil {
+						os.Remove(out)
+					}
+				}()
+			}
 			spec := envSpec{flags: &flags, needs: []Need{CapSigners, CapClock, CapGenesis, CapTip, CapOpCertCount}}
 			return a.withEnv(cmd, spec, func(ctx context.Context, s *session, env *Env, _ WireOptions) error {
-				var iopts poolops.IssueOptions
 				if cmd.Flags().Changed("counter") {
 					iopts.CounterOverride = &counter
 				}
@@ -74,12 +115,27 @@ func (a *app) opcertCommand() *cobra.Command {
 				} else {
 					fmt.Fprintln(a.d.Out, "The counter was not checked against the chain (offline). Check it on an online machine before use.")
 				}
+				if res.PassedOver != nil {
+					fmt.Fprintf(a.d.Out, "KES key %03d of this workspace waited for a certificate and is passed over: it will not get one.\n", *res.PassedOver)
+				}
+				if !res.KesElsewhere {
+					return nil
+				}
+				if err := writeAndClose(dest, res.OpCert); err != nil {
+					// The certificate is public and its counter is used up: show it.
+					fmt.Fprintf(a.d.Out, "%s could not be written. The certificate is stored in the workspace; this is its text:\n%s", shown(out), res.OpCert)
+					return fmt.Errorf("write the certificate: %w", err)
+				}
+				fmt.Fprintf(a.d.Out, "The KES signing key is held elsewhere; the workspace holds its verification key only.\nWrote the certificate to %s. Install it where the key is: kes-agent-control install-key --opcert-file %s\n", shown(out), shown(out))
 				return nil
 			})
 		},
 	}
 	issue.Flags().Uint64Var(&counter, "counter", 0, "issue with this counter instead of the stored one (also creates a missing counter file)")
 	issue.Flags().BoolVar(&single, "single-source", false, opcertSingleSourceHelp)
+	issue.Flags().StringVar(&vkeyFile, "kes-vkey-file", "", "certify the KES key of this verification key file, made by a KES agent, instead of the waiting one (needs --out)")
+	issue.Flags().StringVar(&out, "out", "", "write the certificate for --kes-vkey-file to this new file")
+	issue.MarkFlagsRequiredTogether("kes-vkey-file", "out")
 	addChainFlags(issue, &flags, false)
 	cmd.AddCommand(issue)
 
@@ -102,6 +158,30 @@ func (a *app) opcertCommand() *cobra.Command {
 	cmd.AddCommand(newCounter)
 	cmd.AddCommand(a.opcertCheckCommand(), a.opcertCounterCommand())
 	return cmd
+}
+
+// readKesVKeyFile reads and checks the verification key of a KES key made elsewhere.
+func readKesVKeyFile(path string) ([]byte, error) {
+	b, err := readSmallFile(path, pool.MaxKesVKeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("--kes-vkey-file: %w", err)
+	}
+	if _, err := pool.ParseKesVKey(b); err != nil {
+		clear(b) // it can be a signing key
+		return nil, fmt.Errorf("--kes-vkey-file %s: %w", path, err)
+	}
+	return b, nil
+}
+
+func writeAndClose(f *os.File, b []byte) error {
+	_, err := f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // ErrOpCertCheck is returned when the check's verdict is FALSE or UNKNOWN.

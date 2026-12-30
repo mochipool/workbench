@@ -99,6 +99,24 @@ func (s KesState) Issue() (KesState, int, error) {
 	return s, n, nil
 }
 
+// IssueElsewhere records that a KES key made outside the workspace (by a KES
+// agent, which gives out the verification key only) received an operational
+// certificate. The key takes the next number that no key has, so the counters
+// stay as after Generate and Issue. A key that waits for its certificate is
+// passed over: its number is returned, and it never gets one.
+//
+// spec: SPO-Xcustody-IF-020
+func (s KesState) IssueElsewhere() (next KesState, number int, passedOver *int) {
+	n := s.NextNumber()
+	if s.hasCurrent && s.current >= n {
+		waiting := s.current
+		n, passedOver = s.current+1, &waiting
+	}
+	s.current, s.hasCurrent = n, true
+	s.next, s.hasNext = n+1, true
+	return s, n, passedOver
+}
+
 // FormatCounter renders a counter as upstream stores it: decimal,
 // zero-padded to three digits, wider when needed, with a newline.
 //
