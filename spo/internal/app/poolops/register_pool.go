@@ -681,6 +681,7 @@ func (uc RegisterPool) finish(ctx context.Context, in regInputs, inp txflow.Inpu
 	if spec == nil {
 		uc.checkTicker(ctx, in, coll.Type, &res)
 	}
+	sum.Body = coll.Body.CBOR
 	sum.Sources, sum.SingleSource, sum.Unchecked = res.Sources, res.SingleSource, res.Unchecked
 	sum.TickerCheck = res.TickerCheck
 	sum.TickerReserved = res.TickerReserved && (spec == nil || res.ApprovalSkipped)

@@ -171,6 +171,9 @@ func TestPTYSharedWalletPayment(t *testing.T) {
 	a.form("wallet shared send", []string{"coop", dest, "5000000"}, [2]string{"--collect", "rent"},
 		[2]string{"--shelley-genesis", alice.genesis}, [2]string{"--signer", "amember\rbob\r"})
 	a.submit("[y/N]", pass)
+	a.wait("IN PLAIN WORDS")
+	a.wait("Sends 5 ADA from coop to")
+	t.Log("alice is asked\n" + a.screen())
 	a.readAndSay("[y/N]")
 	a.wait("1 of 2 signed")
 	t.Log("alice\n" + a.screen())

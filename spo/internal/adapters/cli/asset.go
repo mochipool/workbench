@@ -85,7 +85,7 @@ file, and spo tx witness send NAME sends.`,
 				uc := wallet.SendAssets{
 					Store: s.Store, Signers: env.Signers, Utxos: env.Utxos, Params: env.Params, Tip: env.Tip,
 					Addresses: env.AddressInspector, Min: env.MinOutputCalculator, Fees: env.FeeEstimator,
-					Bodies: env.TxBodyBuilder, Assembler: env.TxAssembler, Confirmer: terminalConfirmer{a},
+					Bodies: env.TxBodyBuilder, Assembler: env.TxAssembler, Confirmer: terminalConfirmer{a, s.Store, env},
 					Submitter: env.Submitter, Queue: env.Queue, NetworkID: env.NetworkID,
 					Files: env.MetadataFiles, Encrypter: env.MsgEncrypter, Canonicalizer: env.Canonicalizer, Viewer: env.TxViewer, Handles: env.Handles,
 				}
@@ -263,7 +263,7 @@ for that transaction like for any other.`,
 				base := appassets.Base{
 					Store: s.Store, Signers: env.Signers, Utxos: env.Utxos, Params: env.Params, Tip: env.Tip,
 					Addresses: env.AddressInspector, Policies: env.PolicyIDs, Min: env.MinOutputCalculator, Fees: env.FeeEstimator,
-					Bodies: env.TxBodyBuilder, Assembler: env.TxAssembler, Confirmer: terminalConfirmer{a},
+					Bodies: env.TxBodyBuilder, Assembler: env.TxAssembler, Confirmer: terminalConfirmer{a, s.Store, env},
 					Submitter: env.Submitter, Queue: env.Queue, Clock: env.Clock, NetworkID: env.NetworkID,
 					Files: env.MetadataFiles, Encrypter: env.MsgEncrypter, Canonicalizer: env.Canonicalizer, Viewer: env.TxViewer,
 				}

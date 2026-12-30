@@ -35,7 +35,7 @@ var contextOf = map[string]ctx{
 	"internal/archtest": platformCx,
 
 	// domain
-	"internal/domain/chain": kernel, "internal/domain/txview": kernel, "internal/domain/identity": kernel, "internal/domain/cose": kernel,
+	"internal/domain/chain": kernel, "internal/domain/txview": kernel, "internal/domain/effect": kernel, "internal/domain/identity": kernel, "internal/domain/cose": kernel,
 	"internal/domain/nativescript": kernel, "internal/domain/keyfile": kernel, "internal/domain/sshsig": kernel,
 	"internal/domain/custody": custody, "internal/domain/unlock": custody,
 	"internal/domain/assets": poolOps, "internal/domain/catalyst": poolOps, "internal/domain/governance": poolOps,

@@ -48,6 +48,7 @@ const (
 	wordUnknown = "UNKNOWN"
 	wordUrgent  = "URGENT"
 	wordSoon    = "SOON"
+	wordSigning = "SIGNING"
 	wordWaiting = "WAITING"
 	wordDecide  = "TO DECIDE"
 	wordUnread  = "UNREAD"
@@ -142,6 +143,19 @@ func (m *model) homeEntries() []entry {
 			add(a, act)
 		}
 	}
+	for _, s := range v.Signing {
+		a := attention{id: "signing:" + s.Name, word: wordSigning, tone: toneInfo, text: signingText(s, v.At),
+			facts: []ui.KV{{Key: "What", Value: CleanLine(s.Title)}, {Key: "Signatures", Value: fmt.Sprintf("%d of %d", s.Have, s.Need)}}}
+		for _, row := range s.Rows {
+			a.facts = append(a.facts, ui.KV{Key: "", Value: CleanLine(row)})
+		}
+		if !s.Until.IsZero() {
+			a.facts = append(a.facts, ui.KV{Key: "Until", Value: when(s.Until) + " UTC"})
+		}
+		open := s.Open
+		a.does = "enter opens the form of " + CleanLine(commandLine(open)) + ", which shows what it does and who has signed. This list changes by itself as signatures come in."
+		add(a, func(m *model) { m.openCommand(open) })
+	}
 	_, unread, decide, _ := v.Counts()
 	if decide > 0 {
 		add(attention{id: "decide", word: wordDecide, tone: toneWarn, text: plural(decide, "decision waits", "decisions wait") + " for you in the inbox.",
@@ -163,6 +177,18 @@ func (m *model) homeEntries() []entry {
 		add(a, func(m *model) { m.runCommand(status) })
 	}
 	return out
+}
+
+// signingText is the row of a transaction that collects signatures.
+func signingText(s uidesk.Signing, now time.Time) string {
+	t := fmt.Sprintf("%s: %d of %d signatures", CleanLine(s.Name), s.Have, s.Need)
+	switch {
+	case !s.Until.IsZero() && !now.Before(s.Until):
+		return t + ", and its time is over"
+	case len(s.Waiting) == 0:
+		return t + ", complete: it can be sent"
+	}
+	return t + ", waiting for " + CleanLine(strings.Join(s.Waiting, ", "))
 }
 
 func plural(n int, one, more string) string {

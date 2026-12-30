@@ -793,7 +793,7 @@ func (c Coordinator) onRefusal(w ports.NamedWriter, o partyport.OpenedEnvelope, 
 	}
 	ev := eventOf(now, "request-refused-by-signer", hexColl(m.Collection), int(m.Slot), [32]byte{})
 	ev.Peer, ev.Reason = o.Sender().Fingerprint.String(), m.Reason.String()
-	return Handled{Type: party.TypeSigningRefusal, Sender: o.Sender().Fingerprint, HasSender: true, Effect: "refusal-recorded", Reason: m.Reason.String()},
+	return Handled{Type: party.TypeSigningRefusal, Sender: o.Sender().Fingerprint, HasSender: true, Effect: "refusal-recorded", Reason: m.Reason.String(), FilledKind: cs.Ref.Kind, Filled: cs.Ref.Name},
 		appendEvent(w, ev)
 }
 
@@ -927,6 +927,7 @@ func (c Coordinator) onResponse(w ports.NamedWriter, o partyport.OpenedEnvelope,
 		return h, err
 	}
 	h.Effect = "filled"
+	h.FilledKind, h.Filled = string(cs.Ref.Kind), cs.Ref.Name
 	h.Complete = next.StateAtTip(slotNow) == signing.OpenComplete
 	if err := appendEvent(w, ev); err != nil {
 		return h, err

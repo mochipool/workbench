@@ -59,6 +59,9 @@ func TestPTYAskAndAnswerInTheTUI(t *testing.T) {
 	b := startSpo(t, small, narrow, "-C", bob.dir)
 	b.session(bob.genesis)
 	b.wait("1 TO DECIDE")
+	a.send("1") // the home says who has not signed
+	a.wait("signatures, waiting for bob")
+	t.Log("alice, before\n" + a.screen())
 
 	b.send("2")
 	b.wait("signing request")
@@ -83,6 +86,9 @@ func TestPTYAskAndAnswerInTheTUI(t *testing.T) {
 	b.typeText(testPass)
 	b.send(keyEnter)
 	b.wait("Signed. The response")
+
+	a.wait("signatures, complete") // on her home, with no key pressed
+	t.Log("alice, after\n" + a.screen())
 
 	// alice's session says what is next, and n opens it
 	a.send("5")

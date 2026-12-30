@@ -60,10 +60,12 @@ func TestJourneySharedWalletOverASession(t *testing.T) {
 		}
 		return m[1]
 	}
+	watch := alice.start("tx", "witness", "status", "rent", "--watch")
+	watch.waitFor(t, "Waiting for signatures.")
 	carol.do(carol.g("party", "refuse", id(carol), "--reason", "too much")...)
 	a.waitFor(t, "refusal to sign from carol")
 	review := bob.do(bob.g("party", "review", id(bob))...)
-	shows(t, review, "BEFORE YOU SIGN", "SHARED WALLET ours, "+addr, "2 of 3 keys sign", "goes out to "+dest, "goes back to the shared wallet ours", "the fee of")
+	shows(t, review, "BEFORE YOU SIGN", "SHARED WALLET ours, "+addr, "2 of 3 keys sign", "IN PLAIN WORDS  Payment", "Sends 30 ADA to an address with no name here", "goes out to "+dest, "goes back to the shared wallet ours", "the fee of")
 	if i := strings.Index(review, "Whose money moves"); i < 0 || !strings.Contains(review[:i], "SHARED WALLET ours") {
 		t.Errorf("the review does not begin with the wallet:\n%s", review)
 	}
@@ -72,6 +74,8 @@ func TestJourneySharedWalletOverASession(t *testing.T) {
 	}
 	mustHave(t, bob.answer([]string{"y"}, bob.g("party", "approve", id(bob))...), "leaves the shared wallet ours", "Signed.")
 	a.waitFor(t, "The collection is complete: send it with spo tx witness send rent")
+	a.waitFor(t, "[x] bob (pays bob): signed")
+	watch.waitFor(t, "Signatures: 2 of 2 (any 2 of these 3 people), complete")
 	for _, s := range []*bg{c, b, a} {
 		s.stop(t)
 	}

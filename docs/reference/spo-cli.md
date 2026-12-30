@@ -3160,6 +3160,7 @@ Report the witness collection of a pool: state, window and which slots are signe
 - `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
 - `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
 - `--shelley-genesis string`: path of a Shelley genesis file, for a private network (default: the values of the workspace's network, which are built in)
+- `--watch`: stay, and show the signatures again as each comes in
 
 #### `spo pool witness sign <file> --key NAME`
 
@@ -3694,6 +3695,7 @@ Show what a waiting transaction does, which signatures are in, and the next step
 - `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
 - `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
 - `--shelley-genesis string`: path of a Shelley genesis file, for a private network (default: the values of the workspace's network, which are built in)
+- `--watch`: stay, and show the signatures again as each comes in
 
 #### `spo tx witness tell <name> <party>...`
 

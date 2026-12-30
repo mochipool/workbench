@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
+	"github.com/mochipool/workbench/spo/internal/domain/custody"
+	"github.com/mochipool/workbench/spo/internal/domain/identity"
 	"github.com/mochipool/workbench/spo/internal/domain/txbuild"
 )
 
@@ -12,6 +14,16 @@ import (
 // collection recomputes the body hash of a stored or imported body with it.
 type TxIDCalculator interface {
 	TransactionID(cbor []byte) (chain.TxID, error)
+}
+
+// SummarySigner is a signature that the transaction needs, as the board shows it.
+type SummarySigner struct {
+	Name string
+	Role custody.Role
+	// Later: somebody else signs, or this computer does afterwards. Party is the
+	// co-signer who is asked, if any.
+	Later bool
+	Party identity.Fingerprint
 }
 
 // TxSummary is what the operator sees before a transaction is signed and
@@ -37,6 +49,10 @@ type TxSummary struct {
 	Message    []string
 	Size       int // estimated signed size in bytes
 	TxID       chain.TxID
+	// Body is the transaction body that is signed, so that what it does is said from
+	// its bytes. Signers are the signatures it needs, in order.
+	Body    []byte
+	Signers []SummarySigner
 	// Route says where the transaction goes: "submit" or "queue".
 	Route string
 
