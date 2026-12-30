@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// spec: SPO-Xpeerlink-OUT-210
+// spec: SPO-Xpeerlink-OUT-212
 func TestACardAsText(t *testing.T) {
 	for _, sealed := range [][]byte{nil, bytes.Repeat([]byte{9}, 301)} {
 		file, _ := json.Marshal(cardFile{Version: 2, Identity: bytes.Repeat([]byte{0xff}, 199), Card: sealed, Body: []byte(`{"created":1}`), Sig: bytes.Repeat([]byte{1}, 64)})

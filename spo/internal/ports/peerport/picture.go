@@ -7,7 +7,7 @@ import (
 )
 
 // A link card as a picture: what is printed on it, the drawing and the reading of it,
-// and the camera that sees one (SPO-Xpeerlink-OUT-210). The picture carries the text of
+// and the camera that sees one (SPO-Xpeerlink-OUT-212). The picture carries the text of
 // a card and decides nothing: what was read is checked like a card file.
 
 // ErrNoCardSeen: there is no readable card in the picture.
