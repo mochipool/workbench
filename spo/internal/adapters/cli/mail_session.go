@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/mochipool/workbench/spo/internal/domain/signing"
 	"os"
 	"path/filepath"
 	"strings"
@@ -515,6 +516,13 @@ func (r *partyRun) printSessionEvent(ctx context.Context, e mailsession.Event, s
 	fmt.Fprintf(out, "%s  %s\n", e.At.UTC().Format(time.DateTime), text)
 	if e.Kind == mailsession.Received && e.Handled.Effect == "note" && !e.Handled.Refused && !service {
 		printNote(out, e.Handled.Text, noteCols(r.a.term))
+	}
+	if e.Kind == mailsession.Received && e.Handled.Filled != "" {
+		if c, err := loadCollection(ctx, r.s.Store, r.env.TxIDs, signing.Ref{Kind: e.Handled.FilledKind, Name: e.Handled.Filled}); err == nil {
+			cols, _ := geometry(r.a.term)
+			fmt.Fprintf(out, "  %s\n", safePlain(e.Handled.Filled))
+			printSignatures(out, signaturesOf(ctx, r.s.Store, r.env, c), cols)
+		}
 	}
 }
 

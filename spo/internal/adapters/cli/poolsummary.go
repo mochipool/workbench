@@ -27,6 +27,7 @@ import (
 // The default answer is No and there is no way to skip the question.
 type poolConfirmer struct {
 	a     *app
+	env   *Env
 	store ports.NamedStore
 	ids   txport.TxIDCalculator
 	// labels names a co-signer party by its fingerprint for display (nil: the
@@ -40,9 +41,10 @@ func isPoolKind(kind string) bool {
 
 func (c poolConfirmer) Confirm(ctx context.Context, sum txport.TxSummary) (bool, error) {
 	if !isPoolKind(sum.Kind) {
-		return terminalConfirmer{c.a}.Confirm(ctx, sum)
+		return terminalConfirmer{c.a, c.store, c.env}.Confirm(ctx, sum)
 	}
 	printPoolSummary(ctx, c.a.d.Out, c.store, c.ids, sum, c.labels)
+	c.a.printSummaryBoard(ctx, c.store, c.env, sum)
 	// spec: SPO-Xhosts-OUT-540
 	if sum.TickerReserved {
 		ok, err := c.ask(ctx, "The ticker protection list does not clear this ticker (see above). The chain does not enforce tickers. Go on with it all the same? [y/N] ")

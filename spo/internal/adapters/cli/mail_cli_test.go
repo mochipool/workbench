@@ -487,6 +487,10 @@ func TestRotateOverTheLink(t *testing.T) {
 	// until it is accepted, what waits for alice says so and not only that she
 	// was not seen (spec: SPO-Xmail-IF-045)
 	b2.must(b2.term(), "message", "alice", "are you there")
+	// once bob's device has seen the old connection end; until then alice is online
+	for end := time.Now().Add(5 * time.Second); strings.Contains(b2.must(b2.term(), "outbox"), "alice is online") && time.Now().Before(end); {
+		time.Sleep(20 * time.Millisecond)
+	}
 	wantText(t, "outbox", b2.must(b2.term(), "outbox"), "alice announced a new identity that you have not accepted: spo party rotation accept alice")
 
 	old := rotationWait

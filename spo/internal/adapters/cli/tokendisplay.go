@@ -3,7 +3,9 @@ package cli
 import (
 	"context"
 	"fmt"
+	"github.com/mochipool/workbench/spo/internal/ports"
 	"io"
+	"strconv"
 
 	"github.com/mochipool/workbench/spo/internal/app/multisig"
 	"github.com/mochipool/workbench/spo/internal/app/registry"
@@ -118,6 +120,29 @@ func (c *tokenClaims) line(id chain.AssetID, quantity uint64, negative bool) str
 		s += ", name " + n
 	}
 	return s
+}
+
+// plain is an amount of a token as a sentence says it: in the unit people use when the
+// registry has one, with the policy, because anybody can take a name.
+func (c *tokenClaims) plain(id chain.AssetID, quantity uint64, negative bool) string {
+	name := "the unnamed token"
+	if len(id.Name) > 0 {
+		name = "the token " + safeText(string(id.Name))
+	}
+	amount, tail := strconv.FormatUint(quantity, 10)+" units of ", fmt.Sprintf(" (policy %x)", id.Policy[:])
+	if c != nil && c.host != "" {
+		if t := c.d.Of(id); t.State == registry.TokenClaimed {
+			if t.Claim.Ticker.LikeADA || t.Claim.Name.LikeADA {
+				tail += ", which is NOT ADA although it names itself like it"
+			}
+			if t.Claim.HasDecimals {
+				if a, err := tokenmeta.Scale(quantity, false, t.Claim.Decimals); err == nil {
+					amount = a + " of "
+				}
+			}
+		}
+	}
+	return amount + name + tail
 }
 
 func labelText(l tokenmeta.Label) string {
@@ -253,7 +278,7 @@ func printReviewTokens(ctx context.Context, w io.Writer, rv multisig.Review) {
 
 // printQueuedTokens writes the tokens that a queued transaction moves, decoded
 // from the signed transaction itself, before it is submitted.
-func printQueuedTokens(ctx context.Context, w io.Writer, env *Env, t transfer.QueuedEntry) {
+func printQueuedTokens(ctx context.Context, w io.Writer, store ports.NamedStore, env *Env, t transfer.QueuedEntry, cols int) {
 	if env == nil || env.TxViewer == nil {
 		return
 	}
@@ -270,4 +295,6 @@ func printQueuedTokens(ctx context.Context, w io.Writer, env *Env, t transfer.Qu
 		return
 	}
 	printReviewTokens(ctx, w, multisig.Review{View: v})
+	names := loadNames(ctx, store, env)
+	names.describe(ctx, v, shown(t.FromName), func(o txview.ViewOutput) bool { return t.FromAddr != "" && o.Address == t.FromAddr }).print(w, cols)
 }

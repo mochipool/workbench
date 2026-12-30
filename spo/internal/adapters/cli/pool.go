@@ -31,7 +31,7 @@ const maxWitnessFile = 1 << 20
 // always asked, and the summary is the pool summary.
 func (a *app) poolPipeline(s *session, env *Env) txflow.Pipeline {
 	p := a.pipeline(s, env, false)
-	p.Confirmer = poolConfirmer{a: a, store: s.Store, ids: env.TxIDs, labels: labelerOf(env)}
+	p.Confirmer = poolConfirmer{a: a, env: env, store: s.Store, ids: env.TxIDs, labels: labelerOf(env)}
 	return p
 }
 

@@ -48,7 +48,11 @@ func (m *memStore) Get(r ports.NamedRef) ([]byte, error) {
 	}
 	return nil, ports.ErrNotFound
 }
-func (m *memStore) Exists(r ports.NamedRef) (bool, error) { _, ok := m.files[r]; return ok, nil }
+func (m *memStore) Exists(r ports.NamedRef) (bool, error) {
+	_, file := m.files[r]
+	_, sec := m.secrets[r]
+	return file || sec, nil
+}
 func (m *memStore) Open(_ context.Context, r ports.NamedRef) (*secret.Buffer, error) {
 	if b, ok := m.secrets[r]; ok {
 		return secret.Take(append([]byte(nil), b...)), nil

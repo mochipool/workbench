@@ -556,6 +556,7 @@ spo party approve then needs --full.`,
 				printAlerts(a.d.Out, alerts, cols)
 				_, folded := printReviewSections(a.d.Out, rv, f.full)
 				printReviewTokens(ctx, a.d.Out, rv)
+				r.askedBoard(ctx, rv, sg.Owned).print(a.d.Out, cols)
 				n, err := r.reviewCount(ctx, rv.BodyHash)
 				if err != nil {
 					return err
@@ -747,6 +748,7 @@ func (a *app) reviewAndApprove(ctx context.Context, r *partyRun, sg multisig.Sig
 		return &notAsked{foldedError(folded, short)}
 	}
 	printReviewTokens(ctx, &shown, rv)
+	r.askedBoard(ctx, rv, sg.Owned).print(&shown, cols)
 	io.WriteString(a.d.Out, shown.String())
 	for _, l := range sum.lines { // last, immediately before the question
 		fmt.Fprintln(a.d.Out, l)

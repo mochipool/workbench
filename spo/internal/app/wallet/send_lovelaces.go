@@ -472,7 +472,7 @@ func (uc SendLovelaces) Run(ctx context.Context, req SendRequest) (SendResult, e
 			Kind: "payment", Source: src.name, SourceAddr: src.addr, Destination: dst.name, DestAddr: dst.addr,
 			Amount: amount.String(), Inputs: len(bal.Spec.Inputs), Outputs: bal.Spec.Outputs, Fee: bal.Spec.Fee,
 			TTL: bal.Spec.TTL, Message: bal.Spec.Message, Size: est, TxID: bal.Body.ID, Route: route,
-			Warnings: txflow.Warnings(nil, draft, bal.Spec),
+			Warnings: txflow.Warnings(nil, draft, bal.Spec), Body: bal.Body.CBOR, Signers: summarySigners(slots),
 		})
 		if err != nil {
 			return SendResult{}, fmt.Errorf("confirmation: %w", err)
@@ -577,6 +577,14 @@ func (uc SendLovelaces) collect(ctx context.Context, draft txbuild.Draft, params
 	}
 	return SendResult{TxID: res.TxID, Fee: res.Fee, TTL: res.TTL, Outputs: res.Outputs, Inputs: res.Inputs, Size: res.Size,
 		Collecting: res.Collecting, ApprovalSkipped: res.ApprovalSkipped}, nil
+}
+
+func summarySigners(slots []custody.Slot) []txport.SummarySigner {
+	var out []txport.SummarySigner
+	for _, s := range slots {
+		out = append(out, txport.SummarySigner{Name: s.Label, Role: s.Key.Role})
+	}
+	return out
 }
 
 // resolveDestination tries the three forms in order and the first match

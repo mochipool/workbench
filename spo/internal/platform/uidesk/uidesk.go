@@ -157,6 +157,22 @@ type View struct {
 	// Glance is what spo status says that the lists do not: the KES keys of the
 	// pools and the transactions that wait. Nil when it could not be read.
 	Glance *Glance
+	// Signing are the transactions that collect signatures, read anew in every view.
+	Signing []Signing
+}
+
+// Signing is a transaction that collects signatures.
+type Signing struct {
+	Name, Title string
+	Have, Need  int
+	// Waiting names who has not signed, while a signature is needed.
+	Waiting []string
+	// Rows are the signatures, one line each, with a mark for those that are in.
+	Rows  []string
+	Until time.Time // when it can no longer be sent, zero when not known
+	// Open shows it whole. It asks the chain provider for the time: a driver opens
+	// its form.
+	Open Command
 }
 
 // The severities of a KES key, from good to bad (spo status).

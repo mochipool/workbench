@@ -258,6 +258,7 @@ func (a *app) txwListCommand() *cobra.Command {
 }
 
 func (a *app) txwStatusCommand() *cobra.Command {
+	var watch bool
 	var f chainFlags
 	cmd := &cobra.Command{
 		Use: "status <name>", Short: "Show what a waiting transaction does, which signatures are in, and the next step", Args: cobra.ExactArgs(1),
@@ -277,10 +278,21 @@ func (a *app) txwStatusCommand() *cobra.Command {
 				fmt.Fprintln(a.d.Out)
 				printTxView(a.d.Out, view, viewClaims(ctx, view))
 				printFileParts(a.d.Out, view, parts)
+				b := loadNames(ctx, r.s.Store, r.env).describe(ctx, view, shown(info.About.FromName), func(o txview.ViewOutput) bool {
+					return info.About.FromAddr != "" && o.Address == info.About.FromAddr
+				})
+				b.sigs = signaturesOf(ctx, r.s.Store, r.env, info.Coll)
+				cols, _ := geometry(a.term)
+				b.print(a.d.Out, cols)
+				if watch && !b.sigs.Complete() {
+					fmt.Fprintln(a.d.Out, "Waiting for signatures. Ctrl-C ends the watch and changes nothing.")
+					return a.watchSignatures(ctx, r.s, r.env, signing.Ref{Kind: signing.KindStandalone, Name: args[0]}, b.sigs)
+				}
 				return nil
 			})
 		},
 	}
+	cmd.Flags().BoolVar(&watch, "watch", false, "stay, and show the signatures again as each comes in")
 	addChainFlags(cmd, &f, false)
 	return cmd
 }
@@ -372,6 +384,8 @@ authenticated sender.`,
 				} else {
 					fmt.Fprintf(a.d.Out, "Imported the signature of %s: it verifies against the stored transaction and the slot's key.\n", safeText(in.Slot))
 				}
+				cols, _ := geometry(a.term)
+				printSignatures(a.d.Out, signaturesOf(ctx, r.s.Store, r.env, in.Coll), cols)
 				if len(in.Coll.Missing()) > 0 {
 					fmt.Fprintf(a.d.Out, "Still missing: %s\n", missingText(in.Coll))
 					return nil
@@ -671,6 +685,11 @@ for the transaction (the retirement of a pool) is applied once it is confirmed.`
 					for _, n := range info.About.Notes {
 						fmt.Fprintf(w, "  NOT CHECKED  %s\n", shown(n))
 					}
+					b := loadNames(ctx, s.Store, env).describe(ctx, view, shown(info.About.FromName), func(o txview.ViewOutput) bool {
+						return info.About.FromAddr != "" && o.Address == info.About.FromAddr
+					})
+					b.sigs = signaturesOf(ctx, s.Store, env, info.Coll)
+					b.print(w, cols)
 					ans, err := a.term.ReadLine(ctx, "Do you want to "+routeVerb(pl.Route())+" this transaction? [y/N] ")
 					if errors.Is(err, ErrNoTerminal) {
 						return false, errors.New("no terminal to ask on; this command is always asked and has no --yes")

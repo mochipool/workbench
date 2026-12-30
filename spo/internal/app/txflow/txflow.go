@@ -164,6 +164,24 @@ type Prepared struct {
 // body is canonicalised before anything is shown or signed.
 func (p Prepared) Hardware() bool { return p.hardware }
 
+// Signers are the signatures of the workflow in order, for the summary.
+func (p Prepared) Signers() []txport.SummarySigner {
+	var out []txport.SummarySigner
+	for _, s := range p.all {
+		x := txport.SummarySigner{Name: s.Name, Role: s.Key.Role, Party: s.Party}
+		if x.Name == "" {
+			x.Name = s.Label
+		}
+		for _, q := range p.Pending {
+			if q.Key == s.Key && q.Name == s.Name && q.Label == s.Label {
+				x.Later = true
+			}
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
 // PrepareOptions are the optional parts of PrepareWith.
 type PrepareOptions struct {
 	// Needed says that the slots are members of one script that asks for this many
@@ -677,6 +695,7 @@ func (p Pipeline) Confirm(ctx context.Context, in Input, b Built) (skipped bool,
 		sum := in.Summary
 		sum.Inputs, sum.Outputs, sum.Fee, sum.TTL = len(bal.Spec.Inputs), bal.Spec.Outputs, bal.Spec.Fee, bal.Spec.TTL
 		sum.Message, sum.Size, sum.TxID, sum.Route = bal.Spec.Message, b.EstimatedSize, bal.Body.ID, p.Route()
+		sum.Body, sum.Signers = bal.Body.CBOR, in.Prepared.Signers()
 		if len(sum.Sources) >= 2 {
 			sum.Notes = append(append([]string(nil), sum.Notes...), p.SourceNotes...)
 		}

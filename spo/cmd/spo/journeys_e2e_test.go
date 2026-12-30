@@ -600,8 +600,11 @@ func TestJourney04PeerDeclinesAndWrongWitness(t *testing.T) {
 	mustHave(t, alice.do("outbox"), "declined by bob")
 
 	// who is asked is not part of the transaction: it changes without a new one
-	clock := regexp.MustCompile(`(?m)^  valid until .*$`)
-	before := clock.ReplaceAllString(alice.do(alice.g("pool", "witness", "info", "quartz")...), "")
+	clock := regexp.MustCompile(`(?m)^  valid until .*$|^    \[.\] .*bpay.*$`)
+	info := alice.do(alice.g("pool", "witness", "info", "quartz")...)
+	mustHave(t, info, "[-] bob (stake key bpay.staking): DECLINED")
+	mustHave(t, a.out.String(), "[-] bob (stake key bpay.staking): DECLINED")
+	before := clock.ReplaceAllString(info, "")
 	mustHave(t, alice.do(alice.g("pool", "witness", "assign", "quartz", "bpay", "external")...),
 		"bpay.staking is now with external. The transaction and the signatures collected so far stay.", "\"bob\" was asked before", "spo pool witness import quartz FILE")
 	if after := clock.ReplaceAllString(alice.do(alice.g("pool", "witness", "info", "quartz")...), ""); after != before {

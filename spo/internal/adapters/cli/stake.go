@@ -111,7 +111,7 @@ func stakeTxNeeds(extra ...Need) []Need {
 func (a *app) pipeline(s *session, env *Env, yes bool) txflow.Pipeline {
 	p := txflow.Pipeline{
 		Signers: env.Signers, Min: env.MinOutputCalculator, Fees: env.FeeEstimator, Bodies: env.TxBodyBuilder,
-		Assembler: env.TxAssembler, Confirmer: terminalConfirmer{a}, Submitter: env.Submitter, Queue: env.Queue,
+		Assembler: env.TxAssembler, Confirmer: terminalConfirmer{a, s.Store, env}, Submitter: env.Submitter, Queue: env.Queue,
 		Canonicalizer: env.Canonicalizer, Viewer: env.TxViewer,
 	}
 	if n := env.SharedHostNote(); n != "" {

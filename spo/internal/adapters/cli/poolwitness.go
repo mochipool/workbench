@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/mochipool/workbench/spo/internal/domain/effect"
+	"github.com/mochipool/workbench/spo/internal/ports"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -43,6 +45,8 @@ type terminalApprover struct {
 	shared ownScripts
 	// inputs is this device's own chain provider, nil when it has none.
 	inputs chainport.UtxoResolver
+	store  ports.NamedStore
+	env    *Env
 }
 
 // spec: SPO-Xparty-SEC-201, SPO-Xparty-SEC-303, SPO-Xparty-SEC-862
@@ -67,6 +71,10 @@ func (t terminalApprover) ApproveSigning(ctx context.Context, ask reviewport.Sig
 		}
 		fmt.Fprintln(w)
 	}
+	b := loadNames(ctx, t.store, t.env).describeFor(ctx, ask.View, ownOutput(t.owned, t.shared))
+	b.sigs = effect.Signatures{Partial: true, Lines: []effect.Signature{{Who: safePlain(ask.Slot), As: roleWords(ask.Role), Note: "not given yet"}}}
+	b.print(w, cols)
+	fmt.Fprintln(w, "Whoever made the file sees which other signatures are in: a file cannot say.")
 	// again, where the answer is given: a long body has moved the top out of sight
 	if l := alertLine(alerts); l != "" {
 		for _, l := range layout("!! ", "   ", l, max(cols, minCols)) {
@@ -150,7 +158,7 @@ is signed with --key PAYER.`,
 					owned = keys.Owned()
 				}
 				uc := poolops.SignWitnessFile{Store: s.Store, Tip: env.Tip, Clock: env.Clock, Viewer: env.TxViewer, TxIDs: env.TxIDs,
-					Signers: env.Signers, Approver: terminalApprover{a: a, owned: owned, shared: loadOwnScripts(ctx, s.Store), inputs: env.OwnUtxos}, NetworkMagic: magic}
+					Signers: env.Signers, Approver: terminalApprover{a: a, owned: owned, shared: loadOwnScripts(ctx, s.Store), inputs: env.OwnUtxos, store: s.Store, env: env}, NetworkMagic: magic}
 				if env.Canonicalizer != nil {
 					a.noteDevice()
 				}
@@ -204,6 +212,7 @@ func writeInPlace(path string, data []byte) error {
 }
 
 func (a *app) witnessInfoCommand() *cobra.Command {
+	var watch bool
 	var cf chainFlags
 	cmd := &cobra.Command{
 		Use:   "info <pool>",
@@ -233,11 +242,29 @@ func (a *app) witnessInfoCommand() *cobra.Command {
 				}
 				if !res.Present {
 					fmt.Fprintln(w, "No witness collection is open.")
+					return nil
+				}
+				name, err := poolArg(args[0])
+				if err != nil {
+					return err
+				}
+				ref := signing.Ref{Kind: signing.KindPool, Name: name}
+				c, err := loadCollection(ctx, s.Store, env.TxIDs, ref)
+				if err != nil {
+					return err
+				}
+				sigs := signaturesOf(ctx, s.Store, env, c)
+				cols, _ := geometry(a.term)
+				printSignatures(w, sigs, cols)
+				if watch && !sigs.Complete() {
+					fmt.Fprintln(w, "Waiting for signatures. Ctrl-C ends the watch and changes nothing.")
+					return a.watchSignatures(ctx, s, env, ref, sigs)
 				}
 				return nil
 			})
 		},
 	}
+	cmd.Flags().BoolVar(&watch, "watch", false, "stay, and show the signatures again as each comes in")
 	addChainFlags(cmd, &cf, false)
 	return cmd
 }

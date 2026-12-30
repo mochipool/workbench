@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/mochipool/workbench/spo/internal/domain/identity"
+	"github.com/mochipool/workbench/spo/internal/ports"
 	"github.com/mochipool/workbench/spo/internal/ports/txport"
 	"io"
 	"strconv"
@@ -19,7 +20,11 @@ import (
 
 // terminalConfirmer implements txport.Confirmer on the Terminal: it shows
 // the summary the use case provides and asks, default No.
-type terminalConfirmer struct{ a *app }
+type terminalConfirmer struct {
+	a     *app
+	store ports.NamedStore
+	env   *Env
+}
 
 func (c terminalConfirmer) Confirm(ctx context.Context, sum txport.TxSummary) (bool, error) {
 	if sum.Kind == "" || sum.Kind == "payment" {
@@ -27,6 +32,7 @@ func (c terminalConfirmer) Confirm(ctx context.Context, sum txport.TxSummary) (b
 	} else {
 		printStakeSummary(c.a.d.Out, sum, summaryClaims(ctx, sum))
 	}
+	c.a.printSummaryBoard(ctx, c.store, c.env, sum)
 	ans, err := c.a.term.ReadLine(ctx, "Sign and "+routeVerb(sum.Route)+" this transaction? [y/N] ")
 	if errors.Is(err, ErrNoTerminal) {
 		return false, errors.New("no terminal to ask on; pass --yes to approve without asking")
@@ -221,7 +227,7 @@ func (a *app) sendLovelaces(s *session, env *Env, yes bool) wallet.SendLovelaces
 	uc := wallet.SendLovelaces{
 		Store: s.Store, Signers: env.Signers, Utxos: env.Utxos, Params: env.Params, Tip: env.Tip,
 		Addresses: env.AddressInspector, Min: env.MinOutputCalculator, Fees: env.FeeEstimator,
-		Bodies: env.TxBodyBuilder, Assembler: env.TxAssembler, Confirmer: terminalConfirmer{a},
+		Bodies: env.TxBodyBuilder, Assembler: env.TxAssembler, Confirmer: terminalConfirmer{a, s.Store, env},
 		Submitter: env.Submitter, Queue: env.Queue, NetworkID: env.NetworkID,
 		Files: env.MetadataFiles, Encrypter: env.MsgEncrypter,
 		Canonicalizer: env.Canonicalizer, Viewer: env.TxViewer, Handles: env.Handles,

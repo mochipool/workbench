@@ -27,6 +27,9 @@ type Handled struct {
 	Pool, Payer string
 	// Collection names a complete collection that is not a pool's.
 	Collection string
+	// Filled names what a signature, or a refusal to sign, that came in belongs to: "pool" or "standalone",
+	// and its name; "" for anything else.
+	FilledKind, Filled string
 	// Request is the stored request a signer now holds, or answered again.
 	Request party.MessageID
 	// Later: the refusal is about this device (a full replay log, too many open
