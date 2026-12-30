@@ -5,3 +5,5 @@
 /result-*
 # tools/build-release.sh output
 /dist/
+# tools/sandbox.sh: the sandbox, its disk and what it is given
+/.work/

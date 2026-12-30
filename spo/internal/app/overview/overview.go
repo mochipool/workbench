@@ -62,6 +62,9 @@ type PoolFacts struct {
 	// Kes are the KES counters; KesBad says why one cannot be read.
 	Kes    pool.KesState
 	KesBad string
+	// KeyElsewhere: the workspace holds the verification key of the key in use and
+	// not its signing key, which a KES agent made and keeps.
+	KeyElsewhere bool
 	// CertCounter is the counter of the certificate of the key in use, nil when that
 	// certificate is not stored or cannot be read.
 	CertCounter *uint64
@@ -95,24 +98,21 @@ func (r Reader) Read(ctx context.Context) (Facts, error) {
 		return Facts{}, err
 	}
 	pools, pend := map[string]bool{}, map[string]bool{}
-	opcerts := map[string]map[int]bool{}
+	held := map[ports.NamedRef]bool{} // the numbered KES records
 	for _, e := range l.Entries {
 		switch {
 		case slices.Contains(poolKinds, e.Ref.Kind):
 			pools[e.Ref.Name] = true
 		case slices.Contains(pendingKinds, e.Ref.Kind):
 			pend[e.Ref.Name] = true
-		case e.Ref.Kind == ports.OpCert:
-			if opcerts[e.Ref.Name] == nil {
-				opcerts[e.Ref.Name] = map[int]bool{}
-			}
-			opcerts[e.Ref.Name][e.Ref.Num] = true
+		case e.Ref.Kind == ports.OpCert, e.Ref.Kind == ports.KesVKey, e.Ref.Kind == ports.KesSKey, e.Ref.Kind == ports.UpstreamEncryptedSKey:
+			held[e.Ref] = true
 		}
 	}
 	var f Facts
 	err = r.Store.View(ctx, func(rd ports.NamedReader) error {
 		for _, name := range sortedKeys(pools) {
-			p, err := readPool(rd, name, opcerts[name])
+			p, err := readPool(rd, name, held)
 			if err != nil {
 				return err
 			}
@@ -145,7 +145,7 @@ func get(rd ports.NamedReader, ref ports.NamedRef) ([]byte, error) {
 	return b, err
 }
 
-func readPool(rd ports.NamedReader, name string, certs map[int]bool) (PoolFacts, error) {
+func readPool(rd ports.NamedReader, name string, held map[ports.NamedRef]bool) (PoolFacts, error) {
 	p := PoolFacts{Name: name}
 	b, err := get(rd, ports.NamedRef{Name: name, Kind: ports.KesExpire})
 	if err != nil {
@@ -181,7 +181,12 @@ func readPool(rd ports.NamedReader, name string, certs map[int]bool) (PoolFacts,
 		return p, err
 	}
 	p.Kes = pool.NewKesState(cur, next)
-	if p.Expiry != nil && certs[p.Expiry.LatestKESFileIndex] {
+	if p.Expiry != nil {
+		n := p.Expiry.LatestKESFileIndex
+		p.KeyElsewhere = held[ports.NamedRef{Name: name, Kind: ports.KesVKey, Num: n}] && !held[ports.NamedRef{Name: name, Kind: ports.KesSKey, Num: n}] &&
+			!held[ports.NamedRef{Name: fmt.Sprintf("%s.kes-%03d", name, n), Kind: ports.UpstreamEncryptedSKey}]
+	}
+	if p.Expiry != nil && held[ports.NamedRef{Name: name, Kind: ports.OpCert, Num: p.Expiry.LatestKESFileIndex}] {
 		b, err := get(rd, ports.NamedRef{Name: name, Kind: ports.OpCert, Num: p.Expiry.LatestKESFileIndex})
 		if err != nil {
 			return p, err
@@ -261,6 +266,9 @@ const (
 	StepGenerate Step = "kes-generate"
 	// StepIssue: a key waits for its certificate (spo pool opcert issue).
 	StepIssue Step = "opcert-issue"
+	// StepElsewhere: the key in use is held by a KES agent, so the next one is made
+	// there and certified here (spo pool opcert issue --kes-vkey-file).
+	StepElsewhere Step = "opcert-issue-elsewhere"
 )
 
 // Pool is the KES row of one pool.
@@ -272,6 +280,7 @@ type Pool struct {
 	// Key is the KES key the newest certificate names, with the period it starts in
 	// and the period it expires in; nil without an expiry record.
 	Key          *int
+	KeyElsewhere bool // see PoolFacts
 	StartPeriod  *uint64
 	ExpirePeriod *uint64
 	// CurrentPeriod is the period now, nil without genesis values.
@@ -373,7 +382,7 @@ var ErrNoSuchPool = errors.New("the workspace has no pool of that name")
 
 // Compose judges the facts at a time. It reads nothing.
 //
-// spec: SPO-Xcustody-INV-024, SPO-Xcustody-INV-025
+// spec: SPO-Xcustody-INV-024, SPO-Xcustody-INV-025, SPO-Xcustody-OUT-014
 func Compose(in Input) (Overview, error) {
 	o := Overview{At: in.Now, Thresholds: in.Thresholds, Worst: pool.KesOK, GenesisWhy: in.GenesisWhy, Mail: in.Mail, Workspace: in.Workspace}
 	if in.Genesis == nil && o.GenesisWhy == "" {
@@ -422,6 +431,9 @@ func Compose(in Input) (Overview, error) {
 
 func judge(f PoolFacts, in Input) Pool {
 	p := Pool{Name: f.Name, CertCounter: f.CertCounter, NextCertCounter: f.NextCertCounter, NextKey: f.Kes.NextNumber(), Next: StepGenerate}
+	if f.KeyElsewhere {
+		p.KeyElsewhere, p.Next = true, StepElsewhere
+	}
 	if cur, ok := f.Kes.Current(); ok && cur == f.Kes.NextNumber() {
 		n := cur
 		p.Waiting, p.Next = &n, StepIssue

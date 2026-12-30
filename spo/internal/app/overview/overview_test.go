@@ -280,6 +280,43 @@ func TestAKeyThatWaitsForItsCertificate(t *testing.T) {
 	}
 }
 
+// A key whose signing key is not in the workspace is held elsewhere: its expiry is
+// judged as any other, and the next key is certified, not generated here. A key kept
+// in upstream's encrypted form is in the workspace.
+//
+// spec: SPO-Xcustody-OUT-014
+func TestAKeyHeldElsewhere(t *testing.T) {
+	st := newStore(t)
+	now := periodAt(t0)
+	vkey := pool.KesVKeyEnvelope(make([]byte, 32))
+	addPool(t, st, "agent", 4, now-55, t0.Add(7*24*time.Hour))
+	put(t, st, map[ports.NamedRef][]byte{{Name: "agent", Kind: ports.KesVKey, Num: 4}: vkey, {Name: "agent", Kind: ports.KesVKey, Num: 3}: vkey})
+	p := run(t, &counting{Store: st}, &testGenesis, Options{}).Pools[0]
+	if !p.KeyElsewhere || p.Next != StepElsewhere || p.Severity != pool.KesSoon || *p.Key != 4 {
+		t.Errorf("%+v", p)
+	}
+	// a key of the workspace that waits comes first
+	put(t, st, map[ports.NamedRef][]byte{{Name: "agent", Kind: ports.KesCounter}: pool.FormatCounter(5)})
+	if p := run(t, &counting{Store: st}, &testGenesis, Options{}).Pools[0]; !p.KeyElsewhere || p.Next != StepIssue {
+		t.Errorf("%+v", p)
+	}
+	for name, held := range map[string]map[ports.NamedRef]bool{
+		"the signing key":  {{Name: "agent", Kind: ports.KesVKey, Num: 4}: true, {Name: "agent", Kind: ports.KesSKey, Num: 4}: true},
+		"an encrypted one": {{Name: "agent", Kind: ports.KesVKey, Num: 4}: true, {Name: "agent.kes-004", Kind: ports.UpstreamEncryptedSKey}: true},
+		"no key at all":    {},
+	} {
+		if err := st.View(context.Background(), func(r ports.NamedReader) error {
+			f, err := readPool(r, "agent", held)
+			if f.KeyElsewhere {
+				t.Errorf("%s: said to be held elsewhere", name)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func addPending(t *testing.T, st *plainstore.Store, n int, kind string, since time.Time) string {
 	t.Helper()
 	id := fmt.Sprintf("%064x", n)

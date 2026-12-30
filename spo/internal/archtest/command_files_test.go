@@ -36,6 +36,7 @@ var cliRemovals = map[string]int{
 	"internal/adapters/cli/layoutopen.go":        2, // the private directories of layouts that were opened
 	"internal/adapters/cli/movestate.go":         3, // the record of a move that was cut short
 	"internal/adapters/cli/nodeexport.go":        3, // the files of an export, written beside and renamed
+	"internal/adapters/cli/opcert.go":            1, // the certificate file of a command that failed
 	"internal/adapters/cli/party_signer.go":      1, // a private directory
 	"internal/adapters/cli/poll.go":              1, // the metadata file it was writing
 	"internal/adapters/cli/poolwitness.go":       2, // the transfer file, written beside and renamed

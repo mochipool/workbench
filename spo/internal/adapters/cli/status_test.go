@@ -13,6 +13,7 @@ import (
 	"time"
 
 	appmail "github.com/mochipool/workbench/spo/internal/app/mail"
+	"github.com/mochipool/workbench/spo/internal/app/overview"
 	"github.com/mochipool/workbench/spo/internal/domain/assets"
 	"github.com/mochipool/workbench/spo/internal/domain/chain"
 	"github.com/mochipool/workbench/spo/internal/domain/mail"
@@ -80,6 +81,40 @@ func statusPool(t *testing.T, st ports.NamedStore, name string, n, left int) {
 		{Name: name, Kind: ports.KesCounterNext}: pool.FormatCounter(n + 1),
 		{Name: name, Kind: ports.NodeCounter}:    pool.IssueCounter{Next: uint64(n + 3)}.Envelope(),
 	})
+}
+
+// A pool whose key a KES agent holds is told to rotate there: in words, in the JSON
+// shape and in the command an interactive driver opens.
+//
+// spec: SPO-Xcustody-OUT-014
+func TestStatusOfAKeyHeldElsewhere(t *testing.T) {
+	f := newPfix(t)
+	withKes(f)
+	statusPool(t, f.st, "hurry", 2, 2)
+	putAll(t, f.st, map[ports.NamedRef][]byte{{Name: "hurry", Kind: ports.KesVKey, Num: 2}: pool.KesVKeyEnvelope(make([]byte, 32))})
+	out, err := runStatus(f, f.term())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, "text", out, "pool hurry URGENT: key 002 (held elsewhere), periods 40 to 102", "make the next key where this one is held (kes-agent-control gen-staged-key); next: spo pool opcert issue hurry --kes-vkey-file FILE --out FILE")
+	if strings.Contains(out, "kes generate") {
+		t.Errorf("a key of the workspace is suggested:\n%s", out)
+	}
+	js, err := runStatus(f, f.term(), "--format", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var j statusJSON
+	if err := json.Unmarshal([]byte(js), &j); err != nil {
+		t.Fatal(err)
+	}
+	if p := j.Pools[0]; !p.KeyElsewhere || strings.Join(p.Next, " ") != "pool opcert issue hurry --kes-vkey-file FILE --out FILE" {
+		t.Errorf("%+v", p)
+	}
+	g := glanceOf(overview.Overview{Pools: []overview.Pool{{Name: "hurry", Next: overview.StepElsewhere}}}, partyT0)
+	if n := g.Pools[0].Next; strings.Join(n.Path, " ") != "pool opcert issue" || strings.Join(n.Args, " ") != "hurry" {
+		t.Errorf("%+v", n)
+	}
 }
 
 func statusPending(t *testing.T, st ports.NamedStore, id string, p assets.Pending) {

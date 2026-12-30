@@ -287,7 +287,23 @@
               spo-scripts-mainnet
             ];
           };
-        } // wb.udevRules);
+        } // wb.udevRules // nixpkgs.lib.optionalAttrs (nixpkgs.lib.hasSuffix "-linux" system) {
+          # gVisor and the tools the tests need, for tools/sandbox.sh. Not a dev shell:
+          # those link a file into the home directory.
+          sandbox-env = wb.pkgs.buildEnv {
+            name = "spo-sandbox-env";
+            paths = (with wb.pkgs; [
+              bashInteractive coreutils findutils gnugrep gnused gawk gnutar gzip
+              diffutils gitMinimal openssh procps python3 util-linux which
+            ]) ++ [
+              # The main nixpkgs has a gVisor that cannot limit the disk.
+              nixpkgs-go.legacyPackages.${system}.gvisor
+              nixpkgs-go.legacyPackages.${system}.go
+            ];
+            pathsToLink = [ "/bin" ];
+            ignoreCollisions = true;
+          };
+        });
 
       # Lightweight checks: these deliberately avoid depending on the haskell
       # toolchain so they stay cheap on every system (including aarch64-linux,

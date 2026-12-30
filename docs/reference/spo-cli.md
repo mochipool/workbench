@@ -3016,12 +3016,14 @@ Show the operational certificate counter of a pool on the chain
 
 #### `spo pool opcert issue <pool>`
 
-Issue the operational certificate for the waiting KES key
+Issue the operational certificate for the waiting KES key, or for one a KES agent holds
 
 - `--byron-genesis string`: path of a Byron genesis file, for a private network (default: the values of the workspace's network, which are built in)
 - `--byron-to-shelley-epochs uint64`: Byron epochs before the hard fork (default: the network's preset; mainnet 208, preprod 4, preview 0)
 - `--counter uint64`: issue with this counter instead of the stored one (also creates a missing counter file)
+- `--kes-vkey-file string`: certify the KES key of this verification key file, made by a KES agent, instead of the waiting one (needs --out)
 - `--offline`: do not consult the chain, whatever the workspace mode; the current slot comes from the clock
+- `--out string`: write the certificate for --kes-vkey-file to this new file
 - `--shelley-genesis string`: path of a Shelley genesis file, for a private network (default: the values of the workspace's network, which are built in)
 - `--single-source`: go on when a second provider is not configured (issue requires this) or does not answer; the counter then rests on ONE source and the acknowledgement is recorded in the audit log. A disagreement between two sources, including one that differs by one, is never overridden
 
