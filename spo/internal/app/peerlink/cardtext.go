@@ -16,7 +16,7 @@ import (
 // the same card, so it proves nothing by itself: FromText gives a card file, which
 // ReadCard checks like any other.
 //
-// spec: SPO-Xpeerlink-OUT-210
+// spec: SPO-Xpeerlink-OUT-212
 
 // CardPrefix begins the text of a card. It names the form.
 const CardPrefix = "SPO-CARD:1:"

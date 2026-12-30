@@ -73,7 +73,7 @@ func accessEnd(s string, now time.Time) (time.Time, error) {
 // readCardFile reads what holds a card: the file of spo party card export, a picture
 // of it (SVG, PNG, JPEG or GIF), or an identity document.
 //
-// spec: SPO-Xpeerlink-OUT-210
+// spec: SPO-Xpeerlink-OUT-212
 func (a *app) readCardFile(path string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -109,7 +109,7 @@ func (a *app) readCardFile(path string) ([]byte, error) {
 // drawCard draws a card file. The first four groups of the fingerprint are not on the
 // picture: who takes the card in must hear them from its maker (SPO-Xparty-PR-001).
 //
-// spec: SPO-Xpeerlink-OUT-210, SPO-Xpeerlink-OUT-211
+// spec: SPO-Xpeerlink-OUT-212, SPO-Xpeerlink-OUT-211
 func (a *app) drawCard(file []byte, c peerlink.Card, title, to string) ([]byte, error) {
 	if a.d.Cards == nil {
 		return nil, errors.New("this build cannot draw a card: write it to a file whose name does not end in .svg")
@@ -125,7 +125,7 @@ func (a *app) drawCard(file []byte, c peerlink.Card, title, to string) ([]byte, 
 	fp := c.Document.Identity.Fingerprint()
 	face := peerport.CardFace{Kind: "OPERATOR CARD", Name: c.Document.Identity.Label, Title: title, Text: text, Inside: inside,
 		Art:   sha256.Sum256(append([]byte("spo/card-art/v1"), fp[:]...)),
-		Lines: []string{"Scan: spo party card scan CARD", "Then talk to me: I read you four groups.", "Good until " + c.ValidUntil.Format("2 January 2006")}}
+		Lines: []string{"until " + c.ValidUntil.Format("2 January 2006")}}
 	if face.Name == "" {
 		face.Name = "A pool operator"
 	}
@@ -134,7 +134,7 @@ func (a *app) drawCard(file []byte, c peerlink.Card, title, to string) ([]byte, 
 			to = "one party"
 		}
 		face.Kind, face.Title = "ACCESS CARD", "for "+to
-		face.Lines = []string{"Lets " + to + " in until " + c.AccessUntil.Format(dayTime), "It is of no use to anybody else.", "Scan: spo party card scan CARD"}
+		face.Lines = []string{"until " + c.AccessUntil.Format("2 January 2006, 15:04 MST")}
 	}
 	return a.d.Cards.Draw(face)
 }

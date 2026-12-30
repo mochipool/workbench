@@ -1,5 +1,5 @@
 // Package linkcard draws a link card as an SVG picture with a QR code, and reads the
-// QR code of a picture back (spec: SPO-Xpeerlink-OUT-210). It is the only importer of
+// QR code of a picture back (spec: SPO-Xpeerlink-OUT-212). It is the only importer of
 // github.com/makiuchi-d/gozxing (internal/archtest).
 //
 // It has nothing to do with adapters/qrcode, which draws a secret (a voting key) and
@@ -97,11 +97,15 @@ func (Pictures) ReadImage(img image.Image) (text string, err error) {
 		return "", peerport.ErrNoCardSeen
 	}
 	g := grey(img)
-	looks := []*image.Gray{g}
-	if max(g.Rect.Dx(), g.Rect.Dy()) <= readSide/2 { // small squares are found better when drawn larger
-		looks = append(looks, double(g))
-	}
-	for _, g := range looks {
+	// the code of a card is drawn as dots. In a small or noisy picture the gaps between
+	// them are taken for light squares, until the picture is softened
+	for _, look := range []func() *image.Gray{
+		func() *image.Gray { return g },
+		func() *image.Gray { return soften(double(g)) },
+		func() *image.Gray { return double(g) },
+		func() *image.Gray { return soften(g) },
+	} {
+		g := look()
 		src := gozxing.NewLuminanceSourceFromImage(g)
 		for _, hints := range []map[gozxing.DecodeHintType]any{nil, {gozxing.DecodeHintType_TRY_HARDER: true}} {
 			for _, bin := range []gozxing.Binarizer{gozxing.NewHybridBinarizer(src), gozxing.NewGlobalHistgramBinarizer(src)} {
@@ -131,6 +135,35 @@ func double(g *image.Gray) *image.Gray {
 		}
 	}
 	return out
+}
+
+// soften gives each point the mean of the five by five round it.
+func soften(g *image.Gray) *image.Gray {
+	const r = 2
+	pass := func(in *image.Gray, n, lines, step, line int) *image.Gray { // along one direction
+		out := image.NewGray(image.Rect(0, 0, in.Rect.Dx(), in.Rect.Dy()))
+		for l := range lines {
+			at := func(i int) int { return int(in.Pix[l*line+min(max(i, 0), n-1)*step]) }
+			sum := 0
+			for i := -r; i <= r; i++ {
+				sum += at(i)
+			}
+			for i := range n {
+				out.Pix[l*line+i*step] = uint8(sum / (2*r + 1))
+				sum += at(i+r+1) - at(i-r)
+			}
+		}
+		return out
+	}
+	w, h := g.Rect.Dx(), g.Rect.Dy()
+	if g.Stride != w { // a part of a larger picture
+		c := image.NewGray(image.Rect(0, 0, w, h))
+		for y := range h {
+			copy(c.Pix[y*w:(y+1)*w], g.Pix[y*g.Stride:])
+		}
+		g = c
+	}
+	return pass(pass(g, w, h, 1, w), h, w, w, 1)
 }
 
 // grey is the picture in grey, made smaller by whole steps (the mean of each step) when

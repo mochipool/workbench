@@ -4,6 +4,7 @@ import (
 	"context"
 	"image"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,8 +19,8 @@ import (
 )
 
 var (
-	qrRunRE  = regexp.MustCompile(`M(\d+) (\d+)h(\d+)v1h-\d+z`)
-	qrPathRE = regexp.MustCompile(`shape-rendering="crispEdges" d="([^"]+)"`)
+	qrDotRE  = regexp.MustCompile(`M(\d+) (\d+)h0`)
+	qrPathRE = regexp.MustCompile(`<path id="dots" [^>]* d="([^"]+)"`)
 )
 
 // screenshot is what a person sees of the QR code of an SVG: the squares that are drawn,
@@ -34,20 +35,41 @@ func screenshot(t *testing.T, svg string, scale int) *image.Gray {
 	if m == nil {
 		t.Fatal("no QR code is drawn")
 	}
-	runs, side := qrRunRE.FindAllStringSubmatch(string(m[1]), -1), 0
 	n := func(s string) int { v, _ := strconv.Atoi(s); return v }
-	for _, r := range runs {
-		side = max(side, n(r[1])+n(r[3])+4)
+	dots, side := qrDotRE.FindAllStringSubmatch(string(m[1]), -1), 0
+	for _, d := range dots {
+		side = max(side, n(d[1])+1, n(d[2])+1)
 	}
-	t.Logf("%s: a QR code of %d squares a side", filepath.Base(svg), side-8)
-	img := image.NewGray(image.Rect(0, 0, side*scale, side*scale))
+	t.Logf("%s: a QR code of %d squares a side", filepath.Base(svg), side)
+	const edge = 4
+	img := image.NewGray(image.Rect(0, 0, (side+2*edge)*scale, (side+2*edge)*scale))
 	for i := range img.Pix {
-		img.Pix[i] = 255
+		img.Pix[i] = 240
 	}
-	for _, r := range runs {
-		for y := n(r[2]) * scale; y < (n(r[2])+1)*scale; y++ {
-			for x := n(r[1]) * scale; x < (n(r[1])+n(r[3]))*scale; x++ {
-				img.Pix[y*img.Stride+x] = 0
+	ring := func(x, y, from, to float64) { // in squares of the code
+		s := float64(scale)
+		for py := int((y - to + edge) * s); py < int((y+to+edge)*s); py++ {
+			for px := int((x - to + edge) * s); px < int((x+to+edge)*s); px++ {
+				if d := math.Hypot((float64(px)+.5)/s-edge-x, (float64(py)+.5)/s-edge-y); d >= from && d <= to {
+					img.Pix[py*img.Stride+px] = 50
+				}
+			}
+		}
+	}
+	for _, d := range dots {
+		ring(float64(n(d[1]))+.5, float64(n(d[2]))+.5, 0, .47)
+	}
+	far := float64(side) - 3.5
+	for _, e := range [][2]float64{{3.5, 3.5}, {far, 3.5}, {3.5, far}} {
+		for d := 0.0; d <= 3; d += .25 { // the eyes, as squares
+			if d > 1 && d < 3 {
+				continue
+			}
+			for k := -d; k <= d; k += .25 {
+				ring(e[0]+k, e[1]-d, 0, .5)
+				ring(e[0]+k, e[1]+d, 0, .5)
+				ring(e[0]-d, e[1]+k, 0, .5)
+				ring(e[0]+d, e[1]+k, 0, .5)
 			}
 		}
 	}
@@ -90,7 +112,7 @@ func (c *table) Next(ctx context.Context) (*image.Gray, error) {
 // Two people meet with cards as pictures: one is scanned with a camera, the other comes
 // as a screenshot. A card is of a person: no wallet is on it.
 //
-// spec: SPO-Xpeerlink-OUT-210, SPO-Xpeerlink-IF-210, SPO-Xpeerlink-INV-210
+// spec: SPO-Xpeerlink-OUT-212, SPO-Xpeerlink-IF-210, SPO-Xpeerlink-INV-210
 func TestJourney02CardsAsPictures(t *testing.T) {
 	standIns(t)
 	ps := newPeers(t, privateDERP(t), "alice", "bob")
@@ -182,7 +204,7 @@ func TestJourney02AccessForAnAfternoon(t *testing.T) {
 	mustHave(t, alice.do("party", "card", "access", "guest", at("for-bob.svg"), "--valid-for", "4h"), "lets guest in until", "sealed: only guest can open it")
 	screenshot(t, at("for-bob.svg"), 1)
 	raw, _ := os.ReadFile(at("for-bob.svg"))
-	mustHave(t, string(raw), "ACCESS CARD", "Lets bob in until")
+	mustHave(t, string(raw), "ACCESS CARD", ">for bob<", ">until ")
 	if strings.Contains(string(raw), "guest") {
 		t.Error("the card shows what alice calls bob")
 	}
