@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"time"
 )
 
 // A link card as a picture: what is printed on it, the drawing and the reading of it,
@@ -13,13 +14,15 @@ import (
 // ErrNoCardSeen: there is no readable card in the picture.
 var ErrNoCardSeen = errors.New("no card was found in the picture")
 
-// CardFace is what a picture of a card shows. Name, Title and For are texts of the
-// card's maker, for a person to look at; nothing reads them back.
+// CardFace is what a picture of a card shows. All of it is worked out from the
+// signed content of the card, so that whoever has the card can draw the picture again.
 type CardFace struct {
 	Kind  string   // "OPERATOR CARD"
 	Name  string   // who it is of
 	Title string   // a line under the name, "" for none
 	Lines []string // what to do with it and until when, a short line each
+	// Made and Until are the dates of the card, for the details inside the file.
+	Made, Until time.Time
 	// Art chooses the colours and the pattern, so that the cards of two people look
 	// different. It is no proof of anything: a pattern can be copied.
 	Art [32]byte
@@ -32,6 +35,10 @@ type CardFace struct {
 type CardPictures interface {
 	// Draw gives the SVG of a card.
 	Draw(CardFace) ([]byte, error)
+	// Same reports that an SVG is, byte for byte, the picture that Draw gives for that
+	// face. known is false for a picture that was not drawn in the way Draw draws now,
+	// by another version for one: then same says nothing.
+	Same(file []byte, f CardFace) (same, known bool, err error)
 	// ReadFile reads a picture file (SVG, PNG, JPEG or GIF). inside reports that the
 	// text is the one from the inside of an SVG. picture is false for a file that is
 	// no picture at all.

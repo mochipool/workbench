@@ -548,7 +548,7 @@ dates. It does not replace the groups you type.`,
 			if slices.Contains(rs, party.RoleCoordinator) && (len(krs) == 0 || (len(sf.pools) == 0 && len(sf.wallets) == 0 && !sf.unscoped)) {
 				return errors.New("a coordinator is enrolled with a scope: give --key-role (at least one) and --pool, --shared-wallet and/or --unscoped. There is no default")
 			}
-			raw, err := a.readCardFile(args[0])
+			raw, pic, err := a.readCardFile(args[0])
 			if err != nil {
 				return err
 			}
@@ -580,10 +580,14 @@ dates. It does not replace the groups you type.`,
 				// What a card holds beside the identity is verified before anything
 				// is shown or typed. A wallet proof in it is evidence like --binding.
 				var content peerlink.Card
+				var picture string
 				ev := ev
 				if card != nil {
 					if content, err = peerlink.ReadCard(k.Kit, card, r.env.Clock.Now()); err != nil {
 						return fmt.Errorf("the card is refused, nothing was enrolled: %w", err)
+					}
+					if picture, err = a.checkPicture(pic, card, content); err != nil {
+						return err
 					}
 					if ev == nil && content.Proof != nil {
 						st, key, err := ownproof.DecodeBindingFile(content.Proof)
@@ -614,6 +618,10 @@ dates. It does not replace the groups you type.`,
 				}
 				if content.Version == 2 {
 					printCardContent(w, content)
+					fmt.Fprintf(w, "  the card says  %s\n", cardLine(content))
+				}
+				if picture != "" {
+					fmt.Fprintf(w, "  the picture    %s\n", picture)
 				}
 				if !until.IsZero() {
 					fmt.Fprintf(w, "  access      until %s, and not after\n", until.Format(dayTime))

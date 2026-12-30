@@ -22,17 +22,20 @@ import (
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
-// a card's text is about this long
-var long = "SPO-CARD:1:" + strings.Repeat("7WE%FCOJ-R AWE", 60)
+// the text of a card and that of an access card are about this long
+var (
+	long   = "SPO-CARD:2:" + strings.Repeat("7WE%FCOJ-R AWE", 34)
+	longer = "SPO-CARD:2:" + strings.Repeat("7WE%FCOJ-R AWE", 85)
+)
 
 var (
-	dotRE   = regexp.MustCompile(`M(-?\d+) (-?\d+)h0`)
+	lineRE  = regexp.MustCompile(`M([0-9.]+) ([0-9.]+)([hv])(\d+)`)
 	pathRE  = regexp.MustCompile(`<path[^>]* stroke-width="([0-9.]+)" stroke-linecap="round" d="([^"]*)"`)
 	placeRE = regexp.MustCompile(`<g transform="translate\(([0-9.]+) ([0-9.]+)\) scale\(([0-9.]+)\)">`)
 	eyeRE   = regexp.MustCompile(`<g class="eye" transform="translate\((\d+) (\d+)\)">`)
 )
 
-// drawn is the disc of a card in grey, as the SVG has it: its dots and eyes, and the dark
+// drawn is the disc of a card in grey, as the SVG has it: its strokes and eyes, and the dark
 // card round it. It is discR*2*grain points wide.
 func drawn(t *testing.T, text string, grain float64) *image.Gray {
 	t.Helper()
@@ -62,13 +65,19 @@ func drawn(t *testing.T, text string, grain float64) *image.Gray {
 	at := placeRE.FindSubmatch(b)
 	paths := pathRE.FindAllSubmatch(b, -1)
 	eyes := eyeRE.FindAllSubmatch(b, -1)
-	if at == nil || len(paths) != 2 || len(eyes) != 3 {
+	if at == nil || len(paths) != 1 || len(eyes) != 3 {
 		t.Fatalf("not drawn as expected: %d paths, %d eyes", len(paths), len(eyes))
 	}
 	ox, oy, u := num(at[1]), num(at[2]), num(at[3])
-	for i, p := range paths {
-		for _, d := range dotRE.FindAllSubmatch(p[2], -1) {
-			disc(ox+(num(d[1])+.5)*u, oy+(num(d[2])+.5)*u, 0, num(p[1])/2*u, []uint8{185, 60}[i])
+	for _, l := range lineRE.FindAllSubmatch(paths[0][2], -1) {
+		for k := 0.0; k <= num(l[4]); k += .125 {
+			x, y := num(l[1])+.5, num(l[2])+.5
+			if l[3][0] == 'h' {
+				x += k
+			} else {
+				y += k
+			}
+			disc(ox+x*u, oy+y*u, 0, num(paths[0][1])/2*u, 65)
 		}
 	}
 	box := func(x, y, half, r float64, c uint8) { // a rounded square
@@ -126,17 +135,13 @@ func photo(card *image.Gray, w, h int, part, turn, tilt, noise float64) *image.G
 
 // spec: SPO-Xpeerlink-OUT-212
 func TestACameraReadsACard(t *testing.T) {
-	// the text of an access card is longer, and its dots are smaller
-	for name, text := range map[string]string{"card": long, "access card": long + long[11:len(long)*3/5]} {
+	for name, text := range map[string]string{"card": long, "access card": longer} {
 		card := drawn(t, text, 4)
 		for _, h := range []int{480, 720, 1080} {
 			if h == 480 && name != "card" {
-				continue // too coarse for so many dots
+				continue // too coarse for so many squares
 			}
 			for _, part := range []float64{.75, .85, .95} {
-				if h == 480 && part < .8 {
-					continue // the dots are three points wide
-				}
 				for look, c := range map[string][3]float64{"straight": {}, "tilted": {.03, .05, 8}, "turned": {.45, 0, 8}, "more tilted": {.1, .12, 8}, "upside down": {math.Pi, .05, 8}} {
 					got, err := Pictures{}.ReadImage(photo(card, h*4/3, h, part, c[0], c[1], c[2]))
 					if err != nil || got != text {
@@ -201,15 +206,44 @@ func TestTheInkIsDarkInEveryColour(t *testing.T) {
 	for hue := range 360 {
 		var h int
 		var l float64
-		if _, err := fmt.Sscanf(ink(hue, 0.24), "hsl(%d 72%% %f%%)", &h, &l); err != nil || h != hue {
+		if _, err := fmt.Sscanf(ink(hue, inkLight), "hsl(%d 72%% %f%%)", &h, &l); err != nil || h != hue {
 			t.Fatal(err)
 		}
-		if b := brightness(float64(h), .72, l/100); b > 0.25 {
+		if b := brightness(float64(h), .72, l/100); b > inkLight+.01 {
 			t.Errorf("hue %d is %.2f bright", hue, b)
 		}
 		if b := brightness(float64(hue), .65, .92); b < 0.85 {
 			t.Errorf("the ground of hue %d is %.2f bright", hue, b)
 		}
+	}
+}
+
+// spec: SPO-Xpeerlink-INV-213
+func TestAChangedPictureIsSeen(t *testing.T) {
+	f := face()
+	b, err := Pictures{}.Draw(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if same, known, err := (Pictures{}).Same(b, f); !same || !known || err != nil {
+		t.Errorf("the picture as drawn: %v %v %v", same, known, err)
+	}
+	for name, c := range map[string][2]string{"the title": {"Quartz pool", "Topaz pool"}, "a date in the details": {"0001-01-01", "2030-01-01"}, "one stroke": {"h1M", "h2M"}, "a colour": {"42%", "43%"}} {
+		if !bytes.Contains(b, []byte(c[0])) {
+			t.Fatalf("%s: no %q in the picture", name, c[0])
+		}
+		if same, known, err := (Pictures{}).Same(bytes.Replace(b, []byte(c[0]), []byte(c[1]), 1), f); same || !known || err != nil {
+			t.Errorf("%s was changed: %v %v %v", name, same, known, err)
+		}
+	}
+	if same, known, _ := (Pictures{}).Same(bytes.Replace(b, []byte(mark()), nil, 1), f); same || known {
+		t.Error("a picture without the number of its drawing is compared")
+	}
+	// A picture that somebody has is compared with what Draw gives today. When this
+	// fails, Draw changed: raise drawing, and put the new sum here.
+	const number, want = 3, "0bc80fcd4fc84cb53d9de273d30bb2d01952e672c511b5407b41e0e71829df9e"
+	if got := fmt.Sprintf("%x", sha256.Sum256(b)); drawing != number || got != want {
+		t.Errorf("drawing %d is %s", drawing, got)
 	}
 }
 

@@ -88,7 +88,7 @@ the stake address that the owner reads to you over the phone (spo stake export-k
 spo party card export print them there). There is no flag for them.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			raw, err := a.readCardFile(args[1])
+			raw, pic, err := a.readCardFile(args[1])
 			if err != nil {
 				return err
 			}
@@ -101,7 +101,7 @@ spo party card export print them there). There is no flag for them.`,
 				raw := raw
 				if isCard {
 					var from string
-					if raw, from, err = stakeKeyOfCard(ctx, s, env, args[0], raw); err != nil {
+					if raw, from, err = a.stakeKeyOfCard(ctx, s, env, args[0], raw, pic); err != nil {
 						return err
 					}
 					fmt.Fprintf(a.d.Out, "From the link card of %s, whose signature was checked.\n", from)
@@ -145,10 +145,13 @@ Next, for a pool with this owner:
 // active party. It returns the key file and the party's local name.
 //
 // spec: SPO-Xpeerlink-INV-207
-func stakeKeyOfCard(ctx context.Context, s *session, env *Env, name string, file []byte) ([]byte, string, error) {
+func (a *app) stakeKeyOfCard(ctx context.Context, s *session, env *Env, name string, file []byte, pic cardPicture) ([]byte, string, error) {
 	c, err := peerlink.ReadCard(env.Party.Kit, file, env.Clock.Now())
 	if err != nil {
 		return nil, "", fmt.Errorf("the link card is refused: %w", err)
+	}
+	if _, err := a.checkPicture(pic, file, c); err != nil {
+		return nil, "", err
 	}
 	var from string
 	if err := s.Store.(ports.NamedStore).View(ctx, func(rd ports.NamedReader) error {

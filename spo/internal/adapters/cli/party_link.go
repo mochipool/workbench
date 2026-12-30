@@ -322,7 +322,7 @@ func (r *partyRun) exportCard(ctx context.Context, o cardExport) error {
 	}
 	id := l.Identity()
 	l.Destroy()
-	content := peerlink.CardContent{ValidFor: o.validFor, AccessUntil: o.access}
+	content := peerlink.CardContent{ValidFor: o.validFor, AccessUntil: o.access, Title: o.title}
 	var to *party.Party
 	var dial party.NodeKey
 	if o.name != "" {
@@ -331,6 +331,10 @@ func (r *partyRun) exportCard(ctx context.Context, o cardExport) error {
 			return partyIdentityErr(err)
 		}
 		to = &p
+		if !o.access.IsZero() { // their own name for themselves: ours for them stays here
+			name := []rune(safePlain(to.Identity.Label))
+			content.Title = string(name[:min(len(name), party.MaxCardTitle)])
+		}
 	}
 	isNew := false
 	noAddress := ""
@@ -381,11 +385,7 @@ func (r *partyRun) exportCard(ctx context.Context, o cardExport) error {
 		return fmt.Errorf("the card that was made does not read back: %w", err)
 	}
 	if isPicture(o.file) {
-		whom := ""
-		if to != nil {
-			whom = safePlain(to.Identity.Label) // their own name for themselves: ours for them stays here
-		}
-		if b, err = r.a.drawCard(b, card, o.title, whom); err != nil {
+		if b, err = r.a.drawCard(b, card); err != nil {
 			return err
 		}
 	}
@@ -458,14 +458,27 @@ A wallet proof or a stake key in the card is not taken here: see spo party proof
 send and spo stake import-key.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			raw, err := a.readCardFile(args[0])
+			raw, pic, err := a.readCardFile(args[0])
 			if err != nil {
 				return err
 			}
 			if _, _, ok := peerlink.SplitCard(raw); !ok {
 				return fmt.Errorf("%s: %w (an identity document is enrolled with: spo party enroll; an invitation is read with: spo inbox import)", args[0], peerlink.ErrNotCard)
 			}
-			return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error { return r.importCard(ctx, raw) })
+			return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error {
+				if pic.is {
+					c, err := r.reread(raw)
+					if err != nil {
+						return fmt.Errorf("the link card is refused: %w", err)
+					}
+					said, err := a.checkPicture(pic, raw, c)
+					if err != nil {
+						return err
+					}
+					fmt.Fprintf(a.d.Out, "The card says: %s.\nPicture: %s.\n", cardLine(c), said)
+				}
+				return r.importCard(ctx, raw)
+			})
 		},
 	}
 }
