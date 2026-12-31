@@ -38,19 +38,22 @@ type Pictures struct{}
 
 var _ peerport.CardPictures = Pictures{}
 
-// matrix is the QR code of a text. The middle level of error correction survives a
-// scratch or a reflection; a long card has the lowest one, so that its squares stay
-// large enough for a camera.
+// matrix is the QR code of a text: as few squares as hold it, so that they are large, and
+// in those the most error correction that fits.
 func matrix(text string) (*encoder.ByteMatrix, error) {
-	const crowded = 101
-	code, err := encoder.Encoder_encode(text, decoder.ErrorCorrectionLevel_M, nil)
-	if err != nil || code.GetMatrix().GetWidth() > crowded {
-		code, err = encoder.Encoder_encode(text, decoder.ErrorCorrectionLevel_L, nil)
+	var best *encoder.ByteMatrix
+	for _, level := range []decoder.ErrorCorrectionLevel{decoder.ErrorCorrectionLevel_L, decoder.ErrorCorrectionLevel_M,
+		decoder.ErrorCorrectionLevel_Q, decoder.ErrorCorrectionLevel_H} {
+		code, err := encoder.Encoder_encode(text, level, nil)
+		if best == nil && err != nil {
+			return nil, fmt.Errorf("linkcard: the card does not fit a QR code: %w", err)
+		}
+		if err != nil || best != nil && code.GetMatrix().GetWidth() > best.GetWidth() {
+			break
+		}
+		best = code.GetMatrix()
 	}
-	if err != nil {
-		return nil, fmt.Errorf("linkcard: the card does not fit a QR code: %w", err)
-	}
-	return code.GetMatrix(), nil
+	return best, nil
 }
 
 var insideRE = regexp.MustCompile(`<metadata id="spo-card">([A-Za-z0-9:_-]+)</metadata>`)
@@ -61,7 +64,7 @@ func (p Pictures) ReadFile(file []byte) (text string, inside, picture bool, err 
 	if head := file[:min(len(file), 1024)]; bytes.Contains(head, []byte("<svg")) {
 		m := insideRE.FindSubmatch(file)
 		if m == nil {
-			return "", true, true, fmt.Errorf("%w: the SVG was not made by spo, or was saved again by another program. Take a screenshot of it and give that", peerport.ErrNoCardSeen)
+			return "", true, true, fmt.Errorf("%w: the SVG was not made by spo, or was saved again by another program. Ask its maker for the file again, or give a screenshot of it", peerport.ErrNoCardSeen)
 		}
 		return string(m[1]), true, true, nil
 	}
@@ -97,8 +100,8 @@ func (Pictures) ReadImage(img image.Image) (text string, err error) {
 		return "", peerport.ErrNoCardSeen
 	}
 	g := grey(img)
-	// the code of a card is drawn as dots. In a small or noisy picture the gaps between
-	// them are taken for light squares, until the picture is softened
+	// the code of a card is drawn as thin strokes and dots. In a small or noisy picture the
+	// gaps between them are taken for light squares, until the picture is softened
 	for _, look := range []func() *image.Gray{
 		func() *image.Gray { return g },
 		func() *image.Gray { return soften(double(g)) },

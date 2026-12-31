@@ -77,6 +77,9 @@ type cardBody struct {
 	// AccessUntil makes it an access card: its maker lets the party it is sealed to in
 	// until then (SPO-Xpeerlink-OUT-211).
 	AccessUntil int64 `json:"accessUntil,omitempty"`
+	// Title is the line under the name on the picture of the card; of an access card, the
+	// name that whom it is for has chosen.
+	Title string `json:"title,omitempty"`
 }
 
 // Card is a card file that was read and verified.
@@ -97,6 +100,8 @@ type Card struct {
 	ValidUntil time.Time
 	// AccessUntil is the end of the access an access card grants, zero for any other.
 	AccessUntil time.Time
+	// Title is a text of the card's maker, signed with the rest.
+	Title string
 }
 
 // Sealed reports that only one party can open the card.
@@ -186,6 +191,9 @@ func ReadCard(kit partyport.IdentityKit, file []byte, now time.Time) (Card, erro
 	if len(b.Address) > party.MaxAddressBytes || len(b.Proof) > maxCardProof || len(b.Stake) > party.MaxCardStakeKeys {
 		return Card{}, fmt.Errorf("%w: a part of it is too large", ErrNotCard)
 	}
+	if err := party.CheckCardTitle(b.Title); err != nil {
+		return Card{}, fmt.Errorf("%w: %v", ErrNotCard, err)
+	}
 	seen := map[string]bool{}
 	for _, s := range b.Stake {
 		if !stakeName.MatchString(s.Name) || seen[s.Name] || len(s.Key) == 0 || len(s.Key) > maxCardStakeKey {
@@ -193,7 +201,7 @@ func ReadCard(kit partyport.IdentityKit, file []byte, now time.Time) (Card, erro
 		}
 		seen[s.Name] = true
 	}
-	c.Address, c.Proof, c.Stake = b.Address, b.Proof, b.Stake
+	c.Address, c.Proof, c.Stake, c.Title = b.Address, b.Proof, b.Stake, b.Title
 	return c, nil
 }
 
@@ -208,6 +216,8 @@ type CardContent struct {
 	ValidFor time.Duration
 	// AccessUntil makes a sealed card an access card that ends then.
 	AccessUntil time.Time
+	// Title is printed on the picture of the card.
+	Title string
 }
 
 // ExportCard makes this device's card. With to, the address and the key this
@@ -235,7 +245,10 @@ func (s Service) ExportCard(ctx context.Context, to *party.Party, c CardContent,
 	defer local.Destroy()
 	now := s.Clock.Now()
 	f := cardFile{Version: 2, Identity: doc}
-	b := cardBody{Created: now.Unix(), Proof: c.Proof, Stake: c.Stake}
+	b := cardBody{Created: now.Unix(), Proof: c.Proof, Stake: c.Stake, Title: c.Title}
+	if err := party.CheckCardTitle(c.Title); err != nil {
+		return nil, err
+	}
 	seal := party.MaxCardLifetime
 	if !c.AccessUntil.IsZero() {
 		if to == nil {

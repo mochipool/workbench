@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -33,7 +32,6 @@ const (
 	pictureLife = 365 * 24 * time.Hour
 	// maxPictureFile bounds a picture that is read: a telephone's photograph fits.
 	maxPictureFile = 32 << 20
-	maxCardTitle   = 48
 	// scanFor is how long a scan keeps the camera on.
 	scanFor = 3 * time.Minute
 	dayTime = "2006-01-02 15:04 MST"
@@ -74,74 +72,135 @@ func accessEnd(s string, now time.Time) (time.Time, error) {
 // of it (SVG, PNG, JPEG or GIF), or an identity document.
 //
 // spec: SPO-Xpeerlink-OUT-212
-func (a *app) readCardFile(path string) ([]byte, error) {
+func (a *app) readCardFile(path string) ([]byte, cardPicture, error) {
+	var pic cardPicture
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, pic, err
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, maxPictureFile+1))
 	if err != nil {
-		return nil, err
+		return nil, pic, err
 	}
 	if a.d.Cards != nil && len(b) <= maxPictureFile {
 		text, inside, picture, err := a.d.Cards.ReadFile(b)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+			return nil, pic, fmt.Errorf("%s: %w", path, err)
 		}
 		if picture {
+			pic.is = true
 			if inside {
+				pic.svg = b
 				b, err = peerlink.FromInside(text)
 			} else {
 				b, err = peerlink.FromText(text)
 			}
 			if err != nil {
-				return nil, fmt.Errorf("%s: the QR code in it: %w", path, err)
+				return nil, pic, fmt.Errorf("%s: the card in it: %w", path, err)
 			}
 		}
 	}
 	if len(b) > peerlink.MaxCardFile {
-		return nil, fmt.Errorf("%s is larger than a link card may be", path)
+		return nil, pic, fmt.Errorf("%s is larger than a link card may be", path)
 	}
-	return b, nil
+	return b, pic, nil
 }
 
-// drawCard draws a card file. The first four groups of the fingerprint are not on the
-// picture: who takes the card in must hear them from its maker (SPO-Xparty-PR-001).
+// cardPicture is where a card came from: svg is the file when it was one that spo drew.
+type cardPicture struct {
+	is  bool
+	svg []byte
+}
+
+// checkPicture compares an SVG with the card inside it, whose signature was checked: it
+// draws the card again. A program reads the card inside, and a person the picture, so the
+// two must say the same. It returns what the operator is told, "" for no picture.
 //
-// spec: SPO-Xpeerlink-OUT-212, SPO-Xpeerlink-OUT-211
-func (a *app) drawCard(file []byte, c peerlink.Card, title, to string) ([]byte, error) {
-	if a.d.Cards == nil {
-		return nil, errors.New("this build cannot draw a card: write it to a file whose name does not end in .svg")
+// spec: SPO-Xpeerlink-INV-213
+func (a *app) checkPicture(pic cardPicture, file []byte, c peerlink.Card) (string, error) {
+	const look = "Compare the picture with the line above: that line is signed, the letters on a picture are not"
+	if !pic.is {
+		return "", nil
 	}
-	text, err := peerlink.CardText(file)
+	if pic.svg == nil {
+		return "only its QR code was read. " + look, nil
+	}
+	face, err := cardFace(file, c)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	inside, err := peerlink.CardInside(file)
-	if err != nil {
-		return nil, err
+	same, known, err := a.d.Cards.Same(pic.svg, face)
+	switch {
+	case err != nil:
+		return "", err
+	case !known:
+		return "not drawn by this version of spo, so it was not compared. " + look, nil
+	case !same:
+		return "", errors.New("the picture does not show what the signed card inside it says: it was changed after its maker drew it, or saved again by another program. Nothing was taken from it. Ask its maker for the file again")
 	}
-	fp := c.Document.Identity.Fingerprint()
-	face := peerport.CardFace{Kind: "OPERATOR CARD", Name: c.Document.Identity.Label, Title: title, Text: text, Inside: inside,
-		Art:   sha256.Sum256(append([]byte("spo/card-art/v1"), fp[:]...)),
+	return "checked: it shows exactly what its maker signed", nil
+}
+
+// cardLine is what a card says on its front, for the operator.
+func cardLine(c peerlink.Card) string {
+	f := cardWords(c)
+	out := f.Kind + ", " + strconv.Quote(safePlain(f.Name))
+	if f.Title != "" {
+		out += ", " + strconv.Quote(safePlain(f.Title))
+	}
+	return out + ", " + strings.Join(f.Lines, ", ")
+}
+
+// cardWords are the words on a card. The first four groups of the fingerprint are not on
+// the picture: who takes the card in must hear them from its maker (SPO-Xparty-PR-001).
+func cardWords(c peerlink.Card) peerport.CardFace {
+	f := peerport.CardFace{Kind: "OPERATOR CARD", Name: c.Document.Identity.Label, Title: c.Title, Made: c.Created, Until: c.ValidUntil,
 		Lines: []string{"until " + c.ValidUntil.Format("2 January 2006")}}
-	if face.Name == "" {
-		face.Name = "A pool operator"
+	if f.Name == "" {
+		f.Name = "A pool operator"
 	}
 	if !c.AccessUntil.IsZero() {
+		to := c.Title
 		if to == "" {
 			to = "one party"
 		}
-		face.Kind, face.Title = "ACCESS CARD", "for "+to
-		face.Lines = []string{"until " + c.AccessUntil.Format("2 January 2006, 15:04 MST")}
+		f.Kind, f.Title = "ACCESS CARD", "for "+to
+		f.Lines = []string{"until " + c.AccessUntil.Format("2 January 2006, 15:04 MST")}
 	}
-	return a.d.Cards.Draw(face)
+	return f
+}
+
+// cardFace is the picture of a card file. Everything in it comes from the signed content.
+//
+// spec: SPO-Xpeerlink-OUT-212, SPO-Xpeerlink-OUT-211
+func cardFace(file []byte, c peerlink.Card) (f peerport.CardFace, err error) {
+	f = cardWords(c)
+	if f.Text, err = peerlink.CardText(file); err != nil {
+		return f, err
+	}
+	if f.Inside, err = peerlink.CardInside(file); err != nil {
+		return f, err
+	}
+	fp := c.Document.Identity.Fingerprint()
+	f.Art = sha256.Sum256(append([]byte("spo/card-art/v1"), fp[:]...))
+	return f, nil
+}
+
+func (a *app) drawCard(file []byte, c peerlink.Card) ([]byte, error) {
+	if a.d.Cards == nil {
+		return nil, errors.New("this build cannot draw a card: write it to a file whose name does not end in .svg")
+	}
+	f, err := cardFace(file, c)
+	if err != nil {
+		return nil, err
+	}
+	return a.d.Cards.Draw(f)
 }
 
 func checkTitle(s string) error {
-	if utf8.RuneCountInString(s) > maxCardTitle || s != safePlain(s) {
-		return fmt.Errorf("--title is one line of at most %d characters", maxCardTitle)
+	if party.CheckCardTitle(s) != nil || s != safePlain(s) {
+		return fmt.Errorf("--title is one line of at most %d characters", party.MaxCardTitle)
 	}
 	return nil
 }

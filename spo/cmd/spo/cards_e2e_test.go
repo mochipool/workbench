@@ -19,8 +19,8 @@ import (
 )
 
 var (
-	qrDotRE  = regexp.MustCompile(`M(\d+) (\d+)h0`)
-	qrPathRE = regexp.MustCompile(`<path id="dots" [^>]* d="([^"]+)"`)
+	qrLineRE = regexp.MustCompile(`M(\d+) (\d+)([hv])(\d+)`)
+	qrPathRE = regexp.MustCompile(`<path id="code" [^>]* d="([^"]+)"`)
 )
 
 // screenshot is what a person sees of the QR code of an SVG: the squares that are drawn,
@@ -36,9 +36,17 @@ func screenshot(t *testing.T, svg string, scale int) *image.Gray {
 		t.Fatal("no QR code is drawn")
 	}
 	n := func(s string) int { v, _ := strconv.Atoi(s); return v }
-	dots, side := qrDotRE.FindAllStringSubmatch(string(m[1]), -1), 0
-	for _, d := range dots {
-		side = max(side, n(d[1])+1, n(d[2])+1)
+	type square struct{ x, y int }
+	var dots []square
+	side := 0
+	for _, l := range qrLineRE.FindAllStringSubmatch(string(m[1]), -1) {
+		for k := range n(l[4]) + 1 {
+			d := square{n(l[1]) + k, n(l[2])}
+			if l[3] == "v" {
+				d = square{n(l[1]), n(l[2]) + k}
+			}
+			dots, side = append(dots, d), max(side, d.x+1, d.y+1)
+		}
 	}
 	t.Logf("%s: a QR code of %d squares a side", filepath.Base(svg), side)
 	const edge = 4
@@ -57,7 +65,7 @@ func screenshot(t *testing.T, svg string, scale int) *image.Gray {
 		}
 	}
 	for _, d := range dots {
-		ring(float64(n(d[1]))+.5, float64(n(d[2]))+.5, 0, .47)
+		ring(float64(d.x)+.5, float64(d.y)+.5, 0, .47)
 	}
 	far := float64(side) - 3.5
 	for _, e := range [][2]float64{{3.5, 3.5}, {far, 3.5}, {3.5, far}} {
@@ -138,6 +146,26 @@ func TestJourney02CardsAsPictures(t *testing.T) {
 		}
 	}
 
+	// the picture is checked against the signed card inside it
+	svg, _ := os.ReadFile(at("alice.svg"))
+	mustHave(t, string(svg), "<dc:creator>alice</dc:creator>", "<dc:description>Quartz pool &amp; $alice</dc:description>")
+	for n, c := range map[string][3]string{
+		"letters.svg": {">Quartz pool &amp; $alice</text>", ">Topaz pool</text>", "does not show what the signed card"},
+		"details.svg": {"<dc:creator>alice", "<dc:creator>carol", "does not show what the signed card"},
+		"mark.svg":    {"spo card, drawing", "another drawing", "not compared"},
+	} {
+		if !strings.Contains(string(svg), c[0]) {
+			t.Fatalf("%s: no %q", n, c[0])
+		}
+		if err := os.WriteFile(at(n), []byte(strings.ReplaceAll(string(svg), c[0], c[1])), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := bob.try([]string{bob.groups}, "party", "enroll", at(n), "--as", "alice", "--role", "signer") // the wrong groups
+		if err == nil || !strings.Contains(out+err.Error(), c[2]) {
+			t.Errorf("%s: %v\n%s", n, err, out)
+		}
+	}
+
 	// bob's card before alice's camera
 	cam := &table{card: screenshot(t, at("bob.svg"), 5)}
 	scanCamera = cam
@@ -163,7 +191,7 @@ func TestJourney02CardsAsPictures(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
-	mustHave(t, bob.answer([]string{alice.groups}, "party", "enroll", at("screenshot.png"), "--as", "alice", "--role", "signer"), "Enrolled alice.", "Imported the link card of alice")
+	mustHave(t, bob.answer([]string{alice.groups}, "party", "enroll", at("screenshot.png"), "--as", "alice", "--role", "signer"), `OPERATOR CARD, "alice", "Quartz pool & $alice", until `, "only its QR code was read", "Enrolled alice.", "Imported the link card of alice")
 
 	a, b := alice.start("session"), bob.start("session")
 	a.waitFor(t, "bob is online")
@@ -203,6 +231,10 @@ func TestJourney02AccessForAnAfternoon(t *testing.T) {
 	mustHave(t, alice.answer([]string{bob.groups}, "party", "enroll", at("bob.svg"), "--as", "guest", "--role", "signer", "--valid-for", "2h"), "temporary access until")
 	mustHave(t, alice.do("party", "card", "access", "guest", at("for-bob.svg"), "--valid-for", "4h"), "lets guest in until", "sealed: only guest can open it")
 	screenshot(t, at("for-bob.svg"), 1)
+	if keep := os.Getenv("SPO_CARD_DIR"); keep != "" {
+		b, _ := os.ReadFile(at("for-bob.svg"))
+		os.WriteFile(filepath.Join(keep, "for-bob.svg"), b, 0o600)
+	}
 	raw, _ := os.ReadFile(at("for-bob.svg"))
 	mustHave(t, string(raw), "ACCESS CARD", ">for bob<", ">until ")
 	if strings.Contains(string(raw), "guest") {
@@ -212,7 +244,7 @@ func TestJourney02AccessForAnAfternoon(t *testing.T) {
 	if out, err := carol.try([]string{alice.groups}, "party", "enroll", at("for-bob.svg"), "--as", "alice", "--role", "signer"); err == nil {
 		t.Errorf("carol took bob's access card:\n%s", out)
 	}
-	mustHave(t, bob.answer([]string{alice.groups}, "party", "enroll", at("for-bob.svg"), "--as", "alice", "--role", "signer"), "access      until", "temporary access until", "Imported the link card of alice")
+	mustHave(t, bob.answer([]string{alice.groups}, "party", "enroll", at("for-bob.svg"), "--as", "alice", "--role", "signer"), "checked: it shows exactly what its maker signed", `ACCESS CARD, "alice", "for bob", until `, "access      until", "temporary access until", "Imported the link card of alice")
 
 	a, b := alice.start("session"), bob.start("session")
 	a.waitFor(t, "guest is online")
