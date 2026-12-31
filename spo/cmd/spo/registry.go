@@ -14,7 +14,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/tokenmeta"
 )
 
-// registryURL is the token-registry server in effect: spo.toml's [registry]
+// registryURL is the token-registry server in effect: config.toml's [registry]
 // url, else the public server of mainnet. The test networks have none: the
 // upstream testnet host no longer resolves (adapters/tokenregistry), so the
 // operator names a server of their own.
@@ -36,16 +36,16 @@ func registryURL(o cli.WireOptions) string {
 func wireRegistry(env *cli.Env, o cli.WireOptions) {
 	url := registryURL(o)
 	if o.Config.Registry != nil && o.Config.Registry.URL == cli.HostOff {
-		env.Absent(cli.CapTokenRegistry, "the token registry is switched off ([registry] url in spo.toml is \"off\")")
+		env.Absent(cli.CapTokenRegistry, "the token registry is switched off ([registry] url in config.toml is \"off\")")
 		return
 	}
 	if url == "" {
-		env.Absent(cli.CapTokenRegistry, fmt.Sprintf("the %s network has no working token-registry server (the upstream testnet host no longer resolves): set url in the [registry] section of spo.toml", o.Config.Network))
+		env.Absent(cli.CapTokenRegistry, fmt.Sprintf("the %s network has no working token-registry server (the upstream testnet host no longer resolves): set url in the [registry] section of config.toml", o.Config.Network))
 		return
 	}
 	c, err := tokenregistry.New(tokenregistry.Config{BaseURL: url})
 	if err != nil {
-		env.Absent(cli.CapTokenRegistry, "the [registry] url in spo.toml is unusable: "+err.Error())
+		env.Absent(cli.CapTokenRegistry, "the [registry] url in config.toml is unusable: "+err.Error())
 		return
 	}
 	env.Registry = c

@@ -59,7 +59,7 @@ func removals(f *ast.File) (n int) {
 
 // workspaceNames are the names of the files that init makes, and what the sealed store
 // puts behind the name of its own.
-var workspaceNames = []string{"workspace.spo", "workspace.spo.init-pending", "spo.toml", ".head", ".head.lock", "-wal", "-shm", "-journal"}
+var workspaceNames = []string{"workspace.spo", "workspace.spo.init-pending", "config.toml", ".head", ".head.lock", "-wal", "-shm", "-journal"}
 
 func workspaceNamesIn(f *ast.File) (out []string) {
 	ast.Inspect(f, func(x ast.Node) bool {
@@ -84,7 +84,7 @@ func TestNoCommandRemovesAWorkspaceItself(t *testing.T) {
 		}
 	})
 	ratchet(t, "removals of a file", got, cliRemovals)
-	f := parsed(t, "func f() { os.Remove(a + \"-wal\"); defer os.RemoveAll(b); os.Rename(a, b); files.Remove(c); g(\"spo.toml\", \"see spo.toml\") }\n")
+	f := parsed(t, "func f() { os.Remove(a + \"-wal\"); defer os.RemoveAll(b); os.Rename(a, b); files.Remove(c); g(\"config.toml\", \"see config.toml\") }\n")
 	if n, names := removals(f), workspaceNamesIn(f); n != 3 || len(names) != 2 {
 		t.Errorf("the check does not bite: %d %q", n, names)
 	}
@@ -218,7 +218,7 @@ func TestNoFieldOfTheCommandsIsAnOperationWithACredential(t *testing.T) {
 	}
 }
 
-// settingsWrites is how often a command writes spo.toml back whole. Naming and ordering
+// settingsWrites is how often a command writes config.toml back whole. Naming and ordering
 // the providers is not among them: that is app/providerkey over ports/providerport.
 var settingsWrites = map[string]int{
 	"internal/adapters/cli/app.go":       1, // saveConfig, which refuses an untrusted file
@@ -245,7 +245,7 @@ func TestTheProviderSettingsAreWrittenThroughTheirPort(t *testing.T) {
 			got[rel] = n
 		}
 	})
-	ratchet(t, "writes of spo.toml", got, settingsWrites)
+	ratchet(t, "writes of config.toml", got, settingsWrites)
 	if n := settingsWritten(parsed(t, "func f() { a.saveConfig(c); a.d.Config.Save(w, c); x.Save(c); a.d.Config.Load(w) }\n")); n != 2 {
 		t.Errorf("the check does not bite: %d", n)
 	}

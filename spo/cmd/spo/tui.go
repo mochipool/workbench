@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/cli"
+	"github.com/mochipool/workbench/spo/internal/adapters/config"
 	"github.com/mochipool/workbench/spo/internal/adapters/tui"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/tty"
@@ -91,7 +92,7 @@ const defaultIdleLock = 15 * time.Minute
 // idleLockOff warns that the screen never locks on its own.
 const idleLockOff = "the idle lock is OFF ([tui] idle_lock = 0): whoever sits down here can read and send. ctrl+l locks now"
 
-// tuiLock reads [tui] of spo.toml. A file that cannot be read gives the
+// tuiLock reads [tui] of config.toml. A file that cannot be read gives the
 // defaults: the lock is on.
 //
 // spec: SPO-Xmail-IF-046
@@ -111,7 +112,7 @@ func tuiLock(dir string) *tui.LockOptions {
 	return l
 }
 
-// tuiLook reads the look of [tui] in spo.toml: its theme, glyphs and motion. A
+// tuiLook reads the look of [tui] in config.toml: its theme, glyphs and motion. A
 // file that cannot be read, or none of these keys, gives "auto", "auto", "on".
 //
 // spec: SPO-Xmail-IF-705
@@ -207,7 +208,9 @@ func sessionFlags(cmd *cobra.Command) (args []string, dir string, err error) {
 	return args, dir, err
 }
 
-// workspaceStatus reads the header without opening the workspace: spo.toml is
+const setupUnfinished = "the setup is not finished: run init"
+
+// workspaceStatus reads the header without opening the workspace: config.toml is
 // public, and whether the sealed file exists is a stat.
 func workspaceStatus(dir string, globals []string) tui.Status {
 	s := tui.Status{Workspace: dir}
@@ -223,8 +226,10 @@ func workspaceStatus(dir string, globals []string) tui.Status {
 		s.Network, s.Mode = cfg.Network, cfg.Mode
 	case errors.Is(err, os.ErrNotExist):
 		s.State, s.Empty = "no workspace here: run init", true
+	case errors.Is(err, config.ErrIncomplete):
+		s.State, s.Empty = setupUnfinished, true
 	default:
-		s.State = "spo.toml: " + err.Error()
+		s.State = "settings: " + err.Error()
 	}
 	if pl, err := newStatePlaces().resolve(storeFlagOf(globals), dir); err != nil {
 		s.State = "store: " + err.Error()
@@ -235,7 +240,7 @@ func workspaceStatus(dir string, globals []string) tui.Status {
 			s.State = "sealed, at " + pl.String() + ": fetched while a command runs"
 		}
 	}
-	if s.State == "" || s.State == "no workspace here: run init" {
+	if s.State == "" || s.Empty {
 		if _, err := os.Lstat(filepath.Join(dir, cli.WorkspaceFile)); err == nil {
 			s.Empty = false
 			s.State = "sealed, closed between commands"

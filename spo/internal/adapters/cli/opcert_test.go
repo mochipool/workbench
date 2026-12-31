@@ -199,7 +199,7 @@ func seedPool(t *testing.T, dir string) {
 //
 // Decisions: the pool is the one required argument (IF-001); the counter is
 // the explicit flag --counter (IF-002) and is a number or the command is
-// refused by the parser. With no spo.toml and no --offline the mode is
+// refused by the parser. With no config.toml and no --offline the mode is
 // unknown, so the command refuses before it touches the workspace; online
 // mode names the adapter that is missing.
 func TestOpcertIssueArguments(t *testing.T) {

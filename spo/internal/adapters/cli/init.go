@@ -30,7 +30,7 @@ func (a *app) initCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "init --network <mainnet|preprod|preview> [--mode online|light|offline]",
 		Short: "Create a sealed workspace in the workspace directory",
-		Long: `Create workspace.spo (the sealed store) and spo.toml (non-secret settings).
+		Long: `Create workspace.spo (the sealed store) and config.toml (non-secret settings).
 
 The passphrase is asked for twice without echo, or read from --passphrase-fd.
 A recovery key is shown once: write it down, then type back its last group.
@@ -63,6 +63,13 @@ lost or broken: make one with spo store backup, and keep it somewhere else.`,
 			ctx := cmd.Context()
 			if a.upstream {
 				return errors.New("init creates a sealed workspace; --upstream-layout does not apply")
+			}
+			// SPO_NETWORK and SPO_MODE stand in for the flags
+			if cfg, err := a.d.Config.Load(a.workspace); err == nil && network == "" && !a.settingsThere() {
+				network = cfg.Network
+				if !cmd.Flags().Changed("mode") {
+					mode = cfg.Mode
+				}
 			}
 			// a person at a terminal who did not name the network is asked it
 			if network == "" && !yes && !a.passphraseFDSet() && !cmd.Flags().Changed("recovery-key-fd") {
@@ -274,6 +281,11 @@ func (a *app) tellCreated(made bool, cfg WorkspaceConfig, policy string) {
 }
 
 func (a *app) configPath() string { return a.workspace + string(os.PathSeparator) + configFile }
+
+// settingsThere: the workspace directory has a settings file, by its name now or before.
+func (a *app) settingsThere() bool {
+	return exists(a.configPath()) || exists(a.workspace+string(os.PathSeparator)+"spo.toml")
+}
 
 // providerStatement says what a chain provider learns (ADR 0006).
 func providerStatement(name, url string) string {

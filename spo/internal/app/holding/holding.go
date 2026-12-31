@@ -30,7 +30,7 @@ import (
 type Service struct {
 	appmail.Intake
 	// Unpadded gives holders the envelopes at their own length ([mail]
-	// hold_padding = false in spo.toml).
+	// hold_padding = false in config.toml).
 	Unpadded bool
 }
 

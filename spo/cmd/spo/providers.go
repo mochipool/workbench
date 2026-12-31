@@ -10,7 +10,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 )
 
-// The web provider kinds are wired here, one per section of spo.toml.
+// The web provider kinds are wired here, one per section of config.toml.
 
 // wireLightProviders wires light mode from the configured providers
 // (ADR 0006). Koios, when configured, is wired as before; Ogmios is then

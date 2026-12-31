@@ -43,7 +43,7 @@ func TestInitRefusesAFileForTheRecoveryKeyAndLeavesNoWorkspaceWhenDeliveryFails(
 	if err == nil || !strings.Contains(err.Error(), "was removed") {
 		t.Fatalf("%v", err)
 	}
-	for _, n := range []string{cli.WorkspaceFile, "spo.toml"} {
+	for _, n := range []string{cli.WorkspaceFile, "config.toml"} {
 		if _, serr := os.Stat(filepath.Join(dir, n)); serr == nil {
 			t.Errorf("%s was left behind with its recovery key undelivered", n)
 		}

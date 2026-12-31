@@ -70,8 +70,8 @@ func TestASignedCheckpointBesideAWorkspaceInABucket(t *testing.T) {
 	attach := func(args ...string) (string, string, error) {
 		dir := filepath.Join(t.TempDir(), "ws")
 		out, err := run(dir, append([]string{"store", "attach", homeURL, "--network", "preview"}, args...)...)
-		if err != nil && exists(filepath.Join(dir, "spo.toml")) {
-			t.Fatal("a refused attach wrote spo.toml")
+		if err != nil && exists(filepath.Join(dir, "config.toml")) {
+			t.Fatal("a refused attach wrote config.toml")
 		}
 		return dir, out, err
 	}

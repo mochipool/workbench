@@ -2,7 +2,7 @@ package theme
 
 import "strings"
 
-// Settings are the [tui] keys of spo.toml that choose the look; "" is the
+// Settings are the [tui] keys of config.toml that choose the look; "" is the
 // default of each.
 type Settings struct {
 	Theme  string // auto (default), dark, light, mono

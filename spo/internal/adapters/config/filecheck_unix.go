@@ -8,13 +8,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"runtime"
 	"syscall"
 
 	"golang.org/x/sys/unix"
 )
 
-// processUID is the owner spo.toml must have to name a backend (a test's seam).
+// processUID is the owner config.toml must have to name a backend (a test's seam).
 var processUID = os.Getuid
 
 // beyondModeBits checks what the mode bits do not show of the open file and its
@@ -30,7 +31,7 @@ func unreadAccessLists() error {
 	return fmt.Errorf("cannot be trusted here: %w. Vault and KMS unlock and [store] location are not supported on the BSDs (this is %s): an access control list can let another user write a file whatever its mode says, and this tool does not read it there", ErrPlatformUnchecked, runtime.GOOS)
 }
 
-// readFile reads spo.toml of dir and decides whether it may name a Vault or KMS
+// readFile reads the settings file p and decides whether it may name a Vault or KMS
 // backend on what was read (SPO-Xunlock-PRE-050). The workspace directory is
 // opened first and checked through its descriptor (fstat), and the file is
 // opened relative to that descriptor (openat, O_NOFOLLOW) and checked through
@@ -45,8 +46,8 @@ func unreadAccessLists() error {
 // Not checked: the directories above the workspace directory, and whether the
 // workspace directory itself was reached through a symbolic link (the path to
 // it is the user's own choice, as with -C).
-func readFile(dir string) (data []byte, untrusted error, err error) {
-	p := Path(dir)
+func readFile(p string) (data []byte, untrusted error, err error) {
+	dir, name := filepath.Dir(p), filepath.Base(p)
 	d, err := os.Open(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -62,11 +63,11 @@ func readFile(dir string) (data []byte, untrusted error, err error) {
 	}
 	defer d.Close()
 	dfd := int(d.Fd())
-	fd, err := unix.Openat(dfd, FileName, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	fd, err := unix.Openat(dfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ELOOP) {
 		// a symbolic link: read through it as before for every other setting
 		untrusted = errors.New("is a symbolic link (the file itself must be in the workspace directory)")
-		fd, err = unix.Openat(dfd, FileName, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		fd, err = unix.Openat(dfd, name, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	}
 	if err != nil {
 		return nil, nil, &fs.PathError{Op: "open", Path: p, Err: err}
@@ -163,7 +164,7 @@ func ownerAndMode(st os.FileInfo) error {
 // directoryCheck checks the workspace directory through the descriptor the file
 // was opened under: owned by this process's user or root, and not writable by
 // group or others. The sticky bit is not enough: in a directory such as /tmp
-// another user can create spo.toml before the user does.
+// another user can create config.toml before the user does.
 func directoryCheck(d *os.File, dir string) error {
 	st, err := d.Stat()
 	if err != nil || !st.IsDir() {

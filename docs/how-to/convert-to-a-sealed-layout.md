@@ -131,7 +131,7 @@ A damaged or forged directory is refused as `store verify --layout` refuses it, 
 | `workspace checkpoint-key show` | Prints the checkpoint key record, or says there is none. |
 | `version`, `toolchain check` | Do not use the directory. |
 
-**What is refused, and why.** Every other command is refused with the error above, before the terminal, the credential or an authenticator is asked. They write (a key, a certificate, a counter, an audit event), or they need the configuration `spo.toml` or the transfer file or a place for their own files, and a layout holds none of these. This includes `pool opcert issue`, `pool kes generate`, `wallet send`, `store backup`, `workspace export` and `node export`. A test walks the command tree, so a command added later is refused until it is classified.
+**What is refused, and why.** Every other command is refused with the error above, before the terminal, the credential or an authenticator is asked. They write (a key, a certificate, a counter, an audit event), or they need the configuration `config.toml` or the transfer file or a place for their own files, and a layout holds none of these. This includes `pool opcert issue`, `pool kes generate`, `wallet send`, `store backup`, `workspace export` and `node export`. A test walks the command tree, so a command added later is refused until it is classified.
 
 **Keys.**
 
@@ -154,7 +154,7 @@ spo -C newws store convert --from-layout /media/backup/spo-layout --pin PIN --ne
 spo -C newws store verify --deep
 ```
 
-The first command is optional (the second runs the same checks). The second writes `workspace.spo` and `spo.toml` (a layout does not hold `spo.toml`, so `--network` is needed in an empty directory; the mode is offline) and records the pin beside the new workspace file, so that `store convert --to-layout` from the new machine continues the layout's chain. Cold-role records are carried exactly as stored; to sign with one you need the cold factor, as always.
+The first command is optional (the second runs the same checks). The second writes `workspace.spo` and `config.toml` (a layout does not hold `config.toml`, so `--network` is needed in an empty directory; the mode is offline) and records the pin beside the new workspace file, so that `store convert --to-layout` from the new machine continues the layout's chain. Cold-role records are carried exactly as stored; to sign with one you need the cold factor, as always.
 
 ## Import a layout: `store convert --from-layout`
 

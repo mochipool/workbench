@@ -34,7 +34,7 @@ func (a *app) catalystStatusCommand() *cobra.Command {
 
 The numbers are the service's own, from the snapshot it names, by its own rules;
 spo verifies none of them against the chain. The service learns the keys asked
-about. Its host is [catalyst] url in spo.toml ("off" switches it off); mainnet
+about. Its host is [catalyst] url in config.toml ("off" switches it off); mainnet
 and preprod default to the Catalyst API upstream uses, preview has none. Not in
 offline mode.
 

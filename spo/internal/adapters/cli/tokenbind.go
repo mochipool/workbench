@@ -1,7 +1,7 @@
 package cli
 
 // A stored provider API key belongs to one endpoint (app/providerkey). What is
-// here is the endpoint that spo.toml names and what the operator is told.
+// here is the endpoint that config.toml names and what the operator is told.
 
 import (
 	"errors"
@@ -78,12 +78,12 @@ func (a *app) keyFor(cmd *cobra.Command, s *session, o WireOptions, kind, record
 		if why == nil {
 			why = o.Config.RewriteRefusal
 		}
-		withheld("spo.toml cannot be trusted to name its endpoint. %s", shown(why.Error()))
+		withheld("config.toml cannot be trusted to name its endpoint. %s", shown(why.Error()))
 	case noEndpoint != nil: // nothing to send it to; the wiring says what is wrong
 	case f.Origin == "":
-		withheld("it was stored by an earlier version, without the endpoint it belongs to. spo.toml names %s; if that is the endpoint you mean, store the key again with: spo provider token set %s", shown(want), kind)
+		withheld("it was stored by an earlier version, without the endpoint it belongs to. config.toml names %s; if that is the endpoint you mean, store the key again with: spo provider token set %s", shown(want), kind)
 	default:
-		withheld("it was stored for %s, and spo.toml names %s. If you changed the endpoint yourself, store the key again with: spo provider token set %s", shown(f.Origin), shown(want), kind)
+		withheld("it was stored for %s, and config.toml names %s. If you changed the endpoint yourself, store the key again with: spo provider token set %s", shown(f.Origin), shown(want), kind)
 	}
 	return nil, nil
 }

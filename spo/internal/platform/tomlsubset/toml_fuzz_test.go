@@ -2,7 +2,7 @@ package tomlsubset
 
 import "testing"
 
-// The reader of spo.toml: no panic on any text, under either set of options.
+// The reader of config.toml: no panic on any text, under either set of options.
 func FuzzParse(f *testing.F) {
 	f.Add([]byte("[chain]\nmode = \"online\" # c\n[[store.sink]]\nx = [\"a\", \"b\"]\ny = 12\nz = true\n"))
 	f.Add([]byte("a = \"\\u0041\"\n[a.b]\n"))

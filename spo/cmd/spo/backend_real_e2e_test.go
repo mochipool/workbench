@@ -27,7 +27,7 @@ func realVaultTOML(addr, ca, mount, key string) string {
 
 func setVault(t *testing.T, dir, section string) {
 	t.Helper()
-	p := filepath.Join(dir, "spo.toml")
+	p := filepath.Join(dir, "config.toml")
 	b, err := os.ReadFile(p)
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +80,7 @@ func TestRealVaultThroughTheCommandLayer(t *testing.T) {
 			t.Cleanup(func() { derpRegion = nil })
 			w := newPartyWorld(t, true)
 			dir := w.bob
-			if err := os.WriteFile(filepath.Join(dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"online\"\n"), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("network = \"preview\"\nmode = \"online\"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			setVault(t, dir, realVaultTOML(v.Addr, v.CAFile, mount, key))

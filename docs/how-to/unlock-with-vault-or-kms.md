@@ -1,12 +1,12 @@
 # Unlock with a Vault or KMS key
 
-Reference: [`spo-cli.md`](../reference/spo-cli.md) and [`spo-toml.md`](../reference/spo-toml.md). Background: [ADR 0011](../explanation/adr/0011-key-custody-and-unlock.md), decisions 5 and 6.
+Reference: [`spo-cli.md`](../reference/spo-cli.md) and [`config-toml.md`](../reference/config-toml.md). Background: [ADR 0011](../explanation/adr/0011-key-custody-and-unlock.md), decisions 5 and 6.
 
 **What has been tested.** The Vault client ran against real servers: Vault 2.2.3 and 1.13.0, and OpenBao 2.7.4, with TLS, raft storage and a policy as below. The KMS client ran only against emulators (moto and LocalStack), **never against AWS**. Try KMS on a throw-away workspace first. The list and the command to run the tests on your own service are in [Tests against real services](../development/real-service-tests.md).
 
 ## Where it works
 
-**Linux and macOS.** `spo.toml` says where your token goes, so the tool must be able to tell that nobody else may change it. On macOS that includes two more things. `spo.toml` and the workspace directory must have no access control list, whatever the list says (`ls -le` shows it, `chmod -N` removes it). macOS itself puts a list on `Documents`, `Desktop` and a few other folders of your home directory, so do not use one of those as the workspace directory itself; a folder inside it is fine. And the workspace directory must not be on a volume that ignores ownership, which is the usual setting of an external drive (Finder, Get Info, "Ignore ownership on this volume"): every user of the computer has the owner's rights there. Vault and KMS unlock are **not supported on the BSDs**, where the tool does not read access control lists: `add-backend` and an unlock through a backend slot refuse there, before anything is read, asked or sent; every other command works, and a workspace that has a backend slot opens with `--unlock passphrase` or `--unlock fido2`. **Windows is not supported at all** (`spo` says so and exits). The macOS check has run in CI on a Mac only, not yet on an operator's machine.
+**Linux and macOS.** `config.toml` says where your token goes, so the tool must be able to tell that nobody else may change it. On macOS that includes two more things. `config.toml` and the workspace directory must have no access control list, whatever the list says (`ls -le` shows it, `chmod -N` removes it). macOS itself puts a list on `Documents`, `Desktop` and a few other folders of your home directory, so do not use one of those as the workspace directory itself; a folder inside it is fine. And the workspace directory must not be on a volume that ignores ownership, which is the usual setting of an external drive (Finder, Get Info, "Ignore ownership on this volume"): every user of the computer has the owner's rights there. Vault and KMS unlock are **not supported on the BSDs**, where the tool does not read access control lists: `add-backend` and an unlock through a backend slot refuse there, before anything is read, asked or sent; every other command works, and a workspace that has a backend slot opens with `--unlock passphrase` or `--unlock fido2`. **Windows is not supported at all** (`spo` says so and exits). The macOS check has run in CI on a Mac only, not yet on an operator's machine.
 
 ## What it gives you
 
@@ -19,24 +19,24 @@ Whoever runs the backend has the first half and not the second. A stolen copy of
 
 Under the `standard` policy the passphrase slot and the recovery slot still open the workspace alone. A backend slot there is another way in, not more strength. Under `hardware` and `strict` the backend must be paired with a FIDO2 authenticator; a backend with a passphrase is refused there.
 
-Your credential stays yours. The tool never stores a Vault token or an AWS key in the workspace or in `spo.toml`, never puts one on a command line, and never passes one to another program.
+Your credential stays yours. The tool never stores a Vault token or an AWS key in the workspace or in `config.toml`, never puts one on a command line, and never passes one to another program.
 
-## `spo.toml` decides where your credential goes
+## `config.toml` decides where your credential goes
 
-The slot stores the backend's kind, address, namespace and key. That copy is only a claim: anyone who can write the workspace file or a backup could change it. So at every unlock, `store verify`, backup check and restore, the tool compares the slot's backend with `[vault]` or `[kms]` in `spo.toml` first. If any field differs, it stops before it reads your token, before it asks for the slot's passphrase and before it contacts anything. The error shows both values and says the workspace file may have been altered.
+The slot stores the backend's kind, address, namespace and key. That copy is only a claim: anyone who can write the workspace file or a backup could change it. So at every unlock, `store verify`, backup check and restore, the tool compares the slot's backend with `[vault]` or `[kms]` in `config.toml` first. If any field differs, it stops before it reads your token, before it asks for the slot's passphrase and before it contacts anything. The error shows both values and says the workspace file may have been altered.
 
-Keep `spo.toml` as the record of your backend. If you move Vault to a new address, the old slots no longer open through it: open with `--unlock passphrase` (or `fido2`), remove the backend slot and add it again.
+Keep `config.toml` as the record of your backend. If you move Vault to a new address, the old slots no longer open through it: open with `--unlock passphrase` (or `fido2`), remove the backend slot and add it again.
 
-Because `spo.toml` decides where your token goes, only you may be able to change it. The tool uses `[vault]` or `[kms]` only when `spo.toml` is a regular file (not a symbolic link) with one name (no second hard link), owned by you (or root), not writable by group or others, in a workspace directory that is yours (or root's) and that group and others cannot write. A world-writable directory such as `/tmp` is refused even with its sticky bit. Otherwise an unlock through the backend and `add-backend` stop before anything is read, asked or sent, and the error names the file, the reason and the fix. The fix is not only `chmod 600`: someone else may have written the file. Read it, above all `[vault]` and `[kms]`, then write a new file and move it into place:
+Because `config.toml` decides where your token goes, only you may be able to change it. The tool uses `[vault]` or `[kms]` only when `config.toml` is a regular file (not a symbolic link) with one name (no second hard link), owned by you (or root), not writable by group or others, in a workspace directory that is yours (or root's) and that group and others cannot write. A world-writable directory such as `/tmp` is refused even with its sticky bit. Otherwise an unlock through the backend and `add-backend` stop before anything is read, asked or sent, and the error names the file, the reason and the fix. The fix is not only `chmod 600`: someone else may have written the file. Read it, above all `[vault]` and `[kms]`, then write a new file and move it into place:
 
     umask 077
-    cp spo.toml spo.toml.new     # after you have read it
-    mv spo.toml.new spo.toml
+    cp config.toml config.toml.new     # after you have read it
+    mv config.toml.new config.toml
     chmod 700 .                  # the workspace directory
 
 Commands that do not use a backend keep working with such a file, without a warning. But no command rewrites it: `provider set`, `provider order` and `mode set` refuse with the same error and change nothing, because a rewrite would turn the file into your own and make its `[vault]` and `[kms]` trusted.
 
-When you add a slot, the tool prints a fingerprint of the backend (16 hex digits). `workspace slot list` shows it, and so does the notice before every backend call. Note it down. It covers the backend's kind, address, namespace and key, and the client settings that decide where your credential goes: `ca_file`, `auth`, `token_file`, the JWT mount, role and file, the private STS endpoint, the CA files, the role ARN and web identity token file, and `allow_loopback_http`. It covers the paths, not what the files hold. If someone changed one of those settings, or both `spo.toml` and the slot, to point at their own server, the fingerprint changes. The tool cannot catch that case by itself: it trusts `spo.toml`. The notice comes just before the call, so a changed fingerprint tells you after the fact that your token went somewhere else. If you change a client setting yourself, the fingerprint changes too: note the new one.
+When you add a slot, the tool prints a fingerprint of the backend (16 hex digits). `workspace slot list` shows it, and so does the notice before every backend call. Note it down. It covers the backend's kind, address, namespace and key, and the client settings that decide where your credential goes: `ca_file`, `auth`, `token_file`, the JWT mount, role and file, the private STS endpoint, the CA files, the role ARN and web identity token file, and `allow_loopback_http`. It covers the paths, not what the files hold. If someone changed one of those settings, or both `config.toml` and the slot, to point at their own server, the fingerprint changes. The tool cannot catch that case by itself: it trusts `config.toml`. The notice comes just before the call, so a changed fingerprint tells you after the fact that your token went somewhere else. If you change a client setting yourself, the fingerprint changes too: note the new one.
 
 ## Vault Transit
 
@@ -61,7 +61,7 @@ You need Vault 1.13 or later, or OpenBao: Transit must support `associated_data`
 
    `encrypt` is needed only to add a slot. A policy for a computer that only unlocks can leave it out.
 
-2. Name it in `spo.toml`:
+2. Name it in `config.toml`:
 
    ```toml
    [vault]
@@ -92,7 +92,7 @@ You need Vault 1.13 or later, or OpenBao: Transit must support `associated_data`
 
 ### Several nodes
 
-Use the address of a load balancer or of any node. A standby passes the request on to the active node. When it cannot, it answers with a redirect, which the tool never follows, because your token would go to an address that `spo.toml` does not name. The error says so: give the address of the active node.
+Use the address of a load balancer or of any node. A standby passes the request on to the active node. When it cannot, it answers with a redirect, which the tool never follows, because your token would go to an address that `config.toml` does not name. The error says so: give the address of the active node.
 
 ### What the Vault operator sees
 
@@ -128,7 +128,7 @@ The server handles the slot's random secret in clear while it answers, as every 
    eval "$(aws configure export-credentials --format env)"
    ```
 
-   Only a temporary key id (`ASIA...`) with a session token is accepted. Static access keys (`AKIA...`) and any other key id are refused. The web identity token file may be a kubelet-projected token (a link into its timestamped directory, mode 0644) or a plain file; it must be owned by you or root and not writable by anyone else, and so must every directory on its path (a root-owned directory with the sticky bit, such as `/tmp`, is fine). See `[kms]` in [spo.toml](../reference/spo-toml.md).
+   Only a temporary key id (`ASIA...`) with a session token is accepted. Static access keys (`AKIA...`) and any other key id are refused. The web identity token file may be a kubelet-projected token (a link into its timestamped directory, mode 0644) or a plain file; it must be owned by you or root and not writable by anyone else, and so must every directory on its path (a root-owned directory with the sticky bit, such as `/tmp`, is fine). See `[kms]` in [config.toml](../reference/config-toml.md).
 
 4. Add the slot:
 
@@ -172,7 +172,7 @@ This makes a new credential on the authenticator for this slot only. Under `hard
 spo -C ws --unlock backend store verify
 ```
 
-The tool checks the slot's backend against `spo.toml`, asks for the slot's passphrase (or reads `--passphrase-fd N` once for the whole command), or for the authenticator, and then asks the backend. If the backend fails (refused token, network, wrong key), the command stops at that slot and says which slot and backend failed and what kind of failure it was. It does not try other slots after a backend failure. Your other ways in (`--unlock passphrase`, `fido2` or `recovery-composite`) are not affected. It never shows the token or what the backend answered.
+The tool checks the slot's backend against `config.toml`, asks for the slot's passphrase (or reads `--passphrase-fd N` once for the whole command), or for the authenticator, and then asks the backend. If the backend fails (refused token, network, wrong key), the command stops at that slot and says which slot and backend failed and what kind of failure it was. It does not try other slots after a backend failure. Your other ways in (`--unlock passphrase`, `fido2` or `recovery-composite`) are not affected. It never shows the token or what the backend answered.
 
 Signing in a session opened this way asks for the composite again: the backend, and the slot's passphrase typed at the terminal. `--passphrase-fd` does not count for that step; with no terminal nothing is signed. A backend with a passphrase can sign in a build without FIDO2 support.
 

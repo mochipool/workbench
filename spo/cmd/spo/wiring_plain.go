@@ -12,7 +12,7 @@ import (
 // differential checks that run the binary on a plain upstream-layout
 // directory (--upstream-layout). The release build never contains it, and
 // internal/archtest keeps it the only non-test file outside spo/test that
-// imports the plain store. The store opens a directory only when its spo.toml
+// imports the plain store. The store opens a directory only when its config.toml
 // exists and names a network other than mainnet (plainstore.Open).
 func init() {
 	openPlain, plainAudit = plainOpener, plainAuditor

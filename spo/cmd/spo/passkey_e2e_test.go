@@ -127,7 +127,7 @@ func TestServeStartsWithAPasskey(t *testing.T) {
 	t.Cleanup(func() { derpRegion = nil })
 	rig := newDeviceRunner(t)
 	dir, _ := toHardwareDR(t, rig)
-	if err := os.WriteFile(filepath.Join(dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"online\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("network = \"preview\"\nmode = \"online\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c := drCmd{t, rig, dir}

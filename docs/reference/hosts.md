@@ -52,7 +52,7 @@ They have no default. Without the setting, nothing of the kind is contacted.
 
 ## Offline mode
 
-`mode = "offline"` contacts none of the built-in hosts, no chain provider, no host a record names and no peer, whatever the sections of `spo.toml` say. The exceptions are the ones you name for another purpose than the chain: a Vault or KMS slot, a workspace in a bucket, a backup sink. A workspace on an air-gapped computer has none of them.
+`mode = "offline"` contacts none of the built-in hosts, no chain provider, no host a record names and no peer, whatever the sections of `config.toml` say. The exceptions are the ones you name for another purpose than the chain: a Vault or KMS slot, a workspace in a bucket, a backup sink. A workspace on an air-gapped computer has none of them.
 
 ## What nobody is asked
 

@@ -36,7 +36,7 @@ Light mode takes the parameters from this one document, as upstream's scripts do
 Ways out:
   - try again later;
   - for spo offline new, add and add-drep: fetch the file where the host answers (curl -o parameters.json %s) and give it with --parameters parameters.json, within six hours of its own lastUpdate;
-  - to build and send from this computer: use your own node (spo provider set node ADDRESS, mode online), or Ogmios without Koios (a workspace whose spo.toml has no [koios] section). Neither gives the offline machine a transfer file without the document`, h.url, err, h.url))
+  - to build and send from this computer: use your own node (spo provider set node ADDRESS, mode online), or Ogmios without Koios (a workspace whose config.toml has no [koios] section). Neither gives the offline machine a transfer file without the document`, h.url, err, h.url))
 }
 
 // parametersFile is Deps.ParametersFile.

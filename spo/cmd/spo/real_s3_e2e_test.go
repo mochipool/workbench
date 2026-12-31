@@ -222,13 +222,13 @@ func TestRealS3Turns(t *testing.T) {
 	laptop := filepath.Join(t.TempDir(), "ws")
 	mustOn(t, rig, laptop, "store", "attach", home, "--network", "preview", "--head", head[1], "--device", "laptop")
 	goOnline(t, desk, derp)
-	toml, err := os.ReadFile(filepath.Join(laptop, "spo.toml"))
+	toml, err := os.ReadFile(filepath.Join(laptop, "config.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(toml), `mode = "offline"`) {
 		goOnline(t, laptop, derp)
-	} else if err := os.WriteFile(filepath.Join(laptop, "spo.toml"), append(toml, "\n[tailcat]\nderp_map_url = \""+derp+"\"\n"...), 0o600); err != nil {
+	} else if err := os.WriteFile(filepath.Join(laptop, "config.toml"), append(toml, "\n[tailcat]\nderp_map_url = \""+derp+"\"\n"...), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

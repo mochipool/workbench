@@ -42,7 +42,7 @@ Nothing is received. A peer's `spo` keeps each item in its own outbox and delive
 spo -C /var/lib/spo serve --check
 ```
 
-It reads `spo.toml`, checks what the mode needs and that the workspace is where the settings say (for a bucket, one request to it), and exits. It unlocks nothing and serves nothing, so it cannot tell whether the passphrase is right or whether this device has a tailcat node key (`spo party show` does). Give it the same chain flags as `serve`.
+It reads `config.toml`, checks what the mode needs and that the workspace is where the settings say (for a bucket, one request to it), and exits. It unlocks nothing and serves nothing, so it cannot tell whether the passphrase is right or whether this device has a tailcat node key (`spo party show` does). Give it the same chain flags as `serve`.
 
 ## With systemd
 

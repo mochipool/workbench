@@ -142,7 +142,7 @@ func AddressNodeKey(address SecretReader) (k [KeyLen]byte, err error) {
 func CheckPeerAddress(address SecretReader) error { return checkPeerAddress(address, false) }
 
 // CheckPeerAddressOnThisComputer is CheckPeerAddress for an operator whose own
-// relay map is served from this computer (a loopback derp_map_url in spo.toml):
+// relay map is served from this computer (a loopback derp_map_url in config.toml):
 // that operator chose relays on the loopback, so an address may name one. Every
 // other rule stands, the certificate rule included.
 //

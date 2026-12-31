@@ -308,7 +308,7 @@ func TestARedirectToALocalAddressIsNotFollowed(t *testing.T) {
 	if v, _ := hit.Load().(string); v != "" {
 		t.Fatalf("the GET reached %s on the loopback", v)
 	}
-	// The operator's own host (the gateway of spo.toml) may be on the loopback,
+	// The operator's own host (the gateway of config.toml) may be on the loopback,
 	// over https as well as http.
 	b, err := Fetcher{Limit: 512, TLS: trusting(inside), OperatorHost: true}.Fetch(context.Background(), inside.URL+"/ipfs/x")
 	if err != nil || string(b) != "secret of the inside" {

@@ -28,7 +28,7 @@ func TestPTYSessionInsideTheTUI(t *testing.T) {
 	t.Cleanup(func() { derpRegion = nil })
 	w := newPartyWorld(t, true)
 	for _, d := range []string{w.r.dir, w.bob} {
-		os.WriteFile(filepath.Join(d, "spo.toml"), []byte("network = \"preview\"\nmode = \"online\"\n"), 0o600)
+		os.WriteFile(filepath.Join(d, "config.toml"), []byte("network = \"preview\"\nmode = \"online\"\n"), 0o600)
 	}
 	tmp := t.TempDir()
 	cCard, bCard := filepath.Join(tmp, "c.card"), filepath.Join(tmp, "b.card")

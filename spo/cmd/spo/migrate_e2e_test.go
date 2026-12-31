@@ -31,7 +31,7 @@ func TestMigrateCommandAndRenameOnAnOldWorkspace(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, cli.WorkspaceFile), src, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"offline\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("network = \"preview\"\nmode = \"offline\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out, err := withPass(t, dir, pass, "pool", "descriptor", "show", "pool1")
@@ -91,7 +91,7 @@ func TestMigrateCommandOnAFormat2Workspace(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, cli.WorkspaceFile), src, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"offline\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("network = \"preview\"\nmode = \"offline\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out, err := withPass(t, dir, pass, "store", "slots")
@@ -132,7 +132,7 @@ func TestMergeAndRenameCommands(t *testing.T) {
 	}
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, cli.WorkspaceFile), src, 0o600)
-	os.WriteFile(filepath.Join(dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"offline\"\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "config.toml"), []byte("network = \"preview\"\nmode = \"offline\"\n"), 0o600)
 	if out, err := withPass(t, dir, pass, "workspace", "migrate"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -177,7 +177,7 @@ func TestMigrateRemoveCopies(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, cli.WorkspaceFile), src, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"offline\"\n"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("network = \"preview\"\nmode = \"offline\"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		args := []string{"workspace", "migrate"}

@@ -9,7 +9,7 @@ type WorkspaceFile string
 const (
 	// SealedFile stands for the sealed file and for what the store keeps beside it.
 	SealedFile   WorkspaceFile = "workspace.spo"
-	SettingsFile WorkspaceFile = "spo.toml"
+	SettingsFile WorkspaceFile = "config.toml"
 	// InitMarker is there from the first workspace until its rotation to a policy has
 	// committed.
 	InitMarker WorkspaceFile = "workspace.spo.init-pending"

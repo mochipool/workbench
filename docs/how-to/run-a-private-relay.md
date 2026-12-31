@@ -86,8 +86,8 @@ WantedBy=multi-user.target
 
 ## 3. Each member moves to it
 
-1. Write the two lines of step 1 in `spo.toml`, in place of a `derp_map_url`.
-2. Make a new address, and a new card for each peer: `spo party card export bob.card --for bob --new-address` for the first, and the same **without** `--new-address` for the others. Each peer imports it: `spo party card import FILE`. New to each other? [Meet](./collaborate-with-a-peer.md#1-meet-once) now, with the relay in `spo.toml` first.
+1. Write the two lines of step 1 in `config.toml`, in place of a `derp_map_url`.
+2. Make a new address, and a new card for each peer: `spo party card export bob.card --for bob --new-address` for the first, and the same **without** `--new-address` for the others. Each peer imports it: `spo party card import FILE`. New to each other? [Meet](./collaborate-with-a-peer.md#1-meet-once) now, with the relay in `config.toml` first.
 3. Make the pass and give it to whoever runs the relay: `spo relay pass alice.pass`. It holds public keys only, but take care that it reaches them unchanged.
 
 The relay's operator admits each pass, while the relay runs:
@@ -125,8 +125,8 @@ Then `spo session` as always. Your device now uses no public relay. If a peer's 
 | You read | Do |
 | --- | --- |
 | `NOT admitted  this device` | The relay does not have your pass, or has an older one. |
-| `note: listening for peers: the relay in spo.toml is not the one of this device's link address` | Step 3.2: your address still lies at the old one. |
-| `the pinned DERP region cannot be reached` | The relay is down, a firewall is in between, or the `cert=` in `spo.toml` is not the one that `spo relay show` prints. |
+| `note: listening for peers: the relay in config.toml is not the one of this device's link address` | Step 3.2: your address still lies at the old one. |
+| `the pinned DERP region cannot be reached` | The relay is down, a firewall is in between, or the `cert=` in `config.toml` is not the one that `spo relay show` prints. |
 | In the relay's log: `refused ... connection(s) with a tunnel key that no member's pass names` | A member enrolled somebody and gave you no new pass, or a stranger tried. |
 
-To try it on one computer, use `--host 127.0.0.1`. Cards that name a relay on the loopback are accepted only by a device whose own `spo.toml` does so too.
+To try it on one computer, use `--host 127.0.0.1`. Cards that name a relay on the loopback are accepted only by a device whose own `config.toml` does so too.

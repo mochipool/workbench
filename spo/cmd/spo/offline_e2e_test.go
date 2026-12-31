@@ -240,7 +240,7 @@ func opcertFile(counter, period uint64) []byte {
 	return env
 }
 
-// Light mode with a Koios at a loopback address ([koios] url in spo.toml):
+// Light mode with a Koios at a loopback address ([koios] url in config.toml):
 // `offline new` and `offline add` write a transfer file the offline machine's
 // `wallet send` accepts; a queued payment is then executed; and a pool Koios
 // does not know gives UNKNOWN and a failing exit status.
@@ -251,7 +251,7 @@ func TestLightModeAgainstALoopbackKoios(t *testing.T) {
 	_, addr := importWallet(t, dir)
 	genesis := writeGenesis(t)
 	toml := "network = \"preview\"\nmode = \"light\"\n[koios]\nurl = \"http://" + koiosLoopback + "/api/v1\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "spo.toml"), []byte(toml), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(toml), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	transfer := filepath.Join(dir, cli.TransferFileName)

@@ -103,7 +103,6 @@ func TestStrictSchema(t *testing.T) {
 		{"unknown key in section", "network = \"preview\"\nmode = \"light\"\n[koios]\ntoken = \"abc\"\n", `unknown key "token" in [koios]`},
 		{"unknown section", "network = \"preview\"\nmode = \"offline\"\n[dolos]\n", "unknown section [dolos]"},
 		{"missing network", "mode = \"offline\"\n", `missing key "network"`},
-		{"missing mode", "network = \"preview\"\n", `missing key "mode"`},
 		{"bad network", "network = \"sancho\"\nmode = \"offline\"\n", `network "sancho"`},
 		{"bad mode", "network = \"preview\"\nmode = \"fast\"\n", `mode "fast"`},
 		{"light without provider", "network = \"preview\"\nmode = \"light\"\n", "[koios]"},

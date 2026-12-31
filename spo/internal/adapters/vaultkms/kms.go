@@ -25,7 +25,7 @@ import (
 // partition and region, with the system roots: the signed requests and the web
 // identity token go to AWS and nowhere else.
 type KMSOptions struct {
-	// PrivateEndpoint is private_endpoint of spo.toml: a KMS endpoint that is
+	// PrivateEndpoint is private_endpoint of config.toml: a KMS endpoint that is
 	// not the public one of the key's region (a VPC endpoint, a test server).
 	// The reference's address must be either the public endpoint or this.
 	// PrivateCAFile (private_ca_file) is the CA for it only.
@@ -142,7 +142,7 @@ func NewKMS(ref wrapport.BackendRef, o KMSOptions) (*KMS, error) {
 	case o.PrivateEndpoint != "" && ref.Address == o.PrivateEndpoint:
 		c, err = newConn(ref.Address, o.PrivateCAFile, o.Timeout, o.AllowLoopbackHTTP)
 	default:
-		return nil, fmt.Errorf("%w: the KMS address %s is neither the public endpoint of the key's region (%s) nor the private_endpoint of spo.toml", wrapport.ErrBackendConfig, ref.Address, public)
+		return nil, fmt.Errorf("%w: the KMS address %s is neither the public endpoint of the key's region (%s) nor the private_endpoint of config.toml", wrapport.ErrBackendConfig, ref.Address, public)
 	}
 	if err != nil {
 		return nil, err

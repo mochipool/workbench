@@ -128,10 +128,10 @@ func newOperator(t *testing.T, name string, providers ...string) *operator {
 
 var koiosSection = regexp.MustCompile(`(?m)^\[koios\]\n(?:[^\[\n].*\n|\n)*`)
 
-// edit changes the workspace's spo.toml.
+// edit changes the workspace's config.toml.
 func (o *operator) edit(f func(string) string) {
 	o.t.Helper()
-	path := filepath.Join(o.dir, "spo.toml")
+	path := filepath.Join(o.dir, "config.toml")
 	b, err := os.ReadFile(path)
 	if err == nil {
 		err = os.WriteFile(path, []byte(f(string(b))), 0o600)
@@ -141,7 +141,7 @@ func (o *operator) edit(f func(string) string) {
 	}
 }
 
-// config adds a line to a section of the workspace's spo.toml.
+// config adds a line to a section of the workspace's config.toml.
 func (o *operator) config(section, line string) {
 	o.t.Helper()
 	o.edit(func(text string) string {

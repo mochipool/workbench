@@ -63,7 +63,7 @@ func TestPoolRegistrationAsksTheTickerList(t *testing.T) {
 		return out
 	}
 
-	mustHave(t, review("n"), "NOT CHECKED  the ticker was not checked against a protection list: none is configured", "[tickers] section of spo.toml")
+	mustHave(t, review("n"), "NOT CHECKED  the ticker was not checked against a protection list: none is configured", "[tickers] section of config.toml")
 	if len(stand.Asked()) != 0 {
 		t.Fatalf("asked without a setting: %v", stand.Asked())
 	}

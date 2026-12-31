@@ -288,7 +288,7 @@ func TestTheDrivingAdaptersHoldNoTechnology(t *testing.T) {
 }
 
 // builtInHost is a host compiled in as a default: the one file that names it and
-// the setting of spo.toml that replaces it.
+// the setting of config.toml that replaces it.
 type builtInHost struct{ file, setting string }
 
 // builtInHosts is every host whose name is compiled into this module's code. The
@@ -398,7 +398,7 @@ func TestEveryBuiltInHostIsKnown(t *testing.T) {
 	}
 	comparePage(t, want)
 	compareNamedHosts(t)
-	f, err := parser.ParseFile(token.NewFileSet(), "x.go", "package x\nconst a, b, c, d = \"https://relay.example.com/x\", \"https://\", \".example.com\", \".spo.toml\"\n", 0)
+	f, err := parser.ParseFile(token.NewFileSet(), "x.go", "package x\nconst a, b, c, d = \"https://relay.example.com/x\", \"https://\", \".example.com\", \".config.toml\"\n", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,14 +409,14 @@ func TestEveryBuiltInHostIsKnown(t *testing.T) {
 
 // compareNamedHosts holds the table "Hosts you name" to the settings that the
 // composition root says name a host (the Setting of a HostUse, "[section] key"):
-// each is on the page, and in spo-toml.md.
+// each is on the page, and in config-toml.md.
 func compareNamedHosts(t *testing.T) {
 	t.Helper()
 	page, err := os.ReadFile("../../../docs/reference/hosts.md")
 	if err != nil {
 		t.Skipf("the documentation is not beside the module: %v", err)
 	}
-	toml, err := os.ReadFile("../../../docs/reference/spo-toml.md")
+	toml, err := os.ReadFile("../../../docs/reference/config-toml.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +446,7 @@ func compareNamedHosts(t *testing.T) {
 		}
 	}
 	for s := range found {
-		for name, text := range map[string][]byte{"hosts.md": page, "spo-toml.md": toml} {
+		for name, text := range map[string][]byte{"hosts.md": page, "config-toml.md": toml} {
 			if !strings.Contains(string(text), "`"+s+"`") {
 				t.Errorf("the setting %s names a host and is not in docs/reference/%s", s, name)
 			}
@@ -456,14 +456,14 @@ func compareNamedHosts(t *testing.T) {
 
 // comparePage holds the table "Built-in hosts" of docs/reference/hosts.md equal to
 // the hosts of the code, each with its setting in the row, and each setting
-// documented in spo-toml.md.
+// documented in config-toml.md.
 func comparePage(t *testing.T, want map[string]string) {
 	t.Helper()
 	page, err := os.ReadFile("../../../docs/reference/hosts.md")
 	if err != nil {
 		t.Skipf("the documentation is not beside the module: %v", err)
 	}
-	toml, err := os.ReadFile("../../../docs/reference/spo-toml.md")
+	toml, err := os.ReadFile("../../../docs/reference/config-toml.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +493,7 @@ func comparePage(t *testing.T, want map[string]string) {
 			t.Errorf("%s has no row in the table of docs/reference/hosts.md", h)
 		}
 		if !strings.Contains(string(toml), "`"+s+"`") {
-			t.Errorf("the setting %s is not documented in docs/reference/spo-toml.md", s)
+			t.Errorf("the setting %s is not documented in docs/reference/config-toml.md", s)
 		}
 	}
 }

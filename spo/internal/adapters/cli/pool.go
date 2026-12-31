@@ -254,7 +254,7 @@ first registration of a pool say so, with --first-registration. Any other chain
 check that cannot be made refuses unless --allow-unverified; a registration state that rests on one source refuses unless
 --single-source.
 
-If [tickers] url in spo.toml names a ticker-protection service (there is none by
+If [tickers] url in config.toml names a ticker-protection service (there is none by
 default), it is asked about the pool's ticker, and the summary shows the answer.
 A ticker it reports as another pool's is a warning that you must answer first;
 the chain does not enforce tickers. A service that does not answer stops nothing.

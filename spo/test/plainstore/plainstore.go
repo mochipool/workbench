@@ -6,7 +6,7 @@
 // (SPO-Xcustody-INV-001; ADR 0011 (proposed)), so this package lives under
 // spo/test, and internal/archtest refuses an import of it from any package that
 // is not a test, and from cmd/spo outside a file built with the `plainlayout`
-// tag. Open opens a directory only when its spo.toml exists, parses and names a
+// tag. Open opens a directory only when its config.toml exists, parses and names a
 // network that is not mainnet; absence, an unreadable file and mainnet are all
 // refused, and OpenNetwork also refuses the mainnet network magic: no key in
 // clear is ever written for real funds.
@@ -55,8 +55,8 @@ const MainnetMagic = 764824073
 var ErrMainnet = errors.New("plainstore: refused: this directory is for mainnet, and keys in clear are never written there")
 
 // ErrNoNetwork is the refusal of a directory whose network is unknown: it has
-// no spo.toml, or one that cannot be read.
-var ErrNoNetwork = errors.New("plainstore: refused: the directory has no spo.toml that can be read, so its network is unknown")
+// no config.toml, or one that cannot be read.
+var ErrNoNetwork = errors.New("plainstore: refused: the directory has no config.toml that can be read, so its network is unknown")
 
 // Store is a workspace directory. It is a ports.NamedStore (and NamedVault and
 // SourceLister): the commands and use cases of the tests address it by name,
@@ -96,7 +96,7 @@ type anchored struct {
 
 // OpenNetwork is Open for a caller that also knows the network magic of the
 // directory; mainnet's magic is refused here as well, and the directory's own
-// spo.toml is checked as in Open.
+// config.toml is checked as in Open.
 func OpenNetwork(dir string, magic uint32) (*Store, error) {
 	if magic == MainnetMagic {
 		return nil, ErrMainnet
@@ -105,9 +105,9 @@ func OpenNetwork(dir string, magic uint32) (*Store, error) {
 }
 
 // OpenTestnet is the test helper for a bare directory. When dir has no
-// spo.toml it writes one that names a test network (preview), opens the
+// config.toml it writes one that names a test network (preview), opens the
 // directory through Open, and removes the file it wrote, so a test that lists
-// the directory sees only the artefacts. A directory that has an spo.toml is
+// the directory sees only the artefacts. A directory that has an config.toml is
 // opened as it is, so a mainnet one is still refused.
 func OpenTestnet(dir string) (*Store, error) {
 	if _, err := config.Load(dir); errors.Is(err, os.ErrNotExist) {
@@ -121,7 +121,7 @@ func OpenTestnet(dir string) (*Store, error) {
 
 // Open returns a Store over an existing directory. It is the one constructor,
 // and it checks the network unconditionally (SPO-Xcustody-SEC-002): the
-// directory must hold an spo.toml that can be read and names a network that is
+// directory must hold an config.toml that can be read and names a network that is
 // not mainnet. A missing file, one that cannot be read and one that names
 // mainnet are all refused, because the network is then unknown or is the one
 // where keys in clear are never written.

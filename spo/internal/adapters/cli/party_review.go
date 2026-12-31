@@ -455,8 +455,8 @@ func (f *signerFlags) addFull(cmd *cobra.Command) {
 
 func (f *signerFlags) add(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.snapshot, "own-snapshot", "", "an offline snapshot (a transfer file) that YOU took on this machine, used as this signer's own view of the UTxOs. Never a file a coordinator or any other party sent: refused when it is in the sealed workspace, the party directories, a link, or not yours alone. Without it, light mode uses its own provider and offline mode has none")
-	cmd.Flags().StringVar(&f.inbox, "inbox", "", "the inbox directory (default: [party] inbox in spo.toml, else party/inbox in the workspace)")
-	cmd.Flags().StringVar(&f.outbox, "outbox", "", "the outbox directory (default: [party] outbox in spo.toml, else party/outbox in the workspace)")
+	cmd.Flags().StringVar(&f.inbox, "inbox", "", "the inbox directory (default: [party] inbox in config.toml, else party/inbox in the workspace)")
+	cmd.Flags().StringVar(&f.outbox, "outbox", "", "the outbox directory (default: [party] outbox in config.toml, else party/outbox in the workspace)")
 	addChainFlags(cmd, &f.chain, false)
 }
 

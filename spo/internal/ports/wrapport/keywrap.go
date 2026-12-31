@@ -107,7 +107,7 @@ func (r BackendRef) String() string {
 // the reference is.
 func (r BackendRef) Fingerprint() string { return r.ClientFingerprint(nil) }
 
-// BackendSetting is one client-side setting of spo.toml that decides where a
+// BackendSetting is one client-side setting of config.toml that decides where a
 // credential goes or which identity is asked for (a CA file, a token or JWT
 // file, a private endpoint, plain http to loopback), by its key name in the
 // file and its value as written: a path, not the file's contents.
@@ -117,8 +117,8 @@ type BackendSetting struct{ Name, Value string }
 // the client-side settings given, in the order given, each name and value
 // preceded by its 4-byte length after the four fields of the reference. With no
 // setting it is the reference's own fingerprint. Enrolment prints it, slot list
-// and every unlock notice show it, so a change of spo.toml's client settings,
-// or of both spo.toml and the slot, is visible to an operator who compares it
+// and every unlock notice show it, so a change of config.toml's client settings,
+// or of both config.toml and the slot, is visible to an operator who compares it
 // with the one noted at enrolment (SPO-Xunlock-OUT-023). It covers paths and
 // flags, not what the files hold: a CA or token file replaced in place keeps it.
 func (r BackendRef) ClientFingerprint(settings []BackendSetting) string {
@@ -231,7 +231,7 @@ var (
 	// local configuration names. The reference a slot stores is a claim, and
 	// the local configuration is the authority: a mismatch is refused before any
 	// credential is loaded, any other factor is asked for or any call is made.
-	ErrBackendMismatch = errors.New("the backend a slot names is not the one spo.toml names; the workspace file may have been altered")
+	ErrBackendMismatch = errors.New("the backend a slot names is not the one config.toml names; the workspace file may have been altered")
 )
 
 // CheckBackendClaim compares the reference a slot stores (claim) with the one
@@ -241,5 +241,5 @@ func CheckBackendClaim(claim, local BackendRef) error {
 	if claim == local {
 		return nil
 	}
-	return fmt.Errorf("%w: the slot names %s, spo.toml names %s", ErrBackendMismatch, claim, local)
+	return fmt.Errorf("%w: the slot names %s, config.toml names %s", ErrBackendMismatch, claim, local)
 }

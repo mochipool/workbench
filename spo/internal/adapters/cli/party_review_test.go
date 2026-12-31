@@ -308,7 +308,7 @@ func TestObligation5InboxMustBeTheOperatorsLocalDirectory(t *testing.T) {
 			t.Errorf("%s: files were copied into it: %v", name, es)
 		}
 	}
-	// The same through spo.toml.
+	// The same through config.toml.
 	f.cfg = WorkspaceConfig{Network: "preview", Mode: ModeOffline, Party: &PartyConfig{Inbox: open}}
 	if _, err := f.run(f.term(), "party", "inbox", "import", file); !errors.Is(err, filebag.ErrInbox) {
 		t.Errorf("[party] inbox: %v", err)

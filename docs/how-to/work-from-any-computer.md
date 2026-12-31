@@ -23,7 +23,7 @@ spo -C ~/pool store backup ~/before-move.spo
 spo -C ~/pool store move s3://my-bucket/pool --device desk
 ```
 
-`spo` checks that the bucket honours conditional writes, opens and verifies the workspace, stores a sealed copy, reads it back, and only then takes the local file out of use, changes `spo.toml` and deletes the file. That file is a sealed copy that opens with today's factors and that no later rotation reaches; to keep it all the same, as `workspace.spo.moved-<sequence>`, give `--keep-old`. If the move is interrupted, run the same command again: it finishes it. `--device` is the name others see while this computer works on the workspace; without it no name is sent.
+`spo` checks that the bucket honours conditional writes, opens and verifies the workspace, stores a sealed copy, reads it back, and only then takes the local file out of use, changes `config.toml` and deletes the file. That file is a sealed copy that opens with today's factors and that no later rotation reaches; to keep it all the same, as `workspace.spo.moved-<sequence>`, give `--keep-old`. If the move is interrupted, run the same command again: it finishes it. `--device` is the name others see while this computer works on the workspace; without it no name is sent.
 
 It prints the command for the next computer, with the current head.
 
@@ -33,7 +33,7 @@ It prints the command for the next computer, with the current head.
 spo -C ~/pool store attach s3://my-bucket/pool --network mainnet --head 42:9f3c...
 ```
 
-This opens the workspace once, read-only, writes `spo.toml` and records the state it saw. Everything else works as before. `spo.toml` is not in the bucket: it names the servers and the unlock backend this computer talks to, so whoever controls the bucket must not choose it. Set your provider here again (`spo provider set ...`). If the workspace opens with a Vault or KMS factor, write `spo.toml` with that section before you attach.
+This opens the workspace once, read-only, writes `config.toml` and records the state it saw. Everything else works as before. `config.toml` is not in the bucket: it names the servers and the unlock backend this computer talks to, so whoever controls the bucket must not choose it. Set your provider here again (`spo provider set ...`). If the workspace opens with a Vault or KMS factor, write `config.toml` with that section before you attach.
 
 **Use `--head`.** A computer that has never seen the workspace cannot tell whether the bucket gives it the newest state or an old one. With `--head` it refuses a state that does not contain the one you name. Without it, compare the sequence it prints with `spo store location` on a computer you already use. From then on every computer notices by itself when it is shown something older than it has seen.
 
@@ -92,7 +92,7 @@ Leave `spo session` or `spo serve` running on one computer and work beside it, t
 
 ## What stays on the computer
 
-`spo.toml` and a small file `store-<id>.head` (the workspace id, a sequence number and a checksum), plus whatever you had written out yourself: `offlineTransfer.json`, exports, party folders, a file set aside by a move. While a command runs, a sealed copy is in a private directory under `$TMPDIR`; it is removed when the command ends, and one left by a killed process is removed by the next command. There is no cache, so nothing opens without a connection to the bucket.
+`config.toml` and a small file `store-<id>.head` (the workspace id, a sequence number and a checksum), plus whatever you had written out yourself: `offlineTransfer.json`, exports, party folders, a file set aside by a move. While a command runs, a sealed copy is in a private directory under `$TMPDIR`; it is removed when the command ends, and one left by a killed process is removed by the next command. There is no cache, so nothing opens without a connection to the bucket.
 
 To leave nothing at all, delete the directory. You then lose the record that notices an old state, so keep the head somewhere.
 

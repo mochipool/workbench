@@ -116,7 +116,7 @@ func newCrossRig(t *testing.T, toml string) *crossRig {
 	if stakeAddr == "" {
 		t.Fatalf("no stake address in:\n%s", out)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "spo.toml"), []byte(toml), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(toml), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	st := &crossStandIn{koiosStandIn: &koiosStandIn{t: t}, stake: stakeAddr, koiosRewards: "0"}
@@ -352,9 +352,9 @@ func TestProviderCommandsForTheSecondProvider(t *testing.T) {
 			t.Errorf("%v: %v\n%s", bad.args, err, out)
 		}
 	}
-	toml, _ := os.ReadFile(filepath.Join(r.dir, "spo.toml"))
+	toml, _ := os.ReadFile(filepath.Join(r.dir, "config.toml"))
 	if !strings.Contains(string(toml), "[ogmios]") || !strings.Contains(string(toml), `url = "http://`+ogmiosLoopback+`/v6"`) {
-		t.Fatalf("spo.toml:\n%s", toml)
+		t.Fatalf("config.toml:\n%s", toml)
 	}
 	if _, err := exec(t, nil, "-C", r.dir, "provider", "order", "koios", "koios"); err == nil || !strings.Contains(err.Error(), "twice") {
 		t.Errorf("the same provider twice in the order: %v", err)
@@ -364,7 +364,7 @@ func TestProviderCommandsForTheSecondProvider(t *testing.T) {
 	}
 	// The stand-ins are both on the loopback, which is one host: acknowledged
 	// the way an operator would (the setting survives the provider commands).
-	f, ferr := os.OpenFile(filepath.Join(r.dir, "spo.toml"), os.O_APPEND|os.O_WRONLY, 0o600)
+	f, ferr := os.OpenFile(filepath.Join(r.dir, "config.toml"), os.O_APPEND|os.O_WRONLY, 0o600)
 	if ferr != nil {
 		t.Fatal(ferr)
 	}
@@ -384,8 +384,8 @@ func TestProviderCommandsForTheSecondProvider(t *testing.T) {
 	if raw, _ := os.ReadFile(filepath.Join(r.dir, cli.WorkspaceFile)); bytes.Contains(raw, []byte(apiKey)) {
 		t.Error("the API key is in the workspace file in the clear")
 	}
-	if toml, _ := os.ReadFile(filepath.Join(r.dir, "spo.toml")); strings.Contains(string(toml), apiKey) {
-		t.Error("the API key is in spo.toml")
+	if toml, _ := os.ReadFile(filepath.Join(r.dir, "config.toml")); strings.Contains(string(toml), apiKey) {
+		t.Error("the API key is in config.toml")
 	}
 
 	r.stand.og = ogAccount(t, r.stand.stake, "0")
@@ -408,7 +408,7 @@ func TestProviderCommandsForTheSecondProvider(t *testing.T) {
 }
 
 // A workspace of before the removal of Blockfrost: the command that needs a
-// provider says what to do, doing it repairs spo.toml, and the token that is
+// provider says what to do, doing it repairs config.toml, and the token that is
 // still stored neither stops the workspace from opening nor is sent anywhere.
 func TestAWorkspaceThatUsedBlockfrostIsLedToTheReplacement(t *testing.T) {
 	const old = "network = \"preview\"\nmode = \"light\"\n[koios]\nurl = \"http://" + koiosLoopback + "/api/v1\"\n"
@@ -424,7 +424,7 @@ func TestAWorkspaceThatUsedBlockfrostIsLedToTheReplacement(t *testing.T) {
 	if out, err := withPass(t, r.dir, testPass, "wallet", "list"); err != nil {
 		t.Fatalf("the workspace does not open: %v\n%s", err, out)
 	}
-	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte(old+"[blockfrost]\n[provider]\norder = \"blockfrost,koios\"\nsame_host_ok = true\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(r.dir, "config.toml"), []byte(old+"[blockfrost]\n[provider]\norder = \"blockfrost,koios\"\nsame_host_ok = true\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"capabilities"}, {"provider", "order", "koios"}} {
@@ -437,8 +437,8 @@ func TestAWorkspaceThatUsedBlockfrostIsLedToTheReplacement(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	mustHave(t, out, "spo provider token clear blockfrost")
-	if toml, _ := os.ReadFile(filepath.Join(r.dir, "spo.toml")); strings.Contains(string(toml), "blockfrost") || !strings.Contains(string(toml), "same_host_ok = true") {
-		t.Fatalf("spo.toml:\n%s", toml)
+	if toml, _ := os.ReadFile(filepath.Join(r.dir, "config.toml")); strings.Contains(string(toml), "blockfrost") || !strings.Contains(string(toml), "same_host_ok = true") {
+		t.Fatalf("config.toml:\n%s", toml)
 	}
 	r.stand.og = ogAccount(t, r.stand.stake, "0")
 	if out, err := r.dereg(); err != nil {
@@ -469,10 +469,10 @@ func TestSharedHostIsStatedInTheSummaryAndInCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	mustHave(t, out, "the two sources share a host", "independence acknowledged in spo.toml")
+	mustHave(t, out, "the two sources share a host", "independence acknowledged in config.toml")
 	caps, err := withPass(t, r.dir, testPass, "capabilities")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, caps)
 	}
-	mustHave(t, caps, "same_host_ok = true", "In use now:", "independence acknowledged in spo.toml")
+	mustHave(t, caps, "same_host_ok = true", "In use now:", "independence acknowledged in config.toml")
 }

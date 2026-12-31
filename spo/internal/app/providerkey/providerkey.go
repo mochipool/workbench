@@ -1,6 +1,6 @@
 // Package providerkey keeps the API key of a chain provider. A stored key belongs
 // to one endpoint: the record holds the endpoint's origin beside the key, inside
-// the sealed store, so that whoever can write spo.toml cannot move the key to a
+// the sealed store, so that whoever can write config.toml cannot move the key to a
 // host of his own.
 package providerkey
 

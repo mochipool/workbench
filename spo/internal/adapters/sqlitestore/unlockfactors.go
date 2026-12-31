@@ -41,7 +41,7 @@ type FactorInputs struct {
 	// credential is the client's: the store never sees it.
 	Backend func(ctx context.Context, ref wrapport.BackendRef) (wrapport.KeyWrapBackend, error)
 	// BackendCheck compares the reference a backend factor of a slot claims with
-	// the operator's local configuration (spo.toml), with no credential and no
+	// the operator's local configuration (config.toml), with no credential and no
 	// call: the slot row is not authenticated until the slot opens. It runs for
 	// every backend factor of a slot before any factor of that slot is asked for
 	// (no passphrase prompt, no authenticator, no credential loaded); an error

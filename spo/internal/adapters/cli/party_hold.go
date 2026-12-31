@@ -37,7 +37,7 @@ It is off until then, and any of the three can end it. It works in both
 directions. Mail still goes directly whenever the two meet.
 
 What the holder learns: who of the two writes to whom, when, roughly how large
-each envelope is (they are filled up to one of four sizes, unless spo.toml says
+each envelope is (they are filled up to one of four sizes, unless config.toml says
 [mail] hold_padding = false), how long it may wait, and that it was taken. It cannot read, change
 or invent anything. It can lose or delay what it holds, so "held" is never
 "delivered": spo outbox says "delivered" only after the recipient's own device

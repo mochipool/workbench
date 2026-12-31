@@ -106,7 +106,7 @@ func describe(path string) (cli.WorkspaceInfo, error) {
 				touch = factorport.TouchProbe(f.Touch).String()
 			}
 			if f.Kind == string(unlock.Backend) {
-				// the command adds the fingerprint with spo.toml's client settings (SPO-Xunlock-OUT-023)
+				// the command adds the fingerprint with config.toml's client settings (SPO-Xunlock-OUT-023)
 				backend, ref = f.Backend.String(), f.Backend
 			}
 			s.Touch = append(s.Touch, touch)
@@ -178,8 +178,8 @@ func (w sealedStore) AddBackendSlot(ctx context.Context, req cli.AddBackendReque
 }
 
 // keyWrap builds the Vault or KMS client of a backend reference (one the
-// command layer has checked against spo.toml) with the client-side settings of
-// spo.toml. Plain http to loopback and the private KMS and STS endpoints come
+// command layer has checked against config.toml) with the client-side settings of
+// config.toml. Plain http to loopback and the private KMS and STS endpoints come
 // from the file only.
 func keyWrap(ref wrapport.BackendRef, vc *cli.VaultConfig, kc *cli.KMSConfig) (wrapport.KeyWrapBackend, error) {
 	var o vaultkms.Options

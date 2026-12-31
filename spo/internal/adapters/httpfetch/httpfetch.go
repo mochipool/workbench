@@ -61,7 +61,7 @@ type Fetcher struct {
 	// a local certificate. Nil means the system's roots. There is no proxy.
 	TLS *tls.Config
 	// OperatorHost says that the URLs are ones the operator configured (the IPFS
-	// gateway of spo.toml), not ones the chain or a provider chose: plain http is
+	// gateway of config.toml), not ones the chain or a provider chose: plain http is
 	// allowed on the first hop to localhost or a loopback address, and the dialer
 	// connects to any address, a local IPFS node or one on the operator's own
 	// network included. It is off by default: a URL the chain chose must not

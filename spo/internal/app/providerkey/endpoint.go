@@ -27,7 +27,7 @@ type Endpoint struct {
 }
 
 // CheckEndpoint is which endpoint the provider of the word may have. An Ogmios has no
-// default, and its API key is in a record: none may be in spo.toml, in a name lookup,
+// default, and its API key is in a record: none may be in config.toml, in a name lookup,
 // or cross the network in the clear.
 //
 // spec: SPO-Xcustody-PRE-804
@@ -43,7 +43,7 @@ func CheckEndpoint(word string, e Endpoint) error {
 	case !ogmios:
 		return nil
 	case e.KeyInHost:
-		return errors.New("this endpoint has the API key in its host name, which would put the key in spo.toml and in name lookups: give the endpoint without the key, and store the key with: spo provider token set demeter")
+		return errors.New("this endpoint has the API key in its host name, which would put the key in config.toml and in name lookups: give the endpoint without the key, and store the key with: spo provider token set demeter")
 	case e.Extra:
 		return errors.New("--url must not carry credentials, a query or a fragment; store an API key with: spo provider token set " + word)
 	case !e.HTTPS && !e.Local:

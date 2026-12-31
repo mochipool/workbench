@@ -157,8 +157,8 @@ func (t Tunnel) listener() stream.ListenerConfig {
 		DrainTimeout: t.cfg.drain, Logf: t.cfg.Logf, OnTeardownStuck: t.stuck("the listening tunnel")}
 }
 
-// ErrOtherRelay: spo.toml names a relay that this device's address does not.
-var ErrOtherRelay = errors.New("the relay in spo.toml is not the one of this device's link address: make a new address and new cards (spo party card export FILE --new-address)")
+// ErrOtherRelay: config.toml names a relay that this device's address does not.
+var ErrOtherRelay = errors.New("the relay in config.toml is not the one of this device's link address: make a new address and new cards (spo party card export FILE --new-address)")
 
 // ownRelay is the group's own relay as a region, nil when a map is used.
 func (t Tunnel) ownRelay() (*stream.RegionPin, error) {

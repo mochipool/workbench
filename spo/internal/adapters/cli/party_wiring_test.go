@@ -842,7 +842,7 @@ func hardLinkTo(t *testing.T, dir, target string) string {
 }
 
 // A snapshot with more than one hard link is refused whatever its path; an
-// inbox or outbox that spo.toml configures stays in the refused set when
+// inbox or outbox that config.toml configures stays in the refused set when
 // another --inbox is given; a snapshot under an ancestor others can replace is
 // refused.
 //
@@ -860,7 +860,7 @@ func TestSnapshotHardLinksConfiguredDirsAndAncestors(t *testing.T) {
 	in := filepath.Join(cfgIn, "x.json")
 	os.WriteFile(in, []byte("{}"), 0o600)
 	if _, err := f.run(f.term(), "party", "requests", "--own-snapshot", in, "--inbox", other); err == nil {
-		t.Error("a file in the inbox spo.toml configures was accepted because another --inbox was given")
+		t.Error("a file in the inbox config.toml configures was accepted because another --inbox was given")
 	}
 	// hard link: the same file under a clean name
 	hl := filepath.Join(tmp, "hl.json")

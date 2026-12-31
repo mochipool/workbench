@@ -421,7 +421,7 @@ func (a *app) openSealed(ctx context.Context) (*session, error) {
 	return a.open(ctx)
 }
 
-// loadConfig reads spo.toml; absent is reported with a hint.
+// loadConfig reads config.toml; absent is reported with a hint.
 func (a *app) loadConfig() (WorkspaceConfig, error) {
 	c, err := a.d.Config.Load(a.workspace)
 	if errors.Is(err, os.ErrNotExist) {
@@ -439,7 +439,7 @@ func (a *app) noSettings(err error) error {
 	return err
 }
 
-// saveConfig writes spo.toml back. Every command that rewrites the file goes
+// saveConfig writes config.toml back. Every command that rewrites the file goes
 // through here, but for the ones that name providers, which app/providerkey holds
 // to the same rule: settings read from a file that was untrusted for a reason of
 // its own are refused and nothing is written (SPO-Xunlock-PRE-051). The adapter's

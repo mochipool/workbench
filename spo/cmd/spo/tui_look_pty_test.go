@@ -26,7 +26,7 @@ func queriesIn(b []byte) []string {
 
 // Only the TUI asks the terminal its background, and only for the theme auto:
 // spo version and a command of the CLI ask the terminal nothing, the TUI with a
-// theme named in spo.toml (or NO_COLOR) does not ask either, and the TUI with the
+// theme named in config.toml (or NO_COLOR) does not ask either, and the TUI with the
 // default asks once.
 //
 // spec: SPO-Xmail-SEC-700
@@ -50,7 +50,7 @@ func TestPTYOnlyTheTUIAsksTheTerminal(t *testing.T) {
 	}
 
 	named := t.TempDir()
-	if err := os.WriteFile(filepath.Join(named, "spo.toml"), []byte("network = \"preview\"\nmode = \"offline\"\n\n[tui]\ntheme = \"dark\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(named, "config.toml"), []byte("network = \"preview\"\nmode = \"offline\"\n\n[tui]\ntheme = \"dark\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	p = startTUI(t, named, rows, cols)
@@ -58,7 +58,7 @@ func TestPTYOnlyTheTUIAsksTheTerminal(t *testing.T) {
 	p.send("q")
 	p.exited()
 	if strings.Contains(string(p.bytes()), "\x1b]11;?") {
-		t.Error("the TUI asked the background of a terminal whose theme spo.toml names")
+		t.Error("the TUI asked the background of a terminal whose theme config.toml names")
 	}
 
 	t.Setenv("NO_COLOR", "1")

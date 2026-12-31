@@ -39,7 +39,7 @@ func TestLinkCardsAndTheWiredLinkEndToEnd(t *testing.T) {
 	alice, bob := copyWorkspace(t), copyWorkspace(t)
 	groups := map[string]string{}
 	for d, label := range map[string]string{alice: "alice", bob: "bob"} {
-		os.WriteFile(filepath.Join(d, "spo.toml"), []byte("network = \"preview\"\nmode = \"online\"\n"), 0o600)
+		os.WriteFile(filepath.Join(d, "config.toml"), []byte("network = \"preview\"\nmode = \"online\"\n"), 0o600)
 		groups[d] = first4(t, mustParty(t, d, nil, nil, "party", "init", "--label", label, "--tailcat"))
 	}
 	tmp := t.TempDir()

@@ -319,7 +319,7 @@ func (t *newTunnel) say(w io.Writer, replaced, ownRelay bool) {
 
 const newPassCommand = "spo relay pass FILE --overwrite"
 
-// usesOwnRelay says whether spo.toml names a relay of the group, which admits only
+// usesOwnRelay says whether config.toml names a relay of the group, which admits only
 // the keys of the passes it was given.
 func (r *partyRun) usesOwnRelay() bool {
 	t := r.o.Config.Tailcat

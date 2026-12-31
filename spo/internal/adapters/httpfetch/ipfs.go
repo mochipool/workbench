@@ -10,7 +10,7 @@ import (
 )
 
 // ErrNoGateway: an ipfs:// document was asked for and the operator has no gateway.
-var ErrNoGateway = errors.New("documents at ipfs:// are not fetched: [ipfs] gateway in spo.toml is \"off\"")
+var ErrNoGateway = errors.New("documents at ipfs:// are not fetched: [ipfs] gateway in config.toml is \"off\"")
 
 // IPFS reads an ipfs://<path> URL through an HTTP gateway and every other URL as
 // it is. The gateway is a third party that the operator chooses; the document is

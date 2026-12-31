@@ -350,7 +350,7 @@ func (uc ExecuteTx) feeOf(tx []byte) (chain.Lovelace, string) {
 func (uc ExecuteTx) checkTicker(ctx context.Context, e transfer.QueuedEntry, res *ExecuteResult) {
 	unchecked := "the ticker " + e.PoolTicker + " was not checked against a protection list: "
 	if uc.Tickers == nil {
-		res.Unchecked = append(res.Unchecked, unchecked+"none is configured ([tickers] url in spo.toml)")
+		res.Unchecked = append(res.Unchecked, unchecked+"none is configured ([tickers] url in config.toml)")
 		return
 	}
 	host := uc.Tickers.Service()

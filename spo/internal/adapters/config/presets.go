@@ -6,7 +6,7 @@ import "sort"
 // of the upstream scripts' network presets (spec/upstream/common/Cconf.md);
 // a value here changes only with the spec.
 type Preset struct {
-	// Name is the key in spo.toml: "mainnet", "preprod" or "preview".
+	// Name is the key in config.toml: "mainnet", "preprod" or "preview".
 	Name string
 	// Magic is the network id as upstream exports it in
 	// CARDANO_NODE_NETWORK_ID, and as the light-mode parameters file states

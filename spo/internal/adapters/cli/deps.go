@@ -84,7 +84,7 @@ type Deps struct {
 	Signer factorport.SignatureFactor
 	// KeyWrap builds the client of a Vault or KMS backend (ADR 0011 decision 5)
 	// for the reference a slot stores (or [vault]/[kms] names, when a slot is
-	// added), with the client-side settings of spo.toml (either may be nil). Nil
+	// added), with the client-side settings of config.toml (either may be nil). Nil
 	// where the binary has no backend client: a command that needs one fails
 	// before any prompt.
 	KeyWrap func(ref wrapport.BackendRef, vault *VaultConfig, kms *KMSConfig) (wrapport.KeyWrapBackend, error)
@@ -168,7 +168,7 @@ type TUIConfig struct {
 	Cards, Activity, Companion string
 }
 
-// WorkspaceConfig mirrors spo.toml (see adapters/config).
+// WorkspaceConfig mirrors config.toml (see adapters/config).
 type WorkspaceConfig struct {
 	Network string
 	Mode    string
@@ -216,7 +216,7 @@ type WorkspaceConfig struct {
 	Store *StoreConfig
 	// RewriteRefusal is non-nil when the file these settings came from was
 	// untrusted for a reason of its own (not only because this platform cannot
-	// check it): every command that writes spo.toml back refuses with it and
+	// check it): every command that writes config.toml back refuses with it and
 	// writes nothing (SPO-Xunlock-PRE-051), since a rewrite would make another
 	// user's [vault] and [kms] the user's own, trusted file.
 	RewriteRefusal error
@@ -344,7 +344,7 @@ type NetworkPreset struct {
 	CatalystURL string
 }
 
-// ConfigOps reads and writes spo.toml. Load's error satisfies
+// ConfigOps reads and writes config.toml. Load's error satisfies
 // errors.Is(err, os.ErrNotExist) when the file is absent.
 type ConfigOps struct {
 	Load     func(dir string) (WorkspaceConfig, error)

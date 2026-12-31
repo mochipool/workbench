@@ -13,7 +13,7 @@ spo [-C DIR] [--accept-rollback] tui
 
 The global options apply to the whole session. `--passphrase-fd` is refused: the TUI asks for the passphrase when a command needs it. `spo tui` needs a terminal on standard input and output of at least 40 columns by 10 rows; a smaller terminal shows only a notice (keys still work, so a prompt can be cancelled with `ctrl+c`) until it is resized.
 
-The header shows the workspace directory, the network and mode from `spo.toml`, and whether the workspace is sealed. Nothing is opened to show it. The passphrase is asked for only when a command asks. The workspace is open only while that command runs, or while a [session](#session) runs or the lists are open. In a directory with no workspace the menu says so, and starts with `init` and `store attach`; `init` asks for the network and the mode it was not given.
+The header shows the workspace directory, the network and mode from `config.toml`, and whether the workspace is sealed. Nothing is opened to show it. The passphrase is asked for only when a command asks. The workspace is open only while that command runs, or while a [session](#session) runs or the lists are open. In a directory with no workspace the menu says so, and starts with `init` and `store attach`; `init` asks for the network and the mode it was not given.
 
 In a narrow terminal the workspace path is shortened from the left, so that how the workspace is open stays readable. While a session runs or the lists are open, the header also shows whether the workspace is open for writing or read-only, and where it is. The line above the keys at the bottom shows whether a session runs, then how much waits for your decision, how much is unread and how many peers are online. It also says when the session cannot listen for your peers (`RELAY NOT REACHED`) and when a command runs, waits for an answer or has finished behind the screen you are on.
 
@@ -23,7 +23,7 @@ Every screen is drawn in the same frame: the header, a tab bar of the places (`1
 
 ### Look
 
-The TUI has three themes: `dark`, `light` and `mono`, set by `[tui] theme` in [`spo.toml`](./spo-toml.md). With `auto`, the default, it asks the terminal its background colour once, when `spo tui` starts (no other command asks the terminal anything), and takes `light` for a light background and `dark` otherwise, also when the terminal does not answer. `NO_COLOR` set to anything makes it `mono`: no colour, only bold, faint and reverse video, the cursor marked with `>`. Colours are reduced to what the terminal shows (256 colours, 16, or none when the output is not a terminal); every text colour has a contrast of 4.5:1 or more on its background. The frames and marks are Unicode, or ASCII where the locale is not UTF-8 or `[tui] glyphs = "ascii"`. A spinner turns while a command or a session works; `[tui] motion = "off"` stills it.
+The TUI has three themes: `dark`, `light` and `mono`, set by `[tui] theme` in [`config.toml`](./config-toml.md). With `auto`, the default, it asks the terminal its background colour once, when `spo tui` starts (no other command asks the terminal anything), and takes `light` for a light background and `dark` otherwise, also when the terminal does not answer. `NO_COLOR` set to anything makes it `mono`: no colour, only bold, faint and reverse video, the cursor marked with `>`. Colours are reduced to what the terminal shows (256 colours, 16, or none when the output is not a terminal); every text colour has a contrast of 4.5:1 or more on its background. The frames and marks are Unicode, or ASCII where the locale is not UTF-8 or `[tui] glyphs = "ascii"`. A spinner turns while a command or a session works; `[tui] motion = "off"` stills it.
 
 Text that comes from outside (a peer's name and words, an inbox title, a field value, a command's output) is cleaned of control sequences before it is coloured. What a peer wrote is drawn in a colour of its own, behind a `|` bar on every row.
 
@@ -146,7 +146,7 @@ The locked screen shows nothing of the workspace: no name, path, list, activity,
 
 What was typed into a secret field or a question and not yet given to the command is dropped. A command that was running stays as it was, hidden, until you unlock.
 
-| `[tui]` in [`spo.toml`](./spo-toml.md) | Effect |
+| `[tui]` in [`config.toml`](./config-toml.md) | Effect |
 | --- | --- |
 | `idle_lock = 15` | Minutes without a key press. `0` turns the idle lock off; the TUI warns when it opens. `ctrl+l` still locks. |
 | `locked_session = "stop"` (default) | Locking ends the session and the lists, so no open keys and no live link stay behind an unattended screen. Nothing is lost: what your peers send waits with them until your next session, which you start with `s`. |
@@ -225,4 +225,4 @@ The first row says how the run stands (`asks`), the command line, and which rows
 * It runs one command at a time in the foreground, beside the session.
 * It does not offer file-descriptor options as numbers, and does not read the passphrase from `--passphrase-fd`.
 * It keeps no cache beyond the session's name list (see above), and nothing of it is written anywhere.
-* It has no mouse support and no clipboard: nothing on the screen or typed into it is handed to another program. Its only settings are `[tui]` of `spo.toml`.
+* It has no mouse support and no clipboard: nothing on the screen or typed into it is handed to another program. Its only settings are `[tui]` of `config.toml`.

@@ -90,8 +90,8 @@ Checked by running the release build for linux/amd64 with `HOME`, the XDG direct
 
 | Where | What |
 | --- | --- |
-| The workspace directory (`-C`, default: the current one) | `workspace.spo` (sealed), `workspace.spo.head`, `workspace.spo.head.lock`, `spo.toml` (settings, no secrets). While a command runs, also SQLite's `workspace.spo-wal` and `workspace.spo-shm`, which hold sealed records and page numbers only. The command removes them; those of a killed one stay until the next |
-| After `store move`, the old directory | `spo.toml`, which names the new place. The old file is deleted once the new copy is verified. With `--keep-old` it stays, sealed, as `workspace.spo.moved-N` with its `.head`: no later rotation or change of the passphrase reaches it, so delete it when you no longer want it. A move that was interrupted leaves the note `workspace.spo.move` (no secrets); run the same move again |
+| The workspace directory (`-C`, default: the current one) | `workspace.spo` (sealed), `workspace.spo.head`, `workspace.spo.head.lock`, `config.toml` (settings, no secrets). While a command runs, also SQLite's `workspace.spo-wal` and `workspace.spo-shm`, which hold sealed records and page numbers only. The command removes them; those of a killed one stay until the next |
+| After `store move`, the old directory | `config.toml`, which names the new place. The old file is deleted once the new copy is verified. With `--keep-old` it stays, sealed, as `workspace.spo.moved-N` with its `.head`: no later rotation or change of the passphrase reaches it, so delete it when you no longer want it. A move that was interrupted leaves the note `workspace.spo.move` (no secrets); run the same move again |
 | The location of `--store`, `SPO_STORE` or `[store]` | the workspace itself, when it is not in the directory |
 | Where you say | backups, exports and the other files a command is told to write |
 | `TMPDIR` | private directories `spo-state-*` and the like for the length of a command; they are removed, and the next run removes what a killed one left |

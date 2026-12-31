@@ -85,14 +85,14 @@ const compositePassE2E = "composite passphrase for the vault slot"
 
 // The commands of a Vault composite slot: add it with a new passphrase, list it,
 // unlock through it with --unlock backend, refuse a wrong token without showing
-// it, and remove it. The token is the client's (VAULT_TOKEN); spo.toml names
+// it, and remove it. The token is the client's (VAULT_TOKEN); config.toml names
 // only the address and the key.
 //
 // spec: SPO-Xunlock-OUT-022, SPO-Xunlock-IF-012, SPO-Xunlock-SEC-009, SPO-Xunlock-PRE-044
 func TestVaultSlotThroughTheCommandLayer(t *testing.T) {
 	v, srv := newE2EVault(t)
 	dir := copyWorkspace(t)
-	toml := filepath.Join(dir, "spo.toml")
+	toml := filepath.Join(dir, "config.toml")
 	b, err := os.ReadFile(toml)
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +170,7 @@ func TestVaultSlotThroughTheCommandLayer(t *testing.T) {
 func TestUsingAColdKeyAsksNoBackend(t *testing.T) {
 	v, srv := newE2EVault(t)
 	dir := copyWorkspace(t)
-	toml := filepath.Join(dir, "spo.toml")
+	toml := filepath.Join(dir, "config.toml")
 	b, err := os.ReadFile(toml)
 	if err != nil {
 		t.Fatal(err)
@@ -226,14 +226,14 @@ func TestAddBackendWithFIDO2RefusesBeforeTheAuthenticator(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, cli.WorkspaceFile), src, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"offline\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("network = \"preview\"\nmode = \"offline\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := withPass(t, dir, pass, "workspace", "migrate"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	b, _ := os.ReadFile(filepath.Join(dir, "spo.toml"))
-	if err := os.WriteFile(filepath.Join(dir, "spo.toml"), append(b, []byte(vaultTOML(srv.URL))...), 0o600); err != nil {
+	b, _ := os.ReadFile(filepath.Join(dir, "config.toml"))
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), append(b, []byte(vaultTOML(srv.URL))...), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("VAULT_TOKEN", v.token)
@@ -262,7 +262,7 @@ func vaultTOML(addr string) string {
 }
 
 // The local configuration is the authority over where a credential goes: a
-// backend slot whose stored address is not the one spo.toml names is refused
+// backend slot whose stored address is not the one config.toml names is refused
 // before the token is used, before the composite's passphrase is read, and
 // before either server is called; the error shows both addresses. Without the
 // loopback opt-in a plain-http address is refused too, whatever the slot says.
@@ -272,7 +272,7 @@ func TestBackendSlotIsCheckedAgainstSpoToml(t *testing.T) {
 	v, srv := newE2EVault(t)
 	other, osrv := newE2EVault(t)
 	dir := copyWorkspace(t)
-	toml := filepath.Join(dir, "spo.toml")
+	toml := filepath.Join(dir, "config.toml")
 	base, err := os.ReadFile(toml)
 	if err != nil {
 		t.Fatal(err)
@@ -286,8 +286,8 @@ func TestBackendSlotIsCheckedAgainstSpoToml(t *testing.T) {
 	if out, err := exec(t, nil, "-C", dir, "--passphrase-fd", pfd, "workspace", "slot", "add-backend", "--backend", "vault", "--with", "passphrase", "--new-passphrase-fd", npfd); err != nil {
 		t.Fatalf("add-backend: %v\n%s", err, out)
 	}
-	// spo.toml now names another server than the slot stores (as a slot edited to
-	// point elsewhere would differ from an unchanged spo.toml)
+	// config.toml now names another server than the slot stores (as a slot edited to
+	// point elsewhere would differ from an unchanged config.toml)
 	if err := os.WriteFile(toml, append(append([]byte(nil), base...), vaultTOML(osrv.URL)...), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ func TestBackendSlotIsCheckedAgainstSpoToml(t *testing.T) {
 	term := &fakeTerm{secrets: []string{compositePassE2E}}
 	out, err := exec(t, term, "-C", dir, "--unlock", "backend", "store", "verify")
 	if err == nil || !strings.Contains(err.Error(), srv.URL) || !strings.Contains(err.Error(), osrv.URL) || !strings.Contains(err.Error(), "altered") {
-		t.Fatalf("a slot that spo.toml does not name: %v\n%s", err, out)
+		t.Fatalf("a slot that config.toml does not name: %v\n%s", err, out)
 	}
 	if len(term.asked) != 0 || v.calls.Load() != before || other.calls.Load() != 0 {
 		t.Errorf("asked %v; the slot's server was called %d times, the other %d", term.asked, v.calls.Load()-before, other.calls.Load())
@@ -323,7 +323,7 @@ func TestAddBackendRefusesAVaultThatIgnoresAssociatedData(t *testing.T) {
 	v, srv := newE2EVault(t)
 	v.ignoreAD = true
 	dir := copyWorkspace(t)
-	toml := filepath.Join(dir, "spo.toml")
+	toml := filepath.Join(dir, "config.toml")
 	b, _ := os.ReadFile(toml)
 	if err := os.WriteFile(toml, append(b, []byte(vaultTOML(srv.URL))...), 0o600); err != nil {
 		t.Fatal(err)
@@ -340,7 +340,7 @@ func TestAddBackendRefusesAVaultThatIgnoresAssociatedData(t *testing.T) {
 	}
 }
 
-// add-backend refuses before it opens anything when spo.toml names no backend,
+// add-backend refuses before it opens anything when config.toml names no backend,
 // when --with is missing, and under a non-standard policy with a passphrase.
 //
 // spec: SPO-Xunlock-PRE-044

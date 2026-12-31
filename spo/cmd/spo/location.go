@@ -32,7 +32,7 @@ import (
 // to the one that was chosen.
 
 // The variables that name the location and the device, after --store and before
-// spo.toml.
+// config.toml.
 const (
 	envStore  = "SPO_STORE"
 	envDevice = "SPO_DEVICE"
@@ -69,7 +69,7 @@ func (p *statePlaces) ops() cli.StateOps {
 // process there.
 var moveStep func(name string)
 
-// resolve implements cli.StateOps: --store, then SPO_STORE, then spo.toml, then
+// resolve implements cli.StateOps: --store, then SPO_STORE, then config.toml, then
 // the workspace directory (nil).
 func (p *statePlaces) resolve(flag, dir string) (cli.StatePlace, error) {
 	text, base := flag, ""
@@ -92,10 +92,10 @@ func (p *statePlaces) resolve(flag, dir string) (cli.StatePlace, error) {
 		}
 	}
 	if text == "" {
-		// A spo.toml that cannot be read may name a location: using the file in the
+		// A config.toml that cannot be read may name a location: using the file in the
 		// directory instead could open a workspace that was moved away. Without such
 		// a file there is nothing to mix up, and the command reports the problem of
-		// spo.toml itself.
+		// config.toml itself.
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			if _, serr := os.Lstat(filepath.Join(dir, cli.WorkspaceFile)); serr != nil {
 				return nil, err

@@ -1,8 +1,18 @@
-# spo.toml
+# config.toml
 
-`spo.toml` holds the non-secret settings of an `spo` workspace. It lives beside `workspace.spo`, with mode `0600`. `spo init` writes it; `spo provider set koios` and `spo mode set` edit it. Hand edits are allowed.
+`config.toml` holds the non-secret settings of an `spo` workspace. It lives beside `workspace.spo`, with mode `0600`. `spo init` writes it; `spo provider set koios` and `spo mode set` edit it. Hand edits are allowed.
 
 Secrets are never in this file: the passphrase and the provider API token are not settings. The token is a record in the sealed store, bound to the endpoint it was stored for: changing `url` withholds it until `spo provider token set` is run again.
+
+## Another file, or no file
+
+| Variable | Meaning |
+| --- | --- |
+| `SPO_WORKSPACE` | The workspace directory, when `-C` is not given |
+| `SPO_CONFIG` | The settings file, in place of `config.toml` in the workspace directory |
+| `SPO_<SECTION>_<KEY>` | One setting, over the file: `SPO_NETWORK`, `SPO_MODE`, `SPO_KOIOS_URL`, `SPO_TUI_THEME` |
+
+With `SPO_NETWORK` set, no file is needed. What a variable says is never written to the file. The section `[store]` has `SPO_STORE` and `SPO_DEVICE` instead. A workspace made by an earlier version has its settings in `spo.toml`; that file goes on working.
 
 ## Syntax
 
@@ -16,11 +26,11 @@ Arrays, inline tables, dotted keys, single-quoted strings, floats and dates are 
 
 ## Schema
 
-The schema is strict. An unknown key or section, a duplicate key, or a value of the wrong type is an error that names it and the line. A missing `network` or `mode` is an error.
+The schema is strict. An unknown key or section, a duplicate key, or a value of the wrong type is an error that names it and the line. A missing `network` is an error. Without `mode` the workspace is offline.
 
 ```toml
 network = "preview"     # required: mainnet, preprod or preview
-mode = "light"          # required: online, light or offline
+mode = "light"          # online, light or offline (the default)
 
 [store]                 # optional; absent = the workspace is in this directory
 location = "s3://my-bucket/pool"   # written by store move and store attach
@@ -146,7 +156,7 @@ timeout_seconds = 30
 | `[tui] theme` | string | The [look of the TUI](./spo-tui.md#look). `auto` (default): `light` or `dark` by the background colour the terminal reports when `spo tui` starts, `dark` when it reports none. `dark`, `light`: that theme, and the terminal is asked nothing. `mono`: no colour; bold, faint and reverse video only. `NO_COLOR` set to anything makes it `mono` whatever this says. |
 | `[tui] glyphs` | string | `auto` (default): Unicode where the locale (`LC_ALL`, `LC_CTYPE` or `LANG`, the first that is set) is UTF-8, ASCII otherwise. `unicode`, `ascii`: those. |
 | `[tui] motion` | string | `on` (default): a spinner turns while a command or a session works. `off`: a still mark instead. |
-| `[vault]` | section | A Vault Transit key used as an unlock factor ([how-to](../how-to/unlock-with-vault-or-kms.md)). **Linux and macOS**: on macOS `spo.toml` and the workspace directory must have no access control list (`chmod -N` removes one) and must not be on a volume that ignores ownership. Not supported on the BSDs, where `[vault]` and `[kms]` are never used because access control lists are not read there (the command that needs them refuses and says so), and Windows is not supported at all. `address`, `namespace`, `mount` and `key` are read by `workspace slot add-backend --backend vault`, which stores them in the slot. They stay the authority: the slot's copy is a claim, and every unlock, verify and restore refuses a slot whose backend differs from these before any credential is read or any call is made (SPO-Xunlock-PRE-045). |
+| `[vault]` | section | A Vault Transit key used as an unlock factor ([how-to](../how-to/unlock-with-vault-or-kms.md)). **Linux and macOS**: on macOS `config.toml` and the workspace directory must have no access control list (`chmod -N` removes one) and must not be on a volume that ignores ownership. Not supported on the BSDs, where `[vault]` and `[kms]` are never used because access control lists are not read there (the command that needs them refuses and says so), and Windows is not supported at all. `address`, `namespace`, `mount` and `key` are read by `workspace slot add-backend --backend vault`, which stores them in the slot. They stay the authority: the slot's copy is a claim, and every unlock, verify and restore refuses a slot whose backend differs from these before any credential is read or any call is made (SPO-Xunlock-PRE-045). |
 | `[vault] address` | string | `https://host[:port]`. No path, query or credentials. |
 | `[vault] allow_loopback_http`, `[kms] allow_loopback_http` | boolean | `true` allows plain `http` to a loopback IP address (`127.0.0.1`, `[::1]`) for that section's endpoints: a local agent or a test server. Default `false`: TLS always. A slot cannot turn it on. |
 | `[vault] namespace`, `mount`, `key` | string | The namespace (optional), the Transit mount (default `transit`) and the key name. The key must be of a type that takes associated data and must not be a derived key; the client reads its configuration and refuses otherwise. |
@@ -182,4 +192,4 @@ The address prefix is CIP-19, not part of Cconf. `[koios] parameters_url` replac
 
 ## Genesis files
 
-Not in `spo.toml`, and not needed: the values `spo` uses of the Shelley and Byron genesis of the three networks are built in. For a private network that answers to one of these names, `--shelley-genesis` and `--byron-genesis` replace them, and after them `networks.<name>.shelleyGenesis` and `byronGenesis` of the [tool manifest](../how-to/install-spo.md#the-external-tools) (the packaged binary names the published files there). A file whose values are not the network's own is used and reported with what differs. In online mode, without a file, the node is asked.
+Not in `config.toml`, and not needed: the values `spo` uses of the Shelley and Byron genesis of the three networks are built in. For a private network that answers to one of these names, `--shelley-genesis` and `--byron-genesis` replace them, and after them `networks.<name>.shelleyGenesis` and `byronGenesis` of the [tool manifest](../how-to/install-spo.md#the-external-tools) (the packaged binary names the published files there). A file whose values are not the network's own is used and reported with what differs. In online mode, without a file, the node is asked.

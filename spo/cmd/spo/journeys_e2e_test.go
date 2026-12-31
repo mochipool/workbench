@@ -35,7 +35,7 @@ import (
 //
 // What stands in: Koios (koiosStandIn), the bucket (s3stand), the authenticator
 // (fakefido) and the relay, which is a private one in this process that the
-// operators name in spo.toml, as a group with its own DERP does. All peers run in
+// operators name in config.toml, as a group with its own DERP does. All peers run in
 // one process on one host. Nothing here shows that two machines behind two routers
 // find each other, or what a real device does.
 
@@ -81,10 +81,10 @@ func newPeers(t *testing.T, derp string, names ...string) []*operator {
 	return out
 }
 
-// setting adds a section to spo.toml, which an operator edits by hand.
+// setting adds a section to config.toml, which an operator edits by hand.
 func (o *operator) setting(s string) {
 	o.t.Helper()
-	f, err := os.OpenFile(filepath.Join(o.dir, "spo.toml"), os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(filepath.Join(o.dir, "config.toml"), os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		o.t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func ownAddress(t *testing.T) string {
 	return ""
 }
 
-// privateDERP runs a relay of the operators' own and serves its map, which spo.toml
+// privateDERP runs a relay of the operators' own and serves its map, which config.toml
 // names: nobody's public relay is used.
 func privateDERP(t *testing.T) string {
 	t.Helper()
@@ -1045,7 +1045,7 @@ func TestJourney07AnyComputer(t *testing.T) {
 		t.Fatalf("init: %v\n%s", err, out)
 	}
 	set := func(dir string) {
-		f, err := os.OpenFile(filepath.Join(dir, "spo.toml"), os.O_APPEND|os.O_WRONLY, 0o600)
+		f, err := os.OpenFile(filepath.Join(dir, "config.toml"), os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
 			t.Fatal(err)
 		}

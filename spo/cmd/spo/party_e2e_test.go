@@ -394,7 +394,7 @@ func TestTailcatTwoOwnerRegistrationEndToEnd(t *testing.T) {
 	// Both machines are online ones; the coordinator registers with --offline
 	// (its chain data is the transfer file).
 	for _, d := range []string{w.r.dir, w.bob} {
-		os.WriteFile(filepath.Join(d, "spo.toml"), []byte("network = \"preview\"\nmode = \"online\"\n"), 0o600)
+		os.WriteFile(filepath.Join(d, "config.toml"), []byte("network = \"preview\"\nmode = \"online\"\n"), 0o600)
 	}
 	out := w.r.must(t, []string{"y"}, "pool", "register", "p", payer, "--allow-pending", "--offline")
 	mustHave(t, out, "waiting for 1 signature(s)")
@@ -483,7 +483,7 @@ func reflectName(v any) string { return fmt.Sprintf("%T", v) }
 
 func loadConfigText(text string) (cli.WorkspaceConfig, error) {
 	dir := tmpDir()
-	os.WriteFile(filepath.Join(dir, "spo.toml"), []byte(text), 0o600)
+	os.WriteFile(filepath.Join(dir, "config.toml"), []byte(text), 0o600)
 	return loadConfig(dir)
 }
 
@@ -491,7 +491,7 @@ var tmpDir = func() string { d, _ := os.MkdirTemp("", "spo-cfg-"); return d }
 
 // Obligation 1 in the composition root: the party stack's address inspector is
 // the ledger's, whatever the environment holds; and a secret is not in the
-// spo.toml keys of tailcat.
+// config.toml keys of tailcat.
 //
 // spec: SPO-Xparty-PR-004
 func TestPartyKitWiresTheLedgerAddressInspectorAlways(t *testing.T) {
@@ -510,7 +510,7 @@ func TestPartyKitWiresTheLedgerAddressInspectorAlways(t *testing.T) {
 	// The tailcat keys are sealed records, never settings.
 	for _, key := range []string{"psk", "node_key", "address", "auth_key"} {
 		if _, err := loadConfigText("network = \"preview\"\nmode = \"offline\"\n[tailcat]\n" + key + " = \"x\"\n"); err == nil {
-			t.Errorf("spo.toml accepts a %q setting", key)
+			t.Errorf("config.toml accepts a %q setting", key)
 		}
 	}
 }

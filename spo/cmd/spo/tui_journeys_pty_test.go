@@ -150,7 +150,7 @@ func TestPTYWhatAPeerDoes(t *testing.T) {
 	t.Setenv("NO_PROXY", ip)
 	t.Setenv("no_proxy", ip)
 	for _, dir := range []string{alice.dir, bob.dir} {
-		f, err := os.OpenFile(filepath.Join(dir, "spo.toml"), os.O_APPEND|os.O_WRONLY, 0)
+		f, err := os.OpenFile(filepath.Join(dir, "config.toml"), os.O_APPEND|os.O_WRONLY, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

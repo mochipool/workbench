@@ -1,5 +1,5 @@
 // Package relay is what a group's own DERP server is made of, seen by people: its
-// address, which each member writes in spo.toml; the pass, with which a member
+// address, which each member writes in config.toml; the pass, with which a member
 // tells whoever runs it which tunnel keys to admit; and what it keeps.
 //
 // The server passes packets that two devices sealed to each other. Nothing here is

@@ -53,7 +53,7 @@ func TestRemoveStaysInTheDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := []string{"workspace.spo", "workspace.spo.head", "workspace.spo.head.lock", "workspace.spo-wal", "workspace.spo-shm", "workspace.spo-journal"}
-	stay := []string{"workspace.spo.bak", "workspace.spo.head.old", "spo.toml", "workspace.spo.init-pending", "notes"}
+	stay := []string{"workspace.spo.bak", "workspace.spo.head.old", "config.toml", "workspace.spo.init-pending", "notes"}
 	for _, n := range append(append([]string{}, names[1:]...), stay...) {
 		os.WriteFile(filepath.Join(string(d), n), []byte(n), 0o600)
 	}

@@ -116,7 +116,7 @@ var metadataFetcher chainport.MetadataFetcher = httpfetch.Fetcher{Limit: pool.Ma
 // serves a document on the loopback answers in its place.
 var anchorFetcher chainport.MetadataFetcher = httpfetch.Fetcher{Limit: anchorLimit}
 
-// gatewayFetcher reads through the IPFS gateway the operator named in spo.toml:
+// gatewayFetcher reads through the IPFS gateway the operator named in config.toml:
 // that host is typed by the operator, so plain http to the loopback (a local
 // IPFS node) and an address of the operator's own network are allowed there and
 // nowhere else.
@@ -379,7 +379,7 @@ func wireLight(env *cli.Env, o cli.WireOptions) error {
 		url = o.Preset.KoiosURL
 	}
 	if url == "" {
-		return errors.New("light mode needs a Koios endpoint: the network has no public one; set url in the [koios] section of spo.toml")
+		return errors.New("light mode needs a Koios endpoint: the network has no public one; set url in the [koios] section of config.toml")
 	}
 	k, err := koios.New(koios.Config{BaseURL: url, Network: o.Config.Network, Token: o.Token})
 	if err != nil {
@@ -420,7 +420,7 @@ func wireLight(env *cli.Env, o cli.WireOptions) error {
 		env.Endpoints[string(lp.Source())] = purl
 	} else {
 		env.Params = k
-		const noDoc = "light mode reads this from the hosted light-mode parameters document (as upstream does), and none is configured ([koios] parameters_url in spo.toml is \"provider\", or the network has no such document)"
+		const noDoc = "light mode reads this from the hosted light-mode parameters document (as upstream does), and none is configured ([koios] parameters_url in config.toml is \"provider\", or the network has no such document)"
 		env.Absent(cli.CapConstitution, noDoc)
 		env.Absent(cli.CapLastEnacted, noDoc)
 	}

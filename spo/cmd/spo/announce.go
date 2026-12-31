@@ -47,7 +47,7 @@ func (a *announcing) Fetch(ctx context.Context, url string) ([]byte, error) {
 		case h != a.gateway:
 			fmt.Fprintf(a.w, "Fetching %s from %s, a host named on chain (not one you configured).\n", a.what, hostName(h))
 		default:
-			fmt.Fprintf(a.w, "Fetching %s from %s, the IPFS gateway ([ipfs] gateway in spo.toml names another).\n", a.what, hostName(h))
+			fmt.Fprintf(a.w, "Fetching %s from %s, the IPFS gateway ([ipfs] gateway in config.toml names another).\n", a.what, hostName(h))
 		}
 	}
 	return a.inner.Fetch(ctx, url)

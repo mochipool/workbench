@@ -95,6 +95,9 @@ func run() int {
 
 	root := buildRoot(deps)
 	args := os.Args[1:]
+	if dir := os.Getenv(envWorkspace); dir != "" {
+		args = append([]string{"--workspace=" + dir}, args...) // a -C after it wins
+	}
 	if isTerminal(int(os.Stdin.Fd())) && isTerminal(int(os.Stdout.Fd())) {
 		args = homeArgs(buildRoot(deps), args, os.Getenv("TERM"))
 	}
@@ -107,6 +110,9 @@ func run() int {
 	}
 	return 0
 }
+
+// envWorkspace is the workspace directory when there is no -C.
+const envWorkspace = "SPO_WORKSPACE"
 
 // homeArgs is the command line of a person at a terminal who named no command: the
 // terminal UI. Anything else, a mistake and a question for help included, is left as it is,

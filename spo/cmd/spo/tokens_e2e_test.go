@@ -79,7 +79,7 @@ func TestConfirmationsShowWhatTheRegistrySaysOfATokenAsItsClaim(t *testing.T) {
 	registry := func(url string) {
 		t.Helper()
 		toml := "network = \"preview\"\nmode = \"light\"\n[koios]\nurl = \"http://" + koiosLoopback + "/api/v1\"\n[registry]\nurl = \"" + url + "\"\n"
-		if err := os.WriteFile(filepath.Join(dir, "spo.toml"), []byte(toml), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(toml), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -173,7 +173,7 @@ func TestPeerReviewShowsWhatTheRegistrySaysOfAToken(t *testing.T) {
 	ps := newPeers(t, privateDERP(t), "alice", "bob")
 	alice, bob := ps[0], ps[1]
 	coSign(t, k, alice, bob)
-	toml := filepath.Join(bob.dir, "spo.toml")
+	toml := filepath.Join(bob.dir, "config.toml")
 	b, err := os.ReadFile(toml)
 	if err != nil {
 		t.Fatal(err)
@@ -213,7 +213,7 @@ func TestAddressShowsWhatTheRegistrySaysOfAToken(t *testing.T) {
 	run := func(url string) string {
 		t.Helper()
 		toml := "network = \"preview\"\nmode = \"light\"\n[koios]\nurl = \"http://" + koiosLoopback + "/api/v1\"\n[registry]\nurl = \"" + url + "\"\n"
-		if err := os.WriteFile(filepath.Join(dir, "spo.toml"), []byte(toml), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(toml), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		out, err := withPass(t, dir, testPass, "address", addr)

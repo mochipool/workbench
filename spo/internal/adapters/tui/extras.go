@@ -12,7 +12,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
 )
 
-// The extras of [tui], each off until spo.toml turns it on: what the peers of the
+// The extras of [tui], each off until config.toml turns it on: what the peers of the
 // session are doing (activity), their cards as pictures (cards) and the cat
 // (companion). None of them runs a command, writes to the workspace or to a log, or
 // decides anything.
@@ -217,7 +217,7 @@ type cardMsg struct {
 func (m *model) openCard(p uidesk.Peer) {
 	switch {
 	case !m.opts.Cards:
-		m.notice = "the cards are off: cards = \"on\" under [tui] in spo.toml shows them"
+		m.notice = "the cards are off: cards = \"on\" under [tui] in config.toml shows them"
 		return
 	case p.Card == nil:
 		m.notice = "there is no card to show for " + p.Name
