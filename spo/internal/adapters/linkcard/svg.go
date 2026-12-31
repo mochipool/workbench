@@ -13,11 +13,15 @@ import (
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
-// The size of a card, in the units of the SVG.
+// The size of a card, in the units of the SVG. On paper it is a wallet card, upright: 53.98
+// by 85.60 mm with corners of 3.18 mm (ID-1 of ISO/IEC 7810).
 const (
-	cardW, cardH = 480.0, 800.0
+	mmW, mmH = 53.98, 85.60
+	cardW    = 480.0
+	cardH    = 761.2 // cardW * mmH / mmW
+	corner   = 28.3  // 3.18 mm
 	// the light disc that holds the QR code, and its middle
-	discR, discX, discY = 212.0, cardW / 2, 488.0
+	discR, discX, discY = 212.0, cardW / 2, 454.0
 	// stroke is how wide a line of dark squares is drawn, in squares
 	stroke = 0.9
 	// inkLight is how bright the strokes are, 0 to 1
@@ -55,7 +59,7 @@ func fit(s string, size, w float64) float64 {
 
 // drawing is the number of the way Draw draws. It is in the file, and Same compares only
 // pictures of the same number: raise it with every change of what Draw writes.
-const drawing = 3
+const drawing = 4
 
 func mark() string { return fmt.Sprintf("<dc:format>spo card, drawing %d</dc:format>", drawing) }
 
@@ -122,27 +126,25 @@ func (Pictures) Draw(f peerport.CardFace) ([]byte, error) {
 	hue2 := hue + 40 + int(f.Art[1])%80 // may be past 360, so that what lies between is between
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
-	w(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %g %g" width="%g" height="%g" role="img" aria-label="%s of %s">`, cardW, cardH, cardW, cardH, esc(f.Kind), esc(name))
+	w(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %g %g" width="%.2fmm" height="%.2fmm" role="img" aria-label="%s of %s">`, cardW, cardH, mmW, mmH, esc(f.Kind), esc(name))
 	w(`<metadata id="spo-card">%s</metadata>`, esc(f.Inside))
 	w(`<title>%s: %s</title>`, esc(f.Kind), esc(name))
 	details(w, f)
 	metal(w, f.Art, hue, hue2)
-	w(`<clipPath id="edge"><rect width="%g" height="%g" rx="28"/></clipPath></defs>`, cardW, cardH)
+	w(`<clipPath id="edge"><rect width="%g" height="%g" rx="%g"/></clipPath></defs>`, cardW, cardH, corner)
 	w(`<g clip-path="url(#edge)"><rect width="%[1]g" height="%[2]g" fill="url(#bg)"/><rect width="%[1]g" height="%[2]g" fill="url(#brush)"/><rect width="%[1]g" height="%[2]g" fill="url(#shine)"/>`, cardW, cardH)
-	for i := range 3 {
-		w(`<path d="%s" fill="none" stroke="hsl(%d 80%% 78%%)" stroke-opacity="0.22" stroke-width="0.8"/>`, rosette(f.Art, i), (hue+i*30)%360)
-	}
+	foil(w, f.Art, hue)
 	w(`</g><rect x="2" y="2" width="%g" height="%g" rx="26" fill="none" stroke="url(#bevel)" stroke-width="4"/>`, cardW-4, cardH-4)
 	w(`<rect x="10" y="10" width="%g" height="%g" rx="20" fill="none" stroke="#000" stroke-opacity="0.35"/><rect x="11" y="11" width="%g" height="%g" rx="19" fill="none" stroke="#fff" stroke-opacity="0.25" stroke-width="0.8"/>`, cardW-20, cardH-20, cardW-22, cardH-22)
 	w(`<g font-family="%s" fill="#fff">`, esc(fonts))
 	raised(w, "#fff", `x="48" y="70" font-size="13" font-weight="600" letter-spacing="3"`, f.Kind)
-	crest(w, f.Art, 380, 40, 52)
+	creature(w, f.Art, 390, 80, hue)
 	raised(w, "url(#letters)", fmt.Sprintf(`x="48" y="150" font-size="%.1f" font-weight="700"`, fit(name, 42, cardW-96)), name)
 	if title != "" {
 		raised(w, "#fff", fmt.Sprintf(`x="48" y="184" font-size="%.1f"`, fit(title, 18, cardW-96)), title)
 	}
 	for i, l := range f.Lines {
-		if y := discY + discR + 52 + float64(i)*22; y < cardH-20 {
+		if y := discY + discR + 50 + float64(i)*20; y < cardH-20 {
 			raised(w, "#fff", fmt.Sprintf(`x="%g" y="%g" font-size="%.1f" text-anchor="middle" letter-spacing="1"`, cardW/2, y, fit(l, 13, cardW-140)), l)
 		}
 	}
@@ -265,16 +267,124 @@ func rosette(art [32]byte, i int) string {
 	return b.String()
 }
 
-// crest is a small mirrored figure of studs in the corner.
-func crest(w func(string, ...any), art [32]byte, x, y, size float64) {
-	const n = 5
-	s := size / n
-	for row := range n {
-		for col := range n {
-			c := min(col, n-1-col)
-			if art[20+row]>>uint(c)&1 == 1 {
-				w(`<circle cx="%.1f" cy="%.1f" r="%.1f" fill="url(#bevel)" stroke="#000" stroke-opacity="0.3" stroke-width="0.6"/>`, x+(float64(col)+.5)*s, y+(float64(row)+.5)*s, s/2-.6)
+// foils are the patterns that catch the light, one to a card.
+var foils = []func(w func(string, ...any), art [32]byte, hue int){waves, stars, rays, shards}
+
+// foil is the pattern behind the card, in the colours of a holographic print. Which one
+// it is comes from the identity and says nothing about its holder.
+func foil(w func(string, ...any), art [32]byte, hue int) {
+	w(`<defs><linearGradient id="foil" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="%g" y2="%g">`, cardW, cardH)
+	for i := range 9 {
+		w(`<stop offset="%.3f" stop-color="hsl(%d 90%% 76%%)"/>`, float64(i)/8, (hue+i*75)%360)
+	}
+	w(`</linearGradient></defs>`)
+	foils[int(art[3])%len(foils)](w, art, hue)
+}
+
+// dice are the numbers of a pattern, each from 0 to 1.
+func dice(art [32]byte) func() float64 {
+	seed := binary.LittleEndian.Uint64(art[8:16])
+	return func() float64 {
+		seed = seed*6364136223846793005 + 1442695040888963407
+		return float64(seed>>33) / (1 << 31)
+	}
+}
+
+func waves(w func(string, ...any), art [32]byte, _ int) {
+	for i := range 3 {
+		w(`<path d="%s" fill="none" stroke="url(#foil)" stroke-opacity="0.34" stroke-width="0.9"/>`, rosette(art, i))
+	}
+}
+
+// stars is a night sky: rings, discs and stars with four points.
+func stars(w func(string, ...any), art [32]byte, _ int) {
+	r := dice(art)
+	for i := range 90 {
+		x, y, size, light := r()*cardW, r()*cardH, r(), 0.12+0.3*r()
+		switch i % 3 {
+		case 0:
+			w(`<circle cx="%.1f" cy="%.1f" r="%.1f" fill="url(#foil)" fill-opacity="%.2f"/>`, x, y, 2+size*size*20, light*.7)
+		case 1:
+			w(`<circle cx="%.1f" cy="%.1f" r="%.1f" fill="none" stroke="url(#foil)" stroke-opacity="%.2f" stroke-width="1.2"/>`, x, y, 5+size*22, light)
+		default:
+			a := 3 + size*11
+			w(`<path d="M%.1f %.1fq0 %.1f %.1f %.1fq%.1f 0 %.1f %.1fq0 %.1f %.1f %.1fq%.1f 0 %.1f %.1fz" fill="url(#foil)" fill-opacity="%.2f"/>`,
+				x, y-a, a, a, a, -a, -a, a, -a, -a, -a, a, a, -a, light+.2)
+		}
+	}
+}
+
+// rays is a burst of light from behind the frame.
+func rays(w func(string, ...any), art [32]byte, _ int) {
+	r := dice(art)
+	n := 26 + int(r()*14)
+	for i := range n {
+		a := (float64(i) + r()*.5) * 2 * math.Pi / float64(n)
+		b := a + (0.25+0.5*r())*2*math.Pi/float64(n)
+		w(`<path d="M%g %gL%.1f %.1fL%.1f %.1fz" fill="url(#foil)" fill-opacity="%.2f"/>`, discX, discY,
+			discX+900*math.Cos(a), discY+900*math.Sin(a), discX+900*math.Cos(b), discY+900*math.Sin(b), 0.07+0.17*r())
+	}
+}
+
+// shards is broken glass: triangles between the points of a grid that was shaken.
+func shards(w func(string, ...any), art [32]byte, _ int) {
+	const nx, ny = 6, 10
+	r := dice(art)
+	var at [ny + 1][nx + 1][2]float64
+	for y := range at {
+		for x := range at[y] {
+			at[y][x] = [2]float64{(float64(x) + (r()-.5)*.8) * cardW / nx, (float64(y) + (r()-.5)*.8) * cardH / ny}
+			if x == 0 || x == nx { // the pattern reaches over the edge
+				at[y][x][0] += float64(2*x/nx-1) * 60
+			}
+			if y == 0 || y == ny {
+				at[y][x][1] += float64(2*y/ny-1) * 60
 			}
 		}
 	}
+	for y := range ny {
+		for x := range nx {
+			a, b, c, d := at[y][x], at[y][x+1], at[y+1][x+1], at[y+1][x]
+			for _, t := range [][3][2]float64{{a, b, c}, {a, c, d}} {
+				w(`<path d="M%.1f %.1fL%.1f %.1fL%.1f %.1fz" fill="url(#foil)" fill-opacity="%.2f" stroke="#fff" stroke-opacity="0.13" stroke-width="0.7"/>`,
+					t[0][0], t[0][1], t[1][0], t[1][1], t[2][0], t[2][1], 0.02+0.2*r()*r())
+			}
+		}
+	}
+}
+
+// creature is the small face in the corner, put together from the identity: its ears, its
+// eyes, its mouth and its marks. It helps to tell two cards apart and proves nothing.
+func creature(w func(string, ...any), art [32]byte, x, y float64, hue int) {
+	pick := func(i int, of ...string) string { return of[int(art[i])%len(of)] }
+	dark := fmt.Sprintf("hsl(%d 60%% 11%%)", hue)
+	w(`<g transform="translate(%g %g)" stroke-linecap="round" stroke-linejoin="round">`, x, y)
+	ears := pick(20,
+		"M-30-8L-29-38L-9-25M30-8L29-38L9-25",                                                     // a cat's
+		"M-20-20C-34-62-12-62-7-24M20-20C34-62 12-62 7-24",                                        // a hare's
+		"M-22-18a11 11 0 1 1 13-9M22-18a11 11 0 1 0-13-9",                                         // a bear's
+		"M-24-14C-46-22-42-40-34-42C-32-32-24-28-12-25M24-14C46-22 42-40 34-42C32-32 24-28 12-25", // horns
+		"M-31-2L-44-22L-24-18L-20-38L-7-25L0-42L7-25L20-38L24-18L44-22L31-2",                      // a crest of spikes
+	)
+	w(`<path d="%s" fill="url(#bevel)" stroke="%s" stroke-width="2"/>`, ears, dark)
+	w(`<path d="%s" fill="url(#bevel)" stroke="%s" stroke-width="2"/>`, pick(21,
+		"M0-28C22-28 34-14 34 4C34 24 18 34 0 34C-18 34-34 24-34 4C-34-14-22-28 0-28z",
+		"M0-28C20-28 32-18 32-2C32 16 14 26 0 36C-14 26-32 16-32-2C-32-18-20-28 0-28z",
+		"M-16-28H16Q34-28 34-8V12Q34 33 14 33H-14Q-34 33-34 12V-8Q-34-28-16-28z"), dark)
+	if m := pick(24, "", "M0-26V-13M-9-24L-6-14M9-24L6-14", "M0-25L5-17L0-9L-5-17z", "M-31 8L-21 10M-31 16L-21 15M31 8L21 10M31 16L21 15"); m != "" {
+		w(`<path d="%s" fill="%s" fill-opacity="0.55" stroke="%s" stroke-opacity="0.7" stroke-width="2.4"/>`, m, dark, dark)
+	}
+	for _, side := range []string{"", ` transform="scale(-1 1)"`} {
+		switch int(art[22]) % 3 {
+		case 0:
+			w(`<g%s><circle cx="13" cy="1" r="6.5" fill="%s"/><circle cx="15" cy="-1.5" r="2.1" fill="#fff"/></g>`, side, dark)
+		case 1:
+			w(`<path%s d="M7 3Q13-6 20 2" fill="none" stroke="%s" stroke-width="3.2"/>`, side, dark)
+		default:
+			w(`<g%s><path d="M6 1Q14-8 22-3Q18 8 6 1z" fill="%s"/><circle cx="14.5" cy="-1" r="1.8" fill="#fff"/></g>`, side, dark)
+		}
+	}
+	w(`<path d="%s" fill="%s" fill-opacity="0.9" stroke="%s" stroke-width="2.4"/>`, pick(23,
+		"M-3 12H3L0 15zM0 15Q-4 22-9 18M0 15Q4 22 9 18", "M-7 15Q0 22 7 15Q0 18-7 15z", "M-6 13L0 21L6 13Q0 10-6 13z"), dark, dark)
+	w(`</g>`)
 }
