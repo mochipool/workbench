@@ -230,7 +230,7 @@ func TestALongFormAndTheSearch(t *testing.T) {
 	}
 	h.press("esc", "?")
 	// the help opens on the keys of the screen it was asked on
-	if s := m.render(); !strings.Contains(s, "This screen: Commands") || !strings.Contains(s, "esc") {
+	if s := m.render(); !strings.Contains(s, "This screen: Home") || !strings.Contains(s, "esc") {
 		t.Error("no help")
 	}
 }

@@ -205,6 +205,9 @@ type Glance struct {
 	Settle        *Command
 	// Status is the command that shows the whole overview.
 	Status Command
+	// Held says what the workspace holds under each name, in the words of the package
+	// workflow: that a record is there, never what is in it.
+	Held map[string][]string
 	// ReadAt is when the records were read; the severities are of At of the View.
 	ReadAt time.Time
 }
@@ -282,6 +285,17 @@ type Live interface {
 	Tell(Doing)
 	// Doing is what the peers say now, each about this device only.
 	Doing() []Doing
+}
+
+// Keeper is a Source that keeps the credential of a workflow: the operator gives it
+// once, and the further steps of the same workflow do not ask for it again.
+type Keeper interface {
+	Source
+	// Step says that the command which starts now is a step of the workflow under way
+	// (true), or that it has ended (false).
+	Step(on bool)
+	// Forget ends the workflow: the next step is asked for the credential anew.
+	Forget()
 }
 
 // Source reads the View. It returns ErrClosed when nothing is open, opens

@@ -1,5 +1,5 @@
 spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
-1 Commands  2 Inbox  3 Outbox  4 Peers  5 Activity  [6 Run …]
+1 Home  2 Inbox  3 Outbox  4 Peers  5 Activity  [6 Run …]
 … [running] $ spo wait                                       [rows 23-41 of 41]
 checked block 23 of the epoch                                                 │
 checked block 24 of the epoch                                                 │

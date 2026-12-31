@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
+	"github.com/mochipool/workbench/spo/internal/platform/workflow"
 )
 
 var homeT0 = time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
@@ -163,17 +164,21 @@ func TestEnterOnTheHomeOpensAndDoesNotRun(t *testing.T) {
 	}
 	openSessionWith(r, attentionView())
 	r.press("1")
-	for _, tc := range []struct{ id, form string }{{"pool:hurry", "pool kes generate"}, {"pool:old", "pool kes generate"}, {"pending", "tx settle"}} {
+	for _, tc := range []struct{ id, form string }{{"pending", "tx settle"}} {
 		onRow(t, r, tc.id)
 		r.press("enter")
 		if r.m.screen != scForm || r.m.form == nil || r.m.form.node.pathString() != tc.form || r.m.run != nil {
 			t.Fatalf("%s: enter did not open the form of %s: screen %v", tc.id, tc.form, r.m.screen)
 		}
-		if tc.id == "pool:hurry" && !strings.Contains(r.m.form.preview(), "hurry") {
-			t.Errorf("the form is not filled in: %q", r.m.form.preview())
-		}
 		r.press("esc", "1")
 	}
+	// a key that ends opens the workflow that renews it, for that pool, and runs nothing
+	onRow(t, r, "pool:hurry")
+	r.press("enter")
+	if f := r.m.flow; r.m.screen != scFlow || f == nil || f.run.W.ID != workflow.RenewKeys || f.run.Values["pool"] != "hurry" || r.m.run != nil {
+		t.Fatalf("the row did not open the workflow:\n%s", ansi.Strip(r.m.render()))
+	}
+	r.press("esc")
 	onRow(t, r, "decide")
 	r.press("enter")
 	if r.m.screen != scInbox {
@@ -211,14 +216,14 @@ func TestWhatArrivesKeepsTheHomeCursor(t *testing.T) {
 	}
 	// a place below the block keeps its entry too
 	for i, e := range r.m.entries() {
-		if strings.HasPrefix(e.label, "Peers (4)") {
+		if strings.HasPrefix(e.label, "Money") {
 			r.m.cursors[r.m.cursorKey()] = i
 		}
 	}
 	r.set(calmView())
 	r.m.reload()
 	r.until("the calm view", func() bool { return len(homeIDs(r.m)) == 1 })
-	if e := r.m.entries()[r.m.cursor()]; e.label != "Peers (4)" {
+	if e := r.m.entries()[r.m.cursor()]; e.label != "Money >" {
 		t.Errorf("the cursor moved to %q", e.label)
 	}
 }

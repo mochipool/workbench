@@ -40,6 +40,8 @@ type Shared struct {
 	lent    bool // a command has live's handle
 	readers int  // views being read from it
 	handles map[party.Fingerprint]seenHandle
+	step    bool   // the command that starts now is a step of a workflow
+	given   bool   // the credential was given for that workflow
 	lends   uint64 // how often a command was given live's handle back: it may have written
 }
 
@@ -211,6 +213,7 @@ func (s *Shared) publish(l *liveDesk) (retire func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.live, s.ending = l, false
+	s.given = s.step // the credential was asked just now, to open it for a workflow
 	s.signal()
 	return func() {
 		s.mu.Lock()
@@ -226,9 +229,33 @@ func (s *Shared) publish(l *liveDesk) (retire func()) {
 			<-wait
 			s.mu.Lock()
 		}
-		s.live, s.ending = nil, false
+		s.live, s.ending, s.given = nil, false, false
 		s.signal()
 	}
+}
+
+// Step implements uidesk.Keeper.
+func (s *Shared) Step(on bool) { s.mu.Lock(); s.step = on; s.mu.Unlock() }
+
+// Forget implements uidesk.Keeper.
+func (s *Shared) Forget() { s.mu.Lock(); s.step, s.given = false, false; s.mu.Unlock() }
+
+// vouched reports that the operator gave the passphrase for the workflow whose step
+// runs now. A workspace that opens with authenticators is never vouched for: each
+// command asks for the touch.
+//
+// spec: SPO-Xmail-SEC-740
+func (s *Shared) vouched(l *liveDesk) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.step && s.given && !l.r.s.factorSession
+}
+
+// vouch notes that a step of a workflow was given the passphrase.
+func (s *Shared) vouch() {
+	s.mu.Lock()
+	s.given = s.given || s.step
+	s.mu.Unlock()
 }
 
 // use runs fn over the open workspace, to read it only.
@@ -341,7 +368,7 @@ func (a *app) takeTurn(cmd *cobra.Command) (release func(), err error) {
 	if err != nil {
 		return nil, err
 	}
-	a.loan, a.loanQuiet = loan, loan != nil && quietBesideSession[path]
+	a.loan, a.loanQuiet = loan, loan != nil && (quietBesideSession[path] || a.d.Shared.vouched(loan))
 	return func() { a.loan = nil; done() }, nil
 }
 
@@ -385,6 +412,7 @@ func (a *app) openLoan(ctx context.Context) (*session, error) {
 			return nil, ErrWrongPassphrase
 		}
 		s.Pass = p
+		a.d.Shared.vouch()
 	}
 	if cf, ok := held.Sealed.(ColdFactors); ok {
 		cf.SetColdSource(a.coldOpen())

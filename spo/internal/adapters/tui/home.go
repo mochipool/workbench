@@ -9,6 +9,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/tui/theme"
 	"github.com/mochipool/workbench/spo/internal/adapters/tui/ui"
 	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
+	"github.com/mochipool/workbench/spo/internal/platform/workflow"
 )
 
 // The home: the Commands tab at the root opens on what needs the operator, in a
@@ -123,8 +124,14 @@ func (m *model) homeEntries() []entry {
 			act := func(m *model) { m.notice = "spo status shows what is known of this pool" }
 			if p.Next != nil {
 				next := *p.Next
-				a.does = "enter opens the form of " + CleanLine(commandLine(next)) + ", filled in. Nothing runs until you run it."
-				act = func(m *model) { m.openCommand(next) }
+				if w := workflow.Find(workflow.RenewKeys); w != nil && !p.Elsewhere {
+					name := p.Name
+					a.does = "enter opens the workflow " + w.Title + " for it. Nothing runs until you start it."
+					act = func(m *model) { m.startFlow(w, workflow.Values{"pool": name}) }
+				} else {
+					a.does = "enter opens the form of " + CleanLine(commandLine(next)) + ", filled in. Nothing runs until you run it."
+					act = func(m *model) { m.openCommand(next) }
+				}
 			}
 			add(a, act)
 		}

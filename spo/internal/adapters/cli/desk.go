@@ -37,20 +37,36 @@ func (a *app) deskCommand() *cobra.Command {
 		Annotations: map[string]string{uihint.Desk: uihint.DeskLists},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return a.party(cmd, nil, []Need{CapClock}, func(ctx context.Context, r *partyRun) error {
+				known, err := r.hasIdentity(ctx)
+				if err != nil {
+					return err
+				}
+				if !known { // a pool can be looked after without meeting anybody
+					return r.lookOnly(ctx, "", "")
+				}
 				l, err := r.kit().Kit.Local(ctx)
 				if err != nil {
 					return partyIdentityErr(err)
 				}
-				id := l.Identity()
+				self := deskSelf(l.Identity())
 				l.Destroy()
-				return r.lookOnly(ctx, id, "")
+				return r.lookOnly(ctx, self, "")
 			})
 		},
 	}
 }
 
+// hasIdentity reports that this workspace has an identity to meet others with.
+func (r *partyRun) hasIdentity(ctx context.Context) (have bool, err error) {
+	err = r.s.Store.View(ctx, func(rd ports.NamedReader) error {
+		have, err = rd.Exists(ports.NamedRef{Name: "local", Kind: ports.PartyIdentity})
+		return err
+	})
+	return have, err
+}
+
 // lookOnly holds the workspace open, without the peer link, until ctx ends.
-func (r *partyRun) lookOnly(ctx context.Context, id party.Identity, why string) error {
+func (r *partyRun) lookOnly(ctx context.Context, self, why string) error {
 	sh, w := r.a.d.Shared, r.a.d.Out
 	if sh == nil {
 		return fmt.Errorf("this command belongs to spo tui")
@@ -66,7 +82,7 @@ func (r *partyRun) lookOnly(ctx context.Context, id party.Identity, why string) 
 		fmt.Fprintln(w, why)
 	}
 	fmt.Fprintln(w, "The lists are open, with no connection to your peers.")
-	l := &liveDesk{r: r, self: deskSelf(id), flags: r.passOn}
+	l := &liveDesk{r: r, self: self, flags: r.passOn}
 	// a workspace kept elsewhere is opened without the right to change it
 	if r.a.state != nil {
 		l.readOnly = r.a.stateClass == StateReads

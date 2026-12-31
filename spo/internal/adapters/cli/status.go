@@ -21,6 +21,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/domain/party"
 	"github.com/mochipool/workbench/spo/internal/domain/pool"
 	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
+	"github.com/mochipool/workbench/spo/internal/platform/workflow"
 	"github.com/mochipool/workbench/spo/internal/ports"
 )
 
@@ -631,6 +632,7 @@ const glanceMaxAge = 5 * time.Minute
 // glanceMaxAge. The severities are judged again at every view.
 type glanceCache struct {
 	facts   *overview.Facts
+	held    map[string][]string
 	genesis *chain.Genesis
 	why     string
 	lends   uint64
@@ -657,13 +659,27 @@ func (l *liveDesk) glance(ctx context.Context, sh *Shared, now time.Time) *uides
 		if c.facts == nil { // the genesis values do not change while the desk is open
 			c.genesis, c.why = l.r.a.localGenesis(ctx, l.r.o)
 		}
-		c.facts, c.lends, c.readAt = &f, lends, now
+		held, err := heldIn(ctx, l.r.s.Store, lister)
+		if err != nil {
+			return nil
+		}
+		c.facts, c.held, c.lends, c.readAt = &f, held, lends, now
 	}
 	ov, err := overview.Compose(overview.Input{Facts: *c.facts, Genesis: c.genesis, GenesisWhy: c.why, Now: now, Thresholds: pool.DefaultKesThresholds()})
 	if err != nil {
 		return nil
 	}
-	return glanceOf(ov, c.readAt)
+	g := glanceOf(ov, c.readAt)
+	g.Held = map[string][]string{}
+	for name, held := range c.held {
+		g.Held[name] = held
+	}
+	for _, p := range ov.Pools {
+		if p.Waiting != nil {
+			g.Held[p.Name] = append(slices.Clone(g.Held[p.Name]), workflow.KESWaiting)
+		}
+	}
+	return g
 }
 
 // glanceOf is the overview as plain values for a driver.

@@ -1,0 +1,36 @@
+spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
+[1 Home]  2 Inbox  3 Outbox  4 Peers  5 Activity
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+home › Look after a pool
+> Renew the KES keys                A new key, its certificate, …  ╭─ Renew the KES keys ─────────────────────────────╮
+  Change the pool's settings        Pledge, cost, margin, relays…  │ A new key, its certificate, and both to the      │
+  Deliver the keys to the block p…  Seal the newest keys for it …  │ block producer                                   │
+  Check the pool                    Its keys, its certificate an…  │                                                  │
+  Retire the pool                   End the pool; the deposit go…  │ - Make a new KES key                             │
+                                                                   │ - Certify the KES key                            │
+                                                                   │ - Seal the keys for the block producer           │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   ╰──────────────────────────────────────────────────╯
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[session off]
+up/down move · enter open · esc back · / search · s session · 2-5 lists · ? help · q quit

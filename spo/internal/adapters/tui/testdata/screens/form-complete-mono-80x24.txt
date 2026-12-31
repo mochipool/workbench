@@ -1,5 +1,5 @@
 spo · /home/op/pools/quartz · [preview] · mode online · sealed
-[1 Commands]
+[1 Home]
 ╭─ spo send ──────────────────────────────────────────────────────────────────╮
 │ send                                                                        │
 │                                                                             │

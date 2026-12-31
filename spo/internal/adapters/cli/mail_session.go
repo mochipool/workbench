@@ -291,7 +291,7 @@ func (r *partyRun) session(ctx context.Context, f *signerFlags, service bool) (e
 	id := l.Identity()
 	l.Destroy()
 	if sh, ok := r.a.state.(SharedState); ok && sh.SessionElsewhere() != nil {
-		return r.lookOnly(ctx, id, "The session of this workspace runs in another place ("+safePlain(sh.SessionElsewhere().Error())+").")
+		return r.lookOnly(ctx, deskSelf(id), "The session of this workspace runs in another place ("+safePlain(sh.SessionElsewhere().Error())+").")
 	}
 	turns, stop, err := r.a.share(ctx, r.s)
 	if err != nil {
@@ -315,7 +315,7 @@ func (r *partyRun) session(ctx context.Context, f *signerFlags, service bool) (e
 			return nil
 		}
 		if r.a.d.Shared != nil && !service && errors.Is(err, uidesk.ErrElsewhere) {
-			return r.lookOnly(ctx, id, "The session of this workspace runs in another program ("+safePlain(err.Error())+").")
+			return r.lookOnly(ctx, deskSelf(id), "The session of this workspace runs in another program ("+safePlain(err.Error())+").")
 		}
 		return err
 	}

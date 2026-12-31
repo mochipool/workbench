@@ -313,6 +313,7 @@ func (m *model) deskDone(msg doneMsg) bool {
 		}
 	}
 	m.refreshStatus()
+	m.flowClosed(msg.err)
 	if next != "" && d.stuck == nil {
 		back := m.screen // the operator may be elsewhere by now: the screen is theirs
 		m.startDesk(next, nil, nil)
@@ -371,6 +372,7 @@ func (m *model) viewDone(msg viewMsg) {
 		d.again = false
 		m.reload()
 	}
+	m.flowViewed()
 }
 
 // ---- a question of the TUI's own -------------------------------------------------
@@ -439,6 +441,7 @@ func (m *model) deskKey(k keyInput) bool {
 		}
 		m.screen, m.notice = scRun, ""
 	case k.is(g.Commands):
+		m.ctx, m.group = "", nil
 		m.show(scMenu)
 	case k.is(g.Inbox):
 		m.show(scInbox)

@@ -101,7 +101,7 @@ func TestASessionLivesInTheTUI(t *testing.T) {
 	hub := fakelink.NewHub()
 	alice, bob := linked(t, hub, p.wa, p.wb, "bob"), linked(t, hub, p.wb, p.wa, "alice")
 	d, _, count := screenOf(t, alice())
-	see(t, d, "session off", "Start the session (s)")
+	see(t, d, "session off", "Set up a pool", "Look after a pool")
 	d.Press("2")
 	see(t, d, "The workspace is sealed")
 	startSession(t, d)
@@ -260,7 +260,7 @@ func TestTheSessionOfAnotherProgram(t *testing.T) {
 // Every command knows what it does beside a session, and one that must not run there
 // asks nothing.
 //
-// spec: SPO-Xmail-INV-011, SPO-Xmail-SEC-011
+// spec: SPO-Xmail-INV-011, SPO-Xmail-SEC-011, SPO-Xmail-SEC-740
 func TestCommandsBesideASession(t *testing.T) {
 	p := newProofPair(t)
 	w := linked(t, fakelink.NewHub(), p.wa, p.wb, "bob")
@@ -333,6 +333,41 @@ func TestCommandsBesideASession(t *testing.T) {
 	if err := run(&ptTerm{t: t, secrets: []string{ptPass}}, "party", "outbox", "status"); err != nil {
 		t.Errorf("party card list: %v", err)
 	}
+	// the steps of one workflow ask once (SEC-740), and nothing outside its steps does so
+	asked := func() bool {
+		term := &ptTerm{t: t, secrets: []string{ptPass}}
+		if err := run(term, "party", "outbox", "status"); err != nil {
+			t.Error(err)
+		}
+		return len(term.secrets) == 0
+	}
+	shared.Step(true)
+	if err := run(&ptTerm{t: t, secrets: []string{"wrong wrong wrong"}}, "party", "outbox", "status"); !errors.Is(err, ErrWrongPassphrase) {
+		t.Errorf("a wrong passphrase in a workflow: %v", err)
+	}
+	if !asked() || asked() {
+		t.Error("the steps of a workflow do not ask exactly once")
+	}
+	shared.Step(false)
+	if !asked() {
+		t.Error("a command beside the workflow asked nothing")
+	}
+	shared.Step(true)
+	if asked() {
+		t.Error("the next step asked again")
+	}
+	shared.Forget()
+	if !asked() {
+		t.Error("a command after the workflow asked nothing")
+	}
+	shared.Step(true)
+	if !asked() {
+		t.Error("the credential of one workflow served another")
+	}
+	if l := (&liveDesk{r: &partyRun{s: &session{factorSession: true}}}); shared.vouched(l) {
+		t.Error("a workspace opened with authenticators is vouched for")
+	}
+	shared.Forget()
 	names, err := WorkspaceNames(context.Background(), func() Deps { d := f.deps(forbid{t}); d.Shared = shared; return d }(), f.dir, "", false, false, nil)
 	if err != nil || len(names["party"]) != 1 {
 		t.Errorf("names beside a session: %v %v", names, err)

@@ -46,6 +46,7 @@ type field struct {
 // form is the generated form of one command.
 type form struct {
 	node   *node
+	ask    *formAsk // the form asks for a workflow, not for a command
 	fields []*field
 	cursor int // the field index; len(fields) is the Run row
 	groups []fieldGroup
@@ -363,6 +364,9 @@ func (fm *form) firstProblem() string {
 	}
 	for _, f := range fm.fields {
 		if fm.missing(f) {
+			if fm.ask != nil {
+				return f.label + " is needed"
+			}
 			return "<" + f.label + "> is required"
 		}
 	}
