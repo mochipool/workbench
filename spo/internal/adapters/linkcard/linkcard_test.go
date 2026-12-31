@@ -241,7 +241,7 @@ func TestAChangedPictureIsSeen(t *testing.T) {
 	}
 	// A picture that somebody has is compared with what Draw gives today. When this
 	// fails, Draw changed: raise drawing, and put the new sum here.
-	const number, want = 3, "0bc80fcd4fc84cb53d9de273d30bb2d01952e672c511b5407b41e0e71829df9e"
+	const number, want = 4, "7ef1464c70e5a39bf08d12277364fe2afa5ff9e8ad26ff1076828a295404a023"
 	if got := fmt.Sprintf("%x", sha256.Sum256(b)); drawing != number || got != want {
 		t.Errorf("drawing %d is %s", drawing, got)
 	}
@@ -265,5 +265,52 @@ func TestPictureFiles(t *testing.T) {
 	copy(big[16:24], []byte{0, 1, 0, 0, 0, 1, 0, 0})
 	if _, _, _, err := (Pictures{}).ReadFile(big); err == nil {
 		t.Error("a huge picture was taken")
+	}
+}
+
+// The card is as large as the cards in a wallet, corners included.
+//
+// spec: SPO-Xpeerlink-OUT-212
+func TestTheCardFitsAWallet(t *testing.T) {
+	b, err := Pictures{}.Draw(face())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(b[:300], []byte(`width="53.98mm" height="85.60mm"`)) {
+		t.Errorf("another size: %s", b[:300])
+	}
+	const unit = mmW / cardW
+	if d := cardH*unit - mmH; math.Abs(d) > .01 {
+		t.Errorf("the picture is stretched by %.3f mm", d)
+	}
+	if r := corner * unit; r < 2.88 || r > 3.48 {
+		t.Errorf("corners of %.2f mm", r)
+	}
+	if discY+discR+18 > cardH-20 || discX+discR+18 > cardW-8 {
+		t.Error("the round frame leaves the card")
+	}
+}
+
+// Every pattern and face that an identity can get is well formed.
+//
+// spec: SPO-Xpeerlink-OUT-212
+func TestEveryLookIsDrawn(t *testing.T) {
+	for i := range 60 {
+		f := face()
+		f.Art = sha256.Sum256([]byte{byte(i)})
+		for k := range 5 {
+			f.Art[20+k] = byte(i)
+		}
+		f.Art[3] = byte(i)
+		b, err := Pictures{}.Draw(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := xml.Unmarshal(b, new(struct{})); err != nil {
+			t.Errorf("look %d: %v", i, err)
+		}
+		if bytes.Contains(b, []byte("%!")) {
+			t.Errorf("look %d: a number is missing", i)
+		}
 	}
 }
