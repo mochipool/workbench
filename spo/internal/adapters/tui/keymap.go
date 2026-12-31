@@ -85,6 +85,9 @@ var km = struct {
 		VimDown, VimUp, VimTop, VimEnd key.Binding
 		Reply, Delete, Retry, Talk, Info, Challenge, Revoke, Handle, Card, Add, Picture key.Binding
 	}
+	Flow struct {
+		Go, Answers, Accept, Skip, Yes, No, Leave, Interrupt, Quit, Help key.Binding
+	}
 	Card struct {
 		Close, Interrupt key.Binding
 	}
@@ -123,7 +126,7 @@ var km = struct {
 func init() {
 	g := &km.Global
 	g.Lock = one("ctrl+l", "lock the screen")
-	g.Commands = one("1", "commands")
+	g.Commands = one("1", "home")
 	g.Inbox = one("2", "inbox")
 	g.Outbox = one("3", "outbox")
 	g.Peers = one("4", "peers")
@@ -219,7 +222,7 @@ func init() {
 
 	l := &km.List
 	l.Interrupt = one("ctrl+c", "quit")
-	l.Back = kb([]string{"esc", "left", "backspace"}, "esc", "back to the commands")
+	l.Back = kb([]string{"esc", "left", "backspace"}, "esc", "back to the home")
 	l.Up = one("up", "move up")
 	l.Down = one("down", "move down")
 	l.PgUp = one("pgup", "page up")
@@ -248,12 +251,24 @@ func init() {
 	km.Card.Close = kb([]string{"esc", "enter", "q", "v"}, "esc", "back to the peers")
 	km.Card.Interrupt = one("ctrl+c", "quit")
 
+	fl := &km.Flow
+	fl.Go = one("enter", "go on")
+	fl.Answers = one("e", "change the answers")
+	fl.Accept = one("a", "accept it and go on")
+	fl.Skip = one("x", "pass over this step")
+	fl.Yes = one("y", "yes, go on")
+	fl.No = one("n", "not yet")
+	fl.Leave = one("esc", "leave; what is done stays done")
+	fl.Interrupt = one("ctrl+c", "quit")
+	fl.Quit = one("q", "quit")
+	fl.Help = one("?", "help")
+
 	a := &km.Activity
 	a.Later = one("esc", "answer it later")
 	a.Stop = one("ctrl+c", "do not start")
 	a.Answer = one("enter", "answer")
 	a.Interrupt = one("ctrl+c", "quit")
-	a.Back = kb([]string{"esc", "left", "backspace"}, "esc", "back to the commands")
+	a.Back = kb([]string{"esc", "left", "backspace"}, "esc", "back to the home")
 	a.Up = one("up", "scroll")
 	a.Down = one("down", "scroll")
 	a.PgUp = one("pgup", "page up")
@@ -364,6 +379,7 @@ const (
 	ctxActivity
 	ctxActivityPrompt
 	ctxThread
+	ctxFlow
 	ctxAsk
 	ctxUnlock
 	ctxNext
@@ -430,13 +446,13 @@ func init() {
 	g, mn, pa := km.Global, km.Menu, km.Palette
 	keyHelps = []keyHelp{
 		{ctx: ctxGlobal, title: "Everywhere outside a form, a conversation and a question", items: []helpItem{
-			itemK("1-5", "commands, inbox, outbox, peers, activity", false, g.Commands, g.Inbox, g.Outbox, g.Peers, g.Activity).only(hasDesk),
+			itemK("1-5", "home, inbox, outbox, peers, activity", false, g.Commands, g.Inbox, g.Outbox, g.Peers, g.Activity).only(hasDesk),
 			item("", false, g.Run).only(hasDesk),
 			item("", false, g.Session).only(hasDesk),
 			item("", false, g.Lists).only(hasDesk),
 			item("", false, g.Lock).only(canLockNow),
 		}},
-		{ctx: ctxMenu, title: "Commands", note: "Entries with " + ">" + " are groups. On a row under Needs attention, enter opens the form of the next step, filled in, and runs nothing but the overview (spo status).", items: []helpItem{
+		{ctx: ctxMenu, title: "Home", note: "Each entry leads to workflows, which take you through a goal step by step. / finds every single command. On a row under Needs attention, enter opens what it needs, and runs nothing but the overview (spo status).", items: []helpItem{
 			itemK("up/down", "move", true, mn.Up, mn.Down, mn.VimUp, mn.VimDown),
 			itemK("pgup/pgdn", "page", false, mn.PgUp, mn.PgDown),
 			itemK("home/end", "first, last", false, mn.Home, mn.End, mn.VimTop, mn.VimEnd),
@@ -490,11 +506,12 @@ func init() {
 			itemK("esc or ctrl+c", "cancel the command", true, km.Prompt.Cancel),
 		}},
 		{ctx: ctxDone, title: "The output of a finished command", items: []helpItem{
+			itemK("enter", "go on", true, km.Flow.Go).only((*model).inFlow),
 			item("", true, km.Done.Leave, km.Done.VimLeave),
 			item("", true, km.Done.Approve).only(func(m *model) bool { return m.run != nil && m.run.item != nil && m.run.err == nil }),
 			item("", true, km.Done.Refuse).only(func(m *model) bool { return m.run != nil && m.run.item != nil }),
-			item("", true, km.Done.Next),
-			item("", true, km.Done.Edit),
+			item("", true, km.Done.Next).only(func(m *model) bool { return !m.inFlow() }),
+			item("", true, km.Done.Edit).only(func(m *model) bool { return !m.inFlow() }),
 			itemK("up/down", "scroll", false, km.Scroll.Up, km.Scroll.Down, km.Scroll.VimUp, km.Scroll.VimDown),
 			itemK("pgup/pgdn", "page", false, km.Scroll.PgUp, km.Scroll.PgDown),
 			itemK("home/end", "top, end", false, km.Scroll.Home, km.Scroll.End, km.Scroll.VimTop, km.Scroll.VimEnd),
@@ -545,6 +562,19 @@ func init() {
 			itemK("home/end", "oldest, newest", false, km.Thread.Home, km.Thread.End),
 			item("", true, km.Thread.Back),
 			item("", false, km.Thread.Interrupt),
+		}},
+		{ctx: ctxFlow, title: "A workflow", note: "It runs its steps in order and checks before each what it needs. Every transaction is shown and asks before it is signed. Leave it at any time: started again it goes on where it stopped.", items: []helpItem{
+			item("", true, km.Flow.Go).only(func(m *model) bool {
+				return m.flow == nil || m.flow.stage != flThen && m.flow.stage != flOpening && m.flow.stage != flReading
+			}),
+			item("", true, km.Flow.Yes).only(func(m *model) bool { return m.flow != nil && m.flow.stage == flThen }),
+			item("", true, km.Flow.No).only(func(m *model) bool { return m.flow != nil && m.flow.stage == flThen }),
+			itemK("a", "accept", true, km.Flow.Accept).only(func(m *model) bool { return m.flow != nil && len(m.flow.offers) > 0 }),
+			itemK("e", "answers", true, km.Flow.Answers).only((*model).canReask),
+			itemK("x", "skip", true, km.Flow.Skip).only((*model).canSkip),
+			itemK("esc", "leave", true, km.Flow.Leave),
+			item("", true, km.Flow.Help),
+			itemK("q", "quit", false, km.Flow.Quit, km.Flow.Interrupt),
 		}},
 		{ctx: ctxAsk, title: "A question of the TUI", items: []helpItem{
 			item("", true, km.Ask.Yes),

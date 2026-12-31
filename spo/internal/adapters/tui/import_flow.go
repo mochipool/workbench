@@ -89,6 +89,9 @@ type importFlow struct {
 	scroll  int
 	notice  string
 	started bool
+	// back is where the guide goes when it is left, for a workflow it is a step of;
+	// done says that the import was made.
+	back func(m *model, done bool)
 }
 
 func (m *model) openImport(n *node) {
@@ -210,8 +213,12 @@ func (m *model) importFoldersKey(k keyInput) {
 	}
 	switch {
 	case k.is(im.Cancel):
+		back := f.back
 		m.imp = nil
 		m.screen = scForm
+		if back != nil {
+			back(m, false)
+		}
 	case k.isAny(im.Up, im.VimUp):
 		f.cursor = max(f.cursor-1, 0)
 	case k.isAny(im.Down, im.VimDown):
@@ -454,7 +461,12 @@ func (m *model) importRun() {
 	}
 	flags := f.flags(true)
 	r := m.launch(f.node, m.importCommandLine(flags), m.importArgs(flags), nil)
-	r.onLeave = func(m *model) { m.imp, m.screen = nil, scMenu }
+	r.onLeave = func(m *model) {
+		m.imp, m.screen = nil, scMenu
+		if f.back != nil {
+			f.back(m, r.err == nil)
+		}
+	}
 }
 
 // importSaveManifest has the command write the manifest of the choices.

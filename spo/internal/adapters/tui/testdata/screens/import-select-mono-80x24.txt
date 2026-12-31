@@ -1,5 +1,5 @@
 spo · /ws
-[1 Commands]
+[1 Home]
 ╭─ Guided import: spo workspace import ───────────────────────────────────────╮
 │ Step 2 of 4: choose what to import  ●●○○                                    │
 │                                                                             │

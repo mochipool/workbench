@@ -1,0 +1,24 @@
+spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
+[1 Home]  2 Inbox  3 Outbox  4 Peers  5 Activity
+home › Look after a pool
+> Renew the KES keys                  A new key, its certificate, and both to …
+  Change the pool's settings          Pledge, cost, margin, relays, ticker, na…
+  Deliver the keys to the block pro…  Seal the newest keys for it again
+  Check the pool                      Its keys, its certificate and its regist…
+  Retire the pool                     End the pool; the deposit goes back to i…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[session off]
+up/down move · enter open · esc back · / search · s session · 2-5 lists …

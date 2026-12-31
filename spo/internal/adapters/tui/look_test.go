@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
+	"github.com/mochipool/workbench/spo/internal/platform/workflow"
 )
 
 // -update writes the snapshots of testdata/screens anew.
@@ -73,13 +74,16 @@ var lookScreens = []struct {
 }{
 	{"menu", false, func(r *deskRig) {}},
 	{"group", false, func(r *deskRig) {
-		// by its name: the rows above it depend on the state of the workspace
-		for i, e := range r.m.entries() {
-			if e.n != nil && e.n.name() == "party" {
-				r.m.cursors[r.m.cursorKey()] = i
-			}
-		}
-		r.press("enter")
+		toParty(r)
+	}},
+	{"context", false, func(r *deskRig) { r.typ("jj"); r.press("enter") }},
+	{"workflow", false, func(r *deskRig) {
+		openSessionWith(r, flowView0())
+		r.m.startFlow(workflow.Find("register"), workflow.Values{"pool": "quartz", "wallet": "main"})
+	}},
+	{"workflow-asks", false, func(r *deskRig) {
+		openSessionWith(r, flowView0())
+		r.m.startFlow(workflow.Find("send"), workflow.Values{"wallet": "main"})
 	}},
 	{"welcome", true, func(r *deskRig) {}},
 	{"palette", false, func(r *deskRig) { r.press("/"); r.typ("reg") }},
@@ -110,6 +114,17 @@ var lookScreens = []struct {
 		r.press("ctrl+r")
 		r.shows("done")
 	}},
+}
+
+// toParty enters the group party from the search, which lists every command.
+func toParty(r *deskRig) {
+	r.press("/")
+	for i, e := range r.m.entries() {
+		if e.n != nil && e.n.name() == "party" {
+			r.m.cursors[r.m.cursorKey()] = i
+		}
+	}
+	r.press("enter")
 }
 
 // openSession starts the session of the rig with a peer, an inbox and a conversation.
@@ -196,7 +211,7 @@ func TestASmallTerminalGetsANotice(t *testing.T) {
 	for _, size := range [][2]int{{39, 24}, {80, 9}, {20, 5}} {
 		r := lookRig(t, "dark", false, size[0], size[1])
 		s := ansi.Strip(r.m.render())
-		if !strings.Contains(s, "40x10") || strings.Contains(s, "Commands") || strings.Contains(s, "quartz") {
+		if !strings.Contains(s, "40x10") || strings.Contains(s, "Home") || strings.Contains(s, "quartz") {
 			t.Errorf("%dx%d: %q", size[0], size[1], s)
 		}
 		for _, row := range strings.Split(r.m.render(), "\n") {
@@ -206,7 +221,7 @@ func TestASmallTerminalGetsANotice(t *testing.T) {
 		}
 	}
 	r := lookRig(t, "mono", false, 40, 10)
-	if s := ansi.Strip(r.m.render()); strings.Contains(s, "40x10") || !strings.Contains(s, "Commands") {
+	if s := ansi.Strip(r.m.render()); strings.Contains(s, "40x10") || !strings.Contains(s, "Home") {
 		t.Errorf("40x10 is drawn:\n%s", s)
 	}
 }
@@ -355,15 +370,7 @@ func labels(es []entry) []string {
 // spec: SPO-Xmail-IF-704
 func TestTheMenuTree(t *testing.T) {
 	r := lookRig(t, "mono", false, 120, 36)
-	for i, e := range r.m.entries() {
-		if e.n != nil && e.n.name() == "party" {
-			r.m.cursors[r.m.cursorKey()] = i
-		}
-	}
-	if s := ansi.Strip(r.m.render()); !strings.Contains(s, "spo party") || !strings.Contains(s, "review") {
-		t.Errorf("no detail of party:\n%s", s)
-	}
-	r.press("enter")
+	toParty(r)
 	s := ansi.Strip(r.m.render())
 	if !strings.Contains(s, "commands › party") || !strings.Contains(s, "Usage") || !strings.Contains(s, "spo party approve ID") {
 		t.Errorf("no breadcrumb or detail:\n%s", s)

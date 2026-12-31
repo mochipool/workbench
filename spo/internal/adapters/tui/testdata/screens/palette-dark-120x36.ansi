@@ -1,26 +1,26 @@
 [1;38;2;122;162;247mspo[m[38;2;144;153;168m · [m[38;2;184;191;204m/home/op/pools/quartz[m[38;2;144;153;168m · [m[1;38;2;26;27;38;48;2;224;175;104m MAINNET [m[38;2;144;153;168m · [m[38;2;184;191;204mmode online[m[38;2;144;153;168m · [m[38;2;230;230;230msealed[m
-[1;38;2;26;27;38;48;2;122;162;247m 1 Commands [m  [38;2;184;191;204m2 Inbox[m  [38;2;184;191;204m3 Outbox[m  [38;2;184;191;204m4 Peers[m  [38;2;184;191;204m5 Activity[m
+[1;38;2;26;27;38;48;2;122;162;247m 1 Home [m  [38;2;184;191;204m2 Inbox[m  [38;2;184;191;204m3 Outbox[m  [38;2;184;191;204m4 Peers[m  [38;2;184;191;204m5 Activity[m
 [38;2;86;95;137m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[m
-[38;2;144;153;168mcommands                                                                                                               [m
+[38;2;144;153;168mhome                                                                                                                   [m
 [38;2;144;153;168mNeeds attention                                                    ╭─ Needs attention ────────────────────────────────╮[m
 [38;2;144;153;168m┃  NOT OPEN  Open the workspace: s starts the session, or enter …  │  NOT OPEN                                        │[m
 [38;2;144;153;168m                                                                   │ Open the workspace: s starts the session, or     │[m
-[38;2;144;153;168m  Start the session (s)  Meet your peers; everything else keeps …  │ enter runs spo status                            │[m
-[38;2;144;153;168m  Inbox (2)              What arrived and what waits for your de…  │                                                  │[m
-[38;2;144;153;168m  Outbox (3)             What you sent, and whether they have it   │ The overview needs the workspace open. enter     │[m
-[38;2;144;153;168m  Peers (4)              Who is online, and what is known of the…  │ runs spo status, which asks for the credential   │[m
-[38;2;144;153;168m  Activity (5)           What the session did                      │ and shows the whole overview; s starts the       │[m
-[38;2;144;153;168m  create                 Create                                    │ session, and this block then shows what needs    │[m
-[38;2;144;153;168m  greet                  Greet someone                             │ you.                                             │[m
-[38;2;144;153;168m  inbox ›                Mail                                      │                                                  │[m
-[38;2;144;153;168m  message[38;2;86;95;137m╭─[38;2;230;230;230;1m Search [38;2;86;95;137;22m─────────────────────────────────────────────────────────────────────────────────────────╮[38;2;144;153;168m         │[m
-[38;2;144;153;168m  party ›[38;2;86;95;137m│[m [38;2;122;162;247;1m/[m [38;2;230;230;230mreg[38;2;122;162;247m_[m                                                                                           [38;2;86;95;137m│[38;2;144;153;168m         │[m
-[38;2;144;153;168m  pool › [38;2;86;95;137m│[m [38;2;144;153;168m1 found[m                                                                                          [38;2;86;95;137m│[38;2;144;153;168m         │[m
-[38;2;144;153;168m  reveal [38;2;86;95;137m│[m [38;2;122;162;247;1m┃[m [38;2;255;255;255;48;2;36;52;79;1mpool [4mreg[24mister  Register                                                                       [m [38;2;86;95;137m│[38;2;144;153;168m         │[m
-[38;2;144;153;168m  session[38;2;86;95;137m╰──────────────────────────────────────────────────────────────────────────────────────────────────╯[38;2;144;153;168m         │[m
-[38;2;144;153;168m  status                 The overview                              │                                                  │[m
-[38;2;144;153;168m  tx ›                   Transactions                              │                                                  │[m
-[38;2;144;153;168m  vault ›                Group                                     │                                                  │[m
+[38;2;144;153;168m  Set up a pool ›         Register a new one, or bring in the on…  │ enter runs spo status                            │[m
+[38;2;144;153;168m  Look after a pool ›     Renew its keys, change its settings, c…  │                                                  │[m
+[38;2;144;153;168m  Money ›                 Wallets, payments, rewards, delegation   │ The overview needs the workspace open. enter     │[m
+[38;2;144;153;168m  Vote ›                  As a pool, as a DRep, or through one     │ runs spo status, which asks for the credential   │[m
+[38;2;144;153;168m  Workspace and people ›  Back up, change the passphrase, work w…  │ and shows the whole overview; s starts the       │[m
+[38;2;144;153;168m                                                                   │ session, and this block then shows what needs    │[m
+[38;2;144;153;168m         [38;2;86;95;137m╭─[38;2;230;230;230;1m Search [38;2;86;95;137;22m─────────────────────────────────────────────────────────────────────────────────────────╮[38;2;144;153;168m         │[m
+[38;2;144;153;168m         [38;2;86;95;137m│[m [38;2;122;162;247;1m/[m [38;2;230;230;230mreg[38;2;122;162;247m_[m                                                                                           [38;2;86;95;137m│[38;2;144;153;168m         │[m
+[38;2;144;153;168m         [38;2;86;95;137m│[m [38;2;144;153;168m5 found[m                                                                                          [38;2;86;95;137m│[38;2;144;153;168m         │[m
+[38;2;144;153;168m         [38;2;86;95;137m│[m [38;2;122;162;247;1m┃[m [38;2;255;255;255;48;2;36;52;79;1;4mReg[24mister a new pool  From nothing to a registered pool: wallet, keys, settings, registration  [m [38;2;86;95;137m│[38;2;144;153;168m         │[m
+[38;2;144;153;168m         [38;2;86;95;137m│[m   [38;2;230;230;230mpool [38;2;122;162;247;1;4mreg[38;2;230;230;230;22;24mister        [38;2;184;191;204mRegister[m                                                                  [38;2;86;95;137m│[38;2;144;153;168m         │[m
+[38;2;144;153;168m         [38;2;86;95;137m│[m   [38;2;230;230;230mBecome a DRep        [38;2;184;191;204mMake the key and [38;2;122;162;247;1;4mreg[38;2;184;191;204;22;24mister it[m                                              [38;2;86;95;137m│[38;2;144;153;168m         │[m
+[38;2;144;153;168m         [38;2;86;95;137m│[m   [38;2;230;230;230mCheck the pool       [38;2;184;191;204mIts keys, its certificate and its [38;2;122;162;247;1;4mreg[38;2;184;191;204;22;24mistration[m                            [38;2;86;95;137m│[38;2;144;153;168m         │[m
+[38;2;144;153;168m         [38;2;86;95;137m│[m   [38;2;230;230;230mDelegate to a pool   [38;2;122;162;247;1;4mReg[38;2;184;191;204;22;24mister the stake key and choose the pool[m                                [38;2;86;95;137m│[38;2;144;153;168m         │[m
+[38;2;144;153;168m         [38;2;86;95;137m╰──────────────────────────────────────────────────────────────────────────────────────────────────╯[38;2;144;153;168m         │[m
+[38;2;144;153;168m                                                                   │                                                  │[m
 [38;2;144;153;168m                                                                   │                                                  │[m
 [38;2;144;153;168m                                                                   │                                                  │[m
 [38;2;144;153;168m                                                                   │                                                  │[m

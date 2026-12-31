@@ -60,7 +60,8 @@ func (d *Driver) text(s string) {
 func (d *Driver) Open(path ...string) error {
 	// A finished run left on screen is wiped first, as leaving it by key does.
 	d.m.dropRun()
-	d.m.screen, d.m.group, d.m.filtering, d.m.form = scMenu, nil, false, nil
+	d.m.screen, d.m.group, d.m.filtering, d.m.form = scMenu, nil, true, nil // from the search, which lists every command
+	d.m.filter.reset()
 	for i, p := range path {
 		found := -1
 		for j, e := range d.m.entries() {

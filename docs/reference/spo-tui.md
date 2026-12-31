@@ -17,7 +17,7 @@ The header shows the workspace directory, the network and mode from `config.toml
 
 In a narrow terminal the workspace path is shortened from the left, so that how the workspace is open stays readable. While a session runs or the lists are open, the header also shows whether the workspace is open for writing or read-only, and where it is. The line above the keys at the bottom shows whether a session runs, then how much waits for your decision, how much is unread and how many peers are online. It also says when the session cannot listen for your peers (`RELAY NOT REACHED`) and when a command runs, waits for an answer or has finished behind the screen you are on.
 
-Every screen is drawn in the same frame: the header, a tab bar of the places (`1` Commands; with a session `2` Inbox, `3` Outbox, `4` Peers, `5` Activity; `6` Run while a command runs or has finished) with what waits in each, the screen itself, the status line, and one line of the keys that work there. From 30 rows a rule sets the screen apart. The network is a badge in the header; `MAINNET` is in capitals and in the warning colour.
+Every screen is drawn in the same frame: the header, a tab bar of the places (`1` Home; with a session `2` Inbox, `3` Outbox, `4` Peers, `5` Activity; `6` Run while a command runs or has finished) with what waits in each, the screen itself, the status line, and one line of the keys that work there. From 30 rows a rule sets the screen apart. The network is a badge in the header; `MAINNET` is in capitals and in the warning colour.
 
 `?` opens the help on any screen where keys are not text: the keys of the screen you are on first, then those of every other screen. `up`, `down`, `PgUp` and `PgDn` scroll it; any other key closes it. The line of keys at the bottom and the help are drawn from the same table of keys, so what one says the other says. The line the cursor is on is marked (`>` without colour, a bar with it) as well as by its colour or reversed video: no state is told by colour alone.
 
@@ -29,7 +29,7 @@ Text that comes from outside (a peer's name and words, an inbox title, a field v
 
 ## Screens
 
-**Home.** The menu at its root opens on a block headed `Needs attention`, above the places and the commands. It is drawn from what the open workspace says (the overview of [`spo status`](spo-cli.md#status)) and from the lists, and has one row for each thing that waits:
+**Home.** The home opens on a block headed `Needs attention`, above the contexts. It is drawn from what the open workspace says (the overview of [`spo status`](spo-cli.md#status)) and from the lists, and has one row for each thing that waits:
 
 * each pool whose KES key is not ok, worst first, with a badge with its word: `EXPIRED`, `UNKNOWN`, `URGENT`, `SOON`. The row names the pool, the key and when it ends (`hurry: KES key 003 expires in 2 days (2026-12-25)`), and says `the stored date` when the date is the one `pool opcert issue` stored rather than one worked out from the genesis values; for an unknown key it says why;
 * `WAITING`: the transactions that wait for confirmation, with the oldest;
@@ -37,23 +37,27 @@ Text that comes from outside (a peer's name and words, an inbox title, a field v
 
 When nothing waits the block is one row, `[OK] Nothing needs attention.`. Without an open workspace it is one row, `[NOT OPEN] Open the workspace: s starts the session, or enter runs spo status`; `spo status` asks for the credential and shows the whole overview. When the overview was read more than ten minutes before, the heading says `as of HH:MM UTC`.
 
-Each row is an entry: move to it and press `enter`. On a pool it opens the form of the next step of its rotation (`pool kes generate NAME`, or `pool opcert issue NAME` when a key waits for its certificate), filled in; on the transactions the form of `spo tx settle`, which asks your chain provider only when you run it. Nothing of these runs until you run it. On the decisions or the mail it shows the inbox; on `OK` or `NOT OPEN` it runs `spo status`, which only reads. What arrives does not move the cursor off the row it is on. From 100 columns the pane beside the menu says the facts of the row (the key, the expiry, the days left, the command enter opens).
+Each row is an entry: move to it and press `enter`. On a pool it opens the workflow that renews its KES keys; on the transactions the form of `spo tx settle`, which asks your chain provider only when you run it. Nothing of these runs until you run it. On the decisions or the mail it shows the inbox; on `OK` or `NOT OPEN` it runs `spo status`, which only reads. What arrives does not move the cursor off the row it is on. From 100 columns the pane beside the menu says the facts of the row (the key, the expiry, the days left, the command enter opens).
 
 A pool whose KES key has expired or is urgent is also a badge in the status bar, next to the session's, on every screen: `KES URGENT: hurry`, `KES EXPIRED: old`.
 
-**Menu.** The commands, grouped as in `spo --help`. Entries with `>` (`›` with Unicode glyphs) are groups; the line above the list shows the groups you are in. At 100 columns and more a pane beside the list says what the entry under the cursor is: the usage, the description and the flags of a command, those a run needs first (`Required flags`), or the commands of a group with their descriptions. In a directory with no workspace the menu opens with a welcome and the ways to a workspace.
+**Contexts.** Under that block the home offers five contexts: `Set up a pool`, `Look after a pool`, `Money`, `Vote`, `Workspace and people`. Each opens on its workflows, for example `Register a new pool`, `Bring in a pool from its folders`, `Renew the KES keys` or `Change the pool's settings`. In a directory with no workspace the home shows only the ways to a workspace.
+
+**Workflow.** A workflow opens the workspace, asks what it needs in plain words (amounts in ada, shares in percent) and runs its steps in order, showing how far it is. Before each step it checks what the workflow and the step need, and says in words what is missing. The workspace passphrase is asked once; the passphrase of the cold keys and the approval of a transaction are asked by each step that needs them. `enter` goes on, `e` changes the answers, `x` passes over a step that may be skipped, `a` accepts what a refusal asked you to take on, `esc` leaves. Started again, a workflow goes on where it stopped.
+
+**Commands.** Every single command is found with `/`. With nothing typed the search lists them as a tree, grouped as in `spo --help`. Entries with `>` (`›` with Unicode glyphs) are groups; the line above the list shows the groups you are in. At 100 columns and more a pane beside the list says what the entry under the cursor is: the usage, the description and the flags of a command, those a run needs first (`Required flags`), or the commands of a group with their descriptions.
 
 | Key | Action |
 | --- | --- |
 | `up` `down`, `k` `j` | Move. `PgUp`, `PgDn`, `g`, `G` jump. |
 | `enter`, `right`, `l` | Open a group, or the form of a command. |
 | `esc`, `left`, `h`, `backspace` | Up one level. |
-| `1` to `5` | The commands, the [inbox, outbox, peers and activity](#inbox-outbox-peers-activity). |
+| `1` to `5` | The home, the [inbox, outbox, peers and activity](#inbox-outbox-peers-activity). |
 | `6` | Back to the command that runs or has just finished. |
 | `?` | The keys. |
 | `s` | Start or stop the [session](#session). |
 | `o` | Open or close the lists without a connection. |
-| `/`, `ctrl+k` | Search every command and list (below). |
+| `/`, `ctrl+k` | Search every command, workflow and list (below). |
 | `q`, `ctrl+c` | Quit. |
 
 **Search.** `/` or `ctrl+k` opens a box over the menu. Type part of a command: its letters in order are enough (`plr` finds `pool register`). A command named what you typed comes first, then those whose name starts with it, then those whose name holds the letters, then those whose description does; letters at the start of a word and letters together count more. The letters that matched are marked. `up` `down` choose, `enter` opens the result and ends the search, `esc` or `backspace` on an empty search closes it.

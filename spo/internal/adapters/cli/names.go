@@ -126,7 +126,7 @@ func namesIn(ctx context.Context, d Deps, a *app, st ports.NamedStore, anchored 
 				if e.Ref.Kind == k {
 					name := e.Ref.Name
 					if class == uihint.ClassWallet || class == uihint.ClassStake {
-						name = strings.TrimSuffix(name, ".payment")
+						name = trimPayment(name)
 					}
 					set[name] = true
 				}
@@ -253,3 +253,6 @@ func AttachCompletion(root *cobra.Command, d Deps) {
 	}
 	walk(root)
 }
+
+// trimPayment is the name an operator gave a wallet, from the name its payment records have.
+func trimPayment(name string) string { return strings.TrimSuffix(name, ".payment") }

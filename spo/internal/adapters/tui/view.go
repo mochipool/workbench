@@ -171,6 +171,8 @@ func (m *model) bodyView() ([]string, keys) {
 		return m.activityView()
 	case m.screen == scThread:
 		return m.threadView()
+	case m.screen == scFlow:
+		return m.flowView()
 	}
 	return m.menuView()
 }
@@ -227,6 +229,11 @@ func (m *model) context() keyCtx {
 		return ctxActivity
 	case scThread:
 		return ctxThread
+	case scFlow:
+		if m.desk.prompt() != nil {
+			return ctxPrompt
+		}
+		return ctxFlow
 	}
 	if m.filtering {
 		return ctxPalette
@@ -321,7 +328,7 @@ func (m *model) tabOf(s screen) string {
 func (m *model) tabBar() string {
 	t := m.th
 	active := m.tabOf(m.screen)
-	tabs := []ui.Tab{{Key: "1", Label: "Commands"}}
+	tabs := []ui.Tab{{Key: "1", Label: "Home"}}
 	d := &m.desk
 	if m.opts.Desk != nil {
 		inbox, outbox, peers, act := ui.Tab{Key: "2", Label: "Inbox"}, ui.Tab{Key: "3", Label: "Outbox"}, ui.Tab{Key: "4", Label: "Peers"}, ui.Tab{Key: "5", Label: "Activity"}
@@ -419,13 +426,18 @@ func (m *model) row(s string, selected bool, w int) string { return ui.ListRow(m
 func (m *model) menuView() ([]string, keys) {
 	t := m.th
 	es := m.menuEntries()
-	key := m.current().pathString()
+	key := m.placeKey()
 	cur := min(max(m.cursors[key], 0), max(len(es)-1, 0))
 	if !m.filtering {
 		es, cur = m.entries(), m.cursor()
 	}
 	w := ui.ContentWidth(m.w)
-	crumbs := []string{"commands"}
+	crumbs := []string{"home"}
+	if len(m.group) > 0 {
+		crumbs = []string{"commands"}
+	} else if c := m.contextTitle(); c != "" {
+		crumbs = append(crumbs, c)
+	}
 	for _, g := range m.group {
 		crumbs = append(crumbs, CleanLine(g.name()))
 	}
@@ -512,7 +524,14 @@ func (m *model) detail(e entry, w int) (string, []string) {
 		return m.homeDetail(e.home, w)
 	}
 	if e.n == nil {
-		return CleanLine(e.label), para(e.short, t.Text.Render)
+		out := para(e.short, t.Text.Render)
+		if len(e.more) > 0 {
+			out = append(out, "")
+		}
+		for _, l := range e.more {
+			out = append(out, t.Muted.Render(ui.Truncate(t, "- "+l, w)))
+		}
+		return strings.TrimSuffix(CleanLine(e.label), " >"), out
 	}
 	c := e.n.cmd
 	title := "spo " + CleanLine(e.n.pathString())

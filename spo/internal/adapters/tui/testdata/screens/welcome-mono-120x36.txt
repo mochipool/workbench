@@ -1,25 +1,25 @@
 spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
-[1 Commands]  2 Inbox  3 Outbox  4 Peers  5 Activity
+[1 Home]  2 Inbox  3 Outbox  4 Peers  5 Activity
 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-commands
+home
 Welcome. There is no workspace in this directory yet. A workspace is one sealed file with your pool's keys and records;
 start with one of these.
 
 Start here                                                         ╭─ spo create ─────────────────────────────────────╮
 > Create a workspace  spo create                                   │ Usage  spo create                                │
-  create              Create                                       │                                                  │
+                                                                   │                                                  │
                                                                    │ Create                                           │
-Every command                                                      │                                                  │
-  greet               Greet someone                                │                                                  │
-  inbox >             Mail                                         │                                                  │
-  message             Write                                        │                                                  │
-  party >             Parties                                      │                                                  │
-  pool >              Pools                                        │                                                  │
-  reveal              Shows a secret once                          │                                                  │
-  session             Meet                                         │                                                  │
-  status              The overview                                 │                                                  │
-  tx >                Transactions                                 │                                                  │
-  vault >             Group                                        │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
+                                                                   │                                                  │
                                                                    │                                                  │
                                                                    │                                                  │
                                                                    │                                                  │

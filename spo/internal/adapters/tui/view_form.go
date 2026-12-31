@@ -29,11 +29,17 @@ func (m *model) formView() ([]string, keys) {
 	c := fm.node.cmd
 	w := min(ui.ContentWidth(m.w), formMaxWidth)
 	inner := w - 4
-	foot := m.commandSection("Command", "$ "+fm.preview())
+	title, about := "spo "+CleanLine(fm.node.pathString()), c.Short
+	var foot []string
+	if fm.ask != nil {
+		title, about = fm.ask.title, fm.ask.intro
+	} else {
+		foot = m.commandSection("Command", "$ "+fm.preview())
+	}
 	// The head stays; the fields scroll so that the one with the cursor is seen.
 	var head []string
-	if c.Short != "" {
-		short := ui.Wrap(CleanLine(c.Short), inner)
+	if about != "" {
+		short := ui.Wrap(CleanLine(about), inner)
 		for _, l := range short[:min(len(short), 2)] {
 			head = append(head, t.Muted.Render(l))
 		}
@@ -46,7 +52,7 @@ func (m *model) formView() ([]string, keys) {
 	if h := max(m.bodyHeight()-len(foot)-2-len(head), 3); len(lines) > h {
 		lines = scrollTo(t, lines, from, to, h)
 	}
-	out := ui.Panel(t, "spo "+CleanLine(fm.node.pathString()), append(head, lines...), w)
+	out := ui.Panel(t, title, append(head, lines...), w)
 	// the command line is the footer of the body
 	out = append(padRows(out, m.bodyHeight()-len(foot)), foot...)
 	var ks keys
@@ -148,7 +154,11 @@ func (m *model) formRows(fm *form, w int) (lines []string, from, to int, complet
 	if focus {
 		from = len(lines)
 	}
-	lines = append(lines, ui.Button(t, "Run", focus, fm.runBlocked(), "enter or ctrl+r runs it", w))
+	name, how := "Run", "enter or ctrl+r runs it"
+	if fm.ask != nil {
+		name, how = "Continue", "enter or ctrl+r goes on"
+	}
+	lines = append(lines, ui.Button(t, name, focus, fm.runBlocked(), how, w))
 	if focus {
 		to = len(lines)
 	}
@@ -222,7 +232,7 @@ func (m *model) fieldValue(fm *form, f *field, focus bool) string {
 			if f.def != "" {
 				hint = "default " + f.def
 			}
-			if f.kind == kindPositional && f.required {
+			if f.kind == kindPositional && (f.required || fm.ask != nil) {
 				hint = ""
 			}
 			if focus && hint != "" {
@@ -247,7 +257,7 @@ func (m *model) fieldHelp(fm *form, f *field, w int) (out []string, names bool) 
 			out = append(out, t.Muted.Render(l))
 		}
 	}
-	if f.usage != "" && f.kind != kindPositional {
+	if f.usage != "" && (f.kind != kindPositional || fm.ask != nil) {
 		muted(f.usage)
 	}
 	if f.kind == kindSecret {

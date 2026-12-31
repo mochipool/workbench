@@ -366,7 +366,7 @@ func TestPTYLostStartsAtTheTop(t *testing.T) {
 	p.send(keyEnter)
 	p.wait("the passphrase is empty")
 	p.send(keyEsc)
-	p.wait("Start the session")
+	p.wait("Look after a pool")
 	open()
 	p.typeText(testPass)
 	p.send(keyEnter)

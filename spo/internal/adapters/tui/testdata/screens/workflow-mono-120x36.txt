@@ -1,0 +1,36 @@
+spo · /home/op/pools/quartz · [MAINNET] · mode online · open for writing
+[1 Home]  2 Inbox  3 Outbox  4 Peers [1/1]  5 Activity
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+╭─ Register a new pool ────────────────────────────────────────────────────────────────────────────╮
+│ ✓ Make the wallet  done before                                                                   │
+│ > Put ada in the wallet                                                                          │
+│   Register the stake key                                                                         │
+│   Make the pool's cold key                                                                       │
+│   Make the VRF key                                                                               │
+│   Make a new KES key                                                                             │
+│   Certify the KES key                                                                            │
+│   Write the pool's settings                                                                      │
+│   Make the pool certificate                                                                      │
+│   Delegate the owner's stake to the pool                                                         │
+│   Publish the metadata                                                                           │
+│   Send the registration                                                                          │
+│                                                                                                  │
+│ Shows the wallet's address. Send ada to it: 500 for the pool deposit, 2 for the stake deposit, a │
+│ few for fees, and the pledge.                                                                    │
+│ x: pass over it, because the wallet has the ada already                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[session ON] · 0 unread · 1/1 peers online · open session
+enter go on · x skip · esc leave · ? help

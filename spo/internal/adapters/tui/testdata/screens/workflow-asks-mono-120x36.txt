@@ -1,0 +1,36 @@
+spo · /home/op/pools/quartz · [MAINNET] · mode online · open for writing
+[1 Home]  2 Inbox  3 Outbox  4 Peers [1/1]  5 Activity
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+╭─ Send the ada ───────────────────────────────────────────────────────────────────────────────────╮
+│ Shows the transaction and asks before it signs.                                                  │
+│                                                                                                  │
+│ > To            _                                                                     * required │
+│     An address (addr1...) or the name of a wallet here.                                          │
+│   Amount (ada)                                                                        * required │
+│                                                                                                  │
+│   [ Continue ]  cannot run yet: 2 required fields are empty                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[session ON] · 0 unread · 1/1 peers online · open session
+tab/down next · up previous · space toggles · enter next or adds · ctrl+r run · esc back

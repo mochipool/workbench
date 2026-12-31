@@ -456,7 +456,7 @@ func TestPTYTerminalNarrowerThanTheMinimum(t *testing.T) {
 func TestPTYResizeDuringAPassphrasePrompt(t *testing.T) {
 	dir, _ := ptyWorkspace(t)
 	p := startTUI(t, dir, rows, cols)
-	p.wait("commands")
+	p.wait("home")
 	p.send("/")
 	p.typeText("store slots")
 	p.send(keyEnter)
@@ -486,7 +486,7 @@ func TestPTYCtrlCAtAPromptLeavesNoSecretAndRestoresTheTerminal(t *testing.T) {
 	dir, _ := ptyWorkspace(t)
 	before, _ := os.ReadFile(filepath.Join(dir, "workspace.spo"))
 	p := startTUI(t, dir, rows, cols)
-	p.wait("commands")
+	p.wait("home")
 	p.send("/")
 	p.typeText("store slots")
 	p.send(keyEnter)
@@ -521,7 +521,7 @@ func TestPTYCtrlCAtAPromptLeavesNoSecretAndRestoresTheTerminal(t *testing.T) {
 func TestPTYPassphraseIsNeverEchoed(t *testing.T) {
 	dir, _ := ptyWorkspace(t)
 	p := startTUI(t, dir, rows, cols)
-	p.wait("commands")
+	p.wait("home")
 	p.send("/")
 	p.typeText("store slots")
 	p.send(keyEnter)
@@ -546,7 +546,7 @@ func TestPTYPassphraseIsNeverEchoed(t *testing.T) {
 func TestPTYLeakDetectorFiresOnADeliberatelyEchoingPath(t *testing.T) {
 	dir, _ := ptyWorkspace(t)
 	p := startTUI(t, dir, rows, cols)
-	p.wait("commands")
+	p.wait("home")
 	if l := p.leaked(markerSecre); len(l) != 0 {
 		t.Fatalf("the marker was on the terminal before it was typed anywhere: %v", l)
 	}
@@ -562,7 +562,7 @@ func TestPTYLeakDetectorFiresOnADeliberatelyEchoingPath(t *testing.T) {
 	p.send("q")
 	p.exited()
 	q := startTUI(t, dir, rows, cols)
-	q.wait("commands")
+	q.wait("home")
 	q.send("/")
 	q.typeText("store slots")
 	q.send(keyEnter)

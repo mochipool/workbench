@@ -1,6 +1,6 @@
 spo · /home/op/pools/quartz · [MAINNET] · mode online · open for writing
-[1 Commands]  2 Inbox [!1] [*1]  3 Outbox [1]  4 Peers [1/2]  5 Activity
-commands
+[1 Home]  2 Inbox [!1] [*1]  3 Outbox [1]  4 Peers [1/2]  5 Activity
+home
 Needs attention · as of 08:45 UTC
 > [EXPIRED]   old: KES key 001 has expired (2026-12-20)
   [UNKNOWN]   lost: when its KES key ends is not known: no certificate was iss…
@@ -10,15 +10,15 @@ Needs attention · as of 08:45 UTC
   [TO DECIDE] 1 decision waits for you in the inbox.
   [UNREAD]    1 unread message is in the inbox.
 
-  Stop the session (s)  Peers can no longer reach this device; what waits stay…
-  Inbox (2)             What arrived and what waits for your decision
-  Outbox (3)            What you sent, and whether they have it
-  Peers (4)             Who is online, and what is known of their wallets
-  Activity (5)          What the session did
-  create                Create
-  greet                 Greet someone
-  inbox >               Mail
-  message               Write
-  party >               Parties
+  Set up a pool >         Register a new one, or bring in the one you run
+  Look after a pool >     Renew its keys, change its settings, check it, retir…
+  Money >                 Wallets, payments, rewards, delegation
+  Vote >                  As a pool, as a DRep, or through one
+  Workspace and people >  Back up, change the passphrase, work with others
+
+
+
+
+
 [session ON] · [KES EXPIRED: old, 1 URGENT] · [1 TO DECIDE] · 1 unread · 1/2 p…
 up/down move · enter open · esc back · / search · s session · 2-5 lists …

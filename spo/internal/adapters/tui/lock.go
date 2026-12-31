@@ -94,6 +94,7 @@ func (m *model) engage() {
 	}
 	m.picker = nil
 	m.names.reset()
+	m.forget()
 	if m.form != nil {
 		for _, f := range m.form.fields {
 			if f.kind == kindSecret {

@@ -196,7 +196,7 @@ func (m *model) searchEntries() []entry {
 			out = append(out, entry{label: l.pathString(), short: l.cmd.Short, n: l, run: true, match: &pm})
 		}
 	}
-	for _, e := range m.places() {
+	for _, e := range append(m.flowEntries(), m.places()...) {
 		if pm, ok := matchEntry(q, e.label, e.short); ok {
 			e.match = &pm
 			out = append(out, e)

@@ -97,6 +97,7 @@ const (
 	scPeers
 	scActivity
 	scThread
+	scFlow
 )
 
 type segKind int
@@ -186,6 +187,8 @@ type model struct {
 
 	screen  screen
 	group   []*node // the groups entered, below the root
+	ctx     string  // the context entered (flow.go), "" at the root
+	flow    *flow   // the workflow under way
 	cursors map[string]int
 
 	filter    lineInput
@@ -413,6 +416,8 @@ func (m *model) paste(s string) {
 		m.run.prompt.insert(s)
 	case m.screen == scActivity && m.desk.prompt() != nil:
 		m.desk.prompt().insert(s)
+	case m.screen == scFlow && m.desk.prompt() != nil:
+		m.desk.prompt().insert(s)
 	case m.screen == scThread && m.desk.thread != nil:
 		m.desk.thread.line.insert(strings.ReplaceAll(s, "\n", " "))
 	case m.screen == scMenu && m.filtering:
@@ -436,25 +441,42 @@ type entry struct {
 	act   func(*model)  // what an entry that is no command does (n is nil)
 	match *paletteMatch // how it matched the search (palette.go)
 	home  *attention    // a row of the home's block (home.go)
+	more  []string      // what the pane lists of it: the workflows of a context, the steps of one
 }
 
 // entries are what the menu lists: the results of the search when one is typed,
 // else the entries of the group.
 func (m *model) entries() []entry {
-	if m.filtering && !m.filter.empty() {
+	switch {
+	case m.filtering && !m.filter.empty():
 		return m.searchEntries()
+	case m.filtering:
+		return m.groupEntries(m.top)
 	}
 	return m.menuEntries()
 }
 
 // menuEntries are the entries of the group the menu is in.
 func (m *model) menuEntries() []entry {
-	var out []entry
-	cur := m.current()
-	if len(m.group) == 0 {
-		out = append(append(append(out, m.welcome()...), m.homeEntries()...), m.places()...)
+	if len(m.group) > 0 || !m.guided() {
+		return m.groupEntries(m.current())
 	}
-	if len(m.group) > 0 && cur.runnable() {
+	switch {
+	case m.status.Empty:
+		return m.welcome()
+	case m.ctx != "":
+		return m.contextEntries()
+	}
+	return append(m.homeEntries(), m.contextEntries()...)
+}
+
+// groupEntries are the commands of a group.
+func (m *model) groupEntries(cur *node) []entry {
+	var out []entry
+	if cur == m.top && !m.guided() {
+		out = m.welcome()
+	}
+	if cur != m.top && cur.runnable() {
 		out = append(out, entry{label: "(run " + cur.pathString() + ")", short: cur.cmd.Short, n: cur, run: true})
 	}
 	for _, c := range cur.children {
@@ -473,6 +495,14 @@ func (m *model) menuEntries() []entry {
 func (m *model) cursorKey() string {
 	if m.filtering {
 		return "\x00filter"
+	}
+	return m.placeKey()
+}
+
+// placeKey names where the menu is: a group, a context or the root.
+func (m *model) placeKey() string {
+	if len(m.group) == 0 && m.ctx != "" {
+		return "\x00context " + m.ctx
 	}
 	return m.current().pathString()
 }
@@ -655,6 +685,8 @@ func (m *model) key(k keyInput) (tea.Model, tea.Cmd) {
 		return m.activityKey(k)
 	case scThread:
 		return m.threadKey(k)
+	case scFlow:
+		return m.flowKey(k)
 	}
 	return m.menuKey(k)
 }
@@ -741,7 +773,9 @@ func (m *model) helpKey(k keyInput) (tea.Model, tea.Cmd) {
 func (m *model) up() {
 	if len(m.group) > 0 {
 		m.group = m.group[:len(m.group)-1]
+		return
 	}
+	m.ctx = ""
 }
 
 func (m *model) open(e entry) tea.Cmd {
@@ -752,6 +786,9 @@ func (m *model) open(e entry) tea.Cmd {
 	}
 	m.from = scMenu
 	if !e.run {
+		if m.filtering {
+			m.group = nil // the search starts from the top
+		}
 		m.group = append(m.group, e.n)
 		m.filtering = false
 		m.filter.reset()
@@ -775,6 +812,9 @@ func (m *model) formKey(k keyInput) (tea.Model, tea.Cmd) {
 		m.form = nil
 		m.screen = m.from
 		m.notice = ""
+		if fm.ask != nil && m.flow != nil && m.flow.run.At() == 0 && !m.flow.going {
+			m.leaveFlow() // nothing was done yet
+		}
 		return m, nil
 	case k.is(f.Tab):
 		if fm.cursor < last && m.complete(fm.fields[fm.cursor]) {
@@ -833,6 +873,10 @@ func (m *model) formKey(k keyInput) (tea.Model, tea.Cmd) {
 // startRun runs the form's command.
 func (m *model) startRun() (tea.Model, tea.Cmd) {
 	fm := m.form
+	if fm.ask != nil {
+		m.flowAnswered()
+		return m, nil
+	}
 	if p := fm.problem(); p != "" {
 		m.notice = p
 		return m, nil
@@ -1076,6 +1120,9 @@ func (m *model) runKey(k keyInput) (tea.Model, tea.Cmd) {
 		return m.askQuit()
 	case k.is(d.Leave):
 		m.notice = ""
+		if m.inFlow() && !k.is(km.Flow.Go) {
+			m.flow.hold = true // back to the workflow, and not on to its next step
+		}
 		m.leaveRun(false)
 		return m, nil
 	}
@@ -1095,14 +1142,17 @@ func (m *model) runKey(k keyInput) (tea.Model, tea.Cmd) {
 		return m.askQuit()
 	case k.is(d.Help):
 		m.openHelp()
-	case k.is(d.Next):
+	case k.is(d.Next) && !m.inFlow():
 		m.offerNext(m.run.text())
 	case k.isAny(append(lists, g.Lists)...): // not s: it would end the session
 		if m.opts.Desk != nil {
+			if m.flow != nil {
+				m.flow.hold = true
+			}
 			m.leaveRun(false)
 			m.deskKey(k)
 		}
-	case k.is(d.Edit):
+	case k.is(d.Edit) && !m.inFlow():
 		m.leaveRun(true)
 	case k.is(d.VimLeave):
 		m.leaveRun(false)
@@ -1115,7 +1165,7 @@ func (m *model) runKey(k keyInput) (tea.Model, tea.Cmd) {
 // leaveRun returns to the menu (or the form to edit it again), and drops the
 // output, wiping it first; for a command marked sensitive that is the point.
 func (m *model) leaveRun(toForm bool) {
-	if r := m.run; r != nil && r.onLeave != nil && !toForm {
+	if r := m.run; r != nil && r.onLeave != nil && (!toForm || m.form == nil) {
 		back := r.onLeave
 		m.dropRun()
 		back(m)

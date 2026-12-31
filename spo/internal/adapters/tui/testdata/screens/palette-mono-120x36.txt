@@ -1,26 +1,26 @@
 spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
-[1 Commands]  2 Inbox  3 Outbox  4 Peers  5 Activity
+[1 Home]  2 Inbox  3 Outbox  4 Peers  5 Activity
 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-commands                                                                                                               
+home                                                                                                                   
 Needs attention                                                    ╭─ Needs attention ────────────────────────────────╮
 > [NOT OPEN] Open the workspace: s starts the session, or enter …  │ [NOT OPEN]                                       │
                                                                    │ Open the workspace: s starts the session, or     │
-  Start the session (s)  Meet your peers; everything else keeps …  │ enter runs spo status                            │
-  Inbox (2)              What arrived and what waits for your de…  │                                                  │
-  Outbox (3)             What you sent, and whether they have it   │ The overview needs the workspace open. enter     │
-  Peers (4)              Who is online, and what is known of the…  │ runs spo status, which asks for the credential   │
-  Activity (5)           What the session did                      │ and shows the whole overview; s starts the       │
-  create                 Create                                    │ session, and this block then shows what needs    │
-  greet                  Greet someone                             │ you.                                             │
-  inbox >                Mail                                      │                                                  │
-  message╭─ Search ─────────────────────────────────────────────────────────────────────────────────────────╮         │
-  party >│ / reg_                                                                                           │         │
-  pool > │ 1 found                                                                                          │         │
-  reveal │ > pool register  Register                                                                        │         │
-  session╰──────────────────────────────────────────────────────────────────────────────────────────────────╯         │
-  status                 The overview                              │                                                  │
-  tx >                   Transactions                              │                                                  │
-  vault >                Group                                     │                                                  │
+  Set up a pool >         Register a new one, or bring in the on…  │ enter runs spo status                            │
+  Look after a pool >     Renew its keys, change its settings, c…  │                                                  │
+  Money >                 Wallets, payments, rewards, delegation   │ The overview needs the workspace open. enter     │
+  Vote >                  As a pool, as a DRep, or through one     │ runs spo status, which asks for the credential   │
+  Workspace and people >  Back up, change the passphrase, work w…  │ and shows the whole overview; s starts the       │
+                                                                   │ session, and this block then shows what needs    │
+         ╭─ Search ─────────────────────────────────────────────────────────────────────────────────────────╮         │
+         │ / reg_                                                                                           │         │
+         │ 5 found                                                                                          │         │
+         │ > Register a new pool  From nothing to a registered pool: wallet, keys, settings, registration   │         │
+         │   pool register        Register                                                                  │         │
+         │   Become a DRep        Make the key and register it                                              │         │
+         │   Check the pool       Its keys, its certificate and its registration                            │         │
+         │   Delegate to a pool   Register the stake key and choose the pool                                │         │
+         ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯         │
+                                                                   │                                                  │
                                                                    │                                                  │
                                                                    │                                                  │
                                                                    │                                                  │

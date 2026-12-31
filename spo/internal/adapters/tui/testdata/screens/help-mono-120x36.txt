@@ -1,10 +1,11 @@
 spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
-[1 Commands]  2 Inbox  3 Outbox  4 Peers  5 Activity
+[1 Home]  2 Inbox  3 Outbox  4 Peers  5 Activity
 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
                  ╭─ Keys ───────────────────────────────────────────────────────────────────────────╮                  
-                 │ This screen: Commands                                                            │                  
-                 │ Entries with > are groups. On a row under Needs attention, enter opens the form  │                  
-                 │ of the next step, filled in, and runs nothing but the overview (spo status).     │                  
+                 │ This screen: Home                                                                │                  
+                 │ Each entry leads to workflows, which take you through a goal step by step. /     │                  
+                 │ finds every single command. On a row under Needs attention, enter opens what it  │                  
+                 │ needs, and runs nothing but the overview (spo status).                           │                  
                  │   up/down       move                                                             │                  
                  │   pgup/pgdn     page                                                             │                  
                  │   home/end      first, last                                                      │                  
@@ -17,7 +18,7 @@ spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
                  │   q             quit                                                             │                  
                  │                                                                                  │                  
                  │ Everywhere outside a form, a conversation and a question                         │                  
-                 │   1-5           commands, inbox, outbox, peers, activity                         │                  
+                 │   1-5           home, inbox, outbox, peers, activity                             │                  
                  │   6             the running or finished command                                  │                  
                  │   s             start or stop the session                                        │                  
                  │   o             the lists without a connection                                   │                  
@@ -28,8 +29,7 @@ spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
                  │ first.                                                                           │                  
                  │   up/down       move                                                             │                  
                  │   pgup/pgdn     page                                                             │                  
-                 │   home/end      best, last match                                                 │                  
-                 │ rows 1-27 of 212  (up/down, pgup/pgdn; any other key goes back)                  │                  
+                 │ rows 1-27 of 222  (up/down, pgup/pgdn; any other key goes back)                  │                  
                  ╰──────────────────────────────────────────────────────────────────────────────────╯                  
 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 [session off]
