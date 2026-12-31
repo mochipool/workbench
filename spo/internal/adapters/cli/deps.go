@@ -164,6 +164,8 @@ type TUIConfig struct {
 	IdleLock              *int
 	LockedSession         string
 	Theme, Glyphs, Motion string // the look of the TUI (adapters/config.TUI)
+	// the extras, "" and "off" for off
+	Cards, Activity, Companion string
 }
 
 // WorkspaceConfig mirrors spo.toml (see adapters/config).

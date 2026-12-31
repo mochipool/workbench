@@ -87,6 +87,7 @@ func (m *model) engage() {
 	}
 	m.lock = lockState{on: true, fails: m.lock.fails, until: m.lock.until}
 	m.ask, m.next, m.help = nil, nil, false
+	m.extra.card, m.extra.said = nil, nil
 	if m.unlock != nil {
 		m.unlock.mask.clear()
 		m.unlock = nil

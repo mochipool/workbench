@@ -118,7 +118,7 @@ peer enroll it from scratch: spo party enroll.`,
 				// already is found before the operator answers, not after
 				var deliver func(context.Context, []partyport.SealedAnnouncement) map[party.MessageID]bool
 				if overLink {
-					link, err := r.startLink(ctx, nil)
+					link, err := r.startLink(ctx, false, nil)
 					if err != nil {
 						return fmt.Errorf("not rotated, the identity is unchanged: %w", err)
 					}

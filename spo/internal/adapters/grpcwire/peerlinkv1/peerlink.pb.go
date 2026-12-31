@@ -30,6 +30,58 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type Activity_Doing int32
+
+const (
+	Activity_DOING_UNSPECIFIED Activity_Doing = 0 // nothing any more
+	Activity_DOING_WRITING     Activity_Doing = 1 // a message to the recipient
+	Activity_DOING_READING     Activity_Doing = 2 // a signing request of the recipient
+	Activity_DOING_SIGNING     Activity_Doing = 3 // the same request, after the yes
+)
+
+// Enum value maps for Activity_Doing.
+var (
+	Activity_Doing_name = map[int32]string{
+		0: "DOING_UNSPECIFIED",
+		1: "DOING_WRITING",
+		2: "DOING_READING",
+		3: "DOING_SIGNING",
+	}
+	Activity_Doing_value = map[string]int32{
+		"DOING_UNSPECIFIED": 0,
+		"DOING_WRITING":     1,
+		"DOING_READING":     2,
+		"DOING_SIGNING":     3,
+	}
+)
+
+func (x Activity_Doing) Enum() *Activity_Doing {
+	p := new(Activity_Doing)
+	*p = x
+	return p
+}
+
+func (x Activity_Doing) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Activity_Doing) Descriptor() protoreflect.EnumDescriptor {
+	return file_spo_peerlink_v1_peerlink_proto_enumTypes[0].Descriptor()
+}
+
+func (Activity_Doing) Type() protoreflect.EnumType {
+	return &file_spo_peerlink_v1_peerlink_proto_enumTypes[0]
+}
+
+func (x Activity_Doing) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Activity_Doing.Descriptor instead.
+func (Activity_Doing) EnumDescriptor() ([]byte, []int) {
+	return file_spo_peerlink_v1_peerlink_proto_rawDescGZIP(), []int{1, 0}
+}
+
 type Receipt_Outcome int32
 
 const (
@@ -63,11 +115,11 @@ func (x Receipt_Outcome) String() string {
 }
 
 func (Receipt_Outcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_spo_peerlink_v1_peerlink_proto_enumTypes[0].Descriptor()
+	return file_spo_peerlink_v1_peerlink_proto_enumTypes[1].Descriptor()
 }
 
 func (Receipt_Outcome) Type() protoreflect.EnumType {
-	return &file_spo_peerlink_v1_peerlink_proto_enumTypes[0]
+	return &file_spo_peerlink_v1_peerlink_proto_enumTypes[1]
 }
 
 func (x Receipt_Outcome) Number() protoreflect.EnumNumber {
@@ -76,13 +128,17 @@ func (x Receipt_Outcome) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Receipt_Outcome.Descriptor instead.
 func (Receipt_Outcome) EnumDescriptor() ([]byte, []int) {
-	return file_spo_peerlink_v1_peerlink_proto_rawDescGZIP(), []int{1, 0}
+	return file_spo_peerlink_v1_peerlink_proto_rawDescGZIP(), []int{2, 0}
 }
 
 type Envelope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The sealed and signed envelope of the party layer, 1 byte to 1 MiB, opaque.
-	Sealed        []byte `protobuf:"bytes,1,opt,name=sealed,proto3" json:"sealed,omitempty"`
+	Sealed []byte `protobuf:"bytes,1,opt,name=sealed,proto3" json:"sealed,omitempty"`
+	// In place of sealed: what the sender's operator is doing for the recipient. It has
+	// no receipt and is kept nowhere. It is sent only when both sides said
+	// "spo-activity: 1" in the headers of Deliver.
+	Activity      *Activity `protobuf:"bytes,2,opt,name=activity,proto3" json:"activity,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -124,6 +180,66 @@ func (x *Envelope) GetSealed() []byte {
 	return nil
 }
 
+func (x *Envelope) GetActivity() *Activity {
+	if x != nil {
+		return x.Activity
+	}
+	return nil
+}
+
+type Activity struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Doing Activity_Doing         `protobuf:"varint,1,opt,name=doing,proto3,enum=spo.peerlink.v1.Activity_Doing" json:"doing,omitempty"`
+	// The message id of that request, 16 bytes; empty for the first two.
+	About         []byte `protobuf:"bytes,2,opt,name=about,proto3" json:"about,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Activity) Reset() {
+	*x = Activity{}
+	mi := &file_spo_peerlink_v1_peerlink_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Activity) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Activity) ProtoMessage() {}
+
+func (x *Activity) ProtoReflect() protoreflect.Message {
+	mi := &file_spo_peerlink_v1_peerlink_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Activity.ProtoReflect.Descriptor instead.
+func (*Activity) Descriptor() ([]byte, []int) {
+	return file_spo_peerlink_v1_peerlink_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *Activity) GetDoing() Activity_Doing {
+	if x != nil {
+		return x.Doing
+	}
+	return Activity_DOING_UNSPECIFIED
+}
+
+func (x *Activity) GetAbout() []byte {
+	if x != nil {
+		return x.About
+	}
+	return nil
+}
+
 type Receipt struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The SHA-256 of Envelope.sealed.
@@ -135,7 +251,7 @@ type Receipt struct {
 
 func (x *Receipt) Reset() {
 	*x = Receipt{}
-	mi := &file_spo_peerlink_v1_peerlink_proto_msgTypes[1]
+	mi := &file_spo_peerlink_v1_peerlink_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -147,7 +263,7 @@ func (x *Receipt) String() string {
 func (*Receipt) ProtoMessage() {}
 
 func (x *Receipt) ProtoReflect() protoreflect.Message {
-	mi := &file_spo_peerlink_v1_peerlink_proto_msgTypes[1]
+	mi := &file_spo_peerlink_v1_peerlink_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -160,7 +276,7 @@ func (x *Receipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Receipt.ProtoReflect.Descriptor instead.
 func (*Receipt) Descriptor() ([]byte, []int) {
-	return file_spo_peerlink_v1_peerlink_proto_rawDescGZIP(), []int{1}
+	return file_spo_peerlink_v1_peerlink_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Receipt) GetEnvelopeSha256() []byte {
@@ -181,9 +297,18 @@ var File_spo_peerlink_v1_peerlink_proto protoreflect.FileDescriptor
 
 const file_spo_peerlink_v1_peerlink_proto_rawDesc = "" +
 	"\n" +
-	"\x1espo/peerlink/v1/peerlink.proto\x12\x0fspo.peerlink.v1\"\"\n" +
+	"\x1espo/peerlink/v1/peerlink.proto\x12\x0fspo.peerlink.v1\"Y\n" +
 	"\bEnvelope\x12\x16\n" +
-	"\x06sealed\x18\x01 \x01(\fR\x06sealed\"\xbd\x01\n" +
+	"\x06sealed\x18\x01 \x01(\fR\x06sealed\x125\n" +
+	"\bactivity\x18\x02 \x01(\v2\x19.spo.peerlink.v1.ActivityR\bactivity\"\xb0\x01\n" +
+	"\bActivity\x125\n" +
+	"\x05doing\x18\x01 \x01(\x0e2\x1f.spo.peerlink.v1.Activity.DoingR\x05doing\x12\x14\n" +
+	"\x05about\x18\x02 \x01(\fR\x05about\"W\n" +
+	"\x05Doing\x12\x15\n" +
+	"\x11DOING_UNSPECIFIED\x10\x00\x12\x11\n" +
+	"\rDOING_WRITING\x10\x01\x12\x11\n" +
+	"\rDOING_READING\x10\x02\x12\x11\n" +
+	"\rDOING_SIGNING\x10\x03\"\xbd\x01\n" +
 	"\aReceipt\x12'\n" +
 	"\x0fenvelope_sha256\x18\x01 \x01(\fR\x0eenvelopeSha256\x12:\n" +
 	"\aoutcome\x18\x02 \x01(\x0e2 .spo.peerlink.v1.Receipt.OutcomeR\aoutcome\"M\n" +
@@ -207,24 +332,28 @@ func file_spo_peerlink_v1_peerlink_proto_rawDescGZIP() []byte {
 	return file_spo_peerlink_v1_peerlink_proto_rawDescData
 }
 
-var file_spo_peerlink_v1_peerlink_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_spo_peerlink_v1_peerlink_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_spo_peerlink_v1_peerlink_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_spo_peerlink_v1_peerlink_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_spo_peerlink_v1_peerlink_proto_goTypes = []any{
-	(Receipt_Outcome)(0), // 0: spo.peerlink.v1.Receipt.Outcome
-	(*Envelope)(nil),     // 1: spo.peerlink.v1.Envelope
-	(*Receipt)(nil),      // 2: spo.peerlink.v1.Receipt
+	(Activity_Doing)(0),  // 0: spo.peerlink.v1.Activity.Doing
+	(Receipt_Outcome)(0), // 1: spo.peerlink.v1.Receipt.Outcome
+	(*Envelope)(nil),     // 2: spo.peerlink.v1.Envelope
+	(*Activity)(nil),     // 3: spo.peerlink.v1.Activity
+	(*Receipt)(nil),      // 4: spo.peerlink.v1.Receipt
 }
 var file_spo_peerlink_v1_peerlink_proto_depIdxs = []int32{
-	0, // 0: spo.peerlink.v1.Receipt.outcome:type_name -> spo.peerlink.v1.Receipt.Outcome
-	1, // 1: spo.peerlink.v1.PeerMail.Deliver:input_type -> spo.peerlink.v1.Envelope
-	2, // 2: spo.peerlink.v1.PeerMail.Collect:input_type -> spo.peerlink.v1.Receipt
-	2, // 3: spo.peerlink.v1.PeerMail.Deliver:output_type -> spo.peerlink.v1.Receipt
-	1, // 4: spo.peerlink.v1.PeerMail.Collect:output_type -> spo.peerlink.v1.Envelope
-	3, // [3:5] is the sub-list for method output_type
-	1, // [1:3] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	3, // 0: spo.peerlink.v1.Envelope.activity:type_name -> spo.peerlink.v1.Activity
+	0, // 1: spo.peerlink.v1.Activity.doing:type_name -> spo.peerlink.v1.Activity.Doing
+	1, // 2: spo.peerlink.v1.Receipt.outcome:type_name -> spo.peerlink.v1.Receipt.Outcome
+	2, // 3: spo.peerlink.v1.PeerMail.Deliver:input_type -> spo.peerlink.v1.Envelope
+	4, // 4: spo.peerlink.v1.PeerMail.Collect:input_type -> spo.peerlink.v1.Receipt
+	4, // 5: spo.peerlink.v1.PeerMail.Deliver:output_type -> spo.peerlink.v1.Receipt
+	2, // 6: spo.peerlink.v1.PeerMail.Collect:output_type -> spo.peerlink.v1.Envelope
+	5, // [5:7] is the sub-list for method output_type
+	3, // [3:5] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_spo_peerlink_v1_peerlink_proto_init() }
@@ -237,8 +366,8 @@ func file_spo_peerlink_v1_peerlink_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_spo_peerlink_v1_peerlink_proto_rawDesc), len(file_spo_peerlink_v1_peerlink_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   2,
+			NumEnums:      2,
+			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

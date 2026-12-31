@@ -78,6 +78,8 @@ type Options struct {
 	// nil).
 	Theme, Glyphs, Motion string
 	Getenv                func(string) string
+	// Cards, Activity and Companion turn the extras on (extras.go).
+	Cards, Activity, Companion bool
 	// Input and Output replace the terminal (tests).
 	Input  io.Reader
 	Output io.Writer
@@ -151,7 +153,10 @@ type runState struct {
 	item *uidesk.Item
 	// review: the run shows a signing request (review.go). seen and total are
 	// rows of its output, at width; page is how many fit.
-	review             bool
+	review bool
+	// request is what a review or an approval is about, yes that it was answered with yes.
+	request            string
+	yes                bool
 	ahead              bool // keys are typed for a question that is not there
 	seen, total, width int
 	page               int
@@ -236,6 +241,8 @@ type model struct {
 	// is scrolled.
 	helpContext keyCtx
 	helpTop     int
+
+	extra extras // extras.go
 }
 
 // setLook builds the theme from the choice and what the terminal can show.
@@ -321,10 +328,14 @@ func (nopTerminal) ReadLine(context.Context, string) (string, error) { return ""
 //
 // spec: SPO-Xmail-SEC-700
 func (m *model) Init() tea.Cmd {
+	cmds := []tea.Cmd{m.lockTick(), m.liveTick(liveSlow)}
 	if m.look.Ask {
-		return tea.Batch(m.lockTick(), tea.RequestBackgroundColor)
+		cmds = append(cmds, tea.RequestBackgroundColor)
 	}
-	return m.lockTick()
+	if m.opts.Cards {
+		cmds = append(cmds, tea.RequestImageSupport)
+	}
+	return tea.Batch(cmds...)
 }
 
 // Update is update, with the spinner turned only while something is busy.
@@ -336,6 +347,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setLook()
 		}
 		return m, nil
+	case tea.ImageSupportMsg:
+		m.extra.pictures = &msg
+		return m, nil
+	case liveMsg:
+		return m, m.live(msg)
 	case tea.ColorProfileMsg:
 		m.profile = msg.Profile
 		m.setLook()
@@ -349,7 +365,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.spin, cmd = m.spin.Update(msg)
 		return m, cmd
 	}
+	_, pressed := msg.(tea.KeyPressMsg)
+	tapped := pressed && m.catHere()
 	mod, cmd := m.update(msg)
+	if tapped && m.catHere() && m.th.Motion {
+		m.extra.paw, m.extra.left = m.now(), !m.extra.left
+		cmd = tea.Batch(cmd, m.liveTick(liveFast))
+	}
 	if !m.spinning && m.th.Motion && len(m.th.Glyphs.Spinner) > 0 && m.busy() && !m.quitted {
 		m.spinning = true
 		cmd = tea.Batch(cmd, m.spin.Tick)
@@ -527,6 +549,10 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.refreshStatus()
 			m.reload()
 		}
+	case cardMsg:
+		if msg.view == m.extra.card {
+			msg.view.img, msg.view.err = msg.img, msg.err
+		}
 	case namesMsg:
 		m.namesDone(msg)
 	case tea.KeyPressMsg:
@@ -571,6 +597,7 @@ func (m *model) Wipe() {
 		m.unlock = nil
 	}
 	m.ask, m.next, m.help = nil, nil, false
+	m.extra.card, m.extra.said = nil, nil
 	for _, q := range m.quiet {
 		q.cancel()
 	}
@@ -612,6 +639,8 @@ func (m *model) key(k keyInput) (tea.Model, tea.Cmd) {
 		return m.nextKey(k)
 	case m.help:
 		return m.helpKey(k)
+	case m.extra.card != nil:
+		return m.cardKey(k)
 	}
 	switch m.screen {
 	case scForm:
@@ -859,7 +888,7 @@ func (m *model) launch(n *node, cmdline string, args []string, fds []int) *runSt
 	m.dropRun() // a finished one that was never gone back to
 	m.runSeq++
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &runState{review: reviewRun(n), id: m.runSeq, node: n, cmdline: cmdline, cancel: cancel, follow: !reviewRun(n), fds: fds,
+	r := &runState{review: reviewRun(n), request: requestOf(n, args), id: m.runSeq, node: n, cmdline: cmdline, cancel: cancel, follow: !reviewRun(n), fds: fds,
 		sensitive: n.cmd.Annotations[uihint.SensitiveOutput] == "true",
 		frames:    n.cmd.Annotations[uihint.Frames] == "true"}
 	m.run = r
@@ -1175,6 +1204,11 @@ func (m *model) promptKey(k keyInput) (tea.Model, tea.Cmd) {
 			r.follow, r.review = true, false
 		}
 		r.prompt = nil
+		switch ans := strings.ToLower(strings.TrimSpace(p.line.String())); {
+		case p.secret:
+		case ans == "y", ans == "yes":
+			r.yes = r.request != ""
+		}
 		ans, shown := p.answer()
 		p.reply <- ans
 		r.segs = append(r.segs, seg{segPrompt, []byte(shown + "\n")})

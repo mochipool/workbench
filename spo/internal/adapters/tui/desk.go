@@ -675,6 +675,8 @@ func (m *model) lineKey(i int, k keyInput) {
 		switch {
 		case k.is(l.Talk):
 			m.openThread(p)
+		case k.is(l.Picture):
+			m.openCard(p)
 		case k.is(l.Info):
 			m.runOf(p.Show)
 		case k.is(l.Challenge):
@@ -948,6 +950,7 @@ func (m *model) statusLine() string {
 		if decide > 0 {
 			parts = append(parts, ui.Pill(t, fmt.Sprintf("%d TO DECIDE", decide), toneWarn))
 		}
+		parts = append(parts, m.livePills()...)
 		parts = append(parts, t.Text.Render(fmt.Sprintf("%d unread", unread)), t.Text.Render(fmt.Sprintf("%d/%d peers online", online, len(d.view.Peers))))
 		if waiting > 0 {
 			parts = append(parts, t.Text.Render(fmt.Sprintf("%d waiting to go", waiting)))
@@ -1097,6 +1100,7 @@ func (m *model) listRows(w int) ([]ui.Col, [][]string) {
 			if o.Waiting {
 				until = left(o.Until, v.At)
 			}
+			o.Status = m.outStatus(o)
 			to, st := t.Text.Render(CleanLine(o.Peer)), pill(stateWord(s), stateTone(s))
 			if w < 70 {
 				cells = append(cells, []string{to, st, t.Muted.Render(CleanLine(o.Status))})
@@ -1112,6 +1116,9 @@ func (m *model) listRows(w int) ([]ui.Col, [][]string) {
 				state, seen = pill("ONLINE", toneOK), ""
 			} else if !p.LastSeen.IsZero() {
 				seen = "seen " + when(p.LastSeen)
+			}
+			if d, ok := m.doingOf(p.ID); ok {
+				seen = "says: " + d.What + m.move(d.What)
 			}
 			cells = append(cells, []string{t.Text.Render(CleanLine(p.Name)), state, t.Muted.Render(seen), t.Text.Render(CleanLine(p.Proof))})
 		}
@@ -1196,7 +1203,7 @@ func (m *model) preview(i, w int) (string, []string) {
 		return "From " + CleanLine(it.Peer), out
 	case scOutbox:
 		o := v.Outbox[i]
-		for _, l := range ui.Wrap(CleanLine(o.Status), w) {
+		for _, l := range ui.Wrap(CleanLine(m.outStatus(o)), w) {
 			out = append(out, t.Text.Render(l))
 		}
 		out = append(out, "")
@@ -1218,6 +1225,9 @@ func (m *model) preview(i, w int) (string, []string) {
 	}
 	kv(ui.KV{Key: "Wallet", Value: strings.TrimSuffix(p.Proof+"; "+p.Wallet, "; ")}, ui.KV{Key: "ADA Handle", Value: p.Handle},
 		ui.KV{Key: "Link", Value: link}, ui.KV{Key: "Fingerprint", Value: p.Fingerprint})
+	if m.opts.Cards && p.Card != nil {
+		out = append(out, "", t.Muted.Render("v shows their card"))
+	}
 	talk(p.ID, p.Name)
 	return CleanLine(p.Name), out
 }
@@ -1255,7 +1265,7 @@ func (m *model) listView() ([]string, keys) {
 		title = "Outbox"
 		if cur >= 0 {
 			o := v.Outbox[cur]
-			add("", o.Status)
+			add("", m.outStatus(o))
 			if o.Waiting {
 				add("Expires ", when(o.Until)+" UTC ("+left(o.Until, v.At)+")"+slotText(o.Slot))
 			}

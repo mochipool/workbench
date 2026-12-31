@@ -19,6 +19,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/grpcwire"
 	pb "github.com/mochipool/workbench/spo/internal/adapters/grpcwire/peerlinkv1"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	domain "github.com/mochipool/workbench/spo/internal/domain/peerlink"
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 	"github.com/mochipool/workbench/spo/internal/ports/streamport"
 	"github.com/mochipool/workbench/spo/test/h2raw"
@@ -580,4 +581,129 @@ func TestCallsThatGRPCRefusesAreCounted(t *testing.T) {
 	}
 	s.Close()
 	closeAll(t, lb)
+}
+
+// said waits until l was told something by its only peer.
+func said(t *testing.T, l *Link, want domain.Activity) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		for _, s := range l.Told() {
+			if s.Activity == want {
+				return
+			}
+		}
+	}
+	t.Fatalf("never told %+v: %+v", want, l.Told())
+}
+
+// Both sides on: each hears the other, whoever dialled, and mail goes on. One side off:
+// nothing is said to it and it says nothing, and the connection stays.
+//
+// spec: SPO-Xpeerlink-SEC-214
+func TestActivitiesNeedBothSides(t *testing.T) {
+	on := func(c *Config) { c.Activity = true }
+	for name, c := range map[string][2]func(*Config){"both": {on, on}, "the dialler only": {on, nil}, "the listener only": {nil, on}, "neither": {nil, nil}} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			a, b := w.two()
+			b.noAddr["alice"] = true // a dials
+			la, lb := a.start(c[0]), b.start(c[1])
+			ctx := ctx30(t)
+			if err := errors.Join(la.Connect(ctx, b.fp), lb.Connect(ctx, a.fp)); err != nil {
+				t.Fatal(err)
+			}
+			mail := func(from, to *Link, fp party.Fingerprint) {
+				t.Helper()
+				go func() {
+					if d, err := to.Receive(ctx); err == nil {
+						d.Ack()
+					}
+				}()
+				if err := from.Send(ctx, fp, []byte("mail")); err != nil {
+					t.Error(err)
+				}
+			}
+			mail(la, lb, b.fp) // and the headers of both calls are there
+			mail(lb, la, a.fp)
+			reading := domain.Activity{Doing: domain.Reading, About: [16]byte{7}}
+			if name == "both" {
+				for la.connTo(b.fp).takes.Load() == false || lb.connTo(a.fp).takes.Load() == false {
+					if ctx.Err() != nil {
+						t.Fatal("the sides did not agree")
+					}
+					time.Sleep(time.Millisecond)
+				}
+			}
+			for range 50 { // the newest takes the place of the others
+				la.Tell(b.fp, domain.Activity{Doing: domain.Writing})
+				la.Tell(b.fp, reading)
+				lb.Tell(a.fp, domain.Activity{Doing: domain.Writing})
+			}
+			la.Tell(b.fp, domain.Activity{Doing: domain.Reading}) // about nothing: not sent
+			la.Tell(party.Fingerprint{9}, reading)                // to nobody we know
+			if name == "both" {
+				said(t, lb, reading)
+				said(t, la, domain.Activity{Doing: domain.Writing})
+			}
+			mail(la, lb, b.fp)
+			mail(lb, la, a.fp)
+			if name != "both" && len(la.Told())+len(lb.Told()) != 0 {
+				t.Errorf("told: %v %v", la.Told(), lb.Told())
+			}
+			if err := lb.Close(); err != nil {
+				t.Error(err)
+			}
+			for la.Presence().Peers[0].State.Online && ctx.Err() == nil {
+				time.Sleep(time.Millisecond)
+			}
+			if len(la.Told()) != 0 {
+				t.Error("what an offline peer said is still there")
+			}
+			closeAll(t, la)
+		})
+	}
+}
+
+func (l *Link) connTo(fp party.Fingerprint) *conn {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.peers[fp].conn
+}
+
+// An activity that was not agreed on, or that says more than it may, ends the
+// connection.
+//
+// spec: SPO-Xpeerlink-SEC-214
+func TestAStrangeActivityEndsTheConnection(t *testing.T) {
+	id := make([]byte, 16)
+	id[0] = 1
+	for name, c := range map[string]struct {
+		on bool
+		m  *pb.Envelope
+	}{
+		"turned off":        {false, &pb.Envelope{Activity: &pb.Activity{Doing: pb.Activity_DOING_WRITING}}},
+		"with an envelope":  {true, &pb.Envelope{Sealed: []byte{1}, Activity: &pb.Activity{Doing: pb.Activity_DOING_WRITING}}},
+		"another word":      {true, &pb.Envelope{Activity: &pb.Activity{Doing: 9}}},
+		"a word below none": {true, &pb.Envelope{Activity: &pb.Activity{Doing: -1}}},
+		"a word of 257":     {true, &pb.Envelope{Activity: &pb.Activity{Doing: 257}}},
+		"a short id":        {true, &pb.Envelope{Activity: &pb.Activity{Doing: pb.Activity_DOING_READING, About: id[:15]}}},
+		"no id":             {true, &pb.Envelope{Activity: &pb.Activity{Doing: pb.Activity_DOING_SIGNING}}},
+		"writing about one": {true, &pb.Envelope{Activity: &pb.Activity{Doing: pb.Activity_DOING_WRITING, About: id}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			a, b := w.two()
+			b.noAddr["alice"] = true
+			lb := b.start(func(x *Config) { x.HandshakeTimeout, x.Activity = time.Minute, c.on })
+			b.listening(t)
+			s := a.raw(t, b)
+			read := make(chan struct{})
+			go func() { defer close(read); io.Copy(io.Discard, s) }()
+			s.Write(slices.Concat(h2raw.Preface(), deliver(1), collect(3), h2raw.Message(1, encoded(c.m))))
+			offline(t, name, lb)
+			s.Close()
+			<-read
+			closeAll(t, lb)
+		})
+	}
 }

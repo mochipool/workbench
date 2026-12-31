@@ -62,6 +62,8 @@ type LinkConfig struct {
 	// OnFault is told what goes wrong while the link runs; see
 	// adapters/peerlink.Config. It must not block.
 	OnFault func(error)
+	// Activity: see adapters/peerlink.Config.
+	Activity bool
 }
 
 func (r *partyRun) linkService() (peerlink.Service, error) {
@@ -133,7 +135,7 @@ func (r *partyRun) hasLinkAddress(ctx context.Context) (had bool, err error) {
 // commands (issue #35) get a peerport.Link. The caller closes it, and an error of
 // Close is the command's error: a tunnel that did not stop must reach the exit
 // status (concern T9).
-func (r *partyRun) startLink(ctx context.Context, onFault func(error)) (peerport.Link, error) {
+func (r *partyRun) startLink(ctx context.Context, activity bool, onFault func(error)) (peerport.Link, error) {
 	if m := (needNetwork{}).missing(r.env); m != "" {
 		return nil, errors.New(m)
 	}
@@ -147,7 +149,7 @@ func (r *partyRun) startLink(ctx context.Context, onFault func(error)) (peerport
 	}
 	addr.Destroy()
 	_, derp := r.tailcatSettings()
-	return r.kit().Link.Start(ctx, LinkConfig{Directory: svc, DERPMapURL: derp, OnFault: onFault})
+	return r.kit().Link.Start(ctx, LinkConfig{Directory: svc, DERPMapURL: derp, OnFault: onFault, Activity: activity})
 }
 
 func (a *app) partyCardCommand() *cobra.Command {

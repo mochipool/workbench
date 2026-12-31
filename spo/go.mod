@@ -20,6 +20,7 @@ require (
 	github.com/tailscale/tailcat v0.8.0
 	go4.org/mem v0.0.0-20240501181205-ae6ca9944745
 	golang.org/x/crypto v0.62.0
+	golang.org/x/image v0.46.0
 	golang.org/x/sys v0.51.0
 	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12

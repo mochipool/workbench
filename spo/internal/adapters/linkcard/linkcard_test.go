@@ -314,3 +314,43 @@ func TestEveryLookIsDrawn(t *testing.T) {
 		}
 	}
 }
+
+// What a screen shows is the picture that is printed: every look can be drawn as points,
+// a camera reads the code of it, and the corners are open.
+//
+// spec: SPO-Xpeerlink-OUT-215
+func TestTheCardOnAScreen(t *testing.T) {
+	for i := range 20 {
+		f := face()
+		f.Art = sha256.Sum256([]byte{byte(i)})
+		f.Art[3] = byte(i)
+		img, err := Pictures{}.Show(f, 900)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b := img.Bounds(); b.Dx() != 900 || b.Dy() != 1427 {
+			t.Fatalf("%v", b)
+		}
+		if _, _, _, a := img.At(0, 0).RGBA(); a != 0 {
+			t.Error("the corner is not open")
+		}
+		if text, err := (Pictures{}).ReadImage(img); err != nil || text != f.Text {
+			t.Errorf("look %d: %v", i, err)
+		}
+		f.Text = ""
+		if img, err = (Pictures{}).Show(f, 300); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (Pictures{}).ReadImage(img); err == nil {
+			t.Error("a card without its code has one")
+		}
+		if d := os.Getenv("SPO_SHOWN_DIR"); d != "" {
+			var b bytes.Buffer
+			png.Encode(&b, img)
+			os.WriteFile(fmt.Sprintf("%s/shown-%d.png", d, i), b.Bytes(), 0o600)
+		}
+	}
+	if _, err := raster([]byte(`<svg><image/></svg>`), 100); !errors.Is(err, errCanvas) {
+		t.Errorf("an element that is not drawn: %v", err)
+	}
+}

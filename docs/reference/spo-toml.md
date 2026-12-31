@@ -69,6 +69,9 @@ locked_session = "stop" # what a lock does with a session: "stop" or "keep"
 theme = "auto"          # "auto" (from the background), "dark", "light" or "mono"
 glyphs = "auto"         # "auto" (ASCII when the locale is not UTF-8), "unicode" or "ascii"
 motion = "on"           # "off": no spinner
+cards = "off"           # "on": v on a peer shows their card as a picture
+activity = "off"        # "on": you and a peer who has it on too see when the other writes, reads your request or signs it
+companion = "off"       # "on": a cat
 
 [vault]                 # optional; a Vault Transit unlock factor (workspace slot add-backend)
 address = "https://vault.example:8200"

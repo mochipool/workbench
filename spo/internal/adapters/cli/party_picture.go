@@ -182,9 +182,33 @@ func cardFace(file []byte, c peerlink.Card) (f peerport.CardFace, err error) {
 	if f.Inside, err = peerlink.CardInside(file); err != nil {
 		return f, err
 	}
-	fp := c.Document.Identity.Fingerprint()
-	f.Art = sha256.Sum256(append([]byte("spo/card-art/v1"), fp[:]...))
+	f.Art = cardArt(c.Document.Identity.Fingerprint())
 	return f, nil
+}
+
+func cardArt(fp party.Fingerprint) [32]byte {
+	return sha256.Sum256(append([]byte("spo/card-art/v1"), fp[:]...))
+}
+
+// peerFace is the card of an enrolled party for this device's own screen: the look of
+// the one they print, with what this workspace knows of them and no code.
+//
+// spec: SPO-Xpeerlink-OUT-215
+func peerFace(p party.Party) peerport.CardFace {
+	f := peerport.CardFace{Kind: "OPERATOR CARD", Name: safePlain(p.Identity.Label), Title: safePlain(p.Name), Art: cardArt(p.Fingerprint)}
+	if f.Name == "" {
+		f.Name = f.Title
+	}
+	if f.Title == f.Name {
+		f.Title = ""
+	}
+	if !p.EnrolledAt.IsZero() {
+		f.Lines = append(f.Lines, "with you since "+p.EnrolledAt.UTC().Format("2 January 2006"))
+	}
+	if !p.Until.IsZero() {
+		f.Lines = append(f.Lines, "until "+p.Until.UTC().Format("2 January 2006, 15:04 MST"))
+	}
+	return f
 }
 
 func (a *app) drawCard(file []byte, c peerlink.Card) ([]byte, error) {

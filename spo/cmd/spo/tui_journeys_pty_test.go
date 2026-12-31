@@ -3,6 +3,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -125,6 +127,78 @@ func TestPTYAskAndAnswerInTheTUI(t *testing.T) {
 
 	for _, p := range []*ptyTUI{a, b} {
 		p.send(keyEsc)
+		p.send("q")
+		p.wait("Quit? The session ends with it")
+		p.send("y")
+		p.exited()
+		p.checkRestored()
+		p.noSecretAnywhere(testPass)
+	}
+}
+
+// Two programs with activity turned on: alice sees that bob has her request on his
+// screen, and that he writes to her, and none of it when he has stopped.
+//
+// spec: SPO-Xmail-IF-733, SPO-Xmail-SEC-724, SPO-Xpeerlink-SEC-214
+func TestPTYWhatAPeerDoes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long: two processes on pseudo-terminals over a relay")
+	}
+	alice, bob, k := coSigners(t)
+	t.Setenv("SPO_PTY_CHAIN", k.funded)
+	ip := ownAddress(t)
+	t.Setenv("NO_PROXY", ip)
+	t.Setenv("no_proxy", ip)
+	for _, dir := range []string{alice.dir, bob.dir} {
+		f, err := os.OpenFile(filepath.Join(dir, "spo.toml"), os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.WriteString("\n[tui]\nactivity = \"on\"\ncards = \"on\"\ncompanion = \"on\"\n")
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	a := startSpo(t, small, narrow, "-C", alice.dir)
+	a.session(alice.genesis)
+	b := startSpo(t, small, narrow, "-C", bob.dir)
+	b.session(bob.genesis)
+	b.wait("1 TO DECIDE")
+	b.send("2")
+	b.wait("signing request")
+	b.send(keyEnter)
+	b.wait("BEFORE YOU SIGN")
+	a.send("1")
+	a.wait("bob says: reading your request")
+	t.Log("alice, while bob reads\n" + a.screen())
+
+	b.wait("a approve")
+	b.send(keyEsc)
+	b.send("4")
+	b.wait("Peers")
+	b.send(keyEnter)
+	b.wait("Conversation with alice")
+	b.typeText("one mom")
+	a.wait("bob says: writing to you")
+	for end := time.Now().Add(30 * time.Second); strings.Contains(a.screen(), "says:"); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("bob stopped, and it still says that he writes:\n" + a.screen())
+		}
+	}
+
+	a.send("4")
+	a.wait("bob")
+	a.send("v")
+	a.wait("Kitty graphics: not available")
+	a.wait("It proves nothing")
+	a.wait("\u2580") // the picture is there
+	t.Log("the card, in half blocks\n" + a.screen())
+	a.send(keyEsc)
+
+	for _, p := range []*ptyTUI{a, b} {
+		p.send("\x1b")
+		p.send("1")
 		p.send("q")
 		p.wait("Quit? The session ends with it")
 		p.send("y")

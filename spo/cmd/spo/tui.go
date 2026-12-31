@@ -79,6 +79,7 @@ session runs. spo without a command opens this UI at a terminal.`,
 				Theme:    look.Theme,
 				Glyphs:   look.Glyphs,
 				Motion:   look.Motion,
+				Cards:    look.Cards == "on", Activity: look.Activity == "on", Companion: look.Companion == "on",
 			})
 		},
 	}
@@ -120,6 +121,7 @@ func tuiLook(dir string) cli.TUIConfig {
 	if err != nil || cfg.TUI == nil {
 		return l
 	}
+	l.Cards, l.Activity, l.Companion = cfg.TUI.Cards, cfg.TUI.Activity, cfg.TUI.Companion
 	for _, v := range []struct {
 		to   *string
 		from string

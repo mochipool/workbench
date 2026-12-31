@@ -304,7 +304,7 @@ func (r *partyRun) session(ctx context.Context, f *signerFlags, service bool) (e
 	}
 	// The link must not wait for the terminal.
 	faults := make(chan error, 16)
-	link, err := r.startLink(ctx, func(err error) {
+	link, err := r.startLink(ctx, !service && r.a.d.Shared != nil && r.activityOn(), func(err error) {
 		select {
 		case faults <- err:
 		default:

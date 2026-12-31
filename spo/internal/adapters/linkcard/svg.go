@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/makiuchi-d/gozxing/qrcode/encoder"
+
 	"github.com/mochipool/workbench/spo/internal/ports/peerport"
 )
 
@@ -117,9 +119,12 @@ func raised(w func(string, ...any), fill, attributes, text string) {
 //
 // spec: SPO-Xpeerlink-OUT-212
 func (Pictures) Draw(f peerport.CardFace) ([]byte, error) {
-	m, err := matrix(f.Text)
-	if err != nil {
-		return nil, err
+	var m *encoder.ByteMatrix
+	if f.Text != "" {
+		var err error
+		if m, err = matrix(f.Text); err != nil {
+			return nil, err
+		}
 	}
 	name, title := clip(f.Name, 32), clip(f.Title, 48)
 	hue := int(f.Art[0]) * 360 / 256
@@ -150,7 +155,13 @@ func (Pictures) Draw(f peerport.CardFace) ([]byte, error) {
 	}
 	w(`</g>`)
 	frame(w, f.Art, hue, hue2)
-	code(w, m.GetWidth(), func(x, y int) bool { return m.Get(x, y) == 1 }, hue, hue2)
+	if m != nil {
+		code(w, m.GetWidth(), func(x, y int) bool { return m.Get(x, y) == 1 }, hue, hue2)
+	} else {
+		w(`<g transform="translate(%g %g) scale(4)">`, discX, discY)
+		creature(w, f.Art, 0, 2, hue)
+		w(`</g>`)
+	}
 	w(`</svg>`)
 	return []byte(b.String()), nil
 }

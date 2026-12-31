@@ -23,6 +23,22 @@ service PeerMail {
 message Envelope {
   // The sealed and signed envelope of the party layer, 1 byte to 1 MiB, opaque.
   bytes sealed = 1;
+  // In place of sealed: what the sender's operator is doing for the recipient. It has
+  // no receipt and is kept nowhere. It is sent only when both sides said
+  // "spo-activity: 1" in the headers of Deliver.
+  Activity activity = 2;
+}
+
+message Activity {
+  enum Doing {
+    DOING_UNSPECIFIED = 0; // nothing any more
+    DOING_WRITING = 1;     // a message to the recipient
+    DOING_READING = 2;     // a signing request of the recipient
+    DOING_SIGNING = 3;     // the same request, after the yes
+  }
+  Doing doing = 1;
+  // The message id of that request, 16 bytes; empty for the first two.
+  bytes about = 2;
 }
 
 message Receipt {

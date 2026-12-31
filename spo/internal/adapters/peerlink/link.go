@@ -64,6 +64,9 @@ type Config struct {
 	// listener did not start, the registry could not be read, a tunnel did not
 	// stop. It must not block. Errors never hold a secret.
 	OnFault func(error)
+	// Activity: say what the operator is doing for a peer, to a peer that has this on as
+	// well, and take the same from it. Off, neither happens.
+	Activity bool
 
 	Timing           domain.Timing
 	DialTimeout      time.Duration // one dial, the tunnel's start included
@@ -700,6 +703,42 @@ func (l *Link) Receive(ctx context.Context) (peerport.Delivery, error) {
 		case <-l.ctx.Done():
 		}
 	}
+}
+
+var _ peerport.ActivityLink = (*Link)(nil)
+
+// Tell implements peerport.ActivityLink.
+//
+// spec: SPO-Xpeerlink-SEC-214
+func (l *Link) Tell(to party.Fingerprint, a domain.Activity) {
+	if !l.cfg.Activity || !a.Valid() {
+		return
+	}
+	l.mu.Lock()
+	var c *conn
+	if p := l.peers[to]; p != nil && !l.closed {
+		c = p.conn
+	}
+	l.mu.Unlock()
+	if c != nil {
+		c.tell(a)
+	}
+}
+
+// Told implements peerport.ActivityLink.
+func (l *Link) Told() map[party.Fingerprint]domain.Said {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := map[party.Fingerprint]domain.Said{}
+	for fp, p := range l.peers {
+		if p.conn == nil {
+			continue
+		}
+		if s := p.conn.said.Load(); s != nil {
+			out[fp] = *s
+		}
+	}
+	return out
 }
 
 // Close implements peerport.Link.
