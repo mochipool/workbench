@@ -57,7 +57,7 @@ On the machine that runs it (no workspace and no passphrase is needed there):
 
 Each member, in their own workspace:
 
-  1. writes the address in spo.toml:  [tailcat]
+  1. writes the address in config.toml:  [tailcat]
                                       relay = "spo-relay://..."
   2. makes a new address and new cards:  spo party card export FILE --new-address
   3. gives you a pass, again after each enrolment:  spo relay pass FILE
@@ -345,7 +345,7 @@ func (a *app) relayCheckCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "check",
 		Short: "Ask the private relay whether it admits this device and its peers",
-		Long: `Connect to the relay of spo.toml ([tailcat] relay) with each key of this device's
+		Long: `Connect to the relay of config.toml ([tailcat] relay) with each key of this device's
 pass, one after the other, and say which it admits. It sends no message. A session
 that runs beside it may lose a few packets, which are sent again.
 
@@ -354,7 +354,7 @@ The command fails when a key is not admitted.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return a.party(cmd, nil, []Need{CapClock, needNetwork{}}, func(ctx context.Context, r *partyRun) error {
 				if t := r.o.Config.Tailcat; t == nil || t.Relay == "" {
-					return errors.New("spo.toml names no relay of your own: add relay = \"spo-relay://...\" to [tailcat]")
+					return errors.New("config.toml names no relay of your own: add relay = \"spo-relay://...\" to [tailcat]")
 				}
 				if r.kit().Link.CheckRelay == nil {
 					return errors.New("this build has no relay")

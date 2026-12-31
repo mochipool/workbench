@@ -29,11 +29,11 @@ import (
 // StateOps finds the place of the workspace's state. Resolve makes no request.
 // It is nil in a harness whose state is always in the workspace directory.
 type StateOps struct {
-	// Resolve decides from --store, the environment and spo.toml of dir, in this
+	// Resolve decides from --store, the environment and config.toml of dir, in this
 	// order. Nil without an error is the workspace directory.
 	Resolve func(flag, dir string) (StatePlace, error)
 	// Parse is the place a location names, for the commands that change it. The
-	// second result is the location as spo.toml keeps it, "" for the directory
+	// second result is the location as config.toml keeps it, "" for the directory
 	// dir itself.
 	Parse func(location, dir string) (StatePlace, string, error)
 	// RemoveRetired deletes the sealed copies that a move set aside beside the
@@ -395,7 +395,7 @@ the workspace id, whether a computer holds it for writing now, and the newest
 state this computer saw. No credential is asked and nothing is changed.
 
 The location is --store, else the variable SPO_STORE, else [store] location in
-spo.toml, else the workspace directory itself.`,
+config.toml, else the workspace directory itself.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			pl, err := a.resolvePlace()
@@ -472,12 +472,12 @@ func (a *app) storeAttach() *cobra.Command {
 		Short: "Set this computer up for a workspace that is kept elsewhere",
 		Long: `Set the directory -C up for the workspace at <location> (s3://bucket/prefix, or a
 directory of this computer): open it once, read-only, with your credential, then
-write the location to spo.toml and record the state that was seen. The
+write the location to config.toml and record the state that was seen. The
 workspace itself is not changed.
 
-spo.toml is never fetched from the location: it names the network and the servers
+config.toml is never fetched from the location: it names the network and the servers
 this computer talks to, and an unlock backend among them, so whoever controls the
-location must not choose it. Without a spo.toml here, --network makes one.
+location must not choose it. Without a config.toml here, --network makes one.
 
 A computer that has seen a state notices when the location serves an older one. A
 computer that is attached for the first time CANNOT: it has nothing to compare
@@ -500,7 +500,7 @@ checkpoint older than that. With both, both must hold.`,
 				return err
 			}
 			if loc == "" {
-				return errors.New("that is the workspace directory itself: remove the [store] section of spo.toml to use the workspace in it")
+				return errors.New("that is the workspace directory itself: remove the [store] section of config.toml to use the workspace in it")
 			}
 			if exists(filepath.Join(a.workspace, WorkspaceFile)) {
 				return fmt.Errorf("%s holds a workspace of its own (%s); attach in another directory, or move this one with: spo store move %s", a.workspace, WorkspaceFile, args[0])
@@ -557,8 +557,8 @@ checkpoint older than that. With both, both must hold.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&network, "network", "", "network for a new spo.toml when the directory has none")
-	cmd.Flags().StringVar(&mode, "mode", ModeOffline, "mode for a new spo.toml: offline, light or online (light needs a provider; set it afterwards)")
+	cmd.Flags().StringVar(&network, "network", "", "network for a new config.toml when the directory has none")
+	cmd.Flags().StringVar(&mode, "mode", ModeOffline, "mode for a new config.toml: offline, light or online (light needs a provider; set it afterwards)")
 	cmd.Flags().StringVar(&device, "device", "", "a name for this computer that others see while it holds the workspace (1 to 32 of A-Z a-z 0-9 . _ -); none is sent unless given")
 	cmd.Flags().StringVar(&known, "head", "", "SEQUENCE:MAC of a state you know; one that does not contain it is refused")
 	cmd.Flags().StringVar(&pin, "pin", "", "the long-lived pin <workspace id>:ck:<key hash>[:<minimum sequence>]; a state that does not contain a checkpoint signed by that key is refused")
@@ -575,7 +575,7 @@ func (a *app) mayMoveState() error {
 	return nil
 }
 
-// attachConfig is the spo.toml to write: the one that is there, or a new one.
+// attachConfig is the config.toml to write: the one that is there, or a new one.
 func (a *app) attachConfig(network, mode string) (WorkspaceConfig, bool, error) {
 	cfg, err := a.d.Config.Load(a.workspace)
 	switch {
@@ -590,14 +590,14 @@ func (a *app) attachConfig(network, mode string) (WorkspaceConfig, bool, error) 
 	case !errors.Is(err, os.ErrNotExist):
 		return cfg, false, err
 	case network == "":
-		return cfg, false, errors.New("--network is required (mainnet, preprod or preview): this directory has no spo.toml, and the location's settings are never used")
+		return cfg, false, errors.New("--network is required (mainnet, preprod or preview): this directory has no config.toml, and the location's settings are never used")
 	}
 	preset, err := a.requirePreset(network)
 	if err != nil {
 		return cfg, false, err
 	}
 	if mode != ModeOffline && mode != ModeOnline {
-		return cfg, false, errors.New("--mode for a new spo.toml is offline or online; for light, attach first and then run: spo provider set koios, spo mode set light")
+		return cfg, false, errors.New("--mode for a new config.toml is offline or online; for light, attach first and then run: spo provider set koios, spo mode set light")
 	}
 	return WorkspaceConfig{Network: preset.Name, Mode: mode}, false, nil
 }
@@ -624,7 +624,7 @@ this computer (the one -C names brings it back).
 
 The workspace is opened and verified with your credential, a sealed copy is
 written to the new location and read back, the old place is retired so that no
-command opens it any more, and spo.toml is changed to name the new one. Then the
+command opens it any more, and config.toml is changed to name the new one. Then the
 old file on this computer is deleted: it is a sealed copy that no later change of
 the passphrase or rotation reaches. --keep-old keeps it, as
 workspace.spo.moved-SEQUENCE. A bucket keeps the last sealed copy, marked as moved
@@ -635,7 +635,7 @@ the directory (workspace.spo.move). Give the same command again to finish it.
 
 A bucket holds sealed bytes only. Its operator learns their size, when they change
 and the device names you chose. The workspace must be under the hardware or strict
-policy: a bucket holder could guess a passphrase offline. spo.toml, the transfer
+policy: a bucket holder could guess a passphrase offline. config.toml, the transfer
 file, exported files and party folders stay on this computer.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -643,7 +643,7 @@ file, exported files and party folders stay on this computer.`,
 			if err := a.mayMoveState(); err != nil {
 				return err
 			}
-			if err := a.noStoreFlag("it moves the workspace spo.toml names, and changes spo.toml"); err != nil {
+			if err := a.noStoreFlag("it moves the workspace config.toml names, and changes config.toml"); err != nil {
 				return err
 			}
 			cfg, err := a.loadConfig()
@@ -764,5 +764,5 @@ func moveAdvice(err error, from, to StatePlace) error {
 	if !errors.Is(err, workstate.ErrTwoCopies) {
 		return err
 	}
-	return fmt.Errorf("%w. Use only ONE of them. spo.toml still names %s. Run `spo store location`: if it says the workspace was moved away, run `spo store attach %s`; if not, nothing is lost, and the copy at %s must not be used: run the move again to replace it", err, from, to, to)
+	return fmt.Errorf("%w. Use only ONE of them. config.toml still names %s. Run `spo store location`: if it says the workspace was moved away, run `spo store attach %s`; if not, nothing is lost, and the copy at %s must not be used: run the move again to replace it", err, from, to, to)
 }

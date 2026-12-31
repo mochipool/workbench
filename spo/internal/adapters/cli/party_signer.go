@@ -217,7 +217,7 @@ func (g passphraseGate) Reauthenticate(ctx context.Context, key custody.KeyRef, 
 // partyDirs are the directories of the file transport.
 type partyDirs struct{ inbox, outbox string }
 
-// dirs resolves the inbox and the outbox: the flag, else [party] in spo.toml,
+// dirs resolves the inbox and the outbox: the flag, else [party] in config.toml,
 // else party/inbox and party/outbox in the workspace. A relative path is
 // relative to the workspace directory.
 func (r *partyRun) dirs(inbox, outbox string) partyDirs {
@@ -268,7 +268,7 @@ const maxSnapshotBytes = 256 << 20
 //   - a path inside this workspace's party store: the sealed workspace file, its
 //     head and lock files, and the party directory (default inbox and outbox);
 //   - a path inside the inbox or the outbox in effect, and inside the inbox or
-//     outbox that spo.toml configures even when another --inbox or --outbox is
+//     outbox that config.toml configures even when another --inbox or --outbox is
 //     given (a file that arrived there was written by a peer, or by us for a
 //     peer);
 //   - a file that is a symbolic link, is not a regular file, is not owned by the
@@ -329,7 +329,7 @@ func (r *partyRun) readSnapshot(path string, d partyDirs) ([]byte, string, error
 	if base := filepath.Base(real); filepath.Dir(real) == wsReal && strings.HasPrefix(base, WorkspaceFile) {
 		return nil, "", fmt.Errorf("--own-snapshot %s is the sealed workspace (or its head or lock file), the party store: refused", path)
 	}
-	cfgd := r.dirs("", "") // what spo.toml (or the defaults) say, whatever the flags
+	cfgd := r.dirs("", "") // what config.toml (or the defaults) say, whatever the flags
 	for _, dir := range []string{filepath.Join(r.a.workspace, "party"), d.inbox, d.outbox, cfgd.inbox, cfgd.outbox} {
 		dr, err := filepath.EvalSymlinks(dir)
 		if err != nil {

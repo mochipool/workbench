@@ -430,7 +430,7 @@ func (rf *restoreFlags) bind(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&rf.force, "force", false, "replace an existing workspace")
 	cmd.Flags().BoolVar(&rf.older, "allow-older", false, "allow a backup that is older than the workspace or has diverged from it (discards the changes made since; the operational certificate and KES counters of the workspace are carried forward, never lowered)")
 	cmd.Flags().BoolVar(&rf.other, "allow-other-workspace", false, "DANGEROUS: allow a backup of a different workspace to replace this one; the current workspace and everything in it is lost (needs --force)")
-	cmd.Flags().StringVar(&rf.network, "network", "", "network for a new spo.toml when the directory has none")
+	cmd.Flags().StringVar(&rf.network, "network", "", "network for a new config.toml when the directory has none")
 	cmd.Flags().BoolVar(&rf.weaker, "allow-weaker-policy", false, "allow a backup with a weaker unlock policy than the workspace's; needs --force and the current recovery credential")
 	cmd.Flags().IntVar(&rf.recInFD, "recovery-key-in-fd", -1, "read the CURRENT workspace's recovery key from this inherited file descriptor instead of prompting (with --allow-weaker-policy)")
 	cmd.Flags().IntVar(&rf.recPinFD, "recovery-pin-fd", -1, "read the PIN of the current recovery authenticator from this file descriptor (with --allow-weaker-policy under hardware)")
@@ -444,7 +444,7 @@ type restoreSetup struct {
 	cfg     WorkspaceConfig
 }
 
-// restorePrecheck refuses what can be refused without a secret: no spo.toml and
+// restorePrecheck refuses what can be refused without a secret: no config.toml and
 // no --network, an unknown network, and the flags that need --force.
 func (a *app) restorePrecheck(rf *restoreFlags) (restoreSetup, error) {
 	var su restoreSetup
@@ -595,7 +595,7 @@ write is audited and printed. If that workspace cannot be opened at all, the
 restore refuses; --accept-lower-counters goes on anyway, with a warning and an
 audit event, and never applies when it can be opened.
 
-spo.toml is not part of a backup: when it is missing, --network writes a new
+config.toml is not part of a backup: when it is missing, --network writes a new
 one in mode offline (change it with: spo mode set).`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

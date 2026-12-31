@@ -247,7 +247,7 @@ func copyWorkspace(t *testing.T) string {
 	t.Helper()
 	src, _ := template(t)
 	dst := t.TempDir()
-	for _, n := range []string{cli.WorkspaceFile, cli.WorkspaceFile + ".head", "spo.toml"} {
+	for _, n := range []string{cli.WorkspaceFile, cli.WorkspaceFile + ".head", "config.toml"} {
 		b, err := os.ReadFile(filepath.Join(src, n))
 		if os.IsNotExist(err) && n == cli.WorkspaceFile+".head" {
 			continue
@@ -290,15 +290,15 @@ func TestInitViaFDsCreatesAWorkspaceThatOpens(t *testing.T) {
 		t.Fatalf("recovery key %q", rk)
 	}
 	notLeaked(t, out, testPass, rk)
-	for _, n := range []string{cli.WorkspaceFile, "spo.toml"} {
+	for _, n := range []string{cli.WorkspaceFile, "config.toml"} {
 		st, err := os.Stat(filepath.Join(dir, n))
 		if err != nil || st.Mode().Perm() != 0o600 {
 			t.Errorf("%s: %v %v", n, st, err)
 		}
 	}
-	toml, _ := os.ReadFile(filepath.Join(dir, "spo.toml"))
+	toml, _ := os.ReadFile(filepath.Join(dir, "config.toml"))
 	if !strings.Contains(string(toml), `network = "preprod"`) || !strings.Contains(string(toml), `mode = "offline"`) || strings.Contains(string(toml), "koios") {
-		t.Errorf("spo.toml:\n%s", toml)
+		t.Errorf("config.toml:\n%s", toml)
 	}
 	if out, err := withPass(t, dir, testPass, "store", "verify"); err != nil || !strings.Contains(out, "verified") {
 		t.Errorf("verify: %v\n%s", err, out)
@@ -369,9 +369,9 @@ func TestInitLightModeNeedsConfirmation(t *testing.T) {
 	if out, err := exec(t, &fakeTerm{lines: []string{"y"}}, args...); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	toml, _ := os.ReadFile(filepath.Join(dir, "spo.toml"))
+	toml, _ := os.ReadFile(filepath.Join(dir, "config.toml"))
 	if !strings.Contains(string(toml), "[koios]") || !strings.Contains(string(toml), "https://preview.koios.rest/api/v1") {
-		t.Errorf("spo.toml:\n%s", toml)
+		t.Errorf("config.toml:\n%s", toml)
 	}
 	_ = rf
 }
@@ -547,10 +547,10 @@ func TestBackupVerifyRestoreRoundTrip(t *testing.T) {
 		t.Error("a damaged backup verified")
 	}
 
-	// Restore into a fresh directory: needs --network for the missing spo.toml.
+	// Restore into a fresh directory: needs --network for the missing config.toml.
 	fresh := filepath.Join(t.TempDir(), "restored")
 	if _, err := withPass(t, fresh, testPass, "store", "restore", backup); err == nil {
-		t.Fatal("restore without spo.toml or --network")
+		t.Fatal("restore without config.toml or --network")
 	}
 	if out, err := withPass(t, fresh, testPass, "store", "restore", backup, "--network", "preview"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -825,7 +825,7 @@ func TestCapabilities(t *testing.T) {
 	}
 
 	// Light mode lists Koios with what it implements.
-	os.WriteFile(filepath.Join(dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"light\"\n[koios]\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "config.toml"), []byte("network = \"preview\"\nmode = \"light\"\n[koios]\n"), 0o600)
 	out, err = exec(t, nil, "-C", dir, "capabilities")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -840,7 +840,7 @@ func TestCapabilities(t *testing.T) {
 		t.Errorf("light-mode parameters should not come from Koios:\n%s", out)
 	}
 	// Online with no node configured: says what to configure.
-	os.WriteFile(filepath.Join(dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"online\"\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "config.toml"), []byte("network = \"preview\"\nmode = \"online\"\n"), 0o600)
 	out, _ = exec(t, nil, "-C", dir, "capabilities")
 	if !strings.Contains(out, "no node address is configured") || !strings.Contains(out, "spo provider set node") {
 		t.Errorf("online mode:\n%s", out)
@@ -849,7 +849,7 @@ func TestCapabilities(t *testing.T) {
 
 func TestUnknownConfigKeyIsRefused(t *testing.T) {
 	dir := copyWorkspace(t)
-	os.WriteFile(filepath.Join(dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"offline\"\nkoios_token = \"abc\"\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "config.toml"), []byte("network = \"preview\"\nmode = \"offline\"\nkoios_token = \"abc\"\n"), 0o600)
 	for _, args := range [][]string{{"capabilities"}, {"mode", "set", "offline"}, {"pool", "opcert", "issue", "p", "--shelley-genesis", "g"}} {
 		_, err := exec(t, nil, append([]string{"-C", dir}, args...)...)
 		if err == nil || !strings.Contains(err.Error(), `unknown key "koios_token"`) {
@@ -873,9 +873,9 @@ func TestProviderAndModeCommands(t *testing.T) {
 	if _, err := exec(t, nil, "-C", dir, "mode", "set", "light"); err != nil {
 		t.Fatal(err)
 	}
-	toml, _ := os.ReadFile(filepath.Join(dir, "spo.toml"))
+	toml, _ := os.ReadFile(filepath.Join(dir, "config.toml"))
 	if !strings.Contains(string(toml), `url = "https://koios.example/api/v1"`) {
-		t.Errorf("spo.toml:\n%s", toml)
+		t.Errorf("config.toml:\n%s", toml)
 	}
 
 	// The token needs a terminal or a descriptor: with neither the command

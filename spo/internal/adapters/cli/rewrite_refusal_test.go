@@ -9,14 +9,14 @@ import (
 	"testing"
 )
 
-// Every command that writes spo.toml back refuses settings read from a file
+// Every command that writes config.toml back refuses settings read from a file
 // that was untrusted for a reason of its own (SPO-Xunlock-PRE-051): the write
 // would turn another user's [vault] and [kms] into the user's own file. The
 // error is the file's refusal, and nothing is written.
 //
 // spec: SPO-Xunlock-PRE-051
 func TestNoCommandRewritesAnUntrustedSpoToml(t *testing.T) {
-	refusal := errors.New("spo.toml cannot name a Vault or KMS backend: /ws/spo.toml is a symbolic link. The file is not rewritten")
+	refusal := errors.New("config.toml cannot name a Vault or KMS backend: /ws/config.toml is a symbolic link. The file is not rewritten")
 	for _, args := range [][]string{
 		{"provider", "order", "koios"},
 		{"provider", "set", "koios", "--yes"},
@@ -39,7 +39,7 @@ func TestNoCommandRewritesAnUntrustedSpoToml(t *testing.T) {
 			t.Errorf("%v: %v", args, err)
 		}
 		if saved != 0 || !reflect.DeepEqual(cfgs["/ws"], cfg) {
-			t.Errorf("%v: spo.toml was written (%d saves)", args, saved)
+			t.Errorf("%v: config.toml was written (%d saves)", args, saved)
 		}
 	}
 	// a file that names no backend for a platform reason only is written as before

@@ -13,7 +13,7 @@ import (
 
 const vaultText = "network = \"preview\"\nmode = \"offline\"\n\n[vault]\naddress = \"https://vault.example:8200\"\nkey = \"spo\"\n"
 
-// writeConfig writes spo.toml in a new directory of the given mode, with the
+// writeConfig writes config.toml in a new directory of the given mode, with the
 // file mode given (set after the umask).
 func writeConfig(t *testing.T, dirMode, fileMode os.FileMode) string {
 	t.Helper()
@@ -114,7 +114,7 @@ func TestLoadMarksAConfigFileOfAnotherUserAsUntrusted(t *testing.T) {
 	}
 }
 
-// A FIFO in place of spo.toml does not hang Load, and neither does a file
+// A FIFO in place of config.toml does not hang Load, and neither does a file
 // larger than the bound get read.
 //
 // spec: SPO-Xunlock-PRE-050

@@ -15,7 +15,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/textsafe"
 )
 
-// moveFile is the note `store move` keeps beside spo.toml for as long as it runs,
+// moveFile is the note `store move` keeps beside config.toml for as long as it runs,
 // so that a move that was cut short can say where the workspace is and be finished.
 const moveFile = WorkspaceFile + ".move"
 
@@ -179,7 +179,7 @@ func (a *app) holds(file, workspace string, want Head) error {
 }
 
 // moved is the end of a move, once the workspace is at to, verified there, and
-// retired at from: spo.toml names the new place, and only then is the old copy
+// retired at from: config.toml names the new place, and only then is the old copy
 // removed. was is the state that was moved, now the one at the new place.
 //
 // spec: SPO-Xstate-INV-651, SPO-Xstate-INV-652
@@ -192,7 +192,7 @@ func (a *app) moved(ctx context.Context, workspace string, was, now Head, cfg Wo
 		cfg.Store = &StoreConfig{Location: loc, Device: device}
 	}
 	if err := a.saveConfig(cfg); err != nil {
-		return fmt.Errorf("the workspace is at %s now, but spo.toml could not be changed: set [store] location in it by hand, or run the same move again to finish it (%w)", safe(to.String()), err)
+		return fmt.Errorf("the workspace is at %s now, but config.toml could not be changed: set [store] location in it by hand, or run the same move again to finish it (%w)", safe(to.String()), err)
 	}
 	a.step("configured")
 	fmt.Fprintf(a.d.Out, "Moved the workspace to %s.\nIts state: %s\n%s\n", safe(to.String()), headLine(now), headAdvice)

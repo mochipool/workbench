@@ -236,7 +236,7 @@ func TestTxStatusNodeNeverSaysNotSeenFromAnId(t *testing.T) {
 // states a depth.
 func koiosOnly(t *testing.T, r *onlineRig) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"light\"\n"+koiosSection), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(r.dir, "config.toml"), []byte("network = \"preview\"\nmode = \"light\"\n"+koiosSection), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -265,7 +265,7 @@ func TestTxStatusPendingUntilTheDepthIsReached(t *testing.T) {
 // spec: SPO-Xconfirm-INV-740, SPO-Xconfirm-INV-744, SPO-Xconfirm-INV-003, SPO-Xconfirm-PRE-101
 func TestTheNodeStatesADepthFromTheBlocks(t *testing.T) {
 	r := newStatusRig(t)
-	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"online\"\n[node]\naddress = \""+r.node.Path()+"\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(r.dir, "config.toml"), []byte("network = \"preview\"\nmode = \"online\"\n[node]\naddress = \""+r.node.Path()+"\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
@@ -333,7 +333,7 @@ func TestReviewADepthThatCanNeverBeMetIsRefused(t *testing.T) {
 	r.koios.set(func(k *statusKoios) { k.conf = 5 })
 	// Ogmios on one look has nothing to start from; Koios is named as what can
 	// answer (issue 48).
-	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"light\"\n"+koiosSection+"[ogmios]\nurl = \"http://"+ogmiosLoopback+"\"\n[provider]\nsame_host_ok = true\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(r.dir, "config.toml"), []byte("network = \"preview\"\nmode = \"light\"\n"+koiosSection+"[ogmios]\nurl = \"http://"+ogmiosLoopback+"\"\n[provider]\nsame_host_ok = true\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out, err := r.runWith(context.Background(), newClock(), "tx", "status", someTx, "--confirmations", "2")
@@ -344,7 +344,7 @@ func TestReviewADepthThatCanNeverBeMetIsRefused(t *testing.T) {
 	if r.koios.asked != 0 || len(r.sent()) != 0 {
 		t.Errorf("%d status requests, %d submissions", r.koios.asked, len(r.sent()))
 	}
-	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"light\"\n[ogmios]\nurl = \"http://"+ogmiosLoopback+"\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(r.dir, "config.toml"), []byte("network = \"preview\"\nmode = \"light\"\n[ogmios]\nurl = \"http://"+ogmiosLoopback+"\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_, err = r.runWith(context.Background(), newClock(), "tx", "status", someTx, "--confirmations", "2")
@@ -370,7 +370,7 @@ func TestReviewADepthThatCanNeverBeMetIsRefused(t *testing.T) {
 func TestTxStatusNotSeenByTheOnlyProviderExitsEleven(t *testing.T) {
 	r := newOnlineRig(t, "")
 	// A light-mode workspace with Koios alone.
-	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"light\"\n"+koiosSection), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(r.dir, "config.toml"), []byte("network = \"preview\"\nmode = \"light\"\n"+koiosSection), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	k := &statusKoios{conf: -1}

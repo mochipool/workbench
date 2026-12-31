@@ -145,7 +145,7 @@ func trustedDir(path string, st fs.FileInfo, sticky bool) error {
 // ancestor, and each directory a link leads through) must pass trustedDir,
 // and every link followed must be root's or the effective user's: then no
 // other user can change what the path resolves to, since that takes writing
-// one of those directories or replacing one of those links. (spo.toml's own
+// one of those directories or replacing one of those links. (config.toml's own
 // check, adapters/config, looks at the workspace directory only, because the
 // user chose that path; a mounted file's path is the operator's or kubelet's
 // and passes through directories such as /var/run that the image makes.)

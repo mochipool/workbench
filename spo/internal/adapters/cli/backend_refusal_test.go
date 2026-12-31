@@ -10,13 +10,13 @@ import (
 	"testing"
 )
 
-// A spo.toml that cannot name a backend (SPO-Xunlock-PRE-050) refuses every
+// A config.toml that cannot name a backend (SPO-Xunlock-PRE-050) refuses every
 // claim with its own reason, even one that matches [vault] byte for byte; the
 // resolver builds no client and an enrolment gets no reference.
 //
 // spec: SPO-Xunlock-PRE-050
 func TestAnUntrustedSpoTomlRefusesEveryBackend(t *testing.T) {
-	refusal := errors.New("spo.toml cannot name a Vault or KMS backend: /ws/spo.toml can be changed by group or others")
+	refusal := errors.New("config.toml cannot name a Vault or KMS backend: /ws/config.toml can be changed by group or others")
 	cfg := WorkspaceConfig{Network: "preview", Mode: ModeOffline,
 		Vault:          &VaultConfig{Address: "https://vault.example:8200", Key: "spo"},
 		BackendRefusal: refusal}

@@ -61,7 +61,7 @@ type conn struct {
 }
 
 // checkBase accepts scheme://host[:port] with https, or, when allowHTTP (the
-// allow_loopback_http opt-in of spo.toml), http to a loopback IP address only (a
+// allow_loopback_http opt-in of config.toml), http to a loopback IP address only (a
 // name such as localhost is resolved and is not accepted).
 func checkBase(raw string, allowHTTP bool) (*url.URL, error) {
 	u, err := url.Parse(raw)
@@ -75,7 +75,7 @@ func checkBase(raw string, allowHTTP bool) (*url.URL, error) {
 	case "https":
 	case "http":
 		if !allowHTTP {
-			return nil, fmt.Errorf("%w: the address must use https (plain http to a loopback IP address needs allow_loopback_http = true in spo.toml)", wrapport.ErrBackendConfig)
+			return nil, fmt.Errorf("%w: the address must use https (plain http to a loopback IP address needs allow_loopback_http = true in config.toml)", wrapport.ErrBackendConfig)
 		}
 		if !loopbackIP(u.Hostname()) {
 			return nil, fmt.Errorf("%w: the address must use https (plain http is accepted only to a loopback IP address)", wrapport.ErrBackendConfig)

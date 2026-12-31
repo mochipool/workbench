@@ -41,7 +41,7 @@ func wireHardware(env *cli.Env, store ports.Store, o cli.WireOptions, errw io.Wr
 	case !hasTool(o.Tools, ports.CardanoHWCLI):
 		why = "the release set of this binary has no cardano-hw-cli, so no hardware wallet can be used"
 	case !o.HaveConfig:
-		why = "the hardware wallet needs the network of the workspace (spo.toml): create the workspace with: spo init --network <name>"
+		why = "the hardware wallet needs the network of the workspace (config.toml): create the workspace with: spo init --network <name>"
 	}
 	var network hwcli.Network
 	if why == "" {
@@ -132,7 +132,7 @@ func wireHandles(env *cli.Env, o cli.WireOptions, src any, addrs chainport.Addre
 	if url != "" {
 		d, err := adahandle.New(adahandle.Config{BaseURL: url, Network: o.Config.Network})
 		if err != nil {
-			env.Absent(cli.CapAdaHandle, "the Handle API in spo.toml is unusable: "+err.Error())
+			env.Absent(cli.CapAdaHandle, "the Handle API in config.toml is unusable: "+err.Error())
 			return
 		}
 		r.Directory = d
@@ -149,9 +149,9 @@ func mapError(err error) error {
 	var msg string
 	switch {
 	case errors.Is(err, hwcli.ErrNoDevice):
-		msg = err.Error() + "\nNo device answered in time. Connect it, unlock it and open the Cardano app, then run the command again. To wait longer, set wait_seconds in the [hardware] section of spo.toml. Nothing was signed, submitted or stored"
+		msg = err.Error() + "\nNo device answered in time. Connect it, unlock it and open the Cardano app, then run the command again. To wait longer, set wait_seconds in the [hardware] section of config.toml. Nothing was signed, submitted or stored"
 	case errors.Is(err, hwcli.ErrDeviceTooOld):
-		msg = err.Error() + "\nUpdate the Cardano app (and the firmware) on the device, then run the command again. The minimums are in the [hardware] section of spo.toml (min_ledger, min_trezor, min_keystone); lowering one is your decision and is not checked here. Nothing was signed, submitted or stored"
+		msg = err.Error() + "\nUpdate the Cardano app (and the firmware) on the device, then run the command again. The minimums are in the [hardware] section of config.toml (min_ledger, min_trezor, min_keystone); lowering one is your decision and is not checked here. Nothing was signed, submitted or stored"
 	case errors.Is(err, hwcli.ErrRejected):
 		msg = err.Error() + "\nYou declined on the device, so nothing was signed, submitted or stored. Run the command again and approve on the device only after checking what it shows"
 	case errors.Is(err, hwcli.ErrDisconnected):

@@ -165,7 +165,7 @@ type FactorOpen struct {
 	// when the command does not present a backend factor (--unlock backend).
 	Backend func(ctx context.Context, ref wrapport.BackendRef) (wrapport.KeyWrapBackend, error)
 	// BackendCheck compares the reference a slot claims with [vault] or [kms] of
-	// spo.toml, with no credential and no call; the store runs it before it asks
+	// config.toml, with no credential and no call; the store runs it before it asks
 	// for any factor of the slot.
 	BackendCheck func(ref wrapport.BackendRef) error
 }
@@ -297,7 +297,7 @@ type Slot struct {
 	// Backend is parallel to Factors: for a Vault or KMS factor its public
 	// reference (kind, address, namespace, key), else "". BackendRef is parallel
 	// too: the reference itself (zero for another factor), from which slot list
-	// shows the fingerprint with spo.toml's client settings (SPO-Xunlock-OUT-023).
+	// shows the fingerprint with config.toml's client settings (SPO-Xunlock-OUT-023).
 	Backend    []string
 	BackendRef []wrapport.BackendRef
 	ID         []byte

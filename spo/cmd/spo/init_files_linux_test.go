@@ -63,7 +63,7 @@ func newInitWorld(t *testing.T) *initWorld {
 			t.Fatal(err)
 		}
 	}
-	w.outside("spo.toml", oldSettings)
+	w.outside("config.toml", oldSettings)
 	w.outside("workspace.spo", "another workspace")
 	w.outside("marker", `{"policy":"hardware","id":"01020304"}`)
 	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
@@ -85,7 +85,7 @@ func (w *initWorld) outside(name, content string) string {
 	return p
 }
 
-// oldSettings is what tree calls "old settings": init reads spo.toml before it looks
+// oldSettings is what tree calls "old settings": init reads config.toml before it looks
 // for a workspace, so these must parse.
 const oldSettings = "network = \"preview\"\nmode = \"offline\"\n"
 
@@ -124,7 +124,7 @@ func (w *initWorld) mkdir(name string, full bool) {
 func (w *initWorld) left(policy string) {
 	w.policy = policy
 	w.put("throwaway", sealedFiles...)
-	w.put("old settings", "spo.toml")
+	w.put("old settings", "config.toml")
 	w.put(`{"policy":"hardware","started":"2026-12-01T00:00:00Z","id":"01020304"}`, initMarker)
 }
 
@@ -365,12 +365,12 @@ func TestWhatInitDoesWithFiles(t *testing.T) {
 		{"standard: the recovery key would go to a file", file, nil, nil, false},
 		{"standard: the recovery key is shown and not confirmed", screen, nil, nil, false},
 		{"standard: the store cannot be made", good, nil, func(w *initWorld) { w.initErr = errors.New("no space left on device") }, false},
-		{"standard: a workspace is there", good, nil, func(w *initWorld) { w.put("throwaway", sealedFiles...); w.put("old settings", "spo.toml") }, true},
+		{"standard: a workspace is there", good, nil, func(w *initWorld) { w.put("throwaway", sealedFiles...); w.put("old settings", "config.toml") }, true},
 		{"standard: a sealed file with no settings is there", good, nil, func(w *initWorld) { w.put("throwaway", "workspace.spo") }, true},
-		{"standard: settings alone are there", good, nil, func(w *initWorld) { w.put("old settings", "spo.toml") }, true},
+		{"standard: settings alone are there", good, nil, func(w *initWorld) { w.put("old settings", "config.toml") }, true},
 		{"standard: side files alone are there", good, nil, func(w *initWorld) { w.put("old", sealedFiles[1:]...) }, false},
 		{"standard: the sealed file is a dangling link", good, nil, func(w *initWorld) { w.link("workspace.spo", filepath.Join(w.parent, "outside", "none")) }, true},
-		{"standard: the settings are a link", good, nil, func(w *initWorld) { w.link("spo.toml", filepath.Join(w.parent, "outside", "spo.toml")) }, true},
+		{"standard: the settings are a link", good, nil, func(w *initWorld) { w.link("config.toml", filepath.Join(w.parent, "outside", "config.toml")) }, true},
 
 		// a policy, from an empty directory
 		{"policy: finished", good, hardware, finish, false},
@@ -403,7 +403,7 @@ func TestWhatInitDoesWithFiles(t *testing.T) {
 		{"unfinished: confirmed by flag", good, confirmed, leftover, false},
 		{"unfinished: confirmed by flag, no side files", good, confirmed, func(w *initWorld) {
 			leftover(w)
-			for _, n := range append([]string{"spo.toml"}, sealedFiles[1:]...) {
+			for _, n := range append([]string{"config.toml"}, sealedFiles[1:]...) {
 				os.Remove(w.path(n))
 			}
 		}, false},
@@ -411,7 +411,7 @@ func TestWhatInitDoesWithFiles(t *testing.T) {
 		{"unfinished: the files are links", good, confirmed, func(w *initWorld) {
 			leftover(w)
 			w.link("workspace.spo", filepath.Join(w.parent, "outside", "workspace.spo"))
-			w.link("spo.toml", filepath.Join(w.parent, "outside", "spo.toml"))
+			w.link("config.toml", filepath.Join(w.parent, "outside", "config.toml"))
 			w.link(initMarker, filepath.Join(w.parent, "outside", "marker"))
 			w.link("workspace.spo.head", filepath.Join(w.parent, "outside"))
 		}, false},
@@ -424,7 +424,7 @@ func TestWhatInitDoesWithFiles(t *testing.T) {
 			w.onAsk = func() { os.Remove(w.path("workspace.spo")) }
 		}, false},
 		{"a marker alone", good, hardware, func(w *initWorld) { finish(w); w.put(`{"id":"01020304"}`, initMarker) }, false},
-		{"a marker beside settings alone", good, confirmed, func(w *initWorld) { finish(w); w.put("x", initMarker); w.put("old settings", "spo.toml") }, true},
+		{"a marker beside settings alone", good, confirmed, func(w *initWorld) { finish(w); w.put("x", initMarker); w.put("old settings", "config.toml") }, true},
 
 		// a marker beside a workspace it does not name
 		{"marker: beside a finished hardware workspace", good, confirmed, func(w *initWorld) { w.left("hardware") }, true},

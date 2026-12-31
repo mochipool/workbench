@@ -1,4 +1,4 @@
-// Package config reads and writes the workspace configuration, spo.toml: the
+// Package config reads and writes the workspace configuration, config.toml: the
 // non-secret settings of a workspace. Secrets (the passphrase, tokens) are
 // never in it; they are records in the sealed store.
 //
@@ -22,8 +22,14 @@ import (
 	"github.com/mochipool/workbench/spo/internal/platform/tomlsubset"
 )
 
-// FileName is the configuration file in a workspace directory.
-const FileName = "spo.toml"
+// FileName is the configuration file in a workspace directory. oldFileName is what it
+// was called before: a workspace that has it goes on with it (Path).
+const (
+	FileName    = "config.toml"
+	oldFileName = "spo.toml"
+)
+
+const header = "# spo workspace configuration. No secrets belong here.\n"
 
 // Modes of operation (spec: SPO-Cconf-MODE-001).
 const (
@@ -66,7 +72,7 @@ type IPFS struct {
 // decision 7): one hosted by Demeter, or a self-hosted one. The section's
 // presence is the operator's choice. URL is required: there is no public
 // endpoint. TokenRecord names the Secret record that holds the API key (the key
-// itself is never in spo.toml); empty means the record named after the provider,
+// itself is never in config.toml); empty means the record named after the provider,
 // "ogmios".
 type Ogmios struct {
 	URL         string
@@ -84,7 +90,7 @@ type Node struct {
 	TimeoutSeconds int
 }
 
-// MaxNodeTimeoutSeconds is the longest per-operation wait spo.toml may ask for.
+// MaxNodeTimeoutSeconds is the longest per-operation wait config.toml may ask for.
 const MaxNodeTimeoutSeconds = 600
 
 // Provider kinds. Each has a section of the same name (the node's kind, "node",
@@ -102,7 +108,7 @@ var kinds = []string{KindNode, KindKoios, KindOgmios}
 // kindRemoved is the provider kind this program no longer has (ADR 0016).
 const kindRemoved = "blockfrost"
 
-// errRemoved is the answer to a spo.toml that still names it.
+// errRemoved is the answer to a config.toml that still names it.
 var errRemoved = errors.New("Blockfrost support was removed from spo: the service has shut down (ADR 0016). Name its replacement with: spo provider set demeter --url <your Demeter Ogmios endpoint> (or spo provider set ogmios --url URL for your own); that also removes the [blockfrost] section and its place in the order")
 
 // IsWebKind reports whether the kind is a third-party HTTP provider, which
@@ -363,7 +369,7 @@ type TUI struct {
 // MaxIdleLockMinutes bounds [tui] idle_lock: a day.
 const MaxIdleLockMinutes = 24 * 60
 
-// Config is the content of spo.toml.
+// Config is the content of config.toml.
 type Config struct {
 	Network string
 	Mode    string
@@ -419,10 +425,10 @@ type Config struct {
 	Untrusted error
 }
 
-// ErrUntrustedFile: spo.toml is a symbolic link, is owned by another user, can
+// ErrUntrustedFile: config.toml is a symbolic link, is owned by another user, can
 // be written by group or others, or is in a directory any user can write. Such
 // a file does not decide where a Vault token or an AWS identity goes.
-var ErrUntrustedFile = errors.New("spo.toml cannot name a Vault or KMS backend")
+var ErrUntrustedFile = errors.New("config.toml cannot name a Vault or KMS backend")
 
 // ErrPlatformUnchecked is the reason of an untrusted file that this platform
 // cannot check at all (no Unix owner, or, on the BSDs, an access control list
@@ -443,12 +449,12 @@ func (c Config) RewriteRefusal() error {
 	return fmt.Errorf("%w. The file is not rewritten: a rewrite would make its settings trusted; nothing was changed", c.Untrusted)
 }
 
-// MaxFileSize bounds spo.toml: a larger file is refused before it is read.
+// MaxFileSize bounds config.toml: a larger file is refused before it is read.
 const MaxFileSize = 1 << 20
 
 var versionText = regexp.MustCompile(`^[0-9]+(\.[0-9]+){1,3}$`)
 
-// MaxWaitSeconds is the longest wait for a device that spo.toml may ask for.
+// MaxWaitSeconds is the longest wait for a device that config.toml may ask for.
 const MaxWaitSeconds = 3600
 
 func (h *Hardware) validate() error {
@@ -475,9 +481,6 @@ func (c Config) HandleURL() string {
 	p, _ := PresetFor(c.Network)
 	return p.HandleURL
 }
-
-// Path returns the configuration file of a workspace directory.
-func Path(dir string) string { return filepath.Join(dir, FileName) }
 
 // KoiosURL is the Koios endpoint in effect: the override, else the preset's.
 func (c Config) KoiosURL() string {
@@ -539,7 +542,7 @@ func checkHostURL(key, raw string) error {
 		return fmt.Errorf("%s is not a URL such as https://host/path", key)
 	}
 	if u.User != nil {
-		return fmt.Errorf("%s has a user name or password in it: no secret belongs in spo.toml", key)
+		return fmt.Errorf("%s has a user name or password in it: no secret belongs in config.toml", key)
 	}
 	if u.Scheme != "https" && (u.Scheme != "http" || !endpoint.PlainHTTP(raw)) {
 		return fmt.Errorf("%s must be https (http only to this computer)", key)
@@ -653,7 +656,7 @@ func (c Config) validateProviders() error {
 			return errors.New("[ogmios] needs a url: there is no public Ogmios endpoint (run: spo provider set demeter --url URL, or spo provider set ogmios --url URL)")
 		}
 		if endpoint.HasDemeterKey(o.URL) {
-			return errors.New("[ogmios] url has a Demeter API key in its host name: no secret belongs in spo.toml. Use the endpoint without the key and store the key with: spo provider token set demeter")
+			return errors.New("[ogmios] url has a Demeter API key in its host name: no secret belongs in config.toml. Use the endpoint without the key and store the key with: spo provider token set demeter")
 		}
 		if o.TokenRecord != "" && !recordName.MatchString(o.TokenRecord) {
 			return fmt.Errorf("[ogmios] token_record %q is not a record name (lower-case letters, digits, '-' and '_')", o.TokenRecord)
@@ -749,6 +752,11 @@ func parse(data []byte, migrating bool) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	return decode(doc, migrating)
+}
+
+func decode(doc *document, migrating bool) (Config, error) {
+	var err error
 	var c Config
 	var haveNetwork, haveMode bool
 	for _, sec := range doc.sections {
@@ -950,7 +958,7 @@ func parse(data []byte, migrating bool) (Config, error) {
 					}
 				case "relay_login_max":
 					// A key of the relay session that ADR 0016 removed. It is accepted
-					// and ignored, so that a spo.toml written before still loads; the
+					// and ignored, so that a config.toml written before still loads; the
 					// next write drops it (SPO-Xparty-INV-043).
 				default:
 					return Config{}, fmt.Errorf("line %d: unknown key %q in [party]", e.val.line, e.key)
@@ -1051,10 +1059,10 @@ func parse(data []byte, migrating bool) (Config, error) {
 		}
 	}
 	if !haveNetwork {
-		return Config{}, errors.New("missing key \"network\"")
+		return Config{}, ErrIncomplete
 	}
 	if !haveMode {
-		return Config{}, errors.New("missing key \"mode\"")
+		c.Mode = ModeOffline // as spo init does when nobody names one
 	}
 	if migrating {
 		kept := slices.DeleteFunc(c.Order, func(k string) bool { return k == kindRemoved })
@@ -1084,7 +1092,7 @@ func Marshal(c Config) ([]byte, error) {
 	}
 	var b strings.Builder
 	var q quoter
-	b.WriteString("# spo workspace configuration. No secrets belong here.\n")
+	b.WriteString(header)
 	fmt.Fprintf(&b, "network = %s\nmode = %s\n", q.quote("network", c.Network), q.quote("mode", c.Mode))
 	if s := c.Store; s != nil {
 		fmt.Fprintf(&b, "\n[store]\nlocation = %s\n", q.quote("[store] location", s.Location))
@@ -1232,35 +1240,106 @@ func Load(dir string) (Config, error) { return load(dir, false) }
 func LoadMigrating(dir string) (Config, error) { return load(dir, true) }
 
 func load(dir string, migrating bool) (Config, error) {
-	data, untrusted, err := readFile(dir)
-	if err != nil {
+	p := Path(dir)
+	data, untrusted, err := readFile(p)
+	missing := errors.Is(err, fs.ErrNotExist)
+	if err != nil && !missing {
 		return Config{}, err
 	}
-	c, err := parse(data, migrating)
-	if err != nil {
-		return Config{}, fmt.Errorf("%s: %w", Path(dir), err)
+	doc, perr := parseDocument(data)
+	if perr != nil {
+		return Config{}, fmt.Errorf("%s: %w", p, perr)
+	}
+	used, eerr := doc.overlay()
+	if eerr != nil {
+		return Config{}, eerr
+	}
+	if missing && doc.section("").find("network") < 0 {
+		return Config{}, err // no file, and the environment does not stand in for one
+	}
+	c, derr := decode(doc, migrating)
+	if errors.Is(derr, ErrIncomplete) {
+		return Config{}, fmt.Errorf("%s has settings but does not say which network: %w. Run spo init, which adds it, or set SPO_NETWORK", p, derr)
+	}
+	if derr != nil && len(used) > 0 {
+		if s := derr.Error(); strings.Contains(s, "line 0: ") { // no line of the file: a variable
+			derr = errors.New(strings.ReplaceAll(s, "line 0: ", ""))
+		}
+		return Config{}, fmt.Errorf("%s with %s: %w", p, strings.Join(used, ", "), derr)
+	}
+	if derr != nil {
+		return Config{}, fmt.Errorf("%s: %w", p, derr)
 	}
 	c.Untrusted = untrusted
 	return c, nil
 }
 
 // Create writes a new configuration file (mode 0600) and refuses to replace
-// an existing one.
+// an existing one. Only a file that has settings but neither a network nor a mode, such
+// as one with a [tui] section alone, is completed: what it has is kept.
 func Create(dir string, c Config) error {
+	p := Path(dir)
+	if done, err := complete(p, &c); err != nil || done {
+		return err
+	}
 	data, err := Marshal(c)
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(Path(dir), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 	if _, err := f.Write(data); err != nil {
 		f.Close()
-		os.Remove(Path(dir))
+		os.Remove(p)
 		return err
 	}
 	return f.Close()
+}
+
+// complete adds c to the settings of a file that says no network and no mode. done is
+// false for every other file, and for one that others can change.
+func complete(p string, c *Config) (done bool, err error) {
+	data, untrusted, err := readFile(p)
+	if err != nil || (Config{Untrusted: untrusted}).RewriteRefusal() != nil {
+		return false, nil
+	}
+	doc, err := parseDocument(data)
+	if err != nil || len(doc.sections) == 0 {
+		return false, nil
+	}
+	if top := doc.section(""); top != nil && len(top.entries) > 0 {
+		return false, nil
+	}
+	add, err := Marshal(*c)
+	if err != nil {
+		return false, err
+	}
+	more, err := parseDocument(add)
+	if err != nil {
+		return false, err
+	}
+	for _, sec := range more.sections {
+		if doc.section(sec.name) == nil {
+			doc.sections = append(doc.sections, sec)
+			continue
+		}
+		for _, e := range sec.entries {
+			doc.set(setting{section: sec.name, key: e.key}, e.val)
+		}
+	}
+	slices.SortStableFunc(doc.sections, func(a, b *section) int { // the keys without a section stand first
+		return min(len(a.name), 1) - min(len(b.name), 1)
+	})
+	if _, err := decode(doc, false); err != nil {
+		return false, fmt.Errorf("%s: %w", p, err)
+	}
+	text, err := doc.text()
+	if err != nil {
+		return false, err
+	}
+	return true, replace(p, text)
 }
 
 // Save replaces the configuration file atomically (write beside, rename). It
@@ -1271,7 +1350,8 @@ func Save(dir string, c Config) error {
 	if err := c.RewriteRefusal(); err != nil {
 		return err
 	}
-	_, untrusted, err := readFile(dir)
+	p := Path(dir)
+	old, untrusted, err := readFile(p)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
@@ -1285,7 +1365,14 @@ func Save(dir string, c Config) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, FileName+".tmp-*") // mode 0600
+	if data, err = withoutEnv(data, old); err != nil {
+		return err
+	}
+	return replace(p, data)
+}
+
+func replace(p string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(p), filepath.Base(p)+".tmp-*") // mode 0600
 	if err != nil {
 		return err
 	}
@@ -1297,7 +1384,7 @@ func Save(dir string, c Config) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), Path(dir))
+	return os.Rename(tmp.Name(), p)
 }
 
 func (c Config) koiosOverride() string {

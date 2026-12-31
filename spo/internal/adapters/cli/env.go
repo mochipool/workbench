@@ -405,7 +405,7 @@ type Env struct {
 // HostUse is one host this environment can contact.
 type HostUse struct {
 	URL, For string
-	// Setting is what names it, as "[section] key" of spo.toml. Chosen is false
+	// Setting is what names it, as "[section] key" of config.toml. Chosen is false
 	// for a default the operator did not name.
 	Setting string
 	Chosen  bool
@@ -794,7 +794,7 @@ func (e *Env) Require(needs ...Need) error {
 type WireOptions struct {
 	// Workspace is the workspace directory.
 	Workspace string
-	// Config is spo.toml; HaveConfig is false when the workspace has none
+	// Config is config.toml; HaveConfig is false when the workspace has none
 	// (a command that was given --offline can still run).
 	Config     WorkspaceConfig
 	HaveConfig bool

@@ -2,7 +2,7 @@ package config
 
 import "testing"
 
-// spo.toml as a whole (size capped by Load): no panic, and a configuration
+// config.toml as a whole (size capped by Load): no panic, and a configuration
 // comes with no error or not at all.
 func FuzzParseConfig(f *testing.F) {
 	f.Add([]byte(""))

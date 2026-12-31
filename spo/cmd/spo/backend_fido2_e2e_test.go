@@ -35,7 +35,7 @@ func TestVaultAndFIDO2SlotThroughTheCommandLayer(t *testing.T) {
 	reqs := mustParty(t, w.bob, nil, nil, "party", "requests", "--shelley-genesis", w.r.genesis)
 	req := reqIDRE.FindStringSubmatch(reqs)[1]
 
-	toml := filepath.Join(w.bob, "spo.toml")
+	toml := filepath.Join(w.bob, "config.toml")
 	b, err := os.ReadFile(toml)
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func TestVaultAndFIDO2SlotThroughTheCommandLayer(t *testing.T) {
 	id := m[1]
 	// the fingerprint of the whole reference is printed at enrolment, in the
 	// listing and in the notice of every unlock (SPO-Xunlock-OUT-023), with the
-	// client setting of [vault] that the test's spo.toml has (plain http to
+	// client setting of [vault] that the test's config.toml has (plain http to
 	// loopback): not the reference's own fingerprint
 	ref := wrapport.BackendRef{Kind: wrapport.BackendVaultTransit, Address: srv.URL, Key: "transit/spo"}
 	fp := ref.ClientFingerprint([]wrapport.BackendSetting{{Name: "allow_loopback_http", Value: "true"}})

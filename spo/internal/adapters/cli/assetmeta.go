@@ -206,7 +206,7 @@ not verify, or a registry that cannot be reached, is an error. Nothing is writte
 
 Needs the token-registry capability: light mode with a registry server (mainnet
 has the public one; for a test network set url in the [registry] section of
-spo.toml). Offline there is none.`,
+config.toml). Offline there is none.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			spec := envSpec{needs: []Need{CapTokenRegistry}}

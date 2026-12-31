@@ -1,5 +1,5 @@
 == standard: finished
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -20,7 +20,7 @@ output:
   With one computer and no backup, NOTHING can be recovered if it is lost.
 error: none
 left:
-  spo.toml: settings of this run
+  config.toml: settings of this run
   workspace.spo: sealed
   workspace.spo-journal: sealed
   workspace.spo-shm: sealed
@@ -30,7 +30,7 @@ left:
 delivered: AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-FRST
 
 == standard: the recovery key cannot be delivered to its descriptor
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -44,7 +44,7 @@ delivered: AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-FRST
   remove workspace.spo-wal
   remove workspace.spo-shm
   remove workspace.spo-journal
-  remove spo.toml
+  remove config.toml
 output:
   Created workspace in WS: network preview, mode offline.
 error: cannot write to file descriptor FD: broken pipe. The workspace created by this run was removed because its recovery key was not delivered; run init again
@@ -59,7 +59,7 @@ left:
 == standard: the recovery key is shown and not confirmed
   ask: New passphrase: 
   ask: Repeat the passphrase: 
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -84,7 +84,7 @@ output:
   That is not the last group. Try again.
 error: the recovery key was not confirmed; it is the valid key of the workspace but you did not show it was written down. If you did not write it down, make a new one with: spo store recovery-key new
 left:
-  spo.toml: settings of this run
+  config.toml: settings of this run
   workspace.spo: sealed
   workspace.spo-journal: sealed
   workspace.spo-shm: sealed
@@ -93,9 +93,9 @@ left:
   workspace.spo.head.lock: sealed
 
 == standard: the store cannot be made
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
-  remove spo.toml
+  remove config.toml
 output:
 
 error: no space left on device
@@ -105,9 +105,9 @@ delivered:
 == standard: a workspace is there
 output:
 
-error: WS already holds a workspace (workspace.spo or spo.toml exists); init never replaces one
+error: WS already holds a workspace (workspace.spo or config.toml exists); init never replaces one
 left:
-  spo.toml: old settings
+  config.toml: old settings
   workspace.spo: throwaway
   workspace.spo-journal: throwaway
   workspace.spo-shm: throwaway
@@ -119,7 +119,7 @@ delivered:
 == standard: a sealed file with no settings is there
 output:
 
-error: WS already holds a workspace (workspace.spo or spo.toml exists); init never replaces one
+error: WS already holds a workspace (workspace.spo or config.toml exists); init never replaces one
 left:
   workspace.spo: throwaway
 delivered: 
@@ -127,13 +127,13 @@ delivered:
 == standard: settings alone are there
 output:
 
-error: WS already holds a workspace (workspace.spo or spo.toml exists); init never replaces one
+error: WS already holds a workspace (workspace.spo or config.toml exists); init never replaces one
 left:
-  spo.toml: old settings
+  config.toml: old settings
 delivered: 
 
 == standard: side files alone are there
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
 output:
@@ -149,7 +149,7 @@ output:
   With one computer and no backup, NOTHING can be recovered if it is lost.
 error: none
 left:
-  spo.toml: settings of this run
+  config.toml: settings of this run
   workspace.spo: sealed
   workspace.spo-journal: sealed
   workspace.spo-shm: sealed
@@ -161,7 +161,7 @@ delivered: AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-FRST
 == standard: the sealed file is a dangling link
 output:
 
-error: WS already holds a workspace (workspace.spo or spo.toml exists); init never replaces one
+error: WS already holds a workspace (workspace.spo or config.toml exists); init never replaces one
 left:
   workspace.spo -> none
 delivered: 
@@ -169,13 +169,13 @@ delivered:
 == standard: the settings are a link
 output:
 
-error: WS already holds a workspace (workspace.spo or spo.toml exists); init never replaces one
+error: WS already holds a workspace (workspace.spo or config.toml exists); init never replaces one
 left:
-  spo.toml -> spo.toml
+  config.toml -> config.toml
 delivered: 
 
 == policy: finished
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -203,7 +203,7 @@ output:
   With one computer and no backup, NOTHING can be recovered if it is lost.
 error: none
 left:
-  spo.toml: settings of this run
+  config.toml: settings of this run
   workspace.spo: sealed
   workspace.spo-journal: sealed
   workspace.spo-shm: sealed
@@ -213,9 +213,9 @@ left:
 delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
 
 == policy: the store cannot be made
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
-  remove spo.toml
+  remove config.toml
 output:
 
 error: no space left on device
@@ -223,7 +223,7 @@ left:
 delivered: 
 
 == policy: the first file cannot be read, so it is not marked
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -238,7 +238,7 @@ delivered:
   remove workspace.spo-wal
   remove workspace.spo-shm
   remove workspace.spo-journal
-  remove spo.toml
+  remove config.toml
 output:
 
 error: cannot be read
@@ -246,7 +246,7 @@ left:
 delivered: 
 
 == policy: another marker appears before this run's
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -262,7 +262,7 @@ delivered:
   remove workspace.spo-wal
   remove workspace.spo-shm
   remove workspace.spo-journal
-  remove spo.toml
+  remove config.toml
 output:
 
 error: open WS/workspace.spo.init-pending: file exists
@@ -271,7 +271,7 @@ left:
 delivered: 
 
 == policy: the first file does not open
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -288,7 +288,7 @@ delivered:
   remove workspace.spo-wal
   remove workspace.spo-shm
   remove workspace.spo-journal
-  remove spo.toml
+  remove config.toml
   remove workspace.spo.init-pending
 output:
 
@@ -297,7 +297,7 @@ left:
 delivered: 
 
 == policy: the rotation fails
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -316,7 +316,7 @@ delivered:
   remove workspace.spo-wal
   remove workspace.spo-shm
   remove workspace.spo-journal
-  remove spo.toml
+  remove config.toml
   remove workspace.spo.init-pending
 output:
 
@@ -325,7 +325,7 @@ left:
 delivered: 
 
 == policy: unknown outcome, it took effect
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -354,7 +354,7 @@ output:
   With one computer and no backup, NOTHING can be recovered if it is lost.
 error: none
 left:
-  spo.toml: settings of this run
+  config.toml: settings of this run
   workspace.spo: sealed
   workspace.spo-journal: sealed
   workspace.spo-shm: sealed
@@ -364,7 +364,7 @@ left:
 delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
 
 == policy: unknown outcome, it did not take effect
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -384,7 +384,7 @@ delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
   remove workspace.spo-wal
   remove workspace.spo-shm
   remove workspace.spo-journal
-  remove spo.toml
+  remove config.toml
   remove workspace.spo.init-pending
 output:
 
@@ -393,7 +393,7 @@ left:
 delivered: 
 
 == policy: unknown outcome, the file cannot be read
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -412,7 +412,7 @@ output:
   The recovery key was written to file descriptor FD.
 error: the outcome of creating the workspace under policy hardware is unknown, and the file was kept (with workspace.spo.init-pending). Run `spo workspace policy show`: if it says hardware, the workspace is complete and the key just shown is its recovery key; if it says standard, run init again and confirm the removal of the unfinished file [an outcome that is unknown]
 left:
-  spo.toml: settings of this run
+  config.toml: settings of this run
   workspace.spo: sealed
   workspace.spo-journal: sealed
   workspace.spo-shm: sealed
@@ -423,7 +423,7 @@ left:
 delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
 
 == policy: unknown outcome, the file cannot be read, the key cannot be delivered
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -441,7 +441,7 @@ output:
   WARNING: the workspace could not confirm whether the policy change was stored. The recovery key below is valid ONLY IF it took effect.
 error: the outcome of creating the workspace under policy hardware is unknown, and the file was kept (with workspace.spo.init-pending). Run `spo workspace policy show`: if it says hardware, the workspace is complete and the key just shown is its recovery key; if it says standard, run init again and confirm the removal of the unfinished file (cannot write to file descriptor FD: broken pipe) [an outcome that is unknown]
 left:
-  spo.toml: settings of this run
+  config.toml: settings of this run
   workspace.spo: sealed
   workspace.spo-journal: sealed
   workspace.spo-shm: sealed
@@ -451,7 +451,7 @@ left:
   workspace.spo.init-pending: a marker of this run
 
 == policy: finished, the recovery key cannot be delivered
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -471,7 +471,7 @@ left:
   remove workspace.spo-wal
   remove workspace.spo-shm
   remove workspace.spo-journal
-  remove spo.toml
+  remove config.toml
 output:
   Created workspace in WS: network preview, mode offline, policy hardware.
   No checkpoint key is enrolled: backups to a sink are not signed and a long-lived pin cannot restore them. Enroll one with: spo workspace checkpoint-key enroll --checkpoint-device DEVICE
@@ -480,7 +480,7 @@ left:
 
 == policy: finished, the recovery key is shown and not confirmed
   ask: Mode [offline/light/online]: 
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -503,7 +503,7 @@ left:
   remove workspace.spo-wal
   remove workspace.spo-shm
   remove workspace.spo-journal
-  remove spo.toml
+  remove config.toml
 output:
   Which mode? It can be changed later with: spo mode set
     1  offline  for an air-gapped computer: nothing is ever sent over a network, so
@@ -527,7 +527,7 @@ error: the recovery key was not confirmed; it is the valid key of the workspace 
 left:
 
 == policy: the rotation fails and a side file cannot be removed
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -547,7 +547,7 @@ left:
   remove workspace.spo.head.lock
   remove workspace.spo-shm
   remove workspace.spo-journal
-  remove spo.toml
+  remove config.toml
   remove workspace.spo.init-pending
 output:
 
@@ -564,7 +564,7 @@ output:
 
 error: no terminal to ask on; pass --yes to confirm (an interrupted init left workspace.spo; to remove it pass --remove-unfinished)
 left:
-  spo.toml: old settings
+  config.toml: old settings
   workspace.spo: throwaway
   workspace.spo-journal: throwaway
   workspace.spo-shm: throwaway
@@ -581,7 +581,7 @@ output:
 
 error: an interrupted init left an unfinished workspace.spo in WS; nothing was removed
 left:
-  spo.toml: old settings
+  config.toml: old settings
   workspace.spo: throwaway
   workspace.spo-journal: throwaway
   workspace.spo-shm: throwaway
@@ -601,9 +601,9 @@ delivered:
   remove workspace.spo-wal
   remove workspace.spo-shm
   remove workspace.spo-journal
-  remove spo.toml
+  remove config.toml
   remove workspace.spo.init-pending
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -631,7 +631,7 @@ output:
   With one computer and no backup, NOTHING can be recovered if it is lost.
 error: none
 left:
-  spo.toml: settings of this run
+  config.toml: settings of this run
   workspace.spo: sealed
   workspace.spo-journal: sealed
   workspace.spo-shm: sealed
@@ -649,9 +649,9 @@ delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
   remove workspace.spo-wal
   remove workspace.spo-shm
   remove workspace.spo-journal
-  remove spo.toml
+  remove config.toml
   remove workspace.spo.init-pending
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -679,7 +679,7 @@ output:
   With one computer and no backup, NOTHING can be recovered if it is lost.
 error: none
 left:
-  spo.toml: settings of this run
+  config.toml: settings of this run
   workspace.spo: sealed
   workspace.spo-journal: sealed
   workspace.spo-shm: sealed
@@ -693,7 +693,7 @@ delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
   store: describe WS/workspace.spo
   remove workspace.spo
   remove workspace.spo.init-pending
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -721,7 +721,7 @@ output:
   With one computer and no backup, NOTHING can be recovered if it is lost.
 error: none
 left:
-  spo.toml: settings of this run
+  config.toml: settings of this run
   workspace.spo: sealed
   workspace.spo-journal: sealed
   workspace.spo-shm: sealed
@@ -739,9 +739,9 @@ delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
   remove workspace.spo-wal
   remove workspace.spo-shm
   remove workspace.spo-journal
-  remove spo.toml
+  remove config.toml
   remove workspace.spo.init-pending
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -762,7 +762,7 @@ output:
   With one computer and no backup, NOTHING can be recovered if it is lost.
 error: none
 left:
-  spo.toml: settings of this run
+  config.toml: settings of this run
   workspace.spo: sealed
   workspace.spo-journal: sealed
   workspace.spo-shm: sealed
@@ -780,9 +780,9 @@ delivered: AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-FRST
   remove workspace.spo-wal
   remove workspace.spo-shm
   remove workspace.spo-journal
-  remove spo.toml
+  remove config.toml
   remove workspace.spo.init-pending
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -810,7 +810,7 @@ output:
   With one computer and no backup, NOTHING can be recovered if it is lost.
 error: none
 left:
-  spo.toml: settings of this run
+  config.toml: settings of this run
   workspace.spo: sealed
   workspace.spo-journal: sealed
   workspace.spo-shm: sealed
@@ -828,9 +828,9 @@ delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
   remove workspace.spo-wal
   remove workspace.spo-shm
   remove workspace.spo-journal
-  remove spo.toml
+  remove config.toml
   remove workspace.spo.init-pending
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -858,7 +858,7 @@ output:
   With one computer and no backup, NOTHING can be recovered if it is lost.
 error: none
 left:
-  spo.toml: settings of this run
+  config.toml: settings of this run
   workspace.spo: sealed
   workspace.spo-journal: sealed
   workspace.spo-shm: sealed
@@ -875,9 +875,9 @@ delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
   remove workspace.spo.head.lock
   remove workspace.spo-wal
   remove workspace.spo-journal
-  remove spo.toml
+  remove config.toml
   remove workspace.spo.init-pending
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -904,7 +904,7 @@ output:
   With one computer and no backup, NOTHING can be recovered if it is lost.
 error: none
 left:
-  spo.toml: settings of this run
+  config.toml: settings of this run
   workspace.spo: sealed
   workspace.spo-journal: sealed
   workspace.spo-shm: d---------
@@ -922,11 +922,11 @@ delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
   remove workspace.spo-wal
   remove workspace.spo-shm
   remove workspace.spo-journal
-  remove spo.toml
+  remove config.toml
   remove workspace.spo.init-pending
 output:
 
-error: WS already holds a workspace (workspace.spo or spo.toml exists); init never replaces one
+error: WS already holds a workspace (workspace.spo or config.toml exists); init never replaces one
 left:
   workspace.spo: d---------
   workspace.spo/file: in the way
@@ -939,9 +939,9 @@ delivered:
   remove workspace.spo.init-pending
 output:
 
-error: WS already holds a workspace (workspace.spo or spo.toml exists); init never replaces one
+error: WS already holds a workspace (workspace.spo or config.toml exists); init never replaces one
 left:
-  spo.toml: old settings
+  config.toml: old settings
   workspace.spo-journal: throwaway
   workspace.spo-shm: throwaway
   workspace.spo-wal: throwaway
@@ -951,7 +951,7 @@ delivered:
 
 == a marker alone
   remove workspace.spo.init-pending
-  make spo.toml
+  make config.toml
   store: init WS/workspace.spo
   make workspace.spo
   make workspace.spo.head
@@ -979,7 +979,7 @@ output:
   With one computer and no backup, NOTHING can be recovered if it is lost.
 error: none
 left:
-  spo.toml: settings of this run
+  config.toml: settings of this run
   workspace.spo: sealed
   workspace.spo-journal: sealed
   workspace.spo-shm: sealed
@@ -992,9 +992,9 @@ delivered: BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-LAST
   remove workspace.spo.init-pending
 output:
 
-error: WS already holds a workspace (workspace.spo or spo.toml exists); init never replaces one
+error: WS already holds a workspace (workspace.spo or config.toml exists); init never replaces one
 left:
-  spo.toml: old settings
+  config.toml: old settings
 delivered: 
 
 == marker: beside a finished hardware workspace
@@ -1004,7 +1004,7 @@ output:
 
 error: workspace.spo is a complete workspace (policy hardware); the stale marker workspace.spo.init-pending was removed and nothing else was touched. init never replaces a workspace
 left:
-  spo.toml: old settings
+  config.toml: old settings
   workspace.spo: throwaway
   workspace.spo-journal: throwaway
   workspace.spo-shm: throwaway
@@ -1020,7 +1020,7 @@ output:
 
 error: workspace.spo is a complete workspace (policy strict); the stale marker workspace.spo.init-pending was removed and nothing else was touched. init never replaces a workspace
 left:
-  spo.toml: old settings
+  config.toml: old settings
   workspace.spo: throwaway
   workspace.spo-journal: throwaway
   workspace.spo-shm: throwaway
@@ -1035,7 +1035,7 @@ output:
 
 error: workspace.spo exists beside workspace.spo.init-pending, and it cannot be read (not a workspace): nothing was removed. Delete workspace.spo.init-pending by hand if it is stale
 left:
-  spo.toml: old settings
+  config.toml: old settings
   workspace.spo: throwaway
   workspace.spo-journal: throwaway
   workspace.spo-shm: throwaway
@@ -1051,7 +1051,7 @@ output:
 
 error: workspace.spo is not the unfinished workspace the marker workspace.spo.init-pending names (another workspace id, or it holds records, more history or other slots than a new one): nothing was removed. Delete workspace.spo.init-pending by hand if it is stale
 left:
-  spo.toml: old settings
+  config.toml: old settings
   workspace.spo: throwaway
   workspace.spo-journal: throwaway
   workspace.spo-shm: throwaway
@@ -1067,7 +1067,7 @@ output:
 
 error: workspace.spo is not the unfinished workspace the marker workspace.spo.init-pending names (another workspace id, or it holds records, more history or other slots than a new one): nothing was removed. Delete workspace.spo.init-pending by hand if it is stale
 left:
-  spo.toml: old settings
+  config.toml: old settings
   workspace.spo: throwaway
   workspace.spo-journal: throwaway
   workspace.spo-shm: throwaway
@@ -1083,7 +1083,7 @@ output:
 
 error: workspace.spo is not the unfinished workspace the marker workspace.spo.init-pending names (another workspace id, or it holds records, more history or other slots than a new one): nothing was removed. Delete workspace.spo.init-pending by hand if it is stale
 left:
-  spo.toml: old settings
+  config.toml: old settings
   workspace.spo: throwaway
   workspace.spo-journal: throwaway
   workspace.spo-shm: throwaway
@@ -1099,7 +1099,7 @@ output:
 
 error: workspace.spo is not the unfinished workspace the marker workspace.spo.init-pending names (another workspace id, or it holds records, more history or other slots than a new one): nothing was removed. Delete workspace.spo.init-pending by hand if it is stale
 left:
-  spo.toml: old settings
+  config.toml: old settings
   workspace.spo: throwaway
   workspace.spo-journal: throwaway
   workspace.spo-shm: throwaway
@@ -1115,7 +1115,7 @@ output:
 
 error: workspace.spo is not the unfinished workspace the marker workspace.spo.init-pending names (another workspace id, or it holds records, more history or other slots than a new one): nothing was removed. Delete workspace.spo.init-pending by hand if it is stale
 left:
-  spo.toml: old settings
+  config.toml: old settings
   workspace.spo: throwaway
   workspace.spo-journal: throwaway
   workspace.spo-shm: throwaway
@@ -1130,7 +1130,7 @@ output:
 
 error: workspace.spo.init-pending exists beside workspace.spo but does not name that file: nothing was removed. If workspace.spo is not a workspace you want, delete workspace.spo.init-pending by hand
 left:
-  spo.toml: old settings
+  config.toml: old settings
   workspace.spo: throwaway
   workspace.spo-journal: throwaway
   workspace.spo-shm: throwaway
@@ -1145,7 +1145,7 @@ output:
 
 error: workspace.spo.init-pending exists beside workspace.spo but does not name that file: nothing was removed. If workspace.spo is not a workspace you want, delete workspace.spo.init-pending by hand
 left:
-  spo.toml: old settings
+  config.toml: old settings
   workspace.spo: throwaway
   workspace.spo-journal: throwaway
   workspace.spo-shm: throwaway
@@ -1160,7 +1160,7 @@ output:
 
 error: workspace.spo.init-pending exists beside workspace.spo but does not name that file: nothing was removed. If workspace.spo is not a workspace you want, delete workspace.spo.init-pending by hand
 left:
-  spo.toml: old settings
+  config.toml: old settings
   workspace.spo: throwaway
   workspace.spo-journal: throwaway
   workspace.spo-shm: throwaway
@@ -1175,7 +1175,7 @@ output:
 
 error: workspace.spo.init-pending exists beside workspace.spo but does not name that file: nothing was removed. If workspace.spo is not a workspace you want, delete workspace.spo.init-pending by hand
 left:
-  spo.toml: old settings
+  config.toml: old settings
   workspace.spo: throwaway
   workspace.spo-journal: throwaway
   workspace.spo-shm: throwaway

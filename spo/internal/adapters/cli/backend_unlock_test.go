@@ -98,7 +98,7 @@ func TestTheCompositePassphraseIsReadOnceFromTheDescriptor(t *testing.T) {
 }
 
 // The backend a slot claims is compared field by field with [vault] or [kms]
-// of spo.toml; a kind with no section, any other field, and a KMS address
+// of config.toml; a kind with no section, any other field, and a KMS address
 // other than the public endpoint of the key's region (or the private_endpoint)
 // are refused with both values shown. The resolver checks again and never
 // builds a client for a refused reference.
@@ -171,6 +171,6 @@ func TestBackendCheckAgainstSpoToml(t *testing.T) {
 		t.Errorf("the private endpoint: %v", err)
 	}
 	if err := a.backendCheck(kms); !errors.Is(err, wrapport.ErrBackendMismatch) {
-		t.Errorf("the public endpoint while spo.toml names a private one: %v", err)
+		t.Errorf("the public endpoint while config.toml names a private one: %v", err)
 	}
 }

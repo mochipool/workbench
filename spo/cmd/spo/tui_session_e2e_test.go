@@ -70,7 +70,7 @@ func TestTUIListsAndCommandsOverOneSealedStore(t *testing.T) {
 	t.Cleanup(func() { derpRegion = nil })
 	w := newPartyWorld(t, true)
 	dir := w.r.dir
-	os.WriteFile(filepath.Join(dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"online\"\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "config.toml"), []byte("network = \"preview\"\nmode = \"online\"\n"), 0o600)
 	release, err := lockTunnel(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -186,7 +186,7 @@ func TestTUICommandWritesToABucketBesideASession(t *testing.T) {
 	dir, _ := toHardware(t, rig)
 	mustOn(t, rig, dir, "party", "init", "--label", "desk", "--tailcat")
 	mustOn(t, rig, dir, "store", "move", homeURL, "--device", "desk", "--yes")
-	toml := filepath.Join(dir, "spo.toml")
+	toml := filepath.Join(dir, "config.toml")
 	b, err := os.ReadFile(toml)
 	if err != nil {
 		t.Fatal(err)

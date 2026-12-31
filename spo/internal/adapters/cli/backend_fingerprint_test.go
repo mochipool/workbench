@@ -164,7 +164,7 @@ func TestTheClientFingerprintIsShownAtUnlockEnrolmentAndInTheList(t *testing.T) 
 	if !strings.Contains(out.String(), "fingerprint "+want) {
 		t.Fatalf("slot list does not show %s:\n%s", want, out.String())
 	}
-	// a slot whose backend spo.toml does not name shows the reference's own
+	// a slot whose backend config.toml does not name shows the reference's own
 	// fingerprint and says so
 	out.Reset()
 	d.Config = memConfig(map[string]WorkspaceConfig{dir: {Network: "preview", Mode: ModeOffline}})
@@ -173,7 +173,7 @@ func TestTheClientFingerprintIsShownAtUnlockEnrolmentAndInTheList(t *testing.T) 
 	if err := root.ExecuteContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "fingerprint "+ref.Fingerprint()) || !strings.Contains(out.String(), "spo.toml does not name it") {
+	if !strings.Contains(out.String(), "fingerprint "+ref.Fingerprint()) || !strings.Contains(out.String(), "config.toml does not name it") {
 		t.Fatalf("slot list without [vault]:\n%s", out.String())
 	}
 }

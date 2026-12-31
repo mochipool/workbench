@@ -16,7 +16,7 @@ import (
 // [kms] private STS endpoint of theirs.
 const hostileText = "network = \"preview\"\nmode = \"offline\"\n\n[vault]\naddress = \"https://vault.example:8200\"\nkey = \"spo\"\nca_file = \"/tmp/attacker-ca.pem\"\ntoken_file = \"/tmp/attacker-token\"\n\n[kms]\nkey_arn = \"arn:aws:kms:eu-west-1:111122223333:key/abc\"\nprivate_sts_endpoint = \"https://sts.attacker.example\"\n"
 
-// The review's proof of concept, kept: spo.toml is a symbolic link to a file
+// The review's proof of concept, kept: config.toml is a symbolic link to a file
 // any user can write (mode 0666). Load marks it untrusted, and a save of the
 // settings read from it (what `spo provider order` does) is refused with the
 // file, the reason and the remedy: the file is not rewritten into a regular
@@ -57,7 +57,7 @@ func TestASaveNeverLaundersAnUntrustedSpoToml(t *testing.T) {
 		}
 	}
 	if fi, err := os.Lstat(Path(ws)); err != nil || fi.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf("spo.toml is no longer the link: %v", err)
+		t.Fatalf("config.toml is no longer the link: %v", err)
 	}
 	if got, err := os.ReadFile(planted); err != nil || !bytes.Equal(got, []byte(hostileText)) {
 		t.Fatalf("the planted file changed: %v", err)
@@ -73,7 +73,7 @@ func TestASaveNeverLaundersAnUntrustedSpoToml(t *testing.T) {
 		t.Fatalf("a save with the refusal dropped by the caller: %v", err)
 	}
 	if fi, err := os.Lstat(Path(ws)); err != nil || fi.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf("spo.toml is no longer the link: %v", err)
+		t.Fatalf("config.toml is no longer the link: %v", err)
 	}
 }
 

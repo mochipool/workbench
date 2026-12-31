@@ -169,7 +169,7 @@ func (a *app) factorOpenFor(fresh bool) FactorOpen {
 	if a.unlock == "backend" {
 		// a backend composite's other factor: its own passphrase (prompt or
 		// --passphrase-fd; at the approval gate the terminal only), or the FIDO2
-		// authenticator above. The slot's backend is checked against spo.toml
+		// authenticator above. The slot's backend is checked against config.toml
 		// before anything of the slot is asked.
 		f.Backend = a.backendResolver()
 		f.BackendCheck = a.backendCheck
@@ -179,7 +179,7 @@ func (a *app) factorOpenFor(fresh bool) FactorOpen {
 }
 
 // backendCheck compares the backend a slot claims with [vault] or [kms] of
-// spo.toml: the local configuration is the authority. A slot whose kind,
+// config.toml: the local configuration is the authority. A slot whose kind,
 // address, namespace or key differs, or whose kind has no section, is refused
 // with both values shown, before any credential is loaded, any other factor is
 // asked for, or any call is made.
@@ -191,7 +191,7 @@ func (a *app) backendCheck(claim wrapport.BackendRef) error {
 	return checkClaim(claim, cfg)
 }
 
-// backendConfig reads spo.toml for a backend; a missing file names none.
+// backendConfig reads config.toml for a backend; a missing file names none.
 func (a *app) backendConfig() (WorkspaceConfig, error) {
 	if a.d.Config.Load == nil {
 		return WorkspaceConfig{}, nil
@@ -216,7 +216,7 @@ func checkClaim(claim wrapport.BackendRef, cfg WorkspaceConfig) error {
 	case wrapport.BackendAWSKMS:
 		kind = "kms"
 	default:
-		return fmt.Errorf("%w: the slot names a backend of kind %q, which spo.toml cannot name", wrapport.ErrBackendMismatch, claim.Kind)
+		return fmt.Errorf("%w: the slot names a backend of kind %q, which config.toml cannot name", wrapport.ErrBackendMismatch, claim.Kind)
 	}
 	local, err := backendRefFromConfig(kind, cfg)
 	if err != nil {
@@ -260,11 +260,11 @@ func (a *app) compositePassphraseFor(fresh bool) func(context.Context) (*secret.
 }
 
 // backendResolver returns the client of the backend a slot names, with the
-// client-side settings of spo.toml ([vault] and [kms]: CA file, auth method,
+// client-side settings of config.toml ([vault] and [kms]: CA file, auth method,
 // web identity, the private-endpoint opt-ins). The reference is checked against
-// spo.toml again here (the store checks it before it asks for any factor), so
+// config.toml again here (the store checks it before it asks for any factor), so
 // no client is ever built for a backend the file does not name. A missing
-// spo.toml names no backend.
+// config.toml names no backend.
 func (a *app) backendResolver() func(ctx context.Context, ref wrapport.BackendRef) (wrapport.KeyWrapBackend, error) {
 	if a.d.KeyWrap == nil {
 		return nil
@@ -343,7 +343,7 @@ func backendSettings(kind wrapport.BackendKind, c WorkspaceConfig) []wrapport.Ba
 	return out
 }
 
-// backendFingerprint is the fingerprint of ref with spo.toml's client settings.
+// backendFingerprint is the fingerprint of ref with config.toml's client settings.
 func backendFingerprint(ref wrapport.BackendRef, c WorkspaceConfig) string {
 	return ref.ClientFingerprint(backendSettings(ref.Kind, c))
 }
@@ -363,7 +363,7 @@ func backendRefFromConfig(kind string, c WorkspaceConfig) (wrapport.BackendRef, 
 	case "vault":
 		v := c.Vault
 		if v == nil || v.Address == "" || v.Key == "" {
-			return wrapport.BackendRef{}, fmt.Errorf("spo.toml has no [vault] section with address and key: add one (see docs/how-to/unlock-with-vault-or-kms.md)")
+			return wrapport.BackendRef{}, fmt.Errorf("config.toml has no [vault] section with address and key: add one (see docs/how-to/unlock-with-vault-or-kms.md)")
 		}
 		mount := v.Mount
 		if mount == "" {
@@ -373,7 +373,7 @@ func backendRefFromConfig(kind string, c WorkspaceConfig) (wrapport.BackendRef, 
 	case "kms":
 		k := c.KMS
 		if k == nil || k.KeyARN == "" {
-			return wrapport.BackendRef{}, fmt.Errorf("spo.toml has no [kms] section with key_arn: add one (see docs/how-to/unlock-with-vault-or-kms.md)")
+			return wrapport.BackendRef{}, fmt.Errorf("config.toml has no [kms] section with key_arn: add one (see docs/how-to/unlock-with-vault-or-kms.md)")
 		}
 		ep := k.PrivateEndpoint // an opt-in for a private endpoint only
 		if ep == "" {
@@ -413,7 +413,7 @@ random 32-byte secret for this slot, AND a factor the backend does not control.
 Neither alone opens the slot: whoever runs the backend lacks the other factor, and
 a copy of the workspace with the other factor lacks the backend.
 
-  --backend vault  the key in the [vault] section of spo.toml (address,
+  --backend vault  the key in the [vault] section of config.toml (address,
                    namespace, mount, key). The Vault token is yours: VAULT_TOKEN,
                    the token helper file of "vault login", or a JWT login
                    ([vault] auth = "jwt"). It is never stored in the workspace.
@@ -429,7 +429,7 @@ a copy of the workspace with the other factor lacks the backend.
 
 The slot stores the backend's address and key name (or ARN) and the wrapped
 secret; the slot's associated data binds them. Unlock with --unlock backend.
-spo.toml stays the authority: an unlock refuses a slot whose backend differs
+config.toml stays the authority: an unlock refuses a slot whose backend differs
 from [vault] or [kms] before it reads any credential or asks anything.
 Under standard the passphrase and recovery slots still open the workspace alone,
 so this slot adds a way in, not strength. Remove it with workspace slot remove.`,
@@ -492,7 +492,7 @@ so this slot adds a way in, not strength. Remove it with workspace slot remove.`
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&backend, "backend", "", "vault or kms: the backend that [vault] or [kms] in spo.toml names")
+	cmd.Flags().StringVar(&backend, "backend", "", "vault or kms: the backend that [vault] or [kms] in config.toml names")
 	cmd.Flags().StringVar(&with, "with", "", "passphrase or fido2: the factor beside the backend, new for this slot")
 	cmd.Flags().IntVar(&newPassFD, "new-passphrase-fd", -1, "read the NEW passphrase of the composite (--with passphrase) from this file descriptor instead of prompting (twice)")
 	return cmd
@@ -554,14 +554,14 @@ func (a *app) slotList() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			// the fingerprint with spo.toml's client settings when spo.toml names
+			// the fingerprint with config.toml's client settings when config.toml names
 			// the slot's backend; the reference's own, and a note, when it does not
 			cfg, cerr := a.backendConfig()
 			fp := func(ref wrapport.BackendRef) string {
 				if cerr == nil && checkClaim(ref, cfg) == nil {
 					return backendFingerprint(ref, cfg)
 				}
-				return ref.Fingerprint() + "; spo.toml does not name it"
+				return ref.Fingerprint() + "; config.toml does not name it"
 			}
 			w := a.d.Out
 			fmt.Fprintf(w, "policy: %s\n", info.Policy)

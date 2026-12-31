@@ -43,7 +43,7 @@ const welcomeBack = `spo: there is a workspace in this directory.
 // spec: SPO-Xcustody-IF-010
 func Execute(ctx context.Context, root *cobra.Command, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		if exists(WorkspaceFile) || exists(configFile) {
+		if exists(WorkspaceFile) || exists(configFile) || exists("spo.toml") {
 			fmt.Fprint(out, welcomeBack)
 		} else {
 			fmt.Fprint(out, welcomeNew)

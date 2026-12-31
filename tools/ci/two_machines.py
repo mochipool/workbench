@@ -175,7 +175,7 @@ def setup(a):
     t.finish()
     os.close(r)
     if a.setting:  # for a run by hand against a relay of one's own
-        with open(os.path.join(a.dir, "ws", "spo.toml"), "a") as f:
+        with open(os.path.join(a.dir, "ws", "config.toml"), "a") as f:
             f.write("\n" + a.setting + "\n")
     run(a, "party", "init", "--label", a.me)
     out = run(a, "party", "card", "export", card(a, a.me, "out"))
@@ -257,7 +257,7 @@ def main():
     p.add_argument("--me")
     p.add_argument("--peer")
     p.add_argument("--map-url", default=MAP_URL)
-    p.add_argument("--setting", help="lines to add to spo.toml, such as a [tailcat] relay")
+    p.add_argument("--setting", help="lines to add to config.toml, such as a [tailcat] relay")
     p.add_argument("--wait", type=int, default=900, help="seconds to wait for the peer")
     p.add_argument("--linger", type=int, default=60)
     a = p.parse_args()

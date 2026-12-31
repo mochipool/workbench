@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// Review R4: a spo.toml that others can write does not decide where a sealed API
+// Review R4: a config.toml that others can write does not decide where a sealed API
 // key goes, as it does not for a Vault token or an AWS identity.
 //
 // spec: SPO-Xcustody-SEC-102
@@ -21,12 +21,12 @@ func TestReviewAnUntrustedFileDoesNotGetTheAPIKey(t *testing.T) {
 	if out, err := exec(t, nil, "-C", r.dir, "--passphrase-fd", pfd, "provider", "token", "set", "ogmios", "--token-fd", tfd); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if err := os.Chmod(filepath.Join(r.dir, "spo.toml"), 0o666); err != nil {
+	if err := os.Chmod(filepath.Join(r.dir, "config.toml"), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	r.stand.og = ogAccount(t, r.stand.stake, "0")
 	out, _ := r.dereg()
-	if !strings.Contains(out, "API key is NOT sent: spo.toml cannot be trusted") {
+	if !strings.Contains(out, "API key is NOT sent: config.toml cannot be trusted") {
 		t.Errorf("the operator is not told:\n%s", out)
 	}
 	if len(r.stand.ogCalls) == 0 {
@@ -57,7 +57,7 @@ func TestReviewAKeyIsNotSentToAnotherEndpoint(t *testing.T) {
 	if moved == bothProviders {
 		t.Fatal("the endpoint was not changed")
 	}
-	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte(moved), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(r.dir, "config.toml"), []byte(moved), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r.stand.og = ogAccount(t, r.stand.stake, "0")

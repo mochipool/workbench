@@ -157,8 +157,8 @@ func TestWhatANewWorkspaceLeaves(t *testing.T) {
 	unknown := fmt.Errorf("%w (disk)", custodyport.ErrOutcomeUnknown)
 	const (
 		mark  = "mark hardware 0102 2026-12-24T10:00:00Z"
-		all   = "remove [workspace.spo spo.toml workspace.spo.init-pending]"
-		made  = "remove [workspace.spo spo.toml]"
+		all   = "remove [workspace.spo config.toml workspace.spo.init-pending]"
+		made  = "remove [workspace.spo config.toml]"
 		done  = "remove [workspace.spo.init-pending]"
 		begun = "settings,init PASS"
 		turn  = begun + "," + mark + ",open PASS,rotate hardware FIRST,close"
@@ -175,7 +175,7 @@ func TestWhatANewWorkspaceLeaves(t *testing.T) {
 		{"standard, shown and not confirmed", "standard", func(w *world) { w.deliver, w.shown = no, true }, begun + ",tell true,deliver FIRST false", "no"},
 		{"no directory", "standard", func(w *world) { w.noDir = no }, "", "no"},
 		{"no settings", "standard", func(w *world) { w.noSettings = no }, "settings", "no"},
-		{"no store", "standard", func(w *world) { w.noInit = no }, begun + ",remove [spo.toml workspace.spo.init-pending]", "no"},
+		{"no store", "standard", func(w *world) { w.noInit = no }, begun + ",remove [config.toml workspace.spo.init-pending]", "no"},
 		{"hardware", "hardware", func(w *world) { w.after = "hardware" }, turn + "," + done + ",tell true,deliver K2 false", ""},
 		{"strict has no key", "strict", func(w *world) { w.after, w.noKey = "strict", true }, strings.ReplaceAll(turn, "hardware", "strict") + "," + done + ",tell true", ""},
 		{"not marked", "hardware", func(w *world) { w.noMark = no }, begun + "," + mark + "," + made, "no"},

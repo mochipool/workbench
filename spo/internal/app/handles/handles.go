@@ -26,7 +26,7 @@ var (
 	// ErrNoDirectory: no Handle API (the network has none, or the operator
 	// switched it off: SPO-Xhosts-IF-002), which sub-handles need
 	// (SPO-Caddr-PRE-007).
-	ErrNoDirectory = errors.New("no Handle API is asked here (the network has none, or [handles] url in spo.toml is \"off\"); sub-handles cannot be resolved")
+	ErrNoDirectory = errors.New("no Handle API is asked here (the network has none, or [handles] url in config.toml is \"off\"); sub-handles cannot be resolved")
 	// ErrNotFound: neither the classic nor the CIP-68 lookup of a root handle
 	// found exactly one holder (SPO-Caddr-PRE-006).
 	ErrNotFound = errors.New("the handle could not be resolved: no holder found")

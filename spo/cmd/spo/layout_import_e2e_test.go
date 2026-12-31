@@ -128,7 +128,7 @@ func TestStoreVerifyLayoutRefusesBeforeAnyPrompt(t *testing.T) {
 		"a pin of another head":     {[]string{"--layout", root, "--pin", wrongHash}, "not the head the pin names"},
 		"a pin of a later head":     {[]string{"--layout", root, "--pin", strings.Join([]string{parts[0], parts[1], "2", parts[3]}, ":")}, "rolled back"},
 		"at below the pin":          {[]string{"--layout", root, "--pin", pin, "--at", "0"}, "--at"},
-		"a file for a directory":    {[]string{"--layout", filepath.Join(dir, "spo.toml"), "--pin", pin}, ""},
+		"a file for a directory":    {[]string{"--layout", filepath.Join(dir, "config.toml"), "--pin", pin}, ""},
 		"a missing directory":       {[]string{"--layout", filepath.Join(t.TempDir(), "nope"), "--pin", pin}, "cannot be read"},
 		"an s3 URL":                 {[]string{"--layout", "s3://b/p", "--pin", pin}, "local directory only"},
 		"loose permissions":         {[]string{"--layout", loose, "--pin", pin}, "writable by its group"},
@@ -270,7 +270,7 @@ func TestStoreConvertFromLayoutIntoAnEmptyDirectoryAndBack(t *testing.T) {
 	pin := exportLayout(t, src, root)
 	tree := readLayout(t, root)
 
-	// refused before any prompt: an empty directory has no spo.toml
+	// refused before any prompt: an empty directory has no config.toml
 	fresh := t.TempDir()
 	term := &fakeTerm{}
 	if out, err := exec(t, term, "-C", fresh, "store", "convert", "--from-layout", root, "--pin", pin); err == nil || !strings.Contains(err.Error(), "--network") || len(term.asked) != 0 {
@@ -289,7 +289,7 @@ func TestStoreConvertFromLayoutIntoAnEmptyDirectoryAndBack(t *testing.T) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
 	}
-	if !exists(filepath.Join(fresh, "spo.toml")) || !exists(filepath.Join(fresh, "workspace.spo")) {
+	if !exists(filepath.Join(fresh, "config.toml")) || !exists(filepath.Join(fresh, "workspace.spo")) {
 		t.Fatal("the workspace was not installed")
 	}
 	noLeftovers(t, fresh)

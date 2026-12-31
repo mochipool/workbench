@@ -63,7 +63,7 @@ func newOwnHosts(t *testing.T, toml string) (*ownHosts, string) {
 
 func writeToml(t *testing.T, dir, text string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, "spo.toml"), []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -117,7 +117,7 @@ func TestALightWorkspaceContactsOnlyTheHostsItNames(t *testing.T) {
 	if _, err := env.AnchorFetcher.Fetch(context.Background(), "ipfs://Qm1/a.json"); err != nil || len(gateway) != 1 || gateway[0] != "/ipfs/Qm1/a.json" {
 		t.Errorf("the gateway was asked for %v: %v", gateway, err)
 	}
-	mustHave(t, said.String(), "the IPFS gateway ([ipfs] gateway in spo.toml names another)")
+	mustHave(t, said.String(), "the IPFS gateway ([ipfs] gateway in config.toml names another)")
 
 	if out, err = exec(t, nil, "-C", dir, "capabilities"); err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestALightWorkspaceContactsOnlyTheHostsItNames(t *testing.T) {
 	if out, err = exec(t, nil, "-C", dir, "provider", "set", "koios", "--url", "http://"+koiosLoopback+"/api/v1", "--yes"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "spo.toml")); !strings.Contains(string(b), "parameters_url = \"http://"+paramsLoopback) {
+	if b, _ := os.ReadFile(filepath.Join(dir, "config.toml")); !strings.Contains(string(b), "parameters_url = \"http://"+paramsLoopback) {
 		t.Errorf("the setting was dropped:\n%s", b)
 	}
 }
@@ -200,7 +200,7 @@ func TestHostsSwitchedOff(t *testing.T) {
 	}
 }
 
-// Offline mode contacts nothing, with every section of spo.toml filled in and
+// Offline mode contacts nothing, with every section of config.toml filled in and
 // every command of the tree run: netguard sees no attempt, and no HTTP request
 // is made. The wiring holds no reader of a host.
 //
@@ -330,7 +330,7 @@ func TestOfflineModeContactsNoHost(t *testing.T) {
 	if ran < 400 {
 		t.Errorf("only %d runs: the walk no longer covers the tree", ran)
 	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "spo.toml")); string(b) != config {
+	if b, _ := os.ReadFile(filepath.Join(dir, "config.toml")); string(b) != config {
 		t.Errorf("a command of the walk changed the configuration:\n%s", b)
 	}
 	if a := netguard.Attempts(); len(a) != before || len(web.calls()) != 0 {
@@ -392,7 +392,7 @@ func TestServeWithoutTheRelayMap(t *testing.T) {
 			if err == nil {
 				t.Fatalf("serve started:\n%s", out)
 			}
-			mustHave(t, err.Error(), "the relay map of \""+host+"\" cannot be fetched", "relay = \"spo-relay://...\"", "derp_map_url = ", "[tailcat] of spo.toml")
+			mustHave(t, err.Error(), "the relay map of \""+host+"\" cannot be fetched", "relay = \"spo-relay://...\"", "derp_map_url = ", "[tailcat] of config.toml")
 			mustHave(t, out, "takes its relay map from \""+host+"\"")
 		}
 		if asked < 2 {

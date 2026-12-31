@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// The bytes of spo.toml after each command that edits its provider settings, and what
+// The bytes of config.toml after each command that edits its provider settings, and what
 // the operator is told. The file is written anew each time in its fixed order: the
 // comments of the operator do not survive, every setting does, and a key this program
 // does not know stops the command.
@@ -111,7 +111,7 @@ hold_padding = false
 		{"a link: order", full, []string{"order", "koios"}, nil, link},
 	} {
 		dir := t.TempDir()
-		path := filepath.Join(dir, "spo.toml")
+		path := filepath.Join(dir, "config.toml")
 		if c.toml != "" {
 			if err := os.WriteFile(path, []byte(c.toml), 0o600); err != nil {
 				t.Fatal(err)
@@ -137,7 +137,7 @@ hold_padding = false
 		for _, f := range es {
 			names = append(names, f.Name()+" "+f.Type().String())
 		}
-		fmt.Fprint(&all, strings.ReplaceAll(fmt.Sprintf("== %s: provider %s\n%serror: %s\nfiles: %s\n-- spo.toml\n%s\n",
+		fmt.Fprint(&all, strings.ReplaceAll(fmt.Sprintf("== %s: provider %s\n%serror: %s\nfiles: %s\n-- config.toml\n%s\n",
 			c.name, strings.Join(c.args, " "), out, e, strings.Join(names, ", "), after), dir, "WS"))
 	}
 	golden(t, "provider-settings.golden", all.String())

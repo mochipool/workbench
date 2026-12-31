@@ -873,7 +873,7 @@ func TestProcsRelayMistakes(t *testing.T) {
 	old := w.addr
 	r = w.openRelay(t)
 	for _, o := range []*operator{alice, bob} {
-		file := filepath.Join(o.dir, "spo.toml")
+		file := filepath.Join(o.dir, "config.toml")
 		b, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)

@@ -108,7 +108,7 @@ func addChainFlags(cmd *cobra.Command, f *chainFlags, transfer bool) {
 }
 
 // wireOptions resolves the options of Wire for a command. It reads
-// spo.toml, when there is one, and asks nothing of the operator.
+// config.toml, when there is one, and asks nothing of the operator.
 func (a *app) wireOptions(cmd *cobra.Command, f *chainFlags, needConfig bool) (WireOptions, string, error) {
 	var cfg WorkspaceConfig
 	err := os.ErrNotExist
@@ -171,7 +171,7 @@ type envSpec struct {
 	// needs are stated first: the command fails before any prompt or effect
 	// when one is missing, with one error naming them all.
 	needs []Need
-	// config makes a missing spo.toml an error.
+	// config makes a missing config.toml an error.
 	config bool
 	// extras are the extra-parameter flags of the command: parsed before the
 	// workspace is opened, their needs checked with the others, and the

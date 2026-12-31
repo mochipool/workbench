@@ -46,7 +46,7 @@ func (e *Env) CheckIndependentSources() error {
 	if len(bad) == 0 {
 		return nil
 	}
-	return fmt.Errorf("a cross-check needs a second, different provider (a different operator running a different chain follower, not another name for the same host): %s; if both really are independent behind one host, set same_host_ok = true under [provider] in spo.toml, which weakens the check", strings.Join(bad, "; "))
+	return fmt.Errorf("a cross-check needs a second, different provider (a different operator running a different chain follower, not another name for the same host): %s; if both really are independent behind one host, set same_host_ok = true under [provider] in config.toml, which weakens the check", strings.Join(bad, "; "))
 }
 
 // SharedHostNote is the sentence a transaction summary carries when two sources
@@ -57,5 +57,5 @@ func (e *Env) SharedHostNote() string {
 	if len(e.sharedHost) == 0 {
 		return ""
 	}
-	return "the two sources share a host (" + strings.Join(e.sharedHost, "; ") + "); independence acknowledged in spo.toml (same_host_ok)"
+	return "the two sources share a host (" + strings.Join(e.sharedHost, "; ") + "); independence acknowledged in config.toml (same_host_ok)"
 }

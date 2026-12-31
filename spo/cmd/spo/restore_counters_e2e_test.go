@@ -214,7 +214,7 @@ func TestOpcertIssueCounterOverrideLowersTheStoredCounter(t *testing.T) {
 func cloneDir(t *testing.T, src string) string {
 	t.Helper()
 	dst := t.TempDir()
-	for _, n := range []string{"workspace.spo", "workspace.spo.head", "spo.toml"} {
+	for _, n := range []string{"workspace.spo", "workspace.spo.head", "config.toml"} {
 		b, err := os.ReadFile(filepath.Join(src, n))
 		if os.IsNotExist(err) {
 			continue

@@ -47,7 +47,7 @@ with its daily authenticator; a passphrase never opens a hardware or strict
 workspace and --unlock recovery-composite is refused. The imported workspace
 records the layout pin beside the workspace file, so a later --to-layout continues
 the chain. --pin is required (the exact pin of a head, the long-lived pin of the
-checkpoint key, or "local"); --at SEQ uses an older head than the newest. spo.toml
+checkpoint key, or "local"); --at SEQ uses an older head than the newest. config.toml
 is not part of a layout: when it is missing, --network writes a new one.
 
 --to-layout DIR: write the workspace into the local directory DIR as sealed objects: every record

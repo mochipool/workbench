@@ -8,7 +8,7 @@ This guide moves a pool's hot keys (the KES signing key, the VRF signing key and
 
 `node export` writes only `age` ciphertext, sealed to one recipient key that belongs to the block producer. The helper `spo node-keys` runs on the producer, decrypts the three files into a `ramfs` directory for the node, mode 0400, and does nothing else. It is the same program file as on your own computer, but `node-keys` as the first argument starts only the helper: it cannot open a workspace, and no other command can write a plaintext key.
 
-**On the block producer, once.** [Install `spo`](./install-spo.md) there first: the release file as `/usr/local/bin/spo`, owned by root. No workspace, no `spo.toml` and no `SPO_TOOLCHAIN` belong on this host. With Nix, the package `spo-unwrapped` is the same program without the Cardano tools.
+**On the block producer, once.** [Install `spo`](./install-spo.md) there first: the release file as `/usr/local/bin/spo`, owned by root. No workspace, no `config.toml` and no `SPO_TOOLCHAIN` belong on this host. With Nix, the package `spo-unwrapped` is the same program without the Cardano tools.
 
 1. Make an age identity and keep it out of reach of the disk. With `age-keygen` (from the `age` package) and `systemd-creds`:
 

@@ -1065,7 +1065,7 @@ func (uc RegisterPool) checkTicker(ctx context.Context, in regInputs, typ signin
 	if uc.Tickers == nil {
 		why := uc.TickersOff
 		if why == "" {
-			why = "none is configured; to check, set url in the [tickers] section of spo.toml to a service you trust"
+			why = "none is configured; to check, set url in the [tickers] section of config.toml to a service you trust"
 		}
 		res.Unchecked = append(res.Unchecked, unchecked+why)
 		return

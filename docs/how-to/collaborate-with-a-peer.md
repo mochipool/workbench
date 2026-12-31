@@ -67,7 +67,7 @@ Before the first time, Alice needs the **public** half of Bob's stake key. It co
 
 ### Check the ticker before anyone signs
 
-`spo` asks no ticker-protection service unless you name one: the review of `spo pool register` then says that the ticker was not checked. To have it checked, add to `spo.toml` a service you trust (the answers it must give are in the [spo.toml reference](../reference/spo-toml.md)):
+`spo` asks no ticker-protection service unless you name one: the review of `spo pool register` then says that the ticker was not checked. To have it checked, add to `config.toml` a service you trust (the answers it must give are in the [config.toml reference](../reference/config-toml.md)):
 
 ```toml
 [tickers]

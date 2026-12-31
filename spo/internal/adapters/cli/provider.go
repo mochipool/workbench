@@ -42,7 +42,7 @@ docs/development/node-socket-checklist.md.
 The default endpoint of Koios is the network's public API; --url overrides it.
 
 "demeter" and "ogmios" both configure the one Ogmios provider ([ogmios] in
-spo.toml): an Ogmios v6 hosted by Demeter (https://demeter.run), or your own.
+config.toml): an Ogmios v6 hosted by Demeter (https://demeter.run), or your own.
 Neither has a default endpoint: --url is required, https, or http on this
 machine only. For Demeter, copy the endpoint of your Ogmios port from its
 console, in the form without the API key in the host name, and store the key
@@ -126,15 +126,15 @@ need corroboration. Without the name, no address leaves the machine.`,
 		Use:   "set <koios|demeter|ogmios> [--token-fd N]",
 		Short: "Store a provider's API token in the sealed workspace",
 		Long: `Read the provider's API token without echo, or from --token-fd, and store it as a
-secret record in the sealed workspace. It is not written to spo.toml and is
+secret record in the sealed workspace. It is not written to config.toml and is
 never printed. "demeter" and "ogmios" name the same key: it is sent as the
 dmtr-api-key header.
 
-The key is stored together with the endpoint spo.toml names now (scheme, host
+The key is stored together with the endpoint config.toml names now (scheme, host
 and port; for Koios without a url, the network's public API), and is sent to
 that endpoint and no other. After the endpoint changes, or for a key stored by
 an earlier version, commands run without the key and say so: run this command
-again. A spo.toml that others can change stores and releases no key.`,
+again. A config.toml that others can change stores and releases no key.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.checkTokenCommand(args[0], false); err != nil {
@@ -279,7 +279,7 @@ func (a *app) noteRemovedProvider(p providerport.Providers) {
 }
 
 // tokenRecord is the name of the Secret record that holds a provider's token:
-// the provider's own name, or for Ogmios the one spo.toml gives.
+// the provider's own name, or for Ogmios the one config.toml gives.
 func (a *app) tokenRecord(provider string) (string, error) {
 	kind := providerkey.Kind(provider)
 	if kind != "ogmios" {
@@ -296,7 +296,7 @@ func (a *app) tokenRecord(provider string) (string, error) {
 }
 
 // tokenEndpoint is the origin a key of the provider is stored for: that of the
-// endpoint spo.toml names now, when the file can be trusted to name it.
+// endpoint config.toml names now, when the file can be trusted to name it.
 func (a *app) tokenEndpoint(provider string) (string, error) {
 	cfg, err := a.loadConfig()
 	if err != nil {
@@ -335,7 +335,7 @@ func (a *app) modeCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "mode", Short: "The workspace's mode of operation"}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "set <online|light|offline>",
-		Short: "Change the mode in spo.toml",
+		Short: "Change the mode in config.toml",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := a.loadConfig()

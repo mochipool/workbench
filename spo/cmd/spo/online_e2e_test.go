@@ -104,7 +104,7 @@ type onlineRig struct {
 const koiosSection = "[koios]\nurl = \"http://" + koiosLoopback + "/api/v1\"\n"
 
 // newOnlineRig makes a workspace in online mode whose node is a fresh fake
-// node, with the test wallet in the store. extra is appended to spo.toml.
+// node, with the test wallet in the store. extra is appended to config.toml.
 func newOnlineRig(t *testing.T, extra string) *onlineRig {
 	t.Helper()
 	r := &onlineRig{t: t, node: n2ctest.Start(t), web: installWeb(t)}
@@ -122,7 +122,7 @@ func newOnlineRig(t *testing.T, extra string) *onlineRig {
 func (r *onlineRig) writeConfig(mode, extra string) {
 	r.t.Helper()
 	toml := "network = \"preview\"\nmode = \"" + mode + "\"\n[node]\naddress = \"" + r.node.Path() + "\"\ntimeout_seconds = 5\n" + extra
-	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte(toml), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(r.dir, "config.toml"), []byte(toml), 0o600); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -536,7 +536,7 @@ func TestOnlineUnreachableNodeIsUnknownAndBounded(t *testing.T) {
 	pool := opcertPool(t)
 	missing := filepath.Join(t.TempDir(), "no-such.socket")
 	toml := "network = \"preview\"\nmode = \"online\"\n[node]\naddress = \"" + missing + "\"\ntimeout_seconds = 2\n"
-	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte(toml), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(r.dir, "config.toml"), []byte(toml), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()
@@ -568,7 +568,7 @@ func TestOnlineUnreachableNodeIsUnknownAndBounded(t *testing.T) {
 		}
 	}()
 	toml = "network = \"preview\"\nmode = \"online\"\n[node]\naddress = \"tcp://" + ln.Addr().String() + "\"\ntimeout_seconds = 1\n"
-	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte(toml), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(r.dir, "config.toml"), []byte(toml), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	start = time.Now()
@@ -590,7 +590,7 @@ func TestOnlinePlainTCPWarningIsPrintedOnce(t *testing.T) {
 	r := newOnlineRig(t, "")
 	pool := opcertPool(t)
 	toml := "network = \"preview\"\nmode = \"online\"\n[node]\naddress = \"tcp://192.0.2.1:3001\"\ntimeout_seconds = 1\n"
-	if err := os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte(toml), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(r.dir, "config.toml"), []byte(toml), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out, _ := r.run("pool", "opcert", "counter", hex.EncodeToString(pool[:]))
@@ -602,7 +602,7 @@ func TestOnlinePlainTCPWarningIsPrintedOnce(t *testing.T) {
 		t.Errorf("capabilities warned:\n%s", out)
 	}
 	toml = "network = \"preview\"\nmode = \"online\"\n[node]\naddress = \"tcp://127.0.0.1:1\"\ntimeout_seconds = 1\n"
-	os.WriteFile(filepath.Join(r.dir, "spo.toml"), []byte(toml), 0o600)
+	os.WriteFile(filepath.Join(r.dir, "config.toml"), []byte(toml), 0o600)
 	if out, _ = r.run("pool", "opcert", "counter", hex.EncodeToString(pool[:])); strings.Contains(out, "plain TCP") {
 		t.Errorf("a loopback address was warned about:\n%s", out)
 	}
@@ -631,7 +631,7 @@ func TestProviderSetNodeAndCapabilities(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	mustHave(t, out, "is a chain provider", n2c.WarnPlainTCP, "spo mode set online")
-	toml, _ := os.ReadFile(filepath.Join(dir, "spo.toml"))
+	toml, _ := os.ReadFile(filepath.Join(dir, "config.toml"))
 	mustHave(t, string(toml), "[node]", `address = "tcp://203.0.113.9:3001"`, "timeout_seconds = 7")
 	if out, err = exec(t, nil, "-C", dir, "provider", "set", "node", "/run/cardano/node.socket"); err != nil || strings.Contains(out, "plain TCP") {
 		t.Fatalf("%v\n%s", err, out)
@@ -670,7 +670,7 @@ func TestProviderSetNodeAndCapabilities(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	// The node's socket and the Koios stand-in are on this machine: acknowledged.
-	if f, ferr := os.OpenFile(filepath.Join(dir, "spo.toml"), os.O_APPEND|os.O_WRONLY, 0o600); ferr != nil {
+	if f, ferr := os.OpenFile(filepath.Join(dir, "config.toml"), os.O_APPEND|os.O_WRONLY, 0o600); ferr != nil {
 		t.Fatal(ferr)
 	} else {
 		f.WriteString("same_host_ok = true\n")

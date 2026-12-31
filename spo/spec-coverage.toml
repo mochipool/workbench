@@ -302,7 +302,7 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Xrelay", "Cke
 # Cutxo, Cconv, Cchain, Clight, Cui, Cconf, Caddr: the shared groups. Their behaviour is spread over the
 # native ledger, the chain readers, the offline tip, the config and toolchain adapters and the
 # stores; the ids a test cites are cited there. What is waived below is the Bash prologue and
-# its text conventions, which spo.toml, typed values and error values replace, or behaviour that
+# its text conventions, which config.toml, typed values and error values replace, or behaviour that
 # waits for an adapter that does not exist.
 "SPO-Cutxo-EXT-001" = "calc_minOutUTXOcli (cardano-cli calculate-min-required-utxo) is not run by the port: MinOutput is native (adapters/native); the cli is the oracle of the parity test that cites SPO-Cutxo-INV-007 and INV-010"
 "SPO-Cutxo-EXT-002" = "the address bytes are decoded natively (encodeOutput in adapters/native), not through `cardano-cli address info`; an undecodable address is refused (SPO-Cutxo-PRE-002)"
@@ -376,16 +376,16 @@ implemented = ["12a", "12b", "0x", "13b", "Chw", "Ctx", "Xparty", "Xrelay", "Cke
 "SPO-Cui-INV-006" = "display only: no progress animation is run"
 "SPO-Cui-PR-001" = "the prompts are the commands' (adapters/cli): one question per action with default No (the summary is shown first), the answer is exactly `y` or `yes` in any case, anything else is No, there is no retry loop, and with no terminal the command refuses unless `--yes` is given; `ask`'s Y/N default argument, prefix matching (`Yeah` counts as yes upstream) and endless re-ask are not reproduced"
 "SPO-Cui-PR-002" = "the prompts are the commands' (adapters/cli): one question per action with default No (the summary is shown first), the answer is exactly `y` or `yes` in any case, anything else is No, there is no retry loop, and with no terminal the command refuses unless `--yes` is given; `ask`'s Y/N default argument, prefix matching (`Yeah` counts as yes upstream) and endless re-ask are not reproduced"
-"SPO-Cconf-IN-001" = "configuration comes from spo.toml with a strict schema (adapters/config); common.inc, ~/.common.inc, ./common.inc and the settings variables are not read, and the values of the network preset are tested (SPO-Cconf-INV-004, INV-006, INV-011)"
-"SPO-Cconf-IN-003" = "configuration comes from spo.toml with a strict schema (adapters/config); common.inc, ~/.common.inc, ./common.inc and the settings variables are not read, and the values of the network preset are tested (SPO-Cconf-INV-004, INV-006, INV-011)"
-"SPO-Cconf-IN-004" = "configuration comes from spo.toml with a strict schema (adapters/config); common.inc, ~/.common.inc, ./common.inc and the settings variables are not read, and the values of the network preset are tested (SPO-Cconf-INV-004, INV-006, INV-011)"
+"SPO-Cconf-IN-001" = "configuration comes from config.toml with a strict schema (adapters/config); common.inc, ~/.common.inc, ./common.inc and the settings variables are not read, and the values of the network preset are tested (SPO-Cconf-INV-004, INV-006, INV-011)"
+"SPO-Cconf-IN-003" = "configuration comes from config.toml with a strict schema (adapters/config); common.inc, ~/.common.inc, ./common.inc and the settings variables are not read, and the values of the network preset are tested (SPO-Cconf-INV-004, INV-006, INV-011)"
+"SPO-Cconf-IN-004" = "configuration comes from config.toml with a strict schema (adapters/config); common.inc, ~/.common.inc, ./common.inc and the settings variables are not read, and the values of the network preset are tested (SPO-Cconf-INV-004, INV-006, INV-011)"
 "SPO-Cconf-IN-006" = "the transfer file path is a composition setting of the commands, not a settings file value with a default"
 "SPO-Cconf-IN-007" = "display toggles (showVersionInfo, queryTokenRegistry, cropTxOutput) have no counterpart: the port has no such displays"
 "SPO-Cconf-IN-008" = "ENV_USEERA, ENV_MINLEDGERCARDANOAPPVERSION and ENV_SKIP_PROMPT are not read: the era is the native ledger's, the hardware version gate belongs to the hardware adapter, and the prompt skip is the `--yes` flag"
 "SPO-Cconf-IN-009" = "the Koios token is an opaque secret: it is not decoded as a JWT, so there is no tier, project id or expiry display and no up-front refusal of an undecodable token (Koios refuses it itself); display only"
 "SPO-Cconf-IN-010" = "the Koios token is an opaque secret: it is not decoded as a JWT, so there is no tier, project id or expiry display and no up-front refusal of an undecodable token (Koios refuses it itself); display only"
-"SPO-Cconf-INV-001" = "configuration comes from spo.toml with a strict schema (adapters/config); common.inc, ~/.common.inc, ./common.inc and the settings variables are not read, and the values of the network preset are tested (SPO-Cconf-INV-004, INV-006, INV-011)"
-"SPO-Cconf-INV-002" = "configuration comes from spo.toml with a strict schema (adapters/config); common.inc, ~/.common.inc, ./common.inc and the settings variables are not read, and the values of the network preset are tested (SPO-Cconf-INV-004, INV-006, INV-011)"
+"SPO-Cconf-INV-001" = "configuration comes from config.toml with a strict schema (adapters/config); common.inc, ~/.common.inc, ./common.inc and the settings variables are not read, and the values of the network preset are tested (SPO-Cconf-INV-004, INV-006, INV-011)"
+"SPO-Cconf-INV-002" = "configuration comes from config.toml with a strict schema (adapters/config); common.inc, ~/.common.inc, ./common.inc and the settings variables are not read, and the values of the network preset are tested (SPO-Cconf-INV-004, INV-006, INV-011)"
 "SPO-Cconf-INV-003" = "the terminal is opened by the cli adapter (adapters/cli), not named by a setting"
 "SPO-Cconf-INV-010" = "no child process is given a node socket: signing, building and key generation are native, and the node is reached in process by the n2c adapter"
 "SPO-Cconf-INV-013" = "`bc` is not used: amounts are exact integers in Go"

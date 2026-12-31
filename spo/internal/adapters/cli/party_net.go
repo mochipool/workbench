@@ -48,7 +48,7 @@ func (needNetwork) missing(e *Env) string {
 	return ""
 }
 
-// tailcatSettings is [tailcat] of spo.toml. derp is the address of the group's own
+// tailcatSettings is [tailcat] of config.toml. derp is the address of the group's own
 // relay when it has one, else that of a map, else "".
 func (r *partyRun) tailcatSettings() (port uint16, derp string) {
 	if t := r.o.Config.Tailcat; t != nil {
@@ -64,7 +64,7 @@ func (r *partyRun) tailcatSettings() (port uint16, derp string) {
 // they know only maps, and would go to a public one.
 func (r *partyRun) noOwnRelay() error {
 	if t := r.o.Config.Tailcat; t != nil && t.Relay != "" {
-		return errors.New("spo.toml names a relay of your own ([tailcat] relay), which this older command cannot use: use spo session or spo serve")
+		return errors.New("config.toml names a relay of your own ([tailcat] relay), which this older command cannot use: use spo session or spo serve")
 	}
 	return nil
 }

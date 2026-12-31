@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/mochipool/workbench/spo/internal/adapters/camera"
@@ -191,7 +192,7 @@ func newDeps(out, errw io.Writer, term cli.Terminal) cli.Deps {
 				return err
 			},
 		},
-		InitFiles:    func(dir string) custodyport.NewWorkspaceFiles { return initfiles.Dir(dir) },
+		InitFiles:    func(dir string) custodyport.NewWorkspaceFiles { return newWorkspaceFiles{initfiles.Dir(dir)} },
 		ExportSource: exportSource{},
 		// A plain-directory workspace is wired only by a build with the
 		// plainlayout tag (wiring_plain.go) and by tests; nil here.
@@ -265,6 +266,28 @@ func mapRecoveryErr(err error) error {
 		return cli.ErrBadRecoveryKey
 	}
 	return mapStoreErr(err)
+}
+
+// newWorkspaceFiles are the files of a new workspace, with its settings where they are
+// (SPO_CONFIG).
+type newWorkspaceFiles struct{ initfiles.Dir }
+
+func (n newWorkspaceFiles) Has(f custodyport.WorkspaceFile) bool {
+	if f != custodyport.SettingsFile {
+		return n.Dir.Has(f)
+	}
+	_, err := os.Lstat(config.Path(string(n.Dir)))
+	return err == nil
+}
+
+func (n newWorkspaceFiles) Remove(files ...custodyport.WorkspaceFile) {
+	for _, f := range files {
+		if f == custodyport.SettingsFile {
+			os.Remove(config.Path(string(n.Dir)))
+			continue
+		}
+		n.Dir.Remove(f)
+	}
 }
 
 func loadConfig(dir string) (cli.WorkspaceConfig, error) {

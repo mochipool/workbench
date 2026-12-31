@@ -40,7 +40,7 @@ func passFactor(t *testing.T, p string) FactorPlan {
 	return fp
 }
 
-// localConfig is the BackendCheck of an operator whose spo.toml names ref.
+// localConfig is the BackendCheck of an operator whose config.toml names ref.
 func localConfig(ref wrapport.BackendRef) func(wrapport.BackendRef) error {
 	return func(claim wrapport.BackendRef) error { return wrapport.CheckBackendClaim(claim, ref) }
 }

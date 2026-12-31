@@ -20,7 +20,7 @@ import (
 
 // VaultOptions are the client side of a Vault Transit backend: how to reach it
 // and which credential to use. The address, namespace and key are the
-// reference (wrapport.BackendRef) the caller has checked against spo.toml.
+// reference (wrapport.BackendRef) the caller has checked against config.toml.
 type VaultOptions struct {
 	// CAFile is a PEM file of the CA certificates that sign the server's
 	// certificate; "" uses the system roots.
@@ -36,7 +36,7 @@ type VaultOptions struct {
 	JWTMount, JWTRole, JWTFile string
 	// Timeout bounds each call (default DefaultTimeout).
 	Timeout time.Duration
-	// AllowLoopbackHTTP is allow_loopback_http of spo.toml: plain http to a
+	// AllowLoopbackHTTP is allow_loopback_http of config.toml: plain http to a
 	// loopback IP address (a test server, a local Vault agent). Off by default;
 	// a slot can never turn it on.
 	AllowLoopbackHTTP bool

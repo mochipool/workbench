@@ -25,11 +25,11 @@ func wireTickers(env *cli.Env, o cli.WireOptions) {
 	case o.Mode != cli.ModeLight && o.Mode != cli.ModeOnline:
 		env.Absent(cli.CapTickers, "no mode is configured"+never)
 	case url == "":
-		env.Absent(cli.CapTickers, "none is configured; to check, set url in the [tickers] section of spo.toml to a service you trust"+never)
+		env.Absent(cli.CapTickers, "none is configured; to check, set url in the [tickers] section of config.toml to a service you trust"+never)
 	default:
 		c, err := tickerlist.New(tickerlist.Config{URL: url})
 		if err != nil {
-			env.Absent(cli.CapTickers, "the [tickers] url in spo.toml is unusable: "+err.Error()+never)
+			env.Absent(cli.CapTickers, "the [tickers] url in config.toml is unusable: "+err.Error()+never)
 			return
 		}
 		env.Tickers = c

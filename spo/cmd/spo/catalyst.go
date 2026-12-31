@@ -28,17 +28,17 @@ func wireCatalyst(env *cli.Env, o cli.WireOptions, w io.Writer) {
 	case o.Mode != cli.ModeLight && o.Mode != cli.ModeOnline:
 		return
 	case o.Config.Catalyst != nil && o.Config.Catalyst.URL == cli.HostOff:
-		none("the Catalyst service is switched off ([catalyst] url in spo.toml is \"off\")")
+		none("the Catalyst service is switched off ([catalyst] url in config.toml is \"off\")")
 		return
 	}
 	url := toConfig(o.Config).CatalystURL()
 	if url == "" {
-		none(fmt.Sprintf("there is no Catalyst service for the %s network: set url in the [catalyst] section of spo.toml", o.Config.Network))
+		none(fmt.Sprintf("there is no Catalyst service for the %s network: set url in the [catalyst] section of config.toml", o.Config.Network))
 		return
 	}
 	c, err := catalystapi.New(catalystapi.Config{BaseURL: url})
 	if err != nil {
-		none("the [catalyst] url in spo.toml is unusable: " + err.Error())
+		none("the [catalyst] url in config.toml is unusable: " + err.Error())
 		return
 	}
 	chosen := o.Config.Catalyst != nil && o.Config.Catalyst.URL != ""

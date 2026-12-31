@@ -38,7 +38,7 @@ const (
 	// LayoutOwn: the command has a layout path of its own (store verify).
 	LayoutOwn = "own"
 	// LayoutRefused: the command writes, or needs what a layout does not hold (the
-	// configuration spo.toml, the transfer file, a place for its own files).
+	// configuration config.toml, the transfer file, a place for its own files).
 	LayoutRefused = "refused"
 )
 
@@ -55,7 +55,7 @@ var layoutAccessTable = func() map[string]string {
 	for _, p := range []string{"store slots", "workspace slot list", "workspace policy show", "workspace checkpoint-key show"} {
 		m[p] = LayoutOpens
 	}
-	// it reads records only; without spo.toml the genesis values come from
+	// it reads records only; without config.toml the genesis values come from
 	// --shelley-genesis or not at all, and the stored dates stand in
 	m["status"] = LayoutOpens
 	m["store verify"] = LayoutOwn
@@ -87,7 +87,7 @@ var layoutRefusedCommands = []string{
 	"offline add", "offline add-drep", "offline attach", "offline clear", "offline execute", "offline extract", "offline info", "offline new",
 	"offline witness add", "offline witness import", "offline witness list", "offline witness sign",
 	"outbox", "outbox export", "outbox list", "outbox remove", "outbox retry",
-	"party access", "party approve", "party bind", "party card access", "party card export", "party card import", "party card list", "party challenge", "party connect", "party cosign", "party enroll", "party events", "party export", "party hold allow", "party hold deny", "party hold list", "party hold offer", "party hold withdraw", "party inbox import", "party init", "party list", "party outbox export", "party outbox retry", "party outbox status", "party proof accept", "party proof ask", "party proof reject", "party proof revoke", "party proof send", "party prove", "party refuse", "party request export", "party request queue", "party requests", "party review", "party revoke", "party rotate", "party rotation accept", "party rotation list", "party rotation reject", "party scope", "party serve", "party show",
+	"party access", "party approve", "party bind", "party card access", "party card export", "party card import", "party card list", "party card scan", "party challenge", "party connect", "party cosign", "party enroll", "party events", "party export", "party hold allow", "party hold deny", "party hold list", "party hold offer", "party hold withdraw", "party inbox import", "party init", "party list", "party outbox export", "party outbox retry", "party outbox status", "party proof accept", "party proof ask", "party proof reject", "party proof revoke", "party proof send", "party prove", "party refuse", "party request export", "party request queue", "party requests", "party review", "party revoke", "party rotate", "party rotation accept", "party rotation list", "party rotation reject", "party scope", "party serve", "party show",
 	"policy export-key", "policy import-key", "policy merge", "policy new", "policy rename",
 	"poll answer", "poll show", "poll submit",
 	"pool bls generate", "pool calidus new", "pool calidus register-metadata", "pool calidus sign", "pool calidus status", "pool cert generate", "pool descriptor new", "pool descriptor set", "pool descriptor show", "pool export-info", "pool export-key", "pool import", "pool import-key", "pool kes generate", "pool keys generate", "pool merge", "pool metadata show", "pool opcert check", "pool opcert counter", "pool opcert issue", "pool opcert new-counter", "pool register", "pool rename", "pool retire", "pool retire-cert", "pool status", "pool vrf generate", "pool witness assign", "pool witness clear", "pool witness export", "pool witness import", "pool witness info", "pool witness sign", "pool witness status",

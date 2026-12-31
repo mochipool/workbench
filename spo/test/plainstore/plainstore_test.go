@@ -310,7 +310,7 @@ func TestModesOfUnlockedArtefacts(t *testing.T) {
 }
 
 // The plain store refuses mainnet unconditionally: by the network magic, by a
-// directory whose spo.toml names mainnet, and by an spo.toml that cannot be read
+// directory whose config.toml names mainnet, and by an config.toml that cannot be read
 // (the network is then unknown).
 //
 // spec: SPO-Xcustody-SEC-002
@@ -319,7 +319,7 @@ func TestRefusesMainnet(t *testing.T) {
 		t.Errorf("the mainnet magic: %v", err)
 	}
 	preview := t.TempDir()
-	if err := os.WriteFile(filepath.Join(preview, "spo.toml"), []byte("network = \"preview\"\nmode = \"offline\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(preview, "config.toml"), []byte("network = \"preview\"\nmode = \"offline\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := OpenNetwork(preview, 2); err != nil {
@@ -334,7 +334,7 @@ func TestRefusesMainnet(t *testing.T) {
 		{"unreadable", "this is = = not toml [", true},
 	} {
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "spo.toml"), []byte(tc.toml), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(tc.toml), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		_, err := Open(dir)
@@ -351,31 +351,31 @@ func TestRefusesMainnet(t *testing.T) {
 			}
 		}
 	}
-	// An absent spo.toml is refused too: the network is unknown. Nothing is
+	// An absent config.toml is refused too: the network is unknown. Nothing is
 	// written to such a directory.
 	bare := t.TempDir()
 	if _, err := Open(bare); !errors.Is(err, ErrNoNetwork) {
-		t.Errorf("a directory with no spo.toml: %v", err)
+		t.Errorf("a directory with no config.toml: %v", err)
 	}
 	if _, err := OpenNetwork(bare, 2); !errors.Is(err, ErrNoNetwork) {
-		t.Errorf("OpenNetwork on a directory with no spo.toml: %v", err)
+		t.Errorf("OpenNetwork on a directory with no config.toml: %v", err)
 	}
 	if ents, _ := os.ReadDir(bare); len(ents) != 0 {
 		t.Errorf("the refused directory was changed: %v", ents)
 	}
-	// The test helper writes a testnet spo.toml and then opens; it does not
+	// The test helper writes a testnet config.toml and then opens; it does not
 	// rescue a mainnet directory.
 	if _, err := OpenTestnet(bare); err != nil {
 		t.Errorf("the helper: %v", err)
 	}
 	if _, err := config.Load(bare); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the helper left its spo.toml: %v", err)
+		t.Errorf("the helper left its config.toml: %v", err)
 	}
 	if _, err := Open(bare); !errors.Is(err, ErrNoNetwork) {
 		t.Errorf("Open after the helper removed its file: %v", err)
 	}
 	main := t.TempDir()
-	if err := os.WriteFile(filepath.Join(main, "spo.toml"), []byte("network = \"mainnet\"\nmode = \"offline\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(main, "config.toml"), []byte("network = \"mainnet\"\nmode = \"offline\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := OpenTestnet(main); !errors.Is(err, ErrMainnet) {

@@ -37,7 +37,7 @@ func TestTheBuiltProgramRefusesACheapWorkspace(t *testing.T) {
 			t.Fatal(err)
 		}
 		rk.Destroy()
-		if err := os.WriteFile(filepath.Join(dir, "spo.toml"), []byte("network = \"preview\"\nmode = \"offline\"\n"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("network = \"preview\"\nmode = \"offline\"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		return dir

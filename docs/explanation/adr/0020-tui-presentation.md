@@ -75,7 +75,7 @@ The TUI handles secrets and signing approvals, and it shows text that peers wrot
 
 ## Consequences
 
-* The TUI has colour and a theme setting; `docs/reference/spo-tui.md` no longer says it draws none, and `[tui] theme`, `glyphs` and `motion` are in `spo-toml.md`.
+* The TUI has colour and a theme setting; `docs/reference/spo-tui.md` no longer says it draws none, and `[tui] theme`, `glyphs` and `motion` are in `config-toml.md`.
 * `charm.land/bubbles/v2` v2.2.1 is a dependency, and `colorprofile` is now a direct one. The bubbles module lists `atotto/clipboard` in `go.sum`; no package of it is linked. The archtest keeps it that way.
 * Screens that phase 2 restyles use `theme` and `ui` and add their keys to `keymap.go`. A key that is not in the help fails the build's tests.
 * Snapshots of every screen (the home with and without something to attend to, the menu, a group, the welcome, the palette, the help, the lock, a form in four states, the picker, the guided import, the next steps, a question, a secret, the lists full and empty, a conversation, and a run that runs, asks, waits to be read, was read, is done and has failed) are in `adapters/tui/testdata/screens`: mono without attributes at 80x24 and 120x36, and dark with its escapes at 120x36. A change of look shows up as a diff there; `go test -run TestScreenSnapshots -update` writes them anew.

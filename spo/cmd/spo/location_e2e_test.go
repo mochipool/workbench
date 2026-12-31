@@ -102,8 +102,8 @@ func TestAWorkspaceLivesInABucket(t *testing.T) {
 	if g, _ := filepath.Glob(filepath.Join(desk, cli.WorkspaceFile+"*")); len(g) != 0 {
 		t.Fatalf("the old file was not removed: %v", g)
 	}
-	if toml, _ := os.ReadFile(filepath.Join(desk, "spo.toml")); !strings.Contains(string(toml), "[store]\nlocation = \""+homeURL+"\"\ndevice = \"desk\"") {
-		t.Fatalf("spo.toml:\n%s", toml)
+	if toml, _ := os.ReadFile(filepath.Join(desk, "config.toml")); !strings.Contains(string(toml), "[store]\nlocation = \""+homeURL+"\"\ndevice = \"desk\"") {
+		t.Fatalf("config.toml:\n%s", toml)
 	}
 
 	// another computer
@@ -114,8 +114,8 @@ func TestAWorkspaceLivesInABucket(t *testing.T) {
 	if out, err := onComputer(t, rig, laptop, "store", "attach", homeURL, "--network", "preview", "--head", "999:"+strings.Repeat("ab", 32)); err == nil || !strings.Contains(err.Error(), "older state") {
 		t.Fatalf("attach with a head the state does not contain: %v\n%s", err, out)
 	}
-	if exists(filepath.Join(laptop, "spo.toml")) {
-		t.Fatal("a refused attach wrote spo.toml")
+	if exists(filepath.Join(laptop, "config.toml")) {
+		t.Fatal("a refused attach wrote config.toml")
 	}
 	out = mustOn(t, rig, laptop, "store", "attach", homeURL, "--network", "preview", "--head", m[1], "--device", "laptop")
 	if !strings.Contains(out, "Attached") {
@@ -137,7 +137,7 @@ func TestAWorkspaceLivesInABucket(t *testing.T) {
 	for _, d := range []string{desk, laptop} { // nothing but settings and the record of the head
 		ents, _ := os.ReadDir(d)
 		for _, e := range ents {
-			if n := e.Name(); n != "spo.toml" && !strings.HasPrefix(n, "store-") {
+			if n := e.Name(); n != "config.toml" && !strings.HasPrefix(n, "store-") {
 				t.Errorf("%s holds %s", d, n)
 			}
 		}
@@ -245,8 +245,8 @@ func TestAWorkspaceLivesInABucket(t *testing.T) {
 	if !exists(filepath.Join(desk, cli.WorkspaceFile)) || !strings.Contains(out, "Moved") {
 		t.Fatalf("%s", out)
 	}
-	if toml, _ := os.ReadFile(filepath.Join(desk, "spo.toml")); strings.Contains(string(toml), "[store]") {
-		t.Fatalf("spo.toml:\n%s", toml)
+	if toml, _ := os.ReadFile(filepath.Join(desk, "config.toml")); strings.Contains(string(toml), "[store]") {
+		t.Fatalf("config.toml:\n%s", toml)
 	}
 	mustOn(t, rig, desk, "store", "verify")
 	if out, err := newKeys(t, rig, desk, "fourth"); err != nil {
@@ -290,9 +290,9 @@ func TestLocationsThatAreRefused(t *testing.T) {
 	}
 	// a location without settings on this computer
 	if _, err := exec(t, nil, "-C", t.TempDir(), "--store", homeURL, "store", "slots"); err == nil || !strings.Contains(err.Error(), "spo store attach") {
-		t.Errorf("no spo.toml: %v", err)
+		t.Errorf("no config.toml: %v", err)
 	}
-	toml := filepath.Join(dir, "spo.toml")
+	toml := filepath.Join(dir, "config.toml")
 	b, _ := os.ReadFile(toml)
 	if err := os.WriteFile(toml, append(b, []byte("\n[store]\nlocation = \""+homeURL+"\"\n")...), 0o600); err != nil {
 		t.Fatal(err)
@@ -301,7 +301,7 @@ func TestLocationsThatAreRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := exec(t, nil, "-C", dir, "store", "slots"); err == nil || !strings.Contains(err.Error(), "[store] location is not used") {
-		t.Errorf("a spo.toml others can write: %v", err)
+		t.Errorf("a config.toml others can write: %v", err)
 	}
 	for _, r := range srv.Records() {
 		t.Errorf("a request was made: %+v", r)
@@ -331,8 +331,8 @@ func TestABucketThatTakesEveryWriteIsRefused(t *testing.T) {
 	if out, err := onComputer(t, rig, laptop, "store", "attach", homeURL, "--network", "preview"); err == nil || !strings.Contains(err.Error(), "cannot hold a workspace") {
 		t.Errorf("attach: %v\n%s", err, out)
 	}
-	if exists(filepath.Join(laptop, "spo.toml")) {
-		t.Error("a refused attach wrote spo.toml")
+	if exists(filepath.Join(laptop, "config.toml")) {
+		t.Error("a refused attach wrote config.toml")
 	}
 	if out, err := newKeys(t, rig, desk, "first"); err == nil || !strings.Contains(err.Error(), "does not honour conditional writes") {
 		t.Errorf("a write: %v\n%s", err, out)
@@ -375,10 +375,10 @@ func TestASessionIsRefusedWhereCreatesOverwrite(t *testing.T) {
 	}
 }
 
-// goOnline makes spo.toml of dir one of a computer with a network, its relay at derp.
+// goOnline makes config.toml of dir one of a computer with a network, its relay at derp.
 func goOnline(t *testing.T, dir, derp string) {
 	t.Helper()
-	toml := filepath.Join(dir, "spo.toml")
+	toml := filepath.Join(dir, "config.toml")
 	b, err := os.ReadFile(toml)
 	if err != nil {
 		t.Fatal(err)
@@ -445,7 +445,7 @@ func startOnBucket(t *testing.T, rig *fidoRig, dir string, args ...string) *bg {
 
 // A workspace in another directory: settings in -C, the sealed file and its head
 // where the location says; --store comes before SPO_STORE, and that before
-// spo.toml. Without a location nothing changes.
+// config.toml. Without a location nothing changes.
 //
 // spec: SPO-Xstate-IF-002, SPO-Xstate-IF-003
 func TestALocalLocation(t *testing.T) {
@@ -465,7 +465,7 @@ func TestALocalLocation(t *testing.T) {
 	}
 	t.Setenv(envStore, t.TempDir())
 	if _, err := withPass(t, dir, testPass, "store", "slots"); err == nil {
-		t.Fatal("SPO_STORE does not come before spo.toml")
+		t.Fatal("SPO_STORE does not come before config.toml")
 	}
 	if out, err := withPass(t, dir, testPass, "--store", other, "store", "slots"); err != nil {
 		t.Fatalf("--store does not come before SPO_STORE: %v\n%s", err, out)

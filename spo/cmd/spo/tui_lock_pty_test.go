@@ -69,7 +69,7 @@ func waitFor(p *ptyTUI, what string) bool {
 // spec: SPO-Xmail-IF-046
 func TestPTYIdleLockOffWarns(t *testing.T) {
 	dir, _ := ptyWorkspace(t)
-	path := filepath.Join(dir, "spo.toml")
+	path := filepath.Join(dir, "config.toml")
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)

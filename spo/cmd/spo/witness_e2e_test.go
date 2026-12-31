@@ -99,7 +99,7 @@ func TestPoolBLSGenerate(t *testing.T) {
 	}
 	// Refused on mainnet, with the reason, before anything is stored.
 	main := copyWorkspace(t)
-	os.WriteFile(filepath.Join(main, "spo.toml"), []byte("network = \"mainnet\"\nmode = \"offline\"\n"), 0o600)
+	os.WriteFile(filepath.Join(main, "config.toml"), []byte("network = \"mainnet\"\nmode = \"offline\"\n"), 0o600)
 	out, err = withPass(t, main, testPass, "pool", "bls", "generate", "p")
 	if err == nil || !strings.Contains(err.Error(), "testnet tree") {
 		t.Fatalf("%v\n%s", err, out)

@@ -258,24 +258,24 @@ func TestCapabilitiesDoNotOpenTheDevice(t *testing.T) {
 	}
 }
 
-// [hardware] and [handles] survive a command that rewrites spo.toml, and the
+// [hardware] and [handles] survive a command that rewrites config.toml, and the
 // wiring reads the section: a toolchain without cardano-hw-cli leaves the
 // capability absent with its reason.
 func TestHardwareConfigSurvivesModeSetAndWiringReasons(t *testing.T) {
 	dir := copyWorkspace(t)
 	toml := "network = \"preview\"\nmode = \"offline\"\n\n[hardware]\nwait_seconds = 90\nmin_ledger = \"8.1.0\"\n\n[handles]\nurl = \"https://handles.example\"\n"
-	os.WriteFile(filepath.Join(dir, "spo.toml"), []byte(toml), 0o600)
+	os.WriteFile(filepath.Join(dir, "config.toml"), []byte(toml), 0o600)
 	if out, err := exec(t, nil, "-C", dir, "mode", "set", "offline"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	got, _ := os.ReadFile(filepath.Join(dir, "spo.toml"))
+	got, _ := os.ReadFile(filepath.Join(dir, "config.toml"))
 	for _, want := range []string{"[hardware]", "wait_seconds = 90", `min_ledger = "8.1.0"`, "[handles]", `url = "https://handles.example"`} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("%q lost:\n%s", want, got)
 		}
 	}
 	bad := "network = \"preview\"\nmode = \"offline\"\n[hardware]\nwait_seconds = 0\n"
-	os.WriteFile(filepath.Join(dir, "spo.toml"), []byte(bad), 0o600)
+	os.WriteFile(filepath.Join(dir, "config.toml"), []byte(bad), 0o600)
 	if out, err := exec(t, nil, "-C", dir, "capabilities"); err == nil || !strings.Contains(err.Error(), "wait_seconds") {
 		t.Errorf("%v\n%s", err, out)
 	}
