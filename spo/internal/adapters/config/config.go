@@ -354,6 +354,10 @@ type TUI struct {
 	// or "ascii". Motion is "on" (the default: a spinner while something works)
 	// or "off". The fields are in this order in cli.TUIConfig too.
 	Theme, Glyphs, Motion string
+	// Cards, Activity and Companion are extras, each "off" (the default) or "on": the
+	// cards of the peers as pictures, what each peer in the session is doing (said and
+	// shown only when both sides have it on), and the cat.
+	Cards, Activity, Companion string
 }
 
 // MaxIdleLockMinutes bounds [tui] idle_lock: a day.
@@ -981,7 +985,7 @@ func parse(data []byte, migrating bool) (Config, error) {
 					if s := c.TUI.LockedSession; s != "stop" && s != "keep" {
 						return Config{}, fmt.Errorf("line %d: [tui] locked_session is \"stop\" or \"keep\"", e.val.line)
 					}
-				case "theme", "glyphs", "motion":
+				case "theme", "glyphs", "motion", "cards", "activity", "companion":
 					if err := c.TUI.setLook(e.key, e.val); err != nil {
 						return Config{}, err
 					}
@@ -1150,7 +1154,7 @@ func Marshal(c Config) ([]byte, error) {
 		if t.LockedSession != "" {
 			fmt.Fprintf(&b, "locked_session = %s\n", q.quote("[tui] locked_session", t.LockedSession))
 		}
-		for _, kv := range [][2]string{{"theme", t.Theme}, {"glyphs", t.Glyphs}, {"motion", t.Motion}} {
+		for _, kv := range [][2]string{{"theme", t.Theme}, {"glyphs", t.Glyphs}, {"motion", t.Motion}, {"cards", t.Cards}, {"activity", t.Activity}, {"companion", t.Companion}} {
 			if kv[1] != "" {
 				fmt.Fprintf(&b, "%s = %s\n", kv[0], q.quote("[tui] "+kv[0], kv[1]))
 			}
@@ -1313,11 +1317,12 @@ var tuiLooks = map[string][]string{
 	"theme":  {"auto", "dark", "light", "mono"},
 	"glyphs": {"auto", "unicode", "ascii"},
 	"motion": {"on", "off"},
+	"cards":  {"off", "on"}, "activity": {"off", "on"}, "companion": {"off", "on"},
 }
 
-// setLook sets one of [tui] theme, glyphs and motion, refusing any other value.
+// setLook sets one of the [tui] keys that are a word, refusing any other value.
 //
-// spec: SPO-Xmail-IF-705
+// spec: SPO-Xmail-IF-705, SPO-Xmail-IF-730
 func (t *TUI) setLook(key string, v value) error {
 	s, err := v.str("tui." + key)
 	if err != nil {
@@ -1331,8 +1336,14 @@ func (t *TUI) setLook(key string, v value) error {
 		t.Theme = s
 	case "glyphs":
 		t.Glyphs = s
-	default:
+	case "motion":
 		t.Motion = s
+	case "cards":
+		t.Cards = s
+	case "activity":
+		t.Activity = s
+	default:
+		t.Companion = s
 	}
 	return nil
 }

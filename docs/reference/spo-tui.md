@@ -164,7 +164,7 @@ The lists are columns under a heading row. The state of a line is a badge with i
 | --- | --- | --- |
 | `2` Inbox | What waits for your decision, then what is unread, then the rest. | `enter` opens the conversation for a message, the review for a signing request, else the entry. `r` writes to the sender. `d` opens the form that deletes the entry. |
 | `3` Outbox | Each item with its [status](../../spec/extensions/Xmail.md) and the time it has left. | `enter` shows it. `t` opens the form that sends it again. There is no command that takes an item out of the outbox; it expires. |
-| `4` Peers | Online or last seen, wallet proof and wallet type, and for a peer that cannot be reached what to do about it. The ADA Handle appears only after you looked it up. | `enter` or `m` opens the conversation. `i` shows the party. `c` asks for a wallet proof. `x` revokes. `e` writes your link card, `a` adds a peer from theirs. `h` looks up the ADA Handle, after a question: it tells the chain provider the peer's address. |
+| `4` Peers | Online or last seen, wallet proof and wallet type, and for a peer that cannot be reached what to do about it. The ADA Handle appears only after you looked it up. | `enter` or `m` opens the conversation. `i` shows the party. `c` asks for a wallet proof. `x` revokes. `v` shows their card, with `cards = "on"`. `e` writes your link card, `a` adds a peer from theirs. `h` looks up the ADA Handle, after a question: it tells the chain provider the peer's address. |
 | `5` Activity | What the session did (UTC), at most 500 lines, a repeated complaint once with its count. Never the text of a message. | `enter` answers a question of the session. `n` lists the next steps. `ctrl+c` stops a session that is starting. |
 
 ### Conversation

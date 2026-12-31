@@ -55,7 +55,7 @@ func TestStartLinkChoosesTheAddressOnce(t *testing.T) {
 			}}}
 	r := &partyRun{s: &session{Store: st}, env: &Env{Mode: ModeOnline, Clock: partyrig.NewClock(partyT0), Party: kit}}
 	for range 2 {
-		l, err := r.startLink(ctx, func(error) {})
+		l, err := r.startLink(ctx, false, func(error) {})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -103,7 +103,7 @@ func TestStartLinkChoosesTheAddressOnce(t *testing.T) {
 		t.Error("the shared key was not replaced by the one of the address")
 	}
 	r.env.Mode = ModeOffline
-	if _, err := r.startLink(ctx, nil); err == nil || started != 2 {
+	if _, err := r.startLink(ctx, false, nil); err == nil || started != 2 {
 		t.Error("the link was started in offline mode")
 	}
 }

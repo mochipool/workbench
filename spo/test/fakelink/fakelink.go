@@ -94,6 +94,7 @@ type peer struct {
 	session uint64
 	since   time.Time
 	waiting map[*item]bool // sent by this side, not answered
+	said    *peerlink.Said
 }
 
 type item struct {
@@ -115,9 +116,40 @@ type Link struct {
 	mail    chan struct{}
 	closed  bool
 	done    chan struct{}
+	// Activity: this device says and takes activities. Set it before the first use.
+	Activity bool
 }
 
-var _ peerport.Link = (*Link)(nil)
+var (
+	_ peerport.Link         = (*Link)(nil)
+	_ peerport.ActivityLink = (*Link)(nil)
+)
+
+// Tell implements peerport.ActivityLink.
+func (l *Link) Tell(to party.Fingerprint, a peerlink.Activity) {
+	l.hub.mu.Lock()
+	defer l.hub.mu.Unlock()
+	p := l.peers[to]
+	if p == nil || p.far == nil || !l.Activity || !p.far.Activity || !a.Valid() {
+		return
+	}
+	if q := p.far.peers[l.self]; q != nil {
+		q.said = &peerlink.Said{Activity: a, At: time.Now()}
+	}
+}
+
+// Told implements peerport.ActivityLink.
+func (l *Link) Told() map[party.Fingerprint]peerlink.Said {
+	l.hub.mu.Lock()
+	defer l.hub.mu.Unlock()
+	out := map[party.Fingerprint]peerlink.Said{}
+	for fp, p := range l.peers {
+		if p.said != nil && p.far != nil {
+			out[fp] = *p.said
+		}
+	}
+	return out
+}
 
 func (l *Link) changed() {
 	l.version++
@@ -151,7 +183,7 @@ func (l *Link) drop(p *peer) {
 		it.to.queue = slices.DeleteFunc(it.to.queue, func(x *item) bool { return x == it })
 	}
 	clear(p.waiting)
-	p.far, p.session, p.since = nil, 0, time.Now()
+	p.far, p.session, p.since, p.said = nil, 0, time.Now(), nil
 }
 
 // Enroll replaces the device's registry, as an enrolment or a revocation does.

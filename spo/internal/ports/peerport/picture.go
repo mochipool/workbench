@@ -35,6 +35,9 @@ type CardFace struct {
 type CardPictures interface {
 	// Draw gives the SVG of a card.
 	Draw(CardFace) ([]byte, error)
+	// Show gives the same picture as points, that many wide, for a screen. With no Text
+	// in the face there is no code on it, and its creature stands in the round frame.
+	Show(f CardFace, width int) (image.Image, error)
 	// Same reports that an SVG is, byte for byte, the picture that Draw gives for that
 	// face. known is false for a picture that was not drawn in the way Draw draws now,
 	// by another version for one: then same says nothing.

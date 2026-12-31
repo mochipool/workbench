@@ -114,6 +114,18 @@ type Link interface {
 	Close() error
 }
 
+// ActivityLink is a Link that can also say what the operator is doing for a peer
+// (SPO-Xpeerlink-SEC-214). Nothing is said, and nothing is taken, unless both devices
+// have it turned on.
+type ActivityLink interface {
+	// Tell says it to one connected peer, at once and without waiting. It does nothing
+	// when the peer is offline or does not take activities, and a newer one takes the
+	// place of one that has not left.
+	Tell(to party.Fingerprint, a peerlink.Activity)
+	// Told is what each connected peer said last. The caller judges how old it is.
+	Told() map[party.Fingerprint]peerlink.Said
+}
+
 // Delivery is one envelope that arrived. From is the party the connection was
 // authenticated as. The envelope's own signature decides who wrote it, and the
 // handler checks that (SPO-Xparty-SEC-002): do not act on From alone.

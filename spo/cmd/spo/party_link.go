@@ -14,6 +14,7 @@ import (
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat/peertunnel"
 	"github.com/mochipool/workbench/spo/internal/adapters/tailcat/relay"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
+	domainlink "github.com/mochipool/workbench/spo/internal/domain/peerlink"
 	"github.com/mochipool/workbench/spo/internal/platform/secret"
 	"github.com/mochipool/workbench/spo/internal/platform/uidesk"
 	"github.com/mochipool/workbench/spo/internal/ports"
@@ -65,6 +66,20 @@ func (c *exclusiveClient) Close() error { defer c.release(); return c.Client.Clo
 type lockedLink struct {
 	peerport.Link
 	release func()
+}
+
+// Tell and Told pass on: the lock changes nothing of the link.
+func (l lockedLink) Tell(to party.Fingerprint, a domainlink.Activity) {
+	if x, ok := l.Link.(peerport.ActivityLink); ok {
+		x.Tell(to, a)
+	}
+}
+
+func (l lockedLink) Told() map[party.Fingerprint]domainlink.Said {
+	if x, ok := l.Link.(peerport.ActivityLink); ok {
+		return x.Told()
+	}
+	return nil
 }
 
 func (l lockedLink) Close() error {
@@ -131,7 +146,7 @@ func wireLink(reg partystore.Registry, vault ports.NamedVault, workspace string,
 			if err != nil {
 				return nil, err
 			}
-			l, err := peerlink.Start(ctx, peerlink.Config{Directory: c.Directory, Tunnel: tunnel(c.DERPMapURL, c.OnFault), OnFault: c.OnFault})
+			l, err := peerlink.Start(ctx, peerlink.Config{Directory: c.Directory, Tunnel: tunnel(c.DERPMapURL, c.OnFault), OnFault: c.OnFault, Activity: c.Activity})
 			if err != nil {
 				release()
 				return nil, err

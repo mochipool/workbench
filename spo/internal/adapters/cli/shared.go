@@ -63,6 +63,10 @@ type liveDesk struct {
 	// glanceKept is what the glance of the overview read (status.go).
 	glanceMu   sync.Mutex
 	glanceKept glanceCache
+	// what the last view knows of the requests, for the activities (activity.go)
+	reqMu  sync.Mutex
+	theirs map[party.MessageID]party.Fingerprint // requests that wait here, and who asked
+	ours   map[party.MessageID]party.Fingerprint // requests that went out, and to whom
 }
 
 // file is the working file of the open workspace. It changes when the state of a

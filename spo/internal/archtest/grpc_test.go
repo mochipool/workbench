@@ -33,7 +33,7 @@ var grpcImporters = map[string][]string{
 		"google.golang.org/grpc/keepalive", "google.golang.org/grpc/mem", "google.golang.org/grpc/status", "google.golang.org/protobuf/encoding/protowire", "google.golang.org/protobuf/proto",
 	},
 	"/internal/adapters/peerlink": {
-		"google.golang.org/grpc", "google.golang.org/grpc/codes", "google.golang.org/grpc/credentials", "google.golang.org/grpc/peer",
+		"google.golang.org/grpc", "google.golang.org/grpc/codes", "google.golang.org/grpc/credentials", "google.golang.org/grpc/metadata", "google.golang.org/grpc/peer",
 		"google.golang.org/grpc/status", "google.golang.org/grpc/tap",
 	},
 	"/internal/adapters/tailcat": {

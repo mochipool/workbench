@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"image"
 	"slices"
 	"strings"
 	"time"
@@ -144,6 +145,7 @@ func (r *partyRun) deskView(ctx context.Context, l *liveDesk, sh *Shared) (uides
 		return v, err
 	}
 	v.Outbox = r.deskOutbox(ctx, items, names, routes, now)
+	l.noteRequests(names, v.Inbox, items)
 	v.Msgs = deskMsgs(es, items, v.Outbox, now, r.waitingRequests(ctx))
 	if n := len(v.Inbox) - maxDeskLines; n > 0 {
 		v.Inbox, v.InboxMore = v.Inbox[:maxDeskLines], n
@@ -287,6 +289,10 @@ func (r *partyRun) deskPeers(ctx context.Context, l *liveDesk, sh *Shared, route
 			LastSeen: routes[p.Fingerprint].LastOnline, Fingerprint: p.Fingerprint.String(),
 			Show: command([]string{"party", "show"}, p.Name), Lookup: command([]string{"party", "show"}, p.Name), Write: command([]string{"message"}, p.Name)}
 		x.Lookup.Flags = []string{"--handles=true"} // Show asks nobody
+		if cards := r.a.d.Cards; cards != nil {
+			face := peerFace(p)
+			x.Card = func(width int) (image.Image, error) { return cards.Show(face, width) }
+		}
 		x.Challenge, x.Revoke = command([]string{"party", "challenge"}, p.Name), command([]string{"party", "revoke"}, p.Name)
 		if l.link == nil {
 			x.Online = routes[p.Fingerprint].OnlineNow(now)

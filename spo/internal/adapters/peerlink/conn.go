@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"google.golang.org/grpc/metadata"
+
 	"github.com/mochipool/workbench/spo/internal/adapters/grpcwire"
 	pb "github.com/mochipool/workbench/spo/internal/adapters/grpcwire/peerlinkv1"
 	"github.com/mochipool/workbench/spo/internal/domain/party"
@@ -84,6 +86,12 @@ type conn struct {
 	in    incoming
 
 	opened atomic.Int32 // calls that the peer began, the refused ones too
+
+	takes   atomic.Bool                 // the peer takes activities
+	said    atomic.Pointer[domain.Said] // what it said last
+	tmu     sync.Mutex
+	next    *domain.Activity // to be said
+	telling bool
 
 	mu      sync.Mutex
 	calls   int              // of the two, attached
@@ -267,8 +275,77 @@ func (c *conn) quietNow() {
 	c.leave(errEnded.Error())
 }
 
+// activityHeader is how a side says, in the headers of Deliver, that it takes
+// activities. A version that does not know it reads past it.
+const activityHeader = "spo-activity"
+
+func saysActivity(md metadata.MD) bool { return slices.Equal(md.Get(activityHeader), []string{"1"}) }
+
+// tell sends an activity beside the mail: the newest one, after what is being written.
+func (c *conn) tell(a domain.Activity) {
+	if !c.takes.Load() {
+		return
+	}
+	c.tmu.Lock()
+	defer c.tmu.Unlock()
+	c.next = &a
+	if c.telling {
+		return
+	}
+	c.telling = true
+	go func() {
+		for {
+			c.omu.Lock()
+			c.tmu.Lock()
+			a := c.next
+			c.next = nil
+			if a == nil {
+				c.telling = false
+				c.tmu.Unlock()
+				c.omu.Unlock()
+				return
+			}
+			c.tmu.Unlock()
+			if c.out != nil {
+				m := &pb.Activity{Doing: pb.Activity_Doing(a.Doing)}
+				if a.About != [16]byte{} {
+					m.About = a.About[:]
+				}
+				if err := c.out.Send(&pb.Envelope{Activity: m}); err != nil {
+					c.end(c.reason(err))
+				}
+			}
+			c.omu.Unlock()
+		}
+	}()
+}
+
+// takeActivity keeps what the peer said, in memory and only until it says something
+// else.
+//
+// spec: SPO-Xpeerlink-SEC-214
+func (c *conn) takeActivity(m *pb.Activity) error {
+	var a domain.Activity
+	if n := len(m.GetAbout()); n != 0 && n != len(a.About) || m.GetDoing() < 0 || m.GetDoing() > pb.Activity_DOING_SIGNING {
+		return errProtocol
+	}
+	a.Doing = domain.Doing(m.GetDoing())
+	copy(a.About[:], m.GetAbout())
+	if !c.l.cfg.Activity || !a.Valid() {
+		return errProtocol
+	}
+	c.said.Store(&domain.Said{Activity: a, At: time.Now()})
+	return nil
+}
+
 func (c *conn) takeEnvelope(m *pb.Envelope) error {
 	b := m.GetSealed()
+	if m.GetActivity() != nil {
+		if len(b) != 0 {
+			return errProtocol
+		}
+		return c.takeActivity(m.GetActivity())
+	}
 	if len(b) == 0 || len(b) > party.MaxEnvelopeBytes {
 		return errProtocol
 	}

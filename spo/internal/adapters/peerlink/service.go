@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
 	grpcpeer "google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/tap"
@@ -182,6 +183,12 @@ func (service) Deliver(s grpc.BidiStreamingServer[pb.Envelope, pb.Receipt]) erro
 	c := connOf(s.Context())
 	if !c.attachIn(s) {
 		return c.notAttached(s.Context())
+	}
+	if c.l.cfg.Activity {
+		md, _ := metadata.FromIncomingContext(s.Context())
+		if err := s.SendHeader(metadata.Pairs(activityHeader, "1")); err == nil {
+			c.takes.Store(saysActivity(md))
+		}
 	}
 	c.l.wg.Go(func() { read(c, s.Recv, c.takeEnvelope) })
 	c.waitBye()
@@ -383,7 +390,11 @@ func (l *Link) outbound(ctx context.Context, p *peer, info peerport.RosterPeer, 
 		return nil, nil, err
 	}
 	rpc := pb.NewPeerMailClient(cc)
-	out, err := rpc.Deliver(life)
+	asks := life
+	if l.cfg.Activity {
+		asks = metadata.AppendToOutgoingContext(life, activityHeader, "1")
+	}
+	out, err := rpc.Deliver(asks)
 	if err != nil {
 		return bad(c.reason(err))
 	}
@@ -396,6 +407,13 @@ func (l *Link) outbound(ctx context.Context, p *peer, info peerport.RosterPeer, 
 	}
 	if !l.offer(c) {
 		return bad(errors.New("the peer's own connection was kept"))
+	}
+	if l.cfg.Activity {
+		l.wg.Go(func() { // the headers come at once, or with the first receipt from a peer that has it off
+			if md, err := out.Header(); err == nil {
+				c.takes.Store(saysActivity(md))
+			}
+		})
 	}
 	l.wg.Go(func() { read(c, out.Recv, c.takeReceipt) })
 	l.wg.Go(func() { read(c, in.Recv, c.takeEnvelope) })

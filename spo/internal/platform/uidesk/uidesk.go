@@ -12,6 +12,7 @@ package uidesk
 import (
 	"context"
 	"errors"
+	"image"
 	"time"
 )
 
@@ -53,6 +54,10 @@ type Peer struct {
 	// Show asks nobody. Lookup is Show with the handle, which asks the chain provider
 	// about the peer's address: a driver runs it only when the operator asks for it.
 	Show, Lookup, Write *Command
+	// Card draws the peer's card, without its QR code, as many points wide as given,
+	// from what the workspace held when the view was read. Nil when this build draws
+	// none.
+	Card func(width int) (image.Image, error)
 	// Challenge asks the peer to prove its wallet; Revoke shuts the peer out. Both
 	// are opened as forms.
 	Challenge, Revoke *Command
@@ -248,6 +253,35 @@ func (v View) Counts() (online, unread, decide, waiting int) {
 		}
 	}
 	return
+}
+
+// What an operator can be doing for a peer.
+const (
+	DoingNothing = ""
+	DoingWriting = "writing"
+	DoingReading = "reading"
+	DoingSigning = "signing"
+)
+
+// Doing is what an operator is doing for one peer, as their own program says it. It is
+// a courtesy and no evidence: a signature is.
+type Doing struct {
+	What string
+	// Peer is Peer.ID. For what this operator does to a request it is left empty: the
+	// session knows whose request it is.
+	Peer string
+	// Request is the id of the signing request it is about, "" for DoingWriting.
+	Request string
+}
+
+// Live is a Source that also passes on what the operators of a session are doing.
+// Both calls return at once and touch neither the workspace nor the network.
+type Live interface {
+	Source
+	// Tell says what this operator is doing, to the one peer it concerns.
+	Tell(Doing)
+	// Doing is what the peers say now, each about this device only.
+	Doing() []Doing
 }
 
 // Source reads the View. It returns ErrClosed when nothing is open, opens

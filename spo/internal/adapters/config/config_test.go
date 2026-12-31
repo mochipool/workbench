@@ -339,6 +339,20 @@ func TestTUILook(t *testing.T) {
 	if again, err := Parse(out); err != nil || !reflect.DeepEqual(again.TUI, c.TUI) {
 		t.Fatalf("round trip: %v %+v\n%s", err, again.TUI, out)
 	}
+	for _, key := range []string{"cards", "activity", "companion"} { // SPO-Xmail-IF-730
+		for v, ok := range map[string]bool{"on": true, "off": true, "yes": false} {
+			c, err := Parse([]byte(base + "\n[tui]\n" + key + " = \"" + v + "\"\n"))
+			if (err == nil) != ok {
+				t.Errorf("%s = %s: %v", key, v, err)
+			}
+			if !ok {
+				continue
+			}
+			if out, err := Marshal(c); err != nil || !strings.Contains(string(out), key+" = \""+v+"\"") {
+				t.Errorf("%s is not written back: %v\n%s", key, err, out)
+			}
+		}
+	}
 	for _, good := range []string{"theme = \"auto\"", "theme = \"dark\"", "theme = \"mono\"", "glyphs = \"auto\"", "glyphs = \"unicode\"", "motion = \"on\""} {
 		if _, err := Parse([]byte(base + "\n[tui]\n" + good + "\n")); err != nil {
 			t.Errorf("%s: %v", good, err)

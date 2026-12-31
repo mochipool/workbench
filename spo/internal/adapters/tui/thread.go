@@ -108,6 +108,7 @@ func (m *model) threadKey(k keyInput) (tea.Model, tea.Cmd) {
 		m.send1()
 	default:
 		t.line.handle(k)
+		m.extra.wrote = m.now()
 	}
 	return m, nil
 }
@@ -186,6 +187,9 @@ func (m *model) threadView() ([]string, keys) {
 	typed := t.line.view()
 	if t.sending != "" {
 		bottom = append(bottom, m.th.Faint.Render("sending..."))
+	}
+	if x, ok := m.doingOf(t.peer); ok {
+		bottom = append(bottom, m.th.Info.Render(fit(CleanLine(t.name), 24)+" says: "+m.says(x)))
 	}
 	bottom = append(bottom, m.composerRule(t.name, w))
 	// the end of a long line stays in sight

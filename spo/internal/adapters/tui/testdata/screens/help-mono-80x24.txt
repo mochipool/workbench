@@ -18,7 +18,7 @@ spo · /home/op/pools/quartz · [MAINNET] · mode online · sealed
 │                                                                             │
 │ Everywhere outside a form, a conversation and a question                    │
 │   1-5           commands, inbox, outbox, peers, activity                    │
-│ rows 1-17 of 210  (up/down, pgup/pgdn; any other key goes back)             │
+│ rows 1-17 of 214  (up/down, pgup/pgdn; any other key goes back)             │
 ╰─────────────────────────────────────────────────────────────────────────────╯
 [session off]
 up/down scroll · pgup/pgdn page · any other key back

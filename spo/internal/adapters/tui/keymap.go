@@ -83,7 +83,10 @@ var km = struct {
 	List struct {
 		Interrupt, Back, Up, Down, PgUp, PgDown, Home, End, Open, Quit, Help, Search,
 		VimDown, VimUp, VimTop, VimEnd key.Binding
-		Reply, Delete, Retry, Talk, Info, Challenge, Revoke, Handle, Card, Add key.Binding
+		Reply, Delete, Retry, Talk, Info, Challenge, Revoke, Handle, Card, Add, Picture key.Binding
+	}
+	Card struct {
+		Close, Interrupt key.Binding
 	}
 	Activity struct {
 		Later, Stop, Answer, Interrupt, Back, Up, Down, PgUp, PgDown, End, Home, Quit, Next, Help key.Binding
@@ -241,6 +244,9 @@ func init() {
 	l.Handle = one("h", "look up the ADA Handle (asks first)")
 	l.Card = one("e", "write my link card")
 	l.Add = one("a", "add a peer from their card")
+	l.Picture = one("v", "view their card")
+	km.Card.Close = kb([]string{"esc", "enter", "q", "v"}, "esc", "back to the peers")
+	km.Card.Interrupt = one("ctrl+c", "quit")
 
 	a := &km.Activity
 	a.Later = one("esc", "answer it later")
@@ -361,6 +367,7 @@ const (
 	ctxAsk
 	ctxUnlock
 	ctxNext
+	ctxCard
 	ctxPicker
 	ctxLock
 	ctxImportFolders
@@ -509,6 +516,7 @@ func init() {
 			itemK("enter", "talk", true, km.List.Open),
 			item("", false, km.List.Talk),
 			item("", true, km.List.Info),
+			itemK("v", "their card", true, km.List.Picture).only(func(m *model) bool { return m.opts.Cards }),
 			itemK("c", "proof", true, km.List.Challenge),
 			itemK("e", "my card", true, km.List.Card),
 			itemK("a", "add", true, km.List.Add),
@@ -550,6 +558,10 @@ func init() {
 			itemK("up/down", "move", true, km.Next.Up, km.Next.Down),
 			item("", true, km.Next.Open),
 			item("", true, km.Next.Close),
+		}},
+		{ctx: ctxCard, title: "The card of a peer", items: []helpItem{
+			item("", true, km.Card.Close),
+			item("", false, km.Card.Interrupt),
 		}},
 		{ctx: ctxPicker, title: "File picker", note: "A symbolic link is followed or chosen only on a second enter, after its target was shown.", items: []helpItem{
 			itemK("up/down", "move", true, km.Picker.Up, km.Picker.Down, km.Picker.VimUp, km.Picker.VimDown),

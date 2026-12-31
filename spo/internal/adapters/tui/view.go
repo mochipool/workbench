@@ -92,6 +92,7 @@ func (m *model) bodyHeight() int { return ui.BodyRows(m.h) }
 func (m *model) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true
+	v.Images = m.cardImages()
 	return v
 }
 
@@ -133,6 +134,9 @@ func (m *model) render() string {
 	default:
 		body, ks = m.bodyView()
 	}
+	if m.catHere() {
+		body = m.withCat(body, w)
+	}
 	return ui.Frame{
 		Header: m.header(),
 		Tabs:   m.tabBar(),
@@ -153,6 +157,8 @@ func (m *model) bodyView() ([]string, keys) {
 		return m.pickerView()
 	case m.next != nil:
 		return m.nextView()
+	case m.extra.card != nil:
+		return m.cardView()
 	case m.screen == scImport:
 		return m.importView()
 	case m.screen == scForm:
@@ -184,6 +190,8 @@ func (m *model) context() keyCtx {
 		return ctxNext
 	case m.help:
 		return ctxHelp
+	case m.extra.card != nil:
+		return ctxCard
 	}
 	switch m.screen {
 	case scImport:

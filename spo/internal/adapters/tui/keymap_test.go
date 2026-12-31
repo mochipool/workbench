@@ -35,6 +35,7 @@ var handlerContexts = map[string][]keyCtx{
 	"threadKey":        {ctxThread},
 	"unlockKey":        {ctxUnlock},
 	"nextKey":          {ctxNext},
+	"cardKey":          {ctxCard},
 	"pickerKey":        {ctxPicker},
 	"lockKey":          {ctxLock},
 	"importFoldersKey": {ctxImportFolders},
